@@ -11,7 +11,6 @@ use crate::outbound::syntax_tree::interface::SyntaxTreeOutboundPort;
 use core::fmt::Write as _;
 use ryo_language::author::types::ByteSlice;
 use ryo_language::connection::errors::WalkError;
-use ryo_language::walk::concepts::lexical_scope::factory as lexical_scope_factory;
 use ryo_language::walk::concepts::syntax_stream::schema::{BindingAccess, SyntaxValue};
 use ryo_language::walk::concepts::syntax_tree::interface::SyntaxTreeServicePort;
 use ryo_language::walk::concepts::syntax_tree::schema::{FactBytesMatch, NodeLookup, SemanticEdge};
@@ -186,9 +185,7 @@ impl<T: SyntaxTreeServicePort> TreeWalkServicePort for ScopeAuditWalk<'_, T> {
 }
 
 fn audit_go(source: &str) -> Vec<ObservedNode> {
-    let adapter = ts_go_factory::new(QuietKit, |kit: QuietKit, root_span: ByteSpan| {
-        lexical_scope_factory::new(kit, root_span)
-    });
+    let adapter = ts_go_factory::new(QuietKit);
     let mut storage = adapter.storage();
     let mut consumer = ScopeAuditConsumer::default();
     let status = open_go(&adapter, &mut consumer, &mut storage, source.as_bytes());
@@ -564,4 +561,129 @@ fn local_recursive_type_spec_is_visible_inside_its_own_body_and_shadows_import()
         qual_types[1].qualified_name, None,
         "local `type T` must shadow imported package T inside its own body"
     );
+}
+
+struct ReuseConsumer {
+    verified: usize,
+}
+
+struct ReuseWalk<'a, T>(&'a mut ReuseConsumer, &'a T);
+
+impl<'a, T> From<(&'a mut ReuseConsumer, &'a T)> for ReuseWalk<'a, T> {
+    fn from((consumer, tree): (&'a mut ReuseConsumer, &'a T)) -> Self {
+        Self(consumer, tree)
+    }
+}
+
+impl TreeConsumerServicePort for ReuseConsumer {
+    fn finish_unreported(&mut self) {}
+    fn syntax_diagnostic(&mut self, _span: ByteSpan) {}
+    type Walk<'a, T: SyntaxTreeServicePort + 'a>
+        = ReuseWalk<'a, T>
+    where
+        Self: 'a;
+}
+
+impl<T: SyntaxTreeServicePort> TreeWalkServicePort for ReuseWalk<'_, T> {
+    fn run(&mut self) -> Result<(), WalkError> {
+        use ryo_language::walk::concepts::syntax_stream::schema::{
+            BindingState, SyntaxItem, SyntaxItemKey,
+        };
+        let ident_kind = syntax_types::kind_bits(Kind::Node(Node::Identifier));
+        let mut stack = vec![self.1.root()];
+        let mut children = Vec::new();
+        let mut saw_init_alt = false;
+        let mut saw_builtin = false;
+        let mut saw_unbound = false;
+        let mut saw_shadow = false;
+        let mut saw_scope = false;
+        while let Some(node) = stack.pop() {
+            let facts = self.1.node(node);
+            if facts.kind == ident_kind {
+                let name = read_text_fact(self.1, node, SyntaxProperty::StaticName)?;
+                let state = self.1.fact(node, SyntaxProperty::BindingState)?;
+                let scope = read_number_fact(self.1, node, SyntaxProperty::ScopeId)?;
+                if scope.is_some_and(|id| id > 0_i64) {
+                    saw_scope = true;
+                }
+                if name.as_deref() == Some("init")
+                    && state == SyntaxValue::BindingState(BindingState::AlternativeDeclarations)
+                    && let SyntaxValue::Items(items) =
+                        self.1.fact(node, SyntaxProperty::BindingDeclaration)?
+                {
+                    assert_eq!(items.len(), 2_usize);
+                    assert!(matches!(
+                        items.first(),
+                        Some(SyntaxItem {
+                            key: SyntaxItemKey::Text(tag),
+                            ..
+                        }) if tag.as_ref() == "primary"
+                    ));
+                    assert!(matches!(
+                        items.get(1_usize),
+                        Some(SyntaxItem {
+                            key: SyntaxItemKey::Text(tag),
+                            ..
+                        }) if tag.as_ref() == "additional"
+                    ));
+                    saw_init_alt = true;
+                }
+                if name.as_deref() == Some("len")
+                    && state == SyntaxValue::BindingState(BindingState::Builtin)
+                {
+                    saw_builtin = true;
+                }
+                if name.as_deref() == Some("externalSym")
+                    && state == SyntaxValue::BindingState(BindingState::Unbound)
+                {
+                    saw_unbound = true;
+                }
+                if name.as_deref() == Some("fmt")
+                    && self.1.fact(node, SyntaxProperty::BindingAccess)?
+                        == SyntaxValue::BindingAccess(BindingAccess::Declaration)
+                    && let NodeLookup::Found(outer) =
+                        self.1.semantic_edge(node, SemanticEdge::Shadowed)
+                {
+                    assert_eq!(
+                        self.1.node_kind(outer),
+                        syntax_types::kind_bits(Kind::Node(Node::ImportSpec))
+                    );
+                    saw_shadow = true;
+                }
+            }
+            children.clear();
+            self.1.children(node, &mut children);
+            for child in children.iter().rev().copied() {
+                stack.push(child);
+            }
+        }
+        assert_ne!(self.1.comments().len(), 0_usize);
+        assert!(saw_init_alt && saw_builtin && saw_unbound && saw_shadow && saw_scope);
+        self.0.verified += 1_usize;
+        Ok(())
+    }
+}
+
+#[test]
+fn bindings_support_redeclarations_builtins_bom_scope_id_and_storage_reuse() {
+    let src = concat!(
+        "\u{feff}package p\n",
+        "// bom comment\n",
+        "import \"fmt\"\n",
+        "func init() { _ = fmt.Sprint(len(externalSym)) }\n",
+        "func init() { fmt := 1; _ = fmt }\n",
+    );
+    let adapter = ts_go_factory::new(QuietKit);
+    let mut storage = adapter.storage();
+    let mut consumer = ReuseConsumer { verified: 0_usize };
+    // Run twice on the same TsGoStorage to verify clean reset and reuse of bindings & comments.
+    assert_eq!(
+        open_go(&adapter, &mut consumer, &mut storage, src.as_bytes()),
+        Ok(SyntaxAcceptance::Accepted)
+    );
+    assert_eq!(
+        open_go(&adapter, &mut consumer, &mut storage, src.as_bytes()),
+        Ok(SyntaxAcceptance::Accepted)
+    );
+    assert_eq!(consumer.verified, 2_usize);
 }

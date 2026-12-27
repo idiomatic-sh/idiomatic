@@ -5,6 +5,7 @@ use super::gates::{
     SiblingEdgesCache, SingleLeafSpec, admit_leaf_gate, gate_is_trivial, resolve_sib_edges,
 };
 use super::lookup::{kind_lut_get, live_or_empty, lookup_split, trie_is_empty, trie_is_live};
+use super::stack::{PoppedFrame, TrieFrame, TrieFrameStack};
 use crate::direct_match::concepts::screener::types::ActiveScreenView;
 use crate::direct_match::concepts::trie_dispatch::interface::TrieDispatchInput;
 use crate::direct_match::concepts::vm_ir::schema::{TRIE_EMPTY, TrieId};
@@ -30,28 +31,18 @@ fn advance_gen(gen_counter: &mut DedupGen, dedup_gen: DedupGen) -> DedupGen {
     *gen_counter
 }
 
-/// Deferred trie branch frame stored on the explicit traversal stack.
-pub(super) struct TrieFrame<Node> {
-    /// Syntax node active at this branch.
-    pub(super) cur: Node,
-    /// Cached node facts for `cur`.
-    pub(super) cur_facts: NodeFacts,
-    /// Target trie node identifier.
-    pub(super) id: TrieId,
-    /// Deduplication generation inherited by this branch.
-    pub(super) dedup_gen: DedupGen,
-}
-
 /// Push a branch onto `stack` when `id` is non-empty and live in `trie_live`.
 #[inline]
 fn push_if_live<Node>(
-    stack: &mut Vec<TrieFrame<Node>>,
+    stack: &mut TrieFrameStack<Node>,
     trie_live: &[BitWord],
     cur: Node,
     cur_facts: NodeFacts,
     id: TrieId,
     dedup_gen: DedupGen,
-) {
+) where
+    Node: Copy,
+{
     if trie_is_empty(id) == Flag::Lowered && trie_is_live(trie_live, id) == Flag::Raised {
         stack.push(TrieFrame {
             cur,
@@ -78,8 +69,8 @@ pub(super) struct DispatchCursor<'a, Node> {
     pub(super) state: &'a mut TrieDispatchState,
     /// Reusable child buffer.
     pub(super) field_buf: &'a mut Vec<Node>,
-    /// Explicit branch stack.
-    pub(super) stack: &'a mut Vec<TrieFrame<Node>>,
+    /// Explicit inline-first branch stack.
+    pub(super) stack: &'a mut TrieFrameStack<Node>,
 }
 
 /// Emit all admitted clauses from one bitset word of a trie leaf.
@@ -190,18 +181,17 @@ fn step_leaf<T>(
 #[inline]
 fn step_single_field_child<T>(
     tree: &T,
+    arena: &[TrieNode],
     trie_live: &[BitWord],
     cursor: &mut DispatchCursor<'_, T::Node>,
     child: T::Node,
-    by_kind: &KindLut,
-    any_kind: TrieId,
-    wildcard: TrieId,
+    branch: &FieldBranch<'_>,
 ) where
     T: SyntaxTreeServicePort,
 {
     let child_kind = tree.node_kind(child);
-    let sub_live = live_or_empty(trie_live, kind_lut_get(by_kind, child_kind));
-    let any_live = live_or_empty(trie_live, any_kind);
+    let sub_live = live_or_empty(trie_live, kind_lut_get(branch.by_kind, child_kind));
+    let any_live = live_or_empty(trie_live, branch.any_kind);
     let has_sub = trie_is_empty(sub_live) == Flag::Lowered;
     let has_any = trie_is_empty(any_live) == Flag::Lowered;
     if has_sub || has_any {
@@ -210,17 +200,21 @@ fn step_single_field_child<T>(
             trie_live,
             cursor.cur,
             cursor.cur_facts,
-            wildcard,
+            branch.wildcard,
             cursor.dedup_gen,
         );
-        let child_facts = tree.node(child);
-        cursor.cur = child;
-        cursor.cur_facts = child_facts;
+        let sub_needs_child = has_sub && is_terminal_leaf(arena, sub_live) == Flag::Lowered;
+        let any_needs_child = has_any && is_terminal_leaf(arena, any_live) == Flag::Lowered;
+        if sub_needs_child || any_needs_child {
+            let child_facts = tree.node(child);
+            cursor.cur = child;
+            cursor.cur_facts = child_facts;
+        }
         if has_sub {
             if has_any {
                 cursor.stack.push(TrieFrame {
-                    cur: child,
-                    cur_facts: child_facts,
+                    cur: cursor.cur,
+                    cur_facts: cursor.cur_facts,
                     id: any_live,
                     dedup_gen: cursor.dedup_gen,
                 });
@@ -230,7 +224,7 @@ fn step_single_field_child<T>(
             cursor.cur_id = any_live;
         }
     } else {
-        cursor.cur_id = live_or_empty(trie_live, wildcard);
+        cursor.cur_id = live_or_empty(trie_live, branch.wildcard);
     }
 }
 
@@ -411,15 +405,7 @@ fn step_field_node<T>(
     match tree.field_child(cursor.cur, branch.field) {
         FieldChild::Absent => step_absent_field(trie_live, cursor, branch.absent, branch.wildcard),
         FieldChild::Single(child) => {
-            step_single_field_child(
-                tree,
-                trie_live,
-                cursor,
-                child,
-                branch.by_kind,
-                branch.any_kind,
-                branch.wildcard,
-            );
+            step_single_field_child(tree, arena, trie_live, cursor, child, branch);
         }
         FieldChild::Multiple => {
             let base = cursor.field_buf.len();
@@ -433,15 +419,7 @@ fn step_field_node<T>(
                 let single = cursor.field_buf.get(base).copied();
                 cursor.field_buf.truncate(base);
                 if let Some(child) = single {
-                    step_single_field_child(
-                        tree,
-                        trie_live,
-                        cursor,
-                        child,
-                        branch.by_kind,
-                        branch.any_kind,
-                        branch.wildcard,
-                    );
+                    step_single_field_child(tree, arena, trie_live, cursor, child, branch);
                 } else {
                     cursor.cur_id = live_or_empty(trie_live, branch.wildcard);
                 }
@@ -479,8 +457,10 @@ fn step_parent_node<T>(
                 wildcard,
                 cursor.dedup_gen,
             );
-            cursor.cur = par.node;
-            cursor.cur_facts = tree.node(par.node);
+            if is_terminal_leaf(&input.program.body.trie_arena, sub_live) == Flag::Lowered {
+                cursor.cur = par.node;
+                cursor.cur_facts = tree.node(par.node);
+            }
             cursor.cur_id = sub_live;
             return;
         }
@@ -673,7 +653,7 @@ where
             return Err(err);
         }
         if trie_is_empty(cursor.cur_id) == Flag::Raised {
-            let Some(frame) = cursor.stack.pop() else {
+            let PoppedFrame::Frame(frame) = cursor.stack.pop() else {
                 return Ok(());
             };
             cursor.cur = frame.cur;

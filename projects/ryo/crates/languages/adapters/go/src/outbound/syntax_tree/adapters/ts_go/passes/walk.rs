@@ -10,14 +10,13 @@ use super::children;
 use crate::domain::syntax::types::{self as syntax_types, Kind};
 use core::num::NonZeroUsize;
 use ryo_language::connection::errors::WalkError;
-use ryo_language::walk::concepts::lexical_scope::interface::LexicalScopeServicePort;
 use ryo_language::walk::concepts::syntax_tree::interface::{
     PreorderVisitorServicePort, PreorderWalkServicePort, SyntaxTreeServicePort as _,
 };
 use ryo_language::walk::concepts::syntax_tree::schema::{
     NodeFacts, NodeInterest, SiblingEdges, WalkDecision,
 };
-use ryo_language::{ByteSpan, FieldCode, Flag, Instruments};
+use ryo_language::{FieldCode, Flag, Instruments};
 use tree_sitter::TreeCursor;
 
 /// Bound zero-allocation preorder traversal session over `TsGoTreeService` using `tree_sitter::TreeCursor`.
@@ -34,12 +33,10 @@ impl<'a, T, V> From<(&'a T, &'a mut V)> for TsGoPreorderWalkService<'a, T, V> {
     }
 }
 
-impl<'ast, I, F, S, V> PreorderWalkServicePort
-    for TsGoPreorderWalkService<'_, TsGoTreeService<'ast, I, F, S>, V>
+impl<'ast, I, V> PreorderWalkServicePort
+    for TsGoPreorderWalkService<'_, TsGoTreeService<'ast, I>, V>
 where
     I: Instruments,
-    F: Fn(I, ByteSpan) -> S + Clone + Send + Sync + 'static,
-    S: LexicalScopeServicePort + 'static,
     V: PreorderVisitorServicePort<GoNode<'ast>>,
 {
     fn run(mut self) -> Result<(), WalkError> {
@@ -93,11 +90,9 @@ where
     }
 }
 
-impl<'ast, I, F, S, V> TsGoPreorderWalkService<'_, TsGoTreeService<'ast, I, F, S>, V>
+impl<'ast, I, V> TsGoPreorderWalkService<'_, TsGoTreeService<'ast, I>, V>
 where
     I: Instruments,
-    F: Fn(I, ByteSpan) -> S + Clone + Send + Sync + 'static,
-    S: LexicalScopeServicePort + 'static,
     V: PreorderVisitorServicePort<GoNode<'ast>>,
 {
     /// Process the current `TreeCursor` node and return the next traversal step.

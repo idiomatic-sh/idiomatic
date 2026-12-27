@@ -1,8 +1,13 @@
 //! Per-file indexed token-root scan plan construction for `ScreenerService` (zero `clauses x tokens` scan).
 
+mod owner_precheck;
+
+use self::owner_precheck::{
+    init_owner_precheck, mark_surviving_owner_clauses, observe_owner_token, reset_precheck_scratch,
+};
 use super::bytes;
 use crate::direct_match::concepts::screener::types::{
-    PrecheckState, ScreenWorkerScratch, TokenRootPlan,
+    OwnerBucketPrecheck, PrecheckChunkRange, PrecheckState, ScreenWorkerScratch, TokenRootPlan,
 };
 use crate::direct_match::concepts::vm_ir::fused::{
     LiveChunkList, OwnerKindQuery, dispatch_fused_bucket, resolve_bucket_line_query,
@@ -14,8 +19,10 @@ use crate::direct_match::schema::internal::{
 };
 use crate::direct_match::schema::{ClauseId, CompiledClause, DirectProgram, SourceBytes};
 use ryo_language::walk::concepts::syntax_tree::interface::SyntaxTreeServicePort;
-use ryo_language::walk::concepts::syntax_tree::schema::{KindMask, SyntaxToken, TokenSelection};
-use ryo_language::{Count, Flag, KindBits, Offset};
+use ryo_language::walk::concepts::syntax_tree::schema::{
+    KindMask, MaskAvailability, SyntaxToken, TokenKindMasks, TokenSelection, TokenSignificance,
+};
+use ryo_language::{Flag, KindBits, Offset};
 
 /// Whether a prechecked file token matched at least one candidate AST-owned token-root clause.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -26,9 +33,27 @@ enum TokenHitState {
     Matched,
 }
 
+/// Optional previous token kind tracked across `file_tokens(TokenSelection::All)` for adjacency filtering.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum PrevTokenKind {
+    /// No preceding token has been observed yet.
+    None,
+    /// Preceding token had this kind.
+    Kind(KindBits),
+}
+
+/// One streamed file token annotated with whether it is immediately preceded by a same-kind token.
+#[derive(Clone, Copy)]
+pub(super) struct ObservedToken {
+    /// Streamed token metadata.
+    pub(super) tok: SyntaxToken,
+    /// Raised when `tok` is immediately preceded by a same-kind token (or significant token).
+    pub(super) adjacent_same_kind: Flag,
+}
+
 /// Test whether `start` is preceded only by horizontal whitespace back to the start of its line.
 #[inline]
-fn is_line_head(source: SourceBytes<'_>, start: Offset) -> Flag {
+pub(super) fn is_line_head(source: SourceBytes<'_>, start: Offset) -> Flag {
     let idx = usize::try_from(start.0).unwrap_or(0);
     for &byte in source.0.get(..idx).unwrap_or_default().iter().rev() {
         if byte == b'\n' || byte == b'\r' {
@@ -41,48 +66,51 @@ fn is_line_head(source: SourceBytes<'_>, start: Offset) -> Flag {
     Flag::Raised
 }
 
-/// Test whether a candidate precheck token satisfies a token-root clause's fast gate and regexes.
+/// Test whether a candidate precheck token satisfies a token-root clause's fast gate, adjacency, and regexes.
 #[inline]
 fn precheck_token_matches(
-    source: SourceBytes<'_>,
-    tok: SyntaxToken,
-    tbytes: &[u8],
+    ctx: &PrecheckTokenCtx<'_>,
     clause: &CompiledClause,
     meta: &TokenRootMeta,
     gate: ClauseFastGate,
 ) -> Flag {
-    if (gate.flags & FG_HAS_MAX_END) != 0 && tok.span.end.0 > gate.max_end {
+    if meta.require_adjacent_same_kind == Flag::Raised
+        && ctx.observed.adjacent_same_kind == Flag::Lowered
+    {
         return Flag::Lowered;
     }
-    if tbytes.len() < usize::from(gate.min_len) {
+    if (gate.flags & FG_HAS_MAX_END) != 0 && ctx.observed.tok.span.end.0 > gate.max_end {
+        return Flag::Lowered;
+    }
+    if ctx.tbytes.len() < usize::from(gate.min_len) {
         return Flag::Lowered;
     }
     if gate.needle_a != 0 {
         let found = if gate.needle_b != 0 {
-            memchr::memchr2(gate.needle_a, gate.needle_b, tbytes).is_some()
+            memchr::memchr2(gate.needle_a, gate.needle_b, ctx.tbytes).is_some()
         } else {
-            memchr::memchr(gate.needle_a, tbytes).is_some()
+            memchr::memchr(gate.needle_a, ctx.tbytes).is_some()
         };
         if !found {
             return Flag::Lowered;
         }
     }
     if (gate.flags & FG_HAS_FIRST_BYTE) != 0
-        && let Some(&byte) = tbytes.first()
+        && let Some(&byte) = ctx.tbytes.first()
         && byte < 128
         && bytes::ascii_mask_contains(&clause.first_byte, byte) == Flag::Lowered
     {
         return Flag::Lowered;
     }
     if meta.require_line_head == Flag::Raised
-        && is_line_head(source, tok.span.start) == Flag::Lowered
+        && is_line_head(ctx.source, ctx.observed.tok.span.start) == Flag::Lowered
     {
         return Flag::Lowered;
     }
     if meta
         .root_matches
         .iter()
-        .all(|regex| bytes::compiled_regex_matches(regex, SourceBytes(tbytes)) == Flag::Raised)
+        .all(|regex| bytes::compiled_regex_matches(regex, SourceBytes(ctx.tbytes)) == Flag::Raised)
     {
         Flag::Raised
     } else {
@@ -110,6 +138,10 @@ struct PlanState {
     flat_whole: Flag,
     /// Kind mask of tokens to precheck from the file token stream.
     precheck_mask: KindMask,
+    /// Subset of `precheck_mask` having at least one active clause WITHOUT `require_adjacent_same_kind`.
+    non_adj_precheck_mask: KindMask,
+    /// Raised when at least one active AST-owned token-root clause requires `require_adjacent_same_kind`.
+    any_adj_precheck: Flag,
     /// Raised when at least one AST-owned token-root clause requires prechecking.
     any_precheck: Flag,
     /// Raised when at least one active AST-owned token-root clause is a wildcard token root (`kinds.is_empty()`).
@@ -149,9 +181,9 @@ fn record_owner_eligibility(meta: &TokenRootMeta, state: &mut PlanState) {
 
 /// Borrowed per-token precheck context keeping `dispatch_prechecked_bucket` compact.
 struct PrecheckTokenCtx<'a> {
-    /// Token currently under precheck.
-    tok: SyntaxToken,
-    /// Raw bytes of `tok`.
+    /// Streamed token and adjacency metadata currently under precheck.
+    observed: ObservedToken,
+    /// Raw bytes of `observed.tok`.
     tbytes: &'a [u8],
     /// Full file source bytes.
     source: SourceBytes<'a>,
@@ -159,162 +191,14 @@ struct PrecheckTokenCtx<'a> {
     program: &'a DirectProgram,
 }
 
-/// Per-bucket `O(R + T)` precheck summary for clauses indexed solely by owning AST kind.
-#[derive(Clone, Copy)]
-struct OwnerBucketPrecheck {
-    /// Raised once `bucket.owner_kind` has been summarized for this bucket.
-    initialized: Flag,
-    /// Raised when at least one active owner-kind clause does not require line-head position.
-    has_any: Flag,
-    /// Largest `max_end` (`u32::MAX` if unbounded) among active non-line-head owner-kind clauses.
-    max_any_end: u32,
-    /// Raised when at least one active owner-kind clause requires line-head position.
-    has_line_head: Flag,
-    /// Largest `max_end` (`u32::MAX` if unbounded) among active line-head owner-kind clauses.
-    max_line_head_end: u32,
-    /// Raised once at least one token in this bucket was observed.
-    seen_any: Flag,
-    /// Smallest `tok.span.end.0` observed among tokens in this bucket.
-    min_any_end: u32,
-    /// Raised once at least one line-head token in this bucket was observed.
-    seen_line_head: Flag,
-    /// Smallest `tok.span.end.0` observed among line-head tokens in this bucket.
-    min_line_head_end: u32,
-}
-
-impl OwnerBucketPrecheck {
-    /// Construct an uninitialized empty owner-bucket precheck state.
-    const fn empty() -> Self {
-        Self {
-            initialized: Flag::Lowered,
-            has_any: Flag::Lowered,
-            max_any_end: 0,
-            has_line_head: Flag::Lowered,
-            max_line_head_end: 0,
-            seen_any: Flag::Lowered,
-            min_any_end: u32::MAX,
-            seen_line_head: Flag::Lowered,
-            min_line_head_end: u32::MAX,
-        }
-    }
-}
-
-/// Summarize `bucket.owner_kind` ONCE in `O(R_bucket)` to avoid per-token `Θ(R * T)` scans.
-fn init_owner_precheck(
-    bucket: &FusedBucket,
-    program: &DirectProgram,
-    precheck_states: &[PrecheckState],
-    state: &mut OwnerBucketPrecheck,
-) {
-    state.initialized = Flag::Raised;
-    for cid in bucket.owner_kind.clauses() {
-        if precheck_states.get(cid.0) != Some(&PrecheckState::Active) {
-            continue;
-        }
-        let Some(clause) = program.body.clauses.get(cid.0) else {
-            continue;
-        };
-        let TokenRootPresence::Token(meta) = &clause.token_root else {
-            continue;
-        };
-        let Some(&gate) = program.body.fast_gates.get(cid.0) else {
-            continue;
-        };
-        debug_assert!(
-            gate.min_len == 0
-                && gate.needle_a == 0
-                && (gate.flags & FG_HAS_FIRST_BYTE) == 0
-                && meta.root_matches.is_empty(),
-            "owner_kind bucket must hold only clauses without lexical root discriminators"
-        );
-        let max_end = if (gate.flags & FG_HAS_MAX_END) != 0 {
-            gate.max_end
-        } else {
-            u32::MAX
-        };
-        if meta.require_line_head == Flag::Raised {
-            if state.has_line_head == Flag::Lowered || max_end > state.max_line_head_end {
-                state.max_line_head_end = max_end;
-            }
-            state.has_line_head = Flag::Raised;
-        } else {
-            if state.has_any == Flag::Lowered || max_end > state.max_any_end {
-                state.max_any_end = max_end;
-            }
-            state.has_any = Flag::Raised;
-        }
-    }
-}
-
-/// Record one prechecked token against an initialized `OwnerBucketPrecheck` in `O(1)`.
-#[inline]
-fn observe_owner_token(
-    source: SourceBytes<'_>,
-    tok: SyntaxToken,
-    state: &mut OwnerBucketPrecheck,
-) -> Flag {
-    if state.has_any == Flag::Lowered && state.has_line_head == Flag::Lowered {
-        return Flag::Lowered;
-    }
-    let end = tok.span.end.0;
-    if state.seen_any == Flag::Lowered || end < state.min_any_end {
-        state.min_any_end = end;
-    }
-    state.seen_any = Flag::Raised;
-    let mut matched = if state.has_any == Flag::Raised && end <= state.max_any_end {
-        Flag::Raised
-    } else {
-        Flag::Lowered
-    };
-    if state.has_line_head == Flag::Raised && is_line_head(source, tok.span.start) == Flag::Raised {
-        if state.seen_line_head == Flag::Lowered || end < state.min_line_head_end {
-            state.min_line_head_end = end;
-        }
-        state.seen_line_head = Flag::Raised;
-        if end <= state.max_line_head_end {
-            matched = Flag::Raised;
-        }
-    }
-    matched
-}
-
-/// Mark surviving owner-kind clauses for one bucket ONCE in `O(R_bucket)` after token streaming.
-fn mark_surviving_owner_clauses(
-    bucket: &FusedBucket,
-    program: &DirectProgram,
-    state: OwnerBucketPrecheck,
-    scratch: &mut ScreenWorkerScratch,
-) {
-    if state.seen_any == Flag::Lowered {
-        return;
-    }
-    for cid in bucket.owner_kind.clauses() {
-        if scratch.tok_clause_precheck.get(cid.0) != Some(&PrecheckState::Active) {
-            continue;
-        }
-        let Some(clause) = program.body.clauses.get(cid.0) else {
-            continue;
-        };
-        let TokenRootPresence::Token(meta) = &clause.token_root else {
-            continue;
-        };
-        let Some(&gate) = program.body.fast_gates.get(cid.0) else {
-            continue;
-        };
-        let max_end = if (gate.flags & FG_HAS_MAX_END) != 0 {
-            gate.max_end
-        } else {
-            u32::MAX
-        };
-        let survived = if meta.require_line_head == Flag::Raised {
-            state.seen_line_head == Flag::Raised && state.min_line_head_end <= max_end
-        } else {
-            state.min_any_end <= max_end
-        };
-        if survived && let Some(slot) = scratch.tok_clause_survived.get_mut(cid.0) {
-            *slot = Flag::Raised;
-        }
-    }
+/// Mutable split-borrowed precheck tables passed to `dispatch_prechecked_bucket` (zero clone).
+struct PrecheckDispatchState<'a> {
+    /// Per-clause eligibility state for active AST-owned token roots.
+    clause_precheck: &'a [PrecheckState],
+    /// Per-clause survival flags updated when a candidate token matches.
+    clause_survived: &'a mut [Flag],
+    /// Lazily populated file line-start offsets.
+    line_starts: &'a mut Vec<ryo_language::Count>,
 }
 
 /// Dispatch one prechecked file token against a single `FusedBucket` and record surviving clauses.
@@ -322,12 +206,15 @@ fn dispatch_prechecked_bucket(
     bucket: &FusedBucket,
     ctx: &PrecheckTokenCtx<'_>,
     live_idxs: &[usize],
-    line_starts: &mut Vec<Count>,
-    scratch: &mut ScreenWorkerScratch,
+    state: &mut PrecheckDispatchState<'_>,
     tok_matched: &mut TokenHitState,
 ) {
-    let line_query =
-        resolve_bucket_line_query(bucket, ctx.source.0, ctx.tok.span.start, line_starts);
+    let line_query = resolve_bucket_line_query(
+        bucket,
+        ctx.source.0,
+        ctx.observed.tok.span.start,
+        state.line_starts,
+    );
     if let Ok(()) = dispatch_fused_bucket::<()>(
         bucket,
         LiveChunkList::Precomputed(live_idxs),
@@ -335,11 +222,11 @@ fn dispatch_prechecked_bucket(
         line_query,
         OwnerKindQuery::None,
         |cid| {
-            if scratch.tok_clause_precheck.get(cid.0) != Some(&PrecheckState::Active) {
+            if state.clause_precheck.get(cid.0) != Some(&PrecheckState::Active) {
                 return Ok(());
             }
             if *tok_matched == TokenHitState::Matched
-                && scratch.tok_clause_survived.get(cid.0) == Some(&Flag::Raised)
+                && state.clause_survived.get(cid.0) == Some(&Flag::Raised)
             {
                 return Ok(());
             }
@@ -352,10 +239,8 @@ fn dispatch_prechecked_bucket(
             let Some(&gate) = ctx.program.body.fast_gates.get(cid.0) else {
                 return Ok(());
             };
-            if precheck_token_matches(ctx.source, ctx.tok, ctx.tbytes, clause, meta, gate)
-                == Flag::Raised
-            {
-                if let Some(slot) = scratch.tok_clause_survived.get_mut(cid.0) {
+            if precheck_token_matches(ctx, clause, meta, gate) == Flag::Raised {
+                if let Some(slot) = state.clause_survived.get_mut(cid.0) {
                     *slot = Flag::Raised;
                 }
                 *tok_matched = TokenHitState::Matched;
@@ -381,8 +266,8 @@ fn chunk_has_precheck(chunk: &FusedRegexChunk, precheck_states: &[PrecheckState]
     }
 }
 
-/// Collect live regex chunk indices for `bucket` against `tok_clause_precheck`.
-fn collect_precheck_live_chunks(
+/// Append live regex chunk indices for `bucket` into `out`.
+fn append_precheck_live_chunks(
     bucket: &FusedBucket,
     precheck_states: &[PrecheckState],
     out: &mut Vec<usize>,
@@ -391,6 +276,21 @@ fn collect_precheck_live_chunks(
         if chunk_has_precheck(chunk, precheck_states) == Flag::Raised {
             out.push(ci);
         }
+    }
+}
+
+/// Collect live regex chunk indices for `bucket` into flat `out`, returning `(start, len)`.
+fn collect_precheck_live_chunks(
+    bucket: &FusedBucket,
+    precheck_states: &[PrecheckState],
+    out: &mut Vec<usize>,
+) -> PrecheckChunkRange {
+    let start = out.len();
+    append_precheck_live_chunks(bucket, precheck_states, out);
+    PrecheckChunkRange {
+        scanned: Flag::Raised,
+        start: u32::try_from(start).unwrap_or(0),
+        len: u16::try_from(out.len().saturating_sub(start)).unwrap_or(0),
     }
 }
 
@@ -442,43 +342,25 @@ fn compact_surviving_token_roots(
     scratch.active_token_roots.truncate(write_idx);
 }
 
-/// Mutable per-file bucket scan caches used across the single-pass token precheck loop.
-struct TokenPrecheckCaches {
-    /// Live regex chunk indices lazily populated per token kind.
-    live_by_kind: Vec<Vec<usize>>,
-    /// Per-token-kind lazy initialization marker for `live_by_kind`.
-    kind_scanned: Vec<Flag>,
-    /// Per-token-kind `O(R + T)` owner-kind bucket precheck summaries.
-    owner_by_kind: Vec<OwnerBucketPrecheck>,
-    /// Token kinds whose `owner_by_kind` entry was initialized during token streaming.
-    touched_owner_kinds: Vec<usize>,
-    /// Live regex chunk indices for `node_any_token_dispatch`.
-    live_any_chunks: Vec<usize>,
-    /// `O(R + T)` owner-kind summary for `node_any_token_dispatch`.
-    any_owner: OwnerBucketPrecheck,
-    /// Raised when wildcard token-root dispatch is active for this file.
-    run_any: Flag,
-    /// Lazily populated file line-start byte offsets.
-    line_starts: Vec<Count>,
-}
-
 /// Evaluate one prechecked token against kind-indexed and wildcard buckets in O(1) + O(matches).
 fn precheck_one_token(
-    tok: SyntaxToken,
+    observed: ObservedToken,
     source: SourceBytes<'_>,
     program: &DirectProgram,
-    caches: &mut TokenPrecheckCaches,
+    state: &PlanState,
+    any_owner: &mut OwnerBucketPrecheck,
     scratch: &mut ScreenWorkerScratch,
-) {
+) -> Flag {
+    let tok = observed.tok;
     let slice = usize::try_from(tok.span.start.0)
         .ok()
         .zip(usize::try_from(tok.span.end.0).ok())
         .and_then(|(lo, hi)| source.0.get(lo..hi));
     let Some(tbytes) = slice else {
-        return;
+        return Flag::Lowered;
     };
     let tok_ctx = PrecheckTokenCtx {
-        tok,
+        observed,
         tbytes,
         source,
         program,
@@ -488,52 +370,127 @@ fn precheck_one_token(
     if let Some(bucket) = program.body.node_token_dispatch.get(tk)
         && bucket.is_empty() == Flag::Lowered
     {
-        if caches.kind_scanned.get(tk).copied() == Some(Flag::Lowered) {
-            if let Some(flag) = caches.kind_scanned.get_mut(tk) {
-                *flag = Flag::Raised;
+        let range = if let Some(entry) = scratch.precheck_kind_range.get(tk).copied()
+            && entry.scanned == Flag::Raised
+        {
+            entry
+        } else {
+            let computed = collect_precheck_live_chunks(
+                bucket,
+                &scratch.tok_clause_precheck,
+                &mut scratch.precheck_live_chunks,
+            );
+            if let Some(slot) = scratch.precheck_kind_range.get_mut(tk) {
+                *slot = computed;
+                scratch.precheck_touched_chunks.push(tk);
             }
-            if let Some(live_idxs) = caches.live_by_kind.get_mut(tk) {
-                collect_precheck_live_chunks(bucket, &scratch.tok_clause_precheck, live_idxs);
-            }
-        }
+            computed
+        };
         if bucket.owner_kind.is_empty() == Flag::Lowered
-            && let Some(owner_state) = caches.owner_by_kind.get_mut(tk)
+            && let Some(owner_state) = scratch.precheck_owner_by_kind.get_mut(tk)
         {
             if owner_state.initialized == Flag::Lowered {
                 init_owner_precheck(bucket, program, &scratch.tok_clause_precheck, owner_state);
-                caches.touched_owner_kinds.push(tk);
+                scratch.precheck_touched_owners.push(tk);
             }
-            if observe_owner_token(source, tok, owner_state) == Flag::Raised {
+            if observe_owner_token(source, observed, owner_state) == Flag::Raised {
                 tok_matched = TokenHitState::Matched;
             }
         }
-        let live_idxs = caches.live_by_kind.get(tk).map_or(&[][..], Vec::as_slice);
+        let lo = usize::try_from(range.start).unwrap_or(0);
+        let hi = lo + usize::from(range.len);
+        let live_idxs = if range.len == 0 {
+            &[][..]
+        } else {
+            scratch.precheck_live_chunks.get(lo..hi).unwrap_or(&[][..])
+        };
+        let mut dispatch_state = PrecheckDispatchState {
+            clause_precheck: &scratch.tok_clause_precheck,
+            clause_survived: &mut scratch.tok_clause_survived,
+            line_starts: &mut scratch.precheck_line_starts,
+        };
         dispatch_prechecked_bucket(
             bucket,
             &tok_ctx,
             live_idxs,
-            &mut caches.line_starts,
-            scratch,
+            &mut dispatch_state,
             &mut tok_matched,
         );
     }
-    if caches.run_any == Flag::Raised {
-        if caches.any_owner.initialized == Flag::Raised
-            && observe_owner_token(source, tok, &mut caches.any_owner) == Flag::Raised
+    if state.any_wildcard_precheck == Flag::Raised
+        && program.body.node_any_token_dispatch.is_empty() == Flag::Lowered
+    {
+        if any_owner.initialized == Flag::Raised
+            && observe_owner_token(source, observed, any_owner) == Flag::Raised
         {
             tok_matched = TokenHitState::Matched;
         }
+        let mut dispatch_state = PrecheckDispatchState {
+            clause_precheck: &scratch.tok_clause_precheck,
+            clause_survived: &mut scratch.tok_clause_survived,
+            line_starts: &mut scratch.precheck_line_starts,
+        };
         dispatch_prechecked_bucket(
             &program.body.node_any_token_dispatch,
             &tok_ctx,
-            &caches.live_any_chunks,
-            &mut caches.line_starts,
-            scratch,
+            &scratch.precheck_live_any_chunks,
+            &mut dispatch_state,
             &mut tok_matched,
         );
     }
     if tok_matched == TokenHitState::Matched {
-        scratch.active_tok_spans.push(tok.span);
+        Flag::Raised
+    } else {
+        Flag::Lowered
+    }
+}
+
+/// Stream `scratch.tok_precheck` through the precheck dispatch tables, collecting surviving spans.
+fn stream_prechecked_tokens(
+    scratch: &mut ScreenWorkerScratch,
+    program: &DirectProgram,
+    source: SourceBytes<'_>,
+    state: &PlanState,
+    any_owner: &mut OwnerBucketPrecheck,
+) {
+    let check_adj = state.any_adj_precheck == Flag::Raised;
+    let mut prev_any = PrevTokenKind::None;
+    let mut prev_sig = PrevTokenKind::None;
+    let prechecked = scratch.tok_precheck.len();
+    for idx in 0..prechecked {
+        let Some(&tok) = scratch.tok_precheck.get(idx) else {
+            continue;
+        };
+        let adjacent_same_kind = if check_adj {
+            let adj = prev_any == PrevTokenKind::Kind(tok.kind)
+                || (tok.significance == TokenSignificance::Significant
+                    && prev_sig == PrevTokenKind::Kind(tok.kind));
+            prev_any = PrevTokenKind::Kind(tok.kind);
+            if tok.significance == TokenSignificance::Significant {
+                prev_sig = PrevTokenKind::Kind(tok.kind);
+            }
+            if adj { Flag::Raised } else { Flag::Lowered }
+        } else {
+            Flag::Lowered
+        };
+        if state.any_wildcard_precheck == Flag::Lowered {
+            if state.precheck_mask[tok.kind] == Flag::Lowered {
+                continue;
+            }
+            if adjacent_same_kind == Flag::Lowered
+                && state.non_adj_precheck_mask[tok.kind] == Flag::Lowered
+            {
+                continue;
+            }
+        }
+        let observed = ObservedToken {
+            tok,
+            adjacent_same_kind,
+        };
+        if precheck_one_token(observed, source, program, state, any_owner, scratch) == Flag::Raised
+        {
+            scratch.active_tok_spans.push(tok.span);
+        }
     }
 }
 
@@ -567,13 +524,15 @@ fn filter_prechecked_token_roots<T>(
         }
     }
     scratch.tok_precheck.clear();
-    let precheck_selection = if state.any_wildcard_precheck == Flag::Raised {
-        TokenSelection::All
-    } else {
-        TokenSelection::Only(state.precheck_mask)
-    };
+    let precheck_selection =
+        if state.any_wildcard_precheck == Flag::Raised || state.any_adj_precheck == Flag::Raised {
+            TokenSelection::All
+        } else {
+            TokenSelection::Only(state.precheck_mask)
+        };
     tree.file_tokens(precheck_selection, &mut scratch.tok_precheck);
     let kind_buckets = program.body.node_token_dispatch.len();
+    reset_precheck_scratch(scratch, kind_buckets);
     let run_any = if state.any_wildcard_precheck == Flag::Raised
         && program.body.node_any_token_dispatch.is_empty() == Flag::Lowered
     {
@@ -581,51 +540,40 @@ fn filter_prechecked_token_roots<T>(
     } else {
         Flag::Lowered
     };
-    let mut caches = TokenPrecheckCaches {
-        live_by_kind: vec![Vec::new(); kind_buckets],
-        kind_scanned: vec![Flag::Lowered; kind_buckets],
-        owner_by_kind: vec![OwnerBucketPrecheck::empty(); kind_buckets],
-        touched_owner_kinds: Vec::new(),
-        live_any_chunks: Vec::new(),
-        any_owner: OwnerBucketPrecheck::empty(),
-        run_any,
-        line_starts: Vec::new(),
-    };
-    if caches.run_any == Flag::Raised {
-        collect_precheck_live_chunks(
+    let mut any_owner = OwnerBucketPrecheck::empty();
+    if run_any == Flag::Raised {
+        append_precheck_live_chunks(
             &program.body.node_any_token_dispatch,
             &scratch.tok_clause_precheck,
-            &mut caches.live_any_chunks,
+            &mut scratch.precheck_live_any_chunks,
         );
         if program.body.node_any_token_dispatch.owner_kind.is_empty() == Flag::Lowered {
             init_owner_precheck(
                 &program.body.node_any_token_dispatch,
                 program,
                 &scratch.tok_clause_precheck,
-                &mut caches.any_owner,
+                &mut any_owner,
             );
         }
     }
-    let prechecked = scratch.tok_precheck.len();
-    for idx in 0..prechecked {
-        let Some(&tok) = scratch.tok_precheck.get(idx) else {
+    stream_prechecked_tokens(scratch, program, source, state, &mut any_owner);
+    let owner_count = scratch.precheck_touched_owners.len();
+    for idx in 0..owner_count {
+        let Some(&tk) = scratch.precheck_touched_owners.get(idx) else {
             continue;
         };
-        precheck_one_token(tok, source, program, &mut caches, scratch);
-    }
-    for tk in caches.touched_owner_kinds {
         if let (Some(bucket), Some(&owner_state)) = (
             program.body.node_token_dispatch.get(tk),
-            caches.owner_by_kind.get(tk),
+            scratch.precheck_owner_by_kind.get(tk),
         ) {
             mark_surviving_owner_clauses(bucket, program, owner_state, scratch);
         }
     }
-    if caches.any_owner.initialized == Flag::Raised {
+    if any_owner.initialized == Flag::Raised {
         mark_surviving_owner_clauses(
             &program.body.node_any_token_dispatch,
             program,
-            caches.any_owner,
+            any_owner,
             scratch,
         );
     }
@@ -635,6 +583,7 @@ fn filter_prechecked_token_roots<T>(
 /// Register one admitted token-root clause into `state` and `scratch` if its token kinds exist in `tree`.
 fn register_token_root_clause<T>(
     tree: &T,
+    token_masks: &TokenKindMasks,
     scratch: &mut ScreenWorkerScratch,
     program: &DirectProgram,
     cid: ClauseId,
@@ -661,17 +610,16 @@ fn register_token_root_clause<T>(
     if meta.kinds.is_empty() {
         active = Flag::Raised;
     } else {
-        let token_masks = tree.token_kind_masks();
+        let has_bulk = token_masks.availability == MaskAvailability::Supported;
         for &kind in &meta.kinds {
             let present = if meta.require_adjacent_same_kind == Flag::Raised {
-                match token_masks.availability {
-                    ryo_language::walk::concepts::syntax_tree::schema::MaskAvailability::Supported => {
-                        token_masks.adjacent[kind]
-                    }
-                    ryo_language::walk::concepts::syntax_tree::schema::MaskAvailability::Unsupported => {
-                        tree.has_token_kind(kind)
-                    }
+                if has_bulk {
+                    token_masks.adjacent[kind]
+                } else {
+                    tree.has_token_kind(kind)
                 }
+            } else if has_bulk {
+                token_masks.present[kind]
             } else {
                 tree.has_token_kind(kind)
             };
@@ -698,6 +646,9 @@ fn register_token_root_clause<T>(
         scratch.active_flat_token_roots.push(cid);
         return;
     }
+    if meta.require_adjacent_same_kind == Flag::Raised {
+        state.any_adj_precheck = Flag::Raised;
+    }
     if meta.kinds.is_empty() {
         state.any_wildcard_precheck = Flag::Raised;
         state.any_precheck = Flag::Raised;
@@ -705,6 +656,9 @@ fn register_token_root_clause<T>(
         for &kind in &meta.kinds {
             if matched_mask[kind] == Flag::Raised {
                 state.precheck_mask.extend([kind]);
+                if meta.require_adjacent_same_kind == Flag::Lowered {
+                    state.non_adj_precheck_mask.extend([kind]);
+                }
                 state.any_precheck = Flag::Raised;
             }
         }
@@ -718,6 +672,7 @@ pub(super) fn build_token_root_plan<T>(
     scratch: &mut ScreenWorkerScratch,
     program: &DirectProgram,
     source: SourceBytes<'_>,
+    token_masks: &TokenKindMasks,
 ) -> TokenRootPlan
 where
     T: SyntaxTreeServicePort,
@@ -732,6 +687,8 @@ where
         flat_mask: KindMask::EMPTY,
         flat_whole: Flag::Lowered,
         precheck_mask: KindMask::EMPTY,
+        non_adj_precheck_mask: KindMask::EMPTY,
+        any_adj_precheck: Flag::Lowered,
         any_precheck: Flag::Lowered,
         any_wildcard_precheck: Flag::Lowered,
     };
@@ -739,21 +696,35 @@ where
     scratch.active_flat_token_roots.clear();
     scratch.active_tok_spans.clear();
     if scratch.has_token_roots == Flag::Raised {
+        let queried_masks;
+        let masks = if token_masks.availability == MaskAvailability::Supported {
+            token_masks
+        } else {
+            queried_masks = tree.token_kind_masks();
+            &queried_masks
+        };
         for &cid in &program.body.token_root_clauses {
-            register_token_root_clause(tree, scratch, program, cid, &mut state);
+            register_token_root_clause(tree, masks, scratch, program, cid, &mut state);
         }
         if state.any_precheck == Flag::Raised {
             filter_prechecked_token_roots(tree, scratch, program, source, &mut state);
         }
     }
     if scratch.active_tok_spans.is_empty() {
-        scratch.active_tok_spans.clear();
         scratch.has_exact_tok_spans = Flag::Lowered;
     } else {
-        scratch
-            .active_tok_spans
-            .sort_unstable_by_key(|span| (span.start.0, span.end.0));
-        scratch.active_tok_spans.dedup();
+        let strictly_sorted = scratch.active_tok_spans.windows(2).all(|pair| {
+            matches!(
+                pair,
+                [lhs, rhs] if (lhs.start.0, lhs.end.0) < (rhs.start.0, rhs.end.0)
+            )
+        });
+        if !strictly_sorted {
+            scratch
+                .active_tok_spans
+                .sort_unstable_by_key(|span| (span.start.0, span.end.0));
+            scratch.active_tok_spans.dedup();
+        }
         scratch.has_exact_tok_spans = Flag::Raised;
     }
     TokenRootPlan {

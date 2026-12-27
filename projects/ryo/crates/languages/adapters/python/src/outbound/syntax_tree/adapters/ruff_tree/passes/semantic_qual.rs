@@ -1,81 +1,15 @@
-//! Lazy on-demand Python `QualifiedName` prefix table and chain formatter.
+//! Lazy on-demand Python `QualifiedName` chain formatter and bloom filter.
 
-use super::super::constants::{BUILTIN_MODULE, RELATIVE_IMPORT_PREFIX};
-use super::super::types::{AnnotationOrigin, FactBytesLookup, QualifiedText, ScopedSpan, SpanKey};
-use super::semantic_types::{self, QualMatch, QualPrefix, SemanticTarget};
+use super::super::constants::BUILTIN_MODULE;
+use super::super::types::{
+    AnnotationOrigin, FactBytesLookup, PackedOrigin, QualifiedText, ScopedSpan, SpanKey,
+};
+use super::semantic_types::{QualMatch, QualPrefix, QualPrefixKind, SemanticTarget};
 use compact_str::CompactString;
 use ruff_python_ast::{AnyNodeRef, Expr, ExprContext, ExprName, NodeKind as RuffNodeKind};
-use ruff_python_semantic::{
-    BindingId, BindingKind, FromImport, Import, SemanticModel, SubmoduleImport,
-};
 use ruff_text_size::Ranged as _;
-use rustc_hash::FxHashMap;
 use ryo_language::Flag;
 use ryo_language::walk::concepts::syntax_stream::schema::SyntaxValue;
-
-/// Interned per-binding qualified prefixes built once over `SemanticModel::bindings`.
-pub(super) struct BindingQualTable {
-    /// Prefix tag indexed by `BindingId::index()`.
-    pub(super) by_binding: Vec<QualPrefix>,
-    /// Deduplicated dotted import prefix strings.
-    pub(super) prefixes: Vec<QualifiedText>,
-}
-
-/// Precompute compact `QualPrefix` per `BindingId` (only formats the ~15 imports in a file).
-pub(super) fn build_binding_qual_table(semantic: &SemanticModel<'_>) -> BindingQualTable {
-    let mut by_binding = vec![QualPrefix::None; semantic.bindings.len()];
-    let mut prefixes: Vec<QualifiedText> = Vec::new();
-    let mut intern_map: FxHashMap<QualifiedText, u32> = FxHashMap::default();
-    let mut intern = |text: QualifiedText| -> QualPrefix {
-        if let Some(&idx) = intern_map.get(&text) {
-            return QualPrefix::Import(idx);
-        }
-        let Ok(idx) = u32::try_from(prefixes.len()) else {
-            return QualPrefix::None;
-        };
-        prefixes.push(text.clone());
-        let prev = intern_map.insert(text, idx);
-        debug_assert!(prev.is_none(), "freshly interned import prefix is unique");
-        QualPrefix::Import(idx)
-    };
-    for idx in 0..semantic.bindings.len() {
-        let Ok(raw_id) = u32::try_from(idx) else {
-            break;
-        };
-        let bid = BindingId::from_u32(raw_id);
-        let kind = &semantic.binding(bid).kind;
-        let prefix = if let BindingKind::Import(Import { qualified_name }) = kind {
-            intern(semantic_types::format_qualified_name(qualified_name))
-        } else if let BindingKind::SubmoduleImport(SubmoduleImport { qualified_name }) = kind {
-            match qualified_name.segments().first() {
-                Some(&first) => intern(QualifiedText(CompactString::from(first))),
-                None => QualPrefix::None,
-            }
-        } else if let BindingKind::FromImport(FromImport { qualified_name }) = kind {
-            if qualified_name.segments().first().copied() == Some(RELATIVE_IMPORT_PREFIX) {
-                QualPrefix::None
-            } else {
-                intern(semantic_types::format_qualified_name(qualified_name))
-            }
-        } else if matches!(kind, BindingKind::Builtin) {
-            QualPrefix::Builtin
-        } else if let BindingKind::Global(Some(target)) | BindingKind::Nonlocal(target, _) = kind {
-            by_binding
-                .get(target.index())
-                .copied()
-                .unwrap_or(QualPrefix::None)
-        } else {
-            QualPrefix::None
-        };
-        if let Some(slot) = by_binding.get_mut(idx) {
-            *slot = prefix;
-        }
-    }
-    BindingQualTable {
-        by_binding,
-        prefixes,
-    }
-}
 
 /// Format a resolved `QualPrefix` + root name + attribute segments into a dotted `QualifiedText`.
 pub(super) fn format_chain_with_prefix(
@@ -84,9 +18,9 @@ pub(super) fn format_chain_with_prefix(
     attrs: &[&str],
     import_prefixes: &[QualifiedText],
 ) -> QualMatch {
-    match prefix {
-        QualPrefix::None => QualMatch::Absent,
-        QualPrefix::Builtin => {
+    match prefix.decode() {
+        QualPrefixKind::None => QualMatch::Absent,
+        QualPrefixKind::Builtin => {
             let len = BUILTIN_MODULE.len()
                 + 1
                 + head_name.len()
@@ -101,7 +35,7 @@ pub(super) fn format_chain_with_prefix(
             }
             QualMatch::Found(QualifiedText(out))
         }
-        QualPrefix::Import(idx) => {
+        QualPrefixKind::Import(idx) => {
             let Some(base) = usize::try_from(idx)
                 .ok()
                 .and_then(|pos| import_prefixes.get(pos))
@@ -317,7 +251,7 @@ pub(super) fn with_ast_qualified_bytes<R>(
     }
     let head_key = SemanticTarget {
         span: ScopedSpan {
-            origin,
+            origin: PackedOrigin::from_origin(origin),
             span: SpanKey::from(parts.head.range()),
         },
         kind: RuffNodeKind::ExprName,
@@ -328,15 +262,15 @@ pub(super) fn with_ast_qualified_bytes<R>(
     } else {
         &parts.attrs_overflow
     };
-    match prefix {
-        QualPrefix::None => FactBytesLookup::Absent,
-        QualPrefix::Import(idx) if attrs.is_empty() => usize::try_from(idx)
+    match prefix.decode() {
+        QualPrefixKind::None => FactBytesLookup::Absent,
+        QualPrefixKind::Import(idx) if attrs.is_empty() => usize::try_from(idx)
             .ok()
             .and_then(|pos| import_prefixes.get(pos))
             .map_or(FactBytesLookup::Absent, |base| {
                 FactBytesLookup::Found(inspect(base.0.as_bytes()))
             }),
-        QualPrefix::Import(idx) => {
+        QualPrefixKind::Import(idx) => {
             let Some(base) = usize::try_from(idx)
                 .ok()
                 .and_then(|pos| import_prefixes.get(pos))
@@ -346,7 +280,7 @@ pub(super) fn with_ast_qualified_bytes<R>(
             };
             emit_dotted_bytes(&[base], attrs, inspect)
         }
-        QualPrefix::Builtin => emit_dotted_bytes(
+        QualPrefixKind::Builtin => emit_dotted_bytes(
             &[BUILTIN_MODULE.as_bytes(), parts.head.id.as_str().as_bytes()],
             attrs,
             inspect,
@@ -366,13 +300,13 @@ pub(super) fn resolve_ast_qualified(
     };
     let head_key = SemanticTarget {
         span: ScopedSpan {
-            origin,
+            origin: PackedOrigin::from_origin(origin),
             span: SpanKey::from(parts.head.range()),
         },
         kind: RuffNodeKind::ExprName,
     };
     let prefix = lookup_prefix(head_key);
-    if prefix == QualPrefix::None {
+    if prefix == QualPrefix::NONE {
         return SyntaxValue::Absent;
     }
     let attrs: &[&str] = if parts.attrs_overflow.is_empty() {

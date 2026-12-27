@@ -1,14 +1,19 @@
-//! Stable initializer-target resolution for `SyntaxProperty::BindingTarget` in Python.
+//! Lazy stable initializer-target resolution for `SyntaxProperty::BindingTarget` in Python.
+
+mod collect;
 
 use super::super::constants::TARGET_STRING;
-use super::super::types::{AnnotationOrigin, QualifiedText, ScopedSpan, SymbolIdx};
-use super::semantic_types::{self, BindingIdx, QualMatch};
+use super::super::types::{
+    AnnotationIdx, AnnotationOrigin, QualifiedText, ScopedSpan, StringAnnotations, SymbolIdx,
+};
+use super::semantic::{FinalResKind, PySemantic};
+use super::semantic_qual;
+use super::semantic_types::{BindingIdx, QualMatch, QualPrefix, SemanticTarget};
 use compact_str::CompactString;
-use ruff_python_ast::Expr;
-use ruff_text_size::Ranged as _;
-use rustc_hash::FxHashMap;
-use ryo_language::ByteSpan;
+use ruff_python_ast::{Mod, NodeKind as RuffNodeKind};
+use rustc_hash::{FxBuildHasher, FxHashMap};
 use ryo_language::walk::concepts::syntax_stream::schema::{SyntaxItem, SyntaxItemKey, SyntaxValue};
+use ryo_language::{ByteSpan, Flag};
 
 /// Maximum alias-chain hops allowed when resolving `SyntaxProperty::BindingTarget`.
 const MAX_TARGET_HOPS: usize = 16;
@@ -74,7 +79,7 @@ pub(super) struct QualChain {
 
 /// Closed optional `SymbolIdx` returned by symbol lookup callbacks.
 #[derive(Clone, Copy)]
-pub(super) enum SymbolLookup {
+enum SymbolLookup {
     /// Expression span does not resolve to a lexical symbol.
     Absent,
     /// Resolved lexical symbol index.
@@ -126,70 +131,13 @@ pub(super) enum DirectName {
 
 /// Finalized stable target computed for an unreassigned Python lexical symbol.
 #[derive(Clone, Debug)]
-pub(super) enum ResolvedBindingTarget {
+pub(in super::super) enum ResolvedBindingTarget {
     /// Symbol is reassigned, deleted, or initialized from a non-target expression.
     Absent,
     /// Stable qualified/symbolic target name (e.g. `typing.NewType`, `builtins.dict`, `os.path.join`).
     Text(QualifiedText),
     /// Stable string literal initializer span.
     StringLiteral(ByteSpan),
-}
-
-/// Extract a `QualChain` from a `Name` or `Attribute` chain rooted at an `Expr::Name`.
-fn extract_chain(origin: AnnotationOrigin, mut expr: &Expr) -> InitChain {
-    let mut attrs: Vec<CompactString> = Vec::new();
-    while let Expr::Attribute(attr) = expr {
-        attrs.push(attr.attr.as_str().into());
-        expr = attr.value.as_ref();
-    }
-    let Expr::Name(name) = expr else {
-        return InitChain::None;
-    };
-    attrs.reverse();
-    InitChain::Chain(QualChain {
-        head: semantic_types::scoped_span(origin, name.range()),
-        head_name: name.id.as_str().into(),
-        attrs: attrs.into_boxed_slice(),
-    })
-}
-
-/// Classify a RHS initializer expression into `BindingInit` when it carries a stable target shape.
-pub(super) fn classify_init(origin: AnnotationOrigin, expr: &Expr) -> InitCapture {
-    if let Expr::Name(name) = expr {
-        InitCapture::Captured(BindingInit::Alias {
-            rhs: semantic_types::scoped_span(origin, name.range()),
-            chain: extract_chain(origin, expr),
-            direct_name: DirectName::Ident(name.id.as_str().into()),
-        })
-    } else if let Expr::Attribute(attr) = expr {
-        InitCapture::Captured(BindingInit::Alias {
-            rhs: semantic_types::scoped_span(origin, attr.range()),
-            chain: extract_chain(origin, expr),
-            direct_name: DirectName::None,
-        })
-    } else if let Expr::Call(call) = expr {
-        if let Expr::Name(name) = call.func.as_ref() {
-            InitCapture::Captured(BindingInit::Call {
-                func: semantic_types::scoped_span(origin, name.range()),
-                chain: extract_chain(origin, call.func.as_ref()),
-                direct_name: DirectName::Ident(name.id.as_str().into()),
-            })
-        } else if let Expr::Attribute(attr) = call.func.as_ref() {
-            InitCapture::Captured(BindingInit::Call {
-                func: semantic_types::scoped_span(origin, attr.range()),
-                chain: extract_chain(origin, call.func.as_ref()),
-                direct_name: DirectName::None,
-            })
-        } else {
-            InitCapture::None
-        }
-    } else if let Expr::StringLiteral(lit) = expr {
-        InitCapture::Captured(BindingInit::StringLiteral(semantic_types::span_of(
-            lit.range(),
-        )))
-    } else {
-        InitCapture::None
-    }
 }
 
 /// Outcome of inspecting an assignment RHS for `BindingInit` capture.
@@ -200,26 +148,95 @@ pub(super) enum InitCapture {
     Captured(BindingInit),
 }
 
-/// Resolve `ResolvedBindingTarget` for every finalized symbol in `symbols`.
-pub(super) fn finalize_targets(
-    primary_bids: &[BindingIdx],
-    stability: &[BindingStability],
-    binding_inits: &FxHashMap<BindingIdx, BindingInit>,
-    resolve_qual: &impl Fn(&QualChain) -> QualMatch,
-    occ_symbol: &impl Fn(ScopedSpan) -> SymbolLookup,
+/// Lazily build `ResolvedBindingTarget` for every finalized symbol on first `BindingTarget` query.
+pub(in super::super) fn build_lazy_targets(
+    module: &Mod,
+    annotations: &StringAnnotations,
+    semantic: &PySemantic,
 ) -> Vec<ResolvedBindingTarget> {
+    let mut binding_inits: FxHashMap<BindingIdx, BindingInit> =
+        FxHashMap::with_hasher(FxBuildHasher);
+    match module {
+        Mod::Module(mod_body) => {
+            collect::collect_stmt_inits(&mod_body.body, semantic, &mut binding_inits);
+        }
+        Mod::Expression(expr_mod) => {
+            let mut expr_stack = Vec::new();
+            collect::collect_expr_inits(
+                AnnotationOrigin::Main,
+                &expr_mod.body,
+                semantic,
+                &mut expr_stack,
+                &mut binding_inits,
+            );
+        }
+    }
+    let mut expr_stack = Vec::new();
+    for (idx, entry) in annotations.entries.iter().enumerate() {
+        collect::collect_expr_inits(
+            AnnotationOrigin::SubAst(AnnotationIdx(idx)),
+            entry.parsed.expr(),
+            semantic,
+            &mut expr_stack,
+            &mut binding_inits,
+        );
+    }
+    let primary_bids: Vec<BindingIdx> =
+        semantic.symbols.iter().map(|sym| sym.primary_bid).collect();
+    let stability: Vec<BindingStability> = semantic
+        .symbols
+        .iter()
+        .map(|sym| {
+            if sym.additional_len == 0 && sym.writes.0 == 0 && sym.undeleted == Flag::Raised {
+                BindingStability::Stable
+            } else {
+                BindingStability::Unstable
+            }
+        })
+        .collect();
+    let resolve_qual = |chain: &QualChain| -> QualMatch {
+        let head_key = SemanticTarget {
+            span: chain.head,
+            kind: RuffNodeKind::ExprName,
+        };
+        let Some(&occ) = semantic.occurrences.get(&head_key) else {
+            return QualMatch::Absent;
+        };
+        if occ.qual_prefix == QualPrefix::NONE {
+            return QualMatch::Absent;
+        }
+        let attr_refs: Vec<&str> = chain.attrs.iter().map(CompactString::as_str).collect();
+        semantic_qual::format_chain_with_prefix(
+            occ.qual_prefix,
+            chain.head_name.as_str(),
+            &attr_refs,
+            &semantic.import_prefixes,
+        )
+    };
+    let occ_symbol = |span: ScopedSpan| -> SymbolLookup {
+        let key = SemanticTarget {
+            span,
+            kind: RuffNodeKind::ExprName,
+        };
+        match semantic.occurrences.get(&key) {
+            Some(occ) if occ.res_kind == FinalResKind::Symbol => {
+                SymbolLookup::Found(SymbolIdx(occ.symbol))
+            }
+            Some(_) | None => SymbolLookup::Absent,
+        }
+    };
     let count = primary_bids.len();
     let mut resolved = Vec::with_capacity(count);
     for idx in 0..count {
-        let target = resolve_symbol_target(
-            SymbolIdx(idx),
-            primary_bids,
-            stability,
-            binding_inits,
-            resolve_qual,
-            occ_symbol,
-        );
-        resolved.push(target);
+        let sym = SymbolIdx(u32::try_from(idx).unwrap_or(u32::MAX));
+        resolved.push(resolve_symbol_target(
+            sym,
+            &primary_bids,
+            &stability,
+            &binding_inits,
+            &resolve_qual,
+            &occ_symbol,
+        ));
     }
     resolved
 }
@@ -262,14 +279,15 @@ fn resolve_symbol_target(
     resolve_qual: &impl Fn(&QualChain) -> QualMatch,
     occ_symbol: &impl Fn(ScopedSpan) -> SymbolLookup,
 ) -> ResolvedBindingTarget {
-    let mut seen = [SymbolIdx(usize::MAX); MAX_TARGET_HOPS];
+    let mut seen = [SymbolIdx(u32::MAX); MAX_TARGET_HOPS];
     let mut seen_len = 0_usize;
     let mut cur = start_sym;
     let mut expect = TargetExpectation::Any;
     let mut call_fallback = DirectFallback::None;
 
     let outcome = loop {
-        if stability.get(cur.0).copied() != Some(BindingStability::Stable) {
+        let cur_idx = usize::try_from(cur.0).unwrap_or(usize::MAX);
+        if stability.get(cur_idx).copied() != Some(BindingStability::Stable) {
             break fallback_outcome(call_fallback);
         }
         if seen
@@ -284,7 +302,7 @@ fn resolve_symbol_target(
         *slot = cur;
         seen_len += 1;
 
-        let Some(&bid) = primary_bids.get(cur.0) else {
+        let Some(&bid) = primary_bids.get(cur_idx) else {
             break fallback_outcome(call_fallback);
         };
         let Some(init) = binding_inits.get(&bid) else {
@@ -309,13 +327,16 @@ fn resolve_symbol_target(
                 }
                 if let SymbolLookup::Found(next_sym) = occ_symbol(*rhs)
                     && next_sym != cur
-                    && stability.get(next_sym.0).copied() == Some(BindingStability::Stable)
-                    && primary_bids
-                        .get(next_sym.0)
-                        .is_some_and(|next_bid| binding_inits.contains_key(next_bid))
                 {
-                    cur = next_sym;
-                    continue;
+                    let next_idx = usize::try_from(next_sym.0).unwrap_or(usize::MAX);
+                    if stability.get(next_idx).copied() == Some(BindingStability::Stable)
+                        && primary_bids
+                            .get(next_idx)
+                            .is_some_and(|next_bid| binding_inits.contains_key(next_bid))
+                    {
+                        cur = next_sym;
+                        continue;
+                    }
                 }
                 break match direct_name {
                     DirectName::Ident(text) => ChainOutcome::Borrowed(text),

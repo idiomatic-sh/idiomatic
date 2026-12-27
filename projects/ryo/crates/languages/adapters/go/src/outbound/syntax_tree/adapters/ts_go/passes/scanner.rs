@@ -43,10 +43,69 @@ fn skip_interpreted_string(bytes: &[u8], start: BytePos) -> BytePos {
     BytePos(bytes.len())
 }
 
+/// Bitmask with `0x01` in every lane of a 64-bit SWAR word.
+const SWAR_LO: u64 = 0x0101_0101_0101_0101_u64;
+/// Bitmask with `0x80` in every lane of a 64-bit SWAR word.
+const SWAR_HI: u64 = 0x8080_8080_8080_8080_u64;
+/// Replicated `/` byte across 8 lanes.
+const WORD_SLASH: u64 = 0x2f2f_2f2f_2f2f_2f2f_u64;
+/// Replicated `"` byte across 8 lanes.
+const WORD_DQUOTE: u64 = 0x2222_2222_2222_2222_u64;
+/// Replicated `` ` `` byte across 8 lanes.
+const WORD_BQUOTE: u64 = 0x6060_6060_6060_6060_u64;
+/// Replicated `'` byte across 8 lanes.
+const WORD_SQUOTE: u64 = 0x2727_2727_2727_2727_u64;
+/// Replicated `\n` byte across 8 lanes.
+const WORD_NEWLINE: u64 = 0x0a0a_0a0a_0a0a_0a0a_u64;
+
+/// Non-zero when any byte lane in `word` is `0x00`.
+#[inline]
+const fn has_zero_byte(word: u64) -> u64 {
+    word.wrapping_sub(SWAR_LO) & !word & SWAR_HI
+}
+
+/// Advance `pos` past contiguous plain bytes containing none of `/`, `"`, `` ` ``, or `'`.
+#[inline]
+fn skip_plain_comment_bytes(bytes: &[u8], mut pos: usize) -> usize {
+    while let Some(chunk) = bytes.get(pos..pos.saturating_add(8_usize)) {
+        let Ok(arr) = <[u8; 8]>::try_from(chunk) else {
+            break;
+        };
+        let word = u64::from_le_bytes(arr);
+        let hit = has_zero_byte(word ^ WORD_SLASH)
+            | has_zero_byte(word ^ WORD_DQUOTE)
+            | has_zero_byte(word ^ WORD_BQUOTE)
+            | has_zero_byte(word ^ WORD_SQUOTE);
+        if hit != 0_u64 {
+            let offset = usize::try_from(hit.trailing_zeros() / 8_u32).unwrap_or(0_usize);
+            return pos.saturating_add(offset);
+        }
+        pos = pos.saturating_add(8_usize);
+    }
+    pos
+}
+
+/// Advance `pos` past contiguous bytes not equal to `target` using 8-byte SWAR chunks.
+#[inline]
+fn skip_until_byte_swar(bytes: &[u8], mut pos: usize, target_word: u64) -> usize {
+    while let Some(chunk) = bytes.get(pos..pos.saturating_add(8_usize)) {
+        let Ok(arr) = <[u8; 8]>::try_from(chunk) else {
+            break;
+        };
+        let hit = has_zero_byte(u64::from_le_bytes(arr) ^ target_word);
+        if hit != 0_u64 {
+            let offset = usize::try_from(hit.trailing_zeros() / 8_u32).unwrap_or(0_usize);
+            return pos.saturating_add(offset);
+        }
+        pos = pos.saturating_add(8_usize);
+    }
+    pos
+}
+
 /// Scan a Go raw string literal starting at the opening `` ` `` byte.
 #[inline]
 fn skip_raw_string(bytes: &[u8], start: BytePos) -> BytePos {
-    let mut pos = start.0.saturating_add(1_usize);
+    let mut pos = skip_until_byte_swar(bytes, start.0.saturating_add(1_usize), WORD_BQUOTE);
     while let Some(&byte) = bytes.get(pos) {
         if byte == b'`' {
             return BytePos(pos.saturating_add(1_usize));
@@ -78,7 +137,7 @@ fn skip_rune_literal(bytes: &[u8], start: BytePos) -> BytePos {
 /// Scan a Go line comment starting at `//` and return the index of `\n` or EOF.
 #[inline]
 fn skip_line_comment(bytes: &[u8], start: BytePos) -> BytePos {
-    let mut pos = start.0.saturating_add(2_usize);
+    let mut pos = skip_until_byte_swar(bytes, start.0.saturating_add(2_usize), WORD_NEWLINE);
     while let Some(&byte) = bytes.get(pos) {
         if byte == b'\n' {
             return BytePos(pos);
@@ -101,10 +160,13 @@ fn skip_block_comment(bytes: &[u8], start: BytePos) -> BytePos {
     BytePos(bytes.len())
 }
 
-/// Collect every Go line (`//`) and block (`/*...*/`) comment in source byte order directly from UTF-8 bytes.
-pub(in super::super) fn collect_comments(source: SourceText<'_>, bom: Offset) -> Box<[RawComment]> {
+/// Collect every Go line (`//`) and block (`/*...*/`) comment in source byte order into `out`.
+pub(in super::super) fn collect_comments_into(
+    source: SourceText<'_>,
+    bom: Offset,
+    out: &mut Vec<RawComment>,
+) {
     let bytes = source.0.as_bytes();
-    let mut out = Vec::new();
     let mut pos = 0_usize;
 
     while let Some(&byte) = bytes.get(pos) {
@@ -157,14 +219,12 @@ pub(in super::super) fn collect_comments(source: SourceText<'_>, bom: Offset) ->
                     out.push(RawComment { span, body });
                     pos = end;
                 } else {
-                    pos = pos.saturating_add(1_usize);
+                    pos = skip_plain_comment_bytes(bytes, pos.saturating_add(1_usize));
                 }
             }
-            _ => pos = pos.saturating_add(1_usize),
+            _ => pos = skip_plain_comment_bytes(bytes, pos.saturating_add(1_usize)),
         }
     }
-
-    out.into_boxed_slice()
 }
 
 /// Set one `Token` bit inside the compact 128-bit lexical token accumulator.

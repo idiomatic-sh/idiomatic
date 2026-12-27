@@ -1,7 +1,8 @@
 //! Monotonic span-descent node locator with per-file cache for O(1) repeated semantic edge lookups.
 
 use super::super::types::{
-    AnnotationOrigin, ParentNode, PyNode, ScopedSpan, SpanKey, StringAnnotations, StringContext,
+    AnnotationOrigin, PackedOrigin, ParentNode, PyNode, ScopedSpan, SpanKey, StringAnnotations,
+    StringContext,
 };
 use super::children;
 use super::semantic_types::SemanticTarget;
@@ -255,9 +256,10 @@ where
     S: AncestorSink<'ast>,
 {
     let mut cur = start_node;
+    let want_origin = target.span.origin.unpack();
     loop {
         let cur_span = raw_span(cur, source_len);
-        if cur.origin == target.span.origin
+        if cur.origin == want_origin
             && cur_span == target.span.span
             && cur.ast.kind() == target.kind
         {
@@ -281,7 +283,7 @@ fn find_covering_child<'ast>(
     source_len: Offset,
     target: SemanticTarget,
 ) -> NodeLookup<PyNode<'ast>> {
-    let want_origin = target.span.origin;
+    let want_origin = target.span.origin.unpack();
     let want_start = target.span.span.start;
     let want_end = target.span.span.end;
     let nodes = kids.nodes.as_ref();
@@ -375,7 +377,7 @@ where
             }
             CacheLookup::Miss => {}
         }
-        match cur_target.span.origin {
+        match cur_target.span.origin.unpack() {
             AnnotationOrigin::Main => break,
             AnnotationOrigin::SubAst(idx) => {
                 let Some(entry) = annotations.entries.get(idx.0) else {
@@ -385,7 +387,7 @@ where
                 };
                 let lit_target = SemanticTarget {
                     span: ScopedSpan {
-                        origin: entry.parent_origin,
+                        origin: PackedOrigin::from_origin(entry.parent_origin),
                         span: SpanKey::from(entry.parent_span),
                     },
                     kind: RuffNodeKind::ExprStringLiteral,
@@ -398,7 +400,7 @@ where
 
     let mut resolved = base_start;
     while let Some(step_target) = pending.pop() {
-        let start_node = match step_target.span.origin {
+        let start_node = match step_target.span.origin.unpack() {
             AnnotationOrigin::Main => root,
             AnnotationOrigin::SubAst(idx) => {
                 let NodeLookup::Found(lit_node) = resolved else {

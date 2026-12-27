@@ -374,6 +374,67 @@ where
     Ok(step_out)
 }
 
+/// Return `Flag::Raised` when a child of kind `child_kind` can match `spec.kinds` or `spec.through`.
+#[inline]
+fn child_kind_may_match(spec: &ChildAxisData, child_kind: ryo_language::KindBits) -> Flag {
+    if local::kind_filter_matches(&spec.kinds, child_kind) == Flag::Raised {
+        return Flag::Raised;
+    }
+    match &spec.through {
+        CompiledChildThrough::Direct => Flag::Lowered,
+        CompiledChildThrough::Through(wrapper) => {
+            if child_kind == wrapper.kind {
+                Flag::Raised
+            } else {
+                Flag::Lowered
+            }
+        }
+        CompiledChildThrough::ThroughAny(branches) => {
+            if branches.iter().any(|branch| branch.kind == child_kind) {
+                Flag::Raised
+            } else {
+                Flag::Lowered
+            }
+        }
+    }
+}
+
+/// Fast-path evaluation of a singleton `FieldChild::Single(child)` without buffer allocation.
+#[inline]
+fn exec_single_field_child<Owner, T>(
+    session_svc: &mut MatcherSessionService<'_, Owner, T>,
+    run: &mut VmRun<'_, '_, T::Node>,
+    child: T::Node,
+    spec: &ChildAxisData,
+    sess: &mut AxisSession,
+) -> Result<AxisStep, WalkError>
+where
+    Owner: MatcherServicePort,
+    T: SyntaxTreeServicePort,
+{
+    let child_kind = session_svc.tree.node_kind(child);
+    if child_kind_may_match(spec, child_kind) == Flag::Lowered {
+        return Ok(AxisStep::More);
+    }
+    let child_facts = session_svc.tree.node(child);
+    let ctx = ThroughCtx {
+        kinds: &spec.kinds,
+        through: &spec.through,
+        anc: spec.anc,
+        field_idx: Count(0),
+    };
+    eval_through(
+        session_svc,
+        run,
+        ChildNodeItem {
+            node: child,
+            facts: child_facts,
+        },
+        ctx,
+        sess,
+    )
+}
+
 /// Traverse direct child AST nodes (`MatchElement::Node`).
 fn exec_child_nodes<Owner, T>(
     session_svc: &mut MatcherSessionService<'_, Owner, T>,
@@ -400,29 +461,14 @@ where
         match session_svc.tree.field_child(owner_node, field_code) {
             FieldChild::Absent => return Ok(AxisStep::More),
             FieldChild::Single(child) => {
-                let child_facts = session_svc.tree.node(child);
-                let ctx = ThroughCtx {
-                    kinds: &spec.kinds,
-                    through: &spec.through,
-                    anc: spec.anc,
-                    field_idx: Count(0),
-                };
-                return eval_through(
-                    session_svc,
-                    run,
-                    ChildNodeItem {
-                        node: child,
-                        facts: child_facts,
-                    },
-                    ctx,
-                    sess,
-                );
+                return exec_single_field_child(session_svc, run, child, spec, sess);
             }
             FieldChild::Multiple => {}
         }
     }
     let field_direct =
         spec.pos_filter == SibPosFilter::Any && matches!(spec.field, FieldScope::Field(_));
+    let skip_field_check = field_direct || matches!(spec.field, FieldScope::Any);
     let node_base = session_svc.state.nodes_buf.len();
     if field_direct && let FieldScope::Field(field_code) = spec.field {
         session_svc
@@ -440,15 +486,29 @@ where
         let Some(&child) = session_svc.state.nodes_buf.get(node_base + offset) else {
             break;
         };
-        let child_facts = session_svc.tree.node(child);
-        if !field_direct && field_allows(spec.field, child_facts.field) == Flag::Lowered {
-            continue;
-        }
-        let field_idx = Count(field_pos);
-        field_pos += 1;
-        if (req_prev && offset == 0) || (req_next && offset + 1 == len) {
-            continue;
-        }
+        let (field_idx, child_facts) = if skip_field_check {
+            let idx = Count(field_pos);
+            field_pos += 1;
+            if (req_prev && offset == 0) || (req_next && offset + 1 == len) {
+                continue;
+            }
+            let child_kind = session_svc.tree.node_kind(child);
+            if child_kind_may_match(spec, child_kind) == Flag::Lowered {
+                continue;
+            }
+            (idx, session_svc.tree.node(child))
+        } else {
+            let facts = session_svc.tree.node(child);
+            if field_allows(spec.field, facts.field) == Flag::Lowered {
+                continue;
+            }
+            let idx = Count(field_pos);
+            field_pos += 1;
+            if (req_prev && offset == 0) || (req_next && offset + 1 == len) {
+                continue;
+            }
+            (idx, facts)
+        };
         let ctx = ThroughCtx {
             kinds: &spec.kinds,
             through: &spec.through,

@@ -1,23 +1,24 @@
 //! Read-only `SyntaxTreeServicePort` and preorder walk view over `ruff_python_parser::Parsed<Mod>`.
 
 use super::super::passes::annotations;
+use super::super::passes::binding_target::{self, ResolvedBindingTarget};
 use super::super::passes::semantic::PySemantic;
-use super::super::passes::semantic_types::{SemanticAnchor, SemanticTarget};
+use super::super::passes::semantic_types::{SemanticAnchor, SemanticScratch, SemanticTarget};
 use super::super::passes::{
     children, facts, field_child, locate, symtable_check, token_masks, tokens, walk,
 };
 use super::super::schemas;
 use super::super::types::{
     AnnotationLookup, AnnotationOrigin, AnnotationSource, FactBytesLookup, ManifestDiagnostic,
-    ParentNode, PyInterestTable, PyNode, RuffTreeInput, ScopedSpan, SourceText, SpanKey,
-    StringAnnotations, StringContext, TokenKindMasks, TokenScratch,
+    PackedOrigin, ParentNode, PyInterestTable, PyNode, RuffTreeInput, ScopedSpan, SourceText,
+    SpanKey, StringAnnotations, StringContext, TokenKindMasks, TokenScratch,
 };
 use super::TreePoint;
 use crate::domain::labels::types::Field;
 use crate::domain::node::interface::NodeServicePort;
 use crate::domain::syntax::types::{self as syntax_types, Kind};
 use crate::domain::tokens::types::Token;
-use core::cell::{OnceCell, RefCell};
+use core::cell::{Cell, OnceCell, RefCell};
 use ruff_python_ast::token::Token as RuffToken;
 use ruff_python_ast::{AnyNodeRef, Mod, PythonVersion};
 use ruff_python_parser::Parsed;
@@ -57,12 +58,18 @@ pub(super) struct RuffTreeReader<'ast, I> {
     token_kinds: OnceCell<TokenKindMasks>,
     /// Lazily materialized file comments in byte order.
     comments: OnceCell<Box<[RawComment]>>,
-    /// Lazily built unified `ruff_python_semantic` scope, binding, and qualified-name tables.
-    semantic: OnceCell<PySemantic>,
-    /// Reusable per-file scratch buffers for direct token queries.
-    pub(super) token_scratch: RefCell<TokenScratch>,
+    /// Raised once `semantic` has been populated for this file.
+    semantic_built: Cell<Flag>,
+    /// Borrowed worker-local unified Python semantic tables (reused across files).
+    semantic: RefCell<&'ast mut PySemantic>,
+    /// Borrowed worker-local transient semantic-driver scratch (reused across files).
+    semantic_scratch: RefCell<&'ast mut SemanticScratch>,
+    /// Borrowed worker-local token CSR scratch buffers (reused across files).
+    pub(super) token_scratch: RefCell<&'ast mut TokenScratch>,
     /// Per-file memoized target cache for `semantic_edge` span descent.
     locate_cache: RefCell<locate::LocateCache<'ast>>,
+    /// Lazily materialized `SyntaxProperty::BindingTarget` table (only built when queried).
+    binding_targets: OnceCell<Vec<ResolvedBindingTarget>>,
 }
 
 impl<'ast, I, G: NodeServicePort> From<RuffTreeInput<'ast, I, G>> for RuffTreeReader<'ast, I> {
@@ -80,14 +87,12 @@ impl<'ast, I, G: NodeServicePort> From<RuffTreeInput<'ast, I, G>> for RuffTreeRe
             instruments: input.instruments,
             token_kinds: OnceCell::new(),
             comments: OnceCell::new(),
-            semantic: OnceCell::new(),
-            token_scratch: RefCell::new(TokenScratch {
-                child_spans: Vec::new(),
-                merged_spans: Vec::new(),
-                csr_offsets: Vec::new(),
-                csr_spans: Vec::new(),
-            }),
+            semantic_built: Cell::new(Flag::Lowered),
+            semantic: RefCell::new(&mut input.storage.semantic),
+            semantic_scratch: RefCell::new(&mut input.storage.semantic_scratch),
+            token_scratch: RefCell::new(&mut input.storage.token_scratch),
             locate_cache: RefCell::new(locate::LocateCache::empty()),
+            binding_targets: OnceCell::new(),
         }
     }
 }
@@ -139,7 +144,7 @@ impl<'ast, I> RuffTreeReader<'ast, I> {
     fn node_target(&self, node: PyNode<'ast>) -> SemanticTarget {
         SemanticTarget {
             span: ScopedSpan {
-                origin: node.origin,
+                origin: PackedOrigin::from_origin(node.origin),
                 span: SpanKey::from(self.raw_node_span(node)),
             },
             kind: node.ast.kind(),
@@ -192,21 +197,36 @@ impl<'ast, I> RuffTreeReader<'ast, I> {
         }
     }
 
-    /// Lazily build or return the unified `PySemantic` tables for this file.
-    fn semantic_table(&self) -> &PySemantic
+    /// Ensure the reusable `PySemantic` tables are populated for this file.
+    #[inline]
+    fn ensure_semantic(&self)
     where
         I: Instruments,
     {
-        self.semantic.get_or_init(|| {
-            self.instruments.measure(TreePoint::Semantic.into(), || {
-                PySemantic::build(
-                    self.parsed.syntax(),
-                    self.source_type,
-                    self.target_version,
-                    self.annotations,
-                )
-            })
-        })
+        if self.semantic_built.get() == Flag::Lowered {
+            self.build_semantic_cold();
+        }
+    }
+
+    /// Cold path building `PySemantic` in place inside the worker-local `RuffTreeStorage`.
+    #[cold]
+    fn build_semantic_cold(&self)
+    where
+        I: Instruments,
+    {
+        self.instruments.measure(TreePoint::Semantic.into(), || {
+            let mut sem = self.semantic.borrow_mut();
+            let mut scratch = self.semantic_scratch.borrow_mut();
+            PySemantic::build_into(
+                self.parsed.syntax(),
+                self.source_type,
+                self.target_version,
+                self.annotations,
+                &mut scratch,
+                &mut sem,
+            );
+        });
+        self.semantic_built.set(Flag::Raised);
     }
 }
 
@@ -304,8 +324,9 @@ where
             ) {
                 return Ok(FactBytesMatch::Absent);
             }
+            self.ensure_semantic();
             return Ok(
-                match self.semantic_table().with_qualified_name_bytes(
+                match self.semantic.borrow().with_qualified_name_bytes(
                     node.ast,
                     node.origin,
                     inspect,
@@ -316,9 +337,11 @@ where
             );
         }
         if property == SyntaxProperty::BindingKind {
+            self.ensure_semantic();
             return Ok(
                 match self
-                    .semantic_table()
+                    .semantic
+                    .borrow()
                     .with_binding_kind_bytes(self.node_target(node), inspect)
                 {
                     FactBytesLookup::Found(value) => FactBytesMatch::Found(value),
@@ -491,7 +514,19 @@ where
             ) {
                 return Ok(SyntaxValue::Absent);
             }
-            return Ok(self.semantic_table().qualified_name(node.ast, node.origin));
+            self.ensure_semantic();
+            return Ok(self.semantic.borrow().qualified_name(node.ast, node.origin));
+        }
+        if property == SyntaxProperty::BindingTarget {
+            self.ensure_semantic();
+            let targets = self.binding_targets.get_or_init(|| {
+                let sem = self.semantic.borrow();
+                binding_target::build_lazy_targets(self.parsed.syntax(), self.annotations, &sem)
+            });
+            return Ok(self
+                .semantic
+                .borrow()
+                .query_binding_target(self.node_target(node), targets));
         }
         if matches!(
             property,
@@ -504,11 +539,12 @@ where
                 | SyntaxProperty::BindingDepth
                 | SyntaxProperty::BindingWrites
                 | SyntaxProperty::BindingDeclaration
-                | SyntaxProperty::BindingTarget
                 | SyntaxProperty::ScopeId
         ) {
+            self.ensure_semantic();
             return Ok(self
-                .semantic_table()
+                .semantic
+                .borrow()
                 .query(self.node_target(node), property));
         }
         facts::node_fact(node.ast, self.node_source(node), property)
@@ -599,8 +635,10 @@ where
     }
 
     fn semantic_edge(&self, node: Self::Node, edge: SemanticEdge) -> NodeLookup<Self::Node> {
+        self.ensure_semantic();
         let SemanticAnchor::Found(target) = self
-            .semantic_table()
+            .semantic
+            .borrow()
             .semantic_anchor(self.node_target(node), edge)
         else {
             return NodeLookup::Absent;
@@ -621,8 +659,10 @@ where
         edge: SemanticEdge,
         ancestors: &mut Vec<Self::Node>,
     ) -> NodeLookup<Self::Node> {
+        self.ensure_semantic();
         let SemanticAnchor::Found(target) = self
-            .semantic_table()
+            .semantic
+            .borrow()
             .semantic_anchor(self.node_target(node), edge)
         else {
             return NodeLookup::Absent;
@@ -640,8 +680,10 @@ where
 
     #[inline]
     fn has_semantic_edge(&self, node: Self::Node, edge: SemanticEdge) -> Flag {
+        self.ensure_semantic();
         match self
-            .semantic_table()
+            .semantic
+            .borrow()
             .semantic_anchor(self.node_target(node), edge)
         {
             SemanticAnchor::Found(_) => Flag::Raised,

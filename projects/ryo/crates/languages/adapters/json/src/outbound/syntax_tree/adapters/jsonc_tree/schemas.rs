@@ -1,19 +1,36 @@
-//! Pure span conversion, `jsonc_parser` options, and dialect validation helpers.
+//! Pure span conversion, flat-node mapping, and scanner option helpers for `jsonc_tree`.
 
-use super::types::{JsonInner, JsonNode, SourceText};
+use super::types::{FlatField, FlatJsonNode, FlatKind, JsonNode};
+use crate::domain::fields::types::Field;
 use crate::domain::nodes::types::Node;
+#[cfg(test)]
 use crate::domain::syntax::types::JsonDialect;
-use jsonc_parser::ast::Value;
-use jsonc_parser::common::{Range, Ranged as _};
-use jsonc_parser::{CollectOptions, CommentCollectionStrategy, ParseOptions, ScannerOptions};
+use crate::domain::syntax::types::{self as syntax_types, Kind};
+use jsonc_parser::ScannerOptions;
+use jsonc_parser::common::Range;
+#[cfg(test)]
+use jsonc_parser::{CollectOptions, CommentCollectionStrategy, ParseOptions};
+#[cfg(test)]
 use ryo_language::walk::concepts::syntax_tree::schema::SiblingEdges;
-use ryo_language::{ByteSpan, Flag, Offset};
+use ryo_language::{ByteSpan, FieldCode, Flag, KindBits, Offset};
 
 /// Convert a `usize` byte offset into a saturating `Offset` shifted by `bom`.
 #[inline]
 pub(super) fn to_offset(byte_pos: usize, bom: Offset) -> Offset {
     let local = u32::try_from(byte_pos).unwrap_or(u32::MAX);
     Offset::from(u32::from(bom).saturating_add(local))
+}
+
+/// Convert a `u32` post-BOM byte offset into a saturating `Offset` shifted by `bom`.
+#[inline]
+pub(super) const fn u32_to_offset(byte_pos: u32, bom: Offset) -> Offset {
+    Offset(bom.0.saturating_add(byte_pos))
+}
+
+/// Convert a `u32` node index or byte offset into `usize`.
+#[inline]
+pub(super) fn u32_to_usize(value: u32) -> usize {
+    usize::try_from(value).unwrap_or(usize::MAX)
 }
 
 /// Raw `jsonc_parser` byte range paired with the file's leading BOM offset.
@@ -40,6 +57,7 @@ pub(super) fn range_span(range: Range, bom: Offset) -> ByteSpan {
 }
 
 /// Compute `SiblingEdges` for an element at `index` inside a sequence of length `len`.
+#[cfg(test)]
 #[inline]
 pub(super) const fn sibling_edges_at(index: usize, len: usize) -> SiblingEdges {
     let has_prev = index > 0_usize;
@@ -52,56 +70,84 @@ pub(super) const fn sibling_edges_at(index: usize, len: usize) -> SiblingEdges {
     }
 }
 
-/// Resolve the AST `Node` kind of a `JsonNode`.
+/// Convert compact `FlatKind` to domain `Node`.
 #[inline]
-pub(super) const fn node_kind(node: JsonNode<'_>) -> Node {
-    match node.inner {
-        JsonInner::Root => Node::JsonText,
-        JsonInner::Member(_) => Node::Member,
-        JsonInner::PropName(_) => Node::String,
-        JsonInner::Value(value) => match value {
-            Value::Object(_) => Node::Object,
-            Value::Array(_) => Node::Array,
-            Value::StringLit(_) => Node::String,
-            Value::NumberLit(_) => Node::Number,
-            Value::BooleanLit(_) => Node::Boolean,
-            Value::NullKeyword(_) => Node::Null,
-        },
+pub(super) const fn flat_to_node(kind: FlatKind) -> Node {
+    match kind {
+        FlatKind::JsonText => Node::JsonText,
+        FlatKind::Object => Node::Object,
+        FlatKind::Member => Node::Member,
+        FlatKind::Array => Node::Array,
+        FlatKind::String => Node::String,
+        FlatKind::Number => Node::Number,
+        FlatKind::Boolean => Node::Boolean,
+        FlatKind::Null => Node::Null,
     }
 }
 
-/// Whether `node` is guaranteed to have zero direct child AST productions.
+/// Convert compact `FlatKind` directly to vocabulary `KindBits`.
 #[inline]
-pub(super) const fn is_leaf(node: JsonNode<'_>) -> Flag {
-    match node.inner {
-        JsonInner::PropName(_)
-        | JsonInner::Value(
-            Value::StringLit(_)
-            | Value::NumberLit(_)
-            | Value::BooleanLit(_)
-            | Value::NullKeyword(_),
-        ) => Flag::Raised,
-        JsonInner::Root
-        | JsonInner::Member(_)
-        | JsonInner::Value(Value::Object(_) | Value::Array(_)) => Flag::Lowered,
+pub(super) fn flat_kind_bits(kind: FlatKind) -> KindBits {
+    syntax_types::kind_bits(Kind::Node(flat_to_node(kind)))
+}
+
+/// Convert compact `FlatField` to vocabulary `FieldCode`.
+#[inline]
+pub(super) fn flat_field_code(field: FlatField) -> FieldCode {
+    match field {
+        FlatField::None => FieldCode::NO_FIELD,
+        FlatField::Name => FieldCode::from(Field::Name),
+        FlatField::Value => FieldCode::from(Field::Value),
+    }
+}
+
+/// Whether `kind` is guaranteed to have zero direct child AST productions.
+#[inline]
+pub(super) const fn flat_is_leaf(kind: FlatKind) -> Flag {
+    match kind {
+        FlatKind::String | FlatKind::Number | FlatKind::Boolean | FlatKind::Null => Flag::Raised,
+        FlatKind::JsonText | FlatKind::Object | FlatKind::Member | FlatKind::Array => Flag::Lowered,
+    }
+}
+
+/// Half-open UTF-8 byte span of `flat` in original file coordinates.
+#[inline]
+pub(super) const fn flat_node_span(
+    flat: FlatJsonNode,
+    bom: Offset,
+    source_len: Offset,
+) -> ByteSpan {
+    if matches!(flat.kind, FlatKind::JsonText) {
+        return ByteSpan {
+            start: Offset(0_u32),
+            end: source_len,
+        };
+    }
+    ByteSpan {
+        start: u32_to_offset(flat.start, bom),
+        end: u32_to_offset(flat.end, bom),
     }
 }
 
 /// Half-open UTF-8 byte span of `node` in original file coordinates.
 #[inline]
-pub(super) fn node_span(node: JsonNode<'_>, bom: Offset, source_len: Offset) -> ByteSpan {
-    match node.inner {
-        JsonInner::Root => ByteSpan {
+pub(super) fn node_span(
+    nodes: &[FlatJsonNode],
+    node: JsonNode,
+    bom: Offset,
+    source_len: Offset,
+) -> ByteSpan {
+    nodes.get(u32_to_usize(node.0)).map_or(
+        ByteSpan {
             start: Offset::from(0_u32),
-            end: source_len,
+            end: Offset::from(0_u32),
         },
-        JsonInner::Value(value) => range_span(value.range(), bom),
-        JsonInner::Member(prop) => range_span(prop.range(), bom),
-        JsonInner::PropName(name) => range_span(name.range(), bom),
-    }
+        |&flat| flat_node_span(flat, bom, source_len),
+    )
 }
 
 /// Build `jsonc_parser::ParseOptions` matching `dialect`.
+#[cfg(test)]
 pub(super) const fn parse_options(dialect: JsonDialect) -> ParseOptions {
     let allow_jsonc = matches!(dialect, JsonDialect::Jsonc);
     ParseOptions {
@@ -119,6 +165,7 @@ pub(super) const fn parse_options(dialect: JsonDialect) -> ParseOptions {
 }
 
 /// Build `jsonc_parser::CollectOptions` performing zero eager token or comment capture.
+#[cfg(test)]
 pub(super) const fn collect_options() -> CollectOptions {
     CollectOptions {
         comments: CommentCollectionStrategy::Off,
@@ -135,57 +182,6 @@ pub(super) const fn scanner_options() -> ScannerOptions {
         allow_bare_decimal_point_numbers: false,
         allow_non_finite_numbers: false,
         allow_extended_string_escapes: false,
-    }
-}
-
-/// Check all object property names for control characters and queue property values onto `stack`.
-fn push_object_controls<'a>(
-    properties: &'a [jsonc_parser::ast::ObjectProp<'a>],
-    source: SourceText<'_>,
-    bom: Offset,
-    out: &mut Vec<ByteSpan>,
-    stack: &mut Vec<&'a Value<'a>>,
-) {
-    for prop in properties {
-        check_string_controls(prop.name.range(), source, bom, out);
-        stack.push(&prop.value);
-    }
-}
-
-/// Scan the parsed AST for unescaped ASCII control characters inside string literals.
-pub(super) fn collect_control_char_errors(
-    root: &Value<'_>,
-    source: SourceText<'_>,
-    bom: Offset,
-    out: &mut Vec<ByteSpan>,
-) {
-    let mut stack = vec![root];
-    while let Some(value) = stack.pop() {
-        match value {
-            Value::StringLit(lit) => check_string_controls(lit.range, source, bom, out),
-            Value::Object(obj) => {
-                push_object_controls(&obj.properties, source, bom, out, &mut stack);
-            }
-            Value::Array(arr) => stack.extend(arr.elements.iter()),
-            Value::NumberLit(_) | Value::BooleanLit(_) | Value::NullKeyword(_) => {}
-        }
-    }
-}
-
-/// Record a diagnostic span if a raw string literal contains an unescaped ASCII control byte.
-fn check_string_controls(
-    range: Range,
-    source: SourceText<'_>,
-    bom: Offset,
-    out: &mut Vec<ByteSpan>,
-) {
-    let raw = source.0.get(range.start..range.end).unwrap_or_default();
-    if let Some(pos) = raw.bytes().position(|byte| byte < b' ') {
-        let at = range.start.saturating_add(pos);
-        out.push(ByteSpan {
-            start: to_offset(at, bom),
-            end: to_offset(at.saturating_add(1_usize), bom),
-        });
     }
 }
 

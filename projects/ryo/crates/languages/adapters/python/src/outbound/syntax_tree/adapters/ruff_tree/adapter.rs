@@ -3,7 +3,7 @@
 mod reader;
 
 use self::reader::RuffTreeReader;
-use super::constants::{CHILD_SPANS_SOFT_CAP, EMPTY_SOURCE, STUB_EXTENSION};
+use super::constants::{EMPTY_SOURCE, STUB_EXTENSION};
 use super::passes::{annotations, facts};
 use super::schemas;
 use super::types::{
@@ -53,17 +53,15 @@ impl From<TreePoint> for PointName {
     }
 }
 
-/// Internal view-binding contract mapping `RuffTreeSessionService` to its borrowed tree view.
-trait SyntaxTreeViewServicePort<'a> {
+/// Internal view-binding contract mapping `SyntaxTreeRuffTreeAdapter` to its borrowed tree view.
+trait SyntaxTreeViewServicePort {
     /// Borrowed read-only syntax tree implementation for one parsed file.
     type View<'ast>: SyntaxTreeServicePort
     where
-        'a: 'ast;
+        Self: 'ast;
 
-    /// Bind one parsed module into the session's associated `SyntaxTreeServicePort`.
-    fn view<'ast>(&self, spec: RuffViewSpec<'ast>) -> Self::View<'ast>
-    where
-        'a: 'ast;
+    /// Bind one parsed module into the adapter's associated `SyntaxTreeServicePort`.
+    fn view<'ast>(&'ast self, spec: RuffViewSpec<'ast>) -> Self::View<'ast>;
 }
 
 /// Zero-shadow-tree Python syntax-tree adapter.
@@ -101,9 +99,7 @@ where
 
     fn storage(&self) -> Self::Storage {
         self.instruments
-            .measure(TreePoint::Storage.into(), || RuffTreeStorage {
-                child_spans: Vec::new(),
-            })
+            .measure(TreePoint::Storage.into(), RuffTreeStorage::new)
     }
 
     fn capabilities(&self) -> ProviderCapabilities {
@@ -151,7 +147,7 @@ impl<'a, I, G, C>
     }
 }
 
-impl<'a, I, G, C> SyntaxTreeViewServicePort<'a> for RuffTreeSessionService<'a, I, G, C>
+impl<I, G> SyntaxTreeViewServicePort for SyntaxTreeRuffTreeAdapter<I, G>
 where
     I: Instruments,
     G: NodeServicePort,
@@ -159,12 +155,9 @@ where
     type View<'ast>
         = RuffTreeReader<'ast, I>
     where
-        'a: 'ast;
+        Self: 'ast;
 
-    fn view<'ast>(&self, spec: RuffViewSpec<'ast>) -> Self::View<'ast>
-    where
-        'a: 'ast,
-    {
+    fn view<'ast>(&'ast self, spec: RuffViewSpec<'ast>) -> Self::View<'ast> {
         Self::View::from(RuffTreeInput {
             parsed: spec.parsed,
             annotations: spec.annotations,
@@ -173,8 +166,9 @@ where
             source_type: spec.source_type,
             target_version: spec.target_version,
             manifest_error: spec.manifest_error,
-            nodes: &self.adapter.nodes,
-            instruments: &self.adapter.instruments,
+            nodes: &self.nodes,
+            instruments: &self.instruments,
+            storage: spec.storage,
         })
     }
 }
@@ -196,7 +190,7 @@ where
         let manifest_error = schemas::validate_pyproject(SourceText(text));
         let parsed = ruff_python_parser::parse_unchecked(EMPTY_SOURCE, options);
         let empty_annotations = annotations::empty();
-        let tree = self.view(RuffViewSpec {
+        let tree = self.adapter.view(RuffViewSpec {
             parsed: &parsed,
             annotations: &empty_annotations,
             source: SourceText(text),
@@ -204,6 +198,7 @@ where
             source_type: ruff_python_ast::PySourceType::Python,
             target_version,
             manifest_error,
+            storage: &mut *self.storage,
         });
         C::Walk::from((&mut *self.consumer, &tree)).run()?;
         Ok(SyntaxAcceptance::Accepted)
@@ -224,10 +219,7 @@ where
         if file.0.as_bytes().contains(&0) {
             return Err(WalkError::Library);
         }
-        self.storage.child_spans.clear();
-        if self.storage.child_spans.capacity() > CHILD_SPANS_SOFT_CAP {
-            self.storage.child_spans.shrink_to(CHILD_SPANS_SOFT_CAP);
-        }
+        self.storage.reset_for_file();
         let kit = &self.adapter.instruments;
         let bytes = <&[u8]>::from(source);
         let source_len = match u32::try_from(bytes.len()) {
@@ -280,7 +272,7 @@ where
                 annotations::collect_module_annotations(parsed.syntax(), SourceText(text.as_ref())),
             )
         };
-        let tree = self.view(RuffViewSpec {
+        let tree = self.adapter.view(RuffViewSpec {
             parsed: &parsed,
             annotations: &string_annotations,
             source: SourceText(text.as_ref()),
@@ -288,6 +280,7 @@ where
             source_type,
             target_version,
             manifest_error: ManifestDiagnostic::Valid,
+            storage: &mut *self.storage,
         });
         C::Walk::from((&mut *self.consumer, &tree)).run()?;
         Ok(SyntaxAcceptance::Accepted)

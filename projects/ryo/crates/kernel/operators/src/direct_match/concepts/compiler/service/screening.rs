@@ -13,7 +13,7 @@ use crate::direct_match::concepts::vm_ir::search::{CompiledByteFinder, CompiledM
 use crate::direct_match::errors::DirectCompileError;
 use crate::direct_match::schema::CompiledClause;
 use crate::direct_match::schema::internal::{
-    ChunkSlot, CompiledEdge, CompiledShape, FinderSlot, LiteralChunk, LiteralScreen,
+    ChunkSlot, CompiledEdge, CompiledShape, LiteralChunk, LiteralLane, LiteralScreen,
     NonAsciiScreen, ScreenId,
 };
 use rustc_hash::FxHashSet;
@@ -184,12 +184,14 @@ pub(super) fn screen_pushed_shape(
     }
 }
 
-/// Precomputed pattern slice, IDs, and local-all bitmask for one chunk.
+/// Precomputed pattern slice, IDs, max pattern length, and local-all bitmask for one chunk.
 struct PreparedChunk<'a> {
     /// Sorted pattern byte slices fed to Aho-Corasick.
     pats: Vec<&'a [u8]>,
     /// Mask of all local pattern bits in this chunk.
     local_all: u64,
+    /// Longest pattern byte length in this chunk (pats are sorted longest-first).
+    max_pat_len: usize,
     /// Interned screening IDs corresponding to `pats`.
     ids: Box<[ScreenId]>,
 }
@@ -205,6 +207,7 @@ fn prepare_chunk<'a>(items: &[ChunkItem<'a>]) -> PreparedChunk<'a> {
             .then_with(|| lhs.bytes.0.cmp(rhs.bytes.0))
             .then_with(|| lhs.id.0.cmp(&rhs.id.0))
     });
+    let max_pat_len = sorted.first().map_or(0, |it| it.bytes.0.len());
     let pats: Vec<&'a [u8]> = sorted.iter().map(|it| it.bytes.0).collect();
     let ids: Vec<ScreenId> = sorted.iter().map(|it| it.id).collect();
     let local_all = if pats.len() >= 64 {
@@ -215,11 +218,12 @@ fn prepare_chunk<'a>(items: &[ChunkItem<'a>]) -> PreparedChunk<'a> {
     PreparedChunk {
         pats,
         local_all,
+        max_pat_len,
         ids: ids.into_boxed_slice(),
     }
 }
 
-/// Builds a case-sensitive standard Aho-Corasick multi-needle chunk for single-pass overlapping scans.
+/// Builds a case-sensitive standard Aho-Corasick multi-needle chunk for SIMD + overlapping scans.
 fn build_chunk_exact(items: &[ChunkItem<'_>]) -> Result<LiteralChunk, DirectCompileError> {
     let prep = prepare_chunk(items);
     let ac = CompiledMultiNeedle::build_standard_case_sensitive(&prep.pats)
@@ -228,11 +232,12 @@ fn build_chunk_exact(items: &[ChunkItem<'_>]) -> Result<LiteralChunk, DirectComp
     Ok(LiteralChunk {
         ac,
         local_all: prep.local_all,
+        max_pat_len: prep.max_pat_len,
         ids: prep.ids,
     })
 }
 
-/// Builds an ASCII case-insensitive standard Aho-Corasick multi-needle chunk for single-pass overlapping scans.
+/// Builds an ASCII case-insensitive standard Aho-Corasick multi-needle chunk for SIMD + overlapping scans.
 fn build_chunk_ci(items: &[ChunkItem<'_>]) -> Result<LiteralChunk, DirectCompileError> {
     let prep = prepare_chunk(items);
     let ac = CompiledMultiNeedle::build_standard_ascii_ci(&prep.pats)
@@ -241,6 +246,7 @@ fn build_chunk_ci(items: &[ChunkItem<'_>]) -> Result<LiteralChunk, DirectCompile
     Ok(LiteralChunk {
         ac,
         local_all: prep.local_all,
+        max_pat_len: prep.max_pat_len,
         ids: prep.ids,
     })
 }
@@ -521,23 +527,35 @@ where
 {
     let mut single_bytes = Vec::new();
     let mut finders = Vec::new();
-    let mut finder_slot = vec![FinderSlot::Absent; kept_needles.len()];
+    let mut lanes = vec![LiteralLane::NonAscii; kept_needles.len()];
     let mut non_ascii = NonAsciiScreen::Absent;
     let mut teddy = Vec::new();
     for (idx, pat) in kept_needles.iter().enumerate() {
         if pat.is_empty() {
             non_ascii = NonAsciiScreen::At(ScreenId(idx));
+            if let Some(lane) = lanes.get_mut(idx) {
+                *lane = LiteralLane::NonAscii;
+            }
             continue;
         }
         let short_common_lower = P::is_short_common_lower(pat);
         if let [only_byte] = pat.as_ref() {
+            let slot = u16::try_from(single_bytes.len())
+                .ok()
+                .ok_or(DirectCompileError::LiteralAutomaton)?;
             single_bytes.push((*only_byte, ScreenId(idx)));
+            if let Some(lane) = lanes.get_mut(idx) {
+                *lane = LiteralLane::SingleByte {
+                    byte: *only_byte,
+                    slot,
+                };
+            }
         } else if pat.len() <= 3 || kept_lazy.contains(&idx) || short_common_lower == Flag::Raised {
             let slot = u32::try_from(finders.len())
                 .ok()
                 .ok_or(DirectCompileError::LiteralAutomaton)?;
-            if let Some(entry) = finder_slot.get_mut(idx) {
-                *entry = FinderSlot::At(slot);
+            if let Some(lane) = lanes.get_mut(idx) {
+                *lane = LiteralLane::Finder(slot);
             }
             finders.push((CompiledByteFinder::new(pat), ScreenId(idx)));
         } else {
@@ -573,6 +591,14 @@ where
             .then_with(|| lhs.bytes.0.cmp(rhs.bytes.0))
             .then_with(|| lhs.id.0.cmp(&rhs.id.0))
     });
+    for (item_idx, it) in teddy.iter().enumerate() {
+        let cidx_u16 = u16::try_from(item_idx / CHUNK_SIZE)
+            .ok()
+            .ok_or(DirectCompileError::LiteralAutomaton)?;
+        if let Some(lane) = lanes.get_mut(it.id.0) {
+            *lane = LiteralLane::Chunk(cidx_u16);
+        }
+    }
     let mut chunks = Vec::new();
     for part in teddy.chunks(CHUNK_SIZE) {
         chunks.push(build_chunk_exact(part)?);
@@ -581,7 +607,7 @@ where
         chunks: chunks.into_boxed_slice(),
         single_bytes: single_bytes.into_boxed_slice(),
         finders: finders.into_boxed_slice(),
-        finder_slot: finder_slot.into_boxed_slice(),
+        lanes: lanes.into_boxed_slice(),
         non_ascii,
         pattern_count: Count(kept_needles.len()),
     })

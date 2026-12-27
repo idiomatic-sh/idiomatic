@@ -1,20 +1,138 @@
-//! Lazy O(depth log N) RFC 6901 JSON Pointer (`QualifiedName`) resolution for JSON/JSONC trees.
+//! Lazy O(N) parent-indexed, O(depth) zero-alloc RFC 6901 JSON Pointer (`QualifiedName`) resolver.
 
+use super::super::constants::{
+    PARSE_STACK_INIT_CAP, SCRATCH_RETAIN_BYTES, SCRATCH_RETAIN_SEGMENTS,
+};
 use super::super::schemas;
-use crate::domain::nodes::types::Node;
-use jsonc_parser::ast::Value;
-use jsonc_parser::common::Ranged as _;
-use ryo_language::{ByteSpan, Offset};
-use std::fmt::Write as _;
+use super::super::types::{EscapePresence, FlatJsonNode, FlatKind, JsonNode, SourceText};
+use super::facts;
+use core::cell::RefCell;
+use core::fmt::Write as _;
+
+/// Parent index and positional child index stored lazily only when `QualifiedName` is queried.
+#[derive(Clone, Copy)]
+struct ParentSlot {
+    /// Preorder index of the direct parent node (`0` for root).
+    parent: u32,
+    /// Zero-based positional index among the parent's direct children.
+    child_index: u32,
+}
+
+/// Active container frame tracked during the single linear O(N) [`ParentTable::build`] scan.
+#[derive(Clone, Copy)]
+struct OpenParent {
+    /// Preorder index of this ancestor node.
+    node_idx: u32,
+    /// Exclusive preorder end index of this ancestor's subtree.
+    subtree_end: u32,
+    /// Count of direct children attached to this ancestor so far.
+    child_count: u32,
+}
+
+/// Lazily constructed O(N) parent-link table built at most once per file on first `QualifiedName`.
+pub(in super::super) struct ParentTable {
+    /// Dense slice indexed by preorder node index.
+    slots: Box<[ParentSlot]>,
+}
+
+/// Pop finished ancestors whose subtree ended at or before `current_idx`.
+#[inline]
+fn pop_finished_parents(current_idx: u32, stack: &mut Vec<OpenParent>) {
+    while let Some(&top) = stack.last() {
+        if top.subtree_end > current_idx {
+            break;
+        }
+        if stack.pop().is_none() {
+            break;
+        }
+    }
+}
+
+impl ParentTable {
+    /// Build the dense parent and child-index table from flat preorder `nodes` in one linear O(N) pass.
+    pub(in super::super) fn build(nodes: &[FlatJsonNode]) -> Self {
+        let mut slots = Vec::with_capacity(nodes.len());
+        let mut stack: Vec<OpenParent> = Vec::with_capacity(PARSE_STACK_INIT_CAP);
+        for (raw_idx, &flat) in nodes.iter().enumerate() {
+            let idx = u32::try_from(raw_idx).unwrap_or(u32::MAX);
+            pop_finished_parents(idx, &mut stack);
+            let (parent, child_index) = if let Some(top) = stack.last_mut() {
+                let pos = top.child_count;
+                top.child_count = pos.saturating_add(1_u32);
+                (top.node_idx, pos)
+            } else {
+                (0_u32, 0_u32)
+            };
+            slots.push(ParentSlot {
+                parent,
+                child_index,
+            });
+            if flat.subtree_end > idx.saturating_add(1_u32) {
+                stack.push(OpenParent {
+                    node_idx: idx,
+                    subtree_end: flat.subtree_end,
+                    child_count: 0_u32,
+                });
+            }
+        }
+        Self {
+            slots: slots.into_boxed_slice(),
+        }
+    }
+}
+
+/// One parent-to-child segment collected bottom-up during O(depth) RFC 6901 pointer resolution.
+#[derive(Clone, Copy)]
+enum PointerSeg {
+    /// Object member key `FlatKind::String` node index.
+    Key(u32),
+    /// Zero-based array element index.
+    Index(u32),
+}
+
+/// Reusable scratch buffers for zero-alloc per-node RFC 6901 pointer materialization.
+pub(in super::super) struct PointerScratch {
+    /// Bottom-up segments from target node to root, formatted in reverse.
+    segments: Vec<PointerSeg>,
+    /// Reusable buffer for decoding escaped member keys.
+    key_buf: String,
+    /// Reusable formatted RFC 6901 pointer output buffer.
+    output: String,
+}
+
+impl PointerScratch {
+    /// Construct an empty reusable pointer scratch set.
+    pub(in super::super) const fn empty() -> Self {
+        Self {
+            segments: Vec::new(),
+            key_buf: String::new(),
+            output: String::new(),
+        }
+    }
+}
+
+/// Outcome of resolving a single node's RFC 6901 JSON Pointer.
+pub(in super::super) enum PointerLookup<T> {
+    /// Target node was found with this RFC 6901 pointer result.
+    Found(T),
+    /// Target node index does not exist in the flat node array.
+    Absent,
+}
+
+/// Check whether `token` requires RFC 6901 `~` or `/` escaping.
+#[inline]
+fn needs_rfc6901_escape(token: &str) -> ryo_language::Flag {
+    if token.as_bytes().contains(&b'~') || token.as_bytes().contains(&b'/') {
+        ryo_language::Flag::Raised
+    } else {
+        ryo_language::Flag::Lowered
+    }
+}
 
 /// Escape one reference token per RFC 6901 §3 (`~` -> `~0`, `/` -> `~1`) into `out`.
 fn push_rfc6901_segment(out: &mut String, token: &str) {
     out.push('/');
-    if !token
-        .as_bytes()
-        .iter()
-        .any(|&byte| byte == b'~' || byte == b'/')
-    {
+    if needs_rfc6901_escape(token) == ryo_language::Flag::Lowered {
         out.push_str(token);
         return;
     }
@@ -27,109 +145,105 @@ fn push_rfc6901_segment(out: &mut String, token: &str) {
     }
 }
 
-/// Map a `jsonc_parser::ast::Value` variant to its `Node` kind.
-const fn value_kind(value: &Value<'_>) -> Node {
-    match value {
-        Value::Object(_) => Node::Object,
-        Value::Array(_) => Node::Array,
-        Value::StringLit(_) => Node::String,
-        Value::NumberLit(_) => Node::Number,
-        Value::BooleanLit(_) => Node::Boolean,
-        Value::NullKeyword(_) => Node::Null,
+/// Format one `PointerSeg` into `output` using `key_buf` only for escaped keys.
+fn append_segment(
+    seg: PointerSeg,
+    nodes: &[FlatJsonNode],
+    source: SourceText<'_>,
+    key_buf: &mut String,
+    output: &mut String,
+) {
+    match seg {
+        PointerSeg::Index(index) => {
+            output.push('/');
+            if write!(output, "{index}").is_err() {
+                debug_assert!(false, "writing to String is infallible");
+            }
+        }
+        PointerSeg::Key(key_idx) => {
+            let Some(&key_flat) = nodes.get(schemas::u32_to_usize(key_idx)) else {
+                return;
+            };
+            let inner = facts::string_inner_slice(key_flat, source);
+            match key_flat.escaped {
+                EscapePresence::Plain => push_rfc6901_segment(output, inner),
+                EscapePresence::Escaped => {
+                    key_buf.clear();
+                    facts::decode_json_string_into(inner, key_buf);
+                    push_rfc6901_segment(output, key_buf.as_str());
+                }
+            }
+        }
     }
 }
 
-/// Root value presence for RFC 6901 pointer resolution.
-#[derive(Clone, Copy)]
-pub(in super::super) enum RootValue<'a> {
-    /// Document contains no top-level value (empty JSONC).
-    Empty,
-    /// Document contains this root value.
-    Present(&'a Value<'a>),
-}
-
-/// Outcome of resolving a single node's RFC 6901 JSON Pointer.
-pub(in super::super) enum PointerLookup {
-    /// Target node was found with this RFC 6901 pointer.
-    Found(String),
-    /// Target node does not exist inside the parsed JSON tree.
-    Absent,
-}
-
-/// Resolve the RFC 6901 JSON Pointer of `(target_span, target_kind)` in O(depth * log N) with zero whole-file map.
-pub(in super::super) fn resolve_pointer(
-    root_value: RootValue<'_>,
-    target_span: ByteSpan,
-    target_kind: Node,
-    bom: Offset,
-    source_len: Offset,
-) -> PointerLookup {
-    if target_kind == Node::JsonText
-        && target_span
-            == (ByteSpan {
-                start: Offset::from(0_u32),
-                end: source_len,
-            })
-    {
-        return PointerLookup::Found(String::new());
-    }
-    let RootValue::Present(mut cur) = root_value else {
+/// Materialize the exact RFC 6901 JSON Pointer for `node` into reusable scratch and pass to `inspect`.
+#[inline]
+pub(in super::super) fn with_pointer<R>(
+    nodes: &[FlatJsonNode],
+    parents: &ParentTable,
+    node: JsonNode,
+    source: SourceText<'_>,
+    scratch: &RefCell<PointerScratch>,
+    inspect: impl FnOnce(&str) -> R,
+) -> PointerLookup<R> {
+    if nodes.get(schemas::u32_to_usize(node.0)).is_none() {
         return PointerLookup::Absent;
-    };
-    let shift = usize::try_from(u32::from(bom)).unwrap_or(0_usize);
-    let target_start = usize::try_from(u32::from(target_span.start))
-        .unwrap_or(0_usize)
-        .saturating_sub(shift);
-    let mut out = String::new();
-    loop {
-        let cur_span = schemas::range_span(cur.range(), bom);
-        if target_kind == value_kind(cur) && cur_span == target_span {
-            return PointerLookup::Found(out);
-        }
-        match cur {
-            Value::Object(obj) => {
-                let idx = obj
-                    .properties
-                    .partition_point(|prop| prop.range().end <= target_start);
-                let Some(prop) = obj.properties.get(idx) else {
-                    return PointerLookup::Absent;
-                };
-                let prop_span = schemas::range_span(prop.range(), bom);
-                if target_span.start < prop_span.start || target_span.end > prop_span.end {
-                    return PointerLookup::Absent;
-                }
-                push_rfc6901_segment(&mut out, prop.name.as_str());
-                if target_kind == Node::Member && prop_span == target_span {
-                    return PointerLookup::Found(out);
-                }
-                if target_kind == Node::String
-                    && schemas::range_span(prop.name.range(), bom) == target_span
-                {
-                    return PointerLookup::Found(out);
-                }
-                cur = &prop.value;
-            }
-            Value::Array(arr) => {
-                let idx = arr
-                    .elements
-                    .partition_point(|elem| elem.range().end <= target_start);
-                let Some(elem) = arr.elements.get(idx) else {
-                    return PointerLookup::Absent;
-                };
-                let elem_span = schemas::range_span(elem.range(), bom);
-                if target_span.start < elem_span.start || target_span.end > elem_span.end {
-                    return PointerLookup::Absent;
-                }
-                out.push('/');
-                if write!(&mut out, "{idx}").is_err() {
-                    return PointerLookup::Absent;
-                }
-                cur = elem;
-            }
-            Value::StringLit(_)
-            | Value::NumberLit(_)
-            | Value::BooleanLit(_)
-            | Value::NullKeyword(_) => return PointerLookup::Absent,
-        }
     }
+    if node.0 == 0_u32 {
+        return PointerLookup::Found(inspect(""));
+    }
+
+    let mut guard = scratch.borrow_mut();
+    let PointerScratch {
+        segments,
+        key_buf,
+        output,
+    } = &mut *guard;
+    segments.clear();
+    output.clear();
+
+    let mut cur = node.0;
+    while cur != 0_u32 {
+        let Some(&slot) = parents.slots.get(schemas::u32_to_usize(cur)) else {
+            return PointerLookup::Absent;
+        };
+        let parent = slot.parent;
+        let Some(&parent_flat) = nodes.get(schemas::u32_to_usize(parent)) else {
+            return PointerLookup::Absent;
+        };
+        match parent_flat.kind {
+            FlatKind::JsonText => break,
+            FlatKind::Member => {}
+            FlatKind::Object => {
+                segments.push(PointerSeg::Key(cur.saturating_add(1_u32)));
+            }
+            FlatKind::Array => {
+                segments.push(PointerSeg::Index(slot.child_index));
+            }
+            FlatKind::String | FlatKind::Number | FlatKind::Boolean | FlatKind::Null => {
+                return PointerLookup::Absent;
+            }
+        }
+        cur = parent;
+    }
+
+    for &seg in segments.iter().rev() {
+        append_segment(seg, nodes, source, key_buf, output);
+    }
+
+    let result = inspect(output.as_str());
+    if output.capacity() > SCRATCH_RETAIN_BYTES {
+        output.clear();
+        output.shrink_to(SCRATCH_RETAIN_BYTES);
+    }
+    if key_buf.capacity() > SCRATCH_RETAIN_BYTES {
+        key_buf.clear();
+        key_buf.shrink_to(SCRATCH_RETAIN_BYTES);
+    }
+    if segments.capacity() > SCRATCH_RETAIN_SEGMENTS {
+        segments.clear();
+        segments.shrink_to(SCRATCH_RETAIN_SEGMENTS);
+    }
+    PointerLookup::Found(result)
 }

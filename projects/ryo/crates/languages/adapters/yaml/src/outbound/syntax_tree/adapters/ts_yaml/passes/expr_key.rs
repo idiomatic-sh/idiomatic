@@ -44,6 +44,11 @@ enum FirstKnownChild<'a> {
 
 /// Find the first child of `node` that maps to a known YAML `Node` kind.
 fn first_known_child<'a>(node: TsNode<'a>, tables: &YamlGrammarTables) -> FirstKnownChild<'a> {
+    if let Some(first) = node.named_child(0_u32)
+        && matches!(schemas::kind_of(first, tables), MappedNode::Known(_))
+    {
+        return FirstKnownChild::Found(first);
+    }
     let mut cursor = node.walk();
     if cursor.goto_first_child() {
         loop {

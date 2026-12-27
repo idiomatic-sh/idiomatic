@@ -1,28 +1,34 @@
-//! Unified Python semantic analysis pass over `ruff_python_semantic::SemanticModel`.
-//!
-//! Replaces hand-rolled LEGB scope, binding, and qualified-name passes with Astral's
-//! `ruff_python_semantic` arena model and `ruff_python_stdlib` builtin tables.
+//! Compact reusable Python semantic tables built lazily on demand over [`SemanticArena`].
 
-use super::super::constants::{ADDITIONAL_DECL, KIND_GLOBAL, PRIMARY_DECL};
+use super::super::constants::{
+    ADDITIONAL_DECL, KIND_GLOBAL, PRIMARY_DECL, SEMANTIC_AUX_SOFT_CAP, SEMANTIC_BINDINGS_SOFT_CAP,
+    SEMANTIC_OCC_SOFT_CAP, SEMANTIC_SCOPES_SOFT_CAP, SEMANTIC_SYMBOLS_SOFT_CAP,
+};
 use super::super::types::{
-    AccessCount, AnnotationOrigin, DeclKind, FactBytesLookup, QualifiedText, ScopeDepth, ScopeIdx,
-    ScopedSpan, StringAnnotations, SymbolIdx,
+    AccessCount, AnnotationOrigin, DeclKind, FactBytesLookup, PackedOrigin, QualifiedText,
+    ScopeDepth, ScopeIdx, StringAnnotations, SymbolIdx,
 };
 use super::binding_target::{self, ResolvedBindingTarget};
-use super::semantic_finalize;
 use super::semantic_qual;
-use super::semantic_types::{BindingIdx, QualPrefix, SemanticAnchor, SemanticTarget};
+use super::semantic_types::{
+    BindingIdx, NO_REGION_PARENT, QualPrefix, ScopeRegion, SemanticAnchor, SemanticScratch,
+    SemanticTarget,
+};
 use super::semantic_visit;
 use core::cell::Cell;
-use ruff_python_ast::{AnyNodeRef, Mod, PythonVersion};
-use rustc_hash::FxHashMap;
+use ruff_python_ast::{AnyNodeRef, Mod, NodeKind as RuffNodeKind, PythonVersion};
+use rustc_hash::{FxBuildHasher, FxHashMap};
 use ryo_language::walk::concepts::syntax_stream::schema::{
     BindingAccess, BindingState, SyntaxItem, SyntaxItemKey, SyntaxValue,
 };
 use ryo_language::walk::concepts::syntax_tree::schema::SemanticEdge;
 use ryo_language::{ByteSpan, Flag, SyntaxProperty};
 
-/// Indexed per-symbol summary aggregated from a `SemanticModel` scope binding chain.
+/// Sentinel `FinalOcc::bid` indicating no concrete `BindingId` is attached.
+pub(super) const NO_BINDING_IDX: u32 = u32::MAX;
+
+/// Compact per-symbol summary aggregated from a lexical scope binding chain (zero heap sub-allocs).
+#[derive(Clone, Copy, Debug)]
 pub(super) struct SymbolSummary {
     /// Earliest declaration span in the owning lexical scope (`start` is `BindingId`).
     pub(super) primary: ByteSpan,
@@ -30,10 +36,10 @@ pub(super) struct SymbolSummary {
     pub(super) primary_node: SemanticAnchor,
     /// Nearest enclosing-scope binding's AST node span shadowed by this symbol, if any.
     pub(super) shadowed_node: SemanticAnchor,
-    /// Subsequent declaration spans for the same `(scope, name)` chain.
-    pub(super) additional: Vec<ByteSpan>,
-    /// Canonical declaration kind from the primary binding.
-    pub(super) kind: DeclKind,
+    /// Start offset into `PySemantic::additional_decls`.
+    pub(super) additional_start: u32,
+    /// Count of subsequent declaration spans in `PySemantic::additional_decls`.
+    pub(super) additional_len: u32,
     /// Owning lexical scope ordinal.
     pub(super) scope_id: ScopeIdx,
     /// Total resolved reads across every binding site of this symbol.
@@ -42,16 +48,18 @@ pub(super) struct SymbolSummary {
     pub(super) value_reads: AccessCount,
     /// Total write/rebind occurrences after the primary declaration.
     pub(super) writes: AccessCount,
-    /// Primary declaration `BindingIdx` for initializer-target resolution.
+    /// Primary declaration `BindingIdx` for lazy `BindingTarget` resolution.
     pub(super) primary_bid: BindingIdx,
+    /// Canonical declaration kind from the primary binding.
+    pub(super) kind: DeclKind,
     /// Raised when this symbol is never deleted in its owning scope.
     pub(super) undeleted: Flag,
 }
 
-/// Mapping from a `ruff_python_semantic::BindingId` to its finalized `SymbolSummary`.
-#[derive(Clone, Copy)]
+/// Mapping from a `BindingId` to its finalized `SymbolSummary`.
+#[derive(Clone, Copy, Debug)]
 pub(super) enum BindingTarget {
-    /// Binding does not correspond to a user lexical symbol (e.g. builtin or deletion).
+    /// Binding does not correspond to a user lexical symbol (e.g. deletion or proxy).
     None,
     /// Resolved to lexical symbol `SymbolIdx`.
     Symbol(SymbolIdx),
@@ -59,35 +67,11 @@ pub(super) enum BindingTarget {
     ExternalGlobal,
 }
 
-/// Finalized occurrence record stored per `ScopedSpan`.
-#[derive(Clone, Copy)]
-pub(super) struct FinalOcc {
-    /// Resolution outcome at this AST node.
-    pub(super) resolution: FinalResolution,
-    /// Specific binding site index when this occurrence is a declaration/write.
-    pub(super) site: SiteRef,
-    /// Exact reaching binding AST node resolved by `ruff_python_semantic`, if available.
-    pub(super) decl_node: SemanticAnchor,
-    /// Access mode at this occurrence.
-    pub(super) access: BindingAccess,
-    /// Compact import/builtin prefix tag for lazy O(1) `QualifiedName` resolution.
-    pub(super) qual_prefix: QualPrefix,
-}
-
-/// Whether a finalized occurrence points to a concrete `BindingId` site.
-#[derive(Clone, Copy)]
-pub(super) enum SiteRef {
-    /// Read or unresolved occurrence (reports symbol-level read count).
-    None,
-    /// Declaration/write occurrence (reports site-specific read count).
-    Binding(BindingIdx),
-}
-
-/// Finalized resolution outcome for one binding occurrence.
-#[derive(Clone, Copy)]
-pub(super) enum FinalResolution {
-    /// Resolved to concrete lexical symbol `SymbolIdx`.
-    Symbol(SymbolIdx),
+/// Compact 1-byte resolution kind stored in [`FinalOcc`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum FinalResKind {
+    /// Resolved to concrete lexical symbol `FinalOcc::symbol`.
+    Symbol,
     /// Resolved to a Python builtin.
     Builtin,
     /// Resolved to an explicit `global` name without a static module binding.
@@ -96,8 +80,25 @@ pub(super) enum FinalResolution {
     Unbound,
 }
 
+/// Compact 16-byte finalized occurrence record stored per `SemanticTarget`.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct FinalOcc {
+    /// Lexical symbol index when `res_kind == FinalResKind::Symbol`.
+    pub(super) symbol: u32,
+    /// Concrete `BindingId::index()` for site reads and `binding_nodes` lookup (`NO_BINDING_IDX` if none).
+    pub(super) bid: u32,
+    /// Compact 4-byte import/builtin prefix tag for lazy O(1) `QualifiedName` resolution.
+    pub(super) qual_prefix: QualPrefix,
+    /// Resolution category.
+    pub(super) res_kind: FinalResKind,
+    /// Access mode at this occurrence.
+    pub(super) access: BindingAccess,
+    /// Raised when `BindingReads`/`BindingValueReads` report site-specific counts.
+    pub(super) use_site_reads: Flag,
+}
+
 /// Single-slot inline cache avoiding repeated `FxHashMap` probes on the same AST node.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug)]
 pub(super) enum LastOccCache {
     /// Cache slot empty.
     Empty,
@@ -116,22 +117,34 @@ enum OccLookup {
     Found(FinalOcc),
 }
 
-/// Lazily built per-file Python semantic tables backed by `ruff_python_semantic::SemanticModel`.
+/// Outcome of resolving a node's lexical `ScopeId` via [`PySemantic::lookup_scope`].
+#[derive(Clone, Copy)]
+enum ScopeLookup {
+    /// Node does not fall inside a recorded scope region.
+    Absent,
+    /// Owning lexical scope ordinal.
+    Found(u32),
+}
+
+/// Lazily built, worker-reusable per-file Python semantic tables.
+#[derive(Debug)]
 pub(in super::super) struct PySemantic {
     /// Lexical nesting depth indexed by `ScopeId::index()`.
     pub(super) scope_depths: Vec<ScopeDepth>,
-    /// Finalized per-symbol summaries.
+    /// Preorder-sorted scope regions with parent pointers for O(log S) `ScopeId` lookup.
+    pub(super) scope_regions: Vec<ScopeRegion>,
+    /// Compact per-symbol summaries.
     pub(super) symbols: Vec<SymbolSummary>,
-    /// Finalized stable targets indexed by `SymbolIdx::0`.
-    pub(super) binding_targets: Vec<ResolvedBindingTarget>,
+    /// Flattened additional declaration spans referenced by `SymbolSummary`.
+    pub(super) additional_decls: Vec<ByteSpan>,
     /// Per-`BindingId` finalized site read counts (loads + deletes).
     pub(super) site_reads: Vec<AccessCount>,
     /// Per-`BindingId` finalized site value-read counts (loads only).
     pub(super) site_value_reads: Vec<AccessCount>,
-    /// Finalized binding occurrences keyed by collision-free `SemanticTarget`.
+    /// Dense `BindingId::index()` -> canonical AST node anchor for O(1) `declaration` lookup.
+    pub(super) binding_nodes: Vec<SemanticAnchor>,
+    /// Finalized binding occurrences keyed by compact 16-byte `SemanticTarget`.
     pub(super) occurrences: FxHashMap<SemanticTarget, FinalOcc>,
-    /// Owning lexical scope ordinal keyed by `ScopedSpan`.
-    pub(super) node_scopes: FxHashMap<ScopedSpan, ScopeIdx>,
     /// Interned import prefixes referenced by `FinalOcc::qual_prefix`.
     pub(super) import_prefixes: Vec<QualifiedText>,
     /// 256-bit bloom filter of identifier names that resolved to an import or builtin.
@@ -141,19 +154,82 @@ pub(in super::super) struct PySemantic {
 }
 
 impl PySemantic {
-    /// Build unified semantic, binding, scope, and qualified-name tables for one Python module.
-    pub(in super::super) fn build(
+    /// Allocate an empty reusable `PySemantic` shell (zero eager heap allocations).
+    pub(in super::super) fn new_empty() -> Self {
+        Self {
+            scope_depths: Vec::new(),
+            scope_regions: Vec::new(),
+            symbols: Vec::new(),
+            additional_decls: Vec::new(),
+            site_reads: Vec::new(),
+            site_value_reads: Vec::new(),
+            binding_nodes: Vec::new(),
+            occurrences: FxHashMap::with_hasher(FxBuildHasher),
+            import_prefixes: Vec::new(),
+            qual_head_bloom: [0; 4],
+            last_occ: Cell::new(LastOccCache::Empty),
+        }
+    }
+
+    /// Clear all per-file tables and shrink oversized capacities back to bounded soft caps.
+    pub(in super::super) fn reset_bounded(&mut self) {
+        self.scope_depths.clear();
+        if self.scope_depths.capacity() > SEMANTIC_SCOPES_SOFT_CAP {
+            self.scope_depths.shrink_to(SEMANTIC_SCOPES_SOFT_CAP);
+        }
+        self.scope_regions.clear();
+        if self.scope_regions.capacity() > SEMANTIC_SCOPES_SOFT_CAP {
+            self.scope_regions.shrink_to(SEMANTIC_SCOPES_SOFT_CAP);
+        }
+        self.symbols.clear();
+        if self.symbols.capacity() > SEMANTIC_SYMBOLS_SOFT_CAP {
+            self.symbols.shrink_to(SEMANTIC_SYMBOLS_SOFT_CAP);
+        }
+        self.additional_decls.clear();
+        if self.additional_decls.capacity() > SEMANTIC_AUX_SOFT_CAP {
+            self.additional_decls.shrink_to(SEMANTIC_AUX_SOFT_CAP);
+        }
+        self.site_reads.clear();
+        if self.site_reads.capacity() > SEMANTIC_BINDINGS_SOFT_CAP {
+            self.site_reads.shrink_to(SEMANTIC_BINDINGS_SOFT_CAP);
+        }
+        self.site_value_reads.clear();
+        if self.site_value_reads.capacity() > SEMANTIC_BINDINGS_SOFT_CAP {
+            self.site_value_reads.shrink_to(SEMANTIC_BINDINGS_SOFT_CAP);
+        }
+        self.binding_nodes.clear();
+        if self.binding_nodes.capacity() > SEMANTIC_BINDINGS_SOFT_CAP {
+            self.binding_nodes.shrink_to(SEMANTIC_BINDINGS_SOFT_CAP);
+        }
+        self.occurrences.clear();
+        if self.occurrences.capacity() > SEMANTIC_OCC_SOFT_CAP {
+            self.occurrences.shrink_to(SEMANTIC_OCC_SOFT_CAP);
+        }
+        self.import_prefixes.clear();
+        if self.import_prefixes.capacity() > SEMANTIC_AUX_SOFT_CAP {
+            self.import_prefixes.shrink_to(SEMANTIC_AUX_SOFT_CAP);
+        }
+        self.qual_head_bloom = [0; 4];
+        self.last_occ.set(LastOccCache::Empty);
+    }
+
+    /// Populate `out` in place with unified semantic, binding, scope, and qualified-name tables.
+    pub(in super::super) fn build_into(
         module: &Mod,
         source_type: ruff_python_ast::PySourceType,
         target_version: PythonVersion,
         annotations: &StringAnnotations,
-    ) -> Self {
-        semantic_finalize::finalize(semantic_visit::run(
+        scratch: &mut SemanticScratch,
+        out: &mut Self,
+    ) {
+        semantic_visit::run_into(
             module,
             source_type,
             target_version,
             annotations,
-        ))
+            scratch,
+            out,
+        );
     }
 
     /// Lookup `FinalOcc` for `key` with 1-slot inline caching for repeated queries on one node.
@@ -166,12 +242,52 @@ impl PySemantic {
             LastOccCache::Absent(cached_key) if cached_key == key => return OccLookup::Absent,
             LastOccCache::Empty | LastOccCache::Absent(_) | LastOccCache::Found(_, _) => {}
         }
-        if let Some(occ) = self.occurrences.get(&key).copied() {
+        if let Some(&occ) = self.occurrences.get(&key) {
             self.last_occ.set(LastOccCache::Found(key, occ));
             OccLookup::Found(occ)
         } else {
             self.last_occ.set(LastOccCache::Absent(key));
             OccLookup::Absent
+        }
+    }
+
+    /// Resolve the owning lexical `ScopeId` for `key` in O(log S + depth) from `scope_regions`.
+    fn lookup_scope(&self, key: SemanticTarget) -> ScopeLookup {
+        if matches!(
+            key.kind,
+            RuffNodeKind::ModModule | RuffNodeKind::ModExpression
+        ) {
+            return ScopeLookup::Absent;
+        }
+        let origin = key.span.origin;
+        let start = u32::from(key.span.span.start);
+        let end = u32::from(key.span.span.end);
+        let target_key = (origin.sort_key(), start);
+        let pos = self
+            .scope_regions
+            .partition_point(|reg| (reg.origin.sort_key(), reg.start) <= target_key);
+        if let Some(last_idx) = pos.checked_sub(1) {
+            let mut cur = u32::try_from(last_idx).unwrap_or(NO_REGION_PARENT);
+            while cur != NO_REGION_PARENT {
+                let Some(&reg) = self
+                    .scope_regions
+                    .get(usize::try_from(cur).unwrap_or(usize::MAX))
+                else {
+                    break;
+                };
+                if reg.origin != origin {
+                    break;
+                }
+                if reg.start <= start && end <= reg.end {
+                    return ScopeLookup::Found(reg.scope_id);
+                }
+                cur = reg.parent;
+            }
+        }
+        if origin == PackedOrigin::MAIN {
+            ScopeLookup::Found(0)
+        } else {
+            ScopeLookup::Absent
         }
     }
 
@@ -190,7 +306,7 @@ impl PySemantic {
             &self.qual_head_bloom,
             |head_key| match self.lookup_occ(head_key) {
                 OccLookup::Found(occ) => occ.qual_prefix,
-                OccLookup::Absent => QualPrefix::None,
+                OccLookup::Absent => QualPrefix::NONE,
             },
             inspect,
         )
@@ -206,17 +322,15 @@ impl PySemantic {
         let OccLookup::Found(occ) = self.lookup_occ(key) else {
             return FactBytesLookup::Absent;
         };
-        match occ.resolution {
-            FinalResolution::Symbol(idx) => self
+        match occ.res_kind {
+            FinalResKind::Symbol => self
                 .symbols
-                .get(idx.0)
+                .get(usize::try_from(occ.symbol).unwrap_or(usize::MAX))
                 .map_or(FactBytesLookup::Absent, |sym| {
                     FactBytesLookup::Found(inspect(<&'static str>::from(sym.kind).as_bytes()))
                 }),
-            FinalResolution::ExternalGlobal => {
-                FactBytesLookup::Found(inspect(KIND_GLOBAL.as_bytes()))
-            }
-            FinalResolution::Builtin | FinalResolution::Unbound => FactBytesLookup::Absent,
+            FinalResKind::ExternalGlobal => FactBytesLookup::Found(inspect(KIND_GLOBAL.as_bytes())),
+            FinalResKind::Builtin | FinalResKind::Unbound => FactBytesLookup::Absent,
         }
     }
 
@@ -229,7 +343,7 @@ impl PySemantic {
         semantic_qual::resolve_ast_qualified(ast, origin, &self.import_prefixes, |head_key| {
             match self.lookup_occ(head_key) {
                 OccLookup::Found(occ) => occ.qual_prefix,
-                OccLookup::Absent => QualPrefix::None,
+                OccLookup::Absent => QualPrefix::NONE,
             }
         })
     }
@@ -243,19 +357,45 @@ impl PySemantic {
         let OccLookup::Found(occ) = self.lookup_occ(key) else {
             return SemanticAnchor::Absent;
         };
-        let FinalResolution::Symbol(sym_idx) = occ.resolution else {
+        if occ.res_kind != FinalResKind::Symbol {
             return SemanticAnchor::Absent;
-        };
-        let Some(sym) = self.symbols.get(sym_idx.0) else {
+        }
+        let Some(sym) = self
+            .symbols
+            .get(usize::try_from(occ.symbol).unwrap_or(usize::MAX))
+        else {
             return SemanticAnchor::Absent;
         };
         match edge {
-            SemanticEdge::Declaration => match occ.decl_node {
-                SemanticAnchor::Found(node) => SemanticAnchor::Found(node),
-                SemanticAnchor::Absent => sym.primary_node,
-            },
+            SemanticEdge::Declaration => {
+                if occ.bid != NO_BINDING_IDX
+                    && let Some(&SemanticAnchor::Found(node)) = self
+                        .binding_nodes
+                        .get(usize::try_from(occ.bid).unwrap_or(usize::MAX))
+                {
+                    return SemanticAnchor::Found(node);
+                }
+                sym.primary_node
+            }
             SemanticEdge::Shadowed => sym.shadowed_node,
         }
+    }
+
+    /// Answer `SyntaxProperty::BindingTarget` from a lazily computed `targets` slice.
+    pub(in super::super) fn query_binding_target(
+        &self,
+        key: SemanticTarget,
+        targets: &[ResolvedBindingTarget],
+    ) -> SyntaxValue {
+        let OccLookup::Found(occ) = self.lookup_occ(key) else {
+            return SyntaxValue::Absent;
+        };
+        if occ.res_kind != FinalResKind::Symbol {
+            return SyntaxValue::Absent;
+        }
+        targets
+            .get(usize::try_from(occ.symbol).unwrap_or(usize::MAX))
+            .map_or(SyntaxValue::Absent, binding_target::to_syntax_value)
     }
 
     /// Answer a `Binding*` or `ScopeId` property for `key`.
@@ -265,10 +405,9 @@ impl PySemantic {
         property: SyntaxProperty,
     ) -> SyntaxValue {
         if property == SyntaxProperty::ScopeId {
-            return match self.node_scopes.get(&key.span) {
-                Some(&sid) => i64::try_from(sid.0)
-                    .map_or(SyntaxValue::Absent, |num| SyntaxValue::Number(num.into())),
-                None => SyntaxValue::Absent,
+            return match self.lookup_scope(key) {
+                ScopeLookup::Found(sid) => SyntaxValue::Number(i64::from(sid).into()),
+                ScopeLookup::Absent => SyntaxValue::Absent,
             };
         }
         let OccLookup::Found(occ) = self.lookup_occ(key) else {
@@ -277,34 +416,36 @@ impl PySemantic {
         if property == SyntaxProperty::BindingAccess {
             return SyntaxValue::BindingAccess(occ.access);
         }
-        let sym_idx = match occ.resolution {
-            FinalResolution::Symbol(idx) => idx,
-            FinalResolution::Builtin => {
+        match occ.res_kind {
+            FinalResKind::Symbol => {}
+            FinalResKind::Builtin => {
                 return if property == SyntaxProperty::BindingState {
                     SyntaxValue::BindingState(BindingState::Builtin)
                 } else {
                     SyntaxValue::Absent
                 };
             }
-            FinalResolution::ExternalGlobal => return query_external_global(property),
-            FinalResolution::Unbound => {
+            FinalResKind::ExternalGlobal => return query_external_global(property),
+            FinalResKind::Unbound => {
                 return if property == SyntaxProperty::BindingState {
                     SyntaxValue::BindingState(BindingState::Unbound)
                 } else {
                     SyntaxValue::Absent
                 };
             }
-        };
-        let Some(sym) = self.symbols.get(sym_idx.0) else {
+        }
+        let Some(sym) = self
+            .symbols
+            .get(usize::try_from(occ.symbol).unwrap_or(usize::MAX))
+        else {
             return SyntaxValue::Absent;
         };
-        self.query_symbol_property(sym_idx, sym, occ, property)
+        self.query_symbol_property(sym, occ, property)
     }
 
     /// Answer a `Binding*` property for a resolved lexical `SymbolSummary`.
     fn query_symbol_property(
         &self,
-        sym_idx: SymbolIdx,
         sym: &SymbolSummary,
         occ: FinalOcc,
         property: SyntaxProperty,
@@ -316,56 +457,64 @@ impl PySemantic {
             return SyntaxValue::Text(<&'static str>::from(sym.kind).into());
         }
         if property == SyntaxProperty::BindingState {
-            return SyntaxValue::BindingState(if sym.additional.is_empty() {
+            return SyntaxValue::BindingState(if sym.additional_len == 0 {
                 BindingState::UniqueDeclaration
             } else {
                 BindingState::AlternativeDeclarations
             });
         }
         if property == SyntaxProperty::BindingReads {
-            let count = match occ.site {
-                SiteRef::Binding(idx) => match self.site_reads.get(idx.0) {
+            let count = if occ.use_site_reads == Flag::Raised && occ.bid != NO_BINDING_IDX {
+                match self
+                    .site_reads
+                    .get(usize::try_from(occ.bid).unwrap_or(usize::MAX))
+                {
                     Some(&site_count) => site_count,
                     None => return SyntaxValue::Absent,
-                },
-                SiteRef::None => sym.reads,
+                }
+            } else {
+                sym.reads
             };
-            return SyntaxValue::Number(count.0.into());
+            return SyntaxValue::Number(i64::from(count.0).into());
         }
         if property == SyntaxProperty::BindingValueReads {
-            let count = match occ.site {
-                SiteRef::Binding(idx) => match self.site_value_reads.get(idx.0) {
+            let count = if occ.use_site_reads == Flag::Raised && occ.bid != NO_BINDING_IDX {
+                match self
+                    .site_value_reads
+                    .get(usize::try_from(occ.bid).unwrap_or(usize::MAX))
+                {
                     Some(&site_count) => site_count,
                     None => return SyntaxValue::Absent,
-                },
-                SiteRef::None => sym.value_reads,
+                }
+            } else {
+                sym.value_reads
             };
-            return SyntaxValue::Number(count.0.into());
-        }
-        if property == SyntaxProperty::BindingTarget {
-            return self
-                .binding_targets
-                .get(sym_idx.0)
-                .map_or(SyntaxValue::Absent, binding_target::to_syntax_value);
+            return SyntaxValue::Number(i64::from(count.0).into());
         }
         if property == SyntaxProperty::BindingWrites {
-            return SyntaxValue::Number(sym.writes.0.into());
+            return SyntaxValue::Number(i64::from(sym.writes.0).into());
         }
         if property == SyntaxProperty::BindingDepth {
             return self
                 .scope_depths
-                .get(sym.scope_id.0)
+                .get(usize::try_from(sym.scope_id.0).unwrap_or(usize::MAX))
                 .map_or(SyntaxValue::Absent, |depth| {
-                    SyntaxValue::Number(depth.0.into())
+                    SyntaxValue::Number(i64::from(depth.0).into())
                 });
         }
         if property == SyntaxProperty::BindingDeclaration {
-            let mut items = Vec::with_capacity(1 + sym.additional.len());
+            let add_start = usize::try_from(sym.additional_start).unwrap_or(0);
+            let add_len = usize::try_from(sym.additional_len).unwrap_or(0);
+            let extras = self
+                .additional_decls
+                .get(add_start..add_start.saturating_add(add_len))
+                .unwrap_or_default();
+            let mut items = Vec::with_capacity(1 + extras.len());
             items.push(SyntaxItem {
                 span: sym.primary,
                 key: SyntaxItemKey::Text(PRIMARY_DECL.into()),
             });
-            for &extra in &sym.additional {
+            for &extra in extras {
                 items.push(SyntaxItem {
                     span: extra,
                     key: SyntaxItemKey::Text(ADDITIONAL_DECL.into()),

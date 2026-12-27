@@ -96,3 +96,30 @@ pub(super) const BINDING_KIND_RESULT: &str = "result";
 
 /// Go blank identifier spelling.
 pub(super) const BLANK_IDENT: &str = "_";
+
+/// Primary declaration item key for `SyntaxProperty::BindingDeclaration`.
+pub(super) const PRIMARY_DECL: &str = "primary";
+
+/// Additional declaration item key for `SyntaxProperty::BindingDeclaration`.
+pub(super) const ADDITIONAL_DECL: &str = "additional";
+
+/// Source byte threshold above which the C-side `tree_sitter::Parser` is dropped on reset to bound RSS.
+pub(super) const PARSER_DROP_THRESHOLD_BYTES: usize = 256_usize * 1024_usize;
+
+/// Retained symbol capacity cap in worker-local `GoBindingsBuf`.
+pub(super) const BINDING_SYMBOLS_RETAIN_CAP: usize = 512_usize;
+
+/// Retained occurrence map capacity cap in worker-local `GoBindingsBuf`.
+pub(super) const BINDING_OCCURRENCES_RETAIN_CAP: usize = 2_048_usize;
+
+/// Retained scope-node map capacity cap in worker-local `GoBindingsBuf`.
+pub(super) const BINDING_SCOPES_RETAIN_CAP: usize = 256_usize;
+
+/// Retained additional-declaration buffer capacity cap in worker-local `GoBindingsBuf`.
+pub(super) const BINDING_EXTRA_DECLS_RETAIN_CAP: usize = 16_usize;
+
+/// Retained scope and undo-mark stack capacity cap in worker-local `GoBindingsBuf`.
+pub(super) const BINDING_STACK_RETAIN_CAP: usize = 64_usize;
+
+/// Retained raw comments buffer capacity cap in worker-local `TsGoStorage`.
+pub(super) const COMMENTS_RETAIN_CAP: usize = 256_usize;

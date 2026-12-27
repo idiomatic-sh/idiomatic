@@ -9,7 +9,6 @@ use crate::fixtures::contract::QuietKit;
 use crate::outbound::syntax_tree::interface::SyntaxTreeOutboundPort;
 use ryo_language::author::types::ByteSlice;
 use ryo_language::connection::errors::WalkError;
-use ryo_language::walk::concepts::lexical_scope::factory as lexical_scope_factory;
 use ryo_language::walk::concepts::syntax_stream::schema::{
     BindingAccess, BindingState, SyntaxValue,
 };
@@ -408,14 +407,12 @@ type Input = fn() -> Result<&'static str, WalkError>;
 type Value = &'static str;
 type Failure = WalkError;
 
-/// Construct a Go outbound adapter wired to the shared `LexicalScopeServicePort`.
+/// Construct a Go outbound adapter wired to native zero-copy bindings.
 fn make_adapter<I>(instruments: I) -> impl SyntaxTreeOutboundPort + Clone
 where
     I: Instruments,
 {
-    super::factory::new(instruments, |kit: I, root_span: ByteSpan| {
-        lexical_scope_factory::new(kit, root_span)
-    })
+    super::factory::new(instruments)
 }
 
 fn run_shared_contract() -> Result<&'static str, WalkError> {

@@ -1,23 +1,33 @@
 //! Unit proofs for `ScreenerService`.
 
 use super::factory;
-use super::interface::ScreenerServicePort;
+use super::interface::{ScreenerServicePort, ScreenerTableSessionServicePort as _};
+use super::types::TokenRootPlan;
 use crate::direct_match::concepts::compiler;
 use crate::direct_match::concepts::compiler::interface::CompilerServicePort as _;
 use crate::direct_match::concepts::evaluator;
 use crate::direct_match::concepts::flow_reachability;
-use crate::direct_match::schema::SourceBytes;
 use crate::direct_match::schema::internal::{LiteralScreen, RegexScreen, RegexScreenEntry};
+use crate::direct_match::schema::{DirectProgram, SourceBytes};
 use instrumentation::Off;
 use ryo_language::author::types::ByteSlice;
+use ryo_language::connection::errors::WalkError;
 use ryo_language::walk::concepts::policy::interface::PolicyServicePort;
 use ryo_language::walk::concepts::syntax_stream::schema::{
-    Disposition, ScopedAnnotation, SuppressionRequest,
+    Disposition, FlowRegion, RawComment, ScopedAnnotation, SuppressionRequest, SyntaxValue,
 };
-use ryo_language::{Flag, KindBits};
+use ryo_language::walk::concepts::syntax_tree::interface::{
+    PreorderVisitorServicePort, PreorderWalkServicePort, SyntaxTreeServicePort,
+};
+use ryo_language::walk::concepts::syntax_tree::schema::{
+    AbsentNodeMask, AnnotationKind, FactBytesMatch, FieldChild, KindMask, NodeFacts, NodeLookup,
+    NodeOperator, OperatorTag, SemanticEdge, SiblingEdges, SyntaxToken, TokenKindMasks,
+    TokenSelection, TokenSignificance,
+};
+use ryo_language::{ByteSpan, FieldCode, Flag, KindBits, Offset, SyntaxProperty};
 use ryo_plan::pattern_plan::types::{
-    CaptureMode, EmissionPolicy, LineSpatialFilter, MatchClause, MatchElement, MatchExtent,
-    MatchPlan, StructuralMatch, StructuralTest,
+    CaptureMode, EdgeKey, EdgePath, EmissionPolicy, LineSpatialFilter, MatchClause, MatchElement,
+    MatchExtent, MatchPlan, Navigation, Seal, StructuralEdge, StructuralMatch, StructuralTest,
 };
 use ryo_relations::description::types::{
     MultiValuedFields, ProviderCapabilities, RawNameNormalization, SyntaxPropertyMask,
@@ -269,4 +279,379 @@ fn literal_chunk_overlapping_scan_is_linear_and_exact_on_overlapping_needles() {
         screener.active_view().admitted,
         &[Flag::Lowered, Flag::Raised, Flag::Raised, Flag::Lowered]
     );
+}
+
+fn line_regex_plan(pattern: &str) -> MatchPlan {
+    MatchPlan {
+        first: MatchClause {
+            root: StructuralMatch {
+                line_spatial: LineSpatialFilter::Any,
+                element: MatchElement::Line,
+                kinds: Vec::new(),
+                tests: vec![StructuralTest::Matches(WordText::from(pattern))],
+                edges: Vec::new(),
+                capture: CaptureMode::Project,
+            },
+            extent: MatchExtent::Single,
+            conditions: Vec::new(),
+            or_groups: Vec::new(),
+            suppression: EmissionPolicy::Unconditional,
+        },
+        alternatives: Vec::new(),
+    }
+}
+
+#[test]
+fn general_regex_chunks_batch_and_match_independently_across_files() {
+    let comp = compiler::factory::new(Off);
+    let plans = vec![
+        line_regex_plan(r"[a-z]{2}\d{2}[a-z]{2}"),
+        line_regex_plan(r"\d{3}:\d{3}"),
+        line_regex_plan("[A-Z]{2}_[0-9]{2}"),
+        line_regex_plan("[a-f]{4}-[0-9]{2}"),
+    ];
+    let prog = comp
+        .compile_with_capabilities(&[], test_caps(), &plans)
+        .expect("compile general regex plans");
+    assert!(
+        matches!(
+            &prog.body.regex_screen,
+            RegexScreen::Patterns { entries, .. }
+                if entries.iter().any(|entry| matches!(entry, RegexScreenEntry::General(_)))
+        ),
+        "general regex screen entries must preserve individual prefiltered regexes"
+    );
+
+    let policy = PassPolicy;
+    let eval = evaluator::factory::new(&policy, flow_reachability::factory::new(Off), Off);
+    let mut screener = factory::new(eval, Off);
+
+    assert_eq!(
+        screener.screen_file(&prog, "a.py".into(), SourceBytes(b"nothing matches here")),
+        Flag::Lowered
+    );
+    assert_eq!(
+        screener.active_view().admitted,
+        &[Flag::Lowered, Flag::Lowered, Flag::Lowered, Flag::Lowered]
+    );
+
+    assert_eq!(
+        screener.screen_file(
+            &prog,
+            "b.py".into(),
+            SourceBytes(b"x = ab42cd\ny = cafe-99\n"),
+        ),
+        Flag::Raised
+    );
+    assert_eq!(
+        screener.active_view().admitted,
+        &[Flag::Raised, Flag::Lowered, Flag::Lowered, Flag::Raised]
+    );
+
+    assert_eq!(
+        screener.screen_file(&prog, "c.py".into(), SourceBytes(b"123:456 and XY_07"),),
+        Flag::Raised
+    );
+    assert_eq!(
+        screener.active_view().admitted,
+        &[Flag::Lowered, Flag::Raised, Flag::Raised, Flag::Lowered]
+    );
+}
+
+struct StubPreorder<'a, V>(&'a TokenStreamTree, &'a mut V);
+
+impl<'a, V> From<(&'a TokenStreamTree, &'a mut V)> for StubPreorder<'a, V> {
+    fn from((tree, visitor): (&'a TokenStreamTree, &'a mut V)) -> Self {
+        Self(tree, visitor)
+    }
+}
+
+impl<V> PreorderWalkServicePort for StubPreorder<'_, V>
+where
+    V: PreorderVisitorServicePort<u32>,
+{
+    fn run(self) -> Result<(), WalkError> {
+        let StubPreorder(_tree, _visitor) = self;
+        Ok(())
+    }
+}
+
+struct TokenStreamTree {
+    tokens: Vec<SyntaxToken>,
+    masks: TokenKindMasks,
+}
+
+impl TokenStreamTree {
+    fn from_source(src: &[u8], lpar_kind: KindBits, other_kind: KindBits) -> Self {
+        let mut tokens = Vec::new();
+        let mut present = KindMask::EMPTY;
+        let mut adjacent = KindMask::EMPTY;
+        let mut prev_kind = KindBits(u16::MAX);
+        for (idx, &byte) in src.iter().enumerate() {
+            let kind = if byte == b'(' { lpar_kind } else { other_kind };
+            let start = u32::try_from(idx).unwrap_or(0);
+            tokens.push(SyntaxToken {
+                kind,
+                field: FieldCode(0),
+                span: ByteSpan {
+                    start: Offset(start),
+                    end: Offset(start + 1),
+                },
+                significance: TokenSignificance::Significant,
+            });
+            present.extend([kind]);
+            if prev_kind == kind {
+                adjacent.extend([kind]);
+            }
+            prev_kind = kind;
+        }
+        Self {
+            tokens,
+            masks: TokenKindMasks::supported(present, adjacent),
+        }
+    }
+}
+
+impl SyntaxTreeServicePort for TokenStreamTree {
+    type Node = u32;
+    type Preorder<'a, V: PreorderVisitorServicePort<Self::Node> + 'a>
+        = StubPreorder<'a, V>
+    where
+        Self: 'a;
+
+    fn root(&self) -> Self::Node {
+        0
+    }
+
+    fn is_leaf(&self, _node: Self::Node) -> Flag {
+        Flag::Raised
+    }
+
+    fn node(&self, _node: Self::Node) -> NodeFacts {
+        NodeFacts {
+            kind: KindBits(1),
+            field: FieldCode(0),
+            span: ByteSpan {
+                start: Offset(0),
+                end: Offset(0),
+            },
+            tag: OperatorTag::Absent,
+        }
+    }
+
+    fn field_child(&self, _node: Self::Node, _field: FieldCode) -> FieldChild<Self::Node> {
+        FieldChild::Absent
+    }
+
+    fn field_children(&self, _node: Self::Node, _field: FieldCode, _out: &mut Vec<Self::Node>) {}
+
+    fn children(&self, _node: Self::Node, _out: &mut Vec<Self::Node>) {}
+
+    fn sibling_edges(&self, _node: Self::Node) -> SiblingEdges {
+        SiblingEdges::Neither
+    }
+
+    fn operator(&self, _node: Self::Node) -> NodeOperator {
+        NodeOperator::Absent
+    }
+
+    fn tokens(&self, _node: Self::Node, _selection: TokenSelection, _out: &mut Vec<SyntaxToken>) {}
+
+    fn has_token_kind(&self, kind: KindBits) -> Flag {
+        self.masks.present[kind]
+    }
+
+    fn absent_node_mask(&self) -> AbsentNodeMask {
+        AbsentNodeMask::Unsupported
+    }
+
+    fn token_kind_masks(&self) -> TokenKindMasks {
+        self.masks
+    }
+
+    fn fact(&self, _node: Self::Node, _property: SyntaxProperty) -> Result<SyntaxValue, WalkError> {
+        Ok(SyntaxValue::Absent)
+    }
+
+    fn with_fact_bytes<R>(
+        &self,
+        _node: Self::Node,
+        _property: SyntaxProperty,
+        _inspect: impl FnMut(&[u8]) -> R,
+    ) -> Result<FactBytesMatch<R>, WalkError> {
+        Ok(FactBytesMatch::Absent)
+    }
+
+    fn token_fact(
+        &self,
+        _owner: Self::Node,
+        _token: SyntaxToken,
+        _property: SyntaxProperty,
+    ) -> Result<SyntaxValue, WalkError> {
+        Ok(SyntaxValue::Absent)
+    }
+
+    fn comments(&self) -> &[RawComment] {
+        &[]
+    }
+
+    fn logical_line_end(&self, offset: Offset) -> Offset {
+        offset
+    }
+
+    fn node_kind(&self, _node: Self::Node) -> KindBits {
+        KindBits(1)
+    }
+
+    fn span_tokens(
+        &self,
+        _node: Self::Node,
+        _span: ByteSpan,
+        _selection: TokenSelection,
+        _out: &mut Vec<SyntaxToken>,
+    ) {
+    }
+
+    fn file_tokens(&self, selection: TokenSelection, out: &mut Vec<SyntaxToken>) {
+        match selection {
+            TokenSelection::All | TokenSelection::SignificantOnly => {
+                out.extend_from_slice(&self.tokens);
+            }
+            TokenSelection::Only(mask) => {
+                for &tok in &self.tokens {
+                    if mask[tok.kind] == Flag::Raised {
+                        out.push(tok);
+                    }
+                }
+            }
+        }
+    }
+
+    fn semantic_edge(&self, _node: Self::Node, _edge: SemanticEdge) -> NodeLookup<Self::Node> {
+        NodeLookup::Absent
+    }
+
+    fn semantic_edge_with_ancestors(
+        &self,
+        _node: Self::Node,
+        _edge: SemanticEdge,
+        _ancestors: &mut Vec<Self::Node>,
+    ) -> NodeLookup<Self::Node> {
+        NodeLookup::Absent
+    }
+
+    fn has_semantic_edge(&self, _node: Self::Node, _edge: SemanticEdge) -> Flag {
+        Flag::Lowered
+    }
+
+    fn annotation_kind(&self) -> AnnotationKind {
+        AnnotationKind::Absent
+    }
+
+    fn flow_region(&self, _node: Self::Node) -> Result<FlowRegion, WalkError> {
+        Err(WalkError::Library)
+    }
+
+    fn semantic_diagnostics(&self, _out: &mut Vec<ByteSpan>) {}
+}
+
+fn prepare_for_tree<S>(
+    screener: &mut S,
+    tree: &TokenStreamTree,
+    program: &DirectProgram,
+    source: SourceBytes<'_>,
+) -> TokenRootPlan
+where
+    S: ScreenerServicePort,
+{
+    let mut session = S::TableSession::from((screener, tree));
+    session.prepare_tables(program, source)
+}
+
+#[test]
+fn adjacent_token_root_precheck_prunes_non_adjacent_tokens_from_active_spans() {
+    let lpar = KindBits(10);
+    let ident = KindBits(11);
+    let comp = compiler::factory::new(Off);
+    let plan = MatchPlan {
+        first: MatchClause {
+            root: StructuralMatch {
+                line_spatial: LineSpatialFilter::Any,
+                element: MatchElement::Token,
+                kinds: vec![lpar],
+                tests: vec![StructuralTest::Source(WordText::from("("))],
+                edges: vec![StructuralEdge {
+                    navigation: Navigation::Prior,
+                    through: EdgePath::Direct,
+                    seal: Seal::Exists,
+                    key: EdgeKey::Unkeyed,
+                    target: StructuralMatch {
+                        line_spatial: LineSpatialFilter::Any,
+                        element: MatchElement::Token,
+                        kinds: vec![lpar],
+                        tests: Vec::new(),
+                        edges: Vec::new(),
+                        capture: CaptureMode::Local,
+                    },
+                }],
+                capture: CaptureMode::Project,
+            },
+            extent: MatchExtent::Single,
+            conditions: Vec::new(),
+            or_groups: Vec::new(),
+            suppression: EmissionPolicy::Unconditional,
+        },
+        alternatives: Vec::new(),
+    };
+    let prog = comp
+        .compile_with_capabilities(&[], test_caps(), &[plan])
+        .expect("compile adjacent token-root plan");
+
+    let policy = PassPolicy;
+    let eval = evaluator::factory::new(&policy, flow_reachability::factory::new(Off), Off);
+    let mut screener = factory::new(eval, Off);
+
+    // 1. Source with many standalone `(` tokens and only ONE adjacent `((` pair at offsets 12..14.
+    let src_one_pair = b"(a(b(c(d(e(f((g(h(i(j";
+    assert_eq!(
+        screener.screen_file(&prog, "one_pair.py".into(), SourceBytes(src_one_pair)),
+        Flag::Raised
+    );
+    let tree_one_pair = TokenStreamTree::from_source(src_one_pair, lpar, ident);
+    let hit_plan = prepare_for_tree(
+        &mut screener,
+        &tree_one_pair,
+        &prog,
+        SourceBytes(src_one_pair),
+    );
+    assert_eq!(hit_plan.check_tokens, Flag::Raised);
+    let hit_view = screener.active_view();
+    assert_eq!(hit_view.has_exact_tok_spans, Flag::Raised);
+    assert_eq!(
+        hit_view.active_tok_spans,
+        &[ByteSpan {
+            start: Offset(13),
+            end: Offset(14),
+        }],
+        "only the second `(` of the single adjacent `((` pair may survive into active_tok_spans"
+    );
+
+    // 2. Reusing the same ScreenerService on a file with 10 standalone `(` and ZERO `((` pairs
+    // must prune the clause completely and leave active_tok_spans empty.
+    let src_no_pair = b"(a(b(c(d(e(f(g(h(i(j";
+    assert_eq!(
+        screener.screen_file(&prog, "no_pair.py".into(), SourceBytes(src_no_pair)),
+        Flag::Raised
+    );
+    let tree_no_pair = TokenStreamTree::from_source(src_no_pair, lpar, ident);
+    let empty_plan = prepare_for_tree(
+        &mut screener,
+        &tree_no_pair,
+        &prog,
+        SourceBytes(src_no_pair),
+    );
+    assert_eq!(empty_plan.check_tokens, Flag::Lowered);
+    let empty_view = screener.active_view();
+    assert_eq!(empty_view.has_exact_tok_spans, Flag::Lowered);
+    assert_eq!(empty_view.active_tok_spans, []);
 }

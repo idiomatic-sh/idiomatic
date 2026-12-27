@@ -1,9 +1,12 @@
 //! Zero-copy node handles, typed identifiers, and worker scratch for `ruff_tree`.
 
 use super::constants::{
-    KIND_ANNOTATION, KIND_CLASS, KIND_COMPREHENSION, KIND_EXCEPTION, KIND_FUNCTION, KIND_IMPORT,
-    KIND_LOOP, KIND_PARAMETER, KIND_TYPE_ALIAS, KIND_TYPE_PARAM, KIND_VARIABLE,
+    CHILD_SPANS_SOFT_CAP, KIND_ANNOTATION, KIND_CLASS, KIND_COMPREHENSION, KIND_EXCEPTION,
+    KIND_FUNCTION, KIND_IMPORT, KIND_LOOP, KIND_PARAMETER, KIND_TYPE_ALIAS, KIND_TYPE_PARAM,
+    KIND_VARIABLE, TOKEN_CSR_SOFT_CAP, TOKEN_MERGED_SOFT_CAP,
 };
+use super::passes::semantic::PySemantic;
+use super::passes::semantic_types::SemanticScratch;
 use crate::domain::labels::types::Field;
 use compact_str::CompactString;
 use ruff_python_ast::{AnyNodeRef, Mod, ModExpression, PythonVersion};
@@ -44,11 +47,45 @@ pub(crate) enum AnnotationOrigin {
     SubAst(AnnotationIdx),
 }
 
-/// Collision-free node span key pairing `AnnotationOrigin` with a raw AST `SpanKey`.
+/// Compact 4-byte representation of [`AnnotationOrigin`] (`u32::MAX` = `Main`, `0..u32::MAX` = `SubAst`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(crate) struct PackedOrigin(pub(crate) u32);
+
+impl PackedOrigin {
+    /// Sentinel representing [`AnnotationOrigin::Main`].
+    pub(crate) const MAIN: Self = Self(u32::MAX);
+
+    /// Pack an [`AnnotationOrigin`] into 4 bytes.
+    #[inline]
+    pub(crate) fn from_origin(origin: AnnotationOrigin) -> Self {
+        match origin {
+            AnnotationOrigin::Main => Self::MAIN,
+            AnnotationOrigin::SubAst(idx) => Self(u32::try_from(idx.0).unwrap_or(u32::MAX - 1)),
+        }
+    }
+
+    /// Unpack back into [`AnnotationOrigin`].
+    #[inline]
+    pub(crate) fn unpack(self) -> AnnotationOrigin {
+        if self.0 == u32::MAX {
+            AnnotationOrigin::Main
+        } else {
+            AnnotationOrigin::SubAst(AnnotationIdx(usize::try_from(self.0).unwrap_or(0)))
+        }
+    }
+
+    /// Dense monotonic sort key ordering `Main` (`0`) before `SubAst(i)` (`i + 1`).
+    #[inline]
+    pub(crate) const fn sort_key(self) -> u32 {
+        self.0.wrapping_add(1)
+    }
+}
+
+/// Collision-free compact 12-byte node span key pairing `PackedOrigin` with a raw AST `SpanKey`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(crate) struct ScopedSpan {
     /// Owning main module or parsed annotation sub-AST.
-    pub(crate) origin: AnnotationOrigin,
+    pub(crate) origin: PackedOrigin,
     /// Raw byte span within that parsed tree's source buffer.
     pub(crate) span: SpanKey,
 }
@@ -177,19 +214,19 @@ pub(crate) struct KeyBuffer(pub(crate) String);
 
 /// Lexical scope ordinal inside a single file's scope arena.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub(crate) struct ScopeIdx(pub(crate) usize);
+pub(crate) struct ScopeIdx(pub(crate) u32);
 
 /// Symbol ordinal inside a single file's symbol arena.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub(crate) struct SymbolIdx(pub(crate) usize);
+pub(crate) struct SymbolIdx(pub(crate) u32);
 
 /// Lexical nesting depth (`0` for module root).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct ScopeDepth(pub(crate) i64);
+pub(crate) struct ScopeDepth(pub(crate) u32);
 
 /// Count of binding reads or writes recorded for one symbol or definition site.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct AccessCount(pub(crate) i64);
+pub(crate) struct AccessCount(pub(crate) u32);
 
 /// Canonical declaration kind assigned to a Python lexical symbol.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -273,11 +310,65 @@ pub(crate) struct TokenScratch {
     pub(crate) csr_spans: Vec<MaskedTokenSpan>,
 }
 
-/// Worker-local reusable parse scratch retained across Python files.
+impl TokenScratch {
+    /// Construct an empty reusable token scratch set.
+    pub(crate) const fn new() -> Self {
+        Self {
+            child_spans: Vec::new(),
+            merged_spans: Vec::new(),
+            csr_offsets: Vec::new(),
+            csr_spans: Vec::new(),
+        }
+    }
+
+    /// Clear all per-file token buffers and shrink oversized capacities back to bounded caps.
+    pub(crate) fn reset_bounded(&mut self) {
+        self.child_spans.clear();
+        if self.child_spans.capacity() > CHILD_SPANS_SOFT_CAP {
+            self.child_spans.shrink_to(CHILD_SPANS_SOFT_CAP);
+        }
+        self.merged_spans.clear();
+        if self.merged_spans.capacity() > TOKEN_MERGED_SOFT_CAP {
+            self.merged_spans.shrink_to(TOKEN_MERGED_SOFT_CAP);
+        }
+        self.csr_offsets.clear();
+        if self.csr_offsets.capacity() > 257_usize {
+            self.csr_offsets.shrink_to(257_usize);
+        }
+        self.csr_spans.clear();
+        if self.csr_spans.capacity() > TOKEN_CSR_SOFT_CAP {
+            self.csr_spans.shrink_to(TOKEN_CSR_SOFT_CAP);
+        }
+    }
+}
+
+/// Worker-local reusable parse, token-CSR, and semantic scratch retained across Python files.
 #[derive(Debug)]
 pub(crate) struct RuffTreeStorage {
-    /// Reusable non-empty child byte-span buffer cleared between files.
-    pub(crate) child_spans: Vec<ByteSpan>,
+    /// Reusable per-file token CSR index and child-span buffers.
+    pub(crate) token_scratch: TokenScratch,
+    /// Reusable finalized Python semantic lookup tables.
+    pub(crate) semantic: PySemantic,
+    /// Reusable transient semantic-driver scratch buffers.
+    pub(crate) semantic_scratch: SemanticScratch,
+}
+
+impl RuffTreeStorage {
+    /// Construct fresh worker-local storage with zero eager allocations.
+    pub(crate) fn new() -> Self {
+        Self {
+            token_scratch: TokenScratch::new(),
+            semantic: PySemantic::new_empty(),
+            semantic_scratch: SemanticScratch::new(),
+        }
+    }
+
+    /// Clear all per-file buffers and enforce bounded retained capacity before opening a new file.
+    pub(crate) fn reset_for_file(&mut self) {
+        self.token_scratch.reset_bounded();
+        self.semantic.reset_bounded();
+        self.semantic_scratch.reset_bounded();
+    }
 }
 
 /// Classification of an input path for `ruff_tree`.
@@ -314,6 +405,8 @@ pub(super) struct RuffViewSpec<'ast> {
     pub(super) target_version: PythonVersion,
     /// Validation error span when this file is an invalid `pyproject.toml` manifest.
     pub(super) manifest_error: ManifestDiagnostic,
+    /// Worker-local reusable scratch buffers lent for the duration of this file walk.
+    pub(super) storage: &'ast mut RuffTreeStorage,
 }
 
 /// Borrowed inputs assembled by `RuffTreeSessionService` to construct one `RuffTreeReader`.
@@ -336,6 +429,8 @@ pub(crate) struct RuffTreeInput<'ast, I, G> {
     pub(crate) nodes: &'ast G,
     /// Exclusive measurement kit injected by the adapter.
     pub(crate) instruments: &'ast I,
+    /// Worker-local reusable scratch buffers lent for this file walk.
+    pub(crate) storage: &'ast mut RuffTreeStorage,
 }
 
 /// Failure while extracting a node-local Python language fact.

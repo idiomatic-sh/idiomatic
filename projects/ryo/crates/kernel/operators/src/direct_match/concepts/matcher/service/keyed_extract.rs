@@ -5,7 +5,7 @@ use super::super::constants::{
 };
 use super::super::interface::MatcherServicePort;
 use super::super::types::{
-    DescKeyIndex, EdgeKeyOwned, FloatKeyText, HashedKey, KeyBytes, KeyHash, KeyNum, MatchKeyProbe,
+    DescKeyIndex, EdgeKeyOwned, FloatKeyText, HashedKey, KeyHash, KeyNum, MatchKeyProbe,
     SiblingBucket, SiblingKeyIndex,
 };
 use super::{MatcherSessionService, checks, local};
@@ -17,8 +17,8 @@ use ryo_language::walk::concepts::syntax_stream::schema::{
     Compatibility, FloatPrecision, SyntaxValue,
 };
 use ryo_language::walk::concepts::syntax_tree::interface::SyntaxTreeServicePort;
-use ryo_language::walk::concepts::syntax_tree::schema::NodeOperator;
-use ryo_language::{ByteSpan, Count, Flag};
+use ryo_language::walk::concepts::syntax_tree::schema::{FactBytesMatch, NodeOperator};
+use ryo_language::{ByteSpan, Count, Flag, SyntaxProperty};
 use ryo_plan::pattern_plan::types::MatchProperty;
 use std::hash::{Hash as _, Hasher as _};
 
@@ -131,9 +131,15 @@ pub(super) fn record_key_hash<Node>(
 }
 
 /// Test exact equality between two owned sibling keys (matching canonical `local_join` semantics).
-pub(super) fn exact_key_matches(actual: &EdgeKeyOwned, wanted: &EdgeKeyOwned) -> Flag {
+pub(super) fn exact_key_matches(
+    src: SourceBytes<'_>,
+    actual: &EdgeKeyOwned,
+    wanted: &EdgeKeyOwned,
+) -> Result<Flag, WalkError> {
     let matched = match (actual, wanted) {
-        (EdgeKeyOwned::Bytes(lhs), EdgeKeyOwned::Bytes(rhs)) => lhs == rhs,
+        (EdgeKeyOwned::SourceSpan(lhs), EdgeKeyOwned::SourceSpan(rhs)) => {
+            local::slice_of(src, *lhs)?.0 == local::slice_of(src, *rhs)?.0
+        }
         (EdgeKeyOwned::Number(lhs), EdgeKeyOwned::Number(rhs)) => lhs == rhs,
         (EdgeKeyOwned::Text(lhs), EdgeKeyOwned::Text(rhs)) => lhs == rhs,
         (
@@ -163,19 +169,82 @@ pub(super) fn exact_key_matches(actual: &EdgeKeyOwned, wanted: &EdgeKeyOwned) ->
             Compatibility::from((lhs, rhs)) == Compatibility::Compatible
         }
         (
-            EdgeKeyOwned::Bytes(_)
+            EdgeKeyOwned::SourceSpan(_)
             | EdgeKeyOwned::Number(_)
             | EdgeKeyOwned::Text(_)
             | EdgeKeyOwned::Float { .. }
             | EdgeKeyOwned::Expr(_),
-            EdgeKeyOwned::Bytes(_)
+            EdgeKeyOwned::SourceSpan(_)
             | EdgeKeyOwned::Number(_)
             | EdgeKeyOwned::Text(_)
             | EdgeKeyOwned::Float { .. }
             | EdgeKeyOwned::Expr(_),
         ) => false,
     };
-    if matched { Flag::Raised } else { Flag::Lowered }
+    Ok(if matched { Flag::Raised } else { Flag::Lowered })
+}
+
+/// Zero-allocation exact key verification on a bound slot against `wanted` during `EndSub`.
+#[inline]
+pub(super) fn slot_matches_key<Owner, T>(
+    session: &MatcherSessionService<'_, Owner, T>,
+    src: SourceBytes<'_>,
+    slot: BoundSlot<T::Node>,
+    prop: MatchProperty,
+    wanted: &EdgeKeyOwned,
+) -> Result<Flag, WalkError>
+where
+    Owner: MatcherServicePort,
+    T: SyntaxTreeServicePort,
+{
+    match (prop, wanted) {
+        (MatchProperty::Text, EdgeKeyOwned::SourceSpan(wanted_span)) => {
+            let lhs = local::slice_of(
+                src,
+                ByteSpan {
+                    start: slot.start,
+                    end: slot.end,
+                },
+            )?;
+            let rhs = local::slice_of(src, *wanted_span)?;
+            Ok(if lhs.0 == rhs.0 {
+                Flag::Raised
+            } else {
+                Flag::Lowered
+            })
+        }
+        (MatchProperty::Fact(fact_prop), EdgeKeyOwned::Text(wanted_text))
+            if matches!(
+                fact_prop,
+                SyntaxProperty::StaticName
+                    | SyntaxProperty::QualifiedName
+                    | SyntaxProperty::BindingKind
+            ) =>
+        {
+            if let DirectBoundNode::Node(node) = slot.node {
+                return Ok(
+                    match session.tree.with_fact_bytes(node, fact_prop, |bytes| {
+                        if bytes == wanted_text.as_bytes() {
+                            Flag::Raised
+                        } else {
+                            Flag::Lowered
+                        }
+                    })? {
+                        FactBytesMatch::Found(flag) => flag,
+                        FactBytesMatch::Absent => Flag::Lowered,
+                    },
+                );
+            }
+            match eval_key(session, src, slot, prop)? {
+                MatchKeyProbe::Present(actual_key) => exact_key_matches(src, &actual_key, wanted),
+                MatchKeyProbe::Absent => Ok(Flag::Lowered),
+            }
+        }
+        _ => match eval_key(session, src, slot, prop)? {
+            MatchKeyProbe::Present(actual_key) => exact_key_matches(src, &actual_key, wanted),
+            MatchKeyProbe::Absent => Ok(Flag::Lowered),
+        },
+    }
 }
 
 /// Hash a materialized syntax fact value into `hasher` for sibling key bucketing.
@@ -307,6 +376,12 @@ where
     }
 }
 
+/// Verify that `span` lies within `src` without allocating.
+#[inline]
+fn validate_span(src: SourceBytes<'_>, span: ByteSpan) -> Result<(), WalkError> {
+    local::slice_of(src, span).map(|_| ())
+}
+
 /// Extract the owned exact sibling join key for `prop` on bound capture `slot`.
 pub(super) fn eval_key<Owner, T>(
     session: &MatcherSessionService<'_, Owner, T>,
@@ -319,22 +394,20 @@ where
     T: SyntaxTreeServicePort,
 {
     match prop {
-        MatchProperty::Text => Ok(MatchKeyProbe::Present(EdgeKeyOwned::Bytes(KeyBytes(
-            local::slice_of(
-                src,
-                ByteSpan {
-                    start: slot.start,
-                    end: slot.end,
-                },
-            )?
-            .0
-            .into(),
-        )))),
+        MatchProperty::Text => {
+            let span = ByteSpan {
+                start: slot.start,
+                end: slot.end,
+            };
+            validate_span(src, span)?;
+            Ok(MatchKeyProbe::Present(EdgeKeyOwned::SourceSpan(span)))
+        }
         MatchProperty::Op => match slot.node {
             DirectBoundNode::Node(node) => match session.tree.operator(node) {
-                NodeOperator::Present { span, .. } => Ok(MatchKeyProbe::Present(
-                    EdgeKeyOwned::Bytes(KeyBytes(local::slice_of(src, span)?.0.into())),
-                )),
+                NodeOperator::Present { span, .. } => {
+                    validate_span(src, span)?;
+                    Ok(MatchKeyProbe::Present(EdgeKeyOwned::SourceSpan(span)))
+                }
                 NodeOperator::Absent => Ok(MatchKeyProbe::Absent),
             },
             DirectBoundNode::Token { .. } | DirectBoundNode::Leaf => Ok(MatchKeyProbe::Absent),

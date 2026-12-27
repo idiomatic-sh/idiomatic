@@ -164,34 +164,34 @@ pub(super) fn resolve_import_spec<'a>(
     }
 }
 
-/// Visit every `import_spec` inside a grouped `import_spec_list` in source order.
-fn for_each_import_spec_in_list<'a>(
-    list: TsNode<'a>,
+/// Visit every `import_spec` inside the cursor's current `import_spec_list` in source order.
+fn visit_import_specs_in_list_at_cursor<'a>(
     tables: &GoGrammarTables,
+    cursor: &mut TreeCursor<'a>,
     visit: &mut impl FnMut(TsNode<'a>),
 ) {
-    let mut list_cursor = list.walk();
-    if !list_cursor.goto_first_child() {
+    if !cursor.goto_first_child() {
         return;
     }
     loop {
-        let spec = list_cursor.node();
+        let spec = cursor.node();
         if spec.is_named() && kind_of(spec, tables) == MappedNode::Known(Node::ImportSpec) {
             visit(spec);
         }
-        if !list_cursor.goto_next_sibling() {
+        if !cursor.goto_next_sibling() {
             break;
         }
     }
+    let moved_up = cursor.goto_parent();
+    debug_assert!(moved_up, "import spec list child must return to list");
 }
 
-/// Visit every `import_spec` inside an `import_declaration` in source order.
-pub(super) fn for_each_import_spec<'a>(
-    decl: TsNode<'a>,
+/// Visit every `import_spec` inside the cursor's current `import_declaration` in source order.
+pub(super) fn visit_import_specs_at_cursor<'a>(
     tables: &GoGrammarTables,
+    cursor: &mut TreeCursor<'a>,
     mut visit: impl FnMut(TsNode<'a>),
 ) {
-    let mut cursor = decl.walk();
     if !cursor.goto_first_child() {
         return;
     }
@@ -201,7 +201,7 @@ pub(super) fn for_each_import_spec<'a>(
             match kind_of(child, tables) {
                 MappedNode::Known(Node::ImportSpec) => visit(child),
                 MappedNode::Known(Node::ImportSpecList) => {
-                    for_each_import_spec_in_list(child, tables, &mut visit);
+                    visit_import_specs_in_list_at_cursor(tables, cursor, &mut visit);
                 }
                 MappedNode::Known(_) | MappedNode::NotNode => {}
             }
@@ -210,6 +210,8 @@ pub(super) fn for_each_import_spec<'a>(
             break;
         }
     }
+    let moved_up = cursor.goto_parent();
+    debug_assert!(moved_up, "import declaration child must return to decl");
 }
 
 /// Extract the canonical callable signature and body fields of a function, method, or func literal.
@@ -224,24 +226,26 @@ pub(super) fn callable_parts<'a>(node: TsNode<'a>, tables: &GoGrammarTables) -> 
     }
 }
 
-/// Visit every direct child of `owner` matching `field_id`, passing `(child, owner)`.
-fn for_each_named_field_in_owner<'a>(
+/// Visit every direct child of the cursor's current node matching `field_id`, returning the cursor to `owner`.
+fn visit_children_with_field_at_cursor<'a>(
     owner: TsNode<'a>,
     field_id: NonZeroU16,
     cursor: &mut TreeCursor<'a>,
     visit: &mut impl FnMut(TsNode<'a>, TsNode<'a>),
 ) {
-    cursor.reset(owner);
-    if cursor.goto_first_child() {
-        loop {
-            if cursor.field_id() == Some(field_id) {
-                visit(cursor.node(), owner);
-            }
-            if !cursor.goto_next_sibling() {
-                break;
-            }
+    if !cursor.goto_first_child() {
+        return;
+    }
+    loop {
+        if cursor.field_id() == Some(field_id) {
+            visit(cursor.node(), owner);
+        }
+        if !cursor.goto_next_sibling() {
+            break;
         }
     }
+    let moved_up = cursor.goto_parent();
+    debug_assert!(moved_up, "field child must return to owner node");
 }
 
 /// Visit every declared parameter identifier `(name_node, param_decl_node)` in a `parameter_list`.
@@ -254,29 +258,23 @@ pub(super) fn for_each_param_decl_name<'a>(
     let MappedTsField::Present(name_fid) = tables.fields.name else {
         return;
     };
-    let mut params = Vec::new();
     cursor.reset(list);
-    if cursor.goto_first_child() {
-        loop {
-            let param = cursor.node();
-            if param.is_named()
-                && matches!(
-                    kind_of(param, tables),
-                    MappedNode::Known(
-                        Node::ParameterDeclaration | Node::VariadicParameterDeclaration
-                    )
-                )
-                && param.child_by_field_id(name_fid.get()).is_some()
-            {
-                params.push(param);
-            }
-            if !cursor.goto_next_sibling() {
-                break;
-            }
-        }
+    if !cursor.goto_first_child() {
+        return;
     }
-    for param in params {
-        for_each_named_field_in_owner(param, name_fid, cursor, &mut visit);
+    loop {
+        let param = cursor.node();
+        if param.is_named()
+            && matches!(
+                kind_of(param, tables),
+                MappedNode::Known(Node::ParameterDeclaration | Node::VariadicParameterDeclaration)
+            )
+        {
+            visit_children_with_field_at_cursor(param, name_fid, cursor, &mut visit);
+        }
+        if !cursor.goto_next_sibling() {
+            break;
+        }
     }
 }
 
@@ -290,24 +288,20 @@ pub(super) fn for_each_type_param_name<'a>(
     let MappedTsField::Present(name_fid) = tables.fields.name else {
         return;
     };
-    let mut decls = Vec::new();
     cursor.reset(list);
-    if cursor.goto_first_child() {
-        loop {
-            let child = cursor.node();
-            if child.is_named()
-                && kind_of(child, tables) == MappedNode::Known(Node::TypeParameterDeclaration)
-                && child.child_by_field_id(name_fid.get()).is_some()
-            {
-                decls.push(child);
-            }
-            if !cursor.goto_next_sibling() {
-                break;
-            }
-        }
+    if !cursor.goto_first_child() {
+        return;
     }
-    for decl in decls {
-        for_each_named_field_in_owner(decl, name_fid, cursor, &mut visit);
+    loop {
+        let child = cursor.node();
+        if child.is_named()
+            && kind_of(child, tables) == MappedNode::Known(Node::TypeParameterDeclaration)
+        {
+            visit_children_with_field_at_cursor(child, name_fid, cursor, &mut visit);
+        }
+        if !cursor.goto_next_sibling() {
+            break;
+        }
     }
 }
 
@@ -334,39 +328,43 @@ pub(super) fn for_each_value_spec_name<'a>(
     }
 }
 
-/// Visit every `var_spec` / `const_spec` inside a grouped `var_spec_list` in source order.
-fn for_each_value_spec_in_list<'a>(
-    list: TsNode<'a>,
+/// Visit every `(name_node, spec_node)` inside the cursor's current `var_spec_list` in source order.
+fn visit_value_spec_names_in_list_at_cursor<'a>(
     tables: &GoGrammarTables,
-    visit: &mut impl FnMut(TsNode<'a>),
+    name_fid: NonZeroU16,
+    cursor: &mut TreeCursor<'a>,
+    visit: &mut impl FnMut(TsNode<'a>, TsNode<'a>),
 ) {
-    let mut list_cursor = list.walk();
-    if !list_cursor.goto_first_child() {
+    if !cursor.goto_first_child() {
         return;
     }
     loop {
-        let spec = list_cursor.node();
+        let spec = cursor.node();
         if spec.is_named()
             && matches!(
                 kind_of(spec, tables),
                 MappedNode::Known(Node::VarSpec | Node::ConstSpec)
             )
         {
-            visit(spec);
+            visit_children_with_field_at_cursor(spec, name_fid, cursor, visit);
         }
-        if !list_cursor.goto_next_sibling() {
+        if !cursor.goto_next_sibling() {
             break;
         }
     }
+    let moved_up = cursor.goto_parent();
+    debug_assert!(moved_up, "var spec list child must return to list");
 }
 
-/// Visit every `var_spec` / `const_spec` inside a `var_declaration`, `var_spec_list`, or `const_declaration`.
-pub(super) fn for_each_decl_value_spec<'a>(
-    decl: TsNode<'a>,
+/// Visit every `(name_node, spec_node)` inside the cursor's current `var_declaration` or `const_declaration`.
+pub(super) fn visit_decl_value_spec_names_at_cursor<'a>(
     tables: &GoGrammarTables,
-    mut visit: impl FnMut(TsNode<'a>),
+    cursor: &mut TreeCursor<'a>,
+    mut visit: impl FnMut(TsNode<'a>, TsNode<'a>),
 ) {
-    let mut cursor = decl.walk();
+    let MappedTsField::Present(name_fid) = tables.fields.name else {
+        return;
+    };
     if !cursor.goto_first_child() {
         return;
     }
@@ -374,9 +372,11 @@ pub(super) fn for_each_decl_value_spec<'a>(
         let child = cursor.node();
         if child.is_named() {
             match kind_of(child, tables) {
-                MappedNode::Known(Node::VarSpec | Node::ConstSpec) => visit(child),
+                MappedNode::Known(Node::VarSpec | Node::ConstSpec) => {
+                    visit_children_with_field_at_cursor(child, name_fid, cursor, &mut visit);
+                }
                 MappedNode::Known(Node::VarSpecList) => {
-                    for_each_value_spec_in_list(child, tables, &mut visit);
+                    visit_value_spec_names_in_list_at_cursor(tables, name_fid, cursor, &mut visit);
                 }
                 MappedNode::Known(_) | MappedNode::NotNode => {}
             }
@@ -385,15 +385,27 @@ pub(super) fn for_each_decl_value_spec<'a>(
             break;
         }
     }
+    let moved_up = cursor.goto_parent();
+    debug_assert!(moved_up, "value declaration child must return to decl");
 }
 
-/// Visit every `(name_node, spec_node)` inside a `type_declaration` in source order.
-pub(super) fn for_each_type_spec<'a>(
+/// Visit every `(name_node, spec_node)` inside `decl` (`var_declaration` or `const_declaration`) reusing `cursor`.
+pub(super) fn for_each_decl_value_spec_name<'a>(
     decl: TsNode<'a>,
     tables: &GoGrammarTables,
+    cursor: &mut TreeCursor<'a>,
+    visit: impl FnMut(TsNode<'a>, TsNode<'a>),
+) {
+    cursor.reset(decl);
+    visit_decl_value_spec_names_at_cursor(tables, cursor, visit);
+}
+
+/// Visit every `(name_node, spec_node)` inside the cursor's current `type_declaration` in source order.
+pub(super) fn visit_type_specs_at_cursor<'a>(
+    tables: &GoGrammarTables,
+    cursor: &mut TreeCursor<'a>,
     mut visit: impl FnMut(TsNode<'a>, TsNode<'a>),
 ) {
-    let mut cursor = decl.walk();
     if !cursor.goto_first_child() {
         return;
     }
@@ -412,6 +424,19 @@ pub(super) fn for_each_type_spec<'a>(
             break;
         }
     }
+    let moved_up = cursor.goto_parent();
+    debug_assert!(moved_up, "type declaration child must return to decl");
+}
+
+/// Visit every `(name_node, spec_node)` inside a `type_declaration` reusing `cursor`.
+pub(super) fn for_each_type_spec<'a>(
+    decl: TsNode<'a>,
+    tables: &GoGrammarTables,
+    cursor: &mut TreeCursor<'a>,
+    visit: impl FnMut(TsNode<'a>, TsNode<'a>),
+) {
+    cursor.reset(decl);
+    visit_type_specs_at_cursor(tables, cursor, visit);
 }
 
 /// Visit every `identifier` node on the LHS `expression_list` of a short variable declaration.

@@ -1,27 +1,27 @@
 //! Deletion-target and match-pattern traversal helpers for `SemanticDriver`.
 
 use super::super::types::IdentSlice;
+use super::semantic_arena::OptIdent;
 use super::semantic_driver::SemanticDriver;
 use super::semantic_expr;
 use super::semantic_types::{
-    self, DirectiveLookup, OccResolution, OccSite, OptBinding, RecordedOcc,
+    self, ArenaBindingKind, DirectiveLookup, OccResolution, OccSite, OptBinding, QualPrefix,
+    RecordedOcc,
 };
-use ruff_python_ast::{Expr, ExprContext, ExprName, Identifier, NodeKind as RuffNodeKind, Pattern};
-use ruff_python_semantic::{BindingFlags, BindingKind};
+use ruff_python_ast::{Expr, ExprName, Identifier, NodeKind as RuffNodeKind, Pattern};
+use ruff_python_semantic::BindingFlags;
 use ruff_text_size::Ranged as _;
 use ryo_language::Flag;
 use ryo_language::walk::concepts::syntax_stream::schema::BindingAccess;
 
 /// Resolve and record deletion of a single `ExprName` target.
-fn visit_delete_name<'ast>(driver: &mut SemanticDriver<'ast>, name: &'ast ExprName) {
-    let scope = driver.semantic.scope_id;
+fn visit_delete_name<'ast>(driver: &mut SemanticDriver<'ast, '_>, name: &'ast ExprName) {
+    let scope = driver.arena.scope_id;
     let ident = IdentSlice(name.id.as_str());
     let directive = driver.directive_in_scope(scope, ident);
     let occ_res = match directive {
         DirectiveLookup::Global(OptBinding::Some(id)) | DirectiveLookup::Nonlocal(id) => {
-            driver
-                .semantic
-                .add_local_reference(id, ExprContext::Del, name.range());
+            driver.arena.add_ref_del(id);
             OccResolution::Binding(id)
         }
         DirectiveLookup::Global(OptBinding::None) => {
@@ -32,27 +32,24 @@ fn visit_delete_name<'ast>(driver: &mut SemanticDriver<'ast>, name: &'ast ExprNa
             }
         }
         DirectiveLookup::Local => {
-            let before = driver
-                .semantic
-                .scopes
-                .get(scope)
-                .and_then(|cur_scope| cur_scope.get(ident.0));
-            driver.semantic.resolve_del(ident.0, name.range());
+            let before = driver.arena.scope_get(scope, ident.0);
+            if let OptBinding::Some(id) = before {
+                driver.arena.add_ref_del(id);
+            }
             match before {
-                Some(id) => {
-                    let kind = &driver.semantic.binding(id).kind;
-                    if kind.is_builtin() {
-                        OccResolution::Builtin
-                    } else if matches!(
+                OptBinding::Some(id) => {
+                    let kind = driver.arena.binding(id).kind;
+                    if matches!(
                         kind,
-                        BindingKind::Deletion | BindingKind::UnboundException(None)
+                        ArenaBindingKind::Deletion
+                            | ArenaBindingKind::UnboundException(OptBinding::None)
                     ) {
                         OccResolution::Unbound
                     } else {
                         OccResolution::Binding(id)
                     }
                 }
-                None => {
+                OptBinding::None => {
                     if driver.is_builtin(ident) == Flag::Raised {
                         OccResolution::Builtin
                     } else {
@@ -62,11 +59,13 @@ fn visit_delete_name<'ast>(driver: &mut SemanticDriver<'ast>, name: &'ast ExprNa
             }
         }
     };
-    let del_bid = driver.semantic.push_binding(
-        ident.0,
+    let del_bid = driver.arena.push_binding(
         name.range(),
-        BindingKind::Deletion,
+        ArenaBindingKind::Deletion,
         BindingFlags::DELETED,
+        QualPrefix::NONE,
+        OptIdent::None,
+        OptIdent::None,
     );
     driver.add_to_scope(scope, ident, del_bid);
     let occ_target = semantic_types::target(driver.origin, name.range(), RuffNodeKind::ExprName);
@@ -83,10 +82,13 @@ fn visit_delete_name<'ast>(driver: &mut SemanticDriver<'ast>, name: &'ast ExprNa
 }
 
 /// Iteratively visit a `del` target expression.
-pub(super) fn visit_delete_target<'ast>(driver: &mut SemanticDriver<'ast>, root: &'ast Expr) {
+pub(super) fn visit_delete_target<'ast>(driver: &mut SemanticDriver<'ast, '_>, root: &'ast Expr) {
+    if let Expr::Name(name) = root {
+        visit_delete_name(driver, name);
+        return;
+    }
     let mut stack = vec![root];
     while let Some(target) = stack.pop() {
-        driver.record_scope(target.range());
         match target {
             Expr::Name(name) => visit_delete_name(driver, name),
             Expr::Attribute(attr) => semantic_expr::visit_expr(driver, &attr.value),
@@ -139,8 +141,8 @@ enum PatternWork<'ast> {
 }
 
 /// Iteratively visit a structural `match` pattern.
-pub(super) fn visit_pattern<'ast>(driver: &mut SemanticDriver<'ast>, root: &'ast Pattern) {
-    let scope = driver.semantic.scope_id;
+pub(super) fn visit_pattern<'ast>(driver: &mut SemanticDriver<'ast, '_>, root: &'ast Pattern) {
+    let scope = driver.arena.scope_id;
     let mut stack = vec![PatternWork::Pat(root)];
     while let Some(work) = stack.pop() {
         match work {
@@ -150,7 +152,7 @@ pub(super) fn visit_pattern<'ast>(driver: &mut SemanticDriver<'ast>, root: &'ast
                     scope,
                     IdentSlice(name.as_str()),
                     name.range(),
-                    BindingKind::Assignment,
+                    ArenaBindingKind::Assignment,
                     BindingFlags::empty(),
                     OccSite {
                         range: name.range(),
@@ -158,50 +160,47 @@ pub(super) fn visit_pattern<'ast>(driver: &mut SemanticDriver<'ast>, root: &'ast
                     },
                 );
             }
-            PatternWork::Pat(pat) => {
-                driver.record_scope(pat.range());
-                match pat {
-                    Pattern::MatchValue(node) => semantic_expr::visit_expr(driver, &node.value),
-                    Pattern::MatchSingleton(_) => {}
-                    Pattern::MatchSequence(node) => {
-                        stack.extend(node.patterns.iter().rev().map(PatternWork::Pat));
+            PatternWork::Pat(pat) => match pat {
+                Pattern::MatchValue(node) => semantic_expr::visit_expr(driver, &node.value),
+                Pattern::MatchSingleton(_) => {}
+                Pattern::MatchSequence(node) => {
+                    stack.extend(node.patterns.iter().rev().map(PatternWork::Pat));
+                }
+                Pattern::MatchMapping(node) => {
+                    if let Some(rest) = &node.rest {
+                        stack.push(PatternWork::Bind(rest));
                     }
-                    Pattern::MatchMapping(node) => {
-                        if let Some(rest) = &node.rest {
-                            stack.push(PatternWork::Bind(rest));
-                        }
-                        stack.extend(node.patterns.iter().rev().map(PatternWork::Pat));
-                        stack.extend(node.keys.iter().rev().map(PatternWork::Expr));
-                    }
-                    Pattern::MatchClass(node) => {
-                        stack.extend(
-                            node.arguments
-                                .keywords
-                                .iter()
-                                .rev()
-                                .map(|kw| PatternWork::Pat(&kw.pattern)),
-                        );
-                        stack.extend(node.arguments.patterns.iter().rev().map(PatternWork::Pat));
-                        stack.push(PatternWork::Expr(&node.cls));
-                    }
-                    Pattern::MatchStar(node) => {
-                        if let Some(name) = &node.name {
-                            stack.push(PatternWork::Bind(name));
-                        }
-                    }
-                    Pattern::MatchAs(node) => {
-                        if let Some(name) = &node.name {
-                            stack.push(PatternWork::Bind(name));
-                        }
-                        if let Some(inner) = &node.pattern {
-                            stack.push(PatternWork::Pat(inner));
-                        }
-                    }
-                    Pattern::MatchOr(node) => {
-                        stack.extend(node.patterns.iter().rev().map(PatternWork::Pat));
+                    stack.extend(node.patterns.iter().rev().map(PatternWork::Pat));
+                    stack.extend(node.keys.iter().rev().map(PatternWork::Expr));
+                }
+                Pattern::MatchClass(node) => {
+                    stack.extend(
+                        node.arguments
+                            .keywords
+                            .iter()
+                            .rev()
+                            .map(|kw| PatternWork::Pat(&kw.pattern)),
+                    );
+                    stack.extend(node.arguments.patterns.iter().rev().map(PatternWork::Pat));
+                    stack.push(PatternWork::Expr(&node.cls));
+                }
+                Pattern::MatchStar(node) => {
+                    if let Some(name) = &node.name {
+                        stack.push(PatternWork::Bind(name));
                     }
                 }
-            }
+                Pattern::MatchAs(node) => {
+                    if let Some(name) = &node.name {
+                        stack.push(PatternWork::Bind(name));
+                    }
+                    if let Some(inner) = &node.pattern {
+                        stack.push(PatternWork::Pat(inner));
+                    }
+                }
+                Pattern::MatchOr(node) => {
+                    stack.extend(node.patterns.iter().rev().map(PatternWork::Pat));
+                }
+            },
         }
     }
 }

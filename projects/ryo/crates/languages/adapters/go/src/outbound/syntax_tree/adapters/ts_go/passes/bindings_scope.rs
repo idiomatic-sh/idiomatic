@@ -1,25 +1,38 @@
-//! Reusable lexical scope name tracker, ancestor resolution, and node helpers for Go bindings.
+//! Compact flat Go binding table queries, scoped active-symbol table, anchor locator, and work helpers.
 
+use super::super::constants::{
+    ADDITIONAL_DECL, BINDING_EXTRA_DECLS_RETAIN_CAP, BINDING_OCCURRENCES_RETAIN_CAP,
+    BINDING_SCOPES_RETAIN_CAP, BINDING_STACK_RETAIN_CAP, BINDING_SYMBOLS_RETAIN_CAP, PRIMARY_DECL,
+};
 use super::super::schemas;
 use super::super::types::{
-    GoBindingKind, GoGrammarTables, GoNode, IdentSlice, MappedNode, TsChild,
+    BindingNodeAction, GoBindingKind, GoBindingsBuf, GoGrammarTables, GoNode, GoOccurrence,
+    GoSymbol, IdentSlice, MappedNode, ShadowedSymbol, TsChild,
 };
 use super::go_scope;
 use crate::domain::nodes::types::Node;
-use core::num::NonZeroUsize;
-use rustc_hash::FxHashMap;
+use core::num::{NonZeroU32, NonZeroUsize};
+use rustc_hash::{FxBuildHasher, FxHashMap};
 use ryo_language::walk::concepts::lexical_scope::schema::BuiltinStatus;
-use ryo_language::walk::concepts::syntax_stream::schema::BindingAccess;
-use ryo_language::walk::concepts::syntax_tree::schema::SiblingEdges;
-use ryo_language::{FieldCode, Flag};
+use ryo_language::walk::concepts::syntax_stream::schema::{
+    BindingAccess, BindingState, SyntaxItem, SyntaxItemKey, SyntaxValue,
+};
+use ryo_language::walk::concepts::syntax_tree::schema::{SemanticEdge, SiblingEdges};
+use ryo_language::{ByteSpan, FieldCode, Flag, SyntaxProperty};
 use std::borrow::Cow;
 use tree_sitter::{Node as TsNode, TreeCursor};
 
-/// Explicit iterative worklist action replacing recursive AST calls in [`super::bindings`].
+/// Initial active-symbol map capacity during a Go binding pass.
+const ACTIVE_MAP_INIT_CAP: usize = 32_usize;
+
+/// Initial undo-log capacity during a Go binding pass.
+const UNDO_LOG_INIT_CAP: usize = 32_usize;
+
+/// Compact 40-byte iterative worklist action replacing recursive AST calls in [`super::bindings`].
 pub(super) enum VisitAction<'tree> {
     /// Visit one AST node.
     Visit(TsNode<'tree>),
-    /// Enqueue all non-comment named children of a container node in source order.
+    /// Enqueue all binding-relevant named children of a container node in source order.
     VisitChildren(TsNode<'tree>),
     /// Pop the active nested lexical scope.
     ExitScope,
@@ -30,13 +43,8 @@ pub(super) enum VisitAction<'tree> {
         /// Binding category (`Receiver`, `Parameter`, or `Result`).
         kind: GoBindingKind,
     },
-    /// Bind LHS targets of a short variable declaration (`:=`) after its RHS has been visited.
-    BindShortVarLhs {
-        /// LHS expression list.
-        lhs: TsNode<'tree>,
-        /// Enclosing declaration anchor node.
-        anchor: TsNode<'tree>,
-    },
+    /// Bind LHS targets of a `short_var_declaration` (`:=`) after its RHS has been visited.
+    BindShortVarAnchor(TsNode<'tree>),
     /// Visit LHS targets of an assignment statement after its RHS has been visited.
     AssignLhs {
         /// LHS expression list.
@@ -45,12 +53,7 @@ pub(super) enum VisitAction<'tree> {
         access: BindingAccess,
     },
     /// Process LHS targets of a `range_clause` or `receive_statement` after its RHS.
-    RangeOrReceiveLhs {
-        /// Enclosing `range_clause` or `receive_statement` node.
-        node: TsNode<'tree>,
-        /// LHS expression list.
-        lhs: TsNode<'tree>,
-    },
+    RangeOrReceiveNode(TsNode<'tree>),
     /// Declare local `var_spec` or `const_spec` identifiers after visiting type and value.
     DeclareLocalValueSpec {
         /// Enclosing `var_spec` or `const_spec` node.
@@ -64,107 +67,359 @@ pub(super) enum VisitAction<'tree> {
     VisitStructLiteralBody(TsNode<'tree>),
 }
 
-/// Generation-indexed flat lexical scope name tracker avoiding per-block hash-set allocations.
-pub(super) struct ScopeNameTracker<'ast> {
-    /// Active name -> generation id of the innermost scope where it was declared.
-    name_gen: FxHashMap<Cow<'ast, str>, u32>,
-    /// Stack of active scope generation ids (bottom is `1` for package scope).
-    gen_stack: Vec<u32>,
-    /// Monotonically increasing scope generation counter.
-    next_gen: u32,
-    /// Undo log recording `(name, previous_gen)` where `0` means the name was absent prior to insertion.
-    undo_log: Vec<(Cow<'ast, str>, u32)>,
-    /// Start index in `undo_log` for each nested scope above package scope.
-    undo_marks: Vec<usize>,
+/// Active innermost binding tracked for one identifier spelling during traversal.
+#[derive(Clone, Copy)]
+pub(super) struct ActiveBinding {
+    /// Dense symbol ordinal inside [`GoBindingsBuf::symbols`].
+    pub sym: u32,
+    /// Lexical scope id in which `sym` was declared.
+    pub scope: u32,
 }
 
-impl<'ast> ScopeNameTracker<'ast> {
-    /// Create a tracker initialized with the package/file root scope (generation `1`).
+/// Previous active binding saved on the undo log before overwriting a name in a nested scope.
+#[derive(Clone, Copy)]
+enum PrevBinding {
+    /// Identifier had no enclosing binding prior to this declaration.
+    Absent,
+    /// Identifier previously resolved to `binding` in an enclosing scope.
+    Existing(ActiveBinding),
+}
+
+/// Outcome of registering a declaration name in [`ActiveScopeTable`].
+#[derive(Clone, Copy)]
+pub(super) enum ActiveDeclOutcome {
+    /// Name was already declared in the current scope (redeclaration of `existing_sym`).
+    Redeclared(u32),
+    /// Newly declared in the current scope, optionally shadowing an outer symbol.
+    Primary(ShadowedSymbol),
+}
+
+/// Lookup result for resolving one identifier spelling in [`ActiveScopeTable`].
+#[derive(Clone, Copy)]
+pub(super) enum ActiveLookup {
+    /// Resolved to the innermost enclosing active binding.
+    Found(ActiveBinding),
+    /// No active declaration exists for this identifier.
+    Absent,
+}
+
+/// Flat O(1) scoped symbol map with an undo log replacing per-block hash maps and heap `Box<str>` keys.
+pub(super) struct ActiveScopeTable<'ast> {
+    /// Currently visible identifier spelling -> innermost `(sym_id, scope_id)`.
+    active: FxHashMap<Cow<'ast, str>, ActiveBinding>,
+    /// Undo entries pushed when declaring inside nested scopes (`scope != 0`).
+    undo_log: Vec<(Cow<'ast, str>, PrevBinding)>,
+}
+
+impl<'ast> ActiveScopeTable<'ast> {
+    /// Construct a fresh active-scope table for one file walk.
     pub(super) fn new() -> Self {
         Self {
-            name_gen: FxHashMap::default(),
-            gen_stack: vec![1_u32],
-            next_gen: 1_u32,
-            undo_log: Vec::new(),
-            undo_marks: Vec::new(),
+            active: FxHashMap::with_capacity_and_hasher(ACTIVE_MAP_INIT_CAP, FxBuildHasher),
+            undo_log: Vec::with_capacity(UNDO_LOG_INIT_CAP),
         }
     }
 
-    /// Push a new nested lexical scope generation without heap-allocating a per-scope set.
+    /// Current undo-log watermark saved when entering a nested lexical scope.
     #[inline]
-    pub(super) fn push_scope(&mut self) {
-        self.next_gen = self.next_gen.saturating_add(1_u32);
-        self.gen_stack.push(self.next_gen);
-        self.undo_marks.push(self.undo_log.len());
+    pub(super) fn mark(&self) -> usize {
+        self.undo_log.len()
     }
 
-    /// Pop the active nested scope and restore overwritten outer-scope generations.
+    /// Look up the innermost active binding for `name` in O(1) with zero allocation.
     #[inline]
-    pub(super) fn pop_scope(&mut self) {
-        let popped_gen = self.gen_stack.pop();
-        debug_assert!(popped_gen.is_some(), "matching lexical scope frame");
-        if let Some(mark) = self.undo_marks.pop() {
-            while self.undo_log.len() > mark {
-                if let Some((name, prev_gen)) = self.undo_log.pop() {
-                    if prev_gen == 0_u32 {
-                        match self.name_gen.remove(name.as_ref()) {
-                            Some(_) | None => {}
-                        }
-                    } else {
-                        self.name_gen.extend([(name, prev_gen)]);
-                    }
+    pub(super) fn lookup(&self, name: &str) -> ActiveLookup {
+        match self.active.get(name) {
+            Some(&binding) => ActiveLookup::Found(binding),
+            None => ActiveLookup::Absent,
+        }
+    }
+
+    /// Unwind declarations pushed since `mark` when exiting a nested scope.
+    #[inline]
+    pub(super) fn unwind_to(&mut self, mark: usize) {
+        while self.undo_log.len() > mark {
+            if let Some((name, prev)) = self.undo_log.pop() {
+                match prev {
+                    PrevBinding::Absent => match self.active.remove(name.as_ref()) {
+                        Some(_) | None => {}
+                    },
+                    PrevBinding::Existing(binding) => match self.active.insert(name, binding) {
+                        Some(_) | None => {}
+                    },
                 }
             }
         }
     }
 
-    /// Current active scope generation id.
+    /// Bind `name` to `new_sym` in `cur_scope`, returning whether it redeclares or shadows an outer binding.
     #[inline]
-    fn current_gen(&self) -> u32 {
-        self.gen_stack.last().copied().unwrap_or(1_u32)
-    }
-
-    /// Whether the tracker is currently inside a nested scope below the file package scope.
-    #[inline]
-    pub(super) fn in_nested_scope(&self) -> Flag {
-        if self.gen_stack.len() > 1_usize {
-            Flag::Raised
-        } else {
-            Flag::Lowered
-        }
-    }
-
-    /// Whether `name` is already declared in the innermost active lexical scope.
-    #[inline]
-    pub(super) fn contains_in_current(&self, name: &str) -> Flag {
-        if self.name_gen.get(name).copied() == Some(self.current_gen()) {
-            Flag::Raised
-        } else {
-            Flag::Lowered
-        }
-    }
-
-    /// Mark `name` as declared in the innermost active scope, returning `Flag::Raised` if newly inserted.
-    #[inline]
-    pub(super) fn insert_in_current(&mut self, name: Cow<'ast, str>) -> Flag {
-        let cur = self.current_gen();
-        let nested = self.gen_stack.len() > 1_usize;
-        if let Some(slot) = self.name_gen.get_mut(name.as_ref()) {
-            if *slot == cur {
-                return Flag::Lowered;
+    pub(super) fn bind(
+        &mut self,
+        name: Cow<'ast, str>,
+        new_sym: u32,
+        cur_scope: u32,
+    ) -> ActiveDeclOutcome {
+        if let Some(slot) = self.active.get_mut(name.as_ref()) {
+            if slot.scope == cur_scope {
+                return ActiveDeclOutcome::Redeclared(slot.sym);
             }
             let prev = *slot;
-            *slot = cur;
-            if nested {
-                self.undo_log.push((name, prev));
+            *slot = ActiveBinding {
+                sym: new_sym,
+                scope: cur_scope,
+            };
+            if cur_scope != 0_u32 {
+                self.undo_log.push((name, PrevBinding::Existing(prev)));
             }
-            return Flag::Raised;
+            return ActiveDeclOutcome::Primary(shadowed_from_index(prev.sym));
         }
-        if nested {
-            self.undo_log.push((name.clone(), 0_u32));
+        if cur_scope != 0_u32 {
+            self.undo_log.push((name.clone(), PrevBinding::Absent));
         }
-        self.name_gen.extend([(name, cur)]);
-        Flag::Raised
+        match self.active.insert(
+            name,
+            ActiveBinding {
+                sym: new_sym,
+                scope: cur_scope,
+            },
+        ) {
+            Some(_) | None => {}
+        }
+        ActiveDeclOutcome::Primary(ShadowedSymbol::None)
+    }
+}
+
+/// Encode a 0-based symbol ordinal into a 4-byte [`ShadowedSymbol`].
+#[inline]
+fn shadowed_from_index(sym_id: u32) -> ShadowedSymbol {
+    match NonZeroU32::new(sym_id.saturating_add(1_u32)) {
+        Some(nz) => ShadowedSymbol::Symbol(nz),
+        None => ShadowedSymbol::None,
+    }
+}
+
+/// Target symbol anchor coordinates resolved for a `SemanticEdge` query.
+#[derive(Clone, Copy)]
+pub(in super::super) enum SemanticAnchorTarget {
+    /// No semantic target exists for this occurrence and edge.
+    Absent,
+    /// Exact target node identity and raw post-BOM byte coordinates.
+    Found {
+        /// Exact `TsNode::id()` of the anchor node.
+        anchor_id: usize,
+        /// Raw post-BOM start byte of the anchor node.
+        anchor_start: u32,
+        /// Raw post-BOM end byte of the anchor node.
+        anchor_end: u32,
+    },
+}
+
+/// Result of locating an anchor `TsNode` by `(id, raw_start, raw_end)` from `root`.
+pub(in super::super) enum LocatedAnchor<'tree> {
+    /// Exact `TsNode` found alongside its incoming `FieldCode`.
+    Found {
+        /// Located live `tree-sitter` node handle.
+        node: TsNode<'tree>,
+        /// Incoming grammar field code at `node`.
+        field: FieldCode,
+    },
+    /// No node matching the anchor identity was found along the byte descent path.
+    Absent,
+}
+
+/// Construct an empty reusable [`GoBindingsBuf`] for worker-local storage.
+pub(in super::super) fn new_bindings_buf() -> GoBindingsBuf {
+    GoBindingsBuf {
+        symbols: Vec::new(),
+        occurrences: FxHashMap::with_hasher(FxBuildHasher),
+        scope_by_node: FxHashMap::with_hasher(FxBuildHasher),
+        extra_decls: Vec::new(),
+        scope_stack: Vec::new(),
+        undo_marks: Vec::new(),
+    }
+}
+
+/// Clear and cap every buffer inside [`GoBindingsBuf`] between Go files.
+pub(in super::super) fn reset_bindings_buf(buf: &mut GoBindingsBuf) {
+    let GoBindingsBuf {
+        symbols,
+        occurrences,
+        scope_by_node,
+        extra_decls,
+        scope_stack,
+        undo_marks,
+    } = buf;
+    symbols.clear();
+    symbols.shrink_to(BINDING_SYMBOLS_RETAIN_CAP);
+    occurrences.clear();
+    occurrences.shrink_to(BINDING_OCCURRENCES_RETAIN_CAP);
+    scope_by_node.clear();
+    scope_by_node.shrink_to(BINDING_SCOPES_RETAIN_CAP);
+    extra_decls.clear();
+    extra_decls.shrink_to(BINDING_EXTRA_DECLS_RETAIN_CAP);
+    scope_stack.clear();
+    scope_stack.shrink_to(BINDING_STACK_RETAIN_CAP);
+    undo_marks.clear();
+    undo_marks.shrink_to(BINDING_STACK_RETAIN_CAP);
+}
+
+/// Answer one `Binding*` property directly from [`GoBindingsBuf`] without instrumentation spans.
+#[inline]
+pub(in super::super) fn query_binding(
+    buf: &GoBindingsBuf,
+    span: ByteSpan,
+    property: SyntaxProperty,
+) -> SyntaxValue {
+    let Some(&occ) = buf.occurrences.get(&span) else {
+        return SyntaxValue::Absent;
+    };
+    if property == SyntaxProperty::BindingAccess {
+        let access = match occ {
+            GoOccurrence::Symbol { access, .. }
+            | GoOccurrence::Builtin(access)
+            | GoOccurrence::Unbound(access) => access,
+        };
+        return SyntaxValue::BindingAccess(access);
+    }
+    match occ {
+        GoOccurrence::Builtin(_) => {
+            if property == SyntaxProperty::BindingState {
+                SyntaxValue::BindingState(BindingState::Builtin)
+            } else {
+                SyntaxValue::Absent
+            }
+        }
+        GoOccurrence::Unbound(_) => {
+            if property == SyntaxProperty::BindingState {
+                SyntaxValue::BindingState(BindingState::Unbound)
+            } else {
+                SyntaxValue::Absent
+            }
+        }
+        GoOccurrence::Symbol { id, .. } => {
+            let Ok(idx) = usize::try_from(id) else {
+                return SyntaxValue::Absent;
+            };
+            let Some(sym) = buf.symbols.get(idx) else {
+                return SyntaxValue::Absent;
+            };
+            query_symbol(buf, id, sym, property)
+        }
+    }
+}
+
+/// Answer a symbol-level `Binding*` property for a resolved [`GoSymbol`].
+#[inline]
+fn query_symbol(
+    buf: &GoBindingsBuf,
+    sym_id: u32,
+    sym: &GoSymbol,
+    property: SyntaxProperty,
+) -> SyntaxValue {
+    match property {
+        SyntaxProperty::BindingId => SyntaxValue::Number(i64::from(sym.primary.start.0).into()),
+        SyntaxProperty::BindingKind => SyntaxValue::Text(<&'static str>::from(sym.kind).into()),
+        SyntaxProperty::BindingState => {
+            SyntaxValue::BindingState(if sym.has_additional == Flag::Lowered {
+                BindingState::UniqueDeclaration
+            } else {
+                BindingState::AlternativeDeclarations
+            })
+        }
+        SyntaxProperty::BindingReads | SyntaxProperty::BindingValueReads => {
+            SyntaxValue::Number(i64::from(sym.reads).into())
+        }
+        SyntaxProperty::BindingWrites => SyntaxValue::Number(i64::from(sym.writes).into()),
+        SyntaxProperty::BindingDepth => SyntaxValue::Number(i64::from(sym.depth).into()),
+        SyntaxProperty::BindingDeclaration => {
+            let mut items = Vec::with_capacity(1_usize);
+            items.push(SyntaxItem {
+                span: sym.primary,
+                key: SyntaxItemKey::Text(PRIMARY_DECL.into()),
+            });
+            if sym.has_additional == Flag::Raised {
+                for &(extra_id, extra_span) in &buf.extra_decls {
+                    if extra_id == sym_id {
+                        items.push(SyntaxItem {
+                            span: extra_span,
+                            key: SyntaxItemKey::Text(ADDITIONAL_DECL.into()),
+                        });
+                    }
+                }
+            }
+            SyntaxValue::Items(items.into_boxed_slice())
+        }
+        SyntaxProperty::StaticName
+        | SyntaxProperty::QualifiedName
+        | SyntaxProperty::StringDecoded
+        | SyntaxProperty::StringRaw
+        | SyntaxProperty::StringEscaped
+        | SyntaxProperty::NumericValue
+        | SyntaxProperty::NumericRadix
+        | SyntaxProperty::NumericDigits
+        | SyntaxProperty::NumericFloat
+        | SyntaxProperty::NumericOrder
+        | SyntaxProperty::NumericSuffix
+        | SyntaxProperty::NumericExact
+        | SyntaxProperty::RangeStart
+        | SyntaxProperty::RangeEnd
+        | SyntaxProperty::ExpressionKey
+        | SyntaxProperty::ExpressionPure
+        | SyntaxProperty::DecorationTarget
+        | SyntaxProperty::DecorationArguments
+        | SyntaxProperty::DecorationItem
+        | SyntaxProperty::BindingAccess
+        | SyntaxProperty::BindingTarget
+        | SyntaxProperty::ScopeId
+        | SyntaxProperty::FlowReachable
+        | SyntaxProperty::FlowImplicitReturn
+        | SyntaxProperty::FlowPath
+        | SyntaxProperty::PatternStatus
+        | SyntaxProperty::PatternFlags
+        | SyntaxProperty::PatternCharacter
+        | SyntaxProperty::PatternClass
+        | SyntaxProperty::PatternSequence
+        | SyntaxProperty::PatternIssue
+        | SyntaxProperty::PatternReference => SyntaxValue::Absent,
+    }
+}
+
+/// Resolve the target anchor identity and byte coordinates for `SemanticEdge::{Declaration, Shadowed}`.
+#[inline]
+pub(in super::super) fn semantic_target(
+    buf: &GoBindingsBuf,
+    span: ByteSpan,
+    edge: SemanticEdge,
+) -> SemanticAnchorTarget {
+    let Some(&GoOccurrence::Symbol { id, .. }) = buf.occurrences.get(&span) else {
+        return SemanticAnchorTarget::Absent;
+    };
+    let Ok(idx) = usize::try_from(id) else {
+        return SemanticAnchorTarget::Absent;
+    };
+    let Some(sym) = buf.symbols.get(idx) else {
+        return SemanticAnchorTarget::Absent;
+    };
+    let target = match edge {
+        SemanticEdge::Declaration => sym,
+        SemanticEdge::Shadowed => match sym.shadowed {
+            ShadowedSymbol::None => return SemanticAnchorTarget::Absent,
+            ShadowedSymbol::Symbol(nz) => {
+                let Ok(outer_idx) = usize::try_from(nz.get().saturating_sub(1_u32)) else {
+                    return SemanticAnchorTarget::Absent;
+                };
+                let Some(outer) = buf.symbols.get(outer_idx) else {
+                    return SemanticAnchorTarget::Absent;
+                };
+                outer
+            }
+        },
+    };
+    SemanticAnchorTarget::Found {
+        anchor_id: target.anchor_id,
+        anchor_start: target.anchor_start,
+        anchor_end: target.anchor_end,
     }
 }
 
@@ -180,25 +435,33 @@ fn cursor_field_code(cursor: &TreeCursor<'_>, tables: &GoGrammarTables) -> Field
     })
 }
 
-/// Append canonical AST ancestors of `target` in root-to-parent order and return `target`'s field code.
-pub(in super::super) fn push_ancestors_and_field<'tree>(
+/// Locate anchor `TsNode` by `(anchor_id, anchor_start, anchor_end)` and push canonical ancestors.
+pub(in super::super) fn locate_anchor_with_ancestors<'tree>(
     root: TsNode<'tree>,
-    target: TsNode<'tree>,
+    anchor_id: usize,
+    anchor_start: u32,
+    anchor_end: u32,
     tables: &GoGrammarTables,
     cursor: &mut TreeCursor<'tree>,
     ancestors: &mut Vec<GoNode<'tree>>,
-) -> FieldCode {
+) -> LocatedAnchor<'tree> {
     let root_id = root.id();
-    let target_id = target.id();
-    let target_start = target.start_byte();
-    let target_end = target.end_byte();
+    if root_id == anchor_id {
+        return LocatedAnchor::Found {
+            node: root,
+            field: FieldCode::NO_FIELD,
+        };
+    }
+    let before = ancestors.len();
+    let target_start = usize::try_from(anchor_start).unwrap_or(0_usize);
+    let target_end = usize::try_from(anchor_end).unwrap_or(0_usize);
     cursor.reset(root);
     loop {
         let curr = cursor.node();
         if curr.start_byte() <= target_start && target_end <= curr.end_byte() {
             let field = cursor_field_code(cursor, tables);
-            if curr.id() == target_id {
-                return field;
+            if curr.id() == anchor_id {
+                return LocatedAnchor::Found { node: curr, field };
             }
             if matches!(
                 tables.node_by_id.get(usize::from(curr.kind_id())),
@@ -216,47 +479,57 @@ pub(in super::super) fn push_ancestors_and_field<'tree>(
                 });
             }
             if cursor.goto_first_child_for_byte(target_start).is_none() {
-                return FieldCode::NO_FIELD;
+                ancestors.truncate(before);
+                return LocatedAnchor::Absent;
             }
         } else if curr.start_byte() <= target_start {
             if !cursor.goto_next_sibling() {
-                return FieldCode::NO_FIELD;
+                ancestors.truncate(before);
+                return LocatedAnchor::Absent;
             }
         } else {
-            return FieldCode::NO_FIELD;
+            ancestors.truncate(before);
+            return LocatedAnchor::Absent;
         }
     }
 }
 
-/// Resolve the incoming grammar `FieldCode` of `target` by top-down cursor descent from `root`.
-pub(in super::super) fn resolve_field_code<'tree>(
+/// Locate anchor `TsNode` and its incoming `FieldCode` by top-down cursor descent from `root`.
+pub(in super::super) fn locate_anchor_and_field<'tree>(
     root: TsNode<'tree>,
-    target: TsNode<'tree>,
+    anchor_id: usize,
+    anchor_start: u32,
+    anchor_end: u32,
     tables: &GoGrammarTables,
     cursor: &mut TreeCursor<'tree>,
-) -> FieldCode {
-    let target_id = target.id();
-    if root.id() == target_id {
-        return FieldCode::NO_FIELD;
+) -> LocatedAnchor<'tree> {
+    if root.id() == anchor_id {
+        return LocatedAnchor::Found {
+            node: root,
+            field: FieldCode::NO_FIELD,
+        };
     }
-    let target_start = target.start_byte();
-    let target_end = target.end_byte();
+    let target_start = usize::try_from(anchor_start).unwrap_or(0_usize);
+    let target_end = usize::try_from(anchor_end).unwrap_or(0_usize);
     cursor.reset(root);
     loop {
         let curr = cursor.node();
         if curr.start_byte() <= target_start && target_end <= curr.end_byte() {
-            if curr.id() == target_id {
-                return cursor_field_code(cursor, tables);
+            if curr.id() == anchor_id {
+                return LocatedAnchor::Found {
+                    node: curr,
+                    field: cursor_field_code(cursor, tables),
+                };
             }
             if cursor.goto_first_child_for_byte(target_start).is_none() {
-                return FieldCode::NO_FIELD;
+                return LocatedAnchor::Absent;
             }
         } else if curr.start_byte() <= target_start {
             if !cursor.goto_next_sibling() {
-                return FieldCode::NO_FIELD;
+                return LocatedAnchor::Absent;
             }
         } else {
-            return FieldCode::NO_FIELD;
+            return LocatedAnchor::Absent;
         }
     }
 }
@@ -293,20 +566,24 @@ pub(super) fn composite_has_expr_keys(lit: TsNode<'_>, tables: &GoGrammarTables)
     }
 }
 
-/// Enqueue every non-comment named child of `node` in source order onto `work`.
+/// Enqueue every binding-relevant named child of `node` in source order onto `work`.
 pub(super) fn push_children<'tree>(
     node: TsNode<'tree>,
     tables: &GoGrammarTables,
     cursor: &mut TreeCursor<'tree>,
     work: &mut Vec<VisitAction<'tree>>,
 ) {
-    let comment_id = tables.comment_kind_id.0;
     let start = work.len();
     cursor.reset(node);
     if cursor.goto_first_child() {
         loop {
             let child = cursor.node();
-            if child.is_named() && child.kind_id() != comment_id {
+            if !matches!(
+                tables
+                    .binding_action_by_id
+                    .get(usize::from(child.kind_id())),
+                Some(&BindingNodeAction::Skip) | None
+            ) {
                 work.push(VisitAction::Visit(child));
             }
             if !cursor.goto_next_sibling() {
@@ -314,7 +591,9 @@ pub(super) fn push_children<'tree>(
             }
         }
     }
-    if let Some(pushed) = work.get_mut(start..) {
+    if work.len() > start.saturating_add(1_usize)
+        && let Some(pushed) = work.get_mut(start..)
+    {
         pushed.reverse();
     }
 }
@@ -347,7 +626,9 @@ pub(super) fn push_param_list_types<'tree>(
             }
         }
     }
-    if let Some(pushed) = work.get_mut(start..) {
+    if work.len() > start.saturating_add(1_usize)
+        && let Some(pushed) = work.get_mut(start..)
+    {
         pushed.reverse();
     }
 }
@@ -376,7 +657,9 @@ pub(super) fn push_type_param_constraints<'tree>(
             }
         }
     }
-    if let Some(pushed) = work.get_mut(start..) {
+    if work.len() > start.saturating_add(1_usize)
+        && let Some(pushed) = work.get_mut(start..)
+    {
         pushed.reverse();
     }
 }
@@ -401,8 +684,13 @@ pub(super) fn push_expr_key_literal_body<'tree>(
                     if let TsChild::Present(val) = schemas::child_of(elem, tables.fields.value) {
                         work.push(VisitAction::Visit(val));
                     }
-                } else {
+                } else if !matches!(
+                    tables.binding_action_by_id.get(usize::from(elem.kind_id())),
+                    Some(&BindingNodeAction::Skip) | None
+                ) {
                     work.push(VisitAction::Visit(elem));
+                } else {
+                    // Skipped non-binding literal element.
                 }
             }
             if !cursor.goto_next_sibling() {
@@ -410,7 +698,9 @@ pub(super) fn push_expr_key_literal_body<'tree>(
             }
         }
     }
-    if let Some(pushed) = work.get_mut(start..) {
+    if work.len() > start.saturating_add(1_usize)
+        && let Some(pushed) = work.get_mut(start..)
+    {
         pushed.reverse();
     }
 }
@@ -422,7 +712,12 @@ fn push_struct_literal_elem<'tree>(
     work: &mut Vec<VisitAction<'tree>>,
 ) {
     if go_scope::kind_of(elem, tables) != MappedNode::Known(Node::KeyedElement) {
-        work.push(VisitAction::Visit(elem));
+        if !matches!(
+            tables.binding_action_by_id.get(usize::from(elem.kind_id())),
+            Some(&BindingNodeAction::Skip) | None
+        ) {
+            work.push(VisitAction::Visit(elem));
+        }
         return;
     }
     if let TsChild::Present(key) = schemas::child_of(elem, tables.fields.key) {
@@ -461,7 +756,9 @@ pub(super) fn push_struct_literal_body<'tree>(
             break;
         }
     }
-    if let Some(pushed) = work.get_mut(start..) {
+    if work.len() > start.saturating_add(1_usize)
+        && let Some(pushed) = work.get_mut(start..)
+    {
         pushed.reverse();
     }
 }

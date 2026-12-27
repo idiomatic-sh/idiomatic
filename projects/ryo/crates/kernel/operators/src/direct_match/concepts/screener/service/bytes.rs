@@ -236,7 +236,9 @@ pub(super) fn regex_screen_matches(
 ) -> Flag {
     let matched = match entry {
         RegexScreenEntry::General(regex) => regex.is_match(src.0) == Flag::Raised,
-        RegexScreenEntry::CiAscii(_) | RegexScreenEntry::CiAsciiEscape(_) => false,
+        RegexScreenEntry::Unused
+        | RegexScreenEntry::CiAscii(_)
+        | RegexScreenEntry::CiAsciiEscape(_) => false,
         RegexScreenEntry::AnyByte { bytes, len } => match *len {
             1 => bytes
                 .first()

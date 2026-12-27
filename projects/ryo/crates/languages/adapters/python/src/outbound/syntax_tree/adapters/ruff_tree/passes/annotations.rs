@@ -1,20 +1,19 @@
 //! PEP 484 stringized type-annotation sub-AST collection for `ruff_tree`.
 
 mod parse;
+mod stmts;
 
 use super::super::constants::{
-    MAX_ANNOTATION_DEPTH, TYPE_CARRIER_SUBSCRIPTS, TYPING_ANNOTATED, TYPING_LITERAL,
-    TYPING_TYPE_ALIAS,
+    MAX_ANNOTATION_DEPTH, TYPE_CARRIER_SUBSCRIPTS, TYPING_ANNOTATED, TYPING_CAST, TYPING_LITERAL,
+    TYPING_NAMED_TUPLE, TYPING_NEW_TYPE, TYPING_PARAM_SPEC, TYPING_TYPE_ALIAS,
+    TYPING_TYPE_ALIAS_TYPE, TYPING_TYPE_VAR, TYPING_TYPED_DICT,
 };
 use super::super::types::{
-    AnnotationIdx, AnnotationLookup, AnnotationOrigin, IdentSlice, ParsedAnnotation, ScopedSpan,
-    SourceText, SpanKey, StringAnnotations,
+    AnnotationIdx, AnnotationLookup, AnnotationOrigin, IdentSlice, PackedOrigin, ParsedAnnotation,
+    ScopedSpan, SourceText, SpanKey, StringAnnotations,
 };
 use super::annotations_calls;
-use ruff_python_ast::{
-    ExceptHandler, Expr, ExprSubscript, Mod, Operator, Parameters, Stmt, StmtAnnAssign,
-    StmtClassDef, StmtFunctionDef, TypeParam, TypeParams,
-};
+use ruff_python_ast::{Expr, ExprSubscript, Mod, Operator, StmtAnnAssign};
 use rustc_hash::{FxBuildHasher, FxHashMap};
 use ryo_language::ByteSpan;
 
@@ -40,13 +39,22 @@ pub(super) enum TrailingName<'a> {
     Named(IdentSlice<'a>),
 }
 
-/// Zero-sized dialect policy distinguishing `.py` modules from `.pyi` PEP 484 stub files.
+/// Zero-sized dialect policy distinguishing `.py` modules (with/without typing helper calls) from `.pyi` stubs.
 trait AnnotationDialect {
-    /// Handle the value expression of an annotated assignment (`x: T = val`).
-    fn on_ann_assign_value(
-        ann: &StmtAnnAssign,
-        val: &Expr,
+    /// Inspect one non-annotation value expression if this dialect tracks typing helpers or stub carriers.
+    fn on_value_expr<'a>(
+        val: &'a Expr,
         source: SourceText<'_>,
+        expr_stack: &mut Vec<&'a Expr>,
+        out: &mut StringAnnotations,
+    );
+
+    /// Handle the value expression of an annotated assignment (`x: T = val`).
+    fn on_ann_assign_value<'a>(
+        ann: &'a StmtAnnAssign,
+        val: &'a Expr,
+        source: SourceText<'_>,
+        expr_stack: &mut Vec<&'a Expr>,
         out: &mut StringAnnotations,
     );
 
@@ -59,22 +67,68 @@ trait AnnotationDialect {
     );
 }
 
-/// Dialect policy for regular `.py` Python modules.
-struct ModuleDialect;
+/// Dialect policy for `.py` modules containing no typing helper call markers (skips value expressions).
+struct ModulePlainDialect;
+
+/// Dialect policy for `.py` modules that may contain typing helper calls (`cast`, `TypeVar`, etc.).
+struct ModuleTypingCallDialect;
 
 /// Dialect policy for `.pyi` PEP 484 stub files.
 struct StubDialect;
 
-impl AnnotationDialect for ModuleDialect {
-    fn on_ann_assign_value(
-        _: &StmtAnnAssign,
-        val: &Expr,
-        source: SourceText<'_>,
-        out: &mut StringAnnotations,
+impl AnnotationDialect for ModulePlainDialect {
+    #[inline]
+    fn on_value_expr<'a>(
+        _: &'a Expr,
+        _: SourceText<'_>,
+        _: &mut Vec<&'a Expr>,
+        _: &mut StringAnnotations,
     ) {
-        visit_value_expr::<Self>(val, source, out);
     }
 
+    #[inline]
+    fn on_ann_assign_value<'a>(
+        _: &'a StmtAnnAssign,
+        _: &'a Expr,
+        _: SourceText<'_>,
+        _: &mut Vec<&'a Expr>,
+        _: &mut StringAnnotations,
+    ) {
+    }
+
+    #[inline]
+    fn push_value_subscript<'a>(
+        _: &'a ExprSubscript,
+        _: SourceText<'_>,
+        _: &mut StringAnnotations,
+        _: &mut Vec<&'a Expr>,
+    ) {
+    }
+}
+
+impl AnnotationDialect for ModuleTypingCallDialect {
+    #[inline]
+    fn on_value_expr<'a>(
+        val: &'a Expr,
+        source: SourceText<'_>,
+        expr_stack: &mut Vec<&'a Expr>,
+        out: &mut StringAnnotations,
+    ) {
+        visit_value_expr::<Self>(val, source, expr_stack, out);
+    }
+
+    #[inline]
+    fn on_ann_assign_value<'a>(
+        _: &'a StmtAnnAssign,
+        val: &'a Expr,
+        source: SourceText<'_>,
+        expr_stack: &mut Vec<&'a Expr>,
+        out: &mut StringAnnotations,
+    ) {
+        visit_value_expr::<Self>(val, source, expr_stack, out);
+    }
+
+    #[inline]
     fn push_value_subscript<'a>(
         sub: &'a ExprSubscript,
         _: SourceText<'_>,
@@ -87,10 +141,21 @@ impl AnnotationDialect for ModuleDialect {
 }
 
 impl AnnotationDialect for StubDialect {
-    fn on_ann_assign_value(
-        ann: &StmtAnnAssign,
-        val: &Expr,
+    #[inline]
+    fn on_value_expr<'a>(
+        val: &'a Expr,
         source: SourceText<'_>,
+        expr_stack: &mut Vec<&'a Expr>,
+        out: &mut StringAnnotations,
+    ) {
+        visit_value_expr::<Self>(val, source, expr_stack, out);
+    }
+
+    fn on_ann_assign_value<'a>(
+        ann: &'a StmtAnnAssign,
+        val: &'a Expr,
+        source: SourceText<'_>,
+        expr_stack: &mut Vec<&'a Expr>,
         out: &mut StringAnnotations,
     ) {
         if matches!(trailing_name(&ann.annotation), TrailingName::Named(name) if name.0 == TYPING_TYPE_ALIAS)
@@ -104,7 +169,7 @@ impl AnnotationDialect for StubDialect {
                 out,
             );
         }
-        visit_value_expr::<Self>(val, source, out);
+        visit_value_expr::<Self>(val, source, expr_stack, out);
     }
 
     fn push_value_subscript<'a>(
@@ -167,7 +232,10 @@ pub(in super::super) fn lookup(
     if annotations.by_span.is_empty() {
         return AnnotationLookup::Absent;
     }
-    match annotations.by_span.get(&ScopedSpan { origin, span }) {
+    match annotations.by_span.get(&ScopedSpan {
+        origin: PackedOrigin::from_origin(origin),
+        span,
+    }) {
         Some(&idx) => AnnotationLookup::Found(idx),
         None => AnnotationLookup::Absent,
     }
@@ -192,7 +260,21 @@ pub(in super::super) fn collect_module_annotations(
     module: &Mod,
     source: SourceText<'_>,
 ) -> StringAnnotations {
-    collect_with_dialect::<ModuleDialect>(module, source)
+    if !source.0.contains('"') && !source.0.contains('\'') {
+        return empty();
+    }
+    if source.0.contains(TYPING_CAST)
+        || source.0.contains(TYPING_TYPE_VAR)
+        || source.0.contains(TYPING_TYPE_ALIAS_TYPE)
+        || source.0.contains(TYPING_NEW_TYPE)
+        || source.0.contains(TYPING_NAMED_TUPLE)
+        || source.0.contains(TYPING_TYPED_DICT)
+        || source.0.contains(TYPING_PARAM_SPEC)
+    {
+        collect_with_dialect::<ModuleTypingCallDialect>(module, source)
+    } else {
+        collect_with_dialect::<ModulePlainDialect>(module, source)
+    }
 }
 
 /// Collect all valid PEP 484 stringized type-annotation sub-ASTs in a `.pyi` stub file.
@@ -200,6 +282,9 @@ pub(in super::super) fn collect_stub_annotations(
     module: &Mod,
     source: SourceText<'_>,
 ) -> StringAnnotations {
+    if !source.0.contains('"') && !source.0.contains('\'') {
+        return empty();
+    }
     collect_with_dialect::<StubDialect>(module, source)
 }
 
@@ -219,12 +304,14 @@ where
     D: AnnotationDialect,
 {
     let mut out = empty();
-    if !source.0.contains('"') && !source.0.contains('\'') {
-        return out;
-    }
+    let mut expr_stack = Vec::new();
     match module {
-        Mod::Module(body) => visit_stmts::<D>(&body.body, source, &mut out),
-        Mod::Expression(expr) => visit_value_expr::<D>(&expr.body, source, &mut out),
+        Mod::Module(body) => {
+            stmts::visit_stmts::<D>(&body.body, source, &mut expr_stack, &mut out);
+        }
+        Mod::Expression(expr) => {
+            D::on_value_expr(&expr.body, source, &mut expr_stack, &mut out);
+        }
     }
     let entries = &out.entries;
     sort_annotation_indices(&mut out.main_roots, entries);
@@ -232,283 +319,6 @@ where
         sort_annotation_indices(children, entries);
     }
     out
-}
-
-/// Iteratively walk statements looking for annotation positions and typing helper calls.
-fn visit_stmts<D>(stmts: &[Stmt], source: SourceText<'_>, out: &mut StringAnnotations)
-where
-    D: AnnotationDialect,
-{
-    let mut stack: Vec<&Stmt> = Vec::with_capacity(stmts.len());
-    stack.extend(stmts.iter().rev());
-    while let Some(stmt) = stack.pop() {
-        visit_stmt::<D>(stmt, source, out, &mut stack);
-    }
-}
-
-/// Visit a function definition for parameter/return annotations, decorators, and queued body statements.
-fn visit_function_stmt<'a, D>(
-    func: &'a StmtFunctionDef,
-    source: SourceText<'_>,
-    out: &mut StringAnnotations,
-    stmt_stack: &mut Vec<&'a Stmt>,
-) where
-    D: AnnotationDialect,
-{
-    if let Some(tp) = &func.type_params {
-        visit_type_params(tp, source, out);
-    }
-    visit_params::<D>(&func.parameters, source, out);
-    if let Some(ret) = &func.returns {
-        visit_ann_expr(
-            ret,
-            source,
-            AnnotationOrigin::Main,
-            OuterSpan::Direct,
-            NestingDepth(0),
-            out,
-        );
-    }
-    for dec in &func.decorator_list {
-        visit_value_expr::<D>(&dec.expression, source, out);
-    }
-    stmt_stack.extend(func.body.iter().rev());
-}
-
-/// Visit a class definition for type parameters, decorators, bases, and queued body statements.
-fn visit_class_stmt<'a, D>(
-    cls: &'a StmtClassDef,
-    source: SourceText<'_>,
-    out: &mut StringAnnotations,
-    stmt_stack: &mut Vec<&'a Stmt>,
-) where
-    D: AnnotationDialect,
-{
-    if let Some(tp) = &cls.type_params {
-        visit_type_params(tp, source, out);
-    }
-    for dec in &cls.decorator_list {
-        visit_value_expr::<D>(&dec.expression, source, out);
-    }
-    if let Some(args) = &cls.arguments {
-        for arg in &args.args {
-            visit_value_expr::<D>(arg, source, out);
-        }
-        for kw in &args.keywords {
-            visit_value_expr::<D>(&kw.value, source, out);
-        }
-    }
-    stmt_stack.extend(cls.body.iter().rev());
-}
-
-/// Visit one statement for type-annotation slots and push nested body statements onto `stmt_stack`.
-fn visit_stmt<'a, D>(
-    stmt: &'a Stmt,
-    source: SourceText<'_>,
-    out: &mut StringAnnotations,
-    stmt_stack: &mut Vec<&'a Stmt>,
-) where
-    D: AnnotationDialect,
-{
-    match stmt {
-        Stmt::FunctionDef(func) => visit_function_stmt::<D>(func, source, out, stmt_stack),
-        Stmt::ClassDef(cls) => visit_class_stmt::<D>(cls, source, out, stmt_stack),
-        Stmt::AnnAssign(ann) => {
-            visit_ann_expr(
-                &ann.annotation,
-                source,
-                AnnotationOrigin::Main,
-                OuterSpan::Direct,
-                NestingDepth(0),
-                out,
-            );
-            if let Some(val) = &ann.value {
-                D::on_ann_assign_value(ann, val, source, out);
-            }
-        }
-        Stmt::TypeAlias(alias) => {
-            if let Some(tp) = &alias.type_params {
-                visit_type_params(tp, source, out);
-            }
-            visit_ann_expr(
-                &alias.value,
-                source,
-                AnnotationOrigin::Main,
-                OuterSpan::Direct,
-                NestingDepth(0),
-                out,
-            );
-        }
-        Stmt::Assign(assign) => visit_value_expr::<D>(&assign.value, source, out),
-        Stmt::AugAssign(assign) => visit_value_expr::<D>(&assign.value, source, out),
-        Stmt::Return(ret) => {
-            if let Some(val) = &ret.value {
-                visit_value_expr::<D>(val, source, out);
-            }
-        }
-        Stmt::Expr(expr) => visit_value_expr::<D>(&expr.value, source, out),
-        Stmt::If(stmt_if) => {
-            visit_value_expr::<D>(&stmt_if.test, source, out);
-            for clause in stmt_if.elif_else_clauses.iter().rev() {
-                stmt_stack.extend(clause.body.iter().rev());
-                if let Some(test) = &clause.test {
-                    visit_value_expr::<D>(test, source, out);
-                }
-            }
-            stmt_stack.extend(stmt_if.body.iter().rev());
-        }
-        Stmt::For(stmt_for) => {
-            visit_value_expr::<D>(&stmt_for.iter, source, out);
-            stmt_stack.extend(stmt_for.orelse.iter().rev());
-            stmt_stack.extend(stmt_for.body.iter().rev());
-        }
-        Stmt::While(stmt_while) => {
-            visit_value_expr::<D>(&stmt_while.test, source, out);
-            stmt_stack.extend(stmt_while.orelse.iter().rev());
-            stmt_stack.extend(stmt_while.body.iter().rev());
-        }
-        Stmt::With(stmt_with) => {
-            for item in &stmt_with.items {
-                visit_value_expr::<D>(&item.context_expr, source, out);
-            }
-            stmt_stack.extend(stmt_with.body.iter().rev());
-        }
-        Stmt::Try(stmt_try) => {
-            stmt_stack.extend(stmt_try.finalbody.iter().rev());
-            stmt_stack.extend(stmt_try.orelse.iter().rev());
-            for handler in stmt_try.handlers.iter().rev() {
-                let ExceptHandler::ExceptHandler(except_handler) = handler;
-                stmt_stack.extend(except_handler.body.iter().rev());
-            }
-            stmt_stack.extend(stmt_try.body.iter().rev());
-        }
-        Stmt::Match(stmt_match) => {
-            visit_value_expr::<D>(&stmt_match.subject, source, out);
-            for case in stmt_match.cases.iter().rev() {
-                stmt_stack.extend(case.body.iter().rev());
-            }
-        }
-        Stmt::Assert(stmt_assert) => visit_value_expr::<D>(&stmt_assert.test, source, out),
-        Stmt::Raise(stmt_raise) => {
-            if let Some(exc) = &stmt_raise.exc {
-                visit_value_expr::<D>(exc, source, out);
-            }
-        }
-        Stmt::Delete(_)
-        | Stmt::Import(_)
-        | Stmt::ImportFrom(_)
-        | Stmt::Global(_)
-        | Stmt::Nonlocal(_)
-        | Stmt::Pass(_)
-        | Stmt::Break(_)
-        | Stmt::Continue(_)
-        | Stmt::IpyEscapeCommand(_) => {}
-    }
-}
-
-/// Visit PEP 695 type-parameter bounds and defaults.
-fn visit_type_params(tp: &TypeParams, source: SourceText<'_>, out: &mut StringAnnotations) {
-    for param in &tp.type_params {
-        match param {
-            TypeParam::TypeVar(tv) => {
-                if let Some(bound) = &tv.bound {
-                    visit_ann_expr(
-                        bound,
-                        source,
-                        AnnotationOrigin::Main,
-                        OuterSpan::Direct,
-                        NestingDepth(0),
-                        out,
-                    );
-                }
-                if let Some(default) = &tv.default {
-                    visit_ann_expr(
-                        default,
-                        source,
-                        AnnotationOrigin::Main,
-                        OuterSpan::Direct,
-                        NestingDepth(0),
-                        out,
-                    );
-                }
-            }
-            TypeParam::TypeVarTuple(tvt) => {
-                if let Some(default) = &tvt.default {
-                    visit_ann_expr(
-                        default,
-                        source,
-                        AnnotationOrigin::Main,
-                        OuterSpan::Direct,
-                        NestingDepth(0),
-                        out,
-                    );
-                }
-            }
-            TypeParam::ParamSpec(ps) => {
-                if let Some(default) = &ps.default {
-                    visit_ann_expr(
-                        default,
-                        source,
-                        AnnotationOrigin::Main,
-                        OuterSpan::Direct,
-                        NestingDepth(0),
-                        out,
-                    );
-                }
-            }
-        }
-    }
-}
-
-/// Visit parameter annotations and default value expressions.
-fn visit_params<D>(params: &Parameters, source: SourceText<'_>, out: &mut StringAnnotations)
-where
-    D: AnnotationDialect,
-{
-    for param in params
-        .posonlyargs
-        .iter()
-        .chain(&params.args)
-        .chain(&params.kwonlyargs)
-    {
-        if let Some(ann) = &param.parameter.annotation {
-            visit_ann_expr(
-                ann,
-                source,
-                AnnotationOrigin::Main,
-                OuterSpan::Direct,
-                NestingDepth(0),
-                out,
-            );
-        }
-        if let Some(def) = &param.default {
-            visit_value_expr::<D>(def, source, out);
-        }
-    }
-    if let Some(va) = &params.vararg
-        && let Some(ann) = &va.annotation
-    {
-        visit_ann_expr(
-            ann,
-            source,
-            AnnotationOrigin::Main,
-            OuterSpan::Direct,
-            NestingDepth(0),
-            out,
-        );
-    }
-    if let Some(ka) = &params.kwarg
-        && let Some(ann) = &ka.annotation
-    {
-        visit_ann_expr(
-            ann,
-            source,
-            AnnotationOrigin::Main,
-            OuterSpan::Direct,
-            NestingDepth(0),
-            out,
-        );
-    }
 }
 
 /// Extract trailing identifier name of a simple `Name` or `Attribute` expression.
@@ -551,11 +361,16 @@ pub(super) fn trailing_name(expr: &Expr) -> TrailingName<'_> {
 }
 
 /// Iteratively walk value expressions to find typing forward-reference calls and stub type-carrier subscripts.
-fn visit_value_expr<D>(root: &Expr, source: SourceText<'_>, out: &mut StringAnnotations)
-where
+fn visit_value_expr<'a, D>(
+    root: &'a Expr,
+    source: SourceText<'_>,
+    stack: &mut Vec<&'a Expr>,
+    out: &mut StringAnnotations,
+) where
     D: AnnotationDialect,
 {
-    let mut stack = vec![root];
+    stack.clear();
+    stack.push(root);
     while let Some(expr) = stack.pop() {
         match expr {
             Expr::Call(call) => {
@@ -596,7 +411,7 @@ where
             }
             Expr::YieldFrom(yield_from) => stack.push(&yield_from.value),
             Expr::Attribute(attr) => stack.push(&attr.value),
-            Expr::Subscript(sub) => D::push_value_subscript(sub, source, out, &mut stack),
+            Expr::Subscript(sub) => D::push_value_subscript(sub, source, out, stack),
             Expr::Starred(starred) => stack.push(&starred.value),
             Expr::Compare(cmp) => stack.extend(cmp.operands.iter().rev()),
             Expr::ListComp(comp) => stack.push(&comp.elt),
@@ -632,6 +447,23 @@ pub(super) fn visit_ann_expr(
     depth: NestingDepth,
     out: &mut StringAnnotations,
 ) {
+    if matches!(
+        root,
+        Expr::Name(_)
+            | Expr::Attribute(_)
+            | Expr::NoneLiteral(_)
+            | Expr::BooleanLiteral(_)
+            | Expr::NumberLiteral(_)
+            | Expr::EllipsisLiteral(_)
+    ) {
+        return;
+    }
+    if let Expr::StringLiteral(lit) = root {
+        if depth.0 < MAX_ANNOTATION_DEPTH {
+            parse::parse_and_record(lit, source, origin, outer, depth, out);
+        }
+        return;
+    }
     let mut stack = vec![root];
     while let Some(expr) = stack.pop() {
         match expr {

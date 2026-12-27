@@ -104,14 +104,6 @@ pub(super) struct KeyNum(
     pub(super) i64,
 );
 
-/// Transparent owned byte slice for exact sibling key equality checks.
-#[repr(transparent)]
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
-pub(super) struct KeyBytes(
-    /// Owned byte slice payload.
-    pub(super) Box<[u8]>,
-);
-
 /// Transparent owned float canonical key text for pushed join comparisons.
 #[repr(transparent)]
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -249,11 +241,20 @@ pub(super) struct CandMeta {
     pub(super) fi: Count,
 }
 
+/// Fixed-size VM register slot eliminating per-file heap allocation for the register file.
+#[derive(Clone, Copy)]
+pub(super) enum RegSlot<Node> {
+    /// Register has not yet been written in the current derivation.
+    Unset,
+    /// Register holds a live AST node or token candidate.
+    Bound(Cand<Node>),
+}
+
 /// Owned exact sibling key compared during `EndSub` verification (zero wildcard fallback).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) enum EdgeKeyOwned {
-    /// Exact byte slice key (e.g. source text or operator spelling).
-    Bytes(KeyBytes),
+    /// Exact byte span inside the file source buffer (zero heap allocation).
+    SourceSpan(ByteSpan),
     /// Exact signed integer key.
     Number(KeyNum),
     /// Exact compact UTF-8 text key.
@@ -549,8 +550,8 @@ pub(super) struct MatcherState<Node> {
     pub(super) field_counts: FxHashMap<FieldCode, usize>,
     /// LRU cache of direct child/token lists.
     pub(super) direct_items: DirectItemsCache<Node>,
-    /// Flat register file holding active VM candidates.
-    pub(super) regs: Vec<Cand<Node>>,
+    /// Flat inline register file holding active VM candidates (zero heap allocation).
+    pub(super) regs: [RegSlot<Node>; MAX_VM_REGS],
     /// Stack of bound capture slots for the active derivation path.
     pub(super) slots: Vec<BoundSlot<Node>>,
     /// Continuation frame stack parallel to `cont_end_pc`.

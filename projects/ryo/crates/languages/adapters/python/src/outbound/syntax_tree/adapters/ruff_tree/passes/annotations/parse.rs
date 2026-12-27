@@ -1,8 +1,8 @@
 //! Stringized annotation parsing and sub-AST recording for `ruff_tree`.
 
 use super::super::super::types::{
-    AnnotationIdx, AnnotationOrigin, AnnotationSource, DecodedAnnotationText, ParsedAnnotation,
-    ScopedSpan, SourceText, SpanKey, StringAnnotations,
+    AnnotationIdx, AnnotationOrigin, AnnotationSource, DecodedAnnotationText, PackedOrigin,
+    ParsedAnnotation, ScopedSpan, SourceText, SpanKey, StringAnnotations,
 };
 use super::{NestingDepth, OuterSpan, visit_ann_expr};
 use ruff_python_ast::{ExprStringLiteral, StringFlags as _, StringLiteral};
@@ -55,7 +55,7 @@ pub(super) fn parse_and_record(
     out: &mut StringAnnotations,
 ) {
     let key = ScopedSpan {
-        origin,
+        origin: PackedOrigin::from_origin(origin),
         span: SpanKey::from(lit.range()),
     };
     if out.by_span.contains_key(&key) {

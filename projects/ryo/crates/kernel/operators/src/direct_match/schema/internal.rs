@@ -65,15 +65,6 @@ pub(crate) enum ClauseSpatialRef {
     Inside(SpatialSetId),
 }
 
-/// Index into `LiteralScreen::Automaton::finders`, avoiding `u16::MAX` sentinel collisions.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum FinderSlot {
-    /// Pattern is not evaluated via a lazy single-needle finder.
-    Absent,
-    /// Zero-based index into `finders`.
-    At(u32),
-}
-
 /// Index into `RegexScreen::Patterns::ci_chunks`, avoiding `u16::MAX` sentinel collisions.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum ChunkSlot {
@@ -420,12 +411,32 @@ pub(crate) struct BaseAdmitState {
 /// One `<= 64`-pattern SIMD multi-needle literal screening chunk.
 #[derive(Clone, Debug)]
 pub(crate) struct LiteralChunk {
-    /// Kernel-owned standard multi-needle automaton supporting single-pass overlapping scans.
+    /// Kernel-owned standard multi-needle automaton supporting SIMD first-match + O(N) overlapping scans.
     pub(crate) ac: CompiledMultiNeedle,
     /// Bitmask with all local pattern bits set.
     pub(crate) local_all: u64,
+    /// Longest pattern byte length inside this chunk (exact rewind window after `find_first`).
+    pub(crate) max_pat_len: usize,
     /// Global `ScreenId` corresponding to each local pattern bit.
     pub(crate) ids: Box<[ScreenId]>,
+}
+
+/// Execution lane assigned to one interned literal `ScreenId` for lazy on-demand screening.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum LiteralLane {
+    /// Multi-needle SIMD chunk at `chunks[chunk_idx]`.
+    Chunk(u16),
+    /// Single byte checked lazily via `memchr` and cached at `single_byte_cache[slot]`.
+    SingleByte {
+        /// Target byte value.
+        byte: u8,
+        /// Zero-based slot index into `single_byte_cache`.
+        slot: u16,
+    },
+    /// Lazy single-needle `memmem` finder at `finders[slot]`.
+    Finder(u32),
+    /// Non-ASCII byte presence check shared with regex screening.
+    NonAscii,
 }
 
 /// Optional `ScreenId` assigned to the synthetic non-ASCII byte presence check.
@@ -442,16 +453,16 @@ pub(crate) enum NonAsciiScreen {
 pub(crate) enum LiteralScreen {
     /// Pack has no literal screens.
     Disabled,
-    /// Active multi-chunk SIMD literal screen with single-byte and lazy finder lanes.
+    /// Active multi-chunk SIMD literal screen with lazy single-byte, chunk, and finder lanes.
     Automaton {
-        /// Eager multi-needle chunks scanned once per file.
+        /// Lazy multi-needle SIMD chunks scanned at most once per file on demand.
         chunks: Box<[LiteralChunk]>,
-        /// Single-byte patterns checked via `memchr`.
+        /// Single-byte patterns checked lazily via `memchr`.
         single_bytes: Box<[(u8, ScreenId)]>,
         /// Lazy single-needle finders evaluated on demand.
         finders: Box<[(CompiledByteFinder, ScreenId)]>,
-        /// Map from `ScreenId` to index in `finders` (`FinderSlot::Absent` if not lazy).
-        finder_slot: Box<[FinderSlot]>,
+        /// Dense per-`ScreenId` execution lane dispatch table.
+        lanes: Box<[LiteralLane]>,
         /// Optional non-ASCII screen bit.
         non_ascii: NonAsciiScreen,
         /// Total number of distinct literal screen bits.
@@ -462,8 +473,10 @@ pub(crate) enum LiteralScreen {
 /// One specialized or general pre-parse regex screen pattern.
 #[derive(Clone, Debug)]
 pub(crate) enum RegexScreenEntry {
-    /// General compiled byte regex evaluated over the full file bytes.
+    /// General compiled byte regex evaluated lazily with its own SIMD literal prefilter.
     General(CompiledByteRegex),
+    /// Pruned/unreferenced entry that no live clause queries.
+    Unused,
     /// Case-insensitive ASCII word alternation backed by lazy CI chunks.
     CiAscii(Box<[ScreenId]>),
     /// Case-insensitive ASCII word alternation that also passes on non-ASCII/backslash escapes.

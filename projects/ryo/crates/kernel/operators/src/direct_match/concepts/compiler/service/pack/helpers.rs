@@ -369,17 +369,12 @@ pub(super) fn build_regex_screen(
     let mut ci_remap: Vec<ScreenRemap> = vec![ScreenRemap::Unmapped; raw_ci_words.len()];
     for (entry, &alive) in regex_entries.iter_mut().zip(&live_regex) {
         if alive == Flag::Lowered {
+            *entry = RegexScreenEntry::Unused;
             continue;
         }
-        let ids = match entry {
-            RegexScreenEntry::CiAscii(ids) | RegexScreenEntry::CiAsciiEscape(ids) => ids,
-            RegexScreenEntry::General(_)
-            | RegexScreenEntry::AnyByte { .. }
-            | RegexScreenEntry::MinLineLen(_)
-            | RegexScreenEntry::CharClass { .. }
-            | RegexScreenEntry::NonPrintable { .. } => continue,
-        };
-        remap_ci_word_ids(ids, &mut raw_ci_words, &mut ci_remap, &mut kept_ci_words);
+        if let RegexScreenEntry::CiAscii(ids) | RegexScreenEntry::CiAsciiEscape(ids) = entry {
+            remap_ci_word_ids(ids, &mut raw_ci_words, &mut ci_remap, &mut kept_ci_words);
+        }
     }
     let screening::CiChunks {
         chunks: ci_chunks,

@@ -14,12 +14,6 @@ pub(super) const SIBLING_INDEX_SLOTS: usize = 8;
 /// Number of LRU slots in `DescKeyCache`.
 pub(super) const DESC_INDEX_SLOTS: usize = 8;
 
-/// Initial capacity for node/token scratch buffers in `MatcherState`.
-pub(super) const BUF_INIT_CAP: usize = 32;
-
-/// Initial capacity for sibling scratch buffer in `MatcherState`.
-pub(super) const SIB_SCRATCH_CAP: usize = 16;
-
 /// Hash domain tag for byte-slice sibling keys.
 pub(super) const KEY_TAG_BYTES: u8 = 0;
 

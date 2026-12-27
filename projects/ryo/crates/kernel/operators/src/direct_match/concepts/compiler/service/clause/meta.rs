@@ -12,7 +12,7 @@ use ryo_language::{Flag, KindBits, SyntaxProperty};
 use ryo_plan::pattern_plan::types::{
     CaptureMode, Comparison, EdgeKey, EdgePath, EmissionPolicy, MatchClause, MatchElement,
     MatchExtent, MatchProperty, MatchValue, Navigation, PolicyRequest, PolicyScope, Series,
-    SpanBound, StructuralTest,
+    SpanBound, StructuralMatch, StructuralTest,
 };
 use ryo_table::table::types::Count;
 
@@ -76,6 +76,27 @@ fn collect_value_slots(value: &MatchValue, out: &mut FxHashSet<Count>) {
     }
 }
 
+/// Record join slots and edge-key slots from one `StructuralMatch` and push child targets onto `stack`.
+fn collect_shape_key_slots<'a>(
+    cur: &'a StructuralMatch,
+    key_siblings: &mut FxHashSet<Count>,
+    external: &mut FxHashSet<Count>,
+    stack: &mut Vec<&'a StructuralMatch>,
+) {
+    for test in &cur.tests {
+        if let StructuralTest::Join { other_slot, .. } = test {
+            external.extend([*other_slot]);
+        }
+    }
+    for edge in &cur.edges {
+        if let EdgeKey::Equal { sibling, owner, .. } = edge.key {
+            key_siblings.extend([sibling]);
+            external.extend([owner]);
+        }
+        stack.push(&edge.target);
+    }
+}
+
 /// Collect `EdgeKey::Equal.sibling` slots that are never referenced outside their own key edge.
 pub(super) fn collect_key_only_slots(clause: &MatchClause) -> FxHashSet<Count> {
     let mut key_siblings = FxHashSet::default();
@@ -116,18 +137,7 @@ pub(super) fn collect_key_only_slots(clause: &MatchClause) -> FxHashSet<Count> {
     }
     let mut stack = vec![&clause.root];
     while let Some(cur) = stack.pop() {
-        for test in &cur.tests {
-            if let StructuralTest::Join { other_slot, .. } = test {
-                external.extend([*other_slot]);
-            }
-        }
-        for edge in &cur.edges {
-            if let EdgeKey::Equal { sibling, owner, .. } = edge.key {
-                key_siblings.extend([sibling]);
-                external.extend([owner]);
-            }
-            stack.push(&edge.target);
-        }
+        collect_shape_key_slots(cur, &mut key_siblings, &mut external, &mut stack);
     }
     key_siblings.retain(|slot| !external.contains(slot));
     key_siblings

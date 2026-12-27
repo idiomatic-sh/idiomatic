@@ -18,7 +18,9 @@ use crate::direct_match::schema::{
 };
 use instrumentation::Instruments;
 use ryo_language::walk::concepts::syntax_tree::interface::SyntaxTreeServicePort;
-use ryo_language::walk::concepts::syntax_tree::schema::KindMask;
+use ryo_language::walk::concepts::syntax_tree::schema::{
+    KindMask, MaskAvailability, TokenKindMasks,
+};
 use ryo_language::{Flag, KindBits};
 
 /// Minimum retained capacity floor for per-program scratch tables on a worker.
@@ -324,19 +326,25 @@ where
     }
 }
 
-/// Filter admitted clauses against the syntax tree's present and adjacent token kind masks.
-fn apply_token_tree_screens<T>(tree: &T, scratch: &mut ScreenWorkerScratch, program: &DirectProgram)
+/// Filter admitted clauses against the syntax tree's present and adjacent token kind masks,
+/// returning the queried `TokenKindMasks` snapshot for reuse by `build_token_root_plan`.
+fn apply_token_tree_screens<T>(
+    tree: &T,
+    scratch: &mut ScreenWorkerScratch,
+    program: &DirectProgram,
+) -> TokenKindMasks
 where
     T: SyntaxTreeServicePort,
 {
     let base = &program.body.base_admit;
-    if scratch.needs_tokens == Flag::Lowered || base.token_tree_screens.is_empty() {
-        return;
+    if scratch.needs_tokens == Flag::Lowered {
+        return TokenKindMasks::UNSUPPORTED;
     }
     let token_masks = tree.token_kind_masks();
-    if token_masks.availability
-        == ryo_language::walk::concepts::syntax_tree::schema::MaskAvailability::Supported
-    {
+    if base.token_tree_screens.is_empty() {
+        return token_masks;
+    }
+    if token_masks.availability == MaskAvailability::Supported {
         let present_tokens = token_masks.present;
         let adjacent_tokens = token_masks.adjacent;
         let present_words = present_tokens.as_ref();
@@ -387,6 +395,22 @@ where
             }
         }
     }
+    token_masks
+}
+
+/// Set `KF_DESCEND` on `kind_flags` for every set bit in one 64-bit `file_descend` word.
+#[inline]
+fn mark_descend_word(kind_flags: &mut [KindFlagBits], word_idx: usize, mut bits: u64) {
+    let base = word_idx << 6_u32;
+    while bits != 0 {
+        let Ok(bit) = usize::try_from(bits.trailing_zeros()) else {
+            break;
+        };
+        bits &= bits - 1;
+        if let Some(kf) = kind_flags.get_mut(base | bit) {
+            kf.0 |= KF_DESCEND;
+        }
+    }
 }
 
 /// Apply live clause deltas into `trie_live` and `kind_flags`, then merge `KF_DESCEND` bits.
@@ -418,17 +442,15 @@ fn apply_deltas_and_descend(
             );
         }
     }
-    for (kidx, kf) in scratch.kind_flags.iter_mut().enumerate() {
-        let desc_bit = if kidx < 1024 {
-            scratch
-                .file_descend
-                .0
-                .get(kidx >> 6_u32)
-                .is_some_and(|&word| (word & (1_u64 << (kidx & 63))) != 0)
-        } else {
-            scratch.descend_unknown == Flag::Raised
-        };
-        if desc_bit {
+    for (word_idx, &word) in scratch.file_descend.0.iter().enumerate() {
+        if word != 0 {
+            mark_descend_word(&mut scratch.kind_flags, word_idx, word);
+        }
+    }
+    if scratch.descend_unknown == Flag::Raised
+        && let Some(tail) = scratch.kind_flags.get_mut(1024..)
+    {
+        for kf in tail {
             kf.0 |= KF_DESCEND;
         }
     }
@@ -472,12 +494,8 @@ where
     };
     let token_masks = tree.token_kind_masks();
     let has_token_mask = match token_masks.availability {
-        ryo_language::walk::concepts::syntax_tree::schema::MaskAvailability::Supported => {
-            Flag::Raised
-        }
-        ryo_language::walk::concepts::syntax_tree::schema::MaskAvailability::Unsupported => {
-            Flag::Lowered
-        }
+        MaskAvailability::Supported => Flag::Raised,
+        MaskAvailability::Unsupported => Flag::Lowered,
     };
     TreeKindMasks {
         check_nodes,
@@ -499,8 +517,14 @@ impl<E: EvaluatorServicePort, I: Instruments, T: SyntaxTreeServicePort>
     ) -> TokenRootPlan {
         let started = self.owner.instruments.enter(ScreenPoint::Prepare.into());
         apply_node_tree_screens(self.tree, &mut self.owner.scratch, program);
-        apply_token_tree_screens(self.tree, &mut self.owner.scratch, program);
-        let token_plan = build_token_root_plan(self.tree, &mut self.owner.scratch, program, source);
+        let token_masks = apply_token_tree_screens(self.tree, &mut self.owner.scratch, program);
+        let token_plan = build_token_root_plan(
+            self.tree,
+            &mut self.owner.scratch,
+            program,
+            source,
+            &token_masks,
+        );
         let base = &program.body.base_admit;
         let trie_cap = TABLE_RETAIN_FLOOR.max(base.trie_live.len());
         self.owner.scratch.trie_live.clear();
@@ -620,7 +644,13 @@ impl<E: EvaluatorServicePort, I: Instruments, T: SyntaxTreeServicePort>
         scratch.kind_flags.fill(KindFlagBits(0));
         scratch.kind_tok_scratch.fill(KindTokCount(0));
         apply_deltas_and_descend(scratch, base, &base.exclude_deltas);
-        let token_plan = build_token_root_plan(self.tree, scratch, program, source);
+        let exclude_token_masks = if tree_masks.has_token_mask == Flag::Raised {
+            TokenKindMasks::supported(tree_masks.present_tokens, tree_masks.adjacent_tokens)
+        } else {
+            TokenKindMasks::UNSUPPORTED
+        };
+        let token_plan =
+            build_token_root_plan(self.tree, scratch, program, source, &exclude_token_masks);
         self.owner.instruments.leave(started, &[]);
         ExcludePlan::Active(Box::new(token_plan))
     }

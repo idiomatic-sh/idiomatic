@@ -1,6 +1,6 @@
 //! Zero-copy `SyntaxTreeServicePort` and `PreorderWalkServicePort` over `tree-sitter-yaml`.
 
-use super::constants::BOM;
+use super::constants::{BOM, PARSER_RETAIN_BYTES};
 use super::passes::{facts, pointer, tokens, walk::TsYamlPreorderWalkService};
 use super::schemas;
 use super::types::{
@@ -217,8 +217,12 @@ fn ensure_parser(storage: &mut TsYamlStorage) -> Result<&mut Parser, WalkError> 
     }
 }
 
-/// Reset parser state between files so worker storage stays bounded.
-fn reset_storage(storage: &mut TsYamlStorage) {
+/// Reset parser state between files, releasing large C parser buffers after oversized files.
+fn reset_storage(storage: &mut TsYamlStorage, source_bytes: usize) {
+    if source_bytes > PARSER_RETAIN_BYTES {
+        storage.parser = ParserSlot::Uninitialized;
+        return;
+    }
     if let ParserSlot::Ready(parser) = &mut storage.parser {
         parser.reset();
     }
@@ -255,7 +259,7 @@ where
                 .measure(TsYamlPoint::Parse.into(), || parser.parse(body_text, None))
         };
         let Some(tree) = parsed else {
-            reset_storage(self.storage);
+            reset_storage(self.storage, body_text.len());
             return Err(WalkError::Library);
         };
         let root = tree.root_node();
@@ -264,14 +268,14 @@ where
             let err_result = schemas::collect_parse_errors(root, bom, &mut spans);
             if let Err(err) = err_result {
                 drop(tree);
-                reset_storage(self.storage);
+                reset_storage(self.storage, body_text.len());
                 return Err(err);
             }
             for span in spans {
                 self.consumer.syntax_diagnostic(span);
             }
             drop(tree);
-            reset_storage(self.storage);
+            reset_storage(self.storage, body_text.len());
             return Err(WalkError::Rejected);
         }
 
@@ -279,7 +283,7 @@ where
         let walk_result = C::Walk::from((&mut *self.consumer, &view)).run();
         drop(view);
         drop(tree);
-        reset_storage(self.storage);
+        reset_storage(self.storage, body_text.len());
         walk_result?;
         Ok(SyntaxAcceptance::Accepted)
     }
@@ -307,6 +311,8 @@ pub(super) struct TsYamlTreeService<'tree, I> {
     comments: OnceCell<Box<[RawComment]>>,
     /// Lazily precomputed O(N) parent-linked RFC 6901 JSON Pointer table.
     pointers: OnceCell<Result<pointer::PointerTable, pointer::PointerInvariantError>>,
+    /// Reusable per-file scratch buffer for decoding escaped or block YAML scalar facts.
+    fact_scratch: RefCell<String>,
 }
 
 impl<'tree, I> From<TsYamlTreeInput<'tree, I>> for TsYamlTreeService<'tree, I> {
@@ -322,6 +328,7 @@ impl<'tree, I> From<TsYamlTreeInput<'tree, I>> for TsYamlTreeService<'tree, I> {
             token_kinds: OnceCell::new(),
             comments: OnceCell::new(),
             pointers: OnceCell::new(),
+            fact_scratch: RefCell::new(String::new()),
         }
     }
 }
@@ -573,20 +580,22 @@ impl<'tree, I: Instruments> SyntaxTreeServicePort for TsYamlTreeService<'tree, I
         mut inspect: impl FnMut(&[u8]) -> R,
     ) -> Result<FactBytesMatch<R>, WalkError> {
         if property == SyntaxProperty::StaticName {
-            return Ok(
-                match facts::static_name_text(node.inner, self.source, self.tables) {
-                    Ok(text) => FactBytesMatch::Found(inspect(text.as_str().as_bytes())),
-                    Err(FactMiss::Inapplicable | FactMiss::Overflow) => FactBytesMatch::Absent,
-                },
-            );
+            return Ok(facts::with_static_name_bytes(
+                node.inner,
+                self.source,
+                self.tables,
+                &self.fact_scratch,
+                inspect,
+            ));
         }
         if property == SyntaxProperty::StringDecoded {
-            return Ok(
-                match facts::string_decoded_text(node.inner, self.source, self.tables) {
-                    Ok(text) => FactBytesMatch::Found(inspect(text.as_str().as_bytes())),
-                    Err(FactMiss::Inapplicable | FactMiss::Overflow) => FactBytesMatch::Absent,
-                },
-            );
+            return Ok(facts::with_string_decoded_bytes(
+                node.inner,
+                self.source,
+                self.tables,
+                &self.fact_scratch,
+                inspect,
+            ));
         }
         if property == SyntaxProperty::NumericDigits {
             return Ok(

@@ -41,7 +41,7 @@ ryo_symbols = { package = "idiomatic-sh-ryo-symbols", path = "../../../../projec
 ryo_tree = { package = "idiomatic-sh-ryo-tree", path = "../../../../projects/ryo/crates/kernel/tree" }
 ryo_table = { package = "idiomatic-sh-ryo-table", path = "../../../../projects/ryo/crates/kernel/table/interface" }
 instrumentation = { package = "idiomatic-instrumentation", path = "../../instrumentation/interface" }
-tikv-jemallocator = { version = "=0.6.1", default-features = false, features = ["background_threads_runtime_support"], optional = true }
+tikv-jemallocator = { version = "=0.6.1", default-features = false, features = ["background_threads_runtime_support", "unprefixed_malloc_on_supported_platforms"], optional = true }
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["raw_value"] }
 toml = "1"

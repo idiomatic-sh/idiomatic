@@ -1,5 +1,8 @@
 //! Zero-cost `#[repr(transparent)]` kernel wrappers encapsulating third-party search engines.
 
+use aho_corasick::packed::{
+    Config as PackedConfig, MatchKind as PackedMatchKind, Searcher as PackedSearcher,
+};
 use aho_corasick::{AhoCorasick, MatchKind};
 use memchr::memmem::Finder;
 use regex::Regex as TextRegex;
@@ -230,24 +233,61 @@ impl CompiledByteRegexSet {
     }
 }
 
-/// Zero-cost wrapper around a compiled SIMD multi-needle automaton with `MatchKind::Standard`.
-#[repr(transparent)]
+/// Match location returned by a single-step multi-needle search.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum MultiNeedleMatch {
+    /// No pattern matched anywhere in the searched haystack.
+    Absent,
+    /// First match found; `resume_at` is the earliest byte offset where any match in the
+    /// automaton can start.
+    Found {
+        /// Zero-based pattern ordinal inside the compiled automaton.
+        pattern: usize,
+        /// Earliest possible start offset for overlapping follow-up scanning.
+        resume_at: usize,
+    },
+}
+
+/// Hardware SIMD Teddy lead searcher backing `CompiledMultiNeedle` when supported.
 #[derive(Clone, Debug)]
-pub(crate) struct CompiledMultiNeedle(AhoCorasick);
+enum PackedLead {
+    /// Hardware SIMD Teddy searcher (`LeftmostFirst`, guarantees leftmost match start).
+    Teddy(PackedSearcher),
+    /// Standard automaton searcher (ASCII case-insensitive or architecture without Teddy).
+    Automaton,
+}
+
+/// Compiled multi-needle automaton pairing hardware SIMD Teddy lead search with `MatchKind::Standard` overlapping scans.
+#[derive(Clone, Debug)]
+pub(crate) struct CompiledMultiNeedle {
+    /// Standard Aho-Corasick DFA supporting single-pass overlapping scans.
+    ac: AhoCorasick,
+    /// Hardware SIMD Teddy lead searcher for zero-match skipping and prefix skipping.
+    packed: PackedLead,
+}
 
 impl CompiledMultiNeedle {
-    /// Build a case-sensitive standard multi-needle automaton supporting overlapping scans.
+    /// Build a case-sensitive standard multi-needle automaton paired with a SIMD Teddy lead searcher.
     pub(crate) fn build_standard_case_sensitive(
         patterns: &[&[u8]],
     ) -> Result<Self, SearchBuildError> {
-        match AhoCorasick::builder()
+        let Ok(ac) = AhoCorasick::builder()
             .ascii_case_insensitive(false)
             .match_kind(MatchKind::Standard)
             .build(patterns)
+        else {
+            return Err(SearchBuildError::MultiNeedle);
+        };
+        let packed = match PackedConfig::new()
+            .match_kind(PackedMatchKind::LeftmostFirst)
+            .builder()
+            .extend(patterns)
+            .build()
         {
-            Ok(compiled) => Ok(Self(compiled)),
-            Err(_) => Err(SearchBuildError::MultiNeedle),
-        }
+            Some(teddy) => PackedLead::Teddy(teddy),
+            None => PackedLead::Automaton,
+        };
+        Ok(Self { ac, packed })
     }
 
     /// Build an ASCII case-insensitive standard multi-needle automaton supporting overlapping scans.
@@ -257,7 +297,10 @@ impl CompiledMultiNeedle {
             .match_kind(MatchKind::Standard)
             .build(patterns)
         {
-            Ok(compiled) => Ok(Self(compiled)),
+            Ok(ac) => Ok(Self {
+                ac,
+                packed: PackedLead::Automaton,
+            }),
             Err(_) => Err(SearchBuildError::MultiNeedle),
         }
     }
@@ -265,10 +308,32 @@ impl CompiledMultiNeedle {
     /// Report whether any needle matches anywhere in `haystack`.
     #[inline]
     pub(crate) fn is_match(&self, haystack: &[u8]) -> Flag {
-        if self.0.is_match(haystack) {
-            Flag::Raised
-        } else {
-            Flag::Lowered
+        let matched = match &self.packed {
+            PackedLead::Teddy(teddy) => teddy.find(haystack).is_some(),
+            PackedLead::Automaton => self.ac.is_match(haystack),
+        };
+        if matched { Flag::Raised } else { Flag::Lowered }
+    }
+
+    /// Find the first match in `haystack` using SIMD Teddy when available, returning its pattern
+    /// ordinal and the earliest byte offset where any match in the automaton can start.
+    #[inline]
+    pub(crate) fn find_first(&self, haystack: &[u8], max_pat_len: usize) -> MultiNeedleMatch {
+        match &self.packed {
+            PackedLead::Teddy(teddy) => match teddy.find(haystack) {
+                Some(found) => MultiNeedleMatch::Found {
+                    pattern: found.pattern().as_usize(),
+                    resume_at: found.start(),
+                },
+                None => MultiNeedleMatch::Absent,
+            },
+            PackedLead::Automaton => match self.ac.find(haystack) {
+                Some(found) => MultiNeedleMatch::Found {
+                    pattern: found.pattern().as_usize(),
+                    resume_at: found.end().saturating_sub(max_pat_len),
+                },
+                None => MultiNeedleMatch::Absent,
+            },
         }
     }
 
@@ -279,7 +344,7 @@ impl CompiledMultiNeedle {
         &'a self,
         haystack: &'a [u8],
     ) -> impl Iterator<Item = usize> + 'a {
-        self.0
+        self.ac
             .find_overlapping_iter(haystack)
             .map(|found| found.pattern().as_usize())
     }

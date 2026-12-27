@@ -1,64 +1,87 @@
-//! Nominal types for the zero-copy `jsonc_tree` syntax-tree adapter.
+//! Nominal types for the flat zero-copy `jsonc_tree` syntax-tree adapter.
 
-use jsonc_parser::ParseResult;
-use jsonc_parser::ast::{ObjectProp, ObjectPropName, Value};
-use jsonc_parser::common::{Range, Ranged as _};
+use jsonc_parser::common::Range;
 use ryo_language::walk::concepts::syntax_tree::schema::{
     KindMask, SiblingEdges, TokenSignificance,
 };
-use ryo_language::{ByteSpan, FieldCode, KindBits, Offset, PointName};
+use ryo_language::{ByteSpan, KindBits, Offset, PointName};
 
 /// Borrowed UTF-8 JSON/JSONC source slice (after optional BOM).
 #[derive(Clone, Copy, Debug)]
 pub(super) struct SourceText<'a>(pub(super) &'a str);
 
-/// Zero-copy borrowed handle into a live `jsonc_parser` AST node.
-#[derive(Clone, Copy)]
-pub(crate) enum JsonInner<'ast> {
+/// Compact 1-byte JSON/JSONC AST production kind stored inside [`FlatJsonNode`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(u8)]
+pub(super) enum FlatKind {
     /// Document root (`json-text`).
-    Root,
-    /// Any JSON value (`object`, `array`, `string`, `number`, `boolean`, `null`).
-    Value(&'ast Value<'ast>),
-    /// Object member (`"key": value`).
-    Member(&'ast ObjectProp<'ast>),
-    /// Object member key (`string`).
-    PropName(&'ast ObjectPropName<'ast>),
+    JsonText,
+    /// JSON object (`{ ... }`).
+    Object,
+    /// Object member (`"name": value`).
+    Member,
+    /// JSON array (`[ ... ]`).
+    Array,
+    /// String literal (member name or string value).
+    String,
+    /// Number literal.
+    Number,
+    /// Boolean literal (`true` or `false`).
+    Boolean,
+    /// Null literal (`null`).
+    Null,
 }
 
-impl PartialEq for JsonInner<'_> {
-    fn eq(&self, other: &Self) -> bool {
-        match (*self, *other) {
-            (Self::Root, Self::Root) => true,
-            (Self::Value(lhs), Self::Value(rhs)) => {
-                core::mem::discriminant(lhs) == core::mem::discriminant(rhs)
-                    && lhs.range() == rhs.range()
-            }
-            (Self::Member(lhs), Self::Member(rhs)) => lhs.range() == rhs.range(),
-            (Self::PropName(lhs), Self::PropName(rhs)) => lhs.range() == rhs.range(),
-            (Self::Root, Self::Value(_) | Self::Member(_) | Self::PropName(_))
-            | (Self::Value(_), Self::Root | Self::Member(_) | Self::PropName(_))
-            | (Self::Member(_), Self::Root | Self::Value(_) | Self::PropName(_))
-            | (Self::PropName(_), Self::Root | Self::Value(_) | Self::Member(_)) => false,
-        }
-    }
+/// Compact 1-byte structural field role stored inside [`FlatJsonNode`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(u8)]
+pub(super) enum FlatField {
+    /// Unnamed positional child (array element or object member).
+    None,
+    /// Member key string (`member.name`).
+    Name,
+    /// Value child (`json-text.value` or `member.value`).
+    Value,
 }
 
-impl Eq for JsonInner<'_> {}
+/// Whether a JSON string literal contains backslash escape sequences needing on-demand decoding.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(u8)]
+pub(super) enum EscapePresence {
+    /// Raw inner slice between quotes is already verbatim UTF-8 decoded text.
+    Plain,
+    /// Raw inner slice contains at least one backslash escape sequence.
+    Escaped,
+}
 
-/// Opaque zero-copy `SyntaxTreeServicePort::Node` handle for JSON/JSONC trees.
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub(crate) struct JsonNode<'ast> {
-    /// Borrowed reference into the live `jsonc_parser` AST.
-    pub(crate) inner: JsonInner<'ast>,
-    /// Incoming structural field code from the parent production.
-    pub(crate) field: FieldCode,
+/// Compact 16-byte flat preorder JSON/JSONC AST node stored in a single contiguous worker buffer.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct FlatJsonNode {
+    /// Post-BOM inclusive start byte offset in source text.
+    pub(super) start: u32,
+    /// Post-BOM exclusive end byte offset in source text.
+    pub(super) end: u32,
+    /// Exclusive preorder node index marking the end of this node's subtree.
+    pub(super) subtree_end: u32,
+    /// Concrete JSON AST production kind.
+    pub(super) kind: FlatKind,
+    /// Incoming structural field from the parent production.
+    pub(super) field: FlatField,
     /// Precomputed O(1) sibling boundary edges within the parent container.
-    pub(crate) edges: SiblingEdges,
+    pub(super) edges: SiblingEdges,
+    /// Escape classification for string literals (`Plain` for non-strings).
+    pub(super) escaped: EscapePresence,
 }
 
-/// Reusable worker-local scratch storage for JSON walks.
+/// Opaque 4-byte `SyntaxTreeServicePort::Node` handle indexing into the flat preorder node array.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct JsonNode(pub(crate) u32);
+
+/// Reusable worker-local scratch storage for flat JSON walks.
 #[derive(Debug)]
 pub(crate) struct JsonTreeStorage {
+    /// Reusable flat preorder AST node arena shrunk to a bounded cap between files.
+    pub(crate) nodes: Vec<FlatJsonNode>,
     /// Reusable buffer of syntax-error spans across files.
     pub(crate) errors: Vec<ByteSpan>,
 }
@@ -84,8 +107,8 @@ pub(super) struct LazyJsonTokens {
 
 /// Input bundle constructing a borrowed `JsonTreeReader` for one parsed file.
 pub(super) struct JsonTreeInput<'ast, I> {
-    /// Parsed `jsonc_parser` AST for this file.
-    pub(super) parsed: &'ast ParseResult<'ast>,
+    /// Flat preorder AST nodes for this file.
+    pub(super) nodes: &'ast [FlatJsonNode],
     /// Validated UTF-8 source slice (after optional BOM).
     pub(super) source: SourceText<'ast>,
     /// Optional leading BOM byte shift.
@@ -101,7 +124,7 @@ pub(super) struct JsonTreeInput<'ast, I> {
 pub(super) enum JsonPoint {
     /// Allocate worker-local parser storage.
     Storage,
-    /// Parse one JSON or JSONC file via `jsonc_parser`.
+    /// Parse one JSON or JSONC file into the flat preorder node buffer.
     Parse,
     /// Lazily scan JSONC comments on demand.
     Comments,

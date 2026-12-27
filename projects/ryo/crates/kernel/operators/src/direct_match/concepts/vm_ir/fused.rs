@@ -518,6 +518,15 @@ impl AdmittedTable<'_> {
     }
 }
 
+/// Lazily computed `SliceByteClasses` avoiding byte scans when zero regex chunks are live.
+#[derive(Clone, Copy)]
+enum LazySliceByteClasses {
+    /// Not yet classified for this byte slice.
+    Uncomputed,
+    /// Already classified.
+    Ready(SliceByteClasses),
+}
+
 /// Canonical single-pass dispatch across every native index inside a `FusedBucket`.
 #[inline]
 pub(crate) fn dispatch_fused_bucket<E>(
@@ -532,19 +541,30 @@ pub(crate) fn dispatch_fused_bucket<E>(
         visit(cid)?;
     }
     if !bucket.regex_chunks.is_empty() {
-        let classes = classify_slice_bytes(bytes);
         match live_chunks {
             LiveChunkList::Precomputed(idxs) => {
-                for &ci in idxs {
-                    if let Some(chunk) = bucket.regex_chunks.get(ci) {
-                        dispatch_one_chunk(chunk, bytes, classes, &mut visit)?;
+                if !idxs.is_empty() {
+                    let classes = classify_slice_bytes(bytes);
+                    for &ci in idxs {
+                        if let Some(chunk) = bucket.regex_chunks.get(ci) {
+                            dispatch_one_chunk(chunk, bytes, classes, &mut visit)?;
+                        }
                     }
                 }
             }
             LiveChunkList::CheckAdmitted(admitted) => {
                 let table = AdmittedTable(admitted);
+                let mut lazy_classes = LazySliceByteClasses::Uncomputed;
                 for chunk in &bucket.regex_chunks {
                     if table.chunk_has_admitted(&chunk.clauses) == Flag::Raised {
+                        let classes = match lazy_classes {
+                            LazySliceByteClasses::Ready(ready) => ready,
+                            LazySliceByteClasses::Uncomputed => {
+                                let computed = classify_slice_bytes(bytes);
+                                lazy_classes = LazySliceByteClasses::Ready(computed);
+                                computed
+                            }
+                        };
                         dispatch_one_chunk(chunk, bytes, classes, &mut visit)?;
                     }
                 }

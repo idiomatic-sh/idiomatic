@@ -1,17 +1,15 @@
 //! Pure YAML 1.2 scalar decoding, static-name, numeric, and expression-key facts.
 
-use super::super::constants::{HEX_PREFIX, OCT_PREFIX};
+use super::super::constants::{FACT_SCRATCH_RETAIN_BYTES, HEX_PREFIX, OCT_PREFIX};
 use super::super::schemas;
-use super::super::types::{
-    BlockChomp, BlockIndent, BlockStyle, EscapedCodePoint, FactMiss, HexDigits, MappedNode,
-    ScalarText, SourceText, YamlGrammarTables,
-};
-use super::expr_key;
+use super::super::types::{FactMiss, MappedNode, ScalarText, SourceText, YamlGrammarTables};
+use super::{expr_key, scalar};
 use crate::domain::nodes::types::Node;
+use core::cell::RefCell;
 use core::fmt::Write as _;
-use core::str::Chars;
 use ryo_language::SyntaxProperty;
 use ryo_language::walk::concepts::syntax_stream::schema::SyntaxValue;
+use ryo_language::walk::concepts::syntax_tree::schema::FactBytesMatch;
 use tree_sitter::Node as TsNode;
 
 /// Resolve node-local YAML syntax facts directly from a `tree_sitter::Node`.
@@ -46,21 +44,53 @@ pub(in super::super) fn node_local_fact(
     }
 }
 
-/// Find the first named child of `node` that is not an `Anchor` or `Tag` via a single `TreeCursor`.
+/// Check whether `child` is a concrete non-anchor, non-tag value node.
+#[inline]
+fn value_child_match<'tree>(
+    child: TsNode<'tree>,
+    tables: &YamlGrammarTables,
+) -> Result<(TsNode<'tree>, Node), FactMiss> {
+    if child.is_named()
+        && let MappedNode::Known(child_kind) = schemas::kind_of(child, tables)
+        && !matches!(child_kind, Node::Anchor | Node::Tag)
+    {
+        return Ok((child, child_kind));
+    }
+    Err(FactMiss::Inapplicable)
+}
+
+/// Find the first named child of `node` that is not an `Anchor` or `Tag` without allocating a `TreeCursor` on common nodes.
 #[inline]
 fn first_value_child<'tree>(
     node: TsNode<'tree>,
     tables: &YamlGrammarTables,
 ) -> Result<(TsNode<'tree>, Node), FactMiss> {
+    if let Some(child0) = node.named_child(0_u32) {
+        if let Ok(found) = value_child_match(child0, tables) {
+            return Ok(found);
+        }
+    } else {
+        return Err(FactMiss::Inapplicable);
+    }
+    if let Some(child1) = node.named_child(1_u32) {
+        if let Ok(found) = value_child_match(child1, tables) {
+            return Ok(found);
+        }
+    } else {
+        return Err(FactMiss::Inapplicable);
+    }
+    if let Some(child2) = node.named_child(2_u32) {
+        if let Ok(found) = value_child_match(child2, tables) {
+            return Ok(found);
+        }
+    } else {
+        return Err(FactMiss::Inapplicable);
+    }
     let mut cursor = node.walk();
     if cursor.goto_first_child() {
         loop {
-            let child = cursor.node();
-            if child.is_named()
-                && let MappedNode::Known(child_kind) = schemas::kind_of(child, tables)
-                && !matches!(child_kind, Node::Anchor | Node::Tag)
-            {
-                return Ok((child, child_kind));
+            if let Ok(found) = value_child_match(cursor.node(), tables) {
+                return Ok(found);
             }
             if !cursor.goto_next_sibling() {
                 break;
@@ -125,7 +155,7 @@ fn decode_scalar_with_kind<'a>(
             .and_then(|rest| rest.strip_suffix('"'))
             .ok_or(FactMiss::Inapplicable)?;
         return if body.as_bytes().contains(&b'\\') {
-            decode_double_quoted(body).map(ScalarText::Owned)
+            scalar::decode_double_quoted(body).map(ScalarText::Owned)
         } else {
             Ok(ScalarText::Borrowed(body))
         };
@@ -143,7 +173,9 @@ fn decode_scalar_with_kind<'a>(
         };
     }
     if kind == Node::BlockScalar {
-        return Ok(ScalarText::Owned(decode_block_scalar(node, source, tables)));
+        return Ok(ScalarText::Owned(scalar::decode_block_scalar(
+            node, source, tables,
+        )));
     }
     Err(FactMiss::Inapplicable)
 }
@@ -159,6 +191,155 @@ pub(super) fn decode_scalar<'a>(
         return Err(FactMiss::Inapplicable);
     };
     decode_scalar_with_kind(node, kind, source, tables)
+}
+
+/// Inspect a YAML scalar node's decoded UTF-8 bytes using reusable scratch when decoding is needed.
+#[inline]
+fn inspect_scalar_with_kind<R>(
+    mut node: TsNode<'_>,
+    mut kind: Node,
+    source: SourceText<'_>,
+    tables: &YamlGrammarTables,
+    scratch: &RefCell<String>,
+    mut inspect: impl FnMut(&[u8]) -> R,
+) -> FactBytesMatch<R> {
+    while matches!(kind, Node::BlockValue | Node::FlowValue) {
+        let Ok((child, child_kind)) = first_value_child(node, tables) else {
+            return FactBytesMatch::Absent;
+        };
+        node = child;
+        kind = child_kind;
+    }
+    if matches!(
+        kind,
+        Node::PlainScalar
+            | Node::StringScalar
+            | Node::BooleanScalar
+            | Node::NullScalar
+            | Node::IntegerScalar
+            | Node::FloatScalar
+            | Node::TimestampScalar
+    ) {
+        return FactBytesMatch::Found(inspect(schemas::node_text(node, source).trim().as_bytes()));
+    }
+    if kind == Node::DoubleQuoteScalar {
+        let raw = schemas::node_text(node, source);
+        let Some(body) = raw
+            .strip_prefix('"')
+            .and_then(|rest| rest.strip_suffix('"'))
+        else {
+            return FactBytesMatch::Absent;
+        };
+        if !body.as_bytes().contains(&b'\\') {
+            return FactBytesMatch::Found(inspect(body.as_bytes()));
+        }
+        let mut buf = scratch.borrow_mut();
+        buf.clear();
+        if scalar::decode_double_quoted_into(body, &mut buf).is_err() {
+            shrink_fact_scratch(&mut buf);
+            return FactBytesMatch::Absent;
+        }
+        let result = inspect(buf.as_bytes());
+        shrink_fact_scratch(&mut buf);
+        return FactBytesMatch::Found(result);
+    }
+    if kind == Node::SingleQuoteScalar {
+        let raw = schemas::node_text(node, source);
+        let Some(body) = raw
+            .strip_prefix('\'')
+            .and_then(|rest| rest.strip_suffix('\''))
+        else {
+            return FactBytesMatch::Absent;
+        };
+        if !body.as_bytes().contains(&b'\'') {
+            return FactBytesMatch::Found(inspect(body.as_bytes()));
+        }
+        let mut buf = scratch.borrow_mut();
+        buf.clear();
+        scalar::decode_single_quoted_into(body, &mut buf);
+        let result = inspect(buf.as_bytes());
+        shrink_fact_scratch(&mut buf);
+        return FactBytesMatch::Found(result);
+    }
+    if kind == Node::BlockScalar {
+        let mut buf = scratch.borrow_mut();
+        buf.clear();
+        scalar::decode_block_scalar_into(node, source, tables, &mut buf);
+        let result = inspect(buf.as_bytes());
+        shrink_fact_scratch(&mut buf);
+        return FactBytesMatch::Found(result);
+    }
+    FactBytesMatch::Absent
+}
+
+/// Cap reusable fact-decoding scratch capacity after inspecting a decoded YAML scalar.
+#[inline]
+fn shrink_fact_scratch(buf: &mut String) {
+    if buf.capacity() > FACT_SCRATCH_RETAIN_BYTES {
+        buf.clear();
+        buf.shrink_to(FACT_SCRATCH_RETAIN_BYTES);
+    }
+}
+
+/// Zero-alloc `with_fact_bytes` fast path for YAML `StaticName`.
+#[inline]
+pub(in super::super) fn with_static_name_bytes<R>(
+    node: TsNode<'_>,
+    source: SourceText<'_>,
+    tables: &YamlGrammarTables,
+    scratch: &RefCell<String>,
+    mut inspect: impl FnMut(&[u8]) -> R,
+) -> FactBytesMatch<R> {
+    let MappedNode::Known(kind) = schemas::kind_of(node, tables) else {
+        return FactBytesMatch::Absent;
+    };
+    if matches!(kind, Node::BlockMappingPair | Node::FlowPair) {
+        let Some(key_node) = node.child_by_field_id(tables.key_field_id) else {
+            return FactBytesMatch::Absent;
+        };
+        let MappedNode::Known(key_kind) = schemas::kind_of(key_node, tables) else {
+            return FactBytesMatch::Absent;
+        };
+        return inspect_scalar_with_kind(key_node, key_kind, source, tables, scratch, inspect);
+    }
+    if matches!(
+        kind,
+        Node::Anchor | Node::AnchorName | Node::Alias | Node::AliasName | Node::Tag
+    ) {
+        let raw = schemas::node_text(node, source);
+        let stripped = raw
+            .strip_prefix('&')
+            .or_else(|| raw.strip_prefix('*'))
+            .unwrap_or(raw);
+        return FactBytesMatch::Found(inspect(stripped.as_bytes()));
+    }
+    inspect_scalar_with_kind(node, kind, source, tables, scratch, inspect)
+}
+
+/// Zero-alloc `with_fact_bytes` fast path for YAML `StringDecoded`.
+#[inline]
+pub(in super::super) fn with_string_decoded_bytes<R>(
+    node: TsNode<'_>,
+    source: SourceText<'_>,
+    tables: &YamlGrammarTables,
+    scratch: &RefCell<String>,
+    inspect: impl FnMut(&[u8]) -> R,
+) -> FactBytesMatch<R> {
+    let Ok((inner, kind)) = unwrap_value_node_with_kind(node, tables) else {
+        return FactBytesMatch::Absent;
+    };
+    if !matches!(
+        kind,
+        Node::DoubleQuoteScalar
+            | Node::SingleQuoteScalar
+            | Node::BlockScalar
+            | Node::StringScalar
+            | Node::TimestampScalar
+            | Node::PlainScalar
+    ) {
+        return FactBytesMatch::Absent;
+    }
+    inspect_scalar_with_kind(inner, kind, source, tables, scratch, inspect)
 }
 
 /// Borrow or decode the static spelling of a YAML mapping pair key, scalar, anchor, alias, or tag.
@@ -201,28 +382,6 @@ fn static_name(
     tables: &YamlGrammarTables,
 ) -> Result<SyntaxValue, FactMiss> {
     static_name_text(node, source, tables).map(ScalarText::into_syntax_value)
-}
-
-/// Borrow or decode a YAML string scalar for zero-copy `StringDecoded` queries.
-#[inline]
-pub(in super::super) fn string_decoded_text<'a>(
-    node: TsNode<'_>,
-    source: SourceText<'a>,
-    tables: &YamlGrammarTables,
-) -> Result<ScalarText<'a>, FactMiss> {
-    let (inner, kind) = unwrap_value_node_with_kind(node, tables)?;
-    if !matches!(
-        kind,
-        Node::DoubleQuoteScalar
-            | Node::SingleQuoteScalar
-            | Node::BlockScalar
-            | Node::StringScalar
-            | Node::TimestampScalar
-            | Node::PlainScalar
-    ) {
-        return Err(FactMiss::Inapplicable);
-    }
-    decode_scalar_with_kind(inner, kind, source, tables)
 }
 
 /// Borrow trimmed numeric digits for zero-copy `NumericDigits` queries.
@@ -276,274 +435,6 @@ fn string_fact(
         return Ok(SyntaxValue::Number(i64::from(has_escape).into()));
     }
     decode_scalar_with_kind(inner, kind, source, tables).map(ScalarText::into_syntax_value)
-}
-
-/// Decode a YAML 1.2 double-quoted scalar body containing escape sequences.
-fn decode_double_quoted(body: &str) -> Result<String, FactMiss> {
-    let mut out = String::with_capacity(body.len());
-    let mut chars = body.chars();
-    while let Some(ch) = chars.next() {
-        if ch != '\\' {
-            out.push(ch);
-            continue;
-        }
-        let Some(esc) = chars.next() else {
-            return Err(FactMiss::Inapplicable);
-        };
-        match esc {
-            '0' => out.push('\0'),
-            'a' => out.push('\x07'),
-            'b' => out.push('\x08'),
-            't' | '\t' => out.push('\t'),
-            'n' => out.push('\n'),
-            'v' => out.push('\x0b'),
-            'f' => out.push('\x0c'),
-            'r' => out.push('\r'),
-            'e' => out.push('\x1b'),
-            ' ' => out.push(' '),
-            '"' => out.push('"'),
-            '/' => out.push('/'),
-            '\\' => out.push('\\'),
-            'N' => out.push('\u{0085}'),
-            '_' => out.push('\u{00A0}'),
-            'L' => out.push('\u{2028}'),
-            'P' => out.push('\u{2029}'),
-            'x' => {
-                let code = read_hex(&mut chars, HexDigits(2_u8))?;
-                out.push(char::from_u32(code.0).ok_or(FactMiss::Inapplicable)?);
-            }
-            'u' => {
-                let code = read_hex(&mut chars, HexDigits(4_u8))?;
-                out.push(char::from_u32(code.0).ok_or(FactMiss::Inapplicable)?);
-            }
-            'U' => {
-                let code = read_hex(&mut chars, HexDigits(8_u8))?;
-                out.push(char::from_u32(code.0).ok_or(FactMiss::Inapplicable)?);
-            }
-            '\n' | '\r' => {
-                // Escaped line break skips leading horizontal whitespace on the next line.
-                let remaining = chars.as_str().trim_start_matches([' ', '\t', '\n']);
-                chars = remaining.chars();
-            }
-            other => out.push(other),
-        }
-    }
-    Ok(out)
-}
-
-/// Read `count` hex digits from `chars`.
-fn read_hex(chars: &mut Chars<'_>, count: HexDigits) -> Result<EscapedCodePoint, FactMiss> {
-    let mut acc = 0_u32;
-    for _ in 0_u8..count.0 {
-        let digit = chars
-            .next()
-            .and_then(|ch| ch.to_digit(16_u32))
-            .ok_or(FactMiss::Inapplicable)?;
-        acc = acc.saturating_mul(16_u32).saturating_add(digit);
-    }
-    Ok(EscapedCodePoint(acc))
-}
-
-/// Previous non-empty content line category while folding a YAML 1.2 `>` block scalar.
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum PrevFoldLine {
-    /// No non-empty content line emitted yet.
-    None,
-    /// Previous non-empty line started with a non-whitespace character (foldable).
-    Normal,
-    /// Previous non-empty line started with space or tab (more-indented, non-foldable).
-    MoreIndented,
-}
-
-/// Append `count` newline characters to `out`.
-fn push_newlines(out: &mut String, count: usize) {
-    for _ in 0_usize..count {
-        out.push('\n');
-    }
-}
-
-/// Compute enclosing YAML 1.2 block indentation `n` for explicit block scalar indicators (`|2`, `>2`).
-fn enclosing_block_indent(node: TsNode<'_>, tables: &YamlGrammarTables) -> usize {
-    let Some(parent) = node.parent() else {
-        return 0_usize;
-    };
-    let anchor = if matches!(
-        schemas::kind_of(parent, tables),
-        MappedNode::Known(Node::BlockValue)
-    ) {
-        parent.parent().unwrap_or(parent)
-    } else {
-        parent
-    };
-    if matches!(
-        schemas::kind_of(anchor, tables),
-        MappedNode::Known(Node::BlockMappingPair | Node::BlockSequenceItem)
-    ) {
-        anchor.start_position().column
-    } else {
-        0_usize
-    }
-}
-
-/// Fold stripped content lines of a YAML 1.2 `>` block scalar per Section 8.1.3.
-fn fold_block_lines(stripped: &[&str], out: &mut String) {
-    let mut prev = PrevFoldLine::None;
-    let mut pending_empty = 0_usize;
-    for &line in stripped {
-        if line.is_empty() {
-            pending_empty = pending_empty.saturating_add(1_usize);
-            continue;
-        }
-        let more_indented = line.starts_with([' ', '\t']);
-        match prev {
-            PrevFoldLine::None => {
-                push_newlines(out, pending_empty);
-            }
-            PrevFoldLine::Normal if !more_indented => {
-                if pending_empty == 0_usize {
-                    out.push(' ');
-                } else {
-                    push_newlines(out, pending_empty);
-                }
-            }
-            PrevFoldLine::Normal | PrevFoldLine::MoreIndented => {
-                push_newlines(out, pending_empty.saturating_add(1_usize));
-            }
-        }
-        out.push_str(line);
-        pending_empty = 0_usize;
-        prev = if more_indented {
-            PrevFoldLine::MoreIndented
-        } else {
-            PrevFoldLine::Normal
-        };
-    }
-}
-
-/// Count empty trailing lines immediately following a `BlockChomp::Keep` node in `source`.
-fn count_keep_trailing_empty(
-    node: TsNode<'_>,
-    raw: &str,
-    source: SourceText<'_>,
-    indent: usize,
-) -> usize {
-    let Some(after) = source.0.get(node.end_byte()..) else {
-        return 0_usize;
-    };
-    let mut rem = if raw.ends_with('\n') {
-        after
-    } else if let Some(rest) = after.strip_prefix("\r\n") {
-        rest
-    } else if let Some(rest) = after.strip_prefix('\n') {
-        rest
-    } else {
-        return 0_usize;
-    };
-    let mut extra = 0_usize;
-    while let Some((line, next)) = rem.split_once('\n') {
-        let trimmed = line.trim_end_matches('\r');
-        if trimmed.len() <= indent && trimmed.trim_start_matches(' ').is_empty() {
-            extra = extra.saturating_add(1_usize);
-            rem = next;
-        } else {
-            break;
-        }
-    }
-    extra
-}
-
-/// Decode a YAML 1.2 literal (`|`) or folded (`>`) block scalar.
-fn decode_block_scalar(
-    node: TsNode<'_>,
-    source: SourceText<'_>,
-    tables: &YamlGrammarTables,
-) -> String {
-    let raw = schemas::node_text(node, source);
-    let (header, rest) = match raw.split_once('\n') {
-        Some((head, tail)) => (head.trim_end_matches('\r'), tail),
-        None => return String::new(),
-    };
-    let style = if header.starts_with('>') {
-        BlockStyle::Folded
-    } else {
-        BlockStyle::Literal
-    };
-    let mut chomp = BlockChomp::Clip;
-    let mut explicit_indent = BlockIndent::Auto;
-    for &byte in header.as_bytes().get(1_usize..).unwrap_or_default() {
-        if byte == b'#' {
-            break;
-        }
-        match byte {
-            b'-' => chomp = BlockChomp::Strip,
-            b'+' => chomp = BlockChomp::Keep,
-            b'1'..=b'9' => {
-                explicit_indent = BlockIndent::Explicit(usize::from(byte - b'0'));
-            }
-            _ => {}
-        }
-    }
-    if rest.is_empty() {
-        return String::new();
-    }
-    let lines: Vec<&str> = rest
-        .split('\n')
-        .map(|line| line.trim_end_matches('\r'))
-        .collect();
-    let indent = match explicit_indent {
-        BlockIndent::Explicit(cols) => enclosing_block_indent(node, tables).saturating_add(cols),
-        BlockIndent::Auto => lines
-            .iter()
-            .find(|line| !line.trim_start_matches(' ').is_empty())
-            .map_or(0_usize, |line| {
-                line.len()
-                    .saturating_sub(line.trim_start_matches(' ').len())
-            }),
-    };
-    let mut stripped: Vec<&str> = lines
-        .into_iter()
-        .map(|line| {
-            let spaces = line
-                .len()
-                .saturating_sub(line.trim_start_matches(' ').len());
-            let drop_len = spaces.min(indent);
-            line.get(drop_len..).unwrap_or_default()
-        })
-        .collect();
-    let mut trailing_empty = 0_usize;
-    while stripped.last().is_some_and(|line| line.is_empty()) {
-        stripped.truncate(stripped.len().saturating_sub(1_usize));
-        trailing_empty = trailing_empty.saturating_add(1_usize);
-    }
-    let mut out = String::new();
-    match style {
-        BlockStyle::Literal => {
-            for (idx, line) in stripped.iter().enumerate() {
-                if idx > 0_usize {
-                    out.push('\n');
-                }
-                out.push_str(line);
-            }
-        }
-        BlockStyle::Folded => fold_block_lines(&stripped, &mut out),
-    }
-    match chomp {
-        BlockChomp::Strip => {}
-        BlockChomp::Clip => {
-            if !out.is_empty() {
-                out.push('\n');
-            }
-        }
-        BlockChomp::Keep => {
-            if !out.is_empty() {
-                out.push('\n');
-            }
-            let total_trailing =
-                trailing_empty.saturating_add(count_keep_trailing_empty(node, raw, source, indent));
-            push_newlines(&mut out, total_trailing);
-        }
-    }
-    out
 }
 
 /// Numeric literal facts for YAML 1.2 integer and float scalars.

@@ -256,7 +256,9 @@ fn is_shadowed<'a>(
                 return Flag::Raised;
             }
         } else if kind == Node::TypeDeclaration {
-            if type_decl_shadows(state, parent, query_byte, pkg, source, tables) == Flag::Raised {
+            if type_decl_shadows(state, parent, query_byte, pkg, source, tables, cursor)
+                == Flag::Raised
+            {
                 return Flag::Raised;
             }
         } else if matches!(
@@ -362,18 +364,16 @@ fn collect_direct_stmt_shadows<'a>(
             });
         }
     } else if matches!(kind, Node::VarDeclaration | Node::ConstDeclaration) {
-        go_scope::for_each_decl_value_spec(stmt, tables, |spec| {
-            go_scope::for_each_value_spec_name(spec, tables, cursor, |name_node| {
-                record_shadow(
-                    imports,
-                    decls,
-                    go_scope::text_of(name_node, source).0,
-                    end_byte,
-                );
-            });
+        go_scope::for_each_decl_value_spec_name(stmt, tables, cursor, |name_node, _| {
+            record_shadow(
+                imports,
+                decls,
+                go_scope::text_of(name_node, source).0,
+                end_byte,
+            );
         });
     } else if kind == Node::TypeDeclaration {
-        go_scope::for_each_type_spec(stmt, tables, |name_node, spec_node| {
+        go_scope::for_each_type_spec(stmt, tables, cursor, |name_node, spec_node| {
             record_shadow(
                 imports,
                 decls,
@@ -442,13 +442,14 @@ fn type_decl_shadows<'a>(
     pkg: &str,
     source: SourceText<'a>,
     tables: &GoGrammarTables,
+    cursor: &mut TreeCursor<'a>,
 ) -> Flag {
     let decl_id = decl.id();
     if let Some(cached) = state.scope_shadows.borrow().get(&decl_id) {
         return shadows_at(cached, pkg, query_byte);
     }
     let mut decls = FxHashMap::default();
-    go_scope::for_each_type_spec(decl, tables, |name_node, spec_node| {
+    go_scope::for_each_type_spec(decl, tables, cursor, |name_node, spec_node| {
         count_scanned_item(state);
         record_shadow(
             &state.imports,
@@ -632,44 +633,53 @@ fn collect_file_imports_and_decls<'a>(
     file_decls: &mut Vec<IdentSlice<'a>>,
 ) {
     let mut cursor = root.walk();
-    let mut spec_cursor = root.walk();
-    for child in root.named_children(&mut cursor) {
-        let MappedNode::Known(kind) = go_scope::kind_of(child, tables) else {
-            continue;
-        };
-        if kind == Node::ImportDeclaration {
-            go_scope::for_each_import_spec(child, tables, |spec| {
-                if let ResolvedImport::Bound {
-                    local_name,
-                    import_path,
-                    ..
-                } = go_scope::resolve_import_spec(spec, source, tables)
-                {
-                    drop(imports.insert(local_name, import_path));
-                }
-            });
-        } else if kind == Node::FunctionDeclaration {
-            if let TsChild::Present(name) = schemas::child_of(child, tables.fields.name) {
-                file_decls.push(go_scope::text_of(name, source));
-            }
-        } else if matches!(kind, Node::VarDeclaration | Node::ConstDeclaration) {
-            go_scope::for_each_decl_value_spec(child, tables, |spec| {
-                go_scope::for_each_value_spec_name(spec, tables, &mut spec_cursor, |name_node| {
-                    let name = go_scope::text_of(name_node, source);
-                    if name.0 != BLANK_IDENT {
-                        file_decls.push(name);
+    if !cursor.goto_first_child() {
+        return;
+    }
+    loop {
+        let child = cursor.node();
+        if child.is_named()
+            && let MappedNode::Known(kind) = go_scope::kind_of(child, tables)
+        {
+            if kind == Node::ImportDeclaration {
+                go_scope::visit_import_specs_at_cursor(tables, &mut cursor, |spec| {
+                    if let ResolvedImport::Bound {
+                        local_name,
+                        import_path,
+                        ..
+                    } = go_scope::resolve_import_spec(spec, source, tables)
+                    {
+                        drop(imports.insert(local_name, import_path));
                     }
                 });
-            });
-        } else if kind == Node::TypeDeclaration {
-            go_scope::for_each_type_spec(child, tables, |name_node, _| {
-                let ident = go_scope::text_of(name_node, source);
-                if ident.0 != BLANK_IDENT {
-                    file_decls.push(ident);
+            } else if kind == Node::FunctionDeclaration {
+                if let TsChild::Present(name) = schemas::child_of(child, tables.fields.name) {
+                    file_decls.push(go_scope::text_of(name, source));
                 }
-            });
-        } else {
-            // Other top-level items do not introduce package-level bindings.
+            } else if matches!(kind, Node::VarDeclaration | Node::ConstDeclaration) {
+                go_scope::visit_decl_value_spec_names_at_cursor(
+                    tables,
+                    &mut cursor,
+                    |name_node, _| {
+                        let name = go_scope::text_of(name_node, source);
+                        if name.0 != BLANK_IDENT {
+                            file_decls.push(name);
+                        }
+                    },
+                );
+            } else if kind == Node::TypeDeclaration {
+                go_scope::visit_type_specs_at_cursor(tables, &mut cursor, |name_node, _| {
+                    let ident = go_scope::text_of(name_node, source);
+                    if ident.0 != BLANK_IDENT {
+                        file_decls.push(ident);
+                    }
+                });
+            } else {
+                // Other top-level items do not introduce package-level bindings.
+            }
+        }
+        if !cursor.goto_next_sibling() {
+            break;
         }
     }
 }

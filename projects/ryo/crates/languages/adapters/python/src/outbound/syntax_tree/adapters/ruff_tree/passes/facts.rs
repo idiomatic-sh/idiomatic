@@ -564,6 +564,19 @@ fn push_interp_work<'a>(
 /// Evaluating a `lambda` creates a function object without executing its body; only default
 /// parameter values are evaluated at creation time.
 fn expr_ref_is_impure(root: ExprRef<'_>) -> Flag {
+    if matches!(
+        root,
+        ExprRef::StringLiteral(_)
+            | ExprRef::BytesLiteral(_)
+            | ExprRef::NumberLiteral(_)
+            | ExprRef::BooleanLiteral(_)
+            | ExprRef::NoneLiteral(_)
+            | ExprRef::EllipsisLiteral(_)
+            | ExprRef::Name(_)
+            | ExprRef::IpyEscapeCommand(_)
+    ) {
+        return Flag::Lowered;
+    }
     let mut stack = vec![PurityWork::Expr(root)];
     while let Some(work) = stack.pop() {
         let expr = match work {

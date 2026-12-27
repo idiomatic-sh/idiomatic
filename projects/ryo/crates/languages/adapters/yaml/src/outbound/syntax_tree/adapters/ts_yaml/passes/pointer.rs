@@ -8,7 +8,7 @@ use core::cell::RefCell;
 use core::fmt::Write as _;
 use core::hash::{BuildHasher as _, Hasher as _};
 use rustc_hash::{FxBuildHasher, FxHashMap};
-use tree_sitter::Node as TsNode;
+use tree_sitter::{Node as TsNode, TreeCursor};
 
 /// Initial DFS stack capacity for pointer table construction.
 const DFS_STACK_INIT_CAP: usize = 64_usize;
@@ -310,9 +310,10 @@ fn push_transparent_children<'tree>(
     parent: TsNode<'tree>,
     entry: PointerEntry,
     tables: &YamlGrammarTables,
+    cursor: &mut TreeCursor<'tree>,
     stack: &mut Vec<WalkFrame<'tree>>,
 ) {
-    let mut cursor = parent.walk();
+    cursor.reset(parent);
     if !cursor.goto_first_child() {
         return;
     }
@@ -338,9 +339,10 @@ fn push_mapping_children<'tree>(
     parent: TsNode<'tree>,
     entry: PointerEntry,
     tables: &YamlGrammarTables,
+    cursor: &mut TreeCursor<'tree>,
     stack: &mut Vec<WalkFrame<'tree>>,
 ) {
-    let mut cursor = parent.walk();
+    cursor.reset(parent);
     if !cursor.goto_first_child() {
         return;
     }
@@ -398,10 +400,11 @@ fn push_sequence_children<'tree>(
     sequence: TsNode<'tree>,
     entry: PointerEntry,
     tables: &YamlGrammarTables,
+    cursor: &mut TreeCursor<'tree>,
     builder: &mut PointerBuilder,
     stack: &mut Vec<WalkFrame<'tree>>,
 ) -> Result<(), PointerInvariantError> {
-    let mut cursor = sequence.walk();
+    cursor.reset(sequence);
     if !cursor.goto_first_child() {
         return Ok(());
     }
@@ -482,6 +485,7 @@ impl PointerTable {
         }
 
         let mut builder = PointerBuilder::new();
+        let mut cursor = root.walk();
         let mut stack = Vec::with_capacity(DFS_STACK_INIT_CAP);
         stack.push(WalkFrame {
             node: root,
@@ -499,10 +503,16 @@ impl PointerTable {
                 | Node::FlowValue
                 | Node::PlainScalar
                 | Node::BlockSequenceItem => {
-                    push_transparent_children(frame.node, cur_entry, tables, &mut stack);
+                    push_transparent_children(
+                        frame.node,
+                        cur_entry,
+                        tables,
+                        &mut cursor,
+                        &mut stack,
+                    );
                 }
                 Node::BlockMapping | Node::FlowMapping => {
-                    push_mapping_children(frame.node, cur_entry, tables, &mut stack);
+                    push_mapping_children(frame.node, cur_entry, tables, &mut cursor, &mut stack);
                 }
                 Node::BlockMappingPair | Node::FlowPair => {
                     push_pair_children(frame.node, cur_entry, tables, &mut stack);
@@ -512,6 +522,7 @@ impl PointerTable {
                         frame.node,
                         cur_entry,
                         tables,
+                        &mut cursor,
                         &mut builder,
                         &mut stack,
                     )?;

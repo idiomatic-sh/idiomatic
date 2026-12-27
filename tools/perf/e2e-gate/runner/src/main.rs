@@ -693,8 +693,11 @@ struct PassMeta<'a> {
     dump_dedup_jsonl: Option<&'a Path>,
 }
 
-/// Maximum concurrent source bytes admitted across parallel workers before throttling large files.
-const MAX_INFLIGHT_BYTES: usize = 32 * 1024 * 1024;
+/// Maximum concurrent source bytes admitted across parallel workers before throttling giant files.
+///
+/// At 192 MiB (201.3 MB), multi-core batches admit 2 concurrent 80-100 MB JSON files (~1.7x flat
+/// 16-byte node working set) and up to 10 concurrent 10-20 MB files without serializing.
+const MAX_INFLIGHT_BYTES: usize = 192 * 1024 * 1024;
 
 struct BudgetState {
     in_flight: usize,

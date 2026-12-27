@@ -1,13 +1,14 @@
 //! Lexical token projection and lazy JSONC comment collection.
 
 use super::super::schemas;
-use super::super::types::{JsonInner, JsonNode, LazyJsonTokens, ScannedJsonToken, SourceText};
+use super::super::types::{
+    FlatJsonNode, FlatKind, JsonNode, LazyJsonTokens, ScannedJsonToken, SourceText,
+};
 use crate::domain::extras::types::Extra;
 use crate::domain::syntax::types::{self as syntax_types, Kind};
 use crate::domain::tokens::types::Token;
 use jsonc_parser::Scanner;
-use jsonc_parser::ast::Value;
-use jsonc_parser::common::{Range, Ranged};
+use jsonc_parser::common::Range;
 use jsonc_parser::tokens::Token as Scanned;
 use ryo_language::walk::concepts::syntax_stream::schema::RawComment;
 use ryo_language::walk::concepts::syntax_tree::schema::{
@@ -81,14 +82,15 @@ pub(in super::super) fn scan_tokens(source: SourceText<'_>) -> LazyJsonTokens {
 
 /// Collect direct lexical tokens owned by `node` (excluding tokens inside direct child AST nodes).
 pub(in super::super) fn direct_tokens(
-    node: JsonNode<'_>,
+    nodes: &[FlatJsonNode],
+    node: JsonNode,
     tokens: &[ScannedJsonToken],
     bom: Offset,
     source_len: Offset,
     selection: TokenSelection,
     out: &mut Vec<SyntaxToken>,
 ) {
-    let span = schemas::node_span(node, bom, source_len);
+    let span = schemas::node_span(nodes, node, bom, source_len);
     let shift = usize::try_from(u32::from(bom)).unwrap_or(0_usize);
     let start_local = usize::try_from(u32::from(span.start))
         .unwrap_or(0_usize)
@@ -96,7 +98,7 @@ pub(in super::super) fn direct_tokens(
     let end_local = usize::try_from(u32::from(span.end))
         .unwrap_or(0_usize)
         .saturating_sub(shift);
-    let child_ranges = direct_child_ranges(node);
+    let child_ranges = direct_child_ranges(nodes, node);
     let first_idx = tokens.partition_point(|tok| tok.range.end <= start_local);
     for tok in tokens.get(first_idx..).unwrap_or_default() {
         if tok.range.start >= end_local {
@@ -129,20 +131,29 @@ pub(in super::super) fn direct_tokens(
 }
 
 /// Collect direct child AST byte ranges of `node` so `direct_tokens` skips child-owned tokens.
-fn direct_child_ranges(node: JsonNode<'_>) -> Vec<Range> {
-    match node.inner {
-        JsonInner::Value(Value::Object(obj)) => obj.properties.iter().map(Ranged::range).collect(),
-        JsonInner::Value(Value::Array(arr)) => arr.elements.iter().map(Ranged::range).collect(),
-        JsonInner::Member(prop) => vec![prop.name.range(), prop.value.range()],
-        JsonInner::Root
-        | JsonInner::PropName(_)
-        | JsonInner::Value(
-            Value::StringLit(_)
-            | Value::NumberLit(_)
-            | Value::BooleanLit(_)
-            | Value::NullKeyword(_),
-        ) => Vec::new(),
+fn direct_child_ranges(nodes: &[FlatJsonNode], node: JsonNode) -> Vec<Range> {
+    let Some(&flat) = nodes.get(schemas::u32_to_usize(node.0)) else {
+        return Vec::new();
+    };
+    if !matches!(
+        flat.kind,
+        FlatKind::Object | FlatKind::Array | FlatKind::Member
+    ) {
+        return Vec::new();
     }
+    let mut ranges = Vec::new();
+    let mut child = node.0.saturating_add(1_u32);
+    while child < flat.subtree_end {
+        let Some(&child_flat) = nodes.get(schemas::u32_to_usize(child)) else {
+            break;
+        };
+        ranges.push(Range {
+            start: schemas::u32_to_usize(child_flat.start),
+            end: schemas::u32_to_usize(child_flat.end),
+        });
+        child = child_flat.subtree_end;
+    }
+    ranges
 }
 
 /// Return `Flag::Raised` when `range` falls inside any direct child range.

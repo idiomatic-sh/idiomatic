@@ -580,6 +580,7 @@ enum Scenario {
     Round3EagerClassAndScopeInvalidation,
     Round3SourceEdgeIdentityAndWideLocate,
     Round3ExactWhitespaceMasks,
+    Round3GlobalSynthesisAndExceptHandlerRedef,
 }
 
 type Input = Scenario;
@@ -673,6 +674,12 @@ const CASES: &[Case<Input, Value, Failure>] = &[
         input: || Scenario::Round3ExactWhitespaceMasks,
         expect: Expect::Value(()),
     },
+    Case {
+        name: CaseName("round3_global_synthesis_and_except_handler_redef"),
+        word: Word::Succeeds,
+        input: || Scenario::Round3GlobalSynthesisAndExceptHandlerRedef,
+        expect: Expect::Value(()),
+    },
 ];
 
 fn subject(scenario: Input) {
@@ -712,6 +719,9 @@ fn subject(scenario: Input) {
         }
         Scenario::Round3ExactWhitespaceMasks => {
             round3::run_round3_exact_whitespace_masks();
+        }
+        Scenario::Round3GlobalSynthesisAndExceptHandlerRedef => {
+            round3::run_round3_global_synthesis_and_except_handler_redef();
         }
     }
 }

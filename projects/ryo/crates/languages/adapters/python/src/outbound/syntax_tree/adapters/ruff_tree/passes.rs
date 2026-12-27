@@ -10,6 +10,7 @@ pub(super) mod facts;
 pub(super) mod field_child;
 pub(super) mod locate;
 pub(super) mod semantic;
+pub(super) mod semantic_arena;
 pub(super) mod semantic_driver;
 pub(super) mod semantic_expr;
 pub(super) mod semantic_finalize;

@@ -28,13 +28,13 @@ where
     let SlotLookup::Found(bound) = session.state.find_slot(filter.sibling) else {
         return Ok(Flag::Lowered);
     };
-    match keyed_extract::eval_key(session, run.step.source, bound, filter.property)? {
-        MatchKeyProbe::Present(actual_key) => Ok(keyed_extract::exact_key_matches(
-            &actual_key,
-            &filter.wanted,
-        )),
-        MatchKeyProbe::Absent => Ok(Flag::Lowered),
-    }
+    keyed_extract::slot_matches_key(
+        session,
+        run.step.source,
+        bound,
+        filter.property,
+        &filter.wanted,
+    )
 }
 
 /// Resume a `Stream` continuation at `cont_pc` while restoring/re-applying `anc_delta`.

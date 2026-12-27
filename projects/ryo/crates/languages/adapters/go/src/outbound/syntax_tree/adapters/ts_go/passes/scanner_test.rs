@@ -10,7 +10,7 @@ const BLOCK_COMMENT_OPEN: &str = "/*";
 const BLOCK_COMMENT_CLOSE: &str = "*/";
 use super::super::super::schemas;
 use super::super::super::types::{GoGrammarTables, MappedToken, SourceText};
-use super::{collect_comments, collect_token_kinds};
+use super::{collect_comments_into, collect_token_kinds};
 use crate::domain::extras::types::Extra;
 use crate::domain::syntax::types::{self as syntax_types, Kind};
 use crate::domain::tokens::types::Token;
@@ -159,10 +159,11 @@ fn assert_matches_tree_sitter(full_source: &str) {
     let tables = schemas::build_tables();
     let source = SourceText(body);
 
-    let got_comments = collect_comments(source, bom);
+    let mut got_comments = Vec::new();
+    collect_comments_into(source, bom, &mut got_comments);
     let expected_comments = ts_collect_comments(root, source, bom, &tables);
     assert_eq!(
-        got_comments.as_ref(),
+        got_comments.as_slice(),
         expected_comments.as_slice(),
         "comments mismatch for fixture:\n{full_source}"
     );

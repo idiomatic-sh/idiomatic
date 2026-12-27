@@ -4,7 +4,7 @@ use crate::direct_match::schema::{
     BitWord, ClauseId, DescendBits, KindFlagBits, KindTokCount, RuleOrdinal,
 };
 use ryo_language::walk::concepts::syntax_tree::schema::{KindMask, SyntaxToken, TokenSelection};
-use ryo_language::{ByteSpan, Flag};
+use ryo_language::{ByteSpan, Count, Flag};
 
 /// Scan state for a lazy case-insensitive literal chunk.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -90,6 +90,92 @@ pub struct ActiveScreenView<'a> {
     pub trie_live: &'a [BitWord],
 }
 
+/// Flat range inside `ScreenWorkerScratch::precheck_live_chunks` for one token kind bucket.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) struct PrecheckChunkRange {
+    /// Raised once this token kind's live regex chunks have been computed for the current file.
+    pub(super) scanned: Flag,
+    /// Inclusive start index inside `precheck_live_chunks`.
+    pub(super) start: u32,
+    /// Number of live chunk indices belonging to this token kind.
+    pub(super) len: u16,
+}
+
+impl PrecheckChunkRange {
+    /// Construct an unscanned empty chunk range.
+    pub(super) const fn unscanned() -> Self {
+        Self {
+            scanned: Flag::Lowered,
+            start: 0,
+            len: 0,
+        }
+    }
+}
+
+/// Per-bucket `O(R + T)` precheck summary for clauses indexed solely by owning AST kind.
+#[derive(Clone, Copy)]
+pub(super) struct OwnerBucketPrecheck {
+    /// Raised once `bucket.owner_kind` has been summarized for this bucket.
+    pub(super) initialized: Flag,
+    /// Raised when at least one active owner-kind clause needs neither line-head nor adjacent-same-kind.
+    pub(super) has_any: Flag,
+    /// Largest `max_end` (`u32::MAX` if unbounded) among active plain owner-kind clauses.
+    pub(super) max_any_end: u32,
+    /// Raised when at least one active owner-kind clause requires line-head (and not adjacent-same-kind).
+    pub(super) has_line_head: Flag,
+    /// Largest `max_end` (`u32::MAX` if unbounded) among active line-head owner-kind clauses.
+    pub(super) max_line_head_end: u32,
+    /// Raised when at least one active owner-kind clause requires adjacent-same-kind (and not line-head).
+    pub(super) has_adj: Flag,
+    /// Largest `max_end` (`u32::MAX` if unbounded) among active adjacent-same-kind owner-kind clauses.
+    pub(super) max_adj_end: u32,
+    /// Raised when at least one active owner-kind clause requires both line-head and adjacent-same-kind.
+    pub(super) has_adj_line_head: Flag,
+    /// Largest `max_end` (`u32::MAX` if unbounded) among active adjacent+line-head owner-kind clauses.
+    pub(super) max_adj_line_head_end: u32,
+    /// Raised once at least one token in this bucket was observed.
+    pub(super) seen_any: Flag,
+    /// Smallest `tok.span.end.0` observed among tokens in this bucket.
+    pub(super) min_any_end: u32,
+    /// Raised once at least one line-head token in this bucket was observed.
+    pub(super) seen_line_head: Flag,
+    /// Smallest `tok.span.end.0` observed among line-head tokens in this bucket.
+    pub(super) min_line_head_end: u32,
+    /// Raised once at least one adjacent-same-kind token in this bucket was observed.
+    pub(super) seen_adj: Flag,
+    /// Smallest `tok.span.end.0` observed among adjacent-same-kind tokens in this bucket.
+    pub(super) min_adj_end: u32,
+    /// Raised once at least one adjacent-same-kind line-head token in this bucket was observed.
+    pub(super) seen_adj_line_head: Flag,
+    /// Smallest `tok.span.end.0` observed among adjacent-same-kind line-head tokens in this bucket.
+    pub(super) min_adj_line_head_end: u32,
+}
+
+impl OwnerBucketPrecheck {
+    /// Construct an uninitialized empty owner-bucket precheck state.
+    pub(super) const fn empty() -> Self {
+        Self {
+            initialized: Flag::Lowered,
+            has_any: Flag::Lowered,
+            max_any_end: 0,
+            has_line_head: Flag::Lowered,
+            max_line_head_end: 0,
+            has_adj: Flag::Lowered,
+            max_adj_end: 0,
+            has_adj_line_head: Flag::Lowered,
+            max_adj_line_head_end: 0,
+            seen_any: Flag::Lowered,
+            min_any_end: u32::MAX,
+            seen_line_head: Flag::Lowered,
+            min_line_head_end: u32::MAX,
+            seen_adj: Flag::Lowered,
+            min_adj_end: u32::MAX,
+            seen_adj_line_head: Flag::Lowered,
+            min_adj_line_head_end: u32::MAX,
+        }
+    }
+}
+
 /// Reusable per-worker screening scratch buffers (zero per-file heap churn).
 pub(super) struct ScreenWorkerScratch {
     /// Per-clause admission flags for the current file.
@@ -98,6 +184,10 @@ pub(super) struct ScreenWorkerScratch {
     pub(super) admitted_bits: Vec<BitWord>,
     /// Bitset of literal screen patterns present in the current file.
     pub(super) present_bits: Vec<BitWord>,
+    /// Per-chunk scan completion state for lazy literal multi-needle screening.
+    pub(super) lit_chunk_scanned: Vec<ChunkScanState>,
+    /// Lazy evaluation cache for individual single-byte literal screens.
+    pub(super) single_byte_cache: Vec<Verdict>,
     /// Bitset of case-insensitive screen words present in the current file.
     pub(super) ci_present_bits: Vec<BitWord>,
     /// Per-chunk scan completion state for case-insensitive screening.
@@ -106,6 +196,10 @@ pub(super) struct ScreenWorkerScratch {
     pub(super) finder_cache: Vec<Verdict>,
     /// Lazy evaluation cache for regex screen entries.
     pub(super) regex_cache: Vec<Verdict>,
+    /// Shared per-file cached verdict of `has_non_ascii_bytes` across literal and regex screens.
+    pub(super) non_ascii_verdict: Verdict,
+    /// Shared per-file cached verdict of `memchr(b'\\', src)` across literal and regex screens.
+    pub(super) backslash_verdict: Verdict,
     /// Union of syntax kinds that require subtree descent in the current file.
     pub(super) file_descend: DescendBits,
     /// Raised when an active clause requires descending into unknown kinds.
@@ -142,6 +236,20 @@ pub(super) struct ScreenWorkerScratch {
     pub(super) tok_clause_survived: Vec<Flag>,
     /// Per-clause eligibility state for prechecked AST-owned token roots.
     pub(super) tok_clause_precheck: Vec<PrecheckState>,
+    /// Reusable flat pool of live regex chunk indices for token-root prechecking.
+    pub(super) precheck_live_chunks: Vec<usize>,
+    /// Reusable per-token-kind lazy range table into `precheck_live_chunks`.
+    pub(super) precheck_kind_range: Vec<PrecheckChunkRange>,
+    /// Reusable dirty list of token kinds whose `precheck_kind_range` was populated this file.
+    pub(super) precheck_touched_chunks: Vec<usize>,
+    /// Reusable per-token-kind `O(R + T)` owner-kind precheck summaries.
+    pub(super) precheck_owner_by_kind: Vec<OwnerBucketPrecheck>,
+    /// Reusable dirty list of token kinds whose `precheck_owner_by_kind` was populated this file.
+    pub(super) precheck_touched_owners: Vec<usize>,
+    /// Reusable live regex chunk indices for `node_any_token_dispatch`.
+    pub(super) precheck_live_any_chunks: Vec<usize>,
+    /// Reusable lazy file line-start offsets during token-root prechecking.
+    pub(super) precheck_line_starts: Vec<Count>,
     /// Per-kind bitmask table (`KF_DESCEND | KF_ACTIVE | KF_CACHE_TOKS`).
     pub(super) kind_flags: Vec<KindFlagBits>,
     /// Per-kind token-root clause count scratch for `KF_CACHE_TOKS` computation.

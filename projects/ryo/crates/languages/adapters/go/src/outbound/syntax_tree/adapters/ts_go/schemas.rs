@@ -7,8 +7,8 @@ use super::constants::{
     FIELD_VALUE, KIND_COMMENT, OP_ARROW, OP_ASSIGN, OP_DEFINE,
 };
 use super::types::{
-    GoFieldIds, GoGrammarTables, MappedNode, MappedToken, MappedTsField, TsChild, TsKindId,
-    WalkStep,
+    BindingNodeAction, GoFieldIds, GoGrammarTables, MappedNode, MappedToken, MappedTsField,
+    TsChild, TsKindId, WalkStep,
 };
 use crate::domain::fields::types::Role;
 use crate::domain::nodes::types::Node;
@@ -345,6 +345,95 @@ pub(super) const fn is_leaf_node(node: Node) -> Flag {
     }
 }
 
+/// Precompute the binding-walk action for Go declaration and expression productions.
+const fn binding_decl_or_expr_action(node: Node) -> BindingNodeAction {
+    if matches!(node, Node::SelectorExpression) {
+        return BindingNodeAction::Selector;
+    }
+    if matches!(node, Node::ParenthesizedExpression) {
+        return BindingNodeAction::Paren;
+    }
+    if matches!(node, Node::QualifiedType) {
+        return BindingNodeAction::QualifiedType;
+    }
+    if matches!(node, Node::ShortVarDeclaration) {
+        return BindingNodeAction::ShortVar;
+    }
+    if matches!(node, Node::RangeClause | Node::ReceiveStatement) {
+        return BindingNodeAction::RangeOrReceive;
+    }
+    if matches!(node, Node::AssignmentStatement) {
+        return BindingNodeAction::Assign;
+    }
+    if matches!(node, Node::IncStatement | Node::DecStatement) {
+        return BindingNodeAction::IncDec;
+    }
+    if matches!(node, Node::VarSpec) {
+        return BindingNodeAction::VarSpec;
+    }
+    if matches!(node, Node::ConstSpec) {
+        return BindingNodeAction::ConstSpec;
+    }
+    if matches!(node, Node::TypeSpec | Node::TypeAlias) {
+        return BindingNodeAction::TypeSpec;
+    }
+    if matches!(node, Node::CompositeLiteral) {
+        return BindingNodeAction::CompositeLiteral;
+    }
+    if matches!(node, Node::FieldDeclaration) {
+        return BindingNodeAction::FieldDecl;
+    }
+    BindingNodeAction::Children
+}
+
+/// Precompute the O(1) binding-walk dispatch action for a concrete Go `Node`.
+const fn binding_action_of(node: Node) -> BindingNodeAction {
+    if matches!(node, Node::Identifier) {
+        return BindingNodeAction::Ident;
+    }
+    if matches!(node, Node::TypeIdentifier) {
+        return BindingNodeAction::TypeIdent;
+    }
+    if matches!(is_leaf_node(node), Flag::Raised)
+        || matches!(
+            node,
+            Node::InterpretedStringLiteral
+                | Node::RawStringLiteral
+                | Node::ImportDeclaration
+                | Node::PackageClause
+                | Node::BreakStatement
+                | Node::ContinueStatement
+                | Node::GotoStatement
+        )
+    {
+        return BindingNodeAction::Skip;
+    }
+    if matches!(
+        node,
+        Node::FunctionDeclaration | Node::MethodDeclaration | Node::FuncLiteral
+    ) {
+        return BindingNodeAction::Callable;
+    }
+    if matches!(
+        node,
+        Node::Block
+            | Node::IfStatement
+            | Node::ForStatement
+            | Node::ExpressionSwitchStatement
+            | Node::SelectStatement
+            | Node::ExpressionCase
+            | Node::TypeCase
+            | Node::DefaultCase
+            | Node::CommunicationCase
+    ) {
+        return BindingNodeAction::BlockScope;
+    }
+    if matches!(node, Node::TypeSwitchStatement) {
+        return BindingNodeAction::TypeSwitch;
+    }
+    binding_decl_or_expr_action(node)
+}
+
 /// Build the O(1) lookup tables once at provider construction from `tree_sitter_go::LANGUAGE`.
 pub(super) fn build_tables() -> GoGrammarTables {
     let lang = go_language();
@@ -352,6 +441,7 @@ pub(super) fn build_tables() -> GoGrammarTables {
     let mut node_by_id = vec![MappedNode::NotNode; kind_count];
     let mut token_by_id = vec![MappedToken::NotToken; kind_count];
     let mut leaf_by_id = vec![Flag::Lowered; kind_count];
+    let mut binding_action_by_id = vec![BindingNodeAction::Skip; kind_count];
     let mut comment_kind_id = TsKindId(u16::MAX);
     let mut type_case_kind_id = TsKindId(u16::MAX);
     let mut define_kind_id = TsKindId(u16::MAX);
@@ -380,6 +470,9 @@ pub(super) fn build_tables() -> GoGrammarTables {
                 }
                 if let Some(slot) = leaf_by_id.get_mut(raw_id) {
                     *slot = is_leaf_node(node);
+                }
+                if let Some(slot) = binding_action_by_id.get_mut(raw_id) {
+                    *slot = binding_action_of(node);
                 }
             } else {
                 // Supertype or unnamed hidden grammar rule; not emitted as a concrete node.
@@ -436,6 +529,7 @@ pub(super) fn build_tables() -> GoGrammarTables {
         node_by_id: node_by_id.into_boxed_slice(),
         token_by_id: token_by_id.into_boxed_slice(),
         leaf_by_id: leaf_by_id.into_boxed_slice(),
+        binding_action_by_id: binding_action_by_id.into_boxed_slice(),
         field_by_ts_id: field_by_ts_id.into_boxed_slice(),
         ts_field_by_code: ts_field_by_code.into_boxed_slice(),
         single_field_by_code: single_field_by_code.into_boxed_slice(),

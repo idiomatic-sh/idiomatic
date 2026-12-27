@@ -1,10 +1,9 @@
 //! Pure state, cache, and candidate helpers on `matcher::types` work data.
 
-use super::super::constants::{BUF_INIT_CAP, SIB_SCRATCH_CAP};
 use super::super::types::{
     CachedDirectItem, Cand, CandFound, DescIndexTag, DescKeyCache, DescKeyIndex, DirectItemsCache,
-    DirectItemsGranularity, DirectItemsSlot, EndFrame, MatcherState, PcPos, RegIdx, RootNode,
-    RootTokenCache, RootTokenState, SiblingBucket, SiblingIndexTag, SiblingKeyCache,
+    DirectItemsGranularity, DirectItemsSlot, EndFrame, MatcherState, PcPos, RegIdx, RegSlot,
+    RootNode, RootTokenCache, RootTokenState, SiblingBucket, SiblingIndexTag, SiblingKeyCache,
     SiblingKeyIndex, SlotLookup, SlotSelect,
 };
 use crate::direct_match::concepts::vm_ir::schema::EdgeId;
@@ -17,7 +16,7 @@ use ryo_language::{ByteSpan, Count, Flag, Offset};
 use ryo_plan::pattern_plan::types::MatchElement;
 use std::array;
 
-/// Construct a fresh reusable `MatcherState` with pre-allocated scratch buffers.
+/// Construct a fresh reusable `MatcherState` with zero eager per-file heap allocations.
 pub(super) fn new_state<Node>() -> MatcherState<Node> {
     MatcherState {
         root_node: RootNode::Unset,
@@ -34,9 +33,9 @@ pub(super) fn new_state<Node>() -> MatcherState<Node> {
             lru_tick: 0,
             next_gen: 0,
         },
-        nodes_buf: Vec::with_capacity(BUF_INIT_CAP),
-        toks_buf: Vec::with_capacity(BUF_INIT_CAP),
-        sib_scratch: Vec::with_capacity(SIB_SCRATCH_CAP),
+        nodes_buf: Vec::new(),
+        toks_buf: Vec::new(),
+        sib_scratch: Vec::new(),
         field_counts: FxHashMap::default(),
         direct_items: DirectItemsCache {
             slots: array::from_fn(|_| DirectItemsSlot {
@@ -48,8 +47,8 @@ pub(super) fn new_state<Node>() -> MatcherState<Node> {
             }),
             lru_tick: 0,
         },
-        regs: Vec::with_capacity(MAX_VM_REGS),
-        slots: Vec::with_capacity(MAX_VM_REGS),
+        regs: array::from_fn(|_| RegSlot::Unset),
+        slots: Vec::new(),
         conts: [EndFrame::Emit; MAX_VM_REGS],
         cont_end_pc: [PcPos(u16::MAX); MAX_VM_REGS],
         cont_depth: Count(0),
@@ -61,9 +60,9 @@ pub(super) fn new_state<Node>() -> MatcherState<Node> {
         anc_probe_memo: FxHashMap::default(),
         anc_chain_memo: FxHashMap::default(),
         anc_chain_scratch: Vec::new(),
-        desc_stack: Vec::with_capacity(BUF_INIT_CAP),
+        desc_stack: Vec::new(),
         sem_neg_memo: FxHashMap::default(),
-        tuple_buf: Vec::with_capacity(64),
+        tuple_buf: Vec::new(),
     }
 }
 
@@ -127,22 +126,20 @@ impl<Node> MatcherState<Node>
 where
     Node: Copy,
 {
-    /// Read a VM register by index, returning `WalkError::Library` if out of bounds.
+    /// Read a VM register by index, returning `WalkError::Library` if unset or out of bounds.
     #[inline]
     pub(super) fn reg(&self, reg: RegIdx) -> Result<Cand<Node>, WalkError> {
-        self.regs
-            .get(usize::from(reg.0))
-            .copied()
-            .ok_or(WalkError::Library)
+        match self.regs.get(usize::from(reg.0)).copied() {
+            Some(RegSlot::Bound(cand)) => Ok(cand),
+            Some(RegSlot::Unset) | None => Err(WalkError::Library),
+        }
     }
 
-    /// Write `cand` into VM register `idx`, growing the register file when needed.
+    /// Write `cand` into inline VM register `idx`.
     #[inline]
     pub(super) fn set_reg(&mut self, idx: Count, cand: Cand<Node>) {
         if let Some(slot) = self.regs.get_mut(idx.0) {
-            *slot = cand;
-        } else {
-            self.regs.push(cand);
+            *slot = RegSlot::Bound(cand);
         }
     }
 

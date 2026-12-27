@@ -12,6 +12,27 @@ pub(super) const EMPTY_SOURCE: &str = "";
 /// Soft retained element cap for reusable worker-local child-span scratch.
 pub(super) const CHILD_SPANS_SOFT_CAP: usize = 1024;
 
+/// Soft retained element cap for reusable worker-local token CSR span buffer.
+pub(super) const TOKEN_CSR_SOFT_CAP: usize = 4096;
+
+/// Soft retained element cap for reusable worker-local merged token span buffer.
+pub(super) const TOKEN_MERGED_SOFT_CAP: usize = 512;
+
+/// Soft retained entry cap for reusable worker-local semantic occurrence tables.
+pub(super) const SEMANTIC_OCC_SOFT_CAP: usize = 4096;
+
+/// Soft retained element cap for reusable worker-local per-binding semantic tables.
+pub(super) const SEMANTIC_BINDINGS_SOFT_CAP: usize = 2048;
+
+/// Soft retained element cap for reusable worker-local per-symbol semantic tables.
+pub(super) const SEMANTIC_SYMBOLS_SOFT_CAP: usize = 1024;
+
+/// Soft retained element cap for reusable worker-local scope and region tables.
+pub(super) const SEMANTIC_SCOPES_SOFT_CAP: usize = 512;
+
+/// Soft retained element cap for reusable worker-local auxiliary semantic buffers.
+pub(super) const SEMANTIC_AUX_SOFT_CAP: usize = 256;
+
 /// Standard Python package manifest filename.
 pub(super) const PYPROJECT_NAME: &str = "pyproject.toml";
 
@@ -138,17 +159,8 @@ pub(super) const MAX_ANNOTATION_DEPTH: usize = 4;
 /// Canonical module prefix for Python builtin identities.
 pub(super) const BUILTIN_MODULE: &str = "builtins";
 
-/// Synthetic filename passed to `ruff_python_semantic` for regular `.py` modules.
-pub(super) const MODULE_PATH_NAME: &str = "module.py";
-
-/// Synthetic filename passed to `ruff_python_semantic` for `.pyi` stub modules.
-pub(super) const STUB_PATH_NAME: &str = "module.pyi";
-
 /// Python class-scope `__class__` cell identifier.
 pub(super) const DUNDER_CLASS: &str = "__class__";
-
-/// Leading segment marking a relative import in `ruff_python_ast::name::QualifiedName`.
-pub(super) const RELATIVE_IMPORT_PREFIX: &str = ".";
 
 /// Special Python future-imports module name (`from __future__ import annotations`).
 pub(super) const FUTURE_MODULE: &str = "__future__";

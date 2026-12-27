@@ -140,6 +140,8 @@ const HITS_RETAIN_CAP: usize = 64;
 const ANCESTORS_RETAIN_CAP: usize = 64;
 /// Maximum retained capacity for collected spatial spans per pass.
 const SPATIAL_SPANS_RETAIN_CAP: usize = 256;
+/// Maximum retained capacity for active line-clause lists across files.
+const ACTIVE_LINES_RETAIN_CAP: usize = 64;
 
 /// Whether a visited node's span intersects any prechecked active token-root span.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -173,6 +175,8 @@ pub(super) struct WalkPassService<Sc, Tr, I> {
     line_starts: Vec<Count>,
     /// Reusable candidate clause buffer populated by trie dispatch.
     candidates: Vec<ClauseId>,
+    /// Reusable active line-clause buffer populated once per pass.
+    active_lines: Vec<ClauseId>,
 }
 
 impl<Sc, Tr, I> WalkPassService<Sc, Tr, I>
@@ -189,6 +193,7 @@ where
             instruments,
             line_starts: Vec::new(),
             candidates: Vec::with_capacity(16),
+            active_lines: Vec::new(),
         }
     }
 
@@ -359,7 +364,7 @@ impl<'a, 'p, Owner, T: SyntaxTreeServicePort, MS, TDS> WalkPassReader<'a, 'p, Ow
             needs_ancestors: Flag::Lowered,
             exclude_span_pruned: Flag::Lowered,
             hits: Vec::new(),
-            ancestors: Vec::with_capacity(32),
+            ancestors: Vec::new(),
             extra_anc: Vec::new(),
             token_hits: Vec::new(),
             walk_depth: Count(0),
@@ -475,18 +480,38 @@ impl<
             Flag::Lowered
         };
         let program = self.input.program;
-        let active_lines: Vec<ClauseId> = program
-            .body
-            .line_dispatch
-            .clauses()
-            .chain(program.body.line_prev_dispatch.clauses())
-            .chain(program.body.line_next_dispatch.clauses())
-            .filter(|&cid| self.owner.clause_bit_set(cid) == Flag::Raised)
-            .collect();
+        self.owner.active_lines.clear();
+        if self.owner.active_lines.capacity() > ACTIVE_LINES_RETAIN_CAP {
+            self.owner.active_lines.shrink_to(ACTIVE_LINES_RETAIN_CAP);
+        }
+        if program.body.line_dispatch.is_empty() == Flag::Lowered
+            || program.body.line_prev_dispatch.is_empty() == Flag::Lowered
+            || program.body.line_next_dispatch.is_empty() == Flag::Lowered
+        {
+            for cid in program
+                .body
+                .line_dispatch
+                .clauses()
+                .chain(program.body.line_prev_dispatch.clauses())
+                .chain(program.body.line_next_dispatch.clauses())
+            {
+                if self.owner.clause_bit_set(cid) == Flag::Raised {
+                    self.owner.active_lines.push(cid);
+                }
+            }
+        }
+        let has_active_lines = !self.owner.active_lines.is_empty();
         let SpatialMask {
             mask: sp_mask,
             active: has_sp,
-        } = lines::build_spatial_mask(program, &active_lines);
+        } = if has_active_lines {
+            lines::build_spatial_mask(program, &self.owner.active_lines)
+        } else {
+            SpatialMask {
+                mask: KindMask::EMPTY,
+                active: Flag::Lowered,
+            }
+        };
         self.active_spatial_mask = sp_mask;
         self.has_spatial = has_sp;
         let t_walk = self.owner.stamp(self.input.profile);
@@ -494,7 +519,7 @@ impl<
         T::Preorder::from((tree, self)).run()?;
         if token_plan.has_flat_tokens == Flag::Raised
             || !program.body.file_clauses.is_empty()
-            || !active_lines.is_empty()
+            || has_active_lines
         {
             let root = self.tree.root();
             let root_facts = self.tree.node(root);
@@ -504,7 +529,7 @@ impl<
             if !program.body.file_clauses.is_empty() {
                 post_walk::run_file_clauses(self, root, root_facts)?;
             }
-            if !active_lines.is_empty() {
+            if has_active_lines {
                 post_walk::run_line_clauses(self, root, root_facts)?;
             }
         }
@@ -586,9 +611,17 @@ impl<
                 pruned_here = Flag::Raised;
             }
         }
+        let eval_tok_here = if chk_t == TokenSpanMatch::Overlaps
+            && (self.token_plan.all_owners_eligible == Flag::Raised
+                || self.token_plan.owner_kind_mask[facts.kind] == Flag::Raised)
+        {
+            TokenSpanMatch::Overlaps
+        } else {
+            TokenSpanMatch::None
+        };
         let profiled = matches!(self.input.profile, WalkProfile::Profiled(_));
-        if profiled || has_n == Flag::Raised || chk_t == TokenSpanMatch::Overlaps {
-            let dispatch = classify_dispatch(kf, chk_t);
+        if profiled || has_n == Flag::Raised || eval_tok_here == TokenSpanMatch::Overlaps {
+            let dispatch = classify_dispatch(kf, eval_tok_here);
             if let WalkProfile::Quiet = self.input.profile {
                 visit::visit_active_quiet(self, node, facts, kidx, kf, dispatch)?;
             } else {
@@ -661,17 +694,20 @@ impl<
         } else {
             Flag::Lowered
         };
-        let chk_t =
-            if self.token_plan.check_tokens == Flag::Raised && self.token_pruned_depth.0 == 0 {
-                let active = self.owner.screener.active_view();
-                if span_contains_any_tok(facts.span, active.active_tok_spans) == Flag::Raised {
-                    TokenSpanMatch::Overlaps
-                } else {
-                    TokenSpanMatch::None
-                }
+        let chk_t = if self.token_plan.check_tokens == Flag::Raised
+            && self.token_pruned_depth.0 == 0
+            && (self.token_plan.all_owners_eligible == Flag::Raised
+                || self.token_plan.owner_kind_mask[facts.kind] == Flag::Raised)
+        {
+            let active = self.owner.screener.active_view();
+            if span_contains_any_tok(facts.span, active.active_tok_spans) == Flag::Raised {
+                TokenSpanMatch::Overlaps
             } else {
                 TokenSpanMatch::None
-            };
+            }
+        } else {
+            TokenSpanMatch::None
+        };
         if matches!(self.input.profile, WalkProfile::Profiled(_))
             || has_n == Flag::Raised
             || chk_t == TokenSpanMatch::Overlaps

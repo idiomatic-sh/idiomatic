@@ -277,8 +277,12 @@ pub(super) fn build_tables(language: &Language) -> YamlGrammarTables {
 }
 
 /// Push children of `node` that carry syntax errors onto `stack` in reverse order.
-fn push_error_children<'a>(node: TsNode<'a>, stack: &mut Vec<TsNode<'a>>) {
-    let mut cursor = node.walk();
+fn push_error_children<'a>(
+    node: TsNode<'a>,
+    cursor: &mut TreeCursor<'a>,
+    stack: &mut Vec<TsNode<'a>>,
+) {
+    cursor.reset(node);
     if cursor.goto_first_child() {
         let base = stack.len();
         loop {
@@ -305,6 +309,7 @@ pub(super) fn collect_parse_errors(
     if !root.has_error() {
         return Ok(());
     }
+    let mut cursor = root.walk();
     let mut stack = vec![root];
     while let Some(node) = stack.pop() {
         if node.is_error() || node.is_missing() {
@@ -317,7 +322,7 @@ pub(super) fn collect_parse_errors(
         if !node.has_error() {
             continue;
         }
-        push_error_children(node, &mut stack);
+        push_error_children(node, &mut cursor, &mut stack);
     }
     Ok(())
 }

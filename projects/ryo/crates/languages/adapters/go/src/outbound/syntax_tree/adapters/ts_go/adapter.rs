@@ -4,13 +4,16 @@ mod session;
 
 pub(super) use self::session::TsGoSessionService;
 use super::passes::{
-    bindings, bindings_scope, children, literals, qualified, scanner, tokens,
+    bindings,
+    bindings_scope::{self, LocatedAnchor, SemanticAnchorTarget},
+    children, literals, qualified, scanner, tokens,
     walk::TsGoPreorderWalkService,
 };
 use super::schemas;
 use super::types::{
-    GoBindings, GoGrammarTables, GoNode, MappedNode, ParserSlot, QualifiedParts, QualifiedQuery,
-    QualifiedState, SourceText, TsGoPoint, TsGoStorage, TsGoTreeInput,
+    BindingsScratch, CommentScratch, GoBindingsBuf, GoBindingsView, GoGrammarTables, GoNode,
+    MappedNode, ParserSlot, QualifiedParts, QualifiedQuery, QualifiedState, SourceText, TsGoPoint,
+    TsGoStorage, TsGoTreeInput,
 };
 use crate::domain::extras::types::Extra;
 use crate::domain::nodes::types::Node;
@@ -18,10 +21,7 @@ use crate::domain::syntax::types::{self as syntax_types, Kind};
 use crate::domain::tokens::types::Token;
 use crate::outbound::syntax_tree::interface::SyntaxTreeOutboundPort;
 use core::cell::{OnceCell, RefCell, RefMut};
-use core::marker::PhantomData;
 use ryo_language::connection::errors::WalkError;
-use ryo_language::walk::concepts::lexical_scope::interface::LexicalScopeServicePort;
-use ryo_language::walk::concepts::lexical_scope::schema::{AnchorSpan, SemanticAnchorQuery};
 use ryo_language::walk::concepts::syntax_stream::schema::{FlowRegion, RawComment, SyntaxValue};
 use ryo_language::walk::concepts::syntax_tree::interface::{
     PreorderVisitorServicePort, SyntaxTreeServicePort,
@@ -40,48 +40,38 @@ use std::sync::Arc;
 use tree_sitter::{Node as TsNode, TreeCursor};
 
 /// Zero-shadow-tree Go syntax-tree outbound adapter.
-pub(super) struct SyntaxTreeTsGoAdapter<I, F, S> {
+pub(super) struct SyntaxTreeTsGoAdapter<I> {
     /// Exclusive measurement kit supplied by the composition root.
     instruments: I,
     /// Shared O(1) grammar lookup tables built once at adapter construction.
     tables: Arc<GoGrammarTables>,
-    /// Shared factory callback producing per-file `LexicalScopeServicePort` instances.
-    make_scope: F,
-    /// Marker tying the adapter to its `LexicalScopeServicePort` type.
-    scope: PhantomData<fn() -> S>,
 }
 
-impl<I: Clone, F: Clone, S> Clone for SyntaxTreeTsGoAdapter<I, F, S> {
+impl<I: Clone> Clone for SyntaxTreeTsGoAdapter<I> {
     fn clone(&self) -> Self {
         Self {
             instruments: self.instruments.clone(),
             tables: Arc::clone(&self.tables),
-            make_scope: self.make_scope.clone(),
-            scope: PhantomData,
         }
     }
 }
 
-impl<I, F, S> SyntaxTreeTsGoAdapter<I, F, S>
+impl<I> SyntaxTreeTsGoAdapter<I>
 where
     I: Instruments,
 {
-    /// Bind worker instruments, shared lookup tables, and lexical scope factory once.
-    pub(super) const fn new(instruments: I, tables: Arc<GoGrammarTables>, make_scope: F) -> Self {
+    /// Bind worker instruments and shared lookup tables once.
+    pub(super) const fn new(instruments: I, tables: Arc<GoGrammarTables>) -> Self {
         Self {
             instruments,
             tables,
-            make_scope,
-            scope: PhantomData,
         }
     }
 }
 
-impl<I, F, S> SyntaxTreeOutboundPort for SyntaxTreeTsGoAdapter<I, F, S>
+impl<I> SyntaxTreeOutboundPort for SyntaxTreeTsGoAdapter<I>
 where
     I: Instruments,
-    F: Fn(I, ByteSpan) -> S + Clone + Send + Sync + 'static,
-    S: LexicalScopeServicePort + 'static,
 {
     type Storage = TsGoStorage;
 
@@ -89,6 +79,8 @@ where
         self.instruments
             .measure(TsGoPoint::Storage.into(), || TsGoStorage {
                 parser: ParserSlot::Uninitialized,
+                bindings: bindings_scope::new_bindings_buf(),
+                comments: Vec::new(),
             })
     }
 
@@ -101,13 +93,25 @@ where
     }
 
     type Session<'a, C: TreeConsumerServicePort + 'a>
-        = TsGoSessionService<'a, I, F, S, C>
+        = TsGoSessionService<'a, I, C>
     where
         Self: 'a;
 }
 
+/// Downgrade a populated worker-local comments buffer to an immutable `'ast` slice.
+#[inline]
+fn freeze_comments(buf: &mut Vec<RawComment>) -> &[RawComment] {
+    buf.as_slice()
+}
+
+/// Downgrade a populated worker-local bindings buffer to an immutable `'ast` view.
+#[inline]
+fn freeze_bindings(buf: &mut GoBindingsBuf) -> GoBindingsView<'_> {
+    GoBindingsView::Ready(buf)
+}
+
 /// Read-only zero-copy `SyntaxTreeServicePort` view over one live `tree_sitter::Tree`.
-pub(super) struct TsGoTreeService<'ast, I, F, S> {
+pub(super) struct TsGoTreeService<'ast, I> {
     /// Root `source_file` node handle.
     root: TsNode<'ast>,
     /// Borrowed UTF-8 Go source text (after optional BOM).
@@ -118,43 +122,44 @@ pub(super) struct TsGoTreeService<'ast, I, F, S> {
     tables: &'ast Arc<GoGrammarTables>,
     /// Exclusive worker instrumentation kit.
     instruments: &'ast I,
-    /// Shared lexical scope factory callback.
-    make_scope: &'ast F,
     /// Lazily initialized reusable per-file `TreeCursor` avoiding C-heap allocations on skipped files.
     cursor: OnceCell<RefCell<TreeCursor<'ast>>>,
     /// Lazily computed exact bitset of lexical token kinds present in the file.
     token_kinds: OnceCell<KindMask>,
-    /// Lazily materialized file comments in byte order.
-    comments: OnceCell<Box<[RawComment]>>,
+    /// Borrowed worker-local mutable comments buffer consumed at most once on demand.
+    comments_scratch: RefCell<CommentScratch<'ast>>,
+    /// Lazily materialized file comments frozen from worker storage in byte order.
+    comments: OnceCell<&'ast [RawComment]>,
     /// Lazily resolved file-level imports and per-top-level-item shadowing caches.
     qualified: OnceCell<QualifiedState<'ast>>,
-    /// Lazily resolved lexical scopes, symbol read/write counts, and raw declaration anchors.
-    bindings: OnceCell<GoBindings<'ast, S>>,
+    /// Borrowed worker-local mutable bindings buffer consumed at most once on demand.
+    bindings_scratch: RefCell<BindingsScratch<'ast>>,
+    /// Lazily resolved lexical scopes, symbol read/write counts, and anchor coordinates.
+    bindings: OnceCell<GoBindingsView<'ast>>,
 }
 
-impl<'ast, I, F, S> From<TsGoTreeInput<'ast, I, F>> for TsGoTreeService<'ast, I, F, S> {
-    fn from(input: TsGoTreeInput<'ast, I, F>) -> Self {
+impl<'ast, I> From<TsGoTreeInput<'ast, I>> for TsGoTreeService<'ast, I> {
+    fn from(input: TsGoTreeInput<'ast, I>) -> Self {
         Self {
             root: input.root,
             source: input.source,
             bom: input.bom,
             tables: input.tables,
             instruments: input.instruments,
-            make_scope: input.make_scope,
             cursor: OnceCell::new(),
             token_kinds: OnceCell::new(),
+            comments_scratch: RefCell::new(CommentScratch::Available(input.comments)),
             comments: OnceCell::new(),
             qualified: OnceCell::new(),
+            bindings_scratch: RefCell::new(BindingsScratch::Available(input.bindings)),
             bindings: OnceCell::new(),
         }
     }
 }
 
-impl<'ast, I, F, S> TsGoTreeService<'ast, I, F, S>
+impl<'ast, I> TsGoTreeService<'ast, I>
 where
     I: Instruments,
-    F: Fn(I, ByteSpan) -> S + Clone + Send + Sync + 'static,
-    S: LexicalScopeServicePort + 'static,
 {
     /// Borrow the precomputed `tree-sitter-go` grammar lookup tables.
     #[inline]
@@ -232,47 +237,51 @@ where
         })
     }
 
-    /// Lazily construct or borrow the shared lexical scope table and raw declaration anchors.
+    /// Lazily populate and freeze the reusable worker-local Go lexical binding tables.
     #[inline]
-    fn ensure_bindings(&self) -> &GoBindings<'ast, S> {
-        self.bindings.get_or_init(|| {
-            self.instruments.measure(TsGoPoint::Bindings.into(), || {
-                let root_span = schemas::node_span(self.root, self.bom);
-                let mut scope = (self.make_scope)(self.instruments.clone(), root_span);
-                let collected = bindings::collect_bindings(
-                    self.root,
-                    self.source,
-                    self.bom,
-                    self.tables,
-                    &mut scope,
-                );
-                GoBindings {
-                    scope,
-                    anchors: collected.anchors,
-                    scope_by_node: collected.scope_by_node,
+    fn ensure_bindings(&self) -> GoBindingsView<'ast> {
+        *self.bindings.get_or_init(|| {
+            let mut slot = self.bindings_scratch.borrow_mut();
+            match core::mem::replace(&mut *slot, BindingsScratch::Taken) {
+                BindingsScratch::Available(buf) => {
+                    self.instruments.measure(TsGoPoint::Bindings.into(), || {
+                        let mut cursor = self.borrow_cursor();
+                        bindings::collect_bindings(
+                            self.root,
+                            self.source,
+                            self.bom,
+                            self.tables,
+                            &mut cursor,
+                            buf,
+                        );
+                    });
+                    freeze_bindings(buf)
                 }
-            })
+                BindingsScratch::Taken => GoBindingsView::Empty,
+            }
         })
     }
 
     /// Resolve `SyntaxProperty::ScopeId` lazily by descending from root to `node` with one cursor.
     #[inline]
     fn resolve_scope_id(&self, node: TsNode<'ast>) -> SyntaxValue {
-        let table = self.ensure_bindings();
+        let GoBindingsView::Ready(table) = self.ensure_bindings() else {
+            return SyntaxValue::Number(0_i64.into());
+        };
         if let Some(&scope_id) = table.scope_by_node.get(&node.id()) {
-            return SyntaxValue::Number(i64::try_from(scope_id.0).unwrap_or(0_i64).into());
+            return SyntaxValue::Number(i64::from(scope_id).into());
         }
         let target_id = node.id();
         let target_start = node.start_byte();
         let target_end = node.end_byte();
         let mut cursor = self.borrow_cursor();
         cursor.reset(self.root);
-        let mut enclosing = 0_usize;
+        let mut enclosing = 0_u32;
         loop {
             let curr = cursor.node();
             if curr.start_byte() <= target_start && target_end <= curr.end_byte() {
                 if let Some(&scope_id) = table.scope_by_node.get(&curr.id()) {
-                    enclosing = scope_id.0;
+                    enclosing = scope_id;
                 }
                 if curr.id() == target_id {
                     break;
@@ -288,15 +297,13 @@ where
                 break;
             }
         }
-        SyntaxValue::Number(i64::try_from(enclosing).unwrap_or(0_i64).into())
+        SyntaxValue::Number(i64::from(enclosing).into())
     }
 }
 
-impl<'ast, I, F, S> SyntaxTreeServicePort for TsGoTreeService<'ast, I, F, S>
+impl<'ast, I> SyntaxTreeServicePort for TsGoTreeService<'ast, I>
 where
     I: Instruments,
-    F: Fn(I, ByteSpan) -> S + Clone + Send + Sync + 'static,
-    S: LexicalScopeServicePort + 'static,
 {
     type Node = GoNode<'ast>;
     type Preorder<'a, V: PreorderVisitorServicePort<Self::Node> + 'a>
@@ -527,10 +534,14 @@ where
             | SyntaxProperty::BindingValueReads
             | SyntaxProperty::BindingWrites
             | SyntaxProperty::BindingDepth
-            | SyntaxProperty::BindingDeclaration => Ok(self
-                .ensure_bindings()
-                .scope
-                .query(schemas::node_span(node.inner, self.bom), property)),
+            | SyntaxProperty::BindingDeclaration => match self.ensure_bindings() {
+                GoBindingsView::Ready(table) => Ok(bindings_scope::query_binding(
+                    table,
+                    schemas::node_span(node.inner, self.bom),
+                    property,
+                )),
+                GoBindingsView::Empty => Ok(SyntaxValue::Absent),
+            },
             SyntaxProperty::NumericSuffix
             | SyntaxProperty::NumericExact
             | SyntaxProperty::RangeStart
@@ -626,9 +637,16 @@ where
             return &[];
         }
         self.comments.get_or_init(|| {
-            self.instruments.measure(TsGoPoint::Comments.into(), || {
-                scanner::collect_comments(self.source, self.bom)
-            })
+            let mut slot = self.comments_scratch.borrow_mut();
+            match core::mem::replace(&mut *slot, CommentScratch::Taken) {
+                CommentScratch::Available(buf) => {
+                    self.instruments.measure(TsGoPoint::Comments.into(), || {
+                        scanner::collect_comments_into(self.source, self.bom, buf);
+                    });
+                    freeze_comments(buf)
+                }
+                CommentScratch::Taken => &[],
+            }
         })
     }
 
@@ -649,19 +667,32 @@ where
 
     #[inline]
     fn semantic_edge(&self, node: Self::Node, edge: SemanticEdge) -> NodeLookup<Self::Node> {
-        let table = self.ensure_bindings();
-        let AnchorSpan::Found(target_span) = table.scope.semantic_anchor(SemanticAnchorQuery {
-            span: schemas::node_span(node.inner, self.bom),
-            edge,
-        }) else {
+        let GoBindingsView::Ready(table) = self.ensure_bindings() else {
             return NodeLookup::Absent;
         };
-        let Some(&target_ts) = table.anchors.get(&target_span) else {
+        let SemanticAnchorTarget::Found {
+            anchor_id,
+            anchor_start,
+            anchor_end,
+        } = bindings_scope::semantic_target(table, schemas::node_span(node.inner, self.bom), edge)
+        else {
             return NodeLookup::Absent;
         };
         let mut cursor = self.borrow_cursor();
-        let field =
-            bindings_scope::resolve_field_code(self.root, target_ts, self.tables, &mut cursor);
+        let LocatedAnchor::Found {
+            node: target_ts,
+            field,
+        } = bindings_scope::locate_anchor_and_field(
+            self.root,
+            anchor_id,
+            anchor_start,
+            anchor_end,
+            self.tables,
+            &mut cursor,
+        )
+        else {
+            return NodeLookup::Absent;
+        };
         let edges = if target_ts.id() == self.root.id() {
             SiblingEdges::Neither
         } else {
@@ -681,24 +712,33 @@ where
         edge: SemanticEdge,
         ancestors: &mut Vec<Self::Node>,
     ) -> NodeLookup<Self::Node> {
-        let table = self.ensure_bindings();
-        let AnchorSpan::Found(target_span) = table.scope.semantic_anchor(SemanticAnchorQuery {
-            span: schemas::node_span(node.inner, self.bom),
-            edge,
-        }) else {
+        let GoBindingsView::Ready(table) = self.ensure_bindings() else {
             return NodeLookup::Absent;
         };
-        let Some(&target_ts) = table.anchors.get(&target_span) else {
+        let SemanticAnchorTarget::Found {
+            anchor_id,
+            anchor_start,
+            anchor_end,
+        } = bindings_scope::semantic_target(table, schemas::node_span(node.inner, self.bom), edge)
+        else {
             return NodeLookup::Absent;
         };
         let mut cursor = self.borrow_cursor();
-        let field = bindings_scope::push_ancestors_and_field(
+        let LocatedAnchor::Found {
+            node: target_ts,
+            field,
+        } = bindings_scope::locate_anchor_with_ancestors(
             self.root,
-            target_ts,
+            anchor_id,
+            anchor_start,
+            anchor_end,
             self.tables,
             &mut cursor,
             ancestors,
-        );
+        )
+        else {
+            return NodeLookup::Absent;
+        };
         let edges = if target_ts.id() == self.root.id() {
             SiblingEdges::Neither
         } else {
@@ -713,17 +753,13 @@ where
 
     #[inline]
     fn has_semantic_edge(&self, node: Self::Node, edge: SemanticEdge) -> Flag {
-        let table = self.ensure_bindings();
-        let AnchorSpan::Found(target_span) = table.scope.semantic_anchor(SemanticAnchorQuery {
-            span: schemas::node_span(node.inner, self.bom),
-            edge,
-        }) else {
+        let GoBindingsView::Ready(table) = self.ensure_bindings() else {
             return Flag::Lowered;
         };
-        if table.anchors.contains_key(&target_span) {
-            Flag::Raised
-        } else {
-            Flag::Lowered
+        match bindings_scope::semantic_target(table, schemas::node_span(node.inner, self.bom), edge)
+        {
+            SemanticAnchorTarget::Found { .. } => Flag::Raised,
+            SemanticAnchorTarget::Absent => Flag::Lowered,
         }
     }
 }

@@ -385,6 +385,12 @@ impl SymtableChecker<'_> {
         for arg in &args.args {
             self.visit_expr(arg);
         }
+        if args.keywords.len() <= 1 {
+            for kw in &args.keywords {
+                self.visit_expr(&kw.value);
+            }
+            return;
+        }
         let mut seen_kw: FxHashSet<Cow<'_, str>> = FxHashSet::default();
         for kw in &args.keywords {
             if let Some(arg_name) = &kw.arg {

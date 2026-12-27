@@ -10,7 +10,7 @@ use super::constants::{
     POINT_REGEX,
 };
 use super::interface::ScreenerServicePort;
-use super::types::{ActiveScreenView, ScreenWorkerScratch};
+use super::types::{ActiveScreenView, ScreenWorkerScratch, Verdict};
 use crate::direct_match::concepts::evaluator::interface::EvaluatorServicePort;
 use crate::direct_match::schema::{
     ClauseId, DescendBits, DirectHit, DirectProgram, FileContext, FileScreenFlags, SourceBytes,
@@ -89,10 +89,14 @@ impl<E: EvaluatorServicePort, I: Instruments> ScreenerService<E, I> {
                 admitted: Vec::new(),
                 admitted_bits: Vec::new(),
                 present_bits: Vec::new(),
+                lit_chunk_scanned: Vec::new(),
+                single_byte_cache: Vec::new(),
                 ci_present_bits: Vec::new(),
                 ci_chunk_scanned: Vec::new(),
                 finder_cache: Vec::new(),
                 regex_cache: Vec::new(),
+                non_ascii_verdict: Verdict::Pending,
+                backslash_verdict: Verdict::Pending,
                 file_descend: DescendBits::empty(),
                 descend_unknown: Flag::Lowered,
                 has_token_roots: Flag::Lowered,
@@ -111,6 +115,13 @@ impl<E: EvaluatorServicePort, I: Instruments> ScreenerService<E, I> {
                 tok_precheck: Vec::new(),
                 tok_clause_survived: Vec::new(),
                 tok_clause_precheck: Vec::new(),
+                precheck_live_chunks: Vec::new(),
+                precheck_kind_range: Vec::new(),
+                precheck_touched_chunks: Vec::new(),
+                precheck_owner_by_kind: Vec::new(),
+                precheck_touched_owners: Vec::new(),
+                precheck_live_any_chunks: Vec::new(),
+                precheck_line_starts: Vec::new(),
                 kind_flags: Vec::new(),
                 kind_tok_scratch: Vec::new(),
                 trie_live: Vec::new(),

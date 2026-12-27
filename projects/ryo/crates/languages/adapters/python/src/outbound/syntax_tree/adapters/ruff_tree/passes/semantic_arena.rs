@@ -1,0 +1,668 @@
+//! Compact flat arena storing Python scopes, bindings, and intrusive shadow chains without per-scope `HashMap`s.
+
+mod resolve;
+
+use super::super::types::{IdentSlice, QualifiedText};
+use super::semantic_types::{
+    ArenaBinding, ArenaBindingKind, ArenaScope, ArenaScopeKind, ArenaSnapshot, OptBinding,
+    OptBranchId, OptHeadIdx, OptScopeId, QualPrefix, SemanticAnchor,
+};
+use ruff_python_ast::statement_visitor::{StatementVisitor, walk_stmt};
+use ruff_python_ast::{PySourceType, PythonVersion, Stmt};
+use ruff_python_semantic::{BindingFlags, BindingId, ScopeId, SemanticModelFlags};
+use ruff_python_stdlib::builtins;
+use ruff_text_size::{Ranged as _, TextRange};
+use rustc_hash::{FxBuildHasher, FxHashMap};
+use ryo_language::Flag;
+
+pub(super) use self::resolve::{ArenaReadResult, ArenaSymbol, NonlocalLookup};
+
+/// Typed index into [`SemanticArena::scope_heads`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct HeadIdx(pub(super) u32);
+
+/// Borrowed optional identifier slice (zero bare `Option` in production structs).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum OptIdent<'ast> {
+    /// No identifier recorded.
+    None,
+    /// Borrowed AST identifier slice.
+    Some(&'ast str),
+}
+
+/// Borrowed submodule-alias metadata stored only for `Import` / `SubmoduleImport` bindings.
+#[derive(Clone, Copy)]
+pub(super) struct ImportMeta<'ast> {
+    /// Top-level module name (`pyarrow` in `import pyarrow as pa` or `import pyarrow.csv`).
+    pub(super) module: &'ast str,
+    /// Final module segment for `Import` alias lookup (`OptIdent::None` for `SubmoduleImport`).
+    pub(super) last_segment: OptIdent<'ast>,
+}
+
+/// One unique bound-name chain head inside a lexical scope.
+#[derive(Clone, Copy)]
+pub(super) struct ScopeHead<'ast> {
+    /// Bound identifier text borrowed directly from the AST.
+    pub(super) name: &'ast str,
+    /// Most recent `BindingId` bound to `name` in this scope.
+    pub(super) head: BindingId,
+    /// Intrusive linked-list pointer to the previous unique name head in the same scope.
+    pub(super) next: OptHeadIdx,
+}
+
+/// Reusable worker-local buffers lent into [`SemanticArena::new`].
+pub(super) struct ArenaBuffers<'s> {
+    /// Reusable lexical scope table.
+    pub(super) scopes: &'s mut Vec<ArenaScope>,
+    /// Reusable flat binding arena.
+    pub(super) bindings: &'s mut Vec<ArenaBinding>,
+    /// Interned import prefixes shared directly with `PySemantic::import_prefixes`.
+    pub(super) import_prefixes: &'s mut Vec<QualifiedText>,
+    /// Reusable interner map for `import_prefixes`.
+    pub(super) import_intern: &'s mut FxHashMap<QualifiedText, u32>,
+}
+
+/// One `global name` declaration collected from a scope's statement body.
+#[derive(Clone, Copy)]
+pub(super) struct GlobalDecl<'ast> {
+    /// Declared global identifier slice borrowed from the AST.
+    pub(super) name: &'ast str,
+    /// Source byte range of the `global` identifier.
+    pub(super) range: TextRange,
+}
+
+/// Flat arena storing Python scopes, bindings, intrusive shadow chains, and globals for one file.
+pub(super) struct SemanticArena<'ast, 's> {
+    /// Target Python version for stdlib builtin tables.
+    pub(super) target_version: PythonVersion,
+    /// Ruff Python dialect (`Python` or `Stub`).
+    pub(super) source_type: PySourceType,
+    /// Reusable lexical scope table (index `0` is always the module root scope).
+    pub(super) scopes: &'s mut Vec<ArenaScope>,
+    /// Active lexical scope ordinal.
+    pub(super) scope_id: ScopeId,
+    /// Active semantic flags (`STUB_FILE`, `FUTURE_ANNOTATIONS`, `TYPING_ONLY_ANNOTATION`, etc.).
+    pub(super) flags: SemanticModelFlags,
+    /// Active branch identifier for O(1) sibling-branch alias checks.
+    pub(super) branch_id: OptBranchId,
+    /// Monotonic allocator for unique branch IDs.
+    next_branch_id: u32,
+    /// Reusable flat binding arena indexed by `BindingId::index()`.
+    pub(super) bindings: &'s mut Vec<ArenaBinding>,
+    /// Sparse map of `BindingId -> ImportMeta` populated only for `Import` / `SubmoduleImport` (~5/file).
+    import_meta: FxHashMap<BindingId, ImportMeta<'ast>>,
+    /// Flat unique-name chain heads across all scopes.
+    pub(super) scope_heads: Vec<ScopeHead<'ast>>,
+    /// Single flat lookup table mapping `(ScopeId, name)` -> `HeadIdx` (zero per-scope `HashMap`s).
+    name_table: FxHashMap<(ScopeId, &'ast str), HeadIdx>,
+    /// Flat array of `global` statement declarations referenced by `ArenaScope::globals_start..len`.
+    scope_globals: Vec<GlobalDecl<'ast>>,
+    /// Interned import prefixes shared directly with `PySemantic::import_prefixes`.
+    pub(super) import_prefixes: &'s mut Vec<QualifiedText>,
+    /// Reusable interner map for `import_prefixes`.
+    import_intern: &'s mut FxHashMap<QualifiedText, u32>,
+}
+
+/// Collector visiting statements inside one scope body (without descending into nested `def`/`class`)
+/// to gather `global` statement names into a flat slice.
+struct FlatGlobalsCollector<'ast, 'buf> {
+    /// Destination flat slice shared across all scopes in the file.
+    out: &'buf mut Vec<GlobalDecl<'ast>>,
+}
+
+impl<'ast> StatementVisitor<'ast> for FlatGlobalsCollector<'ast, '_> {
+    fn visit_stmt(&mut self, stmt: &'ast Stmt) {
+        match stmt {
+            Stmt::Global(glob) => {
+                for name in &glob.names {
+                    self.out.push(GlobalDecl {
+                        name: name.as_str(),
+                        range: name.range(),
+                    });
+                }
+            }
+            Stmt::FunctionDef(_) | Stmt::ClassDef(_) => {}
+            Stmt::Import(_)
+            | Stmt::ImportFrom(_)
+            | Stmt::Assign(_)
+            | Stmt::AnnAssign(_)
+            | Stmt::AugAssign(_)
+            | Stmt::TypeAlias(_)
+            | Stmt::For(_)
+            | Stmt::While(_)
+            | Stmt::If(_)
+            | Stmt::With(_)
+            | Stmt::Match(_)
+            | Stmt::Try(_)
+            | Stmt::Delete(_)
+            | Stmt::Nonlocal(_)
+            | Stmt::Return(_)
+            | Stmt::Raise(_)
+            | Stmt::Assert(_)
+            | Stmt::Expr(_)
+            | Stmt::Pass(_)
+            | Stmt::Break(_)
+            | Stmt::Continue(_)
+            | Stmt::IpyEscapeCommand(_) => walk_stmt(self, stmt),
+        }
+    }
+}
+
+impl<'ast, 's> SemanticArena<'ast, 's> {
+    /// Initialize a fresh `SemanticArena` backed by reusable worker-local buffers.
+    pub(super) fn new(
+        source_type: PySourceType,
+        target_version: PythonVersion,
+        bufs: ArenaBuffers<'s>,
+    ) -> Self {
+        let ArenaBuffers {
+            scopes,
+            bindings,
+            import_prefixes,
+            import_intern,
+        } = bufs;
+        scopes.clear();
+        scopes.push(ArenaScope {
+            kind: ArenaScopeKind::Module,
+            parent: OptScopeId::None,
+            uses_star_imports: Flag::Lowered,
+            globals_start: 0,
+            globals_len: 0,
+            head_list: OptHeadIdx::None,
+        });
+        bindings.clear();
+        import_prefixes.clear();
+        import_intern.clear();
+        let flags = if source_type.is_stub() {
+            SemanticModelFlags::STUB_FILE
+        } else {
+            SemanticModelFlags::empty()
+        };
+        Self {
+            target_version,
+            source_type,
+            scopes,
+            scope_id: ScopeId::global(),
+            flags,
+            branch_id: OptBranchId::None,
+            next_branch_id: 0,
+            bindings,
+            import_meta: FxHashMap::with_hasher(FxBuildHasher),
+            scope_heads: Vec::with_capacity(64),
+            name_table: FxHashMap::with_capacity_and_hasher(64, FxBuildHasher),
+            scope_globals: Vec::new(),
+            import_prefixes,
+            import_intern,
+        }
+    }
+
+    /// Intern a dotted import prefix string and return its compact `QualPrefix`.
+    pub(super) fn intern_import_prefix(&mut self, text: QualifiedText) -> QualPrefix {
+        if let Some(&idx) = self.import_intern.get(&text) {
+            return QualPrefix::import(idx);
+        }
+        let Ok(idx) = u32::try_from(self.import_prefixes.len()) else {
+            return QualPrefix::NONE;
+        };
+        self.import_prefixes.push(text.clone());
+        let prev = self.import_intern.insert(text, idx);
+        debug_assert!(prev.is_none(), "freshly interned import prefix is unique");
+        QualPrefix::import(idx)
+    }
+
+    /// Capture current scope, branch, and flag state for deferred body/expression visiting.
+    #[inline]
+    pub(super) const fn snapshot(&self) -> ArenaSnapshot {
+        ArenaSnapshot {
+            scope_id: self.scope_id,
+            branch_id: self.branch_id,
+            flags: self.flags,
+        }
+    }
+
+    /// Restore previously captured scope, branch, and flag state.
+    #[inline]
+    pub(super) const fn restore(&mut self, snapshot: ArenaSnapshot) {
+        self.scope_id = snapshot.scope_id;
+        self.branch_id = snapshot.branch_id;
+        self.flags = snapshot.flags;
+    }
+
+    /// Enter a new unique branch frame and return the previous branch for stack restoration.
+    #[inline]
+    pub(super) fn push_branch(&mut self) -> OptBranchId {
+        let prev = self.branch_id;
+        let id = self.next_branch_id;
+        self.next_branch_id = self.next_branch_id.saturating_add(1);
+        self.branch_id = OptBranchId::Some(id);
+        prev
+    }
+
+    /// Restore the enclosing branch frame saved by [`Self::push_branch`].
+    #[inline]
+    pub(super) const fn restore_branch(&mut self, prev: OptBranchId) {
+        self.branch_id = prev;
+    }
+
+    /// Push a new child scope under the current scope and switch into it.
+    pub(super) fn push_scope(&mut self, kind: ArenaScopeKind) -> ScopeId {
+        let next_raw = u32::try_from(self.scopes.len()).unwrap_or(u32::MAX);
+        let id = ScopeId::from_u32(next_raw);
+        self.scopes.push(ArenaScope {
+            kind,
+            parent: OptScopeId::Some(self.scope_id),
+            uses_star_imports: Flag::Lowered,
+            globals_start: 0,
+            globals_len: 0,
+            head_list: OptHeadIdx::None,
+        });
+        self.scope_id = id;
+        id
+    }
+
+    /// Return to the parent of the current scope.
+    #[inline]
+    pub(super) fn pop_scope(&mut self) {
+        if let Some(scope) = self.scopes.get(self.scope_id.index())
+            && let OptScopeId::Some(parent) = scope.parent
+        {
+            self.scope_id = parent;
+        }
+    }
+
+    /// Collect all `global` declarations directly inside `body` into the current scope,
+    /// synthesizing module-scope bindings in non-top-level scopes matching `SemanticModel::set_globals`.
+    pub(super) fn collect_globals_from_body(&mut self, body: &'ast [Stmt]) {
+        let start = self.scope_globals.len();
+        let mut collector = FlatGlobalsCollector {
+            out: &mut self.scope_globals,
+        };
+        collector.visit_body(body);
+        let end = self.scope_globals.len();
+        let len = end.saturating_sub(start);
+        if len == 0 {
+            return;
+        }
+        if let Some(scope) = self.scopes.get_mut(self.scope_id.index()) {
+            scope.globals_start = u32::try_from(start).unwrap_or(u32::MAX);
+            scope.globals_len = u32::try_from(len).unwrap_or(u32::MAX);
+        }
+        if !self.scope_id.is_global() {
+            for idx in (start..end).rev() {
+                let Some(&decl) = self.scope_globals.get(idx) else {
+                    continue;
+                };
+                let should_synthesize = match self.scope_get(ScopeId::global(), decl.name) {
+                    OptBinding::Some(existing) => self.binding(existing).is_unbound(),
+                    OptBinding::None => {
+                        if self.is_builtin_name(IdentSlice(decl.name)) == Flag::Raised {
+                            Flag::Lowered
+                        } else {
+                            Flag::Raised
+                        }
+                    }
+                };
+                if should_synthesize == Flag::Raised {
+                    let raw = u32::try_from(self.bindings.len()).unwrap_or(u32::MAX);
+                    let id = BindingId::from_u32(raw);
+                    self.bindings.push(ArenaBinding {
+                        range: decl.range,
+                        scope: ScopeId::global(),
+                        kind: ArenaBindingKind::Assignment,
+                        flags: BindingFlags::empty(),
+                        branch: self.branch_id,
+                        shadowed_in_scope: OptBinding::None,
+                        all_reads: 0,
+                        value_reads: 0,
+                        extra_writes: 0,
+                        qual_prefix: QualPrefix::NONE,
+                        decl_node: SemanticAnchor::Absent,
+                    });
+                    let prev = self.scope_add(ScopeId::global(), decl.name, id);
+                    debug_assert!(
+                        matches!(prev, OptBinding::None | OptBinding::Some(_)),
+                        "synthesized global binding added"
+                    );
+                }
+            }
+        }
+    }
+
+    /// Mark the active scope as containing a `from ... import *` wildcard import.
+    #[inline]
+    pub(super) fn mark_star_import(&mut self) {
+        if let Some(scope) = self.scopes.get_mut(self.scope_id.index()) {
+            scope.uses_star_imports = Flag::Raised;
+        }
+    }
+
+    /// Borrow one binding by `BindingId`.
+    #[inline]
+    pub(super) fn binding(&self, id: BindingId) -> &ArenaBinding {
+        self.bindings
+            .get(id.index())
+            .unwrap_or_else(|| unreachable_binding(self.bindings))
+    }
+
+    /// Return the lexical scope kind for `id` (defaults to `Module` if out of bounds).
+    #[inline]
+    pub(super) fn scope_kind(&self, id: ScopeId) -> ArenaScopeKind {
+        self.scopes
+            .get(id.index())
+            .map_or(ArenaScopeKind::Module, |scope| scope.kind)
+    }
+
+    /// Current active scope metadata.
+    #[inline]
+    pub(super) fn current_scope_kind(&self) -> ArenaScopeKind {
+        self.scopes
+            .get(self.scope_id.index())
+            .map_or(ArenaScopeKind::Module, |scope| scope.kind)
+    }
+
+    /// Look up the latest binding for `name` directly in `scope_id`.
+    #[inline]
+    pub(super) fn scope_get(&self, scope_id: ScopeId, name: &str) -> OptBinding {
+        match self.name_table.get(&(scope_id, name)) {
+            Some(&hidx) => self
+                .scope_heads
+                .get(usize::try_from(hidx.0).unwrap_or(usize::MAX))
+                .map_or(OptBinding::None, |entry| OptBinding::Some(entry.head)),
+            None => OptBinding::None,
+        }
+    }
+
+    /// Whether `scope_id` contains a `global name` declaration in its own body.
+    pub(super) fn scope_has_global(&self, scope_id: ScopeId, name: &str) -> Flag {
+        let Some(scope) = self.scopes.get(scope_id.index()) else {
+            return Flag::Lowered;
+        };
+        if scope.globals_len == 0 {
+            return Flag::Lowered;
+        }
+        let start = usize::try_from(scope.globals_start).unwrap_or(0);
+        let len = usize::try_from(scope.globals_len).unwrap_or(0);
+        if self
+            .scope_globals
+            .get(start..start.saturating_add(len))
+            .is_some_and(|decls| decls.iter().any(|decl| decl.name == name))
+        {
+            Flag::Raised
+        } else {
+            Flag::Lowered
+        }
+    }
+
+    /// Append a new binding to the flat arena and return its `BindingId`.
+    #[inline]
+    pub(super) fn push_binding(
+        &mut self,
+        range: TextRange,
+        kind: ArenaBindingKind,
+        flags: BindingFlags,
+        qual_prefix: QualPrefix,
+        import_module: OptIdent<'ast>,
+        import_last_segment: OptIdent<'ast>,
+    ) -> BindingId {
+        let raw = u32::try_from(self.bindings.len()).unwrap_or(u32::MAX);
+        let id = BindingId::from_u32(raw);
+        self.bindings.push(ArenaBinding {
+            range,
+            scope: self.scope_id,
+            kind,
+            flags,
+            branch: self.branch_id,
+            shadowed_in_scope: OptBinding::None,
+            all_reads: 0,
+            value_reads: 0,
+            extra_writes: 0,
+            qual_prefix,
+            decl_node: SemanticAnchor::Absent,
+        });
+        if let OptIdent::Some(module) = import_module {
+            self.import_meta.extend([(
+                id,
+                ImportMeta {
+                    module,
+                    last_segment: import_last_segment,
+                },
+            )]);
+        }
+        id
+    }
+
+    /// Bind `bid` under `name` inside `scope_id`, returning any prior shadowed binding in that scope.
+    pub(super) fn scope_add(
+        &mut self,
+        scope_id: ScopeId,
+        name: &'ast str,
+        bid: BindingId,
+    ) -> OptBinding {
+        use std::collections::hash_map::Entry;
+        match self.name_table.entry((scope_id, name)) {
+            Entry::Occupied(occ) => {
+                let pos = usize::try_from(occ.get().0).unwrap_or(usize::MAX);
+                if let Some(entry) = self.scope_heads.get_mut(pos) {
+                    let prev = entry.head;
+                    entry.head = bid;
+                    if let Some(binding) = self.bindings.get_mut(bid.index()) {
+                        binding.shadowed_in_scope = OptBinding::Some(prev);
+                    }
+                    return OptBinding::Some(prev);
+                }
+                OptBinding::None
+            }
+            Entry::Vacant(vac) => {
+                let hidx = HeadIdx(u32::try_from(self.scope_heads.len()).unwrap_or(u32::MAX));
+                let prev_head = self
+                    .scopes
+                    .get(scope_id.index())
+                    .map_or(OptHeadIdx::None, |scope| scope.head_list);
+                self.scope_heads.push(ScopeHead {
+                    name,
+                    head: bid,
+                    next: prev_head,
+                });
+                if let Some(scope) = self.scopes.get_mut(scope_id.index()) {
+                    scope.head_list = OptHeadIdx::Some(hidx);
+                }
+                let inserted = vac.insert(hidx);
+                debug_assert_eq!(
+                    *inserted, hidx,
+                    "vacant scope head entry matches inserted index"
+                );
+                OptBinding::None
+            }
+        }
+    }
+
+    /// Record the canonical AST node anchor for `bid`.
+    #[inline]
+    pub(super) fn set_binding_node(&mut self, bid: BindingId, anchor: SemanticAnchor) {
+        if let Some(binding) = self.bindings.get_mut(bid.index()) {
+            binding.decl_node = anchor;
+        }
+    }
+
+    /// Record a runtime `Load` reference to `bid`.
+    #[inline]
+    pub(super) fn add_ref_load(&mut self, bid: BindingId) {
+        if let Some(binding) = self.bindings.get_mut(bid.index()) {
+            binding.all_reads = binding.all_reads.saturating_add(1);
+            binding.value_reads = binding.value_reads.saturating_add(1);
+        }
+    }
+
+    /// Record a `Del` reference to `bid` (counts toward `all_reads` only, not `value_reads`).
+    #[inline]
+    pub(super) fn add_ref_del(&mut self, bid: BindingId) {
+        if let Some(binding) = self.bindings.get_mut(bid.index()) {
+            binding.all_reads = binding.all_reads.saturating_add(1);
+        }
+    }
+
+    /// Subtract one pre-hoist outer load reference when `CPython` local hoisting reassigns a read.
+    #[inline]
+    pub(super) fn suppress_load(&mut self, bid: BindingId) {
+        if let Some(binding) = self.bindings.get_mut(bid.index()) {
+            binding.all_reads = binding.all_reads.saturating_sub(1);
+            binding.value_reads = binding.value_reads.saturating_sub(1);
+        }
+    }
+
+    /// Record an in-place augmented-assignment write on `bid`.
+    #[inline]
+    pub(super) fn add_extra_write(&mut self, bid: BindingId) {
+        if let Some(binding) = self.bindings.get_mut(bid.index()) {
+            binding.extra_writes = binding.extra_writes.saturating_add(1);
+        }
+    }
+
+    /// Iterate ancestor scope IDs starting from `scope_id` up to `ScopeId::global()`.
+    #[inline]
+    pub(super) fn ancestor_ids(&self, scope_id: ScopeId) -> impl Iterator<Item = ScopeId> + '_ {
+        core::iter::successors(Some(scope_id), |&sid| {
+            let scope = self.scopes.get(sid.index())?;
+            match scope.parent {
+                OptScopeId::Some(parent) => Some(parent),
+                OptScopeId::None => None,
+            }
+        })
+    }
+
+    /// Iterate all shadowed bindings in the same scope starting from `head_bid` (inclusive).
+    #[inline]
+    pub(super) fn shadowed_bindings(
+        &self,
+        head_bid: BindingId,
+    ) -> impl Iterator<Item = BindingId> + '_ {
+        core::iter::successors(Some(head_bid), |&bid| {
+            let binding = self.bindings.get(bid.index())?;
+            match binding.shadowed_in_scope {
+                OptBinding::Some(prev) => Some(prev),
+                OptBinding::None => None,
+            }
+        })
+    }
+
+    /// Iterate all unique `(name, head_bid)` pairs declared in `scope_id`.
+    #[inline]
+    pub(super) fn scope_bindings(
+        &self,
+        scope_id: ScopeId,
+    ) -> impl Iterator<Item = (&'ast str, BindingId)> + '_ {
+        let first = self
+            .scopes
+            .get(scope_id.index())
+            .map_or(OptHeadIdx::None, |scope| scope.head_list);
+        core::iter::successors(
+            match first {
+                OptHeadIdx::Some(hidx) => self
+                    .scope_heads
+                    .get(usize::try_from(hidx.0).unwrap_or(usize::MAX)),
+                OptHeadIdx::None => None,
+            },
+            |entry| match entry.next {
+                OptHeadIdx::Some(next) => self
+                    .scope_heads
+                    .get(usize::try_from(next.0).unwrap_or(usize::MAX)),
+                OptHeadIdx::None => None,
+            },
+        )
+        .map(|entry| (entry.name, entry.head))
+    }
+
+    /// Whether `name` is a version-appropriate Python builtin or magic global.
+    #[inline]
+    pub(super) fn is_builtin_name(&self, name: IdentSlice<'_>) -> Flag {
+        if builtins::is_python_builtin(
+            name.0,
+            self.target_version.minor,
+            self.source_type.is_ipynb(),
+        ) || builtins::python_magic_globals(self.target_version.minor)
+            .any(|builtin| builtin == name.0)
+        {
+            Flag::Raised
+        } else {
+            Flag::Lowered
+        }
+    }
+
+    /// Whether deferred annotations are active (PEP 563 `from __future__ import annotations` or `.pyi`).
+    #[inline]
+    pub(super) const fn future_annotations_or_stub(&self) -> Flag {
+        if self
+            .flags
+            .intersects(SemanticModelFlags::FUTURE_ANNOTATIONS_OR_STUB)
+        {
+            Flag::Raised
+        } else {
+            Flag::Lowered
+        }
+    }
+
+    /// Whether currently visiting inside a typing-only annotation.
+    #[inline]
+    pub(super) const fn in_typing_only_annotation(&self) -> Flag {
+        if self
+            .flags
+            .intersects(SemanticModelFlags::TYPING_ONLY_ANNOTATION)
+        {
+            Flag::Raised
+        } else {
+            Flag::Lowered
+        }
+    }
+
+    /// Whether currently visiting a `.pyi` stub file.
+    #[inline]
+    pub(super) const fn in_stub_file(&self) -> Flag {
+        if self.flags.intersects(SemanticModelFlags::STUB_FILE) {
+            Flag::Raised
+        } else {
+            Flag::Lowered
+        }
+    }
+
+    /// Whether currently resolving inside a forward-reference annotation context.
+    #[inline]
+    pub(super) const fn in_forward_reference(&self) -> Flag {
+        if self
+            .flags
+            .intersects(SemanticModelFlags::STRING_TYPE_DEFINITION)
+            || (self
+                .flags
+                .intersects(SemanticModelFlags::FUTURE_TYPE_DEFINITION)
+                && self
+                    .flags
+                    .intersects(SemanticModelFlags::TYPING_ONLY_ANNOTATION))
+        {
+            Flag::Raised
+        } else {
+            Flag::Lowered
+        }
+    }
+}
+
+/// Cold unreachable fallback for indexing `SemanticArena::bindings` with a validated `BindingId`.
+#[cold]
+fn unreachable_binding(bindings: &[ArenaBinding]) -> &ArenaBinding {
+    static FALLBACK: ArenaBinding = ArenaBinding {
+        range: TextRange::new(
+            ruff_text_size::TextSize::new(0),
+            ruff_text_size::TextSize::new(0),
+        ),
+        scope: ScopeId::global(),
+        kind: ArenaBindingKind::Assignment,
+        flags: BindingFlags::empty(),
+        branch: OptBranchId::None,
+        shadowed_in_scope: OptBinding::None,
+        all_reads: 0,
+        value_reads: 0,
+        extra_writes: 0,
+        qual_prefix: QualPrefix::NONE,
+        decl_node: SemanticAnchor::Absent,
+    };
+    debug_assert!(!bindings.is_empty(), "BindingId must index live binding");
+    &FALLBACK
+}

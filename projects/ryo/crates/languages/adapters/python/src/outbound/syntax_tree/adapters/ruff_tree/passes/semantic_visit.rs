@@ -1,57 +1,113 @@
-//! Thin statement/scope AST driver populating `ruff_python_semantic::SemanticModel`.
+//! Thin statement/scope AST driver populating [`SemanticArena`] and finalizing into [`PySemantic`].
 
+mod control;
 mod imports;
 
 use super::super::constants::DUNDER_CLASS;
 use super::super::types::{IdentSlice, StringAnnotations};
-use super::semantic_driver::SemanticDriver;
+use super::semantic::PySemantic;
+use super::semantic_arena::{NonlocalLookup, OptIdent};
+use super::semantic_driver::{DriverBuffers, SemanticDriver};
 use super::semantic_expr;
+use super::semantic_finalize;
 use super::semantic_targets;
 use super::semantic_types::{
-    self, BindingIdx, DeferredBody, DeferredExpr, DeferredScopePolicy, DirectiveLookup,
-    DriverOutput, FunctionRead, OccResolution, OccSite, RecordedOcc,
+    self, ArenaBindingKind, ArenaScopeKind, DeferredBody, DeferredExpr, DeferredScopePolicy,
+    DirectiveLookup, FunctionRead, OccResolution, OccSite, OptBinding, QualPrefix, RecordedOcc,
+    SemanticScratch,
 };
 use super::symtable_decls;
 use ruff_python_ast::{
-    ExceptHandler, Expr, ExprContext, Mod, NodeKind as RuffNodeKind, PySourceType, PythonVersion,
-    Stmt, StmtAnnAssign, StmtAugAssign, StmtClassDef, StmtFunctionDef, StmtGlobal, StmtNonlocal,
-    StmtTry, StmtTypeAlias,
+    Expr, Mod, NodeKind as RuffNodeKind, PySourceType, PythonVersion, Stmt, StmtAnnAssign,
+    StmtAugAssign, StmtClassDef, StmtFunctionDef, StmtGlobal, StmtNonlocal, StmtTypeAlias,
 };
-use ruff_python_semantic::{BindingFlags, BindingKind, Globals, ScopeKind, SemanticModelFlags};
-use ruff_text_size::Ranged as _;
+use ruff_python_semantic::{BindingFlags, ScopeId, SemanticModelFlags};
+use ruff_text_size::{Ranged as _, TextRange};
 use ryo_language::Flag;
 use ryo_language::walk::concepts::syntax_stream::schema::BindingAccess;
 
-/// Run the unified semantic driver over `module` and return all raw arenas and tables.
-pub(super) fn run<'ast>(
-    module: &'ast Mod,
+/// Run the unified semantic driver over `module` and finalize directly into `out`.
+pub(super) fn run_into(
+    module: &Mod,
     source_type: PySourceType,
     target_version: PythonVersion,
-    annotations: &'ast StringAnnotations,
-) -> DriverOutput<'ast> {
-    let mut driver = SemanticDriver::new(module, source_type, target_version, annotations);
+    annotations: &StringAnnotations,
+    scratch: &mut SemanticScratch,
+    out: &mut PySemantic,
+) {
+    let mut driver = SemanticDriver::new(
+        source_type,
+        target_version,
+        annotations,
+        DriverBuffers {
+            scopes: &mut scratch.scopes,
+            bindings: &mut scratch.bindings,
+            occurrences: &mut scratch.occurrences,
+            scope_regions: &mut out.scope_regions,
+            directive_targets: &mut scratch.directive_targets,
+            branch_aliases: &mut scratch.branch_aliases,
+            invalidated_qual: &mut scratch.invalidated_qual,
+            invalidated_scope_qual: &mut scratch.invalidated_scope_qual,
+            import_prefixes: &mut out.import_prefixes,
+            import_intern: &mut scratch.import_intern,
+        },
+    );
     match module {
         Mod::Module(mod_body) => {
             if symtable_decls::module_has_future_annotations(&mod_body.body) == Flag::Raised {
                 driver
-                    .semantic
+                    .arena
                     .flags
                     .insert(SemanticModelFlags::FUTURE_ANNOTATIONS);
             }
-            if let Some(globals) = Globals::from_body(&mod_body.body) {
-                driver.semantic.set_globals(globals);
-            }
+            driver.arena.collect_globals_from_body(&mod_body.body);
             visit_body(&mut driver, &mod_body.body);
         }
         Mod::Expression(expr_mod) => semantic_expr::visit_expr(&mut driver, &expr_mod.body),
     }
     drain_deferred(&mut driver);
-    driver.into_output()
+    let qual_head_bloom = driver.qual_head_bloom;
+    let SemanticDriver {
+        arena,
+        occurrences,
+        scope_regions,
+        directive_targets,
+        branch_aliases,
+        ..
+    } = driver;
+    let mut finalize_out = semantic_finalize::FinalizeOut {
+        scope_depths: &mut out.scope_depths,
+        scope_regions,
+        symbols: &mut out.symbols,
+        additional_decls: &mut out.additional_decls,
+        site_reads: &mut out.site_reads,
+        site_value_reads: &mut out.site_value_reads,
+        binding_nodes: &mut out.binding_nodes,
+        occurrences_map: &mut out.occurrences,
+        qual_head_bloom: &mut out.qual_head_bloom,
+        last_occ: &out.last_occ,
+    };
+    let finalize_scratch = semantic_finalize::FinalizeScratch {
+        targets: &mut scratch.targets,
+        chain: &mut scratch.chain,
+        decl_bids: &mut scratch.decl_bids,
+        deletion_bid: &mut scratch.deletion_bid,
+        region_stack: &mut scratch.region_stack,
+    };
+    semantic_finalize::finalize_into(
+        &arena,
+        occurrences,
+        directive_targets,
+        branch_aliases,
+        qual_head_bloom,
+        finalize_scratch,
+        &mut finalize_out,
+    );
 }
 
 /// Drain all queued deferred function/lambda bodies using a single reusable read buffer.
 fn drain_deferred_bodies<'ast>(
-    driver: &mut SemanticDriver<'ast>,
+    driver: &mut SemanticDriver<'ast, '_>,
     cursor: &mut usize,
     read_buf: &mut Vec<FunctionRead<'ast>>,
 ) {
@@ -85,7 +141,7 @@ fn drain_deferred_bodies<'ast>(
                 snapshot,
                 origin,
             } => {
-                driver.semantic.restore(snapshot);
+                driver.arena.restore(snapshot);
                 driver.origin = origin;
                 driver.deferred_policy = DeferredScopePolicy::Standard;
                 visit_body(driver, body);
@@ -95,19 +151,19 @@ fn drain_deferred_bodies<'ast>(
                 snapshot,
                 origin,
             } => {
-                driver.semantic.restore(snapshot);
+                driver.arena.restore(snapshot);
                 driver.origin = origin;
                 driver.deferred_policy = DeferredScopePolicy::Standard;
                 semantic_expr::visit_expr(driver, body);
             }
         }
         *read_buf = driver.function_reads.pop().unwrap_or_default();
-        driver.apply_local_hoist_fixup(driver.semantic.scope_id, read_buf);
+        driver.apply_local_hoist_fixup(driver.arena.scope_id, read_buf);
     }
 }
 
 /// Drain all queued deferred annotation and type-alias expressions.
-fn drain_deferred_exprs(driver: &mut SemanticDriver<'_>, expr_cursor: &mut usize) {
+fn drain_deferred_exprs(driver: &mut SemanticDriver<'_, '_>, expr_cursor: &mut usize) {
     while let Some(entry) = driver.deferred_exprs.get(*expr_cursor) {
         let item = DeferredExpr {
             expr: entry.expr,
@@ -117,8 +173,8 @@ fn drain_deferred_exprs(driver: &mut SemanticDriver<'_>, expr_cursor: &mut usize
             scope_policy: entry.scope_policy,
         };
         *expr_cursor += 1;
-        driver.semantic.restore(item.snapshot);
-        driver.semantic.flags.insert(item.extra_flags);
+        driver.arena.restore(item.snapshot);
+        driver.arena.flags.insert(item.extra_flags);
         driver.origin = item.origin;
         driver.deferred_policy = item.scope_policy;
         semantic_expr::visit_expr(driver, item.expr);
@@ -127,7 +183,7 @@ fn drain_deferred_exprs(driver: &mut SemanticDriver<'_>, expr_cursor: &mut usize
 }
 
 /// Drain all queued deferred function/lambda bodies, annotations, and type aliases to a fixpoint.
-fn drain_deferred(driver: &mut SemanticDriver<'_>) {
+fn drain_deferred(driver: &mut SemanticDriver<'_, '_>) {
     let mut cursor = 0_usize;
     let mut expr_cursor = 0_usize;
     let mut read_buf = Vec::new();
@@ -138,116 +194,14 @@ fn drain_deferred(driver: &mut SemanticDriver<'_>) {
 }
 
 /// Visit a slice of statements sequentially.
-fn visit_body<'ast>(driver: &mut SemanticDriver<'ast>, stmts: &'ast [Stmt]) {
+pub(super) fn visit_body<'ast>(driver: &mut SemanticDriver<'ast, '_>, stmts: &'ast [Stmt]) {
     for stmt in stmts {
         visit_stmt(driver, stmt);
     }
 }
 
-/// Visit branching and structured control-flow statements (`for`, `while`, `if`, `with`, `match`, `try`).
-fn visit_control_stmt<'ast>(driver: &mut SemanticDriver<'ast>, stmt: &'ast Stmt) {
-    match stmt {
-        Stmt::For(stmt_for) => {
-            semantic_expr::visit_expr(driver, &stmt_for.iter);
-            driver.branch_depth.0 += 1;
-            driver.enter_branch();
-            semantic_expr::visit_target(
-                driver,
-                &stmt_for.target,
-                semantic_expr::TargetBindingKind::LoopVar,
-            );
-            visit_body(driver, &stmt_for.body);
-            driver.semantic.pop_branch();
-            if !stmt_for.orelse.is_empty() {
-                driver.enter_branch();
-                visit_body(driver, &stmt_for.orelse);
-                driver.semantic.pop_branch();
-            }
-            driver.branch_depth.0 -= 1;
-        }
-        Stmt::While(stmt_while) => {
-            semantic_expr::visit_expr(driver, &stmt_while.test);
-            driver.branch_depth.0 += 1;
-            driver.enter_branch();
-            visit_body(driver, &stmt_while.body);
-            driver.semantic.pop_branch();
-            if !stmt_while.orelse.is_empty() {
-                driver.enter_branch();
-                visit_body(driver, &stmt_while.orelse);
-                driver.semantic.pop_branch();
-            }
-            driver.branch_depth.0 -= 1;
-        }
-        Stmt::If(stmt_if) => {
-            semantic_expr::visit_expr(driver, &stmt_if.test);
-            driver.branch_depth.0 += 1;
-            driver.enter_branch();
-            visit_body(driver, &stmt_if.body);
-            driver.semantic.pop_branch();
-            for clause in &stmt_if.elif_else_clauses {
-                if let Some(test) = &clause.test {
-                    semantic_expr::visit_expr(driver, test);
-                }
-                driver.enter_branch();
-                visit_body(driver, &clause.body);
-                driver.semantic.pop_branch();
-            }
-            driver.branch_depth.0 -= 1;
-        }
-        Stmt::With(stmt_with) => {
-            for item in &stmt_with.items {
-                semantic_expr::visit_expr(driver, &item.context_expr);
-                if let Some(vars) = &item.optional_vars {
-                    semantic_expr::visit_target(
-                        driver,
-                        vars,
-                        semantic_expr::TargetBindingKind::WithItemVar,
-                    );
-                }
-            }
-            visit_body(driver, &stmt_with.body);
-        }
-        Stmt::Match(stmt_match) => {
-            semantic_expr::visit_expr(driver, &stmt_match.subject);
-            driver.branch_depth.0 += 1;
-            for case in &stmt_match.cases {
-                driver.enter_branch();
-                semantic_targets::visit_pattern(driver, &case.pattern);
-                if let Some(guard) = &case.guard {
-                    semantic_expr::visit_expr(driver, guard);
-                }
-                visit_body(driver, &case.body);
-                driver.semantic.pop_branch();
-            }
-            driver.branch_depth.0 -= 1;
-        }
-        Stmt::Try(stmt_try) => visit_try(driver, stmt_try),
-        Stmt::FunctionDef(_)
-        | Stmt::ClassDef(_)
-        | Stmt::Import(_)
-        | Stmt::ImportFrom(_)
-        | Stmt::Assign(_)
-        | Stmt::AnnAssign(_)
-        | Stmt::AugAssign(_)
-        | Stmt::TypeAlias(_)
-        | Stmt::Delete(_)
-        | Stmt::Global(_)
-        | Stmt::Nonlocal(_)
-        | Stmt::Return(_)
-        | Stmt::Raise(_)
-        | Stmt::Assert(_)
-        | Stmt::Expr(_)
-        | Stmt::Pass(_)
-        | Stmt::Break(_)
-        | Stmt::Continue(_)
-        | Stmt::IpyEscapeCommand(_) => {}
-    }
-}
-
 /// Visit one Python statement.
-fn visit_stmt<'ast>(driver: &mut SemanticDriver<'ast>, stmt: &'ast Stmt) {
-    driver.record_scope(stmt.range());
-    driver.semantic.push_node(stmt);
+fn visit_stmt<'ast>(driver: &mut SemanticDriver<'ast, '_>, stmt: &'ast Stmt) {
     match stmt {
         Stmt::FunctionDef(def) => visit_function_def(driver, def),
         Stmt::ClassDef(cls) => visit_class_def(driver, cls),
@@ -261,9 +215,6 @@ fn visit_stmt<'ast>(driver: &mut SemanticDriver<'ast>, stmt: &'ast Stmt) {
                     target,
                     semantic_expr::TargetBindingKind::Assignment,
                 );
-                if let Expr::Name(name) = target {
-                    driver.record_init_for_name(IdentSlice(name.id.as_str()), &asg.value);
-                }
             }
         }
         Stmt::AnnAssign(ann) => visit_ann_assign(driver, ann),
@@ -274,7 +225,7 @@ fn visit_stmt<'ast>(driver: &mut SemanticDriver<'ast>, stmt: &'ast Stmt) {
         | Stmt::If(_)
         | Stmt::With(_)
         | Stmt::Match(_)
-        | Stmt::Try(_) => visit_control_stmt(driver, stmt),
+        | Stmt::Try(_) => control::visit_control_stmt(driver, stmt),
         Stmt::Delete(del) => {
             for target in &del.targets {
                 semantic_targets::visit_delete_target(driver, target);
@@ -304,32 +255,31 @@ fn visit_stmt<'ast>(driver: &mut SemanticDriver<'ast>, stmt: &'ast Stmt) {
         Stmt::Expr(expr_stmt) => semantic_expr::visit_expr(driver, &expr_stmt.value),
         Stmt::Pass(_) | Stmt::Break(_) | Stmt::Continue(_) | Stmt::IpyEscapeCommand(_) => {}
     }
-    driver.semantic.pop_node();
 }
 
 /// Visit `global a, b`.
-fn visit_global_stmt<'ast>(driver: &mut SemanticDriver<'ast>, glob: &'ast StmtGlobal) {
-    let cur_scope = driver.semantic.scope_id;
+fn visit_global_stmt<'ast>(driver: &mut SemanticDriver<'ast, '_>, glob: &'ast StmtGlobal) {
+    let cur_scope = driver.arena.scope_id;
     for name in &glob.names {
-        driver.record_scope(name.range());
-        let target = if cur_scope.is_global() {
-            driver.semantic.global_scope().get(name.as_str())
-        } else {
-            driver.semantic.global_binding(name.as_str())
+        let real_target = driver.arena.scope_get(ScopeId::global(), name.as_str());
+        let qual_prefix = match real_target {
+            OptBinding::Some(id) => driver.arena.binding(id).qual_prefix,
+            OptBinding::None => QualPrefix::NONE,
         };
-        let real_target = target.filter(|&id| !driver.semantic.binding(id).kind.is_builtin());
-        let bid = driver.semantic.push_binding(
-            name.as_str(),
+        let bid = driver.arena.push_binding(
             name.range(),
-            BindingKind::Global(real_target),
+            ArenaBindingKind::Global(real_target),
             BindingFlags::GLOBAL,
+            qual_prefix,
+            OptIdent::None,
+            OptIdent::None,
         );
         if !cur_scope.is_global() {
             driver.add_to_scope(cur_scope, IdentSlice(name.as_str()), bid);
         }
         let resolution = match real_target {
-            Some(id) => OccResolution::Binding(id),
-            None => OccResolution::ExternalGlobal,
+            OptBinding::Some(id) => OccResolution::Binding(id),
+            OptBinding::None => OccResolution::ExternalGlobal,
         };
         driver.put_occ(
             semantic_types::target(driver.origin, name.range(), RuffNodeKind::Identifier),
@@ -344,26 +294,26 @@ fn visit_global_stmt<'ast>(driver: &mut SemanticDriver<'ast>, glob: &'ast StmtGl
 }
 
 /// Visit `nonlocal a, b`.
-fn visit_nonlocal_stmt<'ast>(driver: &mut SemanticDriver<'ast>, nonloc: &'ast StmtNonlocal) {
-    let cur_scope = driver.semantic.scope_id;
+fn visit_nonlocal_stmt<'ast>(driver: &mut SemanticDriver<'ast, '_>, nonloc: &'ast StmtNonlocal) {
+    let cur_scope = driver.arena.scope_id;
     for name in &nonloc.names {
-        driver.record_scope(name.range());
-        let resolution =
-            if let Some((outer_scope, outer_bid)) = driver.semantic.nonlocal(name.as_str()) {
-                driver
-                    .semantic
-                    .add_local_reference(outer_bid, ExprContext::Load, name.range());
-                let bid = driver.semantic.push_binding(
-                    name.as_str(),
+        let resolution = match driver.arena.nonlocal(name.as_str()) {
+            NonlocalLookup::Found(outer_bid) => {
+                driver.arena.add_ref_load(outer_bid);
+                let qual_prefix = driver.arena.binding(outer_bid).qual_prefix;
+                let bid = driver.arena.push_binding(
                     name.range(),
-                    BindingKind::Nonlocal(outer_bid, outer_scope),
+                    ArenaBindingKind::Nonlocal(outer_bid),
                     BindingFlags::NONLOCAL,
+                    qual_prefix,
+                    OptIdent::None,
+                    OptIdent::None,
                 );
                 driver.add_to_scope(cur_scope, IdentSlice(name.as_str()), bid);
                 OccResolution::Binding(outer_bid)
-            } else {
-                OccResolution::Unbound
-            };
+            }
+            NonlocalLookup::Absent => OccResolution::Unbound,
+        };
         driver.put_occ(
             semantic_types::target(driver.origin, name.range(), RuffNodeKind::Identifier),
             RecordedOcc {
@@ -376,121 +326,134 @@ fn visit_nonlocal_stmt<'ast>(driver: &mut SemanticDriver<'ast>, nonloc: &'ast St
     }
 }
 
+/// Record contiguous scope-span region for a non-empty statement slice.
+#[inline]
+fn record_body_scope_region(driver: &mut SemanticDriver<'_, '_>, body: &[Stmt], scope_id: ScopeId) {
+    if let (Some(first), Some(last)) = (body.first(), body.last()) {
+        driver.record_scope_region(TextRange::new(first.start(), last.end()), scope_id);
+    }
+}
+
 /// Visit `def` / `async def` with enclosing defaults, type params, and deferred body.
-fn visit_function_def<'ast>(driver: &mut SemanticDriver<'ast>, def: &'ast StmtFunctionDef) {
+fn visit_function_def<'ast>(driver: &mut SemanticDriver<'ast, '_>, def: &'ast StmtFunctionDef) {
     for dec in &def.decorator_list {
         semantic_expr::visit_expr(driver, &dec.expression);
     }
-    let enclosing_scope = driver.semantic.scope_id;
+    let enclosing_scope = driver.arena.scope_id;
     let has_class_type_cell =
-        driver.semantic.current_scope().kind.is_class() && def.type_params.is_some();
+        driver.arena.current_scope_kind() == ArenaScopeKind::Class && def.type_params.is_some();
     if has_class_type_cell {
-        driver.semantic.push_scope(ScopeKind::DunderClassCell);
-        let cell_bid = driver.semantic.push_binding(
-            DUNDER_CLASS,
+        let cell_scope = driver.arena.push_scope(ArenaScopeKind::DunderClassCell);
+        let cell_bid = driver.arena.push_binding(
             def.name.range(),
-            BindingKind::DunderClassCell,
+            ArenaBindingKind::DunderClassCell,
             BindingFlags::empty(),
+            QualPrefix::NONE,
+            OptIdent::None,
+            OptIdent::None,
         );
-        let cell_scope = driver.semantic.scope_id;
         driver.add_to_scope(cell_scope, IdentSlice(DUNDER_CLASS), cell_bid);
     }
     if let Some(tp) = &def.type_params {
-        driver.semantic.push_scope(ScopeKind::Type);
+        let type_scope = driver.arena.push_scope(ArenaScopeKind::Type);
+        driver.record_scope_region(tp.range(), type_scope);
         semantic_expr::bind_type_params(driver, tp);
     }
-    let ann_policy = if driver
-        .semantic
-        .scopes
-        .get(enclosing_scope)
-        .is_some_and(|scope| scope.kind.is_class())
-    {
+    let header_scope = driver.arena.scope_id;
+    let ann_policy = if driver.arena.scope_kind(enclosing_scope) == ArenaScopeKind::Class {
         DeferredScopePolicy::MethodSkipClass
     } else {
         DeferredScopePolicy::Standard
     };
-    semantic_expr::visit_param_defaults_and_annotations(driver, &def.parameters, ann_policy);
+    semantic_expr::visit_param_defaults_and_annotations(
+        driver,
+        &def.parameters,
+        ann_policy,
+        enclosing_scope,
+    );
     if let Some(ret) = &def.returns {
+        if header_scope != enclosing_scope {
+            driver.record_scope_region(ret.range(), header_scope);
+        }
         semantic_expr::visit_annotation(driver, ret, ann_policy);
     }
-    driver.semantic.push_scope(ScopeKind::Function(def));
-    let fn_scope = driver.semantic.scope_id;
-    if let Some(globals) = Globals::from_body(&def.body) {
-        driver.semantic.set_globals(globals);
-    }
-    semantic_expr::bind_parameters(driver, &def.parameters);
+    let fn_scope = driver.arena.push_scope(ArenaScopeKind::Function);
+    driver.arena.collect_globals_from_body(&def.body);
+    semantic_expr::bind_parameters(driver, &def.parameters, header_scope);
+    record_body_scope_region(driver, &def.body, fn_scope);
     driver.deferred_bodies.push(DeferredBody::Function {
         body: &def.body,
-        snapshot: driver.semantic.snapshot(),
+        snapshot: driver.arena.snapshot(),
         origin: driver.origin,
     });
-    driver.semantic.pop_scope();
+    driver.arena.pop_scope();
     if def.type_params.is_some() {
-        driver.semantic.pop_scope();
+        driver.arena.pop_scope();
     }
     if has_class_type_cell {
-        driver.semantic.pop_scope();
+        driver.arena.pop_scope();
     }
     driver.bind_in_scope(
         enclosing_scope,
         IdentSlice(def.name.as_str()),
         def.name.range(),
-        BindingKind::FunctionDefinition(fn_scope),
+        ArenaBindingKind::FunctionDefinition,
         BindingFlags::empty(),
         OccSite {
             range: def.range(),
             kind: RuffNodeKind::StmtFunctionDef,
         },
     );
-    driver.record_scope(def.name.range());
 }
 
 /// Visit `class` with enclosing bases/decorators, eager class body, and binding.
-fn visit_class_def<'ast>(driver: &mut SemanticDriver<'ast>, cls: &'ast StmtClassDef) {
+fn visit_class_def<'ast>(driver: &mut SemanticDriver<'ast, '_>, cls: &'ast StmtClassDef) {
     for dec in &cls.decorator_list {
         semantic_expr::visit_expr(driver, &dec.expression);
     }
-    let enclosing_scope = driver.semantic.scope_id;
+    let enclosing_scope = driver.arena.scope_id;
     if let Some(tp) = &cls.type_params {
-        driver.semantic.push_scope(ScopeKind::Type);
+        let type_scope = driver.arena.push_scope(ArenaScopeKind::Type);
+        driver.record_scope_region(tp.range(), type_scope);
         semantic_expr::bind_type_params(driver, tp);
     }
     if let Some(args) = &cls.arguments {
+        if cls.type_params.is_some() {
+            let type_scope = driver.arena.scope_id;
+            driver.record_scope_region(args.range(), type_scope);
+        }
         semantic_expr::visit_arguments(driver, args);
     }
-    driver.semantic.push_scope(ScopeKind::Class(cls));
-    let cls_scope = driver.semantic.scope_id;
-    if let Some(globals) = Globals::from_body(&cls.body) {
-        driver.semantic.set_globals(globals);
-    }
+    let cls_scope = driver.arena.push_scope(ArenaScopeKind::Class);
+    driver.arena.collect_globals_from_body(&cls.body);
+    record_body_scope_region(driver, &cls.body, cls_scope);
     visit_body(driver, &cls.body);
-    driver.semantic.pop_scope();
+    driver.arena.pop_scope();
     if cls.type_params.is_some() {
-        driver.semantic.pop_scope();
+        driver.arena.pop_scope();
     }
     driver.bind_in_scope(
         enclosing_scope,
         IdentSlice(cls.name.as_str()),
         cls.name.range(),
-        BindingKind::ClassDefinition(cls_scope),
+        ArenaBindingKind::ClassDefinition,
         BindingFlags::empty(),
         OccSite {
             range: cls.range(),
             kind: RuffNodeKind::StmtClassDef,
         },
     );
-    driver.record_scope(cls.name.range());
 }
 
 /// Visit `type Name[T] = expr` with PEP 695 deferred value resolution.
-fn visit_type_alias<'ast>(driver: &mut SemanticDriver<'ast>, alias: &'ast StmtTypeAlias) {
-    let enclosing_scope = driver.semantic.scope_id;
+fn visit_type_alias<'ast>(driver: &mut SemanticDriver<'ast, '_>, alias: &'ast StmtTypeAlias) {
+    let enclosing_scope = driver.arena.scope_id;
     if let Expr::Name(name) = alias.name.as_ref() {
         driver.bind_in_scope(
             enclosing_scope,
             IdentSlice(name.id.as_str()),
             name.range(),
-            BindingKind::Assignment,
+            ArenaBindingKind::Assignment,
             BindingFlags::DEFERRED_TYPE_ALIAS,
             OccSite {
                 range: name.range(),
@@ -498,22 +461,24 @@ fn visit_type_alias<'ast>(driver: &mut SemanticDriver<'ast>, alias: &'ast StmtTy
             },
         );
     }
-    driver.semantic.push_scope(ScopeKind::Type);
+    let type_scope = driver.arena.push_scope(ArenaScopeKind::Type);
     if let Some(tp) = &alias.type_params {
+        driver.record_scope_region(tp.range(), type_scope);
         semantic_expr::bind_type_params(driver, tp);
     }
+    driver.record_scope_region(alias.value.range(), type_scope);
     driver.deferred_exprs.push(DeferredExpr {
         expr: &alias.value,
-        snapshot: driver.semantic.snapshot(),
+        snapshot: driver.arena.snapshot(),
         origin: driver.origin,
         extra_flags: SemanticModelFlags::DEFERRED_TYPE_ALIAS,
         scope_policy: DeferredScopePolicy::Standard,
     });
-    driver.semantic.pop_scope();
+    driver.arena.pop_scope();
 }
 
 /// Visit `x: T` or `x: T = value`.
-fn visit_ann_assign<'ast>(driver: &mut SemanticDriver<'ast>, ann: &'ast StmtAnnAssign) {
+fn visit_ann_assign<'ast>(driver: &mut SemanticDriver<'ast, '_>, ann: &'ast StmtAnnAssign) {
     semantic_expr::visit_annotation(driver, &ann.annotation, DeferredScopePolicy::Standard);
     if let Some(value) = &ann.value {
         semantic_expr::visit_expr(driver, value);
@@ -522,33 +487,17 @@ fn visit_ann_assign<'ast>(driver: &mut SemanticDriver<'ast>, ann: &'ast StmtAnnA
             &ann.target,
             semantic_expr::TargetBindingKind::Assignment,
         );
-        if let Expr::Name(name) = ann.target.as_ref() {
-            driver.record_init_for_name(IdentSlice(name.id.as_str()), value);
-        }
     } else if let Expr::Name(name) = ann.target.as_ref() {
-        let scope = driver.semantic.scope_id;
-        let existing_opt = driver
-            .semantic
-            .scopes
-            .get(scope)
-            .and_then(|cur_scope| cur_scope.get(name.id.as_str()));
-        if let Some(existing) = existing_opt
+        let scope = driver.arena.scope_id;
+        if let OptBinding::Some(existing) = driver.arena.scope_get(scope, name.id.as_str())
             && !matches!(
-                driver.semantic.binding(existing).kind,
-                BindingKind::Builtin | BindingKind::Deletion | BindingKind::UnboundException(_)
+                driver.arena.binding(existing).kind,
+                ArenaBindingKind::Deletion | ArenaBindingKind::UnboundException(_)
             )
         {
-            let ann_bid = driver.semantic.push_binding(
-                name.id.as_str(),
-                name.range(),
-                BindingKind::Annotation,
-                BindingFlags::empty(),
-            );
-            driver.semantic.add_delayed_annotation(existing, ann_bid);
-            driver.record_scope(name.range());
             let access = if matches!(
-                driver.semantic.binding(existing).kind,
-                BindingKind::Annotation
+                driver.arena.binding(existing).kind,
+                ArenaBindingKind::Annotation
             ) {
                 BindingAccess::Declaration
             } else {
@@ -568,7 +517,7 @@ fn visit_ann_assign<'ast>(driver: &mut SemanticDriver<'ast>, ann: &'ast StmtAnnA
                 scope,
                 IdentSlice(name.id.as_str()),
                 name.range(),
-                BindingKind::Annotation,
+                ArenaBindingKind::Annotation,
                 BindingFlags::empty(),
                 OccSite {
                     range: name.range(),
@@ -586,41 +535,39 @@ fn visit_ann_assign<'ast>(driver: &mut SemanticDriver<'ast>, ann: &'ast StmtAnnA
 }
 
 /// Visit `target op= value`.
-fn visit_aug_assign<'ast>(driver: &mut SemanticDriver<'ast>, aug: &'ast StmtAugAssign) {
+fn visit_aug_assign<'ast>(driver: &mut SemanticDriver<'ast, '_>, aug: &'ast StmtAugAssign) {
     semantic_expr::visit_expr(driver, &aug.value);
     if let Expr::Name(name) = aug.target.as_ref() {
-        driver.record_scope(name.range());
         let read_res = driver.resolve_name_load(name);
         let occ_target =
             semantic_types::target(driver.origin, name.range(), RuffNodeKind::ExprName);
         let in_function = matches!(
-            driver.semantic.current_scope().kind,
-            ScopeKind::Function(_) | ScopeKind::Lambda(_)
+            driver.arena.current_scope_kind(),
+            ArenaScopeKind::Function | ArenaScopeKind::Lambda
         );
         let same_or_directive = match read_res {
             OccResolution::Binding(bid)
-                if !driver.semantic.binding(bid).kind.is_builtin()
-                    && (driver.semantic.binding(bid).scope == driver.semantic.scope_id
-                        || !matches!(
-                            driver.directive_in_scope(
-                                driver.semantic.scope_id,
-                                IdentSlice(name.id.as_str()),
-                            ),
-                            DirectiveLookup::Local
-                        )) =>
+                if driver.arena.binding(bid).scope == driver.arena.scope_id
+                    || !matches!(
+                        driver.directive_in_scope(
+                            driver.arena.scope_id,
+                            IdentSlice(name.id.as_str()),
+                        ),
+                        DirectiveLookup::Local
+                    ) =>
             {
-                Some(bid)
+                OptBinding::Some(bid)
             }
             OccResolution::Binding(_)
             | OccResolution::DeletedGlobalBuiltin(_)
             | OccResolution::UnboundDeletedBuiltin
             | OccResolution::Builtin
             | OccResolution::ExternalGlobal
-            | OccResolution::Unbound => None,
+            | OccResolution::Unbound => OptBinding::None,
         };
-        if let Some(bid) = same_or_directive {
-            semantic_types::bump_vec(&mut driver.extra_writes, BindingIdx::from(bid));
-            driver.invalidate_qual(driver.semantic.scope_id, bid);
+        if let OptBinding::Some(bid) = same_or_directive {
+            driver.arena.add_extra_write(bid);
+            driver.invalidate_qual(driver.arena.scope_id, bid);
             driver.put_occ(
                 occ_target,
                 RecordedOcc {
@@ -631,12 +578,14 @@ fn visit_aug_assign<'ast>(driver: &mut SemanticDriver<'ast>, aug: &'ast StmtAugA
                 },
             );
         } else {
-            let scope = driver.semantic.scope_id;
-            let new_bid = driver.semantic.push_binding(
-                name.id.as_str(),
+            let scope = driver.arena.scope_id;
+            let new_bid = driver.arena.push_binding(
                 name.range(),
-                BindingKind::Assignment,
+                ArenaBindingKind::Assignment,
                 BindingFlags::empty(),
+                QualPrefix::NONE,
+                OptIdent::None,
+                OptIdent::None,
             );
             driver.add_to_scope(scope, IdentSlice(name.id.as_str()), new_bid);
             driver.set_binding_node(new_bid, occ_target);
@@ -662,74 +611,4 @@ fn visit_aug_assign<'ast>(driver: &mut SemanticDriver<'ast>, aug: &'ast StmtAugA
             semantic_expr::TargetBindingKind::Assignment,
         );
     }
-}
-
-/// Visit `try / except / else / finally` with Python exception-target cleanup.
-fn visit_try<'ast>(driver: &mut SemanticDriver<'ast>, stmt_try: &'ast StmtTry) {
-    driver.branch_depth.0 += 1;
-    driver.enter_branch();
-    visit_body(driver, &stmt_try.body);
-    driver.semantic.pop_branch();
-    for handler in &stmt_try.handlers {
-        let ExceptHandler::ExceptHandler(except_handler) = handler;
-        if let Some(exc_type) = &except_handler.type_ {
-            semantic_expr::visit_expr(driver, exc_type);
-        }
-        driver.enter_branch();
-        let cleanup = if let Some(name) = &except_handler.name {
-            let scope = driver.semantic.scope_id;
-            let prev = driver
-                .semantic
-                .scopes
-                .get(scope)
-                .and_then(|cur_scope| cur_scope.get(name.as_str()));
-            let is_class_scope = driver
-                .semantic
-                .scopes
-                .get(scope)
-                .is_some_and(|cur_scope| cur_scope.kind.is_class());
-            let restored = if is_class_scope && prev.is_none() {
-                driver.semantic.lookup_symbol(name.as_str()).binding_id()
-            } else {
-                prev
-            };
-            driver.bind_in_scope(
-                scope,
-                IdentSlice(name.as_str()),
-                name.range(),
-                BindingKind::BoundException,
-                BindingFlags::IN_EXCEPT_HANDLER,
-                OccSite {
-                    range: name.range(),
-                    kind: RuffNodeKind::Identifier,
-                },
-            );
-            Some((name, restored))
-        } else {
-            None
-        };
-        visit_body(driver, &except_handler.body);
-        if let Some((name, restored)) = cleanup {
-            let unbind = driver.semantic.push_binding(
-                name.as_str(),
-                name.range(),
-                BindingKind::UnboundException(restored),
-                BindingFlags::empty(),
-            );
-            let cur = driver.semantic.scope_id;
-            driver.add_to_scope(cur, IdentSlice(name.as_str()), unbind);
-        }
-        driver.semantic.pop_branch();
-    }
-    if !stmt_try.orelse.is_empty() {
-        driver.enter_branch();
-        visit_body(driver, &stmt_try.orelse);
-        driver.semantic.pop_branch();
-    }
-    if !stmt_try.finalbody.is_empty() {
-        driver.enter_branch();
-        visit_body(driver, &stmt_try.finalbody);
-        driver.semantic.pop_branch();
-    }
-    driver.branch_depth.0 -= 1;
 }

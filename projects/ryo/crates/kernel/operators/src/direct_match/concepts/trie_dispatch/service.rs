@@ -3,10 +3,12 @@
 mod cursor;
 mod gates;
 mod lookup;
+mod stack;
 
-use self::cursor::{DispatchCursor, TrieFrame, run_cursor_loop};
+use self::cursor::{DispatchCursor, run_cursor_loop};
 use self::gates::SiblingEdgesCache;
 use self::lookup::{trie_is_empty, trie_is_live};
+use self::stack::TrieFrameStack;
 use super::interface::{
     TrieDispatchInput, TrieDispatchServicePort, TrieDispatchSessionServicePort,
 };
@@ -75,8 +77,8 @@ pub(super) struct TrieDispatchReader<'a, Owner, T: SyntaxTreeServicePort> {
     tree: &'a T,
     /// Reusable buffer for field children and node children queries.
     field_buf: Vec<T::Node>,
-    /// Explicit stack of deferred trie branches.
-    stack: Vec<TrieFrame<T::Node>>,
+    /// Explicit inline-first stack of deferred trie branches (zero heap allocation in common cases).
+    stack: TrieFrameStack<T::Node>,
 }
 
 impl<'a, Owner, T: SyntaxTreeServicePort> TrieDispatchReader<'a, Owner, T> {
@@ -87,7 +89,7 @@ impl<'a, Owner, T: SyntaxTreeServicePort> TrieDispatchReader<'a, Owner, T> {
             owner,
             tree,
             field_buf: Vec::new(),
-            stack: Vec::new(),
+            stack: TrieFrameStack::empty(),
         }
     }
 }

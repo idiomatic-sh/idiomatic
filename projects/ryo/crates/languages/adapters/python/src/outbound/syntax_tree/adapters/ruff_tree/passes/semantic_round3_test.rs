@@ -594,3 +594,102 @@ fn syntax_rejected_file_reports_diagnostics_without_synthetic_walk() {
         "syntax-rejected Python file must report parse error diagnostics"
     );
 }
+
+pub(super) fn run_round3_global_synthesis_and_except_handler_redef() {
+    use super::collect_semantic_facts;
+    use ryo_language::walk::concepts::syntax_stream::schema::BindingState;
+
+    // 1. `global X` in a function synthesizes a module-scope variable binding (not ExternalGlobal/Unbound).
+    let global_read = b"def f():\n    global X\n    print(X)\n";
+    let read_kinds = collect_semantic_facts(
+        Node::Name,
+        SyntaxProperty::BindingKind,
+        "global_read.py",
+        global_read,
+    );
+    assert_eq!(
+        read_kinds,
+        vec![
+            Ok(SyntaxValue::Absent),
+            Ok(SyntaxValue::Text("variable".into()))
+        ],
+        "print is builtin (Absent kind); X must resolve to synthesized module variable"
+    );
+    let read_states = collect_semantic_facts(
+        Node::Name,
+        SyntaxProperty::BindingState,
+        "global_read.py",
+        global_read,
+    );
+    assert_eq!(
+        read_states,
+        vec![
+            Ok(SyntaxValue::BindingState(BindingState::Builtin)),
+            Ok(SyntaxValue::BindingState(BindingState::UniqueDeclaration)),
+        ],
+    );
+
+    // 2. Nested function reading a name declared `global` in its enclosing function resolves to module variable.
+    let nested_global = b"def f():\n    def g():\n        print(value)\n    global value\n";
+    let nested_kinds = collect_semantic_facts(
+        Node::Name,
+        SyntaxProperty::BindingKind,
+        "nested_global.py",
+        nested_global,
+    );
+    assert_eq!(
+        nested_kinds,
+        vec![
+            Ok(SyntaxValue::Absent),
+            Ok(SyntaxValue::Text("variable".into()))
+        ],
+    );
+
+    // 3. `global value; del value` resolves deletion target to the synthesized module variable.
+    let global_del = b"def f():\n    global value\n    del value\n";
+    let del_kinds = collect_semantic_facts(
+        Node::Name,
+        SyntaxProperty::BindingKind,
+        "global_del.py",
+        global_del,
+    );
+    assert_eq!(del_kinds, vec![Ok(SyntaxValue::Text("variable".into()))]);
+
+    // 4. `value = 1; global value` records 0 site reads on the pre-global assignment.
+    let assign_before_global = b"def f():\n    value = 1\n    global value\n";
+    let assign_reads = collect_semantic_facts(
+        Node::Name,
+        SyntaxProperty::BindingReads,
+        "assign_before_global.py",
+        assign_before_global,
+    );
+    assert_eq!(assign_reads, vec![Ok(SyntaxValue::Number(0_i64.into()))]);
+
+    // 5. `except Exception as e:` must not alias reads/deletes of `e` back onto an earlier unused `e = 1`.
+    for (file, src) in [
+        (
+            "handler_del.py",
+            b"def f():\n    e = 1\n    try:\n        pass\n    except Exception as e:\n        del e\n"
+                .as_slice(),
+        ),
+        (
+            "handler_mod_read.py",
+            b"e = 1\ntry:\n    pass\nexcept Exception as e:\n    print(e)\n".as_slice(),
+        ),
+    ] {
+        let reads = collect_semantic_facts(Node::Name, SyntaxProperty::BindingReads, file, src);
+        assert_eq!(
+            reads.first(),
+            Some(&Ok(SyntaxValue::Number(0_i64.into()))),
+            "unused pre-try assignment `e = 1` in `{file}` must retain 0 reads"
+        );
+        let states = collect_semantic_facts(Node::Name, SyntaxProperty::BindingState, file, src);
+        assert_eq!(
+            states.first(),
+            Some(&Ok(SyntaxValue::BindingState(
+                BindingState::AlternativeDeclarations
+            ))),
+            "redefined `e = 1` in `{file}` must have alternative-declarations state"
+        );
+    }
+}

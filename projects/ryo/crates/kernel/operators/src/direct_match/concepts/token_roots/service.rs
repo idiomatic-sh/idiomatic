@@ -63,6 +63,42 @@ fn needle_is_in(needle: &CompiledNeedle, hay: SourceBytes<'_>) -> Flag {
 
 /// Maximum retained capacity of `scratch_tokens` across files on a worker.
 const SCRATCH_TOKENS_RETAIN_CAP: usize = 256;
+/// Maximum retained capacity of flat live-chunk scratch buffers across files on a worker.
+const FLAT_CHUNKS_RETAIN_CAP: usize = 256;
+
+/// Flat range inside `TokenRootsService::flat_live_chunks` for one token kind bucket.
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct FlatChunkRange {
+    /// Raised once this kind's live chunks were populated for the current file.
+    scanned: Flag,
+    /// Inclusive start index inside `flat_live_chunks`.
+    start: u32,
+    /// Number of live chunk indices belonging to this kind.
+    len: u16,
+}
+
+impl FlatChunkRange {
+    /// Construct an unscanned empty chunk range.
+    const fn unscanned() -> Self {
+        Self {
+            scanned: Flag::Lowered,
+            start: 0,
+            len: 0,
+        }
+    }
+}
+
+/// Test whether sorted `spans` contains exact `target` byte span in O(log S).
+#[inline]
+fn exact_tok_span_present(spans: &[ByteSpan], target: ByteSpan) -> Flag {
+    let idx =
+        spans.partition_point(|span| (span.start.0, span.end.0) < (target.start.0, target.end.0));
+    if spans.get(idx) == Some(&target) {
+        Flag::Raised
+    } else {
+        Flag::Lowered
+    }
+}
 
 /// Test whether any compiled literal pattern in a disjunction appears in `hay`.
 #[inline]
@@ -224,12 +260,63 @@ fn admit_token_gate(
     Flag::Raised
 }
 
+/// Reusable flat live-chunk scratch owned by `TokenRootsService` for zero-alloc `eval_flat`.
+struct FlatChunkScratch {
+    /// Reusable flat pool of live regex chunk indices for `eval_flat`.
+    live_chunks: Vec<usize>,
+    /// Reusable per-token-kind lazy range table into `live_chunks`.
+    kind_range: Vec<FlatChunkRange>,
+    /// Reusable dirty list of token kinds populated in `kind_range`.
+    touched_kinds: Vec<usize>,
+    /// Reusable live regex chunk indices for `flat_any_token_dispatch`.
+    live_any_chunks: Vec<usize>,
+}
+
+impl FlatChunkScratch {
+    /// Construct empty flat-chunk scratch buffers.
+    const fn new() -> Self {
+        Self {
+            live_chunks: Vec::new(),
+            kind_range: Vec::new(),
+            touched_kinds: Vec::new(),
+            live_any_chunks: Vec::new(),
+        }
+    }
+
+    /// Reset reusable `eval_flat` live-chunk scratch while capping retained capacities.
+    fn reset(&mut self, kind_count: usize) {
+        for &tk in &self.touched_kinds {
+            if let Some(entry) = self.kind_range.get_mut(tk) {
+                *entry = FlatChunkRange::unscanned();
+            }
+        }
+        self.touched_kinds.clear();
+        if self.touched_kinds.capacity() > FLAT_CHUNKS_RETAIN_CAP {
+            self.touched_kinds.shrink_to(FLAT_CHUNKS_RETAIN_CAP);
+        }
+        self.live_chunks.clear();
+        if self.live_chunks.capacity() > FLAT_CHUNKS_RETAIN_CAP {
+            self.live_chunks.shrink_to(FLAT_CHUNKS_RETAIN_CAP);
+        }
+        self.live_any_chunks.clear();
+        if self.live_any_chunks.capacity() > FLAT_CHUNKS_RETAIN_CAP {
+            self.live_any_chunks.shrink_to(FLAT_CHUNKS_RETAIN_CAP);
+        }
+        if self.kind_range.len() < kind_count {
+            self.kind_range
+                .resize(kind_count, FlatChunkRange::unscanned());
+        }
+    }
+}
+
 /// Stateful token-root evaluator holding reusable scratch buffers and instrumentation.
 pub(super) struct TokenRootsService<I> {
     /// Performance instrumentation recorder.
     instruments: I,
     /// Reusable buffer for per-node or per-file syntax tokens.
     scratch_tokens: Vec<SyntaxToken>,
+    /// Reusable flat live-chunk scratch for `eval_flat`.
+    flat_scratch: FlatChunkScratch,
 }
 
 impl<I: Instruments> TokenRootsService<I> {
@@ -238,6 +325,7 @@ impl<I: Instruments> TokenRootsService<I> {
         Self {
             instruments,
             scratch_tokens: Vec::new(),
+            flat_scratch: FlatChunkScratch::new(),
         }
     }
 }
@@ -314,9 +402,9 @@ fn chunk_is_live(chunk: &FusedRegexChunk, active: ActiveScreenView<'_>) -> Flag 
     }
 }
 
-/// Collect live regex chunk indices for `bucket` under `active`.
+/// Append live regex chunk indices for `bucket` under `active` into flat `out`.
 #[inline]
-fn collect_live_bucket_chunks(
+fn append_live_bucket_chunks(
     bucket: &FusedBucket,
     active: ActiveScreenView<'_>,
     out: &mut Vec<usize>,
@@ -325,6 +413,22 @@ fn collect_live_bucket_chunks(
         if chunk_is_live(chunk, active) == Flag::Raised {
             out.push(ci);
         }
+    }
+}
+
+/// Collect live regex chunk indices for `bucket` under `active` into flat `out`.
+#[inline]
+fn collect_live_bucket_chunks(
+    bucket: &FusedBucket,
+    active: ActiveScreenView<'_>,
+    out: &mut Vec<usize>,
+) -> FlatChunkRange {
+    let start = out.len();
+    append_live_bucket_chunks(bucket, active, out);
+    FlatChunkRange {
+        scanned: Flag::Raised,
+        start: u32::try_from(start).unwrap_or(0),
+        len: u16::try_from(out.len().saturating_sub(start)).unwrap_or(0),
     }
 }
 
@@ -435,6 +539,77 @@ fn check_node_token_clause<Node>(
     });
 }
 
+/// Dispatch one flat-scope token against its kind-indexed and wildcard fused buckets.
+#[inline]
+fn eval_flat_token<Node>(
+    ctx: &FlatEvalCtx<'_, Node>,
+    line_starts: &mut Vec<Count>,
+    flat_scratch: &mut FlatChunkScratch,
+    out: &mut Vec<TokenRootHit<Node>>,
+) -> Result<(), WalkError>
+where
+    Node: Copy,
+{
+    let tk = usize::from(u16::from(ctx.tok.kind));
+    if let Some(bucket) = ctx.program.body.flat_token_dispatch.get(tk)
+        && bucket.is_empty() == Flag::Lowered
+    {
+        let range = if let Some(entry) = flat_scratch.kind_range.get(tk).copied()
+            && entry.scanned == Flag::Raised
+        {
+            entry
+        } else {
+            let computed =
+                collect_live_bucket_chunks(bucket, ctx.active, &mut flat_scratch.live_chunks);
+            if let Some(slot) = flat_scratch.kind_range.get_mut(tk) {
+                *slot = computed;
+                flat_scratch.touched_kinds.push(tk);
+            }
+            computed
+        };
+        let lo = usize::try_from(range.start).unwrap_or(0);
+        let hi = lo + usize::from(range.len);
+        let live_idxs = if range.len == 0 {
+            &[][..]
+        } else {
+            flat_scratch.live_chunks.get(lo..hi).unwrap_or(&[][..])
+        };
+        let line_query =
+            resolve_bucket_line_query(bucket, ctx.source.0, ctx.tok.span.start, line_starts);
+        dispatch_fused_bucket(
+            bucket,
+            LiveChunkList::Precomputed(live_idxs),
+            ctx.tbytes.0,
+            line_query,
+            OwnerKindQuery::None,
+            |cid| {
+                check_flat_clause(ctx, cid, out);
+                Ok::<(), WalkError>(())
+            },
+        )?;
+    }
+    if ctx.program.body.flat_any_token_dispatch.is_empty() == Flag::Lowered {
+        let line_query = resolve_bucket_line_query(
+            &ctx.program.body.flat_any_token_dispatch,
+            ctx.source.0,
+            ctx.tok.span.start,
+            line_starts,
+        );
+        dispatch_fused_bucket(
+            &ctx.program.body.flat_any_token_dispatch,
+            LiveChunkList::Precomputed(&flat_scratch.live_any_chunks),
+            ctx.tbytes.0,
+            line_query,
+            OwnerKindQuery::None,
+            |cid| {
+                check_flat_clause(ctx, cid, out);
+                Ok::<(), WalkError>(())
+            },
+        )?;
+    }
+    Ok(())
+}
+
 impl<I: Instruments, T: SyntaxTreeServicePort> TokenRootsSessionServicePort<T::Node>
     for TokenRootsReader<'_, TokenRootsService<I>, T>
 {
@@ -465,11 +640,21 @@ impl<I: Instruments, T: SyntaxTreeServicePort> TokenRootsSessionServicePort<T::N
                     input.token_plan.selection,
                     &mut self.owner.scratch_tokens,
                 );
+                if self.owner.scratch_tokens.is_empty() {
+                    return Ok(());
+                }
                 let owner = AncestorFrame {
                     node: input.node,
                     kind: input.facts.kind,
                 };
+                let filter_exact_spans = active.has_exact_tok_spans == Flag::Raised;
                 for (ti, &tok) in self.owner.scratch_tokens.iter().enumerate() {
+                    if filter_exact_spans
+                        && exact_tok_span_present(active.active_tok_spans, tok.span)
+                            == Flag::Lowered
+                    {
+                        continue;
+                    }
                     let tbytes = slice_span(input.source, tok.span)?;
                     let tk = usize::from(u16::from(tok.kind));
                     let ctx = NodeTokenEvalCtx {
@@ -551,15 +736,16 @@ impl<I: Instruments, T: SyntaxTreeServicePort> TokenRootsSessionServicePort<T::N
                 }
                 self.tree
                     .file_tokens(selection, &mut self.owner.scratch_tokens);
-                let mut live_any_chunks: Vec<usize> = Vec::new();
-                collect_live_bucket_chunks(
+                if self.owner.scratch_tokens.is_empty() {
+                    return Ok(());
+                }
+                let kind_count = program.body.flat_token_dispatch.len();
+                self.owner.flat_scratch.reset(kind_count);
+                append_live_bucket_chunks(
                     &program.body.flat_any_token_dispatch,
                     active,
-                    &mut live_any_chunks,
+                    &mut self.owner.flat_scratch.live_any_chunks,
                 );
-                let kind_count = program.body.flat_token_dispatch.len();
-                let mut live_by_kind: Vec<Vec<usize>> = vec![Vec::new(); kind_count];
-                let mut kind_scanned: Vec<Flag> = vec![Flag::Lowered; kind_count];
                 for &tok in &self.owner.scratch_tokens {
                     let tbytes = slice_span(source, tok.span)?;
                     let ctx = FlatEvalCtx {
@@ -570,56 +756,7 @@ impl<I: Instruments, T: SyntaxTreeServicePort> TokenRootsSessionServicePort<T::N
                         tok,
                         tbytes,
                     };
-                    let tk = usize::from(u16::from(tok.kind));
-                    if let Some(bucket) = program.body.flat_token_dispatch.get(tk)
-                        && bucket.is_empty() == Flag::Lowered
-                    {
-                        if kind_scanned.get(tk).copied() == Some(Flag::Lowered) {
-                            if let Some(flag) = kind_scanned.get_mut(tk) {
-                                *flag = Flag::Raised;
-                            }
-                            if let Some(live_idxs) = live_by_kind.get_mut(tk) {
-                                collect_live_bucket_chunks(bucket, active, live_idxs);
-                            }
-                        }
-                        let live_idxs = live_by_kind.get(tk).map_or(&[][..], Vec::as_slice);
-                        let line_query = resolve_bucket_line_query(
-                            bucket,
-                            source.0,
-                            tok.span.start,
-                            line_starts,
-                        );
-                        dispatch_fused_bucket(
-                            bucket,
-                            LiveChunkList::Precomputed(live_idxs),
-                            tbytes.0,
-                            line_query,
-                            OwnerKindQuery::None,
-                            |cid| {
-                                check_flat_clause(&ctx, cid, out);
-                                Ok::<(), WalkError>(())
-                            },
-                        )?;
-                    }
-                    if program.body.flat_any_token_dispatch.is_empty() == Flag::Lowered {
-                        let line_query = resolve_bucket_line_query(
-                            &program.body.flat_any_token_dispatch,
-                            source.0,
-                            tok.span.start,
-                            line_starts,
-                        );
-                        dispatch_fused_bucket(
-                            &program.body.flat_any_token_dispatch,
-                            LiveChunkList::Precomputed(&live_any_chunks),
-                            tbytes.0,
-                            line_query,
-                            OwnerKindQuery::None,
-                            |cid| {
-                                check_flat_clause(&ctx, cid, out);
-                                Ok::<(), WalkError>(())
-                            },
-                        )?;
-                    }
+                    eval_flat_token(&ctx, line_starts, &mut self.owner.flat_scratch, out)?;
                 }
                 Ok(())
             })
