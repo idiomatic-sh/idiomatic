@@ -9,7 +9,7 @@ use crate::domain::nodes::types::Node;
 use crate::domain::tokens::types::Token;
 use ryo_language::author::types::FixedNames;
 use ryo_language::connection::concepts::vocabulary::types::WalkVocabulary;
-use ryo_language::{GrammarClosure, Instruments, NameText};
+use ryo_language::{GrammarClosure, Instruments, NameText, PointName};
 use strum::IntoEnumIterator as _;
 
 ryo_language::kinds!(@names pub(super), types);
@@ -49,18 +49,34 @@ const STMT_NODES: &[Node] = &[
     Node::OtherStmt,
 ];
 
-/// Terminal SQL leaf production kinds with zero AST children.
-const LEAF_NODES: &[Node] = &[
-    Node::Wildcard,
-    Node::TableAlias,
-    Node::ColumnAlias,
-    Node::ColumnRef,
-    Node::DataType,
-    Node::NumberLit,
-    Node::StringLit,
-    Node::BooleanLit,
-    Node::NullLit,
-];
+/// Return whether `node` is a terminal SQL leaf production with zero AST children.
+const fn is_leaf_node(node: Node) -> LeafKind {
+    if matches!(
+        node,
+        Node::Wildcard
+            | Node::TableAlias
+            | Node::ColumnAlias
+            | Node::ColumnRef
+            | Node::DataType
+            | Node::NumberLit
+            | Node::StringLit
+            | Node::BooleanLit
+            | Node::NullLit
+    ) {
+        LeafKind::Leaf
+    } else {
+        LeafKind::Interior
+    }
+}
+
+/// Whether a SQL `Node` is a terminal leaf with zero AST children.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum LeafKind {
+    /// Zero AST children.
+    Leaf,
+    /// May own AST children.
+    Interior,
+}
 
 /// Builds the SQL grammar vocabulary under the worker's instruments.
 #[derive(Clone, Debug)]
@@ -91,20 +107,21 @@ where
     F: FieldsServicePort,
 {
     fn vocabulary(&self) -> WalkVocabulary {
-        WalkVocabulary {
-            grammar: grammar(),
-            roots: vec![<&str>::from(Node::Script).into()],
-            node_kinds: usize::from(ryo_language::kinds!(@count Node)).into(),
-            kinds: kind_names(&self.instruments),
-            fields: self.fields.names(),
-            fixed: FixedNames(
-                SQL_FIXED_OPERATORS
-                    .iter()
-                    .copied()
-                    .map(NameText::from)
-                    .collect(),
-            ),
-        }
+        self.instruments
+            .measure_leaf(PointName::from(module_path!()), || WalkVocabulary {
+                grammar: grammar(),
+                roots: vec![<&str>::from(Node::Script).into()],
+                node_kinds: usize::from(ryo_language::kinds!(@count Node)).into(),
+                kinds: kind_names(&self.instruments),
+                fields: self.fields.names(),
+                fixed: FixedNames(
+                    SQL_FIXED_OPERATORS
+                        .iter()
+                        .copied()
+                        .map(NameText::from)
+                        .collect(),
+                ),
+            })
     }
 }
 
@@ -212,12 +229,10 @@ fn direct_children(node: Node, all_non_root: &[Node]) -> &[Node] {
 
 /// Exact static production closures derived from ISO/IEC 9075 SQL/Foundation.
 fn grammar() -> Vec<GrammarClosure> {
-    let all_non_root: Vec<Node> = Node::iter()
-        .filter(|&node| node != Node::Script)
-        .collect();
+    let all_non_root: Vec<Node> = Node::iter().filter(|&node| node != Node::Script).collect();
     let mut rows = Vec::with_capacity(Node::iter().count());
     for node in Node::iter() {
-        if LEAF_NODES.contains(&node) {
+        if is_leaf_node(node) == LeafKind::Leaf {
             rows.push(closure_row(node, &[], &[]));
             continue;
         }

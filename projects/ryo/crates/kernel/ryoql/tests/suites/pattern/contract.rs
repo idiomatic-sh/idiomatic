@@ -6,7 +6,7 @@ use ryo_ryoql::pattern::types::PatternLibrary;
 #[test]
 fn bound_projection() {
     let tokens = ryo_ryoql::query_tokens::factory::new(Off);
-    let parser = ryo_ryoql::factory::new(tokens, PatternLibrary::default(), Off);
+    let parser = ryo_ryoql::factory::new(tokens, PatternLibrary::empty(), Off);
     let result = parser
         .parse("match x: root where x.source = abc; emit x suppress cover(whole);".into())
         .expect("structural pattern");

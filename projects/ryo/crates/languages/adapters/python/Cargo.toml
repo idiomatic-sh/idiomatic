@@ -28,6 +28,7 @@ ruff_python_semantic = "=0.0.18"
 ruff_python_stdlib = "=0.0.18"
 ruff_text_size = "=0.0.18"
 rustc-hash.workspace = true
+compact_str.workspace = true
 unicode-normalization = "=0.1.26"
 ryo_language = { package = "idiomatic-sh-ryo-language", path = "../../interface", version = "0.4.0" }
 

@@ -20,7 +20,9 @@ use ryo_language::connection::concepts::manifest::types::{
 use ryo_language::connection::concepts::project_rows::types::ProjectFileRows;
 use ryo_language::connection::concepts::{language_port, languages, project_rows, vocabulary};
 use ryo_language::connection::errors::ProjectError;
-use ryo_language::project::concepts::project_entry::interface::ProjectEntrySource;
+use ryo_language::project::concepts::project_entry::interface::{
+    ManifestModel, ProjectEntrySource,
+};
 use ryo_language::project::concepts::provider::interface::PerFileHandle;
 use ryo_language::project::concepts::provider::interface::PerFileServicePort as PerFileProject;
 use ryo_language::project::concepts::provider::interface::ProviderServicePort as ProjectUseCase;
@@ -78,7 +80,7 @@ pub(crate) struct WorkspaceMembersReader;
 
 ryo_language::reads! {
     WorkspaceMembersReader => WorkspaceMember, manifests(DerivedProject) |input, _symbols|
-    model members: &[DerivedMember] = (Some(input.derived.members.as_slice())) {
+    model members: &[DerivedMember] = (ManifestModel::Present(input.derived.members.as_slice())) {
         each (members.iter().copied()) as pair {
             row {
                 workspace: value(pair.workspace),
@@ -93,7 +95,7 @@ struct PackageDepsReader;
 
 ryo_language::reads! {
     PackageDepsReader => PackageDependency, manifests(DerivedProject) |input, symbols, _, worker|
-    model deps: &[DerivedDependency] = (Some(input.derived.dependencies.as_slice())) {
+    model deps: &[DerivedDependency] = (ManifestModel::Present(input.derived.dependencies.as_slice())) {
         each (deps.iter()) as dep {
             given dep_sym = worker.intern(
                 symbols,

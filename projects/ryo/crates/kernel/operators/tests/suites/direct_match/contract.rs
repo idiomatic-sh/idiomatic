@@ -2,8 +2,9 @@
 
 use crate::composition::{self, FixtureProvider, PublishPolicy};
 use instrumentation::Off;
-use ryo_language::author::types::ByteSlice;
 use ryo_language::Count;
+use ryo_language::author::types::ByteSlice;
+use ryo_language::walk::concepts::syntax_tree_provider::interface::SyntaxTreeProviderServicePort as _;
 use ryo_operators::direct_match::concepts::compiler::interface::CompilerServicePort as _;
 use ryo_operators::direct_match::concepts::flow_reachability::interface::FlowReachabilityServicePort as _;
 use ryo_operators::direct_match::concepts::{
@@ -21,12 +22,11 @@ fn direct_match_executes_node_and_token_clauses_end_to_end() {
         .parse()
         .expect("numeric hit count");
     let (grammar, plans) = composition::build_sample_pack(source);
+    let provider = FixtureProvider::for_source(source.as_bytes());
     let comp = compiler::factory::new(Off);
     let program = comp
-        .compile(&grammar, &plans)
+        .compile_with_capabilities(&grammar, provider.capabilities(), &plans)
         .expect("sample pack compiles cleanly");
-
-    let provider = FixtureProvider::for_source(source.as_bytes());
     let policy = PublishPolicy;
     let sc_eval = evaluator::factory::new(&policy, flow_reachability::factory::new(Off), Off);
     let eval = evaluator::factory::new(&policy, flow_reachability::factory::new(Off), Off);

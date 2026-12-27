@@ -1,14 +1,14 @@
 //! Lexical token projection and lazy JSONC comment collection.
 
 use super::super::schemas;
-use super::super::types::{JsonInner, JsonNode, SourceText};
+use super::super::types::{JsonInner, JsonNode, LazyJsonTokens, ScannedJsonToken, SourceText};
 use crate::domain::extras::types::Extra;
 use crate::domain::syntax::types::{self as syntax_types, Kind};
 use crate::domain::tokens::types::Token;
 use jsonc_parser::Scanner;
 use jsonc_parser::ast::Value;
 use jsonc_parser::common::{Range, Ranged};
-use jsonc_parser::tokens::{Token as Scanned, TokenAndRange};
+use jsonc_parser::tokens::Token as Scanned;
 use ryo_language::walk::concepts::syntax_stream::schema::RawComment;
 use ryo_language::walk::concepts::syntax_tree::schema::{
     KindMask, SyntaxToken, TokenSelection, TokenSignificance,
@@ -34,31 +34,55 @@ pub(in super::super) fn token_kind(token: &Scanned<'_>) -> KindBits {
     syntax_types::kind_bits(Kind::Token(mapped))
 }
 
-/// Build the exact `KindMask` of lexical tokens present in `tokens`.
-pub(in super::super) fn collect_token_kinds(
-    tokens: &[TokenAndRange<'_>],
-    source: SourceText<'_>,
-) -> KindMask {
-    let mut mask = KindMask::default();
+/// Lazily scan all lexical tokens and compute their exact `KindMask` in one linear pass.
+pub(in super::super) fn scan_tokens(source: SourceText<'_>) -> LazyJsonTokens {
+    let mut tokens = Vec::new();
+    let mut mask = KindMask::EMPTY;
     let mut prev_end = 0_usize;
     let ws_kind = syntax_types::kind_bits(Kind::Extra(Extra::Ws));
-    for item in tokens {
-        if item.range.start > prev_end {
+    let mut scanner = Scanner::new(source.0, &schemas::scanner_options());
+    while let Ok(Some(token)) = scanner.scan() {
+        let start = scanner.token_start();
+        let end = scanner.token_end();
+        if start > prev_end {
             mask.extend([ws_kind]);
         }
-        mask.extend([token_kind(&item.token)]);
-        prev_end = item.range.end;
+        let kind = token_kind(&token);
+        let significance = match token {
+            Scanned::CommentLine(_) | Scanned::CommentBlock(_) => TokenSignificance::Trivia,
+            Scanned::OpenBrace
+            | Scanned::CloseBrace
+            | Scanned::OpenBracket
+            | Scanned::CloseBracket
+            | Scanned::Colon
+            | Scanned::Comma
+            | Scanned::String(_)
+            | Scanned::Word(_)
+            | Scanned::Boolean(_)
+            | Scanned::Number(_)
+            | Scanned::Null => TokenSignificance::Significant,
+        };
+        mask.extend([kind]);
+        tokens.push(ScannedJsonToken {
+            range: Range { start, end },
+            kind,
+            significance,
+        });
+        prev_end = end;
     }
     if prev_end < source.0.len() {
         mask.extend([ws_kind]);
     }
-    mask
+    LazyJsonTokens {
+        tokens: tokens.into_boxed_slice(),
+        token_kinds: mask,
+    }
 }
 
 /// Collect direct lexical tokens owned by `node` (excluding tokens inside direct child AST nodes).
 pub(in super::super) fn direct_tokens(
     node: JsonNode<'_>,
-    tokens: &[TokenAndRange<'_>],
+    tokens: &[ScannedJsonToken],
     bom: Offset,
     source_len: Offset,
     selection: TokenSelection,
@@ -81,40 +105,25 @@ pub(in super::super) fn direct_tokens(
         if is_inside_any(tok.range, &child_ranges) == Flag::Raised {
             continue;
         }
-        let kind = token_kind(&tok.token);
-        let significance = match tok.token {
-            Scanned::CommentLine(_) | Scanned::CommentBlock(_) => TokenSignificance::Trivia,
-            Scanned::OpenBrace
-            | Scanned::CloseBrace
-            | Scanned::OpenBracket
-            | Scanned::CloseBracket
-            | Scanned::Colon
-            | Scanned::Comma
-            | Scanned::String(_)
-            | Scanned::Word(_)
-            | Scanned::Boolean(_)
-            | Scanned::Number(_)
-            | Scanned::Null => TokenSignificance::Significant,
-        };
         let include = match selection {
             TokenSelection::All => Flag::Raised,
             TokenSelection::SignificantOnly => {
-                if significance == TokenSignificance::Significant {
+                if tok.significance == TokenSignificance::Significant {
                     Flag::Raised
                 } else {
                     Flag::Lowered
                 }
             }
-            TokenSelection::Only(mask) => mask[kind],
+            TokenSelection::Only(mask) => mask[tok.kind],
         };
         if include == Flag::Lowered {
             continue;
         }
         out.push(SyntaxToken {
-            kind,
+            kind: tok.kind,
             field: FieldCode::NO_FIELD,
             span: schemas::range_span(tok.range, bom),
-            significance,
+            significance: tok.significance,
         });
     }
 }
@@ -122,12 +131,8 @@ pub(in super::super) fn direct_tokens(
 /// Collect direct child AST byte ranges of `node` so `direct_tokens` skips child-owned tokens.
 fn direct_child_ranges(node: JsonNode<'_>) -> Vec<Range> {
     match node.inner {
-        JsonInner::Value(Value::Object(obj)) => {
-            obj.properties.iter().map(Ranged::range).collect()
-        }
-        JsonInner::Value(Value::Array(arr)) => {
-            arr.elements.iter().map(Ranged::range).collect()
-        }
+        JsonInner::Value(Value::Object(obj)) => obj.properties.iter().map(Ranged::range).collect(),
+        JsonInner::Value(Value::Array(arr)) => arr.elements.iter().map(Ranged::range).collect(),
         JsonInner::Member(prop) => vec![prop.name.range(), prop.value.range()],
         JsonInner::Root
         | JsonInner::PropName(_)
@@ -154,10 +159,7 @@ fn is_inside_any(range: Range, children: &[Range]) -> Flag {
 }
 
 /// Lazily scan JSONC line and block comments in byte order using `jsonc_parser::Scanner`.
-pub(in super::super) fn collect_comments(
-    source: SourceText<'_>,
-    bom: Offset,
-) -> Box<[RawComment]> {
+pub(in super::super) fn collect_comments(source: SourceText<'_>, bom: Offset) -> Box<[RawComment]> {
     let mut out = Vec::new();
     let mut scanner = Scanner::new(source.0, &schemas::scanner_options());
     while let Ok(Some(token)) = scanner.scan() {

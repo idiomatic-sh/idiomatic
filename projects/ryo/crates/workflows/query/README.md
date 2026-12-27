@@ -9,8 +9,15 @@ use instrumentation::Off;
 use ryo_engine::execute::interface::ExecuteServicePort;
 use ryo_engine::execute::types::{FileHits, FileInput};
 use ryo_language::connection::errors::WalkError;
+use ryo_language::walk::concepts::syntax_tree_provider::interface::{
+    MultiValuedFields, ProviderCapabilities, RawNameNormalization, SyntaxPropertyMask,
+};
+use ryo_language::SyntaxAcceptance;
+use ryo_operators::compare::schema::{ExtractProgram, ExtractedRow};
 use ryo_operators::direct_match::concepts::compiler::interface::CompilerServicePort as _;
-use ryo_operators::direct_match::schema::ExecutionProfile;
+use ryo_operators::direct_match::schema::{
+    ExecutionProfile, ExtractPlan, FileExecutionOutcome, ProfileSink,
+};
 use ryo_query::inbound::use_cases::query::interface::QueryUseCase as _;
 use ryo_query::inbound::use_cases::query::types::{
     BatchBytes, BatchPath, ProfileRecording, QueryRequest, RecordedProfile, SourceFile,
@@ -21,7 +28,15 @@ struct EmptyEngine;
 impl ExecuteServicePort for EmptyEngine {
     fn new_profile(&self) -> ExecutionProfile {
         let compiler = ryo_operators::direct_match::concepts::compiler::factory::new(Off);
-        let program = compiler.compile(&[], &[]).expect("empty pack compiles");
+        let caps = ProviderCapabilities {
+            supported_properties: SyntaxPropertyMask::ALL,
+            token_properties: SyntaxPropertyMask::ALL,
+            static_name_raw_bytes: RawNameNormalization::Normalized,
+            multi_valued_fields: MultiValuedFields::EMPTY,
+        };
+        let program = compiler
+            .compile_with_capabilities(&[], caps, &[])
+            .expect("empty pack compiles");
         ExecutionProfile::from(&program)
     }
 
@@ -36,6 +51,32 @@ impl ExecuteServicePort for EmptyEngine {
     ) -> Result<FileHits, WalkError> {
         profile.files_seen.0 += 1;
         Ok(FileHits { hits: Vec::new() })
+    }
+
+    fn extract_rows(
+        &mut self,
+        _extract: &ExtractProgram,
+        _file: FileInput<'_>,
+        _out: &mut Vec<ExtractedRow>,
+    ) -> Result<(), WalkError> {
+        Ok(())
+    }
+
+    fn execute_and_extract(
+        &mut self,
+        _extract: ExtractPlan<'_>,
+        _file: FileInput<'_>,
+        profile: ProfileSink<'_>,
+        _rows_out: &mut Vec<ExtractedRow>,
+    ) -> Result<FileExecutionOutcome, WalkError> {
+        if let ProfileSink::Profiled(prof) = profile {
+            prof.files_seen.0 += 1;
+        }
+        Ok(FileExecutionOutcome {
+            acceptance: SyntaxAcceptance::Accepted,
+            hits: Vec::new(),
+            diagnostics: Vec::new(),
+        })
     }
 }
 

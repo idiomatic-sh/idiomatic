@@ -1,4 +1,4 @@
-step gen = "generic-type".type;
+step recv_type = "pointer-type"._ | "generic-type".type;
 
 match m: "method-declaration" {
     receiver: "parameter-list" {
@@ -10,25 +10,11 @@ match m: "method-declaration" {
 emit m suppress comments("receiver-naming") from "go/revive/revive-directives";
 
 match m: "method-declaration" {
-    receiver: "parameter-list" { has "parameter-declaration" { name: n1: "identifier", type: through(gen)* t1: "type-identifier" } },
-    after "method-declaration" { receiver: "parameter-list" { has "parameter-declaration" { name: n2: "identifier", type: through(gen)* t2: "type-identifier" } } }
-} where n1.text not in ["_", "this", "self"] and n2.text not in ["_", "this", "self"] and n1.static_name != n2.static_name and t1.static_name = t2.static_name;
-emit m suppress comments("receiver-naming") from "go/revive/revive-directives";
-
-match m: "method-declaration" {
-    receiver: "parameter-list" { has "parameter-declaration" { name: n1: "identifier", type: through(gen)* t1: "type-identifier" } },
-    after "method-declaration" { receiver: "parameter-list" { has "parameter-declaration" { name: n2: "identifier", type: "pointer-type" { has through(gen)* t2: "type-identifier" } } } }
-} where n1.text not in ["_", "this", "self"] and n2.text not in ["_", "this", "self"] and n1.static_name != n2.static_name and t1.static_name = t2.static_name;
-emit m suppress comments("receiver-naming") from "go/revive/revive-directives";
-
-match m: "method-declaration" {
-    receiver: "parameter-list" { has "parameter-declaration" { name: n1: "identifier", type: "pointer-type" { has through(gen)* t1: "type-identifier" } } },
-    after "method-declaration" { receiver: "parameter-list" { has "parameter-declaration" { name: n2: "identifier", type: through(gen)* t2: "type-identifier" } } }
-} where n1.text not in ["_", "this", "self"] and n2.text not in ["_", "this", "self"] and n1.static_name != n2.static_name and t1.static_name = t2.static_name;
-emit m suppress comments("receiver-naming") from "go/revive/revive-directives";
-
-match m: "method-declaration" {
-    receiver: "parameter-list" { has "parameter-declaration" { name: n1: "identifier", type: "pointer-type" { has through(gen)* t1: "type-identifier" } } },
-    after "method-declaration" { receiver: "parameter-list" { has "parameter-declaration" { name: n2: "identifier", type: "pointer-type" { has through(gen)* t2: "type-identifier" } } } }
-} where n1.text not in ["_", "this", "self"] and n2.text not in ["_", "this", "self"] and n1.static_name != n2.static_name and t1.static_name = t2.static_name;
+    receiver: "parameter-list" {
+        has "parameter-declaration" {
+            name: n1: "identifier" where n1.text not in ["_", "this", "self"],
+            type: through(recv_type)* t1: "type-identifier"
+        }
+    }
+} where prior_count_in_file(t1.static_name) > prior_count_in_file((t1.static_name, n1.static_name));
 emit m suppress comments("receiver-naming") from "go/revive/revive-directives";

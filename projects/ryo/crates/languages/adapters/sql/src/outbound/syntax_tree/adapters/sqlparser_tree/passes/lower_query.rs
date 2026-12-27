@@ -1,10 +1,10 @@
 //! Query, CTE, SELECT, GROUP BY, HAVING, ORDER BY, and LIMIT AST lowering.
 
 use super::super::constants::{
-    DOT_STAR_SUFFIX, KW_AS, KW_ASC, KW_DESC, KW_FIRST, KW_GROUP, KW_HAVING, KW_LAST, KW_LIMIT,
-    KW_NULLS, KW_OFFSET, KW_ORDER, KW_USING, KW_WHERE, SET_EXCEPT, SET_EXCEPT_ALL,
-    SET_EXCEPT_DISTINCT, SET_INTERSECT, SET_INTERSECT_ALL, SET_INTERSECT_DISTINCT, SET_UNION,
-    SET_UNION_ALL, SET_UNION_DISTINCT, STAR_TEXT,
+    KW_AS, KW_ASC, KW_DESC, KW_FIRST, KW_GROUP, KW_HAVING, KW_LAST, KW_LIMIT, KW_NULLS, KW_OFFSET,
+    KW_ORDER, KW_USING, KW_WHERE, SET_EXCEPT, SET_EXCEPT_ALL, SET_EXCEPT_DISTINCT, SET_INTERSECT,
+    SET_INTERSECT_ALL, SET_INTERSECT_DISTINCT, SET_UNION, SET_UNION_ALL, SET_UNION_DISTINCT,
+    STAR_TEXT,
 };
 use super::super::types::{
     DecodedRange, NodeLink, SpanLookup, SqlLabel, SqlNode, SqlSlice, TokenLookback,
@@ -28,11 +28,11 @@ pub(super) struct QueryLowerer;
 
 impl QueryBridge for QueryLowerer {
     fn lower_query(ctx: &mut LowerCtx<'_>, query: &Query, role: Role) -> SqlNode {
-        lower_query(ctx, query, role)
+        build_query(ctx, query, role)
     }
 
     fn lower_order_by_list(ctx: &mut LowerCtx<'_>, exprs: &[OrderByExpr]) -> SqlNode {
-        lower_order_by_list(ctx, exprs)
+        build_order_by_list(ctx, exprs)
     }
 }
 
@@ -68,6 +68,11 @@ pub(super) fn lower_where_clause(ctx: &mut LowerCtx<'_>, expr: &Expr) -> SqlNode
 
 /// Lower a SQL `Query` (including optional `WITH`, body, `ORDER BY`, `LIMIT`).
 pub(super) fn lower_query(ctx: &mut LowerCtx<'_>, query: &Query, role: Role) -> SqlNode {
+    build_query(ctx, query, role)
+}
+
+/// Core implementation lowering a SQL `Query` into a `Node::Query` subtree.
+fn build_query(ctx: &mut LowerCtx<'_>, query: &Query, role: Role) -> SqlNode {
     let mut span = ctx.raw_span(query.span());
     let node = ctx.alloc_node(
         Node::Query,
@@ -163,94 +168,136 @@ fn lower_cte(ctx: &mut LowerCtx<'_>, cte: &Cte) -> SqlNode {
     node
 }
 
-/// Lower a `SetExpr` (`SELECT`, `SetOperation`, parenthesized `Query`, `VALUES`, etc.).
-fn lower_set_expr(ctx: &mut LowerCtx<'_>, expr: &SetExpr, role: Role) -> SqlNode {
-    match expr {
-        SetExpr::Select(select) => lower_select(ctx, select, role),
-        SetExpr::Query(inner) => {
-            let node = lower_query(ctx, inner, role);
-            let wrapped = ctx.wrap_parens(ctx.node_span(node));
-            ctx.set_span(node, wrapped);
-            node
-        }
-        SetExpr::SetOperation {
-            op,
-            set_quantifier,
-            left,
-            right,
-        } => {
-            let left_node = lower_set_expr(ctx, left, Role::Left);
-            let right_node = lower_set_expr(ctx, right, Role::Right);
-            let span = LowerCtx::union_spans(ctx.node_span(left_node), ctx.node_span(right_node));
-            let name = ctx.intern_label(set_operation_label(*op, *set_quantifier));
-            let node = ctx.alloc_node(
-                Node::SetOperation,
+/// Pending work item for iterative `SetExpr` lowering.
+enum SetExprStep<'a> {
+    /// Lower a `SetExpr` subtree under `role`.
+    Enter(&'a SetExpr, Role),
+    /// Combine the two lowered child nodes on `results` into a `Node::SetOperation`.
+    Combine {
+        /// Binary set operator.
+        op: SetOperator,
+        /// Quantifier (`ALL`, `DISTINCT`, etc.).
+        quantifier: SetQuantifier,
+        /// Structural role of the resulting node.
+        role: Role,
+    },
+}
+
+/// Lower a `SetExpr` (`SELECT`, `SetOperation`, parenthesized `Query`, `VALUES`, etc.) iteratively.
+fn lower_set_expr(ctx: &mut LowerCtx<'_>, root: &SetExpr, root_role: Role) -> SqlNode {
+    let mut stack = vec![SetExprStep::Enter(root, root_role)];
+    let mut results: Vec<SqlNode> = Vec::new();
+    while let Some(step) = stack.pop() {
+        match step {
+            SetExprStep::Combine {
+                op,
+                quantifier,
                 role,
-                span,
-                NodeOperator::Absent,
-                name,
-                DecodedRange::Absent,
-            );
-            ctx.attach_child(node, left_node);
-            ctx.attach_child(node, right_node);
-            node
-        }
-        SetExpr::Values(values) => {
-            let span = ctx.raw_span(values.span());
-            let node = ctx.alloc_node(
-                Node::Values,
-                role,
-                span,
-                NodeOperator::Absent,
-                DecodedRange::Absent,
-                DecodedRange::Absent,
-            );
-            for row in &values.rows {
-                for item in &row.content {
-                    let expr_node = lower_expr::lower_expr::<QueryLowerer>(ctx, item, Role::None);
-                    ctx.attach_child(node, expr_node);
-                }
+            } => {
+                let Some(right_node) = results.pop() else {
+                    continue;
+                };
+                let Some(left_node) = results.pop() else {
+                    results.push(right_node);
+                    continue;
+                };
+                let span =
+                    LowerCtx::union_spans(ctx.node_span(left_node), ctx.node_span(right_node));
+                let name = ctx.intern_label(set_operation_label(op, quantifier));
+                let node = ctx.alloc_node(
+                    Node::SetOperation,
+                    role,
+                    span,
+                    NodeOperator::Absent,
+                    name,
+                    DecodedRange::Absent,
+                );
+                ctx.attach_child(node, left_node);
+                ctx.attach_child(node, right_node);
+                results.push(node);
             }
-            node
-        }
-        SetExpr::Insert(stmt)
-        | SetExpr::Update(stmt)
-        | SetExpr::Delete(stmt)
-        | SetExpr::Merge(stmt) => {
-            let span = ctx.raw_span(stmt.span());
-            ctx.alloc_node(
-                Node::OtherStmt,
-                role,
-                span,
-                NodeOperator::Absent,
-                DecodedRange::Absent,
-                DecodedRange::Absent,
-            )
-        }
-        SetExpr::Table(table) => {
-            let span = table.table_name.as_ref().map_or(
-                ByteSpan {
-                    start: ctx.bom,
-                    end: ctx.bom,
-                },
-                |ident| ctx.raw_span(ident.span),
-            );
-            let name = table
-                .table_name
-                .as_ref()
-                .map_or(DecodedRange::Absent, |ident| {
-                    ctx.intern_text(SqlSlice(ident.value.as_str()))
-                });
-            ctx.alloc_node(
-                Node::TableRef,
-                role,
-                span,
-                NodeOperator::Absent,
-                name,
-                DecodedRange::Absent,
-            )
+            SetExprStep::Enter(expr, role) => match expr {
+                SetExpr::SetOperation {
+                    op,
+                    set_quantifier,
+                    left,
+                    right,
+                } => {
+                    stack.push(SetExprStep::Combine {
+                        op: *op,
+                        quantifier: *set_quantifier,
+                        role,
+                    });
+                    stack.push(SetExprStep::Enter(right, Role::Right));
+                    stack.push(SetExprStep::Enter(left, Role::Left));
+                }
+                SetExpr::Select(select) => results.push(lower_select(ctx, select, role)),
+                SetExpr::Query(inner) => {
+                    let node = build_query(ctx, inner, role);
+                    let wrapped = ctx.wrap_parens(ctx.node_span(node));
+                    ctx.set_span(node, wrapped);
+                    results.push(node);
+                }
+                SetExpr::Values(values) => results.push(lower_values(ctx, values, role)),
+                SetExpr::Insert(stmt)
+                | SetExpr::Update(stmt)
+                | SetExpr::Delete(stmt)
+                | SetExpr::Merge(stmt) => {
+                    let span = ctx.raw_span(stmt.span());
+                    results.push(ctx.alloc_node(
+                        Node::OtherStmt,
+                        role,
+                        span,
+                        NodeOperator::Absent,
+                        DecodedRange::Absent,
+                        DecodedRange::Absent,
+                    ));
+                }
+                SetExpr::Table(table) => {
+                    let span = table.table_name.as_ref().map_or(
+                        ByteSpan {
+                            start: ctx.bom,
+                            end: ctx.bom,
+                        },
+                        |ident| ctx.raw_span(ident.span),
+                    );
+                    let name = table
+                        .table_name
+                        .as_ref()
+                        .map_or(DecodedRange::Absent, |ident| {
+                            ctx.intern_text(SqlSlice(ident.value.as_str()))
+                        });
+                    results.push(ctx.alloc_node(
+                        Node::TableRef,
+                        role,
+                        span,
+                        NodeOperator::Absent,
+                        name,
+                        DecodedRange::Absent,
+                    ));
+                }
+            },
         }
     }
+    results.pop().unwrap_or(SqlNode(0_u32))
+}
+
+/// Lower a `VALUES (...)` row list into a `Node::Values` production.
+fn lower_values(ctx: &mut LowerCtx<'_>, values: &sqlparser::ast::Values, role: Role) -> SqlNode {
+    let span = ctx.raw_span(values.span());
+    let node = ctx.alloc_node(
+        Node::Values,
+        role,
+        span,
+        NodeOperator::Absent,
+        DecodedRange::Absent,
+        DecodedRange::Absent,
+    );
+    for item in values.rows.iter().flat_map(|row| row.content.iter()) {
+        let expr_node = lower_expr::lower_expr::<QueryLowerer>(ctx, item, Role::None);
+        ctx.attach_child(node, expr_node);
+    }
+    node
 }
 
 /// Canonical pure SQL set-operation label combining operator and quantifier.
@@ -280,10 +327,9 @@ const fn set_operation_label(op: SetOperator, quantifier: SetQuantifier) -> SqlL
             SetOperator::Except | SetOperator::Minus,
             SetQuantifier::Distinct | SetQuantifier::DistinctByName,
         ) => SqlLabel(SET_EXCEPT_DISTINCT),
-        (
-            SetOperator::Except | SetOperator::Minus,
-            SetQuantifier::None | SetQuantifier::ByName,
-        ) => SqlLabel(SET_EXCEPT),
+        (SetOperator::Except | SetOperator::Minus, SetQuantifier::None | SetQuantifier::ByName) => {
+            SqlLabel(SET_EXCEPT)
+        }
     }
 }
 
@@ -405,8 +451,7 @@ fn lower_select_item(ctx: &mut LowerCtx<'_>, item: &SelectItem) -> SqlNode {
             let span = LowerCtx::union_spans(ctx.raw_span(kind.span()), ctx.raw_span(opts.span()));
             let qualified = match kind {
                 SelectItemQualifiedWildcardKind::ObjectName(obj) => {
-                    let text = format!("{obj}{DOT_STAR_SUFFIX}");
-                    ctx.intern_text(SqlSlice(text.as_str()))
+                    ctx.intern_qualified_wildcard(obj)
                 }
                 SelectItemQualifiedWildcardKind::Expr(_) => DecodedRange::Absent,
             };
@@ -508,7 +553,7 @@ fn lower_group_by(ctx: &mut LowerCtx<'_>, group_by: &GroupByExpr) -> NodeLink {
 /// Lower an `ORDER BY` clause.
 fn lower_order_by(ctx: &mut LowerCtx<'_>, order_by: &OrderBy) -> SqlNode {
     match &order_by.kind {
-        OrderByKind::Expressions(exprs) => lower_order_by_list(ctx, exprs),
+        OrderByKind::Expressions(exprs) => build_order_by_list(ctx, exprs),
         OrderByKind::All(_) => {
             let span = ctx.raw_span(order_by.span());
             ctx.alloc_node(
@@ -524,7 +569,7 @@ fn lower_order_by(ctx: &mut LowerCtx<'_>, order_by: &OrderBy) -> SqlNode {
 }
 
 /// Lower a list of `OrderByExpr` items into an `OrderByClause`.
-pub(super) fn lower_order_by_list(ctx: &mut LowerCtx<'_>, exprs: &[OrderByExpr]) -> SqlNode {
+fn build_order_by_list(ctx: &mut LowerCtx<'_>, exprs: &[OrderByExpr]) -> SqlNode {
     let mut span = ByteSpan {
         start: ctx.bom,
         end: ctx.bom,

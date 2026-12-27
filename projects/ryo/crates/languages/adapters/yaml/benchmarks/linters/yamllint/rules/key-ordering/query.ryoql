@@ -1,5 +1,5 @@
 match p: "block-mapping-pair" | "flow-pair" {
     key: k: _,
-    after prev: "block-mapping-pair" | "flow-pair"
-} where p.static_name < max(prev.static_name);
+    exists after prev: "block-mapping-pair" | "flow-pair" where prev.static_name > p.static_name
+};
 emit keyed(k, p) suppress comments("key-ordering") from "yaml/yamllint/yamllint-directives";

@@ -15,7 +15,7 @@ fn caller_selected_measurements_reach_the_grouping_service() {
     let service = ryo_table::factory::new(
         Off,
         ryo_table::row_key::factory::new(recorder.clone()),
-        ryo_table::row_lookup::factory::new(Off, IndexSpare::default()),
+        ryo_table::row_lookup::factory::new(Off, IndexSpare::empty()),
     )
     .row_key();
     check_grouping(&service);
@@ -23,7 +23,7 @@ fn caller_selected_measurements_reach_the_grouping_service() {
         &ryo_table::factory::new(
             Off,
             ryo_table::row_key::factory::new(Off),
-            ryo_table::row_lookup::factory::new(Off, IndexSpare::default()),
+            ryo_table::row_lookup::factory::new(Off, IndexSpare::empty()),
         )
         .row_key(),
     );
@@ -44,8 +44,8 @@ fn borrowed_key_survives_source_reuse() {
 }
 
 fn check_grouping(service: &impl RowKeyServicePort) {
-    let mut order = RowBuffer::default();
-    let mut kept = RowBuffer::default();
+    let mut order = RowBuffer::empty();
+    let mut kept = RowBuffer::empty();
     let columns = [[3, 2, 3, 3], [4, 4, 4, 9]]
         .into_iter()
         .map(|col| col.into_iter().map(CellWord::from));

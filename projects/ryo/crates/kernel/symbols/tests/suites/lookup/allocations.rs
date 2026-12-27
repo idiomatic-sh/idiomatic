@@ -14,7 +14,7 @@ fn allocation_budget() {
         let lookup = ryo_symbols::lookup::factory::new(Off, history);
         ryo_symbols::factory::new(Off, lookup)
     };
-    let mut words = service.layer(&FrozenDictionary::default());
+    let mut words = service.layer(&FrozenDictionary::empty());
     for slot in 0_u32..1024 {
         let _id = service.intern(&mut words, slot.to_le_bytes().as_slice().into());
     }

@@ -69,7 +69,7 @@ impl Fillers for MissingCapabilities {
     }
 
     fn vocabulary(&self) -> WalkVocabulary {
-        WalkVocabulary::default()
+        WalkVocabulary::empty()
     }
 }
 

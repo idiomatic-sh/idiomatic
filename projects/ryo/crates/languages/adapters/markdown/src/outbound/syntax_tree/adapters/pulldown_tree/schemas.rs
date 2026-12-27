@@ -1,9 +1,10 @@
 //! Pure span, delimiter, and lexical helper conversions for `pulldown_tree`.
 
-use super::types::{AtxParts, FenceOpenParts, HtmlTagMatch, MdSource, SourcePos};
+use super::types::{AtxParts, FenceOpenParts, HtmlTagMatch, MdSource, OffsetOverflow, SourcePos};
 use crate::domain::syntax::types::{self as syntax_types, Kind};
 use crate::domain::tokens::types::Token;
 use pulldown_cmark::{HeadingLevel, LinkType};
+use ryo_language::connection::errors::WalkError;
 use ryo_language::{ByteSpan, KindBits, Offset};
 
 /// Half-open BOM-stripped byte range paired with the file's leading BOM offset.
@@ -30,12 +31,57 @@ impl From<SourceSpanSchema> for ByteSpan {
     }
 }
 
-/// Convert a BOM-stripped source byte position into a file-relative `Offset`.
+/// Validate that the complete original source length (including BOM) fits within `Offset`.
+#[inline]
+pub(super) fn validate_source_len(total_bytes: usize) -> Result<Offset, WalkError> {
+    match u32::try_from(total_bytes) {
+        Ok(len) => Ok(Offset::from(len)),
+        Err(_) => Err(WalkError::Library),
+    }
+}
+
+/// Convert a BOM-stripped source byte position into a checked BOM-shifted `Offset`.
+#[inline]
+pub(super) fn checked_offset(bom: Offset, pos: SourcePos) -> Result<Offset, OffsetOverflow> {
+    let Ok(local) = u32::try_from(pos.0) else {
+        return Err(OffsetOverflow);
+    };
+    match u32::from(bom).checked_add(local) {
+        Some(total) => Ok(Offset::from(total)),
+        None => Err(OffsetOverflow),
+    }
+}
+
+/// Convert a validated `usize` arena or text-buffer index into `u32` without silent saturation.
+#[inline]
+pub(super) fn checked_u32(value: usize) -> u32 {
+    if let Ok(narrow) = u32::try_from(value) {
+        narrow
+    } else {
+        let max_u32 = usize::try_from(u32::MAX).unwrap_or(usize::MAX);
+        assert!(
+            value <= max_u32,
+            "Markdown arena index {value} exceeded u32::MAX despite open_tree source-length check"
+        );
+        0_u32
+    }
+}
+
+/// Convert a BOM-stripped source byte position into a file-relative `Offset` after `validate_source_len`.
 #[inline]
 pub(super) fn file_offset(bom: Offset, pos: SourcePos) -> Offset {
-    let shift = u32::from(bom);
-    let raw = u32::try_from(pos.0).unwrap_or(u32::MAX);
-    Offset::from(raw.saturating_add(shift))
+    if let Ok(offset) = checked_offset(bom, pos) {
+        offset
+    } else {
+        let max_local = usize::try_from(u32::MAX - u32::from(bom)).unwrap_or(0_usize);
+        assert!(
+            pos.0 <= max_local,
+            "Markdown offset {} plus BOM {} exceeded u32::MAX despite open_tree length check",
+            pos.0,
+            u32::from(bom)
+        );
+        Offset::from(0_u32)
+    }
 }
 
 /// Convert a half-open `[start, end)` byte range in BOM-stripped source to a `ByteSpan`.
@@ -91,20 +137,19 @@ pub(super) fn trim_trailing_newlines(source: MdSource<'_>, start: usize, end: us
 pub(super) fn trim_trailing_blank_lines(source: MdSource<'_>, start: usize, end: usize) -> usize {
     let bytes = source.0.as_bytes();
     let mut cur = trim_trailing_newlines(source, start, end);
-    loop {
-        let mut line_start = cur;
-        while line_start > start && bytes.get(line_start.saturating_sub(1_usize)) != Some(&b'\n') {
-            line_start -= 1_usize;
-        }
-        let line = bytes.get(line_start..cur).unwrap_or_default();
-        if line_start > start
-            && line
-                .iter()
-                .all(|&byte| byte == b' ' || byte == b'\t' || byte == b'\r')
-        {
-            cur = trim_trailing_newlines(source, start, line_start);
-        } else {
-            break;
+    let mut probe = cur;
+    while probe > start {
+        let prev = probe.saturating_sub(1_usize);
+        match bytes.get(prev).copied() {
+            Some(b' ' | b'\t' | b'\r') => probe = prev,
+            Some(b'\n') => {
+                probe = prev;
+                if probe > start && bytes.get(probe.saturating_sub(1_usize)) == Some(&b'\r') {
+                    probe = probe.saturating_sub(1_usize);
+                }
+                cur = probe;
+            }
+            _ => break,
         }
     }
     cur
@@ -121,9 +166,7 @@ pub(super) fn normalize_label(raw: &str) -> String {
                 prev_space = true;
             }
         } else {
-            for lower in ch.to_lowercase() {
-                out.push(lower);
-            }
+            out.extend(ch.to_lowercase());
             prev_space = false;
         }
     }
@@ -220,7 +263,10 @@ pub(super) fn split_atx_heading(
     }
     let has_closing = hash_scan < tail
         && (hash_scan == open_end
-            || matches!(bytes.get(hash_scan.saturating_sub(1_usize)), Some(b' ' | b'\t')));
+            || matches!(
+                bytes.get(hash_scan.saturating_sub(1_usize)),
+                Some(b' ' | b'\t')
+            ));
 
     let (raw_content_end, close_start, close_end) = if has_closing {
         (hash_scan, hash_scan, tail)
@@ -235,7 +281,10 @@ pub(super) fn split_atx_heading(
     }
     let mut content_end = raw_content_end;
     while content_end > content_start
-        && matches!(bytes.get(content_end.saturating_sub(1_usize)), Some(b' ' | b'\t'))
+        && matches!(
+            bytes.get(content_end.saturating_sub(1_usize)),
+            Some(b' ' | b'\t')
+        )
     {
         content_end -= 1_usize;
     }
@@ -275,11 +324,7 @@ pub(super) fn find_setext_underline(
 }
 
 /// Split the opening line of a fenced code block starting at `start`.
-pub(super) fn split_fence_open(
-    source: MdSource<'_>,
-    start: usize,
-    end: usize,
-) -> FenceOpenParts {
+pub(super) fn split_fence_open(source: MdSource<'_>, start: usize, end: usize) -> FenceOpenParts {
     let bytes = source.0.as_bytes();
     let clamped_end = end.min(bytes.len());
     let mut line_end = start.min(clamped_end);
@@ -314,7 +359,10 @@ pub(super) fn split_fence_open(
     }
     let mut info_end = line_content_end;
     while info_end > info_start
-        && matches!(bytes.get(info_end.saturating_sub(1_usize)), Some(b' ' | b'\t'))
+        && matches!(
+            bytes.get(info_end.saturating_sub(1_usize)),
+            Some(b' ' | b'\t')
+        )
     {
         info_end -= 1_usize;
     }

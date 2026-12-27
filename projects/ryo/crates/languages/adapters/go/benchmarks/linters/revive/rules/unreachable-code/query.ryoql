@@ -6,7 +6,9 @@ emit t suppress comments("unreachable-code") from "go/revive/revive-directives";
 
 match t: "expression-statement" {
     has "call-expression" {
-        function: fn: "selector-expression" where fn.qualified_name in [
+        function: fn: "selector-expression" {
+            field: fld: "field-identifier" where fld.text in ["Exit", "Fatal", "Fatalf", "Fatalln"]
+        } where fn.qualified_name in [
             "os.Exit", "log.Fatal", "log.Fatalf", "log.Fatalln"
         ]
     },

@@ -5,13 +5,13 @@ use crate::cases::{self, Case, CaseName, Expect, Word};
 use crate::domain::syntax::types::JsonDialect;
 use jsonc_parser::common::Range;
 use ryo_language::walk::concepts::syntax_tree::schema::SiblingEdges;
-use ryo_language::{ByteSpan, Offset, TokenDemand};
+use ryo_language::{ByteSpan, Offset};
 
 #[derive(Clone, Copy, Debug)]
 enum Given {
     SpanWithBom,
     DialectOptions(JsonDialect),
-    CollectTokens(TokenDemand),
+    CollectTokens,
     SiblingEdges(usize, usize),
 }
 
@@ -50,10 +50,10 @@ const CASES: &[Case<Input, Value, Failure>] = &[
         expect: Expect::Value(Seen::AllowsComments(true)),
     },
     Case {
-        name: CaseName("with_tokens_enables_token_collection"),
+        name: CaseName("parse_disables_eager_token_collection"),
         word: Word::Succeeds,
-        input: || Given::CollectTokens(TokenDemand::WithTokens),
-        expect: Expect::Value(Seen::CollectsTokens(true)),
+        input: || Given::CollectTokens,
+        expect: Expect::Value(Seen::CollectsTokens(false)),
     },
     Case {
         name: CaseName("middle_sibling_has_both_edges"),
@@ -75,7 +75,7 @@ fn subject(input: Given) -> Seen {
         Given::DialectOptions(dialect) => {
             Seen::AllowsComments(schemas::parse_options(dialect).allow_comments)
         }
-        Given::CollectTokens(demand) => Seen::CollectsTokens(schemas::collect_options(demand).tokens),
+        Given::CollectTokens => Seen::CollectsTokens(schemas::collect_options().tokens),
         Given::SiblingEdges(index, len) => Seen::Edges(schemas::sibling_edges_at(index, len)),
     }
 }

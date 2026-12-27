@@ -9,3 +9,8 @@ expected = [
 name = "allows_ref_sibling_in_oas31"
 files = { "api.yaml" = "openapi: 3.1.0\ninfo:\n  title: T\n  version: '1.0'\n  description: D\npaths: {}\ncomponents:\n  schemas:\n    A:\n      type: string\n      description: A\n    B:\n      $ref: '#/components/schemas/A'\n      description: extra\n" }
 expected = []
+
+[[cases]]
+name = "ignores_root_level_ref_sibling_in_oas30"
+files = { "api.yaml" = "openapi: 3.0.3\n$ref: '#/components/schemas/A'\ninfo:\n  title: T\n  version: '1.0'\npaths: {}\n" }
+expected = []

@@ -1,5 +1,7 @@
 match c: "call-expression" {
-    function: fn: "selector-expression",
+    function: fn: "selector-expression" {
+        field: fld: "field-identifier" where fld.text in ["Sprintf", "Printf", "Errorf"]
+    },
     arguments: "argument-list" {
         count(has _) = 1,
         has s: "interpreted-string-literal" | "raw-string-literal"
@@ -9,7 +11,9 @@ match c: "call-expression" {
 emit fn suppress comments("unnecessary-format") from "go/revive/revive-directives";
 
 match c: "call-expression" {
-    function: fn: "selector-expression",
+    function: fn: "selector-expression" {
+        field: fld: "field-identifier" where fld.text = "Fprintf"
+    },
     arguments: "argument-list" {
         count(has _) = 2,
         last has s: "interpreted-string-literal" | "raw-string-literal"

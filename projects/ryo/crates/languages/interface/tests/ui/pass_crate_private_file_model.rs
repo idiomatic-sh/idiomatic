@@ -105,7 +105,7 @@ mod private_language {
         }
 
         fn vocabulary(&self) -> WalkVocabulary {
-            WalkVocabulary::default()
+            WalkVocabulary::empty()
         }
     }
 
@@ -211,7 +211,7 @@ mod private_language {
         }
 
         fn resolve(&self, _: &ProjectRequest<'_>) -> Result<Resolved<Self::Derived>, ProjectError> {
-            Ok(Resolved::default())
+            Ok(Resolved::empty())
         }
 
         ryo_relations::each_relation!(no_manifests);
@@ -219,7 +219,7 @@ mod private_language {
 
     pub fn connection() -> LanguageConnection<impl WalkEngineServicePort, impl LinkedServicePort> {
         let kit = Off;
-        let indexes = ryo_table::row_lookup::factory::new(kit.clone(), IndexSpare::default());
+        let indexes = ryo_table::row_lookup::factory::new(kit.clone(), IndexSpare::empty());
         let lookup = ryo_tree::tree_lookup::factory::new(
             kit.clone(),
             indexes,

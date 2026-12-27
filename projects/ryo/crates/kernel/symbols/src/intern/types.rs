@@ -3,13 +3,22 @@
 use crate::lookup::types::{FrozenDictionary, SymbolSlots, TextCount, TextId};
 use std::sync::{Arc, OnceLock};
 
+/// Writable suffix allocation owned by a live dictionary worker.
+#[derive(Debug)]
+pub(crate) enum OwnedSuffix {
+    /// No private writes since creation or clear.
+    Empty,
+    /// Private or shared packed suffix storing worker additions.
+    Allocated(Arc<SymbolSlots>),
+}
+
 /// Worker-owned additions over an immutable base.
 #[derive(Debug)]
 pub struct Dictionary {
     /// File origin retained by clear.
     pub(crate) base: FrozenDictionary,
     /// A read-only layer allocates its private suffix on its first write.
-    pub(crate) own: Option<Arc<SymbolSlots>>,
+    pub(crate) own: OwnedSuffix,
     /// Lazily memoized immutable view of the active suffix, populated on share.
     pub(crate) published: PublishedView,
     /// Read prefix until clear (includes worker seeds that the public base excludes).
@@ -19,8 +28,14 @@ pub struct Dictionary {
 }
 
 /// Lazily memoized immutable view of the active suffix. Debug reports initialization without traversing the retained view.
-#[derive(Default)]
 pub(crate) struct PublishedView(pub OnceLock<FrozenDictionary>);
+
+impl PublishedView {
+    /// Create an uninitialized published view slot.
+    pub(crate) const fn empty() -> Self {
+        Self(OnceLock::new())
+    }
+}
 
 /// Readable shared spelling prefix for a worker.
 #[derive(Debug)]
@@ -41,13 +56,21 @@ pub(super) enum SlotOperation {
 }
 
 /// Concatenated spelling bytes stored inside a [`DictionarySnapshot`].
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct DictionaryBytes(pub Vec<u8>);
 
 /// Contiguous buffer of interned text IDs written by batch interning.
 #[repr(transparent)]
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TextIds(pub Vec<TextId>);
+
+impl TextIds {
+    /// Create an empty text ID buffer.
+    #[must_use]
+    pub const fn empty() -> Self {
+        Self(Vec::new())
+    }
+}
 
 impl From<Vec<TextId>> for TextIds {
     fn from(value: Vec<TextId>) -> Self {

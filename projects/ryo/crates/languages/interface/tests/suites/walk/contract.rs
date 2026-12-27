@@ -21,11 +21,11 @@ use crate::visit_fixture::Bound;
 use crate::walk_fixture::FixtureWalk;
 use crate::{store_table, walk_fixture};
 use instrumentation::{Off, outcome_literal};
+use ryo_language::Demand;
 use ryo_language::connection::concepts::facts::interface::CatalogFillServicePort as _;
 use ryo_language::connection::concepts::facts::interface::NamedFillServicePort as _;
 use ryo_language::connection::concepts::typed_reader::interface::ConsumeServicePort;
 use ryo_language::walk::concepts::registrar::interface::RegistrarServicePort;
-use ryo_language::Demand;
 use ryo_relations::catalog::types::Relation;
 use ryo_relations::cells::interface::CellsServicePort as _;
 use ryo_relations::cells::types::{FileId, Value};
@@ -66,7 +66,7 @@ where
     R: TypedReader,
     C: NumberedConsumer,
 {
-    let mut syms = Symbols::default();
+    let mut syms = Symbols::empty();
     crate::visit_fixture::visit(
         reader,
         VisitRequest {
@@ -148,7 +148,16 @@ where
         F: FactSource,
     {
         let mut writer = self.store.write_filled(self.shapes[shape_idx]);
-        let ans = F::Fill::from((&mut *facts, &mut writer)).fill(relation, demand, file.fact_words);
+        let fill_writer = F::Fill::from((&mut *facts, &mut writer));
+        let ans = match demand {
+            Demand::Columns(columns) => {
+                fill_writer.fill_columns(relation, columns, file.fact_words)
+            }
+            Demand::Exists => fill_writer.fill_exists(relation, file.fact_words),
+            Demand::Key { column, key } => {
+                fill_writer.fill_key(relation, *column, *key, file.fact_words)
+            }
+        };
         assert_eq!(&ans, expected, "fill answer for {relation:?}");
         writer.filled().expect("validated fill")
     }
@@ -325,11 +334,8 @@ impl<T: Tables, F: FactSource> ConsumeServicePort for Bound<'_, PartialCheck<'_,
         let complete = facts.fills_are_complete();
         assert_eq!(complete, FillCompleteness::Incomplete, "marks incomplete");
         let mut writer = receiver.store.write_filled(receiver.shapes[0_usize]);
-        let ans = F::Fill::from((&mut *facts, &mut writer)).fill(
-            Relation::Function,
-            &Demand::Exists,
-            file.fact_words,
-        );
+        let ans = F::Fill::from((&mut *facts, &mut writer))
+            .fill_exists(Relation::Function, file.fact_words);
         match ans {
             FactAnswer::Partial(partial) => {
                 assert_eq!(partial.cause.as_ref(), "incomplete function scan", "cause");
@@ -487,7 +493,7 @@ fn check_registered_table(table: impl SymbolTable + Clone + Send + Sync + 'stati
                 notes: NoteRequest::Unwanted,
                 words: WordRequest::Wanted,
             },
-            &mut Symbols::default(),
+            &mut Symbols::empty(),
             &mut batch,
         )
         .expect("typed visit");

@@ -30,7 +30,8 @@ pub(crate) enum GoFileRecognition {
 
 impl From<NameText<'_>> for GoFileRecognition {
     fn from(path: NameText<'_>) -> Self {
-        if <&str>::from(path).ends_with(GO_EXTENSION) {
+        let raw: &str = path.into();
+        if raw.ends_with(GO_EXTENSION) {
             Self::GoSource
         } else {
             Self::Unsupported

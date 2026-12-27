@@ -2,20 +2,48 @@
 use super::constants::{self as words, Terminal};
 use super::types::{
     CaptureName, ElementClass, InlineFactValue, NodeProperty, OccurrenceTest, PatternAxis,
-    PatternError, WitnessSelection, WordSet, WrittenExtent,
+    PatternError, WitnessSelection, WordSet, WrittenClause, WrittenComparison, WrittenExtent,
+    WrittenExtractClause, WrittenExtractColumn, WrittenOrBranches, WrittenPattern,
+    WrittenSuppression,
 };
 use crate::query_tokens::schema::QueryCursor;
 use crate::query_tokens::types::{ByteOffset, QueryView, WordText};
 use ryo_relations::cells::types::Integer;
 
-/// Whether inline `where` accepts arbitrary fact predicates (nested shapes only;
-/// root `where` lowers those into clause-level `conditions`).
+/// Closed policy decision controlling whether a grammar construct is permitted.
 #[derive(Clone, Copy, PartialEq, Eq)]
-pub(super) enum InlineFactMode {
-    /// Inside a nested shape where clause-level `conditions` are unavailable.
-    Allowed,
-    /// At the root shape where clause-level `conditions` own general predicates.
-    ClauseOnly,
+pub(super) enum PolicyDecision {
+    /// Construct is permitted by this policy.
+    Permit,
+    /// Construct is forbidden by this policy.
+    Forbid,
+}
+
+/// Static compile-time policy controlling whether inline `where` accepts arbitrary fact predicates
+/// (nested shapes permit them; root `where` lowers them into clause-level `conditions`).
+pub(super) trait InlineFactPolicy: Copy {
+    /// Whether arbitrary inline facts and joins are permitted in this shape context.
+    const INLINE_FACTS: PolicyDecision;
+    /// Whether encountering a `capture` property stops subsequent inline property parsing.
+    const STOP_AFTER_CAPTURE: PolicyDecision;
+}
+
+/// Nested shape policy: permits inline fact predicates and joins.
+#[derive(Clone, Copy)]
+pub(super) struct AllowInlineFacts;
+
+impl InlineFactPolicy for AllowInlineFacts {
+    const INLINE_FACTS: PolicyDecision = PolicyDecision::Permit;
+    const STOP_AFTER_CAPTURE: PolicyDecision = PolicyDecision::Forbid;
+}
+
+/// Root shape policy: defers open fact predicates to clause-level `conditions`.
+#[derive(Clone, Copy)]
+pub(super) struct ClauseOnlyFacts;
+
+impl InlineFactPolicy for ClauseOnlyFacts {
+    const INLINE_FACTS: PolicyDecision = PolicyDecision::Forbid;
+    const STOP_AFTER_CAPTURE: PolicyDecision = PolicyDecision::Permit;
 }
 
 /// A single delimiter in the structural grammar.
@@ -57,8 +85,9 @@ pub(in crate::pattern) struct TrimmedSpace<'i>(pub(in crate::pattern) QueryView<
 
 impl<'i> From<&mut QueryCursor<'i>> for TrimmedSpace<'i> {
     fn from(cursor: &mut QueryCursor<'i>) -> Self {
-        let text = <&str>::from(cursor.original);
-        let rest = text.split_at(usize::from(cursor.position)).1.trim_start();
+        let text: &'i str = cursor.original.into();
+        let pos: usize = cursor.position.into();
+        let rest = text.split_at(pos).1.trim_start();
         cursor.position = (text.len() - rest.len()).into();
         Self(rest.into())
     }
@@ -200,17 +229,14 @@ impl From<DeclarationKind> for Terminal {
 /// Typed set-membership node property built from `in` / `not in`.
 pub(super) struct BuiltSetProperty(pub(super) NodeProperty);
 
-impl TryFrom<(WordText, Polarity, WordSet, InlineFactMode, ByteOffset)> for BuiltSetProperty {
+impl<P> TryFrom<(WordText, Polarity, WordSet, P, ByteOffset)> for BuiltSetProperty
+where
+    P: InlineFactPolicy,
+{
     type Error = ByteOffset;
 
     fn try_from(
-        (name, polarity, values, inline_facts, position): (
-            WordText,
-            Polarity,
-            WordSet,
-            InlineFactMode,
-            ByteOffset,
-        ),
+        (name, polarity, values, _, position): (WordText, Polarity, WordSet, P, ByteOffset),
     ) -> Result<Self, Self::Error> {
         let prop = match (name.as_ref(), polarity) {
             (n, Polarity::Negated) if n == words::OP.0 => NodeProperty::OpNotIn(values),
@@ -221,7 +247,7 @@ impl TryFrom<(WordText, Polarity, WordSet, InlineFactMode, ByteOffset)> for Buil
             (n, Polarity::Positive) if n == words::TEXT.0 || n == words::SOURCE.0 => {
                 NodeProperty::SourceIn(values)
             }
-            _ if inline_facts == InlineFactMode::Allowed => NodeProperty::Fact {
+            _ if P::INLINE_FACTS == PolicyDecision::Permit => NodeProperty::Fact {
                 property: name,
                 operator: match polarity {
                     Polarity::Negated => [words::NOT.0, words::IN.0].join(words::SPACE).into(),
@@ -242,13 +268,7 @@ impl TryFrom<(&str, AffixKind, Polarity, WordText, ByteOffset)> for BuiltAffixPr
     type Error = ByteOffset;
 
     fn try_from(
-        (name, kind, polarity, value, position): (
-            &str,
-            AffixKind,
-            Polarity,
-            WordText,
-            ByteOffset,
-        ),
+        (name, kind, polarity, value, position): (&str, AffixKind, Polarity, WordText, ByteOffset),
     ) -> Result<Self, Self::Error> {
         if name != words::TEXT.0 && name != words::SOURCE.0 {
             return Err(position);
@@ -290,17 +310,14 @@ impl TryFrom<(ClauseOutput, WrittenExtent, ByteOffset)> for BuiltClauseExtent {
 /// Typed node property built from an inline `(name, op, value)` predicate.
 pub(super) struct BuiltInlineProperty(pub(super) NodeProperty);
 
-impl TryFrom<(WordText, &str, WordText, InlineFactMode, ByteOffset)> for BuiltInlineProperty {
+impl<P> TryFrom<(WordText, &str, WordText, P, ByteOffset)> for BuiltInlineProperty
+where
+    P: InlineFactPolicy,
+{
     type Error = ByteOffset;
 
     fn try_from(
-        (name, op, value, inline_facts, position): (
-            WordText,
-            &str,
-            WordText,
-            InlineFactMode,
-            ByteOffset,
-        ),
+        (name, op, value, _, position): (WordText, &str, WordText, P, ByteOffset),
     ) -> Result<Self, Self::Error> {
         let is_eq = op == words::INLINE_EQ.0;
         let is_ne = op == words::INLINE_NE.0;
@@ -323,7 +340,7 @@ impl TryFrom<(WordText, &str, WordText, InlineFactMode, ByteOffset)> for BuiltIn
             NodeProperty::Op(value)
         } else if name.as_ref() == words::OP.0 && is_ne {
             NodeProperty::OpNotIn(WordSet::Literal(vec![value]))
-        } else if inline_facts != InlineFactMode::Allowed
+        } else if P::INLINE_FACTS != PolicyDecision::Permit
             || PropertyClass::from(name.as_ref()) == PropertyClass::Reserved
         {
             return Err(position);
@@ -448,7 +465,8 @@ impl TryFrom<(Vec<WordText>, ByteOffset)> for BuiltInlineComments {
     type Error = ByteOffset;
 
     fn try_from((args, position): (Vec<WordText>, ByteOffset)) -> Result<Self, Self::Error> {
-        let [rule, directive, entry] = match <[WordText; 3]>::try_from(args) {
+        let fixed: Result<[WordText; 3], Vec<WordText>> = args.try_into();
+        let [rule, directive, entry] = match fixed {
             Ok(items) => items,
             Err(err) => {
                 drop(err);
@@ -461,6 +479,149 @@ impl TryFrom<(Vec<WordText>, ByteOffset)> for BuiltInlineComments {
             entry,
         }))
     }
+}
+
+/// Whether a `where` clause has already recorded a `capture` property.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum CaptureSeen {
+    /// No `capture` property has been parsed yet.
+    Absent,
+    /// A `capture` property has already been parsed on this shape.
+    Present,
+}
+
+impl CaptureSeen {
+    /// Scan an initial property list once before entering the `where` loop.
+    pub(super) fn from_properties(properties: &[NodeProperty]) -> Self {
+        if properties
+            .iter()
+            .any(|prop| matches!(prop, NodeProperty::Capture(_)))
+        {
+            Self::Present
+        } else {
+            Self::Absent
+        }
+    }
+}
+
+/// Parsed trailing output attached to one `match` head (`extract`, `emit`, or `exclude`).
+pub(super) enum ClauseOutputSpec {
+    /// Stage-1 table extraction (`extract relation(cols...)`).
+    Extract {
+        /// Optional suppression attached to this extraction.
+        suppression: WrittenSuppression,
+        /// Target relation name.
+        relation: WordText,
+        /// Extracted column expressions.
+        columns: Vec<WrittenExtractColumn>,
+    },
+    /// Stage-1 diagnostic emission or exclusion (`emit` / `exclude`).
+    Match {
+        /// Emitted binding name.
+        emit: WordText,
+        /// Relative range extent.
+        extent: WrittenExtent,
+        /// Optional suppression attached to this clause.
+        suppression: WrittenSuppression,
+    },
+}
+
+/// Push one output clause by moving ownership of the shared match head (zero clones).
+pub(super) fn push_owned_output_spec(
+    spec: ClauseOutputSpec,
+    root: WrittenPattern,
+    conditions: Vec<WrittenComparison>,
+    or_groups: Vec<WrittenOrBranches>,
+    match_clauses: &mut Vec<WrittenClause>,
+    extract_clauses: &mut Vec<WrittenExtractClause>,
+) {
+    match spec {
+        ClauseOutputSpec::Extract {
+            suppression,
+            relation,
+            columns,
+        } => extract_clauses.push(WrittenExtractClause {
+            root,
+            conditions,
+            or_groups,
+            suppression,
+            relation,
+            columns,
+        }),
+        ClauseOutputSpec::Match {
+            emit,
+            extent,
+            suppression,
+        } => match_clauses.push(WrittenClause {
+            root,
+            emit,
+            extent,
+            conditions,
+            or_groups,
+            suppression,
+        }),
+    }
+}
+
+/// Push one extra output clause when a single `match` head fans out to multiple outputs.
+fn push_shared_output_spec(
+    spec: ClauseOutputSpec,
+    root: &WrittenPattern,
+    conditions: &[WrittenComparison],
+    or_groups: &[WrittenOrBranches],
+    match_clauses: &mut Vec<WrittenClause>,
+    extract_clauses: &mut Vec<WrittenExtractClause>,
+) {
+    push_owned_output_spec(
+        spec,
+        root.clone(),
+        conditions.to_vec(),
+        or_groups.to_vec(),
+        match_clauses,
+        extract_clauses,
+    );
+}
+
+/// Expand all trailing output specs for one `match` head, moving ownership into the final spec.
+pub(super) fn emit_output_specs(
+    mut specs: Vec<ClauseOutputSpec>,
+    root: WrittenPattern,
+    conditions: Vec<WrittenComparison>,
+    or_groups: Vec<WrittenOrBranches>,
+    match_clauses: &mut Vec<WrittenClause>,
+    extract_clauses: &mut Vec<WrittenExtractClause>,
+    error_pos: ByteOffset,
+) -> Result<(), PatternError> {
+    let Some(last_spec) = specs.pop() else {
+        return Err(error_pos.into());
+    };
+    for spec in specs {
+        push_shared_output_spec(
+            spec,
+            &root,
+            &conditions,
+            &or_groups,
+            match_clauses,
+            extract_clauses,
+        );
+    }
+    push_owned_output_spec(
+        last_spec,
+        root,
+        conditions,
+        or_groups,
+        match_clauses,
+        extract_clauses,
+    );
+    Ok(())
+}
+
+/// Outcome of probing an `emit` or `exclude` output keyword in a `match` clause.
+pub(super) enum OutputKeyword {
+    /// Neither `emit` nor `exclude` was present at the cursor.
+    Absent,
+    /// Matched `emit` or `exclude` keyword.
+    Present(ClauseOutput),
 }
 
 impl From<ByteOffset> for PatternError {

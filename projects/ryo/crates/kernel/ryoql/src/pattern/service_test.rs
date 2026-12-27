@@ -12,7 +12,7 @@ use instrumentation::Off;
 fn retains_nested_scopes_and_policy_arguments() {
     let parser = crate::factory::new(
         query_tokens::factory::new(Off),
-        PatternLibrary::default(),
+        PatternLibrary::empty(),
         Off,
     );
     check(&parser);
@@ -50,7 +50,7 @@ fn check(parser: &impl PatternServicePort) {
 fn property_binding_and_terminal_are_checked() {
     let parser = crate::factory::new(
         query_tokens::factory::new(Off),
-        PatternLibrary::default(),
+        PatternLibrary::empty(),
         Off,
     );
     let rule = parser
@@ -76,7 +76,7 @@ fn property_binding_and_terminal_are_checked() {
 
 #[test]
 fn imported_declarations_are_typed_and_single() {
-    let mut library = PatternLibrary::default();
+    let mut library = PatternLibrary::empty();
     for (name, text) in [
         ("broken", "pattern leaf = ;"),
         ("items", "pattern leaf = item;"),
@@ -117,7 +117,7 @@ fn imported_declarations_are_typed_and_single() {
 
 #[test]
 fn imported_comment_policy_is_a_closed_declaration() {
-    let mut library = PatternLibrary::default();
+    let mut library = PatternLibrary::empty();
     let _old = library.0.insert(
         "marks".to_owned().into(),
         r#"comments("(?P<same>mute)","(?P<name>.+)");"#.to_owned().into(),
@@ -136,7 +136,11 @@ fn imported_comment_policy_is_a_closed_declaration() {
 
 #[test]
 fn keyed_sibling_by_parses_only_on_after_and_before() {
-    let parser = super::factory::new(query_tokens::factory::new(Off), PatternLibrary::default(), Off);
+    let parser = super::factory::new(
+        query_tokens::factory::new(Off),
+        PatternLibrary::empty(),
+        Off,
+    );
     let ok = parser
         .parse("match p2: prop { last after p1: prop by static_name }; emit p2;".into())
         .expect("after by static_name");
@@ -159,13 +163,15 @@ fn keyed_sibling_by_parses_only_on_after_and_before() {
 
 #[test]
 fn const_aliases_parse_locally_and_from_imports() {
-    let mut library = PatternLibrary::default();
+    let mut library = PatternLibrary::empty();
     assert!(
         library
             .0
             .insert(
                 "pkg/frag".to_owned().into(),
-                r#"const IMMUTABLE = ["int", "str", "float", "bool",];"#.to_owned().into(),
+                r#"const IMMUTABLE = ["int", "str", "float", "bool",];"#
+                    .to_owned()
+                    .into(),
             )
             .is_none()
     );
@@ -189,13 +195,16 @@ fn const_aliases_parse_locally_and_from_imports() {
         r#"import pattern IMMUTABLE from "pkg/frag"; match x: a; emit x;"#,
     ] {
         let fault = parser.parse(bad.into()).expect_err("invalid const");
-        assert!(matches!(fault, PatternError::Rule(_) | PatternError::Module(..)));
+        assert!(matches!(
+            fault,
+            PatternError::Rule(_) | PatternError::Module(..)
+        ));
     }
 }
 
 #[test]
 fn disjunctive_pattern_bodies_and_inline_edge_alternatives_parse() {
-    let mut library = PatternLibrary::default();
+    let mut library = PatternLibrary::empty();
     assert!(
         library
             .0
@@ -232,7 +241,11 @@ fn disjunctive_pattern_bodies_and_inline_edge_alternatives_parse() {
 
 #[test]
 fn contains_self_parses_standalone_and_field_rooted() {
-    let parser = super::factory::new(query_tokens::factory::new(Off), PatternLibrary::default(), Off);
+    let parser = super::factory::new(
+        query_tokens::factory::new(Off),
+        PatternLibrary::empty(),
+        Off,
+    );
     let rule = parser
         .parse(
             "match f: func { body: contains_self outside(scope | fn_def) r: return, not exists contains_self outside(scope) throw }; emit r;"
@@ -249,7 +262,7 @@ fn contains_self_parses_standalone_and_field_rooted() {
 
 #[test]
 fn multi_branch_unfielded_and_predicated_steps_parse() {
-    let mut library = PatternLibrary::default();
+    let mut library = PatternLibrary::empty();
     assert!(
         library
             .0
@@ -282,7 +295,11 @@ fn multi_branch_unfielded_and_predicated_steps_parse() {
 
 #[test]
 fn inline_where_regex_matches_and_excludes_parse_in_not_exists() {
-    let parser = super::factory::new(query_tokens::factory::new(Off), PatternLibrary::default(), Off);
+    let parser = super::factory::new(
+        query_tokens::factory::new(Off),
+        PatternLibrary::empty(),
+        Off,
+    );
     let rule = parser
         .parse(
             r#"
@@ -298,14 +315,21 @@ fn inline_where_regex_matches_and_excludes_parse_in_not_exists() {
     assert_eq!(rule.first.root.edges[0].target.properties.len(), 2);
     assert_eq!(rule.first.root.edges[1].target.properties.len(), 2);
     let bad = parser
-        .parse("match o: obj { not exists has p: prop where p.static_name matches 400 }; emit o;".into())
+        .parse(
+            "match o: obj { not exists has p: prop where p.static_name matches 400 }; emit o;"
+                .into(),
+        )
         .expect_err("numeric rhs for matches");
     assert!(matches!(bad, PatternError::Rule(_)));
 }
 
 #[test]
 fn scalar_transforms_file_stream_calls_and_inline_joins_parse() {
-    let parser = super::factory::new(query_tokens::factory::new(Off), PatternLibrary::default(), Off);
+    let parser = super::factory::new(
+        query_tokens::factory::new(Off),
+        PatternLibrary::empty(),
+        Off,
+    );
     let rule = parser
         .parse(
             r#"
@@ -355,13 +379,15 @@ fn scalar_transforms_file_stream_calls_and_inline_joins_parse() {
 
 #[test]
 fn wave_c_syntax_parses_and_rejects_invalid_forms() {
-    let mut library = PatternLibrary::default();
+    let mut library = PatternLibrary::empty();
     assert!(
         library
             .0
             .insert(
                 "pkg/tuples".to_owned().into(),
-                r#"const PAIRS = [("img", "align"), ("td", "width",)];"#.to_owned().into(),
+                r#"const PAIRS = [("img", "align"), ("td", "width",)];"#
+                    .to_owned()
+                    .into(),
             )
             .is_none()
     );
@@ -424,6 +450,106 @@ fn wave_c_syntax_parses_and_rejects_invalid_forms() {
         r#"const BAD2 = [("a", "b"), ("x", "y", "z")]; match x: a; emit x;"#,
     ] {
         let err = parser.parse(bad.into()).expect_err(bad);
+        assert!(matches!(err, PatternError::Rule(_)), "{bad}");
+    }
+}
+
+#[test]
+fn params_extract_and_compare_clauses_parse_cleanly() {
+    let parser = super::factory::new(
+        query_tokens::factory::new(Off),
+        PatternLibrary::empty(),
+        Off,
+    );
+    let source = r#"
+        param min_len: number;
+        param prefix: text;
+        param allowed: list<text>;
+        param limits: list<number>;
+        const NAMES = $allowed;
+        match fn_node: fn_def { name: nm: ident, body: bd: block }
+        where nm.text starts_with $prefix
+          and nm.text in $allowed
+          and len(bd.text) >= $min_len;
+        extract funcs (file = fn_node.file, name = nm.text, body = bd.text, loc = fn_node.span);
+        compare left in funcs, right in funcs
+        where left.body = right.body
+          and left.file < right.file
+          and (left.name starts_with $prefix or right.name ends_with "_v2")
+          and not exists (excl in "pkg.ignored" where excl.name = left.name)
+          and exists (meta in "pkg.meta" where meta."item-key" = left.name)
+          and count(ref_row in "pkg.refs" distinct file where ref_row.target = left.name) > 1
+          and cyclic("pkg.edges", "src-col", "dst-col", left.name, right.name);
+        emit left.loc (other = right.file, label = concat(left.name, ":", capture(right.name, "^([a-z]+)")));
+    "#;
+    let program = parser.parse_program(source.into()).expect("parse program");
+    assert_eq!(program.params.len(), 4, "four declared params");
+    assert_eq!(
+        program.params[0].param_type,
+        super::types::ParamType::Number,
+        "number param"
+    );
+    assert_eq!(
+        program.params[1].param_type,
+        super::types::ParamType::Text,
+        "text param"
+    );
+    assert_eq!(
+        program.params[2].param_type,
+        super::types::ParamType::TextList,
+        "list<text> param"
+    );
+    assert_eq!(
+        program.params[3].param_type,
+        super::types::ParamType::NumberList,
+        "list<number> param"
+    );
+    assert_eq!(program.extract_clauses.len(), 1, "one extract clause");
+    assert_eq!(
+        program.extract_clauses[0].columns.len(),
+        4,
+        "four extracted columns"
+    );
+    assert_eq!(program.compare_clauses.len(), 1, "one compare clause");
+    let cmp = &program.compare_clauses[0];
+    assert_eq!(cmp.bindings.len(), 2, "two compare bindings");
+    assert_eq!(cmp.emit_alias.as_ref(), "left", "emit alias");
+    assert!(
+        matches!(
+            &cmp.emit_column,
+            super::types::WrittenEmitColumn::Explicit(col) if col.as_ref() == "loc"
+        ),
+        "explicit emit column"
+    );
+    assert_eq!(cmp.emit_fields.len(), 2, "two structured emit fields");
+
+    // Hosted-only compare query without any match clause parses cleanly, including negative numbers and number lists.
+    let hosted = r#"
+        compare row in "host.entries"
+        where row."min-bound" >= -10
+          and row.kind in [1, 2, 3]
+          and lower(strip_prefix(strip_suffix(row.label, ".rs"), "src/")) != "";
+        emit row;
+    "#;
+    let hosted_prog = parser.parse_program(hosted.into()).expect("hosted compare");
+    assert!(hosted_prog.match_clauses.is_empty(), "no match clauses");
+    assert!(hosted_prog.extract_clauses.is_empty(), "no extract clauses");
+    assert_eq!(hosted_prog.compare_clauses.len(), 1, "one hosted compare");
+    assert_eq!(
+        hosted_prog.compare_clauses[0].emit_column,
+        super::types::WrittenEmitColumn::Implicit,
+        "implicit emit column"
+    );
+
+    // Invalid param / compare forms are rejected.
+    for bad in [
+        "param x: unknown; match n: root; emit n;",
+        "param x: list<bool>; match n: root; emit n;",
+        "compare a in rel; ",
+        "compare a in rel where count(b in rel) = ; emit a;",
+        "",
+    ] {
+        let err = parser.parse_program(bad.into()).expect_err(bad);
         assert!(matches!(err, PatternError::Rule(_)), "{bad}");
     }
 }

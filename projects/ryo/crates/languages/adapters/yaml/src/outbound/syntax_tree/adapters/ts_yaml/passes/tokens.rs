@@ -1,7 +1,7 @@
 //! Lexical token projection, `KindMask` collection, and lazy `#` comment scanning for YAML.
 
 use super::super::schemas;
-use super::super::types::{MappedNode, SourceText, YamlGrammarTables};
+use super::super::types::{MappedNode, SourceText, WalkStep, YamlGrammarTables};
 use crate::domain::extras::types::Extra;
 use crate::domain::syntax::types::{self as syntax_types, Kind};
 use crate::domain::tokens::types::Token;
@@ -12,41 +12,48 @@ use ryo_language::walk::concepts::syntax_tree::schema::{
 use ryo_language::{ByteSpan, FieldCode, Flag, Offset};
 use tree_sitter::Node as TsNode;
 
-/// Build the exact `KindMask` of lexical tokens present in `root`.
+/// Build the exact `KindMask` of lexical tokens present in `root` using one reusable `TreeCursor`.
 pub(in super::super) fn collect_token_kinds(
     root: TsNode<'_>,
     source: SourceText<'_>,
     tables: &YamlGrammarTables,
 ) -> KindMask {
-    let mut mask = KindMask::default();
+    let mut mask = KindMask::EMPTY;
     if source.0.bytes().any(|byte| byte.is_ascii_whitespace()) {
         mask.extend([syntax_types::kind_bits(Kind::Extra(Extra::Ws))]);
     }
     let comment_id = tables.comment_kind_id.0;
-    let mut stack = vec![root];
-    while let Some(node) = stack.pop() {
-        let raw_id = node.kind_id();
-        if raw_id == comment_id {
-            mask.extend([syntax_types::kind_bits(Kind::Token(Token::Comment))]);
-            continue;
-        }
-        if !node.is_named() {
-            let tok = tables
-                .token_by_id
-                .get(usize::from(raw_id))
-                .copied()
-                .unwrap_or(Token::PunctLex);
-            mask.extend([syntax_types::kind_bits(Kind::Token(tok))]);
-            continue;
-        }
-        let mut cursor = node.walk();
-        if cursor.goto_first_child() {
-            loop {
-                stack.push(cursor.node());
-                if !cursor.goto_next_sibling() {
-                    break;
-                }
+    let mut cursor = root.walk();
+    let mut step = WalkStep::Descend;
+    loop {
+        if step == WalkStep::Descend {
+            let node = cursor.node();
+            let raw_id = node.kind_id();
+            if raw_id == comment_id {
+                mask.extend([syntax_types::kind_bits(Kind::Token(Token::Comment))]);
+                step = WalkStep::Advance;
+                continue;
             }
+            if !node.is_named() {
+                let tok = tables
+                    .token_by_id
+                    .get(usize::from(raw_id))
+                    .copied()
+                    .unwrap_or(Token::PunctLex);
+                mask.extend([syntax_types::kind_bits(Kind::Token(tok))]);
+                step = WalkStep::Advance;
+                continue;
+            }
+            if cursor.goto_first_child() {
+                continue;
+            }
+        }
+        if cursor.goto_next_sibling() {
+            step = WalkStep::Descend;
+        } else if cursor.goto_parent() {
+            step = WalkStep::Advance;
+        } else {
+            break;
         }
     }
     mask
@@ -117,43 +124,48 @@ pub(in super::super) fn collect_comments(
     bom: Offset,
     tables: &YamlGrammarTables,
 ) -> Box<[RawComment]> {
+    if !source.0.as_bytes().contains(&b'#') {
+        return Vec::new().into_boxed_slice();
+    }
     let comment_id = tables.comment_kind_id.0;
     let mut out = Vec::new();
-    let mut stack = vec![root];
-    while let Some(node) = stack.pop() {
-        if node.kind_id() == comment_id {
-            let start = node.start_byte();
-            let end = node.end_byte();
-            let raw = source.0.get(start..end).unwrap_or_default();
-            let body_start = if raw.starts_with('#') {
-                start.saturating_add(1_usize)
-            } else {
-                start
-            };
-            out.push(RawComment {
-                span: ByteSpan {
-                    start: schemas::to_offset(start, bom),
-                    end: schemas::to_offset(end, bom),
-                },
-                body: ByteSpan {
-                    start: schemas::to_offset(body_start, bom),
-                    end: schemas::to_offset(end, bom),
-                },
-            });
-            continue;
+    let mut cursor = root.walk();
+    let mut step = WalkStep::Descend;
+    loop {
+        if step == WalkStep::Descend {
+            let node = cursor.node();
+            if node.kind_id() == comment_id {
+                let start = node.start_byte();
+                let end = node.end_byte();
+                let raw = source.0.get(start..end).unwrap_or_default();
+                let body_start = if raw.starts_with('#') {
+                    start.saturating_add(1_usize)
+                } else {
+                    start
+                };
+                out.push(RawComment {
+                    span: ByteSpan {
+                        start: schemas::to_offset(start, bom),
+                        end: schemas::to_offset(end, bom),
+                    },
+                    body: ByteSpan {
+                        start: schemas::to_offset(body_start, bom),
+                        end: schemas::to_offset(end, bom),
+                    },
+                });
+                step = WalkStep::Advance;
+                continue;
+            }
+            if node.is_named() && cursor.goto_first_child() {
+                continue;
+            }
         }
-        let mut cursor = node.walk();
-        if cursor.goto_first_child() {
-            let base = stack.len();
-            loop {
-                stack.push(cursor.node());
-                if !cursor.goto_next_sibling() {
-                    break;
-                }
-            }
-            if let Some(pushed) = stack.get_mut(base..) {
-                pushed.reverse();
-            }
+        if cursor.goto_next_sibling() {
+            step = WalkStep::Descend;
+        } else if cursor.goto_parent() {
+            step = WalkStep::Advance;
+        } else {
+            break;
         }
     }
     out.into_boxed_slice()

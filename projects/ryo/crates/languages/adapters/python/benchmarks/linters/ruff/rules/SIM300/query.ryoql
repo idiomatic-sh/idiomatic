@@ -1,57 +1,32 @@
 match cmp: compare {
     count(comparators: _) = 1,
-    left: l: constant | tuple | list | dict | "bin-op" | "unary-op" | name | attribute,
-    comparators: r: _
+    left: l: constant,
+    comparators: r: except constant
 } where cmp.op in ["eqequal", "notequal", "less", "lessequal", "greater", "greaterequal"];
 emit cmp suppress comments("SIM300") from "python/ruff/noqa-directives";
 
 match cmp: compare {
     count(comparators: _) = 1,
-    left: l: except constant | tuple | list | dict | "bin-op" | "unary-op" | name | attribute
-};
-exclude cmp;
+    left: l: tuple | list | dict | "bin-op" | "unary-op" {
+        not exists contains except constant | tuple | list | dict | "bin-op" | "unary-op" | name | attribute,
+        not exists contains u: "unary-op" where u.op = "name-token",
+        not exists contains bad: name | attribute { not exists parent attribute } where bad.static_name excludes "\p{Lu}|\p{Lt}",
+        not exists contains bad2: name | attribute { not exists parent attribute } where bad2.static_name matches "\p{Ll}"
+    },
+    comparators: r: except constant
+} where cmp.op in ["eqequal", "notequal", "less", "lessequal", "greater", "greaterequal"]
+  and l.op != "name-token";
+emit cmp suppress comments("SIM300") from "python/ruff/noqa-directives";
 
 match cmp: compare {
     count(comparators: _) = 1,
-    left: l: "unary-op" where l.op = "name-token"
-};
-exclude cmp;
-
-match cmp: compare {
-    count(comparators: _) = 1,
-    left: l: name | attribute
-} where (l.static_name excludes "\p{Lu}|\p{Lt}" or l.static_name matches "\p{Ll}");
-exclude cmp;
-
-match cmp: compare {
-    count(comparators: _) = 1,
-    left: tuple | list | dict | "bin-op" | "unary-op" {
-        contains bad: except constant | tuple | list | dict | "bin-op" | "unary-op" | name | attribute
-    }
-};
-exclude cmp;
-
-match cmp: compare {
-    count(comparators: _) = 1,
-    left: tuple | list | dict | "bin-op" | "unary-op" {
-        contains bad: "unary-op" where bad.op = "name-token"
-    }
-};
-exclude cmp;
-
-match cmp: compare {
-    count(comparators: _) = 1,
-    left: tuple | list | dict | "bin-op" | "unary-op" {
-        contains bad: name | attribute { not exists parent attribute }
-    }
-} where (bad.static_name excludes "\p{Lu}|\p{Lt}" or bad.static_name matches "\p{Ll}");
-exclude cmp;
-
-match cmp: compare {
-    count(comparators: _) = 1,
-    comparators: r: constant
-};
-exclude cmp;
+    left: l: name | attribute,
+    comparators: r: except constant
+} where cmp.op in ["eqequal", "notequal", "less", "lessequal", "greater", "greaterequal"]
+  and l.static_name excludes "[a-z]"
+  and l.static_name excludes "\p{Ll}"
+  and l.static_name matches "\p{Lu}|\p{Lt}";
+emit cmp suppress comments("SIM300") from "python/ruff/noqa-directives";
 
 match cmp: compare {
     count(comparators: _) = 1,

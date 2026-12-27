@@ -38,7 +38,7 @@ impl ReplayCase<RecordingKit> for PatternReplay {
     fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
         ryo_ryoql::factory::new(
             query_tokens::factory::new(Off),
-            PatternLibrary::default(),
+            PatternLibrary::empty(),
             state.1.clone(),
         )
         .parse(state.0.as_str().into())

@@ -10,7 +10,6 @@ use ryo_language::FieldCode;
     Clone,
     Copy,
     Debug,
-    Default,
     PartialEq,
     Eq,
     Hash,
@@ -23,7 +22,6 @@ use ryo_language::FieldCode;
 #[repr(u16)]
 pub(crate) enum Field {
     /// The edge has no role: a token, or a child the TypeScript-ESTree node holds in no property.
-    #[default]
     None,
     /// `alternate`: the branch taken when the test fails, `c` of `a ? b : c` and the `else` of an `if`.
     Alternate,

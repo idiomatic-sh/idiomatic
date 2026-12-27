@@ -3,11 +3,60 @@
 use super::types::GreenView;
 use crate::domain::extras::types::Extra;
 use crate::domain::nodes::types::Node;
-use crate::domain::syntax::types::{Kind, Repaired};
+use crate::domain::syntax::types::{Kind, LexemeText, Repaired};
 use crate::domain::tokens::types::Token;
 use ra_ap_syntax::{NodeOrToken, SyntaxKind};
 use ryo_language::author::types::ValidatedSource;
 use ryo_language::{ByteSpan, Count, Flag, Offset};
+
+/// Borrowed direct child yielded while stepping through a Rowan green node.
+#[derive(Clone, Copy)]
+pub(super) enum GreenChild<'ast> {
+    /// Direct child grammar production.
+    Node {
+        /// Borrowed child green node view.
+        green: GreenView<'ast>,
+        /// Exact source byte length of the child node.
+        len: Offset,
+    },
+    /// Direct child lexical token.
+    Token {
+        /// Raw Rowan syntax kind of the token.
+        kind: SyntaxKind,
+        /// Exact source byte length of the token.
+        len: Offset,
+        /// Borrowed token text slice.
+        text: LexemeText<'ast>,
+    },
+}
+
+impl GreenChild<'_> {
+    /// Exact source byte length of this direct child element.
+    #[inline]
+    pub(super) const fn len(self) -> Offset {
+        match self {
+            Self::Node { len, .. } | Self::Token { len, .. } => len,
+        }
+    }
+}
+
+/// Return an exact-size forward iterator over direct Rowan green children.
+#[inline]
+pub(super) fn green_children(
+    green: GreenView<'_>,
+) -> impl ExactSizeIterator<Item = GreenChild<'_>> + '_ {
+    green.0.children().map(|child| match child {
+        NodeOrToken::Node(node) => GreenChild::Node {
+            green: GreenView(node),
+            len: Offset::from(u32::from(node.text_len())),
+        },
+        NodeOrToken::Token(tok) => GreenChild::Token {
+            kind: raw_kind(tok.kind().0),
+            len: Offset::from(u32::from(tok.text_len())),
+            text: LexemeText(tok.text()),
+        },
+    })
+}
 
 /// Wire-shape wrapper around a `ra_ap_syntax::SyntaxKind`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -383,13 +432,14 @@ impl From<KindSchema> for Kind {
 
 impl<'a> From<RepairedSourceSchema<'_, 'a>> for Repaired<'a> {
     fn from(schema: RepairedSourceSchema<'_, 'a>) -> Self {
-        Self::from((
+        (
             schema.source,
             ByteSpan {
                 start: Offset::from(0),
                 end: Offset::from(u32::try_from(usize::from(schema.length)).unwrap_or(u32::MAX)),
             },
-        ))
+        )
+            .into()
     }
 }
 
@@ -400,19 +450,27 @@ pub(super) fn repaired<'a>(source: &ValidatedSource<'a>, length: Count) -> Repai
 
 /// Check whether `root` contains any syntax error node or error token.
 pub(super) fn has_syntax_error(root: GreenView<'_>) -> Flag {
-    let mut stack = vec![root];
-    while let Some(green) = stack.pop() {
-        if raw_kind(green.0.kind().0) == SyntaxKind::ERROR {
-            return Flag::Raised;
-        }
-        for child in green.0.children() {
-            match child {
-                NodeOrToken::Node(node) => stack.push(GreenView(node)),
-                NodeOrToken::Token(tok) if raw_kind(tok.kind().0) == SyntaxKind::ERROR => {
+    if raw_kind(root.0.kind().0) == SyntaxKind::ERROR {
+        return Flag::Raised;
+    }
+    let mut stack = vec![green_children(root)];
+    while let Some(iter) = stack.last_mut() {
+        let Some(child) = iter.next() else {
+            drop(stack.pop());
+            continue;
+        };
+        match child {
+            GreenChild::Node { green, .. } => {
+                if raw_kind(green.0.kind().0) == SyntaxKind::ERROR {
                     return Flag::Raised;
                 }
-                NodeOrToken::Token(_) => {}
+                stack.push(green_children(green));
             }
+            GreenChild::Token {
+                kind: SyntaxKind::ERROR,
+                ..
+            } => return Flag::Raised,
+            GreenChild::Token { .. } => {}
         }
     }
     Flag::Lowered

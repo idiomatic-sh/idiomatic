@@ -5,8 +5,8 @@ match s: flow-sequence {
 emit l suppress comments("brackets") from "yaml/yamllint/yamllint-directives";
 
 match s: flow-sequence {
-    has l: token l-bracket,
-    has r: token r-bracket,
+    first has l: token l-bracket,
+    last has r: token r-bracket,
     not exists has flow-node,
     not exists has flow-pair
 } where len(trailing_gap(l)) > 0 and l.end_line = r.line;

@@ -1,7 +1,7 @@
 match cls: "class-def" {
     contains outside("class-def" | "function-def" | "async-function-def") d: name | attribute {
         parent element decorator
-    },
+    } where d.qualified_name = "dataclasses.dataclass",
     body: fn: "function-def" | "async-function-def" {
         args: arguments {
             contains defval: _ {
@@ -11,12 +11,12 @@ match cls: "class-def" {
             }
         }
     }
-} where fn.static_name = "__post_init__" and d.qualified_name = "dataclasses.dataclass";
+} where fn.static_name = "__post_init__";
 emit defval suppress comments("RUF033") from "python/ruff/noqa-directives";
 
 match cls: "class-def" {
     contains outside("class-def" | "function-def" | "async-function-def") call {
-        func: d: name | attribute,
+        func: d: name | attribute where d.qualified_name = "dataclasses.dataclass",
         parent element decorator
     },
     body: fn: "function-def" | "async-function-def" {
@@ -28,5 +28,5 @@ match cls: "class-def" {
             }
         }
     }
-} where fn.static_name = "__post_init__" and d.qualified_name = "dataclasses.dataclass";
+} where fn.static_name = "__post_init__";
 emit defval suppress comments("RUF033") from "python/ruff/noqa-directives";

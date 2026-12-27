@@ -107,7 +107,7 @@ fn shared_spelling_bytes_survive_independent_workers() {
 
     let common = TextBytes::from(b"common".as_slice());
     let reserved = TextBytes::from(b"reserved".as_slice());
-    let mut initial = symbols.layer(&FrozenDictionary::default());
+    let mut initial = symbols.layer(&FrozenDictionary::empty());
     let first = symbols.intern(&mut initial, common);
     let absent = symbols.reserve(&mut initial, reserved);
     let declared = symbols.freeze(initial);
@@ -169,7 +169,7 @@ fn shared_spelling_bytes_survive_independent_workers() {
 /// Compare each mutation against a linear slot list, then stop on the first stream error.
 fn exercise(service: &impl InternServicePort) {
     let mut model = LocalWords::default();
-    let mut words = service.layer(&FrozenDictionary::default());
+    let mut words = service.layer(&FrozenDictionary::empty());
     let value = TextBytes::from(&b"entry"[..]);
     for ordinary in [false, true, false, true] {
         let id = if ordinary {
@@ -182,7 +182,7 @@ fn exercise(service: &impl InternServicePort) {
         assert_eq!(service.text(&words, id), value);
     }
     let input = [Ok(b"fresh"), Ok(b"fresh"), Err("stop"), Ok(b"later")];
-    let mut ids = TextIds::default();
+    let mut ids = TextIds::empty();
     assert_eq!(service.intern_all(&mut words, input, &mut ids), Err("stop"));
     assert_eq!(ids.0.as_slice(), [TextId::from(3), TextId::from(3)]);
     assert_eq!(
@@ -209,7 +209,7 @@ fn the_selected_history_and_lookup_observe_distinct_operations() {
     let history = ryo_symbols::history::factory::new(history_events.clone());
     let lookup = ryo_symbols::lookup::factory::new(lookup_events.clone(), history);
     let symbols = ryo_symbols::factory::new(Off, lookup);
-    let mut first = symbols.layer(&FrozenDictionary::default());
+    let mut first = symbols.layer(&FrozenDictionary::empty());
     let _seed = symbols.intern(&mut first, b"seed".as_slice().into());
     let mut second = symbols.layer(&symbols.freeze(first));
     let text = b"branch".as_slice().into();

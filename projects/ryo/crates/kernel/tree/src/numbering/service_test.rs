@@ -31,7 +31,7 @@ fn a_new_grammar_bucket_keeps_writes_in_encounter_order() {
 }
 
 fn check(service: &mut impl NumberingServicePort) {
-    let mut columns = FileColumns::default();
+    let mut columns = FileColumns::empty();
     let node = vec![KindBits::from(1)];
     assert_ne!(columns.kind, node);
     service.enable_structure();

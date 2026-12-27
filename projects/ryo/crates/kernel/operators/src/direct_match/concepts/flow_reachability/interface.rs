@@ -2,7 +2,7 @@
 use ryo_language::connection::errors::WalkError;
 use ryo_language::walk::concepts::syntax_stream::schema::FileFlow;
 use ryo_language::{ByteSpan, Count};
-use ryo_ryoql::pattern::types::PathQuery;
+use ryo_plan::pattern_plan::types::BoundPathQuery;
 /// Evaluate a validated path predicate in a captured region.
 pub trait FlowReachabilityServicePort: Send + Sync {
     /// Return the owner range or the selected witness ranges.
@@ -12,7 +12,7 @@ pub trait FlowReachabilityServicePort: Send + Sync {
         &self,
         graph: &FileFlow,
         entry: Count,
-        query: &PathQuery,
+        query: &BoundPathQuery,
         owner: ByteSpan,
     ) -> Result<Vec<ByteSpan>, WalkError>;
 }

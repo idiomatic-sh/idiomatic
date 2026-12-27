@@ -221,8 +221,8 @@ match "ann-assign" {
         value: u: name | attribute,
         slice: tuple {
             count(elts: _) = 2,
-            elts: e0: constant | name | attribute,
-            elts: e1: constant | name | attribute
+            first elts: e0: constant | name | attribute,
+            last elts: e1: constant | name | attribute
         }
     },
     value: v: _

@@ -1,16 +1,23 @@
-//! Bind caller-selected workflows and register caller-selected language providers.
+//! Public SDK factories binding sealed compiled queries, providers, and caller-selected instrumentation.
 
+use crate::resources::query::run::compile::{CompiledMultiFileQuery, CompiledQuery};
 use crate::resources::query::run::composition as run_composition;
-use crate::resources::query::run::interface::RunEntryServicePort;
-use crate::resources::query::run::types::{ProviderDescriptor, ProviderRegistry};
-use instrumentation::Off;
-use ryo_engine::execute::interface::ExecuteServicePort;
-use ryo_query::inbound::use_cases::query::interface::QueryUseCase;
+use crate::resources::query::run::interface::{MultiFileRunEntryServicePort, RunEntryServicePort};
+use crate::resources::query::run::types::{
+    MultiFileRunConfig, ProviderDescriptor, ProviderRegistry, RunConfig,
+};
+use instrumentation::Instruments;
+use ryo_language::walk::concepts::policy::interface::PolicyServicePort;
+use ryo_language::walk::concepts::syntax_tree_provider::interface::SyntaxTreeProviderServicePort;
 
-/// Construct the SDK query-execution entry from a caller-selected query workflow.
+/// Construct the SDK query-execution entry from a sealed [`CompiledQuery`] and caller-selected [`RunConfig`].
 #[must_use = "use the query entry to execute structural batches"]
-pub fn new(operation: impl QueryUseCase) -> impl RunEntryServicePort {
-    run_composition::build(operation)
+pub fn new<P, I>(program: CompiledQuery<P>, config: RunConfig<I>) -> impl RunEntryServicePort
+where
+    P: SyntaxTreeProviderServicePort + PolicyServicePort + Send + Sync,
+    I: Instruments,
+{
+    run_composition::build_compiled(program, config)
 }
 
 /// Append a batch of caller-built provider descriptors onto `registry`.
@@ -25,7 +32,7 @@ fn append_connections(
 impl ProviderRegistry {
     /// Create an empty language provider registry.
     #[must_use = "register providers or build an SDK entry from the registry"]
-    pub const fn new() -> Self {
+    pub const fn empty() -> Self {
         Self {
             providers: Vec::new(),
         }
@@ -50,10 +57,31 @@ impl ProviderRegistry {
         Ok(append_connections(self, batch))
     }
 
-    /// Construct the plain SDK query-execution entry with `instrumentation::Off`.
+    /// Construct a sealed single-file / parallel / warm-cached SDK runner with caller-selected [`RunConfig`].
     #[must_use = "use the query entry to execute structural batches"]
-    pub fn build_runner(&self, engine: impl ExecuteServicePort) -> impl RunEntryServicePort {
-        let workflow = ryo_query::factory::new(engine, Off);
-        run_composition::build(workflow)
+    pub fn build_runner<P, I>(
+        &self,
+        program: CompiledQuery<P>,
+        config: RunConfig<I>,
+    ) -> impl RunEntryServicePort + use<P, I>
+    where
+        P: SyntaxTreeProviderServicePort + PolicyServicePort + Send + Sync,
+        I: Instruments,
+    {
+        run_composition::build_compiled(program, config)
+    }
+
+    /// Construct a sealed 2-stage multi-file SDK runner with caller-selected [`MultiFileRunConfig`].
+    #[must_use = "use the multi-file runner to execute Stage-1 matches/extracts and Stage-2 comparisons"]
+    pub fn build_multi_file_runner<P, I>(
+        &self,
+        program: CompiledMultiFileQuery<P>,
+        config: MultiFileRunConfig<I>,
+    ) -> impl MultiFileRunEntryServicePort + use<P, I>
+    where
+        P: SyntaxTreeProviderServicePort + PolicyServicePort + Send + Sync,
+        I: Instruments,
+    {
+        run_composition::build_compiled_multi_file(program, config)
     }
 }

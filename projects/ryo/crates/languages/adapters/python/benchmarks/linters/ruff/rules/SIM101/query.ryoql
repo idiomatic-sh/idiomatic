@@ -2,20 +2,20 @@ match b: "bool-op" {
     has op: token "name-token" where op.text = "or",
     values: c1: call {
         func: f1: name | attribute,
-        contains x1: except keyword {
-            not exists after _,
-            count(before except keyword) = 1,
-            not exists before keyword,
-            parent element "call-arguments"
-        }
-    },
-    values: c2: call {
-        func: f2: name | attribute,
-        contains x2: except keyword {
-            not exists after _,
-            count(before except keyword) = 1,
-            not exists before keyword,
-            parent element "call-arguments"
+        first has element "call-arguments" {
+            first has x1: except keyword {
+                not exists after _,
+                count(before except keyword) = 1,
+                not exists before keyword
+            }
+        },
+        first before c2: call {
+            func: f2: _,
+            first has element "call-arguments" {
+                count(has except keyword) = 2,
+                not exists has keyword,
+                first has x2: except keyword
+            }
         }
     }
 } where c2.field_index = c1.field_index + 1
@@ -28,20 +28,20 @@ match b: "bool-op" {
     has op: token "name-token" where op.text = "or",
     values: c0: call {
         func: f0: name | attribute,
-        contains x0: except keyword {
-            not exists after _,
-            count(before except keyword) = 1,
-            not exists before keyword,
-            parent element "call-arguments"
-        }
-    },
-    values: c1: call {
-        func: f1: name | attribute,
-        contains x1: except keyword {
-            not exists after _,
-            count(before except keyword) = 1,
-            not exists before keyword,
-            parent element "call-arguments"
+        first has element "call-arguments" {
+            first has x0: except keyword {
+                not exists after _,
+                count(before except keyword) = 1,
+                not exists before keyword
+            }
+        },
+        first before c1: call {
+            func: f1: _,
+            first has element "call-arguments" {
+                count(has except keyword) = 2,
+                not exists has keyword,
+                first has x1: except keyword
+            }
         }
     }
 } where c1.field_index = c0.field_index + 1

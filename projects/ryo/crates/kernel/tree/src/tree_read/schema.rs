@@ -8,16 +8,14 @@ type StorageIndex = usize;
 /// Start offset into the flattened kind-posting array.
 type PostingOffset = u32;
 /// Whether the flat per-kind CSR index matches the current `kind` column.
-#[derive(Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum PostingState {
     /// New elements were written since the last CSR build.
-    #[default]
     Stale,
     /// The CSR offsets and positions match every written element.
     Ready,
 }
 /// Flat per-kind compressed sparse row posting index reused across files.
-#[derive(Default)]
 pub(crate) struct KindPostings {
     /// Exclusive prefix sums per kind; bucket `k` spans `offsets[k]..offsets[k + 1]`.
     pub offsets: Vec<PostingOffset>,
@@ -25,6 +23,16 @@ pub(crate) struct KindPostings {
     pub positions: Vec<Position>,
     /// Synchronization state between `offsets`/`positions` and the `kind` column.
     pub state: PostingState,
+}
+impl KindPostings {
+    /// Initialize an empty stale CSR index.
+    pub(crate) fn empty() -> Self {
+        Self {
+            offsets: Vec::new(),
+            positions: Vec::new(),
+            state: PostingState::Stale,
+        }
+    }
 }
 /// Borrowed bytes of a written UTF-8 spelling.
 pub(crate) type Spelling<'a> = &'a str;
@@ -37,7 +45,6 @@ pub(crate) struct AttachedChild {
     pub root: Position,
 }
 /// Ordered position and range columns describing one file’s topology.
-#[derive(Default)]
 pub(crate) struct Topology {
     /// Lazily built posting list by source start offset.
     pub by_start: OnceLock<ColumnIndex>,
@@ -67,15 +74,52 @@ pub(crate) struct Topology {
     /// Nearest matching ancestor per set and position.
     pub enclosing: Vec<Vec<Position>>,
 }
+impl Topology {
+    /// Initialize empty topology columns.
+    pub(crate) fn empty() -> Self {
+        Self {
+            by_start: OnceLock::new(),
+            by_end: OnceLock::new(),
+            attached: OnceLock::new(),
+            parent: Vec::new(),
+            subtree_end: Vec::new(),
+            span: Vec::new(),
+            child_range: Vec::new(),
+            children: Vec::new(),
+            by_kind: KindPostings::empty(),
+            by_field: Vec::new(),
+            nodes: Count::ZERO,
+            implied: ImpliedPositions::empty(),
+            enclosing: Vec::new(),
+        }
+    }
+}
+
+/// Most recently recorded implied element position.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum LatestImplied {
+    /// No implied elements have been recorded in this file.
+    None,
+    /// Highest implied element position recorded so far.
+    At(Position),
+}
 
 /// A parser appends inferred node positions in ascending order. Keeping the
 /// latest position directly lets all later ordinary elements skip the search.
-#[derive(Default)]
 pub(crate) struct ImpliedPositions {
     /// The last inferred element, including the single-element case.
-    pub latest: Option<Position>,
+    pub latest: LatestImplied,
     /// Earlier inferred positions in source order.
     pub previous: Vec<Position>,
+}
+impl ImpliedPositions {
+    /// Initialize empty implied position storage.
+    pub(crate) fn empty() -> Self {
+        Self {
+            latest: LatestImplied::None,
+            previous: Vec::new(),
+        }
+    }
 }
 
 /// Native representation of one static diagnostic spelling.
@@ -107,10 +151,18 @@ pub(crate) struct TextRecord<Key> {
 }
 
 /// Sparse text for numbered tokens and for the single segment currently being parsed.
-#[derive(Default)]
 pub(crate) struct DecodedTokens {
     /// Positions that can already be read, in ascending element order.
     pub ready: Vec<TextRecord<Position>>,
     /// Relative token positions in the single segment currently being written.
     pub pending: Vec<TextRecord<Position>>,
+}
+impl DecodedTokens {
+    /// Initialize empty decoded token storage.
+    pub(crate) fn empty() -> Self {
+        Self {
+            ready: Vec::new(),
+            pending: Vec::new(),
+        }
+    }
 }

@@ -1,25 +1,26 @@
 //! Profiled `WalkPassServicePort` implementation driving zero-copy preorder matching.
 
+mod lines;
+mod post_walk;
+mod profile;
+mod visit;
+
 use super::interface::{WalkPassServicePort, WalkPassSessionServicePort};
-use super::types::{PassClock, PassNodeSession, PassStamp, SpatialMask, SpatialSpan, WalkPassInput};
+use super::types::{
+    PassClock, PassNodeSession, PassStamp, SpatialMask, SpatialSpan, WalkPassInput,
+};
 use crate::direct_match::concepts::matcher::interface::MatcherSessionServicePort;
-use crate::direct_match::concepts::matcher::types::{NodeStep, RootTokenCache};
-use crate::direct_match::concepts::screener::constants::{KF_ACTIVE, KF_CACHE_TOKS, KF_DESCEND};
+use crate::direct_match::concepts::screener::constants::{KF_ACTIVE, KF_DESCEND};
 use crate::direct_match::concepts::screener::interface::{
     ScreenerServicePort, ScreenerTableSessionServicePort as _,
 };
 use crate::direct_match::concepts::screener::types::{ExcludePlan, TokenRootPlan};
-use crate::direct_match::concepts::token_roots::interface::{
-    TokenRootHit, TokenRootInput, TokenRootsServicePort, TokenRootsSessionServicePort as _,
-};
-use crate::direct_match::concepts::trie_dispatch::interface::{
-    TrieDispatchInput, TrieDispatchSessionServicePort,
-};
+use crate::direct_match::concepts::token_roots::interface::{TokenRootHit, TokenRootsServicePort};
+use crate::direct_match::concepts::trie_dispatch::interface::TrieDispatchSessionServicePort;
 use crate::direct_match::concepts::vm_ir::schema::{TRIE_EMPTY, TrieId};
 use crate::direct_match::schema::{
-    AncKindsRef, BoundSlot, ClauseId, DirectBoundNode, DirectHit, DirectProgram, ExecutionProfile,
-    FileContext, FileScreenFlags, KindFlagBits, MatcherBreakdown, MatcherTiming, Nanos,
-    NodeIdentity, RuleOrdinal, SourceBytes, StructuralHit,
+    BitWord, ClauseId, DirectHit, DirectProgram, FileContext, FileScreenFlags, KindFlagBits,
+    MatcherBreakdown, Nanos, RuleOrdinal, SourceBytes, StructuralHit,
 };
 use crate::direct_walk::schema::AncestorFrame;
 use crate::walk_runner::types::{ActiveDispatch, WalkPhase, WalkProfile};
@@ -32,18 +33,80 @@ use ryo_language::walk::concepts::syntax_tree::schema::{
     KindMask, NodeFacts, NodeInterest, TokenSelection, WalkDecision,
 };
 use ryo_language::{ByteSpan, Count, Flag, KindBits};
-use ryo_plan::pattern_plan::types::LineSpatialFilter;
 use std::mem;
 
-mod lines;
-
+/// Test whether an ASCII byte is present in a 128-bit ASCII bitset.
 #[inline]
-fn slice_span(src: SourceBytes<'_>, sp: ByteSpan) -> Result<SourceBytes<'_>, WalkError> {
-    let lo = usize::try_from(sp.start.0).map_err(|_| WalkError::Library)?;
-    let hi = usize::try_from(sp.end.0).map_err(|_| WalkError::Library)?;
+fn ascii_mask_contains(mask: &[u64; 2], byte: u8) -> Flag {
+    if byte < 128 {
+        let word_idx = usize::from(byte >> 6_u8);
+        if let Some(&word) = mask.get(word_idx)
+            && (word & (1_u64 << (byte & 63_u8))) != 0
+        {
+            return Flag::Raised;
+        }
+    }
+    Flag::Lowered
+}
+
+/// Test whether `node_span` encloses any Phase-1 hit belonging to `rule`.
+#[inline]
+fn span_contains_any_rule_hit(
+    node_span: ByteSpan,
+    rule: RuleOrdinal,
+    rule_hits: &[(RuleOrdinal, ByteSpan)],
+) -> Flag {
+    let idx = rule_hits.partition_point(|&(hit_rule, span)| {
+        hit_rule.0 < rule.0 || (hit_rule.0 == rule.0 && span.start < node_span.start)
+    });
+    for &(hit_rule, span) in rule_hits.get(idx..).unwrap_or_default() {
+        if hit_rule.0 != rule.0 || span.start > node_span.end {
+            break;
+        }
+        if span.end <= node_span.end {
+            return Flag::Raised;
+        }
+    }
+    Flag::Lowered
+}
+
+/// Test whether `node_span` encloses any sorted byte span in `tok_spans`.
+#[inline]
+fn span_contains_any_tok(node_span: ByteSpan, tok_spans: &[ByteSpan]) -> Flag {
+    let Some(first) = tok_spans.first() else {
+        return Flag::Lowered;
+    };
+    let Some(last) = tok_spans.last() else {
+        return Flag::Lowered;
+    };
+    if node_span.end < first.start || node_span.start > last.end {
+        return Flag::Lowered;
+    }
+    let idx = tok_spans.partition_point(|span| span.start < node_span.start);
+    for &span in tok_spans.get(idx..).unwrap_or_default() {
+        if span.start > node_span.end {
+            break;
+        }
+        if span.end <= node_span.end {
+            return Flag::Raised;
+        }
+    }
+    Flag::Lowered
+}
+
+/// Slice a byte span out of `src`, returning `WalkError::Library` if out of bounds.
+#[inline]
+fn slice_span(src: SourceBytes<'_>, span: ByteSpan) -> Result<SourceBytes<'_>, WalkError> {
+    let Ok(lo) = usize::try_from(span.start.0) else {
+        return Err(WalkError::Library);
+    };
+    let Ok(hi) = usize::try_from(span.end.0) else {
+        return Err(WalkError::Library);
+    };
     src.0.get(lo..hi).map(SourceBytes).ok_or(WalkError::Library)
 }
 
+/// Test whether a trie node identifier is the empty sentinel.
 #[inline]
 const fn trie_is_empty(id: TrieId) -> Flag {
     if id.0 == TRIE_EMPTY.0 {
@@ -53,131 +116,62 @@ const fn trie_is_empty(id: TrieId) -> Flag {
     }
 }
 
+/// Test whether a trie node has any admitted clause reachable in `trie_live`.
 #[inline]
-fn bump_idx(v: &mut Vec<Count>, idx: Count, delta: Count) {
-    if v.len() <= idx.0 {
-        v.resize(idx.0 + 1, Count(0));
-    }
-    if let Some(slot) = v.get_mut(idx.0) {
-        slot.0 += delta.0;
+fn trie_is_live(trie_live: &[BitWord], id: TrieId) -> Flag {
+    let Ok(idx) = usize::try_from(id.0) else {
+        return Flag::Lowered;
+    };
+    let Some(word) = trie_live.get(idx >> 6_u32) else {
+        return Flag::Lowered;
+    };
+    if (word.0 & (1_u64 << (idx & 63))) != 0 {
+        Flag::Raised
+    } else {
+        Flag::Lowered
     }
 }
 
+/// Maximum retained capacity for reusable line-start offsets across files.
+const LINE_STARTS_RETAIN_CAP: usize = 512;
+/// Maximum retained capacity for accumulated per-pass structural hits.
+const HITS_RETAIN_CAP: usize = 64;
+/// Maximum retained capacity for the active preorder ancestor stack.
+const ANCESTORS_RETAIN_CAP: usize = 64;
+/// Maximum retained capacity for collected spatial spans per pass.
+const SPATIAL_SPANS_RETAIN_CAP: usize = 256;
+
+/// Whether a visited node's span intersects any prechecked active token-root span.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum TokenSpanMatch {
+    /// No active token-root span overlaps this node.
+    None,
+    /// At least one active token-root span falls within this node.
+    Overlaps,
+}
+
+/// Map node kind flags and token-root overlap state to an `ActiveDispatch` mode.
 #[inline]
-fn record_match_done(
-    prof: &mut ExecutionProfile,
-    dt: Nanos,
-    kidx: Count,
-    rule: RuleOrdinal,
-    cid: ClauseId,
-) {
-    prof.walk.match_root_ns += dt.0;
-    if prof.per_kind_match_ns.len() <= kidx.0 {
-        prof.per_kind_match_ns.resize(kidx.0 + 1, 0);
-    }
-    if let Some(s) = prof.per_kind_match_ns.get_mut(kidx.0) {
-        *s += dt.0;
-    }
-    if let Some(s) = prof.per_rule_ns.get_mut(rule.0) {
-        *s += dt.0;
-    }
-    if let Some(s) = prof.per_clause_ns.get_mut(cid.0) {
-        *s += dt.0;
+const fn classify_dispatch(kf: KindFlagBits, tok_match: TokenSpanMatch) -> ActiveDispatch {
+    match ((kf.0 & KF_ACTIVE) != 0, tok_match) {
+        (true, TokenSpanMatch::Overlaps) => ActiveDispatch::Both,
+        (true, TokenSpanMatch::None) => ActiveDispatch::NodeOnly,
+        (false, TokenSpanMatch::Overlaps) => ActiveDispatch::TokenOnly,
+        (false, TokenSpanMatch::None) => ActiveDispatch::ProfileOnly,
     }
 }
 
-#[inline]
-fn record_gate_ns(prof: &mut ExecutionProfile, kidx: Count, gate: Nanos) {
-    prof.walk.hot_gate_ns += gate.0;
-    if prof.per_kind_gate_ns.len() <= kidx.0 {
-        prof.per_kind_gate_ns.resize(kidx.0 + 1, 0);
-    }
-    if let Some(s) = prof.per_kind_gate_ns.get_mut(kidx.0) {
-        *s += gate.0;
-    }
-}
-
-#[inline]
-fn record_dispatch(prof: &mut ExecutionProfile, kidx: Count, rule: RuleOrdinal, cid: ClauseId) {
-    prof.anchor_dispatches.0 += 1;
-    bump_idx(&mut prof.per_kind_dispatches, kidx, Count(1));
-    bump_idx(&mut prof.per_rule_dispatches, Count(rule.0), Count(1));
-    bump_idx(&mut prof.per_clause_dispatches, Count(cid.0), Count(1));
-}
-
-#[inline]
-fn record_direct_hit<Node>(
-    hits: &mut Vec<StructuralHit<Node>>,
-    profile: &mut WalkProfile<'_>,
-    cid: ClauseId,
-    rule: RuleOrdinal,
-    node: Node,
-    facts: NodeFacts,
-) {
-    hits.push(StructuralHit {
-        clause: cid,
-        bindings: vec![BoundSlot {
-            slot: Count(0),
-            id: NodeIdentity {
-                start: facts.span.start,
-                end: facts.span.end,
-                kind: facts.kind,
-            },
-            start: facts.span.start,
-            end: facts.span.end,
-            field_index: Count(0),
-            node: DirectBoundNode::Node(node),
-            anc_ref: AncKindsRef::None,
-        }],
-        anc_kinds: Vec::new(),
-    });
-    if let WalkProfile::Profiled(prof) = profile {
-        record_hits(prof, rule, cid, Count(1));
-    }
-}
-
-#[inline]
-fn record_hits(prof: &mut ExecutionProfile, rule: RuleOrdinal, cid: ClauseId, added: Count) {
-    if added.0 > 0 {
-        prof.structural_hits.0 += added.0;
-        bump_idx(&mut prof.per_rule_hits, Count(rule.0), added);
-        bump_idx(&mut prof.per_clause_hits, Count(cid.0), added);
-    }
-}
-
-#[inline]
-fn clock_timing(clock: &mut PassClock) -> MatcherTiming<'_> {
-    match clock {
-        PassClock::Unobserved => MatcherTiming::Unobserved,
-        PassClock::Recorded(bd) => MatcherTiming::Active(bd),
-    }
-}
-
-#[inline]
-fn merge_breakdown(dst: &mut MatcherBreakdown, src: MatcherBreakdown) {
-    dst.local_ns += src.local_ns;
-    dst.child_ns += src.child_ns;
-    dst.desc_ns += src.desc_ns;
-    dst.anc_ns += src.anc_ns;
-    dst.sib_ns += src.sib_ns;
-    dst.keyed_sib_ns += src.keyed_sib_ns;
-}
-
-#[inline]
-fn classify_dispatch(has_n: Flag, chk_t: Flag) -> ActiveDispatch {
-    match (has_n, chk_t) {
-        (Flag::Raised, Flag::Raised) => ActiveDispatch::Both,
-        (Flag::Raised, Flag::Lowered) => ActiveDispatch::NodeOnly,
-        (Flag::Lowered, Flag::Raised) => ActiveDispatch::TokenOnly,
-        (Flag::Lowered, Flag::Lowered) => ActiveDispatch::ProfileOnly,
-    }
-}
-
+/// Stateful per-worker walk-pass service holding screener, token-roots, and scratch buffers.
 pub(super) struct WalkPassService<Sc, Tr, I> {
+    /// File and tree-level screener service.
     screener: Sc,
+    /// Token-root prefilter and evaluator service.
     token_roots: Tr,
+    /// Performance instrumentation recorder.
     instruments: I,
+    /// Reusable per-file line-start byte offset cache.
     line_starts: Vec<Count>,
+    /// Reusable candidate clause buffer populated by trie dispatch.
     candidates: Vec<ClauseId>,
 }
 
@@ -187,6 +181,7 @@ where
     Tr: TokenRootsServicePort,
     I: Instruments,
 {
+    /// Construct a new walk-pass service bound to `screener`, `token_roots`, and `instruments`.
     pub(super) fn new(screener: Sc, token_roots: Tr, instruments: I) -> Self {
         Self {
             screener,
@@ -197,6 +192,24 @@ where
         }
     }
 
+    /// Resolve descent flags for syntax kinds outside the dense `kind_flags` table.
+    #[cold]
+    #[inline(never)]
+    fn kind_flag_unknown(&self, kidx: usize) -> KindFlagBits {
+        let flags = self.screener.file_flags();
+        let desc_bit = if kidx < 1024 {
+            flags
+                .file_descend
+                .0
+                .get(kidx >> 6_u32)
+                .is_some_and(|&word| (word & (1_u64 << (kidx & 63))) != 0)
+        } else {
+            flags.descend_unknown == Flag::Raised
+        };
+        KindFlagBits(if desc_bit { KF_DESCEND } else { 0_u8 })
+    }
+
+    /// Look up the combined activity/descent flags for `kind`.
     #[inline]
     fn kind_flag(&self, kind: KindBits) -> KindFlagBits {
         let kidx = usize::from(u16::from(kind));
@@ -204,22 +217,17 @@ where
         if let Some(&kf) = active.kind_flags.get(kidx) {
             return kf;
         }
-        let flags = self.screener.file_flags();
-        let desc_bit = if kidx < 1024 {
-            (flags.file_descend.0[kidx >> 6_u32] & (1_u64 << (kidx & 63))) != 0
-        } else {
-            flags.descend_unknown == Flag::Raised
-        };
-        KindFlagBits(if desc_bit { KF_DESCEND } else { 0_u8 })
+        self.kind_flag_unknown(kidx)
     }
 
+    /// Test whether clause `cid` is currently admitted in the active bitset.
     #[inline]
     fn clause_bit_set(&self, cid: ClauseId) -> Flag {
         let active = self.screener.active_view();
         if active
             .admitted_bits
             .get(cid.0 >> 6_u32)
-            .is_some_and(|w| (w.0 & (1_u64 << (cid.0 & 63))) != 0)
+            .is_some_and(|word| (word.0 & (1_u64 << (cid.0 & 63))) != 0)
         {
             Flag::Raised
         } else {
@@ -227,6 +235,7 @@ where
         }
     }
 
+    /// Capture a nanosecond timestamp when `profile` is `WalkProfile::Profiled`.
     #[inline]
     fn stamp(&self, profile: &WalkProfile<'_>) -> PassStamp {
         match profile {
@@ -260,9 +269,10 @@ where
         file: FileContext<'_>,
         src: SourceBytes<'_>,
     ) -> Flag {
-        self.instruments.measure(PointName::from(module_path!()), || {
-            self.screener.screen_file(program, file, src)
-        })
+        self.instruments
+            .measure(PointName::from(module_path!()), || {
+                self.screener.screen_file(program, file, src)
+            })
     }
 
     fn file_flags(&self) -> FileScreenFlags {
@@ -272,32 +282,58 @@ where
     fn mark_hit_rules(&mut self, program: &DirectProgram, published: &[DirectHit]) -> Flag {
         self.screener.mark_hit_rules(program, published)
     }
+
+    fn mark_hit_rules_with_spans(
+        &mut self,
+        program: &DirectProgram,
+        published: &[DirectHit],
+    ) -> Flag {
+        self.screener.mark_hit_rules_with_spans(program, published)
+    }
 }
 
 /// Per-pass preorder visitor borrowing generic `Owner`, one syntax tree, one matcher session, and one trie session.
 pub(super) struct WalkPassReader<'a, 'p, Owner, T: SyntaxTreeServicePort, MS, TDS> {
+    /// Mutable borrow of the owning walk-pass service.
     owner: &'p mut Owner,
+    /// Borrow of the live native syntax tree.
     tree: &'p T,
+    /// Active structural matcher session for `tree`.
     matcher: &'p mut MS,
+    /// Active trie dispatch session for `tree`.
     trie_dispatch: &'p mut TDS,
+    /// Per-pass program, source, and profiling inputs.
     input: WalkPassInput<'a, 'p>,
+    /// Current walk phase (emit or exclude).
     phase: WalkPhase,
+    /// Computed token-root scan plan for the active pass.
     token_plan: TokenRootPlan,
+    /// Raised when any active clause requires maintaining the ancestor stack.
     needs_ancestors: Flag,
+    /// Raised during Phase-2 exclude walks when subtree span pruning is active.
+    exclude_span_pruned: Flag,
+    /// Accumulated structural hits for the active pass.
     hits: Vec<StructuralHit<T::Node>>,
+    /// Active ancestor stack along the current preorder path.
     ancestors: Vec<AncestorFrame<T::Node>>,
+    /// Scratch ancestor buffer used by matcher semantic-edge lookups.
     extra_anc: Vec<AncestorFrame<T::Node>>,
+    /// Scratch token-root hit buffer reused per node and for flat tokens.
     token_hits: Vec<TokenRootHit<T::Node>>,
+    /// Current preorder nesting depth.
     walk_depth: Count,
+    /// Depth at which token-root subtree pruning became active (0 if unpruned).
     token_pruned_depth: Count,
+    /// Kind mask of AST nodes whose spans are recorded for line spatial filtering.
     active_spatial_mask: KindMask,
+    /// Raised when any active line clause uses a spatial filter.
     has_spatial: Flag,
+    /// Collected AST spans used for line spatial filtering after the preorder walk.
     spatial_spans: Vec<SpatialSpan>,
 }
 
-impl<'a, 'p, Owner, T: SyntaxTreeServicePort, MS, TDS>
-    WalkPassReader<'a, 'p, Owner, T, MS, TDS>
-{
+impl<'a, 'p, Owner, T: SyntaxTreeServicePort, MS, TDS> WalkPassReader<'a, 'p, Owner, T, MS, TDS> {
+    /// Construct a new walk-pass reader bound to a tree, matcher session, and trie session.
     pub(super) fn with(
         owner: &'p mut Owner,
         tree: &'p T,
@@ -314,33 +350,44 @@ impl<'a, 'p, Owner, T: SyntaxTreeServicePort, MS, TDS>
             phase: WalkPhase::Emit,
             token_plan: TokenRootPlan {
                 check_tokens: Flag::Lowered,
-                selection: TokenSelection::Only(KindMask::default()),
+                selection: TokenSelection::Only(KindMask::EMPTY),
+                owner_kind_mask: KindMask::EMPTY,
+                all_owners_eligible: Flag::Lowered,
+                has_flat_tokens: Flag::Lowered,
+                flat_selection: TokenSelection::Only(KindMask::EMPTY),
             },
             needs_ancestors: Flag::Lowered,
+            exclude_span_pruned: Flag::Lowered,
             hits: Vec::new(),
             ancestors: Vec::with_capacity(32),
             extra_anc: Vec::new(),
             token_hits: Vec::new(),
             walk_depth: Count(0),
             token_pruned_depth: Count(0),
-            active_spatial_mask: KindMask::default(),
+            active_spatial_mask: KindMask::EMPTY,
             has_spatial: Flag::Lowered,
             spatial_spans: Vec::new(),
         }
     }
 
+    /// Create a fresh per-node matcher timing clock matching the active profile mode.
     #[inline]
     fn new_clock(&self) -> PassClock {
         match self.input.profile {
             WalkProfile::Quiet => PassClock::Unobserved,
-            WalkProfile::Profiled(_) => PassClock::Recorded(MatcherBreakdown::default()),
+            WalkProfile::Profiled(_) => PassClock::Recorded(MatcherBreakdown::empty()),
         }
     }
 }
 
 impl<'a, 'p, Owner, T: SyntaxTreeServicePort, MS, TDS>
-    From<(&'p mut Owner, &'p T, &'p mut MS, &'p mut TDS, WalkPassInput<'a, 'p>)>
-    for WalkPassReader<'a, 'p, Owner, T, MS, TDS>
+    From<(
+        &'p mut Owner,
+        &'p T,
+        &'p mut MS,
+        &'p mut TDS,
+        WalkPassInput<'a, 'p>,
+    )> for WalkPassReader<'a, 'p, Owner, T, MS, TDS>
 {
     fn from(
         (owner, tree, matcher, trie_dispatch, input): (
@@ -367,16 +414,19 @@ impl<
 {
     fn prepare_emit(&mut self, program: &DirectProgram) -> TokenRootPlan {
         self.owner.line_starts.clear();
+        if self.owner.line_starts.capacity() > LINE_STARTS_RETAIN_CAP {
+            self.owner.line_starts.shrink_to(LINE_STARTS_RETAIN_CAP);
+        }
         let mut tbl = Sc::TableSession::from((&mut self.owner.screener, self.tree));
-        tbl.prepare_tables(program)
+        tbl.prepare_tables(program, self.input.source)
     }
 
     fn prepare_exclude(&mut self, program: &DirectProgram) -> ExcludePlan {
         let mut tbl = Sc::TableSession::from((&mut self.owner.screener, self.tree));
-        tbl.prepare_exclude_tables(program)
+        tbl.prepare_exclude_tables(program, self.input.source)
     }
 
-    #[inline(never)]
+    #[inline]
     fn visit_active(
         &mut self,
         node: T::Node,
@@ -385,290 +435,77 @@ impl<
         kf: KindFlagBits,
         dispatch: ActiveDispatch,
     ) -> Result<(), WalkError> {
-        let t_visit = self.owner.stamp(self.input.profile);
-        if let WalkProfile::Profiled(prof) = self.input.profile {
-            prof.nodes_visited.0 += 1;
-            bump_idx(&mut prof.per_kind_nodes, kidx, Count(1));
+        if let WalkProfile::Quiet = self.input.profile {
+            return visit::visit_active_quiet(self, node, facts, kidx, kf, dispatch);
         }
-        let mut matcher_clock = self.new_clock();
-        let has_n = matches!(dispatch, ActiveDispatch::NodeOnly | ActiveDispatch::Both);
-        let chk_t = matches!(dispatch, ActiveDispatch::TokenOnly | ActiveDispatch::Both);
-        if has_n || chk_t {
-            self.extra_anc.clear();
-            let program = self.input.program;
-            let source = self.input.source;
-            let nbytes = slice_span(source, facts.span)?;
-            let cache_mode = if (kf.0 & KF_CACHE_TOKS) != 0 {
-                RootTokenCache::Cache
-            } else {
-                RootTokenCache::Direct
-            };
-            if has_n {
-                let t_node_loop = self.owner.stamp(self.input.profile);
-                let kind_tries = match self.phase {
-                    WalkPhase::Emit => &program.kind_tries,
-                    WalkPhase::Exclude => &program.exclude_kind_tries,
-                };
-                let mut match_acc_ns = 0_u64;
-                if let Some(&trie_id) = kind_tries.get(kidx.0)
-                    && trie_is_empty(trie_id) == Flag::Lowered
-                {
-                    {
-                        let active = self.owner.screener.active_view();
-                        self.trie_dispatch.dispatch(
-                            active,
-                            TrieDispatchInput {
-                                program,
-                                source,
-                                ancestors: &self.ancestors,
-                                root: node,
-                                root_facts: facts,
-                                nbytes,
-                                trie_id,
-                            },
-                            &mut self.owner.candidates,
-                        )?;
-                    }
-                    let mut session_state = PassNodeSession::Idle;
-                    for idx in 0..self.owner.candidates.len() {
-                        let cid = self.owner.candidates[idx];
-                        let c = &program.clauses[cid.0];
-                        if c.direct_emit == Flag::Raised {
-                            record_direct_hit(
-                                &mut self.hits,
-                                self.input.profile,
-                                cid,
-                                c.rule,
-                                node,
-                                facts,
-                            );
-                            continue;
-                        }
-                        if session_state == PassNodeSession::Idle {
-                            self.matcher.begin_node(node, cache_mode);
-                            session_state = PassNodeSession::Begun;
-                        }
-                        if let WalkProfile::Profiled(prof) = self.input.profile {
-                            record_dispatch(prof, kidx, c.rule, cid);
-                        }
-                        let before_hits = self.hits.len();
-                        let t_match = match self.input.profile {
-                            WalkProfile::Quiet => PassStamp::Unobserved,
-                            WalkProfile::Profiled(_) => {
-                                PassStamp::Recorded(Nanos(self.owner.instruments.now_ns()))
-                            }
-                        };
-                        let mut nstep = NodeStep {
-                            source,
-                            line_starts: &mut self.owner.line_starts,
-                            base_ancestors: &self.ancestors,
-                            extra_ancestors: &mut self.extra_anc,
-                            line_tokens: &[],
-                            timing: clock_timing(&mut matcher_clock),
-                        };
-                        self.matcher
-                            .match_root(&mut nstep, cid, node, facts, c, &mut self.hits)?;
-                        if let (PassStamp::Recorded(start), WalkProfile::Profiled(prof)) =
-                            (t_match, &mut *self.input.profile)
-                        {
-                            let dt = self.owner.instruments.now_ns().saturating_sub(start.0);
-                            match_acc_ns += dt;
-                            record_match_done(prof, Nanos(dt), kidx, c.rule, cid);
-                        }
-                        let added = Count(self.hits.len() - before_hits);
-                        if let WalkProfile::Profiled(prof) = self.input.profile {
-                            record_hits(prof, c.rule, cid, added);
-                        }
-                    }
-                }
-                if let (PassStamp::Recorded(start), WalkProfile::Profiled(prof)) =
-                    (t_node_loop, &mut *self.input.profile)
-                {
-                    let tot = self.owner.instruments.now_ns().saturating_sub(start.0);
-                    record_gate_ns(prof, kidx, Nanos(tot.saturating_sub(match_acc_ns)));
-                }
-            }
-            if chk_t {
-                let mut tok_clock = self.new_clock();
-                let t_tok = self.owner.stamp(self.input.profile);
-                {
-                    let active = self.owner.screener.active_view();
-                    let mut tr = Tr::Session::from((&mut self.owner.token_roots, self.tree));
-                    tr.eval_node(
-                        active,
-                        TokenRootInput {
-                            program,
-                            source,
-                            token_plan: self.token_plan,
-                            node,
-                            facts,
-                            nbytes,
-                        },
-                        &mut self.token_hits,
-                    )?;
-                }
-                for idx in 0..self.token_hits.len() {
-                    let hit = self.token_hits[idx];
-                    let c = &program.clauses[hit.cid.0];
-                    if let WalkProfile::Profiled(prof) = self.input.profile {
-                        record_dispatch(prof, kidx, c.rule, hit.cid);
-                    }
-                    let before_hits = self.hits.len();
-                    let t_match = self.owner.stamp(self.input.profile);
-                    let mut nstep = NodeStep {
-                        source,
-                        line_starts: &mut self.owner.line_starts,
-                        base_ancestors: &self.ancestors,
-                        extra_ancestors: &mut self.extra_anc,
-                        line_tokens: &[],
-                        timing: clock_timing(&mut tok_clock),
-                    };
-                    self.matcher.match_token_root(
-                        &mut nstep,
-                        hit.cid,
-                        hit.owner,
-                        hit.token,
-                        hit.field_index,
-                        c,
-                        &mut self.hits,
-                    )?;
-                    if let (PassStamp::Recorded(start), WalkProfile::Profiled(prof)) =
-                        (t_match, &mut *self.input.profile)
-                    {
-                        let dt = self.owner.instruments.now_ns().saturating_sub(start.0);
-                        record_match_done(prof, Nanos(dt), kidx, c.rule, hit.cid);
-                    }
-                    let added = Count(self.hits.len() - before_hits);
-                    if let WalkProfile::Profiled(prof) = self.input.profile {
-                        record_hits(prof, c.rule, hit.cid, added);
-                    }
-                }
-                if let (PassStamp::Recorded(start), WalkProfile::Profiled(prof)) =
-                    (t_tok, &mut *self.input.profile)
-                {
-                    prof.walk.token_root_ns +=
-                        self.owner.instruments.now_ns().saturating_sub(start.0);
-                }
-                if let (PassClock::Recorded(dst), PassClock::Recorded(src)) =
-                    (&mut matcher_clock, tok_clock)
-                {
-                    merge_breakdown(dst, src);
-                }
-            }
-        }
-        if let (PassStamp::Recorded(start), WalkProfile::Profiled(prof)) =
-            (t_visit, &mut *self.input.profile)
-        {
-            prof.walk.visitor_ns += self.owner.instruments.now_ns().saturating_sub(start.0);
-            if let PassClock::Recorded(bd) = matcher_clock {
-                merge_breakdown(&mut prof.walk.matcher, bd);
-            }
-        }
-        Ok(())
+        visit::visit_active_profiled(self, node, facts, kidx, kf, dispatch)
     }
 
     fn execute_pass(
         &mut self,
         phase: WalkPhase,
-        token_selection: TokenSelection,
-        tokens_active: ActiveDispatch,
+        token_plan: TokenRootPlan,
     ) -> Result<Vec<StructuralHit<T::Node>>, WalkError> {
         self.phase = phase;
-        self.token_plan = TokenRootPlan {
-            check_tokens: if matches!(tokens_active, ActiveDispatch::TokenOnly) {
-                Flag::Raised
-            } else {
-                Flag::Lowered
-            },
-            selection: token_selection,
-        };
+        self.token_plan = token_plan;
         self.hits.clear();
+        if self.hits.capacity() > HITS_RETAIN_CAP {
+            self.hits.shrink_to(HITS_RETAIN_CAP);
+        }
         self.ancestors.clear();
+        if self.ancestors.capacity() > ANCESTORS_RETAIN_CAP {
+            self.ancestors.shrink_to(ANCESTORS_RETAIN_CAP);
+        }
         self.extra_anc.clear();
+        if self.extra_anc.capacity() > ANCESTORS_RETAIN_CAP {
+            self.extra_anc.shrink_to(ANCESTORS_RETAIN_CAP);
+        }
         self.spatial_spans.clear();
+        if self.spatial_spans.capacity() > SPATIAL_SPANS_RETAIN_CAP {
+            self.spatial_spans.shrink_to(SPATIAL_SPANS_RETAIN_CAP);
+        }
         self.walk_depth = Count(0);
         self.token_pruned_depth = Count(0);
         self.needs_ancestors = self.owner.screener.file_flags().file_needs_ancestors;
+        self.exclude_span_pruned = if matches!(phase, WalkPhase::Exclude)
+            && self.owner.screener.active_view().has_exclude_hit_spans == Flag::Raised
+        {
+            Flag::Raised
+        } else {
+            Flag::Lowered
+        };
         let program = self.input.program;
         let active_lines: Vec<ClauseId> = program
-            .line_clauses
-            .iter()
-            .copied()
+            .body
+            .line_dispatch
+            .clauses()
+            .chain(program.body.line_prev_dispatch.clauses())
+            .chain(program.body.line_next_dispatch.clauses())
             .filter(|&cid| self.owner.clause_bit_set(cid) == Flag::Raised)
             .collect();
-        let SpatialMask { mask: sp_mask, active: has_sp } =
-            lines::build_spatial_mask(program, &active_lines);
+        let SpatialMask {
+            mask: sp_mask,
+            active: has_sp,
+        } = lines::build_spatial_mask(program, &active_lines);
         self.active_spatial_mask = sp_mask;
         self.has_spatial = has_sp;
         let t_walk = self.owner.stamp(self.input.profile);
         let tree = self.tree;
         T::Preorder::from((tree, self)).run()?;
-        if !program.file_clauses.is_empty() || !active_lines.is_empty() {
+        if token_plan.has_flat_tokens == Flag::Raised
+            || !program.body.file_clauses.is_empty()
+            || !active_lines.is_empty()
+        {
             let root = self.tree.root();
             let root_facts = self.tree.node(root);
-            let source = self.input.source;
-            if !program.file_clauses.is_empty() {
-                self.matcher.begin_node(root, RootTokenCache::Direct);
-                for &cid in &program.file_clauses {
-                    if self.owner.clause_bit_set(cid) == Flag::Raised {
-                        let mut step = NodeStep {
-                            source,
-                            base_ancestors: &[],
-                            extra_ancestors: &mut self.extra_anc,
-                            line_starts: &mut self.owner.line_starts,
-                            line_tokens: &[],
-                            timing: MatcherTiming::Unobserved,
-                        };
-                        self.matcher.match_root(
-                            &mut step,
-                            cid,
-                            root,
-                            root_facts,
-                            &program.clauses[cid.0],
-                            &mut self.hits,
-                        )?;
-                    }
-                }
+            if token_plan.has_flat_tokens == Flag::Raised {
+                post_walk::run_flat_token_roots(self, root, root_facts, &token_plan)?;
+            }
+            if !program.body.file_clauses.is_empty() {
+                post_walk::run_file_clauses(self, root, root_facts)?;
             }
             if !active_lines.is_empty() {
-                let owner = AncestorFrame {
-                    node: root,
-                    facts: root_facts,
-                };
-                let line_tokens = lines::collect_line_tokens(source);
-                for &cid in &active_lines {
-                    let clause = &program.clauses[cid.0];
-                    let merged = match &clause.line_spatial {
-                        LineSpatialFilter::Any => Vec::new(),
-                        LineSpatialFilter::Outside(ks) | LineSpatialFilter::Inside(ks) => {
-                            lines::merge_matching_spans(&self.spatial_spans, ks)
-                        }
-                    };
-                    for (line_idx, &tok) in line_tokens.iter().enumerate() {
-                        if lines::line_passes_spatial(tok.span, &merged, &clause.line_spatial)
-                            == Flag::Lowered
-                        {
-                            continue;
-                        }
-                        let mut step = NodeStep {
-                            source,
-                            base_ancestors: &[],
-                            extra_ancestors: &mut self.extra_anc,
-                            line_starts: &mut self.owner.line_starts,
-                            line_tokens: &line_tokens,
-                            timing: MatcherTiming::Unobserved,
-                        };
-                        self.matcher.match_token_root(
-                            &mut step,
-                            cid,
-                            owner,
-                            tok,
-                            Count(line_idx),
-                            clause,
-                            &mut self.hits,
-                        )?;
-                    }
-                }
+                post_walk::run_line_clauses(self, root, root_facts)?;
             }
         }
         if let (PassStamp::Recorded(start), WalkProfile::Profiled(prof)) =
@@ -701,6 +538,8 @@ impl<
         let kf = self.owner.kind_flag(kind);
         if (kf.0 & (KF_ACTIVE | KF_DESCEND)) == 0 {
             NodeInterest::SkipSubtree
+        } else if self.exclude_span_pruned == Flag::Raised {
+            NodeInterest::Visit
         } else if (kf.0 & KF_ACTIVE) == 0 {
             if self.needs_ancestors == Flag::Lowered {
                 NodeInterest::DescendOnly
@@ -714,45 +553,58 @@ impl<
 
     #[inline]
     fn enter(&mut self, node: T::Node, facts: NodeFacts) -> Result<WalkDecision, WalkError> {
+        if self.exclude_span_pruned == Flag::Raised
+            && span_contains_any_tok(
+                facts.span,
+                self.owner.screener.active_view().exclude_hit_spans,
+            ) == Flag::Lowered
+        {
+            return Ok(WalkDecision::SkipSubtree);
+        }
         if self.has_spatial == Flag::Raised && self.active_spatial_mask[facts.kind] == Flag::Raised
         {
-            self.spatial_spans.push(SpatialSpan { kind: facts.kind, span: facts.span });
+            self.spatial_spans.push(SpatialSpan {
+                kind: facts.kind,
+                span: facts.span,
+            });
         }
         let kidx = Count(usize::from(u16::from(facts.kind)));
         let kf = self.owner.kind_flag(facts.kind);
-        let has_n = if (kf.0 & KF_ACTIVE) != 0 { Flag::Raised } else { Flag::Lowered };
-        let mut chk_t = if self.token_plan.check_tokens == Flag::Raised
-            && self.token_pruned_depth.0 == 0
-        {
+        let has_n = if (kf.0 & KF_ACTIVE) != 0 {
             Flag::Raised
         } else {
             Flag::Lowered
         };
+        let mut chk_t = TokenSpanMatch::None;
         let mut pruned_here = Flag::Lowered;
-        if chk_t == Flag::Raised {
-            let nbytes = slice_span(self.input.source, facts.span)?;
+        if self.token_plan.check_tokens == Flag::Raised && self.token_pruned_depth.0 == 0 {
             let active = self.owner.screener.active_view();
-            if self
-                .owner
-                .token_roots
-                .subtree_may_match(self.input.program, active, nbytes)
-                == Flag::Lowered
-            {
-                chk_t = Flag::Lowered;
+            let may_hit = span_contains_any_tok(facts.span, active.active_tok_spans);
+            if may_hit == Flag::Raised {
+                chk_t = TokenSpanMatch::Overlaps;
+            } else {
                 pruned_here = Flag::Raised;
             }
         }
         let profiled = matches!(self.input.profile, WalkProfile::Profiled(_));
-        if profiled || has_n == Flag::Raised || chk_t == Flag::Raised {
-            self.visit_active(node, facts, kidx, kf, classify_dispatch(has_n, chk_t))?;
+        if profiled || has_n == Flag::Raised || chk_t == TokenSpanMatch::Overlaps {
+            let dispatch = classify_dispatch(kf, chk_t);
+            if let WalkProfile::Quiet = self.input.profile {
+                visit::visit_active_quiet(self, node, facts, kidx, kf, dispatch)?;
+            } else {
+                visit::visit_active_profiled(self, node, facts, kidx, kf, dispatch)?;
+            }
         }
-        if (kf.0 & KF_DESCEND) != 0 || chk_t == Flag::Raised || profiled {
+        if (kf.0 & KF_DESCEND) != 0 || chk_t == TokenSpanMatch::Overlaps || profiled {
             self.walk_depth.0 += 1;
             if pruned_here == Flag::Raised {
                 self.token_pruned_depth = self.walk_depth;
             }
             if self.needs_ancestors == Flag::Raised {
-                self.ancestors.push(AncestorFrame { node, facts });
+                self.ancestors.push(AncestorFrame {
+                    node,
+                    kind: facts.kind,
+                });
             }
             Ok(WalkDecision::Descend)
         } else {
@@ -761,38 +613,75 @@ impl<
     }
 
     #[inline]
+    fn enter_ancestor(&mut self, node: T::Node, kind: KindBits) -> Result<WalkDecision, WalkError> {
+        self.walk_depth.0 += 1;
+        self.ancestors.push(AncestorFrame { node, kind });
+        Ok(WalkDecision::Descend)
+    }
+
+    #[inline]
     fn leave(&mut self, node: T::Node) {
         if self.token_pruned_depth == self.walk_depth {
             self.token_pruned_depth = Count(0);
         }
         self.walk_depth.0 = self.walk_depth.0.saturating_sub(1);
-        if self.needs_ancestors == Flag::Raised
-            && self.ancestors.last().is_some_and(|f| f.node == node)
-        {
-            self.ancestors.truncate(self.ancestors.len().saturating_sub(1));
+        if self.needs_ancestors == Flag::Raised {
+            debug_assert!(
+                self.ancestors
+                    .last()
+                    .is_some_and(|frame| frame.node == node),
+                "ancestor stack balanced on leave"
+            );
+            self.ancestors
+                .truncate(self.ancestors.len().saturating_sub(1));
         }
     }
 
     #[inline]
     fn visit_leaf(&mut self, node: T::Node, facts: NodeFacts) -> Result<(), WalkError> {
+        if self.exclude_span_pruned == Flag::Raised
+            && span_contains_any_tok(
+                facts.span,
+                self.owner.screener.active_view().exclude_hit_spans,
+            ) == Flag::Lowered
+        {
+            return Ok(());
+        }
         if self.has_spatial == Flag::Raised && self.active_spatial_mask[facts.kind] == Flag::Raised
         {
-            self.spatial_spans.push(SpatialSpan { kind: facts.kind, span: facts.span });
+            self.spatial_spans.push(SpatialSpan {
+                kind: facts.kind,
+                span: facts.span,
+            });
         }
         let kidx = Count(usize::from(u16::from(facts.kind)));
         let kf = self.owner.kind_flag(facts.kind);
-        let has_n = if (kf.0 & KF_ACTIVE) != 0 { Flag::Raised } else { Flag::Lowered };
-        let chk_t = if self.token_plan.check_tokens == Flag::Raised && self.token_pruned_depth.0 == 0
-        {
+        let has_n = if (kf.0 & KF_ACTIVE) != 0 {
             Flag::Raised
         } else {
             Flag::Lowered
         };
+        let chk_t =
+            if self.token_plan.check_tokens == Flag::Raised && self.token_pruned_depth.0 == 0 {
+                let active = self.owner.screener.active_view();
+                if span_contains_any_tok(facts.span, active.active_tok_spans) == Flag::Raised {
+                    TokenSpanMatch::Overlaps
+                } else {
+                    TokenSpanMatch::None
+                }
+            } else {
+                TokenSpanMatch::None
+            };
         if matches!(self.input.profile, WalkProfile::Profiled(_))
             || has_n == Flag::Raised
-            || chk_t == Flag::Raised
+            || chk_t == TokenSpanMatch::Overlaps
         {
-            self.visit_active(node, facts, kidx, kf, classify_dispatch(has_n, chk_t))?;
+            let dispatch = classify_dispatch(kf, chk_t);
+            if let WalkProfile::Quiet = self.input.profile {
+                visit::visit_active_quiet(self, node, facts, kidx, kf, dispatch)?;
+            } else {
+                visit::visit_active_profiled(self, node, facts, kidx, kf, dispatch)?;
+            }
         }
         Ok(())
     }

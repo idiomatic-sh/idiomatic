@@ -97,7 +97,7 @@ impl Fillers for WordsWalk {
     }
 
     fn vocabulary(&self) -> WalkVocabulary {
-        WalkVocabulary::default()
+        WalkVocabulary::empty()
     }
 }
 
@@ -203,7 +203,7 @@ impl ProjectUseCase for WordsProject {
     }
 
     fn resolve(&self, _: &ProjectRequest<'_>) -> Result<Resolved<Self::Derived>, ProjectError> {
-        Ok(Resolved::default())
+        Ok(Resolved::empty())
     }
 
     ryo_relations::each_relation!(no_manifests);
@@ -211,7 +211,7 @@ impl ProjectUseCase for WordsProject {
 
 fn main() {
     let kit = Off;
-    let indexes = ryo_table::row_lookup::factory::new(kit.clone(), IndexSpare::default());
+    let indexes = ryo_table::row_lookup::factory::new(kit.clone(), IndexSpare::empty());
     let lookup = ryo_tree::tree_lookup::factory::new(
         kit.clone(),
         indexes,

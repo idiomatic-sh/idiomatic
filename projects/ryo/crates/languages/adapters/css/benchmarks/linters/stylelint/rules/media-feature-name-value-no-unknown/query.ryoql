@@ -7,7 +7,7 @@ const RATIO_FEATURES = ["aspect-ratio", "min-aspect-ratio", "max-aspect-ratio", 
 
 match val: token "ident-token" {
     parent sb: "simple-block" { ancestor "prelude" { parent a: "at-rule" } },
-    after feat: token "ident-token" { next token "colon-token" }
+    last after feat: token "ident-token" { next token "colon-token" }
 } where sb.op = "(" and lower(a.static_name) = "media"
     and val.static_name not starts_with "-"
     and (
@@ -39,7 +39,7 @@ emit val suppress comments("media-feature-name-value-no-unknown") from "css/styl
 
 match val: token "dimension-token" {
     parent sb: "simple-block" { ancestor "prelude" { parent a: "at-rule" } },
-    after feat: token "ident-token" { next token "colon-token" }
+    last after feat: token "ident-token" { next token "colon-token" }
 } where sb.op = "(" and lower(a.static_name) = "media"
     and (
         (lower(feat.static_name) in @LENGTH_FEATURES and lower(val.numeric_suffix) not in @LENGTH_UNITS)

@@ -1,0 +1,329 @@
+//! Field-descent `DispatchTrie` split builder (`TrieNode::Field`).
+
+use super::super::super::constants::MAX_FIELD_DEPTH;
+use super::super::super::types::{
+    AbsentFieldEdge, ActiveFieldEdge, BuildCtx, ChildSingleTest, Entry, FieldPick, FieldTargetEdge,
+    ProvenEdges, TrieAscent, TrieBuildState, TrieChoice, TrieDepth, TrieMask,
+};
+use super::super::trie_select;
+use crate::direct_match::concepts::vm_ir::schema::{TRIE_EMPTY, TrieId};
+use crate::direct_match::concepts::vm_ir::trie::{KindLut, TrieNode};
+use ryo_language::{FieldCode, Flag, KindBits};
+use ryo_plan::pattern_plan::types::{EdgePath, Seal};
+use ryo_relations::description::types::FieldMultiplicity;
+
+/// Buckets produced by partitioning entries along a selected field edge.
+struct FieldPartition<'a> {
+    /// Direct narrow-kind field entries indexed by child kind code.
+    by_kind: Vec<Vec<Entry<'a>>>,
+    /// Through-wrapped field entries with a narrow allowed kind set.
+    through_narrow: Vec<(Entry<'a>, Vec<KindBits>)>,
+    /// Direct wide-kind field entries.
+    any_kind_entries: Vec<Entry<'a>>,
+    /// Through-wrapped field entries whose kind set is wide or overlaps direct buckets.
+    through_present: Vec<Entry<'a>>,
+    /// Entries guarded by `not field(...)`.
+    absent_entries: Vec<Entry<'a>>,
+    /// Entries requiring multiple distinct children on this field.
+    multi_entries: Vec<Entry<'a>>,
+    /// Entries unconstrained on this field.
+    wildcard: Vec<Entry<'a>>,
+}
+
+/// Computes provenance updates when descending into a direct root field edge.
+fn root_field_provenance(
+    entry: Entry<'_>,
+    edge_idx: ryo_language::Count,
+    ctx: BuildCtx<'_>,
+) -> (ProvenEdges, ActiveFieldEdge) {
+    let mut proven_edges = entry.proven_edges;
+    let mut active_field = ActiveFieldEdge::None;
+    if ctx.depth.0 == 0
+        && edge_idx.0 < 64
+        && trie_select::is_node_only_target(entry.root, ctx.node_kinds) == Flag::Raised
+        && let Some(ed) = entry.root.edges.get(edge_idx.0)
+        && matches!(ed.seal, Seal::Exists | Seal::First | Seal::Last)
+        && trie_select::is_node_only_target(&ed.target, ctx.node_kinds) == Flag::Raised
+        && matches!(ed.through, EdgePath::Direct)
+        && ed.target.has_captures == Flag::Lowered
+        && ed.target.edges.is_empty()
+        && ed.target.requires_after == Flag::Lowered
+        && ed.target.requires_before == Flag::Lowered
+        && ed.target.field_index_tests.is_empty()
+        && (trie_select::is_narrow_kind_set(&ed.target, ctx.max_kind) == Flag::Raised
+            || ed.target.kinds.is_empty())
+    {
+        match trie_select::fields::classify_child_single_test(&ed.target) {
+            ChildSingleTest::None => {
+                proven_edges = ProvenEdges(proven_edges.0 | (1_u64 << edge_idx.0));
+            }
+            ChildSingleTest::One(split) => {
+                active_field = ActiveFieldEdge::Pending { edge_idx, split };
+            }
+            ChildSingleTest::Other => {}
+        }
+    }
+    (proven_edges, active_field)
+}
+
+/// Partitions `entries` across direct, through-wrapped, absent, multi, and wildcard buckets.
+fn partition_field_entries<'a>(
+    entries: &[Entry<'a>],
+    field: FieldCode,
+    ctx: BuildCtx<'_>,
+) -> FieldPartition<'a> {
+    let mut part = FieldPartition {
+        by_kind: vec![Vec::new(); ctx.max_kind.0],
+        through_narrow: Vec::new(),
+        any_kind_entries: Vec::new(),
+        through_present: Vec::new(),
+        absent_entries: Vec::new(),
+        multi_entries: Vec::new(),
+        wildcard: Vec::new(),
+    };
+    for &entry in entries {
+        if ctx.depth.0 == 0
+            && trie_select::fields::requires_multi_field(entry.shape, field, ctx.node_kinds)
+                == Flag::Raised
+        {
+            part.multi_entries.push(entry);
+        } else if let FieldTargetEdge::Found { edge_idx, target } =
+            trie_select::fields::find_field_target_edge(
+                entry.shape,
+                field,
+                ctx.max_kind,
+                ctx.node_kinds,
+            )
+        {
+            let narrow = trie_select::is_narrow_kind_set(target, ctx.max_kind);
+            let (proven_edges, active_field) = root_field_provenance(entry, edge_idx, ctx);
+            let next = Entry {
+                shape: target,
+                proven_edges,
+                active_field,
+                ..entry
+            };
+            if narrow == Flag::Raised {
+                super::push_entry_for_kinds(&mut part.by_kind, &target.kinds, next);
+            } else {
+                part.any_kind_entries.push(next);
+            }
+        } else if trie_select::fields::has_absent_field_guard(entry.shape, field) == Flag::Raised {
+            let mut proven_edges = entry.proven_edges;
+            if ctx.depth.0 == 0
+                && trie_select::is_node_only_target(entry.root, ctx.node_kinds) == Flag::Raised
+                && let AbsentFieldEdge::Found(edge_idx) =
+                    trie_select::fields::find_absent_field_edge(entry.root, field)
+                && edge_idx.0 < 64
+            {
+                proven_edges = ProvenEdges(proven_edges.0 | (1_u64 << edge_idx.0));
+            }
+            part.absent_entries.push(Entry {
+                proven_edges,
+                ..entry
+            });
+        } else if ctx.depth.0 == 0 {
+            match trie_select::fields::through_field_allowed_kinds(
+                entry.shape,
+                field,
+                ctx.max_kind,
+                ctx.node_kinds,
+            ) {
+                trie_select::fields::ThroughFieldKinds::Narrow(kinds) => {
+                    part.through_narrow.push((entry, kinds));
+                }
+                trie_select::fields::ThroughFieldKinds::Any => part.through_present.push(entry),
+                trie_select::fields::ThroughFieldKinds::Absent => part.wildcard.push(entry),
+            }
+        } else {
+            part.wildcard.push(entry);
+        }
+    }
+    part
+}
+
+/// Reports whether every bucket in `by_kind` indexed by `kinds` is empty.
+fn all_kind_buckets_empty(by_kind: &[Vec<Entry<'_>>], kinds: &[KindBits]) -> Flag {
+    if kinds.iter().all(|kind| {
+        by_kind
+            .get(usize::from(u16::from(*kind)))
+            .is_some_and(Vec::is_empty)
+    }) {
+        Flag::Raised
+    } else {
+        Flag::Lowered
+    }
+}
+
+/// Compiles the direct and through-wrapped kind buckets into a unified `KindLut`.
+fn compile_field_kind_lut<'a>(
+    state: &mut TrieBuildState,
+    part: &mut FieldPartition<'a>,
+    child_ctx: BuildCtx<'_>,
+    fb_ctx: BuildCtx<'_>,
+) -> KindLut {
+    let mut through_by_kind: Vec<Vec<Entry<'a>>> = vec![Vec::new(); child_ctx.max_kind.0];
+    let through_narrow = std::mem::take(&mut part.through_narrow);
+    for (entry, kinds) in through_narrow {
+        if child_ctx.in_multi_field == Flag::Raised {
+            part.wildcard.push(entry);
+            continue;
+        }
+        if all_kind_buckets_empty(&part.by_kind, &kinds) == Flag::Raised {
+            super::push_entry_for_kinds(&mut through_by_kind, &kinds, entry);
+        } else {
+            part.through_present.push(entry);
+        }
+    }
+    let mut pairs: Vec<(u16, TrieId)> = Vec::new();
+    let by_kind = std::mem::take(&mut part.by_kind);
+    for (kind_idx, sub) in by_kind.into_iter().enumerate() {
+        if sub.is_empty() {
+            continue;
+        }
+        if pairs.len() < usize::from(u16::MAX)
+            && let Ok(ku) = u16::try_from(kind_idx)
+        {
+            pairs.push((ku, state.build_node(&sub, child_ctx)));
+        } else {
+            part.any_kind_entries.extend(sub);
+        }
+    }
+    for (kind_idx, sub) in through_by_kind.into_iter().enumerate() {
+        if sub.is_empty() {
+            continue;
+        }
+        if pairs.len() < usize::from(u16::MAX)
+            && let Ok(ku) = u16::try_from(kind_idx)
+        {
+            let next = state.build_node(&sub, fb_ctx);
+            if next != TRIE_EMPTY {
+                let wrapped =
+                    state.alloc(TrieNode::ResetToRoot { next }, trie_select::live_set(&sub));
+                pairs.push((ku, wrapped));
+            }
+        } else {
+            part.through_present.extend(sub);
+        }
+    }
+    KindLut::from(pairs)
+}
+
+/// Compile the `any_kind` branch of `TrieNode::Field`, routing through-wrapped entries to
+/// `wildcard` when inside a multi-valued field or competing with direct `any_kind` entries.
+fn build_field_any_kind(
+    state: &mut TrieBuildState,
+    part: &mut FieldPartition<'_>,
+    child_ctx: BuildCtx<'_>,
+    fb_ctx: BuildCtx<'_>,
+) -> TrieId {
+    if !part.through_present.is_empty()
+        && part.any_kind_entries.is_empty()
+        && child_ctx.in_multi_field == Flag::Lowered
+    {
+        let next = state.build_node(&part.through_present, fb_ctx);
+        if next == TRIE_EMPTY {
+            TRIE_EMPTY
+        } else {
+            state.alloc(
+                TrieNode::ResetToRoot { next },
+                trie_select::live_set(&part.through_present),
+            )
+        }
+    } else {
+        part.wildcard.append(&mut part.through_present);
+        state.build_node(&part.any_kind_entries, child_ctx)
+    }
+}
+
+/// Attempts to build a `TrieNode::Field` split node on the highest-scoring unused field.
+pub(in super::super) fn build_field_split(
+    state: &mut TrieBuildState,
+    entries: &[Entry<'_>],
+    ctx: BuildCtx<'_>,
+) -> TrieChoice {
+    if ctx.depth.0 >= MAX_FIELD_DEPTH {
+        return TrieChoice::Unbuilt;
+    }
+    let FieldPick::Field(field) = trie_select::fields::pick_best_field(
+        entries,
+        ctx.used_fields,
+        ctx.max_kind,
+        ctx.node_kinds,
+        ctx.ascent,
+        ctx.multi_valued_fields,
+    ) else {
+        return TrieChoice::Unbuilt;
+    };
+    if ctx.ascent == TrieAscent::AscendedParent
+        && ctx.multi_valued_fields.multiplicity(field) == FieldMultiplicity::Multiple
+    {
+        return TrieChoice::Unbuilt;
+    }
+    let mut part = partition_field_entries(entries, field, ctx);
+
+    let mut next_root_used = ctx.root_used_fields.to_vec();
+    if ctx.depth.0 == 0 {
+        next_root_used.push(field);
+    }
+    let child_in_multi = if ctx.in_multi_field == Flag::Raised
+        || ctx.multi_valued_fields.multiplicity(field) == FieldMultiplicity::Multiple
+    {
+        Flag::Raised
+    } else {
+        Flag::Lowered
+    };
+    let child_ctx = BuildCtx {
+        depth: TrieDepth(ctx.depth.0 + 1),
+        used_mask: TrieMask(0),
+        root_used_mask: if ctx.depth.0 == 0 {
+            ctx.used_mask
+        } else {
+            ctx.root_used_mask
+        },
+        used_fields: &[],
+        root_used_fields: &next_root_used,
+        used_bytes: &[],
+        max_kind: ctx.max_kind,
+        node_kinds: ctx.node_kinds,
+        multi_valued_fields: ctx.multi_valued_fields,
+        in_multi_field: child_in_multi,
+        ascent: ctx.ascent,
+    };
+    let mut next_used = ctx.used_fields.to_vec();
+    next_used.push(field);
+    let fb_ctx = BuildCtx {
+        used_fields: &next_used,
+        root_used_fields: if ctx.depth.0 == 0 {
+            &next_root_used
+        } else {
+            ctx.root_used_fields
+        },
+        ..ctx
+    };
+
+    let by_kind_lut = compile_field_kind_lut(state, &mut part, child_ctx, fb_ctx);
+    let any_kind = build_field_any_kind(state, &mut part, child_ctx, fb_ctx);
+    let absent = state.build_node(&part.absent_entries, fb_ctx);
+    let multi_only = state.build_node(&part.multi_entries, fb_ctx);
+    let wild_id = state.build_node(&part.wildcard, fb_ctx);
+    if !matches!(by_kind_lut, KindLut::Empty)
+        || any_kind != TRIE_EMPTY
+        || absent != TRIE_EMPTY
+        || multi_only != TRIE_EMPTY
+    {
+        TrieChoice::Built(state.alloc(
+            TrieNode::Field {
+                field,
+                by_kind: by_kind_lut,
+                any_kind,
+                absent,
+                multi_only,
+                wildcard: wild_id,
+            },
+            trie_select::live_set(entries),
+        ))
+    } else {
+        TrieChoice::Built(wild_id)
+    }
+}

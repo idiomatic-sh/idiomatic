@@ -30,7 +30,7 @@ struct Members;
 
 ryo_language::reads! {
     Members => WorkspaceMember, manifests(Vec<MemberEntry>) |input, _symbols|
-    model entries: &[MemberEntry] = (Some(input.derived.as_slice())) {
+    model entries: &[MemberEntry] = (ryo_language::project::concepts::project_entry::interface::ManifestModel::Present(input.derived.as_slice())) {
         each (entries.iter()) as entry {
             given workspace = entry.workspace;
             require should_include(entry);
@@ -89,7 +89,13 @@ impl ProjectUseCase for DeclaredProject {
     }
 
     fn resolve(&self, _: &ProjectRequest<'_>) -> Result<Resolved<Self::Derived>, ProjectError> {
-        Ok(Resolved::default())
+        Ok(Resolved {
+            refused: Vec::new(),
+            unlisted: Vec::new(),
+            consulted: Vec::new(),
+            observed_entries: Vec::new(),
+            derived: Vec::new(),
+        })
     }
 
     fn workspace_member<Worker>(

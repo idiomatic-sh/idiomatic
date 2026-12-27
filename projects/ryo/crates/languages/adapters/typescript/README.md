@@ -8,7 +8,6 @@ Ryo’s TypeScript provider exposes a zero-copy syntax tree for TypeScript and J
 use ryo_language::author::types::ByteSlice;
 use ryo_language::connection::errors::WalkError;
 use ryo_language::walk::concepts::syntax_tree::interface::SyntaxTreeServicePort;
-use ryo_language::walk::concepts::syntax_tree::schema::FlowDemand;
 use ryo_language::walk::concepts::syntax_tree_provider::interface::{
     SyntaxTreeProviderServicePort, SyntaxTreeSessionServicePort as _,
 };
@@ -17,7 +16,6 @@ use ryo_language::walk::concepts::tree_consumer::interface::{
 };
 use ryo_language::{
     ByteSpan, Instruments, MeasurementCount, NameText, OutcomeName, PointName, SyntaxAcceptance,
-    TokenDemand,
 };
 
 #[derive(Clone, Copy)]
@@ -67,8 +65,6 @@ fn open_sample<P: SyntaxTreeProviderServicePort>(
     session.open_tree(
         NameText::from("src/App.tsx"),
         ByteSlice::from(b"export const x: number = 1;\n".as_slice()),
-        TokenDemand::NodesOnly,
-        FlowDemand::Dormant,
     )
 }
 

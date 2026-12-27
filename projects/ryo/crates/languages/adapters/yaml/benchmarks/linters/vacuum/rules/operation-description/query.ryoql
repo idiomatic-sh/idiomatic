@@ -1,4 +1,17 @@
 match op: "block-mapping-pair" | "flow-pair" {
+    parent "block-mapping" | "flow-mapping" {
+        parent "block-node" | "flow-node" {
+            parent "block-mapping-pair" | "flow-pair" {
+                parent "block-mapping" | "flow-mapping" {
+                    parent "block-node" | "flow-node" {
+                        parent paths_p: "block-mapping-pair" | "flow-pair" {
+                            parent "block-mapping" | "flow-mapping" { parent "block-node" | "flow-node" { parent "document" } }
+                        } where paths_p.static_name = "paths"
+                    }
+                }
+            }
+        }
+    },
     key: k: "flow-node" | "block-node",
     value: "block-node" | "flow-node" {
         has "block-mapping" | "flow-mapping" {
@@ -7,10 +20,29 @@ match op: "block-mapping-pair" | "flow-pair" {
             } where d.static_name in ["description", "summary"]
         }
     }
-} where op.qualified_name matches "^/paths/[^/]+/(get|put|post|delete|options|head|patch|trace)$";
+} where op.static_name in ["get", "put", "post", "delete", "options", "head", "patch", "trace"];
 emit k;
 
 match rb: "block-mapping-pair" | "flow-pair" {
+    parent "block-mapping" | "flow-mapping" {
+        parent "block-node" | "flow-node" {
+            parent op_p: "block-mapping-pair" | "flow-pair" {
+                parent "block-mapping" | "flow-mapping" {
+                    parent "block-node" | "flow-node" {
+                        parent "block-mapping-pair" | "flow-pair" {
+                            parent "block-mapping" | "flow-mapping" {
+                                parent "block-node" | "flow-node" {
+                                    parent paths_p: "block-mapping-pair" | "flow-pair" {
+                                        parent "block-mapping" | "flow-mapping" { parent "block-node" | "flow-node" { parent "document" } }
+                                    } where paths_p.static_name = "paths"
+                                }
+                            }
+                        }
+                    }
+                }
+            } where op_p.static_name in ["get", "put", "post", "delete", "options", "head", "patch", "trace"]
+        }
+    },
     key: k: "flow-node" | "block-node",
     value: "block-node" | "flow-node" {
         has "block-mapping" | "flow-mapping" {
@@ -20,18 +52,43 @@ match rb: "block-mapping-pair" | "flow-pair" {
             } where d.static_name = "description"
         }
     }
-} where rb.qualified_name matches "^/paths/[^/]+/(get|put|post|delete|options|head|patch|trace)/requestBody$";
+} where rb.static_name = "requestBody";
 emit k;
 
-match resp: "block-mapping-pair" | "flow-pair" {
-    key: k: "flow-node" | "block-node",
+match rp: "block-mapping-pair" | "flow-pair" {
+    parent "block-mapping" | "flow-mapping" {
+        parent "block-node" | "flow-node" {
+            parent op_p: "block-mapping-pair" | "flow-pair" {
+                parent "block-mapping" | "flow-mapping" {
+                    parent "block-node" | "flow-node" {
+                        parent "block-mapping-pair" | "flow-pair" {
+                            parent "block-mapping" | "flow-mapping" {
+                                parent "block-node" | "flow-node" {
+                                    parent paths_p: "block-mapping-pair" | "flow-pair" {
+                                        parent "block-mapping" | "flow-mapping" { parent "block-node" | "flow-node" { parent "document" } }
+                                    } where paths_p.static_name = "paths"
+                                }
+                            }
+                        }
+                    }
+                }
+            } where op_p.static_name in ["get", "put", "post", "delete", "options", "head", "patch", "trace"]
+        }
+    },
     value: "block-node" | "flow-node" {
         has "block-mapping" | "flow-mapping" {
-            not exists has ref_p: "block-mapping-pair" | "flow-pair" where ref_p.static_name = "$ref",
-            not exists has d: "block-mapping-pair" | "flow-pair" {
-                value: v: "flow-node" | "block-node" where v.string_decoded != ""
-            } where d.static_name = "description"
+            has resp: "block-mapping-pair" | "flow-pair" {
+                key: k: "flow-node" | "block-node",
+                value: "block-node" | "flow-node" {
+                    has "block-mapping" | "flow-mapping" {
+                        not exists has ref_p: "block-mapping-pair" | "flow-pair" where ref_p.static_name = "$ref",
+                        not exists has d: "block-mapping-pair" | "flow-pair" {
+                            value: v: "flow-node" | "block-node" where v.string_decoded != ""
+                        } where d.static_name = "description"
+                    }
+                }
+            }
         }
     }
-} where resp.qualified_name matches "^/paths/[^/]+/(get|put|post|delete|options|head|patch|trace)/responses/[^/]+$";
+} where rp.static_name = "responses";
 emit k;

@@ -77,10 +77,11 @@ match c: call {
         func: vf: name | attribute where vf.qualified_name = "builtins.round",
         not exists contains outside(call) starred,
         not exists contains outside(call) keyword,
-        contains outside(call) ra: except keyword { parent element "call-arguments" },
-        contains outside(call) nd: constant {
-            not exists before except keyword,
-            parent element "call-arguments"
+        first has element "call-arguments" {
+            first has ra: except keyword,
+            last has nd: constant {
+                not exists before except keyword
+            }
         },
         not exists before except keyword,
         parent element "call-arguments"
@@ -96,10 +97,11 @@ match c: call {
         func: vf: name | attribute where vf.qualified_name = "builtins.round",
         not exists contains outside(call) starred,
         not exists contains outside(call) keyword,
-        contains outside(call) ra: constant { parent element "call-arguments" },
-        contains outside(call) nd: constant {
-            not exists before except keyword,
-            parent element "call-arguments"
+        first has element "call-arguments" {
+            first has ra: constant,
+            last has nd: constant {
+                not exists before except keyword
+            }
         },
         not exists before except keyword,
         parent element "call-arguments"
@@ -115,10 +117,11 @@ match c: call {
         func: vf: name | attribute where vf.qualified_name = "builtins.round",
         not exists contains outside(call) starred,
         not exists contains outside(call) keyword,
-        contains outside(call) ra: constant { parent element "call-arguments" },
-        contains outside(call) nd: "unary-op" | "bin-op" {
-            not exists before except keyword,
-            parent element "call-arguments"
+        first has element "call-arguments" {
+            first has ra: constant,
+            last has nd: "unary-op" | "bin-op" {
+                not exists before except keyword
+            }
         },
         not exists before except keyword,
         parent element "call-arguments"
@@ -175,17 +178,17 @@ match c: call {
         func: vf: name | attribute where vf.qualified_name = "builtins.round",
         not exists contains outside(call) starred,
         not exists contains outside(call) keyword,
-        contains outside(call) ra: name {
-            parent element "call-arguments",
-            declaration t: name {
-                parent assign {
-                    value: init: constant where init.numeric_float = 0 and init.text not in ["True", "False"]
+        first has element "call-arguments" {
+            first has ra: name {
+                declaration t: name {
+                    parent assign {
+                        value: init: constant where init.numeric_float = 0 and init.text not in ["True", "False"]
+                    }
                 }
+            },
+            last has nd: constant {
+                not exists before except keyword
             }
-        },
-        contains outside(call) nd: constant {
-            not exists before except keyword,
-            parent element "call-arguments"
         },
         not exists before except keyword,
         parent element "call-arguments"

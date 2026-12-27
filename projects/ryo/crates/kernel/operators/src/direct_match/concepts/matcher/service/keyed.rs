@@ -1,375 +1,609 @@
-//! O(1) keyed sibling hash index (`eval_keyed`).
+//! Canonical O(1) hash-indexed keyed sibling executor (`eval_keyed`).
 
-use super::MatcherSessionService;
-use super::{cache, keyed_extract, local};
-use super::super::constants::{SMALL_CACHED_LIMIT, SMALL_UNCACHED_LIMIT};
 use super::super::interface::MatcherServicePort;
 use super::super::types::{
-    ActiveKeyFilter, AxisSession, AxisStep, CachedDirectItem, CandFound, DirectItemsMode,
-    DirectItemsSlot, EndFrame, HashedKey, MatchFlow, MatchKeyProbe, OwnedItems, RootNode,
-    SiblingBucket, SiblingIndexTag, SingleBucketHit, SlotLookup, SlotSelect, SmallKeyedArgs, VmRun,
+    AxisSession, AxisStep, CachedDirectItem, CandFound, DirectItemsGranularity, DirectItemsSlot,
+    EndFrame, HashedKey, MatchFlow, MatchKeyProbe, RootNode, SiblingIndexTag, SlotLookup,
+    SlotSelect, VmRun,
 };
-use crate::direct_match::concepts::vm_ir::schema::{
-    AncScope, AxisExec, KeyOrderGuard, SibAxisData, SibKeyMode,
-};
+use super::{MatcherSessionService, cache, dispatch, keyed_extract, local, session, sibling};
+use crate::direct_match::concepts::vm_ir::ops::SibAxisData;
+use crate::direct_match::concepts::vm_ir::schema::{AncScope, AxisExec, KeyOrderGuard, SibKeyMode};
+use crate::direct_match::schema::BoundSlot;
+use crate::direct_match::schema::internal::DirectBoundNode;
 use crate::direct_walk::schema::AncestorFrame;
 use ryo_language::connection::errors::WalkError;
 use ryo_language::walk::concepts::syntax_tree::interface::SyntaxTreeServicePort;
 use ryo_language::{Count, Flag};
-use ryo_plan::pattern_plan::types::Navigation;
+use ryo_plan::pattern_plan::types::{MatchProperty, Navigation};
 use std::mem;
 
-fn restore_items<N>(
-    slot: &mut DirectItemsSlot<N>,
-    owned: &mut OwnedItems<N>,
-    parent: AncestorFrame<N>,
-    mode: DirectItemsMode,
-    sorted_by_start: Flag,
-) {
-    if let OwnedItems::Taken(items) = mem::replace(owned, OwnedItems::Borrowed) {
-        slot.owner = RootNode::Bound(parent.node);
-        slot.mode = mode;
-        slot.sorted_by_start = sorted_by_start;
+mod probe;
+
+/// Decoded keyed-sibling parameters unpacked from `SibKeyMode` and owner context.
+struct KeyedPlan<Node> {
+    /// Parent AST node frame owning the direct-items list.
+    parent: AncestorFrame<Node>,
+    /// Slot index in `DirectItemsCache`.
+    sidx: Count,
+    /// Owner position in the parent direct-items list.
+    opos: Count,
+    /// Saved direct-items granularity for restoration after indexing.
+    saved_granularity: DirectItemsGranularity,
+    /// Saved direct-items sortedness flag for restoration after indexing.
+    saved_sorted: Flag,
+    /// Sibling capture slot ordinal supplying the build-side key.
+    sibling: Count,
+    /// Bound owner slot supplying the probe-side key.
+    owner_bound: BoundSlot<Node>,
+    /// Property hashed for the sibling key join.
+    property: MatchProperty,
+    /// Raised when the key comes from the root sibling candidate itself.
+    key_is_root: Flag,
+    /// Raised when the hash index may be cached across siblings.
+    cacheable: Flag,
+    /// Raised for keyed child/field navigation.
+    is_child_nav: Flag,
+    /// Raised for reverse-order `CollectLast` scanning.
+    reverse_last: Flag,
+    /// Raised ONLY when `owner_bound` is proven to be the exact root sibling item indexed at `opos`.
+    owner_is_indexed_self: Flag,
+}
+
+/// Active hash-index probe metadata bundled to keep helper signatures compact.
+#[derive(Clone, Copy)]
+struct KeyedProbeState {
+    /// Selected slot index in `SiblingKeyCache`.
+    kslot: usize,
+    /// Expected monotonic build generation of `SiblingKeyCache::slots[kslot]`.
+    expected_gen: u64,
+    /// Probe-side hashed key computed from the owner slot.
+    wanted_hash: HashedKey,
+}
+
+/// Outcome of decoding `SibKeyMode` and validating basic non-emptiness bounds.
+enum PlanInit<Node> {
+    /// No candidates can possibly match; finish the axis immediately.
+    Empty,
+    /// Valid keyed-sibling execution plan.
+    Ready(KeyedPlan<Node>),
+}
+
+/// Test structural equality between two `DirectBoundNode` handles.
+#[inline]
+fn bound_nodes_equal<Node>(lhs: DirectBoundNode<Node>, rhs: DirectBoundNode<Node>) -> Flag
+where
+    Node: PartialEq,
+{
+    let same = match (lhs, rhs) {
+        (DirectBoundNode::Node(left), DirectBoundNode::Node(right)) => left == right,
+        (
+            DirectBoundNode::Token {
+                owner: left_owner,
+                token: left_tok,
+            },
+            DirectBoundNode::Token {
+                owner: right_owner,
+                token: right_tok,
+            },
+        ) => {
+            left_owner == right_owner
+                && left_tok.span == right_tok.span
+                && left_tok.kind == right_tok.kind
+        }
+        (DirectBoundNode::Leaf, DirectBoundNode::Leaf) => true,
+        (
+            DirectBoundNode::Node(_) | DirectBoundNode::Token { .. } | DirectBoundNode::Leaf,
+            DirectBoundNode::Node(_) | DirectBoundNode::Token { .. } | DirectBoundNode::Leaf,
+        ) => false,
+    };
+    if same { Flag::Raised } else { Flag::Lowered }
+}
+
+/// Prove whether `plan.owner_bound` is strictly the root sibling item at `plan.opos` that is
+/// guaranteed to be a member of the cached sibling index for `(parent, spec.edge_id, saved_mode)`.
+fn prove_owner_is_indexed_self<Node>(
+    dir_slot: &DirectItemsSlot<Node>,
+    owner_slot: Count,
+    spec: &SibAxisData,
+    plan: &KeyedPlan<Node>,
+) -> Flag
+where
+    Node: Copy + PartialEq,
+{
+    if plan.is_child_nav == Flag::Raised
+        || plan.key_is_root == Flag::Lowered
+        || plan.cacheable == Flag::Lowered
+        || spec.src != 0
+        || owner_slot != Count(0)
+    {
+        return Flag::Lowered;
+    }
+    let Some(&item) = dir_slot.items.get(plan.opos.0) else {
+        return Flag::Lowered;
+    };
+    let CandFound::Found(cand) = item.into_cand(plan.parent, spec.element) else {
+        return Flag::Lowered;
+    };
+    if local::cand_matches_kind(cand, &spec.kinds) == Flag::Lowered {
+        return Flag::Lowered;
+    }
+    let self_bound = local::make_bound_slot(owner_slot, cand);
+    let exact_same = self_bound.start == plan.owner_bound.start
+        && self_bound.end == plan.owner_bound.end
+        && self_bound.id == plan.owner_bound.id
+        && bound_nodes_equal(self_bound.node, plan.owner_bound.node) == Flag::Raised
+        && (plan.property != MatchProperty::FieldIndex
+            || self_bound.field_index == plan.owner_bound.field_index);
+    if exact_same {
+        Flag::Raised
+    } else {
+        Flag::Lowered
+    }
+}
+
+/// Decode `spec.key_mode`, locate the owner bound slot, and check trivial empty cases.
+fn decode_keyed_plan<Owner, T>(
+    session_svc: &MatcherSessionService<'_, Owner, T>,
+    parent: AncestorFrame<T::Node>,
+    sidx: Count,
+    opos: Count,
+    spec: &SibAxisData,
+    exec: AxisExec,
+) -> Result<PlanInit<T::Node>, WalkError>
+where
+    Owner: MatcherServicePort,
+    T: SyntaxTreeServicePort,
+{
+    let (sibling, owner_slot, property, key_is_root, cacheable) = match spec.key_mode {
+        SibKeyMode::KeyedRoot {
+            sibling,
+            owner,
+            property,
+            cacheable,
+        } => (
+            sibling,
+            owner,
+            property,
+            Flag::Raised,
+            if cacheable == AncScope::Track {
+                Flag::Raised
+            } else {
+                Flag::Lowered
+            },
+        ),
+        SibKeyMode::KeyedNested {
+            sibling,
+            owner,
+            property,
+            cacheable,
+        } => (
+            sibling,
+            owner,
+            property,
+            Flag::Lowered,
+            if cacheable == AncScope::Track {
+                Flag::Raised
+            } else {
+                Flag::Lowered
+            },
+        ),
+        SibKeyMode::Unkeyed => return Ok(PlanInit::Empty),
+    };
+    let SlotLookup::Found(owner_bound) = session_svc.state.find_slot(owner_slot) else {
+        return Err(WalkError::Library);
+    };
+    let is_child_nav = if matches!(spec.nav, Navigation::Field(_) | Navigation::Child) {
+        Flag::Raised
+    } else {
+        Flag::Lowered
+    };
+    let reverse_last = if exec == AxisExec::CollectLast {
+        Flag::Raised
+    } else {
+        Flag::Lowered
+    };
+    let Some(dir_slot) = session_svc.state.direct_items.slots.get(sidx.0) else {
+        return Ok(PlanInit::Empty);
+    };
+    let n_items = dir_slot.items.len();
+    if n_items == 0
+        || (is_child_nav == Flag::Raised
+            && key_is_root == Flag::Raised
+            && spec.order_guard == KeyOrderGuard::AfterOwnerStart
+            && n_items <= 1)
+        || (is_child_nav == Flag::Lowered
+            && ((spec.nav == Navigation::After && opos.0 == 0)
+                || (spec.nav == Navigation::Before && opos.0 + 1 >= n_items)))
+    {
+        return Ok(PlanInit::Empty);
+    }
+    let mut plan = KeyedPlan {
+        parent,
+        sidx,
+        opos,
+        saved_granularity: dir_slot.granularity,
+        saved_sorted: dir_slot.sorted_by_start,
+        sibling,
+        owner_bound,
+        property,
+        key_is_root,
+        cacheable,
+        is_child_nav,
+        reverse_last,
+        owner_is_indexed_self: Flag::Lowered,
+    };
+    plan.owner_is_indexed_self = prove_owner_is_indexed_self(dir_slot, owner_slot, spec, &plan);
+    Ok(PlanInit::Ready(plan))
+}
+
+/// Return `Flag::Raised` when a cached sibling index proves no duplicate keys exist
+/// AND `plan.owner_is_indexed_self` proves the owner itself is a member of that index.
+fn try_fast_dup_skip<Owner, T>(
+    session_svc: &mut MatcherSessionService<'_, Owner, T>,
+    tag: &SiblingIndexTag<T::Node>,
+    plan: &KeyedPlan<T::Node>,
+) -> Flag
+where
+    Owner: MatcherServicePort,
+    T: SyntaxTreeServicePort,
+{
+    if plan.owner_is_indexed_self == Flag::Raised
+        && let Some(hit_idx) = session_svc
+            .state
+            .sibling_index
+            .slots
+            .iter()
+            .position(|slot| slot.build_depth == 0 && &slot.tag == tag)
+        && session_svc
+            .state
+            .sibling_index
+            .slots
+            .get(hit_idx)
+            .is_some_and(|slot| slot.has_any_duplicate == Flag::Lowered)
+    {
+        session_svc.state.sibling_index.lru_tick =
+            session_svc.state.sibling_index.lru_tick.wrapping_add(1);
+        let tick = session_svc.state.sibling_index.lru_tick;
+        if let Some(slot) = session_svc.state.sibling_index.slots.get_mut(hit_idx) {
+            slot.last_used = tick;
+        }
+        return Flag::Raised;
+    }
+    Flag::Lowered
+}
+
+/// Restore temporarily taken direct items back into `DirectItemsCache::slots[sidx]`.
+fn restore_direct_items<Owner, T>(
+    session_svc: &mut MatcherSessionService<'_, Owner, T>,
+    sidx: Count,
+    items: Vec<CachedDirectItem<T::Node>>,
+    plan: &KeyedPlan<T::Node>,
+) where
+    Owner: MatcherServicePort,
+    T: SyntaxTreeServicePort,
+{
+    if let Some(slot) = session_svc.state.direct_items.slots.get_mut(sidx.0) {
+        slot.owner = RootNode::Bound(plan.parent.node);
+        slot.granularity = plan.saved_granularity;
+        slot.sorted_by_start = plan.saved_sorted;
         slot.items = items;
     }
 }
 
-impl<Owner: MatcherServicePort, T: SyntaxTreeServicePort> MatcherSessionService<'_, Owner, T> {
-    pub(super) fn eval_keyed(
-        &mut self,
-        run: &mut VmRun<'_, '_, T::Node>,
-        parent: AncestorFrame<T::Node>,
-        sidx: Count,
-        opos: Count,
-        spec: &SibAxisData,
-        mut sess: AxisSession,
-    ) -> Result<MatchFlow, WalkError> {
-        let (sibling, owner_slot, property, key_is_root, cacheable) = match spec.key_mode {
-            SibKeyMode::KeyedRoot {
-                sibling,
-                owner,
-                property,
-                cacheable,
-            } => (sibling, owner, property, true, cacheable == AncScope::Track),
-            SibKeyMode::KeyedNested {
-                sibling,
-                owner,
-                property,
-                cacheable,
-            } => (sibling, owner, property, false, cacheable == AncScope::Track),
-            SibKeyMode::Unkeyed => return self.finish_axis(run, sess, AxisStep::More),
-        };
-        let SlotLookup::Found(ob) = self.state.find_slot(owner_slot) else {
-            return Err(WalkError::Library);
-        };
-        let is_child_nav = matches!(spec.nav, Navigation::Field(_) | Navigation::Child);
-        let reverse_last = spec.nav == Navigation::After && sess.exec() == AxisExec::CollectLast;
-        let n_items = self.state.direct_items.slots[sidx.0].items.len();
-        if n_items == 0
-            || (is_child_nav
-                && key_is_root
-                && spec.order_guard == KeyOrderGuard::AfterOwnerStart
-                && n_items <= 1)
-            || (!is_child_nav
-                && ((spec.nav == Navigation::After && opos.0 == 0)
-                    || (spec.nav == Navigation::Before && opos.0 + 1 >= n_items)))
-        {
-            return self.finish_axis(run, sess, AxisStep::More);
-        }
-        let tag = SiblingIndexTag {
-            owner: RootNode::Bound(parent.node),
-            edge: spec.edge_id,
-            mode: self.state.direct_items.slots[sidx.0].mode,
-        };
-        if key_is_root && cacheable && n_items <= SMALL_CACHED_LIMIT {
-            return self.eval_keyed_small_cached(
-                run,
-                spec,
-                SmallKeyedArgs {
-                    parent,
-                    sidx,
-                    opos,
-                    n_items: Count(n_items),
-                    tag,
-                    sibling,
-                    ob,
-                    property,
-                    reverse_last: if reverse_last {
-                        Flag::Raised
-                    } else {
-                        Flag::Lowered
-                    },
-                },
-                sess,
-            );
-        }
-        let MatchKeyProbe::Present(wanted_hash) =
-            self.eval_key_hash(run.step.source, ob, property)?
-        else {
-            return self.finish_axis(run, sess, AxisStep::More);
-        };
-        if !is_child_nav && n_items <= SMALL_UNCACHED_LIMIT {
-            return self.eval_keyed_small_uncached(
-                run,
-                spec,
-                SmallKeyedArgs {
-                    parent,
-                    sidx,
-                    opos,
-                    n_items: Count(n_items),
-                    tag,
-                    sibling,
-                    ob,
-                    property,
-                    reverse_last: if reverse_last {
-                        Flag::Raised
-                    } else {
-                        Flag::Lowered
-                    },
-                },
-                wanted_hash,
-                if key_is_root {
-                    Flag::Raised
-                } else {
-                    Flag::Lowered
-                },
-                sess,
-            );
-        }
+/// Target cache slots and tag for `build_sibling_index`.
+#[derive(Clone, Copy)]
+struct IndexBuildTarget<Node> {
+    /// Direct-items cache slot supplying parent child items.
+    sidx: Count,
+    /// Destination slot index in `SiblingKeyCache`.
+    kslot: usize,
+    /// Cache identity tag written when the index is cacheable.
+    tag: SiblingIndexTag<Node>,
+}
 
-        let mut owned = OwnedItems::Borrowed;
-        let saved_mode = self.state.direct_items.slots[sidx.0].mode;
-        let saved_sorted = self.state.direct_items.slots[sidx.0].sorted_by_start;
-        let sel = if cacheable {
-            self.state.sibling_index.select(tag)
+/// Reset and pin `sibling_index.slots[target.kslot]` for a new index build, returning its `build_gen`.
+fn init_sibling_index_slot<Owner, T>(
+    session_svc: &mut MatcherSessionService<'_, Owner, T>,
+    target: IndexBuildTarget<T::Node>,
+    plan: &KeyedPlan<T::Node>,
+) -> u64
+where
+    Owner: MatcherServicePort,
+    T: SyntaxTreeServicePort,
+{
+    session_svc.state.sibling_index.next_gen =
+        session_svc.state.sibling_index.next_gen.wrapping_add(1);
+    let build_gen = session_svc.state.sibling_index.next_gen;
+    if let Some(idx_slot) = session_svc.state.sibling_index.slots.get_mut(target.kslot) {
+        idx_slot.tag = if plan.cacheable == Flag::Raised {
+            target.tag
         } else {
-            let idx = self.state.sibling_index.next_evict;
-            self.state.sibling_index.active = idx;
-            SlotSelect {
-                idx,
-                hit: Flag::Lowered,
-            }
+            cache::empty_sibling_tag()
         };
-        let kslot = sel.idx.0;
-        if !cacheable || sel.hit == Flag::Lowered {
-            let items = mem::take(&mut self.state.direct_items.slots[sidx.0].items);
-            self.state.direct_items.slots[sidx.0].owner = RootNode::Unset;
-            let idx_slot = &mut self.state.sibling_index.slots[kslot];
-            idx_slot.tag = if cacheable {
-                tag
-            } else {
-                cache::empty_sibling_tag()
-            };
-            idx_slot.buckets.clear();
-            idx_slot.wildcards.clear();
-            idx_slot.item_hashes.clear();
-            let (skip_first, skip_last) = (
-                spec.nav == Navigation::Before,
-                spec.nav == Navigation::After,
-            );
-            let last_idx = items.len().saturating_sub(1);
-            for (idx, &it) in items.iter().enumerate() {
-                if (skip_first && idx == 0) || (skip_last && idx == last_idx) {
-                    continue;
-                }
-                if let Navigation::Field(req_field) = spec.nav
-                    && !matches!(it, CachedDirectItem::Node { facts, .. } if facts.field == req_field)
-                {
-                    continue;
-                }
-                let CandFound::Found(c) = it.into_cand(parent, spec.element) else {
-                    continue;
-                };
-                if local::cand_matches_kind(c, &spec.kinds) == Flag::Lowered {
-                    continue;
-                }
-                if key_is_root {
-                    let sb = local::make_bound_slot(sibling, c);
-                    if let MatchKeyProbe::Present(kh) =
-                        self.eval_key_hash(run.step.source, sb, property)?
-                    {
-                        keyed_extract::record_key_hash(
-                            &mut self.state.sibling_index.slots[kslot],
-                            kh,
-                            Count(idx),
-                        );
-                    }
-                } else {
-                    let saved = self.state.slots.len();
-                    let depth = self.state.cont_depth.0;
-                    self.state.set_reg(sess.dst, c);
-                    self.state.conts[depth] = EndFrame::CollectKeys {
-                        base_slot_len: Count(saved),
-                        sibling,
-                        property,
-                        idx: Count(idx),
-                    };
-                    self.state.cont_end_pc[depth] = sess.end_pc;
-                    self.state.cont_depth = Count(depth + 1);
-                    match self.exec_ops(run, sess.sub_pc)? {
-                        MatchFlow::Continue | MatchFlow::Stop => {}
-                    }
-                    self.state.cont_depth = Count(depth);
-                    self.state.slots.truncate(saved);
-                }
-            }
-            owned = OwnedItems::Taken(items);
-        }
-        let order_ok = |it: CachedDirectItem<T::Node>| {
-            if spec.order_guard != KeyOrderGuard::AfterOwnerStart {
-                return true;
-            }
-            if key_is_root {
-                it.start_offset() > ob.start
-            } else {
-                it.end_offset() > ob.start
-            }
-        };
-        let dir = |i: Count, sl: &[CachedDirectItem<T::Node>]| match spec.nav {
-            Navigation::After => i.0 < opos.0,
-            Navigation::Before => i.0 > opos.0,
-            _ => order_ok(sl[i.0]),
-        };
-        if let HashedKey::Hash(hv) = wanted_hash
-            && self.state.sibling_index.slots[kslot].wildcards.is_empty()
+        idx_slot.buckets.clear();
+        idx_slot.has_any_duplicate = if plan.is_child_nav == Flag::Lowered
+            && plan.key_is_root == Flag::Raised
+            && plan.cacheable == Flag::Raised
         {
-            let sl = match &owned {
-                OwnedItems::Taken(v) => v.as_slice(),
-                OwnedItems::Borrowed => self.state.direct_items.slots[sidx.0].items.as_slice(),
-            };
-            let single_hit = match self.state.sibling_index.slots[kslot].buckets.get(&hv) {
-                None => SingleBucketHit::Miss,
-                Some(SiblingBucket::One(c)) => {
-                    if dir(*c, sl) {
-                        SingleBucketHit::One(*c)
-                    } else {
-                        SingleBucketHit::Miss
-                    }
-                }
-                Some(SiblingBucket::Many(_)) => SingleBucketHit::Multi,
-            };
-            if !matches!(single_hit, SingleBucketHit::Multi) {
-                restore_items(
-                    &mut self.state.direct_items.slots[sidx.0],
-                    &mut owned,
-                    parent,
-                    saved_mode,
-                    saved_sorted,
-                );
-                let SingleBucketHit::One(cidx) = single_hit else {
-                    return self.finish_axis(run, sess, AxisStep::More);
-                };
-                let it = self.state.direct_items.slots[sidx.0].items[cidx.0];
-                let CandFound::Found(c) = it.into_cand(parent, spec.element) else {
-                    return self.finish_axis(run, sess, AxisStep::More);
-                };
-                if local::cand_matches_kind(c, &spec.kinds) == Flag::Lowered {
-                    return self.finish_axis(run, sess, AxisStep::More);
-                }
-                let MatchKeyProbe::Present(wanted) =
-                    self.eval_key(run.step.source, ob, property)?
-                else {
-                    return self.finish_axis(run, sess, AxisStep::More);
-                };
-                self.state.key_stack.push(ActiveKeyFilter {
-                    depth: self.state.cont_depth,
-                    sibling,
-                    property,
-                    wanted,
-                });
-                sess.key_pushed = Flag::Raised;
-                let step_res = self.step_cand(run, &mut sess, c)?;
-                return self.finish_axis(run, sess, step_res);
-            }
-        }
-        let cands: Vec<CachedDirectItem<T::Node>> = match wanted_hash {
-            HashedKey::Wild => {
-                let sl = match &owned {
-                    OwnedItems::Taken(v) => v.as_slice(),
-                    OwnedItems::Borrowed => self.state.direct_items.slots[sidx.0].items.as_slice(),
-                };
-                (0..sl.len())
-                    .filter(|&i| dir(Count(i), sl))
-                    .map(|i| sl[i])
-                    .collect()
-            }
-            HashedKey::Hash(hv) => {
-                let sl = match &owned {
-                    OwnedItems::Taken(v) => v.as_slice(),
-                    OwnedItems::Borrowed => self.state.direct_items.slots[sidx.0].items.as_slice(),
-                };
-                let mut idxs: Vec<Count> = match self.state.sibling_index.slots[kslot]
-                    .buckets
-                    .get(&hv)
-                {
-                    None => Vec::new(),
-                    Some(SiblingBucket::One(c)) => {
-                        if dir(*c, sl) {
-                            vec![*c]
-                        } else {
-                            Vec::new()
-                        }
-                    }
-                    Some(SiblingBucket::Many(l)) => {
-                        l.iter().copied().filter(|&c| dir(c, sl)).collect()
-                    }
-                };
-                for &w in &self.state.sibling_index.slots[kslot].wildcards {
-                    if dir(w, sl) {
-                        idxs.push(w);
-                    }
-                }
-                restore_items(
-                    &mut self.state.direct_items.slots[sidx.0],
-                    &mut owned,
-                    parent,
-                    saved_mode,
-                    saved_sorted,
-                );
-                if idxs.is_empty() {
-                    return self.finish_axis(run, sess, AxisStep::More);
-                }
-                if !self.state.sibling_index.slots[kslot].wildcards.is_empty() {
-                    idxs.sort_unstable();
-                    idxs.dedup();
-                }
-                let sl = &self.state.direct_items.slots[sidx.0].items;
-                idxs.into_iter().map(|c| sl[c.0]).collect()
-            }
-        };
-        restore_items(
-            &mut self.state.direct_items.slots[sidx.0],
-            &mut owned,
-            parent,
-            saved_mode,
-            saved_sorted,
-        );
-        let MatchKeyProbe::Present(wanted) = self.eval_key(run.step.source, ob, property)? else {
-            return self.finish_axis(run, sess, AxisStep::More);
-        };
-        self.state.key_stack.push(ActiveKeyFilter {
-            depth: self.state.cont_depth,
-            sibling,
-            property,
-            wanted,
-        });
-        sess.key_pushed = Flag::Raised;
-        let mut step_res = AxisStep::More;
-        let iter_cands: Vec<CachedDirectItem<T::Node>> = if reverse_last {
-            cands.into_iter().rev().collect()
+            Flag::Lowered
         } else {
-            cands
+            Flag::Raised
         };
-        for it in iter_cands {
-            if let CandFound::Found(c) = it.into_cand(parent, spec.element)
-                && local::cand_matches_kind(c, &spec.kinds) == Flag::Raised
-            {
-                step_res = self.step_cand(run, &mut sess, c)?;
-                if step_res != AxisStep::More || (reverse_last && sess.has_hit() == Flag::Raised) {
+        idx_slot.build_gen = build_gen;
+        idx_slot.build_depth = idx_slot.build_depth.saturating_add(1);
+    }
+    build_gen
+}
+
+/// Populate `sibling_index.slots[target.kslot]` from the direct items of `plan.parent`,
+/// returning the new monotonic `build_gen` and restoring direct items before returning.
+fn build_sibling_index<Owner, T>(
+    session_svc: &mut MatcherSessionService<'_, Owner, T>,
+    run: &mut VmRun<'_, '_, T::Node>,
+    target: IndexBuildTarget<T::Node>,
+    spec: &SibAxisData,
+    plan: &KeyedPlan<T::Node>,
+    sess: &AxisSession,
+) -> Result<u64, WalkError>
+where
+    Owner: MatcherServicePort,
+    T: SyntaxTreeServicePort,
+{
+    let items = match session_svc.state.direct_items.slots.get_mut(target.sidx.0) {
+        Some(slot) => {
+            slot.owner = RootNode::Unset;
+            mem::take(&mut slot.items)
+        }
+        None => Vec::new(),
+    };
+    let build_gen = init_sibling_index_slot(session_svc, target, plan);
+    let full_cache = plan.is_child_nav == Flag::Lowered
+        && plan.key_is_root == Flag::Raised
+        && plan.cacheable == Flag::Raised;
+    let skip_first = !full_cache && spec.nav == Navigation::Before;
+    let skip_last = !full_cache && spec.nav == Navigation::After;
+    let last_idx = items.len().saturating_sub(1);
+    let mut build_res: Result<(), WalkError> = Ok(());
+    for (idx, &item) in items.iter().enumerate() {
+        if (skip_first && idx == 0) || (skip_last && idx == last_idx) {
+            continue;
+        }
+        if let Navigation::Field(req_field) = spec.nav
+            && !matches!(item, CachedDirectItem::Node { facts, .. } if facts.field == req_field)
+        {
+            continue;
+        }
+        let CandFound::Found(cand) = item.into_cand(plan.parent, spec.element) else {
+            continue;
+        };
+        if local::cand_matches_kind(cand, &spec.kinds) == Flag::Lowered {
+            continue;
+        }
+        if plan.key_is_root == Flag::Raised {
+            let bound = local::make_bound_slot(plan.sibling, cand);
+            match keyed_extract::eval_key_hash(session_svc, run.step.source, bound, plan.property) {
+                Ok(MatchKeyProbe::Present(key_hash)) => {
+                    if let Some(idx_slot) =
+                        session_svc.state.sibling_index.slots.get_mut(target.kslot)
+                    {
+                        keyed_extract::record_key_hash(idx_slot, key_hash, Count(idx));
+                    }
+                }
+                Ok(MatchKeyProbe::Absent) => {}
+                Err(err) => {
+                    build_res = Err(err);
+                    break;
+                }
+            }
+        } else {
+            let saved = session_svc.state.slots.len();
+            let depth = session_svc.state.cont_depth.0;
+            session_svc.state.set_reg(sess.dst, cand);
+            let Some(frame_slot) = session_svc.state.conts.get_mut(depth) else {
+                build_res = Err(WalkError::Library);
+                break;
+            };
+            *frame_slot = EndFrame::CollectKeys {
+                base_slot_len: Count(saved),
+                sibling: plan.sibling,
+                property: plan.property,
+                idx: Count(idx),
+                kslot: Count(target.kslot),
+                build_gen,
+            };
+            let Some(end_slot) = session_svc.state.cont_end_pc.get_mut(depth) else {
+                build_res = Err(WalkError::Library);
+                break;
+            };
+            *end_slot = sess.end_pc;
+            session_svc.state.cont_depth = Count(depth + 1);
+            let exec_res = dispatch::exec_ops(session_svc, run, sess.sub_pc);
+            session_svc.state.cont_depth = Count(depth);
+            session_svc.state.slots.truncate(saved);
+            match exec_res {
+                Ok(MatchFlow::Continue | MatchFlow::Stop) => {}
+                Err(err) => {
+                    build_res = Err(err);
                     break;
                 }
             }
         }
-        self.finish_axis(run, sess, step_res)
     }
+    if let Some(idx_slot) = session_svc.state.sibling_index.slots.get_mut(target.kslot) {
+        idx_slot.build_depth = idx_slot.build_depth.saturating_sub(1);
+    }
+    restore_direct_items(session_svc, target.sidx, items, plan);
+    build_res?;
+    Ok(build_gen)
+}
+
+/// Select an unpinned LRU slot in `SiblingKeyCache` for a cacheable sibling index.
+fn select_cached_sibling_slot<Owner, T>(
+    session_svc: &mut MatcherSessionService<'_, Owner, T>,
+    tag: &SiblingIndexTag<T::Node>,
+) -> Result<SlotSelect, WalkError>
+where
+    Owner: MatcherServicePort,
+    T: SyntaxTreeServicePort,
+{
+    session_svc.state.sibling_index.select(tag)
+}
+
+/// Select an unpinned LRU slot in `SiblingKeyCache` for an uncached ephemeral sibling index.
+fn select_ephemeral_sibling_slot<Owner, T>(
+    session_svc: &mut MatcherSessionService<'_, Owner, T>,
+) -> Result<SlotSelect, WalkError>
+where
+    Owner: MatcherServicePort,
+    T: SyntaxTreeServicePort,
+{
+    session_svc.state.sibling_index.lru_tick =
+        session_svc.state.sibling_index.lru_tick.wrapping_add(1);
+    let tick = session_svc.state.sibling_index.lru_tick;
+    let idx = session_svc.state.sibling_index.lru_slot()?;
+    if let Some(slot) = session_svc.state.sibling_index.slots.get_mut(idx.0) {
+        slot.last_used = tick;
+    }
+    Ok(SlotSelect {
+        idx,
+        hit: Flag::Lowered,
+    })
+}
+
+/// Rebuild an evicted sibling key slot during lazy bucket iteration without disturbing `key_stack`.
+fn rebuild_evicted_index<Owner, T>(
+    session_svc: &mut MatcherSessionService<'_, Owner, T>,
+    run: &mut VmRun<'_, '_, T::Node>,
+    cur_sidx: &mut Count,
+    tag: SiblingIndexTag<T::Node>,
+    spec: &SibAxisData,
+    plan: &KeyedPlan<T::Node>,
+    sess: &AxisSession,
+) -> Result<(usize, u64), WalkError>
+where
+    Owner: MatcherServicePort,
+    T: SyntaxTreeServicePort,
+{
+    let saved_filter = if sess.key_pushed == Flag::Raised {
+        session_svc.state.key_stack.pop()
+    } else {
+        None
+    };
+    *cur_sidx = sibling::ensure_direct_items_exact(
+        session_svc,
+        run.step,
+        plan.parent.node,
+        plan.saved_granularity,
+    );
+    let sel_res = if plan.cacheable == Flag::Raised {
+        select_cached_sibling_slot(session_svc, &tag)
+    } else {
+        select_ephemeral_sibling_slot(session_svc)
+    };
+    let sel = match sel_res {
+        Ok(selected) => selected,
+        Err(err) => {
+            if let Some(filter) = saved_filter {
+                session_svc.state.key_stack.push(filter);
+            }
+            return Err(err);
+        }
+    };
+    let build_res = if plan.cacheable == Flag::Raised && sel.hit == Flag::Raised {
+        Ok(session_svc
+            .state
+            .sibling_index
+            .slots
+            .get(sel.idx.0)
+            .map_or(0, |slot| slot.build_gen))
+    } else {
+        build_sibling_index(
+            session_svc,
+            run,
+            IndexBuildTarget {
+                sidx: *cur_sidx,
+                kslot: sel.idx.0,
+                tag,
+            },
+            spec,
+            plan,
+            sess,
+        )
+    };
+    if let Some(filter) = saved_filter {
+        session_svc.state.key_stack.push(filter);
+    }
+    let rebuilt_gen = build_res?;
+    Ok((sel.idx.0, rebuilt_gen))
+}
+
+/// Evaluate a keyed sibling or child axis through the single canonical O(1) hash index.
+pub(super) fn eval_keyed<Owner, T>(
+    session_svc: &mut MatcherSessionService<'_, Owner, T>,
+    run: &mut VmRun<'_, '_, T::Node>,
+    parent: AncestorFrame<T::Node>,
+    sidx: Count,
+    opos: Count,
+    spec: &SibAxisData,
+    sess: AxisSession,
+) -> Result<MatchFlow, WalkError>
+where
+    Owner: MatcherServicePort,
+    T: SyntaxTreeServicePort,
+{
+    let PlanInit::Ready(plan) =
+        decode_keyed_plan(session_svc, parent, sidx, opos, spec, sess.exec())?
+    else {
+        return session::finish_axis(session_svc, run, &sess, AxisStep::More);
+    };
+    let tag = SiblingIndexTag {
+        owner: RootNode::Bound(plan.parent.node),
+        edge: spec.edge_id,
+        granularity: plan.saved_granularity,
+    };
+    if try_fast_dup_skip(session_svc, &tag, &plan) == Flag::Raised {
+        return session::finish_axis(session_svc, run, &sess, AxisStep::More);
+    }
+    let MatchKeyProbe::Present(wanted_hash) = keyed_extract::eval_key_hash(
+        session_svc,
+        run.step.source,
+        plan.owner_bound,
+        plan.property,
+    )?
+    else {
+        return session::finish_axis(session_svc, run, &sess, AxisStep::More);
+    };
+    let sel = if plan.cacheable == Flag::Raised {
+        select_cached_sibling_slot(session_svc, &tag)?
+    } else {
+        select_ephemeral_sibling_slot(session_svc)?
+    };
+    let expected_gen = if plan.cacheable == Flag::Lowered || sel.hit == Flag::Lowered {
+        build_sibling_index(
+            session_svc,
+            run,
+            IndexBuildTarget {
+                sidx: plan.sidx,
+                kslot: sel.idx.0,
+                tag,
+            },
+            spec,
+            &plan,
+            &sess,
+        )?
+    } else {
+        session_svc
+            .state
+            .sibling_index
+            .slots
+            .get(sel.idx.0)
+            .map_or(0, |slot| slot.build_gen)
+    };
+    let probe_state = KeyedProbeState {
+        kslot: sel.idx.0,
+        expected_gen,
+        wanted_hash,
+    };
+    probe::eval_keyed_lazy(session_svc, run, probe_state, tag, spec, &plan, sess)
 }

@@ -125,8 +125,8 @@ fn keys_beyond_the_inline_length_range_retain_the_entire_tail() {
 }
 
 fn check(service: &impl RowKeyServicePort) {
-    let mut order = RowBuffer::default();
-    let mut kept = RowBuffer::default();
+    let mut order = RowBuffer::empty();
+    let mut kept = RowBuffer::empty();
     let columns = [[5, 2, 5], [1, 1, 1]]
         .into_iter()
         .map(|values| values.into_iter().map(CellWord::from));

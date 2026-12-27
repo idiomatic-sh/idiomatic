@@ -10,10 +10,10 @@ use ryo_query::inbound::use_cases::query::errors::QueryError;
 use ryo_query::inbound::use_cases::query::types::QueryReport;
 use std::fs;
 
-#[path = "support/runtime/factory.rs"]
-mod runtime;
 #[path = "../src/inbound/use_cases/query/acceptance.rs"]
 mod query;
+#[path = "support/runtime/factory.rs"]
+mod runtime;
 
 /// Cucumber world holding the captured query verdict.
 #[derive(Debug, Default, World)]

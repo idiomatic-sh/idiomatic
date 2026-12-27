@@ -12,7 +12,7 @@ use ryo_relations::row_writer::types::{Missing, ReportText};
 use ryo_relations::terms::types::AbsenceCause;
 
 /// Owned text of a repository manifest file.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct ManifestText(String);
 
 impl AsRef<str> for ManifestText {
@@ -87,7 +87,7 @@ pub struct Refused {
 }
 
 /// Result of resolving a project's manifests for one language.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Resolved<D = ()> {
     /// Manifests refused by the language's tools.
     pub refused: Vec<Refused>,
@@ -99,6 +99,20 @@ pub struct Resolved<D = ()> {
     pub observed_entries: Vec<EntryObservation>,
     /// Language-specific derived data handed to manifest readers for this run.
     pub derived: D,
+}
+
+impl Resolved<()> {
+    /// Create an empty project resolution result with unit derived state.
+    #[must_use]
+    pub const fn empty() -> Self {
+        Self {
+            refused: Vec::new(),
+            unlisted: Vec::new(),
+            consulted: Vec::new(),
+            observed_entries: Vec::new(),
+            derived: (),
+        }
+    }
 }
 
 /// Borrowed inputs handed to a manifest relation reader.

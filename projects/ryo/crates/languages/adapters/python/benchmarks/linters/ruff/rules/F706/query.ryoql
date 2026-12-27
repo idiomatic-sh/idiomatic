@@ -1,12 +1,4 @@
-match r: return;
-emit r suppress comments("F706") from "python/ruff/noqa-directives";
-
-match "function-def" | "async-function-def" | lambda { body: r: return };
-exclude r;
-
-match "function-def" | "async-function-def" | lambda {
-    body: except "class-def" {
-        contains outside("class-def") r: return
-    }
+match r: return {
+    not exists ancestor outside("class-def") "function-def" | "async-function-def" | lambda
 };
-exclude r;
+emit r suppress comments("F706") from "python/ruff/noqa-directives";

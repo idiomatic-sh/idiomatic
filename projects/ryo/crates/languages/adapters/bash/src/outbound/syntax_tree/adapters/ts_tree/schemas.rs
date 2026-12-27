@@ -7,12 +7,12 @@ use crate::domain::labels::types::Field;
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::types::{self as syntax_types, Kind};
 use crate::domain::tokens::types::Token;
+use rustc_hash::FxHashMap;
 use ryo_language::author::types::ByteSlice;
 use ryo_language::walk::concepts::syntax_stream::schema::RawComment;
 use ryo_language::walk::concepts::syntax_tree::schema::{NodeOperator, OperatorTag};
 use ryo_language::{ByteSpan, FieldCode, Flag, KindBits, Offset};
 use std::borrow::Cow;
-use std::collections::HashMap;
 use strum::IntoEnumIterator as _;
 use tree_sitter::{Language, Node as TsNode, Parser, Tree};
 
@@ -151,7 +151,7 @@ pub(super) fn node_text<'ast>(raw: TsNode<'_>, source: SourceText<'ast>) -> &'as
 }
 
 /// Map a `tree-sitter-bash` named symbol spelling to its `Node` variant or trivia `Token`.
-fn map_named_node(name: &str, node_by_kebab: &HashMap<&'static str, Node>) -> NamedMapping {
+fn map_named_node(name: &str, node_by_kebab: &FxHashMap<&'static str, Node>) -> NamedMapping {
     if name == "comment" {
         return NamedMapping::Trivia(Token::Comment);
     }
@@ -334,7 +334,7 @@ fn leaf_token_for_node(node: Node, unknown: KindBits) -> KindBits {
 
 /// Build the O(1) kind and field translation tables once from `tree_sitter_bash::LANGUAGE`.
 pub(super) fn build_tables(language: &Language) -> GrammarTables {
-    let node_by_kebab: HashMap<&'static str, Node> = Node::iter()
+    let node_by_kebab: FxHashMap<&'static str, Node> = Node::iter()
         .map(|node| (<&'static str>::from(node), node))
         .collect();
     let symbol_count = language.node_kind_count();
@@ -419,13 +419,47 @@ pub(super) fn build_tables(language: &Language) -> GrammarTables {
     }
 }
 
-/// Find the first unnamed child of `raw` whose kind spelling matches `allowed`.
-fn find_unnamed_operator<'ast>(raw: TsNode<'ast>, allowed: &[&str]) -> OperatorLookup<'ast> {
+/// Whether an unnamed child kind matches an expected Bash operator spelling.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum OpMatch {
+    /// Matches an expected operator spelling.
+    Yes,
+    /// Does not match.
+    No,
+}
+
+/// Test whether `op` is an expected unnamed operator token for `parent_kind`.
+fn is_unnamed_operator(parent_kind: &str, op: &str) -> OpMatch {
+    let matched = match parent_kind {
+        "list" => matches!(op, "&&" | "||" | ";" | "&"),
+        "pipeline" => matches!(op, "|" | "|&"),
+        "file_redirect" => matches!(
+            op,
+            ">" | ">>" | "<" | "<>" | ">|" | "<&" | ">&" | "<&-" | ">&-" | "&>" | "&>>"
+        ),
+        "heredoc_redirect" => matches!(op, "<<" | "<<-"),
+        "herestring_redirect" => op == "<<<",
+        "variable_assignment" => matches!(op, "=" | "+="),
+        "declaration_command" => {
+            matches!(op, "local" | "export" | "declare" | "readonly" | "typeset")
+        }
+        "unset_command" => matches!(op, "unset" | "unsetenv"),
+        "while_statement" => matches!(op, "while" | "until"),
+        "test_command" => matches!(op, "[" | "[[" | "(("),
+        "command_substitution" => matches!(op, "$(" | "`" | "$`" | "``"),
+        "arithmetic_expansion" => matches!(op, "$((" | "$["),
+        _ => false,
+    };
+    if matched { OpMatch::Yes } else { OpMatch::No }
+}
+
+/// Find the first unnamed child of `raw` accepted as an operator for `parent_kind`.
+fn find_unnamed_operator<'ast>(raw: TsNode<'ast>, parent_kind: &str) -> OperatorLookup<'ast> {
     let mut cursor = raw.walk();
     if cursor.goto_first_child() {
         loop {
             let child = cursor.node();
-            if !child.is_named() && allowed.contains(&child.kind()) {
+            if !child.is_named() && is_unnamed_operator(parent_kind, child.kind()) == OpMatch::Yes {
                 return OperatorLookup::Found(child, FieldCode::NO_FIELD);
             }
             if !cursor.goto_next_sibling() {
@@ -450,25 +484,18 @@ pub(super) fn operator_child<'ast>(
                 OperatorLookup::Absent
             }
         }
-        "list" => find_unnamed_operator(raw, &["&&", "||", ";", "&"]),
-        "pipeline" => find_unnamed_operator(raw, &["|", "|&"]),
-        "file_redirect" => find_unnamed_operator(
-            raw,
-            &[
-                ">", ">>", "<", "<>", ">|", "<&", ">&", "<&-", ">&-", "&>", "&>>",
-            ],
-        ),
-        "heredoc_redirect" => find_unnamed_operator(raw, &["<<", "<<-"]),
-        "herestring_redirect" => find_unnamed_operator(raw, &["<<<"]),
-        "variable_assignment" => find_unnamed_operator(raw, &["=", "+="]),
-        "declaration_command" => {
-            find_unnamed_operator(raw, &["local", "export", "declare", "readonly", "typeset"])
-        }
-        "unset_command" => find_unnamed_operator(raw, &["unset", "unsetenv"]),
-        "while_statement" => find_unnamed_operator(raw, &["while", "until"]),
-        "test_command" => find_unnamed_operator(raw, &["[", "[[", "(("]),
-        "command_substitution" => find_unnamed_operator(raw, &["$(", "`", "$`", "``"]),
-        "arithmetic_expansion" => find_unnamed_operator(raw, &["$((", "$["]),
+        kind @ ("list"
+        | "pipeline"
+        | "file_redirect"
+        | "heredoc_redirect"
+        | "herestring_redirect"
+        | "variable_assignment"
+        | "declaration_command"
+        | "unset_command"
+        | "while_statement"
+        | "test_command"
+        | "command_substitution"
+        | "arithmetic_expansion") => find_unnamed_operator(raw, kind),
         _ => OperatorLookup::Absent,
     }
 }
@@ -496,35 +523,78 @@ pub(super) fn node_operator(raw: TsNode<'_>, tables: &GrammarTables) -> NodeOper
     }
 }
 
+/// Count consecutive trailing backslashes immediately preceding `pos` in `bytes`.
+fn preceding_backslashes(bytes: &[u8], mut scan: usize) -> usize {
+    let mut count = 0_usize;
+    while scan > 0_usize && bytes.get(scan.saturating_sub(1_usize)) == Some(&b'\\') {
+        count = count.saturating_add(1_usize);
+        scan = scan.saturating_sub(1_usize);
+    }
+    count
+}
+
 /// Resolve the physical end offset of the Bash logical line containing `offset`
 /// by following explicit backslash-newline (`\` + `\n` / `\r\n`) continuations.
 pub(super) fn logical_line_end(source: SourceText<'_>, offset: Offset) -> Offset {
     let bytes = source.0.as_bytes();
     let len = bytes.len();
     let mut pos = usize::try_from(u32::from(offset)).unwrap_or(len).min(len);
-    loop {
-        while let Some(&byte) = bytes.get(pos) {
-            if byte == b'\n' || byte == b'\r' {
+    let mut backslashes = preceding_backslashes(bytes, pos);
+    while let Some(&byte) = bytes.get(pos) {
+        if byte == b'\\' {
+            backslashes = backslashes.saturating_add(1_usize);
+            pos = pos.saturating_add(1_usize);
+        } else if byte == b'\n' || byte == b'\r' {
+            if backslashes.is_multiple_of(2_usize) {
+                return to_offset(pos);
+            }
+            backslashes = 0_usize;
+            if byte == b'\r' && bytes.get(pos.saturating_add(1_usize)) == Some(&b'\n') {
+                pos = pos.saturating_add(2_usize);
+            } else {
+                pos = pos.saturating_add(1_usize);
+            }
+        } else {
+            backslashes = 0_usize;
+            pos = pos.saturating_add(1_usize);
+        }
+    }
+    to_offset(pos)
+}
+
+/// Push all direct children of `node` onto `stack` in reverse order.
+fn push_all_children<'a>(node: TsNode<'a>, stack: &mut Vec<TsNode<'a>>) {
+    let mut cursor = node.walk();
+    if cursor.goto_first_child() {
+        let base = stack.len();
+        loop {
+            stack.push(cursor.node());
+            if !cursor.goto_next_sibling() {
                 break;
             }
-            pos += 1_usize;
         }
-        let mut backslashes = 0_usize;
-        let mut scan = pos;
-        while scan > 0_usize && bytes.get(scan - 1_usize) == Some(&b'\\') {
-            backslashes += 1_usize;
-            scan -= 1_usize;
+        if let Some(pushed) = stack.get_mut(base..) {
+            pushed.reverse();
         }
-        let continued = backslashes % 2_usize == 1_usize;
-        if !continued {
-            return to_offset(pos);
+    }
+}
+
+/// Push error-bearing direct children of `node` onto `stack` in reverse order.
+fn push_error_children<'a>(node: TsNode<'a>, stack: &mut Vec<TsNode<'a>>) {
+    let mut cursor = node.walk();
+    if cursor.goto_first_child() {
+        let base = stack.len();
+        loop {
+            let child = cursor.node();
+            if child.has_error() || child.is_error() || child.is_missing() {
+                stack.push(child);
+            }
+            if !cursor.goto_next_sibling() {
+                break;
+            }
         }
-        if bytes.get(pos) == Some(&b'\r') && bytes.get(pos + 1_usize) == Some(&b'\n') {
-            pos += 2_usize;
-        } else if bytes.get(pos) == Some(&b'\n') || bytes.get(pos) == Some(&b'\r') {
-            pos += 1_usize;
-        } else {
-            return to_offset(pos);
+        if let Some(pushed) = stack.get_mut(base..) {
+            pushed.reverse();
         }
     }
 }
@@ -555,19 +625,7 @@ pub(super) fn collect_comments(tree: &Tree, source: SourceText<'_>) -> Box<[RawC
             });
             continue;
         }
-        let mut cursor = node.walk();
-        if cursor.goto_first_child() {
-            let base = stack.len();
-            loop {
-                stack.push(cursor.node());
-                if !cursor.goto_next_sibling() {
-                    break;
-                }
-            }
-            if let Some(pushed) = stack.get_mut(base..) {
-                pushed.reverse();
-            }
-        }
+        push_all_children(node, &mut stack);
     }
     out.into_boxed_slice()
 }
@@ -590,22 +648,7 @@ pub(super) fn collect_syntax_errors(tree: &Tree, out: &mut Vec<ByteSpan>) {
         if !node.has_error() {
             continue;
         }
-        let mut cursor = node.walk();
-        if cursor.goto_first_child() {
-            let base = stack.len();
-            loop {
-                let child = cursor.node();
-                if child.has_error() || child.is_error() || child.is_missing() {
-                    stack.push(child);
-                }
-                if !cursor.goto_next_sibling() {
-                    break;
-                }
-            }
-            if let Some(pushed) = stack.get_mut(base..) {
-                pushed.reverse();
-            }
-        }
+        push_error_children(node, &mut stack);
     }
 }
 

@@ -1,32 +1,64 @@
 //! Passive data types and reusable per-worker screening scratch.
 
-use crate::direct_match::schema::{BitWord, ClauseId, DescendBits, KindFlagBits, KindTokCount};
-use ryo_language::Flag;
-use ryo_language::walk::concepts::syntax_tree::schema::TokenSelection;
+use crate::direct_match::schema::{
+    BitWord, ClauseId, DescendBits, KindFlagBits, KindTokCount, RuleOrdinal,
+};
+use ryo_language::walk::concepts::syntax_tree::schema::{KindMask, SyntaxToken, TokenSelection};
+use ryo_language::{ByteSpan, Flag};
 
+/// Scan state for a lazy case-insensitive literal chunk.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum ChunkScanState {
+    /// Chunk has not yet been scanned against the current file.
+    Unscanned,
+    /// Chunk has already been scanned against the current file.
+    Scanned,
+}
+
+/// Per-clause eligibility state during AST-owned token-root prechecking.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum PrecheckState {
+    /// Clause is not scheduled for AST-owned token-root prechecking.
+    Inactive,
+    /// Clause is active in AST-owned token-root prechecking.
+    Active,
+}
+
+/// Cached evaluation verdict for a lazy per-file literal finder or regex screen entry.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum Verdict {
+    /// Entry has not yet been evaluated for the current file.
     Pending,
+    /// Entry matched the current file.
     Matched,
+    /// Entry did not match the current file.
     Missed,
 }
 
 /// Token-root scan plan computed per file after parsing.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct TokenRootPlan {
-    /// Whether any active token-root clause may match tokens in this file.
+    /// Whether any AST-owned token-root clause may match tokens during the preorder walk.
     pub check_tokens: Flag,
-    /// Lexical token selection required across active token-root clauses.
+    /// Lexical token selection required across AST-owned token-root clauses.
     pub selection: TokenSelection,
+    /// Union of allowed direct owner AST kinds across active AST-owned token-root clauses.
+    pub owner_kind_mask: KindMask,
+    /// Raised when at least one active AST-owned token-root clause permits any owner kind.
+    pub all_owners_eligible: Flag,
+    /// Whether any context-free flat token-root clause is active for this file.
+    pub has_flat_tokens: Flag,
+    /// Lexical token selection required across context-free flat token-root clauses.
+    pub flat_selection: TokenSelection,
 }
 
 /// Phase-2 exclude walk activation status and token-root scan plan.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ExcludePlan {
     /// No exclude clauses are admitted for any rule that produced an emit hit.
     Inactive,
     /// At least one exclude clause is active and requires a targeted Phase-2 walk.
-    Active(TokenRootPlan),
+    Active(Box<TokenRootPlan>),
 }
 
 /// Zero-copy borrowed view of active per-file screening tables.
@@ -36,31 +68,88 @@ pub struct ActiveScreenView<'a> {
     pub admitted: &'a [Flag],
     /// Bitset mirror of admitted clauses.
     pub admitted_bits: &'a [BitWord],
-    /// Admitted token-root clauses active for this file.
+    /// Admitted AST-owned token-root clauses active for this file.
     pub active_token_roots: &'a [ClauseId],
+    /// Admitted context-free flat token-root clauses active for this file.
+    pub active_flat_token_roots: &'a [ClauseId],
+    /// Sorted byte spans of candidate AST-owned root tokens when exact span pruning is active.
+    pub active_tok_spans: &'a [ByteSpan],
+    /// Whether `active_tok_spans` covers every active AST-owned token-root clause in this file.
+    pub has_exact_tok_spans: Flag,
+    /// Sorted byte spans of Phase-1 hits eligible for Phase-2 subtree span pruning.
+    pub exclude_hit_spans: &'a [ByteSpan],
+    /// Whether Phase-2 exclude walk may skip subtrees disjoint from `exclude_hit_spans`.
+    pub has_exclude_hit_spans: Flag,
+    /// Sorted `(rule, span)` Phase-1 hits for per-clause `exclude_in_root` dispatch pruning.
+    pub exclude_rule_hits: &'a [(RuleOrdinal, ByteSpan)],
+    /// Whether `exclude_rule_hits` holds exact Phase-1 spans for per-clause exclude pruning.
+    pub has_exclude_rule_hits: Flag,
     /// Per-kind bitmask (`KF_DESCEND | KF_ACTIVE | KF_CACHE_TOKS`).
     pub kind_flags: &'a [KindFlagBits],
-    /// Per-`TrieNode` liveness flags for the current file.
-    pub trie_live: &'a [Flag],
+    /// Packed per-`TrieNode` liveness bitset for the current file (64 nodes per word).
+    pub trie_live: &'a [BitWord],
 }
 
 /// Reusable per-worker screening scratch buffers (zero per-file heap churn).
 pub(super) struct ScreenWorkerScratch {
+    /// Per-clause admission flags for the current file.
     pub(super) admitted: Vec<Flag>,
+    /// Bitset mirror of admitted clauses for the current file.
     pub(super) admitted_bits: Vec<BitWord>,
+    /// Bitset of literal screen patterns present in the current file.
     pub(super) present_bits: Vec<BitWord>,
+    /// Bitset of case-insensitive screen words present in the current file.
+    pub(super) ci_present_bits: Vec<BitWord>,
+    /// Per-chunk scan completion state for case-insensitive screening.
+    pub(super) ci_chunk_scanned: Vec<ChunkScanState>,
+    /// Lazy evaluation cache for individual compiled byte finders.
     pub(super) finder_cache: Vec<Verdict>,
+    /// Lazy evaluation cache for regex screen entries.
     pub(super) regex_cache: Vec<Verdict>,
+    /// Union of syntax kinds that require subtree descent in the current file.
     pub(super) file_descend: DescendBits,
+    /// Raised when an active clause requires descending into unknown kinds.
     pub(super) descend_unknown: Flag,
+    /// Raised when any admitted clause uses a token root.
     pub(super) has_token_roots: Flag,
+    /// Raised when any admitted clause requires parser token capture.
     pub(super) needs_tokens: Flag,
+    /// Raised when any admitted clause requires control-flow graph construction.
     pub(super) needs_cfg: Flag,
+    /// Raised when any admitted clause requires ancestor stacks during the walk.
     pub(super) file_needs_ancestors: Flag,
+    /// Admitted AST-owned token-root clauses for the current file.
     pub(super) active_token_roots: Vec<ClauseId>,
+    /// Admitted context-free flat token-root clauses for the current file.
+    pub(super) active_flat_token_roots: Vec<ClauseId>,
+    /// Sorted candidate root-token byte spans for exact subtree pruning.
+    pub(super) active_tok_spans: Vec<ByteSpan>,
+    /// Raised when `active_tok_spans` covers all active AST-owned token-root clauses.
+    pub(super) has_exact_tok_spans: Flag,
+    /// Sorted Phase-1 hit byte spans used to prune Phase-2 exclude subtrees.
+    pub(super) exclude_hit_spans: Vec<ByteSpan>,
+    /// Sorted `(rule, span)` Phase-1 hits for per-clause exclude dispatch pruning.
+    pub(super) exclude_rule_hits: Vec<(RuleOrdinal, ByteSpan)>,
+    /// Raised when Phase-1 hit spans are exact for Phase-2 exclude pruning.
+    pub(super) exclude_spans_exact: Flag,
+    /// Raised when `exclude_hit_spans` may be used for subtree pruning.
+    pub(super) has_exclude_hit_spans: Flag,
+    /// Raised when `exclude_rule_hits` may be used for per-clause exclude pruning.
+    pub(super) has_exclude_rule_hits: Flag,
+    /// Reusable token buffer for AST-owned token-root prechecking.
+    pub(super) tok_precheck: Vec<SyntaxToken>,
+    /// Per-clause survival flags during indexed AST-owned token prechecking.
+    pub(super) tok_clause_survived: Vec<Flag>,
+    /// Per-clause eligibility state for prechecked AST-owned token roots.
+    pub(super) tok_clause_precheck: Vec<PrecheckState>,
+    /// Per-kind bitmask table (`KF_DESCEND | KF_ACTIVE | KF_CACHE_TOKS`).
     pub(super) kind_flags: Vec<KindFlagBits>,
+    /// Per-kind token-root clause count scratch for `KF_CACHE_TOKS` computation.
     pub(super) kind_tok_scratch: Vec<KindTokCount>,
-    pub(super) trie_live: Vec<Flag>,
+    /// Packed per-`TrieNode` liveness bitset for the current file.
+    pub(super) trie_live: Vec<BitWord>,
+    /// Per-rule flags marking whether at least one emit clause was admitted.
     pub(super) rule_has_emit: Vec<Flag>,
+    /// Per-rule flags marking whether Phase-1 produced at least one hit.
     pub(super) hit_rules: Vec<Flag>,
 }

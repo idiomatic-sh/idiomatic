@@ -38,9 +38,10 @@ match fn: "function-def" | "async-function-def" {
   and ((t.binding_id < fn.start) or (t.binding_id >= fn.end));
 exclude t;
 
-match fn: "function-def" | "async-function-def" {
-    contains nl: nonlocal { names: n: element identifier },
-    contains outside("function-def" | "async-function-def") t: name
+match t: name {
+    nearest fn: "function-def" | "async-function-def" {
+        contains nl: nonlocal { names: n: element identifier }
+    }
 } where t.binding_id = n.binding_id;
 exclude t;
 
@@ -55,11 +56,11 @@ match t1: name {
   and t1.start < t2.start;
 exclude t1;
 
-match fn: "function-def" | "async-function-def" {
-    contains outside("function-def" | "async-function-def") call { func: lf: name },
-    contains outside("function-def" | "async-function-def") t: name
-} where lf.static_name = "locals" and lf.binding_state = "builtin"
-  and t.binding_reads = 0;
+match t: name {
+    nearest fn: "function-def" | "async-function-def" {
+        contains outside("function-def" | "async-function-def") call { func: lf: name where lf.static_name = "locals" and lf.binding_state = "builtin" }
+    }
+} where t.binding_reads = 0;
 exclude t;
 
 match t: name {

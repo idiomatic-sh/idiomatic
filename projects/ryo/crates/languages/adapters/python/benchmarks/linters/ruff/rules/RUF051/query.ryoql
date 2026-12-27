@@ -7,7 +7,7 @@ pattern dict_ann = da: name | attribute where da.qualified_name in @DICT_TYPES
 
 pattern del_in_if = delete {
     count(targets: _) = 1,
-    targets: subscript {
+    first targets: subscript {
         slice: k2: name | constant
     },
     parent stmt: if {

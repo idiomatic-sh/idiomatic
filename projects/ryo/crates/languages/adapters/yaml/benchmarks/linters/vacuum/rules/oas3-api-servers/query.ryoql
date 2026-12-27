@@ -1,31 +1,96 @@
-match root_map: "block-mapping" | "flow-mapping" {
-    has oa: "block-mapping-pair" | "flow-pair" where oa.static_name = "openapi",
-    not exists has sm: "block-mapping-pair" | "flow-pair" {
-        value: "block-node" {
-            has "block-sequence" {
-                has "block-sequence-item"
-            }
+pattern pair = "block-mapping-pair" | "flow-pair";
+pattern mapping = "block-mapping" | "flow-mapping";
+
+match "document" {
+    has "block-node" | "flow-node" {
+        has root_map: @mapping {
+            has oa: @pair where oa.static_name = "openapi",
+            not exists has sm: @pair {
+                value: "block-node" {
+                    has "block-sequence" {
+                        has "block-sequence-item"
+                    }
+                }
+            } where sm.static_name = "servers",
+            not exists has sm2: @pair {
+                value: "flow-node" {
+                    has "flow-sequence" {
+                        has "flow-node"
+                    }
+                }
+            } where sm2.static_name = "servers"
         }
-    } where sm.static_name = "servers",
-    not exists has sm2: "block-mapping-pair" | "flow-pair" {
-        value: "flow-node" {
-            has "flow-sequence" {
-                has "flow-node"
-            }
-        }
-    } where sm2.static_name = "servers"
-} where root_map.qualified_name = "";
+    }
+};
 emit root_map;
 
-match srv: "block-mapping" | "flow-mapping" {
-    not exists has um: "block-mapping-pair" | "flow-pair" where um.static_name = "url"
-} where srv.qualified_name matches "^/servers/[0-9]+$";
+match sp: @pair {
+    parent @mapping { parent "block-node" | "flow-node" { parent "document" } },
+    value: "block-node" {
+        has "block-sequence" {
+            has "block-sequence-item" {
+                has "block-node" | "flow-node" {
+                    has srv: @mapping {
+                        not exists has um: @pair where um.static_name = "url"
+                    }
+                }
+            }
+        }
+    }
+} where sp.static_name = "servers";
 emit srv;
 
-match um: "block-mapping-pair" | "flow-pair" {
-    key: k: "flow-node" | "block-node",
-    value: v: "flow-node" | "block-node"
-} where um.qualified_name matches "^/servers/[0-9]+/url$"
+match sp: @pair {
+    parent @mapping { parent "block-node" | "flow-node" { parent "document" } },
+    value: "flow-node" {
+        has "flow-sequence" {
+            has "flow-node" {
+                has srv: @mapping {
+                    not exists has um: @pair where um.static_name = "url"
+                }
+            }
+        }
+    }
+} where sp.static_name = "servers";
+emit srv;
+
+match sp: @pair {
+    parent @mapping { parent "block-node" | "flow-node" { parent "document" } },
+    value: "block-node" {
+        has "block-sequence" {
+            has "block-sequence-item" {
+                has "block-node" | "flow-node" {
+                    has @mapping {
+                        has um: @pair {
+                            key: k: "flow-node" | "block-node",
+                            value: v: "flow-node" | "block-node"
+                        } where um.static_name = "url"
+                    }
+                }
+            }
+        }
+    }
+} where sp.static_name = "servers"
+  and v.string_decoded != "/"
+  and v.string_decoded ends_with "/"
+  and v.string_decoded excludes "\{.*\}";
+emit k;
+
+match sp: @pair {
+    parent @mapping { parent "block-node" | "flow-node" { parent "document" } },
+    value: "flow-node" {
+        has "flow-sequence" {
+            has "flow-node" {
+                has @mapping {
+                    has um: @pair {
+                        key: k: "flow-node" | "block-node",
+                        value: v: "flow-node" | "block-node"
+                    } where um.static_name = "url"
+                }
+            }
+        }
+    }
+} where sp.static_name = "servers"
   and v.string_decoded != "/"
   and v.string_decoded ends_with "/"
   and v.string_decoded excludes "\{.*\}";

@@ -2,11 +2,11 @@
 
 use super::constants::{BINDING_KIND_CTE, BINDING_KIND_TABLE, BINDING_KIND_TABLE_ALIAS};
 use crate::domain::nodes::types::Node;
+use rustc_hash::FxHashMap;
 use ryo_language::walk::concepts::syntax_tree::schema::{
-    KindMask, NodeOperator, TokenSignificance,
+    KindMask, NodeOperator, SyntaxToken, TokenSignificance,
 };
-use ryo_language::{ByteSpan, FieldCode, KindBits, Offset, PointName, TokenDemand};
-use std::collections::HashMap;
+use ryo_language::{ByteSpan, FieldCode, KindBits, Offset, PointName};
 
 /// Disjoint measurement points owned by the `sqlparser` adapter.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -35,7 +35,7 @@ impl From<SqlPoint> for PointName {
 }
 
 /// Borrowed UTF-8 SQL script text after any leading BOM.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) struct SqlSource<'a>(pub &'a str);
 
 /// Borrowed SQL identifier, keyword, or literal slice.
@@ -51,30 +51,29 @@ pub(super) struct SqlLabel(pub &'static str);
 pub(super) struct TokenLookback(pub usize);
 
 /// Reusable contiguous decoded-name string buffer owned by worker storage.
-#[derive(Debug, Default)]
+#[derive(Debug)]
 pub(crate) struct SqlTextBuffer(pub String);
 
 /// Reusable canonical expression-key buffer.
-#[derive(Debug, Default)]
+#[derive(Debug)]
 pub(super) struct ShapeBuffer(pub String);
 
 /// Owned decoded string text stripped of SQL quote delimiters.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct SqlDecodedText(pub String);
 
 /// Byte offset inside `SqlStorage::decoded_text`.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct TextBytePos(pub u32);
 
 /// Zero-copy opaque handle identifying one node in `SqlStorage::nodes`.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(crate) struct SqlNode(pub u32);
 
 /// Optional dense node handle into `SqlStorage::nodes`.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(crate) enum NodeLink {
     /// No linked node (root parent, leaf child, or boundary sibling).
-    #[default]
     None,
     /// Dense handle into `SqlStorage::nodes`.
     Node(SqlNode),
@@ -126,10 +125,9 @@ pub(super) struct ObjectNames {
 }
 
 /// Optional byte range inside `SqlStorage::decoded_text`.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum DecodedRange {
     /// Node has no decoded text for this slot.
-    #[default]
     Absent,
     /// Half-open UTF-8 byte range inside `SqlStorage::decoded_text`.
     Present {
@@ -151,9 +149,96 @@ pub(crate) struct SqlLexeme {
     pub significance: TokenSignificance,
 }
 
-/// Byte offset of a line start inside the BOM-stripped source.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub(crate) struct LineStart(pub u32);
+/// Arithmetic overflow when converting a byte offset into a BOM-shifted `Offset`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct OffsetOverflow;
+
+/// Character-column-to-byte lookup strategy for one SQL source line.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum LineCharMap {
+    /// Line is pure ASCII: 0-based char column equals byte offset within the line in O(1).
+    Ascii,
+    /// Line contains multibyte UTF-8 characters; slice `start..end` in `LineIndex::utf8_col_bytes`
+    /// maps each 0-based char column to its exact line-relative byte offset in O(1).
+    Utf8 {
+        /// Inclusive start index in `LineIndex::utf8_col_bytes`.
+        start: u32,
+        /// Exclusive end index in `LineIndex::utf8_col_bytes`.
+        end: u32,
+    },
+}
+
+/// Byte offset and O(1) column-mapping metadata for one 1-based SQL source line.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct LineStart {
+    /// Inclusive byte offset of this line inside the BOM-stripped source.
+    pub start: u32,
+    /// Precomputed O(1) char-column-to-byte mapping for this line.
+    pub chars: LineCharMap,
+}
+
+/// Reusable O(1) `(line, col) -> byte` lookup table for one SQL source file.
+#[derive(Debug)]
+pub(crate) struct LineIndex {
+    /// Per-line start offsets and UTF-8 column-table slices.
+    pub(crate) lines: Vec<LineStart>,
+    /// Flat line-relative byte offsets for non-ASCII lines only (empty for ASCII files).
+    pub(crate) utf8_col_bytes: Vec<u32>,
+    /// Test-only count of character steps scanned while indexing non-ASCII lines.
+    #[cfg(test)]
+    pub(crate) utf8_index_steps: usize,
+}
+
+/// Dense index into `SqlStorage::direct_tokens`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct TokenIndex(pub u32);
+
+/// Dense range of direct lexical tokens in `SqlStorage::direct_tokens`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct TokenRange {
+    /// Inclusive start index in `SqlStorage::direct_tokens`.
+    pub start: TokenIndex,
+    /// Exclusive end index in `SqlStorage::direct_tokens`.
+    pub end: TokenIndex,
+}
+
+/// Preceding significant lexical token kind observed during consecutive-token screening.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum PrevSigKind {
+    /// No significant lexical token has been seen yet.
+    Absent,
+    /// Vocabulary kind bits of the immediately preceding significant lexical token.
+    Kind(KindBits),
+}
+
+/// Skip target when a lexeme falls inside one or more direct child production spans.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum CoverSkip {
+    /// Lexeme is not covered by any direct child production span.
+    None,
+    /// Exclusive end byte offset of the furthest covering direct child production.
+    Until(Offset),
+}
+
+/// Whether a collected child-span sequence is already sorted by `(start, Reverse(end))`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum SpanOrder {
+    /// Sequence is already ordered and requires no sort.
+    Sorted,
+    /// Sequence has at least one out-of-order pair and must be sorted.
+    Unsorted,
+}
+
+/// Exact per-file AST and lexical screening masks computed during parsing.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct ParseMasks {
+    /// Exact bitset of lexical token kinds present in the file.
+    pub present_tokens: KindMask,
+    /// Sound bitset of lexical token kinds appearing consecutively (ignoring trivia).
+    pub adjacent_tokens: KindMask,
+    /// Exact bitset of AST production kinds absent from the file.
+    pub absent_nodes: KindMask,
+}
 
 /// Flat arena record for one SQL structural production.
 #[derive(Clone, Copy, Debug)]
@@ -182,8 +267,16 @@ pub(crate) struct SqlNodeRecord {
     pub next_sibling: NodeLink,
 }
 
+/// Lazily bucketed direct lexical tokens grouped contiguously per `SqlNode`.
+pub(super) struct LazySqlDirectTokens {
+    /// Contiguous direct tokens grouped by owning `SqlNode`.
+    pub tokens: Box<[SyntaxToken]>,
+    /// Per-node slice range into `tokens`, indexed by `SqlNode::0`.
+    pub ranges: Box<[TokenRange]>,
+}
+
 /// Reusable worker-local parse arena retained across SQL files.
-#[derive(Debug, Default)]
+#[derive(Debug)]
 pub(crate) struct SqlStorage {
     /// Flat preorder node records for the current file.
     pub(crate) nodes: Vec<SqlNodeRecord>,
@@ -191,8 +284,8 @@ pub(crate) struct SqlStorage {
     pub(crate) lexemes: Vec<SqlLexeme>,
     /// Decoded names and qualified names for the current file.
     pub(crate) decoded_text: SqlTextBuffer,
-    /// Line-start byte offsets for O(1) `(line, col) -> byte` mapping.
-    pub(crate) line_starts: Vec<LineStart>,
+    /// Precomputed O(1) `(line, col) -> byte` line and UTF-8 column index.
+    pub(crate) line_index: LineIndex,
     /// Syntax diagnostic spans collected when parsing fails.
     pub(crate) diagnostics: Vec<ByteSpan>,
 }
@@ -211,10 +304,12 @@ pub(super) struct SqlTreeInput<'a, I, F> {
     pub source: SqlSource<'a>,
     /// Optional leading BOM byte shift.
     pub bom: Offset,
-    /// Caller's lexical token demand.
-    pub demand: TokenDemand,
-    /// Exact lexical token-kind bitset when `demand == WithTokens`.
+    /// Exact lexical token-kind bitset observed during tokenization.
     pub token_kinds: KindMask,
+    /// Sound consecutive-token bitset observed during tokenization.
+    pub adjacent_tokens: KindMask,
+    /// Exact absent AST production-kind bitset for this file.
+    pub absent_nodes: KindMask,
     /// Exclusive worker instrumentation kit.
     pub instruments: &'a I,
     /// Shared lexical scope service factory.
@@ -292,7 +387,7 @@ pub(super) struct SqlBindings<S> {
     /// Shared arena-indexed lexical scope service answering `Binding*`, `ScopeId`, and `semantic_anchor`.
     pub scope: S,
     /// O(1) lookup from declaration anchor `ByteSpan` to its canonical `SqlNode`.
-    pub anchors: HashMap<ByteSpan, SqlNode>,
+    pub anchors: FxHashMap<ByteSpan, SqlNode>,
 }
 
 /// Lookup result for a folded lowercase identifier on a node.
@@ -309,9 +404,9 @@ pub(super) enum NameLookup {
 pub(super) struct FoldedName(pub String);
 
 /// Monotonic synthetic scope-span sequence counter preventing same-span collisions.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) struct SynthScopeSeq(pub u32);
 
 /// Nesting depth of active `SELECT` `FROM`/`JOIN` scopes.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) struct FromScopeDepth(pub usize);

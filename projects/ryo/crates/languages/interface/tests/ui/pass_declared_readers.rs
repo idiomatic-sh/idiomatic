@@ -9,7 +9,9 @@ use ryo_language::author::types::{
 };
 use ryo_language::connection::concepts::manifest::types::{ProjectRequest, Resolved, Support};
 use ryo_language::connection::errors::ProjectError;
-use ryo_language::project::concepts::project_entry::interface::ProjectEntrySource;
+use ryo_language::project::concepts::project_entry::interface::{
+    ManifestModel, ProjectEntrySource,
+};
 use ryo_language::project::concepts::provider::interface::PerFileHandle;
 use ryo_language::project::concepts::provider::interface::ProviderServicePort as ProjectUseCase;
 use ryo_language::project::concepts::provider::types::NoPerFileReader;
@@ -32,7 +34,7 @@ struct Members;
 
 ryo_language::reads! {
     Members => WorkspaceMember, manifests(Vec<MemberEntry>) |input, symbols, _, worker|
-    model entries: &[MemberEntry] = (Some(input.derived.as_slice())) {
+    model entries: &[MemberEntry] = (ManifestModel::Present(input.derived.as_slice())) {
         each (entries.iter()) as entry {
             given label = worker.intern(symbols, NameText::from("workspace"));
             require label != ryo_relations::terms::types::Symbol::NO_SYMBOL;
@@ -97,7 +99,13 @@ impl ProjectUseCase for DeclaredProject {
     }
 
     fn resolve(&self, _: &ProjectRequest<'_>) -> Result<Resolved<Self::Derived>, ProjectError> {
-        Ok(Resolved::default())
+        Ok(Resolved {
+            refused: Vec::new(),
+            unlisted: Vec::new(),
+            consulted: Vec::new(),
+            observed_entries: Vec::new(),
+            derived: Vec::new(),
+        })
     }
 
     fn workspace_member<Worker>(

@@ -7,14 +7,13 @@ use ryo_language::author::types::ByteSlice;
 use ryo_language::connection::errors::WalkError;
 use ryo_language::walk::concepts::policy::interface::PolicyServicePort;
 use ryo_language::walk::concepts::syntax_tree::interface::SyntaxTreeServicePort;
-use ryo_language::walk::concepts::syntax_tree::schema::FlowDemand;
 use ryo_language::walk::concepts::syntax_tree_provider::interface::{
     SyntaxTreeProviderServicePort, SyntaxTreeSessionServicePort as _,
 };
 use ryo_language::walk::concepts::tree_consumer::interface::{
     TreeConsumerServicePort, TreeWalkServicePort,
 };
-use ryo_language::{ByteSpan, NameText, SyntaxAcceptance, TokenDemand};
+use ryo_language::{ByteSpan, NameText, SyntaxAcceptance};
 
 /// Minimal no-op tree consumer verifying open/reject paths.
 #[derive(Default)]
@@ -64,12 +63,7 @@ where
     let mut storage = provider.storage();
     let mut consumer = NoopConsumer::default();
     let mut session = P::Session::from((provider, &mut consumer, &mut storage));
-    session.open_tree(
-        NameText::from(file),
-        ByteSlice::from(bytes),
-        TokenDemand::WithTokens,
-        FlowDemand::Dormant,
-    )
+    session.open_tree(NameText::from(file), ByteSlice::from(bytes))
 }
 
 /// Scenarios exercised on the crate's public factory.
@@ -166,4 +160,23 @@ fn succeeds() {
 #[test]
 fn refuses() {
     cases::run(CASES, Word::Refuses, subject);
+}
+
+#[test]
+fn provider_invariants() {
+    use ryo_language::walk::concepts::syntax_tree_provider::contract::{
+        ProviderContractSpec, check_provider_invariants,
+    };
+    let provider = crate::factory::new(QuietKit);
+    check_provider_invariants(
+        &provider,
+        ProviderContractSpec {
+            file: "index.html",
+            tiny: "<p>ok</p>\n",
+            prefix: "<!doctype html><html><body>\n",
+            unit: "<!-- note --><div class=\"box\"><span>text</span></div>\n",
+            separator: "\n",
+            suffix: "</body></html>\n",
+        },
+    );
 }

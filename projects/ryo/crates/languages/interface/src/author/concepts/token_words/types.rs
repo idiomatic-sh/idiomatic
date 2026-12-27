@@ -4,8 +4,16 @@ use ryo_table::table::types::{ByteSpan, NameText};
 
 /// Reusable per-worker buffer holding interned token symbols in element order.
 #[repr(transparent)]
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TokenWordBuffer(pub Vec<Symbol>);
+
+impl TokenWordBuffer {
+    /// Create an empty reusable token-word buffer.
+    #[must_use]
+    pub const fn empty() -> Self {
+        Self(Vec::new())
+    }
+}
 
 impl AsRef<[Symbol]> for TokenWordBuffer {
     fn as_ref(&self) -> &[Symbol] {

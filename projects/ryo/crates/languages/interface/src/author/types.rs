@@ -14,8 +14,13 @@ type SourceText<'a> = &'a str;
 type SourceIndex = usize;
 
 /// A borrowed slice of source or note bytes.
-#[derive(Clone, Copy, Debug, Default, Eq)]
+#[derive(Clone, Copy, Debug, Eq)]
 pub struct ByteSlice<'a>(pub(super) SourceBytes<'a>, pub(super) ValidationState<'a>);
+
+impl ByteSlice<'_> {
+    /// Empty borrowed byte slice.
+    pub const EMPTY: Self = Self(&[], ValidationState::Raw);
+}
 
 /// Nonempty valid text following one or more malformed UTF-8 sequences.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -73,8 +78,16 @@ impl<'a> From<ByteSlice<'a>> for &'a [u8] {
 }
 
 /// Owned byte buffer for per-file notes or derived symbol text.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Bytes(pub(super) Vec<u8>);
+
+impl Bytes {
+    /// Create an empty owned byte buffer.
+    #[must_use]
+    pub const fn empty() -> Self {
+        Self(Vec::new())
+    }
+}
 
 impl From<Vec<u8>> for Bytes {
     fn from(value: Vec<u8>) -> Self {
@@ -88,7 +101,7 @@ impl From<Bytes> for Vec<u8> {
 }
 
 /// A 32-bit note word attached to a symbol in a file's `Symbols`.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, PartialOrd, Ord)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct NameNote(pub(super) u32);
 
 impl From<u32> for NameNote {
@@ -128,7 +141,7 @@ impl<'a> From<SourcePath<'a>> for &'a str {
 }
 
 /// An owned repository-relative file path using `/` separators.
-#[derive(Clone, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct FilePath(String);
 
 impl AsRef<str> for FilePath {
@@ -172,8 +185,16 @@ pub enum PrimaryFileRole {
 }
 
 /// Candidate entry paths a language asks the host to observe in order.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ProjectEntries(pub Vec<FilePath>);
+
+impl ProjectEntries {
+    /// Create an empty list of candidate project entries.
+    #[must_use]
+    pub const fn empty() -> Self {
+        Self(Vec::new())
+    }
+}
 
 /// The observed state of one repository-relative candidate entry.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -209,21 +230,28 @@ pub struct ProjectDependencies<F, C> {
 }
 
 /// Immutable batch of entry observations stably sorted by path, retaining duplicate paths.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ObservedEntries(pub(super) Arc<[EntryObservation]>);
 
+impl ObservedEntries {
+    /// Create an empty batch of entry observations.
+    #[must_use]
+    pub fn empty() -> Self {
+        Self(Arc::from([]))
+    }
+}
+
 /// Whether a host-supplied inventory proves unlisted candidates absent.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ProjectInventoryCompleteness {
     /// Unlisted candidates remain `ObservedEntryState::Unknown`.
-    #[default]
     Partial,
     /// Every entry within the declared search scope is listed.
     CompleteWithinDeclaredScope,
 }
 
 /// Host-provided entry inventory for a `Repository::Given` project run.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct GivenProjectInventory {
     /// Exact entry states supplied by the host in original order.
     pub entries: Vec<EntryObservation>,
@@ -231,18 +259,28 @@ pub struct GivenProjectInventory {
     pub completeness: ProjectInventoryCompleteness,
 }
 
+impl GivenProjectInventory {
+    /// Create an empty partial project inventory.
+    #[must_use]
+    pub const fn empty() -> Self {
+        Self {
+            entries: Vec::new(),
+            completeness: ProjectInventoryCompleteness::Partial,
+        }
+    }
+}
+
 /// Declared search roots for project-level name resolution.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ProjectSearchScope {
     /// Host did not declare explicit search roots.
-    #[default]
     Undeclared,
     /// Explicit repository-relative search roots in search order.
     Declared(Vec<FilePath>),
 }
 
 /// Absolute or run-relative root path of the scanned repository.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct RootPath(String);
 
 impl AsRef<str> for RootPath {
@@ -304,7 +342,7 @@ pub struct ProjectDependency {
 }
 
 /// Message reported by a language tool or parser on failure or partial results.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct ToolMessage(String);
 
 impl AsRef<str> for ToolMessage {
@@ -354,14 +392,21 @@ impl From<FixedWord> for u32 {
 }
 
 /// Fixed word spellings declared by a language's vocabulary.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct FixedNames(pub Vec<NameText<'static>>);
 
+impl FixedNames {
+    /// Create an empty fixed-name list.
+    #[must_use]
+    pub const fn empty() -> Self {
+        Self(Vec::new())
+    }
+}
+
 /// Whether a file's syntax or lexical stream remained complete.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, PartialOrd, Ord)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum SyntaxCompleteness {
     /// No diagnostic compromised completeness.
-    #[default]
     Complete,
     /// At least one diagnostic indicates missing or recovered syntax.
     Incomplete,
@@ -383,10 +428,9 @@ impl AsRef<[EntryObservation]> for ObservedEntries {
 }
 
 /// Status of UTF-8 validation on a borrowed input.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum ValidationState<'a> {
     /// Original bytes supplied directly by the caller.
-    #[default]
     Raw,
     /// Borrow the previously computed recovery information.
     Validated(&'a ValidatedSource<'a>),

@@ -1,8 +1,7 @@
 //! HTML5 tokenizer wrapper, direct lexical token projection, and lazy DOM comment collection.
 
-use super::super::constants::HTML_WHITESPACE;
 use super::super::schemas;
-use super::super::types::{HtmlInner, HtmlNode, NativeTokenKind, RecordedToken, SourceText};
+use super::super::types::{HtmlInner, HtmlNode, NativeTokenKind, SourceText, TokenBuffer};
 use crate::domain::syntax::types::{self as syntax_types, Kind};
 use crate::domain::tokens::types::Token;
 use ryo_language::walk::concepts::syntax_stream::schema::RawComment;
@@ -28,9 +27,14 @@ fn make_input(source: SourceText<'_>) -> StringInput<'_> {
     )
 }
 
+/// Construct the single canonical HTML5 `Lexer` over `source`.
+fn make_lexer(source: SourceText<'_>) -> Lexer<'_, StringInput<'_>> {
+    Lexer::new(make_input(source))
+}
+
 /// Parse an HTML5 document with `swc_html_parser`.
 pub(in super::super) fn parse_document(source: SourceText<'_>) -> (PResult<Document>, Vec<Error>) {
-    let lexer = Lexer::new(make_input(source));
+    let lexer = make_lexer(source);
     let mut parser = Parser::new(
         lexer,
         ParserConfig {
@@ -43,28 +47,86 @@ pub(in super::super) fn parse_document(source: SourceText<'_>) -> (PResult<Docum
     (doc, errors)
 }
 
-/// Tokenize `source` with `swc_html_parser::lexer::Lexer` and record coalesced `RecordedToken`s.
-pub(in super::super) fn scan_tokens(
-    source: SourceText<'_>,
-    bom: Offset,
-    tokens: &mut Vec<RecordedToken>,
-) {
-    let mut lexer = Lexer::new(make_input(source));
+/// Advance the lexer's rawtext/rcdata/script state after a non-self-closing start tag.
+#[inline]
+fn update_lexer_state<'a>(lexer: &mut Lexer<'a, StringInput<'a>>, token: &NativeToken) {
+    if let NativeToken::StartTag {
+        tag_name,
+        is_self_closing: false,
+        ..
+    } = token
+    {
+        match tag_name.as_ref() {
+            "title" | "textarea" => {
+                lexer.set_last_start_tag_name(tag_name);
+                lexer.set_input_state(State::Rcdata);
+            }
+            "style" | "xmp" | "iframe" | "noembed" | "noframes" | "noscript" => {
+                lexer.set_last_start_tag_name(tag_name);
+                lexer.set_input_state(State::Rawtext);
+            }
+            "script" => {
+                lexer.set_last_start_tag_name(tag_name);
+                lexer.set_input_state(State::ScriptData);
+            }
+            "plaintext" => {
+                lexer.set_input_state(State::PlainText);
+            }
+            _ => {}
+        }
+    }
+}
+
+/// Zero-allocation lexical scan computing the exact `KindMask` of present HTML token kinds.
+pub(in super::super) fn scan_token_kinds(source: SourceText<'_>) -> KindMask {
+    const ALL_PRESENT_BITS: u8 = 0b1_1111_u8;
+    let mut mask = KindMask::EMPTY;
+    let mut seen_bits = 0_u8;
+    let mut lexer = make_lexer(source);
+    while let Some(token) = lexer.next() {
+        if let NativeTokenKind::Token(kind) = schemas::native_token_kind(&token.token)
+            && !token.span.is_dummy()
+        {
+            mask.extend([syntax_types::kind_bits(Kind::Token(kind))]);
+            let bit = match kind {
+                Token::Doctype => 1_u8 << 0_u32,
+                Token::StartTag => 1_u8 << 1_u32,
+                Token::EndTag => 1_u8 << 2_u32,
+                Token::Comment => 1_u8 << 3_u32,
+                Token::Characters => 1_u8 << 4_u32,
+                Token::ErrorLex => 0_u8,
+            };
+            seen_bits |= bit;
+            if seen_bits == ALL_PRESENT_BITS {
+                break;
+            }
+        }
+        update_lexer_state(&mut lexer, &token.token);
+    }
+    mask
+}
+
+/// Tokenize `source` with `swc_html_parser::lexer::Lexer` and record coalesced tokens into `tokens`.
+pub(in super::super) fn scan_tokens(source: SourceText<'_>, bom: Offset, tokens: &mut TokenBuffer) {
+    let mut lexer = make_lexer(source);
     while let Some(token) = lexer.next() {
         if let NativeTokenKind::Token(kind) = schemas::native_token_kind(&token.token)
             && !token.span.is_dummy()
         {
             let span = schemas::span_to_byte_span(token.span, bom);
             if kind == Token::Characters
-                && let Some(last) = tokens.last_mut()
-                && last.kind == Token::Characters
-                && span.start <= last.span.end
+                && let (Some(last_span), Some(last_meta)) =
+                    (tokens.spans.last_mut(), tokens.meta.last_mut())
+                && matches!(TokenBuffer::unpack_meta(*last_meta), (Token::Characters, _))
+                && span.start <= last_span.end
             {
-                last.span.end = last.span.end.max(span.end);
-                if last.significance == TokenSignificance::Trivia
+                last_span.end = last_span.end.max(span.end);
+                let (_, last_sig) = TokenBuffer::unpack_meta(*last_meta);
+                if last_sig == TokenSignificance::Trivia
                     && has_non_html_ws(source.0, bom, span) == Flag::Raised
                 {
-                    last.significance = TokenSignificance::Significant;
+                    *last_meta =
+                        TokenBuffer::pack_meta(Token::Characters, TokenSignificance::Significant);
                 }
             } else {
                 let significance = match kind {
@@ -80,38 +142,10 @@ pub(in super::super) fn scan_tokens(
                         TokenSignificance::Significant
                     }
                 };
-                tokens.push(RecordedToken {
-                    kind,
-                    span,
-                    significance,
-                });
+                tokens.push(kind, span, significance);
             }
         }
-        if let NativeToken::StartTag {
-            tag_name,
-            is_self_closing: false,
-            ..
-        } = &token.token
-        {
-            match tag_name.as_ref() {
-                "title" | "textarea" => {
-                    lexer.set_last_start_tag_name(tag_name);
-                    lexer.set_input_state(State::Rcdata);
-                }
-                "style" | "xmp" | "iframe" | "noembed" | "noframes" | "noscript" => {
-                    lexer.set_last_start_tag_name(tag_name);
-                    lexer.set_input_state(State::Rawtext);
-                }
-                "script" => {
-                    lexer.set_last_start_tag_name(tag_name);
-                    lexer.set_input_state(State::ScriptData);
-                }
-                "plaintext" => {
-                    lexer.set_input_state(State::PlainText);
-                }
-                _ => {}
-            }
-        }
+        update_lexer_state(&mut lexer, &token.token);
     }
 }
 
@@ -124,10 +158,11 @@ fn has_non_html_ws(source: &str, bom: Offset, span: ByteSpan) -> Flag {
     let end = usize::try_from(u32::from(span.end))
         .unwrap_or(0_usize)
         .saturating_sub(shift);
-    if source
-        .get(start..end)
-        .is_some_and(|slice| slice.chars().any(|ch| !HTML_WHITESPACE.contains(&ch)))
-    {
+    if source.get(start..end).is_some_and(|slice| {
+        slice
+            .bytes()
+            .any(|byte| !matches!(byte, b'\t' | b'\n' | b'\x0c' | b'\r' | b' '))
+    }) {
         Flag::Raised
     } else {
         Flag::Lowered
@@ -135,10 +170,11 @@ fn has_non_html_ws(source: &str, bom: Offset, span: ByteSpan) -> Flag {
 }
 
 /// Build the exact `KindMask` of lexical token kinds present in `tokens`.
-pub(in super::super) fn collect_token_kinds(tokens: &[RecordedToken]) -> KindMask {
-    let mut mask = KindMask::default();
-    for item in tokens {
-        mask.extend([syntax_types::kind_bits(Kind::Token(item.kind))]);
+pub(in super::super) fn collect_token_kinds(tokens: &TokenBuffer) -> KindMask {
+    let mut mask = KindMask::EMPTY;
+    for &packed in &tokens.meta {
+        let (kind, _) = TokenBuffer::unpack_meta(packed);
+        mask.extend([syntax_types::kind_bits(Kind::Token(kind))]);
     }
     mask
 }
@@ -146,7 +182,7 @@ pub(in super::super) fn collect_token_kinds(tokens: &[RecordedToken]) -> KindMas
 /// Collect direct lexical tokens owned by `node` (excluding tokens inside direct non-attribute children).
 pub(in super::super) fn direct_tokens(
     node: HtmlNode<'_>,
-    tokens: &[RecordedToken],
+    tokens: &TokenBuffer,
     bom: Offset,
     source_len: Offset,
     selection: TokenSelection,
@@ -214,42 +250,79 @@ fn merge_sorted_spans(mut spans: Vec<ByteSpan>) -> Vec<ByteSpan> {
     merged
 }
 
+/// Unpack one flat `SoA` token entry and push it into `out` when accepted by `selection`.
+#[inline]
+fn push_matching_token(
+    span: ByteSpan,
+    packed: u8,
+    selection: TokenSelection,
+    out: &mut Vec<SyntaxToken>,
+) {
+    let (tok_kind, significance) = TokenBuffer::unpack_meta(packed);
+    let kind = syntax_types::kind_bits(Kind::Token(tok_kind));
+    let include = match selection {
+        TokenSelection::All => Flag::Raised,
+        TokenSelection::SignificantOnly => {
+            if significance == TokenSignificance::Significant {
+                Flag::Raised
+            } else {
+                Flag::Lowered
+            }
+        }
+        TokenSelection::Only(mask) => mask[kind],
+    };
+    if include == Flag::Raised {
+        out.push(SyntaxToken {
+            kind,
+            field: FieldCode::NO_FIELD,
+            span,
+            significance,
+        });
+    }
+}
+
+/// Binary-search and append all tokens contained in `span` matching `selection` in `O(log T + k)`.
+pub(in super::super) fn span_tokens(
+    tokens: &TokenBuffer,
+    span: ByteSpan,
+    selection: TokenSelection,
+    out: &mut Vec<SyntaxToken>,
+) {
+    if span.start >= span.end {
+        return;
+    }
+    emit_tokens_in_gap(tokens, span, selection, out);
+}
+
+/// Append all tokens in `tokens` matching `selection` in `O(T)` without walking the DOM.
+pub(in super::super) fn file_tokens(
+    tokens: &TokenBuffer,
+    selection: TokenSelection,
+    out: &mut Vec<SyntaxToken>,
+) {
+    for (&span, &packed) in tokens.spans.iter().zip(&tokens.meta) {
+        push_matching_token(span, packed, selection, out);
+    }
+}
+
 /// Binary-search and append tokens completely contained within `gap` matching `selection`.
 fn emit_tokens_in_gap(
-    tokens: &[RecordedToken],
+    tokens: &TokenBuffer,
     gap: ByteSpan,
     selection: TokenSelection,
     out: &mut Vec<SyntaxToken>,
 ) {
-    let first_idx = tokens.partition_point(|tok| tok.span.end <= gap.start);
-    for tok in tokens.get(first_idx..).unwrap_or_default() {
-        if tok.span.start >= gap.end {
+    let first_idx = tokens.spans.partition_point(|span| span.end <= gap.start);
+    let spans = tokens.spans.get(first_idx..).unwrap_or_default();
+    let metas = tokens.meta.get(first_idx..).unwrap_or_default();
+    for (&span, &packed) in spans.iter().zip(metas) {
+        if span.start >= gap.end {
             break;
         }
-        if tok.span.start < gap.start || tok.span.end > gap.end {
+        if span.start < gap.start || span.end > gap.end {
             continue;
         }
-        let kind = syntax_types::kind_bits(Kind::Token(tok.kind));
-        let include = match selection {
-            TokenSelection::All => Flag::Raised,
-            TokenSelection::SignificantOnly => {
-                if tok.significance == TokenSignificance::Significant {
-                    Flag::Raised
-                } else {
-                    Flag::Lowered
-                }
-            }
-            TokenSelection::Only(mask) => mask[kind],
-        };
-        if include == Flag::Lowered {
-            continue;
-        }
-        out.push(SyntaxToken {
-            kind,
-            field: FieldCode::NO_FIELD,
-            span: tok.span,
-            significance: tok.significance,
-        });
+        push_matching_token(span, packed, selection, out);
     }
 }
 
@@ -328,18 +401,14 @@ pub(in super::super) fn collect_comments(
             }
             Child::Element(elem) => {
                 if let Some(frag) = elem.content.as_ref() {
-                    for frag_child in frag.children.iter().rev() {
-                        stack.push(frag_child);
-                    }
+                    stack.extend(frag.children.iter().rev());
                 }
-                for elem_child in elem.children.iter().rev() {
-                    stack.push(elem_child);
-                }
+                stack.extend(elem.children.iter().rev());
             }
             Child::DocumentType(_) | Child::Text(_) => {}
         }
     }
-    out.sort_by_key(|comment| (comment.span.start, comment.span.end));
+    out.sort_unstable_by_key(|comment| (comment.span.start, comment.span.end));
     out.into_boxed_slice()
 }
 
@@ -366,7 +435,11 @@ fn raw_comment(span: ByteSpan, source: SourceText<'_>, bom: Offset) -> RawCommen
     } else {
         u32::from(raw.len() > prefix_usize && raw.ends_with('>'))
     };
-    let body_start = Offset::from(u32::from(span.start).saturating_add(prefix_len).min(u32::from(span.end)));
+    let body_start = Offset::from(
+        u32::from(span.start)
+            .saturating_add(prefix_len)
+            .min(u32::from(span.end)),
+    );
     let body_end = Offset::from(
         u32::from(span.end)
             .saturating_sub(suffix_len)

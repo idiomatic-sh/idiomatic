@@ -1,6 +1,5 @@
 //! Unit tests for connection value types (`FillerSentence`, `NamedRequest`, `ProjectUse`, `FillCompleteness`).
 use super::concepts::file_project::interface::FileProjectServicePort as FileProject;
-use crate::TokenDemand;
 use crate::author::types::{
     ByteSlice, FilePath, ObservedEntries, ObservedEntryState, ProjectSearchScope, SourcePath,
 };
@@ -12,6 +11,7 @@ use instrumentation::Off;
 use ryo_relations::cells::types::FileId;
 use ryo_symbols::intern::interface::InternServicePort as _;
 use ryo_symbols::lookup::types::FrozenDictionary;
+use ryo_tree::tree_read::types::TokenDemand;
 use std::path::Path;
 
 use crate::author::concepts::symbol_table::types::Symbols;
@@ -53,7 +53,7 @@ impl FileProject for StubProject {
         ObservedEntryState::Unknown
     }
     fn entries(&self, _: &[FilePath]) -> ObservedEntries {
-        ObservedEntries::default()
+        ObservedEntries::empty()
     }
     fn search_scope(&self) -> &ProjectSearchScope {
         &self.0
@@ -86,7 +86,7 @@ fn connection_types_round_trip_and_format() {
     );
 
     let mut words =
-        crate::author::types_test::fixture_symbols::new(Off).layer(&FrozenDictionary::default());
+        crate::author::types_test::fixture_symbols::new(Off).layer(&FrozenDictionary::empty());
     let walk_request = WalkRequest {
         path: SourcePath::from("a.src"),
         file: FileId::from(1_u32),
@@ -119,7 +119,7 @@ fn connection_types_round_trip_and_format() {
         project.entry(Path::new("a.src")),
         ObservedEntryState::Unknown
     );
-    assert_eq!(project.entries(&[]), ObservedEntries::default());
+    assert_eq!(project.entries(&[]), ObservedEntries::empty());
     assert_eq!(*project.search_scope(), ProjectSearchScope::Undeclared);
 }
 
@@ -153,7 +153,7 @@ struct StubWalk;
 impl WalkEngine for StubWalk {
     type Reader<'a> = StubReader;
     fn capabilities(&self) -> OptionalCapabilities {
-        OptionalCapabilities::default()
+        OptionalCapabilities(Vec::new())
     }
     fn configuration_identity(&self) -> ParseConfigurationIdentity<'_> {
         ParseConfigurationIdentity::from("")
@@ -209,7 +209,7 @@ impl WalkEngine for StubWalk {
         ProjectUse::Ignores
     }
     fn vocabulary(&self) -> WalkVocabulary {
-        WalkVocabulary::default()
+        WalkVocabulary::empty()
     }
 }
 
@@ -249,7 +249,7 @@ impl ProjectEngine for StubLinkedProject {
         _: &mut Symbols,
         _: &mut ProjectFileRows,
     ) -> Result<Resolved, ProjectError> {
-        Ok(Resolved::default())
+        Ok(Resolved::empty())
     }
     fn project_entries(&self, _: &ProjectRequest<'_>, _: &mut ProjectEntries) {}
 }

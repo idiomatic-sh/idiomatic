@@ -14,7 +14,7 @@ ryo_replay::allocation_cases! {
 /// Check the extremes and the zero sign without allocating an expected string.
 fn measure_spelling() {
     let _profiler = Profiler::builder().testing().build();
-    let mut buffer = FloatBuffer::default();
+    let mut buffer = FloatBuffer::empty();
     let before = crate::blocks();
     let retained = crate::live_bytes();
     let decoder = crate::subject::author::concepts::decoded::factory::new(Off);

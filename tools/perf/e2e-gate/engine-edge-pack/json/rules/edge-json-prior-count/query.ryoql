@@ -1,0 +1,6 @@
+match m: member {
+    value: s: string
+} where m.static_name = "description"
+  and s.string_decoded != ""
+  and prior_count_in_file(s.string_decoded) > 0;
+emit s;

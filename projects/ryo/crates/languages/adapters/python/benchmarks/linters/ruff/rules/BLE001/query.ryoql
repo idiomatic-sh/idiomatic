@@ -45,15 +45,22 @@ pattern log_exc_info_call = call {
     }
 };
 
+pattern log_recv_name = recv: name where recv.static_name matches "^(?i:.*log.*|.*logger.*)$" and recv.binding_state = "unbound"
+                      | recv: name where recv.static_name matches "^(?i:.*log.*|.*logger.*)$" and recv.binding_kind != "import"
+                      | recv: name where recv.static_name matches "^(?i:.*log.*|.*logger.*)$" and recv.binding_state = "alternative-declarations";
+
+pattern log_method_func = f: name | attribute where f.qualified_name in @LOG_METHOD_QNS
+                        | f: name | attribute where f.static_name in @LOG_METHOD_NAMES;
+
 match h: "except-handler" { type: @blind_exc_type } where e.qualified_name in @BLIND_EXCS;
 emit e suppress comments("BLE001") from "python/ruff/noqa-directives";
 
 match h: "except-handler" {
     type: tuple {
-        contains outside(call) e1: name | attribute,
+        first contains outside(call) e1: name | attribute where e1.qualified_name in @BLIND_EXCS,
         contains outside(call) e2: name | attribute
     }
-} where e1.qualified_name in @BLIND_EXCS and e2.qualified_name in @BLIND_EXCS and e1.start < e2.start;
+} where e2.qualified_name in @BLIND_EXCS and e1.start < e2.start;
 exclude e2;
 
 match h: "except-handler" {
@@ -69,9 +76,9 @@ match h: "except-handler" {
     type: @blind_exc_type,
     name: hn: element identifier,
     body: contains_self outside("except-handler" | try | "try-star" | "function-def" | "async-function-def" | "class-def") raise {
-        exc: r: name
+        exc: r: name where r.static_name = hn.static_name
     }
-} where r.static_name = hn.static_name;
+};
 exclude e;
 
 match h: "except-handler" {
@@ -86,9 +93,9 @@ exclude e;
 match h: "except-handler" {
     type: @blind_exc_type,
     body: contains_self outside("except-handler" | try | "try-star" | "function-def" | "async-function-def" | "class-def") expr {
-        value: call { func: f: name | attribute }
+        value: call { func: f: name | attribute where f.qualified_name in @LOG_EXC_QNS }
     }
-} where f.qualified_name in @LOG_EXC_QNS;
+};
 exclude e;
 
 match h: "except-handler" {
@@ -100,10 +107,9 @@ exclude e;
 match h: "except-handler" {
     type: @blind_exc_type,
     body: contains_self outside("except-handler" | try | "try-star" | "function-def" | "async-function-def" | "class-def") expr {
-        value: call { func: f: attribute { value: recv: name, attr: a: element identifier where a.static_name = "exception" } }
+        value: call { func: f: attribute { value: @log_recv_name, attr: a: element identifier where a.static_name = "exception" } }
     }
-} where recv.static_name matches "^(?i:.*log.*|.*logger.*)$"
-  and ((recv.binding_state = "unbound") or (recv.binding_kind != "import") or (recv.binding_state = "alternative-declarations"));
+};
 exclude e;
 
 match h: "except-handler" {
@@ -116,11 +122,12 @@ exclude e;
 match h: "except-handler" {
     type: @blind_exc_type,
     body: expr {
-        value: @log_exc_info_call {
+        value: call {
+            func: @log_method_func,
             contains outside(call) kw2: keyword { arg: ka2: element identifier where ka2.static_name = "exc_info", value: @truthy_exc_info }
         }
     }
-} where ((f.qualified_name in @LOG_METHOD_QNS) or (f.static_name in @LOG_METHOD_NAMES));
+};
 exclude e;
 
 match h: "except-handler" {

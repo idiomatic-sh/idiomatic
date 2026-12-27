@@ -50,14 +50,14 @@ impl<const CLEAR: bool> ReplayCase<RecordingKit> for KeyReplay<CLEAR> {
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
         language_capture::check_operation_count(capture, Self::OPERATION, 1)?;
         let (file, expected) = language_capture::shape_input(capture)?;
-        let mut elements = Elements::default();
-        file.populate_file(&mut elements, &mut Symbols::default());
+        let mut elements = Elements::empty();
+        file.populate_file(&mut elements, &mut Symbols::empty());
         let count = Count::from(author_fixture::reads().positions(&elements).count());
         Ok(Preparation {
             prepared: (
                 elements,
-                RetainedKeyIndex::default(),
-                StructuralKeySlots::default(),
+                RetainedKeyIndex::empty(),
+                StructuralKeySlots::empty(),
                 count,
                 kit.at_point(if CLEAR {
                     "ryo_language::author::concepts::keys::service::KeysService.clear_keys"
@@ -117,7 +117,7 @@ impl<D: Dictionaries, T: FileTrees> ReplayCase<RecordingKit, (ComponentKit, D, T
         )?;
 
         let (tree, id, expected) = crate::connection_fake::diagnostic_input(&trees, capture)?;
-        let words = dictionaries.layer(&FrozenDictionary::default());
+        let words = dictionaries.layer(&FrozenDictionary::empty());
         Ok(Preparation {
             prepared: (
                 tree,

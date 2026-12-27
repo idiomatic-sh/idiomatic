@@ -3,13 +3,11 @@ match d: name | attribute {
         parent fn: "function-def" | "async-function-def" {
             name: n: element identifier,
             args: a: arguments {
-                contains outside(lambda) p1: arg,
-                contains outside(lambda) p2: arg
+                count(contains outside(lambda) arg) > 1
             }
         }
     }
-} where d.qualified_name in ["builtins.property", "enum.property", "functools.cached_property", "abc.abstractproperty", "types.DynamicClassAttribute"]
-  and p2.start > p1.start;
+} where d.qualified_name in ["builtins.property", "enum.property", "functools.cached_property", "abc.abstractproperty", "types.DynamicClassAttribute"];
 emit n suppress comments("PLR0206") from "python/ruff/noqa-directives";
 
 match d: name | attribute {
@@ -18,12 +16,10 @@ match d: name | attribute {
             parent fn: "function-def" | "async-function-def" {
                 name: n: element identifier,
                 args: a: arguments {
-                    contains outside(lambda) p1: arg,
-                    contains outside(lambda) p2: arg
+                    count(contains outside(lambda) arg) > 1
                 }
             }
         }
     }
-} where d.qualified_name in ["builtins.property", "enum.property", "functools.cached_property", "abc.abstractproperty", "types.DynamicClassAttribute"]
-  and p2.start > p1.start;
+} where d.qualified_name in ["builtins.property", "enum.property", "functools.cached_property", "abc.abstractproperty", "types.DynamicClassAttribute"];
 emit n suppress comments("PLR0206") from "python/ruff/noqa-directives";

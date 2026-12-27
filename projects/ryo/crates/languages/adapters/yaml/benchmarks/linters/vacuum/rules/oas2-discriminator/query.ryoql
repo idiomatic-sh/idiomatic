@@ -4,9 +4,9 @@ pattern mapping = "block-mapping" | "flow-mapping";
 match dp: @pair {
     key: dk: "flow-node" | "block-node",
     value: dv: "flow-node" | "block-node",
-    ancestor root_map: @mapping {
+    ancestor "document" { has "block-node" | "flow-node" { has root_map: @mapping {
         has sw: @pair where sw.static_name = "swagger"
-    } where root_map.qualified_name = ""
+    } } }
 } where dp.static_name = "discriminator"
   and dv.string_decoded != "";
 emit dk;
@@ -25,9 +25,9 @@ match dp: @pair {
             }
         } where rp.static_name = "required"
     },
-    ancestor root_map: @mapping {
+    ancestor "document" { has "block-node" | "flow-node" { has root_map: @mapping {
         has sw: @pair where sw.static_name = "swagger"
-    } where root_map.qualified_name = ""
+    } } }
 } where dp.static_name = "discriminator"
   and rv.string_decoded = dv.string_decoded;
 exclude dk;
@@ -44,9 +44,9 @@ match dp: @pair {
             }
         } where rp.static_name = "required"
     },
-    ancestor root_map: @mapping {
+    ancestor "document" { has "block-node" | "flow-node" { has root_map: @mapping {
         has sw: @pair where sw.static_name = "swagger"
-    } where root_map.qualified_name = ""
+    } } }
 } where dp.static_name = "discriminator"
   and rv.string_decoded = dv.string_decoded;
 exclude dk;

@@ -51,7 +51,7 @@ impl ReplayCase<RecordingKit> for PatternPlanReplay {
 
     fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
         let tokens = ryo_ryoql::query_tokens::factory::new(Off);
-        let parser = ryo_ryoql::factory::new(tokens, PatternLibrary::default(), Off);
+        let parser = ryo_ryoql::factory::new(tokens, PatternLibrary::empty(), Off);
         let planner = ryo_plan::factory::new(parser, state.2.clone());
         let plan = PatternPlanServicePort::lower(
             &planner,
@@ -60,7 +60,11 @@ impl ReplayCase<RecordingKit> for PatternPlanReplay {
             1_usize.into(),
         )?;
         let profile = PatternPlanServicePort::explain(&planner, &plan);
-        debug_assert_eq!(usize::from(profile.clauses), 1, "expected one compiled clause");
+        debug_assert_eq!(
+            usize::from(profile.clauses),
+            1,
+            "expected one compiled clause"
+        );
         Ok(plan)
     }
 

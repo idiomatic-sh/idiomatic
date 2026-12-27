@@ -146,8 +146,8 @@ impl ReplayCase<RecordingKit> for FirstRowsReplay {
                 kit.at_point("table.row_key.first_rows"),
                 width,
                 data,
-                RowBuffer::default(),
-                RowBuffer::default(),
+                RowBuffer::empty(),
+                RowBuffer::empty(),
             ),
             expected,
         })
@@ -158,7 +158,7 @@ impl ReplayCase<RecordingKit> for FirstRowsReplay {
         let grouping = ryo_table::factory::new(
             Off,
             ryo_table::row_key::factory::new(grouping.clone()),
-            ryo_table::row_lookup::factory::new(Off, IndexSpare::default()),
+            ryo_table::row_lookup::factory::new(Off, IndexSpare::empty()),
         )
         .row_key();
         let valid = Cell::new(true);

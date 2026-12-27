@@ -1,0 +1,114 @@
+description = "Forbid constructing fresh heap collections (`Vec`, `HashMap`, `HashSet`, `BTreeMap`, `BTreeSet`, `FxHashMap`, `FxHashSet`) inside loops in production Rust."
+why = "Allocating and freeing a new `Vec`, hash map, hash set, or B-tree on every loop iteration causes heavy allocator churn and poor cache locality. Lift the scratch collection outside the loop and call `.clear()` each iteration (with a capacity cap when retained on a struct), or flatten nested vectors into a single offset-indexed `Vec`. Skips `#[cfg(test)]`/`#[test]`/`#[bench]` scopes."
+
+query = '''
+let bodies = select child as id from "syntax-child" where field = "loop-body";
+let whiles = select id from "syntax-tree" where kind = "while-expr";
+let repeated = union(left=bodies, right=whiles);
+let functions = select id from "syntax-tree" where kind = "fn";
+let boundaries = union(left=repeated, right=functions);
+
+let tree = project(from="syntax-tree", columns=["id", "kind", "text", "file", "span"]);
+let refs = replace(from="reference", text="target", pattern="r#", replacement="", output="path");
+let coll-refs = select occurrence as id, path as target, file, span from refs where glob_any(path, "{Vec::new,*::Vec::new,Vec::with_capacity,*::Vec::with_capacity,Vec::default,*::Vec::default,HashMap::new,*::HashMap::new,HashMap::with_capacity,*::HashMap::with_capacity,HashMap::default,*::HashMap::default,HashSet::new,*::HashSet::new,HashSet::with_capacity,*::HashSet::with_capacity,HashSet::default,*::HashSet::default,BTreeMap::new,*::BTreeMap::new,BTreeMap::default,*::BTreeMap::default,BTreeSet::new,*::BTreeSet::new,BTreeSet::default,*::BTreeSet::default,FxHashMap::default,*::FxHashMap::default,FxHashMap::with_capacity_and_hasher,*::FxHashMap::with_capacity_and_hasher,FxHashSet::default,*::FxHashSet::default,FxHashSet::with_capacity_and_hasher,*::FxHashSet::with_capacity_and_hasher}");
+let coll-exprs = select e.parent as id, r.target as target, r.file as file, r.span as span from coll-refs as r join "syntax-child" as e on r.id = e.child where e.field = "path";
+let containers = select id from tree where text = "" and kind != "paren-expr";
+let coll-parents = axis(from=coll-exprs, relation="syntax-child", direction=nearest-ancestor, domain=containers);
+let coll-calls = select p.related as id, p.file as file, p.span as span, p.target as target from coll-parents as p join tree as t on p.related = t.id where t.kind = "call-expr";
+
+let enclosing = axis(from=coll-calls, relation="syntax-child", direction=nearest-ancestor, domain=boundaries);
+let in-loop = select c.id as id, c.file as file, c.span as span, c.target as target from enclosing as c join repeated as r on c.related = r.id;
+
+let cfg-metas = select id from tree where kind = "cfg-meta";
+let attributes = select l.id as id, r.parent as attribute from cfg-metas as l join "syntax-child" as r on l.id = r.child;
+let metas = select l.id as id, r.parent as owner from attributes as l join "syntax-child" as r on l.attribute = r.child;
+let cfg-parts = select id, kind from tree where kind = "cfg-composite" or kind = "cfg-atom";
+let cfg-edges = select l.id as id, l.kind as kind, r.child as child from cfg-parts as l join "syntax-child" as r on l.id = r.parent;
+let cfg-terms = select l.id as id, l.kind as kind, r.text as word from cfg-edges as l join tree as r on l.child = r.id;
+let cfg-tests = select id from cfg-terms where kind = "cfg-atom" and word = "test";
+let cfg-not = select id from cfg-terms where kind = "cfg-composite" and word = "not";
+let cfg-any = select id from cfg-terms where kind = "cfg-composite" and word = "any";
+let cfg-args = select l.id as id, r.id as arg from cfg-edges as l join cfg-parts as r on l.child = r.id;
+let cfg-many = select l.id as id from cfg-args as l join cfg-args as r on l.id = r.id where l.arg != r.arg;
+let cfg-choice = select l.id as id from cfg-any as l join cfg-many as r on l.id = r.id;
+let cfg-optional = union(left=cfg-not, right=cfg-choice);
+let cfg-all = select id from cfg-terms where kind = "cfg-composite" and word = "all";
+let conjunctions = select a.arg as src, a.id as dst from cfg-args as a join cfg-all as c on a.id = c.id;
+let ancestors = closure(edges=conjunctions, source="src", destination="dst");
+let required-all = select a.dst as id from ancestors as a join cfg-tests as t on a.src = t.id;
+let required = union(left=cfg-tests, right=required-all);
+let branches = select a.id as id, a.arg as arg from cfg-args as a join cfg-choice as c on a.id = c.id;
+let optional-branches = antijoin(left=branches, right=required, left-on=["arg"], right-on=["id"]);
+let guaranteed = antijoin(left=cfg-choice, right=optional-branches, left-on=["id"], right-on=["id"]);
+let proofs = union(left=cfg-tests, right=guaranteed);
+let optional-tests = axis(from=cfg-optional, relation="syntax-child", direction=descendant, domain=proofs);
+let mandatory-tests = antijoin(left=proofs, right=optional-tests, left-on=["id"], right-on=["related"]);
+let cfg-roots = select id from metas;
+let cfg-gated = axis(from=cfg-roots, relation="syntax-child", direction=descendant, domain=mandatory-tests);
+let test-only = select l.owner as id from metas as l join cfg-gated as r on l.id = r.id;
+let test-paths = select id from "attribute-path" where glob_any(name, "{test,bench,*::test}");
+let test-meta = select e.parent as id from test-paths as p join "syntax-child" as e on p.id = e.child;
+let attrs = select e.parent as id from test-meta as m join "syntax-child" as e on m.id = e.child;
+let marked = select e.parent as id from attrs as a join "syntax-child" as e on a.id = e.child where e.field = "attrs";
+let tests = union(left=test-only, right=marked);
+let in-test = axis(from=in-loop, relation="syntax-child", direction=nearest-ancestor, domain=tests);
+let found = antijoin(left=in-loop, right=in-test, left-on=["id"], right-on=["id"]);
+emit found subject file key(span);
+'''
+
+[diagnostic]
+primary = "span"
+message = "Allocating a fresh collection (`{target}`) inside a loop causes per-iteration heap churn"
+help = "Lift the scratch collection outside the loop and reuse it across iterations with `.clear()` (paired with a capacity cap when retained on a struct), or flatten nested vectors into a single offset-indexed `Vec`."
+
+[given]
+include = ["**/*.rs"]
+
+[[scenarios]]
+id = "collection-allocs-in-loop-rejected"
+scenario = "Constructing `Vec::new()`, `HashMap::new()`, `BTreeSet::new()`, or `FxHashMap::default()` inside a loop is flagged."
+given.files.'src/lib.rs' = '''
+use std::collections::{BTreeSet, HashMap};
+#[derive(Default)]
+pub struct FxHashMap;
+
+pub fn process(batches: &[&[u32]]) -> usize {
+    let mut total = 0;
+    for batch in batches {
+        let mut buf = Vec::<u32>::new();
+        let mut counts = HashMap::<u32, usize>::new();
+        let mut uniq = BTreeSet::<u32>::new();
+        let _fast = FxHashMap::default();
+        buf.extend_from_slice(batch);
+        total += buf.len() + counts.len() + uniq.len();
+    }
+    total
+}
+'''
+then.findings = [
+  { path = "src/lib.rs", line = 8 },
+  { path = "src/lib.rs", line = 9 },
+  { path = "src/lib.rs", line = 10 },
+  { path = "src/lib.rs", line = 11 },
+]
+
+[[scenarios]]
+id = "hoisted-reusable-collections-pass"
+scenario = "Allocating scratch collections once before the loop and clearing them each iteration passes."
+given.files.'src/lib.rs' = '''
+use std::collections::HashSet;
+
+pub fn process(batches: &[&[u32]]) -> usize {
+    let mut scratch = Vec::new();
+    let mut seen = HashSet::new();
+    let mut total = 0;
+    for batch in batches {
+        scratch.clear();
+        seen.clear();
+        scratch.extend_from_slice(batch);
+        seen.extend(batch.iter().copied());
+        total += scratch.len() + seen.len();
+    }
+    total
+}
+'''

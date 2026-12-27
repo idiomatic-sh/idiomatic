@@ -10,7 +10,7 @@ help: the trait `ManifestRoute<ryo_language::PackageDependency, Vec<FileId>, W>`
    |
  8 | / ryo_language::reads! {
  9 | |  Entry => WorkspaceMember, manifests(Vec<FileId>) |input, _symbols|
-10 | |  model members: &[FileId] = (Some(input.derived.as_slice())) {
+10 | |  model members: &[FileId] = (ryo_language::project::concepts::project_entry::interface::ManifestModel::Present(input.derived.as_sl...
 11 | |     each (members.iter().copied()) as file {
 ...  |
 15 | | }
@@ -35,7 +35,7 @@ help: the trait `ManifestRoute<WorkspaceMember, (), W>` is not implemented for `
    |
  8 | / ryo_language::reads! {
  9 | |  Entry => WorkspaceMember, manifests(Vec<FileId>) |input, _symbols|
-10 | |  model members: &[FileId] = (Some(input.derived.as_slice())) {
+10 | |  model members: &[FileId] = (ryo_language::project::concepts::project_entry::interface::ManifestModel::Present(input.derived.as_sl...
 11 | |     each (members.iter().copied()) as file {
 ...  |
 15 | | }

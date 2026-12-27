@@ -83,43 +83,52 @@ match eh: "except-handler" {
 };
 emit t suppress comments("F841") from "python/ruff/noqa-directives";
 
-match fn: "function-def" | "async-function-def" {
-    ancestor m: module {
-        body: assign { targets: mg: name }
+match aa: "ann-assign" {
+    exists annotation: contains_self constant { contains name },
+    nearest outside("class-def") "function-def" | "async-function-def" {
+        contains outside("function-def" | "async-function-def" | "class-def") assign {
+            targets: t: name
+        },
+        nearest module {
+            exists body: assign { targets: mg: name where mg.static_name = t.static_name }
+        },
+        not exists contains r: name {
+            not exists ancestor constant { ancestor "ann-assign" { annotation: _ } }
+        } where r.binding_id = t.binding_id and r.binding_access in ["read", "read-write"]
     },
-    contains outside("function-def" | "async-function-def" | "class-def") assign { targets: t: name },
-    contains r0: name { ancestor constant { ancestor "ann-assign" { annotation: _ } } },
-    not exists contains r: name {
-        not exists ancestor constant { ancestor "ann-assign" { annotation: _ } }
-    } where r.binding_id = t.binding_id and r.binding_access in ["read", "read-write"]
+    exists annotation: contains_self constant {
+        contains r0: name where r0.binding_id = t.binding_id and r0.start < t.start
+    }
 } where t.binding_depth > 0
   and t.binding_kind = "variable"
-  and mg.static_name = t.static_name
-  and r0.binding_id = t.binding_id
-  and r0.start < t.start
   and t.static_name excludes "^(?:_+|_+[a-zA-Z0-9_]*[a-zA-Z0-9]+)$";
 emit t suppress comments("F841") from "python/ruff/noqa-directives";
 
-match fn: "function-def" | "async-function-def" {
-    ancestor m: module {
-        body: "import-from" { names: alias { name: fut: element identifier where fut.text = "annotations" } },
-        body: assign { targets: mg: name }
-    },
-    contains outside("function-def" | "async-function-def" | "class-def") assign { targets: t: name },
-    not exists contains r: name {
-        not exists ancestor "ann-assign" { annotation: _ },
-        not exists ancestor arg { annotation: _ },
-        not exists ancestor "function-def" | "async-function-def" { returns: _ }
-    } where r.binding_id = t.binding_id and r.binding_access in ["read", "read-write"]
-} where t.binding_depth > 0
-  and t.binding_kind = "variable"
-  and mg.static_name = t.static_name
-  and t.static_name excludes "^(?:_+|_+[a-zA-Z0-9_]*[a-zA-Z0-9]+)$";
+match imp: "import-from" {
+    exists names: alias { name: fut: element identifier where fut.text = "annotations" },
+    parent m: module {
+        exists body: assign { targets: name },
+        contains assign {
+            targets: t: name {
+                shadowed mg: name { parent assign { parent module } }
+            } where t.binding_depth > 0
+              and t.binding_kind = "variable"
+              and t.static_name excludes "^(?:_+|_+[a-zA-Z0-9_]*[a-zA-Z0-9]+)$",
+            nearest outside("class-def") fn: "function-def" | "async-function-def" {
+                not exists contains r: name {
+                    not exists ancestor "ann-assign" { annotation: _ },
+                    not exists ancestor arg { annotation: _ },
+                    not exists ancestor "function-def" | "async-function-def" { returns: _ }
+                } where r.binding_id = t.binding_id and r.binding_access in ["read", "read-write"]
+            }
+        }
+    }
+};
 emit t suppress comments("F841") from "python/ruff/noqa-directives";
 
 match fn: "function-def" | "async-function-def" {
     contains outside("function-def" | "async-function-def" | "class-def") assign { targets: t: name },
-    ancestor m: module {
+    nearest m: module {
         not exists body: delete { targets: md: name where md.static_name = t.static_name }
     },
     not exists contains r: name {
@@ -137,17 +146,20 @@ match fn: "function-def" | "async-function-def" {
   ];
 emit t suppress comments("F841") from "python/ruff/noqa-directives";
 
-match fn: "function-def" | "async-function-def" {
-    contains outside("function-def" | "async-function-def") t: name,
-    contains outside("function-def" | "async-function-def") nl: nonlocal { names: nn: element identifier }
-} where nn.text = t.static_name and nn.binding_state != "unbound";
+match nl: nonlocal {
+    nearest fn: "function-def" | "async-function-def" {
+        contains outside("function-def" | "async-function-def") t: name
+    },
+    exists names: nn: element identifier where nn.binding_state != "unbound" and nn.text = t.static_name
+};
 exclude t;
 
-match fn: "function-def" | "async-function-def" {
-    contains outside("function-def" | "async-function-def") call { func: lf: name },
-    contains outside("function-def" | "async-function-def") t: name
-} where lf.static_name = "locals"
-  and t.binding_reads = 0;
+match call {
+    func: lf: name where lf.static_name = "locals",
+    nearest fn: "function-def" | "async-function-def" {
+        contains outside("function-def" | "async-function-def") t: name where t.binding_reads = 0
+    }
+};
 exclude t;
 
 match fn: "function-def" | "async-function-def" {
@@ -164,6 +176,8 @@ match t1: name {
     }
 } where t1.binding_reads = 0
   and t1.binding_depth > 0
+  and t1.binding_kind = "variable"
+  and t1.binding_access in ["declaration", "write"]
   and t2.binding_access = "write"
   and t1.binding_id = t2.binding_id
   and t1.start < t2.start;
@@ -176,6 +190,8 @@ match t: name {
     }
 } where t.binding_reads = 0
   and t.binding_depth > 0
+  and t.binding_kind = "variable"
+  and t.binding_access in ["declaration", "write"]
   and t0.binding_id = t.binding_id
   and t0.binding_reads > 0
   and t0.start < t.start;

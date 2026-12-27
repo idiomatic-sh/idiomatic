@@ -36,13 +36,46 @@ pub enum Quantifier {
     Last,
 }
 
-/// Constant string set supplied inline (`["a", "b"]`) or by a `const` alias (`@NAME`).
+/// Constant string set supplied inline (`["a", "b"]`), by a `const` alias (`@NAME`), or by a `param` (`$name`).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum WordSet {
     /// Inline literal list (`["a", "b"]`).
     Literal(Vec<WordText>),
     /// Reference to a declared `const` string set (`@IMMUTABLE`).
     Const(WordText),
+    /// Reference to a declared `list<text>` parameter (`$name`).
+    Param(WordText),
+}
+
+/// Constant integer set supplied inline (`[1, 2, 3]`) or by a `param` (`$name`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum NumberSet {
+    /// Inline literal integer list (`[1, 2, 3]`).
+    Literal(Vec<Integer>),
+    /// Reference to a declared `list<number>` parameter (`$name`).
+    Param(WordText),
+}
+
+/// Declared static parameter type for a `param <name>: <type>;` declaration.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum ParamType {
+    /// Scalar UTF-8 string (`text`).
+    Text,
+    /// Signed 64-bit integer (`number`).
+    Number,
+    /// List of UTF-8 strings (`list<text>`).
+    TextList,
+    /// List of signed 64-bit integers (`list<number>`).
+    NumberList,
+}
+
+/// One top-level `param <name>: <type>;` declaration.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ParamDefinition {
+    /// Parameter identifier referenced via `$name`.
+    pub name: WordText,
+    /// Declared static value type.
+    pub param_type: ParamType,
 }
 
 /// Constant tuple table supplied inline (`[("a", "b")]`) or by a `const` alias (`@TABLE`).
@@ -54,20 +87,21 @@ pub enum TupleWordSet {
     Const(WordText),
 }
 
-/// Value stored in a `const` declaration (1D word set or 2D+ fixed-arity tuple table).
+/// Value stored in a `const` declaration (1D word set, 2D+ fixed-arity tuple table, or parameter alias).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ConstValue {
     /// One-dimensional string set (`["a", "b"]`).
     Words(Vec<WordText>),
     /// Fixed-arity multi-column tuple table (`[("a", "b"), ("c", "d")]`), arity >= 2.
     Tuples(Vec<Vec<WordText>>),
+    /// Reference to a declared `list<text>` parameter (`const NAMES = $allowed;`).
+    Param(WordText),
 }
 
 /// Spatial AST-kind containment filter attached to a `line` root (`outside(...)` / `inside(...)`).
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum WrittenSpatialFilter {
     /// Unfiltered source lines.
-    #[default]
     Any,
     /// Skip lines contained within or overlapping any AST node of these kinds.
     Outside(Vec<WordText>),
@@ -140,6 +174,15 @@ pub enum NodeProperty {
         other: WordText,
         /// Property read on `other`.
         other_prop: WordText,
+    },
+    /// Parameterized node-local property restriction (`n.text = $target`, `n.start_line = $line`, `n.text starts_with $pfx`).
+    Param {
+        /// Property name (`text`, `source`, `op`, `matches`, `excludes`, `start_line`, or provider fact).
+        property: WordText,
+        /// Comparison operator spelling (`=`, `!=`, `<`, `<=`, `>`, `>=`, `matches`, `excludes`, `starts_with`, `not starts_with`, `ends_with`, `not ends_with`).
+        operator: WordText,
+        /// Declared parameter name (`$name`).
+        param: WordText,
     },
 }
 
@@ -315,6 +358,8 @@ pub struct SuppressionCall {
 /// First-class structural rule.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct MatchRule {
+    /// Declared static query parameters (`param <name>: <type>;`).
+    pub params: Vec<ParamDefinition>,
     /// Lexically scoped pattern definitions.
     pub patterns: Vec<PatternDefinition>,
     /// Lexically scoped wrapper steps.
@@ -380,8 +425,16 @@ pub struct ConstDefinition {
 }
 
 /// Closed catalog of standalone pattern and step declarations.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug)]
 pub struct PatternLibrary(pub BTreeMap<WordText, QueryText>);
+
+impl PatternLibrary {
+    /// Create an empty pattern library.
+    #[must_use]
+    pub const fn empty() -> Self {
+        Self(BTreeMap::new())
+    }
+}
 
 /// Location of a structural grammar error in its own document.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -428,8 +481,12 @@ pub enum WrittenValue {
     Path(PathQuery),
     /// Source literal.
     Bytes(WordText),
-    /// Exact set of source literals (`["a", "b"]` or `@CONST`).
+    /// Exact set of source literals (`["a", "b"]`, `@CONST`, or `$param`).
     ByteSet(WordSet),
+    /// Exact set of signed integer literals (`[1, 2, 3]` or `$param`).
+    NumberSet(NumberSet),
+    /// Reference to a declared static parameter (`$name`).
+    Param(WordText),
     /// Parenthesized tuple of 2 or more scalar expressions (`(a, b, ...)`).
     Tuple(Vec<Self>),
     /// Exact table of fixed-arity string tuples (`[("a", "b")]` or `@TABLE`).
@@ -498,4 +555,160 @@ pub struct InstructionSelector {
     pub operators: BTreeMap<Count, WordText>,
     /// Projection of matching leaves.
     pub selection: WitnessSelection,
+}
+
+/// One named column projection inside a Stage-1 `extract` clause.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct WrittenExtractColumn {
+    /// Output column name in the extracted relation.
+    pub name: WordText,
+    /// Scalar or span expression computing the column value.
+    pub value: WrittenValue,
+}
+
+/// One Stage-1 `match ...; extract <relation> (col1 = expr1, ...);` clause.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct WrittenExtractClause {
+    /// Structural root pattern.
+    pub root: WrittenPattern,
+    /// Clause-level `where` conjunctions.
+    pub conditions: Vec<WrittenComparison>,
+    /// Clause-level parenthesized `where (... or ...)` groups.
+    pub or_groups: Vec<WrittenOrBranches>,
+    /// Optional per-row suppression policy.
+    pub suppression: WrittenSuppression,
+    /// Target relation name receiving the extracted rows.
+    pub relation: WordText,
+    /// Ordered projected columns.
+    pub columns: Vec<WrittenExtractColumn>,
+}
+
+/// One `<alias> in <relation>` binding in a Stage-2 `compare`, `not exists`, or `count` clause.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct WrittenCompareBinding {
+    /// Local row alias.
+    pub alias: WordText,
+    /// Target relation name (bare identifier or quoted string).
+    pub relation: WordText,
+}
+
+/// Optional explicit column projection on `emit <alias>[.<col>]`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum WrittenEmitColumn {
+    /// No explicit column (`emit a;`); infer `span` or `file` from the relation schema.
+    Implicit,
+    /// Explicit column (`emit a.span;` or `emit a.file;`).
+    Explicit(WordText),
+}
+
+/// One structured payload field `col = expr` in `emit <alias> (col1 = expr1, ...)`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct WrittenCompareEmitField {
+    /// Output cell name attached to the emitted finding.
+    pub name: WordText,
+    /// Expression computing the output cell value.
+    pub value: WrittenValue,
+}
+
+/// Optional distinct-column qualifier inside `count(d in rel [distinct col] [where pred])`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum WrittenDistinctSpec {
+    /// Count every matching inner row.
+    AllRows,
+    /// Count distinct values of this column on the inner alias.
+    DistinctColumn(WordText),
+}
+
+/// Presence of an optional `where` predicate in `compare`, `not exists`, `exists`, or `count`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum WrittenOptionalPredicate {
+    /// No `where` filter; every row satisfies the clause.
+    Unconditional,
+    /// Explicit boolean predicate tree.
+    Predicate(Box<WrittenComparePredicate>),
+}
+
+/// Recursive boolean predicate tree inside a Stage-2 `compare` `where` clause.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum WrittenComparePredicate {
+    /// Logical conjunction (`left and right`).
+    And(Box<Self>, Box<Self>),
+    /// Logical disjunction (`left or right`).
+    Or(Box<Self>, Box<Self>),
+    /// Scalar comparison (`a.col = b.col`, `a.name matches "..."`, `a.x in [...]`, etc.).
+    Compare(WrittenComparison),
+    /// Correlated antijoin (`not exists (c in rel [where pred])`).
+    NotExists {
+        /// Inner relation binding.
+        binding: WrittenCompareBinding,
+        /// Optional correlated predicate.
+        predicate: WrittenOptionalPredicate,
+    },
+    /// Correlated semijoin (`exists (c in rel [where pred])`).
+    Exists {
+        /// Inner relation binding.
+        binding: WrittenCompareBinding,
+        /// Optional correlated predicate.
+        predicate: WrittenOptionalPredicate,
+    },
+    /// Correlated group-count predicate (`count(d in rel [distinct col] [where pred]) <cmp> <rhs>`).
+    Count {
+        /// Inner relation binding.
+        binding: WrittenCompareBinding,
+        /// All rows vs distinct values of one column.
+        distinct: WrittenDistinctSpec,
+        /// Optional correlated predicate.
+        predicate: WrittenOptionalPredicate,
+        /// Numeric comparison operator (`=`, `!=`, `<`, `<=`, `>`, `>=`).
+        operator: WordText,
+        /// Right-hand numeric expression.
+        rhs: WrittenValue,
+    },
+    /// Directed-graph cycle predicate (`cyclic(edge_rel, src_col, dst_col, from_expr, to_expr)`).
+    Cyclic {
+        /// Relation providing directed edges.
+        edge_relation: WordText,
+        /// Source vertex column name in `edge_relation`.
+        src_column: WordText,
+        /// Destination vertex column name in `edge_relation`.
+        dst_column: WordText,
+        /// Starting vertex expression.
+        from_expr: WrittenValue,
+        /// Target vertex expression.
+        to_expr: WrittenValue,
+    },
+}
+
+/// One Stage-2 `compare ... [where ...]; emit ...;` clause.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct WrittenCompareClause {
+    /// One or more `<alias> in <relation>` bindings.
+    pub bindings: Vec<WrittenCompareBinding>,
+    /// Optional `where` predicate tree.
+    pub predicate: WrittenOptionalPredicate,
+    /// Emitted primary binding alias.
+    pub emit_alias: WordText,
+    /// Optional explicit span or file column on `emit_alias`.
+    pub emit_column: WrittenEmitColumn,
+    /// Optional structured output fields `(col1 = expr1, ...)`.
+    pub emit_fields: Vec<WrittenCompareEmitField>,
+}
+
+/// Complete parsed RyoQL program supporting parameters, Stage-1 `match`/`extract`, and Stage-2 `compare`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct QueryProgram {
+    /// Declared static query parameters (`param <name>: <type>;`).
+    pub params: Vec<ParamDefinition>,
+    /// Lexically scoped pattern definitions.
+    pub patterns: Vec<PatternDefinition>,
+    /// Lexically scoped wrapper steps.
+    pub steps: Vec<StepDefinition>,
+    /// Lexically scoped constant string-set or tuple-table aliases.
+    pub consts: Vec<ConstDefinition>,
+    /// Stage-1 structural `match` clauses emitting or excluding spans.
+    pub match_clauses: Vec<WrittenClause>,
+    /// Stage-1 structural `match` clauses extracting typed summary rows into named relations.
+    pub extract_clauses: Vec<WrittenExtractClause>,
+    /// Stage-2 multi-file / hosted-relation `compare` clauses.
+    pub compare_clauses: Vec<WrittenCompareClause>,
 }

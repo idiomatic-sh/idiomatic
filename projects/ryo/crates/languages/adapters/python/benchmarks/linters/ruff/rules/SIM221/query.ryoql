@@ -75,7 +75,7 @@ match b: "bool-op" {
         contains call {
             func: f2: name {
                 declaration sh: arg {
-                    nearest "function-def" | "async-function-def"
+                    ancestor outside(lambda) "function-def" | "async-function-def"
                 }
             }
         }

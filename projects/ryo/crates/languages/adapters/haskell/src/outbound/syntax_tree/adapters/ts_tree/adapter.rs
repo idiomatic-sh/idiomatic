@@ -1,9 +1,13 @@
 //! Zero-copy `SyntaxTreeServicePort` and `PreorderWalkServicePort` over `tree-sitter-haskell`.
 
+mod session;
+mod walk;
+
+pub(crate) use self::walk::TsPreorderWalkService;
 use super::passes::{bindings, facts, qualified, tokens};
 use super::schemas;
 use super::types::{
-    GrammarTables, HsBindings, HsNode, QualifiedText, ScopeAction, SourceText, SpanKey,
+    FactMiss, GrammarTables, HsBindings, HsNode, QualifiedText, ScopeAction, SourceText, SpanKey,
     TsParseView, TsTreeInput, TsTreeStorage,
 };
 use crate::domain::labels::types::Field;
@@ -12,7 +16,7 @@ use crate::outbound::syntax_tree::interface::SyntaxTreeOutboundPort;
 use crate::settings::{HaskellEdition, Settings};
 use core::cell::OnceCell;
 use core::marker::PhantomData;
-use ryo_language::author::types::ByteSlice;
+use rustc_hash::{FxBuildHasher, FxHashMap};
 use ryo_language::connection::errors::WalkError;
 use ryo_language::walk::concepts::lexical_scope::interface::LexicalScopeServicePort;
 use ryo_language::walk::concepts::lexical_scope::schema::{
@@ -23,22 +27,20 @@ use ryo_language::walk::concepts::syntax_stream::schema::{
     BindingAccess, FlowRegion, RawComment, SyntaxValue,
 };
 use ryo_language::walk::concepts::syntax_tree::interface::{
-    PreorderVisitorServicePort, PreorderWalkServicePort, SyntaxTreeServicePort,
+    PreorderVisitorServicePort, SyntaxTreeServicePort,
 };
 use ryo_language::walk::concepts::syntax_tree::schema::{
-    AnnotationKind, FieldChild, FlowDemand, KindMask, NodeFacts, NodeInterest, NodeLookup,
-    NodeOperator, SemanticEdge, SiblingEdges, SyntaxToken, TokenSelection, WalkDecision,
+    AbsentNodeMask, AnnotationKind, FactBytesMatch, FieldChild, KindMask, NodeFacts, NodeLookup,
+    NodeOperator, SemanticEdge, SiblingEdges, SyntaxToken, TokenKindMasks, TokenSelection,
 };
-use ryo_language::walk::concepts::syntax_tree_provider::interface::SyntaxTreeSessionServicePort;
-use ryo_language::walk::concepts::tree_consumer::interface::{
-    TreeConsumerServicePort, TreeWalkServicePort as _,
+use ryo_language::walk::concepts::syntax_tree::service::{
+    collect_file_tokens, collect_span_tokens,
 };
+use ryo_language::walk::concepts::syntax_tree_provider::interface::ProviderCapabilities;
+use ryo_language::walk::concepts::tree_consumer::interface::TreeConsumerServicePort;
 use ryo_language::{
-    ByteSpan, FieldCode, Flag, Instruments, KindBits, NameText, Offset, PointName,
-    SyntaxAcceptance, SyntaxProperty, TokenDemand,
+    ByteSpan, FieldCode, Flag, Instruments, KindBits, NameText, Offset, PointName, SyntaxProperty,
 };
-use std::borrow::Cow;
-use std::collections::HashMap;
 use std::sync::Arc;
 use tree_sitter::{Language, Tree};
 
@@ -59,7 +61,9 @@ enum TreePoint {
 impl From<TreePoint> for PointName {
     fn from(point: TreePoint) -> Self {
         match point {
-            TreePoint::Storage => concat!(module_path!(), stringify!(.), stringify!(storage)).into(),
+            TreePoint::Storage => {
+                concat!(module_path!(), stringify!(.), stringify!(storage)).into()
+            }
             TreePoint::Parse => concat!(module_path!(), stringify!(.), stringify!(parse)).into(),
             TreePoint::Comments => {
                 concat!(module_path!(), stringify!(.), stringify!(comments)).into()
@@ -157,6 +161,19 @@ where
             schemas::new_storage(&self.language)
         })
     }
+
+    fn capabilities(&self) -> ProviderCapabilities {
+        facts::capabilities()
+    }
+
+    fn provider_identity(&self) -> String {
+        match self.settings.edition() {
+            HaskellEdition::Haskell98 => String::from("haskell:ts_tree:edition=Haskell98"),
+            HaskellEdition::Haskell2010 => String::from("haskell:ts_tree:edition=Haskell2010"),
+            HaskellEdition::Ghc2021 => String::from("haskell:ts_tree:edition=Ghc2021"),
+            HaskellEdition::Ghc2024 => String::from("haskell:ts_tree:edition=Ghc2024"),
+        }
+    }
 }
 
 /// Bound per-worker session lending one borrowed `TsTreeReader` per Haskell file.
@@ -190,8 +207,6 @@ where
             tree: parsed.tree,
             source: parsed.source,
             source_len: parsed.source_len,
-            demand: parsed.demand,
-            flow: parsed.flow,
             tables: self.adapter.tables.as_ref(),
             nodes: &self.adapter.nodes,
             instruments: &self.adapter.instruments,
@@ -234,10 +249,6 @@ where
     source: SourceText<'ast>,
     /// Source byte length for root span.
     source_len: Offset,
-    /// Active lexical token demand.
-    demand: TokenDemand,
-    /// Active CFG flow demand.
-    flow: FlowDemand,
     /// Precomputed O(1) grammar tables.
     tables: &'ast GrammarTables,
     /// Field-code encoder.
@@ -251,7 +262,7 @@ where
     /// Lazily materialized comments, haddock, and pragmas in byte order.
     comments: OnceCell<Box<[RawComment]>>,
     /// Lazily resolved import-aware qualified names keyed by `SpanKey`.
-    qualified: OnceCell<HashMap<SpanKey, QualifiedText>>,
+    qualified: OnceCell<FxHashMap<SpanKey, QualifiedText>>,
     /// Lazily built Haskell lexical scope and binding table with O(1) anchors.
     bindings: OnceCell<HsBindings<'ast, S>>,
 }
@@ -265,8 +276,6 @@ where
             tree: input.tree,
             source: input.source,
             source_len: input.source_len,
-            demand: input.demand,
-            flow: input.flow,
             tables: input.tables,
             nodes: input.nodes,
             instruments: input.instruments,
@@ -285,6 +294,15 @@ where
     F: Fn(I, ByteSpan) -> S,
     S: LexicalScopeServicePort,
 {
+    /// Lazily build or borrow the import-aware qualified name lookup table.
+    fn ensure_qualified(&self) -> &FxHashMap<SpanKey, QualifiedText> {
+        self.qualified.get_or_init(|| {
+            self.instruments.measure(TreePoint::Qualified.into(), || {
+                qualified::collect_qualified_names(self.tree, self.source, self.tables)
+            })
+        })
+    }
+
     /// Lazily build or borrow the shared lexical scope service and O(1) declaration anchors.
     fn ensure_bindings(&self) -> &HsBindings<'ast, S> {
         self.bindings.get_or_init(|| {
@@ -297,14 +315,21 @@ where
                     self.source_len,
                     self.tables,
                 );
-                let mut anchors = HashMap::new();
+                let mut anchors = FxHashMap::with_hasher(FxBuildHasher);
                 for action in actions {
                     match action {
                         ScopeAction::PushScope(span) => {
-                            let _: LexicalScopeId = scope.push_scope(span);
+                            let prev = scope.current_scope();
+                            let pushed = scope.push_scope(span);
+                            debug_assert!(pushed != prev, "pushed scope must differ from parent");
                         }
                         ScopeAction::PopScope => {
-                            let _: LexicalScopeId = scope.pop_scope();
+                            let prev = scope.current_scope();
+                            let restored = scope.pop_scope();
+                            debug_assert!(
+                                restored != prev || prev == LexicalScopeId(0_usize),
+                                "popped scope must restore parent",
+                            );
                         }
                         ScopeAction::RecordNodeScope(span) => {
                             scope.record_node_scope(span);
@@ -339,13 +364,17 @@ where
                             }) == AnchorSpan::Absent
                             {
                                 scope.record_node_scope(span);
-                                let _: SymbolResolution = scope.record_ref(RefSpec {
+                                match scope.record_ref(RefSpec {
                                     namespace: bindings::HS_NAMESPACE,
                                     name: NameText::from(name),
                                     span,
                                     access: BindingAccess::Read,
                                     builtin,
-                                });
+                                }) {
+                                    SymbolResolution::Symbol(_)
+                                    | SymbolResolution::Builtin
+                                    | SymbolResolution::Unbound => {}
+                                }
                             }
                         }
                     }
@@ -353,84 +382,6 @@ where
                 HsBindings { scope, anchors }
             })
         })
-    }
-}
-
-/// Preorder traversal frame for `TsPreorderWalkService`.
-enum TsWalkFrame<'ast> {
-    /// Enter or visit `HsNode`.
-    Enter(HsNode<'ast>),
-    /// Leave `HsNode` after all descendants finish.
-    Leave(HsNode<'ast>),
-}
-
-/// Bound preorder traversal session pairing a `TsTreeReader` with one engine visitor.
-pub(crate) struct TsPreorderWalkService<'a, T, V> {
-    /// Borrowed Haskell syntax-tree view.
-    tree: &'a T,
-    /// Engine-owned preorder callback.
-    visitor: &'a mut V,
-}
-
-impl<'a, T, V> From<(&'a T, &'a mut V)> for TsPreorderWalkService<'a, T, V> {
-    fn from((tree, visitor): (&'a T, &'a mut V)) -> Self {
-        Self { tree, visitor }
-    }
-}
-
-impl<'ast, I, G, F, S, V> PreorderWalkServicePort
-    for TsPreorderWalkService<'_, TsTreeReader<'ast, I, G, F, S>, V>
-where
-    I: Instruments,
-    G: NodeServicePort,
-    F: Fn(I, ByteSpan) -> S,
-    S: LexicalScopeServicePort,
-    V: PreorderVisitorServicePort<HsNode<'ast>>,
-{
-    fn run(self) -> Result<(), WalkError> {
-        let mut stack = Vec::with_capacity(64_usize);
-        let mut kids = Vec::with_capacity(16_usize);
-        stack.push(TsWalkFrame::Enter(self.tree.root()));
-        while let Some(frame) = stack.pop() {
-            match frame {
-                TsWalkFrame::Leave(node) => self.visitor.leave(node),
-                TsWalkFrame::Enter(node) => {
-                    let node_facts = self.tree.node(node);
-                    let leaf = self.tree.is_leaf(node);
-                    let descend = match self.visitor.interest(node_facts.kind) {
-                        NodeInterest::SkipSubtree => Flag::Lowered,
-                        NodeInterest::DescendOnly => {
-                            if leaf == Flag::Lowered {
-                                Flag::Raised
-                            } else {
-                                Flag::Lowered
-                            }
-                        }
-                        NodeInterest::AncestorsOnly if leaf == Flag::Raised => Flag::Lowered,
-                        NodeInterest::Visit if leaf == Flag::Raised => {
-                            self.visitor.visit_leaf(node, node_facts)?;
-                            Flag::Lowered
-                        }
-                        NodeInterest::AncestorsOnly | NodeInterest::Visit => {
-                            if self.visitor.enter(node, node_facts)? == WalkDecision::Descend {
-                                stack.push(TsWalkFrame::Leave(node));
-                                Flag::Raised
-                            } else {
-                                Flag::Lowered
-                            }
-                        }
-                    };
-                    if descend == Flag::Raised {
-                        kids.clear();
-                        self.tree.children(node, &mut kids);
-                        for &child in kids.iter().rev() {
-                            stack.push(TsWalkFrame::Enter(child));
-                        }
-                    }
-                }
-            }
-        }
-        Ok(())
     }
 }
 
@@ -536,7 +487,9 @@ where
             loop {
                 let child = cursor.node();
                 if schemas::is_ast(self.tables, child.kind_id()) == Flag::Raised
-                    && cursor.field_id().is_some_and(|raw_id| raw_id.get() == target_ts_id)
+                    && cursor
+                        .field_id()
+                        .is_some_and(|raw_id| raw_id.get() == target_ts_id)
                 {
                     out.push(HsNode {
                         raw: child,
@@ -564,7 +517,9 @@ where
             loop {
                 let child = cursor.node();
                 if schemas::is_ast(self.tables, child.kind_id()) == Flag::Raised
-                    && cursor.field_id().is_some_and(|raw_id| raw_id.get() == target_ts_id)
+                    && cursor
+                        .field_id()
+                        .is_some_and(|raw_id| raw_id.get() == target_ts_id)
                 {
                     let hs_child = HsNode {
                         raw: child,
@@ -586,10 +541,56 @@ where
     }
 
     fn tokens(&self, node: Self::Node, selection: TokenSelection, out: &mut Vec<SyntaxToken>) {
-        if self.demand == TokenDemand::NodesOnly {
-            return;
-        }
         tokens::push_node_tokens(node.raw, self.tables, selection, out);
+    }
+
+    #[inline]
+    fn with_fact_bytes<R>(
+        &self,
+        node: Self::Node,
+        property: SyntaxProperty,
+        mut inspect: impl FnMut(&[u8]) -> R,
+    ) -> Result<FactBytesMatch<R>, WalkError> {
+        if property == SyntaxProperty::StaticName {
+            return Ok(
+                match facts::static_name_str(node.raw, self.source, self.tables) {
+                    Ok(text) => FactBytesMatch::Found(inspect(text.as_bytes())),
+                    Err(FactMiss::Inapplicable | FactMiss::Overflow) => FactBytesMatch::Absent,
+                },
+            );
+        }
+        if property == SyntaxProperty::StringRaw {
+            return Ok(match facts::string_raw_str(node.raw, self.source) {
+                Ok(text) => FactBytesMatch::Found(inspect(text.as_bytes())),
+                Err(FactMiss::Inapplicable | FactMiss::Overflow) => FactBytesMatch::Absent,
+            });
+        }
+        if property == SyntaxProperty::NumericDigits {
+            return Ok(match facts::numeric_digits_str(node.raw, self.source) {
+                Ok(text) => FactBytesMatch::Found(inspect(text.as_bytes())),
+                Err(FactMiss::Inapplicable | FactMiss::Overflow) => FactBytesMatch::Absent,
+            });
+        }
+        if property == SyntaxProperty::QualifiedName {
+            if !matches!(
+                node.raw.kind(),
+                "variable" | "constructor" | "operator" | "constructor_operator" | "qualified"
+            ) {
+                return Ok(FactBytesMatch::Absent);
+            }
+            let span = schemas::node_span(node.raw, self.source_len);
+            return Ok(self
+                .ensure_qualified()
+                .get(&SpanKey::from(span))
+                .map_or(FactBytesMatch::Absent, |name| {
+                    FactBytesMatch::Found(inspect(name.0.as_bytes()))
+                }));
+        }
+        if let SyntaxValue::Text(text) = self.fact(node, property)? {
+            Ok(FactBytesMatch::Found(inspect(text.as_bytes())))
+        } else {
+            Ok(FactBytesMatch::Absent)
+        }
     }
 
     fn fact(&self, node: Self::Node, property: SyntaxProperty) -> Result<SyntaxValue, WalkError> {
@@ -601,12 +602,8 @@ where
             ) {
                 return Ok(SyntaxValue::Absent);
             }
-            let table = self.qualified.get_or_init(|| {
-                self.instruments.measure(TreePoint::Qualified.into(), || {
-                    qualified::collect_qualified_names(self.tree, self.source, self.tables)
-                })
-            });
-            return Ok(table
+            return Ok(self
+                .ensure_qualified()
                 .get(&SpanKey::from(span))
                 .map_or(SyntaxValue::Absent, |name| {
                     SyntaxValue::Text(name.0.as_ref().into())
@@ -636,10 +633,13 @@ where
         token: SyntaxToken,
         property: SyntaxProperty,
     ) -> Result<SyntaxValue, WalkError> {
+        if facts::is_supported_property(property) == Flag::Lowered {
+            return Err(WalkError::Unsupported);
+        }
         if schemas::node_span(owner.raw, self.source_len) == token.span {
             return self.fact(owner, property);
         }
-        Err(WalkError::Unsupported)
+        Ok(SyntaxValue::Absent)
     }
 
     fn semantic_diagnostics(&self, out: &mut Vec<ByteSpan>) {
@@ -648,18 +648,36 @@ where
         }
     }
 
+    fn node_kind(&self, node: Self::Node) -> KindBits {
+        self.node(node).kind
+    }
+
+    fn span_tokens(
+        &self,
+        node: Self::Node,
+        _: ByteSpan,
+        selection: TokenSelection,
+        out: &mut Vec<SyntaxToken>,
+    ) {
+        collect_span_tokens(self, node, selection, out);
+    }
+
+    fn file_tokens(&self, selection: TokenSelection, out: &mut Vec<SyntaxToken>) {
+        collect_file_tokens(self, selection, out);
+    }
+
+    fn absent_node_mask(&self) -> AbsentNodeMask {
+        AbsentNodeMask::Unsupported
+    }
+
+    fn token_kind_masks(&self) -> TokenKindMasks {
+        TokenKindMasks::UNSUPPORTED
+    }
+
     fn has_token_kind(&self, kind: KindBits) -> Flag {
-        if self.demand == TokenDemand::NodesOnly {
-            return Flag::Lowered;
-        }
-        let source_empty = if self.source.0.is_empty() {
-            Flag::Raised
-        } else {
-            Flag::Lowered
-        };
         let mask = self
             .token_kinds
-            .get_or_init(|| tokens::collect_token_kinds(self.tree, source_empty, self.tables));
+            .get_or_init(|| tokens::collect_token_kinds(self.tree, self.tables));
         mask[kind]
     }
 
@@ -679,13 +697,7 @@ where
         offset
     }
 
-    fn semantic_edge(
-        &self,
-        node: Self::Node,
-        edge: SemanticEdge,
-        track_ancestors: Flag,
-        ancestors: &mut Vec<Self::Node>,
-    ) -> NodeLookup<Self::Node> {
+    fn semantic_edge(&self, node: Self::Node, edge: SemanticEdge) -> NodeLookup<Self::Node> {
         let table = self.ensure_bindings();
         let AnchorSpan::Found(target_span) = table.scope.semantic_anchor(SemanticAnchorQuery {
             span: schemas::node_span(node.raw, self.source_len),
@@ -693,92 +705,35 @@ where
         }) else {
             return NodeLookup::Absent;
         };
-        let Some(&target) = table.anchors.get(&target_span) else {
+        table
+            .anchors
+            .get(&target_span)
+            .copied()
+            .map_or(NodeLookup::Absent, NodeLookup::Found)
+    }
+
+    fn semantic_edge_with_ancestors(
+        &self,
+        node: Self::Node,
+        edge: SemanticEdge,
+        ancestors: &mut Vec<Self::Node>,
+    ) -> NodeLookup<Self::Node> {
+        let NodeLookup::Found(target) = self.semantic_edge(node, edge) else {
             return NodeLookup::Absent;
         };
-        if track_ancestors == Flag::Raised {
-            bindings::push_ancestors(target.raw, self.tables, ancestors);
-        }
+        bindings::push_ancestors(self.tree.root_node(), target.raw, self.tables, ancestors);
         NodeLookup::Found(target)
+    }
+
+    fn has_semantic_edge(&self, node: Self::Node, edge: SemanticEdge) -> Flag {
+        match self.semantic_edge(node, edge) {
+            NodeLookup::Found(_) => Flag::Raised,
+            NodeLookup::Absent => Flag::Lowered,
+        }
     }
 
     fn flow_region(&self, entry: Self::Node) -> Result<FlowRegion, WalkError> {
         let HsNode { .. } = entry;
-        match self.flow {
-            FlowDemand::Dormant | FlowDemand::Active => Err(WalkError::Unsupported),
-        }
-    }
-}
-
-impl<I, G, F, S, C> SyntaxTreeSessionServicePort for TsTreeSessionService<'_, I, G, F, S, C>
-where
-    I: Instruments,
-    G: NodeServicePort + Send + Sync + 'static,
-    F: Fn(I, ByteSpan) -> S + Clone + Send + Sync + 'static,
-    S: LexicalScopeServicePort + 'static,
-    C: TreeConsumerServicePort,
-{
-    fn open_tree(
-        &mut self,
-        file: NameText<'_>,
-        source: ByteSlice<'_>,
-        demand: TokenDemand,
-        flow: FlowDemand,
-    ) -> Result<SyntaxAcceptance, WalkError> {
-        if file.0.as_bytes().contains(&0_u8) || self.storage.ready == Flag::Lowered {
-            return Err(WalkError::Library);
-        }
-        match self.adapter.settings.edition() {
-            HaskellEdition::Haskell98
-            | HaskellEdition::Haskell2010
-            | HaskellEdition::Ghc2021
-            | HaskellEdition::Ghc2024 => {}
-        }
-        let bytes = <&[u8]>::from(source);
-        let source_len = match u32::try_from(bytes.len()) {
-            Ok(len) => Offset::from(len),
-            Err(err) => {
-                debug_assert!(
-                    !err.to_string().is_empty(),
-                    "integer conversion error must carry a diagnostic"
-                );
-                return Err(WalkError::Library);
-            }
-        };
-        let text = schemas::readable(source);
-        let utf8_valid = if matches!(text, Cow::Borrowed(_)) {
-            Flag::Raised
-        } else {
-            Flag::Lowered
-        };
-        let kit = &self.adapter.instruments;
-        let parsed = kit.measure(TreePoint::Parse.into(), || {
-            self.storage.parser.parse(text.as_ref(), None)
-        });
-        let Some(tree) = parsed else {
-            return Err(WalkError::Library);
-        };
-        let mut errors = Vec::new();
-        schemas::collect_syntax_errors(&tree, &mut errors);
-        for span in &errors {
-            self.consumer.syntax_diagnostic(*span);
-        }
-        let accepted = if utf8_valid == Flag::Raised && errors.is_empty() {
-            SyntaxAcceptance::Accepted
-        } else {
-            SyntaxAcceptance::Rejected
-        };
-        if accepted == SyntaxAcceptance::Rejected {
-            return Ok(SyntaxAcceptance::Rejected);
-        }
-        let view = self.view(TsParseView {
-            tree: &tree,
-            source: SourceText(text.as_ref()),
-            source_len,
-            demand,
-            flow,
-        });
-        C::Walk::from((&mut *self.consumer, &view)).run()?;
-        Ok(accepted)
+        Err(WalkError::Unsupported)
     }
 }

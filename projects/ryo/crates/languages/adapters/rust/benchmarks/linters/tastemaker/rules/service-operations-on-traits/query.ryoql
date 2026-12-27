@@ -32,14 +32,14 @@ match f: "fn" {
         parent impl {
             not exists has token "for-kw",
             "self-ty": "path-type" {
-                has path { has "path-segment" { has impl_ty: "name-ref" } }
+                first has path { first has "path-segment" { first has impl_ty: "name-ref" } }
             }
         }
     },
     "param-list": "param-list" { not exists has "self-param" },
     "ret-type": "ret-type" {
-        has "path-type" {
-            has path { has "path-segment" { has ret_ty: "name-ref" } }
+        first has "path-type" {
+            first has path { first has "path-segment" { first has ret_ty: "name-ref" } }
         }
     }
 } where f.file glob ["**/service.rs", "service.rs"]
@@ -51,21 +51,21 @@ match f: "fn" {
         parent impl {
             not exists has token "for-kw",
             "self-ty": "path-type" {
-                has path { has "path-segment" { has impl_ty: "name-ref" } }
+                first has path { first has "path-segment" { first has impl_ty: "name-ref" } }
             }
         }
     },
     "param-list": "param-list" { not exists has "self-param" },
     "ret-type": "ret-type" {
-        has "path-type" {
-            has path {
-                has "path-segment" {
-                    has w: "name-ref" where w.text in ["Result", "Option"],
-                    has "generic-arg-list" {
-                        has "type-arg" {
+        first has "path-type" {
+            first has path {
+                first has "path-segment" {
+                    first has w: "name-ref" where w.text in ["Result", "Option"],
+                    first has "generic-arg-list" {
+                        first has "type-arg" {
                             not exists after "type-arg",
-                            has "path-type" {
-                                has path { has "path-segment" { has ret_ty: "name-ref" } }
+                            first has "path-type" {
+                                first has path { first has "path-segment" { first has ret_ty: "name-ref" } }
                             }
                         }
                     }

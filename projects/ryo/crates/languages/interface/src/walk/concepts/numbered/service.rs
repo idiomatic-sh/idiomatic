@@ -45,12 +45,12 @@ use core::fmt::{Debug, Formatter, Result as FmtResult};
 use instrumentation::{
     CountAmount, CountName, Instruments, MeasurementCount, OutcomeName, PointName,
 };
-use ryo_relations::rows::types::TextCarriage;
 use ryo_relations::catalog::interface::CatalogServicePort;
 use ryo_relations::catalog::types::{
     Expansions, OptionalCapability, Provenance, Relation, RelationPromise,
 };
 use ryo_relations::description::interface::DescriptionServicePort;
+use ryo_relations::rows::types::TextCarriage;
 use ryo_relations::terms::types::{AbsenceCause, UnknownName};
 use ryo_symbols::intern::interface::InternServicePort;
 use ryo_symbols::intern::types::Dictionary;
@@ -480,7 +480,7 @@ where
         self.tree.kind_codes()
     }
     fn release_tree(&mut self) {
-        self.tree.clear();
+        ryo_tree::tree_read::interface::TreeReadServicePort::clear(&mut self.tree);
     }
     type Session<'a, C>
         = VisitReader<'a, Self, C>
@@ -535,11 +535,15 @@ where
             let mut request = request;
             request.source = ByteSlice::from(&validated);
             let writer_start = instruments.enter(PointName::from(LanguagePoint::WalkWriter));
-            let writer = reader.tree.projected_writer(
-                W::Worker::KIND_COUNT,
-                TokenDemand::from(words),
-                Count::from(<&[u8]>::from(request.source).len()),
-            );
+            let source_len = Count::from(<&[u8]>::from(request.source).len());
+            let writer = match words {
+                WordRequest::NodesOnly => reader
+                    .tree
+                    .nodes_only_writer(W::Worker::KIND_COUNT, source_len),
+                WordRequest::Wanted | WordRequest::Unwanted => {
+                    reader.tree.tokens_writer(W::Worker::KIND_COUNT, source_len)
+                }
+            };
             instruments.leave(writer_start, &[]);
 
             let mut publications = Count::from(0_usize);
@@ -730,8 +734,8 @@ where
             tokens: readers.tokens,
             fact_words,
             named_words,
-            words: TokenWordBuffer::default(),
-            notes: Bytes::default(),
+            words: TokenWordBuffer::empty(),
+            notes: Bytes::empty(),
         }
     }
 }

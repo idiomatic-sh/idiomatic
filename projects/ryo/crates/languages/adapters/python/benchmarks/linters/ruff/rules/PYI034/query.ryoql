@@ -354,16 +354,20 @@ match cls: "class-def" {
   and rv.qualified_name in ["typing.AsyncIterator", "collections.abc.AsyncIterator", "typing.AsyncIterable", "collections.abc.AsyncIterable"];
 emit mn suppress comments("PYI034") from "python/ruff/noqa-directives";
 
-match cls: "class-def" {
-    body: "function-def" {
-        name: new_n: element identifier where new_n.text = "__new__",
-        args: arguments {
-            has element "parameter-with-default" { has p1: arg { annotation: a1: name | attribute where a1.qualified_name = "builtins.str" } },
-            has element "parameter-with-default" { has p2: arg { annotation: a2: name | attribute | subscript } },
-            has element "parameter-with-default" { has p3: arg { annotation: a3: name | attribute | subscript } }
+match fn: "function-def" | "async-function-def" {
+    name: mn: element identifier,
+    parent cls: "class-def" {
+        body: "function-def" {
+            name: new_n: element identifier where new_n.text = "__new__",
+            args: arguments {
+                first has element "parameter-with-default" { has p1: arg { annotation: a1: name | attribute where a1.qualified_name = "builtins.str" } },
+                has element "parameter-with-default" {
+                    first has p2: arg { annotation: a2: name | attribute | subscript },
+                    before element "parameter-with-default" { has p3: arg { annotation: a3: name | attribute | subscript } }
+                }
+            }
         }
-    },
-    body: "function-def" | "async-function-def" { name: mn: element identifier }
+    }
 } where p1.start < p2.start and p2.start < p3.start
   and (a2.qualified_name = "builtins.tuple" or a2.text starts_with "tuple[" or a2.text starts_with "builtins.tuple[")
   and (a3.qualified_name = "builtins.dict" or a3.text starts_with "dict[" or a3.text starts_with "builtins.dict[");

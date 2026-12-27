@@ -149,13 +149,11 @@ match root: subscript {
     value: rv: name | attribute,
     slice: mid: subscript {
         value: mv: name | attribute,
-        contains outside(call | list | dict | set) m1: except subscript | tuple,
-        contains outside(call | list | dict | set) m2: except subscript | tuple
+        contains outside(call | list | dict | set) m2: except subscript | tuple,
+        exists contains outside(call | list | dict | set) m1: except subscript | tuple where m1.start < m2.start and m1.expression_key = m2.expression_key
     }
 } where rv.qualified_name in ["typing.Literal", "typing_extensions.Literal"]
-  and mv.qualified_name in ["typing.Literal", "typing_extensions.Literal"]
-  and m1.start < m2.start
-  and m1.expression_key = m2.expression_key;
+  and mv.qualified_name in ["typing.Literal", "typing_extensions.Literal"];
 emit m2 suppress comments("PYI062") from "python/ruff/noqa-directives";
 
 match root: subscript {

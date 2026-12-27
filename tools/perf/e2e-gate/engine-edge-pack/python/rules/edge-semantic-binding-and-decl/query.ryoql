@@ -1,0 +1,4 @@
+match n: name {
+    declaration d: alias
+} where n.binding_reads = 0 and n.binding_depth > 0;
+emit n;

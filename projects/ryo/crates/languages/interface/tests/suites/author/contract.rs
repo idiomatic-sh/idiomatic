@@ -37,8 +37,8 @@ fn push_shape_words(
 
 /// Verifies `RetainedKeyIndex` interning, cross-index agreement, distinct classes, and `clear_keys` reset.
 fn verify_retained_keys() {
-    let mut first_index = RetainedKeyIndex::<Position, ShapeWord>::default();
-    let mut second_index = RetainedKeyIndex::<Position, ShapeWord>::default();
+    let mut first_index = RetainedKeyIndex::<Position, ShapeWord>::empty();
+    let mut second_index = RetainedKeyIndex::<Position, ShapeWord>::empty();
     let shared_words = [
         ShapeWord::Kind(KindBits::from(1_u16)),
         ShapeWord::Child {

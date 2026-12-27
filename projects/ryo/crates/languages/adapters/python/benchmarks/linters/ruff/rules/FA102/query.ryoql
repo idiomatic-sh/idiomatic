@@ -23,45 +23,58 @@ pattern future_ann = "import-from" {
 
 match u: "bin-op" {
     not exists ancestor constant,
-    not exists ancestor module { body: @future_ann },
-    ancestor "function-def" | "async-function-def" { returns: ret: _ }
-} where u.file excludes "\.pyi$" and u.op = "|" and u.start >= ret.start and u.end <= ret.end;
+    ancestor outside(expr | assign | "ann-assign" | "aug-assign" | return | if | for | "async-for" | while | with | "async-with" | try | "try-star" | raise | assert | delete | yield | "yield-from" | match | arguments | "class-def" | constant) func: "function-def" | "async-function-def" { returns: ret: _ },
+    not exists ancestor module { body: @future_ann }
+} where u.op = "|"
+  and u.file excludes "\.pyi$"
+  and ret.start <= u.start and u.end <= ret.end;
 emit u suppress comments("FA102") from "python/ruff/noqa-directives";
 
 match u: "bin-op" {
     not exists ancestor constant,
-    not exists ancestor module { body: @future_ann },
-    ancestor arg { annotation: ann: _ }
-} where u.file excludes "\.pyi$" and u.op = "|" and u.start >= ann.start and u.end <= ann.end;
+    ancestor outside(expr | assign | "ann-assign" | "aug-assign" | return | if | for | "async-for" | while | with | "async-with" | try | "try-star" | raise | assert | delete | yield | "yield-from" | match | arguments | "class-def" | "function-def" | "async-function-def" | constant) p: arg,
+    not exists ancestor module { body: @future_ann }
+} where u.op = "|"
+  and u.file excludes "\.pyi$";
 emit u suppress comments("FA102") from "python/ruff/noqa-directives";
 
 match u: "bin-op" {
     not exists ancestor constant,
-    not exists ancestor module { body: @future_ann },
-    ancestor "ann-assign" { not exists ancestor "function-def" | "async-function-def", annotation: ann: _ }
-} where u.file excludes "\.pyi$" and u.op = "|" and u.start >= ann.start and u.end <= ann.end;
+    ancestor outside(expr | assign | "aug-assign" | return | if | for | "async-for" | while | with | "async-with" | try | "try-star" | raise | assert | delete | yield | "yield-from" | match | arguments | "class-def" | "function-def" | "async-function-def" | constant) a: "ann-assign" {
+        annotation: ann: _,
+        not exists ancestor "function-def" | "async-function-def"
+    },
+    not exists ancestor module { body: @future_ann }
+} where u.op = "|"
+  and u.file excludes "\.pyi$"
+  and ann.start <= u.start and u.end <= ann.end;
 emit u suppress comments("FA102") from "python/ruff/noqa-directives";
 
 match s: subscript {
-    not exists ancestor constant,
     value: @pep585_base,
-    not exists ancestor module { body: @future_ann },
-    ancestor "function-def" | "async-function-def" { returns: ret: _ }
-} where s.file excludes "\.pyi$" and s.start >= ret.start and s.end <= ret.end;
+    not exists ancestor constant,
+    ancestor outside(expr | assign | "ann-assign" | "aug-assign" | return | if | for | "async-for" | while | with | "async-with" | try | "try-star" | raise | assert | delete | yield | "yield-from" | match | arguments | "class-def" | constant) func: "function-def" | "async-function-def" { returns: ret: _ },
+    not exists ancestor module { body: @future_ann }
+} where s.file excludes "\.pyi$"
+  and ret.start <= s.start and s.end <= ret.end;
 emit s suppress comments("FA102") from "python/ruff/noqa-directives";
 
 match s: subscript {
-    not exists ancestor constant,
     value: @pep585_base,
-    not exists ancestor module { body: @future_ann },
-    ancestor arg { annotation: ann: _ }
-} where s.file excludes "\.pyi$" and s.start >= ann.start and s.end <= ann.end;
+    not exists ancestor constant,
+    ancestor outside(expr | assign | "ann-assign" | "aug-assign" | return | if | for | "async-for" | while | with | "async-with" | try | "try-star" | raise | assert | delete | yield | "yield-from" | match | arguments | "class-def" | "function-def" | "async-function-def" | constant) p: arg,
+    not exists ancestor module { body: @future_ann }
+} where s.file excludes "\.pyi$";
 emit s suppress comments("FA102") from "python/ruff/noqa-directives";
 
 match s: subscript {
-    not exists ancestor constant,
     value: @pep585_base,
-    not exists ancestor module { body: @future_ann },
-    ancestor "ann-assign" { not exists ancestor "function-def" | "async-function-def", annotation: ann: _ }
-} where s.file excludes "\.pyi$" and s.start >= ann.start and s.end <= ann.end;
+    not exists ancestor constant,
+    ancestor outside(expr | assign | "aug-assign" | return | if | for | "async-for" | while | with | "async-with" | try | "try-star" | raise | assert | delete | yield | "yield-from" | match | arguments | "class-def" | "function-def" | "async-function-def" | constant) a: "ann-assign" {
+        annotation: ann: _,
+        not exists ancestor "function-def" | "async-function-def"
+    },
+    not exists ancestor module { body: @future_ann }
+} where s.file excludes "\.pyi$"
+  and ann.start <= s.start and s.end <= ann.end;
 emit s suppress comments("FA102") from "python/ruff/noqa-directives";

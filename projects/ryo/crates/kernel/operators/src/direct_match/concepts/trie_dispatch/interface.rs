@@ -4,10 +4,10 @@ use crate::direct_match::concepts::screener::types::ActiveScreenView;
 use crate::direct_match::concepts::vm_ir::schema::TrieId;
 use crate::direct_match::schema::{ClauseId, DirectProgram, SourceBytes};
 use crate::direct_walk::schema::AncestorFrame;
+use ryo_language::Count;
 use ryo_language::connection::errors::WalkError;
 use ryo_language::walk::concepts::syntax_tree::interface::SyntaxTreeServicePort;
 use ryo_language::walk::concepts::syntax_tree::schema::NodeFacts;
-use ryo_language::Count;
 
 /// Borrowed inputs for dispatching one AST node through a compiled `DispatchTrie`.
 #[derive(Debug)]

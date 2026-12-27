@@ -40,7 +40,8 @@ impl<T: Term> From<T> for Symbol {
 }
 impl From<VocabularyPoint> for PointName {
     fn from(value: VocabularyPoint) -> Self {
-        Self::from(<&'static str>::from(value))
+        let name: &'static str = value.into();
+        name.into()
     }
 }
 
@@ -176,7 +177,7 @@ where
     }
     fn words_of(&self, block: WordBlock) -> WordTexts {
         if block == WordBlock::Unknown {
-            return WordTexts::default();
+            return WordTexts::empty();
         }
         WordTexts(
             self.instruments

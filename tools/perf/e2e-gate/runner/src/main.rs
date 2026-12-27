@@ -1,11 +1,87 @@
+use std::alloc::{GlobalAlloc, Layout};
+use std::sync::atomic::AtomicBool;
+
+static ALLOC_TRACKING: AtomicBool = AtomicBool::new(false);
+
+pub(crate) fn set_alloc_tracking(enabled: bool) {
+    ALLOC_TRACKING.store(enabled, Ordering::Relaxed);
+}
+
+pub(crate) fn alloc_tracking_enabled() -> bool {
+    ALLOC_TRACKING.load(Ordering::Relaxed)
+}
+
+pub(crate) struct AllocTrackingGuard {
+    prev: bool,
+}
+
+impl AllocTrackingGuard {
+    pub(crate) fn enable() -> Self {
+        let prev = ALLOC_TRACKING.swap(true, Ordering::Relaxed);
+        Self { prev }
+    }
+}
+
+impl Drop for AllocTrackingGuard {
+    fn drop(&mut self) {
+        ALLOC_TRACKING.store(self.prev, Ordering::Relaxed);
+    }
+}
+
+struct CountingAlloc<A>(A);
+
+unsafe impl<A: GlobalAlloc> GlobalAlloc for CountingAlloc<A> {
+    #[inline]
+    unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
+        let ptr = unsafe { self.0.alloc(layout) };
+        if !ptr.is_null() && ALLOC_TRACKING.load(Ordering::Relaxed) {
+            exclusive::record_thread_alloc(layout.size());
+        }
+        ptr
+    }
+
+    #[inline]
+    unsafe fn alloc_zeroed(&self, layout: Layout) -> *mut u8 {
+        let ptr = unsafe { self.0.alloc_zeroed(layout) };
+        if !ptr.is_null() && ALLOC_TRACKING.load(Ordering::Relaxed) {
+            exclusive::record_thread_alloc(layout.size());
+        }
+        ptr
+    }
+
+    #[inline]
+    unsafe fn realloc(&self, ptr: *mut u8, layout: Layout, new_size: usize) -> *mut u8 {
+        let new_ptr = unsafe { self.0.realloc(ptr, layout, new_size) };
+        if !new_ptr.is_null() && ALLOC_TRACKING.load(Ordering::Relaxed) {
+            exclusive::record_thread_alloc(new_size);
+        }
+        new_ptr
+    }
+
+    #[inline]
+    unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
+        unsafe { self.0.dealloc(ptr, layout) }
+    }
+}
+
 #[cfg(feature = "jemalloc")]
 #[global_allocator]
-static GLOBAL: tikv_jemallocator::Jemalloc = tikv_jemallocator::Jemalloc;
+static GLOBAL: CountingAlloc<tikv_jemallocator::Jemalloc> =
+    CountingAlloc(tikv_jemallocator::Jemalloc);
+
+#[cfg(not(feature = "jemalloc"))]
+#[global_allocator]
+static GLOBAL: CountingAlloc<std::alloc::System> = CountingAlloc(std::alloc::System);
 
 mod all_packs;
+mod bmf_ratchet;
+mod edge_gate;
 mod floor;
 mod gate;
+mod pack_hygiene;
 mod torture;
+mod torture_suite;
+mod warm_cache;
 
 use cpu_time::ProcessTime;
 use exclusive::ExclusiveProfiler;
@@ -17,7 +93,7 @@ use ruff_python_ast::PythonVersion;
 use ryo_python::settings::PythonTargetVersion;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fs;
 use std::io::{BufWriter, Write};
 use std::num::NonZeroUsize;
@@ -148,6 +224,7 @@ struct BenchRequestJson {
     query_modules: Option<BTreeMap<String, PathBuf>>,
 }
 
+#[cfg(test)]
 #[derive(Serialize, Ord, PartialOrd, Eq, PartialEq)]
 struct CanonicalFinding {
     rule: String,
@@ -160,6 +237,12 @@ struct CanonicalFinding {
 struct PassSummary {
     #[serde(flatten)]
     stages: BTreeMap<&'static str, f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    stage_alloc_bytes: Option<BTreeMap<&'static str, u64>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    total_alloc_count: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    total_alloc_bytes: Option<u64>,
     pass_name: String,
     effective_workers: usize,
     rules_loaded: usize,
@@ -179,6 +262,7 @@ struct PassSummary {
     tally_reads: usize,
     tally_files: usize,
     tally_evaluated: usize,
+    cache_replayed: usize,
     tally_productive: usize,
     tally_skipped: usize,
     tally_refused_files: usize,
@@ -490,15 +574,17 @@ pub(crate) fn load_request_json(path: Option<&Path>) -> Result<Option<BenchReque
             let raw =
                 fs::read_to_string(path).map_err(|e| format!("read {}: {e}", path.display()))?;
             Ok(Some(
-                serde_json::from_str(&raw)
-                    .map_err(|e| format!("parse {}: {e}", path.display()))?,
+                serde_json::from_str(&raw).map_err(|e| format!("parse {}: {e}", path.display()))?,
             ))
         }
         None => Ok(None),
     }
 }
 
-pub(crate) fn load_rules_map(pack: &Path, rule_names: &[String]) -> Result<BTreeMap<String, String>, String> {
+pub(crate) fn load_rules_map(
+    pack: &Path,
+    rule_names: &[String],
+) -> Result<BTreeMap<String, String>, String> {
     let mut rules = BTreeMap::new();
     for name in rule_names {
         let query_path = pack.join("rules").join(name).join("query.ryoql");
@@ -611,9 +697,12 @@ struct PassMeta<'a> {
 struct FindingStream {
     hasher: Sha256,
     dump: Option<BufWriter<fs::File>>,
+    chunk: Vec<u8>,
 }
 
 impl FindingStream {
+    const CHUNK_CAPACITY: usize = 64 * 1024;
+
     fn new(path: Option<&Path>) -> Result<Self, String> {
         let dump = path
             .map(|path| {
@@ -625,20 +714,44 @@ impl FindingStream {
         Ok(Self {
             hasher: Sha256::new(),
             dump,
+            chunk: Vec::with_capacity(Self::CHUNK_CAPACITY),
         })
     }
 
+    fn flush_chunk(&mut self) -> Result<(), String> {
+        if self.chunk.is_empty() {
+            return Ok(());
+        }
+        self.hasher.update(&self.chunk);
+        if let Some(writer) = &mut self.dump {
+            writer
+                .write_all(&self.chunk)
+                .map_err(|err| err.to_string())?;
+        }
+        self.chunk.clear();
+        Ok(())
+    }
+
     fn push(&mut self, line: &[u8]) -> Result<(), String> {
-        for bytes in [line, b"\n"] {
-            self.hasher.update(bytes);
+        if self.chunk.len() + line.len() + 1 > Self::CHUNK_CAPACITY {
+            self.flush_chunk()?;
+        }
+        if line.len() + 1 > Self::CHUNK_CAPACITY {
+            self.hasher.update(line);
+            self.hasher.update(b"\n");
             if let Some(writer) = &mut self.dump {
-                writer.write_all(bytes).map_err(|err| err.to_string())?;
+                writer.write_all(line).map_err(|err| err.to_string())?;
+                writer.write_all(b"\n").map_err(|err| err.to_string())?;
             }
+        } else {
+            self.chunk.extend_from_slice(line);
+            self.chunk.push(b'\n');
         }
         Ok(())
     }
 
     fn finish(mut self) -> Result<String, String> {
+        self.flush_chunk()?;
         if let Some(writer) = &mut self.dump {
             writer.flush().map_err(|err| err.to_string())?;
         }
@@ -646,80 +759,291 @@ impl FindingStream {
     }
 }
 
-fn finish_findings(
-    meta: &PassMeta<'_>,
-    publication: FindingStream,
-    mut canonical_lines: Vec<Vec<u8>>,
-    summary: &mut PassSummary,
-) -> Result<(), String> {
-    summary.sha256_unsorted = publication.finish()?;
-    canonical_lines.sort_unstable();
-    summary.canonical_findings = canonical_lines.len();
-    let mut all = FindingStream::new(meta.dump_jsonl)?;
-    if meta.emit_findings_stderr {
-        let stderr = std::io::stderr();
-        let mut err = BufWriter::new(stderr.lock());
-        for line in &canonical_lines {
-            all.push(line)?;
-            err.write_all(line).map_err(|e| e.to_string())?;
-            err.write_all(b"\n").map_err(|e| e.to_string())?;
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct CompactFinding {
+    rule_idx: u32,
+    file_idx: u32,
+    start: u32,
+    end: u32,
+}
+
+const _: () = assert!(std::mem::size_of::<CompactFinding>() == 16);
+
+const POW10: [u64; 10] = [
+    1,
+    10,
+    100,
+    1_000,
+    10_000,
+    100_000,
+    1_000_000,
+    10_000_000,
+    100_000_000,
+    1_000_000_000,
+];
+
+#[inline]
+fn decimal_digits_u32(n: u32) -> usize {
+    match n.checked_ilog10() {
+        Some(p) => (p as usize) + 1,
+        None => 1,
+    }
+}
+
+/// Compare ASCII decimal encodings of `a` and `b` followed by a fixed JSON delimiter byte.
+/// - `shorter_is_less == true` (e.g. `,` after `"start":<n>`, `0x2C < '0'`): `"1," < "10,"`.
+/// - `shorter_is_less == false` (e.g. `}` after `"end":<n>`, `0x7D > '9'`): `"1}" > "10}"`.
+#[inline]
+fn cmp_u32_json_decimal(a: u32, b: u32, shorter_is_less: bool) -> std::cmp::Ordering {
+    if a == b {
+        return std::cmp::Ordering::Equal;
+    }
+    let da = decimal_digits_u32(a);
+    let db = decimal_digits_u32(b);
+    if da == db {
+        return a.cmp(&b);
+    }
+    if da < db {
+        let pow = POW10[db - da];
+        let a_scaled = u64::from(a) * pow;
+        let b64 = u64::from(b);
+        if b64 < a_scaled {
+            std::cmp::Ordering::Greater
+        } else if b64 >= a_scaled + pow || shorter_is_less {
+            std::cmp::Ordering::Less
+        } else {
+            std::cmp::Ordering::Greater
         }
-        err.flush().map_err(|e| e.to_string())?;
     } else {
-        for line in &canonical_lines {
-            all.push(line)?;
+        let pow = POW10[da - db];
+        let b_scaled = u64::from(b) * pow;
+        let a64 = u64::from(a);
+        if a64 < b_scaled {
+            std::cmp::Ordering::Less
+        } else if a64 >= b_scaled + pow || shorter_is_less {
+            std::cmp::Ordering::Greater
+        } else {
+            std::cmp::Ordering::Less
         }
     }
-    summary.sha256_all = all.finish()?;
+}
 
-    canonical_lines.dedup();
-    summary.canonical_dedup_findings = canonical_lines.len();
-    let mut dedup = FindingStream::new(meta.dump_dedup_jsonl)?;
-    for line in &canonical_lines {
-        dedup.push(line)?;
+#[inline]
+fn push_u32_decimal(buf: &mut Vec<u8>, mut n: u32) {
+    let mut digits = [0_u8; 10];
+    let mut pos = digits.len();
+    loop {
+        pos -= 1;
+        digits[pos] = b'0' + (n % 10) as u8;
+        n /= 10;
+        if n == 0 {
+            break;
+        }
     }
-    summary.sha256_dedup = dedup.finish()?;
+    buf.extend_from_slice(&digits[pos..]);
+}
 
-    Ok(())
+#[inline]
+fn write_canonical_json_line(
+    buf: &mut Vec<u8>,
+    finding: CompactFinding,
+    json_rules: &[Vec<u8>],
+    json_files: &[Vec<u8>],
+) {
+    buf.clear();
+    buf.extend_from_slice(br#"{"rule":"#);
+    buf.extend_from_slice(&json_rules[finding.rule_idx as usize]);
+    buf.extend_from_slice(br#","file":"#);
+    buf.extend_from_slice(&json_files[finding.file_idx as usize]);
+    buf.extend_from_slice(br#","start":"#);
+    push_u32_decimal(buf, finding.start);
+    buf.extend_from_slice(br#","end":"#);
+    push_u32_decimal(buf, finding.end);
+    buf.push(b'}');
+}
+
+fn compute_json_ranks(encoded: &[Vec<u8>]) -> (Vec<u32>, usize) {
+    if encoded.is_empty() {
+        return (Vec::new(), 0);
+    }
+    let mut order: Vec<usize> = (0..encoded.len()).collect();
+    order.sort_unstable_by(|&a, &b| encoded[a].cmp(&encoded[b]));
+    let mut ranks = vec![0_u32; encoded.len()];
+    let mut rank = 0_u32;
+    ranks[order[0]] = 0;
+    for pair in order.windows(2) {
+        if encoded[pair[1]] != encoded[pair[0]] {
+            rank += 1;
+        }
+        ranks[pair[1]] = rank;
+    }
+    (ranks, (rank as usize) + 1)
 }
 
 #[derive(Default)]
 pub(crate) struct NativeBatch {
-    findings: Vec<CanonicalFinding>,
+    rules: Vec<String>,
+    files: Vec<String>,
+    findings: Vec<CompactFinding>,
     workers: usize,
-    files: usize,
+    files_processed: usize,
+    cache_replayed: usize,
     refused: usize,
+    live_refused: usize,
     wall_ms: f64,
     cpu_ms: f64,
 }
 
 impl NativeBatch {
     fn merge(&mut self, other: Self) {
-        self.findings.extend(other.findings);
         self.workers = self.workers.max(other.workers);
-        self.files += other.files;
+        self.files_processed += other.files_processed;
+        self.cache_replayed += other.cache_replayed;
         self.refused += other.refused;
+        self.live_refused += other.live_refused;
         self.wall_ms += other.wall_ms;
         self.cpu_ms += other.cpu_ms;
+
+        if self.rules.is_empty() && self.files.is_empty() && self.findings.is_empty() {
+            self.rules = other.rules;
+            self.files = other.files;
+            self.findings = other.findings;
+            return;
+        }
+        if other.findings.is_empty() {
+            return;
+        }
+
+        let mut rule_intern: HashMap<String, u32> = HashMap::with_capacity(self.rules.len());
+        for (idx, rule) in self.rules.iter().enumerate() {
+            let idx_u32 = u32::try_from(idx).expect("rule table exceeds u32::MAX");
+            rule_intern.entry(rule.clone()).or_insert(idx_u32);
+        }
+        let mut rule_remap = Vec::with_capacity(other.rules.len());
+        for rule in other.rules {
+            let mapped = if let Some(&idx) = rule_intern.get(&rule) {
+                idx
+            } else {
+                let idx = u32::try_from(self.rules.len()).expect("rule table exceeds u32::MAX");
+                self.rules.push(rule.clone());
+                rule_intern.insert(rule, idx);
+                idx
+            };
+            rule_remap.push(mapped);
+        }
+
+        let mut file_intern: HashMap<String, u32> = HashMap::with_capacity(self.files.len());
+        for (idx, file) in self.files.iter().enumerate() {
+            let idx_u32 = u32::try_from(idx).expect("file table exceeds u32::MAX");
+            file_intern.entry(file.clone()).or_insert(idx_u32);
+        }
+        let mut file_remap = Vec::with_capacity(other.files.len());
+        for file in other.files {
+            let mapped = if let Some(&idx) = file_intern.get(&file) {
+                idx
+            } else {
+                let idx = u32::try_from(self.files.len()).expect("file table exceeds u32::MAX");
+                self.files.push(file.clone());
+                file_intern.insert(file, idx);
+                idx
+            };
+            file_remap.push(mapped);
+        }
+
+        self.findings.reserve(other.findings.len());
+        for hit in other.findings {
+            self.findings.push(CompactFinding {
+                rule_idx: rule_remap[hit.rule_idx as usize],
+                file_idx: file_remap[hit.file_idx as usize],
+                start: hit.start,
+                end: hit.end,
+            });
+        }
     }
 }
 
-fn summarize_batch(native: NativeBatch, meta: &PassMeta<'_>) -> Result<PassSummary, String> {
-    let mut publication = FindingStream::new(meta.dump_unsorted_jsonl)?;
-    let productive = native
-        .findings
+fn summarize_batch(mut native: NativeBatch, meta: &PassMeta<'_>) -> Result<PassSummary, String> {
+    let json_rules: Vec<Vec<u8>> = native
+        .rules
         .iter()
-        .map(|hit| &hit.file)
-        .collect::<BTreeSet<_>>()
-        .len();
+        .map(|rule| serde_json::to_vec(rule).map_err(|e| e.to_string()))
+        .collect::<Result<_, _>>()?;
+    let json_files: Vec<Vec<u8>> = native
+        .files
+        .iter()
+        .map(|file| serde_json::to_vec(file).map_err(|e| e.to_string()))
+        .collect::<Result<_, _>>()?;
+    let (rule_rank, _) = compute_json_ranks(&json_rules);
+    let (file_rank, unique_files) = compute_json_ranks(&json_files);
+
     let rows_emitted = native.findings.len();
-    let mut canonical_lines = Vec::with_capacity(rows_emitted);
-    for finding in native.findings {
-        let line = serde_json::to_vec(&finding).map_err(|e| e.to_string())?;
-        publication.push(&line)?;
-        canonical_lines.push(line);
+    let mut line_buf = Vec::with_capacity(256);
+
+    // Pass 1: unsorted publication hash/dump + distinct productive file count.
+    let mut publication = FindingStream::new(meta.dump_unsorted_jsonl)?;
+    let mut seen_file = vec![false; unique_files];
+    let mut productive = 0_usize;
+    for &finding in &native.findings {
+        let fr = file_rank[finding.file_idx as usize] as usize;
+        if !seen_file[fr] {
+            seen_file[fr] = true;
+            productive += 1;
+        }
+        write_canonical_json_line(&mut line_buf, finding, &json_rules, &json_files);
+        publication.push(&line_buf)?;
     }
-    let mut summary = PassSummary {
+    let sha256_unsorted = publication.finish()?;
+
+    // Sort compact findings IN-PLACE in exact canonical JSON byte-order.
+    // Because JSON-encoded strings include their closing quote `"` and escape internal quotes,
+    // no encoded string is ever a proper prefix of another, so `(rule_rank, file_rank)` matches
+    // UTF-8 byte order of `{"rule":...,"file":...` identically.
+    native.findings.sort_unstable_by(|a, b| {
+        rule_rank[a.rule_idx as usize]
+            .cmp(&rule_rank[b.rule_idx as usize])
+            .then_with(|| file_rank[a.file_idx as usize].cmp(&file_rank[b.file_idx as usize]))
+            .then_with(|| cmp_u32_json_decimal(a.start, b.start, true))
+            .then_with(|| cmp_u32_json_decimal(a.end, b.end, false))
+    });
+
+    // Pass 2: single streaming pass over sorted compact findings for both `all` and `dedup`.
+    let canonical_findings = native.findings.len();
+    let mut all = FindingStream::new(meta.dump_jsonl)?;
+    let mut dedup = FindingStream::new(meta.dump_dedup_jsonl)?;
+    let mut canonical_dedup_findings = 0_usize;
+    let mut prev_key: Option<(u32, u32, u32, u32)> = None;
+    let stderr_handle = std::io::stderr();
+    let mut stderr_writer = meta
+        .emit_findings_stderr
+        .then(|| BufWriter::new(stderr_handle.lock()));
+
+    for &finding in &native.findings {
+        let key = (
+            rule_rank[finding.rule_idx as usize],
+            file_rank[finding.file_idx as usize],
+            finding.start,
+            finding.end,
+        );
+        let is_new = prev_key != Some(key);
+        if is_new {
+            prev_key = Some(key);
+            canonical_dedup_findings += 1;
+            write_canonical_json_line(&mut line_buf, finding, &json_rules, &json_files);
+            dedup.push(&line_buf)?;
+        }
+        all.push(&line_buf)?;
+        if let Some(err) = stderr_writer.as_mut() {
+            err.write_all(&line_buf).map_err(|e| e.to_string())?;
+            err.write_all(b"\n").map_err(|e| e.to_string())?;
+        }
+    }
+    if let Some(mut err) = stderr_writer {
+        err.flush().map_err(|e| e.to_string())?;
+    }
+    let sha256_all = all.finish()?;
+    let sha256_dedup = dedup.finish()?;
+
+    Ok(PassSummary {
         pass_name: meta.pass_name.to_owned(),
         effective_workers: native.workers,
         rules_loaded: meta.rules_loaded,
@@ -727,16 +1051,20 @@ fn summarize_batch(native: NativeBatch, meta: &PassMeta<'_>) -> Result<PassSumma
         wall_ms: native.wall_ms,
         cpu_ms: native.cpu_ms,
         rows_emitted,
-        tally_reads: native.files,
-        tally_files: native.files,
-        tally_evaluated: native.files.saturating_sub(native.refused),
+        canonical_findings,
+        canonical_dedup_findings,
+        sha256_unsorted,
+        sha256_all,
+        sha256_dedup,
+        tally_reads: native.files_processed,
+        tally_files: native.files_processed,
+        tally_evaluated: native.files_processed.saturating_sub(native.live_refused),
+        cache_replayed: native.cache_replayed,
         tally_productive: productive,
         tally_refused_files: native.refused,
         tally_refused: native.refused,
         ..PassSummary::default()
-    };
-    finish_findings(meta, publication, canonical_lines, &mut summary)?;
-    Ok(summary)
+    })
 }
 
 fn build_python_request(cli: &Cli) -> Result<(PackRequest, usize, usize, String), String> {
@@ -1066,6 +1394,25 @@ fn run_cli_pass(
                     .stages
                     .insert(stage, total.self_wall_ns as f64 / 1_000_000.0);
             }
+            if alloc_tracking_enabled() {
+                let mut stage_alloc_bytes = BTreeMap::new();
+                let mut total_alloc_count = 0_u128;
+                let mut total_alloc_bytes = 0_u128;
+                for (&stage, total) in &report.stages {
+                    let key = stage.strip_suffix("_ms").unwrap_or(stage);
+                    stage_alloc_bytes.insert(
+                        key,
+                        u64::try_from(total.self_alloc_bytes).unwrap_or(u64::MAX),
+                    );
+                    total_alloc_count = total_alloc_count.saturating_add(total.self_alloc_count);
+                    total_alloc_bytes = total_alloc_bytes.saturating_add(total.self_alloc_bytes);
+                }
+                summary.stage_alloc_bytes = Some(stage_alloc_bytes);
+                summary.total_alloc_count =
+                    Some(u64::try_from(total_alloc_count).unwrap_or(u64::MAX));
+                summary.total_alloc_bytes =
+                    Some(u64::try_from(total_alloc_bytes).unwrap_or(u64::MAX));
+            }
         }
         if let Some(out) = tsv {
             let corpus = format!("{}:{}", cli.repo_root.display(), meta.pass_name);
@@ -1087,8 +1434,27 @@ fn main() -> Result<(), String> {
     if std::env::args().nth(1).as_deref() == Some("floor") {
         return floor::run(std::env::args().skip(2));
     }
+    if std::env::args().nth(1).as_deref() == Some("torture") {
+        let torture_args: Vec<String> = std::env::args().skip(2).collect();
+        return torture_suite::run_torture_suite(&torture_args);
+    }
+    if std::env::args().nth(1).as_deref() == Some("edge-gate") {
+        let edge_args: Vec<String> = std::env::args().skip(2).collect();
+        return edge_gate::run_edge_gate(&edge_args);
+    }
+    if std::env::args().nth(1).as_deref() == Some("pack-hygiene") {
+        let hygiene_args: Vec<String> = std::env::args().skip(2).collect();
+        return pack_hygiene::run_pack_hygiene(&hygiene_args);
+    }
+    if std::env::args().nth(1).as_deref() == Some("bmf-ratchet") {
+        let bmf_args: Vec<String> = std::env::args().skip(2).collect();
+        return bmf_ratchet::run_bmf_ratchet(&bmf_args);
+    }
     let cli = parse_cli(&std::env::args().skip(1).collect::<Vec<_>>())
         .map_err(|e| format!("CLI error: {e}"))?;
+    if cli.profile_stages || cli.profile_self_time.is_some() {
+        set_alloc_tracking(true);
+    }
     let (mut requests, rules_loaded, files_listed, py_target) = match cli.mode.as_str() {
         "python" => {
             let (req, r, f, tgt) = build_python_request(&cli)?;
@@ -1290,32 +1656,53 @@ mod tests {
     }
 
     #[test]
+    fn counting_alloc_records_thread_allocs_when_enabled() {
+        let _guard = AllocTrackingGuard::enable();
+        let (before_count, before_bytes) = exclusive::thread_alloc_totals();
+        let buf: Vec<u8> = std::hint::black_box(Vec::with_capacity(8192));
+        let (after_count, after_bytes) = exclusive::thread_alloc_totals();
+        drop(buf);
+        assert!(
+            after_count.wrapping_sub(before_count) >= 1,
+            "expected at least one recorded allocation"
+        );
+        assert!(
+            after_bytes.wrapping_sub(before_bytes) >= 8192,
+            "expected at least 8192 recorded allocated bytes"
+        );
+    }
+
+    #[test]
     fn publication_preserves_order_before_sort_and_dedup() {
         let tmp = tempfile::tempdir().expect("tempdir");
-        let a = CanonicalFinding {
-            rule: "a".to_owned(),
-            file: "lib.rs".to_owned(),
+        let a = CompactFinding {
+            rule_idx: 0,
+            file_idx: 0,
             start: 17,
             end: 23,
         };
-        let b1 = CanonicalFinding {
-            rule: "b".to_owned(),
-            file: "lib.rs".to_owned(),
+        let b1 = CompactFinding {
+            rule_idx: 1,
+            file_idx: 0,
             start: 17,
             end: 23,
         };
-        let b2 = CanonicalFinding {
-            rule: "b".to_owned(),
-            file: "lib.rs".to_owned(),
+        let b2 = CompactFinding {
+            rule_idx: 1,
+            file_idx: 0,
             start: 17,
             end: 23,
         };
         let summary = summarize_batch(
             NativeBatch {
+                rules: vec!["a".to_owned(), "b".to_owned()],
+                files: vec!["lib.rs".to_owned()],
                 findings: vec![b1, a, b2],
                 workers: 1,
-                files: 1,
+                files_processed: 1,
+                cache_replayed: 0,
                 refused: 0,
+                live_refused: 0,
                 wall_ms: 0.0,
                 cpu_ms: 0.0,
             },
@@ -1347,6 +1734,220 @@ mod tests {
             );
             assert_eq!(digest, format!("{:x}", Sha256::digest(expected.as_bytes())));
         }
+    }
+
+    #[test]
+    fn cmp_u32_json_decimal_matches_json_byte_order_exhaustively() {
+        let mut values: Vec<u32> = (0..=120).collect();
+        values.extend([
+            199,
+            200,
+            999,
+            1_000,
+            1_001,
+            1_999,
+            9_999,
+            10_000,
+            99_999,
+            100_000,
+            999_999,
+            1_000_000,
+            4_294_967,
+            429_496_729,
+            999_999_999,
+            1_000_000_000,
+            u32::MAX - 1,
+            u32::MAX,
+        ]);
+        for &a in &values {
+            let a_comma = format!("{a},");
+            let a_brace = format!("{a}}}");
+            for &b in &values {
+                let b_comma = format!("{b},");
+                let b_brace = format!("{b}}}");
+                assert_eq!(
+                    cmp_u32_json_decimal(a, b, true),
+                    a_comma.as_bytes().cmp(b_comma.as_bytes()),
+                    "start delimiter mismatch for a={a}, b={b}"
+                );
+                assert_eq!(
+                    cmp_u32_json_decimal(a, b, false),
+                    a_brace.as_bytes().cmp(b_brace.as_bytes()),
+                    "end delimiter mismatch for a={a}, b={b}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn compact_streaming_matches_naive_json_line_reference_bit_for_bit() {
+        // Tricky edge cases:
+        // - Multi-digit start/end (`9` vs `10`, `1` vs `10` vs `100` vs `19` vs `2`, `u32::MAX` vs `4`/`5`)
+        // - Same `(rule, file, start)` with prefix-colliding `end` (`1` vs `10` vs `100`: `100}` < `10}` < `1}`)
+        // - Escaped quotes, backslashes, control chars, ASCII chars `< '"'` (`!`, space)
+        // - Prefix paths (`a.py` vs `a/b.py` vs `a!b.py` vs `a"b.py` vs `a\b.py`)
+        // - Prefix rules (`E1` vs `E10` vs `E1!` vs `E1/sub`)
+        // - Duplicates within and across merged batches, plus empty-findings batch merge.
+        let batch1_raw: Vec<(&str, &str, u32, u32)> = vec![
+            ("E1", "a/b.py", 9, 10),
+            ("E1", "a/b.py", 10, 11),
+            ("E1", "a/b.py", 1, 1),
+            ("E1", "a/b.py", 1, 10),
+            ("E1", "a/b.py", 1, 100),
+            ("E1", "a/b.py", 1, 19),
+            ("E1", "a/b.py", 1, 2),
+            ("E1", "a/b.py", 1, 9),
+            ("E1", "a/b.py", 0, 0),
+            ("E1", "a/b.py", 0, 10),
+            ("E1", "a/b.py", 4, u32::MAX),
+            ("E1", "a/b.py", 5, 4),
+            ("E1", "a/b.py", u32::MAX, u32::MAX),
+            ("E1", "a.py", 9, 20),
+            ("E1", "a!b.py", 9, 20),
+            ("E1", "a b.py", 9, 20),
+            ("E1", r#"a"b.py"#, 10, 20),
+            ("E1", r"a\b.py", 10, 20),
+            ("E1", "a\nb.py", 10, 20),
+            ("E1", "a\tb.py", 10, 20),
+            ("E10", "a.py", 1, 2),
+            ("E1!", "a.py", 1, 2),
+            ("E1/sub", "a.py", 1, 2),
+            ("E1", "a/b.py", 9, 10), // duplicate inside batch 1
+        ];
+        let batch2_raw: Vec<(&str, &str, u32, u32)> = vec![
+            ("E1", "a/b.py", 10, 11), // cross-batch duplicate
+            ("E1", "a.py", 10, 100),  // shared rule & file, new span
+            ("E1", "a.py", 10, 10),   // prefix end vs 100
+            ("E1", "a.py", 10, 1),    // prefix end vs 10
+            ("Z9", r#"dir\"q\x.rs"#, 2, 1000),
+            ("Z9", r#"dir\"q\x.rs"#, 20, 1000),
+            ("E10", "a.py", 1, 2), // cross-batch duplicate
+        ];
+
+        let make_batch =
+            |items: &[(&str, &str, u32, u32)], files_processed: usize, refused: usize| {
+                let mut rules: Vec<String> = Vec::new();
+                let mut files: Vec<String> = Vec::new();
+                let mut rule_map: HashMap<&str, u32> = HashMap::new();
+                let mut file_map: HashMap<&str, u32> = HashMap::new();
+                let mut findings = Vec::with_capacity(items.len());
+                for &(rule, file, start, end) in items {
+                    let rule_idx = *rule_map.entry(rule).or_insert_with(|| {
+                        let idx = rules.len() as u32;
+                        rules.push(rule.to_owned());
+                        idx
+                    });
+                    let file_idx = *file_map.entry(file).or_insert_with(|| {
+                        let idx = files.len() as u32;
+                        files.push(file.to_owned());
+                        idx
+                    });
+                    findings.push(CompactFinding {
+                        rule_idx,
+                        file_idx,
+                        start,
+                        end,
+                    });
+                }
+                NativeBatch {
+                    rules,
+                    files,
+                    findings,
+                    workers: 2,
+                    files_processed,
+                    cache_replayed: 0,
+                    refused,
+                    live_refused: refused,
+                    wall_ms: 1.5,
+                    cpu_ms: 1.0,
+                }
+            };
+
+        let mut combined = NativeBatch::default();
+        combined.merge(make_batch(&batch1_raw, 10, 1));
+        combined.merge(make_batch(&[], 3, 1)); // empty-findings batch
+        combined.merge(make_batch(&batch2_raw, 5, 0));
+
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let dump_unsorted = tmp.path().join("unsorted.jsonl");
+        let dump_all = tmp.path().join("sorted.jsonl");
+        let dump_dedup = tmp.path().join("dedup.jsonl");
+        let summary = summarize_batch(
+            combined,
+            &PassMeta {
+                pass_name: "edge-cases",
+                rules_loaded: 5,
+                files_listed: 18,
+                emit_findings_stderr: false,
+                dump_unsorted_jsonl: Some(&dump_unsorted),
+                dump_jsonl: Some(&dump_all),
+                dump_dedup_jsonl: Some(&dump_dedup),
+            },
+        )
+        .expect("summarize_batch");
+
+        // Naive JSON-line reference implementation.
+        let mut all_raw = Vec::with_capacity(batch1_raw.len() + batch2_raw.len());
+        all_raw.extend_from_slice(&batch1_raw);
+        all_raw.extend_from_slice(&batch2_raw);
+        let ref_productive = all_raw
+            .iter()
+            .map(|(_, file, _, _)| *file)
+            .collect::<BTreeSet<_>>()
+            .len();
+        let mut ref_lines: Vec<Vec<u8>> = all_raw
+            .iter()
+            .map(|&(rule, file, start, end)| {
+                serde_json::to_vec(&CanonicalFinding {
+                    rule: rule.to_owned(),
+                    file: file.to_owned(),
+                    start,
+                    end,
+                })
+                .expect("serialize")
+            })
+            .collect();
+        let join_jsonl = |lines: &[Vec<u8>]| -> Vec<u8> {
+            let mut out = Vec::new();
+            for line in lines {
+                out.extend_from_slice(line);
+                out.push(b'\n');
+            }
+            out
+        };
+        let ref_unsorted_bytes = join_jsonl(&ref_lines);
+        ref_lines.sort_unstable();
+        let ref_all_count = ref_lines.len();
+        let ref_all_bytes = join_jsonl(&ref_lines);
+        ref_lines.dedup();
+        let ref_dedup_count = ref_lines.len();
+        let ref_dedup_bytes = join_jsonl(&ref_lines);
+
+        assert_eq!(summary.rows_emitted, all_raw.len());
+        assert_eq!(summary.canonical_findings, ref_all_count);
+        assert_eq!(summary.canonical_dedup_findings, ref_dedup_count);
+        assert_eq!(summary.tally_productive, ref_productive);
+        assert_eq!(summary.tally_files, 18);
+        assert_eq!(summary.tally_reads, 18);
+        assert_eq!(summary.tally_refused, 2);
+        assert_eq!(summary.tally_evaluated, 16);
+
+        assert_eq!(fs::read(&dump_unsorted).unwrap(), ref_unsorted_bytes);
+        assert_eq!(fs::read(&dump_all).unwrap(), ref_all_bytes);
+        assert_eq!(fs::read(&dump_dedup).unwrap(), ref_dedup_bytes);
+
+        assert_eq!(
+            summary.sha256_unsorted,
+            format!("{:x}", Sha256::digest(&ref_unsorted_bytes))
+        );
+        assert_eq!(
+            summary.sha256_all,
+            format!("{:x}", Sha256::digest(&ref_all_bytes))
+        );
+        assert_eq!(
+            summary.sha256_dedup,
+            format!("{:x}", Sha256::digest(&ref_dedup_bytes))
+        );
     }
 
     #[test]
@@ -1579,7 +2180,11 @@ pub(crate) mod structural {
         }
     }
 
-    fn python_module_path_on_disk(root: &Path, rel_file: &str) -> String {
+    fn python_module_path_on_disk_cached(
+        root: &Path,
+        rel_file: &str,
+        init_cache: &mut HashMap<PathBuf, bool>,
+    ) -> String {
         let full = root.join(rel_file);
         let stem = full.file_stem().and_then(|s| s.to_str()).unwrap_or("");
         if stem.is_empty() {
@@ -1588,7 +2193,14 @@ pub(crate) mod structural {
         let mut cur = full.parent();
         let mut parts: Vec<String> = vec![stem.to_owned()];
         while let Some(dir) = cur {
-            if !dir.join("__init__.py").is_file() {
+            let has_init = if let Some(&cached) = init_cache.get(dir) {
+                cached
+            } else {
+                let present = dir.join("__init__.py").is_file();
+                init_cache.insert(dir.to_path_buf(), present);
+                present
+            };
+            if !has_init {
                 break;
             }
             if let Some(name) = dir.file_name().and_then(|s| s.to_str()) {
@@ -1625,23 +2237,25 @@ pub(crate) mod structural {
         }
         let workers = cli.workers.min(paths.len().max(1));
         let overrides = load_request_json(cli.request_json.as_deref())?;
-        let mut library = pattern::types::PatternLibrary::default();
+        let mut library = pattern::types::PatternLibrary::empty();
+        let mut module_entries: Vec<(String, String)> = Vec::new();
         for (name, path) in module_paths(
             pack,
             overrides.as_ref().and_then(|r| r.query_modules.as_ref()),
             Some(prefix),
         )? {
             let file = pack.join(path);
-            library.0.insert(
-                name.into(),
-                fs::read_to_string(&file)
-                    .map_err(|err| format!("{} {err}", file.display()))?
-                    .into(),
-            );
+            let body =
+                fs::read_to_string(&file).map_err(|err| format!("{} {err}", file.display()))?;
+            module_entries.push((name.clone(), body.clone()));
+            library.0.insert(name.into(), body.into());
         }
+        module_entries.sort_by(|a, b| a.0.cmp(&b.0));
         let start = Instant::now();
         let cpu = ProcessTime::now();
         let vocab = vocabulary(&worker, language);
+        let capabilities = worker.capabilities();
+        let provider_identity = worker.provider_identity();
         let planner = ryo_plan::factory::new(
             ryo_ryoql::factory::new(
                 ryo_ryoql::query_tokens::factory::new(kit.clone()),
@@ -1661,52 +2275,100 @@ pub(crate) mod structural {
             owners.push(rule.clone());
         }
         let program = direct_compiler(kit.clone())
-            .compile(&vocab.grammar, &plans)
+            .compile_with_capabilities(&vocab.grammar, capabilities, &plans)
             .map_err(|err| format!("compile {err:?}"))?;
+        let binary_digest = warm_cache::current_binary_digest()
+            .map_err(|err| format!("warm cache binary digest failed: {err}"))?;
+        let cache_fp = warm_cache::pack_fingerprint(
+            prefix,
+            &provider_identity,
+            capabilities,
+            binary_digest,
+            module_entries.iter().map(|(k, v)| (k.as_str(), v.as_str())),
+            request.rules.iter().map(|(k, v)| (k.as_str(), v.as_str())),
+        );
+        let active_rule_count = owners.len();
+        let mut cache =
+            warm_cache::WarmCache::try_load(cli.cache_dir.as_deref(), cache_fp, active_rule_count)
+                .map_err(|err| format!("warm cache load failed: {err}"))?;
+        let cache_ref = &cache;
+        // LPT (longest-processing-time-first) scheduling on multi-worker runs eliminates tail stragglers.
+        let mut order: Vec<(usize, u64)> = (0..paths.len())
+            .map(|idx| {
+                let sz = if workers > 1 {
+                    fs::metadata(request.root.join(paths[idx]))
+                        .map(|m| m.len())
+                        .unwrap_or(0)
+                } else {
+                    0
+                };
+                (idx, sz)
+            })
+            .collect();
+        if workers > 1 {
+            order.sort_unstable_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+        }
+        let order_ref = &order;
         let profile_ryoql = cli.profile_ryoql;
-        let execute = |next: &AtomicUsize|
-         -> Result<
-            (
-                Vec<(usize, Vec<CanonicalFinding>)>,
-                usize,
-                Option<ExecutionProfile>,
-                Vec<(String, f64, usize, usize, usize)>,
-            ),
-            String,
-        > {
+        struct WorkerBatchOutput {
+            chunks: Vec<(usize, Vec<CompactFinding>)>,
+            live_executed: usize,
+            cache_replayed: usize,
+            refused: usize,
+            live_refused: usize,
+            profile: Option<ExecutionProfile>,
+            file_stats: Vec<(String, f64, usize, usize, usize)>,
+            cache_updates: Vec<(warm_cache::CacheKey, warm_cache::CachedFile)>,
+        }
+        let execute = |next: &AtomicUsize| -> Result<WorkerBatchOutput, String> {
             let worker = worker.clone();
             let mut executor = direct_executor(&worker, &worker, kit.clone());
             let mut run_prof = profile_ryoql.then(|| ExecutionProfile::from(&program));
             let mut file_stats: Vec<(String, f64, usize, usize, usize)> = Vec::new();
             let mut chunks = Vec::new();
-            let mut refused = 0;
-            const CHUNK: usize = 8;
+            let mut cache_updates = Vec::new();
+            let mut init_cache: HashMap<PathBuf, bool> = HashMap::new();
+            let mut live_executed = 0_usize;
+            let mut cache_replayed = 0_usize;
+            let mut refused = 0_usize;
+            let mut live_refused = 0_usize;
+            const LARGE_BYTES: u64 = 32_768;
+            const SMALL_CHUNK: usize = 8;
             loop {
-                let lo = next.fetch_add(CHUNK, Ordering::Relaxed);
-                if lo >= paths.len() {
+                let cur = next.load(Ordering::Relaxed);
+                if cur >= order_ref.len() {
                     break;
                 }
-                let hi = (lo + CHUNK).min(paths.len());
-                let mut chunk_findings = Vec::new();
-                for &file in &paths[lo..hi] {
+                let step = if workers > 1 && order_ref[cur].1 >= LARGE_BYTES {
+                    1
+                } else {
+                    SMALL_CHUNK
+                };
+                let lo = next.fetch_add(step, Ordering::Relaxed);
+                if lo >= order_ref.len() {
+                    break;
+                }
+                let hi = (lo + step).min(order_ref.len());
+                for &(file_idx, _) in &order_ref[lo..hi] {
+                    let file = paths[file_idx];
                     let full_path = request.root.join(file);
                     let mut executable = ryo_language::Flag::Lowered;
                     let mut readable = ryo_language::Flag::Raised;
+                    #[cfg(unix)]
+                    {
+                        use std::os::unix::fs::PermissionsExt as _;
+                        if let Ok(meta) = fs::metadata(&full_path)
+                            && (meta.permissions().mode() & 0o111) != 0
+                        {
+                            executable = ryo_language::Flag::Raised;
+                        }
+                    }
                     let disk;
                     let bytes: &[u8] = if let Some((_, edited)) =
                         request.beside.iter().find(|(path, _)| path == file)
                     {
                         edited.as_bytes()
                     } else {
-                        #[cfg(unix)]
-                        {
-                            use std::os::unix::fs::PermissionsExt as _;
-                            if let Ok(meta) = fs::metadata(&full_path)
-                                && (meta.permissions().mode() & 0o111) != 0
-                            {
-                                executable = ryo_language::Flag::Raised;
-                            }
-                        }
                         match fs::read(&full_path) {
                             Ok(content) => {
                                 disk = content;
@@ -1720,9 +2382,53 @@ pub(crate) mod structural {
                         }
                     };
                     let module_str = if prefix == "python/ruff" {
-                        python_module_path_on_disk(&request.root, file)
+                        python_module_path_on_disk_cached(&request.root, file, &mut init_cache)
                     } else {
                         String::new()
+                    };
+                    let cache_key = if cache_ref.is_enabled() {
+                        let key = warm_cache::file_key(
+                            file,
+                            bytes,
+                            executable == ryo_language::Flag::Raised,
+                            readable == ryo_language::Flag::Raised,
+                            &module_str,
+                        );
+                        if let Some(cached) = cache_ref.get(&key) {
+                            cache_replayed += 1;
+                            match cached {
+                                warm_cache::CachedFile::Rejected => refused += 1,
+                                warm_cache::CachedFile::Hits(cached_hits) => {
+                                    if !cached_hits.is_empty() {
+                                        let file_idx_u32 =
+                                            u32::try_from(file_idx).map_err(|_| {
+                                                String::from("file index exceeds u32::MAX")
+                                            })?;
+                                        let mut file_hits = Vec::with_capacity(cached_hits.len());
+                                        for &(rule_idx, start_off, end_off) in cached_hits {
+                                            if usize::try_from(rule_idx)
+                                                .map_or(true, |idx| idx >= active_rule_count)
+                                            {
+                                                return Err(format!(
+                                                    "warm cache corrupt: rule ordinal {rule_idx} >= active rules {active_rule_count}"
+                                                ));
+                                            }
+                                            file_hits.push(CompactFinding {
+                                                rule_idx,
+                                                file_idx: file_idx_u32,
+                                                start: start_off,
+                                                end: end_off,
+                                            });
+                                        }
+                                        chunks.push((file_idx, file_hits));
+                                    }
+                                }
+                            }
+                            continue;
+                        }
+                        Some(key)
+                    } else {
+                        None
                     };
                     let file_ctx = ryo_operators::direct_match::schema::FileContext {
                         path: file.into(),
@@ -1730,13 +2436,13 @@ pub(crate) mod structural {
                         module: module_str.as_str().into(),
                         readable,
                     };
+                    live_executed += 1;
                     let raw = if let Some(prof) = run_prof.as_mut() {
                         let t0 = Instant::now();
                         let n0 = prof.nodes_visited.0;
                         let d0 = prof.anchor_dispatches.0;
                         let h0 = prof.structural_hits.0;
-                        let res =
-                            executor.execute_profiled(&program, file_ctx, bytes.into(), prof);
+                        let res = executor.execute_profiled(&program, file_ctx, bytes.into(), prof);
                         let dt_ms = t0.elapsed().as_secs_f64() * 1_000.0;
                         file_stats.push((
                             file.to_owned(),
@@ -1753,67 +2459,125 @@ pub(crate) mod structural {
                         Ok(hits) => hits,
                         Err(ryo_language::connection::errors::WalkError::Rejected) => {
                             refused += 1;
+                            live_refused += 1;
+                            if let Some(key) = cache_key {
+                                cache_updates.push((key, warm_cache::CachedFile::Rejected));
+                            }
                             continue;
                         }
                         Err(error) => return Err(format!("{file}: {error:?}")),
                     };
-                    for hit in hits {
-                        chunk_findings.push(CanonicalFinding {
-                            rule: owners[hit.rule.0].clone(),
-                            file: file.to_owned(),
-                            start: hit.start.0,
-                            end: hit.end.0,
-                        });
+                    if let Some(key) = cache_key {
+                        let compact: Vec<(u32, u32, u32)> = hits
+                            .iter()
+                            .map(|h| (h.rule.0 as u32, h.start.0, h.end.0))
+                            .collect();
+                        cache_updates.push((key, warm_cache::CachedFile::Hits(compact)));
+                    }
+                    if !hits.is_empty() {
+                        let file_idx_u32 = u32::try_from(file_idx)
+                            .map_err(|_| String::from("file index exceeds u32::MAX"))?;
+                        let mut file_hits = Vec::with_capacity(hits.len());
+                        for hit in hits {
+                            let rule_idx = u32::try_from(hit.rule.0)
+                                .map_err(|_| String::from("rule index exceeds u32::MAX"))?;
+                            file_hits.push(CompactFinding {
+                                rule_idx,
+                                file_idx: file_idx_u32,
+                                start: hit.start.0,
+                                end: hit.end.0,
+                            });
+                        }
+                        chunks.push((file_idx, file_hits));
                     }
                 }
-                if !chunk_findings.is_empty() {
-                    chunks.push((lo, chunk_findings));
-                }
             }
-            Ok((chunks, refused, run_prof, file_stats))
+            Ok(WorkerBatchOutput {
+                chunks,
+                live_executed,
+                cache_replayed,
+                refused,
+                live_refused,
+                profile: run_prof,
+                file_stats,
+                cache_updates,
+            })
         };
         let next = AtomicUsize::new(0);
         let mut total_prof = profile_ryoql.then(|| ExecutionProfile::from(&program));
         let mut all_file_stats: Vec<(String, f64, usize, usize, usize)> = Vec::new();
-        let (findings, refused) = if workers == 1 {
-            let (chunks, refused, prof, stats) = execute(&next)?;
-            if let (Some(total), Some(part)) = (total_prof.as_mut(), prof.as_ref()) {
-                *total += part;
-            }
-            all_file_stats = stats;
-            let mut rows = Vec::new();
-            for (_lo, hits) in chunks {
-                rows.extend(hits);
-            }
-            (rows, refused)
-        } else {
-            std::thread::scope(|scope| -> Result<_, String> {
-                let jobs: Vec<_> = (0..workers)
-                    .map(|_| {
-                        let task = &execute;
-                        let cursor = &next;
-                        scope.spawn(move || task(cursor))
-                    })
-                    .collect();
-                let mut all_chunks = Vec::new();
-                let mut refused = 0;
-                for job in jobs {
-                    let (chunks, count, prof, stats) = job.join().map_err(|_| "worker panic")??;
-                    all_chunks.extend(chunks);
-                    refused += count;
-                    if let (Some(total), Some(part)) = (total_prof.as_mut(), prof.as_ref()) {
-                        *total += part;
-                    }
-                    all_file_stats.extend(stats);
+        let flatten_chunks =
+            |mut chunks: Vec<(usize, Vec<CompactFinding>)>| -> Vec<CompactFinding> {
+                chunks.sort_by_key(|(idx, _)| *idx);
+                if chunks.len() == 1 {
+                    return chunks.into_iter().next().unwrap().1;
                 }
-                all_chunks.sort_by_key(|(lo, _)| *lo);
-                let mut rows = Vec::new();
-                for (_lo, hits) in all_chunks {
+                let total: usize = chunks.iter().map(|(_, hits)| hits.len()).sum();
+                let mut rows = Vec::with_capacity(total);
+                for (_lo, hits) in chunks {
                     rows.extend(hits);
                 }
-                Ok((rows, refused))
-            })?
-        };
+                rows
+            };
+        let (findings, live_executed, cache_replayed, refused, live_refused, new_cache_updates) =
+            if workers == 1 {
+                let out = execute(&next)?;
+                if let (Some(total), Some(part)) = (total_prof.as_mut(), out.profile.as_ref()) {
+                    *total += part;
+                }
+                all_file_stats = out.file_stats;
+                (
+                    flatten_chunks(out.chunks),
+                    out.live_executed,
+                    out.cache_replayed,
+                    out.refused,
+                    out.live_refused,
+                    out.cache_updates,
+                )
+            } else {
+                std::thread::scope(|scope| -> Result<_, String> {
+                    let jobs: Vec<_> = (0..workers)
+                        .map(|_| {
+                            let task = &execute;
+                            let cursor = &next;
+                            scope.spawn(move || task(cursor))
+                        })
+                        .collect();
+                    let mut all_chunks = Vec::new();
+                    let mut all_updates = Vec::new();
+                    let mut live_executed = 0_usize;
+                    let mut cache_replayed = 0_usize;
+                    let mut refused = 0_usize;
+                    let mut live_refused = 0_usize;
+                    for job in jobs {
+                        let out = job.join().map_err(|_| "worker panic")??;
+                        all_chunks.extend(out.chunks);
+                        all_updates.extend(out.cache_updates);
+                        live_executed += out.live_executed;
+                        cache_replayed += out.cache_replayed;
+                        refused += out.refused;
+                        live_refused += out.live_refused;
+                        if let (Some(total), Some(part)) =
+                            (total_prof.as_mut(), out.profile.as_ref())
+                        {
+                            *total += part;
+                        }
+                        all_file_stats.extend(out.file_stats);
+                    }
+                    Ok((
+                        flatten_chunks(all_chunks),
+                        live_executed,
+                        cache_replayed,
+                        refused,
+                        live_refused,
+                        all_updates,
+                    ))
+                })?
+            };
+        cache.extend(new_cache_updates);
+        cache
+            .try_flush()
+            .map_err(|err| format!("warm cache flush failed: {err}"))?;
         if let Some(total_prof) = total_prof.as_ref() {
             let sp = &program.profile;
             eprintln!(
@@ -1974,7 +2738,7 @@ pub(crate) mod structural {
                 })
                 .filter(|(_, ns, _, _)| *ns > 0)
                 .collect();
-            rule_time_ranked.sort_by(|a, b| b.1.cmp(&a.1));
+            rule_time_ranked.sort_by_key(|a| std::cmp::Reverse(a.1));
             eprintln!("[RYOQL TOP RULES BY TIME]");
             for (i, ns, d, h) in rule_time_ranked.into_iter().take(15) {
                 eprintln!(
@@ -1985,18 +2749,19 @@ pub(crate) mod structural {
                     h
                 );
             }
-            let mut clause_time_ranked: Vec<(usize, u64, usize, usize)> = (0..sp.clause_owners.len())
-                .map(|ci| {
-                    (
-                        ci,
-                        total_prof.per_clause_ns.get(ci).copied().unwrap_or(0),
-                        total_prof.per_clause_dispatches.get(ci).map_or(0, |c| c.0),
-                        total_prof.per_clause_hits.get(ci).map_or(0, |c| c.0),
-                    )
-                })
-                .filter(|(_, ns, _, _)| *ns > 0)
-                .collect();
-            clause_time_ranked.sort_by(|a, b| b.1.cmp(&a.1));
+            let mut clause_time_ranked: Vec<(usize, u64, usize, usize)> =
+                (0..sp.clause_owners.len())
+                    .map(|ci| {
+                        (
+                            ci,
+                            total_prof.per_clause_ns.get(ci).copied().unwrap_or(0),
+                            total_prof.per_clause_dispatches.get(ci).map_or(0, |c| c.0),
+                            total_prof.per_clause_hits.get(ci).map_or(0, |c| c.0),
+                        )
+                    })
+                    .filter(|(_, ns, _, _)| *ns > 0)
+                    .collect();
+            clause_time_ranked.sort_by_key(|a| std::cmp::Reverse(a.1));
             eprintln!("[RYOQL TOP CLAUSES BY TIME]");
             for (ci, ns, d, h) in clause_time_ranked.into_iter().take(15) {
                 let co = sp.clause_owners[ci];
@@ -2046,10 +2811,14 @@ pub(crate) mod structural {
             }
         }
         Ok(NativeBatch {
-            workers,
-            files: paths.len(),
-            refused,
+            rules: owners,
+            files: request.files.clone(),
             findings,
+            workers,
+            files_processed: live_executed,
+            cache_replayed,
+            refused,
+            live_refused,
             wall_ms: start.elapsed().as_secs_f64() * 1000.,
             cpu_ms: cpu.elapsed().as_secs_f64() * 1000.,
         })
@@ -2058,11 +2827,11 @@ pub(crate) mod structural {
     #[cfg(test)]
     mod tests {
         use super::*;
+        use ryo_language::SyntaxProperty;
         use ryo_language::author::types::ByteSlice;
         use ryo_language::walk::concepts::syntax_stream::schema::{
             Disposition, ScopedAnnotation, SuppressionRequest, SyntaxValue,
         };
-        use ryo_language::{SyntaxProperty, TokenDemand};
         use ryo_operators::direct_match::schema::DirectProgram;
         use ryo_plan::pattern_plan::types::PatternFault;
         use std::cell::Cell;
@@ -2073,7 +2842,7 @@ pub(crate) mod structural {
             let planner = ryo_plan::factory::new(
                 ryo_ryoql::factory::new(
                     ryo_ryoql::query_tokens::factory::new(kit.clone()),
-                    Default::default(),
+                    ryo_ryoql::pattern::types::PatternLibrary::empty(),
                     kit.clone(),
                 ),
                 kit,
@@ -2174,12 +2943,8 @@ pub(crate) mod structural {
                 value: SyntaxValue::Absent,
             };
             let mut storage = worker.storage();
-            let _ = W::Session::from((worker, &mut probe, &mut storage)).open_tree(
-                file.into(),
-                wrapped.as_bytes().into(),
-                TokenDemand::NodesOnly,
-                ryo_language::walk::concepts::syntax_tree::schema::FlowDemand::Active,
-            );
+            let _ = W::Session::from((worker, &mut probe, &mut storage))
+                .open_tree(file.into(), wrapped.as_bytes().into());
             probe.value
         }
 
@@ -2227,7 +2992,7 @@ pub(crate) mod structural {
             let planner = ryo_plan::factory::new(
                 ryo_ryoql::factory::new(
                     ryo_ryoql::query_tokens::factory::new(kit.clone()),
-                    Default::default(),
+                    ryo_ryoql::pattern::types::PatternLibrary::empty(),
                     kit.clone(),
                 ),
                 kit.clone(),
@@ -2237,7 +3002,9 @@ pub(crate) mod structural {
                 let plan = planner
                     .lower(rule.into(), &vocab, worker.grammar().node_kinds)
                     .expect(rule);
-                let pack = compiler.compile(&vocab.grammar, &[plan]).expect(rule);
+                let pack = compiler
+                    .compile_with_capabilities(&vocab.grammar, worker.capabilities(), &[plan])
+                    .expect(rule);
                 let mut executor = direct_executor(&worker, &worker, kit.clone());
                 executor
                     .execute(&pack, path.into(), source.as_bytes().into())
@@ -2318,7 +3085,7 @@ pub(crate) mod structural {
                 "let x=0; x=1; x;",
                 &["x"],
             );
-            assert_eq!(counts(), [1, 1, 1]);
+            assert_eq!(counts(), [0, 2, 1]);
             check(
                 r#"match x: literal where x.numeric_radix = 16 and x.numeric_value = 15; emit x;"#,
                 "[0xf,15,0x10];",
@@ -2334,7 +3101,7 @@ pub(crate) mod structural {
                 "`hello`;",
                 &["`hello`"],
             );
-            assert_eq!(counts(), [1, 1, 1]);
+            assert_eq!(counts(), [0, 2, 1]);
             check(
                 r#"match x: "binary-expression" {left: a: _, right: b: _} where a.expression_key = b.expression_key and x.op = "punctuator"; emit x;"#,
                 "x===x; x===y; f(1)===f(0x1);",
@@ -2497,15 +3264,14 @@ pub(crate) mod structural {
             let kit = InstrumentsOff;
             let grammar = worker.grammar();
 
-            let planner =
-                ryo_plan::factory::new(
-                    ryo_ryoql::factory::new(
-                        ryo_ryoql::query_tokens::factory::new(kit),
-                        Default::default(),
-                        kit,
-                    ),
+            let planner = ryo_plan::factory::new(
+                ryo_ryoql::factory::new(
+                    ryo_ryoql::query_tokens::factory::new(kit),
+                    ryo_ryoql::pattern::types::PatternLibrary::empty(),
                     kit,
-                );
+                ),
+                kit,
+            );
             let plans = [
                 r#"match n: "fn" { "param-list": "param-list" {count(params: param) > 1} }; emit n suppress attributes(keep);"#,
                 r#"match n: "bin-expr" where n.op = "plus"; emit n suppress attributes(keep);"#,
@@ -2518,7 +3284,7 @@ pub(crate) mod structural {
                     .expect(source)
             });
             let pack = direct_compiler(kit)
-                .compile(&vocab.grammar, &plans)
+                .compile_with_capabilities(&vocab.grammar, worker.capabilities(), &plans)
                 .expect("valid pack");
             let calls = Cell::new(0);
             let filter = Filter(&calls);
@@ -2563,10 +3329,17 @@ pub(crate) mod structural {
                 r#"match x: "fn" {next "fn"}; emit x;"#,
                 r#"match x: "fn" {prev "fn"}; emit x;"#,
             ] {
-                let alone = compiler.compile(&vocab.grammar, &[lower(rule)]).unwrap();
-                let mixed = compiler
-                    .compile(
+                let alone = compiler
+                    .compile_with_capabilities(
                         &vocab.grammar,
+                        worker.capabilities(),
+                        &[lower(rule)],
+                    )
+                    .unwrap();
+                let mixed = compiler
+                    .compile_with_capabilities(
+                        &vocab.grammar,
+                        worker.capabilities(),
                         &[lower(rule), lower(r#"match y: token ident; emit y;"#)],
                     )
                     .unwrap();
@@ -2588,8 +3361,9 @@ pub(crate) mod structural {
                 );
             }
             let facts = compiler
-                .compile(
+                .compile_with_capabilities(
                     &vocab.grammar,
+                    worker.capabilities(),
                     &[
                         lower(
                             r#"match x: literal where x.numeric_radix = 16 and x.numeric_value = 15; emit x suppress attributes("tool::sample");"#,
@@ -2722,9 +3496,10 @@ pub(crate) mod structural {
             let kit = ExclusiveProfiler::default();
             let (worker, language) = register_python(kit.clone(), PythonTargetVersion::Py310);
             let vocab = vocabulary(&worker, language);
-            let pack = Path::new(env!("CARGO_MANIFEST_DIR"))
-                .join("../../../../projects/ryo/crates/languages/adapters/python/benchmarks/linters/ruff");
-            let mut library = pattern::types::PatternLibrary::default();
+            let pack = Path::new(env!("CARGO_MANIFEST_DIR")).join(
+                "../../../../projects/ryo/crates/languages/adapters/python/benchmarks/linters/ruff",
+            );
+            let mut library = pattern::types::PatternLibrary::empty();
             for (key, rel) in module_paths(&pack, None, Some("python/ruff")).unwrap() {
                 let file = pack.join(rel);
                 if file.is_file() {
@@ -2753,7 +3528,7 @@ pub(crate) mod structural {
                 plans.push(plan);
             }
             let program = direct_compiler(kit.clone())
-                .compile(&vocab.grammar, &plans)
+                .compile_with_capabilities(&vocab.grammar, worker.capabilities(), &plans)
                 .expect("meta rules compile");
             let mut executor = direct_executor(&worker, &worker, kit);
             let mut total = 0;
@@ -2782,8 +3557,11 @@ pub(crate) mod structural {
                         } else {
                             ryo_language::Flag::Lowered
                         };
-                        let module_str =
-                            python_module_path_from_context(file, &case.files, case.context.as_ref());
+                        let module_str = python_module_path_from_context(
+                            file,
+                            &case.files,
+                            case.context.as_ref(),
+                        );
                         let file_ctx = ryo_operators::direct_match::schema::FileContext {
                             path: file.as_str().into(),
                             executable,
@@ -2890,9 +3668,10 @@ pub(crate) mod structural {
             let (worker_313, _) = register_python(kit.clone(), PythonTargetVersion::Py313);
             let (worker_314, _) = register_python(kit.clone(), PythonTargetVersion::Py314);
             let vocab = vocabulary(&worker_310, language);
-            let pack = Path::new(env!("CARGO_MANIFEST_DIR"))
-                .join("../../../../projects/ryo/crates/languages/adapters/python/benchmarks/linters/ruff");
-            let mut library = pattern::types::PatternLibrary::default();
+            let pack = Path::new(env!("CARGO_MANIFEST_DIR")).join(
+                "../../../../projects/ryo/crates/languages/adapters/python/benchmarks/linters/ruff",
+            );
+            let mut library = pattern::types::PatternLibrary::empty();
             for (key, rel) in module_paths(&pack, None, Some("python/ruff")).unwrap() {
                 let file = pack.join(rel);
                 if file.is_file() {
@@ -2940,8 +3719,20 @@ pub(crate) mod structural {
                     &fs::read_to_string(pack.join("rules").join(name).join("cases.toml")).unwrap(),
                 )
                 .unwrap();
+                let target_caps = match target_ver {
+                    PythonTargetVersion::Py37 => worker_37.capabilities(),
+                    PythonTargetVersion::Py311 => worker_311.capabilities(),
+                    PythonTargetVersion::Py312 => worker_312.capabilities(),
+                    PythonTargetVersion::Py313 => worker_313.capabilities(),
+                    PythonTargetVersion::Py314 => worker_314.capabilities(),
+                    _ => worker_310.capabilities(),
+                };
                 let single_prog = compiler
-                    .compile(&vocab.grammar, &[plans[rule_idx].clone()])
+                    .compile_with_capabilities(
+                        &vocab.grammar,
+                        target_caps,
+                        &[plans[rule_idx].clone()],
+                    )
                     .unwrap_or_else(|e| panic!("{name}: compile {e:?}"));
                 let mut fails = Vec::new();
                 for mut case in tests.cases {
@@ -2960,7 +3751,7 @@ pub(crate) mod structural {
                                 .cloned()
                                 .collect();
                             let p = compiler
-                                .compile(&vocab.grammar, &sub_plans)
+                                .compile_with_capabilities(&vocab.grammar, target_caps, &sub_plans)
                                 .unwrap_or_else(|e| panic!("{name}/{}: compile {e:?}", case.name));
                             (p, sub_names)
                         } else {
@@ -2971,8 +3762,8 @@ pub(crate) mod structural {
                             .expected
                             .iter()
                             .any(|e| !e.rule.is_empty() && e.rule != "invalid-syntax");
-                    let expect_syntax_rule =
-                        check_rule_names || case.expected.iter().any(|e| e.rule == "invalid-syntax");
+                    let expect_syntax_rule = check_rule_names
+                        || case.expected.iter().any(|e| e.rule == "invalid-syntax");
                     let file_list: Vec<String> = if case.requested_files.is_empty() {
                         case.files.keys().cloned().collect()
                     } else {
@@ -2995,7 +3786,11 @@ pub(crate) mod structural {
                                 .filter_map(|r| by_name.get(r).map(|&i| plans[i].clone()))
                                 .collect();
                             let p = compiler
-                                .compile(&vocab.grammar, &active_plans)
+                                .compile_with_capabilities(
+                                    &vocab.grammar,
+                                    target_caps,
+                                    &active_plans,
+                                )
                                 .unwrap_or_else(|e| panic!("{name}/{}: compile {e:?}", case.name));
                             (p, active)
                         });
@@ -3131,7 +3926,15 @@ pub(crate) mod structural {
                 rule_fails.len()
             );
             for (cnt, rname, samples) in &rule_fails {
-                eprintln!("  {rname}: {cnt} fail(s)  [{}]", samples.iter().take(3).cloned().collect::<Vec<_>>().join("; "));
+                eprintln!(
+                    "  {rname}: {cnt} fail(s)  [{}]",
+                    samples
+                        .iter()
+                        .take(3)
+                        .cloned()
+                        .collect::<Vec<_>>()
+                        .join("; ")
+                );
             }
             assert!(
                 rule_fails.is_empty(),
@@ -3178,7 +3981,7 @@ pub(crate) mod structural {
                 .join("benchmarks/linters")
                 .join(linter);
             let rules = discover_rule_names(&pack).unwrap();
-            let mut library = pattern::types::PatternLibrary::default();
+            let mut library = pattern::types::PatternLibrary::empty();
             for entry in fs::read_dir(pack.join("fragments")).unwrap() {
                 let file = entry.unwrap().path();
                 let key = format!(
@@ -3191,10 +3994,10 @@ pub(crate) mod structural {
             }
             let planner = ryo_plan::factory::new(
                 ryo_ryoql::factory::new(
-                ryo_ryoql::query_tokens::factory::new(kit.clone()),
-                library,
-                kit.clone(),
-            ),
+                    ryo_ryoql::query_tokens::factory::new(kit.clone()),
+                    library,
+                    kit.clone(),
+                ),
                 kit.clone(),
             );
             let grammar = worker.grammar();
@@ -3213,7 +4016,7 @@ pub(crate) mod structural {
                 }
             }
             let program = direct_compiler(kit.clone())
-                .compile(&vocab.grammar, &plans)
+                .compile_with_capabilities(&vocab.grammar, worker.capabilities(), &plans)
                 .expect("valid pack");
             let executor = direct_executor(worker, worker, kit);
             TestPack {
@@ -3306,11 +4109,7 @@ pub(crate) mod structural {
                     "const o = { get a() {}, get a() {}, get a() {} };",
                     2,
                 ),
-                (
-                    "eslint.no-dupe-keys",
-                    "const o = { a: 1, b: 2, a: 3 };",
-                    1,
-                ),
+                ("eslint.no-dupe-keys", "const o = { a: 1, b: 2, a: 3 };", 1),
                 (
                     "eslint.no-dupe-keys",
                     "const o = { get a() {}, b: 1, get a() {}, c: 2, set a(v) {} };",
@@ -4032,6 +4831,86 @@ pub(crate) mod structural {
                     "{mode}"
                 );
             }
+        }
+
+        #[cfg(unix)]
+        #[test]
+        fn warm_cache_invalidates_when_executable_permission_toggles_exe001() {
+            use std::os::unix::fs::PermissionsExt as _;
+
+            let root = tempfile::tempdir().unwrap();
+            let cache_dir = root.path().join("cache");
+            let pack = Path::new(env!("CARGO_MANIFEST_DIR")).join(
+                "../../../../projects/ryo/crates/languages/adapters/python/benchmarks/linters/ruff",
+            );
+            let script = root.path().join("script.py");
+            fs::write(&script, "#!/usr/bin/env python3\nx = 1\n").unwrap();
+            fs::set_permissions(&script, fs::Permissions::from_mode(0o644)).unwrap();
+
+            let inventory = root.path().join("files.txt");
+            fs::write(&inventory, "script.py\n").unwrap();
+
+            let cli = parse_cli(&[
+                "--mode".into(),
+                "python".into(),
+                "--repo-root".into(),
+                root.path().display().to_string(),
+                "--python-pack".into(),
+                pack.display().to_string(),
+                "--files-list".into(),
+                inventory.display().to_string(),
+                "--cache-dir".into(),
+                cache_dir.display().to_string(),
+                "--workers".into(),
+                "1".into(),
+            ])
+            .unwrap();
+
+            let (mut req, _rules, files, py_target) = build_python_request(&cli).unwrap();
+            req.rules.retain(|name, _| name == "EXE001");
+            assert_eq!(req.rules.len(), 1);
+            assert_eq!(files, 1);
+
+            let run_once = |pass_name: &'static str| {
+                let meta = PassMeta {
+                    pass_name,
+                    rules_loaded: 1,
+                    files_listed: 1,
+                    emit_findings_stderr: false,
+                    dump_unsorted_jsonl: None,
+                    dump_jsonl: None,
+                    dump_dedup_jsonl: None,
+                };
+                run_cli_pass(
+                    &meta,
+                    &cli,
+                    &py_target,
+                    &[(PackLanguage::Python, req.clone())],
+                    None,
+                    false,
+                )
+                .unwrap()
+            };
+
+            // Cold run (0o644, non-executable): EXE001 fires, evaluated live.
+            let cold = run_once("cold");
+            assert_eq!(cold.canonical_dedup_findings, 1);
+            assert_eq!(cold.tally_evaluated, 1);
+            assert_eq!(cold.cache_replayed, 0);
+
+            // Warm run with unchanged 0o644 permissions: replayed from cache.
+            let warm = run_once("warm");
+            assert_eq!(warm.canonical_dedup_findings, 1);
+            assert_eq!(warm.tally_evaluated, 0);
+            assert_eq!(warm.tally_files, 0);
+            assert_eq!(warm.cache_replayed, 1);
+
+            // Toggle executable bit to 0o755 without editing file contents: cache MUST miss and EXE001 clears!
+            fs::set_permissions(&script, fs::Permissions::from_mode(0o755)).unwrap();
+            let after_chmod = run_once("after-chmod");
+            assert_eq!(after_chmod.canonical_dedup_findings, 0);
+            assert_eq!(after_chmod.tally_evaluated, 1);
+            assert_eq!(after_chmod.cache_replayed, 0);
         }
     }
 }

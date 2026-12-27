@@ -1,6 +1,9 @@
 //! Passive per-file run input and observation/diagnostic target enums for `walk_runner`.
 
-use crate::direct_match::schema::{DirectHit, DirectProgram, ExecutionProfile, FileContext, SourceBytes};
+use crate::compare::schema::{ExtractProgram, ExtractedRow};
+use crate::direct_match::schema::{
+    DirectHit, DirectProgram, ExecutionProfile, FileContext, SourceBytes,
+};
 use ryo_language::ByteSpan;
 
 /// Static selection between quiet hot-path execution and granular profiling.
@@ -12,30 +15,49 @@ pub enum WalkProfile<'a> {
     Profiled(&'a mut ExecutionProfile),
 }
 
-/// Static selection between discarding or collecting parser and semantic diagnostics.
+/// Static selection for ordinary Stage-1 matching during one provider session.
 #[derive(Debug)]
-pub enum DiagnosticTarget<'a> {
-    /// Discard diagnostics on the hot path.
-    Ignore,
-    /// Append syntax and semantic diagnostic spans into caller buffer.
-    Collect(&'a mut Vec<ByteSpan>),
+pub enum MatchTarget<'a> {
+    /// No ordinary Stage-1 matching requested (extraction-only session).
+    None,
+    /// Execute `program` and write surviving findings into `results`.
+    Collect {
+        /// Compiled ordinary match program.
+        program: &'a DirectProgram,
+        /// Output buffer receiving final deduplicated tree-pass hits.
+        results: &'a mut Vec<DirectHit>,
+    },
 }
 
-/// Per-file execution inputs borrowed for one `open_tree` call.
+/// Static selection for Stage-1 summary row extraction during the same provider session.
+#[derive(Debug)]
+pub enum ExtractTarget<'a> {
+    /// Standard single-file `DirectHit` emission only (zero extraction cost).
+    None,
+    /// Project surviving Stage-1 matches of `program` into typed `ExtractedRow`s on the same live tree.
+    Collect {
+        /// Compiled Stage-1 extraction program.
+        program: &'a ExtractProgram,
+        /// Output buffer receiving extracted rows.
+        rows: &'a mut Vec<ExtractedRow>,
+    },
+}
+
+/// Per-file execution inputs borrowed for one canonical `open_tree` session.
 #[derive(Debug)]
 pub struct WalkRunInput<'a> {
-    /// Compiled pack program.
-    pub program: &'a DirectProgram,
-    /// Relative path of the file being walked.
+    /// Ordinary matching target (if active for this file).
+    pub match_target: MatchTarget<'a>,
+    /// Stage-1 extraction target (if active for this file).
+    pub extract: ExtractTarget<'a>,
+    /// Relative path and metadata of the file being walked.
     pub file: FileContext<'a>,
     /// Raw UTF-8 source bytes.
     pub source: SourceBytes<'a>,
-    /// Output buffer receiving final deduplicated hits.
-    pub results: &'a mut Vec<DirectHit>,
-    /// Optional granular profiling accumulator.
+    /// Granular profiling accumulator (shared across matching and extraction).
     pub profile: WalkProfile<'a>,
-    /// Optional parser/semantic diagnostic collector.
-    pub diagnostics: DiagnosticTarget<'a>,
+    /// Parser and semantic diagnostic collector (always preserved, never discarded).
+    pub diagnostics: &'a mut Vec<ByteSpan>,
 }
 
 /// Which clause families should run on an active visited node.
@@ -51,10 +73,10 @@ pub enum ActiveDispatch {
     Both,
 }
 
-/// Which trie table is active during the current preorder pass.
+/// Which canonical pass mode is active during the current walk pass.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum WalkPhase {
-    /// Phase-1 emission pass.
+    /// Phase-1 canonical emission pass (AST, tokens, file, and line clauses).
     Emit,
     /// Phase-2 exclusion pass.
     Exclude,

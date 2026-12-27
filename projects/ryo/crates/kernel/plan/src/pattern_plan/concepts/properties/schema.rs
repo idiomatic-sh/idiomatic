@@ -7,6 +7,7 @@ use crate::pattern_plan::types::{
     CaptureMode, Comparison, MatchElement, MatchProperty, MatchValue, PatternFault,
     StructuralFactValue, StructuralMatch, StructuralTest,
 };
+use rustc_hash::FxHashSet;
 use ryo_relations::description::types::{KindVocabulary, SyntaxProperty};
 use ryo_ryoql::pattern::types::{
     ConstDefinition, ConstValue, InlineFactValue, NodeProperty, TupleWordSet, WordSet,
@@ -14,7 +15,7 @@ use ryo_ryoql::pattern::types::{
 use ryo_ryoql::query_tokens::types::WordText;
 use ryo_table::table::types::Count;
 use ryo_tree::tree_read::types::KindBits;
-use std::collections::{BTreeMap, HashSet};
+use std::collections::BTreeMap;
 
 /// Resolved non-empty string set lowered from either an inline list or a `const` alias.
 pub(in crate::pattern_plan) struct ResolvedWordSet(pub(in crate::pattern_plan) Vec<WordText>);
@@ -35,6 +36,7 @@ impl TryFrom<(&[ConstDefinition], &WordSet)> for ResolvedWordSet {
                 };
                 items
             }
+            WordSet::Param(name) => return Err(PatternFault::Definition(name.clone())),
         };
         if values.is_empty() {
             return Err(PatternFault::Element);
@@ -44,9 +46,7 @@ impl TryFrom<(&[ConstDefinition], &WordSet)> for ResolvedWordSet {
 }
 
 /// Resolved non-empty fixed-arity tuple table lowered from an inline list or `const` alias.
-pub(in crate::pattern_plan) struct ResolvedTupleSet(
-    pub(in crate::pattern_plan) Vec<Vec<WordText>>,
-);
+pub(in crate::pattern_plan) struct ResolvedTupleSet(pub(in crate::pattern_plan) Vec<Vec<WordText>>);
 
 impl TryFrom<(&[ConstDefinition], &TupleWordSet)> for ResolvedTupleSet {
     type Error = PatternFault;
@@ -89,7 +89,7 @@ pub(in crate::pattern_plan) struct PropertyEnv<'a> {
     /// Self-match alias map (`alias -> canonical`).
     pub(in crate::pattern_plan) aliases: &'a BTreeMap<WordText, WordText>,
     /// Currently visible enclosing and earlier positive sibling capture names.
-    pub(in crate::pattern_plan) visible: &'a HashSet<WordText>,
+    pub(in crate::pattern_plan) visible: &'a FxHashSet<WordText>,
 }
 
 /// Whether a `MatchProperty` is supported by inline correlated join evaluation.
@@ -224,10 +224,8 @@ impl TryFrom<(&PropertyEnv<'_>, &WordText, &WordText, &InlineFactValue)> for Low
         ) {
             return Err(PatternFault::Element);
         }
-        let lhs_domain = ScalarDomain::from(&MatchValue::Read(
-            0_usize.into(),
-            MatchProperty::Fact(prop),
-        ));
+        let lhs_domain =
+            ScalarDomain::from(&MatchValue::Read(0_usize.into(), MatchProperty::Fact(prop)));
         let (comparison, fact_val) = match value {
             InlineFactValue::Number(num) if lhs_domain == ScalarDomain::Number => {
                 let cmp = match operator.as_ref() {
@@ -277,7 +275,9 @@ impl TryFrom<(&PropertyEnv<'_>, &WordText, &WordText, &InlineFactValue)> for Low
                 };
                 (cmp, StructuralFactValue::ByteSet(values))
             }
-            InlineFactValue::Number(_) | InlineFactValue::Bytes(_) | InlineFactValue::ByteSet(_) => {
+            InlineFactValue::Number(_)
+            | InlineFactValue::Bytes(_)
+            | InlineFactValue::ByteSet(_) => {
                 return Err(PatternFault::Element);
             }
         };
@@ -315,7 +315,9 @@ impl TryFrom<(&PropertyEnv<'_>, &NodeProperty, &mut Vec<StructuralTest>)> for Ap
                 .iter_mut()
                 .find(|constraint| matches!(constraint, StructuralTest::Tag(_)))
             {
-                tags.retain(|kind| wanted.contains(kind));
+                let mut sorted = wanted.to_vec();
+                sorted.sort_unstable();
+                tags.retain(|kind| sorted.binary_search(kind).is_ok());
             } else {
                 out.push(StructuralTest::Tag(wanted.to_vec()));
             }
@@ -325,10 +327,8 @@ impl TryFrom<(&PropertyEnv<'_>, &NodeProperty, &mut Vec<StructuralTest>)> for Ap
                 if let Ok(kind) = resolve_kind(word) {
                     refine_tag(tests, &[kind]);
                 } else {
-                    let CheckedOpSpellings(spellings) = CheckedOpSpellings::try_from((
-                        env.vocabulary,
-                        std::slice::from_ref(word),
-                    ))?;
+                    let CheckedOpSpellings(spellings) =
+                        CheckedOpSpellings::try_from((env.vocabulary, std::slice::from_ref(word)))?;
                     tests.push(StructuralTest::OpSpelling(spellings));
                 }
             }
@@ -363,10 +363,95 @@ impl TryFrom<(&PropertyEnv<'_>, &NodeProperty, &mut Vec<StructuralTest>)> for Ap
             | NodeProperty::StartLine(_)
             | NodeProperty::LineHead
             | NodeProperty::Fact { .. }
-            | NodeProperty::Join { .. } => return Err(PatternFault::Element),
+            | NodeProperty::Join { .. }
+            | NodeProperty::Param { .. } => return Err(PatternFault::Element),
         }
         Ok(Self)
     }
+}
+
+/// Whether a shape targets only lexical tokens (disallowing node-only `op` predicates).
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ShapeTokenKind {
+    /// Shape matches only lexical tokens.
+    TokenOnly,
+    /// Shape may match grammar nodes or lines/files.
+    NonToken,
+}
+
+/// Validate and attach one binding-local `NodeProperty` onto `shape`.
+fn apply_one_property(
+    env: &PropertyEnv<'_>,
+    test: &NodeProperty,
+    shape: &mut StructuralMatch,
+    token_kind: ShapeTokenKind,
+) -> Result<(), PatternFault> {
+    if !matches!(
+        shape.element,
+        MatchElement::Token | MatchElement::Line | MatchElement::File
+    ) && matches!(
+        test,
+        NodeProperty::Matches(_) | NodeProperty::Excludes(_) | NodeProperty::Capture(_)
+    ) {
+        return Err(PatternFault::Element);
+    }
+    let predicate = match test {
+        NodeProperty::Matches(word) => StructuralTest::Matches(word.clone()),
+        NodeProperty::Excludes(word) => StructuralTest::Excludes(word.clone()),
+        NodeProperty::Capture(word) if shape.capture != CaptureMode::Local => {
+            StructuralTest::Capture(word.clone())
+        }
+        NodeProperty::Source(bytes) | NodeProperty::Text(bytes) => {
+            StructuralTest::Source(bytes.clone())
+        }
+        NodeProperty::SourceIn(word_set) => {
+            let ResolvedWordSet(words) = ResolvedWordSet::try_from((env.consts, word_set))?;
+            StructuralTest::SourceOneOf(words)
+        }
+        NodeProperty::SourceNotIn(word_set) => {
+            let ResolvedWordSet(words) = ResolvedWordSet::try_from((env.consts, word_set))?;
+            StructuralTest::ExcludeSourceOneOf(words)
+        }
+        NodeProperty::StartsWith(word) => StructuralTest::StartsWith(word.clone()),
+        NodeProperty::NotStartsWith(word) => StructuralTest::NotStartsWith(word.clone()),
+        NodeProperty::EndsWith(word) => StructuralTest::EndsWith(word.clone()),
+        NodeProperty::NotEndsWith(word) => StructuralTest::NotEndsWith(word.clone()),
+        NodeProperty::Op(_) | NodeProperty::OpIn(_) | NodeProperty::OpNotIn(_)
+            if token_kind == ShapeTokenKind::NonToken =>
+        {
+            let AppliedOpTest = AppliedOpTest::try_from((env, test, &mut shape.tests))?;
+            return Ok(());
+        }
+        NodeProperty::LineHead => StructuralTest::LineHead,
+        NodeProperty::StartLine(value) => {
+            let Ok(line) = usize::try_from(i64::from(*value)) else {
+                return Err(PatternFault::Range);
+            };
+            StructuralTest::Line(Count::from(line))
+        }
+        NodeProperty::Fact {
+            property,
+            operator,
+            value,
+        } => LoweredFactTest::try_from((env, property, operator, value))?.0,
+        NodeProperty::Join {
+            self_prop,
+            operator,
+            other,
+            other_prop,
+        } => LoweredJoinTest::try_from((env, self_prop, operator, other, other_prop))?.0,
+        NodeProperty::Param { param, .. } => {
+            return Err(PatternFault::Definition(param.clone()));
+        }
+        NodeProperty::Capture(_)
+        | NodeProperty::Op(_)
+        | NodeProperty::OpIn(_)
+        | NodeProperty::OpNotIn(_) => {
+            return Err(PatternFault::Element);
+        }
+    };
+    shape.tests.push(predicate);
+    Ok(())
 }
 
 /// Proof that all local properties on a `StructuralMatch` have been validated and attached.
@@ -378,75 +463,19 @@ impl TryFrom<(&PropertyEnv<'_>, &[NodeProperty], &mut StructuralMatch)> for Appl
     fn try_from(
         (env, properties, shape): (&PropertyEnv<'_>, &[NodeProperty], &mut StructuralMatch),
     ) -> Result<Self, Self::Error> {
-        let token = shape.element == MatchElement::Token
+        let token_kind = if shape.element == MatchElement::Token
             || (!shape.kinds.is_empty()
                 && shape
                     .kinds
                     .iter()
-                    .all(|kind| usize::from(u16::from(*kind)) >= usize::from(env.node_count)));
+                    .all(|kind| usize::from(u16::from(*kind)) >= usize::from(env.node_count)))
+        {
+            ShapeTokenKind::TokenOnly
+        } else {
+            ShapeTokenKind::NonToken
+        };
         for test in properties {
-            if !matches!(
-                shape.element,
-                MatchElement::Token | MatchElement::Line | MatchElement::File
-            ) && matches!(
-                test,
-                NodeProperty::Matches(_) | NodeProperty::Excludes(_) | NodeProperty::Capture(_)
-            ) {
-                return Err(PatternFault::Element);
-            }
-            let predicate = match test {
-                NodeProperty::Matches(word) => StructuralTest::Matches(word.clone()),
-                NodeProperty::Excludes(word) => StructuralTest::Excludes(word.clone()),
-                NodeProperty::Capture(word) if shape.capture != CaptureMode::Local => {
-                    StructuralTest::Capture(word.clone())
-                }
-                NodeProperty::Source(bytes) | NodeProperty::Text(bytes) => {
-                    StructuralTest::Source(bytes.clone())
-                }
-                NodeProperty::SourceIn(word_set) => {
-                    let ResolvedWordSet(words) = ResolvedWordSet::try_from((env.consts, word_set))?;
-                    StructuralTest::SourceOneOf(words)
-                }
-                NodeProperty::SourceNotIn(word_set) => {
-                    let ResolvedWordSet(words) = ResolvedWordSet::try_from((env.consts, word_set))?;
-                    StructuralTest::ExcludeSourceOneOf(words)
-                }
-                NodeProperty::StartsWith(word) => StructuralTest::StartsWith(word.clone()),
-                NodeProperty::NotStartsWith(word) => StructuralTest::NotStartsWith(word.clone()),
-                NodeProperty::EndsWith(word) => StructuralTest::EndsWith(word.clone()),
-                NodeProperty::NotEndsWith(word) => StructuralTest::NotEndsWith(word.clone()),
-                NodeProperty::Op(_) | NodeProperty::OpIn(_) | NodeProperty::OpNotIn(_)
-                    if !token =>
-                {
-                    let AppliedOpTest = AppliedOpTest::try_from((env, test, &mut shape.tests))?;
-                    continue;
-                }
-                NodeProperty::LineHead => StructuralTest::LineHead,
-                NodeProperty::StartLine(value) => {
-                    let Ok(line) = usize::try_from(i64::from(*value)) else {
-                        return Err(PatternFault::Range);
-                    };
-                    StructuralTest::Line(Count::from(line))
-                }
-                NodeProperty::Fact {
-                    property,
-                    operator,
-                    value,
-                } => LoweredFactTest::try_from((env, property, operator, value))?.0,
-                NodeProperty::Join {
-                    self_prop,
-                    operator,
-                    other,
-                    other_prop,
-                } => LoweredJoinTest::try_from((env, self_prop, operator, other, other_prop))?.0,
-                NodeProperty::Capture(_)
-                | NodeProperty::Op(_)
-                | NodeProperty::OpIn(_)
-                | NodeProperty::OpNotIn(_) => {
-                    return Err(PatternFault::Element);
-                }
-            };
-            shape.tests.push(predicate);
+            apply_one_property(env, test, shape, token_kind)?;
         }
         Ok(Self)
     }

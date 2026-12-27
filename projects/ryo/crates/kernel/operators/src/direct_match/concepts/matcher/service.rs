@@ -2,14 +2,15 @@
 
 use super::constants::UNRESOLVED_FI;
 use super::interface::{MatcherServicePort, MatcherSessionServicePort};
-use super::types::{Cand, MatcherState, NodeStep, RootNode, RootTokenCache, TimeStamp};
+use super::types::{
+    Cand, MatcherState, NodeStep, RootNode, RootTokenCache, RootTokenState, TimeStamp,
+    TokenRootAnchor,
+};
 use crate::direct_match::schema::{ClauseId, CompiledClause, MatcherTiming, Nanos, StructuralHit};
-use crate::direct_walk::schema::AncestorFrame;
 use instrumentation::{Instruments, PointName};
 use ryo_language::connection::errors::WalkError;
 use ryo_language::walk::concepts::syntax_tree::interface::SyntaxTreeServicePort;
-use ryo_language::walk::concepts::syntax_tree::schema::{NodeFacts, SyntaxToken};
-use ryo_language::{Count, Flag};
+use ryo_language::walk::concepts::syntax_tree::schema::NodeFacts;
 
 mod axes;
 mod axes_ancestors;
@@ -18,27 +19,35 @@ mod cache;
 mod checks;
 mod descendant;
 mod dispatch;
-mod dispatch_slow;
 mod keyed;
 mod keyed_extract;
-mod keyed_small;
 mod local;
 mod local_join;
 mod session;
 mod session_end_sub;
 mod sibling;
+mod sibling_items;
 
+/// Concrete `MatcherServicePort` retaining the instrumentation kit for per-file sessions.
 pub(super) struct MatcherService<I> {
+    /// Instrumentation kit cloned or borrowed into per-file matcher sessions.
     instruments: I,
 }
 
-impl<I: Instruments> MatcherService<I> {
+impl<I> MatcherService<I>
+where
+    I: Instruments,
+{
+    /// Construct a `MatcherService` retaining `instruments`.
     pub(super) const fn new(instruments: I) -> Self {
         Self { instruments }
     }
 }
 
-impl<I: Instruments> MatcherServicePort for MatcherService<I> {
+impl<I> MatcherServicePort for MatcherService<I>
+where
+    I: Instruments,
+{
     type Kit = I;
 
     type Session<'a, T: SyntaxTreeServicePort + 'a>
@@ -53,27 +62,36 @@ impl<I: Instruments> MatcherServicePort for MatcherService<I> {
 }
 
 /// Per-file bound matcher session borrowing the instrumentation kit, one live syntax tree, and reusable VM state.
-pub(super) struct MatcherSessionService<'a, Owner: MatcherServicePort, T: SyntaxTreeServicePort> {
-    instruments: &'a Owner::Kit,
-    tree: &'a T,
-    state: MatcherState<T::Node>,
+pub(super) struct MatcherSessionService<'a, Owner, T>
+where
+    Owner: MatcherServicePort,
+    T: SyntaxTreeServicePort,
+{
+    /// Instrumentation kit for timing and leaf measurement.
+    pub(super) instruments: &'a Owner::Kit,
+    /// Borrowed syntax tree for structural navigation and fact queries.
+    pub(super) tree: &'a T,
+    /// Reusable per-file VM scratch buffers and caches.
+    pub(super) state: MatcherState<T::Node>,
 }
 
-impl<'a, K: Instruments, Owner: MatcherServicePort<Kit = K>, T: SyntaxTreeServicePort>
-    MatcherSessionService<'a, Owner, T>
+impl<'a, Owner, T> MatcherSessionService<'a, Owner, T>
+where
+    Owner: MatcherServicePort,
+    T: SyntaxTreeServicePort,
 {
-    pub(super) fn new(instruments: &'a K, tree: &'a T) -> Self {
+    /// Construct a per-file matcher session borrowing `instruments` and `tree`.
+    pub(super) fn new(instruments: &'a Owner::Kit, tree: &'a T) -> Self {
         Self {
             instruments,
             tree,
             state: cache::new_state(),
         }
     }
-}
 
-impl<Owner: MatcherServicePort, T: SyntaxTreeServicePort> MatcherSessionService<'_, Owner, T> {
+    /// Capture a monotonic nanosecond timestamp when granular matcher timing is active.
     #[inline]
-    fn stamp(&self, step: &NodeStep<'_, T::Node>) -> TimeStamp {
+    pub(super) fn stamp(&self, step: &NodeStep<'_, T::Node>) -> TimeStamp {
         match step.timing {
             MatcherTiming::Active(_) => TimeStamp::Recorded(Nanos(self.instruments.now_ns())),
             MatcherTiming::Unobserved => TimeStamp::Unobserved,
@@ -81,22 +99,26 @@ impl<Owner: MatcherServicePort, T: SyntaxTreeServicePort> MatcherSessionService<
     }
 }
 
-impl<'a, Owner: MatcherServicePort, T: SyntaxTreeServicePort> From<(&'a Owner, &'a T)>
-    for MatcherSessionService<'a, Owner, T>
+impl<'a, Owner, T> From<(&'a Owner, &'a T)> for MatcherSessionService<'a, Owner, T>
+where
+    Owner: MatcherServicePort,
+    T: SyntaxTreeServicePort,
 {
     fn from((owner, tree): (&'a Owner, &'a T)) -> Self {
         Self::new(owner.kit(), tree)
     }
 }
 
-impl<Owner: MatcherServicePort, T: SyntaxTreeServicePort> MatcherSessionServicePort<T::Node>
-    for MatcherSessionService<'_, Owner, T>
+impl<Owner, T> MatcherSessionServicePort<T::Node> for MatcherSessionService<'_, Owner, T>
+where
+    Owner: MatcherServicePort,
+    T: SyntaxTreeServicePort,
 {
     #[inline]
-    fn begin_node(&mut self, node: T::Node, cache_mode: RootTokenCache) {
+    fn begin_node(&mut self, node: T::Node, cache_root_tokens: RootTokenCache) {
         self.state.root_node = RootNode::Bound(node);
-        self.state.root_tokens_valid = Flag::Lowered;
-        self.state.cache_root_tokens = cache_mode;
+        self.state.root_tokens_state = RootTokenState::Empty;
+        self.state.cache_root_tokens = cache_root_tokens;
     }
 
     #[inline]
@@ -116,7 +138,7 @@ impl<Owner: MatcherServicePort, T: SyntaxTreeServicePort> MatcherSessionServiceP
                 facts,
                 fi: UNRESOLVED_FI,
             };
-            self.run_vm(step, cid, root_cand, clause, hits)
+            dispatch::run_vm(self, step, cid, root_cand, clause, hits)
         })
     }
 
@@ -125,21 +147,19 @@ impl<Owner: MatcherServicePort, T: SyntaxTreeServicePort> MatcherSessionServiceP
         &mut self,
         step: &mut NodeStep<'_, T::Node>,
         cid: ClauseId,
-        owner: AncestorFrame<T::Node>,
-        token: SyntaxToken,
-        fi: Count,
+        anchor: TokenRootAnchor<T::Node>,
         clause: &CompiledClause,
         hits: &mut Vec<StructuralHit<T::Node>>,
     ) -> Result<(), WalkError> {
         let instruments = self.instruments;
         instruments.measure_leaf(PointName::from(module_path!()), || {
             let root_cand = Cand::Token {
-                owner,
-                token,
-                fi,
-                pos: fi,
+                owner: anchor.owner,
+                token: anchor.token,
+                fi: anchor.field_index,
+                pos: anchor.field_index,
             };
-            self.run_vm(step, cid, root_cand, clause, hits)
+            dispatch::run_vm(self, step, cid, root_cand, clause, hits)
         })
     }
 }

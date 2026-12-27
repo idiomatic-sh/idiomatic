@@ -122,7 +122,7 @@ fn expansion_names_start_with_an_empty_symbol_table() {
     assert_eq!(
         roles
             .names
-            .name_count(&crate::author::concepts::symbol_table::types::Symbols::default()),
+            .name_count(&crate::author::concepts::symbol_table::types::Symbols::empty()),
         ryo_table::table::types::Count::from(0_usize)
     );
 }

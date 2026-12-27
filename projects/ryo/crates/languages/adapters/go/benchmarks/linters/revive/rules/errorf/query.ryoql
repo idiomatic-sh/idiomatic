@@ -1,9 +1,13 @@
 match call: "call-expression" {
-    function: outer: "selector-expression",
+    function: outer: "selector-expression" {
+        field: f1: "field-identifier" where f1.text = "New"
+    },
     arguments: "argument-list" {
         count(has _) = 1,
         has "call-expression" {
-            function: inner: "selector-expression"
+            function: inner: "selector-expression" {
+                field: f2: "field-identifier" where f2.text = "Sprintf"
+            }
         }
     }
 } where outer.qualified_name in ["errors.New", "github.com/pkg/errors.New"]

@@ -1,5 +1,11 @@
 match c: call {
-    func: f: name | attribute
+    func: f: name | attribute,
+    not exists ancestor outside(
+        "function-def" | "async-function-def" | "class-def" |
+        delete | assign | "type-alias" | "aug-assign" | "ann-assign" |
+        for | "async-for" | while | if | match | raise | try | "try-star" |
+        assert | import | "import-from" | global | nonlocal | expr | pass | break | continue
+    ) return | with | "async-with"
 } where f.qualified_name in [
     "builtins.open", "bz2.open", "codecs.open", "dbm.open", "gzip.open",
     "tarfile.open", "shelve.open", "tokenize.open", "wave.open",
@@ -15,21 +21,18 @@ match c: call {
         value: call {
             func: cf: name | attribute
         }
-    }
-} where ((f.static_name = "open" and cf.qualified_name in ["pathlib.Path", "zipfile.ZipFile", "lzma.LZMAFile"])
-  or (cf.qualified_name = "tarfile.TarFile" and f.static_name in ["open", "taropen", "gzopen", "bz2open", "xzopen"]));
-emit f suppress comments("SIM115") from "python/ruff/noqa-directives";
-
-match c: call {
-    func: f: name | attribute,
-    ancestor outside(
+    },
+    not exists ancestor outside(
         "function-def" | "async-function-def" | "class-def" |
         delete | assign | "type-alias" | "aug-assign" | "ann-assign" |
         for | "async-for" | while | if | match | raise | try | "try-star" |
         assert | import | "import-from" | global | nonlocal | expr | pass | break | continue
     ) return | with | "async-with"
-};
-exclude f;
+} where f.static_name in ["open", "taropen", "gzopen", "bz2open", "xzopen"]
+  and cf.qualified_name in ["pathlib.Path", "zipfile.ZipFile", "lzma.LZMAFile", "tarfile.TarFile"]
+  and ((f.static_name = "open" and cf.qualified_name in ["pathlib.Path", "zipfile.ZipFile", "lzma.LZMAFile"])
+  or (cf.qualified_name = "tarfile.TarFile" and f.static_name in ["open", "taropen", "gzopen", "bz2open", "xzopen"]));
+emit f suppress comments("SIM115") from "python/ruff/noqa-directives";
 
 match c: call {
     func: f: name | attribute,

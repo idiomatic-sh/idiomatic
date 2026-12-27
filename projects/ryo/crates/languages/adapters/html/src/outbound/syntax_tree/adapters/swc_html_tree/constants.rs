@@ -12,6 +12,9 @@ pub(super) const CHILD_VEC_INIT_CAP: usize = 16_usize;
 /// Maximum recorded token capacity retained in worker-local storage across files.
 pub(super) const RETAIN_TOKEN_CAP: usize = 4_096_usize;
 
+/// Source byte threshold above which `hstr` thread-local atom GC runs after dropping a DOM.
+pub(super) const ATOM_GC_THRESHOLD_BYTES: usize = 65_536_usize;
+
 /// Decimal radix reported for numeric HTML attribute values.
 pub(super) const DECIMAL_RADIX: i64 = 10_i64;
 

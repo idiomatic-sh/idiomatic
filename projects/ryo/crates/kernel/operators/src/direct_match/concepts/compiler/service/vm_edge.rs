@@ -1,361 +1,528 @@
 //! Edge axis instruction emission for `VmBuilder`.
 
-use super::super::types::{
-    ExportCaps, ProvenEdges, ProvenFacts, TokenScopeNeed, VmBuilder, VmReg, VmRootStep,
+use super::super::types::{ExportCaps, TokenScopeNeed, VmBuilder, VmReg, VmRootStep};
+use super::vm::{EmitProven, EmitShapeCtx};
+use super::{classify, shape, trie_select, vm_analysis};
+use crate::direct_match::concepts::vm_ir::ops::{
+    ChildAxisData, DescAxisData, NodeAxisData, SemanticEdgeData, SibAxisData, VmOp,
 };
-use super::{classify, shape, vm_analysis};
 use crate::direct_match::concepts::vm_ir::schema::{
-    AncScope, CacheMode, CapturePattern, ChildAxisData, DescAxisData, FieldScope, InlineKindsMatch,
-    KeyOrigin, KindFilter, NeedleSlot, NodeAxisData, SemanticEdgeData, SibAxisData, SibPosFilter,
-    SlotTarget, TokScope, VmOp,
+    AncScope, AxisExec, CapturePattern, EdgeId, FieldScope, InlineKindsMatch, KeyOrigin,
+    KindFilter, NeedleSlot, SibPosFilter, SlotTarget, TokScope,
 };
 use crate::direct_match::errors::DirectCompileError;
-use crate::direct_match::schema::{CompiledEdge, MAX_VM_REGS};
+use crate::direct_match::schema::internal::{CompiledEdge, CompiledShape, MAX_VM_REGS};
 use ryo_language::walk::concepts::syntax_tree::schema::{SemanticEdge, TokenSelection};
 use ryo_language::{Count, FieldCode, Flag, KindBits};
 use ryo_plan::pattern_plan::types::{
-    CaptureMode, EdgeKey, EdgePath, MatchElement, Navigation, Seal,
+    CaptureMode, EdgeKey, EdgePath, MatchElement, MatchProperty, Navigation, Seal,
 };
+use std::collections::BTreeSet;
 
-impl VmBuilder {
-    pub(super) fn emit_edge(
-        &mut self,
-        edge: &CompiledEdge,
-        src: VmReg,
-        next_reg: &mut VmReg,
-        export_caps: ExportCaps,
-        slots_so_far: &mut Count,
-    ) -> Result<(), DirectCompileError> {
-        let dst = *next_reg;
-        if usize::from(dst.0) >= MAX_VM_REGS {
-            return Err(DirectCompileError::InvalidCapture);
-        }
-        let target = &edge.target;
-        let sub_export = if export_caps == ExportCaps::Export
-            && classify::bind_seal(edge.seal) == Flag::Raised
-            && target.has_captures == Flag::Raised
-        {
-            ExportCaps::Export
-        } else {
-            ExportCaps::Probe
+/// Returns `Flag::Raised` if `shape` positively binds at least one slot in `live_slots`.
+fn shape_binds_live_slot(root: &CompiledShape, live_slots: &BTreeSet<Count>) -> Flag {
+    let mut stack = vec![root];
+    while let Some(shape) = stack.pop() {
+        let here = match shape.capture {
+            CaptureMode::Project => live_slots.contains(&Count(0)),
+            CaptureMode::Operand(slot) => live_slots.contains(&slot),
+            CaptureMode::Local => false,
         };
-        let mut child_next_reg = VmReg(
-            dst.0
-                .checked_add(1)
-                .ok_or(DirectCompileError::InvalidCapture)?,
+        if here {
+            return Flag::Raised;
+        }
+        stack.extend(
+            shape
+                .edges
+                .iter()
+                .filter(|edge| classify::bind_seal(edge.seal) == Flag::Raised)
+                .map(|edge| &edge.target),
         );
-        let keyed = !matches!(edge.key, EdgeKey::Unkeyed);
-        let exec = vm_analysis::resolve_axis_exec(edge.seal, sub_export);
-        let kinds = KindFilter::from((target.kinds.as_ref(), target.kind_mask));
-        let tok_scope = match vm_analysis::token_scope_need(target) {
-            TokenScopeNeed::All => TokScope::All,
-            TokenScopeNeed::SignificantOnly => TokScope::SignificantOnly,
-            TokenScopeNeed::Filtered => match target.kind_mask {
-                TokenSelection::All => TokScope::All,
-                TokenSelection::SignificantOnly => TokScope::SignificantOnly,
-                TokenSelection::Only(m) => TokScope::Filtered(Box::new(m)),
-            },
-        };
-        let pos_filter = match (target.requires_after, target.requires_before) {
-            (Flag::Lowered, Flag::Lowered) => SibPosFilter::Any,
-            (Flag::Raised, Flag::Lowered) => SibPosFilter::NeedsPrev,
-            (Flag::Lowered, Flag::Raised) => SibPosFilter::NeedsNext,
-            (Flag::Raised, Flag::Raised) => SibPosFilter::NeedsBoth,
-        };
-        let push_anc = if self.track_anc_all == Flag::Raised || target.needs_parent == Flag::Raised {
-            AncScope::Track
-        } else {
-            AncScope::None
-        };
-        let sub_anc = if self.track_anc_all == Flag::Raised
-            || vm_analysis::shape_needs_anc(target) == Flag::Raised
-        {
-            AncScope::Track
-        } else {
-            AncScope::None
-        };
-
-        let op_idx = self.ops.len();
-        let src_u8 = src.0;
-        let dst_u8 = dst.0;
-        let placeholder = match edge.navigation {
-            Navigation::Field(_) | Navigation::Child
-                if keyed
-                    && target.element == MatchElement::Node
-                    && matches!(edge.through, EdgePath::Direct)
-                    && pos_filter == SibPosFilter::Any
-                    && target.field_index_tests.is_empty() =>
-            {
-                let origin = match edge.key {
-                    EdgeKey::Equal { sibling, .. }
-                        if matches!(target.capture_pattern, CapturePattern::Whole)
-                            && match target.capture {
-                                CaptureMode::Project => sibling == Count(0),
-                                CaptureMode::Operand(s) => sibling == s,
-                                CaptureMode::Local => false,
-                            } =>
-                    {
-                        KeyOrigin::Root
-                    }
-                    _ => KeyOrigin::Nested,
-                };
-                let cache = if vm_analysis::shape_has_key(target) == Flag::Lowered {
-                    CacheMode::Cacheable
-                } else {
-                    CacheMode::Uncached
-                };
-                VmOp::SiblingAxis(Box::new(SibAxisData {
-                    src: src_u8,
-                    dst: dst_u8,
-                    sub_len: 0,
-                    edge_id: edge.id,
-                    nav: edge.navigation,
-                    element: target.element,
-                    kinds,
-                    key_mode: classify::resolve_sib_key(edge.key, origin, cache),
-                    order_guard: edge.order_guard,
-                    exec,
-                    anc: push_anc,
-                }))
-            }
-            Navigation::Field(field)
-                if target.element == MatchElement::Node
-                    && matches!(edge.through, EdgePath::Direct)
-                    && pos_filter == SibPosFilter::Any =>
-            {
-                if let InlineKindsMatch::Inline(inline_k) = InlineKindsMatch::from(&kinds) {
-                    VmOp::FieldNode {
-                        src: src_u8,
-                        dst: dst_u8,
-                        field,
-                        kinds: inline_k,
-                        sub_len: 0,
-                        exec,
-                        anc: push_anc,
-                    }
-                } else {
-                    VmOp::FieldNodeMulti(Box::new(NodeAxisData {
-                        src: src_u8,
-                        dst: dst_u8,
-                        sub_len: 0,
-                        field,
-                        kinds,
-                        stops: Box::new([]),
-                        exec,
-                        anc: push_anc,
-                    }))
-                }
-            }
-            Navigation::Field(field) => VmOp::ChildAxis(Box::new(ChildAxisData {
-                src: src_u8,
-                dst: dst_u8,
-                sub_len: 0,
-                field: FieldScope::Field(field),
-                element: target.element,
-                kinds,
-                tok_scope,
-                through: shape::compile_child_through(&edge.through)?,
-                pos_filter,
-                exec,
-                anc: push_anc,
-            })),
-            Navigation::Child => VmOp::ChildAxis(Box::new(ChildAxisData {
-                src: src_u8,
-                dst: dst_u8,
-                sub_len: 0,
-                field: FieldScope::Any,
-                element: target.element,
-                kinds,
-                tok_scope,
-                through: shape::compile_child_through(&edge.through)?,
-                pos_filter,
-                exec,
-                anc: push_anc,
-            })),
-            Navigation::Declaration | Navigation::Shadowed => {
-                let edge = if edge.navigation == Navigation::Declaration {
-                    SemanticEdge::Declaration
-                } else {
-                    SemanticEdge::Shadowed
-                };
-                VmOp::SemanticEdge(Box::new(SemanticEdgeData {
-                    src: src_u8,
-                    dst: dst_u8,
-                    sub_len: 0,
-                    edge,
-                    kinds,
-                    exec,
-                    anc: sub_anc,
-                }))
-            }
-            Navigation::Parent => {
-                if let InlineKindsMatch::Inline(inline_k) = InlineKindsMatch::from(&kinds) {
-                    VmOp::ParentNode {
-                        src: src_u8,
-                        dst: dst_u8,
-                        kinds: inline_k,
-                        sub_len: 0,
-                        exec,
-                        anc: sub_anc,
-                    }
-                } else {
-                    VmOp::ParentNodeMulti(Box::new(NodeAxisData {
-                        src: src_u8,
-                        dst: dst_u8,
-                        sub_len: 0,
-                        field: FieldCode(0),
-                        kinds,
-                        stops: Box::new([]),
-                        exec,
-                        anc: sub_anc,
-                    }))
-                }
-            }
-            Navigation::Nearest => {
-                let stops: Box<[KindBits]> = match &edge.through {
-                    EdgePath::Outside(ks) => ks.as_slice().into(),
-                    _ => Box::new([]),
-                };
-                VmOp::NearestNode(Box::new(NodeAxisData {
-                    src: src_u8,
-                    dst: dst_u8,
-                    sub_len: 0,
-                    field: FieldCode(0),
-                    kinds,
-                    stops,
-                    exec,
-                    anc: sub_anc,
-                }))
-            }
-            Navigation::Ancestor => {
-                let stops: Box<[KindBits]> = match &edge.through {
-                    EdgePath::Outside(ks) => ks.as_slice().into(),
-                    _ => Box::new([]),
-                };
-                VmOp::AncestorNode(Box::new(NodeAxisData {
-                    src: src_u8,
-                    dst: dst_u8,
-                    sub_len: 0,
-                    field: FieldCode(0),
-                    kinds,
-                    stops,
-                    exec,
-                    anc: sub_anc,
-                }))
-            }
-            Navigation::Descendant => {
-                let stops: Box<[KindBits]> = match &edge.through {
-                    EdgePath::Outside(ks) => ks.as_slice().into(),
-                    _ => Box::new([]),
-                };
-                let needles_idx = if target.required_needles.is_empty() {
-                    NeedleSlot::Absent
-                } else {
-                    let idx = u16::try_from(self.needles.len())
-                        .map_err(|_| DirectCompileError::InvalidCapture)?;
-                    self.needles.push(target.required_needles.clone());
-                    NeedleSlot::At(idx)
-                };
-                let dyn_needle_slot = if !matches!(edge.seal, Seal::Absent | Seal::Count(Count(0)))
-                {
-                    vm_analysis::find_dyn_text_needle(target)
-                } else {
-                    SlotTarget::Absent
-                };
-                VmOp::DescendantAxis(Box::new(DescAxisData {
-                    src: src_u8,
-                    dst: dst_u8,
-                    sub_len: 0,
-                    element: target.element,
-                    kinds,
-                    tok_scope,
-                    stops,
-                    skip_mask: Box::new(edge.skip_descend_mask),
-                    needles_idx,
-                    dyn_needle_slot,
-                    exec,
-                }))
-            }
-            Navigation::After
-            | Navigation::Before
-            | Navigation::Prev
-            | Navigation::Prior
-            | Navigation::Next
-            | Navigation::Leading => {
-                let origin = match edge.key {
-                    EdgeKey::Equal { sibling, .. }
-                        if matches!(target.capture_pattern, CapturePattern::Whole)
-                            && match target.capture {
-                                CaptureMode::Project => sibling == Count(0),
-                                CaptureMode::Operand(s) => sibling == s,
-                                CaptureMode::Local => false,
-                            } =>
-                    {
-                        KeyOrigin::Root
-                    }
-                    _ => KeyOrigin::Nested,
-                };
-                let cache = if vm_analysis::shape_has_key(target) == Flag::Lowered {
-                    CacheMode::Cacheable
-                } else {
-                    CacheMode::Uncached
-                };
-                VmOp::SiblingAxis(Box::new(SibAxisData {
-                    src: src_u8,
-                    dst: dst_u8,
-                    sub_len: 0,
-                    edge_id: edge.id,
-                    nav: edge.navigation,
-                    element: target.element,
-                    kinds,
-                    key_mode: classify::resolve_sib_key(edge.key, origin, cache),
-                    order_guard: edge.order_guard,
-                    exec,
-                    anc: AncScope::None,
-                }))
-            }
-        };
-        self.ops.push(placeholder);
-
-        let before_max = self.max_slots;
-        let child_export = if sub_export == ExportCaps::Export || keyed {
-            ExportCaps::Export
-        } else {
-            ExportCaps::Probe
-        };
-        self.emit_shape(
-            target,
-            dst,
-            &mut child_next_reg,
-            VmRootStep::Nested,
-            child_export,
-            *slots_so_far,
-            Flag::Lowered,
-            ProvenFacts::default(),
-            ProvenEdges::default(),
-        )?;
-        if sub_export == ExportCaps::Export {
-            *next_reg = child_next_reg;
-            *slots_so_far = Count(self.max_slots.0.max(before_max.0));
-        }
-        self.ops.push(VmOp::EndSub);
-
-        let sub_len = u16::try_from(self.ops.len() - op_idx)
-            .map_err(|_| DirectCompileError::InvalidCapture)?;
-        match &mut self.ops[op_idx] {
-            VmOp::FieldNode { sub_len: l, .. } | VmOp::ParentNode { sub_len: l, .. } => {
-                *l = sub_len;
-            }
-            VmOp::FieldNodeMulti(d)
-            | VmOp::ParentNodeMulti(d)
-            | VmOp::NearestNode(d)
-            | VmOp::AncestorNode(d) => d.sub_len = sub_len,
-            VmOp::SemanticEdge(d) => d.sub_len = sub_len,
-            VmOp::ChildAxis(d) => d.sub_len = sub_len,
-            VmOp::DescendantAxis(d) => d.sub_len = sub_len,
-            VmOp::SiblingAxis(d) => d.sub_len = sub_len,
-            _ => {}
-        }
-        Ok(())
     }
+    Flag::Lowered
+}
+
+/// Shared per-edge lowering metadata passed across axis builders.
+struct EdgeEmitSpec {
+    /// Source register index.
+    src: VmReg,
+    /// Destination register index.
+    dst: VmReg,
+    /// Execution mode resolved from seal and export capabilities.
+    exec: AxisExec,
+    /// Whether child captures are exported or probed only.
+    sub_export: ExportCaps,
+    /// Compiled target kind filter.
+    kinds: KindFilter,
+    /// Token visibility scope for the target.
+    tok_scope: TokScope,
+    /// Required sibling-position guard for the target.
+    pos_filter: SibPosFilter,
+    /// Whether this axis pushes the current node onto the ancestor stack.
+    push_anc: AncScope,
+    /// Whether upward or semantic axes track ancestor pointers.
+    sub_anc: AncScope,
+}
+
+/// Extracts stop kinds from an `EdgePath`, returning an empty slice for non-`Outside` paths.
+fn edge_stops(through: &EdgePath) -> Box<[KindBits]> {
+    match through {
+        EdgePath::Outside(kinds) => kinds.as_slice().into(),
+        EdgePath::Direct | EdgePath::Through(_) | EdgePath::ThroughAny(_) => Box::new([]),
+    }
+}
+
+/// Resolves whether a keyed edge compares against the root capture or a nested capture.
+const fn resolve_key_origin(edge_key: EdgeKey, target: &CompiledShape) -> KeyOrigin {
+    match edge_key {
+        EdgeKey::Equal { sibling, .. }
+            if matches!(target.capture_pattern, CapturePattern::Whole)
+                && match target.capture {
+                    CaptureMode::Project => sibling.0 == 0,
+                    CaptureMode::Operand(slot) => sibling.0 == slot.0,
+                    CaptureMode::Local => false,
+                } =>
+        {
+            KeyOrigin::Root
+        }
+        EdgeKey::Unkeyed | EdgeKey::Equal { .. } => KeyOrigin::Nested,
+    }
+}
+
+/// Returns the memoization edge identifier for probe-only ancestor/nearest/parent axes.
+fn ancestor_memo_id(edge: &CompiledEdge, exec: AxisExec) -> EdgeId {
+    let allow_empty_target = matches!(edge.navigation, Navigation::Ancestor | Navigation::Nearest);
+    if edge.row_independent == Flag::Raised
+        && (allow_empty_target || !edge.target.edges.is_empty())
+        && matches!(exec, AxisExec::ProbeExists | AxisExec::ProbeAbsent)
+    {
+        edge.id
+    } else {
+        EdgeId(0)
+    }
+}
+
+/// Builds a `VmOp::SiblingAxis` instruction for keyed child/field or sibling axes.
+fn build_sibling_op(edge: &CompiledEdge, spec: EdgeEmitSpec, anc: AncScope) -> VmOp {
+    let target = &edge.target;
+    let origin = resolve_key_origin(edge.key, target);
+    let cache_scope = if vm_analysis::edge_target_is_cacheable(target) == Flag::Raised {
+        AncScope::Track
+    } else {
+        AncScope::None
+    };
+    VmOp::SiblingAxis(Box::new(SibAxisData {
+        src: spec.src.0,
+        dst: spec.dst.0,
+        sub_len: 0,
+        edge_id: edge.id,
+        nav: edge.navigation,
+        element: target.element,
+        kinds: spec.kinds,
+        key_mode: classify::resolve_sib_key(edge.key, origin, cache_scope),
+        order_guard: edge.order_guard,
+        exec: spec.exec,
+        anc,
+    }))
+}
+
+/// Builds a `VmOp::DescendantAxis` instruction with needle, bound, and flat-token flags.
+fn build_descendant_op(
+    builder: &mut VmBuilder,
+    edge: &CompiledEdge,
+    spec: EdgeEmitSpec,
+) -> Result<VmOp, DirectCompileError> {
+    let target = &edge.target;
+    let stops = edge_stops(&edge.through);
+    let needles_idx = if target.required_needles.is_empty() {
+        NeedleSlot::Absent
+    } else {
+        let idx = u16::try_from(builder.needles.len())
+            .ok()
+            .ok_or(DirectCompileError::InvalidCapture)?;
+        builder
+            .needles
+            .push(target.required_needles.iter().cloned().collect());
+        NeedleSlot::At(idx)
+    };
+    let dyn_needle_slot = if matches!(edge.seal, Seal::Absent | Seal::Count(Count(0))) {
+        SlotTarget::Absent
+    } else {
+        vm_analysis::find_dyn_text_needle(target)
+    };
+    let (min_bound, max_bound) = vm_analysis::find_desc_bounds(target);
+    let export_slot_ok = match spec.sub_export {
+        ExportCaps::Probe => true,
+        ExportCaps::Export => match target.capture {
+            CaptureMode::Local => true,
+            CaptureMode::Project => (builder.owner_dep_slots & 1) == 0,
+            CaptureMode::Operand(slot) => {
+                slot.0 < 64 && (builder.owner_dep_slots & (1_u64 << slot.0)) == 0
+            }
+        },
+    };
+    let flat_tokens = if target.element == MatchElement::Token
+        && stops.is_empty()
+        && target.edges.is_empty()
+        && target.field_index_tests.is_empty()
+        && target.fact_tests.is_empty()
+        && target.fact_or_tests.is_empty()
+        && target.uses_index == Flag::Lowered
+        && builder.track_anc_all == Flag::Lowered
+        && target.join_tests.iter().all(|join| {
+            !matches!(
+                join.self_prop,
+                MatchProperty::Fact(_) | MatchProperty::FieldIndex | MatchProperty::Op
+            )
+        })
+        && export_slot_ok
+    {
+        Flag::Raised
+    } else {
+        Flag::Lowered
+    };
+    Ok(VmOp::DescendantAxis(Box::new(DescAxisData {
+        src: spec.src.0,
+        dst: spec.dst.0,
+        sub_len: 0,
+        element: target.element,
+        kinds: spec.kinds,
+        tok_scope: spec.tok_scope,
+        stops,
+        skip_mask: Box::new(edge.skip_descend_mask),
+        needles_idx,
+        dyn_needle_slot,
+        min_bound,
+        max_bound,
+        flat_tokens,
+        exec: spec.exec,
+    })))
+}
+
+/// Builds a `VmOp::FieldNode` or `VmOp::FieldNodeMulti` instruction for direct node-only fields.
+fn build_direct_field_op(field: FieldCode, spec: EdgeEmitSpec) -> VmOp {
+    if let InlineKindsMatch::Inline(inline_k) = InlineKindsMatch::from(&spec.kinds) {
+        VmOp::FieldNode {
+            src: spec.src.0,
+            dst: spec.dst.0,
+            field,
+            kinds: inline_k,
+            sub_len: 0,
+            exec: spec.exec,
+            anc: spec.push_anc,
+        }
+    } else {
+        VmOp::FieldNodeMulti(Box::new(NodeAxisData {
+            src: spec.src.0,
+            dst: spec.dst.0,
+            sub_len: 0,
+            memo_id: EdgeId(0),
+            field,
+            kinds: spec.kinds,
+            stops: Box::new([]),
+            exec: spec.exec,
+            anc: spec.push_anc,
+        }))
+    }
+}
+
+/// Builds a `VmOp::ChildAxis` instruction for `Field` or `Child` navigation.
+fn build_child_axis_op(
+    edge: &CompiledEdge,
+    field: FieldScope,
+    spec: EdgeEmitSpec,
+) -> Result<VmOp, DirectCompileError> {
+    Ok(VmOp::ChildAxis(Box::new(ChildAxisData {
+        src: spec.src.0,
+        dst: spec.dst.0,
+        sub_len: 0,
+        field,
+        element: edge.target.element,
+        kinds: spec.kinds,
+        tok_scope: spec.tok_scope,
+        through: shape::compile_child_through(&edge.through)?,
+        pos_filter: spec.pos_filter,
+        exec: spec.exec,
+        anc: spec.push_anc,
+    })))
+}
+
+/// Builds a `VmOp::ParentNode` or `VmOp::ParentNodeMulti` instruction.
+fn build_parent_op(edge: &CompiledEdge, spec: EdgeEmitSpec) -> VmOp {
+    let memo_id = ancestor_memo_id(edge, spec.exec);
+    if memo_id == EdgeId(0)
+        && let InlineKindsMatch::Inline(inline_k) = InlineKindsMatch::from(&spec.kinds)
+    {
+        VmOp::ParentNode {
+            src: spec.src.0,
+            dst: spec.dst.0,
+            kinds: inline_k,
+            sub_len: 0,
+            exec: spec.exec,
+            anc: spec.sub_anc,
+        }
+    } else {
+        VmOp::ParentNodeMulti(Box::new(NodeAxisData {
+            src: spec.src.0,
+            dst: spec.dst.0,
+            sub_len: 0,
+            memo_id,
+            field: FieldCode(0),
+            kinds: spec.kinds,
+            stops: Box::new([]),
+            exec: spec.exec,
+            anc: spec.sub_anc,
+        }))
+    }
+}
+
+/// Builds the placeholder VM instruction for a single navigation edge.
+fn build_edge_op(
+    builder: &mut VmBuilder,
+    edge: &CompiledEdge,
+    spec: EdgeEmitSpec,
+) -> Result<VmOp, DirectCompileError> {
+    let target = &edge.target;
+    let target_is_node_only =
+        trie_select::is_node_only_target(target, builder.node_kinds) == Flag::Raised;
+    let op = match edge.navigation {
+        Navigation::Field(_) | Navigation::Child
+            if !matches!(edge.key, EdgeKey::Unkeyed)
+                && target_is_node_only
+                && matches!(edge.through, EdgePath::Direct)
+                && spec.pos_filter == SibPosFilter::Any
+                && target.field_index_tests.is_empty() =>
+        {
+            let anc = spec.push_anc;
+            build_sibling_op(edge, spec, anc)
+        }
+        Navigation::Field(field)
+            if target_is_node_only
+                && matches!(edge.through, EdgePath::Direct)
+                && spec.pos_filter == SibPosFilter::Any =>
+        {
+            build_direct_field_op(field, spec)
+        }
+        Navigation::Field(field) => build_child_axis_op(edge, FieldScope::Field(field), spec)?,
+        Navigation::Child => build_child_axis_op(edge, FieldScope::Any, spec)?,
+        Navigation::Declaration | Navigation::Shadowed => {
+            let sem_edge = if edge.navigation == Navigation::Declaration {
+                SemanticEdge::Declaration
+            } else {
+                SemanticEdge::Shadowed
+            };
+            let memo_id = if edge.row_independent == Flag::Raised && !target.edges.is_empty() {
+                edge.id
+            } else {
+                EdgeId(0)
+            };
+            VmOp::SemanticEdge(Box::new(SemanticEdgeData {
+                src: spec.src.0,
+                dst: spec.dst.0,
+                sub_len: 0,
+                memo_id,
+                edge: sem_edge,
+                kinds: spec.kinds,
+                exec: spec.exec,
+                anc: spec.sub_anc,
+            }))
+        }
+        Navigation::Parent => build_parent_op(edge, spec),
+        Navigation::Nearest => VmOp::NearestNode(Box::new(NodeAxisData {
+            src: spec.src.0,
+            dst: spec.dst.0,
+            sub_len: 0,
+            memo_id: ancestor_memo_id(edge, spec.exec),
+            field: FieldCode(0),
+            kinds: spec.kinds,
+            stops: edge_stops(&edge.through),
+            exec: spec.exec,
+            anc: spec.sub_anc,
+        })),
+        Navigation::Ancestor => VmOp::AncestorNode(Box::new(NodeAxisData {
+            src: spec.src.0,
+            dst: spec.dst.0,
+            sub_len: 0,
+            memo_id: ancestor_memo_id(edge, spec.exec),
+            field: FieldCode(0),
+            kinds: spec.kinds,
+            stops: edge_stops(&edge.through),
+            exec: spec.exec,
+            anc: spec.sub_anc,
+        })),
+        Navigation::Descendant => build_descendant_op(builder, edge, spec)?,
+        Navigation::After
+        | Navigation::Before
+        | Navigation::Prev
+        | Navigation::Prior
+        | Navigation::Next
+        | Navigation::Leading => build_sibling_op(edge, spec, AncScope::None),
+    };
+    Ok(op)
+}
+
+/// Patches the sub-program length of the axis instruction emitted at `op_idx`.
+fn patch_sub_len(ops: &mut [VmOp], op_idx: usize) -> Result<(), DirectCompileError> {
+    let sub_len = u16::try_from(ops.len().saturating_sub(op_idx))
+        .ok()
+        .ok_or(DirectCompileError::InvalidCapture)?;
+    let Some(op_slot) = ops.get_mut(op_idx) else {
+        return Err(DirectCompileError::InvalidCapture);
+    };
+    match op_slot {
+        VmOp::FieldNode {
+            sub_len: len_slot, ..
+        }
+        | VmOp::ParentNode {
+            sub_len: len_slot, ..
+        } => {
+            *len_slot = sub_len;
+        }
+        VmOp::FieldNodeMulti(data)
+        | VmOp::ParentNodeMulti(data)
+        | VmOp::NearestNode(data)
+        | VmOp::AncestorNode(data) => data.sub_len = sub_len,
+        VmOp::SemanticEdge(data) => data.sub_len = sub_len,
+        VmOp::ChildAxis(data) => data.sub_len = sub_len,
+        VmOp::DescendantAxis(data) => data.sub_len = sub_len,
+        VmOp::SiblingAxis(data) => data.sub_len = sub_len,
+        VmOp::CaptureWhole { .. }
+        | VmOp::CapturePattern { .. }
+        | VmOp::CheckPrefix { .. }
+        | VmOp::ExcludePrefix { .. }
+        | VmOp::CheckFactNum { .. }
+        | VmOp::CheckFactBytes { .. }
+        | VmOp::CheckFact { .. }
+        | VmOp::CheckFactOr { .. }
+        | VmOp::CheckFieldIndex { .. }
+        | VmOp::CheckTag { .. }
+        | VmOp::CheckOp { .. }
+        | VmOp::CheckSource { .. }
+        | VmOp::CheckLine { .. }
+        | VmOp::CheckRegex { .. }
+        | VmOp::CheckJoin { .. }
+        | VmOp::CheckTupleSet(_)
+        | VmOp::EndSub
+        | VmOp::Emit => {}
+    }
+    Ok(())
+}
+
+/// Resolves the runtime token visibility scope required by `target`.
+fn resolve_target_tok_scope(target: &CompiledShape) -> TokScope {
+    match vm_analysis::token_scope_need(target) {
+        TokenScopeNeed::All => TokScope::All,
+        TokenScopeNeed::SignificantOnly => TokScope::SignificantOnly,
+        TokenScopeNeed::Filtered => match target.kind_mask {
+            TokenSelection::All => TokScope::All,
+            TokenSelection::SignificantOnly => TokScope::SignificantOnly,
+            TokenSelection::Only(mask) => TokScope::Filtered(Box::new(mask)),
+        },
+    }
+}
+
+/// Emits a navigation axis instruction, its nested target sub-program, and closing `EndSub`.
+pub(super) fn emit_edge(
+    builder: &mut VmBuilder,
+    edge: &mut CompiledEdge,
+    src: VmReg,
+    next_reg: &mut VmReg,
+    export_caps: ExportCaps,
+    slots_so_far: &mut Count,
+) -> Result<(), DirectCompileError> {
+    let dst = *next_reg;
+    if usize::from(dst.0) >= MAX_VM_REGS {
+        return Err(DirectCompileError::InvalidCapture);
+    }
+    let target = &edge.target;
+    let sub_export = if export_caps == ExportCaps::Export
+        && classify::bind_seal(edge.seal) == Flag::Raised
+        && target.has_captures == Flag::Raised
+        && shape_binds_live_slot(target, &builder.live_slots) == Flag::Raised
+    {
+        ExportCaps::Export
+    } else {
+        ExportCaps::Probe
+    };
+    let mut child_next_reg = VmReg(
+        dst.0
+            .checked_add(1)
+            .ok_or(DirectCompileError::InvalidCapture)?,
+    );
+    let keyed = if matches!(edge.key, EdgeKey::Unkeyed) {
+        Flag::Lowered
+    } else {
+        Flag::Raised
+    };
+    let exec = vm_analysis::resolve_axis_exec(edge.seal, sub_export)?;
+    let kinds = KindFilter::from((target.kinds.as_ref(), target.kind_mask));
+    let tok_scope = resolve_target_tok_scope(target);
+    let pos_filter = match (target.requires_after, target.requires_before) {
+        (Flag::Lowered, Flag::Lowered) => SibPosFilter::Any,
+        (Flag::Raised, Flag::Lowered) => SibPosFilter::NeedsPrev,
+        (Flag::Lowered, Flag::Raised) => SibPosFilter::NeedsNext,
+        (Flag::Raised, Flag::Raised) => SibPosFilter::NeedsBoth,
+    };
+    let push_anc = if builder.track_anc_all == Flag::Raised || target.needs_parent == Flag::Raised {
+        AncScope::Track
+    } else {
+        AncScope::None
+    };
+    let sub_anc = if builder.track_anc_all == Flag::Raised
+        || vm_analysis::shape_needs_anc(target) == Flag::Raised
+    {
+        AncScope::Track
+    } else {
+        AncScope::None
+    };
+
+    let op_idx = builder.ops.len();
+    let spec = EdgeEmitSpec {
+        src,
+        dst,
+        exec,
+        sub_export,
+        kinds,
+        tok_scope,
+        pos_filter,
+        push_anc,
+        sub_anc,
+    };
+    let placeholder = build_edge_op(builder, edge, spec)?;
+    builder.ops.push(placeholder);
+
+    let before_max = builder.max_slots;
+    let child_export = if sub_export == ExportCaps::Export || keyed == Flag::Raised {
+        ExportCaps::Export
+    } else {
+        ExportCaps::Probe
+    };
+    let child_ctx = EmitShapeCtx {
+        reg: dst,
+        step: VmRootStep::Nested,
+        export_caps: child_export,
+        slots_so_far: *slots_so_far,
+    };
+    let temp_key_slot = match edge.key {
+        EdgeKey::Equal { sibling, .. } if builder.live_slots.insert(sibling) => {
+            SlotTarget::Slot(sibling)
+        }
+        EdgeKey::Unkeyed | EdgeKey::Equal { .. } => SlotTarget::Absent,
+    };
+    let emit_res = builder.emit_shape(
+        &mut edge.target,
+        child_ctx,
+        &mut child_next_reg,
+        EmitProven::NONE,
+    );
+    if let SlotTarget::Slot(sibling) = temp_key_slot {
+        builder.live_slots.retain(|slot| *slot != sibling);
+    }
+    emit_res?;
+    if sub_export == ExportCaps::Export {
+        *next_reg = child_next_reg;
+        *slots_so_far = Count(builder.max_slots.0.max(before_max.0));
+    }
+    builder.ops.push(VmOp::EndSub);
+    patch_sub_len(&mut builder.ops, op_idx)
 }

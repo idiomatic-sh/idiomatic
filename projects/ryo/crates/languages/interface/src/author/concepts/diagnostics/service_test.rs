@@ -69,7 +69,7 @@ fn record_fixture(found: &mut Diagnostics, impact: TreeImpact, message: &str) {
 
 #[test]
 fn reports_are_listed_in_order_and_cleared() {
-    let mut found = Diagnostics::default();
+    let mut found = Diagnostics::empty();
     record_fixture(&mut found, TreeImpact::Preserved, "first");
     record_fixture(&mut found, TreeImpact::Incomplete, "second");
     let listing: Vec<_> = reads::listed_reports(&found).collect();
@@ -104,7 +104,7 @@ fn reports_are_listed_in_order_and_cleared() {
 
 #[test]
 fn completeness_follows_the_impact_of_the_reports() {
-    let mut found = Diagnostics::default();
+    let mut found = Diagnostics::empty();
     assert_eq!(
         incomplete_syntax(&found),
         SyntaxCompleteness::Complete,
@@ -254,7 +254,7 @@ fn diagnostic_batch_preserves_order_and_metadata_and_skips_empty_files() {
 fn check(service: &impl DiagnosticsServicePort, probe: &BatchProbe) {
     let dictionaries = crate::author::types_test::fixture_symbols::new(Off);
     let file = FileId::from(7);
-    let mut words = dictionaries.layer(&FrozenDictionary::default());
+    let mut words = dictionaries.layer(&FrozenDictionary::empty());
     let mut rows = Kept::default();
     let mut tree = crate::author::types_test::fixture_trees::new(Off).empty();
     rows.0.extend(service.write_diagnostics(
@@ -352,7 +352,7 @@ fn count(found: &Diagnostics) -> Count {
 fn diagnostic_batch_counts_only_rows_consumed_before_drop() {
     let kit = Recorder::default();
     let dictionaries = crate::author::types_test::fixture_symbols::new(Off);
-    let mut words = dictionaries.layer(&FrozenDictionary::default());
+    let mut words = dictionaries.layer(&FrozenDictionary::empty());
     let service = super::factory::new(
         kit.clone(),
         dictionaries,

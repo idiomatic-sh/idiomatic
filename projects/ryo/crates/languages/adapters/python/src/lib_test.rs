@@ -8,14 +8,13 @@ use ryo_language::connection::errors::WalkError;
 use ryo_language::walk::concepts::policy::interface::PolicyServicePort;
 use ryo_language::walk::concepts::syntax_stream::schema::{Disposition, SuppressionRequest};
 use ryo_language::walk::concepts::syntax_tree::interface::SyntaxTreeServicePort;
-use ryo_language::walk::concepts::syntax_tree::schema::FlowDemand;
 use ryo_language::walk::concepts::syntax_tree_provider::interface::{
     SyntaxTreeProviderServicePort, SyntaxTreeSessionServicePort as _,
 };
 use ryo_language::walk::concepts::tree_consumer::interface::{
     TreeConsumerServicePort, TreeWalkServicePort,
 };
-use ryo_language::{ByteSpan, NameText, Offset, SuppressionKind, SyntaxAcceptance, TokenDemand};
+use ryo_language::{ByteSpan, NameText, Offset, SuppressionKind, SyntaxAcceptance};
 
 /// Consumer that checks the root node kind of a parsed Python module.
 struct RootConsumer {
@@ -54,10 +53,7 @@ impl<T: SyntaxTreeServicePort> TreeWalkServicePort for RootWalk<'_, T> {
     }
 }
 
-fn open_with<P>(
-    provider: &P,
-    consumer: &mut RootConsumer,
-) -> Result<SyntaxAcceptance, WalkError>
+fn open_with<P>(provider: &P, consumer: &mut RootConsumer) -> Result<SyntaxAcceptance, WalkError>
 where
     P: SyntaxTreeProviderServicePort,
 {
@@ -66,8 +62,6 @@ where
     session.open_tree(
         NameText::from("sample.py"),
         ByteSlice::from(b"def f():\n    return 1\n".as_slice()),
-        TokenDemand::NodesOnly,
-        FlowDemand::Dormant,
     )
 }
 
@@ -92,7 +86,7 @@ where
 
 fn factory_constructs_cloneable_provider_and_parses_module() -> Result<(), WalkError> {
     for settings in [
-        Settings::default(),
+        Settings::latest(),
         Settings::new(PythonTargetVersion::Py312),
     ] {
         let provider = crate::factory::new(QuietKit, settings);
@@ -115,12 +109,12 @@ fn factory_constructs_cloneable_provider_and_parses_module() -> Result<(), WalkE
 }
 
 fn policy_publishes_all_attribute_requests() {
-    let provider = crate::factory::new(QuietKit, Settings::default());
+    let provider = crate::factory::new(QuietKit, Settings::latest());
     assert_eq!(check_policy(&provider), Disposition::Publish);
 }
 
 fn consumer_error_propagates_through_session() -> Result<(), WalkError> {
-    let provider = crate::factory::new(QuietKit, Settings::default());
+    let provider = crate::factory::new(QuietKit, Settings::latest());
     let mut consumer = RootConsumer {
         root_kind: None,
         fail: true,
@@ -179,4 +173,23 @@ fn succeeds() {
 #[test]
 fn refuses() {
     cases::run(CASES, Word::Refuses, subject);
+}
+
+#[test]
+fn provider_invariants() {
+    use ryo_language::walk::concepts::syntax_tree_provider::contract::{
+        ProviderContractSpec, check_provider_invariants,
+    };
+    let provider = crate::factory::new(QuietKit, Settings::latest());
+    check_provider_invariants(
+        &provider,
+        ProviderContractSpec {
+            file: "app.py",
+            tiny: "x = 1\n",
+            prefix: "",
+            unit: "# note\nx = [1, 2, 3]\ny = len(x)\n",
+            separator: "\n",
+            suffix: "",
+        },
+    );
 }

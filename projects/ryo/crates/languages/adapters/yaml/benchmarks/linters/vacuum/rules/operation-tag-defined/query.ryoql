@@ -1,50 +1,112 @@
 pattern pair = "block-mapping-pair" | "flow-pair";
 pattern mapping = "block-mapping" | "flow-mapping";
 
-match tv: "flow-node" | "block-node" {
-    parent "block-sequence-item" { parent "block-sequence" }
-} where tv.qualified_name matches "^/paths/[^/]+/(get|put|post|delete|options|head|patch|trace)/tags/[0-9]+$";
-emit tv;
-
-match tv: "flow-node" {
-    parent "flow-sequence"
-} where tv.qualified_name matches "^/paths/[^/]+/(get|put|post|delete|options|head|patch|trace)/tags/[0-9]+$";
-emit tv;
-
-match tv: "flow-node" | "block-node" {
-    ancestor root_map: @mapping {
-        has gt: @pair {
+match tp: @pair {
+    parent "block-mapping" | "flow-mapping" {
+        parent "block-node" | "flow-node" {
+            parent op_p: "block-mapping-pair" | "flow-pair" {
+                parent "block-mapping" | "flow-mapping" {
+                    parent "block-node" | "flow-node" {
+                        parent "block-mapping-pair" | "flow-pair" {
+                            parent "block-mapping" | "flow-mapping" {
+                                parent "block-node" | "flow-node" {
+                                    parent paths_p: "block-mapping-pair" | "flow-pair" {
+                                        parent "block-mapping" | "flow-mapping" { parent "block-node" | "flow-node" { parent "document" } }
+                                    } where paths_p.static_name = "paths"
+                                }
+                            }
+                        }
+                    }
+                }
+            } where op_p.static_name in ["get", "put", "post", "delete", "options", "head", "patch", "trace"]
+        }
+    },
+    value: "block-node" | "flow-node" {
+        has "block-sequence" {
+            has "block-sequence-item" {
+                has tv: "flow-node" | "block-node"
+            }
+        }
+    },
+    first ancestor "document" { has "block-node" | "flow-node" { has root_map: @mapping {
+        not exists has gt: @pair {
             value: "block-node" {
                 has "block-sequence" {
                     has "block-sequence-item" {
                         has "block-node" | "flow-node" {
                             has @mapping {
-                                has np: @pair { value: nv: "flow-node" | "block-node" } where np.static_name = "name"
+                                has np: @pair { value: nv: "flow-node" | "block-node" where nv.string_decoded = tv.string_decoded } where np.static_name = "name"
                             }
                         }
                     }
                 }
             }
-        } where gt.static_name = "tags"
-    } where root_map.qualified_name = ""
-} where tv.qualified_name matches "^/paths/[^/]+/(get|put|post|delete|options|head|patch|trace)/tags/[0-9]+$"
-  and nv.string_decoded = tv.string_decoded;
-exclude tv;
-
-match tv: "flow-node" | "block-node" {
-    ancestor root_map: @mapping {
-        has gt: @pair {
+        } where gt.static_name = "tags",
+        not exists has gt2: @pair {
             value: "flow-node" {
                 has "flow-sequence" {
                     has "flow-node" {
                         has @mapping {
-                            has np: @pair { value: nv: "flow-node" | "block-node" } where np.static_name = "name"
+                            has np2: @pair { value: nv2: "flow-node" | "block-node" where nv2.string_decoded = tv.string_decoded } where np2.static_name = "name"
                         }
                     }
                 }
             }
-        } where gt.static_name = "tags"
-    } where root_map.qualified_name = ""
-} where tv.qualified_name matches "^/paths/[^/]+/(get|put|post|delete|options|head|patch|trace)/tags/[0-9]+$"
-  and nv.string_decoded = tv.string_decoded;
-exclude tv;
+        } where gt2.static_name = "tags"
+    } } }
+} where tp.static_name = "tags";
+emit tv;
+
+match tp: @pair {
+    parent "block-mapping" | "flow-mapping" {
+        parent "block-node" | "flow-node" {
+            parent op_p: "block-mapping-pair" | "flow-pair" {
+                parent "block-mapping" | "flow-mapping" {
+                    parent "block-node" | "flow-node" {
+                        parent "block-mapping-pair" | "flow-pair" {
+                            parent "block-mapping" | "flow-mapping" {
+                                parent "block-node" | "flow-node" {
+                                    parent paths_p: "block-mapping-pair" | "flow-pair" {
+                                        parent "block-mapping" | "flow-mapping" { parent "block-node" | "flow-node" { parent "document" } }
+                                    } where paths_p.static_name = "paths"
+                                }
+                            }
+                        }
+                    }
+                }
+            } where op_p.static_name in ["get", "put", "post", "delete", "options", "head", "patch", "trace"]
+        }
+    },
+    value: "block-node" | "flow-node" {
+        has "flow-sequence" {
+            has tv: "flow-node"
+        }
+    },
+    first ancestor "document" { has "block-node" | "flow-node" { has root_map: @mapping {
+        not exists has gt: @pair {
+            value: "block-node" {
+                has "block-sequence" {
+                    has "block-sequence-item" {
+                        has "block-node" | "flow-node" {
+                            has @mapping {
+                                has np: @pair { value: nv: "flow-node" | "block-node" where nv.string_decoded = tv.string_decoded } where np.static_name = "name"
+                            }
+                        }
+                    }
+                }
+            }
+        } where gt.static_name = "tags",
+        not exists has gt2: @pair {
+            value: "flow-node" {
+                has "flow-sequence" {
+                    has "flow-node" {
+                        has @mapping {
+                            has np2: @pair { value: nv2: "flow-node" | "block-node" where nv2.string_decoded = tv.string_decoded } where np2.static_name = "name"
+                        }
+                    }
+                }
+            }
+        } where gt2.static_name = "tags"
+    } } }
+} where tp.static_name = "tags";
+emit tv;

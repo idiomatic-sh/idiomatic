@@ -12,13 +12,13 @@ where a.decoration_item = b.decoration_item
     and a.start < b.start;
 emit b suppress attributes("clippy::duplicated_attributes,clippy::suspicious,clippy::all");
 
-match "fn" { has a: @metadata, has "block-expr" { has "stmt-list" { has b: @metadata } } }
+match b: @metadata { parent "stmt-list" { parent "block-expr" { parent "fn" { has a: @metadata } } } }
 where a.decoration_item = b.decoration_item
     and a.decoration_item excludes "(?:^|/)(?:reason|doc|rustc_on_unimplemented)(?:/|=|$)"
     and a.start < b.start;
 emit b suppress attributes("clippy::duplicated_attributes,clippy::suspicious,clippy::all");
 
-match module | trait | impl | "extern-block" { has a: @metadata, has "item-list" | "assoc-item-list" | "extern-item-list" { has b: @metadata } }
+match b: @metadata { parent "item-list" | "assoc-item-list" | "extern-item-list" { parent module | trait | impl | "extern-block" { has a: @metadata } } }
 where a.decoration_item = b.decoration_item
     and a.decoration_item excludes "(?:^|/)(?:reason|doc|rustc_on_unimplemented)(?:/|=|$)"
     and a.start < b.start;

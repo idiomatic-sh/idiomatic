@@ -1,37 +1,82 @@
 //! SWAR byte, char-class, and regex-screen matchers for `ScreenerService`.
 
-use crate::direct_match::schema::{BitWord, ByteVal, RegexScreenEntry, SourceBytes};
+use crate::direct_match::concepts::vm_ir::schema::CompiledRegex;
+use crate::direct_match::schema::internal::RegexScreenEntry;
+use crate::direct_match::schema::{BitWord, ByteVal, SourceBytes};
 use ryo_language::Flag;
 use std::str;
 
+/// Whether a source buffer is purely ASCII or contains at least one non-ASCII byte.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum SourceAsciiClass {
+    /// Every byte in the source buffer is `< 0x80`.
+    AsciiOnly,
+    /// At least one byte in the source buffer is `>= 0x80`.
+    HasNonAscii,
+}
+
+/// Test whether an ASCII byte is present in a 128-bit ASCII bitset.
+#[inline]
+pub(super) fn ascii_mask_contains(mask: &[u64; 2], byte: u8) -> Flag {
+    if byte < 128 {
+        let word_idx = usize::from(byte >> 6_u8);
+        if let Some(&word) = mask.get(word_idx)
+            && (word & (1_u64 << (byte & 63_u8))) != 0
+        {
+            return Flag::Raised;
+        }
+    }
+    Flag::Lowered
+}
+
+/// Test whether `src` contains any non-ASCII byte (`>= 0x80`) using 8-byte SWAR loads.
 pub(super) fn has_non_ascii_bytes(src: SourceBytes<'_>) -> Flag {
-    let chunks = src.0.chunks_exact(8);
-    let rem = chunks.remainder();
-    for chunk in chunks {
-        let word = u64::from_ne_bytes([
-            chunk[0], chunk[1], chunk[2], chunk[3], chunk[4], chunk[5], chunk[6], chunk[7],
-        ]);
+    let (chunks, rem) = src.0.as_chunks::<8>();
+    for &chunk in chunks {
+        let word = u64::from_le_bytes(chunk);
         if (word & 0x8080_8080_8080_8080) != 0 {
             return Flag::Raised;
         }
     }
-    if rem.iter().any(|&b| b >= 0x80) {
+    if rem.iter().any(|&byte| byte >= 0x80) {
         Flag::Raised
     } else {
         Flag::Lowered
     }
 }
 
+/// Exact byte width of a UTF-8 scalar determined from its leading byte.
+enum Utf8LeadWidth {
+    /// Byte is a continuation byte or an invalid UTF-8 lead byte.
+    Invalid,
+    /// Valid UTF-8 lead byte expecting this exact number of bytes (`1..=4`).
+    Bytes(usize),
+}
+
+/// Compute the exact UTF-8 scalar byte width from its leading byte.
+#[inline]
+const fn utf8_lead_width(lead: u8) -> Utf8LeadWidth {
+    match lead {
+        0x00..=0x7F => Utf8LeadWidth::Bytes(1),
+        0xC2..=0xDF => Utf8LeadWidth::Bytes(2),
+        0xE0..=0xEF => Utf8LeadWidth::Bytes(3),
+        0xF0..=0xF4 => Utf8LeadWidth::Bytes(4),
+        _ => Utf8LeadWidth::Invalid,
+    }
+}
+
+/// Test whether any byte lane in an 8-byte SWAR `word` equals `byte`.
 #[inline]
 const fn swar_has_byte(word: BitWord, byte: ByteVal) -> Flag {
-    let x = word.0 ^ u64::from_ne_bytes([byte.0; 8]);
-    if (x.wrapping_sub(0x0101_0101_0101_0101) & !x & 0x8080_8080_8080_8080) != 0 {
+    let diff = word.0 ^ u64::from_le_bytes([byte.0; 8]);
+    if (diff.wrapping_sub(0x0101_0101_0101_0101) & !diff & 0x8080_8080_8080_8080) != 0 {
         Flag::Raised
     } else {
         Flag::Lowered
     }
 }
 
+/// Test whether the leading UTF-8 codepoint of `tail` falls in `entry`'s Unicode ranges.
 #[inline]
 fn unicode_lead_matches(tail: SourceBytes<'_>, entry: &RegexScreenEntry) -> Flag {
     let RegexScreenEntry::CharClass {
@@ -42,19 +87,27 @@ fn unicode_lead_matches(tail: SourceBytes<'_>, entry: &RegexScreenEntry) -> Flag
     else {
         return Flag::Lowered;
     };
-    let Some(&b) = tail.0.first() else {
+    let Some(&byte) = tail.0.first() else {
         return Flag::Lowered;
     };
-    if b < 0x80 {
+    if byte < 0x80 {
         return Flag::Lowered;
     }
-    let idx = b - 0x80;
-    if (unicode_lead_mask[usize::from(idx >> 6)] & (1_u64 << (idx & 63))) == 0 {
+    let idx = byte - 0x80;
+    if unicode_lead_mask
+        .get(usize::from(idx >> 6_u8))
+        .is_none_or(|&word| (word & (1_u64 << (idx & 63_u8))) == 0)
+    {
         return Flag::Lowered;
     }
-    let window = &tail.0[..tail.0.len().min(4)];
-    if let Ok(s) = str::from_utf8(window)
-        && let Some(ch) = s.chars().next()
+    let Utf8LeadWidth::Bytes(width) = utf8_lead_width(byte) else {
+        return Flag::Lowered;
+    };
+    let Some(window) = tail.0.get(..width) else {
+        return Flag::Lowered;
+    };
+    if let Ok(text) = str::from_utf8(window)
+        && let Some(ch) = text.chars().next()
         && unicode_ranges.iter().any(|&(lo, hi)| ch >= lo && ch <= hi)
     {
         return Flag::Raised;
@@ -62,7 +115,50 @@ fn unicode_lead_matches(tail: SourceBytes<'_>, entry: &RegexScreenEntry) -> Flag
     Flag::Lowered
 }
 
-fn char_class_matches(entry: &RegexScreenEntry, src: SourceBytes<'_>) -> Flag {
+/// Test whether any byte in `control_bytes` appears in `src`.
+#[inline]
+fn any_control_byte(control_bytes: &[u8], src: SourceBytes<'_>) -> Flag {
+    let hit = match control_bytes {
+        [] => false,
+        [b0] => memchr::memchr(*b0, src.0).is_some(),
+        [b0, b1] => memchr::memchr2(*b0, *b1, src.0).is_some(),
+        [b0, b1, b2] => memchr::memchr3(*b0, *b1, *b2, src.0).is_some(),
+        bytes => bytes
+            .iter()
+            .any(|&byte| memchr::memchr(byte, src.0).is_some()),
+    };
+    if hit { Flag::Raised } else { Flag::Lowered }
+}
+
+/// Inspect only the non-ASCII lanes of an 8-byte SWAR chunk for Unicode range matches.
+#[inline]
+fn chunk_has_unicode_lead(
+    src: SourceBytes<'_>,
+    base: usize,
+    mut high_bits: u64,
+    entry: &RegexScreenEntry,
+) -> Flag {
+    while high_bits != 0 {
+        let Ok(bit) = usize::try_from(high_bits.trailing_zeros()) else {
+            break;
+        };
+        let lane = bit >> 3_u32;
+        high_bits &= !(0x80_u64 << (lane << 3_u32));
+        if let Some(tail) = src.0.get(base + lane..)
+            && unicode_lead_matches(SourceBytes(tail), entry) == Flag::Raised
+        {
+            return Flag::Raised;
+        }
+    }
+    Flag::Lowered
+}
+
+/// Evaluate a `RegexScreenEntry::CharClass` against `src` using SWAR for 8-byte blocks.
+fn char_class_matches(
+    entry: &RegexScreenEntry,
+    src: SourceBytes<'_>,
+    ascii_class: SourceAsciiClass,
+) -> Flag {
     let RegexScreenEntry::CharClass {
         control_bytes,
         unicode_ranges,
@@ -71,71 +167,96 @@ fn char_class_matches(entry: &RegexScreenEntry, src: SourceBytes<'_>) -> Flag {
     else {
         return Flag::Lowered;
     };
+    let check_uni = !unicode_ranges.is_empty() && ascii_class == SourceAsciiClass::HasNonAscii;
+    if !check_uni {
+        return any_control_byte(control_bytes, src);
+    }
     let (c0, c1, use_swar_ctrl) = match control_bytes.as_ref() {
         [] => (0_u8, 0_u8, false),
-        [a] => (*a, *a, true),
-        [a, b] => (*a, *b, true),
+        [b0] => (*b0, *b0, true),
+        [b0, b1] => (*b0, *b1, true),
         _ => {
-            if control_bytes
-                .iter()
-                .any(|&b| memchr::memchr(b, src.0).is_some())
-            {
+            if any_control_byte(control_bytes, src) == Flag::Raised {
                 return Flag::Raised;
             }
             (0_u8, 0_u8, false)
         }
     };
-    let check_uni = !unicode_ranges.is_empty();
-    let mut i = 0_usize;
-    let len = src.0.len();
-    while i + 8 <= len {
-        let word = BitWord(u64::from_ne_bytes([
-            src.0[i],
-            src.0[i + 1],
-            src.0[i + 2],
-            src.0[i + 3],
-            src.0[i + 4],
-            src.0[i + 5],
-            src.0[i + 6],
-            src.0[i + 7],
-        ]));
+    let (chunks, rem) = src.0.as_chunks::<8>();
+    for (chunk_idx, &chunk) in chunks.iter().enumerate() {
+        let word = BitWord(u64::from_le_bytes(chunk));
         if use_swar_ctrl
             && (swar_has_byte(word, ByteVal(c0)) == Flag::Raised
                 || (c1 != c0 && swar_has_byte(word, ByteVal(c1)) == Flag::Raised))
         {
             return Flag::Raised;
         }
-        if check_uni && (word.0 & 0x8080_8080_8080_8080) != 0 {
-            for k in 0..8 {
-                if unicode_lead_matches(SourceBytes(&src.0[i + k..]), entry) == Flag::Raised {
-                    return Flag::Raised;
-                }
-            }
+        let high_bits = word.0 & 0x8080_8080_8080_8080;
+        if high_bits != 0
+            && chunk_has_unicode_lead(src, chunk_idx * 8, high_bits, entry) == Flag::Raised
+        {
+            return Flag::Raised;
         }
-        i += 8;
     }
-    while i < len {
-        let b = src.0[i];
-        if use_swar_ctrl && (b == c0 || b == c1) {
+    let rem_base = chunks.len() * 8;
+    for (rem_idx, &byte) in rem.iter().enumerate() {
+        if use_swar_ctrl && (byte == c0 || byte == c1) {
             return Flag::Raised;
         }
-        if check_uni && unicode_lead_matches(SourceBytes(&src.0[i..]), entry) == Flag::Raised {
+        if let Some(tail) = src.0.get(rem_base + rem_idx..)
+            && unicode_lead_matches(SourceBytes(tail), entry) == Flag::Raised
+        {
             return Flag::Raised;
         }
-        i += 1;
     }
     Flag::Lowered
 }
 
-pub(super) fn regex_screen_matches(entry: &RegexScreenEntry, src: SourceBytes<'_>) -> Flag {
+/// Test whether `src` contains any line whose byte length is at least `min_len`.
+fn has_line_at_least(src: SourceBytes<'_>, min_len: usize) -> Flag {
+    let mut start = 0_usize;
+    for pos in memchr::memchr_iter(b'\n', src.0) {
+        if pos - start >= min_len {
+            return Flag::Raised;
+        }
+        start = pos + 1;
+    }
+    if src.0.len() - start >= min_len {
+        Flag::Raised
+    } else {
+        Flag::Lowered
+    }
+}
+
+/// Evaluate a non-CI regex screen entry against `src`.
+pub(super) fn regex_screen_matches(
+    entry: &RegexScreenEntry,
+    src: SourceBytes<'_>,
+    ascii_class: SourceAsciiClass,
+) -> Flag {
     let matched = match entry {
-        RegexScreenEntry::General(re) => re.is_match(src.0),
-        RegexScreenEntry::AsciiCaseInsensitive(ac) => ac.find(src.0).is_some(),
-        RegexScreenEntry::AsciiCaseInsensitiveEscape(ac) => {
-            has_non_ascii_bytes(src) == Flag::Raised || ac.find(src.0).is_some()
+        RegexScreenEntry::General(regex) => regex.is_match(src.0) == Flag::Raised,
+        RegexScreenEntry::CiAscii(_) | RegexScreenEntry::CiAsciiEscape(_) => false,
+        RegexScreenEntry::AnyByte { bytes, len } => match *len {
+            1 => bytes
+                .first()
+                .is_some_and(|&b0| memchr::memchr(b0, src.0).is_some()),
+            2 => bytes
+                .first()
+                .zip(bytes.get(1))
+                .is_some_and(|(&b0, &b1)| memchr::memchr2(b0, b1, src.0).is_some()),
+            3 => bytes
+                .first()
+                .zip(bytes.get(1))
+                .zip(bytes.get(2))
+                .is_some_and(|((&b0, &b1), &b2)| memchr::memchr3(b0, b1, b2, src.0).is_some()),
+            _ => false,
+        },
+        RegexScreenEntry::MinLineLen(min_len) => {
+            return has_line_at_least(src, min_len.0);
         }
         RegexScreenEntry::CharClass { .. } => {
-            return char_class_matches(entry, src);
+            return char_class_matches(entry, src, ascii_class);
         }
         RegexScreenEntry::NonPrintable {
             control_bytes,
@@ -143,15 +264,70 @@ pub(super) fn regex_screen_matches(entry: &RegexScreenEntry, src: SourceBytes<'_
             regex,
         } => {
             let may_hit = (*needs_non_ascii == Flag::Raised
-                && has_non_ascii_bytes(src) == Flag::Raised)
-                || match control_bytes.as_ref() {
-                    [] => false,
-                    [a] => memchr::memchr(*a, src.0).is_some(),
-                    [a, b] => memchr::memchr2(*a, *b, src.0).is_some(),
-                    [a, b, c] => memchr::memchr3(*a, *b, *c, src.0).is_some(),
-                    bs => bs.iter().any(|&b| memchr::memchr(b, src.0).is_some()),
-                };
-            may_hit && regex.is_match(src.0)
+                && ascii_class == SourceAsciiClass::HasNonAscii)
+                || any_control_byte(control_bytes, src) == Flag::Raised;
+            may_hit && regex.is_match(src.0) == Flag::Raised
+        }
+    };
+    if matched { Flag::Raised } else { Flag::Lowered }
+}
+
+/// Evaluate a compiled token regex against `hay`.
+pub(super) fn compiled_regex_matches(regex: &CompiledRegex, hay: SourceBytes<'_>) -> Flag {
+    let matched = match regex {
+        CompiledRegex::StartsWith(prefix) => hay.0.starts_with(prefix),
+        CompiledRegex::EndsWith(suffix) => hay.0.ends_with(suffix),
+        CompiledRegex::ExactOneOf(set) => set.iter().any(|word| word.as_ref() == hay.0),
+        CompiledRegex::SingleByteClass(mask) => {
+            hay.0.len() == 1
+                && hay
+                    .0
+                    .first()
+                    .is_some_and(|&byte| ascii_mask_contains(mask, byte) == Flag::Raised)
+        }
+        CompiledRegex::PrefixAsciiClass(detail) => {
+            hay.0.starts_with(&detail.prefix)
+                && hay.0.len() >= detail.prefix.len() + usize::from(detail.min_rep)
+                && hay.0.get(detail.prefix.len()..).is_some_and(|tail| {
+                    tail.iter()
+                        .all(|&byte| ascii_mask_contains(&detail.class, byte) == Flag::Raised)
+                })
+        }
+        CompiledRegex::AnyAsciiOrWords(detail) => {
+            hay.0
+                .iter()
+                .any(|&byte| ascii_mask_contains(&detail.mask, byte) == Flag::Raised)
+                || detail
+                    .words
+                    .iter()
+                    .any(|word| memchr::memmem::find(hay.0, word).is_some())
+        }
+        CompiledRegex::StartsWithOneOf(detail) => {
+            if hay.0.len() < detail.min_len {
+                false
+            } else if detail.has_first_byte == Flag::Raised
+                && let Some(&byte) = hay.0.first()
+                && ascii_mask_contains(&detail.first_byte, byte) == Flag::Lowered
+            {
+                false
+            } else {
+                detail
+                    .prefixes
+                    .iter()
+                    .any(|prefix| hay.0.starts_with(prefix))
+            }
+        }
+        CompiledRegex::Full(detail) => {
+            if hay.0.len() < detail.min_len {
+                false
+            } else if detail.has_first_byte == Flag::Raised
+                && let Some(&byte) = hay.0.first()
+                && ascii_mask_contains(&detail.first_byte, byte) == Flag::Lowered
+            {
+                false
+            } else {
+                detail.regex.is_match(hay.0) == Flag::Raised
+            }
         }
     };
     if matched { Flag::Raised } else { Flag::Lowered }

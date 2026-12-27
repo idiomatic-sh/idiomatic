@@ -1,5 +1,2 @@
-match t: token string where t.text starts_with "u";
-emit t suppress comments("UP025") from "python/ruff/noqa-directives";
-
-match t: token string where t.text starts_with "U";
+match t: token string where t.matches = "^[uU][\x22']";
 emit t suppress comments("UP025") from "python/ruff/noqa-directives";

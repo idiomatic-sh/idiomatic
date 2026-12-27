@@ -150,7 +150,7 @@ pub(super) const fn wrap_place_number(value: WordHalf) -> PlaceNumber {
 }
 
 /// The hash of a name's text, which finds its symbol in an interner.
-#[derive(Clone, Copy, Default, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct TextHash(u64);
 
 impl From<u64> for TextHash {

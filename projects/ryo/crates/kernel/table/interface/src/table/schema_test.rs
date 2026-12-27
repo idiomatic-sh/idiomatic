@@ -1,5 +1,5 @@
 use super::interface::TableServicePort as _;
-use super::schema::{IndexBudget, ShapeStorage as SchemaShapeStorage};
+use super::schema::{IndexBudget, IndexCost, ShapeStorage as SchemaShapeStorage};
 use super::types as table;
 use super::types::Count;
 use crate::row_lookup::types::IndexSpare;
@@ -24,7 +24,7 @@ fn a_cloned_shape_shares_its_columns() {
     let service = crate::factory::new(
         Off,
         crate::row_key::factory::new(Off),
-        crate::row_lookup::factory::new(Off, IndexSpare::default()),
+        crate::row_lookup::factory::new(Off, IndexSpare::empty()),
     );
     let columns: Vec<_> = (0_u32..200)
         .map(|i| ShapeColumn {
@@ -56,7 +56,7 @@ fn a_wide_shape_keeps_first_match_across_shared_lookups() {
     let service = crate::factory::new(
         Off,
         crate::row_key::factory::new(Off),
-        crate::row_lookup::factory::new(Off, IndexSpare::default()),
+        crate::row_lookup::factory::new(Off, IndexSpare::empty()),
     );
     let declarations = || {
         (0_u32..256)
@@ -130,7 +130,7 @@ fn a_power_of_two_width_charges_one_more_comparison_per_indexed_lookup() {
     let service = crate::factory::new(
         Off,
         crate::row_key::factory::new(Off),
-        crate::row_lookup::factory::new(Off, IndexSpare::default()),
+        crate::row_lookup::factory::new(Off, IndexSpare::empty()),
     );
 
     for (width, comparisons) in [(255_usize, 8_usize), (256, 9), (257, 9)] {
@@ -165,8 +165,11 @@ fn a_power_of_two_width_charges_one_more_comparison_per_indexed_lookup() {
 fn only_indexable_widths_with_a_representable_construction_cost_get_a_budget() {
     let index_cost = |width: Count| IndexBudget::from(width).cost;
     let minimum = super::constants::INDEXABLE_WIDTH;
-    assert_eq!(index_cost((minimum - 1).into()), None);
-    assert_eq!(index_cost(minimum.into()), Some((minimum * 8).into()));
-    assert_eq!(index_cost(usize::MAX.into()), None);
-    assert_eq!(index_cost((usize::MAX / 2).into()), None);
+    assert_eq!(index_cost((minimum - 1).into()), IndexCost::Unindexed);
+    assert_eq!(
+        index_cost(minimum.into()),
+        IndexCost::Budget((minimum * 8).into())
+    );
+    assert_eq!(index_cost(usize::MAX.into()), IndexCost::Unindexed);
+    assert_eq!(index_cost((usize::MAX / 2).into()), IndexCost::Unindexed);
 }

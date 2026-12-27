@@ -1,0 +1,6 @@
+match d: dict {
+    count(keys: _) > 1,
+    keys: k1: constant | tuple,
+    keys: k2: constant | tuple
+} where k1.start < k2.start and k1.expression_key = k2.expression_key;
+emit k2;

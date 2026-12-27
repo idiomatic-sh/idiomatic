@@ -1,12 +1,12 @@
 //! Expression key and purity extraction directly over borrowed Rowan green nodes.
 
 use super::super::constants::{F32_SUFFIX, F64_SUFFIX, I32_SUFFIX, U32_SUFFIX};
-use super::super::schemas;
+use super::super::schemas::{self, GreenChild};
 use super::super::types::{FactMiss, GreenView, NumberValue, NumericSuffix, ShapeBuffer};
 use super::literals;
 use crate::domain::syntax::types::LexemeText;
 use ra_ap_syntax::ast::Expr;
-use ra_ap_syntax::{AstNode as _, NodeOrToken, SyntaxKind};
+use ra_ap_syntax::{AstNode as _, SyntaxKind};
 use ryo_language::walk::concepts::syntax_stream::schema::{ExpressionKey, LiteralKey, SyntaxValue};
 use ryo_language::{Count, Flag};
 
@@ -29,16 +29,6 @@ enum CastOperand {
     At(Count),
 }
 
-/// Step on the explicit work stack used by `expression_key`.
-enum KeyStep<'ast> {
-    /// Enter a Rowan green node.
-    Enter(GreenView<'ast>),
-    /// Leave the active Rowan green node.
-    Exit,
-    /// Visit one lexical token directly.
-    Token(SyntaxKind, LexemeText<'ast>),
-}
-
 /// Mutable state carried while building an `ExpressionKey`.
 struct KeyState {
     /// Serialized structural key.
@@ -55,78 +45,153 @@ struct KeyState {
     other_operands: Count,
 }
 
+/// Whether `kind` is an expression production that can produce side effects or control flow.
+const fn is_impure_node(kind: SyntaxKind) -> Flag {
+    if matches!(
+        kind,
+        SyntaxKind::CALL_EXPR
+            | SyntaxKind::METHOD_CALL_EXPR
+            | SyntaxKind::MACRO_EXPR
+            | SyntaxKind::MACRO_CALL
+            | SyntaxKind::CLOSURE_EXPR
+            | SyntaxKind::TRY_EXPR
+            | SyntaxKind::AWAIT_EXPR
+            | SyntaxKind::RETURN_EXPR
+            | SyntaxKind::BREAK_EXPR
+            | SyntaxKind::CONTINUE_EXPR
+            | SyntaxKind::BLOCK_EXPR
+            | SyntaxKind::IF_EXPR
+            | SyntaxKind::MATCH_EXPR
+            | SyntaxKind::LOOP_EXPR
+            | SyntaxKind::WHILE_EXPR
+            | SyntaxKind::FOR_EXPR
+            | SyntaxKind::YIELD_EXPR
+            | SyntaxKind::YEET_EXPR
+            | SyntaxKind::BECOME_EXPR
+            | SyntaxKind::LET_EXPR
+            | SyntaxKind::FORMAT_ARGS_EXPR
+            | SyntaxKind::ASM_EXPR
+            | SyntaxKind::UNDERSCORE_EXPR
+    ) {
+        Flag::Raised
+    } else {
+        Flag::Lowered
+    }
+}
+
+/// Whether `kind` is a Rust plain or compound assignment operator token.
+const fn is_assign_op(kind: SyntaxKind) -> Flag {
+    if matches!(
+        kind,
+        SyntaxKind::EQ
+            | SyntaxKind::PLUSEQ
+            | SyntaxKind::MINUSEQ
+            | SyntaxKind::STAREQ
+            | SyntaxKind::SLASHEQ
+            | SyntaxKind::PERCENTEQ
+            | SyntaxKind::SHLEQ
+            | SyntaxKind::SHREQ
+            | SyntaxKind::CARETEQ
+            | SyntaxKind::PIPEEQ
+            | SyntaxKind::AMPEQ
+    ) {
+        Flag::Raised
+    } else {
+        Flag::Lowered
+    }
+}
+
 /// Evaluate `ExpressionPure` directly on `GreenView` without constructing a `SyntaxNode`.
 pub(in super::super) fn expression_pure(root: GreenView<'_>) -> Result<SyntaxValue, FactMiss> {
-    if !Expr::can_cast(schemas::raw_kind(root.0.kind().0))
-        || schemas::has_syntax_error(root) == Flag::Raised
-    {
+    let root_kind = schemas::raw_kind(root.0.kind().0);
+    if !Expr::can_cast(root_kind) || schemas::has_syntax_error(root) == Flag::Raised {
         return Err(FactMiss::Syntax);
     }
-    let mut stack = vec![root];
-    while let Some(green) = stack.pop() {
-        let kind = schemas::raw_kind(green.0.kind().0);
-        if matches!(
-            kind,
-            SyntaxKind::CALL_EXPR
-                | SyntaxKind::METHOD_CALL_EXPR
-                | SyntaxKind::MACRO_EXPR
-                | SyntaxKind::MACRO_CALL
-                | SyntaxKind::CLOSURE_EXPR
-                | SyntaxKind::TRY_EXPR
-                | SyntaxKind::AWAIT_EXPR
-                | SyntaxKind::RETURN_EXPR
-                | SyntaxKind::BREAK_EXPR
-                | SyntaxKind::CONTINUE_EXPR
-                | SyntaxKind::BLOCK_EXPR
-                | SyntaxKind::IF_EXPR
-                | SyntaxKind::MATCH_EXPR
-                | SyntaxKind::LOOP_EXPR
-                | SyntaxKind::WHILE_EXPR
-                | SyntaxKind::FOR_EXPR
-                | SyntaxKind::YIELD_EXPR
-                | SyntaxKind::YEET_EXPR
-                | SyntaxKind::BECOME_EXPR
-                | SyntaxKind::LET_EXPR
-                | SyntaxKind::FORMAT_ARGS_EXPR
-                | SyntaxKind::ASM_EXPR
-                | SyntaxKind::UNDERSCORE_EXPR
-        ) {
-            return Ok(SyntaxValue::Number(0_i64.into()));
-        }
-        for child in green.0.children() {
-            match child {
-                NodeOrToken::Node(node) => stack.push(GreenView(node)),
-                NodeOrToken::Token(tok)
-                    if kind == SyntaxKind::BIN_EXPR
-                        && matches!(
-                            schemas::raw_kind(tok.kind().0),
-                            SyntaxKind::EQ
-                                | SyntaxKind::PLUSEQ
-                                | SyntaxKind::MINUSEQ
-                                | SyntaxKind::STAREQ
-                                | SyntaxKind::SLASHEQ
-                                | SyntaxKind::PERCENTEQ
-                                | SyntaxKind::SHLEQ
-                                | SyntaxKind::SHREQ
-                                | SyntaxKind::CARETEQ
-                                | SyntaxKind::PIPEEQ
-                                | SyntaxKind::AMPEQ
-                        ) =>
-                {
+    if is_impure_node(root_kind) == Flag::Raised {
+        return Ok(SyntaxValue::Number(0_i64.into()));
+    }
+    let mut stack = vec![(root_kind, schemas::green_children(root))];
+    while let Some((parent_kind, iter)) = stack.last_mut() {
+        let Some(child) = iter.next() else {
+            drop(stack.pop());
+            continue;
+        };
+        match child {
+            GreenChild::Node { green, .. } => {
+                let kind = schemas::raw_kind(green.0.kind().0);
+                if is_impure_node(kind) == Flag::Raised {
                     return Ok(SyntaxValue::Number(0_i64.into()));
                 }
-                NodeOrToken::Token(_) => {}
+                stack.push((kind, schemas::green_children(green)));
             }
+            GreenChild::Token { kind, .. }
+                if *parent_kind == SyntaxKind::BIN_EXPR && is_assign_op(kind) == Flag::Raised =>
+            {
+                return Ok(SyntaxValue::Number(0_i64.into()));
+            }
+            GreenChild::Token { .. } => {}
         }
     }
     Ok(SyntaxValue::Number(1_i64.into()))
 }
 
+/// Record entry into one green node while serializing `ExpressionKey`.
+fn enter_key_node(kind: SyntaxKind, state: &mut KeyState) {
+    state.macro_depth =
+        Count::from(usize::from(state.macro_depth) + usize::from(kind == SyntaxKind::TOKEN_TREE));
+    if !matches!(
+        kind,
+        SyntaxKind::LITERAL
+            | SyntaxKind::PAREN_EXPR
+            | SyntaxKind::PREFIX_EXPR
+            | SyntaxKind::BIN_EXPR
+    ) {
+        state.other_operands = Count::from(usize::from(state.other_operands) + 1);
+    }
+    state.frames.push(KeyFrame {
+        kind,
+        first_literal: Count::from(state.literals.len()),
+        other_operands: state.other_operands,
+    });
+    if kind != SyntaxKind::PAREN_EXPR {
+        state.key.0.push('(');
+    }
+}
+
+/// Close the active green node frame and resolve inferred literal types when needed.
+fn exit_key_node(state: &mut KeyState) -> Result<(), FactMiss> {
+    let frame = state.frames.pop().ok_or(FactMiss::Syntax)?;
+    if matches!(frame.kind, SyntaxKind::LITERAL | SyntaxKind::BIN_EXPR)
+        && frame.other_operands == state.other_operands
+        && matches!(
+            state
+                .frames
+                .iter()
+                .rev()
+                .map(|ancestor| ancestor.kind)
+                .find(|ancestor| !matches!(
+                    ancestor,
+                    SyntaxKind::PAREN_EXPR | SyntaxKind::PREFIX_EXPR
+                )),
+            Some(SyntaxKind::CAST_EXPR | SyntaxKind::ARG_LIST | SyntaxKind::METHOD_CALL_EXPR)
+        )
+        && let Some(numbers) = state.literals.get_mut(usize::from(frame.first_literal)..)
+    {
+        resolve_numbers(numbers);
+    }
+    state.macro_depth = Count::from(
+        usize::from(state.macro_depth) - usize::from(frame.kind == SyntaxKind::TOKEN_TREE),
+    );
+    if frame.kind != SyntaxKind::PAREN_EXPR {
+        state.key.0.push(')');
+    }
+    Ok(())
+}
+
 /// Serialize `ExpressionKey` directly from `GreenView` without re-lexing or re-parsing.
 pub(in super::super) fn expression_key(root: GreenView<'_>) -> Result<SyntaxValue, FactMiss> {
-    if !Expr::can_cast(schemas::raw_kind(root.0.kind().0))
-        || schemas::has_syntax_error(root) == Flag::Raised
-    {
+    let root_kind = schemas::raw_kind(root.0.kind().0);
+    if !Expr::can_cast(root_kind) || schemas::has_syntax_error(root) == Flag::Raised {
         return Err(FactMiss::Syntax);
     }
 
@@ -138,83 +203,21 @@ pub(in super::super) fn expression_key(root: GreenView<'_>) -> Result<SyntaxValu
         cast_operand: CastOperand::Absent,
         other_operands: Count::from(0_usize),
     };
-    let mut work = vec![KeyStep::Enter(root)];
+    enter_key_node(root_kind, &mut state);
+    let mut work = vec![schemas::green_children(root)];
 
-    while let Some(step) = work.pop() {
-        match step {
-            KeyStep::Enter(green) => {
-                let kind = schemas::raw_kind(green.0.kind().0);
-                state.macro_depth = Count::from(
-                    usize::from(state.macro_depth) + usize::from(kind == SyntaxKind::TOKEN_TREE),
-                );
-                if !matches!(
-                    kind,
-                    SyntaxKind::LITERAL
-                        | SyntaxKind::PAREN_EXPR
-                        | SyntaxKind::PREFIX_EXPR
-                        | SyntaxKind::BIN_EXPR
-                ) {
-                    state.other_operands = Count::from(usize::from(state.other_operands) + 1);
-                }
-                state.frames.push(KeyFrame {
-                    kind,
-                    first_literal: Count::from(state.literals.len()),
-                    other_operands: state.other_operands,
-                });
-                if kind != SyntaxKind::PAREN_EXPR {
-                    state.key.0.push('(');
-                }
-                work.push(KeyStep::Exit);
-                let start = work.len();
-                for child in green.0.children() {
-                    match child {
-                        NodeOrToken::Node(node) => work.push(KeyStep::Enter(GreenView(node))),
-                        NodeOrToken::Token(tok) => {
-                            work.push(KeyStep::Token(
-                                schemas::raw_kind(tok.kind().0),
-                                LexemeText(tok.text()),
-                            ));
-                        }
-                    }
-                }
-                if let Some(added) = work.get_mut(start..) {
-                    added.reverse();
-                }
+    while let Some(iter) = work.last_mut() {
+        let Some(child) = iter.next() else {
+            drop(work.pop());
+            exit_key_node(&mut state)?;
+            continue;
+        };
+        match child {
+            GreenChild::Node { green, .. } => {
+                enter_key_node(schemas::raw_kind(green.0.kind().0), &mut state);
+                work.push(schemas::green_children(green));
             }
-            KeyStep::Exit => {
-                let frame = state.frames.pop().ok_or(FactMiss::Syntax)?;
-                if matches!(frame.kind, SyntaxKind::LITERAL | SyntaxKind::BIN_EXPR)
-                    && frame.other_operands == state.other_operands
-                    && matches!(
-                        state
-                            .frames
-                            .iter()
-                            .rev()
-                            .map(|ancestor| ancestor.kind)
-                            .find(|ancestor| !matches!(
-                                ancestor,
-                                SyntaxKind::PAREN_EXPR | SyntaxKind::PREFIX_EXPR
-                            )),
-                        Some(
-                            SyntaxKind::CAST_EXPR
-                                | SyntaxKind::ARG_LIST
-                                | SyntaxKind::METHOD_CALL_EXPR
-                        )
-                    )
-                    && let Some(numbers) =
-                        state.literals.get_mut(usize::from(frame.first_literal)..)
-                {
-                    resolve_numbers(numbers);
-                }
-                state.macro_depth = Count::from(
-                    usize::from(state.macro_depth)
-                        - usize::from(frame.kind == SyntaxKind::TOKEN_TREE),
-                );
-                if frame.kind != SyntaxKind::PAREN_EXPR {
-                    state.key.0.push(')');
-                }
-            }
-            KeyStep::Token(kind, text) => emit_key_token(kind, text, &mut state)?,
+            GreenChild::Token { kind, text, .. } => emit_key_token(kind, text, &mut state)?,
         }
     }
     if !state.frames.is_empty() {

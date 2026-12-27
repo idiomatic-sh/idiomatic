@@ -5,5 +5,5 @@ use crate::connection::types::FileRows;
 
 /// Ordered per-relation outcomes produced by a named-fill batch.
 #[repr(transparent)]
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct NamedFillOutcomes(pub Vec<Result<FileRows, WalkError>>);

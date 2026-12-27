@@ -1,13 +1,9 @@
-//! Leaf compiled VM bytecode, kind filter, needle/regex, and dispatch trie IR structures.
+//! Leaf compiled kind filter, needle/regex, join, and axis-mode IR contracts for `vm_ir`.
 
-use memchr::memmem::Finder;
-use regex::bytes::Regex;
-use rustc_hash::FxHashMap;
-use ryo_language::walk::concepts::syntax_tree::schema::{KindMask, SemanticEdge, TokenSelection};
-use ryo_language::{FieldCode, KindBits, SyntaxProperty};
-use ryo_plan::pattern_plan::types::{
-    Comparison, MatchElement, MatchProperty, Navigation, Wrapper, WrapperField,
-};
+use super::search::{CompiledByteFinder, CompiledByteRegex};
+use ryo_language::walk::concepts::syntax_tree::schema::{KindMask, TokenSelection};
+use ryo_language::{FieldCode, Flag, KindBits, SyntaxProperty};
+use ryo_plan::pattern_plan::types::{Comparison, MatchProperty};
 use ryo_table::table::types::Count;
 use std::slice;
 
@@ -18,63 +14,90 @@ pub(crate) const KIND_WILDCARD: u16 = u16::MAX;
 pub(crate) const TRIE_EMPTY: TrieId = TrieId(u32::MAX);
 
 /// Unique compiled edge identifier within one clause.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(crate) struct EdgeId(pub(crate) u32);
 
 /// Dense 32-bit index into `DirectProgram::trie_arena` (`u32::MAX` = empty).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct TrieId(pub(crate) u32);
 
-impl Default for TrieId {
-    fn default() -> Self {
-        TRIE_EMPTY
-    }
-}
-
 /// Compact per-clause pre-matcher guard checked only on live clauses reaching a trie leaf.
-#[derive(Clone, Copy, Debug, Default)]
+#[derive(Clone, Copy, Debug)]
 pub struct ClauseFastGate {
+    /// Minimum required byte length of the anchor node/token.
     pub(crate) min_len: u16,
+    /// Primary required byte (`0` = unused).
     pub(crate) needle_a: u8,
+    /// Secondary required byte (`0` = unused).
     pub(crate) needle_b: u8,
+    /// Bitmask of `FG_*` fast-gate flags.
     pub(crate) flags: u8,
+    /// Maximum allowed end byte offset when `FG_HAS_MAX_END` is set.
     pub(crate) max_end: u32,
 }
 
+impl ClauseFastGate {
+    /// Create an unrestricted zero-initialized fast gate.
+    pub(crate) const fn empty() -> Self {
+        Self {
+            min_len: 0,
+            needle_a: 0,
+            needle_b: 0,
+            flags: 0,
+            max_end: 0,
+        }
+    }
+}
+
+/// Optional exact 1-based line-number requirement on a shape.
 #[derive(Clone, Copy, Debug)]
 pub(crate) enum LineExact {
+    /// Any line number is accepted.
     Any,
+    /// Anchor must start on this exact 1-based line number.
     Exact(Count),
 }
 
+/// Allowed operator spelling filter on a shape.
 #[derive(Clone, Debug)]
 pub(crate) enum OpSpellingFilter {
+    /// Any operator spelling is accepted.
     Any,
+    /// Operator spelling must equal one of these exact byte slices.
     OneOf(Box<[Box<[u8]>]>),
+    /// Unsatisfiable intersection of operator spelling filters.
     Impossible,
 }
 
+/// Capture strategy for a bound shape (`whole` span vs regex capture group 1).
 #[derive(Clone, Debug)]
 pub(crate) enum CapturePattern {
+    /// Capture the full node/token span.
     Whole,
-    Group(Box<Regex>),
+    /// Capture group 1 from each match of the compiled byte regex.
+    Group(Box<CompiledByteRegex>),
 }
 
+/// Single compiled substring/byte/non-ASCII needle for fast pre-filtering.
 #[derive(Clone, Debug)]
 pub(crate) enum CompiledNeedle {
+    /// Empty needle (always matches).
     Empty,
+    /// Single-byte needle checked with `memchr`.
     Byte(u8),
+    /// Matches any slice containing at least one non-ASCII byte.
     NonAscii,
-    Finder(Box<[u8]>, Finder<'static>),
+    /// Multi-byte SIMD substring finder paired with its raw needle bytes.
+    Finder(Box<[u8]>, CompiledByteFinder),
 }
 
 impl From<Box<[u8]>> for CompiledNeedle {
     fn from(bytes: Box<[u8]>) -> Self {
         match bytes.as_ref() {
             [] => Self::Empty,
-            [b] => Self::Byte(*b),
+            [single] => Self::Byte(*single),
             slice => {
-                let finder = Finder::new(slice).into_owned();
+                let finder = CompiledByteFinder::new(slice);
                 Self::Finder(bytes, finder)
             }
         }
@@ -86,112 +109,219 @@ impl AsRef<[u8]> for CompiledNeedle {
     fn as_ref(&self) -> &[u8] {
         match self {
             Self::Empty | Self::NonAscii => &[],
-            Self::Byte(b) => slice::from_ref(b),
-            Self::Finder(b, _) => b,
+            Self::Byte(single) => slice::from_ref(single),
+            Self::Finder(bytes, _) => bytes,
         }
     }
 }
 
+/// Disjunctive needle group where at least one alternative must occur in the haystack.
 #[derive(Clone, Debug)]
 pub(crate) enum RequiredNeedle {
+    /// Haystack must match at least one needle in the slice.
     AnyOf(Box<[CompiledNeedle]>),
 }
 
+/// Payload for anchored `^<prefix><ascii_class>{min_rep,}$` fast regexes (boxed to keep `CompiledRegex` 24 bytes).
 #[derive(Clone, Debug)]
-pub(crate) enum CompiledRegex {
-    StartsWith(Box<[u8]>),
-    EndsWith(Box<[u8]>),
-    ExactOneOf(Box<[Box<[u8]>]>),
-    SingleByteClass([u64; 2]),
-    Full { regex: Regex, min_len: usize },
+pub(crate) struct PrefixAsciiClassData {
+    /// Fixed leading byte prefix.
+    pub(crate) prefix: Box<[u8]>,
+    /// 128-bit ASCII character class mask for trailing bytes.
+    pub(crate) class: [u64; 2],
+    /// Minimum number of trailing class repetitions after `prefix`.
+    pub(crate) min_rep: u8,
 }
 
+/// Payload for unanchored `<ascii_class> | <lit1> | ...` fast regexes (boxed to keep `CompiledRegex` 24 bytes).
+#[derive(Clone, Debug)]
+pub(crate) struct AnyAsciiOrWordsData {
+    /// 128-bit ASCII byte class mask where any matching byte satisfies the regex.
+    pub(crate) mask: [u64; 2],
+    /// Additional literal substrings where any match satisfies the regex.
+    pub(crate) words: Box<[Box<[u8]>]>,
+}
+
+/// Payload for anchored `^(?:<lit1>|<lit2>|...)` fast prefix alternations (boxed to keep `CompiledRegex` 24 bytes).
+#[derive(Clone, Debug)]
+pub(crate) struct StartsWithOneOfData {
+    /// Candidate leading prefixes.
+    pub(crate) prefixes: Box<[Box<[u8]>]>,
+    /// 128-bit ASCII first-byte pre-filter mask.
+    pub(crate) first_byte: [u64; 2],
+    /// Raised when `first_byte` is a valid narrowing mask.
+    pub(crate) has_first_byte: Flag,
+    /// Minimum byte length across all prefixes.
+    pub(crate) min_len: usize,
+}
+
+/// Payload for general compiled regexes with fast length and anchored ASCII first-byte pre-filters.
+#[derive(Clone, Debug)]
+pub(crate) struct FullRegexData {
+    /// Kernel-owned compiled byte regex wrapper.
+    pub(crate) regex: CompiledByteRegex,
+    /// Minimum byte length required for a match.
+    pub(crate) min_len: usize,
+    /// 128-bit ASCII first-byte pre-filter mask.
+    pub(crate) first_byte: [u64; 2],
+    /// Raised when `first_byte` is a valid narrowing mask.
+    pub(crate) has_first_byte: Flag,
+}
+
+/// Specialized fast-path or general compiled byte regex.
+#[derive(Clone, Debug)]
+pub(crate) enum CompiledRegex {
+    /// Anchored prefix match (`^lit`).
+    StartsWith(Box<[u8]>),
+    /// Anchored suffix match (`lit$`).
+    EndsWith(Box<[u8]>),
+    /// Exact full-slice membership in a finite literal set.
+    ExactOneOf(Box<[Box<[u8]>]>),
+    /// Exact single-byte ASCII class match.
+    SingleByteClass([u64; 2]),
+    /// Anchored prefix followed by an ASCII character class repetition.
+    PrefixAsciiClass(Box<PrefixAsciiClassData>),
+    /// Unanchored ASCII byte class or literal alternation.
+    AnyAsciiOrWords(Box<AnyAsciiOrWordsData>),
+    /// Anchored alternation of literal prefixes.
+    StartsWithOneOf(Box<StartsWithOneOfData>),
+    /// General compiled byte regex with length and first-byte pre-filters.
+    Full(Box<FullRegexData>),
+}
+
+/// Constant right-hand operand of a pushed single-slot fact test.
 #[derive(Clone, Debug)]
 pub(crate) enum CompiledFactConst {
+    /// Signed integer constant.
     Number(i64),
+    /// Exact UTF-8 byte constant.
     Bytes(Box<[u8]>),
+    /// Exact UTF-8 byte set (`in` / `not in`).
     ByteSet(Box<[Box<[u8]>]>),
+    /// Lowercased ASCII byte constant for `lower(fact) = "..."`.
+    BytesCi(Box<[u8]>),
+    /// Lowercased ASCII byte set for `lower(fact) in [...]`.
+    ByteSetCi(Box<[Box<[u8]>]>),
+    /// Compiled regex for `fact matches "..."` / `fact excludes "..."`.
     Regex(Box<CompiledRegex>),
 }
 
+/// Single-slot provider fact predicate pushed into structural matching.
 #[derive(Clone, Debug)]
 pub(crate) struct CompiledFactTest {
+    /// Provider fact property to query on the candidate.
     pub(crate) property: SyntaxProperty,
+    /// Comparison operator.
     pub(crate) operator: Comparison,
+    /// Constant right-hand value or matcher.
     pub(crate) expected: CompiledFactConst,
 }
 
+/// Pushed positional field-index predicate (`node.field_index <op> N`).
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct CompiledFieldIndexTest {
+    /// Comparison operator.
     pub(crate) operator: Comparison,
+    /// Zero-based positional index constant.
     pub(crate) expected: Count,
 }
 
+/// Optional scalar transform applied to one side of a pushed two-slot join predicate.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum JoinAffix {
+    /// Identity transform.
     None,
+    /// Strip a literal byte prefix before comparison.
     StripPrefix(Box<[u8]>),
+    /// Strip a literal byte suffix before comparison.
     StripSuffix(Box<[u8]>),
+    /// Add a signed integer delta before comparison.
     Add(i64),
 }
 
+/// Which slot supplies the reference side of a pushed two-slot join predicate.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum JoinTarget {
+    /// Reference an already-bound capture slot.
     Slot(Count),
+    /// Reference the current candidate (`self`).
     SelfCand,
 }
 
+/// Two-slot scalar comparison pushed into VM execution.
 #[derive(Clone, Debug)]
 pub(crate) struct CompiledJoinTest {
+    /// Reference side slot (or self).
     pub(crate) other: JoinTarget,
+    /// Property read from `other`.
     pub(crate) other_prop: MatchProperty,
+    /// Optional affix/offset transform on `other`.
     pub(crate) other_affix: JoinAffix,
+    /// Property read from the current candidate.
     pub(crate) self_prop: MatchProperty,
+    /// Optional affix/offset transform on the current candidate.
     pub(crate) self_affix: JoinAffix,
+    /// Comparison operator (`self <op> other`).
     pub(crate) operator: Comparison,
 }
 
 /// Whether a keyed child/field self-join requires candidates strictly after the owner's start offset.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum KeyOrderGuard {
+    /// No monotonic offset constraint.
     Any,
+    /// Require candidate `start > owner.start`.
     AfterOwnerStart,
 }
 
 /// Inline 0/1/2-kind filter (4 bytes) embedded directly inside `FieldNode`/`ParentNode`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct InlineKinds {
+    /// First allowed kind code, or `KIND_WILDCARD`.
     pub(crate) k0: u16,
+    /// Second allowed kind code, or `KIND_WILDCARD`.
     pub(crate) k1: u16,
 }
 
 /// Outcome of attempting to represent a `KindFilter` inline in 4 bytes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum InlineKindsMatch {
+    /// Filter has more than two kinds or uses `KIND_WILDCARD` as a real code.
     Overflow,
+    /// Filter fits cleanly in 4 inline bytes.
     Inline(InlineKinds),
 }
 
 /// General kind membership filter (`KindMask` boxed so it stays 16 bytes).
 #[derive(Clone, Debug)]
 pub(crate) enum KindFilter {
+    /// Match any kind code.
     Any,
+    /// Match one specific kind code.
     One(KindBits),
+    /// Match either of two specific kind codes.
     Two(KindBits, KindBits),
+    /// Match any kind whose bit is set in the 1024-bit `KindMask`.
     Mask(Box<KindMask>),
-    List(Box<[KindBits]>),
 }
 
 impl From<(&[KindBits], TokenSelection)> for KindFilter {
     fn from((kinds, mask): (&[KindBits], TokenSelection)) -> Self {
         match kinds {
             [] => Self::Any,
-            [a] => Self::One(*a),
-            [a, b] => Self::Two(*a, *b),
-            _ => match mask {
-                TokenSelection::Only(m) => Self::Mask(Box::new(m)),
-                TokenSelection::All | TokenSelection::SignificantOnly => Self::List(kinds.into()),
-            },
+            [first] => Self::One(*first),
+            [first, second] => Self::Two(*first, *second),
+            _ => {
+                let bits = match mask {
+                    TokenSelection::Only(bits) => bits,
+                    TokenSelection::All | TokenSelection::SignificantOnly => {
+                        let mut built = KindMask::EMPTY;
+                        built.extend(kinds.iter().copied());
+                        built
+                    }
+                };
+                Self::Mask(Box::new(bits))
+            }
         }
     }
 }
@@ -203,19 +333,21 @@ impl From<&KindFilter> for InlineKindsMatch {
                 k0: KIND_WILDCARD,
                 k1: KIND_WILDCARD,
             }),
-            KindFilter::One(a) if u16::from(*a) != KIND_WILDCARD => Self::Inline(InlineKinds {
-                k0: u16::from(*a),
-                k1: KIND_WILDCARD,
-            }),
-            KindFilter::Two(a, b)
-                if u16::from(*a) != KIND_WILDCARD && u16::from(*b) != KIND_WILDCARD =>
-            {
+            KindFilter::One(first) if u16::from(*first) != KIND_WILDCARD => {
                 Self::Inline(InlineKinds {
-                    k0: u16::from(*a),
-                    k1: u16::from(*b),
+                    k0: u16::from(*first),
+                    k1: KIND_WILDCARD,
                 })
             }
-            _ => Self::Overflow,
+            KindFilter::Two(first, second)
+                if u16::from(*first) != KIND_WILDCARD && u16::from(*second) != KIND_WILDCARD =>
+            {
+                Self::Inline(InlineKinds {
+                    k0: u16::from(*first),
+                    k1: u16::from(*second),
+                })
+            }
+            KindFilter::One(_) | KindFilter::Two(..) | KindFilter::Mask(_) => Self::Overflow,
         }
     }
 }
@@ -223,43 +355,56 @@ impl From<&KindFilter> for InlineKindsMatch {
 /// Borrowed static kind specification unifying inline and general kind filters without a trait.
 #[derive(Clone, Copy, Debug)]
 pub(crate) enum KindSpec<'a> {
+    /// Inline 0/1/2-kind specification.
     Inline(InlineKinds),
+    /// General borrowed `KindFilter`.
     General(&'a KindFilter),
 }
 
 /// Whether a child axis restricts traversal to one named AST field.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum FieldScope {
+    /// Match any child regardless of field name.
     Any,
+    /// Match only children belonging to this named field.
     Field(FieldCode),
 }
 
 /// Optional index into `VmProgram::needles` for descendant pre-filtering.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum NeedleSlot {
+    /// No pre-filter needles attached.
     Absent,
+    /// Index into `VmProgram::needles`.
     At(u16),
 }
 
 /// Optional capture slot target on an instruction.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum SlotTarget {
+    /// Do not bind a capture slot.
     Absent,
+    /// Bind into this capture slot ordinal.
     Slot(Count),
 }
 
 /// Ancestor stack discipline for a child/parent/ancestor axis (resolved at compile time).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum AncScope {
+    /// Sub-program does not inspect ancestors; skip stack push/pop.
     None,
+    /// Maintain the ancestor stack frame across the sub-program.
     Track,
 }
 
 /// Token loading scope for child/descendant axes (resolved at compile time).
 #[derive(Clone, Debug)]
 pub(crate) enum TokScope {
+    /// Load only tokens whose kind bit is set in the mask.
     Filtered(Box<KindMask>),
+    /// Load only significant (non-trivia) tokens.
     SignificantOnly,
+    /// Load all tokens including trivia/comments.
     All,
 }
 
@@ -269,7 +414,7 @@ impl From<&TokScope> for TokenSelection {
         match scope {
             TokScope::All => Self::All,
             TokScope::SignificantOnly => Self::SignificantOnly,
-            TokScope::Filtered(m) => Self::Only(**m),
+            TokScope::Filtered(mask) => Self::Only(**mask),
         }
     }
 }
@@ -277,40 +422,50 @@ impl From<&TokScope> for TokenSelection {
 /// Sibling position pre-filter on a direct child list (resolved at compile time).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum SibPosFilter {
+    /// Accept any child index.
     Any,
+    /// Skip index `0` because the sub-program requires a preceding sibling.
     NeedsPrev,
+    /// Skip the final child because the sub-program requires a following sibling.
     NeedsNext,
+    /// Require both a preceding and a following sibling.
     NeedsBoth,
 }
 
 /// Whether a keyed sibling edge keys off the clause root or a nested owner slot.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum KeyOrigin {
+    /// Key value comes from a nested bound slot.
     Nested,
+    /// Key value comes from the clause root node.
     Root,
-}
-
-/// Whether a keyed sibling index can be cached across sibling rows.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum CacheMode {
-    Uncached,
-    Cacheable,
 }
 
 /// Keyed sibling indexing strategy (resolved at compile time).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum SibKeyMode {
+    /// Linear unkeyed sibling scan.
     Unkeyed,
+    /// Hash-indexed sibling lookup keyed off the clause root slot.
     KeyedRoot {
+        /// Sibling slot ordinal supplying the build-side key.
         sibling: Count,
+        /// Owner slot ordinal supplying the probe-side key.
         owner: Count,
+        /// Indexed property used as the hash key.
         property: MatchProperty,
+        /// `AncScope::Track` when the hash index is cacheable across sibling roots.
         cacheable: AncScope,
     },
+    /// Hash-indexed sibling lookup keyed off a nested owner slot.
     KeyedNested {
+        /// Sibling slot ordinal supplying the build-side key.
         sibling: Count,
+        /// Owner slot ordinal supplying the probe-side key.
         owner: Count,
+        /// Indexed property used as the hash key.
         property: MatchProperty,
+        /// `AncScope::Track` when the hash index is cacheable across siblings.
         cacheable: AncScope,
     },
 }
@@ -318,428 +473,22 @@ pub(crate) enum SibKeyMode {
 /// Compile-time resolved execution strategy for one axis edge (8 bytes, zero flags).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum AxisExec {
+    /// Existential probe without emitting sub-bindings.
     ProbeExists,
+    /// Negated existential probe (`not exists`).
     ProbeAbsent,
+    /// Exact cardinality probe (`count(...) = N`) without sub-bindings.
     ProbeCount(u32),
+    /// Lower-bounded cardinality probe (`count(...) > N`) without sub-bindings.
     ProbeMoreThan(u32),
+    /// Streaming existential join emitting every matching witness.
     StreamExists,
+    /// Streaming first-witness join stopping after the first match.
     StreamFirst,
+    /// Retain only the final matching witness (`last`).
     CollectLast,
+    /// Collect witnesses and emit only when exact cardinality equals `N`.
     CollectCount(u32),
+    /// Collect witnesses and emit only when cardinality exceeds `N`.
     CollectMoreThan(u32),
-}
-
-/// Boxed payload for `VmOp::CheckOp`.
-#[derive(Clone, Debug)]
-pub(crate) struct OpCheckData {
-    pub(crate) allow: OpSpellingFilter,
-    pub(crate) exclude: Box<[Box<[u8]>]>,
-}
-
-/// Boxed payload for `VmOp::CheckSource`.
-#[derive(Clone, Debug)]
-pub(crate) struct SourceCheckData {
-    pub(crate) allow: Box<[Box<[Box<[u8]>]>]>,
-    pub(crate) exclude: Box<[Box<[u8]>]>,
-}
-
-/// Boxed payload for `VmOp::CheckRegex`.
-#[derive(Clone, Debug)]
-pub(crate) struct RegexCheckData {
-    pub(crate) needles: Box<[RequiredNeedle]>,
-    pub(crate) matches: Box<[CompiledRegex]>,
-    pub(crate) excludes: Box<[CompiledRegex]>,
-}
-
-/// Boxed payload for `VmOp::ChildAxis`.
-#[derive(Clone, Debug)]
-pub(crate) struct SemanticEdgeData {
-    pub(crate) src: u8,
-    pub(crate) dst: u8,
-    pub(crate) sub_len: u16,
-    pub(crate) edge: SemanticEdge,
-    pub(crate) kinds: KindFilter,
-    pub(crate) exec: AxisExec,
-    pub(crate) anc: AncScope,
-}
-
-/// One compiled branch of a multi-branch, unfielded, or predicated wrapper step.
-#[derive(Clone, Debug)]
-pub(crate) struct CompiledWrapperBranch {
-    pub(crate) kind: KindBits,
-    pub(crate) field: WrapperField,
-    pub(crate) tags: Box<[KindBits]>,
-    pub(crate) op_spellings: OpSpellingFilter,
-    pub(crate) exclude_op_spellings: Box<[Box<[u8]>]>,
-    pub(crate) source_one_of: Box<[Box<[Box<[u8]>]>]>,
-    pub(crate) exclude_source_one_of: Box<[Box<[u8]>]>,
-    pub(crate) fact_tests: Box<[CompiledFactTest]>,
-    pub(crate) matches: Box<[CompiledRegex]>,
-    pub(crate) excludes: Box<[CompiledRegex]>,
-}
-
-/// Compiled wrapper-traversal policy for `ChildAxisData`.
-#[derive(Clone, Debug)]
-pub(crate) enum CompiledChildThrough {
-    Direct,
-    Through(Wrapper),
-    ThroughAny(Box<[CompiledWrapperBranch]>),
-}
-
-#[derive(Clone, Debug)]
-pub(crate) struct ChildAxisData {
-    pub(crate) src: u8,
-    pub(crate) dst: u8,
-    pub(crate) sub_len: u16,
-    pub(crate) field: FieldScope,
-    pub(crate) element: MatchElement,
-    pub(crate) kinds: KindFilter,
-    pub(crate) tok_scope: TokScope,
-    pub(crate) through: CompiledChildThrough,
-    pub(crate) pos_filter: SibPosFilter,
-    pub(crate) exec: AxisExec,
-    pub(crate) anc: AncScope,
-}
-
-/// Boxed payload for `VmOp::DescendantAxis`.
-#[derive(Clone, Debug)]
-pub(crate) struct DescAxisData {
-    pub(crate) src: u8,
-    pub(crate) dst: u8,
-    pub(crate) sub_len: u16,
-    pub(crate) element: MatchElement,
-    pub(crate) kinds: KindFilter,
-    pub(crate) tok_scope: TokScope,
-    pub(crate) stops: Box<[KindBits]>,
-    pub(crate) skip_mask: Box<KindMask>,
-    pub(crate) needles_idx: NeedleSlot,
-    pub(crate) dyn_needle_slot: SlotTarget,
-    pub(crate) exec: AxisExec,
-}
-
-/// Boxed payload for `VmOp::SiblingAxis`.
-#[derive(Clone, Debug)]
-pub(crate) struct SibAxisData {
-    pub(crate) src: u8,
-    pub(crate) dst: u8,
-    pub(crate) sub_len: u16,
-    pub(crate) edge_id: EdgeId,
-    pub(crate) nav: Navigation,
-    pub(crate) element: MatchElement,
-    pub(crate) kinds: KindFilter,
-    pub(crate) key_mode: SibKeyMode,
-    pub(crate) order_guard: KeyOrderGuard,
-    pub(crate) exec: AxisExec,
-    pub(crate) anc: AncScope,
-}
-
-/// Boxed payload for multi-kind (>2) `FieldNodeMulti` / `ParentNodeMulti` / `NearestNode` / `AncestorNode`.
-#[derive(Clone, Debug)]
-pub(crate) struct NodeAxisData {
-    pub(crate) src: u8,
-    pub(crate) dst: u8,
-    pub(crate) sub_len: u16,
-    pub(crate) field: FieldCode,
-    pub(crate) kinds: KindFilter,
-    pub(crate) stops: Box<[KindBits]>,
-    pub(crate) exec: AxisExec,
-    pub(crate) anc: AncScope,
-}
-
-/// One compact flat bytecode instruction in a compiled `VmProgram` (`<= 24` bytes).
-#[derive(Clone, Debug)]
-pub(crate) enum VmOp {
-    FieldNode {
-        src: u8,
-        dst: u8,
-        field: FieldCode,
-        kinds: InlineKinds,
-        sub_len: u16,
-        exec: AxisExec,
-        anc: AncScope,
-    },
-    FieldNodeMulti(Box<NodeAxisData>),
-    ParentNode {
-        src: u8,
-        dst: u8,
-        kinds: InlineKinds,
-        sub_len: u16,
-        exec: AxisExec,
-        anc: AncScope,
-    },
-    ParentNodeMulti(Box<NodeAxisData>),
-    NearestNode(Box<NodeAxisData>),
-    AncestorNode(Box<NodeAxisData>),
-    SemanticEdge(Box<SemanticEdgeData>),
-    CaptureWhole { reg: u8, slot: Count },
-    CapturePattern {
-        reg: u8,
-        slot: SlotTarget,
-        pattern: Box<CapturePattern>,
-    },
-    CheckPrefix { reg: u8, prefix: Box<[u8]> },
-    ExcludePrefix { reg: u8, prefix: Box<[u8]> },
-    CheckFactNum {
-        reg: u8,
-        prop: SyntaxProperty,
-        op: Comparison,
-        expected: i64,
-    },
-    CheckFactBytes {
-        reg: u8,
-        prop: SyntaxProperty,
-        op: Comparison,
-        expected: Box<[u8]>,
-    },
-    CheckFact { reg: u8, test: Box<CompiledFactTest> },
-    CheckFactOr {
-        reg: u8,
-        tests: Box<[CompiledFactTest]>,
-    },
-    CheckFieldIndex {
-        reg: u8,
-        test: CompiledFieldIndexTest,
-    },
-    CheckTag { reg: u8, tags: Box<[KindBits]> },
-    CheckOp { reg: u8, data: Box<OpCheckData> },
-    CheckSource { reg: u8, data: Box<SourceCheckData> },
-    CheckLine {
-        reg: u8,
-        line_head: AncScope,
-        exact: LineExact,
-    },
-    CheckRegex { reg: u8, data: Box<RegexCheckData> },
-    CheckJoin { self_reg: u8, join_idx: u16 },
-    ChildAxis(Box<ChildAxisData>),
-    DescendantAxis(Box<DescAxisData>),
-    SiblingAxis(Box<SibAxisData>),
-    EndSub,
-    Emit,
-}
-
-/// Compiled flat register bytecode program for one clause.
-#[derive(Clone, Debug, Default)]
-pub(crate) struct VmProgram {
-    pub(crate) ops: Box<[VmOp]>,
-    pub(crate) joins: Box<[CompiledJoinTest]>,
-    pub(crate) needles: Box<[Box<[RequiredNeedle]>]>,
-}
-
-/// Packed `(word_idx, mask)` bitmask over contiguous-kind `ClauseId`s with inline 1-word fast-path.
-#[derive(Clone, Debug)]
-pub(crate) struct ClauseSet {
-    pub(crate) word0: u16,
-    pub(crate) mask0: u64,
-    pub(crate) extra: Box<[(u16, u64)]>,
-}
-
-impl Default for ClauseSet {
-    fn default() -> Self {
-        Self {
-            word0: 0,
-            mask0: 0,
-            extra: Box::new([]),
-        }
-    }
-}
-
-impl From<Vec<u16>> for ClauseSet {
-    fn from(mut ids: Vec<u16>) -> Self {
-        if ids.is_empty() {
-            return Self::default();
-        }
-        ids.sort_unstable();
-        ids.dedup();
-        let mut words: Vec<(u16, u64)> = Vec::new();
-        for id in ids {
-            let w = id >> 6;
-            let bit = 1_u64 << (id & 63);
-            if let Some(last) = words.last_mut()
-                && last.0 == w
-            {
-                last.1 |= bit;
-            } else {
-                words.push((w, bit));
-            }
-        }
-        let (word0, mask0) = words[0];
-        let extra = if words.len() > 1 {
-            words[1..].to_vec().into_boxed_slice()
-        } else {
-            Box::new([])
-        };
-        Self {
-            word0,
-            mask0,
-            extra,
-        }
-    }
-}
-
-/// Fast byte-slice to `TrieId` lookup with length, exact-length bitmask, and ASCII edge-byte pre-filters.
-#[derive(Clone, Debug, Default)]
-pub(crate) enum TextTrie {
-    #[default]
-    Empty,
-    Small(Box<[(Box<[u8]>, TrieId)]>),
-    Hash {
-        min_len: u16,
-        max_len: u16,
-        len_mask: u64,
-        first_byte: [u64; 2],
-        last_byte: [u64; 2],
-        map: FxHashMap<Box<[u8]>, TrieId>,
-    },
-}
-
-impl From<Vec<(Box<[u8]>, TrieId)>> for TextTrie {
-    fn from(mut entries: Vec<(Box<[u8]>, TrieId)>) -> Self {
-        if entries.is_empty() {
-            return Self::Empty;
-        }
-        if entries.len() <= 3 {
-            entries.sort_by(|a, b| a.0.cmp(&b.0));
-            return Self::Small(entries.into_boxed_slice());
-        }
-        let mut min_len = usize::MAX;
-        let mut max_len = 0_usize;
-        let mut len_mask = 0_u64;
-        let mut first_byte = [0_u64; 2];
-        let mut last_byte = [0_u64; 2];
-        let mut all_first_ascii = true;
-        let mut all_last_ascii = true;
-        let raw: FxHashMap<Box<[u8]>, TrieId> = entries.into_iter().collect();
-        for k in raw.keys() {
-            let len = k.len();
-            min_len = min_len.min(len);
-            max_len = max_len.max(len);
-            if len < 64 {
-                len_mask |= 1_u64 << len;
-            }
-            match k.first().copied() {
-                Some(b) if b < 128 => {
-                    first_byte[usize::from(b >> 6)] |= 1_u64 << (b & 63);
-                }
-                _ => all_first_ascii = false,
-            }
-            match k.last().copied() {
-                Some(b) if b < 128 => {
-                    last_byte[usize::from(b >> 6)] |= 1_u64 << (b & 63);
-                }
-                _ => all_last_ascii = false,
-            }
-        }
-        if !all_first_ascii {
-            first_byte = [u64::MAX; 2];
-        }
-        if !all_last_ascii {
-            last_byte = [u64::MAX; 2];
-        }
-        Self::Hash {
-            min_len: u16::try_from(min_len).unwrap_or(0),
-            max_len: u16::try_from(max_len).unwrap_or(u16::MAX),
-            len_mask,
-            first_byte,
-            last_byte,
-            map: raw,
-        }
-    }
-}
-
-/// Compact `u16 -> TrieId` dispatch table (inline 0/1/2 entries, dense LUT for `>= 3`).
-#[derive(Clone, Debug, Default)]
-pub(crate) enum KindLut {
-    #[default]
-    Empty,
-    One(u16, TrieId),
-    Two(u16, TrieId, u16, TrieId),
-    Table {
-        kind_to_slot: Box<[u8]>,
-        slots: Box<[TrieId]>,
-    },
-}
-
-impl From<Vec<(u16, TrieId)>> for KindLut {
-    fn from(pairs: Vec<(u16, TrieId)>) -> Self {
-        match pairs.as_slice() {
-            [] => Self::Empty,
-            &[(k0, id0)] => Self::One(k0, id0),
-            &[(k0, id0), (k1, id1)] => Self::Two(k0, id0, k1, id1),
-            _ => {
-                let table_len = pairs
-                    .iter()
-                    .map(|&(k, _)| usize::from(k) + 1)
-                    .max()
-                    .unwrap_or(0);
-                let mut kind_to_slot = vec![u8::MAX; table_len];
-                let mut slots = Vec::with_capacity(pairs.len());
-                for (k, id) in pairs {
-                    if let Ok(slot) = u8::try_from(slots.len())
-                        && slot < u8::MAX
-                    {
-                        kind_to_slot[usize::from(k)] = slot;
-                        slots.push(id);
-                    }
-                }
-                Self::Table {
-                    kind_to_slot: kind_to_slot.into_boxed_slice(),
-                    slots: slots.into_boxed_slice(),
-                }
-            }
-        }
-    }
-}
-
-/// Same-node single-key discriminator behind `TrieNode::Split`.
-#[derive(Clone, Debug)]
-pub(crate) enum SplitKey {
-    Tag(KindLut),
-    Text(TextTrie),
-    StaticName(TextTrie),
-    QualifiedName(TextTrie),
-    BindingState(TextTrie),
-    BindingAccess(TextTrie),
-    BindingKind(TextTrie),
-    Op(TextTrie),
-    ParentKind(KindLut),
-    FirstByte {
-        lut: Box<[u8; 128]>,
-        buckets: Box<[TrieId]>,
-        non_ascii: TrieId,
-    },
-    HasByte {
-        byte: u8,
-        next: TrieId,
-    },
-}
-
-/// One node stored contiguously inside `DirectProgram::trie_arena` (zero `Box<GuardedTrie>` hops).
-#[derive(Clone, Debug)]
-pub(crate) enum TrieNode {
-    SingleLeaf {
-        cid: u16,
-        word: u16,
-        bit: u64,
-        gate: ClauseFastGate,
-    },
-    Leaf(ClauseSet),
-    Split {
-        live: ClauseSet,
-        key: SplitKey,
-        fallback: TrieId,
-    },
-    Field {
-        live: ClauseSet,
-        field: FieldCode,
-        by_kind: KindLut,
-        any_kind: TrieId,
-        absent: TrieId,
-        fallback: TrieId,
-    },
-    ChildKind {
-        live: ClauseSet,
-        by_kind: KindLut,
-        fallback: TrieId,
-    },
-    ResetToRoot { live: ClauseSet, next: TrieId },
 }

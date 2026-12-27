@@ -1,6 +1,6 @@
 //! Shared AST lowering cursor, span-anchoring helpers, and acyclic query bridge.
 
-use super::super::constants::DOT_SEP;
+use super::super::constants::{DOT_SEP, DOT_STAR_SUFFIX};
 use super::super::schemas;
 use super::super::types::{
     DecodedRange, LexemeLookup, NodeLink, ObjectNames, SpanLookup, SqlLabel, SqlNode,
@@ -10,7 +10,10 @@ use crate::domain::fields::types::Role;
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::types::{self as syntax_types, Kind};
 use crate::domain::tokens::types::Token as SqlToken;
-use ryo_language::walk::concepts::syntax_tree::schema::{NodeOperator, TokenSignificance};
+use core::fmt::Write as _;
+use ryo_language::walk::concepts::syntax_tree::schema::{
+    KindMask, NodeOperator, TokenSignificance,
+};
 use ryo_language::{ByteSpan, FieldCode, KindBits, Offset};
 use sqlparser::ast::{ObjectName, OrderByExpr, Query};
 use sqlparser::tokenizer::Span;
@@ -32,6 +35,8 @@ pub(super) struct LowerCtx<'a> {
     pub(super) bom: Offset,
     /// Worker storage receiving lowered flat node records and interned decoded names.
     pub(super) storage: &'a mut SqlStorage,
+    /// Exact bitset of AST production kinds allocated during lowering.
+    pub(super) present_nodes: KindMask,
 }
 
 impl LowerCtx<'_> {
@@ -45,7 +50,9 @@ impl LowerCtx<'_> {
         name: DecodedRange,
         qualified: DecodedRange,
     ) -> SqlNode {
-        let id = SqlNode(u32::try_from(self.storage.nodes.len()).unwrap_or(u32::MAX));
+        self.present_nodes
+            .extend([syntax_types::kind_bits(Kind::Node(kind))]);
+        let id = SqlNode(schemas::checked_u32(self.storage.nodes.len()));
         self.storage.nodes.push(SqlNodeRecord {
             kind,
             field: FieldCode::from(field),
@@ -128,9 +135,9 @@ impl LowerCtx<'_> {
         if text.0.is_empty() {
             return DecodedRange::Absent;
         }
-        let start = u32::try_from(self.storage.decoded_text.0.len()).unwrap_or(u32::MAX);
+        let start = schemas::checked_u32(self.storage.decoded_text.0.len());
         self.storage.decoded_text.0.push_str(text.0);
-        let end = u32::try_from(self.storage.decoded_text.0.len()).unwrap_or(u32::MAX);
+        let end = schemas::checked_u32(self.storage.decoded_text.0.len());
         DecodedRange::Present {
             start: TextBytePos(start),
             end: TextBytePos(end),
@@ -142,9 +149,26 @@ impl LowerCtx<'_> {
         self.intern_text(SqlSlice(label.0))
     }
 
+    /// Intern a qualified wildcard (`obj.*`) directly into `decoded_text` without intermediate allocation.
+    pub(super) fn intern_qualified_wildcard(&mut self, obj: &ObjectName) -> DecodedRange {
+        let start = schemas::checked_u32(self.storage.decoded_text.0.len());
+        if write!(self.storage.decoded_text.0, "{obj}{DOT_STAR_SUFFIX}").is_err() {
+            return DecodedRange::Absent;
+        }
+        let end = schemas::checked_u32(self.storage.decoded_text.0.len());
+        if start == end {
+            DecodedRange::Absent
+        } else {
+            DecodedRange::Present {
+                start: TextBytePos(start),
+                end: TextBytePos(end),
+            }
+        }
+    }
+
     /// Convert a raw `sqlparser::tokenizer::Span` into a `ByteSpan`.
     pub(super) fn raw_span(&self, span: Span) -> ByteSpan {
-        schemas::span_to_byte_span(span, &self.storage.line_starts, self.source, self.bom)
+        schemas::span_to_byte_span(span, &self.storage.line_index, self.source, self.bom)
     }
 
     /// Return the raw source text slice of a `ByteSpan`.
@@ -298,12 +322,21 @@ impl LowerCtx<'_> {
 
     /// Intern the simple tail name and optional full dotted qualified name of an `ObjectName`.
     pub(super) fn intern_object_name(&mut self, name: &ObjectName) -> ObjectNames {
-        let parts: Vec<String> = name
+        if let [single] = name.0.as_slice() {
+            let simple = single.as_ident().map_or(DecodedRange::Absent, |ident| {
+                self.intern_text(SqlSlice(ident.value.as_str()))
+            });
+            return ObjectNames {
+                simple,
+                qualified: DecodedRange::Absent,
+            };
+        }
+        let parts: Vec<&str> = name
             .0
             .iter()
-            .filter_map(|part| part.as_ident().map(|ident| ident.value.clone()))
+            .filter_map(|part| part.as_ident().map(|ident| ident.value.as_str()))
             .collect();
-        let tail = parts.last().map(String::as_str).unwrap_or_default();
+        let tail = parts.last().copied().unwrap_or_default();
         let simple = self.intern_text(SqlSlice(tail));
         let qualified = if parts.len() > 1_usize {
             let joined = parts.join(DOT_SEP);

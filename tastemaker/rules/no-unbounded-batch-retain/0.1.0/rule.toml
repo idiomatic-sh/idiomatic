@@ -1,0 +1,198 @@
+description = "Forbid batch, cache, result, or summary structs from retaining raw `Vec<u8>`/`String` source buffers or per-file ASTs alongside findings/results, and forbid nested batch buffer fields (`Vec<Vec<u8>>`, `*Map<*, Vec<u8>>`, or source-buffer `Vec<String>`/`*Map<*, String>`) in production Rust."
+why = "Retaining raw file source buffers (`Vec<u8>`, `String`) or full parsed ASTs inside batch, result, summary, or cache structs pins O(total corpus bytes) in resident memory across an entire run, causing multi-gigabyte RSS spikes. Stream and drop per-file source/AST immediately after extracting compact findings, spans, or byte offsets, or store large buffers in a bounded flat arena/spill cache. Skips `#[cfg(test)]`/`#[test]`/`#[bench]` scopes."
+
+query = '''
+let tree = project(from="syntax-tree", columns=["id", "kind", "text", "file", "span"]);
+let idents = select id, text, file, span from tree where kind = "ident";
+let refs = replace(from="reference", text="target", pattern="r#", replacement="", output="path");
+
+let structs = select id from tree where kind = "struct";
+let struct-name-nodes = select s.id as struct-id, e.child as name-node from structs as s join "syntax-child" as e on s.id = e.parent where e.field = "name";
+let struct-name-tokens = select n.struct-id as struct-id, e.child as tok from struct-name-nodes as n join "syntax-child" as e on n.name-node = e.parent;
+let struct-named = select n.struct-id as id, t.text as struct-name from struct-name-tokens as n join idents as t on n.tok = t.id;
+
+let record-fields = select id, file, span from tree where kind = "record-field";
+let rf-struct-rel = axis(from=record-fields, relation="syntax-child", direction=nearest-ancestor, domain=structs);
+let rf-name-nodes = select f.id as id, f.file as file, f.span as span, f.related as struct-id, e.child as name-node from rf-struct-rel as f join "syntax-child" as e on f.id = e.parent where e.field = "name";
+let rf-name-tokens = select n.id as id, n.file as file, n.span as span, n.struct-id as struct-id, e.child as tok from rf-name-nodes as n join "syntax-child" as e on n.name-node = e.parent;
+let rf-named-raw = select n.id as id, n.file as file, n.span as span, n.struct-id as struct-id, t.text as field from rf-name-tokens as n join idents as t on n.tok = t.id;
+let rf-info = select n.id as id, n.file as file, n.span as span, n.struct-id as struct-id, s.struct-name as struct-name, n.field as field from rf-named-raw as n join struct-named as s on n.struct-id = s.id;
+
+let rf-tys = select f.id as field, e.child as ty from record-fields as f join "syntax-child" as e on f.id = e.parent where e.field = "ty";
+let path-types = select id from tree where kind = "path-type";
+let pty-path-edges = select p.id as id, e.child as occ from path-types as p join "syntax-child" as e on p.id = e.parent where e.field = "path";
+let pty-paths = select p.id as id, r.path as ty-name from pty-path-edges as p join refs as r on p.occ = r.occurrence;
+
+let vec-ptys = select id from pty-paths where matches(ty-name, "(^|::)Vec$");
+let u8-ptys = select id from pty-paths where ty-name = "u8";
+let vec-u8-desc = axis(from=vec-ptys, relation="syntax-child", direction=descendant, domain=u8-ptys);
+let vec-u8-ptys = project(from=vec-u8-desc, columns=["id"]);
+
+let str-ptys = select id from pty-paths where matches(ty-name, "(^|::)String$");
+let ast-ptys = select id from pty-paths where matches(ty-name, "(^|::)(SyntaxTree|SyntaxNode|ParseTree|SourceFile|Tree|Ast|Program)$");
+let batch-coll-ptys = select id from pty-paths where matches(ty-name, "(^|::)(Vec|VecDeque|Box|HashMap|FxHashMap|BTreeMap|IndexMap)$");
+
+let rf-direct-ptys = select r.field as field, p.id as id from rf-tys as r join path-types as p on r.ty = p.id;
+let rf-ty-nodes = select field, ty as id from rf-tys;
+
+let rf-has-vec-u8 = axis(from=rf-ty-nodes, relation="syntax-child", direction=descendant, domain=vec-u8-ptys);
+let rf-direct-vec-u8 = select r.field as id from rf-direct-ptys as r join vec-u8-ptys as v on r.id = v.id;
+let rf-any-vec-u8 = select field as id from rf-has-vec-u8;
+let rf-is-vec-u8 = union(left=rf-direct-vec-u8, right=rf-any-vec-u8);
+
+let rf-has-str = axis(from=rf-ty-nodes, relation="syntax-child", direction=descendant, domain=str-ptys);
+let rf-direct-str = select r.field as id from rf-direct-ptys as r join str-ptys as s on r.id = s.id;
+let rf-any-str = select field as id from rf-has-str;
+let rf-is-str = union(left=rf-direct-str, right=rf-any-str);
+
+let rf-has-ast = axis(from=rf-ty-nodes, relation="syntax-child", direction=descendant, domain=ast-ptys);
+let rf-direct-ast = select r.field as id from rf-direct-ptys as r join ast-ptys as a on r.id = a.id;
+let rf-any-ast = select field as id from rf-has-ast;
+let rf-is-ast = union(left=rf-direct-ast, right=rf-any-ast);
+
+let rf-raw-payload-a = union(left=rf-is-vec-u8, right=rf-is-str);
+let rf-raw-payload = union(left=rf-raw-payload-a, right=rf-is-ast);
+
+let rf-outer-batch = select r.field as field, r.id as id from rf-direct-ptys as r join batch-coll-ptys as b on r.id = b.id;
+let nested-vec-u8-rel = axis(from=rf-outer-batch, relation="syntax-child", direction=descendant, domain=vec-u8-ptys);
+let nested-vec-u8 = select field as id from nested-vec-u8-rel;
+let nested-str-rel = axis(from=rf-outer-batch, relation="syntax-child", direction=descendant, domain=str-ptys);
+let nested-str = select field as id from nested-str-rel;
+
+let findings-structs = select struct-id from rf-info where glob_any(field, "{findings,results,diagnostics,matches,hits,violations,records,entries,files,outcomes,reports,summaries}");
+let batch-named-structs = select id as struct-id from struct-named where glob_any(struct-name, "{*Batch*,*Result*,*Summary*,*Report*,*Cache*,*Corpus*,*Archive*,*Snapshot*,*Bundle*,*Output*,*Response*}");
+let retaining-structs = union(left=findings-structs, right=batch-named-structs);
+
+let payload-named-fields = select * from rf-info where glob_any(field, "{source,sources,source_bytes,source_text,raw_source,bytes,raw_bytes,content,contents,file_content,file_contents,file_bytes,ast,tree,syntax_tree,parse_tree,tokens}");
+let payload-in-retaining = select f.id as id, f.file as file, f.span as span, f.field as field from payload-named-fields as f join retaining-structs as s on f.struct-id = s.struct-id;
+let case-retained-payload = select f.id as id, f.file as file, f.span as span, f.field as field from payload-in-retaining as f join rf-raw-payload as p on f.id = p.id;
+
+let case-nested-bytes = select f.id as id, f.file as file, f.span as span, f.field as field from rf-info as f join nested-vec-u8 as b on f.id = b.id;
+
+let buf-named-fields = select * from rf-info where glob_any(field, "{sources,source_buffers,file_contents,contents,raw_files,bodies,texts,buffers,blobs,payloads,documents}");
+let case-nested-strings = select f.id as id, f.file as file, f.span as span, f.field as field from buf-named-fields as f join nested-str as s on f.id = s.id;
+
+let cand-a = union(left=case-retained-payload, right=case-nested-bytes);
+let candidates = union(left=cand-a, right=case-nested-strings);
+
+let cfg-metas = select id from tree where kind = "cfg-meta";
+let attributes = select l.id as id, r.parent as attribute from cfg-metas as l join "syntax-child" as r on l.id = r.child;
+let metas = select l.id as id, r.parent as owner from attributes as l join "syntax-child" as r on l.attribute = r.child;
+let cfg-parts = select id, kind from tree where kind = "cfg-composite" or kind = "cfg-atom";
+let cfg-edges = select l.id as id, l.kind as kind, r.child as child from cfg-parts as l join "syntax-child" as r on l.id = r.parent;
+let cfg-terms = select l.id as id, l.kind as kind, r.text as word from cfg-edges as l join tree as r on l.child = r.id;
+let cfg-tests = select id from cfg-terms where kind = "cfg-atom" and word = "test";
+let cfg-not = select id from cfg-terms where kind = "cfg-composite" and word = "not";
+let cfg-any = select id from cfg-terms where kind = "cfg-composite" and word = "any";
+let cfg-args = select l.id as id, r.id as arg from cfg-edges as l join cfg-parts as r on l.child = r.id;
+let cfg-many = select l.id as id from cfg-args as l join cfg-args as r on l.id = r.id where l.arg != r.arg;
+let cfg-choice = select l.id as id from cfg-any as l join cfg-many as r on l.id = r.id;
+let cfg-optional = union(left=cfg-not, right=cfg-choice);
+let cfg-all = select id from cfg-terms where kind = "cfg-composite" and word = "all";
+let conjunctions = select a.arg as src, a.id as dst from cfg-args as a join cfg-all as c on a.id = c.id;
+let ancestors = closure(edges=conjunctions, source="src", destination="dst");
+let required-all = select a.dst as id from ancestors as a join cfg-tests as t on a.src = t.id;
+let required = union(left=cfg-tests, right=required-all);
+let branches = select a.id as id, a.arg as arg from cfg-args as a join cfg-choice as c on a.id = c.id;
+let optional-branches = antijoin(left=branches, right=required, left-on=["arg"], right-on=["id"]);
+let guaranteed = antijoin(left=cfg-choice, right=optional-branches, left-on=["id"], right-on=["id"]);
+let proofs = union(left=cfg-tests, right=guaranteed);
+let optional-tests = axis(from=cfg-optional, relation="syntax-child", direction=descendant, domain=proofs);
+let mandatory-tests = antijoin(left=proofs, right=optional-tests, left-on=["id"], right-on=["related"]);
+let cfg-roots = select id from metas;
+let cfg-gated = axis(from=cfg-roots, relation="syntax-child", direction=descendant, domain=mandatory-tests);
+let test-only = select l.owner as id from metas as l join cfg-gated as r on l.id = r.id;
+let test-paths = select id from "attribute-path" where glob_any(name, "{test,bench,*::test}");
+let test-meta = select e.parent as id from test-paths as p join "syntax-child" as e on p.id = e.child;
+let attrs = select e.parent as id from test-meta as m join "syntax-child" as e on m.id = e.child;
+let marked = select e.parent as id from attrs as a join "syntax-child" as e on a.id = e.child where e.field = "attrs";
+let tests = union(left=test-only, right=marked);
+let in-test = axis(from=candidates, relation="syntax-child", direction=nearest-ancestor, domain=tests);
+let found = antijoin(left=candidates, right=in-test, left-on=["id"], right-on=["id"]);
+emit found subject file key(span);
+'''
+
+[diagnostic]
+primary = "span"
+message = "Field `{field}` retains unbounded raw buffers or per-file ASTs in memory"
+help = "Drop raw source buffers (`Vec<u8>`/`String`) and parsed ASTs as soon as each file finishes processing; store only compact findings, spans, digests, or bounded flat-arena offsets in batch/result/cache structs."
+
+[given]
+include = ["**/*.rs"]
+
+[[scenarios]]
+id = "batch-and-result-structs-retaining-source-rejected"
+scenario = "Result/cache structs storing raw `source: Vec<u8>`, `content: String`, or `ast: SyntaxTree` alongside `findings` are flagged."
+given.files.'src/lib.rs' = '''
+pub struct Finding;
+pub struct SyntaxTree;
+
+pub struct FileOutput {
+    pub findings: Vec<Finding>,
+    pub source: Vec<u8>,
+    pub ast: SyntaxTree,
+}
+
+pub struct FileCacheEntry {
+    pub content: String,
+    pub hits: usize,
+}
+'''
+then.findings = [
+  { path = "src/lib.rs", line = 6 },
+  { path = "src/lib.rs", line = 7 },
+  { path = "src/lib.rs", line = 11 },
+]
+
+[[scenarios]]
+id = "nested-batch-buffer-fields-rejected"
+scenario = "Struct fields typed `Vec<Vec<u8>>` or source-buffer `Vec<String>` are flagged."
+given.files.'src/lib.rs' = '''
+pub struct CorpusLoader {
+    pub raw_chunks: Vec<Vec<u8>>,
+    pub file_contents: Vec<String>,
+}
+'''
+then.findings = [
+  { path = "src/lib.rs", line = 2 },
+  { path = "src/lib.rs", line = 3 },
+]
+
+[[scenarios]]
+id = "compact-summary-and-single-scratch-pass"
+scenario = "Compact summary structs without raw source buffers, reusable single-buffer structs, and small CLI metadata `Vec<String>` fields pass."
+given.files.'src/lib.rs' = '''
+use std::path::PathBuf;
+
+pub struct Finding {
+    pub span: (u32, u32),
+}
+
+pub struct FileSummary {
+    pub path: PathBuf,
+    pub byte_len: usize,
+    pub findings: Vec<Finding>,
+}
+
+pub struct ScratchWorker {
+    pub buf: Vec<u8>,
+}
+
+pub struct CliArgs {
+    pub flags: Vec<String>,
+    pub paths: Vec<PathBuf>,
+}
+'''
+
+[[scenarios]]
+id = "test-scoped-batch-struct-passes"
+scenario = "Batch structs retaining full sources inside `#[cfg(test)]` pass."
+given.files.'src/lib.rs' = '''
+#[cfg(test)]
+mod tests {
+    pub struct TestBatch {
+        pub source: Vec<u8>,
+        pub results: Vec<u32>,
+    }
+}
+'''

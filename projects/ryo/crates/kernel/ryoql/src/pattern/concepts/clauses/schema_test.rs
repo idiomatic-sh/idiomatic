@@ -21,7 +21,7 @@ fn parses_path_projection_and_suppression_tails() {
 
     let mut sup_cur = QueryCursor::from(r#"suppress policy("grp")"#);
     let ParsedSuppression(sup) =
-        ParsedSuppression::try_from((&mut sup_cur, &tokens, &PatternLibrary::default()))
+        ParsedSuppression::try_from((&mut sup_cur, &tokens, &PatternLibrary::empty()))
             .expect("suppression call");
     assert!(matches!(sup, WrittenSuppression::Call(call) if call.argument.as_ref() == "grp"));
 }

@@ -95,7 +95,10 @@ impl ReplayCase<RecordingKit> for DirectWalkReplay {
             Off,
         )
         .map_err(|error| ReplayError::new(error.to_string()))?;
-        debug_assert_eq!(parses, 1);
+        debug_assert_eq!(
+            parses, 1,
+            "expected exactly one parse during direct_walk replay"
+        );
         Ok(visited)
     }
 
@@ -137,7 +140,10 @@ impl ReplayCase<RecordingKit> for FileWalkerReplay {
             state.1.clone(),
         )
         .map_err(|error| ReplayError::new(error.to_string()))?;
-        debug_assert_eq!(parses, 1);
+        debug_assert_eq!(
+            parses, 1,
+            "expected exactly one parse during direct_walk replay"
+        );
         Ok(visited)
     }
 

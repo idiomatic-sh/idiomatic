@@ -9,10 +9,7 @@ use std::sync::Arc;
 
 /// Construct the zero-copy `tree-sitter-go` syntax-tree adapter.
 #[must_use = "constructs the zero-copy tree-sitter-go syntax-tree adapter"]
-pub(crate) fn new<I, F, S>(
-    instruments: I,
-    make_scope: F,
-) -> impl SyntaxTreeOutboundPort + Clone
+pub(crate) fn new<I, F, S>(instruments: I, make_scope: F) -> impl SyntaxTreeOutboundPort + Clone
 where
     I: Instruments,
     F: Fn(I, ByteSpan) -> S + Clone + Send + Sync + 'static,

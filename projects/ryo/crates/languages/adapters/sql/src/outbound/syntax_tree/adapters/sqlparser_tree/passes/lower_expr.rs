@@ -1,8 +1,8 @@
 //! SQL expression, function call, CASE, CAST, window, and literal lowering over `sqlparser`.
 
 use super::super::constants::{
-    CAST_DOUBLE_COLON, CAST_SAFE, CAST_TRY, DOT_SEP, DOT_STAR_SUFFIX, EMPTY_TEXT, KW_CAST, KW_ELSE,
-    KW_OVER, KW_WHEN, LIT_FALSE, LIT_NULL, LIT_TRUE, PRED_IS_NOT_NULL, PRED_IS_NULL, STAR_TEXT,
+    CAST_DOUBLE_COLON, CAST_SAFE, CAST_TRY, DOT_SEP, EMPTY_TEXT, KW_CAST, KW_ELSE, KW_OVER,
+    KW_WHEN, LIT_FALSE, LIT_NULL, LIT_TRUE, PRED_IS_NOT_NULL, PRED_IS_NULL, STAR_TEXT,
 };
 use super::super::schemas;
 use super::super::types::{
@@ -158,8 +158,7 @@ where
     } else if let Expr::QualifiedWildcard(obj, tok) = expr {
         let span = LowerCtx::union_spans(ctx.raw_span(obj.span()), ctx.raw_span(tok.0.span));
         let star = ctx.intern_label(SqlLabel(STAR_TEXT));
-        let text = format!("{obj}{DOT_STAR_SUFFIX}");
-        let qual = ctx.intern_text(SqlSlice(text.as_str()));
+        let qual = ctx.intern_qualified_wildcard(obj);
         ctx.alloc_node(Node::Wildcard, role, span, NodeOperator::Absent, star, qual)
     } else {
         let span = ctx.raw_span(expr.span());
@@ -257,12 +256,7 @@ where
 }
 
 /// Lower `Expr::UnaryOp`.
-fn lower_unary<Q>(
-    ctx: &mut LowerCtx<'_>,
-    op: UnaryOperator,
-    inner: &Expr,
-    role: Role,
-) -> SqlNode
+fn lower_unary<Q>(ctx: &mut LowerCtx<'_>, op: UnaryOperator, inner: &Expr, role: Role) -> SqlNode
 where
     Q: QueryBridge,
 {
@@ -413,8 +407,7 @@ where
             node
         }
         InTarget::Table { name, .. } => {
-            let span =
-                LowerCtx::union_spans(ctx.node_span(target_node), ctx.raw_span(name.span()));
+            let span = LowerCtx::union_spans(ctx.node_span(target_node), ctx.raw_span(name.span()));
             let node = ctx.alloc_node(
                 Node::InListExpr,
                 role,
@@ -651,8 +644,7 @@ where
         FunctionArgExpr::QualifiedWildcard(obj) => {
             let arg_span = ctx.raw_span(obj.span());
             let star = ctx.intern_label(SqlLabel(STAR_TEXT));
-            let text = format!("{obj}{DOT_STAR_SUFFIX}");
-            let qual = ctx.intern_text(SqlSlice(text.as_str()));
+            let qual = ctx.intern_qualified_wildcard(obj);
             ctx.alloc_node(
                 Node::Wildcard,
                 Role::Argument,

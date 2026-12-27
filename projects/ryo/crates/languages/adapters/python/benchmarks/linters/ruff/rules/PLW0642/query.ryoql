@@ -1,104 +1,23 @@
-match fn: "function-def" | "async-function-def" {
-    args: arguments {
-        contains p: arg {
-            parent element "parameter-with-default" {
-                not exists after element "parameter-with-default",
-                not exists after token star
+match t: name {
+    ancestor outside("function-def" | "async-function-def" | "class-def") assign | "ann-assign" | "aug-assign",
+    nearest outside("class-def") fn: "function-def" | "async-function-def" {
+        args: arguments {
+            contains p: arg {
+                parent element "parameter-with-default" {
+                    not exists after element "parameter-with-default",
+                    not exists after token star
+                }
             }
-        }
-    },
-    body: _ {
-        contains outside("function-def" | "async-function-def" | "class-def") assign | "ann-assign" | "aug-assign" {
-            targets: t: name
         }
     }
-} where p.static_name = "self" and t.binding_id = p.binding_id;
+} where t.static_name = "self"
+  and t.binding_access in ["write", "read-write"]
+  and p.static_name = "self"
+  and t.binding_id = p.binding_id;
 emit t suppress comments("PLW0642") from "python/ruff/noqa-directives";
 
-match fn: "function-def" | "async-function-def" {
-    args: arguments {
-        contains p: arg {
-            parent element "parameter-with-default" {
-                not exists after element "parameter-with-default",
-                not exists after token star
-            }
-        }
-    },
-    body: assign { targets: t: name }
-} where p.static_name = "self" and t.binding_id = p.binding_id;
-emit t suppress comments("PLW0642") from "python/ruff/noqa-directives";
-
-match fn: "function-def" | "async-function-def" {
-    args: arguments {
-        contains p: arg {
-            parent element "parameter-with-default" {
-                not exists after element "parameter-with-default",
-                not exists after token star
-            }
-        }
-    },
-    body: "ann-assign" | "aug-assign" { target: t: name }
-} where p.static_name = "self" and t.binding_id = p.binding_id;
-emit t suppress comments("PLW0642") from "python/ruff/noqa-directives";
-
-match fn: "function-def" | "async-function-def" {
-    args: arguments {
-        contains p: arg {
-            parent element "parameter-with-default" {
-                not exists after element "parameter-with-default",
-                not exists after token star
-            }
-        }
-    },
-    body: assign { targets: except name { contains t: name } }
-} where p.static_name = "self" and t.binding_id = p.binding_id;
-emit t suppress comments("PLW0642") from "python/ruff/noqa-directives";
-
-match fn: "function-def" | "async-function-def" {
-    args: arguments {
-        contains p: arg {
-            parent element "parameter-with-default" {
-                not exists after element "parameter-with-default",
-                not exists after token star
-            }
-        }
-    },
-    body: _ {
-        contains outside("function-def" | "async-function-def" | "class-def") "ann-assign" | "aug-assign" {
-            target: t: name
-        }
-    }
-} where p.static_name = "self" and t.binding_id = p.binding_id;
-emit t suppress comments("PLW0642") from "python/ruff/noqa-directives";
-
-match fn: "function-def" | "async-function-def" {
-    args: arguments {
-        contains p: arg {
-            parent element "parameter-with-default" {
-                not exists after element "parameter-with-default",
-                not exists after token star
-            }
-        }
-    },
-    body: assign { targets: t: name }
-} where fn.static_name = "__new__" and p.static_name = "cls" and t.binding_id = p.binding_id;
-emit t suppress comments("PLW0642") from "python/ruff/noqa-directives";
-
-match fn: "function-def" | "async-function-def" {
-    args: arguments {
-        contains p: arg {
-            parent element "parameter-with-default" {
-                not exists after element "parameter-with-default",
-                not exists after token star
-            }
-        }
-    },
-    body: "ann-assign" | "aug-assign" { target: t: name }
-} where fn.static_name = "__new__" and p.static_name = "cls" and t.binding_id = p.binding_id;
-emit t suppress comments("PLW0642") from "python/ruff/noqa-directives";
-
-match d: name | attribute {
-    parent element decorator {
+match t: name {
+    parent assign | "ann-assign" | "aug-assign" {
         parent fn: "function-def" | "async-function-def" {
             args: arguments {
                 contains p: arg {
@@ -107,16 +26,22 @@ match d: name | attribute {
                         not exists after token star
                     }
                 }
-            },
-            body: assign { targets: t: name }
+            }
         }
     }
-} where d.static_name = "classmethod" and p.static_name = "cls" and t.binding_id = p.binding_id;
+} where t.static_name = "cls"
+  and t.binding_access in ["write", "read-write"]
+  and fn.static_name = "__new__"
+  and p.static_name = "cls"
+  and t.binding_id = p.binding_id;
 emit t suppress comments("PLW0642") from "python/ruff/noqa-directives";
 
-match d: name | attribute {
-    parent element decorator {
+match t: name {
+    parent assign | "ann-assign" | "aug-assign" {
         parent fn: "function-def" | "async-function-def" {
+            "decorator-list": element decorator {
+                has d: name | attribute where d.static_name = "classmethod"
+            },
             args: arguments {
                 contains p: arg {
                     parent element "parameter-with-default" {
@@ -124,11 +49,13 @@ match d: name | attribute {
                         not exists after token star
                     }
                 }
-            },
-            body: "ann-assign" | "aug-assign" { target: t: name }
+            }
         }
     }
-} where d.static_name = "classmethod" and p.static_name = "cls" and t.binding_id = p.binding_id;
+} where t.static_name = "cls"
+  and t.binding_access in ["write", "read-write"]
+  and p.static_name = "cls"
+  and t.binding_id = p.binding_id;
 emit t suppress comments("PLW0642") from "python/ruff/noqa-directives";
 
 match d: name | attribute {

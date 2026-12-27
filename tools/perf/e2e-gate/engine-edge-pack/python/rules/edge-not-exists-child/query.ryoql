@@ -1,0 +1,4 @@
+match f: "function-def" {
+    not exists body: "return"
+};
+emit f;

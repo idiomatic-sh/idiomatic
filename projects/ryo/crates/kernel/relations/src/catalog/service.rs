@@ -95,10 +95,15 @@ macro_rules! catalog_methods {
         }
         #[inline]
         fn is_key(&self, column: Column) -> ColumnKeyness {
-            const UNIQUE: &[Option<core::num::NonZeroU32>] = &[$($(crate::catalog::schema::$item::UNIQUE_ORDINAL,)*)*];
+            const UNIQUE: &[crate::catalog::collections::relations::interface::UniqueColumnOrdinal] =
+                &[$($(crate::catalog::schema::$item::UNIQUE_ORDINAL,)*)*];
             let relation = self.relation_of(column);
             let index = usize::from(self.number_of(relation));
-            let Some(key) = UNIQUE.get(index).copied().flatten() else { return ColumnKeyness::Plain; };
+            let Some(crate::catalog::collections::relations::interface::UniqueColumnOrdinal::Ordinal(key)) =
+                UNIQUE.get(index).copied()
+            else {
+                return ColumnKeyness::Plain;
+            };
             let ordinal = match column {
                 $($( Column::$item(typed) => ColumnNumber::from(typed), )*)*
             };
@@ -151,7 +156,8 @@ impl AsRef<Path> for Folder {
 
 impl From<LookupPoint> for PointName {
     fn from(point: LookupPoint) -> Self {
-        Self::from(<&'static str>::from(point))
+        let name: &'static str = point.into();
+        name.into()
     }
 }
 

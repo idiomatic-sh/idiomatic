@@ -18,7 +18,7 @@ use crate::connection::types::Coverage;
 use crate::project::concepts::linked::interface::LinkedServicePort as ProjectEngine;
 use crate::project::concepts::linked::interface::ManifestPlan;
 use crate::project::concepts::linked::types::RegisteredManifest;
-use crate::project::concepts::project_entry::interface::ProjectEntrySource;
+use crate::project::concepts::project_entry::interface::{ManifestModel, ProjectEntrySource};
 use crate::project::concepts::provider::interface::PerFileHandle;
 use crate::project::concepts::provider::interface::PerFileServicePort as PerFileProject;
 use crate::project::concepts::provider::interface::ProviderServicePort as ProjectUseCase;
@@ -52,7 +52,7 @@ crate::reads! {
     MembersReader => WorkspaceMember, manifests(MemberPairs) |input, symbols, kit, worker|
     model pairs: &[MemberPair] = (kit.measure(
         instrumentation::point_literal(b"test.members.model"),
-        || Some(input.derived.0.as_slice())
+        || ManifestModel::Present(input.derived.0.as_slice())
     )) {
         given label = worker.intern(symbols, NameText::from("member"));
         require label != Symbol::NO_SYMBOL;
@@ -113,7 +113,7 @@ impl PerFileProject for PerFileMockProjectUseCase {
             ReportText::from("unlisted sibling"),
             Missing::Kind(RowKind::from("member")),
         );
-        Ok(Resolved::default())
+        Ok(Resolved::empty())
     }
 }
 
@@ -223,8 +223,11 @@ impl ProjectUseCase for PerFileMockProjectUseCase {
         request: &ProjectRequest<'_>,
     ) -> Result<Resolved<Self::Derived>, ProjectError> {
         Ok(Resolved {
+            refused: Vec::new(),
+            unlisted: Vec::new(),
+            consulted: Vec::new(),
             observed_entries: request.observed_entries.as_ref().to_vec(),
-            ..Resolved::default()
+            derived: MemberPairs::default(),
         })
     }
 
@@ -302,8 +305,8 @@ impl SampleRequestStorage {
         Self {
             root: RootPath::from("/repo".to_owned()),
             search_scope: ProjectSearchScope::Undeclared,
-            given_inventory: GivenProjectInventory::default(),
-            observed_entries: ObservedEntries::default(),
+            given_inventory: GivenProjectInventory::empty(),
+            observed_entries: ObservedEntries::empty(),
             wanted,
         }
     }
@@ -360,8 +363,8 @@ fn resolves_empty_files_and_mixed_refusal_with_readable_rows() {
 
     let storage = sample_request();
     let request = storage.as_request();
-    let mut symbols = Symbols::default();
-    let mut rows = ProjectFileRows::default();
+    let mut symbols = Symbols::empty();
+    let mut rows = ProjectFileRows::empty();
     let mut sink = Sink::default();
     let resolved = engine
         .project(&request, &mut symbols, &mut rows)
@@ -379,8 +382,8 @@ fn resolves_empty_files_and_mixed_refusal_with_readable_rows() {
 fn propagates_project_errors() {
     let storage = sample_request();
     let request = storage.as_request();
-    let mut symbols = Symbols::default();
-    let mut sink = ProjectFileRows::default();
+    let mut symbols = Symbols::empty();
+    let mut sink = ProjectFileRows::empty();
     Rows::<WorkspaceMemberRow>::partial(&mut sink, ReportText::from("prior"), Missing::Any);
     let prior = sink.clone();
 
@@ -420,12 +423,12 @@ fn propagates_project_errors() {
         "Manifest error formats with build 139 text"
     );
 
-    let mut rows = ProjectFileRows::default();
+    let mut rows = ProjectFileRows::empty();
     let unsupported = ctx_engine.file_rows(
         &request,
         FileId::from(0_u32),
-        &Bytes::default(),
-        &ObservedEntries::default(),
+        &Bytes::empty(),
+        &ObservedEntries::empty(),
         &mut symbols,
         &mut rows,
     );
@@ -448,26 +451,21 @@ fn file_rows_drains_into_row_writer_preserving_partials() {
     assert_eq!(engine.per_file_relations(), &[Relation::WorkspaceMember]);
     let storage = sample_request();
     let request = storage.as_request();
-    let mut entries = ProjectEntries::default();
-    engine.file_entries(
-        &request,
-        FileId::from(3_u32),
-        &Bytes::default(),
-        &mut entries,
-    );
+    let mut entries = ProjectEntries::empty();
+    engine.file_entries(&request, FileId::from(3_u32), &Bytes::empty(), &mut entries);
     assert_eq!(
         entries.0,
         vec![FilePath::from("member.cfg".to_owned())],
         "collects file entries"
     );
 
-    let mut symbols = Symbols::default();
-    let mut buffer = ProjectFileRows::default();
+    let mut symbols = Symbols::empty();
+    let mut buffer = ProjectFileRows::empty();
     let result = engine.file_rows(
         &request,
         FileId::from(3_u32),
-        &Bytes::default(),
-        &ObservedEntries::default(),
+        &Bytes::empty(),
+        &ObservedEntries::empty(),
         &mut symbols,
         &mut buffer,
     );
@@ -494,11 +492,11 @@ fn file_rows_drains_into_row_writer_preserving_partials() {
     for unrelated in [vec![Relation::AnalyzedSource], Vec::new()] {
         let unrelated_storage = SampleRequestStorage::new(unrelated);
         let req = unrelated_storage.as_request();
-        let mut skipped_entries = ProjectEntries::default();
+        let mut skipped_entries = ProjectEntries::empty();
         engine.file_entries(
             &req,
             FileId::from(3_u32),
-            &Bytes::default(),
+            &Bytes::empty(),
             &mut skipped_entries,
         );
         assert_eq!(
@@ -506,13 +504,13 @@ fn file_rows_drains_into_row_writer_preserving_partials() {
             0_usize,
             "unrelated wanted must not collect per-file entries"
         );
-        let mut skipped_rows = ProjectFileRows::default();
+        let mut skipped_rows = ProjectFileRows::empty();
         let skipped = engine
             .file_rows(
                 &req,
                 FileId::from(3_u32),
-                &Bytes::default(),
-                &ObservedEntries::default(),
+                &Bytes::empty(),
+                &ObservedEntries::empty(),
                 &mut symbols,
                 &mut skipped_rows,
             )
@@ -548,8 +546,8 @@ fn unrelated_wanted_relations_short_circuit_before_resolve() {
     for unrelated in [vec![Relation::PackageDependency], Vec::new()] {
         let storage = SampleRequestStorage::new(unrelated);
         let request = storage.as_request();
-        let mut symbols = Symbols::default();
-        let mut rows = ProjectFileRows::default();
+        let mut symbols = Symbols::empty();
+        let mut rows = ProjectFileRows::empty();
         let mut sink = Sink::default();
         let resolved = engine
             .project(&request, &mut symbols, &mut rows)
@@ -622,8 +620,8 @@ fn typed_plan_opens_one_scope_per_requested_reader_regardless_of_rows() {
     let engine = crate::link!(@compose MockProjectUseCase {
             mode: ProjectMode::Resolve(vec![pair, pair], Vec::new()),
         },probe.clone(),crate::author::types_test::author_fixture::table(),MemberPlan);
-    let mut symbols = Symbols::default();
-    let mut rows = ProjectFileRows::default();
+    let mut symbols = Symbols::empty();
+    let mut rows = ProjectFileRows::empty();
     let mut sink = Sink::default();
     let skipped = SampleRequestStorage::new(vec![Relation::PackageDependency]);
     let _skipped_result = engine
@@ -652,8 +650,8 @@ fn registered_and_typed_manifest_bodies_borrow_their_own_linked_worker() {
         let _result = engine
             .project(
                 &sample_request().as_request(),
-                &mut Symbols::default(),
-                &mut ProjectFileRows::default(),
+                &mut Symbols::empty(),
+                &mut ProjectFileRows::empty(),
             )
             .expect("empty manifest");
     }

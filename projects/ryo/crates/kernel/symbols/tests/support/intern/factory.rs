@@ -69,7 +69,7 @@ pub(crate) fn restore(capture: &Capture) -> Result<CapturedWords, ReplayError> {
         .checked_add(hit_count)
         .filter(|end| *end <= call_count)
         .ok_or_else(|| ReplayError::new("symbol lookup interval exceeds capture"))?;
-    let mut base = symbols.layer(&FrozenDictionary::default());
+    let mut base = symbols.layer(&FrozenDictionary::empty());
     for id in 0..base_count {
         if symbols.intern(&mut base, spelling(&mut reader)?.into()) != TextId::from(id) {
             return Err(ReplayError::new("noncontiguous captured base"));

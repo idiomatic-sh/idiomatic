@@ -7,7 +7,7 @@ match s: select {
     },
     contains outside(select) c: "column-ref" where c.qualified_name = "",
     contains outside(select) prev_ref: "column-ref"
-        where prev_ref.qualified_name != ""
+        where prev_ref.qualified_name matches "\."
           and prev_ref.start < c.start
 };
 emit c suppress comments("RF03") from "sql/sqlfluff/sqlfluff-directives";
@@ -19,7 +19,7 @@ match s: select {
             not exists has join
         }
     },
-    contains outside(select) c: "column-ref" where c.qualified_name != "",
+    contains outside(select) c: "column-ref" where c.qualified_name matches "\.",
     contains outside(select) prev_ref: "column-ref"
         where prev_ref.qualified_name = ""
           and prev_ref.start < c.start

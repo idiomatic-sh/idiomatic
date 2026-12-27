@@ -168,8 +168,16 @@ impl From<Symbol> for u32 {
 }
 /// Ordered spellings of one closed word block.
 #[repr(transparent)]
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct WordTexts(pub Vec<NameText<'static>>);
+
+impl WordTexts {
+    /// Create an empty list of word spellings.
+    #[must_use]
+    pub const fn empty() -> Self {
+        Self(Vec::new())
+    }
+}
 
 impl From<Vec<NameText<'static>>> for WordTexts {
     fn from(value: Vec<NameText<'static>>) -> Self {

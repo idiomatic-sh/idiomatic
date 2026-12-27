@@ -2,10 +2,25 @@ import const BORDER_LONGHANDS from "css/stylelint/border-longhands";
 import const FONT_LONGHANDS from "css/stylelint/font-longhands";
 const INSET_SUB = ["bottom", "inset-block", "inset-block-end", "inset-block-start", "inset-inline", "inset-inline-end", "inset-inline-start", "left", "right", "top"];
 
+const SHORTHAND_PROPS = [
+    "animation", "background", "border", "border-block", "border-bottom", "border-color",
+    "border-image", "border-inline", "border-left", "border-radius", "border-right",
+    "border-style", "border-top", "border-width", "column-rule", "columns",
+    "contain-intrinsic-size", "flex", "flex-flow", "font", "font-synthesis", "font-variant",
+    "gap", "grid", "grid-area", "grid-column", "grid-gap", "grid-row", "grid-template",
+    "inset", "inset-block", "inset-inline", "list-style", "margin", "margin-block",
+    "margin-inline", "mask", "outline", "overflow", "overscroll-behavior", "padding",
+    "padding-block", "padding-inline", "place-content", "place-items", "place-self",
+    "scroll-margin", "scroll-margin-block", "scroll-margin-inline", "scroll-padding",
+    "scroll-padding-block", "scroll-padding-inline", "text-decoration", "text-emphasis",
+    "transition"
+];
+
 match d: "declaration" {
     name: n: token "ident-token",
-    after prev: "declaration"
-} where n.static_name not starts_with "-" and prev.static_name not starts_with "-"
+    after prev: "declaration" where prev.static_name matches "(?i)^(?:top|right|bottom|left|[a-z][a-z0-9]*-)"
+} where lower(d.static_name) in @SHORTHAND_PROPS
+    and n.static_name excludes "^-" and prev.static_name excludes "^-"
     and (
         (lower(d.static_name) = "border" and lower(prev.static_name) in @BORDER_LONGHANDS)
         or (lower(d.static_name) = "font" and lower(prev.static_name) in @FONT_LONGHANDS)

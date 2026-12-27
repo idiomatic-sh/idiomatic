@@ -1,142 +1,75 @@
-match fn: "function-def" | "async-function-def" {
-    count(body: _) > 1,
-    body: ret: return { value: c: constant where c.text = "None" }
-};
-emit ret suppress comments("RET501") from "python/ruff/noqa-directives";
+const PROP_DECS = ["builtins.property", "enum.property", "functools.cached_property", "abc.abstractproperty", "types.DynamicClassAttribute"];
 
-match fn: "function-def" | "async-function-def" {
-    body: except "function-def" | "async-function-def" | "class-def" {
-        contains outside("function-def" | "async-function-def" | "class-def") ret: return { value: c: constant where c.text = "None" }
+match ret: return {
+    value: c: constant where c.text = "None",
+    parent fn: "function-def" | "async-function-def" {
+        count(body: _) > 1,
+        not exists returns: r: _ where r.text != "None",
+        not exists "decorator-list": element decorator { has d: name | attribute where d.qualified_name in @PROP_DECS },
+        not exists "decorator-list": element decorator { has call { func: d2: name | attribute where d2.qualified_name in @PROP_DECS } },
+        not exists body: return { value: v: _ where v.text != "None" }
     }
 };
 emit ret suppress comments("RET501") from "python/ruff/noqa-directives";
 
-match fn: "function-def" | "async-function-def" {
-    returns: r: _,
-    body: ret: return { value: c: constant where c.text = "None" }
-} where r.text != "None";
-exclude ret;
-
-match fn: "function-def" | "async-function-def" {
-    returns: r: _,
-    body: except "function-def" | "async-function-def" | "class-def" {
-        contains outside("function-def" | "async-function-def" | "class-def") ret: return { value: c: constant where c.text = "None" }
+match ret: return {
+    value: c: constant where c.text = "None",
+    not exists parent "function-def" | "async-function-def",
+    nearest outside("class-def") fn: "function-def" | "async-function-def" {
+        not exists returns: r: _ where r.text != "None",
+        not exists "decorator-list": element decorator { has d: name | attribute where d.qualified_name in @PROP_DECS },
+        not exists "decorator-list": element decorator { has call { func: d2: name | attribute where d2.qualified_name in @PROP_DECS } },
+        not exists body: return { value: v: _ where v.text != "None" }
     }
-} where r.text != "None";
-exclude ret;
+};
+emit ret suppress comments("RET501") from "python/ruff/noqa-directives";
 
-match fn: "function-def" | "async-function-def" {
-    body: ret: return { value: c: constant where c.text = "None" },
-    body: return { value: v: _ }
-} where v.text != "None";
-exclude ret;
-
-match fn: "function-def" | "async-function-def" {
-    body: ret: return { value: c: constant where c.text = "None" },
-    body: except "function-def" | "async-function-def" | "class-def" {
-        contains outside("function-def" | "async-function-def" | "class-def") return { value: v: _ }
-    }
-} where v.text != "None";
-exclude ret;
-
-match fn: "function-def" | "async-function-def" {
-    body: except "function-def" | "async-function-def" | "class-def" {
-        contains outside("function-def" | "async-function-def" | "class-def") ret: return { value: c: constant where c.text = "None" }
-    },
-    body: return { value: v: _ }
-} where v.text != "None";
-exclude ret;
-
-match fn: "function-def" | "async-function-def" {
-    body: except "function-def" | "async-function-def" | "class-def" {
-        contains outside("function-def" | "async-function-def" | "class-def") ret: return { value: c: constant where c.text = "None" }
-    },
-    body: except "function-def" | "async-function-def" | "class-def" {
-        contains outside("function-def" | "async-function-def" | "class-def") return { value: v: _ }
-    }
-} where v.text != "None";
-exclude ret;
-
-match fn: "function-def" | "async-function-def" {
-    body: ret: return { value: c: constant where c.text = "None" },
-    body: except "function-def" | "async-function-def" | "class-def" {
-        contains outside("function-def" | "async-function-def" | "class-def") yield | "yield-from"
+match ret: return {
+    value: c: constant where c.text = "None",
+    nearest outside("class-def") fn: "function-def" | "async-function-def" {
+        body: except "function-def" | "async-function-def" | "class-def" {
+            contains outside("function-def" | "async-function-def" | "class-def") return { value: v: _ where v.text != "None" }
+        }
     }
 };
 exclude ret;
 
-match fn: "function-def" | "async-function-def" {
-    body: except "function-def" | "async-function-def" | "class-def" {
-        contains outside("function-def" | "async-function-def" | "class-def") ret: return { value: c: constant where c.text = "None" }
-    },
-    body: except "function-def" | "async-function-def" | "class-def" {
-        contains outside("function-def" | "async-function-def" | "class-def") yield | "yield-from"
+match ret: return {
+    value: c: constant where c.text = "None",
+    nearest outside("class-def") fn: "function-def" | "async-function-def" {
+        body: except "function-def" | "async-function-def" | "class-def" {
+            contains outside("function-def" | "async-function-def" | "class-def") yield | "yield-from"
+        }
     }
 };
 exclude ret;
 
-match fn: "function-def" | "async-function-def" {
-    body: ret: return { value: c: constant where c.text = "None" },
-    body: "function-def" | "async-function-def" {
-        args: arguments { contains outside("function-def" | "async-function-def" | "class-def") yield | "yield-from" }
+match ret: return {
+    value: c: constant where c.text = "None",
+    nearest outside("class-def") fn: "function-def" | "async-function-def" {
+        body: "function-def" | "async-function-def" {
+            args: arguments { contains outside("function-def" | "async-function-def" | "class-def") yield | "yield-from" }
+        }
     }
 };
 exclude ret;
 
-match fn: "function-def" | "async-function-def" {
-    body: except "function-def" | "async-function-def" | "class-def" {
-        contains outside("function-def" | "async-function-def" | "class-def") ret: return { value: c: constant where c.text = "None" }
-    },
-    body: "function-def" | "async-function-def" {
-        args: arguments { contains outside("function-def" | "async-function-def" | "class-def") yield | "yield-from" }
+match ret: return {
+    value: c: constant where c.text = "None",
+    parent fn: "function-def" | "async-function-def" {
+        body: "function-def" | "async-function-def" {
+            returns: _ { contains outside("function-def" | "async-function-def" | "class-def") yield | "yield-from" }
+        }
     }
 };
 exclude ret;
 
-match fn: "function-def" | "async-function-def" {
-    body: ret: return { value: c: constant where c.text = "None" },
-    body: "function-def" | "async-function-def" {
-        returns: _ { contains outside("function-def" | "async-function-def" | "class-def") yield | "yield-from" }
+match ret: return {
+    value: c: constant where c.text = "None",
+    parent fn: "function-def" | "async-function-def" {
+        body: "function-def" | "async-function-def" {
+            returns: yield | "yield-from"
+        }
     }
 };
-exclude ret;
-
-match fn: "function-def" | "async-function-def" {
-    body: ret: return { value: c: constant where c.text = "None" },
-    body: "function-def" | "async-function-def" {
-        returns: yield | "yield-from"
-    }
-};
-exclude ret;
-
-match fn: "function-def" | "async-function-def" {
-    "decorator-list": element decorator,
-    contains outside("function-def" | "async-function-def" | "class-def" | arguments | assign | "ann-assign" | "aug-assign" | expr | return | if | for | "async-for" | while | with | "async-with" | try | "try-star" | match | raise | assert | delete | import | "import-from") d: name | attribute { parent element decorator },
-    body: ret: return { value: c: constant where c.text = "None" }
-} where d.qualified_name in ["builtins.property", "enum.property", "functools.cached_property", "abc.abstractproperty", "types.DynamicClassAttribute"];
-exclude ret;
-
-match fn: "function-def" | "async-function-def" {
-    "decorator-list": element decorator,
-    contains outside("function-def" | "async-function-def" | "class-def" | arguments | assign | "ann-assign" | "aug-assign" | expr | return | if | for | "async-for" | while | with | "async-with" | try | "try-star" | match | raise | assert | delete | import | "import-from") d: name | attribute { parent element decorator },
-    body: except "function-def" | "async-function-def" | "class-def" {
-        contains outside("function-def" | "async-function-def" | "class-def") ret: return { value: c: constant where c.text = "None" }
-    }
-} where d.qualified_name in ["builtins.property", "enum.property", "functools.cached_property", "abc.abstractproperty", "types.DynamicClassAttribute"];
-exclude ret;
-
-match fn: "function-def" | "async-function-def" {
-    "decorator-list": element decorator,
-    contains outside("function-def" | "async-function-def" | "class-def" | arguments | assign | "ann-assign" | "aug-assign" | expr | return | if | for | "async-for" | while | with | "async-with" | try | "try-star" | match | raise | assert | delete | import | "import-from") call { func: d: name | attribute, parent element decorator },
-    body: ret: return { value: c: constant where c.text = "None" }
-} where d.qualified_name in ["builtins.property", "enum.property", "functools.cached_property", "abc.abstractproperty", "types.DynamicClassAttribute"];
-exclude ret;
-
-match fn: "function-def" | "async-function-def" {
-    "decorator-list": element decorator,
-    contains outside("function-def" | "async-function-def" | "class-def" | arguments | assign | "ann-assign" | "aug-assign" | expr | return | if | for | "async-for" | while | with | "async-with" | try | "try-star" | match | raise | assert | delete | import | "import-from") call { func: d: name | attribute, parent element decorator },
-    body: except "function-def" | "async-function-def" | "class-def" {
-        contains outside("function-def" | "async-function-def" | "class-def") ret: return { value: c: constant where c.text = "None" }
-    }
-} where d.qualified_name in ["builtins.property", "enum.property", "functools.cached_property", "abc.abstractproperty", "types.DynamicClassAttribute"];
 exclude ret;

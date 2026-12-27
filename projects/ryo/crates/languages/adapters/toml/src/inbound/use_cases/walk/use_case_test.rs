@@ -7,14 +7,13 @@ use ryo_language::connection::errors::WalkError;
 use ryo_language::walk::concepts::policy::interface::PolicyServicePort;
 use ryo_language::walk::concepts::syntax_stream::schema::{Disposition, SuppressionRequest};
 use ryo_language::walk::concepts::syntax_tree::interface::SyntaxTreeServicePort;
-use ryo_language::walk::concepts::syntax_tree::schema::FlowDemand;
 use ryo_language::walk::concepts::syntax_tree_provider::interface::{
     SyntaxTreeProviderServicePort, SyntaxTreeSessionServicePort as _,
 };
 use ryo_language::walk::concepts::tree_consumer::interface::{
     TreeConsumerServicePort, TreeWalkServicePort,
 };
-use ryo_language::{ByteSpan, NameText, SuppressionKind, SyntaxAcceptance, TokenDemand};
+use ryo_language::{ByteSpan, NameText, SuppressionKind, SyntaxAcceptance};
 
 #[derive(Default)]
 struct CountConsumer {
@@ -63,7 +62,7 @@ where
     let mut consumer = CountConsumer::default();
     let status = {
         let mut session = P::Session::from((provider, &mut consumer, &mut storage));
-        session.open_tree(file, source, TokenDemand::NodesOnly, FlowDemand::Dormant)?
+        session.open_tree(file, source)?
     };
     Ok((status, consumer.children))
 }
@@ -98,7 +97,12 @@ const CASES: &[Case<Input, Value, Failure>] = &[
     Case {
         name: CaseName("walks_valid_toml_document"),
         word: Word::Succeeds,
-        input: || ("Cargo.toml", b"name = \"demo\"\n[package]\nversion = \"1.0\"\n"),
+        input: || {
+            (
+                "Cargo.toml",
+                b"name = \"demo\"\n[package]\nversion = \"1.0\"\n",
+            )
+        },
         expect: Expect::Value(2),
     },
     Case {

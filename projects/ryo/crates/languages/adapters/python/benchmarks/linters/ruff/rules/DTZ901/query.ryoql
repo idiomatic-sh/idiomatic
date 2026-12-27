@@ -1,9 +1,11 @@
-match n: name | attribute {
+match n: attribute {
+    value: dt: name | attribute where dt.qualified_name = "datetime.datetime",
     not exists parent a: attribute { parent call }
 } where n.qualified_name in ["datetime.datetime.max", "datetime.datetime.min"];
 emit n suppress comments("DTZ901") from "python/ruff/noqa-directives";
 
-match n: name | attribute {
+match n: attribute {
+    value: dt: name | attribute where dt.qualified_name = "datetime.datetime",
     parent a: attribute { parent call }
 } where n.qualified_name in ["datetime.datetime.max", "datetime.datetime.min"] and a.static_name != "time";
 emit n suppress comments("DTZ901") from "python/ruff/noqa-directives";
@@ -11,7 +13,7 @@ emit n suppress comments("DTZ901") from "python/ruff/noqa-directives";
 match kw: keyword {
     parent element "call-arguments" {
         parent call {
-            func: r: attribute { value: n: name | attribute }
+            func: r: attribute { value: n: attribute { value: dt: name | attribute where dt.qualified_name = "datetime.datetime" } }
         }
     },
     arg: element identifier

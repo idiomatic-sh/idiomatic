@@ -1,4 +1,9 @@
 //! Replay and synthetic growth workloads for `project`.
+
+mod counterexamples;
+
+use counterexamples::source_paths;
+
 use crate::connection_fake::ConnProject;
 use crate::language_capture::{FixtureFile, FixtureManifest, LanguageFixture};
 use crate::linked_fake::{BenchProject, MANIFEST_NAMES, ProjectRowCounter, WorkspaceMembersReader};
@@ -104,10 +109,10 @@ impl<I: Instruments, E: LinkedServicePort + 'static, F: FnOnce(BenchProject) -> 
             request: &request_view,
             derived: &resolved.derived,
         };
-        let mut rows = ProjectFileRows::default();
+        let mut rows = ProjectFileRows::empty();
         let tokens = token_words::factory::new(crate::author_fixture::table(), Off);
         let ManifestReader::Declared { read, .. } = WorkspaceMembersReader::READER;
-        let mut symbols = Symbols::default();
+        let mut symbols = Symbols::empty();
         read(
             &manifest::factory::new(Off, tokens.manifest_symbols()),
             &input,
@@ -115,7 +120,7 @@ impl<I: Instruments, E: LinkedServicePort + 'static, F: FnOnce(BenchProject) -> 
             ManifestSink::from(&mut rows),
         );
         let mut counter = ProjectRowCounter::default();
-        let mut staged = ProjectFileRows::default();
+        let mut staged = ProjectFileRows::empty();
         ProjectRowsServicePort::deliver(&project_rows::factory::new(Off), rows, &mut staged);
         let _delivered = Delivery::from((&mut staged, &mut counter));
         if counter.workspace_rows != workspace_rows {
@@ -141,17 +146,17 @@ impl<I: Instruments, E: LinkedServicePort + 'static, F: FnOnce(BenchProject) -> 
                 == Coverage::Absent(AbsenceCause::NoManifests)
             && state.engine.coverage(Relation::Function) == Coverage::Elsewhere;
         let request = state.request.as_request();
-        let mut entries = ProjectEntries::default();
+        let mut entries = ProjectEntries::empty();
         state.engine.project_entries(&request, &mut entries);
-        let empty_bytes = Bytes::default();
+        let empty_bytes = Bytes::empty();
         for idx in 0_usize..state.manifest_count {
             let file_id = FileId::from(u32::try_from(idx).unwrap_or(u32::MAX));
             state
                 .engine
                 .file_entries(&request, file_id, &empty_bytes, &mut entries);
         }
-        let mut symbols = Symbols::default();
-        let mut rows = ProjectFileRows::default();
+        let mut symbols = Symbols::empty();
+        let mut rows = ProjectFileRows::empty();
         let refused = match state.engine.project(&request, &mut symbols, &mut rows) {
             Ok(resolved) => {
                 coverage_ok &=
@@ -173,7 +178,7 @@ impl<I: Instruments, E: LinkedServicePort + 'static, F: FnOnce(BenchProject) -> 
             &[Relation::WorkspaceMember],
             "bench project engine declares WorkspaceMember per-file"
         );
-        let observed_entries = ObservedEntries::default();
+        let observed_entries = ObservedEntries::empty();
         for idx in 0_usize..state.manifest_count {
             let file_id = FileId::from(u32::try_from(idx).unwrap_or(u32::MAX));
             let outcome = state.engine.file_rows(
@@ -287,14 +292,14 @@ pub(crate) fn resolve_manifests(bencher: Bencher<'_, '_>, count: u32) {
     let owned_request = project_requests::build_request(&manifests, &files);
     let request = owned_request.as_request();
     let engine = ryo_language::link!(@project BenchProject { manifests }, Off,crate::author_fixture::table());
-    let empty_bytes = Bytes::default();
-    let observed_entries = ObservedEntries::default();
+    let empty_bytes = Bytes::empty();
+    let observed_entries = ObservedEntries::empty();
 
     bencher.bench_local(|| {
-        let mut entries = ProjectEntries::default();
+        let mut entries = ProjectEntries::empty();
         engine.project_entries(&request, &mut entries);
-        let mut symbols = Symbols::default();
-        let mut rows = ProjectFileRows::default();
+        let mut symbols = Symbols::empty();
+        let mut rows = ProjectFileRows::empty();
         let _resolved = engine.project(&request, &mut symbols, &mut rows);
         let mut sink = ProjectRowCounter::default();
         let _delivered = Delivery::from((&mut rows, &mut sink));
@@ -394,7 +399,7 @@ impl<E: LinkedServicePort + 'static, F: FnOnce(BenchProject) -> E> ReplayCase<Re
             path: FilePath::from(path.to_owned()),
             state: ObservedEntryState::File,
         };
-        let mut rows = ProjectFileRows::default();
+        let mut rows = ProjectFileRows::empty();
         let id = |text: &str| {
             text.parse::<u32>()
                 .map(FileId::from)
@@ -409,7 +414,7 @@ impl<E: LinkedServicePort + 'static, F: FnOnce(BenchProject) -> E> ReplayCase<Re
                 package: id(package)?,
             });
         }
-        if rows == ProjectFileRows::default() {
+        if rows == ProjectFileRows::empty() {
             return Err(ReplayError::new("empty workspace reference"));
         }
         let engine = kit(BenchProject {
@@ -419,8 +424,8 @@ impl<E: LinkedServicePort + 'static, F: FnOnce(BenchProject) -> E> ReplayCase<Re
             prepared: PerFileInput {
                 engine,
                 request,
-                symbols: Symbols::default(),
-                rows: ProjectFileRows::default(),
+                symbols: Symbols::empty(),
+                rows: ProjectFileRows::empty(),
             },
             expected: FileReceipt { rows, observed },
         })
@@ -430,7 +435,7 @@ impl<E: LinkedServicePort + 'static, F: FnOnce(BenchProject) -> E> ReplayCase<Re
         let resolution = state.engine.file_rows(
             &request,
             FileId::from(1),
-            &Bytes::default(),
+            &Bytes::empty(),
             request.observed_entries,
             &mut state.symbols,
             &mut state.rows,
@@ -595,7 +600,7 @@ impl<
                 path: FilePath::from(path.to_owned()),
                 state: ObservedEntryState::File,
             }],
-            ..Default::default()
+            ..ProjectAnswer::empty()
         };
         let ids = reference
             .map(|line| {
@@ -619,13 +624,13 @@ impl<
                     notes,
                 },
                 counter,
-                Symbols::default(),
+                Symbols::empty(),
             ),
             expected: (ids, answer),
         })
     }
     fn run((input, sink, symbols): &mut Self::Prepared) -> Self::Output<'_> {
-        let mut rows = ProjectFileRows::default();
+        let mut rows = ProjectFileRows::empty();
         let result =
             input
                 .port
@@ -745,7 +750,7 @@ impl<E: LinkedServicePort + 'static, F: FnOnce(BenchProject) -> E> ReplayCase<Re
         state
             .engine
             .project_entries(&state.request.as_request(), &mut state.entries);
-        std::mem::take(&mut state.entries)
+        std::mem::replace(&mut state.entries, ProjectEntries::empty())
     }
     fn verify<'a>(expected: &Self::Expected, actual: Self::Output<'a>, checks: &mut OracleChecks)
     where
@@ -758,43 +763,4 @@ impl<E: LinkedServicePort + 'static, F: FnOnce(BenchProject) -> E> ReplayCase<Re
             }),
         );
     }
-}
-
-impl Counterexample<ProjectReplay> for ProjectObserved {
-    fn change(&mut self) -> Result<(), ReplayError> {
-        Counterexample::<ProjectReplay>::change(&mut self.workspace_rows)
-    }
-}
-
-impl Counterexample<DeliveryReplay> for FileId {
-    fn change(&mut self) -> Result<(), ReplayError> {
-        *self = Self::from(u32::from(*self) ^ 1);
-        Ok(())
-    }
-}
-
-/// Challenge each entry-list verifier without changing its path count.
-macro_rules! challenge_path {
-    ($(@const $flag:ident: bool,)? $owner:ty) => {
-        impl$(<const $flag: bool>)? ryo_replay::Counterexample<$owner> for FilePath {
-            fn change(&mut self) -> Result<(), ReplayError> {
-                let mut path = self.as_ref().to_owned();
-                ryo_replay::Counterexample::<$owner>::change(&mut path)?;
-                *self = Self::from(path);
-                Ok(())
-            }
-        }
-    };
-}
-
-challenge_path!(EntriesReplay);
-challenge_path!(@const DEMAND: bool, CandidateReplay<DEMAND>);
-challenge_path!(AppendReplay);
-
-/// Preserve the capture's source ordering for the manifest request.
-fn source_paths(files: Vec<FixtureFile>) -> Vec<FilePath> {
-    files
-        .into_iter()
-        .map(|file| FilePath::from(file.path))
-        .collect()
 }

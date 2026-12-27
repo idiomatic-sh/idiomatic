@@ -1,6 +1,7 @@
 //! O(1) `semantic_edge` and shared `LexicalScopeServicePort` verification for `ts_tree`.
 
 use crate::cases::{self, Case, CaseName, Expect, Word};
+use crate::domain::extras::types::Extra;
 use crate::domain::node::factory as node_factory;
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::types::{self as syntax_types, Kind};
@@ -12,12 +13,12 @@ use ryo_language::connection::errors::WalkError;
 use ryo_language::walk::concepts::lexical_scope::factory as lexical_scope_factory;
 use ryo_language::walk::concepts::syntax_stream::schema::{BindingAccess, SyntaxValue};
 use ryo_language::walk::concepts::syntax_tree::interface::SyntaxTreeServicePort;
-use ryo_language::walk::concepts::syntax_tree::schema::{FlowDemand, NodeLookup, SemanticEdge};
+use ryo_language::walk::concepts::syntax_tree::schema::{NodeLookup, SemanticEdge};
 use ryo_language::walk::concepts::syntax_tree_provider::interface::SyntaxTreeSessionServicePort as _;
 use ryo_language::walk::concepts::tree_consumer::interface::{
     TreeConsumerServicePort, TreeWalkServicePort,
 };
-use ryo_language::{ByteSpan, Flag, NameText, SyntaxAcceptance, SyntaxProperty, TokenDemand};
+use ryo_language::{ByteSpan, Flag, NameText, SyntaxAcceptance, SyntaxProperty};
 
 #[derive(Default)]
 struct EdgeConsumer {
@@ -64,10 +65,9 @@ where
                     && access == SyntaxValue::BindingAccess(BindingAccess::Read)
                 {
                     let mut ancs = Vec::new();
-                    if let NodeLookup::Found(decl) = self.1.semantic_edge(
+                    if let NodeLookup::Found(decl) = self.1.semantic_edge_with_ancestors(
                         node,
                         SemanticEdge::Declaration,
-                        Flag::Raised,
                         &mut ancs,
                     ) {
                         assert_eq!(self.1.node(decl).kind, assign_kind);
@@ -79,12 +79,10 @@ where
                     && access == SyntaxValue::BindingAccess(BindingAccess::Declaration)
                 {
                     let mut ancs = Vec::new();
-                    if let NodeLookup::Found(outer) = self.1.semantic_edge(
-                        node,
-                        SemanticEdge::Shadowed,
-                        Flag::Raised,
-                        &mut ancs,
-                    ) {
+                    if let NodeLookup::Found(outer) =
+                        self.1
+                            .semantic_edge_with_ancestors(node, SemanticEdge::Shadowed, &mut ancs)
+                    {
                         assert_eq!(self.1.node(outer).kind, assign_kind);
                         assert!(ancs.first().copied() == Some(self.1.root()));
                         self.0.shadows += 1;
@@ -95,18 +93,11 @@ where
                 let access = self.1.fact(node, SyntaxProperty::BindingAccess)?;
                 if name == SyntaxValue::Text("greet".into())
                     && access == SyntaxValue::BindingAccess(BindingAccess::Read)
+                    && let NodeLookup::Found(decl) =
+                        self.1.semantic_edge(node, SemanticEdge::Declaration)
                 {
-                    let mut ancs = Vec::new();
-                    if let NodeLookup::Found(decl) = self.1.semantic_edge(
-                        node,
-                        SemanticEdge::Declaration,
-                        Flag::Lowered,
-                        &mut ancs,
-                    ) {
-                        assert_eq!(self.1.node(decl).kind, fn_kind);
-                        assert_eq!(ancs.len(), 0);
-                        self.0.func_decls += 1;
-                    }
+                    assert_eq!(self.1.node(decl).kind, fn_kind);
+                    self.0.func_decls += 1;
                 }
             } else {
                 // Other AST kinds.
@@ -133,7 +124,7 @@ where
     C: TreeConsumerServicePort,
 {
     let mut session = P::Session::from((adapter, consumer, storage));
-    session.open_tree(file, source, TokenDemand::NodesOnly, FlowDemand::Dormant)
+    session.open_tree(file, source)
 }
 
 type Input = fn() -> Result<&'static str, WalkError>;
@@ -142,7 +133,7 @@ type Failure = WalkError;
 
 fn run_semantic_edges() -> Result<Value, Failure> {
     let adapter = super::factory::new(
-        Settings::default(),
+        Settings::latest(),
         QuietKit,
         node_factory::new(QuietKit),
         lexical_scope_factory::new,
@@ -164,12 +155,96 @@ fn run_semantic_edges() -> Result<Value, Failure> {
     Ok("edges_ok")
 }
 
-const CASES: &[Case<Input, Value, Failure>] = &[Case {
-    name: CaseName("semantic_edges_resolve_declarations_and_shadowing_in_bash"),
-    word: Word::Succeeds,
-    input: || run_semantic_edges,
-    expect: Expect::Value("edges_ok"),
-}];
+struct WsPresenceConsumer(Flag);
+struct WsPresenceWalk<'a, T>(&'a mut WsPresenceConsumer, &'a T);
+
+impl<'a, T> From<(&'a mut WsPresenceConsumer, &'a T)> for WsPresenceWalk<'a, T> {
+    fn from((consumer, tree): (&'a mut WsPresenceConsumer, &'a T)) -> Self {
+        Self(consumer, tree)
+    }
+}
+
+impl TreeConsumerServicePort for WsPresenceConsumer {
+    fn finish_unreported(&mut self) {}
+    fn syntax_diagnostic(&mut self, _span: ByteSpan) {}
+    type Walk<'a, T: SyntaxTreeServicePort + 'a>
+        = WsPresenceWalk<'a, T>
+    where
+        Self: 'a;
+}
+
+impl<T: SyntaxTreeServicePort> TreeWalkServicePort for WsPresenceWalk<'_, T> {
+    fn run(&mut self) -> Result<(), WalkError> {
+        let ws = syntax_types::kind_bits(Kind::Extra(Extra::Whitespace));
+        self.0.0 = self.1.has_token_kind(ws);
+        Ok(())
+    }
+}
+
+fn open_with_tokens<P, C>(
+    adapter: &P,
+    consumer: &mut C,
+    storage: &mut P::Storage,
+    file: NameText<'_>,
+    source: ByteSlice<'_>,
+) -> Result<SyntaxAcceptance, WalkError>
+where
+    P: SyntaxTreeOutboundPort,
+    C: TreeConsumerServicePort,
+{
+    let mut session = P::Session::from((adapter, consumer, storage));
+    session.open_tree(file, source)
+}
+
+fn run_whitespace_presence_mask() -> Result<Value, Failure> {
+    let adapter = super::factory::new(
+        Settings::latest(),
+        QuietKit,
+        node_factory::new(QuietKit),
+        lexical_scope_factory::new,
+    );
+    let mut storage = adapter.storage();
+    let mut tight = WsPresenceConsumer(Flag::Raised);
+    assert_eq!(
+        open_with_tokens(
+            &adapter,
+            &mut tight,
+            &mut storage,
+            NameText::from("t.sh"),
+            ByteSlice::from(b"x=1".as_slice()),
+        )?,
+        SyntaxAcceptance::Accepted
+    );
+    assert_eq!(tight.0, Flag::Lowered);
+    let mut spaced = WsPresenceConsumer(Flag::Lowered);
+    assert_eq!(
+        open_with_tokens(
+            &adapter,
+            &mut spaced,
+            &mut storage,
+            NameText::from("s.sh"),
+            ByteSlice::from(b"echo hi".as_slice()),
+        )?,
+        SyntaxAcceptance::Accepted
+    );
+    assert_eq!(spaced.0, Flag::Raised);
+    Ok("ws_ok")
+}
+
+const CASES: &[Case<Input, Value, Failure>] = &[
+    Case {
+        name: CaseName("semantic_edges_resolve_declarations_and_shadowing_in_bash"),
+        word: Word::Succeeds,
+        input: || run_semantic_edges,
+        expect: Expect::Value("edges_ok"),
+    },
+    Case {
+        name: CaseName("whitespace_token_presence_tracks_actual_gaps_in_bash"),
+        word: Word::Succeeds,
+        input: || run_whitespace_presence_mask,
+        expect: Expect::Value("ws_ok"),
+    },
+];
 
 fn subject(run: Input) -> Result<Value, Failure> {
     run()
@@ -178,11 +253,24 @@ fn subject(run: Input) -> Result<Value, Failure> {
 #[test]
 fn succeeds() {
     let adapter = super::factory::new(
-        Settings::default(),
+        Settings::latest(),
         QuietKit,
         node_factory::new(QuietKit),
         lexical_scope_factory::new,
     );
     crate::outbound::syntax_tree::fixtures::contract::check(&adapter);
     cases::run(CASES, Word::Succeeds, subject);
+}
+
+#[test]
+fn capabilities_declare_verbatim_or_backslash_escaped_static_names() {
+    use ryo_language::walk::concepts::syntax_tree_provider::interface::{
+        RawNameNormalization, SyntaxTreeProviderServicePort as _,
+    };
+
+    let provider = crate::factory::new(QuietKit, Settings::latest());
+    assert_eq!(
+        provider.capabilities().static_name_raw_bytes,
+        RawNameNormalization::VerbatimOrBackslashEscaped
+    );
 }

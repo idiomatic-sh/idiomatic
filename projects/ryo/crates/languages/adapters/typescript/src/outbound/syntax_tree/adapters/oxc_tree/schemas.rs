@@ -7,7 +7,9 @@ use super::constants::{
 use super::types::{LexicalContext, NodeForm, OxcKind, OxcNode, TagBits};
 use crate::domain::fields::types::Field;
 use crate::domain::nodes::types::Node;
-use crate::domain::syntax::types::{self as syntax_types, Dialect, Kind, ScriptPath};
+use crate::domain::syntax::types::{
+    self as syntax_types, Dialect, DialectResolution, Kind, ScriptPath,
+};
 use crate::domain::tokens::types::Token;
 use oxc_ast::AstKind;
 use oxc_ast::ast::{ClassType, Comment, FunctionType, Program, TSAccessibility};
@@ -16,9 +18,7 @@ use oxc_span::{GetSpan as _, SourceType, Span};
 use ryo_language::author::types::SourcePath;
 use ryo_language::connection::errors::WalkError;
 use ryo_language::walk::concepts::syntax_stream::schema::RawComment;
-use ryo_language::walk::concepts::syntax_tree::schema::{
-    KindMask, NodeOperator, OperatorTag, SiblingEdges,
-};
+use ryo_language::walk::concepts::syntax_tree::schema::{NodeOperator, OperatorTag, SiblingEdges};
 use ryo_language::{ByteSpan, FieldCode, Flag, KindBits, NameText, Offset};
 
 /// Resolved span and token metadata of a direct operator inside a node.
@@ -66,7 +66,10 @@ pub(super) fn parse_options() -> ParseOptions {
 
 /// Resolve the TypeScript/JavaScript `Dialect` for a file path.
 pub(super) fn dialect_of(file: NameText<'_>) -> Result<Dialect, WalkError> {
-    Option::from(ScriptPath(SourcePath::from(<&str>::from(file)))).ok_or(WalkError::Unsupported)
+    match DialectResolution::from(ScriptPath(SourcePath::from(<&str>::from(file)))) {
+        DialectResolution::Matched(dialect) => Ok(dialect),
+        DialectResolution::Unknown => Err(WalkError::Unsupported),
+    }
 }
 
 /// Resolve Oxc's `SourceType` from a `Dialect`, enabling JSX on JavaScript files.
@@ -124,13 +127,25 @@ pub(super) fn raw_comment(comment: &Comment, source: &str) -> RawComment {
     }
 }
 
+/// Outcome of classifying a native Oxc AST node as an exact single-token lexical leaf.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum LeafTokenClass {
+    /// Node owns exactly one significant token with identical span and known kind.
+    Exact(Kind),
+    /// Node may own child productions, multiple tokens, or internal trivia.
+    General,
+}
+
 /// Refine tokens whose `ESTree` lexical kind depends on their syntactic context.
 pub(super) const fn lexical_kind(context: LexicalContext, kind: Kind) -> Kind {
     let Kind::Token(token) = kind else {
         return kind;
     };
     let refined = match (context, token) {
-        (LexicalContext::JsxName, Token::Identifier | Token::Keyword) => Token::JsxIdentifier,
+        (
+            LexicalContext::JsxName,
+            Token::Identifier | Token::Keyword | Token::Boolean | Token::Null,
+        ) => Token::JsxIdentifier,
         (LexicalContext::JsxString, Token::String) => Token::JsxText,
         (LexicalContext::ImportOptions, Token::Identifier) => Token::Keyword,
         (LexicalContext::Identifier, Token::Keyword | Token::Boolean | Token::Null) => {
@@ -141,25 +156,85 @@ pub(super) const fn lexical_kind(context: LexicalContext, kind: Kind) -> Kind {
             | LexicalContext::JsxName
             | LexicalContext::JsxString
             | LexicalContext::ImportOptions
-            | LexicalContext::Identifier,
+            | LexicalContext::Identifier
+            | LexicalContext::Alias,
             other,
         ) => other,
     };
     Kind::Token(refined)
 }
 
-/// Record `base` and every contextual refinement `lexical_kind` can emit for it into `mask`.
-pub(super) fn mark_possible_lexical_kinds(mask: &mut KindMask, base: Kind) {
-    const ALL_CONTEXTS: [LexicalContext; 5] = [
-        LexicalContext::Normal,
-        LexicalContext::JsxName,
-        LexicalContext::JsxString,
-        LexicalContext::ImportOptions,
-        LexicalContext::Identifier,
-    ];
-    for context in ALL_CONTEXTS {
-        mask.extend([syntax_types::kind_bits(lexical_kind(context, base))]);
+/// Classify identifier-shaped native Oxc leaves into their exact refined lexical token kind.
+const fn classify_ident_leaf(context: LexicalContext, kind: AstKind<'_>) -> LeafTokenClass {
+    let base = if matches!(
+        kind,
+        AstKind::IdentifierReference(_) | AstKind::BindingIdentifier(_)
+    ) {
+        (context, Token::Identifier)
+    } else if matches!(
+        kind,
+        AstKind::IdentifierName(_) | AstKind::LabelIdentifier(_)
+    ) {
+        let ctx = if matches!(context, LexicalContext::Normal) {
+            LexicalContext::Identifier
+        } else {
+            context
+        };
+        (ctx, Token::Identifier)
+    } else if matches!(kind, AstKind::JSXIdentifier(_)) {
+        (LexicalContext::JsxName, Token::Identifier)
+    } else if matches!(kind, AstKind::PrivateIdentifier(_)) {
+        (context, Token::PrivateIdentifier)
+    } else {
+        return LeafTokenClass::General;
+    };
+    LeafTokenClass::Exact(lexical_kind(base.0, Kind::Token(base.1)))
+}
+
+/// Classify literal and keyword native Oxc leaves into their exact refined lexical token kind.
+const fn classify_literal_leaf(context: LexicalContext, kind: AstKind<'_>) -> LeafTokenClass {
+    let token = if matches!(kind, AstKind::StringLiteral(_)) {
+        Token::String
+    } else if matches!(kind, AstKind::NumericLiteral(_) | AstKind::BigIntLiteral(_)) {
+        Token::Numeric
+    } else if matches!(kind, AstKind::BooleanLiteral(_)) {
+        Token::Boolean
+    } else if matches!(kind, AstKind::NullLiteral(_) | AstKind::TSNullKeyword(_)) {
+        Token::Null
+    } else if matches!(kind, AstKind::RegExpLiteral(_)) {
+        Token::RegularExpression
+    } else if matches!(kind, AstKind::ThisExpression(_) | AstKind::Super(_)) {
+        Token::Keyword
+    } else if matches!(kind, AstKind::TemplateElement(_)) {
+        Token::Template
+    } else if matches!(kind, AstKind::JSXText(_)) {
+        Token::JsxText
+    } else {
+        return LeafTokenClass::General;
+    };
+    LeafTokenClass::Exact(lexical_kind(context, Kind::Token(token)))
+}
+
+/// Single canonical leaf-token classifier shared by both `tokens` enumeration and `token_mask`.
+pub(super) const fn classify_native_leaf(
+    context: LexicalContext,
+    kind: AstKind<'_>,
+) -> LeafTokenClass {
+    if let LeafTokenClass::Exact(leaf) = classify_ident_leaf(context, kind) {
+        return LeafTokenClass::Exact(leaf);
     }
+    classify_literal_leaf(context, kind)
+}
+
+/// Single-pass scanner state for skipping whitespace, `)`, and comments before an operator.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum OpSkipState {
+    /// Scanning inter-token trivia or closing parentheses.
+    Code,
+    /// Skipping a `// ...` line comment until a line terminator.
+    LineComment,
+    /// Skipping a `/* ... */` block comment until `*/`.
+    BlockComment,
 }
 
 /// Find the exact byte span of `needle` inside `lo..hi`, skipping whitespace, `)`, and comments.
@@ -177,26 +252,50 @@ fn find_operator_span(
         return OperatorSpanSchema::Absent;
     }
     let mut pos = start_idx;
+    let mut state = OpSkipState::Code;
     while pos < end_idx {
         let Some(rest) = source.get(pos..end_idx) else {
             return OperatorSpanSchema::Absent;
         };
-        if let Some(after_line) = rest.strip_prefix("//") {
-            let advance = after_line
-                .char_indices()
-                .find(|&(_, ch)| matches!(ch, '\n' | '\r' | '\u{2028}' | '\u{2029}'))
-                .map_or(rest.len(), |(idx, ch)| 2 + idx + ch.len_utf8());
-            pos += advance;
-        } else if let Some(after_block) = rest.strip_prefix("/*") {
-            let advance = after_block.find("*/").map_or(rest.len(), |idx| 2 + idx + 2);
-            pos += advance;
-        } else if let Some(ch) = rest.chars().next()
-            && (ch.is_whitespace() || ch == ')')
-        {
-            pos += ch.len_utf8();
-        } else {
-            break;
+        match state {
+            OpSkipState::Code => {
+                if rest.starts_with("//") {
+                    pos += 2;
+                    state = OpSkipState::LineComment;
+                } else if rest.starts_with("/*") {
+                    pos += 2;
+                    state = OpSkipState::BlockComment;
+                } else if let Some(ch) = rest.chars().next()
+                    && (ch.is_whitespace() || ch == ')')
+                {
+                    pos += ch.len_utf8();
+                } else {
+                    break;
+                }
+            }
+            OpSkipState::LineComment => {
+                let Some(ch) = rest.chars().next() else {
+                    break;
+                };
+                pos += ch.len_utf8();
+                if matches!(ch, '\n' | '\r' | '\u{2028}' | '\u{2029}') {
+                    state = OpSkipState::Code;
+                }
+            }
+            OpSkipState::BlockComment => {
+                if rest.starts_with("*/") {
+                    pos += 2;
+                    state = OpSkipState::Code;
+                } else if let Some(ch) = rest.chars().next() {
+                    pos += ch.len_utf8();
+                } else {
+                    break;
+                }
+            }
         }
+    }
+    if state != OpSkipState::Code {
+        return OperatorSpanSchema::Absent;
     }
     let Some(rest) = source.get(pos..end_idx) else {
         return OperatorSpanSchema::Absent;
@@ -447,18 +546,14 @@ macro_rules! map_ast_kind {
             | AstKind::AssignmentTargetPropertyProperty(_)
             | AstKind::BindingProperty(_) => NodeForm::Emit(Node::Property),
             AstKind::TemplateLiteral(_) => NodeForm::Emit(Node::TemplateLiteral),
-            AstKind::TaggedTemplateExpression(_) => {
-                NodeForm::Emit(Node::TaggedTemplateExpression)
-            }
+            AstKind::TaggedTemplateExpression(_) => NodeForm::Emit(Node::TaggedTemplateExpression),
             AstKind::TemplateElement(_) => NodeForm::Emit(Node::TemplateElement),
             AstKind::ComputedMemberExpression(_)
             | AstKind::StaticMemberExpression(_)
             | AstKind::PrivateFieldExpression(_) => NodeForm::Emit(Node::MemberExpression),
             AstKind::CallExpression(_) => NodeForm::Emit(Node::CallExpression),
             AstKind::NewExpression(_) => NodeForm::Emit(Node::NewExpression),
-            AstKind::ImportMeta(_) | AstKind::NewTarget(_) => {
-                NodeForm::Emit(Node::MetaProperty)
-            }
+            AstKind::ImportMeta(_) | AstKind::NewTarget(_) => NodeForm::Emit(Node::MetaProperty),
             AstKind::SpreadElement(_) => NodeForm::Emit(Node::SpreadElement),
             AstKind::UpdateExpression(_) => NodeForm::Emit(Node::UpdateExpression),
             AstKind::UnaryExpression(_) => NodeForm::Emit(Node::UnaryExpression),
@@ -516,9 +611,7 @@ macro_rules! map_ast_kind {
                 FunctionType::TSDeclareFunction => Node::TSDeclareFunction,
                 FunctionType::TSEmptyBodyFunctionExpression => Node::TSEmptyBodyFunctionExpression,
             }),
-            AstKind::ArrowFunctionExpression(_) => {
-                NodeForm::Emit(Node::ArrowFunctionExpression)
-            }
+            AstKind::ArrowFunctionExpression(_) => NodeForm::Emit(Node::ArrowFunctionExpression),
             AstKind::YieldExpression(_) => NodeForm::Emit(Node::YieldExpression),
             AstKind::Class(class) => NodeForm::Emit(match class.r#type {
                 ClassType::ClassDeclaration => Node::ClassDeclaration,
@@ -533,19 +626,11 @@ macro_rules! map_ast_kind {
             AstKind::ImportExpression(_) => NodeForm::Emit(Node::ImportExpression),
             AstKind::ImportDeclaration(_) => NodeForm::Emit(Node::ImportDeclaration),
             AstKind::ImportSpecifier(_) => NodeForm::Emit(Node::ImportSpecifier),
-            AstKind::ImportDefaultSpecifier(_) => {
-                NodeForm::Emit(Node::ImportDefaultSpecifier)
-            }
-            AstKind::ImportNamespaceSpecifier(_) => {
-                NodeForm::Emit(Node::ImportNamespaceSpecifier)
-            }
+            AstKind::ImportDefaultSpecifier(_) => NodeForm::Emit(Node::ImportDefaultSpecifier),
+            AstKind::ImportNamespaceSpecifier(_) => NodeForm::Emit(Node::ImportNamespaceSpecifier),
             AstKind::ImportAttribute(_) => NodeForm::Emit(Node::ImportAttribute),
-            AstKind::ExportNamedDeclaration(_) => {
-                NodeForm::Emit(Node::ExportNamedDeclaration)
-            }
-            AstKind::ExportDefaultDeclaration(_) => {
-                NodeForm::Emit(Node::ExportDefaultDeclaration)
-            }
+            AstKind::ExportNamedDeclaration(_) => NodeForm::Emit(Node::ExportNamedDeclaration),
+            AstKind::ExportDefaultDeclaration(_) => NodeForm::Emit(Node::ExportDefaultDeclaration),
             AstKind::ExportAllDeclaration(_) => NodeForm::Emit(Node::ExportAllDeclaration),
             AstKind::ExportSpecifier(_) => NodeForm::Emit(Node::ExportSpecifier),
             AstKind::BooleanLiteral(_)
@@ -562,9 +647,7 @@ macro_rules! map_ast_kind {
             AstKind::JSXClosingFragment(_) => NodeForm::Emit(Node::JSXClosingFragment),
             AstKind::JSXNamespacedName(_) => NodeForm::Emit(Node::JSXNamespacedName),
             AstKind::JSXMemberExpression(_) => NodeForm::Emit(Node::JSXMemberExpression),
-            AstKind::JSXExpressionContainer(_) => {
-                NodeForm::Emit(Node::JSXExpressionContainer)
-            }
+            AstKind::JSXExpressionContainer(_) => NodeForm::Emit(Node::JSXExpressionContainer),
             AstKind::JSXEmptyExpression(_) => NodeForm::Emit(Node::JSXEmptyExpression),
             AstKind::JSXAttribute(_) => NodeForm::Emit(Node::JSXAttribute),
             AstKind::JSXSpreadAttribute(_) => NodeForm::Emit(Node::JSXSpreadAttribute),
@@ -611,13 +694,9 @@ macro_rules! map_ast_kind {
             AstKind::TSTypeParameterDeclaration(_) => {
                 NodeForm::Emit(Node::TSTypeParameterDeclaration)
             }
-            AstKind::TSTypeAliasDeclaration(_) => {
-                NodeForm::Emit(Node::TSTypeAliasDeclaration)
-            }
+            AstKind::TSTypeAliasDeclaration(_) => NodeForm::Emit(Node::TSTypeAliasDeclaration),
             AstKind::TSClassImplements(_) => NodeForm::Emit(Node::TSClassImplements),
-            AstKind::TSInterfaceDeclaration(_) => {
-                NodeForm::Emit(Node::TSInterfaceDeclaration)
-            }
+            AstKind::TSInterfaceDeclaration(_) => NodeForm::Emit(Node::TSInterfaceDeclaration),
             AstKind::TSInterfaceBody(_) => NodeForm::Emit(Node::TSInterfaceBody),
             AstKind::TSPropertySignature(_) => NodeForm::Emit(Node::TSPropertySignature),
             AstKind::TSIndexSignature(_) => NodeForm::Emit(Node::TSIndexSignature),

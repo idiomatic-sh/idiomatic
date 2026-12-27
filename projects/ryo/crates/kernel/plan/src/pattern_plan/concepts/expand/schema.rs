@@ -1,15 +1,20 @@
 //! Pure `TryFrom` expansion of pattern disjunctions and `contains_self` into concrete shapes.
-use crate::pattern_plan::constants as words;
+mod edges;
+mod self_match;
+
+use self::edges::apply_expanded_edge;
 use crate::pattern_plan::types::PatternFault;
+use rustc_hash::FxHashSet;
 use ryo_relations::description::types::KindVocabulary;
 use ryo_ryoql::pattern::types::{
-    CaptureName, EdgeKeySpec, ElementClass, MatchRule, NodeProperty, PatternAxis, PatternEdge,
+    CaptureName, EdgeKeySpec, ElementClass, NodeProperty, PatternDefinition, PatternEdge,
     PatternHead, PatternPath, Quantifier, WrittenPattern, WrittenSpatialFilter,
 };
 use ryo_ryoql::query_tokens::types::WordText;
 use ryo_table::table::types::Count;
 use ryo_tree::tree_read::types::KindBits;
-use std::collections::{BTreeMap, HashSet};
+use std::collections::BTreeMap;
+use std::ops::ControlFlow;
 
 /// Compile-time cap on DNF clause expansion to prevent exponential blowup.
 pub(in crate::pattern_plan) const MAX_EXPANDED_BRANCHES: usize = 256;
@@ -92,247 +97,14 @@ pub(in crate::pattern_plan) struct ExpandedPattern {
     pub(in crate::pattern_plan) edges: Vec<ExpandedEdge>,
 }
 
-/// Whether a resolved kind set represents an unconstrained wildcard for its class.
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum KindWildcard {
-    /// Explicit restricted set.
-    Explicit,
-    /// Unconstrained wildcard (`_`).
-    Wildcard,
-}
-
-/// Sorted, deduplicated vocabulary kind codes for an `ExpandedHead`.
-struct ResolvedKindSet {
-    /// Concrete vocabulary codes.
-    kinds: Vec<KindBits>,
-    /// Whether the head was an unrestricted wildcard for its class.
-    wildcard: KindWildcard,
-}
-
-impl TryFrom<(&ExpandedHead, ElementClass, &KindVocabulary, Count)> for ResolvedKindSet {
-    type Error = PatternFault;
-
-    fn try_from(
-        (head, class, vocabulary, node_count): (
-            &ExpandedHead,
-            ElementClass,
-            &KindVocabulary,
-            Count,
-        ),
-    ) -> Result<Self, Self::Error> {
-        let all_for_class = || -> Result<Vec<KindBits>, PatternFault> {
-            let boundary = usize::from(node_count);
-            let range = match class {
-                ElementClass::Element => 0..vocabulary.kinds.len(),
-                ElementClass::Node => 0..boundary,
-                ElementClass::Token => boundary..vocabulary.kinds.len(),
-                ElementClass::File | ElementClass::Line => return Err(PatternFault::Element),
-            };
-            let mut out = Vec::with_capacity(range.len());
-            for index in range {
-                let Ok(code) = u16::try_from(index) else {
-                    return Err(PatternFault::Range);
-                };
-                out.push(KindBits::from(code));
-            }
-            Ok(out)
-        };
-        let resolve_word_list = |list: &[WordText]| -> Result<Vec<KindBits>, PatternFault> {
-            let mut out = Vec::new();
-            for word in list {
-                if word.as_ref() == words::WILDCARD {
-                    out.extend(all_for_class()?);
-                    continue;
-                }
-                let index = vocabulary
-                    .kinds
-                    .iter()
-                    .position(|item| item.as_ref() == word.as_ref())
-                    .ok_or_else(|| PatternFault::Kind(word.clone()))?;
-                if class != ElementClass::Element
-                    && (index < usize::from(node_count)) != (class == ElementClass::Node)
-                {
-                    return Err(PatternFault::Element);
-                }
-                let Ok(code) = u16::try_from(index) else {
-                    return Err(PatternFault::Range);
-                };
-                out.push(KindBits::from(code));
-            }
-            out.sort_unstable();
-            out.dedup();
-            Ok(out)
-        };
-        match head {
-            ExpandedHead::Resolved(codes) => Ok(Self {
-                kinds: codes.clone(),
-                wildcard: KindWildcard::Explicit,
-            }),
-            ExpandedHead::Kinds(list) => {
-                if matches!(class, ElementClass::File | ElementClass::Line) {
-                    return Ok(Self {
-                        kinds: Vec::new(),
-                        wildcard: KindWildcard::Explicit,
-                    });
-                }
-                let wildcard = if list.iter().any(|w| w.as_ref() == words::WILDCARD) {
-                    KindWildcard::Wildcard
-                } else {
-                    KindWildcard::Explicit
-                };
-                Ok(Self {
-                    kinds: resolve_word_list(list)?,
-                    wildcard,
-                })
-            }
-            ExpandedHead::Except(list) => {
-                let excluded = resolve_word_list(list)?;
-                let mut kinds = all_for_class()?;
-                kinds.retain(|code| !excluded.contains(code));
-                Ok(Self {
-                    kinds,
-                    wildcard: KindWildcard::Explicit,
-                })
-            }
-        }
-    }
-}
-
-/// Compatibility of two element classes when merging `contains_self` self-match.
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum ClassMerge {
-    /// The two classes can never match the same syntax element.
-    Incompatible,
-    /// Compatible; narrowed to the more specific element class.
-    Merged(ElementClass),
-}
-
-impl From<(ElementClass, ElementClass)> for ClassMerge {
-    fn from((left, right): (ElementClass, ElementClass)) -> Self {
-        match (left, right) {
-            (ElementClass::Node, ElementClass::Node | ElementClass::Element)
-            | (ElementClass::Element, ElementClass::Node) => Self::Merged(ElementClass::Node),
-            (ElementClass::Token, ElementClass::Token | ElementClass::Element)
-            | (ElementClass::Element, ElementClass::Token) => Self::Merged(ElementClass::Token),
-            (ElementClass::Element, ElementClass::Element) => Self::Merged(ElementClass::Element),
-            _ => Self::Incompatible,
-        }
-    }
-}
-
-/// Outcome of intersecting `parent` and `target` for a `contains_self` self-match branch.
-enum SelfMergeOutcome {
-    /// Static classes or kinds are disjoint; self-match branch is unsatisfiable.
-    Disjoint,
-    /// Intersected self-match shape.
-    Merged(ExpandedPattern),
-}
-
-impl TryFrom<(&ExpandedPattern, &ExpandedPattern, &KindVocabulary, Count)> for SelfMergeOutcome {
-    type Error = PatternFault;
-
-    fn try_from(
-        (parent, target, vocabulary, node_count): (
-            &ExpandedPattern,
-            &ExpandedPattern,
-            &KindVocabulary,
-            Count,
-        ),
-    ) -> Result<Self, Self::Error> {
-        let parent_set =
-            ResolvedKindSet::try_from((&parent.head, parent.class, vocabulary, node_count))?;
-        let target_set =
-            ResolvedKindSet::try_from((&target.head, target.class, vocabulary, node_count))?;
-        let ClassMerge::Merged(class) = ClassMerge::from((parent.class, target.class)) else {
-            return Ok(Self::Disjoint);
-        };
-        let intersection: Vec<KindBits> = parent_set
-            .kinds
-            .iter()
-            .copied()
-            .filter(|code| target_set.kinds.contains(code))
-            .collect();
-        if intersection.is_empty() {
-            return Ok(Self::Disjoint);
-        }
-        let head = if parent_set.wildcard == KindWildcard::Wildcard
-            && target_set.wildcard == KindWildcard::Wildcard
-            && parent.class == class
-            && target.class == class
-        {
-            ExpandedHead::Kinds(vec![WordText::from(words::WILDCARD.to_owned())])
-        } else {
-            ExpandedHead::Resolved(intersection)
-        };
-        let (binds, mut self_aliases) = if parent.binds.is_empty() {
-            let mut aliases = parent.self_aliases.clone();
-            aliases.extend(target.self_aliases.iter().cloned());
-            (target.binds.clone(), aliases)
-        } else {
-            let mut aliases = parent.self_aliases.clone();
-            aliases.extend(target.binds.iter().cloned());
-            aliases.extend(target.self_aliases.iter().cloned());
-            (parent.binds.clone(), aliases)
-        };
-        self_aliases.shrink_to_fit();
-        let mut properties = parent.properties.clone();
-        properties.extend(target.properties.iter().cloned());
-        let mut edges = parent.edges.clone();
-        edges.extend(target.edges.iter().cloned());
-        Ok(Self::Merged(ExpandedPattern {
-            binds,
-            self_aliases,
-            head,
-            class,
-            spatial: WrittenSpatialFilter::Any,
-            properties,
-            edges,
-        }))
-    }
-}
-
-/// Parent shape after statically excluding a `not exists contains_self` target from `self`.
-struct SelfExcludedShape(ExpandedPattern);
-
-impl TryFrom<(&ExpandedPattern, &ExpandedPattern, &KindVocabulary, Count)> for SelfExcludedShape {
-    type Error = PatternFault;
-
-    fn try_from(
-        (parent, target, vocabulary, node_count): (
-            &ExpandedPattern,
-            &ExpandedPattern,
-            &KindVocabulary,
-            Count,
-        ),
-    ) -> Result<Self, Self::Error> {
-        let parent_set =
-            ResolvedKindSet::try_from((&parent.head, parent.class, vocabulary, node_count))?;
-        let target_set =
-            ResolvedKindSet::try_from((&target.head, target.class, vocabulary, node_count))?;
-        if ClassMerge::from((parent.class, target.class)) == ClassMerge::Incompatible {
-            return Ok(Self(parent.clone()));
-        }
-        let overlaps = parent_set
-            .kinds
-            .iter()
-            .any(|code| target_set.kinds.contains(code));
-        if !overlaps {
-            return Ok(Self(parent.clone()));
-        }
-        if !target.properties.is_empty()
-            || !target.edges.is_empty()
-            || target.class != parent.class
-        {
-            return Err(PatternFault::Element);
-        }
-        let mut remaining = parent_set.kinds;
-        remaining.retain(|code| !target_set.kinds.contains(code));
-        if remaining.is_empty() {
-            return Err(PatternFault::Element);
-        }
-        let mut updated = parent.clone();
-        updated.head = ExpandedHead::Resolved(remaining);
-        Ok(Self(updated))
+/// Record any self-match aliases on one `ExpandedPattern` node into `map`.
+fn record_node_self_aliases(map: &mut BTreeMap<WordText, WordText>, node: &ExpandedPattern) {
+    if let Some(canonical) = node.binds.first() {
+        map.extend(
+            node.self_aliases
+                .iter()
+                .map(|alias| (alias.clone(), canonical.clone())),
+        );
     }
 }
 
@@ -344,456 +116,346 @@ pub(in crate::pattern_plan) struct SelfAliasMap(
 impl From<&ExpandedPattern> for SelfAliasMap {
     fn from(root: &ExpandedPattern) -> Self {
         let mut map = BTreeMap::new();
-        let mut stack = vec![root];
+        record_node_self_aliases(&mut map, root);
+        if root.edges.is_empty() {
+            return Self(map);
+        }
+        let mut stack: Vec<&ExpandedPattern> = root
+            .edges
+            .iter()
+            .filter(|edge| edge.seal != Quantifier::Absent)
+            .map(|edge| &edge.target)
+            .collect();
         while let Some(node) = stack.pop() {
-            if let Some(canonical) = node.binds.first() {
-                for alias in &node.self_aliases {
-                    drop(map.insert(alias.clone(), canonical.clone()));
-                }
-            }
-            for edge in &node.edges {
-                if edge.seal != Quantifier::Absent {
-                    stack.push(&edge.target);
-                }
-            }
+            record_node_self_aliases(&mut map, node);
+            stack.extend(
+                node.edges
+                    .iter()
+                    .filter(|edge| edge.seal != Quantifier::Absent)
+                    .map(|edge| &edge.target),
+            );
         }
         Self(map)
     }
 }
 
-/// Concrete axis conversion for non-`contains_self` edges.
-struct ConcreteAxis(ExpandedAxis);
+/// Attach `tree`'s local bind, spatial filter, and properties onto one base shape.
+fn attach_local_to_base(
+    base: &mut ExpandedPattern,
+    tree: &WrittenPattern,
+) -> Result<(), PatternFault> {
+    if let CaptureName::Named(name) = &tree.bind {
+        base.binds.push(name.clone());
+    }
+    if tree.spatial != WrittenSpatialFilter::Any {
+        if base.spatial != WrittenSpatialFilter::Any && base.spatial != tree.spatial {
+            return Err(PatternFault::Element);
+        }
+        base.spatial = tree.spatial.clone();
+    }
+    base.properties.extend(tree.properties.iter().cloned());
+    Ok(())
+}
 
-impl TryFrom<&PatternAxis> for ConcreteAxis {
-    type Error = PatternFault;
+/// Attach `tree`'s local bind, spatial filter, and properties onto every base shape.
+fn attach_pattern_locals(
+    bases: &mut [ExpandedPattern],
+    tree: &WrittenPattern,
+) -> Result<(), PatternFault> {
+    bases
+        .iter_mut()
+        .try_for_each(|base| attach_local_to_base(base, tree))
+}
 
-    fn try_from(axis: &PatternAxis) -> Result<Self, Self::Error> {
-        Ok(Self(match axis {
-            PatternAxis::Field(name) => ExpandedAxis::Field(name.clone()),
-            PatternAxis::Has => ExpandedAxis::Has,
-            PatternAxis::Contains => ExpandedAxis::Contains,
-            PatternAxis::Nearest => ExpandedAxis::Nearest,
-            PatternAxis::Parent => ExpandedAxis::Parent,
-            PatternAxis::Ancestor => ExpandedAxis::Ancestor,
-            PatternAxis::After => ExpandedAxis::After,
-            PatternAxis::Before => ExpandedAxis::Before,
-            PatternAxis::Prev => ExpandedAxis::Prev,
-            PatternAxis::Prior => ExpandedAxis::Prior,
-            PatternAxis::Leading => ExpandedAxis::Leading,
-            PatternAxis::Next => ExpandedAxis::Next,
-            PatternAxis::Declaration => ExpandedAxis::Declaration,
-            PatternAxis::Shadowed => ExpandedAxis::Shadowed,
-            PatternAxis::ContainsSelf | PatternAxis::FieldContainsSelf(_) => {
+/// Clone a slice of expanded base shapes when multiple edge alternatives share them.
+fn clone_patterns(bases: &[ExpandedPattern]) -> Vec<ExpandedPattern> {
+    bases.to_vec()
+}
+
+/// Select the edge slice for `group_idx` (`0` = primary `edges`, `1..` = `edge_alternatives`).
+fn edge_group(tree: &WrittenPattern, group_idx: usize) -> &[PatternEdge] {
+    if group_idx == 0 {
+        tree.edges.as_slice()
+    } else {
+        tree.edge_alternatives
+            .get(group_idx - 1)
+            .map_or(&[], Vec::as_slice)
+    }
+}
+
+/// Explicit stack frame for iterative DNF expansion of `WrittenPattern` trees.
+enum ExpandFrame<'a> {
+    /// Collecting expanded alternatives of a `@pattern` reference before attaching `tree`'s locals.
+    RefBranches {
+        /// Pattern node referencing `@ref_name`.
+        tree: &'a WrittenPattern,
+        /// Referenced pattern definition name currently active for cycle detection.
+        ref_name: &'a WordText,
+        /// Remaining unexpanded definition branches (stored in reverse pop order).
+        remaining_branches: Vec<&'a WrittenPattern>,
+        /// Expanded base shapes accumulated from completed definition branches.
+        collected: Vec<ExpandedPattern>,
+    },
+    /// Expanding edge groups (`edges` and `edge_alternatives`) on `tree`.
+    EdgeGroups {
+        /// Pattern node whose edge groups are being expanded.
+        tree: &'a WrittenPattern,
+        /// Shared base shapes for remaining edge alternatives (empty when no alternatives remain).
+        bases: Vec<ExpandedPattern>,
+        /// Index of the current edge group (`0` = `tree.edges`, `1..` = `tree.edge_alternatives`).
+        group_idx: usize,
+        /// Next edge index within the active edge group.
+        edge_idx: usize,
+        /// Partially expanded shapes accumulated across edges in the active group.
+        acc: Vec<ExpandedPattern>,
+        /// Completed shapes accumulated across finished edge groups.
+        out: Vec<ExpandedPattern>,
+        /// Active edge awaiting expansion of its `edge.target` subtree.
+        pending_edge: ControlFlow<&'a PatternEdge>,
+    },
+}
+
+/// Remove a finished `@pattern` reference name from the active cycle-detection set.
+fn leave_active_ref(active: &mut FxHashSet<WordText>, name: &WordText) {
+    drop(active.take(name));
+}
+
+/// Begin expanding edge groups for `tree` starting from `bases`, or finish immediately if edgeless.
+fn finish_or_push_edges<'a>(
+    tree: &'a WrittenPattern,
+    bases: Vec<ExpandedPattern>,
+    stack: &mut Vec<ExpandFrame<'a>>,
+) -> ControlFlow<Vec<ExpandedPattern>> {
+    if tree.edges.is_empty() && tree.edge_alternatives.is_empty() {
+        return ControlFlow::Break(bases);
+    }
+    let (acc, saved_bases) = if tree.edge_alternatives.is_empty() {
+        (bases, Vec::new())
+    } else {
+        (clone_patterns(&bases), bases)
+    };
+    stack.push(ExpandFrame::EdgeGroups {
+        tree,
+        bases: saved_bases,
+        group_idx: 0,
+        edge_idx: 0,
+        acc,
+        out: Vec::new(),
+        pending_edge: ControlFlow::Continue(()),
+    });
+    ControlFlow::Continue(())
+}
+
+/// Start expanding `tree`, returning either an immediate leaf result or pushing a frame onto `stack`.
+fn start_pattern<'a>(
+    tree: &'a WrittenPattern,
+    patterns: &'a [PatternDefinition],
+    active: &mut FxHashSet<WordText>,
+    stack: &mut Vec<ExpandFrame<'a>>,
+) -> Result<ControlFlow<Vec<ExpandedPattern>, &'a WrittenPattern>, PatternFault> {
+    match &tree.head {
+        PatternHead::Reference(name) => {
+            if !active.insert(name.clone()) {
+                return Err(PatternFault::Definition(name.clone()));
+            }
+            let definition = patterns
+                .iter()
+                .find(|def| def.name == *name)
+                .ok_or_else(|| PatternFault::Definition(name.clone()))?;
+            let remaining_branches: Vec<&WrittenPattern> =
+                definition.alternatives.iter().rev().collect();
+            stack.push(ExpandFrame::RefBranches {
+                tree,
+                ref_name: name,
+                remaining_branches,
+                collected: Vec::new(),
+            });
+            Ok(ControlFlow::Continue(&definition.body))
+        }
+        PatternHead::Kinds(words) | PatternHead::Except(words) => {
+            let head = if matches!(tree.head, PatternHead::Kinds(_)) {
+                ExpandedHead::Kinds(words.clone())
+            } else {
+                ExpandedHead::Except(words.clone())
+            };
+            let mut base = ExpandedPattern {
+                binds: Vec::new(),
+                self_aliases: Vec::new(),
+                head,
+                class: tree.class,
+                spatial: tree.spatial.clone(),
+                properties: Vec::new(),
+                edges: Vec::new(),
+            };
+            attach_local_to_base(&mut base, tree)?;
+            Ok(match finish_or_push_edges(tree, vec![base], stack) {
+                ControlFlow::Break(done) => ControlFlow::Break(done),
+                ControlFlow::Continue(()) => ControlFlow::Continue(tree),
+            })
+        }
+    }
+}
+
+/// Step outcome for one iteration of the `ExpandedShapes` stack machine.
+enum ExpandAction<'a> {
+    /// Start expanding another nested `WrittenPattern`.
+    Start(&'a WrittenPattern),
+    /// Deliver completed expanded shapes to the parent frame (or return if stack is empty).
+    Completed(Vec<ExpandedPattern>),
+    /// Advance the active `EdgeGroups` frame on top of the stack.
+    Advance,
+}
+
+/// Deliver completed sub-expression `shapes` into the parent frame on top of `stack`.
+fn deliver_completed_shapes<'a>(
+    shapes: Vec<ExpandedPattern>,
+    stack: &mut Vec<ExpandFrame<'a>>,
+    active: &mut FxHashSet<WordText>,
+    vocabulary: &KindVocabulary,
+    node_count: Count,
+) -> Result<ExpandAction<'a>, PatternFault> {
+    let Some(top) = stack.last_mut() else {
+        return Ok(ExpandAction::Completed(shapes));
+    };
+    match top {
+        ExpandFrame::RefBranches {
+            remaining_branches,
+            collected,
+            ..
+        } => {
+            if collected.len() + shapes.len() > MAX_EXPANDED_BRANCHES {
+                return Err(PatternFault::Range);
+            }
+            collected.extend(shapes);
+            if let Some(next_branch) = remaining_branches.pop() {
+                return Ok(ExpandAction::Start(next_branch));
+            }
+            let Some(ExpandFrame::RefBranches {
+                tree,
+                ref_name,
+                collected: mut finished_branches,
+                ..
+            }) = stack.pop()
+            else {
                 return Err(PatternFault::Element);
-            }
-        }))
+            };
+            leave_active_ref(active, ref_name);
+            attach_pattern_locals(&mut finished_branches, tree)?;
+            Ok(match finish_or_push_edges(tree, finished_branches, stack) {
+                ControlFlow::Break(done) => ExpandAction::Completed(done),
+                ControlFlow::Continue(()) => ExpandAction::Advance,
+            })
+        }
+        ExpandFrame::EdgeGroups {
+            acc, pending_edge, ..
+        } => {
+            let ControlFlow::Break(edge) =
+                std::mem::replace(pending_edge, ControlFlow::Continue(()))
+            else {
+                return Err(PatternFault::Element);
+            };
+            let current_acc = std::mem::take(acc);
+            *acc = apply_expanded_edge(current_acc, edge, shapes, vocabulary, node_count)?;
+            Ok(ExpandAction::Advance)
+        }
     }
 }
 
-/// Apply a field-rooted `field: contains_self` edge across parent branches.
-struct AppliedFieldContainsSelf(Vec<ExpandedPattern>);
-
-impl TryFrom<(Vec<ExpandedPattern>, &WordText, &PatternEdge, Vec<ExpandedPattern>)>
-    for AppliedFieldContainsSelf
-{
-    type Error = PatternFault;
-
-    fn try_from(
-        (parents, field, edge, targets): (
-            Vec<ExpandedPattern>,
-            &WordText,
-            &PatternEdge,
-            Vec<ExpandedPattern>,
-        ),
-    ) -> Result<Self, Self::Error> {
-        if matches!(edge.through, PatternPath::Through(_))
-            || !matches!(edge.seal, Quantifier::Exists | Quantifier::Absent)
-        {
-            return Err(PatternFault::Element);
-        }
-        let wrapper_head = match &edge.through {
-            PatternPath::Outside(stops) if !stops.is_empty() => ExpandedHead::Except(stops.clone()),
-            PatternPath::Direct | PatternPath::Through(_) | PatternPath::Outside(_) => {
-                ExpandedHead::Kinds(vec![WordText::from(words::WILDCARD.to_owned())])
-            }
+/// Advance the active `EdgeGroups` frame on top of `stack` by one edge or one edge group.
+fn advance_edge_groups<'a>(
+    stack: &mut Vec<ExpandFrame<'a>>,
+) -> Result<ExpandAction<'a>, PatternFault> {
+    let Some(ExpandFrame::EdgeGroups {
+        tree,
+        bases,
+        group_idx,
+        edge_idx,
+        acc,
+        out,
+        pending_edge,
+    }) = stack.last_mut()
+    else {
+        return Err(PatternFault::Element);
+    };
+    let group = edge_group(tree, *group_idx);
+    if let Some(edge) = group.get(*edge_idx) {
+        *edge_idx += 1;
+        *pending_edge = ControlFlow::Break(edge);
+        return Ok(ExpandAction::Start(&edge.target));
+    }
+    if out.len() + acc.len() > MAX_EXPANDED_BRANCHES {
+        return Err(PatternFault::Range);
+    }
+    out.extend(std::mem::take(acc));
+    *group_idx += 1;
+    if *group_idx <= tree.edge_alternatives.len() {
+        *edge_idx = 0;
+        *acc = if *group_idx == tree.edge_alternatives.len() {
+            std::mem::take(bases)
+        } else {
+            clone_patterns(bases)
         };
-        if edge.seal == Quantifier::Absent {
-            let mut out = parents;
-            for parent in &mut out {
-                for target in &targets {
-                    parent.edges.push(ExpandedEdge {
-                        axis: ExpandedAxis::Field(field.clone()),
-                        through: PatternPath::Direct,
-                        seal: Quantifier::Absent,
-                        key: EdgeKeySpec::Unkeyed,
-                        target: target.clone(),
-                    });
-                    parent.edges.push(ExpandedEdge {
-                        axis: ExpandedAxis::Field(field.clone()),
-                        through: PatternPath::Direct,
-                        seal: Quantifier::Absent,
-                        key: EdgeKeySpec::Unkeyed,
-                        target: ExpandedPattern {
-                            binds: Vec::new(),
-                            self_aliases: Vec::new(),
-                            head: wrapper_head.clone(),
-                            class: ElementClass::Node,
-                            spatial: WrittenSpatialFilter::Any,
-                            properties: Vec::new(),
-                            edges: vec![ExpandedEdge {
-                                axis: ExpandedAxis::Contains,
-                                through: edge.through.clone(),
-                                seal: Quantifier::Exists,
-                                key: EdgeKeySpec::Unkeyed,
-                                target: target.clone(),
-                            }],
-                        },
-                    });
-                }
-            }
-            return Ok(Self(out));
-        }
-        let mut out = Vec::new();
-        for parent in &parents {
-            for target in &targets {
-                if out.len() + 2 > MAX_EXPANDED_BRANCHES {
-                    return Err(PatternFault::Range);
-                }
-                let mut direct = parent.clone();
-                direct.edges.push(ExpandedEdge {
-                    axis: ExpandedAxis::Field(field.clone()),
-                    through: PatternPath::Direct,
-                    seal: Quantifier::Exists,
-                    key: EdgeKeySpec::Unkeyed,
-                    target: target.clone(),
-                });
-                out.push(direct);
-                let mut desc = parent.clone();
-                desc.edges.push(ExpandedEdge {
-                    axis: ExpandedAxis::Field(field.clone()),
-                    through: PatternPath::Direct,
-                    seal: Quantifier::Exists,
-                    key: EdgeKeySpec::Unkeyed,
-                    target: ExpandedPattern {
-                        binds: Vec::new(),
-                        self_aliases: Vec::new(),
-                        head: wrapper_head.clone(),
-                        class: ElementClass::Node,
-                        spatial: WrittenSpatialFilter::Any,
-                        properties: Vec::new(),
-                        edges: vec![ExpandedEdge {
-                            axis: ExpandedAxis::Contains,
-                            through: edge.through.clone(),
-                            seal: Quantifier::Exists,
-                            key: EdgeKeySpec::Unkeyed,
-                            target: target.clone(),
-                        }],
-                    },
-                });
-                out.push(desc);
-            }
-        }
-        Ok(Self(out))
+        return Ok(ExpandAction::Advance);
     }
-}
-
-/// Apply a standalone `contains_self` edge across parent branches.
-struct AppliedContainsSelf(Vec<ExpandedPattern>);
-
-impl
-    TryFrom<(
-        Vec<ExpandedPattern>,
-        &PatternEdge,
-        Vec<ExpandedPattern>,
-        &KindVocabulary,
-        Count,
-    )> for AppliedContainsSelf
-{
-    type Error = PatternFault;
-
-    fn try_from(
-        (parents, edge, targets, vocabulary, node_count): (
-            Vec<ExpandedPattern>,
-            &PatternEdge,
-            Vec<ExpandedPattern>,
-            &KindVocabulary,
-            Count,
-        ),
-    ) -> Result<Self, Self::Error> {
-        if matches!(edge.through, PatternPath::Through(_))
-            || !matches!(edge.seal, Quantifier::Exists | Quantifier::Absent)
-        {
-            return Err(PatternFault::Element);
-        }
-        if edge.seal == Quantifier::Absent {
-            let mut out = Vec::with_capacity(parents.len());
-            for parent in &parents {
-                let mut updated = parent.clone();
-                for target in &targets {
-                    updated =
-                        SelfExcludedShape::try_from((&updated, target, vocabulary, node_count))?.0;
-                    updated.edges.push(ExpandedEdge {
-                        axis: ExpandedAxis::Contains,
-                        through: edge.through.clone(),
-                        seal: Quantifier::Absent,
-                        key: EdgeKeySpec::Unkeyed,
-                        target: target.clone(),
-                    });
-                }
-                out.push(updated);
-            }
-            return Ok(Self(out));
-        }
-        let mut out = Vec::new();
-        for parent in &parents {
-            for target in &targets {
-                if let SelfMergeOutcome::Merged(merged) =
-                    SelfMergeOutcome::try_from((parent, target, vocabulary, node_count))?
-                {
-                    if out.len() + 1 > MAX_EXPANDED_BRANCHES {
-                        return Err(PatternFault::Range);
-                    }
-                    out.push(merged);
-                }
-                if out.len() + 1 > MAX_EXPANDED_BRANCHES {
-                    return Err(PatternFault::Range);
-                }
-                let mut desc = parent.clone();
-                desc.edges.push(ExpandedEdge {
-                    axis: ExpandedAxis::Contains,
-                    through: edge.through.clone(),
-                    seal: Quantifier::Exists,
-                    key: EdgeKeySpec::Unkeyed,
-                    target: target.clone(),
-                });
-                out.push(desc);
-            }
-        }
-        Ok(Self(out))
-    }
-}
-
-/// Apply one standard (non-`contains_self`) edge across parent branches.
-struct AppliedStandardEdge(Vec<ExpandedPattern>);
-
-impl TryFrom<(Vec<ExpandedPattern>, ExpandedAxis, &PatternEdge, Vec<ExpandedPattern>)>
-    for AppliedStandardEdge
-{
-    type Error = PatternFault;
-
-    fn try_from(
-        (parents, axis, edge, targets): (
-            Vec<ExpandedPattern>,
-            ExpandedAxis,
-            &PatternEdge,
-            Vec<ExpandedPattern>,
-        ),
-    ) -> Result<Self, Self::Error> {
-        match edge.seal {
-            Quantifier::Absent => {
-                let mut out = parents;
-                for parent in &mut out {
-                    for target in &targets {
-                        parent.edges.push(ExpandedEdge {
-                            axis: axis.clone(),
-                            through: edge.through.clone(),
-                            seal: Quantifier::Absent,
-                            key: edge.key.clone(),
-                            target: target.clone(),
-                        });
-                    }
-                }
-                Ok(Self(out))
-            }
-            Quantifier::Exists => {
-                let mut out = Vec::new();
-                for parent in &parents {
-                    for target in &targets {
-                        if out.len() + 1 > MAX_EXPANDED_BRANCHES {
-                            return Err(PatternFault::Range);
-                        }
-                        let mut next = parent.clone();
-                        next.edges.push(ExpandedEdge {
-                            axis: axis.clone(),
-                            through: edge.through.clone(),
-                            seal: Quantifier::Exists,
-                            key: edge.key.clone(),
-                            target: target.clone(),
-                        });
-                        out.push(next);
-                    }
-                }
-                Ok(Self(out))
-            }
-            Quantifier::First
-            | Quantifier::Last
-            | Quantifier::Count(_)
-            | Quantifier::MoreThan(_) => {
-                let [single] = targets.as_slice() else {
-                    return Err(PatternFault::Element);
-                };
-                let mut out = parents;
-                for parent in &mut out {
-                    parent.edges.push(ExpandedEdge {
-                        axis: axis.clone(),
-                        through: edge.through.clone(),
-                        seal: edge.seal,
-                        key: edge.key.clone(),
-                        target: single.clone(),
-                    });
-                }
-                Ok(Self(out))
-            }
-        }
-    }
-}
-
-/// Apply one `PatternEdge` across a current disjunction of parent shapes.
-struct AppliedEdge(Vec<ExpandedPattern>);
-
-impl
-    TryFrom<(
-        Vec<ExpandedPattern>,
-        &PatternEdge,
-        &MatchRule,
-        &KindVocabulary,
-        Count,
-        &mut HashSet<WordText>,
-    )> for AppliedEdge
-{
-    type Error = PatternFault;
-
-    fn try_from(
-        (parents, edge, rule, vocabulary, node_count, active): (
-            Vec<ExpandedPattern>,
-            &PatternEdge,
-            &MatchRule,
-            &KindVocabulary,
-            Count,
-            &mut HashSet<WordText>,
-        ),
-    ) -> Result<Self, Self::Error> {
-        let ExpandedShapes(targets) =
-            ExpandedShapes::try_from((&edge.target, rule, vocabulary, node_count, &mut *active))?;
-        match &edge.axis {
-            PatternAxis::FieldContainsSelf(field) => {
-                Ok(Self(AppliedFieldContainsSelf::try_from((parents, field, edge, targets))?.0))
-            }
-            PatternAxis::ContainsSelf => Ok(Self(
-                AppliedContainsSelf::try_from((parents, edge, targets, vocabulary, node_count))?.0,
-            )),
-            PatternAxis::Field(_)
-            | PatternAxis::Has
-            | PatternAxis::Contains
-            | PatternAxis::Nearest
-            | PatternAxis::Parent
-            | PatternAxis::Ancestor
-            | PatternAxis::After
-            | PatternAxis::Before
-            | PatternAxis::Prev
-            | PatternAxis::Prior
-            | PatternAxis::Leading
-            | PatternAxis::Next
-            | PatternAxis::Declaration
-            | PatternAxis::Shadowed => {
-                let ConcreteAxis(axis) = ConcreteAxis::try_from(&edge.axis)?;
-                Ok(Self(AppliedStandardEdge::try_from((parents, axis, edge, targets))?.0))
-            }
-        }
-    }
+    let Some(ExpandFrame::EdgeGroups {
+        out: finished_out, ..
+    }) = stack.pop()
+    else {
+        return Err(PatternFault::Element);
+    };
+    Ok(ExpandAction::Completed(finished_out))
 }
 
 /// DNF expansion of a `WrittenPattern` into one or more concrete `ExpandedPattern`s.
-pub(in crate::pattern_plan) struct ExpandedShapes(
-    pub(in crate::pattern_plan) Vec<ExpandedPattern>,
-);
+pub(in crate::pattern_plan) struct ExpandedShapes(pub(in crate::pattern_plan) Vec<ExpandedPattern>);
 
-impl TryFrom<(&WrittenPattern, &MatchRule, &KindVocabulary, Count, &mut HashSet<WordText>)>
-    for ExpandedShapes
+impl
+    TryFrom<(
+        &WrittenPattern,
+        &[PatternDefinition],
+        &KindVocabulary,
+        Count,
+        &mut FxHashSet<WordText>,
+    )> for ExpandedShapes
 {
     type Error = PatternFault;
 
     fn try_from(
-        (tree, rule, vocabulary, node_count, active): (
+        (root, patterns, vocabulary, node_count, active): (
             &WrittenPattern,
-            &MatchRule,
+            &[PatternDefinition],
             &KindVocabulary,
             Count,
-            &mut HashSet<WordText>,
+            &mut FxHashSet<WordText>,
         ),
     ) -> Result<Self, Self::Error> {
-        let mut bases = match &tree.head {
-            PatternHead::Reference(name) => {
-                if !active.insert(name.clone()) {
-                    return Err(PatternFault::Definition(name.clone()));
-                }
-                let definition = rule
-                    .patterns
-                    .iter()
-                    .find(|def| def.name == *name)
-                    .ok_or_else(|| PatternFault::Definition(name.clone()))?;
-                let mut collected = Vec::new();
-                for branch in std::iter::once(&definition.body).chain(&definition.alternatives) {
-                    let expanded =
-                        Self::try_from((branch, rule, vocabulary, node_count, &mut *active))?.0;
-                    if collected.len() + expanded.len() > MAX_EXPANDED_BRANCHES {
-                        return Err(PatternFault::Range);
+        let mut stack: Vec<ExpandFrame<'_>> = Vec::new();
+        let mut action = ExpandAction::Start(root);
+        loop {
+            action = match action {
+                ExpandAction::Start(pattern) => {
+                    let prev_len = stack.len();
+                    match start_pattern(pattern, patterns, active, &mut stack)? {
+                        ControlFlow::Break(shapes) => ExpandAction::Completed(shapes),
+                        ControlFlow::Continue(next_branch) => {
+                            if stack.len() > prev_len
+                                && matches!(stack.last(), Some(ExpandFrame::RefBranches { .. }))
+                            {
+                                ExpandAction::Start(next_branch)
+                            } else {
+                                ExpandAction::Advance
+                            }
+                        }
                     }
-                    collected.extend(expanded);
                 }
-                active.retain(|entry| entry != name);
-                collected
-            }
-            PatternHead::Kinds(words) => vec![ExpandedPattern {
-                binds: Vec::new(),
-                self_aliases: Vec::new(),
-                head: ExpandedHead::Kinds(words.clone()),
-                class: tree.class,
-                spatial: tree.spatial.clone(),
-                properties: Vec::new(),
-                edges: Vec::new(),
-            }],
-            PatternHead::Except(words) => vec![ExpandedPattern {
-                binds: Vec::new(),
-                self_aliases: Vec::new(),
-                head: ExpandedHead::Except(words.clone()),
-                class: tree.class,
-                spatial: tree.spatial.clone(),
-                properties: Vec::new(),
-                edges: Vec::new(),
-            }],
-        };
-        for base in &mut bases {
-            if let CaptureName::Named(name) = &tree.bind {
-                base.binds.push(name.clone());
-            }
-            if tree.spatial != WrittenSpatialFilter::Any {
-                if base.spatial != WrittenSpatialFilter::Any && base.spatial != tree.spatial {
-                    return Err(PatternFault::Element);
+                ExpandAction::Completed(shapes) => {
+                    if stack.is_empty() {
+                        return Ok(Self(shapes));
+                    }
+                    deliver_completed_shapes(shapes, &mut stack, active, vocabulary, node_count)?
                 }
-                base.spatial = tree.spatial.clone();
-            }
-            base.properties.extend(tree.properties.iter().cloned());
+                ExpandAction::Advance => advance_edge_groups(&mut stack)?,
+            };
         }
-        let mut out = Vec::new();
-        for group in std::iter::once(&tree.edges).chain(&tree.edge_alternatives) {
-            let mut acc = bases.clone();
-            for edge in group {
-                acc = AppliedEdge::try_from((
-                    acc,
-                    edge,
-                    rule,
-                    vocabulary,
-                    node_count,
-                    &mut *active,
-                ))?
-                .0;
-            }
-            if out.len() + acc.len() > MAX_EXPANDED_BRANCHES {
-                return Err(PatternFault::Range);
-            }
-            out.extend(acc);
-        }
-        Ok(Self(out))
     }
 }

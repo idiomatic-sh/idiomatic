@@ -9,3 +9,5 @@ mod types;
 
 #[cfg(test)]
 mod adapter_test;
+#[cfg(test)]
+mod schemas_test;

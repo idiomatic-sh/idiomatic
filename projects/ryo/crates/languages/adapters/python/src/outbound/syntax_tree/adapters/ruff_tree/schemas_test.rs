@@ -111,7 +111,7 @@ fn subject(given: Input) -> Value {
         Given::StubOptions => {
             let options = ParseOptions::from(ParseInputSchema {
                 file: NameText::from("stub.pyi"),
-                settings: Settings::default(),
+                settings: Settings::latest(),
             });
             let parsed = ruff_python_parser::parse_unchecked("x: int\n", options);
             assert_eq!(parsed.errors(), []);

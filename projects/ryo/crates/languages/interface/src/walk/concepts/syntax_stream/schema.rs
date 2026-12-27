@@ -1,8 +1,9 @@
 //! Candidate-scoped catalog values and policy inputs.
 use crate::MeasurementCount;
-use crate::{ByteSpan, Integer, NameText, SuppressionKind};
+use crate::{ByteSpan, Integer, KindBits, NameText, SuppressionKind};
 use crate::{Count, Flag};
 use compact_str::CompactString;
+pub use ryo_relations::description::types::{FlowOperator, UnknownFlowOperator};
 use std::rc::Rc;
 
 /// Byte ranges of a grammar annotation and the production it governs.
@@ -215,7 +216,7 @@ pub enum CommentDemand {
 }
 
 /// Indexed by native basic block and syntax preorder respectively.
-#[derive(Debug, Default)]
+#[derive(Debug)]
 pub struct FileFlow {
     /// Basic blocks in dense index order.
     pub blocks: Vec<FlowBlock>,
@@ -223,13 +224,35 @@ pub struct FileFlow {
     pub sites: Vec<FlowSite>,
 }
 
+impl FileFlow {
+    /// Create an empty file control-flow graph.
+    #[must_use]
+    pub const fn empty() -> Self {
+        Self {
+            blocks: Vec::new(),
+            sites: Vec::new(),
+        }
+    }
+}
+
 /// Control-flow region reachable from a single entry node.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug)]
 pub struct FlowRegion {
     /// Projected blocks and sites for the reachable region only.
     pub graph: Rc<FileFlow>,
     /// Local entry block index inside `graph.blocks`.
     pub entry: Count,
+}
+
+impl FlowRegion {
+    /// Create an empty control-flow region.
+    #[must_use]
+    pub fn empty() -> Self {
+        Self {
+            graph: Rc::new(FileFlow::empty()),
+            entry: Count::ZERO,
+        }
+    }
 }
 
 /// Terminal effect of a block.
@@ -262,15 +285,30 @@ pub struct FlowBlock {
     pub members: Vec<Count>,
 }
 
+/// Vocabulary-bound grammar kind identity recorded on a control-flow graph site.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum FlowKind {
+    /// Transparent wrapper site carrying no emitted vocabulary production kind.
+    Transparent,
+    /// Emitted production bound to the language's closed `KindBits` vocabulary.
+    Kind(KindBits),
+}
+
+impl From<KindBits> for FlowKind {
+    fn from(bits: KindBits) -> Self {
+        Self::Kind(bits)
+    }
+}
+
 /// A node's position and structural context within a graph.
 #[derive(Debug, Clone, Copy)]
 pub struct FlowSite {
     /// Operator spelling on this production.
-    pub operator: &'static str,
+    pub operator: FlowOperator,
     /// File-relative source coordinates.
     pub span: ByteSpan,
     /// Grammar kind of the node.
-    pub kind: &'static str,
+    pub kind: FlowKind,
     /// Enclosing syntax position.
     pub parent: Count,
     /// Containing block.
@@ -439,7 +477,7 @@ impl From<PatternStatus> for NameText<'static> {
 }
 
 /// Per-file observations for the Stream operation.
-#[derive(Clone, Copy, Debug, Default)]
+#[derive(Clone, Copy, Debug)]
 pub struct StreamTotals {
     /// Source lexemes consumed including trivia.
     pub lexemes_scanned: u64,

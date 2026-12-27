@@ -264,7 +264,10 @@ pub(crate) fn run_extended_language<K: Instruments>(
             cli,
             request,
             kit.clone(),
-            (ryo_go::factory::new(kit), LanguageName::from(String::from("go"))),
+            (
+                ryo_go::factory::new(kit),
+                LanguageName::from(String::from("go")),
+            ),
             &pack,
             spec.fragment_prefix,
         ),
@@ -272,7 +275,10 @@ pub(crate) fn run_extended_language<K: Instruments>(
             cli,
             request,
             kit.clone(),
-            (ryo_css::factory::new(kit), LanguageName::from(String::from("css"))),
+            (
+                ryo_css::factory::new(kit),
+                LanguageName::from(String::from("css")),
+            ),
             &pack,
             spec.fragment_prefix,
         ),
@@ -280,7 +286,10 @@ pub(crate) fn run_extended_language<K: Instruments>(
             cli,
             request,
             kit.clone(),
-            (ryo_sql::factory::new(kit), LanguageName::from(String::from("sql"))),
+            (
+                ryo_sql::factory::new(kit),
+                LanguageName::from(String::from("sql")),
+            ),
             &pack,
             spec.fragment_prefix,
         ),
@@ -288,7 +297,10 @@ pub(crate) fn run_extended_language<K: Instruments>(
             cli,
             request,
             kit.clone(),
-            (ryo_html::factory::new(kit), LanguageName::from(String::from("html"))),
+            (
+                ryo_html::factory::new(kit),
+                LanguageName::from(String::from("html")),
+            ),
             &pack,
             spec.fragment_prefix,
         ),
@@ -307,7 +319,10 @@ pub(crate) fn run_extended_language<K: Instruments>(
             cli,
             request,
             kit.clone(),
-            (ryo_yaml::factory::new(kit), LanguageName::from(String::from("yaml"))),
+            (
+                ryo_yaml::factory::new(kit),
+                LanguageName::from(String::from("yaml")),
+            ),
             &pack,
             spec.fragment_prefix,
         ),
@@ -315,7 +330,10 @@ pub(crate) fn run_extended_language<K: Instruments>(
             cli,
             request,
             kit.clone(),
-            (ryo_json::factory::new(kit), LanguageName::from(String::from("json"))),
+            (
+                ryo_json::factory::new(kit),
+                LanguageName::from(String::from("json")),
+            ),
             &pack,
             spec.fragment_prefix,
         ),
@@ -323,7 +341,10 @@ pub(crate) fn run_extended_language<K: Instruments>(
             cli,
             request,
             kit.clone(),
-            (ryo_toml::factory::new(kit), LanguageName::from(String::from("toml"))),
+            (
+                ryo_toml::factory::new(kit),
+                LanguageName::from(String::from("toml")),
+            ),
             &pack,
             spec.fragment_prefix,
         ),
@@ -332,7 +353,7 @@ pub(crate) fn run_extended_language<K: Instruments>(
             request,
             kit.clone(),
             (
-                ryo_bash::factory::new(kit, ryo_bash::settings::Settings::default()),
+                ryo_bash::factory::new(kit, ryo_bash::settings::Settings::latest()),
                 LanguageName::from(String::from("bash")),
             ),
             &pack,
@@ -343,7 +364,7 @@ pub(crate) fn run_extended_language<K: Instruments>(
             request,
             kit.clone(),
             (
-                ryo_haskell::factory::new(kit, ryo_haskell::settings::Settings::default()),
+                ryo_haskell::factory::new(kit, ryo_haskell::settings::Settings::latest()),
                 LanguageName::from(String::from("haskell")),
             ),
             &pack,
@@ -363,9 +384,10 @@ pub(crate) fn run_extended_language<K: Instruments>(
         PackLanguage::Typescript
         | PackLanguage::Rust
         | PackLanguage::Python
-        | PackLanguage::Tastemaker => {
-            Err(format!("internal error: core language {} routed to run_extended_language", spec.mode))
-        }
+        | PackLanguage::Tastemaker => Err(format!(
+            "internal error: core language {} routed to run_extended_language",
+            spec.mode
+        )),
     }
 }
 
@@ -387,9 +409,9 @@ mod tests {
 
     #[derive(Clone, Copy)]
     enum ExpectationKind {
-        SpanWithRule,
-        SpanNoRule,
-        LineWithRule,
+        RuleSpan,
+        BareSpan,
+        RuleLine,
     }
 
     #[derive(Clone, Debug, Deserialize, PartialEq, Eq, PartialOrd, Ord)]
@@ -457,7 +479,7 @@ mod tests {
             "no rules discovered under {}",
             pack.display()
         );
-        let mut library = pattern::types::PatternLibrary::default();
+        let mut library = pattern::types::PatternLibrary::empty();
         for (key, rel) in module_paths(pack, None, Some(fragment_prefix))
             .unwrap_or_else(|e| panic!("module_paths {}: {e}", pack.display()))
         {
@@ -489,7 +511,7 @@ mod tests {
             plans.push(plan);
         }
         let program = structural::direct_compiler(kit)
-            .compile(&vocab.grammar, &plans)
+            .compile_with_capabilities(&vocab.grammar, worker.capabilities(), &plans)
             .unwrap_or_else(|e| panic!("{fragment_prefix}: fused compile error: {e:?}"));
         assert_eq!(
             program.profile.rules.0,
@@ -532,7 +554,7 @@ mod tests {
             let raw = fs::read_to_string(&cases_path)
                 .unwrap_or_else(|e| panic!("read {}: {e}", cases_path.display()));
             match expectation {
-                ExpectationKind::SpanWithRule | ExpectationKind::SpanNoRule => {
+                ExpectationKind::RuleSpan | ExpectationKind::BareSpan => {
                     let parsed: SpanCasesFile = toml::from_str(&raw)
                         .unwrap_or_else(|e| panic!("parse {}: {e}", cases_path.display()));
                     for mut case in parsed.cases {
@@ -550,9 +572,9 @@ mod tests {
                                         if hit.rule.0 == rule_idx {
                                             actual.push(SpanExpected {
                                                 rule: match expectation {
-                                                    ExpectationKind::SpanWithRule => name.clone(),
-                                                    ExpectationKind::SpanNoRule => String::new(),
-                                                    ExpectationKind::LineWithRule => unreachable!(),
+                                                    ExpectationKind::RuleSpan => name.clone(),
+                                                    ExpectationKind::BareSpan => String::new(),
+                                                    ExpectationKind::RuleLine => unreachable!(),
                                                 },
                                                 file: file.clone(),
                                                 start: hit.start.0,
@@ -583,7 +605,7 @@ mod tests {
                         }
                     }
                 }
-                ExpectationKind::LineWithRule => {
+                ExpectationKind::RuleLine => {
                     let parsed: LineCasesFile = toml::from_str(&raw)
                         .unwrap_or_else(|e| panic!("parse {}: {e}", cases_path.display()));
                     for mut case in parsed.cases {
@@ -658,7 +680,7 @@ mod tests {
         let _ = verify_pack_cases(
             &worker,
             PackLanguage::Tastemaker,
-            ExpectationKind::SpanNoRule,
+            ExpectationKind::BareSpan,
             56,
             229,
         );
@@ -670,7 +692,7 @@ mod tests {
         let _ = verify_pack_cases(
             &worker,
             PackLanguage::Go,
-            ExpectationKind::SpanNoRule,
+            ExpectationKind::BareSpan,
             65,
             345,
         );
@@ -682,7 +704,7 @@ mod tests {
         let _ = verify_pack_cases(
             &worker,
             PackLanguage::Css,
-            ExpectationKind::SpanNoRule,
+            ExpectationKind::BareSpan,
             78,
             427,
         );
@@ -700,7 +722,7 @@ mod tests {
         let (rules, _program) = verify_pack_cases(
             &worker,
             PackLanguage::Sql,
-            ExpectationKind::SpanNoRule,
+            ExpectationKind::BareSpan,
             64,
             302,
         );
@@ -726,7 +748,7 @@ mod tests {
         let (_rules, program) = verify_pack_cases(
             &worker,
             PackLanguage::Html,
-            ExpectationKind::SpanWithRule,
+            ExpectationKind::RuleSpan,
             85,
             184,
         );
@@ -735,7 +757,9 @@ mod tests {
             .execute(
                 &program,
                 "sample.html".into(),
-                b"<html><body><img src=\"a.png\"></body></html>".as_slice().into(),
+                b"<html><body><img src=\"a.png\"></body></html>"
+                    .as_slice()
+                    .into(),
             )
             .expect("fused html-validate execution");
         assert!(!hits.is_empty(), "html-validate must flag incomplete HTML");
@@ -747,7 +771,7 @@ mod tests {
         let (rules, program) = verify_pack_cases(
             &worker,
             PackLanguage::Markdown,
-            ExpectationKind::LineWithRule,
+            ExpectationKind::RuleLine,
             47,
             112,
         );
@@ -774,7 +798,7 @@ mod tests {
         let (rules, program) = verify_pack_cases(
             &worker,
             PackLanguage::Vale,
-            ExpectationKind::LineWithRule,
+            ExpectationKind::RuleLine,
             46,
             139,
         );
@@ -810,13 +834,17 @@ mod tests {
         let (_rules, program) = verify_pack_cases(
             &worker,
             PackLanguage::Yaml,
-            ExpectationKind::SpanWithRule,
+            ExpectationKind::RuleSpan,
             21,
             50,
         );
         let mut exec = structural::direct_executor(&worker, &worker, ExclusiveProfiler::default());
         let hits = exec
-            .execute(&program, "sample.yaml".into(), b"a: 1\na: 2\n".as_slice().into())
+            .execute(
+                &program,
+                "sample.yaml".into(),
+                b"a: 1\na: 2\n".as_slice().into(),
+            )
             .expect("fused yamllint execution");
         assert!(!hits.is_empty(), "yamllint must detect duplicate keys");
     }
@@ -827,9 +855,9 @@ mod tests {
         let (_rules, program) = verify_pack_cases(
             &worker,
             PackLanguage::YamlVacuum,
-            ExpectationKind::SpanWithRule,
+            ExpectationKind::RuleSpan,
             55,
-            159,
+            160,
         );
         let mut exec = structural::direct_executor(&worker, &worker, ExclusiveProfiler::default());
         let sample = b"openapi: '3.0.3'\ninfo:\n  title: Demo\n  version: '1.0'\npaths: {}\n";
@@ -845,7 +873,7 @@ mod tests {
         let (_rules, program) = verify_pack_cases(
             &worker,
             PackLanguage::Json,
-            ExpectationKind::SpanWithRule,
+            ExpectationKind::RuleSpan,
             5,
             20,
         );
@@ -866,9 +894,9 @@ mod tests {
         let (_rules, program) = verify_pack_cases(
             &worker,
             PackLanguage::JsonVacuum,
-            ExpectationKind::SpanWithRule,
+            ExpectationKind::RuleSpan,
             43,
-            126,
+            127,
         );
         let mut exec = structural::direct_executor(&worker, &worker, ExclusiveProfiler::default());
         let sample =
@@ -885,7 +913,7 @@ mod tests {
         let _ = verify_pack_cases(
             &worker,
             PackLanguage::Toml,
-            ExpectationKind::SpanWithRule,
+            ExpectationKind::RuleSpan,
             45,
             109,
         );
@@ -895,12 +923,12 @@ mod tests {
     fn shellcheck_pack_cases() {
         let worker = ryo_bash::factory::new(
             ExclusiveProfiler::default(),
-            ryo_bash::settings::Settings::default(),
+            ryo_bash::settings::Settings::latest(),
         );
         let _ = verify_pack_cases(
             &worker,
             PackLanguage::Bash,
-            ExpectationKind::SpanWithRule,
+            ExpectationKind::RuleSpan,
             114,
             412,
         );
@@ -910,12 +938,12 @@ mod tests {
     fn hlint_pack_cases() {
         let worker = ryo_haskell::factory::new(
             ExclusiveProfiler::default(),
-            ryo_haskell::settings::Settings::default(),
+            ryo_haskell::settings::Settings::latest(),
         );
         let _ = verify_pack_cases(
             &worker,
             PackLanguage::Haskell,
-            ExpectationKind::SpanWithRule,
+            ExpectationKind::RuleSpan,
             122,
             490,
         );
@@ -927,7 +955,7 @@ mod tests {
         let _ = verify_pack_cases(
             &worker,
             PackLanguage::Elixir,
-            ExpectationKind::LineWithRule,
+            ExpectationKind::RuleLine,
             90,
             274,
         );

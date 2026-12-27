@@ -1,15 +1,15 @@
 import step peel from "rust/clippy/peel";
 match "let-stmt" {
-    has n: token "let-kw",
-    has end: token semicolon,
+    first has n: token "let-kw",
+    last has end: token semicolon,
     initializer: through(peel)* "match-expr" {
-        has mk: token "match-kw" where mk.text = "match",
+        first has mk: token "match-kw" where mk.text = "match",
         has "match-arm-list" {
             count(has "match-arm") = 1,
-            has "match-arm" {
+            first has "match-arm" {
                 pat: "tuple-struct-pat" {
                     has path { not exists contains token "self-type-kw" },
-                    contains "ident-pat" { name: name { has a: token ident where a.excludes = "^[A-Z]" } }
+                    contains "ident-pat" { name: name { first has a: token ident where a.excludes = "^[A-Z]" } }
                 },
                 expr: through(peel)* b: "path-expr" { has path { not exists has path } }
             }
@@ -19,18 +19,18 @@ match "let-stmt" {
 emit span(n,end) suppress attributes("clippy::infallible_destructuring_match,clippy::style,clippy::all");
 
 match "let-stmt" {
-    has n: token "let-kw",
-    has end: token semicolon,
+    first has n: token "let-kw",
+    last has end: token semicolon,
     initializer: through(peel)* "match-expr" {
-        has mk: token "match-kw" where mk.text = "match",
+        first has mk: token "match-kw" where mk.text = "match",
         has "match-arm-list" {
             count(has "match-arm") = 1,
-            has "match-arm" {
+            first has "match-arm" {
                 pat: "tuple-struct-pat" {
                     has path { not exists contains token "self-type-kw" },
-                    contains "ident-pat" { name: name { has a: token ident where a.excludes = "^[A-Z]" } }
+                    contains "ident-pat" { name: name { first has a: token ident where a.excludes = "^[A-Z]" } }
                 },
-                expr: "block-expr" { not exists has token "unsafe-kw", not exists contains "expr-stmt" | "let-stmt", contains "stmt-list" { not exists statements: _, "tail-expr": through(peel)* b: "path-expr" { has path { not exists has path } } } }
+                expr: "block-expr" { not exists has token "unsafe-kw", not exists contains "expr-stmt" | "let-stmt", first contains "stmt-list" { not exists statements: _, "tail-expr": through(peel)* b: "path-expr" { has path { not exists has path } } } }
             }
         }
     }

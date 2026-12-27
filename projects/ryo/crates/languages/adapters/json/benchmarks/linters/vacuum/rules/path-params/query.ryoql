@@ -1,38 +1,47 @@
 const HTTP_METHODS = ["get", "put", "post", "delete", "options", "head", "patch", "trace"];
 
-match param: object {
-    has inm: member { value: inv: string where inv.string_decoded = "path" } where inm.static_name = "in",
-    not exists has rm: member { value: rv: boolean where rv.text = "true" } where rm.static_name = "required",
-    ancestor root_obj: object { has oa: member where oa.static_name in ["openapi", "swagger"] } where root_obj.qualified_name = ""
-};
+match inm: member {
+    value: inv: string where inv.static_name = "path",
+    parent param: object {
+        not exists has rm: member { value: rv: boolean where rv.text = "true" } where rm.static_name = "required"
+    },
+    exists ancestor "json-text" { has object { exists has oa: member where oa.static_name in ["openapi", "swagger"] } }
+} where inm.static_name = "in";
 emit param;
 
-match p2: object {
-    has in2: member { value: v2: string where v2.string_decoded = "path" } where in2.static_name = "in",
-    has n2: member { value: nv2: string } where n2.static_name = "name",
-    after p1: object {
-        has in1: member { value: v1: string where v1.string_decoded = "path" } where in1.static_name = "in",
-        has n1: member { value: nv1: string } where n1.static_name = "name"
-    },
-    parent array {
-        parent pm: member {
-            ancestor root_obj: object { has oa: member where oa.static_name in ["openapi", "swagger"] } where root_obj.qualified_name = ""
-        } where pm.static_name = "parameters"
+match pm: member {
+    exists ancestor "json-text" { has object { exists has oa: member where oa.static_name in ["openapi", "swagger"] } },
+    value: array {
+        has p2: object {
+            exists has in2: member { value: v2: string where v2.static_name = "path" } where in2.static_name = "in",
+            has n2: member { value: nv2: string } where n2.static_name = "name",
+            after p1: object {
+                exists has in1: member { value: v1: string where v1.static_name = "path" } where in1.static_name = "in",
+                has n1: member { value: nv1: string } where n1.static_name = "name"
+            }
+        }
     }
-} where nv2.string_decoded = nv1.string_decoded;
+} where pm.static_name = "parameters" and nv2.static_name = nv1.static_name;
 emit keyed(nv2, p2);
 
-match path_m: member {
-    name: k: string,
-    value: object {
-        has op_m: member {
+match "json-text" {
+    has object {
+        exists has oa: member where oa.static_name in ["openapi", "swagger"],
+        has pm: member {
             value: object {
-                not exists has op_params: member where op_params.static_name = "parameters"
+                has path_m: member {
+                    name: k: string,
+                    value: object {
+                        has op_m: member {
+                            value: object {
+                                not exists has op_params: member where op_params.static_name = "parameters"
+                            }
+                        } where op_m.static_name in @HTTP_METHODS,
+                        not exists has item_params: member where item_params.static_name = "parameters"
+                    }
+                } where path_m.static_name matches "\{[^}]+\}"
             }
-        } where op_m.static_name in @HTTP_METHODS,
-        not exists has item_params: member where item_params.static_name = "parameters"
-    },
-    ancestor root_obj: object { has oa: member where oa.static_name in ["openapi", "swagger"] } where root_obj.qualified_name = ""
-} where path_m.qualified_name matches "^/paths/[^/]+$"
-  and path_m.static_name matches "\{[^}]+\}";
+        } where pm.static_name = "paths"
+    }
+};
 emit keyed(k, path_m);

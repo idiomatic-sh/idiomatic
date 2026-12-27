@@ -1,12 +1,13 @@
 //! Scope-aware Rust `SyntaxProperty::QualifiedName` resolution over a borrowed Rowan green tree.
 
-use super::super::constants::{EMPTY_TEXT, PATH_SEPARATOR, SELF_SEGMENT};
-use super::super::schemas;
-use super::super::types::{GreenView, QualifiedText, QualifiedSpanKey};
+use super::super::constants::{PATH_SEPARATOR, SELF_SEGMENT};
+use super::super::schemas::{self, GreenChild};
+use super::super::types::{GreenView, QualifiedSpanKey, QualifiedText};
+use super::binding_syntax::{self as syn, DirectName, UseRename};
 use crate::domain::syntax::types::LexemeText;
 use ra_ap_syntax::{NodeOrToken, SyntaxKind};
+use rustc_hash::{FxBuildHasher, FxHashMap};
 use ryo_language::{Flag, Offset};
-use std::collections::HashMap;
 
 /// Owned lexical identifier key inside a Rust scope table.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -24,34 +25,38 @@ enum RaBinding {
 }
 
 /// Lexical frame kind for Rust nested `fn` capture isolation.
-#[derive(Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq)]
 enum RaScopeKind {
     /// Block, module, or closure frame (inherits enclosing value locals).
-    #[default]
     Block,
     /// `fn` item boundary (blocks enclosing value locals from leaking into nested `fn`).
     Function,
 }
 
 /// One lexical scope frame for Rust `SyntaxProperty::QualifiedName`.
-#[derive(Default)]
 struct RaScope {
     /// Whether this frame is a `fn` item boundary.
     kind: RaScopeKind,
     /// Value-namespace bindings (`let`, params, `fn`, `const`, `static`, `use`).
-    values: HashMap<BindingKey, RaBinding>,
+    values: FxHashMap<BindingKey, RaBinding>,
     /// Type/module-namespace bindings (`use`, `mod`, `struct`, `enum`, `trait`, `type`).
-    types: HashMap<BindingKey, RaBinding>,
+    types: FxHashMap<BindingKey, RaBinding>,
 }
 
-/// Alias target of a Rust `RENAME` node (`as foo` vs `as _`).
-enum RenameTarget<'a> {
-    /// No `as` rename clause present.
-    None,
-    /// Renamed to an explicit identifier (`as alias`).
-    Alias(LexemeText<'a>),
-    /// Anonymous trait-only import (`as _`) — introduces no lexical name.
-    Discard,
+impl RaScope {
+    /// Allocate an empty block-level lexical scope frame.
+    fn block() -> Self {
+        Self::with_kind(RaScopeKind::Block)
+    }
+
+    /// Allocate an empty lexical scope frame of `kind`.
+    fn with_kind(kind: RaScopeKind) -> Self {
+        Self {
+            kind,
+            values: FxHashMap::with_hasher(FxBuildHasher),
+            types: FxHashMap::with_hasher(FxBuildHasher),
+        }
+    }
 }
 
 /// Rust path lookup namespace (`PATH_EXPR` resolves single segments in values, `PATH_TYPE` in types).
@@ -61,14 +66,6 @@ enum RaNamespace {
     Value,
     /// Type / module namespace.
     Type,
-}
-
-/// Result of looking up a direct item name on a green node.
-enum FoundName<'a> {
-    /// Node carries no direct identifier token.
-    Absent,
-    /// Direct identifier text.
-    Text(LexemeText<'a>),
 }
 
 /// Result of resolving a path through lexical scopes.
@@ -106,12 +103,23 @@ enum FoundBlock<'ast> {
 pub(in super::super) fn collect_qualified_names(
     root: GreenView<'_>,
     bom: Offset,
-) -> HashMap<QualifiedSpanKey, QualifiedText> {
-    let mut out = HashMap::new();
-    let mut scopes = vec![RaScope::default()];
+) -> FxHashMap<QualifiedSpanKey, QualifiedText> {
+    let mut out = FxHashMap::with_hasher(FxBuildHasher);
+    let mut scopes = vec![RaScope::block()];
     precollect_container_bindings(root, &mut scopes);
     walk_ra_children(root, bom, &mut scopes, &mut out);
     out
+}
+
+/// Pre-collect all `USE_TREE` imports inside a single `USE` item.
+fn precollect_use_item(use_node: GreenView<'_>, scope: &mut RaScope) {
+    for item in schemas::green_children(use_node) {
+        if let GreenChild::Node { green, .. } = item
+            && schemas::raw_kind(green.0.kind().0) == SyntaxKind::USE_TREE
+        {
+            collect_use_tree(green, scope);
+        }
+    }
 }
 
 /// Pre-collect direct `USE` imports and item declarations inside a Rust module or statement list.
@@ -119,21 +127,20 @@ fn precollect_container_bindings(container: GreenView<'_>, scopes: &mut [RaScope
     let Some(scope) = scopes.last_mut() else {
         return;
     };
-    for child in container.0.children() {
-        let NodeOrToken::Node(node) = child else {
+    for child in schemas::green_children(container) {
+        let GreenChild::Node { green, .. } = child else {
             continue;
         };
-        let kind = schemas::raw_kind(node.kind().0);
+        let kind = schemas::raw_kind(green.0.kind().0);
         if kind == SyntaxKind::USE {
-            for item in node.children() {
-                if let NodeOrToken::Node(tree) = item
-                    && schemas::raw_kind(tree.kind().0) == SyntaxKind::USE_TREE
-                {
-                    collect_use_tree(GreenView(tree), LexemeText(EMPTY_TEXT), scope);
-                }
-            }
-        } else if matches!(kind, SyntaxKind::FN | SyntaxKind::CONST | SyntaxKind::STATIC) {
-            if let FoundName::Text(name) = direct_item_name(GreenView(node)) {
+            precollect_use_item(green, scope);
+        } else if matches!(
+            kind,
+            SyntaxKind::FN | SyntaxKind::CONST | SyntaxKind::STATIC
+        ) {
+            if let DirectName::Present { name, .. } =
+                syn::direct_name_info(green, Offset::from(0_u32))
+            {
                 drop(
                     scope
                         .values
@@ -148,7 +155,9 @@ fn precollect_container_bindings(container: GreenView<'_>, scopes: &mut [RaScope
                 | SyntaxKind::TYPE_ALIAS
                 | SyntaxKind::MODULE
         ) {
-            if let FoundName::Text(name) = direct_item_name(GreenView(node)) {
+            if let DirectName::Present { name, .. } =
+                syn::direct_name_info(green, Offset::from(0_u32))
+            {
                 drop(
                     scope
                         .types
@@ -161,35 +170,10 @@ fn precollect_container_bindings(container: GreenView<'_>, scopes: &mut [RaScope
     }
 }
 
-/// Extract the first `IDENT` token directly inside a `NAME` node.
-fn name_node_ident(name: GreenView<'_>) -> FoundName<'_> {
-    for tok in name.0.children() {
-        if let NodeOrToken::Token(leaf_tok) = tok
-            && schemas::raw_kind(leaf_tok.kind().0) == SyntaxKind::IDENT
-        {
-            return FoundName::Text(LexemeText(leaf_tok.text()));
-        }
-    }
-    FoundName::Absent
-}
-
-/// Extract the direct `NAME` identifier of a Rust item node, if present.
-fn direct_item_name(node: GreenView<'_>) -> FoundName<'_> {
-    for child in node.0.children() {
-        if let NodeOrToken::Node(sub) = child
-            && schemas::raw_kind(sub.kind().0) == SyntaxKind::NAME
-        {
-            return name_node_ident(GreenView(sub));
-        }
-    }
-    FoundName::Absent
-}
-
-/// Bind all identifier pattern names inside `pat` as `RaBinding::Local` in the active scope.
-fn bind_ra_pat(node: GreenView<'_>, scopes: &mut [RaScope]) {
-    let kind = schemas::raw_kind(node.0.kind().0);
-    if kind == SyntaxKind::IDENT_PAT
-        && let FoundName::Text(name) = direct_item_name(node)
+/// Record one `IDENT_PAT` node as `RaBinding::Local` in the active scope.
+fn record_ident_pat(node: GreenView<'_>, scopes: &mut [RaScope]) {
+    if schemas::raw_kind(node.0.kind().0) == SyntaxKind::IDENT_PAT
+        && let DirectName::Present { name, .. } = syn::direct_name_info(node, Offset::from(0_u32))
         && let Some(scope) = scopes.last_mut()
     {
         drop(
@@ -198,55 +182,33 @@ fn bind_ra_pat(node: GreenView<'_>, scopes: &mut [RaScope]) {
                 .insert(BindingKey(name.0.into()), RaBinding::Local),
         );
     }
-    for child in node.0.children() {
-        if let NodeOrToken::Node(sub) = child {
-            let sub_kind = schemas::raw_kind(sub.kind().0);
-            if matches!(
-                sub_kind,
-                SyntaxKind::IDENT_PAT
-                    | SyntaxKind::TUPLE_PAT
-                    | SyntaxKind::SLICE_PAT
-                    | SyntaxKind::RECORD_PAT
-                    | SyntaxKind::RECORD_PAT_FIELD_LIST
-                    | SyntaxKind::RECORD_PAT_FIELD
-                    | SyntaxKind::TUPLE_STRUCT_PAT
-                    | SyntaxKind::OR_PAT
-                    | SyntaxKind::REF_PAT
-                    | SyntaxKind::BOX_PAT
-                    | SyntaxKind::PAREN_PAT
-                    | SyntaxKind::PARAM
-            ) {
-                bind_ra_pat(GreenView(sub), scopes);
-            }
-        }
-    }
 }
 
-/// Whether `kind` is a Rust pattern production.
-const fn is_ra_pat_kind(kind: SyntaxKind) -> Flag {
-    if matches!(
-        kind,
-        SyntaxKind::IDENT_PAT
-            | SyntaxKind::WILDCARD_PAT
-            | SyntaxKind::TUPLE_PAT
-            | SyntaxKind::SLICE_PAT
-            | SyntaxKind::RECORD_PAT
-            | SyntaxKind::TUPLE_STRUCT_PAT
-            | SyntaxKind::OR_PAT
-            | SyntaxKind::REF_PAT
-            | SyntaxKind::BOX_PAT
-            | SyntaxKind::PAREN_PAT
-            | SyntaxKind::PATH_PAT
-            | SyntaxKind::LITERAL_PAT
-            | SyntaxKind::RANGE_PAT
-            | SyntaxKind::REST_PAT
-            | SyntaxKind::CONST_BLOCK_PAT
-            | SyntaxKind::DEREF_PAT
-            | SyntaxKind::MACRO_PAT
-    ) {
+/// Whether `kind` is a pattern or parameter container descended by `bind_ra_pat`.
+const fn is_bindable_pat_node(kind: SyntaxKind) -> Flag {
+    if matches!(syn::is_binding_pat_kind(kind), Flag::Raised) || matches!(kind, SyntaxKind::PARAM) {
         Flag::Raised
     } else {
         Flag::Lowered
+    }
+}
+
+/// Iteratively bind all identifier pattern names inside `root` as `RaBinding::Local`.
+fn bind_ra_pat(root: GreenView<'_>, scopes: &mut [RaScope]) {
+    record_ident_pat(root, scopes);
+    let mut stack = vec![schemas::green_children(root)];
+    while let Some(iter) = stack.last_mut() {
+        let Some(child) = iter.next() else {
+            drop(stack.pop());
+            continue;
+        };
+        let GreenChild::Node { green, .. } = child else {
+            continue;
+        };
+        if is_bindable_pat_node(schemas::raw_kind(green.0.kind().0)) == Flag::Raised {
+            record_ident_pat(green, scopes);
+            stack.push(schemas::green_children(green));
+        }
     }
 }
 
@@ -255,7 +217,7 @@ fn walk_ra_children(
     parent: GreenView<'_>,
     start: Offset,
     scopes: &mut Vec<RaScope>,
-    out: &mut HashMap<QualifiedSpanKey, QualifiedText>,
+    out: &mut FxHashMap<QualifiedSpanKey, QualifiedText>,
 ) {
     let mut cursor = u32::from(start);
     for child in parent.0.children() {
@@ -280,28 +242,21 @@ fn walk_ra_param_scope(
     node: GreenView<'_>,
     start: Offset,
     scopes: &mut Vec<RaScope>,
-    out: &mut HashMap<QualifiedSpanKey, QualifiedText>,
+    out: &mut FxHashMap<QualifiedSpanKey, QualifiedText>,
 ) {
     let kind = if schemas::raw_kind(node.0.kind().0) == SyntaxKind::FN {
         RaScopeKind::Function
     } else {
         RaScopeKind::Block
     };
-    scopes.push(RaScope {
-        kind,
-        ..RaScope::default()
-    });
+    scopes.push(RaScope::with_kind(kind));
     let mut cursor = u32::from(start);
     for child in node.0.children() {
         let len = u32::from(child.text_len());
         if let NodeOrToken::Node(sub) = child {
             if schemas::raw_kind(sub.kind().0) == SyntaxKind::PARAM_LIST {
                 walk_ra_children(GreenView(sub), Offset::from(cursor), scopes, out);
-                for param in sub.children() {
-                    if let NodeOrToken::Node(param_node) = param {
-                        bind_ra_pat(GreenView(param_node), scopes);
-                    }
-                }
+                bind_ra_pat(GreenView(sub), scopes);
             } else {
                 walk_ra_node(
                     GreenView(sub),
@@ -324,14 +279,14 @@ fn walk_ra_let_binding(
     node: GreenView<'_>,
     start: Offset,
     scopes: &mut Vec<RaScope>,
-    out: &mut HashMap<QualifiedSpanKey, QualifiedText>,
+    out: &mut FxHashMap<QualifiedSpanKey, QualifiedText>,
 ) {
     let mut pat_node = FoundGreen::Absent;
     let mut cursor = u32::from(start);
     for child in node.0.children() {
         let len = u32::from(child.text_len());
         if let NodeOrToken::Node(sub) = child {
-            if is_ra_pat_kind(schemas::raw_kind(sub.kind().0)) == Flag::Raised
+            if syn::is_pat_kind(schemas::raw_kind(sub.kind().0)) == Flag::Raised
                 && matches!(pat_node, FoundGreen::Absent)
             {
                 pat_node = FoundGreen::Node(GreenView(sub));
@@ -359,9 +314,9 @@ fn walk_ra_if_expr(
     node: GreenView<'_>,
     start: Offset,
     scopes: &mut Vec<RaScope>,
-    out: &mut HashMap<QualifiedSpanKey, QualifiedText>,
+    out: &mut FxHashMap<QualifiedSpanKey, QualifiedText>,
 ) {
-    scopes.push(RaScope::default());
+    scopes.push(RaScope::block());
     let mut popped = Flag::Lowered;
     let mut cursor = u32::from(start);
     for child in node.0.children() {
@@ -399,7 +354,7 @@ fn walk_ra_for_expr(
     node: GreenView<'_>,
     start: Offset,
     scopes: &mut Vec<RaScope>,
-    out: &mut HashMap<QualifiedSpanKey, QualifiedText>,
+    out: &mut FxHashMap<QualifiedSpanKey, QualifiedText>,
 ) {
     let mut pat_node = FoundGreen::Absent;
     let mut block = FoundBlock::Absent;
@@ -408,7 +363,8 @@ fn walk_ra_for_expr(
         let len = u32::from(child.text_len());
         if let NodeOrToken::Node(sub) = child {
             let sub_kind = schemas::raw_kind(sub.kind().0);
-            if is_ra_pat_kind(sub_kind) == Flag::Raised && matches!(pat_node, FoundGreen::Absent) {
+            if syn::is_pat_kind(sub_kind) == Flag::Raised && matches!(pat_node, FoundGreen::Absent)
+            {
                 pat_node = FoundGreen::Node(GreenView(sub));
             } else if sub_kind == SyntaxKind::BLOCK_EXPR {
                 block = FoundBlock::Block {
@@ -430,7 +386,7 @@ fn walk_ra_for_expr(
         }
         cursor = cursor.saturating_add(len);
     }
-    scopes.push(RaScope::default());
+    scopes.push(RaScope::block());
     if let FoundGreen::Node(pat) = pat_node {
         bind_ra_pat(pat, scopes);
     }
@@ -458,14 +414,14 @@ fn walk_ra_match_arm(
     node: GreenView<'_>,
     start: Offset,
     scopes: &mut Vec<RaScope>,
-    out: &mut HashMap<QualifiedSpanKey, QualifiedText>,
+    out: &mut FxHashMap<QualifiedSpanKey, QualifiedText>,
 ) {
-    scopes.push(RaScope::default());
+    scopes.push(RaScope::block());
     let mut cursor = u32::from(start);
     for child in node.0.children() {
         let len = u32::from(child.text_len());
         if let NodeOrToken::Node(sub) = child {
-            if is_ra_pat_kind(schemas::raw_kind(sub.kind().0)) == Flag::Raised {
+            if syn::is_pat_kind(schemas::raw_kind(sub.kind().0)) == Flag::Raised {
                 bind_ra_pat(GreenView(sub), scopes);
             } else {
                 walk_ra_node(
@@ -489,15 +445,14 @@ fn walk_ra_node(
     node: GreenView<'_>,
     span: QualifiedSpanKey,
     scopes: &mut Vec<RaScope>,
-    out: &mut HashMap<QualifiedSpanKey, QualifiedText>,
+    out: &mut FxHashMap<QualifiedSpanKey, QualifiedText>,
 ) {
     let kind = schemas::raw_kind(node.0.kind().0);
     if matches!(kind, SyntaxKind::USE | SyntaxKind::ATTR) {
         return;
     }
     if kind == SyntaxKind::PATH_EXPR {
-        if let ResolvedPath::Text(resolved) =
-            resolve_ra_path_expr(node, scopes, RaNamespace::Value)
+        if let ResolvedPath::Text(resolved) = resolve_ra_path_expr(node, scopes, RaNamespace::Value)
         {
             drop(out.insert(span, resolved));
         }
@@ -528,7 +483,7 @@ fn walk_ra_node(
             if let NodeOrToken::Node(sub) = child
                 && schemas::raw_kind(sub.kind().0) == SyntaxKind::ITEM_LIST
             {
-                let mut mod_scopes = vec![RaScope::default()];
+                let mut mod_scopes = vec![RaScope::block()];
                 precollect_container_bindings(GreenView(sub), &mut mod_scopes);
                 walk_ra_children(GreenView(sub), Offset::from(cursor), &mut mod_scopes, out);
             }
@@ -537,7 +492,7 @@ fn walk_ra_node(
         return;
     }
     if matches!(kind, SyntaxKind::STMT_LIST | SyntaxKind::ITEM_LIST) {
-        scopes.push(RaScope::default());
+        scopes.push(RaScope::block());
         precollect_container_bindings(node, scopes);
         walk_ra_children(node, span.start, scopes, out);
         drop(scopes.pop());
@@ -556,7 +511,7 @@ fn walk_ra_node(
         return;
     }
     if kind == SyntaxKind::WHILE_EXPR {
-        scopes.push(RaScope::default());
+        scopes.push(RaScope::block());
         walk_ra_children(node, span.start, scopes, out);
         drop(scopes.pop());
         return;
@@ -572,100 +527,107 @@ fn walk_ra_node(
     walk_ra_children(node, span.start, scopes, out);
 }
 
-/// Read the alias or discard target from a Rust `RENAME` node.
-fn parse_rename_target(node: GreenView<'_>) -> RenameTarget<'_> {
-    let mut target = RenameTarget::None;
-    for part in node.0.children() {
-        match part {
-            NodeOrToken::Token(tok)
-                if schemas::raw_kind(tok.kind().0) == SyntaxKind::UNDERSCORE =>
-            {
-                target = RenameTarget::Discard;
-            }
-            NodeOrToken::Node(name) if schemas::raw_kind(name.kind().0) == SyntaxKind::NAME => {
-                if let FoundName::Text(ident) = name_node_ident(GreenView(name)) {
-                    target = RenameTarget::Alias(ident);
-                }
-            }
-            NodeOrToken::Token(_) | NodeOrToken::Node(_) => {}
-        }
-    }
-    target
-}
-
-/// Collect direct nested `USE_TREE` children from a `USE_TREE_LIST`.
-fn collect_nested_use_trees<'ast>(list: GreenView<'ast>, nested: &mut Vec<GreenView<'ast>>) {
-    for item in list.0.children() {
-        if let NodeOrToken::Node(sub) = item
-            && schemas::raw_kind(sub.kind().0) == SyntaxKind::USE_TREE
-        {
-            nested.push(GreenView(sub));
-        }
-    }
-}
-
-/// Recursively flatten one `USE_TREE` (`a::b::{self, c as d, e as _}`) into both namespaces.
-fn collect_use_tree(tree: GreenView<'_>, prefix: LexemeText<'_>, scope: &mut RaScope) {
-    let mut segs = Vec::new();
-    let mut rename = RenameTarget::None;
-    let mut nested = Vec::new();
-    let mut is_star = Flag::Lowered;
-    for child in tree.0.children() {
-        match child {
-            NodeOrToken::Node(node) => {
-                let kind = schemas::raw_kind(node.kind().0);
-                if kind == SyntaxKind::PATH {
-                    collect_path_segments(GreenView(node), &mut segs);
-                } else if kind == SyntaxKind::RENAME {
-                    rename = parse_rename_target(GreenView(node));
-                } else if kind == SyntaxKind::USE_TREE_LIST {
-                    collect_nested_use_trees(GreenView(node), &mut nested);
-                } else {
-                    // Other children inside USE_TREE do not introduce aliases.
-                }
-            }
-            NodeOrToken::Token(tok) => {
-                if schemas::raw_kind(tok.kind().0) == SyntaxKind::STAR {
-                    is_star = Flag::Raised;
-                }
-            }
-        }
-    }
-    let joined = segs
-        .iter()
-        .map(|seg| seg.0)
-        .collect::<Vec<_>>()
-        .join(PATH_SEPARATOR);
-    let full = if prefix.0.is_empty() {
-        joined
-    } else if joined.is_empty() || joined == SELF_SEGMENT {
-        prefix.0.to_owned()
-    } else {
-        format!("{}{PATH_SEPARATOR}{joined}", prefix.0)
-    };
-    if !nested.is_empty() {
-        for sub in nested {
-            collect_use_tree(sub, LexemeText(&full), scope);
-        }
+/// Append `segs` onto `prefix`, honoring `self` as referring to the enclosing prefix.
+fn append_use_segments(prefix: &mut String, segs: &[LexemeText<'_>]) {
+    if segs.is_empty() || (!prefix.is_empty() && matches!(segs, [only] if only.0 == SELF_SEGMENT)) {
         return;
     }
-    if is_star == Flag::Raised || full.is_empty() {
+    for seg in segs {
+        if !prefix.is_empty() {
+            prefix.push_str(PATH_SEPARATOR);
+        }
+        prefix.push_str(seg.0);
+    }
+}
+
+/// Insert one leaf `use` import into both value and type namespaces of `scope`.
+fn insert_use_binding(scope: &mut RaScope, full: &str, rename: UseRename<'_>) {
+    if full.is_empty() {
         return;
     }
     let local = match rename {
-        RenameTarget::Discard => return,
-        RenameTarget::Alias(alias) => BindingKey(alias.0.into()),
-        RenameTarget::None => {
-            BindingKey(full.rsplit(PATH_SEPARATOR).next().unwrap_or(&full).into())
-        }
+        UseRename::Discard => return,
+        UseRename::Alias { name, .. } => BindingKey(name.0.into()),
+        UseRename::None => BindingKey(full.rsplit(PATH_SEPARATOR).next().unwrap_or(full).into()),
     };
-    let path_val = QualifiedText(full.into_boxed_str());
+    let path_val = QualifiedText(Box::from(full));
     drop(
         scope
             .values
             .insert(local.clone(), RaBinding::Use(path_val.clone())),
     );
     drop(scope.types.insert(local, RaBinding::Use(path_val)));
+}
+
+/// Inspect one `USE_TREE`, append its segments to `prefix`, and either insert a leaf or return its nested list.
+fn enter_use_tree<'ast>(
+    tree: GreenView<'ast>,
+    prefix: &mut String,
+    segs: &mut Vec<LexemeText<'ast>>,
+    scope: &mut RaScope,
+) -> FoundGreen<'ast> {
+    segs.clear();
+    let mut rename = UseRename::None;
+    let mut list = FoundGreen::Absent;
+    let mut is_star = Flag::Lowered;
+    for child in schemas::green_children(tree) {
+        match child {
+            GreenChild::Node { green, .. } => {
+                let kind = schemas::raw_kind(green.0.kind().0);
+                if kind == SyntaxKind::PATH {
+                    collect_path_segments(green, segs);
+                } else if kind == SyntaxKind::RENAME {
+                    rename = syn::parse_use_rename(green, Offset::from(0_u32));
+                } else if kind == SyntaxKind::USE_TREE_LIST {
+                    list = FoundGreen::Node(green);
+                } else {
+                    // Other children inside USE_TREE do not introduce aliases.
+                }
+            }
+            GreenChild::Token {
+                kind: SyntaxKind::STAR,
+                ..
+            } => is_star = Flag::Raised,
+            GreenChild::Token { .. } => {}
+        }
+    }
+    append_use_segments(prefix, segs);
+    if matches!(list, FoundGreen::Node(_)) {
+        return list;
+    }
+    if is_star == Flag::Lowered {
+        insert_use_binding(scope, prefix, rename);
+    }
+    FoundGreen::Absent
+}
+
+/// Iteratively flatten one `USE_TREE` (`a::b::{self, c as d, e as _}`) into both namespaces.
+fn collect_use_tree(root: GreenView<'_>, scope: &mut RaScope) {
+    let mut prefix = String::new();
+    let mut segs = Vec::new();
+    let mut stack = Vec::new();
+    if let FoundGreen::Node(list) = enter_use_tree(root, &mut prefix, &mut segs, scope) {
+        stack.push((schemas::green_children(list), 0_usize));
+    }
+    while let Some((iter, saved_len)) = stack.last_mut() {
+        let Some(child) = iter.next() else {
+            prefix.truncate(*saved_len);
+            drop(stack.pop());
+            continue;
+        };
+        let GreenChild::Node { green, .. } = child else {
+            continue;
+        };
+        if schemas::raw_kind(green.0.kind().0) != SyntaxKind::USE_TREE {
+            continue;
+        }
+        let before_len = prefix.len();
+        if let FoundGreen::Node(list) = enter_use_tree(green, &mut prefix, &mut segs, scope) {
+            stack.push((schemas::green_children(list), before_len));
+        } else {
+            prefix.truncate(before_len);
+        }
+    }
 }
 
 /// Push identifier or path-keyword tokens found inside a `NAME_REF` node.
@@ -707,28 +669,30 @@ fn collect_path_segment<'ast>(segment: GreenView<'ast>, out: &mut Vec<LexemeText
     }
 }
 
-/// Extract ordered identifier/keyword segments from a Rust `PATH` green node.
+/// Iteratively extract ordered identifier/keyword segments from a Rust `PATH` green node.
 fn collect_path_segments<'ast>(path: GreenView<'ast>, out: &mut Vec<LexemeText<'ast>>) {
-    for child in path.0.children() {
-        if let NodeOrToken::Node(node) = child {
-            let kind = schemas::raw_kind(node.kind().0);
-            if kind == SyntaxKind::PATH {
-                collect_path_segments(GreenView(node), out);
-            } else if kind == SyntaxKind::PATH_SEGMENT {
-                collect_path_segment(GreenView(node), out);
-            } else {
-                // Other nodes inside PATH are not segment identifiers.
-            }
+    let mut stack = vec![schemas::green_children(path)];
+    while let Some(iter) = stack.last_mut() {
+        let Some(child) = iter.next() else {
+            drop(stack.pop());
+            continue;
+        };
+        let GreenChild::Node { green, .. } = child else {
+            continue;
+        };
+        let kind = schemas::raw_kind(green.0.kind().0);
+        if kind == SyntaxKind::PATH {
+            stack.push(schemas::green_children(green));
+        } else if kind == SyntaxKind::PATH_SEGMENT {
+            collect_path_segment(green, out);
+        } else {
+            // Other nodes inside PATH are not segment identifiers.
         }
     }
 }
 
 /// Resolve a Rust `PATH_EXPR` or `PATH_TYPE` node through active lexical scopes.
-fn resolve_ra_path_expr(
-    green: GreenView<'_>,
-    scopes: &[RaScope],
-    ns: RaNamespace,
-) -> ResolvedPath {
+fn resolve_ra_path_expr(green: GreenView<'_>, scopes: &[RaScope], ns: RaNamespace) -> ResolvedPath {
     for child in green.0.children() {
         if let NodeOrToken::Node(node) = child
             && schemas::raw_kind(node.kind().0) == SyntaxKind::PATH

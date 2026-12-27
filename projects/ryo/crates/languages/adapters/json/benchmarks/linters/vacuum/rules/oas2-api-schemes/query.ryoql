@@ -1,9 +1,11 @@
-match root_obj: object {
-    has sw: member where sw.static_name = "swagger",
-    not exists has sc: member {
-        value: array {
-            has string
-        }
-    } where sc.static_name = "schemes"
-} where root_obj.qualified_name = "";
+match "json-text" {
+    has root_obj: object {
+        has sw: member where sw.static_name = "swagger",
+        not exists has sc: member {
+            value: array {
+                has string
+            }
+        } where sc.static_name = "schemes"
+    }
+};
 emit root_obj;

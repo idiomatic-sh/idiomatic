@@ -6,7 +6,7 @@ match e: "element" {
 emit coords suppress comments("area-coords") from "html/html-validate/html-validate-directives";
 
 match e: "element" {
-    attribute: shape: attribute where shape.static_name = "shape",
+    first attribute: shape: attribute where shape.static_name = "shape",
     attribute: coords: attribute where coords.static_name = "coords"
 } where e.qualified_name = "html:area"
     and (

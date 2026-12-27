@@ -1,31 +1,39 @@
-match fn: "function-def" | "async-function-def" {
-    "decorator-list": element decorator,
-    contains outside("function-def" | "async-function-def" | "class-def" | arguments | assign | "ann-assign" | "aug-assign" | expr | return | if | for | "async-for" | while | with | "async-with" | try | "try-star" | match | raise | assert | delete | import | "import-from") uf: name | attribute { parent d: element decorator },
-    contains outside("function-def" | "async-function-def" | "class-def" | arguments | assign | "ann-assign" | "aug-assign" | expr | return | if | for | "async-for" | while | with | "async-with" | try | "try-star" | match | raise | assert | delete | import | "import-from") fx: name | attribute { parent element decorator }
-} where uf.qualified_name = "pytest.mark.usefixtures"
-  and fx.qualified_name in ["pytest.fixture", "pytest.yield_fixture"];
+match d: element decorator {
+    has uf: name | attribute where uf.qualified_name = "pytest.mark.usefixtures",
+    parent "function-def" | "async-function-def" {
+        "decorator-list": element decorator {
+            has fx: name | attribute where fx.qualified_name in ["pytest.fixture", "pytest.yield_fixture"]
+        }
+    }
+};
 emit d suppress comments("PT025") from "python/ruff/noqa-directives";
 
-match fn: "function-def" | "async-function-def" {
-    "decorator-list": element decorator,
-    contains outside("function-def" | "async-function-def" | "class-def" | arguments | assign | "ann-assign" | "aug-assign" | expr | return | if | for | "async-for" | while | with | "async-with" | try | "try-star" | match | raise | assert | delete | import | "import-from") uf: name | attribute { parent d: element decorator },
-    contains outside("function-def" | "async-function-def" | "class-def" | arguments | assign | "ann-assign" | "aug-assign" | expr | return | if | for | "async-for" | while | with | "async-with" | try | "try-star" | match | raise | assert | delete | import | "import-from") fx: name | attribute { parent call { parent element decorator } }
-} where uf.qualified_name = "pytest.mark.usefixtures"
-  and fx.qualified_name in ["pytest.fixture", "pytest.yield_fixture"];
+match d: element decorator {
+    has uf: name | attribute where uf.qualified_name = "pytest.mark.usefixtures",
+    parent "function-def" | "async-function-def" {
+        "decorator-list": element decorator {
+            has call { func: fx: name | attribute where fx.qualified_name in ["pytest.fixture", "pytest.yield_fixture"] }
+        }
+    }
+};
 emit d suppress comments("PT025") from "python/ruff/noqa-directives";
 
-match fn: "function-def" | "async-function-def" {
-    "decorator-list": element decorator,
-    contains outside("function-def" | "async-function-def" | "class-def" | arguments | assign | "ann-assign" | "aug-assign" | expr | return | if | for | "async-for" | while | with | "async-with" | try | "try-star" | match | raise | assert | delete | import | "import-from") call { func: uf: name | attribute, parent d: element decorator },
-    contains outside("function-def" | "async-function-def" | "class-def" | arguments | assign | "ann-assign" | "aug-assign" | expr | return | if | for | "async-for" | while | with | "async-with" | try | "try-star" | match | raise | assert | delete | import | "import-from") fx: name | attribute { parent element decorator }
-} where uf.qualified_name = "pytest.mark.usefixtures"
-  and fx.qualified_name in ["pytest.fixture", "pytest.yield_fixture"];
+match d: element decorator {
+    has call { func: uf: name | attribute where uf.qualified_name = "pytest.mark.usefixtures" },
+    parent "function-def" | "async-function-def" {
+        "decorator-list": element decorator {
+            has fx: name | attribute where fx.qualified_name in ["pytest.fixture", "pytest.yield_fixture"]
+        }
+    }
+};
 emit d suppress comments("PT025") from "python/ruff/noqa-directives";
 
-match fn: "function-def" | "async-function-def" {
-    "decorator-list": element decorator,
-    contains outside("function-def" | "async-function-def" | "class-def" | arguments | assign | "ann-assign" | "aug-assign" | expr | return | if | for | "async-for" | while | with | "async-with" | try | "try-star" | match | raise | assert | delete | import | "import-from") call { func: uf: name | attribute, parent d: element decorator },
-    contains outside("function-def" | "async-function-def" | "class-def" | arguments | assign | "ann-assign" | "aug-assign" | expr | return | if | for | "async-for" | while | with | "async-with" | try | "try-star" | match | raise | assert | delete | import | "import-from") fx: name | attribute { parent call { parent element decorator } }
-} where uf.qualified_name = "pytest.mark.usefixtures"
-  and fx.qualified_name in ["pytest.fixture", "pytest.yield_fixture"];
+match d: element decorator {
+    has call { func: uf: name | attribute where uf.qualified_name = "pytest.mark.usefixtures" },
+    parent "function-def" | "async-function-def" {
+        "decorator-list": element decorator {
+            has call { func: fx: name | attribute where fx.qualified_name in ["pytest.fixture", "pytest.yield_fixture"] }
+        }
+    }
+};
 emit d suppress comments("PT025") from "python/ruff/noqa-directives";

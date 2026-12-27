@@ -1,7 +1,8 @@
 //! Unit tests for `ts_yaml::schemas` grammar tables and span conversion schemas.
 
-use super::super::schemas::{self, TsRangeSpanSchema};
+use super::super::schemas::{self, OffsetOverflow, TsRangeSpanSchema};
 use crate::cases::{self, Case, CaseName, Expect, Word};
+use ryo_language::connection::errors::WalkError;
 use ryo_language::{ByteSpan, Offset};
 
 #[derive(Clone, Copy, Debug)]
@@ -47,7 +48,9 @@ fn subject(input: Given) -> Seen {
         })),
         Given::TablesBuilt => {
             let tables = schemas::build_tables(&schemas::yaml_language());
-            Seen::HasKeyAndValueFields(tables.key_field_id != 0_u16 && tables.value_field_id != 0_u16)
+            Seen::HasKeyAndValueFields(
+                tables.key_field_id != 0_u16 && tables.value_field_id != 0_u16,
+            )
         }
     }
 }
@@ -55,4 +58,35 @@ fn subject(input: Given) -> Seen {
 #[test]
 fn succeeds() {
     cases::run(CASES, Word::Succeeds, |input| Ok(subject(input)));
+}
+
+#[test]
+fn rejects_unrepresentable_source_len_and_bom_overflow() {
+    let max_u32 = usize::try_from(u32::MAX).expect("64-bit usize holds u32::MAX");
+    assert_eq!(
+        schemas::validate_source_len(max_u32),
+        Ok(Offset::from(u32::MAX))
+    );
+    if let Some(over_max) = max_u32.checked_add(1_usize) {
+        assert_eq!(
+            schemas::validate_source_len(over_max),
+            Err(WalkError::Library)
+        );
+        assert_eq!(
+            schemas::checked_offset(over_max, Offset::from(0_u32)),
+            Err(OffsetOverflow)
+        );
+    }
+    assert_eq!(
+        schemas::checked_offset(max_u32 - 3_usize, Offset::from(3_u32)),
+        Ok(Offset::from(u32::MAX))
+    );
+    assert_eq!(
+        schemas::checked_offset(max_u32 - 2_usize, Offset::from(3_u32)),
+        Err(OffsetOverflow)
+    );
+    assert_eq!(
+        schemas::checked_offset(max_u32, Offset::from(1_u32)),
+        Err(OffsetOverflow)
+    );
 }

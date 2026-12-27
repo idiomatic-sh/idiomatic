@@ -17,26 +17,17 @@ use oxc_span::Span;
 use ryo_language::author::concepts::decoded::types::FloatBits;
 use ryo_language::connection::errors::WalkError;
 use ryo_language::walk::concepts::syntax_stream::schema::{
-    BindingAccess, FlowEdge, PatternStatus, SyntaxItem,
+    BindingAccess, CharacterEscape, FlowEdge, PatternClass, PatternReference, PatternSequence,
+    PatternStatus,
 };
-use ryo_language::walk::concepts::syntax_tree::schema::{FlowDemand, NodeInterest, SiblingEdges};
-use ryo_language::{ByteSpan, Count, FieldCode, Flag, Offset, PointName, TokenDemand};
-use std::cell::RefCell;
+use ryo_language::walk::concepts::syntax_tree::schema::{NodeInterest, SiblingEdges};
+use ryo_language::{ByteSpan, Count, FieldCode, Flag, Offset, PointName};
 use strum::EnumCount as _;
 
 /// Reusable per-worker Oxc parser arena capped across files.
-#[derive(Default)]
 pub(crate) struct OxcTreeStorage {
     /// Arena reset and capped after every file parse.
     pub allocator: Allocator,
-}
-
-/// Preorder traversal frame for iterative zero-per-node-allocation `walk_preorder`.
-pub(super) enum WalkFrame<'ast> {
-    /// Enter or visit `OxcNode`.
-    Enter(OxcNode<'ast>),
-    /// Leave `OxcNode` after all descendants finish.
-    Leave(OxcNode<'ast>),
 }
 
 /// Borrowed UTF-8 source text slice.
@@ -47,9 +38,45 @@ pub(super) struct SourceText<'a>(pub &'a str);
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct OwnedFlags(pub String);
 
-/// Owned ES import target qualified name.
+/// Dense index into `ImportTable::modules` for O(1) shared module-specifier lookup.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(super) struct ModuleSpecId(pub u32);
+
+/// Export selector for an ES import binding without duplicating the module specifier prefix.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(super) struct ImportTarget(pub Box<str>);
+pub(super) enum ImportExportName {
+    /// Named ES import specifier (`import { imported as local } from "mod"`).
+    Named(Box<str>),
+    /// Default ES import specifier (`import local from "mod"` -> `<mod>.default`).
+    Default,
+    /// Namespace ES import specifier (`import * as ns from "mod"` -> `<mod>`).
+    Namespace,
+}
+
+/// Compact ES import target referencing one shared module specifier in `ImportTable::modules`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct ImportTarget {
+    /// Shared module specifier index in `ImportTable::modules`.
+    pub module: ModuleSpecId,
+    /// Imported export selector (`Named`, `Default`, or `Namespace`).
+    pub export: ImportExportName,
+}
+
+/// Shared-prefix ES import table (`O(K + L)` memory for K specifiers from one L-byte module).
+pub(super) struct ImportTable {
+    /// Deduplicated module specifier strings indexed by `ModuleSpecId`.
+    pub modules: Vec<Box<str>>,
+    /// Per-symbol compact import targets referencing `modules`.
+    pub by_symbol: rustc_hash::FxHashMap<SymbolId, ImportTarget>,
+}
+
+/// Lazy ES import-target table cache that resets cleanly if full semantic analysis is built later.
+pub(super) enum ImportCache {
+    /// Import table has not been collected under the active semantic model yet.
+    Unbuilt,
+    /// Import table collected under the active semantic model's `SymbolId` space.
+    Built(ImportTable),
+}
 
 /// Precomputed `OperatorTag` storage (`u16::MAX` = `Absent`, else `KindBits(raw)`).
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -128,15 +155,6 @@ pub(super) struct GapToken {
     pub span: Span,
     /// Scanned raw grammar kind.
     pub kind: Kind,
-}
-
-/// Whether `<` and `>` must be tokenized as single-character punctuators.
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub(super) enum AngleMode {
-    /// Type parameter lists and JSX tags tokenize `<` and `>` singly.
-    Single,
-    /// Expression contexts allow multi-character shift and comparison operators.
-    Multi,
 }
 
 /// Byte window where a direct operator token may appear for a node.
@@ -259,16 +277,14 @@ impl Eq for OxcNode<'_> {}
 pub(super) struct OxcTreeInput<'ast, I, D> {
     /// Parsed Oxc program and optional tokens.
     pub parsed: &'ast ParserReturn<'ast>,
+    /// Lightweight `Scoping`-only semantic model retained from `EarlyErrors`.
+    pub early_semantic: EarlySemantic<'ast>,
     /// Live Oxc arena (used for regex ASTs when queried).
     pub arena: &'ast Allocator,
     /// Validated UTF-8 source text.
     pub source: SourceText<'ast>,
     /// Source byte length.
     pub source_len: Offset,
-    /// Caller's lexical token demand.
-    pub demand: TokenDemand,
-    /// Caller's control-flow demand.
-    pub flow_demand: FlowDemand,
     /// Disjoint recorder.
     pub instruments: &'ast I,
     /// Numeric literal exactness decoder.
@@ -283,11 +299,11 @@ pub(super) enum OxcTreePoint {
     Dialect,
     /// Source parsing into the reusable Oxc arena.
     Parse,
+    /// ECMAScript early syntax error validation (`SemanticBuilder::with_check_syntax_error`).
+    EarlyErrors,
     /// Lazy raw comment table projection when queried.
     Comments,
-    /// Lazy symbol/scope analysis when queried by surviving candidates.
-    Semantic,
-    /// Lazy control-flow graph construction when queried by surviving candidates.
+    /// Lazy full semantic and control-flow graph construction when queried by surviving candidates.
     Cfg,
     /// Lazy `FileFlow` graph projection when queried.
     Flow,
@@ -303,11 +319,11 @@ impl From<OxcTreePoint> for PointName {
                 concat!(module_path!(), stringify!(.), stringify!(dialect)).into()
             }
             OxcTreePoint::Parse => concat!(module_path!(), stringify!(.), stringify!(parse)).into(),
+            OxcTreePoint::EarlyErrors => {
+                concat!(module_path!(), stringify!(.), stringify!(early_errors)).into()
+            }
             OxcTreePoint::Comments => {
                 concat!(module_path!(), stringify!(.), stringify!(comments)).into()
-            }
-            OxcTreePoint::Semantic => {
-                concat!(module_path!(), stringify!(.), stringify!(semantic)).into()
             }
             OxcTreePoint::Cfg => concat!(module_path!(), stringify!(.), stringify!(cfg)).into(),
             OxcTreePoint::Flow => concat!(module_path!(), stringify!(.), stringify!(flow)).into(),
@@ -371,7 +387,6 @@ pub(super) struct SymbolAccess {
 }
 
 /// Per-symbol read/write access totals indexed densely by `SymbolId::index()`.
-#[derive(Default)]
 pub(super) struct AccessCounts {
     /// Read + type reference counts per symbol (`AccessCount(-1)` = uncomputed).
     pub reads: Vec<AccessCount>,
@@ -385,8 +400,6 @@ pub(super) struct LazySemantic<'ast> {
     pub semantic: Semantic<'ast>,
     /// Lazy live-block reachability vector (populated only for CFG semantic builds).
     pub live: OnceCell<Result<Vec<Flag>, WalkError>>,
-    /// Memoized per-symbol read/write totals.
-    pub counts: RefCell<AccessCounts>,
 }
 
 /// Contextual lexical refinement categories for Oxc tokens.
@@ -402,6 +415,8 @@ pub(super) enum LexicalContext {
     ImportOptions,
     /// Property or label identifier where keywords/booleans/null act as identifiers.
     Identifier,
+    /// Shorthand semantic alias sharing its byte span with a physical token owner (emits zero tokens).
+    Alias,
 }
 
 /// Parent-level lexical context propagation rule applied inline to emitted children.
@@ -415,6 +430,8 @@ pub(super) enum ParentContext {
     TsImportType,
     /// Direct child inside an import options object.
     ImportOptions,
+    /// Direct shorthand alias child sharing its byte span with a sibling token owner.
+    ForceAlias,
 }
 
 /// Span annotated with its lexical token context.
@@ -427,7 +444,6 @@ pub(super) struct ContextRange {
 }
 
 /// Reusable scratch buffers shared across `push_node_tokens` calls on one parsed file.
-#[derive(Default)]
 pub(super) struct TokenScratch<'ast> {
     /// Direct child nodes populated by the single authoritative `children::push_children`.
     pub child_nodes: Vec<OxcNode<'ast>>,
@@ -502,16 +518,13 @@ pub(super) struct OxcPatternInput<'a> {
     pub options: Options,
 }
 
-/// Collected regular-expression item tables for one parsed pattern.
-pub(super) struct PatternItems {
-    /// Parsed character items.
-    pub characters: Vec<SyntaxItem>,
-    /// Parsed character-class items.
-    pub classes: Vec<SyntaxItem>,
-    /// Parsed backreference items.
-    pub references: Vec<SyntaxItem>,
-    /// Parsed character-sequence items.
-    pub sequences: Vec<SyntaxItem>,
+/// Compact `Copy` cached regex item paired with its carrier-relative span.
+#[derive(Clone, Copy)]
+pub(super) struct CachedItem<K> {
+    /// Span relative to the owning regex carrier.
+    pub span: ByteSpan,
+    /// Copy semantic key projected into `SyntaxItemKey` on demand.
+    pub key: K,
 }
 
 /// Cached regex parse outcome per carrier node.
@@ -523,20 +536,20 @@ pub(super) struct CachedPattern {
     /// Decoded flags text.
     pub flags: OwnedFlags,
     /// Parsed character items.
-    pub characters: Box<[SyntaxItem]>,
+    pub characters: Box<[CachedItem<(CharacterEscape, u32)>]>,
     /// Parsed character-class items.
-    pub classes: Box<[SyntaxItem]>,
+    pub classes: Box<[CachedItem<PatternClass>]>,
     /// Parsed backreference items.
-    pub references: Box<[SyntaxItem]>,
+    pub references: Box<[CachedItem<PatternReference>]>,
     /// Parsed character-sequence items.
-    pub sequences: Box<[SyntaxItem]>,
+    pub sequences: Box<[CachedItem<PatternSequence>]>,
     /// Parse error issue items.
-    pub issues: Box<[SyntaxItem]>,
+    pub issues: Box<[CachedItem<PatternStatus>]>,
 }
 
-/// Transfer mode for cloned `try ... finally` CFG regions.
+/// Control-flow transfer represented by a cloned `try ... finally` CFG region.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-pub(super) enum CopyMode {
+pub(super) enum CleanupTransfer {
     /// Bare `return;` transfer through `finally`.
     ReturnEmpty,
     /// Valued `return expr;` transfer through `finally`.
@@ -554,8 +567,8 @@ pub(super) enum CopyMode {
 /// Map key for cloned `finally` regions.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(super) struct CopyKey {
-    /// Transfer mode for the cloned region.
-    pub mode: CopyMode,
+    /// Control-flow transfer for the cloned region.
+    pub transfer: CleanupTransfer,
     /// Entry block of the original `finally` body.
     pub body: BlockNodeId,
 }
@@ -570,7 +583,6 @@ pub(super) enum CleanupTarget {
 }
 
 /// Outgoing CFG edge buffer wrapper avoiding bare tuple parameters.
-#[derive(Default)]
 pub(super) struct FlowEdges(pub Vec<(FlowEdge, Count)>);
 
 /// Precomputed per-`Node` interest table for zero-overhead preorder pruning.
@@ -596,9 +608,9 @@ pub(super) enum FieldFilter {
 }
 
 /// Zero-overhead plain data output buffer for child enumeration.
-pub(super) struct ChildCollector<'a, 'ast> {
-    /// Destination child vector.
-    pub out: &'a mut Vec<OxcNode<'ast>>,
+pub(super) struct ChildCollector<'a, S> {
+    /// Destination child sink (vector or direct preorder walker).
+    pub out: &'a mut S,
     /// Optional preorder interest pruning table.
     pub interest: InterestFilter<'a>,
     /// Field selection filter for emitted children.
@@ -673,11 +685,91 @@ pub(super) enum OxcFactMiss {
     Pattern,
 }
 
-/// Outcome of ECMAScript early syntax validation via `SemanticBuilder::with_check_syntax_error(true)`.
+/// Outcome of inspecting a borrowed UTF-8 static name without heap allocation.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum EarlySyntaxStatus {
-    /// No early syntax errors found.
-    Accepted,
+pub(super) enum StaticNameBytes<R> {
+    /// Node does not carry a static name text value.
+    Absent,
+    /// Callback executed on the borrowed UTF-8 bytes and produced `R`.
+    Found(R),
+}
+
+/// Outcome of ECMAScript early syntax validation via `SemanticBuilder::with_check_syntax_error(true)`.
+pub(super) enum EarlySyntaxCheck<'ast> {
+    /// File has no statements or directives; no semantic model needed.
+    Empty,
+    /// File passed early syntax checks, retaining its lightweight `Scoping`-only `Semantic`.
+    Accepted(Box<Semantic<'ast>>),
     /// At least one ECMAScript early syntax error was detected.
     Rejected,
+}
+
+/// Lightweight `Scoping`-only semantic model retained from `EarlyErrors` (zero `AstNodes`, zero `CFG`).
+pub(super) enum EarlySemantic<'ast> {
+    /// Empty program (no symbols or references).
+    Empty,
+    /// Pre-validated `Semantic` carrying `Scoping` and exact `Stats` (no `AstNodes`, no `CFG`).
+    Scoping(Box<Semantic<'ast>>),
+}
+
+/// Bundled query parameters for `semantics_locate::resolve_and_locate_edge`.
+#[derive(Clone, Copy)]
+pub(super) struct SemanticEdgeQuery<'ast> {
+    /// Program root node.
+    pub root: OxcNode<'ast>,
+    /// Source byte length.
+    pub source_len: Offset,
+    /// Target semantic edge (`Declaration` or `Shadowed`).
+    pub edge: ryo_language::walk::concepts::syntax_tree::schema::SemanticEdge,
+    /// Whether to populate the ancestor chain vector.
+    pub track_ancestors: Flag,
+}
+
+/// Borrowed context for resolving immutable variable alias chains over `Scoping` + `LocateCache`.
+#[derive(Clone, Copy)]
+pub(super) struct ResolveCtx<'a, 'ast> {
+    /// Active scoping table.
+    pub scopes: &'a oxc_semantic::Scoping,
+    /// Program root node.
+    pub root: OxcNode<'ast>,
+    /// Source byte length.
+    pub source_len: Offset,
+}
+
+/// Borrowed file context for evaluating `Pattern*` properties.
+#[derive(Clone, Copy)]
+pub(super) struct PatternEvalCtx<'a, 'ast> {
+    /// Live Oxc arena for regex AST allocation.
+    pub arena: &'ast Allocator,
+    /// Full UTF-8 source text.
+    pub source: SourceText<'ast>,
+    /// Active scoping lookup result.
+    pub scoping: ScopingRef<'a>,
+    /// Program root node.
+    pub root: OxcNode<'ast>,
+    /// Source byte length.
+    pub source_len: Offset,
+}
+
+/// Active borrowed `Scoping` lookup result.
+#[derive(Clone, Copy)]
+pub(super) enum ScopingRef<'a> {
+    /// Program is empty and has no scoping table.
+    Absent,
+    /// Active scoping table ready for O(1) symbol/reference queries.
+    Present(&'a oxc_semantic::Scoping),
+}
+
+/// Per-file parse inputs passed to `SyntaxTreeViewServicePort::view`.
+pub(super) struct OxcViewSpec<'ast> {
+    /// Parsed Oxc program and optional tokens.
+    pub parsed: &'ast ParserReturn<'ast>,
+    /// Lightweight `Scoping`-only semantic model retained from `EarlyErrors`.
+    pub early_semantic: EarlySemantic<'ast>,
+    /// Live Oxc arena.
+    pub arena: &'ast Allocator,
+    /// Validated UTF-8 source text.
+    pub source: SourceText<'ast>,
+    /// Source byte length.
+    pub source_len: Offset,
 }

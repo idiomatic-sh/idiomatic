@@ -19,6 +19,9 @@ instrumentation = { package = "idiomatic-instrumentation", path = "../../../../.
 ryo_engine = { package = "idiomatic-sh-ryo-engine", path = "../../engine", version = "0.4.0" }
 ryo_language = { package = "idiomatic-sh-ryo-language", path = "../../languages/interface", version = "0.4.0" }
 ryo_operators = { package = "idiomatic-sh-ryo-operators", path = "../../kernel/operators", version = "0.4.0" }
+ryo_plan = { package = "idiomatic-sh-ryo-plan", path = "../../kernel/plan", version = "0.4.0" }
+ryo_relations = { package = "idiomatic-sh-ryo-relations", path = "../../kernel/relations", version = "0.4.0" }
+sha2.workspace = true
 thiserror.workspace = true
 
 [dev-dependencies]
@@ -26,6 +29,8 @@ cargo_metadata.workspace = true
 cucumber.workspace = true
 instrumentation = { package = "idiomatic-instrumentation", path = "../../../../../tools/perf/instrumentation/interface", version = "0.1.0", features = ["recording"] }
 ryo_replay = { package = "idiomatic-sh-ryo-replay", path = "../../../../../tools/perf/runners/replay" }
+ryo_ryoql = { package = "idiomatic-sh-ryo-ryoql", path = "../../kernel/ryoql", version = "0.4.0" }
+tempfile.workspace = true
 tokio.workspace = true
 
 [[test]]

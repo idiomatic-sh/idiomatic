@@ -6,15 +6,15 @@ use crate::walk::concepts::syntax_tree::schema::SemanticEdge;
 use ryo_table::table::types::{ByteSpan, NameText};
 
 /// Dense lexical scope ordinal (`0` is always the file/module root scope).
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, PartialOrd, Ord)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct LexicalScopeId(pub usize);
 
 /// Dense lexical symbol ordinal inside one file's scope table.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, PartialOrd, Ord)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct LexicalSymbolId(pub usize);
 
 /// Disjoint lexical namespace tag within a scope (e.g., `0` = value/variable, `1` = function/type).
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct NamespaceId(pub u8);
 
 /// Owned lexical identifier spelling stored inside scope lookup maps.
@@ -22,26 +22,25 @@ pub struct NamespaceId(pub u8);
 pub struct LexicalSymbolName(pub Box<str>);
 
 /// Lexical nesting depth (`0` for file/module root).
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, PartialOrd, Ord)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct LexicalScopeDepth(pub i64);
 
 /// Access counter for symbol reads or writes.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, PartialOrd, Ord)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct LexicalAccessCount(pub i64);
 
 /// Total number of declared lexical symbols in one file.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, PartialOrd, Ord)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct LexicalSymbolCount(pub usize);
 
 /// Total number of lexical scopes in one file (always `>= 1`).
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, PartialOrd, Ord)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct LexicalScopeCount(pub usize);
 
 /// Closed optional AST span anchor returned by O(1) semantic edge resolution.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum AnchorSpan {
     /// No target AST node exists for this semantic link.
-    #[default]
     Absent,
     /// Target AST node byte span in the current file.
     Found(ByteSpan),

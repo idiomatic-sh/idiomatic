@@ -2,6 +2,7 @@
 
 pub mod interface;
 pub mod schema;
+pub mod service;
 
 #[cfg(test)]
 mod schema_test;

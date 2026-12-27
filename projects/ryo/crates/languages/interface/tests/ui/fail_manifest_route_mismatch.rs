@@ -7,7 +7,7 @@ use ryo_relations::cells::types::FileId;
 struct Entry;
 ryo_language::reads! {
  Entry => WorkspaceMember, manifests(Vec<FileId>) |input, _symbols|
- model members: &[FileId] = (Some(input.derived.as_slice())) {
+ model members: &[FileId] = (ryo_language::project::concepts::project_entry::interface::ManifestModel::Present(input.derived.as_slice())) {
     each (members.iter().copied()) as file {
        row {workspace: value(file), package: value(file),}
     }

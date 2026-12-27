@@ -1,11 +1,20 @@
 import const ELEMENT_OMIT_ATTRS from "html/html-validate/empty-style-attrs";
 
-match e: "element" {
-    attribute: a: attribute
-} where e.qualified_name starts_with "html:"
+match a: attribute {
+    parent e: "element" where e.qualified_name matches "^html:"
+} where a.static_name in [
+        "autocorrect", "contenteditable", "hidden", "popover",
+        "spellcheck", "translate", "writingsuggestions"
+    ]
+    and a.string_decoded = "";
+emit a suppress comments("attribute-empty-style") from "html/html-validate/html-validate-directives";
+
+match a: attribute {
+    parent e: "element" where e.qualified_name matches "^html:"
+} where a.static_name in [
+        "capture", "closedby", "crossorigin", "download",
+        "fetchpriority", "kind", "loading", "preload"
+    ]
     and a.string_decoded = ""
-    and (
-        a.static_name in ["autocorrect", "contenteditable", "hidden", "popover", "spellcheck", "translate", "writingsuggestions"]
-        or concat(concat(e.static_name, "@"), a.static_name) in @ELEMENT_OMIT_ATTRS
-    );
+    and concat(concat(e.static_name, "@"), a.static_name) in @ELEMENT_OMIT_ATTRS;
 emit a suppress comments("attribute-empty-style") from "html/html-validate/html-validate-directives";

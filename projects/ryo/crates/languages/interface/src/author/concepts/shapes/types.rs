@@ -6,8 +6,16 @@ use ryo_table::table::types::Position;
 use std::cell::OnceCell;
 
 /// Reusable per-file expression-shape index built lazily on first read after clearing.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ShapeIndex(pub(crate) OnceCell<RetainedKeyIndex<Position, ShapeWord>>);
+
+impl ShapeIndex {
+    /// Create an uninitialized expression-shape index.
+    #[must_use]
+    pub const fn empty() -> Self {
+        Self(OnceCell::new())
+    }
+}
 
 /// Shared read-only borrow of a complete expression-shape index.
 #[derive(Debug)]

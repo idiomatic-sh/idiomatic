@@ -6,7 +6,7 @@ use ryo_tree::tree_read::types::KindBits;
 
 #[test]
 fn retained_key_index_starts_empty_and_fresh() {
-    let mut index = RetainedKeyIndex::<Position, ShapeWord>::default();
+    let mut index = RetainedKeyIndex::<Position, ShapeWord>::empty();
     assert!(index.classes.is_empty(), "classes start empty");
     assert!(index.words.is_empty(), "words start empty");
     assert!(index.records.is_empty(), "records start empty");

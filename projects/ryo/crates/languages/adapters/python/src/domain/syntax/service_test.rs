@@ -30,7 +30,7 @@ fn subject((): Input) -> Value {
     let mut seen_bits = BTreeSet::new();
     for kind in types::kinds() {
         let bits = types::kind_bits(kind);
-        if types::kind_of(bits) != kind {
+        if types::kind_of(bits) != Ok(kind) {
             return format!("kind {kind:?} did not round-trip bits {bits:?}");
         }
         let name = <&str>::from(types::kind_name(kind));
@@ -55,7 +55,10 @@ fn check(service: &impl SyntaxServicePort) {
     let vocab = service.vocabulary();
     assert_eq!(vocab.roots, vec![NameText::from("module")]);
     assert_eq!(usize::from(vocab.node_kinds), Node::COUNT);
-    assert_eq!(vocab.kinds.0.len(), Node::COUNT + Token::COUNT + Extra::COUNT);
+    assert_eq!(
+        vocab.kinds.0.len(),
+        Node::COUNT + Token::COUNT + Extra::COUNT
+    );
     assert_eq!(vocab.fields.0.len(), Field::COUNT);
     assert_ne!(vocab.fixed.0.len(), 0);
     assert_ne!(vocab.grammar.len(), 0);

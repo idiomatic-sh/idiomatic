@@ -1,18 +1,17 @@
 match p: arg {
     annotation: ann: "bin-op" {
-        contains outside(subscript | call | list | tuple | set | dict) t1: name | attribute,
+        first contains outside(subscript | call | list | tuple | set | dict) t1: name | attribute where t1.qualified_name in ["builtins.int", "builtins.float", "builtins.complex"],
         contains outside(subscript | call | list | tuple | set | dict) t2: name | attribute
     },
     ancestor "function-def" | "async-function-def"
 } where ann.op = "|"
-  and t1.qualified_name in ["builtins.int", "builtins.float", "builtins.complex"]
   and t2.qualified_name in ["builtins.int", "builtins.float", "builtins.complex"]
   and t1.qualified_name != t2.qualified_name;
 emit ann suppress comments("PYI041") from "python/ruff/noqa-directives";
 
 match p: arg {
     annotation: ann: "bin-op" {
-        contains outside(subscript | call | list | tuple | set | dict) t1: name | attribute,
+        first contains outside(subscript | call | list | tuple | set | dict) t1: name | attribute where t1.qualified_name in ["builtins.int", "builtins.float", "builtins.complex"],
         contains outside(call | list | tuple | set | dict) subscript {
             value: uf: name | attribute where uf.qualified_name in ["typing.Union", "typing_extensions.Union"],
             slice: tuple {
@@ -22,7 +21,6 @@ match p: arg {
     },
     ancestor "function-def" | "async-function-def"
 } where ann.op = "|"
-  and t1.qualified_name in ["builtins.int", "builtins.float", "builtins.complex"]
   and t2.qualified_name in ["builtins.int", "builtins.float", "builtins.complex"]
   and t1.qualified_name != t2.qualified_name;
 emit ann suppress comments("PYI041") from "python/ruff/noqa-directives";
@@ -31,13 +29,12 @@ match p: arg {
     annotation: ann: subscript {
         value: uf: name | attribute,
         slice: tuple {
-            contains outside(subscript | call | list | tuple | set | dict) t1: name | attribute,
+            first contains outside(subscript | call | list | tuple | set | dict) t1: name | attribute where t1.qualified_name in ["builtins.int", "builtins.float", "builtins.complex"],
             contains outside(subscript | call | list | tuple | set | dict) t2: name | attribute
         }
     },
     ancestor "function-def" | "async-function-def"
 } where uf.qualified_name in ["typing.Union", "typing_extensions.Union"]
-  and t1.qualified_name in ["builtins.int", "builtins.float", "builtins.complex"]
   and t2.qualified_name in ["builtins.int", "builtins.float", "builtins.complex"]
   and t1.qualified_name != t2.qualified_name;
 emit ann suppress comments("PYI041") from "python/ruff/noqa-directives";
@@ -46,13 +43,12 @@ match p: arg {
     annotation: ann: subscript {
         value: uf: name | attribute,
         slice: b: "bin-op" {
-            contains outside(subscript | call | list | tuple | set | dict) t1: name | attribute,
+            first contains outside(subscript | call | list | tuple | set | dict) t1: name | attribute where t1.qualified_name in ["builtins.int", "builtins.float", "builtins.complex"],
             contains outside(subscript | call | list | tuple | set | dict) t2: name | attribute
         } where b.op = "|"
     },
     ancestor "function-def" | "async-function-def"
 } where uf.qualified_name in ["typing.Union", "typing_extensions.Union"]
-  and t1.qualified_name in ["builtins.int", "builtins.float", "builtins.complex"]
   and t2.qualified_name in ["builtins.int", "builtins.float", "builtins.complex"]
   and t1.qualified_name != t2.qualified_name;
 emit ann suppress comments("PYI041") from "python/ruff/noqa-directives";
@@ -63,7 +59,7 @@ match p: arg {
         contains inner: subscript {
             value: uf2: name | attribute,
             slice: tuple {
-                contains outside(subscript | call | list | tuple | set | dict) t1: name | attribute,
+                first contains outside(subscript | call | list | tuple | set | dict) t1: name | attribute where t1.qualified_name in ["builtins.int", "builtins.float", "builtins.complex"],
                 contains outside(subscript | call | list | tuple | set | dict) t2: name | attribute
             }
         }
@@ -71,7 +67,6 @@ match p: arg {
     ancestor "function-def" | "async-function-def"
 } where uf.qualified_name in ["typing.Union", "typing_extensions.Union"]
   and uf2.qualified_name in ["typing.Union", "typing_extensions.Union"]
-  and t1.qualified_name in ["builtins.int", "builtins.float", "builtins.complex"]
   and t2.qualified_name in ["builtins.int", "builtins.float", "builtins.complex"]
   and t1.qualified_name != t2.qualified_name;
 emit ann suppress comments("PYI041") from "python/ruff/noqa-directives";
@@ -82,7 +77,7 @@ match p: arg {
         contains inner: subscript {
             value: uf2: name | attribute,
             slice: b: "bin-op" {
-                contains outside(subscript | call | list | tuple | set | dict) t1: name | attribute,
+                first contains outside(subscript | call | list | tuple | set | dict) t1: name | attribute where t1.qualified_name in ["builtins.int", "builtins.float", "builtins.complex"],
                 contains outside(subscript | call | list | tuple | set | dict) t2: name | attribute
             } where b.op = "|"
         }
@@ -90,7 +85,6 @@ match p: arg {
     ancestor "function-def" | "async-function-def"
 } where uf.qualified_name in ["typing.Union", "typing_extensions.Union"]
   and uf2.qualified_name in ["typing.Union", "typing_extensions.Union"]
-  and t1.qualified_name in ["builtins.int", "builtins.float", "builtins.complex"]
   and t2.qualified_name in ["builtins.int", "builtins.float", "builtins.complex"]
   and t1.qualified_name != t2.qualified_name;
 emit ann suppress comments("PYI041") from "python/ruff/noqa-directives";
@@ -100,22 +94,19 @@ match fn: "function-def" | "async-function-def" {
         has attr: attribute {
             value: fref: name {
                 declaration disp: "function-def" | "async-function-def" {
-                    "decorator-list": element decorator { has sd: name | attribute }
-                }
+                    "decorator-list": element decorator { has sd: name | attribute where sd.qualified_name in ["functools.singledispatch", "functools.singledispatchmethod"] }
+                } where disp.binding_writes = 0
             },
             attr: a: element identifier where a.text = "register"
         }
     },
     args: arguments {
-        contains p: arg {
-            annotation: ann: _,
-            parent element "parameter-with-default" {
-                not exists after element "parameter-with-default"
-            }
+        first has element "parameter-with-default" {
+            not exists after element "parameter-with-default",
+            first has p: arg { annotation: ann: _ }
         }
     }
-} where sd.qualified_name in ["functools.singledispatch", "functools.singledispatchmethod"]
-  and disp.binding_writes = 0;
+};
 exclude ann;
 
 match fn: "function-def" | "async-function-def" {
@@ -123,24 +114,23 @@ match fn: "function-def" | "async-function-def" {
         has attr: attribute {
             value: fref: name {
                 declaration disp: "function-def" | "async-function-def" {
-                    "decorator-list": element decorator { has sd: name | attribute }
-                }
+                    "decorator-list": element decorator { has sd: name | attribute where sd.qualified_name in ["functools.singledispatch", "functools.singledispatchmethod"] }
+                } where disp.binding_writes = 0
             },
             attr: a: element identifier where a.text = "register"
         }
     },
     args: arguments {
-        has element "parameter-with-default" {
+        first has element "parameter-with-default" {
             not exists after element "parameter-with-default",
-            has p0: arg { not exists annotation: _ }
+            first has p0: arg { not exists annotation: _ }
         },
-        has element "parameter-with-default" {
+        first has element "parameter-with-default" {
             count(after element "parameter-with-default") = 1,
-            has p: arg { annotation: ann: _ }
+            first has p: arg { annotation: ann: _ }
         }
     }
-} where sd.qualified_name in ["functools.singledispatch", "functools.singledispatchmethod"]
-  and disp.binding_writes = 0;
+};
 exclude ann;
 
 match fn: "function-def" | "async-function-def" {
@@ -151,8 +141,8 @@ match fn: "function-def" | "async-function-def" {
                     declaration cls: "class-def" {
                         body: disp: "function-def" | "async-function-def" {
                             name: dname: element identifier,
-                            "decorator-list": element decorator { has sd: name | attribute }
-                        }
+                            "decorator-list": element decorator { has sd: name | attribute where sd.qualified_name in ["functools.singledispatch", "functools.singledispatchmethod"] }
+                        } where disp.binding_writes = 0
                     }
                 },
                 attr: mname: element identifier
@@ -161,16 +151,12 @@ match fn: "function-def" | "async-function-def" {
         }
     },
     args: arguments {
-        contains p: arg {
-            annotation: ann: _,
-            parent element "parameter-with-default" {
-                not exists after element "parameter-with-default"
-            }
+        first has element "parameter-with-default" {
+            not exists after element "parameter-with-default",
+            first has p: arg { annotation: ann: _ }
         }
     }
-} where sd.qualified_name in ["functools.singledispatch", "functools.singledispatchmethod"]
-  and mname.text = dname.text
-  and disp.binding_writes = 0;
+} where mname.text = dname.text;
 exclude ann;
 
 match fn: "function-def" | "async-function-def" {
@@ -184,8 +170,8 @@ match fn: "function-def" | "async-function-def" {
                                 name: iname: element identifier,
                                 body: disp: "function-def" | "async-function-def" {
                                     name: dname: element identifier,
-                                    "decorator-list": element decorator { has sd: name | attribute }
-                                }
+                                    "decorator-list": element decorator { has sd: name | attribute where sd.qualified_name in ["functools.singledispatch", "functools.singledispatchmethod"] }
+                                } where disp.binding_writes = 0
                             }
                         }
                     },
@@ -197,15 +183,11 @@ match fn: "function-def" | "async-function-def" {
         }
     },
     args: arguments {
-        contains p: arg {
-            annotation: ann: _,
-            parent element "parameter-with-default" {
-                not exists after element "parameter-with-default"
-            }
+        first has element "parameter-with-default" {
+            not exists after element "parameter-with-default",
+            first has p: arg { annotation: ann: _ }
         }
     }
-} where sd.qualified_name in ["functools.singledispatch", "functools.singledispatchmethod"]
-  and mid.text = iname.text
-  and mname.text = dname.text
-  and disp.binding_writes = 0;
+} where mid.text = iname.text
+  and mname.text = dname.text;
 exclude ann;

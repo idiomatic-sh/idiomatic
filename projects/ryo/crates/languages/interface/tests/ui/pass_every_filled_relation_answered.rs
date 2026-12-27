@@ -99,12 +99,13 @@ impl Fillers for CompleteLanguage {
         let item = FunctionItem {
             instruments: self.instruments().clone(),
         };
-        FillDispatch::filled(
-            &mut ryo_language::fills!(@bind &item,rows),
-            file,
-            words,
-            demand,
-        )
+        let mut bound = ryo_language::fills!(@bind &item,rows);
+        match demand {
+            Demand::Columns(_) | Demand::Exists => {
+                FillDispatch::fill_all(&mut bound, file, words)
+            }
+            Demand::Key { .. } => FillDispatch::fill_for_key(&mut bound, file, words),
+        }
     }
 
     fn completeness(&self, _: &Self::File<'_>) -> FileCompleteness {
@@ -142,7 +143,7 @@ impl Fillers for CompleteLanguage {
     }
 
     fn vocabulary(&self) -> WalkVocabulary {
-        WalkVocabulary::default()
+        WalkVocabulary::empty()
     }
 }
 
@@ -251,7 +252,7 @@ impl ProjectUseCase for CompleteLanguage {
     }
 
     fn resolve(&self, _: &ProjectRequest<'_>) -> Result<Resolved<Self::Derived>, ProjectError> {
-        Ok(Resolved::default())
+        Ok(Resolved::empty())
     }
 
     ryo_relations::each_relation!(no_manifests);

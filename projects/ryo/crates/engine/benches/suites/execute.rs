@@ -5,11 +5,16 @@ use ryo_engine::execute::interface::ExecuteServicePort;
 use ryo_engine::execute::types::{FileHits, FileInput};
 use ryo_language::author::types::ByteSlice;
 use ryo_language::connection::errors::WalkError;
-use ryo_language::{ByteSpan, KindBits, NameText, Offset};
+use ryo_language::walk::concepts::syntax_tree_provider::interface::{
+    MultiValuedFields, ProviderCapabilities, RawNameNormalization, SyntaxPropertyMask,
+};
+use ryo_language::{ByteSpan, KindBits, NameText, Offset, SyntaxAcceptance};
+use ryo_operators::compare::schema::{ExtractProgram, ExtractedRow};
 use ryo_operators::direct_match::concepts::compiler::interface::CompilerServicePort as _;
 use ryo_operators::direct_match::interface::DirectMatchServicePort;
 use ryo_operators::direct_match::schema::{
-    DirectHit, DirectProgram, ExecutionProfile, FileContext, NodeIdentity, RuleOrdinal,
+    DirectHit, DirectProgram, ExecutionProfile, ExtractPlan, FileContext, FileExecutionOutcome,
+    NodeIdentity, ProfileSink, RuleOrdinal,
 };
 use ryo_operators::direct_walk::schema::WalkAction;
 use ryo_replay::{Capture, OperationId, OracleChecks, Preparation, ReplayCase, ReplayError};
@@ -22,12 +27,17 @@ pub(crate) struct ReplayMatcher {
 }
 
 /// Build an empty compiled program for engine replay composition.
-pub(crate) fn empty_program() -> DirectProgram {
+pub(crate) fn empty_program() -> Result<DirectProgram, ReplayError> {
     let compiler = ryo_operators::direct_match::concepts::compiler::factory::new(Off);
-    match compiler.compile(&[], &[]) {
-        Ok(program) => program,
-        Err(err) => panic!("empty pack failed to compile: {err}"),
-    }
+    let caps = ProviderCapabilities {
+        supported_properties: SyntaxPropertyMask::ALL,
+        token_properties: SyntaxPropertyMask::ALL,
+        static_name_raw_bytes: RawNameNormalization::Normalized,
+        multi_valued_fields: MultiValuedFields::EMPTY,
+    };
+    compiler
+        .compile_with_capabilities(&[], caps, &[])
+        .map_err(|err| ReplayError::new(format!("empty pack failed to compile: {err}")))
 }
 
 /// Construct the deterministic replay matcher.
@@ -93,6 +103,41 @@ impl DirectMatchServicePort for ReplayMatcher {
         }
         Ok(vec![self.hit])
     }
+
+    fn extract_rows(
+        &mut self,
+        _program: &ExtractProgram,
+        _file: FileContext<'_>,
+        source: ByteSlice<'_>,
+        _out: &mut Vec<ExtractedRow>,
+    ) -> Result<(), WalkError> {
+        if <&[u8]>::from(source).is_empty() {
+            return Err(WalkError::Rejected);
+        }
+        Ok(())
+    }
+
+    fn execute_and_extract(
+        &mut self,
+        _program: &DirectProgram,
+        _extract: ExtractPlan<'_>,
+        _file: FileContext<'_>,
+        source: ByteSlice<'_>,
+        profile: ProfileSink<'_>,
+        _rows_out: &mut Vec<ExtractedRow>,
+    ) -> Result<FileExecutionOutcome, WalkError> {
+        if let ProfileSink::Profiled(prof) = profile {
+            prof.files_seen.0 += 1;
+        }
+        if <&[u8]>::from(source).is_empty() {
+            return Err(WalkError::Rejected);
+        }
+        Ok(FileExecutionOutcome {
+            acceptance: SyntaxAcceptance::Accepted,
+            hits: vec![self.hit],
+            diagnostics: Vec::new(),
+        })
+    }
 }
 
 /// Replay case covering `new_profile`, `execute`, and `execute_profiled`.
@@ -114,7 +159,7 @@ impl<I: Instruments, W: ExecuteServicePort + 'static> ReplayCase<I, W> for Execu
 
     fn prepare(
         capture: &Capture,
-        worker: W,
+        kit: W,
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
         let expected_bytes = capture.file("answer.txt")?;
         let expected_text = str::from_utf8(expected_bytes)
@@ -123,9 +168,12 @@ impl<I: Instruments, W: ExecuteServicePort + 'static> ReplayCase<I, W> for Execu
             .trim()
             .parse()
             .map_err(|err| ReplayError::new(format!("invalid expected count: {err}")))?;
-        let profile = worker.new_profile();
+        let profile = kit.new_profile();
         Ok(Preparation {
-            prepared: PreparedExecute { worker, profile },
+            prepared: PreparedExecute {
+                worker: kit,
+                profile,
+            },
             expected,
         })
     }
@@ -154,7 +202,9 @@ impl<I: Instruments, W: ExecuteServicePort + 'static> ReplayCase<I, W> for Execu
             if actual == *expected {
                 Ok(())
             } else {
-                Err(ReplayError::new(format!("expected {expected}, got {actual}")))
+                Err(ReplayError::new(format!(
+                    "expected {expected}, got {actual}"
+                )))
             },
         );
     }

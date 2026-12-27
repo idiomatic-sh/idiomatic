@@ -83,7 +83,7 @@ fn write_sample_graph(builder: &mut TableBuilder<'_>) -> [BlockNumber; 3] {
 
 #[test]
 fn blocks_are_numbered_from_zero_in_the_order_given() {
-    let (mut elements, mut symbols) = (Elements::default(), Symbols::default());
+    let (mut elements, mut symbols) = (Elements::empty(), Symbols::empty());
     let mut builder = author_fixture::writer(Off).table_builder(
         &mut elements,
         &mut symbols,
@@ -118,7 +118,7 @@ fn blocks_are_numbered_from_zero_in_the_order_given() {
 
 #[test]
 fn the_next_file_sees_none_of_the_last_files_graph() {
-    let (mut elements, mut symbols) = (Elements::default(), Symbols::default());
+    let (mut elements, mut symbols) = (Elements::empty(), Symbols::empty());
     {
         let mut builder = author_fixture::writer(Off).table_builder(
             &mut elements,

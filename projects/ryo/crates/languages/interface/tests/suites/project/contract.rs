@@ -150,8 +150,8 @@ fn project_refused_and_readable_manifests_across_languages() {
     );
     let root = RootPath::from("/repo".to_owned());
     let scope = ProjectSearchScope::Undeclared;
-    let inventory = GivenProjectInventory::default();
-    let observed = ObservedEntries::default();
+    let inventory = GivenProjectInventory::empty();
+    let observed = ObservedEntries::empty();
     let manifests = mixed_manifests();
     let files = [
         FilePath::from("a.fx".to_owned()),
@@ -183,8 +183,8 @@ fn project_refused_and_readable_manifests_across_languages() {
         "project_entries sorts and deduplicates entries across languages",
     );
 
-    let mut symbols = Symbols::default();
-    let mut rows = ProjectFileRows::default();
+    let mut symbols = Symbols::empty();
+    let mut rows = ProjectFileRows::empty();
     let answer = port
         .project(&to_read, &mut symbols, &mut rows)
         .expect("project succeeds with one refused manifest and two readable manifests");
@@ -199,8 +199,8 @@ fn project_rejects_conflicting_and_unlisted_receipts() {
     let kit = PointLog::default();
     let root = RootPath::from("/repo".to_owned());
     let scope = ProjectSearchScope::Undeclared;
-    let inventory = GivenProjectInventory::default();
-    let observed = ObservedEntries::default();
+    let inventory = GivenProjectInventory::empty();
+    let observed = ObservedEntries::empty();
     let to_read = ProjectToRead {
         root: &root,
         repository: Repository::Given,
@@ -212,8 +212,8 @@ fn project_rejects_conflicting_and_unlisted_receipts() {
         notes: &[],
         wanted: &[Relation::WorkspaceMember],
     };
-    let mut symbols = Symbols::default();
-    let mut rows = ProjectFileRows::default();
+    let mut symbols = Symbols::empty();
+    let mut rows = ProjectFileRows::empty();
 
     let lang_a = crate::subject::link!(
         "a",
@@ -257,7 +257,7 @@ fn project_rejects_conflicting_and_unlisted_receipts() {
         }
         other => panic!("expected conflicting unlisted manifest error, got {other:?}"),
     }
-    assert_eq!(rows, ProjectFileRows::default());
+    assert_eq!(rows, ProjectFileRows::empty());
 
     let receipt_lang = crate::subject::link!(
         "tamper",
@@ -288,7 +288,7 @@ fn project_rejects_conflicting_and_unlisted_receipts() {
         }
         other => panic!("expected observation receipt error, got {other:?}"),
     }
-    assert_eq!(rows, ProjectFileRows::default());
+    assert_eq!(rows, ProjectFileRows::empty());
 }
 
 #[test]
@@ -296,8 +296,8 @@ fn project_errors_discard_buffered_rows() {
     let kit = PointLog::default();
     let root = RootPath::from("/repo".to_owned());
     let scope = ProjectSearchScope::Undeclared;
-    let inventory = GivenProjectInventory::default();
-    let observed = ObservedEntries::default();
+    let inventory = GivenProjectInventory::empty();
+    let observed = ObservedEntries::empty();
     let to_read = ProjectToRead {
         root: &root,
         repository: Repository::Given,
@@ -309,8 +309,8 @@ fn project_errors_discard_buffered_rows() {
         notes: &[],
         wanted: &[Relation::WorkspaceMember],
     };
-    let mut symbols = Symbols::default();
-    let mut rows = ProjectFileRows::default();
+    let mut symbols = Symbols::empty();
+    let mut rows = ProjectFileRows::empty();
 
     let err_lang = crate::subject::link!(
         "failing",
@@ -338,5 +338,5 @@ fn project_errors_discard_buffered_rows() {
         }
         other => panic!("expected manifest error, got {other:?}"),
     }
-    assert_eq!(rows, ProjectFileRows::default());
+    assert_eq!(rows, ProjectFileRows::empty());
 }

@@ -3,9 +3,11 @@
 use crate::author::types::ByteSlice;
 use crate::connection::concepts::vocabulary::types::WalkVocabulary;
 use crate::connection::errors::WalkError;
-use crate::walk::concepts::syntax_tree::schema::FlowDemand;
 use crate::walk::concepts::tree_consumer::interface::TreeConsumerServicePort;
-use crate::{NameText, SyntaxAcceptance, TokenDemand};
+use crate::{NameText, SyntaxAcceptance};
+pub use ryo_relations::description::types::{
+    MultiValuedFields, ProviderCapabilities, RawNameNormalization, SyntaxPropertyMask,
+};
 
 /// Language parser that lends a zero-copy native tree within its storage scope.
 pub trait SyntaxTreeProviderServicePort: Sized {
@@ -18,6 +20,13 @@ pub trait SyntaxTreeProviderServicePort: Sized {
     /// Static grammar vocabulary (kinds, fields, fixed names, and production closures).
     fn grammar(&self) -> WalkVocabulary;
 
+    /// Immutable provider capability contract validated at pack compilation time.
+    fn capabilities(&self) -> ProviderCapabilities;
+
+    /// Behavioral identity digest string (parser dialect/version/settings) hashed into
+    /// warm-cache fingerprints so differently configured providers never collide.
+    fn provider_identity(&self) -> String;
+
     /// Borrowed session binding this provider, one consumer, and worker storage.
     type Session<'a, C: TreeConsumerServicePort + 'a>: SyntaxTreeSessionServicePort
         + From<(&'a Self, &'a mut C, &'a mut Self::Storage)>
@@ -27,8 +36,11 @@ pub trait SyntaxTreeProviderServicePort: Sized {
 
 /// Bound parser session accepting only per-file call data.
 pub trait SyntaxTreeSessionServicePort {
-    /// Parse `source` once with the requested `demand` and lend the native tree
-    /// to the bound consumer before releasing temporary parse state.
+    /// Parse `source` once and lend the native tree to the bound consumer before
+    /// releasing temporary parse state.
+    ///
+    /// All secondary indices (lexical tokens, comments, semantic/binding/flow tables)
+    /// must remain strictly pull-based and lazy on demand.
     ///
     /// # Errors
     /// Propagates encoding, parser, or consumer failures.
@@ -36,7 +48,5 @@ pub trait SyntaxTreeSessionServicePort {
         &mut self,
         file: NameText<'_>,
         source: ByteSlice<'_>,
-        demand: TokenDemand,
-        flow: FlowDemand,
     ) -> Result<SyntaxAcceptance, WalkError>;
 }

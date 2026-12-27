@@ -52,7 +52,7 @@ match lp: for | "async-for" {
         contains expr {
             value: call {
                 func: attribute {
-                    value: recv: name,
+                    value: recv: name where recv.static_name = arg.static_name,
                     attr: m: element identifier where m.text in [
                         "append", "insert", "extend", "remove", "pop", "clear", "reverse", "sort"
                     ]
@@ -60,7 +60,7 @@ match lp: for | "async-for" {
             }
         }
     }
-} where arg.field_index = 0 and recv.static_name = arg.static_name;
+} where arg.field_index = 0;
 exclude c;
 
 match lp: for | "async-for" {
@@ -71,14 +71,14 @@ match lp: for | "async-for" {
     body: expr {
         value: call {
             func: attribute {
-                value: recv: name,
+                value: recv: name where recv.static_name = arg.static_name,
                 attr: m: element identifier where m.text in [
                     "append", "insert", "extend", "remove", "pop", "clear", "reverse", "sort"
                 ]
             }
         }
     }
-} where arg.field_index = 0 and recv.static_name = arg.static_name;
+} where arg.field_index = 0;
 exclude c;
 
 match lp: for | "async-for" {
@@ -87,9 +87,9 @@ match lp: for | "async-for" {
         contains outside(call) arg: name { parent element "call-arguments" }
     },
     body: _ {
-        contains "aug-assign" { target: recv: name }
+        contains "aug-assign" { target: recv: name where recv.static_name = arg.static_name }
     }
-} where arg.field_index = 0 and recv.static_name = arg.static_name;
+} where arg.field_index = 0;
 exclude c;
 
 match lp: for | "async-for" {
@@ -97,8 +97,8 @@ match lp: for | "async-for" {
         func: f: name | attribute where f.qualified_name = "builtins.list",
         contains outside(call) arg: name { parent element "call-arguments" }
     },
-    body: "aug-assign" { target: recv: name }
-} where arg.field_index = 0 and recv.static_name = arg.static_name;
+    body: "aug-assign" { target: recv: name where recv.static_name = arg.static_name }
+} where arg.field_index = 0;
 exclude c;
 
 match lp: for | "async-for" {
@@ -167,9 +167,9 @@ match lp: for | "async-for" {
         contains outside(call) arg: name { parent element "call-arguments" }
     },
     contains assign | delete {
-        targets: subscript { value: recv: name }
+        targets: subscript { value: recv: name where recv.static_name = arg.static_name }
     }
-} where arg.field_index = 0 and recv.static_name = arg.static_name;
+} where arg.field_index = 0;
 exclude c;
 
 match lp: for | "async-for" {
@@ -178,7 +178,7 @@ match lp: for | "async-for" {
         contains outside(call) arg: name { parent element "call-arguments" }
     },
     contains "ann-assign" {
-        target: subscript { value: recv: name }
+        target: subscript { value: recv: name where recv.static_name = arg.static_name }
     }
-} where arg.field_index = 0 and recv.static_name = arg.static_name;
+} where arg.field_index = 0;
 exclude c;

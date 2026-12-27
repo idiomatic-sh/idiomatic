@@ -7,7 +7,7 @@ use super::lower_expr;
 use super::lower_query::{self, QueryLowerer};
 use crate::domain::fields::types::Role;
 use crate::domain::nodes::types::Node;
-use ryo_language::walk::concepts::syntax_tree::schema::NodeOperator;
+use ryo_language::walk::concepts::syntax_tree::schema::{KindMask, NodeOperator};
 use ryo_language::{ByteSpan, Offset};
 use sqlparser::ast::{
     AlterTable, CreateTable, CreateView, Delete, FromTable, Insert, Spanned as _, Statement,
@@ -20,11 +20,12 @@ pub(in super::super) fn lower_script(
     source: SqlSource<'_>,
     bom: Offset,
     storage: &mut SqlStorage,
-) {
+) -> KindMask {
     let mut ctx = LowerCtx {
         source,
         bom,
         storage,
+        present_nodes: KindMask::EMPTY,
     };
     let script_span = ByteSpan {
         start: Offset::from(0_u32),
@@ -42,6 +43,7 @@ pub(in super::super) fn lower_script(
         let child = lower_statement(&mut ctx, stmt);
         ctx.attach_child(root, child);
     }
+    ctx.present_nodes
 }
 
 /// Lower one top-level `Statement`.

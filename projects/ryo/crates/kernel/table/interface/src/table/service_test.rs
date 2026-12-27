@@ -19,7 +19,7 @@ fn a_word_map_answers_base_own_reserved_and_absent_words() {
     let service = crate::factory::new(
         Off,
         crate::row_key::factory::new(Off),
-        crate::row_lookup::factory::new(Off, IndexSpare::default()),
+        crate::row_lookup::factory::new(Off, IndexSpare::empty()),
     );
     let absent = CellWord::from(999);
     let mut reserved = service.reserved_words(absent);
@@ -60,7 +60,7 @@ fn a_column_past_the_row_is_refused() {
     let service = crate::factory::new(
         Off,
         crate::row_key::factory::new(Off),
-        crate::row_lookup::factory::new(Off, IndexSpare::default()),
+        crate::row_lookup::factory::new(Off, IndexSpare::empty()),
     );
     let shape = Shape::from(vec![ShapeColumn {
         name: "b".to_owned().into(),
@@ -89,13 +89,13 @@ fn column_translation_preserves_duplicate_words_and_skips_empty_work() {
     let service = crate::factory::new(
         Off,
         crate::row_key::factory::new(Off),
-        crate::row_lookup::factory::new(Off, IndexSpare::default()),
+        crate::row_lookup::factory::new(Off, IndexSpare::empty()),
     );
     let recorder = Recorder::default();
     let translator = crate::factory::new(
         recorder.clone(),
         crate::row_key::factory::new(Off),
-        crate::row_lookup::factory::new(Off, IndexSpare::default()),
+        crate::row_lookup::factory::new(Off, IndexSpare::empty()),
     );
     let map = service.word_map(
         WordRenumbering(&[Half::from(7)]),
@@ -121,7 +121,7 @@ fn oversized_absent_word_is_refused() {
     let service = crate::factory::new(
         Off,
         crate::row_key::factory::new(Off),
-        crate::row_lookup::factory::new(Off, IndexSpare::default()),
+        crate::row_lookup::factory::new(Off, IndexSpare::empty()),
     );
     let _reserved = service.reserved_words(CellWord::from(1_u64 << 32_u32));
 }
@@ -132,7 +132,7 @@ fn oversized_reserved_file_word_is_refused() {
     let service = crate::factory::new(
         Off,
         crate::row_key::factory::new(Off),
-        crate::row_lookup::factory::new(Off, IndexSpare::default()),
+        crate::row_lookup::factory::new(Off, IndexSpare::empty()),
     );
     let mut reserved = service.reserved_words(0.into());
     service.reserve(&mut reserved, CellWord::from(1_u64 << 32_u32), 1.into());
@@ -144,7 +144,7 @@ fn oversized_reserved_run_word_is_refused() {
     let service = crate::factory::new(
         Off,
         crate::row_key::factory::new(Off),
-        crate::row_lookup::factory::new(Off, IndexSpare::default()),
+        crate::row_lookup::factory::new(Off, IndexSpare::empty()),
     );
     let mut reserved = service.reserved_words(0.into());
     service.reserve(&mut reserved, 0.into(), CellWord::from(1_u64 << 32_u32));
@@ -156,7 +156,7 @@ fn oversized_owned_word_is_refused() {
     let service = crate::factory::new(
         Off,
         crate::row_key::factory::new(Off),
-        crate::row_lookup::factory::new(Off, IndexSpare::default()),
+        crate::row_lookup::factory::new(Off, IndexSpare::empty()),
     );
     let mut map = service.word_map(WordRenumbering(&[]), service.reserved_words(0.into()));
     service.own(&mut map, 0.into(), CellWord::from(1_u64 << 32_u32));
@@ -167,7 +167,7 @@ fn overflowing_dictionary_ids_never_alias_an_existing_or_absent_slot() {
     let service = crate::factory::new(
         Off,
         crate::row_key::factory::new(Off),
-        crate::row_lookup::factory::new(Off, IndexSpare::default()),
+        crate::row_lookup::factory::new(Off, IndexSpare::empty()),
     );
 
     let overflow = CellWord::from(1_u64 << 32_u32);
@@ -266,8 +266,8 @@ fn check(service: impl TableServicePort, second: impl TableServicePort) {
         service.row_key().first_rows(
             [[1, 1].map(CellWord::from).into_iter()].into_iter(),
             2.into(),
-            &mut RowBuffer::default(),
-            &mut RowBuffer::default()
+            &mut RowBuffer::empty(),
+            &mut RowBuffer::empty()
         ),
         1.into()
     );
@@ -282,12 +282,12 @@ fn selects_the_configured_worker_operations() {
         super::factory::new(
             Off,
             crate::row_key::factory::new(Off),
-            crate::row_lookup::factory::new(Off, IndexSpare::default()),
+            crate::row_lookup::factory::new(Off, IndexSpare::empty()),
         ),
         super::factory::new(
             Off,
             crate::row_key::factory::new(Off),
-            crate::row_lookup::factory::new(Off, IndexSpare::default()),
+            crate::row_lookup::factory::new(Off, IndexSpare::empty()),
         ),
     );
 }
@@ -299,15 +299,15 @@ fn configured_children_keep_independent_recorders() {
     let service = super::factory::new(
         Off,
         crate::row_key::factory::new(keys.clone()),
-        crate::row_lookup::factory::new(indexes.clone(), IndexSpare::default()),
+        crate::row_lookup::factory::new(indexes.clone(), IndexSpare::empty()),
     );
     let input = [2, 7, 2];
-    let mut kept = RowBuffer::default();
+    let mut kept = RowBuffer::empty();
     assert_eq!(
         service.clone().row_key().first_rows(
             [input.map(CellWord::from).into_iter()].into_iter(),
             3.into(),
-            &mut RowBuffer::default(),
+            &mut RowBuffer::empty(),
             &mut kept
         ),
         2.into()

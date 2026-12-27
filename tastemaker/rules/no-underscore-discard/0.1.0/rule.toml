@@ -1,0 +1,151 @@
+description = "Forbid unused `_ident` / `__` bindings/parameters and `let _ = ...` / `let (_) = ...` / `_ = ...` value discards in production Rust."
+why = "Prefixing unused bindings, fields, or parameters with `_` (including `__`) or discarding values via `let _ = ...`, `let (_) = ...`, or `_ = ...` silently hides unused collaborators, dropped `Result` errors, and dead parameters instead of handling or removing them explicitly. Skips `#[cfg(test)]`/`#[test]`/`#[bench]` scopes and internal `macro_rules! __*` names."
+
+query = '''
+let tree = project(from="syntax-tree", columns=["id", "kind", "text", "file", "span"]);
+let idents = select id, file, span, text from tree where kind = "ident";
+let names = select id from tree where kind = "name";
+let name-idents = axis(from=names, relation="syntax-child", direction=child, domain=idents);
+let bound-idents = select r.id as id, r.file as file, r.span as span, r.text as text, l.id as name_id from name-idents as l join idents as r on l.related = r.id;
+let prefixed-all = select id, file, span from bound-idents where starts_with(text, "_");
+
+let macro-rules = select id from tree where kind = "macro-rules";
+let macro-names = axis(from=macro-rules, relation="syntax-child", direction=child, domain=names);
+let macro-double-under = select b.id as id from bound-idents as b join macro-names as m on b.name_id = m.related where starts_with(b.text, "__");
+let single-under = select id from bound-idents where text = "_";
+let excluded-under = union(left=macro-double-under, right=single-under);
+let bad-prefixed = antijoin(left=prefixed-all, right=excluded-under, left-on=["id"], right-on=["id"]);
+
+let let-stmts = select id from tree where kind = "let-stmt";
+let wild-pats = select id, file, span from tree where kind = "wildcard-pat";
+let let-wilds = axis(from=let-stmts, relation="syntax-child", direction=child, domain=wild-pats);
+let bad-direct-discards = select r.id as id, r.file as file, r.span as span from let-wilds as l join wild-pats as r on l.related = r.id;
+
+let paren-pats = select id from tree where kind = "paren-pat";
+let let-parens = axis(from=let-stmts, relation="syntax-child", direction=child, domain=paren-pats);
+let let-paren-nodes = select related as id from let-parens;
+let paren-wilds = axis(from=let-paren-nodes, relation="syntax-child", direction=descendant, domain=wild-pats);
+let destructuring-pats = select id from tree where kind = "tuple-pat" or kind = "tuple-struct-pat" or kind = "record-pat" or kind = "slice-pat";
+let nested-destructuring = axis(from=destructuring-pats, relation="syntax-child", direction=descendant, domain=wild-pats);
+let bad-paren-wild-ids = antijoin(left=paren-wilds, right=nested-destructuring, left-on=["related"], right-on=["related"]);
+let bad-paren-discards = select r.id as id, r.file as file, r.span as span from bad-paren-wild-ids as l join wild-pats as r on l.related = r.id;
+
+let bin-exprs = select id from tree where kind = "bin-expr";
+let underscore-exprs = select id, file, span from tree where kind = "underscore-expr";
+let assign-discards = axis(from=bin-exprs, relation="syntax-child", direction=child, domain=underscore-exprs);
+let bad-assign-discards = select r.id as id, r.file as file, r.span as span from assign-discards as l join underscore-exprs as r on l.related = r.id;
+
+let bad-discards-0 = union(left=bad-direct-discards, right=bad-paren-discards);
+let bad-discards = union(left=bad-discards-0, right=bad-assign-discards);
+let candidates = union(left=bad-prefixed, right=bad-discards);
+
+let cfg-metas = select id from tree where kind = "cfg-meta";
+let attributes = select l.id as id, r.parent as attribute from cfg-metas as l join "syntax-child" as r on l.id = r.child;
+let metas = select l.id as id, r.parent as owner from attributes as l join "syntax-child" as r on l.attribute = r.child;
+let cfg-parts = select id, kind from tree where kind = "cfg-composite" or kind = "cfg-atom";
+let cfg-edges = select l.id as id, l.kind as kind, r.child as child from cfg-parts as l join "syntax-child" as r on l.id = r.parent;
+let cfg-terms = select l.id as id, l.kind as kind, r.text as word from cfg-edges as l join tree as r on l.child = r.id;
+let cfg-tests = select id from cfg-terms where kind = "cfg-atom" and word = "test";
+let cfg-not = select id from cfg-terms where kind = "cfg-composite" and word = "not";
+let cfg-any = select id from cfg-terms where kind = "cfg-composite" and word = "any";
+let cfg-args = select l.id as id, r.id as arg from cfg-edges as l join cfg-parts as r on l.child = r.id;
+let cfg-many = select l.id as id from cfg-args as l join cfg-args as r on l.id = r.id where l.arg != r.arg;
+let cfg-choice = select l.id as id from cfg-any as l join cfg-many as r on l.id = r.id;
+let cfg-optional = union(left=cfg-not, right=cfg-choice);
+let cfg-all = select id from cfg-terms where kind = "cfg-composite" and word = "all";
+let conjunctions = select a.arg as src, a.id as dst from cfg-args as a join cfg-all as c on a.id = c.id;
+let ancestors = closure(edges=conjunctions, source="src", destination="dst");
+let required-all = select a.dst as id from ancestors as a join cfg-tests as t on a.src = t.id;
+let required = union(left=cfg-tests, right=required-all);
+let branches = select a.id as id, a.arg as arg from cfg-args as a join cfg-choice as c on a.id = c.id;
+let optional-branches = antijoin(left=branches, right=required, left-on=["arg"], right-on=["id"]);
+let guaranteed = antijoin(left=cfg-choice, right=optional-branches, left-on=["id"], right-on=["id"]);
+let proofs = union(left=cfg-tests, right=guaranteed);
+let optional-tests = axis(from=cfg-optional, relation="syntax-child", direction=descendant, domain=proofs);
+let mandatory-tests = antijoin(left=proofs, right=optional-tests, left-on=["id"], right-on=["related"]);
+let cfg-roots = select id from metas;
+let cfg-gated = axis(from=cfg-roots, relation="syntax-child", direction=descendant, domain=mandatory-tests);
+let test-only = select l.owner as id from metas as l join cfg-gated as r on l.id = r.id;
+let test-paths = select id from "attribute-path" where glob_any(name, "{test,bench,*::test}");
+let test-meta = select e.parent as id from test-paths as p join "syntax-child" as e on p.id = e.child;
+let attrs = select e.parent as id from test-meta as m join "syntax-child" as e on m.id = e.child;
+let marked = select e.parent as id from attrs as a join "syntax-child" as e on a.id = e.child where e.field = "attrs";
+let tests = union(left=test-only, right=marked);
+let in-test = axis(from=candidates, relation="syntax-child", direction=nearest-ancestor, domain=tests);
+let found = antijoin(left=candidates, right=in-test, left-on=["id"], right-on=["id"]);
+emit found subject file key(span);
+'''
+
+[diagnostic]
+primary = "span"
+message = "Unused `_ident`/`__` binding or wildcard value discard is forbidden in production Rust"
+help = "Use or remove unused bindings, fields, and parameters; handle `Result`/`Option` return values explicitly, or call `drop(value)` when intentionally releasing a value."
+
+[given]
+include = ["**/*.rs"]
+
+[[scenarios]]
+id = "explicit-bindings-and-drop-pass"
+scenario = "Explicit named bindings, `drop(value)`, tuple destructuring with a kept element, loop/match wildcards, internal `macro_rules! __*` names, and inline `#[cfg(test)]` blocks pass."
+given.files."src/service.rs" = '''
+macro_rules! __internal_helper {
+    () => {};
+}
+
+pub fn run(value: usize) -> usize {
+    __internal_helper!();
+    let (kept, _) = (value + 1, value + 2);
+    drop(kept);
+    for _ in 0..value {
+        match value {
+            0 => return 0,
+            _ => {}
+        }
+    }
+    value
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn check() {
+        let _ignored = 1usize;
+        let __ = _ignored;
+        let _ = _ignored;
+        _ = _ignored;
+    }
+}
+'''
+
+[[scenarios]]
+id = "prefixed-and-double-underscore-bindings-rejected"
+scenario = "Prefixing unused parameters or local bindings with `_` or `__` fails."
+given.files."src/service.rs" = '''
+pub fn run(_unused: usize, __also_unused: usize) -> usize {
+    let _dead = 1usize;
+    let __ = 2usize;
+    0
+}
+'''
+then.findings = [
+  { path = "src/service.rs", line = 1 },
+  { path = "src/service.rs", line = 1 },
+  { path = "src/service.rs", line = 2 },
+  { path = "src/service.rs", line = 3 },
+]
+
+[[scenarios]]
+id = "wildcard-discards-rejected"
+scenario = "Discarding return values via `let _ = ...`, `let (_) = ...`, or `_ = ...` fails."
+given.files."src/service.rs" = '''
+pub fn run(mut v: Vec<usize>) {
+    let _ = v.pop();
+    let (_) = v.pop();
+    _ = v.pop();
+}
+'''
+then.findings = [
+  { path = "src/service.rs", line = 2 },
+  { path = "src/service.rs", line = 3 },
+  { path = "src/service.rs", line = 4 },
+]

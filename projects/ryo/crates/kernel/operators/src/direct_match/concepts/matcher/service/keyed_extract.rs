@@ -1,196 +1,373 @@
-//! Sibling key hashing, owned key extraction, and bucket insertion helpers.
+//! Sibling key hashing, owned key extraction, and bucket insertion helpers (zero wildcard keys).
 
-use super::MatcherSessionService;
-use super::local;
 use super::super::constants::{
-    KEY_LIT_DOUBLE, KEY_LIT_INT, KEY_TAG_BYTES, KEY_TAG_EXPR, KEY_TAG_NUM, KEY_TAG_TEXT,
+    KEY_TAG_BYTES, KEY_TAG_EXPR, KEY_TAG_FLOAT, KEY_TAG_NUM, KEY_TAG_TEXT,
 };
 use super::super::interface::MatcherServicePort;
 use super::super::types::{
-    DoubleBits, EdgeKeyOwned, ExactKeyLiteral, HashedKey, KeyBytes, KeyHash, KeyNum, MatchKeyProbe,
-    MatchKeyText, SiblingBucket, SiblingKeyIndex,
+    EdgeKeyOwned, FloatKeyText, HashedKey, KeyBytes, KeyHash, KeyNum, MatchKeyProbe, SiblingBucket,
+    SiblingKeyIndex,
 };
-use crate::direct_match::schema::{BoundSlot, DirectBoundNode, SourceBytes};
+use super::{MatcherSessionService, checks, local};
+use crate::direct_match::schema::internal::DirectBoundNode;
+use crate::direct_match::schema::{BoundSlot, SourceBytes};
 use rustc_hash::FxHasher;
 use ryo_language::connection::errors::WalkError;
-use ryo_language::walk::concepts::syntax_stream::schema::{LiteralKey, SyntaxValue};
+use ryo_language::walk::concepts::syntax_stream::schema::{
+    Compatibility, FloatPrecision, SyntaxValue,
+};
 use ryo_language::walk::concepts::syntax_tree::interface::SyntaxTreeServicePort;
 use ryo_language::walk::concepts::syntax_tree::schema::NodeOperator;
-use ryo_language::{ByteSpan, Count};
+use ryo_language::{ByteSpan, Count, Flag};
 use ryo_plan::pattern_plan::types::MatchProperty;
-use std::hash::{Hash, Hasher};
+use std::hash::{Hash as _, Hasher as _};
 
-pub(super) fn record_key_hash<Node>(
-    index: &mut SiblingKeyIndex<Node>,
-    kh: HashedKey,
-    ci: Count,
-) {
-    match kh {
-        HashedKey::Wild => {
-            if index.wildcards.last() != Some(&ci) {
-                index.wildcards.push(ci);
+/// Canonical positive-zero float ordering key (`f1` + 32 zero hex digits).
+const CANONICAL_ZERO_FLOAT_KEY: &str = "f100000000000000000000000000000000";
+/// Negative-zero IEEE-754 bit encoding if emitted directly with sign tag `'1'`.
+const NEGATIVE_ZERO_FLOAT_KEY: &str = "f100000000000000008000000000000000";
+/// Negative-zero inverted encoding if emitted with sign tag `'0'`.
+const NEGATIVE_ZERO_INV_KEY: &str = "f0ffffffffffffffff7fffffffffffffff";
+/// IEEE-754 binary64 exponent mask.
+const F64_EXP_MASK: u64 = 0x7ff0_0000_0000_0000;
+/// IEEE-754 binary64 significand mask.
+const F64_MANT_MASK: u64 = 0x000f_ffff_ffff_ffff;
+
+/// Test whether a canonical float ordering key encodes IEEE-754 NaN (never matches equal).
+fn is_nan_float_key(key: &str) -> Flag {
+    if key.eq_ignore_ascii_case("nan") {
+        return Flag::Raised;
+    }
+    let bytes = key.as_bytes();
+    if bytes.len() == 34 && bytes.first() == Some(&b'f') {
+        let Some(&tag) = bytes.get(1) else {
+            return Flag::Lowered;
+        };
+        let Some(low_hex) = key.get(18..34) else {
+            return Flag::Lowered;
+        };
+        if let Ok(raw_bits) = u64::from_str_radix(low_hex, 16) {
+            let bits = if tag == b'0' { !raw_bits } else { raw_bits };
+            if (bits & F64_EXP_MASK) == F64_EXP_MASK && (bits & F64_MANT_MASK) != 0 {
+                return Flag::Raised;
             }
         }
-        HashedKey::Hash(hv) => {
-            if let Some(entry) = index.buckets.get_mut(&hv) {
-                entry.push_dedup(ci);
-            } else {
-                index.buckets.extend([(hv, SiblingBucket::One(ci))]);
+    }
+    Flag::Lowered
+}
+
+/// Normalize `-0.0` float ordering keys to `+0.0` so signed zeroes hash and compare identically.
+fn normalize_float_key(key: &str) -> &str {
+    if key == NEGATIVE_ZERO_FLOAT_KEY || key == NEGATIVE_ZERO_INV_KEY || key == "-0.0" {
+        CANONICAL_ZERO_FLOAT_KEY
+    } else {
+        key
+    }
+}
+
+/// Hash a single normalized canonical float ordering key string.
+fn hash_float_key(norm: &str) -> KeyHash {
+    let mut hasher = FxHasher::default();
+    KEY_TAG_FLOAT.hash(&mut hasher);
+    norm.hash(&mut hasher);
+    KeyHash(hasher.finish())
+}
+
+/// Insert one concrete hash into `index`.
+fn insert_one_hash<Node>(index: &mut SiblingKeyIndex<Node>, hash_val: KeyHash, cand_idx: Count) {
+    if let Some(entry) = index.buckets.get_mut(&hash_val) {
+        entry.push_dedup(cand_idx);
+        index.has_any_duplicate = Flag::Raised;
+    } else {
+        index
+            .buckets
+            .extend([(hash_val, SiblingBucket::One(cand_idx))]);
+    }
+}
+
+/// Insert a hashed sibling key for item index `cand_idx` into `index`.
+pub(super) fn record_key_hash<Node>(
+    index: &mut SiblingKeyIndex<Node>,
+    key_hash: HashedKey,
+    cand_idx: Count,
+) {
+    match key_hash {
+        HashedKey::One(hash_val) => insert_one_hash(index, hash_val, cand_idx),
+        HashedKey::Two(first_hash, second_hash) => {
+            insert_one_hash(index, first_hash, cand_idx);
+            if second_hash != first_hash {
+                insert_one_hash(index, second_hash, cand_idx);
             }
         }
     }
 }
 
-impl<Owner: MatcherServicePort, T: SyntaxTreeServicePort> MatcherSessionService<'_, Owner, T> {
-    pub(super) fn eval_key_hash(
-        &self,
-        src: SourceBytes<'_>,
-        slot: BoundSlot<T::Node>,
-        prop: MatchProperty,
-    ) -> Result<MatchKeyProbe<HashedKey>, WalkError> {
-        let mut h = FxHasher::default();
-        match prop {
-            MatchProperty::Text => {
-                let b = local::slice_of(
-                    src,
-                    ByteSpan {
-                        start: slot.start,
-                        end: slot.end,
-                    },
-                )?;
-                KEY_TAG_BYTES.hash(&mut h);
-                b.0.hash(&mut h);
-                Ok(MatchKeyProbe::Present(HashedKey::Hash(KeyHash(h.finish()))))
-            }
-            MatchProperty::Op => match slot.node {
-                DirectBoundNode::Node(n) => match self.tree.operator(n) {
-                    NodeOperator::Present { span, .. } => {
-                        let b = local::slice_of(src, span)?;
-                        KEY_TAG_BYTES.hash(&mut h);
-                        b.0.hash(&mut h);
-                        Ok(MatchKeyProbe::Present(HashedKey::Hash(KeyHash(h.finish()))))
-                    }
-                    _ => Ok(MatchKeyProbe::Absent),
-                },
-                _ => Ok(MatchKeyProbe::Absent),
+/// Test exact equality between two owned sibling keys (matching canonical `local_join` semantics).
+pub(super) fn exact_key_matches(actual: &EdgeKeyOwned, wanted: &EdgeKeyOwned) -> Flag {
+    let matched = match (actual, wanted) {
+        (EdgeKeyOwned::Bytes(lhs), EdgeKeyOwned::Bytes(rhs)) => lhs == rhs,
+        (EdgeKeyOwned::Number(lhs), EdgeKeyOwned::Number(rhs)) => lhs == rhs,
+        (EdgeKeyOwned::Text(lhs), EdgeKeyOwned::Text(rhs)) => lhs == rhs,
+        (
+            EdgeKeyOwned::Float {
+                precision: FloatPrecision::Inferred(inferred),
+                ..
             },
-            MatchProperty::Start => {
-                KEY_TAG_NUM.hash(&mut h);
-                i64::from(slot.start.0).hash(&mut h);
-                Ok(MatchKeyProbe::Present(HashedKey::Hash(KeyHash(h.finish()))))
-            }
-            MatchProperty::End => {
-                KEY_TAG_NUM.hash(&mut h);
-                i64::from(slot.end.0).hash(&mut h);
-                Ok(MatchKeyProbe::Present(HashedKey::Hash(KeyHash(h.finish()))))
-            }
-            MatchProperty::FieldIndex => {
-                KEY_TAG_NUM.hash(&mut h);
-                i64::try_from(slot.field_index.0)
-                    .map_err(|_| WalkError::Library)?
-                    .hash(&mut h);
-                Ok(MatchKeyProbe::Present(HashedKey::Hash(KeyHash(h.finish()))))
-            }
-            MatchProperty::Fact(p) => match self.read_bound_fact(slot.node, p)? {
-                SyntaxValue::Number(n) => {
-                    KEY_TAG_NUM.hash(&mut h);
-                    i64::from(n).hash(&mut h);
-                    Ok(MatchKeyProbe::Present(HashedKey::Hash(KeyHash(h.finish()))))
-                }
-                SyntaxValue::Text(s) => {
-                    KEY_TAG_TEXT.hash(&mut h);
-                    s.as_str().hash(&mut h);
-                    Ok(MatchKeyProbe::Present(HashedKey::Hash(KeyHash(h.finish()))))
-                }
-                SyntaxValue::Expression(ek) => {
-                    KEY_TAG_EXPR.hash(&mut h);
-                    ek.shape.as_ref().hash(&mut h);
-                    ek.literals.len().hash(&mut h);
-                    for l in &ek.literals {
-                        match l {
-                            LiteralKey::Integer(d) if !d.is_empty() => {
-                                KEY_LIT_INT.hash(&mut h);
-                                d.as_ref().hash(&mut h);
-                            }
-                            LiteralKey::Double(bits) => {
-                                KEY_LIT_DOUBLE.hash(&mut h);
-                                bits.hash(&mut h);
-                            }
-                            _ => return Ok(MatchKeyProbe::Present(HashedKey::Wild)),
-                        }
-                    }
-                    Ok(MatchKeyProbe::Present(HashedKey::Hash(KeyHash(h.finish()))))
-                }
-                SyntaxValue::FloatOrder { .. } => Ok(MatchKeyProbe::Present(HashedKey::Wild)),
-                _ => Ok(MatchKeyProbe::Absent),
+            EdgeKeyOwned::Float {
+                key: rhs_key,
+                precision: FloatPrecision::Single,
             },
-            _ => Err(WalkError::Library),
+        ) => inferred.as_str() == rhs_key.0.as_str(),
+        (
+            EdgeKeyOwned::Float {
+                key: lhs_key,
+                precision: FloatPrecision::Single,
+            },
+            EdgeKeyOwned::Float {
+                precision: FloatPrecision::Inferred(inferred),
+                ..
+            },
+        ) => lhs_key.0.as_str() == inferred.as_str(),
+        (EdgeKeyOwned::Float { key: lhs_key, .. }, EdgeKeyOwned::Float { key: rhs_key, .. }) => {
+            lhs_key == rhs_key
         }
-    }
+        (EdgeKeyOwned::Expr(lhs), EdgeKeyOwned::Expr(rhs)) => {
+            Compatibility::from((lhs, rhs)) == Compatibility::Compatible
+        }
+        (
+            EdgeKeyOwned::Bytes(_)
+            | EdgeKeyOwned::Number(_)
+            | EdgeKeyOwned::Text(_)
+            | EdgeKeyOwned::Float { .. }
+            | EdgeKeyOwned::Expr(_),
+            EdgeKeyOwned::Bytes(_)
+            | EdgeKeyOwned::Number(_)
+            | EdgeKeyOwned::Text(_)
+            | EdgeKeyOwned::Float { .. }
+            | EdgeKeyOwned::Expr(_),
+        ) => false,
+    };
+    if matched { Flag::Raised } else { Flag::Lowered }
+}
 
-    pub(super) fn eval_key(
-        &self,
-        src: SourceBytes<'_>,
-        slot: BoundSlot<T::Node>,
-        prop: MatchProperty,
-    ) -> Result<MatchKeyProbe<EdgeKeyOwned>, WalkError> {
-        match prop {
-            MatchProperty::Text => Ok(MatchKeyProbe::Present(EdgeKeyOwned::Bytes(KeyBytes(
-                local::slice_of(
-                    src,
-                    ByteSpan {
-                        start: slot.start,
-                        end: slot.end,
-                    },
-                )?
-                .0
-                .into(),
-            )))),
-            MatchProperty::Op => match slot.node {
-                DirectBoundNode::Node(n) => match self.tree.operator(n) {
-                    NodeOperator::Present { span, .. } => Ok(MatchKeyProbe::Present(
-                        EdgeKeyOwned::Bytes(KeyBytes(local::slice_of(src, span)?.0.into())),
-                    )),
-                    _ => Ok(MatchKeyProbe::Absent),
-                },
-                _ => Ok(MatchKeyProbe::Absent),
-            },
-            MatchProperty::Start => Ok(MatchKeyProbe::Present(EdgeKeyOwned::Number(KeyNum(
-                i64::from(slot.start.0),
-            )))),
-            MatchProperty::End => Ok(MatchKeyProbe::Present(EdgeKeyOwned::Number(KeyNum(
-                i64::from(slot.end.0),
-            )))),
-            MatchProperty::FieldIndex => Ok(MatchKeyProbe::Present(EdgeKeyOwned::Number(KeyNum(
-                i64::try_from(slot.field_index.0).map_err(|_| WalkError::Library)?,
-            )))),
-            MatchProperty::Fact(p) => match self.read_bound_fact(slot.node, p)? {
-                SyntaxValue::Number(n) => Ok(MatchKeyProbe::Present(EdgeKeyOwned::Number(KeyNum(
-                    i64::from(n),
-                )))),
-                SyntaxValue::Text(s) => Ok(MatchKeyProbe::Present(EdgeKeyOwned::Text(s))),
-                SyntaxValue::Expression(ek) => {
-                    let mut lits = Vec::with_capacity(ek.literals.len());
-                    for l in &ek.literals {
-                        match l {
-                            LiteralKey::Integer(d) if !d.is_empty() => {
-                                lits.push(ExactKeyLiteral::Integer(MatchKeyText(d.clone())))
-                            }
-                            LiteralKey::Double(bits) => {
-                                lits.push(ExactKeyLiteral::Double(DoubleBits(*bits)))
-                            }
-                            _ => return Ok(MatchKeyProbe::Present(EdgeKeyOwned::Wild)),
-                        }
+/// Hash a materialized syntax fact value into `hasher` for sibling key bucketing.
+fn hash_fact_value(val: &SyntaxValue, hasher: &mut FxHasher) -> MatchKeyProbe<HashedKey> {
+    match val {
+        SyntaxValue::Number(num) => {
+            KEY_TAG_NUM.hash(hasher);
+            i64::from(*num).hash(hasher);
+            MatchKeyProbe::Present(HashedKey::One(KeyHash(hasher.finish())))
+        }
+        SyntaxValue::Text(text) => {
+            KEY_TAG_TEXT.hash(hasher);
+            text.as_str().hash(hasher);
+            MatchKeyProbe::Present(HashedKey::One(KeyHash(hasher.finish())))
+        }
+        SyntaxValue::Expression(expr_key) => {
+            KEY_TAG_EXPR.hash(hasher);
+            expr_key.shape.as_ref().hash(hasher);
+            expr_key.literals.len().hash(hasher);
+            MatchKeyProbe::Present(HashedKey::One(KeyHash(hasher.finish())))
+        }
+        SyntaxValue::FloatOrder { key, precision } => {
+            if is_nan_float_key(key.as_str()) == Flag::Raised {
+                return MatchKeyProbe::Absent;
+            }
+            let primary_hash = hash_float_key(normalize_float_key(key.as_str()));
+            match precision {
+                FloatPrecision::Single | FloatPrecision::Double => {
+                    MatchKeyProbe::Present(HashedKey::One(primary_hash))
+                }
+                FloatPrecision::Inferred(alt) => {
+                    if is_nan_float_key(alt.as_str()) == Flag::Raised {
+                        return MatchKeyProbe::Absent;
                     }
-                    Ok(MatchKeyProbe::Present(EdgeKeyOwned::Expr {
-                        shape: MatchKeyText(ek.shape),
-                        literals: lits.into_boxed_slice(),
+                    let alt_hash = hash_float_key(normalize_float_key(alt.as_str()));
+                    if alt_hash == primary_hash {
+                        MatchKeyProbe::Present(HashedKey::One(primary_hash))
+                    } else {
+                        MatchKeyProbe::Present(HashedKey::Two(primary_hash, alt_hash))
+                    }
+                }
+            }
+        }
+        SyntaxValue::Absent
+        | SyntaxValue::PatternStatus(_)
+        | SyntaxValue::BindingState(_)
+        | SyntaxValue::BindingAccess(_)
+        | SyntaxValue::Items(_) => MatchKeyProbe::Absent,
+    }
+}
+
+/// Compute the 64-bit sibling join key hash for `prop` on bound capture `slot`.
+pub(super) fn eval_key_hash<Owner, T>(
+    session: &MatcherSessionService<'_, Owner, T>,
+    src: SourceBytes<'_>,
+    slot: BoundSlot<T::Node>,
+    prop: MatchProperty,
+) -> Result<MatchKeyProbe<HashedKey>, WalkError>
+where
+    Owner: MatcherServicePort,
+    T: SyntaxTreeServicePort,
+{
+    let mut hasher = FxHasher::default();
+    match prop {
+        MatchProperty::Text => {
+            let bytes = local::slice_of(
+                src,
+                ByteSpan {
+                    start: slot.start,
+                    end: slot.end,
+                },
+            )?;
+            KEY_TAG_BYTES.hash(&mut hasher);
+            bytes.0.hash(&mut hasher);
+            Ok(MatchKeyProbe::Present(HashedKey::One(KeyHash(
+                hasher.finish(),
+            ))))
+        }
+        MatchProperty::Op => match slot.node {
+            DirectBoundNode::Node(node) => match session.tree.operator(node) {
+                NodeOperator::Present { span, .. } => {
+                    let bytes = local::slice_of(src, span)?;
+                    KEY_TAG_BYTES.hash(&mut hasher);
+                    bytes.0.hash(&mut hasher);
+                    Ok(MatchKeyProbe::Present(HashedKey::One(KeyHash(
+                        hasher.finish(),
+                    ))))
+                }
+                NodeOperator::Absent => Ok(MatchKeyProbe::Absent),
+            },
+            DirectBoundNode::Token { .. } | DirectBoundNode::Leaf => Ok(MatchKeyProbe::Absent),
+        },
+        MatchProperty::Start => {
+            KEY_TAG_NUM.hash(&mut hasher);
+            i64::from(slot.start.0).hash(&mut hasher);
+            Ok(MatchKeyProbe::Present(HashedKey::One(KeyHash(
+                hasher.finish(),
+            ))))
+        }
+        MatchProperty::End => {
+            KEY_TAG_NUM.hash(&mut hasher);
+            i64::from(slot.end.0).hash(&mut hasher);
+            Ok(MatchKeyProbe::Present(HashedKey::One(KeyHash(
+                hasher.finish(),
+            ))))
+        }
+        MatchProperty::FieldIndex => {
+            let Ok(index_num) = i64::try_from(slot.field_index.0) else {
+                return Err(WalkError::Library);
+            };
+            KEY_TAG_NUM.hash(&mut hasher);
+            index_num.hash(&mut hasher);
+            Ok(MatchKeyProbe::Present(HashedKey::One(KeyHash(
+                hasher.finish(),
+            ))))
+        }
+        MatchProperty::Fact(fact_prop) => {
+            let val = checks::read_bound_fact(session, slot.node, fact_prop)?;
+            Ok(hash_fact_value(&val, &mut hasher))
+        }
+        MatchProperty::File
+        | MatchProperty::FileLines
+        | MatchProperty::FileExecutable
+        | MatchProperty::FileModule
+        | MatchProperty::FileReadable
+        | MatchProperty::Line
+        | MatchProperty::EndLine
+        | MatchProperty::Column => Err(WalkError::Library),
+    }
+}
+
+/// Extract the owned exact sibling join key for `prop` on bound capture `slot`.
+pub(super) fn eval_key<Owner, T>(
+    session: &MatcherSessionService<'_, Owner, T>,
+    src: SourceBytes<'_>,
+    slot: BoundSlot<T::Node>,
+    prop: MatchProperty,
+) -> Result<MatchKeyProbe<EdgeKeyOwned>, WalkError>
+where
+    Owner: MatcherServicePort,
+    T: SyntaxTreeServicePort,
+{
+    match prop {
+        MatchProperty::Text => Ok(MatchKeyProbe::Present(EdgeKeyOwned::Bytes(KeyBytes(
+            local::slice_of(
+                src,
+                ByteSpan {
+                    start: slot.start,
+                    end: slot.end,
+                },
+            )?
+            .0
+            .into(),
+        )))),
+        MatchProperty::Op => match slot.node {
+            DirectBoundNode::Node(node) => match session.tree.operator(node) {
+                NodeOperator::Present { span, .. } => Ok(MatchKeyProbe::Present(
+                    EdgeKeyOwned::Bytes(KeyBytes(local::slice_of(src, span)?.0.into())),
+                )),
+                NodeOperator::Absent => Ok(MatchKeyProbe::Absent),
+            },
+            DirectBoundNode::Token { .. } | DirectBoundNode::Leaf => Ok(MatchKeyProbe::Absent),
+        },
+        MatchProperty::Start => Ok(MatchKeyProbe::Present(EdgeKeyOwned::Number(KeyNum(
+            i64::from(slot.start.0),
+        )))),
+        MatchProperty::End => Ok(MatchKeyProbe::Present(EdgeKeyOwned::Number(KeyNum(
+            i64::from(slot.end.0),
+        )))),
+        MatchProperty::FieldIndex => {
+            let Ok(index_num) = i64::try_from(slot.field_index.0) else {
+                return Err(WalkError::Library);
+            };
+            Ok(MatchKeyProbe::Present(EdgeKeyOwned::Number(KeyNum(
+                index_num,
+            ))))
+        }
+        MatchProperty::Fact(fact_prop) => {
+            match checks::read_bound_fact(session, slot.node, fact_prop)? {
+                SyntaxValue::Number(num) => Ok(MatchKeyProbe::Present(EdgeKeyOwned::Number(
+                    KeyNum(i64::from(num)),
+                ))),
+                SyntaxValue::Text(text) => Ok(MatchKeyProbe::Present(EdgeKeyOwned::Text(text))),
+                SyntaxValue::Expression(expr_key) => {
+                    Ok(MatchKeyProbe::Present(EdgeKeyOwned::Expr(expr_key)))
+                }
+                SyntaxValue::FloatOrder { key, precision } => {
+                    if is_nan_float_key(key.as_str()) == Flag::Raised {
+                        return Ok(MatchKeyProbe::Absent);
+                    }
+                    let norm_key = normalize_float_key(key.as_str()).to_owned();
+                    let norm_precision = match precision {
+                        FloatPrecision::Single => FloatPrecision::Single,
+                        FloatPrecision::Double => FloatPrecision::Double,
+                        FloatPrecision::Inferred(alt) => {
+                            if is_nan_float_key(alt.as_str()) == Flag::Raised {
+                                return Ok(MatchKeyProbe::Absent);
+                            }
+                            FloatPrecision::Inferred(normalize_float_key(alt.as_str()).to_owned())
+                        }
+                    };
+                    Ok(MatchKeyProbe::Present(EdgeKeyOwned::Float {
+                        key: FloatKeyText(norm_key),
+                        precision: norm_precision,
                     }))
                 }
-                SyntaxValue::FloatOrder { .. } => Ok(MatchKeyProbe::Present(EdgeKeyOwned::Wild)),
-                _ => Ok(MatchKeyProbe::Absent),
-            },
-            _ => Err(WalkError::Library),
+                SyntaxValue::Absent
+                | SyntaxValue::PatternStatus(_)
+                | SyntaxValue::BindingState(_)
+                | SyntaxValue::BindingAccess(_)
+                | SyntaxValue::Items(_) => Ok(MatchKeyProbe::Absent),
+            }
         }
+        MatchProperty::File
+        | MatchProperty::FileLines
+        | MatchProperty::FileExecutable
+        | MatchProperty::FileModule
+        | MatchProperty::FileReadable
+        | MatchProperty::Line
+        | MatchProperty::EndLine
+        | MatchProperty::Column => Err(WalkError::Library),
     }
 }

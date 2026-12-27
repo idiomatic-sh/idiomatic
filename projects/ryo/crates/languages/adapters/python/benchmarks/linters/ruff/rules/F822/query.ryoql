@@ -29,96 +29,95 @@ pattern builtin_export = s: constant { contains token string } where s.string_de
     "staticmethod", "str", "sum", "super", "tuple", "type", "vars", "zip"
 ];
 
-match a: assign { targets: t: name, value: list | tuple { elts: @str_const } }
-where a.scope_id = 0 and t.static_name = "__all__" and t.field_index = 0 and a.file excludes "(?:^|/)__init__\.py$";
+match a: assign { first targets: t: name where t.static_name = "__all__", value: list | tuple { elts: @str_const } }
+where a.scope_id = 0 and t.field_index = 0 and a.file excludes "(?:^|/)__init__\.py$";
 emit s suppress comments("F822") from "python/ruff/noqa-directives";
 
-match a: "ann-assign" | "aug-assign" { target: t: name, value: list | tuple { elts: @str_const } }
-where a.scope_id = 0 and t.static_name = "__all__" and a.file excludes "(?:^|/)__init__\.py$";
+match a: "ann-assign" | "aug-assign" { target: t: name where t.static_name = "__all__", value: list | tuple { elts: @str_const } }
+where a.scope_id = 0 and a.file excludes "(?:^|/)__init__\.py$";
 emit s suppress comments("F822") from "python/ruff/noqa-directives";
 
-match a: assign { targets: t: name, value: "bin-op" { left: list | tuple { elts: @str_const } } }
-where a.scope_id = 0 and t.static_name = "__all__" and t.field_index = 0 and a.file excludes "(?:^|/)__init__\.py$";
+match a: assign { first targets: t: name where t.static_name = "__all__", value: "bin-op" { left: list | tuple { elts: @str_const } } }
+where a.scope_id = 0 and t.field_index = 0 and a.file excludes "(?:^|/)__init__\.py$";
 emit s suppress comments("F822") from "python/ruff/noqa-directives";
 
-match a: assign { targets: t: name, value: "bin-op" { right: list | tuple { elts: @str_const } } }
-where a.scope_id = 0 and t.static_name = "__all__" and t.field_index = 0 and a.file excludes "(?:^|/)__init__\.py$";
+match a: assign { first targets: t: name where t.static_name = "__all__", value: "bin-op" { right: list | tuple { elts: @str_const } } }
+where a.scope_id = 0 and t.field_index = 0 and a.file excludes "(?:^|/)__init__\.py$";
 emit s suppress comments("F822") from "python/ruff/noqa-directives";
 
-match a: assign { targets: t: name, value: "named-expr" { value: list | tuple { elts: @str_const } } }
-where a.scope_id = 0 and t.static_name = "__all__" and t.field_index = 0 and a.file excludes "(?:^|/)__init__\.py$";
+match a: assign { first targets: t: name where t.static_name = "__all__", value: "named-expr" { value: list | tuple { elts: @str_const } } }
+where a.scope_id = 0 and t.field_index = 0 and a.file excludes "(?:^|/)__init__\.py$";
 emit s suppress comments("F822") from "python/ruff/noqa-directives";
 
 match a: assign {
-    targets: t: name,
+    first targets: t: name where t.static_name = "__all__",
     value: call {
-        func: f: name | attribute,
+        func: f: name | attribute where f.qualified_name in ["builtins.list", "builtins.tuple"],
         not exists contains outside(call) keyword,
         contains outside(call) list | tuple | set { parent element "call-arguments", elts: @str_const }
     }
-} where a.scope_id = 0 and t.static_name = "__all__" and t.field_index = 0
-  and f.qualified_name in ["builtins.list", "builtins.tuple"]
+} where a.scope_id = 0 and t.field_index = 0
   and a.file excludes "(?:^|/)__init__\.py$";
 emit s suppress comments("F822") from "python/ruff/noqa-directives";
 
 match m: module {
     body: assign { targets: t: name where t.static_name = "__all__", contains @str_const },
-    body: "import-from" { names: alias { name: star: element identifier where star.text = "*" } }
+    first body: "import-from" { names: alias { name: star: element identifier where star.text = "*" } }
 };
 exclude s;
 
 match m: module {
     body: "ann-assign" | "aug-assign" { target: t: name where t.static_name = "__all__", contains @str_const },
-    body: "import-from" { names: alias { name: star: element identifier where star.text = "*" } }
+    first body: "import-from" { names: alias { name: star: element identifier where star.text = "*" } }
 };
 exclude s;
 
 match m: module {
     body: assign { targets: t: name where t.static_name = "__all__", contains @str_const },
-    contains outside("function-def" | "async-function-def" | "class-def" | lambda) "function-def" | "async-function-def" | "class-def" { name: dn: element identifier }
-} where s.string_decoded = dn.text;
+    contains outside("function-def" | "async-function-def" | "class-def" | lambda) "function-def" | "async-function-def" | "class-def" { name: dn: element identifier where dn.text = s.string_decoded }
+};
 exclude s;
 
 match m: module {
     body: "ann-assign" | "aug-assign" { target: t: name where t.static_name = "__all__", contains @str_const },
-    contains outside("function-def" | "async-function-def" | "class-def" | lambda) "function-def" | "async-function-def" | "class-def" { name: dn: element identifier }
-} where s.string_decoded = dn.text;
+    contains outside("function-def" | "async-function-def" | "class-def" | lambda) "function-def" | "async-function-def" | "class-def" { name: dn: element identifier where dn.text = s.string_decoded }
+};
 exclude s;
 
 match m: module {
     body: assign { targets: t: name where t.static_name = "__all__", contains @str_const },
-    contains outside("function-def" | "async-function-def" | "class-def" | lambda) d: name
-} where d.binding_depth = 0 and ((d.binding_access = "declaration") or (d.binding_access = "write")) and s.string_decoded = d.static_name;
+    contains outside("function-def" | "async-function-def" | "class-def" | lambda) d: name where d.binding_depth = 0 and d.binding_access in ["declaration", "write"] and d.static_name = s.string_decoded
+};
 exclude s;
 
 match m: module {
     body: "ann-assign" | "aug-assign" { target: t: name where t.static_name = "__all__", contains @str_const },
-    contains outside("function-def" | "async-function-def" | "class-def" | lambda) d: name
-} where d.binding_depth = 0 and ((d.binding_access = "declaration") or (d.binding_access = "write")) and s.string_decoded = d.static_name;
+    contains outside("function-def" | "async-function-def" | "class-def" | lambda) d: name where d.binding_depth = 0 and d.binding_access in ["declaration", "write"] and d.static_name = s.string_decoded
+};
 exclude s;
 
 match m: module {
     body: assign { targets: t: name where t.static_name = "__all__", contains @str_const },
-    contains outside("function-def" | "async-function-def" | "class-def" | lambda) alias { name: an: element identifier, not exists asname: element identifier }
-} where s.string_decoded = an.text;
+    contains outside("function-def" | "async-function-def" | "class-def" | lambda) alias { name: an: element identifier where an.text = s.string_decoded, not exists asname: element identifier }
+};
 exclude s;
 
 match m: module {
     body: "ann-assign" | "aug-assign" { target: t: name where t.static_name = "__all__", contains @str_const },
-    contains outside("function-def" | "async-function-def" | "class-def" | lambda) alias { name: an: element identifier, not exists asname: element identifier }
-} where s.string_decoded = an.text;
+    contains outside("function-def" | "async-function-def" | "class-def" | lambda) alias { name: an: element identifier where an.text = s.string_decoded, not exists asname: element identifier }
+};
 exclude s;
 
 match m: module {
     body: assign { targets: t: name where t.static_name = "__all__", contains @str_const },
-    contains outside("function-def" | "async-function-def" | "class-def" | lambda) alias { asname: an: element identifier }
-} where s.string_decoded = an.text;
+    contains outside("function-def" | "async-function-def" | "class-def" | lambda) alias { asname: an: element identifier where an.text = s.string_decoded }
+};
 exclude s;
 
 match m: module {
     body: "ann-assign" | "aug-assign" { target: t: name where t.static_name = "__all__", contains @str_const },
-    contains outside("function-def" | "async-function-def" | "class-def" | lambda) alias { asname: an: element identifier }
-} where s.string_decoded = an.text;
+    contains outside("function-def" | "async-function-def" | "class-def" | lambda) alias { asname: an: element identifier where an.text = s.string_decoded }
+};
 exclude s;
 
 match @builtin_export { ancestor assign { targets: t: name where t.static_name = "__all__" } };

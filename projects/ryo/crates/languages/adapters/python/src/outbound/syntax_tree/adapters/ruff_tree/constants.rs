@@ -9,6 +9,9 @@ pub(super) const STUB_EXTENSION: &str = ".pyi";
 /// Empty source buffer used for manifest-only synthetic module trees.
 pub(super) const EMPTY_SOURCE: &str = "";
 
+/// Soft retained element cap for reusable worker-local child-span scratch.
+pub(super) const CHILD_SPANS_SOFT_CAP: usize = 1024;
+
 /// Standard Python package manifest filename.
 pub(super) const PYPROJECT_NAME: &str = "pyproject.toml";
 

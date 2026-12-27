@@ -16,47 +16,45 @@ match lp2: token lpar {
             prior rp1: token rpar
         }
     }
-} where lp2.end <= rp1.start;
+} where lp2.text = "(" and lp2.end <= rp1.start;
 emit span(lp2, rp1) suppress comments("UP034") from "python/ruff/noqa-directives";
 
 match lp2: token lpar {
     prior lp1: token lpar { not exists prior token lpar },
     parent except tuple {
         not exists has token comma,
-        has yield | "yield-from",
+        has yield | "yield-from" { has yt: token "name-token" where yt.text = "yield" },
         count(has token lpar) > 2,
         last has rp2: token rpar {
             prior rp1: token rpar
         }
     }
-} where lp2.end <= rp1.start;
+} where lp2.text = "(" and lp2.end <= rp1.start;
 emit span(lp2, rp1) suppress comments("UP034") from "python/ruff/noqa-directives";
 
-match call {
-    has element "call-arguments" {
+match lp2: token lpar {
+    prior lp1: token lpar { not exists prior token lpar } where lp1.text = "(",
+    parent a: element "call-arguments" {
+        parent call,
         not exists has token comma,
         not exists has yield | "yield-from",
-        has lp2: token lpar {
-            prior lp1: token lpar { not exists prior token lpar }
-        },
         last has rp2: token rpar {
             prior rp1: token rpar
         }
     }
-} where lp2.end <= rp1.start;
+} where lp2.text = "(" and lp2.end <= rp1.start;
 emit span(lp2, rp1) suppress comments("UP034") from "python/ruff/noqa-directives";
 
-match call {
-    has element "call-arguments" {
+match lp2: token lpar {
+    prior lp1: token lpar { not exists prior token lpar } where lp1.text = "(",
+    parent a: element "call-arguments" {
+        parent call,
         not exists has token comma,
-        has yield | "yield-from",
+        has yield | "yield-from" { has yt: token "name-token" where yt.text = "yield" },
         count(has token lpar) > 2,
-        has lp2: token lpar {
-            prior lp1: token lpar { not exists prior token lpar }
-        },
         last has rp2: token rpar {
             prior rp1: token rpar
         }
     }
-} where lp2.end <= rp1.start;
+} where lp2.text = "(" and lp2.end <= rp1.start;
 emit span(lp2, rp1) suppress comments("UP034") from "python/ruff/noqa-directives";

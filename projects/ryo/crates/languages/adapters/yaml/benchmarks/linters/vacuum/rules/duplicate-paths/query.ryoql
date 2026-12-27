@@ -1,6 +1,12 @@
-match pair: "block-mapping-pair" | "flow-pair" {
-    key: k: "flow-node" | "block-node",
-    parent m: "block-mapping" | "flow-mapping",
-    after "block-mapping-pair" | "flow-pair" by static_name
-} where m.qualified_name matches "^/paths$";
+match paths_p: "block-mapping-pair" | "flow-pair" {
+    parent "block-mapping" | "flow-mapping" { parent "block-node" | "flow-node" { parent "document" } },
+    value: "block-node" | "flow-node" {
+        has "block-mapping" | "flow-mapping" {
+            has pair: "block-mapping-pair" | "flow-pair" {
+                key: k: "flow-node" | "block-node",
+                after "block-mapping-pair" | "flow-pair" by static_name
+            }
+        }
+    }
+} where paths_p.static_name = "paths";
 emit k;

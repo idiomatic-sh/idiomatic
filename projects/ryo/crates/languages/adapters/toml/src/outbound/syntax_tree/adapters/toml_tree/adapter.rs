@@ -4,7 +4,7 @@ use super::constants::{BOM, WALK_STACK_INIT_CAP};
 use super::passes::{facts, parse, path, tokens};
 use super::schemas;
 use super::types::{
-    NodeLink, PathTable, SourceText, TomlNodeId, TomlPoint, TomlTreeArena, TomlTreeInput,
+    LazyTomlTokens, NodeLink, SourceText, TomlNodeId, TomlPoint, TomlTreeArena, TomlTreeInput,
     TomlTreeStorage, TomlViewSpec,
 };
 use crate::domain::fields::types::Field;
@@ -19,17 +19,23 @@ use ryo_language::walk::concepts::syntax_tree::interface::{
     PreorderVisitorServicePort, PreorderWalkServicePort, SyntaxTreeServicePort,
 };
 use ryo_language::walk::concepts::syntax_tree::schema::{
-    AnnotationKind, FieldChild, FlowDemand, KindMask, NodeFacts, NodeInterest, NodeLookup,
-    NodeOperator, OperatorTag, SemanticEdge, SiblingEdges, SyntaxToken, TokenSelection,
-    WalkDecision,
+    AbsentNodeMask, AnnotationKind, FactBytesMatch, FieldChild, NodeFacts, NodeInterest,
+    NodeLookup, NodeOperator, OperatorTag, SemanticEdge, SiblingEdges, SyntaxToken, TokenKindMasks,
+    TokenSelection, WalkDecision,
 };
-use ryo_language::walk::concepts::syntax_tree_provider::interface::SyntaxTreeSessionServicePort;
+use ryo_language::walk::concepts::syntax_tree::service::{
+    collect_file_tokens, collect_span_tokens,
+};
+use ryo_language::walk::concepts::syntax_tree_provider::interface::{
+    MultiValuedFields, ProviderCapabilities, RawNameNormalization, SyntaxPropertyMask,
+    SyntaxTreeSessionServicePort,
+};
 use ryo_language::walk::concepts::tree_consumer::interface::{
     TreeConsumerServicePort, TreeWalkServicePort as _,
 };
 use ryo_language::{
     ByteSpan, FieldCode, Flag, Instruments, KindBits, NameText, Offset, SyntaxAcceptance,
-    SyntaxProperty, TokenDemand,
+    SyntaxProperty,
 };
 
 /// Internal view-binding contract mapping `TomlTreeSessionService` to its borrowed tree view.
@@ -64,7 +70,57 @@ impl<I: Instruments> SyntaxTreeOutboundPort for SyntaxTreeTomlTreeAdapter<I> {
 
     fn storage(&self) -> Self::Storage {
         self.instruments
-            .measure(TomlPoint::Storage.into(), TomlTreeStorage::default)
+            .measure(TomlPoint::Storage.into(), || TomlTreeStorage {
+                arena: TomlTreeArena {
+                    nodes: Vec::new(),
+                    decoded_text: String::new(),
+                },
+                errors: Vec::new(),
+                decode_buf: String::new(),
+                open_stack: Vec::new(),
+            })
+    }
+
+    fn capabilities(&self) -> ProviderCapabilities {
+        let supported_properties = SyntaxPropertyMask::ALL
+            .without(SyntaxProperty::NumericSuffix)
+            .without(SyntaxProperty::NumericExact)
+            .without(SyntaxProperty::RangeStart)
+            .without(SyntaxProperty::RangeEnd)
+            .without(SyntaxProperty::DecorationTarget)
+            .without(SyntaxProperty::DecorationArguments)
+            .without(SyntaxProperty::DecorationItem)
+            .without(SyntaxProperty::BindingId)
+            .without(SyntaxProperty::BindingKind)
+            .without(SyntaxProperty::BindingState)
+            .without(SyntaxProperty::BindingAccess)
+            .without(SyntaxProperty::BindingReads)
+            .without(SyntaxProperty::BindingWrites)
+            .without(SyntaxProperty::BindingDepth)
+            .without(SyntaxProperty::BindingValueReads)
+            .without(SyntaxProperty::BindingDeclaration)
+            .without(SyntaxProperty::BindingTarget)
+            .without(SyntaxProperty::ScopeId)
+            .without(SyntaxProperty::FlowReachable)
+            .without(SyntaxProperty::FlowImplicitReturn)
+            .without(SyntaxProperty::FlowPath)
+            .without(SyntaxProperty::PatternStatus)
+            .without(SyntaxProperty::PatternFlags)
+            .without(SyntaxProperty::PatternCharacter)
+            .without(SyntaxProperty::PatternClass)
+            .without(SyntaxProperty::PatternSequence)
+            .without(SyntaxProperty::PatternIssue)
+            .without(SyntaxProperty::PatternReference);
+        ProviderCapabilities {
+            supported_properties,
+            token_properties: [SyntaxProperty::StaticName].into_iter().collect(),
+            static_name_raw_bytes: RawNameNormalization::VerbatimOrBackslashEscaped,
+            multi_valued_fields: MultiValuedFields::EMPTY,
+        }
+    }
+
+    fn provider_identity(&self) -> String {
+        String::from("toml:toml_tree")
     }
 
     type Session<'a, C: TreeConsumerServicePort + 'a>
@@ -122,8 +178,6 @@ where
             arena: spec.arena,
             source: spec.source,
             bom: spec.bom,
-            demand: spec.demand,
-            token_kinds: spec.token_kinds,
             instruments: &self.adapter.instruments,
         })
     }
@@ -138,12 +192,7 @@ where
         &mut self,
         file: NameText<'_>,
         source: ByteSlice<'_>,
-        demand: TokenDemand,
-        flow: FlowDemand,
     ) -> Result<SyntaxAcceptance, WalkError> {
-        match flow {
-            FlowDemand::Dormant | FlowDemand::Active => {}
-        }
         if TomlFileRecognition::from(file) == TomlFileRecognition::Unsupported {
             return Err(WalkError::Unsupported);
         }
@@ -153,20 +202,16 @@ where
             return Err(WalkError::Rejected);
         };
         let body_text = full_text.strip_prefix(BOM).unwrap_or(full_text);
-        let bom_len = u32::try_from(full_text.len().saturating_sub(body_text.len()))
-            .unwrap_or(u32::MAX);
+        let bom_len =
+            u32::try_from(full_text.len().saturating_sub(body_text.len())).unwrap_or(u32::MAX);
         let bom = Offset::from(bom_len);
 
         schemas::reset_storage(self.storage);
-        let token_kinds = self.adapter.instruments.measure(TomlPoint::Parse.into(), || {
-            parse::parse_into_storage(
-                SourceText(body_text),
-                bom,
-                source_len,
-                demand,
-                self.storage,
-            )
-        });
+        self.adapter
+            .instruments
+            .measure(TomlPoint::Parse.into(), || {
+                parse::parse_into_storage(SourceText(body_text), bom, source_len, self.storage);
+            });
         if !self.storage.errors.is_empty() {
             for &span in &self.storage.errors {
                 self.consumer.syntax_diagnostic(span);
@@ -180,8 +225,6 @@ where
                 arena: &self.storage.arena,
                 source: SourceText(body_text),
                 bom,
-                demand,
-                token_kinds,
             });
             C::Walk::from((&mut *self.consumer, &view)).run()
         };
@@ -199,16 +242,14 @@ pub(super) struct TomlTreeReader<'ast, I> {
     source: SourceText<'ast>,
     /// Optional leading BOM byte shift.
     bom: Offset,
-    /// Caller's lexical token demand.
-    demand: TokenDemand,
-    /// Exact bitset of lexical token kinds when `demand == WithTokens`.
-    token_kinds: KindMask,
     /// Worker instrumentation kit.
     instruments: &'ast I,
+    /// Lazily materialized lexical tokens and exact kind bitset.
+    lazy_tokens: OnceCell<LazyTomlTokens>,
     /// Lazily materialized TOML `#` comments in byte order.
     comments: OnceCell<Box<[RawComment]>>,
     /// Lazily materialized canonical dotted `QualifiedName` path table.
-    paths: OnceCell<PathTable>,
+    paths: OnceCell<path::PathTable>,
 }
 
 impl<'ast, I> From<TomlTreeInput<'ast, I>> for TomlTreeReader<'ast, I> {
@@ -217,12 +258,20 @@ impl<'ast, I> From<TomlTreeInput<'ast, I>> for TomlTreeReader<'ast, I> {
             arena: input.arena,
             source: input.source,
             bom: input.bom,
-            demand: input.demand,
-            token_kinds: input.token_kinds,
             instruments: input.instruments,
+            lazy_tokens: OnceCell::new(),
             comments: OnceCell::new(),
             paths: OnceCell::new(),
         }
+    }
+}
+
+impl<I> TomlTreeReader<'_, I> {
+    /// Lazily collect lexical tokens and their `KindMask` at most once per file.
+    #[inline]
+    fn ensure_tokens(&self) -> &LazyTomlTokens {
+        self.lazy_tokens
+            .get_or_init(|| tokens::collect_tokens(self.source, self.bom))
     }
 }
 
@@ -298,9 +347,7 @@ where
                     if descend == Flag::Raised {
                         kids.clear();
                         self.tree.children(node_id, &mut kids);
-                        for &child in kids.iter().rev() {
-                            stack.push(TomlWalkFrame::Enter(child));
-                        }
+                        stack.extend(kids.iter().rev().copied().map(TomlWalkFrame::Enter));
                     }
                 }
             }
@@ -420,10 +467,46 @@ impl<I: Instruments> SyntaxTreeServicePort for TomlTreeReader<'_, I> {
     }
 
     fn tokens(&self, node: Self::Node, selection: TokenSelection, out: &mut Vec<SyntaxToken>) {
-        if self.demand == TokenDemand::NodesOnly {
-            return;
+        let lazy = self.ensure_tokens();
+        tokens::direct_tokens(self.arena, &lazy.tokens, node, selection, out);
+    }
+
+    #[inline]
+    fn with_fact_bytes<R>(
+        &self,
+        node: Self::Node,
+        property: SyntaxProperty,
+        mut inspect: impl FnMut(&[u8]) -> R,
+    ) -> Result<FactBytesMatch<R>, WalkError> {
+        if let Ok(text) =
+            facts::borrowed_text_fact(self.arena, node, self.source, self.bom, property)
+        {
+            return Ok(FactBytesMatch::Found(inspect(text.as_bytes())));
         }
-        tokens::direct_tokens(self.arena, node, selection, out);
+        if property == SyntaxProperty::QualifiedName {
+            let table = self.paths.get_or_init(|| {
+                self.instruments
+                    .measure(TomlPoint::Paths.into(), || path::collect_paths(self.arena))
+            });
+            let Ok(lookup) = table.with_path(node, |text| inspect(text.as_bytes())) else {
+                return Err(WalkError::Library);
+            };
+            return Ok(match lookup {
+                path::PathLookup::Found(value) => FactBytesMatch::Found(value),
+                path::PathLookup::Absent => FactBytesMatch::Absent,
+            });
+        }
+        match self.fact(node, property)? {
+            SyntaxValue::Text(text) => Ok(FactBytesMatch::Found(inspect(text.as_bytes()))),
+            SyntaxValue::Absent
+            | SyntaxValue::Number(_)
+            | SyntaxValue::PatternStatus(_)
+            | SyntaxValue::BindingState(_)
+            | SyntaxValue::BindingAccess(_)
+            | SyntaxValue::Expression(_)
+            | SyntaxValue::FloatOrder { .. }
+            | SyntaxValue::Items(_) => Ok(FactBytesMatch::Absent),
+        }
     }
 
     fn fact(&self, node: Self::Node, property: SyntaxProperty) -> Result<SyntaxValue, WalkError> {
@@ -438,24 +521,25 @@ impl<I: Instruments> SyntaxTreeServicePort for TomlTreeReader<'_, I> {
             | SyntaxProperty::NumericFloat
             | SyntaxProperty::NumericOrder
             | SyntaxProperty::ExpressionKey
-            | SyntaxProperty::ExpressionPure => Ok(facts::node_local_fact(
-                self.arena,
-                node,
-                self.source,
-                self.bom,
-                property,
-            )
-            .unwrap_or(SyntaxValue::Absent)),
+            | SyntaxProperty::ExpressionPure => {
+                Ok(
+                    facts::node_local_fact(self.arena, node, self.source, self.bom, property)
+                        .unwrap_or(SyntaxValue::Absent),
+                )
+            }
             SyntaxProperty::QualifiedName => {
                 let table = self.paths.get_or_init(|| {
                     self.instruments
                         .measure(TomlPoint::Paths.into(), || path::collect_paths(self.arena))
                 });
-                let idx = usize::try_from(node.0).unwrap_or(0_usize);
-                Ok(table
-                    .by_id
-                    .get(idx)
-                    .map_or(SyntaxValue::Absent, |text| SyntaxValue::Text(text.as_ref().into())))
+                let Ok(lookup) = table.with_path(node, |text| SyntaxValue::Text(text.into()))
+                else {
+                    return Err(WalkError::Library);
+                };
+                Ok(match lookup {
+                    path::PathLookup::Found(value) => value,
+                    path::PathLookup::Absent => SyntaxValue::Absent,
+                })
             }
             SyntaxProperty::NumericSuffix
             | SyntaxProperty::NumericExact
@@ -512,11 +596,33 @@ impl<I: Instruments> SyntaxTreeServicePort for TomlTreeReader<'_, I> {
 
     #[inline]
     fn has_token_kind(&self, kind: KindBits) -> Flag {
-        if self.demand == TokenDemand::NodesOnly {
-            Flag::Lowered
-        } else {
-            self.token_kinds[kind]
-        }
+        self.ensure_tokens().token_kinds[kind]
+    }
+
+    fn node_kind(&self, node: Self::Node) -> KindBits {
+        self.node(node).kind
+    }
+
+    fn span_tokens(
+        &self,
+        node: Self::Node,
+        _: ByteSpan,
+        selection: TokenSelection,
+        out: &mut Vec<SyntaxToken>,
+    ) {
+        collect_span_tokens(self, node, selection, out);
+    }
+
+    fn file_tokens(&self, selection: TokenSelection, out: &mut Vec<SyntaxToken>) {
+        collect_file_tokens(self, selection, out);
+    }
+
+    fn absent_node_mask(&self) -> AbsentNodeMask {
+        AbsentNodeMask::Unsupported
+    }
+
+    fn token_kind_masks(&self) -> TokenKindMasks {
+        TokenKindMasks::UNSUPPORTED
     }
 
     fn comments(&self) -> &[RawComment] {
@@ -542,19 +648,27 @@ impl<I: Instruments> SyntaxTreeServicePort for TomlTreeReader<'_, I> {
         Err(WalkError::Unsupported)
     }
 
-    fn semantic_edge(
+    fn semantic_edge(&self, node: Self::Node, edge: SemanticEdge) -> NodeLookup<Self::Node> {
+        let TomlNodeId(_) = node;
+        match edge {
+            SemanticEdge::Declaration | SemanticEdge::Shadowed => NodeLookup::Absent,
+        }
+    }
+
+    fn semantic_edge_with_ancestors(
         &self,
         node: Self::Node,
         edge: SemanticEdge,
-        track_ancestors: Flag,
         ancestors: &mut Vec<Self::Node>,
     ) -> NodeLookup<Self::Node> {
-        let TomlNodeId(_) = node;
         ancestors.clear();
-        match (edge, track_ancestors) {
-            (SemanticEdge::Declaration | SemanticEdge::Shadowed, Flag::Raised | Flag::Lowered) => {
-                NodeLookup::Absent
-            }
+        self.semantic_edge(node, edge)
+    }
+
+    fn has_semantic_edge(&self, node: Self::Node, edge: SemanticEdge) -> Flag {
+        let TomlNodeId(_) = node;
+        match edge {
+            SemanticEdge::Declaration | SemanticEdge::Shadowed => Flag::Lowered,
         }
     }
 }

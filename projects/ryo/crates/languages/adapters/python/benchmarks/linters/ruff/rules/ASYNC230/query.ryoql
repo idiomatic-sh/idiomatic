@@ -20,14 +20,14 @@ match c: call {
 } where f.static_name = "open" and pf.qualified_name = "pathlib.Path";
 emit f suppress comments("ASYNC230") from "python/ruff/noqa-directives";
 
-match fn: "async-function-def" {
-    contains outside("function-def" | "async-function-def" | "class-def" | lambda) a: assign {
-        targets: lhs: name,
-        value: call { func: pf: name | attribute }
+match c: call {
+    func: f: attribute {
+        value: recv: name
     },
-    contains outside("function-def" | "async-function-def" | "class-def" | lambda) c: call {
-        func: f: attribute {
-            value: recv: name
+    ancestor outside("function-def" | "class-def" | lambda) "async-function-def" {
+        contains outside("function-def" | "async-function-def" | "class-def" | lambda) a: assign {
+            targets: lhs: name,
+            value: call { func: pf: name | attribute }
         }
     }
 } where f.static_name = "open"
@@ -36,14 +36,14 @@ match fn: "async-function-def" {
   and a.start < c.start;
 emit f suppress comments("ASYNC230") from "python/ruff/noqa-directives";
 
-match fn: "async-function-def" {
-    contains outside("function-def" | "async-function-def" | "class-def" | lambda) a: "ann-assign" {
-        target: lhs: name,
-        value: call { func: pf: name | attribute }
+match c: call {
+    func: f: attribute {
+        value: recv: name
     },
-    contains outside("function-def" | "async-function-def" | "class-def" | lambda) c: call {
-        func: f: attribute {
-            value: recv: name
+    ancestor outside("function-def" | "class-def" | lambda) "async-function-def" {
+        contains outside("function-def" | "async-function-def" | "class-def" | lambda) a: "ann-assign" {
+            target: lhs: name,
+            value: call { func: pf: name | attribute }
         }
     }
 } where f.static_name = "open"
@@ -52,23 +52,89 @@ match fn: "async-function-def" {
   and a.start < c.start;
 emit f suppress comments("ASYNC230") from "python/ruff/noqa-directives";
 
-match fn: "async-function-def" {
-    contains outside("function-def" | "async-function-def" | "class-def" | lambda) a1: assign | "ann-assign" {
-        contains lhs1: name,
-        value: call { func: pf1: name | attribute }
+match c: call {
+    func: f: attribute {
+        value: recv: name
     },
-    contains outside("function-def" | "async-function-def" | "class-def" | lambda) a2: assign | "ann-assign" {
-        contains lhs2: name,
-        value: val2: _
-    },
-    contains outside("function-def" | "async-function-def" | "class-def" | lambda) c: call {
-        func: f: attribute {
-            value: recv: name
+    nearest outside("function-def" | "class-def" | lambda) "async-function-def" {
+        contains outside("function-def" | "async-function-def" | "class-def" | lambda) a2: assign {
+            targets: lhs2: name,
+            value: _,
+            after a1: assign {
+                targets: lhs1: name,
+                value: call { func: pf1: name | attribute }
+            }
         }
     }
 } where f.static_name = "open"
   and pf1.qualified_name = "pathlib.Path"
-  and lhs1.binding_id = recv.binding_id
+  and lhs1.binding_id = lhs2.binding_id
+  and lhs2.binding_id = recv.binding_id
+  and a1.start < a2.start
+  and a2.start < c.start;
+exclude f;
+
+match c: call {
+    func: f: attribute {
+        value: recv: name
+    },
+    nearest outside("function-def" | "class-def" | lambda) "async-function-def" {
+        contains outside("function-def" | "async-function-def" | "class-def" | lambda) a2: assign {
+            targets: lhs2: name,
+            value: _,
+            after a1: "ann-assign" {
+                target: lhs1: name,
+                value: call { func: pf1: name | attribute }
+            }
+        }
+    }
+} where f.static_name = "open"
+  and pf1.qualified_name = "pathlib.Path"
+  and lhs1.binding_id = lhs2.binding_id
+  and lhs2.binding_id = recv.binding_id
+  and a1.start < a2.start
+  and a2.start < c.start;
+exclude f;
+
+match c: call {
+    func: f: attribute {
+        value: recv: name
+    },
+    nearest outside("function-def" | "class-def" | lambda) "async-function-def" {
+        contains outside("function-def" | "async-function-def" | "class-def" | lambda) a2: "ann-assign" {
+            target: lhs2: name,
+            value: _,
+            after a1: assign {
+                targets: lhs1: name,
+                value: call { func: pf1: name | attribute }
+            }
+        }
+    }
+} where f.static_name = "open"
+  and pf1.qualified_name = "pathlib.Path"
+  and lhs1.binding_id = lhs2.binding_id
+  and lhs2.binding_id = recv.binding_id
+  and a1.start < a2.start
+  and a2.start < c.start;
+exclude f;
+
+match c: call {
+    func: f: attribute {
+        value: recv: name
+    },
+    nearest outside("function-def" | "class-def" | lambda) "async-function-def" {
+        contains outside("function-def" | "async-function-def" | "class-def" | lambda) a2: "ann-assign" {
+            target: lhs2: name,
+            value: _,
+            after a1: "ann-assign" {
+                target: lhs1: name,
+                value: call { func: pf1: name | attribute }
+            }
+        }
+    }
+} where f.static_name = "open"
+  and pf1.qualified_name = "pathlib.Path"
+  and lhs1.binding_id = lhs2.binding_id
   and lhs2.binding_id = recv.binding_id
   and a1.start < a2.start
   and a2.start < c.start;

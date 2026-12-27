@@ -1,25 +1,21 @@
 //! Pure schema conversions between `sqlparser` tokens, spans, and SQL domain kinds.
 
-use super::types::{LineStart, SqlSource};
+use super::types::{LineCharMap, LineIndex, LineStart, OffsetOverflow, SqlSource};
 use crate::domain::extras::types::Extra;
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::types::Kind;
 use crate::domain::tokens::types::Token as SqlToken;
+use ryo_language::connection::errors::WalkError;
 use ryo_language::walk::concepts::syntax_tree::schema::TokenSignificance;
 use ryo_language::{ByteSpan, Flag, Offset};
 use sqlparser::ast::{BinaryOperator, UnaryOperator};
 use sqlparser::keywords::Keyword;
-use sqlparser::tokenizer::{Location, Span, Token, Whitespace};
+use sqlparser::tokenizer::{Location, Span, Token, Whitespace, Word};
 
 /// Map a `sqlparser::tokenizer::Token` to its closed SQL vocabulary `Kind`.
 pub(super) fn token_kind(token: &Token) -> Kind {
     if let Token::Word(word) = token {
-        let quoted = if word.quote_style.is_some() {
-            Flag::Raised
-        } else {
-            Flag::Lowered
-        };
-        word_token_kind(quoted, word.keyword)
+        word_token_kind(word)
     } else if matches!(token, Token::Number(_, _)) {
         Kind::Token(SqlToken::Number)
     } else if matches!(
@@ -59,10 +55,10 @@ pub(super) fn token_kind(token: &Token) -> Kind {
 }
 
 /// Classify a `sqlparser::tokenizer::Word` token as quoted identifier, keyword, or identifier.
-fn word_token_kind(quoted: Flag, keyword: Keyword) -> Kind {
-    if quoted == Flag::Raised {
+const fn word_token_kind(word: &Word) -> Kind {
+    if word.quote_style.is_some() {
         Kind::Token(SqlToken::QuotedIdent)
-    } else if keyword != Keyword::NoKeyword {
+    } else if !matches!(word.keyword, Keyword::NoKeyword) {
         Kind::Token(SqlToken::Keyword)
     } else {
         Kind::Token(SqlToken::Ident)
@@ -324,53 +320,158 @@ pub(super) const fn node_is_leaf(node: Node) -> Flag {
     }
 }
 
-/// Convert a 1-based `(line, column)` `sqlparser::tokenizer::Location` into a UTF-8 byte `Offset`.
+/// Validate that the complete original source length (including BOM) fits within `Offset`.
+#[inline]
+pub(super) fn validate_source_len(total_bytes: usize) -> Result<Offset, WalkError> {
+    match u32::try_from(total_bytes) {
+        Ok(len) => Ok(Offset::from(len)),
+        Err(_) => Err(WalkError::Library),
+    }
+}
+
+/// Convert a BOM-stripped byte offset into a checked BOM-shifted `Offset`.
+#[inline]
+pub(super) fn checked_offset(local_byte: usize, bom: Offset) -> Result<Offset, OffsetOverflow> {
+    let Ok(local) = u32::try_from(local_byte) else {
+        return Err(OffsetOverflow);
+    };
+    match u32::from(bom).checked_add(local) {
+        Some(total) => Ok(Offset::from(total)),
+        None => Err(OffsetOverflow),
+    }
+}
+
+/// Convert a validated `usize` arena, line, or token index into `u32` without silent saturation.
+#[inline]
+pub(super) fn checked_u32(value: usize) -> u32 {
+    if let Ok(narrow) = u32::try_from(value) {
+        narrow
+    } else {
+        let max_u32 = usize::try_from(u32::MAX).unwrap_or(usize::MAX);
+        assert!(
+            value <= max_u32,
+            "SQL arena/offset value {value} exceeded u32::MAX despite open_tree length check"
+        );
+        0_u32
+    }
+}
+
+/// Byte encoding observed while scanning one source line.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum LineBytes {
+    /// All bytes on the line are 7-bit ASCII.
+    Ascii,
+    /// At least one multi-byte UTF-8 sequence appeared on the line.
+    Utf8,
+}
+
+/// Populate `out` with O(1) line starts and per-line UTF-8 column-to-byte tables in one O(L) pass.
+pub(super) fn build_line_index(source: SqlSource<'_>, out: &mut LineIndex) {
+    out.lines.clear();
+    out.utf8_col_bytes.clear();
+    #[cfg(test)]
+    {
+        out.utf8_index_steps = 0_usize;
+    }
+    let bytes = source.0.as_bytes();
+    let mut line_start = 0_usize;
+    let mut encoding = LineBytes::Ascii;
+    for (idx, &byte) in bytes.iter().enumerate() {
+        if byte >= 0x80_u8 {
+            encoding = LineBytes::Utf8;
+        }
+        if byte == b'\n' {
+            let line_end = idx.saturating_add(1_usize);
+            match encoding {
+                LineBytes::Ascii => push_ascii_line(line_start, out),
+                LineBytes::Utf8 => push_utf8_line(source, line_start, line_end, out),
+            }
+            line_start = line_end;
+            encoding = LineBytes::Ascii;
+        }
+    }
+    match encoding {
+        LineBytes::Ascii => push_ascii_line(line_start, out),
+        LineBytes::Utf8 => push_utf8_line(source, line_start, bytes.len(), out),
+    }
+}
+
+/// Append one pure-ASCII line start entry without scanning char boundaries.
+fn push_ascii_line(line_start: usize, out: &mut LineIndex) {
+    out.lines.push(LineStart {
+        start: checked_u32(line_start),
+        chars: LineCharMap::Ascii,
+    });
+}
+
+/// Append one non-ASCII line start entry and index its UTF-8 char byte offsets once.
+fn push_utf8_line(source: SqlSource<'_>, line_start: usize, line_end: usize, out: &mut LineIndex) {
+    let table_start = checked_u32(out.utf8_col_bytes.len());
+    let slice = source.0.get(line_start..line_end).unwrap_or_default();
+    for (byte_idx, _) in slice.char_indices() {
+        #[cfg(test)]
+        {
+            out.utf8_index_steps = out.utf8_index_steps.saturating_add(1_usize);
+        }
+        out.utf8_col_bytes.push(checked_u32(byte_idx));
+    }
+    let table_end = checked_u32(out.utf8_col_bytes.len());
+    out.lines.push(LineStart {
+        start: checked_u32(line_start),
+        chars: LineCharMap::Utf8 {
+            start: table_start,
+            end: table_end,
+        },
+    });
+}
+
+/// Convert a 1-based `(line, column)` `sqlparser::tokenizer::Location` into a UTF-8 byte `Offset` in O(1).
 pub(super) fn location_to_offset(
     loc: Location,
-    line_starts: &[LineStart],
+    line_index: &LineIndex,
     source: SqlSource<'_>,
     bom: Offset,
 ) -> Offset {
-    let bom_usize = usize::try_from(u32::from(bom)).unwrap_or(0_usize);
     if loc.line == 0_u64 || loc.column == 0_u64 {
-        return Offset::from(u32::try_from(bom_usize).unwrap_or(u32::MAX));
+        return bom;
     }
     let line_idx = usize::try_from(loc.line.saturating_sub(1_u64)).unwrap_or(usize::MAX);
-    let Some(&LineStart(line_start_u32)) = line_starts.get(line_idx) else {
-        let end = bom_usize.saturating_add(source.0.len());
-        return Offset::from(u32::try_from(end).unwrap_or(u32::MAX));
+    let Some(&entry) = line_index.lines.get(line_idx) else {
+        return to_offset(source.0.len(), bom);
     };
-    let line_start = usize::try_from(line_start_u32).unwrap_or(0_usize);
-    let line_end = line_starts
+    let line_start = usize::try_from(entry.start).unwrap_or(0_usize);
+    let line_end = line_index
+        .lines
         .get(line_idx.saturating_add(1_usize))
         .map_or(source.0.len(), |next| {
-            usize::try_from(next.0).unwrap_or(source.0.len())
+            usize::try_from(next.start).unwrap_or(source.0.len())
         });
-    let line_slice = source.0.get(line_start..line_end).unwrap_or_default();
+    let line_len = line_end.saturating_sub(line_start);
     let target_chars = usize::try_from(loc.column.saturating_sub(1_u64)).unwrap_or(usize::MAX);
-    let col_bytes = if line_slice.is_ascii() {
-        target_chars.min(line_slice.len())
-    } else {
-        line_slice
-            .char_indices()
-            .nth(target_chars)
-            .map_or(line_slice.len(), |(byte_idx, _)| byte_idx)
+    let col_bytes = match entry.chars {
+        LineCharMap::Ascii => target_chars.min(line_len),
+        LineCharMap::Utf8 { start, end } => {
+            let lo = usize::try_from(start).unwrap_or(0_usize);
+            let hi = usize::try_from(end).unwrap_or(lo);
+            line_index
+                .utf8_col_bytes
+                .get(lo..hi)
+                .and_then(|table| table.get(target_chars))
+                .map_or(line_len, |&off| usize::try_from(off).unwrap_or(line_len))
+        }
     };
-    let total = bom_usize
-        .saturating_add(line_start)
-        .saturating_add(col_bytes);
-    Offset::from(u32::try_from(total).unwrap_or(u32::MAX))
+    to_offset(line_start.saturating_add(col_bytes), bom)
 }
 
-/// Convert a `sqlparser::tokenizer::Span` into a half-open UTF-8 `ByteSpan`.
+/// Convert a `sqlparser::tokenizer::Span` into a half-open UTF-8 `ByteSpan` in O(1).
 pub(super) fn span_to_byte_span(
     span: Span,
-    line_starts: &[LineStart],
+    line_index: &LineIndex,
     source: SqlSource<'_>,
     bom: Offset,
 ) -> ByteSpan {
-    let start = location_to_offset(span.start, line_starts, source, bom);
-    let end = location_to_offset(span.end, line_starts, source, bom);
+    let start = location_to_offset(span.start, line_index, source, bom);
+    let end = location_to_offset(span.end, line_index, source, bom);
     if end < start {
         ByteSpan { start, end: start }
     } else {
@@ -378,11 +479,20 @@ pub(super) fn span_to_byte_span(
     }
 }
 
-/// Convert a byte index inside the BOM-stripped source into an original-file `Offset`.
+/// Convert a byte index inside the BOM-stripped source into an original-file `Offset` after `validate_source_len`.
 #[inline]
 pub(super) fn to_offset(local_byte: usize, bom: Offset) -> Offset {
-    let bom_usize = usize::try_from(u32::from(bom)).unwrap_or(0_usize);
-    Offset::from(u32::try_from(bom_usize.saturating_add(local_byte)).unwrap_or(u32::MAX))
+    if let Ok(offset) = checked_offset(local_byte, bom) {
+        offset
+    } else {
+        let max_local = usize::try_from(u32::MAX - u32::from(bom)).unwrap_or(0_usize);
+        assert!(
+            local_byte <= max_local,
+            "SQL offset {local_byte} plus BOM {} exceeded u32::MAX despite open_tree length check",
+            u32::from(bom)
+        );
+        Offset::from(0_u32)
+    }
 }
 
 #[cfg(test)]

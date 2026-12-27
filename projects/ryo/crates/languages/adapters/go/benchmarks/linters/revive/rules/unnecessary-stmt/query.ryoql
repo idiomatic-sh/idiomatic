@@ -23,7 +23,7 @@ emit b suppress comments("unnecessary-stmt") from "go/revive/revive-directives";
 match "expression-switch-statement" | "type-switch-statement" {
     count(has "expression-case" | "type-case") = 1,
     not exists has "default-case",
-    has lb: token lbrace,
-    has rb: token rbrace
+    first has lb: token lbrace,
+    last has rb: token rbrace
 };
 emit span(lb, rb) suppress comments("unnecessary-stmt") from "go/revive/revive-directives";

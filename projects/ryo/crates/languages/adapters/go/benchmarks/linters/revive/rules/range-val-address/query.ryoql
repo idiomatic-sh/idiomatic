@@ -1,5 +1,5 @@
 match f: "for-statement" {
-    has rc: "range-clause",
+    first has rc: "range-clause" where rc.op = "define",
     body: "block" {
         contains u: "unary-expression" {
             operand: "identifier" {

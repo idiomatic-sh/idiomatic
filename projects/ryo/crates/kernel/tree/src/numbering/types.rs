@@ -1,9 +1,13 @@
 //! Token slots and worker-local staging state for numbering.
 use crate::tree_read::types::{ChildOrdinal, EmbeddedMapping, FieldCode, KindBits};
+use rustc_hash::FxHashMap;
 use ryo_table::table::types::{ByteSpan, Offset, Position};
-use std::collections::HashMap;
 /// Native offset into pending parser storage.
 type StagingOffset = usize;
+/// Failure merging pending tokens into their segment's mixed child lists.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct MergeFault;
+
 /// A token needs a parent to be recorded.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum StagedToken {
@@ -47,20 +51,18 @@ pub(super) struct PendingToken {
 }
 
 /// Coordinates are either file-relative or mapped into an embedded host.
-#[derive(Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum Segment {
     /// Use original file coordinates.
-    #[default]
     File,
     /// Translate logical positions using the host and mapping.
     Embedded(Position, EmbeddedMapping),
 }
 
 /// Whether structure-summary columns have been requested.
-#[derive(Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum Structure {
     /// Store ordinary element columns.
-    #[default]
     Plain,
     /// Also populate enclosing and presence summaries.
     Structured,
@@ -83,7 +85,7 @@ pub(super) struct Staging {
     /// Tokens waiting for final segment positions.
     pub pending: Vec<PendingToken>,
     /// Next child ordinal for each host with embedded roots in this file.
-    pub attachments: HashMap<Position, ChildOrdinal>,
+    pub attachments: FxHashMap<Position, ChildOrdinal>,
     /// Current file or embedded coordinate mapping.
     pub segment: Segment,
     /// Initial position of the current segment.

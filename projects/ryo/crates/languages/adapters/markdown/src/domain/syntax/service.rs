@@ -9,7 +9,7 @@ use crate::domain::nodes::types::Node;
 use crate::domain::tokens::types::Token;
 use ryo_language::author::types::FixedNames;
 use ryo_language::connection::concepts::vocabulary::types::WalkVocabulary;
-use ryo_language::{GrammarClosure, Instruments, NameText};
+use ryo_language::{GrammarClosure, Instruments, NameText, PointName};
 use strum::IntoEnumIterator as _;
 
 ryo_language::kinds!(@names pub, types);
@@ -39,20 +39,21 @@ where
     F: FieldsServicePort,
 {
     fn vocabulary(&self) -> WalkVocabulary {
-        WalkVocabulary {
-            grammar: grammar(),
-            roots: vec![<&str>::from(Node::Document).into()],
-            node_kinds: usize::from(ryo_language::kinds!(@count Node)).into(),
-            kinds: kind_names(&self.instruments),
-            fields: self.fields.names(),
-            fixed: FixedNames(
-                MARKDOWN_FIXED_NAMES
-                    .iter()
-                    .copied()
-                    .map(NameText::from)
-                    .collect(),
-            ),
-        }
+        self.instruments
+            .measure_leaf(PointName::from(module_path!()), || WalkVocabulary {
+                grammar: grammar(),
+                roots: vec![<&str>::from(Node::Document).into()],
+                node_kinds: usize::from(ryo_language::kinds!(@count Node)).into(),
+                kinds: kind_names(&self.instruments),
+                fields: self.fields.names(),
+                fixed: FixedNames(
+                    MARKDOWN_FIXED_NAMES
+                        .iter()
+                        .copied()
+                        .map(NameText::from)
+                        .collect(),
+                ),
+            })
     }
 }
 
@@ -65,13 +66,12 @@ fn grammar() -> Vec<GrammarClosure> {
         .collect();
     let inlines = inline_nodes();
     let blocks = block_nodes();
-    let all_non_root = with_lexical(Node::iter().filter(|&node| node != Node::Document), &lexical);
-    let inline_plus_lex = with_lexical(inlines.iter().copied(), &lexical);
-    let block_plus_lex = with_lexical(blocks.iter().copied(), &lexical);
-    let block_and_inline_plus_lex = with_lexical(
-        blocks.iter().copied().chain(inlines.iter().copied()),
+    let all_non_root = with_lexical(
+        Node::iter().filter(|&node| node != Node::Document),
         &lexical,
     );
+    let inline_plus_lex = with_lexical(inlines.iter().copied(), &lexical);
+    let block_plus_lex = with_lexical(blocks.iter().copied(), &lexical);
 
     let mut rows = Vec::with_capacity(usize::from(ryo_language::kinds!(@count Node)));
     push_leaf_closures(&mut rows, &lexical);
@@ -85,13 +85,19 @@ fn grammar() -> Vec<GrammarClosure> {
     rows.push(GrammarClosure {
         root: node_code(Node::Document),
         children: block_plus_lex,
-        descendants: all_non_root.clone(),
+        descendants: all_non_root,
     });
     for container in [Node::Blockquote, Node::ListItem, Node::FootnoteDefinition] {
         rows.push(GrammarClosure {
             root: node_code(container),
-            children: block_and_inline_plus_lex.clone(),
-            descendants: all_non_root.clone(),
+            children: with_lexical(
+                blocks.iter().copied().chain(inlines.iter().copied()),
+                &lexical,
+            ),
+            descendants: with_lexical(
+                Node::iter().filter(|&node| node != Node::Document),
+                &lexical,
+            ),
         });
     }
     rows
@@ -147,6 +153,15 @@ const fn block_nodes() -> [Node; 12] {
     ]
 }
 
+/// Build one `GrammarClosure` whose direct children and descendants share the same `codes`.
+fn uniform_closure(root: Node, codes: &[u16]) -> GrammarClosure {
+    GrammarClosure {
+        root: node_code(root),
+        children: codes.to_vec(),
+        descendants: codes.to_vec(),
+    }
+}
+
 /// Append closures for leaf AST nodes that have no child AST productions.
 fn push_leaf_closures(rows: &mut Vec<GrammarClosure>, lexical: &[u16]) {
     for leaf in [
@@ -164,11 +179,7 @@ fn push_leaf_closures(rows: &mut Vec<GrammarClosure>, lexical: &[u16]) {
         Node::FootnoteReference,
         Node::TaskMarker,
     ] {
-        rows.push(GrammarClosure {
-            root: node_code(leaf),
-            children: lexical.to_vec(),
-            descendants: lexical.to_vec(),
-        });
+        rows.push(uniform_closure(leaf, lexical));
     }
 }
 
@@ -184,11 +195,7 @@ fn push_inline_owner_closures(rows: &mut Vec<GrammarClosure>, inline_plus_lex: &
         Node::Link,
         Node::Image,
     ] {
-        rows.push(GrammarClosure {
-            root: node_code(inline_owner),
-            children: inline_plus_lex.to_vec(),
-            descendants: inline_plus_lex.to_vec(),
-        });
+        rows.push(uniform_closure(inline_owner, inline_plus_lex));
     }
 }
 

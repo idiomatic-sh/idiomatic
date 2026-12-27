@@ -1,45 +1,26 @@
 //! Stateful AST driver populating `ruff_python_semantic::SemanticModel`.
 
-use super::super::constants::{
-    EMPTY_SOURCE, MODULE_PATH_NAME, RELATIVE_IMPORT_PREFIX, STUB_PATH_NAME,
-};
+use super::super::constants::{MODULE_PATH_NAME, STUB_PATH_NAME};
 use super::super::types::{
-    AnnotationOrigin, AnnotationSource, IdentSlice, QualifiedText, ScopeIdx, ScopedSpan,
-    SourceMode, StringAnnotations,
+    AnnotationOrigin, AnnotationSource, IdentSlice, ScopeIdx, ScopedSpan, StringAnnotations,
 };
 use super::binding_target::{self, BindingInit, InitCapture};
 use super::semantic_types::{
     self, BindingIdx, BranchAlias, BranchDepth, DeferredBody, DeferredExpr, DeferredScopePolicy,
-    DirectiveLookup, DriverOutput, FunctionRead, OccResolution, OptBinding, RawCount, RecordedOcc,
+    DirectiveLookup, DriverOutput, FunctionRead, OccResolution, OccSite, OptBinding, RawCount,
+    RecordedOcc, SemanticAnchor, SemanticTarget,
 };
-use ruff_python_ast::name::{QualifiedName, UnqualifiedName};
-use ruff_python_ast::{Expr, ExprAttribute, ExprContext, ExprName, Mod, PySourceType, PythonVersion};
+use ruff_python_ast::{Expr, ExprContext, ExprName, Mod, PySourceType, PythonVersion};
 use ruff_python_semantic::{
-    BindingFlags, BindingId, BindingKind, FromImport, Import, Module, ModuleKind, ModuleSource,
-    ReadResult, ScopeId, ScopeKind, SemanticModel, SemanticModelFlags, SubmoduleImport, Symbol,
+    BindingFlags, BindingId, BindingKind, Module, ModuleKind, ModuleSource, ReadResult, ScopeId,
+    ScopeKind, SemanticModel, SemanticModelFlags, Symbol,
 };
 use ruff_python_stdlib::builtins;
 use ruff_text_size::{Ranged as _, TextRange};
-use rustc_hash::FxHashMap;
+use rustc_hash::{FxBuildHasher, FxHashMap, FxHashSet};
 use ryo_language::Flag;
 use ryo_language::walk::concepts::syntax_stream::schema::BindingAccess;
 use std::path::Path;
-
-/// Closed optional `ExprName` reference for root-name extraction.
-enum HeadName<'a> {
-    /// Expression is not rooted at a simple `ExprName`.
-    Absent,
-    /// Root `ExprName` of the chain.
-    Found(&'a ExprName),
-}
-
-/// Closed optional `QualifiedName` for decoded stringized annotation resolution.
-enum DecodedQualified<'a> {
-    /// Name does not resolve to an imported or builtin symbol.
-    Absent,
-    /// Resolved qualified name.
-    Found(QualifiedName<'a>),
-}
 
 /// Stateful AST driver populating `SemanticModel`.
 pub(super) struct SemanticDriver<'ast> {
@@ -57,14 +38,10 @@ pub(super) struct SemanticDriver<'ast> {
     pub(super) deferred_policy: DeferredScopePolicy,
     /// Scope policy inherited by PEP 484 stringized literals inside an annotation expression.
     pub(super) string_ann_policy: DeferredScopePolicy,
-    /// Recorded binding occurrences.
-    pub(super) occurrences: FxHashMap<ScopedSpan, RecordedOcc>,
-    /// Deterministic insertion order of unique occurrence keys.
-    pub(super) occurrence_keys: Vec<ScopedSpan>,
+    /// Recorded binding occurrences in walk order.
+    pub(super) occurrences: Vec<(SemanticTarget, RecordedOcc)>,
     /// Owning scope per AST span.
     pub(super) node_scopes: FxHashMap<ScopedSpan, ScopeIdx>,
-    /// Resolved qualified names.
-    pub(super) qualified: FxHashMap<ScopedSpan, QualifiedText>,
     /// Queued deferred function/lambda bodies.
     pub(super) deferred_bodies: Vec<DeferredBody<'ast>>,
     /// Queued deferred annotations and PEP 695 type-alias values.
@@ -79,68 +56,33 @@ pub(super) struct SemanticDriver<'ast> {
     pub(super) extra_writes: Vec<RawCount>,
     /// Proxy binding index -> target outer binding for `global`/`nonlocal` writes.
     pub(super) directive_targets: FxHashMap<BindingIdx, BindingId>,
-    /// Binding index -> canonical AST node `ScopedSpan`.
-    pub(super) binding_nodes: FxHashMap<BindingIdx, ScopedSpan>,
+    /// Dense `BindingId::index()` -> canonical AST node anchor.
+    pub(super) binding_nodes: Vec<SemanticAnchor>,
     /// Binding index -> captured RHS initializer for `SyntaxProperty::BindingTarget`.
     pub(super) binding_inits: FxHashMap<BindingIdx, BindingInit>,
     /// Sibling-branch reaching-def links.
     pub(super) branch_aliases: Vec<BranchAlias>,
     /// Nesting depth inside branching statements (`if`/`for`/`while`/`try`/`match`).
     pub(super) branch_depth: BranchDepth,
-    /// Active attribute ancestor stack during expression traversal.
-    pub(super) active_attrs: Vec<ScopedSpan>,
-}
-
-/// Extract the root `ExprName` of an `Expr::Name` or `Expr::Attribute` chain.
-const fn head_name(expr: &Expr) -> HeadName<'_> {
-    match expr {
-        Expr::Attribute(ExprAttribute { value, .. }) => head_name(value),
-        Expr::Name(name) => HeadName::Found(name),
-        Expr::BoolOp(_)
-        | Expr::Named(_)
-        | Expr::BinOp(_)
-        | Expr::UnaryOp(_)
-        | Expr::Lambda(_)
-        | Expr::If(_)
-        | Expr::Dict(_)
-        | Expr::Set(_)
-        | Expr::ListComp(_)
-        | Expr::SetComp(_)
-        | Expr::DictComp(_)
-        | Expr::Generator(_)
-        | Expr::Await(_)
-        | Expr::Yield(_)
-        | Expr::YieldFrom(_)
-        | Expr::Compare(_)
-        | Expr::Call(_)
-        | Expr::FString(_)
-        | Expr::TString(_)
-        | Expr::StringLiteral(_)
-        | Expr::BytesLiteral(_)
-        | Expr::NumberLiteral(_)
-        | Expr::BooleanLiteral(_)
-        | Expr::NoneLiteral(_)
-        | Expr::EllipsisLiteral(_)
-        | Expr::Subscript(_)
-        | Expr::Starred(_)
-        | Expr::List(_)
-        | Expr::Tuple(_)
-        | Expr::Slice(_)
-        | Expr::IpyEscapeCommand(_) => HeadName::Absent,
-    }
+    /// 256-bit bloom filter of identifier names that resolved to an import or builtin.
+    pub(super) qual_head_bloom: [u64; 4],
+    /// Per-`BindingId` flags marking bindings whose import-derived value was overwritten in their defining scope.
+    pub(super) invalidated_qual: Vec<Flag>,
+    /// Per-`(ScopeId, BindingId)` set marking import bindings overwritten via `global`/`nonlocal` inside `ScopeId`.
+    pub(super) invalidated_scope_qual: FxHashSet<(ScopeId, BindingId)>,
 }
 
 impl<'ast> SemanticDriver<'ast> {
     /// Construct a fresh `SemanticDriver` backed by a new `SemanticModel`.
     pub(super) fn new(
         module: &'ast Mod,
-        source_mode: SourceMode,
+        source_type: PySourceType,
         target_version: PythonVersion,
         annotations: &'ast StringAnnotations,
     ) -> Self {
-        let (source_type, path_name) = match source_mode {
-            SourceMode::Module => (PySourceType::Python, MODULE_PATH_NAME),
-            SourceMode::Stub => (PySourceType::Stub, STUB_PATH_NAME),
+        let path_name = match source_type {
+            PySourceType::Stub => STUB_PATH_NAME,
+            PySourceType::Python | PySourceType::Ipynb => MODULE_PATH_NAME,
         };
         let body = match module {
             Mod::Module(mod_body) => mod_body.body.as_slice(),
@@ -168,10 +110,8 @@ impl<'ast> SemanticDriver<'ast> {
             origin: AnnotationOrigin::Main,
             deferred_policy: DeferredScopePolicy::Standard,
             string_ann_policy: DeferredScopePolicy::Standard,
-            occurrences: FxHashMap::default(),
-            occurrence_keys: Vec::new(),
-            node_scopes: FxHashMap::default(),
-            qualified: FxHashMap::default(),
+            occurrences: Vec::with_capacity(64),
+            node_scopes: FxHashMap::with_capacity_and_hasher(128, FxBuildHasher),
             deferred_bodies: Vec::new(),
             deferred_exprs: Vec::new(),
             function_reads: Vec::new(),
@@ -179,11 +119,13 @@ impl<'ast> SemanticDriver<'ast> {
             extra_reads: Vec::new(),
             extra_writes: Vec::new(),
             directive_targets: FxHashMap::default(),
-            binding_nodes: FxHashMap::default(),
+            binding_nodes: Vec::with_capacity(64),
             binding_inits: FxHashMap::default(),
             branch_aliases: Vec::new(),
             branch_depth: BranchDepth(0),
-            active_attrs: Vec::new(),
+            qual_head_bloom: [0; 4],
+            invalidated_qual: Vec::new(),
+            invalidated_scope_qual: FxHashSet::default(),
         }
     }
 
@@ -192,9 +134,7 @@ impl<'ast> SemanticDriver<'ast> {
         DriverOutput {
             semantic: self.semantic,
             occurrences: self.occurrences,
-            occurrence_keys: self.occurrence_keys,
             node_scopes: self.node_scopes,
-            qualified: self.qualified,
             suppressed_reads: self.suppressed_reads,
             extra_reads: self.extra_reads,
             extra_writes: self.extra_writes,
@@ -202,14 +142,143 @@ impl<'ast> SemanticDriver<'ast> {
             binding_nodes: self.binding_nodes,
             binding_inits: self.binding_inits,
             branch_aliases: self.branch_aliases,
+            qual_head_bloom: self.qual_head_bloom,
         }
     }
 
-    /// Insert one occurrence while preserving deterministic key insertion order.
-    pub(super) fn put_occ(&mut self, key: ScopedSpan, occ: RecordedOcc) {
-        if self.occurrences.insert(key, occ).is_none() {
-            self.occurrence_keys.push(key);
+    /// Record the canonical AST node target for `bid` in the dense `binding_nodes` table.
+    #[inline]
+    pub(super) fn set_binding_node(&mut self, bid: BindingId, target: SemanticTarget) {
+        let idx = bid.index();
+        if self.binding_nodes.len() <= idx {
+            self.binding_nodes.resize(idx + 1, SemanticAnchor::Absent);
         }
+        if let Some(slot) = self.binding_nodes.get_mut(idx) {
+            *slot = SemanticAnchor::Found(target);
+        }
+    }
+
+    /// Climb out of eagerly executed scopes (`Class`, `Type`, `DunderClassCell`) toward `defining_scope`.
+    fn effective_write_scope(&self, write_scope: ScopeId, defining_scope: ScopeId) -> ScopeId {
+        for anc in self.semantic.scopes.ancestor_ids(write_scope) {
+            if anc == defining_scope {
+                return defining_scope;
+            }
+            let is_eager = self.semantic.scopes.get(anc).is_some_and(|scope| {
+                matches!(
+                    scope.kind,
+                    ScopeKind::Class(_) | ScopeKind::Type | ScopeKind::DunderClassCell
+                )
+            });
+            if !is_eager {
+                return anc;
+            }
+        }
+        write_scope
+    }
+
+    /// Invalidate import-derived qualification for one concrete `BindingId` from `write_scope`.
+    fn invalidate_binding_qual(&mut self, write_scope: ScopeId, target: BindingId) {
+        let defining_scope = self.semantic.binding(target).scope;
+        let effective = self.effective_write_scope(write_scope, defining_scope);
+        if effective == defining_scope {
+            let idx = target.index();
+            if self.invalidated_qual.len() <= idx {
+                self.invalidated_qual.resize(idx + 1, Flag::Lowered);
+            }
+            if let Some(slot) = self.invalidated_qual.get_mut(idx) {
+                *slot = Flag::Raised;
+            }
+        } else {
+            self.invalidated_scope_qual.extend([(effective, target)]);
+        }
+    }
+
+    /// Invalidate import-derived qualification for `bid` (and any `global`/`nonlocal` target)
+    /// after a write in `write_scope`, propagating out of eagerly executed scopes.
+    pub(super) fn invalidate_qual(&mut self, write_scope: ScopeId, bid: BindingId) {
+        self.invalidate_binding_qual(write_scope, bid);
+        let direct_target = if let BindingKind::Global(Some(target))
+        | BindingKind::Nonlocal(target, _) = self.semantic.binding(bid).kind
+        {
+            OptBinding::Some(target)
+        } else {
+            OptBinding::None
+        };
+        if let OptBinding::Some(target) = direct_target {
+            self.invalidate_binding_qual(write_scope, target);
+        }
+        if let Some(&target) = self.directive_targets.get(&BindingIdx::from(bid)) {
+            self.invalidate_binding_qual(write_scope, target);
+        }
+    }
+
+    /// Whether `bid` retains its original import-derived qualification at a load in `scope`.
+    pub(super) fn is_qual_eligible(&self, scope: ScopeId, bid: BindingId) -> Flag {
+        if self
+            .invalidated_qual
+            .get(bid.index())
+            .copied()
+            .unwrap_or(Flag::Lowered)
+            == Flag::Raised
+        {
+            return Flag::Lowered;
+        }
+        let target_opt = if let BindingKind::Global(Some(target))
+        | BindingKind::Nonlocal(target, _) = self.semantic.binding(bid).kind
+        {
+            if self
+                .invalidated_qual
+                .get(target.index())
+                .copied()
+                .unwrap_or(Flag::Lowered)
+                == Flag::Raised
+            {
+                return Flag::Lowered;
+            }
+            OptBinding::Some(target)
+        } else {
+            OptBinding::None
+        };
+        if !self.invalidated_scope_qual.is_empty() {
+            for anc in self.semantic.scopes.ancestor_ids(scope) {
+                if self.invalidated_scope_qual.contains(&(anc, bid)) {
+                    return Flag::Lowered;
+                }
+                if let OptBinding::Some(target) = target_opt
+                    && self.invalidated_scope_qual.contains(&(anc, target))
+                {
+                    return Flag::Lowered;
+                }
+            }
+        }
+        Flag::Raised
+    }
+
+    /// Record a sibling-branch reaching-definition alias when `bid` shadows `shadowed` across branches.
+    fn record_branch_alias(&mut self, shadowed: BindingId, bid: BindingId) {
+        if self.branch_depth.0 > 0
+            && !matches!(
+                self.semantic.binding(shadowed).kind,
+                BindingKind::Builtin | BindingKind::Deletion | BindingKind::UnboundException(_)
+            )
+            && let (Some(prev_src), Some(new_src)) = (
+                self.semantic.binding(shadowed).source,
+                self.semantic.binding(bid).source,
+            )
+            && !self.semantic.same_branch(prev_src, new_src)
+        {
+            self.branch_aliases.push(BranchAlias {
+                older: shadowed,
+                newer: bid,
+            });
+        }
+    }
+
+    /// Record one occurrence in walk order keyed by exact `SemanticTarget`.
+    #[inline]
+    pub(super) fn put_occ(&mut self, key: SemanticTarget, occ: RecordedOcc) {
+        self.occurrences.push((key, occ));
     }
 
     /// Push a `SemanticModel` branch frame.
@@ -225,20 +294,19 @@ impl<'ast> SemanticDriver<'ast> {
         name: IdentSlice<'ast>,
         bid: BindingId,
     ) {
-        if let Some(scope) = self.semantic.scopes.get_mut(scope_id) {
-            let prev = scope.add(name.0, bid);
-            debug_assert!(prev.is_none() || prev.is_some(), "scope binding added");
+        if let Some(scope) = self.semantic.scopes.get_mut(scope_id)
+            && scope.add(name.0, bid).is_some()
+        {
+            // Shadowing an earlier binding in the same scope is expected in Python.
         }
     }
 
     /// Record the current scope id for `range`.
     pub(super) fn record_scope(&mut self, range: TextRange) {
         let key = semantic_types::scoped_span(self.origin, range);
+        let sid = ScopeIdx(self.semantic.scope_id.index());
         if !self.node_scopes.contains_key(&key) {
-            let prev = self
-                .node_scopes
-                .insert(key, ScopeIdx(self.semantic.scope_id.index()));
-            debug_assert!(prev.is_none(), "fresh node scope key");
+            self.node_scopes.extend([(key, sid)]);
         }
     }
 
@@ -295,11 +363,11 @@ impl<'ast> SemanticDriver<'ast> {
                 | BindingKind::UnboundException(_)
                 | BindingKind::DunderClassCell => {
                     if binding.is_global() {
-                        let target = match self.directive_targets.get(&BindingIdx::from(bid)).copied()
-                        {
-                            Some(id) => OptBinding::Some(id),
-                            None => OptBinding::None,
-                        };
+                        let target =
+                            match self.directive_targets.get(&BindingIdx::from(bid)).copied() {
+                                Some(id) => OptBinding::Some(id),
+                                None => OptBinding::None,
+                            };
                         return DirectiveLookup::Global(target);
                     }
                     if binding.is_nonlocal()
@@ -331,9 +399,18 @@ impl<'ast> SemanticDriver<'ast> {
         range: TextRange,
         kind: BindingKind<'ast>,
         extra_flags: BindingFlags,
-        occ_range: TextRange,
+        occ: OccSite,
     ) {
         let prev_scope = self.semantic.scope_id;
+        if matches!(
+            kind,
+            BindingKind::Import(_)
+                | BindingKind::FromImport(_)
+                | BindingKind::SubmoduleImport(_)
+                | BindingKind::Builtin
+        ) {
+            super::semantic_qual::bloom_insert(&mut self.qual_head_bloom, name.0);
+        }
         self.semantic.scope_id = target_scope;
         let directive = self.directive_in_scope(target_scope, name);
         let mut flags = extra_flags;
@@ -368,34 +445,25 @@ impl<'ast> SemanticDriver<'ast> {
                 _ => Flag::Lowered,
             },
         };
+        let is_import_kind = matches!(
+            kind,
+            BindingKind::Import(_) | BindingKind::FromImport(_) | BindingKind::SubmoduleImport(_)
+        );
         let bid = self.semantic.push_binding(name.0, range, kind, flags);
         let shadowed_opt = self
             .semantic
             .scopes
             .get_mut(target_scope)
             .and_then(|scope| scope.add(name.0, bid));
-        if let Some(shadowed) = shadowed_opt
-            && self.branch_depth.0 > 0
-            && !matches!(
-                self.semantic.binding(shadowed).kind,
-                BindingKind::Builtin | BindingKind::Deletion | BindingKind::UnboundException(_)
-            )
-            && let (Some(prev_src), Some(new_src)) = (
-                self.semantic.binding(shadowed).source,
-                self.semantic.binding(bid).source,
-            )
-            && !self.semantic.same_branch(prev_src, new_src)
-        {
-            self.branch_aliases.push(BranchAlias {
-                older: shadowed,
-                newer: bid,
-            });
+        if let Some(shadowed) = shadowed_opt {
+            self.record_branch_alias(shadowed, bid);
         }
         if let OptBinding::Some(target) = cross_target {
-            let prev = self
-                .directive_targets
-                .insert(BindingIdx::from(bid), target);
-            debug_assert!(prev.is_none() || prev.is_some(), "directive target stored");
+            self.directive_targets
+                .extend([(BindingIdx::from(bid), target)]);
+            if !is_import_kind {
+                self.invalidate_qual(target_scope, target);
+            }
         }
         let access = if had_prior_decl == Flag::Raised {
             BindingAccess::Write
@@ -408,16 +476,16 @@ impl<'ast> SemanticDriver<'ast> {
             | DirectiveLookup::Global(OptBinding::Some(_))
             | DirectiveLookup::Nonlocal(_) => OccResolution::Binding(bid),
         };
-        let occ_key = semantic_types::scoped_span(self.origin, occ_range);
-        let prev_bn = self.binding_nodes.insert(BindingIdx::from(bid), occ_key);
-        debug_assert!(prev_bn.is_none() || prev_bn.is_some(), "binding node stored");
-        self.record_scope(occ_range);
+        let occ_target = semantic_types::target(self.origin, occ.range, occ.kind);
+        self.set_binding_node(bid, occ_target);
+        self.record_scope(occ.range);
         self.put_occ(
-            occ_key,
+            occ_target,
             RecordedOcc {
                 resolution,
                 access,
                 use_site_reads: Flag::Raised,
+                qual_eligible: Flag::Raised,
             },
         );
         self.semantic.scope_id = prev_scope;
@@ -429,8 +497,7 @@ impl<'ast> SemanticDriver<'ast> {
             return;
         };
         if let Some(bid) = self.semantic.current_scope().get(name.0) {
-            let prev = self.binding_inits.insert(BindingIdx::from(bid), init);
-            debug_assert!(prev.is_none() || prev.is_some(), "binding init recorded");
+            drop(self.binding_inits.insert(BindingIdx::from(bid), init));
         }
     }
 
@@ -450,16 +517,34 @@ impl<'ast> SemanticDriver<'ast> {
             .get(scope_id)
             .and_then(|scope| scope.get(name.0))
         {
-            let prev = self.binding_inits.insert(BindingIdx::from(bid), init);
-            debug_assert!(prev.is_none() || prev.is_some(), "binding init recorded");
+            drop(self.binding_inits.insert(BindingIdx::from(bid), init));
         }
+    }
+
+    /// Find the primary non-proxy local binding in `scope` starting from `local_head`.
+    fn primary_local_binding(
+        &self,
+        scope: &ruff_python_semantic::Scope<'_>,
+        local_head: BindingId,
+    ) -> BindingId {
+        let mut primary = local_head;
+        for shadowed in scope.shadowed_bindings(local_head) {
+            let binding = self.semantic.binding(shadowed);
+            if !matches!(
+                binding.kind,
+                BindingKind::Global(_) | BindingKind::Nonlocal(_, _) | BindingKind::Builtin
+            ) {
+                primary = shadowed;
+            }
+        }
+        primary
     }
 
     /// Re-attribute pre-assignment reads inside a function/lambda to the local variable per `CPython`.
     pub(super) fn apply_local_hoist_fixup(
         &mut self,
         scope_id: ScopeId,
-        reads: Vec<FunctionRead<'ast>>,
+        reads: &[FunctionRead<'ast>],
     ) {
         for read in reads {
             let Some(scope) = self.semantic.scopes.get(scope_id) else {
@@ -478,29 +563,16 @@ impl<'ast> SemanticDriver<'ast> {
             {
                 continue;
             }
-            let mut primary = local_head;
-            for shadowed in scope.shadowed_bindings(local_head) {
-                let binding = self.semantic.binding(shadowed);
-                if !matches!(
-                    binding.kind,
-                    BindingKind::Global(_) | BindingKind::Nonlocal(_, _) | BindingKind::Builtin
-                ) {
-                    primary = shadowed;
-                }
-            }
+            let primary = self.primary_local_binding(scope, local_head);
             let primary_start = self.semantic.binding(primary).range.start().to_u32();
-            if primary_start <= u32::from(read.occ_key.span.start) {
+            if primary_start <= read.occ_start {
                 continue;
             }
             if let OptBinding::Some(outer_bid) = read.prev_outer {
                 semantic_types::bump_vec(&mut self.suppressed_reads, BindingIdx::from(outer_bid));
             }
-            if let Some(occ) = self.occurrences.get_mut(&read.occ_key) {
+            if let Some((_, occ)) = self.occurrences.get_mut(read.occ_idx) {
                 occ.resolution = OccResolution::Binding(primary);
-            }
-            drop(self.qualified.remove(&read.occ_key));
-            for attr_key in read.attr_spans {
-                drop(self.qualified.remove(&attr_key));
             }
         }
     }
@@ -520,21 +592,23 @@ impl<'ast> SemanticDriver<'ast> {
     pub(super) fn is_decoded_origin(&self) -> Flag {
         match self.origin {
             AnnotationOrigin::Main => Flag::Lowered,
-            AnnotationOrigin::SubAst(idx) => self
-                .annotations
-                .entries
-                .get(idx.0)
-                .map_or(Flag::Lowered, |entry| match entry.source {
-                    AnnotationSource::Direct => Flag::Lowered,
-                    AnnotationSource::Decoded { .. } => Flag::Raised,
-                }),
+            AnnotationOrigin::SubAst(idx) => {
+                self.annotations
+                    .entries
+                    .get(idx.0)
+                    .map_or(Flag::Lowered, |entry| match entry.source {
+                        AnnotationSource::Direct => Flag::Lowered,
+                        AnnotationSource::Decoded { .. } => Flag::Raised,
+                    })
+            }
         }
     }
 
     /// Resolve a `Load` `ExprName` against `SemanticModel` without offset-0 collisions on decoded sub-ASTs.
     pub(super) fn resolve_name_load(&mut self, name: &'ast ExprName) -> OccResolution {
         if self.deferred_policy == DeferredScopePolicy::MethodSkipClass
-            && let OptBinding::Some(enclosing_bid) = self.enclosing_non_class_binding(name.id.as_str())
+            && let OptBinding::Some(enclosing_bid) =
+                self.enclosing_non_class_binding(name.id.as_str())
         {
             if self.is_decoded_origin() == Flag::Raised {
                 semantic_types::bump_vec(&mut self.extra_reads, BindingIdx::from(enclosing_bid));
@@ -548,25 +622,36 @@ impl<'ast> SemanticDriver<'ast> {
             return match self.semantic.lookup_symbol(name.id.as_str()) {
                 Symbol::Binding(bid) => {
                     if self.semantic.binding(bid).kind.is_builtin() {
+                        super::semantic_qual::bloom_insert(
+                            &mut self.qual_head_bloom,
+                            name.id.as_str(),
+                        );
                         OccResolution::Builtin
                     } else {
                         semantic_types::bump_vec(&mut self.extra_reads, BindingIdx::from(bid));
                         OccResolution::Binding(bid)
                     }
                 }
-                Symbol::Builtin => OccResolution::Builtin,
+                Symbol::Builtin => {
+                    super::semantic_qual::bloom_insert(&mut self.qual_head_bloom, name.id.as_str());
+                    OccResolution::Builtin
+                }
                 Symbol::Unbound => OccResolution::Unbound,
             };
         }
         match self.semantic.resolve_load(name) {
             ReadResult::Resolved(bid) => {
                 if self.semantic.binding(bid).kind.is_builtin() {
+                    super::semantic_qual::bloom_insert(&mut self.qual_head_bloom, name.id.as_str());
                     OccResolution::Builtin
                 } else {
                     OccResolution::Binding(bid)
                 }
             }
-            ReadResult::ImplicitGlobal => OccResolution::Builtin,
+            ReadResult::ImplicitGlobal => {
+                super::semantic_qual::bloom_insert(&mut self.qual_head_bloom, name.id.as_str());
+                OccResolution::Builtin
+            }
             ReadResult::UnboundLocal(_) | ReadResult::WildcardImport | ReadResult::NotFound => {
                 OccResolution::Unbound
             }
@@ -614,38 +699,8 @@ impl<'ast> SemanticDriver<'ast> {
         OptBinding::None
     }
 
-    /// Record `QualifiedName` for `expr` (`Expr::Name` or `Expr::Attribute`).
-    pub(super) fn record_qualified(&mut self, expr: &'ast Expr, key: ScopedSpan) {
-        if self.is_decoded_origin() == Flag::Raised {
-            if let DecodedQualified::Found(qname) = self.resolve_qualified_decoded(expr) {
-                drop(
-                    self.qualified
-                        .insert(key, semantic_types::format_qualified_name(&qname)),
-                );
-            }
-            return;
-        }
-        if let Some(qname) = self.semantic.resolve_qualified_name(expr) {
-            drop(
-                self.qualified
-                    .insert(key, semantic_types::format_qualified_name(&qname)),
-            );
-            return;
-        }
-        if let HeadName::Found(head) = head_name(expr)
-            && self.is_builtin(IdentSlice(head.id.as_str())) == Flag::Raised
-            && self.is_deleted_global_builtin(IdentSlice(head.id.as_str())) == Flag::Raised
-            && let Some(unqual) = UnqualifiedName::from_expr(expr)
-        {
-            drop(
-                self.qualified
-                    .insert(key, semantic_types::format_builtin_unqualified(&unqual)),
-            );
-        }
-    }
-
     /// Whether `name` resolved to a `Deletion` of a global binding (unshadowing a builtin).
-    fn is_deleted_global_builtin(&self, name: IdentSlice<'_>) -> Flag {
+    pub(super) fn is_deleted_global_builtin(&self, name: IdentSlice<'_>) -> Flag {
         if let Some(bid) = self.semantic.current_scope().get(name.0) {
             let binding = self.semantic.binding(bid);
             if matches!(binding.kind, BindingKind::Deletion)
@@ -661,91 +716,5 @@ impl<'ast> SemanticDriver<'ast> {
             return Flag::Raised;
         }
         Flag::Lowered
-    }
-
-    /// Resolve `QualifiedName` for a decoded stringized annotation without consulting `resolved_names`.
-    fn resolve_qualified_decoded(&self, expr: &'ast Expr) -> DecodedQualified<'ast> {
-        let HeadName::Found(head) = head_name(expr) else {
-            return DecodedQualified::Absent;
-        };
-        let symbol = self.semantic.lookup_symbol(head.id.as_str());
-        let Some(unqual) = UnqualifiedName::from_expr(expr) else {
-            return DecodedQualified::Absent;
-        };
-        let Some((first_seg, tail)) = unqual.segments().split_first() else {
-            return DecodedQualified::Absent;
-        };
-        debug_assert!(!first_seg.is_empty(), "non-empty head segment");
-        match symbol {
-            Symbol::Builtin => {
-                if expr.is_name_expr() {
-                    DecodedQualified::Found(QualifiedName::builtin(head.id.as_str()))
-                } else {
-                    DecodedQualified::Found(
-                        std::iter::once(EMPTY_SOURCE)
-                            .chain(unqual.segments().iter().copied())
-                            .collect(),
-                    )
-                }
-            }
-            Symbol::Unbound => DecodedQualified::Absent,
-            Symbol::Binding(bid) => match &self.semantic.binding(bid).kind {
-                BindingKind::Import(Import { qualified_name }) => DecodedQualified::Found(
-                    qualified_name
-                        .segments()
-                        .iter()
-                        .chain(tail)
-                        .copied()
-                        .collect(),
-                ),
-                BindingKind::SubmoduleImport(SubmoduleImport { qualified_name }) => {
-                    DecodedQualified::Found(
-                        qualified_name
-                            .segments()
-                            .iter()
-                            .take(1)
-                            .chain(tail)
-                            .copied()
-                            .collect(),
-                    )
-                }
-                BindingKind::FromImport(FromImport { qualified_name }) => {
-                    if qualified_name.segments().first().copied() == Some(RELATIVE_IMPORT_PREFIX) {
-                        DecodedQualified::Absent
-                    } else {
-                        DecodedQualified::Found(
-                            qualified_name
-                                .segments()
-                                .iter()
-                                .chain(tail)
-                                .copied()
-                                .collect(),
-                        )
-                    }
-                }
-                BindingKind::Builtin => DecodedQualified::Found(
-                    std::iter::once(EMPTY_SOURCE)
-                        .chain(unqual.segments().iter().copied())
-                        .collect(),
-                ),
-                BindingKind::Annotation
-                | BindingKind::Argument
-                | BindingKind::NamedExprAssignment
-                | BindingKind::Assignment
-                | BindingKind::TypeParam
-                | BindingKind::LoopVar
-                | BindingKind::WithItemVar
-                | BindingKind::ClassDefinition(_)
-                | BindingKind::FunctionDefinition(_)
-                | BindingKind::Export(_)
-                | BindingKind::FutureImport
-                | BindingKind::BoundException
-                | BindingKind::Deletion
-                | BindingKind::UnboundException(_)
-                | BindingKind::Global(_)
-                | BindingKind::Nonlocal(_, _)
-                | BindingKind::DunderClassCell => DecodedQualified::Absent,
-            },
-        }
     }
 }

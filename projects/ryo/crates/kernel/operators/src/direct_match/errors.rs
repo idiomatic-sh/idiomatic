@@ -1,5 +1,6 @@
 //! Compilation error contract for `direct_match`.
 
+use ryo_language::SyntaxProperty;
 use thiserror::Error;
 
 /// Compilation failure when lowering `&[MatchPlan]` into a `DirectProgram`.
@@ -23,7 +24,20 @@ pub enum DirectCompileError {
     /// Wildcard root (`match _`) is forbidden; every node/element root must name explicit kind(s).
     #[error("wildcard root is forbidden; name explicit root kind(s)")]
     WildcardRoot,
-    /// Two or more sibling unkeyed unbounded `contains` scans on one node form an O(N^2) Cartesian product.
-    #[error("unkeyed sibling unbounded `contains` scans are forbidden; use `declaration`/`shadowed` or `exists contains`")]
+    /// Two or more sibling unkeyed unbounded axes on one node form an O(N^2) Cartesian product.
+    #[error(
+        "unkeyed sibling unbounded scans are forbidden; use `declaration`/`shadowed`, keyed edges, or bounded quantifiers"
+    )]
     CartesianDescendantScan,
+    /// A clause demands a `SyntaxProperty` not supported by the target language provider.
+    #[error("syntax property `{0:?}` is not supported by this provider")]
+    UnsupportedProperty(SyntaxProperty),
+    /// A single clause lowered into more VM operations than the 16-bit PC limit (`65,535`).
+    #[error("compiled VM bytecode program exceeds maximum operation capacity")]
+    VmCapacityExceeded,
+    /// An unkinded flat clause (`line` or wildcard `token _`) lacks any indexable discriminator.
+    #[error(
+        "unkinded flat clause lacks any indexable lexical, length, or positional discriminator"
+    )]
+    UnindexableClause,
 }

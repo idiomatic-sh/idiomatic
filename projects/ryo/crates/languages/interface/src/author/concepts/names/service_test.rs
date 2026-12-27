@@ -62,7 +62,7 @@ fn a_name_of_pieces_is_the_symbol_of_its_whole_text() {
 }
 fn check(names: &impl NamesServicePort, kit: &LeafLog) {
     let source = ByteSlice::from(&b"ab.cd"[..]);
-    let mut symbols = Symbols::default();
+    let mut symbols = Symbols::empty();
     let first = author_fixture::table().intern_source(
         &mut symbols,
         source,
@@ -115,7 +115,7 @@ fn check(names: &impl NamesServicePort, kit: &LeafLog) {
 #[test]
 fn a_name_leaves_its_file_as_a_place_or_a_copy() {
     let source = ByteSlice::from(&b"main"[..]);
-    let mut symbols = Symbols::default();
+    let mut symbols = Symbols::empty();
     let in_file = author_fixture::table().intern_source(
         &mut symbols,
         source,
@@ -123,7 +123,7 @@ fn a_name_leaves_its_file_as_a_place_or_a_copy() {
         Offset::from(4_u32),
     );
     let made = author_fixture::table().intern_derived(&mut symbols, source, NameText::from("made"));
-    let mut arena = Bytes::default();
+    let mut arena = Bytes::empty();
     let mut places = Vec::new();
     let in_file_name = symbol_table::name_of(
         &symbols,
@@ -187,7 +187,7 @@ fn local_spelling_collision_cases_and_cross_place_resolution() {
             end: Offset::from(9_u32),
         },
     ];
-    let mut across = Symbols::default();
+    let mut across = Symbols::empty();
     let derived_bee = author_fixture::table().intern_derived(
         &mut across,
         ByteSlice::from(&[][..]),

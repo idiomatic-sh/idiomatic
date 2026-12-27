@@ -10,5 +10,5 @@ exclude n;
 match "export-named-declaration" { declaration: "class-declaration" { id: b: identifier }, after "export-named-declaration" { declaration: "ts-interface-declaration" { id: n: identifier } } } where n.text = b.text;
 emit n suppress comments("no-unsafe-declaration-merging") from "typescript/oxlint/eslint-directives";
 
-match "variable-declaration" { declarations: "variable-declarator" { init: "class-expression" { id: b: identifier } }, after "ts-interface-declaration" { id: n: identifier } } where n.text = b.text;
+match "ts-interface-declaration" { id: n: identifier, before "variable-declaration" { declarations: "variable-declarator" { init: "class-expression" { id: b: identifier } } } } where n.text = b.text;
 emit n suppress comments("no-unsafe-declaration-merging") from "typescript/oxlint/eslint-directives";

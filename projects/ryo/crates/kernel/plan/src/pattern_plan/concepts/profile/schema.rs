@@ -1,7 +1,7 @@
 //! Static EXPLAIN cost profile rollups for `MatchPlan`.
 use crate::pattern_plan::types::{
     Comparison, EdgeKey, EdgePath, MatchCondition, MatchElement, MatchPlan, MatchProperty,
-    MatchValue, Navigation, PlanProfile, Series, StructuralMatch, StructuralTest,
+    MatchValue, Navigation, PlanProfile, Series, StructuralEdge, StructuralMatch, StructuralTest,
 };
 use ryo_relations::description::types::SyntaxProperty;
 
@@ -33,43 +33,57 @@ impl From<&[StructuralTest]> for RegexTestCount {
     }
 }
 
+/// Worklist item for flat iterative traversal of a `StructuralMatch` tree.
+enum ProfileWork<'a> {
+    /// Count shape-level regex tests and schedule outgoing edges.
+    Shape(&'a StructuralMatch),
+    /// Count edge-level metrics and schedule the edge target.
+    Edge(&'a StructuralEdge),
+}
+
 impl From<&StructuralMatch> for ShapeProfile {
     fn from(root: &StructuralMatch) -> Self {
-        let mut out = PlanProfile::default();
-        let mut shapes = vec![root];
-        while let Some(shape) = shapes.pop() {
-            out.regex_predicates.0 += RegexTestCount::from(shape.tests.as_slice()).0;
-            for edge in &shape.edges {
-                if let EdgePath::ThroughAny(branches) = &edge.through {
-                    for branch in branches {
-                        out.regex_predicates.0 += RegexTestCount::from(branch.tests.as_slice()).0;
-                    }
+        let mut out = PlanProfile::empty();
+        let mut work = vec![ProfileWork::Shape(root)];
+        while let Some(item) = work.pop() {
+            match item {
+                ProfileWork::Shape(shape) => {
+                    out.regex_predicates.0 += RegexTestCount::from(shape.tests.as_slice()).0;
+                    work.extend(shape.edges.iter().map(ProfileWork::Edge));
                 }
-                match edge.navigation {
-                    Navigation::Descendant => out.descendant_edges.0 += 1,
-                    Navigation::Ancestor | Navigation::Nearest => out.ancestor_edges.0 += 1,
-                    Navigation::After | Navigation::Before => {
-                        if edge.key == EdgeKey::Unkeyed {
-                            out.unkeyed_sibling_edges.0 += 1;
-                        } else {
-                            out.keyed_sibling_edges.0 += 1;
+                ProfileWork::Edge(edge) => {
+                    if let EdgePath::ThroughAny(branches) = &edge.through {
+                        out.regex_predicates.0 += branches
+                            .iter()
+                            .map(|branch| RegexTestCount::from(branch.tests.as_slice()).0)
+                            .sum::<usize>();
+                    }
+                    match edge.navigation {
+                        Navigation::Descendant => out.descendant_edges.0 += 1,
+                        Navigation::Ancestor | Navigation::Nearest => out.ancestor_edges.0 += 1,
+                        Navigation::After | Navigation::Before => {
+                            if edge.key == EdgeKey::Unkeyed {
+                                out.unkeyed_sibling_edges.0 += 1;
+                            } else {
+                                out.keyed_sibling_edges.0 += 1;
+                            }
+                        }
+                        Navigation::Prev
+                        | Navigation::Prior
+                        | Navigation::Next
+                        | Navigation::Leading => out.token_edges.0 += 1,
+                        Navigation::Field(_)
+                        | Navigation::Child
+                        | Navigation::Parent
+                        | Navigation::Declaration
+                        | Navigation::Shadowed => {
+                            if edge.target.element != MatchElement::Node {
+                                out.token_edges.0 += 1;
+                            }
                         }
                     }
-                    Navigation::Prev
-                    | Navigation::Prior
-                    | Navigation::Next
-                    | Navigation::Leading => out.token_edges.0 += 1,
-                    Navigation::Field(_)
-                    | Navigation::Child
-                    | Navigation::Parent
-                    | Navigation::Declaration
-                    | Navigation::Shadowed => {
-                        if edge.target.element != MatchElement::Node {
-                            out.token_edges.0 += 1;
-                        }
-                    }
+                    work.push(ProfileWork::Shape(&edge.target));
                 }
-                shapes.push(&edge.target);
             }
         }
         Self(out)
@@ -215,7 +229,7 @@ impl From<&MatchCondition> for ConditionProfile {
 
 impl From<&MatchPlan> for PlanProfile {
     fn from(plan: &MatchPlan) -> Self {
-        let mut out = Self::default();
+        let mut out = Self::empty();
         for clause in std::iter::once(&plan.first).chain(&plan.alternatives) {
             out.clauses.0 += 1;
             if clause.root.element != MatchElement::Node {
@@ -229,20 +243,23 @@ impl From<&MatchPlan> for PlanProfile {
             out.keyed_sibling_edges.0 += shape.keyed_sibling_edges.0;
             out.token_edges.0 += shape.token_edges.0;
             out.regex_predicates.0 += shape.regex_predicates.0;
-
-            let all_conds = clause.conditions.iter().chain(
-                clause
-                    .or_groups
-                    .iter()
-                    .flat_map(|group| group.0.iter().flat_map(|branch| branch.iter())),
-            );
-            for cond in all_conds {
-                let cp = ConditionProfile::from(cond);
-                out.semantic_conditions.0 += cp.semantic;
-                out.flow_conditions.0 += cp.flow;
-                out.window_conditions.0 += cp.window;
-                out.regex_predicates.0 += cp.regex;
-            }
+        }
+        let all_conds = std::iter::once(&plan.first)
+            .chain(&plan.alternatives)
+            .flat_map(|clause| {
+                clause.conditions.iter().chain(
+                    clause
+                        .or_groups
+                        .iter()
+                        .flat_map(|group| group.0.iter().flat_map(|branch| branch.iter())),
+                )
+            });
+        for cond in all_conds {
+            let cp = ConditionProfile::from(cond);
+            out.semantic_conditions.0 += cp.semantic;
+            out.flow_conditions.0 += cp.flow;
+            out.window_conditions.0 += cp.window;
+            out.regex_predicates.0 += cp.regex;
         }
         out
     }

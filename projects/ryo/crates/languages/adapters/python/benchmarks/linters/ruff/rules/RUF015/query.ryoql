@@ -12,17 +12,16 @@ emit sub suppress comments("RUF015") from "python/ruff/noqa-directives";
 
 match sub: subscript {
     value: ic: call {
-        func: f: name | attribute,
-        contains arg: except keyword {
-            not exists after _,
-            not exists before except keyword,
-            parent element "call-arguments" { parent ic2: call }
+        func: f: name | attribute where f.qualified_name in ["builtins.list", "builtins.tuple"],
+        first has element "call-arguments" {
+            first has except keyword {
+                not exists after _,
+                not exists before except keyword
+            }
         }
     },
     slice: z: constant
-} where f.qualified_name in ["builtins.list", "builtins.tuple"]
-  and ic2.start = ic.start
-  and z.numeric_float = 0 and z.numeric_value = 0;
+} where z.numeric_float = 0 and z.numeric_value = 0;
 emit sub suppress comments("RUF015") from "python/ruff/noqa-directives";
 
 match pop: call {
@@ -48,21 +47,21 @@ emit pop suppress comments("RUF015") from "python/ruff/noqa-directives";
 match pop: call {
     func: a: attribute {
         value: ic: call {
-            func: f: name | attribute,
-            contains arg: except keyword {
-                not exists after _,
-                not exists before except keyword,
-                parent element "call-arguments" { parent ic2: call }
+            func: f: name | attribute where f.qualified_name in ["builtins.list", "builtins.tuple"],
+            first has element "call-arguments" {
+                first has except keyword {
+                    not exists after _,
+                    not exists before except keyword
+                }
             }
         }
     },
-    contains outside(call) z: constant {
-        not exists after _,
-        not exists before _,
-        parent element "call-arguments"
+    first has element "call-arguments" {
+        first has z: constant {
+            not exists after _,
+            not exists before _
+        }
     }
 } where a.static_name = "pop"
-  and f.qualified_name in ["builtins.list", "builtins.tuple"]
-  and ic2.start = ic.start
   and z.numeric_float = 0 and z.numeric_value = 0;
 emit pop suppress comments("RUF015") from "python/ruff/noqa-directives";

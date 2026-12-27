@@ -66,10 +66,11 @@ match c: call {
         value: s: constant { contains t: token string where t.excludes = "^(?i)(?:b|rb|br)" },
         attr: a: element identifier where a.text = "format"
     },
-    contains outside(call) st: starred { parent element "call-arguments" },
-    contains outside(call) last: except keyword | starred {
-        not exists before except keyword,
-        parent element "call-arguments"
+    first has element "call-arguments" {
+        first has st: starred,
+        last has last: except keyword | starred {
+            not exists before except keyword
+        }
     }
 } where st.field_index = 0
   and last.field_index >= 2

@@ -20,53 +20,73 @@ pattern tc_plain_future_decl = a: alias {
     parent import | "import-from" { parent @tc_if_future_mod }
 };
 
-pattern tc_import_stmt = import | "import-from" { parent @tc_if_mod }
-                       | import | "import-from" { ancestor stmt: _ { parent @tc_if_mod } };
+pattern tc_import_stmt = import | "import-from" { not exists parent module, ancestor outside("function-def" | "async-function-def" | "class-def") @tc_if_mod };
 
-match r: name {
-    not exists ancestor "type-alias",
-    not exists ancestor element "type-params",
-    not exists ancestor constant,
-    declaration a: alias { not exists asname: element identifier, parent @tc_import_stmt }
-} where r.file excludes "\.pyi$"
-  and r.binding_kind = "import"
-  and r.binding_access = "read"
+match guard: if {
+    test: tc: name | attribute where tc.qualified_name in @TC_GUARDS,
+    exists contains outside("function-def" | "async-function-def" | "class-def") import | "import-from" {
+        names: alias { not exists asname: element identifier }
+    },
+    parent m: module {
+        contains r: name {
+            declaration a: alias {
+                not exists asname: element identifier,
+                parent import | "import-from" {
+                    not exists parent module,
+                    ancestor outside("function-def" | "async-function-def" | "class-def") g2: if where g2.start = guard.start
+                }
+            },
+            not exists ancestor "type-alias" | constant,
+            not exists ancestor element "type-params"
+        } where r.binding_kind = "import" and r.binding_access = "read"
+    }
+} where guard.file excludes "\.pyi$"
   and ((r.start < guard.start) or (r.start >= guard.end));
 emit a suppress comments("TC004") from "python/ruff/noqa-directives";
 
-match r: name {
-    not exists ancestor "type-alias",
-    not exists ancestor element "type-params",
-    not exists ancestor constant,
-    declaration a: alias { asname: an: element identifier, parent import | "import-from" { parent @tc_if_mod } }
-} where r.file excludes "\.pyi$"
-  and r.binding_kind = "import"
-  and r.binding_access = "read"
+match guard: if {
+    test: tc: name | attribute where tc.qualified_name in @TC_GUARDS,
+    exists body: import | "import-from" {
+        names: alias { asname: element identifier }
+    },
+    parent m: module {
+        contains r: name {
+            declaration a: alias {
+                asname: an: element identifier,
+                parent import | "import-from" {
+                    parent g2: if where g2.start = guard.start
+                }
+            },
+            not exists ancestor "type-alias" | constant,
+            not exists ancestor element "type-params"
+        } where r.binding_kind = "import" and r.binding_access = "read"
+    }
+} where guard.file excludes "\.pyi$"
   and ((r.start < guard.start) or (r.start >= guard.end));
 emit an suppress comments("TC004") from "python/ruff/noqa-directives";
 
-match m: module {
-    not exists body: "function-def" { name: ga: element identifier where ga.text = "__getattr__" },
-    body: guard: if {
-        test: tc: name | attribute where tc.qualified_name in @TC_GUARDS,
-        body: import | "import-from" { names: a: alias { name: an: element identifier, not exists asname: element identifier } }
-    },
-    body: assign | "aug-assign" {
-        targets: all_t: name where all_t.static_name = "__all__",
-        value: list | tuple | set { elts: s: constant { contains token string } }
+match guard: if {
+    test: tc: name | attribute where tc.qualified_name in @TC_GUARDS,
+    body: import | "import-from" { names: a: alias { name: an: element identifier, not exists asname: element identifier } },
+    parent m: module {
+        not exists body: "function-def" { name: ga: element identifier where ga.text = "__getattr__" },
+        body: assign | "aug-assign" {
+            targets: all_t: name where all_t.static_name = "__all__",
+            value: list | tuple | set { elts: s: constant { contains token string } }
+        }
     }
 } where m.file excludes "\.pyi$" and s.string_decoded = an.text;
 emit a suppress comments("TC004") from "python/ruff/noqa-directives";
 
-match m: module {
-    not exists body: "function-def" { name: ga: element identifier where ga.text = "__getattr__" },
-    body: guard: if {
-        test: tc: name | attribute where tc.qualified_name in @TC_GUARDS,
-        body: import | "import-from" { names: a: alias { asname: an: element identifier } }
-    },
-    body: assign | "aug-assign" {
-        targets: all_t: name where all_t.static_name = "__all__",
-        value: list | tuple | set { elts: s: constant { contains token string } }
+match guard: if {
+    test: tc: name | attribute where tc.qualified_name in @TC_GUARDS,
+    body: import | "import-from" { names: a: alias { asname: an: element identifier } },
+    parent m: module {
+        not exists body: "function-def" { name: ga: element identifier where ga.text = "__getattr__" },
+        body: assign | "aug-assign" {
+            targets: all_t: name where all_t.static_name = "__all__",
+            value: list | tuple | set { elts: s: constant { contains token string } }
+        }
     }
 } where m.file excludes "\.pyi$" and s.string_decoded = an.text;
 emit an suppress comments("TC004") from "python/ruff/noqa-directives";
@@ -109,5 +129,5 @@ match m: module {
         body: import | "import-from" { names: a: alias { name: an: element identifier, not exists asname: element identifier } }
     },
     body: assign { targets: t: name }
-} where t.static_name = an.text;
+} where t.text = an.text;
 exclude a;

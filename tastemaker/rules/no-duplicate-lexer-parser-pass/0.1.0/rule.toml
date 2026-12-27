@@ -1,0 +1,108 @@
+description = "Forbid constructing `Lexer::new` or `Parser::new` more than once in the same function or module file in production Rust."
+why = "Instantiating a lexer or parser multiple times within the same function or pass module re-scans the same source buffer from scratch, doubling CPU time and peak AST/token memory (for example, running both `parse_document` and a separate `scan_tokens` lexer pass). Construct `Lexer::new` or `Parser::new` once per input and capture all needed tokens, comments, and AST nodes in a single pass. Counts `Lexer::new` and `Parser::new` independently so a single lexer-fed parser (`let lexer = Lexer::new(..); let parser = Parser::new(lexer);`) is allowed. Skips `#[cfg(test)]`/`#[test]`/`#[bench]` scopes."
+
+query = '''
+let tree = project(from="syntax-tree", columns=["id", "kind", "text", "file", "span"]);
+let refs = replace(from="reference", text="target", pattern="r#", replacement="", output="path");
+
+let lexer-refs = select occurrence as id, file, span from refs where glob_any(path, "{Lexer::new,*::Lexer::new}");
+let lexer-exprs = select e.parent as id, r.file as file, r.span as span from lexer-refs as r join "syntax-child" as e on r.id = e.child where e.field = "path";
+let containers = select id from tree where text = "" and kind != "paren-expr";
+let lexer-parents = axis(from=lexer-exprs, relation="syntax-child", direction=nearest-ancestor, domain=containers);
+let lexer-calls-raw = select p.related as id, p.file as file, p.span as span from lexer-parents as p join tree as t on p.related = t.id where t.kind = "call-expr";
+let lexer-calls = extend(from=lexer-calls-raw, values={"pass": "Lexer::new"});
+
+let parser-refs = select occurrence as id, file, span from refs where glob_any(path, "{Parser::new,*::Parser::new,Parser::new_ext,*::Parser::new_ext}");
+let parser-exprs = select e.parent as id, r.file as file, r.span as span from parser-refs as r join "syntax-child" as e on r.id = e.child where e.field = "path";
+let parser-parents = axis(from=parser-exprs, relation="syntax-child", direction=nearest-ancestor, domain=containers);
+let parser-calls-raw = select p.related as id, p.file as file, p.span as span from parser-parents as p join tree as t on p.related = t.id where t.kind = "call-expr";
+let parser-calls = extend(from=parser-calls-raw, values={"pass": "Parser::new"});
+
+let all-passes = union(left=lexer-calls, right=parser-calls);
+
+let cfg-metas = select id from tree where kind = "cfg-meta";
+let attributes = select l.id as id, r.parent as attribute from cfg-metas as l join "syntax-child" as r on l.id = r.child;
+let metas = select l.id as id, r.parent as owner from attributes as l join "syntax-child" as r on l.attribute = r.child;
+let cfg-parts = select id, kind from tree where kind = "cfg-composite" or kind = "cfg-atom";
+let cfg-edges = select l.id as id, l.kind as kind, r.child as child from cfg-parts as l join "syntax-child" as r on l.id = r.parent;
+let cfg-terms = select l.id as id, l.kind as kind, r.text as word from cfg-edges as l join tree as r on l.child = r.id;
+let cfg-tests = select id from cfg-terms where kind = "cfg-atom" and word = "test";
+let cfg-not = select id from cfg-terms where kind = "cfg-composite" and word = "not";
+let cfg-any = select id from cfg-terms where kind = "cfg-composite" and word = "any";
+let cfg-args = select l.id as id, r.id as arg from cfg-edges as l join cfg-parts as r on l.child = r.id;
+let cfg-many = select l.id as id from cfg-args as l join cfg-args as r on l.id = r.id where l.arg != r.arg;
+let cfg-choice = select l.id as id from cfg-any as l join cfg-many as r on l.id = r.id;
+let cfg-optional = union(left=cfg-not, right=cfg-choice);
+let cfg-all = select id from cfg-terms where kind = "cfg-composite" and word = "all";
+let conjunctions = select a.arg as src, a.id as dst from cfg-args as a join cfg-all as c on a.id = c.id;
+let ancestors = closure(edges=conjunctions, source="src", destination="dst");
+let required-all = select a.dst as id from ancestors as a join cfg-tests as t on a.src = t.id;
+let required = union(left=cfg-tests, right=required-all);
+let branches = select a.id as id, a.arg as arg from cfg-args as a join cfg-choice as c on a.id = c.id;
+let optional-branches = antijoin(left=branches, right=required, left-on=["arg"], right-on=["id"]);
+let guaranteed = antijoin(left=cfg-choice, right=optional-branches, left-on=["id"], right-on=["id"]);
+let proofs = union(left=cfg-tests, right=guaranteed);
+let optional-tests = axis(from=cfg-optional, relation="syntax-child", direction=descendant, domain=proofs);
+let mandatory-tests = antijoin(left=proofs, right=optional-tests, left-on=["id"], right-on=["related"]);
+let cfg-roots = select id from metas;
+let cfg-gated = axis(from=cfg-roots, relation="syntax-child", direction=descendant, domain=mandatory-tests);
+let test-only = select l.owner as id from metas as l join cfg-gated as r on l.id = r.id;
+let test-paths = select id from "attribute-path" where glob_any(name, "{test,bench,*::test}");
+let test-meta = select e.parent as id from test-paths as p join "syntax-child" as e on p.id = e.child;
+let attrs = select e.parent as id from test-meta as m join "syntax-child" as e on m.id = e.child;
+let marked = select e.parent as id from attrs as a join "syntax-child" as e on a.id = e.child where e.field = "attrs";
+let tests = union(left=test-only, right=marked);
+let in-test = axis(from=all-passes, relation="syntax-child", direction=nearest-ancestor, domain=tests);
+let prod-passes = antijoin(left=all-passes, right=in-test, left-on=["id"], right-on=["id"]);
+
+let counts = group-count(from=prod-passes, keys=["file", "pass"], distinct="id", count="passes");
+let duplicates = select file, pass, passes from counts where passes > 1;
+let found = select p.file as file, p.span as span, d.pass as pass, d.passes as passes from prod-passes as p join duplicates as d on p.file = d.file and p.pass = d.pass;
+emit found subject file key(span, pass);
+'''
+
+[diagnostic]
+primary = "span"
+message = "Module constructs `{pass}` {passes} times; combine into a single pass"
+help = "Construct `Lexer::new` or `Parser::new` once per input and collect all needed AST nodes, tokens, and comments in a single pass instead of re-lexing or re-parsing the source."
+
+[given]
+include = ["**/*.rs"]
+
+[[scenarios]]
+id = "duplicate-lexer-or-parser-rejected"
+scenario = "Constructing `Lexer::new` twice across functions or `Parser::new` twice in the same module is flagged."
+given.files.'src/lib.rs' = '''
+pub struct Lexer;
+impl Lexer { pub fn new(_src: &str) -> Self { Self } }
+pub struct Parser;
+impl Parser { pub fn new(_lexer: Lexer) -> Self { Self } }
+
+pub fn parse_document(src: &str) {
+    let lexer = Lexer::new(src);
+    let _parser = Parser::new(lexer);
+}
+
+pub fn scan_tokens(src: &str) {
+    let _lexer2 = Lexer::new(src);
+}
+'''
+then.findings = [
+  { path = "src/lib.rs", line = 7 },
+  { path = "src/lib.rs", line = 12 },
+]
+
+[[scenarios]]
+id = "single-lexer-fed-parser-passes"
+scenario = "Constructing one `Lexer::new` fed into one `Parser::new` in a module passes."
+given.files.'src/lib.rs' = '''
+pub struct Lexer;
+impl Lexer { pub fn new(_src: &str) -> Self { Self } }
+pub struct Parser;
+impl Parser { pub fn new(_lexer: Lexer) -> Self { Self } }
+
+pub fn parse_once(src: &str) {
+    let lexer = Lexer::new(src);
+    let _parser = Parser::new(lexer);
+}
+'''

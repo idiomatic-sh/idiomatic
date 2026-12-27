@@ -1,7 +1,51 @@
-match m: "block-mapping" | "flow-mapping" {
-    not exists has p: "block-mapping-pair" | "flow-pair" where p.static_name in [
-        "type", "$ref", "enum", "const", "allOf", "anyOf", "oneOf",
-        "properties", "items", "additionalProperties", "patternProperties"
-    ]
-} where m.qualified_name matches "^/components/schemas/[^/]+$|^/.*/properties/[^/]+$";
+pattern pair = "block-mapping-pair" | "flow-pair";
+pattern mapping = "block-mapping" | "flow-mapping";
+
+match owner: @pair {
+    not exists parent @mapping { parent "block-node" | "flow-node" { parent "document" } },
+    value: "block-node" | "flow-node" {
+        has @mapping {
+            has @pair {
+                value: "block-node" | "flow-node" {
+                    has m: @mapping {
+                        not exists has p: @pair where p.static_name in [
+                            "type", "$ref", "enum", "const", "allOf", "anyOf", "oneOf",
+                            "properties", "items", "additionalProperties", "patternProperties"
+                        ]
+                    }
+                }
+            }
+        }
+    }
+} where owner.static_name = "properties";
+emit m;
+
+match "document" {
+    has "block-node" | "flow-node" {
+        has @mapping {
+            has comp: @pair {
+                value: "block-node" | "flow-node" {
+                    has @mapping {
+                        has owner: @pair {
+                            value: "block-node" | "flow-node" {
+                                has @mapping {
+                                    has @pair {
+                                        value: "block-node" | "flow-node" {
+                                            has m: @mapping {
+                                                not exists has p: @pair where p.static_name in [
+                                                    "type", "$ref", "enum", "const", "allOf", "anyOf", "oneOf",
+                                                    "properties", "items", "additionalProperties", "patternProperties"
+                                                ]
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        } where owner.static_name = "schemas"
+                    }
+                }
+            } where comp.static_name = "components"
+        }
+    }
+};
 emit m;

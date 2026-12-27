@@ -1,4 +1,23 @@
 match resp_p: "block-mapping-pair" | "flow-pair" {
+    parent "block-mapping" | "flow-mapping" {
+        parent "block-node" | "flow-node" {
+            parent op_p: "block-mapping-pair" | "flow-pair" {
+                parent "block-mapping" | "flow-mapping" {
+                    parent "block-node" | "flow-node" {
+                        parent "block-mapping-pair" | "flow-pair" {
+                            parent "block-mapping" | "flow-mapping" {
+                                parent "block-node" | "flow-node" {
+                                    parent paths_p: "block-mapping-pair" | "flow-pair" {
+                                        parent "block-mapping" | "flow-mapping" { parent "block-node" | "flow-node" { parent "document" } }
+                                    } where paths_p.static_name = "paths"
+                                }
+                            }
+                        }
+                    }
+                }
+            } where op_p.static_name = "post"
+        }
+    },
     key: k: "flow-node" | "block-node",
     value: "block-node" | "flow-node" {
         has "block-mapping" | "flow-mapping" {
@@ -9,8 +28,8 @@ match resp_p: "block-mapping-pair" | "flow-pair" {
             ]
         }
     },
-    ancestor root_map: "block-mapping" | "flow-mapping" {
+    ancestor "document" { has "block-node" | "flow-node" { has root_map: "block-mapping" | "flow-mapping" {
         has oa: "block-mapping-pair" | "flow-pair" where oa.static_name = "openapi"
-    } where root_map.qualified_name = ""
-} where resp_p.qualified_name matches "^/paths/[^/]+/post/responses$";
+    } } }
+} where resp_p.static_name = "responses";
 emit k;

@@ -13,10 +13,11 @@ match c: call {
     func: f: name | attribute where f.qualified_name = "builtins.round",
     not exists contains outside(call) starred,
     not exists contains outside(call) keyword,
-    contains outside(call) v: constant { parent element "call-arguments" },
-    contains outside(call) nd: constant {
-        not exists before except keyword,
-        parent element "call-arguments"
+    first has element "call-arguments" {
+        first has v: constant,
+        last has nd: constant {
+            not exists before except keyword
+        }
     }
 } where v.field_index = 0 and v.numeric_float = 0 and v.text not in ["True", "False"]
   and nd.field_index = 1 and ((nd.text = "None") or (nd.numeric_float = 0 and nd.numeric_value >= 0 and nd.text not in ["True", "False"]));
@@ -53,14 +54,14 @@ match c: call {
     func: f: name | attribute where f.qualified_name = "builtins.round",
     not exists contains outside(call) starred,
     not exists contains outside(call) keyword,
-    contains outside(call) v: "bin-op" {
-        left: l: constant,
-        right: r: constant,
-        parent element "call-arguments"
-    },
-    contains outside(call) nd: constant {
-        not exists before except keyword,
-        parent element "call-arguments"
+    first has element "call-arguments" {
+        first has v: "bin-op" {
+            left: l: constant,
+            right: r: constant
+        },
+        last has nd: constant {
+            not exists before except keyword
+        }
     }
 } where v.field_index = 0 and v.op in ["+", "-", "*", "//", "%", "<<", ">>", "|", "&", "^"]
   and l.numeric_float = 0 and l.text not in ["True", "False"]
@@ -103,17 +104,17 @@ match c: call {
     func: f: name | attribute where f.qualified_name = "builtins.round",
     not exists contains outside(call) starred,
     not exists contains outside(call) keyword,
-    contains outside(call) v: name {
-        parent element "call-arguments",
-        declaration t: name {
-            parent assign {
-                value: init: constant where init.numeric_float = 0 and init.text not in ["True", "False"]
+    first has element "call-arguments" {
+        first has v: name {
+            declaration t: name {
+                parent assign {
+                    value: init: constant where init.numeric_float = 0 and init.text not in ["True", "False"]
+                }
             }
+        },
+        last has nd: constant {
+            not exists before except keyword
         }
-    },
-    contains outside(call) nd: constant {
-        not exists before except keyword,
-        parent element "call-arguments"
     }
 } where v.field_index = 0 and v.binding_writes = 0
   and nd.field_index = 1 and ((nd.text = "None") or (nd.numeric_float = 0 and nd.numeric_value >= 0 and nd.text not in ["True", "False"]));
@@ -167,13 +168,12 @@ emit c suppress comments("RUF057") from "python/ruff/noqa-directives";
 match c: call {
     func: f: name | attribute where f.qualified_name = "builtins.round",
     not exists contains outside(call) starred,
-    contains outside(call) v: constant {
-        parent element "call-arguments"
-    },
-    contains outside(call) kw: keyword {
-        arg: a: element identifier where a.text = "ndigits",
-        value: nd: constant,
-        parent element "call-arguments"
+    first has element "call-arguments" {
+        first has v: constant,
+        first has kw: keyword {
+            arg: a: element identifier where a.text = "ndigits",
+            value: nd: constant
+        }
     }
 } where v.field_index = 0 and v.numeric_float = 0 and v.text not in ["True", "False"]
   and ((nd.text = "None") or (nd.numeric_float = 0 and nd.numeric_value >= 0 and nd.text not in ["True", "False"]));
@@ -182,15 +182,15 @@ emit c suppress comments("RUF057") from "python/ruff/noqa-directives";
 match c: call {
     func: f: name | attribute where f.qualified_name = "builtins.round",
     not exists contains outside(call) starred,
-    contains outside(call) kw1: keyword {
-        arg: a1: element identifier where a1.text = "number",
-        value: v: constant where v.numeric_float = 0 and v.text not in ["True", "False"],
-        parent element "call-arguments"
-    },
-    contains outside(call) kw2: keyword {
-        arg: a2: element identifier where a2.text = "ndigits",
-        value: nd: constant,
-        parent element "call-arguments"
+    first has element "call-arguments" {
+        first has kw1: keyword {
+            arg: a1: element identifier where a1.text = "number",
+            value: v: constant where v.numeric_float = 0 and v.text not in ["True", "False"]
+        },
+        first has kw2: keyword {
+            arg: a2: element identifier where a2.text = "ndigits",
+            value: nd: constant
+        }
     }
 } where ((nd.text = "None") or (nd.numeric_float = 0 and nd.numeric_value >= 0 and nd.text not in ["True", "False"]));
 emit c suppress comments("RUF057") from "python/ruff/noqa-directives";

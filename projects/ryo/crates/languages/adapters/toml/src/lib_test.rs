@@ -7,14 +7,13 @@ use ryo_language::author::types::ByteSlice;
 use ryo_language::connection::errors::WalkError;
 use ryo_language::walk::concepts::policy::interface::PolicyServicePort;
 use ryo_language::walk::concepts::syntax_tree::interface::SyntaxTreeServicePort;
-use ryo_language::walk::concepts::syntax_tree::schema::FlowDemand;
 use ryo_language::walk::concepts::syntax_tree_provider::interface::{
     SyntaxTreeProviderServicePort, SyntaxTreeSessionServicePort as _,
 };
 use ryo_language::walk::concepts::tree_consumer::interface::{
     TreeConsumerServicePort, TreeWalkServicePort,
 };
-use ryo_language::{ByteSpan, NameText, SyntaxAcceptance, TokenDemand};
+use ryo_language::{ByteSpan, NameText, SyntaxAcceptance};
 
 /// Minimal no-op tree consumer verifying open/reject paths.
 #[derive(Default)]
@@ -64,12 +63,7 @@ where
     let mut storage = provider.storage();
     let mut consumer = NoopConsumer::default();
     let mut session = P::Session::from((provider, &mut consumer, &mut storage));
-    session.open_tree(
-        NameText::from(file),
-        ByteSlice::from(bytes),
-        TokenDemand::NodesOnly,
-        FlowDemand::Dormant,
-    )
+    session.open_tree(NameText::from(file), ByteSlice::from(bytes))
 }
 
 /// Scenarios exercised on the crate's public factory.
@@ -155,22 +149,30 @@ fn subject(scenario: Input) -> Result<Value, Failure> {
             );
             Ok("ok")
         }
-        Scenario::UnsupportedExtension => open_one(&provider, "notes.txt", b"a = 1").map(|accepted| {
-            assert_eq!(accepted, SyntaxAcceptance::Accepted, "status");
-            "ok"
-        }),
-        Scenario::MalformedToml => open_one(&provider, "bad.toml", b"[unclosed\na = 1").map(|accepted| {
-            assert_eq!(accepted, SyntaxAcceptance::Accepted, "status");
-            "ok"
-        }),
-        Scenario::InvalidEscape => open_one(&provider, "esc.toml", b"a = \"\\q\"\n").map(|accepted| {
-            assert_eq!(accepted, SyntaxAcceptance::Accepted, "status");
-            "ok"
-        }),
-        Scenario::InvalidDatetime => open_one(&provider, "date.toml", b"d = 2024-99-99\n").map(|accepted| {
-            assert_eq!(accepted, SyntaxAcceptance::Accepted, "status");
-            "ok"
-        }),
+        Scenario::UnsupportedExtension => {
+            open_one(&provider, "notes.txt", b"a = 1").map(|accepted| {
+                assert_eq!(accepted, SyntaxAcceptance::Accepted, "status");
+                "ok"
+            })
+        }
+        Scenario::MalformedToml => {
+            open_one(&provider, "bad.toml", b"[unclosed\na = 1").map(|accepted| {
+                assert_eq!(accepted, SyntaxAcceptance::Accepted, "status");
+                "ok"
+            })
+        }
+        Scenario::InvalidEscape => {
+            open_one(&provider, "esc.toml", b"a = \"\\q\"\n").map(|accepted| {
+                assert_eq!(accepted, SyntaxAcceptance::Accepted, "status");
+                "ok"
+            })
+        }
+        Scenario::InvalidDatetime => {
+            open_one(&provider, "date.toml", b"d = 2024-99-99\n").map(|accepted| {
+                assert_eq!(accepted, SyntaxAcceptance::Accepted, "status");
+                "ok"
+            })
+        }
     }
 }
 
@@ -182,4 +184,23 @@ fn succeeds() {
 #[test]
 fn refuses() {
     cases::run(CASES, Word::Refuses, subject);
+}
+
+#[test]
+fn provider_invariants() {
+    use ryo_language::walk::concepts::syntax_tree_provider::contract::{
+        ProviderContractSpec, check_provider_invariants,
+    };
+    let provider = crate::factory::new(QuietKit);
+    check_provider_invariants(
+        &provider,
+        ProviderContractSpec {
+            file: "config.toml",
+            tiny: "k = 1\n",
+            prefix: "",
+            unit: "# note\n[[items]]\nname = \"item\"\ncount = 42\n",
+            separator: "\n",
+            suffix: "",
+        },
+    );
 }

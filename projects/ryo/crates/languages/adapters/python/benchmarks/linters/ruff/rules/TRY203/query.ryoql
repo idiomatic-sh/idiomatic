@@ -13,32 +13,37 @@ match t: try {
 } where r.field_index = 0 and a.static_name = e.static_name;
 emit h suppress comments("TRY203", "TRY302") from "python/ruff/noqa-directives";
 
-match t: try {
-    handlers: h: "except-handler",
-    handlers: "except-handler" { body: s: except raise }
+match h: "except-handler" {
+    parent t: try {
+        handlers: "except-handler" { body: s: except raise }
+    }
 } where s.field_index = 0;
 exclude h;
 
-match t: try {
-    handlers: h: "except-handler",
-    handlers: "except-handler" { body: r: raise { cause: _ } }
+match h: "except-handler" {
+    parent t: try {
+        handlers: "except-handler" { body: r: raise { cause: _ } }
+    }
 } where r.field_index = 0;
 exclude h;
 
-match t: try {
-    handlers: h: "except-handler",
-    handlers: "except-handler" { not exists name: element _, body: r: raise { exc: _ } }
+match h: "except-handler" {
+    parent t: try {
+        handlers: "except-handler" { not exists name: element _, body: r: raise { exc: _ } }
+    }
 } where r.field_index = 0;
 exclude h;
 
-match t: try {
-    handlers: h: "except-handler",
-    handlers: "except-handler" { body: r: raise { exc: except name } }
+match h: "except-handler" {
+    parent t: try {
+        handlers: "except-handler" { body: r: raise { exc: except name } }
+    }
 } where r.field_index = 0;
 exclude h;
 
-match t: try {
-    handlers: h: "except-handler",
-    handlers: "except-handler" { name: a: element identifier, body: r: raise { exc: e: name } }
+match h: "except-handler" {
+    parent t: try {
+        handlers: "except-handler" { name: a: element identifier, body: r: raise { exc: e: name } }
+    }
 } where r.field_index = 0 and a.static_name != e.static_name;
 exclude h;

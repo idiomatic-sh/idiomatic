@@ -12,23 +12,23 @@ use ryo_language::walk::concepts::syntax_tree::interface::{
     PreorderVisitorServicePort, PreorderWalkServicePort, SyntaxTreeServicePort,
 };
 use ryo_language::walk::concepts::syntax_tree::schema::{
-    AnnotationKind, FieldChild, FlowDemand, NodeFacts, NodeInterest, NodeLookup, NodeOperator,
+    AnnotationKind, FactBytesMatch, FieldChild, NodeFacts, NodeInterest, NodeLookup, NodeOperator,
     OperatorTag, SemanticEdge, SiblingEdges, SyntaxToken, TokenSelection, TokenSignificance,
 };
-use ryo_language::walk::concepts::syntax_tree_provider::interface::SyntaxTreeSessionServicePort;
+use ryo_language::walk::concepts::syntax_tree_provider::interface::{
+    MultiValuedFields, ProviderCapabilities, RawNameNormalization, SyntaxPropertyMask,
+    SyntaxTreeSessionServicePort,
+};
 use ryo_language::walk::concepts::tree_consumer::interface::{
     TreeConsumerServicePort, TreeWalkServicePort as _,
 };
 use ryo_language::{
     ByteSpan, FieldCode, Flag, KindBits, NameText, Offset, SyntaxAcceptance, SyntaxProperty,
-    TokenDemand,
 };
 
 /// Minimal two-node fake syntax tree satisfying `SyntaxTreeServicePort`.
 struct FakeTree {
-    /// Active lexical token demand.
-    demand: TokenDemand,
-    /// Single synthetic token emitted under `WithTokens`.
+    /// Single synthetic token emitted on demand.
     tokens: [SyntaxToken; 1],
     /// Single synthetic comment.
     comments: [RawComment; 1],
@@ -117,8 +117,19 @@ impl SyntaxTreeServicePort for FakeTree {
     }
 
     fn tokens(&self, _node: Self::Node, _selection: TokenSelection, out: &mut Vec<SyntaxToken>) {
-        if self.demand == TokenDemand::WithTokens {
-            out.extend_from_slice(&self.tokens);
+        out.extend_from_slice(&self.tokens);
+    }
+
+    fn with_fact_bytes<R>(
+        &self,
+        node: Self::Node,
+        property: SyntaxProperty,
+        mut inspect: impl FnMut(&[u8]) -> R,
+    ) -> Result<FactBytesMatch<R>, WalkError> {
+        if let SyntaxValue::Text(text) = self.fact(node, property)? {
+            Ok(FactBytesMatch::Found(inspect(text.as_bytes())))
+        } else {
+            Ok(FactBytesMatch::Absent)
         }
     }
 
@@ -138,14 +149,55 @@ impl SyntaxTreeServicePort for FakeTree {
         offset
     }
 
-    fn semantic_edge(
+    fn node_kind(&self, node: Self::Node) -> KindBits {
+        self.node(node).kind
+    }
+
+    fn span_tokens(
+        &self,
+        node: Self::Node,
+        _span: ByteSpan,
+        selection: TokenSelection,
+        out: &mut Vec<SyntaxToken>,
+    ) {
+        ryo_language::walk::concepts::syntax_tree::service::collect_span_tokens(
+            self, node, selection, out,
+        );
+    }
+
+    fn file_tokens(&self, selection: TokenSelection, out: &mut Vec<SyntaxToken>) {
+        ryo_language::walk::concepts::syntax_tree::service::collect_file_tokens(
+            self, selection, out,
+        );
+    }
+
+    fn absent_node_mask(
+        &self,
+    ) -> ryo_language::walk::concepts::syntax_tree::schema::AbsentNodeMask {
+        ryo_language::walk::concepts::syntax_tree::schema::AbsentNodeMask::Unsupported
+    }
+
+    fn token_kind_masks(
+        &self,
+    ) -> ryo_language::walk::concepts::syntax_tree::schema::TokenKindMasks {
+        ryo_language::walk::concepts::syntax_tree::schema::TokenKindMasks::UNSUPPORTED
+    }
+
+    fn semantic_edge(&self, _node: Self::Node, _edge: SemanticEdge) -> NodeLookup<Self::Node> {
+        NodeLookup::Absent
+    }
+
+    fn semantic_edge_with_ancestors(
         &self,
         _node: Self::Node,
         _edge: SemanticEdge,
-        _track_ancestors: Flag,
         _ancestors: &mut Vec<Self::Node>,
     ) -> NodeLookup<Self::Node> {
         NodeLookup::Absent
+    }
+
+    fn has_semantic_edge(&self, _node: Self::Node, _edge: SemanticEdge) -> Flag {
+        Flag::Lowered
     }
 
     fn annotation_kind(&self) -> AnnotationKind {
@@ -183,6 +235,19 @@ impl SyntaxTreeOutboundPort for SyntaxTreeFake {
 
     fn storage(&self) -> Self::Storage {}
 
+    fn capabilities(&self) -> ProviderCapabilities {
+        ProviderCapabilities {
+            supported_properties: SyntaxPropertyMask::ALL.without(SyntaxProperty::DecorationItem),
+            token_properties: SyntaxPropertyMask::EMPTY,
+            static_name_raw_bytes: RawNameNormalization::VerbatimOrBackslashEscaped,
+            multi_valued_fields: MultiValuedFields::EMPTY,
+        }
+    }
+
+    fn provider_identity(&self) -> String {
+        String::from("haskell:fake")
+    }
+
     type Session<'a, C: TreeConsumerServicePort + 'a>
         = FakeSession<'a, C>
     where
@@ -200,8 +265,6 @@ impl<C: TreeConsumerServicePort> SyntaxTreeSessionServicePort for FakeSession<'_
         &mut self,
         file: NameText<'_>,
         source: ByteSlice<'_>,
-        demand: TokenDemand,
-        flow: FlowDemand,
     ) -> Result<SyntaxAcceptance, WalkError> {
         if file.0.as_bytes().contains(&0_u8) {
             return Err(WalkError::Library);
@@ -209,13 +272,11 @@ impl<C: TreeConsumerServicePort> SyntaxTreeSessionServicePort for FakeSession<'_
         if str::from_utf8(source.into()).is_err() {
             return Ok(SyntaxAcceptance::Rejected);
         }
-        debug_assert!(matches!(flow, FlowDemand::Dormant | FlowDemand::Active));
         let span = ByteSpan {
             start: 0_u32.into(),
             end: 1_u32.into(),
         };
         let tree = FakeTree {
-            demand,
             tokens: [SyntaxToken {
                 kind: syntax_types::kind_bits(Kind::Token(Token::Comment)),
                 field: FieldCode::NO_FIELD,

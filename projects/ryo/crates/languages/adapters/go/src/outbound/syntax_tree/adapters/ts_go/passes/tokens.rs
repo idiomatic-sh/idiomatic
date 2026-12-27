@@ -1,6 +1,5 @@
-//! Direct lexical token projection, operator extraction, comment collection, and token-kind bitset.
+//! Direct lexical token projection and operator extraction for `tree-sitter-go`.
 
-use super::super::constants::{BLOCK_COMMENT_CLOSE, BLOCK_COMMENT_OPEN, LINE_COMMENT_PREFIX};
 use super::super::schemas;
 use super::super::types::{
     BytePos, GoGrammarTables, MappedNode, MappedToken, MappedTsField, SourceText,
@@ -10,18 +9,18 @@ use crate::domain::nodes::types::Node;
 use crate::domain::syntax::types::{self as syntax_types, Kind};
 use crate::domain::tokens::types::Token;
 use core::num::NonZeroUsize;
-use ryo_language::walk::concepts::syntax_stream::schema::RawComment;
 use ryo_language::walk::concepts::syntax_tree::schema::{
-    KindMask, NodeOperator, OperatorTag, SyntaxToken, TokenSelection, TokenSignificance,
+    NodeOperator, OperatorTag, SyntaxToken, TokenSelection, TokenSignificance,
 };
 use ryo_language::{ByteSpan, FieldCode, Flag, KindBits, Offset};
-use tree_sitter::Node as TsNode;
+use tree_sitter::{Node as TsNode, TreeCursor};
 
-/// Resolve the direct operator token of a Go operator-bearing production in O(1).
-pub(in super::super) fn operator_of(
-    node: TsNode<'_>,
+/// Resolve the direct operator token of a Go operator-bearing production in O(1) reusing `cursor`.
+pub(in super::super) fn operator_of<'ast>(
+    node: TsNode<'ast>,
     bom: Offset,
     tables: &GoGrammarTables,
+    cursor: &mut TreeCursor<'ast>,
 ) -> NodeOperator {
     let Some(&MappedNode::Known(kind)) = tables.node_by_id.get(usize::from(node.kind_id())) else {
         return NodeOperator::Absent;
@@ -31,7 +30,7 @@ pub(in super::super) fn operator_of(
         kind,
         Node::BinaryExpression | Node::UnaryExpression | Node::AssignmentStatement
     ) {
-        if let MappedTsField::Present(op_field) = tables.operator_field_id
+        if let MappedTsField::Present(op_field) = tables.fields.operator
             && let Some(op_node) = node.child_by_field_id(op_field.get())
             && let Some(&MappedToken::Known(tok)) =
                 tables.token_by_id.get(usize::from(op_node.kind_id()))
@@ -64,7 +63,7 @@ pub(in super::super) fn operator_of(
         return NodeOperator::Absent;
     }
 
-    let mut cursor = node.walk();
+    cursor.reset(node);
     if !cursor.goto_first_child() {
         return NodeOperator::Absent;
     }
@@ -95,17 +94,69 @@ pub(in super::super) fn operator_of(
     NodeOperator::Absent
 }
 
-/// Extract only the `OperatorTag` for `NodeFacts` construction.
+/// Extract only the `OperatorTag` for `NodeFacts` construction without computing operator span or field.
 #[inline]
-pub(in super::super) fn operator_tag(
-    node: TsNode<'_>,
-    bom: Offset,
+pub(in super::super) fn operator_tag<'ast>(
+    node: TsNode<'ast>,
     tables: &GoGrammarTables,
+    cursor: &mut TreeCursor<'ast>,
 ) -> OperatorTag {
-    match operator_of(node, bom, tables) {
-        NodeOperator::Absent => OperatorTag::Absent,
-        NodeOperator::Present { kind, .. } => OperatorTag::Kind(kind),
+    let Some(&MappedNode::Known(kind)) = tables.node_by_id.get(usize::from(node.kind_id())) else {
+        return OperatorTag::Absent;
+    };
+
+    if matches!(
+        kind,
+        Node::BinaryExpression | Node::UnaryExpression | Node::AssignmentStatement
+    ) {
+        if let MappedTsField::Present(op_field) = tables.fields.operator
+            && let Some(op_node) = node.child_by_field_id(op_field.get())
+            && let Some(&MappedToken::Known(tok)) =
+                tables.token_by_id.get(usize::from(op_node.kind_id()))
+        {
+            return OperatorTag::Kind(syntax_types::kind_bits(Kind::Token(tok)));
+        }
+        return OperatorTag::Absent;
     }
+
+    if kind == Node::ShortVarDeclaration {
+        return OperatorTag::Kind(syntax_types::kind_bits(Kind::Token(Token::Define)));
+    }
+    if kind == Node::IncStatement {
+        return OperatorTag::Kind(syntax_types::kind_bits(Kind::Token(Token::Inc)));
+    }
+    if kind == Node::DecStatement {
+        return OperatorTag::Kind(syntax_types::kind_bits(Kind::Token(Token::Dec)));
+    }
+    if kind == Node::SendStatement {
+        return OperatorTag::Kind(syntax_types::kind_bits(Kind::Token(Token::Arrow)));
+    }
+
+    if !matches!(
+        kind,
+        Node::RangeClause | Node::ChannelType | Node::ConstSpec | Node::VarSpec
+    ) {
+        return OperatorTag::Absent;
+    }
+
+    cursor.reset(node);
+    if !cursor.goto_first_child() {
+        return OperatorTag::Absent;
+    }
+    loop {
+        let child = cursor.node();
+        if !child.is_named()
+            && let Some(&MappedToken::Known(tok)) =
+                tables.token_by_id.get(usize::from(child.kind_id()))
+            && is_implicit_operator(kind, tok) == Flag::Raised
+        {
+            return OperatorTag::Kind(syntax_types::kind_bits(Kind::Token(tok)));
+        }
+        if !cursor.goto_next_sibling() {
+            break;
+        }
+    }
+    OperatorTag::Absent
 }
 
 /// Whether anonymous token `tok` is the canonical operator of `kind`.
@@ -116,20 +167,17 @@ const fn is_implicit_operator(kind: Node, tok: Token) -> Flag {
         || (matches!(kind, Node::SendStatement | Node::ChannelType) && matches!(tok, Token::Arrow))
         || (matches!(kind, Node::RangeClause) && matches!(tok, Token::Define | Token::Assign))
         || (matches!(kind, Node::ConstSpec | Node::VarSpec) && matches!(tok, Token::Assign));
-    if matched {
-        Flag::Raised
-    } else {
-        Flag::Lowered
-    }
+    if matched { Flag::Raised } else { Flag::Lowered }
 }
 
 /// Append direct lexical tokens and trivia owned by `node` matching `selection` in byte order.
-pub(in super::super) fn direct_tokens(
-    node: TsNode<'_>,
+pub(in super::super) fn direct_tokens<'ast>(
+    node: TsNode<'ast>,
     source: SourceText<'_>,
     bom: Offset,
     tables: &GoGrammarTables,
     selection: TokenSelection,
+    cursor: &mut TreeCursor<'ast>,
     out: &mut Vec<SyntaxToken>,
 ) {
     let ws_bits = syntax_types::kind_bits(Kind::Extra(Extra::Whitespace));
@@ -139,7 +187,7 @@ pub(in super::super) fn direct_tokens(
         TokenSelection::Only(mask) => mask[ws_bits],
     };
     let mut prev_end = BytePos(node.start_byte());
-    let mut cursor = node.walk();
+    cursor.reset(node);
     if cursor.goto_first_child() {
         loop {
             let child = cursor.node();
@@ -218,136 +266,14 @@ fn push_whitespace_gap(
             .bytes()
             .all(|byte| matches!(byte, b' ' | b'\t' | b'\r' | b'\n'))
     {
-        let shift = u32::from(bom);
-        let start = u32::try_from(from.0)
-            .unwrap_or(u32::MAX)
-            .saturating_add(shift);
-        let end = u32::try_from(to.0)
-            .unwrap_or(u32::MAX)
-            .saturating_add(shift);
         out.push(SyntaxToken {
             kind: ws_bits,
             field: FieldCode::NO_FIELD,
             span: ByteSpan {
-                start: Offset::from(start),
-                end: Offset::from(end),
+                start: schemas::to_offset(from.0, bom),
+                end: schemas::to_offset(to.0, bom),
             },
             significance: TokenSignificance::Trivia,
         });
-    }
-}
-
-/// Collect every Go comment in source byte order lazily on demand.
-pub(in super::super) fn collect_comments(
-    root: TsNode<'_>,
-    source: SourceText<'_>,
-    bom: Offset,
-    tables: &GoGrammarTables,
-) -> Box<[RawComment]> {
-    let mut out = Vec::new();
-    let mut cursor = root.walk();
-    let comment_id = tables.comment_kind_id.0;
-    loop {
-        let node = cursor.node();
-        if node.kind_id() == comment_id {
-            let span = schemas::node_span(node, bom);
-            let body = comment_body_span(node, source, bom, span);
-            out.push(RawComment { span, body });
-        } else if cursor.goto_first_child() {
-            continue;
-        } else {
-            // Leaf non-comment node; advance to sibling or unwind.
-        }
-        while !cursor.goto_next_sibling() {
-            if !cursor.goto_parent() {
-                return out.into_boxed_slice();
-            }
-        }
-    }
-}
-
-/// Strip `//` or `/*`..`*/` delimiters from a Go comment span to form its body span.
-fn comment_body_span(
-    node: TsNode<'_>,
-    source: SourceText<'_>,
-    bom: Offset,
-    span: ByteSpan,
-) -> ByteSpan {
-    let shift = u32::from(bom);
-    let start = node.start_byte();
-    let end = node.end_byte();
-    let Some(raw) = source.0.get(start..end) else {
-        return span;
-    };
-    if raw.starts_with(LINE_COMMENT_PREFIX) {
-        let trimmed_end = if raw.ends_with('\r') {
-            end.saturating_sub(1)
-        } else {
-            end
-        };
-        let body_start = u32::try_from(start.saturating_add(LINE_COMMENT_PREFIX.len()))
-            .unwrap_or(u32::MAX)
-            .saturating_add(shift);
-        let body_end = u32::try_from(trimmed_end)
-            .unwrap_or(u32::MAX)
-            .saturating_add(shift);
-        ByteSpan {
-            start: Offset::from(body_start),
-            end: Offset::from(body_end.max(body_start)),
-        }
-    } else if raw.starts_with(BLOCK_COMMENT_OPEN)
-        && raw.ends_with(BLOCK_COMMENT_CLOSE)
-        && raw.len() >= BLOCK_COMMENT_OPEN.len() + BLOCK_COMMENT_CLOSE.len()
-    {
-        let body_start = u32::try_from(start.saturating_add(BLOCK_COMMENT_OPEN.len()))
-            .unwrap_or(u32::MAX)
-            .saturating_add(shift);
-        let body_end = u32::try_from(end.saturating_sub(BLOCK_COMMENT_CLOSE.len()))
-            .unwrap_or(u32::MAX)
-            .saturating_add(shift);
-        ByteSpan {
-            start: Offset::from(body_start),
-            end: Offset::from(body_end.max(body_start)),
-        }
-    } else {
-        span
-    }
-}
-
-/// Compute the exact set of lexical token kinds present in `root` when tokens are demanded.
-pub(in super::super) fn collect_token_kinds(
-    root: TsNode<'_>,
-    source: SourceText<'_>,
-    tables: &GoGrammarTables,
-) -> KindMask {
-    let mut mask = KindMask::default();
-    if source
-        .0
-        .bytes()
-        .any(|byte| matches!(byte, b' ' | b'\t' | b'\r' | b'\n'))
-    {
-        mask.extend([syntax_types::kind_bits(Kind::Extra(Extra::Whitespace))]);
-    }
-    let mut cursor = root.walk();
-    let comment_id = tables.comment_kind_id.0;
-    loop {
-        let node = cursor.node();
-        let kind_id = node.kind_id();
-        if kind_id == comment_id {
-            mask.extend([syntax_types::kind_bits(Kind::Token(Token::Comment))]);
-        } else if !node.is_named() {
-            if let Some(&MappedToken::Known(tok)) = tables.token_by_id.get(usize::from(kind_id)) {
-                mask.extend([syntax_types::kind_bits(Kind::Token(tok))]);
-            }
-        } else if cursor.goto_first_child() {
-            continue;
-        } else {
-            // Leaf named production; advance.
-        }
-        while !cursor.goto_next_sibling() {
-            if !cursor.goto_parent() {
-                return mask;
-            }
-        }
     }
 }

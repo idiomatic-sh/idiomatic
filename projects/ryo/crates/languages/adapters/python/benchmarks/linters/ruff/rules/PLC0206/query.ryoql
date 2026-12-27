@@ -36,18 +36,17 @@ pattern dict_decl = lhs: name { parent assign { value: @dict_val } }
 match lp: for | "async-for" {
     target: k: name,
     iter: it: "named-expr" { target: d: name, value: dict },
-    body: _ { contains sub: subscript { value: rd: name, slice: rk: name } }
-} where rd.static_name = d.static_name and rk.static_name = k.static_name;
+    body: _ { contains subscript { value: rd: name where rd.static_name = d.static_name, slice: rk: name where rk.static_name = k.static_name } }
+};
 emit span(k, it) suppress comments("PLC0206") from "python/ruff/noqa-directives";
 
 match lp: for | "async-for" {
     target: k: name,
     iter: d: name { declaration lhs: name { parent assign { value: dict | "dict-comp" } } } where d.binding_state = "unique-declaration",
     has lpar: token lpar,
-    body: _ { contains sub: subscript { value: rd: name, slice: rk: name } }
+    body: _ { contains subscript { value: rd: name where rd.static_name = d.static_name, slice: rk: name where rk.static_name = k.static_name } }
 } where d.static_name not in @BUILTIN_TYPE_NAMES
-  and lpar.start >= lp.start and lpar.end <= k.start
-  and rd.static_name = d.static_name and rk.static_name = k.static_name;
+  and lpar.start >= lp.start and lpar.end <= k.start;
 emit span(lpar, d) suppress comments("PLC0206") from "python/ruff/noqa-directives";
 
 match lp: for | "async-for" {
@@ -60,9 +59,8 @@ exclude span(k, d);
 match lp: for | "async-for" {
     target: k: name,
     iter: d: name { declaration @dict_decl } where d.binding_state = "unique-declaration",
-    body: _ { contains sub: subscript { value: rd: name, slice: rk: name } }
-} where d.static_name not in @BUILTIN_TYPE_NAMES
-  and rd.static_name = d.static_name and rk.static_name = k.static_name;
+    body: _ { contains subscript { value: rd: name where rd.static_name = d.static_name, slice: rk: name where rk.static_name = k.static_name } }
+} where d.static_name not in @BUILTIN_TYPE_NAMES;
 emit span(k, d) suppress comments("PLC0206") from "python/ruff/noqa-directives";
 
 match lp: for | "async-for" {
@@ -73,8 +71,8 @@ match lp: for | "async-for" {
             attr: ka: element identifier where ka.text = "keys"
         }
     },
-    body: _ { contains sub: subscript { value: rd: name, slice: rk: name } }
-} where rd.static_name = d.static_name and rk.static_name = k.static_name;
+    body: _ { contains subscript { value: rd: name where rd.static_name = d.static_name, slice: rk: name where rk.static_name = k.static_name } }
+};
 emit span(k, it) suppress comments("PLC0206") from "python/ruff/noqa-directives";
 
 match lp: for | "async-for" {
@@ -84,8 +82,8 @@ match lp: for | "async-for" {
             parent tuple | list { parent assign { value: tuple | list | set { elts: dv: dict | "dict-comp" } } }
         }
     } where d.binding_state = "unique-declaration",
-    body: _ { contains sub: subscript { not exists parent assign | delete | "aug-assign" | "ann-assign", value: rd: name, slice: rk: name } }
-} where lhs.field_index = dv.field_index and rd.static_name = d.static_name and rk.static_name = k.static_name;
+    body: _ { contains subscript { not exists parent assign | delete | "aug-assign" | "ann-assign", value: rd: name where rd.static_name = d.static_name, slice: rk: name where rk.static_name = k.static_name } }
+} where lhs.field_index = dv.field_index;
 emit span(k, d) suppress comments("PLC0206") from "python/ruff/noqa-directives";
 
 match lp: for | "async-for" {
@@ -99,23 +97,22 @@ match lp: for | "async-for" {
             }
         }
     } where d.binding_state = "unique-declaration",
-    body: _ { contains sub: subscript { not exists parent assign | delete | "aug-assign" | "ann-assign", value: rd: name, slice: rk: name } }
-} where inner_t.field_index = inner_v.field_index and lhs.field_index = dv.field_index
-  and rd.static_name = d.static_name and rk.static_name = k.static_name;
+    body: _ { contains subscript { not exists parent assign | delete | "aug-assign" | "ann-assign", value: rd: name where rd.static_name = d.static_name, slice: rk: name where rk.static_name = k.static_name } }
+} where inner_t.field_index = inner_v.field_index and lhs.field_index = dv.field_index;
 emit span(k, d) suppress comments("PLC0206") from "python/ruff/noqa-directives";
 
 match lp: for | "async-for" {
     target: k: name,
     iter: d: name { declaration kw: arg { parent arguments { kwarg: kw2: arg } } },
-    body: _ { contains sub: subscript { not exists parent assign | delete | "aug-assign" | "ann-assign", value: rd: name, slice: rk: name } }
-} where kw.start = kw2.start and rd.static_name = d.static_name and rk.static_name = k.static_name;
+    body: _ { contains subscript { not exists parent assign | delete | "aug-assign" | "ann-assign", value: rd: name where rd.static_name = d.static_name, slice: rk: name where rk.static_name = k.static_name } }
+} where kw.start = kw2.start;
 emit span(k, d) suppress comments("PLC0206") from "python/ruff/noqa-directives";
 
 match lp: for | "async-for" {
     target: k: tuple,
     iter: d: name { declaration lhs: name { parent assign { value: dict | "dict-comp" } } } where d.binding_state = "unique-declaration",
-    body: _ { contains sub: subscript { not exists parent assign | delete | "aug-assign" | "ann-assign", value: rd: name, slice: rk: tuple } }
-} where rd.static_name = d.static_name and rk.expression_key = k.expression_key;
+    body: _ { contains subscript { not exists parent assign | delete | "aug-assign" | "ann-assign", value: rd: name where rd.static_name = d.static_name, slice: rk: tuple where rk.expression_key = k.expression_key } }
+};
 emit span(k, d) suppress comments("PLC0206") from "python/ruff/noqa-directives";
 
 match lp: for | "async-for" {

@@ -7,7 +7,7 @@ use jsonc_parser::ast::Value;
 use jsonc_parser::common::{Range, Ranged as _};
 use jsonc_parser::{CollectOptions, CommentCollectionStrategy, ParseOptions, ScannerOptions};
 use ryo_language::walk::concepts::syntax_tree::schema::SiblingEdges;
-use ryo_language::{ByteSpan, Flag, Offset, TokenDemand};
+use ryo_language::{ByteSpan, Flag, Offset};
 
 /// Convert a `usize` byte offset into a saturating `Offset` shifted by `bom`.
 #[inline]
@@ -118,17 +118,11 @@ pub(super) const fn parse_options(dialect: JsonDialect) -> ParseOptions {
     }
 }
 
-/// Build `jsonc_parser::CollectOptions` honoring `demand`.
-pub(super) const fn collect_options(demand: TokenDemand) -> CollectOptions {
-    match demand {
-        TokenDemand::NodesOnly => CollectOptions {
-            comments: CommentCollectionStrategy::Off,
-            tokens: false,
-        },
-        TokenDemand::WithTokens => CollectOptions {
-            comments: CommentCollectionStrategy::AsTokens,
-            tokens: true,
-        },
+/// Build `jsonc_parser::CollectOptions` performing zero eager token or comment capture.
+pub(super) const fn collect_options() -> CollectOptions {
+    CollectOptions {
+        comments: CommentCollectionStrategy::Off,
+        tokens: false,
     }
 }
 
@@ -144,6 +138,20 @@ pub(super) const fn scanner_options() -> ScannerOptions {
     }
 }
 
+/// Check all object property names for control characters and queue property values onto `stack`.
+fn push_object_controls<'a>(
+    properties: &'a [jsonc_parser::ast::ObjectProp<'a>],
+    source: SourceText<'_>,
+    bom: Offset,
+    out: &mut Vec<ByteSpan>,
+    stack: &mut Vec<&'a Value<'a>>,
+) {
+    for prop in properties {
+        check_string_controls(prop.name.range(), source, bom, out);
+        stack.push(&prop.value);
+    }
+}
+
 /// Scan the parsed AST for unescaped ASCII control characters inside string literals.
 pub(super) fn collect_control_char_errors(
     root: &Value<'_>,
@@ -156,16 +164,9 @@ pub(super) fn collect_control_char_errors(
         match value {
             Value::StringLit(lit) => check_string_controls(lit.range, source, bom, out),
             Value::Object(obj) => {
-                for prop in &obj.properties {
-                    check_string_controls(prop.name.range(), source, bom, out);
-                    stack.push(&prop.value);
-                }
+                push_object_controls(&obj.properties, source, bom, out, &mut stack);
             }
-            Value::Array(arr) => {
-                for elem in &arr.elements {
-                    stack.push(elem);
-                }
-            }
+            Value::Array(arr) => stack.extend(arr.elements.iter()),
             Value::NumberLit(_) | Value::BooleanLit(_) | Value::NullKeyword(_) => {}
         }
     }

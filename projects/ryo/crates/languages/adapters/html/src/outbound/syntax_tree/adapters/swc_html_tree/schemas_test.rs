@@ -78,3 +78,23 @@ fn subject(input: Given) -> Seen {
 fn succeeds() {
     cases::run(CASES, Word::Succeeds, |input| Ok(subject(input)));
 }
+
+#[test]
+fn rejects_oversized_html_source_len() {
+    use ryo_language::connection::errors::WalkError;
+
+    let max_u32 = usize::try_from(u32::MAX).expect("64-bit usize holds u32::MAX");
+    assert_eq!(
+        schemas::validate_source_len(max_u32 - 1_usize),
+        Ok(Offset::from(u32::MAX - 1_u32))
+    );
+    assert_eq!(
+        schemas::validate_source_len(max_u32),
+        Err(WalkError::Library),
+        "u32::MAX overflows 1-based SWC BytePos"
+    );
+    assert_eq!(
+        schemas::validate_source_len(usize::MAX),
+        Err(WalkError::Library)
+    );
+}

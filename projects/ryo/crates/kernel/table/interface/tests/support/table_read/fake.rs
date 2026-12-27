@@ -212,7 +212,7 @@ impl TableReadServicePort for CountingReader<'_> {
     }
     fn rows_of(&self, column: ColumnNumber, key: CellWord) -> MatchedRows<'_> {
         let column = fake::slot(u32::from(column));
-        let mut indexes = ryo_table::row_lookup::factory::new(Off, IndexSpare::default());
+        let mut indexes = ryo_table::row_lookup::factory::new(Off, IndexSpare::empty());
         let build = || {
             indexes.build(
                 (0..usize::from(self.rows())).map(|row| u64::from(self.word(row, column)).into()),

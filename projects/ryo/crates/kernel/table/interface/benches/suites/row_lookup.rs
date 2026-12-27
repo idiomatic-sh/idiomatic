@@ -32,7 +32,7 @@ pub(crate) fn column_index_build(bencher: Bencher<'_, '_>, count: u32) {
     measure_build(
         bencher,
         count,
-        ryo_table::row_lookup::factory::new(Off, IndexSpare::default()),
+        ryo_table::row_lookup::factory::new(Off, IndexSpare::empty()),
     );
 }
 
@@ -42,7 +42,7 @@ where
     L: RowLookupServicePort,
 {
     let lookup = indexes.clone();
-    let mut buffers = IndexSpare::default();
+    let mut buffers = IndexSpare::empty();
     bencher.bench_local(|| {
         let index = indexes.build((0..count).map(ordinal_key));
         let _retained_after_black_box = indexes.give_back(hint::black_box(index));
@@ -54,7 +54,7 @@ where
 
 /// Borrow each matching posting; Divan releases the input index after the timed closure.
 pub(crate) fn column_index_get(bencher: Bencher<'_, '_>, count: u32) {
-    let mut indexes = ryo_table::row_lookup::factory::new(Off, IndexSpare::default());
+    let mut indexes = ryo_table::row_lookup::factory::new(Off, IndexSpare::empty());
     let lookup = indexes.clone();
     bencher
         .with_inputs(|| indexes.build((0..count).map(ordinal_key)))
@@ -101,7 +101,7 @@ impl CapturedIndex {
         }
         let mut keys = Vec::with_capacity(self.keys_capacity);
         keys.extend(self.keys.iter().copied().map(IndexKey::from));
-        Ok((keys, IndexSpare::default()))
+        Ok((keys, IndexSpare::empty()))
     }
 }
 
@@ -143,7 +143,10 @@ impl<I: Instruments> ReplayCase<I> for BuildReplay {
         ryo_table::factory::new(
             Off,
             ryo_table::row_key::factory::new(Off),
-            ryo_table::row_lookup::factory::new(kit.clone(), std::mem::take(spare)),
+            ryo_table::row_lookup::factory::new(
+                kit.clone(),
+                std::mem::replace(spare, IndexSpare::empty()),
+            ),
         )
         .row_lookup()
         .build(std::mem::take(keys).into_iter())
@@ -152,7 +155,7 @@ impl<I: Instruments> ReplayCase<I> for BuildReplay {
     where
         Self::Prepared: 'a,
     {
-        let lookup = ryo_table::row_lookup::factory::new(Off, IndexSpare::default());
+        let lookup = ryo_table::row_lookup::factory::new(Off, IndexSpare::empty());
         checks.check(
             "posting-counts",
             (expected
@@ -210,7 +213,7 @@ impl<I: Instruments> ReplayCase<I> for GetReplay {
     }
     fn run<'a>((kit, index, keys, empty): &'a mut Self::Prepared) -> Self::Output<'a> {
         let mut replies: Vec<&'a [RowNumber]> = std::mem::take(empty);
-        let lookup = ryo_table::row_lookup::factory::new(kit.clone(), IndexSpare::default());
+        let lookup = ryo_table::row_lookup::factory::new(kit.clone(), IndexSpare::empty());
         replies.extend(keys.iter().map(|&key| lookup.get(index, key).0));
         replies
     }

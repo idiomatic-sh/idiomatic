@@ -2,7 +2,7 @@
 
 use super::types::{BodyMatch, FrozenDictionary, OrdinaryIndex, TextBytes, TextId, TextLookup};
 use crate::intern::interface::InternServicePort as _;
-use crate::intern::types::Dictionary;
+use crate::intern::types::{Dictionary, OwnedSuffix};
 use crate::lookup::interface::LookupServicePort as _;
 use crate::lookup::types::BoundaryCount;
 use instrumentation::Off;
@@ -52,7 +52,7 @@ fn last_representable_id_is_visible_after_refused_writes() {
     let symbols = crate::intern::service_test::symbols(Off);
     let max = u64::from(u32::MAX);
     // Model a prefix ending two IDs below capacity without allocating billions of spellings.
-    let mut words = symbols.layer(&FrozenDictionary::default());
+    let mut words = symbols.layer(&FrozenDictionary::empty());
     words.next = (max - 1).into();
     let last = b"last".as_slice().into();
     assert_eq!(
@@ -63,7 +63,9 @@ fn last_representable_id_is_visible_after_refused_writes() {
     assert_eq!(symbols.intern(&mut words, last), u32::MAX.into());
     assert_eq!(symbols.count(&words), (max + 1).into());
     let used = |dictionary: &Dictionary| {
-        let slots = dictionary.own.as_ref().expect("allocated suffix");
+        let OwnedSuffix::Allocated(slots) = &dictionary.own else {
+            panic!("allocated suffix");
+        };
         (
             BoundaryCount::from(&slots.boundaries).0,
             slots.bytes.0.len(),
@@ -97,7 +99,7 @@ fn last_representable_id_is_visible_after_refused_writes() {
 #[test]
 fn compact_limits_include_the_last_id_byte_length_and_offset() {
     let symbols = crate::intern::service_test::symbols(Off);
-    let mut words = symbols.layer(&FrozenDictionary::default());
+    let mut words = symbols.layer(&FrozenDictionary::empty());
     for _ in 0_u16..254 {
         let _reserved = symbols.reserve(&mut words, b"".as_slice().into());
     }
@@ -106,8 +108,8 @@ fn compact_limits_include_the_last_id_byte_length_and_offset() {
     let last = symbols.intern(&mut words, short.as_slice().into());
     assert_eq!(u32::from(last), 255);
     assert!(matches!(
-        words.own.as_ref().expect("allocated suffix").ordinary,
-        OrdinaryIndex::Compact(_)
+        &words.own,
+        OwnedSuffix::Allocated(slots) if matches!(slots.ordinary, OrdinaryIndex::Compact(_))
     ));
     assert_eq!(
         symbols.find(&words, short.as_slice().into()),
@@ -115,20 +117,20 @@ fn compact_limits_include_the_last_id_byte_length_and_offset() {
     );
     let _next = symbols.intern(&mut words, b"next".as_slice().into());
     assert!(matches!(
-        words.own.as_ref().expect("allocated suffix").ordinary,
-        OrdinaryIndex::Wide(_)
+        &words.own,
+        OwnedSuffix::Allocated(slots) if matches!(slots.ordinary, OrdinaryIndex::Wide(_))
     ));
     assert_eq!(
         symbols.find(&words, short.as_slice().into()),
         TextLookup::Found(last)
     );
 
-    let mut single = symbols.layer(&FrozenDictionary::default());
+    let mut single = symbols.layer(&FrozenDictionary::empty());
     let long = [0xff; 256];
     let first = symbols.intern(&mut single, long.as_slice().into());
     assert!(matches!(
-        single.own.as_ref().expect("allocated suffix").ordinary,
-        OrdinaryIndex::Wide(_)
+        &single.own,
+        OwnedSuffix::Allocated(slots) if matches!(slots.ordinary, OrdinaryIndex::Wide(_))
     ));
     assert_eq!(
         symbols.find(&single, long.as_slice().into()),
@@ -136,8 +138,8 @@ fn compact_limits_include_the_last_id_byte_length_and_offset() {
     );
     symbols.clear(&mut single);
     assert!(matches!(
-        single.own.as_ref().expect("allocated suffix").ordinary,
-        OrdinaryIndex::Wide(_)
+        &single.own,
+        OwnedSuffix::Allocated(slots) if matches!(slots.ordinary, OrdinaryIndex::Wide(_))
     ));
     assert_eq!(
         symbols.find(&single, long.as_slice().into()),
@@ -149,7 +151,7 @@ fn compact_limits_include_the_last_id_byte_length_and_offset() {
 fn clearing_a_resumed_suffix_restarts_its_global_ids_at_the_base() {
     let symbols = crate::intern::service_test::symbols(Off);
 
-    let mut seed = symbols.layer(&FrozenDictionary::default());
+    let mut seed = symbols.layer(&FrozenDictionary::empty());
     let initial = symbols.intern(&mut seed, b"seed".as_slice().into());
     let base = symbols.freeze(seed);
     let mut words = symbols.layer(&base);
@@ -176,10 +178,13 @@ fn clearing_a_resumed_suffix_restarts_its_global_ids_at_the_base() {
 fn published_suffix_is_released_when_its_last_owner_leaves() {
     let symbols = crate::intern::service_test::symbols(Off);
     for exit in ["drop", "clear", "resume", "freeze", "unwind"] {
-        let mut words = symbols.layer(&FrozenDictionary::default());
+        let mut words = symbols.layer(&FrozenDictionary::empty());
         let name = b"one".as_slice().into();
         let id = symbols.intern(&mut words, name);
-        let old = Arc::downgrade(words.own.as_ref().expect("owned suffix"));
+        let OwnedSuffix::Allocated(own_slots) = &words.own else {
+            panic!("owned suffix");
+        };
+        let old = Arc::downgrade(own_slots);
         let view = symbols.share(&words);
         assert_eq!(symbols.text(&view, id), name);
         assert!(format!("{words:?}").len() < 5000);
@@ -221,10 +226,13 @@ fn published_suffix_is_released_when_its_last_owner_leaves() {
 #[test]
 fn simultaneous_shares_publish_once_and_cleared_storage_accepts_a_new_view() {
     let symbols = crate::intern::service_test::symbols(Off);
-    let mut words = symbols.layer(&FrozenDictionary::default());
+    let mut words = symbols.layer(&FrozenDictionary::empty());
     let old = b"old".as_slice().into();
     let id = symbols.intern(&mut words, old);
-    let storage = Arc::as_ptr(words.own.as_ref().expect("owned storage"));
+    let OwnedSuffix::Allocated(own_storage) = &words.own else {
+        panic!("owned storage");
+    };
+    let storage = Arc::as_ptr(own_storage);
     let readers = Barrier::new(4);
     std::thread::scope(|scope| {
         let views = [(); 4].map(|()| {
@@ -240,10 +248,10 @@ fn simultaneous_shares_publish_once_and_cleared_storage_accepts_a_new_view() {
         }
     });
     symbols.clear(&mut words);
-    assert_eq!(
-        Arc::as_ptr(words.own.as_ref().expect("spelling buffers retained")),
-        storage
-    );
+    let OwnedSuffix::Allocated(retained_storage) = &words.own else {
+        panic!("spelling buffers retained");
+    };
+    assert_eq!(Arc::as_ptr(retained_storage), storage);
     let new = b"new".as_slice().into();
     assert_eq!(symbols.intern(&mut words, new), id);
     let replacement = symbols.share(&words);
@@ -254,7 +262,7 @@ fn simultaneous_shares_publish_once_and_cleared_storage_accepts_a_new_view() {
 #[test]
 fn borrowed_slot_projections_match_live_and_retained_storage() {
     let symbols = crate::intern::service_test::symbols(Off);
-    let mut words = symbols.layer(&FrozenDictionary::default());
+    let mut words = symbols.layer(&FrozenDictionary::empty());
     for slot in 0_u32..27 {
         let _id = symbols.intern(&mut words, slot.to_le_bytes().as_slice().into());
         drop(symbols.share(&words));
@@ -274,7 +282,7 @@ fn borrowed_slot_projections_match_live_and_retained_storage() {
 #[test]
 fn indexed_file_words_borrow_the_fixed_base_and_tolerate_missing_ids() {
     let symbols = crate::intern::service_test::symbols(Off);
-    let mut base = symbols.layer(&FrozenDictionary::default());
+    let mut base = symbols.layer(&FrozenDictionary::empty());
     let fixed = symbols.intern(&mut base, b"fixed".as_slice().into());
     let frozen = symbols.freeze(base);
     let mut file = symbols.layer(&frozen);

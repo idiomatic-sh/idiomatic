@@ -16,7 +16,7 @@ use ryo_language::connection::errors::WalkError;
 use ryo_language::walk::concepts::syntax_stream::schema::SyntaxValue;
 use ryo_language::walk::concepts::syntax_tree::interface::SyntaxTreeServicePort;
 use ryo_language::walk::concepts::syntax_tree::schema::{
-    FlowDemand, NodeOperator, OperatorTag, SyntaxToken, TokenSelection,
+    NodeOperator, OperatorTag, SyntaxToken, TokenSelection,
 };
 use ryo_language::walk::concepts::syntax_tree_provider::interface::SyntaxTreeSessionServicePort as _;
 use ryo_language::walk::concepts::tree_consumer::interface::{
@@ -24,7 +24,7 @@ use ryo_language::walk::concepts::tree_consumer::interface::{
 };
 use ryo_language::{
     ByteSpan, FieldCode, Flag, Instruments, MeasurementCount, NameText, OutcomeName, PointName,
-    SyntaxAcceptance, SyntaxProperty, TokenDemand,
+    SyntaxAcceptance, SyntaxProperty,
 };
 use std::sync::{Arc, Mutex};
 
@@ -34,7 +34,7 @@ where
     I: Instruments,
 {
     let nodes = crate::domain::node::factory::new(kit.clone());
-    factory::new(Settings::default(), kit, nodes)
+    factory::new(Settings::latest(), kit, nodes)
 }
 
 /// Recording instruments capturing point names visited during a walk.
@@ -327,27 +327,16 @@ fn open<P, C>(
     storage: &mut P::Storage,
     file: &str,
     source: &[u8],
-    demand: TokenDemand,
 ) -> Result<SyntaxAcceptance, WalkError>
 where
     P: SyntaxTreeOutboundPort,
     C: TreeConsumerServicePort,
 {
     let mut session = P::Session::from((adapter, consumer, storage));
-    session.open_tree(
-        NameText::from(file),
-        ByteSlice::from(source),
-        demand,
-        FlowDemand::Dormant,
-    )
+    session.open_tree(NameText::from(file), ByteSlice::from(source))
 }
 
-fn collect_facts(
-    node: Node,
-    property: SyntaxProperty,
-    file: &str,
-    source: &[u8],
-) -> FactCollector {
+fn collect_facts(node: Node, property: SyntaxProperty, file: &str, source: &[u8]) -> FactCollector {
     let adapter = make_adapter(QuietKit);
     let mut storage = adapter.storage();
     let mut collector = FactCollector {
@@ -357,14 +346,7 @@ fn collect_facts(
         tags: Vec::new(),
     };
     assert_eq!(
-        open(
-            &adapter,
-            &mut collector,
-            &mut storage,
-            file,
-            source,
-            TokenDemand::NodesOnly,
-        ),
+        open(&adapter, &mut collector, &mut storage, file, source),
         Ok(SyntaxAcceptance::Accepted)
     );
     collector
@@ -489,7 +471,12 @@ fn run_async_and_facts() {
 }
 
 fn run_mapping_fstring_and_trailing_tokens() {
-    let calls = collect_facts(Node::Call, SyntaxProperty::ExpressionPure, "call.py", b"f()\n");
+    let calls = collect_facts(
+        Node::Call,
+        SyntaxProperty::ExpressionPure,
+        "call.py",
+        b"f()\n",
+    );
     assert_eq!(calls.values, vec![Ok(SyntaxValue::Number(0_i64.into()))]);
 
     let adapter = make_adapter(QuietKit);
@@ -502,7 +489,6 @@ fn run_mapping_fstring_and_trailing_tokens() {
             &mut storage,
             "edge.py",
             b"match d:\n    case {1: a, 2: b}:\n        s = f'{x:>{w}}'   ",
-            TokenDemand::WithTokens,
         ),
         Ok(SyntaxAcceptance::Accepted)
     );
@@ -546,7 +532,6 @@ fn run_direct_field_roles_and_tstring() {
             &mut storage,
             "fields.py",
             b"os.sep\nyes if asked else no\nlow < middle < high\ns = t'hi {x}'\n",
-            TokenDemand::NodesOnly,
         ),
         Ok(SyntaxAcceptance::Accepted)
     );
@@ -583,7 +568,6 @@ fn run_dormancy() -> Result<(), WalkError> {
         &mut storage,
         "dormant.py",
         b"# hi\ndef f():\n    return 1 + 2\n",
-        TokenDemand::WithTokens,
     )?;
     assert_eq!(status, SyntaxAcceptance::Accepted);
     let recorded = spy.points.lock().expect("spy lock");
@@ -612,7 +596,6 @@ fn run_rejected_inputs() -> Result<(), WalkError> {
         &mut storage,
         "broken.py",
         b"def broken(:\n    pass\n",
-        TokenDemand::NodesOnly,
     )?;
     assert_eq!(syntax_err, SyntaxAcceptance::Rejected);
     let utf8_err = open(
@@ -621,7 +604,6 @@ fn run_rejected_inputs() -> Result<(), WalkError> {
         &mut storage,
         "bad_utf8.py",
         b"x = '\xff'\n",
-        TokenDemand::NodesOnly,
     )?;
     assert_eq!(utf8_err, SyntaxAcceptance::Rejected);
     Ok(())
@@ -637,7 +619,6 @@ fn run_token_presence() -> Result<(), WalkError> {
         &mut storage,
         "indent.py",
         b"def f():\n    x = 1\ny = 2\n",
-        TokenDemand::WithTokens,
     )?;
     assert_eq!(status, SyntaxAcceptance::Accepted);
     assert!(checker.checked >= 6, "emitted tokens checked");
@@ -657,14 +638,7 @@ fn run_operator_spans() -> Result<(), WalkError> {
         ops: Vec::new(),
         src,
     };
-    let status = open(
-        &adapter,
-        &mut col,
-        &mut storage,
-        "ops.py",
-        src.as_bytes(),
-        TokenDemand::NodesOnly,
-    )?;
+    let status = open(&adapter, &mut col, &mut storage, "ops.py", src.as_bytes())?;
     assert_eq!(status, SyntaxAcceptance::Accepted);
     assert_eq!(col.ops, vec!["+", "+=", "not", "=="]);
     Ok(())
@@ -690,9 +664,83 @@ fn subject(scenario: Input) -> Result<Value, Failure> {
 fn succeeds() {
     let nodes = crate::domain::node::factory::new(QuietKit);
     crate::outbound::syntax_tree::fixtures::contract::check(&factory::new(
-        Settings::default(),
+        Settings::latest(),
         QuietKit,
         nodes,
     ));
     cases::run(CASES, Word::Succeeds, subject);
+}
+
+#[test]
+fn ruff_tree_capabilities_report_dict_multi_valued_fields_and_supported_properties() {
+    use ryo_language::walk::concepts::syntax_tree_provider::interface::{
+        MultiValuedFields, RawNameNormalization, SyntaxPropertyMask,
+        SyntaxTreeProviderServicePort as _,
+    };
+    let provider = crate::factory::new(QuietKit, Settings::latest());
+    let caps = provider.capabilities();
+    let single_state = MultiValuedFields::EMPTY.multiplicity(FieldCode(0_u16));
+    let multi_state = MultiValuedFields::EMPTY
+        .with(FieldCode(1_u16))
+        .multiplicity(FieldCode(1_u16));
+
+    assert_eq!(
+        caps.multi_valued_fields
+            .multiplicity(FieldCode::from(Field::Keys)),
+        multi_state,
+        "Python dict Keys must be marked multi-valued"
+    );
+    assert_eq!(
+        caps.multi_valued_fields
+            .multiplicity(FieldCode::from(Field::Values)),
+        multi_state,
+        "Python dict Values must be marked multi-valued"
+    );
+    assert_eq!(
+        caps.multi_valued_fields
+            .multiplicity(FieldCode::from(Field::Func)),
+        single_state,
+        "Python Call Func must stay singleton"
+    );
+    assert_eq!(
+        caps.multi_valued_fields
+            .multiplicity(FieldCode::from(Field::Left)),
+        single_state,
+        "Python BinOp Left must stay singleton"
+    );
+
+    let supported_state = SyntaxPropertyMask::ALL.support(SyntaxProperty::StaticName);
+    let unsupported_state = SyntaxPropertyMask::EMPTY.support(SyntaxProperty::StaticName);
+    for prop in [
+        SyntaxProperty::StaticName,
+        SyntaxProperty::QualifiedName,
+        SyntaxProperty::StringDecoded,
+        SyntaxProperty::NumericOrder,
+        SyntaxProperty::BindingTarget,
+        SyntaxProperty::ScopeId,
+    ] {
+        assert_eq!(
+            caps.supported_properties.support(prop),
+            supported_state,
+            "ruff_tree must report {prop:?} as supported"
+        );
+    }
+    for prop in [
+        SyntaxProperty::RangeStart,
+        SyntaxProperty::RangeEnd,
+        SyntaxProperty::NumericExact,
+        SyntaxProperty::DecorationTarget,
+        SyntaxProperty::FlowReachable,
+        SyntaxProperty::PatternStatus,
+    ] {
+        assert_eq!(
+            caps.supported_properties.support(prop),
+            unsupported_state,
+            "ruff_tree must report {prop:?} as unsupported"
+        );
+    }
+    assert_eq!(
+        caps.static_name_raw_bytes,
+        RawNameNormalization::VerbatimOrBackslashEscaped
+    );
 }

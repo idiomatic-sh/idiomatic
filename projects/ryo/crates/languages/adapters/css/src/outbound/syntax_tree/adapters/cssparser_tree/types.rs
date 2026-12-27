@@ -2,7 +2,7 @@
 
 use crate::domain::nodes::types::Node;
 use ryo_language::walk::concepts::syntax_tree::schema::{KindMask, NodeOperator, SyntaxToken};
-use ryo_language::{ByteSpan, FieldCode, Flag, Offset, PointName, TokenDemand};
+use ryo_language::{ByteSpan, FieldCode, Flag, Offset, PointName};
 
 /// Disjoint measurement points owned by the `cssparser` adapter.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -11,6 +11,8 @@ pub(super) enum CssPoint {
     Storage,
     /// Stylesheet parsing with `cssparser`.
     Parse,
+    /// Lazy lexical token extraction.
+    Tokens,
     /// Lazy raw comment table extraction.
     Comments,
 }
@@ -20,6 +22,7 @@ impl From<CssPoint> for PointName {
         match point {
             CssPoint::Storage => concat!(module_path!(), stringify!(.), stringify!(storage)).into(),
             CssPoint::Parse => concat!(module_path!(), stringify!(.), stringify!(parse)).into(),
+            CssPoint::Tokens => concat!(module_path!(), stringify!(.), stringify!(tokens)).into(),
             CssPoint::Comments => {
                 concat!(module_path!(), stringify!(.), stringify!(comments)).into()
             }
@@ -28,7 +31,7 @@ impl From<CssPoint> for PointName {
 }
 
 /// Borrowed UTF-8 CSS stylesheet text after any leading BOM.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) struct CssSource<'a>(pub &'a str);
 
 /// Borrowed CSS identifier, unit, or token slice.
@@ -36,31 +39,31 @@ pub(super) struct CssSource<'a>(pub &'a str);
 pub(super) struct CssSlice<'a>(pub &'a str);
 
 /// Reusable contiguous decoded-name string buffer owned by worker storage.
-#[derive(Debug, Default)]
+#[derive(Debug)]
 pub(crate) struct CssTextBuffer(pub String);
 
 /// Reusable expression-key normalization buffer.
-#[derive(Debug, Default)]
+#[derive(Debug)]
 pub(super) struct ShapeBuffer(pub String);
 
 /// Byte offset inside the BOM-stripped UTF-8 stylesheet slice.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(super) struct SourcePos(pub usize);
 
 /// Full byte length of the UTF-8 stylesheet including any leading BOM.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) struct SourceLen(pub usize);
 
 /// Open-frame stack depth mark for balanced rule closing.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) struct StackDepth(pub usize);
 
 /// Byte offset inside `CssStorage::decoded_text`.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct TextBytePos(pub u32);
 
 /// Dense index into `CssStorage::tokens`.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct TokenIndex(pub u32);
 
 /// Exact signed 32-bit integer value decoded from a CSS numeric token.
@@ -76,24 +79,22 @@ pub(super) struct CssFloat(pub f64);
 pub(super) struct CloseDelim(pub char);
 
 /// Zero-copy opaque handle identifying one node in `CssStorage::nodes`.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(crate) struct CssNode(pub u32);
 
 /// Optional dense node handle into `CssStorage::nodes`.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(crate) enum NodeLink {
     /// No linked node (root parent, leaf child, or boundary sibling).
-    #[default]
     None,
     /// Dense handle into `CssStorage::nodes`.
     Node(CssNode),
 }
 
 /// Optional byte range inside `CssStorage::decoded_text`.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum DecodedRange {
     /// Node has no decoded static name.
-    #[default]
     Absent,
     /// Half-open UTF-8 byte range inside `CssStorage::decoded_text`.
     Present {
@@ -105,7 +106,7 @@ pub(crate) enum DecodedRange {
 }
 
 /// Dense range of direct lexical tokens in `CssStorage::tokens`.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct TokenRange {
     /// Inclusive start index in `CssStorage::tokens`.
     pub start: TokenIndex,
@@ -134,17 +135,17 @@ pub(crate) struct CssNodeRecord {
     pub prev_sibling: NodeLink,
     /// Following sibling production in parent's child list.
     pub next_sibling: NodeLink,
-    /// Direct lexical token slice range inside `CssStorage::tokens`.
-    pub tokens: TokenRange,
 }
 
-/// Unsorted direct token tagged with its owning `CssNode` during parsing.
-#[derive(Clone, Copy, Debug)]
-pub(crate) struct OwnedToken {
-    /// Owning production handle in `CssStorage::nodes`.
-    pub owner: CssNode,
-    /// Lexical token record.
-    pub token: SyntaxToken,
+/// Lazily materialized per-node direct lexical tokens and file token-kind mask.
+#[derive(Debug)]
+pub(super) struct LazyCssTokens {
+    /// Contiguous direct tokens grouped by owner node index.
+    pub tokens: Box<[SyntaxToken]>,
+    /// Per-node slice ranges into `tokens`, indexed by `CssNode.0`.
+    pub ranges: Box<[TokenRange]>,
+    /// Exact bitset of lexical token kinds present in the stylesheet.
+    pub token_kinds: KindMask,
 }
 
 /// How an open rule closes when `cssparser` finishes or recovers it.
@@ -168,18 +169,12 @@ pub(crate) struct OpenFrame {
 }
 
 /// Reusable worker-local parse arena retained across CSS files.
-#[derive(Debug, Default)]
+#[derive(Debug)]
 pub(crate) struct CssStorage {
     /// Flat preorder node records for the current file.
     pub(crate) nodes: Vec<CssNodeRecord>,
-    /// Contiguous direct tokens grouped by owner node when `TokenDemand::WithTokens`.
-    pub(crate) tokens: Vec<SyntaxToken>,
     /// Decoded static names (`AtRule`, `Declaration`, `Function`) for the current file.
     pub(crate) decoded_text: CssTextBuffer,
-    /// Scratch unsorted tokens collected during parsing.
-    pub(crate) raw_tokens: Vec<OwnedToken>,
-    /// Scratch per-node token bucket offsets for O(T) counting sort.
-    pub(crate) token_buckets: Vec<TokenIndex>,
     /// Scratch stack of currently open productions during parsing.
     pub(crate) open_stack: Vec<OpenFrame>,
     /// Syntax recovery diagnostic spans collected during parsing.
@@ -190,8 +185,6 @@ pub(crate) struct CssStorage {
 pub(super) struct CssTreeInput<'a, I> {
     /// Borrowed flat node records.
     pub nodes: &'a [CssNodeRecord],
-    /// Borrowed grouped direct tokens.
-    pub tokens: &'a [SyntaxToken],
     /// Borrowed decoded name buffer.
     pub decoded_text: CssSlice<'a>,
     /// Borrowed syntax diagnostic spans.
@@ -200,10 +193,6 @@ pub(super) struct CssTreeInput<'a, I> {
     pub source: CssSource<'a>,
     /// Optional leading BOM byte shift.
     pub bom: Offset,
-    /// Caller's lexical token demand.
-    pub demand: TokenDemand,
-    /// Exact lexical token-kind bitset when `demand == WithTokens`.
-    pub token_kinds: KindMask,
     /// Exclusive worker instrumentation kit.
     pub instruments: &'a I,
 }
@@ -212,8 +201,6 @@ pub(super) struct CssTreeInput<'a, I> {
 pub(super) struct CssViewSpec<'a> {
     /// Borrowed flat preorder node records.
     pub nodes: &'a [CssNodeRecord],
-    /// Borrowed grouped direct tokens.
-    pub tokens: &'a [SyntaxToken],
     /// Borrowed decoded name buffer.
     pub decoded_text: CssSlice<'a>,
     /// Borrowed syntax diagnostic spans.
@@ -222,10 +209,6 @@ pub(super) struct CssViewSpec<'a> {
     pub source: CssSource<'a>,
     /// Optional leading BOM byte shift.
     pub bom: Offset,
-    /// Caller's lexical token demand.
-    pub demand: TokenDemand,
-    /// Exact lexical token-kind bitset when `demand == WithTokens`.
-    pub token_kinds: KindMask,
 }
 
 /// Whether an at-rule block holds nested rules/declarations or component values.

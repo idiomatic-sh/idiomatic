@@ -1,8 +1,9 @@
-match m: member {
-    value: v: string,
-    parent root_obj: object {
-        has sw: member where sw.static_name = "swagger"
-    } where root_obj.qualified_name = ""
-} where m.static_name = "host"
-  and v.string_decoded matches "example\.com";
+match "json-text" {
+    has object {
+        exists has sw: member where sw.static_name = "swagger",
+        has m: member {
+            value: v: string where v.static_name matches "example\.com"
+        } where m.static_name = "host"
+    }
+};
 emit v;

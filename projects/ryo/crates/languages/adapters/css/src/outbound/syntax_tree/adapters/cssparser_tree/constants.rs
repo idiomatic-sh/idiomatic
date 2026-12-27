@@ -30,9 +30,6 @@ pub(super) const WALK_STACK_INIT_CAP: usize = 64;
 /// Maximum retained node vector capacity in worker storage across files.
 pub(super) const SOFT_CAP_NODES: usize = 4_096;
 
-/// Maximum retained token vector capacity in worker storage across files.
-pub(super) const SOFT_CAP_TOKENS: usize = 16_384;
-
 /// Maximum retained decoded text buffer capacity in worker storage across files (`16 KiB`).
 pub(super) const SOFT_CAP_TEXT_BYTES: usize = 16 * 1024;
 

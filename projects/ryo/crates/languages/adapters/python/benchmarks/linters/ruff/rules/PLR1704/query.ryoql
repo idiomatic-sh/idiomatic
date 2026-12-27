@@ -32,12 +32,12 @@ match "except-handler" {
 } where t.binding_kind = "parameter" and t.binding_access = "write";
 emit t suppress comments("PLR1704") from "python/ruff/noqa-directives";
 
-match fn: "function-def" | "async-function-def" {
-    contains outside("function-def" | "async-function-def" | "class-def") a: assign | "ann-assign" | "aug-assign" {
-        contains prev: name where prev.binding_access in ["write", "read-write"]
-    },
-    contains outside("function-def" | "async-function-def" | "class-def") lp: for | "async-for" {
-        target: t: name
+match lp: for | "async-for" {
+    target: t: name,
+    nearest outside("class-def") fn: "function-def" | "async-function-def" {
+        contains outside("function-def" | "async-function-def" | "class-def") a: assign | "ann-assign" | "aug-assign" {
+            contains prev: name where prev.binding_access in ["write", "read-write"]
+        }
     }
 } where t.binding_kind = "parameter"
   and prev.binding_id = t.binding_id

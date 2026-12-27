@@ -7,7 +7,13 @@ use crate::domain::tokens::types::Token;
 use toml_parser::decoder::{Encoding, IntegerRadix};
 
 type Input = ();
-type Value = (StringForm, StringForm, IntegerRadixKind, IntegerRadixKind, Token);
+type Value = (
+    StringForm,
+    StringForm,
+    IntegerRadixKind,
+    IntegerRadixKind,
+    Token,
+);
 type Failure = ();
 
 const CASES: &[Case<Input, Value, Failure>] = &[Case {
@@ -36,8 +42,14 @@ fn subject((): Input) -> Value {
     );
     let hex = schemas::read_radix(IntegerRadix::Hex);
     let bin = schemas::read_radix(IntegerRadix::Bin);
-    assert_eq!(schemas::read_radix(IntegerRadix::Dec), IntegerRadixKind::Dec);
-    assert_eq!(schemas::read_radix(IntegerRadix::Oct), IntegerRadixKind::Oct);
+    assert_eq!(
+        schemas::read_radix(IntegerRadix::Dec),
+        IntegerRadixKind::Dec
+    );
+    assert_eq!(
+        schemas::read_radix(IntegerRadix::Oct),
+        IntegerRadixKind::Oct
+    );
     let lit_tok = schemas::string_token(StringForm::Literal);
     (basic, ml_lit, hex, bin, lit_tok)
 }

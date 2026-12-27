@@ -1,6 +1,9 @@
 //! Bound provider, consumer, and lazy read-only syntax tree contract test.
 
-use super::interface::{SyntaxTreeProviderServicePort, SyntaxTreeSessionServicePort};
+use super::interface::{
+    ProviderCapabilities, RawNameNormalization, SyntaxTreeProviderServicePort,
+    SyntaxTreeSessionServicePort,
+};
 use crate::author::types::ByteSlice;
 use crate::connection::concepts::vocabulary::types::WalkVocabulary;
 use crate::connection::errors::WalkError;
@@ -9,7 +12,7 @@ use crate::walk::concepts::syntax_tree::interface::{
     PreorderVisitorServicePort, PreorderWalkServicePort, SyntaxTreeServicePort,
 };
 use crate::walk::concepts::syntax_tree::schema::{
-    AnnotationKind, FieldChild, FlowDemand, KindMask, NodeFacts, NodeInterest, NodeLookup,
+    AnnotationKind, FactBytesMatch, FieldChild, KindMask, NodeFacts, NodeInterest, NodeLookup,
     NodeOperator, OperatorTag, SemanticEdge, SiblingEdges, SyntaxToken, TokenSelection,
     TokenSignificance, WalkDecision,
 };
@@ -18,13 +21,12 @@ use crate::walk::concepts::tree_consumer::interface::{
 };
 use crate::{
     ByteSpan, FieldCode, Flag, KindBits, NameText, Offset, SyntaxAcceptance, SyntaxProperty,
-    TokenDemand,
 };
+use ryo_relations::description::types::{MultiValuedFields, SyntaxPropertyMask};
 use std::cell::{Cell, OnceCell};
 
 struct SampleTree<'a> {
     nodes: [NodeFacts; 2],
-    demand: TokenDemand,
     span: ByteSpan,
     tokens: OnceCell<Vec<SyntaxToken>>,
     comments: OnceCell<Vec<RawComment>>,
@@ -124,9 +126,6 @@ impl<'t> SyntaxTreeServicePort for SampleTree<'t> {
     }
 
     fn tokens(&self, _node: Self::Node, _selection: TokenSelection, out: &mut Vec<SyntaxToken>) {
-        if self.demand == TokenDemand::NodesOnly {
-            return;
-        }
         let cached = self.tokens.get_or_init(|| {
             self.token_builds.set(self.token_builds.get() + 1);
             vec![SyntaxToken {
@@ -137,6 +136,19 @@ impl<'t> SyntaxTreeServicePort for SampleTree<'t> {
             }]
         });
         out.extend_from_slice(cached);
+    }
+
+    fn with_fact_bytes<R>(
+        &self,
+        _node: Self::Node,
+        property: SyntaxProperty,
+        mut inspect: impl FnMut(&[u8]) -> R,
+    ) -> Result<FactBytesMatch<R>, WalkError> {
+        self.fact_queries.set(self.fact_queries.get() + 1);
+        if property == SyntaxProperty::StaticName {
+            return Ok(FactBytesMatch::Found(inspect(self.source)));
+        }
+        Err(WalkError::Library)
     }
 
     fn fact(&self, _node: Self::Node, property: SyntaxProperty) -> Result<SyntaxValue, WalkError> {
@@ -186,19 +198,54 @@ impl<'t> SyntaxTreeServicePort for SampleTree<'t> {
             .flow
             .get_or_init(|| {
                 self.flow_builds.set(self.flow_builds.get() + 1);
-                FlowRegion::default()
+                FlowRegion::empty()
             })
             .clone())
     }
 
-    fn semantic_edge(
+    fn node_kind(&self, node: Self::Node) -> KindBits {
+        self.node(node).kind
+    }
+
+    fn span_tokens(
+        &self,
+        node: Self::Node,
+        _span: ByteSpan,
+        selection: TokenSelection,
+        out: &mut Vec<SyntaxToken>,
+    ) {
+        crate::walk::concepts::syntax_tree::service::collect_span_tokens(
+            self, node, selection, out,
+        );
+    }
+
+    fn file_tokens(&self, selection: TokenSelection, out: &mut Vec<SyntaxToken>) {
+        crate::walk::concepts::syntax_tree::service::collect_file_tokens(self, selection, out);
+    }
+
+    fn absent_node_mask(&self) -> crate::walk::concepts::syntax_tree::schema::AbsentNodeMask {
+        crate::walk::concepts::syntax_tree::schema::AbsentNodeMask::Unsupported
+    }
+
+    fn token_kind_masks(&self) -> crate::walk::concepts::syntax_tree::schema::TokenKindMasks {
+        crate::walk::concepts::syntax_tree::schema::TokenKindMasks::UNSUPPORTED
+    }
+
+    fn semantic_edge(&self, _node: Self::Node, _edge: SemanticEdge) -> NodeLookup<Self::Node> {
+        NodeLookup::Absent
+    }
+
+    fn semantic_edge_with_ancestors(
         &self,
         _node: Self::Node,
         _edge: SemanticEdge,
-        _track_ancestors: Flag,
         _ancestors: &mut Vec<Self::Node>,
     ) -> NodeLookup<Self::Node> {
         NodeLookup::Absent
+    }
+
+    fn has_semantic_edge(&self, _node: Self::Node, _edge: SemanticEdge) -> Flag {
+        Flag::Lowered
     }
 }
 
@@ -220,7 +267,20 @@ impl SyntaxTreeProviderServicePort for SampleProvider {
     }
 
     fn grammar(&self) -> WalkVocabulary {
-        WalkVocabulary::default()
+        WalkVocabulary::empty()
+    }
+
+    fn capabilities(&self) -> ProviderCapabilities {
+        ProviderCapabilities {
+            supported_properties: SyntaxPropertyMask::ALL,
+            token_properties: SyntaxPropertyMask::ALL,
+            static_name_raw_bytes: RawNameNormalization::Normalized,
+            multi_valued_fields: MultiValuedFields::EMPTY,
+        }
+    }
+
+    fn provider_identity(&self) -> String {
+        String::from("test:sample")
     }
 
     type Session<'a, C: TreeConsumerServicePort + 'a>
@@ -242,8 +302,6 @@ impl<C: TreeConsumerServicePort> SyntaxTreeSessionServicePort for SampleSession<
         &mut self,
         _file: NameText<'_>,
         source: ByteSlice<'_>,
-        demand: TokenDemand,
-        _flow: FlowDemand,
     ) -> Result<SyntaxAcceptance, WalkError> {
         let bytes = <&[u8]>::from(source);
         let end = u32::try_from(bytes.len()).map_err(|_error| WalkError::Library)?;
@@ -267,7 +325,6 @@ impl<C: TreeConsumerServicePort> SyntaxTreeSessionServicePort for SampleSession<
                     span,
                 },
             ],
-            demand,
             span,
             tokens: OnceCell::new(),
             comments: OnceCell::new(),
@@ -361,12 +418,7 @@ fn bound_provider_lends_lazy_read_only_tree_across_files() {
             &mut storage,
         ));
         assert_eq!(
-            session.open_tree(
-                "a.ts".into(),
-                b"alpha".as_slice().into(),
-                TokenDemand::NodesOnly,
-                FlowDemand::Dormant,
-            ),
+            session.open_tree("a.ts".into(), b"alpha".as_slice().into()),
             Ok(SyntaxAcceptance::Accepted)
         );
     }
@@ -384,30 +436,20 @@ fn bound_provider_lends_lazy_read_only_tree_across_files() {
             &mut storage,
         ));
         assert_eq!(
-            session.open_tree(
-                "b.ts".into(),
-                b"beta".as_slice().into(),
-                TokenDemand::NodesOnly,
-                FlowDemand::Active,
-            ),
+            session.open_tree("b.ts".into(), b"beta".as_slice().into()),
             Ok(SyntaxAcceptance::Accepted)
         );
         assert_eq!(
-            session.open_tree(
-                "c.ts".into(),
-                b"gamma".as_slice().into(),
-                TokenDemand::WithTokens,
-                FlowDemand::Active,
-            ),
+            session.open_tree("c.ts".into(), b"gamma".as_slice().into()),
             Ok(SyntaxAcceptance::Accepted)
         );
     }
     assert_eq!(storage.0, 3);
-    assert_eq!(provider.token_builds.get(), 1);
+    assert_eq!(provider.token_builds.get(), 2);
     assert_eq!(provider.comment_builds.get(), 2);
     assert_eq!(provider.flow_builds.get(), 2);
     assert_eq!(provider.fact_queries.get(), 2);
-    assert_eq!(consumer.tokens, 1);
+    assert_eq!(consumer.tokens, 2);
     assert_eq!(consumer.comments, 0);
     assert_eq!(consumer.flows, 2);
     assert_eq!(
@@ -428,8 +470,8 @@ fn bound_provider_lends_lazy_read_only_tree_across_files() {
 
 #[test]
 fn kind_mask_insert_contains_and_subset() {
-    let mut narrow = KindMask::default();
-    let mut wide = KindMask::default();
+    let mut narrow = KindMask::EMPTY;
+    let mut wide = KindMask::EMPTY;
     narrow.extend([KindBits(7)]);
     wide.extend([KindBits(7), KindBits(513)]);
     assert_eq!(narrow[KindBits(7)], Flag::Raised);
@@ -460,7 +502,7 @@ fn kind_mask_insert_contains_and_subset() {
         !narrow
             .as_ref()
             .iter()
-            .zip(KindMask::default().as_ref())
+            .zip(KindMask::EMPTY.as_ref())
             .any(|(&lhs, &rhs)| (lhs & rhs) != 0)
     );
 }
@@ -481,6 +523,10 @@ impl PreorderVisitorServicePort<usize> for PreorderRecorder {
 
     fn enter(&mut self, _node: usize, facts: NodeFacts) -> Result<WalkDecision, WalkError> {
         self.entered.push(facts.kind);
+        Ok(WalkDecision::Descend)
+    }
+
+    fn enter_ancestor(&mut self, _node: usize, _kind: KindBits) -> Result<WalkDecision, WalkError> {
         Ok(WalkDecision::Descend)
     }
 
@@ -521,7 +567,6 @@ fn preorder_visitor_walks_sample_tree_and_defaults() {
                 span,
             },
         ],
-        demand: TokenDemand::NodesOnly,
         span,
         tokens: OnceCell::new(),
         comments: OnceCell::new(),
@@ -572,7 +617,6 @@ fn semantic_edge_and_node_lookup_contract() {
                 span,
             },
         ],
-        demand: TokenDemand::NodesOnly,
         span,
         tokens: OnceCell::new(),
         comments: OnceCell::new(),
@@ -584,12 +628,30 @@ fn semantic_edge_and_node_lookup_contract() {
         source: b"alpha",
     };
     let mut ancestors = Vec::new();
+    assert_eq!(tree.node_kind(0), KindBits(1));
+    let mut span_toks = Vec::new();
+    tree.span_tokens(0, span, TokenSelection::All, &mut span_toks);
+    let mut file_toks = Vec::new();
+    tree.file_tokens(TokenSelection::All, &mut file_toks);
+    assert_eq!(span_toks, file_toks);
     assert_eq!(
-        tree.semantic_edge(1, SemanticEdge::Declaration, Flag::Raised, &mut ancestors),
+        tree.absent_node_mask(),
+        crate::walk::concepts::syntax_tree::schema::AbsentNodeMask::Unsupported
+    );
+    assert_eq!(
+        tree.token_kind_masks(),
+        crate::walk::concepts::syntax_tree::schema::TokenKindMasks::UNSUPPORTED
+    );
+    assert_eq!(
+        tree.has_semantic_edge(1, SemanticEdge::Declaration),
+        Flag::Lowered
+    );
+    assert_eq!(
+        tree.semantic_edge_with_ancestors(1, SemanticEdge::Declaration, &mut ancestors),
         NodeLookup::Absent
     );
     assert_eq!(
-        tree.semantic_edge(1, SemanticEdge::Shadowed, Flag::Lowered, &mut ancestors),
+        tree.semantic_edge(1, SemanticEdge::Shadowed),
         NodeLookup::Absent
     );
     assert_ne!(SemanticEdge::Declaration, SemanticEdge::Shadowed);

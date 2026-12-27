@@ -23,12 +23,12 @@ use crate::subject::walk::concepts::walk_factory::interface::WalkFactoryServiceP
 use crate::subject::walk::concepts::walk_provider::interface::WalkProviderServicePort;
 use crate::subject::walk::concepts::walk_provider::interface::WalkServicePort;
 use instrumentation::Off;
+use ryo_language::Demand;
+use ryo_language::TextCarriage;
 use ryo_language::author::concepts::diagnostics::interface::DiagnosticsServicePort;
 use ryo_language::connection::concepts::fillers::interface::NamedFills;
 use ryo_language::connection::concepts::fillers::types::NoSyntaxRenderer;
 use ryo_language::walk::concepts::walk_provider::types::EmptyScratchReader;
-use ryo_language::Demand;
-use ryo_language::TextCarriage;
 use ryo_relations::catalog::schema::{
     Function, FunctionRow, SyntaxErrorRow, TokenLink, TokenLinkColumn, TokenLinkRow,
 };
@@ -300,11 +300,19 @@ impl<D: Dictionaries, Q: DiagnosticsServicePort + Clone + Send + Sync + 'static>
 
     compact_methods! {
         fn function(&self,file: &mut Self::File<'_>, words: &mut Dictionary, demand: &Demand, rows: &mut impl Rows<FunctionRow>) -> Fill {
-            ryo_language::connection::concepts::fill_dispatch::interface::FillDispatchServicePort::filled(&mut ryo_language::fills!(@bind &self.functions,rows), file, words, demand)
+            let mut bound = ryo_language::fills!(@bind &self.functions,rows);
+            match demand {
+                Demand::Columns(_) | Demand::Exists => ryo_language::connection::concepts::fill_dispatch::interface::FillDispatchServicePort::fill_all(&mut bound, file, words),
+                Demand::Key { .. } => ryo_language::connection::concepts::fill_dispatch::interface::FillDispatchServicePort::fill_for_key(&mut bound, file, words),
+            }
         }
         fn token_link(&self,file: &mut Self::File<'_>, words: &mut Dictionary, demand: &Demand, rows: &mut impl Rows<TokenLinkRow>) -> Fill {
             let link=FixtureTokenLink{instruments:self.kit.clone()};
-            ryo_language::connection::concepts::keyed_fill_dispatch::interface::KeyedFillDispatchServicePort::filled_keyed(&mut ryo_language::fills!(@bind &link,rows,ryo_language::walk::factory::new(self.instruments().clone())),file,words,demand)
+            let mut bound = ryo_language::fills!(@bind &link,rows,ryo_language::walk::factory::new(self.instruments().clone()));
+            match demand {
+                Demand::Columns(_) | Demand::Exists => ryo_language::connection::concepts::keyed_fill_dispatch::interface::KeyedFillDispatchServicePort::fill_all(&mut bound, file, words),
+                Demand::Key { column, key } => ryo_language::connection::concepts::keyed_fill_dispatch::interface::KeyedFillDispatchServicePort::fill_by_key(&mut bound, file, words, *column, *key),
+            }
         }
         fn syntax_error(&self,file: &mut Self::File<'_>, words: &mut Dictionary, demand: &Demand, rows: &mut impl Rows<SyntaxErrorRow>) -> Fill {
             for row in self.diagnostics.syntax_error_rows(ryo_tree::tree_read::types::DiagnosticRows::from(file.tree), file.file, words){rows.write(row);}
@@ -323,7 +331,7 @@ impl<D: Dictionaries, Q: DiagnosticsServicePort + Clone + Send + Sync + 'static>
         }
         fn notes(&self) -> ryo_language::connection::concepts::fillers::interface::FileNotes<Self> {
             ryo_language::connection::concepts::fillers::interface::FileNotes::FromFile(|_, file, out| {
-            let mut buf = Vec::from(core::mem::take(out));
+            let mut buf = Vec::from(core::mem::replace(out, Bytes::empty()));
             buf.extend_from_slice(b"fixture:");
             buf.extend_from_slice(file.path.as_ref().as_bytes());
             *out = Bytes::from(buf);
@@ -509,7 +517,7 @@ impl NoProject {
 impl FileProject for NoProject {
     compact_methods! {
         fn entry(&self, _: &Path) -> ObservedEntryState { ObservedEntryState::Unknown }
-        fn entries(&self, _: &[FilePath]) -> ObservedEntries { ObservedEntries::default() }
+        fn entries(&self, _: &[FilePath]) -> ObservedEntries { ObservedEntries::empty() }
         fn search_scope(&self) -> &ProjectSearchScope { &self.0 }
     }
 }

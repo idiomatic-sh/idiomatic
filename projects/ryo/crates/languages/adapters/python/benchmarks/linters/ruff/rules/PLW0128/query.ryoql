@@ -1,4 +1,5 @@
 match assign {
+    has eq2: token equal { after eq1: token equal where eq1.text = "=" } where eq2.text = "=",
     targets: n1: name,
     targets: n2: name
 } where n1.static_name = n2.static_name and n2.start > n1.start and n2.static_name excludes "^(_+|(_+[a-zA-Z0-9_]*[a-zA-Z0-9]+?))$";

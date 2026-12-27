@@ -39,7 +39,7 @@ impl ProjectUseCase for EmptyProjectUseCase {
         ProjectEntrySource::Absent
     }
     fn resolve(&self, _: &ProjectRequest<'_>) -> Result<Resolved<()>, ProjectError> {
-        Ok(Resolved::default())
+        Ok(Resolved::empty())
     }
     fn package_dependency<Worker>(&self) -> Support<ManifestReader<PackageDependency, (), Worker>>
     where

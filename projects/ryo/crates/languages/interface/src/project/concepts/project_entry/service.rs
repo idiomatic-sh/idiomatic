@@ -131,13 +131,19 @@ macro_rules! reads {
                         let $worker: &Worker = receiver;
                         let point = $crate::PointName::from(concat!(module_path!(), stringify!(::), stringify!($item.read)));
                         $crate::Instruments::measure(instruments, point, || {
-                            if let ::core::option::Option::Some(model) = $source {
-                                let $model: &$model_type = &model;
-                                let mut scope = || -> ::core::option::Option<()> {
-                                    $crate::__reads_statements!([$model $symbols out $relation] $($body)*);
-                                    ::core::option::Option::Some(())
-                                };
-                                let _done: ::core::option::Option<()> = scope();
+                            match $source {
+                                $crate::project::concepts::project_entry::interface::ManifestModel::Present(model) => {
+                                    let $model: &$model_type = &model;
+                                    let mut scope = || -> $crate::project::concepts::project_entry::interface::ReadStep {
+                                        $crate::__reads_statements!([$model $symbols out $relation] $($body)*);
+                                        $crate::project::concepts::project_entry::interface::ReadStep::Completed
+                                    };
+                                    match scope() {
+                                        $crate::project::concepts::project_entry::interface::ReadStep::Completed
+                                        | $crate::project::concepts::project_entry::interface::ReadStep::Skipped => {}
+                                    }
+                                }
+                                $crate::project::concepts::project_entry::interface::ManifestModel::Absent => {}
                             }
                         });
                     },
@@ -159,7 +165,7 @@ macro_rules! __reads_statements {
     ($context:tt) => {};
     ($context:tt require $condition:expr; $($rest:tt)*) => {
         if !($condition) {
-            return ::core::option::Option::None;
+            return $crate::project::concepts::project_entry::interface::ReadStep::Skipped;
         }
         $crate::__reads_statements!($context $($rest)*);
     };
@@ -224,11 +230,14 @@ macro_rules! __reads_statements {
             let $ordinal = $crate::ChildOrdinal::from(
                 ::core::convert::TryFrom::try_from($ordinal).unwrap_or(u32::MAX),
             );
-            let mut step = || -> ::core::option::Option<()> {
+            let mut step = || -> $crate::project::concepts::project_entry::interface::ReadStep {
                 $crate::__reads_statements!($context $($body)*);
-                ::core::option::Option::Some(())
+                $crate::project::concepts::project_entry::interface::ReadStep::Completed
             };
-            let _done: ::core::option::Option<()> = step();
+            match step() {
+                $crate::project::concepts::project_entry::interface::ReadStep::Completed
+                | $crate::project::concepts::project_entry::interface::ReadStep::Skipped => {}
+            }
         }
         $crate::__reads_statements!($context $($rest)*);
     };
@@ -238,11 +247,14 @@ macro_rules! __reads_statements {
         $($rest:tt)*
     ) => {
         for $item in ::core::iter::IntoIterator::into_iter($list) {
-            let mut step = || -> ::core::option::Option<()> {
+            let mut step = || -> $crate::project::concepts::project_entry::interface::ReadStep {
                 $crate::__reads_statements!($context $($body)*);
-                ::core::option::Option::Some(())
+                $crate::project::concepts::project_entry::interface::ReadStep::Completed
             };
-            let _done: ::core::option::Option<()> = step();
+            match step() {
+                $crate::project::concepts::project_entry::interface::ReadStep::Completed
+                | $crate::project::concepts::project_entry::interface::ReadStep::Skipped => {}
+            }
         }
         $crate::__reads_statements!($context $($rest)*);
     };

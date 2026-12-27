@@ -12,10 +12,9 @@ use ryo_tree::tree_read::types::{
 };
 
 /// Boundary between native elements and adopted expansion rows.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum ExpansionBoundary {
     /// No rows have been adopted.
-    #[default]
     Native,
     /// First adopted position.
     Adopted(Position),
@@ -63,8 +62,16 @@ pub enum FirstToken {
 }
 
 /// Columnar preorder element table for one file, cleared and reused across files.
-#[derive(Debug, Default)]
+#[derive(Debug)]
 pub struct Elements(pub(crate) ElementsInner);
+
+impl Elements {
+    /// Create an empty reusable preorder element table.
+    #[must_use]
+    pub const fn empty() -> Self {
+        Self(ElementsInner::empty())
+    }
+}
 
 /// Write-only handle through which a syntax walk populates one file's `Elements` and `Symbols`.
 #[derive(Debug)]
@@ -90,8 +97,18 @@ pub(crate) struct Numbers<T> {
     pub added: Count,
 }
 
+impl<T> Numbers<T> {
+    /// Create an empty column.
+    pub(crate) const fn empty() -> Self {
+        Self {
+            values: Vec::new(),
+            added: Count::ZERO,
+        }
+    }
+}
+
 /// Internal columns and auxiliary state of an `Elements` table.
-#[derive(Debug, Default)]
+#[derive(Debug)]
 pub(crate) struct ElementsInner {
     /// Language kind code per element.
     pub kind: Numbers<KindBits>,
@@ -115,6 +132,24 @@ pub(crate) struct ElementsInner {
     pub engine: ElementsEngine,
 }
 
+impl ElementsInner {
+    /// Create empty element columns and engine state.
+    pub(crate) const fn empty() -> Self {
+        Self {
+            kind: Numbers::empty(),
+            flags: Numbers::empty(),
+            start: Numbers::empty(),
+            end: Numbers::empty(),
+            size: Numbers::empty(),
+            parent: Numbers::empty(),
+            ordinal: Numbers::empty(),
+            field: Numbers::empty(),
+            text: Numbers::empty(),
+            engine: ElementsEngine::empty(),
+        }
+    }
+}
+
 /// One currently open parent node on the builder stack.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct OpenElement {
@@ -125,10 +160,9 @@ pub(crate) struct OpenElement {
 }
 
 /// Whether preorder element start offsets stayed monotonically non-decreasing.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum SourceOrder {
     /// Source starts never decreased.
-    #[default]
     Forward,
     /// An unlocated or reordered node broke monotonic source starts.
     Reordered,
@@ -162,7 +196,7 @@ pub(crate) struct ElementPropertyKey {
 }
 
 /// Auxiliary state stored beside the columns of `Elements`.
-#[derive(Debug, Default)]
+#[derive(Debug)]
 pub(crate) struct ElementsEngine {
     /// Parser acceptance verdict for the current file.
     pub syntax_acceptance: SyntaxAcceptance,
@@ -201,6 +235,35 @@ pub(crate) struct ElementsEngine {
     pub diagnostics: Diagnostics,
     /// Starting position of adopted expansion rows, if any.
     pub expanded_from: ExpansionBoundary,
+}
+
+impl ElementsEngine {
+    /// Create empty auxiliary element state.
+    pub(crate) const fn empty() -> Self {
+        Self {
+            syntax_acceptance: SyntaxAcceptance::Undetermined,
+            source_order: SourceOrder::Forward,
+            #[cfg(test)]
+            names: Vec::new(),
+            #[cfg(test)]
+            vocabulary: KindSum(0),
+            #[cfg(test)]
+            kind_start: Vec::new(),
+            #[cfg(test)]
+            kind_order: Vec::new(),
+            #[cfg(test)]
+            field_names: Vec::new(),
+            decoded: Vec::new(),
+            decoded_text: Bytes::empty(),
+            expanded: Vec::new(),
+            embedded: Vec::new(),
+            open: Vec::new(),
+            flow: FlowGraph::empty(),
+            notes: Bytes::empty(),
+            diagnostics: Diagnostics::empty(),
+            expanded_from: ExpansionBoundary::Native,
+        }
+    }
 }
 
 /// Whether a `TableBuilder` writes into its backing table or discards all events.

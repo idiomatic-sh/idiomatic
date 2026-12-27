@@ -45,7 +45,7 @@ pub(crate) fn numbers(raw: &[u64]) -> Vec<CellWord> {
 /// Write a numbered first column for allocation checks.
 pub(crate) fn written(store: &mut CountingStore, schema: &Shape, count: usize) -> Rc<LocalTable> {
     let mut writer = store.write(schema, count.into());
-    let mut row = vec![CellWord::default(); schema.as_ref().len()];
+    let mut row = vec![CellWord::ZERO; schema.as_ref().len()];
     for index in 0..count {
         row.fill(u64::from(ord(index)).into());
         writer.row(&row);
@@ -93,7 +93,7 @@ pub(crate) fn dictionary() -> WordMap {
     let service = ryo_table::factory::new(
         Off,
         ryo_table::row_key::factory::new(Off),
-        ryo_table::row_lookup::factory::new(Off, IndexSpare::default()),
+        ryo_table::row_lookup::factory::new(Off, IndexSpare::empty()),
     );
     let mut reserved = service.reserved_words(999.into());
     service.reserve(&mut reserved, 0xffff_0017.into(), 88.into());

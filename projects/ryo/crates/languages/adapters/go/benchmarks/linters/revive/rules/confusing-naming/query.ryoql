@@ -1,31 +1,17 @@
-match f: "field-declaration" {
-    name: n1: "field-identifier",
-    after "field-declaration" {
-        name: n2: "field-identifier"
-    }
-} where n1.static_name != n2.static_name and lower(n1.static_name) = lower(n2.static_name);
+match "field-declaration" {
+    parent fdl: "field-declaration-list",
+    name: n1: "field-identifier"
+} where prior_count_in_file((fdl.start, lower(n1.text))) > prior_count_in_file((fdl.start, n1.text));
 emit n1 suppress comments("confusing-naming") from "go/revive/revive-directives";
 
 match m: "method-declaration" {
     receiver: "parameter-list" { has "parameter-declaration" { type: t1: "type-identifier" } },
-    name: n1: "field-identifier",
-    after "method-declaration" {
-        receiver: "parameter-list" { has "parameter-declaration" { type: t2: "type-identifier" } },
-        name: n2: "field-identifier"
-    }
-} where t1.static_name = t2.static_name
-    and n1.static_name != n2.static_name
-    and lower(n1.static_name) = lower(n2.static_name);
+    name: n1: "field-identifier"
+} where prior_count_in_file((t1.text, lower(n1.text))) > prior_count_in_file((t1.text, n1.text));
 emit n1 suppress comments("confusing-naming") from "go/revive/revive-directives";
 
 match m: "method-declaration" {
     receiver: "parameter-list" { has "parameter-declaration" { type: "pointer-type" { has t1: "type-identifier" } } },
-    name: n1: "field-identifier",
-    after "method-declaration" {
-        receiver: "parameter-list" { has "parameter-declaration" { type: "pointer-type" { has t2: "type-identifier" } } },
-        name: n2: "field-identifier"
-    }
-} where t1.static_name = t2.static_name
-    and n1.static_name != n2.static_name
-    and lower(n1.static_name) = lower(n2.static_name);
+    name: n1: "field-identifier"
+} where prior_count_in_file((t1.text, lower(n1.text))) > prior_count_in_file((t1.text, n1.text));
 emit n1 suppress comments("confusing-naming") from "go/revive/revive-directives";

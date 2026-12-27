@@ -1,6 +1,5 @@
 //! Unit tests for `Languages::reads` and `Languages::skipped`.
 use super::types::Languages;
-use crate::TokenDemand;
 use crate::author::concepts::symbol_table::types::Symbols;
 use crate::author::types::{
     Bytes, ManifestName, ObservedEntries, PrimaryFileRole, ProjectEntries, SourcePath,
@@ -33,13 +32,14 @@ use crate::connection::types::{
 };
 use crate::project::concepts::linked::interface::LinkedServicePort as ProjectEngine;
 use instrumentation::Off;
-use ryo_relations::rows::types::TextCarriage;
 use ryo_relations::catalog::types::{Expansions, Relation};
 use ryo_relations::cells::types::FileId;
 use ryo_relations::description::types::LanguageName;
+use ryo_relations::rows::types::TextCarriage;
 use ryo_relations::terms::types::{AbsenceCause, UnknownName};
 use ryo_table::table::types::{Count, NameText};
 use ryo_tree::tree_read::types::KindBits;
+use ryo_tree::tree_read::types::TokenDemand;
 
 struct ExtWalk {
     extension: &'static str,
@@ -72,7 +72,7 @@ impl VisitServicePort for EmptyReader {
 impl WalkEngine for ExtWalk {
     type Reader<'a> = EmptyReader;
     fn capabilities(&self) -> OptionalCapabilities {
-        OptionalCapabilities::default()
+        OptionalCapabilities(Vec::new())
     }
     fn configuration_identity(&self) -> ParseConfigurationIdentity<'_> {
         ParseConfigurationIdentity::from("")
@@ -137,7 +137,7 @@ impl WalkEngine for ExtWalk {
             roots: Vec::new(),
             node_kinds: 0_usize.into(),
             kinds: WalkKinds(vec![NameText::from(self.extension)]),
-            ..WalkVocabulary::default()
+            ..WalkVocabulary::empty()
         }
     }
 }
@@ -186,7 +186,7 @@ impl ProjectEngine for EmptyProject {
         _symbols: &mut Symbols,
         _out: &mut ProjectFileRows,
     ) -> Result<Resolved, ProjectError> {
-        Ok(Resolved::default())
+        Ok(Resolved::empty())
     }
     fn project_entries(&self, _request: &ProjectRequest<'_>, _entries: &mut ProjectEntries) {}
 }
@@ -286,7 +286,7 @@ fn reads_and_skipped_over_linked_languages() {
 
 #[test]
 fn default_languages_have_no_providers() {
-    let languages = Languages::<ExtWalk, EmptyProject>::default();
+    let languages = Languages::<ExtWalk, EmptyProject>::empty();
     assert!(languages.0.is_empty());
 }
 

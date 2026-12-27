@@ -1,6 +1,8 @@
 #![cfg_attr(doc, doc = include_str!("../README.md"))]
 #![cfg_attr(not(doc), doc = env!("CARGO_PKG_DESCRIPTION"))]
 
+/// Stage-2 multi-file / hosted-relation comparison engine and Stage-1 summary extraction.
+pub mod compare;
 /// Zero-copy preorder file-walk operators, fused `DispatchTrie`, and flat bytecode VM.
 pub mod direct_match;
 /// Production-only preorder syntax-tree traversal over `SyntaxTreeProviderServicePort`.

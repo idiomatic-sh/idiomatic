@@ -26,8 +26,19 @@ where
 impl<I: Instruments> FieldsServicePort for FieldsService<I> {
     fn names(&self) -> FieldNames {
         self.instruments.measure(
-            concat!(module_path!(), stringify!(::), stringify!(FieldsService.names)).into(),
-            || FieldNames(Role::iter().map(|role| NameText::from(<&str>::from(role))).collect()),
+            concat!(
+                module_path!(),
+                stringify!(::),
+                stringify!(FieldsService.names)
+            )
+            .into(),
+            || {
+                FieldNames(
+                    Role::iter()
+                        .map(|role| NameText::from(<&str>::from(role)))
+                        .collect(),
+                )
+            },
         )
     }
 }

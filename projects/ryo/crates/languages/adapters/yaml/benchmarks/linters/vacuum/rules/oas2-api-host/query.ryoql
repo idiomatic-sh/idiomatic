@@ -1,7 +1,11 @@
-match root_map: "block-mapping" | "flow-mapping" {
-    has sw: "block-mapping-pair" | "flow-pair" where sw.static_name = "swagger",
-    not exists has h: "block-mapping-pair" | "flow-pair" {
-        value: v: "flow-node" | "block-node" where v.string_decoded != ""
-    } where h.static_name = "host"
-} where root_map.qualified_name = "";
+match "document" {
+    has "block-node" | "flow-node" {
+        has root_map: "block-mapping" | "flow-mapping" {
+            has sw: "block-mapping-pair" | "flow-pair" where sw.static_name = "swagger",
+            not exists has h: "block-mapping-pair" | "flow-pair" {
+                value: v: "flow-node" | "block-node" where v.string_decoded != ""
+            } where h.static_name = "host"
+        }
+    }
+};
 emit root_map;

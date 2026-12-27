@@ -132,3 +132,38 @@ expected = [{ rule = "F601", file = "case.py", start = 35, end = 60 }]
 name = "tuple-bare-large-normalizes-child"
 files = { "case.py" = "x = {(18446744073709551616, 1): 0, (18446744073709551616, 1.0): 1}\n" }
 expected = [{ rule = "F601", file = "case.py", start = 35, end = 62 }]
+
+[[cases]]
+name = "signed-repeat-space-before-colon"
+files = { "case.py" = "values = {-1 : 1, -1.0: 2}\n" }
+expected = [{ rule = "F601", file = "case.py", start = 18, end = 22 }]
+
+[[cases]]
+name = "signed-repeat-comment-before-colon"
+files = { "case.py" = "values = {-1 # comment\n : 1, -1.0: 2}\n" }
+expected = [{ rule = "F601", file = "case.py", start = 29, end = 33 }]
+
+[[cases]]
+name = "unary-plus-float-space-before-colon"
+files = { "case.py" = "values = {+1 : 1, 1.0: 2}\n" }
+expected = [{ rule = "F601", file = "case.py", start = 18, end = 21 }]
+
+[[cases]]
+name = "signed-value-not-key"
+files = { "case.py" = "values = {0: -1, -1.0: 2}\n" }
+expected = []
+
+[[cases]]
+name = "signed-float-before-int-space-before-colon"
+files = { "case.py" = "values = {-1.0 : 1, -1: 2}\n" }
+expected = [{ rule = "F601", file = "case.py", start = 20, end = 22 }]
+
+[[cases]]
+name = "float-before-int-space-before-colon"
+files = { "case.py" = "values = {1.0 : 1, 1: 2}\n" }
+expected = [{ rule = "F601", file = "case.py", start = 19, end = 20 }]
+
+[[cases]]
+name = "zero-float-before-int-space-before-colon"
+files = { "case.py" = "values = {0.0 : 1, 0: 2}\n" }
+expected = [{ rule = "F601", file = "case.py", start = 19, end = 20 }]

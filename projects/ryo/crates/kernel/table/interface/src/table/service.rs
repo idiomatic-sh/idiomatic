@@ -108,7 +108,8 @@ impl Debug for ReservedWords {
 
 impl From<TranslationPoint> for PointName {
     fn from(value: TranslationPoint) -> Self {
-        Self::from(<&'static str>::from(value))
+        let name: &'static str = value.into();
+        name.into()
     }
 }
 
@@ -168,19 +169,21 @@ impl<I: Instruments, K: RowKeyServicePort, L: RowLookupServicePort> TableService
     fn reserve(&self, reserved: &mut ReservedWords, file_word: CellWord, run_word: CellWord) {
         let file = dictionary_id(file_word);
         let run = dictionary_id(run_word);
-        let _previous = Arc::make_mut(&mut reserved.words).insert(file, run);
+        let slot = Arc::make_mut(&mut reserved.words)
+            .entry(file)
+            .or_insert(run);
+        *slot = run;
     }
     fn column_number(&self, shape: &Shape, name: NameText<'_>) -> Result<ColumnNumber, TableError> {
-        let spelling = <&str>::from(name);
-        ColumnNumber::try_from((shape, name)).map_err(|_missing| TableError::NoSuchColumn {
-            name: ColumnName::from(spelling.to_owned()),
+        ColumnNumber::try_from((shape, name)).map_err(|missing| TableError::NoSuchColumn {
+            name: ColumnName::from(<&str>::from(missing).to_owned()),
             shape: shape.clone(),
         })
     }
     /// Return the corresponding run word for every input cell in order.
     fn translate(&self, map: &WordMap, words: &[CellWord]) -> CellColumn {
         if words.is_empty() {
-            return CellColumn::default();
+            return CellColumn::empty();
         }
         CellColumn(
             self.instruments

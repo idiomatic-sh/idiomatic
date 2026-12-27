@@ -1,7 +1,6 @@
 //! Unit tests for `LanguageConnection`.
 
 use super::types::LanguageConnection;
-use crate::TokenDemand;
 use crate::author::concepts::symbol_table::types::Symbols;
 use crate::author::types::{
     Bytes, ManifestName, ObservedEntries, PrimaryFileRole, ProjectEntries, SourcePath,
@@ -41,6 +40,7 @@ use ryo_relations::{
 };
 use ryo_table::table::types::{Count, NameText};
 use ryo_tree::tree_read::types::KindBits;
+use ryo_tree::tree_read::types::TokenDemand;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
@@ -75,7 +75,7 @@ impl VisitServicePort for StubReader {
 impl WalkEngine for CountingWalk {
     type Reader<'a> = StubReader;
     fn capabilities(&self) -> OptionalCapabilities {
-        OptionalCapabilities::default()
+        OptionalCapabilities(Vec::new())
     }
     fn configuration_identity(&self) -> ParseConfigurationIdentity<'_> {
         ParseConfigurationIdentity::from("cfg-1")
@@ -132,7 +132,7 @@ impl WalkEngine for CountingWalk {
         ProjectUse::Ignores
     }
     fn vocabulary(&self) -> WalkVocabulary {
-        WalkVocabulary::default()
+        WalkVocabulary::empty()
     }
 }
 
@@ -182,7 +182,7 @@ impl ProjectEngine for StubProject {
         _symbols: &mut Symbols,
         _out: &mut ProjectFileRows,
     ) -> Result<Resolved, ProjectError> {
-        Ok(Resolved::default())
+        Ok(Resolved::empty())
     }
     fn project_entries(&self, _request: &ProjectRequest<'_>, _entries: &mut ProjectEntries) {}
 }

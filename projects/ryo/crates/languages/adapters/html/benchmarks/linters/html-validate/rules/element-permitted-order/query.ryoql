@@ -1,17 +1,65 @@
 match e: "element" {
-    parent p: "element",
-    after prev_e: "element"
-} where (
-    (p.qualified_name = "html:html" and e.qualified_name = "html:head" and prev_e.qualified_name = "html:body")
-    or (p.qualified_name = "html:details" and e.qualified_name = "html:summary" and prev_e.qualified_name != "html:summary")
-    or (p.qualified_name = "html:fieldset" and e.qualified_name = "html:legend" and prev_e.qualified_name != "html:legend")
-    or (p.qualified_name = "html:picture" and e.qualified_name = "html:source" and prev_e.qualified_name = "html:img")
-    or (p.qualified_name = "html:object" and e.qualified_name = "html:param" and prev_e.qualified_name != "html:param")
-    or (p.qualified_name in ["html:audio", "html:video"] and e.qualified_name = "html:source" and prev_e.qualified_name != "html:source")
-    or (p.qualified_name in ["html:audio", "html:video"] and e.qualified_name = "html:track" and prev_e.qualified_name not in ["html:source", "html:track"])
-    or (p.qualified_name = "html:table" and e.qualified_name = "html:caption" and prev_e.qualified_name in ["html:colgroup", "html:thead", "html:tbody", "html:tr", "html:tfoot"])
-    or (p.qualified_name = "html:table" and e.qualified_name = "html:colgroup" and prev_e.qualified_name in ["html:thead", "html:tbody", "html:tr", "html:tfoot"])
-    or (p.qualified_name = "html:table" and e.qualified_name = "html:thead" and prev_e.qualified_name in ["html:tbody", "html:tr", "html:tfoot"])
-    or (p.qualified_name = "html:table" and e.qualified_name in ["html:tbody", "html:tr"] and prev_e.qualified_name = "html:tfoot")
-);
+    parent p: "element" where p.qualified_name = "html:html",
+    exists after prev_e: "element" where prev_e.qualified_name = "html:body"
+} where e.qualified_name = "html:head";
+emit e suppress comments("element-permitted-order") from "html/html-validate/html-validate-directives";
+
+match e: "element" {
+    parent p: "element" where p.qualified_name = "html:details",
+    exists after prev_e: "element" where prev_e.qualified_name != "html:summary"
+} where e.qualified_name = "html:summary";
+emit e suppress comments("element-permitted-order") from "html/html-validate/html-validate-directives";
+
+match e: "element" {
+    parent p: "element" where p.qualified_name = "html:fieldset",
+    exists after prev_e: "element" where prev_e.qualified_name != "html:legend"
+} where e.qualified_name = "html:legend";
+emit e suppress comments("element-permitted-order") from "html/html-validate/html-validate-directives";
+
+match e: "element" {
+    parent p: "element" where p.qualified_name = "html:picture",
+    exists after prev_e: "element" where prev_e.qualified_name = "html:img"
+} where e.qualified_name = "html:source";
+emit e suppress comments("element-permitted-order") from "html/html-validate/html-validate-directives";
+
+match e: "element" {
+    parent p: "element" where p.qualified_name = "html:object",
+    exists after prev_e: "element" where prev_e.qualified_name != "html:param"
+} where e.qualified_name = "html:param";
+emit e suppress comments("element-permitted-order") from "html/html-validate/html-validate-directives";
+
+match e: "element" {
+    parent p: "element" where p.qualified_name in ["html:audio", "html:video"],
+    exists after prev_e: "element" where prev_e.qualified_name != "html:source"
+} where e.qualified_name = "html:source";
+emit e suppress comments("element-permitted-order") from "html/html-validate/html-validate-directives";
+
+match e: "element" {
+    parent p: "element" where p.qualified_name in ["html:audio", "html:video"],
+    exists after prev_e: "element" where prev_e.qualified_name not in ["html:source", "html:track"]
+} where e.qualified_name = "html:track";
+emit e suppress comments("element-permitted-order") from "html/html-validate/html-validate-directives";
+
+match e: "element" {
+    parent p: "element" where p.qualified_name = "html:table",
+    exists after prev_e: "element" where prev_e.qualified_name in ["html:colgroup", "html:thead", "html:tbody", "html:tr", "html:tfoot"]
+} where e.qualified_name = "html:caption";
+emit e suppress comments("element-permitted-order") from "html/html-validate/html-validate-directives";
+
+match e: "element" {
+    parent p: "element" where p.qualified_name = "html:table",
+    exists after prev_e: "element" where prev_e.qualified_name in ["html:thead", "html:tbody", "html:tr", "html:tfoot"]
+} where e.qualified_name = "html:colgroup";
+emit e suppress comments("element-permitted-order") from "html/html-validate/html-validate-directives";
+
+match e: "element" {
+    parent p: "element" where p.qualified_name = "html:table",
+    exists after prev_e: "element" where prev_e.qualified_name in ["html:tbody", "html:tr", "html:tfoot"]
+} where e.qualified_name = "html:thead";
+emit e suppress comments("element-permitted-order") from "html/html-validate/html-validate-directives";
+
+match e: "element" {
+    parent p: "element" where p.qualified_name = "html:table",
+    exists after prev_e: "element" where prev_e.qualified_name = "html:tfoot"
+} where e.qualified_name in ["html:tbody", "html:tr"];
 emit e suppress comments("element-permitted-order") from "html/html-validate/html-validate-directives";

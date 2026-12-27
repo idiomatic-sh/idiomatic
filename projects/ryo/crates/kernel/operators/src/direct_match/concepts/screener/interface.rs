@@ -10,10 +10,15 @@ use ryo_language::walk::concepts::syntax_tree::interface::SyntaxTreeServicePort;
 /// Per-file table preparation session borrowing one screener and one live syntax tree.
 pub trait ScreenerTableSessionServicePort {
     /// Populate per-file trie liveness, kind flags, and token-root plan after parsing.
-    fn prepare_tables(&mut self, program: &DirectProgram) -> TokenRootPlan;
+    fn prepare_tables(&mut self, program: &DirectProgram, source: SourceBytes<'_>)
+    -> TokenRootPlan;
 
     /// Populate targeted Phase-2 tables strictly for admitted `exclude` clauses of rules that hit.
-    fn prepare_exclude_tables(&mut self, program: &DirectProgram) -> ExcludePlan;
+    fn prepare_exclude_tables(
+        &mut self,
+        program: &DirectProgram,
+        source: SourceBytes<'_>,
+    ) -> ExcludePlan;
 }
 
 /// Screens files before parsing and prepares per-file active trie/kind/token tables.
@@ -38,6 +43,9 @@ pub trait ScreenerServicePort {
     /// Borrow active per-file admission, kind-flag, trie-liveness, and token-root slices.
     fn active_view(&self) -> ActiveScreenView<'_>;
 
-    /// Record which rules produced Phase-1 emit hits and report whether any has exclude clauses.
+    /// Record which rules produced Phase-1 emit hits without recording exact hit spans.
     fn mark_hit_rules(&mut self, program: &DirectProgram, hits: &[DirectHit]) -> Flag;
+
+    /// Record which rules produced Phase-1 emit hits along with exact hit spans for exclude pruning.
+    fn mark_hit_rules_with_spans(&mut self, program: &DirectProgram, hits: &[DirectHit]) -> Flag;
 }

@@ -85,8 +85,8 @@ pub(crate) fn build_request(manifests: &[FixtureManifest], files: &[FilePath]) -
         root: RootPath::from("/repo".to_owned()),
         repository: Repository::Given,
         search_scope: ProjectSearchScope::Undeclared,
-        given_inventory: GivenProjectInventory::default(),
-        observed_entries: ObservedEntries::default(),
+        given_inventory: GivenProjectInventory::empty(),
+        observed_entries: ObservedEntries::empty(),
         manifests: manifests
             .iter()
             .map(|manifest| ManifestFile {

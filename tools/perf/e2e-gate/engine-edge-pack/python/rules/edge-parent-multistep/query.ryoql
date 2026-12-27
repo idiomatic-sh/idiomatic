@@ -1,0 +1,10 @@
+match c: constant {
+    parent tuple {
+        parent dict {
+            parent assign {
+                targets: t: name where t.static_name = "META"
+            }
+        }
+    }
+} where c.numeric_float = 0 and c.numeric_value = 0;
+emit c;

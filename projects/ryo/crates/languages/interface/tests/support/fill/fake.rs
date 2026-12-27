@@ -15,11 +15,11 @@ use crate::subject::connection::types::{
 use crate::subject::walk::concepts::walk_provider::interface::WalkProviderServicePort;
 use crate::subject::walk::concepts::walk_provider::interface::WalkServicePort;
 use instrumentation::Off;
+use ryo_language::Demand;
+use ryo_language::TextCarriage;
 use ryo_language::connection::concepts::fillers::interface::NamedFills;
 use ryo_language::connection::concepts::fillers::types::NoSyntaxRenderer;
 use ryo_language::walk::concepts::walk_provider::types::EmptyScratchReader;
-use ryo_language::Demand;
-use ryo_language::TextCarriage;
 use ryo_relations::catalog::schema::{
     Function, FunctionRow, TokenLink, TokenLinkColumn, TokenLinkRow,
 };
@@ -161,11 +161,19 @@ impl Fillers for PooledFillWalk {
     compact_methods! {
         fn function(&self,file: &mut Self::File<'_>, words: &mut Dictionary, demand: &Demand, rows: &mut impl Rows<FunctionRow>) -> Fill {
             let provider=PooledFunctionItem { instruments: Off };
-            ryo_language::connection::concepts::fill_dispatch::interface::FillDispatchServicePort::filled(&mut ryo_language::fills!(@bind &provider,rows), file, words, demand)
+            let mut bound = ryo_language::fills!(@bind &provider,rows);
+            match demand {
+                Demand::Columns(_) | Demand::Exists => ryo_language::connection::concepts::fill_dispatch::interface::FillDispatchServicePort::fill_all(&mut bound, file, words),
+                Demand::Key { .. } => ryo_language::connection::concepts::fill_dispatch::interface::FillDispatchServicePort::fill_for_key(&mut bound, file, words),
+            }
         }
         fn token_link(&self,file: &mut Self::File<'_>, words: &mut Dictionary, demand: &Demand, rows: &mut impl Rows<TokenLinkRow>) -> Fill {
             let provider=PooledTokenLinkItem { instruments: Off };
-            ryo_language::connection::concepts::keyed_fill_dispatch::interface::KeyedFillDispatchServicePort::filled_keyed(&mut ryo_language::fills!(@bind &provider,rows,ryo_language::walk::factory::new(*self.instruments())), file, words, demand)
+            let mut bound = ryo_language::fills!(@bind &provider,rows,ryo_language::walk::factory::new(*self.instruments()));
+            match demand {
+                Demand::Columns(_) | Demand::Exists => ryo_language::connection::concepts::keyed_fill_dispatch::interface::KeyedFillDispatchServicePort::fill_all(&mut bound, file, words),
+                Demand::Key { column, key } => ryo_language::connection::concepts::keyed_fill_dispatch::interface::KeyedFillDispatchServicePort::fill_by_key(&mut bound, file, words, *column, *key),
+            }
         }
         fn completeness(&self,_: &Self::File<'_>) -> FileCompleteness {
             FileCompleteness { syntax: SyntaxCompleteness::Complete, lexical: SyntaxCompleteness::Complete }

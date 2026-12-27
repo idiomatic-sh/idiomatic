@@ -3,7 +3,7 @@
 use crate::domain::fields::types::Field;
 use crate::domain::nodes::types::Node;
 use ryo_language::walk::concepts::syntax_tree::schema::{KindMask, TokenSignificance};
-use ryo_language::{ByteSpan, KindBits, Offset, PointName, TokenDemand};
+use ryo_language::{ByteSpan, KindBits, Offset, PointName};
 
 /// Borrowed UTF-8 TOML source slice (after optional BOM).
 #[derive(Clone, Copy, Debug)]
@@ -14,17 +14,16 @@ pub(super) struct SourceText<'a>(pub(super) &'a str);
 pub(crate) struct TomlNodeId(pub(crate) u32);
 
 /// Optional link to another node inside `TomlTreeArena`.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(crate) enum NodeLink {
     /// No linked node exists.
-    #[default]
     Absent,
     /// Linked node identifier inside the arena.
     Node(TomlNodeId),
 }
 
 /// Byte slice referencing decoded UTF-8 text inside `TomlTreeArena::decoded_text`.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(crate) struct TextSlice {
     /// Inclusive start byte offset in `decoded_text`.
     pub(crate) start: u32,
@@ -81,10 +80,9 @@ pub(crate) enum BoolValue {
 }
 
 /// Node-kind-specific metadata decoded during parsing.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum NodeDetail {
     /// Structural container or key without direct scalar payload.
-    #[default]
     None,
     /// String value or key segment with its syntactic form and decoded text.
     String {
@@ -133,7 +131,7 @@ pub(crate) struct AstNode {
     pub(crate) detail: NodeDetail,
 }
 
-/// Lexical token or trivia slice stored when `TokenDemand::WithTokens` is active.
+/// Lexical token or trivia slice collected lazily on demand.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct StoredToken {
     /// Vocabulary kind of this lexical token or extra.
@@ -144,19 +142,25 @@ pub(crate) struct StoredToken {
     pub(crate) significance: TokenSignificance,
 }
 
+/// Lazily collected lexical tokens and exact `KindMask` for one TOML document.
+pub(super) struct LazyTomlTokens {
+    /// Ordered lexical tokens and trivia in byte order.
+    pub(super) tokens: Box<[StoredToken]>,
+    /// Exact bitset of lexical token kinds present in the file.
+    pub(super) token_kinds: KindMask,
+}
+
 /// Flat per-file syntax tree arena reused across files via `TomlTreeStorage`.
-#[derive(Debug, Default)]
+#[derive(Debug)]
 pub(crate) struct TomlTreeArena {
     /// All AST nodes for the current file (`TomlNodeId(0)` is always `Document`).
     pub(crate) nodes: Vec<AstNode>,
     /// Contiguous UTF-8 buffer holding decoded strings and key segments.
     pub(crate) decoded_text: String,
-    /// Ordered lexical tokens and trivia when `TokenDemand::WithTokens` is active.
-    pub(crate) tokens: Vec<StoredToken>,
 }
 
 /// Reusable worker-local scratch storage for TOML walks.
-#[derive(Debug, Default)]
+#[derive(Debug)]
 pub(crate) struct TomlTreeStorage {
     /// Reusable AST and token arena cleared between files.
     pub(crate) arena: TomlTreeArena,
@@ -168,13 +172,6 @@ pub(crate) struct TomlTreeStorage {
     pub(crate) open_stack: Vec<TomlNodeId>,
 }
 
-/// Lazily constructed canonical dotted path table indexed by `TomlNodeId`.
-#[derive(Debug, Default)]
-pub(super) struct PathTable {
-    /// Canonical dotted path for each node id (empty string for absent/root).
-    pub(super) by_id: Box<[Box<str>]>,
-}
-
 /// Per-file parse outputs passed to `SyntaxTreeViewServicePort::view`.
 pub(super) struct TomlViewSpec<'ast> {
     /// Populated flat TOML syntax tree arena for this file.
@@ -183,10 +180,6 @@ pub(super) struct TomlViewSpec<'ast> {
     pub(super) source: SourceText<'ast>,
     /// Optional leading BOM byte shift.
     pub(super) bom: Offset,
-    /// Caller's lexical token demand.
-    pub(super) demand: TokenDemand,
-    /// Exact bitset of lexical token kinds present when `demand == WithTokens`.
-    pub(super) token_kinds: KindMask,
 }
 
 /// Input bundle constructing a borrowed `TomlTreeReader` for one parsed file.
@@ -197,10 +190,6 @@ pub(super) struct TomlTreeInput<'ast, I> {
     pub(super) source: SourceText<'ast>,
     /// Optional leading BOM byte shift.
     pub(super) bom: Offset,
-    /// Caller's lexical token demand.
-    pub(super) demand: TokenDemand,
-    /// Exact bitset of lexical token kinds present when `demand == WithTokens`.
-    pub(super) token_kinds: KindMask,
     /// Worker instrumentation kit.
     pub(super) instruments: &'ast I,
 }
@@ -221,7 +210,9 @@ pub(super) enum TomlPoint {
 impl From<TomlPoint> for PointName {
     fn from(point: TomlPoint) -> Self {
         match point {
-            TomlPoint::Storage => concat!(module_path!(), stringify!(.), stringify!(storage)).into(),
+            TomlPoint::Storage => {
+                concat!(module_path!(), stringify!(.), stringify!(storage)).into()
+            }
             TomlPoint::Parse => concat!(module_path!(), stringify!(.), stringify!(parse)).into(),
             TomlPoint::Comments => {
                 concat!(module_path!(), stringify!(.), stringify!(comments)).into()

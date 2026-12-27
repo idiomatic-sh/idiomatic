@@ -1,23 +1,42 @@
-match root_obj: object {
-    has oa: member where oa.static_name = "openapi",
-    not exists has sm: member {
-        value: array {
-            has object
-        }
-    } where sm.static_name = "servers"
-} where root_obj.qualified_name = "";
+match "json-text" {
+    has root_obj: object {
+        exists has oa: member where oa.static_name = "openapi",
+        not exists has sm: member {
+            value: array {
+                has object
+            }
+        } where sm.static_name = "servers"
+    }
+};
 emit root_obj;
 
-match srv: object {
-    not exists has um: member where um.static_name = "url"
-} where srv.qualified_name matches "^/servers/[0-9]+$";
+match "json-text" {
+    has object {
+        has sm: member {
+            value: array {
+                has srv: object {
+                    not exists has um: member where um.static_name = "url"
+                }
+            }
+        } where sm.static_name = "servers"
+    }
+};
 emit srv;
 
-match um: member {
-    name: k: string,
-    value: v: string
-} where um.qualified_name matches "^/servers/[0-9]+/url$"
-  and v.string_decoded != "/"
-  and v.string_decoded ends_with "/"
-  and v.string_decoded excludes "\{.*\}";
+match "json-text" {
+    has object {
+        has sm: member {
+            value: array {
+                has object {
+                    has um: member {
+                        name: k: string,
+                        value: v: string where v.static_name != "/"
+                            and v.static_name matches "/$"
+                            and v.static_name excludes "\{.*\}"
+                    } where um.static_name = "url"
+                }
+            }
+        } where sm.static_name = "servers"
+    }
+};
 emit k;

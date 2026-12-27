@@ -1,7 +1,8 @@
-match e: string | number | boolean | null | array | object {
-    parent arr: array {
-        parent m: member where m.static_name = "enum"
-    },
-    after _ by expression_key
-};
+match m: member {
+    value: arr: array {
+        has e: string | number | boolean | null | array | object {
+            after _ by expression_key
+        }
+    }
+} where m.static_name = "enum";
 emit e;

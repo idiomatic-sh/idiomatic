@@ -1,8 +1,10 @@
 match c: call {
     func: f: name | attribute where f.qualified_name = "builtins.super",
     not exists contains outside(call) starred,
-    contains outside(call) a1: name { parent ca: element "call-arguments" },
-    contains outside(call) a2: name { parent element "call-arguments" },
+    first has ca: element "call-arguments" {
+        first has a1: name,
+        has a2: name
+    },
     nearest outside("class-def" | "list-comp" | "set-comp" | "dict-comp" | "generator-exp") fn: "function-def" | "async-function-def" | lambda {
         args: arguments {
             contains p: arg {
@@ -32,12 +34,13 @@ emit ca suppress comments("UP008") from "python/ruff/noqa-directives";
 match c: call {
     func: f: name | attribute where f.qualified_name = "builtins.super",
     not exists contains outside(call) starred,
-    contains outside(call) a1: attribute {
-        value: o1: name,
-        attr: i1: element identifier,
-        parent ca: element "call-arguments"
+    first has ca: element "call-arguments" {
+        first has a1: attribute {
+            value: o1: name,
+            attr: i1: element identifier
+        },
+        has a2: name
     },
-    contains outside(call) a2: name { parent element "call-arguments" },
     nearest outside("class-def" | "list-comp" | "set-comp" | "dict-comp" | "generator-exp") fn: "function-def" | "async-function-def" | lambda {
         args: arguments {
             contains p: arg {
@@ -70,15 +73,16 @@ emit ca suppress comments("UP008") from "python/ruff/noqa-directives";
 match c: call {
     func: f: name | attribute where f.qualified_name = "builtins.super",
     not exists contains outside(call) starred,
-    contains outside(call) a1: attribute {
-        value: attribute {
-            value: o1: name,
-            attr: m1: element identifier
+    first has ca: element "call-arguments" {
+        first has a1: attribute {
+            value: attribute {
+                value: o1: name,
+                attr: m1: element identifier
+            },
+            attr: i1: element identifier
         },
-        attr: i1: element identifier,
-        parent ca: element "call-arguments"
+        has a2: name
     },
-    contains outside(call) a2: name { parent element "call-arguments" },
     nearest outside("class-def" | "list-comp" | "set-comp" | "dict-comp" | "generator-exp") fn: "function-def" | "async-function-def" | lambda {
         args: arguments {
             contains p: arg {
@@ -115,8 +119,10 @@ emit ca suppress comments("UP008") from "python/ruff/noqa-directives";
 match c: call {
     func: f: name | attribute where f.qualified_name = "builtins.super",
     not exists contains outside(call) starred,
-    contains outside(call) a1: name { parent ca: element "call-arguments" },
-    contains outside(call) a2: name { parent element "call-arguments" },
+    first has ca: element "call-arguments" {
+        first has a1: name,
+        has a2: name
+    },
     nearest outside("class-def" | "list-comp" | "set-comp" | "dict-comp" | "generator-exp") fn: "function-def" | "async-function-def" | lambda {
         args: arguments {
             contains p: arg {

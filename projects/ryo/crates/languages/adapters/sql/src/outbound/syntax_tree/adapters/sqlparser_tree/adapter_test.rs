@@ -15,8 +15,7 @@ use ryo_language::walk::concepts::syntax_tree::interface::{
     PreorderVisitorServicePort, PreorderWalkServicePort as _, SyntaxTreeServicePort,
 };
 use ryo_language::walk::concepts::syntax_tree::schema::{
-    FieldChild, FlowDemand, NodeFacts, NodeInterest, NodeLookup, NodeOperator, SemanticEdge,
-    WalkDecision,
+    FieldChild, NodeFacts, NodeInterest, NodeLookup, NodeOperator, SemanticEdge, WalkDecision,
 };
 use ryo_language::walk::concepts::syntax_tree_provider::interface::SyntaxTreeSessionServicePort as _;
 use ryo_language::walk::concepts::tree_consumer::interface::{
@@ -24,7 +23,6 @@ use ryo_language::walk::concepts::tree_consumer::interface::{
 };
 use ryo_language::{
     ByteSpan, FieldCode, Flag, KindBits, NameText, Offset, SyntaxAcceptance, SyntaxProperty,
-    TokenDemand,
 };
 
 #[derive(Default)]
@@ -64,6 +62,14 @@ impl<T: SyntaxTreeServicePort> PreorderVisitorServicePort<T::Node> for RecordVis
         Ok(WalkDecision::Descend)
     }
 
+    fn enter_ancestor(
+        &mut self,
+        _node: T::Node,
+        _kind: KindBits,
+    ) -> Result<WalkDecision, WalkError> {
+        Ok(WalkDecision::Descend)
+    }
+
     fn leave(&mut self, _node: T::Node) {}
 
     fn visit_leaf(&mut self, node: T::Node, facts: NodeFacts) -> Result<(), WalkError> {
@@ -86,7 +92,9 @@ impl<T: SyntaxTreeServicePort> RecordVisitor<'_, T> {
                 self.tree.fact(node, SyntaxProperty::StaticName)?,
                 self.tree.fact(node, SyntaxProperty::BindingReads)?,
             ) {
-                self.out.cte_reads.push((name.to_string(), i64::from(reads)));
+                self.out
+                    .cte_reads
+                    .push((name.to_string(), i64::from(reads)));
             }
         } else if facts.kind == fn_bits {
             if let SyntaxValue::Text(name) = self.tree.fact(node, SyntaxProperty::StaticName)? {
@@ -102,10 +110,9 @@ impl<T: SyntaxTreeServicePort> RecordVisitor<'_, T> {
             }
         } else if facts.kind == table_ref_bits {
             let mut ancestors = vec![self.tree.root()];
-            if let NodeLookup::Found(target) = self.tree.semantic_edge(
+            if let NodeLookup::Found(target) = self.tree.semantic_edge_with_ancestors(
                 node,
                 SemanticEdge::Declaration,
-                Flag::Raised,
                 &mut ancestors,
             ) {
                 assert_eq!(self.tree.node(target).kind, cte_bits);
@@ -117,12 +124,10 @@ impl<T: SyntaxTreeServicePort> RecordVisitor<'_, T> {
             }
         } else if facts.kind == alias_bits {
             let mut ancestors = Vec::new();
-            if let NodeLookup::Found(target) = self.tree.semantic_edge(
-                node,
-                SemanticEdge::Shadowed,
-                Flag::Raised,
-                &mut ancestors,
-            ) {
+            if let NodeLookup::Found(target) =
+                self.tree
+                    .semantic_edge_with_ancestors(node, SemanticEdge::Shadowed, &mut ancestors)
+            {
                 assert_eq!(self.tree.node(target).kind, alias_bits);
                 assert!(ancestors.first().copied() == Some(self.tree.root()));
                 self.out.shadow_edges += 1;
@@ -199,8 +204,6 @@ where
     session.open_tree(
         NameText::from("query.sql"),
         ByteSlice::from(source.as_bytes()),
-        TokenDemand::WithTokens,
-        FlowDemand::Dormant,
     )
 }
 
@@ -261,4 +264,136 @@ fn subject(source: Input) -> Result<Value, Failure> {
 fn succeeds() {
     crate::outbound::syntax_tree::fixtures::contract::check(&make_adapter());
     cases::run(CASES, Word::Succeeds, subject);
+}
+
+fn measure_multibyte_single_line(count: usize) -> (usize, usize) {
+    use super::passes::parse;
+    use super::types::SqlSource;
+
+    let mut src = String::with_capacity(count * 3_usize + 16_usize);
+    src.push_str("SELECT ");
+    for idx in 0_usize..count {
+        if idx > 0_usize {
+            src.push(',');
+        }
+        src.push('é');
+    }
+    let mut storage = super::adapter::empty_storage();
+    let _masks = parse::parse_script(SqlSource(&src), Offset::from(0_u32), &mut storage)
+        .expect("valid multibyte SELECT list");
+
+    let ident_bits = syntax_types::kind_bits(Kind::Token(SqlToken::Ident));
+    let mut ident_count = 0_usize;
+    for lex in &storage.lexemes {
+        if lex.kind == ident_bits {
+            let start = usize::try_from(u32::from(lex.span.start)).expect("start");
+            let end = usize::try_from(u32::from(lex.span.end)).expect("end");
+            assert_eq!(
+                src.get(start..end),
+                Some("é"),
+                "exact multibyte byte span for ident #{ident_count}"
+            );
+            ident_count += 1_usize;
+        }
+    }
+    assert_eq!(ident_count, count);
+    (storage.line_index.utf8_index_steps, storage.lexemes.len())
+}
+
+#[test]
+fn multibyte_single_line_coordinate_conversion_scales_linearly() {
+    let (steps_256, lex_256) = measure_multibyte_single_line(256_usize);
+    let (steps_1024, lex_1024) = measure_multibyte_single_line(1_024_usize);
+    assert!(lex_256 >= 512_usize);
+    assert!(lex_1024 >= 2_048_usize);
+    // Indexing scans each character on the non-ASCII line once; all token & AST lookups are O(1).
+    assert!(
+        steps_256 <= 600_usize,
+        "expected O(L) UTF-8 index steps for N=256, got {steps_256}"
+    );
+    assert!(
+        steps_1024 <= 2_200_usize,
+        "expected O(L) UTF-8 index steps for N=1024, got {steps_1024}"
+    );
+    assert!(
+        steps_1024 <= steps_256 * 5_usize,
+        "4x longer multibyte line must scale linearly: 256 -> {steps_256}, 1024 -> {steps_1024}"
+    );
+}
+
+#[test]
+fn sql_capabilities_token_properties_match_token_fact_exactly() {
+    use super::passes::facts;
+    use ryo_language::walk::concepts::syntax_tree_provider::interface::SyntaxPropertyMask;
+
+    let caps = make_adapter().capabilities();
+    let supported_state = SyntaxPropertyMask::ALL.support(SyntaxProperty::StaticName);
+    let unsupported_state = SyntaxPropertyMask::ALL
+        .without(SyntaxProperty::StaticName)
+        .support(SyntaxProperty::StaticName);
+
+    let all_properties = [
+        SyntaxProperty::ExpressionKey,
+        SyntaxProperty::ExpressionPure,
+        SyntaxProperty::NumericRadix,
+        SyntaxProperty::NumericValue,
+        SyntaxProperty::NumericDigits,
+        SyntaxProperty::NumericSuffix,
+        SyntaxProperty::NumericFloat,
+        SyntaxProperty::RangeStart,
+        SyntaxProperty::NumericOrder,
+        SyntaxProperty::RangeEnd,
+        SyntaxProperty::StaticName,
+        SyntaxProperty::QualifiedName,
+        SyntaxProperty::NumericExact,
+        SyntaxProperty::StringDecoded,
+        SyntaxProperty::StringRaw,
+        SyntaxProperty::StringEscaped,
+        SyntaxProperty::DecorationTarget,
+        SyntaxProperty::DecorationArguments,
+        SyntaxProperty::DecorationItem,
+        SyntaxProperty::BindingId,
+        SyntaxProperty::BindingKind,
+        SyntaxProperty::BindingState,
+        SyntaxProperty::BindingAccess,
+        SyntaxProperty::BindingReads,
+        SyntaxProperty::BindingWrites,
+        SyntaxProperty::ScopeId,
+        SyntaxProperty::FlowReachable,
+        SyntaxProperty::FlowImplicitReturn,
+        SyntaxProperty::PatternStatus,
+        SyntaxProperty::PatternFlags,
+        SyntaxProperty::PatternCharacter,
+        SyntaxProperty::PatternClass,
+        SyntaxProperty::BindingDepth,
+        SyntaxProperty::BindingValueReads,
+        SyntaxProperty::BindingDeclaration,
+        SyntaxProperty::FlowPath,
+        SyntaxProperty::PatternSequence,
+        SyntaxProperty::PatternIssue,
+        SyntaxProperty::PatternReference,
+        SyntaxProperty::BindingTarget,
+    ];
+    for prop in all_properties {
+        let expected = if facts::is_supported_token_property(prop) == Flag::Raised {
+            supported_state
+        } else {
+            unsupported_state
+        };
+        assert_eq!(
+            caps.token_properties.support(prop),
+            expected,
+            "SQL capabilities().token_properties mismatch for {prop:?}"
+        );
+    }
+    // Specifically verify QualifiedName is node-only (supported on nodes, unsupported on tokens).
+    assert_eq!(
+        caps.supported_properties
+            .support(SyntaxProperty::QualifiedName),
+        supported_state
+    );
+    assert_eq!(
+        caps.token_properties.support(SyntaxProperty::QualifiedName),
+        unsupported_state
+    );
 }

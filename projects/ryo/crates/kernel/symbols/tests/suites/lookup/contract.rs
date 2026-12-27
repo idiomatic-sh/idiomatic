@@ -25,7 +25,7 @@ fn root_contract() {
         value
     }
     let symbols = crate::support::intern::factory::symbols(Off);
-    let mut words = symbols.layer(&FrozenDictionary::default());
+    let mut words = symbols.layer(&FrozenDictionary::empty());
     let text = copy_hash(TextBytes::from(b"word".as_slice()));
     let id: TextId = ordered(copy_hash(symbols.intern(&mut words, text)));
     let count: TextCount = ordered(copy_hash(TextCount::from(1_u64.to_le_bytes())));
@@ -58,7 +58,7 @@ fn measured_worker_lookup_enters_the_dictionary_once() -> Result<(), ReplayError
         let recorder = RecordingKit::default();
         let kit = recorder.at_point("symbols.find");
         let symbols = crate::support::intern::factory::symbols(kit.clone());
-        let mut words = symbols.layer(&FrozenDictionary::default());
+        let mut words = symbols.layer(&FrozenDictionary::empty());
         let spelling = TextBytes::from(b"word".as_slice());
         let id = symbols.intern(&mut words, spelling);
         assert!(recorder.verify_points(&capture, operation).is_err());

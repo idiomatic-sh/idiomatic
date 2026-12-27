@@ -9,12 +9,11 @@ use ryo_language::walk::concepts::policy::interface::PolicyServicePort;
 use ryo_language::walk::concepts::syntax_stream::schema::{
     Disposition, ScopedAnnotation, SuppressionRequest,
 };
-use ryo_language::walk::concepts::syntax_tree::schema::FlowDemand;
 use ryo_language::walk::concepts::syntax_tree_provider::interface::{
-    SyntaxTreeProviderServicePort, SyntaxTreeSessionServicePort,
+    ProviderCapabilities, SyntaxTreeProviderServicePort, SyntaxTreeSessionServicePort,
 };
 use ryo_language::walk::concepts::tree_consumer::interface::TreeConsumerServicePort;
-use ryo_language::{Instruments, NameText, SuppressionKind, SyntaxAcceptance, TokenDemand};
+use ryo_language::{Instruments, NameText, SuppressionKind, SyntaxAcceptance};
 
 /// CSS language provider lending live `cssparser` syntax trees.
 #[derive(Clone, Debug)]
@@ -84,6 +83,14 @@ where
         )
     }
 
+    fn capabilities(&self) -> ProviderCapabilities {
+        self.tree.capabilities()
+    }
+
+    fn provider_identity(&self) -> String {
+        self.tree.provider_identity()
+    }
+
     type Session<'a, C: TreeConsumerServicePort + 'a>
         = TreeSessionService<'a, Self, C>
     where
@@ -102,11 +109,9 @@ where
         &mut self,
         file: NameText<'_>,
         source: ByteSlice<'_>,
-        demand: TokenDemand,
-        flow: FlowDemand,
     ) -> Result<SyntaxAcceptance, WalkError> {
         Tr::Session::from((&self.worker.tree, &mut *self.consumer, &mut *self.storage))
-            .open_tree(file, source, demand, flow)
+            .open_tree(file, source)
     }
 }
 

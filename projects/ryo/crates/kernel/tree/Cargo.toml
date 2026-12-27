@@ -17,6 +17,7 @@ name = "ryo_tree"
 [dependencies]
 memchr = "=2.8.3"
 instrumentation = { package = "idiomatic-instrumentation", path = "../../../../../tools/perf/instrumentation/interface", version = "0.1.0" }
+rustc-hash.workspace = true
 ryo_table = { package = "idiomatic-sh-ryo-table", path = "../table/interface", version = "0.4.0" }
 
 [dev-dependencies]

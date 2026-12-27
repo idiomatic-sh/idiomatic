@@ -1,5 +1,6 @@
 //! Contract for evaluating post-structural conditions, extents, and policies on surviving hits.
 
+use crate::compare::schema::{CompiledExtractSpec, ExtractedRow};
 use crate::direct_match::schema::{
     CompiledCondition, CompiledOrGroup, DirectHit, DirectProgram, FileContext, SourceBytes,
     StructuralHit,
@@ -33,6 +34,20 @@ pub trait EvaluatorSessionServicePort<Node> {
         source: SourceBytes<'_>,
         hits: Vec<StructuralHit<Node>>,
         published: &mut Vec<DirectHit>,
+    ) -> Result<(), WalkError>;
+
+    /// Evaluate surviving Stage-1 matches and project typed `ExtractedRow`s according to `specs`.
+    ///
+    /// # Errors
+    /// Propagates tree fact, flow-graph, or span errors.
+    fn extract(
+        &self,
+        program: &DirectProgram,
+        specs: &[CompiledExtractSpec],
+        file: FileContext<'_>,
+        source: SourceBytes<'_>,
+        hits: Vec<StructuralHit<Node>>,
+        out: &mut Vec<ExtractedRow>,
     ) -> Result<(), WalkError>;
 }
 

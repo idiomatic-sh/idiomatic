@@ -17,7 +17,7 @@ fn check_a_warm_index_build_allocates_nothing() {
     let constructed = ryo_table::factory::new(
         Off,
         ryo_table::row_key::factory::new(Off),
-        ryo_table::row_lookup::factory::new(Off, IndexSpare::default()),
+        ryo_table::row_lookup::factory::new(Off, IndexSpare::empty()),
     )
     .row_lookup();
     let after_construction = HeapStats::get();
@@ -35,7 +35,7 @@ fn check_a_warm_index_build_allocates_nothing() {
         // Both builds allocate the same postings. Only a generated cold input
         // needs a new key buffer, sized exactly for this sequence.
         let [owned_cold, generated_cold] = [true, false].map(|owns_buffer| {
-            let mut indexes = ryo_table::row_lookup::factory::new(Off, IndexSpare::default());
+            let mut indexes = ryo_table::row_lookup::factory::new(Off, IndexSpare::empty());
             let supplied = owns_buffer.then(|| source.clone().collect::<Vec<_>>());
             let before = HeapStats::get();
             let index = if let Some(keys) = supplied {
@@ -59,7 +59,7 @@ fn check_a_warm_index_build_allocates_nothing() {
             u64::try_from(64 * size_of::<IndexKey>())
                 .expect("test buffer size fits in allocation counter")
         );
-        let mut indexes = ryo_table::row_lookup::factory::new(Off, IndexSpare::default());
+        let mut indexes = ryo_table::row_lookup::factory::new(Off, IndexSpare::empty());
         let finished = indexes.build(source.clone());
         let _retained_after_finished = indexes.give_back(finished);
         for owned in [false, true] {
@@ -109,7 +109,7 @@ fn measure_postings_build(
 ) -> PostingsDelta {
     let before = HeapStats::get();
     let (mid_max, mid_bytes, mid_blocks) = {
-        let mut indexes = ryo_table::row_lookup::factory::new(Off, IndexSpare::default());
+        let mut indexes = ryo_table::row_lookup::factory::new(Off, IndexSpare::empty());
         let index = indexes.build(hint::black_box(keys).iter().copied());
         let built = HeapStats::get();
         assert_eq!(
@@ -139,7 +139,7 @@ fn measure_postings_build(
 
 /// Verify warm rebuild on a reused `IndexSpare` retains zero leaked bytes and allocates nothing for dense keys.
 fn assert_warm_no_leak(keys: &[IndexKey], expect_zero_warm_blocks: bool) {
-    let mut indexes = ryo_table::row_lookup::factory::new(Off, IndexSpare::default());
+    let mut indexes = ryo_table::row_lookup::factory::new(Off, IndexSpare::empty());
     let finished = indexes.build(keys.iter().copied());
     let _retained_after_finished = indexes.give_back(finished);
     let before = HeapStats::get();

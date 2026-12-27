@@ -6,26 +6,27 @@ use ryo_language::connection::concepts::vocabulary::types::WalkVocabulary;
 use ryo_language::connection::errors::WalkError;
 use ryo_language::walk::concepts::policy::interface::PolicyServicePort;
 use ryo_language::walk::concepts::syntax_stream::schema::{
-    Disposition, FileFlow, FlowBlock, FlowEnd, FlowRegion, FlowSite, RawComment, ScopedAnnotation,
-    SuppressionRequest, SyntaxValue,
+    Disposition, FileFlow, FlowBlock, FlowEnd, FlowKind, FlowOperator, FlowRegion, FlowSite,
+    RawComment, ScopedAnnotation, SuppressionRequest, SyntaxValue,
 };
 use ryo_language::walk::concepts::syntax_tree::interface::{
     PreorderVisitorServicePort, PreorderWalkServicePort, SyntaxTreeServicePort,
 };
 use ryo_language::walk::concepts::syntax_tree::schema::{
-    AnnotationKind, FieldChild, FlowDemand, NodeFacts, NodeInterest, NodeLookup, NodeOperator,
+    AnnotationKind, FactBytesMatch, FieldChild, NodeFacts, NodeInterest, NodeLookup, NodeOperator,
     OperatorTag, SemanticEdge, SiblingEdges, SyntaxToken, TokenSelection, TokenSignificance,
     WalkDecision,
 };
 use ryo_language::walk::concepts::syntax_tree_provider::interface::{
-    SyntaxTreeProviderServicePort, SyntaxTreeSessionServicePort,
+    ProviderCapabilities, RawNameNormalization, SyntaxTreeProviderServicePort,
+    SyntaxTreeSessionServicePort,
 };
 use ryo_language::walk::concepts::tree_consumer::interface::{
     TreeConsumerServicePort, TreeWalkServicePort as _,
 };
 use ryo_language::{
     ByteSpan, Count, FieldCode, Flag, GrammarClosure, KindBits, NameText, Offset, SyntaxAcceptance,
-    SyntaxProperty, TokenDemand,
+    SyntaxProperty,
 };
 use ryo_operators::direct_walk::concepts::file_walker;
 use ryo_operators::direct_walk::concepts::walk_visitor::interface::{
@@ -33,11 +34,13 @@ use ryo_operators::direct_walk::concepts::walk_visitor::interface::{
 };
 use ryo_operators::direct_walk::interface::DirectWalkServicePort as _;
 use ryo_operators::direct_walk::schema::{ChildPreload, FileSelection, WalkAction};
+use ryo_plan::pattern_plan::types::{BoundInstructionSelector, BoundPathQuery};
 use ryo_plan::pattern_plan::types::{
     CaptureMode, EmissionPolicy, LineSpatialFilter, MatchClause, MatchElement, MatchExtent,
     MatchPlan, StructuralMatch, StructuralTest,
 };
-use ryo_ryoql::pattern::types::{InstructionSelector, OccurrenceTest, PathQuery, WitnessSelection};
+use ryo_relations::description::types::{MultiValuedFields, SyntaxPropertyMask};
+use ryo_ryoql::pattern::types::{OccurrenceTest, WitnessSelection};
 use ryo_ryoql::query_tokens::types::WordText;
 use std::cell::Cell;
 use std::collections::BTreeMap;
@@ -73,14 +76,19 @@ impl PolicyServicePort for PublishPolicy {
 /// One node stored in `FixtureProvider`.
 #[derive(Clone)]
 pub(crate) struct FixtureNode {
+    /// Static node facts for this fixture node.
     pub(crate) facts: NodeFacts,
+    /// Indices of direct child nodes in `FixtureProvider::nodes`.
     pub(crate) children: Vec<usize>,
 }
 
 /// Minimal deterministic syntax-tree provider exposing a 2-node tree with one lexical token.
 pub(crate) struct FixtureProvider {
+    /// Arena of fixture AST nodes.
     pub(crate) nodes: Vec<FixtureNode>,
+    /// `(owner_node, token)` pairs exposed via `SyntaxTreeServicePort::tokens`.
     pub(crate) tokens: Vec<(usize, SyntaxToken)>,
+    /// Counter recording how many times `open_tree` ran.
     pub(crate) parses: Cell<usize>,
 }
 
@@ -189,7 +197,12 @@ impl<'t> SyntaxTreeServicePort for FixtureTree<'t> {
     }
 
     fn is_leaf(&self, node: Self::Node) -> Flag {
-        if self.0.nodes[node].children.is_empty() {
+        if self
+            .0
+            .nodes
+            .get(node)
+            .is_none_or(|entry| entry.children.is_empty())
+        {
             Flag::Raised
         } else {
             Flag::Lowered
@@ -205,7 +218,18 @@ impl<'t> SyntaxTreeServicePort for FixtureTree<'t> {
     }
 
     fn node(&self, node: Self::Node) -> NodeFacts {
-        self.0.nodes[node].facts
+        self.0.nodes.get(node).map_or(
+            NodeFacts {
+                kind: KIND_ROOT,
+                field: FieldCode::NO_FIELD,
+                tag: OperatorTag::Absent,
+                span: ByteSpan {
+                    start: Offset(0),
+                    end: Offset(0),
+                },
+            },
+            |entry| entry.facts,
+        )
     }
 
     fn operator(&self, _node: Self::Node) -> NodeOperator {
@@ -213,13 +237,22 @@ impl<'t> SyntaxTreeServicePort for FixtureTree<'t> {
     }
 
     fn children(&self, node: Self::Node, out: &mut Vec<Self::Node>) {
-        out.extend_from_slice(&self.0.nodes[node].children);
+        if let Some(entry) = self.0.nodes.get(node) {
+            out.extend_from_slice(&entry.children);
+        }
     }
 
     fn field_children(&self, node: Self::Node, field: FieldCode, out: &mut Vec<Self::Node>) {
-        for &child in &self.0.nodes[node].children {
-            if self.0.nodes[child].facts.field == field {
-                out.push(child);
+        if let Some(entry) = self.0.nodes.get(node) {
+            for &child in &entry.children {
+                if self
+                    .0
+                    .nodes
+                    .get(child)
+                    .is_some_and(|child_entry| child_entry.facts.field == field)
+                {
+                    out.push(child);
+                }
             }
         }
     }
@@ -245,6 +278,15 @@ impl<'t> SyntaxTreeServicePort for FixtureTree<'t> {
         Ok(SyntaxValue::Absent)
     }
 
+    fn with_fact_bytes<R>(
+        &self,
+        _node: Self::Node,
+        _property: SyntaxProperty,
+        _inspect: impl FnMut(&[u8]) -> R,
+    ) -> Result<FactBytesMatch<R>, WalkError> {
+        Ok(FactBytesMatch::Absent)
+    }
+
     fn comments(&self) -> &[RawComment] {
         &[]
     }
@@ -253,14 +295,55 @@ impl<'t> SyntaxTreeServicePort for FixtureTree<'t> {
         offset
     }
 
-    fn semantic_edge(
+    fn node_kind(&self, node: Self::Node) -> KindBits {
+        self.node(node).kind
+    }
+
+    fn span_tokens(
+        &self,
+        node: Self::Node,
+        _span: ByteSpan,
+        selection: TokenSelection,
+        out: &mut Vec<SyntaxToken>,
+    ) {
+        ryo_language::walk::concepts::syntax_tree::service::collect_span_tokens(
+            self, node, selection, out,
+        );
+    }
+
+    fn file_tokens(&self, selection: TokenSelection, out: &mut Vec<SyntaxToken>) {
+        ryo_language::walk::concepts::syntax_tree::service::collect_file_tokens(
+            self, selection, out,
+        );
+    }
+
+    fn absent_node_mask(
+        &self,
+    ) -> ryo_language::walk::concepts::syntax_tree::schema::AbsentNodeMask {
+        ryo_language::walk::concepts::syntax_tree::schema::AbsentNodeMask::Unsupported
+    }
+
+    fn token_kind_masks(
+        &self,
+    ) -> ryo_language::walk::concepts::syntax_tree::schema::TokenKindMasks {
+        ryo_language::walk::concepts::syntax_tree::schema::TokenKindMasks::UNSUPPORTED
+    }
+
+    fn semantic_edge(&self, _node: Self::Node, _edge: SemanticEdge) -> NodeLookup<Self::Node> {
+        NodeLookup::Absent
+    }
+
+    fn semantic_edge_with_ancestors(
         &self,
         _node: Self::Node,
         _edge: SemanticEdge,
-        _track_ancestors: Flag,
         _ancestors: &mut Vec<Self::Node>,
     ) -> NodeLookup<Self::Node> {
         NodeLookup::Absent
+    }
+
+    fn has_semantic_edge(&self, _node: Self::Node, _edge: SemanticEdge) -> Flag {
+        Flag::Lowered
     }
 
     fn annotation_kind(&self) -> AnnotationKind {
@@ -305,8 +388,6 @@ impl<C: TreeConsumerServicePort> SyntaxTreeSessionServicePort for FixtureSession
         &mut self,
         _file: NameText<'_>,
         _source: ByteSlice<'_>,
-        _demand: TokenDemand,
-        _flow: FlowDemand,
     ) -> Result<SyntaxAcceptance, WalkError> {
         self.0.parses.set(self.0.parses.get() + 1);
         let tree = FixtureTree(self.0);
@@ -324,22 +405,38 @@ impl SyntaxTreeProviderServicePort for FixtureProvider {
 
     fn storage(&self) -> Self::Storage {}
 
+    fn provider_identity(&self) -> String {
+        String::from("operators-support-fixture-provider")
+    }
+
     fn grammar(&self) -> WalkVocabulary {
-        WalkVocabulary::default()
+        WalkVocabulary::empty()
+    }
+
+    fn capabilities(&self) -> ProviderCapabilities {
+        ProviderCapabilities {
+            supported_properties: SyntaxPropertyMask::ALL,
+            token_properties: SyntaxPropertyMask::ALL,
+            static_name_raw_bytes: RawNameNormalization::Normalized,
+            multi_valued_fields: MultiValuedFields::EMPTY,
+        }
     }
 }
 
 /// Counting preorder visitor for `direct_walk` contract and replay verification.
 pub(crate) struct CountingVisitor {
+    /// File selection verdict returned by `enter_file`.
     pub(crate) selection: FileSelection,
+    /// Shared counter of visited AST nodes.
     pub(crate) visited: Rc<Cell<usize>>,
 }
 
 /// Default parse selection for `direct_walk` tests and replays.
 pub(crate) const fn parse_selection() -> FileSelection {
-    FileSelection::Parse(TokenDemand::NodesOnly, FlowDemand::Dormant)
+    FileSelection::Parse
 }
 
+/// Per-file counting session bound to one `SyntaxTreeServicePort`.
 pub(crate) struct CountingSession<'a, T>(&'a mut CountingVisitor, &'a T);
 
 impl<'a, T> From<(&'a mut CountingVisitor, &'a T)> for CountingSession<'a, T> {
@@ -372,7 +469,11 @@ impl<T: SyntaxTreeServicePort> NodeVisitorServicePort<T::Node> for CountingSessi
 
     fn visit(&mut self, _step: VisitStep<'_, T::Node>) -> Result<WalkAction, WalkError> {
         let root = self.1.root();
-        debug_assert_eq!(self.1.node(root).kind, KIND_ROOT);
+        debug_assert_eq!(
+            self.1.node(root).kind,
+            KIND_ROOT,
+            "fixture tree root must have KIND_ROOT"
+        );
         self.0.visited.set(self.0.visited.get() + 1);
         Ok(WalkAction::Descend)
     }
@@ -421,8 +522,8 @@ pub(crate) fn build_sample_pack(target: &str) -> (Vec<GrammarClosure>, Vec<Match
     (Vec::new(), vec![node_plan, token_plan])
 }
 
-/// Build a minimal single-block `FileFlow` graph and `PathQuery` for `flow_reachability` replay.
-pub(crate) fn build_sample_flow() -> (FileFlow, PathQuery, ByteSpan) {
+/// Build a minimal single-block `FileFlow` graph and `BoundPathQuery` for `flow_reachability` replay.
+pub(crate) fn build_sample_flow() -> (FileFlow, BoundPathQuery, ByteSpan) {
     let owner = ByteSpan {
         start: Offset(0),
         end: Offset(12),
@@ -431,11 +532,12 @@ pub(crate) fn build_sample_flow() -> (FileFlow, PathQuery, ByteSpan) {
         start: Offset(6),
         end: Offset(7),
     };
+    let action_kind = KindBits::from(1_u16);
     let flow = FileFlow {
         sites: vec![
             FlowSite {
-                kind: "action",
-                operator: "",
+                kind: FlowKind::Kind(action_kind),
+                operator: FlowOperator::Absent,
                 span: ByteSpan {
                     start: Offset(2),
                     end: Offset(3),
@@ -445,8 +547,8 @@ pub(crate) fn build_sample_flow() -> (FileFlow, PathQuery, ByteSpan) {
                 block: Count(0),
             },
             FlowSite {
-                kind: "action",
-                operator: "",
+                kind: FlowKind::Kind(action_kind),
+                operator: FlowOperator::Absent,
                 span: witness,
                 parent: Count(1),
                 ordinal: Count(1),
@@ -461,10 +563,10 @@ pub(crate) fn build_sample_flow() -> (FileFlow, PathQuery, ByteSpan) {
             end: FlowEnd::Implicit,
         }],
     };
-    let query = PathQuery::Count(
+    let query = BoundPathQuery::Count(
         OccurrenceTest::Repeated,
-        vec![InstructionSelector {
-            kinds: vec!["action".to_owned().into()],
+        vec![BoundInstructionSelector {
+            kinds: vec![action_kind],
             operators: BTreeMap::new(),
             selection: WitnessSelection::All,
         }],
@@ -490,6 +592,10 @@ pub(crate) fn run_direct_walk(
     );
     let mut direct = ryo_operators::direct_walk::factory::new(provider, walker, walk_kit);
     let acceptance = direct.walk_file(NameText::from("sample.rs"), ByteSlice::from(source))?;
-    debug_assert_eq!(acceptance, SyntaxAcceptance::Accepted);
+    debug_assert_eq!(
+        acceptance,
+        SyntaxAcceptance::Accepted,
+        "fixture walk must accept sample source"
+    );
     Ok((visited.get(), 1))
 }

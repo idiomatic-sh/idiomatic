@@ -1,5 +1,10 @@
 //! Semantic, qualified-name, LEGB hoisting, and binding tests for `ruff_tree`.
 
+#[path = "semantic_round2_test.rs"]
+mod round2;
+#[path = "semantic_round3_test.rs"]
+mod round3;
+
 use super::super::super::factory;
 use crate::cases::{self, Case, CaseName, Expect, Word};
 use crate::domain::nodes::types::Node;
@@ -13,12 +18,11 @@ use ryo_language::walk::concepts::syntax_stream::schema::{
     BindingState, SyntaxItem, SyntaxItemKey, SyntaxValue,
 };
 use ryo_language::walk::concepts::syntax_tree::interface::SyntaxTreeServicePort;
-use ryo_language::walk::concepts::syntax_tree::schema::FlowDemand;
 use ryo_language::walk::concepts::syntax_tree_provider::interface::SyntaxTreeSessionServicePort as _;
 use ryo_language::walk::concepts::tree_consumer::interface::{
     TreeConsumerServicePort, TreeWalkServicePort,
 };
-use ryo_language::{ByteSpan, NameText, SyntaxAcceptance, SyntaxProperty, TokenDemand};
+use ryo_language::{ByteSpan, NameText, SyntaxAcceptance, SyntaxProperty};
 
 /// Consumer that collects one property across every node of `target_kind`.
 struct SemanticFactCollector {
@@ -79,12 +83,7 @@ where
     C: TreeConsumerServicePort,
 {
     let mut session = P::Session::from((adapter, consumer, storage));
-    session.open_tree(
-        NameText::from(file),
-        ByteSlice::from(source),
-        TokenDemand::NodesOnly,
-        FlowDemand::Dormant,
-    )
+    session.open_tree(NameText::from(file), ByteSlice::from(source))
 }
 
 fn collect_semantic_facts(
@@ -94,7 +93,7 @@ fn collect_semantic_facts(
     source: &[u8],
 ) -> Vec<Result<SyntaxValue, WalkError>> {
     let nodes = crate::domain::node::factory::new(QuietKit);
-    let adapter = factory::new(Settings::default(), QuietKit, nodes);
+    let adapter = factory::new(Settings::latest(), QuietKit, nodes);
     let mut storage = adapter.storage();
     let mut collector = SemanticFactCollector {
         target_kind: syntax_types::kind_bits(Kind::Node(node)).0,
@@ -110,7 +109,12 @@ fn collect_semantic_facts(
 
 fn run_qualified_imports_and_shadowing() {
     let src = b"import asyncio as a\nfrom asyncio import timeout as t\na.timeout(1)\nt(2)\neval('x')\ndef f(eval):\n    eval('y')\neval = custom\neval('z')\n";
-    let attrs = collect_semantic_facts(Node::Attribute, SyntaxProperty::QualifiedName, "qname.py", src);
+    let attrs = collect_semantic_facts(
+        Node::Attribute,
+        SyntaxProperty::QualifiedName,
+        "qname.py",
+        src,
+    );
     assert_eq!(attrs, vec![Ok(SyntaxValue::Text("asyncio.timeout".into()))]);
 
     let names = collect_semantic_facts(Node::Name, SyntaxProperty::QualifiedName, "qname.py", src);
@@ -284,7 +288,8 @@ fn run_qualified_shadowed_attr_nfkc_and_expr_key() {
 
 fn run_bindings_and_lambda_purity() {
     let src = b"import unused_mod\nimport used_mod\ndef f(unused_p, used_p):\n    x = used_mod\n    return len(used_p) + missing_var\n";
-    let alias_reads = collect_semantic_facts(Node::Alias, SyntaxProperty::BindingReads, "bind.py", src);
+    let alias_reads =
+        collect_semantic_facts(Node::Alias, SyntaxProperty::BindingReads, "bind.py", src);
     assert_eq!(
         alias_reads,
         vec![
@@ -293,7 +298,8 @@ fn run_bindings_and_lambda_purity() {
         ]
     );
 
-    let param_reads = collect_semantic_facts(Node::Arg, SyntaxProperty::BindingReads, "bind.py", src);
+    let param_reads =
+        collect_semantic_facts(Node::Arg, SyntaxProperty::BindingReads, "bind.py", src);
     assert_eq!(
         param_reads,
         vec![
@@ -302,7 +308,8 @@ fn run_bindings_and_lambda_purity() {
         ]
     );
 
-    let name_states = collect_semantic_facts(Node::Name, SyntaxProperty::BindingState, "bind.py", src);
+    let name_states =
+        collect_semantic_facts(Node::Name, SyntaxProperty::BindingState, "bind.py", src);
     assert_eq!(
         name_states,
         vec![
@@ -452,10 +459,7 @@ fn run_symtable_compile_checks() {
         vec![(0, 10)]
     );
     assert_eq!(
-        collect_semantic_diags(
-            "conflict.py",
-            b"def f():\n    global v\n    nonlocal v\n"
-        ),
+        collect_semantic_diags("conflict.py", b"def f():\n    global v\n    nonlocal v\n"),
         vec![(35, 36)]
     );
     assert_eq!(
@@ -467,10 +471,7 @@ fn run_symtable_compile_checks() {
         vec![(21, 22)]
     );
     assert_eq!(
-        collect_semantic_diags(
-            "comp_walrus.py",
-            b"xs = [i for i in items if (i := 0)]\n"
-        ),
+        collect_semantic_diags("comp_walrus.py", b"xs = [i for i in items if (i := 0)]\n"),
         vec![(27, 28)]
     );
     assert_eq!(
@@ -492,9 +493,14 @@ fn run_symtable_compile_checks() {
 
 fn run_value_reads_and_binding_target() {
     let del_src = b"x = 1\ndel x\ny = 2\nprint(y)\ndel y\n";
-    let all_reads = collect_semantic_facts(Node::Name, SyntaxProperty::BindingReads, "r.py", del_src);
-    let val_reads =
-        collect_semantic_facts(Node::Name, SyntaxProperty::BindingValueReads, "r.py", del_src);
+    let all_reads =
+        collect_semantic_facts(Node::Name, SyntaxProperty::BindingReads, "r.py", del_src);
+    let val_reads = collect_semantic_facts(
+        Node::Name,
+        SyntaxProperty::BindingValueReads,
+        "r.py",
+        del_src,
+    );
     assert_eq!(
         all_reads.first(),
         Some(&Ok(SyntaxValue::Number(1_i64.into())))
@@ -513,16 +519,22 @@ fn run_value_reads_and_binding_target() {
     );
 
     let target_src = b"from typing import NewType\nUserId = NewType('UserId', int)\nAlias = UserId\nLabel = 'hello'\nMut = 'a'\nMut = 'b'\nprint(Alias, Label, Mut)\n";
-    let targets =
-        collect_semantic_facts(Node::Name, SyntaxProperty::BindingTarget, "t.py", target_src);
+    let targets = collect_semantic_facts(
+        Node::Name,
+        SyntaxProperty::BindingTarget,
+        "t.py",
+        target_src,
+    );
     assert!(targets.contains(&Ok(SyntaxValue::Text("typing.NewType".into()))));
-    assert!(targets.contains(&Ok(SyntaxValue::Items(Box::new([SyntaxItem {
-        span: ByteSpan {
-            start: ryo_language::Offset::from(82),
-            end: ryo_language::Offset::from(89),
-        },
-        key: SyntaxItemKey::Text("string".into()),
-    }])))));
+    assert!(
+        targets.contains(&Ok(SyntaxValue::Items(Box::new([SyntaxItem {
+            span: ByteSpan {
+                start: ryo_language::Offset::from(82),
+                end: ryo_language::Offset::from(89),
+            },
+            key: SyntaxItemKey::Text("string".into()),
+        }]))))
+    );
     assert_eq!(targets.last(), Some(&Ok(SyntaxValue::Absent)));
 }
 
@@ -537,8 +549,7 @@ fn run_stringized_carriers_deferred_scope_and_numeric_order() {
     assert!(names.contains(&Ok(SyntaxValue::Text("int".into()))));
 
     let deferred = b"from typing import TypeVar\nT = TypeVar('T')\nclass C:\n    T = int\n    def m(self: T) -> T: ...\n";
-    let decl_ids =
-        collect_semantic_facts(Node::Name, SyntaxProperty::BindingId, "d.pyi", deferred);
+    let decl_ids = collect_semantic_facts(Node::Name, SyntaxProperty::BindingId, "d.pyi", deferred);
     assert_eq!(decl_ids.get(4), decl_ids.first());
 
     let nums = b"x = (True, 1, False, 0, 0.0, -0.0, -True, -1)\n";
@@ -564,6 +575,11 @@ enum Scenario {
     SymtableCompileChecks,
     ValueReadsAndBindingTarget,
     StringizedCarriersDeferredScopeAndNumericOrder,
+    Round2QualificationAndDifferentialFacts,
+    Round2LocateAnnotationsAndTokenOrder,
+    Round3EagerClassAndScopeInvalidation,
+    Round3SourceEdgeIdentityAndWideLocate,
+    Round3ExactWhitespaceMasks,
 }
 
 type Input = Scenario;
@@ -586,9 +602,7 @@ const CASES: &[Case<Input, Value, Failure>] = &[
         expect: Expect::Value(()),
     },
     Case {
-        name: CaseName(
-            "qualified_name_shadowed_attr_windows_error_match_value_nfkc_and_expr_key",
-        ),
+        name: CaseName("qualified_name_shadowed_attr_windows_error_match_value_nfkc_and_expr_key"),
         word: Word::Succeeds,
         input: || Scenario::QualifiedShadowedAttrNfkcAndExprKey,
         expect: Expect::Value(()),
@@ -629,6 +643,36 @@ const CASES: &[Case<Input, Value, Failure>] = &[
         input: || Scenario::StringizedCarriersDeferredScopeAndNumericOrder,
         expect: Expect::Value(()),
     },
+    Case {
+        name: CaseName("round2_qualification_invalidation_and_differential_facts"),
+        word: Word::Succeeds,
+        input: || Scenario::Round2QualificationAndDifferentialFacts,
+        expect: Expect::Value(()),
+    },
+    Case {
+        name: CaseName("round2_locate_annotations_and_canonical_token_order"),
+        word: Word::Succeeds,
+        input: || Scenario::Round2LocateAnnotationsAndTokenOrder,
+        expect: Expect::Value(()),
+    },
+    Case {
+        name: CaseName("round3_eager_class_and_scope_invalidation"),
+        word: Word::Succeeds,
+        input: || Scenario::Round3EagerClassAndScopeInvalidation,
+        expect: Expect::Value(()),
+    },
+    Case {
+        name: CaseName("round3_source_edge_identity_and_wide_locate"),
+        word: Word::Succeeds,
+        input: || Scenario::Round3SourceEdgeIdentityAndWideLocate,
+        expect: Expect::Value(()),
+    },
+    Case {
+        name: CaseName("round3_exact_whitespace_masks"),
+        word: Word::Succeeds,
+        input: || Scenario::Round3ExactWhitespaceMasks,
+        expect: Expect::Value(()),
+    },
 ];
 
 fn subject(scenario: Input) {
@@ -640,8 +684,12 @@ fn subject(scenario: Input) {
         }
         Scenario::BindingsAndLambdaPurity => run_bindings_and_lambda_purity(),
         Scenario::QualifiedExprStmtWrapper => {
-            let expr_stmts =
-                collect_semantic_facts(Node::Expr, SyntaxProperty::QualifiedName, "stmt.py", b"eval\n");
+            let expr_stmts = collect_semantic_facts(
+                Node::Expr,
+                SyntaxProperty::QualifiedName,
+                "stmt.py",
+                b"eval\n",
+            );
             assert_eq!(expr_stmts, vec![Ok(SyntaxValue::Absent)]);
         }
         Scenario::BindingsDeleteHandlerAndDeferred => run_bindings_delete_handler_and_deferred(),
@@ -649,6 +697,21 @@ fn subject(scenario: Input) {
         Scenario::ValueReadsAndBindingTarget => run_value_reads_and_binding_target(),
         Scenario::StringizedCarriersDeferredScopeAndNumericOrder => {
             run_stringized_carriers_deferred_scope_and_numeric_order();
+        }
+        Scenario::Round2QualificationAndDifferentialFacts => {
+            round2::run_qualification_invalidation_and_differential_facts();
+        }
+        Scenario::Round2LocateAnnotationsAndTokenOrder => {
+            round2::run_locate_annotations_and_token_order();
+        }
+        Scenario::Round3EagerClassAndScopeInvalidation => {
+            round3::run_round3_eager_class_and_scope_invalidation();
+        }
+        Scenario::Round3SourceEdgeIdentityAndWideLocate => {
+            round3::run_round3_source_edge_identity_and_wide_locate();
+        }
+        Scenario::Round3ExactWhitespaceMasks => {
+            round3::run_round3_exact_whitespace_masks();
         }
     }
 }

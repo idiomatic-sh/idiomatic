@@ -78,7 +78,7 @@ pub(crate) fn token_tree(size: u32) -> impl TreeReadServicePort {
 pub(crate) fn write_tokens(tree: &mut impl TreeReadServicePort, size: u32) {
     let tokens = 1..size;
     let length = tokens.len().into();
-    let sink = tree.projected_writer(2.into(), TokenDemand::WithTokens, length);
+    let sink = tree.tokens_writer(2.into(), length);
     sink.defer_tokens();
     sink.enter_node(0.into(), 0.into(), 0.into());
     sink.leave_node((size - 1).into());

@@ -1,0 +1,140 @@
+description = "Forbid allocating stable sorts (`.sort()`, `.sort_by(...)`, `.sort_by_key(...)`) in production Rust."
+why = "Slice `.sort()`, `.sort_by(..)`, and `.sort_by_key(..)` run a stable merge sort that allocates up to O(N) auxiliary heap memory. In almost all cases where sort keys are total or equal-key order is irrelevant, `.sort_unstable()`, `.sort_unstable_by(..)`, and `.sort_unstable_by_key(..)` sort in place with zero heap allocation and higher throughput. Skips `#[cfg(test)]`/`#[test]`/`#[bench]` scopes."
+
+query = '''
+let tree = project(from="syntax-tree", columns=["id", "kind", "text", "file", "span"]);
+let idents = select id, text, file, span from tree where kind = "ident";
+let name-edges = select parent, child from "syntax-child" where field = "name-ref";
+let ref-tokens = select e.parent as owner, r.child as token from name-edges as e join "syntax-child" as r on e.child = r.parent;
+let raw-named = select r.owner as owner, t.file as file, t.span as span, t.text as spelling from ref-tokens as r join idents as t on r.token = t.id;
+let named = replace(from=raw-named, text="spelling", pattern="^r#", replacement="", output="method");
+let method-calls = select id from tree where kind = "method-call-expr";
+
+let arg-lists = select parent as id, child as list from "syntax-child" where field = "arg-list";
+let call-args = select l.id as id, a.child as arg from arg-lists as l join "syntax-child" as a on l.list = a.parent where a.field = "args";
+let arg-counts = group-count(from=call-args, keys=["id"], count="n");
+
+let sort-zero-names = select * from named where method = "sort";
+let sort-zero-calls = select n.owner as id, n.file as file, n.span as span, n.method as method from sort-zero-names as n join method-calls as m on n.owner = m.id;
+let sort-zero = antijoin(left=sort-zero-calls, right=arg-counts, left-on=["id"], right-on=["id"]);
+
+let sort-one-names = select * from named where glob_any(method, "{sort_by,sort_by_key}");
+let sort-one-calls = select n.owner as id, n.file as file, n.span as span, n.method as method from sort-one-names as n join method-calls as m on n.owner = m.id;
+let one-arg = select id from arg-counts where n = 1;
+let sort-one = select c.id as id, c.file as file, c.span as span, c.method as method from sort-one-calls as c join one-arg as a on c.id = a.id;
+
+let candidates = union(left=sort-zero, right=sort-one);
+
+let cfg-metas = select id from tree where kind = "cfg-meta";
+let attributes = select l.id as id, r.parent as attribute from cfg-metas as l join "syntax-child" as r on l.id = r.child;
+let metas = select l.id as id, r.parent as owner from attributes as l join "syntax-child" as r on l.attribute = r.child;
+let cfg-parts = select id, kind from tree where kind = "cfg-composite" or kind = "cfg-atom";
+let cfg-edges = select l.id as id, l.kind as kind, r.child as child from cfg-parts as l join "syntax-child" as r on l.id = r.parent;
+let cfg-terms = select l.id as id, l.kind as kind, r.text as word from cfg-edges as l join tree as r on l.child = r.id;
+let cfg-tests = select id from cfg-terms where kind = "cfg-atom" and word = "test";
+let cfg-not = select id from cfg-terms where kind = "cfg-composite" and word = "not";
+let cfg-any = select id from cfg-terms where kind = "cfg-composite" and word = "any";
+let cfg-args = select l.id as id, r.id as arg from cfg-edges as l join cfg-parts as r on l.child = r.id;
+let cfg-many = select l.id as id from cfg-args as l join cfg-args as r on l.id = r.id where l.arg != r.arg;
+let cfg-choice = select l.id as id from cfg-any as l join cfg-many as r on l.id = r.id;
+let cfg-optional = union(left=cfg-not, right=cfg-choice);
+let cfg-all = select id from cfg-terms where kind = "cfg-composite" and word = "all";
+let conjunctions = select a.arg as src, a.id as dst from cfg-args as a join cfg-all as c on a.id = c.id;
+let ancestors = closure(edges=conjunctions, source="src", destination="dst");
+let required-all = select a.dst as id from ancestors as a join cfg-tests as t on a.src = t.id;
+let required = union(left=cfg-tests, right=required-all);
+let branches = select a.id as id, a.arg as arg from cfg-args as a join cfg-choice as c on a.id = c.id;
+let optional-branches = antijoin(left=branches, right=required, left-on=["arg"], right-on=["id"]);
+let guaranteed = antijoin(left=cfg-choice, right=optional-branches, left-on=["id"], right-on=["id"]);
+let proofs = union(left=cfg-tests, right=guaranteed);
+let optional-tests = axis(from=cfg-optional, relation="syntax-child", direction=descendant, domain=proofs);
+let mandatory-tests = antijoin(left=proofs, right=optional-tests, left-on=["id"], right-on=["related"]);
+let cfg-roots = select id from metas;
+let cfg-gated = axis(from=cfg-roots, relation="syntax-child", direction=descendant, domain=mandatory-tests);
+let test-only = select l.owner as id from metas as l join cfg-gated as r on l.id = r.id;
+let test-paths = select id from "attribute-path" where glob_any(name, "{test,bench,*::test}");
+let test-meta = select e.parent as id from test-paths as p join "syntax-child" as e on p.id = e.child;
+let attrs = select e.parent as id from test-meta as m join "syntax-child" as e on m.id = e.child;
+let marked = select e.parent as id from attrs as a join "syntax-child" as e on a.id = e.child where e.field = "attrs";
+let tests = union(left=test-only, right=marked);
+let in-test = axis(from=candidates, relation="syntax-child", direction=nearest-ancestor, domain=tests);
+let found = antijoin(left=candidates, right=in-test, left-on=["id"], right-on=["id"]);
+emit found subject file key(span);
+'''
+
+[diagnostic]
+primary = "span"
+message = "Stable `.{method}(...)` allocates auxiliary memory for merge sort"
+help = "Use `.sort_unstable()`, `.sort_unstable_by(...)`, or `.sort_unstable_by_key(...)` to sort in place without heap allocation (include a tie-breaker key if deterministic order on equal keys is required)."
+
+[given]
+include = ["**/*.rs"]
+
+[[scenarios]]
+id = "stable-sort-variants-rejected"
+scenario = "Calling `.sort()`, `.sort_by(...)`, or `.sort_by_key(...)` in production Rust is flagged."
+given.files.'src/lib.rs' = '''
+pub fn order_all(nums: &mut [u32], pairs: &mut [(u32, u32)]) {
+    nums.sort();
+    pairs.sort_by(|a, b| a.0.cmp(&b.0));
+    pairs.sort_by_key(|p| p.1);
+}
+'''
+then.findings = [
+  { path = "src/lib.rs", line = 2 },
+  { path = "src/lib.rs", line = 3 },
+  { path = "src/lib.rs", line = 4 },
+]
+
+[[scenarios]]
+id = "chained-vec-sort-rejected"
+scenario = "Calling `.sort()` on a field or dereferenced Vec is flagged."
+given.files.'src/lib.rs' = '''
+pub struct Bucket {
+    pub items: Vec<u32>,
+}
+
+impl Bucket {
+    pub fn normalize(&mut self) {
+        self.items.sort();
+    }
+}
+'''
+then.findings = [
+  { path = "src/lib.rs", line = 7 },
+]
+
+[[scenarios]]
+id = "unstable-sort-variants-pass"
+scenario = "Calling `.sort_unstable()`, `.sort_unstable_by(...)`, and `.sort_unstable_by_key(...)` passes."
+given.files.'src/lib.rs' = '''
+pub fn order_fast(nums: &mut [u32], pairs: &mut [(u32, u32)]) {
+    nums.sort_unstable();
+    pairs.sort_unstable_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.cmp(&b.1)));
+    pairs.sort_unstable_by_key(|p| (p.1, p.0));
+}
+'''
+
+[[scenarios]]
+id = "test-scoped-and-custom-arity-pass"
+scenario = "Stable sorts inside `#[cfg(test)]` and unrelated multi-argument `.sort(a, b)` methods pass."
+given.files.'src/lib.rs' = '''
+pub struct Custom;
+impl Custom {
+    pub fn sort(&self, _a: u32, _b: u32) {}
+}
+
+pub fn call_custom(c: &Custom) {
+    c.sort(1, 2);
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn test_sort() {
+        let mut xs = [3, 1, 2];
+        xs.sort();
+        assert_eq!(xs, [1, 2, 3]);
+    }
+}
+'''

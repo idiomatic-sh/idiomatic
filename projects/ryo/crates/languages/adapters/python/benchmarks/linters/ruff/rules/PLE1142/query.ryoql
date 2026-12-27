@@ -1,23 +1,29 @@
-match a: await | "async-for" | "async-with";
+match a: "async-for" | "async-with" {
+    not exists ancestor outside("function-def" | "class-def" | lambda) "async-function-def"
+};
+emit a suppress comments("PLE1142") from "python/ruff/noqa-directives";
+
+match a: await {
+    not exists ancestor constant,
+    not exists ancestor outside("function-def" | "class-def" | lambda | arguments) fn: "async-function-def" {
+        not exists returns: r: _ where r.start <= a.start and r.end >= a.end,
+        not exists "decorator-list": d: element decorator where d.start <= a.start and d.end >= a.end,
+        not exists "type-params": tp: element "type-params" where tp.start <= a.start and tp.end >= a.end
+    }
+};
 emit a suppress comments("PLE1142") from "python/ruff/noqa-directives";
 
 match c: comprehension {
     has t: token "name-token" where t.text = "async",
-    parent "list-comp" | "set-comp" | "dict-comp"
-};
-emit c suppress comments("PLE1142") from "python/ruff/noqa-directives";
-
-match "async-function-def" {
-    body: a: "async-for" | "async-with"
-};
-exclude a;
-
-match "async-function-def" {
-    body: except "function-def" | "class-def" | lambda {
-        contains outside("function-def" | "class-def" | lambda) a: await | "async-for" | "async-with" | comprehension
+    parent "list-comp" | "set-comp" | "dict-comp",
+    not exists ancestor constant,
+    not exists ancestor outside("function-def" | "class-def" | lambda | arguments) fn: "async-function-def" {
+        not exists returns: r: _ where r.start <= c.start and r.end >= c.end,
+        not exists "decorator-list": d: element decorator where d.start <= c.start and d.end >= c.end,
+        not exists "type-params": tp: element "type-params" where tp.start <= c.start and tp.end >= c.end
     }
 };
-exclude a;
+emit c suppress comments("PLE1142") from "python/ruff/noqa-directives";
 
 match a: await | comprehension {
     ancestor outside("function-def" | "class-def" | lambda) element "call-arguments" {
@@ -25,7 +31,6 @@ match a: await | comprehension {
     }
 };
 exclude a;
-
 
 match "async-function-def" {
     body: "function-def" {
@@ -51,7 +56,7 @@ exclude a;
 
 match "generator-exp" {
     elt: except "function-def" | "class-def" | lambda {
-        contains outside("function-def" | "class-def" | lambda) a: await | "async-for" | "async-with" | comprehension
+        contains outside("function-def" | "class-def" | lambda) a: await | comprehension
     }
 };
 exclude a;
@@ -79,7 +84,4 @@ match "generator-exp" {
         }
     }
 };
-exclude a;
-
-match a: await | comprehension { ancestor constant };
 exclude a;

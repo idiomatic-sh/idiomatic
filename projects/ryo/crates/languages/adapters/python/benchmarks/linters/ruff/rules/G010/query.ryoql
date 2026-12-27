@@ -10,21 +10,21 @@ match a: attribute {
 emit t suppress comments("G010") from "python/ruff/noqa-directives";
 
 match a: attribute {
-    attr: t: element identifier,
+    attr: t: element identifier where t.text = "warn",
     value: v: name | attribute,
     parent call
 } where a.static_name = "warn" and v.qualified_name in ["logging", "flask.current_app.logger"];
 emit t suppress comments("G010") from "python/ruff/noqa-directives";
 
 match a: attribute {
-    attr: t: element identifier,
+    attr: t: element identifier where t.text = "warn",
     value: call { func: cf: name | attribute },
     parent call
 } where a.static_name = "warn" and cf.qualified_name in ["logging.getLogger", "logging.Logger"];
 emit t suppress comments("G010") from "python/ruff/noqa-directives";
 
 match a: attribute {
-    attr: t: element identifier,
+    attr: t: element identifier where t.text = "warn",
     value: v: name | attribute,
     parent call
 } where a.static_name = "warn"
@@ -32,7 +32,7 @@ match a: attribute {
 emit t suppress comments("G010") from "python/ruff/noqa-directives";
 
 match a: attribute {
-    attr: t: element identifier,
+    attr: t: element identifier where t.text = "warn",
     value: v: name | attribute,
     parent call
 } where a.static_name = "warn"

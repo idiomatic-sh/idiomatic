@@ -4,34 +4,86 @@ use super::super::types::{
     AuditRequest, EvalSpanKey, ExcludedKey, GovernedHit, HitKey, OutState, PolicyCache,
     ProjectedHit, PublishedHit, RecordAction,
 };
-use crate::direct_match::schema::{
-    BoundSlot, ClauseId, CompiledClause, CompiledPolicy, DirectHit, SourceBytes,
-};
+use crate::direct_match::schema::internal::CompiledPolicy;
+use crate::direct_match::schema::{BoundSlot, ClauseId, CompiledClause, DirectHit, SourceBytes};
 use rustc_hash::{FxHashMap, FxHashSet};
 use ryo_language::Offset;
 use ryo_plan::pattern_plan::types::{MatchExtent, SpanBound};
 use ryo_table::table::types::Count;
 
+/// Convert a byte index into a `u32` `Offset` or return `Err(())` on overflow.
 #[inline]
-pub(super) fn ensure_lines<'s>(src: SourceBytes<'_>, ls: &'s mut Vec<Count>) -> &'s [Count] {
-    if ls.is_empty() {
-        ls.push(Count(0));
-        let mut next_allowed = 0_usize;
-        for i in memchr::memchr2_iter(b'\n', b'\r', src.0) {
-            if i < next_allowed {
-                continue;
-            }
-            next_allowed = if src.0[i] == b'\r' && src.0.get(i + 1) == Some(&b'\n') {
-                i + 2
-            } else {
-                i + 1
-            };
-            ls.push(Count(next_allowed));
-        }
-    }
-    ls
+fn offset_from_usize(byte_pos: usize) -> Result<Offset, ()> {
+    let Ok(raw) = u32::try_from(byte_pos) else {
+        return Err(());
+    };
+    Ok(Offset(raw))
 }
 
+/// Lazily populate and return the physical line-start byte offsets for `src`.
+#[inline]
+pub(super) fn ensure_lines<'s>(
+    src: SourceBytes<'_>,
+    line_starts: &'s mut Vec<Count>,
+) -> &'s [Count] {
+    if line_starts.is_empty() {
+        line_starts.push(Count(0));
+        let mut next_allowed = 0_usize;
+        for pos in memchr::memchr2_iter(b'\n', b'\r', src.0) {
+            if pos < next_allowed {
+                continue;
+            }
+            next_allowed = if src.0.get(pos) == Some(&b'\r') && src.0.get(pos + 1) == Some(&b'\n') {
+                pos + 2
+            } else {
+                pos + 1
+            };
+            line_starts.push(Count(next_allowed));
+        }
+    }
+    line_starts
+}
+
+/// Compute logical line count from a `line_starts` slice built by `ensure_lines`.
+#[inline]
+pub(super) fn logical_line_count_from_starts(src: SourceBytes<'_>, line_starts: &[Count]) -> usize {
+    if src.0.is_empty() {
+        0_usize
+    } else if matches!(src.0.last(), Some(b'\n' | b'\r')) {
+        line_starts.len().saturating_sub(1_usize)
+    } else {
+        line_starts.len()
+    }
+}
+
+/// Count logical lines in `bytes` using the canonical Stage-1 line-start definition (LF, CRLF, CR).
+#[must_use]
+pub fn count_logical_lines(bytes: &[u8]) -> u64 {
+    if bytes.is_empty() {
+        return 0_u64;
+    }
+    let mut lines = 0_u64;
+    let mut next_allowed = 0_usize;
+    for pos in memchr::memchr2_iter(b'\n', b'\r', bytes) {
+        if pos < next_allowed {
+            continue;
+        }
+        lines = lines.saturating_add(1_u64);
+        next_allowed = if bytes.get(pos) == Some(&b'\r') && bytes.get(pos + 1_usize) == Some(&b'\n')
+        {
+            pos + 2_usize
+        } else {
+            pos + 1_usize
+        };
+    }
+    if matches!(bytes.last(), Some(b'\n' | b'\r')) {
+        lines
+    } else {
+        lines.saturating_add(1_u64)
+    }
+}
+
+/// Construct an empty per-file evaluation accumulator.
 pub(super) fn empty_out<N, F>() -> OutState<N, F> {
     OutState {
         published: Vec::new(),
@@ -44,13 +96,17 @@ pub(super) fn empty_out<N, F>() -> OutState<N, F> {
     }
 }
 
-pub(super) fn record_projected<'a, N: Copy, F>(
+/// Project `bindings` for `clause` and record or defer the resulting candidate finding.
+pub(super) fn record_projected<'a, N, F>(
     clause: &'a CompiledClause,
     cid: ClauseId,
     bindings: &[BoundSlot<N>],
     src: SourceBytes<'_>,
     out: &mut OutState<N, F>,
-) -> RecordAction<'a, N> {
+) -> RecordAction<'a, N>
+where
+    N: Copy,
+{
     let ProjectedHit::Hit(cand) = project(clause, bindings, src, &mut out.line_starts) else {
         return RecordAction::Done;
     };
@@ -71,9 +127,9 @@ pub(super) fn record_projected<'a, N: Copy, F>(
         return RecordAction::Done;
     }
     if clause.extent == MatchExtent::First {
-        let e = out.earliest.entry(hk).or_insert(sk);
-        if sk < *e {
-            *e = sk;
+        let entry = out.earliest.entry(hk).or_insert(sk);
+        if sk < *entry {
+            *entry = sk;
         }
     }
     match &clause.policy {
@@ -99,12 +155,15 @@ pub(super) fn record_projected<'a, N: Copy, F>(
     }
 }
 
-pub(super) fn record_excluded<N: Copy, F>(
+/// Project an exclusion clause hit and record its key in `out.excluded`.
+pub(super) fn record_excluded<N, F>(
     clause: &CompiledClause,
     bindings: &[BoundSlot<N>],
     src: SourceBytes<'_>,
     out: &mut OutState<N, F>,
-) {
+) where
+    N: Copy,
+{
     let ProjectedHit::Hit(cand) = project(clause, bindings, src, &mut out.line_starts) else {
         return;
     };
@@ -121,101 +180,127 @@ pub(super) fn record_excluded<N: Copy, F>(
     }]);
 }
 
-pub(super) fn project<N: Copy>(
+/// Project bound capture slots into a candidate `PublishedHit` according to `clause.extent`.
+pub(super) fn project<N>(
     clause: &CompiledClause,
     bindings: &[BoundSlot<N>],
     src: SourceBytes<'_>,
-    ls: &mut Vec<Count>,
-) -> ProjectedHit<N> {
-    match project_inner(clause, bindings, src, ls) {
+    line_starts: &mut Vec<Count>,
+) -> ProjectedHit<N>
+where
+    N: Copy,
+{
+    match project_inner(clause, bindings, src, line_starts) {
         Ok(hit) => ProjectedHit::Hit(hit),
         Err(()) => ProjectedHit::Skip,
     }
 }
 
-fn resolve_bound<N: Copy>(
+/// Resolve one `SpanBound` endpoint against bound slots and the file line index.
+fn resolve_bound<N>(
     bound: SpanBound,
     bindings: &[BoundSlot<N>],
     src: SourceBytes<'_>,
-    ls: &mut Vec<Count>,
-) -> Result<Offset, ()> {
-    let get = |s: Count| bindings.iter().find(|b| b.slot == s).copied().ok_or(());
+    line_starts: &mut Vec<Count>,
+) -> Result<Offset, ()>
+where
+    N: Copy,
+{
+    let find_slot = |slot: Count| {
+        bindings
+            .iter()
+            .find(|entry| entry.slot == slot)
+            .copied()
+            .ok_or(())
+    };
     match bound {
-        SpanBound::Start(s) => Ok(get(s)?.start),
-        SpanBound::End(s) => Ok(get(s)?.end),
-        SpanBound::LineStart(s) => {
-            let b = get(s)?;
-            let starts = ensure_lines(src, ls);
-            let line = starts
-                .partition_point(|st| st.0 <= usize::try_from(b.start.0).unwrap_or(usize::MAX));
-            let off = starts.get(line.checked_sub(1).ok_or(())?).ok_or(())?.0;
-            Ok(Offset(u32::try_from(off).map_err(|_| ())?))
-        }
-        SpanBound::NextLine(s) => {
-            let b = get(s)?;
-            let starts = ensure_lines(src, ls);
+        SpanBound::Start(slot) => Ok(find_slot(slot)?.start),
+        SpanBound::End(slot) => Ok(find_slot(slot)?.end),
+        SpanBound::LineStart(slot) => {
+            let bound_slot = find_slot(slot)?;
+            let starts = ensure_lines(src, line_starts);
             let line = starts.partition_point(|st| {
-                st.0 <= usize::try_from(b.end.0.saturating_sub(1).max(b.start.0))
+                st.0 <= usize::try_from(bound_slot.start.0).unwrap_or(usize::MAX)
+            });
+            let off = starts.get(line.checked_sub(1).ok_or(())?).ok_or(())?.0;
+            offset_from_usize(off)
+        }
+        SpanBound::NextLine(slot) => {
+            let bound_slot = find_slot(slot)?;
+            let starts = ensure_lines(src, line_starts);
+            let line = starts.partition_point(|st| {
+                st.0 <= usize::try_from(bound_slot.end.0.saturating_sub(1).max(bound_slot.start.0))
                     .unwrap_or(usize::MAX)
             });
-            let off = starts.get(line).map_or(src.0.len(), |c| c.0);
-            Ok(Offset(u32::try_from(off).map_err(|_| ())?))
+            let off = starts.get(line).map_or(src.0.len(), |entry| entry.0);
+            offset_from_usize(off)
         }
     }
 }
 
-fn project_inner<N: Copy>(
+/// Compute the projected span and anchor slot for `clause`, returning `Err(())` if invalid.
+fn project_inner<N>(
     clause: &CompiledClause,
     bindings: &[BoundSlot<N>],
     src: SourceBytes<'_>,
-    ls: &mut Vec<Count>,
-) -> Result<PublishedHit<N>, ()> {
+    line_starts: &mut Vec<Count>,
+) -> Result<PublishedHit<N>, ()>
+where
+    N: Copy,
+{
     let first = bindings
         .iter()
-        .find(|s| s.slot == Count(0))
+        .find(|entry| entry.slot == Count(0))
         .copied()
         .ok_or(())?;
-    let get = |s: Count| bindings.iter().find(|b| b.slot == s).copied().ok_or(());
+    let find_slot = |slot: Count| {
+        bindings
+            .iter()
+            .find(|entry| entry.slot == slot)
+            .copied()
+            .ok_or(())
+    };
     let (start, end) = match clause.extent {
         MatchExtent::Exclude(_)
         | MatchExtent::First
         | MatchExtent::Single
         | MatchExtent::Keyed(_) => (first.start, first.end),
         MatchExtent::Line => {
-            let starts = ensure_lines(src, ls);
-            let line = starts.partition_point(|st| {
-                st.0 <= usize::try_from(first.start.0).unwrap_or(usize::MAX)
-            });
+            let starts = ensure_lines(src, line_starts);
+            let line = starts
+                .partition_point(|st| st.0 <= usize::try_from(first.start.0).unwrap_or(usize::MAX));
             let line_start = starts.get(line.checked_sub(1).ok_or(())?).ok_or(())?.0;
-            let mut line_end = starts.get(line).map_or(src.0.len(), |c| c.0);
+            let mut line_end = starts.get(line).map_or(src.0.len(), |entry| entry.0);
             if line_end > line_start && src.0.get(line_end - 1) == Some(&b'\n') {
                 line_end -= 1;
             }
             if line_end > line_start && src.0.get(line_end - 1) == Some(&b'\r') {
                 line_end -= 1;
             }
-            (
-                Offset(u32::try_from(line_start).map_err(|_| ())?),
-                Offset(u32::try_from(line_end).map_err(|_| ())?),
-            )
+            (offset_from_usize(line_start)?, offset_from_usize(line_end)?)
         }
-        MatchExtent::Span(s) | MatchExtent::ExcludeSpan(s) => {
-            let l = get(s)?;
-            (first.start.min(l.start), first.end.max(l.end))
+        MatchExtent::Span(slot) | MatchExtent::ExcludeSpan(slot) => {
+            let other = find_slot(slot)?;
+            (first.start.min(other.start), first.end.max(other.end))
         }
         MatchExtent::Bounds(lo, hi) => (
-            resolve_bound(lo, bindings, src, ls)?,
-            resolve_bound(hi, bindings, src, ls)?,
+            resolve_bound(lo, bindings, src, line_starts)?,
+            resolve_bound(hi, bindings, src, line_starts)?,
         ),
     };
     if start > end {
         return Err(());
     }
     let id_slot = match clause.extent {
-        MatchExtent::Keyed(s) | MatchExtent::Exclude(s) => s,
-        _ => Count(0),
+        MatchExtent::Keyed(slot) | MatchExtent::Exclude(slot) => slot,
+        MatchExtent::ExcludeSpan(_)
+        | MatchExtent::First
+        | MatchExtent::Single
+        | MatchExtent::Line
+        | MatchExtent::Span(_)
+        | MatchExtent::Bounds(..) => Count(0),
     };
-    let anchor_slot = get(id_slot)?;
+    let anchor_slot = find_slot(id_slot)?;
     Ok(PublishedHit {
         hit: DirectHit {
             rule: clause.rule,

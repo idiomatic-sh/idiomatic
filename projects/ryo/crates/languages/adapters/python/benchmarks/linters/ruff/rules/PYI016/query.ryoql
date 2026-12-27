@@ -43,17 +43,27 @@ pattern arm2 = m2: _ {}
              | subscript { value: u2g: name | attribute where u2g.qualified_name in @UNION_NAMES, slice: tuple { elts: through(pipe)* subscript { value: u2h: name | attribute where u2h.qualified_name in @UNION_OR_OPT, slice: through(pipe)* m2: _ } } }
              | subscript { value: u2i: name | attribute where u2i.qualified_name in @UNION_NAMES, slice: tuple { elts: through(pipe)* subscript { value: u2j: name | attribute where u2j.qualified_name in @UNION_NAMES, slice: tuple { elts: through(pipe)* m2: _ } } } };
 
-pattern opt1 = os1: subscript { value: ov1: name | attribute where ov1.qualified_name in @OPT_NAMES }
-             | subscript { value: oa1: name | attribute where oa1.qualified_name in @UNION_OR_OPT, slice: through(pipe)* os1: subscript { value: ov1: name | attribute where ov1.qualified_name in @OPT_NAMES } }
-             | subscript { value: ob1: name | attribute where ob1.qualified_name in @UNION_NAMES, slice: tuple { elts: through(pipe)* os1: subscript { value: ov1: name | attribute where ov1.qualified_name in @OPT_NAMES } } };
+pattern arm1_shallow = m1: _ {}
+                     | subscript { value: u1a: name | attribute where u1a.qualified_name in @UNION_OR_OPT, slice: through(pipe)* m1: _ }
+                     | subscript { value: u1b: name | attribute where u1b.qualified_name in @UNION_NAMES, slice: tuple { elts: through(pipe)* m1: _ } };
+
+pattern arm2_shallow = m2: _ {}
+                     | subscript { value: u2a: name | attribute where u2a.qualified_name in @UNION_OR_OPT, slice: through(pipe)* m2: _ }
+                     | subscript { value: u2b: name | attribute where u2b.qualified_name in @UNION_NAMES, slice: tuple { elts: through(pipe)* m2: _ } };
+
+pattern opt1_a = os1: subscript { value: ov1: name | attribute where ov1.qualified_name in @OPT_NAMES };
+pattern opt1_b = subscript { value: oa1: name | attribute where oa1.qualified_name in @UNION_OR_OPT, slice: through(pipe)* os1: subscript { value: ov1: name | attribute where ov1.qualified_name in @OPT_NAMES } };
+pattern opt1_c = subscript { value: ob1: name | attribute where ob1.qualified_name in @UNION_NAMES, slice: tuple { elts: through(pipe)* os1: subscript { value: ov1: name | attribute where ov1.qualified_name in @OPT_NAMES } } };
+pattern opt1 = @opt1_a | @opt1_b | @opt1_c;
 
 pattern opt2 = os2: subscript { value: ov2: name | attribute where ov2.qualified_name in @OPT_NAMES }
              | subscript { value: oa2: name | attribute where oa2.qualified_name in @UNION_OR_OPT, slice: through(pipe)* os2: subscript { value: ov2: name | attribute where ov2.qualified_name in @OPT_NAMES } }
              | subscript { value: ob2: name | attribute where ob2.qualified_name in @UNION_NAMES, slice: tuple { elts: through(pipe)* os2: subscript { value: ov2: name | attribute where ov2.qualified_name in @OPT_NAMES } } };
 
-pattern none1 = c1: constant where c1.text = "None"
-              | subscript { value: na1: name | attribute where na1.qualified_name in @UNION_OR_OPT, slice: through(pipe)* c1: constant where c1.text = "None" }
-              | subscript { value: nb1: name | attribute where nb1.qualified_name in @UNION_NAMES, slice: tuple { elts: through(pipe)* c1: constant where c1.text = "None" } };
+pattern none1_a = c1: constant where c1.text = "None";
+pattern none1_b = subscript { value: na1: name | attribute where na1.qualified_name in @UNION_OR_OPT, slice: through(pipe)* c1: constant where c1.text = "None" };
+pattern none1_c = subscript { value: nb1: name | attribute where nb1.qualified_name in @UNION_NAMES, slice: tuple { elts: through(pipe)* c1: constant where c1.text = "None" } };
+pattern none1 = @none1_a | @none1_b | @none1_c;
 
 pattern none2 = c2: constant where c2.text = "None"
               | subscript { value: na2: name | attribute where na2.qualified_name in @UNION_OR_OPT, slice: through(pipe)* c2: constant where c2.text = "None" }
@@ -69,8 +79,38 @@ emit m2 suppress comments("PYI016") from "python/ruff/noqa-directives";
 match u: subscript {
     value: uv: name | attribute where uv.qualified_name in @UNION_NAMES,
     slice: tuple {
-        elts: through(pipe)* @arm1,
-        elts: through(pipe)* @arm2
+        elts: @arm1,
+        elts: @arm2
+    }
+} where m1.start < m2.start
+  and m1.expression_key = m2.expression_key;
+emit m2 suppress comments("PYI016") from "python/ruff/noqa-directives";
+
+match u: subscript {
+    value: uv: name | attribute where uv.qualified_name in @UNION_NAMES,
+    slice: tuple {
+        elts: @arm1_shallow,
+        elts: b2: "bin-op" { has through(pipe)* @arm2_shallow } where b2.op = "|"
+    }
+} where m1.start < m2.start
+  and m1.expression_key = m2.expression_key;
+emit m2 suppress comments("PYI016") from "python/ruff/noqa-directives";
+
+match u: subscript {
+    value: uv: name | attribute where uv.qualified_name in @UNION_NAMES,
+    slice: tuple {
+        elts: b1: "bin-op" { has through(pipe)* @arm1_shallow } where b1.op = "|",
+        elts: @arm2_shallow
+    }
+} where m1.start < m2.start
+  and m1.expression_key = m2.expression_key;
+emit m2 suppress comments("PYI016") from "python/ruff/noqa-directives";
+
+match u: subscript {
+    value: uv: name | attribute where uv.qualified_name in @UNION_NAMES,
+    slice: tuple {
+        elts: b1: "bin-op" { has through(pipe)* @arm1_shallow } where b1.op = "|",
+        elts: b2: "bin-op" { has through(pipe)* @arm2_shallow } where b2.op = "|"
     }
 } where m1.start < m2.start
   and m1.expression_key = m2.expression_key;
@@ -109,7 +149,7 @@ emit ov2 suppress comments("PYI016") from "python/ruff/noqa-directives";
 match u: subscript {
     value: uv: name | attribute where uv.qualified_name in @UNION_NAMES,
     slice: tuple {
-        elts: through(pipe)* @opt1,
+        first elts: through(pipe)* @opt1_a,
         elts: through(pipe)* @none2
     }
 } where os1.start < c2.start;
@@ -118,7 +158,25 @@ emit c2 suppress comments("PYI016") from "python/ruff/noqa-directives";
 match u: subscript {
     value: uv: name | attribute where uv.qualified_name in @UNION_NAMES,
     slice: tuple {
-        elts: through(pipe)* @none1,
+        first elts: through(pipe)* @opt1_b,
+        elts: through(pipe)* @none2
+    }
+} where os1.start < c2.start;
+emit c2 suppress comments("PYI016") from "python/ruff/noqa-directives";
+
+match u: subscript {
+    value: uv: name | attribute where uv.qualified_name in @UNION_NAMES,
+    slice: tuple {
+        first elts: through(pipe)* @opt1_c,
+        elts: through(pipe)* @none2
+    }
+} where os1.start < c2.start;
+emit c2 suppress comments("PYI016") from "python/ruff/noqa-directives";
+
+match u: subscript {
+    value: uv: name | attribute where uv.qualified_name in @UNION_NAMES,
+    slice: tuple {
+        first elts: through(pipe)* @none1_a,
         elts: through(pipe)* @opt2
     }
 } where c1.start < os2.start;
@@ -127,7 +185,43 @@ emit ov2 suppress comments("PYI016") from "python/ruff/noqa-directives";
 match u: subscript {
     value: uv: name | attribute where uv.qualified_name in @UNION_NAMES,
     slice: tuple {
-        elts: through(pipe)* @opt1,
+        first elts: through(pipe)* @none1_b,
+        elts: through(pipe)* @opt2
+    }
+} where c1.start < os2.start;
+emit ov2 suppress comments("PYI016") from "python/ruff/noqa-directives";
+
+match u: subscript {
+    value: uv: name | attribute where uv.qualified_name in @UNION_NAMES,
+    slice: tuple {
+        first elts: through(pipe)* @none1_c,
+        elts: through(pipe)* @opt2
+    }
+} where c1.start < os2.start;
+emit ov2 suppress comments("PYI016") from "python/ruff/noqa-directives";
+
+match u: subscript {
+    value: uv: name | attribute where uv.qualified_name in @UNION_NAMES,
+    slice: tuple {
+        first elts: through(pipe)* @opt1_a,
+        elts: through(pipe)* @opt2
+    }
+} where os1.start < os2.start;
+emit ov2 suppress comments("PYI016") from "python/ruff/noqa-directives";
+
+match u: subscript {
+    value: uv: name | attribute where uv.qualified_name in @UNION_NAMES,
+    slice: tuple {
+        first elts: through(pipe)* @opt1_b,
+        elts: through(pipe)* @opt2
+    }
+} where os1.start < os2.start;
+emit ov2 suppress comments("PYI016") from "python/ruff/noqa-directives";
+
+match u: subscript {
+    value: uv: name | attribute where uv.qualified_name in @UNION_NAMES,
+    slice: tuple {
+        first elts: through(pipe)* @opt1_c,
         elts: through(pipe)* @opt2
     }
 } where os1.start < os2.start;
@@ -187,7 +281,7 @@ exclude m2;
 match call {
     func: f: name | attribute where f.qualified_name in ["typing.TypeVar", "typing_extensions.TypeVar"],
     has element "call-arguments" {
-        has keyword { arg: kn: element identifier where kn.text = "name" },
+        first has keyword { arg: kn: element identifier where kn.text = "name" },
         has starred { value: contains_self m2: _ }
     }
 };

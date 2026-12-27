@@ -2,9 +2,9 @@
 //!
 //! A language's kind enum combines its nodes, tokens, optional extras, and an optional further
 //! vocabulary. Each enum is `#[repr(u16)]` with consecutive discriminants starting at `0`, an
-//! inherent `const fn from_repr(u16) -> Option<Self>`, and `Into<&'static str>`. A kind's number
-//! is its variant's cast to `u16`: the compiler's cast lints leave the casts of a macro to the
-//! crate that defines it, and this crate's own expansions, in its tests, allow them.
+//! inherent `const fn from_repr(u16) -> Option<Self>`, `PartialEq`, `Eq`, and
+//! `Into<&'static str>`. A kind's number is resolved in `const fn` by matching against the
+//! enum's contiguous `from_repr` constants without integer `as` casts.
 use super::interface::KindIndexServicePort;
 #[cfg(test)]
 use crate::author::concepts::element_reads::types::Elements;
@@ -69,34 +69,145 @@ macro_rules! kinds {
             names
         }
     };
-    (@count $enum:ident) => {{
-        let mut count = 0_u16;
-        while let ::core::option::Option::Some(variant) = $enum::from_repr(count) {
-            ::core::assert!(
-                (variant as u16) == count,
-                "kinds! enum discriminants must be contiguous starting at 0",
-            );
-            match count.checked_add(1_u16) {
-                ::core::option::Option::Some(next) => count = next,
-                ::core::option::Option::None => {
-                    ::core::panic!("kinds! enum variant count exceeds u16::MAX");
-                }
+    (@u16_to_usize $value:expr) => {{
+        let mut bits: u16 = $value;
+        let mut out: usize = 0_usize;
+        let mut place: usize = 1_usize;
+        while bits != 0_u16 {
+            if (bits & 1_u16) != 0_u16 {
+                out += place;
+            }
+            bits >>= 1_u32;
+            if bits != 0_u16 {
+                place <<= 1_u32;
             }
         }
-        ::core::assert!(
-            $enum::from_repr(count).is_none(),
-            "kinds! enum from_repr(count) must be None",
-        );
-        count
+        out
     }};
+    (@probe_one $enum:ident, $value:expr, $index:expr) => {{
+        const CANDIDATE: $crate::author::concepts::kind_index::types::KindProbe<$enum> =
+            match $enum::from_repr($index) {
+                Some(variant) => {
+                    $crate::author::concepts::kind_index::types::KindProbe::Present(variant)
+                }
+                None => $crate::author::concepts::kind_index::types::KindProbe::OutOfRange,
+            };
+        if let CANDIDATE = $crate::author::concepts::kind_index::types::KindProbe::Present($value) {
+            return $index;
+        }
+    }};
+    (@scan16 $enum:ident, $value:expr, $count:expr, $base:expr) => {{
+        const fn scan(value: $enum, count: u16) -> u16 {
+            if $base >= count {
+                return u16::MAX;
+            }
+            $crate::kinds!(@probe_one $enum, value, $base);
+            $crate::kinds!(@probe_one $enum, value, $base + 1_u16);
+            $crate::kinds!(@probe_one $enum, value, $base + 2_u16);
+            $crate::kinds!(@probe_one $enum, value, $base + 3_u16);
+            $crate::kinds!(@probe_one $enum, value, $base + 4_u16);
+            $crate::kinds!(@probe_one $enum, value, $base + 5_u16);
+            $crate::kinds!(@probe_one $enum, value, $base + 6_u16);
+            $crate::kinds!(@probe_one $enum, value, $base + 7_u16);
+            $crate::kinds!(@probe_one $enum, value, $base + 8_u16);
+            $crate::kinds!(@probe_one $enum, value, $base + 9_u16);
+            $crate::kinds!(@probe_one $enum, value, $base + 10_u16);
+            $crate::kinds!(@probe_one $enum, value, $base + 11_u16);
+            $crate::kinds!(@probe_one $enum, value, $base + 12_u16);
+            $crate::kinds!(@probe_one $enum, value, $base + 13_u16);
+            $crate::kinds!(@probe_one $enum, value, $base + 14_u16);
+            $crate::kinds!(@probe_one $enum, value, $base + 15_u16);
+            u16::MAX
+        }
+        let found = scan($value, $count);
+        if found != u16::MAX {
+            return found;
+        }
+    }};
+    (@scan128 $enum:ident, $value:expr, $count:expr, $base:expr) => {{
+        const fn scan(value: $enum, count: u16) -> u16 {
+            if $base >= count {
+                return u16::MAX;
+            }
+            $crate::kinds!(@scan16 $enum, value, count, $base);
+            $crate::kinds!(@scan16 $enum, value, count, $base + 16_u16);
+            $crate::kinds!(@scan16 $enum, value, count, $base + 32_u16);
+            $crate::kinds!(@scan16 $enum, value, count, $base + 48_u16);
+            $crate::kinds!(@scan16 $enum, value, count, $base + 64_u16);
+            $crate::kinds!(@scan16 $enum, value, count, $base + 80_u16);
+            $crate::kinds!(@scan16 $enum, value, count, $base + 96_u16);
+            $crate::kinds!(@scan16 $enum, value, count, $base + 112_u16);
+            u16::MAX
+        }
+        let found = scan($value, $count);
+        if found != u16::MAX {
+            return found;
+        }
+    }};
+    (@index $enum:ident, $value:expr, $count:expr) => {{
+        const fn find(value: $enum, count: u16) -> u16 {
+            $crate::kinds!(@scan128 $enum, value, count, 0_u16);
+            $crate::kinds!(@scan128 $enum, value, count, 128_u16);
+            $crate::kinds!(@scan128 $enum, value, count, 256_u16);
+            $crate::kinds!(@scan128 $enum, value, count, 384_u16);
+            $crate::kinds!(@scan128 $enum, value, count, 512_u16);
+            $crate::kinds!(@scan128 $enum, value, count, 640_u16);
+            $crate::kinds!(@scan128 $enum, value, count, 768_u16);
+            $crate::kinds!(@scan128 $enum, value, count, 896_u16);
+            u16::MAX
+        }
+        let found = find($value, $count);
+        ::core::assert!(
+            found != u16::MAX,
+            "kinds! enum variant must appear in contiguous 0..count from_repr",
+        );
+        found
+    }};
+    (@count $enum:ident) => {
+        const {
+            let mut count = 0_u16;
+            while let Some(_) = $enum::from_repr(count) {
+                match count.checked_add(1_u16) {
+                    Some(next) => count = next,
+                    None => {
+                        ::core::panic!("kinds! enum variant count exceeds u16::MAX");
+                    }
+                }
+                ::core::assert!(
+                    $crate::kinds!(@u16_to_usize count) <= $crate::KindBits::KIND_LIMIT.0,
+                    "kinds! enum variant count exceeds KIND_LIMIT",
+                );
+            }
+            ::core::assert!(
+                $enum::from_repr(count).is_none(),
+                "kinds! enum from_repr(count) must be None",
+            );
+            let mut checked = 0_u16;
+            while checked < count {
+                if let Some(variant) = $enum::from_repr(checked) {
+                    ::core::assert!(
+                        $crate::kinds!(@index $enum, variant, count) == checked,
+                        "kinds! enum discriminants must be contiguous starting at 0",
+                    );
+                } else {
+                    ::core::panic!("kinds! enum from_repr returned None below count");
+                }
+                checked += 1_u16;
+            }
+            count
+        }
+    };
     (@checked_add $left:expr, $right:expr) => {
         match ($left).checked_add($right) {
-            ::core::option::Option::Some(sum) => sum,
-            ::core::option::Option::None => ::core::panic!("kinds! total exceeds u16::MAX"),
+            Some(sum) => sum,
+            None => ::core::panic!("kinds! total exceeds u16::MAX"),
         }
     };
     (@assert_limit $total:expr) => {
-        const _: () = ::core::assert!(($total as usize) <= $crate::KindBits::KIND_LIMIT.0, "kinds! total vocabulary size exceeds KIND_LIMIT");
+        const _: () = ::core::assert!(
+            $crate::kinds!(@u16_to_usize $total) <= $crate::KindBits::KIND_LIMIT.0,
+            "kinds! total vocabulary size exceeds KIND_LIMIT",
+        );
     };
     (@codes $vis:vis $kind:ident { Node($node:ident), Token($token:ident), Extra($extra:ident) $(,)? } unknown $unknown:expr) => {
         /// Numeric grammar kind stored in the tree: nodes first, then tokens, then extras.
@@ -109,16 +220,15 @@ macro_rules! kinds {
             const TOTAL: u16 = $crate::kinds!(@checked_add EXTRAS, EXTRAS_COUNT);
             $crate::kinds!(@assert_limit TOTAL);
             let raw: u16 = match kind {
-                $kind::Node(node) => node as u16,
-                $kind::Token(token) => NODES + (token as u16),
-                $kind::Extra(extra) => EXTRAS + (extra as u16),
+                $kind::Node(node) => $crate::kinds!(@index $node, node, NODES),
+                $kind::Token(token) => NODES + $crate::kinds!(@index $token, token, TOKENS),
+                $kind::Extra(extra) => EXTRAS + $crate::kinds!(@index $extra, extra, EXTRAS_COUNT),
             };
             $crate::KindBits(raw)
         }
 
-        /// Decodes a numeric grammar kind back into `$kind`, falling back to `$unknown`.
-        #[must_use]
-        $vis fn kind_of(bits: $crate::KindBits) -> $kind {
+        /// Decodes a numeric grammar kind back into `$kind`, returning `Err(bits)` on an invalid code.
+        $vis fn kind_of(bits: $crate::KindBits) -> ::core::result::Result<$kind, $crate::KindBits> {
             const NODES: u16 = $crate::kinds!(@count $node);
             const EXTRAS: u16 = $crate::kinds!(@checked_add NODES, $crate::kinds!(@count $token));
             let number = u16::from(bits);
@@ -129,7 +239,7 @@ macro_rules! kinds {
             } else {
                 $extra::from_repr(number - EXTRAS).map($kind::Extra)
             };
-            found.unwrap_or($unknown)
+            found.ok_or(bits)
         }
 
         /// Returns the static vocabulary spelling of `kind`.
@@ -168,17 +278,18 @@ macro_rules! kinds {
             const TOTAL: u16 = $crate::kinds!(@checked_add FURTHER, FURTHER_COUNT);
             $crate::kinds!(@assert_limit TOTAL);
             let raw: u16 = match kind {
-                $kind::Node(node) => node as u16,
-                $kind::Token(token) => NODES + (token as u16),
-                $kind::Extra(extra) => EXTRAS + (extra as u16),
-                $kind::$more(further) => FURTHER + (further as u16),
+                $kind::Node(node) => $crate::kinds!(@index $node, node, NODES),
+                $kind::Token(token) => NODES + $crate::kinds!(@index $token, token, TOKENS),
+                $kind::Extra(extra) => EXTRAS + $crate::kinds!(@index $extra, extra, EXTRAS_COUNT),
+                $kind::$more(further) => {
+                    FURTHER + $crate::kinds!(@index $further, further, FURTHER_COUNT)
+                }
             };
             $crate::KindBits(raw)
         }
 
-        /// Decodes a numeric grammar kind back into `$kind`, falling back to `$unknown`.
-        #[must_use]
-        $vis fn kind_of(bits: $crate::KindBits) -> $kind {
+        /// Decodes a numeric grammar kind back into `$kind`, returning `Err(bits)` on an invalid code.
+        $vis fn kind_of(bits: $crate::KindBits) -> ::core::result::Result<$kind, $crate::KindBits> {
             const NODES: u16 = $crate::kinds!(@count $node);
             const EXTRAS: u16 = $crate::kinds!(@checked_add NODES, $crate::kinds!(@count $token));
             const FURTHER: u16 = $crate::kinds!(@checked_add EXTRAS, $crate::kinds!(@count $extra));
@@ -192,7 +303,7 @@ macro_rules! kinds {
             } else {
                 $further::from_repr(number - FURTHER).map($kind::$more)
             };
-            found.unwrap_or($unknown)
+            found.ok_or(bits)
         }
 
         /// Returns the static vocabulary spelling of `kind`.
@@ -230,15 +341,14 @@ macro_rules! kinds {
             const TOTAL: u16 = $crate::kinds!(@checked_add NODES, TOKENS);
             $crate::kinds!(@assert_limit TOTAL);
             let raw: u16 = match kind {
-                $kind::Node(node) => node as u16,
-                $kind::Token(token) => NODES + (token as u16),
+                $kind::Node(node) => $crate::kinds!(@index $node, node, NODES),
+                $kind::Token(token) => NODES + $crate::kinds!(@index $token, token, TOKENS),
             };
             $crate::KindBits(raw)
         }
 
-        /// Decodes a numeric grammar kind back into `$kind`, falling back to `$unknown`.
-        #[must_use]
-        $vis fn kind_of(bits: $crate::KindBits) -> $kind {
+        /// Decodes a numeric grammar kind back into `$kind`, returning `Err(bits)` on an invalid code.
+        $vis fn kind_of(bits: $crate::KindBits) -> ::core::result::Result<$kind, $crate::KindBits> {
             const NODES: u16 = $crate::kinds!(@count $node);
             let number = u16::from(bits);
             let found = if number < NODES {
@@ -246,7 +356,7 @@ macro_rules! kinds {
             } else {
                 $token::from_repr(number - NODES).map($kind::Token)
             };
-            found.unwrap_or($unknown)
+            found.ok_or(bits)
         }
 
         /// Returns the static vocabulary spelling of `kind`.

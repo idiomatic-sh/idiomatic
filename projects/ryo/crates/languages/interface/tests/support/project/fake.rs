@@ -15,7 +15,9 @@ use core::marker::PhantomData;
 use ryo_language::connection::concepts::manifest::interface::ManifestServicePort;
 use ryo_language::connection::concepts::manifest::types::PerFileSupport;
 use ryo_language::connection::concepts::project_rows::types::ProjectFileRows;
-use ryo_language::project::concepts::project_entry::interface::ProjectEntrySource;
+use ryo_language::project::concepts::project_entry::interface::{
+    ManifestModel, ProjectEntrySource,
+};
 use ryo_language::project::concepts::provider::interface::PerFileHandle;
 use ryo_language::project::concepts::provider::interface::PerFileServicePort as PerFileProject;
 use ryo_relations::catalog::schema::{WorkspaceMember, WorkspaceMemberRow};
@@ -51,7 +53,7 @@ pub(crate) struct MemberPairs(pub(crate) Vec<MemberPair>);
 
 ryo_language::reads! {
     FixtureMembers => WorkspaceMember, manifests(MemberPairs) |input, _symbols|
-    model pairs: &[MemberPair] = (Some(input.derived.0.as_slice())) {
+    model pairs: &[MemberPair] = (ManifestModel::Present(input.derived.0.as_slice())) {
         each (pairs.iter()) as pair {
             row {
                 workspace: value(pair.workspace),
@@ -177,7 +179,7 @@ impl PerFileProject for FixtureProject {
         );
         Ok(Resolved {
             observed_entries: request.observed_entries.as_ref().to_vec(),
-            ..Resolved::default()
+            ..Resolved::empty()
         })
     }
 }
@@ -242,18 +244,23 @@ impl ProjectUseCase for FixtureProject {
             }
             ProjectMode::MutateReceipt => {
                 return Ok(Resolved {
+                    refused: Vec::new(),
+                    unlisted: Vec::new(),
+                    consulted: Vec::new(),
                     observed_entries: vec![EntryObservation {
                         path: FilePath::from("tampered.toml".to_owned()),
                         state: ObservedEntryState::File,
                     }],
-                    ..Resolved::default()
+                    derived: MemberPairs::default(),
                 });
             }
             ProjectMode::Unlisted(path) => {
                 return Ok(Resolved {
+                    refused: Vec::new(),
                     unlisted: vec![path.clone()],
+                    consulted: Vec::new(),
                     observed_entries: request.observed_entries.as_ref().to_vec(),
-                    ..Resolved::default()
+                    derived: MemberPairs::default(),
                 });
             }
             ProjectMode::Normal => {}

@@ -13,15 +13,13 @@ use ryo_language::walk::concepts::syntax_tree::interface::{
     PreorderVisitorServicePort, PreorderWalkServicePort, SyntaxTreeServicePort,
 };
 use ryo_language::walk::concepts::syntax_tree::schema::{
-    AnnotationKind, FieldChild, FlowDemand, NodeFacts, NodeLookup, NodeOperator, OperatorTag,
+    AnnotationKind, FactBytesMatch, FieldChild, NodeFacts, NodeLookup, NodeOperator, OperatorTag,
     SemanticEdge, SiblingEdges, SyntaxToken, TokenSelection,
 };
 use ryo_language::walk::concepts::tree_consumer::interface::{
     TreeConsumerServicePort, TreeWalkServicePort as _,
 };
-use ryo_language::{
-    ByteSpan, FieldCode, Flag, KindBits, NameText, Offset, SyntaxProperty, TokenDemand,
-};
+use ryo_language::{ByteSpan, FieldCode, Flag, KindBits, NameText, Offset, SyntaxProperty};
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
@@ -89,22 +87,16 @@ impl SyntaxTreeServicePort for MiniTree {
     fn field_children(&self, node: Self::Node, field: FieldCode, out: &mut Vec<Self::Node>) {
         let base = out.len();
         self.children(node, out);
-        let mut w = base;
-        for r in base..out.len() {
-            if self.node(out[r]).field == field {
-                out[w] = out[r];
-                w += 1;
+        let mut write_idx = base;
+        for read_idx in base..out.len() {
+            if self.node(out[read_idx]).field == field {
+                out[write_idx] = out[read_idx];
+                write_idx += 1;
             }
         }
-        out.truncate(w);
+        out.truncate(write_idx);
     }
-    fn tokens(
-        &self,
-        _node: Self::Node,
-        _selection: TokenSelection,
-        _out: &mut Vec<SyntaxToken>,
-    ) {
-    }
+    fn tokens(&self, _node: Self::Node, _selection: TokenSelection, _out: &mut Vec<SyntaxToken>) {}
     fn fact(&self, _node: Self::Node, _property: SyntaxProperty) -> Result<SyntaxValue, WalkError> {
         Err(WalkError::Library)
     }
@@ -114,14 +106,55 @@ impl SyntaxTreeServicePort for MiniTree {
     fn logical_line_end(&self, offset: Offset) -> Offset {
         offset
     }
-    fn semantic_edge(
+    fn node_kind(&self, node: Self::Node) -> KindBits {
+        self.node(node).kind
+    }
+
+    fn span_tokens(
+        &self,
+        node: Self::Node,
+        _span: ByteSpan,
+        selection: TokenSelection,
+        out: &mut Vec<SyntaxToken>,
+    ) {
+        ryo_language::walk::concepts::syntax_tree::service::collect_span_tokens(
+            self, node, selection, out,
+        );
+    }
+
+    fn file_tokens(&self, selection: TokenSelection, out: &mut Vec<SyntaxToken>) {
+        ryo_language::walk::concepts::syntax_tree::service::collect_file_tokens(
+            self, selection, out,
+        );
+    }
+
+    fn absent_node_mask(
+        &self,
+    ) -> ryo_language::walk::concepts::syntax_tree::schema::AbsentNodeMask {
+        ryo_language::walk::concepts::syntax_tree::schema::AbsentNodeMask::Unsupported
+    }
+
+    fn token_kind_masks(
+        &self,
+    ) -> ryo_language::walk::concepts::syntax_tree::schema::TokenKindMasks {
+        ryo_language::walk::concepts::syntax_tree::schema::TokenKindMasks::UNSUPPORTED
+    }
+
+    fn semantic_edge(&self, _node: Self::Node, _edge: SemanticEdge) -> NodeLookup<Self::Node> {
+        NodeLookup::Absent
+    }
+
+    fn semantic_edge_with_ancestors(
         &self,
         _node: Self::Node,
         _edge: SemanticEdge,
-        _track_ancestors: Flag,
         _ancestors: &mut Vec<Self::Node>,
     ) -> NodeLookup<Self::Node> {
         NodeLookup::Absent
+    }
+
+    fn has_semantic_edge(&self, _node: Self::Node, _edge: SemanticEdge) -> Flag {
+        Flag::Lowered
     }
     fn annotation_kind(&self) -> AnnotationKind {
         AnnotationKind::Absent
@@ -140,6 +173,15 @@ impl SyntaxTreeServicePort for MiniTree {
 
     fn has_token_kind(&self, _kind: KindBits) -> Flag {
         Flag::Raised
+    }
+
+    fn with_fact_bytes<R>(
+        &self,
+        _node: Self::Node,
+        _property: SyntaxProperty,
+        _inspect: impl FnMut(&[u8]) -> R,
+    ) -> Result<FactBytesMatch<R>, WalkError> {
+        Ok(FactBytesMatch::Absent)
     }
 
     fn flow_region(&self, _entry: Self::Node) -> Result<FlowRegion, WalkError> {
@@ -166,10 +208,7 @@ impl WalkVisitorServicePort for SkipOneVisitor {
         Ok(WalkAction::Descend)
     }
     fn enter_file(&mut self, _file: NameText<'_>) -> Result<FileSelection, WalkError> {
-        Ok(FileSelection::Parse(
-            TokenDemand::NodesOnly,
-            FlowDemand::Dormant,
-        ))
+        Ok(FileSelection::Parse)
     }
     fn syntax_diagnostic(&mut self, _span: ByteSpan) {}
     type Session<'a, T: SyntaxTreeServicePort + 'a>
@@ -198,7 +237,7 @@ impl<T: SyntaxTreeServicePort> NodeVisitorServicePort<T::Node> for SkipOneSessio
         self.0.trace.borrow_mut().push((
             facts.kind.0,
             preorder_id.0,
-            ancestors.iter().map(|frame| frame.facts.kind.0).collect(),
+            ancestors.iter().map(|frame| frame.kind.0).collect(),
             sibling_kinds,
             sibling_index.0,
         ));
@@ -220,10 +259,7 @@ fn check(mut subject: impl FileWalkerServicePort, tree: &MiniTree) {
     );
     assert_eq!(
         subject.select_file("sample.rs".into()),
-        Ok(FileSelection::Parse(
-            TokenDemand::NodesOnly,
-            FlowDemand::Dormant,
-        ))
+        Ok(FileSelection::Parse)
     );
     assert_eq!(drive(&mut subject, tree), Ok(()));
 }
@@ -249,7 +285,7 @@ fn skip_subtree_never_requests_skipped_children_and_preserves_siblings() {
     );
     let tree = MiniTree {
         children_calls: Rc::clone(&children_calls),
-        flow: FlowRegion::default(),
+        flow: FlowRegion::empty(),
     };
     check(subject, &tree);
     assert_eq!(

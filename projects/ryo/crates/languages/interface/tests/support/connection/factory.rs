@@ -1,5 +1,6 @@
 //! Two concrete walk providers used by the mixed registration fixtures.
 use instrumentation::Off;
+use ryo_language::TextCarriage;
 use ryo_language::author::concepts::symbol_table::types::Symbols;
 use ryo_language::author::types::SourcePath;
 use ryo_language::connection::concepts::source_words::types::SourceWords;
@@ -17,7 +18,6 @@ use ryo_language::connection::errors::WalkError;
 use ryo_language::connection::types::{
     Coverage, FileRelation, FillDemand, ProjectUse, Recognition, RenderSupport, VisitRequest,
 };
-use ryo_language::TextCarriage;
 use ryo_relations::catalog::types::{Expansions, Relation};
 use ryo_relations::cells::interface::CellsServicePort as Cells;
 use ryo_relations::terms::types::UnknownName;

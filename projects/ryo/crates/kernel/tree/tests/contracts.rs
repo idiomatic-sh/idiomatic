@@ -13,7 +13,7 @@ pub(crate) fn trees<I>(kit: I) -> impl TreesServicePort
 where
     I: Instruments,
 {
-    let indexes = ryo_table::row_lookup::factory::new(kit.clone(), IndexSpare::default());
+    let indexes = ryo_table::row_lookup::factory::new(kit.clone(), IndexSpare::empty());
     let lookup = ryo_tree::tree_lookup::factory::new(
         kit.clone(),
         indexes,

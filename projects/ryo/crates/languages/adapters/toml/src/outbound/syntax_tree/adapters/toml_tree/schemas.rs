@@ -1,6 +1,6 @@
 //! Pure TOML span conversion, classification, storage reset, and canonical key helpers.
 
-use super::constants::{ARENA_RETAIN_NODES, ARENA_RETAIN_TEXT_BYTES, ARENA_RETAIN_TOKENS};
+use super::constants::{ARENA_RETAIN_NODES, ARENA_RETAIN_TEXT_BYTES};
 use super::types::{
     AstNode, IntegerRadixKind, NodeDetail, NodeLink, SourceText, StringForm, TextSlice, TomlNodeId,
     TomlTreeArena, TomlTreeStorage,
@@ -127,9 +127,10 @@ pub(super) fn reset_storage(storage: &mut TomlTreeStorage) {
     storage.arena.nodes.clear();
     storage.arena.nodes.shrink_to(ARENA_RETAIN_NODES);
     storage.arena.decoded_text.clear();
-    storage.arena.decoded_text.shrink_to(ARENA_RETAIN_TEXT_BYTES);
-    storage.arena.tokens.clear();
-    storage.arena.tokens.shrink_to(ARENA_RETAIN_TOKENS);
+    storage
+        .arena
+        .decoded_text
+        .shrink_to(ARENA_RETAIN_TEXT_BYTES);
     storage.errors.clear();
     storage.errors.shrink_to(64_usize);
     storage.decode_buf.clear();
@@ -186,13 +187,19 @@ pub(super) fn push_canonical_segment(segment: &str, out: &mut String) {
 
 /// Format a `Key` node's segments into a canonical dotted key string.
 pub(super) fn format_key(arena: &TomlTreeArena, key_id: TomlNodeId, out: &mut String) {
-    let Some(key_node) = arena.nodes.get(usize::try_from(key_id.0).unwrap_or(0_usize)) else {
+    let Some(key_node) = arena
+        .nodes
+        .get(usize::try_from(key_id.0).unwrap_or(0_usize))
+    else {
         return;
     };
     let mut cursor = key_node.first_child;
     let mut first = true;
     while let NodeLink::Node(seg_id) = cursor {
-        let Some(seg) = arena.nodes.get(usize::try_from(seg_id.0).unwrap_or(0_usize)) else {
+        let Some(seg) = arena
+            .nodes
+            .get(usize::try_from(seg_id.0).unwrap_or(0_usize))
+        else {
             break;
         };
         if !first {

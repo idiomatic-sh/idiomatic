@@ -13,7 +13,7 @@ fn clearing_removes_representatives_and_words() {
     check(&super::factory::new(Off, keys::factory::new(Off)));
 }
 fn check(service: &impl ShapesServicePort) {
-    let mut index = ShapeIndex(OnceCell::from(RetainedKeyIndex::default()));
+    let mut index = ShapeIndex(OnceCell::from(RetainedKeyIndex::empty()));
     let at = Position::from(0_u32);
     let held = index.0.get_mut().expect("initialized");
     held.classes.push(KeyAssignment::Assigned(at));
@@ -26,7 +26,7 @@ fn check(service: &impl ShapesServicePort) {
     assert_eq!(service.child_class(&key, at), ShapeClass::Class(at));
     service.clear_shapes(&mut index);
     assert!(index.0.get().is_none());
-    let empty = RetainedKeyIndex::default();
+    let empty = RetainedKeyIndex::empty();
     assert_eq!(
         service.shape_class_at(&ShapeClasses(&empty), at),
         ShapeClass::Unclassed

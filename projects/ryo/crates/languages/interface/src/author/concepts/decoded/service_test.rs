@@ -19,7 +19,7 @@ fn spelled(written: &str) -> String {
     let Ok(value) = written.parse::<f64>() else {
         panic!("test fixture writes a valid binary64 value");
     };
-    let mut buffer = FloatBuffer::default();
+    let mut buffer = FloatBuffer::empty();
     <&str>::from(
         super::factory::new(Off).binary64_text(FloatBits::from(value.to_bits()), &mut buffer),
     )
@@ -69,7 +69,7 @@ fn a_decoded_token_keeps_the_text_its_library_read_and_a_plain_one_has_none() {
 }
 
 fn check(service: &impl DecodedServicePort) {
-    let mut buffer = FloatBuffer::default();
+    let mut buffer = FloatBuffer::empty();
     let bits = FloatBits::from((-0.0_f64).to_bits());
     assert_eq!(
         service.binary64_text(bits, &mut buffer),
@@ -79,7 +79,7 @@ fn check(service: &impl DecodedServicePort) {
         service.exact_digits(NameText::from("15"), decoded("1.5")),
         Flag::Raised
     );
-    let (mut elements, mut symbols) = (Elements::default(), Symbols::default());
+    let (mut elements, mut symbols) = (Elements::empty(), Symbols::empty());
     let mut builder = author_fixture::writer(Off).table_builder(
         &mut elements,
         &mut symbols,
@@ -106,7 +106,7 @@ fn check(service: &impl DecodedServicePort) {
     author_fixture::writer(Off).leave_node(&mut builder, Offset::from(10_u32));
 
     assert_eq!(
-        service.property_at(&elements, Position::from(1_u32), PropertyId::default()),
+        service.property_at(&elements, Position::from(1_u32), PropertyId::from(0_u16)),
         DecodedText::Text(NameText::from("A")),
     );
     assert_eq!(
@@ -352,7 +352,7 @@ fn removing_leading_zeros_preserves_zero_in_each_radix() {
 fn binary64_writer_preserves_negative_zero_and_reuses_the_worker_and_buffer() {
     let kit = LeafLog::default();
     let writer = super::factory::new(kit.clone());
-    let mut buffer = FloatBuffer::default();
+    let mut buffer = FloatBuffer::empty();
     for (value, expected) in [
         (123.125_f64, "123.125"),
         (-0.0_f64, "-0.0"),

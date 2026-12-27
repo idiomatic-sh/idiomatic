@@ -1,7 +1,7 @@
 //! TypeScript type, signature, and declaration child-emission helpers.
 
 use super::super::types::ChildCollector;
-use super::child_emit;
+use super::child_emit::{self, NodeSink};
 use crate::domain::fields::types::Field;
 use oxc_ast::ast::{
     TSEnumBody, TSEnumMember, TSEnumMemberName, TSImportEqualsDeclaration, TSImportType,
@@ -15,52 +15,57 @@ use oxc_ast::{AstKind, match_ts_type};
 use ryo_language::Offset;
 
 /// Push a `TSType` child (unwrapping transparent parenthesized / `JSDoc` wrappers).
-pub(super) fn push_ts_type<'ast>(
-    out: &mut ChildCollector<'_, 'ast>,
-    ty: &'ast TSType<'ast>,
+pub(super) fn push_ts_type<'ast, S>(
+    out: &mut ChildCollector<'_, S>,
+    mut ty: &'ast TSType<'ast>,
     field: Field,
     len: Offset,
-) {
-    match ty {
-        TSType::TSParenthesizedType(inner) => push_ts_type(out, &inner.type_annotation, field, len),
-        TSType::JSDocNullableType(inner) => push_ts_type(out, &inner.type_annotation, field, len),
-        TSType::JSDocNonNullableType(inner) => {
-            push_ts_type(out, &inner.type_annotation, field, len);
+) where
+    S: NodeSink<'ast>,
+{
+    loop {
+        match ty {
+            TSType::TSParenthesizedType(inner) => ty = &inner.type_annotation,
+            TSType::JSDocNullableType(inner) => ty = &inner.type_annotation,
+            TSType::JSDocNonNullableType(inner) => ty = &inner.type_annotation,
+            TSType::JSDocUnknownType(_) => return,
+            TSType::TSAnyKeyword(_)
+            | TSType::TSBigIntKeyword(_)
+            | TSType::TSBooleanKeyword(_)
+            | TSType::TSIntrinsicKeyword(_)
+            | TSType::TSNeverKeyword(_)
+            | TSType::TSNullKeyword(_)
+            | TSType::TSNumberKeyword(_)
+            | TSType::TSObjectKeyword(_)
+            | TSType::TSStringKeyword(_)
+            | TSType::TSSymbolKeyword(_)
+            | TSType::TSUndefinedKeyword(_)
+            | TSType::TSUnknownKeyword(_)
+            | TSType::TSVoidKeyword(_)
+            | TSType::TSArrayType(_)
+            | TSType::TSConditionalType(_)
+            | TSType::TSConstructorType(_)
+            | TSType::TSFunctionType(_)
+            | TSType::TSImportType(_)
+            | TSType::TSIndexedAccessType(_)
+            | TSType::TSInferType(_)
+            | TSType::TSIntersectionType(_)
+            | TSType::TSLiteralType(_)
+            | TSType::TSMappedType(_)
+            | TSType::TSNamedTupleMember(_)
+            | TSType::TSTemplateLiteralType(_)
+            | TSType::TSThisType(_)
+            | TSType::TSTupleType(_)
+            | TSType::TSTypeLiteral(_)
+            | TSType::TSTypeOperatorType(_)
+            | TSType::TSTypePredicate(_)
+            | TSType::TSTypeQuery(_)
+            | TSType::TSTypeReference(_)
+            | TSType::TSUnionType(_) => {
+                child_emit::push_native(out, ts_type_kind(ty), field, len);
+                return;
+            }
         }
-        TSType::JSDocUnknownType(_) => {}
-        TSType::TSAnyKeyword(_)
-        | TSType::TSBigIntKeyword(_)
-        | TSType::TSBooleanKeyword(_)
-        | TSType::TSIntrinsicKeyword(_)
-        | TSType::TSNeverKeyword(_)
-        | TSType::TSNullKeyword(_)
-        | TSType::TSNumberKeyword(_)
-        | TSType::TSObjectKeyword(_)
-        | TSType::TSStringKeyword(_)
-        | TSType::TSSymbolKeyword(_)
-        | TSType::TSUndefinedKeyword(_)
-        | TSType::TSUnknownKeyword(_)
-        | TSType::TSVoidKeyword(_)
-        | TSType::TSArrayType(_)
-        | TSType::TSConditionalType(_)
-        | TSType::TSConstructorType(_)
-        | TSType::TSFunctionType(_)
-        | TSType::TSImportType(_)
-        | TSType::TSIndexedAccessType(_)
-        | TSType::TSInferType(_)
-        | TSType::TSIntersectionType(_)
-        | TSType::TSLiteralType(_)
-        | TSType::TSMappedType(_)
-        | TSType::TSNamedTupleMember(_)
-        | TSType::TSTemplateLiteralType(_)
-        | TSType::TSThisType(_)
-        | TSType::TSTupleType(_)
-        | TSType::TSTypeLiteral(_)
-        | TSType::TSTypeOperatorType(_)
-        | TSType::TSTypePredicate(_)
-        | TSType::TSTypeQuery(_)
-        | TSType::TSTypeReference(_)
-        | TSType::TSUnionType(_) => child_emit::push_native(out, ts_type_kind(ty), field, len),
     }
 }
 
@@ -108,12 +113,14 @@ fn ts_type_kind<'ast>(ty: &'ast TSType<'ast>) -> AstKind<'ast> {
 }
 
 /// Push a `TSTypeName` child.
-pub(super) fn push_ts_name<'ast>(
-    out: &mut ChildCollector<'_, 'ast>,
+pub(super) fn push_ts_name<'ast, S>(
+    out: &mut ChildCollector<'_, S>,
     name: &'ast TSTypeName<'ast>,
     field: Field,
     len: Offset,
-) {
+) where
+    S: NodeSink<'ast>,
+{
     let kind = match name {
         TSTypeName::IdentifierReference(item) => AstKind::IdentifierReference(item),
         TSTypeName::QualifiedName(item) => AstKind::TSQualifiedName(item),
@@ -123,12 +130,14 @@ pub(super) fn push_ts_name<'ast>(
 }
 
 /// Push a `TSSignature` child.
-fn push_ts_sig<'ast>(
-    out: &mut ChildCollector<'_, 'ast>,
+fn push_ts_sig<'ast, S>(
+    out: &mut ChildCollector<'_, S>,
     sig: &'ast TSSignature<'ast>,
     field: Field,
     len: Offset,
-) {
+) where
+    S: NodeSink<'ast>,
+{
     let kind = match sig {
         TSSignature::TSIndexSignature(item) => AstKind::TSIndexSignature(item),
         TSSignature::TSPropertySignature(item) => AstKind::TSPropertySignature(item),
@@ -142,12 +151,14 @@ fn push_ts_sig<'ast>(
 }
 
 /// Push a `TSTupleElement` child.
-pub(super) fn push_tuple_el<'ast>(
-    out: &mut ChildCollector<'_, 'ast>,
+pub(super) fn push_tuple_el<'ast, S>(
+    out: &mut ChildCollector<'_, S>,
     elem: &'ast TSTupleElement<'ast>,
     field: Field,
     len: Offset,
-) {
+) where
+    S: NodeSink<'ast>,
+{
     match elem {
         TSTupleElement::TSOptionalType(item) => {
             child_emit::push_native(out, AstKind::TSOptionalType(item), field, len);
@@ -160,12 +171,14 @@ pub(super) fn push_tuple_el<'ast>(
 }
 
 /// Push a `TSImportTypeQualifier` child.
-pub(super) fn push_import_qual<'ast>(
-    out: &mut ChildCollector<'_, 'ast>,
+pub(super) fn push_import_qual<'ast, S>(
+    out: &mut ChildCollector<'_, S>,
     qual: &'ast TSImportTypeQualifier<'ast>,
     field: Field,
     len: Offset,
-) {
+) where
+    S: NodeSink<'ast>,
+{
     match qual {
         TSImportTypeQualifier::Identifier(ident) => {
             child_emit::push_native(out, AstKind::IdentifierName(ident), field, len);
@@ -177,11 +190,13 @@ pub(super) fn push_import_qual<'ast>(
 }
 
 /// Push children of a `TSLiteralType`.
-pub(super) fn push_ts_literal<'ast>(
-    out: &mut ChildCollector<'_, 'ast>,
+pub(super) fn push_ts_literal<'ast, S>(
+    out: &mut ChildCollector<'_, S>,
     lit: &'ast TSLiteralType<'ast>,
     len: Offset,
-) {
+) where
+    S: NodeSink<'ast>,
+{
     let child = match &lit.literal {
         TSLiteral::BooleanLiteral(item) => AstKind::BooleanLiteral(item),
         TSLiteral::NumericLiteral(item) => AstKind::NumericLiteral(item),
@@ -194,11 +209,13 @@ pub(super) fn push_ts_literal<'ast>(
 }
 
 /// Push children of a `TSModuleDeclaration`.
-pub(super) fn push_ts_module<'ast>(
-    out: &mut ChildCollector<'_, 'ast>,
+pub(super) fn push_ts_module<'ast, S>(
+    out: &mut ChildCollector<'_, S>,
     decl: &'ast TSModuleDeclaration<'ast>,
     len: Offset,
-) {
+) where
+    S: NodeSink<'ast>,
+{
     match &decl.id {
         TSModuleDeclarationName::Identifier(ident) => {
             child_emit::push_native(out, AstKind::BindingIdentifier(ident), Field::Id, len);
@@ -220,11 +237,13 @@ pub(super) fn push_ts_module<'ast>(
 }
 
 /// Push children of a `TSImportEqualsDeclaration`.
-pub(super) fn push_ts_import_equals<'ast>(
-    out: &mut ChildCollector<'_, 'ast>,
+pub(super) fn push_ts_import_equals<'ast, S>(
+    out: &mut ChildCollector<'_, S>,
     decl: &'ast TSImportEqualsDeclaration<'ast>,
     len: Offset,
-) {
+) where
+    S: NodeSink<'ast>,
+{
     child_emit::push_native(out, AstKind::BindingIdentifier(&decl.id), Field::Id, len);
     let target = match &decl.module_reference {
         TSModuleReference::ExternalModuleReference(ext) => AstKind::TSExternalModuleReference(ext),
@@ -235,11 +254,13 @@ pub(super) fn push_ts_import_equals<'ast>(
 }
 
 /// Push children of a `TSEnumMember`.
-pub(super) fn push_ts_enum_member<'ast>(
-    out: &mut ChildCollector<'_, 'ast>,
+pub(super) fn push_ts_enum_member<'ast, S>(
+    out: &mut ChildCollector<'_, S>,
     member: &'ast TSEnumMember<'ast>,
     len: Offset,
-) {
+) where
+    S: NodeSink<'ast>,
+{
     let key = match &member.id {
         TSEnumMemberName::Identifier(ident) => AstKind::IdentifierName(ident),
         TSEnumMemberName::String(lit) | TSEnumMemberName::ComputedString(lit) => {
@@ -254,11 +275,13 @@ pub(super) fn push_ts_enum_member<'ast>(
 }
 
 /// Push children of a `TSTypeQuery`.
-pub(super) fn push_ts_type_query<'ast>(
-    out: &mut ChildCollector<'_, 'ast>,
+pub(super) fn push_ts_type_query<'ast, S>(
+    out: &mut ChildCollector<'_, S>,
     query: &'ast TSTypeQuery<'ast>,
     len: Offset,
-) {
+) where
+    S: NodeSink<'ast>,
+{
     if let TSTypeQueryExprName::TSImportType(imp) = &query.expr_name {
         child_emit::push_native(out, AstKind::TSImportType(imp), Field::ExprName, len);
     } else if let Some(name) = query.expr_name.as_ts_type_name() {
@@ -277,11 +300,13 @@ pub(super) fn push_ts_type_query<'ast>(
 }
 
 /// Push children of a `TSTemplateLiteralType`.
-pub(super) fn push_ts_template_type<'ast>(
-    out: &mut ChildCollector<'_, 'ast>,
+pub(super) fn push_ts_template_type<'ast, S>(
+    out: &mut ChildCollector<'_, S>,
     tpl: &'ast TSTemplateLiteralType<'ast>,
     len: Offset,
-) {
+) where
+    S: NodeSink<'ast>,
+{
     let mut types = tpl.types.iter();
     for quasi in &tpl.quasis {
         child_emit::push_native(out, AstKind::TemplateElement(quasi), Field::Quasis, len);
@@ -292,11 +317,13 @@ pub(super) fn push_ts_template_type<'ast>(
 }
 
 /// Push children of a `TSInterfaceDeclaration`.
-pub(super) fn push_ts_interface<'ast>(
-    out: &mut ChildCollector<'_, 'ast>,
+pub(super) fn push_ts_interface<'ast, S>(
+    out: &mut ChildCollector<'_, S>,
     decl: &'ast TSInterfaceDeclaration<'ast>,
     len: Offset,
-) {
+) where
+    S: NodeSink<'ast>,
+{
     child_emit::push_native(out, AstKind::BindingIdentifier(&decl.id), Field::Id, len);
     if let Some(params) = decl.type_parameters.as_deref() {
         child_emit::push_native(
@@ -313,11 +340,13 @@ pub(super) fn push_ts_interface<'ast>(
 }
 
 /// Push children of a `TSImportType`.
-pub(super) fn push_ts_import_type<'ast>(
-    out: &mut ChildCollector<'_, 'ast>,
+pub(super) fn push_ts_import_type<'ast, S>(
+    out: &mut ChildCollector<'_, S>,
     imp: &'ast TSImportType<'ast>,
     len: Offset,
-) {
+) where
+    S: NodeSink<'ast>,
+{
     child_emit::push_native(out, AstKind::StringLiteral(&imp.source), Field::Source, len);
     if let Some(opts) = imp.options.as_deref() {
         child_emit::push_native(out, AstKind::ObjectExpression(opts), Field::Options, len);
@@ -336,11 +365,13 @@ pub(super) fn push_ts_import_type<'ast>(
 }
 
 /// Push children of a `TSTypePredicate`.
-pub(super) fn push_ts_predicate<'ast>(
-    out: &mut ChildCollector<'_, 'ast>,
+pub(super) fn push_ts_predicate<'ast, S>(
+    out: &mut ChildCollector<'_, S>,
     pred: &'ast TSTypePredicate<'ast>,
     len: Offset,
-) {
+) where
+    S: NodeSink<'ast>,
+{
     let param = match &pred.parameter_name {
         TSTypePredicateName::Identifier(ident) => AstKind::IdentifierName(ident),
         TSTypePredicateName::This(this_ty) => AstKind::TSThisType(this_ty),
@@ -357,11 +388,13 @@ pub(super) fn push_ts_predicate<'ast>(
 }
 
 /// Push children of a `TSIndexSignature`.
-pub(super) fn push_ts_index_sig<'ast>(
-    out: &mut ChildCollector<'_, 'ast>,
+pub(super) fn push_ts_index_sig<'ast, S>(
+    out: &mut ChildCollector<'_, S>,
     sig: &'ast TSIndexSignature<'ast>,
     len: Offset,
-) {
+) where
+    S: NodeSink<'ast>,
+{
     for param in &sig.parameters {
         child_emit::push_native(
             out,
@@ -379,57 +412,67 @@ pub(super) fn push_ts_index_sig<'ast>(
 }
 
 /// Push a slice of `TSType`s in one field.
-pub(super) fn push_ts_types<'ast>(
-    out: &mut ChildCollector<'_, 'ast>,
+pub(super) fn push_ts_types<'ast, S>(
+    out: &mut ChildCollector<'_, S>,
     types: &'ast [TSType<'ast>],
     field: Field,
     len: Offset,
-) {
+) where
+    S: NodeSink<'ast>,
+{
     for ty in types {
         push_ts_type(out, ty, field, len);
     }
 }
 
 /// Push a slice of `TSSignature`s in one field.
-pub(super) fn push_ts_sigs<'ast>(
-    out: &mut ChildCollector<'_, 'ast>,
+pub(super) fn push_ts_sigs<'ast, S>(
+    out: &mut ChildCollector<'_, S>,
     sigs: &'ast [TSSignature<'ast>],
     field: Field,
     len: Offset,
-) {
+) where
+    S: NodeSink<'ast>,
+{
     for sig in sigs {
         push_ts_sig(out, sig, field, len);
     }
 }
 
 /// Push children of a `TSEnumBody`.
-pub(super) fn push_ts_enum_body<'ast>(
-    out: &mut ChildCollector<'_, 'ast>,
+pub(super) fn push_ts_enum_body<'ast, S>(
+    out: &mut ChildCollector<'_, S>,
     body: &'ast TSEnumBody<'ast>,
     len: Offset,
-) {
+) where
+    S: NodeSink<'ast>,
+{
     for member in &body.members {
         child_emit::push_native(out, AstKind::TSEnumMember(member), Field::Members, len);
     }
 }
 
 /// Push children of a `TSTupleType`.
-pub(super) fn push_ts_tuple<'ast>(
-    out: &mut ChildCollector<'_, 'ast>,
+pub(super) fn push_ts_tuple<'ast, S>(
+    out: &mut ChildCollector<'_, S>,
     tuple: &'ast TSTupleType<'ast>,
     len: Offset,
-) {
+) where
+    S: NodeSink<'ast>,
+{
     for elem in &tuple.element_types {
         push_tuple_el(out, elem, Field::ElementTypes, len);
     }
 }
 
 /// Push children of a `TSTypeParameterDeclaration`.
-pub(super) fn push_ts_type_params<'ast>(
-    out: &mut ChildCollector<'_, 'ast>,
+pub(super) fn push_ts_type_params<'ast, S>(
+    out: &mut ChildCollector<'_, S>,
     decl: &'ast TSTypeParameterDeclaration<'ast>,
     len: Offset,
-) {
+) where
+    S: NodeSink<'ast>,
+{
     for param in &decl.params {
         child_emit::push_native(out, AstKind::TSTypeParameter(param), Field::Params, len);
     }

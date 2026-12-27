@@ -22,7 +22,7 @@ emit n suppress comments("lightness-notation") from "css/stylelint/stylelint-dir
 match n: token "number-token" {
     parent f: "function" {
         ancestor "declaration",
-        has kw: token "ident-token" {
+        first has kw: token "ident-token" {
             prior token "function-token"
         },
         has colorfn: "function" {

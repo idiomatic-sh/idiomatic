@@ -16,19 +16,20 @@ use ryo_language::walk::concepts::syntax_tree::interface::{
     PreorderVisitorServicePort, PreorderWalkServicePort, SyntaxTreeServicePort,
 };
 use ryo_language::walk::concepts::syntax_tree::schema::{
-    AnnotationKind, FieldChild, FlowDemand, NodeFacts, NodeLookup, NodeOperator, OperatorTag,
+    AnnotationKind, FactBytesMatch, FieldChild, NodeFacts, NodeLookup, NodeOperator, OperatorTag,
     SemanticEdge, SiblingEdges, SyntaxToken, TokenSelection,
 };
 use ryo_language::walk::concepts::syntax_tree_provider::interface::{
-    SyntaxTreeProviderServicePort, SyntaxTreeSessionServicePort,
+    ProviderCapabilities, RawNameNormalization, SyntaxTreeProviderServicePort,
+    SyntaxTreeSessionServicePort,
 };
 use ryo_language::walk::concepts::tree_consumer::interface::{
     TreeConsumerServicePort, TreeWalkServicePort as _,
 };
 use ryo_language::{
     ByteSpan, FieldCode, Flag, KindBits, NameText, Offset, SyntaxAcceptance, SyntaxProperty,
-    TokenDemand,
 };
+use ryo_relations::description::types::{MultiValuedFields, SyntaxPropertyMask};
 use std::cell::Cell;
 use std::rc::Rc;
 
@@ -97,13 +98,7 @@ impl SyntaxTreeServicePort for UnitTree {
             out.push(1);
         }
     }
-    fn tokens(
-        &self,
-        _node: Self::Node,
-        _selection: TokenSelection,
-        _out: &mut Vec<SyntaxToken>,
-    ) {
-    }
+    fn tokens(&self, _node: Self::Node, _selection: TokenSelection, _out: &mut Vec<SyntaxToken>) {}
     fn fact(&self, _node: Self::Node, _property: SyntaxProperty) -> Result<SyntaxValue, WalkError> {
         Err(WalkError::Library)
     }
@@ -113,14 +108,55 @@ impl SyntaxTreeServicePort for UnitTree {
     fn logical_line_end(&self, offset: Offset) -> Offset {
         offset
     }
-    fn semantic_edge(
+    fn node_kind(&self, node: Self::Node) -> KindBits {
+        self.node(node).kind
+    }
+
+    fn span_tokens(
+        &self,
+        node: Self::Node,
+        _span: ByteSpan,
+        selection: TokenSelection,
+        out: &mut Vec<SyntaxToken>,
+    ) {
+        ryo_language::walk::concepts::syntax_tree::service::collect_span_tokens(
+            self, node, selection, out,
+        );
+    }
+
+    fn file_tokens(&self, selection: TokenSelection, out: &mut Vec<SyntaxToken>) {
+        ryo_language::walk::concepts::syntax_tree::service::collect_file_tokens(
+            self, selection, out,
+        );
+    }
+
+    fn absent_node_mask(
+        &self,
+    ) -> ryo_language::walk::concepts::syntax_tree::schema::AbsentNodeMask {
+        ryo_language::walk::concepts::syntax_tree::schema::AbsentNodeMask::Unsupported
+    }
+
+    fn token_kind_masks(
+        &self,
+    ) -> ryo_language::walk::concepts::syntax_tree::schema::TokenKindMasks {
+        ryo_language::walk::concepts::syntax_tree::schema::TokenKindMasks::UNSUPPORTED
+    }
+
+    fn semantic_edge(&self, _node: Self::Node, _edge: SemanticEdge) -> NodeLookup<Self::Node> {
+        NodeLookup::Absent
+    }
+
+    fn semantic_edge_with_ancestors(
         &self,
         _node: Self::Node,
         _edge: SemanticEdge,
-        _track_ancestors: Flag,
         _ancestors: &mut Vec<Self::Node>,
     ) -> NodeLookup<Self::Node> {
         NodeLookup::Absent
+    }
+
+    fn has_semantic_edge(&self, _node: Self::Node, _edge: SemanticEdge) -> Flag {
+        Flag::Lowered
     }
     fn annotation_kind(&self) -> AnnotationKind {
         AnnotationKind::Absent
@@ -141,6 +177,15 @@ impl SyntaxTreeServicePort for UnitTree {
         Flag::Raised
     }
 
+    fn with_fact_bytes<R>(
+        &self,
+        _node: Self::Node,
+        _property: SyntaxProperty,
+        _inspect: impl FnMut(&[u8]) -> R,
+    ) -> Result<FactBytesMatch<R>, WalkError> {
+        Ok(FactBytesMatch::Absent)
+    }
+
     fn flow_region(&self, _entry: Self::Node) -> Result<FlowRegion, WalkError> {
         Ok(self.flow.clone())
     }
@@ -152,8 +197,19 @@ struct UnitSession<'a, C>(&'a UnitProvider, &'a mut C);
 impl SyntaxTreeProviderServicePort for UnitProvider {
     type Storage = ();
     fn storage(&self) -> Self::Storage {}
+    fn provider_identity(&self) -> String {
+        String::from("direct-walk-unit-provider")
+    }
     fn grammar(&self) -> WalkVocabulary {
-        WalkVocabulary::default()
+        WalkVocabulary::empty()
+    }
+    fn capabilities(&self) -> ProviderCapabilities {
+        ProviderCapabilities {
+            supported_properties: SyntaxPropertyMask::ALL,
+            token_properties: SyntaxPropertyMask::ALL,
+            static_name_raw_bytes: RawNameNormalization::Normalized,
+            multi_valued_fields: MultiValuedFields::EMPTY,
+        }
     }
     type Session<'a, C: TreeConsumerServicePort + 'a>
         = UnitSession<'a, C>
@@ -172,12 +228,10 @@ impl<C: TreeConsumerServicePort> SyntaxTreeSessionServicePort for UnitSession<'_
         &mut self,
         _file: NameText<'_>,
         _source: ByteSlice<'_>,
-        _demand: TokenDemand,
-        _flow: FlowDemand,
     ) -> Result<SyntaxAcceptance, WalkError> {
         self.0.0.set(self.0.0.get() + 1);
         let tree = UnitTree {
-            flow: FlowRegion::default(),
+            flow: FlowRegion::empty(),
         };
         C::Walk::from((&mut *self.1, &tree)).run()?;
         Ok(SyntaxAcceptance::Accepted)
@@ -269,7 +323,7 @@ fn parse_selection_opens_tree_and_visits_all_productions() {
     let visited = Rc::new(Cell::new(0));
     let walker = file_walker::factory::new(
         UnitVisitor {
-            selection: FileSelection::Parse(TokenDemand::NodesOnly, FlowDemand::Dormant),
+            selection: FileSelection::Parse,
             visited: Rc::clone(&visited),
         },
         Off,

@@ -8,7 +8,7 @@ use crate::domain::nodes::types::Node;
 use crate::domain::tokens::types::Token;
 use ryo_language::author::types::FixedNames;
 use ryo_language::connection::concepts::vocabulary::types::WalkVocabulary;
-use ryo_language::{GrammarClosure, Instruments};
+use ryo_language::{GrammarClosure, Instruments, PointName};
 use strum::IntoEnumIterator as _;
 
 ryo_language::kinds!(@names pub(super), types);
@@ -34,14 +34,15 @@ impl<I: Instruments, F: FieldsServicePort> SyntaxService<I, F> {
 
 impl<I: Instruments, F: FieldsServicePort> SyntaxServicePort for SyntaxService<I, F> {
     fn vocabulary(&self) -> WalkVocabulary {
-        WalkVocabulary {
-            grammar: grammar(),
-            roots: vec![<&str>::from(Node::SourceFile).into()],
-            node_kinds: usize::from(ryo_language::kinds!(@count Node)).into(),
-            kinds: kind_names(&self.instruments),
-            fields: self.fields.names(),
-            fixed: FixedNames(Vec::new()),
-        }
+        self.instruments
+            .measure_leaf(PointName::from(module_path!()), || WalkVocabulary {
+                grammar: grammar(),
+                roots: vec![<&str>::from(Node::SourceFile).into()],
+                node_kinds: usize::from(ryo_language::kinds!(@count Node)).into(),
+                kinds: kind_names(&self.instruments),
+                fields: self.fields.names(),
+                fixed: FixedNames(Vec::new()),
+            })
     }
 }
 

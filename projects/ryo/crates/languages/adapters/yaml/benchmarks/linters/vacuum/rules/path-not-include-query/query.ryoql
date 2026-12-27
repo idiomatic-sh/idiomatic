@@ -1,6 +1,11 @@
 match pair: "block-mapping-pair" | "flow-pair" {
     key: k: "flow-node" | "block-node",
-    parent m: "block-mapping" | "flow-mapping"
-} where m.qualified_name matches "^/paths$"
-  and k.string_decoded matches "\?";
+    parent m: "block-mapping" | "flow-mapping" {
+        parent "block-node" | "flow-node" {
+            parent paths_p: "block-mapping-pair" | "flow-pair" {
+                parent "block-mapping" | "flow-mapping" { parent "block-node" | "flow-node" { parent "document" } }
+            } where paths_p.static_name = "paths"
+        }
+    }
+} where k.string_decoded matches "\?";
 emit k;

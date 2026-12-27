@@ -17,8 +17,8 @@ use ryo_language::walk::concepts::syntax_tree::interface::{
     PreorderVisitorServicePort, PreorderWalkServicePort as _, SyntaxTreeServicePort,
 };
 use ryo_language::walk::concepts::syntax_tree::schema::{
-    FieldChild, FlowDemand, NodeFacts, NodeInterest, NodeLookup, NodeOperator, SemanticEdge,
-    SiblingEdges, WalkDecision,
+    FieldChild, NodeFacts, NodeInterest, NodeLookup, NodeOperator, SemanticEdge, SiblingEdges,
+    WalkDecision,
 };
 use ryo_language::walk::concepts::syntax_tree_provider::interface::SyntaxTreeSessionServicePort as _;
 use ryo_language::walk::concepts::tree_consumer::interface::{
@@ -26,7 +26,7 @@ use ryo_language::walk::concepts::tree_consumer::interface::{
 };
 use ryo_language::{
     ByteSpan, FieldCode, Flag, Instruments, KindBits, MeasurementCount, NameText, Offset,
-    OutcomeName, PointName, SyntaxAcceptance, SyntaxProperty, TokenDemand,
+    OutcomeName, PointName, SyntaxAcceptance, SyntaxProperty,
 };
 use std::sync::{Arc, Mutex};
 
@@ -56,29 +56,31 @@ fn open_outbound<P, C>(
     storage: &mut P::Storage,
     file: NameText<'_>,
     source: ByteSlice<'_>,
-    demand: TokenDemand,
 ) -> Result<SyntaxAcceptance, WalkError>
 where
     P: SyntaxTreeOutboundPort,
     C: TreeConsumerServicePort,
 {
     let mut session = P::Session::from((adapter, consumer, storage));
-    session.open_tree(file, source, demand, FlowDemand::Dormant)
+    session.open_tree(file, source)
 }
 
-/// Preorder visitor checking balanced enter/leave, leaf fast path, and `SkipSubtree`.
-#[derive(Default)]
+/// Preorder visitor checking balanced enter/leave, `enter_ancestor`, leaf fast path, and `SkipSubtree`.
 struct BalanceVisitor {
     enters: usize,
+    ancestor_enters: usize,
     leaves: usize,
     leaf_visits: usize,
     skip_kind: KindBits,
+    ancestor_kind: KindBits,
 }
 
 impl<N: Copy + Eq> PreorderVisitorServicePort<N> for BalanceVisitor {
     fn interest(&self, kind: KindBits) -> NodeInterest {
         if kind == self.skip_kind {
             NodeInterest::SkipSubtree
+        } else if kind == self.ancestor_kind {
+            NodeInterest::AncestorsOnly
         } else {
             NodeInterest::Visit
         }
@@ -86,6 +88,11 @@ impl<N: Copy + Eq> PreorderVisitorServicePort<N> for BalanceVisitor {
 
     fn enter(&mut self, _node: N, _facts: NodeFacts) -> Result<WalkDecision, WalkError> {
         self.enters += 1;
+        Ok(WalkDecision::Descend)
+    }
+
+    fn enter_ancestor(&mut self, _node: N, _kind: KindBits) -> Result<WalkDecision, WalkError> {
+        self.ancestor_enters += 1;
         Ok(WalkDecision::Descend)
     }
 
@@ -148,6 +155,15 @@ where
     T: SyntaxTreeServicePort,
 {
     let name = tree.fact(node, SyntaxProperty::StaticName)?;
+    let name_bytes = tree.with_fact_bytes(node, SyntaxProperty::StaticName, <[u8]>::to_vec)?;
+    if let SyntaxValue::Text(text) = &name {
+        assert_eq!(
+            name_bytes,
+            ryo_language::walk::concepts::syntax_tree::schema::FactBytesMatch::Found(
+                text.as_bytes().to_vec()
+            )
+        );
+    }
     let access = tree.fact(node, SyntaxProperty::BindingAccess)?;
     let reads = tree.fact(node, SyntaxProperty::BindingReads)?;
     let state = tree.fact(node, SyntaxProperty::BindingState)?;
@@ -167,12 +183,16 @@ where
     if name == SyntaxValue::Text("msg".into())
         && access == SyntaxValue::BindingAccess(BindingAccess::Read)
     {
+        assert_eq!(
+            tree.has_semantic_edge(node, SemanticEdge::Declaration),
+            Flag::Raised
+        );
         let mut ancs = Vec::new();
         if let NodeLookup::Found(decl_node) =
-            tree.semantic_edge(node, SemanticEdge::Declaration, Flag::Raised, &mut ancs)
+            tree.semantic_edge_with_ancestors(node, SemanticEdge::Declaration, &mut ancs)
         {
             assert_eq!(
-                tree.node(decl_node).kind,
+                tree.node_kind(decl_node),
                 syntax_types::kind_bits(Kind::Node(Node::ShortVarDeclaration))
             );
             assert!(ancs.first().copied() == Some(tree.root()));
@@ -182,12 +202,16 @@ where
     if name == SyntaxValue::Text("f".into())
         && access == SyntaxValue::BindingAccess(BindingAccess::Declaration)
     {
+        assert_eq!(
+            tree.has_semantic_edge(node, SemanticEdge::Shadowed),
+            Flag::Raised
+        );
         let mut ancs = Vec::new();
         if let NodeLookup::Found(outer_decl) =
-            tree.semantic_edge(node, SemanticEdge::Shadowed, Flag::Raised, &mut ancs)
+            tree.semantic_edge_with_ancestors(node, SemanticEdge::Shadowed, &mut ancs)
         {
             assert_eq!(
-                tree.node(outer_decl).kind,
+                tree.node_kind(outer_decl),
                 syntax_types::kind_bits(Kind::Node(Node::ImportSpec))
             );
             assert!(ancs.first().copied() == Some(tree.root()));
@@ -208,26 +232,50 @@ where
     T: SyntaxTreeServicePort,
 {
     if kind == syntax_types::kind_bits(Kind::Node(Node::SelectorExpression)) {
+        use ryo_language::walk::concepts::syntax_tree::schema::FactBytesMatch;
         let qn = tree.fact(node, SyntaxProperty::QualifiedName)?;
+        let qn_bytes = tree.with_fact_bytes(node, SyntaxProperty::QualifiedName, <[u8]>::to_vec)?;
         if qn == SyntaxValue::Text("fmt.Sprintf".into()) {
+            assert_eq!(qn_bytes, FactBytesMatch::Found(b"fmt.Sprintf".to_vec()));
             checks.qualified_fmt += 1;
         } else if qn == SyntaxValue::Absent {
+            assert_eq!(qn_bytes, FactBytesMatch::Absent);
             checks.shadowed_fmt += 1;
         } else {
             // Other selector expressions.
         }
     } else if kind == syntax_types::kind_bits(Kind::Node(Node::QualifiedType)) {
-        if tree.fact(node, SyntaxProperty::QualifiedName)? == SyntaxValue::Text("context.Context".into())
+        if tree.fact(node, SyntaxProperty::QualifiedName)?
+            == SyntaxValue::Text("context.Context".into())
         {
+            assert_eq!(
+                tree.with_fact_bytes(node, SyntaxProperty::QualifiedName, <[u8]>::to_vec)?,
+                ryo_language::walk::concepts::syntax_tree::schema::FactBytesMatch::Found(
+                    b"context.Context".to_vec()
+                )
+            );
             checks.ctx_type += 1;
         }
     } else if kind == syntax_types::kind_bits(Kind::Node(Node::InterpretedStringLiteral)) {
-        if tree.fact(node, SyntaxProperty::StringDecoded)? == SyntaxValue::Text("hello\nworld".into())
+        if tree.fact(node, SyntaxProperty::StringDecoded)?
+            == SyntaxValue::Text("hello\nworld".into())
         {
+            assert_eq!(
+                tree.with_fact_bytes(node, SyntaxProperty::StringDecoded, <[u8]>::to_vec)?,
+                ryo_language::walk::concepts::syntax_tree::schema::FactBytesMatch::Found(
+                    b"hello\nworld".to_vec()
+                )
+            );
             checks.decoded_string += 1;
         }
     } else if kind == syntax_types::kind_bits(Kind::Node(Node::IntLiteral)) {
         if tree.fact(node, SyntaxProperty::NumericValue)? == SyntaxValue::Number(1_i64.into()) {
+            assert_eq!(
+                tree.with_fact_bytes(node, SyntaxProperty::NumericDigits, <[u8]>::to_vec)?,
+                ryo_language::walk::concepts::syntax_tree::schema::FactBytesMatch::Found(
+                    b"1".to_vec()
+                )
+            );
             checks.int_one += 1;
         }
     } else if kind == syntax_types::kind_bits(Kind::Node(Node::AssignmentStatement)) {
@@ -249,12 +297,27 @@ where
 impl<T: SyntaxTreeServicePort> TreeWalkServicePort for FactsWalk<'_, T> {
     fn run(&mut self) -> Result<(), WalkError> {
         let mut visitor = BalanceVisitor {
+            enters: 0,
+            ancestor_enters: 0,
+            leaves: 0,
+            leaf_visits: 0,
             skip_kind: syntax_types::kind_bits(Kind::Node(Node::ImportDeclaration)),
-            ..BalanceVisitor::default()
+            ancestor_kind: syntax_types::kind_bits(Kind::Node(Node::Block)),
         };
         T::Preorder::from((self.1, &mut visitor)).run()?;
-        assert_eq!(visitor.enters, visitor.leaves);
+        assert_eq!(visitor.enters + visitor.ancestor_enters, visitor.leaves);
+        assert!(visitor.ancestor_enters > 0);
         assert!(visitor.leaf_visits > 0);
+        let masks = self.1.token_kind_masks();
+        assert_eq!(
+            masks.availability,
+            ryo_language::walk::concepts::syntax_tree::schema::MaskAvailability::Supported
+        );
+        let mask = masks.present;
+        assert_eq!(
+            mask[syntax_types::kind_bits(Kind::Token(Token::AddAssign))],
+            Flag::Raised
+        );
         assert_eq!(
             self.1.logical_line_end(Offset::from(7_u32)),
             Offset::from(7_u32)
@@ -366,7 +429,6 @@ fn run_shared_contract() -> Result<&'static str, WalkError> {
         &mut storage,
         NameText::from("ok.go"),
         ByteSlice::from(b"package p\n".as_slice()),
-        TokenDemand::NodesOnly,
     )?;
     assert_eq!(status, SyntaxAcceptance::Accepted);
     Ok("contract_ok")
@@ -399,7 +461,6 @@ func run(ctx context.Context, used int, unused int) string {
         &mut storage,
         NameText::from("demo.go"),
         ByteSlice::from(src.as_slice()),
-        TokenDemand::WithTokens,
     )?;
     assert_eq!(status, SyntaxAcceptance::Accepted);
     assert_eq!(consumer.summary, "facts_ok");
@@ -418,7 +479,6 @@ fn run_lazy_dormancy() -> Result<&'static str, WalkError> {
         &mut storage,
         NameText::from("pure.go"),
         ByteSlice::from(src.as_slice()),
-        TokenDemand::NodesOnly,
     )?;
     assert_eq!(status, SyntaxAcceptance::Accepted);
     assert!(consumer.visited > 5);
@@ -439,7 +499,6 @@ fn run_syntax_error() -> Result<&'static str, WalkError> {
         &mut storage,
         NameText::from("broken.go"),
         ByteSlice::from(b"package main\nfunc ( {\n".as_slice()),
-        TokenDemand::NodesOnly,
     )?;
     assert_eq!(status, SyntaxAcceptance::Accepted);
     Ok("unexpected")
@@ -485,4 +544,17 @@ fn succeeds() {
 #[test]
 fn refuses() {
     cases::run(CASES, Word::Refuses, subject);
+}
+
+#[test]
+fn capabilities_declare_verbatim_or_backslash_escaped_static_names() {
+    use ryo_language::walk::concepts::syntax_tree_provider::interface::{
+        RawNameNormalization, SyntaxTreeProviderServicePort as _,
+    };
+
+    let provider = crate::factory::new(QuietKit);
+    assert_eq!(
+        provider.capabilities().static_name_raw_bytes,
+        RawNameNormalization::VerbatimOrBackslashEscaped
+    );
 }

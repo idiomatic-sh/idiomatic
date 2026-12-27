@@ -20,6 +20,7 @@ match assign {
 emit t suppress comments("PLW0127") from "python/ruff/noqa-directives";
 
 match assign {
+    has eq2: token equal { after eq1: token equal where eq1.text = "=" } where eq2.text = "=",
     not exists ancestor outside("function-def" | "async-function-def" | lambda) "class-def",
     targets: t1: name,
     targets: t2: name
@@ -28,8 +29,7 @@ emit t1 suppress comments("PLW0127") from "python/ruff/noqa-directives";
 
 match assign {
     not exists ancestor outside("function-def" | "async-function-def" | lambda) "class-def",
-    targets: tuple { elts: t1: name },
-    targets: tuple { elts: t2: name }
+    targets: tuple { elts: t1: name, before tuple { elts: t2: name } }
 } where t1.start < t2.start and t1.field_index = t2.field_index and t1.static_name = t2.static_name;
 emit t1 suppress comments("PLW0127") from "python/ruff/noqa-directives";
 

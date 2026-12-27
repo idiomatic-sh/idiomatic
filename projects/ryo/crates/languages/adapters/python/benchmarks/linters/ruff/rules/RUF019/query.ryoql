@@ -1,14 +1,14 @@
 match b: "bool-op" {
     has and_tok: token "name-token" where and_tok.text = "and",
     count(values: _) = 2,
-    values: cmp: compare {
+    first values: cmp: compare {
         count(comparators: _) = 1,
         has in_tok: token "name-token" where in_tok.text = "in",
         not exists has not_tok: token "name-token" where not_tok.text = "not",
         left: k: _,
         comparators: d: _
     },
-    values: sub: subscript {
+    last values: sub: subscript {
         value: d2: _,
         slice: k2: _
     }
@@ -22,7 +22,7 @@ emit b suppress comments("RUF019") from "python/ruff/noqa-directives";
 match b: "bool-op" {
     has and_tok: token "name-token" where and_tok.text = "and",
     count(values: _) = 2,
-    values: cmp: compare {
+    first values: cmp: compare {
         count(comparators: _) = 1,
         has in_tok: token "name-token" where in_tok.text = "in",
         not exists has not_tok: token "name-token" where not_tok.text = "not",
@@ -32,7 +32,7 @@ match b: "bool-op" {
         },
         comparators: d: _
     },
-    values: sub: subscript {
+    last values: sub: subscript {
         value: d2: _,
         slice: k2: _
     }

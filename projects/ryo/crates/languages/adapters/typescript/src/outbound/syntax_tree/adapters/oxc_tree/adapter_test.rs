@@ -1,5 +1,10 @@
 //! Contract and adversarial regression proofs for `SyntaxTreeOxcTreeAdapter`.
 
+mod regressions;
+mod round2;
+mod round3;
+mod round3_matrix;
+
 use crate::cases::{self, Case, CaseName, Expect, Word};
 use crate::domain::fields::types::Field;
 use crate::domain::nodes::types::Node;
@@ -16,16 +21,14 @@ use ryo_language::walk::concepts::syntax_stream::schema::{
     BindingAccess, BindingState, FlowEdge, FlowEnd, PatternStatus, SyntaxValue,
 };
 use ryo_language::walk::concepts::syntax_tree::interface::SyntaxTreeServicePort;
-use ryo_language::walk::concepts::syntax_tree::schema::{
-    FlowDemand, KindMask, NodeFacts, NodeOperator, OperatorTag, TokenSelection,
-};
+use ryo_language::walk::concepts::syntax_tree::schema::{NodeFacts, OperatorTag, TokenSelection};
 use ryo_language::walk::concepts::syntax_tree_provider::interface::SyntaxTreeSessionServicePort as _;
 use ryo_language::walk::concepts::tree_consumer::interface::{
     TreeConsumerServicePort, TreeWalkServicePort,
 };
 use ryo_language::{
     ByteSpan, FieldCode, Flag, Instruments, MeasurementCount, NameText, OutcomeName, PointName,
-    Position, PropertyId, SyntaxAcceptance, SyntaxProperty, TokenDemand,
+    Position, PropertyId, SyntaxAcceptance, SyntaxProperty,
 };
 use std::sync::{Arc, Mutex};
 
@@ -82,19 +85,13 @@ fn open_outbound<P, C>(
     storage: &mut P::Storage,
     file: NameText<'_>,
     source: ByteSlice<'_>,
-    demand: TokenDemand,
 ) -> Result<SyntaxAcceptance, WalkError>
 where
     P: SyntaxTreeOutboundPort,
     C: TreeConsumerServicePort,
 {
     let mut session = P::Session::from((adapter, consumer, storage));
-    session.open_tree(
-        file,
-        source,
-        demand,
-        FlowDemand::Active,
-    )
+    session.open_tree(file, source)
 }
 
 /// Collect all nodes in preorder with their `NodeFacts`.
@@ -164,11 +161,7 @@ where
         }
         if facts.kind == quasi_kind {
             let mut toks = Vec::new();
-            tree.tokens(
-                node,
-                TokenSelection::All,
-                &mut toks,
-            );
+            tree.tokens(node, TokenSelection::All, &mut toks);
             assert_ne!(toks.len(), 0);
         }
     }
@@ -399,11 +392,7 @@ where
         if tree.node(node).kind == fn_kind {
             fn_node = node;
         }
-        tree.tokens(
-            node,
-            TokenSelection::All,
-            &mut all_tokens,
-        );
+        tree.tokens(node, TokenSelection::All, &mut all_tokens);
         children.clear();
         tree.children(node, &mut children);
         for child in children.iter().rev().copied() {
@@ -422,11 +411,7 @@ where
     assert!(default_tok.is_some());
     // Root direct tokens must NOT flood child-subtree JSX tokens.
     let mut root_tokens = Vec::new();
-    tree.tokens(
-        tree.root(),
-        TokenSelection::All,
-        &mut root_tokens,
-    );
+    tree.tokens(tree.root(), TokenSelection::All, &mut root_tokens);
     assert!(!root_tokens.iter().any(|tok| tok.kind == jsx_ident));
     assert!(!root_tokens.iter().any(|tok| tok.kind == jsx_text));
 
@@ -531,7 +516,6 @@ function shadow(dyn: string) {
         &mut storage,
         NameText::from("deep.ts"),
         ByteSlice::from(src.as_slice()),
-        TokenDemand::WithTokens,
     )?;
     assert_eq!(status, SyntaxAcceptance::Accepted);
     assert_eq!(consumer.summary, "ok");
@@ -569,7 +553,6 @@ function cfgCheck(cond: boolean) {
         &mut storage,
         NameText::from("regress.tsx"),
         ByteSlice::from(src.as_slice()),
-        TokenDemand::WithTokens,
     )?;
     assert_eq!(status, SyntaxAcceptance::Accepted);
     assert_eq!(consumer.summary, "adversarial_ok");
@@ -588,15 +571,15 @@ fn run_lazy_dormancy() -> Result<&'static str, WalkError> {
         &mut storage,
         NameText::from("pure.ts"),
         ByteSlice::from(src.as_slice()),
-        TokenDemand::NodesOnly,
     )?;
     assert_eq!(status, SyntaxAcceptance::Accepted);
     assert!(consumer.0 > 5);
     let points = recorder.0.lock().expect("lock recorder");
-    assert_eq!(points.len(), 3);
+    assert_eq!(points.len(), 4);
     assert_eq!(points[0].rsplit('.').next(), Some("storage"));
     assert_eq!(points[1].rsplit('.').next(), Some("dialect"));
     assert_eq!(points[2].rsplit('.').next(), Some("parse"));
+    assert_eq!(points[3].rsplit('.').next(), Some("early_errors"));
     Ok("dormant")
 }
 
@@ -610,7 +593,6 @@ fn run_syntax_error() -> Result<&'static str, WalkError> {
         &mut storage,
         NameText::from("broken.ts"),
         ByteSlice::from(b"const = ;".as_slice()),
-        TokenDemand::NodesOnly,
     ) {
         Ok(
             SyntaxAcceptance::Accepted
@@ -618,262 +600,6 @@ fn run_syntax_error() -> Result<&'static str, WalkError> {
             | SyntaxAcceptance::Undetermined,
         ) => Ok("unexpected"),
         Err(err) => Err(err),
-    }
-}
-
-/// Consumer verifying contextual `has_token_kind` and strict child-excluding token ownership.
-#[derive(Default)]
-struct OwnershipConsumer {
-    /// Summary string populated on completion.
-    summary: String,
-}
-
-/// Bound walk session for `OwnershipConsumer`.
-struct OwnershipWalk<'a, T>(&'a mut OwnershipConsumer, &'a T);
-
-impl<'a, T> From<(&'a mut OwnershipConsumer, &'a T)> for OwnershipWalk<'a, T> {
-    fn from((consumer, tree): (&'a mut OwnershipConsumer, &'a T)) -> Self {
-        Self(consumer, tree)
-    }
-}
-
-impl TreeConsumerServicePort for OwnershipConsumer {
-    type Walk<'a, T: SyntaxTreeServicePort + 'a>
-        = OwnershipWalk<'a, T>
-    where
-        Self: 'a;
-
-    fn finish_unreported(&mut self) {}
-    fn syntax_diagnostic(&mut self, _span: ByteSpan) {}
-}
-
-impl<T: SyntaxTreeServicePort> TreeWalkServicePort for OwnershipWalk<'_, T> {
-    fn run(&mut self) -> Result<(), WalkError> {
-        let ident_tok = syntax_types::kind_bits(Kind::Token(Token::Identifier));
-        let block_tok = syntax_types::kind_bits(Kind::Token(Token::Block));
-        let debugger_node = syntax_types::kind_bits(Kind::Node(Node::DebuggerStatement));
-        let ident_node = syntax_types::kind_bits(Kind::Node(Node::Identifier));
-
-        assert_eq!(self.1.has_token_kind(ident_tok), Flag::Raised);
-        assert_eq!(self.1.has_token_kind(block_tok), Flag::Raised);
-
-        let mut stack = vec![self.1.root()];
-        let mut children = Vec::new();
-        let mut saw_debugger_comment = false;
-        let mut saw_this_param = false;
-        while let Some(node) = stack.pop() {
-            let facts = self.1.node(node);
-            if facts.kind == debugger_node {
-                let mut all_toks = Vec::new();
-                self.1.tokens(
-                    node,
-                    TokenSelection::All,
-                    &mut all_toks,
-                );
-                assert!(all_toks.iter().any(|tok| tok.kind == block_tok));
-                let mut mask = KindMask::default();
-                mask.extend([block_tok]);
-                let mut only_block = Vec::new();
-                self.1.tokens(
-                    node,
-                    TokenSelection::Only(mask),
-                    &mut only_block,
-                );
-                assert_eq!(only_block.len(), 1);
-                assert_eq!(only_block[0].kind, block_tok);
-                saw_debugger_comment = true;
-            }
-            children.clear();
-            self.1.children(node, &mut children);
-            if facts.kind == ident_node && !children.is_empty() {
-                let mut toks = Vec::new();
-                self.1.tokens(
-                    node,
-                    TokenSelection::All,
-                    &mut toks,
-                );
-                for &child in &children {
-                    let child_span = self.1.node(child).span;
-                    assert!(
-                        toks.iter().all(|tok| tok.span.end <= child_span.start
-                            || tok.span.start >= child_span.end)
-                    );
-                }
-                saw_this_param = true;
-            }
-            for child in children.iter().rev().copied() {
-                stack.push(child);
-            }
-        }
-        assert!(saw_debugger_comment);
-        assert!(saw_this_param);
-        // Verify root Program node (NodeId::ROOT == NodeId::DUMMY == 0) resolves ScopeId & FlowReachable.
-        let root_scope = self.1.fact(self.1.root(), SyntaxProperty::ScopeId)?;
-        assert_eq!(root_scope, SyntaxValue::Number(0_i64.into()));
-        let root_flow = self.1.fact(self.1.root(), SyntaxProperty::FlowReachable)?;
-        assert_eq!(root_flow, SyntaxValue::Number(1_i64.into()));
-        self.0.summary = String::from("ownership_ok");
-        Ok(())
-    }
-}
-
-/// Consumer checking isolated contextual identifier bitset (`true` / `null` only) and `KindMask` soundness.
-#[derive(Default)]
-struct ContextualKindConsumer {
-    /// Summary string populated on completion.
-    summary: String,
-}
-
-/// Bound walk session for `ContextualKindConsumer`.
-struct ContextualKindWalk<'a, T>(&'a mut ContextualKindConsumer, &'a T);
-
-impl<'a, T> From<(&'a mut ContextualKindConsumer, &'a T)> for ContextualKindWalk<'a, T> {
-    fn from((consumer, tree): (&'a mut ContextualKindConsumer, &'a T)) -> Self {
-        Self(consumer, tree)
-    }
-}
-
-impl TreeConsumerServicePort for ContextualKindConsumer {
-    type Walk<'a, T: SyntaxTreeServicePort + 'a>
-        = ContextualKindWalk<'a, T>
-    where
-        Self: 'a;
-
-    fn finish_unreported(&mut self) {}
-    fn syntax_diagnostic(&mut self, _span: ByteSpan) {}
-}
-
-impl<T: SyntaxTreeServicePort> TreeWalkServicePort for ContextualKindWalk<'_, T> {
-    fn run(&mut self) -> Result<(), WalkError> {
-        let ident_tok = syntax_types::kind_bits(Kind::Token(Token::Identifier));
-        assert_eq!(self.1.has_token_kind(ident_tok), Flag::Raised);
-        // Every emitted token across the entire tree must have has_token_kind == Raised.
-        let mut stack = vec![self.1.root()];
-        let mut children = Vec::new();
-        let mut toks = Vec::new();
-        while let Some(node) = stack.pop() {
-            toks.clear();
-            self.1.tokens(
-                node,
-                TokenSelection::All,
-                &mut toks,
-            );
-            for tok in &toks {
-                assert_eq!(self.1.has_token_kind(tok.kind), Flag::Raised);
-            }
-            children.clear();
-            self.1.children(node, &mut children);
-            for child in children.iter().rev().copied() {
-                stack.push(child);
-            }
-        }
-        self.0.summary = String::from("contextual_ok");
-        Ok(())
-    }
-}
-
-/// Verify `({true: 1})` & `({null: 1})` isolated contextual bitsets, Program NodeId(0), `debugger /* note */;` trivia, and `this: Foo` ownership.
-fn run_token_ownership_regressions() -> Result<&'static str, WalkError> {
-    let adapter = super::factory::new(QuietKit, UnitDecoder);
-    let mut storage = adapter.storage();
-    for isolated in [b"({true: 1});".as_slice(), b"({null: 1});".as_slice()] {
-        let mut ctx_consumer = ContextualKindConsumer::default();
-        let status = open_outbound(
-            &adapter,
-            &mut ctx_consumer,
-            &mut storage,
-            NameText::from("isolated.ts"),
-            ByteSlice::from(isolated),
-            TokenDemand::WithTokens,
-        )?;
-        assert_eq!(status, SyntaxAcceptance::Accepted);
-        assert_eq!(ctx_consumer.summary, "contextual_ok");
-    }
-    let mut consumer = OwnershipConsumer::default();
-    let source = b"({true: 1});\ndebugger /* note */;\nfunction f(this: Foo) {}\n";
-    let status = open_outbound(
-        &adapter,
-        &mut consumer,
-        &mut storage,
-        NameText::from("ownership.ts"),
-        ByteSlice::from(source.as_slice()),
-        TokenDemand::WithTokens,
-    )?;
-    assert_eq!(status, SyntaxAcceptance::Accepted);
-    assert_eq!(consumer.summary, "ownership_ok");
-
-    let op_source = b"class C { #x = 1; m(a: any, b: any) { return ((a) /* && */) && (b) || (a // +\n + b) && (!a) && (typeof b) && (++a) && ((b)++) && (#x in this) && (a += b); } }\n";
-    let mut op_consumer = OperatorParityConsumer {
-        checked: 0,
-        matched: 0,
-    };
-    let op_status = open_outbound(
-        &adapter,
-        &mut op_consumer,
-        &mut storage,
-        NameText::from("operators.ts"),
-        ByteSlice::from(op_source.as_slice()),
-        TokenDemand::WithTokens,
-    )?;
-    assert_eq!(op_status, SyntaxAcceptance::Accepted);
-    assert!(op_consumer.matched >= 10);
-    Ok("ownership_ok")
-}
-
-struct OperatorParityConsumer {
-    checked: usize,
-    matched: usize,
-}
-
-struct OperatorParityWalk<'a, T>(&'a mut OperatorParityConsumer, &'a T);
-
-impl<'a, T> From<(&'a mut OperatorParityConsumer, &'a T)> for OperatorParityWalk<'a, T> {
-    fn from((consumer, tree): (&'a mut OperatorParityConsumer, &'a T)) -> Self {
-        Self(consumer, tree)
-    }
-}
-
-impl TreeConsumerServicePort for OperatorParityConsumer {
-    fn finish_unreported(&mut self) {}
-    fn syntax_diagnostic(&mut self, span: ByteSpan) {
-        let ByteSpan { .. } = span;
-    }
-    type Walk<'a, T: SyntaxTreeServicePort + 'a>
-        = OperatorParityWalk<'a, T>
-    where
-        Self: 'a;
-}
-
-impl<T: SyntaxTreeServicePort> TreeWalkServicePort for OperatorParityWalk<'_, T> {
-    fn run(&mut self) -> Result<(), WalkError> {
-        let mut toks = Vec::new();
-        let op_field = FieldCode::from(Field::Operator);
-        for (node, _facts) in collect_nodes(self.1) {
-            toks.clear();
-            self.1.tokens(
-                node,
-                TokenSelection::All,
-                &mut toks,
-            );
-            let expected = toks
-                .iter()
-                .find(|tok| tok.field == op_field)
-                .map(|tok| (tok.kind, tok.field, tok.span));
-            let actual = match self.1.operator(node) {
-                NodeOperator::Absent => None,
-                NodeOperator::Present {
-                    kind,
-                    field,
-                    span,
-                } => Some((kind, field, span)),
-            };
-            assert_eq!(actual, expected, "operator() must match tokens() exactly");
-            self.0.checked += 1;
-            if actual.is_some() {
-                self.0.matched += 1;
-            }
-        }
-        Ok(())
     }
 }
 
@@ -900,7 +626,7 @@ const CASES: &[Case<Input, Value, Failure>] = &[
     Case {
         name: CaseName("token_ownership_and_contextual_bitset_invariants"),
         word: Word::Succeeds,
-        input: || run_token_ownership_regressions,
+        input: || regressions::run_token_ownership_regressions,
         expect: Expect::Value("ownership_ok"),
     },
     Case {
@@ -912,241 +638,46 @@ const CASES: &[Case<Input, Value, Failure>] = &[
     Case {
         name: CaseName("ecmascript_early_syntax_errors_rejected_consistently"),
         word: Word::Succeeds,
-        input: || run_early_syntax_errors,
+        input: || regressions::run_early_syntax_errors,
         expect: Expect::Value("early_syntax_ok"),
     },
     Case {
         name: CaseName("qualified_name_resolves_imports_and_respects_shadowing"),
         word: Word::Succeeds,
-        input: || run_qualified_name_imports,
+        input: || regressions::run_qualified_name_imports,
         expect: Expect::Value("qname_ok"),
     },
+    Case {
+        name: CaseName("round2_declarations_tokens_holes_and_wide_module"),
+        word: Word::Succeeds,
+        input: || round2::run_round2_declarations_tokens_and_holes,
+        expect: Expect::Value("round2_ok"),
+    },
+    Case {
+        name: CaseName("round2_dormancy_and_preorder_matrix"),
+        word: Word::Succeeds,
+        input: || round2::run_round2_dormancy_and_preorder_matrix,
+        expect: Expect::Value("matrix_ok"),
+    },
+    Case {
+        name: CaseName("round3_token_masks_and_shorthand_ownership"),
+        word: Word::Succeeds,
+        input: || round3::run_round3_token_masks_and_shorthand,
+        expect: Expect::Value("r3_tokens_ok"),
+    },
+    Case {
+        name: CaseName("round3_mapped_types_purity_and_chain_scaling"),
+        word: Word::Succeeds,
+        input: || round3::run_round3_mapped_purity_and_chains,
+        expect: Expect::Value("r3_mapped_chain_ok"),
+    },
+    Case {
+        name: CaseName("round3_early_semantic_accounting_and_consistency_matrix"),
+        word: Word::Succeeds,
+        input: || round3_matrix::run_round3_accounting_and_consistency_matrix,
+        expect: Expect::Value("r3_matrix_ok"),
+    },
 ];
-
-/// Consumer capturing syntax diagnostic spans emitted during parse / early-syntax rejection.
-#[derive(Default)]
-struct DiagnosticConsumer {
-    /// Emitted diagnostic byte spans.
-    spans: Vec<ByteSpan>,
-    /// Number of accepted tree walks completed.
-    walks: usize,
-}
-
-/// Bound walk session for `DiagnosticConsumer`.
-struct DiagnosticWalk<'a, T>(&'a mut DiagnosticConsumer, &'a T);
-
-impl<'a, T> From<(&'a mut DiagnosticConsumer, &'a T)> for DiagnosticWalk<'a, T> {
-    fn from((consumer, tree): (&'a mut DiagnosticConsumer, &'a T)) -> Self {
-        Self(consumer, tree)
-    }
-}
-
-impl TreeConsumerServicePort for DiagnosticConsumer {
-    fn finish_unreported(&mut self) {}
-    fn syntax_diagnostic(&mut self, span: ByteSpan) {
-        self.spans.push(span);
-    }
-    type Walk<'a, T: SyntaxTreeServicePort + 'a>
-        = DiagnosticWalk<'a, T>
-    where
-        Self: 'a;
-}
-
-impl<T: SyntaxTreeServicePort> TreeWalkServicePort for DiagnosticWalk<'_, T> {
-    fn run(&mut self) -> Result<(), WalkError> {
-        let root_span = self.1.node(self.1.root()).span;
-        assert!(root_span.start <= root_span.end);
-        self.0.walks += 1;
-        Ok(())
-    }
-}
-
-/// Verify ECMAScript early syntax errors (e.g., strict-mode duplicate formal parameters) are rejected.
-fn run_early_syntax_errors() -> Result<Value, Failure> {
-    let adapter = super::factory::new(QuietKit, UnitDecoder);
-    let mut storage = adapter.storage();
-
-    // Strict-mode script (`conway.js`-style duplicate formal parameters) MUST be rejected.
-    let mut conway_consumer = DiagnosticConsumer::default();
-    let res = open_outbound(
-        &adapter,
-        &mut conway_consumer,
-        &mut storage,
-        NameText::from("conway.js"),
-        ByteSlice::from(b"\"use strict\";\nfunction step(a, a) { return a; }\n".as_slice()),
-        TokenDemand::NodesOnly,
-    );
-    assert_eq!(res, Err(WalkError::Rejected));
-    assert_ne!(conway_consumer.spans.len(), 0);
-    assert_eq!(conway_consumer.walks, 0);
-
-    // ES module (`strict.mjs`) is implicitly strict -> duplicate formal parameters rejected.
-    let mut module_consumer = DiagnosticConsumer::default();
-    let res_mjs = open_outbound(
-        &adapter,
-        &mut module_consumer,
-        &mut storage,
-        NameText::from("strict.mjs"),
-        ByteSlice::from(b"export function f(x, x) { return x; }\n".as_slice()),
-        TokenDemand::NodesOnly,
-    );
-    assert_eq!(res_mjs, Err(WalkError::Rejected));
-    assert_ne!(module_consumer.spans.len(), 0);
-    assert_eq!(module_consumer.walks, 0);
-
-    // Non-strict JS script allows duplicate formal parameters -> accepted.
-    let mut sloppy_consumer = DiagnosticConsumer::default();
-    let res_sloppy = open_outbound(
-        &adapter,
-        &mut sloppy_consumer,
-        &mut storage,
-        NameText::from("sloppy.js"),
-        ByteSlice::from(b"function f(a, a) { return a; }\n".as_slice()),
-        TokenDemand::NodesOnly,
-    )?;
-    assert_eq!(res_sloppy, SyntaxAcceptance::Accepted);
-    assert_eq!(sloppy_consumer.spans.len(), 0);
-    assert_eq!(sloppy_consumer.walks, 1);
-    Ok("early_syntax_ok")
-}
-
-/// Consumer collecting resolved `SyntaxProperty::QualifiedName` values.
-struct QNameConsumer {
-    names: Vec<SyntaxValue>,
-}
-
-/// Bound walk session for `QNameConsumer`.
-struct QNameWalk<'a, T>(&'a mut QNameConsumer, &'a T);
-
-impl<'a, T> From<(&'a mut QNameConsumer, &'a T)> for QNameWalk<'a, T> {
-    fn from((consumer, tree): (&'a mut QNameConsumer, &'a T)) -> Self {
-        Self(consumer, tree)
-    }
-}
-
-impl TreeConsumerServicePort for QNameConsumer {
-    fn finish_unreported(&mut self) {}
-    fn syntax_diagnostic(&mut self, span: ByteSpan) {
-        let ByteSpan { .. } = span;
-    }
-    type Walk<'a, T: SyntaxTreeServicePort + 'a>
-        = QNameWalk<'a, T>
-    where
-        Self: 'a;
-}
-
-impl<T: SyntaxTreeServicePort> TreeWalkServicePort for QNameWalk<'_, T> {
-    fn run(&mut self) -> Result<(), WalkError> {
-        let ident_kind = syntax_types::kind_bits(Kind::Node(Node::Identifier));
-        let member_kind = syntax_types::kind_bits(Kind::Node(Node::MemberExpression));
-        let mut stack = vec![self.1.root()];
-        let mut children = Vec::new();
-        while let Some(node) = stack.pop() {
-            let info = self.1.node(node);
-            if info.kind == ident_kind || info.kind == member_kind {
-                let val = self.1.fact(node, SyntaxProperty::QualifiedName)?;
-                if val != SyntaxValue::Absent {
-                    self.0.names.push(val);
-                }
-            }
-            children.clear();
-            self.1.children(node, &mut children);
-            for &child in children.iter().rev() {
-                stack.push(child);
-            }
-        }
-        Ok(())
-    }
-}
-
-/// Consumer recording extracted operator slices across a parsed file.
-struct OpConsumer {
-    /// Original source text.
-    src: &'static str,
-    /// Collected operator token texts.
-    ops: Vec<String>,
-}
-
-/// Bound walk session for `OpConsumer`.
-struct OpWalk<'a, T>(&'a mut OpConsumer, &'a T);
-
-impl<'a, T> From<(&'a mut OpConsumer, &'a T)> for OpWalk<'a, T> {
-    fn from((consumer, tree): (&'a mut OpConsumer, &'a T)) -> Self {
-        Self(consumer, tree)
-    }
-}
-
-impl TreeConsumerServicePort for OpConsumer {
-    fn finish_unreported(&mut self) {}
-    fn syntax_diagnostic(&mut self, span: ByteSpan) {
-        let ByteSpan { .. } = span;
-    }
-    type Walk<'a, T: SyntaxTreeServicePort + 'a>
-        = OpWalk<'a, T>
-    where
-        Self: 'a;
-}
-
-impl<T: SyntaxTreeServicePort> TreeWalkServicePort for OpWalk<'_, T> {
-    fn run(&mut self) -> Result<(), WalkError> {
-        for &(node, _) in &collect_nodes(self.1) {
-            if let NodeOperator::Present { span, .. } = self.1.operator(node) {
-                let lo = usize::try_from(u32::from(span.start)).unwrap_or(0);
-                let hi = usize::try_from(u32::from(span.end)).unwrap_or(0);
-                if let Some(slice) = self.0.src.get(lo..hi) {
-                    self.0.ops.push(slice.to_owned());
-                }
-            }
-        }
-        Ok(())
-    }
-}
-
-/// Verify `SyntaxProperty::QualifiedName` resolves ES imports and respects local shadowing.
-fn run_qualified_name_imports() -> Result<Value, Failure> {
-    let adapter = super::factory::new(QuietKit, UnitDecoder);
-    let mut storage = adapter.storage();
-    let mut consumer = QNameConsumer { names: Vec::new() };
-    let src = b"import { readFile as rf } from 'fs';\nimport * as p from 'path';\nrf();\np.join();\nfunction f(rf: any) { rf(); }\n";
-    let status = open_outbound(
-        &adapter,
-        &mut consumer,
-        &mut storage,
-        NameText::from("qname.ts"),
-        ByteSlice::from(src.as_slice()),
-        TokenDemand::NodesOnly,
-    )?;
-    assert_eq!(status, SyntaxAcceptance::Accepted);
-    assert_eq!(
-        consumer.names,
-        vec![
-            SyntaxValue::Text("fs.readFile".into()),
-            SyntaxValue::Text("path.join".into()),
-            SyntaxValue::Text("path".into()),
-            SyntaxValue::Text("rf".into()),
-        ]
-    );
-
-    // Ensure U+2028/U+2029 line terminators inside `//` comments advance by full UTF-8 char length when locating operators.
-    let op_src = "a // c\u{2028} < b;\nc // d\u{2029} === d;\n";
-    let mut op_consumer = OpConsumer {
-        src: op_src,
-        ops: Vec::new(),
-    };
-    assert_eq!(
-        open_outbound(
-            &adapter,
-            &mut op_consumer,
-            &mut storage,
-            NameText::from("u2028.ts"),
-            ByteSlice::from(op_src.as_bytes()),
-            TokenDemand::NodesOnly,
-        )?,
-        SyntaxAcceptance::Accepted
-    );
-    assert_eq!(op_consumer.ops, vec!["<", "==="]);
-    Ok("qname_ok")
-}
 
 #[test]
 fn succeeds() {

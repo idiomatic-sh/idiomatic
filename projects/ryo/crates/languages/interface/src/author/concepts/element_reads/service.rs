@@ -88,7 +88,7 @@ where
     }
 
     fn end_at(&self, elements: &Elements, position: Position) -> Offset {
-        number_or(&elements.0.end, position, Offset::default())
+        number_or(&elements.0.end, position, Offset::from(0_u32))
     }
 
     fn end_of(&self, elements: &Elements) -> Position {
@@ -117,7 +117,7 @@ where
     }
 
     fn kind_at(&self, elements: &Elements, position: Position) -> KindBits {
-        number_or(&elements.0.kind, position, KindBits::default())
+        number_or(&elements.0.kind, position, KindBits::ZERO)
     }
 
     fn last_at(&self, elements: &Elements, at: Position) -> Position {
@@ -139,7 +139,7 @@ where
     }
 
     fn start_at(&self, elements: &Elements, position: Position) -> Offset {
-        number_or(&elements.0.start, position, Offset::default())
+        number_or(&elements.0.start, position, Offset::from(0_u32))
     }
 
     fn text_at(&self, elements: &Elements, at: Position) -> Symbol {
@@ -163,7 +163,7 @@ where
 #[inline]
 #[must_use = "discarding the subtree size drops the descendant count"]
 fn size_at(elements: &Elements, at: Position) -> Extent {
-    number_or(&elements.0.size, at, Extent::default())
+    number_or(&elements.0.size, at, Extent::from(0_u32))
 }
 
 /// Number of elements belonging to the file's own tree (excluding adopted rows).
@@ -186,8 +186,16 @@ fn listed(found: &Diagnostics) -> impl Iterator<Item = Diagnostic<'_>> {
             let to_index = usize::try_from(u32::from(*to)).unwrap_or(usize::MAX);
             let message = found.text.0.get(from_index..to_index).unwrap_or_default();
             Diagnostic {
-                start: found.start.get(number).copied().unwrap_or_default(),
-                end: found.end.get(number).copied().unwrap_or_default(),
+                start: found
+                    .start
+                    .get(number)
+                    .copied()
+                    .unwrap_or(Offset::from(0_u32)),
+                end: found
+                    .end
+                    .get(number)
+                    .copied()
+                    .unwrap_or(Offset::from(0_u32)),
                 message: NameText::from(message),
                 metadata: DiagnosticMetadata {
                     phase: found
@@ -229,13 +237,5 @@ impl Iterator for Children<'_> {
             None => self.state = ChildCursorState::Exhausted,
         }
         Some(child)
-    }
-}
-impl<T> Default for Numbers<T> {
-    fn default() -> Self {
-        Self {
-            values: Vec::new(),
-            added: Count::from(0_usize),
-        }
     }
 }

@@ -1,6 +1,20 @@
+const DEPRECATED_VALUE_KEYWORDS = [
+    "activeborder", "activecaption", "appworkspace", "background", "blink", "break-word",
+    "button", "buttonhighlight", "buttonshadow", "captiontext", "checkbox", "distribute",
+    "element", "flip", "inactiveborder", "inactivecaption", "inactivecaptiontext",
+    "infobackground", "infotext", "intrinsic", "listbox", "menu", "menulist", "menutext",
+    "meter", "min-intrinsic", "optimizequality", "optimizespeed", "overlay", "padding-box",
+    "progress-bar", "push-button", "radio", "reset", "scrollbar", "searchfield",
+    "sideways-right", "slider-horizontal", "square-button", "textarea", "threeddarkshadow",
+    "threedface", "threedhighlight", "threedlightshadow", "threedshadow", "window",
+    "windowframe", "windowtext"
+];
+
 match d: "declaration" {
     value: id: token "ident-token"
-} where (
+} where d.static_name matches "(?i)^(?:appearance|image-rendering|overflow(?:-x|-y)?|text-justify|text-orientation|user-select|zoom|text-decoration(?:-line)?|box-sizing|image-orientation|(?:min-|max-)?(?:height|width)|word-break|accent-color|background-color|border-(?:block|block-end|block-start|bottom|inline|inline-end|inline-start|left|right|top)?-?color|caret-color|color|column-rule-color|flood-color|lighting-color|outline-color|scrollbar-color|stop-color|text-decoration-color|text-emphasis-color)$"
+    and lower(id.static_name) in @DEPRECATED_VALUE_KEYWORDS
+    and (
     (d.static_name matches "(?i)^appearance$" and id.static_name matches "(?i)^(?:button|checkbox|listbox|menulist|meter|progress-bar|push-button|radio|searchfield|slider-horizontal|square-button|textarea)$")
     or (d.static_name matches "(?i)^image-rendering$" and id.static_name matches "(?i)^(?:optimizequality|optimizespeed)$")
     or (d.static_name matches "(?i)^overflow(?:-x|-y)?$" and id.static_name matches "(?i)^overlay$")

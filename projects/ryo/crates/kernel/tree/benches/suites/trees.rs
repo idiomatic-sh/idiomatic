@@ -51,7 +51,7 @@ impl<F: TreesServicePort> ReplayCase<RecordingKit, F> for EmptyReplay {
             "empty-file",
             file.kind_codes().is_empty() && file.has_embedded_segments() == Presence::Absent,
         );
-        let sink = file.structured_writer(width.into(), &[KindSet::default()]);
+        let sink = file.structured_writer(width.into(), &[KindSet::EMPTY]);
         factory::emit(sink, events);
         let tree = sink.finished();
         factory::check(

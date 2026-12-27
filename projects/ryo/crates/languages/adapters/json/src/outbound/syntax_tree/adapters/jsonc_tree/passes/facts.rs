@@ -7,6 +7,48 @@ use jsonc_parser::ast::{ObjectPropName, Value};
 use jsonc_parser::common::{Range, Ranged as _};
 use ryo_language::SyntaxProperty;
 use ryo_language::walk::concepts::syntax_stream::schema::{ExpressionKey, SyntaxValue};
+use ryo_language::walk::concepts::syntax_tree_provider::interface::{
+    MultiValuedFields, ProviderCapabilities, RawNameNormalization, SyntaxPropertyMask,
+};
+
+/// Immutable capability contract for the JSON/JSONC `jsonc-parser` adapter.
+pub(in super::super) fn capabilities() -> ProviderCapabilities {
+    let supported_properties = SyntaxPropertyMask::ALL
+        .without(SyntaxProperty::NumericSuffix)
+        .without(SyntaxProperty::NumericExact)
+        .without(SyntaxProperty::RangeStart)
+        .without(SyntaxProperty::RangeEnd)
+        .without(SyntaxProperty::DecorationTarget)
+        .without(SyntaxProperty::DecorationArguments)
+        .without(SyntaxProperty::DecorationItem)
+        .without(SyntaxProperty::BindingId)
+        .without(SyntaxProperty::BindingKind)
+        .without(SyntaxProperty::BindingState)
+        .without(SyntaxProperty::BindingAccess)
+        .without(SyntaxProperty::BindingReads)
+        .without(SyntaxProperty::BindingWrites)
+        .without(SyntaxProperty::BindingDepth)
+        .without(SyntaxProperty::BindingValueReads)
+        .without(SyntaxProperty::BindingDeclaration)
+        .without(SyntaxProperty::BindingTarget)
+        .without(SyntaxProperty::ScopeId)
+        .without(SyntaxProperty::FlowReachable)
+        .without(SyntaxProperty::FlowImplicitReturn)
+        .without(SyntaxProperty::FlowPath)
+        .without(SyntaxProperty::PatternStatus)
+        .without(SyntaxProperty::PatternFlags)
+        .without(SyntaxProperty::PatternCharacter)
+        .without(SyntaxProperty::PatternClass)
+        .without(SyntaxProperty::PatternSequence)
+        .without(SyntaxProperty::PatternIssue)
+        .without(SyntaxProperty::PatternReference);
+    ProviderCapabilities {
+        supported_properties,
+        token_properties: [SyntaxProperty::StaticName].into_iter().collect(),
+        static_name_raw_bytes: RawNameNormalization::VerbatimOrBackslashEscaped,
+        multi_valued_fields: MultiValuedFields::EMPTY,
+    }
+}
 
 /// Resolve node-local JSON syntax facts directly from a `JsonNode`.
 pub(in super::super) fn node_local_fact(
@@ -58,22 +100,25 @@ pub(in super::super) fn node_local_fact(
     }
 }
 
-/// Static spelling of a JSON member key or scalar literal.
-fn static_name(node: JsonNode<'_>) -> Result<SyntaxValue, FactMiss> {
+/// Zero-alloc borrowed UTF-8 static name of a JSON member key or scalar literal.
+#[inline]
+pub(in super::super) fn static_name_str(node: JsonNode<'_>) -> Result<&str, FactMiss> {
     match node.inner {
-        JsonInner::Member(prop) => Ok(SyntaxValue::Text(prop.name.as_str().into())),
-        JsonInner::PropName(name) => Ok(SyntaxValue::Text(name.as_str().into())),
-        JsonInner::Value(Value::StringLit(lit)) => Ok(SyntaxValue::Text(lit.value.as_ref().into())),
-        JsonInner::Value(Value::BooleanLit(lit)) => {
-            let word = if lit.value { "true" } else { "false" };
-            Ok(SyntaxValue::Text(word.into()))
-        }
-        JsonInner::Value(Value::NullKeyword(_)) => Ok(SyntaxValue::Text("null".into())),
-        JsonInner::Value(Value::NumberLit(lit)) => Ok(SyntaxValue::Text(lit.value.into())),
+        JsonInner::Member(prop) => Ok(prop.name.as_str()),
+        JsonInner::PropName(name) => Ok(name.as_str()),
+        JsonInner::Value(Value::StringLit(lit)) => Ok(lit.value.as_ref()),
+        JsonInner::Value(Value::BooleanLit(lit)) => Ok(if lit.value { "true" } else { "false" }),
+        JsonInner::Value(Value::NullKeyword(_)) => Ok("null"),
+        JsonInner::Value(Value::NumberLit(lit)) => Ok(lit.value),
         JsonInner::Root | JsonInner::Value(Value::Object(_) | Value::Array(_)) => {
             Err(FactMiss::Inapplicable)
         }
     }
+}
+
+/// Static spelling of a JSON member key or scalar literal.
+fn static_name(node: JsonNode<'_>) -> Result<SyntaxValue, FactMiss> {
+    static_name_str(node).map(|text| SyntaxValue::Text(text.into()))
 }
 
 /// Decoded, raw, or escaped facts for JSON string literals and member keys.
@@ -83,9 +128,8 @@ fn string_fact(
     property: SyntaxProperty,
 ) -> Result<SyntaxValue, FactMiss> {
     let (decoded, range) = match node.inner {
-        JsonInner::Value(Value::StringLit(lit)) | JsonInner::PropName(ObjectPropName::String(lit)) => {
-            (lit.value.as_ref(), lit.range)
-        }
+        JsonInner::Value(Value::StringLit(lit))
+        | JsonInner::PropName(ObjectPropName::String(lit)) => (lit.value.as_ref(), lit.range),
         JsonInner::PropName(ObjectPropName::Word(lit)) => (lit.value, lit.range),
         JsonInner::Root
         | JsonInner::Member(_)
@@ -220,47 +264,79 @@ fn expression_key(node: JsonNode<'_>) -> Result<SyntaxValue, FactMiss> {
     }))
 }
 
+/// One pending work item for iterative canonical JSON serialization.
+enum CanonicalStep<'a> {
+    /// Serialize a JSON value.
+    Value(&'a Value<'a>),
+    /// Emit a literal delimiter.
+    Punct(&'static str),
+    /// Emit an escaped property key followed by `:`.
+    Key(&'a str),
+}
+
+/// Push canonical serialization steps for a JSON array onto `stack`.
+fn push_array_steps<'a>(elements: &'a [Value<'a>], stack: &mut Vec<CanonicalStep<'a>>) {
+    stack.push(CanonicalStep::Punct("]"));
+    for (idx, elem) in elements.iter().enumerate().rev() {
+        stack.push(CanonicalStep::Value(elem));
+        if idx > 0_usize {
+            stack.push(CanonicalStep::Punct(","));
+        }
+    }
+}
+
+/// Push canonical serialization steps for a JSON object (sorted by key) onto `stack`.
+fn push_object_steps<'a>(
+    properties: &'a [jsonc_parser::ast::ObjectProp<'a>],
+    stack: &mut Vec<CanonicalStep<'a>>,
+) {
+    let mut sorted: Vec<_> = properties.iter().collect();
+    sorted.sort_unstable_by(|lhs, rhs| {
+        lhs.name
+            .as_str()
+            .cmp(rhs.name.as_str())
+            .then_with(|| lhs.range().start.cmp(&rhs.range().start))
+    });
+    stack.push(CanonicalStep::Punct("}"));
+    for (idx, prop) in sorted.into_iter().enumerate().rev() {
+        stack.push(CanonicalStep::Value(&prop.value));
+        stack.push(CanonicalStep::Key(prop.name.as_str()));
+        if idx > 0_usize {
+            stack.push(CanonicalStep::Punct(","));
+        }
+    }
+}
+
 /// Serialize `value` into a deterministic, whitespace-free canonical JSON representation.
-fn write_canonical_value(value: &Value<'_>, out: &mut String) {
-    match value {
-        Value::StringLit(lit) => write_canonical_string(lit.value.as_ref(), out),
-        Value::NumberLit(lit) => {
-            out.push('n');
-            out.push(':');
-            out.push_str(lit.value);
-        }
-        Value::BooleanLit(lit) => {
-            out.push_str(if lit.value { "b:true" } else { "b:false" });
-        }
-        Value::NullKeyword(_) => out.push_str("null"),
-        Value::Array(arr) => {
-            out.push('[');
-            for (idx, elem) in arr.elements.iter().enumerate() {
-                if idx > 0_usize {
-                    out.push(',');
-                }
-                write_canonical_value(elem, out);
-            }
-            out.push(']');
-        }
-        Value::Object(obj) => {
-            out.push('{');
-            let mut sorted: Vec<_> = obj.properties.iter().collect();
-            sorted.sort_by(|lhs, rhs| {
-                lhs.name
-                    .as_str()
-                    .cmp(rhs.name.as_str())
-                    .then_with(|| lhs.range().start.cmp(&rhs.range().start))
-            });
-            for (idx, prop) in sorted.into_iter().enumerate() {
-                if idx > 0_usize {
-                    out.push(',');
-                }
-                write_canonical_string(prop.name.as_str(), out);
+fn write_canonical_value(root: &Value<'_>, out: &mut String) {
+    let mut stack = vec![CanonicalStep::Value(root)];
+    while let Some(step) = stack.pop() {
+        match step {
+            CanonicalStep::Punct(text) => out.push_str(text),
+            CanonicalStep::Key(name) => {
+                write_canonical_string(name, out);
                 out.push(':');
-                write_canonical_value(&prop.value, out);
             }
-            out.push('}');
+            CanonicalStep::Value(value) => match value {
+                Value::StringLit(lit) => write_canonical_string(lit.value.as_ref(), out),
+                Value::NumberLit(lit) => {
+                    out.push('n');
+                    out.push(':');
+                    out.push_str(lit.value);
+                }
+                Value::BooleanLit(lit) => {
+                    out.push_str(if lit.value { "b:true" } else { "b:false" });
+                }
+                Value::NullKeyword(_) => out.push_str("null"),
+                Value::Array(arr) => {
+                    out.push('[');
+                    push_array_steps(&arr.elements, &mut stack);
+                }
+                Value::Object(obj) => {
+                    out.push('{');
+                    push_object_steps(&obj.properties, &mut stack);
+                }
+            },
         }
     }
 }

@@ -3,9 +3,7 @@
 use crate::domain::nodes::types::Node;
 use crate::domain::tokens::types::Token;
 use core::num::NonZeroU16;
-use ryo_language::walk::concepts::syntax_tree::schema::KindMask;
-use ryo_language::{ByteSpan, FieldCode, Flag, Offset, PointName, TokenDemand};
-use std::collections::HashMap;
+use ryo_language::{FieldCode, Flag, Offset, PointName};
 use std::sync::Arc;
 use tree_sitter::{Node as TsNode, Parser};
 
@@ -74,17 +72,14 @@ pub(super) struct YamlGrammarTables {
 }
 
 /// Reusable worker-local `tree_sitter::Parser` slot.
-#[derive(Default)]
 pub(crate) enum ParserSlot {
     /// Parser has not been initialized yet on this worker.
-    #[default]
     Uninitialized,
     /// Configured `tree-sitter-yaml` parser ready for reuse.
     Ready(Parser),
 }
 
 /// Per-worker reusable parser storage for `ts_yaml`.
-#[derive(Default)]
 pub(crate) struct TsYamlStorage {
     /// Lazily initialized `tree-sitter-yaml` parser.
     pub(crate) parser: ParserSlot,
@@ -100,14 +95,10 @@ pub(super) struct TsYamlTreeInput<'tree, I> {
     pub(super) bom: Offset,
     /// Total source length in bytes (including BOM).
     pub(super) source_len: Offset,
-    /// Caller's lexical token demand.
-    pub(super) demand: TokenDemand,
     /// Shared O(1) grammar lookup tables.
     pub(super) tables: &'tree Arc<YamlGrammarTables>,
     /// Worker instrumentation kit.
     pub(super) instruments: &'tree I,
-    /// Exact bitset of lexical token kinds when `demand == WithTokens`.
-    pub(super) token_kinds: KindMask,
 }
 
 /// Cursor walk step direction.
@@ -139,29 +130,13 @@ pub(super) enum FrameLeave<'tree> {
     Leave(YamlNode<'tree>),
 }
 
-/// Single-child accumulator avoiding bare `Option` in `field_child`.
+/// Outcome of entering the root production in `TsYamlPreorderWalkService::run`.
 #[derive(Clone, Copy)]
-pub(super) enum SingleMatch<'tree> {
-    /// No matching child observed yet.
-    Absent,
-    /// Exactly one matching child observed so far.
-    Single(YamlNode<'tree>),
-}
-
-/// Map key uniquely identifying a `tree-sitter-yaml` node for lazy tables.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub(super) struct PointerKey {
-    /// Node byte span in original file coordinates.
-    pub(super) span: ByteSpan,
-    /// AST production kind.
-    pub(super) kind: Node,
-}
-
-/// Lazily constructed RFC 6901 JSON Pointer table for one YAML document stream.
-#[derive(Debug, Default)]
-pub(super) struct PointerTable {
-    /// Map from `(span, node-kind)` to its RFC 6901 JSON Pointer string.
-    pub(super) by_node: HashMap<PointerKey, Box<str>>,
+pub(super) enum RootEntry<'tree> {
+    /// Traversal should stop immediately without descending into root children.
+    Skip,
+    /// Traversal should descend with the given root leave action pushed on the stack.
+    Descend(FrameLeave<'tree>),
 }
 
 /// Exclusive measurement points owned by `ts_yaml`.
@@ -180,12 +155,16 @@ pub(super) enum TsYamlPoint {
 impl From<TsYamlPoint> for PointName {
     fn from(point: TsYamlPoint) -> Self {
         match point {
-            TsYamlPoint::Storage => concat!(module_path!(), stringify!(.), stringify!(storage)).into(),
+            TsYamlPoint::Storage => {
+                concat!(module_path!(), stringify!(.), stringify!(storage)).into()
+            }
             TsYamlPoint::Parse => concat!(module_path!(), stringify!(.), stringify!(parse)).into(),
             TsYamlPoint::Comments => {
                 concat!(module_path!(), stringify!(.), stringify!(comments)).into()
             }
-            TsYamlPoint::Pointer => concat!(module_path!(), stringify!(.), stringify!(pointer)).into(),
+            TsYamlPoint::Pointer => {
+                concat!(module_path!(), stringify!(.), stringify!(pointer)).into()
+            }
         }
     }
 }
@@ -199,9 +178,40 @@ pub(super) enum FactMiss {
     Overflow,
 }
 
-/// Decoded YAML scalar text wrapper.
+/// Borrowed or heap-decoded UTF-8 text of a YAML scalar.
 #[derive(Clone, Debug)]
-pub(super) struct YamlDecodedText(pub(super) String);
+pub(super) enum ScalarText<'a> {
+    /// Zero-copy slice directly into the source buffer.
+    Borrowed(&'a str),
+    /// Heap-allocated decoded text for escape sequences or block scalars.
+    Owned(String),
+}
+
+impl ScalarText<'_> {
+    /// View the decoded scalar text as a UTF-8 string slice.
+    #[inline]
+    pub(super) fn as_str(&self) -> &str {
+        match self {
+            Self::Borrowed(text) => text,
+            Self::Owned(text) => text.as_str(),
+        }
+    }
+
+    /// Convert into a `SyntaxValue::Text` without an intermediate allocation for borrowed slices.
+    #[inline]
+    pub(super) fn into_syntax_value(
+        self,
+    ) -> ryo_language::walk::concepts::syntax_stream::schema::SyntaxValue {
+        match self {
+            Self::Borrowed(text) => {
+                ryo_language::walk::concepts::syntax_stream::schema::SyntaxValue::Text(text.into())
+            }
+            Self::Owned(text) => {
+                ryo_language::walk::concepts::syntax_stream::schema::SyntaxValue::Text(text.into())
+            }
+        }
+    }
+}
 
 /// Hex digit count for YAML double-quoted escape decoding.
 #[derive(Clone, Copy, Debug)]

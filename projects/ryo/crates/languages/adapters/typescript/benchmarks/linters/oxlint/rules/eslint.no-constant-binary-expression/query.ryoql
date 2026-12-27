@@ -38,43 +38,82 @@ emit n suppress comments("no-constant-binary-expression") from "typescript/oxlin
 match n: @coalesce { left: "ts-as-expression" { expression: @constant } };
 emit n suppress comments("no-constant-binary-expression") from "typescript/oxlint/eslint-directives";
 
-match n: @strict { has "object-expression" | "array-expression" | "class-expression" | "function-expression" | "arrow-function-expression" };
+match n: @strict { left: "object-expression" | "array-expression" | "class-expression" | "function-expression" | "arrow-function-expression" };
 emit n suppress comments("no-constant-binary-expression") from "typescript/oxlint/eslint-directives";
 
-match n: @strict { has l: literal where l.text starts_with "/" };
+match n: @strict { right: "object-expression" | "array-expression" | "class-expression" | "function-expression" | "arrow-function-expression" };
 emit n suppress comments("no-constant-binary-expression") from "typescript/oxlint/eslint-directives";
 
-match n: @strict { has "new-expression" { callee: c: identifier } } where c.binding_state = "builtin";
+match n: @strict { left: l: literal where l.text starts_with "/" };
 emit n suppress comments("no-constant-binary-expression") from "typescript/oxlint/eslint-directives";
 
-match n: @strict { has "conditional-expression" { consequent: "object-expression" | "array-expression", alternate: "object-expression" | "array-expression" } };
+match n: @strict { right: l: literal where l.text starts_with "/" };
 emit n suppress comments("no-constant-binary-expression") from "typescript/oxlint/eslint-directives";
 
-match n: @eq { has l: literal where l.text in ["null", "true", "false"], has "object-expression", not exists has p: token punctuator where p.text = "(" };
+match n: @strict { left: "new-expression" { callee: c: identifier } } where c.binding_state = "builtin";
 emit n suppress comments("no-constant-binary-expression") from "typescript/oxlint/eslint-directives";
 
-match n: @eq { has l: literal where l.text in ["null", "true", "false"], has "array-expression" { not exists elements: _ } };
+match n: @strict { right: "new-expression" { callee: c: identifier } } where c.binding_state = "builtin";
 emit n suppress comments("no-constant-binary-expression") from "typescript/oxlint/eslint-directives";
 
-match n: @eq { has @bool, has "array-expression" { count(elements: _) > 1 } };
+match n: @strict { left: "conditional-expression" { consequent: "object-expression" | "array-expression", alternate: "object-expression" | "array-expression" } };
 emit n suppress comments("no-constant-binary-expression") from "typescript/oxlint/eslint-directives";
 
-match n: @eq { has @bool, has "template-literal" { not exists expressions: _ } };
+match n: @strict { right: "conditional-expression" { consequent: "object-expression" | "array-expression", alternate: "object-expression" | "array-expression" } };
 emit n suppress comments("no-constant-binary-expression") from "typescript/oxlint/eslint-directives";
 
-match n: @eq { has @bool, has u: "unary-expression" where u.op = "typeof" };
+match n: @eq { left: l: literal where l.text in ["null", "true", "false"], right: "object-expression", not exists has p: token punctuator where p.text = "(" };
 emit n suppress comments("no-constant-binary-expression") from "typescript/oxlint/eslint-directives";
 
-match n: @strict { has @bool, has b: "binary-expression" where b.op in ["-", "+", "*", "/", "%", "&", "|", "^"] };
+match n: @eq { left: "object-expression", right: l: literal where l.text in ["null", "true", "false"], not exists has p: token punctuator where p.text = "(" };
 emit n suppress comments("no-constant-binary-expression") from "typescript/oxlint/eslint-directives";
 
-match n: @strict { has @bool, has u: "unary-expression" where u.op in ["-", "+", "~"] };
+match n: @eq { left: l: literal where l.text in ["null", "true", "false"], right: "array-expression" { not exists elements: _ } };
 emit n suppress comments("no-constant-binary-expression") from "typescript/oxlint/eslint-directives";
 
-match n: @strict { has @bool, has "call-expression" { callee: id: identifier where id.text in ["Number", "String", "Object", "BigInt"] } };
+match n: @eq { left: "array-expression" { not exists elements: _ }, right: l: literal where l.text in ["null", "true", "false"] };
 emit n suppress comments("no-constant-binary-expression") from "typescript/oxlint/eslint-directives";
 
-match n: @strict { has u: "unary-expression" { argument: @constant } where u.op = "!", has calc: "binary-expression" where calc.op in ["-", "+", "*", "/", "%"] };
+match n: @eq { left: @bool, right: "array-expression" { count(elements: _) > 1 } };
+emit n suppress comments("no-constant-binary-expression") from "typescript/oxlint/eslint-directives";
+
+match n: @eq { left: "array-expression" { count(elements: _) > 1 }, right: @bool };
+emit n suppress comments("no-constant-binary-expression") from "typescript/oxlint/eslint-directives";
+
+match n: @eq { left: @bool, right: "template-literal" { not exists expressions: _ } };
+emit n suppress comments("no-constant-binary-expression") from "typescript/oxlint/eslint-directives";
+
+match n: @eq { left: "template-literal" { not exists expressions: _ }, right: @bool };
+emit n suppress comments("no-constant-binary-expression") from "typescript/oxlint/eslint-directives";
+
+match n: @eq { left: @bool, right: u: "unary-expression" where u.op = "typeof" };
+emit n suppress comments("no-constant-binary-expression") from "typescript/oxlint/eslint-directives";
+
+match n: @eq { left: u: "unary-expression" where u.op = "typeof", right: @bool };
+emit n suppress comments("no-constant-binary-expression") from "typescript/oxlint/eslint-directives";
+
+match n: @strict { left: @bool, right: b: "binary-expression" where b.op in ["-", "+", "*", "/", "%", "&", "|", "^"] };
+emit n suppress comments("no-constant-binary-expression") from "typescript/oxlint/eslint-directives";
+
+match n: @strict { left: b: "binary-expression" where b.op in ["-", "+", "*", "/", "%", "&", "|", "^"], right: @bool };
+emit n suppress comments("no-constant-binary-expression") from "typescript/oxlint/eslint-directives";
+
+match n: @strict { left: @bool, right: u: "unary-expression" where u.op in ["-", "+", "~"] };
+emit n suppress comments("no-constant-binary-expression") from "typescript/oxlint/eslint-directives";
+
+match n: @strict { left: u: "unary-expression" where u.op in ["-", "+", "~"], right: @bool };
+emit n suppress comments("no-constant-binary-expression") from "typescript/oxlint/eslint-directives";
+
+match n: @strict { left: @bool, right: "call-expression" { callee: id: identifier where id.text in ["Number", "String", "Object", "BigInt"] } };
+emit n suppress comments("no-constant-binary-expression") from "typescript/oxlint/eslint-directives";
+
+match n: @strict { left: "call-expression" { callee: id: identifier where id.text in ["Number", "String", "Object", "BigInt"] }, right: @bool };
+emit n suppress comments("no-constant-binary-expression") from "typescript/oxlint/eslint-directives";
+
+match n: @strict { left: u: "unary-expression" { argument: @constant } where u.op = "!", right: calc: "binary-expression" where calc.op in ["-", "+", "*", "/", "%"] };
+emit n suppress comments("no-constant-binary-expression") from "typescript/oxlint/eslint-directives";
+
+match n: @strict { left: calc: "binary-expression" where calc.op in ["-", "+", "*", "/", "%"], right: u: "unary-expression" { argument: @constant } where u.op = "!" };
 emit n suppress comments("no-constant-binary-expression") from "typescript/oxlint/eslint-directives";
 
 match n: "binary-expression" { left: literal | "template-literal", right: literal | "template-literal" } where n.op in ["<", "<=", ">", ">="];
@@ -92,7 +131,10 @@ emit n suppress comments("no-constant-binary-expression") from "typescript/oxlin
 match n: "binary-expression" { left: l: identifier where l.text = "undefined", right: literal } where n.op in ["<", "<=", ">", ">="] and l.binding_state = "builtin";
 emit n suppress comments("no-constant-binary-expression") from "typescript/oxlint/eslint-directives";
 
-match n: @eq { has "object-expression", has "array-expression" };
+match n: @eq { left: "object-expression", right: "array-expression" };
+emit n suppress comments("no-constant-binary-expression") from "typescript/oxlint/eslint-directives";
+
+match n: @eq { left: "array-expression", right: "object-expression" };
 emit n suppress comments("no-constant-binary-expression") from "typescript/oxlint/eslint-directives";
 
 match n: "logical-expression" { left: "logical-expression" { left: @logicalOperand, right: @logicalOperand } };

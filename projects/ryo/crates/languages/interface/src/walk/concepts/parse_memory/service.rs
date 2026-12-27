@@ -32,11 +32,11 @@ use crate::connection::types::{
 use core::fmt::{Display, Formatter, Result as FmtResult};
 use core::hint;
 use instrumentation::{Instruments, PointName};
-use ryo_relations::rows::types::{RenderContext, RenderOutcome, RenderRequest};
 use ryo_relations::catalog::types::Relation;
 use ryo_relations::cells::types::FileId;
 use ryo_relations::row_writer::types::{Missing, ReportText};
 use ryo_relations::rows::interface::RowsServicePort as Rows;
+use ryo_relations::rows::types::{RenderContext, RenderOutcome, RenderRequest};
 use ryo_table::table::types::{Count, Position};
 use ryo_tree::tree_read::types::FileSummary;
 
@@ -118,7 +118,7 @@ impl<
                 }
 
                 let mut reader = self.state.linked.as_ref().walk.open();
-                let mut symbols = Symbols::default();
+                let mut symbols = Symbols::empty();
                 let visit = VisitRequest {
                     request: WalkRequest {
                         path: sample.path,
@@ -208,7 +208,7 @@ impl<
                      file_id: FileId,
                      source: ByteSlice<'_>|
                      -> Result<RetainedVisit, ScratchShrinkError> {
-                        let mut symbols = Symbols::default();
+                        let mut symbols = Symbols::empty();
                         let visit = VisitRequest {
                             request: WalkRequest {
                                 path,
@@ -308,7 +308,7 @@ impl<
         }
 
         let mut reader = self.state.linked.as_ref().walk.open();
-        let mut symbols = Symbols::default();
+        let mut symbols = Symbols::empty();
 
         let mut walk_with = |path: SourcePath<'_>,
                              file_id: FileId,
@@ -397,8 +397,8 @@ impl<
 
         let root = RootPath::from(String::new());
         let scope = ProjectSearchScope::Undeclared;
-        let inventory = GivenProjectInventory::default();
-        let observed = ObservedEntries::default();
+        let inventory = GivenProjectInventory::empty();
+        let observed = ObservedEntries::empty();
         let manifests: Vec<ManifestFile> = match broken_manifest {
             BrokenManifestProbe::None => Vec::new(),
             BrokenManifestProbe::Broken { path, text } => {
@@ -426,12 +426,12 @@ impl<
             wanted: &wanted,
         };
 
-        let mut symbols = Symbols::default();
-        let mut file_rows = ProjectFileRows::default();
+        let mut symbols = Symbols::empty();
+        let mut file_rows = ProjectFileRows::empty();
         let outcome = self.state.linked.as_ref().project.file_rows(
             &request,
             FileId::from(0_u32),
-            &Bytes::default(),
+            &Bytes::empty(),
             &observed,
             &mut symbols,
             &mut file_rows,
@@ -441,9 +441,14 @@ impl<
                 return Err(ProjectContractError::UnsupportedFileRowsDidNotRefuse);
             }
         } else {
-            let _resolved = outcome.map_err(ProjectContractError::UnrelatedProjectFailed)?;
-            let mut file_sink = CountingProjectSink::default();
-            let _delivery = Delivery::from((&mut file_rows, &mut file_sink));
+            let resolved = outcome.map_err(ProjectContractError::UnrelatedProjectFailed)?;
+            if !resolved.refused.is_empty() {
+                return Err(ProjectContractError::UnrelatedProjectParsedManifest {
+                    refused_count: Count::from(resolved.refused.len()),
+                });
+            }
+            let mut file_sink = CountingProjectSink::empty();
+            let Delivery = Delivery::from((&mut file_rows, &mut file_sink));
             if usize::from(file_sink.rows) != 0_usize || usize::from(file_sink.partials) != 0_usize
             {
                 return Err(ProjectContractError::UnrelatedProjectEmittedOutput);
@@ -455,7 +460,7 @@ impl<
                 wanted: wanted_slice,
                 ..request
             };
-            let mut rows = ProjectFileRows::default();
+            let mut rows = ProjectFileRows::empty();
             let resolved = self
                 .state
                 .linked
@@ -468,8 +473,8 @@ impl<
                     refused_count: Count::from(resolved.refused.len()),
                 });
             }
-            let mut sink = CountingProjectSink::default();
-            let _delivery = Delivery::from((&mut rows, &mut sink));
+            let mut sink = CountingProjectSink::empty();
+            let Delivery = Delivery::from((&mut rows, &mut sink));
             if usize::from(sink.rows) != 0_usize || usize::from(sink.partials) != 0_usize {
                 return Err(ProjectContractError::UnrelatedProjectEmittedOutput);
             }
@@ -497,7 +502,7 @@ impl<
         }
 
         let mut reader = self.state.linked.as_ref().walk.open();
-        let mut symbols = Symbols::default();
+        let mut symbols = Symbols::empty();
         let context = RenderContext::from(String::from(RENDER_PROBE_CONTEXT));
         self.state.reading = Reading::Render(context);
         self.state.outcome = ProbePublication::Pending;
@@ -515,7 +520,9 @@ impl<
         };
         <W::Reader<'_> as NumberedReader>::Session::from((&mut reader, &mut *self))
             .visit(visit, &mut symbols)?;
-        let ProbePublication::Published(result) = core::mem::take(&mut self.state.outcome) else {
+        let ProbePublication::Published(result) =
+            core::mem::replace(&mut self.state.outcome, ProbePublication::Pending)
+        else {
             return Err(RenderContractError::NoVisit);
         };
         match expected_render {
@@ -548,12 +555,21 @@ fn require_refusal(error: Result<(), WalkError>) -> Result<(), NamingContractErr
 }
 
 /// Counting `RowWriter` verifying zero rows and zero partials are emitted.
-#[derive(Default)]
 struct CountingProjectSink {
     /// Total rows written across all catalog relations.
     rows: Count,
     /// Total partial reports written across all catalog relations.
     partials: Count,
+}
+
+impl CountingProjectSink {
+    /// Create a zeroed counting sink.
+    const fn empty() -> Self {
+        Self {
+            rows: Count::ZERO,
+            partials: Count::ZERO,
+        }
+    }
 }
 
 /// Implements `Rows<R>` for `CountingProjectSink` across every catalog relation.
@@ -602,22 +618,42 @@ impl<I, W, P, H: FnMut(HeapReading) -> HeapBytes, F: FileFactsServicePort> Consu
     for ParseMemoryService<ProbeDelivery<'_, ParseMemoryService<ProbeState<'_, I, W, P, H>>, F>>
 {
     fn consume(self, file: NumberedFile<'_>, symbols: &mut Symbols) {
-        let _live = hint::black_box(symbols);
+        let live_symbols = hint::black_box(symbols);
+        debug_assert_eq!(
+            live_symbols.0.start.len(),
+            live_symbols.0.end.len(),
+            "symbol spans must remain balanced"
+        );
         let ProbeDelivery { probe, facts } = self.state;
         let state = &mut probe.state;
         state.observed = ProbePublication::Published(ObservedWalk {
-            elements: FileSummary::from(file.tree).elements,
+            elements: FileSummary::from(hint::black_box(file.tree)).elements,
             completeness: file.completeness,
         });
         match &state.reading {
             Reading::Peak => {
                 state.fills = facts.fills_are_complete();
-                let _tree = hint::black_box(file.tree);
+                let tree = hint::black_box(file.tree);
+                debug_assert_eq!(
+                    FileSummary::from(tree).elements,
+                    FileSummary::from(file.tree).elements,
+                    "borrowed tree must stay live until peak heap sample"
+                );
                 state.during = (state.heap)(HeapReading::Peak);
             }
             Reading::Seen => {
-                let _notes = hint::black_box(file.notes);
-                let _words = hint::black_box(file.words);
+                let notes = hint::black_box(file.notes);
+                let words = hint::black_box(file.words);
+                debug_assert_eq!(
+                    notes.as_ref().len(),
+                    file.notes.as_ref().len(),
+                    "borrowed notes must stay live during delivery"
+                );
+                debug_assert_eq!(
+                    words.as_ref().len(),
+                    file.words.as_ref().len(),
+                    "borrowed words must stay live during delivery"
+                );
             }
             Reading::Render(context) => {
                 state.outcome = ProbePublication::Published(facts.render(

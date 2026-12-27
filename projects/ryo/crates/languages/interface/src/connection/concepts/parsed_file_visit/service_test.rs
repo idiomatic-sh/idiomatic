@@ -153,15 +153,15 @@ fn first_delivery(collector: &impl TokenWordsServicePort) {
     writer.leave_node(Offset::from(3_u32));
     let finished = writer.finished().as_ref();
     let dictionaries = crate::author::types_test::fixture_symbols::new(Off);
-    let base = FrozenDictionary::default();
+    let base = FrozenDictionary::empty();
     let mut state = NumberedVisitState {
         notes_request: NoteRequest::Wanted,
         words_request: WordRequest::Wanted,
-        words: &mut TokenWordBuffer::default(),
+        words: &mut TokenWordBuffer::empty(),
         fact_words: &mut dictionaries.layer(&base),
         named_words: &mut dictionaries.layer(&base),
         notes: &mut Bytes::from(b"previous".to_vec()),
-        symbols: &mut Symbols::default(),
+        symbols: &mut Symbols::empty(),
         elements: CountAmount::from(0_u64),
     };
     let probe = Cell::new(0_usize);
@@ -255,15 +255,15 @@ fn only_text_bearing_leaves_publish_spellings() {
     let finished = writer.finished().as_ref();
 
     let dictionaries = crate::author::types_test::fixture_symbols::new(Off);
-    let base = FrozenDictionary::default();
+    let base = FrozenDictionary::empty();
     let mut state = NumberedVisitState {
         notes_request: NoteRequest::Wanted,
         words_request: WordRequest::Wanted,
-        words: &mut TokenWordBuffer::default(),
+        words: &mut TokenWordBuffer::empty(),
         fact_words: &mut dictionaries.layer(&base),
         named_words: &mut dictionaries.layer(&base),
         notes: &mut Bytes::from(b"previous".to_vec()),
-        symbols: &mut Symbols::default(),
+        symbols: &mut Symbols::empty(),
         elements: CountAmount::from(0_u64),
     };
     let probe = Cell::new(0_usize);

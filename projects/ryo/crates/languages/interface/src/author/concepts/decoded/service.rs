@@ -69,7 +69,7 @@ impl<I: Instruments> DecodedServicePort for DecodedService<I> {
     }
 
     fn decoded_at<'e>(&self, elements: &'e Elements, at: Position) -> DecodedText<'e> {
-        self.property_at(elements, at, PropertyId::default())
+        self.property_at(elements, at, PropertyId::from(0_u16))
     }
 
     fn exact_digits(&self, written: NameText<'_>, bits: FloatBits) -> Flag {
@@ -126,7 +126,7 @@ fn spell(bits: FloatBits, buffer: &mut FloatBuffer) -> NameText<'_> {
         }
     };
     let Some(spelling) = storage.get(..written) else {
-        return NameText::default();
+        return NameText::from("");
     };
     let needs_suffix = value.is_finite()
         && !spelling
@@ -140,7 +140,7 @@ fn spell(bits: FloatBits, buffer: &mut FloatBuffer) -> NameText<'_> {
     }
     match storage.get(..written).map(std::str::from_utf8) {
         Some(Ok(text)) => NameText::from(text),
-        Some(Err(_)) | None => NameText::default(),
+        Some(Err(_)) | None => NameText::from(""),
     }
 }
 
@@ -182,7 +182,7 @@ fn decimal_exact(written: NameText<'_>, bits: FloatBits) -> Flag {
     {
         return Flag::Lowered;
     }
-    let mut buffer = FloatBuffer::default();
+    let mut buffer = FloatBuffer::empty();
     let storage: &mut FloatTextSlice = &mut buffer.0;
     let printed_len = {
         let mut rest: &mut [u8] = storage;
@@ -276,22 +276,28 @@ fn prefixed_exact(written: NameText<'_>, bits: FloatBits) -> Flag {
         }
         let count = if started { width } else { digit.bit_width() };
         started = true;
-        for shift in (0_u32..count).rev() {
-            let wanted = significant_bits
-                .checked_sub(bit_index + 1_u32)
-                .map_or(0_u64, |below| (significant >> below) & 1_u64);
-            if u64::from((digit >> shift) & 1_u32) != wanted {
-                return Flag::Lowered;
-            }
-            bit_index += 1_u32;
+        let expected_bits = if bit_index >= significant_bits {
+            0_u64
+        } else if let Some(below) = significant_bits.checked_sub(bit_index.saturating_add(count)) {
+            (significant >> below) & ((1_u64 << count) - 1_u64)
+        } else {
+            let rem = significant_bits - bit_index;
+            (significant & ((1_u64 << rem) - 1_u64)) << (count - rem)
+        };
+        let actual_bits = u64::from(digit) & ((1_u64 << count) - 1_u64);
+        if actual_bits != expected_bits {
+            return Flag::Lowered;
         }
+        bit_index = bit_index.saturating_add(count);
     }
     Flag::Raised
 }
 
-impl Default for FloatBuffer {
+impl FloatBuffer {
+    /// Create a zeroed decimal float formatting scratch buffer.
     #[inline]
-    fn default() -> Self {
+    #[must_use]
+    pub const fn empty() -> Self {
         Self([0_u8; FLOAT_TEXT_CAPACITY])
     }
 }

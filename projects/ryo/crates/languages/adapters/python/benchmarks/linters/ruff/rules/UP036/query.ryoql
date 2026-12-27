@@ -47,8 +47,8 @@ match cmp: compare {
     comparators: t: tuple {
         not exists elts: except constant,
         count(elts: _) = 2,
-        elts: e0: constant,
-        elts: e1: constant
+        first elts: e0: constant,
+        last elts: e1: constant
     }
 } where cmp.op in ["less", "lessequal", "greater", "greaterequal"]
   and l.qualified_name = "sys.version_info"
@@ -65,8 +65,8 @@ match cmp: compare {
     comparators: t: tuple {
         not exists elts: except constant,
         count(elts: _) = 2,
-        elts: e0: constant,
-        elts: e1: constant
+        first elts: e0: constant,
+        last elts: e1: constant
     }
 } where cmp.op in ["less", "lessequal", "greater", "greaterequal"]
   and l.qualified_name = "sys.version_info"
@@ -83,8 +83,8 @@ match cmp: compare {
     comparators: t: tuple {
         not exists elts: except constant,
         count(elts: _) = 2,
-        elts: e0: constant,
-        elts: e1: constant
+        first elts: e0: constant,
+        last elts: e1: constant
     }
 } where cmp.op in ["less", "lessequal", "greater", "greaterequal"]
   and l.qualified_name = "sys.version_info"
@@ -101,9 +101,9 @@ match cmp: compare {
     comparators: t: tuple {
         not exists elts: except constant,
         count(elts: _) = 3,
-        elts: e0: constant,
+        first elts: e0: constant,
         elts: e1: constant,
-        elts: e2: constant
+        last elts: e2: constant
     }
 } where cmp.op in ["less", "lessequal", "greater", "greaterequal"]
   and l.qualified_name = "sys.version_info"
@@ -120,9 +120,9 @@ match cmp: compare {
     comparators: t: tuple {
         not exists elts: except constant,
         count(elts: _) = 3,
-        elts: e0: constant,
+        first elts: e0: constant,
         elts: e1: constant,
-        elts: e2: constant
+        last elts: e2: constant
     }
 } where cmp.op in ["less", "lessequal", "greater", "greaterequal"]
   and l.qualified_name = "sys.version_info"
@@ -185,8 +185,7 @@ match cmp: compare {
     left: l: attribute | name,
     comparators: t: tuple {
         not exists elts: except constant,
-        elts: e0: constant,
-        elts: e1: constant
+        first elts: e0: constant { first before e1: constant }
     }
 } where cmp.op in ["less", "lessequal", "greater", "greaterequal"]
   and l.qualified_name = "sys.version_info"
@@ -200,9 +199,8 @@ match cmp: compare {
     left: l: attribute | name,
     comparators: t: tuple {
         not exists elts: except constant,
-        elts: e0: constant,
-        elts: e1: constant,
-        elts: e2: constant
+        first elts: e0: constant,
+        elts: e1: constant { first before e2: constant }
     }
 } where cmp.op in ["less", "lessequal", "greater", "greaterequal"]
   and l.qualified_name = "sys.version_info"

@@ -13,7 +13,7 @@ use ryo_language::connection::errors::WalkError;
 use ryo_language::walk::concepts::syntax_tree::interface::{
     PreorderVisitorServicePort, SyntaxTreeServicePort,
 };
-use ryo_language::walk::concepts::syntax_tree::schema::{NodeFacts, TokenSelection};
+use ryo_language::walk::concepts::syntax_tree::schema::NodeFacts;
 use ryo_language::{Count, Flag};
 
 /// Per-pass preorder session bound to one syntax tree and one matcher session.
@@ -37,15 +37,14 @@ pub trait WalkPassSessionServicePort<Node: Copy + Eq>: PreorderVisitorServicePor
         dispatch: ActiveDispatch,
     ) -> Result<(), WalkError>;
 
-    /// Execute one full preorder pass (emit or exclude) plus file/line-root clauses.
+    /// Execute one full preorder pass (emit or exclude) plus flat token/file/line-root clauses.
     ///
     /// # Errors
     /// Propagates span or tree invariant failures.
     fn execute_pass(
         &mut self,
         phase: WalkPhase,
-        token_selection: TokenSelection,
-        tokens_active: ActiveDispatch,
+        token_plan: TokenRootPlan,
     ) -> Result<Vec<StructuralHit<Node>>, WalkError>;
 }
 
@@ -75,6 +74,13 @@ pub trait WalkPassServicePort {
     /// Read per-file lexical and flow demand flags after screening.
     fn file_flags(&self) -> FileScreenFlags;
 
-    /// Mark rules that emitted Phase-1 hits and report whether any Phase-2 exclude rule may fire.
+    /// Mark rules that emitted Phase-1 hits without recording exact hit spans.
     fn mark_hit_rules(&mut self, program: &DirectProgram, published: &[DirectHit]) -> Flag;
+
+    /// Mark rules that emitted Phase-1 hits and record exact hit spans for exclude pruning.
+    fn mark_hit_rules_with_spans(
+        &mut self,
+        program: &DirectProgram,
+        published: &[DirectHit],
+    ) -> Flag;
 }

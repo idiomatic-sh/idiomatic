@@ -1,29 +1,29 @@
 match outer: with {
-    has kw: token "name-token" where kw.text = "with",
+    first has kw: token "name-token" where kw.text = "with",
     not exists parent with | "async-with" { count(body: _) = 1 },
     count(body: _) = 1,
-    body: inner: with {
-        items: it: withitem { not exists before withitem },
-        has col: token colon,
-        body: b0: _
+    first body: inner: with {
+        last items: it: withitem,
+        first has col: token colon,
+        first body: b0: _
     }
 } where kw.start = outer.start and b0.field_index = 0 and col.start >= it.end and col.end <= b0.start;
 emit span(kw, col) suppress comments("SIM117") from "python/ruff/noqa-directives";
 
 match outer: "async-with" {
-    has kw: token "name-token" where kw.text = "async",
+    first has kw: token "name-token" where kw.text = "async",
     not exists parent with | "async-with" { count(body: _) = 1 },
     count(body: _) = 1,
-    body: inner: "async-with" {
-        items: it: withitem { not exists before withitem },
-        has col: token colon,
-        body: b0: _
+    first body: inner: "async-with" {
+        last items: it: withitem,
+        first has col: token colon,
+        first body: b0: _
     }
 } where kw.start = outer.start and b0.field_index = 0 and col.start >= it.end and col.end <= b0.start;
 emit span(kw, col) suppress comments("SIM117") from "python/ruff/noqa-directives";
 
 match outer: with | "async-with" {
-    has kw: token "name-token" where kw.text in ["with", "async"],
+    first has kw: token "name-token" where kw.text in ["with", "async"],
     count(items: _) = 1,
     items: withitem {
         "context-expr": call {
@@ -35,18 +35,18 @@ match outer: with | "async-with" {
         }
     },
     body: inner: with | "async-with" {
-        items: it: withitem { not exists before withitem },
-        has col: token colon,
-        body: b0: _
+        last items: it: withitem,
+        first has col: token colon,
+        first body: b0: _
     }
 } where kw.start = outer.start and b0.field_index = 0 and col.start >= it.end and col.end <= b0.start;
 exclude span(kw, col);
 
 match outer: with | "async-with" {
-    has kw: token "name-token" where kw.text in ["with", "async"],
+    first has kw: token "name-token" where kw.text in ["with", "async"],
     body: inner: with | "async-with" {
         count(items: _) = 1,
-        items: it: withitem {
+        first items: it: withitem {
             "context-expr": call {
                 func: f2: name | attribute where f2.qualified_name in [
                     "asyncio.timeout", "asyncio.timeout_at", "anyio.CancelScope",
@@ -55,8 +55,8 @@ match outer: with | "async-with" {
                 ]
             }
         },
-        has col: token colon,
-        body: b0: _
+        first has col: token colon,
+        first body: b0: _
     }
 } where kw.start = outer.start and b0.field_index = 0 and col.start >= it.end and col.end <= b0.start;
 exclude span(kw, col);

@@ -15,17 +15,17 @@ pattern exc_type_inner = subscript {
 pattern opt_exc_type = subscript { value: o: name | attribute where o.qualified_name in @OPT_TYPES, slice: @exc_type_inner }
                      | b: "bin-op" { left: @exc_type_inner } where b.op = "|"
                      | b: "bin-op" { left: c: constant where c.text = "None", right: @exc_type_inner } where b.op = "|"
-                     | subscript { value: u: name | attribute where u.qualified_name in @UNION_TYPES, slice: tuple { count(elts: _) = 2, elts: @exc_type_inner, elts: c: constant where c.text = "None" } };
+                     | subscript { value: u: name | attribute where u.qualified_name in @UNION_TYPES, slice: tuple { count(elts: _) = 2, elts: @exc_type_inner, first elts: c: constant where c.text = "None" } };
 
 pattern opt_base_exc = subscript { value: o: name | attribute where o.qualified_name in @OPT_TYPES, slice: be: name | attribute where be.qualified_name = "builtins.BaseException" }
                      | b: "bin-op" { left: be: name | attribute where be.qualified_name = "builtins.BaseException" } where b.op = "|"
                      | b: "bin-op" { left: c: constant where c.text = "None", right: be: name | attribute where be.qualified_name = "builtins.BaseException" } where b.op = "|"
-                     | subscript { value: u: name | attribute where u.qualified_name in @UNION_TYPES, slice: tuple { count(elts: _) = 2, elts: be: name | attribute where be.qualified_name = "builtins.BaseException", elts: c: constant where c.text = "None" } };
+                     | subscript { value: u: name | attribute where u.qualified_name in @UNION_TYPES, slice: tuple { count(elts: _) = 2, elts: be: name | attribute where be.qualified_name = "builtins.BaseException", first elts: c: constant where c.text = "None" } };
 
 pattern opt_tb_type = subscript { value: o: name | attribute where o.qualified_name in @OPT_TYPES, slice: tb: name | attribute where tb.qualified_name = "types.TracebackType" }
                     | b: "bin-op" { left: tb: name | attribute where tb.qualified_name = "types.TracebackType" } where b.op = "|"
                     | b: "bin-op" { left: c: constant where c.text = "None", right: tb: name | attribute where tb.qualified_name = "types.TracebackType" } where b.op = "|"
-                    | subscript { value: u: name | attribute where u.qualified_name in @UNION_TYPES, slice: tuple { count(elts: _) = 2, elts: tb: name | attribute where tb.qualified_name = "types.TracebackType", elts: c: constant where c.text = "None" } };
+                    | subscript { value: u: name | attribute where u.qualified_name in @UNION_TYPES, slice: tuple { count(elts: _) = 2, elts: tb: name | attribute where tb.qualified_name = "types.TracebackType", first elts: c: constant where c.text = "None" } };
 
 pattern exc_type_or_unused = @exc_type_inner
                            | a1: name | attribute where a1.qualified_name in @UNUSED_TYPES;
@@ -234,9 +234,9 @@ emit a suppress comments("PYI036") from "python/ruff/noqa-directives";
 match fn: "function-def" | "async-function-def" {
     "decorator-list": element decorator { has d: name | attribute where d.qualified_name in @OVERLOAD_DECS },
     args: a: arguments {
-        has element "parameter-with-default" { count(after element "parameter-with-default") = 1, has arg { annotation: a1: constant | name | attribute } },
-        has element "parameter-with-default" { count(after element "parameter-with-default") = 2, has arg { annotation: a2: constant | name | attribute } },
-        has element "parameter-with-default" { count(after element "parameter-with-default") = 3, has arg { annotation: a3: constant | name | attribute } }
+        first has element "parameter-with-default" { count(after element "parameter-with-default") = 1, has arg { annotation: a1: constant | name | attribute } },
+        first has element "parameter-with-default" { count(after element "parameter-with-default") = 2, has arg { annotation: a2: constant | name | attribute } },
+        first has element "parameter-with-default" { count(after element "parameter-with-default") = 3, has arg { annotation: a3: constant | name | attribute } }
     }
 } where (a1.text = "None" or a1.qualified_name in @UNUSED_TYPES)
   and (a2.text = "None" or a2.qualified_name in @UNUSED_TYPES)
@@ -250,11 +250,11 @@ match fn: "function-def" | "async-function-def" {
             count(after element "parameter-with-default") = 1,
             has arg { annotation: @exc_type_or_unused }
         },
-        has element "parameter-with-default" {
+        first has element "parameter-with-default" {
             count(after element "parameter-with-default") = 2,
             has arg { annotation: be2: name | attribute where be2.qualified_name in ["builtins.BaseException", "builtins.object", "_typeshed.Unused"] }
         },
-        has element "parameter-with-default" {
+        first has element "parameter-with-default" {
             count(after element "parameter-with-default") = 3,
             has arg { annotation: tb: name | attribute where tb.qualified_name in ["types.TracebackType", "builtins.object", "_typeshed.Unused"] }
         }

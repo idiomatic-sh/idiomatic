@@ -9,12 +9,11 @@ use ryo_language::walk::concepts::policy::interface::PolicyServicePort;
 use ryo_language::walk::concepts::syntax_stream::schema::{
     Disposition, ScopedAnnotation, SuppressionRequest,
 };
-use ryo_language::walk::concepts::syntax_tree::schema::FlowDemand;
 use ryo_language::walk::concepts::syntax_tree_provider::interface::{
-    SyntaxTreeProviderServicePort, SyntaxTreeSessionServicePort,
+    ProviderCapabilities, SyntaxTreeProviderServicePort, SyntaxTreeSessionServicePort,
 };
 use ryo_language::walk::concepts::tree_consumer::interface::TreeConsumerServicePort;
-use ryo_language::{NameText, SuppressionKind, SyntaxAcceptance, TokenDemand};
+use ryo_language::{NameText, SuppressionKind, SyntaxAcceptance};
 
 /// Elixir language provider lending live `tree-sitter-elixir` syntax trees.
 #[derive(Clone, Debug)]
@@ -78,6 +77,14 @@ where
     fn grammar(&self) -> WalkVocabulary {
         self.syntax.vocabulary()
     }
+
+    fn capabilities(&self) -> ProviderCapabilities {
+        self.tree.capabilities()
+    }
+
+    fn provider_identity(&self) -> String {
+        self.tree.provider_identity()
+    }
 }
 
 impl<Y, Tr, C> SyntaxTreeSessionServicePort for TreeSessionService<'_, WalkUseCaseImpl<Y, Tr>, C>
@@ -90,12 +97,10 @@ where
         &mut self,
         file: NameText<'_>,
         source: ByteSlice<'_>,
-        demand: TokenDemand,
-        flow: FlowDemand,
     ) -> Result<SyntaxAcceptance, WalkError> {
         let mut inner =
             Tr::Session::from((&self.worker.tree, &mut *self.consumer, &mut *self.storage));
-        inner.open_tree(file, source, demand, flow)
+        inner.open_tree(file, source)
     }
 }
 

@@ -138,9 +138,8 @@ enum Plain {
 }
 
 #[expect(
-    clippy::as_conversions,
     clippy::inline_modules,
-    reason = "each module scopes one expansion of kinds! and field-less repr(u16) enums cast to u16 in const fn"
+    reason = "each module scopes one expansion of kinds!"
 )]
 mod with_extras {
     use super::{Extra, Kind, Node, Token};
@@ -149,9 +148,8 @@ mod with_extras {
 }
 
 #[expect(
-    clippy::as_conversions,
     clippy::inline_modules,
-    reason = "each module scopes one expansion of kinds! and field-less repr(u16) enums cast to u16 in const fn"
+    reason = "each module scopes one expansion of kinds!"
 )]
 mod without_extras {
     use super::{Node, Plain, Token};
@@ -160,9 +158,8 @@ mod without_extras {
 }
 
 #[expect(
-    clippy::as_conversions,
     clippy::inline_modules,
-    reason = "each module scopes one expansion of kinds! and field-less repr(u16) enums cast to u16 in const fn"
+    reason = "each module scopes one expansion of kinds!"
 )]
 mod with_further {
     use super::{Extra, Nested, Node, Token};
@@ -178,7 +175,7 @@ fn the_nodes_are_numbered_first_then_the_tokens_then_the_extras_and_each_reads_b
     let actual: Vec<String> = with_extras::kinds()
         .map(|kind| {
             let bits = with_extras::kind_bits(kind);
-            assert_eq!(with_extras::kind_of(bits), kind, "kind round-trips");
+            assert_eq!(with_extras::kind_of(bits), Ok(kind), "kind round-trips");
             format!(
                 "{}:{}",
                 u16::from(bits),
@@ -200,7 +197,7 @@ fn a_language_without_extras_numbers_its_nodes_then_its_tokens() {
             let bits = without_extras::kind_bits(kind);
             assert_eq!(
                 without_extras::kind_of(bits),
-                kind,
+                Ok(kind),
                 "plain kind round-trips"
             );
             format!(
@@ -222,7 +219,11 @@ fn a_further_vocabulary_is_numbered_after_the_extras_and_each_reads_back() {
     let actual: Vec<String> = with_further::kinds()
         .map(|kind| {
             let bits = with_further::kind_bits(kind);
-            assert_eq!(with_further::kind_of(bits), kind, "nested kind round-trips");
+            assert_eq!(
+                with_further::kind_of(bits),
+                Ok(kind),
+                "nested kind round-trips"
+            );
             format!(
                 "{}:{}",
                 u16::from(bits),
@@ -237,28 +238,28 @@ fn a_further_vocabulary_is_numbered_after_the_extras_and_each_reads_back() {
     );
     assert_eq!(
         with_further::kind_of(KindBits::from(9_u16)),
-        Nested::Extra(Extra::Error),
-        "first number past further vocabulary maps to unknown"
+        Err(KindBits::from(9_u16)),
+        "first number past further vocabulary returns explicit Err"
     );
 }
 
 #[test]
-fn a_number_no_kind_has_is_the_unknown_kind() {
+fn a_number_no_kind_has_returns_explicit_error() {
     assert_eq!(
         with_extras::kind_of(KindBits::from(6_u16)),
-        Kind::Extra(Extra::Error),
-        "unknown number with extras returns fallback"
+        Err(KindBits::from(6_u16)),
+        "unknown number with extras returns explicit Err without substitution"
     );
     assert_eq!(
         without_extras::kind_of(KindBits::from(5_u16)),
-        Plain::Token(Token::Space),
-        "unknown number without extras returns fallback"
+        Err(KindBits::from(5_u16)),
+        "unknown number without extras returns explicit Err without substitution"
     );
 }
 
 #[test]
 fn index_kinds_groups_positions_by_kind_in_order() {
-    let (mut elements, mut symbols) = (Elements::default(), Symbols::default());
+    let (mut elements, mut symbols) = (Elements::empty(), Symbols::empty());
     {
         let mut builder = author_fixture::writer(Off).table_builder(
             &mut elements,

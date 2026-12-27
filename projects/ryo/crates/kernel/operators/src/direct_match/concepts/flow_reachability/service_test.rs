@@ -2,11 +2,21 @@
 use super::interface::FlowReachabilityServicePort;
 use instrumentation::Off;
 use ryo_language::connection::errors::WalkError;
-use ryo_language::walk::concepts::syntax_stream::schema::FlowEdge;
-use ryo_language::walk::concepts::syntax_stream::schema::{FileFlow, FlowBlock, FlowEnd, FlowSite};
-use ryo_language::{ByteSpan, Flag};
-use ryo_ryoql::pattern::types::{InstructionSelector, OccurrenceTest, PathQuery, WitnessSelection};
+use ryo_language::walk::concepts::syntax_stream::schema::{
+    FileFlow, FlowBlock, FlowEdge, FlowEnd, FlowKind, FlowOperator, FlowSite,
+};
+use ryo_language::{ByteSpan, Flag, KindBits};
+use ryo_plan::pattern_plan::types::{BoundInstructionSelector, BoundPathQuery};
+use ryo_ryoql::pattern::types::{OccurrenceTest, WitnessSelection};
 use std::collections::BTreeMap;
+
+const K_ACTION: KindBits = KindBits(1);
+const K_CALL: KindBits = KindBits(2);
+const K_CALLEE: KindBits = KindBits(3);
+const K_READ: KindBits = KindBits(4);
+const K_THROW: KindBits = KindBits(5);
+const K_CONDITION: KindBits = KindBits(6);
+const K_EXPRESSION: KindBits = KindBits(7);
 
 #[test]
 fn projects_repeated_occurrences_in_source_order() {
@@ -18,8 +28,8 @@ fn check(evaluator: &impl FlowReachabilityServicePort) {
         end: 12_u32.into(),
     };
     let site = |start: u32, index: usize| FlowSite {
-        kind: "action",
-        operator: "",
+        kind: FlowKind::Kind(K_ACTION),
+        operator: FlowOperator::Absent,
         span: ByteSpan {
             start: start.into(),
             end: (start + 1).into(),
@@ -39,10 +49,10 @@ fn check(evaluator: &impl FlowReachabilityServicePort) {
         }],
     };
     let query = |mode| {
-        PathQuery::Count(
+        BoundPathQuery::Count(
             mode,
-            vec![InstructionSelector {
-                kinds: vec!["action".to_owned().into()],
+            vec![BoundInstructionSelector {
+                kinds: vec![K_ACTION],
                 operators: BTreeMap::new(),
                 selection: WitnessSelection::All,
             }],
@@ -67,7 +77,7 @@ fn check(evaluator: &impl FlowReachabilityServicePort) {
         Ok(vec![])
     );
     assert_eq!(
-        evaluator.paths(&graph, 1_usize.into(), &PathQuery::Void, owner),
+        evaluator.paths(&graph, 1_usize.into(), &BoundPathQuery::Void, owner),
         Err(WalkError::Library)
     );
 }
@@ -92,7 +102,7 @@ fn ignores_independent_entries_and_terminates_on_cycles() {
     };
     graph.blocks[0].edges = vec![(FlowEdge::Control, 0_usize.into())];
     assert_eq!(
-        evaluator.paths(&graph, 0_usize.into(), &PathQuery::Void, owner),
+        evaluator.paths(&graph, 0_usize.into(), &BoundPathQuery::Void, owner),
         Ok(vec![])
     );
 }
@@ -114,7 +124,7 @@ fn block(end: FlowEnd, edges: &[(FlowEdge, usize)]) -> FlowBlock {
     }
 }
 
-fn occurrence(graph: &mut FileFlow, block: usize, kind: &'static str) -> ByteSpan {
+fn occurrence(graph: &mut FileFlow, block: usize, kind: KindBits) -> ByteSpan {
     let id = graph.sites.len();
     let start = u32::try_from(id).unwrap() * 2 + 1;
     let span = ByteSpan {
@@ -123,8 +133,8 @@ fn occurrence(graph: &mut FileFlow, block: usize, kind: &'static str) -> ByteSpa
     };
     let region = &mut graph.blocks[block];
     graph.sites.push(FlowSite {
-        kind,
-        operator: "",
+        kind: FlowKind::Kind(kind),
+        operator: FlowOperator::Absent,
         span,
         parent: id.into(),
         ordinal: region.members.len().into(),
@@ -136,10 +146,10 @@ fn occurrence(graph: &mut FileFlow, block: usize, kind: &'static str) -> ByteSpa
 }
 
 fn count(graph: &FileFlow, mode: OccurrenceTest) -> Vec<ByteSpan> {
-    let query = PathQuery::Count(
+    let query = BoundPathQuery::Count(
         mode,
-        vec![InstructionSelector {
-            kinds: vec!["action".to_owned().into()],
+        vec![BoundInstructionSelector {
+            kinds: vec![K_ACTION],
             operators: BTreeMap::new(),
             selection: WitnessSelection::All,
         }],
@@ -170,9 +180,9 @@ fn branch_order_cannot_turn_an_alternative_into_a_repeat() {
             block(FlowEnd::Implicit, &[]),
         ],
     };
-    let _then = occurrence(&mut graph, 1, "action");
-    let _otherwise = occurrence(&mut graph, 2, "action");
-    let third = occurrence(&mut graph, 2, "action");
+    let _then = occurrence(&mut graph, 1, K_ACTION);
+    let _otherwise = occurrence(&mut graph, 2, K_ACTION);
+    let third = occurrence(&mut graph, 2, K_ACTION);
     for _ in 0_usize..2 {
         assert_eq!(count(&graph, OccurrenceTest::Repeated), [third]);
         assert_eq!(count(&graph, OccurrenceTest::Missing), vec![]);
@@ -182,7 +192,7 @@ fn branch_order_cannot_turn_an_alternative_into_a_repeat() {
     assert_eq!(count(&graph, OccurrenceTest::Missing), [region()]);
     graph.blocks[0].edges.reverse();
     assert_eq!(count(&graph, OccurrenceTest::Missing), [region()]);
-    let after = occurrence(&mut graph, 3, "action");
+    let after = occurrence(&mut graph, 3, K_ACTION);
     assert_eq!(count(&graph, OccurrenceTest::Repeated), [third, after]);
     assert_eq!(count(&graph, OccurrenceTest::Missing), vec![]);
 }
@@ -201,7 +211,7 @@ fn while_can_skip_and_do_while_must_enter_but_both_can_repeat() {
             block(FlowEnd::Implicit, &[]),
         ],
     };
-    let body = occurrence(&mut graph, 2, "action");
+    let body = occurrence(&mut graph, 2, K_ACTION);
     assert_eq!(count(&graph, OccurrenceTest::Missing), [region()]);
     assert_eq!(count(&graph, OccurrenceTest::Repeated), [body]);
     graph.blocks[0].edges[0].1 = 2_usize.into();
@@ -223,12 +233,12 @@ fn catch_observes_the_entry_and_finally_joins_both_completions() {
             block(FlowEnd::Empty, &[]),
         ],
     };
-    let _attempt = occurrence(&mut graph, 0, "action");
+    let _attempt = occurrence(&mut graph, 0, K_ACTION);
     assert_eq!(count(&graph, OccurrenceTest::Missing), [region()]);
-    let handler = occurrence(&mut graph, 1, "action");
+    let handler = occurrence(&mut graph, 1, K_ACTION);
     assert_eq!(count(&graph, OccurrenceTest::Repeated), [handler]);
     assert_eq!(count(&graph, OccurrenceTest::Missing), vec![]);
-    let cleanup = occurrence(&mut graph, 2, "action");
+    let cleanup = occurrence(&mut graph, 2, K_ACTION);
     assert_eq!(count(&graph, OccurrenceTest::Repeated), [handler, cleanup]);
     graph.blocks[0].end = FlowEnd::Throw;
     let _edge = graph.blocks[0].edges.pop();
@@ -244,15 +254,11 @@ fn before_stops_at_the_boundary_but_follows_the_uncompleted_exception_edge() {
             block(FlowEnd::Implicit, &[]),
         ],
     };
-    let _call = occurrence(&mut graph, 0, "call");
-    let _callee = occurrence(&mut graph, 0, "callee");
+    let _call = occurrence(&mut graph, 0, K_CALL);
+    let _callee = occurrence(&mut graph, 0, K_CALLEE);
     graph.sites[1].parent = 0_usize.into();
-    let _read = occurrence(&mut graph, 1, "read");
-    let query = PathQuery::Before(
-        vec!["read".to_owned().into()],
-        "call".to_owned().into(),
-        "callee".to_owned().into(),
-    );
+    let _read = occurrence(&mut graph, 1, K_READ);
+    let query = BoundPathQuery::Before(vec![K_READ], K_CALL, K_CALLEE);
     let before = |file: &FileFlow| {
         super::factory::new(Off)
             .paths(file, 0_usize.into(), &query, owner())
@@ -264,7 +270,7 @@ fn before_stops_at_the_boundary_but_follows_the_uncompleted_exception_edge() {
         .push((FlowEdge::Exception, 1_usize.into()));
     assert_eq!(before(&graph), [region()]);
     let _edge = graph.blocks[0].edges.pop();
-    graph.sites[0].kind = "read";
+    graph.sites[0].kind = FlowKind::Kind(K_READ);
     assert_eq!(before(&graph), [region()]);
 }
 
@@ -277,9 +283,9 @@ fn throw_after_completion_carries_the_repeat_into_the_handler() {
             block(FlowEnd::Implicit, &[]),
         ],
     };
-    let _first = occurrence(&mut graph, 0, "action");
-    let _throw = occurrence(&mut graph, 0, "throw");
-    let caught = occurrence(&mut graph, 1, "action");
+    let _first = occurrence(&mut graph, 0, K_ACTION);
+    let _throw = occurrence(&mut graph, 0, K_THROW);
+    let caught = occurrence(&mut graph, 1, K_ACTION);
     assert_eq!(count(&graph, OccurrenceTest::Repeated), [caught]);
     assert_eq!(count(&graph, OccurrenceTest::Missing), vec![]);
 }
@@ -298,19 +304,15 @@ fn before_includes_conditional_operands_but_excludes_deferred_bodies() {
             block(FlowEnd::Implicit, &[]),
         ],
     };
-    let _call = occurrence(&mut graph, 0, "call");
-    let _callee = occurrence(&mut graph, 0, "callee");
-    let _condition = occurrence(&mut graph, 1, "condition");
-    let read = occurrence(&mut graph, 2, "read");
+    let _call = occurrence(&mut graph, 0, K_CALL);
+    let _callee = occurrence(&mut graph, 0, K_CALLEE);
+    let _condition = occurrence(&mut graph, 1, K_CONDITION);
+    let read = occurrence(&mut graph, 2, K_READ);
     graph.sites[0].span.end = read.end;
     graph.sites[1].parent = 0_usize.into();
     graph.sites[2].parent = 0_usize.into();
     graph.sites[3].parent = 2_usize.into();
-    let query = PathQuery::Before(
-        vec!["read".to_owned().into()],
-        "call".to_owned().into(),
-        "callee".to_owned().into(),
-    );
+    let query = BoundPathQuery::Before(vec![K_READ], K_CALL, K_CALLEE);
     let evaluator = super::factory::new(Off);
     assert_eq!(
         evaluator.paths(&graph, 0_usize.into(), &query, owner()),
@@ -329,32 +331,30 @@ fn one_instruction_projects_all_witnesses_once_in_completion_order() {
         sites: vec![],
         blocks: vec![block(FlowEnd::Implicit, &[])],
     };
-    let _root = occurrence(&mut graph, 0, "expression");
+    let _root = occurrence(&mut graph, 0, K_EXPRESSION);
     for _ in 0_usize..3 {
         let parent = graph.sites.len();
-        let _call = occurrence(&mut graph, 0, "call");
-        let leaf = occurrence(&mut graph, 0, "callee");
+        let _call = occurrence(&mut graph, 0, K_CALL);
+        let leaf = occurrence(&mut graph, 0, K_CALLEE);
         graph.sites[parent].parent = 0_usize.into();
         graph.sites[parent].span.end = leaf.end;
         graph.sites[parent + 1].parent = parent.into();
         graph.sites[0].span.end = leaf.end;
     }
     graph.blocks[0].instructions.truncate(1);
-    let selector = |selection| InstructionSelector {
-        kinds: ["expression", "call", "callee"]
-            .map(|word| word.to_owned().into())
-            .to_vec(),
+    let selector = |selection| BoundInstructionSelector {
+        kinds: vec![K_EXPRESSION, K_CALL, K_CALLEE],
         operators: BTreeMap::new(),
         selection,
     };
     let second = selector(WitnessSelection::At(1_usize.into()));
     let evaluator = super::factory::new(Off);
-    let selected = PathQuery::Count(OccurrenceTest::Present, vec![second.clone()]);
+    let selected = BoundPathQuery::Count(OccurrenceTest::Present, vec![second.clone()]);
     assert_eq!(
         evaluator.paths(&graph, 0_usize.into(), &selected, owner()),
         Ok(vec![graph.sites[3].span])
     );
-    let repeated = PathQuery::Count(
+    let repeated = BoundPathQuery::Count(
         OccurrenceTest::Repeated,
         vec![selector(WitnessSelection::All), second],
     );
@@ -366,11 +366,7 @@ fn one_instruction_projects_all_witnesses_once_in_completion_order() {
 
 #[test]
 fn before_reaches_handlers_and_finalizers_with_explicit_errors() {
-    let query = PathQuery::Before(
-        vec!["read".to_owned().into()],
-        "call".to_owned().into(),
-        "callee".to_owned().into(),
-    );
+    let query = BoundPathQuery::Before(vec![K_READ], K_CALL, K_CALLEE);
     let evaluator = super::factory::new(Off);
     for target in [1, 2, 3] {
         let mut graph = FileFlow {
@@ -385,7 +381,7 @@ fn before_reaches_handlers_and_finalizers_with_explicit_errors() {
                 block(FlowEnd::Implicit, &[]),
             ],
         };
-        let _read = occurrence(&mut graph, target, "read");
+        let _read = occurrence(&mut graph, target, K_READ);
         assert_eq!(
             evaluator.paths(&graph, 0_usize.into(), &query, owner()),
             Ok(vec![region()])
@@ -402,12 +398,8 @@ fn before_follows_a_caught_throw_and_void_checks_the_handler_exit() {
             block(FlowEnd::Value, &[]),
         ],
     };
-    let _read = occurrence(&mut graph, 1, "read");
-    let query = PathQuery::Before(
-        vec!["read".to_owned().into()],
-        "call".to_owned().into(),
-        "callee".to_owned().into(),
-    );
+    let _read = occurrence(&mut graph, 1, K_READ);
+    let query = BoundPathQuery::Before(vec![K_READ], K_CALL, K_CALLEE);
     let evaluator = super::factory::new(Off);
     assert_eq!(
         evaluator.paths(&graph, 0_usize.into(), &query, owner()),
@@ -415,12 +407,12 @@ fn before_follows_a_caught_throw_and_void_checks_the_handler_exit() {
     );
     graph.blocks[0].end = FlowEnd::Open;
     assert_eq!(
-        evaluator.paths(&graph, 0_usize.into(), &PathQuery::Void, owner()),
+        evaluator.paths(&graph, 0_usize.into(), &BoundPathQuery::Void, owner()),
         Ok(vec![])
     );
     graph.blocks[1].end = FlowEnd::Empty;
     assert_eq!(
-        evaluator.paths(&graph, 0_usize.into(), &PathQuery::Void, owner()),
+        evaluator.paths(&graph, 0_usize.into(), &BoundPathQuery::Void, owner()),
         Ok(vec![region()])
     );
 }

@@ -29,7 +29,7 @@ fn the_largest_supported_index_has_a_finite_last_ordinal() {
 
 #[test]
 fn an_index_answers_each_keys_rows_in_row_order() {
-    let mut indexes = super::factory::new(Off, IndexSpare::default());
+    let mut indexes = super::factory::new(Off, IndexSpare::empty());
     for base in [0, 1_u64 << 40_u32] {
         let keys = [base + 1, base, base + 1, base + 2, base + 1].map(IndexKey::from);
 
@@ -97,7 +97,7 @@ fn an_index_answers_each_keys_rows_in_row_order() {
 #[test]
 fn a_given_back_index_lends_its_buffers_to_the_next() {
     for base in [0, 1_u64 << 40_u32] {
-        let mut indexes = RowLookupService::new(Off, IndexSpare::default());
+        let mut indexes = RowLookupService::new(Off, IndexSpare::empty());
 
         let mut keys = Vec::with_capacity(128);
         keys.extend((0_u64..64).map(|ordinal| IndexKey::from(base + ordinal % 63)));
@@ -154,7 +154,7 @@ fn a_given_back_index_lends_its_buffers_to_the_next() {
         }
     }
 
-    let mut indexes = RowLookupService::new(Off, IndexSpare::default());
+    let mut indexes = RowLookupService::new(Off, IndexSpare::empty());
     let keys = vec![IndexKey::from(0); 65_537];
     let finished = indexes.build(keys.into_iter());
     let _retained_after_finished = indexes.give_back(finished);
@@ -168,7 +168,7 @@ fn a_given_back_index_lends_its_buffers_to_the_next() {
 #[test]
 fn interrupted_key_generation_keeps_the_workers_warm_buffer() {
     let kit = Recorder::default();
-    let mut indexes = RowLookupService::new(kit.clone(), IndexSpare::default());
+    let mut indexes = RowLookupService::new(kit.clone(), IndexSpare::empty());
 
     let input = [IndexKey::from(7); 3];
     let finished = indexes.build(input.into_iter());
@@ -197,7 +197,7 @@ fn interrupted_key_generation_keeps_the_workers_warm_buffer() {
 
 #[test]
 fn retained_buffers_obey_each_source_capacity_bound() {
-    let mut held = IndexSpare::default();
+    let mut held = IndexSpare::empty();
     held.order.reserve(65_537);
     held.fill.reserve(65_537);
     {
@@ -207,7 +207,7 @@ fn retained_buffers_obey_each_source_capacity_bound() {
         assert_eq!(indexes.as_ref().order.capacity(), 0);
         assert_eq!(indexes.as_ref().fill.capacity(), 0);
     }
-    let mut indexes = RowLookupService::new(Off, IndexSpare::default());
+    let mut indexes = RowLookupService::new(Off, IndexSpare::empty());
     for capacity in [1 << 20_u32, 1, (1 << 20_u32) + 1] {
         let index = PostingStorage {
             offsets: Vec::new(),
@@ -275,7 +275,7 @@ impl Instruments for Recorder {
 #[test]
 fn table_enters_every_point() {
     let kit = Recorder::default();
-    let mut indexes = super::factory::new(kit.clone(), IndexSpare::default());
+    let mut indexes = super::factory::new(kit.clone(), IndexSpare::empty());
 
     let keys = [11.into(); 2].into_iter().inspect(|_| {
         assert!(
@@ -301,7 +301,7 @@ fn table_enters_every_point() {
 
 #[test]
 fn non_zero_based_and_nullable_dense_keys_use_offset_csr() {
-    let mut indexes = super::factory::new(Off, IndexSpare::default());
+    let mut indexes = super::factory::new(Off, IndexSpare::empty());
 
     let base = 42_u64 << 32_u32;
     // Dense node-ID-like keys with a high file-id prefix and embedded NULLs.
@@ -331,7 +331,7 @@ fn non_zero_based_and_nullable_dense_keys_use_offset_csr() {
 
 #[test]
 fn dense_layout_handles_large_sequential_keys_above_zero_dense_max_span() {
-    let mut indexes = super::factory::new(Off, IndexSpare::default());
+    let mut indexes = super::factory::new(Off, IndexSpare::empty());
 
     let count = 270_000_u64;
     let keys: Vec<_> = (0..count).map(IndexKey::from).collect();
@@ -369,7 +369,7 @@ fn dense_layout_handles_large_sequential_keys_above_zero_dense_max_span() {
 
 #[test]
 fn sparse_index_handles_empty_duplicates_high_cardinality_and_collision_edges() {
-    let mut indexes = RowLookupService::new(Off, IndexSpare::default());
+    let mut indexes = RowLookupService::new(Off, IndexSpare::empty());
 
     // 1. Empty input builds an empty index without disturbing spare buffers.
     let empty = indexes.build(std::iter::empty());
@@ -452,7 +452,7 @@ fn sparse_index_handles_empty_duplicates_high_cardinality_and_collision_edges() 
 
 #[test]
 fn large_sparse_index_handles_high_and_low_cardinality_and_frees_oversized_order() {
-    let mut indexes = RowLookupService::new(Off, IndexSpare::default());
+    let mut indexes = RowLookupService::new(Off, IndexSpare::empty());
 
     // High-cardinality oversized (> 65_536) sparse keys: exact lookups + oversized `order` released.
     let total = 70_000_usize;
@@ -499,7 +499,7 @@ fn large_sparse_index_handles_high_and_low_cardinality_and_frees_oversized_order
 #[test]
 fn dense_and_sparse_postings_keep_distinct_high_and_null_keys_across_reuse() {
     let kit = RecordingRecorder::default();
-    let mut indexes = super::factory::new(kit.clone(), IndexSpare::default());
+    let mut indexes = super::factory::new(kit.clone(), IndexSpare::empty());
 
     for base in [u64::MAX - 4, 0, 1_u64 << 40_u32] {
         let next = if base == 0 { u64::MAX - 1 } else { base + 1 };
@@ -536,7 +536,7 @@ fn dense_and_sparse_postings_keep_distinct_high_and_null_keys_across_reuse() {
 #[test]
 fn oversized_postings_fail_before_borrowing_scratch_or_starting_measurement() {
     let kit = Recorder::default();
-    let mut initial = IndexSpare::default();
+    let mut initial = IndexSpare::empty();
     initial.keys.push(IndexKey::from(91));
     let mut indexes = RowLookupService::new(kit.clone(), initial);
     let count = usize::try_from(u32::MAX).expect("native width") + 1;
@@ -575,7 +575,7 @@ where
         crate::table::types::MatchedRows(&[0, 2].map(RowNumber::from))
     );
     assert_eq!(service.key_of([CellWord::from(99)].into_iter()), 99.into());
-    let mut buffers = IndexSpare::default();
+    let mut buffers = IndexSpare::empty();
     {
         let mut file = L::File::from((&*service, &mut buffers));
         assert_eq!(
@@ -597,11 +597,11 @@ where
 }
 #[test]
 fn index_covers_all_input_rows() {
-    check(&mut super::factory::new(Off, IndexSpare::default()));
+    check(&mut super::factory::new(Off, IndexSpare::empty()));
     let recorder = RecordingRecorder::default();
     check(&mut super::factory::new(
         recorder.clone(),
-        IndexSpare::default(),
+        IndexSpare::empty(),
     ));
     let snapshot = recorder.snapshot().expect("worker and file builds closed");
     let points = &snapshot.threads[&std::thread::current().id()].points;
@@ -611,7 +611,7 @@ fn index_covers_all_input_rows() {
 
 #[test]
 fn cloning_a_warm_lookup_starts_an_independent_worker_budget() {
-    let mut original = RowLookupService::new(Off, IndexSpare::default());
+    let mut original = RowLookupService::new(Off, IndexSpare::empty());
     let keys = [1_u64, 0, 1, 2].map(IndexKey::from);
     let first = original.build(keys.into_iter());
     let retained = original.give_back(first);

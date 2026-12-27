@@ -1,9 +1,48 @@
-match pair: "block-mapping-pair" | "flow-pair" {
-    value: v: "flow-node" | "block-node",
-    ancestor root_map: "block-mapping" | "flow-mapping" {
-        has oa: "block-mapping-pair" | "flow-pair" where oa.static_name = "openapi"
-    } where root_map.qualified_name = ""
-} where pair.static_name = "url"
-  and pair.qualified_name matches "^/servers/[0-9]+/url$"
-  and v.string_decoded matches "example\.com";
+pattern pair = "block-mapping-pair" | "flow-pair";
+pattern mapping = "block-mapping" | "flow-mapping";
+
+match "document" {
+    has "block-node" | "flow-node" {
+        has @mapping {
+            has oa: @pair where oa.static_name = "openapi",
+            has sp: @pair {
+                value: "block-node" {
+                    has "block-sequence" {
+                        has "block-sequence-item" {
+                            has "block-node" | "flow-node" {
+                                has @mapping {
+                                    has pair: @pair {
+                                        value: v: "flow-node" | "block-node" where v.string_decoded matches "example\.com"
+                                    } where pair.static_name = "url"
+                                }
+                            }
+                        }
+                    }
+                }
+            } where sp.static_name = "servers"
+        }
+    }
+};
+emit v;
+
+match "document" {
+    has "block-node" | "flow-node" {
+        has @mapping {
+            has oa: @pair where oa.static_name = "openapi",
+            has sp: @pair {
+                value: "flow-node" {
+                    has "flow-sequence" {
+                        has "flow-node" {
+                            has @mapping {
+                                has pair: @pair {
+                                    value: v: "flow-node" | "block-node" where v.string_decoded matches "example\.com"
+                                } where pair.static_name = "url"
+                            }
+                        }
+                    }
+                }
+            } where sp.static_name = "servers"
+        }
+    }
+};
 emit v;

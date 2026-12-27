@@ -57,7 +57,7 @@ impl ProjectUseCase for Missing {
     }
 
     fn resolve(&self, _: &ProjectRequest<'_>) -> Result<Resolved<Self::Derived>, ProjectError> {
-        Ok(Resolved::default())
+        Ok(Resolved::empty())
     }
 
     ryo_relations::each_relation!(all_but_package_dependency);

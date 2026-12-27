@@ -1,14 +1,27 @@
 //! Exhaustive `tree-sitter-go 0.25.0` symbol/field schemas, lookup tables, and parse-error extraction.
 
-use super::constants::{FIELD_OPERATOR, KIND_COMMENT};
-use super::types::{GoGrammarTables, MappedNode, MappedToken, MappedTsField, TsKindId};
+use super::constants::{
+    FIELD_ALIAS, FIELD_BODY, FIELD_COMMUNICATION, FIELD_FIELD, FIELD_INITIALIZER, FIELD_KEY,
+    FIELD_LEFT, FIELD_NAME, FIELD_OPERAND, FIELD_OPERATOR, FIELD_PACKAGE, FIELD_PARAMETERS,
+    FIELD_PATH, FIELD_RECEIVER, FIELD_RESULT, FIELD_RIGHT, FIELD_TYPE, FIELD_TYPE_PARAMETERS,
+    FIELD_VALUE, KIND_COMMENT, OP_ARROW, OP_ASSIGN, OP_DEFINE,
+};
+use super::types::{
+    GoFieldIds, GoGrammarTables, MappedNode, MappedToken, MappedTsField, TsChild, TsKindId,
+    WalkStep,
+};
 use crate::domain::fields::types::Role;
 use crate::domain::nodes::types::Node;
 use crate::domain::tokens::types::Token;
 use core::num::NonZeroU16;
+use ryo_language::connection::errors::WalkError;
 use ryo_language::{ByteSpan, FieldCode, Flag, Offset};
 use strum::EnumCount as _;
 use tree_sitter::{Language, Node as TsNode};
+
+/// Checked coordinate conversion failure when a byte offset plus BOM exceeds `u32::MAX`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct OffsetOverflow;
 
 /// Named concrete grammar symbol exported by `tree-sitter-go`.
 pub(super) struct KindSchema<'a>(pub &'a str);
@@ -340,6 +353,10 @@ pub(super) fn build_tables() -> GoGrammarTables {
     let mut token_by_id = vec![MappedToken::NotToken; kind_count];
     let mut leaf_by_id = vec![Flag::Lowered; kind_count];
     let mut comment_kind_id = TsKindId(u16::MAX);
+    let mut type_case_kind_id = TsKindId(u16::MAX);
+    let mut define_kind_id = TsKindId(u16::MAX);
+    let mut assign_kind_id = TsKindId(u16::MAX);
+    let mut arrow_kind_id = TsKindId(u16::MAX);
 
     for raw_id in 0..kind_count {
         let Ok(kind_id) = u16::try_from(raw_id) else {
@@ -355,6 +372,9 @@ pub(super) fn build_tables() -> GoGrammarTables {
                     *slot = MappedToken::Known(Token::Comment);
                 }
             } else if let MappedNode::Known(node) = MappedNode::from(KindSchema(name)) {
+                if node == Node::TypeCase {
+                    type_case_kind_id = TsKindId(kind_id);
+                }
                 if let Some(slot) = node_by_id.get_mut(raw_id) {
                     *slot = MappedNode::Known(node);
                 }
@@ -364,10 +384,19 @@ pub(super) fn build_tables() -> GoGrammarTables {
             } else {
                 // Supertype or unnamed hidden grammar rule; not emitted as a concrete node.
             }
-        } else if let MappedToken::Known(tok) = MappedToken::from(TokenSchema(name))
-            && let Some(slot) = token_by_id.get_mut(raw_id)
-        {
-            *slot = MappedToken::Known(tok);
+        } else if let MappedToken::Known(tok) = MappedToken::from(TokenSchema(name)) {
+            if name == OP_DEFINE {
+                define_kind_id = TsKindId(kind_id);
+            } else if name == OP_ASSIGN {
+                assign_kind_id = TsKindId(kind_id);
+            } else if name == OP_ARROW {
+                arrow_kind_id = TsKindId(kind_id);
+            } else {
+                // Other anonymous token.
+            }
+            if let Some(slot) = token_by_id.get_mut(raw_id) {
+                *slot = MappedToken::Known(tok);
+            }
         } else {
             // Unmapped anonymous sentinel such as NUL.
         }
@@ -376,6 +405,7 @@ pub(super) fn build_tables() -> GoGrammarTables {
     let field_count = lang.field_count();
     let mut field_by_ts_id = vec![FieldCode::NO_FIELD; field_count + 1];
     let mut ts_field_by_code = vec![MappedTsField::Absent; Role::COUNT];
+    let mut single_field_by_code = vec![Flag::Lowered; Role::COUNT];
     for raw_id in 1..=field_count {
         let Ok(ts_id) = u16::try_from(raw_id) else {
             break;
@@ -393,11 +423,14 @@ pub(super) fn build_tables() -> GoGrammarTables {
         {
             *slot = MappedTsField::Present(nz);
         }
+        if !matches!(mapped, Role::None | Role::Name | Role::Type)
+            && let Some(slot) = single_field_by_code.get_mut(usize::from(code.0))
+        {
+            *slot = Flag::Raised;
+        }
     }
 
-    let operator_field_id = lang
-        .field_id_for_name(FIELD_OPERATOR)
-        .map_or(MappedTsField::Absent, MappedTsField::Present);
+    let fields = build_field_ids(&lang);
 
     GoGrammarTables {
         node_by_id: node_by_id.into_boxed_slice(),
@@ -405,46 +438,154 @@ pub(super) fn build_tables() -> GoGrammarTables {
         leaf_by_id: leaf_by_id.into_boxed_slice(),
         field_by_ts_id: field_by_ts_id.into_boxed_slice(),
         ts_field_by_code: ts_field_by_code.into_boxed_slice(),
+        single_field_by_code: single_field_by_code.into_boxed_slice(),
         comment_kind_id,
-        operator_field_id,
+        type_case_kind_id,
+        define_kind_id,
+        assign_kind_id,
+        arrow_kind_id,
+        fields,
     }
+}
+
+/// Resolve one named `tree-sitter-go` field into a `MappedTsField`.
+fn lookup_field(lang: &Language, name: &str) -> MappedTsField {
+    lang.field_id_for_name(name)
+        .map_or(MappedTsField::Absent, MappedTsField::Present)
+}
+
+/// Precompute all numeric `tree-sitter-go` field ids used by internal analysis passes.
+fn build_field_ids(lang: &Language) -> GoFieldIds {
+    GoFieldIds {
+        alias: lookup_field(lang, FIELD_ALIAS),
+        body: lookup_field(lang, FIELD_BODY),
+        communication: lookup_field(lang, FIELD_COMMUNICATION),
+        field: lookup_field(lang, FIELD_FIELD),
+        initializer: lookup_field(lang, FIELD_INITIALIZER),
+        key: lookup_field(lang, FIELD_KEY),
+        left: lookup_field(lang, FIELD_LEFT),
+        name: lookup_field(lang, FIELD_NAME),
+        operand: lookup_field(lang, FIELD_OPERAND),
+        operator: lookup_field(lang, FIELD_OPERATOR),
+        package: lookup_field(lang, FIELD_PACKAGE),
+        parameters: lookup_field(lang, FIELD_PARAMETERS),
+        path: lookup_field(lang, FIELD_PATH),
+        receiver: lookup_field(lang, FIELD_RECEIVER),
+        result: lookup_field(lang, FIELD_RESULT),
+        right: lookup_field(lang, FIELD_RIGHT),
+        ty: lookup_field(lang, FIELD_TYPE),
+        type_parameters: lookup_field(lang, FIELD_TYPE_PARAMETERS),
+        value: lookup_field(lang, FIELD_VALUE),
+    }
+}
+
+/// Look up a single direct child of `node` by precomputed `tree-sitter` field id.
+#[inline]
+pub(super) fn child_of(node: TsNode<'_>, field: MappedTsField) -> TsChild<'_> {
+    match field {
+        MappedTsField::Present(fid) => match node.child_by_field_id(fid.get()) {
+            Some(child) => TsChild::Present(child),
+            None => TsChild::Absent,
+        },
+        MappedTsField::Absent => TsChild::Absent,
+    }
+}
+
+/// Validate that the complete original source length (including BOM) fits within `Offset`.
+#[inline]
+pub(super) fn validate_source_len(total_bytes: usize) -> Result<Offset, WalkError> {
+    match u32::try_from(total_bytes) {
+        Ok(len) => Ok(Offset::from(len)),
+        Err(_) => Err(WalkError::Library),
+    }
+}
+
+/// Convert a post-BOM `usize` byte offset into a checked BOM-shifted `Offset`.
+#[inline]
+pub(super) fn checked_offset(byte_pos: usize, bom: Offset) -> Result<Offset, OffsetOverflow> {
+    let Ok(local) = u32::try_from(byte_pos) else {
+        return Err(OffsetOverflow);
+    };
+    match u32::from(bom).checked_add(local) {
+        Some(total) => Ok(Offset::from(total)),
+        None => Err(OffsetOverflow),
+    }
+}
+
+/// Convert a post-BOM `usize` byte offset into a BOM-shifted `Offset` after `validate_source_len`.
+#[inline]
+pub(super) fn to_offset(byte_pos: usize, bom: Offset) -> Offset {
+    if let Ok(offset) = checked_offset(byte_pos, bom) {
+        offset
+    } else {
+        let max_local = usize::try_from(u32::MAX - u32::from(bom)).unwrap_or(0_usize);
+        assert!(
+            byte_pos <= max_local,
+            "Go offset {byte_pos} plus BOM {} exceeded u32::MAX despite open_tree length check",
+            u32::from(bom)
+        );
+        Offset::from(0_u32)
+    }
+}
+
+/// Convert a `tree_sitter::Node` byte range into a checked `ByteSpan` shifted by optional BOM length.
+#[inline]
+pub(super) fn checked_node_span(node: TsNode<'_>, bom: Offset) -> Result<ByteSpan, OffsetOverflow> {
+    Ok(ByteSpan {
+        start: checked_offset(node.start_byte(), bom)?,
+        end: checked_offset(node.end_byte(), bom)?,
+    })
 }
 
 /// Convert a `tree_sitter::Node` byte range into a `ByteSpan` shifted by optional BOM length.
 #[inline]
 pub(super) fn node_span(node: TsNode<'_>, bom: Offset) -> ByteSpan {
-    let shift = u32::from(bom);
-    let start = u32::try_from(node.start_byte())
-        .unwrap_or(u32::MAX)
-        .saturating_add(shift);
-    let end = u32::try_from(node.end_byte())
-        .unwrap_or(u32::MAX)
-        .saturating_add(shift);
     ByteSpan {
-        start: Offset::from(start),
-        end: Offset::from(end),
+        start: to_offset(node.start_byte(), bom),
+        end: to_offset(node.end_byte(), bom),
     }
 }
 
 /// Collect syntax error and missing-token spans when `root.has_error()` is raised.
-pub(super) fn collect_parse_errors(root: TsNode<'_>, bom: Offset, out: &mut Vec<ByteSpan>) {
-    let mut stack = vec![root];
-    while let Some(node) = stack.pop() {
-        if node.is_error() || node.is_missing() {
-            out.push(node_span(node, bom));
-            continue;
-        }
-        if !node.has_error() {
-            continue;
-        }
-        let mut cursor = node.walk();
-        let children: Vec<TsNode<'_>> = node.children(&mut cursor).collect();
-        for child in children.into_iter().rev() {
-            if child.has_error() || child.is_error() || child.is_missing() {
-                stack.push(child);
+pub(super) fn collect_parse_errors(
+    root: TsNode<'_>,
+    bom: Offset,
+    out: &mut Vec<ByteSpan>,
+) -> Result<(), WalkError> {
+    let mut cursor = root.walk();
+    let mut depth = 0_usize;
+    let mut step = WalkStep::Descend;
+    loop {
+        if step == WalkStep::Advance {
+            if depth == 0_usize {
+                break;
             }
+            if cursor.goto_next_sibling() {
+                step = WalkStep::Descend;
+                continue;
+            }
+            if !cursor.goto_parent() {
+                break;
+            }
+            depth = depth.saturating_sub(1_usize);
+            continue;
         }
+        let node = cursor.node();
+        if node.is_error() || node.is_missing() {
+            let Ok(span) = checked_node_span(node, bom) else {
+                return Err(WalkError::Library);
+            };
+            out.push(span);
+            step = WalkStep::Advance;
+            continue;
+        }
+        if node.has_error() && cursor.goto_first_child() {
+            depth = depth.saturating_add(1_usize);
+            continue;
+        }
+        step = WalkStep::Advance;
     }
+    Ok(())
 }
 
 #[cfg(test)]

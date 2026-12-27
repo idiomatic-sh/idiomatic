@@ -1,4 +1,11 @@
 match pair: "block-mapping-pair" | "flow-pair" {
+    parent "block-mapping" | "flow-mapping" {
+        parent "block-node" | "flow-node" {
+            parent info_p: "block-mapping-pair" | "flow-pair" {
+                parent "block-mapping" | "flow-mapping" { parent "block-node" | "flow-node" { parent "document" } }
+            } where info_p.static_name = "info"
+        }
+    },
     key: k: "flow-node" | "block-node",
     value: "block-node" | "flow-node" {
         has "block-mapping" | "flow-mapping" {
@@ -7,6 +14,5 @@ match pair: "block-mapping-pair" | "flow-pair" {
             } where u.static_name in ["url", "identifier"]
         }
     }
-} where pair.static_name = "license"
-  and pair.qualified_name matches "^/info/license$";
+} where pair.static_name = "license";
 emit k;

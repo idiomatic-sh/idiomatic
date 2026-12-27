@@ -3,16 +3,12 @@
 use super::super::constants::MAX_NESTING_DEPTH;
 use super::super::schemas;
 use super::super::types::{
-    AstNode, BoolValue, NodeDetail, NodeLink, SourceText, StoredToken, StringForm,
-    TableHeaderPhase, TextSlice, TomlNodeId, TomlTreeStorage,
+    AstNode, BoolValue, NodeDetail, NodeLink, SourceText, StringForm, TableHeaderPhase, TextSlice,
+    TomlNodeId, TomlTreeStorage,
 };
-use crate::domain::extras::types::Extra;
 use crate::domain::fields::types::Field;
 use crate::domain::nodes::types::Node;
-use crate::domain::syntax::types::{self as syntax_types, Kind};
-use crate::domain::tokens::types::Token;
-use ryo_language::walk::concepts::syntax_tree::schema::{KindMask, TokenSignificance};
-use ryo_language::{ByteSpan, Offset, TokenDemand};
+use ryo_language::{ByteSpan, Offset};
 use toml::value::Datetime;
 use toml_parser::decoder::ScalarKind;
 use toml_parser::parser::{self, Event, EventKind, RecursionGuard};
@@ -24,10 +20,6 @@ struct ArenaBuilder<'src, 'store> {
     source: SourceText<'src>,
     /// Leading BOM byte shift.
     bom: Offset,
-    /// Caller's lexical token demand.
-    demand: TokenDemand,
-    /// Exact mask of observed lexical token kinds when `demand == WithTokens`.
-    token_kinds: KindMask,
     /// Reusable worker storage being populated.
     storage: &'store mut TomlTreeStorage,
     /// Whether the parser is currently inside a table header `[...]` or `[[...]]`.
@@ -56,22 +48,9 @@ impl ArenaBuilder<'_, '_> {
             .map_or(Node::Document, |node| node.kind)
     }
 
-    /// Record a lexical token when `demand == WithTokens`.
-    fn push_token(&mut self, kind: Kind, span: Span, significance: TokenSignificance) {
-        if self.demand != TokenDemand::WithTokens {
-            return;
-        }
-        let bits = syntax_types::kind_bits(kind);
-        self.token_kinds.extend([bits]);
-        self.storage.arena.tokens.push(StoredToken {
-            kind: bits,
-            span: schemas::span_to_bytes(span, self.bom),
-            significance,
-        });
-    }
-
-    /// Append a decoded UTF-8 slice into `arena.decoded_text` and return its handle.
-    fn intern_decoded(&mut self, text: &str) -> TextSlice {
+    /// Append `storage.decode_buf` into `arena.decoded_text` without cloning and return its handle.
+    fn intern_decode_buf(&mut self) -> TextSlice {
+        let text = self.storage.decode_buf.as_str();
         let start = u32::try_from(self.storage.arena.decoded_text.len()).unwrap_or(u32::MAX);
         self.storage.arena.decoded_text.push_str(text);
         let len = u32::try_from(text.len()).unwrap_or(u32::MAX);
@@ -191,7 +170,7 @@ impl ArenaBuilder<'_, '_> {
     }
 
     /// Open a standard `[table]` or `[[array-table]]` section under `Document`.
-    fn open_section(&mut self, kind: Node, tok: Token, span: Span) {
+    fn open_section(&mut self, kind: Node, span: Span) {
         self.close_to_document();
         let table_id = self.append_node(
             TomlNodeId(0_u32),
@@ -202,22 +181,20 @@ impl ArenaBuilder<'_, '_> {
         );
         self.storage.open_stack.push(table_id);
         self.phase = TableHeaderPhase::Header;
-        self.push_token(Kind::Token(tok), span, TokenSignificance::Significant);
     }
 
     /// Close a table header bracket `]` or `]]` and transition into table body entries.
-    fn close_section_header(&mut self, tok: Token, span: Span) {
+    fn close_section_header(&mut self, span: Span) {
         if self.top_kind() == Node::Key {
             self.pop_open();
         }
         let table_id = self.current_parent();
         self.extend_span_end(table_id, schemas::to_offset(span.end(), self.bom));
         self.phase = TableHeaderPhase::Entries;
-        self.push_token(Kind::Token(tok), span, TokenSignificance::Significant);
     }
 
     /// Open an `Array` or `InlineTable` value container.
-    fn open_value_container(&mut self, kind: Node, tok: Token, span: Span) {
+    fn open_value_container(&mut self, kind: Node, span: Span) {
         let parent = self.current_parent();
         let field = if self.top_kind() == Node::Pair {
             Field::Value
@@ -232,15 +209,13 @@ impl ArenaBuilder<'_, '_> {
             NodeDetail::None,
         );
         self.storage.open_stack.push(container_id);
-        self.push_token(Kind::Token(tok), span, TokenSignificance::Significant);
     }
 
     /// Close an `Array` or `InlineTable` value container.
-    fn close_value_container(&mut self, kind: Node, tok: Token, span: Span) {
+    fn close_value_container(&mut self, kind: Node, span: Span) {
         if kind == Node::InlineTable {
             self.close_entry();
         }
-        self.push_token(Kind::Token(tok), span, TokenSignificance::Significant);
         let end = schemas::to_offset(span.end(), self.bom);
         if self.top_kind() == kind {
             let container_id = self.current_parent();
@@ -257,71 +232,28 @@ impl ArenaBuilder<'_, '_> {
             .encoding()
             .map_or(StringForm::Bare, schemas::read_encoding);
         match event.kind() {
-            EventKind::StdTableOpen => {
-                self.open_section(Node::Table, Token::StdTableOpen, span);
-            }
-            EventKind::ArrayTableOpen => {
-                self.open_section(Node::ArrayTable, Token::ArrayTableOpen, span);
-            }
-            EventKind::StdTableClose => {
-                self.close_section_header(Token::StdTableClose, span);
-            }
-            EventKind::ArrayTableClose => {
-                self.close_section_header(Token::ArrayTableClose, span);
+            EventKind::StdTableOpen => self.open_section(Node::Table, span),
+            EventKind::ArrayTableOpen => self.open_section(Node::ArrayTable, span),
+            EventKind::StdTableClose | EventKind::ArrayTableClose => {
+                self.close_section_header(span);
             }
             EventKind::SimpleKey => self.on_simple_key(span, form),
-            EventKind::KeySep => {
-                self.push_token(Kind::Token(Token::Dot), span, TokenSignificance::Significant);
-            }
+            EventKind::KeySep | EventKind::Whitespace => {}
             EventKind::KeyValSep => {
                 if self.top_kind() == Node::Key {
                     self.pop_open();
                 }
-                self.push_token(
-                    Kind::Token(Token::Equals),
-                    span,
-                    TokenSignificance::Significant,
-                );
             }
             EventKind::Scalar => self.on_scalar(span, form),
-            EventKind::ArrayOpen => {
-                self.open_value_container(Node::Array, Token::ArrayOpen, span);
-            }
-            EventKind::ArrayClose => {
-                self.close_value_container(Node::Array, Token::ArrayClose, span);
-            }
-            EventKind::InlineTableOpen => {
-                self.open_value_container(Node::InlineTable, Token::InlineTableOpen, span);
-            }
-            EventKind::InlineTableClose => {
-                self.close_value_container(Node::InlineTable, Token::InlineTableClose, span);
-            }
-            EventKind::ValueSep => {
-                self.close_entry();
-                self.push_token(
-                    Kind::Token(Token::Comma),
-                    span,
-                    TokenSignificance::Significant,
-                );
-            }
-            EventKind::Comment => {
-                self.close_entry();
-                self.push_token(Kind::Token(Token::Comment), span, TokenSignificance::Trivia);
-            }
-            EventKind::Newline => {
-                self.close_entry();
-                self.push_token(Kind::Token(Token::Newline), span, TokenSignificance::Trivia);
-            }
-            EventKind::Whitespace => {
-                self.push_token(Kind::Extra(Extra::Ws), span, TokenSignificance::Trivia);
-            }
+            EventKind::ArrayOpen => self.open_value_container(Node::Array, span),
+            EventKind::ArrayClose => self.close_value_container(Node::Array, span),
+            EventKind::InlineTableOpen => self.open_value_container(Node::InlineTable, span),
+            EventKind::InlineTableClose => self.close_value_container(Node::InlineTable, span),
+            EventKind::ValueSep | EventKind::Comment | EventKind::Newline => self.close_entry(),
             EventKind::Error => {
-                self.storage.errors.push(schemas::span_to_bytes(span, self.bom));
-                self.push_token(
-                    Kind::Token(Token::ErrorLex),
-                    span,
-                    TokenSignificance::Significant,
-                );
+                self.storage
+                    .errors
+                    .push(schemas::span_to_bytes(span, self.bom));
             }
         }
     }
@@ -335,6 +267,7 @@ impl ArenaBuilder<'_, '_> {
             .get(span.start()..span.end())
             .unwrap_or_default();
         self.storage.decode_buf.clear();
+        self.storage.decode_buf.shrink_to(1_024_usize);
         let raw = schemas::raw_from_form(raw_slice, form, span);
         let mut decode_errors: Vec<ByteSpan> = Vec::new();
         let bom = self.bom;
@@ -343,21 +276,15 @@ impl ArenaBuilder<'_, '_> {
             decode_errors.push(schemas::span_to_bytes(loc, bom));
         });
         self.storage.errors.extend(decode_errors);
-        let decoded_str = self.storage.decode_buf.clone();
-        let decoded = self.intern_decoded(&decoded_str);
+        let decoded = self.intern_decode_buf();
 
         if self.top_kind() != Node::Key {
             let parent = self.current_parent();
             let key_owner = if self.phase == TableHeaderPhase::Header {
                 parent
             } else {
-                let pair_id = self.append_node(
-                    parent,
-                    Node::Pair,
-                    Field::None,
-                    byte_span,
-                    NodeDetail::None,
-                );
+                let pair_id =
+                    self.append_node(parent, Node::Pair, Field::None, byte_span, NodeDetail::None);
                 self.storage.open_stack.push(pair_id);
                 pair_id
             };
@@ -380,11 +307,6 @@ impl ArenaBuilder<'_, '_> {
         );
         debug_assert!(seg_id.0 > 0_u32, "key segment must not be root");
         self.extend_span_end(key_id, byte_span.end);
-        self.push_token(
-            Kind::Token(schemas::string_token(form)),
-            span,
-            TokenSignificance::Significant,
-        );
     }
 
     /// Decode and append one scalar value, validating range/calendar rules via `toml_parser`/`toml`.
@@ -401,6 +323,7 @@ impl ArenaBuilder<'_, '_> {
             .get(span.start()..span.end())
             .unwrap_or_default();
         self.storage.decode_buf.clear();
+        self.storage.decode_buf.shrink_to(1_024_usize);
         let raw = schemas::raw_from_form(raw_slice, form, span);
         let mut decode_errors: Vec<ByteSpan> = Vec::new();
         let bom = self.bom;
@@ -418,10 +341,9 @@ impl ArenaBuilder<'_, '_> {
         };
 
         if form == StringForm::Bare {
-            self.append_unquoted_scalar(parent, field, span, byte_span, raw_slice, classified);
+            self.append_unquoted_scalar(parent, field, byte_span, raw_slice, classified);
         } else {
-            let decoded_str = self.storage.decode_buf.clone();
-            let decoded = self.intern_decoded(&decoded_str);
+            let decoded = self.intern_decode_buf();
             let node_id = self.append_node(
                 parent,
                 Node::String,
@@ -430,11 +352,6 @@ impl ArenaBuilder<'_, '_> {
                 NodeDetail::String { form, decoded },
             );
             debug_assert!(node_id.0 > 0_u32, "string node must not be root");
-            self.push_token(
-                Kind::Token(schemas::string_token(form)),
-                span,
-                TokenSignificance::Significant,
-            );
         }
         self.finish_value(byte_span.end);
     }
@@ -444,7 +361,6 @@ impl ArenaBuilder<'_, '_> {
         &mut self,
         parent: TomlNodeId,
         field: Field,
-        span: Span,
         byte_span: ByteSpan,
         raw_slice: &str,
         classified: ScalarKind,
@@ -458,11 +374,6 @@ impl ArenaBuilder<'_, '_> {
                 });
                 let node_id = self.append_node(parent, Node::Boolean, field, byte_span, detail);
                 debug_assert!(node_id.0 > 0_u32, "boolean node must not be root");
-                self.push_token(
-                    Kind::Token(Token::BooleanLit),
-                    span,
-                    TokenSignificance::Significant,
-                );
             }
             ScalarKind::Integer(radix) => {
                 let radix_kind = schemas::read_radix(radix);
@@ -481,11 +392,6 @@ impl ArenaBuilder<'_, '_> {
                 } else {
                     self.storage.errors.push(byte_span);
                 }
-                self.push_token(
-                    Kind::Token(Token::IntegerLit),
-                    span,
-                    TokenSignificance::Significant,
-                );
             }
             ScalarKind::Float => {
                 let mut cleaned = String::with_capacity(raw_slice.len());
@@ -500,11 +406,6 @@ impl ArenaBuilder<'_, '_> {
                 let node_id =
                     self.append_node(parent, Node::Float, field, byte_span, NodeDetail::Float);
                 debug_assert!(node_id.0 > 0_u32, "float node must not be root");
-                self.push_token(
-                    Kind::Token(Token::FloatLit),
-                    span,
-                    TokenSignificance::Significant,
-                );
             }
             ScalarKind::DateTime => {
                 if raw_slice.parse::<Datetime>().is_err() {
@@ -518,35 +419,23 @@ impl ArenaBuilder<'_, '_> {
                     NodeDetail::Datetime,
                 );
                 debug_assert!(node_id.0 > 0_u32, "datetime node must not be root");
-                self.push_token(
-                    Kind::Token(Token::DatetimeLit),
-                    span,
-                    TokenSignificance::Significant,
-                );
             }
             ScalarKind::String => {
                 self.storage.errors.push(byte_span);
-                self.push_token(
-                    Kind::Token(Token::ErrorLex),
-                    span,
-                    TokenSignificance::Significant,
-                );
             }
         }
     }
 }
 
-/// Parse `source` with `toml_parser` into `storage.arena` and return the observed token mask.
+/// Parse `source` with `toml_parser` into `storage.arena` without building lexical tokens.
 pub(in super::super) fn parse_into_storage(
     source: SourceText<'_>,
     bom: Offset,
     source_len: Offset,
-    demand: TokenDemand,
     storage: &mut TomlTreeStorage,
-) -> KindMask {
+) {
     storage.arena.nodes.clear();
     storage.arena.decoded_text.clear();
-    storage.arena.tokens.clear();
     storage.errors.clear();
     storage.decode_buf.clear();
     storage.open_stack.clear();
@@ -573,8 +462,6 @@ pub(in super::super) fn parse_into_storage(
     let mut builder = ArenaBuilder {
         source,
         bom,
-        demand,
-        token_kinds: KindMask::default(),
         storage,
         phase: TableHeaderPhase::Entries,
     };
@@ -592,7 +479,9 @@ pub(in super::super) fn parse_into_storage(
             .unexpected()
             .or_else(|| err.context())
             .unwrap_or_else(|| Span::new_unchecked(0_usize, 0_usize));
-        builder.storage.errors.push(schemas::span_to_bytes(loc, bom));
+        builder
+            .storage
+            .errors
+            .push(schemas::span_to_bytes(loc, bom));
     }
-    builder.token_kinds
 }

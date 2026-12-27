@@ -45,7 +45,7 @@ impl HistoryServicePort for LinearHistory {
 }
 
 fn check(service: &impl InternServicePort) {
-    let mut seed = service.layer(&FrozenDictionary::default());
+    let mut seed = service.layer(&FrozenDictionary::empty());
     assert_eq!(
         service.intern(&mut seed, b"seed".as_slice().into()),
         0.into()
@@ -66,7 +66,7 @@ fn check(service: &impl InternServicePort) {
     assert_eq!(service.text(&view, 1.into()), reserved);
     assert_eq!(service.find(&view, reserved), TextLookup::Missing);
 
-    let mut words = service.layer(&FrozenDictionary::default());
+    let mut words = service.layer(&FrozenDictionary::empty());
     for slot in 0_u32..128 {
         assert_eq!(
             service.intern(&mut words, slot.to_le_bytes().as_slice().into()),
@@ -109,7 +109,7 @@ fn check(service: &impl InternServicePort) {
 
 /// A different worker can keep adding words to an existing frozen branch.
 fn exchange(writer: &impl InternServicePort, reader: &impl InternServicePort) {
-    let mut view = FrozenDictionary::default();
+    let mut view = FrozenDictionary::empty();
     for word in [b"seed", b"word", b"tail"] {
         let mut worker = writer.layer(&view);
         let _id = writer.intern(&mut worker, word.as_slice().into());

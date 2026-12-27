@@ -3,24 +3,92 @@
 use super::super::constants::{
     KEY_ATTR_OPEN, KEY_AWAIT_OPEN, KEY_BOOL_FALSE, KEY_BOOL_TRUE, KEY_BYTES_OPEN, KEY_CALL_OPEN,
     KEY_CMP_OPEN, KEY_DICT_OPEN, KEY_DOUBLE_STAR, KEY_ELLIPSIS, KEY_IF_OPEN, KEY_LIST_OPEN,
-    KEY_NAMED_OPEN, KEY_NAME_OPEN, KEY_NONE, KEY_RAW_OPEN, KEY_SET_OPEN, KEY_SLICE_OPEN,
+    KEY_NAME_OPEN, KEY_NAMED_OPEN, KEY_NONE, KEY_RAW_OPEN, KEY_SET_OPEN, KEY_SLICE_OPEN,
     KEY_STAR_OPEN, KEY_SUB_CLOSE, KEY_SUB_OPEN, KEY_TUPLE_OPEN, KEY_WALRUS, KEY_YIELD_FROM_OPEN,
     KEY_YIELD_OPEN,
 };
 use super::super::schemas;
 use super::super::types::{FactMiss, KeyBuffer, SourceText};
 use core::fmt::{Arguments, Write as _};
-use ruff_python_ast::{AnyNodeRef, Expr, ExprRef, Number};
+use ruff_python_ast::{AnyNodeRef, CmpOp, DictItem, Expr, ExprRef, Keyword, Number};
 use ruff_text_size::Ranged as _;
 use ryo_language::walk::concepts::syntax_stream::schema::SyntaxValue;
+
+/// Deferred token or sub-expression queued onto the iterative key-serialization worklist.
+enum KeyWork<'a> {
+    /// Serialize this Python expression node.
+    Expr(ExprRef<'a>),
+    /// Emit a static delimiter string.
+    Str(&'static str),
+    /// Emit a single static ASCII delimiter character.
+    Char(char),
+    /// Emit an NFKC-normalized identifier text.
+    Ident(&'a str),
+    /// Emit a formatted comparison operator separator `,Op,`.
+    CmpOp(CmpOp),
+}
 
 /// Append formatted text into `out` (infallible on `String`).
 fn append_fmt(out: &mut KeyBuffer, args: Arguments<'_>) {
     if let Err(err) = out.0.write_fmt(args) {
-        debug_assert!(
-            !err.to_string().is_empty(),
-            "String fmt::Write never fails"
-        );
+        debug_assert!(!err.to_string().is_empty(), "String fmt::Write never fails");
+    }
+}
+
+/// Append hex-encoded bytes for one `BytesLiteral` part into `out`.
+fn write_bytes_part(part: &[u8], out: &mut KeyBuffer) {
+    for byte in part {
+        append_fmt(out, format_args!("{byte:02x}"));
+    }
+}
+
+/// Queue a comma-separated sequence of expressions onto `stack` in reverse source order.
+fn push_expr_list<'a>(exprs: &'a [Expr], stack: &mut Vec<KeyWork<'a>>) {
+    for (idx, item) in exprs.iter().enumerate().rev() {
+        stack.push(KeyWork::Expr(ExprRef::from(item)));
+        if idx > 0 {
+            stack.push(KeyWork::Char(','));
+        }
+    }
+}
+
+/// Queue comma-separated keyword arguments onto `stack` in reverse source order.
+fn push_keywords<'a>(keywords: &'a [Keyword], stack: &mut Vec<KeyWork<'a>>) {
+    for (idx, kw) in keywords.iter().enumerate().rev() {
+        stack.push(KeyWork::Expr(ExprRef::from(&kw.value)));
+        if let Some(arg) = &kw.arg {
+            stack.push(KeyWork::Char('='));
+            stack.push(KeyWork::Ident(arg.as_str()));
+        } else {
+            stack.push(KeyWork::Str(KEY_DOUBLE_STAR));
+        }
+        if idx > 0 {
+            stack.push(KeyWork::Char(','));
+        }
+    }
+}
+
+/// Queue comma-separated dict key/value entries onto `stack` in reverse source order.
+fn push_dict_items<'a>(items: &'a [DictItem], stack: &mut Vec<KeyWork<'a>>) {
+    for (idx, item) in items.iter().enumerate().rev() {
+        stack.push(KeyWork::Expr(ExprRef::from(&item.value)));
+        stack.push(KeyWork::Char(':'));
+        if let Some(key) = &item.key {
+            stack.push(KeyWork::Expr(ExprRef::from(key)));
+        } else {
+            stack.push(KeyWork::Str(KEY_DOUBLE_STAR));
+        }
+        if idx > 0 {
+            stack.push(KeyWork::Char(','));
+        }
+    }
+}
+
+/// Queue comparison operator/operand pairs onto `stack` in reverse source order.
+fn push_compare_tail<'a>(ops: &[CmpOp], operands: &'a [Expr], stack: &mut Vec<KeyWork<'a>>) {
+    for (&op, cmp) in ops.iter().zip(operands).rev() {
+        stack.push(KeyWork::Expr(ExprRef::from(cmp)));
+        stack.push(KeyWork::CmpOp(op));
     }
 }
 
@@ -30,26 +98,30 @@ pub(super) fn expression_key(
     source: SourceText<'_>,
 ) -> Result<SyntaxValue, FactMiss> {
     let expr = node.as_expr_ref().ok_or(FactMiss::Inapplicable)?;
-    let mut out = KeyBuffer::default();
-    write_expr_key(expr, source, &mut out);
+    let mut out = KeyBuffer(String::new());
+    let mut stack = vec![KeyWork::Expr(expr)];
+    while let Some(item) = stack.pop() {
+        match item {
+            KeyWork::Str(text) => out.0.push_str(text),
+            KeyWork::Char(ch) => out.0.push(ch),
+            KeyWork::Ident(name) => out.0.push_str(schemas::nfkc_ident(name).as_ref()),
+            KeyWork::CmpOp(op) => append_fmt(&mut out, format_args!(",{op:?},")),
+            KeyWork::Expr(cur) => expand_expr_key(cur, source, &mut out, &mut stack),
+        }
+    }
     Ok(SyntaxValue::Text(out.0.into()))
 }
 
-/// Append a comma-separated sequence of expression keys into `out`.
-fn write_expr_list(exprs: &[Expr], source: SourceText<'_>, out: &mut KeyBuffer) {
-    for (idx, item) in exprs.iter().enumerate() {
-        if idx > 0 {
-            out.0.push(',');
-        }
-        write_expr_key(ExprRef::from(item), source, out);
-    }
-}
-
-/// Append canonical key for literal and access expressions.
-fn write_literal_or_access_key(expr: ExprRef<'_>, source: SourceText<'_>, out: &mut KeyBuffer) {
+/// Expand literal and access expressions into `out` and `stack`.
+fn expand_literal_or_access<'a>(
+    expr: ExprRef<'a>,
+    out: &mut KeyBuffer,
+    stack: &mut Vec<KeyWork<'a>>,
+) {
     if let ExprRef::Name(node) = expr {
         out.0.push_str(KEY_NAME_OPEN);
-        out.0.push_str(schemas::nfkc_ident(node.id.as_str()).as_ref());
+        out.0
+            .push_str(schemas::nfkc_ident(node.id.as_str()).as_ref());
         out.0.push(')');
     } else if matches!(expr, ExprRef::NoneLiteral(_)) {
         out.0.push_str(KEY_NONE);
@@ -76,125 +148,99 @@ fn write_literal_or_access_key(expr: ExprRef<'_>, source: SourceText<'_>, out: &
     } else if let ExprRef::BytesLiteral(node) = expr {
         out.0.push_str(KEY_BYTES_OPEN);
         for part in &node.value {
-            for byte in part.as_slice() {
-                append_fmt(out, format_args!("{byte:02x}"));
-            }
+            write_bytes_part(part.as_slice(), out);
         }
         out.0.push(')');
     } else if let ExprRef::Attribute(node) = expr {
         out.0.push_str(KEY_ATTR_OPEN);
-        write_expr_key(ExprRef::from(node.value.as_ref()), source, out);
-        out.0.push('.');
-        out.0.push_str(schemas::nfkc_ident(node.attr.as_str()).as_ref());
-        out.0.push(')');
+        stack.push(KeyWork::Char(')'));
+        stack.push(KeyWork::Ident(node.attr.as_str()));
+        stack.push(KeyWork::Char('.'));
+        stack.push(KeyWork::Expr(ExprRef::from(node.value.as_ref())));
     } else if let ExprRef::Subscript(node) = expr {
         out.0.push_str(KEY_SUB_OPEN);
-        write_expr_key(ExprRef::from(node.value.as_ref()), source, out);
-        out.0.push('[');
-        write_expr_key(ExprRef::from(node.slice.as_ref()), source, out);
-        out.0.push_str(KEY_SUB_CLOSE);
+        stack.push(KeyWork::Str(KEY_SUB_CLOSE));
+        stack.push(KeyWork::Expr(ExprRef::from(node.slice.as_ref())));
+        stack.push(KeyWork::Char('['));
+        stack.push(KeyWork::Expr(ExprRef::from(node.value.as_ref())));
     } else if let ExprRef::Slice(node) = expr {
         out.0.push_str(KEY_SLICE_OPEN);
-        if let Some(lower) = &node.lower {
-            write_expr_key(ExprRef::from(lower.as_ref()), source, out);
-        }
-        out.0.push(':');
-        if let Some(upper) = &node.upper {
-            write_expr_key(ExprRef::from(upper.as_ref()), source, out);
-        }
-        out.0.push(':');
+        stack.push(KeyWork::Char(')'));
         if let Some(step) = &node.step {
-            write_expr_key(ExprRef::from(step.as_ref()), source, out);
+            stack.push(KeyWork::Expr(ExprRef::from(step.as_ref())));
         }
-        out.0.push(')');
+        stack.push(KeyWork::Char(':'));
+        if let Some(upper) = &node.upper {
+            stack.push(KeyWork::Expr(ExprRef::from(upper.as_ref())));
+        }
+        stack.push(KeyWork::Char(':'));
+        if let Some(lower) = &node.lower {
+            stack.push(KeyWork::Expr(ExprRef::from(lower.as_ref())));
+        }
     } else {
-        // Other expression variants are handled by `write_expr_key`.
+        // Other expression variants are handled by `expand_expr_key`.
     }
 }
 
-/// Append canonical key for operator, comparison, call, and collection expressions.
-fn write_compound_expr_key(expr: ExprRef<'_>, source: SourceText<'_>, out: &mut KeyBuffer) {
+/// Expand operator, comparison, call, and collection expressions into `out` and `stack`.
+fn expand_compound_expr<'a>(expr: ExprRef<'a>, out: &mut KeyBuffer, stack: &mut Vec<KeyWork<'a>>) {
     if let ExprRef::UnaryOp(node) = expr {
         append_fmt(out, format_args!("Un({:?},", node.op));
-        write_expr_key(ExprRef::from(node.operand.as_ref()), source, out);
-        out.0.push(')');
+        stack.push(KeyWork::Char(')'));
+        stack.push(KeyWork::Expr(ExprRef::from(node.operand.as_ref())));
     } else if let ExprRef::BinOp(node) = expr {
         append_fmt(out, format_args!("Bin({:?},", node.op));
-        write_expr_key(ExprRef::from(node.left.as_ref()), source, out);
-        out.0.push(',');
-        write_expr_key(ExprRef::from(node.right.as_ref()), source, out);
-        out.0.push(')');
+        stack.push(KeyWork::Char(')'));
+        stack.push(KeyWork::Expr(ExprRef::from(node.right.as_ref())));
+        stack.push(KeyWork::Char(','));
+        stack.push(KeyWork::Expr(ExprRef::from(node.left.as_ref())));
     } else if let ExprRef::BoolOp(node) = expr {
         append_fmt(out, format_args!("Bool({:?},", node.op));
-        write_expr_list(&node.values, source, out);
-        out.0.push(')');
+        stack.push(KeyWork::Char(')'));
+        push_expr_list(&node.values, stack);
     } else if let ExprRef::Compare(node) = expr {
         out.0.push_str(KEY_CMP_OPEN);
+        stack.push(KeyWork::Char(')'));
+        push_compare_tail(&node.ops, node.operands.get(1..).unwrap_or_default(), stack);
         if let Some(first) = node.operands.first() {
-            write_expr_key(ExprRef::from(first), source, out);
+            stack.push(KeyWork::Expr(ExprRef::from(first)));
         }
-        for (op, cmp) in node
-            .ops
-            .iter()
-            .zip(node.operands.get(1..).unwrap_or_default())
-        {
-            append_fmt(out, format_args!(",{op:?},"));
-            write_expr_key(ExprRef::from(cmp), source, out);
-        }
-        out.0.push(')');
     } else if let ExprRef::Call(node) = expr {
         out.0.push_str(KEY_CALL_OPEN);
-        write_expr_key(ExprRef::from(node.func.as_ref()), source, out);
-        out.0.push('[');
-        write_expr_list(&node.arguments.args, source, out);
-        out.0.push(';');
-        for (idx, kw) in node.arguments.keywords.iter().enumerate() {
-            if idx > 0 {
-                out.0.push(',');
-            }
-            if let Some(arg) = &kw.arg {
-                out.0.push_str(schemas::nfkc_ident(arg.as_str()).as_ref());
-                out.0.push('=');
-            } else {
-                out.0.push_str(KEY_DOUBLE_STAR);
-            }
-            write_expr_key(ExprRef::from(&kw.value), source, out);
-        }
-        out.0.push_str(KEY_SUB_CLOSE);
+        stack.push(KeyWork::Str(KEY_SUB_CLOSE));
+        push_keywords(&node.arguments.keywords, stack);
+        stack.push(KeyWork::Char(';'));
+        push_expr_list(&node.arguments.args, stack);
+        stack.push(KeyWork::Char('['));
+        stack.push(KeyWork::Expr(ExprRef::from(node.func.as_ref())));
     } else if let ExprRef::Tuple(node) = expr {
         out.0.push_str(KEY_TUPLE_OPEN);
-        write_expr_list(&node.elts, source, out);
-        out.0.push(')');
+        stack.push(KeyWork::Char(')'));
+        push_expr_list(&node.elts, stack);
     } else if let ExprRef::List(node) = expr {
         out.0.push_str(KEY_LIST_OPEN);
-        write_expr_list(&node.elts, source, out);
-        out.0.push(')');
+        stack.push(KeyWork::Char(')'));
+        push_expr_list(&node.elts, stack);
     } else if let ExprRef::Set(node) = expr {
         out.0.push_str(KEY_SET_OPEN);
-        write_expr_list(&node.elts, source, out);
-        out.0.push(')');
+        stack.push(KeyWork::Char(')'));
+        push_expr_list(&node.elts, stack);
     } else if let ExprRef::Dict(node) = expr {
         out.0.push_str(KEY_DICT_OPEN);
-        for (idx, item) in node.items.iter().enumerate() {
-            if idx > 0 {
-                out.0.push(',');
-            }
-            if let Some(key) = &item.key {
-                write_expr_key(ExprRef::from(key), source, out);
-            } else {
-                out.0.push_str(KEY_DOUBLE_STAR);
-            }
-            out.0.push(':');
-            write_expr_key(ExprRef::from(&item.value), source, out);
-        }
-        out.0.push(')');
+        stack.push(KeyWork::Char(')'));
+        push_dict_items(&node.items, stack);
     } else {
-        // Other expression variants are handled by `write_expr_key`.
+        // Other expression variants are handled by `expand_expr_key`.
     }
 }
 
-/// Append a canonical structural representation of `expr` into `out`.
-fn write_expr_key(expr: ExprRef<'_>, source: SourceText<'_>, out: &mut KeyBuffer) {
+/// Expand one Python expression node onto `out` and `stack`.
+fn expand_expr_key<'a>(
+    expr: ExprRef<'a>,
+    source: SourceText<'_>,
+    out: &mut KeyBuffer,
+    stack: &mut Vec<KeyWork<'a>>,
+) {
     match expr {
         ExprRef::Name(_)
         | ExprRef::NoneLiteral(_)
@@ -205,7 +251,7 @@ fn write_expr_key(expr: ExprRef<'_>, source: SourceText<'_>, out: &mut KeyBuffer
         | ExprRef::BytesLiteral(_)
         | ExprRef::Attribute(_)
         | ExprRef::Subscript(_)
-        | ExprRef::Slice(_) => write_literal_or_access_key(expr, source, out),
+        | ExprRef::Slice(_) => expand_literal_or_access(expr, out, stack),
         ExprRef::UnaryOp(_)
         | ExprRef::BinOp(_)
         | ExprRef::BoolOp(_)
@@ -214,44 +260,44 @@ fn write_expr_key(expr: ExprRef<'_>, source: SourceText<'_>, out: &mut KeyBuffer
         | ExprRef::Tuple(_)
         | ExprRef::List(_)
         | ExprRef::Set(_)
-        | ExprRef::Dict(_) => write_compound_expr_key(expr, source, out),
+        | ExprRef::Dict(_) => expand_compound_expr(expr, out, stack),
         ExprRef::Starred(node) => {
             out.0.push_str(KEY_STAR_OPEN);
-            write_expr_key(ExprRef::from(node.value.as_ref()), source, out);
-            out.0.push(')');
+            stack.push(KeyWork::Char(')'));
+            stack.push(KeyWork::Expr(ExprRef::from(node.value.as_ref())));
         }
         ExprRef::If(node) => {
             out.0.push_str(KEY_IF_OPEN);
-            write_expr_key(ExprRef::from(node.test.as_ref()), source, out);
-            out.0.push('?');
-            write_expr_key(ExprRef::from(node.body.as_ref()), source, out);
-            out.0.push(':');
-            write_expr_key(ExprRef::from(node.orelse.as_ref()), source, out);
-            out.0.push(')');
+            stack.push(KeyWork::Char(')'));
+            stack.push(KeyWork::Expr(ExprRef::from(node.orelse.as_ref())));
+            stack.push(KeyWork::Char(':'));
+            stack.push(KeyWork::Expr(ExprRef::from(node.body.as_ref())));
+            stack.push(KeyWork::Char('?'));
+            stack.push(KeyWork::Expr(ExprRef::from(node.test.as_ref())));
         }
         ExprRef::Await(node) => {
             out.0.push_str(KEY_AWAIT_OPEN);
-            write_expr_key(ExprRef::from(node.value.as_ref()), source, out);
-            out.0.push(')');
+            stack.push(KeyWork::Char(')'));
+            stack.push(KeyWork::Expr(ExprRef::from(node.value.as_ref())));
         }
         ExprRef::Named(node) => {
             out.0.push_str(KEY_NAMED_OPEN);
-            write_expr_key(ExprRef::from(node.target.as_ref()), source, out);
-            out.0.push_str(KEY_WALRUS);
-            write_expr_key(ExprRef::from(node.value.as_ref()), source, out);
-            out.0.push(')');
+            stack.push(KeyWork::Char(')'));
+            stack.push(KeyWork::Expr(ExprRef::from(node.value.as_ref())));
+            stack.push(KeyWork::Str(KEY_WALRUS));
+            stack.push(KeyWork::Expr(ExprRef::from(node.target.as_ref())));
         }
         ExprRef::Yield(node) => {
             out.0.push_str(KEY_YIELD_OPEN);
+            stack.push(KeyWork::Char(')'));
             if let Some(val) = &node.value {
-                write_expr_key(ExprRef::from(val.as_ref()), source, out);
+                stack.push(KeyWork::Expr(ExprRef::from(val.as_ref())));
             }
-            out.0.push(')');
         }
         ExprRef::YieldFrom(node) => {
             out.0.push_str(KEY_YIELD_FROM_OPEN);
-            write_expr_key(ExprRef::from(node.value.as_ref()), source, out);
-            out.0.push(')');
+            stack.push(KeyWork::Char(')'));
+            stack.push(KeyWork::Expr(ExprRef::from(node.value.as_ref())));
         }
         ExprRef::Lambda(_)
         | ExprRef::ListComp(_)

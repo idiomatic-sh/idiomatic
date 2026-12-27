@@ -14,9 +14,9 @@ use crate::subject::walk::concepts::numbered::interface::NumberedServicePort as 
 use crate::visit_fixture::Bound;
 use crate::walk_fixture::FixtureWalk;
 use instrumentation::Off;
+use ryo_language::TextCarriage;
 use ryo_language::connection::concepts::typed_reader::interface::ConsumeServicePort;
 use ryo_language::walk::concepts::walk_factory::interface::WalkFactoryServicePort as _;
-use ryo_language::TextCarriage;
 use ryo_relations::catalog::interface::CatalogServicePort as _;
 use ryo_relations::catalog::types::Relation;
 use ryo_relations::cells::types::FileId;
@@ -88,7 +88,7 @@ fn observe_spelling_coverage(samples: &[(&str, &[u8])]) -> (BTreeSet<String>, BT
     )
     .expect("links");
     let mut reader = walk.open_typed();
-    let mut symbols = Symbols::default();
+    let mut symbols = Symbols::empty();
     let mut collector = WordCollector {
         kinds: &vocab.kinds.0,
         observed: BTreeSet::new(),

@@ -11,6 +11,104 @@ use core::fmt::Write as _;
 use ryo_language::walk::concepts::syntax_stream::schema::{ExpressionKey, SyntaxValue};
 use ryo_language::{Offset, SyntaxProperty};
 
+/// Zero-copy borrowed UTF-8 lookup for direct textual TOML facts when no formatting is required.
+#[inline]
+pub(in super::super) fn borrowed_text_fact<'a>(
+    arena: &'a TomlTreeArena,
+    node_id: TomlNodeId,
+    source: SourceText<'a>,
+    bom: Offset,
+    property: SyntaxProperty,
+) -> Result<&'a str, FactMiss> {
+    let Some(node) = arena
+        .nodes
+        .get(usize::try_from(node_id.0).unwrap_or(0_usize))
+    else {
+        return Err(FactMiss::Inapplicable);
+    };
+    match property {
+        SyntaxProperty::StaticName => match node.kind {
+            Node::KeySegment | Node::String => {
+                let NodeDetail::String { decoded, .. } = node.detail else {
+                    return Err(FactMiss::Inapplicable);
+                };
+                Ok(schemas::decoded_str(arena, decoded))
+            }
+            Node::Boolean => match node.detail {
+                NodeDetail::Boolean(BoolValue::True) => Ok("true"),
+                NodeDetail::Boolean(BoolValue::False) => Ok("false"),
+                NodeDetail::None
+                | NodeDetail::String { .. }
+                | NodeDetail::Integer { .. }
+                | NodeDetail::Float
+                | NodeDetail::Datetime => Err(FactMiss::Inapplicable),
+            },
+            Node::Integer | Node::Float | Node::Datetime => {
+                Ok(schemas::raw_source_slice(source, node.span, bom))
+            }
+            Node::Document
+            | Node::Table
+            | Node::ArrayTable
+            | Node::Pair
+            | Node::Key
+            | Node::Array
+            | Node::InlineTable => Err(FactMiss::Inapplicable),
+        },
+        SyntaxProperty::StringDecoded => {
+            if !matches!(node.kind, Node::String | Node::KeySegment) {
+                return Err(FactMiss::Inapplicable);
+            }
+            let NodeDetail::String { decoded, .. } = node.detail else {
+                return Err(FactMiss::Inapplicable);
+            };
+            Ok(schemas::decoded_str(arena, decoded))
+        }
+        SyntaxProperty::NumericDigits => {
+            if !matches!(node.kind, Node::Integer | Node::Float) {
+                return Err(FactMiss::Inapplicable);
+            }
+            Ok(schemas::raw_source_slice(source, node.span, bom))
+        }
+        SyntaxProperty::ExpressionKey
+        | SyntaxProperty::ExpressionPure
+        | SyntaxProperty::NumericRadix
+        | SyntaxProperty::NumericValue
+        | SyntaxProperty::NumericSuffix
+        | SyntaxProperty::NumericFloat
+        | SyntaxProperty::RangeStart
+        | SyntaxProperty::NumericOrder
+        | SyntaxProperty::RangeEnd
+        | SyntaxProperty::QualifiedName
+        | SyntaxProperty::NumericExact
+        | SyntaxProperty::StringRaw
+        | SyntaxProperty::StringEscaped
+        | SyntaxProperty::DecorationTarget
+        | SyntaxProperty::DecorationArguments
+        | SyntaxProperty::DecorationItem
+        | SyntaxProperty::BindingId
+        | SyntaxProperty::BindingKind
+        | SyntaxProperty::BindingState
+        | SyntaxProperty::BindingAccess
+        | SyntaxProperty::BindingReads
+        | SyntaxProperty::BindingWrites
+        | SyntaxProperty::ScopeId
+        | SyntaxProperty::FlowReachable
+        | SyntaxProperty::FlowImplicitReturn
+        | SyntaxProperty::PatternStatus
+        | SyntaxProperty::PatternFlags
+        | SyntaxProperty::PatternCharacter
+        | SyntaxProperty::PatternClass
+        | SyntaxProperty::BindingDepth
+        | SyntaxProperty::BindingValueReads
+        | SyntaxProperty::BindingDeclaration
+        | SyntaxProperty::FlowPath
+        | SyntaxProperty::PatternSequence
+        | SyntaxProperty::PatternIssue
+        | SyntaxProperty::PatternReference
+        | SyntaxProperty::BindingTarget => Err(FactMiss::Inapplicable),
+    }
+}
+
 /// Resolve node-local TOML syntax facts directly from `arena`.
 pub(in super::super) fn node_local_fact(
     arena: &TomlTreeArena,
@@ -19,7 +117,10 @@ pub(in super::super) fn node_local_fact(
     bom: Offset,
     property: SyntaxProperty,
 ) -> Result<SyntaxValue, FactMiss> {
-    let Some(node) = arena.nodes.get(usize::try_from(node_id.0).unwrap_or(0_usize)) else {
+    let Some(node) = arena
+        .nodes
+        .get(usize::try_from(node_id.0).unwrap_or(0_usize))
+    else {
         return Err(FactMiss::Inapplicable);
     };
     match property {
@@ -92,7 +193,9 @@ fn static_name(
             let NodeDetail::String { decoded, .. } = node.detail else {
                 return Err(FactMiss::Inapplicable);
             };
-            Ok(SyntaxValue::Text(schemas::decoded_str(arena, decoded).into()))
+            Ok(SyntaxValue::Text(
+                schemas::decoded_str(arena, decoded).into(),
+            ))
         }
         Node::Boolean => {
             let word = match node.detail {
@@ -126,7 +229,9 @@ fn string_fact(
         return Err(FactMiss::Inapplicable);
     };
     if property == SyntaxProperty::StringDecoded {
-        return Ok(SyntaxValue::Text(schemas::decoded_str(arena, decoded).into()));
+        return Ok(SyntaxValue::Text(
+            schemas::decoded_str(arena, decoded).into(),
+        ));
     }
     if property == SyntaxProperty::StringRaw {
         let is_raw = matches!(form, StringForm::Literal | StringForm::MlLiteral);
@@ -252,105 +357,144 @@ fn expression_key(
     }))
 }
 
-/// Serialize one AST subtree into a deterministic, whitespace-free canonical TOML key.
+/// One pending work item for iterative canonical TOML serialization.
+enum CanonicalStep {
+    /// Serialize a TOML AST node.
+    Node(TomlNodeId),
+    /// Emit a literal delimiter.
+    Punct(&'static str),
+}
+
+/// Push canonical serialization steps for a TOML array onto `stack`.
+fn push_array_steps(arena: &TomlTreeArena, first_child: NodeLink, stack: &mut Vec<CanonicalStep>) {
+    let mut children = Vec::new();
+    let mut cursor = first_child;
+    while let NodeLink::Node(child_id) = cursor {
+        children.push(child_id);
+        cursor = arena
+            .nodes
+            .get(usize::try_from(child_id.0).unwrap_or(0_usize))
+            .map_or(NodeLink::Absent, |child| child.next_sibling);
+    }
+    stack.push(CanonicalStep::Punct("]"));
+    for (idx, child_id) in children.into_iter().enumerate().rev() {
+        stack.push(CanonicalStep::Node(child_id));
+        if idx > 0_usize {
+            stack.push(CanonicalStep::Punct(","));
+        }
+    }
+}
+
+/// Push canonical serialization steps for a TOML inline table (sorted by key) onto `stack`.
+fn push_inline_table_steps(
+    arena: &TomlTreeArena,
+    first_child: NodeLink,
+    stack: &mut Vec<CanonicalStep>,
+) {
+    let mut key_arena = String::new();
+    let mut entries: Vec<(usize, usize, TomlNodeId)> = Vec::new();
+    let mut cursor = first_child;
+    while let NodeLink::Node(pair_id) = cursor {
+        let Some(pair) = arena
+            .nodes
+            .get(usize::try_from(pair_id.0).unwrap_or(0_usize))
+        else {
+            break;
+        };
+        let key_start = key_arena.len();
+        if let NodeLink::Node(key_id) = pair.key_child {
+            schemas::format_key(arena, key_id, &mut key_arena);
+        }
+        entries.push((key_start, key_arena.len(), pair_id));
+        cursor = pair.next_sibling;
+    }
+    entries.sort_unstable_by(|lhs, rhs| {
+        let lhs_key = key_arena.get(lhs.0..lhs.1).unwrap_or_default();
+        let rhs_key = key_arena.get(rhs.0..rhs.1).unwrap_or_default();
+        lhs_key.cmp(rhs_key).then_with(|| lhs.2.0.cmp(&rhs.2.0))
+    });
+    stack.push(CanonicalStep::Punct("}"));
+    for (idx, (_, _, pair_id)) in entries.into_iter().enumerate().rev() {
+        stack.push(CanonicalStep::Node(pair_id));
+        if idx > 0_usize {
+            stack.push(CanonicalStep::Punct(","));
+        }
+    }
+}
+
+/// Serialize one AST subtree into a deterministic, whitespace-free canonical TOML key iteratively.
 fn write_canonical_node(
     arena: &TomlTreeArena,
-    node_id: TomlNodeId,
+    root_id: TomlNodeId,
     source: SourceText<'_>,
     bom: Offset,
     out: &mut String,
 ) {
-    let Some(node) = arena.nodes.get(usize::try_from(node_id.0).unwrap_or(0_usize)) else {
-        return;
-    };
-    match node.kind {
-        Node::String | Node::KeySegment => {
-            if let NodeDetail::String { decoded, .. } = node.detail {
-                write_canonical_string(schemas::decoded_str(arena, decoded), out);
-            }
-        }
-        Node::Integer => {
-            if let NodeDetail::Integer { value, .. } = node.detail {
-                out.push_str("i:");
-                out.push_str(&value.to_string());
-            }
-        }
-        Node::Float => {
-            out.push_str("f:");
-            out.push_str(schemas::raw_source_slice(source, node.span, bom));
-        }
-        Node::Boolean => match node.detail {
-            NodeDetail::Boolean(BoolValue::True) => out.push_str("b:true"),
-            NodeDetail::Boolean(BoolValue::False) => out.push_str("b:false"),
-            NodeDetail::None
-            | NodeDetail::String { .. }
-            | NodeDetail::Integer { .. }
-            | NodeDetail::Float
-            | NodeDetail::Datetime => {}
-        },
-        Node::Datetime => {
-            out.push_str("d:");
-            out.push_str(schemas::raw_source_slice(source, node.span, bom));
-        }
-        Node::Key => {
-            out.push_str("k:");
-            schemas::format_key(arena, node_id, out);
-        }
-        Node::Pair => {
-            if let NodeLink::Node(key_id) = node.key_child {
-                schemas::format_key(arena, key_id, out);
-            }
-            out.push('=');
-            if let NodeLink::Node(val_id) = node.value_child {
-                write_canonical_node(arena, val_id, source, bom, out);
-            }
-        }
-        Node::Array => {
-            out.push('[');
-            let mut cursor = node.first_child;
-            let mut idx = 0_usize;
-            while let NodeLink::Node(child_id) = cursor {
-                if idx > 0_usize {
-                    out.push(',');
-                }
-                write_canonical_node(arena, child_id, source, bom, out);
-                idx = idx.saturating_add(1_usize);
-                cursor = arena
+    let mut stack = vec![CanonicalStep::Node(root_id)];
+    while let Some(step) = stack.pop() {
+        match step {
+            CanonicalStep::Punct(text) => out.push_str(text),
+            CanonicalStep::Node(node_id) => {
+                let Some(node) = arena
                     .nodes
-                    .get(usize::try_from(child_id.0).unwrap_or(0_usize))
-                    .map_or(NodeLink::Absent, |child| child.next_sibling);
-            }
-            out.push(']');
-        }
-        Node::InlineTable => {
-            out.push('{');
-            let mut entries: Vec<(String, TomlNodeId)> = Vec::new();
-            let mut cursor = node.first_child;
-            while let NodeLink::Node(pair_id) = cursor {
-                if let Some(pair) = arena
-                    .nodes
-                    .get(usize::try_from(pair_id.0).unwrap_or(0_usize))
-                {
-                    let mut key_buf = String::new();
-                    if let NodeLink::Node(key_id) = pair.key_child {
-                        schemas::format_key(arena, key_id, &mut key_buf);
+                    .get(usize::try_from(node_id.0).unwrap_or(0_usize))
+                else {
+                    continue;
+                };
+                match node.kind {
+                    Node::String | Node::KeySegment => {
+                        if let NodeDetail::String { decoded, .. } = node.detail {
+                            write_canonical_string(schemas::decoded_str(arena, decoded), out);
+                        }
                     }
-                    entries.push((key_buf, pair_id));
-                    cursor = pair.next_sibling;
-                } else {
-                    break;
+                    Node::Integer => {
+                        if let NodeDetail::Integer { value, .. } = node.detail {
+                            let res = write!(out, "i:{value}");
+                            debug_assert!(res.is_ok(), "writing to String is infallible");
+                        }
+                    }
+                    Node::Float => {
+                        out.push_str("f:");
+                        out.push_str(schemas::raw_source_slice(source, node.span, bom));
+                    }
+                    Node::Boolean => match node.detail {
+                        NodeDetail::Boolean(BoolValue::True) => out.push_str("b:true"),
+                        NodeDetail::Boolean(BoolValue::False) => out.push_str("b:false"),
+                        NodeDetail::None
+                        | NodeDetail::String { .. }
+                        | NodeDetail::Integer { .. }
+                        | NodeDetail::Float
+                        | NodeDetail::Datetime => {}
+                    },
+                    Node::Datetime => {
+                        out.push_str("d:");
+                        out.push_str(schemas::raw_source_slice(source, node.span, bom));
+                    }
+                    Node::Key => {
+                        out.push_str("k:");
+                        schemas::format_key(arena, node_id, out);
+                    }
+                    Node::Pair => {
+                        if let NodeLink::Node(key_id) = node.key_child {
+                            schemas::format_key(arena, key_id, out);
+                        }
+                        out.push('=');
+                        if let NodeLink::Node(val_id) = node.value_child {
+                            stack.push(CanonicalStep::Node(val_id));
+                        }
+                    }
+                    Node::Array => {
+                        out.push('[');
+                        push_array_steps(arena, node.first_child, &mut stack);
+                    }
+                    Node::InlineTable => {
+                        out.push('{');
+                        push_inline_table_steps(arena, node.first_child, &mut stack);
+                    }
+                    Node::Document | Node::Table | Node::ArrayTable => {}
                 }
             }
-            entries.sort_by(|lhs, rhs| lhs.0.cmp(&rhs.0).then_with(|| lhs.1.0.cmp(&rhs.1.0)));
-            for (idx, (_, pair_id)) in entries.into_iter().enumerate() {
-                if idx > 0_usize {
-                    out.push(',');
-                }
-                write_canonical_node(arena, pair_id, source, bom, out);
-            }
-            out.push('}');
         }
-        Node::Document | Node::Table | Node::ArrayTable => {}
     }
 }
 

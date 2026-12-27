@@ -1,304 +1,275 @@
 match root: if {
-    has kw: token "name-token" where kw.text = "if",
+    first has kw: token "name-token" where kw.text = "if",
     count(body: _) = 1,
-    body: return { value: v1: _ },
-    orelse: el: element "elif-else-clause" {
-        not exists after element "elif-else-clause"
-    },
-    contains r2: return {
-        value: v2: _,
-        not exists before _,
-        parent element "elif-else-clause"
+    first body: return { value: v1: _ },
+    first orelse: el: element "elif-else-clause" {
+        not exists after element "elif-else-clause",
+        first body: r2: return {
+            value: v2: _,
+            not exists before _
+        }
     }
 } where kw.start = root.start
   and el.text starts_with "elif"
   and r2.field_index = 0
-  and r2.start >= el.start and r2.end <= el.end
   and v1.expression_key = v2.expression_key;
 emit span(kw, r2) suppress comments("SIM114") from "python/ruff/noqa-directives";
 
 match root: if {
-    has kw: token "name-token" where kw.text = "if",
+    first has kw: token "name-token" where kw.text = "if",
     count(body: _) = 1,
-    body: expr { value: v1: _ },
-    orelse: el: element "elif-else-clause" {
-        not exists after element "elif-else-clause"
-    },
-    contains s2: expr {
-        value: v2: _,
-        not exists before _,
-        parent element "elif-else-clause"
+    first body: expr { value: v1: _ },
+    first orelse: el: element "elif-else-clause" {
+        not exists after element "elif-else-clause",
+        first body: s2: expr {
+            value: v2: _,
+            not exists before _
+        }
     }
 } where kw.start = root.start
   and el.text starts_with "elif"
   and s2.field_index = 0
-  and s2.start >= el.start and s2.end <= el.end
   and v1.expression_key = v2.expression_key;
 emit span(kw, s2) suppress comments("SIM114") from "python/ruff/noqa-directives";
 
 match root: if {
-    has kw: token "name-token" where kw.text = "if",
+    first has kw: token "name-token" where kw.text = "if",
     count(body: _) = 1,
-    body: pass,
-    orelse: el: element "elif-else-clause" {
-        not exists after element "elif-else-clause"
-    },
-    contains s2: pass {
-        not exists before _,
-        parent element "elif-else-clause"
+    first body: pass,
+    first orelse: el: element "elif-else-clause" {
+        not exists after element "elif-else-clause",
+        first body: s2: pass {
+            not exists before _
+        }
     }
 } where kw.start = root.start
   and el.text starts_with "elif"
-  and s2.field_index = 0
-  and s2.start >= el.start and s2.end <= el.end;
+  and s2.field_index = 0;
 emit span(kw, s2) suppress comments("SIM114") from "python/ruff/noqa-directives";
 
 match root: if {
-    has kw: token "name-token" where kw.text = "if",
+    first has kw: token "name-token" where kw.text = "if",
     count(body: _) = 1,
-    body: s1: assign { count(targets: _) = 1, targets: t1: _, value: v1: _ },
-    orelse: el: element "elif-else-clause" {
-        not exists after element "elif-else-clause"
-    },
-    contains s2: assign {
-        count(targets: _) = 1,
-        targets: t2: _,
-        value: v2: _,
-        not exists before _,
-        parent element "elif-else-clause"
+    first body: s1: assign { count(targets: _) = 1, first targets: t1: _, value: v1: _ },
+    first orelse: el: element "elif-else-clause" {
+        not exists after element "elif-else-clause",
+        first body: s2: assign {
+            count(targets: _) = 1,
+            first targets: t2: _,
+            value: v2: _,
+            not exists before _
+        }
     }
 } where kw.start = root.start
   and el.text starts_with "elif"
   and s2.field_index = 0
-  and s2.start >= el.start and s2.end <= el.end
   and t1.expression_key = t2.expression_key
   and v1.expression_key = v2.expression_key;
 emit span(kw, s2) suppress comments("SIM114") from "python/ruff/noqa-directives";
 
 match root: if {
-    has kw: token "name-token" where kw.text = "if",
+    first has kw: token "name-token" where kw.text = "if",
     count(body: _) = 1,
-    body: s1: "aug-assign" { target: t1: _, value: v1: _ },
-    orelse: el: element "elif-else-clause" {
-        not exists after element "elif-else-clause"
-    },
-    contains s2: "aug-assign" {
-        target: t2: _,
-        value: v2: _,
-        not exists before _,
-        parent element "elif-else-clause"
+    first body: s1: "aug-assign" { target: t1: _, value: v1: _ },
+    first orelse: el: element "elif-else-clause" {
+        not exists after element "elif-else-clause",
+        first body: s2: "aug-assign" {
+            target: t2: _,
+            value: v2: _,
+            not exists before _
+        }
     }
 } where kw.start = root.start
   and el.text starts_with "elif"
   and s2.field_index = 0
-  and s2.start >= el.start and s2.end <= el.end
   and s1.op = s2.op
   and t1.expression_key = t2.expression_key
   and v1.expression_key = v2.expression_key;
 emit span(kw, s2) suppress comments("SIM114") from "python/ruff/noqa-directives";
 
 match root: if {
-    has kw: token "name-token" where kw.text = "if",
+    first has kw: token "name-token" where kw.text = "if",
     count(body: _) = 1,
-    body: s1: "ann-assign" { target: t1: _, annotation: a1: _, not exists value: _ },
-    orelse: el: element "elif-else-clause" {
-        not exists after element "elif-else-clause"
-    },
-    contains s2: "ann-assign" {
-        target: t2: _,
-        annotation: a2: _,
-        not exists value: _,
-        not exists before _,
-        parent element "elif-else-clause"
+    first body: s1: "ann-assign" { target: t1: _, annotation: a1: _, not exists value: _ },
+    first orelse: el: element "elif-else-clause" {
+        not exists after element "elif-else-clause",
+        first body: s2: "ann-assign" {
+            target: t2: _,
+            annotation: a2: _,
+            not exists value: _,
+            not exists before _
+        }
     }
 } where kw.start = root.start
   and el.text starts_with "elif"
   and s2.field_index = 0
-  and s2.start >= el.start and s2.end <= el.end
   and t1.expression_key = t2.expression_key
   and a1.expression_key = a2.expression_key;
 emit span(kw, s2) suppress comments("SIM114") from "python/ruff/noqa-directives";
 
 match root: if {
-    has kw: token "name-token" where kw.text = "if",
+    first has kw: token "name-token" where kw.text = "if",
     count(body: _) = 1,
-    body: s1: "ann-assign" { target: t1: _, annotation: a1: _, value: v1: _ },
-    orelse: el: element "elif-else-clause" {
-        not exists after element "elif-else-clause"
-    },
-    contains s2: "ann-assign" {
-        target: t2: _,
-        annotation: a2: _,
-        value: v2: _,
-        not exists before _,
-        parent element "elif-else-clause"
+    first body: s1: "ann-assign" { target: t1: _, annotation: a1: _, value: v1: _ },
+    first orelse: el: element "elif-else-clause" {
+        not exists after element "elif-else-clause",
+        first body: s2: "ann-assign" {
+            target: t2: _,
+            annotation: a2: _,
+            value: v2: _,
+            not exists before _
+        }
     }
 } where kw.start = root.start
   and el.text starts_with "elif"
   and s2.field_index = 0
-  and s2.start >= el.start and s2.end <= el.end
   and t1.expression_key = t2.expression_key
   and a1.expression_key = a2.expression_key
   and v1.expression_key = v2.expression_key;
 emit span(kw, s2) suppress comments("SIM114") from "python/ruff/noqa-directives";
 
 match root: if {
-    has kw: token "name-token" where kw.text = "if",
+    first has kw: token "name-token" where kw.text = "if",
     count(body: _) = 1,
-    body: s1: break | continue | raise | delete | assert | global | nonlocal | match | for | "async-for" | while | if | with | "async-with" | try | "function-def" | "async-function-def" | "class-def" | import | "import-from",
-    orelse: el: element "elif-else-clause" {
-        not exists after element "elif-else-clause"
-    },
-    contains s2: break | continue | raise | delete | assert | global | nonlocal | match | for | "async-for" | while | if | with | "async-with" | try | "function-def" | "async-function-def" | "class-def" | import | "import-from" {
-        not exists before _,
-        parent element "elif-else-clause"
+    first body: s1: break | continue | raise | delete | assert | global | nonlocal | match | for | "async-for" | while | if | with | "async-with" | try | "function-def" | "async-function-def" | "class-def" | import | "import-from",
+    first orelse: el: element "elif-else-clause" {
+        not exists after element "elif-else-clause",
+        first body: s2: break | continue | raise | delete | assert | global | nonlocal | match | for | "async-for" | while | if | with | "async-with" | try | "function-def" | "async-function-def" | "class-def" | import | "import-from" {
+            not exists before _
+        }
     }
 } where kw.start = root.start
   and el.text starts_with "elif"
   and s2.field_index = 0
-  and s2.start >= el.start and s2.end <= el.end
   and s1.text = s2.text;
 emit span(kw, s2) suppress comments("SIM114") from "python/ruff/noqa-directives";
 
 match root: if {
     orelse: el1: element "elif-else-clause" {
-        body: s1: expr {
+        first body: s1: expr {
             value: v1: _,
             not exists before _
-        }
-    },
-    orelse: el2: element "elif-else-clause" {
-        body: s2: expr {
-            value: v2: _,
-            not exists before _
+        },
+        first before el2: element "elif-else-clause" {
+            count(body: _) = 1,
+            first body: s2: expr {
+                value: v2: _
+            }
         }
     }
 } where el1.text starts_with "elif"
   and el2.text starts_with "elif"
-  and el2.field_index = el1.field_index + 1
   and s1.field_index = 0 and s2.field_index = 0
   and v1.expression_key = v2.expression_key;
 emit span(el1, s2) suppress comments("SIM114") from "python/ruff/noqa-directives";
 
 match root: if {
     orelse: el1: element "elif-else-clause" {
-        body: s1: return {
+        first body: s1: return {
             value: v1: _,
             not exists before _
-        }
-    },
-    orelse: el2: element "elif-else-clause" {
-        body: s2: return {
-            value: v2: _,
-            not exists before _
+        },
+        first before el2: element "elif-else-clause" {
+            count(body: _) = 1,
+            first body: s2: return {
+                value: v2: _
+            }
         }
     }
 } where el1.text starts_with "elif"
   and el2.text starts_with "elif"
-  and el2.field_index = el1.field_index + 1
   and s1.field_index = 0 and s2.field_index = 0
   and v1.expression_key = v2.expression_key;
 emit span(el1, s2) suppress comments("SIM114") from "python/ruff/noqa-directives";
 
 match root: if {
     orelse: el1: element "elif-else-clause" {
-        body: s1: assign {
+        first body: s1: assign {
             count(targets: _) = 1,
-            targets: t1: _,
+            first targets: t1: _,
             value: v1: _,
             not exists before _
-        }
-    },
-    orelse: el2: element "elif-else-clause" {
-        body: s2: assign {
-            count(targets: _) = 1,
-            targets: t2: _,
-            value: v2: _,
-            not exists before _
+        },
+        first before el2: element "elif-else-clause" {
+            count(body: _) = 1,
+            first body: s2: assign {
+                count(targets: _) = 1,
+                first targets: t2: _,
+                value: v2: _
+            }
         }
     }
 } where el1.text starts_with "elif"
   and el2.text starts_with "elif"
-  and el2.field_index = el1.field_index + 1
   and s1.field_index = 0 and s2.field_index = 0
   and t1.expression_key = t2.expression_key
   and v1.expression_key = v2.expression_key;
 emit span(el1, s2) suppress comments("SIM114") from "python/ruff/noqa-directives";
 
 match root: if {
-    has kw: token "name-token" where kw.text = "if",
+    first has kw: token "name-token" where kw.text = "if",
     has c1: token comment where c1.line_head = true,
-    orelse: el: element "elif-else-clause" {
+    first orelse: el: element "elif-else-clause" {
         not exists after element "elif-else-clause",
-        not exists has c2: token comment where c2.line_head = true
-    },
-    contains s2: _ {
-        not exists before _,
-        parent element "elif-else-clause"
+        not exists has c2: token comment where c2.line_head = true,
+        first body: s2: _ {
+            not exists before _
+        }
     }
 } where kw.start = root.start
   and el.text starts_with "elif"
   and s2.field_index = 0
-  and s2.start >= el.start and s2.end <= el.end
   and c1.start > root.start and c1.end < el.start;
 exclude span(kw, s2);
 
 match root: if {
-    has kw: token "name-token" where kw.text = "if",
+    first has kw: token "name-token" where kw.text = "if",
     not exists has c1: token comment where c1.line_head = true,
-    orelse: el: element "elif-else-clause" {
+    first orelse: el: element "elif-else-clause" {
         not exists after element "elif-else-clause",
-        has c2: token comment where c2.line_head = true
-    },
-    contains s2: _ {
-        not exists before _,
-        parent element "elif-else-clause"
+        has c2: token comment where c2.line_head = true,
+        first body: s2: _ {
+            not exists before _
+        }
     }
 } where kw.start = root.start
   and el.text starts_with "elif"
-  and s2.field_index = 0
-  and s2.start >= el.start and s2.end <= el.end;
+  and s2.field_index = 0;
 exclude span(kw, s2);
 
 match root: if {
-    has kw: token "name-token" where kw.text = "if",
+    first has kw: token "name-token" where kw.text = "if",
     has c1: token comment where c1.line_head = true,
-    orelse: el: element "elif-else-clause" {
+    first orelse: el: element "elif-else-clause" {
         not exists after element "elif-else-clause",
-        not exists has c2: token comment where c2.line_head = true and c2.text = c1.text
-    },
-    contains s2: _ {
-        not exists before _,
-        parent element "elif-else-clause"
+        not exists has c2: token comment where c2.line_head = true and c2.text = c1.text,
+        first body: s2: _ {
+            not exists before _
+        }
     }
 } where kw.start = root.start
   and el.text starts_with "elif"
   and s2.field_index = 0
-  and s2.start >= el.start and s2.end <= el.end
   and c1.start > root.start and c1.end < el.start;
 exclude span(kw, s2);
 
 match root: if {
-    has kw: token "name-token" where kw.text = "if",
-    has c1a: token comment where c1a.line_head = true,
+    first has kw: token "name-token" where kw.text = "if",
+    first has c1a: token comment where c1a.line_head = true,
     has c1b: token comment where c1b.line_head = true,
-    orelse: el: element "elif-else-clause" {
+    first orelse: el: element "elif-else-clause" {
         not exists after element "elif-else-clause",
-        has c2a: token comment where c2a.line_head = true,
-        has c2b: token comment where c2b.line_head = true
-    },
-    contains s2: _ {
-        not exists before _,
-        parent element "elif-else-clause"
+        first has c2b: token comment where c2b.line_head = true,
+        has c2a: token comment where c2a.line_head = true and c2a.start > c2b.start and c2a.text = c1a.text,
+        first body: s2: _ {
+            not exists before _
+        }
     }
 } where kw.start = root.start
   and el.text starts_with "elif"
   and s2.field_index = 0
-  and s2.start >= el.start and s2.end <= el.end
   and c1a.start > root.start and c1a.end < el.start
   and c1b.start > c1a.start and c1b.end < el.start
-  and c2b.start < c2a.start
-  and c1a.text = c2a.text
   and c1b.text = c2b.text
   and c1a.text != c1b.text;
 exclude span(kw, s2);

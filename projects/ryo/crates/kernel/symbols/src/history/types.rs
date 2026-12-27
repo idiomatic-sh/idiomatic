@@ -1,7 +1,8 @@
 //! Internal radix traversal and page publication states.
 
 use crate::lookup::types::{
-    CollisionId, CompactEntry, FragmentHistory, OrdinaryEntry, SymbolSlots, TextId, VisibleSlots,
+    CollisionId, CompactEntry, FragmentHistory, MembershipEdge, OrdinaryEntry, SymbolSlots, TextId,
+    VisibleSlots,
 };
 use hashbrown::hash_table::Iter;
 use std::sync::Arc;
@@ -51,13 +52,31 @@ pub struct HistoryPart<'a> {
     pub(crate) line: WriterLine,
 }
 
+/// Outcome of inserting one hashed slot into a membership edge.
+#[derive(Debug)]
+pub(super) enum EdgeUpdate {
+    /// Entry was appended in place to an owned leaf page.
+    InPlace,
+    /// Insertion produced a replacement edge for the caller to install.
+    Replaced(MembershipEdge),
+}
+
+/// Remaining upper-bound cursor when walking historical segments from newest to oldest.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum HistoryCursor {
+    /// Next segment lookup should resolve the block covering this ID.
+    Through(TextId),
+    /// All segments through slot zero have been yielded.
+    Exhausted,
+}
+
 /// Borrowed segments from newest to oldest, without walking membership pages.
 #[derive(Debug)]
 pub struct HistoryParts<'a> {
     /// Frozen spelling directory for this branch.
     pub(super) history: &'a FragmentHistory,
     /// Last ID preceding the previously yielded segment.
-    pub(super) through: Option<TextId>,
+    pub(super) through: HistoryCursor,
 }
 
 /// Ordinary entries in a sealed block. Reserved IDs do not participate in lookup.

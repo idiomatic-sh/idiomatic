@@ -23,9 +23,6 @@ pub(super) const PATH_SEPARATOR: &str = "::";
 /// Self-segment spelling inside Rust `use` trees.
 pub(super) const SELF_SEGMENT: &str = "self";
 
-/// Empty string sentinel for root prefixes and ungrouped slices.
-pub(super) const EMPTY_TEXT: &str = "";
-
 /// Suppressing lint attribute level names.
 pub(super) const SILENT_LEVELS: [&str; 2] = ["allow", "expect"];
 

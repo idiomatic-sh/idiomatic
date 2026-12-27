@@ -6,8 +6,9 @@ use super::super::types::{
     SpanKey,
 };
 use super::binding_target::BindingInit;
-use ruff_python_ast::name::{QualifiedName, UnqualifiedName};
-use ruff_python_ast::{Expr, Stmt};
+use compact_str::CompactString;
+use ruff_python_ast::name::QualifiedName;
+use ruff_python_ast::{Expr, NodeKind as RuffNodeKind, Stmt};
 use ruff_python_semantic::{
     BindingId, BindingKind, ScopeId, ScopeKind, SemanticModel, SemanticModelFlags, Snapshot,
 };
@@ -16,13 +17,31 @@ use rustc_hash::FxHashMap;
 use ryo_language::walk::concepts::syntax_stream::schema::BindingAccess;
 use ryo_language::{ByteSpan, Flag, Offset};
 
-/// Closed optional semantic target anchor `(ScopedSpan)` for O(1) `declaration`/`shadowed` lookup.
+/// Exact occurrence span and native Ruff AST discriminant passed into `SemanticDriver::bind_in_scope`.
+#[derive(Clone, Copy)]
+pub(super) struct OccSite {
+    /// Source byte range of the binding AST node.
+    pub(super) range: TextRange,
+    /// Native Ruff AST node discriminant disambiguating equal-span wrappers.
+    pub(super) kind: RuffNodeKind,
+}
+
+/// Exact AST target identity pairing collision-free `ScopedSpan` with native Ruff `NodeKind`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(in super::super) struct SemanticTarget {
+    /// Owning tree origin and raw byte span.
+    pub(in super::super) span: ScopedSpan,
+    /// Native Ruff AST node discriminant disambiguating equal-span wrappers (e.g. `ModModule` vs `StmtFunctionDef`).
+    pub(in super::super) kind: RuffNodeKind,
+}
+
+/// Closed optional semantic target anchor for O(1) `declaration`/`shadowed` lookup.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(in super::super) enum SemanticAnchor {
     /// No target AST node exists for this semantic link.
     Absent,
-    /// Resolved target AST node span within its owning parsed tree.
-    Found(ScopedSpan),
+    /// Resolved target AST node identity within its owning parsed tree.
+    Found(SemanticTarget),
 }
 
 /// Typed arena index corresponding to `ruff_python_semantic::BindingId::index()`.
@@ -36,11 +55,11 @@ impl From<BindingId> for BindingIdx {
 }
 
 /// Raw non-negative counter used for per-binding read/write adjustments before finalization.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) struct RawCount(pub(super) usize);
 
 /// Nesting depth inside branching control-flow statements (`if`/`for`/`while`/`try`/`match`).
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) struct BranchDepth(pub(super) usize);
 
 /// Raw resolution recorded during AST traversal before symbol-chain finalization.
@@ -48,12 +67,35 @@ pub(super) struct BranchDepth(pub(super) usize);
 pub(super) enum OccResolution {
     /// Resolved to a concrete `BindingId` in `SemanticModel::bindings`.
     Binding(BindingId),
+    /// Resolved to a global `Deletion` binding that unshadows a Python builtin.
+    DeletedGlobalBuiltin(BindingId),
+    /// Unbound read after deleting a global binding that unshadowed a Python builtin.
+    UnboundDeletedBuiltin,
     /// Resolved to a Python builtin.
     Builtin,
     /// Resolved to an explicit `global` name without a static module binding.
     ExternalGlobal,
     /// Unbound name.
     Unbound,
+}
+
+/// Compact per-occurrence qualified-name prefix tag (zero per-node heap alloc).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum QualPrefix {
+    /// Not an import or builtin reference.
+    None,
+    /// Python builtin (`builtins.<head>[.<attrs>...]`).
+    Builtin,
+    /// Interned import prefix stored at `PySemantic::import_prefixes[idx]`.
+    Import(u32),
+}
+
+/// Closed lookup result for lazy qualified-name resolution.
+pub(super) enum QualMatch {
+    /// Expression has no imported or builtin qualified name.
+    Absent,
+    /// Resolved dotted qualified name.
+    Found(QualifiedText),
 }
 
 /// Raw binding occurrence captured during traversal.
@@ -65,6 +107,8 @@ pub(super) struct RecordedOcc {
     pub(super) access: BindingAccess,
     /// Raised when `BindingReads` should report site-specific reads instead of symbol total.
     pub(super) use_site_reads: Flag,
+    /// Raised when import-derived qualification remains valid at this occurrence (not overwritten).
+    pub(super) qual_eligible: Flag,
 }
 
 /// Sibling-branch reaching-definition link (`newer` shadows `older` across non-dominating branches).
@@ -80,14 +124,10 @@ pub(super) struct BranchAlias {
 pub(super) struct DriverOutput<'ast> {
     /// Populated Astral `SemanticModel` arenas.
     pub(super) semantic: SemanticModel<'ast>,
-    /// Recorded binding occurrences keyed by `ScopedSpan`.
-    pub(super) occurrences: FxHashMap<ScopedSpan, RecordedOcc>,
-    /// Deterministic insertion order of unique keys in `occurrences`.
-    pub(super) occurrence_keys: Vec<ScopedSpan>,
+    /// Recorded binding occurrences in walk order (`(SemanticTarget, RecordedOcc)`).
+    pub(super) occurrences: Vec<(SemanticTarget, RecordedOcc)>,
     /// Owning lexical scope ordinal keyed by `ScopedSpan`.
     pub(super) node_scopes: FxHashMap<ScopedSpan, ScopeIdx>,
-    /// Resolved dotted qualified names keyed by `ScopedSpan`.
-    pub(super) qualified: FxHashMap<ScopedSpan, QualifiedText>,
     /// Per-`BindingId` read count subtractions for pre-hoist outer reads reassigned to locals.
     pub(super) suppressed_reads: Vec<RawCount>,
     /// Per-`BindingId` extra read counts (e.g. decoded stringized annotations).
@@ -96,12 +136,14 @@ pub(super) struct DriverOutput<'ast> {
     pub(super) extra_writes: Vec<RawCount>,
     /// Proxy binding index -> target outer `BindingId` for `global`/`nonlocal` writes.
     pub(super) directive_targets: FxHashMap<BindingIdx, BindingId>,
-    /// Binding index -> canonical AST node `ScopedSpan` for O(1) `declaration`/`shadowed` lookup.
-    pub(super) binding_nodes: FxHashMap<BindingIdx, ScopedSpan>,
+    /// Dense `BindingId::index()` -> canonical AST node anchor for O(1) `declaration`/`shadowed` lookup.
+    pub(super) binding_nodes: Vec<SemanticAnchor>,
     /// Binding index -> captured RHS initializer for `SyntaxProperty::BindingTarget`.
     pub(super) binding_inits: FxHashMap<BindingIdx, BindingInit>,
     /// Sibling-branch reaching-definition links.
     pub(super) branch_aliases: Vec<BranchAlias>,
+    /// 256-bit bloom filter of identifier names that resolved to an import or builtin.
+    pub(super) qual_head_bloom: [u64; 4],
 }
 
 /// Deferred function body or lambda body queued for post-scope resolution.
@@ -151,14 +193,14 @@ pub(super) struct DeferredExpr<'ast> {
 
 /// Read recorded inside a function/lambda before local bindings finish, for `CPython` local hoisting.
 pub(super) struct FunctionRead<'ast> {
-    /// Scoped span of the read `ExprName`.
-    pub(super) occ_key: ScopedSpan,
+    /// Index into `SemanticDriver::occurrences` for this read `ExprName`.
+    pub(super) occ_idx: usize,
+    /// Byte start offset of this read `ExprName`.
+    pub(super) occ_start: u32,
     /// Identifier text.
     pub(super) name: IdentSlice<'ast>,
     /// Previous outer `BindingId` whose read count must be subtracted if hoisted locally.
     pub(super) prev_outer: OptBinding,
-    /// Enclosing attribute spans rooted at this `ExprName` whose `QualifiedName` must clear if hoisted.
-    pub(super) attr_spans: Vec<ScopedSpan>,
 }
 
 /// Closed optional `BindingId` (zero bare `Option` in production structs).
@@ -189,6 +231,19 @@ pub(super) fn scoped_span(origin: AnnotationOrigin, range: TextRange) -> ScopedS
     }
 }
 
+/// Construct a collision-free `SemanticTarget` key from an AST origin, `TextRange`, and native `NodeKind`.
+#[inline]
+pub(super) fn target(
+    origin: AnnotationOrigin,
+    range: TextRange,
+    kind: RuffNodeKind,
+) -> SemanticTarget {
+    SemanticTarget {
+        span: scoped_span(origin, range),
+        kind,
+    }
+}
+
 /// Convert a Ruff `TextRange` into a Ryo `ByteSpan`.
 pub(super) fn span_of(range: TextRange) -> ByteSpan {
     ByteSpan {
@@ -214,48 +269,34 @@ pub(super) fn format_qualified_name(qname: &QualifiedName<'_>) -> QualifiedText 
         && first.is_empty()
     {
         let len = BUILTIN_MODULE.len() + rest.iter().map(|part| part.len() + 1).sum::<usize>();
-        let mut out = String::with_capacity(len);
+        let mut out = CompactString::with_capacity(len);
         out.push_str(BUILTIN_MODULE);
         for part in rest {
             out.push('.');
             out.push_str(part);
         }
-        return QualifiedText(out.into_boxed_str());
+        return QualifiedText(out);
     }
     let len = segments.iter().map(|part| part.len() + 1).sum::<usize>();
-    let mut out = String::with_capacity(len);
+    let mut out = CompactString::with_capacity(len);
     for (idx, part) in segments.iter().enumerate() {
         if idx > 0 {
             out.push('.');
         }
         out.push_str(part);
     }
-    QualifiedText(out.into_boxed_str())
+    QualifiedText(out)
 }
 
-/// Format an `UnqualifiedName` rooted at an unshadowed Python builtin as `builtins.<segments>`.
-pub(super) fn format_builtin_unqualified(unqual: &UnqualifiedName<'_>) -> QualifiedText {
-    let segments = unqual.segments();
-    let len = BUILTIN_MODULE.len() + segments.iter().map(|part| part.len() + 1).sum::<usize>();
-    let mut out = String::with_capacity(len);
-    out.push_str(BUILTIN_MODULE);
-    for part in segments {
-        out.push('.');
-        out.push_str(part);
-    }
-    QualifiedText(out.into_boxed_str())
-}
-
-/// Map a `ruff_python_semantic::BindingKind` + owning `ScopeKind` onto Ryo's canonical `DeclKind`.
+/// Map a `ruff_python_semantic::Binding` + owning `ScopeKind` onto Ryo's canonical `DeclKind`.
 pub(super) fn map_decl_kind(
-    kind: &BindingKind<'_>,
-    is_deferred_type_alias: Flag,
+    binding: &ruff_python_semantic::Binding<'_>,
     scope_kind: ScopeKind<'_>,
 ) -> DeclKind {
-    if is_deferred_type_alias == Flag::Raised {
+    if binding.is_deferred_type_alias() {
         return DeclKind::TypeAlias;
     }
-    match kind {
+    match &binding.kind {
         BindingKind::FunctionDefinition(_) => DeclKind::Function,
         BindingKind::ClassDefinition(_) => DeclKind::Class,
         BindingKind::Import(_)
@@ -286,50 +327,54 @@ pub(super) fn map_decl_kind(
     }
 }
 
-/// Mode selecting total references vs runtime value-load references for site read counts.
-#[derive(Clone, Copy)]
-pub(super) enum ReadCountMode {
-    /// Count all resolved references (loads and deletions).
-    AllReferences,
-    /// Count only `ExprContext::Load` value reads (excluding `del` targets).
-    ValueLoadsOnly,
+/// Paired all-reference and value-load site read counts computed in one single pass.
+pub(super) struct PairedSiteReads {
+    /// Total resolved references (loads + deletions) per `BindingId::index()`.
+    pub(super) all_reads: Vec<RawCount>,
+    /// Runtime `ExprContext::Load` value reads per `BindingId::index()`.
+    pub(super) value_reads: Vec<RawCount>,
 }
 
-/// Compute raw site-level read counts across bindings and propagate sibling-branch aliases.
-pub(super) fn compute_site_reads(
+/// Compute both all-reference and value-load site read counts in a single pass.
+pub(super) fn compute_paired_site_reads(
     semantic: &SemanticModel<'_>,
     suppressed_reads: &[RawCount],
     extra_reads: &[RawCount],
     branch_aliases: &[BranchAlias],
-    mode: ReadCountMode,
-) -> Vec<RawCount> {
-    let mut site_reads_raw: Vec<RawCount> = semantic
-        .bindings
-        .iter()
-        .enumerate()
-        .map(|(idx, binding)| {
-            let base = match mode {
-                ReadCountMode::AllReferences => binding.references.len(),
-                ReadCountMode::ValueLoadsOnly => binding
-                    .references
-                    .iter()
-                    .filter(|&&ref_id| semantic.reference(ref_id).is_load())
-                    .count(),
-            };
-            let suppressed = suppressed_reads.get(idx).map_or(0, |count| count.0);
-            let extra = extra_reads.get(idx).map_or(0, |count| count.0);
-            RawCount(base.saturating_sub(suppressed) + extra)
-        })
-        .collect();
+) -> PairedSiteReads {
+    let n = semantic.bindings.len();
+    let mut all_reads = Vec::with_capacity(n);
+    let mut value_reads = Vec::with_capacity(n);
+    for (idx, binding) in semantic.bindings.iter().enumerate() {
+        let total = binding.references.len();
+        let loads = if total == 0 {
+            0
+        } else {
+            binding
+                .references
+                .iter()
+                .filter(|&&ref_id| semantic.reference(ref_id).is_load())
+                .count()
+        };
+        let suppressed = suppressed_reads.get(idx).map_or(0, |count| count.0);
+        let extra = extra_reads.get(idx).map_or(0, |count| count.0);
+        all_reads.push(RawCount(total.saturating_sub(suppressed) + extra));
+        value_reads.push(RawCount(loads.saturating_sub(suppressed) + extra));
+    }
     for BranchAlias { older, newer } in branch_aliases.iter().rev() {
-        let add = site_reads_raw
-            .get(newer.index())
-            .map_or(0, |count| count.0);
-        if let Some(older_slot) = site_reads_raw.get_mut(older.index()) {
-            older_slot.0 = older_slot.0.saturating_add(add);
+        let add_all = all_reads.get(newer.index()).map_or(0, |count| count.0);
+        if let Some(older_slot) = all_reads.get_mut(older.index()) {
+            older_slot.0 = older_slot.0.saturating_add(add_all);
+        }
+        let add_val = value_reads.get(newer.index()).map_or(0, |count| count.0);
+        if let Some(older_slot) = value_reads.get_mut(older.index()) {
+            older_slot.0 = older_slot.0.saturating_add(add_val);
         }
     }
-    site_reads_raw
+    PairedSiteReads {
+        all_reads,
+        value_reads,
+    }
 }
 
 /// Compute lexical nesting depth for every scope in `semantic.scopes`.
@@ -337,11 +382,35 @@ pub(super) fn compute_scope_depths(semantic: &SemanticModel<'_>) -> Vec<ScopeDep
     let scope_count = semantic.scopes.len();
     let mut scope_depths = vec![ScopeDepth(0); scope_count];
     for (idx, slot) in scope_depths.iter_mut().enumerate().skip(1) {
-        let sid = ScopeId::from_u32(u32::try_from(idx).unwrap_or(0));
+        let Ok(raw_id) = u32::try_from(idx) else {
+            break;
+        };
+        let sid = ScopeId::from_u32(raw_id);
         let depth = semantic.scopes.ancestor_ids(sid).count().saturating_sub(1);
         *slot = ScopeDepth(i64::try_from(depth).unwrap_or(0));
     }
     scope_depths
+}
+
+/// Return the first non-proxy lexical binding in `anc`'s chain starting at `head_bid`.
+fn first_lexical_binding(
+    semantic: &SemanticModel<'_>,
+    anc: &ruff_python_semantic::Scope<'_>,
+    head_bid: BindingId,
+) -> OptBinding {
+    for bid in anc.shadowed_bindings(head_bid) {
+        if !matches!(
+            semantic.binding(bid).kind,
+            BindingKind::Builtin
+                | BindingKind::Deletion
+                | BindingKind::UnboundException(_)
+                | BindingKind::Global(_)
+                | BindingKind::Nonlocal(_, _)
+        ) {
+            return OptBinding::Some(bid);
+        }
+    }
+    OptBinding::None
 }
 
 /// Find the nearest enclosing-scope lexical binding shadowed by `name` in `scope_id`.
@@ -357,19 +426,10 @@ pub(super) fn find_shadowed_enclosing(
         if anc.kind.is_class() {
             continue;
         }
-        if let Some(head_bid) = anc.get(name.0) {
-            for bid in anc.shadowed_bindings(head_bid) {
-                if !matches!(
-                    semantic.binding(bid).kind,
-                    BindingKind::Builtin
-                        | BindingKind::Deletion
-                        | BindingKind::UnboundException(_)
-                        | BindingKind::Global(_)
-                        | BindingKind::Nonlocal(_, _)
-                ) {
-                    return OptBinding::Some(bid);
-                }
-            }
+        if let Some(head_bid) = anc.get(name.0)
+            && let OptBinding::Some(found) = first_lexical_binding(semantic, anc, head_bid)
+        {
+            return OptBinding::Some(found);
         }
     }
     OptBinding::None

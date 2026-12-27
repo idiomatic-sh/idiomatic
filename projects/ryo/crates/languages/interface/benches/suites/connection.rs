@@ -1,4 +1,10 @@
 //! Replay and synthetic growth workloads for `connection`.
+
+mod checks;
+
+pub(crate) use checks::keyed_links;
+use checks::{check_registry, count_renders};
+
 use crate::connection_fake::{
     ConnFileState, ConnProject, ConnWalk, FileMetadata, MANIFEST_NAMES, NAMED_SCHEMA,
     STATIC_FIXED_NAMES, SyntaxErrorCounter,
@@ -7,7 +13,8 @@ use crate::language_capture::LanguageFixture;
 use crate::{connection_fake, language_capture, store_table};
 use divan::Bencher;
 use instrumentation::{Instruments, Off};
-use ryo_language::TokenDemand;
+use ryo_language::RenderContext;
+use ryo_language::TextCarriage;
 use ryo_language::author::concepts::diagnostics::interface::DiagnosticsServicePort;
 use ryo_language::author::concepts::symbol_table::types::{SymbolText, Symbols};
 use ryo_language::author::concepts::token_words;
@@ -60,10 +67,8 @@ use ryo_language::connection::types::{
 };
 use ryo_language::link;
 use ryo_language::project::concepts::linked::interface::LinkedServicePort;
-use ryo_language::RenderContext;
 use ryo_language::{ColumnSet, Demand};
 use ryo_language::{RenderOutcome, RenderRequest};
-use ryo_language::TextCarriage;
 use ryo_relations::catalog::schema::AnalyzedSourceRow;
 use ryo_relations::catalog::schema::TokenLink;
 use ryo_relations::catalog::types::{Expansions, OptionalCapability, Relation};
@@ -76,6 +81,7 @@ use ryo_symbols::intern::interface::InternServicePort as Dictionaries;
 use ryo_table::table::schema::ColumnNumber;
 use ryo_table::table::types::{ByteSpan, CellWord, Count, NameText, Offset, Position};
 use ryo_table::table_fill::interface::TableFillServicePort as TableFill;
+use ryo_tree::tree_read::types::TokenDemand;
 use ryo_tree::tree_read::types::{
     DiagnosticRows as FileDiagnostics, FileColumns, KindBits, TokenText,
 };
@@ -106,7 +112,7 @@ pub(crate) struct ConnectionPrepared<I: Instruments, D, T, A> {
 }
 
 /// Observed totals from one `ConnectionReplay` run.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct ConnectionObserved {
     /// Analyzed source file identifiers returned by the linked project.
     project_rows: ProjectFileRows,
@@ -126,6 +132,23 @@ pub(crate) struct ConnectionObserved {
     declarations_match: bool,
     /// Fixed-word roundtrip checks passed.
     fixed_checked: u64,
+}
+
+impl ConnectionObserved {
+    /// Create zeroed observed replay totals.
+    const fn empty() -> Self {
+        Self {
+            project_rows: ProjectFileRows::empty(),
+            filled_rows: 0,
+            keyed_rows: 0,
+            named_rows: 0,
+            syntax_errors: 0,
+            rendered: 0,
+            linked_count: 0,
+            declarations_match: false,
+            fixed_checked: 0,
+        }
+    }
 }
 
 /// Replay `ConnectionService`, `FactSource`, `fills!`, `link!`, and `LanguagePort` across all four corpora.
@@ -155,7 +178,7 @@ impl<
         )?;
         let (filled_rows, keyed_rows, named_rows, syntax_errors, rendered) =
             fixture.expected.connection();
-        let mut project_rows = ProjectFileRows::default();
+        let mut project_rows = ProjectFileRows::empty();
         for index in 0_usize..fixture.files.len() {
             let id = u32::try_from(index)
                 .map_err(|error| ReplayError::new(format!("file index overflow {error}")))?;
@@ -305,14 +328,14 @@ impl<I: Instruments, D: Dictionaries<Instruments = I>, T: FileTrees, A: Diagnost
 
         let mut observed = ConnectionObserved {
             fixed_checked: check_fixed_names(fixture.fixed_names.len()),
-            ..ConnectionObserved::default()
+            ..ConnectionObserved::empty()
         };
 
         let subset = Demand::Columns(ColumnSet(Box::new([ColumnNumber::from(0_u32)])));
         let context = RenderContext::from("expr".to_owned());
-        let mut words = dictionaries.layer(&FrozenDictionary::default());
-        let mut named_words = dictionaries.layer(&FrozenDictionary::default());
-        let mut symbols = Symbols::default();
+        let mut words = dictionaries.layer(&FrozenDictionary::empty());
+        let mut named_words = dictionaries.layer(&FrozenDictionary::empty());
+        let mut symbols = Symbols::empty();
         let mut diag_counter = SyntaxErrorCounter::default();
         let encoder = cells::factory::new(self.kit.clone());
         let delivery = parsed_file_visit::factory::new(
@@ -468,7 +491,7 @@ impl<I: Instruments, D: Dictionaries<Instruments = I>, T: FileTrees, A: Diagnost
             .iter()
             .map(|_| FileNote::Written {
                 language: LanguageNumber::from(0_u32),
-                notes: Bytes::default(),
+                notes: Bytes::empty(),
             })
             .collect();
         if let Some(first_manifest) = manifests.first() {
@@ -490,8 +513,8 @@ impl<I: Instruments, D: Dictionaries<Instruments = I>, T: FileTrees, A: Diagnost
             root: &RootPath::from("/repo".to_owned()),
             repository: Repository::Given,
             search_scope: &ProjectSearchScope::Undeclared,
-            given_inventory: &GivenProjectInventory::default(),
-            observed_entries: &ObservedEntries::default(),
+            given_inventory: &GivenProjectInventory::empty(),
+            observed_entries: &ObservedEntries::empty(),
             manifests: &manifests,
             files: &files,
             notes: &notes,
@@ -520,8 +543,8 @@ pub(crate) fn fill_and_read(bencher: Bencher<'_, '_>, count: u32) {
         .collect();
     let subset = Demand::Columns(ColumnSet(Box::new([ColumnNumber::from(0_u32)])));
     let dictionaries = crate::fixture_symbols::new(Off);
-    let mut words = dictionaries.layer(&FrozenDictionary::default());
-    let mut named_words = dictionaries.layer(&FrozenDictionary::default());
+    let mut words = dictionaries.layer(&FrozenDictionary::empty());
+    let mut named_words = dictionaries.layer(&FrozenDictionary::empty());
     let selected = ConnWalk::new(Off, dictionaries.clone());
     let mut state = ConnFileState {
         file: FileId::from(1_u32),
@@ -611,11 +634,11 @@ where
         &[NameText::from("sample")],
         &mut forms,
     );
-    walk.vocabulary() == WalkVocabulary::default()
+    walk.vocabulary() == WalkVocabulary::empty()
         && forms == [WordForm::NotIdentifier]
         && usize::from(walk.kind_count()) == 4
         && walk.spells(KindBits::from(1)) == TextCarriage::Carries
-        && walk.configuration_identity() == ParseConfigurationIdentity::default()
+        && walk.configuration_identity() == ParseConfigurationIdentity::from("")
         && walk.node_id_demand() == TokenDemand::NodesOnly
         && walk.fill_demand(Relation::TokenLink) == FillDemand::Unwanted
         && walk.includes_expansions(Relation::TokenLink) == Expansions::Excluded
@@ -653,7 +676,12 @@ where
     F: FileFactsServicePort,
     T: TableFill,
 {
-    F::Fill::from((facts, writer)).fill(relation, demand, words)
+    let bound = F::Fill::from((facts, writer));
+    match demand {
+        Demand::Columns(columns) => bound.fill_columns(relation, columns, words),
+        Demand::Exists => bound.fill_exists(relation, words),
+        Demand::Key { column, key } => bound.fill_key(relation, *column, *key, words),
+    }
 }
 
 /// Bind named requests to their ordered output tables.
@@ -708,18 +736,18 @@ fn check_metadata(
         FillCompleteness::Complete,
         "all catalog fills are available"
     );
-    let mut notes = Bytes::default();
+    let mut notes = Bytes::empty();
     FileFactsServicePort::notes(source, tree, ByteSlice::from(&b""[..]), &mut notes);
     let mut delivered = 0_usize;
     ConsumeServicePort::consume(
         FileMetadata(&*source, &mut delivered),
         NumberedFile {
-            source: ByteSlice::default(),
+            source: ByteSlice::EMPTY,
             tree,
             words: &[],
             fact_words: words,
             named_words,
-            fields: &FieldNames::default(),
+            fields: &FieldNames::empty(),
             completeness: source.completeness(),
             notes: &notes,
         },
@@ -727,50 +755,4 @@ fn check_metadata(
     );
 
     delivered
-}
-
-/// Replay both syntax-node requests against the same per-file source.
-fn count_renders(
-    source: &mut impl FileFactsServicePort,
-    context: &RenderContext,
-    words: &mut Dictionary,
-) -> u64 {
-    let mut count = 0_u64;
-    for node_idx in 0_u32..2_u32 {
-        let render_req = RenderRequest {
-            node: Position::from(node_idx),
-            context,
-        };
-        let outcome = FileFactsServicePort::render(source, render_req, words);
-        if matches!(outcome, Ok(RenderOutcome::Rendered(_))) {
-            count += 1;
-        }
-    }
-    count
-}
-/// Check the registry before it is consumed by the project port.
-fn check_registry(registry: &impl LanguagesServicePort) {
-    let languages = LanguagesServicePort::connections(registry).len();
-    assert_eq!(languages, 1, "one language was registered");
-    let skipped = LanguagesServicePort::skipped(registry).0.is_empty();
-    assert!(skipped, "no directory is skipped");
-    let reads = LanguagesServicePort::reads(registry, SourcePath::from("Cargo.toml"));
-    assert_eq!(
-        reads,
-        Recognition::Reads,
-        "the linked language recognizes the manifest path"
-    );
-}
-
-/// Exercise the whole-relation and keyed paths on the same bound reader.
-pub(crate) fn keyed_links<T>(
-    reader: &mut T,
-    file: &mut T::File<'_>,
-    words: &mut Dictionary,
-    demand: &Demand,
-) -> Fill
-where
-    T: KeyedFillDispatch<Relation = TokenLink>,
-{
-    KeyedFillDispatch::filled_keyed(reader, file, words, demand)
 }

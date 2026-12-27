@@ -1,5 +1,9 @@
 match call: "call-expression" {
-    function: fn: "selector-expression",
+    function: fn: "selector-expression" {
+        field: fld: "field-identifier" where fld.text in [
+            "Exit", "Fatal", "Fatalf", "Fatalln", "Panic", "Panicf", "Panicln"
+        ]
+    },
     not exists ancestor "function-declaration" {
         name: owner: "identifier" where owner.text in ["main", "init"]
     }

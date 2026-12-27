@@ -39,25 +39,25 @@ emit t suppress comments("B020") from "python/ruff/noqa-directives";
 match lp: for | "async-for" {
     target: except name { contains t: name },
     iter: except name | "list-comp" | "set-comp" | "dict-comp" | "generator-exp" {
-        contains outside("list-comp" | "set-comp" | "dict-comp" | "generator-exp") i: name
+        exists contains outside("list-comp" | "set-comp" | "dict-comp" | "generator-exp") i: name where i.static_name = t.static_name
     }
-} where t.static_name = i.static_name;
+};
 emit t suppress comments("B020") from "python/ruff/noqa-directives";
 
 match lp: for | "async-for" {
     target: except name { contains t: name },
     iter: "list-comp" | "set-comp" | "dict-comp" | "generator-exp" {
-        generators: comprehension { iter: i: name }
+        exists generators: comprehension { iter: i: name where i.static_name = t.static_name }
     }
-} where t.static_name = i.static_name;
+};
 emit t suppress comments("B020") from "python/ruff/noqa-directives";
 
 match lp: for | "async-for" {
-    target: except name {
+    target: tgt: tuple | list | starred | attribute {
         contains outside(call | subscript) t: name,
-        contains outside(call | subscript) t2: name
+        exists contains outside(call | subscript) t2: name where t2.start > t.start and t2.static_name = t.static_name
     }
-} where t.start < t2.start and t.static_name = t2.static_name;
+};
 exclude t;
 
 match lp: for | "async-for" {
@@ -83,10 +83,10 @@ exclude t;
 match lp: for | "async-for" {
     target: t: name,
     iter: _ {
-        contains lambda {
-            args: arguments { contains p: arg },
-            body: _ { contains i: name }
+        exists contains lam: lambda {
+            args: arguments { exists contains outside(lambda) p: arg where p.static_name = t.static_name },
+            body: _ { exists contains i: name where i.static_name = t.static_name }
         }
     }
-} where t.static_name = i.static_name and p.static_name = i.static_name;
+};
 exclude t;

@@ -1,8 +1,12 @@
-match m: member {
-    name: k: string,
+match p: member {
     parent object {
-        parent p: member where p.static_name = "properties"
+        parent member | array
+    },
+    value: object {
+        has m: member {
+            name: k: string
+        } where m.static_name != ""
+          and m.static_name excludes "^[a-z][a-z0-9]*(?:[A-Z][a-z0-9]+)*[A-Z]?$"
     }
-} where m.qualified_name matches "^/components/schemas/[^/]+/properties/[^/]+$|^/.*/properties/[^/]+$"
-  and k.string_decoded excludes "^[a-z][a-z0-9]*(?:[A-Z0-9](?:[a-z0-9]+|$))*$";
+} where p.static_name = "properties";
 emit k;

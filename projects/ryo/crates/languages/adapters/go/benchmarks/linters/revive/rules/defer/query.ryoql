@@ -7,7 +7,7 @@ match d: "defer-statement" {
     has "call-expression" {
         function: fn: "identifier"
     }
-} where fn.static_name = "recover" and fn.binding_state = "builtin";
+} where fn.text = "recover" and fn.binding_state = "builtin";
 emit d suppress comments("defer") from "go/revive/revive-directives";
 
 match "defer-statement" {

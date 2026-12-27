@@ -9,14 +9,13 @@ use ryo_language::walk::concepts::syntax_stream::schema::{
     Compatibility, Disposition, ScopedAnnotation, SuppressionRequest, SyntaxValue,
 };
 use ryo_language::walk::concepts::syntax_tree::interface::SyntaxTreeServicePort;
-use ryo_language::walk::concepts::syntax_tree::schema::FlowDemand;
 use ryo_language::walk::concepts::syntax_tree_provider::interface::{
     SyntaxTreeProviderServicePort, SyntaxTreeSessionServicePort as _,
 };
 use ryo_language::walk::concepts::tree_consumer::interface::{
     TreeConsumerServicePort, TreeWalkServicePort,
 };
-use ryo_language::{ByteSpan, SuppressionKind, SyntaxAcceptance, SyntaxProperty, TokenDemand};
+use ryo_language::{ByteSpan, SuppressionKind, SyntaxAcceptance, SyntaxProperty};
 
 /// Consumer probing a single `SyntaxProperty` at an exact byte span.
 struct ExprProbe {
@@ -108,12 +107,8 @@ fn probe_rust_expr_fact(text: &str, property: SyntaxProperty) -> SyntaxValue {
         value: SyntaxValue::Absent,
     };
     let mut storage = worker.storage();
-    let status = open_tree_session(&worker, &mut probe, &mut storage).open_tree(
-        "case.rs".into(),
-        wrapped.as_bytes().into(),
-        TokenDemand::NodesOnly,
-        FlowDemand::Dormant,
-    );
+    let status = open_tree_session(&worker, &mut probe, &mut storage)
+        .open_tree("case.rs".into(), wrapped.as_bytes().into());
     assert_eq!(status, Ok(SyntaxAcceptance::Accepted));
     probe.value
 }

@@ -94,7 +94,7 @@ struct NullWriter;
 
 impl TableFillServicePort for NullWriter {
     fn take(&mut self) -> CellColumn {
-        CellColumn::default()
+        CellColumn::empty()
     }
     fn column(&mut self, _: CellColumn) {}
 }
@@ -289,7 +289,7 @@ fn table_ports_compose_on_one_worker() {
     assert_eq!(reader.cell(0.into(), 0.into()), CellWord::from(0));
     assert_eq!(reader.column(0.into()).at(0.into()), CellWord::from(0));
     assert_eq!(reader.rows_of(0.into(), 0.into()).0, []);
-    let mut rows = RowBuffer::default();
+    let mut rows = RowBuffer::empty();
     reader.matching(0.into(), 0.into(), &mut rows);
     assert!(matches!(
         Cursor(&[1.into()]).direct_slice(),
@@ -332,7 +332,7 @@ fn table_ports_compose_on_one_worker() {
     let service = crate::factory::new(
         Off,
         crate::row_key::factory::new(Off),
-        crate::row_lookup::factory::new(Off, IndexSpare::default()),
+        crate::row_lookup::factory::new(Off, IndexSpare::empty()),
     );
     store.bind_words(&validated, {
         service.word_map(WordRenumbering(&[]), service.reserved_words(0.into()))
@@ -345,7 +345,7 @@ fn table_ports_compose_on_one_worker() {
     let mut prefix = store.write_prefix(&prepared, renumbered.width(), renumbered.rows());
     prefix.gather(std::iter::empty::<IterEmpty<CellWord>>(), 0.into());
     prefix.append(std::iter::empty::<IterEmpty<CellWord>>(), 0.into());
-    TableWriteServicePort::column(&mut prefix, CellColumn::default());
+    TableWriteServicePort::column(&mut prefix, CellColumn::empty());
     let retained = store.write_retained(&prepared, 0.into()).finish();
     store.release(prefix.finish());
     store.release(retained);

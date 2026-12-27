@@ -13,16 +13,18 @@ use ryo_language::walk::concepts::syntax_tree::interface::{
     PreorderVisitorServicePort, PreorderWalkServicePort, SyntaxTreeServicePort,
 };
 use ryo_language::walk::concepts::syntax_tree::schema::{
-    AnnotationKind, FieldChild, FlowDemand, NodeFacts, NodeInterest, NodeLookup, NodeOperator,
+    AnnotationKind, FactBytesMatch, FieldChild, NodeFacts, NodeInterest, NodeLookup, NodeOperator,
     OperatorTag, SemanticEdge, SiblingEdges, SyntaxToken, TokenSelection, TokenSignificance,
 };
-use ryo_language::walk::concepts::syntax_tree_provider::interface::SyntaxTreeSessionServicePort;
+use ryo_language::walk::concepts::syntax_tree_provider::interface::{
+    MultiValuedFields, ProviderCapabilities, RawNameNormalization, SyntaxPropertyMask,
+    SyntaxTreeSessionServicePort,
+};
 use ryo_language::walk::concepts::tree_consumer::interface::{
     TreeConsumerServicePort, TreeWalkServicePort as _,
 };
 use ryo_language::{
     ByteSpan, FieldCode, Flag, KindBits, NameText, Offset, SyntaxAcceptance, SyntaxProperty,
-    TokenDemand,
 };
 
 /// Minimal deterministic `SyntaxTreeOutboundPort` fake for contract tests.
@@ -42,7 +44,7 @@ impl<'a, C> From<(&'a SyntaxTreeFake, &'a mut C, &'a mut ())> for FakeSession<'a
 
 /// Two-node synthetic tree (root `SourceFile` + single `Fn` child).
 struct FakeTree {
-    /// Synthetic token slice when `WithTokens` is requested.
+    /// Synthetic token slice.
     tokens: Box<[SyntaxToken]>,
     /// Synthetic comment list.
     comments: Box<[RawComment]>,
@@ -123,6 +125,25 @@ impl SyntaxTreeServicePort for FakeTree {
         }
     }
 
+    fn with_fact_bytes<R>(
+        &self,
+        node: Self::Node,
+        property: SyntaxProperty,
+        mut inspect: impl FnMut(&[u8]) -> R,
+    ) -> Result<FactBytesMatch<R>, WalkError> {
+        match self.fact(node, property)? {
+            SyntaxValue::Text(text) => Ok(FactBytesMatch::Found(inspect(text.as_bytes()))),
+            SyntaxValue::Absent
+            | SyntaxValue::Number(_)
+            | SyntaxValue::PatternStatus(_)
+            | SyntaxValue::BindingState(_)
+            | SyntaxValue::BindingAccess(_)
+            | SyntaxValue::Expression(_)
+            | SyntaxValue::FloatOrder { .. }
+            | SyntaxValue::Items(_) => Ok(FactBytesMatch::Absent),
+        }
+    }
+
     fn sibling_edges(&self, _node: Self::Node) -> SiblingEdges {
         SiblingEdges::Neither
     }
@@ -163,14 +184,55 @@ impl SyntaxTreeServicePort for FakeTree {
         offset
     }
 
-    fn semantic_edge(
+    fn node_kind(&self, node: Self::Node) -> KindBits {
+        self.node(node).kind
+    }
+
+    fn span_tokens(
+        &self,
+        node: Self::Node,
+        _span: ByteSpan,
+        selection: TokenSelection,
+        out: &mut Vec<SyntaxToken>,
+    ) {
+        ryo_language::walk::concepts::syntax_tree::service::collect_span_tokens(
+            self, node, selection, out,
+        );
+    }
+
+    fn file_tokens(&self, selection: TokenSelection, out: &mut Vec<SyntaxToken>) {
+        ryo_language::walk::concepts::syntax_tree::service::collect_file_tokens(
+            self, selection, out,
+        );
+    }
+
+    fn absent_node_mask(
+        &self,
+    ) -> ryo_language::walk::concepts::syntax_tree::schema::AbsentNodeMask {
+        ryo_language::walk::concepts::syntax_tree::schema::AbsentNodeMask::Unsupported
+    }
+
+    fn token_kind_masks(
+        &self,
+    ) -> ryo_language::walk::concepts::syntax_tree::schema::TokenKindMasks {
+        ryo_language::walk::concepts::syntax_tree::schema::TokenKindMasks::UNSUPPORTED
+    }
+
+    fn semantic_edge(&self, _node: Self::Node, _edge: SemanticEdge) -> NodeLookup<Self::Node> {
+        NodeLookup::Absent
+    }
+
+    fn semantic_edge_with_ancestors(
         &self,
         _node: Self::Node,
         _edge: SemanticEdge,
-        _track_ancestors: Flag,
         _ancestors: &mut Vec<Self::Node>,
     ) -> NodeLookup<Self::Node> {
         NodeLookup::Absent
+    }
+
+    fn has_semantic_edge(&self, _node: Self::Node, _edge: SemanticEdge) -> Flag {
+        Flag::Lowered
     }
 
     fn annotation_kind(&self) -> AnnotationKind {
@@ -202,25 +264,19 @@ impl<C: TreeConsumerServicePort> SyntaxTreeSessionServicePort for FakeSession<'_
         &mut self,
         file: NameText<'_>,
         _source: ByteSlice<'_>,
-        demand: TokenDemand,
-        _flow: FlowDemand,
     ) -> Result<SyntaxAcceptance, WalkError> {
         if file.0.as_bytes().contains(&0) {
             return Err(WalkError::Library);
         }
-        let tokens: Box<[SyntaxToken]> = if demand == TokenDemand::WithTokens {
-            Box::new([SyntaxToken {
-                kind: syntax_types::kind_bits(Kind::Token(Token::FnKw)),
-                field: FieldCode::NO_FIELD,
-                span: ByteSpan {
-                    start: Offset::from(9),
-                    end: Offset::from(11),
-                },
-                significance: TokenSignificance::Significant,
-            }])
-        } else {
-            Box::new([])
-        };
+        let tokens: Box<[SyntaxToken]> = Box::new([SyntaxToken {
+            kind: syntax_types::kind_bits(Kind::Token(Token::FnKw)),
+            field: FieldCode::NO_FIELD,
+            span: ByteSpan {
+                start: Offset::from(9),
+                end: Offset::from(11),
+            },
+            significance: TokenSignificance::Significant,
+        }]);
         let tree = FakeTree {
             tokens,
             comments: Box::new([RawComment {
@@ -247,6 +303,19 @@ impl SyntaxTreeOutboundPort for SyntaxTreeFake {
         Self: 'a;
 
     fn storage(&self) -> Self::Storage {}
+
+    fn capabilities(&self) -> ProviderCapabilities {
+        ProviderCapabilities {
+            supported_properties: SyntaxPropertyMask::EMPTY,
+            token_properties: SyntaxPropertyMask::EMPTY,
+            static_name_raw_bytes: RawNameNormalization::VerbatimOrBackslashEscaped,
+            multi_valued_fields: MultiValuedFields::EMPTY,
+        }
+    }
+
+    fn provider_identity(&self) -> String {
+        String::from("rust:fake")
+    }
 
     fn directives(
         &self,

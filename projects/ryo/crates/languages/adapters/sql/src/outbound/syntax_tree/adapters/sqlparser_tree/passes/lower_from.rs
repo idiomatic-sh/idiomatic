@@ -357,11 +357,7 @@ fn is_join_modifier(word: SqlSlice<'_>) -> Flag {
         || text.eq_ignore_ascii_case(KW_STRAIGHT_JOIN)
         || text.eq_ignore_ascii_case(KW_GLOBAL)
         || text.eq_ignore_ascii_case(KW_ASOF);
-    if matched {
-        Flag::Raised
-    } else {
-        Flag::Lowered
-    }
+    if matched { Flag::Raised } else { Flag::Lowered }
 }
 
 /// Classify a `sqlparser::ast::JoinOperator` into its canonical SQL join kind and constraint.

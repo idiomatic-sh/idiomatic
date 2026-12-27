@@ -1,12 +1,16 @@
 match stmt: "assignment-statement" {
     left: "expression-list" {
         count(has _) = 1,
-        has lhs: _
+        first has lhs: _
     },
     right: "expression-list" {
         count(has _) = 1,
-        has "call-expression" {
-            function: fn: "selector-expression",
+        first has "call-expression" {
+            function: fn: "selector-expression" {
+                field: fld: "field-identifier" where fld.text in [
+                    "AddInt32", "AddInt64", "AddUint32", "AddUint64", "AddUintptr"
+                ]
+            },
             arguments: "argument-list" {
                 first has u: "unary-expression" {
                     operand: arg: _

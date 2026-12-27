@@ -1,6 +1,6 @@
 match n: "macro-call" {
-    has bang: token bang, not exists has token comment,
-    path: path { has "path-segment" { has "name-ref" { has id: token ident where id.text in ["assert_matches", "debug_assert_matches", "format", "format_args", "eprint", "eprintln", "print", "println", "write", "writeln", "matches"] } } },
+    first has bang: token bang, not exists has token comment,
+    path: path { has "path-segment" { first has "name-ref" { first has id: token ident where id.text in ["assert_matches", "debug_assert_matches", "format", "format_args", "eprint", "eprintln", "print", "println", "write", "writeln", "matches"] } } },
     has "token-tree" { has token "l-brack" | "l-curly" }
 } where id.end = bang.start;
 emit n suppress attributes("clippy::nonstandard_macro_braces,clippy::style,clippy::all");
@@ -13,8 +13,8 @@ match tree: "token-tree" {
 emit span(id,tree) suppress attributes("clippy::nonstandard_macro_braces,clippy::style,clippy::all");
 
 match n: "macro-call" {
-    has bang: token bang, not exists has token comment,
-    path: path { has "path-segment" { has id: "name-ref" where id.text = vec } },
+    first has bang: token bang, not exists has token comment,
+    path: path { has "path-segment" { first has id: "name-ref" where id.text = vec } },
     has "token-tree" { has token "l-paren" | "l-curly" }
 } where id.end = bang.start;
 emit n suppress attributes("clippy::nonstandard_macro_braces,clippy::style,clippy::all");
@@ -27,8 +27,8 @@ match tree: "token-tree" {
 emit span(id,tree) suppress attributes("clippy::nonstandard_macro_braces,clippy::style,clippy::all");
 
 match n: "macro-call" {
-    has bang: token bang, not exists has token comment,
-    path: path { has "path-segment" { has id: "name-ref" where id.text = cfg_select } },
+    first has bang: token bang, not exists has token comment,
+    path: path { has "path-segment" { first has id: "name-ref" where id.text = cfg_select } },
     has "token-tree" { has token "l-brack" | "l-paren" }
 } where id.end = bang.start;
 emit n suppress attributes("clippy::nonstandard_macro_braces,clippy::style,clippy::all");

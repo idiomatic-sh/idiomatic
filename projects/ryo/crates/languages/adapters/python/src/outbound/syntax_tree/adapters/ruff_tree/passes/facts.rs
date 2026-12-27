@@ -4,8 +4,9 @@ use super::super::constants::{
     BIN_LOWER, BIN_UPPER, HEX_LOWER, HEX_UPPER, NEG_BIGINT_PREFIX, OCT_LOWER, OCT_UPPER,
 };
 use super::super::schemas;
-use super::super::types::{FactMiss, SourceText};
+use super::super::types::{FactBytesLookup, FactMiss, SourceText};
 use super::expr_key;
+use crate::domain::labels::types::Field;
 use core::fmt::Write as _;
 use ruff_python_ast::{
     AnyNodeRef, Comprehension, Expr, ExprRef, FStringPartRef, InterpolatedStringElement,
@@ -14,7 +15,93 @@ use ruff_python_ast::{
 use ruff_text_size::Ranged as _;
 use ryo_language::connection::errors::WalkError;
 use ryo_language::walk::concepts::syntax_stream::schema::SyntaxValue;
-use ryo_language::{Flag, SyntaxProperty};
+use ryo_language::walk::concepts::syntax_tree_provider::interface::{
+    MultiValuedFields, ProviderCapabilities, RawNameNormalization, SyntaxPropertyMask,
+};
+use ryo_language::{FieldCode, Flag, SyntaxProperty};
+
+/// Immutable capability contract for the Python `ruff_python_parser` adapter.
+pub(in super::super) fn capabilities() -> ProviderCapabilities {
+    let supported_properties = SyntaxPropertyMask::ALL
+        .without(SyntaxProperty::NumericSuffix)
+        .without(SyntaxProperty::NumericExact)
+        .without(SyntaxProperty::RangeStart)
+        .without(SyntaxProperty::RangeEnd)
+        .without(SyntaxProperty::DecorationTarget)
+        .without(SyntaxProperty::DecorationArguments)
+        .without(SyntaxProperty::DecorationItem)
+        .without(SyntaxProperty::FlowReachable)
+        .without(SyntaxProperty::FlowImplicitReturn)
+        .without(SyntaxProperty::FlowPath)
+        .without(SyntaxProperty::PatternStatus)
+        .without(SyntaxProperty::PatternFlags)
+        .without(SyntaxProperty::PatternCharacter)
+        .without(SyntaxProperty::PatternClass)
+        .without(SyntaxProperty::PatternReference)
+        .without(SyntaxProperty::PatternSequence)
+        .without(SyntaxProperty::PatternIssue);
+    let mut multi_valued_fields = MultiValuedFields::EMPTY;
+    for field in [
+        Field::Args,
+        Field::Bases,
+        Field::Body,
+        Field::Cases,
+        Field::Comparators,
+        Field::DecoratorList,
+        Field::Elts,
+        Field::Finalbody,
+        Field::Generators,
+        Field::Handlers,
+        Field::Ifs,
+        Field::Items,
+        Field::Keys,
+        Field::Keywords,
+        Field::Kwonlyargs,
+        Field::Names,
+        Field::Orelse,
+        Field::Patterns,
+        Field::Posonlyargs,
+        Field::Targets,
+        Field::Value,
+        Field::Values,
+    ] {
+        multi_valued_fields.insert(FieldCode::from(field));
+    }
+    ProviderCapabilities {
+        supported_properties,
+        token_properties: supported_properties,
+        static_name_raw_bytes: RawNameNormalization::VerbatimOrBackslashEscaped,
+        multi_valued_fields,
+    }
+}
+
+/// Report whether `property` is supported by the Python `ruff_python_parser` adapter.
+pub(in super::super) const fn is_supported_property(property: SyntaxProperty) -> Flag {
+    if matches!(
+        property,
+        SyntaxProperty::NumericSuffix
+            | SyntaxProperty::NumericExact
+            | SyntaxProperty::RangeStart
+            | SyntaxProperty::RangeEnd
+            | SyntaxProperty::DecorationTarget
+            | SyntaxProperty::DecorationArguments
+            | SyntaxProperty::DecorationItem
+            | SyntaxProperty::FlowReachable
+            | SyntaxProperty::FlowImplicitReturn
+            | SyntaxProperty::FlowPath
+            | SyntaxProperty::PatternStatus
+            | SyntaxProperty::PatternFlags
+            | SyntaxProperty::PatternCharacter
+            | SyntaxProperty::PatternClass
+            | SyntaxProperty::PatternReference
+            | SyntaxProperty::PatternSequence
+            | SyntaxProperty::PatternIssue
+    ) {
+        Flag::Lowered
+    } else {
+        Flag::Raised
+    }
+}
 
 /// Resolve a node-local Python language fact directly from `AnyNodeRef`.
 pub(in super::super) fn node_fact(
@@ -69,6 +156,42 @@ pub(in super::super) fn node_fact(
         | SyntaxProperty::PatternReference
         | SyntaxProperty::PatternSequence
         | SyntaxProperty::PatternIssue => Err(WalkError::Unsupported),
+    }
+}
+
+/// Inspect `SyntaxProperty::StaticName` as borrowed UTF-8 bytes without heap allocation on ASCII identifiers.
+#[inline]
+pub(in super::super) fn with_static_name_bytes<R>(
+    node: AnyNodeRef<'_>,
+    mut inspect: impl FnMut(&[u8]) -> R,
+) -> FactBytesLookup<R> {
+    let text = if let AnyNodeRef::ExprName(expr) = node {
+        expr.id.as_str()
+    } else if let AnyNodeRef::Identifier(ident) = node {
+        ident.as_str()
+    } else if let AnyNodeRef::ExprAttribute(attr) = node {
+        attr.attr.as_str()
+    } else if let AnyNodeRef::StmtFunctionDef(func) = node {
+        func.name.as_str()
+    } else if let AnyNodeRef::StmtClassDef(cls) = node {
+        cls.name.as_str()
+    } else if let AnyNodeRef::Parameter(param) = node {
+        param.name.as_str()
+    } else if let AnyNodeRef::Alias(alias) = node {
+        alias.name.as_str()
+    } else if let AnyNodeRef::Keyword(kw) = node {
+        let Some(arg) = kw.arg.as_ref() else {
+            return FactBytesLookup::Absent;
+        };
+        arg.as_str()
+    } else {
+        return FactBytesLookup::Absent;
+    };
+    if text.is_ascii() {
+        FactBytesLookup::Found(inspect(text.as_bytes()))
+    } else {
+        let norm = schemas::nfkc_ident(text);
+        FactBytesLookup::Found(inspect(norm.as_bytes()))
     }
 }
 
@@ -200,19 +323,64 @@ fn numeric_fact(
     Err(FactMiss::Inapplicable)
 }
 
-/// Encode a parsed Ruff `Number` with sign `neg` into a lexicographically sortable order key.
-fn encode_numeric_order(number: &Number, neg: Flag) -> Result<SyntaxValue, FactMiss> {
-    let is_neg = neg == Flag::Raised;
+/// Effective arithmetic sign accumulated from leading unary `+`/`-` operators.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum NumericSign {
+    /// Positive (zero or an even number of leading unary `-` operators).
+    Positive,
+    /// Negative (an odd number of leading unary `-` operators).
+    Negative,
+}
+
+impl NumericSign {
+    /// Flip the sign for one unary negation (`-`).
+    const fn negate(self) -> Self {
+        match self {
+            Self::Positive => Self::Negative,
+            Self::Negative => Self::Positive,
+        }
+    }
+}
+
+/// Convert one 4-bit nibble (`0..=15`) into its lowercase ASCII hexadecimal character.
+fn hex_nibble(nibble: u8) -> char {
+    let digit = nibble & 0x0f;
+    if digit < 10 {
+        char::from(b'0' + digit)
+    } else {
+        char::from(b'a' + (digit - 10))
+    }
+}
+
+/// Append big-endian lowercase hexadecimal digits of `bytes` into `out`.
+fn push_hex_bytes<const N: usize>(out: &mut String, bytes: [u8; N]) {
+    for byte in bytes {
+        out.push(hex_nibble(byte >> 4));
+        out.push(hex_nibble(byte & 0x0f));
+    }
+}
+
+/// Encode a `u128` magnitude and sign into a lexicographically sortable integer order key.
+fn encode_u128_order(magnitude: u128, sign: NumericSign) -> SyntaxValue {
+    let (tag, bits) = if sign == NumericSign::Negative && magnitude > 0 {
+        ('0', !magnitude)
+    } else {
+        ('1', magnitude)
+    };
+    let mut out = String::with_capacity(34_usize);
+    out.push('i');
+    out.push(tag);
+    push_hex_bytes(&mut out, bits.to_be_bytes());
+    SyntaxValue::Text(out.into())
+}
+
+/// Encode a parsed Ruff `Number` with `sign` into a lexicographically sortable order key.
+fn encode_numeric_order(number: &Number, sign: NumericSign) -> Result<SyntaxValue, FactMiss> {
+    let is_neg = sign == NumericSign::Negative;
     match number {
         Number::Int(int) => {
             if let Some(value) = int.as_u64() {
-                let magnitude = u128::from(value);
-                let (tag, bits) = if is_neg && magnitude > 0 {
-                    ('0', !magnitude)
-                } else {
-                    ('1', magnitude)
-                };
-                return Ok(SyntaxValue::Text(format!("i{tag}{bits:032x}").into()));
+                return Ok(encode_u128_order(u128::from(value), sign));
             }
             let digits = int.to_string();
             let len = match u32::try_from(digits.len()) {
@@ -237,7 +405,13 @@ fn encode_numeric_order(number: &Number, neg: Flag) -> Result<SyntaxValue, FactM
                 }
                 comp
             } else {
-                format!("i2{len:08x}{digits}")
+                let mut pos = String::with_capacity(digits.len() + 10);
+                pos.push_str("i2");
+                if write!(pos, "{len:08x}").is_err() {
+                    return Err(FactMiss::Overflow);
+                }
+                pos.push_str(&digits);
+                pos
             };
             Ok(SyntaxValue::Text(encoded.into()))
         }
@@ -253,39 +427,35 @@ fn encode_numeric_order(number: &Number, neg: Flag) -> Result<SyntaxValue, FactM
             } else {
                 bits ^ (1_u64 << 63)
             };
-            Ok(SyntaxValue::Text(format!("f{ordered:016x}").into()))
+            let mut out = String::with_capacity(17_usize);
+            out.push('f');
+            push_hex_bytes(&mut out, ordered.to_be_bytes());
+            Ok(SyntaxValue::Text(out.into()))
         }
         Number::Complex { .. } => Err(FactMiss::Inapplicable),
     }
 }
 
+/// Encode a Python boolean literal with `sign` into the same sortable integer order domain.
+fn encode_boolean_order(value: u8, sign: NumericSign) -> SyntaxValue {
+    encode_u128_order(u128::from(value), sign)
+}
+
 /// Lexicographically sortable numeric order key for Python integer/float literals (with optional unary signs).
 fn numeric_order_fact(mut node: AnyNodeRef<'_>) -> Result<SyntaxValue, FactMiss> {
-    let mut neg = Flag::Lowered;
+    let mut sign = NumericSign::Positive;
     loop {
         if let AnyNodeRef::ExprUnaryOp(unary) = node {
             match unary.op {
-                UnaryOp::USub => {
-                    neg = if neg == Flag::Raised {
-                        Flag::Lowered
-                    } else {
-                        Flag::Raised
-                    };
-                }
+                UnaryOp::USub => sign = sign.negate(),
                 UnaryOp::UAdd => {}
                 UnaryOp::Invert | UnaryOp::Not => return Err(FactMiss::Inapplicable),
             }
             node = AnyNodeRef::from(unary.operand.as_ref());
         } else if let AnyNodeRef::ExprNumberLiteral(lit) = node {
-            return encode_numeric_order(&lit.value, neg);
+            return encode_numeric_order(&lit.value, sign);
         } else if let AnyNodeRef::ExprBooleanLiteral(lit) = node {
-            let magnitude = u128::from(u8::from(lit.value));
-            let (tag, bits) = if neg == Flag::Raised && magnitude > 0 {
-                ('0', !magnitude)
-            } else {
-                ('1', magnitude)
-            };
-            return Ok(SyntaxValue::Text(format!("i{tag}{bits:032x}").into()));
+            return Ok(encode_boolean_order(u8::from(lit.value), sign));
         } else {
             return Err(FactMiss::Inapplicable);
         }
@@ -308,203 +478,175 @@ const fn is_impure_kind(kind: RuffNode) -> Flag {
     }
 }
 
-/// Check whether any expression in a slice carries side effects.
-fn exprs_impure(exprs: &[Expr]) -> Flag {
-    for expr in exprs {
-        if expr_ref_is_impure(ExprRef::from(expr)) == Flag::Raised {
-            return Flag::Raised;
-        }
-    }
-    Flag::Lowered
+/// Worklist item for iterative expression-purity traversal.
+enum PurityWork<'a> {
+    /// Inspect one expression subtree.
+    Expr(ExprRef<'a>),
+    /// Inspect interpolated string elements and nested format specs.
+    Interp(&'a [InterpolatedStringElement]),
 }
 
-/// Check whether a comprehension clause carries side effects.
-fn comp_impure(clauses: &[Comprehension]) -> Flag {
+/// Queue every expression in `exprs` onto `stack`.
+fn push_purity_exprs<'a>(exprs: &'a [Expr], stack: &mut Vec<PurityWork<'a>>) {
+    stack.extend(
+        exprs
+            .iter()
+            .map(|expr| PurityWork::Expr(ExprRef::from(expr))),
+    );
+}
+
+/// Queue comprehension clause sub-expressions onto `stack`.
+fn push_comp_work<'a>(clauses: &'a [Comprehension], stack: &mut Vec<PurityWork<'a>>) {
     for clause in clauses {
-        if expr_ref_is_impure(ExprRef::from(&clause.target)) == Flag::Raised
-            || expr_ref_is_impure(ExprRef::from(&clause.iter)) == Flag::Raised
-            || exprs_impure(&clause.ifs) == Flag::Raised
-        {
-            return Flag::Raised;
-        }
+        stack.push(PurityWork::Expr(ExprRef::from(&clause.target)));
+        stack.push(PurityWork::Expr(ExprRef::from(&clause.iter)));
+        push_purity_exprs(&clause.ifs, stack);
     }
-    Flag::Lowered
 }
 
-/// Check whether an interpolated string element carries side effects.
-fn interpolated_elements_impure(elements: &[InterpolatedStringElement]) -> Flag {
-    for element in elements {
-        if let InterpolatedStringElement::Interpolation(interp) = element {
-            if expr_ref_is_impure(ExprRef::from(interp.expression.as_ref())) == Flag::Raised {
-                return Flag::Raised;
-            }
-            if let Some(spec) = &interp.format_spec
-                && interpolated_elements_impure(&spec.elements) == Flag::Raised
-            {
-                return Flag::Raised;
-            }
-        }
-    }
-    Flag::Lowered
-}
-
-/// Check purity of compound collection, comprehension, and interpolated-string expressions.
-fn compound_expr_impure(expr: ExprRef<'_>) -> Flag {
+/// Queue compound collection, comprehension, slice, and interpolated-string sub-expressions onto `stack`.
+fn push_compound_purity_work<'a>(expr: ExprRef<'a>, stack: &mut Vec<PurityWork<'a>>) {
     if let ExprRef::Dict(node) = expr {
         for item in &node.items {
-            if let Some(key) = &item.key
-                && expr_ref_is_impure(ExprRef::from(key)) == Flag::Raised
-            {
-                return Flag::Raised;
+            if let Some(key) = &item.key {
+                stack.push(PurityWork::Expr(ExprRef::from(key)));
             }
-            if expr_ref_is_impure(ExprRef::from(&item.value)) == Flag::Raised {
-                return Flag::Raised;
-            }
+            stack.push(PurityWork::Expr(ExprRef::from(&item.value)));
         }
-        Flag::Lowered
     } else if let ExprRef::DictComp(node) = expr {
-        if let Some(key) = &node.key
-            && expr_ref_is_impure(ExprRef::from(key.as_ref())) == Flag::Raised
-        {
-            return Flag::Raised;
+        if let Some(key) = &node.key {
+            stack.push(PurityWork::Expr(ExprRef::from(key.as_ref())));
         }
-        if expr_ref_is_impure(ExprRef::from(node.value.as_ref())) == Flag::Raised {
-            Flag::Raised
-        } else {
-            comp_impure(&node.generators)
-        }
+        stack.push(PurityWork::Expr(ExprRef::from(node.value.as_ref())));
+        push_comp_work(&node.generators, stack);
     } else if let ExprRef::Slice(node) = expr {
-        if let Some(lower) = &node.lower
-            && expr_ref_is_impure(ExprRef::from(lower.as_ref())) == Flag::Raised
-        {
-            return Flag::Raised;
+        if let Some(lower) = &node.lower {
+            stack.push(PurityWork::Expr(ExprRef::from(lower.as_ref())));
         }
-        if let Some(upper) = &node.upper
-            && expr_ref_is_impure(ExprRef::from(upper.as_ref())) == Flag::Raised
-        {
-            return Flag::Raised;
+        if let Some(upper) = &node.upper {
+            stack.push(PurityWork::Expr(ExprRef::from(upper.as_ref())));
         }
-        if let Some(step) = &node.step
-            && expr_ref_is_impure(ExprRef::from(step.as_ref())) == Flag::Raised
-        {
-            return Flag::Raised;
+        if let Some(step) = &node.step {
+            stack.push(PurityWork::Expr(ExprRef::from(step.as_ref())));
         }
-        Flag::Lowered
     } else if let ExprRef::FString(node) = expr {
         for part in &node.value {
-            if let FStringPartRef::FString(fstr) = part
-                && interpolated_elements_impure(&fstr.elements) == Flag::Raised
-            {
-                return Flag::Raised;
+            if let FStringPartRef::FString(fstr) = part {
+                stack.push(PurityWork::Interp(&fstr.elements));
             }
         }
-        Flag::Lowered
     } else if let ExprRef::TString(node) = expr {
         for tstr in &node.value {
-            if interpolated_elements_impure(&tstr.elements) == Flag::Raised {
-                return Flag::Raised;
-            }
+            stack.push(PurityWork::Interp(&tstr.elements));
         }
-        Flag::Lowered
     } else {
-        Flag::Lowered
+        // Other expression variants are handled directly in `expr_ref_is_impure`.
     }
 }
 
-/// Recursively determine whether evaluating `expr` can produce side effects.
+/// Queue interpolated string elements onto `stack`.
+fn push_interp_work<'a>(
+    elements: &'a [InterpolatedStringElement],
+    stack: &mut Vec<PurityWork<'a>>,
+) {
+    for element in elements {
+        if let InterpolatedStringElement::Interpolation(interp) = element {
+            stack.push(PurityWork::Expr(ExprRef::from(interp.expression.as_ref())));
+            if let Some(spec) = &interp.format_spec {
+                stack.push(PurityWork::Interp(&spec.elements));
+            }
+        }
+    }
+}
+
+/// Iteratively determine whether evaluating `root` can produce side effects.
 ///
 /// Evaluating a `lambda` creates a function object without executing its body; only default
 /// parameter values are evaluated at creation time.
-fn expr_ref_is_impure(expr: ExprRef<'_>) -> Flag {
-    match expr {
-        ExprRef::Call(_)
-        | ExprRef::Await(_)
-        | ExprRef::Yield(_)
-        | ExprRef::YieldFrom(_)
-        | ExprRef::Named(_) => Flag::Raised,
-        ExprRef::Lambda(lam) => {
-            if let Some(params) = &lam.parameters {
-                for param in params
-                    .posonlyargs
-                    .iter()
-                    .chain(&params.args)
-                    .chain(&params.kwonlyargs)
-                {
-                    if let Some(default) = &param.default
-                        && expr_ref_is_impure(ExprRef::from(default.as_ref())) == Flag::Raised
-                    {
-                        return Flag::Raised;
-                    }
+fn expr_ref_is_impure(root: ExprRef<'_>) -> Flag {
+    let mut stack = vec![PurityWork::Expr(root)];
+    while let Some(work) = stack.pop() {
+        let expr = match work {
+            PurityWork::Expr(expr) => expr,
+            PurityWork::Interp(elements) => {
+                push_interp_work(elements, &mut stack);
+                continue;
+            }
+        };
+        match expr {
+            ExprRef::Call(_)
+            | ExprRef::Await(_)
+            | ExprRef::Yield(_)
+            | ExprRef::YieldFrom(_)
+            | ExprRef::Named(_) => return Flag::Raised,
+            ExprRef::Lambda(lam) => {
+                if let Some(params) = &lam.parameters {
+                    stack.extend(
+                        params
+                            .posonlyargs
+                            .iter()
+                            .chain(&params.args)
+                            .chain(&params.kwonlyargs)
+                            .filter_map(|param| param.default.as_deref())
+                            .map(|default| PurityWork::Expr(ExprRef::from(default))),
+                    );
                 }
             }
-            Flag::Lowered
-        }
-        ExprRef::BoolOp(node) => exprs_impure(&node.values),
-        ExprRef::BinOp(node) => {
-            if expr_ref_is_impure(ExprRef::from(node.left.as_ref())) == Flag::Raised {
-                Flag::Raised
-            } else {
-                expr_ref_is_impure(ExprRef::from(node.right.as_ref()))
+            ExprRef::BoolOp(node) => push_purity_exprs(&node.values, &mut stack),
+            ExprRef::BinOp(node) => {
+                stack.push(PurityWork::Expr(ExprRef::from(node.left.as_ref())));
+                stack.push(PurityWork::Expr(ExprRef::from(node.right.as_ref())));
             }
-        }
-        ExprRef::UnaryOp(node) => expr_ref_is_impure(ExprRef::from(node.operand.as_ref())),
-        ExprRef::If(node) => {
-            if expr_ref_is_impure(ExprRef::from(node.test.as_ref())) == Flag::Raised
-                || expr_ref_is_impure(ExprRef::from(node.body.as_ref())) == Flag::Raised
-            {
-                Flag::Raised
-            } else {
-                expr_ref_is_impure(ExprRef::from(node.orelse.as_ref()))
+            ExprRef::UnaryOp(node) => {
+                stack.push(PurityWork::Expr(ExprRef::from(node.operand.as_ref())));
             }
-        }
-        ExprRef::Set(node) => exprs_impure(&node.elts),
-        ExprRef::List(node) => exprs_impure(&node.elts),
-        ExprRef::Tuple(node) => exprs_impure(&node.elts),
-        ExprRef::ListComp(node) => {
-            if expr_ref_is_impure(ExprRef::from(node.elt.as_ref())) == Flag::Raised {
-                Flag::Raised
-            } else {
-                comp_impure(&node.generators)
+            ExprRef::If(node) => {
+                stack.push(PurityWork::Expr(ExprRef::from(node.test.as_ref())));
+                stack.push(PurityWork::Expr(ExprRef::from(node.body.as_ref())));
+                stack.push(PurityWork::Expr(ExprRef::from(node.orelse.as_ref())));
             }
-        }
-        ExprRef::SetComp(node) => {
-            if expr_ref_is_impure(ExprRef::from(node.elt.as_ref())) == Flag::Raised {
-                Flag::Raised
-            } else {
-                comp_impure(&node.generators)
+            ExprRef::Set(node) => push_purity_exprs(&node.elts, &mut stack),
+            ExprRef::List(node) => push_purity_exprs(&node.elts, &mut stack),
+            ExprRef::Tuple(node) => push_purity_exprs(&node.elts, &mut stack),
+            ExprRef::ListComp(node) => {
+                stack.push(PurityWork::Expr(ExprRef::from(node.elt.as_ref())));
+                push_comp_work(&node.generators, &mut stack);
             }
-        }
-        ExprRef::Generator(node) => {
-            if expr_ref_is_impure(ExprRef::from(node.elt.as_ref())) == Flag::Raised {
-                Flag::Raised
-            } else {
-                comp_impure(&node.generators)
+            ExprRef::SetComp(node) => {
+                stack.push(PurityWork::Expr(ExprRef::from(node.elt.as_ref())));
+                push_comp_work(&node.generators, &mut stack);
             }
-        }
-        ExprRef::Compare(node) => exprs_impure(&node.operands),
-        ExprRef::Attribute(node) => expr_ref_is_impure(ExprRef::from(node.value.as_ref())),
-        ExprRef::Subscript(node) => {
-            if expr_ref_is_impure(ExprRef::from(node.value.as_ref())) == Flag::Raised {
-                Flag::Raised
-            } else {
-                expr_ref_is_impure(ExprRef::from(node.slice.as_ref()))
+            ExprRef::Generator(node) => {
+                stack.push(PurityWork::Expr(ExprRef::from(node.elt.as_ref())));
+                push_comp_work(&node.generators, &mut stack);
             }
+            ExprRef::Compare(node) => push_purity_exprs(&node.operands, &mut stack),
+            ExprRef::Attribute(node) => {
+                stack.push(PurityWork::Expr(ExprRef::from(node.value.as_ref())));
+            }
+            ExprRef::Subscript(node) => {
+                stack.push(PurityWork::Expr(ExprRef::from(node.value.as_ref())));
+                stack.push(PurityWork::Expr(ExprRef::from(node.slice.as_ref())));
+            }
+            ExprRef::Starred(node) => {
+                stack.push(PurityWork::Expr(ExprRef::from(node.value.as_ref())));
+            }
+            ExprRef::Dict(_)
+            | ExprRef::DictComp(_)
+            | ExprRef::Slice(_)
+            | ExprRef::FString(_)
+            | ExprRef::TString(_) => push_compound_purity_work(expr, &mut stack),
+            ExprRef::StringLiteral(_)
+            | ExprRef::BytesLiteral(_)
+            | ExprRef::NumberLiteral(_)
+            | ExprRef::BooleanLiteral(_)
+            | ExprRef::NoneLiteral(_)
+            | ExprRef::EllipsisLiteral(_)
+            | ExprRef::Name(_)
+            | ExprRef::IpyEscapeCommand(_) => {}
         }
-        ExprRef::Starred(node) => expr_ref_is_impure(ExprRef::from(node.value.as_ref())),
-        ExprRef::Dict(_)
-        | ExprRef::DictComp(_)
-        | ExprRef::Slice(_)
-        | ExprRef::FString(_)
-        | ExprRef::TString(_) => compound_expr_impure(expr),
-        ExprRef::StringLiteral(_)
-        | ExprRef::BytesLiteral(_)
-        | ExprRef::NumberLiteral(_)
-        | ExprRef::BooleanLiteral(_)
-        | ExprRef::NoneLiteral(_)
-        | ExprRef::EllipsisLiteral(_)
-        | ExprRef::Name(_)
-        | ExprRef::IpyEscapeCommand(_) => Flag::Lowered,
     }
+    Flag::Lowered
 }
 
 /// Pure-expression predicate over Python `Expr` nodes.

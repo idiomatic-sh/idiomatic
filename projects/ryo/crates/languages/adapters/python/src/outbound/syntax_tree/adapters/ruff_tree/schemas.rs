@@ -10,8 +10,7 @@ use crate::settings::{PythonTargetVersion, Settings};
 use pyproject_toml::PyProjectToml;
 use ruff_python_ast::token::{Token as RuffToken, TokenKind};
 use ruff_python_ast::{
-    AnyNodeRef, BoolOp, CmpOp, NodeKind as RuffNode, Operator, PySourceType, PythonVersion,
-    UnaryOp,
+    AnyNodeRef, BoolOp, CmpOp, NodeKind as RuffNode, Operator, PySourceType, PythonVersion, UnaryOp,
 };
 use ruff_python_parser::ParseOptions;
 use ruff_text_size::Ranged as _;
@@ -108,14 +107,13 @@ pub(super) fn readable(source: ByteSlice<'_>) -> Cow<'_, str> {
     let mut repaired = String::with_capacity(bytes.len());
     for chunk in bytes.utf8_chunks() {
         repaired.push_str(chunk.valid());
-        for _ in 0..chunk.invalid().len() {
-            repaired.push(UNREADABLE_BYTE);
-        }
+        repaired.extend(std::iter::repeat_n(UNREADABLE_BYTE, chunk.invalid().len()));
     }
     Cow::Owned(repaired)
 }
 
 /// Map a Ruff AST node into Ryo's Python `Kind` vocabulary, preserving async statement forms.
+#[inline]
 pub(super) fn node_kind(node: AnyNodeRef<'_>, strings: StringContext) -> Kind {
     if let AnyNodeRef::StmtFunctionDef(stmt) = node
         && stmt.is_async
@@ -132,13 +130,11 @@ pub(super) fn node_kind(node: AnyNodeRef<'_>, strings: StringContext) -> Kind {
     {
         return Kind::Node(Node::AsyncWith);
     }
-    Kind::from(RuffNodeSchema {
-        kind: node.kind(),
-        strings,
-    })
+    map_ruff_node(node.kind(), strings)
 }
 
 /// Exhaustively map `ruff_python_ast::NodeKind` into Ryo's Python `Kind` vocabulary.
+#[inline]
 pub(super) const fn map_ruff_node(kind: RuffNode, strings: StringContext) -> Kind {
     match kind {
         RuffNode::ModModule => Kind::Node(Node::Module),
@@ -219,7 +215,6 @@ pub(super) const fn map_ruff_node(kind: RuffNode, strings: StringContext) -> Kin
         | RuffNode::ExprCompare
         | RuffNode::ExprCall
         | RuffNode::ExprFString
-        | RuffNode::InterpolatedStringFormatSpec
         | RuffNode::ExprTString
         | RuffNode::ExprStringLiteral
         | RuffNode::ExprBytesLiteral
@@ -227,20 +222,22 @@ pub(super) const fn map_ruff_node(kind: RuffNode, strings: StringContext) -> Kin
         | RuffNode::ExprBooleanLiteral
         | RuffNode::ExprNoneLiteral
         | RuffNode::ExprEllipsisLiteral
-        | RuffNode::InterpolatedStringLiteralElement
-        | RuffNode::InterpolatedElement
         | RuffNode::ExprAttribute
         | RuffNode::ExprSubscript
         | RuffNode::ExprStarred
         | RuffNode::ExprName
         | RuffNode::ExprList
         | RuffNode::ExprTuple
-        | RuffNode::ExprSlice => map_expr_node(kind, strings),
+        | RuffNode::ExprSlice
+        | RuffNode::InterpolatedElement
+        | RuffNode::InterpolatedStringLiteralElement
+        | RuffNode::InterpolatedStringFormatSpec => map_ruff_expr_node(kind, strings),
     }
 }
 
-/// Map Python expression `RuffNode` variants onto Ryo `Kind`.
-const fn map_expr_node(kind: RuffNode, strings: StringContext) -> Kind {
+/// Map expression `ruff_python_ast::NodeKind` variants into Ryo's Python `Kind` vocabulary.
+#[inline]
+const fn map_ruff_expr_node(kind: RuffNode, strings: StringContext) -> Kind {
     match kind {
         RuffNode::ExprBoolOp => Kind::Node(Node::BoolOp),
         RuffNode::ExprNamed => Kind::Node(Node::NamedExpr),
@@ -339,144 +336,13 @@ const fn map_expr_node(kind: RuffNode, strings: StringContext) -> Kind {
         | RuffNode::TString
         | RuffNode::StringLiteral
         | RuffNode::BytesLiteral
-        | RuffNode::Identifier => Kind::Extra(Extra::IpyEscapeCommand),
+        | RuffNode::Identifier => Kind::Node(Node::Module),
     }
 }
 
-/// Whether a Ruff token kind maps to Python's `NAME` token.
-const fn is_name_token(kind: TokenKind) -> Flag {
-    if matches!(
-        kind,
-        TokenKind::Identifier
-            | TokenKind::And
-            | TokenKind::As
-            | TokenKind::Assert
-            | TokenKind::Async
-            | TokenKind::Await
-            | TokenKind::Break
-            | TokenKind::Class
-            | TokenKind::Continue
-            | TokenKind::Def
-            | TokenKind::Del
-            | TokenKind::Elif
-            | TokenKind::Else
-            | TokenKind::Except
-            | TokenKind::False
-            | TokenKind::Finally
-            | TokenKind::For
-            | TokenKind::From
-            | TokenKind::Global
-            | TokenKind::If
-            | TokenKind::Import
-            | TokenKind::In
-            | TokenKind::Is
-            | TokenKind::Lambda
-            | TokenKind::None
-            | TokenKind::Nonlocal
-            | TokenKind::Not
-            | TokenKind::Or
-            | TokenKind::Pass
-            | TokenKind::Raise
-            | TokenKind::Return
-            | TokenKind::True
-            | TokenKind::Try
-            | TokenKind::While
-            | TokenKind::With
-            | TokenKind::Yield
-            | TokenKind::Case
-            | TokenKind::Lazy
-            | TokenKind::Match
-            | TokenKind::Type
-    ) {
-        Flag::Raised
-    } else {
-        Flag::Lowered
-    }
-}
+mod token_map;
 
-/// Exhaustively map `ruff_python_ast::token::TokenKind` into Ryo's Python `Kind` vocabulary.
-pub(super) fn token_kind(kind: TokenKind) -> Kind {
-    if matches!(is_name_token(kind), Flag::Raised) {
-        return Kind::Token(Token::Name);
-    }
-    Kind::Token(non_name_token(kind))
-}
-
-/// Map non-name Ruff token kinds onto Ryo Python `Token`.
-fn non_name_token(kind: TokenKind) -> Token {
-    const TABLE: &[(TokenKind, Token)] = &[
-        (TokenKind::Int, Token::Number),
-        (TokenKind::Float, Token::Number),
-        (TokenKind::Complex, Token::Number),
-        (TokenKind::String, Token::String),
-        (TokenKind::FStringStart, Token::FstringStart),
-        (TokenKind::FStringMiddle, Token::FstringMiddle),
-        (TokenKind::FStringEnd, Token::FstringEnd),
-        (TokenKind::TStringStart, Token::TstringStart),
-        (TokenKind::TStringMiddle, Token::TstringMiddle),
-        (TokenKind::TStringEnd, Token::TstringEnd),
-        (TokenKind::Comment, Token::Comment),
-        (TokenKind::Newline, Token::Newline),
-        (TokenKind::NonLogicalNewline, Token::Nl),
-        (TokenKind::Indent, Token::Indent),
-        (TokenKind::Dedent, Token::Dedent),
-        (TokenKind::EndOfFile, Token::Endmarker),
-        (TokenKind::Exclamation, Token::Exclamation),
-        (TokenKind::Lpar, Token::Lpar),
-        (TokenKind::Rpar, Token::Rpar),
-        (TokenKind::Lsqb, Token::Lsqb),
-        (TokenKind::Rsqb, Token::Rsqb),
-        (TokenKind::Colon, Token::Colon),
-        (TokenKind::Comma, Token::Comma),
-        (TokenKind::Semi, Token::Semi),
-        (TokenKind::Plus, Token::Plus),
-        (TokenKind::Minus, Token::Minus),
-        (TokenKind::Star, Token::Star),
-        (TokenKind::Slash, Token::Slash),
-        (TokenKind::Vbar, Token::Vbar),
-        (TokenKind::Amper, Token::Amper),
-        (TokenKind::Less, Token::Less),
-        (TokenKind::Greater, Token::Greater),
-        (TokenKind::Equal, Token::Equal),
-        (TokenKind::Dot, Token::Dot),
-        (TokenKind::Percent, Token::Percent),
-        (TokenKind::Lbrace, Token::Lbrace),
-        (TokenKind::Rbrace, Token::Rbrace),
-        (TokenKind::EqEqual, Token::Eqequal),
-        (TokenKind::NotEqual, Token::Notequal),
-        (TokenKind::LessEqual, Token::Lessequal),
-        (TokenKind::GreaterEqual, Token::Greaterequal),
-        (TokenKind::Tilde, Token::Tilde),
-        (TokenKind::CircumFlex, Token::Circumflex),
-        (TokenKind::LeftShift, Token::Leftshift),
-        (TokenKind::RightShift, Token::Rightshift),
-        (TokenKind::DoubleStar, Token::Doublestar),
-        (TokenKind::DoubleStarEqual, Token::Doublestarequal),
-        (TokenKind::PlusEqual, Token::Plusequal),
-        (TokenKind::MinusEqual, Token::Minequal),
-        (TokenKind::StarEqual, Token::Starequal),
-        (TokenKind::SlashEqual, Token::Slashequal),
-        (TokenKind::PercentEqual, Token::Percentequal),
-        (TokenKind::AmperEqual, Token::Amperequal),
-        (TokenKind::VbarEqual, Token::Vbarequal),
-        (TokenKind::CircumflexEqual, Token::Circumflexequal),
-        (TokenKind::LeftShiftEqual, Token::Leftshiftequal),
-        (TokenKind::RightShiftEqual, Token::Rightshiftequal),
-        (TokenKind::DoubleSlash, Token::Doubleslash),
-        (TokenKind::DoubleSlashEqual, Token::Doubleslashequal),
-        (TokenKind::ColonEqual, Token::Colonequal),
-        (TokenKind::At, Token::At),
-        (TokenKind::AtEqual, Token::Atequal),
-        (TokenKind::Rarrow, Token::Rarrow),
-        (TokenKind::Ellipsis, Token::Ellipsis),
-    ];
-    for &(entry_kind, mapped) in TABLE {
-        if entry_kind == kind {
-            return mapped;
-        }
-    }
-    Token::Errortoken
-}
+pub(super) use token_map::{token_kind, token_kind_bits};
 
 /// Extract O(1) operator tag directly from operator-bearing Python AST nodes.
 pub(super) fn operator_tag(node: AnyNodeRef<'_>) -> OperatorTag {

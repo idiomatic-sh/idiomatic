@@ -106,6 +106,7 @@ where
             .enter(PointName::from(LanguagePoint::KeyClasses));
         self.keys.clear_keys(self.index);
         self.classes.0.clear();
+        self.classes.0.shrink_to(1024_usize);
         let assigned = (|| {
             let index = &mut *self.index;
             let classes = &mut *self.classes;
@@ -147,6 +148,7 @@ where
             KeyBatch::Complete
         } else {
             self.classes.0.clear();
+            self.classes.0.shrink_to(1024_usize);
             self.index.state = KeyState::Partial;
             KeyBatch::Partial
         };

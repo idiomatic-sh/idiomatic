@@ -3,6 +3,7 @@
 use super::super::constants::{
     BLOCK_COMMENT_DELIM_LEN, DASH_COMMENT_PREFIX, DASH_COMMENT_PREFIX_LEN,
 };
+use super::super::schemas;
 use super::super::types::{SqlLexeme, SqlSource};
 use crate::domain::extras::types::Extra;
 use crate::domain::syntax::types::{self as syntax_types, Kind};
@@ -44,17 +45,11 @@ pub(in super::super) fn collect_comments(
             out.push(RawComment {
                 span: ByteSpan {
                     start: lex.span.start,
-                    end: Offset::from(
-                        u32::try_from(bom_usize.saturating_add(body_end)).unwrap_or(u32::MAX),
-                    ),
+                    end: schemas::to_offset(body_end, bom),
                 },
                 body: ByteSpan {
-                    start: Offset::from(
-                        u32::try_from(bom_usize.saturating_add(body_start)).unwrap_or(u32::MAX),
-                    ),
-                    end: Offset::from(
-                        u32::try_from(bom_usize.saturating_add(body_end)).unwrap_or(u32::MAX),
-                    ),
+                    start: schemas::to_offset(body_start, bom),
+                    end: schemas::to_offset(body_end, bom),
                 },
             });
         } else {
@@ -63,12 +58,8 @@ pub(in super::super) fn collect_comments(
             out.push(RawComment {
                 span: lex.span,
                 body: ByteSpan {
-                    start: Offset::from(
-                        u32::try_from(bom_usize.saturating_add(body_start)).unwrap_or(u32::MAX),
-                    ),
-                    end: Offset::from(
-                        u32::try_from(bom_usize.saturating_add(body_end)).unwrap_or(u32::MAX),
-                    ),
+                    start: schemas::to_offset(body_start, bom),
+                    end: schemas::to_offset(body_end, bom),
                 },
             });
         }

@@ -82,7 +82,7 @@ fn ordered_words_keep_empty_slots_and_reuse_existing_symbols_and_storage() {
     let worker = super::factory::new(ObservedTable(&seen), Off);
     check(&worker);
     let manifests = manifest::factory::new(Off, worker.manifest_symbols());
-    let mut symbols = Symbols::default();
+    let mut symbols = Symbols::empty();
     let package = manifests.intern(&mut symbols, NameText::from("example/package"));
     assert_eq!(package, Symbol::from(0_u32));
     assert_eq!(
@@ -92,7 +92,7 @@ fn ordered_words_keep_empty_slots_and_reuse_existing_symbols_and_storage() {
 }
 
 fn check(worker: &impl TokenWordsServicePort) {
-    let mut symbols = Symbols::default();
+    let mut symbols = Symbols::empty();
     let source = ByteSlice::from(&b"first"[..]);
     let first = author_fixture::table().intern_source(
         &mut symbols,
@@ -103,17 +103,12 @@ fn check(worker: &impl TokenWordsServicePort) {
     let mut words = TokenWordBuffer(vec![first; 8]);
     let buffer = words.0.as_ptr();
     let spellings = [
-        Some(NameText::from("second")),
-        None,
-        Some(NameText::from("first")),
-        Some(NameText::from("second")),
+        TokenWordSpelling::Text(NameText::from("second")),
+        TokenWordSpelling::Omitted,
+        TokenWordSpelling::Text(NameText::from("first")),
+        TokenWordSpelling::Text(NameText::from("second")),
     ];
-    let batch = worker.collect_words(
-        &mut symbols,
-        source,
-        spellings.into_iter().map(TokenWordSpelling::from),
-        &mut words,
-    );
+    let batch = worker.collect_words(&mut symbols, source, spellings.into_iter(), &mut words);
     let expected = [
         Symbol::from(1_u32),
         Symbol::NO_SYMBOL,

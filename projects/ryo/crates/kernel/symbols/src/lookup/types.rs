@@ -96,16 +96,23 @@ pub(crate) struct WriterFamily(pub u128);
 ///
 /// ```compile_fail,E0616
 /// use ryo_symbols::lookup::types::FrozenDictionary;
-/// let _ = FrozenDictionary::default().0;
+/// let _ = FrozenDictionary::empty().0;
 /// ```
-#[derive(Debug, Default, Clone)]
+#[derive(Debug, Clone)]
 pub struct FrozenDictionary(pub(crate) Arc<SymbolSnapshot>, pub(crate) SnapshotId);
 
+impl FrozenDictionary {
+    /// Create an empty immutable dictionary with no assigned slots.
+    #[must_use]
+    pub fn empty() -> Self {
+        Self(Arc::new(SymbolSnapshot::Empty), SnapshotId::fresh())
+    }
+}
+
 /// A single immutable packed dictionary or a lookup index over shared packed segments.
-#[derive(Debug, Default)]
+#[derive(Debug)]
 pub(crate) enum SymbolSnapshot {
     /// A dictionary with no assigned slots.
-    #[default]
     Empty,
     /// A single packed spelling segment and its ordinary index.
     Packed(Arc<SymbolSlots>),
@@ -147,12 +154,24 @@ pub(crate) enum TailPublication {
 pub(crate) struct SpellingOffset(pub usize);
 
 /// Contiguous bytes in one mutable or frozen spelling buffer.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug)]
 pub(crate) struct PackedSpellings(pub Vec<u8>);
 
+impl PackedSpellings {
+    /// Create an empty spelling buffer.
+    pub(crate) const fn empty() -> Self {
+        Self(Vec::new())
+    }
+}
+
 /// Hash a spelling once and reuse the result for probing and insertion.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct SpellingHash(pub(crate) u64);
+
+impl SpellingHash {
+    /// Zero-valued spelling hash used before slot zero is populated.
+    pub const ZERO: Self = Self(0);
+}
 
 impl From<SpellingHash> for u64 {
     fn from(value: SpellingHash) -> Self {
@@ -171,6 +190,15 @@ pub(crate) struct WideLength(pub u32);
 /// Complete short spelling bits or its long spelling's packed byte address.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct SpellingBits(pub u64);
+
+/// Whether a spelling fits directly in an inline `SpellingBits` key.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum InlineSpelling {
+    /// Spelling up to eight bytes encoded directly in its bit key.
+    Inline(SpellingBits),
+    /// Spelling longer than eight bytes; compare against packed storage instead.
+    Overflow,
+}
 
 /// Local ID in a compact membership table.
 #[derive(Clone, Copy, Debug)]
@@ -244,30 +272,124 @@ pub(crate) struct SymbolSlots {
 }
 
 /// Membership representation of a frozen history, retained across worker changes.
-#[derive(Clone, Copy, Debug, Default)]
+#[derive(Clone, Copy, Debug)]
 pub(crate) enum HistoryCoverage {
     /// Every published ordinary spelling has a corresponding membership entry.
-    #[default]
     Indexed,
     /// A publisher retained the segments without building membership pages.
     Segments,
 }
 
+/// Protected membership root inherited from an earlier writer family.
+#[derive(Clone, Debug)]
+pub(crate) enum InheritedMembers {
+    /// No inherited common root precedes the local directory.
+    None,
+    /// Shared membership root from an earlier writer lineage.
+    Inherited(MembershipEdge),
+}
+
+/// Continuation ownership token for lock-free writes to the active leaf family.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum ActiveFamily {
+    /// Snapshot is forked or sealed; subsequent writes must start a new family.
+    Sealed,
+    /// Active continuing writer family allowed to fill empty leaf cells.
+    Owned(WriterFamily),
+}
+
+/// Link to an ungrouped recent spelling segment in the pending list.
+#[derive(Clone, Debug)]
+pub(crate) enum PendingLink {
+    /// No pending ungrouped segment.
+    Empty,
+    /// Next ungrouped segment in descending ID order.
+    Segment(Arc<PendingSegment>),
+}
+
+/// Link to a completed ID tree in the segment forest.
+#[derive(Clone, Debug)]
+pub(crate) enum SegmentForest {
+    /// No further completed ID trees.
+    Empty,
+    /// Head of the remaining ID forest in descending first-ID order.
+    Tree(Arc<SegmentList>),
+}
+
+/// Subtree links beneath a merged segment tree node.
+#[derive(Debug)]
+pub(crate) enum SegmentBranches {
+    /// Rank-0 leaf segment group with no child trees.
+    Leaf,
+    /// Merged pair of equally ranked left and right subtrees.
+    Merged(SegmentChildren),
+}
+
+/// Target page beneath a membership edge.
+#[derive(Clone, Debug)]
+pub(crate) enum EdgeTarget {
+    /// Empty subtree containing no ordinary entries.
+    Empty,
+    /// Shared radix page node reachable under the edge's visibility ceiling.
+    Node(Arc<PageNode>),
+}
+
+/// Older entry link in an immutable full-hash collision chain.
+pub(crate) enum CollisionLink {
+    /// Oldest entry in this collision chain.
+    End,
+    /// Preceding collision entry shared with earlier views.
+    Older(Arc<CollisionId>),
+}
+
+/// Borrowed writable suffix attached to a dictionary view.
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum BorrowedSuffix<'a> {
+    /// View reads only the immutable prefix.
+    None,
+    /// View includes a live writable suffix.
+    Live(&'a SymbolSlots),
+}
+
+/// Exclusive ID count carried by a live dictionary view.
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum ViewCount {
+    /// Derive count from the immutable prefix snapshot.
+    FromPrefix,
+    /// Live writable dictionary count.
+    Live(TextCount),
+}
+
 /// A snapshot's bounded membership roots and addressable spelling segments.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug)]
 pub struct FragmentHistory {
     /// A worker may read a snapshot published with a different index policy.
     pub(crate) coverage: HistoryCoverage,
     /// Local index; descendants share fully written nodes.
     pub(crate) members: MembershipEdge,
     /// Protected membership index inherited from another writer family.
-    pub(crate) common: Option<MembershipEdge>,
+    pub(crate) common: InheritedMembers,
     /// Identity shared only by the unique continuing writer.
-    pub(crate) family: Option<WriterFamily>,
+    pub(crate) family: ActiveFamily,
     /// Up to seven most recent parts waiting to form an ID tree.
-    pub(crate) pending: Option<Arc<PendingSegment>>,
+    pub(crate) pending: PendingLink,
     /// Completed ID trees in descending order of their first slot.
-    pub(crate) segments: Option<Arc<SegmentList>>,
+    pub(crate) segments: SegmentForest,
+}
+
+impl FragmentHistory {
+    /// Create an empty indexed history with no retained segments.
+    #[must_use]
+    pub const fn empty() -> Self {
+        Self {
+            coverage: HistoryCoverage::Indexed,
+            members: MembershipEdge::empty(),
+            common: InheritedMembers::None,
+            family: ActiveFamily::Sealed,
+            pending: PendingLink::Empty,
+            segments: SegmentForest::Empty,
+        }
+    }
 }
 
 /// A tree and the preceding disjoint trees in the retained ID forest.
@@ -276,7 +398,7 @@ pub(crate) struct SegmentList {
     /// Newest combined ID range in the list.
     pub tree: Arc<SegmentTree>,
     /// Older disjoint ranges.
-    pub next: Option<Arc<SegmentList>>,
+    pub next: SegmentForest,
 }
 
 /// Number of levels in a complete tree of packed segment groups.
@@ -302,7 +424,7 @@ pub(crate) struct SegmentTree {
     /// Number of joined levels below the group.
     pub rank: SegmentRank,
     /// Paired subtrees when a leaf group completed a merge.
-    pub children: Option<SegmentChildren>,
+    pub children: SegmentBranches,
 }
 
 /// Number of buffered spelling segments behind the current tail.
@@ -317,12 +439,17 @@ pub(crate) struct PendingSegment {
     /// Number of parts reachable from here.
     pub count: PendingCount,
     /// Next older ungrouped part.
-    pub older: Option<Arc<PendingSegment>>,
+    pub older: PendingLink,
 }
 
 /// Exclusive visibility limit for IDs in a shared page. Empty edges contain no IDs.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub struct VisibleSlots(pub(crate) u64);
+
+impl VisibleSlots {
+    /// Visibility limit permitting zero IDs.
+    pub const ZERO: Self = Self(0);
+}
 
 impl From<TextCount> for VisibleSlots {
     fn from(count: TextCount) -> Self {
@@ -337,12 +464,22 @@ impl From<VisibleSlots> for u64 {
 }
 
 /// A page and the exclusive membership bound visible through this snapshot.
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone)]
 pub(crate) struct MembershipEdge {
     /// Restrict descendants to IDs below this exclusive bound.
     pub ceiling: VisibleSlots,
     /// A missing node is an empty subtree.
-    pub node: Option<Arc<PageNode>>,
+    pub node: EdgeTarget,
+}
+
+impl MembershipEdge {
+    /// Create an empty edge with zero visibility ceiling.
+    pub(crate) const fn empty() -> Self {
+        Self {
+            ceiling: VisibleSlots::ZERO,
+            node: EdgeTarget::Empty,
+        }
+    }
 }
 
 /// Ordinary dictionary membership, including the cached complete hash.
@@ -405,7 +542,7 @@ pub(crate) struct CollisionId {
     /// Newest inserted ID. Packed segments can contribute IDs in any order.
     pub id: TextId,
     /// Older IDs shared with views that preceded this insertion.
-    pub older: Option<Arc<CollisionId>>,
+    pub older: CollisionLink,
     /// Only IDs below this exclusive end may be read through the older link.
     pub older_limit: VisibleSlots,
 }
@@ -416,7 +553,7 @@ pub struct DictionaryView<'a> {
     /// Immutable prefix, including a worker seed when present.
     pub(crate) prefix: &'a FrozenDictionary,
     /// Packed, writable suffix if any.
-    pub(crate) own: Option<&'a SymbolSlots>,
+    pub(crate) own: BorrowedSuffix<'a>,
     /// Exclusive ID limit when reading a live dictionary.
-    pub(crate) next: Option<TextCount>,
+    pub(crate) next: ViewCount,
 }

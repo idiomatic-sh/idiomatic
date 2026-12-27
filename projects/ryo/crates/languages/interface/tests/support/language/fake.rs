@@ -15,6 +15,8 @@ use crate::subject::connection::types::{
 use crate::subject::walk::concepts::walk_provider::interface::WalkProviderServicePort;
 use crate::subject::walk::concepts::walk_provider::interface::WalkServicePort;
 use instrumentation::Off;
+use ryo_language::Demand;
+use ryo_language::TextCarriage;
 use ryo_language::TreeReadServicePort as TreeRead;
 use ryo_language::connection::concepts::fillers::interface::NamedFills;
 use ryo_language::connection::concepts::fillers::types::NoSyntaxRenderer;
@@ -24,8 +26,6 @@ use ryo_language::{
     SyntaxAcceptance, TreeImpact,
 };
 use ryo_language::{FieldCode, FileColumns, FileSummary};
-use ryo_language::Demand;
-use ryo_language::TextCarriage;
 use ryo_relations::catalog::schema::{Function, FunctionRow};
 use ryo_relations::catalog::types::{Expansions, OptionalCapability, Relation};
 use ryo_relations::cells::interface::CellsServicePort as _;
@@ -124,7 +124,11 @@ impl Fillers for AllocatingLanguage {
     compact_methods! {
         fn function(&self,file: &mut Self::File<'_>, words: &mut Dictionary, demand: &Demand, rows: &mut impl Rows<FunctionRow>) -> Fill {
             let provider=FunctionFiller { instruments: Off };
-            ryo_language::connection::concepts::fill_dispatch::interface::FillDispatchServicePort::filled(&mut ryo_language::fills!(@bind &provider,rows), file, words, demand)
+            let mut bound = ryo_language::fills!(@bind &provider,rows);
+            match demand {
+                Demand::Columns(_) | Demand::Exists => ryo_language::connection::concepts::fill_dispatch::interface::FillDispatchServicePort::fill_all(&mut bound, file, words),
+                Demand::Key { .. } => ryo_language::connection::concepts::fill_dispatch::interface::FillDispatchServicePort::fill_for_key(&mut bound, file, words),
+            }
         }
         fn completeness(&self,_: &Self::File<'_>) -> FileCompleteness {
             FileCompleteness { syntax: SyntaxCompleteness::Complete, lexical: SyntaxCompleteness::Complete }

@@ -76,9 +76,10 @@ impl<'i, I: Instruments> QueryTokensServicePort<'i, QueryCursor<'i>, GrammarFaul
     }
 
     fn name_or_string(&self, input: &mut QueryCursor<'i>) -> Result<BareWord<'i>, GrammarFault> {
-        self.instruments.measure(PointName::from(module_path!()), || {
-            read_quoted(input).or_else(|_| read_word(input))
-        })
+        self.instruments
+            .measure(PointName::from(module_path!()), || {
+                read_quoted(input).or_else(|_| read_word(input))
+            })
     }
 
     fn quoted(&self, input: &mut QueryCursor<'i>) -> Result<BareWord<'i>, GrammarFault> {
@@ -103,9 +104,9 @@ impl<'i> From<&'i str> for QueryCursor<'i> {
 
 impl<'i> From<QueryCursor<'i>> for &'i str {
     fn from(cursor: QueryCursor<'i>) -> Self {
-        <&str>::from(cursor.original)
-            .get(usize::from(cursor.position)..)
-            .unwrap_or_default()
+        let raw: &'i str = cursor.original.into();
+        let pos: usize = cursor.position.into();
+        raw.get(pos..).unwrap_or_default()
     }
 }
 

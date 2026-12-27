@@ -93,10 +93,21 @@ impl<I: Instruments> LocateServicePort for LocateService<I> {
             usize::try_from(u32::from(*start)).unwrap_or(usize::MAX)
         });
         let prefix = source.get(start..offset).unwrap_or_default();
-        let column = if prefix.is_empty() {
-            0
+        let column = if prefix.is_ascii() {
+            prefix.len()
         } else {
-            String::from_utf8_lossy(prefix).chars().count()
+            let mut count = 0_usize;
+            for chunk in prefix.utf8_chunks() {
+                for &byte in chunk.valid().as_bytes() {
+                    if (byte & 0b1100_0000) != 0b1000_0000 {
+                        count += 1;
+                    }
+                }
+                if !chunk.invalid().is_empty() {
+                    count += 1;
+                }
+            }
+            count
         };
         Place::At {
             line: Line::from(u32::try_from(line).unwrap_or(u32::MAX).saturating_add(1)),

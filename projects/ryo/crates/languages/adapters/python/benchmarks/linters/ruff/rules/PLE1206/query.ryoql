@@ -3,15 +3,15 @@ match c: call {
         "logging.debug", "logging.info", "logging.warning", "logging.warn",
         "logging.error", "logging.critical", "logging.fatal", "logging.exception"
     ],
-    not exists contains outside(call) starred,
-    not exists contains outside(call) keyword,
-    contains outside(call) s: constant {
-        contains t: token string where t.excludes = "^(?i)(?:b|rb|br)",
-        parent element "call-arguments"
-    },
-    contains outside(call) last: except keyword {
-        not exists before except keyword,
-        parent element "call-arguments"
+    has element "call-arguments" {
+        not exists has starred,
+        not exists has keyword,
+        has s: constant {
+            contains t: token string where t.excludes = "^(?i)(?:b|rb|br)"
+        },
+        last has last: except keyword {
+            not exists before except keyword
+        }
     }
 } where s.field_index = 0
   and last.field_index >= 1
@@ -22,15 +22,15 @@ emit f suppress comments("PLE1206") from "python/ruff/noqa-directives";
 
 match c: call {
     func: f: name | attribute where f.qualified_name = "logging.log",
-    not exists contains outside(call) starred,
-    not exists contains outside(call) keyword,
-    contains outside(call) s: constant {
-        contains t: token string where t.excludes = "^(?i)(?:b|rb|br)",
-        parent element "call-arguments"
-    },
-    contains outside(call) last: except keyword {
-        not exists before except keyword,
-        parent element "call-arguments"
+    has element "call-arguments" {
+        not exists has starred,
+        not exists has keyword,
+        has s: constant {
+            contains t: token string where t.excludes = "^(?i)(?:b|rb|br)"
+        },
+        last has last: except keyword {
+            not exists before except keyword
+        }
     }
 } where s.field_index = 1
   and last.field_index >= 2
@@ -44,17 +44,17 @@ match c: call {
         value: recv: name,
         attr: ma: element identifier where ma.text in ["debug", "info", "warning", "warn", "error", "critical", "fatal", "exception"]
     },
-    not exists contains outside(call) starred,
-    not exists contains outside(call) keyword,
-    contains outside(call) s: constant {
-        contains t: token string where t.excludes = "^(?i)(?:b|rb|br)",
-        parent element "call-arguments"
-    },
-    contains outside(call) last: except keyword {
-        not exists before except keyword,
-        parent element "call-arguments"
+    has element "call-arguments" {
+        not exists has starred,
+        not exists has keyword,
+        has s: constant {
+            contains t: token string where t.excludes = "^(?i)(?:b|rb|br)"
+        },
+        last has last: except keyword {
+            not exists before except keyword
+        }
     }
-} where ((recv.static_name matches "(?i)^log") or (recv.static_name ends_with "_logger"))
+} where recv.static_name matches "(?:(?i)^log|_logger$)"
   and ((recv.binding_state = "unbound") or (recv.binding_kind != "import"))
   and s.field_index = 0
   and last.field_index >= 1
@@ -71,15 +71,15 @@ match c: call {
         },
         attr: ma: element identifier where ma.text in ["debug", "info", "warning", "warn", "error", "critical", "fatal", "exception"]
     },
-    not exists contains outside(call) starred,
-    not exists contains outside(call) keyword,
-    contains outside(call) s: constant {
-        contains t: token string where t.excludes = "^(?i)(?:b|rb|br)",
-        parent element "call-arguments"
-    },
-    contains outside(call) last: except keyword {
-        not exists before except keyword,
-        parent element "call-arguments"
+    has element "call-arguments" {
+        not exists has starred,
+        not exists has keyword,
+        has s: constant {
+            contains t: token string where t.excludes = "^(?i)(?:b|rb|br)"
+        },
+        last has last: except keyword {
+            not exists before except keyword
+        }
     }
 } where ((base.binding_state = "unbound") or (base.binding_kind != "import"))
   and s.field_index = 0
@@ -94,15 +94,15 @@ match c: call {
         value: call { func: gf: name | attribute where gf.qualified_name = "logging.getLogger" },
         attr: ma: element identifier where ma.text in ["debug", "info", "warning", "warn", "error", "critical", "fatal", "exception"]
     },
-    not exists contains outside(call) starred,
-    not exists contains outside(call) keyword,
-    contains outside(call) s: constant {
-        contains t: token string where t.excludes = "^(?i)(?:b|rb|br)",
-        parent element "call-arguments"
-    },
-    contains outside(call) last: except keyword {
-        not exists before except keyword,
-        parent element "call-arguments"
+    has element "call-arguments" {
+        not exists has starred,
+        not exists has keyword,
+        has s: constant {
+            contains t: token string where t.excludes = "^(?i)(?:b|rb|br)"
+        },
+        last has last: except keyword {
+            not exists before except keyword
+        }
     }
 } where s.field_index = 0
   and last.field_index >= 1

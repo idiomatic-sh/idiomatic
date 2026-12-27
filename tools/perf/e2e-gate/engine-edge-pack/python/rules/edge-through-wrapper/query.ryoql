@@ -1,0 +1,12 @@
+step wrap = subscript.value;
+step attr_wrap = attribute.value;
+
+match a: assign {
+    value: through(wrap)* r: name where r.static_name = "rare_wrapped_sym"
+};
+emit a;
+
+match c: call {
+    func: through(attr_wrap)* r: name where r.static_name = "rare_chain_root"
+};
+emit c;

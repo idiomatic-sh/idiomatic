@@ -1,20 +1,20 @@
-match fn: "function-def" | "async-function-def" {
-    args: arguments {
-        contains v: list | dict | set | "list-comp" | "dict-comp" | "set-comp" {
-            parent element "parameter-with-default"
+match v: list | dict | set | "list-comp" | "dict-comp" | "set-comp" {
+    parent element "parameter-with-default" {
+        parent arguments {
+            parent "function-def" | "async-function-def"
         }
     }
-} where fn.file excludes "\.pyi$";
+} where v.file excludes "\.pyi$";
 emit v suppress comments("B006") from "python/ruff/noqa-directives";
 
-match fn: "function-def" | "async-function-def" {
-    args: arguments {
-        contains v: call {
-            parent element "parameter-with-default",
-            func: f: name | attribute
+match v: call {
+    parent element "parameter-with-default" {
+        parent arguments {
+            parent "function-def" | "async-function-def"
         }
-    }
-} where fn.file excludes "\.pyi$"
+    },
+    func: f: name | attribute
+} where v.file excludes "\.pyi$"
   and f.qualified_name in [
       "builtins.list",
       "builtins.set",
@@ -145,8 +145,8 @@ match v: list | dict | set | "list-comp" | "dict-comp" | "set-comp" | call {
             value: u: name | attribute,
             slice: tuple {
                 count(elts: _) = 2,
-                elts: e0: constant | name | attribute,
-                elts: e1: constant | name | attribute
+                first elts: e0: constant | name | attribute,
+                last elts: e1: constant | name | attribute
             }
         }
     }

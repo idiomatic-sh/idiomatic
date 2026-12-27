@@ -1,16 +1,75 @@
 //! Node-local pure Elixir language facts (names, numbers, strings, purity, and expression keys).
 
-use super::super::constants::{
-    BIN_LOWER, BIN_UPPER, HEX_LOWER, HEX_UPPER, OCT_LOWER, OCT_UPPER,
-};
+use super::super::constants::{BIN_LOWER, BIN_UPPER, HEX_LOWER, HEX_UPPER, OCT_LOWER, OCT_UPPER};
 use super::super::schemas;
 use super::super::types::{ExFactMiss, ExGrammarTables, ExSourceText};
 use super::expr_key;
 use crate::domain::labels::types::Field;
+use core::fmt::Write as _;
 use ryo_language::connection::errors::WalkError;
 use ryo_language::walk::concepts::syntax_stream::schema::SyntaxValue;
-use ryo_language::{Flag, SyntaxProperty};
+use ryo_language::walk::concepts::syntax_tree_provider::interface::{
+    MultiValuedFields, ProviderCapabilities, RawNameNormalization, SyntaxPropertyMask,
+};
+use ryo_language::{FieldCode, Flag, SyntaxProperty};
+use std::borrow::Cow;
 use tree_sitter::Node as TsNode;
+
+/// Immutable capability contract for the Elixir `tree-sitter-elixir` adapter.
+pub(in super::super) fn capabilities() -> ProviderCapabilities {
+    let supported_properties = SyntaxPropertyMask::ALL
+        .without(SyntaxProperty::NumericSuffix)
+        .without(SyntaxProperty::NumericExact)
+        .without(SyntaxProperty::DecorationTarget)
+        .without(SyntaxProperty::DecorationArguments)
+        .without(SyntaxProperty::DecorationItem)
+        .without(SyntaxProperty::BindingTarget)
+        .without(SyntaxProperty::FlowReachable)
+        .without(SyntaxProperty::FlowImplicitReturn)
+        .without(SyntaxProperty::FlowPath)
+        .without(SyntaxProperty::PatternStatus)
+        .without(SyntaxProperty::PatternFlags)
+        .without(SyntaxProperty::PatternCharacter)
+        .without(SyntaxProperty::PatternClass)
+        .without(SyntaxProperty::PatternReference)
+        .without(SyntaxProperty::PatternSequence)
+        .without(SyntaxProperty::PatternIssue);
+    let mut multi_valued_fields = MultiValuedFields::EMPTY;
+    multi_valued_fields.insert(FieldCode::from(Field::Operand));
+    ProviderCapabilities {
+        supported_properties,
+        token_properties: supported_properties,
+        static_name_raw_bytes: RawNameNormalization::VerbatimOrBackslashEscaped,
+        multi_valued_fields,
+    }
+}
+
+/// Report whether `property` is supported by the Elixir `tree-sitter-elixir` adapter.
+pub(in super::super) const fn is_supported_property(property: SyntaxProperty) -> Flag {
+    if matches!(
+        property,
+        SyntaxProperty::NumericSuffix
+            | SyntaxProperty::NumericExact
+            | SyntaxProperty::DecorationTarget
+            | SyntaxProperty::DecorationArguments
+            | SyntaxProperty::DecorationItem
+            | SyntaxProperty::BindingTarget
+            | SyntaxProperty::FlowReachable
+            | SyntaxProperty::FlowImplicitReturn
+            | SyntaxProperty::FlowPath
+            | SyntaxProperty::PatternStatus
+            | SyntaxProperty::PatternFlags
+            | SyntaxProperty::PatternCharacter
+            | SyntaxProperty::PatternClass
+            | SyntaxProperty::PatternReference
+            | SyntaxProperty::PatternSequence
+            | SyntaxProperty::PatternIssue
+    ) {
+        Flag::Lowered
+    } else {
+        Flag::Raised
+    }
+}
 
 /// Resolve a node-local pure Elixir language fact directly from `TsNode`.
 pub(in super::super) fn node_fact(
@@ -36,16 +95,17 @@ pub(in super::super) fn node_fact(
             Ok(numeric_fact(node, source, tables, property).unwrap_or(SyntaxValue::Absent))
         }
         SyntaxProperty::ExpressionPure => {
-            Ok(expression_pure(node, source, tables).unwrap_or(SyntaxValue::Absent))
+            Ok(expr_key::expression_pure(node, source, tables).unwrap_or(SyntaxValue::Absent))
         }
         SyntaxProperty::ExpressionKey => {
             Ok(expr_key::expression_key(node, source, tables).unwrap_or(SyntaxValue::Absent))
         }
+        SyntaxProperty::RangeStart | SyntaxProperty::RangeEnd => {
+            Ok(range_fact(node, source, tables, property).unwrap_or(SyntaxValue::Absent))
+        }
         SyntaxProperty::QualifiedName
         | SyntaxProperty::NumericSuffix
         | SyntaxProperty::NumericExact
-        | SyntaxProperty::RangeStart
-        | SyntaxProperty::RangeEnd
         | SyntaxProperty::DecorationTarget
         | SyntaxProperty::DecorationArguments
         | SyntaxProperty::DecorationItem
@@ -119,7 +179,10 @@ fn decode_escape(raw: &str, out: &mut String) {
 /// Decode a quoted Elixir literal (`string`, `charlist`, `quoted_atom`, `quoted_keyword`, `sigil`).
 ///
 /// Returns `Err(ExFactMiss::Inapplicable)` when the literal contains dynamic `interpolation`.
-fn decode_quoted_children(node: TsNode<'_>, source: ExSourceText<'_>) -> Result<String, ExFactMiss> {
+fn decode_quoted_children(
+    node: TsNode<'_>,
+    source: ExSourceText<'_>,
+) -> Result<String, ExFactMiss> {
     let mut out = String::new();
     let mut cursor = node.walk();
     if cursor.goto_first_child() {
@@ -173,74 +236,116 @@ fn attribute_static_name<'ast>(
     }
 }
 
+/// Static identifier name borrowed from source text whenever no escape decoding is required.
+pub(in super::super) fn static_name_cow<'ast>(
+    mut node: TsNode<'_>,
+    source: ExSourceText<'ast>,
+    tables: &ExGrammarTables,
+) -> Result<Cow<'ast, str>, ExFactMiss> {
+    let text = loop {
+        match node.kind() {
+            "identifier"
+            | "alias"
+            | "operator_identifier"
+            | "boolean"
+            | "nil"
+            | "sigil_name"
+            | "sigil_modifiers" => break Cow::Borrowed(schemas::node_text(node, source)),
+            "atom" => {
+                let raw = schemas::node_text(node, source);
+                break Cow::Borrowed(raw.strip_prefix(':').unwrap_or(raw));
+            }
+            "keyword" => {
+                let raw = schemas::node_text(node, source).trim_end();
+                break Cow::Borrowed(raw.strip_suffix(':').unwrap_or(raw));
+            }
+            "quoted_atom" | "quoted_keyword" => {
+                break Cow::Owned(decode_quoted_children(node, source)?);
+            }
+            "dot" => {
+                let right_id = tables.ts_field_id_for(Field::Right);
+                node = node
+                    .child_by_field_id(right_id)
+                    .ok_or(ExFactMiss::Inapplicable)?;
+            }
+            "call" => {
+                let target_id = tables.ts_field_id_for(Field::Target);
+                node = node
+                    .child_by_field_id(target_id)
+                    .ok_or(ExFactMiss::Inapplicable)?;
+            }
+            "pair" => {
+                let key_id = tables.ts_field_id_for(Field::Key);
+                node = node
+                    .child_by_field_id(key_id)
+                    .ok_or(ExFactMiss::Inapplicable)?;
+            }
+            "sigil" => {
+                break Cow::Borrowed(sigil_name_text(node, source));
+            }
+            "unary_operator" => {
+                break Cow::Borrowed(attribute_static_name(node, source, tables)?);
+            }
+            _ => return Err(ExFactMiss::Inapplicable),
+        }
+    };
+    if text.is_empty() {
+        return Err(ExFactMiss::Inapplicable);
+    }
+    Ok(text)
+}
+
+/// Extract the `sigil_name` child text from a `sigil` node.
+fn sigil_name_text<'ast>(node: TsNode<'_>, source: ExSourceText<'ast>) -> &'ast str {
+    let mut cursor = node.walk();
+    if cursor.goto_first_child() {
+        loop {
+            let child = cursor.node();
+            if child.kind() == "sigil_name" {
+                return schemas::node_text(child, source);
+            }
+            if !cursor.goto_next_sibling() {
+                break;
+            }
+        }
+    }
+    ""
+}
+
+/// Raw string, charlist, quoted atom/keyword, or sigil slice borrowed directly from source text.
+pub(in super::super) fn string_raw_str<'ast>(
+    node: TsNode<'_>,
+    source: ExSourceText<'ast>,
+) -> Result<&'ast str, ExFactMiss> {
+    if !matches!(
+        node.kind(),
+        "string" | "charlist" | "quoted_atom" | "quoted_keyword" | "sigil"
+    ) {
+        return Err(ExFactMiss::Inapplicable);
+    }
+    Ok(schemas::node_text(node, source))
+}
+
+/// Numeric digits slice borrowed directly from source text.
+pub(in super::super) fn numeric_digits_str<'ast>(
+    node: TsNode<'_>,
+    source: ExSourceText<'ast>,
+) -> Result<&'ast str, ExFactMiss> {
+    if !matches!(node.kind(), "integer" | "float") {
+        return Err(ExFactMiss::Inapplicable);
+    }
+    Ok(schemas::node_text(node, source))
+}
+
 /// Static identifier name carried directly by an Elixir AST production.
 fn static_name(
     node: TsNode<'_>,
     source: ExSourceText<'_>,
     tables: &ExGrammarTables,
 ) -> Result<SyntaxValue, ExFactMiss> {
-    let text: String = match node.kind() {
-        "identifier"
-        | "alias"
-        | "operator_identifier"
-        | "boolean"
-        | "nil"
-        | "sigil_name"
-        | "sigil_modifiers" => schemas::node_text(node, source).to_owned(),
-        "atom" => {
-            let raw = schemas::node_text(node, source);
-            raw.strip_prefix(':').unwrap_or(raw).to_owned()
-        }
-        "keyword" => {
-            let raw = schemas::node_text(node, source).trim_end();
-            raw.strip_suffix(':').unwrap_or(raw).to_owned()
-        }
-        "quoted_atom" | "quoted_keyword" => decode_quoted_children(node, source)?,
-        "dot" => {
-            let right_id = tables.ts_field_id_for(Field::Right);
-            let right = node
-                .child_by_field_id(right_id)
-                .ok_or(ExFactMiss::Inapplicable)?;
-            return static_name(right, source, tables);
-        }
-        "call" => {
-            let target_id = tables.ts_field_id_for(Field::Target);
-            let target = node
-                .child_by_field_id(target_id)
-                .ok_or(ExFactMiss::Inapplicable)?;
-            return static_name(target, source, tables);
-        }
-        "pair" => {
-            let key_id = tables.ts_field_id_for(Field::Key);
-            let key = node
-                .child_by_field_id(key_id)
-                .ok_or(ExFactMiss::Inapplicable)?;
-            return static_name(key, source, tables);
-        }
-        "sigil" => {
-            let mut cursor = node.walk();
-            let mut found = String::new();
-            if cursor.goto_first_child() {
-                loop {
-                    let child = cursor.node();
-                    if child.kind() == "sigil_name" {
-                        found.push_str(schemas::node_text(child, source));
-                        break;
-                    }
-                    if !cursor.goto_next_sibling() {
-                        break;
-                    }
-                }
-            }
-            found
-        }
-        "unary_operator" => attribute_static_name(node, source, tables)?.to_owned(),
-        _ => return Err(ExFactMiss::Inapplicable),
-    };
-    if text.is_empty() {
-        return Err(ExFactMiss::Inapplicable);
-    }
-    Ok(SyntaxValue::Text(text.into()))
+    Ok(SyntaxValue::Text(
+        static_name_cow(node, source, tables)?.as_ref().into(),
+    ))
 }
 
 /// String, charlist, quoted atom/keyword, and sigil literal facts.
@@ -308,29 +413,56 @@ fn parse_elixir_int(raw: &str) -> Result<(u32, u128), ExFactMiss> {
     Ok((radix, val))
 }
 
+/// Sign of an Elixir numeric literal or unary signed expression.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum NumSign {
+    /// Positive or zero.
+    NonNegative,
+    /// Negated.
+    Negative,
+}
+
+impl NumSign {
+    /// Flip `NonNegative <-> Negative`.
+    const fn toggle(self) -> Self {
+        match self {
+            Self::NonNegative => Self::Negative,
+            Self::Negative => Self::NonNegative,
+        }
+    }
+}
+
 /// Encode an integer magnitude with sign into a lexicographically sortable key.
-fn encode_int_order(magnitude: u128, neg: Flag) -> SyntaxValue {
-    let (tag, bits) = if neg == Flag::Raised && magnitude > 0_u128 {
+fn encode_int_order(magnitude: u128, sign: NumSign) -> Result<SyntaxValue, ExFactMiss> {
+    let (tag, bits) = if sign == NumSign::Negative && magnitude > 0_u128 {
         ('0', !magnitude)
     } else {
         ('1', magnitude)
     };
-    SyntaxValue::Text(format!("i{tag}{bits:032x}").into())
+    let mut key = String::with_capacity(34_usize);
+    if write!(key, "i{tag}{bits:032x}").is_err() {
+        return Err(ExFactMiss::Overflow);
+    }
+    Ok(SyntaxValue::Text(key.into()))
 }
 
 /// Encode an `f64` with sign into a lexicographically sortable key.
-fn encode_float_order(val: f64, neg: Flag) -> Result<SyntaxValue, ExFactMiss> {
+fn encode_float_order(val: f64, sign: NumSign) -> Result<SyntaxValue, ExFactMiss> {
     if val.is_nan() {
         return Err(ExFactMiss::Inapplicable);
     }
-    let signed = if neg == Flag::Raised { -val } else { val };
+    let signed = if sign == NumSign::Negative { -val } else { val };
     let bits = signed.to_bits();
     let ordered = if (bits & (1_u64 << 63_u32)) != 0_u64 {
         !bits
     } else {
         bits ^ (1_u64 << 63_u32)
     };
-    Ok(SyntaxValue::Text(format!("f{ordered:016x}").into()))
+    let mut key = String::with_capacity(17_usize);
+    if write!(key, "f{ordered:016x}").is_err() {
+        return Err(ExFactMiss::Overflow);
+    }
+    Ok(SyntaxValue::Text(key.into()))
 }
 
 /// Compute `SyntaxProperty::NumericOrder` on integers, floats, and unary signed expressions.
@@ -339,7 +471,7 @@ fn numeric_order(
     source: ExSourceText<'_>,
     tables: &ExGrammarTables,
 ) -> Result<SyntaxValue, ExFactMiss> {
-    let mut neg = Flag::Lowered;
+    let mut sign = NumSign::NonNegative;
     let op_id = tables.ts_field_id_for(Field::Operator);
     let operand_id = tables.ts_field_id_for(Field::Operand);
     loop {
@@ -349,13 +481,7 @@ fn numeric_order(
                     .child_by_field_id(op_id)
                     .map(|child| schemas::node_text(child, source));
                 match op {
-                    Some("-") => {
-                        neg = if neg == Flag::Raised {
-                            Flag::Lowered
-                        } else {
-                            Flag::Raised
-                        };
-                    }
+                    Some("-") => sign = sign.toggle(),
                     Some("+") => {}
                     _ => return Err(ExFactMiss::Inapplicable),
                 }
@@ -367,7 +493,7 @@ fn numeric_order(
             }
             "integer" => {
                 let (_, val) = parse_elixir_int(schemas::node_text(node, source))?;
-                return Ok(encode_int_order(val, neg));
+                return encode_int_order(val, sign);
             }
             "float" => {
                 let clean: String = schemas::node_text(node, source)
@@ -377,7 +503,7 @@ fn numeric_order(
                 let Ok(parsed) = clean.parse::<f64>() else {
                     return Err(ExFactMiss::Inapplicable);
                 };
-                return encode_float_order(parsed, neg);
+                return encode_float_order(parsed, sign);
             }
             _ => return Err(ExFactMiss::Inapplicable),
         }
@@ -421,87 +547,156 @@ fn numeric_fact(
     Err(ExFactMiss::Inapplicable)
 }
 
-/// Check whether an Elixir expression subtree is syntactically side-effect-free.
-fn is_pure_node(node: TsNode<'_>, source: ExSourceText<'_>, tables: &ExGrammarTables) -> Flag {
-    match node.kind() {
-        "integer" | "float" | "char" | "boolean" | "nil" | "atom" | "alias" | "identifier"
-        | "keyword" | "quoted_content" | "escape_sequence" | "sigil_name" | "sigil_modifiers"
-        | "operator_identifier" => Flag::Raised,
-        "string" | "charlist" | "quoted_atom" | "quoted_keyword" | "sigil" | "list" | "tuple"
-        | "map" | "map_content" | "keywords" | "pair" | "bitstring" | "struct" | "block"
-        | "interpolation" => {
-            let mut cursor = node.walk();
-            if cursor.goto_first_child() {
-                loop {
-                    let child = cursor.node();
-                    if tables.is_ast(child.kind_id()) == Flag::Raised
-                        && is_pure_node(child, source, tables) == Flag::Lowered
-                    {
-                        return Flag::Lowered;
-                    }
-                    if !cursor.goto_next_sibling() {
-                        break;
-                    }
+/// Return the sole concrete AST child of a `block` node, or `Inapplicable` if 0 or >1 exist.
+fn single_block_child<'ast>(
+    node: TsNode<'ast>,
+    tables: &ExGrammarTables,
+) -> Result<TsNode<'ast>, ExFactMiss> {
+    let mut cursor = node.walk();
+    let mut child_count = 0_usize;
+    let mut only = node;
+    if cursor.goto_first_child() {
+        loop {
+            let child = cursor.node();
+            if tables.is_ast(child.kind_id()) == Flag::Raised {
+                child_count += 1_usize;
+                if child_count > 1_usize {
+                    return Err(ExFactMiss::Inapplicable);
                 }
+                only = child;
             }
-            Flag::Raised
-        }
-        "unary_operator" => {
-            let op_id = tables.ts_field_id_for(Field::Operator);
-            let operand_id = tables.ts_field_id_for(Field::Operand);
-            let Some(op_node) = node.child_by_field_id(op_id) else {
-                return Flag::Lowered;
-            };
-            let op = schemas::node_text(op_node, source);
-            if !matches!(op, "!" | "not" | "+" | "-" | "~~~" | "^" | "@") {
-                return Flag::Lowered;
-            }
-            if let Some(operand) = node.child_by_field_id(operand_id) {
-                is_pure_node(operand, source, tables)
-            } else {
-                Flag::Lowered
+            if !cursor.goto_next_sibling() {
+                break;
             }
         }
-        "binary_operator" => {
-            let op_id = tables.ts_field_id_for(Field::Operator);
+    }
+    if child_count != 1_usize {
+        return Err(ExFactMiss::Inapplicable);
+    }
+    Ok(only)
+}
+
+/// Unwrap single-expression parenthesized `block` nodes around an Elixir expression.
+fn unwrap_single_block<'ast>(
+    mut node: TsNode<'ast>,
+    tables: &ExGrammarTables,
+) -> Result<TsNode<'ast>, ExFactMiss> {
+    while node.kind() == "block" {
+        node = single_block_child(node, tables)?;
+    }
+    Ok(node)
+}
+
+/// Unwrap an Elixir range (`a..b`) or stepped range (`a..b//step`) to its `..` `binary_operator`.
+fn unwrap_range_node<'ast>(
+    node: TsNode<'ast>,
+    source: ExSourceText<'_>,
+    tables: &ExGrammarTables,
+) -> Result<TsNode<'ast>, ExFactMiss> {
+    let node = unwrap_single_block(node, tables)?;
+    if node.kind() != "binary_operator" {
+        return Err(ExFactMiss::Inapplicable);
+    }
+    let op_id = tables.ts_field_id_for(Field::Operator);
+    let op_node = node
+        .child_by_field_id(op_id)
+        .ok_or(ExFactMiss::Inapplicable)?;
+    match schemas::node_text(op_node, source) {
+        ".." => Ok(node),
+        "//" => {
             let left_id = tables.ts_field_id_for(Field::Left);
-            let right_id = tables.ts_field_id_for(Field::Right);
-            let Some(op_node) = node.child_by_field_id(op_id) else {
-                return Flag::Lowered;
-            };
-            let op = schemas::node_text(op_node, source);
-            if matches!(op, "=" | "<-" | "|>" | "when") {
-                return Flag::Lowered;
+            let left = node
+                .child_by_field_id(left_id)
+                .ok_or(ExFactMiss::Inapplicable)?;
+            let left = unwrap_single_block(left, tables)?;
+            if left.kind() != "binary_operator" {
+                return Err(ExFactMiss::Inapplicable);
             }
-            match (
-                node.child_by_field_id(left_id),
-                node.child_by_field_id(right_id),
-            ) {
-                (Some(left), Some(right)) => {
-                    if is_pure_node(left, source, tables) == Flag::Raised
-                        && is_pure_node(right, source, tables) == Flag::Raised
-                    {
-                        Flag::Raised
-                    } else {
-                        Flag::Lowered
-                    }
-                }
-                _ => Flag::Lowered,
+            let inner_op = left
+                .child_by_field_id(op_id)
+                .ok_or(ExFactMiss::Inapplicable)?;
+            if schemas::node_text(inner_op, source) == ".." {
+                Ok(left)
+            } else {
+                Err(ExFactMiss::Inapplicable)
             }
         }
-        _ => Flag::Lowered,
+        _ => Err(ExFactMiss::Inapplicable),
     }
 }
 
-/// Syntactic expression purity in Elixir (`1` for pure side-effect-free expressions, `0` otherwise).
-fn expression_pure(
+/// Parse an integer expression (optionally parenthesized or unary signed) into `i64`.
+fn signed_integer(
+    mut node: TsNode<'_>,
+    source: ExSourceText<'_>,
+    tables: &ExGrammarTables,
+) -> Result<i64, ExFactMiss> {
+    let mut neg = Flag::Lowered;
+    let op_id = tables.ts_field_id_for(Field::Operator);
+    let operand_id = tables.ts_field_id_for(Field::Operand);
+    loop {
+        node = unwrap_single_block(node, tables)?;
+        match node.kind() {
+            "unary_operator" => {
+                let op = node
+                    .child_by_field_id(op_id)
+                    .map(|child| schemas::node_text(child, source));
+                match op {
+                    Some("-") => {
+                        neg = if neg == Flag::Raised {
+                            Flag::Lowered
+                        } else {
+                            Flag::Raised
+                        };
+                    }
+                    Some("+") => {}
+                    _ => return Err(ExFactMiss::Inapplicable),
+                }
+                node = node
+                    .child_by_field_id(operand_id)
+                    .ok_or(ExFactMiss::Inapplicable)?;
+            }
+            "integer" => {
+                let (_, val) = parse_elixir_int(schemas::node_text(node, source))?;
+                let Ok(magnitude) = i128::try_from(val) else {
+                    return Err(ExFactMiss::Overflow);
+                };
+                let signed = if neg == Flag::Raised {
+                    -magnitude
+                } else {
+                    magnitude
+                };
+                let Ok(value) = i64::try_from(signed) else {
+                    return Err(ExFactMiss::Overflow);
+                };
+                return Ok(value);
+            }
+            _ => return Err(ExFactMiss::Inapplicable),
+        }
+    }
+}
+
+/// Extract inclusive integer bounds (`RangeStart`, `RangeEnd`) from Elixir integers and ranges.
+fn range_fact(
     node: TsNode<'_>,
     source: ExSourceText<'_>,
     tables: &ExGrammarTables,
+    property: SyntaxProperty,
 ) -> Result<SyntaxValue, ExFactMiss> {
-    if tables.is_ast(node.kind_id()) == Flag::Lowered {
+    let endpoint_field = if property == SyntaxProperty::RangeStart {
+        Field::Left
+    } else if property == SyntaxProperty::RangeEnd {
+        Field::Right
+    } else {
         return Err(ExFactMiss::Inapplicable);
-    }
-    let val = i64::from(is_pure_node(node, source, tables) == Flag::Raised);
-    Ok(SyntaxValue::Number(val.into()))
+    };
+    let bound = if let Ok(range_node) = unwrap_range_node(node, source, tables) {
+        let endpoint = range_node
+            .child_by_field_id(tables.ts_field_id_for(endpoint_field))
+            .ok_or(ExFactMiss::Inapplicable)?;
+        signed_integer(endpoint, source, tables)?
+    } else {
+        signed_integer(node, source, tables)?
+    };
+    Ok(SyntaxValue::Number(bound.into()))
 }

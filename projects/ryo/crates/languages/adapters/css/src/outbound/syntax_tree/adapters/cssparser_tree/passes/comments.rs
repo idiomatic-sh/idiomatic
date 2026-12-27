@@ -36,13 +36,7 @@ fn scan_comments(
             | Token::ParenthesisBlock
             | Token::SquareBracketBlock
             | Token::CurlyBracketBlock => {
-                let nested: Result<(), ParseError<()>> = parser.parse_nested_block(|inner| {
-                    scan_comments(inner, source, bom, out);
-                    Ok(())
-                });
-                match nested {
-                    Ok(()) | Err(_) => {}
-                }
+                scan_nested_comments(parser, source, bom, out);
             }
             Token::Ident(_)
             | Token::AtKeyword(_)
@@ -71,6 +65,22 @@ fn scan_comments(
             | Token::CloseSquareBracket
             | Token::CloseCurlyBracket => {}
         }
+    }
+}
+
+/// Enter one `cssparser` nested block (depth-capped by `cssparser::Parser`) to scan comments.
+fn scan_nested_comments(
+    parser: &mut Parser<'_>,
+    source: CssSource<'_>,
+    bom: Offset,
+    out: &mut Vec<RawComment>,
+) {
+    let nested: Result<(), ParseError<()>> = parser.parse_nested_block(|inner| {
+        scan_comments(inner, source, bom, out);
+        Ok(())
+    });
+    match nested {
+        Ok(()) | Err(_) => {}
     }
 }
 
@@ -125,25 +135,23 @@ pub(in super::super) fn logical_line_end(
         return offset;
     }
     let mut continued = Flag::Lowered;
-    loop {
-        while bytes
-            .get(cursor)
-            .is_some_and(|&ch| ch != b'\n' && ch != b'\r')
-        {
-            cursor += 1;
-        }
-        let has_backslash = cursor
-            .checked_sub(1)
-            .and_then(|prev| bytes.get(prev))
-            .is_some_and(|&ch| ch == b'\\');
-        if !has_backslash || cursor >= bytes.len() {
-            break;
-        }
-        continued = Flag::Raised;
-        if bytes.get(cursor) == Some(&b'\r') && bytes.get(cursor + 1) == Some(&b'\n') {
-            cursor += 2;
+    while let Some(&byte) = bytes.get(cursor) {
+        if byte == b'\n' || byte == b'\r' {
+            let has_backslash = cursor
+                .checked_sub(1_usize)
+                .and_then(|prev| bytes.get(prev))
+                .is_some_and(|&ch| ch == b'\\');
+            if !has_backslash {
+                break;
+            }
+            continued = Flag::Raised;
+            if byte == b'\r' && bytes.get(cursor.saturating_add(1_usize)) == Some(&b'\n') {
+                cursor = cursor.saturating_add(2_usize);
+            } else {
+                cursor = cursor.saturating_add(1_usize);
+            }
         } else {
-            cursor += 1;
+            cursor = cursor.saturating_add(1_usize);
         }
     }
     if continued == Flag::Raised {

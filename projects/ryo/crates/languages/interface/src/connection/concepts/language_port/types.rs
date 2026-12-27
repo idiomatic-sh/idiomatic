@@ -83,7 +83,7 @@ pub struct RefusedManifest {
 }
 
 /// Aggregated result of reading a repository's project across all linked languages.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ProjectAnswer {
     /// Individually refused manifests tagged with their authoring language.
     pub refused: Vec<RefusedManifest>,
@@ -93,4 +93,31 @@ pub struct ProjectAnswer {
     pub consulted: Vec<ProjectDependency>,
     /// Receipt echoing the observed candidate entries.
     pub observed_entries: Vec<EntryObservation>,
+}
+
+impl ProjectAnswer {
+    /// Create an empty project resolution answer.
+    #[must_use]
+    pub const fn empty() -> Self {
+        Self {
+            refused: Vec::new(),
+            unlisted: Vec::new(),
+            consulted: Vec::new(),
+            observed_entries: Vec::new(),
+        }
+    }
+}
+
+#[cfg(test)]
+mod project_answer_test {
+    use super::ProjectAnswer;
+
+    #[test]
+    fn empty_project_answer_starts_empty() {
+        let answer = ProjectAnswer::empty();
+        assert_eq!(answer.refused.len(), 0);
+        assert_eq!(answer.unlisted.len(), 0);
+        assert_eq!(answer.consulted.len(), 0);
+        assert_eq!(answer.observed_entries.len(), 0);
+    }
 }

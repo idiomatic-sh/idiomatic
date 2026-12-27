@@ -1,9 +1,9 @@
-match def_val: constant {
-    parent element "parameter-with-default",
-    after p: arg {
+match element "parameter-with-default" {
+    last has def_val: constant where def_val.text = "None",
+    first has p: arg {
         annotation: ann: name | attribute
     }
-} where def_val.text = "None"
+} where p.end < def_val.start
   and ann.qualified_name matches "^(?:builtins|typing|typing_extensions|collections|pathlib|datetime|re|os|sys|io|decimal|fractions|uuid|enum|functools|itertools|json|logging|math|random|socket|subprocess|threading|time|types|urllib)[.]"
   and ann.qualified_name not in [
       "typing.Optional", "typing_extensions.Optional",
@@ -13,14 +13,15 @@ match def_val: constant {
   ];
 emit ann suppress comments("RUF013") from "python/ruff/noqa-directives";
 
-match def_val: constant {
-    parent element "parameter-with-default",
-    after p: arg {
+match element "parameter-with-default" {
+    last has def_val: constant where def_val.text = "None",
+    first has p: arg {
         annotation: ann: subscript {
-            value: base: name | attribute
+            value: base: name | attribute,
+            not exists contains nc: constant where nc.text = "None"
         }
     }
-} where def_val.text = "None"
+} where p.end < def_val.start
   and base.qualified_name matches "^(?:builtins|typing|typing_extensions|collections|pathlib|datetime|re|os|sys|io|decimal|fractions|uuid|enum|functools|itertools|json|logging|math|random|socket|subprocess|threading|time|types|urllib)[.]"
   and base.qualified_name not in [
       "typing.Optional", "typing_extensions.Optional",
@@ -28,15 +29,15 @@ match def_val: constant {
   ];
 emit ann suppress comments("RUF013") from "python/ruff/noqa-directives";
 
-match def_val: constant {
-    parent element "parameter-with-default",
-    after p: arg {
+match element "parameter-with-default" {
+    last has def_val: constant where def_val.text = "None",
+    first has p: arg {
         annotation: subscript {
             value: base: name | attribute,
             slice: tuple { elts: ann: name | attribute }
         }
     }
-} where def_val.text = "None"
+} where p.end < def_val.start
   and base.qualified_name in ["typing.Annotated", "typing_extensions.Annotated"]
   and ann.field_index = 0
   and ann.qualified_name matches "^(?:builtins|typing|typing_extensions|collections|pathlib|datetime|re|os|sys|io|decimal|fractions|uuid|enum|functools|itertools|json|logging|math|random|socket|subprocess|threading|time|types|urllib)[.]"
@@ -48,9 +49,9 @@ match def_val: constant {
   ];
 emit ann suppress comments("RUF013") from "python/ruff/noqa-directives";
 
-match def_val: constant {
-    parent element "parameter-with-default",
-    after p: arg {
+match element "parameter-with-default" {
+    last has def_val: constant where def_val.text = "None",
+    first has p: arg {
         annotation: subscript {
             value: base: name | attribute,
             slice: tuple {
@@ -61,43 +62,45 @@ match def_val: constant {
             }
         }
     }
-} where def_val.text = "None"
+} where p.end < def_val.start
   and base.qualified_name in ["typing.Annotated", "typing_extensions.Annotated"]
   and base2.qualified_name in ["typing.Annotated", "typing_extensions.Annotated"]
   and ann.field_index = 0
   and ann.op = "|";
 emit ann suppress comments("RUF013") from "python/ruff/noqa-directives";
 
-match def_val: constant {
-    parent element "parameter-with-default",
-    after p: arg {
+match element "parameter-with-default" {
+    last has def_val: constant where def_val.text = "None",
+    first has p: arg {
         annotation: subscript {
             value: base: name | attribute,
             slice: tuple { elts: ann: "bin-op" }
         }
     }
-} where def_val.text = "None"
+} where p.end < def_val.start
   and base.qualified_name in ["typing.Annotated", "typing_extensions.Annotated"]
   and ann.field_index = 0
   and ann.op = "|";
 emit ann suppress comments("RUF013") from "python/ruff/noqa-directives";
 
-match def_val: constant {
-    parent element "parameter-with-default",
-    after p: arg {
-        annotation: ann: "bin-op"
+match element "parameter-with-default" {
+    last has def_val: constant where def_val.text = "None",
+    first has p: arg {
+        annotation: ann: "bin-op" {
+            not exists contains nc: constant where nc.text = "None"
+        }
     }
-} where def_val.text = "None" and ann.op = "|";
+} where p.end < def_val.start and ann.op = "|";
 emit ann suppress comments("RUF013") from "python/ruff/noqa-directives";
 
-match def_val: constant {
-    parent element "parameter-with-default",
-    after p: arg {
+match element "parameter-with-default" {
+    last has def_val: constant where def_val.text = "None",
+    first has p: arg {
         annotation: constant {
             has ann: name | attribute
         }
     }
-} where def_val.text = "None"
+} where p.end < def_val.start
   and ann.qualified_name matches "^(?:builtins|typing|typing_extensions|collections|pathlib|datetime|re|os|sys|io|decimal|fractions|uuid|enum|functools|itertools|json|logging|math|random|socket|subprocess|threading|time|types|urllib)[.]"
   and ann.qualified_name not in [
       "typing.Optional", "typing_extensions.Optional",
@@ -107,16 +110,17 @@ match def_val: constant {
   ];
 emit ann suppress comments("RUF013") from "python/ruff/noqa-directives";
 
-match def_val: constant {
-    parent element "parameter-with-default",
-    after p: arg {
+match element "parameter-with-default" {
+    last has def_val: constant where def_val.text = "None",
+    first has p: arg {
         annotation: constant {
             has ann: subscript {
-                value: base: name | attribute
+                value: base: name | attribute,
+                not exists contains nc: constant where nc.text = "None"
             }
         }
     }
-} where def_val.text = "None"
+} where p.end < def_val.start
   and base.qualified_name matches "^(?:builtins|typing|typing_extensions|collections|pathlib|datetime|re|os|sys|io|decimal|fractions|uuid|enum|functools|itertools|json|logging|math|random|socket|subprocess|threading|time|types|urllib)[.]"
   and base.qualified_name not in [
       "typing.Optional", "typing_extensions.Optional",
@@ -124,14 +128,16 @@ match def_val: constant {
   ];
 emit ann suppress comments("RUF013") from "python/ruff/noqa-directives";
 
-match def_val: constant {
-    parent element "parameter-with-default",
-    after p: arg {
+match element "parameter-with-default" {
+    last has def_val: constant where def_val.text = "None",
+    first has p: arg {
         annotation: constant {
-            has ann: "bin-op"
+            has ann: "bin-op" {
+                not exists contains nc: constant where nc.text = "None"
+            }
         }
     }
-} where def_val.text = "None" and ann.op = "|";
+} where p.end < def_val.start and ann.op = "|";
 emit ann suppress comments("RUF013") from "python/ruff/noqa-directives";
 
 match ann: subscript | "bin-op" {

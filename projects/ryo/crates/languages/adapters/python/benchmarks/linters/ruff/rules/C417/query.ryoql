@@ -88,20 +88,20 @@ match mc: call {
     func: f: name | attribute where f.qualified_name = "builtins.map",
     contains outside(call) lam: lambda {
         args: arguments { contains p: arg },
-        body: _ { contains lambda { contains r: name } },
+        body: _ { contains lambda { contains r: name where r.binding_id = p.binding_id } },
         parent element "call-arguments"
     }
-} where lam.field_index = 0 and r.binding_id = p.binding_id;
+} where lam.field_index = 0;
 exclude mc;
 
 match mc: call {
     func: f: name | attribute where f.qualified_name = "builtins.map",
     contains outside(call) lam: lambda {
         args: arguments { contains p: arg },
-        body: lambda { contains r: name },
+        body: lambda { contains r: name where r.binding_id = p.binding_id },
         parent element "call-arguments"
     }
-} where lam.field_index = 0 and r.binding_id = p.binding_id;
+} where lam.field_index = 0;
 exclude mc;
 
 match outer: call {
@@ -111,11 +111,11 @@ match outer: call {
         parent element "call-arguments",
         contains outside(call) lam: lambda {
             args: arguments { contains p: arg },
-            body: _ { contains lambda { contains r: name } },
+            body: _ { contains lambda { contains r: name where r.binding_id = p.binding_id } },
             parent element "call-arguments"
         }
     }
-} where lam.field_index = 0 and r.binding_id = p.binding_id;
+} where lam.field_index = 0;
 exclude outer;
 
 match outer: call {
@@ -125,11 +125,11 @@ match outer: call {
         parent element "call-arguments",
         contains outside(call) lam: lambda {
             args: arguments { contains p: arg },
-            body: lambda { contains r: name },
+            body: lambda { contains r: name where r.binding_id = p.binding_id },
             parent element "call-arguments"
         }
     }
-} where lam.field_index = 0 and r.binding_id = p.binding_id;
+} where lam.field_index = 0;
 exclude outer;
 
 match mc: call {

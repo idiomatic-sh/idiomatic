@@ -1,8 +1,9 @@
 //! Passive data types for post-structural evaluation, windowing, and comment directives.
 
+use crate::direct_match::schema::internal::{DirectBoundNode, SlotAncKinds};
 use crate::direct_match::schema::{
-    BoundSlot, ClauseId, CompiledCondition, DirectBoundNode, DirectHit, FileContext, NodeIdentity,
-    RuleOrdinal, SlotAncKinds, SourceBytes,
+    BoundSlot, ClauseId, CompiledCondition, DirectHit, FileContext, NodeIdentity, RuleOrdinal,
+    SourceBytes,
 };
 use compact_str::CompactString;
 use rustc_hash::{FxHashMap, FxHashSet};
@@ -36,7 +37,6 @@ pub(super) struct RenderedItem(pub(super) CompactString);
 
 /// Typed owned byte buffer for encoded tuple comparisons.
 #[repr(transparent)]
-#[derive(Default)]
 pub(super) struct TupleBuf(pub(super) Vec<u8>);
 
 /// Typed borrowed byte slice key for distinct regex match sets.
@@ -52,96 +52,143 @@ pub(super) struct DirectiveTarget<'a>(pub(super) &'a [u8]);
 /// Inclusive-start / exclusive-end span pair used for deduplication and suppression ranges.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub(super) struct EvalSpanKey {
+    /// Inclusive start byte offset.
     pub(super) start: Offset,
+    /// Exclusive end byte offset.
     pub(super) end: Offset,
 }
 
 /// Rule + structural identity key for earliest-span selection and exclusion matching.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(super) struct HitKey {
+    /// Rule ordinal owning the finding.
     pub(super) rule: RuleOrdinal,
+    /// Structural identity of the finding anchor.
     pub(super) id: NodeIdentity,
 }
 
 /// Combined exclusion key `(HitKey, EvalSpanKey)`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(super) struct ExcludedKey {
+    /// Rule and structural identity of the excluded finding.
     pub(super) hit: HitKey,
+    /// Span of the excluded finding.
     pub(super) span: EvalSpanKey,
 }
 
 /// Grouping key for window aggregates across surviving structural rows.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(super) struct WinKey {
+    /// Clause ordinal owning the grouped rows.
     pub(super) clause: ClauseId,
+    /// Structural identity of the group anchor.
     pub(super) id: NodeIdentity,
+    /// Byte span of the group anchor.
     pub(super) span: EvalSpanKey,
 }
 
 /// One published finding together with its matched structural anchor.
 #[derive(Clone, Copy, Debug)]
 pub(super) struct PublishedHit<N> {
+    /// Diagnostic hit payload.
     pub(super) hit: DirectHit,
+    /// Matched structural anchor for duplicate filtering.
     pub(super) anchor: DirectBoundNode<N>,
 }
 
 /// One comment-governed hit awaiting directive filtering.
 #[derive(Clone, Copy, Debug)]
 pub(super) struct GovernedHit<N> {
+    /// Candidate published finding.
     pub(super) published: PublishedHit<N>,
+    /// Clause ordinal that produced this finding.
     pub(super) clause: ClauseId,
 }
 
 /// One comment-directive audit request recorded during clause evaluation.
 #[derive(Clone, Copy, Debug)]
 pub(super) struct AuditRequest {
+    /// Rule ordinal that reports unused directives.
     pub(super) rule: RuleOrdinal,
+    /// Clause ordinal carrying the audit policy.
     pub(super) clause: ClauseId,
 }
 
 /// Whether a range-scoped directive suppresses overlapping hits or requires whole-span containment.
 #[derive(Clone, Copy, PartialEq, Eq)]
-pub(super) enum RangeMatchMode {
+pub(super) enum RangeSpanScope {
+    /// Suppress any hit overlapping the directive span.
     Overlap,
+    /// Suppress only hits fully contained inside the directive span.
     Contain,
 }
 
-/// One span suppression range paired with its matching mode.
+/// One span suppression range paired with its matching semantics.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) struct MarkedRange {
+    /// Byte span governed by this directive range.
     pub(super) span: EvalSpanKey,
-    pub(super) mode: RangeMatchMode,
+    /// Overlap or containment matching semantics.
+    pub(super) scope: RangeSpanScope,
 }
 
 /// Line and span suppression marks indexed from file comments.
-#[derive(Default)]
 pub(super) struct DirectiveMarks {
+    /// Zero-based line numbers suppressed by directives.
     pub(super) lines: FxHashSet<Count>,
+    /// Byte span ranges suppressed by directives.
     pub(super) ranges: Vec<MarkedRange>,
+}
+
+impl DirectiveMarks {
+    /// Creates an empty directive mark set.
+    pub(super) fn empty() -> Self {
+        Self {
+            lines: FxHashSet::default(),
+            ranges: Vec::new(),
+        }
+    }
 }
 
 /// Scope kind of one parsed comment directive for unused-directive auditing.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum DirectiveScope {
+    /// Applies to the entire file.
     File,
-    Lines { start: Count, end: Count },
+    /// Applies to an inclusive range of zero-based line numbers.
+    Lines {
+        /// First suppressed line index.
+        start: Count,
+        /// Last suppressed line index.
+        end: Count,
+    },
+    /// Applies to a byte-span range.
     Range(MarkedRange),
 }
 
 /// One listed code entry inside a parsed directive.
 pub(super) struct DirectiveCode<'a> {
+    /// Raw rule code bytes named in the directive.
     pub(super) name: DirectiveTarget<'a>,
+    /// Raised when this code suppressed at least one hit.
     pub(super) used: Flag,
+    /// Raised when this code appeared more than once in the same directive.
     pub(super) duplicate: Flag,
+    /// Raised when this code is eligible for unused-directive auditing.
     pub(super) auditable: Flag,
 }
 
 /// One parsed comment directive tracked during suppression auditing.
 pub(super) struct AuditedDirective<'a> {
+    /// Diagnostic span of the directive itself.
     pub(super) span: EvalSpanKey,
+    /// Scope covered by the directive.
     pub(super) scope: DirectiveScope,
+    /// Raised when the directive has no explicit code list.
     pub(super) blanket: Flag,
+    /// Raised when a blanket directive suppressed at least one hit.
     pub(super) blanket_used: Flag,
+    /// Explicit rule codes listed in the directive.
     pub(super) codes: Vec<DirectiveCode<'a>>,
 }
 
@@ -158,15 +205,21 @@ pub(super) enum StandaloneIndent<'a> {
 
 /// One open block-disable directive awaiting a matching enable or dedent boundary.
 pub(super) struct OpenDisable<'a> {
+    /// Listed rule-code targets opened by this disable directive.
     pub(super) key: Vec<DirectiveTarget<'a>>,
+    /// Implicit end offset from dedent or end of file.
     pub(super) implicit_end: Offset,
+    /// Index of the corresponding entry in the parsed directive vector.
     pub(super) audit_index: Count,
+    /// Raised for flat disable directives that ignore indentation nesting.
     pub(super) flat: Flag,
 }
 
 /// Lazily initialized per-file policy facts without interior mutability.
 pub(super) enum PolicyCache<F> {
+    /// Policy facts have not yet been prepared for this file.
     Empty,
+    /// Policy facts have been prepared and cached.
     Ready(F),
 }
 
@@ -181,63 +234,93 @@ pub(super) enum DisableIndent<'a> {
 
 /// Accumulated evaluation output for one file.
 pub(super) struct OutState<N, F> {
+    /// Unconditionally published findings awaiting deduplication.
     pub(super) published: Vec<PublishedHit<N>>,
+    /// Comment-governed findings awaiting directive filtering.
     pub(super) governed: Vec<GovernedHit<N>>,
+    /// Unused-directive audit requests recorded for this file.
     pub(super) audits: Vec<AuditRequest>,
+    /// Excluded `(HitKey, EvalSpanKey)` entries.
     pub(super) excluded: FxHashSet<ExcludedKey>,
+    /// Earliest observed span per `HitKey` for `MatchExtent::First`.
     pub(super) earliest: FxHashMap<HitKey, EvalSpanKey>,
+    /// Lazily populated byte offsets of line starts.
     pub(super) line_starts: Vec<Count>,
+    /// Lazily populated per-file policy suppression facts.
     pub(super) policy_facts: PolicyCache<F>,
 }
 
 /// Condition evaluation rejection reason.
 #[derive(Clone, Copy)]
 pub(super) enum EvalReject {
+    /// An operand or fact was absent or overflowed.
     Undefined,
+    /// Operands evaluated cleanly, but the predicate did not hold.
     Mismatch,
 }
 
 /// Evaluated scalar value in a `where` condition.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(super) enum Scalar<'a> {
+    /// Signed 64-bit integer scalar.
     Number(EvalInt),
+    /// Borrowed or owned byte slice scalar.
     Bytes(EvalBytes<'a>),
+    /// Structural expression comparison key.
     Expression(&'a ExpressionKey),
+    /// Canonical floating-point ordering key paired with precision metadata.
     Float(EvalFloatKey<'a>, &'a FloatPrecision),
 }
 
 /// Materialized semantic fact for one `(slot, property)` pair.
 #[derive(Clone)]
 pub(super) struct FactEntry {
+    /// Capture slot index.
     pub(super) slot: Count,
+    /// Materialized syntax property.
     pub(super) prop: SyntaxProperty,
+    /// Materialized property value.
     pub(super) val: SyntaxValue,
 }
 
 /// One surviving structural hit together with its materialized facts.
 pub(super) struct FactRow<N> {
+    /// Captured slot bindings for the hit.
     pub(super) bindings: Vec<BoundSlot<N>>,
+    /// Lazy syntax facts materialized for this row.
     pub(super) facts: Vec<FactEntry>,
+    /// Captured ancestor kinds per slot for `ancestor_count`.
     pub(super) anc_kinds: Vec<SlotAncKinds>,
 }
 
 /// Materialized operator token span for one `(slot, MatchProperty::Op)` read.
 #[derive(Clone, Copy)]
 pub(super) struct OpEntry {
+    /// Capture slot index.
     pub(super) slot: Count,
+    /// Source byte span of the node's operator token.
     pub(super) span: ByteSpan,
 }
 
 /// Borrowed context for evaluating a scalar `where` condition.
 pub(super) struct EvalCtx<'a, N> {
+    /// Bound capture slots for the candidate row.
     pub(super) bindings: &'a [BoundSlot<N>],
+    /// Raw file source bytes.
     pub(super) source: SourceBytes<'a>,
+    /// File path and attribute metadata.
     pub(super) file: FileContext<'a>,
+    /// Byte offsets of physical line starts when needed.
     pub(super) line_starts: &'a [Count],
+    /// Materialized lazy facts for the candidate row.
     pub(super) facts: &'a [FactEntry],
+    /// Materialized operator token spans for the candidate row.
     pub(super) ops: &'a [OpEntry],
+    /// Captured ancestor kinds per slot.
     pub(super) anc_kinds: &'a [SlotAncKinds],
+    /// Precomputed `ChildCount` results in expression traversal order.
     pub(super) child_counts: &'a [EvalInt],
+    /// Precomputed classic integer window aggregate for the condition.
     pub(super) window: Result<EvalInt, EvalReject>,
 }
 
@@ -252,29 +335,39 @@ pub(super) enum ProjectedHit<N> {
 /// Running maximum accumulator for `PriorMax` window series.
 #[derive(Clone, Copy)]
 pub(super) enum PriorBest {
+    /// No prior elements have been observed yet.
     Unset,
+    /// Maximum value seen strictly before the current element.
     Max(EvalInt),
 }
 
 /// Which end of a byte slice to strip.
 #[derive(Clone, Copy)]
 pub(super) enum AffixSide {
+    /// Strip from the leading prefix of the byte slice.
     Prefix,
+    /// Strip from the trailing suffix of the byte slice.
     Suffix,
 }
 
 /// Binary integer arithmetic operator.
 #[derive(Clone, Copy)]
 pub(super) enum ArithOp {
+    /// Checked addition.
     Add,
+    /// Checked subtraction.
     Sub,
 }
 
 /// Outcome of classifying one projected hit against extent and policy state.
 pub(super) enum RecordAction<'a, N> {
+    /// Finding was already recorded, excluded, or skipped.
     Done,
+    /// Finding requires policy-port suppression evaluation.
     CheckSuppress {
+        /// Policy request metadata from the clause.
         req: &'a PolicyRequest,
+        /// Candidate finding to publish if not suppressed.
         cand: PublishedHit<N>,
     },
 }
@@ -282,6 +375,8 @@ pub(super) enum RecordAction<'a, N> {
 /// Precomputed window aggregate bound to its owning condition.
 #[derive(Clone, Copy)]
 pub(super) struct WindowValue<'a> {
+    /// Condition referencing this window aggregate.
     pub(super) cond: &'a CompiledCondition,
+    /// Precomputed aggregate integer result.
     pub(super) value: Result<EvalInt, EvalReject>,
 }

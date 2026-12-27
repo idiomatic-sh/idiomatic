@@ -11,26 +11,24 @@ emit c suppress comments("FURB105") from "python/ruff/noqa-directives";
 
 match c: call {
     func: f: name | attribute where f.qualified_name = "builtins.print",
-    contains outside(call) kw: keyword {
-        arg: a: element identifier where a.text = "sep",
-        value: sv: except constant,
-        parent element "call-arguments"
-    },
-    contains outside(call) a2: except keyword {
-        parent element "call-arguments"
+    first has element "call-arguments" {
+        first has kw: keyword {
+            arg: a: element identifier where a.text = "sep",
+            value: sv: except constant
+        },
+        has a2: except keyword
     }
 } where a2.field_index = 1;
 exclude c;
 
 match c: call {
     func: f: name | attribute where f.qualified_name = "builtins.print",
-    contains outside(call) kw: keyword {
-        arg: a: element identifier where a.text = "sep",
-        value: sv: constant where sv.string_decoded != "",
-        parent element "call-arguments"
-    },
-    contains outside(call) a2: except keyword {
-        parent element "call-arguments"
+    first has element "call-arguments" {
+        first has kw: keyword {
+            arg: a: element identifier where a.text = "sep",
+            value: sv: constant where sv.string_decoded != ""
+        },
+        has a2: except keyword
     }
 } where a2.field_index = 1;
 exclude c;
@@ -39,12 +37,11 @@ match c: call {
     func: f: name | attribute where f.qualified_name = "builtins.print",
     not exists contains outside(call) ea: constant { parent element "call-arguments" } where ea.string_decoded = "",
     not exists contains outside(call) ej: "joined-str" { not exists values: _, parent element "call-arguments" },
-    contains outside(call) kw: keyword {
-        arg: a: element identifier where a.text = "sep",
-        parent element "call-arguments"
-    },
-    contains outside(call) a2: except keyword {
-        parent element "call-arguments"
+    first has element "call-arguments" {
+        first has kw: keyword {
+            arg: a: element identifier where a.text = "sep"
+        },
+        has a2: except keyword
     }
 } where a2.field_index = 1;
 exclude c;
@@ -83,15 +80,14 @@ match kw: keyword {
     arg: a: element identifier where a.text = "sep",
     value: sv: constant,
     parent element "call-arguments" {
+        not exists has keyword { not exists arg: _ },
+        first has arg: constant where arg.string_decoded = "",
+        has arg2: except keyword,
         parent c: call {
-            func: f: name | attribute where f.qualified_name = "builtins.print",
-            not exists contains outside(call) keyword { not exists arg: _ },
-            contains outside(call) arg: constant { parent element "call-arguments" },
-            contains outside(call) arg2: except keyword { parent element "call-arguments" }
+            func: f: name | attribute where f.qualified_name = "builtins.print"
         }
     }
 } where sv.string_decoded = ""
-  and arg.string_decoded = ""
   and arg2.field_index = 1;
 emit c suppress comments("FURB105") from "python/ruff/noqa-directives";
 
@@ -99,11 +95,11 @@ match kw: keyword {
     arg: a: element identifier where a.text = "sep",
     value: sv: constant,
     parent element "call-arguments" {
+        not exists has keyword { not exists arg: _ },
+        first has arg: "joined-str" { not exists values: _ },
+        has arg2: except keyword,
         parent c: call {
-            func: f: name | attribute where f.qualified_name = "builtins.print",
-            not exists contains outside(call) keyword { not exists arg: _ },
-            contains outside(call) arg: "joined-str" { not exists values: _, parent element "call-arguments" },
-            contains outside(call) arg2: except keyword { parent element "call-arguments" }
+            func: f: name | attribute where f.qualified_name = "builtins.print"
         }
     }
 } where sv.string_decoded = ""

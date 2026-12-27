@@ -65,7 +65,7 @@ match for {
         has args: element "call-arguments" where args.text = "()"
     },
     has rp: token rpar,
-    has col: token colon,
+    first has col: token colon,
     body: b0: _
 } where b0.field_index = 0 and a.static_name = "keys" and rp.start >= c.end and rp.end <= col.start and col.end <= b0.start and between(rp, col) excludes "\)";
 emit span(tgt, rp) suppress comments("SIM118") from "python/ruff/noqa-directives";
@@ -77,7 +77,7 @@ match for {
         has args: element "call-arguments" where args.text = "()"
     },
     has rp: token rpar,
-    has col: token colon,
+    first has col: token colon,
     body: b0: _
 } where b0.field_index = 0 and a.static_name = "keys" and r.static_name != "self" and rp.start >= c.end and rp.end <= col.start and col.end <= b0.start and between(rp, col) excludes "\)";
 emit span(tgt, rp) suppress comments("SIM118") from "python/ruff/noqa-directives";

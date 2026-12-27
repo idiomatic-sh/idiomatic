@@ -5,7 +5,10 @@ use crate::cases::{self, Case, CaseName, Expect, Word};
 use crate::resources::query::run::types::{
     BatchBytes, BatchPath, ProfileRecording, RunRequest, SourceFile,
 };
-use ryo_query::inbound::use_cases::query::types::QueryRequest;
+use ryo_query::inbound::use_cases::query::types::{
+    BatchBytes as CoreBatchBytes, BatchPath as CoreBatchPath,
+    ProfileRecording as CoreProfileRecording, QueryRequest, SourceFile as CoreSourceFile,
+};
 
 /// Wire input type tested by `CASES`.
 type Input = RunRequest;
@@ -50,11 +53,11 @@ fn valid_request() -> Input {
 /// Expected validated `QueryRequest`.
 fn expected_query_request() -> Value {
     QueryRequest {
-        files: vec![SourceFile {
-            path: BatchPath(String::from("sample.txt")),
-            source: BatchBytes(b"body".to_vec()),
+        files: vec![CoreSourceFile {
+            path: CoreBatchPath(String::from("sample.txt")),
+            source: CoreBatchBytes(b"body".to_vec()),
         }],
-        recording: ProfileRecording::Off,
+        recording: CoreProfileRecording::Off,
     }
 }
 
@@ -100,12 +103,18 @@ fn succeeds() {
 #[test]
 fn refuses() {
     cases::run(CASES, Word::Refuses, subject);
-    assert!(matches!(
-        subject(empty_request()),
-        Err(RunRequestSchemaError::EmptyFiles)
-    ));
-    assert!(matches!(
-        subject(blank_path_request()),
-        Err(RunRequestSchemaError::BlankPath)
-    ));
+    assert!(
+        matches!(
+            subject(empty_request()),
+            Err(RunRequestSchemaError::EmptyFiles)
+        ),
+        "empty batch must be refused"
+    );
+    assert!(
+        matches!(
+            subject(blank_path_request()),
+            Err(RunRequestSchemaError::BlankPath)
+        ),
+        "blank path must be refused"
+    );
 }

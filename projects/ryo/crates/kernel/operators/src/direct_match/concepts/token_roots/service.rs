@@ -1,95 +1,178 @@
 //! Profiled `TokenRootsServicePort` implementation.
 
 use super::interface::{
-    TokenRootHit, TokenRootInput, TokenRootsServicePort, TokenRootsSessionServicePort,
+    FlatTokenInput, TokenRootHit, TokenRootInput, TokenRootsServicePort,
+    TokenRootsSessionServicePort,
 };
 use crate::direct_match::concepts::screener::types::ActiveScreenView;
-use crate::direct_match::concepts::vm_ir::schema::{ClauseFastGate, CompiledNeedle, RequiredNeedle};
-use crate::direct_match::schema::{
-    ClauseId, DirectProgram, FG_HAS_FIRST_BYTE, FG_HAS_MAX_END, FG_HAS_NEEDLES, SourceBytes,
-    TokenRootPattern, TokenRootPresence,
+use crate::direct_match::concepts::vm_ir::fused::{
+    LiveChunkList, OwnerKindQuery, dispatch_fused_bucket, resolve_bucket_line_query,
 };
+use crate::direct_match::concepts::vm_ir::schema::{
+    ClauseFastGate, CompiledNeedle, CompiledRegex, RequiredNeedle,
+};
+use crate::direct_match::concepts::vm_ir::trie::{FusedBucket, FusedRegexChunk};
+use crate::direct_match::schema::internal::{
+    FG_HAS_FIRST_BYTE, FG_HAS_MAX_END, FG_HAS_NEEDLES, TokenRootMeta, TokenRootPresence,
+};
+use crate::direct_match::schema::{ClauseId, DirectProgram, SourceBytes};
 use crate::direct_walk::schema::AncestorFrame;
 use instrumentation::{Instruments, PointName};
 use ryo_language::connection::errors::WalkError;
 use ryo_language::walk::concepts::syntax_tree::interface::SyntaxTreeServicePort;
 use ryo_language::walk::concepts::syntax_tree::schema::SyntaxToken;
-use ryo_language::{ByteSpan, Count, Flag};
+use ryo_language::{ByteSpan, Count, Flag, KindBits, Offset};
 
+/// Test whether an ASCII byte is present in a 128-bit ASCII bitset.
 #[inline]
-fn slice_span(src: SourceBytes<'_>, sp: ByteSpan) -> Result<SourceBytes<'_>, WalkError> {
-    let lo = usize::try_from(sp.start.0).map_err(|_| WalkError::Library)?;
-    let hi = usize::try_from(sp.end.0).map_err(|_| WalkError::Library)?;
+fn ascii_mask_contains(mask: &[u64; 2], byte: u8) -> Flag {
+    if byte < 128 {
+        let word_idx = usize::from(byte >> 6_u8);
+        if let Some(&word) = mask.get(word_idx)
+            && (word & (1_u64 << (byte & 63_u8))) != 0
+        {
+            return Flag::Raised;
+        }
+    }
+    Flag::Lowered
+}
+
+/// Slice a byte span out of `src`, returning `WalkError::Library` if out of bounds.
+#[inline]
+fn slice_span(src: SourceBytes<'_>, span: ByteSpan) -> Result<SourceBytes<'_>, WalkError> {
+    let Ok(lo) = usize::try_from(span.start.0) else {
+        return Err(WalkError::Library);
+    };
+    let Ok(hi) = usize::try_from(span.end.0) else {
+        return Err(WalkError::Library);
+    };
     src.0.get(lo..hi).map(SourceBytes).ok_or(WalkError::Library)
 }
 
+/// Test whether a compiled literal needle appears in `hay`.
 #[inline]
 fn needle_is_in(needle: &CompiledNeedle, hay: SourceBytes<'_>) -> Flag {
     let matched = match needle {
         CompiledNeedle::Empty => true,
-        CompiledNeedle::Byte(b) => memchr::memchr(*b, hay.0).is_some(),
+        CompiledNeedle::Byte(byte) => memchr::memchr(*byte, hay.0).is_some(),
         CompiledNeedle::NonAscii => !hay.0.is_ascii(),
-        CompiledNeedle::Finder(_, f) => f.find(hay.0).is_some(),
+        CompiledNeedle::Finder(_, finder) => finder.is_match(hay.0) == Flag::Raised,
     };
     if matched { Flag::Raised } else { Flag::Lowered }
 }
 
+/// Maximum retained capacity of `scratch_tokens` across files on a worker.
+const SCRATCH_TOKENS_RETAIN_CAP: usize = 256;
+
+/// Test whether any compiled literal pattern in a disjunction appears in `hay`.
+#[inline]
+fn any_needle_matches(patterns: &[CompiledNeedle], hay: SourceBytes<'_>) -> Flag {
+    if patterns
+        .iter()
+        .any(|pattern| needle_is_in(pattern, hay) == Flag::Raised)
+    {
+        Flag::Raised
+    } else {
+        Flag::Lowered
+    }
+}
+
+/// Test whether every required needle disjunction is satisfied by `hay`.
 #[inline]
 fn needles_ok(needles: &[RequiredNeedle], hay: SourceBytes<'_>) -> Flag {
-    for RequiredNeedle::AnyOf(ps) in needles {
-        if !ps.iter().any(|p| needle_is_in(p, hay) == Flag::Raised) {
+    for RequiredNeedle::AnyOf(patterns) in needles {
+        if any_needle_matches(patterns, hay) == Flag::Lowered {
             return Flag::Lowered;
         }
     }
     Flag::Raised
 }
 
-fn may_match(
-    program: &DirectProgram,
-    active: ActiveScreenView<'_>,
-    nbytes: SourceBytes<'_>,
-) -> Flag {
-    for &cid in active.active_token_roots {
-        let c = &program.clauses[cid.0];
-        let g = program.fast_gates[cid.0];
-        if nbytes.0.len() < usize::from(g.min_len) {
-            continue;
+/// Evaluate a compiled token regex against `hay`.
+#[inline]
+fn token_regex_matches(regex: &CompiledRegex, hay: SourceBytes<'_>) -> Flag {
+    let matched = match regex {
+        CompiledRegex::StartsWith(prefix) => hay.0.starts_with(prefix),
+        CompiledRegex::EndsWith(suffix) => hay.0.ends_with(suffix),
+        CompiledRegex::ExactOneOf(set) => set.iter().any(|word| word.as_ref() == hay.0),
+        CompiledRegex::SingleByteClass(mask) => {
+            hay.0.len() == 1
+                && hay
+                    .0
+                    .first()
+                    .is_some_and(|&byte| ascii_mask_contains(mask, byte) == Flag::Raised)
         }
-        if g.needle_a != 0 {
-            let found = if g.needle_b != 0 {
-                memchr::memchr2(g.needle_a, g.needle_b, nbytes.0).is_some()
+        CompiledRegex::PrefixAsciiClass(detail) => {
+            hay.0.starts_with(&detail.prefix)
+                && hay.0.len() >= detail.prefix.len() + usize::from(detail.min_rep)
+                && hay.0.get(detail.prefix.len()..).is_some_and(|tail| {
+                    tail.iter()
+                        .all(|&byte| ascii_mask_contains(&detail.class, byte) == Flag::Raised)
+                })
+        }
+        CompiledRegex::AnyAsciiOrWords(detail) => {
+            hay.0
+                .iter()
+                .any(|&byte| ascii_mask_contains(&detail.mask, byte) == Flag::Raised)
+                || detail
+                    .words
+                    .iter()
+                    .any(|word| memchr::memmem::find(hay.0, word).is_some())
+        }
+        CompiledRegex::StartsWithOneOf(detail) => {
+            if hay.0.len() < detail.min_len {
+                false
+            } else if detail.has_first_byte == Flag::Raised
+                && let Some(&byte) = hay.0.first()
+                && ascii_mask_contains(&detail.first_byte, byte) == Flag::Lowered
+            {
+                false
             } else {
-                memchr::memchr(g.needle_a, nbytes.0).is_some()
-            };
-            if !found {
-                continue;
+                detail
+                    .prefixes
+                    .iter()
+                    .any(|prefix| hay.0.starts_with(prefix))
             }
         }
-        if !c.root_needles.is_empty() {
-            if needles_ok(&c.root_needles, nbytes) == Flag::Raised {
-                return Flag::Raised;
+        CompiledRegex::Full(detail) => {
+            if hay.0.len() < detail.min_len {
+                false
+            } else if detail.has_first_byte == Flag::Raised
+                && let Some(&byte) = hay.0.first()
+                && ascii_mask_contains(&detail.first_byte, byte) == Flag::Lowered
+            {
+                false
+            } else {
+                detail.regex.is_match(hay.0) == Flag::Raised
             }
-            continue;
         }
-        if let TokenRootPresence::Token(tr) = &c.token_root
-            && let TokenRootPattern::Unanchored(re) = &tr.unanchored_regex
-        {
-            if re.is_match(nbytes.0) {
-                return Flag::Raised;
-            }
-            continue;
-        }
-        return Flag::Raised;
-    }
-    Flag::Lowered
+    };
+    if matched { Flag::Raised } else { Flag::Lowered }
 }
 
+/// Test whether `start` is preceded only by horizontal whitespace back to the start of its line.
+#[inline]
+fn is_line_head(source: SourceBytes<'_>, start: Offset) -> Flag {
+    let idx = usize::try_from(start.0).unwrap_or(0);
+    for &byte in source.0.get(..idx).unwrap_or_default().iter().rev() {
+        if byte == b'\n' || byte == b'\r' {
+            return Flag::Raised;
+        }
+        if byte != b' ' && byte != b'\t' && byte != 0x0c {
+            return Flag::Lowered;
+        }
+    }
+    Flag::Raised
+}
+
+/// Run fast-gate and token-root checks for a single candidate clause on `tok`.
 #[inline]
 fn admit_token_gate(
     program: &DirectProgram,
     cid: ClauseId,
     gate: ClauseFastGate,
     tok: SyntaxToken,
+    source: SourceBytes<'_>,
     tbytes: SourceBytes<'_>,
 ) -> Flag {
     if tbytes.0.len() < usize::from(gate.min_len) {
@@ -108,26 +191,49 @@ fn admit_token_gate(
             return Flag::Lowered;
         }
     }
-    let c = &program.clauses[cid.0];
+    let Some(clause) = program.body.clauses.get(cid.0) else {
+        return Flag::Lowered;
+    };
     if (gate.flags & FG_HAS_FIRST_BYTE) != 0
-        && let Some(&b) = tbytes.0.first()
-        && b < 128
-        && (c.first_byte[usize::from(b >> 6)] & (1_u64 << (b & 63))) == 0
+        && let Some(&byte) = tbytes.0.first()
+        && byte < 128
+        && ascii_mask_contains(&clause.first_byte, byte) == Flag::Lowered
     {
         return Flag::Lowered;
     }
-    if (gate.flags & FG_HAS_NEEDLES) != 0 && needles_ok(&c.root_needles, tbytes) == Flag::Lowered {
+    if (gate.flags & FG_HAS_NEEDLES) != 0
+        && needles_ok(&clause.root_needles, tbytes) == Flag::Lowered
+    {
         return Flag::Lowered;
+    }
+    if let TokenRootPresence::Token(meta) = &clause.token_root {
+        if meta.require_line_head == Flag::Raised
+            && is_line_head(source, tok.span.start) == Flag::Lowered
+        {
+            return Flag::Lowered;
+        }
+        if !meta.root_matches.is_empty()
+            && !meta
+                .root_matches
+                .iter()
+                .all(|regex| token_regex_matches(regex, tbytes) == Flag::Raised)
+        {
+            return Flag::Lowered;
+        }
     }
     Flag::Raised
 }
 
+/// Stateful token-root evaluator holding reusable scratch buffers and instrumentation.
 pub(super) struct TokenRootsService<I> {
+    /// Performance instrumentation recorder.
     instruments: I,
+    /// Reusable buffer for per-node or per-file syntax tokens.
     scratch_tokens: Vec<SyntaxToken>,
 }
 
 impl<I: Instruments> TokenRootsService<I> {
+    /// Construct a new token-roots service bound to `instruments`.
     pub(super) fn new(instruments: I) -> Self {
         Self {
             instruments,
@@ -141,25 +247,18 @@ impl<I: Instruments> TokenRootsServicePort for TokenRootsService<I> {
         = TokenRootsReader<'a, Self, T>
     where
         Self: 'a;
-
-    #[inline]
-    fn subtree_may_match(
-        &self,
-        program: &DirectProgram,
-        active: ActiveScreenView<'_>,
-        nbytes: SourceBytes<'_>,
-    ) -> Flag {
-        may_match(program, active, nbytes)
-    }
 }
 
 /// Per-file token-root reader borrowing the owning token-roots service and one live syntax tree.
 pub(super) struct TokenRootsReader<'a, Owner, T> {
+    /// Mutable borrow of the owning token-roots service.
     owner: &'a mut Owner,
+    /// Borrow of the live native syntax tree.
     tree: &'a T,
 }
 
 impl<'a, Owner, T> TokenRootsReader<'a, Owner, T> {
+    /// Bind a token-roots service and syntax tree for one file walk.
     #[inline]
     pub(super) fn with(owner: &'a mut Owner, tree: &'a T) -> Self {
         Self { owner, tree }
@@ -171,6 +270,169 @@ impl<'a, Owner, T> From<(&'a mut Owner, &'a T)> for TokenRootsReader<'a, Owner, 
     fn from((owner, tree): (&'a mut Owner, &'a T)) -> Self {
         Self::with(owner, tree)
     }
+}
+
+/// Check whether a token-root clause's owner and ancestor-kind requirements hold.
+#[inline]
+fn token_owner_context_matches<Node>(
+    meta: &TokenRootMeta,
+    owner_kind: KindBits,
+    ancestors: &[AncestorFrame<Node>],
+) -> Flag {
+    if meta.has_owner_kinds == Flag::Raised && meta.owner_kinds[owner_kind] == Flag::Lowered {
+        return Flag::Lowered;
+    }
+    if meta.has_req_anc == Flag::Raised
+        && meta.req_anc_kinds[owner_kind] == Flag::Lowered
+        && !ancestors
+            .iter()
+            .any(|anc| meta.req_anc_kinds[anc.kind] == Flag::Raised)
+    {
+        return Flag::Lowered;
+    }
+    if meta.has_req_proper_anc == Flag::Raised
+        && !ancestors
+            .iter()
+            .any(|anc| meta.req_proper_anc_kinds[anc.kind] == Flag::Raised)
+    {
+        return Flag::Lowered;
+    }
+    Flag::Raised
+}
+
+/// Test whether any clause inside `chunk` is admitted by `active`.
+#[inline]
+fn chunk_is_live(chunk: &FusedRegexChunk, active: ActiveScreenView<'_>) -> Flag {
+    if chunk
+        .clauses
+        .iter()
+        .any(|cid| active.admitted.get(cid.0) == Some(&Flag::Raised))
+    {
+        Flag::Raised
+    } else {
+        Flag::Lowered
+    }
+}
+
+/// Collect live regex chunk indices for `bucket` under `active`.
+#[inline]
+fn collect_live_bucket_chunks(
+    bucket: &FusedBucket,
+    active: ActiveScreenView<'_>,
+    out: &mut Vec<usize>,
+) {
+    for (ci, chunk) in bucket.regex_chunks.iter().enumerate() {
+        if chunk_is_live(chunk, active) == Flag::Raised {
+            out.push(ci);
+        }
+    }
+}
+
+/// Context shared when evaluating flat-scope token buckets for a single token.
+struct FlatEvalCtx<'a, Node> {
+    /// Active screen view for the current file.
+    active: ActiveScreenView<'a>,
+    /// Compiled direct-match program.
+    program: &'a DirectProgram,
+    /// Full source bytes of the file.
+    source: SourceBytes<'a>,
+    /// Root owner frame attached to flat token hits.
+    root_owner: AncestorFrame<Node>,
+    /// Current token under evaluation.
+    tok: SyntaxToken,
+    /// Token source byte slice.
+    tbytes: SourceBytes<'a>,
+}
+
+/// Check a single flat-scope clause against `ctx` and push a hit if admitted.
+#[inline]
+fn check_flat_clause<Node>(
+    ctx: &FlatEvalCtx<'_, Node>,
+    cid: ClauseId,
+    out: &mut Vec<TokenRootHit<Node>>,
+) where
+    Node: Copy,
+{
+    if ctx.active.admitted.get(cid.0) != Some(&Flag::Raised) {
+        return;
+    }
+    let Some(&gate) = ctx.program.body.fast_gates.get(cid.0) else {
+        return;
+    };
+    if admit_token_gate(ctx.program, cid, gate, ctx.tok, ctx.source, ctx.tbytes) == Flag::Lowered {
+        return;
+    }
+    out.push(TokenRootHit {
+        cid,
+        owner: ctx.root_owner,
+        token: ctx.tok,
+        field_index: Count(0),
+    });
+}
+
+/// Borrowed context for evaluating one AST-owned candidate token inside `eval_node`.
+struct NodeTokenEvalCtx<'a, Node> {
+    /// Active screen view for the current file.
+    active: ActiveScreenView<'a>,
+    /// Compiled direct-match program.
+    program: &'a DirectProgram,
+    /// Full file source bytes.
+    source: SourceBytes<'a>,
+    /// Owning AST ancestor frame.
+    owner: AncestorFrame<Node>,
+    /// Proper AST ancestor frames enclosing `owner`.
+    ancestors: &'a [AncestorFrame<Node>],
+    /// Direct token slice owned by `owner`.
+    tokens: &'a [SyntaxToken],
+    /// Zero-based index of `tok` within `tokens`.
+    ti: usize,
+    /// Token currently under evaluation.
+    tok: SyntaxToken,
+    /// Raw bytes of `tok`.
+    tbytes: SourceBytes<'a>,
+}
+
+/// Evaluate one candidate AST-owned token-root clause on `ctx` and record any hit.
+#[inline]
+fn check_node_token_clause<Node>(
+    ctx: &NodeTokenEvalCtx<'_, Node>,
+    cid: ClauseId,
+    out: &mut Vec<TokenRootHit<Node>>,
+) where
+    Node: Copy,
+{
+    if ctx.active.admitted.get(cid.0) != Some(&Flag::Raised) {
+        return;
+    }
+    if let Some(clause) = ctx.program.body.clauses.get(cid.0)
+        && let TokenRootPresence::Token(meta) = &clause.token_root
+    {
+        if meta.flat_scope == Flag::Raised
+            || token_owner_context_matches(meta, ctx.owner.kind, ctx.ancestors) == Flag::Lowered
+        {
+            return;
+        }
+        if meta.require_prior_same_kind == Flag::Raised
+            && !ctx
+                .tokens
+                .get(..ctx.ti)
+                .is_some_and(|prior| prior.iter().any(|prev| prev.kind == ctx.tok.kind))
+        {
+            return;
+        }
+    }
+    let Some(&gate) = ctx.program.body.fast_gates.get(cid.0) else {
+        return;
+    };
+    if admit_token_gate(ctx.program, cid, gate, ctx.tok, ctx.source, ctx.tbytes) == Flag::Lowered {
+        return;
+    }
+    out.push(TokenRootHit {
+        cid,
+        owner: ctx.owner,
+        token: ctx.tok,
+        field_index: Count(ctx.ti),
+    });
 }
 
 impl<I: Instruments, T: SyntaxTreeServicePort> TokenRootsSessionServicePort<T::Node>
@@ -187,10 +449,17 @@ impl<I: Instruments, T: SyntaxTreeServicePort> TokenRootsSessionServicePort<T::N
             .instruments
             .measure_leaf(PointName::from(module_path!()), || {
                 out.clear();
-                if may_match(input.program, active, input.nbytes) == Flag::Lowered {
+                if input.token_plan.all_owners_eligible == Flag::Lowered
+                    && input.token_plan.owner_kind_mask[input.facts.kind] == Flag::Lowered
+                {
                     return Ok(());
                 }
                 self.owner.scratch_tokens.clear();
+                if self.owner.scratch_tokens.capacity() > SCRATCH_TOKENS_RETAIN_CAP {
+                    self.owner
+                        .scratch_tokens
+                        .shrink_to(SCRATCH_TOKENS_RETAIN_CAP);
+                }
                 self.tree.tokens(
                     input.node,
                     input.token_plan.selection,
@@ -198,34 +467,158 @@ impl<I: Instruments, T: SyntaxTreeServicePort> TokenRootsSessionServicePort<T::N
                 );
                 let owner = AncestorFrame {
                     node: input.node,
-                    facts: input.facts,
+                    kind: input.facts.kind,
                 };
-                for ti in 0..self.owner.scratch_tokens.len() {
-                    let tok = self.owner.scratch_tokens[ti];
+                for (ti, &tok) in self.owner.scratch_tokens.iter().enumerate() {
                     let tbytes = slice_span(input.source, tok.span)?;
                     let tk = usize::from(u16::from(tok.kind));
-                    for &cid in input
-                        .program
-                        .token_by_kind
-                        .get(tk)
-                        .map_or(&[][..], Box::as_ref)
-                        .iter()
-                        .chain(&input.program.any_token_clauses)
+                    let ctx = NodeTokenEvalCtx {
+                        active,
+                        program: input.program,
+                        source: input.source,
+                        owner,
+                        ancestors: input.ancestors,
+                        tokens: &self.owner.scratch_tokens,
+                        ti,
+                        tok,
+                        tbytes,
+                    };
+                    let mut visit_clause = |cid: ClauseId| -> Result<(), WalkError> {
+                        check_node_token_clause(&ctx, cid, out);
+                        Ok(())
+                    };
+                    if let Some(bucket) = input.program.body.node_token_dispatch.get(tk)
+                        && bucket.is_empty() == Flag::Lowered
                     {
-                        if active.admitted.get(cid.0) != Some(&Flag::Raised) {
-                            continue;
+                        let line_query = resolve_bucket_line_query(
+                            bucket,
+                            input.source.0,
+                            tok.span.start,
+                            input.line_starts,
+                        );
+                        dispatch_fused_bucket(
+                            bucket,
+                            LiveChunkList::CheckAdmitted(active.admitted),
+                            tbytes.0,
+                            line_query,
+                            OwnerKindQuery::Kind(owner.kind),
+                            &mut visit_clause,
+                        )?;
+                    }
+                    if input.program.body.node_any_token_dispatch.is_empty() == Flag::Lowered {
+                        let line_query = resolve_bucket_line_query(
+                            &input.program.body.node_any_token_dispatch,
+                            input.source.0,
+                            tok.span.start,
+                            input.line_starts,
+                        );
+                        dispatch_fused_bucket(
+                            &input.program.body.node_any_token_dispatch,
+                            LiveChunkList::CheckAdmitted(active.admitted),
+                            tbytes.0,
+                            line_query,
+                            OwnerKindQuery::Kind(owner.kind),
+                            &mut visit_clause,
+                        )?;
+                    }
+                }
+                Ok(())
+            })
+    }
+
+    fn eval_flat(
+        &mut self,
+        active: ActiveScreenView<'_>,
+        input: FlatTokenInput<'_, T::Node>,
+        out: &mut Vec<TokenRootHit<T::Node>>,
+    ) -> Result<(), WalkError> {
+        let FlatTokenInput {
+            program,
+            source,
+            line_starts,
+            selection,
+            root_owner,
+        } = input;
+        self.owner
+            .instruments
+            .measure_leaf(PointName::from(module_path!()), || {
+                out.clear();
+                self.owner.scratch_tokens.clear();
+                if self.owner.scratch_tokens.capacity() > SCRATCH_TOKENS_RETAIN_CAP {
+                    self.owner
+                        .scratch_tokens
+                        .shrink_to(SCRATCH_TOKENS_RETAIN_CAP);
+                }
+                self.tree
+                    .file_tokens(selection, &mut self.owner.scratch_tokens);
+                let mut live_any_chunks: Vec<usize> = Vec::new();
+                collect_live_bucket_chunks(
+                    &program.body.flat_any_token_dispatch,
+                    active,
+                    &mut live_any_chunks,
+                );
+                let kind_count = program.body.flat_token_dispatch.len();
+                let mut live_by_kind: Vec<Vec<usize>> = vec![Vec::new(); kind_count];
+                let mut kind_scanned: Vec<Flag> = vec![Flag::Lowered; kind_count];
+                for &tok in &self.owner.scratch_tokens {
+                    let tbytes = slice_span(source, tok.span)?;
+                    let ctx = FlatEvalCtx {
+                        active,
+                        program,
+                        source,
+                        root_owner,
+                        tok,
+                        tbytes,
+                    };
+                    let tk = usize::from(u16::from(tok.kind));
+                    if let Some(bucket) = program.body.flat_token_dispatch.get(tk)
+                        && bucket.is_empty() == Flag::Lowered
+                    {
+                        if kind_scanned.get(tk).copied() == Some(Flag::Lowered) {
+                            if let Some(flag) = kind_scanned.get_mut(tk) {
+                                *flag = Flag::Raised;
+                            }
+                            if let Some(live_idxs) = live_by_kind.get_mut(tk) {
+                                collect_live_bucket_chunks(bucket, active, live_idxs);
+                            }
                         }
-                        let gate = input.program.fast_gates[cid.0];
-                        if admit_token_gate(input.program, cid, gate, tok, tbytes) == Flag::Lowered
-                        {
-                            continue;
-                        }
-                        out.push(TokenRootHit {
-                            cid,
-                            owner,
-                            token: tok,
-                            field_index: Count(ti),
-                        });
+                        let live_idxs = live_by_kind.get(tk).map_or(&[][..], Vec::as_slice);
+                        let line_query = resolve_bucket_line_query(
+                            bucket,
+                            source.0,
+                            tok.span.start,
+                            line_starts,
+                        );
+                        dispatch_fused_bucket(
+                            bucket,
+                            LiveChunkList::Precomputed(live_idxs),
+                            tbytes.0,
+                            line_query,
+                            OwnerKindQuery::None,
+                            |cid| {
+                                check_flat_clause(&ctx, cid, out);
+                                Ok::<(), WalkError>(())
+                            },
+                        )?;
+                    }
+                    if program.body.flat_any_token_dispatch.is_empty() == Flag::Lowered {
+                        let line_query = resolve_bucket_line_query(
+                            &program.body.flat_any_token_dispatch,
+                            source.0,
+                            tok.span.start,
+                            line_starts,
+                        );
+                        dispatch_fused_bucket(
+                            &program.body.flat_any_token_dispatch,
+                            LiveChunkList::Precomputed(&live_any_chunks),
+                            tbytes.0,
+                            line_query,
+                            OwnerKindQuery::None,
+                            |cid| {
+                                check_flat_clause(&ctx, cid, out);
+                                Ok::<(), WalkError>(())
+                            },
+                        )?;
                     }
                 }
                 Ok(())

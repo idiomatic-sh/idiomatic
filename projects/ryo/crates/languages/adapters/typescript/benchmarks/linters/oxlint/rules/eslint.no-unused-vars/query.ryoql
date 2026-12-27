@@ -1,6 +1,6 @@
-pattern name = x: identifier { has n: token "identifier-token" } where x.text not starts_with "_";
+pattern name = x: identifier { first has n: token "identifier-token" } where x.text not starts_with "_";
 pattern unusedParam = x: identifier {
-    has n: token "identifier-token",
+    first has n: token "identifier-token",
     not exists before next: identifier where next.binding_access = "declaration" and next.binding_reads > 0,
     not exists before "ts-parameter-property" { has ppmod: token keyword | "identifier-token" where ppmod.text in ["public", "private", "protected", "readonly"] }
 } where x.text not starts_with "_";
@@ -61,19 +61,19 @@ emit n suppress comments("no-unused-vars") from "typescript/oxlint/eslint-direct
 match "ts-declare-function" { id: @name, not exists ancestor "ts-module-block", not exists parent "export-named-declaration", not exists has decl: token keyword | "identifier-token" where decl.text = "declare" } where x.binding_reads = 0 and n.start = x.binding_id and n.file excludes "\.d\..*ts$";
 emit n suppress comments("no-unused-vars") from "typescript/oxlint/eslint-directives";
 
-match "expression-statement" { expression: expr: "update-expression" | "assignment-expression" { has target: identifier { declaration "variable-declarator" { id: @name, parent "variable-declaration" { not exists parent "export-named-declaration" }, nearest declFn: @scopeRoot } }, contains outside("call-expression" | "new-expression" | "function-expression" | "arrow-function-expression") @reference }, nearest useFn: @scopeRoot, not exists nearest @iterationBoundary { has keyword: token keyword where keyword.text in ["for", "while", "do"] } } where target.text = r.text and target.binding_reads > 0 and x.binding_id = target.binding_id and target.binding_access != "read" and target.binding_id = r.binding_id and r.binding_access != "write" and (expr.op in ["++", "--"] or useFn.start = declFn.start) and count_distinct(r.start) = x.binding_reads and n.file excludes "\.d\..*ts$";
+match expr: "update-expression" | "assignment-expression" { parent "expression-statement", not exists left: except identifier, first has target: identifier { declaration "variable-declarator" { id: @name, parent "variable-declaration" { not exists parent "export-named-declaration" }, nearest declFn: @scopeRoot } }, contains outside("call-expression" | "new-expression" | "function-expression" | "arrow-function-expression") @reference, nearest useFn: @scopeRoot, not exists nearest @iterationBoundary { has keyword: token keyword where keyword.text in ["for", "while", "do"] } } where target.text not starts_with "_" and target.binding_kind in ["var", "let", "const"] and target.text = r.text and target.binding_reads > 0 and x.binding_id = target.binding_id and target.binding_access != "read" and target.binding_id = r.binding_id and r.binding_access != "write" and (expr.op in ["++", "--"] or useFn.start = declFn.start) and count_distinct(r.start) = x.binding_reads and n.file excludes "\.d\..*ts$";
 emit n suppress comments("no-unused-vars") from "typescript/oxlint/eslint-directives";
 
-match "expression-statement" { expression: expr: "update-expression" | "assignment-expression" { has target: identifier { declaration @name { parent declFn: @callable { not exists parent @signature } } }, contains outside("call-expression" | "new-expression" | "function-expression" | "arrow-function-expression") @reference }, nearest useFn: @scopeRoot, not exists nearest @iterationBoundary { has keyword: token keyword where keyword.text in ["for", "while", "do"] } } where target.text = r.text and target.binding_reads > 0 and x.binding_id = target.binding_id and target.binding_access != "read" and target.binding_id = r.binding_id and r.binding_access != "write" and (expr.op in ["++", "--"] or useFn.start = declFn.start) and count_distinct(r.start) = x.binding_reads and n.file excludes "\.d\..*ts$";
+match expr: "update-expression" | "assignment-expression" { parent "expression-statement", not exists left: except identifier, first has target: identifier { declaration @name { parent declFn: @callable { not exists parent @signature } } }, contains outside("call-expression" | "new-expression" | "function-expression" | "arrow-function-expression") @reference, nearest useFn: @scopeRoot, not exists nearest @iterationBoundary { has keyword: token keyword where keyword.text in ["for", "while", "do"] } } where target.text not starts_with "_" and target.binding_kind = "parameter" and target.text = r.text and target.binding_reads > 0 and x.binding_id = target.binding_id and target.binding_access != "read" and target.binding_id = r.binding_id and r.binding_access != "write" and (expr.op in ["++", "--"] or useFn.start = declFn.start) and count_distinct(r.start) = x.binding_reads and n.file excludes "\.d\..*ts$";
 emit n suppress comments("no-unused-vars") from "typescript/oxlint/eslint-directives";
 
-match @callable { params: @name, params: next: identifier } where (x.binding_reads = 0 or x.binding_writes > 0) and x.end <= next.start and next.binding_reads > 0;
+match @callable { params: next: identifier { after @name } } where next.binding_access = "declaration" and next.binding_reads > 0 and x.binding_kind = "parameter" and (x.binding_reads = 0 or x.binding_writes > 0);
 exclude n;
 
-match "object-pattern" | "array-pattern" | "assignment-pattern" { parent @callable { params: @name }, contains next: identifier } where (x.binding_reads = 0 or x.binding_writes > 0) and x.end <= next.start and next.binding_access = "declaration" and next.binding_reads > 0;
+match p: "object-pattern" | "array-pattern" | "assignment-pattern" { parent @callable { params: @name }, first contains next: identifier where next.binding_access = "declaration" and next.binding_reads > 0 } where (x.binding_reads = 0 or x.binding_writes > 0) and x.end <= p.start;
 exclude n;
 
-match later: "ts-parameter-property" { has mod: token keyword | "identifier-token" where mod.text in ["public", "private", "protected", "readonly"], parent @callable { params: @name } } where (x.binding_reads = 0 or x.binding_writes > 0) and x.end <= later.start;
+match later: "ts-parameter-property" { first has mod: token keyword | "identifier-token" where mod.text in ["public", "private", "protected", "readonly"], parent @callable { params: @name } } where (x.binding_reads = 0 or x.binding_writes > 0) and x.end <= later.start;
 exclude n;
 
 match "assignment-pattern" { left: @name, parent @callable { params: "assignment-pattern" { left: next: identifier } } } where (x.binding_reads = 0 or x.binding_writes > 0) and x.end <= next.start and next.binding_reads > 0;

@@ -6,10 +6,9 @@ use ryo_table::table::types::Offset;
 use ryo_tree::tree_read::types::{DiagnosticCode, DiagnosticPhase, TreeImpact};
 
 /// Timing starts on the first diagnostic in the batch.
-#[derive(Debug, Default)]
+#[derive(Debug)]
 pub(super) enum BatchTiming<S> {
     /// No diagnostic seen.
-    #[default]
     Idle,
     /// Start mark for this batch.
     Running(S),
@@ -29,11 +28,18 @@ pub(super) struct DiagnosticBatch<'a, I: Instruments> {
 }
 
 /// Concatenated UTF-8 buffer storing retained diagnostic messages.
-#[derive(Debug, Default)]
+#[derive(Debug)]
 pub(crate) struct DiagnosticBuffer(pub String);
 
+impl DiagnosticBuffer {
+    /// Create an empty diagnostic text buffer.
+    pub(crate) const fn empty() -> Self {
+        Self(String::new())
+    }
+}
+
 /// Columnar parser diagnostics retained across files in `Elements`.
-#[derive(Debug, Default)]
+#[derive(Debug)]
 pub(crate) struct Diagnostics {
     /// Concatenated UTF-8 diagnostic messages.
     pub text: DiagnosticBuffer,
@@ -51,4 +57,20 @@ pub(crate) struct Diagnostics {
     pub phase: Vec<DiagnosticPhase>,
     /// Tree impact of each diagnostic.
     pub impact: Vec<TreeImpact>,
+}
+
+impl Diagnostics {
+    /// Create empty columnar diagnostics storage.
+    pub(crate) const fn empty() -> Self {
+        Self {
+            text: DiagnosticBuffer::empty(),
+            from: Vec::new(),
+            to: Vec::new(),
+            start: Vec::new(),
+            end: Vec::new(),
+            code: Vec::new(),
+            phase: Vec::new(),
+            impact: Vec::new(),
+        }
+    }
 }

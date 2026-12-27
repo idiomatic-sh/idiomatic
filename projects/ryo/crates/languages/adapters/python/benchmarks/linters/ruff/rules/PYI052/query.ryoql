@@ -132,7 +132,7 @@ match module {
 } where eb.qualified_name in [
     "enum.Enum", "enum.IntEnum", "enum.StrEnum", "enum.Flag", "enum.IntFlag", "enum.ReprEnum", "enum.CheckEnum"
 ] and base_cls_ref.start = base_cls.start
-  and bref2.static_name = b2n.text
+  and bref2.text = b2n.text
   and base_cls.start < cls.start;
 exclude v;
 

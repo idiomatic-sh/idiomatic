@@ -9,7 +9,6 @@ use ryo_bash::settings::Settings;
 use ryo_language::author::types::ByteSlice;
 use ryo_language::connection::errors::WalkError;
 use ryo_language::walk::concepts::syntax_tree::interface::SyntaxTreeServicePort;
-use ryo_language::walk::concepts::syntax_tree::schema::FlowDemand;
 use ryo_language::walk::concepts::syntax_tree_provider::interface::{
     SyntaxTreeProviderServicePort, SyntaxTreeSessionServicePort as _,
 };
@@ -18,7 +17,6 @@ use ryo_language::walk::concepts::tree_consumer::interface::{
 };
 use ryo_language::{
     ByteSpan, Instruments, MeasurementCount, NameText, OutcomeName, PointName, SyntaxAcceptance,
-    TokenDemand,
 };
 
 #[derive(Clone, Copy)]
@@ -68,13 +66,11 @@ fn open_sample<P: SyntaxTreeProviderServicePort>(
     session.open_tree(
         NameText::from("script.sh"),
         ByteSlice::from(b"echo hello\n".as_slice()),
-        TokenDemand::NodesOnly,
-        FlowDemand::Dormant,
     )
 }
 
 fn main() -> Result<(), WalkError> {
-    let bash = ryo_bash::factory::new(Quiet, Settings::default());
+    let bash = ryo_bash::factory::new(Quiet, Settings::latest());
     let mut consumer = CountingConsumer { root_kind: u16::MAX };
     let accepted = open_sample(&bash, &mut consumer)?;
     assert_eq!(accepted, SyntaxAcceptance::Accepted);

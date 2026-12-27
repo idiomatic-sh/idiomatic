@@ -1,472 +1,675 @@
 //! Lazy scope-aware Go `SyntaxProperty::QualifiedName` resolution pass.
 
-use super::super::constants::{
-    BLANK_IDENT, FIELD_ALIAS, FIELD_BODY, FIELD_FIELD, FIELD_LEFT, FIELD_NAME, FIELD_OPERAND,
-    FIELD_PACKAGE, FIELD_PARAMETERS, FIELD_PATH, FIELD_RECEIVER, FIELD_RESULT, FIELD_RIGHT,
-    FIELD_TYPE, FIELD_TYPE_PARAMETERS, FIELD_VALUE, OP_DEFINE,
-};
+use super::super::constants::BLANK_IDENT;
 use super::super::schemas;
 use super::super::types::{
-    GoGrammarTables, IdentName, IdentSlice, ImportPath, MappedNode, QualifiedTable, QualifiedText,
-    SourceText, SpanKey,
+    GoGrammarTables, IdentSlice, ImportPath, MappedNode, QualifiedParts, QualifiedQuery,
+    QualifiedState, ScopeShadows, SourceText, TsChild,
 };
-use super::literals;
+use super::go_scope::{self, ResolvedImport};
 use crate::domain::nodes::types::Node;
-use ryo_language::{Flag, Offset};
-use std::collections::{HashMap, HashSet};
-use tree_sitter::Node as TsNode;
+use core::cell::RefCell;
+use rustc_hash::FxHashMap;
+use ryo_language::Flag;
+use ryo_language::walk::concepts::syntax_tree::schema::FactBytesMatch;
+use std::borrow::Cow;
+use tree_sitter::{Node as TsNode, TreeCursor};
 
-/// Lexical scope walker resolving import-qualified Go `selector_expression` and `qualified_type` nodes.
-struct QualifiedWalker<'a> {
-    /// Borrowed Go source text.
+/// Stack buffer size for zero-allocation `<pkg_path>.<member>` formatting.
+const STACK_QUAL_CAP: usize = 256_usize;
+
+/// Retained capacity ceiling for the reusable ancestor-path scratch buffer.
+const ANCESTOR_SCRATCH_CAP: usize = 64_usize;
+
+/// Extract direct `(pkg, member)` slices from a `selector_expression` or `qualified_type` in O(1).
+#[inline]
+pub(in super::super) fn extract_parts<'a>(
+    node: TsNode<'_>,
     source: SourceText<'a>,
-    /// BOM byte offset shift.
-    bom: Offset,
-    /// Precomputed grammar lookup tables.
-    tables: &'a GoGrammarTables,
-    /// File-level imported package local name -> canonical import path.
-    imports: HashMap<IdentName, ImportPath>,
-    /// Lexical shadowing stack of locally declared names (excluding file imports).
-    scopes: Vec<HashSet<IdentName>>,
-    /// Output table mapping node span -> resolved qualified name.
-    out: HashMap<SpanKey, QualifiedText>,
-}
-
-/// Outcome of resolving a Go package identifier in the active lexical scope.
-enum ResolvedPackage<'a> {
-    /// Unshadowed imported package path.
-    Found(IdentSlice<'a>),
-    /// Shadowed by a local binding or not an imported package.
-    Absent,
-}
-
-/// Collect import-resolved Go qualified names for `selector_expression` and `qualified_type` nodes.
-pub(in super::super) fn collect_qualified_names(
-    root: TsNode<'_>,
-    source: SourceText<'_>,
-    bom: Offset,
     tables: &GoGrammarTables,
-) -> QualifiedTable {
-    let mut imports = HashMap::new();
-    let mut file_decls = HashSet::new();
-    collect_file_imports_and_decls(root, source, tables, &mut imports, &mut file_decls);
-    if imports.is_empty() {
-        return QualifiedTable::default();
-    }
-    let mut walker = QualifiedWalker {
-        source,
-        bom,
-        tables,
-        imports,
-        scopes: vec![file_decls],
-        out: HashMap::new(),
-    };
-    walker.visit_children(root);
-    QualifiedTable { by_span: walker.out }
-}
-
-/// Resolve the concrete `Node` kind of `node`.
-#[inline]
-fn kind_of(node: TsNode<'_>, tables: &GoGrammarTables) -> MappedNode {
-    match tables.node_by_id.get(usize::from(node.kind_id())) {
-        Some(&mapped) => mapped,
-        None => MappedNode::NotNode,
-    }
-}
-
-/// Borrow source text for `node`.
-#[inline]
-fn text_of<'a>(node: TsNode<'_>, source: SourceText<'a>) -> IdentSlice<'a> {
-    IdentSlice(
-        source
-            .0
-            .get(node.start_byte()..node.end_byte())
-            .unwrap_or_default(),
-    )
-}
-
-/// Derive the default local package identifier from a Go import path (e.g. `github.com/pkg/errors` -> `errors`).
-fn default_import_name(import_path: IdentSlice<'_>) -> IdentSlice<'_> {
-    let trimmed = import_path.0.trim_end_matches('/');
-    let last = trimmed.rsplit('/').next().unwrap_or(trimmed);
-    // Strip Go semantic import major-version suffix (`/v2`, `/v3`, ...).
-    if is_major_version_segment(IdentSlice(last)) == Flag::Raised {
-        let prefix = trimmed.rsplit_once('/').map_or(trimmed, |(head, _)| head);
-        IdentSlice(prefix.rsplit('/').next().unwrap_or(prefix))
-    } else {
-        IdentSlice(last)
-    }
-}
-
-/// Whether `segment` is a Go module major-version path suffix (`v2`, `v3`, ...).
-fn is_major_version_segment(segment: IdentSlice<'_>) -> Flag {
-    let Some(digits) = segment.0.strip_prefix('v') else {
-        return Flag::Lowered;
-    };
-    if !digits.is_empty() && digits.bytes().all(|byte| byte.is_ascii_digit()) {
-        Flag::Raised
-    } else {
-        Flag::Lowered
-    }
-}
-
-/// Scan top-level imports and package-scope declarations once before walking function bodies.
-fn collect_file_imports_and_decls(
-    root: TsNode<'_>,
-    source: SourceText<'_>,
-    tables: &GoGrammarTables,
-    imports: &mut HashMap<IdentName, ImportPath>,
-    file_decls: &mut HashSet<IdentName>,
-) {
-    let mut cursor = root.walk();
-    for child in root.named_children(&mut cursor) {
-        let MappedNode::Known(kind) = kind_of(child, tables) else {
-            continue;
-        };
-        if kind == Node::ImportDeclaration {
-            collect_import_decl(child, source, tables, imports);
-        } else if kind == Node::FunctionDeclaration {
-            if let Some(name) = child.child_by_field_name(FIELD_NAME) {
-                file_decls.extend([IdentName(Box::from(text_of(name, source).0))]);
-            }
-        } else if matches!(kind, Node::VarDeclaration | Node::ConstDeclaration) {
-            collect_value_spec_names(child, source, tables, file_decls);
-        } else if kind == Node::TypeDeclaration {
-            collect_type_decl_names(child, source, tables, file_decls);
-        } else {
-            // Other top-level items do not introduce package-level bindings.
-        }
-    }
-}
-
-/// Extract all named/default imports from an `import_declaration`.
-fn collect_import_decl(
-    decl: TsNode<'_>,
-    source: SourceText<'_>,
-    tables: &GoGrammarTables,
-    imports: &mut HashMap<IdentName, ImportPath>,
-) {
-    let mut cursor = decl.walk();
-    for child in decl.named_children(&mut cursor) {
-        let MappedNode::Known(kind) = kind_of(child, tables) else {
-            continue;
-        };
-        if kind == Node::ImportSpec {
-            record_import_spec(child, source, tables, imports);
-        } else if kind == Node::ImportSpecList {
-            let mut list_cursor = child.walk();
-            for spec in child.named_children(&mut list_cursor) {
-                if kind_of(spec, tables) == MappedNode::Known(Node::ImportSpec) {
-                    record_import_spec(spec, source, tables, imports);
+) -> QualifiedParts<'a> {
+    match go_scope::kind_of(node, tables) {
+        MappedNode::Known(Node::SelectorExpression) => {
+            if let TsChild::Present(operand) = schemas::child_of(node, tables.fields.operand)
+                && go_scope::kind_of(operand, tables) == MappedNode::Known(Node::Identifier)
+                && let TsChild::Present(field) = schemas::child_of(node, tables.fields.field)
+            {
+                QualifiedParts::Parts {
+                    pkg: go_scope::text_of(operand, source),
+                    member: go_scope::text_of(field, source),
                 }
-            }
-        } else {
-            // Comments or other non-spec children.
-        }
-    }
-}
-
-/// Record one `import_spec` into `imports` unless it is a blank (`_`) or dot (`.`) import.
-fn record_import_spec(
-    spec: TsNode<'_>,
-    source: SourceText<'_>,
-    tables: &GoGrammarTables,
-    imports: &mut HashMap<IdentName, ImportPath>,
-) {
-    let Some(path_node) = spec.child_by_field_name(FIELD_PATH) else {
-        return;
-    };
-    let MappedNode::Known(path_kind) = kind_of(path_node, tables) else {
-        return;
-    };
-    let Ok(path_str) = literals::decode_go_string(path_kind, text_of(path_node, source)) else {
-        return;
-    };
-    let local_name = if let Some(name_node) = spec.child_by_field_name(FIELD_NAME) {
-        let MappedNode::Known(name_kind) = kind_of(name_node, tables) else {
-            return;
-        };
-        if matches!(name_kind, Node::BlankIdentifier | Node::Dot) {
-            return;
-        }
-        text_of(name_node, source)
-    } else {
-        default_import_name(IdentSlice(path_str.0.as_str()))
-    };
-    if !local_name.0.is_empty() && local_name.0 != BLANK_IDENT {
-        drop(imports.insert(
-            IdentName(Box::from(local_name.0)),
-            ImportPath(path_str.0.into_boxed_str()),
-        ));
-    }
-}
-
-/// Collect declared names from `var_declaration` / `const_declaration` specs.
-fn collect_value_spec_names(
-    decl: TsNode<'_>,
-    source: SourceText<'_>,
-    tables: &GoGrammarTables,
-    target: &mut HashSet<IdentName>,
-) {
-    let mut stack = vec![decl];
-    while let Some(curr) = stack.pop() {
-        let MappedNode::Known(kind) = kind_of(curr, tables) else {
-            continue;
-        };
-        if matches!(kind, Node::VarSpec | Node::ConstSpec) {
-            let mut spec_cursor = curr.walk();
-            for field in curr.children_by_field_name(FIELD_NAME, &mut spec_cursor) {
-                let name = text_of(field, source);
-                if name.0 != BLANK_IDENT {
-                    target.extend([IdentName(Box::from(name.0))]);
-                }
-            }
-            continue;
-        }
-        if matches!(
-            kind,
-            Node::VarDeclaration | Node::VarSpecList | Node::ConstDeclaration
-        ) {
-            let mut cursor = curr.walk();
-            for child in curr.named_children(&mut cursor) {
-                stack.push(child);
-            }
-        }
-    }
-}
-
-/// Collect declared type names from a `type_declaration`.
-fn collect_type_decl_names(
-    decl: TsNode<'_>,
-    source: SourceText<'_>,
-    tables: &GoGrammarTables,
-    target: &mut HashSet<IdentName>,
-) {
-    let mut cursor = decl.walk();
-    for child in decl.named_children(&mut cursor) {
-        if matches!(
-            kind_of(child, tables),
-            MappedNode::Known(Node::TypeSpec | Node::TypeAlias)
-        ) && let Some(name) = child.child_by_field_name(FIELD_NAME)
-        {
-            let ident = text_of(name, source);
-            if ident.0 != BLANK_IDENT {
-                target.extend([IdentName(Box::from(ident.0))]);
-            }
-        }
-    }
-}
-
-impl QualifiedWalker<'_> {
-    /// Resolve `ident` to an unshadowed imported package path.
-    fn resolve_package(&self, ident: IdentSlice<'_>) -> ResolvedPackage<'_> {
-        let key = IdentName(Box::from(ident.0));
-        for scope in self.scopes.iter().rev() {
-            if scope.contains(&key) {
-                return ResolvedPackage::Absent;
-            }
-        }
-        self.imports
-            .get(&key)
-            .map_or(ResolvedPackage::Absent, |path| {
-                ResolvedPackage::Found(IdentSlice(path.0.as_ref()))
-            })
-    }
-
-    /// Record a locally declared binding in the innermost lexical scope.
-    fn bind_local(&mut self, ident: IdentSlice<'_>) {
-        if ident.0 != BLANK_IDENT
-            && !ident.0.is_empty()
-            && let Some(scope) = self.scopes.last_mut()
-        {
-            scope.extend([IdentName(Box::from(ident.0))]);
-        }
-    }
-
-    /// Visit all named children of `node` in source order.
-    fn visit_children(&mut self, node: TsNode<'_>) {
-        let mut cursor = node.walk();
-        for child in node.named_children(&mut cursor) {
-            self.visit(child);
-        }
-    }
-
-    /// Visit parameter and result declarations inside a function signature, resolving types first.
-    fn visit_param_list(&mut self, list: TsNode<'_>) {
-        let mut cursor = list.walk();
-        for child in list.named_children(&mut cursor) {
-            if matches!(
-                kind_of(child, self.tables),
-                MappedNode::Known(
-                    Node::ParameterDeclaration | Node::VariadicParameterDeclaration
-                )
-            ) {
-                if let Some(ty) = child.child_by_field_name(FIELD_TYPE) {
-                    self.visit(ty);
-                }
-                let mut name_cursor = child.walk();
-                for name in child.children_by_field_name(FIELD_NAME, &mut name_cursor) {
-                    self.bind_local(text_of(name, self.source));
-                }
-            }
-        }
-    }
-
-    /// Record a qualified `<pkg_path>.<member>` entry for `node`.
-    fn format_qualified(pkg_path: IdentSlice<'_>, member: IdentSlice<'_>) -> QualifiedText {
-        let mut full = String::with_capacity(pkg_path.0.len() + 1 + member.0.len());
-        full.push_str(pkg_path.0);
-        full.push('.');
-        full.push_str(member.0);
-        QualifiedText(full.into_boxed_str())
-    }
-
-    /// Visit a function, method, or closure inside its own shadowing scope.
-    fn visit_callable(&mut self, node: TsNode<'_>) {
-        self.scopes.push(HashSet::new());
-        if let Some(recv) = node.child_by_field_name(FIELD_RECEIVER) {
-            self.visit_param_list(recv);
-        }
-        if let Some(tparams) = node.child_by_field_name(FIELD_TYPE_PARAMETERS) {
-            self.visit_children(tparams);
-        }
-        if let Some(params) = node.child_by_field_name(FIELD_PARAMETERS) {
-            self.visit_param_list(params);
-        }
-        if let Some(result) = node.child_by_field_name(FIELD_RESULT) {
-            if kind_of(result, self.tables) == MappedNode::Known(Node::ParameterList) {
-                self.visit_param_list(result);
             } else {
-                self.visit(result);
+                QualifiedParts::Inapplicable
             }
         }
-        if let Some(body) = node.child_by_field_name(FIELD_BODY) {
-            self.visit(body);
-        }
-        drop(self.scopes.pop());
-    }
-
-    /// Bind identifier targets on the left side of `:=`, `range`, or `receive` statements.
-    fn bind_lhs_identifiers(&mut self, lhs: TsNode<'_>) {
-        let mut cursor = lhs.walk();
-        for item in lhs.named_children(&mut cursor) {
-            if kind_of(item, self.tables) == MappedNode::Known(Node::Identifier) {
-                self.bind_local(text_of(item, self.source));
-            }
-        }
-    }
-
-    /// Visit a declaration or binding-introducing statement.
-    fn visit_binding_stmt(&mut self, node: TsNode<'_>, kind: Node) {
-        if kind == Node::ShortVarDeclaration {
-            if let Some(rhs) = node.child_by_field_name(FIELD_RIGHT) {
-                self.visit(rhs);
-            }
-            if let Some(lhs) = node.child_by_field_name(FIELD_LEFT) {
-                self.bind_lhs_identifiers(lhs);
-            }
-        } else if matches!(kind, Node::RangeClause | Node::ReceiveStatement) {
-            if let Some(rhs) = node.child_by_field_name(FIELD_RIGHT) {
-                self.visit(rhs);
-            }
-            if let Some(lhs) = node.child_by_field_name(FIELD_LEFT) {
-                if has_define_token(node) == Flag::Raised {
-                    self.bind_lhs_identifiers(lhs);
-                } else {
-                    self.visit(lhs);
+        MappedNode::Known(Node::QualifiedType) => {
+            if let TsChild::Present(pkg) = schemas::child_of(node, tables.fields.package)
+                && let TsChild::Present(name) = schemas::child_of(node, tables.fields.name)
+            {
+                QualifiedParts::Parts {
+                    pkg: go_scope::text_of(pkg, source),
+                    member: go_scope::text_of(name, source),
                 }
+            } else {
+                QualifiedParts::Inapplicable
             }
-        } else if matches!(kind, Node::VarSpec | Node::ConstSpec) {
-            if let Some(ty) = node.child_by_field_name(FIELD_TYPE) {
-                self.visit(ty);
+        }
+        MappedNode::Known(_) | MappedNode::NotNode => QualifiedParts::Inapplicable,
+    }
+}
+
+/// Collect top-level file imports (minus package-level shadowing decls) without walking function bodies.
+pub(in super::super) fn collect_file_imports<'a>(
+    root: TsNode<'a>,
+    source: SourceText<'a>,
+    tables: &GoGrammarTables,
+) -> QualifiedState<'a> {
+    let mut imports = FxHashMap::default();
+    let mut file_decls = Vec::new();
+    collect_file_imports_and_decls(root, source, tables, &mut imports, &mut file_decls);
+    if !imports.is_empty() {
+        for decl_name in file_decls {
+            drop(imports.remove(decl_name.0));
+        }
+    }
+    QualifiedState {
+        imports,
+        scope_shadows: RefCell::new(FxHashMap::default()),
+        ancestors_scratch: RefCell::new(Vec::new()),
+        #[cfg(test)]
+        scanned_items: core::cell::Cell::new(0_usize),
+    }
+}
+
+/// Resolve an import-qualified name for one node and pass its UTF-8 bytes directly to `inspect`.
+#[inline]
+pub(in super::super) fn with_qualified_bytes<'a, R>(
+    state: &QualifiedState<'a>,
+    query: QualifiedQuery<'a>,
+    cursor: &mut TreeCursor<'a>,
+    mut inspect: impl FnMut(&[u8]) -> R,
+) -> FactBytesMatch<R> {
+    let Some(import_path) = state.imports.get(query.pkg.0) else {
+        return FactBytesMatch::Absent;
+    };
+    if is_shadowed(state, query, cursor) == Flag::Raised {
+        return FactBytesMatch::Absent;
+    }
+    let pkg_bytes = import_path.0.as_bytes();
+    let mem_bytes = query.member.0.as_bytes();
+    let total = pkg_bytes.len() + 1_usize + mem_bytes.len();
+    if total <= STACK_QUAL_CAP {
+        let mut buf = [0_u8; STACK_QUAL_CAP];
+        if let Some(head) = buf.get_mut(..pkg_bytes.len()) {
+            head.copy_from_slice(pkg_bytes);
+        }
+        if let Some(dot) = buf.get_mut(pkg_bytes.len()) {
+            *dot = b'.';
+        }
+        if let Some(tail) = buf.get_mut(pkg_bytes.len() + 1_usize..total) {
+            tail.copy_from_slice(mem_bytes);
+        }
+        let slice = buf.get(..total).unwrap_or_default();
+        return FactBytesMatch::Found(inspect(slice));
+    }
+    let mut buf = Vec::with_capacity(total);
+    buf.extend_from_slice(pkg_bytes);
+    buf.push(b'.');
+    buf.extend_from_slice(mem_bytes);
+    FactBytesMatch::Found(inspect(&buf))
+}
+
+/// Increment the test-only scanned-item counter when indexing a scope node.
+#[inline]
+fn count_scanned_item(state: &QualifiedState<'_>) {
+    #[cfg(test)]
+    state
+        .scanned_items
+        .set(state.scanned_items.get().saturating_add(1_usize));
+    let QualifiedState { .. } = state;
+}
+
+/// Record that local `name` becomes visible at `visible_at` if it matches a file import.
+#[inline]
+fn record_shadow<'a>(
+    imports: &FxHashMap<Cow<'a, str>, ImportPath<'a>>,
+    decls: &mut FxHashMap<&'a str, usize>,
+    name: &'a str,
+    visible_at: usize,
+) {
+    if name == BLANK_IDENT || !imports.contains_key(name) {
+        return;
+    }
+    if let Some(existing) = decls.get_mut(name) {
+        if visible_at < *existing {
+            *existing = visible_at;
+        }
+    } else {
+        decls.extend([(name, visible_at)]);
+    }
+}
+
+/// Check whether `pkg` is shadowed at `query_byte` in a cached [`ScopeShadows`] entry in O(1).
+#[inline]
+fn shadows_at(entry: &ScopeShadows<'_>, pkg: &str, query_byte: usize) -> Flag {
+    match entry {
+        ScopeShadows::Clean => Flag::Lowered,
+        ScopeShadows::EarliestByName(by_name) => match by_name.get(pkg) {
+            Some(&visible_at) if visible_at <= query_byte => Flag::Raised,
+            Some(_) | None => Flag::Lowered,
+        },
+    }
+}
+
+/// Cache `decls` under `scope_id` and return whether `pkg` is already visible at `query_byte`.
+fn finish_scope_cache<'a>(
+    state: &QualifiedState<'a>,
+    scope_id: usize,
+    decls: FxHashMap<&'a str, usize>,
+    pkg: &str,
+    query_byte: usize,
+) -> Flag {
+    let entry = if decls.is_empty() {
+        ScopeShadows::Clean
+    } else {
+        ScopeShadows::EarliestByName(decls)
+    };
+    let hit = shadows_at(&entry, pkg, query_byte);
+    state.scope_shadows.borrow_mut().extend([(scope_id, entry)]);
+    hit
+}
+
+/// Collect the AST path from `root` down to `target` (inclusive) in one O(depth) cursor descent.
+fn collect_ancestor_path<'a>(
+    root: TsNode<'a>,
+    target: TsNode<'a>,
+    cursor: &mut TreeCursor<'a>,
+    path: &mut Vec<TsNode<'a>>,
+) {
+    path.clear();
+    if path.capacity() > ANCESTOR_SCRATCH_CAP {
+        path.shrink_to(ANCESTOR_SCRATCH_CAP);
+    }
+    let target_id = target.id();
+    let target_start = target.start_byte();
+    let target_end = target.end_byte();
+    cursor.reset(root);
+    loop {
+        let curr = cursor.node();
+        if curr.start_byte() <= target_start && target_end <= curr.end_byte() {
+            path.push(curr);
+            if curr.id() == target_id {
+                break;
             }
-            if let Some(val) = node.child_by_field_name(FIELD_VALUE) {
-                self.visit(val);
+            if cursor.goto_first_child_for_byte(target_start).is_none() {
+                break;
             }
-            let mut cursor = node.walk();
-            for name in node.children_by_field_name(FIELD_NAME, &mut cursor) {
-                self.bind_local(text_of(name, self.source));
-            }
-        } else if matches!(kind, Node::TypeSpec | Node::TypeAlias) {
-            if let Some(ty) = node.child_by_field_name(FIELD_TYPE) {
-                self.visit(ty);
-            }
-            if let Some(name) = node.child_by_field_name(FIELD_NAME) {
-                self.bind_local(text_of(name, self.source));
+        } else if curr.start_byte() <= target_start {
+            if !cursor.goto_next_sibling() {
+                break;
             }
         } else {
-            self.visit_children(node);
+            break;
         }
     }
+}
 
-    /// Visit one Go AST node while maintaining lexical shadowing scopes.
-    fn visit(&mut self, node: TsNode<'_>) {
-        let MappedNode::Known(kind) = kind_of(node, self.tables) else {
-            return;
+/// Check whether `query.pkg` is shadowed at `query.node` by walking only its lexical ancestor chain.
+fn is_shadowed<'a>(
+    state: &QualifiedState<'a>,
+    query: QualifiedQuery<'a>,
+    cursor: &mut TreeCursor<'a>,
+) -> Flag {
+    let pkg = query.pkg.0;
+    let query_byte = query.node.start_byte();
+    let source = query.source;
+    let tables = query.tables;
+    let mut path = state.ancestors_scratch.borrow_mut();
+    collect_ancestor_path(query.root, query.node, cursor, &mut path);
+
+    for pair in path.windows(2_usize).skip(1_usize).rev() {
+        let [parent, child] = *pair else {
+            continue;
         };
-        if kind == Node::SelectorExpression {
-            if let Some(operand) = node.child_by_field_name(FIELD_OPERAND)
-                && let Some(field) = node.child_by_field_name(FIELD_FIELD)
-                && kind_of(operand, self.tables) == MappedNode::Known(Node::Identifier)
-                && let ResolvedPackage::Found(pkg_path) =
-                    self.resolve_package(text_of(operand, self.source))
+        let MappedNode::Known(kind) = go_scope::kind_of(parent, tables) else {
+            continue;
+        };
+        if kind == Node::StatementList {
+            if statement_list_shadows(state, parent, query_byte, pkg, source, tables, cursor)
+                == Flag::Raised
             {
-                let qualified = Self::format_qualified(pkg_path, text_of(field, self.source));
-                let span = SpanKey::from(schemas::node_span(node, self.bom));
-                self.out.extend([(span, qualified)]);
-            }
-            self.visit_children(node);
-        } else if kind == Node::QualifiedType {
-            if let Some(pkg) = node.child_by_field_name(FIELD_PACKAGE)
-                && let Some(name) = node.child_by_field_name(FIELD_NAME)
-                && let ResolvedPackage::Found(pkg_path) =
-                    self.resolve_package(text_of(pkg, self.source))
-            {
-                let qualified = Self::format_qualified(pkg_path, text_of(name, self.source));
-                let span = SpanKey::from(schemas::node_span(node, self.bom));
-                self.out.extend([(span, qualified)]);
+                return Flag::Raised;
             }
         } else if matches!(
             kind,
             Node::FunctionDeclaration | Node::MethodDeclaration | Node::FuncLiteral
         ) {
-            self.visit_callable(node);
+            if callable_shadows(state, parent, query_byte, pkg, source, tables, cursor)
+                == Flag::Raised
+            {
+                return Flag::Raised;
+            }
+        } else if matches!(kind, Node::VarSpecList | Node::ConstDeclaration) {
+            if spec_list_shadows(state, parent, query_byte, pkg, source, tables, cursor)
+                == Flag::Raised
+            {
+                return Flag::Raised;
+            }
+        } else if kind == Node::TypeDeclaration {
+            if type_decl_shadows(state, parent, query_byte, pkg, source, tables) == Flag::Raised {
+                return Flag::Raised;
+            }
         } else if matches!(
             kind,
-            Node::Block
-                | Node::IfStatement
-                | Node::ForStatement
-                | Node::ExpressionSwitchStatement
-                | Node::TypeSwitchStatement
-                | Node::SelectStatement
-                | Node::ExpressionCase
-                | Node::TypeCase
-                | Node::DefaultCase
-                | Node::CommunicationCase
+            Node::IfStatement | Node::ExpressionSwitchStatement | Node::TypeSwitchStatement
         ) {
-            self.scopes.push(HashSet::new());
-            if kind == Node::TypeSwitchStatement
-                && let Some(alias) = node.child_by_field_name(FIELD_ALIAS)
+            if let TsChild::Present(init) = schemas::child_of(parent, tables.fields.initializer)
+                && child.id() != init.id()
+                && short_var_declares(init, pkg, source, tables, cursor) == Flag::Raised
             {
-                self.bind_local(text_of(alias, self.source));
+                return Flag::Raised;
             }
-            self.visit_children(node);
-            drop(self.scopes.pop());
-        } else if kind == Node::ImportDeclaration {
-            // Imports were collected upfront.
+            if kind == Node::TypeSwitchStatement
+                && matches!(
+                    go_scope::kind_of(child, tables),
+                    MappedNode::Known(Node::TypeCase | Node::DefaultCase)
+                )
+                && let TsChild::Present(alias) = schemas::child_of(parent, tables.fields.alias)
+                && go_scope::text_of(alias, source).0 == pkg
+            {
+                return Flag::Raised;
+            }
+        } else if kind == Node::ForStatement {
+            if for_statement_shadows(parent, child, pkg, source, tables, cursor) == Flag::Raised {
+                return Flag::Raised;
+            }
+        } else if kind == Node::ForClause {
+            if let TsChild::Present(init) = schemas::child_of(parent, tables.fields.initializer)
+                && child.id() != init.id()
+                && short_var_declares(init, pkg, source, tables, cursor) == Flag::Raised
+            {
+                return Flag::Raised;
+            }
+        } else if kind == Node::CommunicationCase {
+            if let TsChild::Present(comm) = schemas::child_of(parent, tables.fields.communication)
+                && child.id() != comm.id()
+                && go_scope::kind_of(comm, tables) == MappedNode::Known(Node::ReceiveStatement)
+                && go_scope::has_define_token(comm, tables, cursor) == Flag::Raised
+                && lhs_declares(comm, pkg, source, tables, cursor) == Flag::Raised
+            {
+                return Flag::Raised;
+            }
         } else {
-            self.visit_binding_stmt(node, kind);
-        }
-    }
-}
-
-/// Whether `range_clause` or `receive_statement` uses `:=` rather than `=`.
-fn has_define_token(node: TsNode<'_>) -> Flag {
-    let mut cursor = node.walk();
-    for child in node.children(&mut cursor) {
-        if !child.is_named() && child.kind() == OP_DEFINE {
-            return Flag::Raised;
+            // Other ancestor kinds cannot introduce local bindings visible at `child`.
         }
     }
     Flag::Lowered
+}
+
+/// Check cached O(1) direct import-shadowing declarations in `stmt_list` visible at `query_byte`.
+fn statement_list_shadows<'a>(
+    state: &QualifiedState<'a>,
+    stmt_list: TsNode<'a>,
+    query_byte: usize,
+    pkg: &str,
+    source: SourceText<'a>,
+    tables: &GoGrammarTables,
+    cursor: &mut TreeCursor<'a>,
+) -> Flag {
+    let list_id = stmt_list.id();
+    if let Some(cached) = state.scope_shadows.borrow().get(&list_id) {
+        return shadows_at(cached, pkg, query_byte);
+    }
+    let mut decls = FxHashMap::default();
+    let comment_id = tables.comment_kind_id.0;
+    let mut stmts = Vec::new();
+    cursor.reset(stmt_list);
+    if cursor.goto_first_child() {
+        loop {
+            let stmt = cursor.node();
+            if stmt.is_named() && stmt.kind_id() != comment_id {
+                stmts.push(stmt);
+            }
+            if !cursor.goto_next_sibling() {
+                break;
+            }
+        }
+    }
+    for stmt in stmts {
+        count_scanned_item(state);
+        collect_direct_stmt_shadows(stmt, &state.imports, source, tables, cursor, &mut decls);
+    }
+    finish_scope_cache(state, list_id, decls, pkg, query_byte)
+}
+
+/// Record direct binding names declared by `stmt` that match an imported package name.
+fn collect_direct_stmt_shadows<'a>(
+    stmt: TsNode<'a>,
+    imports: &FxHashMap<Cow<'a, str>, ImportPath<'a>>,
+    source: SourceText<'a>,
+    tables: &GoGrammarTables,
+    cursor: &mut TreeCursor<'a>,
+    decls: &mut FxHashMap<&'a str, usize>,
+) {
+    let MappedNode::Known(kind) = go_scope::kind_of(stmt, tables) else {
+        return;
+    };
+    let end_byte = stmt.end_byte();
+    if kind == Node::ShortVarDeclaration {
+        if let TsChild::Present(lhs) = schemas::child_of(stmt, tables.fields.left) {
+            go_scope::for_each_short_var_ident(lhs, tables, cursor, |item| {
+                record_shadow(imports, decls, go_scope::text_of(item, source).0, end_byte);
+            });
+        }
+    } else if matches!(kind, Node::VarDeclaration | Node::ConstDeclaration) {
+        go_scope::for_each_decl_value_spec(stmt, tables, |spec| {
+            go_scope::for_each_value_spec_name(spec, tables, cursor, |name_node| {
+                record_shadow(
+                    imports,
+                    decls,
+                    go_scope::text_of(name_node, source).0,
+                    end_byte,
+                );
+            });
+        });
+    } else if kind == Node::TypeDeclaration {
+        go_scope::for_each_type_spec(stmt, tables, |name_node, spec_node| {
+            record_shadow(
+                imports,
+                decls,
+                go_scope::text_of(name_node, source).0,
+                spec_node.start_byte(),
+            );
+        });
+    } else {
+        // Non-declaration statements do not introduce block-level bindings.
+    }
+}
+
+/// Check cached O(1) declaration visibility for grouped `var (...)` / `const (...)` spec lists.
+fn spec_list_shadows<'a>(
+    state: &QualifiedState<'a>,
+    list: TsNode<'a>,
+    query_byte: usize,
+    pkg: &str,
+    source: SourceText<'a>,
+    tables: &GoGrammarTables,
+    cursor: &mut TreeCursor<'a>,
+) -> Flag {
+    let list_id = list.id();
+    if let Some(cached) = state.scope_shadows.borrow().get(&list_id) {
+        return shadows_at(cached, pkg, query_byte);
+    }
+    let mut decls = FxHashMap::default();
+    let mut specs = Vec::new();
+    cursor.reset(list);
+    if cursor.goto_first_child() {
+        loop {
+            let spec = cursor.node();
+            if spec.is_named()
+                && matches!(
+                    go_scope::kind_of(spec, tables),
+                    MappedNode::Known(Node::VarSpec | Node::ConstSpec)
+                )
+            {
+                specs.push(spec);
+            }
+            if !cursor.goto_next_sibling() {
+                break;
+            }
+        }
+    }
+    for spec in specs {
+        count_scanned_item(state);
+        let visible_at = spec.end_byte();
+        go_scope::for_each_value_spec_name(spec, tables, cursor, |name_node| {
+            record_shadow(
+                &state.imports,
+                &mut decls,
+                go_scope::text_of(name_node, source).0,
+                visible_at,
+            );
+        });
+    }
+    finish_scope_cache(state, list_id, decls, pkg, query_byte)
+}
+
+/// Check cached O(1) declaration visibility for grouped local `type (...)` declarations.
+fn type_decl_shadows<'a>(
+    state: &QualifiedState<'a>,
+    decl: TsNode<'a>,
+    query_byte: usize,
+    pkg: &str,
+    source: SourceText<'a>,
+    tables: &GoGrammarTables,
+) -> Flag {
+    let decl_id = decl.id();
+    if let Some(cached) = state.scope_shadows.borrow().get(&decl_id) {
+        return shadows_at(cached, pkg, query_byte);
+    }
+    let mut decls = FxHashMap::default();
+    go_scope::for_each_type_spec(decl, tables, |name_node, spec_node| {
+        count_scanned_item(state);
+        record_shadow(
+            &state.imports,
+            &mut decls,
+            go_scope::text_of(name_node, source).0,
+            spec_node.start_byte(),
+        );
+    });
+    finish_scope_cache(state, decl_id, decls, pkg, query_byte)
+}
+
+/// Check cached O(1) import-shadowing type params and body-scoped receiver/param/result bindings.
+fn callable_shadows<'a>(
+    state: &QualifiedState<'a>,
+    callable: TsNode<'a>,
+    query_byte: usize,
+    pkg: &str,
+    source: SourceText<'a>,
+    tables: &GoGrammarTables,
+    cursor: &mut TreeCursor<'a>,
+) -> Flag {
+    let call_id = callable.id();
+    if let Some(cached) = state.scope_shadows.borrow().get(&call_id) {
+        return shadows_at(cached, pkg, query_byte);
+    }
+    let parts = go_scope::callable_parts(callable, tables);
+    let mut decls = FxHashMap::default();
+
+    // Generic type parameters are visible across constraints, signature types, and function body.
+    if let TsChild::Present(tparams) = parts.type_parameters {
+        let visible_at = tparams.start_byte();
+        go_scope::for_each_type_param_name(tparams, tables, cursor, |name_node, _| {
+            count_scanned_item(state);
+            record_shadow(
+                &state.imports,
+                &mut decls,
+                go_scope::text_of(name_node, source).0,
+                visible_at,
+            );
+        });
+    }
+
+    // Per Go spec, receiver, parameter, and named result scopes begin at the function body,
+    // NOT inside the parameter or result type lists.
+    if let TsChild::Present(body) = parts.body {
+        let body_start = body.start_byte();
+        if let TsChild::Present(recv) = parts.receiver {
+            go_scope::for_each_param_decl_name(recv, tables, cursor, |name_node, _| {
+                count_scanned_item(state);
+                record_shadow(
+                    &state.imports,
+                    &mut decls,
+                    go_scope::text_of(name_node, source).0,
+                    body_start,
+                );
+            });
+        }
+        if let TsChild::Present(params) = parts.parameters {
+            go_scope::for_each_param_decl_name(params, tables, cursor, |name_node, _| {
+                count_scanned_item(state);
+                record_shadow(
+                    &state.imports,
+                    &mut decls,
+                    go_scope::text_of(name_node, source).0,
+                    body_start,
+                );
+            });
+        }
+        if let TsChild::Present(result) = parts.result
+            && go_scope::kind_of(result, tables) == MappedNode::Known(Node::ParameterList)
+        {
+            go_scope::for_each_param_decl_name(result, tables, cursor, |name_node, _| {
+                count_scanned_item(state);
+                record_shadow(
+                    &state.imports,
+                    &mut decls,
+                    go_scope::text_of(name_node, source).0,
+                    body_start,
+                );
+            });
+        }
+    }
+
+    finish_scope_cache(state, call_id, decls, pkg, query_byte)
+}
+
+/// Check whether a `for_statement` header (`for_clause` or `range_clause`) shadows `pkg` inside its body.
+fn for_statement_shadows<'a>(
+    for_stmt: TsNode<'a>,
+    child: TsNode<'a>,
+    pkg: &str,
+    source: SourceText<'_>,
+    tables: &GoGrammarTables,
+    cursor: &mut TreeCursor<'a>,
+) -> Flag {
+    let child_id = child.id();
+    let mut header_node = TsChild::Absent;
+    cursor.reset(for_stmt);
+    if cursor.goto_first_child() {
+        loop {
+            let header = cursor.node();
+            if header.is_named() && header.id() != child_id {
+                let mapped = go_scope::kind_of(header, tables);
+                if matches!(
+                    mapped,
+                    MappedNode::Known(Node::ForClause | Node::RangeClause)
+                ) {
+                    header_node = TsChild::Present(header);
+                    break;
+                }
+            }
+            if !cursor.goto_next_sibling() {
+                break;
+            }
+        }
+    }
+    let TsChild::Present(header) = header_node else {
+        return Flag::Lowered;
+    };
+    let MappedNode::Known(kind) = go_scope::kind_of(header, tables) else {
+        return Flag::Lowered;
+    };
+    if kind == Node::ForClause {
+        if let TsChild::Present(init) = schemas::child_of(header, tables.fields.initializer)
+            && short_var_declares(init, pkg, source, tables, cursor) == Flag::Raised
+        {
+            return Flag::Raised;
+        }
+    } else if kind == Node::RangeClause
+        && go_scope::has_define_token(header, tables, cursor) == Flag::Raised
+        && lhs_declares(header, pkg, source, tables, cursor) == Flag::Raised
+    {
+        return Flag::Raised;
+    } else {
+        // Non-binding clause.
+    }
+    Flag::Lowered
+}
+
+/// Check whether `node` is a `short_var_declaration` whose LHS declares `pkg`.
+#[inline]
+fn short_var_declares<'a>(
+    node: TsNode<'a>,
+    pkg: &str,
+    source: SourceText<'_>,
+    tables: &GoGrammarTables,
+    cursor: &mut TreeCursor<'a>,
+) -> Flag {
+    if go_scope::kind_of(node, tables) != MappedNode::Known(Node::ShortVarDeclaration) {
+        return Flag::Lowered;
+    }
+    lhs_declares(node, pkg, source, tables, cursor)
+}
+
+/// Check whether `node`'s `left` expression list contains an `identifier` equal to `pkg`.
+fn lhs_declares<'a>(
+    node: TsNode<'a>,
+    pkg: &str,
+    source: SourceText<'_>,
+    tables: &GoGrammarTables,
+    cursor: &mut TreeCursor<'a>,
+) -> Flag {
+    let TsChild::Present(lhs) = schemas::child_of(node, tables.fields.left) else {
+        return Flag::Lowered;
+    };
+    let mut found = Flag::Lowered;
+    go_scope::for_each_short_var_ident(lhs, tables, cursor, |item| {
+        if go_scope::text_of(item, source).0 == pkg {
+            found = Flag::Raised;
+        }
+    });
+    found
+}
+
+/// Scan top-level imports and package-scope declarations once before walking function bodies.
+fn collect_file_imports_and_decls<'a>(
+    root: TsNode<'a>,
+    source: SourceText<'a>,
+    tables: &GoGrammarTables,
+    imports: &mut FxHashMap<Cow<'a, str>, ImportPath<'a>>,
+    file_decls: &mut Vec<IdentSlice<'a>>,
+) {
+    let mut cursor = root.walk();
+    let mut spec_cursor = root.walk();
+    for child in root.named_children(&mut cursor) {
+        let MappedNode::Known(kind) = go_scope::kind_of(child, tables) else {
+            continue;
+        };
+        if kind == Node::ImportDeclaration {
+            go_scope::for_each_import_spec(child, tables, |spec| {
+                if let ResolvedImport::Bound {
+                    local_name,
+                    import_path,
+                    ..
+                } = go_scope::resolve_import_spec(spec, source, tables)
+                {
+                    drop(imports.insert(local_name, import_path));
+                }
+            });
+        } else if kind == Node::FunctionDeclaration {
+            if let TsChild::Present(name) = schemas::child_of(child, tables.fields.name) {
+                file_decls.push(go_scope::text_of(name, source));
+            }
+        } else if matches!(kind, Node::VarDeclaration | Node::ConstDeclaration) {
+            go_scope::for_each_decl_value_spec(child, tables, |spec| {
+                go_scope::for_each_value_spec_name(spec, tables, &mut spec_cursor, |name_node| {
+                    let name = go_scope::text_of(name_node, source);
+                    if name.0 != BLANK_IDENT {
+                        file_decls.push(name);
+                    }
+                });
+            });
+        } else if kind == Node::TypeDeclaration {
+            go_scope::for_each_type_spec(child, tables, |name_node, _| {
+                let ident = go_scope::text_of(name_node, source);
+                if ident.0 != BLANK_IDENT {
+                    file_decls.push(ident);
+                }
+            });
+        } else {
+            // Other top-level items do not introduce package-level bindings.
+        }
+    }
 }

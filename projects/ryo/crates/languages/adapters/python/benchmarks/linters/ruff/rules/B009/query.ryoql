@@ -1,10 +1,14 @@
-match s: constant {
-    has element "string-part",
-    count(after _) = 1,
-    not exists after starred,
-    not exists after keyword,
-    not exists before except keyword,
-    parent element "call-arguments" { parent c: call { func: f: name | attribute } }
+match c: call {
+    func: f: name | attribute,
+    has element "call-arguments" {
+        has s: constant {
+            has element "string-part",
+            count(after _) = 1,
+            not exists after starred,
+            not exists after keyword,
+            not exists before except keyword
+        }
+    }
 } where f.qualified_name = "builtins.getattr"
   and s.string_decoded matches "^[_\p{XID_Start}][_\p{XID_Continue}]*$"
   and s.string_decoded not in [
@@ -16,11 +20,15 @@ match s: constant {
 ];
 emit c suppress comments("B009") from "python/ruff/noqa-directives";
 
-match s: constant {
-    has element "string-part",
-    count(after _) = 1,
-    not exists before except keyword,
-    parent element "call-arguments" { parent c: call { func: f: name | attribute } }
+match c: call {
+    func: f: name | attribute,
+    has element "call-arguments" {
+        has s: constant {
+            has element "string-part",
+            count(after _) = 1,
+            not exists before except keyword
+        }
+    }
 } where f.qualified_name = "builtins.getattr"
   and s.string_decoded matches "^__"
   and s.string_decoded excludes "__$";

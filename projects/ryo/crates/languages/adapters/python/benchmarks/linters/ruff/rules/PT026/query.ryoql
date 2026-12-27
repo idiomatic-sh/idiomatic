@@ -5,13 +5,7 @@ emit d suppress comments("PT026") from "python/ruff/noqa-directives";
 
 match c: call {
     func: f: attribute,
-    parent d: element decorator
+    parent d: element decorator,
+    not exists has element "call-arguments" { has _ }
 } where f.qualified_name = "pytest.mark.usefixtures";
 emit d suppress comments("PT026") from "python/ruff/noqa-directives";
-
-match call {
-    func: f: attribute,
-    parent d: element decorator,
-    contains outside(call) _ { parent element "call-arguments" }
-} where f.qualified_name = "pytest.mark.usefixtures";
-exclude d;

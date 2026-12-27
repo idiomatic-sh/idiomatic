@@ -6,10 +6,9 @@ use ryo_relations::rows::types::{RenderContext, RenderOutcome};
 use ryo_table::table::types::Count;
 
 /// Publication state of a visitor probe.
-#[derive(Clone, Copy, Default)]
+#[derive(Clone, Copy)]
 pub(super) enum ProbePublication<T> {
     /// No callback for this file yet.
-    #[default]
     Pending,
     /// Value supplied by the visit.
     Published(T),
@@ -25,7 +24,7 @@ pub enum HeapReading {
 }
 
 /// Peak or budgeted heap size measured in bytes.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct HeapBytes(usize);
 
 impl From<usize> for HeapBytes {

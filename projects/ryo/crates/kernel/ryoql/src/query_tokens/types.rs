@@ -7,7 +7,7 @@ mod conversions;
 pub struct QueryView<'a>(&'a str);
 
 /// Owned query text.
-#[derive(Clone, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct QueryText(pub(crate) Box<str>);
 
 /// Owned word or string literal text.

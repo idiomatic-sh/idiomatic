@@ -9,7 +9,6 @@ use ryo_language::NameText;
     Clone,
     Copy,
     Debug,
-    Default,
     PartialEq,
     Eq,
     Hash,
@@ -22,7 +21,6 @@ use ryo_language::NameText;
 #[repr(u16)]
 pub(crate) enum Field {
     /// The edge has no field of the standard: a keyword, a piece of punctuation, trivia, or a part the standard does not have.
-    #[default]
     None,
     /// `body`: the statements of a module, a definition, a loop, a branch, a handler or a case; a lambda's expression; the value an
     /// `if` expression gives when its test holds.
@@ -247,6 +245,6 @@ impl From<Field> for FieldCode {
 impl From<Field> for NameText<'static> {
     fn from(field: Field) -> Self {
         let text: &'static str = field.into();
-        Self::from(text)
+        Self(text)
     }
 }

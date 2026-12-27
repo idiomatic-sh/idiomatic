@@ -52,7 +52,7 @@ ryo_relations::each_relation!(recording_rows);
 
 #[test]
 fn drains_rows_and_partials_in_emission_order() {
-    let mut sink = ProjectFileRows::default();
+    let mut sink = ProjectFileRows::empty();
     Rows::<WorkspaceMemberRow>::write(
         &mut sink,
         WorkspaceMemberRow {
@@ -130,7 +130,7 @@ impl Instruments for DeliveryProbe {
 fn validated_delivery_counts_only_nonempty_batches_and_includes_partial_scope() {
     let probe = DeliveryProbe::default();
     let mut recorded = Recorded::default();
-    let mut rows = ProjectFileRows::default();
+    let mut rows = ProjectFileRows::empty();
     Rows::<SourceDependencyRow>::partial_at(
         &mut rows,
         FileId::from(7),
@@ -141,9 +141,9 @@ fn validated_delivery_counts_only_nonempty_batches_and_includes_partial_scope() 
         workspace: FileId::from(4),
         package: FileId::from(9),
     });
-    let mut destination = ProjectFileRows::default();
+    let mut destination = ProjectFileRows::empty();
     factory::new(probe.clone()).deliver(rows, &mut destination);
-    factory::new(probe.clone()).deliver(ProjectFileRows::default(), &mut destination);
+    factory::new(probe.clone()).deliver(ProjectFileRows::empty(), &mut destination);
     let _delivered = Delivery::from((&mut destination, &mut recorded));
     assert_eq!(probe.0.load(Ordering::SeqCst), 1);
     assert_eq!(
@@ -161,15 +161,15 @@ fn delivery_moves_the_batch_and_reuses_a_drained_destination() {
         workspace: FileId::from(1),
         package: FileId::from(2),
     };
-    let mut first = ProjectFileRows::default();
+    let mut first = ProjectFileRows::empty();
     first.write(row);
     let storage = first.entries.as_ptr();
-    let mut destination = ProjectFileRows::default();
+    let mut destination = ProjectFileRows::empty();
     factory::new(Off).deliver(first, &mut destination);
     assert_eq!(destination.entries.as_ptr(), storage);
 
     let _delivered = Delivery::from((&mut destination, &mut Recorded::default()));
-    let mut next = ProjectFileRows::default();
+    let mut next = ProjectFileRows::empty();
     next.write(row);
     factory::new(Off).deliver(next, &mut destination);
     assert_eq!(destination.entries.as_ptr(), storage);
@@ -178,7 +178,7 @@ fn delivery_moves_the_batch_and_reuses_a_drained_destination() {
 
 #[test]
 fn delivery_counts_each_compact_row_and_keeps_partial_reports_in_order() {
-    let mut batch = ProjectFileRows::default();
+    let mut batch = ProjectFileRows::empty();
     let row = |package: u32| WorkspaceMemberRow {
         workspace: FileId::from(1),
         package: FileId::from(package),
@@ -186,10 +186,10 @@ fn delivery_counts_each_compact_row_and_keeps_partial_reports_in_order() {
     batch.write(row(2));
     batch.write(row(3));
     let probe = DeliveryProbe::default();
-    let mut destination = ProjectFileRows::default();
+    let mut destination = ProjectFileRows::empty();
     destination.write(row(1));
     factory::new(probe.clone()).deliver(batch, &mut destination);
-    let mut expected = ProjectFileRows::default();
+    let mut expected = ProjectFileRows::empty();
     expected.write(row(1));
     expected.write(row(2));
     expected.write(row(3));
@@ -217,12 +217,12 @@ fn empty_batch_preserves_destination() {
 }
 
 fn check(service: &impl ProjectRowsServicePort) {
-    let mut destination = ProjectFileRows::default();
+    let mut destination = ProjectFileRows::empty();
     destination.write(WorkspaceMemberRow {
         workspace: FileId::from(2),
         package: FileId::from(3),
     });
     let before = destination.clone();
-    service.deliver(ProjectFileRows::default(), &mut destination);
+    service.deliver(ProjectFileRows::empty(), &mut destination);
     assert_eq!(destination, before);
 }

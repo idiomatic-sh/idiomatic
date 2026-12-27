@@ -253,7 +253,7 @@ pub(crate) fn retained_shares(bench: Bencher<'_, '_>, count: u32) {
     bench
         .with_inputs(|| {
             (
-                symbols.layer(&FrozenDictionary::default()),
+                symbols.layer(&FrozenDictionary::empty()),
                 Vec::with_capacity(needed),
             )
         })
@@ -291,7 +291,7 @@ pub(crate) fn shared_seed_workers(bench: Bencher<'_, '_>, count: u32) {
     let (seed_input, edits) = words.split_at(usize::try_from(count - 1).unwrap_or_default());
     bench
         .with_inputs(|| {
-            let mut worker = symbols.layer(&FrozenDictionary::default());
+            let mut worker = symbols.layer(&FrozenDictionary::empty());
             for word in seed_input {
                 let _id = symbols.intern(&mut worker, word.as_ref().into());
                 let _snapshot = symbols.share(&worker);

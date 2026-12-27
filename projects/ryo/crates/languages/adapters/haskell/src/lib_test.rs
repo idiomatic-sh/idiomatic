@@ -6,13 +6,13 @@ use crate::settings::{HaskellEdition, Settings};
 use ryo_language::author::types::ByteSlice;
 use ryo_language::connection::errors::WalkError;
 use ryo_language::walk::concepts::policy::interface::PolicyServicePort;
-use ryo_language::walk::concepts::syntax_stream::schema::{Disposition, SuppressionRequest, SyntaxValue};
+use ryo_language::walk::concepts::syntax_stream::schema::{
+    Disposition, SuppressionRequest, SyntaxValue,
+};
 use ryo_language::walk::concepts::syntax_tree::interface::{
     PreorderVisitorServicePort, PreorderWalkServicePort as _, SyntaxTreeServicePort,
 };
-use ryo_language::walk::concepts::syntax_tree::schema::{
-    FlowDemand, NodeFacts, NodeInterest, WalkDecision,
-};
+use ryo_language::walk::concepts::syntax_tree::schema::{NodeFacts, NodeInterest, WalkDecision};
 use ryo_language::walk::concepts::syntax_tree_provider::interface::{
     SyntaxTreeProviderServicePort, SyntaxTreeSessionServicePort as _,
 };
@@ -21,7 +21,6 @@ use ryo_language::walk::concepts::tree_consumer::interface::{
 };
 use ryo_language::{
     ByteSpan, KindBits, NameText, Offset, SuppressionKind, SyntaxAcceptance, SyntaxProperty,
-    TokenDemand,
 };
 
 /// Consumer that checks root kind, node visits, comments, and pure language facts.
@@ -60,6 +59,14 @@ where
         if let Ok(SyntaxValue::Text(qname)) = self.tree.fact(node, SyntaxProperty::QualifiedName) {
             self.qualified.push(qname.as_str().to_owned());
         }
+        Ok(WalkDecision::Descend)
+    }
+
+    fn enter_ancestor(
+        &mut self,
+        _node: T::Node,
+        _kind: KindBits,
+    ) -> Result<WalkDecision, WalkError> {
         Ok(WalkDecision::Descend)
     }
 
@@ -119,12 +126,7 @@ where
 {
     let mut storage = provider.storage();
     let mut session = P::Session::from((provider, consumer, &mut storage));
-    session.open_tree(
-        NameText::from("Sample.hs"),
-        ByteSlice::from(source),
-        TokenDemand::WithTokens,
-        FlowDemand::Dormant,
-    )
+    session.open_tree(NameText::from("Sample.hs"), ByteSlice::from(source))
 }
 
 fn check_policy<P>(provider: &P) -> Disposition
@@ -148,17 +150,30 @@ where
 
 fn factory_constructs_cloneable_provider_and_parses_module() -> Result<(), WalkError> {
     let sample = b"{-# LANGUAGE OverloadedStrings #-}\nmodule Sample where\nimport qualified Data.List as L\n-- comment\nfoo xs = L.sort (map id xs)\n";
-    for settings in [
-        Settings::default(),
-        Settings::new(HaskellEdition::Ghc2021),
-    ] {
+    for settings in [Settings::latest(), Settings::new(HaskellEdition::Ghc2021)] {
         let provider = crate::factory::new(QuietKit, settings);
         let cloned = provider.clone();
         let grammar = cloned.grammar();
-        assert_eq!(grammar.roots, vec![NameText::from("haskell")], "root must be haskell");
-        assert_ne!(grammar.kinds.0.len(), 0_usize, "kind vocabulary must be non-empty");
-        assert_eq!(grammar.fields.0.len(), 85_usize, "field vocabulary must match tree-sitter-haskell");
-        assert_ne!(grammar.fixed.0.len(), 0_usize, "fixed vocabulary must be non-empty");
+        assert_eq!(
+            grammar.roots,
+            vec![NameText::from("haskell")],
+            "root must be haskell"
+        );
+        assert_ne!(
+            grammar.kinds.0.len(),
+            0_usize,
+            "kind vocabulary must be non-empty"
+        );
+        assert_eq!(
+            grammar.fields.0.len(),
+            85_usize,
+            "field vocabulary must match tree-sitter-haskell"
+        );
+        assert_ne!(
+            grammar.fixed.0.len(),
+            0_usize,
+            "fixed vocabulary must be non-empty"
+        );
 
         let mut consumer = InspectConsumer {
             root_kind: None,
@@ -168,16 +183,36 @@ fn factory_constructs_cloneable_provider_and_parses_module() -> Result<(), WalkE
             fail: false,
         };
         let accepted = open_with(&cloned, sample, &mut consumer)?;
-        assert_eq!(accepted, SyntaxAcceptance::Accepted, "valid module must be accepted");
-        assert_eq!(consumer.root_kind, Some(0_u16), "root kind must be Node::Haskell (0)");
-        assert!(consumer.visited_nodes > 10_usize, "preorder walk must visit AST nodes");
-        assert_eq!(consumer.comment_count, 2_usize, "pragma and line comment must be exposed");
+        assert_eq!(
+            accepted,
+            SyntaxAcceptance::Accepted,
+            "valid module must be accepted"
+        );
+        assert_eq!(
+            consumer.root_kind,
+            Some(0_u16),
+            "root kind must be Node::Haskell (0)"
+        );
         assert!(
-            consumer.qualified_hits.iter().any(|name| name == "Data.List.sort"),
+            consumer.visited_nodes > 10_usize,
+            "preorder walk must visit AST nodes"
+        );
+        assert_eq!(
+            consumer.comment_count, 2_usize,
+            "pragma and line comment must be exposed"
+        );
+        assert!(
+            consumer
+                .qualified_hits
+                .iter()
+                .any(|name| name == "Data.List.sort"),
             "qualified import alias must resolve to canonical module"
         );
         assert!(
-            consumer.qualified_hits.iter().any(|name| name == "Prelude.map"),
+            consumer
+                .qualified_hits
+                .iter()
+                .any(|name| name == "Prelude.map"),
             "unshadowed Prelude symbol must resolve"
         );
     }
@@ -185,7 +220,7 @@ fn factory_constructs_cloneable_provider_and_parses_module() -> Result<(), WalkE
 }
 
 fn syntax_error_is_rejected() -> Result<(), WalkError> {
-    let provider = crate::factory::new(QuietKit, Settings::default());
+    let provider = crate::factory::new(QuietKit, Settings::latest());
     let mut consumer = InspectConsumer {
         root_kind: None,
         visited_nodes: 0_usize,
@@ -194,12 +229,16 @@ fn syntax_error_is_rejected() -> Result<(), WalkError> {
         fail: false,
     };
     let accepted = open_with(&provider, b"module Bad where\nfoo = (\n", &mut consumer)?;
-    assert_eq!(accepted, SyntaxAcceptance::Rejected, "malformed Haskell must be rejected");
+    assert_eq!(
+        accepted,
+        SyntaxAcceptance::Rejected,
+        "malformed Haskell must be rejected"
+    );
     Ok(())
 }
 
 fn policy_publishes_all_attribute_requests() {
-    let provider = crate::factory::new(QuietKit, Settings::default());
+    let provider = crate::factory::new(QuietKit, Settings::latest());
     assert_eq!(
         check_policy(&provider),
         Disposition::Publish,
@@ -208,7 +247,7 @@ fn policy_publishes_all_attribute_requests() {
 }
 
 fn consumer_error_propagates_through_session() -> Result<(), WalkError> {
-    let provider = crate::factory::new(QuietKit, Settings::default());
+    let provider = crate::factory::new(QuietKit, Settings::latest());
     let mut consumer = InspectConsumer {
         root_kind: None,
         visited_nodes: 0_usize,
@@ -278,4 +317,23 @@ fn succeeds() {
 #[test]
 fn refuses() {
     cases::run(CASES, Word::Refuses, subject);
+}
+
+#[test]
+fn provider_invariants() {
+    use ryo_language::walk::concepts::syntax_tree_provider::contract::{
+        ProviderContractSpec, check_provider_invariants,
+    };
+    let provider = crate::factory::new(QuietKit, Settings::latest());
+    check_provider_invariants(
+        &provider,
+        ProviderContractSpec {
+            file: "Main.hs",
+            tiny: "module Main where\n",
+            prefix: "module Main where\nmain :: IO ()\nmain = do\n",
+            unit: "  -- note\n  let x = 42\n",
+            separator: "\n",
+            suffix: "  pure ()\n",
+        },
+    );
 }

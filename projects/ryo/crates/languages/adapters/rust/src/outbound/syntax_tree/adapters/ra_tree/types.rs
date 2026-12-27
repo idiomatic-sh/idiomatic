@@ -4,10 +4,10 @@ use crate::domain::syntax::types::LexemeText;
 use core::borrow::Borrow;
 use core::ops::Deref;
 use ra_ap_syntax::{GreenNode, SyntaxKind};
+use rustc_hash::FxHashMap;
 use ryo_language::author::concepts::decoded::types::FloatBits;
 use ryo_language::walk::concepts::syntax_tree::schema::{KindMask, SiblingEdges};
-use ryo_language::{ByteSpan, ChildOrdinal, FieldCode, NameText, Offset, TokenDemand};
-use std::collections::HashMap;
+use ryo_language::{ByteSpan, ChildOrdinal, FieldCode, NameText, Offset};
 
 /// Zero-copy borrowed Rowan green node view.
 #[derive(Clone, Copy, Debug)]
@@ -66,19 +66,19 @@ pub(super) struct QualifiedSpanKey {
 pub(super) struct QualifiedText(pub Box<str>);
 
 /// Reusable UTF-8 repair buffer held in worker storage across files.
-#[derive(Debug, Default)]
+#[derive(Debug)]
 pub(crate) struct RepairedBuffer(pub String);
 
 /// Owned attribute path key buffer built while decoding decorations.
-#[derive(Debug, Default)]
+#[derive(Debug)]
 pub(super) struct AttrKey(pub String);
 
 /// Owned structural expression-key buffer accumulated during serialization.
-#[derive(Debug, Default)]
+#[derive(Debug)]
 pub(super) struct ShapeBuffer(pub String);
 
 /// Owned lexical ordering key for numeric literal comparisons.
-#[derive(Debug, Default)]
+#[derive(Debug)]
 pub(super) struct OrderKey(pub String);
 
 /// Signed 64-bit integer value decoded in the query integer domain.
@@ -86,7 +86,7 @@ pub(super) struct OrderKey(pub String);
 pub(super) struct SignedValue(pub i64);
 
 /// Worker-local reusable scratch retained across Rust files.
-#[derive(Debug, Default)]
+#[derive(Debug)]
 pub(crate) struct RaTreeStorage {
     /// Reusable UTF-8 repair buffer for files containing malformed byte sequences.
     pub repaired: RepairedBuffer,
@@ -232,7 +232,7 @@ pub(super) enum RaFieldFilter {
 }
 
 /// Monotonic synthetic scope-span sequence counter preventing same-span collisions.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) struct SynthScopeSeq(pub u32);
 
 /// Owned identifier key tracking names bound directly in the active Rust scope frame.
@@ -271,7 +271,7 @@ pub(super) struct RaBindings<S> {
     /// Shared arena-indexed lexical scope service answering `Binding*`, `ScopeId`, and `semantic_anchor`.
     pub scope: S,
     /// O(1) lookup from declaration anchor `ByteSpan` to its exact target `SyntaxKind`.
-    pub anchor_kinds: HashMap<ByteSpan, SyntaxKind>,
+    pub anchor_kinds: FxHashMap<ByteSpan, SyntaxKind>,
 }
 
 /// Per-file parsed syntax view arguments passed to `SyntaxTreeViewServicePort::view`.
@@ -282,8 +282,6 @@ pub(super) struct PreparedView<'ast> {
     pub source: LexemeText<'ast>,
     /// Byte length of the leading UTF-8 BOM excluded from lexer offsets.
     pub bom: Offset,
-    /// Whether the consumer requested lexical tokens for this file.
-    pub demand: TokenDemand,
     /// Exact bitset of lexical token kinds observed while building the green tree.
     pub token_kinds: KindMask,
 }
@@ -296,8 +294,6 @@ pub(super) struct RaTreeInput<'ast, I, F, B> {
     pub source: LexemeText<'ast>,
     /// Byte length of the leading UTF-8 BOM excluded from lexer offsets.
     pub bom: Offset,
-    /// Whether the consumer requested lexical tokens for this file.
-    pub demand: TokenDemand,
     /// Grammar field classifier.
     pub fields: &'ast F,
     /// Exclusive measurement kit.

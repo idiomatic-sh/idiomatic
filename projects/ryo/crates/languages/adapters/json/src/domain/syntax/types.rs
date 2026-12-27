@@ -49,12 +49,10 @@ impl From<NameText<'_>> for JsonDialect {
                 || item.eq_ignore_ascii_case("geojson")
                 || item.eq_ignore_ascii_case("topojson")
         });
-        let lower = base.to_ascii_lowercase();
-        if has_commented_ext
-            || lower == ".eslintrc"
-            || lower == ".babelrc"
-            || (has_json_ext && (lower.starts_with("tsconfig") || lower.starts_with("jsconfig")))
-        {
+        let is_config_json = base.as_bytes().get(..8_usize).is_some_and(|prefix| {
+            prefix.eq_ignore_ascii_case(b"tsconfig") || prefix.eq_ignore_ascii_case(b"jsconfig")
+        });
+        if has_commented_ext || (has_json_ext && is_config_json) {
             Self::Jsonc
         } else if has_json_ext || has_strict_ext {
             Self::Strict

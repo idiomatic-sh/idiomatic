@@ -6,15 +6,6 @@ pub(super) const BOM: char = '\u{feff}';
 /// Initial preorder traversal stack capacity.
 pub(super) const WALK_STACK_INIT_CAP: usize = 32;
 
-/// Line comment prefix in Go source text.
-pub(super) const LINE_COMMENT_PREFIX: &str = "//";
-
-/// Block comment opening delimiter in Go source text.
-pub(super) const BLOCK_COMMENT_OPEN: &str = "/*";
-
-/// Block comment closing delimiter in Go source text.
-pub(super) const BLOCK_COMMENT_CLOSE: &str = "*/";
-
 /// Hexadecimal integer literal lowercase prefix.
 pub(super) const HEX_LOWER: &str = "0x";
 
@@ -40,8 +31,12 @@ pub(super) const KIND_COMMENT: &str = "comment";
 pub(super) const FIELD_ALIAS: &str = "alias";
 /// Tree-sitter Go field name `body`.
 pub(super) const FIELD_BODY: &str = "body";
+/// Tree-sitter Go field name `communication`.
+pub(super) const FIELD_COMMUNICATION: &str = "communication";
 /// Tree-sitter Go field name `field`.
 pub(super) const FIELD_FIELD: &str = "field";
+/// Tree-sitter Go field name `initializer`.
+pub(super) const FIELD_INITIALIZER: &str = "initializer";
 /// Tree-sitter Go field name `key`.
 pub(super) const FIELD_KEY: &str = "key";
 /// Tree-sitter Go field name `left`.
@@ -101,51 +96,3 @@ pub(super) const BINDING_KIND_RESULT: &str = "result";
 
 /// Go blank identifier spelling.
 pub(super) const BLANK_IDENT: &str = "_";
-
-/// Go predeclared identifiers in the universe block (Go 1.21+).
-pub(super) const UNIVERSE_PREDECLARED: &[&str] = &[
-    "any",
-    "append",
-    "bool",
-    "byte",
-    "cap",
-    "clear",
-    "close",
-    "comparable",
-    "complex",
-    "complex128",
-    "complex64",
-    "copy",
-    "delete",
-    "error",
-    "false",
-    "float32",
-    "float64",
-    "imag",
-    "int",
-    "int16",
-    "int32",
-    "int64",
-    "int8",
-    "iota",
-    "len",
-    "make",
-    "max",
-    "min",
-    "new",
-    "nil",
-    "panic",
-    "print",
-    "println",
-    "real",
-    "recover",
-    "rune",
-    "string",
-    "true",
-    "uint",
-    "uint16",
-    "uint32",
-    "uint64",
-    "uint8",
-    "uintptr",
-];

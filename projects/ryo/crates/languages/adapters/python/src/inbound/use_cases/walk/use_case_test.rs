@@ -8,14 +8,13 @@ use ryo_language::connection::errors::WalkError;
 use ryo_language::walk::concepts::policy::interface::PolicyServicePort;
 use ryo_language::walk::concepts::syntax_stream::schema::{Disposition, SuppressionRequest};
 use ryo_language::walk::concepts::syntax_tree::interface::SyntaxTreeServicePort;
-use ryo_language::walk::concepts::syntax_tree::schema::FlowDemand;
 use ryo_language::walk::concepts::syntax_tree_provider::interface::{
     SyntaxTreeProviderServicePort, SyntaxTreeSessionServicePort as _,
 };
 use ryo_language::walk::concepts::tree_consumer::interface::{
     TreeConsumerServicePort, TreeWalkServicePort,
 };
-use ryo_language::{ByteSpan, NameText, Offset, SuppressionKind, SyntaxAcceptance, TokenDemand};
+use ryo_language::{ByteSpan, NameText, Offset, SuppressionKind, SyntaxAcceptance};
 
 /// Consumer capturing the direct-child count observed through the walk provider.
 #[derive(Default)]
@@ -105,8 +104,6 @@ where
     session.open_tree(
         NameText::from("sample.py"),
         ByteSlice::from(b"def f():\n    pass\n".as_slice()),
-        TokenDemand::NodesOnly,
-        FlowDemand::Dormant,
     )
 }
 
@@ -151,4 +148,33 @@ fn subject(given: Input) -> Result<Value, Failure> {
 #[test]
 fn succeeds() {
     cases::run(CASES, Word::Succeeds, subject);
+}
+
+#[test]
+fn python_provider_identity_distinguishes_target_versions() {
+    use crate::settings::{PythonTargetVersion, Settings};
+
+    let py38_a = crate::factory::new(QuietKit, Settings::new(PythonTargetVersion::Py38));
+    let py38_b = crate::factory::new(QuietKit, Settings::new(PythonTargetVersion::Py38));
+    let py312 = crate::factory::new(QuietKit, Settings::new(PythonTargetVersion::Py312));
+    let latest = crate::factory::new(QuietKit, Settings::latest());
+
+    let id_38_a = py38_a.provider_identity();
+    let id_38_b = py38_b.provider_identity();
+    let id_312 = py312.provider_identity();
+    let id_latest = latest.provider_identity();
+
+    assert!(!id_38_a.is_empty(), "provider_identity must be non-empty");
+    assert_eq!(
+        id_38_a, id_38_b,
+        "identical Python settings must produce identical provider_identity"
+    );
+    assert_ne!(
+        id_38_a, id_312,
+        "distinct Python target versions must produce distinct provider_identity"
+    );
+    assert_ne!(
+        id_312, id_latest,
+        "explicit Py312 and Latest must produce distinct provider_identity"
+    );
 }

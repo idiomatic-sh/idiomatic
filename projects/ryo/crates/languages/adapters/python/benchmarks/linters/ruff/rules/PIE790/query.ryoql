@@ -61,28 +61,28 @@ match "class-def" {
 exclude p;
 
 match "class-def" {
-    has element "call-arguments" { has b: name | attribute },
+    first has element "call-arguments" { has b: name | attribute },
     contains p: expr { value: c: constant where c.text = "..." }
 } where b.qualified_name in ["typing.Protocol", "typing_extensions.Protocol"]
   and b.binding_writes = 0;
 exclude p;
 
 match "class-def" {
-    has element "call-arguments" { has b: name | attribute },
+    first has element "call-arguments" { has b: name | attribute },
     contains p: pass { after expr { value: c: constant where c.text = "..." } }
 } where b.qualified_name in ["typing.Protocol", "typing_extensions.Protocol"]
   and b.binding_writes = 0;
 exclude p;
 
 match "class-def" {
-    has element "call-arguments" { has subscript { value: b: name | attribute } },
+    first has element "call-arguments" { has subscript { value: b: name | attribute } },
     contains p: expr { value: c: constant where c.text = "..." }
 } where b.qualified_name in ["typing.Protocol", "typing_extensions.Protocol"]
   and b.binding_writes = 0;
 exclude p;
 
 match "class-def" {
-    has element "call-arguments" { has subscript { value: b: name | attribute } },
+    first has element "call-arguments" { has subscript { value: b: name | attribute } },
     contains p: pass { after expr { value: c: constant where c.text = "..." } }
 } where b.qualified_name in ["typing.Protocol", "typing_extensions.Protocol"]
   and b.binding_writes = 0;

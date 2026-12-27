@@ -34,7 +34,7 @@ pub fn trees<I>(kit: I) -> impl FileTrees
 where
     I: Instruments,
 {
-    let indexes = ryo_table::row_lookup::factory::new(kit.clone(), IndexSpare::default());
+    let indexes = ryo_table::row_lookup::factory::new(kit.clone(), IndexSpare::empty());
     let numbering = ryo_tree::numbering::factory::new(kit.clone());
     let lookup = ryo_tree::tree_lookup::factory::new(
         kit.clone(),

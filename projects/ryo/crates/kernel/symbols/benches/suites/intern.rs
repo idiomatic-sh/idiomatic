@@ -127,7 +127,7 @@ pub(super) fn growth_words(count: u32) -> Vec<Box<[u8]>> {
 /// Fill the measured prefix before Divan begins timing a read operation.
 pub(super) fn populated(words: &[Box<[u8]>]) -> Dictionary {
     let symbols = factory::symbols(Off);
-    let mut dict = symbols.layer(&FrozenDictionary::default());
+    let mut dict = symbols.layer(&FrozenDictionary::empty());
     for text in words {
         let _id = symbols.intern(&mut dict, text.as_ref().into());
     }
@@ -139,7 +139,7 @@ pub(crate) fn intern(bench: Bencher<'_, '_>, count: u32) {
     let symbols = factory::symbols(Off);
     let words = growth_words(count);
     bench
-        .with_inputs(|| symbols.layer(&FrozenDictionary::default()))
+        .with_inputs(|| symbols.layer(&FrozenDictionary::empty()))
         .bench_local_refs(|dict| {
             for text in &words {
                 let _id = hint::black_box(symbols.intern(dict, text.as_ref().into()));
@@ -152,7 +152,7 @@ pub(crate) fn reserve(bench: Bencher<'_, '_>, count: u32) {
     let symbols = factory::symbols(Off);
     let words = growth_words(count);
     bench
-        .with_inputs(|| symbols.layer(&FrozenDictionary::default()))
+        .with_inputs(|| symbols.layer(&FrozenDictionary::empty()))
         .bench_local_refs(|dict| {
             for text in &words {
                 let _id = hint::black_box(symbols.reserve(dict, text.as_ref().into()));
@@ -167,7 +167,7 @@ pub(crate) fn intern_all(bench: Bencher<'_, '_>, count: u32) {
     bench
         .with_inputs(|| {
             (
-                symbols.layer(&FrozenDictionary::default()),
+                symbols.layer(&FrozenDictionary::empty()),
                 TextIds::from(Vec::with_capacity(words.len())),
             )
         })

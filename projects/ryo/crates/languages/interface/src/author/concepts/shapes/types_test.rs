@@ -7,7 +7,7 @@ use std::cell::OnceCell;
 
 #[test]
 fn shape_index_exposes_mutable_and_borrowed_views() {
-    let mut index = ShapeIndex(OnceCell::from(RetainedKeyIndex::default()));
+    let mut index = ShapeIndex(OnceCell::from(RetainedKeyIndex::empty()));
     index.0.get_mut().expect("initialized").state = KeyState::Complete;
     let classes = ShapeClasses(index.0.get().expect("initialized"));
     assert_eq!(
@@ -19,7 +19,7 @@ fn shape_index_exposes_mutable_and_borrowed_views() {
 
 #[test]
 fn shape_key_tracks_growth_and_mutates_index() {
-    let mut index = ShapeIndex(OnceCell::from(RetainedKeyIndex::default()));
+    let mut index = ShapeIndex(OnceCell::from(RetainedKeyIndex::empty()));
     let mut key = ShapeKey {
         index: index.0.get_mut().expect("initialized"),
         growth: KeyGrowth::Whole,

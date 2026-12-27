@@ -1,31 +1,39 @@
 //! Measured parser column operations.
+mod postings;
+
+use self::postings::{
+    build_kind_postings, flush_decoded_tokens, implied, invalidate_kind_postings, list, mark,
+    position, reset_columns, slot,
+};
 use super::interface::NumberingServicePort;
 use super::types::{
-    ActiveNode, ChildPlace, OpenNode, PendingToken, Segment, StagedToken, Staging, Structure,
+    ActiveNode, ChildPlace, MergeFault, OpenNode, PendingToken, Segment, StagedToken, Staging,
+    Structure,
 };
 use crate::tree_read::constants::{
     SOFT_CAP_DECODED, SOFT_CAP_ELEMENTS, SOFT_CAP_FIELD_BUCKET, SOFT_CAP_SETS, SOFT_CAP_SPARSE,
     SOFT_CAP_TEXT_BYTES,
 };
-use crate::tree_read::schema::{ImpliedPositions, KindPostings, PostingState, SegmentRange};
+use crate::tree_read::schema::{PostingState, SegmentRange};
 use crate::tree_read::types::{
-    ChildOrdinal, Element, ElementSets, EmbeddedMapping, FieldCode, FileColumns, FileTreePoint,
-    Implied, KindBits, KindsPresent, MaskWord, Presence, Rootedness, SpanBounds, SyntaxAcceptance,
-    TokenDemand, TokenProjection, TokenState,
+    CachedSpanBits, ChildOrdinal, Element, ElementSets, EmbeddedMapping, FieldCode, FieldSet,
+    FileColumns, FileTreePoint, Implied, KindBits, KindSet, KindsPresent, MaskWord, Presence,
+    Rootedness, SpanBounds, TokenProjection, TokenState,
 };
 use instrumentation::Instruments;
+use rustc_hash::FxHashMap;
 use ryo_table::table::types::{ByteSpan, Count, Offset, Position};
-use std::collections::HashMap;
-impl Default for Staging {
-    fn default() -> Self {
+impl Staging {
+    /// Initialize empty worker-local numbering staging buffers.
+    fn empty() -> Self {
         Self {
             open: Vec::new(),
             written: Vec::new(),
             pending: Vec::new(),
-            attachments: HashMap::new(),
+            attachments: FxHashMap::default(),
             segment: Segment::File,
             segment_start: Position::from(0),
-            cursor: Offset::default(),
+            cursor: Offset::from(0),
             mode: Structure::Plain,
         }
     }
@@ -41,7 +49,7 @@ impl<I: Clone> Clone for NumberingService<I> {
     fn clone(&self) -> Self {
         Self {
             instruments: self.instruments.clone(),
-            staging: Staging::default(),
+            staging: Staging::empty(),
         }
     }
 }
@@ -50,7 +58,7 @@ impl<I: Instruments> NumberingService<I> {
     pub(super) fn new(instruments: I) -> Self {
         Self {
             instruments,
-            staging: Staging::default(),
+            staging: Staging::empty(),
         }
     }
 }
@@ -69,26 +77,43 @@ fn queue(
     pending.push(token);
     key
 }
+/// Advance a monotonic parent child cursor past already-placed token slots.
+fn advance_to_missing(children: &[Position], mut cursor: Position, missing: Position) -> Position {
+    while children.get(slot(cursor)).is_some_and(|id| *id != missing) {
+        cursor = position(slot(cursor) + 1);
+    }
+    cursor
+}
+
 /// Reuse the closed child list as insertion cursors for the mixed child lists.
 fn merge_children(
     pending: &[PendingToken],
     cursors: &mut Vec<Position>,
     segment_start: Position,
     columns: &mut FileColumns,
-) -> Option<()> {
+) -> Result<(), MergeFault> {
     let base = slot(segment_start);
     let first = columns.kind.len();
     let topology = &mut columns.topology;
     let missing = Position::from(u32::MAX);
     cursors.clear();
-    let ranges = topology.child_range.get_mut(base..first)?;
+    let ranges = topology
+        .child_range
+        .get_mut(base..first)
+        .ok_or(MergeFault)?;
     let existing = ranges
         .iter()
         .map(|range| slot(range.end) - slot(range.start))
         .sum::<usize>();
-    let start = topology.children.len().checked_sub(existing)?;
+    let start = topology
+        .children
+        .len()
+        .checked_sub(existing)
+        .ok_or(MergeFault)?;
     for token in pending {
-        let range = ranges.get_mut(slot(token.parent) - base)?;
+        let range = ranges
+            .get_mut(slot(token.parent) - base)
+            .ok_or(MergeFault)?;
         range.end = position(slot(range.end) + 1);
     }
     let mut next = start;
@@ -102,36 +127,31 @@ fn merge_children(
     topology.children.truncate(start);
     topology.children.resize(next, missing);
     for (index, token) in pending.iter().enumerate() {
-        let range = ranges.get(slot(token.parent) - base)?;
+        let range = ranges.get(slot(token.parent) - base).ok_or(MergeFault)?;
         let dest = topology
             .children
             .get_mut(slot(range.start)..slot(range.end))
-            .and_then(|slice| slice.get_mut(slot(Position::from(u32::from(token.ordinal)))))?;
+            .and_then(|slice| slice.get_mut(slot(Position::from(u32::from(token.ordinal)))))
+            .ok_or(MergeFault)?;
         assert_eq!(*dest, missing, "duplicate token ordinal");
         *dest = position(first + index);
     }
     for index in base + 1..first {
-        let parent = *topology.parent.get(index)?;
+        let parent = *topology.parent.get(index).ok_or(MergeFault)?;
         if parent == position(index) {
             continue;
         }
-        let parent = slot(parent).checked_sub(base)?;
-        let cursor = cursors.get_mut(parent)?;
-        while topology
-            .children
-            .get(slot(*cursor))
-            .is_some_and(|id| *id != missing)
-        {
-            *cursor = position(slot(*cursor) + 1);
-        }
-        *topology.children.get_mut(slot(*cursor))? = position(index);
-        let range = ranges.get(parent)?;
-        *columns.ordinal.get_mut(index)? =
+        let parent = slot(parent).checked_sub(base).ok_or(MergeFault)?;
+        let cursor = cursors.get_mut(parent).ok_or(MergeFault)?;
+        *cursor = advance_to_missing(&topology.children, *cursor, missing);
+        *topology.children.get_mut(slot(*cursor)).ok_or(MergeFault)? = position(index);
+        let range = ranges.get(parent).ok_or(MergeFault)?;
+        *columns.ordinal.get_mut(index).ok_or(MergeFault)? =
             ChildOrdinal::from(u32::from(*cursor) - u32::from(range.start));
         *cursor = position(slot(*cursor) + 1);
     }
     cursors.clear();
-    Some(())
+    Ok(())
 }
 /// Append the canonical token suffix for either event or live projection.
 fn append_tokens(
@@ -218,10 +238,10 @@ fn record_span(
     span: ByteSpan,
     decoded: Presence,
 ) {
-    columns.invalid = None;
+    columns.invalid = CachedSpanBits::Uncomputed;
     let index = usize::from(u16::from(kind));
     if columns.bounds.len() <= index {
-        columns.bounds.resize(index + 1, SpanBounds::default());
+        columns.bounds.resize(index + 1, SpanBounds::empty());
     }
     let Some(bounds) = columns.bounds.get_mut(index) else {
         return;
@@ -268,11 +288,16 @@ fn record_element(
     } else {
         Rootedness::Child
     };
-    let parent_kind = columns.kind.get(slot(parent)).copied().unwrap_or_default();
+    let parent_kind = columns
+        .kind
+        .get(slot(parent))
+        .copied()
+        .unwrap_or(KindBits::ZERO);
     columns.sets.push(ElementSets {
+        child_kinds: KindSet::EMPTY,
+        child_fields: FieldSet::EMPTY,
         parent_kind,
         root,
-        ..Default::default()
     });
     if id != parent
         && let Some(summary) = columns.sets.get_mut(slot(parent))
@@ -458,14 +483,14 @@ impl<I: Instruments> NumberingServicePort for NumberingService<I> {
     fn fill_tokens(&mut self, columns: &mut FileColumns) {
         let state = &mut self.staging;
         if !state.pending.is_empty() {
+            let merged = merge_children(
+                &state.pending,
+                &mut state.written,
+                state.segment_start,
+                columns,
+            );
             assert!(
-                merge_children(
-                    &state.pending,
-                    &mut state.written,
-                    state.segment_start,
-                    columns
-                )
-                .is_some(),
+                matches!(merged, Ok(())),
                 "invalid segment parent or token ordinal"
             );
             append_tokens(&mut state.pending, state.segment, state.mode, columns);
@@ -511,11 +536,23 @@ impl<I: Instruments> NumberingServicePort for NumberingService<I> {
     fn reset(&mut self, columns: &mut FileColumns) {
         reset_columns(columns);
         self.staging.open.clear();
+        if self.staging.open.capacity() > SOFT_CAP_ELEMENTS {
+            self.staging.open.shrink_to(SOFT_CAP_ELEMENTS);
+        }
         self.staging.pending.clear();
+        if self.staging.pending.capacity() > SOFT_CAP_ELEMENTS {
+            self.staging.pending.shrink_to(SOFT_CAP_ELEMENTS);
+        }
         self.staging.attachments.clear();
+        if self.staging.attachments.capacity() > SOFT_CAP_SPARSE {
+            self.staging.attachments.shrink_to(SOFT_CAP_SPARSE);
+        }
         self.staging.written.clear();
+        if self.staging.written.capacity() > SOFT_CAP_ELEMENTS {
+            self.staging.written.shrink_to(SOFT_CAP_ELEMENTS);
+        }
         self.staging.segment = Segment::File;
-        self.staging.cursor = Offset::default();
+        self.staging.cursor = Offset::from(0);
         self.staging.segment_start = Position::from(0);
         self.staging.mode = Structure::Plain;
     }
@@ -639,156 +676,18 @@ impl<I: Instruments> NumberingServicePort for NumberingService<I> {
         columns.topology.by_kind.positions.len().into()
     }
 }
-/// Shift pending decoded token keys past the segment's node prefix and merge them into ready records.
-fn flush_decoded_tokens(columns: &mut FileColumns, first: StorageIndex) {
-    let decoded = &mut columns.decoded;
-    for record in &mut decoded.pending {
-        record.key = position(first.saturating_add(slot(record.key)));
-    }
-    if decoded.ready.is_empty() {
-        std::mem::swap(&mut decoded.ready, &mut decoded.pending);
-    } else {
-        decoded.ready.append(&mut decoded.pending);
-    }
-}
-/// Build the flat per-kind CSR posting lists in two linear passes over `columns.kind`.
-fn build_kind_postings(columns: &mut FileColumns) {
-    let by_kind = &mut columns.topology.by_kind;
-    by_kind.offsets.clear();
-    by_kind.positions.clear();
-    let count = columns.kind.len();
-    if count == 0_usize {
-        by_kind.state = PostingState::Ready;
-        return;
-    }
-    assert!(
-        u32::try_from(count).is_ok(),
-        "element count exceeds the kind posting offset range"
-    );
-    let max_kind = columns.kind.iter().max().copied().unwrap_or_default();
-    let offset_len = usize::from(u16::from(max_kind)) + 2;
-    by_kind.offsets.resize(offset_len, 0_u32);
-    let offsets = by_kind.offsets.as_mut_slice();
-    for &kind in &columns.kind {
-        let slot_index = usize::from(u16::from(kind)) + 1_usize;
-        if let Some(bucket) = offsets.get_mut(slot_index) {
-            *bucket += 1_u32;
-        }
-    }
-    let mut running = 0_u32;
-    for offset in offsets.iter_mut() {
-        running += *offset;
-        *offset = running;
-    }
-    by_kind.positions.resize(count, Position::from(0_u32));
-    let positions = by_kind.positions.as_mut_slice();
-    for (raw_position, &kind) in (0_u32..).zip(&columns.kind) {
-        let bucket_index = usize::from(u16::from(kind));
-        if let Some(cursor) = offsets.get_mut(bucket_index) {
-            let write_at = usize::try_from(*cursor).unwrap_or(usize::MAX);
-            if let Some(dest) = positions.get_mut(write_at) {
-                *dest = Position::from(raw_position);
-            }
-            *cursor += 1_u32;
-        }
-    }
-    offsets.rotate_right(1_usize);
-    if let Some(first) = offsets.first_mut() {
-        *first = 0_u32;
-    }
-    by_kind.state = PostingState::Ready;
-}
-
-/// Native address of an item within a contiguous storage column.
-type StorageIndex = usize;
-/// Convert a stored element position to its column index.
-fn slot(id: Position) -> StorageIndex {
-    usize::try_from(u32::from(id)).unwrap_or(usize::MAX)
-}
-/// Saturating grammar position assigned to an element slot.
-fn position(index: StorageIndex) -> Position {
-    Position::from(u32::try_from(index).unwrap_or(u32::MAX))
-}
-/// The parser records inferred positions in ascending order.
-fn implied(positions: &ImpliedPositions, at: Position) -> Implied {
-    if positions.latest.is_some_and(|latest| {
-        at == latest || (at < latest && positions.previous.binary_search(&at).is_ok())
-    }) {
-        Implied::Yes
-    } else {
-        Implied::No
-    }
-}
-/// Offset in a posting list.
-type Bucket = usize;
-/// Bit within grammar summaries.
-type GrammarBit = u16;
-/// Append an element to a grammar posting list, extending the vocabulary if necessary.
-fn list(buckets: &mut Vec<Vec<Position>>, code: Bucket, id: Position) {
-    if buckets.len() <= code {
-        buckets.resize_with(code + 1, Vec::new);
-    }
-    if let Some(bucket) = buckets.get_mut(code) {
-        bucket.push(id);
-    }
-}
-/// Mark a grammar code in the bounded structural summary.
-fn mark(words: &mut [MaskWord], code: GrammarBit) {
-    if let Some(word) = words.get_mut(usize::from(code / 64)) {
-        *word = MaskWord::from(u64::from(*word) | (1 << (code % 64)));
-    }
-}
-/// Clear the flat kind CSR while preserving its reusable heap buffers.
-fn invalidate_kind_postings(by_kind: &mut KindPostings) {
-    by_kind.offsets.clear();
-    by_kind.positions.clear();
-    by_kind.state = PostingState::Stale;
-}
-/// Clear all per-file columns and lazy indexes while preserving existing buffer capacities.
-fn reset_columns(columns: &mut FileColumns) {
-    columns.demand = TokenDemand::WithTokens;
-    columns.tokens = TokenState::Materialized;
-    columns.source_length = Count::default();
-    columns.invalid = None;
-    columns.bounds.clear();
-    columns.kind.clear();
-    columns.topology.parent.clear();
-    columns.field.clear();
-    columns.topology.span.clear();
-    columns.topology.subtree_end.clear();
-    columns.ordinal.clear();
-    columns.topology.child_range.clear();
-    columns.topology.children.clear();
-    columns.topology.nodes = Count::from(0);
-    invalidate_kind_postings(&mut columns.topology.by_kind);
-    columns.topology.by_field.iter_mut().for_each(Vec::clear);
-    columns.present.0.clear();
-    let decoded = &mut columns.decoded;
-    decoded.ready.clear();
-    decoded.pending.clear();
-    columns.properties.clear();
-    columns.texts.clear();
-    columns.diagnostics.clear();
-    columns.acceptance = SyntaxAcceptance::Undetermined;
-    columns.segments.clear();
-    columns.topology.implied.latest = None;
-    columns.topology.implied.previous.clear();
-    columns.sets.clear();
-    columns.enclosing_sets.clear();
-    columns.topology.enclosing.iter_mut().for_each(Vec::clear);
-}
 
 impl FromIterator<KindBits> for KindsPresent {
     fn from_iter<I>(iter: I) -> Self
     where
         I: IntoIterator<Item = KindBits>,
     {
-        let mut set = Self::default();
+        let mut set = Self::empty();
         for kind in iter {
             let code = u16::from(kind);
             let word = usize::from(code / 64);
             if set.0.len() <= word {
-                set.0.resize(word + 1, MaskWord::default());
+                set.0.resize(word + 1, MaskWord::ZERO);
             }
             mark(&mut set.0, code);
         }

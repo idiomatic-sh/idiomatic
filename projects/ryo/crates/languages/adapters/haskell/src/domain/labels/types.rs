@@ -7,7 +7,6 @@ use ryo_language::{FieldCode, NameText};
     Clone,
     Copy,
     Debug,
-    Default,
     PartialEq,
     Eq,
     Hash,
@@ -20,7 +19,6 @@ use ryo_language::{FieldCode, NameText};
 #[repr(u16)]
 pub(crate) enum Field {
     /// Edge has no named grammar field (`0`).
-    #[default]
     None,
     /// `alias`: import alias module name (`1`).
     Alias,
@@ -289,6 +287,6 @@ impl From<Field> for FieldCode {
 impl From<Field> for NameText<'static> {
     fn from(field: Field) -> Self {
         let text: &'static str = field.into();
-        Self::from(text)
+        text.into()
     }
 }

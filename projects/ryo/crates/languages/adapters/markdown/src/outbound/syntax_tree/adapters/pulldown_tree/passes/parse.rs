@@ -1,43 +1,35 @@
 //! Single-pass `pulldown-cmark` AST and lexical-token arena construction in `MdStorage`.
 
-use super::super::constants::{SOFT_CAP_NODES, SOFT_CAP_TEXT_BYTES, SOFT_CAP_TOKENS};
+use super::super::constants::{SOFT_CAP_NODES, SOFT_CAP_TEXT_BYTES};
 use super::super::schemas;
 use super::super::types::{
     HtmlTagMatch, MdNode, MdNodeRecord, MdSource, MdStorage, NodeLink, NumericFact, OpenFrame,
-    PendingLinkDef, ReadCount, SourceLen, SourcePos, TextBytePos, TextRange, TokenIndex,
-    TokenRange, VerbatimMode, VerbatimSpan,
+    PendingLinkDef, ReadCount, SourceLen, SourcePos, TextBytePos, TextRange, VerbatimMode,
+    VerbatimSpan,
 };
 use super::blocks::{self, LinkOpen, ListStart};
 use super::finish;
-use super::tokens::{self, BlockquoteEmitSpec, LineEmitSpec};
-use crate::domain::extras::types::Extra;
 use crate::domain::fields::types::Field;
 use crate::domain::nodes::types::Node;
-use crate::domain::syntax::types::Kind;
-use crate::domain::tokens::types::Token;
 use pulldown_cmark::{Event, Options, Parser, Tag, TagEnd};
-use ryo_language::walk::concepts::syntax_tree::schema::{
-    KindMask, NodeOperator, TokenSignificance,
-};
-use ryo_language::{ByteSpan, FieldCode, Offset, TokenDemand};
+use ryo_language::walk::concepts::syntax_tree::schema::{KindMask, NodeOperator};
+use ryo_language::{ByteSpan, FieldCode, Offset};
 
 /// Reset worker storage between files while keeping retained capacities bounded.
 pub(in super::super) fn reset_storage(storage: &mut MdStorage) {
     storage.nodes.clear();
-    storage.tokens.clear();
     storage.text_buf.0.clear();
-    storage.raw_tokens.clear();
-    storage.token_buckets.clear();
     storage.open_stack.clear();
     storage.verbatim_spans.clear();
     storage.link_ref_counts.clear();
     storage.footnote_ref_counts.clear();
     storage.link_defs.clear();
+    #[cfg(test)]
+    {
+        storage.link_def_steps = 0_usize;
+    }
 
     storage.nodes.shrink_to(SOFT_CAP_NODES);
-    storage.tokens.shrink_to(SOFT_CAP_TOKENS);
-    storage.raw_tokens.shrink_to(SOFT_CAP_TOKENS);
-    storage.token_buckets.shrink_to(SOFT_CAP_NODES);
     storage.text_buf.0.shrink_to(SOFT_CAP_TEXT_BYTES);
     storage.open_stack.shrink_to(64_usize);
     storage.verbatim_spans.shrink_to(64_usize);
@@ -46,22 +38,18 @@ pub(in super::super) fn reset_storage(storage: &mut MdStorage) {
     storage.link_defs.shrink_to(64_usize);
 }
 
-/// Parse `source` with `pulldown-cmark` into `storage` and return the observed lexical `KindMask`.
+/// Parse `source` with `pulldown-cmark` into `storage` and return the absent AST-kind mask.
 pub(in super::super) fn parse_document(
     storage: &mut MdStorage,
     source: MdSource<'_>,
     full_len: SourceLen,
     bom: Offset,
-    demand: TokenDemand,
 ) -> KindMask {
     let mut builder = ArenaBuilder {
         storage,
         source,
         bom,
-        demand,
-        token_kinds: KindMask::default(),
         verbatim: VerbatimMode::Normal,
-        blockquote_depth: 0_usize,
     };
     builder.prepare_root(full_len);
 
@@ -78,9 +66,10 @@ pub(in super::super) fn parse_document(
     }
 
     for (label, def) in iter.reference_definitions().iter() {
+        let dest = builder.intern(def.dest.as_ref());
         builder.storage.link_defs.push(PendingLinkDef {
             label: schemas::normalize_label(label),
-            dest: def.dest.as_ref().to_owned(),
+            dest,
             start: SourcePos(def.span.start),
             end: SourcePos(def.span.end),
         });
@@ -97,55 +86,48 @@ pub(super) struct ArenaBuilder<'a> {
     pub(super) source: MdSource<'a>,
     /// Leading BOM byte shift.
     pub(super) bom: Offset,
-    /// Caller's lexical token demand.
-    pub(super) demand: TokenDemand,
-    /// Observed lexical token kinds when `demand == WithTokens`.
-    pub(super) token_kinds: KindMask,
     /// Current verbatim-leaf nesting state.
     pub(super) verbatim: VerbatimMode,
-    /// Active nested blockquote depth (1-indexed when inside a blockquote).
-    pub(super) blockquote_depth: usize,
 }
 
 impl ArenaBuilder<'_> {
-    /// Initialize root `Document` node at index `0` and optional leading BOM token.
+    /// Initialize root `Document` node at index `0`.
     fn prepare_root(&mut self, full_len: SourceLen) {
         let root_span = ByteSpan {
             start: Offset::from(0_u32),
-            end: Offset::from(u32::try_from(full_len.0).unwrap_or(u32::MAX)),
+            end: full_len.0,
         };
         let root = MdNode(0_u32);
-        self.storage.nodes.push(empty_record(
-            Node::Document,
-            FieldCode::NO_FIELD,
-            root_span,
-        ));
+        self.storage
+            .nodes
+            .push(empty_record(Node::Document, FieldCode::NO_FIELD, root_span));
         self.storage.open_stack.push(OpenFrame {
             node: root,
             kind: Node::Document,
             plain_text: String::new(),
         });
-        if u32::from(self.bom) > 0_u32 && self.demand == TokenDemand::WithTokens {
-            tokens::push_token(
-                self.storage,
-                &mut self.token_kinds,
-                root,
-                Kind::Extra(Extra::ByteOrderMark),
-                FieldCode::NO_FIELD,
-                ByteSpan {
-                    start: Offset::from(0_u32),
-                    end: self.bom,
-                },
-                TokenSignificance::Trivia,
-            );
-        }
     }
 
     /// Intern `text` into `storage.text_buf` and return its compact `TextRange`.
     pub(super) fn intern(&mut self, text: &str) -> TextRange {
-        let start = u32::try_from(self.storage.text_buf.0.len()).unwrap_or(u32::MAX);
+        let start = schemas::checked_u32(self.storage.text_buf.0.len());
         self.storage.text_buf.0.push_str(text);
-        let end = u32::try_from(self.storage.text_buf.0.len()).unwrap_or(u32::MAX);
+        let end = schemas::checked_u32(self.storage.text_buf.0.len());
+        TextRange::Present {
+            start: TextBytePos(start),
+            end: TextBytePos(end),
+        }
+    }
+
+    /// Intern `text` ASCII-lowercased in place into `storage.text_buf` without temporary allocation.
+    fn intern_ascii_lowercase(&mut self, text: &str) -> TextRange {
+        let start_usize = self.storage.text_buf.0.len();
+        let start = schemas::checked_u32(start_usize);
+        self.storage.text_buf.0.push_str(text);
+        if let Some(appended) = self.storage.text_buf.0.get_mut(start_usize..) {
+            appended.make_ascii_lowercase();
+        }
+        let end = schemas::checked_u32(self.storage.text_buf.0.len());
         TextRange::Present {
             start: TextBytePos(start),
             end: TextBytePos(end),
@@ -154,7 +136,7 @@ impl ArenaBuilder<'_> {
 
     /// Append a new `MdNodeRecord` as the last child of `parent` and return its handle.
     pub(super) fn push_child(&mut self, parent: MdNode, record: MdNodeRecord) -> MdNode {
-        let idx = u32::try_from(self.storage.nodes.len()).unwrap_or(u32::MAX);
+        let idx = schemas::checked_u32(self.storage.nodes.len());
         let child = MdNode(idx);
         let mut rec = record;
         let parent_idx = usize::try_from(parent.0).unwrap_or(usize::MAX);
@@ -273,7 +255,7 @@ impl ArenaBuilder<'_> {
                 self,
                 parent,
                 Node::Emphasis,
-                Token::EmphasisDelim,
+                crate::domain::tokens::types::Token::EmphasisDelim,
                 1_usize,
                 start,
                 end,
@@ -282,7 +264,7 @@ impl ArenaBuilder<'_> {
                 self,
                 parent,
                 Node::Strong,
-                Token::StrongDelim,
+                crate::domain::tokens::types::Token::StrongDelim,
                 2_usize,
                 start,
                 end,
@@ -349,7 +331,7 @@ impl ArenaBuilder<'_> {
         self.push_frame(node, kind);
     }
 
-    /// Open a `Blockquote` container and emit its `>` markers and trailing horizontal spaces.
+    /// Open a `Blockquote` container node.
     fn open_blockquote(&mut self, parent: MdNode, start: SourcePos, end: SourcePos) {
         let trim_end = SourcePos(schemas::trim_trailing_blank_lines(
             self.source,
@@ -361,21 +343,6 @@ impl ArenaBuilder<'_> {
             parent,
             empty_record(Node::Blockquote, FieldCode::NO_FIELD, span),
         );
-        self.blockquote_depth = self.blockquote_depth.saturating_add(1_usize);
-        if self.demand == TokenDemand::WithTokens {
-            tokens::emit_blockquote_markers(
-                self.storage,
-                &mut self.token_kinds,
-                BlockquoteEmitSpec {
-                    owner: node,
-                    source: self.source,
-                    bom: self.bom,
-                    start,
-                    end: trim_end,
-                    depth: self.blockquote_depth,
-                },
-            );
-        }
         self.push_frame(node, Node::Blockquote);
     }
 
@@ -401,7 +368,7 @@ impl ArenaBuilder<'_> {
         self.push_frame(node, Node::FootnoteDefinition);
     }
 
-    /// Open a GFM `Table` container node with its column count and delimiter row token.
+    /// Open a GFM `Table` container node with its column count.
     fn open_table(&mut self, parent: MdNode, columns: usize, start: SourcePos, end: SourcePos) {
         let trim_end = SourcePos(schemas::trim_trailing_blank_lines(
             self.source,
@@ -412,7 +379,6 @@ impl ArenaBuilder<'_> {
         let mut rec = empty_record(Node::Table, FieldCode::NO_FIELD, span);
         rec.numeric_value = NumericFact::Value(i64::try_from(columns).unwrap_or(0_i64));
         let node = self.push_child(parent, rec);
-        blocks::emit_table_delimiter_token(self, node, start, trim_end);
         self.push_frame(node, Node::Table);
     }
 
@@ -433,24 +399,12 @@ impl ArenaBuilder<'_> {
         let mut rec = empty_record(Node::HtmlBlock, FieldCode::NO_FIELD, span);
         let raw = self.source.0.get(start.0..trim_end.0).unwrap_or_default();
         if let HtmlTagMatch::Element(tag_name) = schemas::opening_html_tag_name(raw) {
-            rec.static_name = self.intern(&tag_name.to_ascii_lowercase());
+            rec.static_name = self.intern_ascii_lowercase(tag_name);
         }
         let node = self.push_child(parent, rec);
-        self.storage.verbatim_spans.push(VerbatimSpan { start, end });
-        if self.demand == TokenDemand::WithTokens {
-            tokens::emit_lines_as(
-                self.storage,
-                &mut self.token_kinds,
-                LineEmitSpec {
-                    owner: node,
-                    source: self.source,
-                    bom: self.bom,
-                    start,
-                    end: trim_end,
-                    kind: Token::HtmlLine,
-                },
-            );
-        }
+        self.storage
+            .verbatim_spans
+            .push(VerbatimSpan { start, end });
         self.verbatim = VerbatimMode::HtmlBlock;
         self.push_frame(node, Node::HtmlBlock);
     }
@@ -463,21 +417,9 @@ impl ArenaBuilder<'_> {
         let raw = self.source.0.get(start.0..trim_end.0).unwrap_or_default();
         rec.static_name = self.intern(raw);
         let node = self.push_child(parent, rec);
-        self.storage.verbatim_spans.push(VerbatimSpan { start, end });
-        if self.demand == TokenDemand::WithTokens {
-            tokens::emit_lines_as(
-                self.storage,
-                &mut self.token_kinds,
-                LineEmitSpec {
-                    owner: node,
-                    source: self.source,
-                    bom: self.bom,
-                    start,
-                    end: trim_end,
-                    kind: Token::FrontMatterLine,
-                },
-            );
-        }
+        self.storage
+            .verbatim_spans
+            .push(VerbatimSpan { start, end });
         self.verbatim = VerbatimMode::FrontMatter;
         self.push_frame(node, Node::FrontMatter);
     }
@@ -497,17 +439,6 @@ impl ArenaBuilder<'_> {
         let raw_line = self.source.0.get(start.0..trim_end.0).unwrap_or_default();
         rec.numeric_value = NumericFact::Value(schemas::count_table_row_cells(raw_line));
         let node = self.push_child(parent, rec);
-        if self.demand == TokenDemand::WithTokens {
-            tokens::push_token(
-                self.storage,
-                &mut self.token_kinds,
-                node,
-                Kind::Token(Token::TableRowSpan),
-                FieldCode::NO_FIELD,
-                span,
-                TokenSignificance::Significant,
-            );
-        }
         self.push_frame(node, kind);
     }
 
@@ -521,9 +452,6 @@ impl ArenaBuilder<'_> {
             Node::FencedCodeBlock | Node::IndentedCodeBlock | Node::HtmlBlock | Node::FrontMatter
         ) {
             self.verbatim = VerbatimMode::Normal;
-        }
-        if frame.kind == Node::Blockquote {
-            self.blockquote_depth = self.blockquote_depth.saturating_sub(1_usize);
         }
         let node_idx = usize::try_from(frame.node.0).unwrap_or(usize::MAX);
         match frame.kind {
@@ -601,20 +529,13 @@ impl ArenaBuilder<'_> {
                         == self.storage.text_buf.0.len()
                 {
                     self.storage.text_buf.0.push_str(text);
-                    let new_end =
-                        u32::try_from(self.storage.text_buf.0.len()).unwrap_or(u32::MAX);
+                    let new_end = schemas::checked_u32(self.storage.text_buf.0.len());
                     let merged = TextRange::Present {
                         start: text_start,
                         end: TextBytePos(new_end),
                     };
                     last_rec.static_name = merged;
                     last_rec.decoded_text = merged;
-                }
-                if self.demand == TokenDemand::WithTokens
-                    && let Some(last_tok) = self.storage.raw_tokens.last_mut()
-                    && last_tok.owner == last_child
-                {
-                    last_tok.token.span.end = span.end;
                 }
                 return;
             }
@@ -623,18 +544,7 @@ impl ArenaBuilder<'_> {
         let interned = self.intern(text);
         rec.static_name = interned;
         rec.decoded_text = interned;
-        let node = self.push_child(parent, rec);
-        if self.demand == TokenDemand::WithTokens {
-            tokens::push_token(
-                self.storage,
-                &mut self.token_kinds,
-                node,
-                Kind::Token(Token::TextSpan),
-                FieldCode::NO_FIELD,
-                span,
-                TokenSignificance::Significant,
-            );
-        }
+        self.append_leaf(parent, rec);
     }
 
     /// Handle `Event::Code` (inline code span).
@@ -646,21 +556,10 @@ impl ArenaBuilder<'_> {
         let interned = self.intern(code);
         rec.static_name = interned;
         rec.decoded_text = interned;
-        let node = self.push_child(parent, rec);
-        if self.demand == TokenDemand::WithTokens {
-            tokens::push_token(
-                self.storage,
-                &mut self.token_kinds,
-                node,
-                Kind::Token(Token::InlineCodeSpan),
-                FieldCode::NO_FIELD,
-                span,
-                TokenSignificance::Significant,
-            );
-        }
+        self.append_leaf(parent, rec);
     }
 
-    /// Handle `Event::Html` inside an `HtmlBlock` (already tokenized line-by-line on block open).
+    /// Handle `Event::Html` inside an `HtmlBlock`.
     fn handle_block_html(&mut self, html: &str, start: SourcePos, end: SourcePos) {
         if self.verbatim == VerbatimMode::HtmlBlock {
             return;
@@ -674,20 +573,9 @@ impl ArenaBuilder<'_> {
         let span = schemas::file_span(self.bom, start, end);
         let mut rec = empty_record(Node::InlineHtml, FieldCode::NO_FIELD, span);
         if let HtmlTagMatch::Element(tag_name) = schemas::opening_html_tag_name(html) {
-            rec.static_name = self.intern(&tag_name.to_ascii_lowercase());
+            rec.static_name = self.intern_ascii_lowercase(tag_name);
         }
-        let node = self.push_child(parent, rec);
-        if self.demand == TokenDemand::WithTokens {
-            tokens::push_token(
-                self.storage,
-                &mut self.token_kinds,
-                node,
-                Kind::Token(Token::InlineHtmlSpan),
-                FieldCode::NO_FIELD,
-                span,
-                TokenSignificance::Significant,
-            );
-        }
+        self.append_leaf(parent, rec);
     }
 
     /// Handle `Event::Rule` (thematic break).
@@ -702,18 +590,7 @@ impl ArenaBuilder<'_> {
             .trim();
         let mut rec = empty_record(Node::ThematicBreak, FieldCode::NO_FIELD, span);
         rec.static_name = self.intern(raw);
-        let node = self.push_child(self.current_parent(), rec);
-        if self.demand == TokenDemand::WithTokens {
-            tokens::push_token(
-                self.storage,
-                &mut self.token_kinds,
-                node,
-                Kind::Token(Token::ThematicBreakSpan),
-                FieldCode::NO_FIELD,
-                span,
-                TokenSignificance::Significant,
-            );
-        }
+        self.append_leaf(self.current_parent(), rec);
     }
 
     /// Handle `Event::FootnoteReference`.
@@ -760,9 +637,5 @@ pub(super) const fn empty_record(kind: Node, field: FieldCode, span: ByteSpan) -
         last_child: NodeLink::None,
         prev_sibling: NodeLink::None,
         next_sibling: NodeLink::None,
-        tokens: TokenRange {
-            start: TokenIndex(0_u32),
-            end: TokenIndex(0_u32),
-        },
     }
 }

@@ -1,8 +1,8 @@
 //! Numbering and layer lifetime tests.
 use super::types::TextIds;
 use super::types::{
-    DictionaryBytes, DictionaryRestoreFault, DictionarySnapshot, PublishedView, ReadPrefix,
-    SlotEndOffset,
+    DictionaryBytes, DictionaryRestoreFault, DictionarySnapshot, OwnedSuffix, PublishedView,
+    ReadPrefix, SlotEndOffset,
 };
 use crate::history::types::HistoryPart;
 use crate::intern::interface::InternServicePort;
@@ -10,24 +10,24 @@ use crate::intern::types::Dictionary;
 use crate::lookup::interface::LookupServicePort;
 use crate::lookup::types::FragmentHistory;
 use crate::lookup::types::{
-    BodyMatch, DictionaryView, FrozenDictionary, SlotBounds, SpellingHash, SymbolSnapshot,
-    TextBytes, TextCount, TextId, TextLookup,
+    ActiveFamily, BodyMatch, DictionaryView, EdgeTarget, FrozenDictionary, PendingLink, SlotBounds,
+    SpellingHash, SymbolSnapshot, TextBytes, TextCount, TextId, TextLookup, ViewCount,
 };
 use crate::probe::interface::ProbeServicePort;
 use core::cell::RefCell;
 use instrumentation::Instruments;
 use instrumentation::Off;
-use instrumentation::recording::Recorder;
 use std::panic;
 use std::panic::AssertUnwindSafe;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 mod reads;
+mod snapshots;
 
 /// Spellings shared by two independent file layers.
 fn vocabulary() -> FrozenDictionary {
     let symbols = symbols(Off);
-    let mut words = symbols.layer(&FrozenDictionary::default());
+    let mut words = symbols.layer(&FrozenDictionary::empty());
     for text in [
         b"".as_slice(),
         b"next-token",
@@ -98,7 +98,7 @@ fn the_base_texts_follow_the_fixed_names() {
 #[test]
 fn reserved_empty_text_differs_from_interned_empty_text() {
     let symbols = symbols(Off);
-    let mut file = symbols.layer(&FrozenDictionary::default());
+    let mut file = symbols.layer(&FrozenDictionary::empty());
     let empty = TextBytes::from(b"".as_slice());
     let first = symbols.reserve(&mut file, empty);
     let id = symbols.intern(&mut file, empty);
@@ -201,7 +201,10 @@ fn exhaustion_rejects_new_slots_before_mutation() {
             panic::catch_unwind(AssertUnwindSafe(|| symbols.reserve(&mut words, missing)))
                 .expect_err("reserve must reject an exhausted dictionary");
         assert_eq!(symbols.count(&words), end.into());
-        assert!(words.own.is_none(), "overflow allocated a writable suffix");
+        assert!(
+            matches!(words.own, OwnedSuffix::Empty),
+            "overflow allocated a writable suffix"
+        );
         assert_eq!(symbols.find(&words, missing), TextLookup::Missing);
     }
 }
@@ -209,7 +212,7 @@ fn exhaustion_rejects_new_slots_before_mutation() {
 #[test]
 fn stream_keeps_prefix_on_error() {
     let symbols = symbols(Off);
-    let mut words = symbols.layer(&FrozenDictionary::default());
+    let mut words = symbols.layer(&FrozenDictionary::empty());
     let events = RefCell::new(Vec::new());
     let stream = [
         Ok(b"a".as_slice()),
@@ -220,12 +223,12 @@ fn stream_keeps_prefix_on_error() {
     let input = stream
         .into_iter()
         .inspect(|_| events.borrow_mut().push("poll"));
-    let mut ids = TextIds::default();
+    let mut ids = TextIds::empty();
     let result = symbols.intern_all(&mut words, input, &mut ids);
     assert_eq!(result, Err(3));
     assert_eq!(ids.0.as_slice(), [0.into(), 0.into()]);
     assert_eq!(*events.borrow(), ["poll", "poll", "poll"]);
-    let mut empty = TextIds::default();
+    let mut empty = TextIds::empty();
     symbols
         .intern_all(&mut words, Vec::<Result<Vec<u8>, u8>>::new(), &mut empty)
         .unwrap();
@@ -237,7 +240,7 @@ fn stream_keeps_prefix_on_error() {
 fn retained_snapshots_share_pages_and_limit_visible_ids() {
     let symbols = symbols(Off);
 
-    let mut worker = symbols.layer(&FrozenDictionary::default());
+    let mut worker = symbols.layer(&FrozenDictionary::empty());
     let mut snapshots: Vec<FrozenDictionary> = Vec::new();
     let mut sealed_transitions = 0_usize;
     for id in 0_u32..1024 {
@@ -249,16 +252,13 @@ fn retained_snapshots_share_pages_and_limit_visible_ids() {
             symbols.intern(&mut worker, text)
         };
         assert_eq!(actual, TextId::from(id));
+        let OwnedSuffix::Allocated(worker_slots) = &worker.own else {
+            panic!("a write created the suffix");
+        };
         assert_eq!(
-            crate::lookup::types::BoundaryCount::from(
-                &worker
-                    .own
-                    .as_ref()
-                    .expect("a write created the suffix")
-                    .boundaries
-            )
-            .0
-            .saturating_sub(1),
+            crate::lookup::types::BoundaryCount::from(&worker_slots.boundaries)
+                .0
+                .saturating_sub(1),
             1,
             "a new write cannot copy the shared prefix"
         );
@@ -268,10 +268,17 @@ fn retained_snapshots_share_pages_and_limit_visible_ids() {
             BodyMatch::Shared
         );
         if let SymbolSnapshot::Persistent { history, .. } = frozen.0.as_ref() {
-            assert!(history.pending.as_ref().is_none_or(|part| part.count.0 < 8));
+            assert!(matches!(
+                &history.pending,
+                PendingLink::Empty | PendingLink::Segment(_)
+            ));
+            if let PendingLink::Segment(part) = &history.pending {
+                assert!(part.count.0 < 8);
+            }
             if let Some(earlier) = snapshots.last()
                 && let SymbolSnapshot::Persistent { history: older, .. } = earlier.0.as_ref()
-                && let (Some(new), Some(old)) = (&history.members.node, &older.members.node)
+                && let (EdgeTarget::Node(new), EdgeTarget::Node(old)) =
+                    (&history.members.node, &older.members.node)
                 && Arc::ptr_eq(old, new)
             {
                 sealed_transitions += 1;
@@ -308,7 +315,7 @@ fn retained_snapshots_share_pages_and_limit_visible_ids() {
 fn workers_share_one_index_at_the_common_seed_boundary() {
     let symbols = symbols(Off);
 
-    let mut owner = symbols.layer(&FrozenDictionary::default());
+    let mut owner = symbols.layer(&FrozenDictionary::empty());
     for id in 0_u32..1023 {
         let _id = symbols.intern(&mut owner, id.to_le_bytes().as_slice().into());
         let _view = symbols.share(&owner);
@@ -345,8 +352,11 @@ fn workers_share_one_index_at_the_common_seed_boundary() {
                 panic!("fragmented child");
             };
             if edit == 0 {
-                let previous = seed_history.family.as_ref().unwrap();
-                let current = history.family.as_ref().unwrap();
+                let (ActiveFamily::Owned(previous), ActiveFamily::Owned(current)) =
+                    (seed_history.family, history.family)
+                else {
+                    panic!("expected owned writer family");
+                };
                 assert_eq!(previous == current, branch == 0);
             }
             retained.push(view);
@@ -372,7 +382,7 @@ fn workers_share_one_index_at_the_common_seed_boundary() {
 fn successive_single_child_layers_keep_the_parent_indexes() {
     let symbols = symbols(Off);
 
-    let mut owner = symbols.layer(&FrozenDictionary::default());
+    let mut owner = symbols.layer(&FrozenDictionary::empty());
     for id in 0_u32..1024 {
         let _id = symbols.intern(&mut owner, id.to_le_bytes().as_slice().into());
     }
@@ -416,25 +426,17 @@ fn successive_single_child_layers_keep_the_parent_indexes() {
 #[test]
 fn a_slot_can_cross_the_compact_byte_boundary_while_earlier_slots_keep_their_exact_spelling() {
     let symbols = symbols(Off);
-    let mut words = symbols.layer(&FrozenDictionary::default());
+    let mut words = symbols.layer(&FrozenDictionary::empty());
     let prefix = vec![0x13; 65_535];
     let first = symbols.intern(&mut words, prefix.as_slice().into());
     assert!(matches!(
-        words
-            .own
-            .as_ref()
-            .expect("a write created the suffix")
-            .boundaries,
-        SlotBounds::Small(_)
+        &words.own,
+        OwnedSuffix::Allocated(slots) if matches!(slots.boundaries, SlotBounds::Small(_))
     ));
     let second = symbols.reserve(&mut words, b"\0".as_slice().into());
     assert!(matches!(
-        words
-            .own
-            .as_ref()
-            .expect("a write created the suffix")
-            .boundaries,
-        SlotBounds::Full(_)
+        &words.own,
+        OwnedSuffix::Allocated(slots) if matches!(slots.boundaries, SlotBounds::Full(_))
     ));
     let final_id = symbols.intern(&mut words, b"end".as_slice().into());
     let snapshot = symbols.freeze(words);
@@ -458,256 +460,17 @@ fn untouched_layers_share_the_original_prefix_until_an_actual_write() {
     let symbols = symbols(Off);
     let original = vocabulary();
     let mut writer = symbols.layer(&original);
-    assert!(writer.own.is_none());
+    assert!(matches!(writer.own, OwnedSuffix::Empty));
     assert_eq!(
         BodyMatch::from((&symbols.share(&writer), &original)),
         BodyMatch::Shared
     );
-    assert!(writer.own.is_none());
+    assert!(matches!(writer.own, OwnedSuffix::Empty));
     let name = TextBytes::from(b"new private word".as_slice());
     let assigned = symbols.intern(&mut writer, name);
-    assert!(writer.own.is_some());
+    assert!(matches!(writer.own, OwnedSuffix::Allocated(_)));
     assert_eq!(symbols.find(&writer, name), TextLookup::Found(assigned));
     assert_eq!(symbols.find(&original, name), TextLookup::Missing);
-}
-
-#[test]
-fn clear_releases_oversized_suffix_and_preserves_subsequent_interning() {
-    let symbols = symbols(Off);
-    let base_dict = vocabulary();
-    let base_count = symbols.count(&base_dict);
-    let mut words = symbols.layer(&base_dict);
-    for idx in 0_u32..10_000_u32 {
-        let spelling = format!("giant_symbol_{idx:05}_padding");
-        let _id = symbols.intern(&mut words, spelling.as_bytes().into());
-    }
-    assert!(words.own.is_some());
-    symbols.clear(&mut words);
-    assert!(
-        words.own.is_none(),
-        "oversized suffix must be released on clear instead of staying ratcheted"
-    );
-    assert_eq!(symbols.count(&words), base_count);
-    let fresh = TextBytes::from(b"next_file_word".as_slice());
-    let id = symbols.intern(&mut words, fresh);
-    assert_eq!(symbols.find(&words, fresh), TextLookup::Found(id));
-    assert_eq!(symbols.text(&words, id), fresh);
-    assert_eq!(
-        symbols.find(&words, b"print".as_slice().into()),
-        TextLookup::Found(3.into())
-    );
-}
-
-#[test]
-fn snapshot_and_restore_round_trips_empty_compact_wide_and_reserved() {
-    let symbols = symbols(Off);
-    let empty = FrozenDictionary::default();
-    let empty_restored = symbols
-        .restore_frozen(symbols.snapshot_frozen(&empty))
-        .expect("restore empty");
-    assert_eq!(symbols.count(&empty_restored), 0.into());
-
-    // Compact with slot 0 reserved and duplicate spelling in ordinary slot.
-    let mut compact_dict = symbols.layer(&FrozenDictionary::default());
-    let reserved_empty = symbols.reserve(&mut compact_dict, b"".as_slice().into());
-    let ordinary_empty = symbols.intern(&mut compact_dict, b"".as_slice().into());
-    let reserved_only = symbols.reserve(&mut compact_dict, b"ghost".as_slice().into());
-    let alpha = symbols.intern(&mut compact_dict, b"alpha".as_slice().into());
-    let compact_frozen = symbols.freeze(compact_dict);
-    let compact_restored = symbols
-        .restore_frozen(symbols.snapshot_frozen(&compact_frozen))
-        .expect("restore compact");
-    assert_eq!(
-        symbols.count(&compact_restored),
-        symbols.count(&compact_frozen)
-    );
-    assert_eq!(
-        symbols.text(&compact_restored, reserved_empty),
-        b"".as_slice().into()
-    );
-    assert_eq!(
-        symbols.find(&compact_restored, b"".as_slice().into()),
-        TextLookup::Found(ordinary_empty)
-    );
-    assert_eq!(
-        symbols.text(&compact_restored, reserved_only),
-        b"ghost".as_slice().into()
-    );
-    assert_eq!(
-        symbols.find(&compact_restored, b"ghost".as_slice().into()),
-        TextLookup::Missing
-    );
-    assert_eq!(
-        symbols.find(&compact_restored, b"alpha".as_slice().into()),
-        TextLookup::Found(alpha)
-    );
-
-    // Wide + Paired + Persistent multi-layer snapshot round-trip.
-    let mut wide_dict = symbols.layer(&compact_restored);
-    for idx in 0_u32..400_u32 {
-        let word = format!("wide_word_{idx:04}");
-        let _id = symbols.intern(&mut wide_dict, word.as_bytes().into());
-    }
-    let long_word = vec![b'x'; 300_usize];
-    let long_id = symbols.intern(&mut wide_dict, long_word.as_slice().into());
-    let mid = symbols.freeze(wide_dict);
-    let mut layer2 = symbols.layer(&mid);
-    let extra = symbols.intern(&mut layer2, b"layered_extra".as_slice().into());
-    let final_frozen = symbols.freeze(layer2);
-    let restored = symbols
-        .restore_frozen(symbols.snapshot_frozen(&final_frozen))
-        .expect("restore wide");
-    assert_eq!(symbols.count(&restored), symbols.count(&final_frozen));
-    assert_eq!(
-        symbols.find(&restored, long_word.as_slice().into()),
-        TextLookup::Found(long_id)
-    );
-    assert_eq!(
-        symbols.find(&restored, b"layered_extra".as_slice().into()),
-        TextLookup::Found(extra)
-    );
-    for raw in 0_u32..u32::try_from(u64::from(symbols.count(&final_frozen))).expect("slot count") {
-        let id = raw.into();
-        let spelling = symbols.text(&final_frozen, id);
-        assert_eq!(symbols.text(&restored, id), spelling);
-        assert_eq!(
-            symbols.find(&restored, spelling),
-            symbols.find(&final_frozen, spelling)
-        );
-    }
-}
-
-#[test]
-fn restore_frozen_rejects_corrupted_snapshots() {
-    let symbols = symbols(Off);
-    let make_ends = |raw: &[u32]| raw.iter().copied().map(SlotEndOffset).collect();
-    assert_eq!(
-        symbols
-            .restore_frozen(DictionarySnapshot {
-                bytes: DictionaryBytes(b"abc".to_vec()),
-                ends: vec![],
-                reserved: vec![],
-            })
-            .unwrap_err(),
-        DictionaryRestoreFault::InvalidBoundaries
-    );
-    assert_eq!(
-        symbols
-            .restore_frozen(DictionarySnapshot {
-                bytes: DictionaryBytes(b"abcd".to_vec()),
-                ends: make_ends(&[3, 2]),
-                reserved: vec![],
-            })
-            .unwrap_err(),
-        DictionaryRestoreFault::InvalidBoundaries
-    );
-    assert_eq!(
-        symbols
-            .restore_frozen(DictionarySnapshot {
-                bytes: DictionaryBytes(b"abcd".to_vec()),
-                ends: make_ends(&[2, 3]),
-                reserved: vec![],
-            })
-            .unwrap_err(),
-        DictionaryRestoreFault::InvalidBoundaries
-    );
-    assert_eq!(
-        symbols
-            .restore_frozen(DictionarySnapshot {
-                bytes: DictionaryBytes(b"abcd".to_vec()),
-                ends: make_ends(&[2, 4]),
-                reserved: vec![2.into()],
-            })
-            .unwrap_err(),
-        DictionaryRestoreFault::InvalidReservedSlot
-    );
-    assert_eq!(
-        symbols
-            .restore_frozen(DictionarySnapshot {
-                bytes: DictionaryBytes(b"abcd".to_vec()),
-                ends: make_ends(&[2, 4]),
-                reserved: vec![1.into(), 0.into()],
-            })
-            .unwrap_err(),
-        DictionaryRestoreFault::InvalidReservedSlot
-    );
-    assert_eq!(
-        symbols
-            .restore_frozen(DictionarySnapshot {
-                bytes: DictionaryBytes(b"abab".to_vec()),
-                ends: make_ends(&[2, 4]),
-                reserved: vec![],
-            })
-            .unwrap_err(),
-        DictionaryRestoreFault::DuplicateOrdinarySpelling
-    );
-}
-
-#[test]
-fn worker_layer_measures_new_and_existing_spellings_without_changing_slot_identity() {
-    let recorder = Recorder::default();
-    let symbols = symbols(recorder.clone());
-    let mut words = symbols.layer(&FrozenDictionary::default());
-    let name = TextBytes::from(&b"one"[..]);
-    assert_eq!(symbols.find(&words, name), TextLookup::Missing);
-    assert_eq!(symbols.intern(&mut words, name), 0.into());
-    assert_eq!(symbols.intern(&mut words, name), 0.into());
-    assert_eq!(symbols.find(&words, name), TextLookup::Found(0.into()));
-    assert_eq!(symbols.text(&words, 0.into()), name);
-    let snapshot = recorder.snapshot().expect("closed spans");
-    let points = &snapshot.threads[&std::thread::current().id()].points;
-    assert_eq!(points["symbols.intern"].calls, 2);
-    assert_eq!(points["symbols.find"].calls, 2);
-}
-
-#[test]
-fn seeded_worker_uses_the_same_recorder_and_owns_its_suffix() {
-    let recorder = Recorder::default();
-    let symbols = symbols(recorder.clone());
-    let dictionaries = symbols.clone();
-    let mut words = dictionaries.layer(&FrozenDictionary::default());
-    let known = TextBytes::from(&b"known"[..]);
-    let appended = TextBytes::from(&b"appended"[..]);
-    let id = symbols.intern(&mut words, known);
-    let seed = symbols.freeze(words);
-    let worker_id = std::thread::scope(|scope| {
-        scope
-            .spawn(|| {
-                let mut worker = dictionaries.seeded(&seed);
-                assert_eq!(symbols.find(&worker, known), TextLookup::Found(id));
-                assert_ne!(symbols.intern(&mut worker, appended), id);
-                symbols.clear(&mut worker);
-                assert_eq!(symbols.find(&worker, known), TextLookup::Missing);
-                std::thread::current().id()
-            })
-            .join()
-            .expect("worker")
-    });
-    assert_eq!(symbols.find(&seed, appended), TextLookup::Missing);
-    let snapshot = recorder.snapshot().expect("closed spans");
-    let worker = &snapshot.threads[&worker_id].points;
-    assert_eq!(worker["symbols.intern"].calls, 1);
-    assert_eq!(worker["symbols.find"].calls, 2);
-    let owner = &snapshot.threads[&std::thread::current().id()].points;
-    assert_eq!(owner["symbols.intern"].calls, 1);
-    assert_eq!(owner["symbols.find"].calls, 1);
-}
-
-#[test]
-fn snapshot_membership_checks_do_not_duplicate_explicit_lookup_measurements() {
-    let recorder = Recorder::default();
-    let symbols = symbols(recorder.clone());
-    let mut layer = symbols.layer(&FrozenDictionary::default());
-    let word = TextBytes::from(b"ordinary".as_slice());
-    let ordinary = symbols.intern(&mut layer, word);
-    let reserved = symbols.reserve(&mut layer, word);
-    let frozen = symbols.freeze(layer);
-    assert_eq!(symbols.find(&frozen, word), TextLookup::Found(ordinary));
-    let snapshot = symbols.snapshot_frozen(&frozen);
-    assert_eq!(snapshot.reserved, vec![reserved]);
-    let recording = recorder.snapshot().expect("closed spans");
-    let points = &recording.threads[&std::thread::current().id()].points;
-    assert_eq!(points["symbols.find"].calls, 1);
 }
 
 /// Compare visible dictionary values, independent of buffer capacity or snapshot identity.
@@ -727,13 +490,13 @@ impl PartialEq for Dictionary {
 }
 
 fn check(service: &impl InternServicePort) {
-    let empty = FrozenDictionary::default();
+    let empty = FrozenDictionary::empty();
     let red = TextBytes::from(&b"red"[..]);
     let mut words = service.layer(&empty);
     assert_eq!(service.intern(&mut words, red), TextId::from(0));
     assert_eq!(service.reserve(&mut words, red), TextId::from(1));
     let ids = vec![TextId::from(0), TextId::from(2)];
-    let mut assigned = TextIds::default();
+    let mut assigned = TextIds::empty();
     assert_eq!(
         service.intern_all(&mut words, [Ok(b"red"), Ok(b"fox")], &mut assigned),
         Ok::<(), u8>(())
@@ -764,7 +527,7 @@ fn check(service: &impl InternServicePort) {
     };
     assert_eq!(
         service.restore_frozen(vacant),
-        Ok(FrozenDictionary::default())
+        Ok(FrozenDictionary::empty())
     );
     let invalid = DictionarySnapshot {
         ends: vec![SlotEndOffset(20)],
@@ -783,10 +546,10 @@ fn check(service: &impl InternServicePort) {
     let file = service.layer(&origin);
     assert_eq!(service.freeze(file), origin);
     let expected = Dictionary {
-        base: FrozenDictionary::default(),
+        base: FrozenDictionary::empty(),
         prefix: ReadPrefix::Base,
-        own: None,
-        published: PublishedView::default(),
+        own: OwnedSuffix::Empty,
+        published: PublishedView::empty(),
         next: 0.into(),
     };
     assert_ne!(worker, expected);
@@ -834,10 +597,9 @@ impl<L: LookupServicePort + ProbeServicePort> ProbeServicePort for RecheckingRea
         hash: SpellingHash,
     ) -> TextLookup {
         assert_eq!(hash, SpellingHash::from(text));
-        let counter = if words.next.is_some() {
-            &self.probes
-        } else {
-            &self.snapshots
+        let counter = match words.next {
+            ViewCount::Live(_) => &self.probes,
+            ViewCount::FromPrefix => &self.snapshots,
         };
         let _previous = counter.fetch_add(1, Ordering::Relaxed);
         self.inner.find(words, text)

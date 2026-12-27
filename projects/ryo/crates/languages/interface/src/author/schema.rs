@@ -5,8 +5,13 @@ use hashbrown::HashMap;
 use ryo_table::table::types::NameText;
 
 /// Validated fixed-name slice where every entry is non-empty and unique.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct CheckedNames<'n>(pub(super) &'n [NameText<'n>]);
+
+impl CheckedNames<'_> {
+    /// Empty checked-name slice.
+    pub const EMPTY: Self = Self(&[]);
+}
 
 impl<'n> TryFrom<&'n [NameText<'n>]> for CheckedNames<'n> {
     type Error = FixedNamesError;
@@ -21,13 +26,12 @@ impl<'n> TryFrom<&'n [NameText<'n>]> for CheckedNames<'n> {
                     place: FixedWord::from(place),
                 });
             }
-            if let Some(&first) = seen.get(text) {
+            if let Some(first) = seen.insert(text, place) {
                 return Err(FixedNamesError::Twice {
                     first: FixedWord::from(first),
                     again: FixedWord::from(place),
                 });
             }
-            let _prev = seen.insert(text, place);
         }
         Ok(Self(names))
     }

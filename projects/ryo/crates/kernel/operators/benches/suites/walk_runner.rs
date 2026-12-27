@@ -8,14 +8,14 @@ use ryo_language::connection::errors::WalkError;
 use ryo_language::walk::concepts::syntax_tree::interface::{
     PreorderVisitorServicePort, SyntaxTreeServicePort,
 };
-use ryo_language::walk::concepts::syntax_tree::schema::{FlowDemand, NodeInterest};
+use ryo_language::walk::concepts::syntax_tree::schema::NodeInterest;
 use ryo_language::walk::concepts::syntax_tree_provider::interface::{
     SyntaxTreeProviderServicePort, SyntaxTreeSessionServicePort as _,
 };
 use ryo_language::walk::concepts::tree_consumer::interface::{
     TreeConsumerServicePort, TreeWalkServicePort,
 };
-use ryo_language::{ByteSpan, Flag, NameText, TokenDemand};
+use ryo_language::{ByteSpan, Flag, NameText};
 use ryo_operators::direct_match::concepts::compiler::interface::CompilerServicePort;
 use ryo_operators::direct_match::concepts::matcher::interface::MatcherServicePort;
 use ryo_operators::direct_match::concepts::trie_dispatch::interface::TrieDispatchServicePort;
@@ -37,11 +37,17 @@ use ryo_replay::{
 
 /// Tree consumer probing `PreorderVisitorServicePort::interest` and `visit_leaf` on `walk_pass`.
 struct PassProbe<'a, P: WalkPassServicePort, M: MatcherServicePort, Td: TrieDispatchServicePort> {
+    /// Walk pass service under test.
     pass: &'a mut P,
+    /// Matcher service paired with `pass`.
     matcher: &'a M,
+    /// Trie dispatch service paired with `pass`.
     trie_dispatch: &'a mut Td,
+    /// Compiled program under test.
     program: &'a DirectProgram,
+    /// Borrowed source bytes for the walk.
     source: SourceBytes<'a>,
+    /// Recorded root node interest verdict.
     observed_interest: NodeInterest,
 }
 
@@ -54,7 +60,9 @@ struct PassProbeWalk<
     Td: TrieDispatchServicePort,
     T,
 > {
+    /// Outer probe state.
     probe: &'a mut PassProbe<'p, P, M, Td>,
+    /// Borrowed live syntax tree.
     tree: &'a T,
 }
 
@@ -102,7 +110,7 @@ where
             &mut td_sess,
             input,
         ));
-        let _ = session.prepare_emit(self.probe.program);
+        let _emit_plan = session.prepare_emit(self.probe.program);
         let root = self.tree.root();
         let facts = self.tree.node(root);
         self.probe.observed_interest = PreorderVisitorServicePort::interest(&session, facts.kind);
@@ -116,7 +124,8 @@ pub(crate) fn verify_surface() -> Result<(), ReplayError> {
     let source = "target";
     let (grammar, plans) = composition::build_sample_pack(source);
     let comp = compiler::factory::new(Off);
-    let program = CompilerServicePort::compile(&comp, &grammar, &plans)
+    let caps = FixtureProvider::for_source(source.as_bytes()).capabilities();
+    let program = CompilerServicePort::compile_with_capabilities(&comp, &grammar, caps, &plans)
         .map_err(|error| ReplayError::new(error.to_string()))?;
     let policy = PublishPolicy;
     let sc_eval = evaluator::factory::new(&policy, flow_reachability::factory::new(Off), Off);
@@ -156,22 +165,21 @@ pub(crate) fn verify_surface() -> Result<(), ReplayError> {
         observed_interest: NodeInterest::SkipSubtree,
     };
     let mut probe_storage = ();
-    let mut probe_session =
-        <FixtureProvider as SyntaxTreeProviderServicePort>::Session::from((
-            &probe_provider,
-            &mut probe,
-            &mut probe_storage,
-        ));
-    let _ = probe_session
+    let mut probe_session = <FixtureProvider as SyntaxTreeProviderServicePort>::Session::from((
+        &probe_provider,
+        &mut probe,
+        &mut probe_storage,
+    ));
+    let _acceptance = probe_session
         .open_tree(
             NameText::from("sample.rs"),
             ByteSlice::from(source.as_bytes()),
-            TokenDemand::WithTokens,
-            FlowDemand::Dormant,
         )
         .map_err(|error| ReplayError::new(error.to_string()))?;
     if probe.observed_interest == NodeInterest::SkipSubtree {
-        return Err(ReplayError::new("expected non-skipped root interest on walk_pass"));
+        return Err(ReplayError::new(
+            "expected non-skipped root interest on walk_pass",
+        ));
     }
 
     let mut runner = walk_runner::factory::new(
@@ -197,6 +205,7 @@ pub(crate) fn verify_surface() -> Result<(), ReplayError> {
     Ok(())
 }
 
+/// Execute `walk_runner` on `FixtureProvider` with per-component instrumentation kits.
 fn run_walk_runner_with_kits(
     source: &str,
     program: &DirectProgram,

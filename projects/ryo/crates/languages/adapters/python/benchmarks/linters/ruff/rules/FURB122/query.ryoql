@@ -66,7 +66,7 @@ pattern io_type = ann: name | attribute where ann.qualified_name in @IO_ANN_TYPE
 pattern write_loop = lp: for {
     not exists orelse: _,
     count(body: _) = 1,
-    body: expr {
+    first body: expr {
         value: c: call {
             func: attribute { attr: a: element identifier where a.text = "write" },
             has element "call-arguments" {
@@ -137,72 +137,63 @@ emit lp suppress comments("FURB122") from "python/ruff/noqa-directives";
 match lp: for { target: contains_self t: name where t.static_name in @RUNTIME_BUILTINS };
 exclude lp;
 
-match fn: "function-def" | "async-function-def" | "class-def" {
-    contains outside("function-def" | "async-function-def" | "class-def") lp: for {
-        target: contains_self t: name
-    },
-    contains outside("function-def" | "async-function-def" | "class-def") g: global | nonlocal {
-        names: gn: element identifier
-    }
-} where gn.text = t.static_name;
-exclude lp;
-
-match fn: "function-def" | "async-function-def" | module {
-    contains outside("function-def" | "async-function-def") lp: for {
-        target: contains_self t: name
-    },
-    contains outside("function-def" | "async-function-def") d: name | arg | alias | "function-def" | "async-function-def" | "class-def" {
-        not exists parent delete,
-        not exists parent "ann-assign" { not exists value: _ },
-        not exists ancestor if {
-            test: tc: name | attribute where tc.qualified_name in ["typing.TYPE_CHECKING", "typing_extensions.TYPE_CHECKING"]
+match lp: for {
+    target: contains_self t: name,
+    nearest "function-def" | "async-function-def" | "class-def" {
+        contains outside("function-def" | "async-function-def" | "class-def") global | nonlocal {
+            names: gn: element identifier where gn.text = t.static_name
         }
     }
-} where d.binding_id = t.binding_id
-  and d.binding_access = "declaration"
-  and d.start < lp.start;
+};
+exclude lp;
+
+match lp: for {
+    target: contains_self t: name,
+    nearest "function-def" | "async-function-def" | module {
+        contains outside("function-def" | "async-function-def") d: name | arg | alias | "function-def" | "async-function-def" | "class-def" {
+            not exists parent delete,
+            not exists parent "ann-assign" { not exists value: _ },
+            not exists ancestor if {
+                test: tc: name | attribute where tc.qualified_name in ["typing.TYPE_CHECKING", "typing_extensions.TYPE_CHECKING"]
+            }
+        } where d.binding_id = t.binding_id and d.binding_access = "declaration" and d.start < lp.start
+    }
+};
 exclude lp;
 
 match m: module {
-    body: assign { targets: attribute { attr: tca: element identifier where tca.text = "TYPE_CHECKING" } },
-    body: if {
+    first body: assign { targets: attribute { attr: tca: element identifier where tca.text = "TYPE_CHECKING" } },
+    contains lp: for { target: contains_self t: name },
+    exists body: if {
         test: tc: attribute where tc.qualified_name in ["typing.TYPE_CHECKING", "typing_extensions.TYPE_CHECKING"],
-        body: contains d: name
-    },
-    contains lp: for { target: contains_self t: name }
-} where d.binding_id = t.binding_id
-  and d.binding_access = "declaration"
-  and d.start < lp.start;
-exclude lp;
-
-match fn: "function-def" | "async-function-def" | module {
-    contains outside("function-def" | "async-function-def") lp: for {
-        target: contains_self t: name
-    },
-    contains outside("function-def" | "async-function-def") eh: "except-handler" {
-        name: dn: element identifier
+        body: contains d: name where d.binding_id = t.binding_id and d.binding_access = "declaration" and d.start < lp.start
     }
-} where dn.binding_id = t.binding_id
-  and dn.start < lp.start;
+};
 exclude lp;
 
-match fn: "function-def" | "async-function-def" | module {
-    contains outside("function-def" | "async-function-def") lp: for {
-        target: contains_self t: name
-    },
-    contains r: name
-} where r.binding_id = t.binding_id
-  and r.binding_access in ["read", "read-write"]
-  and r.start < lp.start;
+match lp: for {
+    target: contains_self t: name,
+    nearest "function-def" | "async-function-def" | module {
+        contains outside("function-def" | "async-function-def") "except-handler" {
+            name: dn: element identifier where dn.binding_id = t.binding_id and dn.start < lp.start
+        }
+    }
+};
 exclude lp;
 
-match fn: "function-def" | "async-function-def" | module {
-    contains outside("function-def" | "async-function-def") lp: for {
-        target: contains_self t: name
-    },
-    contains r: name,
-    not exists contains outside("function-def" | "async-function-def") w: name where w.binding_id = t.binding_id and w.binding_access = "write" and w.start >= lp.end and w.start < r.start
-} where r.binding_id = t.binding_id
-  and r.binding_access in ["read", "read-write"]
-  and r.start >= lp.end;
+match lp: for {
+    target: contains_self t: name,
+    nearest "function-def" | "async-function-def" | module {
+        contains r: name where r.binding_id = t.binding_id and r.binding_access in ["read", "read-write"] and r.start < lp.start
+    }
+};
+exclude lp;
+
+match lp: for {
+    target: contains_self t: name,
+    nearest "function-def" | "async-function-def" | module {
+        first contains r: name where r.binding_id = t.binding_id and r.binding_access in ["read", "read-write"] and r.start >= lp.end,
+        not exists contains outside("function-def" | "async-function-def") w: name where w.binding_id = t.binding_id and w.binding_access = "write" and w.start >= lp.end and w.start < r.start
+    }
+};
 exclude lp;

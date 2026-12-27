@@ -1,13 +1,15 @@
 //! Zero-copy `SyntaxTreeServicePort` and `PreorderWalkServicePort` over Servo's `cssparser`.
 
-use super::constants::{BOM, CUSTOM_PROPERTY_PREFIX, WALK_STACK_INIT_CAP};
+mod walk;
+
+use super::constants::{BOM, CUSTOM_PROPERTY_PREFIX};
 use super::passes::parse::ParseArena;
-use super::passes::{children, comments, facts, parse};
+use super::passes::{children, comments, facts, parse, tokens};
 use super::schemas;
 use super::types::{
-    AtRuleBody, CssNode, CssNodeRecord, CssPoint, CssSlice, CssSource, CssStorage, CssTreeInput,
-    CssViewSpec, DecodedRange, FrameLeave, NodeLink, OpenClosing, SourceLen, SourcePos, StackDepth,
-    ValueShape, WalkFrame,
+    AtRuleBody, CssNode, CssNodeRecord, CssPoint, CssSlice, CssSource, CssStorage, CssTextBuffer,
+    CssTreeInput, CssViewSpec, DecodedRange, LazyCssTokens, NodeLink, OpenClosing, SourceLen,
+    SourcePos, StackDepth, ValueShape,
 };
 use crate::domain::extras::types::Extra;
 use crate::domain::fields::types::Role;
@@ -24,20 +26,25 @@ use ryo_language::author::types::ByteSlice;
 use ryo_language::connection::errors::WalkError;
 use ryo_language::walk::concepts::syntax_stream::schema::{FlowRegion, RawComment, SyntaxValue};
 use ryo_language::walk::concepts::syntax_tree::interface::{
-    PreorderVisitorServicePort, PreorderWalkServicePort, SyntaxTreeServicePort,
+    PreorderVisitorServicePort, SyntaxTreeServicePort,
 };
 use ryo_language::walk::concepts::syntax_tree::schema::{
-    AnnotationKind, FieldChild, FlowDemand, KindMask, NodeFacts, NodeInterest, NodeLookup,
-    NodeOperator, OperatorTag, SemanticEdge, SiblingEdges, SyntaxToken, TokenSelection,
-    WalkDecision,
+    AbsentNodeMask, AnnotationKind, FactBytesMatch, FieldChild, NodeFacts, NodeLookup,
+    NodeOperator, OperatorTag, SemanticEdge, SiblingEdges, SyntaxToken, TokenKindMasks,
+    TokenSelection,
 };
-use ryo_language::walk::concepts::syntax_tree_provider::interface::SyntaxTreeSessionServicePort;
+use ryo_language::walk::concepts::syntax_tree::service::{
+    collect_file_tokens, collect_span_tokens,
+};
+use ryo_language::walk::concepts::syntax_tree_provider::interface::{
+    ProviderCapabilities, SyntaxTreeSessionServicePort,
+};
 use ryo_language::walk::concepts::tree_consumer::interface::{
     TreeConsumerServicePort, TreeWalkServicePort as _,
 };
 use ryo_language::{
     ByteSpan, FieldCode, Flag, Instruments, KindBits, NameText, Offset, SyntaxAcceptance,
-    SyntaxProperty, TokenDemand,
+    SyntaxProperty,
 };
 
 /// Internal view-binding contract mapping `CssSessionService` to its borrowed tree view.
@@ -60,13 +67,8 @@ trait CssparserSessionServicePort {
     where
         Self: 'a;
 
-    /// Bind this file's BOM-stripped source and token demand to a live `cssparser` visit.
-    fn sheet<'a>(
-        &'a mut self,
-        source: CssSource<'a>,
-        bom: Offset,
-        demand: TokenDemand,
-    ) -> Self::Visit<'a>;
+    /// Bind this file's BOM-stripped source to a live `cssparser` visit.
+    fn sheet<'a>(&'a mut self, source: CssSource<'a>, bom: Offset) -> Self::Visit<'a>;
 }
 
 /// Live `cssparser` callback visitor populating the flat arena tree directly in `CssStorage`.
@@ -76,8 +78,8 @@ struct CssparserVisit<'a> {
 }
 
 impl CssparserVisit<'_> {
-    /// Parse the entire stylesheet and return the observed lexical `KindMask`.
-    fn run_sheet(&mut self, full_len: SourceLen, demand: TokenDemand) -> KindMask {
+    /// Parse the entire stylesheet AST without tokenizing.
+    fn run_sheet(&mut self, full_len: SourceLen) {
         self.arena.prepare_root(full_len);
         let mut parser = Parser::new(self.arena.source.0);
         let mut sheet = StyleSheetParser::new(&mut parser, self);
@@ -93,7 +95,7 @@ impl CssparserVisit<'_> {
             }
             sheet.parser.arena.close_to(mark, at);
         }
-        self.arena.finish_root(demand)
+        self.arena.finish_root();
     }
 
     /// Walk declarations and nested rules inside a `{ ... }` rule body.
@@ -146,7 +148,7 @@ impl<'i> QualifiedRuleParser<'i> for CssparserVisit<'_> {
     fn parse_block(
         &mut self,
         (): (),
-        _start: &ParserState,
+        _: &ParserState,
         input: &mut Parser<'i>,
     ) -> Result<(), ParseError<()>> {
         self.arena.enter_block(input);
@@ -168,7 +170,7 @@ impl<'i> AtRuleParser<'i> for CssparserVisit<'_> {
         Ok(self.arena.parse_at_prelude(CssSlice(name.as_ref()), input))
     }
 
-    fn rule_without_block(&mut self, _prelude: AtRuleBody, _start: &ParserState) -> Result<(), ()> {
+    fn rule_without_block(&mut self, _: AtRuleBody, _: &ParserState) -> Result<(), ()> {
         self.arena.mark_cursor_closing();
         Ok(())
     }
@@ -176,7 +178,7 @@ impl<'i> AtRuleParser<'i> for CssparserVisit<'_> {
     fn parse_block(
         &mut self,
         prelude: AtRuleBody,
-        _start: &ParserState,
+        _: &ParserState,
         input: &mut Parser<'i>,
     ) -> Result<(), ParseError<()>> {
         self.arena.enter_block(input);
@@ -231,8 +233,7 @@ impl<'i> DeclarationParser<'i> for CssparserVisit<'_> {
             name_range,
             OpenClosing::AtContent,
         );
-        self.arena
-            .advance_tokens(val_start, FieldCode::from(Role::Name));
+        self.arena.advance_cursor(val_start);
         self.arena.content_end = val_start;
         self.arena.walk_components(input);
         self.arena.close_node(self.arena.content_end);
@@ -275,7 +276,20 @@ where
 
     fn storage(&self) -> Self::Storage {
         self.instruments
-            .measure(CssPoint::Storage.into(), CssStorage::default)
+            .measure(CssPoint::Storage.into(), || CssStorage {
+                nodes: Vec::new(),
+                decoded_text: CssTextBuffer(String::new()),
+                open_stack: Vec::new(),
+                diagnostics: Vec::new(),
+            })
+    }
+
+    fn capabilities(&self) -> ProviderCapabilities {
+        facts::capabilities()
+    }
+
+    fn provider_identity(&self) -> String {
+        String::from("css:cssparser_tree")
     }
 
     type Session<'a, C: TreeConsumerServicePort + 'a>
@@ -294,8 +308,12 @@ pub(super) struct CssSessionService<'a, I, C> {
     storage: &'a mut CssStorage,
 }
 
-impl<'a, I, C> From<(&'a SyntaxTreeCssparserTreeAdapter<I>, &'a mut C, &'a mut CssStorage)>
-    for CssSessionService<'a, I, C>
+impl<'a, I, C>
+    From<(
+        &'a SyntaxTreeCssparserTreeAdapter<I>,
+        &'a mut C,
+        &'a mut CssStorage,
+    )> for CssSessionService<'a, I, C>
 {
     fn from(
         (adapter, consumer, storage): (
@@ -318,14 +336,9 @@ impl<I, C> CssparserSessionServicePort for CssSessionService<'_, I, C> {
     where
         Self: 'a;
 
-    fn sheet<'a>(
-        &'a mut self,
-        source: CssSource<'a>,
-        bom: Offset,
-        demand: TokenDemand,
-    ) -> Self::Visit<'a> {
+    fn sheet<'a>(&'a mut self, source: CssSource<'a>, bom: Offset) -> Self::Visit<'a> {
         Self::Visit {
-            arena: ParseArena::from((&mut *self.storage, source, bom, demand)),
+            arena: ParseArena::from((&mut *self.storage, source, bom)),
         }
     }
 }
@@ -345,13 +358,10 @@ where
     {
         Self::View::from(CssTreeInput {
             nodes: spec.nodes,
-            tokens: spec.tokens,
             decoded_text: spec.decoded_text,
             diagnostics: spec.diagnostics,
             source: spec.source,
             bom: spec.bom,
-            demand: spec.demand,
-            token_kinds: spec.token_kinds,
             instruments: &self.adapter.instruments,
         })
     }
@@ -366,12 +376,7 @@ where
         &mut self,
         file: NameText<'_>,
         source: ByteSlice<'_>,
-        demand: TokenDemand,
-        flow: FlowDemand,
     ) -> Result<SyntaxAcceptance, WalkError> {
-        match flow {
-            FlowDemand::Dormant | FlowDemand::Active => {}
-        }
         if CssFileRecognition::from(file) == CssFileRecognition::Unsupported {
             return Err(WalkError::Unsupported);
         }
@@ -379,27 +384,24 @@ where
             return Err(WalkError::Rejected);
         };
         let body_text = full_text.strip_prefix(BOM).unwrap_or(full_text);
-        let bom_len =
-            u32::try_from(full_text.len() - body_text.len()).map_err(|_err| WalkError::Library)?;
+        let Ok(bom_len) = u32::try_from(full_text.len() - body_text.len()) else {
+            return Err(WalkError::Library);
+        };
         let bom = Offset::from(bom_len);
 
         parse::reset_storage(self.storage);
         let mark = self.adapter.instruments.enter(CssPoint::Parse.into());
-        let token_kinds = self
-            .sheet(CssSource(body_text), bom, demand)
-            .run_sheet(SourceLen(full_text.len()), demand);
+        self.sheet(CssSource(body_text), bom)
+            .run_sheet(SourceLen(full_text.len()));
         self.adapter.instruments.leave(mark, &[]);
 
         let walk_result = {
             let view = self.view(CssViewSpec {
                 nodes: &self.storage.nodes,
-                tokens: &self.storage.tokens,
                 decoded_text: CssSlice(self.storage.decoded_text.0.as_str()),
                 diagnostics: &self.storage.diagnostics,
                 source: CssSource(body_text),
                 bom,
-                demand,
-                token_kinds,
             });
             C::Walk::from((&mut *self.consumer, &view)).run()
         };
@@ -413,8 +415,6 @@ where
 pub(super) struct CssTreeService<'a, I> {
     /// Borrowed flat preorder node records.
     nodes: &'a [CssNodeRecord],
-    /// Borrowed grouped direct tokens.
-    tokens: &'a [SyntaxToken],
     /// Borrowed decoded name buffer.
     decoded_text: CssSlice<'a>,
     /// Borrowed syntax recovery diagnostic spans.
@@ -423,12 +423,10 @@ pub(super) struct CssTreeService<'a, I> {
     source: CssSource<'a>,
     /// Optional leading BOM byte shift.
     bom: Offset,
-    /// Caller's lexical token demand.
-    demand: TokenDemand,
-    /// Exact bitset of lexical token kinds when `demand == WithTokens`.
-    token_kinds: KindMask,
     /// Exclusive worker instrumentation kit.
     instruments: &'a I,
+    /// Lazily materialized per-node direct lexical tokens and token-kind bitset.
+    lazy_tokens: OnceCell<LazyCssTokens>,
     /// Lazily materialized file comments in byte order.
     comments: OnceCell<Box<[RawComment]>>,
 }
@@ -437,14 +435,12 @@ impl<'a, I> From<CssTreeInput<'a, I>> for CssTreeService<'a, I> {
     fn from(input: CssTreeInput<'a, I>) -> Self {
         Self {
             nodes: input.nodes,
-            tokens: input.tokens,
             decoded_text: input.decoded_text,
             diagnostics: input.diagnostics,
             source: input.source,
             bom: input.bom,
-            demand: input.demand,
-            token_kinds: input.token_kinds,
             instruments: input.instruments,
+            lazy_tokens: OnceCell::new(),
             comments: OnceCell::new(),
         }
     }
@@ -488,106 +484,28 @@ where
             None => ArenaSlot::Missing,
         }
     }
+
+    /// Lazily materialize per-node direct tokens and token-kind bitset on first token query.
+    fn lazy_tokens(&self) -> &LazyCssTokens {
+        self.lazy_tokens.get_or_init(|| {
+            self.instruments.measure(CssPoint::Tokens.into(), || {
+                tokens::collect_tokens(self.nodes, self.source, self.bom)
+            })
+        })
+    }
 }
 
 /// Bound zero-allocation preorder traversal session over `CssTreeService`.
 pub(crate) struct CssPreorderWalkService<'a, T, V> {
     /// Borrowed CSS syntax tree view.
-    tree: &'a T,
+    pub(super) tree: &'a T,
     /// Engine-owned preorder callback.
-    visitor: &'a mut V,
+    pub(super) visitor: &'a mut V,
 }
 
 impl<'a, T, V> From<(&'a T, &'a mut V)> for CssPreorderWalkService<'a, T, V> {
     fn from((tree, visitor): (&'a T, &'a mut V)) -> Self {
         Self { tree, visitor }
-    }
-}
-
-impl<I, V> PreorderWalkServicePort for CssPreorderWalkService<'_, CssTreeService<'_, I>, V>
-where
-    I: Instruments,
-    V: PreorderVisitorServicePort<CssNode>,
-{
-    fn run(self) -> Result<(), WalkError> {
-        let root = self.tree.root();
-        let ArenaSlot::Found(root_rec) = self.tree.record(root) else {
-            return Ok(());
-        };
-        let root_bits = syntax_types::kind_bits(Kind::Node(root_rec.kind));
-        let root_leave = match self.visitor.interest(root_bits) {
-            NodeInterest::SkipSubtree => return Ok(()),
-            NodeInterest::DescendOnly => FrameLeave::None,
-            NodeInterest::AncestorsOnly | NodeInterest::Visit => {
-                if self.visitor.enter(root, record_facts(root_rec))? != WalkDecision::Descend {
-                    return Ok(());
-                }
-                FrameLeave::Leave(root)
-            }
-        };
-
-        let mut stack = Vec::with_capacity(WALK_STACK_INIT_CAP);
-        stack.push(WalkFrame {
-            next: root_rec.first_child,
-            leave: root_leave,
-        });
-
-        while let Some(top) = stack.last_mut() {
-            let current = match top.next {
-                NodeLink::None => {
-                    if let Some(frame) = stack.pop()
-                        && let FrameLeave::Leave(leaving) = frame.leave
-                    {
-                        self.visitor.leave(leaving);
-                    }
-                    continue;
-                }
-                NodeLink::Node(node) => node,
-            };
-            let ArenaSlot::Found(rec) = self.tree.record(current) else {
-                top.next = NodeLink::None;
-                continue;
-            };
-            top.next = rec.next_sibling;
-
-            let bits = syntax_types::kind_bits(Kind::Node(rec.kind));
-            let is_leaf = if rec.first_child == NodeLink::None {
-                Flag::Raised
-            } else {
-                Flag::Lowered
-            };
-            let interest = self.visitor.interest(bits);
-
-            if interest == NodeInterest::SkipSubtree
-                || (is_leaf == Flag::Raised
-                    && matches!(
-                        interest,
-                        NodeInterest::DescendOnly | NodeInterest::AncestorsOnly
-                    ))
-            {
-                continue;
-            }
-            if interest == NodeInterest::DescendOnly {
-                stack.push(WalkFrame {
-                    next: rec.first_child,
-                    leave: FrameLeave::None,
-                });
-                continue;
-            }
-
-            let facts = record_facts(rec);
-            if is_leaf == Flag::Raised {
-                self.visitor.visit_leaf(current, facts)?;
-            } else if self.visitor.enter(current, facts)? == WalkDecision::Descend {
-                stack.push(WalkFrame {
-                    next: rec.first_child,
-                    leave: FrameLeave::Leave(current),
-                });
-            } else {
-                // Visitor requested SkipSubtree; sibling iteration continues on current parent frame.
-            }
-        }
-        Ok(())
     }
 }
 
@@ -656,10 +574,8 @@ where
     }
 
     fn tokens(&self, node: Self::Node, selection: TokenSelection, out: &mut Vec<SyntaxToken>) {
-        if self.demand == TokenDemand::NodesOnly {
-            return;
-        }
-        children::push_selected_tokens(self.nodes, self.tokens, node, selection, out);
+        let lazy = self.lazy_tokens();
+        children::push_selected_tokens(&lazy.ranges, &lazy.tokens, node, selection, out);
     }
 
     fn fact(&self, node: Self::Node, property: SyntaxProperty) -> Result<SyntaxValue, WalkError> {
@@ -673,6 +589,24 @@ where
             facts::node_fact(rec, self.decoded_text, self.source, self.bom, property)
                 .unwrap_or(SyntaxValue::Absent),
         )
+    }
+
+    fn with_fact_bytes<R>(
+        &self,
+        node: Self::Node,
+        property: SyntaxProperty,
+        inspect: impl FnOnce(&[u8]) -> R,
+    ) -> Result<FactBytesMatch<R>, WalkError> {
+        if facts::is_supported_property(property) == Flag::Lowered {
+            return Err(WalkError::Unsupported);
+        }
+        let ArenaSlot::Found(rec) = self.record(node) else {
+            return Ok(FactBytesMatch::Absent);
+        };
+        match facts::borrowed_node_text(rec, self.decoded_text, property) {
+            Ok(text) => Ok(FactBytesMatch::Found(inspect(text.as_bytes()))),
+            Err(_) => Ok(FactBytesMatch::Absent),
+        }
     }
 
     fn token_fact(
@@ -701,13 +635,35 @@ where
         out.extend_from_slice(self.diagnostics);
     }
 
+    fn node_kind(&self, node: Self::Node) -> KindBits {
+        self.node(node).kind
+    }
+
+    fn span_tokens(
+        &self,
+        node: Self::Node,
+        _: ByteSpan,
+        selection: TokenSelection,
+        out: &mut Vec<SyntaxToken>,
+    ) {
+        collect_span_tokens(self, node, selection, out);
+    }
+
+    fn file_tokens(&self, selection: TokenSelection, out: &mut Vec<SyntaxToken>) {
+        collect_file_tokens(self, selection, out);
+    }
+
+    fn absent_node_mask(&self) -> AbsentNodeMask {
+        AbsentNodeMask::Unsupported
+    }
+
+    fn token_kind_masks(&self) -> TokenKindMasks {
+        TokenKindMasks::UNSUPPORTED
+    }
+
     #[inline]
     fn has_token_kind(&self, kind: KindBits) -> Flag {
-        if self.demand == TokenDemand::NodesOnly {
-            Flag::Lowered
-        } else {
-            self.token_kinds[kind]
-        }
+        self.lazy_tokens().token_kinds[kind]
     }
 
     fn comments(&self) -> &[RawComment] {
@@ -732,19 +688,27 @@ where
         Err(WalkError::Unsupported)
     }
 
-    fn semantic_edge(
+    fn semantic_edge(&self, node: Self::Node, edge: SemanticEdge) -> NodeLookup<Self::Node> {
+        let CssNode(_) = node;
+        match edge {
+            SemanticEdge::Declaration | SemanticEdge::Shadowed => NodeLookup::Absent,
+        }
+    }
+
+    fn semantic_edge_with_ancestors(
         &self,
         node: Self::Node,
         edge: SemanticEdge,
-        track_ancestors: Flag,
         ancestors: &mut Vec<Self::Node>,
     ) -> NodeLookup<Self::Node> {
+        ancestors.clear();
+        self.semantic_edge(node, edge)
+    }
+
+    fn has_semantic_edge(&self, node: Self::Node, edge: SemanticEdge) -> Flag {
         let CssNode(_) = node;
-        if track_ancestors == Flag::Raised {
-            ancestors.clear();
-        }
         match edge {
-            SemanticEdge::Declaration | SemanticEdge::Shadowed => NodeLookup::Absent,
+            SemanticEdge::Declaration | SemanticEdge::Shadowed => Flag::Lowered,
         }
     }
 }

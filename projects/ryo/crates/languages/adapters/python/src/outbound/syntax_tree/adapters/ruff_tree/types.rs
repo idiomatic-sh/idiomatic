@@ -5,12 +5,13 @@ use super::constants::{
     KIND_LOOP, KIND_PARAMETER, KIND_TYPE_ALIAS, KIND_TYPE_PARAM, KIND_VARIABLE,
 };
 use crate::domain::labels::types::Field;
+use compact_str::CompactString;
 use ruff_python_ast::{AnyNodeRef, Mod, ModExpression, PythonVersion};
 use ruff_python_parser::Parsed;
 use ruff_text_size::{Ranged as _, TextRange};
-use ryo_language::walk::concepts::syntax_tree::schema::FlowDemand;
-use ryo_language::{ByteSpan, FieldCode, Offset, TokenDemand};
-use std::collections::HashMap;
+use rustc_hash::FxHashMap;
+use ryo_language::walk::concepts::syntax_tree::schema::{KindMask, NodeInterest};
+use ryo_language::{ByteSpan, FieldCode, KindBits, Offset};
 
 /// Enclosing parent pointer for context-sensitive Python field assignment.
 #[derive(Clone, Copy, Debug)]
@@ -22,7 +23,7 @@ pub(crate) enum ParentNode<'ast> {
 }
 
 /// Active interpolation string context inherited by descendants.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(crate) enum StringContext {
     /// Ordinary code or f-string (`FormattedValue`).
     Formatted,
@@ -35,10 +36,9 @@ pub(crate) enum StringContext {
 pub(crate) struct AnnotationIdx(pub(crate) usize);
 
 /// Which parsed AST owns a `PyNode`: the main file module or a parsed PEP 484 string annotation.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(crate) enum AnnotationOrigin {
     /// Node belongs to the main parsed Python module.
-    #[default]
     Main,
     /// Node belongs to parsed stringized annotation `AnnotationIdx`.
     SubAst(AnnotationIdx),
@@ -76,15 +76,22 @@ pub(crate) struct ParsedAnnotation {
     pub(crate) parsed: Parsed<ModExpression>,
     /// Direct main-file slice vs decoded buffer + outer span mapping.
     pub(crate) source: AnnotationSource,
+    /// Enclosing tree origin (`Main` or outer `SubAst`) owning the enclosing string literal.
+    pub(crate) parent_origin: AnnotationOrigin,
+    /// Raw byte span of the enclosing string literal within `parent_origin`.
+    pub(crate) parent_span: ByteSpan,
 }
 
 /// Per-file table of parsed PEP 484 stringized annotation sub-ASTs.
-#[derive(Default)]
 pub(crate) struct StringAnnotations {
     /// Owned parsed annotation sub-ASTs in discovery order.
     pub(crate) entries: Vec<ParsedAnnotation>,
     /// Lookup from enclosing string literal's `(origin, raw_span)` to its parsed sub-AST index.
-    pub(crate) by_span: HashMap<ScopedSpan, AnnotationIdx>,
+    pub(crate) by_span: FxHashMap<ScopedSpan, AnnotationIdx>,
+    /// Top-level main-file annotation indices sorted by `(parent_span.start, parent_span.end)`.
+    pub(crate) main_roots: Vec<AnnotationIdx>,
+    /// Nested child annotation indices per `AnnotationIdx::0`, each sorted by `(parent_span.start, parent_span.end)`.
+    pub(crate) sub_children: Vec<Vec<AnnotationIdx>>,
 }
 
 /// Outcome of looking up a parsed PEP 484 stringized annotation for a string literal.
@@ -157,15 +164,15 @@ impl From<TextRange> for SpanKey {
 }
 
 /// Owned qualified dotted Python name (e.g. `os.path.join` or `builtins.len`).
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct QualifiedText(pub(crate) Box<str>);
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub(crate) struct QualifiedText(pub(crate) CompactString);
 
 /// Borrowed Python identifier slice passed to scope lookup helpers.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct IdentSlice<'a>(pub(crate) &'a str);
 
 /// Reusable buffer accumulating a canonical structural expression key.
-#[derive(Debug, Default)]
+#[derive(Debug)]
 pub(crate) struct KeyBuffer(pub(crate) String);
 
 /// Lexical scope ordinal inside a single file's scope arena.
@@ -181,7 +188,7 @@ pub(crate) struct SymbolIdx(pub(crate) usize);
 pub(crate) struct ScopeDepth(pub(crate) i64);
 
 /// Count of binding reads or writes recorded for one symbol or definition site.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct AccessCount(pub(crate) i64);
 
 /// Canonical declaration kind assigned to a Python lexical symbol.
@@ -229,45 +236,48 @@ impl From<DeclKind> for &'static str {
     }
 }
 
-/// Optional filter applied while enumerating direct AST child productions.
+/// Precomputed per-file token presence, consecutive-significant adjacency, and guaranteed-absent AST kind bitsets.
 #[derive(Clone, Copy, Debug)]
-pub(crate) enum ChildFilter {
-    /// Emit every direct child production.
-    All,
-    /// Emit only direct child productions occupying `FieldCode`.
-    Only(FieldCode),
+pub(crate) struct TokenKindMasks {
+    /// Lexical token kinds present anywhere in the file or its parsed string annotations.
+    pub(crate) present: KindMask,
+    /// Lexical token kinds appearing in two consecutive non-trivia token positions (or any trivia kind).
+    pub(crate) adjacent: KindMask,
+    /// AST node kinds guaranteed absent because their mandatory lexical keyword/punctuator token never appears.
+    pub(crate) absent_nodes: KindMask,
 }
 
-/// Reusable zero-alloc child slab for `push_children_reusing` and token scoping.
-#[derive(Debug, Default)]
-pub(crate) struct WalkScratch<'ast> {
-    /// Flat direct-child slab reused across nodes without per-node heap allocations.
-    pub(crate) kids: Vec<PyNode<'ast>>,
+/// Inline cached token span and raw token index for zero-indirection sparse lookup.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct MaskedTokenSpan {
+    /// Inclusive UTF-8 start byte offset.
+    pub(crate) start: u32,
+    /// Exclusive UTF-8 end byte offset.
+    pub(crate) end: u32,
+    /// Pre-mapped vocabulary `KindBits`.
+    pub(crate) kind: KindBits,
+    /// Whether this token is lexical trivia (`Comment` or `NonLogicalNewline`).
+    pub(crate) is_trivia: ryo_language::Flag,
 }
 
 /// Reusable zero-alloc scratch buffers for `push_node_tokens` on one parsed Python file.
-#[derive(Debug, Default)]
-pub(crate) struct TokenScratch<'ast> {
-    /// Shared child slab for direct child enumeration.
-    pub(crate) walk: WalkScratch<'ast>,
+#[derive(Debug)]
+pub(crate) struct TokenScratch {
     /// Sorted non-empty child byte spans.
     pub(crate) child_spans: Vec<ByteSpan>,
+    /// Reusable buffer for merging multi-kind spans queried from the canonical CSR index.
+    pub(crate) merged_spans: Vec<MaskedTokenSpan>,
+    /// CSR offsets `[kind]..[kind+1]` into `csr_spans` for kinds `0..256` (empty until built).
+    pub(crate) csr_offsets: Vec<u32>,
+    /// Single-pass per-kind sorted token spans indexed by `csr_offsets`.
+    pub(crate) csr_spans: Vec<MaskedTokenSpan>,
 }
 
 /// Worker-local reusable parse scratch retained across Python files.
-#[derive(Debug, Default)]
+#[derive(Debug)]
 pub(crate) struct RuffTreeStorage {
     /// Reusable non-empty child byte-span buffer cleared between files.
     pub(crate) child_spans: Vec<ByteSpan>,
-}
-
-/// Source file mode per PEP 484 (`.pyi` stub files defer annotation evaluation).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum SourceMode {
-    /// Regular Python module (`.py`).
-    Module,
-    /// PEP 484 type stub file (`.pyi`).
-    Stub,
 }
 
 /// Classification of an input path for `ruff_tree`.
@@ -288,15 +298,6 @@ pub(crate) enum ManifestDiagnostic {
     Invalid(ByteSpan),
 }
 
-/// Whether the parsed syntax tree is complete or lexical-only after a parse error.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum ParseMode {
-    /// Complete accepted AST.
-    Accepted,
-    /// Syntax-rejected file exposing only lexed tokens without an AST walk.
-    LexicalOnly,
-}
-
 /// Per-file parse data passed to `SyntaxTreeViewServicePort::view`.
 pub(super) struct RuffViewSpec<'ast> {
     /// Borrowed parsed module and pre-lexed token slice.
@@ -307,18 +308,12 @@ pub(super) struct RuffViewSpec<'ast> {
     pub(super) source: SourceText<'ast>,
     /// Source byte length for root span.
     pub(super) source_len: Offset,
-    /// Whether this file is a `.pyi` PEP 484 stub or a `.py` module.
-    pub(super) source_mode: SourceMode,
+    /// Ruff Python dialect (`PySourceType::Python` or `PySourceType::Stub`).
+    pub(super) source_type: ruff_python_ast::PySourceType,
     /// Configured Python target version for semantic builtin resolution.
     pub(super) target_version: PythonVersion,
     /// Validation error span when this file is an invalid `pyproject.toml` manifest.
     pub(super) manifest_error: ManifestDiagnostic,
-    /// Whether the parsed tree is complete or lexical-only after parse errors.
-    pub(super) parse_mode: ParseMode,
-    /// Whether lexical tokens were requested for this file.
-    pub(super) demand: TokenDemand,
-    /// Active CFG/flow demand for this file.
-    pub(super) flow: FlowDemand,
 }
 
 /// Borrowed inputs assembled by `RuffTreeSessionService` to construct one `RuffTreeReader`.
@@ -331,18 +326,12 @@ pub(crate) struct RuffTreeInput<'ast, I, G> {
     pub(crate) source: SourceText<'ast>,
     /// Source byte length for root span.
     pub(crate) source_len: Offset,
-    /// Whether this file is a `.pyi` PEP 484 stub or a `.py` module.
-    pub(crate) source_mode: SourceMode,
+    /// Ruff Python dialect (`PySourceType::Python` or `PySourceType::Stub`).
+    pub(crate) source_type: ruff_python_ast::PySourceType,
     /// Configured Python target version for semantic builtin resolution.
     pub(crate) target_version: PythonVersion,
     /// Validation error span when this file is an invalid `pyproject.toml` manifest.
     pub(crate) manifest_error: ManifestDiagnostic,
-    /// Whether the parsed tree is complete or lexical-only after parse errors.
-    pub(crate) parse_mode: ParseMode,
-    /// Whether lexical tokens were requested for this file.
-    pub(crate) demand: TokenDemand,
-    /// Active CFG/flow demand for this file.
-    pub(crate) flow: FlowDemand,
     /// Field-code encoder injected by the adapter.
     pub(crate) nodes: &'ast G,
     /// Exclusive measurement kit injected by the adapter.
@@ -356,4 +345,38 @@ pub(crate) enum FactMiss {
     Inapplicable,
     /// Numeric value exceeds the query integer domain.
     Overflow,
+}
+
+/// Outcome of inspecting a borrowed UTF-8 fact value without heap allocation.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum FactBytesLookup<R> {
+    /// Node does not carry a text value for this property.
+    Absent,
+    /// Callback executed on the borrowed UTF-8 bytes and produced `R`.
+    Found(R),
+}
+
+/// Dense per-kind interest table for zero-overhead preorder pruning in `RuffPreorderWalkService`.
+#[derive(Clone, Copy)]
+pub(crate) struct PyInterestTable(pub(crate) [NodeInterest; 256]);
+
+impl PyInterestTable {
+    /// Build a dense per-kind interest table for one preorder walk.
+    #[inline]
+    pub(crate) fn from_fn(mut interest: impl FnMut(KindBits) -> NodeInterest) -> Self {
+        let mut table = [NodeInterest::Visit; 256];
+        for (raw, slot) in table.iter_mut().enumerate() {
+            *slot = interest(KindBits(u16::try_from(raw).unwrap_or(u16::MAX)));
+        }
+        Self(table)
+    }
+
+    /// Look up the precomputed `NodeInterest` for a Python `KindBits`.
+    #[inline]
+    pub(crate) fn get(&self, kind: KindBits) -> NodeInterest {
+        self.0
+            .get(usize::from(u16::from(kind)))
+            .copied()
+            .unwrap_or(NodeInterest::Visit)
+    }
 }

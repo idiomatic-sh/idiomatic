@@ -7,6 +7,7 @@ use crate::domain::nodes::types::Node;
 use crate::domain::tokens::types::Token;
 use ryo_language::GrammarClosure;
 use ryo_language::Instruments;
+use ryo_language::PointName;
 use ryo_language::author::types::FixedNames;
 use ryo_language::connection::concepts::vocabulary::types::{FieldNames, WalkVocabulary};
 use strum::IntoEnumIterator as _;
@@ -44,14 +45,15 @@ where
     type Instruments = I;
 
     fn vocabulary(&self) -> WalkVocabulary {
-        WalkVocabulary {
-            grammar: grammar(),
-            roots: vec![<&str>::from(Node::SourceFile).into()],
-            node_kinds: usize::from(ryo_language::kinds!(@count Node)).into(),
-            kinds: kind_names(&self.instruments),
-            fields: (self.fields)(),
-            fixed: FixedNames(Vec::new()),
-        }
+        self.instruments
+            .measure_leaf(PointName::from(module_path!()), || WalkVocabulary {
+                grammar: grammar(),
+                roots: vec![<&str>::from(Node::SourceFile).into()],
+                node_kinds: usize::from(ryo_language::kinds!(@count Node)).into(),
+                kinds: kind_names(&self.instruments),
+                fields: (self.fields)(),
+                fixed: FixedNames(Vec::new()),
+            })
     }
 }
 

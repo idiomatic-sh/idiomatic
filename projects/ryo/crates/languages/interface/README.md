@@ -44,7 +44,7 @@ assert_eq!(role, PrimaryFileRole::Configuration);
 
 let selected = registration.into_worker();
 let decoder = (selected.worker)(selected.instruments);
-let mut buffer = FloatBuffer::default();
+let mut buffer = FloatBuffer::empty();
 let text = decoder.binary64_text(FloatBits::from(1.5_f64.to_bits()), &mut buffer);
 assert_eq!(<&str>::from(text), "1.5");
 ```

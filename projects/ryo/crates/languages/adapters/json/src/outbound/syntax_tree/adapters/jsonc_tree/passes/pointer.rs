@@ -1,18 +1,23 @@
-//! Lazy RFC 6901 JSON Pointer (`QualifiedName`) resolution for JSON/JSONC trees.
+//! Lazy O(depth log N) RFC 6901 JSON Pointer (`QualifiedName`) resolution for JSON/JSONC trees.
 
 use super::super::schemas;
-use super::super::types::{PointerKey, PointerTable};
 use crate::domain::nodes::types::Node;
 use jsonc_parser::ast::Value;
 use jsonc_parser::common::Ranged as _;
 use ryo_language::{ByteSpan, Offset};
-use std::collections::HashMap;
+use std::fmt::Write as _;
 
-/// Escape one reference token per RFC 6901 §3 (`~` -> `~0`, `/` -> `~1`).
-fn push_rfc6901_segment(base: &str, token: &str) -> Box<str> {
-    let mut out = String::with_capacity(base.len().saturating_add(token.len()).saturating_add(1_usize));
-    out.push_str(base);
+/// Escape one reference token per RFC 6901 §3 (`~` -> `~0`, `/` -> `~1`) into `out`.
+fn push_rfc6901_segment(out: &mut String, token: &str) {
     out.push('/');
+    if !token
+        .as_bytes()
+        .iter()
+        .any(|&byte| byte == b'~' || byte == b'/')
+    {
+        out.push_str(token);
+        return;
+    }
     for ch in token.chars() {
         match ch {
             '~' => out.push_str("~0"),
@@ -20,12 +25,6 @@ fn push_rfc6901_segment(base: &str, token: &str) -> Box<str> {
             other => out.push(other),
         }
     }
-    out.into_boxed_str()
-}
-
-/// Append a numeric array index segment per RFC 6901 §4.
-fn push_index_segment(base: &str, index: usize) -> Box<str> {
-    format!("{base}/{index}").into_boxed_str()
 }
 
 /// Map a `jsonc_parser::ast::Value` variant to its `Node` kind.
@@ -40,7 +39,7 @@ const fn value_kind(value: &Value<'_>) -> Node {
     }
 }
 
-/// Root value presence for RFC 6901 pointer collection.
+/// Root value presence for RFC 6901 pointer resolution.
 #[derive(Clone, Copy)]
 pub(in super::super) enum RootValue<'a> {
     /// Document contains no top-level value (empty JSONC).
@@ -49,71 +48,88 @@ pub(in super::super) enum RootValue<'a> {
     Present(&'a Value<'a>),
 }
 
-/// Build the complete RFC 6901 JSON Pointer table for a parsed JSON document in one linear pass.
-pub(in super::super) fn collect_pointers(
+/// Outcome of resolving a single node's RFC 6901 JSON Pointer.
+pub(in super::super) enum PointerLookup {
+    /// Target node was found with this RFC 6901 pointer.
+    Found(String),
+    /// Target node does not exist inside the parsed JSON tree.
+    Absent,
+}
+
+/// Resolve the RFC 6901 JSON Pointer of `(target_span, target_kind)` in O(depth * log N) with zero whole-file map.
+pub(in super::super) fn resolve_pointer(
     root_value: RootValue<'_>,
+    target_span: ByteSpan,
+    target_kind: Node,
     bom: Offset,
     source_len: Offset,
-) -> PointerTable {
-    let mut by_node: HashMap<PointerKey, Box<str>> = HashMap::new();
-    let root_ptr: Box<str> = "".into();
-    drop(by_node.insert(
-        PointerKey {
-            span: ByteSpan {
+) -> PointerLookup {
+    if target_kind == Node::JsonText
+        && target_span
+            == (ByteSpan {
                 start: Offset::from(0_u32),
                 end: source_len,
-            },
-            kind: Node::JsonText,
-        },
-        root_ptr.clone(),
-    ));
-    let RootValue::Present(root) = root_value else {
-        return PointerTable { by_node };
+            })
+    {
+        return PointerLookup::Found(String::new());
+    }
+    let RootValue::Present(mut cur) = root_value else {
+        return PointerLookup::Absent;
     };
-    let mut stack: Vec<(&Value<'_>, Box<str>)> = vec![(root, root_ptr)];
-    while let Some((value, ptr)) = stack.pop() {
-        let span = schemas::range_span(value.range(), bom);
-        drop(by_node.insert(
-            PointerKey {
-                span,
-                kind: value_kind(value),
-            },
-            ptr.clone(),
-        ));
-        match value {
+    let shift = usize::try_from(u32::from(bom)).unwrap_or(0_usize);
+    let target_start = usize::try_from(u32::from(target_span.start))
+        .unwrap_or(0_usize)
+        .saturating_sub(shift);
+    let mut out = String::new();
+    loop {
+        let cur_span = schemas::range_span(cur.range(), bom);
+        if target_kind == value_kind(cur) && cur_span == target_span {
+            return PointerLookup::Found(out);
+        }
+        match cur {
             Value::Object(obj) => {
-                for prop in &obj.properties {
-                    let member_ptr = push_rfc6901_segment(&ptr, prop.name.as_str());
-                    let member_span = schemas::range_span(prop.range(), bom);
-                    let name_span = schemas::range_span(prop.name.range(), bom);
-                    drop(by_node.insert(
-                        PointerKey {
-                            span: member_span,
-                            kind: Node::Member,
-                        },
-                        member_ptr.clone(),
-                    ));
-                    drop(by_node.insert(
-                        PointerKey {
-                            span: name_span,
-                            kind: Node::String,
-                        },
-                        member_ptr.clone(),
-                    ));
-                    stack.push((&prop.value, member_ptr));
+                let idx = obj
+                    .properties
+                    .partition_point(|prop| prop.range().end <= target_start);
+                let Some(prop) = obj.properties.get(idx) else {
+                    return PointerLookup::Absent;
+                };
+                let prop_span = schemas::range_span(prop.range(), bom);
+                if target_span.start < prop_span.start || target_span.end > prop_span.end {
+                    return PointerLookup::Absent;
                 }
+                push_rfc6901_segment(&mut out, prop.name.as_str());
+                if target_kind == Node::Member && prop_span == target_span {
+                    return PointerLookup::Found(out);
+                }
+                if target_kind == Node::String
+                    && schemas::range_span(prop.name.range(), bom) == target_span
+                {
+                    return PointerLookup::Found(out);
+                }
+                cur = &prop.value;
             }
             Value::Array(arr) => {
-                for (index, elem) in arr.elements.iter().enumerate() {
-                    let elem_ptr = push_index_segment(&ptr, index);
-                    stack.push((elem, elem_ptr));
+                let idx = arr
+                    .elements
+                    .partition_point(|elem| elem.range().end <= target_start);
+                let Some(elem) = arr.elements.get(idx) else {
+                    return PointerLookup::Absent;
+                };
+                let elem_span = schemas::range_span(elem.range(), bom);
+                if target_span.start < elem_span.start || target_span.end > elem_span.end {
+                    return PointerLookup::Absent;
                 }
+                out.push('/');
+                if write!(&mut out, "{idx}").is_err() {
+                    return PointerLookup::Absent;
+                }
+                cur = elem;
             }
             Value::StringLit(_)
             | Value::NumberLit(_)
             | Value::BooleanLit(_)
-            | Value::NullKeyword(_) => {}
+            | Value::NullKeyword(_) => return PointerLookup::Absent,
         }
     }
-    PointerTable { by_node }
 }

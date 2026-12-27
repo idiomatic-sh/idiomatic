@@ -53,7 +53,7 @@ fn reverse_key_pass_keeps_collisions_distinct_and_clears_skipped_scratch() {
     let probe = BatchProbe::default();
     let worker = super::factory::new(probe.clone(), keys::factory::new(Off));
 
-    let mut index = RetainedKeyIndex::default();
+    let mut index = RetainedKeyIndex::empty();
     let mut classes = StructuralKeySlots(vec![StructuralKeySlot::Class(Position::from(88))]);
     let mut visits = Vec::new();
     let answer = bind(&worker, &mut index, &mut classes, |at, index, assigned| {
@@ -96,8 +96,8 @@ fn refused_key_pass_withholds_suffix_and_clears_on_the_next_empty_file() {
     let probe = BatchProbe::default();
     let worker = super::factory::new(probe.clone(), keys::factory::new(Off));
 
-    let mut index = RetainedKeyIndex::<Position, u32>::default();
-    let mut classes = StructuralKeySlots::default();
+    let mut index = RetainedKeyIndex::<Position, u32>::empty();
+    let mut classes = StructuralKeySlots::empty();
     let result = bind(&worker, &mut index, &mut classes, |at, _, _| {
         if u32::from(at) == 0 {
             KeyStep::Refused

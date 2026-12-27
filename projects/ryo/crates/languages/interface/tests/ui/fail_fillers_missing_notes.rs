@@ -52,7 +52,7 @@ impl Fillers for MissingNotes {
     }
 
     fn vocabulary(&self) -> WalkVocabulary {
-        WalkVocabulary::default()
+        WalkVocabulary::empty()
     }
 }
 

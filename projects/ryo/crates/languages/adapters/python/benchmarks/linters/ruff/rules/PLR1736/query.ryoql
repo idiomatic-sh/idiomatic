@@ -1,13 +1,13 @@
 match lp: for | "async-for" {
     target: tuple {
         count(elts: _) = 2,
-        elts: idx: name,
-        elts: val: name
+        first elts: idx: name,
+        last elts: val: name
     },
     iter: c: call {
         func: ef: name | attribute,
-        contains outside(call) seq: name {
-            parent element "call-arguments"
+        first has element "call-arguments" {
+            first has seq: name
         }
     },
     body: _ {
@@ -27,13 +27,13 @@ emit keyed(sub, lp) suppress comments("PLR1736") from "python/ruff/noqa-directiv
 match lp: for | "async-for" {
     target: tuple {
         count(elts: _) = 2,
-        elts: idx: name,
-        elts: val: name
+        first elts: idx: name,
+        last elts: val: name
     },
     iter: c: call {
         func: ef: name | attribute,
-        contains outside(call) seq: name {
-            parent element "call-arguments"
+        first has element "call-arguments" {
+            first has seq: name
         }
     },
     orelse: _ {
@@ -52,8 +52,8 @@ emit keyed(sub, lp) suppress comments("PLR1736") from "python/ruff/noqa-directiv
 
 match lp: for | "async-for" {
     iter: c: call {
-        contains outside(call) sv: except constant | keyword | starred {
-            parent element "call-arguments"
+        first has element "call-arguments" {
+            first has sv: except constant | keyword | starred { after _ }
         },
         not exists contains outside(call) kw: keyword { arg: a: element identifier where a.text = "start" }
     },
@@ -63,8 +63,8 @@ exclude keyed(sub, lp);
 
 match lp: for | "async-for" {
     iter: c: call {
-        contains outside(call) sv: constant {
-            parent element "call-arguments"
+        first has element "call-arguments" {
+            first has sv: constant { after _ }
         },
         not exists contains outside(call) kw: keyword { arg: a: element identifier where a.text = "start" }
     },
@@ -88,11 +88,11 @@ match lp: for | "async-for" {
     iter: c: call {
         contains outside(call) kw: keyword {
             arg: a: element identifier where a.text = "start",
-            value: sv: constant
+            value: sv: constant where sv.numeric_value != 0
         }
     },
     body: _ { contains sub: subscript }
-} where sv.numeric_value != 0;
+};
 exclude keyed(sub, lp);
 
 match lp: for | "async-for" {
@@ -130,90 +130,94 @@ match lp: for | "async-for" {
 };
 exclude keyed(sub, lp);
 
-match lp: for | "async-for" {
-    target: tuple {
-        count(elts: _) = 2,
-        elts: idx: name,
-        elts: val: name
-    },
-    contains outside("function-def" | "async-function-def" | "class-def" | lambda) mut: assign | delete {
-        targets: t: name
-    },
-    contains outside("function-def" | "async-function-def" | "class-def" | lambda) sub: subscript {
-        value: rs: name,
-        slice: ri: name
+match sub: subscript {
+    value: rs: name,
+    slice: ri: name,
+    ancestor outside("function-def" | "async-function-def" | "class-def" | lambda) lp: for | "async-for" {
+        target: tuple {
+            count(elts: _) = 2,
+            first elts: idx: name,
+            last elts: val: name
+        },
+        contains outside("function-def" | "async-function-def" | "class-def" | lambda) mut: assign | delete {
+            targets: t: name
+        }
     }
 } where idx.field_index = 0 and val.field_index = 1
   and mut.start < sub.start
   and ((t.static_name = idx.static_name) or (t.static_name = val.static_name) or (t.static_name = rs.static_name));
 exclude keyed(sub, lp);
 
-match lp: for | "async-for" {
-    contains outside("function-def" | "async-function-def" | "class-def" | lambda) mut: assign | delete {
-        targets: t: subscript
-    },
-    contains outside("function-def" | "async-function-def" | "class-def" | lambda) sub: subscript
+match sub: subscript {
+    ancestor outside("function-def" | "async-function-def" | "class-def" | lambda) lp: for | "async-for" {
+        contains outside("function-def" | "async-function-def" | "class-def" | lambda) mut: assign | delete {
+            targets: t: subscript
+        }
+    }
 } where mut.start < sub.start and t.expression_key = sub.expression_key;
 exclude keyed(sub, lp);
 
-match lp: for | "async-for" {
-    contains outside("function-def" | "async-function-def" | "class-def" | lambda) mut: "ann-assign" {
-        exists value: _,
-        target: t: subscript
-    },
-    contains outside("function-def" | "async-function-def" | "class-def" | lambda) sub: subscript
+match sub: subscript {
+    ancestor outside("function-def" | "async-function-def" | "class-def" | lambda) lp: for | "async-for" {
+        contains outside("function-def" | "async-function-def" | "class-def" | lambda) mut: "ann-assign" {
+            exists value: _,
+            target: t: subscript
+        }
+    }
 } where mut.start < sub.start and t.expression_key = sub.expression_key;
 exclude keyed(sub, lp);
 
-match lp: for | "async-for" {
-    target: tuple {
-        count(elts: _) = 2,
-        elts: idx: name,
-        elts: val: name
-    },
-    contains mut: "function-def" | "async-function-def" | "class-def" {
-        contains assign { targets: t: name }
-    },
-    contains outside(constant) sub: subscript {
-        value: rs: name,
-        slice: ri: name
+match assign {
+    targets: t: name,
+    ancestor mut: "function-def" | "async-function-def" | "class-def" {
+        ancestor lp: for | "async-for" {
+            target: tuple {
+                count(elts: _) = 2,
+                first elts: idx: name,
+                last elts: val: name
+            },
+            contains outside(constant) sub: subscript {
+                value: rs: name,
+                slice: ri: name
+            }
+        }
     }
 } where idx.field_index = 0 and val.field_index = 1
   and mut.start < sub.start
   and ((t.static_name = idx.static_name) or (t.static_name = val.static_name) or (t.static_name = rs.static_name));
 exclude keyed(sub, lp);
 
-match lp: for | "async-for" {
-    target: tuple {
-        count(elts: _) = 2,
-        elts: idx: name,
-        elts: val: name
-    },
-    contains outside("function-def" | "async-function-def" | "class-def" | lambda) mut: "aug-assign" {
-        target: t: name | subscript
-    },
-    contains outside("function-def" | "async-function-def" | "class-def" | lambda) sub: subscript {
-        value: rs: name,
-        slice: ri: name
+match sub: subscript {
+    value: rs: name,
+    slice: ri: name,
+    ancestor outside("function-def" | "async-function-def" | "class-def" | lambda) lp: for | "async-for" {
+        target: tuple {
+            count(elts: _) = 2,
+            first elts: idx: name,
+            last elts: val: name
+        },
+        contains outside("function-def" | "async-function-def" | "class-def" | lambda) mut: "aug-assign" {
+            target: t: name | subscript
+        }
     }
 } where idx.field_index = 0 and val.field_index = 1
   and mut.start < sub.start
   and ((t.static_name = idx.static_name) or (t.static_name = val.static_name) or (t.static_name = rs.static_name) or (t.expression_key = sub.expression_key));
 exclude keyed(sub, lp);
 
-match lp: for | "async-for" {
-    target: tuple {
-        count(elts: _) = 2,
-        elts: idx: name,
-        elts: val: name
-    },
-    contains outside("function-def" | "async-function-def" | "class-def" | lambda) mut: "ann-assign" {
-        exists value: _,
-        target: t: name | subscript
-    },
-    contains outside("function-def" | "async-function-def" | "class-def" | lambda) sub: subscript {
-        value: rs: name,
-        slice: ri: name
+match sub: subscript {
+    value: rs: name,
+    slice: ri: name,
+    ancestor outside("function-def" | "async-function-def" | "class-def" | lambda) lp: for | "async-for" {
+        target: tuple {
+            count(elts: _) = 2,
+            first elts: idx: name,
+            last elts: val: name
+        },
+        contains outside("function-def" | "async-function-def" | "class-def" | lambda) mut: "ann-assign" {
+            exists value: _,
+            target: t: name | subscript
+        }
     }
 } where idx.field_index = 0 and val.field_index = 1
   and mut.start < sub.start
@@ -236,16 +240,16 @@ match lp: for | "async-for" {
 exclude keyed(sub, lp);
 
 match comp: "list-comp" | "set-comp" | "generator-exp" {
-    generators: gen: comprehension {
+    first generators: gen: comprehension {
         target: tuple {
             count(elts: _) = 2,
-            elts: idx: name,
-            elts: val: name
+            first elts: idx: name,
+            last elts: val: name
         },
         iter: c: call {
             func: ef: name | attribute,
-            contains outside(call) seq: name {
-                parent element "call-arguments"
+            first has element "call-arguments" {
+                first has seq: name
             }
         }
     },
@@ -263,16 +267,16 @@ match comp: "list-comp" | "set-comp" | "generator-exp" {
 emit keyed(sub, gen) suppress comments("PLR1736") from "python/ruff/noqa-directives";
 
 match comp: "dict-comp" {
-    generators: gen: comprehension {
+    first generators: gen: comprehension {
         target: tuple {
             count(elts: _) = 2,
-            elts: idx: name,
-            elts: val: name
+            first elts: idx: name,
+            last elts: val: name
         },
         iter: c: call {
             func: ef: name | attribute,
-            contains outside(call) seq: name {
-                parent element "call-arguments"
+            first has element "call-arguments" {
+                first has seq: name
             }
         }
     },
@@ -290,16 +294,16 @@ match comp: "dict-comp" {
 emit keyed(sub, gen) suppress comments("PLR1736") from "python/ruff/noqa-directives";
 
 match comp: "list-comp" | "set-comp" | "generator-exp" {
-    generators: gen: comprehension {
+    first generators: gen: comprehension {
         target: tuple {
             count(elts: _) = 2,
-            elts: idx: name,
-            elts: val: name
+            first elts: idx: name,
+            last elts: val: name
         },
         iter: c: call {
             func: ef: name | attribute,
-            contains outside(call) seq: name {
-                parent element "call-arguments"
+            first has element "call-arguments" {
+                first has seq: name
             }
         }
     },

@@ -19,7 +19,7 @@ use ryo_tree::tree_read::types::{ChildOrdinal, Diagnostic, DiagnosticPhase, Tree
 
 impl<I: Instruments> Drop for DiagnosticBatch<'_, I> {
     fn drop(&mut self) {
-        if let BatchTiming::Running(mark) = core::mem::take(&mut self.start) {
+        if let BatchTiming::Running(mark) = core::mem::replace(&mut self.start, BatchTiming::Idle) {
             self.instruments.leave(
                 mark,
                 &[MeasurementCount {

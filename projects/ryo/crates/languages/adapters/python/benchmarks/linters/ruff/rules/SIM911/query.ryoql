@@ -5,8 +5,8 @@ match c: call {
         arg: ka: element identifier where ka.text != "strict"
     },
     not exists contains outside(call) kw2: keyword { not exists arg: _ },
-    has element "call-arguments" {
-        has a1: call {
+    first has element "call-arguments" {
+        first has a1: call {
             func: attribute {
                 value: d1: name {
                     declaration db: name {
@@ -19,7 +19,7 @@ match c: call {
             },
             not exists contains outside(call) _ { parent element "call-arguments" }
         },
-        has a2: call {
+        last has a2: call {
             func: attribute { value: d2: name, attr: v: element identifier where v.text = "values" },
             not exists contains outside(call) _ { parent element "call-arguments" },
             not exists before except keyword
@@ -36,8 +36,8 @@ match c: call {
         arg: ka: element identifier where ka.text != "strict"
     },
     not exists contains outside(call) kw2: keyword { not exists arg: _ },
-    has element "call-arguments" {
-        has a1: call {
+    first has element "call-arguments" {
+        first has a1: call {
             func: attribute {
                 value: d1: name {
                     declaration db: name {
@@ -50,7 +50,7 @@ match c: call {
             },
             not exists contains outside(call) _ { parent element "call-arguments" }
         },
-        has a2: call {
+        last has a2: call {
             func: attribute { value: d2: name, attr: v: element identifier where v.text = "values" },
             not exists contains outside(call) _ { parent element "call-arguments" },
             not exists before except keyword
@@ -67,8 +67,8 @@ match c: call {
         arg: ka: element identifier where ka.text != "strict"
     },
     not exists contains outside(call) kw2: keyword { not exists arg: _ },
-    has element "call-arguments" {
-        has a1: call {
+    first has element "call-arguments" {
+        first has a1: call {
             func: attribute {
                 value: d1: name {
                     declaration db: name {
@@ -81,7 +81,7 @@ match c: call {
             },
             not exists contains outside(call) _ { parent element "call-arguments" }
         },
-        has a2: call {
+        last has a2: call {
             func: attribute { value: d2: name, attr: v: element identifier where v.text = "values" },
             not exists contains outside(call) _ { parent element "call-arguments" },
             not exists before except keyword
@@ -98,8 +98,8 @@ match c: call {
         arg: ka: element identifier where ka.text != "strict"
     },
     not exists contains outside(call) kw2: keyword { not exists arg: _ },
-    has element "call-arguments" {
-        has a1: call {
+    first has element "call-arguments" {
+        first has a1: call {
             func: attribute {
                 value: d1: name {
                     declaration db: name {
@@ -112,7 +112,7 @@ match c: call {
             },
             not exists contains outside(call) _ { parent element "call-arguments" }
         },
-        has a2: call {
+        last has a2: call {
             func: attribute { value: d2: name, attr: v: element identifier where v.text = "values" },
             not exists contains outside(call) _ { parent element "call-arguments" },
             not exists before except keyword
@@ -129,8 +129,8 @@ match c: call {
         arg: ka: element identifier where ka.text != "strict"
     },
     not exists contains outside(call) kw2: keyword { not exists arg: _ },
-    has element "call-arguments" {
-        has a1: call {
+    first has element "call-arguments" {
+        first has a1: call {
             func: attribute {
                 value: d1: name {
                     declaration p: arg {
@@ -141,7 +141,7 @@ match c: call {
             },
             not exists contains outside(call) _ { parent element "call-arguments" }
         },
-        has a2: call {
+        last has a2: call {
             func: attribute { value: d2: name, attr: v: element identifier where v.text = "values" },
             not exists contains outside(call) _ { parent element "call-arguments" },
             not exists before except keyword
@@ -158,8 +158,8 @@ match c: call {
         arg: ka: element identifier where ka.text != "strict"
     },
     not exists contains outside(call) kw2: keyword { not exists arg: _ },
-    has element "call-arguments" {
-        has a1: call {
+    first has element "call-arguments" {
+        first has a1: call {
             func: attribute {
                 value: d1: name {
                     declaration p: arg {
@@ -170,7 +170,7 @@ match c: call {
             },
             not exists contains outside(call) _ { parent element "call-arguments" }
         },
-        has a2: call {
+        last has a2: call {
             func: attribute { value: d2: name, attr: v: element identifier where v.text = "values" },
             not exists contains outside(call) _ { parent element "call-arguments" },
             not exists before except keyword

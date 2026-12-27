@@ -18,7 +18,6 @@ use dhat::Profiler;
 use instrumentation::Off;
 use ryo_language::connection::concepts::facts::interface::CatalogFillServicePort as _;
 use ryo_language::connection::concepts::typed_reader::interface::ConsumeServicePort;
-use ryo_language::Demand;
 use ryo_relations::catalog::types::Relation;
 use ryo_relations::cells::types::FileId;
 use ryo_table::column_read::interface::ColumnReadServicePort as _;
@@ -72,11 +71,8 @@ impl<T: Tables, F: FactSource> ConsumeServicePort for Bound<'_, PooledFunctionCo
             FileSummary::from(file.tree).acceptance == SyntaxAcceptance::Accepted;
         receiver.last_diagnostics = usize::from(FileSummary::from(file.tree).errors);
         let mut writer = receiver.store.write_filled(receiver.shape);
-        let ans = F::Fill::from((&mut *facts, &mut writer)).fill(
-            Relation::Function,
-            &Demand::Exists,
-            file.fact_words,
-        );
+        let ans = F::Fill::from((&mut *facts, &mut writer))
+            .fill_exists(Relation::Function, file.fact_words);
         assert_eq!(
             ans,
             FactAnswer::Answered(FillExtent::Asked),
@@ -131,7 +127,7 @@ fn held(language: AllocatingLanguage) -> bool {
     let mut store = store_table::open_worker(Off);
     let prepared = store.prepare(&crate::catalog::new(Relation::Function));
     let (mut baseline_tree, mut symbols) =
-        (crate::fixture_trees::new(Off).empty(), Symbols::default());
+        (crate::fixture_trees::new(Off).empty(), Symbols::empty());
     let request = WalkRequest {
         path: SourcePath::from("sample.double"),
         file: FileId::from(1_u32),

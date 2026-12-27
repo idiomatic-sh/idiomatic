@@ -72,7 +72,7 @@ impl AsRef<[ShapeColumn]> for ShapeStorage {
 impl From<Vec<ShapeColumn>> for Shape {
     fn from(columns: Vec<ShapeColumn>) -> Self {
         let columns = columns.into_boxed_slice();
-        let Some(cost) = IndexBudget::from(Count::from(columns.len())).cost else {
+        let IndexCost::Budget(cost) = IndexBudget::from(Count::from(columns.len())).cost else {
             return Self(Arc::new(ShapeStorage::Linear(columns)));
         };
         let remaining_scan_cost = AtomicUsize::new(usize::from(cost));
@@ -90,12 +90,21 @@ impl AsRef<[ShapeColumn]> for Shape {
     }
 }
 
+/// Whether a schema is wide enough to justify a shared sorted column index.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum IndexCost {
+    /// Small schema or overflowing estimate; linear scans remain cheaper.
+    Unindexed,
+    /// Full indexing cost when representable and worthwhile.
+    Budget(Count),
+}
+
 /// Work of a single indexed lookup and the initial scan budget for a shared index.
 pub(super) struct IndexBudget {
     /// Number of comparisons for an indexed lookup.
     pub comparisons: Count,
     /// Full indexing cost when representable and worthwhile.
-    pub cost: Option<Count>,
+    pub cost: IndexCost,
 }
 
 impl From<Count> for IndexBudget {
@@ -110,9 +119,12 @@ impl From<Count> for IndexBudget {
         let [bits, ..] = size.bit_width().to_le_bytes();
         let comparisons = usize::from(bits);
         let cost = if size < super::constants::INDEXABLE_WIDTH {
-            None
+            IndexCost::Unindexed
         } else {
-            size.checked_mul(comparisons).map(Count::from)
+            size.checked_mul(comparisons)
+                .map_or(IndexCost::Unindexed, |budget| {
+                    IndexCost::Budget(Count::from(budget))
+                })
         };
         Self {
             comparisons: comparisons.into(),
@@ -180,7 +192,7 @@ impl<'a> TryFrom<(&Shape, NameText<'a>)> for ColumnNumber {
                 })
                 .is_err()
         {
-            let _order = backing.ordered.get_or_init(|| {
+            let order = backing.ordered.get_or_init(|| {
                 let mut ordinals: Vec<_> = (0..=u32::MAX)
                     .zip(columns.iter())
                     .map(|(position, _)| Self::from(position))
@@ -192,6 +204,7 @@ impl<'a> TryFrom<(&Shape, NameText<'a>)> for ColumnNumber {
                 });
                 ordinals.into_boxed_slice()
             });
+            debug_assert_eq!(order.len(), columns.len(), "ordered index matches columns");
         }
         ordinal.ok_or(name)
     }

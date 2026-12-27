@@ -33,9 +33,6 @@ use crate::connection::types_test::test_tables;
 use core::marker::PhantomData;
 use instrumentation::CountAmount;
 use instrumentation::{Instruments, MeasurementCount, Off, OutcomeName, PointName, point_literal};
-use ryo_relations::rows::types::{
-    ColumnSet, Demand, RenderContext, RenderOutcome, RenderReason, RenderRequest, TextCarriage,
-};
 use ryo_relations::catalog::interface::CatalogServicePort as _;
 use ryo_relations::catalog::schema::{SyntaxErrorRow, TokenLink, TokenLinkColumn, TokenLinkRow};
 use ryo_relations::catalog::types::CatalogMembership;
@@ -47,6 +44,9 @@ use ryo_relations::cells::types::FileId;
 use ryo_relations::cells::types::NodeId;
 use ryo_relations::row_writer::types::{Missing, ReportText};
 use ryo_relations::rows::interface::RowsServicePort as Rows;
+use ryo_relations::rows::types::{
+    ColumnSet, Demand, RenderContext, RenderOutcome, RenderReason, RenderRequest, TextCarriage,
+};
 use ryo_relations::terms::types::{AbsenceCause, Symbol};
 use ryo_relations::{description, form, row_writer};
 use ryo_symbols::intern::interface::InternServicePort as Dictionaries;
@@ -155,7 +155,7 @@ compact_methods! {
     fn fixed_setup(items: &[&'static str]) -> (FixedNames, FrozenDictionary) {
         let dictionaries=crate::author::types_test::fixture_symbols::new(Off);
         let names = FixedNames(items.iter().map(|&text| NameText::from(text)).collect());
-        let mut base = dictionaries.layer(&FrozenDictionary::default());
+        let mut base = dictionaries.layer(&FrozenDictionary::empty());
         let _empty = dictionaries.intern(&mut base,TextBytes::from(&b""[..]));
         for &entry in &names.0 { let _id = dictionaries.intern(&mut base,TextBytes::from(<&str>::from(entry).as_bytes())); }
         (names, dictionaries.freeze(base))
@@ -208,7 +208,7 @@ compact_methods! {
         writer.diagnose_with_metadata(start, end, NameText::from("bad token"), meta);
         writer.leave_node(end);
         let finished = writer.finished().as_ref();
-        let (mut words, mut kept) = (dictionaries.layer(&FrozenDictionary::default()), KeptDiagnostics::default());
+        let (mut words, mut kept) = (dictionaries.layer(&FrozenDictionary::empty()), KeptDiagnostics::default());
         kept.0.extend(diagnostics::factory::new(Off,dictionaries.clone(),cells::factory::new(Off)).syntax_error_rows(ryo_tree::tree_read::types::DiagnosticRows::from(finished), FileId::from(3_u32), &mut words));
         assert_eq!(kept.0.len(), 1_usize, "emits one row per tree diagnostic");
         if let Some(row) = kept.0.first() {
@@ -219,7 +219,7 @@ compact_methods! {
         }
     }
     fn verify_render_outcomes() {
-        let (mut state, mut words, context) = (MockState::new(0_u32), crate::author::types_test::fixture_symbols::new(Off).layer(&FrozenDictionary::default()), RenderContext::from("expr".to_owned()));
+        let (mut state, mut words, context) = (MockState::new(0_u32), crate::author::types_test::fixture_symbols::new(Off).layer(&FrozenDictionary::empty()), RenderContext::from("expr".to_owned()));
         let selected = MockWalk::new(Off,crate::author::types_test::fixture_symbols::new(Off));
         let encoder=cells::factory::new(Off);
 let policy=facts::factory::new(crate::connection::concepts::filler_writer::factory::new(encoder,*selected.instruments()),*selected.instruments());let provider=bind_facts(&policy,&selected);
@@ -236,7 +236,7 @@ let mut source=provider.open(&mut state);
         let probe = FillProbe::default();
         let mut store = test_tables::open_worker(probe.clone());
         let prepared = store.prepare(&token_link_shape());
-        let (mut state, mut words) = (MockState::new(7_u32), crate::author::types_test::fixture_symbols::new(Off).layer(&FrozenDictionary::default()));
+        let (mut state, mut words) = (MockState::new(7_u32), crate::author::types_test::fixture_symbols::new(Off).layer(&FrozenDictionary::empty()));
         let selected = MockWalk::new(Off,crate::author::types_test::fixture_symbols::new(Off));
         let encoder=cells::factory::new(Off);
 let policy=facts::factory::new(crate::connection::concepts::filler_writer::factory::new(encoder,*selected.instruments()),*selected.instruments());let provider=bind_facts(&policy,&selected);
@@ -263,7 +263,7 @@ let mut source=provider.open(&mut state);
         let prepared = store.prepare(&token_link_shape());
         let kit = instrumentation::recording::Recorder::default();
         let storage = instrumentation::recording::Recorder::default();
-        let (mut state, mut words) = (MockState::new(4_u32), crate::author::types_test::fixture_symbols::new(storage.clone()).layer(&FrozenDictionary::default()));
+        let (mut state, mut words) = (MockState::new(4_u32), crate::author::types_test::fixture_symbols::new(storage.clone()).layer(&FrozenDictionary::empty()));
         let selected = MockWalk::new(kit.clone(),crate::author::types_test::fixture_symbols::new(storage.clone()));
         let encoder=cells::factory::new(Off);
 let policy=facts::factory::new(crate::connection::concepts::filler_writer::factory::new(encoder,selected.instruments().clone()),selected.instruments().clone());let provider=bind_facts(&policy,&selected);
@@ -317,7 +317,7 @@ let mut source=provider.open(&mut state);
         let mut store = test_tables::open_worker(probe.clone());
         let prepared = store.prepare(&shape_for(&[("label", CellKind::Symbol), ("file", CellKind::File), ("rank", CellKind::Number)]));
         let mut state = MockState::new(2_u32);
-        let mut named_words = crate::author::types_test::fixture_symbols::new(Off).layer(&FrozenDictionary::default());
+        let mut named_words = crate::author::types_test::fixture_symbols::new(Off).layer(&FrozenDictionary::empty());
         let named_worker = MockWalk::new(Off,crate::author::types_test::fixture_symbols::new(Off));
         let mut run_named = |mock: &mut MockState| {
             let encoder=cells::factory::new(Off);
@@ -344,7 +344,7 @@ let mut source=provider.open(mock);
         }
         let kit = instrumentation::recording::Recorder::default();
         let mut file = ();
-        let mut unsupported_words=crate::author::types_test::fixture_symbols::new(kit.clone()).layer(&FrozenDictionary::default());
+        let mut unsupported_words=crate::author::types_test::fixture_symbols::new(kit.clone()).layer(&FrozenDictionary::empty());
         let selected = UnrenderedWalk(kit.clone());
         let encoder=cells::factory::new(Off);
 let policy=facts::factory::new(crate::connection::concepts::filler_writer::factory::new(encoder,selected.instruments().clone()),selected.instruments().clone());let provider=bind_facts(&policy,&selected);
@@ -467,7 +467,11 @@ impl<I: Instruments, D: Dictionaries> Fillers for MockWalk<I, D> {
 
     compact_methods! {
         fn token_link(&self,file: &mut Self::File<'_>, words: &mut Dictionary, demand: &Demand, rows: &mut impl Rows<TokenLinkRow>) -> Fill {
-            crate::connection::concepts::keyed_fill_dispatch::interface::KeyedFillDispatchServicePort::filled_keyed(&mut crate::fills!(@bind &self.0, rows,crate::walk::factory::new(self.instruments().clone())), &mut file.file, words, demand)
+            let mut bound = crate::fills!(@bind &self.0, rows,crate::walk::factory::new(self.instruments().clone()));
+            match demand {
+                Demand::Columns(_) | Demand::Exists => crate::connection::concepts::keyed_fill_dispatch::interface::KeyedFillDispatchServicePort::fill_all(&mut bound, &mut file.file, words),
+                Demand::Key { column, key } => crate::connection::concepts::keyed_fill_dispatch::interface::KeyedFillDispatchServicePort::fill_by_key(&mut bound, &mut file.file, words, *column, *key),
+            }
         }
         fn completeness(&self, _: &Self::File<'_>) -> FileCompleteness {
             FileCompleteness { syntax: SyntaxCompleteness::Complete, lexical: SyntaxCompleteness::Complete }
@@ -481,13 +485,13 @@ impl<I: Instruments, D: Dictionaries> Fillers for MockWalk<I, D> {
 
                 assert_eq!(file.file, FileId::from(7_u32));
                 assert_eq!(ryo_tree::tree_read::types::FileSummary::from(tree).elements, Count::from(1_usize));
-                let mut buffer = Vec::from(core::mem::take(out));
+                let mut buffer = Vec::from(core::mem::replace(out, Bytes::empty()));
                 buffer.extend_from_slice(<&[u8]>::from(bytes));
                 *out = Bytes::from(buffer);
             })
         }
         fn spells(&self, _: KindBits) -> TextCarriage { TextCarriage::Omitted }
-        fn vocabulary(&self) -> WalkVocabulary { WalkVocabulary::default() }
+        fn vocabulary(&self) -> WalkVocabulary { WalkVocabulary::empty() }
     }
 }
 
@@ -568,7 +572,7 @@ impl<I: Instruments> Fillers for UnrenderedWalk<I> {
             crate::connection::concepts::fillers::interface::FileNotes::Absent
         }
         fn spells(&self, _: KindBits) -> TextCarriage { TextCarriage::Omitted }
-        fn vocabulary(&self) -> WalkVocabulary { WalkVocabulary::default() }
+        fn vocabulary(&self) -> WalkVocabulary { WalkVocabulary::empty() }
     }
 }
 
@@ -576,7 +580,7 @@ impl<I: Instruments> Fillers for UnrenderedWalk<I> {
 fn unsupported_renderer_returns_canonical_unrendered_outcome() {
     let mut state = ();
     let mut words =
-        crate::author::types_test::fixture_symbols::new(Off).layer(&FrozenDictionary::default());
+        crate::author::types_test::fixture_symbols::new(Off).layer(&FrozenDictionary::empty());
     let selected = UnrenderedWalk(Off);
     let encoder = cells::factory::new(Off);
     let policy = facts::factory::new(
@@ -683,7 +687,12 @@ where
     F: FileFactsServicePort,
     T: TableFill,
 {
-    F::Fill::from((facts, writer)).fill(relation, demand, words)
+    let bound = F::Fill::from((facts, writer));
+    match demand {
+        Demand::Columns(columns) => bound.fill_columns(relation, columns, words),
+        Demand::Exists => bound.fill_exists(relation, words),
+        Demand::Key { column, key } => bound.fill_key(relation, *column, *key, words),
+    }
 }
 
 fn named<F, T>(
@@ -747,7 +756,7 @@ fn selected_column_policy_controls_catalog_dispatch() {
     let mut store = test_tables::open_worker(probe.clone());
     let prepared = store.prepare(&token_link_shape());
     let dictionaries = crate::author::types_test::fixture_symbols::new(Off);
-    let mut words = dictionaries.layer(&FrozenDictionary::default());
+    let mut words = dictionaries.layer(&FrozenDictionary::empty());
     let worker = MockWalk::new(Off, dictionaries);
     let policy = facts::factory::new(Decline, Off);
     let provider = bind_facts(&policy, &worker);

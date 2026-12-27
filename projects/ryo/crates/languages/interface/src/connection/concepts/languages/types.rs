@@ -11,7 +11,7 @@ pub struct Languages<W, P>(pub Vec<LanguageConnection<W, P>>);
 
 /// Sorted directory skip index mapping each skipped directory to the languages that declare it.
 #[repr(transparent)]
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct LanguageSkippedDirectories<'a>(pub BTreeMap<SkippedDirectory, Vec<&'a LanguageName>>);
 
 impl<'a> From<BTreeMap<SkippedDirectory, Vec<&'a LanguageName>>>

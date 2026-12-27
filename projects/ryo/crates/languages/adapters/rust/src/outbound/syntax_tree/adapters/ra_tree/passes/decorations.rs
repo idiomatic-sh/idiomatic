@@ -3,7 +3,6 @@
 use super::super::constants::{PATH_SEPARATOR, RAW_PREFIX};
 use super::super::schemas;
 use super::super::types::{AttrKey, FactMiss, GreenView};
-use crate::domain::syntax::types::LexemeText;
 use ra_ap_syntax::ast::{Attr, Expr, Meta, String as StringToken, TokenTree};
 use ra_ap_syntax::{
     AstNode as _, AstToken as _, NodeOrToken, SyntaxElement, SyntaxKind, SyntaxNode, TextRange,
@@ -20,12 +19,36 @@ enum AttrPayload<'a> {
     Literal(&'a SyntaxElement),
 }
 
-/// Optional nested token-tree group attached to an attribute member.
-enum MemberGroup {
-    /// Leaf entry with no nested argument list.
-    Leaf,
-    /// Nested parenthesized token-tree list.
-    Nested(TokenTree),
+/// Active token-tree traversal frame for iterative `DecorationItem` extraction.
+struct AttrFrame {
+    /// Non-trivia elements inside a parenthesized token tree (including delimiters).
+    children: Vec<SyntaxElement>,
+    /// Next element index inside `children[1..end]`.
+    cursor: usize,
+    /// Exclusive index of the closing `R_PAREN` delimiter.
+    end: usize,
+    /// Length of the shared key buffer representing this frame's parent path prefix.
+    prefix_len: usize,
+}
+
+/// Next comma-separated member slice inside an `AttrFrame`.
+enum MemberSlice<'a> {
+    /// No further comma-separated members remain in this frame.
+    End,
+    /// Borrowed slice of elements forming one candidate attribute member.
+    Slice(&'a [SyntaxElement]),
+}
+
+/// Action produced by stepping one member inside an `AttrFrame`.
+enum MemberAction {
+    /// Current token-tree frame is exhausted and should be popped.
+    Done,
+    /// Current comma-separated entry was empty or a bare literal and skipped.
+    Skip,
+    /// Emit one leaf `SyntaxItem`.
+    Leaf(SyntaxItem),
+    /// Descend into a nested parenthesized token-tree frame.
+    Push(AttrFrame),
 }
 
 /// Extract `DecorationTarget`, `DecorationArguments`, or `DecorationItem` without reparsing.
@@ -56,12 +79,12 @@ pub(in super::super) fn decoration_fact(
     }
 }
 
-/// Normalize a path slice from an attribute token tree without trivia or `r#`.
-fn attr_path_key(parts: &[SyntaxElement]) -> Result<AttrKey, FactMiss> {
-    let mut key = String::new();
+/// Append a normalized attribute path slice (without trivia or `r#`) into `key`.
+fn attr_path_key_into(parts: &[SyntaxElement], key: &mut String) -> Result<(), FactMiss> {
+    let base_len = key.len();
     let mut rest = parts;
     while let Some((part, tail)) = rest.split_first() {
-        if !key.is_empty() || part.kind() == SyntaxKind::COLON {
+        if key.len() > base_len || part.kind() == SyntaxKind::COLON {
             let [first, second, more @ ..] = rest else {
                 return Err(FactMiss::Syntax);
             };
@@ -85,14 +108,16 @@ fn attr_path_key(parts: &[SyntaxElement]) -> Result<AttrKey, FactMiss> {
         key.push_str(word.strip_prefix(RAW_PREFIX).unwrap_or(word));
         rest = suffix;
     }
-    (!key.is_empty())
-        .then_some(AttrKey(key))
-        .ok_or(FactMiss::Syntax)
+    if key.len() > base_len {
+        Ok(())
+    } else {
+        Err(FactMiss::Syntax)
+    }
 }
 
-/// Build one canonical `DecorationItem` leaf preserving decoded string contents.
-fn attr_leaf(
-    mut key: AttrKey,
+/// Append optional literal payload into `key` and construct one canonical `SyntaxItem`.
+fn attr_leaf_from_buf(
+    key: &mut String,
     payload: AttrPayload<'_>,
     range: TextRange,
 ) -> Result<SyntaxItem, FactMiss> {
@@ -103,13 +128,15 @@ fn attr_leaf(
             return Err(FactMiss::Syntax);
         }
         if let Some(string) = StringToken::cast(value.as_token().ok_or(FactMiss::Syntax)?.clone()) {
-            key.0.push('=');
-            let decoded = string.value().map_err(|_error| FactMiss::Syntax)?;
-            key.0.push_str(&decoded);
+            key.push('=');
+            let Ok(decoded) = string.value() else {
+                return Err(FactMiss::Syntax);
+            };
+            key.push_str(&decoded);
         }
     }
     Ok(SyntaxItem {
-        key: SyntaxItemKey::Text(key.0.into_boxed_str()),
+        key: SyntaxItemKey::Text(Box::from(key.as_str())),
         span: ByteSpan {
             start: u32::from(range.start()).into(),
             end: u32::from(range.end()).into(),
@@ -117,61 +144,111 @@ fn attr_leaf(
     })
 }
 
-/// Enumerate comma-separated metadata members inside an attribute token tree.
-fn attr_members(
-    tree: &TokenTree,
-    parent: LexemeText<'_>,
-    result: &mut Vec<SyntaxItem>,
-) -> Result<(), FactMiss> {
-    let children: Vec<_> = tree
-        .syntax()
+/// Build an `AttrFrame` from a borrowed parenthesized `TOKEN_TREE` syntax node.
+fn parse_token_tree_frame(node: &SyntaxNode, prefix_len: usize) -> Result<AttrFrame, FactMiss> {
+    let children: Vec<_> = node
         .children_with_tokens()
         .filter(|part| !part.kind().is_trivia())
         .collect();
-    let [open, inner @ .., close] = children.as_slice() else {
+    let [open, .., close] = children.as_slice() else {
         return Err(FactMiss::Syntax);
     };
     if open.kind() != SyntaxKind::L_PAREN || close.kind() != SyntaxKind::R_PAREN {
         return Err(FactMiss::Syntax);
     }
-    for parts in inner.split(|part| part.kind() == SyntaxKind::COMMA) {
-        if parts.is_empty() {
-            continue;
-        }
-        let first = parts.first().ok_or(FactMiss::Syntax)?;
-        let last = parts.last().ok_or(FactMiss::Syntax)?;
-        if parts.len() == 1
-            && (first.kind().is_literal()
-                || matches!(first.kind(), SyntaxKind::TRUE_KW | SyntaxKind::FALSE_KW))
-        {
-            continue;
-        }
-        let (path, payload, group) = match parts {
-            [prefix @ .., eq, value] if eq.kind() == SyntaxKind::EQ => {
-                (prefix, AttrPayload::Literal(value), MemberGroup::Leaf)
-            }
-            [prefix @ .., item] if item.kind() == SyntaxKind::TOKEN_TREE => (
-                prefix,
-                AttrPayload::Path,
-                MemberGroup::Nested(
-                    TokenTree::cast(item.as_node().ok_or(FactMiss::Syntax)?.clone())
-                        .ok_or(FactMiss::Syntax)?,
-                ),
-            ),
-            path => (path, AttrPayload::Path, MemberGroup::Leaf),
-        };
-        let mut key = parent.0.to_owned();
-        key.push('/');
-        key.push_str(&attr_path_key(path)?.0);
-        match group {
-            MemberGroup::Nested(nested_tree) => {
-                attr_members(&nested_tree, LexemeText(&key), result)?;
-            }
-            MemberGroup::Leaf => result.push(attr_leaf(
-                AttrKey(key),
-                payload,
+    let end = children.len() - 1;
+    Ok(AttrFrame {
+        children,
+        cursor: 1,
+        end,
+        prefix_len,
+    })
+}
+
+/// Advance `frame.cursor` across the next comma-separated slice inside `frame.children`.
+fn next_member_slice(frame: &mut AttrFrame) -> MemberSlice<'_> {
+    let start = frame.cursor;
+    if start >= frame.end {
+        return MemberSlice::End;
+    }
+    let Some(rest) = frame.children.get(start..frame.end) else {
+        frame.cursor = frame.end;
+        return MemberSlice::End;
+    };
+    let offset = rest
+        .iter()
+        .position(|part| part.kind() == SyntaxKind::COMMA)
+        .unwrap_or(rest.len());
+    let stop = start + offset;
+    frame.cursor = if stop < frame.end {
+        stop + 1
+    } else {
+        frame.end
+    };
+    match frame.children.get(start..stop) {
+        Some(slice) => MemberSlice::Slice(slice),
+        None => MemberSlice::End,
+    }
+}
+
+/// Advance one member of `frame`, reusing `key_buf` without per-iteration string allocation.
+fn step_attr_frame(frame: &mut AttrFrame, key_buf: &mut String) -> Result<MemberAction, FactMiss> {
+    let prefix_len = frame.prefix_len;
+    let MemberSlice::Slice(parts) = next_member_slice(frame) else {
+        return Ok(MemberAction::Done);
+    };
+    if parts.is_empty() {
+        return Ok(MemberAction::Skip);
+    }
+    let first = parts.first().ok_or(FactMiss::Syntax)?;
+    let last = parts.last().ok_or(FactMiss::Syntax)?;
+    if parts.len() == 1
+        && (first.kind().is_literal()
+            || matches!(first.kind(), SyntaxKind::TRUE_KW | SyntaxKind::FALSE_KW))
+    {
+        return Ok(MemberAction::Skip);
+    }
+    key_buf.truncate(prefix_len);
+    key_buf.push('/');
+    match parts {
+        [prefix @ .., eq, value] if eq.kind() == SyntaxKind::EQ => {
+            attr_path_key_into(prefix, key_buf)?;
+            Ok(MemberAction::Leaf(attr_leaf_from_buf(
+                key_buf,
+                AttrPayload::Literal(value),
                 first.text_range().cover(last.text_range()),
-            )?),
+            )?))
+        }
+        [prefix @ .., item] if item.kind() == SyntaxKind::TOKEN_TREE => {
+            attr_path_key_into(prefix, key_buf)?;
+            let node = item.as_node().ok_or(FactMiss::Syntax)?;
+            let nested = parse_token_tree_frame(node, key_buf.len())?;
+            Ok(MemberAction::Push(nested))
+        }
+        path => {
+            attr_path_key_into(path, key_buf)?;
+            Ok(MemberAction::Leaf(attr_leaf_from_buf(
+                key_buf,
+                AttrPayload::Path,
+                first.text_range().cover(last.text_range()),
+            )?))
+        }
+    }
+}
+
+/// Iteratively enumerate comma-separated metadata members inside an attribute token tree.
+fn attr_members(
+    tree: &TokenTree,
+    key_buf: &mut AttrKey,
+    result: &mut Vec<SyntaxItem>,
+) -> Result<(), FactMiss> {
+    let mut stack = vec![parse_token_tree_frame(tree.syntax(), key_buf.0.len())?];
+    while let Some(frame) = stack.last_mut() {
+        match step_attr_frame(frame, &mut key_buf.0)? {
+            MemberAction::Done => drop(stack.pop()),
+            MemberAction::Skip => {}
+            MemberAction::Leaf(item) => result.push(item),
+            MemberAction::Push(nested) => stack.push(nested),
         }
     }
     Ok(())
@@ -183,7 +260,7 @@ fn decoration_items(attr: &Attr) -> Result<Vec<SyntaxItem>, FactMiss> {
     if let Meta::UnsafeMeta(wrapper) = meta {
         meta = wrapper.meta().ok_or(FactMiss::Syntax)?;
     }
-    let mut key = String::new();
+    let mut key = AttrKey(String::new());
     for token in meta
         .path()
         .ok_or(FactMiss::Syntax)?
@@ -192,7 +269,7 @@ fn decoration_items(attr: &Attr) -> Result<Vec<SyntaxItem>, FactMiss> {
         .filter_map(NodeOrToken::into_token)
     {
         if !token.kind().is_trivia() {
-            key.push_str(
+            key.0.push_str(
                 token
                     .text()
                     .strip_prefix(RAW_PREFIX)
@@ -204,11 +281,11 @@ fn decoration_items(attr: &Attr) -> Result<Vec<SyntaxItem>, FactMiss> {
     match meta {
         Meta::TokenTreeMeta(list) => attr_members(
             &list.token_tree().ok_or(FactMiss::Syntax)?,
-            LexemeText(&key),
+            &mut key,
             &mut items,
         )?,
-        Meta::PathMeta(_) => items.push(attr_leaf(
-            AttrKey(key),
+        Meta::PathMeta(_) => items.push(attr_leaf_from_buf(
+            &mut key.0,
             AttrPayload::Path,
             attr.syntax().text_range(),
         )?),
@@ -216,8 +293,8 @@ fn decoration_items(attr: &Attr) -> Result<Vec<SyntaxItem>, FactMiss> {
             let Expr::Literal(literal) = pair.expr().ok_or(FactMiss::Syntax)? else {
                 return Err(FactMiss::Syntax);
             };
-            items.push(attr_leaf(
-                AttrKey(key),
+            items.push(attr_leaf_from_buf(
+                &mut key.0,
                 AttrPayload::Literal(&literal.token().into()),
                 attr.syntax().text_range(),
             )?);

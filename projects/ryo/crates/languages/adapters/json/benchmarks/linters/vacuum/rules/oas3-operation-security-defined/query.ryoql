@@ -1,24 +1,63 @@
-match m: member {
-    name: k: string,
-    ancestor root_obj: object {
-        has oa: member where oa.static_name = "openapi"
-    } where root_obj.qualified_name = ""
-} where m.qualified_name matches "^/security/[0-9]+/[^/]+$|^/paths/[^/]+/(get|put|post|delete|options|head|patch|trace)/security/[0-9]+/[^/]+$";
-emit k;
+const HTTP_METHODS = ["get", "put", "post", "delete", "options", "head", "patch", "trace"];
 
-match m: member {
-    name: k: string,
-    ancestor root_obj: object {
-        has c: member {
+match "json-text" {
+    has object {
+        exists has oa: member where oa.static_name = "openapi",
+        has sec: member {
+            value: array {
+                has object {
+                    has m: member {
+                        name: k: string
+                    }
+                }
+            }
+        } where sec.static_name = "security",
+        not exists has c: member {
             value: object {
                 has ss: member {
                     value: object {
-                        has def: member
+                        has def: member where def.static_name = m.static_name
                     }
                 } where ss.static_name = "securitySchemes"
             }
         } where c.static_name = "components"
-    } where root_obj.qualified_name = ""
-} where m.qualified_name matches "^/security/[0-9]+/[^/]+$|^/paths/[^/]+/(get|put|post|delete|options|head|patch|trace)/security/[0-9]+/[^/]+$"
-  and m.static_name = def.static_name;
-exclude k;
+    }
+};
+emit k;
+
+match "json-text" {
+    has object {
+        exists has oa: member where oa.static_name = "openapi",
+        has paths: member {
+            value: object {
+                has member {
+                    value: object {
+                        has op: member {
+                            value: object {
+                                has sec: member {
+                                    value: array {
+                                        has object {
+                                            has m: member {
+                                                name: k: string
+                                            }
+                                        }
+                                    }
+                                } where sec.static_name = "security"
+                            }
+                        } where op.static_name in @HTTP_METHODS
+                    }
+                }
+            }
+        } where paths.static_name = "paths",
+        not exists has c: member {
+            value: object {
+                has ss: member {
+                    value: object {
+                        has def: member where def.static_name = m.static_name
+                    }
+                } where ss.static_name = "securitySchemes"
+            }
+        } where c.static_name = "components"
+    }
+};
+emit k;

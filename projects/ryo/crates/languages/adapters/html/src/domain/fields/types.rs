@@ -7,7 +7,6 @@ use ryo_language::FieldCode;
     Clone,
     Copy,
     Debug,
-    Default,
     PartialEq,
     Eq,
     Hash,
@@ -20,7 +19,6 @@ use ryo_language::FieldCode;
 #[repr(u16)]
 pub(crate) enum Field {
     /// Unnamed positional child (child element, text, comment, doctype).
-    #[default]
     #[strum(serialize = "")]
     None,
     /// Element attribute child (`element.attribute`).

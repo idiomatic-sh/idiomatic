@@ -80,7 +80,9 @@ fn subject(input: Given) -> Result<Seen, WalkError> {
             schemas::source_type_of(dialect).map(|st| Seen::JsxEnabled(st.is_jsx()))
         }
         Given::Contextual(context, base) => Ok(Seen::Kind(schemas::lexical_kind(context, base))),
-        Given::NoParens => Ok(Seen::PreserveParens(schemas::parse_options().preserve_parens)),
+        Given::NoParens => Ok(Seen::PreserveParens(
+            schemas::parse_options().preserve_parens,
+        )),
     }
 }
 

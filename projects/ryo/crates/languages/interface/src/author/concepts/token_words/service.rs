@@ -7,7 +7,6 @@ use crate::author::types::ByteSlice;
 use crate::connection::concepts::points::types::{LanguageCount, LanguagePoint};
 use instrumentation::{CountAmount, CountName, Instruments, MeasurementCount, PointName};
 use ryo_relations::terms::types::Symbol;
-use ryo_table::table::types::NameText;
 /// Collector retaining the edge-selected table and recorder.
 #[derive(Clone)]
 pub(super) struct TokenWordsService<S, I> {
@@ -60,11 +59,5 @@ impl<S: SymbolTableServicePort + Clone, I: Instruments> TokenWordsServicePort
             }],
         );
         &words.0
-    }
-}
-
-impl<'a> From<Option<NameText<'a>>> for TokenWordSpelling<'a> {
-    fn from(value: Option<NameText<'a>>) -> Self {
-        value.map_or(Self::Omitted, Self::Text)
     }
 }

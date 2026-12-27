@@ -1,8 +1,8 @@
 match lp: for | "async-for" {
     target: tuple {
         count(elts: _) = 2,
-        elts: e1: name,
-        elts: e2: _
+        first elts: e1: name,
+        last elts: e2: _
     },
     iter: c: call {
         func: attr: attribute {
@@ -16,8 +16,8 @@ emit attr suppress comments("PERF102") from "python/ruff/noqa-directives";
 match lp: for | "async-for" {
     target: tuple {
         count(elts: _) = 2,
-        elts: e1: _,
-        elts: e2: name
+        first elts: e1: _,
+        last elts: e2: name
     },
     iter: c: call {
         func: attr: attribute {
@@ -31,8 +31,8 @@ emit attr suppress comments("PERF102") from "python/ruff/noqa-directives";
 match lp: for | "async-for" {
     target: tuple {
         count(elts: _) = 2,
-        elts: e1: name,
-        elts: e2: name
+        first elts: e1: name,
+        last elts: e2: name
     },
     iter: c: call {
         func: attr: attribute {
@@ -46,8 +46,8 @@ exclude attr;
 match lp: for | "async-for" {
     target: tuple {
         count(elts: _) = 2,
-        elts: e1: tuple { not exists contains except name | tuple },
-        elts: e2: _
+        first elts: e1: tuple { not exists contains except name | tuple },
+        last elts: e2: _
     },
     iter: c: call {
         func: attr: attribute {
@@ -61,8 +61,8 @@ emit attr suppress comments("PERF102") from "python/ruff/noqa-directives";
 match lp: for | "async-for" {
     target: tuple {
         count(elts: _) = 2,
-        elts: e1: tuple { contains n: name },
-        elts: e2: name
+        first elts: e1: tuple { contains n: name },
+        last elts: e2: name
     },
     iter: c: call {
         func: attr: attribute {
@@ -75,8 +75,8 @@ exclude attr;
 match lp: for | "async-for" {
     target: tuple {
         count(elts: _) = 2,
-        elts: e1: name,
-        elts: e2: tuple { not exists contains except name | tuple }
+        first elts: e1: name,
+        last elts: e2: tuple { not exists contains except name | tuple }
     },
     iter: c: call {
         func: attr: attribute {
@@ -90,8 +90,8 @@ emit attr suppress comments("PERF102") from "python/ruff/noqa-directives";
 match lp: for | "async-for" {
     target: tuple {
         count(elts: _) = 2,
-        elts: e1: name,
-        elts: e2: tuple { contains n: name }
+        first elts: e1: name,
+        last elts: e2: tuple { contains n: name }
     },
     iter: c: call {
         func: attr: attribute {
@@ -104,8 +104,8 @@ exclude attr;
 match lp: for | "async-for" {
     target: tuple {
         count(elts: _) = 2,
-        elts: e1: tuple { contains n1: name },
-        elts: e2: tuple { contains n2: name }
+        first elts: e1: tuple { contains n1: name },
+        last elts: e2: tuple { contains n2: name }
     },
     iter: c: call {
         func: attr: attribute {
@@ -118,8 +118,8 @@ exclude attr;
 match lp: for | "async-for" {
     target: tuple {
         count(elts: _) = 2,
-        elts: e1: name,
-        elts: e2: _
+        first elts: e1: name,
+        last elts: e2: _
     },
     iter: c: call {
         func: attr: attribute {
@@ -139,8 +139,8 @@ exclude attr;
 match lp: for | "async-for" {
     target: tuple {
         count(elts: _) = 2,
-        elts: e1: _,
-        elts: e2: name
+        first elts: e1: _,
+        last elts: e2: name
     },
     iter: c: call {
         func: attr: attribute {
@@ -157,42 +157,44 @@ match lp: for | "async-for" {
   and other.binding_reads > 0;
 exclude attr;
 
-match m: module {
-    not exists contains outside("function-def" | "async-function-def" | "class-def") delete,
-    contains outside("function-def" | "async-function-def" | "class-def") lp: for | "async-for" {
-        target: tuple {
-            count(elts: _) = 2,
-            elts: e1: name,
-            elts: e2: _
-        },
-        iter: c: call {
-            func: attr: attribute {
-                attr: an: element identifier where an.text = "items"
-            }
+match lp: for | "async-for" {
+    not exists ancestor "function-def" | "async-function-def" | "class-def",
+    target: tuple {
+        count(elts: _) = 2,
+        first elts: e1: name,
+        last elts: e2: _
+    },
+    iter: c: call {
+        func: attr: attribute {
+            attr: an: element identifier where an.text = "items"
         }
     },
-    contains outside("function-def" | "async-function-def" | "class-def") other: name
+    nearest m: module {
+        not exists contains outside("function-def" | "async-function-def" | "class-def") delete,
+        contains outside("function-def" | "async-function-def" | "class-def") other: name
+    }
 } where e1.field_index = 0 and e2.field_index = 1
   and e1.binding_reads = 0
   and other.binding_id = e1.binding_id
   and other.binding_reads > 0;
 exclude attr;
 
-match m: module {
-    not exists contains outside("function-def" | "async-function-def" | "class-def") delete,
-    contains outside("function-def" | "async-function-def" | "class-def") lp: for | "async-for" {
-        target: tuple {
-            count(elts: _) = 2,
-            elts: e1: _,
-            elts: e2: name
-        },
-        iter: c: call {
-            func: attr: attribute {
-                attr: an: element identifier where an.text = "items"
-            }
+match lp: for | "async-for" {
+    not exists ancestor "function-def" | "async-function-def" | "class-def",
+    target: tuple {
+        count(elts: _) = 2,
+        first elts: e1: _,
+        last elts: e2: name
+    },
+    iter: c: call {
+        func: attr: attribute {
+            attr: an: element identifier where an.text = "items"
         }
     },
-    contains outside("function-def" | "async-function-def" | "class-def") other: name
+    nearest m: module {
+        not exists contains outside("function-def" | "async-function-def" | "class-def") delete,
+        contains outside("function-def" | "async-function-def" | "class-def") other: name
+    }
 } where e1.field_index = 0 and e2.field_index = 1
   and e2.binding_reads = 0
   and other.binding_id = e2.binding_id

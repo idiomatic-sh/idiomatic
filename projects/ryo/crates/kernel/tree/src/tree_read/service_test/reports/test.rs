@@ -80,7 +80,7 @@ fn properties_and_diagnostics_retain_their_producer() {
         crate::numbering::factory::new(Off),
         crate::tree_lookup::factory::new(
             Off,
-            ryo_table::row_lookup::factory::new(Off, IndexSpare::default()),
+            ryo_table::row_lookup::factory::new(Off, IndexSpare::empty()),
             crate::numbering::factory::new(Off),
             crate::tree_text::factory::new(Off),
         ),

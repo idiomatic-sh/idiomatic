@@ -416,7 +416,7 @@ pub fn parse_summary(stdout: &str, label: &str) -> Result<ChildSummary, String> 
     Err(format!("{label}: no JSON summary emitted on stdout"))
 }
 
-fn locate_repo_root() -> Result<PathBuf, String> {
+pub(crate) fn locate_repo_root() -> Result<PathBuf, String> {
     // Prefer Cargo compile-time manifest dir when running inside the repository tree.
     let manifest_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
     if let Some(root) = manifest_dir.ancestors().nth(4)

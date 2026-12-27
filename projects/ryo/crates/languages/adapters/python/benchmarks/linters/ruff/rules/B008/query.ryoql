@@ -40,21 +40,21 @@ pattern immutable_tp = nt: name where nt.binding_state = "builtin" and nt.qualif
                      | nt: name | attribute where nt.qualified_name in @IMMUTABLE_CONTAINERS
                      | subscript { value: nt: name | attribute where nt.qualified_name in @IMMUTABLE_CONTAINERS };
 
-match fn: "function-def" | "async-function-def" | lambda {
-    args: arguments {
-        contains c: call {
-            parent element "parameter-with-default"
+match c: call {
+    parent element "parameter-with-default" {
+        parent arguments {
+            parent "function-def" | "async-function-def" | lambda
         }
     }
 };
 emit c suppress comments("B008") from "python/ruff/noqa-directives";
 
-match fn: "function-def" | "async-function-def" | lambda {
-    args: arguments {
-        contains def_expr: except arg | lambda | "list-comp" | "set-comp" | "dict-comp" | "generator-exp" {
-            parent element "parameter-with-default",
-            contains outside(lambda | "list-comp" | "set-comp" | "dict-comp" | "generator-exp") c: call
-        }
+match element "parameter-with-default" {
+    parent arguments {
+        parent "function-def" | "async-function-def" | lambda
+    },
+    last has def_expr: except arg | constant | name | lambda | "list-comp" | "set-comp" | "dict-comp" | "generator-exp" {
+        contains outside(lambda | "list-comp" | "set-comp" | "dict-comp" | "generator-exp") c: call
     }
 };
 emit c suppress comments("B008") from "python/ruff/noqa-directives";
@@ -145,7 +145,7 @@ match c: call {
             }
         }
     },
-    ancestor module {
+    nearest module {
         body: "import-from" {
             names: al: alias { name: an: element identifier }
         }
@@ -206,10 +206,10 @@ exclude c;
 
 match c: call {
     parent element "parameter-with-default",
-    after p: arg {
+    first after p: arg {
         annotation: subscript { value: ann: name }
     },
-    ancestor mod: module {
+    nearest mod: module {
         not exists body: "import-from" {
             names: alias { name: fn_fut: element identifier where fn_fut.text = "annotations" }
         },
@@ -224,12 +224,12 @@ exclude c;
 
 match c: call {
     parent element "parameter-with-default",
-    after p: arg {
+    first after p: arg {
         annotation: subscript {
             value: attribute { value: mod_ref: name, attr: attr_n: element identifier }
         }
     },
-    ancestor mod: module {
+    nearest mod: module {
         not exists body: "import-from" {
             names: alias { name: fn_fut: element identifier where fn_fut.text = "annotations" }
         },

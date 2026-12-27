@@ -1,8 +1,8 @@
 match lp: for | "async-for" {
     target: tuple {
         count(elts: _) = 2,
-        elts: k: name,
-        elts: v: name
+        first elts: k: name,
+        last elts: v: name
     },
     iter: c: call {
         func: attribute {
@@ -26,8 +26,8 @@ emit keyed(sub, lp) suppress comments("PLR1733") from "python/ruff/noqa-directiv
 match lp: for | "async-for" {
     target: tuple {
         count(elts: _) = 2,
-        elts: k: name,
-        elts: v: name
+        first elts: k: name,
+        last elts: v: name
     },
     iter: c: call {
         func: attribute {
@@ -75,90 +75,94 @@ match lp: for | "async-for" {
 };
 exclude keyed(sub, lp);
 
-match lp: for | "async-for" {
-    target: tuple {
-        count(elts: _) = 2,
-        elts: k: name,
-        elts: v: name
-    },
-    contains outside("function-def" | "async-function-def" | "class-def" | lambda) mut: assign | delete {
-        targets: t: name
-    },
-    contains outside("function-def" | "async-function-def" | "class-def" | lambda) sub: subscript {
-        value: rd: name,
-        slice: rk: name
+match sub: subscript {
+    value: rd: name,
+    slice: rk: name,
+    ancestor outside("function-def" | "async-function-def" | "class-def" | lambda) lp: for | "async-for" {
+        target: tuple {
+            count(elts: _) = 2,
+            first elts: k: name,
+            last elts: v: name
+        },
+        contains outside("function-def" | "async-function-def" | "class-def" | lambda) mut: assign | delete {
+            targets: t: name
+        }
     }
 } where k.field_index = 0 and v.field_index = 1
   and mut.start < sub.start
   and ((t.static_name = k.static_name) or (t.static_name = v.static_name) or (t.static_name = rd.static_name));
 exclude keyed(sub, lp);
 
-match lp: for | "async-for" {
-    contains outside("function-def" | "async-function-def" | "class-def" | lambda) mut: assign | delete {
-        targets: t: subscript
-    },
-    contains outside("function-def" | "async-function-def" | "class-def" | lambda) sub: subscript
+match sub: subscript {
+    ancestor outside("function-def" | "async-function-def" | "class-def" | lambda) lp: for | "async-for" {
+        contains outside("function-def" | "async-function-def" | "class-def" | lambda) mut: assign | delete {
+            targets: t: subscript
+        }
+    }
 } where mut.start < sub.start and t.expression_key = sub.expression_key;
 exclude keyed(sub, lp);
 
-match lp: for | "async-for" {
-    contains outside("function-def" | "async-function-def" | "class-def" | lambda) mut: "ann-assign" {
-        exists value: _,
-        target: t: subscript
-    },
-    contains outside("function-def" | "async-function-def" | "class-def" | lambda) sub: subscript
+match sub: subscript {
+    ancestor outside("function-def" | "async-function-def" | "class-def" | lambda) lp: for | "async-for" {
+        contains outside("function-def" | "async-function-def" | "class-def" | lambda) mut: "ann-assign" {
+            exists value: _,
+            target: t: subscript
+        }
+    }
 } where mut.start < sub.start and t.expression_key = sub.expression_key;
 exclude keyed(sub, lp);
 
-match lp: for | "async-for" {
-    target: tuple {
-        count(elts: _) = 2,
-        elts: k: name,
-        elts: v: name
-    },
-    contains mut: "function-def" | "async-function-def" | "class-def" {
-        contains assign { targets: t: name }
-    },
-    contains outside(constant) sub: subscript {
-        value: rd: name,
-        slice: rk: name
+match assign {
+    targets: t: name,
+    ancestor mut: "function-def" | "async-function-def" | "class-def" {
+        ancestor lp: for | "async-for" {
+            target: tuple {
+                count(elts: _) = 2,
+                first elts: k: name,
+                last elts: v: name
+            },
+            contains outside(constant) sub: subscript {
+                value: rd: name,
+                slice: rk: name
+            }
+        }
     }
 } where k.field_index = 0 and v.field_index = 1
   and mut.start < sub.start
   and ((t.static_name = k.static_name) or (t.static_name = v.static_name) or (t.static_name = rd.static_name));
 exclude keyed(sub, lp);
 
-match lp: for | "async-for" {
-    target: tuple {
-        count(elts: _) = 2,
-        elts: k: name,
-        elts: v: name
-    },
-    contains outside("function-def" | "async-function-def" | "class-def" | lambda) mut: "aug-assign" {
-        target: t: name | subscript
-    },
-    contains outside("function-def" | "async-function-def" | "class-def" | lambda) sub: subscript {
-        value: rd: name,
-        slice: rk: name
+match sub: subscript {
+    value: rd: name,
+    slice: rk: name,
+    ancestor outside("function-def" | "async-function-def" | "class-def" | lambda) lp: for | "async-for" {
+        target: tuple {
+            count(elts: _) = 2,
+            first elts: k: name,
+            last elts: v: name
+        },
+        contains outside("function-def" | "async-function-def" | "class-def" | lambda) mut: "aug-assign" {
+            target: t: name | subscript
+        }
     }
 } where k.field_index = 0 and v.field_index = 1
   and mut.start < sub.start
   and ((t.static_name = k.static_name) or (t.static_name = v.static_name) or (t.static_name = rd.static_name) or (t.expression_key = sub.expression_key));
 exclude keyed(sub, lp);
 
-match lp: for | "async-for" {
-    target: tuple {
-        count(elts: _) = 2,
-        elts: k: name,
-        elts: v: name
-    },
-    contains outside("function-def" | "async-function-def" | "class-def" | lambda) mut: "ann-assign" {
-        exists value: _,
-        target: t: name | subscript
-    },
-    contains outside("function-def" | "async-function-def" | "class-def" | lambda) sub: subscript {
-        value: rd: name,
-        slice: rk: name
+match sub: subscript {
+    value: rd: name,
+    slice: rk: name,
+    ancestor outside("function-def" | "async-function-def" | "class-def" | lambda) lp: for | "async-for" {
+        target: tuple {
+            count(elts: _) = 2,
+            first elts: k: name,
+            last elts: v: name
+        },
+        contains outside("function-def" | "async-function-def" | "class-def" | lambda) mut: "ann-assign" {
+            exists value: _,
+            target: t: name | subscript
+        }
     }
 } where k.field_index = 0 and v.field_index = 1
   and mut.start < sub.start
@@ -184,8 +188,8 @@ match comp: "list-comp" | "set-comp" | "generator-exp" {
     generators: gen: comprehension {
         target: tuple {
             count(elts: _) = 2,
-            elts: k: name,
-            elts: v: name
+            first elts: k: name,
+            last elts: v: name
         },
         iter: c: call {
             func: attribute {
@@ -209,8 +213,8 @@ match comp: "dict-comp" {
     generators: gen: comprehension {
         target: tuple {
             count(elts: _) = 2,
-            elts: k: name,
-            elts: v: name
+            first elts: k: name,
+            last elts: v: name
         },
         iter: c: call {
             func: attribute {
@@ -234,8 +238,8 @@ match comp: "list-comp" | "set-comp" | "dict-comp" | "generator-exp" {
     generators: gen: comprehension {
         target: tuple {
             count(elts: _) = 2,
-            elts: k: name,
-            elts: v: name
+            first elts: k: name,
+            last elts: v: name
         },
         iter: c: call {
             func: attribute {
@@ -259,8 +263,8 @@ match comp: "list-comp" | "set-comp" | "dict-comp" | "generator-exp" {
     generators: gen: comprehension {
         target: tuple {
             count(elts: _) = 2,
-            elts: k: name,
-            elts: v: name
+            first elts: k: name,
+            last elts: v: name
         },
         iter: c: call {
             func: attribute {
@@ -286,8 +290,8 @@ match comp: "list-comp" | "set-comp" | "generator-exp" {
     generators: gen: comprehension {
         target: tuple {
             count(elts: _) = 2,
-            elts: k: name,
-            elts: v: name
+            first elts: k: name,
+            last elts: v: name
         },
         iter: c: call {
             func: attribute {

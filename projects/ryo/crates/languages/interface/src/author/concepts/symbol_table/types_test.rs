@@ -14,7 +14,7 @@ use ryo_table::table::types::{CellWord, Count, NameText, Offset};
 #[test]
 fn interleaved_source_and_derived_names_keep_text_and_retention() {
     let source = ByteSlice::from(b"x.Z".as_slice());
-    let mut symbols = Symbols::default();
+    let mut symbols = Symbols::empty();
     let derived =
         author_fixture::table().intern_derived(&mut symbols, source, NameText::from("x.A"));
     let original = super::factory::new(crate::author::types_test::fixture_terms::new(Off), Off)
@@ -34,7 +34,7 @@ fn interleaved_source_and_derived_names_keep_text_and_retention() {
         SymbolText::Text(NameText::from("x.Z")),
         "source text stays intact"
     );
-    let mut arena = Bytes::default();
+    let mut arena = Bytes::empty();
     let mut places = Vec::new();
     let Ok(retained) = service::name_of(
         &symbols,
@@ -91,7 +91,7 @@ fn interleaved_source_and_derived_names_keep_text_and_retention() {
 #[test]
 fn a_source_alias_does_not_reclassify_existing_derived_storage() {
     let source = ByteSlice::from(b"x.A".as_slice());
-    let mut symbols = Symbols::default();
+    let mut symbols = Symbols::empty();
     let prefix =
         author_fixture::table().intern_derived(&mut symbols, source, NameText::from("prefix"));
     let derived =
@@ -127,7 +127,7 @@ fn a_source_alias_does_not_reclassify_existing_derived_storage() {
 #[test]
 fn interleaved_names_compose_and_clear_without_changing_storage() {
     let source = ByteSlice::from(b"x.Z".as_slice());
-    let mut symbols = Symbols::default();
+    let mut symbols = Symbols::empty();
     let derived =
         author_fixture::table().intern_derived(&mut symbols, source, NameText::from("x.A"));
     let original = super::factory::new(crate::author::types_test::fixture_terms::new(Off), Off)
@@ -181,7 +181,7 @@ fn interleaved_names_compose_and_clear_without_changing_storage() {
 #[test]
 fn cross_file_names_require_derived_storage_and_report_missing_places() {
     let source = ByteSlice::from(b"x.A x.Z".as_slice());
-    let mut symbols = Symbols::default();
+    let mut symbols = Symbols::empty();
     let from_source = super::factory::new(crate::author::types_test::fixture_terms::new(Off), Off)
         .intern_source(
             &mut symbols,

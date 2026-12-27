@@ -1,23 +1,24 @@
 //! PEP 484 stringized type-annotation sub-AST collection for `ruff_tree`.
 
+mod parse;
+
 use super::super::constants::{
     MAX_ANNOTATION_DEPTH, TYPE_CARRIER_SUBSCRIPTS, TYPING_ANNOTATED, TYPING_LITERAL,
     TYPING_TYPE_ALIAS,
 };
 use super::super::types::{
-    AnnotationIdx, AnnotationLookup, AnnotationOrigin, AnnotationSource, DecodedAnnotationText,
-    IdentSlice, ParsedAnnotation, ScopedSpan, SourceMode, SourceText, SpanKey, StringAnnotations,
+    AnnotationIdx, AnnotationLookup, AnnotationOrigin, IdentSlice, ParsedAnnotation, ScopedSpan,
+    SourceText, SpanKey, StringAnnotations,
 };
 use super::annotations_calls;
 use ruff_python_ast::{
-    ExceptHandler, Expr, ExprStringLiteral, ExprSubscript, Mod, Operator, Parameters, Stmt,
-    StmtAnnAssign, StmtClassDef, StmtFunctionDef, StringFlags as _, StringLiteral, TypeParam,
-    TypeParams,
+    ExceptHandler, Expr, ExprSubscript, Mod, Operator, Parameters, Stmt, StmtAnnAssign,
+    StmtClassDef, StmtFunctionDef, TypeParam, TypeParams,
 };
-use ruff_text_size::Ranged as _;
-use ryo_language::{ByteSpan, Offset};
+use rustc_hash::{FxBuildHasher, FxHashMap};
+use ryo_language::ByteSpan;
 
-/// Nesting depth counter while recursively parsing stringized annotations.
+/// Nesting depth counter while parsing nested stringized annotations.
 #[derive(Clone, Copy)]
 pub(super) struct NestingDepth(pub(super) usize);
 
@@ -39,13 +40,122 @@ pub(super) enum TrailingName<'a> {
     Named(IdentSlice<'a>),
 }
 
-/// Unquoted inner slice of a single-part string literal inside its source buffer.
-#[derive(Clone, Copy)]
-enum RawInner<'a> {
-    /// Slice bounds invalid or unavailable.
-    Absent,
-    /// Exact unquoted slice inside the source buffer.
-    Slice(SourceText<'a>),
+/// Zero-sized dialect policy distinguishing `.py` modules from `.pyi` PEP 484 stub files.
+trait AnnotationDialect {
+    /// Handle the value expression of an annotated assignment (`x: T = val`).
+    fn on_ann_assign_value(
+        ann: &StmtAnnAssign,
+        val: &Expr,
+        source: SourceText<'_>,
+        out: &mut StringAnnotations,
+    );
+
+    /// Queue value-expression children of a subscript, parsing stub type-carrier slices as annotations.
+    fn push_value_subscript<'a>(
+        sub: &'a ExprSubscript,
+        source: SourceText<'_>,
+        out: &mut StringAnnotations,
+        stack: &mut Vec<&'a Expr>,
+    );
+}
+
+/// Dialect policy for regular `.py` Python modules.
+struct ModuleDialect;
+
+/// Dialect policy for `.pyi` PEP 484 stub files.
+struct StubDialect;
+
+impl AnnotationDialect for ModuleDialect {
+    fn on_ann_assign_value(
+        _: &StmtAnnAssign,
+        val: &Expr,
+        source: SourceText<'_>,
+        out: &mut StringAnnotations,
+    ) {
+        visit_value_expr::<Self>(val, source, out);
+    }
+
+    fn push_value_subscript<'a>(
+        sub: &'a ExprSubscript,
+        _: SourceText<'_>,
+        _: &mut StringAnnotations,
+        stack: &mut Vec<&'a Expr>,
+    ) {
+        stack.push(&sub.slice);
+        stack.push(&sub.value);
+    }
+}
+
+impl AnnotationDialect for StubDialect {
+    fn on_ann_assign_value(
+        ann: &StmtAnnAssign,
+        val: &Expr,
+        source: SourceText<'_>,
+        out: &mut StringAnnotations,
+    ) {
+        if matches!(trailing_name(&ann.annotation), TrailingName::Named(name) if name.0 == TYPING_TYPE_ALIAS)
+        {
+            visit_ann_expr(
+                val,
+                source,
+                AnnotationOrigin::Main,
+                OuterSpan::Direct,
+                NestingDepth(0),
+                out,
+            );
+        }
+        visit_value_expr::<Self>(val, source, out);
+    }
+
+    fn push_value_subscript<'a>(
+        sub: &'a ExprSubscript,
+        source: SourceText<'_>,
+        out: &mut StringAnnotations,
+        stack: &mut Vec<&'a Expr>,
+    ) {
+        if let TrailingName::Named(head) = trailing_name(&sub.value) {
+            if head.0 == TYPING_ANNOTATED {
+                if let Expr::Tuple(tup) = sub.slice.as_ref() {
+                    if let Some(first) = tup.elts.first() {
+                        visit_ann_expr(
+                            first,
+                            source,
+                            AnnotationOrigin::Main,
+                            OuterSpan::Direct,
+                            NestingDepth(0),
+                            out,
+                        );
+                    }
+                    stack.extend(tup.elts.iter().skip(1).rev());
+                } else {
+                    visit_ann_expr(
+                        &sub.slice,
+                        source,
+                        AnnotationOrigin::Main,
+                        OuterSpan::Direct,
+                        NestingDepth(0),
+                        out,
+                    );
+                }
+                stack.push(&sub.value);
+                return;
+            }
+            if head.0 != TYPING_LITERAL && TYPE_CARRIER_SUBSCRIPTS.contains(&head.0) {
+                visit_ann_expr(
+                    &sub.slice,
+                    source,
+                    AnnotationOrigin::Main,
+                    OuterSpan::Direct,
+                    NestingDepth(0),
+                    out,
+                );
+                stack.push(&sub.value);
+                return;
+            }
+        }
+        stack.push(&sub.slice);
+        stack.push(&sub.value);
+    }
 }
 
 /// Look up the parsed annotation sub-AST for an `ExprStringLiteral` at `(origin, span)`.
@@ -63,46 +173,92 @@ pub(in super::super) fn lookup(
     }
 }
 
-/// Collect all valid PEP 484 stringized type-annotation sub-ASTs in `module`.
-pub(in super::super) fn collect_string_annotations(
+/// Sort one list of `AnnotationIdx` by `(parent_span.start, parent_span.end)`.
+fn sort_annotation_indices(list: &mut [AnnotationIdx], entries: &[ParsedAnnotation]) {
+    if list.len() > 1 {
+        list.sort_unstable_by_key(|&idx| {
+            entries.get(idx.0).map_or((0_u32, 0_u32), |entry| {
+                (
+                    u32::from(entry.parent_span.start),
+                    u32::from(entry.parent_span.end),
+                )
+            })
+        });
+    }
+}
+
+/// Collect all valid PEP 484 stringized type-annotation sub-ASTs in a `.py` module.
+pub(in super::super) fn collect_module_annotations(
     module: &Mod,
     source: SourceText<'_>,
-    mode: SourceMode,
 ) -> StringAnnotations {
-    let mut out = StringAnnotations::default();
+    collect_with_dialect::<ModuleDialect>(module, source)
+}
+
+/// Collect all valid PEP 484 stringized type-annotation sub-ASTs in a `.pyi` stub file.
+pub(in super::super) fn collect_stub_annotations(
+    module: &Mod,
+    source: SourceText<'_>,
+) -> StringAnnotations {
+    collect_with_dialect::<StubDialect>(module, source)
+}
+
+/// Allocate an empty per-file table of parsed PEP 484 stringized annotation sub-ASTs.
+pub(in super::super) fn empty() -> StringAnnotations {
+    StringAnnotations {
+        entries: Vec::new(),
+        by_span: FxHashMap::with_hasher(FxBuildHasher),
+        main_roots: Vec::new(),
+        sub_children: Vec::new(),
+    }
+}
+
+/// Shared dialect-parameterized collector for PEP 484 stringized annotations.
+fn collect_with_dialect<D>(module: &Mod, source: SourceText<'_>) -> StringAnnotations
+where
+    D: AnnotationDialect,
+{
+    let mut out = empty();
     if !source.0.contains('"') && !source.0.contains('\'') {
         return out;
     }
     match module {
-        Mod::Module(body) => visit_stmts(&body.body, source, mode, &mut out),
-        Mod::Expression(expr) => visit_value_expr(&expr.body, source, mode, &mut out),
+        Mod::Module(body) => visit_stmts::<D>(&body.body, source, &mut out),
+        Mod::Expression(expr) => visit_value_expr::<D>(&expr.body, source, &mut out),
+    }
+    let entries = &out.entries;
+    sort_annotation_indices(&mut out.main_roots, entries);
+    for children in &mut out.sub_children {
+        sort_annotation_indices(children, entries);
     }
     out
 }
 
-/// Walk statements looking for annotation positions and typing helper calls.
-fn visit_stmts(
-    stmts: &[Stmt],
-    source: SourceText<'_>,
-    mode: SourceMode,
-    out: &mut StringAnnotations,
-) {
-    for stmt in stmts {
-        visit_stmt(stmt, source, mode, out);
+/// Iteratively walk statements looking for annotation positions and typing helper calls.
+fn visit_stmts<D>(stmts: &[Stmt], source: SourceText<'_>, out: &mut StringAnnotations)
+where
+    D: AnnotationDialect,
+{
+    let mut stack: Vec<&Stmt> = Vec::with_capacity(stmts.len());
+    stack.extend(stmts.iter().rev());
+    while let Some(stmt) = stack.pop() {
+        visit_stmt::<D>(stmt, source, out, &mut stack);
     }
 }
 
-/// Visit a function definition for parameter/return annotations, decorators, and body.
-fn visit_function_stmt(
-    func: &StmtFunctionDef,
+/// Visit a function definition for parameter/return annotations, decorators, and queued body statements.
+fn visit_function_stmt<'a, D>(
+    func: &'a StmtFunctionDef,
     source: SourceText<'_>,
-    mode: SourceMode,
     out: &mut StringAnnotations,
-) {
+    stmt_stack: &mut Vec<&'a Stmt>,
+) where
+    D: AnnotationDialect,
+{
     if let Some(tp) = &func.type_params {
         visit_type_params(tp, source, out);
     }
-    visit_params(&func.parameters, source, mode, out);
+    visit_params::<D>(&func.parameters, source, out);
     if let Some(ret) = &func.returns {
         visit_ann_expr(
             ret,
@@ -114,41 +270,62 @@ fn visit_function_stmt(
         );
     }
     for dec in &func.decorator_list {
-        visit_value_expr(&dec.expression, source, mode, out);
+        visit_value_expr::<D>(&dec.expression, source, out);
     }
-    visit_stmts(&func.body, source, mode, out);
+    stmt_stack.extend(func.body.iter().rev());
 }
 
-/// Visit a class definition for type parameters, decorators, bases, and body.
-fn visit_class_stmt(
-    cls: &StmtClassDef,
+/// Visit a class definition for type parameters, decorators, bases, and queued body statements.
+fn visit_class_stmt<'a, D>(
+    cls: &'a StmtClassDef,
     source: SourceText<'_>,
-    mode: SourceMode,
     out: &mut StringAnnotations,
-) {
+    stmt_stack: &mut Vec<&'a Stmt>,
+) where
+    D: AnnotationDialect,
+{
     if let Some(tp) = &cls.type_params {
         visit_type_params(tp, source, out);
     }
     for dec in &cls.decorator_list {
-        visit_value_expr(&dec.expression, source, mode, out);
+        visit_value_expr::<D>(&dec.expression, source, out);
     }
     if let Some(args) = &cls.arguments {
         for arg in &args.args {
-            visit_value_expr(arg, source, mode, out);
+            visit_value_expr::<D>(arg, source, out);
         }
         for kw in &args.keywords {
-            visit_value_expr(&kw.value, source, mode, out);
+            visit_value_expr::<D>(&kw.value, source, out);
         }
     }
-    visit_stmts(&cls.body, source, mode, out);
+    stmt_stack.extend(cls.body.iter().rev());
 }
 
-/// Visit one statement for type-annotation slots and nested statements/calls.
-fn visit_stmt(stmt: &Stmt, source: SourceText<'_>, mode: SourceMode, out: &mut StringAnnotations) {
+/// Visit one statement for type-annotation slots and push nested body statements onto `stmt_stack`.
+fn visit_stmt<'a, D>(
+    stmt: &'a Stmt,
+    source: SourceText<'_>,
+    out: &mut StringAnnotations,
+    stmt_stack: &mut Vec<&'a Stmt>,
+) where
+    D: AnnotationDialect,
+{
     match stmt {
-        Stmt::FunctionDef(func) => visit_function_stmt(func, source, mode, out),
-        Stmt::ClassDef(cls) => visit_class_stmt(cls, source, mode, out),
-        Stmt::AnnAssign(ann) => visit_ann_assign_stmt(ann, source, mode, out),
+        Stmt::FunctionDef(func) => visit_function_stmt::<D>(func, source, out, stmt_stack),
+        Stmt::ClassDef(cls) => visit_class_stmt::<D>(cls, source, out, stmt_stack),
+        Stmt::AnnAssign(ann) => {
+            visit_ann_expr(
+                &ann.annotation,
+                source,
+                AnnotationOrigin::Main,
+                OuterSpan::Direct,
+                NestingDepth(0),
+                out,
+            );
+            if let Some(val) = &ann.value {
+                D::on_ann_assign_value(ann, val, source, out);
+            }
+        }
         Stmt::TypeAlias(alias) => {
             if let Some(tp) = &alias.type_params {
                 visit_type_params(tp, source, out);
@@ -162,59 +339,59 @@ fn visit_stmt(stmt: &Stmt, source: SourceText<'_>, mode: SourceMode, out: &mut S
                 out,
             );
         }
-        Stmt::Assign(assign) => visit_value_expr(&assign.value, source, mode, out),
-        Stmt::AugAssign(assign) => visit_value_expr(&assign.value, source, mode, out),
+        Stmt::Assign(assign) => visit_value_expr::<D>(&assign.value, source, out),
+        Stmt::AugAssign(assign) => visit_value_expr::<D>(&assign.value, source, out),
         Stmt::Return(ret) => {
             if let Some(val) = &ret.value {
-                visit_value_expr(val, source, mode, out);
+                visit_value_expr::<D>(val, source, out);
             }
         }
-        Stmt::Expr(expr) => visit_value_expr(&expr.value, source, mode, out),
+        Stmt::Expr(expr) => visit_value_expr::<D>(&expr.value, source, out),
         Stmt::If(stmt_if) => {
-            visit_value_expr(&stmt_if.test, source, mode, out);
-            visit_stmts(&stmt_if.body, source, mode, out);
-            for clause in &stmt_if.elif_else_clauses {
+            visit_value_expr::<D>(&stmt_if.test, source, out);
+            for clause in stmt_if.elif_else_clauses.iter().rev() {
+                stmt_stack.extend(clause.body.iter().rev());
                 if let Some(test) = &clause.test {
-                    visit_value_expr(test, source, mode, out);
+                    visit_value_expr::<D>(test, source, out);
                 }
-                visit_stmts(&clause.body, source, mode, out);
             }
+            stmt_stack.extend(stmt_if.body.iter().rev());
         }
         Stmt::For(stmt_for) => {
-            visit_value_expr(&stmt_for.iter, source, mode, out);
-            visit_stmts(&stmt_for.body, source, mode, out);
-            visit_stmts(&stmt_for.orelse, source, mode, out);
+            visit_value_expr::<D>(&stmt_for.iter, source, out);
+            stmt_stack.extend(stmt_for.orelse.iter().rev());
+            stmt_stack.extend(stmt_for.body.iter().rev());
         }
         Stmt::While(stmt_while) => {
-            visit_value_expr(&stmt_while.test, source, mode, out);
-            visit_stmts(&stmt_while.body, source, mode, out);
-            visit_stmts(&stmt_while.orelse, source, mode, out);
+            visit_value_expr::<D>(&stmt_while.test, source, out);
+            stmt_stack.extend(stmt_while.orelse.iter().rev());
+            stmt_stack.extend(stmt_while.body.iter().rev());
         }
         Stmt::With(stmt_with) => {
             for item in &stmt_with.items {
-                visit_value_expr(&item.context_expr, source, mode, out);
+                visit_value_expr::<D>(&item.context_expr, source, out);
             }
-            visit_stmts(&stmt_with.body, source, mode, out);
+            stmt_stack.extend(stmt_with.body.iter().rev());
         }
         Stmt::Try(stmt_try) => {
-            visit_stmts(&stmt_try.body, source, mode, out);
-            for handler in &stmt_try.handlers {
+            stmt_stack.extend(stmt_try.finalbody.iter().rev());
+            stmt_stack.extend(stmt_try.orelse.iter().rev());
+            for handler in stmt_try.handlers.iter().rev() {
                 let ExceptHandler::ExceptHandler(except_handler) = handler;
-                visit_stmts(&except_handler.body, source, mode, out);
+                stmt_stack.extend(except_handler.body.iter().rev());
             }
-            visit_stmts(&stmt_try.orelse, source, mode, out);
-            visit_stmts(&stmt_try.finalbody, source, mode, out);
+            stmt_stack.extend(stmt_try.body.iter().rev());
         }
         Stmt::Match(stmt_match) => {
-            visit_value_expr(&stmt_match.subject, source, mode, out);
-            for case in &stmt_match.cases {
-                visit_stmts(&case.body, source, mode, out);
+            visit_value_expr::<D>(&stmt_match.subject, source, out);
+            for case in stmt_match.cases.iter().rev() {
+                stmt_stack.extend(case.body.iter().rev());
             }
         }
-        Stmt::Assert(stmt_assert) => visit_value_expr(&stmt_assert.test, source, mode, out),
+        Stmt::Assert(stmt_assert) => visit_value_expr::<D>(&stmt_assert.test, source, out),
         Stmt::Raise(stmt_raise) => {
             if let Some(exc) = &stmt_raise.exc {
-                visit_value_expr(exc, source, mode, out);
+                visit_value_expr::<D>(exc, source, out);
             }
         }
         Stmt::Delete(_)
@@ -226,38 +403,6 @@ fn visit_stmt(stmt: &Stmt, source: SourceText<'_>, mode: SourceMode, out: &mut S
         | Stmt::Break(_)
         | Stmt::Continue(_)
         | Stmt::IpyEscapeCommand(_) => {}
-    }
-}
-
-/// Visit an annotated assignment statement (and PEP 613 `TypeAlias` RHS in `.pyi` stubs).
-fn visit_ann_assign_stmt(
-    ann: &StmtAnnAssign,
-    source: SourceText<'_>,
-    mode: SourceMode,
-    out: &mut StringAnnotations,
-) {
-    visit_ann_expr(
-        &ann.annotation,
-        source,
-        AnnotationOrigin::Main,
-        OuterSpan::Direct,
-        NestingDepth(0),
-        out,
-    );
-    if let Some(val) = &ann.value {
-        if mode == SourceMode::Stub
-            && matches!(trailing_name(&ann.annotation), TrailingName::Named(name) if name.0 == TYPING_TYPE_ALIAS)
-        {
-            visit_ann_expr(
-                val,
-                source,
-                AnnotationOrigin::Main,
-                OuterSpan::Direct,
-                NestingDepth(0),
-                out,
-            );
-        }
-        visit_value_expr(val, source, mode, out);
     }
 }
 
@@ -316,12 +461,10 @@ fn visit_type_params(tp: &TypeParams, source: SourceText<'_>, out: &mut StringAn
 }
 
 /// Visit parameter annotations and default value expressions.
-fn visit_params(
-    params: &Parameters,
-    source: SourceText<'_>,
-    mode: SourceMode,
-    out: &mut StringAnnotations,
-) {
+fn visit_params<D>(params: &Parameters, source: SourceText<'_>, out: &mut StringAnnotations)
+where
+    D: AnnotationDialect,
+{
     for param in params
         .posonlyargs
         .iter()
@@ -339,7 +482,7 @@ fn visit_params(
             );
         }
         if let Some(def) = &param.default {
-            visit_value_expr(def, source, mode, out);
+            visit_value_expr::<D>(def, source, out);
         }
     }
     if let Some(va) = &params.vararg
@@ -407,349 +550,149 @@ pub(super) fn trailing_name(expr: &Expr) -> TrailingName<'_> {
     }
 }
 
-/// Walk value expressions to find typing forward-reference calls and stub type-carrier subscripts.
-fn visit_value_expr(
-    expr: &Expr,
-    source: SourceText<'_>,
-    mode: SourceMode,
-    out: &mut StringAnnotations,
-) {
-    match expr {
-        Expr::Call(call) => {
-            annotations_calls::visit_typing_call(call, source, out);
-            visit_value_expr(&call.func, source, mode, out);
-            for arg in &call.arguments.args {
-                visit_value_expr(arg, source, mode, out);
+/// Iteratively walk value expressions to find typing forward-reference calls and stub type-carrier subscripts.
+fn visit_value_expr<D>(root: &Expr, source: SourceText<'_>, out: &mut StringAnnotations)
+where
+    D: AnnotationDialect,
+{
+    let mut stack = vec![root];
+    while let Some(expr) = stack.pop() {
+        match expr {
+            Expr::Call(call) => {
+                annotations_calls::visit_typing_call(call, source, out);
+                stack.extend(call.arguments.keywords.iter().rev().map(|kw| &kw.value));
+                stack.extend(call.arguments.args.iter().rev());
+                stack.push(&call.func);
             }
-            for kw in &call.arguments.keywords {
-                visit_value_expr(&kw.value, source, mode, out);
+            Expr::Named(named) => stack.push(&named.value),
+            Expr::BinOp(bin) => {
+                stack.push(&bin.right);
+                stack.push(&bin.left);
             }
-        }
-        Expr::Named(named) => visit_value_expr(&named.value, source, mode, out),
-        Expr::BinOp(bin) => {
-            visit_value_expr(&bin.left, source, mode, out);
-            visit_value_expr(&bin.right, source, mode, out);
-        }
-        Expr::UnaryOp(unary) => visit_value_expr(&unary.operand, source, mode, out),
-        Expr::BoolOp(bool_op) => {
-            for val in &bool_op.values {
-                visit_value_expr(val, source, mode, out);
+            Expr::UnaryOp(unary) => stack.push(&unary.operand),
+            Expr::BoolOp(bool_op) => stack.extend(bool_op.values.iter().rev()),
+            Expr::If(if_expr) => {
+                stack.push(&if_expr.orelse);
+                stack.push(&if_expr.body);
+                stack.push(&if_expr.test);
             }
-        }
-        Expr::If(if_expr) => {
-            visit_value_expr(&if_expr.test, source, mode, out);
-            visit_value_expr(&if_expr.body, source, mode, out);
-            visit_value_expr(&if_expr.orelse, source, mode, out);
-        }
-        Expr::Lambda(lam) => visit_value_expr(&lam.body, source, mode, out),
-        Expr::Tuple(tup) => {
-            for elt in &tup.elts {
-                visit_value_expr(elt, source, mode, out);
-            }
-        }
-        Expr::List(list) => {
-            for elt in &list.elts {
-                visit_value_expr(elt, source, mode, out);
-            }
-        }
-        Expr::Set(set_expr) => {
-            for elt in &set_expr.elts {
-                visit_value_expr(elt, source, mode, out);
-            }
-        }
-        Expr::Dict(dict) => {
-            for item in &dict.items {
-                if let Some(key) = &item.key {
-                    visit_value_expr(key, source, mode, out);
-                }
-                visit_value_expr(&item.value, source, mode, out);
-            }
-        }
-        Expr::Await(await_expr) => visit_value_expr(&await_expr.value, source, mode, out),
-        Expr::Yield(yield_expr) => {
-            if let Some(val) = &yield_expr.value {
-                visit_value_expr(val, source, mode, out);
-            }
-        }
-        Expr::YieldFrom(yield_from) => visit_value_expr(&yield_from.value, source, mode, out),
-        Expr::Attribute(attr) => visit_value_expr(&attr.value, source, mode, out),
-        Expr::Subscript(sub) => visit_value_subscript(sub, source, mode, out),
-        Expr::Starred(starred) => visit_value_expr(&starred.value, source, mode, out),
-        Expr::Compare(cmp) => {
-            for op in &cmp.operands {
-                visit_value_expr(op, source, mode, out);
-            }
-        }
-        Expr::ListComp(comp) => visit_value_expr(&comp.elt, source, mode, out),
-        Expr::SetComp(comp) => visit_value_expr(&comp.elt, source, mode, out),
-        Expr::Generator(comp) => visit_value_expr(&comp.elt, source, mode, out),
-        Expr::DictComp(comp) => {
-            if let Some(key) = &comp.key {
-                visit_value_expr(key, source, mode, out);
-            }
-            visit_value_expr(&comp.value, source, mode, out);
-        }
-        Expr::Name(_)
-        | Expr::FString(_)
-        | Expr::TString(_)
-        | Expr::StringLiteral(_)
-        | Expr::BytesLiteral(_)
-        | Expr::NumberLiteral(_)
-        | Expr::BooleanLiteral(_)
-        | Expr::NoneLiteral(_)
-        | Expr::EllipsisLiteral(_)
-        | Expr::Slice(_)
-        | Expr::IpyEscapeCommand(_) => {}
-    }
-}
-
-/// Inspect a subscript inside a value expression or class base for PEP 484/585/593 type carriers.
-fn visit_value_subscript(
-    sub: &ExprSubscript,
-    source: SourceText<'_>,
-    mode: SourceMode,
-    out: &mut StringAnnotations,
-) {
-    visit_value_expr(&sub.value, source, mode, out);
-    if mode == SourceMode::Stub
-        && let TrailingName::Named(head) = trailing_name(&sub.value)
-    {
-        if head.0 == TYPING_ANNOTATED {
-            if let Expr::Tuple(tup) = sub.slice.as_ref() {
-                if let Some(first) = tup.elts.first() {
-                    visit_ann_expr(
-                        first,
-                        source,
-                        AnnotationOrigin::Main,
-                        OuterSpan::Direct,
-                        NestingDepth(0),
-                        out,
-                    );
-                }
-                for meta in tup.elts.iter().skip(1) {
-                    visit_value_expr(meta, source, mode, out);
-                }
-            } else {
-                visit_ann_expr(
-                    &sub.slice,
-                    source,
-                    AnnotationOrigin::Main,
-                    OuterSpan::Direct,
-                    NestingDepth(0),
-                    out,
+            Expr::Lambda(lam) => stack.push(&lam.body),
+            Expr::Tuple(tup) => stack.extend(tup.elts.iter().rev()),
+            Expr::List(list) => stack.extend(list.elts.iter().rev()),
+            Expr::Set(set_expr) => stack.extend(set_expr.elts.iter().rev()),
+            Expr::Dict(dict) => {
+                stack.extend(
+                    dict.items
+                        .iter()
+                        .rev()
+                        .flat_map(|item| core::iter::once(&item.value).chain(item.key.as_ref())),
                 );
             }
-            return;
-        }
-        if head.0 != TYPING_LITERAL && TYPE_CARRIER_SUBSCRIPTS.contains(&head.0) {
-            visit_ann_expr(
-                &sub.slice,
-                source,
-                AnnotationOrigin::Main,
-                OuterSpan::Direct,
-                NestingDepth(0),
-                out,
-            );
-            return;
+            Expr::Await(await_expr) => stack.push(&await_expr.value),
+            Expr::Yield(yield_expr) => {
+                if let Some(val) = &yield_expr.value {
+                    stack.push(val);
+                }
+            }
+            Expr::YieldFrom(yield_from) => stack.push(&yield_from.value),
+            Expr::Attribute(attr) => stack.push(&attr.value),
+            Expr::Subscript(sub) => D::push_value_subscript(sub, source, out, &mut stack),
+            Expr::Starred(starred) => stack.push(&starred.value),
+            Expr::Compare(cmp) => stack.extend(cmp.operands.iter().rev()),
+            Expr::ListComp(comp) => stack.push(&comp.elt),
+            Expr::SetComp(comp) => stack.push(&comp.elt),
+            Expr::Generator(comp) => stack.push(&comp.elt),
+            Expr::DictComp(comp) => {
+                stack.push(&comp.value);
+                if let Some(key) = &comp.key {
+                    stack.push(key);
+                }
+            }
+            Expr::Name(_)
+            | Expr::FString(_)
+            | Expr::TString(_)
+            | Expr::StringLiteral(_)
+            | Expr::BytesLiteral(_)
+            | Expr::NumberLiteral(_)
+            | Expr::BooleanLiteral(_)
+            | Expr::NoneLiteral(_)
+            | Expr::EllipsisLiteral(_)
+            | Expr::Slice(_)
+            | Expr::IpyEscapeCommand(_) => {}
         }
     }
-    visit_value_expr(&sub.slice, source, mode, out);
 }
 
-/// Visit an expression inside a type-annotation position, parsing any PEP 484 stringized literals.
+/// Iteratively visit an expression inside a type-annotation position, parsing PEP 484 stringized literals.
 pub(super) fn visit_ann_expr(
-    expr: &Expr,
+    root: &Expr,
     source: SourceText<'_>,
     origin: AnnotationOrigin,
     outer: OuterSpan,
     depth: NestingDepth,
     out: &mut StringAnnotations,
 ) {
-    match expr {
-        Expr::StringLiteral(lit) => {
-            if depth.0 < MAX_ANNOTATION_DEPTH {
-                parse_and_record(lit, source, origin, outer, depth, out);
-            }
-        }
-        Expr::Subscript(sub) => {
-            if let TrailingName::Named(head) = trailing_name(&sub.value) {
-                if head.0 == TYPING_LITERAL {
-                    return;
+    let mut stack = vec![root];
+    while let Some(expr) = stack.pop() {
+        match expr {
+            Expr::StringLiteral(lit) => {
+                if depth.0 < MAX_ANNOTATION_DEPTH {
+                    parse::parse_and_record(lit, source, origin, outer, depth, out);
                 }
-                if head.0 == TYPING_ANNOTATED {
-                    if let Expr::Tuple(tup) = sub.slice.as_ref() {
-                        if let Some(first) = tup.elts.first() {
-                            visit_ann_expr(first, source, origin, outer, depth, out);
-                        }
-                    } else {
-                        visit_ann_expr(&sub.slice, source, origin, outer, depth, out);
+            }
+            Expr::Subscript(sub) => {
+                if let TrailingName::Named(head) = trailing_name(&sub.value) {
+                    if head.0 == TYPING_LITERAL {
+                        continue;
                     }
-                    return;
+                    if head.0 == TYPING_ANNOTATED {
+                        if let Expr::Tuple(tup) = sub.slice.as_ref() {
+                            if let Some(first) = tup.elts.first() {
+                                stack.push(first);
+                            }
+                        } else {
+                            stack.push(&sub.slice);
+                        }
+                        continue;
+                    }
                 }
+                stack.push(&sub.slice);
             }
-            visit_ann_expr(&sub.slice, source, origin, outer, depth, out);
-        }
-        Expr::BinOp(bin) if bin.op == Operator::BitOr => {
-            visit_ann_expr(&bin.left, source, origin, outer, depth, out);
-            visit_ann_expr(&bin.right, source, origin, outer, depth, out);
-        }
-        Expr::Tuple(tup) => {
-            for elt in &tup.elts {
-                visit_ann_expr(elt, source, origin, outer, depth, out);
+            Expr::BinOp(bin) if bin.op == Operator::BitOr => {
+                stack.push(&bin.right);
+                stack.push(&bin.left);
             }
+            Expr::Tuple(tup) => stack.extend(tup.elts.iter().rev()),
+            Expr::List(list) => stack.extend(list.elts.iter().rev()),
+            Expr::BinOp(_)
+            | Expr::BoolOp(_)
+            | Expr::Named(_)
+            | Expr::UnaryOp(_)
+            | Expr::Lambda(_)
+            | Expr::If(_)
+            | Expr::Dict(_)
+            | Expr::Set(_)
+            | Expr::ListComp(_)
+            | Expr::SetComp(_)
+            | Expr::DictComp(_)
+            | Expr::Generator(_)
+            | Expr::Await(_)
+            | Expr::Yield(_)
+            | Expr::YieldFrom(_)
+            | Expr::Compare(_)
+            | Expr::Call(_)
+            | Expr::FString(_)
+            | Expr::TString(_)
+            | Expr::BytesLiteral(_)
+            | Expr::NumberLiteral(_)
+            | Expr::BooleanLiteral(_)
+            | Expr::NoneLiteral(_)
+            | Expr::EllipsisLiteral(_)
+            | Expr::Attribute(_)
+            | Expr::Starred(_)
+            | Expr::Name(_)
+            | Expr::Slice(_)
+            | Expr::IpyEscapeCommand(_) => {}
         }
-        Expr::List(list) => {
-            for elt in &list.elts {
-                visit_ann_expr(elt, source, origin, outer, depth, out);
-            }
-        }
-        Expr::BinOp(_)
-        | Expr::BoolOp(_)
-        | Expr::Named(_)
-        | Expr::UnaryOp(_)
-        | Expr::Lambda(_)
-        | Expr::If(_)
-        | Expr::Dict(_)
-        | Expr::Set(_)
-        | Expr::ListComp(_)
-        | Expr::SetComp(_)
-        | Expr::DictComp(_)
-        | Expr::Generator(_)
-        | Expr::Await(_)
-        | Expr::Yield(_)
-        | Expr::YieldFrom(_)
-        | Expr::Compare(_)
-        | Expr::Call(_)
-        | Expr::FString(_)
-        | Expr::TString(_)
-        | Expr::BytesLiteral(_)
-        | Expr::NumberLiteral(_)
-        | Expr::BooleanLiteral(_)
-        | Expr::NoneLiteral(_)
-        | Expr::EllipsisLiteral(_)
-        | Expr::Attribute(_)
-        | Expr::Starred(_)
-        | Expr::Name(_)
-        | Expr::Slice(_)
-        | Expr::IpyEscapeCommand(_) => {}
-    }
-}
-
-/// Parse one PEP 484 stringized annotation literal and record its sub-AST into `out`.
-fn parse_and_record(
-    lit: &ExprStringLiteral,
-    source: SourceText<'_>,
-    origin: AnnotationOrigin,
-    outer: OuterSpan,
-    depth: NestingDepth,
-    out: &mut StringAnnotations,
-) {
-    let key = ScopedSpan {
-        origin,
-        span: SpanKey::from(lit.range()),
-    };
-    if out.by_span.contains_key(&key) {
-        return;
-    }
-    let outer_span = match outer {
-        OuterSpan::Decoded(span) => span,
-        OuterSpan::Direct => ByteSpan {
-            start: Offset::from(lit.start().to_u32()),
-            end: Offset::from(lit.end().to_u32()),
-        },
-    };
-    let entry = if matches!(outer, OuterSpan::Direct)
-        && !lit.value.is_implicit_concatenated()
-        && let Some(part) = lit.value.iter().next()
-        && let RawInner::Slice(raw_inner) = raw_string_inner(source, part)
-        && raw_inner.0 == lit.value.to_str()
-    {
-        let Ok(parsed) = ruff_python_parser::parse_string_annotation(source.0, part) else {
-            return;
-        };
-        if !parsed.errors().is_empty() {
-            return;
-        }
-        ParsedAnnotation {
-            parsed,
-            source: AnnotationSource::Direct,
-        }
-    } else {
-        let decoded = DecodedAnnotationText(lit.value.to_str().into());
-        let Ok(parsed) = ruff_python_parser::parse_expression(decoded.0.as_ref()) else {
-            return;
-        };
-        if !parsed.errors().is_empty() {
-            return;
-        }
-        ParsedAnnotation {
-            parsed,
-            source: AnnotationSource::Decoded {
-                text: decoded,
-                outer_span,
-            },
-        }
-    };
-    let idx = AnnotationIdx(out.entries.len());
-    out.entries.push(entry);
-    if let Some(prev) = out.by_span.insert(key, idx) {
-        debug_assert!(
-            prev.0 < out.entries.len(),
-            "replaced annotation index must stay in bounds",
-        );
-    }
-    let sub_origin = AnnotationOrigin::SubAst(idx);
-    let Some(recorded) = out.entries.get(idx.0) else {
-        return;
-    };
-    let sub_expr = recorded.parsed.expr().clone();
-    match &recorded.source {
-        AnnotationSource::Direct => {
-            visit_ann_expr(
-                &sub_expr,
-                source,
-                sub_origin,
-                OuterSpan::Direct,
-                NestingDepth(depth.0 + 1),
-                out,
-            );
-        }
-        AnnotationSource::Decoded {
-            text,
-            outer_span: decoded_span,
-        } => {
-            let owned = text.clone();
-            let span = *decoded_span;
-            visit_ann_expr(
-                &sub_expr,
-                SourceText(owned.0.as_ref()),
-                sub_origin,
-                OuterSpan::Decoded(span),
-                NestingDepth(depth.0 + 1),
-                out,
-            );
-        }
-    }
-}
-
-/// Slice the unquoted raw bytes of a single-part string literal inside `source`.
-fn raw_string_inner<'a>(source: SourceText<'a>, part: &StringLiteral) -> RawInner<'a> {
-    let Some(start) = part
-        .start()
-        .to_usize()
-        .checked_add(part.flags.opener_len().to_usize())
-    else {
-        return RawInner::Absent;
-    };
-    let Some(end) = part
-        .end()
-        .to_usize()
-        .checked_sub(part.flags.closer_len().to_usize())
-    else {
-        return RawInner::Absent;
-    };
-    match source.0.get(start..end) {
-        Some(slice) => RawInner::Slice(SourceText(slice)),
-        None => RawInner::Absent,
     }
 }

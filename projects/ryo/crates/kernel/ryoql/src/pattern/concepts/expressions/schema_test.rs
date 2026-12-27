@@ -1,6 +1,6 @@
 //! Proof of property, expression, comparison, and disjunction combinators in `pattern::concepts::expressions::schema`.
 use super::schema::{ParsedComparison, ParsedOrGroup, ParsedProperty};
-use crate::pattern::schema::InlineFactMode;
+use crate::pattern::schema::AllowInlineFacts;
 use crate::pattern::types::{NodeProperty, WrittenValue};
 use crate::query_tokens;
 use crate::query_tokens::schema::QueryCursor;
@@ -11,7 +11,7 @@ fn parses_properties_comparisons_and_or_groups() {
     let tokens = query_tokens::factory::new(Off);
 
     let mut prop_cur = QueryCursor::from(r#"text starts_with "pre""#);
-    let prop = ParsedProperty::try_from((&mut prop_cur, &tokens, InlineFactMode::Allowed))
+    let prop = ParsedProperty::try_from((&mut prop_cur, &tokens, AllowInlineFacts))
         .expect("affix property");
     assert!(matches!(prop.0, NodeProperty::StartsWith(prefix) if prefix.as_ref() == "pre"));
 

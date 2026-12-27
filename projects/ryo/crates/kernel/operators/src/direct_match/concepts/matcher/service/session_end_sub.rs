@@ -1,140 +1,198 @@
 //! `EndSub` continuation handler for sealed VM sub-blocks.
 
-use super::MatcherSessionService;
-use super::keyed_extract;
 use super::super::interface::MatcherServicePort;
-use super::super::types::{
-    AncDelta, EdgeKeyOwned, EndFrame, MatchFlow, MatchKeyProbe, SlotLookup, VmRun,
-};
+use super::super::types::{AncDelta, EndFrame, MatchFlow, MatchKeyProbe, SlotLookup, VmRun};
+use super::{MatcherSessionService, dispatch, keyed_extract};
 use ryo_language::connection::errors::WalkError;
 use ryo_language::walk::concepts::syntax_tree::interface::SyntaxTreeServicePort;
 use ryo_language::{Count, Flag};
 
-impl<Owner: MatcherServicePort, T: SyntaxTreeServicePort> MatcherSessionService<'_, Owner, T> {
-    pub(super) fn exec_end_sub(
-        &mut self,
-        run: &mut VmRun<'_, '_, T::Node>,
-    ) -> Result<MatchFlow, WalkError> {
-        let top = self.state.cont_depth.0 - 1;
-        if let Some(kf) = self.state.key_stack.last()
-            && kf.depth.0 == top
-        {
-            let sibling = kf.sibling;
-            let property = kf.property;
-            let ok = if kf.wanted == EdgeKeyOwned::Wild {
-                true
-            } else if let SlotLookup::Found(sb) = self.state.find_slot(sibling) {
-                match self.eval_key(run.step.source, sb, property)? {
-                    MatchKeyProbe::Present(k) => {
-                        let wanted = &self.state.key_stack.last().map(|x| &x.wanted);
-                        matches!(wanted, Some(w) if k == **w || k == EdgeKeyOwned::Wild)
-                    }
-                    MatchKeyProbe::Absent => false,
-                }
-            } else {
-                false
-            };
-            if !ok {
-                return Ok(MatchFlow::Continue);
+/// Verify any exact sibling key filter anchored at continuation depth `top`.
+fn verify_active_key_filter<Owner, T>(
+    session: &MatcherSessionService<'_, Owner, T>,
+    run: &VmRun<'_, '_, T::Node>,
+    top: usize,
+) -> Result<Flag, WalkError>
+where
+    Owner: MatcherServicePort,
+    T: SyntaxTreeServicePort,
+{
+    let Some(filter) = session.state.key_stack.last() else {
+        return Ok(Flag::Raised);
+    };
+    if filter.depth.0 != top {
+        return Ok(Flag::Raised);
+    }
+    let SlotLookup::Found(bound) = session.state.find_slot(filter.sibling) else {
+        return Ok(Flag::Lowered);
+    };
+    match keyed_extract::eval_key(session, run.step.source, bound, filter.property)? {
+        MatchKeyProbe::Present(actual_key) => Ok(keyed_extract::exact_key_matches(
+            &actual_key,
+            &filter.wanted,
+        )),
+        MatchKeyProbe::Absent => Ok(Flag::Lowered),
+    }
+}
+
+/// Resume a `Stream` continuation at `cont_pc` while restoring/re-applying `anc_delta`.
+fn exec_end_sub_stream<Owner, T>(
+    session: &mut MatcherSessionService<'_, Owner, T>,
+    run: &mut VmRun<'_, '_, T::Node>,
+    top: usize,
+    cont_pc: Count,
+    anc_delta: AncDelta,
+) -> Result<MatchFlow, WalkError>
+where
+    Owner: MatcherServicePort,
+    T: SyntaxTreeServicePort,
+{
+    let saved_end_pc = session
+        .state
+        .cont_end_pc
+        .get(top)
+        .copied()
+        .ok_or(WalkError::Library)?;
+    let updated = EndFrame::Stream {
+        cont_pc,
+        anc_delta,
+        cand_hit: Flag::Raised,
+    };
+    session.state.cont_depth = Count(top);
+    let res = match anc_delta {
+        AncDelta::Unchanged => dispatch::exec_ops(session, run, cont_pc),
+        AncDelta::Pushed { saved_extra_len } => {
+            let save_start = session.state.anc_save.len();
+            if let Some(pushed) = run.step.extra_ancestors.get(saved_extra_len.0..) {
+                session.state.anc_save.extend_from_slice(pushed);
             }
+            run.step.extra_ancestors.truncate(saved_extra_len.0);
+            let flow = dispatch::exec_ops(session, run, cont_pc);
+            if let Some(restored) = session.state.anc_save.get(save_start..) {
+                run.step.extra_ancestors.extend_from_slice(restored);
+            }
+            session.state.anc_save.truncate(save_start);
+            flow
         }
-        match self.state.conts[top] {
-            EndFrame::Emit => Ok(MatchFlow::Continue),
-            EndFrame::Probe { .. } => {
-                self.state.conts[top] = EndFrame::Probe { hit: Flag::Raised };
-                Ok(MatchFlow::Stop)
+        AncDelta::Truncated {
+            saved_base_len,
+            ne,
+            tail_start,
+            tail_len,
+        } => {
+            let cur_base = run.step.base_ancestors;
+            let save_start = session.state.anc_save.len();
+            if let Some(pushed) = run.step.extra_ancestors.get(ne.0..) {
+                session.state.anc_save.extend_from_slice(pushed);
             }
-            EndFrame::Stream {
-                cont_pc, anc_delta, ..
-            } => {
-                let saved_end_pc = self.state.cont_end_pc[top];
-                let updated = EndFrame::Stream {
-                    cont_pc,
-                    anc_delta,
-                    cand_hit: Flag::Raised,
-                };
-                self.state.cont_depth = Count(top);
-                let res = match anc_delta {
-                    AncDelta::Unchanged => self.exec_ops(run, cont_pc),
-                    AncDelta::Pushed { saved_extra_len } => {
-                        let save_start = self.state.anc_save.len();
-                        self.state
-                            .anc_save
-                            .extend_from_slice(&run.step.extra_ancestors[saved_extra_len.0..]);
-                        run.step.extra_ancestors.truncate(saved_extra_len.0);
-                        let r = self.exec_ops(run, cont_pc);
-                        run.step
-                            .extra_ancestors
-                            .extend_from_slice(&self.state.anc_save[save_start..]);
-                        self.state.anc_save.truncate(save_start);
-                        r
-                    }
-                    AncDelta::Truncated {
-                        saved_base_len,
-                        ne,
-                        tail_start,
-                        tail_len,
-                    } => {
-                        let cur_base = run.step.base_ancestors;
-                        let save_start = self.state.anc_save.len();
-                        self.state
-                            .anc_save
-                            .extend_from_slice(&run.step.extra_ancestors[ne.0..]);
-                        run.step.extra_ancestors.truncate(ne.0);
-                        run.step.extra_ancestors.extend_from_slice(
-                            &self.state.anc_save[tail_start.0..tail_start.0 + tail_len.0],
-                        );
-                        run.step.base_ancestors = &run.orig_base[..saved_base_len.0];
-                        let r = self.exec_ops(run, cont_pc);
-                        run.step.base_ancestors = cur_base;
-                        run.step.extra_ancestors.truncate(ne.0);
-                        run.step
-                            .extra_ancestors
-                            .extend_from_slice(&self.state.anc_save[save_start..]);
-                        self.state.anc_save.truncate(save_start);
-                        r
-                    }
-                };
-                self.state.conts[top] = updated;
-                self.state.cont_end_pc[top] = saved_end_pc;
-                self.state.cont_depth = Count(top + 1);
-                res
+            run.step.extra_ancestors.truncate(ne.0);
+            if let Some(saved_tail) = session
+                .state
+                .anc_save
+                .get(tail_start.0..tail_start.0 + tail_len.0)
+            {
+                run.step.extra_ancestors.extend_from_slice(saved_tail);
             }
-            EndFrame::Collect { base_slot_len, .. } => {
-                self.state.conts[top] = EndFrame::Collect {
+            run.step.base_ancestors = run
+                .orig_base
+                .get(..saved_base_len.0)
+                .ok_or(WalkError::Library)?;
+            let flow = dispatch::exec_ops(session, run, cont_pc);
+            run.step.base_ancestors = cur_base;
+            run.step.extra_ancestors.truncate(ne.0);
+            if let Some(restored) = session.state.anc_save.get(save_start..) {
+                run.step.extra_ancestors.extend_from_slice(restored);
+            }
+            session.state.anc_save.truncate(save_start);
+            flow
+        }
+    };
+    if let Some(frame_slot) = session.state.conts.get_mut(top) {
+        *frame_slot = updated;
+    }
+    if let Some(end_slot) = session.state.cont_end_pc.get_mut(top) {
+        *end_slot = saved_end_pc;
+    }
+    session.state.cont_depth = Count(top + 1);
+    res
+}
+
+/// Dispatch the top continuation frame when `VmOp::EndSub` is reached.
+pub(super) fn exec_end_sub<Owner, T>(
+    session: &mut MatcherSessionService<'_, Owner, T>,
+    run: &mut VmRun<'_, '_, T::Node>,
+) -> Result<MatchFlow, WalkError>
+where
+    Owner: MatcherServicePort,
+    T: SyntaxTreeServicePort,
+{
+    let top = session
+        .state
+        .cont_depth
+        .0
+        .checked_sub(1)
+        .ok_or(WalkError::Library)?;
+    if verify_active_key_filter(session, run, top)? == Flag::Lowered {
+        return Ok(MatchFlow::Continue);
+    }
+    let frame = session
+        .state
+        .conts
+        .get(top)
+        .copied()
+        .ok_or(WalkError::Library)?;
+    match frame {
+        EndFrame::Emit => Ok(MatchFlow::Continue),
+        EndFrame::Probe { .. } => {
+            if let Some(frame_slot) = session.state.conts.get_mut(top) {
+                *frame_slot = EndFrame::Probe { hit: Flag::Raised };
+            }
+            Ok(MatchFlow::Stop)
+        }
+        EndFrame::Stream {
+            cont_pc, anc_delta, ..
+        } => exec_end_sub_stream(session, run, top, cont_pc, anc_delta),
+        EndFrame::Collect { base_slot_len, .. } => {
+            if let Some(frame_slot) = session.state.conts.get_mut(top) {
+                *frame_slot = EndFrame::Collect {
                     base_slot_len,
                     cand_hit: Flag::Raised,
                 };
-                self.state
-                    .snap_slots
-                    .extend_from_slice(&self.state.slots[base_slot_len.0..]);
-                self.state
-                    .snap_ends
-                    .push(Count(self.state.snap_slots.len()));
-                Ok(MatchFlow::Continue)
             }
-            EndFrame::CollectKeys {
-                base_slot_len,
-                sibling,
-                property,
-                idx,
-            } => {
-                if let Some(sb) = self.state.slots[base_slot_len.0..]
-                    .iter()
-                    .find(|s| s.slot == sibling)
-                    .copied()
-                    && let MatchKeyProbe::Present(kh) =
-                        self.eval_key_hash(run.step.source, sb, property)?
-                {
-                    let kslot = self.state.sibling_index.active.0;
-                    keyed_extract::record_key_hash(
-                        &mut self.state.sibling_index.slots[kslot],
-                        kh,
-                        idx,
-                    );
+            if let Some(captured) = session.state.slots.get(base_slot_len.0..) {
+                session.state.snap_slots.extend_from_slice(captured);
+            }
+            session
+                .state
+                .snap_ends
+                .push(Count(session.state.snap_slots.len()));
+            Ok(MatchFlow::Continue)
+        }
+        EndFrame::CollectKeys {
+            base_slot_len,
+            sibling,
+            property,
+            idx,
+            kslot,
+            build_gen,
+        } => {
+            if let Some(bound) = session
+                .state
+                .slots
+                .get(base_slot_len.0..)
+                .and_then(|slice| slice.iter().find(|entry| entry.slot == sibling).copied())
+                && let MatchKeyProbe::Present(key_hash) =
+                    keyed_extract::eval_key_hash(session, run.step.source, bound, property)?
+            {
+                let Some(index_slot) = session.state.sibling_index.slots.get_mut(kslot.0) else {
+                    return Err(WalkError::Library);
+                };
+                if index_slot.build_gen != build_gen {
+                    return Err(WalkError::Library);
                 }
-                Ok(MatchFlow::Continue)
+                keyed_extract::record_key_hash(index_slot, key_hash, idx);
             }
+            Ok(MatchFlow::Continue)
         }
     }
 }

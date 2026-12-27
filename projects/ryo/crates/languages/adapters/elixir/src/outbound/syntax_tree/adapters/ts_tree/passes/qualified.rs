@@ -4,41 +4,83 @@ use super::super::constants::{KERNEL_EXPORTS, KERNEL_MODULE};
 use super::super::schemas;
 use super::super::types::{ExGrammarTables, ExQualifiedText, ExSourceText, ExSpanKey};
 use crate::domain::labels::types::Field;
+use rustc_hash::{FxBuildHasher, FxHashMap};
 use ryo_language::{Flag, Offset};
-use std::collections::{HashMap, HashSet};
 use tree_sitter::{Node as TsNode, Tree};
+
+/// Concatenate two qualified-name segments with `.` in a single exact-sized allocation.
+fn join_dot(lhs: &str, rhs: &str) -> String {
+    let mut out =
+        String::with_capacity(lhs.len().saturating_add(1_usize).saturating_add(rhs.len()));
+    out.push_str(lhs);
+    out.push('.');
+    out.push_str(rhs);
+    out
+}
 
 /// Lexical alias resolution environment stacked per Elixir scope.
 struct AliasEnv {
     /// Stack of alias maps (`short_name -> canonical_module_name`).
-    alias_frames: Vec<HashMap<Box<str>, Box<str>>>,
-    /// Stack of locally bound variable/function names shadowing `Kernel`.
-    local_frames: Vec<HashSet<Box<str>>>,
+    alias_frames: Vec<FxHashMap<Box<str>, Box<str>>>,
+    /// Flat stack of locally bound variable/function names shadowing `Kernel`.
+    local_names: Vec<Box<str>>,
+    /// Saved `local_names.len()` mark for each open scope frame.
+    local_marks: Vec<usize>,
+    /// Reference counts of active local bindings for O(1) lookup.
+    local_counts: FxHashMap<Box<str>, usize>,
     /// Stack of enclosing module full names for `__MODULE__` expansion.
     module_stack: Vec<Box<str>>,
+}
+
+/// Closed lookup result for a stacked alias frame search.
+enum AliasLookup<'a> {
+    /// Found target canonical module name.
+    Found(&'a str),
+    /// No active alias matched.
+    Absent,
 }
 
 impl AliasEnv {
     /// Create a root alias environment.
     fn new() -> Self {
         Self {
-            alias_frames: vec![HashMap::new()],
-            local_frames: vec![HashSet::new()],
+            alias_frames: vec![FxHashMap::with_hasher(FxBuildHasher)],
+            local_names: Vec::new(),
+            local_marks: vec![0_usize],
+            local_counts: FxHashMap::with_hasher(FxBuildHasher),
             module_stack: Vec::new(),
         }
     }
 
     /// Push a new lexical scope frame.
     fn push_frame(&mut self) {
-        self.alias_frames.push(HashMap::new());
-        self.local_frames.push(HashSet::new());
+        self.alias_frames
+            .push(FxHashMap::with_hasher(FxBuildHasher));
+        self.local_marks.push(self.local_names.len());
     }
 
     /// Pop the innermost lexical scope frame.
     fn pop_frame(&mut self) {
         if self.alias_frames.len() > 1_usize {
             drop(self.alias_frames.pop());
-            drop(self.local_frames.pop());
+            if let Some(mark) = self.local_marks.pop() {
+                for name in self.local_names.drain(mark..) {
+                    let remove = if let Some(count) = self.local_counts.get_mut(name.as_ref()) {
+                        *count = count.saturating_sub(1_usize);
+                        *count == 0_usize
+                    } else {
+                        false
+                    };
+                    if remove {
+                        let removed = self.local_counts.remove(name.as_ref());
+                        debug_assert_eq!(
+                            removed,
+                            Some(0_usize),
+                            "popped binding count should reach zero"
+                        );
+                    }
+                }
+            }
         }
     }
 
@@ -51,19 +93,22 @@ impl AliasEnv {
 
     /// Record a local identifier binding in the active frame.
     fn add_local(&mut self, name: &str) {
-        if let Some(frame) = self.local_frames.last_mut() {
-            frame.extend([Box::from(name)]);
+        if let Some(count) = self.local_counts.get_mut(name) {
+            *count = count.saturating_add(1_usize);
+        } else {
+            let prev = self.local_counts.insert(name.into(), 1_usize);
+            debug_assert!(prev.is_none(), "absent key checked before insert");
         }
+        self.local_names.push(name.into());
     }
 
-    /// Whether `name` is shadowed by any active local binding.
+    /// Whether `name` is shadowed by any active local binding (O(1)).
     fn is_local(&self, name: &str) -> Flag {
-        for frame in self.local_frames.iter().rev() {
-            if frame.contains(name) {
-                return Flag::Raised;
-            }
+        if self.local_counts.contains_key(name) {
+            Flag::Raised
+        } else {
+            Flag::Lowered
         }
-        Flag::Lowered
     }
 
     /// Resolve an Elixir module alias string (e.g. `Bar.Baz`) through active `alias` frames.
@@ -80,13 +125,18 @@ impl AliasEnv {
         let mut parts = cleaned.splitn(2_usize, '.');
         let first = parts.next().unwrap_or_default();
         let rest = parts.next();
+        let mut matched = AliasLookup::Absent;
         for frame in self.alias_frames.iter().rev() {
             if let Some(target) = frame.get(first) {
-                return match rest {
-                    Some(suffix) => format!("{target}.{suffix}"),
-                    None => target.as_ref().to_owned(),
-                };
+                matched = AliasLookup::Found(target.as_ref());
+                break;
             }
+        }
+        if let AliasLookup::Found(target) = matched {
+            return match rest {
+                Some(suffix) => join_dot(target, suffix),
+                None => target.to_owned(),
+            };
         }
         cleaned.into_owned()
     }
@@ -151,43 +201,60 @@ fn extract_as_option<'ast>(
     ExAsOption::Absent
 }
 
-/// Resolve a module prefix expression (`alias`, `__MODULE__`, or `dot` of `__MODULE__`).
+/// Resolve a module prefix expression (`alias`, `__MODULE__`, or `dot` of `__MODULE__`) iteratively.
 fn resolve_module_expr(
-    node: TsNode<'_>,
+    mut node: TsNode<'_>,
     source: ExSourceText<'_>,
     tables: &ExGrammarTables,
     env: &AliasEnv,
 ) -> String {
-    match node.kind() {
+    let left_id = tables.ts_field_id_for(Field::Left);
+    let right_id = tables.ts_field_id_for(Field::Right);
+    let mut right_segments = Vec::new();
+    let mut valid = Flag::Raised;
+    while node.kind() == "dot" {
+        let (Some(left), Some(right)) = (
+            node.child_by_field_id(left_id),
+            node.child_by_field_id(right_id),
+        ) else {
+            valid = Flag::Lowered;
+            break;
+        };
+        if right.kind() != "alias" {
+            valid = Flag::Lowered;
+            break;
+        }
+        right_segments.push(right);
+        node = left;
+    }
+    if valid == Flag::Lowered {
+        return String::new();
+    }
+    let mut base = match node.kind() {
         "alias" => env.resolve_alias(schemas::node_text(node, source)),
         "identifier" => {
             if schemas::node_text(node, source) == "__MODULE__"
                 && let ModuleName::Present(cur) = env.current_module()
             {
-                return cur.to_owned();
+                cur.to_owned()
+            } else {
+                String::new()
             }
-            String::new()
-        }
-        "dot" => {
-            let left_id = tables.ts_field_id_for(Field::Left);
-            let right_id = tables.ts_field_id_for(Field::Right);
-            if let (Some(left), Some(right)) = (
-                node.child_by_field_id(left_id),
-                node.child_by_field_id(right_id),
-            ) {
-                let prefix = resolve_module_expr(left, source, tables, env);
-                if !prefix.is_empty() && right.kind() == "alias" {
-                    let right_clean: String = schemas::node_text(right, source)
-                        .chars()
-                        .filter(|ch| !ch.is_whitespace())
-                        .collect();
-                    return format!("{prefix}.{right_clean}");
-                }
-            }
-            String::new()
         }
         _ => String::new(),
+    };
+    if base.is_empty() {
+        return String::new();
     }
+    for seg in right_segments.into_iter().rev() {
+        base.push('.');
+        base.extend(
+            schemas::node_text(seg, source)
+                .chars()
+                .filter(|ch| !ch.is_whitespace()),
+        );
+    }
+    base
 }
 
 /// Process an `alias ...` directive call and update `env`.
@@ -227,15 +294,19 @@ fn apply_alias_call(
         {
             let prefix = resolve_module_expr(left, source, tables, env);
             if !prefix.is_empty() {
+                let mut full_buf = String::with_capacity(prefix.len().saturating_add(16_usize));
                 let mut tup_cursor = right.walk();
                 for elem in right.named_children(&mut tup_cursor) {
                     if elem.kind() == "alias" {
-                        let suffix: String = schemas::node_text(elem, source)
-                            .chars()
-                            .filter(|ch| !ch.is_whitespace())
-                            .collect();
-                        let full = format!("{prefix}.{suffix}");
-                        env.add_alias(last_segment(&full), &full);
+                        full_buf.clear();
+                        full_buf.push_str(&prefix);
+                        full_buf.push('.');
+                        full_buf.extend(
+                            schemas::node_text(elem, source)
+                                .chars()
+                                .filter(|ch| !ch.is_whitespace()),
+                        );
+                        env.add_alias(last_segment(&full_buf), &full_buf);
                     }
                 }
             }
@@ -259,10 +330,17 @@ pub(in super::super) fn collect_qualified_names(
     source: ExSourceText<'_>,
     source_len: Offset,
     tables: &ExGrammarTables,
-) -> HashMap<ExSpanKey, ExQualifiedText> {
+) -> FxHashMap<ExSpanKey, ExQualifiedText> {
     let mut env = AliasEnv::new();
-    let mut out = HashMap::new();
-    walk_qualify(tree.root_node(), source, source_len, tables, &mut env, &mut out);
+    let mut out = FxHashMap::with_hasher(FxBuildHasher);
+    walk_qualify(
+        tree.root_node(),
+        source,
+        source_len,
+        tables,
+        &mut env,
+        &mut out,
+    );
     out
 }
 
@@ -287,19 +365,41 @@ fn resolve_dot(
     let right_text = schemas::node_text(right, source);
     match left.kind() {
         "alias" | "dot" | "identifier" => {
-            let mod_name = resolve_module_expr(left, source, tables, env);
+            let mut mod_name = resolve_module_expr(left, source, tables, env);
             if mod_name.is_empty() {
                 String::new()
             } else {
-                format!("{mod_name}.{right_text}")
+                mod_name.reserve(1_usize.saturating_add(right_text.len()));
+                mod_name.push('.');
+                mod_name.push_str(right_text);
+                mod_name
             }
         }
         "atom" => {
             let mod_atom = schemas::node_text(left, source);
-            format!("{mod_atom}.{right_text}")
+            join_dot(mod_atom, right_text)
         }
         _ => String::new(),
     }
+}
+
+/// Closed result of finding the first named child matching a grammar kind.
+enum NamedChildMatch<'ast> {
+    /// Matching child node.
+    Found(TsNode<'ast>),
+    /// No child matched.
+    Absent,
+}
+
+/// Locate the first direct named child of `node` whose kind equals `kind`.
+fn find_named_child<'ast>(node: TsNode<'ast>, kind: &str) -> NamedChildMatch<'ast> {
+    let mut cursor = node.walk();
+    for child in node.named_children(&mut cursor) {
+        if child.kind() == kind {
+            return NamedChildMatch::Found(child);
+        }
+    }
+    NamedChildMatch::Absent
 }
 
 /// Collect top-level `def`/`defp`/`defmacro`/`defmacrop` names in a `do_block` to shadow `Kernel`.
@@ -327,10 +427,7 @@ fn hoist_module_defs(
         {
             continue;
         }
-        let mut arg_cur = stmt.walk();
-        if let Some(args) = stmt
-            .named_children(&mut arg_cur)
-            .find(|child| child.kind() == "arguments")
+        if let NamedChildMatch::Found(args) = find_named_child(stmt, "arguments")
             && let Some(first) = args.named_child(0_u32)
         {
             let head = if first.kind() == "binary_operator" {
@@ -360,7 +457,7 @@ fn walk_qualify(
     source_len: Offset,
     tables: &ExGrammarTables,
     env: &mut AliasEnv,
-    out: &mut HashMap<ExSpanKey, ExQualifiedText>,
+    out: &mut FxHashMap<ExSpanKey, ExQualifiedText>,
 ) {
     let kind = node.kind();
     let span = ExSpanKey::from(schemas::node_span(node, source_len));
@@ -400,7 +497,7 @@ fn walk_qualify(
                     if env.is_local(callee) == Flag::Lowered
                         && KERNEL_EXPORTS.binary_search(&callee).is_ok()
                     {
-                        let resolved = format!("{KERNEL_MODULE}.{callee}");
+                        let resolved = join_dot(KERNEL_MODULE, callee);
                         drop(out.insert(span, ExQualifiedText(resolved.into_boxed_str())));
                     }
                     if matches!(callee, "defmodule" | "defprotocol" | "defimpl") {
@@ -427,13 +524,16 @@ fn walk_qualify(
             && env.is_local(name) == Flag::Lowered
             && KERNEL_EXPORTS.binary_search(&name).is_ok()
         {
-            let resolved = format!("{KERNEL_MODULE}.{name}");
+            let resolved = join_dot(KERNEL_MODULE, name);
             drop(out.insert(span, ExQualifiedText(resolved.into_boxed_str())));
         }
         return;
     }
 
-    let scoped = matches!(kind, "do_block" | "stab_clause" | "else_block" | "rescue_block");
+    let scoped = matches!(
+        kind,
+        "do_block" | "stab_clause" | "else_block" | "rescue_block"
+    );
     if scoped {
         env.push_frame();
     }
@@ -450,27 +550,23 @@ fn walk_module_call(
     source_len: Offset,
     tables: &ExGrammarTables,
     env: &mut AliasEnv,
-    out: &mut HashMap<ExSpanKey, ExQualifiedText>,
+    out: &mut FxHashMap<ExSpanKey, ExQualifiedText>,
 ) {
     let mut mod_pushed = Flag::Lowered;
-    let mut cursor = node.walk();
-    for child in node.named_children(&mut cursor) {
-        if child.kind() == "arguments"
-            && let Some(first) = child.named_child(0_u32)
-            && first.kind() == "alias"
-        {
-            let name_clean: String = schemas::node_text(first, source)
-                .chars()
-                .filter(|ch| !ch.is_whitespace())
-                .collect();
-            let full = match env.current_module() {
-                ModuleName::Present(parent) => format!("{parent}.{name_clean}"),
-                ModuleName::Absent => name_clean,
-            };
-            env.module_stack.push(full.into_boxed_str());
-            mod_pushed = Flag::Raised;
-            break;
-        }
+    if let NamedChildMatch::Found(args) = find_named_child(node, "arguments")
+        && let Some(first) = args.named_child(0_u32)
+        && first.kind() == "alias"
+    {
+        let name_clean: String = schemas::node_text(first, source)
+            .chars()
+            .filter(|ch| !ch.is_whitespace())
+            .collect();
+        let full = match env.current_module() {
+            ModuleName::Present(parent) => join_dot(parent, &name_clean),
+            ModuleName::Absent => name_clean,
+        };
+        env.module_stack.push(full.into_boxed_str());
+        mod_pushed = Flag::Raised;
     }
     env.push_frame();
     let mut do_cur = node.walk();
@@ -493,7 +589,7 @@ fn walk_children(
     source_len: Offset,
     tables: &ExGrammarTables,
     env: &mut AliasEnv,
-    out: &mut HashMap<ExSpanKey, ExQualifiedText>,
+    out: &mut FxHashMap<ExSpanKey, ExQualifiedText>,
 ) {
     let mut cursor = node.walk();
     if cursor.goto_first_child() {

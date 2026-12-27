@@ -1,4 +1,10 @@
 //! Replay and synthetic growth workloads for `walk`.
+
+mod binding;
+
+pub(crate) use binding::bind;
+use binding::visit_batch_reader;
+
 use crate::author_fixture;
 use crate::language_capture::LanguageFixture;
 use crate::numbered_fake::{BatchScratch, BatchWalkFactory, LayerObservation};
@@ -11,7 +17,7 @@ use ryo_language::connection::concepts::fillers::interface::FillersServicePort a
 use ryo_language::walk::concepts::walk_factory::interface::WalkFactoryServicePort as _;
 
 use ryo_language::connection::concepts::typed_reader::interface::{
-    ConsumeServicePort, TypedReaderServicePort, VisitServicePort as _,
+    ConsumeServicePort, TypedReaderServicePort,
 };
 use ryo_language::connection::concepts::walk_engine::interface::NumberedReaderServicePort;
 use ryo_language::walk::concepts::numbered::interface::NumberedServicePort;
@@ -132,7 +138,7 @@ impl<
                     let shape = store.prepare(&numbered_fake::token_link_shape());
                     let demand = Demand::Columns(ColumnSet(Box::new([ColumnNumber::from(0_u32)])));
                     let mut reader = walk.open_typed();
-                    let mut symbols = Symbols::default();
+                    let mut symbols = Symbols::empty();
                     let mut consumer = StoreWalkConsumer {
                         store: &mut store,
                         shape: &shape,
@@ -265,7 +271,7 @@ pub(crate) fn visit_batch(bencher: Bencher<'_, '_>, count: u32) {
     let demand = Demand::Columns(ColumnSet(Box::new([ColumnNumber::from(0_u32)])));
     let mut boxed_reader = walk.open();
     if let Some((first_path, first_source)) = inputs.first() {
-        let mut probe_symbols = Symbols::default();
+        let mut probe_symbols = Symbols::empty();
         let mut observed = NumberedObservation::default();
         let probe_req = WalkRequest {
             path: SourcePath::from(first_path.as_str()),
@@ -298,7 +304,7 @@ pub(crate) fn visit_batch(bencher: Bencher<'_, '_>, count: u32) {
     }
     NumberedReaderServicePort::release_tree(&mut boxed_reader);
     let mut reader = walk.open_typed();
-    let mut symbols = Symbols::default();
+    let mut symbols = Symbols::empty();
 
     bencher.bench_local(|| {
         let mut consumer = StoreWalkConsumer {
@@ -532,7 +538,7 @@ impl<W: NumberedServicePort> SingleVisit<W> {
                 path,
                 source,
 
-                symbols: Symbols::default(),
+                symbols: Symbols::empty(),
                 observed,
             },
             expected: (notes, elements),
@@ -703,7 +709,7 @@ impl<const REGISTER: bool, D: Dictionaries<Instruments = ComponentKit>, T: FileT
         crate::visit_fixture::visit(
             &mut walk.open_typed(),
             visit,
-            &mut Symbols::default(),
+            &mut Symbols::empty(),
             &mut observed,
         )
         .map_err(|error| ReplayError::new(error.to_string()))?;
@@ -739,48 +745,4 @@ impl<const REGISTER: bool, D: Dictionaries<Instruments = ComponentKit>, T: FileT
             );
         }
     }
-}
-
-impl Counterexample<WalkReplay> for WalkObserved {
-    fn change(&mut self) -> Result<(), ReplayError> {
-        Counterexample::<WalkReplay>::change(&mut self.token_words)
-    }
-}
-
-/// Bind a batch consumer before replaying its file request.
-fn visit_batch_reader<R, C>(
-    reader: &mut R,
-    req: VisitRequest<'_>,
-    symbols: &mut Symbols,
-    consumer: &mut C,
-) -> Result<(), WalkError>
-where
-    R: NumberedReaderServicePort,
-    C: NumberedConsumer,
-{
-    R::Session::from((reader, consumer)).visit(req, symbols)
-}
-/// Bind one recorded worker to its replay driver.
-pub(crate) fn bind<I>(
-    kit: I,
-    workers: BatchWalkFactory<I>,
-) -> Result<impl NumberedServicePort, FixedNamesError>
-where
-    I: Instruments,
-{
-    let token_kit = kit.clone();
-    let cells = ryo_relations::cells::factory::new(kit.clone());
-    crate::numbering::new(
-        workers.with_cells(cells.clone()),
-        crate::fixture_symbols::new(kit.clone()),
-        move || {
-            ryo_language::author::concepts::token_words::factory::new(
-                author_fixture::table(),
-                token_kit,
-            )
-        },
-        kit.clone(),
-        crate::fixture_trees::new(kit),
-        cells,
-    )
 }

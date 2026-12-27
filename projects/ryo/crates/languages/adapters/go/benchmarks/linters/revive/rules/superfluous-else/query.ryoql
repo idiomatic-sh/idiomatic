@@ -1,6 +1,8 @@
 pattern fatal-call = "expression-statement" {
     has "call-expression" {
-        function: f: "selector-expression" where f.qualified_name in [
+        function: f: "selector-expression" {
+            field: fld: "field-identifier" where fld.text in ["Exit", "Fatal", "Fatalf", "Fatalln"]
+        } where f.qualified_name in [
             "os.Exit", "log.Fatal", "log.Fatalf", "log.Fatalln"
         ]
     }

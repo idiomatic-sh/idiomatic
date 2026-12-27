@@ -1,24 +1,25 @@
 match ref_m: member {
     name: k: string,
     parent object {
-        has sib: member where sib.static_name != "$ref",
-        ancestor root_obj: object {
-            has ver: member {
-                value: v: string
+        exists has sib: member where sib.static_name != "$ref",
+        exists ancestor root_obj: object {
+            parent "json-text",
+            exists has ver: member {
+                value: v: string where v.static_name matches "^3\.0\."
             } where ver.static_name = "openapi"
-        } where root_obj.qualified_name = ""
+        }
     }
-} where ref_m.static_name = "$ref"
-  and v.string_decoded starts_with "3.0.";
+} where ref_m.static_name = "$ref";
 emit k;
 
 match ref_m: member {
     name: k: string,
     parent object {
-        has sib: member where sib.static_name != "$ref",
-        ancestor root_obj: object {
-            has ver: member where ver.static_name = "swagger"
-        } where root_obj.qualified_name = ""
+        exists has sib: member where sib.static_name != "$ref",
+        exists ancestor root_obj: object {
+            parent "json-text",
+            exists has ver: member where ver.static_name = "swagger"
+        }
     }
 } where ref_m.static_name = "$ref";
 emit k;

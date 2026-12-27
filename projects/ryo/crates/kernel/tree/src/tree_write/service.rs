@@ -1,8 +1,8 @@
 //! Publish the final grammar summary from the ordered posting index.
 use super::interface::TreeWriteServicePort;
 use crate::tree_read::types::{
-    FileColumns, FileTreePoint, KindBits, MaskWord, Presence, SpanBits, SpanBounds, SpanValidity,
-    TokenDemand, TokenState,
+    CachedSpanBits, FileColumns, FileTreePoint, KindBits, MaskWord, Presence, SpanBits, SpanBounds,
+    SpanValidity, TokenDemand, TokenState,
 };
 use instrumentation::Instruments;
 use ryo_table::table::types::Count;
@@ -19,22 +19,24 @@ impl<I: Instruments> TreeWriteService<I> {
     }
 }
 impl<I: Instruments> TreeWriteServicePort for TreeWriteService<I> {
-    fn begin(&self, columns: &mut FileColumns, demand: TokenDemand, source_length: Count) {
-        columns.demand = demand;
+    fn begin_nodes_only(&self, columns: &mut FileColumns, source_length: Count) {
+        columns.demand = TokenDemand::NodesOnly;
         columns.source_length = source_length;
-        columns.tokens = match demand {
-            TokenDemand::NodesOnly => TokenState::Deferred,
-            TokenDemand::WithTokens => TokenState::Materialized,
-        };
+        columns.tokens = TokenState::Deferred;
+    }
+    fn begin_with_tokens(&self, columns: &mut FileColumns, source_length: Count) {
+        columns.demand = TokenDemand::WithTokens;
+        columns.source_length = source_length;
+        columns.tokens = TokenState::Materialized;
     }
     fn present(&self, columns: &mut FileColumns, kinds: Count) {
         let publish = || {
-            let mut invalid = SpanBits::default();
+            let mut invalid = SpanBits::ZERO;
             for bounds in &mut columns.bounds {
-                bounds.invalid = SpanBits::from((&*bounds, columns.source_length));
+                bounds.invalid = span_bits_from_bounds(bounds, columns.source_length);
                 invalid.0 |= bounds.invalid.0;
             }
-            columns.invalid = Some(invalid);
+            columns.invalid = CachedSpanBits::Computed(invalid);
             let width = usize::from(kinds).max(
                 columns
                     .topology
@@ -45,7 +47,7 @@ impl<I: Instruments> TreeWriteServicePort for TreeWriteService<I> {
             );
             let present = &mut columns.present.0;
             present.clear();
-            present.resize(width.div_ceil(64_usize), MaskWord::default());
+            present.resize(width.div_ceil(64_usize), MaskWord::ZERO);
             for (kind_code, bounds) in columns
                 .topology
                 .by_kind
@@ -66,34 +68,60 @@ impl<I: Instruments> TreeWriteServicePort for TreeWriteService<I> {
     }
 }
 
+/// Compute the four fault bits for one kind's recorded bounds at a consuming source length.
+fn span_bits_from_bounds(bounds: &SpanBounds, length: Count) -> SpanBits {
+    let bytes = u64::try_from(usize::from(length)).unwrap_or(u64::MAX);
+    SpanBits(
+        u8::from(bounds.own_text > bytes)
+            | (u8::from(bounds.whole_text > bytes) << 1)
+            | (u8::from(bounds.own_places > bytes) << 2)
+            | (u8::from(bounds.whole_places > bytes) << 3),
+    )
+}
+
+/// Decode span validity flags for own or whole tree extent.
+fn span_validity_from_bits(SpanBits(flags): SpanBits, own: Presence) -> SpanValidity {
+    let mask = match own {
+        Presence::Present => 1,
+        Presence::Absent => 2,
+    };
+    SpanValidity {
+        invalid_text: if flags & mask == 0 {
+            Presence::Absent
+        } else {
+            Presence::Present
+        },
+        invalid_places: if flags & (mask << 2) == 0 {
+            Presence::Absent
+        } else {
+            Presence::Present
+        },
+    }
+}
+
 impl From<(&FileColumns, KindBits, Count)> for SpanBits {
     fn from((columns, kind, length): (&FileColumns, KindBits, Count)) -> Self {
         let Some(bounds) = columns.bounds.get(usize::from(u16::from(kind))) else {
-            return Self::default();
+            return Self::ZERO;
         };
-        if length == columns.source_length && columns.invalid.is_some() {
+        if length == columns.source_length && matches!(columns.invalid, CachedSpanBits::Computed(_))
+        {
             return bounds.invalid;
         }
         // Classification can precede publication and replays can lend a shorter slice.
-        Self::from((bounds, length))
+        span_bits_from_bounds(bounds, length)
     }
 }
 
 impl From<(&SpanBounds, Count)> for SpanBits {
     fn from((bounds, length): (&SpanBounds, Count)) -> Self {
-        let bytes = u64::try_from(usize::from(length)).unwrap_or(u64::MAX);
-        Self(
-            u8::from(bounds.own_text > bytes)
-                | (u8::from(bounds.whole_text > bytes) << 1)
-                | (u8::from(bounds.own_places > bytes) << 2)
-                | (u8::from(bounds.whole_places > bytes) << 3),
-        )
+        span_bits_from_bounds(bounds, length)
     }
 }
 
 impl From<(&FileColumns, KindBits, Count, Presence)> for SpanValidity {
     fn from((columns, kind, length, own): (&FileColumns, KindBits, Count, Presence)) -> Self {
-        Self::from((SpanBits::from((columns, kind, length)), own))
+        span_validity_from_bits(SpanBits::from((columns, kind, length)), own)
     }
 }
 
@@ -101,38 +129,20 @@ impl From<(&FileColumns, KindBits, Count, Presence)> for SpanValidity {
 impl From<(&FileColumns, Count, Presence)> for SpanValidity {
     fn from((columns, length, own): (&FileColumns, Count, Presence)) -> Self {
         let flags = if length == columns.source_length
-            && let Some(flags) = columns.invalid
+            && let CachedSpanBits::Computed(flags) = columns.invalid
         {
             flags
         } else {
-            SpanBits(
-                columns
-                    .bounds
-                    .iter()
-                    .fold(0, |bits, bounds| bits | SpanBits::from((bounds, length)).0),
-            )
+            SpanBits(columns.bounds.iter().fold(0, |bits, bounds| {
+                bits | span_bits_from_bounds(bounds, length).0
+            }))
         };
-        Self::from((flags, own))
+        span_validity_from_bits(flags, own)
     }
 }
 
 impl From<(SpanBits, Presence)> for SpanValidity {
-    fn from((SpanBits(flags), own): (SpanBits, Presence)) -> Self {
-        let mask = match own {
-            Presence::Present => 1,
-            Presence::Absent => 2,
-        };
-        Self {
-            invalid_text: if flags & mask == 0 {
-                Presence::Absent
-            } else {
-                Presence::Present
-            },
-            invalid_places: if flags & (mask << 2) == 0 {
-                Presence::Absent
-            } else {
-                Presence::Present
-            },
-        }
+    fn from((bits, own): (SpanBits, Presence)) -> Self {
+        span_validity_from_bits(bits, own)
     }
 }

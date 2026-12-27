@@ -23,7 +23,12 @@ impl<I: Instruments> FieldsService<I> {
 impl<I: Instruments> FieldsServicePort for FieldsService<I> {
     fn names(&self) -> FieldNames {
         self.instruments.measure(
-            concat!(module_path!(), stringify!(::), stringify!(FieldsService.names)).into(),
+            concat!(
+                module_path!(),
+                stringify!(::),
+                stringify!(FieldsService.names)
+            )
+            .into(),
             || {
                 FieldNames(
                     Field::iter()

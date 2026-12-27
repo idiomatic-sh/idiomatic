@@ -1,11 +1,25 @@
-match op: member {
-    name: k: string,
-    value: object {
-        not exists has tm: member {
-            value: array {
-                has string
+const HTTP_METHODS = ["get", "put", "post", "delete", "options", "head", "patch", "trace"];
+
+match "json-text" {
+    has object {
+        has pm: member {
+            value: object {
+                has member {
+                    value: object {
+                        has op: member {
+                            name: k: string,
+                            value: object {
+                                not exists has tm: member {
+                                    value: array {
+                                        has string
+                                    }
+                                } where tm.static_name = "tags"
+                            }
+                        } where op.static_name in @HTTP_METHODS
+                    }
+                }
             }
-        } where tm.static_name = "tags"
+        } where pm.static_name = "paths"
     }
-} where op.qualified_name matches "^/paths/[^/]+/(get|put|post|delete|options|head|patch|trace)$";
+};
 emit k;

@@ -1,0 +1,596 @@
+//! Round 3 adversarial regression tests for Python eager class-body qualification invalidation,
+//! source-side equal-span semantic identity, cached wide child locate, and exact whitespace masks.
+
+use super::super::super::super::factory;
+use crate::domain::extras::types::Extra;
+use crate::domain::nodes::types::Node;
+use crate::domain::syntax::types::{self as syntax_types, Kind};
+use crate::fixtures::contract::QuietKit;
+use crate::outbound::syntax_tree::interface::SyntaxTreeOutboundPort;
+use crate::settings::Settings;
+use ryo_language::author::types::ByteSlice;
+use ryo_language::connection::errors::WalkError;
+use ryo_language::walk::concepts::syntax_stream::schema::{BindingAccess, SyntaxValue};
+use ryo_language::walk::concepts::syntax_tree::interface::SyntaxTreeServicePort;
+use ryo_language::walk::concepts::syntax_tree::schema::{
+    KindMask, NodeLookup, SemanticEdge, TokenSelection,
+};
+use ryo_language::walk::concepts::syntax_tree_provider::interface::SyntaxTreeSessionServicePort as _;
+use ryo_language::walk::concepts::tree_consumer::interface::{
+    TreeConsumerServicePort, TreeWalkServicePort,
+};
+use ryo_language::{ByteSpan, Flag, NameText, SyntaxAcceptance, SyntaxProperty};
+use std::fmt::Write as _;
+
+fn open_tree<P, C>(
+    adapter: &P,
+    consumer: &mut C,
+    storage: &mut P::Storage,
+    file: &str,
+    source: &[u8],
+) -> Result<SyntaxAcceptance, WalkError>
+where
+    P: SyntaxTreeOutboundPort,
+    C: TreeConsumerServicePort,
+{
+    let mut session = P::Session::from((adapter, consumer, storage));
+    session.open_tree(NameText::from(file), ByteSlice::from(source))
+}
+
+fn open_with<C>(consumer: &mut C, file: &str, source: &[u8]) -> Result<SyntaxAcceptance, WalkError>
+where
+    C: TreeConsumerServicePort,
+{
+    let nodes = crate::domain::node::factory::new(QuietKit);
+    let adapter = factory::new(Settings::latest(), QuietKit, nodes);
+    let mut storage = adapter.storage();
+    open_tree(&adapter, consumer, &mut storage, file, source)
+}
+
+/// Collect `QualifiedName` values for every `Name` matching `target` in preorder.
+struct QualCollector {
+    target: &'static str,
+    values: Vec<SyntaxValue>,
+}
+
+struct QualWalk<'a, T>(&'a mut QualCollector, &'a T);
+
+impl<'a, T> From<(&'a mut QualCollector, &'a T)> for QualWalk<'a, T> {
+    fn from((consumer, tree): (&'a mut QualCollector, &'a T)) -> Self {
+        Self(consumer, tree)
+    }
+}
+
+impl TreeConsumerServicePort for QualCollector {
+    fn finish_unreported(&mut self) {}
+    fn syntax_diagnostic(&mut self, _span: ByteSpan) {}
+    type Walk<'a, T: SyntaxTreeServicePort + 'a>
+        = QualWalk<'a, T>
+    where
+        Self: 'a;
+}
+
+impl<T: SyntaxTreeServicePort> TreeWalkServicePort for QualWalk<'_, T> {
+    fn run(&mut self) -> Result<(), WalkError> {
+        let name_kind = syntax_types::kind_bits(Kind::Node(Node::Name));
+        let mut stack = vec![self.1.root()];
+        let mut kids = Vec::new();
+        while let Some(node) = stack.pop() {
+            if self.1.node(node).kind == name_kind
+                && self.1.fact(node, SyntaxProperty::StaticName)?
+                    == SyntaxValue::Text(self.0.target.into())
+            {
+                self.0
+                    .values
+                    .push(self.1.fact(node, SyntaxProperty::QualifiedName)?);
+            }
+            kids.clear();
+            self.1.children(node, &mut kids);
+            for &ch in kids.iter().rev() {
+                stack.push(ch);
+            }
+        }
+        Ok(())
+    }
+}
+
+struct EqualSpanConsumer {
+    checked_fn: bool,
+    checked_call: bool,
+}
+struct EqualSpanWalk<'a, T>(&'a mut EqualSpanConsumer, &'a T);
+
+impl<'a, T> From<(&'a mut EqualSpanConsumer, &'a T)> for EqualSpanWalk<'a, T> {
+    fn from((consumer, tree): (&'a mut EqualSpanConsumer, &'a T)) -> Self {
+        Self(consumer, tree)
+    }
+}
+
+impl TreeConsumerServicePort for EqualSpanConsumer {
+    fn finish_unreported(&mut self) {}
+    fn syntax_diagnostic(&mut self, _span: ByteSpan) {}
+    type Walk<'a, T: SyntaxTreeServicePort + 'a>
+        = EqualSpanWalk<'a, T>
+    where
+        Self: 'a;
+}
+
+impl<T: SyntaxTreeServicePort> TreeWalkServicePort for EqualSpanWalk<'_, T> {
+    fn run(&mut self) -> Result<(), WalkError> {
+        let root = self.1.root();
+        let mod_kind = syntax_types::kind_bits(Kind::Node(Node::Module));
+        let fn_kind = syntax_types::kind_bits(Kind::Node(Node::FunctionDef));
+        let name_kind = syntax_types::kind_bits(Kind::Node(Node::Name));
+        assert_eq!(self.1.node(root).kind, mod_kind);
+
+        let mut ancs = Vec::new();
+        assert_eq!(
+            self.1.has_semantic_edge(root, SemanticEdge::Declaration),
+            Flag::Lowered,
+            "ModModule must NEVER inherit equal-span StmtFunctionDef Declaration edge"
+        );
+        assert!(matches!(
+            self.1
+                .semantic_edge_with_ancestors(root, SemanticEdge::Declaration, &mut ancs),
+            NodeLookup::Absent
+        ));
+        assert_eq!(
+            self.1.has_semantic_edge(root, SemanticEdge::Shadowed),
+            Flag::Lowered
+        );
+        assert_eq!(
+            self.1.fact(root, SyntaxProperty::BindingKind)?,
+            SyntaxValue::Absent
+        );
+        assert_eq!(
+            self.1.fact(root, SyntaxProperty::BindingAccess)?,
+            SyntaxValue::Absent
+        );
+        assert_eq!(
+            self.1.fact(root, SyntaxProperty::BindingId)?,
+            SyntaxValue::Absent
+        );
+
+        let mut stack = vec![root];
+        let mut kids = Vec::new();
+        while let Some(node) = stack.pop() {
+            let kind = self.1.node(node).kind;
+            if kind == fn_kind {
+                assert_eq!(self.1.node(node).span, self.1.node(root).span);
+                assert_eq!(
+                    self.1.fact(node, SyntaxProperty::BindingKind)?,
+                    SyntaxValue::Text("function".into())
+                );
+                assert_eq!(
+                    self.1.fact(node, SyntaxProperty::BindingAccess)?,
+                    SyntaxValue::BindingAccess(BindingAccess::Declaration)
+                );
+                self.0.checked_fn = true;
+            } else if kind == name_kind {
+                ancs.clear();
+                let NodeLookup::Found(decl) =
+                    self.1
+                        .semantic_edge_with_ancestors(node, SemanticEdge::Declaration, &mut ancs)
+                else {
+                    panic!("expected recursive call f() to resolve to StmtFunctionDef");
+                };
+                assert_eq!(self.1.node(decl).kind, fn_kind);
+                assert_eq!(ancs.len(), 1);
+                assert_eq!(self.1.node(ancs[0]).kind, mod_kind);
+                self.0.checked_call = true;
+            } else {
+                // Other AST nodes do not carry declaration assertions here.
+            }
+            kids.clear();
+            self.1.children(node, &mut kids);
+            for &ch in kids.iter().rev() {
+                stack.push(ch);
+            }
+        }
+        Ok(())
+    }
+}
+
+struct BareExprConsumer(bool);
+struct BareExprWalk<'a, T>(&'a mut BareExprConsumer, &'a T);
+
+impl<'a, T> From<(&'a mut BareExprConsumer, &'a T)> for BareExprWalk<'a, T> {
+    fn from((consumer, tree): (&'a mut BareExprConsumer, &'a T)) -> Self {
+        Self(consumer, tree)
+    }
+}
+
+impl TreeConsumerServicePort for BareExprConsumer {
+    fn finish_unreported(&mut self) {}
+    fn syntax_diagnostic(&mut self, _span: ByteSpan) {}
+    type Walk<'a, T: SyntaxTreeServicePort + 'a>
+        = BareExprWalk<'a, T>
+    where
+        Self: 'a;
+}
+
+impl<T: SyntaxTreeServicePort> TreeWalkServicePort for BareExprWalk<'_, T> {
+    fn run(&mut self) -> Result<(), WalkError> {
+        let root = self.1.root();
+        let expr_kind = syntax_types::kind_bits(Kind::Node(Node::Expr));
+        let name_kind = syntax_types::kind_bits(Kind::Node(Node::Name));
+        assert_eq!(
+            self.1.fact(root, SyntaxProperty::BindingAccess)?,
+            SyntaxValue::Absent
+        );
+        let mut kids = Vec::new();
+        self.1.children(root, &mut kids);
+        let stmt = kids[0];
+        assert_eq!(self.1.node(stmt).kind, expr_kind);
+        assert_eq!(
+            self.1.fact(stmt, SyntaxProperty::BindingAccess)?,
+            SyntaxValue::Absent
+        );
+        kids.clear();
+        self.1.children(stmt, &mut kids);
+        let name = kids[0];
+        assert_eq!(self.1.node(name).kind, name_kind);
+        assert_eq!(
+            self.1.fact(name, SyntaxProperty::BindingAccess)?,
+            SyntaxValue::BindingAccess(BindingAccess::Read)
+        );
+        self.0.0 = true;
+        Ok(())
+    }
+}
+
+struct WideLocateConsumer(usize);
+struct WideLocateWalk<'a, T>(&'a mut WideLocateConsumer, &'a T);
+
+impl<'a, T> From<(&'a mut WideLocateConsumer, &'a T)> for WideLocateWalk<'a, T> {
+    fn from((consumer, tree): (&'a mut WideLocateConsumer, &'a T)) -> Self {
+        Self(consumer, tree)
+    }
+}
+
+impl TreeConsumerServicePort for WideLocateConsumer {
+    fn finish_unreported(&mut self) {}
+    fn syntax_diagnostic(&mut self, _span: ByteSpan) {}
+    type Walk<'a, T: SyntaxTreeServicePort + 'a>
+        = WideLocateWalk<'a, T>
+    where
+        Self: 'a;
+}
+
+impl<T: SyntaxTreeServicePort> TreeWalkServicePort for WideLocateWalk<'_, T> {
+    fn run(&mut self) -> Result<(), WalkError> {
+        let name_kind = syntax_types::kind_bits(Kind::Node(Node::Name));
+        let fn_kind = syntax_types::kind_bits(Kind::Node(Node::FunctionDef));
+        let mut stack = vec![self.1.root()];
+        let mut kids = Vec::new();
+        let mut ancs = Vec::new();
+        while let Some(node) = stack.pop() {
+            if self.1.node(node).kind == name_kind {
+                ancs.clear();
+                let NodeLookup::Found(decl) =
+                    self.1
+                        .semantic_edge_with_ancestors(node, SemanticEdge::Declaration, &mut ancs)
+                else {
+                    panic!("missing declaration in wide module");
+                };
+                assert_eq!(self.1.node(decl).kind, fn_kind);
+                assert_eq!(ancs.len(), 1);
+                self.0.0 += 1;
+            }
+            kids.clear();
+            self.1.children(node, &mut kids);
+            for &ch in kids.iter().rev() {
+                stack.push(ch);
+            }
+        }
+        Ok(())
+    }
+}
+
+struct MaskConsumer {
+    present: KindMask,
+    adjacent: KindMask,
+}
+struct MaskWalk<'a, T>(&'a mut MaskConsumer, &'a T);
+
+impl<'a, T> From<(&'a mut MaskConsumer, &'a T)> for MaskWalk<'a, T> {
+    fn from((consumer, tree): (&'a mut MaskConsumer, &'a T)) -> Self {
+        Self(consumer, tree)
+    }
+}
+
+impl TreeConsumerServicePort for MaskConsumer {
+    fn finish_unreported(&mut self) {}
+    fn syntax_diagnostic(&mut self, _span: ByteSpan) {}
+    type Walk<'a, T: SyntaxTreeServicePort + 'a>
+        = MaskWalk<'a, T>
+    where
+        Self: 'a;
+}
+
+impl<T: SyntaxTreeServicePort> TreeWalkServicePort for MaskWalk<'_, T> {
+    fn run(&mut self) -> Result<(), WalkError> {
+        let mut file_toks = Vec::new();
+        self.1.file_tokens(TokenSelection::All, &mut file_toks);
+        let mut actual = KindMask::EMPTY;
+        for tok in &file_toks {
+            actual.extend([tok.kind]);
+        }
+        let masks = self.1.token_kind_masks();
+        let present = masks.present;
+        assert_eq!(
+            present, actual,
+            "present_token_mask must match exact union of file_tokens(All)"
+        );
+        self.0.present = present;
+        self.0.adjacent = masks.adjacent;
+        Ok(())
+    }
+}
+
+fn collect_pi_qnames(file: &str, src: &str) -> Vec<SyntaxValue> {
+    let mut collector = QualCollector {
+        target: "pi",
+        values: Vec::new(),
+    };
+    assert_eq!(
+        open_with(&mut collector, file, src.as_bytes()),
+        Ok(SyntaxAcceptance::Accepted)
+    );
+    collector.values
+}
+
+/// Verify R2-P0-17: eager class-body `global`/`nonlocal`, nested classes, branch merges,
+/// and deferred function bodies.
+pub(super) fn run_round3_eager_class_and_scope_invalidation() {
+    let class_aug = concat!(
+        "from math import pi\n",
+        "class C:\n",
+        "    global pi\n",
+        "    pi += 1\n",
+        "print(pi)\n",
+    );
+    assert_eq!(
+        collect_pi_qnames("class_aug.py", class_aug),
+        vec![SyntaxValue::Absent, SyntaxValue::Absent]
+    );
+
+    let class_assign = concat!(
+        "from math import pi\n",
+        "class C:\n",
+        "    global pi\n",
+        "    pi = 1\n",
+        "print(pi)\n",
+    );
+    assert_eq!(
+        collect_pi_qnames("class_assign.py", class_assign),
+        vec![SyntaxValue::Absent, SyntaxValue::Absent]
+    );
+
+    let nested_class = concat!(
+        "from math import pi\n",
+        "class Outer:\n",
+        "    class Inner:\n",
+        "        global pi\n",
+        "        pi += 1\n",
+        "print(pi)\n",
+    );
+    assert_eq!(
+        collect_pi_qnames("nested_class.py", nested_class),
+        vec![SyntaxValue::Absent, SyntaxValue::Absent]
+    );
+
+    let nonlocal_class = concat!(
+        "def outer():\n",
+        "    from math import pi\n",
+        "    class C:\n",
+        "        nonlocal pi\n",
+        "        pi += 1\n",
+        "    return pi\n",
+    );
+    assert_eq!(
+        collect_pi_qnames("nonlocal_class.py", nonlocal_class),
+        vec![SyntaxValue::Absent, SyntaxValue::Absent]
+    );
+
+    let branch_class = concat!(
+        "from math import pi\n",
+        "if cond:\n",
+        "    class C:\n",
+        "        global pi\n",
+        "        pi += 1\n",
+        "print(pi)\n",
+    );
+    assert_eq!(
+        collect_pi_qnames("branch_class.py", branch_class),
+        vec![SyntaxValue::Absent, SyntaxValue::Absent]
+    );
+
+    let deferred_fn_with_class = concat!(
+        "from math import pi\n",
+        "def f():\n",
+        "    global pi\n",
+        "    class C:\n",
+        "        global pi\n",
+        "        pi += 1\n",
+        "    return pi\n",
+        "print(pi)\n",
+    );
+    assert_eq!(
+        collect_pi_qnames("deferred_fn_class.py", deferred_fn_with_class),
+        vec![
+            SyntaxValue::Absent,
+            SyntaxValue::Absent,
+            SyntaxValue::Text("math.pi".into()),
+        ]
+    );
+
+    let deferred_siblings = concat!(
+        "from math import pi\n",
+        "def f():\n",
+        "    global pi\n",
+        "    pi += 1\n",
+        "    return pi\n",
+        "def g():\n",
+        "    return pi\n",
+        "print(pi)\n",
+    );
+    assert_eq!(
+        collect_pi_qnames("deferred_siblings.py", deferred_siblings),
+        vec![
+            SyntaxValue::Absent,
+            SyntaxValue::Absent,
+            SyntaxValue::Text("math.pi".into()),
+            SyntaxValue::Text("math.pi".into()),
+        ]
+    );
+}
+
+/// Verify R2-P0-18: source-side semantic edges never collide across equal-span wrappers,
+/// and wide-module locate uses cached children cleanly.
+pub(super) fn run_round3_source_edge_identity_and_wide_locate() {
+    let mut eq_consumer = EqualSpanConsumer {
+        checked_fn: false,
+        checked_call: false,
+    };
+    assert_eq!(
+        open_with(&mut eq_consumer, "eq_no_nl.py", b"def f(): return f()"),
+        Ok(SyntaxAcceptance::Accepted)
+    );
+    assert!(eq_consumer.checked_fn && eq_consumer.checked_call);
+
+    let mut bare_consumer = BareExprConsumer(false);
+    assert_eq!(
+        open_with(&mut bare_consumer, "bare.py", b"x"),
+        Ok(SyntaxAcceptance::Accepted)
+    );
+    assert!(bare_consumer.0);
+
+    let mut wide = String::new();
+    for idx in 0..300_usize {
+        writeln!(wide, "def fn_{idx}(): return {idx}").expect("format fn");
+    }
+    for idx in 0..300_usize {
+        writeln!(wide, "fn_{idx}()").expect("format call");
+    }
+    let mut wide_consumer = WideLocateConsumer(0);
+    assert_eq!(
+        open_with(&mut wide_consumer, "wide.py", wide.as_bytes()),
+        Ok(SyntaxAcceptance::Accepted)
+    );
+    assert_eq!(wide_consumer.0, 300);
+}
+
+/// Verify R2-P1-02: `Extra::Whitespace` presence and adjacency masks are exact (never copying presence into adjacency).
+pub(super) fn run_round3_exact_whitespace_masks() {
+    use crate::domain::tokens::types::Token;
+    let ws_bits = syntax_types::kind_bits(Kind::Extra(Extra::Whitespace));
+    let str_bits = syntax_types::kind_bits(Kind::Token(Token::String));
+    let nl_bits = syntax_types::kind_bits(Kind::Token(Token::Nl));
+    // Every case verifies exact whitespace presence vs exact consecutive whitespace adjacency:
+    // whitespace gaps are separated by real tokens, so `adjacent[Whitespace]` stays Lowered
+    // even when `present[Whitespace]` is Raised.
+    let cases: [(&str, &[u8], Flag, Flag); 8] = [
+        ("tight.py", b"x=1", Flag::Lowered, Flag::Lowered),
+        ("spaced.py", b"x = 1", Flag::Raised, Flag::Lowered),
+        ("tight_nl.py", b"x=1\n", Flag::Lowered, Flag::Lowered),
+        ("trailing_ws.py", b"x=1 \n", Flag::Raised, Flag::Lowered),
+        ("tight_ann.py", b"x:\"int\"=1", Flag::Lowered, Flag::Lowered),
+        (
+            "spaced_ann.py",
+            b"x:\"a + b\"=1",
+            Flag::Raised,
+            Flag::Lowered,
+        ),
+        ("multi_gap.py", b"x = 1 + 2 \n", Flag::Raised, Flag::Lowered),
+        ("empty.py", b"", Flag::Lowered, Flag::Lowered),
+    ];
+
+    for (name, bytes, expect_present, expect_adjacent) in cases {
+        let mut consumer = MaskConsumer {
+            present: KindMask::EMPTY,
+            adjacent: KindMask::EMPTY,
+        };
+        assert_eq!(
+            open_with(&mut consumer, name, bytes),
+            Ok(SyntaxAcceptance::Accepted)
+        );
+        assert_eq!(
+            consumer.present[ws_bits], expect_present,
+            "present_token_mask[Whitespace] mismatch for `{name}`"
+        );
+        assert_eq!(
+            consumer.adjacent[ws_bits], expect_adjacent,
+            "adjacent_token_mask[Whitespace] mismatch for `{name}`"
+        );
+    }
+
+    // Genuine consecutive significant tokens (`"a" "b"`) and consecutive trivia (`\n\n\n`)
+    // MUST still set `adjacent_token_mask`.
+    let mut adj_consumer = MaskConsumer {
+        present: KindMask::EMPTY,
+        adjacent: KindMask::EMPTY,
+    };
+    assert_eq!(
+        open_with(&mut adj_consumer, "adjacent.py", b"x = \"a\" \"b\"\n\n\n"),
+        Ok(SyntaxAcceptance::Accepted)
+    );
+    assert_eq!(adj_consumer.present[ws_bits], Flag::Raised);
+    assert_eq!(adj_consumer.adjacent[ws_bits], Flag::Lowered);
+    assert_eq!(adj_consumer.adjacent[str_bits], Flag::Raised);
+    assert_eq!(adj_consumer.adjacent[nl_bits], Flag::Raised);
+}
+
+#[derive(Default)]
+struct RejectProbeConsumer {
+    walk_calls: usize,
+    diagnostics: Vec<ByteSpan>,
+}
+
+struct RejectProbeWalk<'a, T>(&'a mut RejectProbeConsumer, &'a T);
+
+impl<'a, T> From<(&'a mut RejectProbeConsumer, &'a T)> for RejectProbeWalk<'a, T> {
+    fn from((consumer, tree): (&'a mut RejectProbeConsumer, &'a T)) -> Self {
+        Self(consumer, tree)
+    }
+}
+
+impl TreeConsumerServicePort for RejectProbeConsumer {
+    fn finish_unreported(&mut self) {}
+    fn syntax_diagnostic(&mut self, span: ByteSpan) {
+        self.diagnostics.push(span);
+    }
+    type Walk<'a, T: SyntaxTreeServicePort + 'a>
+        = RejectProbeWalk<'a, T>
+    where
+        Self: 'a;
+}
+
+impl<T: SyntaxTreeServicePort> TreeWalkServicePort for RejectProbeWalk<'_, T> {
+    fn run(&mut self) -> Result<(), WalkError> {
+        let _root = self.1.root();
+        self.0.walk_calls += 1_usize;
+        Ok(())
+    }
+}
+
+#[test]
+fn syntax_rejected_file_reports_diagnostics_without_synthetic_walk() {
+    let mut consumer = RejectProbeConsumer::default();
+    assert_eq!(
+        open_with(
+            &mut consumer,
+            "broken.py",
+            b"if True print(1)\n# \xe2\x81\xa8\n",
+        ),
+        Ok(SyntaxAcceptance::Rejected)
+    );
+    assert_eq!(
+        consumer.walk_calls, 0_usize,
+        "syntax-rejected Python file must not walk a synthetic tree"
+    );
+    assert!(
+        !consumer.diagnostics.is_empty(),
+        "syntax-rejected Python file must report parse error diagnostics"
+    );
+}

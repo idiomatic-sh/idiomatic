@@ -5,53 +5,74 @@ pattern bad_tuple = tuple { not exists contains except constant | tuple };
 match cmp: compare {
     has is_tok: token "name-token" where is_tok.text = "is",
     left: opnd: @bad_lit
-} where between(opnd, is_tok) matches "^(?:\s|\\|#[^\n]*|\(|\))*$";
+} where cmp.op = "name-token" and between(opnd, is_tok) matches "^(?:\s|\\|#[^\n]*|\(|\))*$";
 emit keyed(cmp, is_tok) suppress comments("F632") from "python/ruff/noqa-directives";
 
 match cmp: compare {
     has is_tok: token "name-token" where is_tok.text = "is",
     left: opnd: @bad_const
-} where between(opnd, is_tok) matches "^(?:\s|\\|#[^\n]*|\(|\))*$";
+} where cmp.op = "name-token" and between(opnd, is_tok) matches "^(?:\s|\\|#[^\n]*|\(|\))*$";
 emit keyed(cmp, is_tok) suppress comments("F632") from "python/ruff/noqa-directives";
 
 match cmp: compare {
     has is_tok: token "name-token" where is_tok.text = "is",
     left: opnd: @bad_tuple
+} where cmp.op = "name-token" and between(opnd, is_tok) matches "^(?:\s|\\|#[^\n]*|\(|\))*$";
+emit keyed(cmp, is_tok) suppress comments("F632") from "python/ruff/noqa-directives";
+
+match cmp: compare {
+    count(comparators: _) = 1,
+    first has is_tok: token "name-token" where is_tok.text = "is",
+    first comparators: @bad_lit
+} where cmp.op = "name-token";
+emit keyed(cmp, is_tok) suppress comments("F632") from "python/ruff/noqa-directives";
+
+match cmp: compare {
+    count(comparators: _) = 1,
+    first has is_tok: token "name-token" where is_tok.text = "is",
+    first comparators: @bad_const
+} where cmp.op = "name-token";
+emit keyed(cmp, is_tok) suppress comments("F632") from "python/ruff/noqa-directives";
+
+match cmp: compare {
+    count(comparators: _) = 1,
+    first has is_tok: token "name-token" where is_tok.text = "is",
+    first comparators: @bad_tuple
+} where cmp.op = "name-token";
+emit keyed(cmp, is_tok) suppress comments("F632") from "python/ruff/noqa-directives";
+
+match cmp: compare {
+    count(comparators: _) > 1,
+    comparators: opnd: @bad_lit { last after is_tok: token "name-token" where is_tok.text = "is" }
+} where between(is_tok, opnd) matches "^(?:\s|\\|#[^\n]*|not|\(|\))*$";
+emit keyed(cmp, is_tok) suppress comments("F632") from "python/ruff/noqa-directives";
+
+match cmp: compare {
+    count(comparators: _) > 1,
+    comparators: opnd: @bad_const { last after is_tok: token "name-token" where is_tok.text = "is" }
+} where between(is_tok, opnd) matches "^(?:\s|\\|#[^\n]*|not|\(|\))*$";
+emit keyed(cmp, is_tok) suppress comments("F632") from "python/ruff/noqa-directives";
+
+match cmp: compare {
+    count(comparators: _) > 1,
+    comparators: opnd: @bad_tuple { last after is_tok: token "name-token" where is_tok.text = "is" }
+} where between(is_tok, opnd) matches "^(?:\s|\\|#[^\n]*|not|\(|\))*$";
+emit keyed(cmp, is_tok) suppress comments("F632") from "python/ruff/noqa-directives";
+
+match cmp: compare {
+    count(comparators: _) > 1,
+    comparators: opnd: @bad_lit { first before is_tok: token "name-token" where is_tok.text = "is" }
 } where between(opnd, is_tok) matches "^(?:\s|\\|#[^\n]*|\(|\))*$";
 emit keyed(cmp, is_tok) suppress comments("F632") from "python/ruff/noqa-directives";
 
 match cmp: compare {
-    has is_tok: token "name-token" where is_tok.text = "is",
-    comparators: opnd: @bad_lit { after is_tok2: token "name-token" where is_tok2.text = "is" }
-} where is_tok.start = is_tok2.start and between(is_tok, opnd) matches "^(?:\s|\\|#[^\n]*|not|\(|\))*$";
+    count(comparators: _) > 1,
+    comparators: opnd: @bad_const { first before is_tok: token "name-token" where is_tok.text = "is" }
+} where between(opnd, is_tok) matches "^(?:\s|\\|#[^\n]*|\(|\))*$";
 emit keyed(cmp, is_tok) suppress comments("F632") from "python/ruff/noqa-directives";
 
 match cmp: compare {
-    has is_tok: token "name-token" where is_tok.text = "is",
-    comparators: opnd: @bad_const { after is_tok2: token "name-token" where is_tok2.text = "is" }
-} where is_tok.start = is_tok2.start and between(is_tok, opnd) matches "^(?:\s|\\|#[^\n]*|not|\(|\))*$";
-emit keyed(cmp, is_tok) suppress comments("F632") from "python/ruff/noqa-directives";
-
-match cmp: compare {
-    has is_tok: token "name-token" where is_tok.text = "is",
-    comparators: opnd: @bad_tuple { after is_tok2: token "name-token" where is_tok2.text = "is" }
-} where is_tok.start = is_tok2.start and between(is_tok, opnd) matches "^(?:\s|\\|#[^\n]*|not|\(|\))*$";
-emit keyed(cmp, is_tok) suppress comments("F632") from "python/ruff/noqa-directives";
-
-match cmp: compare {
-    has is_tok: token "name-token" where is_tok.text = "is",
-    comparators: opnd: @bad_lit { before is_tok2: token "name-token" where is_tok2.text = "is" }
-} where is_tok.start = is_tok2.start and between(opnd, is_tok) matches "^(?:\s|\\|#[^\n]*|\(|\))*$";
-emit keyed(cmp, is_tok) suppress comments("F632") from "python/ruff/noqa-directives";
-
-match cmp: compare {
-    has is_tok: token "name-token" where is_tok.text = "is",
-    comparators: opnd: @bad_const { before is_tok2: token "name-token" where is_tok2.text = "is" }
-} where is_tok.start = is_tok2.start and between(opnd, is_tok) matches "^(?:\s|\\|#[^\n]*|\(|\))*$";
-emit keyed(cmp, is_tok) suppress comments("F632") from "python/ruff/noqa-directives";
-
-match cmp: compare {
-    has is_tok: token "name-token" where is_tok.text = "is",
-    comparators: opnd: @bad_tuple { before is_tok2: token "name-token" where is_tok2.text = "is" }
-} where is_tok.start = is_tok2.start and between(opnd, is_tok) matches "^(?:\s|\\|#[^\n]*|\(|\))*$";
+    count(comparators: _) > 1,
+    comparators: opnd: @bad_tuple { first before is_tok: token "name-token" where is_tok.text = "is" }
+} where between(opnd, is_tok) matches "^(?:\s|\\|#[^\n]*|\(|\))*$";
 emit keyed(cmp, is_tok) suppress comments("F632") from "python/ruff/noqa-directives";

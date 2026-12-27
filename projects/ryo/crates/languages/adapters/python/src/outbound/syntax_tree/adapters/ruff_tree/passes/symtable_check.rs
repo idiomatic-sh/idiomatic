@@ -10,10 +10,11 @@ use super::super::constants::FUTURE_MODULE;
 use super::super::schemas;
 use super::symtable_decls::{self, BlockKind, ScopeDecls};
 use ruff_python_ast::{
-    Arguments, Comprehension, ExceptHandler, Expr, FStringPartRef, InterpolatedStringElement, Mod,
-    Parameters, Pattern, Stmt, StmtAnnAssign, StmtClassDef, StmtFunctionDef, TypeParam, TypeParams,
+    Arguments, Comprehension, ExceptHandler, Expr, ExprCall, ExprLambda, ExprNamed, FStringPartRef,
+    InterpolatedStringElement, Mod, Parameters, Pattern, Stmt, StmtAnnAssign, StmtClassDef,
+    StmtFunctionDef, TypeParam, TypeParams,
 };
-use ruff_text_size::Ranged as _;
+use ruff_text_size::{Ranged as _, TextRange};
 use rustc_hash::FxHashSet;
 use ryo_language::{ByteSpan, Flag};
 use std::borrow::Cow;
@@ -37,7 +38,8 @@ pub(in super::super) fn collect(module: &Mod, out: &mut Vec<ByteSpan>) {
                 walrus: WalrusRule::Allowed,
                 out,
             };
-            checker.check_scope(&mod_body.body, BlockKind::Module, &[]);
+            let empty_params = FxHashSet::default();
+            checker.check_scope(&mod_body.body, BlockKind::Module, &empty_params);
         }
         Mod::Expression(expr_mod) => {
             let mut checker = SymtableChecker {
@@ -65,32 +67,50 @@ struct SymtableChecker<'out> {
 
 impl SymtableChecker<'_> {
     /// Validate one lexical scope (`Module`, `Class`, or `Function`) and all nested scopes.
-    fn check_scope(&mut self, body: &[Stmt], block: BlockKind, param_names: &[Cow<'_, str>]) {
-        let mut decls = ScopeDecls::default();
+    fn check_scope(
+        &mut self,
+        body: &[Stmt],
+        block: BlockKind,
+        param_names: &FxHashSet<Cow<'_, str>>,
+    ) {
+        let mut decls = ScopeDecls::empty();
         symtable_decls::collect_scope_decls(body, block, &mut decls, self.out);
+        let globals: FxHashSet<&str> = decls
+            .global_occurrences
+            .iter()
+            .map(|(name, _)| name.as_ref())
+            .collect();
+        let nonlocals: FxHashSet<&str> = decls
+            .nonlocal_occurrences
+            .iter()
+            .map(|(name, _)| name.as_ref())
+            .collect();
 
         if block != BlockKind::Module {
             for (name, range) in &decls.nonlocal_occurrences {
-                if decls.globals.contains(name) {
+                if symtable_decls::has_name(&globals, name.as_ref()) == Flag::Raised {
                     self.out.push(symtable_decls::span_of(*range));
                 }
             }
             for (name, range) in &decls.annotated_targets {
-                if decls.globals.contains(name) || decls.nonlocals.contains(name) {
+                if symtable_decls::has_name(&globals, name.as_ref()) == Flag::Raised
+                    || symtable_decls::has_name(&nonlocals, name.as_ref()) == Flag::Raised
+                {
                     self.out.push(symtable_decls::span_of(*range));
                 }
             }
         }
 
         if block == BlockKind::Function && !param_names.is_empty() {
-            let param_set: FxHashSet<&str> = param_names.iter().map(Cow::as_ref).collect();
             for (name, range) in &decls.global_occurrences {
-                if param_set.contains(name.as_ref()) {
+                if symtable_decls::has_name(param_names, name.as_ref()) == Flag::Raised {
                     self.out.push(symtable_decls::span_of(*range));
                 }
             }
             for (name, range) in &decls.nonlocal_occurrences {
-                if param_set.contains(name.as_ref()) && !decls.globals.contains(name) {
+                if symtable_decls::has_name(param_names, name.as_ref()) == Flag::Raised
+                    && symtable_decls::has_name(&globals, name.as_ref()) == Flag::Lowered
+                {
                     self.out.push(symtable_decls::span_of(*range));
                 }
             }
@@ -267,7 +287,8 @@ impl SymtableChecker<'_> {
         let saved_comps = std::mem::take(&mut self.comp_targets);
         let saved_walrus = self.walrus;
         self.walrus = WalrusRule::Allowed;
-        self.check_scope(&cls.body, BlockKind::Class, &[]);
+        let empty_params = FxHashSet::default();
+        self.check_scope(&cls.body, BlockKind::Class, &empty_params);
         self.comp_targets = saved_comps;
         self.walrus = saved_walrus;
     }
@@ -318,9 +339,8 @@ impl SymtableChecker<'_> {
     }
 
     /// Check function/lambda parameters for duplicates, visit defaults & annotations, and return names.
-    fn check_parameters<'a>(&mut self, params: &'a Parameters) -> Vec<Cow<'a, str>> {
+    fn check_parameters<'a>(&mut self, params: &'a Parameters) -> FxHashSet<Cow<'a, str>> {
         let mut seen: FxHashSet<Cow<'a, str>> = FxHashSet::default();
-        let mut names = Vec::new();
         for param in params
             .posonlyargs
             .iter()
@@ -328,10 +348,9 @@ impl SymtableChecker<'_> {
             .chain(&params.kwonlyargs)
         {
             let norm = schemas::nfkc_ident(param.parameter.name.as_str());
-            if seen.insert(norm.clone()) {
-                names.push(norm);
-            } else {
-                self.out.push(symtable_decls::span_of(param.parameter.name.range()));
+            if !seen.insert(norm) {
+                self.out
+                    .push(symtable_decls::span_of(param.parameter.name.range()));
             }
             if let Some(ann) = &param.parameter.annotation {
                 self.visit_annotation(ann);
@@ -342,9 +361,7 @@ impl SymtableChecker<'_> {
         }
         if let Some(vararg) = &params.vararg {
             let norm = schemas::nfkc_ident(vararg.name.as_str());
-            if seen.insert(norm.clone()) {
-                names.push(norm);
-            } else {
+            if !seen.insert(norm) {
                 self.out.push(symtable_decls::span_of(vararg.name.range()));
             }
             if let Some(ann) = &vararg.annotation {
@@ -353,16 +370,14 @@ impl SymtableChecker<'_> {
         }
         if let Some(kwarg) = &params.kwarg {
             let norm = schemas::nfkc_ident(kwarg.name.as_str());
-            if seen.insert(norm.clone()) {
-                names.push(norm);
-            } else {
+            if !seen.insert(norm) {
                 self.out.push(symtable_decls::span_of(kwarg.name.range()));
             }
             if let Some(ann) = &kwarg.annotation {
                 self.visit_annotation(ann);
             }
         }
-        names
+        seen
     }
 
     /// Check call or class-base arguments for duplicate keyword names and recurse into values.
@@ -397,39 +412,47 @@ impl SymtableChecker<'_> {
         self.walrus = prev;
     }
 
+    /// Validate one walrus (`:=`) expression and visit its RHS.
+    fn visit_named_expr(&mut self, named: &ExprNamed) {
+        if self.walrus == WalrusRule::Forbidden {
+            self.out.push(symtable_decls::span_of(named.range()));
+        } else if let Expr::Name(target) = named.target.as_ref() {
+            let norm = schemas::nfkc_ident(target.id.as_str());
+            for targets in &self.comp_targets {
+                if target_set_contains(targets, norm.as_ref()) == Flag::Raised {
+                    self.out.push(symtable_decls::span_of(target.range()));
+                    break;
+                }
+            }
+        } else {
+            // Non-identifier walrus targets are already rejected by the parser.
+        }
+        self.visit_expr(&named.value);
+    }
+
+    /// Validate a call expression's callee and arguments.
+    fn visit_call_expr(&mut self, call: &ExprCall) {
+        self.visit_expr(&call.func);
+        self.check_arguments(&call.arguments);
+    }
+
+    /// Validate a lambda expression's parameters and body in an isolated comprehension frame.
+    fn visit_lambda_expr(&mut self, lam: &ExprLambda) {
+        if let Some(params) = &lam.parameters {
+            let param_names = self.check_parameters(params);
+            debug_assert!(param_names.len() < usize::MAX, "lambda params checked");
+        }
+        let saved_comps = std::mem::take(&mut self.comp_targets);
+        self.visit_expr(&lam.body);
+        self.comp_targets = saved_comps;
+    }
+
     /// Visit one expression checking walrus rules, duplicate kwargs, and nested comprehensions.
     fn visit_expr(&mut self, expr: &Expr) {
         match expr {
-            Expr::Named(named) => {
-                if self.walrus == WalrusRule::Forbidden {
-                    self.out.push(symtable_decls::span_of(named.range()));
-                } else if let Expr::Name(target) = named.target.as_ref() {
-                    let norm = schemas::nfkc_ident(target.id.as_str());
-                    if self
-                        .comp_targets
-                        .iter()
-                        .any(|targets| targets.contains(norm.as_ref()))
-                    {
-                        self.out.push(symtable_decls::span_of(target.range()));
-                    }
-                } else {
-                    // Non-identifier walrus targets are already rejected by the parser.
-                }
-                self.visit_expr(&named.value);
-            }
-            Expr::Call(call) => {
-                self.visit_expr(&call.func);
-                self.check_arguments(&call.arguments);
-            }
-            Expr::Lambda(lam) => {
-                if let Some(params) = &lam.parameters {
-                    let param_names = self.check_parameters(params);
-                    debug_assert!(param_names.len() < usize::MAX, "lambda params checked");
-                }
-                let saved_comps = std::mem::take(&mut self.comp_targets);
-                self.visit_expr(&lam.body);
-                self.comp_targets = saved_comps;
-            }
+            Expr::Named(named) => self.visit_named_expr(named),
+            Expr::Call(call) => self.visit_call_expr(call),
+            Expr::Lambda(lam) => self.visit_lambda_expr(lam),
             Expr::ListComp(comp) => {
                 self.visit_comprehension(&comp.generators, &[&comp.elt]);
             }
@@ -555,15 +578,26 @@ impl SymtableChecker<'_> {
         }
     }
 
-    /// Visit interpolated f-string / t-string expressions.
+    /// Iteratively visit interpolated f-string / t-string expressions.
     fn visit_interpolated(&mut self, elements: &[InterpolatedStringElement]) {
-        for elt in elements {
+        let mut stack: Vec<&InterpolatedStringElement> = Vec::with_capacity(elements.len());
+        stack.extend(elements.iter().rev());
+        while let Some(elt) = stack.pop() {
             if let InterpolatedStringElement::Interpolation(interp) = elt {
                 self.visit_expr(&interp.expression);
                 if let Some(spec) = &interp.format_spec {
-                    self.visit_interpolated(&spec.elements);
+                    stack.extend(spec.elements.iter().rev());
                 }
             }
+        }
+    }
+
+    /// Visit one trailing comprehension clause's iter, target, and `if` filters.
+    fn visit_comp_clause(&mut self, comp: &Comprehension) {
+        self.visit_expr(&comp.iter);
+        self.visit_expr(&comp.target);
+        for cond in &comp.ifs {
+            self.visit_expr(cond);
         }
     }
 
@@ -582,11 +616,7 @@ impl SymtableChecker<'_> {
                 self.visit_expr(cond);
             }
             for comp in rest {
-                self.visit_expr(&comp.iter);
-                self.visit_expr(&comp.target);
-                for cond in &comp.ifs {
-                    self.visit_expr(cond);
-                }
+                self.visit_comp_clause(comp);
             }
             for elt in elts {
                 self.visit_expr(elt);
@@ -596,71 +626,149 @@ impl SymtableChecker<'_> {
         }
     }
 
-    /// Validate a structural `match` pattern and return the NFKC-normalized set of names it binds.
-    fn check_pattern(&mut self, pat: &Pattern) -> FxHashSet<String> {
-        let mut names = FxHashSet::default();
-        match pat {
-            Pattern::MatchValue(node) => self.visit_expr(&node.value),
-            Pattern::MatchSingleton(_) => {}
-            Pattern::MatchSequence(node) => {
-                for item in &node.patterns {
-                    names.extend(self.check_pattern(item));
-                }
+    /// Visit every expression in a slice sequentially.
+    fn visit_expr_slice(&mut self, exprs: &[Expr]) {
+        for expr in exprs {
+            self.visit_expr(expr);
+        }
+    }
+
+    /// Push a fresh or recycled binding set onto `names_stack` for one `MatchOr` branch.
+    fn enter_pattern_alt(
+        names_stack: &mut Vec<FxHashSet<String>>,
+        free_sets: &mut Vec<FxHashSet<String>>,
+    ) {
+        let mut set = free_sets.pop().unwrap_or_default();
+        set.clear();
+        names_stack.push(set);
+    }
+
+    /// Verify all `MatchOr` branch binding sets match and merge them into the parent set.
+    fn finish_or_pattern(
+        &mut self,
+        names_stack: &mut Vec<FxHashSet<String>>,
+        free_sets: &mut Vec<FxHashSet<String>>,
+        range: TextRange,
+        alt_count: usize,
+    ) {
+        let start = names_stack.len().saturating_sub(alt_count);
+        let alt_sets: Vec<FxHashSet<String>> = names_stack.drain(start..).collect();
+        if let Some((first, rest)) = alt_sets.split_first() {
+            if rest.iter().any(|other| other != first) {
+                self.out.push(symtable_decls::span_of(range));
             }
-            Pattern::MatchMapping(node) => {
-                for key in &node.keys {
-                    self.visit_expr(key);
-                }
-                for item in &node.patterns {
-                    names.extend(self.check_pattern(item));
-                }
-                if let Some(rest) = &node.rest {
-                    names.extend(core::iter::once(
-                        schemas::nfkc_ident(rest.as_str()).into_owned(),
-                    ));
-                }
-            }
-            Pattern::MatchClass(node) => {
-                self.visit_expr(&node.cls);
-                for item in &node.arguments.patterns {
-                    names.extend(self.check_pattern(item));
-                }
-                for kw in &node.arguments.keywords {
-                    names.extend(self.check_pattern(&kw.pattern));
-                }
-            }
-            Pattern::MatchStar(node) => {
-                if let Some(name) = &node.name {
-                    names.extend(core::iter::once(
-                        schemas::nfkc_ident(name.as_str()).into_owned(),
-                    ));
-                }
-            }
-            Pattern::MatchAs(node) => {
-                if let Some(inner) = &node.pattern {
-                    names.extend(self.check_pattern(inner));
-                }
-                if let Some(name) = &node.name {
-                    names.extend(core::iter::once(
-                        schemas::nfkc_ident(name.as_str()).into_owned(),
-                    ));
-                }
-            }
-            Pattern::MatchOr(node) => {
-                let mut alt_sets: Vec<FxHashSet<String>> = Vec::with_capacity(node.patterns.len());
-                for item in &node.patterns {
-                    alt_sets.push(self.check_pattern(item));
-                }
-                if let Some((first, rest)) = alt_sets.split_first() {
-                    if rest.iter().any(|other| other != first) {
-                        self.out.push(symtable_decls::span_of(node.range()));
-                    }
-                    for set in alt_sets {
-                        names.extend(set);
-                    }
+            if let Some(parent) = names_stack.last_mut() {
+                for mut set in alt_sets {
+                    parent.extend(set.drain());
+                    free_sets.push(set);
                 }
             }
         }
-        names
+    }
+
+    /// Iteratively validate a structural `match` pattern and return the NFKC-normalized names it binds.
+    fn check_pattern(&mut self, root: &Pattern) -> FxHashSet<String> {
+        let mut names_stack: Vec<FxHashSet<String>> = vec![FxHashSet::default()];
+        let mut free_sets: Vec<FxHashSet<String>> = Vec::new();
+        let mut work = vec![PatCheckWork::Visit(root)];
+        while let Some(step) = work.pop() {
+            match step {
+                PatCheckWork::EnterAlt => Self::enter_pattern_alt(&mut names_stack, &mut free_sets),
+                PatCheckWork::FinishOr { range, alt_count } => {
+                    self.finish_or_pattern(&mut names_stack, &mut free_sets, range, alt_count);
+                }
+                PatCheckWork::BindIdent(raw) => {
+                    if let Some(top) = names_stack.last_mut() {
+                        top.extend(core::iter::once(schemas::nfkc_ident(raw).into_owned()));
+                    }
+                }
+                PatCheckWork::Visit(pat) => match pat {
+                    Pattern::MatchValue(node) => self.visit_expr(&node.value),
+                    Pattern::MatchSingleton(_) => {}
+                    Pattern::MatchSequence(node) => {
+                        work.extend(node.patterns.iter().rev().map(PatCheckWork::Visit));
+                    }
+                    Pattern::MatchMapping(node) => {
+                        self.visit_expr_slice(&node.keys);
+                        if let Some(rest) = &node.rest {
+                            work.push(PatCheckWork::BindIdent(rest.as_str()));
+                        }
+                        work.extend(node.patterns.iter().rev().map(PatCheckWork::Visit));
+                    }
+                    Pattern::MatchClass(node) => {
+                        self.visit_expr(&node.cls);
+                        work.extend(
+                            node.arguments
+                                .keywords
+                                .iter()
+                                .rev()
+                                .map(|kw| PatCheckWork::Visit(&kw.pattern)),
+                        );
+                        work.extend(
+                            node.arguments
+                                .patterns
+                                .iter()
+                                .rev()
+                                .map(PatCheckWork::Visit),
+                        );
+                    }
+                    Pattern::MatchStar(node) => {
+                        if let Some(name) = &node.name {
+                            work.push(PatCheckWork::BindIdent(name.as_str()));
+                        }
+                    }
+                    Pattern::MatchAs(node) => {
+                        if let Some(name) = &node.name {
+                            work.push(PatCheckWork::BindIdent(name.as_str()));
+                        }
+                        if let Some(inner) = &node.pattern {
+                            work.push(PatCheckWork::Visit(inner));
+                        }
+                    }
+                    Pattern::MatchOr(node) => {
+                        work.push(PatCheckWork::FinishOr {
+                            range: node.range(),
+                            alt_count: node.patterns.len(),
+                        });
+                        push_or_pattern_alts(&node.patterns, &mut work);
+                    }
+                },
+            }
+        }
+        names_stack.pop().unwrap_or_default()
+    }
+}
+
+/// Worklist item for iterative structural `match` pattern validation.
+enum PatCheckWork<'a> {
+    /// Validate one nested `Pattern` node.
+    Visit(&'a Pattern),
+    /// Record one bound identifier name into the active alternative's binding set.
+    BindIdent(&'a str),
+    /// Push a fresh binding set onto `names_stack` for the next `MatchOr` branch.
+    EnterAlt,
+    /// Compare all `alt_count` alternative sets and merge them into the enclosing set.
+    FinishOr {
+        /// Span of the `MatchOr` node for mismatch diagnostics.
+        range: TextRange,
+        /// Number of alternative branches pushed on `names_stack`.
+        alt_count: usize,
+    },
+}
+
+/// Whether one comprehension target hash set contains `name` in O(1).
+fn target_set_contains(targets: &FxHashSet<String>, name: &str) -> Flag {
+    if targets.contains(name) {
+        Flag::Raised
+    } else {
+        Flag::Lowered
+    }
+}
+
+/// Queue every branch of a `MatchOr` pattern in reverse order, each preceded by `EnterAlt`.
+fn push_or_pattern_alts<'a>(patterns: &'a [Pattern], work: &mut Vec<PatCheckWork<'a>>) {
+    for item in patterns.iter().rev() {
+        work.push(PatCheckWork::Visit(item));
+        work.push(PatCheckWork::EnterAlt);
     }
 }

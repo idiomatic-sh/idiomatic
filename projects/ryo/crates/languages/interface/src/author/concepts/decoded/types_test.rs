@@ -14,7 +14,7 @@ fn float_bits_round_trip_u64_and_bytes() {
 
 #[test]
 fn float_buffer_and_constants_match_expected_sizes() {
-    let buffer = FloatBuffer::default();
+    let buffer = FloatBuffer::empty();
     assert_eq!(
         buffer.0.len(),
         usize::from(FLOAT_TEXT_BYTES),

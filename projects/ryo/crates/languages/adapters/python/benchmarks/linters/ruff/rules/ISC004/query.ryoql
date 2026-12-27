@@ -1,9 +1,8 @@
 match col: list | tuple | set {
     elts: s: constant | "joined-str" {
-        contains outside("formatted-value") t1: token string | "fstring-start",
-        contains outside("formatted-value") t2: token string | "fstring-start"
+        count(contains outside("formatted-value") token string | "fstring-start") > 1
     }
-} where t1.start < t2.start;
+};
 emit s suppress comments("ISC004") from "python/ruff/noqa-directives";
 
 match col: list | set {
@@ -19,7 +18,7 @@ match col: tuple {
 exclude s;
 
 match col: tuple {
-    has lp: token lpar,
+    first has lp: token lpar,
     has rp: token rpar,
     elts: s: constant | "joined-str"
 } where lp.start = col.start and lp.end <= s.start and between(lp, s) matches "^(?:\s|\\|#[^\n]*)*$"

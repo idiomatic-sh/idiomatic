@@ -1,35 +1,58 @@
 pattern pair = "block-mapping-pair" | "flow-pair";
 pattern mapping = "block-mapping" | "flow-mapping";
 
-match root_map: @mapping {
-    not exists has t: @pair where t.static_name = "tags"
-} where root_map.qualified_name = "";
+match "document" {
+    has "block-node" | "flow-node" {
+        has root_map: @mapping {
+            not exists has t: @pair where t.static_name = "tags"
+        }
+    }
+};
 emit root_map;
 
 match tp: @pair {
+    parent "block-mapping" | "flow-mapping" { parent "block-node" | "flow-node" { parent "document" } },
     value: v: "block-node" | "flow-node" {
         not exists has "block-sequence",
         not exists has "flow-sequence"
     }
-} where tp.qualified_name matches "^/tags$";
+} where tp.static_name = "tags";
 emit v;
 
-match item: "block-sequence-item" {
-    not exists has "block-node" | "flow-node" {
-        has @mapping
-    },
-    parent seq: "block-sequence"
-} where seq.qualified_name matches "^/tags$";
+match tp: @pair {
+    parent "block-mapping" | "flow-mapping" { parent "block-node" | "flow-node" { parent "document" } },
+    value: "block-node" | "flow-node" {
+        has seq: "block-sequence" {
+            has item: "block-sequence-item" {
+                not exists has "block-node" | "flow-node" {
+                    has @mapping
+                }
+            }
+        }
+    }
+} where tp.static_name = "tags";
 emit item;
 
-match item: "block-sequence-item" {
-    parent seq: "block-sequence",
-    after "block-sequence-item" by expression_key
-} where seq.qualified_name matches "^/tags$";
+match tp: @pair {
+    parent "block-mapping" | "flow-mapping" { parent "block-node" | "flow-node" { parent "document" } },
+    value: "block-node" | "flow-node" {
+        has seq: "block-sequence" {
+            has item: "block-sequence-item" {
+                after "block-sequence-item" by expression_key
+            }
+        }
+    }
+} where tp.static_name = "tags";
 emit item;
 
-match item: "flow-node" {
-    parent seq: "flow-sequence",
-    after "flow-node" by expression_key
-} where seq.qualified_name matches "^/tags$";
+match tp: @pair {
+    parent "block-mapping" | "flow-mapping" { parent "block-node" | "flow-node" { parent "document" } },
+    value: "block-node" | "flow-node" {
+        has seq: "flow-sequence" {
+            has item: "flow-node" {
+                after "flow-node" by expression_key
+            }
+        }
+    }
+} where tp.static_name = "tags";
 emit item;

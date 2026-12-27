@@ -3,6 +3,7 @@
 use crate::composition::{self, FixtureProvider, PublishPolicy};
 use instrumentation::Off;
 use ryo_language::Flag;
+use ryo_language::walk::concepts::syntax_tree_provider::interface::SyntaxTreeProviderServicePort as _;
 use ryo_operators::direct_match::concepts::compiler::interface::CompilerServicePort as _;
 use ryo_operators::direct_match::concepts::{
     compiler, evaluator, flow_reachability, matcher, screener, token_roots, trie_dispatch,
@@ -15,10 +16,10 @@ use ryo_operators::walk_runner::interface::WalkRunnerServicePort as _;
 fn walk_runner_screens_matching_and_non_matching_sources() {
     let source = include_str!("../../fixtures/walk_runner/screen_and_walk/input.txt").trim();
     let (grammar, plans) = composition::build_sample_pack(source);
-    let program = compiler::factory::new(Off)
-        .compile(&grammar, &plans)
-        .expect("sample pack compiles");
     let provider = FixtureProvider::for_source(source.as_bytes());
+    let program = compiler::factory::new(Off)
+        .compile_with_capabilities(&grammar, provider.capabilities(), &plans)
+        .expect("sample pack compiles");
     let policy = PublishPolicy;
     let sc_eval = evaluator::factory::new(&policy, flow_reachability::factory::new(Off), Off);
     let eval = evaluator::factory::new(&policy, flow_reachability::factory::new(Off), Off);

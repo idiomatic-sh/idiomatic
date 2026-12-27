@@ -9,7 +9,7 @@ use crate::domain::nodes::types::Node;
 use crate::domain::tokens::types::Token;
 use ryo_language::author::types::FixedNames;
 use ryo_language::connection::concepts::vocabulary::types::WalkVocabulary;
-use ryo_language::{GrammarClosure, Instruments, NameText};
+use ryo_language::{GrammarClosure, Instruments, NameText, PointName};
 use strum::IntoEnumIterator as _;
 
 ryo_language::kinds!(@names pub, types);
@@ -39,31 +39,46 @@ where
     F: FieldsServicePort,
 {
     fn vocabulary(&self) -> WalkVocabulary {
-        WalkVocabulary {
-            grammar: grammar(),
-            roots: vec![<&str>::from(Node::Stream).into()],
-            node_kinds: usize::from(ryo_language::kinds!(@count Node)).into(),
-            kinds: kind_names(&self.instruments),
-            fields: self.fields.names(),
-            fixed: FixedNames(
-                YAML_FIXED_NAMES
-                    .iter()
-                    .copied()
-                    .map(NameText::from)
-                    .collect(),
-            ),
-        }
+        self.instruments
+            .measure_leaf(PointName::from(module_path!()), || WalkVocabulary {
+                grammar: grammar(),
+                roots: vec![<&str>::from(Node::Stream).into()],
+                node_kinds: usize::from(ryo_language::kinds!(@count Node)).into(),
+                kinds: kind_names(&self.instruments),
+                fields: self.fields.names(),
+                fixed: FixedNames(
+                    YAML_FIXED_NAMES
+                        .iter()
+                        .copied()
+                        .map(NameText::from)
+                        .collect(),
+                ),
+            })
     }
 }
 
 /// Static production closure bounds for pure leaf productions in `tree-sitter-yaml`.
+/// Build one `GrammarClosure` row carrying all YAML lexical tokens and extras.
+fn closure_row(root: Node, children: &[Node], descendants: &[Node]) -> GrammarClosure {
+    let kinds = |nodes: &[Node]| {
+        nodes
+            .iter()
+            .copied()
+            .map(Kind::Node)
+            .chain(Token::iter().map(Kind::Token))
+            .chain(Extra::iter().map(Kind::Extra))
+            .map(|kind| u16::from(types::kind_bits(kind)))
+            .collect::<Vec<_>>()
+    };
+    GrammarClosure {
+        root: u16::from(types::kind_bits(Kind::Node(root))),
+        children: kinds(children),
+        descendants: kinds(descendants),
+    }
+}
+
+/// Static production closure bounds for pure leaf productions in the YAML grammar.
 fn grammar() -> Vec<GrammarClosure> {
-    let code = |node| u16::from(types::kind_bits(Kind::Node(node)));
-    let lexical: Vec<u16> = Token::iter()
-        .map(Kind::Token)
-        .chain(Extra::iter().map(Kind::Extra))
-        .map(|kind| u16::from(types::kind_bits(kind)))
-        .collect();
     let leaf_nodes = [
         Node::BlockScalar,
         Node::BooleanScalar,
@@ -84,11 +99,7 @@ fn grammar() -> Vec<GrammarClosure> {
     ];
     let mut rows = Vec::with_capacity(leaf_nodes.len());
     for node in leaf_nodes {
-        rows.push(GrammarClosure {
-            root: code(node),
-            children: lexical.clone(),
-            descendants: lexical.clone(),
-        });
+        rows.push(closure_row(node, &[], &[]));
     }
     rows
 }

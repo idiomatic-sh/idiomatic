@@ -47,3 +47,22 @@ fn subject(Scenario::CloneableCanonicalProvider: Input) -> Value {
 fn succeeds() {
     cases::run(CASES, Word::Succeeds, |given| Ok(subject(given)));
 }
+
+#[test]
+fn provider_invariants() {
+    use ryo_language::walk::concepts::syntax_tree_provider::contract::{
+        ProviderContractSpec, check_provider_invariants,
+    };
+    let provider = crate::factory::new(QuietKit);
+    check_provider_invariants(
+        &provider,
+        ProviderContractSpec {
+            file: "app.ts",
+            tiny: "const x = 1;\n",
+            prefix: "",
+            unit: "// note\n{ const x = 42; const y = x + 1; }\n",
+            separator: "\n",
+            suffix: "",
+        },
+    );
+}

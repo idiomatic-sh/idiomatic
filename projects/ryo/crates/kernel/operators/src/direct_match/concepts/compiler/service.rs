@@ -6,15 +6,17 @@ use crate::direct_match::schema::DirectProgram;
 use instrumentation::{Instruments, PointName};
 use ryo_language::GrammarClosure;
 use ryo_plan::pattern_plan::types::MatchPlan;
+use ryo_relations::description::types::ProviderCapabilities;
 
+mod classify;
 mod clause;
 mod conditions;
 mod edge_order;
+mod fused_dispatch;
 mod gates;
 mod gates_fast_gate;
-mod classify;
 mod join_pushdown;
-mod pack;
+pub(crate) mod pack;
 mod profile;
 mod pushdown;
 mod pushdown_facts;
@@ -31,25 +33,29 @@ mod vm;
 mod vm_analysis;
 mod vm_edge;
 
+/// Measured implementation of [`CompilerServicePort`].
 pub(super) struct CompilerService<I> {
+    /// Instrumentation sink measuring pack compilation latency.
     instruments: I,
 }
 
 impl<I: Instruments> CompilerService<I> {
+    /// Create a new pack compiler service with the given instruments.
     pub(super) const fn new(instruments: I) -> Self {
         Self { instruments }
     }
 }
 
 impl<I: Instruments> CompilerServicePort for CompilerService<I> {
-    fn compile(
+    fn compile_with_capabilities(
         &self,
         grammar: &[GrammarClosure],
+        capabilities: ProviderCapabilities,
         plans: &[MatchPlan],
     ) -> Result<DirectProgram, DirectCompileError> {
         self.instruments
             .measure(PointName::from(module_path!()), || {
-                pack::compile_pack(grammar, plans)
+                pack::compile_pack(grammar, capabilities, plans)
             })
     }
 }

@@ -19,7 +19,7 @@ use ryo_tree::tree_read::types::{FieldCode, KindBits};
 
 fn write_notes(completing: &mut ElementCompletion<'_>, write: impl FnOnce(&Tree<'_>, &mut Bytes)) {
     let engine = completing.engine_mut();
-    let mut notes = std::mem::take(&mut engine.elements.0.engine.notes);
+    let mut notes = std::mem::replace(&mut engine.elements.0.engine.notes, Bytes::empty());
     let tree = Tree {
         elements: engine.elements,
         source: engine.source,
@@ -34,7 +34,10 @@ fn write_fields(
     assign: impl Fn(&Tree<'_>, Position) -> FieldCode,
 ) {
     let engine = completing.engine_mut();
-    let mut roles = std::mem::take(&mut engine.elements.0.field);
+    let mut roles = std::mem::replace(
+        &mut engine.elements.0.field,
+        crate::author::concepts::element_reads::types::Numbers::empty(),
+    );
     roles.values.clear();
     roles
         .values
@@ -60,7 +63,7 @@ fn write_fields(
 
 #[test]
 fn a_named_kind_is_found_by_its_number() {
-    let (mut elements, mut symbols) = (Elements::default(), Symbols::default());
+    let (mut elements, mut symbols) = (Elements::empty(), Symbols::empty());
     let source = ByteSlice::from(&b"fn"[..]);
     author_fixture::writer(Off).clear_elements(&mut elements);
     author_fixture::table().clear_symbols(&mut symbols);
@@ -105,7 +108,7 @@ fn a_named_kind_is_found_by_its_number() {
 
 #[test]
 fn completion_records_field_names_roles_and_notes() {
-    let (mut elements, mut symbols) = (Elements::default(), Symbols::default());
+    let (mut elements, mut symbols) = (Elements::empty(), Symbols::empty());
     let source = ByteSlice::from(&b"ab"[..]);
     {
         let mut builder =

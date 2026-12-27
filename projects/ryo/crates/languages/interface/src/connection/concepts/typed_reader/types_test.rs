@@ -14,13 +14,13 @@ use ryo_tree::trees::interface::TreesServicePort as _;
 fn numbered_file_formats_debug() {
     let tree = crate::author::types_test::fixture_trees::new(Off).empty();
     let mut fact_words =
-        crate::author::types_test::fixture_symbols::new(Off).layer(&FrozenDictionary::default());
+        crate::author::types_test::fixture_symbols::new(Off).layer(&FrozenDictionary::empty());
     let mut named_words =
-        crate::author::types_test::fixture_symbols::new(Off).layer(&FrozenDictionary::default());
-    let fields = FieldNames::default();
-    let notes = Bytes::default();
+        crate::author::types_test::fixture_symbols::new(Off).layer(&FrozenDictionary::empty());
+    let fields = FieldNames::empty();
+    let notes = Bytes::empty();
     let file = NumberedFile {
-        source: ByteSlice::default(),
+        source: ByteSlice::EMPTY,
         tree: tree.as_ref(),
         words: &[],
         fact_words: &mut fact_words,

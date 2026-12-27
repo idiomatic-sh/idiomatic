@@ -3,10 +3,10 @@
 use super::factory;
 use super::interface::{MatcherServicePort, MatcherSessionServicePort as _};
 use super::types::{NodeStep, RootTokenCache};
-use crate::direct_match::concepts::vm_ir::schema::{VmOp, VmProgram};
+use crate::direct_match::concepts::vm_ir::ops::{VmOp, VmProgram};
+use crate::direct_match::schema::internal::{CompiledPolicy, TokenRootPresence};
 use crate::direct_match::schema::{
-    ClauseId, CompiledClause, CompiledPolicy, DescendBits, MatcherTiming, RuleOrdinal, SourceBytes,
-    TokenRootPresence,
+    ClauseId, CompiledClause, DescendBits, MatcherTiming, RuleOrdinal, SourceBytes,
 };
 use instrumentation::{Instruments as _, Off};
 use ryo_language::connection::errors::WalkError;
@@ -15,8 +15,8 @@ use ryo_language::walk::concepts::syntax_tree::interface::{
     PreorderVisitorServicePort, PreorderWalkServicePort, SyntaxTreeServicePort,
 };
 use ryo_language::walk::concepts::syntax_tree::schema::{
-    AnnotationKind, FieldChild, NodeFacts, NodeLookup, NodeOperator, OperatorTag, SemanticEdge,
-    SiblingEdges, SyntaxToken, TokenSelection,
+    AnnotationKind, FactBytesMatch, FieldChild, NodeFacts, NodeLookup, NodeOperator, OperatorTag,
+    SemanticEdge, SiblingEdges, SyntaxToken, TokenSelection,
 };
 use ryo_language::{ByteSpan, Count, FieldCode, Flag, KindBits, Offset, SyntaxProperty};
 use ryo_plan::pattern_plan::types::{LineSpatialFilter, MatchExtent};
@@ -91,6 +91,15 @@ impl SyntaxTreeServicePort for EmptyTree {
         Ok(SyntaxValue::Absent)
     }
 
+    fn with_fact_bytes<R>(
+        &self,
+        _node: Self::Node,
+        _property: SyntaxProperty,
+        _inspect: impl FnMut(&[u8]) -> R,
+    ) -> Result<FactBytesMatch<R>, WalkError> {
+        Ok(FactBytesMatch::Absent)
+    }
+
     fn token_fact(
         &self,
         _owner: Self::Node,
@@ -108,14 +117,55 @@ impl SyntaxTreeServicePort for EmptyTree {
         offset
     }
 
-    fn semantic_edge(
+    fn node_kind(&self, node: Self::Node) -> KindBits {
+        self.node(node).kind
+    }
+
+    fn span_tokens(
+        &self,
+        node: Self::Node,
+        _span: ByteSpan,
+        selection: TokenSelection,
+        out: &mut Vec<SyntaxToken>,
+    ) {
+        ryo_language::walk::concepts::syntax_tree::service::collect_span_tokens(
+            self, node, selection, out,
+        );
+    }
+
+    fn file_tokens(&self, selection: TokenSelection, out: &mut Vec<SyntaxToken>) {
+        ryo_language::walk::concepts::syntax_tree::service::collect_file_tokens(
+            self, selection, out,
+        );
+    }
+
+    fn absent_node_mask(
+        &self,
+    ) -> ryo_language::walk::concepts::syntax_tree::schema::AbsentNodeMask {
+        ryo_language::walk::concepts::syntax_tree::schema::AbsentNodeMask::Unsupported
+    }
+
+    fn token_kind_masks(
+        &self,
+    ) -> ryo_language::walk::concepts::syntax_tree::schema::TokenKindMasks {
+        ryo_language::walk::concepts::syntax_tree::schema::TokenKindMasks::UNSUPPORTED
+    }
+
+    fn semantic_edge(&self, _node: Self::Node, _edge: SemanticEdge) -> NodeLookup<Self::Node> {
+        NodeLookup::Absent
+    }
+
+    fn semantic_edge_with_ancestors(
         &self,
         _node: Self::Node,
         _edge: SemanticEdge,
-        _track_ancestors: Flag,
         _ancestors: &mut Vec<Self::Node>,
     ) -> NodeLookup<Self::Node> {
         NodeLookup::Absent
+    }
+
+    fn has_semantic_edge(&self, _node: Self::Node, _edge: SemanticEdge) -> Flag {
+        Flag::Lowered
     }
 
     fn annotation_kind(&self) -> AnnotationKind {
@@ -129,7 +179,10 @@ impl SyntaxTreeServicePort for EmptyTree {
     fn semantic_diagnostics(&self, _out: &mut Vec<ByteSpan>) {}
 }
 
-fn check<M: MatcherServicePort>(subject: &M) {
+fn check<M>(subject: &M)
+where
+    M: MatcherServicePort,
+{
     let tree = EmptyTree;
     let mut session = M::Session::from((subject, &tree));
     let root = tree.root();
@@ -146,6 +199,7 @@ fn check<M: MatcherServicePort>(subject: &M) {
         root_needles: Box::new([]),
         token_root: TokenRootPresence::NodeOnly,
         line_spatial: LineSpatialFilter::Any,
+        spatial_ref: crate::direct_match::schema::internal::ClauseSpatialRef::None,
         anc_count_slots: Box::new([]),
         extent: MatchExtent::Single,
         file_guards: Box::new([]),
@@ -163,7 +217,14 @@ fn check<M: MatcherServicePort>(subject: &M) {
         root_needs_tokens: Flag::Lowered,
         reuses_root_tokens: Flag::Lowered,
         needs_ancestors: Flag::Lowered,
-        direct_emit: Flag::Lowered,
+        exclude_in_root: Flag::Lowered,
+        req_node_mask: ryo_language::walk::concepts::syntax_tree::schema::KindMask::EMPTY,
+        req_node_mask_any: Flag::Lowered,
+        req_token_mask: ryo_language::walk::concepts::syntax_tree::schema::KindMask::EMPTY,
+        req_token_mask_any: Flag::Lowered,
+        required_node_kinds: Box::new([]),
+        required_token_kinds: Box::new([]),
+        required_adj_token_kind: crate::direct_match::schema::RequiredAdjacentToken::Any,
         descend_bits: DescendBits([0; 16]),
         descend_unknown: Flag::Lowered,
     };

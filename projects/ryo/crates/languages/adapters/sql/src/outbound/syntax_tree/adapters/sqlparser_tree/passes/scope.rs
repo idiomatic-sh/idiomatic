@@ -7,6 +7,7 @@ use super::super::types::{
 };
 use super::facts;
 use crate::domain::nodes::types::Node;
+use rustc_hash::{FxBuildHasher, FxHashMap, FxHashSet};
 use ryo_language::walk::concepts::lexical_scope::interface::LexicalScopeServicePort;
 use ryo_language::walk::concepts::lexical_scope::schema::{
     BuiltinStatus, DeclOutcome, DeclPlacement, DeclSpec, LexicalScopeId, NamespaceId, RefSpec,
@@ -14,7 +15,14 @@ use ryo_language::walk::concepts::lexical_scope::schema::{
 };
 use ryo_language::walk::concepts::syntax_stream::schema::BindingAccess;
 use ryo_language::{ByteSpan, NameText, Offset};
-use std::collections::{HashMap, HashSet};
+
+/// Copy `raw` into a lowercased ASCII `FoldedName` in place without intermediate case-fold allocation.
+fn fold_ascii_lowercase(raw: &str) -> FoldedName {
+    let mut out = String::with_capacity(raw.len());
+    out.push_str(raw);
+    out.make_ascii_lowercase();
+    FoldedName(out)
+}
 
 /// Lexical namespace for SQL Common Table Expressions (`WITH`).
 const CTE_NAMESPACE: NamespaceId = NamespaceId(0);
@@ -31,13 +39,17 @@ struct ScopeWalker<'a, S> {
     /// Shared arena-backed lexical scope service.
     scope: S,
     /// O(1) declaration anchor span -> canonical `SqlNode` table.
-    anchors: HashMap<ByteSpan, SqlNode>,
+    anchors: FxHashMap<ByteSpan, SqlNode>,
     /// Spans already bound to a scope frame (prevents collisions on same-span wrappers/root).
-    scope_spans: HashSet<ByteSpan>,
+    scope_spans: FxHashSet<ByteSpan>,
     /// Counter for unique synthetic scope spans when two scope nodes share one byte span.
     synth_scope: SynthScopeSeq,
-    /// Active stack of visible CTE names declared in enclosing `WITH` clauses.
-    cte_names: Vec<HashSet<FoldedName>>,
+    /// Flat stack of active CTE names declared across enclosing `WITH` clauses.
+    cte_stack: Vec<FoldedName>,
+    /// Saved `cte_stack.len()` marks for each active `WITH` scope frame.
+    cte_marks: Vec<usize>,
+    /// Reference counts of active CTE names for O(1) visibility checks.
+    cte_counts: FxHashMap<FoldedName, usize>,
     /// Nesting depth inside enclosing `SELECT` scopes.
     from_depth: FromScopeDepth,
 }
@@ -51,7 +63,7 @@ pub(in super::super) fn collect_bindings<S>(
 where
     S: LexicalScopeServicePort,
 {
-    let mut scope_spans = HashSet::new();
+    let mut scope_spans = FxHashSet::with_hasher(FxBuildHasher);
     if let Some(root) = nodes.first() {
         scope_spans.extend([root.span]);
     }
@@ -59,10 +71,12 @@ where
         nodes,
         decoded_text,
         scope,
-        anchors: HashMap::new(),
+        anchors: FxHashMap::with_hasher(FxBuildHasher),
         scope_spans,
         synth_scope: SynthScopeSeq(0_u32),
-        cte_names: Vec::new(),
+        cte_stack: Vec::new(),
+        cte_marks: Vec::new(),
+        cte_counts: FxHashMap::with_hasher(FxBuildHasher),
         from_depth: FromScopeDepth(0_usize),
     };
     if !nodes.is_empty() {
@@ -103,7 +117,10 @@ where
 {
     /// Retrieve a node record by `SqlNode`.
     fn record(&self, node: SqlNode) -> RecordLookup<'_> {
-        match self.nodes.get(usize::try_from(node.0).unwrap_or(usize::MAX)) {
+        match self
+            .nodes
+            .get(usize::try_from(node.0).unwrap_or(usize::MAX))
+        {
             Some(rec) => RecordLookup::Found(rec),
             None => RecordLookup::Absent,
         }
@@ -150,7 +167,7 @@ where
         if slice.0.is_empty() {
             NameLookup::Absent
         } else {
-            NameLookup::Found(FoldedName(slice.0.to_ascii_lowercase()))
+            NameLookup::Found(fold_ascii_lowercase(slice.0))
         }
     }
 
@@ -166,7 +183,37 @@ where
         if slice.0.is_empty() {
             NameLookup::Absent
         } else {
-            NameLookup::Found(FoldedName(slice.0.to_ascii_lowercase()))
+            NameLookup::Found(fold_ascii_lowercase(slice.0))
+        }
+    }
+
+    /// Record a visible CTE name in the active `WITH` frame with O(1) reference counting.
+    fn push_cte_name(&mut self, key: FoldedName) {
+        if let Some(count) = self.cte_counts.get_mut(&key) {
+            *count = count.saturating_add(1_usize);
+        } else {
+            let prev = self.cte_counts.insert(key.clone(), 1_usize);
+            debug_assert!(prev.is_none(), "absent CTE key checked before insert");
+        }
+        self.cte_stack.push(key);
+    }
+
+    /// Close the innermost `WITH` frame and decrement visibility counts for its CTE names.
+    fn pop_cte_frame(&mut self) {
+        let Some(mark) = self.cte_marks.pop() else {
+            return;
+        };
+        for name in self.cte_stack.drain(mark..) {
+            let remove = if let Some(count) = self.cte_counts.get_mut(&name) {
+                *count = count.saturating_sub(1_usize);
+                *count == 0_usize
+            } else {
+                false
+            };
+            if remove {
+                let removed = self.cte_counts.remove(&name);
+                debug_assert_eq!(removed, Some(0_usize), "popped CTE count should reach zero");
+            }
         }
     }
 
@@ -298,10 +345,10 @@ where
 
         if let NodeLink::Node(with_id) = with_node {
             let saved = self.enter_scope(with_id);
-            self.cte_names.push(HashSet::new());
+            self.cte_marks.push(self.cte_stack.len());
             self.walk_with_clause(with_id);
             self.walk_query_body(query);
-            drop(self.cte_names.pop());
+            self.pop_cte_frame();
             self.exit_scope(saved);
         } else {
             self.walk_query_body(query);
@@ -340,9 +387,7 @@ where
             if rec.kind == Node::Cte {
                 if let NameLookup::Found(key) = self.folded_name(cte) {
                     self.declare(CTE_NAMESPACE, cte, &key, SqlBindingKind::Cte);
-                    if let Some(frame) = self.cte_names.last_mut() {
-                        frame.extend([key]);
-                    }
+                    self.push_cte_name(key);
                 }
                 self.walk_children(cte);
             }
@@ -389,22 +434,27 @@ where
                 break;
             };
             let next_twj = twj_rec.next_sibling;
-            let mut item_cursor = twj_rec.first_child;
-            while let NodeLink::Node(item) = item_cursor {
-                let RecordLookup::Found(item_rec) = self.record(item) else {
-                    break;
-                };
-                let next_item = item_rec.next_sibling;
-                if matches!(item_rec.kind, Node::TableRef | Node::DerivedTable) {
-                    self.register_table_factor(item);
-                } else if item_rec.kind == Node::Join {
-                    self.register_join_relation(item);
-                } else {
-                    // Other table-with-joins children introduce no FROM binding.
-                }
-                item_cursor = next_item;
-            }
+            self.register_twj_items(twj_rec.first_child);
             twj_cursor = next_twj;
+        }
+    }
+
+    /// Register every table factor or joined relation inside one `TableWithJoins` node.
+    fn register_twj_items(&mut self, first_item: NodeLink) {
+        let mut item_cursor = first_item;
+        while let NodeLink::Node(item) = item_cursor {
+            let RecordLookup::Found(item_rec) = self.record(item) else {
+                break;
+            };
+            let next_item = item_rec.next_sibling;
+            if matches!(item_rec.kind, Node::TableRef | Node::DerivedTable) {
+                self.register_table_factor(item);
+            } else if item_rec.kind == Node::Join {
+                self.register_join_relation(item);
+            } else {
+                // Other table-with-joins children introduce no FROM binding.
+            }
+            item_cursor = next_item;
         }
     }
 
@@ -468,7 +518,7 @@ where
         let NameLookup::Found(name) = self.folded_name(table_ref) else {
             return;
         };
-        if !self.cte_names.iter().rev().any(|frame| frame.contains(&name)) {
+        if !self.cte_counts.contains_key(&name) {
             return;
         }
         let RecordLookup::Found(rec) = self.record(table_ref) else {

@@ -1,15 +1,17 @@
 //! Zero-copy `SyntaxTreeServicePort` and `PreorderWalkServicePort` over `pulldown-cmark`.
 
 use super::constants::{BOM, WALK_STACK_INIT_CAP};
-use super::passes::{comments, facts, parse};
+use super::passes::{comments, facts, parse, tokens};
+use super::schemas;
 use super::types::{
-    FrameLeave, MarkdownPoint, MdNode, MdNodeRecord, MdSlice, MdSource, MdStorage, MdTreeInput,
-    NodeLink, SingleFieldMatch, SourceLen, WalkFrame,
+    FrameLeave, LazyMdTokens, MarkdownPoint, MdNode, MdNodeRecord, MdSlice, MdSource, MdStorage,
+    MdTextBuffer, MdTreeInput, NodeLink, SingleFieldMatch, SourceLen, VerbatimSpan, WalkFrame,
 };
 use crate::domain::syntax::types::{self as syntax_types, Kind, MarkdownFileRecognition};
 use crate::domain::tokens::types::Token;
 use crate::outbound::syntax_tree::interface::SyntaxTreeOutboundPort;
 use core::cell::OnceCell;
+use rustc_hash::{FxBuildHasher, FxHashMap};
 use ryo_language::author::types::ByteSlice;
 use ryo_language::connection::errors::WalkError;
 use ryo_language::walk::concepts::syntax_stream::schema::{FlowRegion, RawComment, SyntaxValue};
@@ -17,18 +19,36 @@ use ryo_language::walk::concepts::syntax_tree::interface::{
     PreorderVisitorServicePort, PreorderWalkServicePort, SyntaxTreeServicePort,
 };
 use ryo_language::walk::concepts::syntax_tree::schema::{
-    AnnotationKind, FieldChild, FlowDemand, KindMask, NodeFacts, NodeInterest, NodeLookup,
-    NodeOperator, OperatorTag, SemanticEdge, SiblingEdges, SyntaxToken, TokenSelection,
-    TokenSignificance, WalkDecision,
+    AbsentNodeMask, AnnotationKind, FactBytesMatch, FieldChild, KindMask, NodeFacts, NodeInterest,
+    NodeLookup, NodeOperator, OperatorTag, SemanticEdge, SiblingEdges, SyntaxToken, TokenKindMasks,
+    TokenSelection, TokenSignificance, WalkDecision,
 };
-use ryo_language::walk::concepts::syntax_tree_provider::interface::SyntaxTreeSessionServicePort;
+use ryo_language::walk::concepts::syntax_tree::service::collect_span_tokens;
+use ryo_language::walk::concepts::syntax_tree_provider::interface::{
+    ProviderCapabilities, SyntaxTreeSessionServicePort,
+};
 use ryo_language::walk::concepts::tree_consumer::interface::{
     TreeConsumerServicePort, TreeWalkServicePort as _,
 };
 use ryo_language::{
     ByteSpan, FieldCode, Flag, Instruments, KindBits, NameText, Offset, SyntaxAcceptance,
-    SyntaxProperty, TokenDemand,
+    SyntaxProperty,
 };
+
+/// Construct an empty worker-local Markdown parse arena.
+pub(super) fn empty_storage() -> MdStorage {
+    MdStorage {
+        nodes: Vec::new(),
+        text_buf: MdTextBuffer(String::new()),
+        open_stack: Vec::new(),
+        verbatim_spans: Vec::new(),
+        link_ref_counts: FxHashMap::with_hasher(FxBuildHasher),
+        footnote_ref_counts: FxHashMap::with_hasher(FxBuildHasher),
+        link_defs: Vec::new(),
+        #[cfg(test)]
+        link_def_steps: 0_usize,
+    }
+}
 
 /// Local read-only syntax-tree view factory bound to one Markdown session.
 trait SyntaxTreeViewServicePort<'a> {
@@ -43,8 +63,7 @@ trait SyntaxTreeViewServicePort<'a> {
         storage: &'tree MdStorage,
         source: MdSource<'tree>,
         bom: Offset,
-        demand: TokenDemand,
-        token_kinds: KindMask,
+        absent_nodes: KindMask,
     ) -> Self::View<'tree>
     where
         'a: 'tree;
@@ -69,7 +88,15 @@ impl<I: Instruments> SyntaxTreeOutboundPort for SyntaxTreePulldownTreeAdapter<I>
 
     fn storage(&self) -> Self::Storage {
         self.instruments
-            .measure(MarkdownPoint::Storage.into(), MdStorage::default)
+            .measure(MarkdownPoint::Storage.into(), empty_storage)
+    }
+
+    fn capabilities(&self) -> ProviderCapabilities {
+        facts::capabilities()
+    }
+
+    fn provider_identity(&self) -> String {
+        String::from("markdown:pulldown_tree")
     }
 
     type Session<'a, C: TreeConsumerServicePort + 'a>
@@ -103,27 +130,29 @@ where
         storage: &'tree MdStorage,
         source: MdSource<'tree>,
         bom: Offset,
-        demand: TokenDemand,
-        token_kinds: KindMask,
+        absent_nodes: KindMask,
     ) -> Self::View<'tree>
     where
         'a: 'tree,
     {
         Self::View::from(MdTreeInput {
             nodes: &storage.nodes,
-            tokens: &storage.tokens,
+            verbatim_spans: &storage.verbatim_spans,
             text_buf: MdSlice(storage.text_buf.0.as_str()),
             source,
             bom,
-            demand,
-            token_kinds,
+            absent_nodes,
             instruments: &self.adapter.instruments,
         })
     }
 }
 
-impl<'a, I, C> From<(&'a SyntaxTreePulldownTreeAdapter<I>, &'a mut C, &'a mut MdStorage)>
-    for MdSessionService<'a, I, C>
+impl<'a, I, C>
+    From<(
+        &'a SyntaxTreePulldownTreeAdapter<I>,
+        &'a mut C,
+        &'a mut MdStorage,
+    )> for MdSessionService<'a, I, C>
 {
     fn from(
         (adapter, consumer, storage): (
@@ -149,18 +178,14 @@ where
         &mut self,
         file: NameText<'_>,
         source: ByteSlice<'_>,
-        demand: TokenDemand,
-        flow: FlowDemand,
     ) -> Result<SyntaxAcceptance, WalkError> {
-        match flow {
-            FlowDemand::Dormant | FlowDemand::Active => {}
-        }
         if MarkdownFileRecognition::from(file) == MarkdownFileRecognition::Unsupported {
             return Err(WalkError::Unsupported);
         }
         let Ok(full_text) = str::from_utf8(source.into()) else {
             return Err(WalkError::Rejected);
         };
+        let full_len = schemas::validate_source_len(full_text.len())?;
         let body_text = full_text.strip_prefix(BOM).unwrap_or(full_text);
         let Ok(bom_len) = u32::try_from(full_text.len() - body_text.len()) else {
             return Err(WalkError::Library);
@@ -169,23 +194,12 @@ where
 
         parse::reset_storage(self.storage);
         let mark = self.adapter.instruments.enter(MarkdownPoint::Parse.into());
-        let token_kinds = parse::parse_document(
-            self.storage,
-            MdSource(body_text),
-            SourceLen(full_text.len()),
-            bom,
-            demand,
-        );
+        let absent_nodes =
+            parse::parse_document(self.storage, MdSource(body_text), SourceLen(full_len), bom);
         self.adapter.instruments.leave(mark, &[]);
 
         let walk_result = {
-            let view = self.view(
-                self.storage,
-                MdSource(body_text),
-                bom,
-                demand,
-                token_kinds,
-            );
+            let view = self.view(self.storage, MdSource(body_text), bom, absent_nodes);
             C::Walk::from((&mut *self.consumer, &view)).run()
         };
         parse::reset_storage(self.storage);
@@ -198,20 +212,20 @@ where
 pub(super) struct MdTreeService<'a, I> {
     /// Borrowed flat preorder node records.
     nodes: &'a [MdNodeRecord],
-    /// Borrowed grouped direct tokens.
-    tokens: &'a [SyntaxToken],
+    /// Borrowed verbatim block spans for lazy blank-line filtering.
+    verbatim_spans: &'a [VerbatimSpan],
     /// Borrowed interned fact text buffer.
     text_buf: MdSlice<'a>,
     /// Borrowed UTF-8 Markdown source text after optional BOM.
     source: MdSource<'a>,
     /// Optional leading BOM byte shift.
     bom: Offset,
-    /// Caller's lexical token demand.
-    demand: TokenDemand,
-    /// Exact bitset of lexical token kinds when `demand == WithTokens`.
-    token_kinds: KindMask,
+    /// Exact bitset of AST production kinds absent from this file.
+    absent_nodes: KindMask,
     /// Exclusive worker instrumentation kit.
     instruments: &'a I,
+    /// Lazily materialized per-node direct lexical tokens and token-kind bitset.
+    lazy_tokens: OnceCell<LazyMdTokens>,
     /// Lazily materialized HTML comments in byte order.
     comments: OnceCell<Box<[RawComment]>>,
 }
@@ -220,13 +234,13 @@ impl<'a, I> From<MdTreeInput<'a, I>> for MdTreeService<'a, I> {
     fn from(input: MdTreeInput<'a, I>) -> Self {
         Self {
             nodes: input.nodes,
-            tokens: input.tokens,
+            verbatim_spans: input.verbatim_spans,
             text_buf: input.text_buf,
             source: input.source,
             bom: input.bom,
-            demand: input.demand,
-            token_kinds: input.token_kinds,
+            absent_nodes: input.absent_nodes,
             instruments: input.instruments,
+            lazy_tokens: OnceCell::new(),
             comments: OnceCell::new(),
         }
     }
@@ -266,6 +280,15 @@ impl<I: Instruments> MdTreeService<'_, I> {
             Some(rec) => ArenaSlot::Found(rec),
             None => ArenaSlot::Missing,
         }
+    }
+
+    /// Lazily materialize per-node direct lexical tokens and token-kind bitset on first query.
+    fn lazy_tokens(&self) -> &LazyMdTokens {
+        self.lazy_tokens.get_or_init(|| {
+            self.instruments.measure(MarkdownPoint::Tokens.into(), || {
+                tokens::collect_tokens(self.nodes, self.verbatim_spans, self.source, self.bom)
+            })
+        })
     }
 }
 
@@ -354,6 +377,15 @@ where
                 continue;
             }
 
+            if interest == NodeInterest::AncestorsOnly {
+                if self.visitor.enter_ancestor(current, bits)? == WalkDecision::Descend {
+                    stack.push(WalkFrame {
+                        next: rec.first_child,
+                        leave: FrameLeave::Leave(current),
+                    });
+                }
+                continue;
+            }
             let node_facts = record_facts(rec);
             if is_leaf == Flag::Raised {
                 self.visitor.visit_leaf(current, node_facts)?;
@@ -395,6 +427,14 @@ impl<I: Instruments> SyntaxTreeServicePort for MdTreeService<'_, I> {
                     end: Offset::from(0_u32),
                 },
             },
+        }
+    }
+
+    #[inline]
+    fn node_kind(&self, node: Self::Node) -> KindBits {
+        match self.record(node) {
+            ArenaSlot::Found(rec) => syntax_types::kind_bits(Kind::Node(rec.kind)),
+            ArenaSlot::Missing => syntax_types::kind_bits(Kind::Token(Token::ErrorLex)),
         }
     }
 
@@ -483,15 +523,16 @@ impl<I: Instruments> SyntaxTreeServicePort for MdTreeService<'_, I> {
     }
 
     fn tokens(&self, node: Self::Node, selection: TokenSelection, out: &mut Vec<SyntaxToken>) {
-        if self.demand == TokenDemand::NodesOnly {
-            return;
-        }
-        let ArenaSlot::Found(rec) = self.record(node) else {
+        let lazy = self.lazy_tokens();
+        let Some(range) = lazy
+            .ranges
+            .get(usize::try_from(node.0).unwrap_or(usize::MAX))
+        else {
             return;
         };
-        let start = usize::try_from(rec.tokens.start.0).unwrap_or(0_usize);
-        let end = usize::try_from(rec.tokens.end.0).unwrap_or(0_usize);
-        let slice = self.tokens.get(start..end).unwrap_or_default();
+        let start = usize::try_from(range.start.0).unwrap_or(0_usize);
+        let end = usize::try_from(range.end.0).unwrap_or(0_usize);
+        let slice = lazy.tokens.get(start..end).unwrap_or_default();
         match selection {
             TokenSelection::All => out.extend_from_slice(slice),
             TokenSelection::SignificantOnly => {
@@ -511,6 +552,27 @@ impl<I: Instruments> SyntaxTreeServicePort for MdTreeService<'_, I> {
         }
     }
 
+    fn file_tokens(&self, selection: TokenSelection, out: &mut Vec<SyntaxToken>) {
+        let lazy = self.lazy_tokens();
+        match selection {
+            TokenSelection::All => out.extend_from_slice(&lazy.tokens),
+            TokenSelection::SignificantOnly => {
+                for &tok in &lazy.tokens {
+                    if tok.significance == TokenSignificance::Significant {
+                        out.push(tok);
+                    }
+                }
+            }
+            TokenSelection::Only(mask) => {
+                for &tok in &lazy.tokens {
+                    if mask[tok.kind] == Flag::Raised {
+                        out.push(tok);
+                    }
+                }
+            }
+        }
+    }
+
     fn fact(&self, node: Self::Node, property: SyntaxProperty) -> Result<SyntaxValue, WalkError> {
         if facts::is_supported_property(property) == Flag::Lowered {
             return Err(WalkError::Unsupported);
@@ -521,13 +583,35 @@ impl<I: Instruments> SyntaxTreeServicePort for MdTreeService<'_, I> {
         Ok(facts::node_fact(rec, self.text_buf, property).unwrap_or(SyntaxValue::Absent))
     }
 
+    fn with_fact_bytes<R>(
+        &self,
+        node: Self::Node,
+        property: SyntaxProperty,
+        inspect: impl FnOnce(&[u8]) -> R,
+    ) -> Result<FactBytesMatch<R>, WalkError> {
+        if facts::is_supported_property(property) == Flag::Lowered {
+            return Err(WalkError::Unsupported);
+        }
+        let ArenaSlot::Found(rec) = self.record(node) else {
+            return Ok(FactBytesMatch::Absent);
+        };
+        match facts::borrowed_node_fact(rec, self.text_buf, property) {
+            facts::BorrowedMdFact::Text(text) => {
+                Ok(FactBytesMatch::Found(inspect(text.as_bytes())))
+            }
+            facts::BorrowedMdFact::NonText | facts::BorrowedMdFact::Absent => {
+                Ok(FactBytesMatch::Absent)
+            }
+        }
+    }
+
     fn token_fact(
         &self,
         owner: Self::Node,
         token: SyntaxToken,
         property: SyntaxProperty,
     ) -> Result<SyntaxValue, WalkError> {
-        if facts::is_supported_property(property) == Flag::Lowered {
+        if property != SyntaxProperty::StaticName {
             return Err(WalkError::Unsupported);
         }
         let ArenaSlot::Found(rec) = self.record(owner) else {
@@ -546,20 +630,38 @@ impl<I: Instruments> SyntaxTreeServicePort for MdTreeService<'_, I> {
         out.clear();
     }
 
+    fn span_tokens(
+        &self,
+        node: Self::Node,
+        _: ByteSpan,
+        selection: TokenSelection,
+        out: &mut Vec<SyntaxToken>,
+    ) {
+        collect_span_tokens(self, node, selection, out);
+    }
+
+    #[inline]
+    fn absent_node_mask(&self) -> AbsentNodeMask {
+        AbsentNodeMask::Supported(self.absent_nodes)
+    }
+
+    #[inline]
+    fn token_kind_masks(&self) -> TokenKindMasks {
+        let present = self.lazy_tokens().token_kinds;
+        TokenKindMasks::supported(present, present)
+    }
+
     #[inline]
     fn has_token_kind(&self, kind: KindBits) -> Flag {
-        if self.demand == TokenDemand::NodesOnly {
-            Flag::Lowered
-        } else {
-            self.token_kinds[kind]
-        }
+        self.lazy_tokens().token_kinds[kind]
     }
 
     fn comments(&self) -> &[RawComment] {
         self.comments.get_or_init(|| {
-            self.instruments.measure(MarkdownPoint::Comments.into(), || {
-                comments::collect_comments(self.nodes, self.source, self.bom)
-            })
+            self.instruments
+                .measure(MarkdownPoint::Comments.into(), || {
+                    comments::collect_comments(self.nodes, self.source, self.bom)
+                })
         })
     }
 
@@ -578,19 +680,27 @@ impl<I: Instruments> SyntaxTreeServicePort for MdTreeService<'_, I> {
         Err(WalkError::Unsupported)
     }
 
-    fn semantic_edge(
+    fn semantic_edge(&self, node: Self::Node, edge: SemanticEdge) -> NodeLookup<Self::Node> {
+        let MdNode(_) = node;
+        match edge {
+            SemanticEdge::Declaration | SemanticEdge::Shadowed => NodeLookup::Absent,
+        }
+    }
+
+    fn semantic_edge_with_ancestors(
         &self,
         node: Self::Node,
         edge: SemanticEdge,
-        track_ancestors: Flag,
         ancestors: &mut Vec<Self::Node>,
     ) -> NodeLookup<Self::Node> {
+        ancestors.clear();
+        self.semantic_edge(node, edge)
+    }
+
+    fn has_semantic_edge(&self, node: Self::Node, edge: SemanticEdge) -> Flag {
         let MdNode(_) = node;
-        if track_ancestors == Flag::Raised {
-            ancestors.clear();
-        }
         match edge {
-            SemanticEdge::Declaration | SemanticEdge::Shadowed => NodeLookup::Absent,
+            SemanticEdge::Declaration | SemanticEdge::Shadowed => Flag::Lowered,
         }
     }
 }

@@ -1,20 +1,57 @@
-match sm: member {
-    name: k: string,
-    value: object {
-        has tm: member where tm.static_name = "type",
-        not exists has ex: member where ex.static_name in ["example", "examples", "$ref", "allOf", "oneOf", "anyOf", "const", "default"],
-        not exists has pm: member {
-            value: object {
-                has prop: member {
-                    value: object {
-                        has pex: member where pex.static_name in ["example", "examples"]
-                    }
-                }
-            }
-        } where pm.static_name = "properties"
+match container: member {
+    exists ancestor "json-text" {
+        has object {
+            exists has oa: member where oa.static_name = "openapi"
+        }
     },
-    ancestor root_obj: object {
-        has oa: member where oa.static_name = "openapi"
-    } where root_obj.qualified_name = ""
-} where sm.qualified_name matches "^(/components/schemas/[^/]+|.*/properties/[^/]+)$";
+    value: object {
+        has sm: member {
+            value: object {
+                not exists has ex: member where ex.static_name in ["examples", "default", "anyOf", "example", "oneOf", "allOf", "$ref", "const"],
+                exists has tm: member where tm.static_name = "type",
+                not exists has pm: member {
+                    value: object {
+                        has prop: member {
+                            value: object {
+                                has pex: member where pex.static_name in ["examples", "example"]
+                            }
+                        }
+                    }
+                } where pm.static_name = "properties"
+            },
+            name: k: string
+        }
+    }
+} where container.static_name = "properties";
+emit k;
+
+match "json-text" {
+    has object {
+        exists has oa: member where oa.static_name = "openapi",
+        has cm: member {
+            value: object {
+                has container: member {
+                    value: object {
+                        has sm: member {
+                            value: object {
+                                not exists has ex: member where ex.static_name in ["examples", "default", "anyOf", "example", "oneOf", "allOf", "$ref", "const"],
+                                exists has tm: member where tm.static_name = "type",
+                                not exists has pm: member {
+                                    value: object {
+                                        has prop: member {
+                                            value: object {
+                                                has pex: member where pex.static_name in ["examples", "example"]
+                                            }
+                                        }
+                                    }
+                                } where pm.static_name = "properties"
+                            },
+                            name: k: string
+                        }
+                    }
+                } where container.static_name = "schemas"
+            }
+        } where cm.static_name = "components"
+    }
+};
 emit k;

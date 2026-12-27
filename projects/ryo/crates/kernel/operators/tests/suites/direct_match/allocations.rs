@@ -3,8 +3,9 @@
 use crate::composition::{self, FixtureProvider, PublishPolicy};
 use dhat::{HeapStats, Profiler};
 use instrumentation::Off;
-use ryo_language::author::types::ByteSlice;
 use ryo_language::Count;
+use ryo_language::author::types::ByteSlice;
+use ryo_language::walk::concepts::syntax_tree_provider::interface::SyntaxTreeProviderServicePort as _;
 use ryo_operators::direct_match::concepts::compiler::interface::CompilerServicePort as _;
 use ryo_operators::direct_match::concepts::flow_reachability::interface::FlowReachabilityServicePort as _;
 use ryo_operators::direct_match::concepts::{
@@ -19,10 +20,10 @@ use std::hint;
 fn measure_direct_match() {
     let source = include_str!("../../fixtures/direct_match/projection/input.txt").trim();
     let (grammar, plans) = composition::build_sample_pack(source);
-    let program = compiler::factory::new(Off)
-        .compile(&grammar, &plans)
-        .expect("sample pack compiles");
     let provider = FixtureProvider::for_source(source.as_bytes());
+    let program = compiler::factory::new(Off)
+        .compile_with_capabilities(&grammar, provider.capabilities(), &plans)
+        .expect("sample pack compiles");
     let policy = PublishPolicy;
     let sc_eval = evaluator::factory::new(&policy, flow_reachability::factory::new(Off), Off);
     let eval = evaluator::factory::new(&policy, flow_reachability::factory::new(Off), Off);

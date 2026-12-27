@@ -1,20 +1,20 @@
-match li: list-item {
-    has m: token "bullet-marker",
-    parent l: list {
-        has first_li: list-item {
-            has first_m: token "bullet-marker"
-        }
+match l: list {
+    first has first_li: list-item {
+        first has first_m: token "bullet-marker"
+    },
+    has li: list-item {
+        first has m: token "bullet-marker"
     }
 } where first_li.field_index = 0
     and m.column != first_m.column;
 emit li suppress comments("MD005", "list-indent") from "markdown/markdownlint/directives";
 
-match li: list-item {
-    has m: token "ordered-marker",
-    parent l: list {
-        has first_li: list-item {
-            has first_m: token "ordered-marker"
-        }
+match l: list {
+    first has first_li: list-item {
+        first has first_m: token "ordered-marker"
+    },
+    has li: list-item {
+        first has m: token "ordered-marker"
     }
 } where first_li.field_index = 0
     and m.column != first_m.column

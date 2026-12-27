@@ -1,26 +1,134 @@
 pattern pair = "block-mapping-pair" | "flow-pair";
 pattern mapping = "block-mapping" | "flow-mapping";
 
-match sec_p: @pair {
-    key: k: "flow-node" | "block-node",
-    ancestor root_map: @mapping {
-        has sw: @pair where sw.static_name = "swagger"
-    } where root_map.qualified_name = ""
-} where sec_p.qualified_name matches "^(/paths/[^/]+/(get|put|post|delete|options|head|patch))?/security/[0-9]+/[^/]+$";
-emit k;
+pattern root_map_node = @mapping {
+    parent "block-node" | "flow-node" { parent "document" }
+};
 
-match sec_p: @pair {
-    key: k: "flow-node" | "block-node",
-    ancestor root_map: @mapping {
-        has sw: @pair where sw.static_name = "swagger",
-        has sd: @pair {
+pattern op_map_oas2 = @mapping {
+    parent "block-node" | "flow-node" {
+        parent op_p: @pair {
+            parent @mapping {
+                parent "block-node" | "flow-node" {
+                    parent @pair {
+                        parent @mapping {
+                            parent "block-node" | "flow-node" {
+                                parent paths_p: @pair {
+                                    parent @root_map_node
+                                } where paths_p.static_name = "paths"
+                            }
+                        }
+                    }
+                }
+            }
+        } where op_p.static_name in ["get", "put", "post", "delete", "options", "head", "patch"]
+    }
+};
+
+match sec_list: @pair {
+    parent @root_map_node,
+    value: "block-node" {
+        has "block-sequence" {
+            has "block-sequence-item" {
+                has "block-node" | "flow-node" {
+                    has @mapping {
+                        has sec_p: @pair {
+                            key: k: "flow-node" | "block-node"
+                        }
+                    }
+                }
+            }
+        }
+    },
+    first ancestor "document" { has "block-node" | "flow-node" { has root_map: @mapping {
+        first has sw: @pair where sw.static_name = "swagger",
+        not exists has sd: @pair {
             value: "block-node" | "flow-node" {
                 has @mapping {
-                    has def_p: @pair
+                    has def_p: @pair where def_p.static_name = sec_p.static_name
                 }
             }
         } where sd.static_name = "securityDefinitions"
-    } where root_map.qualified_name = ""
-} where sec_p.qualified_name matches "^(/paths/[^/]+/(get|put|post|delete|options|head|patch))?/security/[0-9]+/[^/]+$"
-  and def_p.static_name = sec_p.static_name;
-exclude k;
+    } } }
+} where sec_list.static_name = "security";
+emit k;
+
+match sec_list: @pair {
+    parent @op_map_oas2,
+    value: "block-node" {
+        has "block-sequence" {
+            has "block-sequence-item" {
+                has "block-node" | "flow-node" {
+                    has @mapping {
+                        has sec_p: @pair {
+                            key: k: "flow-node" | "block-node"
+                        }
+                    }
+                }
+            }
+        }
+    },
+    first ancestor "document" { has "block-node" | "flow-node" { has root_map: @mapping {
+        first has sw: @pair where sw.static_name = "swagger",
+        not exists has sd: @pair {
+            value: "block-node" | "flow-node" {
+                has @mapping {
+                    has def_p: @pair where def_p.static_name = sec_p.static_name
+                }
+            }
+        } where sd.static_name = "securityDefinitions"
+    } } }
+} where sec_list.static_name = "security";
+emit k;
+
+match sec_list: @pair {
+    parent @root_map_node,
+    value: "flow-node" {
+        has "flow-sequence" {
+            has "flow-node" {
+                has @mapping {
+                    has sec_p: @pair {
+                        key: k: "flow-node" | "block-node"
+                    }
+                }
+            }
+        }
+    },
+    first ancestor "document" { has "block-node" | "flow-node" { has root_map: @mapping {
+        first has sw: @pair where sw.static_name = "swagger",
+        not exists has sd: @pair {
+            value: "block-node" | "flow-node" {
+                has @mapping {
+                    has def_p: @pair where def_p.static_name = sec_p.static_name
+                }
+            }
+        } where sd.static_name = "securityDefinitions"
+    } } }
+} where sec_list.static_name = "security";
+emit k;
+
+match sec_list: @pair {
+    parent @op_map_oas2,
+    value: "flow-node" {
+        has "flow-sequence" {
+            has "flow-node" {
+                has @mapping {
+                    has sec_p: @pair {
+                        key: k: "flow-node" | "block-node"
+                    }
+                }
+            }
+        }
+    },
+    first ancestor "document" { has "block-node" | "flow-node" { has root_map: @mapping {
+        first has sw: @pair where sw.static_name = "swagger",
+        not exists has sd: @pair {
+            value: "block-node" | "flow-node" {
+                has @mapping {
+                    has def_p: @pair where def_p.static_name = sec_p.static_name
+                }
+            }
+        } where sd.static_name = "securityDefinitions"
+    } } }
+} where sec_list.static_name = "security";
+emit k;

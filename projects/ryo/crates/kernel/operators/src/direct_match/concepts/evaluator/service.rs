@@ -1,40 +1,46 @@
 //! Compact post-structural condition evaluator, extents, policies, and comment directives.
 
-use self::window::GroupWinResult;
+use self::deferred::DrainSource;
+use self::row_eval::{RowFileEnv, RowStep};
 use super::constants::POINT_EXCLUSIONS;
 use super::interface::{EvaluatorServicePort, EvaluatorSessionServicePort};
 use super::types::{
-    EvalCtx, EvalReject, EvalSpanKey, ExcludedKey, FactEntry, FactRow, HitKey, OpEntry, OutState,
-    PolicyCache, RecordAction, WinKey,
+    EvalCtx, EvalReject, EvalSpanKey, ExcludedKey, FactRow, HitKey, OutState, PolicyCache,
+    RecordAction, WinKey,
 };
+use crate::compare::schema::{CompiledExtractSpec, ExtractedRow};
 use crate::direct_match::concepts::flow_reachability::interface::FlowReachabilityServicePort;
 use crate::direct_match::schema::{
-    BoundSlot, ClauseId, CompiledClause, CompiledCondition, CompiledOrGroup, DirectBoundNode,
-    DirectHit, DirectProgram, FileContext, SlotAncKinds, SourceBytes, StructuralHit,
+    BoundSlot, ClauseId, CompiledClause, CompiledCondition, CompiledOrGroup, DirectHit,
+    DirectProgram, FileContext, SourceBytes, StructuralHit,
 };
 use instrumentation::{Instruments, PointName};
+use ryo_language::Flag;
 use ryo_language::author::types::ByteSlice;
 use ryo_language::connection::errors::WalkError;
 use ryo_language::walk::concepts::policy::interface::PolicyServicePort;
 use ryo_language::walk::concepts::syntax_stream::schema::{
-    Disposition, ScopedAnnotation, SuppressionRequest, SyntaxValue,
+    Disposition, ScopedAnnotation, SuppressionRequest,
 };
 use ryo_language::walk::concepts::syntax_tree::interface::SyntaxTreeServicePort;
-use ryo_language::walk::concepts::syntax_tree::schema::{AnnotationKind, NodeOperator};
-use ryo_language::{ByteSpan, Flag, SyntaxProperty};
-use ryo_plan::pattern_plan::types::{MatchExtent, MatchValue, PolicyRequest, PolicyScope};
-use ryo_ryoql::pattern::types::PathQuery;
-use ryo_table::table::types::Count;
+use ryo_plan::pattern_plan::types::{PolicyRequest, PolicyScope};
 use std::collections::BTreeMap;
 use std::mem;
 
 mod condition;
+mod condition_eval;
+mod deferred;
 mod directives;
+mod directives_index;
 mod directives_parse;
-mod extent;
+mod directives_scan;
+pub mod extent;
+mod extract;
+mod row_eval;
 mod scalars;
 mod window;
 mod window_eval;
+mod window_stream;
 
 /// Granular evaluator measurement points.
 enum EvaluatorPoint {
@@ -53,30 +59,44 @@ impl From<EvaluatorPoint> for PointName {
     }
 }
 
-/// Outcome of advancing one condition row before flow-path queries.
-enum RowStep<'c, N> {
-    Keep(FactRow<N>),
-    PathQuery {
-        row: FactRow<N>,
-        slot: Count,
-        property: SyntaxProperty,
-        entry_node: N,
-        val: SyntaxValue,
-        span: ByteSpan,
-        query: &'c PathQuery,
-    },
-    Done,
+/// Reusable scratch buffers shared across hits within one file evaluation pass.
+struct RowWorkBufs<N> {
+    /// Active rows surviving the current condition step.
+    rows: Vec<FactRow<N>>,
+    /// Next-step staging buffer swapped with `rows`.
+    next: Vec<FactRow<N>>,
+    /// Stack of rows expanded by collection properties during one condition step.
+    work: Vec<FactRow<N>>,
 }
 
+impl<N> RowWorkBufs<N> {
+    /// Allocate empty reusable scratch buffers for one file evaluation pass.
+    const fn empty() -> Self {
+        Self {
+            rows: Vec::new(),
+            next: Vec::new(),
+            work: Vec::new(),
+        }
+    }
+}
+
+/// Service implementing `EvaluatorServicePort` with borrowed policy and flow reachability ports.
 pub(super) struct EvaluatorService<'a, Pol, G, I> {
+    /// Suppression policy service used for policy-gated clauses.
     policy: &'a Pol,
+    /// Flow-graph reachability service used for `MatchValue::Path` conditions.
     reachability: G,
+    /// Instrumentation handle for phase timing.
     instruments: I,
 }
 
-impl<'a, Pol: PolicyServicePort, G: FlowReachabilityServicePort, I: Instruments>
-    EvaluatorService<'a, Pol, G, I>
+impl<'a, Pol, G, I> EvaluatorService<'a, Pol, G, I>
+where
+    Pol: PolicyServicePort,
+    G: FlowReachabilityServicePort,
+    I: Instruments,
 {
+    /// Construct a new evaluator service borrowing `policy`.
     pub(super) const fn new(policy: &'a Pol, reachability: G, instruments: I) -> Self {
         Self {
             policy,
@@ -85,6 +105,7 @@ impl<'a, Pol: PolicyServicePort, G: FlowReachabilityServicePort, I: Instruments>
         }
     }
 
+    /// Evaluate the suppression policy for one candidate finding, preparing cached policy facts lazily.
     fn policy_disposition<N>(
         &self,
         req: &PolicyRequest,
@@ -108,16 +129,16 @@ impl<'a, Pol: PolicyServicePort, G: FlowReachabilityServicePort, I: Instruments>
         };
         let span = match req.owner {
             PolicyScope::Binding(idx) => {
-                let o = bindings
+                let owner_slot = bindings
                     .iter()
-                    .find(|b| b.slot == idx)
+                    .find(|bound| bound.slot == idx)
                     .ok_or(WalkError::Library)?;
-                ByteSpan {
-                    start: o.start,
-                    end: o.end,
+                ryo_language::ByteSpan {
+                    start: owner_slot.start,
+                    end: owner_slot.end,
                 }
             }
-            PolicyScope::Finding => ByteSpan {
+            PolicyScope::Finding => ryo_language::ByteSpan {
                 start: cand.start,
                 end: cand.end,
             },
@@ -133,8 +154,11 @@ impl<'a, Pol: PolicyServicePort, G: FlowReachabilityServicePort, I: Instruments>
     }
 }
 
-impl<Pol: PolicyServicePort, G: FlowReachabilityServicePort, I: Instruments> EvaluatorServicePort
-    for EvaluatorService<'_, Pol, G, I>
+impl<Pol, G, I> EvaluatorServicePort for EvaluatorService<'_, Pol, G, I>
+where
+    Pol: PolicyServicePort,
+    G: FlowReachabilityServicePort,
+    I: Instruments,
 {
     type Session<'a, T: SyntaxTreeServicePort + 'a>
         = EvaluatorReader<'a, Self, T>
@@ -144,7 +168,7 @@ impl<Pol: PolicyServicePort, G: FlowReachabilityServicePort, I: Instruments> Eva
     fn file_guards_hold(
         &self,
         guards: &[CompiledCondition],
-        ogs: &[CompiledOrGroup],
+        or_groups: &[CompiledOrGroup],
         file: FileContext<'_>,
     ) -> Flag {
         let ctx = EvalCtx::<()> {
@@ -158,432 +182,186 @@ impl<Pol: PolicyServicePort, G: FlowReachabilityServicePort, I: Instruments> Eva
             child_counts: &[],
             window: Err(EvalReject::Undefined),
         };
-        let all_guards = guards
-            .iter()
-            .all(|g| condition::eval_file_cond(g, &ctx).is_ok());
-        let all_ogs = ogs.iter().all(|og| {
-            og.0.iter()
-                .any(|br| br.iter().all(|g| condition::eval_file_cond(g, &ctx).is_ok()))
-        });
-        if all_guards && all_ogs {
-            Flag::Raised
-        } else {
-            Flag::Lowered
-        }
-    }
-}
-
-/// Per-file bound evaluator reader borrowing the owning evaluator service and one live syntax tree.
-pub(super) struct EvaluatorReader<'a, Owner, T> {
-    owner: &'a Owner,
-    tree: &'a T,
-}
-
-impl<'a, Owner, T> EvaluatorReader<'a, Owner, T> {
-    pub(super) fn with(owner: &'a Owner, tree: &'a T) -> Self {
-        Self { owner, tree }
-    }
-}
-
-impl<'a, Owner, T> From<(&'a Owner, &'a T)> for EvaluatorReader<'a, Owner, T> {
-    fn from((owner, tree): (&'a Owner, &'a T)) -> Self {
-        Self::with(owner, tree)
-    }
-}
-
-impl<Owner, T: SyntaxTreeServicePort> EvaluatorReader<'_, Owner, T> {
-    fn read_fact(
-        &self,
-        b: BoundSlot<T::Node>,
-        p: SyntaxProperty,
-    ) -> Result<SyntaxValue, WalkError> {
-        match b.node {
-            DirectBoundNode::Node(n) => self.tree.fact(n, p),
-            DirectBoundNode::Token { owner, token } => self.tree.token_fact(owner, token, p),
-            DirectBoundNode::Leaf => Ok(SyntaxValue::Absent),
-        }
-    }
-
-    fn collect_ops(
-        &self,
-        cond: &CompiledCondition,
-        bindings: &[BoundSlot<T::Node>],
-        out: &mut Vec<OpEntry>,
-    ) {
-        out.clear();
-        let mut slots = Vec::new();
-        condition::collect_op_slots(&cond.condition.left, &mut slots);
-        condition::collect_op_slots(&cond.condition.right, &mut slots);
-        for slot in slots {
-            if let Some(b) = bindings.iter().find(|s| s.slot == slot)
-                && let DirectBoundNode::Node(n) = b.node
-                && let NodeOperator::Present { span, .. } = self.tree.operator(n)
-            {
-                out.push(OpEntry { slot, span });
+        for guard in guards {
+            if condition::eval_file_cond(guard, &ctx).is_err() {
+                return Flag::Lowered;
             }
         }
-    }
-
-    fn collect_annotations(&self) -> Vec<ScopedAnnotation> {
-        match self.tree.annotation_kind() {
-            AnnotationKind::Absent => Vec::new(),
-            AnnotationKind::Kind(ak) => {
-                let (mut acc, root) = (Vec::new(), self.tree.root());
-                let (mut st, mut kids) = (vec![(root, self.tree.node(root).span)], Vec::new());
-                while let Some((n, owner)) = st.pop() {
-                    kids.clear();
-                    self.tree.children(n, &mut kids);
-                    for &c in &kids {
-                        let f = self.tree.node(c);
-                        if f.kind == ak {
-                            acc.push(ScopedAnnotation {
-                                span: f.span,
-                                owner,
-                            });
-                        }
-                    }
-                    for &c in kids.iter().rev() {
-                        st.push((c, self.tree.node(c).span));
+        for group in or_groups {
+            let mut branch_ok = Flag::Lowered;
+            for branch in &group.0 {
+                let mut all_ok = Flag::Raised;
+                for guard in branch {
+                    if condition::eval_file_cond(guard, &ctx).is_err() {
+                        all_ok = Flag::Lowered;
+                        break;
                     }
                 }
-                acc
-            }
-        }
-    }
-
-    fn eval_simple(
-        &self,
-        cond: &CompiledCondition,
-        bindings: &[BoundSlot<T::Node>],
-        anc_kinds: &[SlotAncKinds],
-        facts: &mut Vec<FactEntry>,
-        file: FileContext<'_>,
-        source: SourceBytes<'_>,
-        ls: &mut Vec<Count>,
-    ) -> Result<Flag, WalkError> {
-        for r in &cond.reads {
-            if !facts
-                .iter()
-                .any(|f| f.slot == r.slot && f.prop == r.property)
-            {
-                let Some(b) = bindings.iter().find(|s| s.slot == r.slot).copied() else {
-                    return Ok(Flag::Lowered);
-                };
-                let val = self.read_fact(b, r.property)?;
-                if matches!(val, SyntaxValue::Absent) {
-                    return Ok(Flag::Lowered);
-                }
-                facts.push(FactEntry {
-                    slot: r.slot,
-                    prop: r.property,
-                    val,
-                });
-            }
-        }
-        let starts = if condition::needs_line_index(&cond.condition.left) == Flag::Lowered
-            && condition::needs_line_index(&cond.condition.right) == Flag::Lowered
-        {
-            &[][..]
-        } else {
-            extent::ensure_lines(source, ls)
-        };
-        let mut ops = Vec::new();
-        self.collect_ops(cond, bindings, &mut ops);
-        let mut child_counts = Vec::new();
-        self.collect_child_counts_for(
-            &[&cond.condition.left, &cond.condition.right],
-            bindings,
-            &mut child_counts,
-        );
-        let ctx = EvalCtx {
-            bindings,
-            source,
-            file,
-            line_starts: starts,
-            facts,
-            ops: &ops,
-            anc_kinds,
-            child_counts: &child_counts,
-            window: Err(EvalReject::Undefined),
-        };
-        Ok(if condition::eval_cond(cond, &ctx).is_ok() {
-            Flag::Raised
-        } else {
-            Flag::Lowered
-        })
-    }
-
-    fn eval_or(
-        &self,
-        og: &CompiledOrGroup,
-        bindings: &[BoundSlot<T::Node>],
-        anc_kinds: &[SlotAncKinds],
-        facts: &mut Vec<FactEntry>,
-        file: FileContext<'_>,
-        source: SourceBytes<'_>,
-        ls: &mut Vec<Count>,
-    ) -> Result<Flag, WalkError> {
-        for br in &og.0 {
-            let mut ok = Flag::Raised;
-            for c in br {
-                if self.eval_simple(c, bindings, anc_kinds, facts, file, source, ls)?
-                    == Flag::Lowered
-                {
-                    ok = Flag::Lowered;
+                if all_ok == Flag::Raised {
+                    branch_ok = Flag::Raised;
                     break;
                 }
             }
-            if ok == Flag::Raised {
-                return Ok(Flag::Raised);
-            }
-        }
-        Ok(Flag::Lowered)
-    }
-
-    fn eval_simple_clause(
-        &self,
-        clause: &CompiledClause,
-        bindings: &[BoundSlot<T::Node>],
-        anc_kinds: &[SlotAncKinds],
-        sf: &mut Vec<FactEntry>,
-        file: FileContext<'_>,
-        source: SourceBytes<'_>,
-        ls: &mut Vec<Count>,
-    ) -> Result<Flag, WalkError> {
-        sf.clear();
-        for c in &clause.conditions {
-            if self.eval_simple(c, bindings, anc_kinds, sf, file, source, ls)? == Flag::Lowered {
-                return Ok(Flag::Lowered);
-            }
-        }
-        for og in &clause.or_groups {
-            if self.eval_or(og, bindings, anc_kinds, sf, file, source, ls)? == Flag::Lowered {
-                return Ok(Flag::Lowered);
-            }
-        }
-        Ok(Flag::Raised)
-    }
-
-    fn step_row<'c>(
-        &self,
-        cond: &'c CompiledCondition,
-        mut row: FactRow<T::Node>,
-        file: FileContext<'_>,
-        source: SourceBytes<'_>,
-        ls: &mut Vec<Count>,
-        work: &mut Vec<FactRow<T::Node>>,
-    ) -> Result<RowStep<'c, T::Node>, WalkError> {
-        for r in &cond.reads {
-            if row
-                .facts
-                .iter()
-                .any(|f| f.slot == r.slot && f.prop == r.property)
-            {
-                continue;
-            }
-            let Some(b) = row.bindings.iter().find(|s| s.slot == r.slot).copied() else {
-                return Ok(RowStep::Done);
-            };
-            let val = self.read_fact(b, r.property)?;
-            if let MatchValue::Path(query) = &cond.condition.right {
-                if !matches!(val, SyntaxValue::Number(_)) {
-                    return Ok(RowStep::Done);
-                }
-                let DirectBoundNode::Node(entry_node) = b.node else {
-                    return Ok(RowStep::Done);
-                };
-                return Ok(RowStep::PathQuery {
-                    row,
-                    slot: r.slot,
-                    property: r.property,
-                    entry_node,
-                    val,
-                    span: ByteSpan {
-                        start: b.start,
-                        end: b.end,
-                    },
-                    query,
-                });
-            }
-            if let SyntaxValue::Items(ref items) = val
-                && condition::is_collection_prop(r.property) == Flag::Raised
-            {
-                scalars::expand_collection_items(&row, r.slot, r.property, b, items, work)?;
-                return Ok(RowStep::Done);
-            }
-            row.facts.push(FactEntry {
-                slot: r.slot,
-                prop: r.property,
-                val,
-            });
-        }
-        if matches!(cond.condition.right, MatchValue::Path(_))
-            || condition::has_window_expr(&cond.condition.left) == Flag::Raised
-            || condition::has_window_expr(&cond.condition.right) == Flag::Raised
-        {
-            return Ok(RowStep::Keep(row));
-        }
-        let starts = if condition::needs_line_index(&cond.condition.left) == Flag::Lowered
-            && condition::needs_line_index(&cond.condition.right) == Flag::Lowered
-        {
-            &[][..]
-        } else {
-            extent::ensure_lines(source, ls)
-        };
-        let mut ops = Vec::new();
-        self.collect_ops(cond, &row.bindings, &mut ops);
-        let mut child_counts = Vec::new();
-        self.collect_child_counts_for(
-            &[&cond.condition.left, &cond.condition.right],
-            &row.bindings,
-            &mut child_counts,
-        );
-        let ctx = EvalCtx {
-            bindings: &row.bindings,
-            source,
-            file,
-            line_starts: starts,
-            facts: &row.facts,
-            ops: &ops,
-            anc_kinds: &row.anc_kinds,
-            child_counts: &child_counts,
-            window: Err(EvalReject::Undefined),
-        };
-        Ok(if condition::eval_cond(cond, &ctx).is_ok() {
-            RowStep::Keep(row)
-        } else {
-            RowStep::Done
-        })
-    }
-
-    fn eval_window_row(
-        &self,
-        wins: &[GroupWinResult<'_>],
-        row: &FactRow<T::Node>,
-        file: FileContext<'_>,
-        source: SourceBytes<'_>,
-        starts: &[Count],
-    ) -> Flag {
-        let mut ops = Vec::new();
-        let mut child_counts = Vec::new();
-        for w in wins {
-            let ok = match w {
-                GroupWinResult::Int(wv) => {
-                    self.collect_ops(wv.cond, &row.bindings, &mut ops);
-                    self.collect_child_counts_for(
-                        &[&wv.cond.condition.left, &wv.cond.condition.right],
-                        &row.bindings,
-                        &mut child_counts,
-                    );
-                    let ctx = EvalCtx {
-                        bindings: &row.bindings,
-                        source,
-                        file,
-                        line_starts: starts,
-                        facts: &row.facts,
-                        ops: &ops,
-                        anc_kinds: &row.anc_kinds,
-                        child_counts: &child_counts,
-                        window: wv.value,
-                    };
-                    condition::eval_cond(wv.cond, &ctx).is_ok()
-                }
-                GroupWinResult::Scalars { cond, values } => {
-                    self.collect_ops(cond, &row.bindings, &mut ops);
-                    self.collect_child_counts_for(
-                        &[&cond.condition.left, &cond.condition.right],
-                        &row.bindings,
-                        &mut child_counts,
-                    );
-                    let ctx = EvalCtx {
-                        bindings: &row.bindings,
-                        source,
-                        file,
-                        line_starts: starts,
-                        facts: &row.facts,
-                        ops: &ops,
-                        anc_kinds: &row.anc_kinds,
-                        child_counts: &child_counts,
-                        window: Err(EvalReject::Undefined),
-                    };
-                    condition::eval_cond_with_windows(cond, &ctx, values).is_ok()
-                }
-            };
-            if !ok {
+            if branch_ok == Flag::Lowered {
                 return Flag::Lowered;
             }
         }
         Flag::Raised
     }
+}
 
-    fn preload_or_group_facts(
+/// Per-file bound evaluator reader borrowing the owning evaluator service and one live syntax tree.
+pub(super) struct EvaluatorReader<'a, Owner, T> {
+    /// Owning evaluator service holding policy, reachability, and instrumentation ports.
+    owner: &'a Owner,
+    /// Borrowed live syntax tree for the current file.
+    tree: &'a T,
+}
+
+impl<'a, Owner, T> From<(&'a Owner, &'a T)> for EvaluatorReader<'a, Owner, T> {
+    fn from((owner, tree): (&'a Owner, &'a T)) -> Self {
+        Self { owner, tree }
+    }
+}
+
+impl<Pol, G, I, T> EvaluatorReader<'_, EvaluatorService<'_, Pol, G, I>, T>
+where
+    Pol: PolicyServicePort,
+    G: FlowReachabilityServicePort,
+    I: Instruments,
+    T: SyntaxTreeServicePort,
+{
+    /// Project `bindings` and publish the candidate finding if policy suppression allows it.
+    fn record_with_policy(
         &self,
-        og: &CompiledOrGroup,
-        row: &mut FactRow<T::Node>,
+        clause: &CompiledClause,
+        clause_id: ClauseId,
+        bindings: &[BoundSlot<T::Node>],
+        source: SourceBytes<'_>,
+        out: &mut OutState<T::Node, Pol::Facts>,
     ) -> Result<(), WalkError> {
-        for br in &og.0 {
-            for c in br {
-                for r in &c.reads {
-                    if row
-                        .facts
-                        .iter()
-                        .any(|f| f.slot == r.slot && f.prop == r.property)
-                    {
-                        continue;
-                    }
-                    if let Some(b) = row.bindings.iter().find(|s| s.slot == r.slot).copied() {
-                        let val = self.read_fact(b, r.property)?;
-                        row.facts.push(FactEntry {
-                            slot: r.slot,
-                            prop: r.property,
-                            val,
-                        });
-                    }
-                }
+        if let RecordAction::CheckSuppress { req, cand } =
+            extent::record_projected(clause, clause_id, bindings, source, out)
+        {
+            let anns = if matches!(out.policy_facts, PolicyCache::Empty) {
+                row_eval::collect_annotations(self.tree)
+            } else {
+                Vec::new()
+            };
+            if self.owner.policy_disposition(
+                req,
+                bindings,
+                cand.hit,
+                source,
+                &anns,
+                &mut out.policy_facts,
+            )? == Disposition::Publish
+            {
+                out.published.push(cand);
             }
         }
         Ok(())
     }
 
-    fn filter_or_groups(
+    /// Advance all rows in `bufs.rows` across one condition `cond`, collecting survivors in `bufs.rows`.
+    fn step_condition_rows(
+        &self,
+        cond: &CompiledCondition,
+        env: &mut RowFileEnv<'_>,
+        bufs: &mut RowWorkBufs<T::Node>,
+    ) -> Result<(), WalkError> {
+        bufs.next.clear();
+        bufs.work.clear();
+        bufs.work.extend(bufs.rows.drain(..).rev());
+        while let Some(row) = bufs.work.pop() {
+            match row_eval::step_row(self.tree, cond, row, env, &mut bufs.work)? {
+                RowStep::Done => {}
+                RowStep::Keep(ready) => bufs.next.push(ready),
+                RowStep::PathQuery {
+                    row,
+                    slot,
+                    property,
+                    entry_node,
+                    val,
+                    span,
+                    query,
+                } => {
+                    let region = self.tree.flow_region(entry_node)?;
+                    let spans =
+                        self.owner
+                            .reachability
+                            .paths(&region.graph, region.entry, query, span)?;
+                    scalars::push_path_rows(&row, slot, property, &val, spans, &mut bufs.next);
+                }
+            }
+        }
+        mem::swap(&mut bufs.rows, &mut bufs.next);
+        Ok(())
+    }
+
+    /// Run all conditions and `or` groups of `clause` on `hit`, populating `bufs.rows` with survivors.
+    fn expand_clause_rows(
         &self,
         clause: &CompiledClause,
-        rows: &mut Vec<FactRow<T::Node>>,
-        next: &mut Vec<FactRow<T::Node>>,
-        file: FileContext<'_>,
-        source: SourceBytes<'_>,
-        ls: &mut Vec<Count>,
+        hit: StructuralHit<T::Node>,
+        env: &mut RowFileEnv<'_>,
+        bufs: &mut RowWorkBufs<T::Node>,
     ) -> Result<(), WalkError> {
-        for og in &clause.or_groups {
-            if rows.is_empty() {
+        bufs.rows.clear();
+        bufs.rows.push(FactRow {
+            bindings: hit.bindings,
+            facts: Vec::new(),
+            anc_kinds: hit.anc_kinds,
+        });
+        for cond in &clause.conditions {
+            if bufs.rows.is_empty() {
                 break;
             }
-            if window::or_group_has_file_stream(og) == Flag::Raised {
-                for r in rows.iter_mut() {
-                    self.preload_or_group_facts(og, r)?;
-                }
-                continue;
+            self.step_condition_rows(cond, env, bufs)?;
+        }
+        row_eval::filter_or_groups(self.tree, clause, &mut bufs.rows, &mut bufs.next, env)
+    }
+
+    /// Record one surviving extraction row with canonical policy, exclusion, and directive tracking.
+    fn record_extract_with_policy(
+        &self,
+        clause: &CompiledClause,
+        clause_id: ClauseId,
+        row: FactRow<T::Node>,
+        source: SourceBytes<'_>,
+        state: &mut extract::ExtractOutState<T::Node, Pol::Facts>,
+    ) -> Result<(), WalkError> {
+        if let extract::ExtractRecordAction::CheckSuppress { req, cand } =
+            extract::record_extract_candidate(clause, clause_id, row, source, state)
+        {
+            let anns = if matches!(state.policy_facts, PolicyCache::Empty) {
+                row_eval::collect_annotations(self.tree)
+            } else {
+                Vec::new()
+            };
+            if self.owner.policy_disposition(
+                req,
+                &cand.row.bindings,
+                cand.published.hit,
+                source,
+                &anns,
+                &mut state.policy_facts,
+            )? == Disposition::Publish
+            {
+                state.accepted.push(cand);
             }
-            next.clear();
-            for mut r in rows.drain(..) {
-                if self.eval_or(og, &r.bindings, &r.anc_kinds, &mut r.facts, file, source, ls)?
-                    == Flag::Raised
-                {
-                    next.push(r);
-                }
-            }
-            mem::swap(rows, next);
         }
         Ok(())
     }
 }
 
-impl<
+impl<Pol, G, I, T> EvaluatorSessionServicePort<T::Node>
+    for EvaluatorReader<'_, EvaluatorService<'_, Pol, G, I>, T>
+where
     Pol: PolicyServicePort,
     G: FlowReachabilityServicePort,
     I: Instruments,
     T: SyntaxTreeServicePort,
-> EvaluatorSessionServicePort<T::Node> for EvaluatorReader<'_, EvaluatorService<'_, Pol, G, I>, T>
 {
     fn evaluate(
         &self,
@@ -595,117 +373,85 @@ impl<
         self.owner
             .instruments
             .measure(EvaluatorPoint::Evaluate.into(), || {
-                window::sort_cfg_hits_first(&program.clauses, &mut hits);
+                window::sort_cfg_hits_first(&program.body.clauses, &mut hits);
                 let mut out: OutState<T::Node, Pol::Facts> = extent::empty_out();
                 let mut stream_clauses: BTreeMap<ClauseId, Vec<FactRow<T::Node>>> = BTreeMap::new();
                 let mut groups: BTreeMap<WinKey, Vec<FactRow<T::Node>>> = BTreeMap::new();
-                let (mut sf, mut rows, mut next, mut work) =
-                    (Vec::with_capacity(8), Vec::new(), Vec::new(), Vec::new());
+                let mut scratch_facts = Vec::with_capacity(8);
+                let mut bufs = RowWorkBufs::empty();
                 for hit in hits {
-                    let clause = program.clauses.get(hit.clause.0).ok_or(WalkError::Library)?;
+                    let clause_id = hit.clause;
+                    let clause = program
+                        .body
+                        .clauses
+                        .get(clause_id.0)
+                        .ok_or(WalkError::Library)?;
+                    let mut env = RowFileEnv {
+                        file,
+                        source,
+                        line_starts: &mut out.line_starts,
+                    };
                     if window::is_simple_clause(clause) == Flag::Raised {
-                        if self.eval_simple_clause(clause, &hit.bindings, &hit.anc_kinds, &mut sf, file, source, &mut out.line_starts)? == Flag::Lowered {
-                            continue;
-                        }
-                        if let RecordAction::CheckSuppress { req, cand } = extent::record_projected(clause, hit.clause, &hit.bindings, source, &mut out) {
-                            let anns = if matches!(out.policy_facts, PolicyCache::Empty) { self.collect_annotations() } else { Vec::new() };
-                            if self.owner.policy_disposition(req, &hit.bindings, cand.hit, source, &anns, &mut out.policy_facts)? == Disposition::Publish {
-                                out.published.push(cand);
-                            }
+                        if row_eval::eval_simple_clause(
+                            self.tree,
+                            clause,
+                            &hit.bindings,
+                            &hit.anc_kinds,
+                            &mut scratch_facts,
+                            &mut env,
+                        )? == Flag::Raised
+                        {
+                            self.record_with_policy(
+                                clause,
+                                clause_id,
+                                &hit.bindings,
+                                source,
+                                &mut out,
+                            )?;
                         }
                         continue;
                     }
-                    rows.clear();
-                    rows.push(FactRow { bindings: hit.bindings, facts: Vec::new(), anc_kinds: hit.anc_kinds });
-                    for c in &clause.conditions {
-                        if rows.is_empty() { break; }
-                        next.clear();
-                        work.clear();
-                        work.extend(rows.drain(..).rev());
-                        while let Some(row) = work.pop() {
-                            match self.step_row(c, row, file, source, &mut out.line_starts, &mut work)? {
-                                RowStep::Done => {}
-                                RowStep::Keep(ready) => next.push(ready),
-                                RowStep::PathQuery { row, slot, property, entry_node, val, span, query } => {
-                                    let region = self.tree.flow_region(entry_node)?;
-                                    let spans = self.owner.reachability.paths(&region.graph, region.entry, query, span)?;
-                                    scalars::push_path_rows(&row, slot, property, val, spans, &mut next);
-                                }
-                            }
-                        }
-                        mem::swap(&mut rows, &mut next);
-                    }
-                    self.filter_or_groups(clause, &mut rows, &mut next, file, source, &mut out.line_starts)?;
-                    for r in rows.drain(..) {
-                        if window::clause_has_file_stream(clause) == Flag::Raised {
-                            stream_clauses.entry(hit.clause).or_default().push(r);
-                            continue;
-                        }
-                        if clause.has_window == Flag::Raised {
-                            let sl = match clause.extent { MatchExtent::Keyed(s) | MatchExtent::Exclude(s) => s, _ => Count(0) };
-                            if let Some(p) = r.bindings.iter().find(|s| s.slot == sl) {
-                                groups.entry(WinKey { clause: hit.clause, id: p.id, span: EvalSpanKey { start: p.start, end: p.end } }).or_default().push(r);
-                            }
-                            continue;
-                        }
-                        if let RecordAction::CheckSuppress { req, cand } = extent::record_projected(clause, hit.clause, &r.bindings, source, &mut out) {
-                            let anns = if matches!(out.policy_facts, PolicyCache::Empty) { self.collect_annotations() } else { Vec::new() };
-                            if self.owner.policy_disposition(req, &r.bindings, cand.hit, source, &anns, &mut out.policy_facts)? == Disposition::Publish {
-                                out.published.push(cand);
-                            }
-                        }
-                    }
+                    self.expand_clause_rows(clause, hit, &mut env, &mut bufs)?;
+                    deferred::route_expanded_rows(
+                        clause,
+                        clause_id,
+                        &mut bufs.rows,
+                        &mut stream_clauses,
+                        &mut groups,
+                        |row| {
+                            self.record_with_policy(
+                                clause,
+                                clause_id,
+                                &row.bindings,
+                                source,
+                                &mut out,
+                            )
+                        },
+                    )?;
                 }
-                for (cid, stream_rows) in stream_clauses {
-                    let clause = program.clauses.get(cid.0).ok_or(WalkError::Library)?;
-                    let kept = self.filter_file_stream_rows(clause, stream_rows, file, source, &mut out.line_starts);
-                    let has_group = window::clause_has_group_win(clause) == Flag::Raised;
-                    for r in kept {
-                        if has_group {
-                            let sl = match clause.extent { MatchExtent::Keyed(s) | MatchExtent::Exclude(s) => s, _ => Count(0) };
-                            if let Some(p) = r.bindings.iter().find(|s| s.slot == sl) {
-                                groups.entry(WinKey { clause: cid, id: p.id, span: EvalSpanKey { start: p.start, end: p.end } }).or_default().push(r);
-                            }
-                            continue;
-                        }
-                        if let RecordAction::CheckSuppress { req, cand } = extent::record_projected(clause, cid, &r.bindings, source, &mut out) {
-                            let anns = if matches!(out.policy_facts, PolicyCache::Empty) { self.collect_annotations() } else { Vec::new() };
-                            if self.owner.policy_disposition(req, &r.bindings, cand.hit, source, &anns, &mut out.policy_facts)? == Disposition::Publish {
-                                out.published.push(cand);
-                            }
-                        }
-                    }
-                }
-                for (gk, group) in groups {
-                    let clause = program.clauses.get(gk.clause.0).ok_or(WalkError::Library)?;
-                    let wins = self.compute_group_wins(clause, &group, file, source, &mut out.line_starts);
-                    let need_l = wins.iter().any(|w| {
-                        let cond = match w {
-                            GroupWinResult::Int(wv) => wv.cond,
-                            GroupWinResult::Scalars { cond, .. } => cond,
-                        };
-                        condition::needs_line_index(&cond.condition.left) == Flag::Raised
-                            || condition::needs_line_index(&cond.condition.right) == Flag::Raised
-                    });
-                    for r in group {
-                        let starts = if need_l { extent::ensure_lines(source, &mut out.line_starts) } else { &[][..] };
-                        if self.eval_window_row(&wins, &r, file, source, starts) == Flag::Lowered {
-                            continue;
-                        }
-                        if let RecordAction::CheckSuppress { req, cand } = extent::record_projected(clause, gk.clause, &r.bindings, source, &mut out) {
-                            let anns = if matches!(out.policy_facts, PolicyCache::Empty) { self.collect_annotations() } else { Vec::new() };
-                            if self.owner.policy_disposition(req, &r.bindings, cand.hit, source, &anns, &mut out.policy_facts)? == Disposition::Publish {
-                                out.published.push(cand);
-                            }
-                        }
-                    }
-                }
+                let mut line_starts = mem::take(&mut out.line_starts);
+                deferred::drain_deferred_with(
+                    self.tree,
+                    program,
+                    stream_clauses,
+                    groups,
+                    DrainSource { file, source },
+                    &mut line_starts,
+                    |clause, cid, row, starts| {
+                        out.line_starts = mem::take(starts);
+                        let res =
+                            self.record_with_policy(clause, cid, &row.bindings, source, &mut out);
+                        *starts = mem::take(&mut out.line_starts);
+                        res
+                    },
+                )?;
+                out.line_starts = line_starts;
                 let comments = if out.governed.is_empty() && out.audits.is_empty() {
                     &[][..]
                 } else {
                     self.tree.comments()
                 };
-                self.finalize_hits(program, source, comments, out)
+                directives::finalize_hits(self.tree, program, source, comments, out)
             })
     }
 
@@ -721,56 +467,151 @@ impl<
             .instruments
             .measure(EvaluatorPoint::EvaluateExclusions.into(), || {
                 let mut out: OutState<T::Node, Pol::Facts> = extent::empty_out();
-                let (mut sf, mut rows, mut next, mut work) =
-                    (Vec::with_capacity(8), Vec::new(), Vec::new(), Vec::new());
+                let mut scratch_facts = Vec::with_capacity(8);
+                let mut bufs = RowWorkBufs::empty();
                 for hit in hits {
-                    let clause = program.clauses.get(hit.clause.0).ok_or(WalkError::Library)?;
+                    let clause = program
+                        .body
+                        .clauses
+                        .get(hit.clause.0)
+                        .ok_or(WalkError::Library)?;
                     if window::is_simple_clause(clause) == Flag::Raised {
-                        if self.eval_simple_clause(clause, &hit.bindings, &hit.anc_kinds, &mut sf, file, source, &mut out.line_starts)? == Flag::Raised {
+                        let mut env = RowFileEnv {
+                            file,
+                            source,
+                            line_starts: &mut out.line_starts,
+                        };
+                        if row_eval::eval_simple_clause(
+                            self.tree,
+                            clause,
+                            &hit.bindings,
+                            &hit.anc_kinds,
+                            &mut scratch_facts,
+                            &mut env,
+                        )? == Flag::Raised
+                        {
                             extent::record_excluded(clause, &hit.bindings, source, &mut out);
                         }
                         continue;
                     }
-                    rows.clear();
-                    rows.push(FactRow { bindings: hit.bindings, facts: Vec::new(), anc_kinds: hit.anc_kinds });
-                    for c in &clause.conditions {
-                        if rows.is_empty() { break; }
-                        next.clear();
-                        work.clear();
-                        work.extend(rows.drain(..).rev());
-                        while let Some(row) = work.pop() {
-                            match self.step_row(c, row, file, source, &mut out.line_starts, &mut work)? {
-                                RowStep::Done => {}
-                                RowStep::Keep(ready) => next.push(ready),
-                                RowStep::PathQuery { row, slot, property, entry_node, val, span, query } => {
-                                    let region = self.tree.flow_region(entry_node)?;
-                                    let spans = self.owner.reachability.paths(&region.graph, region.entry, query, span)?;
-                                    scalars::push_path_rows(&row, slot, property, val, spans, &mut next);
-                                }
-                            }
-                        }
-                        mem::swap(&mut rows, &mut next);
-                    }
-                    self.filter_or_groups(clause, &mut rows, &mut next, file, source, &mut out.line_starts)?;
-                    for r in rows.drain(..) {
-                        extent::record_excluded(clause, &r.bindings, source, &mut out);
-                    }
+                    let mut env = RowFileEnv {
+                        file,
+                        source,
+                        line_starts: &mut out.line_starts,
+                    };
+                    self.expand_clause_rows(clause, hit, &mut env, &mut bufs)?;
+                    row_eval::record_excluded_rows(clause, &mut bufs.rows, source, &mut out);
                 }
                 if !out.excluded.is_empty() {
-                    published.retain(|h| {
+                    published.retain(|hit| {
                         !out.excluded.contains(&ExcludedKey {
                             hit: HitKey {
-                                rule: h.rule,
-                                id: h.id,
+                                rule: hit.rule,
+                                id: hit.id,
                             },
                             span: EvalSpanKey {
-                                start: h.start,
-                                end: h.end,
+                                start: hit.start,
+                                end: hit.end,
                             },
                         })
                     });
                 }
                 Ok(())
+            })
+    }
+
+    fn extract(
+        &self,
+        program: &DirectProgram,
+        specs: &[CompiledExtractSpec],
+        file: FileContext<'_>,
+        source: SourceBytes<'_>,
+        mut hits: Vec<StructuralHit<T::Node>>,
+        out: &mut Vec<ExtractedRow>,
+    ) -> Result<(), WalkError> {
+        self.owner
+            .instruments
+            .measure(EvaluatorPoint::Evaluate.into(), || {
+                window::sort_cfg_hits_first(&program.body.clauses, &mut hits);
+                let mut state: extract::ExtractOutState<T::Node, Pol::Facts> =
+                    extract::ExtractOutState::new();
+                let mut stream_clauses: BTreeMap<ClauseId, Vec<FactRow<T::Node>>> = BTreeMap::new();
+                let mut groups: BTreeMap<WinKey, Vec<FactRow<T::Node>>> = BTreeMap::new();
+                let mut scratch_facts = Vec::with_capacity(8);
+                let mut bufs = RowWorkBufs::empty();
+                for hit in hits {
+                    let clause_id = hit.clause;
+                    let clause = program
+                        .body
+                        .clauses
+                        .get(clause_id.0)
+                        .ok_or(WalkError::Library)?;
+                    if window::is_simple_clause(clause) == Flag::Raised {
+                        let mut env = RowFileEnv {
+                            file,
+                            source,
+                            line_starts: &mut state.line_starts,
+                        };
+                        if row_eval::eval_simple_clause(
+                            self.tree,
+                            clause,
+                            &hit.bindings,
+                            &hit.anc_kinds,
+                            &mut scratch_facts,
+                            &mut env,
+                        )? == Flag::Lowered
+                        {
+                            continue;
+                        }
+                        let row = FactRow {
+                            bindings: hit.bindings,
+                            facts: mem::take(&mut scratch_facts),
+                            anc_kinds: hit.anc_kinds,
+                        };
+                        self.record_extract_with_policy(
+                            clause, clause_id, row, source, &mut state,
+                        )?;
+                        continue;
+                    }
+                    let mut env = RowFileEnv {
+                        file,
+                        source,
+                        line_starts: &mut state.line_starts,
+                    };
+                    self.expand_clause_rows(clause, hit, &mut env, &mut bufs)?;
+                    deferred::route_expanded_rows(
+                        clause,
+                        clause_id,
+                        &mut bufs.rows,
+                        &mut stream_clauses,
+                        &mut groups,
+                        |row| {
+                            self.record_extract_with_policy(
+                                clause, clause_id, row, source, &mut state,
+                            )
+                        },
+                    )?;
+                }
+                let mut line_starts = mem::take(&mut state.line_starts);
+                deferred::drain_deferred_with(
+                    self.tree,
+                    program,
+                    stream_clauses,
+                    groups,
+                    DrainSource { file, source },
+                    &mut line_starts,
+                    |clause, cid, row, starts| {
+                        state.line_starts = mem::take(starts);
+                        let res =
+                            self.record_extract_with_policy(clause, cid, row, source, &mut state);
+                        *starts = mem::take(&mut state.line_starts);
+                        res
+                    },
+                )?;
+                state.line_starts = line_starts;
+                extract::finalize_and_project_extract(
+                    self.tree, program, specs, file, source, state, out,
+                )
             })
     }
 }

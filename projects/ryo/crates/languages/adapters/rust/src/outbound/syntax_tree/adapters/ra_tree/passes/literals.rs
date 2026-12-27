@@ -8,10 +8,10 @@ use super::super::types::{
 };
 use crate::domain::syntax::types::LexemeText;
 use ra_ap_syntax::ast::{Expr, Literal, LiteralKind, Pat, RangeItem as _, RangeOp, UnaryOp};
-use ra_ap_syntax::{AstNode as _, Edition, SyntaxNode};
+use ra_ap_syntax::{AstNode as _, Edition, NodeOrToken, SyntaxKind, SyntaxNode};
 use ryo_language::author::concepts::decoded::types::FloatBits;
 use ryo_language::walk::concepts::syntax_stream::schema::{FloatPrecision, SyntaxValue};
-use ryo_language::walk::concepts::syntax_tree::schema::SyntaxToken;
+use ryo_language::walk::concepts::syntax_tree::schema::{FactBytesMatch, SyntaxToken};
 use ryo_language::{Flag, NameText, SyntaxProperty};
 use std::borrow::Cow;
 
@@ -84,13 +84,15 @@ pub(super) fn parse_float(
         Cow::Borrowed(digits.0)
     };
     if suffix.0 == F32_SUFFIX {
-        text.parse::<f32>()
-            .map(|value| FloatBits::from(f64::from(value).to_bits()))
-            .map_err(|_error| FactMiss::Syntax)
+        let Ok(value) = text.parse::<f32>() else {
+            return Err(FactMiss::Syntax);
+        };
+        Ok(FloatBits::from(f64::from(value).to_bits()))
     } else if suffix.0.is_empty() || suffix.0 == F64_SUFFIX {
-        text.parse::<f64>()
-            .map(|value| FloatBits::from(value.to_bits()))
-            .map_err(|_error| FactMiss::Syntax)
+        let Ok(value) = text.parse::<f64>() else {
+            return Err(FactMiss::Syntax);
+        };
+        Ok(FloatBits::from(value.to_bits()))
     } else {
         Err(FactMiss::Syntax)
     }
@@ -127,6 +129,26 @@ fn decimal_end(text: LexemeText<'_>) -> DecimalEnd {
     DecimalEnd {
         end: DigitsEnd(end_idx),
         notation,
+    }
+}
+
+/// Report whether `property` is supported by [`token_fact`] on direct Rust lexical tokens.
+pub(in super::super) const fn is_supported_token_property(property: SyntaxProperty) -> Flag {
+    if matches!(
+        property,
+        SyntaxProperty::NumericValue
+            | SyntaxProperty::NumericOrder
+            | SyntaxProperty::NumericDigits
+            | SyntaxProperty::NumericSuffix
+            | SyntaxProperty::NumericRadix
+            | SyntaxProperty::NumericFloat
+            | SyntaxProperty::StringDecoded
+            | SyntaxProperty::StringRaw
+            | SyntaxProperty::StringEscaped
+    ) {
+        Flag::Raised
+    } else {
+        Flag::Lowered
     }
 }
 
@@ -167,6 +189,153 @@ pub(in super::super) fn token_fact(
         return SyntaxValue::Absent;
     };
     result.unwrap_or(SyntaxValue::Absent)
+}
+
+/// Split a Rust `INT_NUMBER` lexeme into `(digits, suffix)` without heap allocation.
+fn split_int_parts(text: &str) -> Result<(&str, &str), FactMiss> {
+    let (radix, rest) =
+        if let Some((base, base_radix)) = BASES.iter().find(|(base, _)| text.starts_with(base)) {
+            (
+                Radix(*base_radix),
+                text.get(base.len()..).unwrap_or_default(),
+            )
+        } else if text.starts_with("0X") || text.starts_with("0O") || text.starts_with("0B") {
+            return Err(FactMiss::Syntax);
+        } else {
+            (DECIMAL, text)
+        };
+    let suffix_start = rest.char_indices().find(|&(_, ch)| {
+        if radix == Radix(16) {
+            matches!(ch, 'g'..='z' | 'G'..='Z')
+        } else {
+            ch.is_ascii_alphabetic()
+        }
+    });
+    match suffix_start {
+        Some((idx, _)) => Ok(rest.split_at(idx)),
+        None => Ok((rest, "")),
+    }
+}
+
+/// Split a Rust `FLOAT_NUMBER` lexeme into `(digits, suffix)` without heap allocation.
+fn split_float_parts(text: &str) -> (&str, &str) {
+    let mut indices = text.char_indices();
+    if let Some((mut suffix_start, ch)) = indices.by_ref().find(|&(_, ch)| ch.is_ascii_alphabetic())
+    {
+        if ch == 'e' || ch == 'E' {
+            if let Some((next_start, _)) = indices.find(|&(_, next)| next.is_ascii_alphabetic()) {
+                suffix_start = next_start;
+                return text.split_at(suffix_start);
+            }
+            return (text, "");
+        }
+        return text.split_at(suffix_start);
+    }
+    (text, "")
+}
+
+/// Single lexical literal token inside a `LITERAL` green node.
+enum LiteralToken<'ast> {
+    /// No integer, float, or string literal token found.
+    Absent,
+    /// Integer literal lexeme.
+    Int(LexemeText<'ast>),
+    /// Floating-point literal lexeme.
+    Float(LexemeText<'ast>),
+    /// String literal lexeme.
+    String(LexemeText<'ast>),
+}
+
+/// Find the single literal token directly inside a `LITERAL` green node.
+fn find_literal_token(green: GreenView<'_>) -> LiteralToken<'_> {
+    for child in green.0.children() {
+        let NodeOrToken::Token(tok) = child else {
+            continue;
+        };
+        let raw_tok = schemas::raw_kind(tok.kind().0);
+        if raw_tok == SyntaxKind::INT_NUMBER {
+            return LiteralToken::Int(LexemeText(tok.text()));
+        }
+        if raw_tok == SyntaxKind::FLOAT_NUMBER {
+            return LiteralToken::Float(LexemeText(tok.text()));
+        }
+        if raw_tok == SyntaxKind::STRING {
+            return LiteralToken::String(LexemeText(tok.text()));
+        }
+    }
+    LiteralToken::Absent
+}
+
+/// Inspect a `StringDecoded`, `NumericDigits`, or `NumericSuffix` fact as borrowed UTF-8 bytes.
+pub(in super::super) fn with_literal_fact_bytes<R>(
+    green: GreenView<'_>,
+    property: SyntaxProperty,
+    mut inspect: impl FnMut(&[u8]) -> R,
+) -> FactBytesMatch<R> {
+    if schemas::raw_kind(green.0.kind().0) != SyntaxKind::LITERAL
+        || schemas::has_syntax_error(green) == Flag::Raised
+    {
+        return FactBytesMatch::Absent;
+    }
+    match find_literal_token(green) {
+        LiteralToken::Int(lexeme) => {
+            let Ok((digits, suffix)) = split_int_parts(lexeme.0) else {
+                return FactBytesMatch::Absent;
+            };
+            if property == SyntaxProperty::NumericDigits {
+                FactBytesMatch::Found(inspect(digits.as_bytes()))
+            } else if property == SyntaxProperty::NumericSuffix {
+                FactBytesMatch::Found(inspect(suffix.as_bytes()))
+            } else {
+                FactBytesMatch::Absent
+            }
+        }
+        LiteralToken::Float(lexeme) => {
+            let (digits, suffix) = split_float_parts(lexeme.0);
+            if property == SyntaxProperty::NumericDigits {
+                FactBytesMatch::Found(inspect(digits.as_bytes()))
+            } else if property == SyntaxProperty::NumericSuffix {
+                FactBytesMatch::Found(inspect(suffix.as_bytes()))
+            } else {
+                FactBytesMatch::Absent
+            }
+        }
+        LiteralToken::String(lexeme) if property == SyntaxProperty::StringDecoded => {
+            let text = lexeme.0;
+            if let Some(after_r) = text.strip_prefix('r') {
+                let hashes = after_r.bytes().take_while(|&byte| byte == b'#').count();
+                let min_len = hashes.saturating_mul(2).saturating_add(2);
+                if after_r.len() >= min_len
+                    && after_r.as_bytes().get(hashes) == Some(&b'"')
+                    && after_r.as_bytes().get(after_r.len() - hashes - 1) == Some(&b'"')
+                    && after_r
+                        .as_bytes()
+                        .get(after_r.len() - hashes..)
+                        .is_some_and(|tail| tail.iter().all(|&byte| byte == b'#'))
+                {
+                    let inner = after_r
+                        .get(hashes + 1..after_r.len() - hashes - 1)
+                        .unwrap_or_default();
+                    if !inner.contains('\r') {
+                        return FactBytesMatch::Found(inspect(inner.as_bytes()));
+                    }
+                }
+            }
+            if let Some(inner) = text
+                .strip_prefix('"')
+                .and_then(|rest| rest.strip_suffix('"'))
+                && !inner.contains('\\')
+                && !inner.contains('\r')
+            {
+                return FactBytesMatch::Found(inspect(inner.as_bytes()));
+            }
+            let Ok(SyntaxValue::Text(decoded)) = expression_fact(green, property) else {
+                return FactBytesMatch::Absent;
+            };
+            FactBytesMatch::Found(inspect(decoded.as_bytes()))
+        }
+        LiteralToken::Absent | LiteralToken::String(_) => FactBytesMatch::Absent,
+    }
 }
 
 /// Extract numeric, range, or string literal properties from an expression or pattern node.
@@ -229,6 +398,23 @@ pub(in super::super) fn expression_fact(
     literal_fact(LexemeText(&text), property, &literal.kind())
 }
 
+/// Parse a literal pattern (possibly parenthesized or negated) into the signed query domain.
+fn pat_signed_integer(mut pat: Pat) -> Result<SignedValue, FactMiss> {
+    while let Pat::ParenPat(group) = pat {
+        pat = group.pat().ok_or(FactMiss::Syntax)?;
+    }
+    let Pat::LiteralPat(lit_pat) = pat else {
+        return Err(FactMiss::Inapplicable);
+    };
+    let literal = lit_pat.literal().ok_or(FactMiss::Syntax)?;
+    let sign = if lit_pat.minus_token().is_some() {
+        Signedness::Negative
+    } else {
+        Signedness::Positive
+    };
+    signed_literal(&literal, sign)
+}
+
 /// Extract `RangeStart` / `RangeEnd` / `NumericValue` from a Rust pattern.
 fn pat_range_fact(mut pat: Pat, property: SyntaxProperty) -> Result<SyntaxValue, FactMiss> {
     while let Pat::ParenPat(group) = pat {
@@ -236,19 +422,10 @@ fn pat_range_fact(mut pat: Pat, property: SyntaxProperty) -> Result<SyntaxValue,
     }
     let value = if let Pat::RangePat(range) = pat {
         if property == SyntaxProperty::RangeStart {
-            let start = range.start().ok_or(FactMiss::Syntax)?;
-            let SyntaxValue::Number(num) = pat_range_fact(start, SyntaxProperty::NumericValue)?
-            else {
-                return Err(FactMiss::Inapplicable);
-            };
-            i64::from(num)
+            pat_signed_integer(range.start().ok_or(FactMiss::Syntax)?)?.0
         } else if property == SyntaxProperty::RangeEnd {
-            let end = range.end().ok_or(FactMiss::Syntax)?;
-            let SyntaxValue::Number(num) = pat_range_fact(end, SyntaxProperty::NumericValue)?
-            else {
-                return Err(FactMiss::Inapplicable);
-            };
-            i64::from(num)
+            pat_signed_integer(range.end().ok_or(FactMiss::Syntax)?)?
+                .0
                 .checked_sub(i64::from(
                     range.op_kind().ok_or(FactMiss::Syntax)? == RangeOp::Exclusive,
                 ))
@@ -256,16 +433,8 @@ fn pat_range_fact(mut pat: Pat, property: SyntaxProperty) -> Result<SyntaxValue,
         } else {
             return Err(FactMiss::Inapplicable);
         }
-    } else if let Pat::LiteralPat(lit_pat) = pat {
-        let literal = lit_pat.literal().ok_or(FactMiss::Syntax)?;
-        let sign = if lit_pat.minus_token().is_some() {
-            Signedness::Negative
-        } else {
-            Signedness::Positive
-        };
-        signed_literal(&literal, sign)?.0
     } else {
-        return Err(FactMiss::Inapplicable);
+        pat_signed_integer(pat)?.0
     };
     Ok(SyntaxValue::Number(value.into()))
 }
@@ -288,7 +457,9 @@ fn literal_fact(
             if property != SyntaxProperty::StringDecoded {
                 return Err(FactMiss::Inapplicable);
             }
-            let decoded = string.value().map_err(|_error| FactMiss::Inapplicable)?;
+            let Ok(decoded) = string.value() else {
+                return Err(FactMiss::Inapplicable);
+            };
             return Ok(SyntaxValue::Text(decoded.as_ref().into()));
         }
         LiteralKind::IntNumber(number) => {
@@ -355,6 +526,16 @@ fn number_parts(
     })
 }
 
+/// Convert one 4-bit nibble (`0..=15`) into its lowercase ASCII hexadecimal character.
+fn hex_nibble(nibble: u8) -> char {
+    let digit = nibble & 0x0f;
+    if digit < 10 {
+        char::from(b'0' + digit)
+    } else {
+        char::from(b'a' + (digit - 10))
+    }
+}
+
 /// Format one domain-tagged 128-bit magnitude ordering key.
 fn format_order_key(domain: OrderDomain, sign: Signedness, magnitude: IntegerValue) -> OrderKey {
     let prefix = match domain {
@@ -366,7 +547,14 @@ fn format_order_key(domain: OrderDomain, sign: Signedness, magnitude: IntegerVal
     } else {
         ('1', magnitude.0)
     };
-    OrderKey(format!("{prefix}{tag}{bits:032x}"))
+    let mut out = String::with_capacity(34_usize);
+    out.push(prefix);
+    out.push(tag);
+    for byte in bits.to_be_bytes() {
+        out.push(hex_nibble(byte >> 4));
+        out.push(hex_nibble(byte & 0x0f));
+    }
+    OrderKey(out)
 }
 
 /// Format one float ordering key for an explicit or inferred precision suffix.
@@ -375,15 +563,17 @@ fn format_float_order(
     sign: Signedness,
     suffix: NumericSuffix<'_>,
 ) -> Result<OrderKey, FactMiss> {
-    let value = match suffix {
+    let parsed = match suffix {
         NumericSuffix::Present(name) if <&str>::from(name) == F32_SUFFIX => {
             text.0.parse::<f32>().map(f64::from)
         }
         NumericSuffix::Absent => text.0.parse::<f64>(),
         NumericSuffix::Present(name) if <&str>::from(name) == F64_SUFFIX => text.0.parse::<f64>(),
         NumericSuffix::Present(_) => return Err(FactMiss::Inapplicable),
-    }
-    .map_err(|_error| FactMiss::Inapplicable)?;
+    };
+    let Ok(value) = parsed else {
+        return Err(FactMiss::Inapplicable);
+    };
     Ok(format_order_key(
         OrderDomain::Float,
         sign,
@@ -400,7 +590,12 @@ fn float_order_value(
     let key = format_float_order(text, sign, suffix)?.0;
     let precision = match suffix {
         NumericSuffix::Absent => FloatPrecision::Inferred(
-            format_float_order(text, sign, NumericSuffix::Present(NameText::from(F32_SUFFIX)))?.0,
+            format_float_order(
+                text,
+                sign,
+                NumericSuffix::Present(NameText::from(F32_SUFFIX)),
+            )?
+            .0,
         ),
         NumericSuffix::Present(name) if <&str>::from(name) == F32_SUFFIX => FloatPrecision::Single,
         NumericSuffix::Present(name) if <&str>::from(name) == F64_SUFFIX => FloatPrecision::Double,
@@ -441,7 +636,9 @@ fn numeric_order(mut expr: Expr) -> Result<SyntaxValue, FactMiss> {
                     float_order_value(LexemeText(&n.value_string()), sign, suffix)
                 }
                 LiteralKind::IntNumber(n) => {
-                    let value = n.value().map_err(|_error| FactMiss::Inapplicable)?;
+                    let Ok(value) = n.value() else {
+                        return Err(FactMiss::Inapplicable);
+                    };
                     let key = format_order_key(OrderDomain::Integer, sign, IntegerValue(value));
                     Ok(SyntaxValue::Text(key.0.into()))
                 }
@@ -482,15 +679,18 @@ fn signed_literal(value: &Literal, sign: Signedness) -> Result<SignedValue, Fact
     if matches!(number.suffix(), Some(F32_SUFFIX | F64_SUFFIX)) {
         return Err(FactMiss::Inapplicable);
     }
-    let magnitude = number
-        .value()
-        .map_err(|_error| FactMiss::Inapplicable)
-        .and_then(|val| i128::try_from(val).map_err(|_error| FactMiss::Overflow))?;
+    let Ok(val) = number.value() else {
+        return Err(FactMiss::Inapplicable);
+    };
+    let Ok(magnitude) = i128::try_from(val) else {
+        return Err(FactMiss::Overflow);
+    };
     let signed = match sign {
         Signedness::Positive => magnitude,
         Signedness::Negative => -magnitude,
     };
-    i64::try_from(signed)
-        .map(SignedValue)
-        .map_err(|_error| FactMiss::Overflow)
+    let Ok(narrow) = i64::try_from(signed) else {
+        return Err(FactMiss::Overflow);
+    };
+    Ok(SignedValue(narrow))
 }

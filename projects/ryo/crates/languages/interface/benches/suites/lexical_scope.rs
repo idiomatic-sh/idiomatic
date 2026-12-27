@@ -133,11 +133,8 @@ impl<S: LexicalScopeServicePort + 'static> ReplayCase<RecordingKit, S> for Lexic
         Ok(LexicalScopeAnswer(scopes.0))
     }
 
-    fn verify<'a>(
-        expected: &Self::Expected,
-        actual: Self::Output<'a>,
-        checks: &mut OracleChecks,
-    ) where
+    fn verify<'a>(expected: &Self::Expected, actual: Self::Output<'a>, checks: &mut OracleChecks)
+    where
         Self::Prepared: 'a,
     {
         checks.check(

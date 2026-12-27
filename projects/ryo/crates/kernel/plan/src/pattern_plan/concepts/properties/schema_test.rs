@@ -4,6 +4,7 @@ use crate::pattern_plan::types::{
     CaptureMode, Comparison, LineSpatialFilter, MatchElement, MatchProperty, PatternFault,
     StructuralFactValue, StructuralMatch, StructuralTest,
 };
+use rustc_hash::FxHashSet;
 use ryo_relations::description::types::{
     FixedName, KindVocabulary, KindWord, LanguageName, SyntaxProperty,
 };
@@ -11,7 +12,7 @@ use ryo_ryoql::pattern::types::{
     ConstDefinition, ConstValue, InlineFactValue, NodeProperty, WordSet,
 };
 use ryo_ryoql::query_tokens::types::WordText;
-use std::collections::{BTreeMap, HashSet};
+use std::collections::BTreeMap;
 
 #[test]
 fn lowers_const_sets_and_inline_fact_regex_with_allowlist() {
@@ -29,7 +30,7 @@ fn lowers_const_sets_and_inline_fact_regex_with_allowlist() {
     }];
     let names = vec![WordText::from("a"), WordText::from("t")];
     let aliases = BTreeMap::new();
-    let visible: HashSet<WordText> = names.iter().cloned().collect();
+    let visible: FxHashSet<WordText> = names.iter().cloned().collect();
     let env = PropertyEnv {
         vocabulary: &vocabulary,
         node_count: 1_usize.into(),
@@ -97,7 +98,7 @@ fn lowers_inline_correlated_joins_and_rejects_unbound() {
     };
     let names = vec![WordText::from("a"), WordText::from("t")];
     let aliases = BTreeMap::new();
-    let visible: HashSet<WordText> = names.iter().cloned().collect();
+    let visible: FxHashSet<WordText> = names.iter().cloned().collect();
     let env = PropertyEnv {
         vocabulary: &vocabulary,
         node_count: 1_usize.into(),

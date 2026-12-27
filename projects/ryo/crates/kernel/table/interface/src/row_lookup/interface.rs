@@ -25,7 +25,7 @@ pub trait RowLookupServicePort: Clone + Send + Sync {
     /// };
     /// use ryo_table::table::types::RowNumber;
     ///
-    /// let mut lookup = ryo_table::row_lookup::factory::new(Off, IndexSpare::default());
+    /// let mut lookup = ryo_table::row_lookup::factory::new(Off, IndexSpare::empty());
     /// let keys = [7, 3, 7, 5, 7].map(IndexKey::from);
     /// let index = lookup.build(keys.into_iter());
     ///

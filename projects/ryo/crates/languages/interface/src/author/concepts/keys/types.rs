@@ -123,10 +123,9 @@ pub(crate) struct KeyRecord {
 pub(crate) struct KeyDigest(pub u64);
 
 /// Lifecycle state of a `RetainedKeyIndex` for the current file.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum KeyState {
     /// Freshly cleared; keys have not been built for this file yet.
-    #[default]
     Fresh,
     /// A pass has started and has not yet committed every classification.
     Building,
@@ -169,8 +168,16 @@ pub enum StructuralKeySlot {
 
 /// Reusable per-file buffer holding position-indexed structural key classifications.
 #[repr(transparent)]
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct StructuralKeySlots(pub Vec<StructuralKeySlot>);
+
+impl StructuralKeySlots {
+    /// Create an empty structural key slot buffer.
+    #[must_use]
+    pub const fn empty() -> Self {
+        Self(Vec::new())
+    }
+}
 
 impl AsRef<[StructuralKeySlot]> for StructuralKeySlots {
     fn as_ref(&self) -> &[StructuralKeySlot] {

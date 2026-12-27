@@ -21,7 +21,7 @@ fn intern_allocations_independent_of_n() {
     let input: Vec<Vec<u8>> = (0_u32..4096_u32)
         .map(|n| format!("word-{n}").into_bytes())
         .collect();
-    let mut words = symbols.layer(&FrozenDictionary::default());
+    let mut words = symbols.layer(&FrozenDictionary::empty());
     for word in &input {
         let _id = symbols.intern(&mut words, word.as_slice().into());
     }

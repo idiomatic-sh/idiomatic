@@ -14,7 +14,7 @@ use ryo_tree::tree_read::types::KindBits;
 
 #[test]
 fn an_empty_range_has_no_child() {
-    let elements = Elements::default();
+    let elements = Elements::empty();
     let iter = Children {
         elements: &elements,
         next: Position::from(1_u32),
@@ -31,7 +31,7 @@ fn an_empty_range_has_no_child() {
 
 #[test]
 fn children_skips_nested_subtrees() {
-    let (mut elements, mut symbols) = (Elements::default(), Symbols::default());
+    let (mut elements, mut symbols) = (Elements::empty(), Symbols::empty());
     let mut builder = author_fixture::writer(Off).table_builder(
         &mut elements,
         &mut symbols,

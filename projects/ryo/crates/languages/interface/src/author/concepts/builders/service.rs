@@ -94,7 +94,7 @@ where
         let to = Offset::from(u32::try_from(bytes.len()).unwrap_or(u32::MAX));
         table.decoded.push(DecodedProperty {
             element,
-            property: PropertyId::default(),
+            property: PropertyId::from(0_u16),
             from,
             to,
         });
@@ -262,7 +262,11 @@ where
             return;
         }
         let text = self.token_name(engine, start, end);
-        let _position = push(engine.elements, kind, Flags::TOKEN, start, end, text);
+        let position = push(engine.elements, kind, Flags::TOKEN, start, end, text);
+        debug_assert!(
+            usize::try_from(u32::from(position)).is_ok(),
+            "token position must fit usize"
+        );
     }
 }
 
@@ -314,7 +318,7 @@ fn push(
     }
     inner.start.values.push(start);
     inner.end.values.push(end);
-    inner.size.values.push(Extent::default());
+    inner.size.values.push(Extent::from(0_u32));
     let parent = match placement.parent {
         Parent::Of(parent_pos) => parent_pos,
         Parent::Root => position,

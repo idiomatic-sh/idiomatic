@@ -1,34 +1,25 @@
 //! Single-pass `cssparser` stylesheet parsing helpers operating on reusable `CssStorage`.
 
-use super::super::constants::{SOFT_CAP_NODES, SOFT_CAP_TEXT_BYTES, SOFT_CAP_TOKENS};
+use super::super::constants::{SOFT_CAP_NODES, SOFT_CAP_TEXT_BYTES};
 use super::super::schemas;
 use super::super::types::{
     AtRuleBody, ComponentStep, CssNode, CssNodeRecord, CssSlice, CssSource, CssStorage,
     DecodedRange, NodeLink, OpenClosing, OpenFrame, SourceLen, SourcePos, StackDepth, TextBytePos,
-    TokenRange,
 };
-use super::tokens;
-use crate::domain::extras::types::Extra;
 use crate::domain::fields::types::Role;
 use crate::domain::nodes::types::Node;
-use crate::domain::syntax::types::{self as syntax_types, Kind};
+use crate::domain::syntax::types as syntax_types;
 use cssparser::{ParseError, Parser, Token};
-use ryo_language::walk::concepts::syntax_tree::schema::{KindMask, NodeOperator, TokenSignificance};
-use ryo_language::{ByteSpan, FieldCode, Offset, TokenDemand};
+use ryo_language::walk::concepts::syntax_tree::schema::NodeOperator;
+use ryo_language::{ByteSpan, FieldCode, Offset};
 
 /// Reset worker storage between files while keeping capacities bounded.
 pub(in super::super) fn reset_storage(storage: &mut CssStorage) {
     storage.nodes.clear();
-    storage.tokens.clear();
     storage.decoded_text.0.clear();
-    storage.raw_tokens.clear();
-    storage.token_buckets.clear();
     storage.open_stack.clear();
     storage.diagnostics.clear();
     storage.nodes.shrink_to(SOFT_CAP_NODES);
-    storage.tokens.shrink_to(SOFT_CAP_TOKENS);
-    storage.raw_tokens.shrink_to(SOFT_CAP_TOKENS);
-    storage.token_buckets.shrink_to(SOFT_CAP_NODES);
     storage.decoded_text.0.shrink_to(SOFT_CAP_TEXT_BYTES);
     storage.open_stack.shrink_to(64);
     storage.diagnostics.shrink_to(64);
@@ -42,27 +33,19 @@ pub(in super::super) struct ParseArena<'a> {
     pub source: CssSource<'a>,
     /// Leading BOM byte length.
     pub bom: Offset,
-    /// Active lexical token demand.
-    pub demand: TokenDemand,
-    /// Observed lexical token kind bitset when `demand == WithTokens`.
-    pub token_kinds: KindMask,
-    /// Byte cursor already tokenized when `demand == WithTokens`.
-    pub written: SourcePos,
+    /// Furthest source byte offset reached by opened or closed constructs.
+    pub cursor: SourcePos,
     /// End of the last significant component seen in the current construct.
     pub content_end: SourcePos,
 }
 
-impl<'a> From<(&'a mut CssStorage, CssSource<'a>, Offset, TokenDemand)> for ParseArena<'a> {
-    fn from(
-        (storage, source, bom, demand): (&'a mut CssStorage, CssSource<'a>, Offset, TokenDemand),
-    ) -> Self {
+impl<'a> From<(&'a mut CssStorage, CssSource<'a>, Offset)> for ParseArena<'a> {
+    fn from((storage, source, bom): (&'a mut CssStorage, CssSource<'a>, Offset)) -> Self {
         Self {
             storage,
             source,
             bom,
-            demand,
-            token_kinds: KindMask::default(),
-            written: SourcePos(0),
+            cursor: SourcePos(0),
             content_end: SourcePos(0),
         }
     }
@@ -77,7 +60,7 @@ enum FirstNonTrivia {
 }
 
 impl ParseArena<'_> {
-    /// Initialize the root `Stylesheet` record and optional leading BOM token.
+    /// Initialize the root `Stylesheet` record.
     pub(in super::super) fn prepare_root(&mut self, full_len: SourceLen) {
         let root_span = ByteSpan {
             start: Offset::from(0_u32),
@@ -94,39 +77,19 @@ impl ParseArena<'_> {
             last_child: NodeLink::None,
             prev_sibling: NodeLink::None,
             next_sibling: NodeLink::None,
-            tokens: TokenRange::default(),
         });
         self.storage.open_stack.push(OpenFrame {
             node: root,
             kind: Node::Stylesheet,
             closing: OpenClosing::AtCursor,
         });
-        if u32::from(self.bom) > 0 && self.demand == TokenDemand::WithTokens {
-            tokens::push_token(
-                self.storage,
-                &mut self.token_kinds,
-                root,
-                Kind::Extra(Extra::ByteOrderMark),
-                FieldCode::NO_FIELD,
-                ByteSpan {
-                    start: Offset::from(0_u32),
-                    end: self.bom,
-                },
-                TokenSignificance::Trivia,
-            );
-        }
     }
 
-    /// Finalize trailing root tokens, bucket direct tokens per node, and return the `KindMask`.
-    pub(in super::super) fn finish_root(&mut self, demand: TokenDemand) -> KindMask {
-        let end = SourcePos(self.source.0.len());
-        self.advance_tokens(end, FieldCode::NO_FIELD);
+    /// Finalize root parsing state without performing any lexical tokenization.
+    pub(in super::super) fn finish_root(&mut self) {
+        self.cursor = self.cursor.max(SourcePos(self.source.0.len()));
         self.storage.open_stack.clear();
-        let mask = self.token_kinds;
-        if demand == TokenDemand::WithTokens {
-            tokens::group_tokens_by_owner(self.storage);
-        }
-        mask
+        self.storage.open_stack.shrink_to(64);
     }
     /// Record a syntax recovery diagnostic span.
     pub(in super::super) fn record_diagnostic(&mut self, before: SourcePos, after: SourcePos) {
@@ -162,8 +125,7 @@ impl ParseArena<'_> {
         name: DecodedRange,
         closing: OpenClosing,
     ) {
-        let pre_field = self.default_token_field();
-        self.advance_tokens(at, pre_field);
+        self.advance_cursor(at);
         let node = CssNode(u32::try_from(self.storage.nodes.len()).unwrap_or(u32::MAX));
         let parent_node = self.storage.open_stack.last().map(|frame| frame.node);
         let prev_sibling = parent_node
@@ -189,7 +151,6 @@ impl ParseArena<'_> {
             last_child: NodeLink::None,
             prev_sibling,
             next_sibling: NodeLink::None,
-            tokens: TokenRange::default(),
         });
 
         if let NodeLink::Node(prev) = prev_sibling
@@ -219,27 +180,17 @@ impl ParseArena<'_> {
         });
     }
 
-    /// Close the top open production at `at`, advancing tokens owned by it.
+    /// Close the top open production at `at`.
     pub(in super::super) fn close_node(&mut self, at: SourcePos) {
-        let end = at.max(self.written);
-        let field = self.default_token_field();
-        self.advance_tokens(end, field);
-        if let Some(frame) = self.storage.open_stack.pop() {
-            if let Some(rec) = self
+        let end = at.max(self.cursor);
+        self.advance_cursor(end);
+        if let Some(frame) = self.storage.open_stack.pop()
+            && let Some(rec) = self
                 .storage
                 .nodes
                 .get_mut(usize::try_from(frame.node.0).unwrap_or(usize::MAX))
-            {
-                rec.span.end = schemas::file_offset(self.bom, end);
-            }
-            if frame.kind == Node::Declaration && self.demand == TokenDemand::WithTokens {
-                tokens::mark_declaration_important(
-                    self.storage,
-                    self.source,
-                    self.bom,
-                    frame.node,
-                );
-            }
+        {
+            rec.span.end = schemas::file_offset(self.bom, end);
         }
     }
 
@@ -273,7 +224,7 @@ impl ParseArena<'_> {
             DecodedRange::Absent,
             OpenClosing::AtCursor,
         );
-        self.advance_tokens(after_brace, FieldCode::NO_FIELD);
+        self.advance_cursor(after_brace);
     }
 
     /// Open an `AtRule` and its optional `Prelude`, returning its expected body grammar.
@@ -293,7 +244,7 @@ impl ParseArena<'_> {
             name_range,
             OpenClosing::AtContent,
         );
-        self.advance_tokens(at, FieldCode::from(Role::Name));
+        self.advance_cursor(at);
         self.content_end = at;
         if let FirstNonTrivia::At(prelude_start) = Self::first_non_trivia_pos(input) {
             self.open_node(
@@ -311,8 +262,8 @@ impl ParseArena<'_> {
         schemas::at_rule_body(name)
     }
 
-    /// Default field assigned to direct value tokens and component children of the open node.
-    fn default_token_field(&self) -> FieldCode {
+    /// Default field assigned to component children of the open node.
+    fn default_child_field(&self) -> FieldCode {
         match self.storage.open_stack.last().map(|frame| frame.kind) {
             Some(Node::Declaration | Node::Function) => FieldCode::from(Role::Value),
             Some(
@@ -327,53 +278,12 @@ impl ParseArena<'_> {
         }
     }
 
-    /// Emit one already-classified significant token directly to the currently open node and advance `written`.
-    fn emit_direct_token(&mut self, end: SourcePos, kind: Kind, field: FieldCode, span: ByteSpan) {
-        self.written = self.written.max(end);
-        if self.demand != TokenDemand::WithTokens {
-            return;
+    /// Advance the high-water source cursor without tokenizing.
+    #[inline]
+    pub(in super::super) fn advance_cursor(&mut self, to: SourcePos) {
+        if to > self.cursor {
+            self.cursor = to;
         }
-        let Some(owner) = self.storage.open_stack.last().map(|frame| frame.node) else {
-            return;
-        };
-        tokens::push_token(
-            self.storage,
-            &mut self.token_kinds,
-            owner,
-            kind,
-            field,
-            span,
-            TokenSignificance::Significant,
-        );
-    }
-
-    /// Tokenize source interval `[self.written, to)` into the currently open node when demanded.
-    pub(in super::super) fn advance_tokens(&mut self, to: SourcePos, field: FieldCode) {
-        if to <= self.written {
-            return;
-        }
-        let from = self.written;
-        self.written = to;
-        if self.demand != TokenDemand::WithTokens {
-            return;
-        }
-        let Some(owner) = self.storage.open_stack.last().map(|frame| frame.node) else {
-            return;
-        };
-        let slice = self.source.0.get(from.0..to.0).unwrap_or_default();
-        if slice.is_empty() {
-            return;
-        }
-        let mut parser = Parser::new(slice);
-        tokens::tokenize_range(
-            self.storage,
-            &mut self.token_kinds,
-            self.bom,
-            &mut parser,
-            from,
-            owner,
-            field,
-        );
     }
 
     /// Walk component values inside a prelude, declaration value, function, or simple block.
@@ -392,7 +302,7 @@ impl ParseArena<'_> {
                     } else {
                         DecodedRange::Absent
                     };
-                    let field = self.default_token_field();
+                    let field = self.default_child_field();
                     self.open_node(
                         Node::Function,
                         field,
@@ -401,25 +311,8 @@ impl ParseArena<'_> {
                         fn_name,
                         OpenClosing::AtCursor,
                     );
-                    self.emit_direct_token(
-                        end,
-                        schemas::token_kind(&token),
-                        FieldCode::from(Role::Name),
-                        ByteSpan {
-                            start: schemas::file_offset(self.bom, start),
-                            end: schemas::file_offset(self.bom, end),
-                        },
-                    );
-                    let nested: Result<(), ParseError<()>> = input.parse_nested_block(|inner| {
-                        self.walk_components(inner);
-                        Ok(())
-                    });
-                    let after = schemas::parser_pos(input);
-                    if nested.is_err() {
-                        self.record_diagnostic(start, after);
-                    }
-                    self.close_node(after);
-                    self.content_end = after;
+                    self.advance_cursor(end);
+                    self.walk_nested_component_block(input, start);
                 }
                 ComponentStep::SimpleBlock => {
                     let open_kind = schemas::token_kind(&token);
@@ -427,7 +320,7 @@ impl ParseArena<'_> {
                         start: schemas::file_offset(self.bom, start),
                         end: schemas::file_offset(self.bom, end),
                     };
-                    let field = self.default_token_field();
+                    let field = self.default_child_field();
                     self.open_node(
                         Node::SimpleBlock,
                         field,
@@ -440,17 +333,8 @@ impl ParseArena<'_> {
                         DecodedRange::Absent,
                         OpenClosing::AtCursor,
                     );
-                    self.emit_direct_token(end, open_kind, FieldCode::NO_FIELD, open_span);
-                    let nested: Result<(), ParseError<()>> = input.parse_nested_block(|inner| {
-                        self.walk_components(inner);
-                        Ok(())
-                    });
-                    let after = schemas::parser_pos(input);
-                    if nested.is_err() {
-                        self.record_diagnostic(start, after);
-                    }
-                    self.close_node(after);
-                    self.content_end = after;
+                    self.advance_cursor(end);
+                    self.walk_nested_component_block(input, start);
                 }
                 ComponentStep::Broken => {
                     self.record_diagnostic(start, end);
@@ -463,9 +347,23 @@ impl ParseArena<'_> {
         }
     }
 
+    /// Enter a `cssparser` nested block (depth-capped by `cssparser::Parser`) and close its node.
+    fn walk_nested_component_block(&mut self, input: &mut Parser<'_>, start: SourcePos) {
+        let nested: Result<(), ParseError<()>> = input.parse_nested_block(|inner| {
+            self.walk_components(inner);
+            Ok(())
+        });
+        let after = schemas::parser_pos(input);
+        if nested.is_err() {
+            self.record_diagnostic(start, after);
+        }
+        self.close_node(after);
+        self.content_end = after;
+    }
+
     /// Locate the start of the `@keyword` token immediately preceding `at`.
     fn at_keyword_start(&self, at: SourcePos) -> SourcePos {
-        let from = self.written.min(at);
+        let from = self.cursor.min(at);
         let slice = self.source.0.get(from.0..at.0).unwrap_or_default();
         let mut scan = Parser::new(slice);
         let mut last_start = from;

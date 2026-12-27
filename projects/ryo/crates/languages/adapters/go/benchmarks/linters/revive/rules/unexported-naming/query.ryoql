@@ -7,7 +7,7 @@ emit id suppress comments("unexported-naming") from "go/revive/revive-directives
 match "short-var-declaration" {
     left: "expression-list" { has id: "identifier" },
     ancestor "function-declaration" | "method-declaration" | "func-literal"
-} where id.binding_access = "declaration" and id.static_name matches "^[A-Z]";
+} where id.static_name matches "^[A-Z]" and id.binding_access = "declaration";
 emit id suppress comments("unexported-naming") from "go/revive/revive-directives";
 
 match "parameter-declaration" | "variadic-parameter-declaration" {

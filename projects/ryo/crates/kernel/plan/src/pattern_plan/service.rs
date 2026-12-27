@@ -1,37 +1,44 @@
 //! Bind structural patterns to a single provider's closed vocabulary.
+mod keys;
+mod resolve;
+
+use self::resolve::{
+    collect_join_slots, count, ensure_key_slot, first_capture, refine_tag, resolve_expanded_kinds,
+    resolve_extent, resolve_field, resolve_kinds, resolve_line_spatial, resolve_wrapper,
+};
 use super::concepts::conditions::schema::{
     AssignedSlot, BoundCondition, BoundOrGroups, ConditionEnv,
 };
 use super::concepts::expand::schema::{
-    ExpandedAxis, ExpandedEdge, ExpandedHead, ExpandedPattern, ExpandedShapes,
-    MAX_EXPANDED_BRANCHES, SelfAliasMap,
+    ExpandedAxis, ExpandedEdge, ExpandedPattern, ExpandedShapes, MAX_EXPANDED_BRANCHES,
+    SelfAliasMap,
 };
 use super::concepts::properties::schema::{AppliedProperties, PropertyEnv};
 use super::constants as words;
 use super::interface::PatternPlanServicePort;
 use super::schema::{
-    BoundProperty, BoundSlots, BoundSuppression, CheckedOrGroup, CheckedPathQuery,
-    CheckedRegexGuard, DescendantScans, EnclosingSeal, InferredEdgeKey, KeyIndexability,
+    BoundProperty, BoundSuppression, CheckedOrGroup, CheckedRegexGuard, DescendantScans,
+    EnclosingSeal, KeyIndexability,
 };
 use super::types::{
-    CaptureMode, EdgeKey, EdgePath, LineSpatialFilter, MatchClause, MatchCondition, MatchElement,
-    MatchExtent, MatchPlan, MatchValue, Navigation, PatternFault, PlanProfile, PolicyScope, Seal,
-    SpanBound, StructuralEdge, StructuralMatch, StructuralTest, Wrapper, WrapperBranch,
-    WrapperField as PlanWrapperField,
+    CaptureMode, EdgeKey, EdgePath, LineSpatialFilter, MatchClause, MatchElement, MatchPlan,
+    Navigation, PatternFault, PlanProfile, PolicyScope, Seal, StructuralEdge, StructuralMatch,
+    StructuralTest,
 };
 use instrumentation::Instruments;
-use ryo_relations::cells::types::Integer;
-use ryo_relations::description::types::KindVocabulary;
+use rustc_hash::{FxHashMap, FxHashSet};
+use ryo_relations::description::types::{
+    KindVocabulary, MultiValuedFields, ProviderCapabilities, RawNameNormalization,
+    SyntaxPropertyMask,
+};
 use ryo_ryoql::pattern::interface::PatternServicePort;
 use ryo_ryoql::pattern::types::{
-    CaptureName, ConstValue, EdgeKeySpec, ElementClass, MatchRule, NodeProperty, PatternPath,
-    Quantifier, WrittenClause, WrittenExtent, WrittenSpatialFilter, WrittenSuppression,
-    WrittenWrapperField,
+    CaptureName, ConstDefinition, ConstValue, EdgeKeySpec, ElementClass, MatchRule,
+    PatternDefinition, PatternPath, Quantifier, StepDefinition, WrittenClause, WrittenSuppression,
 };
 use ryo_ryoql::query_tokens::types::{QueryView, WordText};
 use ryo_table::table::types::Count;
-use ryo_tree::tree_read::types::{FieldCode, KindBits};
-use std::collections::{BTreeMap, HashSet};
+use std::collections::BTreeMap;
 use std::ops::ControlFlow;
 
 /// Structural compiler with a selected lexical front end.
@@ -54,22 +61,37 @@ where
     }
 }
 
+/// Borrowed shared `pattern`, `step`, and `const` declarations for rule and clause lowering.
+#[derive(Clone, Copy)]
+pub(crate) struct RuleDefs<'a> {
+    /// Declared `@pattern` macros.
+    pub(crate) patterns: &'a [PatternDefinition],
+    /// Declared `through` wrapper steps.
+    pub(crate) steps: &'a [StepDefinition],
+    /// Declared `const` word and tuple sets.
+    pub(crate) consts: &'a [ConstDefinition],
+}
+
 /// Resolution state for one concrete expanded clause.
 struct Resolution<'a> {
-    /// Original parsed definitions.
-    rule: &'a MatchRule,
+    /// Original parsed shared declarations.
+    defs: RuleDefs<'a>,
     /// Provider supplying all numeric coordinates.
     vocabulary: &'a KindVocabulary,
     /// Beginning of the token range.
     node_count: Count,
     /// Captures read by the terminal or correlated inline joins.
     names: Vec<WordText>,
+    /// Pre-indexed slot lookup for user-declared capture names in `names`.
+    name_index: FxHashMap<WordText, usize>,
     /// Self-match alias map (`alias -> canonical`).
     aliases: &'a BTreeMap<WordText, WordText>,
-    /// Captured variables.
-    bound: HashSet<WordText>,
+    /// Captured variables borrowed from the expanded clause tree.
+    bound: FxHashSet<&'a WordText>,
     /// Enclosing and earlier positive sibling captures currently visible to nested inline joins.
-    visible: HashSet<WordText>,
+    visible: FxHashSet<WordText>,
+    /// Undo log of names inserted into `visible` for zero-clone scoped rollback.
+    visible_undo: Vec<&'a WordText>,
 }
 
 impl<P, I> PatternPlanServicePort for PatternPlanService<P, I>
@@ -77,59 +99,36 @@ where
     P: PatternServicePort,
     I: Instruments,
 {
+    fn lower_with_capabilities(
+        &self,
+        source: QueryView<'_>,
+        vocabulary: &KindVocabulary,
+        node_count: Count,
+        capabilities: ProviderCapabilities,
+    ) -> Result<MatchPlan, PatternFault> {
+        self.instruments.measure(module_path!().into(), || {
+            let rule = self.parser.parse(source).map_err(PatternFault::Syntax)?;
+            lower_parsed_rule_with_capabilities(&rule, vocabulary, node_count, capabilities)
+        })
+    }
+
     fn lower(
         &self,
         source: QueryView<'_>,
         vocabulary: &KindVocabulary,
         node_count: Count,
     ) -> Result<MatchPlan, PatternFault> {
-        self.instruments.measure(module_path!().into(), || {
-            let rule = self.parser.parse(source).map_err(PatternFault::Syntax)?;
-            let mut declarations = HashSet::new();
-            for name in rule
-                .patterns
-                .iter()
-                .map(|def| &def.name)
-                .chain(rule.steps.iter().map(|def| &def.name))
-                .chain(rule.consts.iter().map(|def| &def.name))
-            {
-                if !declarations.insert(name) {
-                    return Err(PatternFault::Duplicate(name.clone()));
-                }
-            }
-            for constant in &rule.consts {
-                let valid = match &constant.value {
-                    ConstValue::Words(words) => !words.is_empty(),
-                    ConstValue::Tuples(rows) => {
-                        rows.first().is_some_and(|first| {
-                            first.len() >= 2 && rows.iter().all(|row| row.len() == first.len())
-                        })
-                    }
-                };
-                if !valid {
-                    return Err(PatternFault::Element);
-                }
-            }
-            let mut clauses = Vec::new();
-            for written in std::iter::once(&rule.first).chain(&rule.alternatives) {
-                let lowered = bind_clause(&rule, written, vocabulary, node_count)?;
-                if clauses.len() + lowered.len() > MAX_EXPANDED_BRANCHES {
-                    return Err(PatternFault::Range);
-                }
-                clauses.extend(lowered);
-            }
-            let mut iter = clauses.into_iter();
-            let first = iter.next().ok_or(PatternFault::Element)?;
-            let alternatives = iter.collect();
-            let plan = MatchPlan {
-                first,
-                alternatives,
-            };
-            for clause in std::iter::once(&plan.first).chain(&plan.alternatives) {
-                let DescendantScans { .. } = DescendantScans::try_from((&clause.root, vocabulary))?;
-            }
-            Ok(plan)
-        })
+        self.lower_with_capabilities(
+            source,
+            vocabulary,
+            node_count,
+            ProviderCapabilities {
+                supported_properties: SyntaxPropertyMask::ALL,
+                token_properties: SyntaxPropertyMask::ALL,
+                static_name_raw_bytes: RawNameNormalization::Normalized,
+                multi_valued_fields: MultiValuedFields::EMPTY,
+            },
+        )
     }
 
     fn explain(&self, plan: &MatchPlan) -> PlanProfile {
@@ -138,88 +137,195 @@ where
     }
 }
 
+/// Validate one `const` definition's shape and absence of unresolved params.
+fn validate_const(constant: &ConstDefinition) -> Result<(), PatternFault> {
+    let valid = match &constant.value {
+        ConstValue::Words(words) => !words.is_empty(),
+        ConstValue::Tuples(rows) => rows.first().is_some_and(|first| {
+            first.len() >= 2 && rows.iter().all(|row| row.len() == first.len())
+        }),
+        ConstValue::Param(name) => return Err(PatternFault::Definition(name.clone())),
+    };
+    if !valid {
+        return Err(PatternFault::Element);
+    }
+    Ok(())
+}
+
+/// Lower an already-parsed `MatchRule` into a vocabulary-bound `MatchPlan` validated against `capabilities`.
+pub(crate) fn lower_parsed_rule_with_capabilities(
+    rule: &MatchRule,
+    vocabulary: &KindVocabulary,
+    node_count: Count,
+    capabilities: ProviderCapabilities,
+) -> Result<MatchPlan, PatternFault> {
+    let defs = RuleDefs {
+        patterns: rule.patterns.as_slice(),
+        steps: rule.steps.as_slice(),
+        consts: rule.consts.as_slice(),
+    };
+    lower_clauses_with_capabilities(
+        defs,
+        &rule.first,
+        rule.alternatives.as_slice(),
+        vocabulary,
+        node_count,
+        capabilities,
+    )
+}
+
+/// Lower borrowed rule declarations and clauses into a vocabulary-bound `MatchPlan`.
+pub(crate) fn lower_clauses_with_capabilities(
+    defs: RuleDefs<'_>,
+    first: &WrittenClause,
+    alternatives: &[WrittenClause],
+    vocabulary: &KindVocabulary,
+    node_count: Count,
+    capabilities: ProviderCapabilities,
+) -> Result<MatchPlan, PatternFault> {
+    let mut declarations = FxHashSet::default();
+    let mut duplicate = ControlFlow::Continue(());
+    for name in defs
+        .patterns
+        .iter()
+        .map(|def| &def.name)
+        .chain(defs.steps.iter().map(|def| &def.name))
+        .chain(defs.consts.iter().map(|def| &def.name))
+    {
+        if !declarations.insert(name) {
+            duplicate = ControlFlow::Break(name);
+            break;
+        }
+    }
+    if let ControlFlow::Break(name) = duplicate {
+        return Err(PatternFault::Duplicate(name.clone()));
+    }
+    for constant in defs.consts {
+        validate_const(constant)?;
+    }
+    let mut clauses = Vec::new();
+    for written in std::iter::once(first).chain(alternatives) {
+        let lowered = bind_clause(
+            defs,
+            written,
+            vocabulary,
+            node_count,
+            capabilities.multi_valued_fields,
+        )?;
+        if clauses.len() + lowered.len() > MAX_EXPANDED_BRANCHES {
+            return Err(PatternFault::Range);
+        }
+        clauses.extend(lowered);
+    }
+    let mut iter = clauses.into_iter();
+    let first_clause = iter.next().ok_or(PatternFault::Element)?;
+    let plan = MatchPlan {
+        first: first_clause,
+        alternatives: iter.collect(),
+    };
+    for clause in std::iter::once(&plan.first).chain(&plan.alternatives) {
+        let DescendantScans { .. } = DescendantScans::try_from((
+            &clause.root,
+            vocabulary,
+            capabilities.multi_valued_fields,
+        ))?;
+    }
+    Ok(plan)
+}
+
 /// Expand disjunctive patterns/`contains_self` and bind every resulting concrete clause.
 fn bind_clause(
-    rule: &MatchRule,
+    defs: RuleDefs<'_>,
     clause: &WrittenClause,
     vocabulary: &KindVocabulary,
     node_count: Count,
+    multi_valued_fields: MultiValuedFields,
 ) -> Result<Vec<MatchClause>, PatternFault> {
-    let mut active = HashSet::new();
-    let ExpandedShapes(expanded_roots) =
-        ExpandedShapes::try_from((&clause.root, rule, vocabulary, node_count, &mut active))?;
+    let bound = bind_clause_with_slots_and_fields(
+        defs,
+        clause,
+        &[],
+        vocabulary,
+        node_count,
+        multi_valued_fields,
+    )?;
+    Ok(bound.into_iter().map(|(item, _, _)| item).collect())
+}
+
+/// Bound structural clause together with its dense capture slot table and self-alias map.
+pub(crate) type BoundClauseSlots = (MatchClause, Vec<WordText>, BTreeMap<WordText, WordText>);
+
+/// Expand disjunctive patterns/`contains_self`, allocating optional extra slots before resolving.
+pub(crate) fn bind_clause_with_slots(
+    defs: RuleDefs<'_>,
+    clause: &WrittenClause,
+    extra_slots: &[WordText],
+    vocabulary: &KindVocabulary,
+    node_count: Count,
+) -> Result<Vec<BoundClauseSlots>, PatternFault> {
+    bind_clause_with_slots_and_fields(
+        defs,
+        clause,
+        extra_slots,
+        vocabulary,
+        node_count,
+        MultiValuedFields::EMPTY,
+    )
+}
+
+/// Expand disjunctive patterns/`contains_self` with explicit field-multiplicity metadata.
+fn bind_clause_with_slots_and_fields(
+    defs: RuleDefs<'_>,
+    clause: &WrittenClause,
+    extra_slots: &[WordText],
+    vocabulary: &KindVocabulary,
+    node_count: Count,
+    multi_valued_fields: MultiValuedFields,
+) -> Result<Vec<BoundClauseSlots>, PatternFault> {
+    let mut active = FxHashSet::default();
+    let ExpandedShapes(expanded_roots) = ExpandedShapes::try_from((
+        &clause.root,
+        defs.patterns,
+        vocabulary,
+        node_count,
+        &mut active,
+    ))?;
     let mut bound_clauses = Vec::with_capacity(expanded_roots.len());
     for expanded_root in &expanded_roots {
         bound_clauses.push(bind_expanded_clause(
-            rule,
+            defs,
             clause,
+            extra_slots,
             expanded_root,
             vocabulary,
             node_count,
+            multi_valued_fields,
         )?);
     }
     Ok(bound_clauses)
 }
 
-/// Lower a written clause extent into indexed capture slots.
-fn resolve_extent(
-    extent: &WrittenExtent,
-    names: &mut Vec<WordText>,
-    aliases: &BTreeMap<WordText, WordText>,
-) -> MatchExtent {
-    let mut slot = |other: &WordText| AssignedSlot::from((&mut *names, aliases, other)).0;
-    let (s0, e0) = (SpanBound::Start(Count(0)), SpanBound::End(Count(0)));
-    match extent {
-        WrittenExtent::ThroughLine(other) => MatchExtent::Bounds(s0, SpanBound::NextLine(slot(other))),
-        WrittenExtent::Until(other) => MatchExtent::Bounds(s0, SpanBound::Start(slot(other))),
-        WrittenExtent::Since(other) => MatchExtent::Bounds(e0, SpanBound::End(slot(other))),
-        WrittenExtent::LineUntil(other) => {
-            MatchExtent::Bounds(SpanBound::LineStart(Count(0)), SpanBound::Start(slot(other)))
-        }
-        WrittenExtent::Gap(other) => MatchExtent::Bounds(e0, SpanBound::Start(slot(other))),
-        WrittenExtent::First => MatchExtent::First,
-        WrittenExtent::Exclude(CaptureName::Anonymous) => MatchExtent::Exclude(0_usize.into()),
-        WrittenExtent::Exclude(CaptureName::Named(key)) => MatchExtent::Exclude(slot(key)),
-        WrittenExtent::ExcludeSpan(other) => MatchExtent::ExcludeSpan(slot(other)),
-        WrittenExtent::Single => MatchExtent::Single,
-        WrittenExtent::Line => MatchExtent::Line,
-        WrittenExtent::Span(other) => MatchExtent::Span(slot(other)),
-        WrittenExtent::Keyed(other) => MatchExtent::Keyed(slot(other)),
-    }
-}
-
-/// Pre-allocate dense capture slots for outer/sibling bindings referenced by inline joins.
-fn collect_join_slots(
-    tree: &ExpandedPattern,
-    names: &mut Vec<WordText>,
-    aliases: &BTreeMap<WordText, WordText>,
-) {
-    for prop in &tree.properties {
-        if let NodeProperty::Join { other, .. } = prop {
-            let AssignedSlot(_) = AssignedSlot::from((&mut *names, aliases, other));
-        }
-    }
-    for edge in &tree.edges {
-        collect_join_slots(&edge.target, names, aliases);
-    }
-}
-
 /// Bind one concrete non-disjunctive clause to dense capture slots and provider coordinates.
 fn bind_expanded_clause(
-    rule: &MatchRule,
+    defs: RuleDefs<'_>,
     clause: &WrittenClause,
+    extra_slots: &[WordText],
     expanded_root: &ExpandedPattern,
     vocabulary: &KindVocabulary,
     node_count: Count,
-) -> Result<MatchClause, PatternFault> {
+    multi_valued_fields: MultiValuedFields,
+) -> Result<BoundClauseSlots, PatternFault> {
     let SelfAliasMap(aliases) = SelfAliasMap::from(expanded_root);
     let primary_emit = aliases.get(&clause.emit).unwrap_or(&clause.emit).clone();
     let mut names = vec![primary_emit];
+    for extra in extra_slots {
+        let AssignedSlot(_) = AssignedSlot::from((&mut names, &aliases, extra));
+    }
     let extent = resolve_extent(&clause.extent, &mut names, &aliases);
     let mut cond_env = ConditionEnv {
         names: &mut names,
         aliases: &aliases,
-        consts: rule.consts.as_slice(),
+        consts: defs.consts,
         vocabulary,
         node_count,
     };
@@ -242,27 +348,40 @@ fn bind_expanded_clause(
         | WrittenSuppression::AuditComments { .. } => PolicyScope::Finding,
     };
     collect_join_slots(expanded_root, &mut names, &aliases);
+    let initial_name_count = names.len();
+    let name_index: FxHashMap<WordText, usize> = names
+        .iter()
+        .enumerate()
+        .map(|(index, name)| (name.clone(), index))
+        .collect();
     let mut scope = Resolution {
         names,
+        name_index,
         aliases: &aliases,
-        rule,
+        defs,
         vocabulary,
         node_count,
-        bound: HashSet::new(),
-        visible: HashSet::new(),
+        bound: FxHashSet::default(),
+        visible: FxHashSet::default(),
+        visible_undo: Vec::new(),
     };
     let mut root = resolve_shape(&mut scope, expanded_root)?;
     if matches!(root.element, MatchElement::Node | MatchElement::Element) && root.kinds.is_empty() {
         return Err(PatternFault::Element);
     }
-    if let Some(missing) = scope.names.iter().find(|name| !scope.bound.contains(*name)) {
+    if let Some(missing) = scope
+        .names
+        .iter()
+        .take(initial_name_count)
+        .find(|name| !scope.bound.contains(*name))
+    {
         return Err(PatternFault::Binding(missing.clone()));
     }
-    infer_edge_keys(
+    keys::infer_edge_keys(
         &mut root,
         &conditions,
-        &HashSet::new(),
         EnclosingSeal::ExistsOnly,
+        multi_valued_fields,
     );
     for group in &or_groups {
         let CheckedOrGroup = CheckedOrGroup::try_from(group)?;
@@ -273,143 +392,29 @@ fn bind_expanded_clause(
             .flat_map(|group| group.0.iter().flat_map(|branch| branch.iter())),
     );
     for guard in all_guards {
-        if let MatchValue::Path(query) = &guard.right {
-            let CheckedPathQuery =
-                CheckedPathQuery::try_from((query, scope.vocabulary, scope.node_count))?;
-        }
         let CheckedRegexGuard = CheckedRegexGuard::try_from((&root, guard))?;
     }
     let BoundSuppression(suppression) = BoundSuppression::try_from((&clause.suppression, owner))?;
-    Ok(MatchClause {
-        root,
-        extent,
-        conditions,
-        or_groups,
-        suppression,
-    })
-}
-
-/// Reject negative values and architecture-dependent overflow.
-fn count(value: Integer) -> Result<Count, PatternFault> {
-    match usize::try_from(i64::from(value)) {
-        Ok(parsed) => Ok(Count::from(parsed)),
-        Err(..) => Err(PatternFault::Range),
-    }
-}
-
-/// Resolve exact spelling without interning.
-fn resolve_kind(scope: &Resolution<'_>, word: &WordText) -> Result<KindBits, PatternFault> {
-    let index = scope
-        .vocabulary
-        .kinds
-        .iter()
-        .position(|item| item.as_ref() == word.as_ref())
-        .ok_or_else(|| PatternFault::Kind(word.clone()))?;
-    match u16::try_from(index) {
-        Ok(code) => Ok(KindBits::from(code)),
-        Err(..) => Err(PatternFault::Range),
-    }
-}
-
-/// Resolve a kind that must belong to the grammar `Node` partition.
-fn resolve_node_kind(scope: &Resolution<'_>, word: &WordText) -> Result<KindBits, PatternFault> {
-    let kind = resolve_kind(scope, word)?;
-    if usize::from(u16::from(kind)) >= usize::from(scope.node_count) {
-        return Err(PatternFault::Element);
-    }
-    Ok(kind)
-}
-
-/// Resolve only edge-role spellings.
-fn resolve_field(scope: &Resolution<'_>, word: &WordText) -> Result<FieldCode, PatternFault> {
-    let index = scope
-        .vocabulary
-        .fields
-        .iter()
-        .position(|item| item.as_ref() == word.as_ref())
-        .ok_or_else(|| PatternFault::Field(word.clone()))?;
-    match u16::try_from(index) {
-        Ok(code) => Ok(FieldCode::from(code)),
-        Err(..) => Err(PatternFault::Range),
-    }
-}
-
-/// Resolve an independently reusable wrapper step (single, multi-branch, unfielded, or predicated).
-fn resolve_wrapper(scope: &Resolution<'_>, name: &WordText) -> Result<EdgePath, PatternFault> {
-    let step = scope
-        .rule
-        .steps
-        .iter()
-        .find(|def| def.name == *name)
-        .ok_or_else(|| PatternFault::Definition(name.clone()))?;
-    if step.alternatives.is_empty()
-        && step.first_branch.properties.is_empty()
-        && let WrittenWrapperField::Named(field) = &step.first_branch.field
-    {
-        return Ok(EdgePath::Through(Wrapper {
-            kind: resolve_node_kind(scope, &step.first_branch.kind)?,
-            field: resolve_field(scope, field)?,
-        }));
-    }
-    let empty_aliases = BTreeMap::new();
-    let empty_visible = HashSet::new();
-    let prop_env = PropertyEnv {
-        vocabulary: scope.vocabulary,
-        node_count: scope.node_count,
-        consts: scope.rule.consts.as_slice(),
-        names: &[],
-        aliases: &empty_aliases,
-        visible: &empty_visible,
-    };
-    let mut branches = Vec::with_capacity(1 + step.alternatives.len());
-    for branch in std::iter::once(&step.first_branch).chain(&step.alternatives) {
-        let kind = resolve_node_kind(scope, &branch.kind)?;
-        let field = match &branch.field {
-            WrittenWrapperField::Named(word) => PlanWrapperField::Field(resolve_field(scope, word)?),
-            WrittenWrapperField::Any => PlanWrapperField::Any,
-        };
-        let mut guard_shape = StructuralMatch {
-            element: MatchElement::Node,
-            kinds: vec![kind],
-            line_spatial: LineSpatialFilter::Any,
-            tests: Vec::new(),
-            edges: Vec::new(),
-            capture: CaptureMode::Local,
-        };
-        let AppliedProperties =
-            AppliedProperties::try_from((&prop_env, branch.properties.as_slice(), &mut guard_shape))?;
-        branches.push(WrapperBranch {
-            kind,
-            field,
-            tests: guard_shape.tests,
-        });
-    }
-    Ok(EdgePath::ThroughAny(branches))
-}
-
-/// Allocate an internal operand slot when an anonymous node participates in an explicit `by <prop>` key.
-fn ensure_key_slot(scope: &mut Resolution<'_>, capture: &mut CaptureMode) -> Count {
-    match *capture {
-        CaptureMode::Project => Count(0),
-        CaptureMode::Operand(index) => index,
-        CaptureMode::Local => {
-            let index = Count::from(scope.names.len());
-            let synthetic = WordText::from(format!("__key_slot_{}", usize::from(index)));
-            scope.names.push(synthetic.clone());
-            scope.bound.extend([synthetic]);
-            *capture = CaptureMode::Operand(index);
-            index
-        }
-    }
+    Ok((
+        MatchClause {
+            root,
+            extent,
+            conditions,
+            or_groups,
+            suppression,
+        },
+        scope.names,
+        aliases,
+    ))
 }
 
 /// Seal the subquery in its parent's scope.
-fn resolve_edge(
-    scope: &mut Resolution<'_>,
-    parent_element: MatchElement,
-    parent_capture: &mut CaptureMode,
-    edge: &ExpandedEdge,
+fn resolve_edge<'a>(
+    scope: &mut Resolution<'a>,
+    parent: &mut StructuralMatch,
+    edge: &'a ExpandedEdge,
 ) -> Result<StructuralEdge, PatternFault> {
+    let parent_element = parent.element;
     let navigation = match &edge.axis {
         ExpandedAxis::Field(name) => Navigation::Field(resolve_field(scope, name)?),
         ExpandedAxis::Has => Navigation::Child,
@@ -478,8 +483,8 @@ fn resolve_edge(
             if KeyIndexability::from(property) != KeyIndexability::Indexable {
                 return Err(PatternFault::Element);
             }
-            let owner = ensure_key_slot(scope, parent_capture);
-            let sibling = ensure_key_slot(scope, &mut target.capture);
+            let owner = ensure_key_slot(scope, parent);
+            let sibling = ensure_key_slot(scope, &mut target);
             EdgeKey::Equal {
                 sibling,
                 owner,
@@ -496,131 +501,10 @@ fn resolve_edge(
     })
 }
 
-/// Infer `EdgeKey::Equal` strictly acyclically on existential `After`/`Before` edges from `where` equalities.
-fn infer_edge_keys(
-    shape: &mut StructuralMatch,
-    conditions: &[MatchCondition],
-    outer_owners: &HashSet<Count>,
-    enclosing: EnclosingSeal,
-) {
-    let mut available = outer_owners.clone();
-    match shape.capture {
-        CaptureMode::Project => drop(available.insert(Count(0))),
-        CaptureMode::Operand(index) => drop(available.insert(index)),
-        CaptureMode::Local => {}
-    }
-    let next = |seal: Seal| match (enclosing, seal) {
-        (EnclosingSeal::ExistsOnly, Seal::Exists) => EnclosingSeal::ExistsOnly,
-        _ => EnclosingSeal::Bounded,
-    };
-    let mut sibling_field_slots: Vec<(Navigation, HashSet<Count>)> = Vec::new();
-    for edge in &mut shape.edges {
-        if !matches!(edge.navigation, Navigation::After | Navigation::Before) {
-            if matches!(edge.navigation, Navigation::Field(_) | Navigation::Child)
-                && edge.key == EdgeKey::Unkeyed
-                && enclosing == EnclosingSeal::ExistsOnly
-                && let Some((_, prior_slots)) = sibling_field_slots
-                    .iter()
-                    .find(|(nav, _)| *nav == edge.navigation)
-            {
-                edge.key = InferredEdgeKey::from((&*edge, conditions, prior_slots)).0;
-            }
-            infer_edge_keys(&mut edge.target, conditions, &available, next(edge.seal));
-            if edge.seal != Seal::Absent {
-                let bound = BoundSlots::from(&edge.target).0;
-                if matches!(edge.navigation, Navigation::Field(_) | Navigation::Child)
-                    && edge.seal == Seal::Exists
-                {
-                    if let Some((_, entry)) = sibling_field_slots
-                        .iter_mut()
-                        .find(|(nav, _)| *nav == edge.navigation)
-                    {
-                        entry.extend(bound.iter().copied());
-                    } else {
-                        sibling_field_slots
-                            .push((edge.navigation, bound.iter().copied().collect()));
-                    }
-                }
-                available.extend(bound);
-            }
-        }
-    }
-    for edge in &mut shape.edges {
-        if matches!(edge.navigation, Navigation::After | Navigation::Before) {
-            if edge.key == EdgeKey::Unkeyed && enclosing == EnclosingSeal::ExistsOnly {
-                edge.key = InferredEdgeKey::from((&*edge, conditions, &available)).0;
-            }
-            infer_edge_keys(&mut edge.target, conditions, &available, next(edge.seal));
-        }
-    }
-}
-
-/// Identify the first escaping capture inside a reduction.
-fn first_capture(shape: &StructuralMatch) -> ControlFlow<Count> {
-    match shape.capture {
-        CaptureMode::Project => ControlFlow::Break(Count(0)),
-        CaptureMode::Operand(index) => ControlFlow::Break(index),
-        CaptureMode::Local => shape
-            .edges
-            .iter()
-            .try_for_each(|edge| first_capture(&edge.target)),
-    }
-}
-
-/// Expand wildcard alternatives only inside their declared element class.
-fn resolve_kinds(
-    scope: &Resolution<'_>,
-    class: ElementClass,
-    words: &[WordText],
-) -> Result<Vec<KindBits>, PatternFault> {
-    let mut kinds = Vec::new();
-    for word in words {
-        if word.as_ref() == words::WILDCARD {
-            let boundary = usize::from(scope.node_count);
-            let range = match class {
-                ElementClass::Element => 0..scope.vocabulary.kinds.len(),
-                ElementClass::Node => 0..boundary,
-                ElementClass::Token => boundary..scope.vocabulary.kinds.len(),
-                ElementClass::File | ElementClass::Line => return Err(PatternFault::Element),
-            };
-            for index in range {
-                let Ok(code) = u16::try_from(index) else {
-                    return Err(PatternFault::Range);
-                };
-                kinds.push(KindBits::from(code));
-            }
-            continue;
-        }
-        let kind = resolve_kind(scope, word)?;
-        if class != ElementClass::Element
-            && (usize::from(u16::from(kind)) < usize::from(scope.node_count))
-                != (class == ElementClass::Node)
-        {
-            return Err(PatternFault::Element);
-        }
-        kinds.push(kind);
-    }
-    kinds.sort_unstable();
-    kinds.dedup();
-    Ok(kinds)
-}
-
-/// Repeated constraints on a single operator intersect in one dispatch tag.
-fn refine_tag(tests: &mut Vec<StructuralTest>, wanted: &[KindBits]) {
-    if let Some(StructuralTest::Tag(tags)) = tests
-        .iter_mut()
-        .find(|constraint| matches!(constraint, StructuralTest::Tag(_)))
-    {
-        tags.retain(|kind| wanted.contains(kind));
-    } else {
-        tests.push(StructuralTest::Tag(wanted.to_vec()));
-    }
-}
-
 /// Resolve a concrete expanded pattern and specialize operator tags.
-fn resolve_shape(
-    scope: &mut Resolution<'_>,
-    tree: &ExpandedPattern,
+fn resolve_shape<'a>(
+    scope: &mut Resolution<'a>,
+    tree: &'a ExpandedPattern,
 ) -> Result<StructuralMatch, PatternFault> {
     let mut shape = lower_expanded(scope, tree)?;
     if let Some(index) = scope
@@ -638,12 +522,11 @@ fn resolve_shape(
                 || edge.through != EdgePath::Direct
                 || !matches!(edge.seal, Seal::Exists | Seal::First | Seal::Last)
                 || edge.target.element != MatchElement::Token
+                || edge.target.kinds.is_empty()
             {
                 return true;
             }
-            if !edge.target.kinds.is_empty() {
-                refine_tag(&mut shape.tests, &edge.target.kinds);
-            }
+            refine_tag(&mut shape.tests, &edge.target.kinds);
             edge.target.capture != CaptureMode::Local
                 || !edge.target.tests.is_empty()
                 || !edge.target.edges.is_empty()
@@ -659,62 +542,34 @@ fn resolve_shape(
     Ok(shape)
 }
 
-/// Resolve optional spatial `outside(...)` / `inside(...)` containment filter on a `line` shape.
-fn resolve_line_spatial(
-    scope: &Resolution<'_>,
-    class: ElementClass,
-    spatial: &WrittenSpatialFilter,
-) -> Result<LineSpatialFilter, PatternFault> {
-    match spatial {
-        WrittenSpatialFilter::Any => Ok(LineSpatialFilter::Any),
-        WrittenSpatialFilter::Outside(words) | WrittenSpatialFilter::Inside(words) => {
-            if class != ElementClass::Line || words.is_empty() {
-                return Err(PatternFault::Element);
-            }
-            let mut resolved = words
-                .iter()
-                .map(|word| resolve_node_kind(scope, word))
-                .collect::<Result<Vec<_>, _>>()?;
-            resolved.sort_unstable();
-            resolved.dedup();
-            Ok(if matches!(spatial, WrittenSpatialFilter::Outside(_)) {
-                LineSpatialFilter::Outside(resolved)
-            } else {
-                LineSpatialFilter::Inside(resolved)
-            })
-        }
+/// Insert one binding name into `visible` and record it in the undo trail if newly added.
+fn insert_visible_name<'a>(
+    visible: &mut FxHashSet<WordText>,
+    undo: &mut Vec<&'a WordText>,
+    name: &'a WordText,
+) {
+    if !visible.contains(name) {
+        visible.extend([name.clone()]);
+        undo.push(name);
     }
 }
 
-/// Resolve an `ExpandedHead` into sorted vocabulary kind codes (empty for wildcard).
-fn resolve_expanded_kinds(
-    scope: &Resolution<'_>,
-    class: ElementClass,
-    head: &ExpandedHead,
-) -> Result<Vec<KindBits>, PatternFault> {
-    match head {
-        ExpandedHead::Resolved(codes) => Ok(codes.clone()),
-        ExpandedHead::Kinds(words) => {
-            let mut resolved = resolve_kinds(scope, class, words)?;
-            if words.iter().any(|word| word.as_ref() == words::WILDCARD) {
-                resolved.clear();
-            }
-            Ok(resolved)
-        }
-        ExpandedHead::Except(words) => {
-            let excluded = resolve_kinds(scope, class, words)?;
-            let mut all =
-                resolve_kinds(scope, class, &[WordText::from(words::WILDCARD.to_owned())])?;
-            all.retain(|kind| !excluded.contains(kind));
-            Ok(all)
-        }
+/// Roll back names added to `visible` inside a scoped (`Absent`/`Count`/`MoreThan`) edge.
+fn rollback_visible(visible: &mut FxHashSet<WordText>, undo: &mut Vec<&WordText>, mark: usize) {
+    for name in undo.drain(mark..) {
+        drop(visible.take(name));
     }
+}
+
+/// Construct a `PatternFault::Duplicate` error for a conflicting binding name.
+fn duplicate_binding_fault(name: &WordText) -> PatternFault {
+    PatternFault::Duplicate(name.clone())
 }
 
 /// Lower one concrete expanded node into a `StructuralMatch`.
-fn lower_expanded(
-    scope: &mut Resolution<'_>,
-    tree: &ExpandedPattern,
+fn lower_expanded<'a>(
+    scope: &mut Resolution<'a>,
+    tree: &'a ExpandedPattern,
 ) -> Result<StructuralMatch, PatternFault> {
     let kinds = resolve_expanded_kinds(scope, tree.class, &tree.head)?;
     let line_spatial = resolve_line_spatial(scope, tree.class, &tree.spatial)?;
@@ -733,32 +588,38 @@ fn lower_expanded(
         capture: CaptureMode::Local,
     };
     for name in &tree.binds {
-        if !scope.bound.insert(name.clone()) {
-            return Err(PatternFault::Duplicate(name.clone()));
+        if !scope.bound.insert(name) {
+            return Err(duplicate_binding_fault(name));
         }
-        if let Some(index) = scope.names.iter().position(|other| other == name) {
+        if let Some(&index) = scope.name_index.get(name) {
             if shape.capture != CaptureMode::Local {
-                return Err(PatternFault::Duplicate(name.clone()));
+                return Err(duplicate_binding_fault(name));
             }
-            shape.capture = if index == 0 { CaptureMode::Project } else { CaptureMode::Operand(index.into()) };
+            shape.capture = if index == 0 {
+                CaptureMode::Project
+            } else {
+                CaptureMode::Operand(index.into())
+            };
         }
     }
     for alias in &tree.self_aliases {
-        if !scope.bound.insert(alias.clone()) {
-            return Err(PatternFault::Duplicate(alias.clone()));
+        if !scope.bound.insert(alias) {
+            return Err(duplicate_binding_fault(alias));
         }
     }
     let prop_env = PropertyEnv {
         vocabulary: scope.vocabulary,
         node_count: scope.node_count,
-        consts: scope.rule.consts.as_slice(),
+        consts: scope.defs.consts,
         names: scope.names.as_slice(),
         aliases: scope.aliases,
         visible: &scope.visible,
     };
     let AppliedProperties =
         AppliedProperties::try_from((&prop_env, tree.properties.as_slice(), &mut shape))?;
-    scope.visible.extend(tree.binds.iter().chain(&tree.self_aliases).cloned());
+    for name in tree.binds.iter().chain(&tree.self_aliases) {
+        insert_visible_name(&mut scope.visible, &mut scope.visible_undo, name);
+    }
     let token = matches!(shape.element, MatchElement::Token | MatchElement::Line);
     for edge in &tree.edges {
         if shape.element == MatchElement::Line
@@ -778,16 +639,11 @@ fn lower_expanded(
             edge.seal,
             Quantifier::Absent | Quantifier::Count(_) | Quantifier::MoreThan(_)
         );
-        let saved_visible = if scoped {
-            scope.visible.clone()
-        } else {
-            HashSet::new()
-        };
-        shape
-            .edges
-            .push(resolve_edge(scope, shape.element, &mut shape.capture, edge)?);
+        let visible_mark = scope.visible_undo.len();
+        let resolved = resolve_edge(scope, &mut shape, edge)?;
+        shape.edges.push(resolved);
         if scoped {
-            scope.visible = saved_visible;
+            rollback_visible(&mut scope.visible, &mut scope.visible_undo, visible_mark);
         }
     }
     Ok(shape)

@@ -10,21 +10,27 @@ use super::super::types::{
     QualifiedText, RaNode, RaTreeStorage, SeparatorIndex,
 };
 use super::{decorations, expressions, literals, qualified};
-use core::cell::OnceCell;
-use std::collections::HashMap;
+use crate::domain::fields::interface::FieldsServicePort;
 use crate::domain::fields::types::SiblingContext;
-use crate::domain::labels::types::{Closing, Following, Precedence};
+use crate::domain::labels::types::{Closing, Field, Following, Precedence};
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::types::{self as syntax_types, Kind, LexemeText};
+use core::cell::OnceCell;
 use ra_ap_parser::{LexedStr, Output, StrStep};
 use ra_ap_syntax::{NodeOrToken, Parse, SyntaxKind, SyntaxNode, SyntaxTreeBuilder, TextSize};
+use rustc_hash::FxHashMap;
 use ryo_language::author::types::{ByteSlice, ValidatedSource};
 use ryo_language::connection::errors::WalkError;
 use ryo_language::walk::concepts::syntax_stream::schema::SyntaxValue;
 use ryo_language::walk::concepts::syntax_tree::schema::{
-    KindMask, NodeFacts, SiblingEdges, TokenSelection,
+    FactBytesMatch, KindMask, NodeFacts, SiblingEdges, TokenSelection,
 };
-use ryo_language::{ByteSpan, ChildOrdinal, Count, Flag, KindBits, Offset, PointName, SyntaxProperty};
+use ryo_language::walk::concepts::syntax_tree_provider::interface::{
+    MultiValuedFields, ProviderCapabilities, RawNameNormalization, SyntaxPropertyMask,
+};
+use ryo_language::{
+    ByteSpan, ChildOrdinal, Count, Flag, KindBits, Offset, PointName, SyntaxProperty,
+};
 use std::borrow::Cow;
 
 /// Measurement points owned by `ra_tree`.
@@ -211,6 +217,59 @@ impl<'ast> WalkFrameMeta<'ast> {
                 end: Offset::from(u32::from(position.cursor).saturating_add(u32::from(child_len))),
             },
         }
+    }
+}
+
+/// Immutable capability contract for the Rust `ra_ap_syntax` adapter.
+pub(in super::super) fn capabilities(fields: &impl FieldsServicePort) -> ProviderCapabilities {
+    let supported_properties = SyntaxPropertyMask::ALL
+        .without(SyntaxProperty::NumericExact)
+        .without(SyntaxProperty::StaticName)
+        .without(SyntaxProperty::BindingTarget)
+        .without(SyntaxProperty::FlowReachable)
+        .without(SyntaxProperty::FlowImplicitReturn)
+        .without(SyntaxProperty::FlowPath)
+        .without(SyntaxProperty::PatternStatus)
+        .without(SyntaxProperty::PatternFlags)
+        .without(SyntaxProperty::PatternCharacter)
+        .without(SyntaxProperty::PatternClass)
+        .without(SyntaxProperty::PatternReference)
+        .without(SyntaxProperty::PatternSequence)
+        .without(SyntaxProperty::PatternIssue);
+    let token_properties = [
+        SyntaxProperty::NumericValue,
+        SyntaxProperty::NumericOrder,
+        SyntaxProperty::NumericDigits,
+        SyntaxProperty::NumericSuffix,
+        SyntaxProperty::NumericRadix,
+        SyntaxProperty::NumericFloat,
+        SyntaxProperty::StringDecoded,
+        SyntaxProperty::StringRaw,
+        SyntaxProperty::StringEscaped,
+    ]
+    .into_iter()
+    .collect();
+    let mut multi_valued_fields = MultiValuedFields::EMPTY;
+    for field in [
+        Field::Attrs,
+        Field::Items,
+        Field::Statements,
+        Field::Fields,
+        Field::Variants,
+        Field::Params,
+        Field::Args,
+        Field::Arms,
+        Field::Bounds,
+        Field::Predicates,
+        Field::UseTree,
+    ] {
+        multi_valued_fields.insert(fields.field_bits(field));
+    }
+    ProviderCapabilities {
+        supported_properties,
+        token_properties,
+        static_name_raw_bytes: RawNameNormalization::VerbatimOrBackslashEscaped,
+        multi_valued_fields,
     }
 }
 
@@ -468,7 +527,7 @@ pub(in super::super) fn token_selection_keeps(
 pub(in super::super) fn lookup_qualified(
     root: GreenView<'_>,
     bom: Offset,
-    cache: &OnceCell<HashMap<QualifiedSpanKey, QualifiedText>>,
+    cache: &OnceCell<FxHashMap<QualifiedSpanKey, QualifiedText>>,
     node: RaNode<'_>,
 ) -> SyntaxValue {
     if !matches!(
@@ -482,8 +541,33 @@ pub(in super::super) fn lookup_qualified(
         start: node.start,
         end: node_end(node, bom),
     };
-    map.get(&span)
-        .map_or(SyntaxValue::Absent, |text| SyntaxValue::Text(text.0.as_ref().into()))
+    map.get(&span).map_or(SyntaxValue::Absent, |text| {
+        SyntaxValue::Text(text.0.as_ref().into())
+    })
+}
+
+/// Inspect `SyntaxProperty::QualifiedName` lazily as borrowed UTF-8 bytes without heap allocation.
+pub(in super::super) fn with_qualified_bytes<R>(
+    root: GreenView<'_>,
+    bom: Offset,
+    cache: &OnceCell<FxHashMap<QualifiedSpanKey, QualifiedText>>,
+    node: RaNode<'_>,
+    mut inspect: impl FnMut(&[u8]) -> R,
+) -> FactBytesMatch<R> {
+    if !matches!(
+        schemas::raw_kind(node.green.0.kind().0),
+        SyntaxKind::PATH_EXPR | SyntaxKind::PATH_TYPE | SyntaxKind::PATH
+    ) {
+        return FactBytesMatch::Absent;
+    }
+    let map = cache.get_or_init(|| qualified::collect_qualified_names(root, bom));
+    let span = QualifiedSpanKey {
+        start: node.start,
+        end: node_end(node, bom),
+    };
+    map.get(&span).map_or(FactBytesMatch::Absent, |text| {
+        FactBytesMatch::Found(inspect(text.0.as_bytes()))
+    })
 }
 
 /// Starting byte cursor for direct children of `parent`.
@@ -514,10 +598,13 @@ pub(in super::super) enum RepairedInput<'a> {
 }
 
 /// Validate BOM and frontmatter boundaries on UTF-8 text.
-fn validate_utf8_boundaries(repaired_text: LexemeText<'_>) -> Result<Result<Offset, ByteSpan>, WalkError> {
+fn validate_utf8_boundaries(
+    repaired_text: LexemeText<'_>,
+) -> Result<Result<Offset, ByteSpan>, WalkError> {
     let text = repaired_text.0.strip_prefix(BOM).unwrap_or(repaired_text.0);
-    let bom_len =
-        u32::try_from(repaired_text.0.len() - text.len()).map_err(|_error| WalkError::Library)?;
+    let Ok(bom_len) = u32::try_from(repaired_text.0.len() - text.len()) else {
+        return Err(WalkError::Library);
+    };
     let bom = Offset::from(bom_len);
     if text.starts_with('#') && text.len() >= 2 && !text.is_char_boundary(2) {
         return Ok(Err(ByteSpan {
@@ -564,7 +651,7 @@ pub(in super::super) fn prepare_source<'a>(
 pub(in super::super) fn build_green(lexed: &LexedStr<'_>, output: &Output) -> GreenBuildOutcome {
     let mut builder = SyntaxTreeBuilder::default();
     let mut has_error = lexed.errors().next().is_some();
-    let mut kinds = KindMask::default();
+    let mut kinds = KindMask::EMPTY;
     let complete = lexed.intersperse_trivia(output, &mut |step| match step {
         StrStep::Token { kind, text: lexeme } => {
             kinds.extend([syntax_types::kind_bits(schemas::kind_of(kind))]);

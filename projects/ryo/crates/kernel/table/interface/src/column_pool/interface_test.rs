@@ -7,7 +7,7 @@ use crate::{
 };
 use std::sync::{Arc, Mutex};
 
-#[derive(Clone, Default)]
+#[derive(Clone)]
 struct Pool(Arc<Mutex<PoolColumns>>);
 
 impl ColumnPoolServicePort for Pool {
@@ -54,7 +54,7 @@ impl ColumnPoolServicePort for Pool {
 }
 #[test]
 fn pooled_columns_transfer_their_capacity_and_drop_old_values() {
-    let pool = Pool::default();
+    let pool = Pool(Arc::new(Mutex::new(PoolColumns::empty())));
     let share = pool.share(WorkerShare(1.into()));
     let worker = pool.for_share(&share);
     let mut data = worker.list(1.into());

@@ -1,6 +1,8 @@
 //! Outbound port lending read-only native Markdown syntax trees to the engine walker.
 
-use ryo_language::walk::concepts::syntax_tree_provider::interface::SyntaxTreeSessionServicePort;
+use ryo_language::walk::concepts::syntax_tree_provider::interface::{
+    ProviderCapabilities, SyntaxTreeSessionServicePort,
+};
 use ryo_language::walk::concepts::tree_consumer::interface::TreeConsumerServicePort;
 
 /// Outbound syntax-tree provider exposing pure Markdown language facts.
@@ -10,6 +12,12 @@ pub(crate) trait SyntaxTreeOutboundPort: Sized + Send + Sync + 'static {
 
     /// Allocate one reusable parser storage instance per worker.
     fn storage(&self) -> Self::Storage;
+
+    /// Immutable provider capability contract validated at pack compilation time.
+    fn capabilities(&self) -> ProviderCapabilities;
+
+    /// Behavioral identity digest encoding parser dialect/settings for warm-cache isolation.
+    fn provider_identity(&self) -> String;
 
     /// Borrowed per-file session binding this adapter, a tree consumer, and worker storage.
     type Session<'a, C: TreeConsumerServicePort + 'a>: SyntaxTreeSessionServicePort

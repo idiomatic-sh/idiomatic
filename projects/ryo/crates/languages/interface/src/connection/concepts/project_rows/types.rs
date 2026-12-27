@@ -34,10 +34,20 @@ pub(super) enum ProjectEntry {
 }
 
 /// Batch of project rows and partial reports in original emission order.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ProjectFileRows {
     /// Buffered rows and partial reports in emission order.
     pub(super) entries: Vec<ProjectEntry>,
+}
+
+impl ProjectFileRows {
+    /// Create an empty project row batch.
+    #[must_use]
+    pub const fn empty() -> Self {
+        Self {
+            entries: Vec::new(),
+        }
+    }
 }
 
 /// A completed transfer from a drained batch to its typed destination.

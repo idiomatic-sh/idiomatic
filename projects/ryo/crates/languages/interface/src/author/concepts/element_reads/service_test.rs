@@ -29,7 +29,7 @@ fn a_node_with_a_token_is_two_positions_with_its_root() {
     check(&super::factory::new(Off));
 }
 fn check(subject: &impl ElementReadsServicePort) {
-    let (mut elements, mut symbols) = (Elements::default(), Symbols::default());
+    let (mut elements, mut symbols) = (Elements::empty(), Symbols::empty());
     let source = ByteSlice::from(&b"fn"[..]);
     let mut builder =
         author_fixture::writer(Off).table_builder(&mut elements, &mut symbols, source);
@@ -79,7 +79,7 @@ fn check(subject: &impl ElementReadsServicePort) {
 
 #[test]
 fn a_child_is_found_by_its_kind_and_a_node_holds_the_text_of_its_first_token() {
-    let (mut elements, mut symbols) = (Elements::default(), Symbols::default());
+    let (mut elements, mut symbols) = (Elements::empty(), Symbols::empty());
     let mut builder = author_fixture::writer(Off).table_builder(
         &mut elements,
         &mut symbols,
@@ -124,7 +124,7 @@ fn a_child_is_found_by_its_kind_and_a_node_holds_the_text_of_its_first_token() {
 fn an_embedded_source_is_found_in_logarithmic_comparisons() {
     let rows = 1024_u32;
     let spans = 1024_u32;
-    let mut elements = Elements::default();
+    let mut elements = Elements::empty();
     elements.0.engine.embedded = (0_u32..spans)
         .map(|index| EmbeddedSource {
             host: Position::from(index),

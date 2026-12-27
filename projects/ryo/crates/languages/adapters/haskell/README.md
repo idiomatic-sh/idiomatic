@@ -7,6 +7,6 @@ Provides a zero-copy Haskell syntax-tree language provider for Ryo backed by `tr
 ```rust
 use ryo_haskell::settings::Settings;
 
-let settings = Settings::default();
-assert_eq!(settings, Settings::default());
+let settings = Settings::latest();
+assert_eq!(settings, Settings::latest());
 ```

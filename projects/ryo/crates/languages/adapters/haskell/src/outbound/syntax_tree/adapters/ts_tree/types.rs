@@ -4,10 +4,9 @@ use crate::domain::nodes::types::Node;
 use crate::domain::tokens::types::Token;
 use core::fmt::{Debug, Formatter, Result as FmtResult};
 use core::marker::PhantomData;
+use rustc_hash::FxHashMap;
 use ryo_language::walk::concepts::lexical_scope::schema::BuiltinStatus;
-use ryo_language::walk::concepts::syntax_tree::schema::FlowDemand;
-use ryo_language::{ByteSpan, FieldCode, Flag, KindBits, NameText, Offset, TokenDemand};
-use std::collections::HashMap;
+use ryo_language::{ByteSpan, FieldCode, Flag, KindBits, NameText, Offset};
 use tree_sitter::{Node as TsNode, Parser, Tree};
 
 /// Zero-copy borrowed handle to one `tree-sitter-haskell` AST production.
@@ -158,7 +157,7 @@ pub(super) struct HsBindings<'ast, S> {
     /// Shared arena-indexed lexical scope service answering `Binding*`, `ScopeId`, and `semantic_anchor`.
     pub(super) scope: S,
     /// O(1) lookup from declaration anchor `ByteSpan` to its canonical `HsNode`.
-    pub(super) anchors: HashMap<ByteSpan, HsNode<'ast>>,
+    pub(super) anchors: FxHashMap<ByteSpan, HsNode<'ast>>,
 }
 
 /// Per-file parse outputs passed into `SyntaxTreeViewServicePort::view`.
@@ -169,10 +168,6 @@ pub(super) struct TsParseView<'ast> {
     pub(super) source: SourceText<'ast>,
     /// Source byte length.
     pub(super) source_len: Offset,
-    /// Active lexical token demand.
-    pub(super) demand: TokenDemand,
-    /// Active CFG flow demand.
-    pub(super) flow: FlowDemand,
 }
 
 /// Input bundle for constructing a `TsTreeReader` via `From`.
@@ -183,10 +178,6 @@ pub(super) struct TsTreeInput<'ast, I, G, F, S> {
     pub(super) source: SourceText<'ast>,
     /// Source byte length.
     pub(super) source_len: Offset,
-    /// Active lexical token demand.
-    pub(super) demand: TokenDemand,
-    /// Active CFG flow demand.
-    pub(super) flow: FlowDemand,
     /// Precomputed O(1) grammar lookup tables.
     pub(super) tables: &'ast GrammarTables,
     /// Field-code service.
@@ -227,7 +218,6 @@ impl From<ByteSpan> for SpanKey {
 }
 
 /// Buffer wrapper for constructing canonical `ExpressionKey` strings.
-#[derive(Default)]
 pub(super) struct KeyBuffer(pub(super) String);
 
 /// Resolved qualified name text stored in the lazy per-file table.

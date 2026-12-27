@@ -1,14 +1,16 @@
 //! Traverse finished columns and lazily build offset indexes.
 
+mod columns;
+
 use super::constants::{SOFT_CAP_ELEMENTS, SOFT_CAP_TEXT_BYTES, UNSPECIFIED};
 use super::interface::TreeReadServicePort;
-use super::schema::{ImpliedPositions, Spelling, TextRecord};
+use super::schema::{ImpliedPositions, LatestImplied, Spelling, TextRecord};
 use super::types::{
     AttachedRoot, ChildOrdinal, Completion, Diagnostic, DiagnosticMetadata, DiagnosticPhase,
     DiagnosticRows, Element, ElementForm, EmbeddedRoot, EmbeddedSpan, EmbeddedSpans, EmbeddedText,
-    FieldCode, FieldColumn, FileColumns, FileSummary, FileTreePoint, Flags, Implied, KindBits,
-    KindSet, KindsPresent, Presence, PropertyId, PropertyKey, PropertyText, ReportRecord,
-    SyntaxAcceptance, TokenDemand, TokenProjection, TokenState, TokenText, TreeImpact,
+    FieldCode, FieldColumn, FileColumns, FileSummary, FileTreePoint, Implied, KindBits, KindSet,
+    KindsPresent, Presence, PropertyId, PropertyKey, PropertyText, ReportRecord, SyntaxAcceptance,
+    TokenDemand, TokenProjection, TokenState, TokenText, TreeImpact,
 };
 use crate::numbering::interface::NumberingServicePort;
 use crate::numbering::types::{ActiveNode, StagedToken};
@@ -21,7 +23,7 @@ use instrumentation::{Instruments, PointName};
 use ryo_table::row_lookup::types::ColumnIndex;
 use ryo_table::table::types::{ByteSpan, Count, NameText, Offset, Position};
 use std::fmt::{self, Write as _};
-use std::ops::{Index, Range};
+use std::ops::Range;
 /// Native address of an item within a contiguous storage column.
 type StorageIndex = usize;
 
@@ -63,24 +65,33 @@ fn span_of_columns(columns: &FileColumns, at: Position) -> ByteSpan {
         })
 }
 
+/// Logical source text available while storing token spellings for a segment.
+#[derive(Clone, Copy)]
+enum EmbeddedSpelling<'a> {
+    /// Outer file segment; as-written tokens read directly from the file source.
+    OuterFile,
+    /// Embedded segment with its logical UTF-8 source text.
+    Logical(NameText<'a>),
+}
+
 /// Share decoded and embedded spelling storage between event and live tokens.
 fn store_spelling(
     columns: &mut FileColumns,
-    embedded: Option<NameText<'_>>,
+    embedded: EmbeddedSpelling<'_>,
     key: Position,
     token: TokenText<'_>,
     span: ByteSpan,
 ) {
     let spelling = match (token, embedded) {
         (TokenText::Decoded(text), _) => Some(<&str>::from(text)),
-        (TokenText::AsWritten, Some(source)) => {
+        (TokenText::AsWritten, EmbeddedSpelling::Logical(source)) => {
             let logical = <&str>::from(source);
             let from = usize::try_from(u32::from(span.start)).unwrap_or(usize::MAX);
             let to = usize::try_from(u32::from(span.end)).unwrap_or(usize::MAX);
             // A split character gives an empty spelling. An absent range has no record.
             (from <= to && to <= logical.len()).then(|| logical.get(from..to).unwrap_or_default())
         }
-        (TokenText::AsWritten, None) => None,
+        (TokenText::AsWritten, EmbeddedSpelling::OuterFile) => None,
     };
     if let Some(value) = spelling {
         let text = append_text(&mut columns.texts, value);
@@ -103,12 +114,12 @@ impl<I, N, T, P> TreeReadService<I, N, T, P> {
     {
         Self {
             instruments,
-            columns: FileColumns::default(),
+            columns: FileColumns::empty(),
 
             publication,
             numbering,
             lookup,
-            kinds: Count::default(),
+            kinds: Count::ZERO,
             state: Completion::Open,
             logical: String::new(),
         }
@@ -128,12 +139,13 @@ fn retire(columns: &mut FileColumns) -> impl Iterator<Item = ColumnIndex> + use<
 
 /// The parser records inferred positions in ascending order.
 fn implied(positions: &ImpliedPositions, at: Position) -> Implied {
-    if positions.latest.is_some_and(|latest| {
-        at == latest || (at < latest && positions.previous.binary_search(&at).is_ok())
-    }) {
-        Implied::Yes
-    } else {
-        Implied::No
+    match positions.latest {
+        LatestImplied::At(latest)
+            if at == latest || (at < latest && positions.previous.binary_search(&at).is_ok()) =>
+        {
+            Implied::Yes
+        }
+        LatestImplied::None | LatestImplied::At(_) => Implied::No,
     }
 }
 
@@ -154,7 +166,7 @@ impl<I: Instruments, N: NumberingServicePort, T: TreeLookupServicePort, P: TreeW
         if oversized_tree {
             self.lookup.release_postings();
         }
-        self.kinds = Count::default();
+        self.kinds = Count::ZERO;
         self.state = Completion::Open;
         self.logical.clear();
         if self.logical.capacity() > SOFT_CAP_TEXT_BYTES {
@@ -175,18 +187,23 @@ impl<I: Instruments, N: NumberingServicePort, T: TreeLookupServicePort, P: TreeW
         self.kinds = kinds;
         self.state = Completion::Open;
         self.logical.clear();
+        if self.logical.capacity() > SOFT_CAP_TEXT_BYTES {
+            self.logical.shrink_to(SOFT_CAP_TEXT_BYTES);
+        }
         self
     }
-    fn projected_writer(
-        &mut self,
-        kinds: Count,
-        demand: TokenDemand,
-        source_length: Count,
-    ) -> &mut Self {
+    fn nodes_only_writer(&mut self, kinds: Count, source_length: Count) -> &mut Self {
         let writer = self.writer(kinds);
         writer
             .publication
-            .begin(&mut writer.columns, demand, source_length);
+            .begin_nodes_only(&mut writer.columns, source_length);
+        writer
+    }
+    fn tokens_writer(&mut self, kinds: Count, source_length: Count) -> &mut Self {
+        let writer = self.writer(kinds);
+        writer
+            .publication
+            .begin_with_tokens(&mut writer.columns, source_length);
         writer
     }
     fn token_demand(&self) -> TokenDemand {
@@ -211,8 +228,11 @@ impl<I: Instruments, N: NumberingServicePort, T: TreeLookupServicePort, P: TreeW
             for index in retire(&mut self.columns) {
                 self.lookup.recycle(index);
             }
-            let embedded = (self.numbering.embedded() == Presence::Present)
-                .then(|| NameText::from(self.logical.as_str()));
+            let embedded = if self.numbering.embedded() == Presence::Present {
+                EmbeddedSpelling::Logical(NameText::from(self.logical.as_str()))
+            } else {
+                EmbeddedSpelling::OuterFile
+            };
             for token in tokens {
                 let key = self.numbering.project(&self.columns, token);
                 store_spelling(&mut self.columns, embedded, key, token.text, token.span);
@@ -240,7 +260,12 @@ impl<I: Instruments, N: NumberingServicePort, T: TreeLookupServicePort, P: TreeW
             "return classified fields before finishing"
         );
         if self.state == Completion::Open {
-            let _published = self.numbering.publish(&mut self.columns);
+            let published = self.numbering.publish(&mut self.columns);
+            debug_assert_eq!(
+                usize::from(published),
+                self.columns.kind.len(),
+                "published posting positions must cover every recorded element"
+            );
             self.publication.present(&mut self.columns, self.kinds);
             self.state = Completion::Finished;
         }
@@ -252,9 +277,14 @@ impl<I: Instruments, N: NumberingServicePort, T: TreeLookupServicePort, P: TreeW
             "field column already taken"
         );
         if self.state == Completion::Finished {
-            return FieldColumn::default();
+            return FieldColumn::empty();
         }
-        let _published = self.numbering.publish(&mut self.columns);
+        let published = self.numbering.publish(&mut self.columns);
+        debug_assert_eq!(
+            usize::from(published),
+            self.columns.kind.len(),
+            "published posting positions must cover every recorded element"
+        );
         self.state = Completion::Classifying;
         let fields = std::mem::take(&mut self.columns.field);
         self.columns
@@ -518,7 +548,9 @@ impl<I: Instruments, N: NumberingServicePort, T: TreeLookupServicePort, P: TreeW
         self.numbering
             .attach(&mut self.columns, kind, field, cursor);
         let implied = &mut self.columns.topology.implied;
-        if let Some(previous) = implied.latest.replace(id) {
+        if let LatestImplied::At(previous) =
+            std::mem::replace(&mut implied.latest, LatestImplied::At(id))
+        {
             implied.previous.push(previous);
         }
     }
@@ -542,10 +574,14 @@ impl<I: Instruments, N: NumberingServicePort, T: TreeLookupServicePort, P: TreeW
             self.numbering
                 .stage(&mut self.columns, kind, field, start, end)
         {
+            let embedded = if self.numbering.embedded() == Presence::Present {
+                EmbeddedSpelling::Logical(NameText::from(self.logical.as_str()))
+            } else {
+                EmbeddedSpelling::OuterFile
+            };
             store_spelling(
                 &mut self.columns,
-                (self.numbering.embedded() == Presence::Present)
-                    .then(|| NameText::from(self.logical.as_str())),
+                embedded,
                 key,
                 TokenText::AsWritten,
                 ByteSpan { start, end },
@@ -566,7 +602,7 @@ impl<I: Instruments, N: NumberingServicePort, T: TreeLookupServicePort, P: TreeW
         {
             store_spelling(
                 &mut self.columns,
-                None,
+                EmbeddedSpelling::OuterFile,
                 key,
                 TokenText::Decoded(text),
                 ByteSpan { start, end },
@@ -652,103 +688,16 @@ impl<I: Instruments, N: NumberingServicePort, T: TreeLookupServicePort, P: TreeW
         }
         self.numbering.begin_embedded(host, text.mapping, root);
         self.logical.clear();
+        if self.logical.capacity() > SOFT_CAP_TEXT_BYTES {
+            self.logical.shrink_to(SOFT_CAP_TEXT_BYTES);
+        }
         self.logical.push_str(<&str>::from(text.text));
         EmbeddedRoot(root)
-    }
-}
-
-impl FieldCode {
-    /// A field absent from the grammar.
-    pub const NO_FIELD: Self = Self(0);
-}
-impl Flags {
-    /// A written token.
-    pub const TOKEN: Self = Self(1);
-    /// An implied node.
-    pub const IMPLIED: Self = Self(2);
-}
-impl KindBits {
-    /// Initial parser vocabulary budget.
-    pub const KIND_LIMIT: Count = Count(1024);
-}
-impl Debug for FileColumns {
-    fn fmt(&self, f: &mut Formatter<'_>) -> FmtResult {
-        f.debug_tuple(std::any::type_name::<Self>())
-            .field(&self.kind.len())
-            .finish()
     }
 }
 
 impl<I, N, T, P> AsRef<FileColumns> for TreeReadService<I, N, T, P> {
     fn as_ref(&self) -> &FileColumns {
         &self.columns
-    }
-}
-
-impl<'a> From<(&'a FileColumns, Position)> for Element<'a> {
-    #[inline]
-    fn from((columns, at): (&'a FileColumns, Position)) -> Self {
-        Self {
-            kind: columns.kind.get(slot(at)).copied().unwrap_or_default(),
-            parent: columns.topology.parent.get(slot(at)).copied().unwrap_or(at),
-            span: span_of_columns(columns, at),
-            field: columns
-                .field
-                .get(slot(at))
-                .copied()
-                .unwrap_or(FieldCode::NO_FIELD),
-            ordinal: columns
-                .ordinal
-                .get(slot(at))
-                .copied()
-                .unwrap_or_else(|| ChildOrdinal::from(0)),
-            subtree_end: columns
-                .topology
-                .subtree_end
-                .get(slot(at))
-                .copied()
-                .unwrap_or_else(|| Position::from(u32::from(at).saturating_add(1))),
-            children: children_of_columns(columns, at),
-        }
-    }
-}
-
-impl<'a> From<&'a FileColumns> for FileSummary<'a> {
-    #[inline]
-    fn from(columns: &'a FileColumns) -> Self {
-        Self {
-            kinds: &columns.kind,
-            elements: Count::from(columns.kind.len()),
-            nodes: columns.topology.nodes,
-            own_end: columns
-                .segments
-                .first()
-                .map_or_else(|| position(columns.kind.len()), |segment| segment.root),
-            acceptance: columns.acceptance,
-            errors: Count::from(columns.diagnostics.len()),
-        }
-    }
-}
-impl Index<KindBits> for FileColumns {
-    type Output = [Position];
-    fn index(&self, index: KindBits) -> &Self::Output {
-        let by_kind = &self.topology.by_kind;
-        let code = usize::from(u16::from(index));
-        let Some(&[start, end]) = by_kind.offsets.get(code..code + 2_usize) else {
-            return &[];
-        };
-        let from = usize::try_from(start).unwrap_or(usize::MAX);
-        let to = usize::try_from(end).unwrap_or(usize::MAX);
-        by_kind.positions.get(from..to).unwrap_or_default()
-    }
-}
-impl Index<FieldCode> for FileColumns {
-    type Output = [Position];
-    fn index(&self, index: FieldCode) -> &Self::Output {
-        self.topology
-            .by_field
-            .get(usize::from(u16::from(index)))
-            .map(Vec::as_slice)
-            .unwrap_or_default()
     }
 }

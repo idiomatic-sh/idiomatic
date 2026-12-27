@@ -1,20 +1,22 @@
-match fn: "function-def" | "async-function-def" | lambda {
-    contains outside("function-def" | "async-function-def" | "class-def" | lambda) r: name {
-        not exists ancestor constant,
-        shadowed outer_b: _
-    }
-} where ((r.binding_access = "read" and r.binding_id > r.start) or (r.binding_access = "read-write" and r.binding_id >= r.start))
+match r: name {
+    not exists ancestor constant,
+    nearest outside("class-def") fn: "function-def" | "async-function-def" | lambda,
+    shadowed outer_b: _
+} where r.binding_id >= r.start
   and r.binding_depth > 0
+  and r.binding_access in ["read", "read-write"]
+  and ((r.binding_access = "read" and r.binding_id > r.start) or (r.binding_access = "read-write" and r.binding_id >= r.start))
   and r.binding_kind not in ["parameter", "comprehension", "exception"]
   and r.binding_id >= fn.start and r.binding_id < fn.end;
 emit r suppress comments("F823") from "python/ruff/noqa-directives";
 
-match fn: "function-def" | "async-function-def" | lambda {
-    contains outside("function-def" | "async-function-def" | "class-def" | lambda) r: name {
-        not exists ancestor constant
-    }
-} where ((r.binding_access = "read" and r.binding_id > r.start) or (r.binding_access = "read-write" and r.binding_id >= r.start))
+match r: name {
+    not exists ancestor constant,
+    nearest outside("class-def") fn: "function-def" | "async-function-def" | lambda
+} where r.binding_id >= r.start
   and r.binding_depth > 0
+  and r.binding_access in ["read", "read-write"]
+  and ((r.binding_access = "read" and r.binding_id > r.start) or (r.binding_access = "read-write" and r.binding_id >= r.start))
   and r.binding_kind not in ["parameter", "comprehension", "exception"]
   and r.binding_id >= fn.start and r.binding_id < fn.end
   and r.static_name in [
@@ -62,7 +64,7 @@ match fn: "function-def" | "async-function-def" | lambda {
     body: assign { targets: w1: name },
     body: assign { targets: w2: name }
 } where r.binding_id = w1.binding_id
-  and r.binding_id = w2.binding_id
+  and w1.binding_id = w2.binding_id
   and w1.start < w2.start;
 exclude r;
 

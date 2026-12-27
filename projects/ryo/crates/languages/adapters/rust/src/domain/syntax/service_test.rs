@@ -26,8 +26,8 @@ enum Question {
 enum Answer {
     /// A count.
     Count(usize),
-    /// A kind.
-    Kind(Kind),
+    /// A decoded kind or the unrecognized kind code.
+    Decoded(Result<Kind, KindBits>),
 }
 
 type Value = Answer;
@@ -38,10 +38,10 @@ fn subject(question: Input) -> Value {
     match question {
         Question::KindsLostByTheirNumber => Answer::Count(
             types::kinds()
-                .filter(|each| types::kind_of(types::kind_bits(*each)) != *each)
+                .filter(|each| types::kind_of(types::kind_bits(*each)) != Ok(*each))
                 .count(),
         ),
-        Question::UnknownNumber => Answer::Kind(types::kind_of(KindBits::from(999))),
+        Question::UnknownNumber => Answer::Decoded(types::kind_of(KindBits::from(999))),
     }
 }
 
@@ -54,10 +54,10 @@ const CASES: &[Case<Input, Value, Failure>] = &[
         expect: Expect::Value(Answer::Count(0)),
     },
     Case {
-        name: CaseName("a_number_nothing_stands_for_is_other"),
+        name: CaseName("a_number_nothing_stands_for_is_rejected"),
         word: Word::Succeeds,
         input: || Question::UnknownNumber,
-        expect: Expect::Value(Answer::Kind(Kind::Extra(Extra::Other))),
+        expect: Expect::Value(Answer::Decoded(Err(KindBits(999)))),
     },
 ];
 

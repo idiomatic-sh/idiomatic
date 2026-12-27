@@ -2,8 +2,8 @@
 
 use super::super::constants::{
     KW_BOUND, KW_CLOSED, KW_DEFAULT, KW_FIELDS, KW_TOTAL, TYPING_CAST, TYPING_NAMED_TUPLE,
-    TYPING_NEW_TYPE, TYPING_PARAM_SPEC, TYPING_TYPED_DICT, TYPING_TYPE_ALIAS_TYPE, TYPING_TYPE_VAR,
-    TYPING_TYPE_VAR_TUPLE,
+    TYPING_NEW_TYPE, TYPING_PARAM_SPEC, TYPING_TYPE_ALIAS_TYPE, TYPING_TYPE_VAR,
+    TYPING_TYPE_VAR_TUPLE, TYPING_TYPED_DICT,
 };
 use super::super::types::{AnnotationOrigin, SourceText, StringAnnotations};
 use super::annotations::{self, NestingDepth, OuterSpan, TrailingName};
@@ -99,7 +99,11 @@ fn visit_named_tuple_call(call: &ExprCall, source: SourceText<'_>, out: &mut Str
         call.arguments
             .keywords
             .iter()
-            .find(|kw| kw.arg.as_ref().is_some_and(|name| name.as_str() == KW_FIELDS))
+            .find(|kw| {
+                kw.arg
+                    .as_ref()
+                    .is_some_and(|name| name.as_str() == KW_FIELDS)
+            })
             .map(|kw| &kw.value)
     });
     if let Some(fields_expr) = fields_arg {
@@ -131,7 +135,11 @@ fn visit_named_tuple_call(call: &ExprCall, source: SourceText<'_>, out: &mut Str
         }
     }
     for kw in &call.arguments.keywords {
-        if kw.arg.as_ref().is_some_and(|name| name.as_str() != KW_FIELDS) {
+        if kw
+            .arg
+            .as_ref()
+            .is_some_and(|name| name.as_str() != KW_FIELDS)
+        {
             annotations::visit_ann_expr(
                 &kw.value,
                 source,
@@ -150,7 +158,11 @@ fn visit_typed_dict_call(call: &ExprCall, source: SourceText<'_>, out: &mut Stri
         call.arguments
             .keywords
             .iter()
-            .find(|kw| kw.arg.as_ref().is_some_and(|name| name.as_str() == KW_FIELDS))
+            .find(|kw| {
+                kw.arg
+                    .as_ref()
+                    .is_some_and(|name| name.as_str() == KW_FIELDS)
+            })
             .map(|kw| &kw.value)
     });
     if let Some(Expr::Dict(dict)) = fields_arg {

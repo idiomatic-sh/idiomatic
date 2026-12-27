@@ -3,6 +3,7 @@
 use crate::composition::{self, FixtureProvider, PublishPolicy};
 use instrumentation::{Instruments, Off};
 use ryo_language::author::types::ByteSlice;
+use ryo_language::walk::concepts::syntax_tree_provider::interface::SyntaxTreeProviderServicePort as _;
 use ryo_language::{Count, Flag, NameText};
 use ryo_operators::direct_match::concepts::compiler::interface::CompilerServicePort;
 use ryo_operators::direct_match::concepts::evaluator::interface::EvaluatorServicePort;
@@ -12,7 +13,9 @@ use ryo_operators::direct_match::concepts::{
     compiler, evaluator, flow_reachability, matcher, screener, token_roots, trie_dispatch,
 };
 use ryo_operators::direct_match::interface::DirectMatchServicePort;
-use ryo_operators::direct_match::schema::{DirectProgram, ExecutionProfile, FileContext, SourceBytes};
+use ryo_operators::direct_match::schema::{
+    DirectProgram, ExecutionProfile, FileContext, SourceBytes,
+};
 use ryo_operators::direct_walk::schema::WalkAction;
 use ryo_operators::walk_runner;
 use ryo_replay::{
@@ -21,8 +24,11 @@ use ryo_replay::{
 
 /// Shared prepared state for executing a compiled `DirectProgram` against the frozen fixture.
 pub(crate) struct CompiledFixture {
+    /// Frozen source text loaded from the capture.
     pub(crate) source: String,
+    /// Compiled `DirectProgram` built for the capture.
     pub(crate) program: DirectProgram,
+    /// Recording instrumentation kit for replay verification.
     pub(crate) kit: RecordingKit,
 }
 
@@ -48,7 +54,8 @@ pub(crate) fn prepare_compiled(
     let (source, expected) = load_text_and_count(capture)?;
     let (grammar, plans) = composition::build_sample_pack(&source);
     let comp = compiler::factory::new(Off);
-    let program = CompilerServicePort::compile(&comp, &grammar, &plans)
+    let caps = FixtureProvider::for_source(source.as_bytes()).capabilities();
+    let program = CompilerServicePort::compile_with_capabilities(&comp, &grammar, caps, &plans)
         .map_err(|error| ReplayError::new(error.to_string()))?;
     Ok(Preparation {
         prepared: CompiledFixture {
@@ -80,7 +87,8 @@ pub(crate) fn verify_surface() -> Result<(), ReplayError> {
     let source = "target";
     let (grammar, plans) = composition::build_sample_pack(source);
     let comp = compiler::factory::new(Off);
-    let program = CompilerServicePort::compile(&comp, &grammar, &plans)
+    let caps = FixtureProvider::for_source(source.as_bytes()).capabilities();
+    let program = CompilerServicePort::compile_with_capabilities(&comp, &grammar, caps, &plans)
         .map_err(|error| ReplayError::new(error.to_string()))?;
     let provider = FixtureProvider::for_source(source.as_bytes());
     let policy = PublishPolicy;
@@ -131,8 +139,9 @@ pub(crate) fn verify_surface() -> Result<(), ReplayError> {
     );
     let mut exec = ryo_operators::factory::new(&provider, runner, Off);
 
-    let dir_action = DirectMatchServicePort::enter_directory(&exec, &program, NameText::from("src"))
-        .map_err(|error| ReplayError::new(error.to_string()))?;
+    let dir_action =
+        DirectMatchServicePort::enter_directory(&exec, &program, NameText::from("src"))
+            .map_err(|error| ReplayError::new(error.to_string()))?;
     if dir_action != WalkAction::Descend {
         return Err(ReplayError::new("expected directory descent"));
     }
@@ -162,11 +171,17 @@ pub(crate) fn verify_surface() -> Result<(), ReplayError> {
 
 /// Per-component instrumentation slots for `direct_match` replays.
 struct DirectKits<D, S, T, K, M, E> {
+    /// Instrumentation kit for `direct_match`.
     direct: D,
+    /// Instrumentation kit for `screener`.
     screener: S,
+    /// Instrumentation kit for `trie_dispatch`.
     trie: T,
+    /// Instrumentation kit for `token_roots`.
     token: K,
+    /// Instrumentation kit for `matcher`.
     matcher: M,
+    /// Instrumentation kit for `evaluator`.
     eval: E,
 }
 
@@ -273,7 +288,8 @@ impl ReplayCase<RecordingKit> for CompilerReplay {
     fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
         let (grammar, plans) = composition::build_sample_pack(&state.0);
         let comp = compiler::factory::new(state.1.clone());
-        let program = CompilerServicePort::compile(&comp, &grammar, &plans)
+        let caps = FixtureProvider::for_source(state.0.as_bytes()).capabilities();
+        let program = CompilerServicePort::compile_with_capabilities(&comp, &grammar, caps, &plans)
             .map_err(|error| ReplayError::new(error.to_string()))?;
         Ok(program.profile.clauses.0)
     }
@@ -511,8 +527,7 @@ impl ReplayCase<RecordingKit> for FlowReachabilityReplay {
     fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
         let (flow, query, owner) = composition::build_sample_flow();
         let reach = flow_reachability::factory::new(
-            state
-                .at_point("ryo_operators::direct_match::concepts::flow_reachability::service"),
+            state.at_point("ryo_operators::direct_match::concepts::flow_reachability::service"),
         );
         let spans = FlowReachabilityServicePort::paths(&reach, &flow, Count(0), &query, owner)
             .map_err(|error| ReplayError::new(error.to_string()))?;

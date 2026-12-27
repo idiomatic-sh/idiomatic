@@ -100,7 +100,7 @@ impl ReplayCase<RecordingKit> for NoteReplay {
                 "expected two byte-sized symbol and note pairs",
             ));
         };
-        let mut symbols = Symbols::default();
+        let mut symbols = Symbols::empty();
         ryo_language::author::concepts::notes::factory::new(Off).set_note(
             &mut symbols,
             Symbol::from(u32::from(seed)),
@@ -214,8 +214,8 @@ impl ReplayCase<RecordingKit> for ReopenReplay {
         kit: RecordingKit,
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
         language_capture::check_operation_count(capture, Self::OPERATION, 1)?;
-        let mut elements = Elements::default();
-        let mut symbols = Symbols::default();
+        let mut elements = Elements::empty();
+        let mut symbols = Symbols::empty();
         let old = capture
             .file("old.txt.capture")?
             .try_into()
@@ -324,7 +324,7 @@ impl<const COMMIT: bool> ReplayCase<RecordingKit> for CompleteNameReplay<COMMIT>
         kit: RecordingKit,
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
         language_capture::check_operation_count(capture, Self::OPERATION, 1)?;
-        let mut symbols = Symbols::default();
+        let mut symbols = Symbols::empty();
         let source: [u8; 5] = capture
             .file("source.txt.capture")?
             .try_into()
@@ -440,7 +440,7 @@ impl ReplayCase<RecordingKit> for AdoptionReplay {
             "ryo_language::author::concepts::expansion_marks::service::ExpansionMarksService.adopt",
         );
         Ok(Preparation {
-            prepared: (Elements::default(), Symbols::default(), source, kit),
+            prepared: (Elements::empty(), Symbols::empty(), source, kit),
             expected,
         })
     }
@@ -499,7 +499,7 @@ impl ReplayCase<RecordingKit> for TokenReplay {
             .file("source.txt.capture")?
             .try_into()
             .map_err(|error| ReplayError::new(format!("expected three tokens {error}")))?;
-        let (mut elements, mut symbols) = (Elements::default(), Symbols::default());
+        let (mut elements, mut symbols) = (Elements::empty(), Symbols::empty());
         let _builder = authored_host(&mut elements, &mut symbols, &source);
         let kit = kit.at_point("ryo_language::author::concepts::element_reads::service::ElementReadsService.first_token_text");
         Ok(Preparation {
@@ -630,7 +630,7 @@ impl<D: Decoded + 'static> ReplayCase<RecordingKit, D> for Binary64Replay {
             ReplayError::new(format!("expected eight little-endian bytes: {error}"))
         })?;
         Ok(Preparation {
-            prepared: (FloatBits::from_le_bytes(bits), FloatBuffer::default(), kit),
+            prepared: (FloatBits::from_le_bytes(bits), FloatBuffer::empty(), kit),
             expected: capture.file("spelling.txt.capture")?.to_vec(),
         })
     }

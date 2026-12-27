@@ -1,3 +1,5 @@
-import pattern write from "typescript/oxlint/unique-bindings";
-match @write { has n: identifier } where n.binding_kind = "catch" and n.binding_access != "read";
+match "assignment-expression" | "for-in-statement" | "for-of-statement" { left: n: identifier } where n.binding_kind = "catch" and n.binding_access != "read";
+emit n suppress comments("no-ex-assign") from "typescript/oxlint/eslint-directives";
+
+match "update-expression" { argument: n: identifier } where n.binding_kind = "catch" and n.binding_access != "read";
 emit n suppress comments("no-ex-assign") from "typescript/oxlint/eslint-directives";

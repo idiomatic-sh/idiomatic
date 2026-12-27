@@ -1,3 +1,29 @@
+const PAIR_LONGHAND_CUR = [
+    "overflow-y", "overflow-x",
+    "column-gap", "row-gap",
+    "justify-content", "align-content",
+    "justify-items", "align-items",
+    "justify-self", "align-self",
+    "flex-wrap", "flex-direction",
+    "margin-block-end", "margin-inline-end",
+    "padding-block-end", "padding-inline-end",
+    "inset-block-end", "inset-inline-end",
+    "grid-column-end", "grid-row-end"
+];
+
+const PAIR_LONGHAND_PREV = [
+    "overflow-x", "overflow-y",
+    "row-gap", "column-gap",
+    "align-content", "justify-content",
+    "align-items", "justify-items",
+    "align-self", "justify-self",
+    "flex-direction", "flex-wrap",
+    "margin-block-start", "margin-inline-start",
+    "padding-block-start", "padding-inline-start",
+    "inset-block-start", "inset-inline-start",
+    "grid-column-start", "grid-row-start"
+];
+
 pattern plain-decl = "declaration" { not exists important: _ };
 
 match b: "block" {
@@ -39,7 +65,9 @@ emit d4 suppress comments("declaration-block-no-redundant-longhand-properties") 
 match d: @plain-decl {
     not exists contains f: "function" where f.static_name matches "(?i)^var$",
     after prev: @plain-decl
-} where (
+} where lower(d.static_name) in @PAIR_LONGHAND_CUR
+    and lower(prev.static_name) in @PAIR_LONGHAND_PREV
+    and (
     (lower(d.static_name) = "overflow-y" and lower(prev.static_name) = "overflow-x") or (lower(d.static_name) = "overflow-x" and lower(prev.static_name) = "overflow-y")
     or (lower(d.static_name) = "column-gap" and lower(prev.static_name) = "row-gap") or (lower(d.static_name) = "row-gap" and lower(prev.static_name) = "column-gap")
     or (lower(d.static_name) = "justify-content" and lower(prev.static_name) = "align-content") or (lower(d.static_name) = "align-content" and lower(prev.static_name) = "justify-content")

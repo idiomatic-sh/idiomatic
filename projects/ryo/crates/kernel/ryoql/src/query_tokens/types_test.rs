@@ -12,7 +12,10 @@ fn round_trips_query_views_words_and_offsets() {
 
     let word = WordText::from("word");
     assert_eq!(word.as_ref(), "word");
-    assert_eq!(WordText::from(String::from("owned_word")).as_ref(), "owned_word");
+    assert_eq!(
+        WordText::from(String::from("owned_word")).as_ref(),
+        "owned_word"
+    );
 
     let offset = ByteOffset::from(7);
     assert_eq!(usize::from(offset), 7);

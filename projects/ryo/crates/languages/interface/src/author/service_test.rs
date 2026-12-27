@@ -43,7 +43,7 @@ use std::borrow::Cow;
 
 #[test]
 fn author_components_share_tree_symbols_and_names() {
-    let (mut elements, mut symbols) = (Elements::default(), Symbols::default());
+    let (mut elements, mut symbols) = (Elements::empty(), Symbols::empty());
     let source = ByteSlice::from(&b"ab"[..]);
     {
         let writer = author_fixture::writer(Off);
@@ -85,7 +85,7 @@ fn author_components_share_tree_symbols_and_names() {
         "notes track noted words"
     );
 
-    let mut float_buf = FloatBuffer::default();
+    let mut float_buf = FloatBuffer::empty();
     assert_eq!(
         <&str>::from(
             crate::author::types_test::fixture_inputs::decoded(Off)
@@ -110,7 +110,7 @@ fn author_components_share_tree_symbols_and_names() {
         "flow maps edge kind"
     );
 
-    let mut keys = RetainedKeyIndex::<Position, ShapeWord>::default();
+    let mut keys = RetainedKeyIndex::<Position, ShapeWord>::empty();
     assert_eq!(
         crate::author::concepts::keys::factory::new(Off)
             .push_key_word(&mut keys, ShapeWord::Identifier(Symbol::from(0_u32))),
@@ -120,7 +120,7 @@ fn author_components_share_tree_symbols_and_names() {
     let _class = crate::author::concepts::keys::factory::new(Off)
         .intern_key(&mut keys, Position::from(0_u32));
 
-    let mut shapes = ShapeIndex::default();
+    let mut shapes = ShapeIndex::empty();
     let prepared = crate::author::concepts::shape_classes::factory::new(
         Off,
         crate::author::concepts::keys::factory::new(Off),
@@ -133,7 +133,7 @@ fn author_components_share_tree_symbols_and_names() {
         "shapes prepares complete tree"
     );
     crate::author::types_test::fixture_inputs::shapes(Off).clear_shapes(&mut shapes);
-    assert_eq!(shapes, ShapeIndex::default());
+    assert_eq!(shapes, ShapeIndex::empty());
 
     let batch = ObservedEntries::from(Vec::new());
     assert_eq!(
@@ -173,7 +173,7 @@ impl<const N: usize> PartialEq<ExpectedWords<N>> for FrozenDictionary {
 
 fn check(service: &impl AuthorServicePort) {
     let empty = ExpectedWords([""]);
-    assert_eq!(service.freeze(CheckedNames::default()).0, empty);
+    assert_eq!(service.freeze(CheckedNames::EMPTY).0, empty);
     let names = [NameText::from("zeta"), NameText::from("alpha")];
     let checked = CheckedNames::try_from(names.as_slice()).expect("distinct names");
     let dictionaries = crate::author::types_test::fixture_symbols::new(Off);
@@ -203,7 +203,7 @@ mod words;
 #[test]
 fn provider_dictionary_fixture_keeps_file_writes_out_of_the_shared_vocabulary() {
     let dictionaries = crate::author::types_test::fixture_symbols::new(Off);
-    let frozen = FrozenDictionary::default();
+    let frozen = FrozenDictionary::empty();
     let mut file = dictionaries.layer(&frozen);
     let local = TextBytes::from(b"file-local".as_slice());
     let id = dictionaries.intern(&mut file, local);

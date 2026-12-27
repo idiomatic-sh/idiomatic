@@ -14,7 +14,7 @@ fn a_note_is_kept_for_its_name_until_the_names_are_cleared() {
     check(&super::factory::new(Off));
 }
 fn check(service: &impl NotesServicePort) {
-    let mut symbols = Symbols::default();
+    let mut symbols = Symbols::empty();
     service.set_note(&mut symbols, Symbol::from(3_u32), NameNote::from(7_u32));
     assert_eq!(
         service.note_of(&symbols, Symbol::from(3_u32)),
@@ -23,25 +23,25 @@ fn check(service: &impl NotesServicePort) {
     );
     assert_eq!(
         service.note_of(&symbols, Symbol::from(1_u32)),
-        NameNote::default(),
+        NameNote::ZERO,
         "unnoted symbol in range reads default"
     );
     assert_eq!(
         service.note_of(&symbols, Symbol::from(9_u32)),
-        NameNote::default(),
+        NameNote::ZERO,
         "unnoted symbol past end reads default"
     );
     author_fixture::table().clear_symbols(&mut symbols);
     assert_eq!(
         service.note_of(&symbols, Symbol::from(3_u32)),
-        NameNote::default(),
+        NameNote::ZERO,
         "clearing symbols clears symbol notes"
     );
 }
 
 #[test]
 fn a_noted_word_is_seen_until_the_names_are_cleared() {
-    let mut symbols = Symbols::default();
+    let mut symbols = Symbols::empty();
     assert_eq!(
         super::factory::new(Off).has_noted_words(&symbols),
         Noted::Nothing,
@@ -63,7 +63,7 @@ fn a_noted_word_is_seen_until_the_names_are_cleared() {
 
 #[test]
 fn replacing_a_note_preserves_earlier_notes_and_the_unassigned_gap() {
-    let mut symbols = Symbols::default();
+    let mut symbols = Symbols::empty();
     let notes = super::factory::new(Off);
     for (at, value) in [(1_u32, 7_u32), (4, 31), (4, 700)] {
         notes.set_note(&mut symbols, Symbol::from(at), NameNote::from(value));

@@ -10,7 +10,7 @@ use crate::author::types::{
     ByteSlice, FilePath, ProjectDependency, ProjectDependencyState, ProjectEntries, ToolMessage,
 };
 use crate::connection::concepts::languages::interface::LanguagesServicePort;
-use crate::connection::concepts::manifest::types::ProjectRequest;
+use crate::connection::concepts::manifest::types::{ProjectRequest, Refused};
 use crate::connection::concepts::points::types::{LanguageCount, LanguagePoint};
 use crate::connection::concepts::project_rows::interface::ProjectRowsServicePort;
 use crate::connection::concepts::project_rows::types::ProjectFileRows;
@@ -20,8 +20,9 @@ use crate::connection::types::Coverage;
 use crate::connection::types::LanguageConnection;
 use crate::project::concepts::linked::interface::LinkedServicePort as _;
 use instrumentation::{CountAmount, CountName, Instruments, MeasurementCount, PointName};
+use rustc_hash::FxHashSet;
 use ryo_relations::catalog::types::Relation;
-use ryo_relations::description::types::KindVocabularies;
+use ryo_relations::description::types::{KindVocabularies, LanguageName};
 use ryo_relations::terms::types::UnknownName;
 use std::ffi::OsStr;
 use std::path::Path;
@@ -71,7 +72,7 @@ impl<L: LanguagesServicePort, R: ProjectRowsServicePort + Send + Sync, I: Instru
         let start = self
             .instruments
             .enter(PointName::from(LanguagePoint::ProjectCandidates));
-        entries.0.sort();
+        entries.0.sort_unstable();
         entries.0.dedup();
         self.instruments.leave(
             start,
@@ -107,12 +108,13 @@ impl<L: LanguagesServicePort, R: ProjectRowsServicePort + Send + Sync, I: Instru
         symbols: &mut Symbols,
         rows: &mut ProjectFileRows,
     ) -> Result<ProjectAnswer, LanguageError> {
-        let mut buffered = ProjectFileRows::default();
+        let mut buffered = ProjectFileRows::empty();
         let mut verified_receipt = None;
         let mut refused = Vec::new();
         let mut unlisted: Vec<FilePath> = Vec::new();
         let mut consulted: Vec<ProjectDependency> = Vec::new();
         let mut notes_buf: Vec<ByteSlice<'_>> = Vec::new();
+        let mut loop_error: Option<ProjectLoopFailure> = None;
 
         for (index, language) in self.languages.connections().iter().enumerate() {
             let number = LanguageNumber::from(u32::try_from(index).unwrap_or(u32::MAX));
@@ -121,45 +123,49 @@ impl<L: LanguagesServicePort, R: ProjectRowsServicePort + Send + Sync, I: Instru
             }
             fill_language_notes(project.notes, number, &mut notes_buf);
             let request = borrowed_project_request(project, &notes_buf);
-            let mut resolved =
-                match language
-                    .as_ref()
-                    .project
-                    .project(&request, symbols, &mut buffered)
-                {
-                    Ok(resolved) => resolved,
-                    Err(error) => {
-                        return Err(LanguageError::Manifest {
-                            reason: ToolMessage::from(error.to_string()),
-                        });
-                    }
-                };
+            let resolved = match language
+                .as_ref()
+                .project
+                .project(&request, symbols, &mut buffered)
+            {
+                Ok(resolved) => resolved,
+                Err(error) => {
+                    loop_error = Some(ProjectLoopFailure::Provider(error));
+                    break;
+                }
+            };
             if resolved.observed_entries.as_slice() != request.observed_entries.as_ref() {
-                return Err(LanguageError::Manifest {
-                    reason: ToolMessage::from(OBSERVATION_RECEIPT_DIFFERS.to_owned()),
-                });
+                loop_error = Some(ProjectLoopFailure::ReceiptDiffers);
+                break;
             }
             // Reuse a verified answer. No provider runs when the requested relations are unsupported.
             verified_receipt = Some(resolved.observed_entries);
             consulted.extend(resolved.consulted);
-            if !resolved.unlisted.is_empty() {
-                resolved.unlisted.sort();
-                resolved.unlisted.dedup();
-                if !unlisted.is_empty() && unlisted != resolved.unlisted {
-                    return Err(LanguageError::Manifest {
-                        reason: ToolMessage::from(TWO_LANGUAGES_UNLISTED.to_owned()),
-                    });
-                }
-                unlisted = resolved.unlisted;
+            if merge_unlisted(&mut unlisted, resolved.unlisted) == UnlistedMerge::Conflict {
+                loop_error = Some(ProjectLoopFailure::UnlistedConflict);
+                break;
             }
-            refused.extend(resolved.refused.into_iter().map(|entry| RefusedManifest {
-                language: language.as_ref().identity.name.clone(),
-                path: entry.path,
-                reason: entry.reason,
-            }));
+            append_refused(
+                &mut refused,
+                &language.as_ref().identity.name,
+                resolved.refused,
+            );
         }
 
-        consulted.sort_by(|left, right| {
+        if let Some(failure) = loop_error {
+            let reason = match failure {
+                ProjectLoopFailure::Provider(error) => ToolMessage::from(error.to_string()),
+                ProjectLoopFailure::ReceiptDiffers => {
+                    ToolMessage::from(OBSERVATION_RECEIPT_DIFFERS.to_owned())
+                }
+                ProjectLoopFailure::UnlistedConflict => {
+                    ToolMessage::from(TWO_LANGUAGES_UNLISTED.to_owned())
+                }
+            };
+            return Err(LanguageError::Manifest { reason });
+        }
+
+        consulted.sort_unstable_by(|left, right| {
             let state_key = |state: ProjectDependencyState| match state {
                 ProjectDependencyState::Missing => (0_u8, 0_u128),
                 ProjectDependencyState::Present(digest) => (1_u8, u128::from(digest)),
@@ -180,6 +186,52 @@ impl<L: LanguagesServicePort, R: ProjectRowsServicePort + Send + Sync, I: Instru
         })
     }
 }
+/// Deferred failure captured while aggregating per-language project answers.
+enum ProjectLoopFailure {
+    /// One language project provider returned an error.
+    Provider(crate::connection::errors::ProjectError),
+    /// Provider returned an observation receipt that disagreed with the request.
+    ReceiptDiffers,
+    /// Two languages disagreed on the set of unlisted manifests.
+    UnlistedConflict,
+}
+
+/// Outcome of merging one language's unlisted manifests into the aggregated list.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum UnlistedMerge {
+    /// Incoming unlisted manifests agreed with or populated the aggregate.
+    Accepted,
+    /// Incoming unlisted manifests conflicted with a prior language's list.
+    Conflict,
+}
+
+/// Sort, deduplicate, and merge one language's unlisted manifests into `target`.
+fn merge_unlisted(target: &mut Vec<FilePath>, mut incoming: Vec<FilePath>) -> UnlistedMerge {
+    if incoming.is_empty() {
+        return UnlistedMerge::Accepted;
+    }
+    incoming.sort_unstable();
+    incoming.dedup();
+    if !target.is_empty() && *target != incoming {
+        return UnlistedMerge::Conflict;
+    }
+    *target = incoming;
+    UnlistedMerge::Accepted
+}
+
+/// Tag each refused manifest entry with its owning language name.
+fn append_refused(
+    target: &mut Vec<RefusedManifest>,
+    language: &LanguageName,
+    entries: Vec<Refused>,
+) {
+    target.extend(entries.into_iter().map(|entry| RefusedManifest {
+        language: language.clone(),
+        path: entry.path,
+        reason: entry.reason,
+    }));
+}
+
 /// Populates `out` with borrowed per-file note slices authored by `number`, borrowing `&[]` for others.
 fn fill_language_notes<'a>(
     notes: &'a [FileNote],
@@ -247,11 +299,17 @@ impl<L: LanguagesServicePort, R: ProjectRowsServicePort + Send + Sync, I: Instru
                 .connections()
                 .iter()
                 .map(|connection| {
-                    LinkedName::from(format!(
-                        "{} {}",
-                        connection.as_ref().identity.name.as_ref(),
-                        connection.as_ref().identity.build.as_ref(),
-                    ))
+                    let name = connection.as_ref().identity.name.as_ref();
+                    let build = connection.as_ref().identity.build.as_ref();
+                    let mut label = String::with_capacity(
+                        name.len()
+                            .saturating_add(1_usize)
+                            .saturating_add(build.len()),
+                    );
+                    label.push_str(name);
+                    label.push(' ');
+                    label.push_str(build);
+                    LinkedName::from(label)
                 })
                 .collect(),
         )
@@ -285,7 +343,7 @@ impl<L: LanguagesServicePort, R: ProjectRowsServicePort + Send + Sync, I: Instru
         let start = self
             .instruments
             .enter(PointName::from(LanguagePoint::ProjectEntries));
-        let mut collected = ProjectEntries::default();
+        let mut collected = ProjectEntries::empty();
         let mut notes_buf: Vec<ByteSlice<'_>> = Vec::new();
         for (index, language) in self.languages.connections().iter().enumerate() {
             let number = LanguageNumber::from(u32::try_from(index).unwrap_or(u32::MAX));
@@ -318,14 +376,12 @@ impl<L: LanguagesServicePort, R: ProjectRowsServicePort + Send + Sync, I: Instru
             .and_then(OsStr::to_str)
             .unwrap_or(spelling);
         let basename = file_name.rsplit(['/', '\\']).next().unwrap_or(file_name);
-        let reads = self.languages.connections().iter().any(|connection| {
-            connection
-                .as_ref()
-                .project
-                .manifest_names()
-                .iter()
-                .any(|manifest| <&str>::from(*manifest) == basename)
-        });
+        let reads = self
+            .languages
+            .connections()
+            .iter()
+            .flat_map(|connection| connection.as_ref().project.manifest_names())
+            .any(|manifest| <&str>::from(*manifest) == basename);
         if reads {
             ManifestReading::Read
         } else {
@@ -334,6 +390,7 @@ impl<L: LanguagesServicePort, R: ProjectRowsServicePort + Send + Sync, I: Instru
     }
 
     fn unknown_reasons(&self) -> UnknownReasons {
+        let mut seen: FxHashSet<UnknownName> = FxHashSet::default();
         let mut reasons: Vec<UnknownName> = Vec::new();
         for &reason in self
             .languages
@@ -341,7 +398,7 @@ impl<L: LanguagesServicePort, R: ProjectRowsServicePort + Send + Sync, I: Instru
             .iter()
             .flat_map(|connection| connection.as_ref().walk.unknown_reasons())
         {
-            if !reasons.contains(&reason) {
+            if seen.insert(reason) {
                 reasons.push(reason);
             }
         }

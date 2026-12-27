@@ -1,6 +1,5 @@
-match p: element "f-string-part" {
-    parent "joined-str" {
-        not exists contains "formatted-value"
-    }
+match js: "joined-str" {
+    not exists contains "formatted-value",
+    has p: element "f-string-part"
 };
 emit p suppress comments("F541") from "python/ruff/noqa-directives";

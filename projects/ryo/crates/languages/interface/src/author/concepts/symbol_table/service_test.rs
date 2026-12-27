@@ -28,8 +28,8 @@ fn check(table: &impl SymbolTableServicePort) {
         0xffff_0503
     );
     let spelling = NameText::from("local-package");
-    let mut first = Symbols::default();
-    let mut second = Symbols::default();
+    let mut first = Symbols::empty();
+    let mut second = Symbols::empty();
     let empty = ByteSlice::from(&[][..]);
     let existing = author_fixture::table().intern_derived(&mut first, empty, spelling);
     assert_eq!(table.intern_derived(&mut first, empty, spelling), existing);
@@ -49,7 +49,7 @@ fn check(table: &impl SymbolTableServicePort) {
 
 #[test]
 fn a_name_made_after_the_files_were_read_keeps_its_text_where_it_was_made() {
-    let mut symbols = Symbols::default();
+    let mut symbols = Symbols::empty();
     let empty = ByteSlice::from(&[][..]);
     let made =
         author_fixture::table().intern_derived(&mut symbols, empty, NameText::from("crates/x"));
@@ -87,7 +87,7 @@ fn a_name_made_after_the_files_were_read_keeps_its_text_where_it_was_made() {
 #[test]
 fn the_same_text_twice_is_one_symbol_and_nothing_is_copied() {
     let source = ByteSlice::from(SOURCE_BYTES);
-    let mut symbols = Symbols::default();
+    let mut symbols = Symbols::empty();
     let first = super::factory::new(crate::author::types_test::fixture_terms::new(Off), Off)
         .intern_source(
             &mut symbols,
@@ -125,7 +125,7 @@ fn the_same_text_twice_is_one_symbol_and_nothing_is_copied() {
 #[test]
 fn a_derived_name_is_kept_beside_the_names_of_the_file() {
     let source = ByteSlice::from(SOURCE_BYTES);
-    let mut symbols = Symbols::default();
+    let mut symbols = Symbols::empty();
     let read = super::factory::new(crate::author::types_test::fixture_terms::new(Off), Off)
         .intern_source(
             &mut symbols,
@@ -151,7 +151,7 @@ fn a_derived_name_is_kept_beside_the_names_of_the_file() {
 #[test]
 fn a_name_leaves_its_file_as_a_place_and_a_made_name_as_a_copy() {
     let source = ByteSlice::from(SOURCE_BYTES);
-    let mut symbols = Symbols::default();
+    let mut symbols = Symbols::empty();
     let read = super::factory::new(crate::author::types_test::fixture_terms::new(Off), Off)
         .intern_source(
             &mut symbols,
@@ -161,7 +161,7 @@ fn a_name_leaves_its_file_as_a_place_and_a_made_name_as_a_copy() {
         );
     let made =
         author_fixture::table().intern_derived(&mut symbols, source, NameText::from("src/lib"));
-    let mut arena = Bytes::default();
+    let mut arena = Bytes::empty();
     let mut places = Vec::new();
     let Ok(out) = service::name_of(
         &symbols,
@@ -211,7 +211,7 @@ fn a_name_leaves_its_file_as_a_place_and_a_made_name_as_a_copy() {
 
 #[test]
 fn two_texts_of_one_hash_in_one_file_are_two_symbols() {
-    let mut engine = SymbolsEngine::default();
+    let mut engine = SymbolsEngine::empty();
     let source = ByteSlice::from(b"leftright".as_slice());
     let hash = TextHash::from(7_u64);
     let left = service::insert_with_hash(
@@ -300,7 +300,7 @@ fn two_texts_of_one_hash_in_one_file_are_two_symbols() {
 #[test]
 fn lookup_of_source_and_derived_names_does_not_add_a_name() {
     let source = ByteSlice::from(SOURCE_BYTES);
-    let mut symbols = Symbols::default();
+    let mut symbols = Symbols::empty();
     let source_name = super::factory::new(crate::author::types_test::fixture_terms::new(Off), Off)
         .intern_source(
             &mut symbols,
@@ -357,7 +357,7 @@ fn lookup_of_source_and_derived_names_does_not_add_a_name() {
 #[test]
 fn lookup_of_term_text_returns_only_the_file_symbol() {
     let empty = ByteSlice::from(&[][..]);
-    let mut symbols = Symbols::default();
+    let mut symbols = Symbols::empty();
     let dynamic =
         author_fixture::table().intern_derived(&mut symbols, empty, NameText::from("class"));
     let closed =
@@ -389,7 +389,7 @@ fn lookup_of_term_text_returns_only_the_file_symbol() {
 #[test]
 fn intern_returns_no_symbol_for_invalid_or_out_of_bounds_ranges() {
     let source = ByteSlice::from(SOURCE_BYTES);
-    let mut symbols = Symbols::default();
+    let mut symbols = Symbols::empty();
     let inverted = super::factory::new(crate::author::types_test::fixture_terms::new(Off), Off)
         .intern_source(
             &mut symbols,
@@ -440,7 +440,7 @@ pub(crate) fn hash_of_symbol(
 #[test]
 fn commit_rejects_stale_and_inverted_offsets_without_changing_existing_symbols() {
     let table = author_fixture::table();
-    let mut symbols = Symbols::default();
+    let mut symbols = Symbols::empty();
     let source = ByteSlice::from(&[][..]);
     assert_eq!(
         table.commit_name(&mut symbols, source, Count::from(1_usize)),

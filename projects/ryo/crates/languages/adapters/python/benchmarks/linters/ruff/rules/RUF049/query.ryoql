@@ -13,12 +13,12 @@ step unsub = subscript.value;
 pattern enum_base_expr = eb: name | attribute where eb.qualified_name in @ENUM_BASES
                        | subscript { value: eb: name | attribute where eb.qualified_name in @ENUM_BASES };
 
-pattern enum_cls_0 = "class-def" { has element "call-arguments" { has @enum_base_expr } };
-pattern enum_cls_1 = "class-def" { has element "call-arguments" { has through(unsub)* ref1: name { declaration @enum_cls_0, not exists declaration fwd1: "class-def" where fwd1.scope_id = ref1.scope_id and fwd1.start > ref1.start } } };
-pattern enum_cls_2 = "class-def" { has element "call-arguments" { has through(unsub)* ref2: name { declaration @enum_cls_1, not exists declaration fwd2: "class-def" where fwd2.scope_id = ref2.scope_id and fwd2.start > ref2.start } } };
-pattern enum_cls_3 = "class-def" { has element "call-arguments" { has through(unsub)* ref3: name { declaration @enum_cls_2, not exists declaration fwd3: "class-def" where fwd3.scope_id = ref3.scope_id and fwd3.start > ref3.start } } };
-pattern enum_cls_4 = "class-def" { has element "call-arguments" { has through(unsub)* ref4: name { declaration @enum_cls_3, not exists declaration fwd4: "class-def" where fwd4.scope_id = ref4.scope_id and fwd4.start > ref4.start } } };
-pattern enum_cls_5 = "class-def" { has element "call-arguments" { has through(unsub)* ref5: name { declaration @enum_cls_4, not exists declaration fwd5: "class-def" where fwd5.scope_id = ref5.scope_id and fwd5.start > ref5.start } } };
+pattern enum_cls_0 = "class-def" { first has element "call-arguments" { first has through(unsub)* eb: name | attribute { not exists parent subscript { parent subscript } } where eb.qualified_name in @ENUM_BASES } };
+pattern enum_cls_1 = "class-def" { first has element "call-arguments" { first has through(unsub)* ref1: name { declaration @enum_cls_0, not exists declaration fwd1: "class-def" where fwd1.scope_id = ref1.scope_id and fwd1.start > ref1.start } } };
+pattern enum_cls_2 = "class-def" { first has element "call-arguments" { first has through(unsub)* ref2: name { declaration @enum_cls_1, not exists declaration fwd2: "class-def" where fwd2.scope_id = ref2.scope_id and fwd2.start > ref2.start } } };
+pattern enum_cls_3 = "class-def" { first has element "call-arguments" { first has through(unsub)* ref3: name { declaration @enum_cls_2, not exists declaration fwd3: "class-def" where fwd3.scope_id = ref3.scope_id and fwd3.start > ref3.start } } };
+pattern enum_cls_4 = "class-def" { first has element "call-arguments" { first has through(unsub)* ref4: name { declaration @enum_cls_3, not exists declaration fwd4: "class-def" where fwd4.scope_id = ref4.scope_id and fwd4.start > ref4.start } } };
+pattern enum_cls_5 = "class-def" { first has element "call-arguments" { first has through(unsub)* ref5: name { declaration @enum_cls_4, not exists declaration fwd5: "class-def" where fwd5.scope_id = ref5.scope_id and fwd5.start > ref5.start } } };
 pattern enum_cls_any = @enum_cls_0 | @enum_cls_1 | @enum_cls_2 | @enum_cls_3 | @enum_cls_4 | @enum_cls_5;
 
 pattern dc_call_or_name = df: name {} | df: attribute {} | call { func: df: name | attribute };
@@ -27,7 +27,7 @@ pattern attr1_enum = attribute {
     attr: aname: element identifier,
     value: oref: name {
         declaration outer_cls: "class-def" {
-            body: base_cls: @enum_cls_0 {
+            first body: base_cls: @enum_cls_0 {
                 name: bname: element identifier where bname.text = aname.text,
                 not exists before assign { targets: rbn: name where rbn.static_name = bname.text },
                 not exists before delete { targets: dbn: name where dbn.static_name = bname.text }
@@ -43,22 +43,22 @@ emit d suppress comments("RUF049") from "python/ruff/noqa-directives";
 
 match cls: "class-def" {
     "decorator-list": d: element decorator { has @dc_call_or_name },
-    has element "call-arguments" { has through(unsub)* @attr1_enum }
+    first has element "call-arguments" { first has through(unsub)* @attr1_enum }
 } where df.qualified_name = "dataclasses.dataclass";
 emit d suppress comments("RUF049") from "python/ruff/noqa-directives";
 
 match cls: "class-def" {
     "decorator-list": d: element decorator { has @dc_call_or_name },
-    has element "call-arguments" {
-        has through(unsub)* name { declaration "class-def" { has element "call-arguments" { has through(unsub)* @attr1_enum } } }
+    first has element "call-arguments" {
+        first has through(unsub)* name { declaration "class-def" { first has element "call-arguments" { first has through(unsub)* @attr1_enum } } }
     }
 } where df.qualified_name = "dataclasses.dataclass";
 emit d suppress comments("RUF049") from "python/ruff/noqa-directives";
 
 match cls: "class-def" {
     "decorator-list": d: element decorator { has @dc_call_or_name },
-    has element "call-arguments" {
-        has through(unsub)* attribute {
+    first has element "call-arguments" {
+        first has through(unsub)* attribute {
             attr: aname: element identifier,
             value: attribute {
                 attr: ai: element identifier,
@@ -66,11 +66,11 @@ match cls: "class-def" {
                     attr: am: element identifier,
                     value: oref: name {
                         declaration outer_cls: "class-def" {
-                            body: mid_cls: "class-def" {
+                            first body: mid_cls: "class-def" {
                                 name: mname: element identifier where mname.text = am.text,
-                                body: inner_cls: "class-def" {
+                                first body: inner_cls: "class-def" {
                                     name: iname: element identifier where iname.text = ai.text,
-                                    body: base_cls: @enum_cls_0 {
+                                    first body: base_cls: @enum_cls_0 {
                                         name: bname: element identifier where bname.text = aname.text
                                     }
                                 }
@@ -84,8 +84,9 @@ match cls: "class-def" {
 } where df.qualified_name = "dataclasses.dataclass";
 emit d suppress comments("RUF049") from "python/ruff/noqa-directives";
 
-match cls: "class-def" {
-    "decorator-list": d1: element decorator { has @dc_call_or_name },
-    "decorator-list": d2: element decorator
+match d2: element decorator {
+    parent cls: "class-def" {
+        "decorator-list": d1: element decorator { has @dc_call_or_name }
+    }
 } where df.qualified_name in @DATACLASS_DECS and d1.start < d2.start;
 exclude d2;

@@ -4,10 +4,63 @@ use crate::{ByteSpan, FieldCode, Flag, KindBits};
 use core::ops::Index;
 
 /// Fixed 1,024-bit vocabulary kind membership set (matching the kernel vocabulary limit).
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Hash)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Hash)]
 pub struct KindMask {
     /// Sixteen 64-bit words covering kind codes `0..1024`.
     words: [u64; 16],
+}
+
+impl KindMask {
+    /// Empty kind membership mask with all 1,024 bits cleared.
+    pub const EMPTY: Self = Self { words: [0_u64; 16] };
+}
+
+/// File-level guaranteed-absent AST production kind mask when supported by an adapter.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Hash)]
+pub enum AbsentNodeMask {
+    /// Adapter does not precompute a file-level absent-node kind mask.
+    Unsupported,
+    /// Bitset whose raised bits are guaranteed absent from this file's AST productions.
+    Supported(KindMask),
+}
+
+/// Whether a file-level kind mask was precomputed by the syntax tree adapter.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Hash)]
+pub enum MaskAvailability {
+    /// Adapter does not precompute this mask.
+    Unsupported,
+    /// Mask is populated for this file.
+    Supported,
+}
+
+/// File-level lexical token kind masks when supported by an adapter.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Hash)]
+pub struct TokenKindMasks {
+    /// Whether `present` and `adjacent` masks are populated for this file.
+    pub availability: MaskAvailability,
+    /// Lexical token kinds present anywhere in the file.
+    pub present: KindMask,
+    /// Lexical token kinds appearing as two consecutive significant tokens in the file.
+    pub adjacent: KindMask,
+}
+
+impl TokenKindMasks {
+    /// Sentinel value for adapters that do not precompute file-level token kind masks.
+    pub const UNSUPPORTED: Self = Self {
+        availability: MaskAvailability::Unsupported,
+        present: KindMask::EMPTY,
+        adjacent: KindMask::EMPTY,
+    };
+
+    /// Construct populated file-level present and adjacent lexical token kind masks.
+    #[must_use]
+    pub const fn supported(present: KindMask, adjacent: KindMask) -> Self {
+        Self {
+            availability: MaskAvailability::Supported,
+            present,
+            adjacent,
+        }
+    }
 }
 
 impl Extend<KindBits> for KindMask {
@@ -30,7 +83,7 @@ impl FromIterator<KindBits> for KindMask {
     where
         T: IntoIterator<Item = KindBits>,
     {
-        let mut mask = Self::default();
+        let mut mask = Self::EMPTY;
         mask.extend(iter);
         mask
     }
@@ -61,11 +114,10 @@ impl AsRef<[u64; 16]> for KindMask {
 
 /// Whether a production has direct sibling productions before and/or after it in its parent.
 ///
-/// Pure language-neutral tree boundary fact (`Both` is the sound conservative default).
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Hash)]
+/// Pure language-neutral tree boundary fact (`Both` is the sound conservative value).
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Hash)]
 pub enum SiblingEdges {
     /// May have both preceding and following sibling productions (or unknown).
-    #[default]
     Both,
     /// First child in its parent's direct child list (cannot have a preceding sibling).
     NoPrev,
@@ -96,10 +148,9 @@ pub enum SemanticEdge {
 }
 
 /// Result of resolving an O(1) single-target semantic node-to-node link.
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Hash)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Hash)]
 pub enum NodeLookup<Node> {
     /// No target node exists for this semantic link.
-    #[default]
     Absent,
     /// Resolved target production in this file's syntax tree.
     Found(Node),
@@ -138,21 +189,10 @@ pub enum TokenSelection {
     Only(KindMask),
 }
 
-/// Whether a parsed file may require control-flow graph construction during lazy analysis.
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Hash)]
-pub enum FlowDemand {
-    /// No active clause on this file reads control-flow properties.
-    #[default]
-    Dormant,
-    /// At least one active clause on this file may request `flow_region()` or `Flow*` facts.
-    Active,
-}
-
 /// Direct operator token of a production resolved lazily in O(1) without scanning child tokens.
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Hash)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Hash)]
 pub enum NodeOperator {
     /// This production has no direct operator token.
-    #[default]
     Absent,
     /// Direct operator token with its vocabulary kind, incoming grammar field, and source span.
     Present {
@@ -166,20 +206,18 @@ pub enum NodeOperator {
 }
 
 /// Grammar-specific operator or modifier tag when present on a production.
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Hash)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Hash)]
 pub enum OperatorTag {
     /// This production carries no operator or modifier tag.
-    #[default]
     Absent,
     /// Vocabulary kind of the operator or modifier token.
     Kind(KindBits),
 }
 
 /// Optional grammar kind identifying scoped suppression annotations (e.g., Rust `#[...]`).
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Hash)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Hash)]
 pub enum AnnotationKind {
     /// This language carries no scoped AST suppression annotations.
-    #[default]
     Absent,
     /// Vocabulary kind of scoped annotation productions.
     Kind(KindBits),
@@ -196,6 +234,37 @@ pub struct NodeFacts {
     pub tag: OperatorTag,
     /// Half-open original byte range in the file source.
     pub span: ByteSpan,
+}
+
+/// Outcome of inspecting a single-value textual language fact as borrowed UTF-8 bytes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FactBytesMatch<R> {
+    /// Fact was absent or non-textual; the inspection closure did not run.
+    Absent,
+    /// Fact yielded borrowed UTF-8 bytes and the inspection closure produced this value.
+    Found(R),
+}
+
+impl<R> FactBytesMatch<R> {
+    /// Return the inspected value when present, or `default` when absent.
+    #[inline]
+    pub fn unwrap_or(self, default: R) -> R {
+        match self {
+            Self::Found(value) => value,
+            Self::Absent => default,
+        }
+    }
+}
+
+#[cfg(test)]
+mod fact_bytes_match_test {
+    use super::FactBytesMatch;
+
+    #[test]
+    fn fact_bytes_match_unwrap_or() {
+        assert_eq!(FactBytesMatch::Found(7_u8).unwrap_or(0), 7);
+        assert_eq!(FactBytesMatch::<u8>::Absent.unwrap_or(9), 9);
+    }
 }
 
 /// Whether a lexical element is significant or trivia.

@@ -1,10 +1,11 @@
 //! Zero-copy `SyntaxTreeServicePort` and `PreorderWalkServicePort` over `tree-sitter-bash`.
 
-use super::passes::bindings::NAMESPACE_VAR;
+mod scope_bindings;
+
 use super::passes::{bindings, facts, tokens};
 use super::schemas;
 use super::types::{
-    BashBindings, BashNode, GrammarTables, ScopeAction, SourceText, TsParseView, TsTreeInput,
+    BashBindings, BashNode, FactMiss, GrammarTables, SourceText, TsParseView, TsTreeInput,
     TsTreeStorage,
 };
 use crate::domain::labels::types::Field;
@@ -16,30 +17,30 @@ use core::marker::PhantomData;
 use ryo_language::author::types::ByteSlice;
 use ryo_language::connection::errors::WalkError;
 use ryo_language::walk::concepts::lexical_scope::interface::LexicalScopeServicePort;
-use ryo_language::walk::concepts::lexical_scope::schema::{
-    AnchorSpan, DeclOutcome, DeclSpec, LexicalScopeId, RefSpec, SemanticAnchorQuery,
-    SymbolResolution,
-};
-use ryo_language::walk::concepts::syntax_stream::schema::{
-    BindingAccess, FlowRegion, RawComment, SyntaxValue,
-};
+use ryo_language::walk::concepts::lexical_scope::schema::{AnchorSpan, SemanticAnchorQuery};
+use ryo_language::walk::concepts::syntax_stream::schema::{FlowRegion, RawComment, SyntaxValue};
 use ryo_language::walk::concepts::syntax_tree::interface::{
     PreorderVisitorServicePort, PreorderWalkServicePort, SyntaxTreeServicePort,
 };
 use ryo_language::walk::concepts::syntax_tree::schema::{
-    AnnotationKind, FieldChild, FlowDemand, KindMask, NodeFacts, NodeInterest, NodeLookup,
-    NodeOperator, SemanticEdge, SiblingEdges, SyntaxToken, TokenSelection, WalkDecision,
+    AbsentNodeMask, AnnotationKind, FactBytesMatch, FieldChild, KindMask, NodeFacts, NodeInterest,
+    NodeLookup, NodeOperator, SemanticEdge, SiblingEdges, SyntaxToken, TokenKindMasks,
+    TokenSelection, WalkDecision,
 };
-use ryo_language::walk::concepts::syntax_tree_provider::interface::SyntaxTreeSessionServicePort;
+use ryo_language::walk::concepts::syntax_tree::service::{
+    collect_file_tokens, collect_span_tokens,
+};
+use ryo_language::walk::concepts::syntax_tree_provider::interface::{
+    ProviderCapabilities, SyntaxTreeSessionServicePort,
+};
 use ryo_language::walk::concepts::tree_consumer::interface::{
     TreeConsumerServicePort, TreeWalkServicePort as _,
 };
 use ryo_language::{
     ByteSpan, FieldCode, Flag, Instruments, KindBits, NameText, Offset, PointName,
-    SyntaxAcceptance, SyntaxProperty, TokenDemand,
+    SyntaxAcceptance, SyntaxProperty,
 };
 use std::borrow::Cow;
-use std::collections::HashMap;
 use std::sync::Arc;
 use tree_sitter::{Language, Tree};
 
@@ -58,7 +59,9 @@ enum TreePoint {
 impl From<TreePoint> for PointName {
     fn from(point: TreePoint) -> Self {
         match point {
-            TreePoint::Storage => concat!(module_path!(), stringify!(.), stringify!(storage)).into(),
+            TreePoint::Storage => {
+                concat!(module_path!(), stringify!(.), stringify!(storage)).into()
+            }
             TreePoint::Parse => concat!(module_path!(), stringify!(.), stringify!(parse)).into(),
             TreePoint::Comments => {
                 concat!(module_path!(), stringify!(.), stringify!(comments)).into()
@@ -153,6 +156,18 @@ where
             schemas::new_storage(&self.language)
         })
     }
+
+    fn capabilities(&self) -> ProviderCapabilities {
+        facts::capabilities()
+    }
+
+    fn provider_identity(&self) -> String {
+        match self.settings.version() {
+            BashVersion::Bash3 => String::from("bash:ts_tree:version=Bash3"),
+            BashVersion::Bash4 => String::from("bash:ts_tree:version=Bash4"),
+            BashVersion::Bash5 => String::from("bash:ts_tree:version=Bash5"),
+        }
+    }
 }
 
 /// Bound per-worker session lending one borrowed `TsTreeReader` per Bash file.
@@ -186,8 +201,6 @@ where
             tree: parsed.tree,
             source: parsed.source,
             source_len: parsed.source_len,
-            demand: parsed.demand,
-            flow: parsed.flow,
             tables: self.adapter.tables.as_ref(),
             nodes: &self.adapter.nodes,
             instruments: &self.adapter.instruments,
@@ -230,10 +243,6 @@ where
     source: SourceText<'ast>,
     /// Source byte length for root span.
     source_len: Offset,
-    /// Active lexical token demand.
-    demand: TokenDemand,
-    /// Active CFG flow demand.
-    flow: FlowDemand,
     /// Precomputed O(1) grammar tables.
     tables: &'ast GrammarTables,
     /// Field-code encoder.
@@ -259,8 +268,6 @@ where
             tree: input.tree,
             source: input.source,
             source_len: input.source_len,
-            demand: input.demand,
-            flow: input.flow,
             tables: input.tables,
             nodes: input.nodes,
             instruments: input.instruments,
@@ -269,96 +276,6 @@ where
             comments: OnceCell::new(),
             bindings: OnceCell::new(),
         }
-    }
-}
-
-impl<'ast, I, G, F, S> TsTreeReader<'ast, I, G, F, S>
-where
-    I: Instruments,
-    F: Fn(I, ByteSpan) -> S,
-    S: LexicalScopeServicePort,
-{
-    /// Lazily build or borrow the shared lexical scope service and O(1) declaration anchors.
-    fn ensure_bindings(&self) -> &BashBindings<'ast, S> {
-        self.bindings.get_or_init(|| {
-            self.instruments.measure(TreePoint::Bindings.into(), || {
-                let root_span = schemas::node_span(self.tree.root_node(), self.source_len);
-                let mut scope = (self.scope_factory)(self.instruments.clone(), root_span);
-                let actions = bindings::collect_binding_actions(
-                    self.tree,
-                    self.source,
-                    self.source_len,
-                    self.tables,
-                );
-                let mut anchors = HashMap::new();
-                for action in actions {
-                    match action {
-                        ScopeAction::PushScope(span) => {
-                            let _: LexicalScopeId = scope.push_scope(span);
-                        }
-                        ScopeAction::PopScope => {
-                            let _: LexicalScopeId = scope.pop_scope();
-                        }
-                        ScopeAction::RecordNodeScope(span) => scope.record_node_scope(span),
-                        ScopeAction::Declare {
-                            namespace, name, category, decl_span, node_span, placement, anchor,
-                        } => {
-                            let spec = DeclSpec {
-                                namespace,
-                                name: NameText::from(name),
-                                kind: NameText::from(category),
-                                decl_span,
-                                node_span,
-                                placement,
-                            };
-                            if let DeclOutcome::Primary(_) = scope.declare(spec) {
-                                anchors.extend([(node_span, anchor)]);
-                            }
-                        }
-                        ScopeAction::RecordRef {
-                            namespace, name, span, access, builtin,
-                        } => {
-                            let _: SymbolResolution = scope.record_ref(RefSpec {
-                                namespace, name: NameText::from(name), span, access, builtin,
-                            });
-                        }
-                        ScopeAction::RefOrDeclare {
-                            name, decl_span, node_span, ref_access, category, placement, builtin, anchor,
-                        } => {
-                            scope.record_node_scope(decl_span);
-                            let probe = RefSpec {
-                                namespace: NAMESPACE_VAR, name: NameText::from(name), span: decl_span,
-                                access: BindingAccess::Declaration, builtin,
-                            };
-                            if matches!(scope.record_ref(probe), SymbolResolution::Symbol(_)) {
-                                let _: SymbolResolution = scope.record_ref(RefSpec {
-                                    namespace: NAMESPACE_VAR, name: NameText::from(name),
-                                    span: decl_span, access: ref_access, builtin,
-                                });
-                            } else if let DeclOutcome::Primary(_) = scope.declare(DeclSpec {
-                                namespace: NAMESPACE_VAR, name: NameText::from(name),
-                                kind: NameText::from(category), decl_span, node_span, placement,
-                            }) {
-                                anchors.extend([(node_span, anchor)]);
-                            } else {
-                                // Redeclaration keeps the primary anchor.
-                            }
-                        }
-                        ScopeAction::ArithReadIfUndeclared { name, span, builtin } => {
-                            let query = SemanticAnchorQuery { span, edge: SemanticEdge::Declaration };
-                            if scope.semantic_anchor(query) == AnchorSpan::Absent {
-                                scope.record_node_scope(span);
-                                let _: SymbolResolution = scope.record_ref(RefSpec {
-                                    namespace: NAMESPACE_VAR, name: NameText::from(name), span,
-                                    access: BindingAccess::Read, builtin,
-                                });
-                            }
-                        }
-                    }
-                }
-                BashBindings { scope, anchors }
-            })
-        })
     }
 }
 
@@ -429,9 +346,7 @@ where
                     if descend == Flag::Raised {
                         kids.clear();
                         self.tree.children(node, &mut kids);
-                        for &child in kids.iter().rev() {
-                            stack.push(TsWalkFrame::Enter(child));
-                        }
+                        stack.extend(kids.iter().rev().copied().map(TsWalkFrame::Enter));
                     }
                 }
             }
@@ -542,7 +457,9 @@ where
             loop {
                 let child = cursor.node();
                 if schemas::is_ast(self.tables, child.kind_id()) == Flag::Raised
-                    && cursor.field_id().is_some_and(|raw_id| raw_id.get() == target_ts_id)
+                    && cursor
+                        .field_id()
+                        .is_some_and(|raw_id| raw_id.get() == target_ts_id)
                 {
                     out.push(BashNode {
                         raw: child,
@@ -570,7 +487,9 @@ where
             loop {
                 let child = cursor.node();
                 if schemas::is_ast(self.tables, child.kind_id()) == Flag::Raised
-                    && cursor.field_id().is_some_and(|raw_id| raw_id.get() == target_ts_id)
+                    && cursor
+                        .field_id()
+                        .is_some_and(|raw_id| raw_id.get() == target_ts_id)
                 {
                     let bash_child = BashNode {
                         raw: child,
@@ -592,10 +511,41 @@ where
     }
 
     fn tokens(&self, node: Self::Node, selection: TokenSelection, out: &mut Vec<SyntaxToken>) {
-        if self.demand == TokenDemand::NodesOnly {
-            return;
-        }
         tokens::push_node_tokens(node.raw, self.tables, selection, out);
+    }
+
+    #[inline]
+    fn with_fact_bytes<R>(
+        &self,
+        node: Self::Node,
+        property: SyntaxProperty,
+        mut inspect: impl FnMut(&[u8]) -> R,
+    ) -> Result<FactBytesMatch<R>, WalkError> {
+        if property == SyntaxProperty::StaticName {
+            return Ok(
+                match facts::static_name_str(node.raw, self.source, self.tables) {
+                    Ok(text) => FactBytesMatch::Found(inspect(text.as_bytes())),
+                    Err(FactMiss::Inapplicable | FactMiss::Overflow) => FactBytesMatch::Absent,
+                },
+            );
+        }
+        if property == SyntaxProperty::StringRaw {
+            return Ok(match facts::string_raw_str(node.raw, self.source) {
+                Ok(text) => FactBytesMatch::Found(inspect(text.as_bytes())),
+                Err(FactMiss::Inapplicable | FactMiss::Overflow) => FactBytesMatch::Absent,
+            });
+        }
+        if property == SyntaxProperty::NumericDigits {
+            return Ok(match facts::numeric_digits_str(node.raw, self.source) {
+                Ok(text) => FactBytesMatch::Found(inspect(text.as_bytes())),
+                Err(FactMiss::Inapplicable | FactMiss::Overflow) => FactBytesMatch::Absent,
+            });
+        }
+        if let SyntaxValue::Text(text) = self.fact(node, property)? {
+            Ok(FactBytesMatch::Found(inspect(text.as_bytes())))
+        } else {
+            Ok(FactBytesMatch::Absent)
+        }
     }
 
     fn fact(&self, node: Self::Node, property: SyntaxProperty) -> Result<SyntaxValue, WalkError> {
@@ -624,10 +574,13 @@ where
         token: SyntaxToken,
         property: SyntaxProperty,
     ) -> Result<SyntaxValue, WalkError> {
+        if facts::is_supported_property(property) == Flag::Lowered {
+            return Err(WalkError::Unsupported);
+        }
         if schemas::node_span(owner.raw, self.source_len) == token.span {
             return self.fact(owner, property);
         }
-        Err(WalkError::Unsupported)
+        Ok(SyntaxValue::Absent)
     }
 
     fn semantic_diagnostics(&self, out: &mut Vec<ByteSpan>) {
@@ -636,18 +589,36 @@ where
         }
     }
 
+    fn node_kind(&self, node: Self::Node) -> KindBits {
+        self.node(node).kind
+    }
+
+    fn span_tokens(
+        &self,
+        node: Self::Node,
+        _: ByteSpan,
+        selection: TokenSelection,
+        out: &mut Vec<SyntaxToken>,
+    ) {
+        collect_span_tokens(self, node, selection, out);
+    }
+
+    fn file_tokens(&self, selection: TokenSelection, out: &mut Vec<SyntaxToken>) {
+        collect_file_tokens(self, selection, out);
+    }
+
+    fn absent_node_mask(&self) -> AbsentNodeMask {
+        AbsentNodeMask::Unsupported
+    }
+
+    fn token_kind_masks(&self) -> TokenKindMasks {
+        TokenKindMasks::UNSUPPORTED
+    }
+
     fn has_token_kind(&self, kind: KindBits) -> Flag {
-        if self.demand == TokenDemand::NodesOnly {
-            return Flag::Lowered;
-        }
-        let source_empty = if self.source.0.is_empty() {
-            Flag::Raised
-        } else {
-            Flag::Lowered
-        };
         let mask = self
             .token_kinds
-            .get_or_init(|| tokens::collect_token_kinds(self.tree, source_empty, self.tables));
+            .get_or_init(|| tokens::collect_token_kinds(self.tree, self.tables));
         mask[kind]
     }
 
@@ -669,18 +640,10 @@ where
 
     fn flow_region(&self, entry: Self::Node) -> Result<FlowRegion, WalkError> {
         let BashNode { .. } = entry;
-        match self.flow {
-            FlowDemand::Dormant | FlowDemand::Active => Err(WalkError::Unsupported),
-        }
+        Err(WalkError::Unsupported)
     }
 
-    fn semantic_edge(
-        &self,
-        node: Self::Node,
-        edge: SemanticEdge,
-        track_ancestors: Flag,
-        ancestors: &mut Vec<Self::Node>,
-    ) -> NodeLookup<Self::Node> {
+    fn semantic_edge(&self, node: Self::Node, edge: SemanticEdge) -> NodeLookup<Self::Node> {
         let table = self.ensure_bindings();
         let AnchorSpan::Found(target_span) = table.scope.semantic_anchor(SemanticAnchorQuery {
             span: schemas::node_span(node.raw, self.source_len),
@@ -688,13 +651,31 @@ where
         }) else {
             return NodeLookup::Absent;
         };
-        let Some(&target) = table.anchors.get(&target_span) else {
+        table
+            .anchors
+            .get(&target_span)
+            .copied()
+            .map_or(NodeLookup::Absent, NodeLookup::Found)
+    }
+
+    fn semantic_edge_with_ancestors(
+        &self,
+        node: Self::Node,
+        edge: SemanticEdge,
+        ancestors: &mut Vec<Self::Node>,
+    ) -> NodeLookup<Self::Node> {
+        let NodeLookup::Found(target) = self.semantic_edge(node, edge) else {
             return NodeLookup::Absent;
         };
-        if track_ancestors == Flag::Raised {
-            bindings::push_ancestors(target.raw, self.tables, ancestors);
-        }
+        bindings::push_ancestors(self.tree.root_node(), target.raw, self.tables, ancestors);
         NodeLookup::Found(target)
+    }
+
+    fn has_semantic_edge(&self, node: Self::Node, edge: SemanticEdge) -> Flag {
+        match self.semantic_edge(node, edge) {
+            NodeLookup::Found(_) => Flag::Raised,
+            NodeLookup::Absent => Flag::Lowered,
+        }
     }
 }
 
@@ -710,8 +691,6 @@ where
         &mut self,
         file: NameText<'_>,
         source: ByteSlice<'_>,
-        demand: TokenDemand,
-        flow: FlowDemand,
     ) -> Result<SyntaxAcceptance, WalkError> {
         if file.0.as_bytes().contains(&0_u8) || self.storage.ready == Flag::Lowered {
             return Err(WalkError::Library);
@@ -760,8 +739,6 @@ where
             tree: &tree,
             source: SourceText(text.as_ref()),
             source_len,
-            demand,
-            flow,
         });
         C::Walk::from((&mut *self.consumer, &view)).run()?;
         Ok(accepted)

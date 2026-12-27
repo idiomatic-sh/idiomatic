@@ -1,16 +1,19 @@
 //! Compile-time value domains and pure schema conversions for structural planning.
+mod guards;
+mod scans;
+
+pub(crate) use self::scans::DescendantScans;
 use super::constants as words;
 use super::types::{
     CaptureMode, Comparison, EdgeKey, EdgePath, EmissionPolicy, MatchCondition, MatchElement,
     MatchProperty, MatchValue, Navigation, OrBranches, PatternFault, PolicyRequest, PolicyScope,
-    Seal, Series, StructuralEdge, StructuralMatch, StructuralTest,
+    Seal, Series, StructuralEdge, StructuralMatch,
 };
+use rustc_hash::FxHashSet;
 use ryo_relations::description::types::{KindVocabulary, SuppressionKind, SyntaxProperty};
-use ryo_ryoql::pattern::types::{PathQuery, WrittenSuppression};
+use ryo_ryoql::pattern::types::WrittenSuppression;
 use ryo_ryoql::query_tokens::types::WordText;
 use ryo_table::table::types::Count;
-use std::collections::HashSet;
-use std::ops::ControlFlow;
 
 /// All non-`Absent` capture slots bound anywhere inside a `StructuralMatch`.
 pub(super) struct BoundSlots(pub(super) Vec<Count>);
@@ -43,9 +46,13 @@ impl From<&StructuralMatch> for BoundSlots {
 /// qualify, preventing cyclic sibling inference and preserving non-existential quantifiers.
 pub(super) struct InferredEdgeKey(pub(super) EdgeKey);
 
-impl From<(&StructuralEdge, &[MatchCondition], &HashSet<Count>)> for InferredEdgeKey {
+impl From<(&StructuralEdge, &[MatchCondition], &FxHashSet<Count>)> for InferredEdgeKey {
     fn from(
-        (edge, conditions, available_owners): (&StructuralEdge, &[MatchCondition], &HashSet<Count>),
+        (edge, conditions, available_owner_set): (
+            &StructuralEdge,
+            &[MatchCondition],
+            &FxHashSet<Count>,
+        ),
     ) -> Self {
         let eligible_nav = matches!(edge.navigation, Navigation::After | Navigation::Before)
             || (matches!(edge.navigation, Navigation::Field(_) | Navigation::Child)
@@ -131,7 +138,7 @@ impl From<(&StructuralEdge, &[MatchCondition], &HashSet<Count>)> for InferredEdg
                 } else {
                     (*right_slot, *left_slot)
                 };
-                if available_owners.contains(&owner) {
+                if available_owner_set.get(&owner).is_some() {
                     return Self(EdgeKey::Equal {
                         sibling,
                         owner,
@@ -147,18 +154,33 @@ impl From<(&StructuralEdge, &[MatchCondition], &HashSet<Count>)> for InferredEdg
 /// Non-empty operator spellings validated against `vocabulary.fixed`.
 pub(super) struct CheckedOpSpellings(pub(super) Vec<WordText>);
 
+/// Presence of a string key inside a pre-indexed `FxHashSet`.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum SetLookup {
+    /// Key is present in the set.
+    Present,
+    /// Key is absent from the set.
+    Absent,
+}
+
+/// Perform O(1) membership lookup in a pre-built `FxHashSet<&str>`.
+fn lookup_word_set(set: &FxHashSet<&str>, key: &str) -> SetLookup {
+    if set.contains(key) {
+        SetLookup::Present
+    } else {
+        SetLookup::Absent
+    }
+}
+
 impl TryFrom<(&KindVocabulary, &[WordText])> for CheckedOpSpellings {
     type Error = PatternFault;
     fn try_from((vocabulary, names): (&KindVocabulary, &[WordText])) -> Result<Self, Self::Error> {
         if names.is_empty() {
             return Err(PatternFault::Element);
         }
+        let fixed_set: FxHashSet<&str> = vocabulary.fixed.iter().map(AsRef::as_ref).collect();
         for name in names {
-            if !vocabulary
-                .fixed
-                .iter()
-                .any(|entry| entry.as_ref() == name.as_ref())
-            {
+            if lookup_word_set(&fixed_set, name.as_ref()) == SetLookup::Absent {
                 return Err(PatternFault::Element);
             }
         }
@@ -177,20 +199,33 @@ pub(super) enum SlotPresence {
 
 impl From<(&StructuralMatch, Count)> for SlotPresence {
     fn from((shape, wanted): (&StructuralMatch, Count)) -> Self {
-        let here = match shape.capture {
-            CaptureMode::Project => wanted == Count(0),
-            CaptureMode::Operand(index) => wanted == index,
-            CaptureMode::Local => false,
-        };
-        if here
-            || shape.edges.iter().any(|edge| {
-                edge.seal != Seal::Absent && Self::from((&edge.target, wanted)) == Self::Bound
-            })
-        {
-            Self::Bound
+        let mode = if wanted == Count(0) {
+            CaptureMode::Project
         } else {
-            Self::Absent
+            CaptureMode::Operand(wanted)
+        };
+        if shape.capture == mode {
+            return Self::Bound;
         }
+        let mut stack: Vec<&StructuralMatch> = shape
+            .edges
+            .iter()
+            .filter(|edge| edge.seal != Seal::Absent)
+            .map(|edge| &edge.target)
+            .collect();
+        while let Some(current) = stack.pop() {
+            if current.capture == mode {
+                return Self::Bound;
+            }
+            stack.extend(
+                current
+                    .edges
+                    .iter()
+                    .filter(|edge| edge.seal != Seal::Absent)
+                    .map(|edge| &edge.target),
+            );
+        }
+        Self::Absent
     }
 }
 
@@ -243,105 +278,9 @@ impl From<MatchProperty> for KeyIndexability {
     }
 }
 
-/// Upper bound on rows emitted by a lowered structural subtree for one matched owner element.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum RowCardinality {
-    /// Produces at most one binding row per matched element.
-    AtMostOne,
-    /// May produce multiple binding rows per matched element.
-    Unbounded,
-}
-
-/// Count descendant and range-sibling scans bottom up after all definitions have been expanded.
-pub(super) struct DescendantScans {
-    /// Total descendant scans inside this subtree.
-    descendants: Count,
-    /// Total `After` / `Before` range-sibling scans inside this subtree.
-    range_siblings: Count,
-    /// Whether matching this shape can emit multiple capture rows for a single matched element.
-    cardinality: RowCardinality,
-    /// Whether this shape or any non-`Absent` descendant binds a capture slot.
-    has_capture: usize,
-}
-
-impl TryFrom<(&StructuralMatch, &KindVocabulary)> for DescendantScans {
-    type Error = PatternFault;
-    fn try_from(
-        (shape, vocabulary): (&StructuralMatch, &KindVocabulary),
-    ) -> Result<Self, Self::Error> {
-        let mut descendants = 0_usize;
-        let mut range_siblings = 0_usize;
-        let mut direct_multi_row_siblings = 0_usize;
-        let has_regex_capture = shape
-            .tests
-            .iter()
-            .any(|test| matches!(test, StructuralTest::Capture(_)));
-        let mut cardinality = if has_regex_capture {
-            RowCardinality::Unbounded
-        } else {
-            RowCardinality::AtMostOne
-        };
-        let mut has_capture = usize::from(shape.capture != CaptureMode::Local);
-        for edge in &shape.edges {
-            let child = Self::try_from((&edge.target, vocabulary))?;
-            let nested = usize::from(child.descendants);
-            let nested_sibs = usize::from(child.range_siblings);
-            if edge.navigation == Navigation::Ancestor && (nested > 0 || nested_sibs > 0) {
-                if nested > 1 || nested_sibs > 0 {
-                    return Err(PatternFault::Element);
-                }
-                if edge.target.kinds.is_empty() && !vocabulary.roots.is_empty() {
-                    return Err(PatternFault::Element);
-                }
-                for kind in &edge.target.kinds {
-                    let word = vocabulary
-                        .kinds
-                        .get(usize::from(u16::from(*kind)))
-                        .ok_or(PatternFault::Element)?;
-                    if vocabulary.roots.contains(word) {
-                        return Err(PatternFault::Element);
-                    }
-                }
-            }
-            let edge_unbounded = edge.seal != Seal::Absent
-                && (child.cardinality == RowCardinality::Unbounded
-                    || (matches!(edge.seal, Seal::Exists | Seal::MoreThan(_))
-                        && child.has_capture > 0));
-            let is_range_sib = matches!(edge.navigation, Navigation::After | Navigation::Before);
-            // Compile-time perf rail: forbid nested range-sibling scans, sibling x descendant scans,
-            // and paired potentially multi-row (Cartesian) range-sibling scans on the same owner.
-            if is_range_sib && (nested_sibs > 0 || nested > 0) {
-                return Err(PatternFault::Element);
-            }
-            if is_range_sib
-                && (matches!(edge.seal, Seal::Exists | Seal::MoreThan(_)) || edge_unbounded)
-            {
-                direct_multi_row_siblings += 1;
-                if direct_multi_row_siblings > 1 {
-                    return Err(PatternFault::Element);
-                }
-            }
-            if edge.seal != Seal::Absent {
-                has_capture += child.has_capture;
-                if edge_unbounded {
-                    cardinality = RowCardinality::Unbounded;
-                }
-            }
-            descendants += nested + usize::from(edge.navigation == Navigation::Descendant);
-            range_siblings += nested_sibs + usize::from(is_range_sib);
-        }
-        Ok(Self {
-            descendants: descendants.into(),
-            range_siblings: range_siblings.into(),
-            cardinality,
-            has_capture,
-        })
-    }
-}
-
 /// Scalar domains are checked before visiting any file.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum ScalarDomain {
+pub(crate) enum ScalarDomain {
     /// Structural compatibility has no ordering or textual representation.
     Expression,
     /// Borrowed source bytes.
@@ -354,69 +293,80 @@ pub(super) enum ScalarDomain {
 
 impl From<&MatchValue> for ScalarDomain {
     fn from(value: &MatchValue) -> Self {
-        match value {
-            MatchValue::Read(_, MatchProperty::Fact(SyntaxProperty::ExpressionKey)) => {
-                ScalarDomain::Expression
+        let mut current = value;
+        loop {
+            match current {
+                MatchValue::Read(_, MatchProperty::Fact(SyntaxProperty::ExpressionKey)) => {
+                    return ScalarDomain::Expression;
+                }
+                MatchValue::Bytes(_)
+                | MatchValue::ByteSet(_)
+                | MatchValue::Read(
+                    _,
+                    MatchProperty::Text
+                    | MatchProperty::Op
+                    | MatchProperty::File
+                    | MatchProperty::FileModule
+                    | MatchProperty::Fact(
+                        SyntaxProperty::NumericOrder
+                        | SyntaxProperty::NumericDigits
+                        | SyntaxProperty::NumericSuffix
+                        | SyntaxProperty::StringDecoded
+                        | SyntaxProperty::StaticName
+                        | SyntaxProperty::QualifiedName
+                        | SyntaxProperty::DecorationTarget
+                        | SyntaxProperty::DecorationItem
+                        | SyntaxProperty::BindingKind
+                        | SyntaxProperty::BindingState
+                        | SyntaxProperty::BindingAccess
+                        | SyntaxProperty::PatternStatus
+                        | SyntaxProperty::PatternFlags
+                        | SyntaxProperty::PatternCharacter
+                        | SyntaxProperty::BindingTarget
+                        | SyntaxProperty::PatternReference
+                        | SyntaxProperty::PatternIssue
+                        | SyntaxProperty::PatternSequence
+                        | SyntaxProperty::BindingDeclaration
+                        | SyntaxProperty::PatternClass
+                        | SyntaxProperty::DecorationArguments,
+                    ),
+                )
+                | MatchValue::Between(_, _)
+                | MatchValue::LeadingGap(_)
+                | MatchValue::TrailingGap(_)
+                | MatchValue::StripSuffix(_, _)
+                | MatchValue::StripPrefix(_, _)
+                | MatchValue::Concat(_, _)
+                | MatchValue::Lower(_)
+                | MatchValue::NaturalKey(_) => return ScalarDomain::Text,
+                MatchValue::Tuple(items) => return ScalarDomain::Tuple(Count(items.len())),
+                MatchValue::TupleSet(rows) => {
+                    return ScalarDomain::Tuple(Count(rows.first().map_or(0, Vec::len)));
+                }
+                MatchValue::FirstInFile(inner) | MatchValue::PrevInFile(inner) => {
+                    current = inner.as_ref();
+                }
+                MatchValue::Maximum(series) => match series {
+                    Series::Value(expr) => current = expr.as_ref(),
+                    Series::Start(_)
+                    | Series::Column(..)
+                    | Series::Difference(..)
+                    | Series::PriorMax(..) => return ScalarDomain::Number,
+                },
+                MatchValue::CharLen(..)
+                | MatchValue::CountMatches(..)
+                | MatchValue::DistinctMatches(..)
+                | MatchValue::AncestorCount(..)
+                | MatchValue::ChildCount(..)
+                | MatchValue::Path(_)
+                | MatchValue::DistinctCount(_)
+                | MatchValue::PriorCountInFile(_)
+                | MatchValue::CountInFile(_)
+                | MatchValue::Number(_)
+                | MatchValue::Read(_, _)
+                | MatchValue::Add(_, _)
+                | MatchValue::Subtract(_, _) => return ScalarDomain::Number,
             }
-            MatchValue::Bytes(_)
-            | MatchValue::ByteSet(_)
-            | MatchValue::Read(
-                _,
-                MatchProperty::Text
-                | MatchProperty::Op
-                | MatchProperty::File
-                | MatchProperty::FileModule
-                | MatchProperty::Fact(
-                    SyntaxProperty::NumericOrder
-                    | SyntaxProperty::NumericDigits
-                    | SyntaxProperty::NumericSuffix
-                    | SyntaxProperty::StringDecoded
-                    | SyntaxProperty::StaticName
-                    | SyntaxProperty::QualifiedName
-                    | SyntaxProperty::DecorationTarget
-                    | SyntaxProperty::DecorationItem
-                    | SyntaxProperty::BindingKind
-                    | SyntaxProperty::BindingState
-                    | SyntaxProperty::BindingAccess
-                    | SyntaxProperty::PatternStatus
-                    | SyntaxProperty::PatternFlags
-                    | SyntaxProperty::PatternCharacter
-                    | SyntaxProperty::BindingTarget
-                    | SyntaxProperty::PatternReference
-                    | SyntaxProperty::PatternIssue
-                    | SyntaxProperty::PatternSequence
-                    | SyntaxProperty::BindingDeclaration
-                    | SyntaxProperty::PatternClass
-                    | SyntaxProperty::DecorationArguments,
-                ),
-            )
-            | MatchValue::Between(_, _)
-            | MatchValue::LeadingGap(_)
-            | MatchValue::TrailingGap(_)
-            | MatchValue::StripSuffix(_, _)
-            | MatchValue::StripPrefix(_, _)
-            | MatchValue::Concat(_, _)
-            | MatchValue::Lower(_)
-            | MatchValue::NaturalKey(_) => ScalarDomain::Text,
-            MatchValue::Tuple(items) => ScalarDomain::Tuple(Count(items.len())),
-            MatchValue::TupleSet(rows) => {
-                ScalarDomain::Tuple(Count(rows.first().map_or(0, Vec::len)))
-            }
-            MatchValue::FirstInFile(inner) | MatchValue::PrevInFile(inner) => {
-                Self::from(inner.as_ref())
-            }
-            MatchValue::Maximum(series) => match series {
-                Series::Value(expr) => Self::from(expr.as_ref()),
-                Series::Start(_)
-                | Series::Column(..)
-                | Series::Difference(..)
-                | Series::PriorMax(..) => ScalarDomain::Number,
-            },
-            MatchValue::CharLen(..) | MatchValue::CountMatches(..) | MatchValue::DistinctMatches(..)
-            | MatchValue::AncestorCount(..) | MatchValue::ChildCount(..)
-            | MatchValue::Path(_) | MatchValue::DistinctCount(_) | MatchValue::PriorCountInFile(_)
-            | MatchValue::CountInFile(_) | MatchValue::Number(_) | MatchValue::Read(_, _)
-            | MatchValue::Add(_, _) | MatchValue::Subtract(_, _) => ScalarDomain::Number,
         }
     }
 }
@@ -485,29 +435,6 @@ impl TryFrom<&WordText> for BoundProperty {
     }
 }
 
-/// Element class of a captured slot inside a lowered `StructuralMatch`.
-struct BindingElement(ControlFlow<MatchElement>);
-
-impl From<(&StructuralMatch, Count)> for BindingElement {
-    fn from((shape, slot): (&StructuralMatch, Count)) -> Self {
-        let mode = if slot == Count(0) {
-            CaptureMode::Project
-        } else {
-            CaptureMode::Operand(slot)
-        };
-        if shape.capture == mode {
-            Self(ControlFlow::Break(shape.element))
-        } else {
-            Self(
-                shape
-                    .edges
-                    .iter()
-                    .try_for_each(|edge| Self::from((&edge.target, slot)).0),
-            )
-        }
-    }
-}
-
 /// Whether a syntax property produces bounded leaf strings eligible for regex predicates.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(in crate::pattern_plan) enum FactRegexEligibility {
@@ -520,26 +447,46 @@ pub(in crate::pattern_plan) enum FactRegexEligibility {
 impl From<SyntaxProperty> for FactRegexEligibility {
     fn from(property: SyntaxProperty) -> Self {
         match property {
-            SyntaxProperty::StringDecoded | SyntaxProperty::StaticName
-            | SyntaxProperty::QualifiedName | SyntaxProperty::BindingTarget
-            | SyntaxProperty::PatternFlags | SyntaxProperty::PatternCharacter
-            | SyntaxProperty::DecorationItem | SyntaxProperty::DecorationTarget
-            | SyntaxProperty::NumericDigits | SyntaxProperty::NumericSuffix => Self::Allowed,
-            SyntaxProperty::ExpressionKey | SyntaxProperty::ExpressionPure
-            | SyntaxProperty::NumericRadix | SyntaxProperty::NumericValue
-            | SyntaxProperty::NumericFloat | SyntaxProperty::RangeStart
-            | SyntaxProperty::NumericOrder | SyntaxProperty::RangeEnd
-            | SyntaxProperty::NumericExact | SyntaxProperty::StringRaw
-            | SyntaxProperty::StringEscaped | SyntaxProperty::DecorationArguments
-            | SyntaxProperty::BindingId | SyntaxProperty::BindingKind
-            | SyntaxProperty::BindingState | SyntaxProperty::BindingAccess
-            | SyntaxProperty::BindingReads | SyntaxProperty::BindingWrites
-            | SyntaxProperty::ScopeId | SyntaxProperty::FlowReachable
-            | SyntaxProperty::FlowImplicitReturn | SyntaxProperty::PatternStatus
-            | SyntaxProperty::PatternClass | SyntaxProperty::BindingDepth
-            | SyntaxProperty::BindingValueReads | SyntaxProperty::BindingDeclaration
-            | SyntaxProperty::FlowPath | SyntaxProperty::PatternSequence
-            | SyntaxProperty::PatternIssue | SyntaxProperty::PatternReference => Self::Refused,
+            SyntaxProperty::StringDecoded
+            | SyntaxProperty::StaticName
+            | SyntaxProperty::QualifiedName
+            | SyntaxProperty::BindingTarget
+            | SyntaxProperty::PatternFlags
+            | SyntaxProperty::PatternCharacter
+            | SyntaxProperty::DecorationItem
+            | SyntaxProperty::DecorationTarget
+            | SyntaxProperty::NumericDigits
+            | SyntaxProperty::NumericSuffix => Self::Allowed,
+            SyntaxProperty::ExpressionKey
+            | SyntaxProperty::ExpressionPure
+            | SyntaxProperty::NumericRadix
+            | SyntaxProperty::NumericValue
+            | SyntaxProperty::NumericFloat
+            | SyntaxProperty::RangeStart
+            | SyntaxProperty::NumericOrder
+            | SyntaxProperty::RangeEnd
+            | SyntaxProperty::NumericExact
+            | SyntaxProperty::StringRaw
+            | SyntaxProperty::StringEscaped
+            | SyntaxProperty::DecorationArguments
+            | SyntaxProperty::BindingId
+            | SyntaxProperty::BindingKind
+            | SyntaxProperty::BindingState
+            | SyntaxProperty::BindingAccess
+            | SyntaxProperty::BindingReads
+            | SyntaxProperty::BindingWrites
+            | SyntaxProperty::ScopeId
+            | SyntaxProperty::FlowReachable
+            | SyntaxProperty::FlowImplicitReturn
+            | SyntaxProperty::PatternStatus
+            | SyntaxProperty::PatternClass
+            | SyntaxProperty::BindingDepth
+            | SyntaxProperty::BindingValueReads
+            | SyntaxProperty::BindingDeclaration
+            | SyntaxProperty::FlowPath
+            | SyntaxProperty::PatternSequence
+            | SyntaxProperty::PatternIssue
+            | SyntaxProperty::PatternReference => Self::Refused,
         }
     }
 }
@@ -547,138 +494,10 @@ impl From<SyntaxProperty> for FactRegexEligibility {
 /// Proof that a regex comparison only targets lexical tokens or bounded string facts.
 pub(super) struct CheckedRegexGuard;
 
-/// Classification of whether a value is a bounded regex target.
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum RegexTarget {
-    /// Bounded fact or lexical token/line text.
-    Allowed,
-    /// Unbounded composite syntax subtree text.
-    Refused,
-}
-
 impl TryFrom<(&StructuralMatch, &MatchCondition)> for CheckedRegexGuard {
     type Error = PatternFault;
     fn try_from((root, guard): (&StructuralMatch, &MatchCondition)) -> Result<Self, Self::Error> {
-        let classify_regex_target = |mut value: &MatchValue| -> RegexTarget {
-            while let MatchValue::Lower(inner)
-            | MatchValue::NaturalKey(inner)
-            | MatchValue::FirstInFile(inner)
-            | MatchValue::PrevInFile(inner) = value
-            {
-                value = inner;
-            }
-            let allowed_fact = matches!(
-                value,
-                MatchValue::Between(_, _)
-                    | MatchValue::LeadingGap(_)
-                    | MatchValue::TrailingGap(_)
-                    | MatchValue::Read(_, MatchProperty::File | MatchProperty::FileModule)
-            ) || matches!(
-                value,
-                MatchValue::Read(_, MatchProperty::Fact(prop))
-                    if FactRegexEligibility::from(*prop) == FactRegexEligibility::Allowed
-            );
-            let allowed_lexical = matches!(
-                value,
-                MatchValue::Read(slot, MatchProperty::Text)
-                    if matches!(
-                        BindingElement::from((root, *slot)).0,
-                        ControlFlow::Break(MatchElement::Token | MatchElement::Line | MatchElement::File)
-                    )
-            );
-            if allowed_fact || allowed_lexical {
-                RegexTarget::Allowed
-            } else {
-                RegexTarget::Refused
-            }
-        };
-        if matches!(guard.comparison, Comparison::Matches | Comparison::Excludes)
-            && classify_regex_target(&guard.left) == RegexTarget::Refused
-        {
-            return Err(PatternFault::Element);
-        }
-        let mut stack = vec![&guard.left, &guard.right];
-        while let Some(val) = stack.pop() {
-            match val {
-                MatchValue::CountMatches(inner, _) | MatchValue::DistinctMatches(inner, _) => {
-                    if classify_regex_target(inner) == RegexTarget::Refused {
-                        return Err(PatternFault::Element);
-                    }
-                    stack.push(inner);
-                }
-                MatchValue::Tuple(items) => stack.extend(items.iter()),
-                MatchValue::Add(lhs, rhs)
-                | MatchValue::Subtract(lhs, rhs)
-                | MatchValue::Concat(lhs, rhs) => {
-                    stack.push(lhs);
-                    stack.push(rhs);
-                }
-                MatchValue::StripPrefix(inner, _)
-                | MatchValue::StripSuffix(inner, _)
-                | MatchValue::Lower(inner)
-                | MatchValue::NaturalKey(inner)
-                | MatchValue::CharLen(inner)
-                | MatchValue::FirstInFile(inner)
-                | MatchValue::PrevInFile(inner)
-                | MatchValue::PriorCountInFile(inner)
-                | MatchValue::CountInFile(inner)
-                | MatchValue::Maximum(Series::Value(inner))
-                | MatchValue::DistinctCount(Series::Value(inner)) => {
-                    stack.push(inner);
-                }
-                MatchValue::Read(_, _) | MatchValue::Bytes(_) | MatchValue::ByteSet(_)
-                | MatchValue::TupleSet(_) | MatchValue::Number(_) | MatchValue::Between(_, _)
-                | MatchValue::LeadingGap(_) | MatchValue::TrailingGap(_)
-                | MatchValue::AncestorCount(_, _) | MatchValue::ChildCount(_, _)
-                | MatchValue::Path(_) | MatchValue::Maximum(_) | MatchValue::DistinctCount(_) => {}
-            }
-        }
-        Ok(Self)
-    }
-}
-
-/// Proof that every kind and operator in a flow `PathQuery` exists in `vocabulary`.
-pub(super) struct CheckedPathQuery;
-
-impl TryFrom<(&PathQuery, &KindVocabulary, Count)> for CheckedPathQuery {
-    type Error = PatternFault;
-    fn try_from(
-        (query, vocabulary, node_count): (&PathQuery, &KindVocabulary, Count),
-    ) -> Result<Self, Self::Error> {
-        let node = |name: &WordText| {
-            let index = vocabulary
-                .kinds
-                .iter()
-                .position(|word| word.as_ref() == name.as_ref())
-                .ok_or_else(|| PatternFault::Kind(name.clone()))?;
-            if index >= usize::from(node_count) {
-                return Err(PatternFault::Element);
-            }
-            Ok(())
-        };
-        let operator = |name: &WordText| {
-            if vocabulary
-                .fixed
-                .iter()
-                .any(|word| word.as_ref() == name.as_ref())
-            {
-                Ok(())
-            } else {
-                Err(PatternFault::Element)
-            }
-        };
-        match query {
-            PathQuery::Void => {}
-            PathQuery::Before(targets, parent, child) => {
-                targets.iter().chain([parent, child]).try_for_each(node)?;
-            }
-            PathQuery::Count(_, selectors) => {
-                for path in selectors {
-                    path.kinds.iter().try_for_each(node)?;
-                    path.operators.values().try_for_each(operator)?;
-                }
-            }
-        }
+        guards::check_regex_guard(root, guard)?;
         Ok(Self)
     }
 }
@@ -689,62 +508,7 @@ pub(super) struct CheckedOrGroup;
 impl TryFrom<&OrBranches> for CheckedOrGroup {
     type Error = PatternFault;
     fn try_from(group: &OrBranches) -> Result<Self, Self::Error> {
-        let mut stack = Vec::new();
-        for branch in &group.0 {
-            for cond in branch {
-                stack.push(&cond.left);
-                stack.push(&cond.right);
-            }
-        }
-        while let Some(value) = stack.pop() {
-            match value {
-                MatchValue::Maximum(_)
-                | MatchValue::DistinctCount(_)
-                | MatchValue::Path(_) => {
-                    return Err(PatternFault::Element);
-                }
-                MatchValue::Read(
-                    _,
-                    MatchProperty::Fact(
-                        SyntaxProperty::FlowPath
-                        | SyntaxProperty::PatternCharacter
-                        | SyntaxProperty::PatternSequence
-                        | SyntaxProperty::PatternReference
-                        | SyntaxProperty::PatternIssue
-                        | SyntaxProperty::PatternClass
-                        | SyntaxProperty::BindingDeclaration
-                        | SyntaxProperty::BindingTarget
-                        | SyntaxProperty::DecorationItem
-                        | SyntaxProperty::DecorationTarget
-                        | SyntaxProperty::DecorationArguments,
-                    ),
-                ) => return Err(PatternFault::Element),
-                MatchValue::Add(lhs, rhs)
-                | MatchValue::Subtract(lhs, rhs)
-                | MatchValue::Concat(lhs, rhs) => {
-                    stack.push(lhs);
-                    stack.push(rhs);
-                }
-                MatchValue::StripPrefix(src, _)
-                | MatchValue::StripSuffix(src, _)
-                | MatchValue::Lower(src)
-                | MatchValue::NaturalKey(src)
-                | MatchValue::CharLen(src)
-                | MatchValue::CountMatches(src, _)
-                | MatchValue::DistinctMatches(src, _)
-                | MatchValue::FirstInFile(src)
-                | MatchValue::PrevInFile(src)
-                | MatchValue::PriorCountInFile(src)
-                | MatchValue::CountInFile(src) => {
-                    stack.push(src);
-                }
-                MatchValue::Tuple(items) => stack.extend(items.iter()),
-                MatchValue::Read(_, _) | MatchValue::Bytes(_) | MatchValue::ByteSet(_)
-                | MatchValue::TupleSet(_) | MatchValue::Number(_) | MatchValue::Between(_, _)
-                | MatchValue::LeadingGap(_) | MatchValue::TrailingGap(_)
-                | MatchValue::AncestorCount(_, _) | MatchValue::ChildCount(_, _) => {}
-            }
-        }
+        guards::check_or_group(group)?;
         Ok(Self)
     }
 }

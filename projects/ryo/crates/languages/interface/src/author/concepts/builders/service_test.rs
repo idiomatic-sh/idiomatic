@@ -52,7 +52,7 @@ impl Display for RefusingScalar {
 
 #[test]
 fn failed_scalar_formatter_preserves_old_property_and_retained_bytes() {
-    let (mut elements, mut symbols) = (Elements::default(), Symbols::default());
+    let (mut elements, mut symbols) = (Elements::empty(), Symbols::empty());
     let mut builder = author_fixture::writer(Off).table_builder(
         &mut elements,
         &mut symbols,
@@ -117,7 +117,7 @@ fn implied_nodes_keep_properties_without_claiming_bytes() {
     check(&author_fixture::writer(Off));
 }
 fn check(subject: &impl BuildersServicePort) {
-    let (mut elements, mut symbols) = (Elements::default(), Symbols::default());
+    let (mut elements, mut symbols) = (Elements::empty(), Symbols::empty());
     let source = ByteSlice::from(&b"<p>&amp;"[..]);
     let mut builder = subject.table_builder(&mut elements, &mut symbols, source);
     subject.enter_node(&mut builder, KindBits::from(1_u16), Offset::from(0_u32));
@@ -209,7 +209,7 @@ fn check(subject: &impl BuildersServicePort) {
 
 #[test]
 fn diagnostics_retain_metadata_and_reset_between_sources() {
-    let (mut elements, mut symbols) = (Elements::default(), Symbols::default());
+    let (mut elements, mut symbols) = (Elements::empty(), Symbols::empty());
     let writer = author_fixture::writer(Off);
     let mut builder = writer.table_builder(&mut elements, &mut symbols, ByteSlice::from(&b"x"[..]));
     writer.diagnose(
@@ -255,7 +255,7 @@ fn diagnostics_retain_metadata_and_reset_between_sources() {
         "incomplete diagnostic marks syntax incomplete"
     );
 
-    let (mut next_symbols, next_source) = (Symbols::default(), ByteSlice::from(&b"valid"[..]));
+    let (mut next_symbols, next_source) = (Symbols::empty(), ByteSlice::from(&b"valid"[..]));
     let _next_builder =
         author_fixture::writer(Off).table_builder(&mut elements, &mut next_symbols, next_source);
     assert_eq!(
@@ -313,7 +313,7 @@ fn diagnostics_retain_metadata_and_reset_between_sources() {
 
 #[test]
 fn reopening_a_dirty_table_keeps_only_the_new_source_and_its_first_symbol() {
-    let (mut elements, mut symbols) = (Elements::default(), Symbols::default());
+    let (mut elements, mut symbols) = (Elements::empty(), Symbols::empty());
     let old = ByteSlice::from(&b"old"[..]);
     let source = ByteSlice::from(&b"new"[..]);
     let start = Offset::from(0_u32);
@@ -391,7 +391,7 @@ fn a_cleared_graph_writes_no_row() {
             block: BlockNumber::from(0_u32),
         }],
     };
-    let mut elements = Elements::default();
+    let mut elements = Elements::empty();
     elements.0.engine.flow = graph;
     author_fixture::writer(Off).clear_elements(&mut elements);
     let cleared = &elements.0.engine.flow;
@@ -429,13 +429,13 @@ pub(crate) fn set_syntax_acceptance(builder: &mut TableBuilder<'_>, acceptance: 
 }
 #[test]
 fn syntax_acceptance_is_separate_and_resets_conservatively() {
-    let mut elements = Elements::default();
+    let mut elements = Elements::empty();
     assert_eq!(
         syntax_acceptance(&elements),
         SyntaxAcceptance::Undetermined,
         "fresh table defaults to Undetermined"
     );
-    let mut symbols = Symbols::default();
+    let mut symbols = Symbols::empty();
     {
         let mut builder = author_fixture::writer(Off).table_builder(
             &mut elements,
@@ -459,7 +459,7 @@ fn syntax_acceptance_is_separate_and_resets_conservatively() {
 
 #[test]
 fn a_foreign_position_read_returns_default_and_write_is_ignored() {
-    let mut elements = Elements::default();
+    let mut elements = Elements::empty();
     set_number(
         &mut elements.0.size,
         Position::from(3_u32),
@@ -472,7 +472,7 @@ fn a_foreign_position_read_returns_default_and_write_is_ignored() {
     );
     assert_eq!(
         author_fixture::reads().kind_at(&elements, Position::from(3_u32)),
-        KindBits::default(),
+        KindBits::ZERO,
         "foreign position kind returns default"
     );
 }

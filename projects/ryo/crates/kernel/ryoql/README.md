@@ -10,7 +10,7 @@ use ryo_ryoql::pattern::interface::PatternServicePort as _;
 use ryo_ryoql::pattern::types::PatternLibrary;
 
 let tokens = ryo_ryoql::query_tokens::factory::new(Off);
-let parser = ryo_ryoql::factory::new(tokens, PatternLibrary::default(), Off);
+let parser = ryo_ryoql::factory::new(tokens, PatternLibrary::empty(), Off);
 let rule = parser.parse("match n: ident; emit n;".into()).expect("valid rule");
 assert_eq!(rule.first.emit.as_ref(), "n");
 ```

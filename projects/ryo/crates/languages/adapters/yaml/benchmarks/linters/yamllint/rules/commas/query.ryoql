@@ -7,8 +7,9 @@ where len(trailing_gap(c)) = 0;
 emit c suppress comments("commas") from "yaml/yamllint/yamllint-directives";
 
 match s: flow-sequence | flow-mapping {
-    has c: token comma,
-    has e: flow-node | flow-pair
+    has e: flow-node | flow-pair {
+        prior c: token comma
+    }
 } where len(trailing_gap(c)) > 1
   and trailing_gap(c) excludes "\n|\r"
   and e.line = c.end_line
@@ -18,7 +19,7 @@ emit c suppress comments("commas") from "yaml/yamllint/yamllint-directives";
 
 match s: flow-sequence {
     has c: token comma,
-    has r: token r-bracket
+    last has r: token r-bracket
 } where len(trailing_gap(c)) > 1
   and trailing_gap(c) excludes "\n|\r"
   and r.line = c.end_line
@@ -27,7 +28,7 @@ emit c suppress comments("commas") from "yaml/yamllint/yamllint-directives";
 
 match s: flow-mapping {
     has c: token comma,
-    has r: token r-brace
+    last has r: token r-brace
 } where len(trailing_gap(c)) > 1
   and trailing_gap(c) excludes "\n|\r"
   and r.line = c.end_line

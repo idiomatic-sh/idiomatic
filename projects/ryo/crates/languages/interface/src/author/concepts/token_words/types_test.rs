@@ -4,9 +4,9 @@ use ryo_table::table::types::NameText;
 #[test]
 fn empty_text_is_present() {
     let empty = NameText::from("");
-    assert_eq!(TokenWordSpelling::from(None), TokenWordSpelling::Omitted);
+    assert_ne!(TokenWordSpelling::Text(empty), TokenWordSpelling::Omitted);
     assert_eq!(
-        TokenWordSpelling::from(Some(empty)),
-        TokenWordSpelling::Text(empty)
+        TokenWordSpelling::Text(empty),
+        TokenWordSpelling::Text(NameText::from(""))
     );
 }

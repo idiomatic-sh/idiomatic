@@ -31,11 +31,19 @@ pub enum SymbolText<'a> {
 }
 
 /// Per-file symbol table holding source spans, derived spellings, vocabulary cache, and notes.
-#[derive(Debug, Default)]
+#[derive(Debug)]
 pub struct Symbols(pub(crate) SymbolsEngine);
 
+impl Symbols {
+    /// Create an empty per-file symbol table.
+    #[must_use]
+    pub const fn empty() -> Self {
+        Self(SymbolsEngine::empty())
+    }
+}
+
 /// One 64-bit note word stored in per-file reader notes or word-stream codecs.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, PartialOrd, Ord)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub(crate) struct NoteWord(pub(super) u64);
 
 impl From<u64> for NoteWord {
@@ -53,12 +61,22 @@ impl From<NoteWord> for u64 {
 }
 
 /// Per-file reader notes kept alongside the file's symbols and cleared with them.
-#[derive(Debug, Default)]
+#[derive(Debug)]
 pub(crate) struct Notes {
     /// One note word per symbol index where a reader recorded a note.
     pub indexed: Vec<NameNote>,
     /// Ordered words noted by readers for the current file.
     pub listed: Vec<NoteWord>,
+}
+
+impl Notes {
+    /// Create empty per-file reader notes.
+    pub(crate) const fn empty() -> Self {
+        Self {
+            indexed: Vec::new(),
+            listed: Vec::new(),
+        }
+    }
 }
 
 /// Immutable byte owner for each interned symbol.
@@ -71,7 +89,7 @@ pub(crate) enum SymbolStorage {
 }
 
 /// Internal storage of one file's interned symbols, notes, vocabulary cache, and name places.
-#[derive(Debug, Default)]
+#[derive(Debug)]
 pub(crate) struct SymbolsEngine {
     /// Starting byte offset of each symbol within its owning buffer.
     pub start: Vec<Offset>,
@@ -93,4 +111,22 @@ pub(crate) struct SymbolsEngine {
     pub vocabulary: Vec<Symbol>,
     /// Places of names exported from the file.
     pub places: Vec<NamePlace>,
+}
+
+impl SymbolsEngine {
+    /// Create empty symbol-table storage.
+    pub(crate) const fn empty() -> Self {
+        Self {
+            start: Vec::new(),
+            end: Vec::new(),
+            hash: Vec::new(),
+            index: HashTable::new(),
+            storage: Vec::new(),
+            derived: Bytes::empty(),
+            committed: Count::ZERO,
+            notes: Notes::empty(),
+            vocabulary: Vec::new(),
+            places: Vec::new(),
+        }
+    }
 }

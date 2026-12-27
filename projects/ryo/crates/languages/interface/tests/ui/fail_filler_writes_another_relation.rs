@@ -64,7 +64,7 @@ impl Fillers for WrongWalk {
     }
 
     fn vocabulary(&self) -> WalkVocabulary {
-        WalkVocabulary::default()
+        WalkVocabulary::empty()
     }
 }
 

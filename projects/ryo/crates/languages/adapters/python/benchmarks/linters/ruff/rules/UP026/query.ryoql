@@ -12,6 +12,7 @@ match stmt: "import-from" {
 emit stmt suppress comments("UP026") from "python/ruff/noqa-directives";
 
 match attr: attribute {
+    attr: t: element identifier where t.text = "mock",
     value: v: name
 } where attr.static_name = "mock"
   and v.static_name = "mock"

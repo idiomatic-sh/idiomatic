@@ -1,79 +1,79 @@
-match m: module {
-    body: "import-from" {
-        module: fm: element identifier where fm.text = "__future__",
-        names: alias { name: fn: element identifier where fn.text = "annotations" }
-    },
-    contains f: "function-def" | "async-function-def" {
-        returns: s: constant { contains token string }
-    }
-};
-emit s suppress comments("UP037") from "python/ruff/noqa-directives";
-
-match m: module {
-    body: "import-from" {
-        module: fm: element identifier where fm.text = "__future__",
-        names: alias { name: fn: element identifier where fn.text = "annotations" }
-    },
-    contains f: "function-def" | "async-function-def" {
-        returns: except call {
-            contains outside(call) s: constant {
-                contains token string,
-                not exists ancestor subscript { value: lf: name | attribute where lf.qualified_name in ["typing.Literal", "typing_extensions.Literal"] }
-            }
+match f: "function-def" | "async-function-def" {
+    returns: s: constant { contains token string },
+    ancestor m: module {
+        body: "import-from" {
+            module: fm: element identifier where fm.text = "__future__",
+            names: alias { name: fn: element identifier where fn.text = "annotations" }
         }
     }
 };
 emit s suppress comments("UP037") from "python/ruff/noqa-directives";
 
-match m: module {
-    body: "import-from" {
-        module: fm: element identifier where fm.text = "__future__",
-        names: alias { name: fn: element identifier where fn.text = "annotations" }
+match f: "function-def" | "async-function-def" {
+    returns: except call {
+        contains outside(call) s: constant {
+            contains st: token string where st.matches = "['\x22]",
+            not exists ancestor subscript { value: lf: name | attribute where lf.qualified_name in ["typing.Literal", "typing_extensions.Literal"] }
+        }
     },
-    contains p: arg {
-        annotation: s: constant { contains token string }
-    }
-};
-emit s suppress comments("UP037") from "python/ruff/noqa-directives";
-
-match m: module {
-    body: "import-from" {
-        module: fm: element identifier where fm.text = "__future__",
-        names: alias { name: fn: element identifier where fn.text = "annotations" }
-    },
-    contains p: arg {
-        annotation: except call {
-            contains outside(call) s: constant {
-                contains token string,
-                not exists ancestor subscript { value: lf: name | attribute where lf.qualified_name in ["typing.Literal", "typing_extensions.Literal"] }
-            }
+    ancestor m: module {
+        body: "import-from" {
+            module: fm: element identifier where fm.text = "__future__",
+            names: alias { name: fn: element identifier where fn.text = "annotations" }
         }
     }
 };
 emit s suppress comments("UP037") from "python/ruff/noqa-directives";
 
-match m: module {
-    body: "import-from" {
-        module: fm: element identifier where fm.text = "__future__",
-        names: alias { name: fn: element identifier where fn.text = "annotations" }
-    },
-    contains a: "ann-assign" {
-        annotation: s: constant { contains token string }
+match p: arg {
+    annotation: s: constant { contains token string },
+    ancestor m: module {
+        body: "import-from" {
+            module: fm: element identifier where fm.text = "__future__",
+            names: alias { name: fn: element identifier where fn.text = "annotations" }
+        }
     }
 };
 emit s suppress comments("UP037") from "python/ruff/noqa-directives";
 
-match m: module {
-    body: "import-from" {
-        module: fm: element identifier where fm.text = "__future__",
-        names: alias { name: fn: element identifier where fn.text = "annotations" }
+match p: arg {
+    annotation: except call {
+        contains outside(call) s: constant {
+            contains st: token string where st.matches = "['\x22]",
+            not exists ancestor subscript { value: lf: name | attribute where lf.qualified_name in ["typing.Literal", "typing_extensions.Literal"] }
+        }
     },
-    contains a: "ann-assign" {
-        annotation: except call {
-            contains outside(call) s: constant {
-                contains token string,
-                not exists ancestor subscript { value: lf: name | attribute where lf.qualified_name in ["typing.Literal", "typing_extensions.Literal"] }
-            }
+    ancestor m: module {
+        body: "import-from" {
+            module: fm: element identifier where fm.text = "__future__",
+            names: alias { name: fn: element identifier where fn.text = "annotations" }
+        }
+    }
+};
+emit s suppress comments("UP037") from "python/ruff/noqa-directives";
+
+match a: "ann-assign" {
+    annotation: s: constant { contains token string },
+    ancestor m: module {
+        body: "import-from" {
+            module: fm: element identifier where fm.text = "__future__",
+            names: alias { name: fn: element identifier where fn.text = "annotations" }
+        }
+    }
+};
+emit s suppress comments("UP037") from "python/ruff/noqa-directives";
+
+match a: "ann-assign" {
+    annotation: except call {
+        contains outside(call) s: constant {
+            contains st: token string where st.matches = "['\x22]",
+            not exists ancestor subscript { value: lf: name | attribute where lf.qualified_name in ["typing.Literal", "typing_extensions.Literal"] }
+        }
+    },
+    ancestor m: module {
+        body: "import-from" {
+            module: fm: element identifier where fm.text = "__future__",
+            names: alias { name: fn: element identifier where fn.text = "annotations" }
         }
     }
 };
@@ -87,7 +87,7 @@ emit s suppress comments("UP037") from "python/ruff/noqa-directives";
 match f: "function-def" | "async-function-def" {
     returns: except call {
         contains outside(call) s: constant {
-            contains token string,
+            contains st: token string where st.matches = "['\x22]",
             not exists ancestor subscript { value: lf: name | attribute where lf.qualified_name in ["typing.Literal", "typing_extensions.Literal"] }
         }
     }
@@ -102,7 +102,7 @@ emit s suppress comments("UP037") from "python/ruff/noqa-directives";
 match p: arg {
     annotation: except call {
         contains outside(call) s: constant {
-            contains token string,
+            contains st: token string where st.matches = "['\x22]",
             not exists ancestor subscript { value: lf: name | attribute where lf.qualified_name in ["typing.Literal", "typing_extensions.Literal"] }
         }
     }
@@ -117,7 +117,7 @@ emit s suppress comments("UP037") from "python/ruff/noqa-directives";
 match a: "ann-assign" {
     annotation: except call {
         contains outside(call) s: constant {
-            contains token string,
+            contains st: token string where st.matches = "['\x22]",
             not exists ancestor subscript { value: lf: name | attribute where lf.qualified_name in ["typing.Literal", "typing_extensions.Literal"] }
         }
     }
@@ -133,7 +133,7 @@ emit s suppress comments("UP037") from "python/ruff/noqa-directives";
 match a: "ann-assign" {
     annotation: except call {
         contains outside(call) s: constant {
-            contains token string,
+            contains st: token string where st.matches = "['\x22]",
             not exists ancestor subscript { value: lf: name | attribute where lf.qualified_name in ["typing.Literal", "typing_extensions.Literal"] }
         }
     },

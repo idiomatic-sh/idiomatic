@@ -164,7 +164,9 @@ impl<I: Instruments> LexicalScopeService<I> {
             LookupHit::Found { symbol, .. } => self
                 .symbols
                 .get(symbol.0)
-                .map_or(AnchorSpan::Absent, |rec| AnchorSpan::Found(rec.primary_node)),
+                .map_or(AnchorSpan::Absent, |rec| {
+                    AnchorSpan::Found(rec.primary_node)
+                }),
             LookupHit::Absent => AnchorSpan::Absent,
         }
     }
@@ -172,9 +174,7 @@ impl<I: Instruments> LexicalScopeService<I> {
     /// Resolve the query value for a bound symbol property.
     fn query_symbol(&self, sym: &SymbolRecord, property: SyntaxProperty) -> SyntaxValue {
         match property {
-            SyntaxProperty::BindingId => {
-                SyntaxValue::Number(i64::from(sym.primary.start.0).into())
-            }
+            SyntaxProperty::BindingId => SyntaxValue::Number(i64::from(sym.primary.start.0).into()),
             SyntaxProperty::BindingKind => SyntaxValue::Text(sym.kind.0.into()),
             SyntaxProperty::BindingState => {
                 SyntaxValue::BindingState(if sym.additional.is_empty() {
@@ -321,13 +321,14 @@ impl<I: Instruments> LexicalScopeServicePort for LexicalScopeService<I> {
                 sym.writes.0 = sym.writes.0.saturating_add(1);
                 primary_node = sym.primary_node;
             }
-            let entry = self.occurrences.entry(spec.decl_span).insert_entry(
-                OccurrenceRecord {
+            let entry = self
+                .occurrences
+                .entry(spec.decl_span)
+                .insert_entry(OccurrenceRecord {
                     resolution: SymbolResolution::Symbol(sym_id),
                     access: BindingAccess::Declaration,
                     decl_node: AnchorSpan::Found(primary_node),
-                },
-            );
+                });
             debug_assert!(
                 entry.get().access == BindingAccess::Declaration,
                 "redeclaration occurrence must retain declaration access"
@@ -349,15 +350,19 @@ impl<I: Instruments> LexicalScopeServicePort for LexicalScopeService<I> {
         });
         if let Some(frame) = self.scopes.get_mut(target_scope.0) {
             let prev = frame.bindings.insert(key, sym_id);
-            debug_assert!(prev.is_none(), "primary binding must not overwrite existing key");
+            debug_assert!(
+                prev.is_none(),
+                "primary binding must not overwrite existing key"
+            );
         }
-        let entry = self.occurrences.entry(spec.decl_span).insert_entry(
-            OccurrenceRecord {
+        let entry = self
+            .occurrences
+            .entry(spec.decl_span)
+            .insert_entry(OccurrenceRecord {
                 resolution: SymbolResolution::Symbol(sym_id),
                 access: BindingAccess::Declaration,
                 decl_node: AnchorSpan::Found(spec.node_span),
-            },
-        );
+            });
         debug_assert!(
             entry.get().access == BindingAccess::Declaration,
             "primary occurrence must retain declaration access"
@@ -393,13 +398,14 @@ impl<I: Instruments> LexicalScopeServicePort for LexicalScopeService<I> {
                     BuiltinStatus::User => (SymbolResolution::Unbound, AnchorSpan::Absent),
                 },
             };
-        let entry = self.occurrences.entry(spec.span).insert_entry(
-            OccurrenceRecord {
+        let entry = self
+            .occurrences
+            .entry(spec.span)
+            .insert_entry(OccurrenceRecord {
                 resolution,
                 access: spec.access,
                 decl_node,
-            },
-        );
+            });
         debug_assert!(
             entry.get().resolution == resolution,
             "reference occurrence must retain resolved symbol"
@@ -408,42 +414,39 @@ impl<I: Instruments> LexicalScopeServicePort for LexicalScopeService<I> {
     }
 
     fn query(&self, span: ByteSpan, property: SyntaxProperty) -> SyntaxValue {
-        self.instruments.measure(
-            PointName::from(QUERY_POINT),
-            || {
-                if property == SyntaxProperty::ScopeId
-                    && let Some(&scope_id) = self.node_scopes.get(&span)
-                {
-                    return SyntaxValue::Number(i64::try_from(scope_id.0).unwrap_or(0).into());
-                }
-                let Some(&occ) = self.occurrences.get(&span) else {
-                    return SyntaxValue::Absent;
-                };
-                if property == SyntaxProperty::BindingAccess {
-                    return SyntaxValue::BindingAccess(occ.access);
-                }
-                match occ.resolution {
-                    SymbolResolution::Builtin => {
-                        if property == SyntaxProperty::BindingState {
-                            SyntaxValue::BindingState(BindingState::Builtin)
-                        } else {
-                            SyntaxValue::Absent
-                        }
+        self.instruments.measure(PointName::from(QUERY_POINT), || {
+            if property == SyntaxProperty::ScopeId
+                && let Some(&scope_id) = self.node_scopes.get(&span)
+            {
+                return SyntaxValue::Number(i64::try_from(scope_id.0).unwrap_or(0).into());
+            }
+            let Some(&occ) = self.occurrences.get(&span) else {
+                return SyntaxValue::Absent;
+            };
+            if property == SyntaxProperty::BindingAccess {
+                return SyntaxValue::BindingAccess(occ.access);
+            }
+            match occ.resolution {
+                SymbolResolution::Builtin => {
+                    if property == SyntaxProperty::BindingState {
+                        SyntaxValue::BindingState(BindingState::Builtin)
+                    } else {
+                        SyntaxValue::Absent
                     }
-                    SymbolResolution::Unbound => {
-                        if property == SyntaxProperty::BindingState {
-                            SyntaxValue::BindingState(BindingState::Unbound)
-                        } else {
-                            SyntaxValue::Absent
-                        }
-                    }
-                    SymbolResolution::Symbol(sym_id) => self
-                        .symbols
-                        .get(sym_id.0)
-                        .map_or(SyntaxValue::Absent, |sym| self.query_symbol(sym, property)),
                 }
-            },
-        )
+                SymbolResolution::Unbound => {
+                    if property == SyntaxProperty::BindingState {
+                        SyntaxValue::BindingState(BindingState::Unbound)
+                    } else {
+                        SyntaxValue::Absent
+                    }
+                }
+                SymbolResolution::Symbol(sym_id) => self
+                    .symbols
+                    .get(sym_id.0)
+                    .map_or(SyntaxValue::Absent, |sym| self.query_symbol(sym, property)),
+            }
+        })
     }
 
     fn semantic_anchor(&self, request: SemanticAnchorQuery) -> AnchorSpan {

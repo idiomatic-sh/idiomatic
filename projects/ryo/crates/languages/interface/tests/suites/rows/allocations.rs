@@ -15,9 +15,9 @@ use crate::subject::walk::concepts::numbered::interface::NumberedServicePort as 
 use crate::visit_fixture::Bound;
 use dhat::Profiler;
 use instrumentation::Off;
+use ryo_language::Demand;
 use ryo_language::connection::concepts::facts::interface::CatalogFillServicePort as _;
 use ryo_language::connection::concepts::typed_reader::interface::ConsumeServicePort;
-use ryo_language::Demand;
 use ryo_relations::catalog::types::Relation;
 use ryo_relations::cells::interface::CellsServicePort as _;
 use ryo_relations::cells::types::FileId;
@@ -96,8 +96,14 @@ impl<T: Tables, F: FactSource> ConsumeServicePort for Bound<'_, MeasuringConsume
         };
         let mut filler = receiver.store.write_filled(shape);
         let before = crate::blocks();
-        let ans =
-            F::Fill::from((&mut *facts, &mut filler)).fill(relation, &demand, file.fact_words);
+        let writer = F::Fill::from((&mut *facts, &mut filler));
+        let ans = match &demand {
+            Demand::Columns(columns) => writer.fill_columns(relation, columns, file.fact_words),
+            Demand::Exists => writer.fill_exists(relation, file.fact_words),
+            Demand::Key { column, key } => {
+                writer.fill_key(relation, *column, *key, file.fact_words)
+            }
+        };
         receiver.fill_blocks += crate::blocks() - before;
         match (receiver.mode, ans) {
             (MeasureMode::PartialFunction, FactAnswer::Partial(partial)) => {
@@ -185,7 +191,7 @@ fn measure_fill() {
     let (mut reader, mut store) = (numbered.open_typed(), store_table::open_worker(Off));
     let fn_shape = store.prepare(&crate::catalog::new(Relation::Function));
     let link_shape = store.prepare(&crate::catalog::new(Relation::TokenLink));
-    let mut symbols = Symbols::default();
+    let mut symbols = Symbols::empty();
     let source = ByteSlice::from(&b"fn_a fn_b fn_c"[..]);
     let mut consumer = MeasuringConsumer {
         store: &mut store,

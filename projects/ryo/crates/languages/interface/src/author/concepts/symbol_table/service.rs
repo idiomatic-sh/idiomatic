@@ -5,11 +5,11 @@ use super::types::{PlaceLookup, SymbolStorage, SymbolText, Symbols, SymbolsEngin
 use crate::author::types::ByteSlice;
 #[cfg(test)]
 use crate::author::types::Bytes;
+use crate::author::types::ValidatedSource;
 use crate::author::types::ValidationState;
 use ryo_table::table::types::CellWord;
 
 use hashbrown::HashTable;
-use hashbrown::hash_table::OccupiedEntry;
 use instrumentation::Instruments;
 use rustc_hash::FxHasher;
 
@@ -376,14 +376,18 @@ fn insert_name(
     engine.end.push(place.end);
     engine.hash.push(hash);
     let hashes = &engine.hash;
-    let _entry: OccupiedEntry<'_, Symbol> =
-        engine.index.insert_unique(u64::from(hash), symbol, |each| {
-            u64::from(
-                symbol_in(hashes, *each)
-                    .copied()
-                    .unwrap_or(TextHash::from(0_u64)),
-            )
-        });
+    let inserted = engine.index.insert_unique(u64::from(hash), symbol, |each| {
+        u64::from(
+            symbol_in(hashes, *each)
+                .copied()
+                .unwrap_or(TextHash::from(0_u64)),
+        )
+    });
+    debug_assert_eq!(
+        *inserted.get(),
+        symbol,
+        "inserted symbol table entry must match symbol handle"
+    );
     symbol
 }
 
@@ -512,12 +516,17 @@ impl From<CellWord> for NoteWord {
         Self(u64::from(word))
     }
 }
+/// Convert a validated source slice and span into `SymbolText` without recursive `From` dispatch.
+fn validated_symbol_text<'a>(validated: &ValidatedSource<'a>, span: ByteSpan) -> SymbolText<'a> {
+    SymbolText::from((validated, span))
+}
+
 impl<'a> From<(ByteSlice<'a>, Offset, Offset)> for SymbolText<'a> {
     fn from((source, start, end): (ByteSlice<'a>, Offset, Offset)) -> Self {
         if let ValidationState::Validated(validated) = source.1 {
-            return SymbolText::from((validated, ByteSpan { start, end }));
+            return validated_symbol_text(validated, ByteSpan { start, end });
         }
-        let source = <&[u8]>::from(source);
+        let source: &[u8] = source.into();
         let (Ok(from), Ok(to)) = (
             usize::try_from(u32::from(start)),
             usize::try_from(u32::from(end)),
@@ -525,7 +534,7 @@ impl<'a> From<(ByteSlice<'a>, Offset, Offset)> for SymbolText<'a> {
             return SymbolText::NoBytes;
         };
         match source.get(from..to).map(std::str::from_utf8) {
-            Some(Ok(spelling)) => SymbolText::Text(NameText::from(spelling)),
+            Some(Ok(spelling)) => SymbolText::Text(spelling.into()),
             Some(Err(_)) => SymbolText::NotUtf8,
             None => SymbolText::NoBytes,
         }
@@ -535,7 +544,7 @@ impl<'a> From<SymbolText<'a>> for NameText<'a> {
     fn from(source: SymbolText<'a>) -> Self {
         match source {
             SymbolText::Text(spelling) => spelling,
-            SymbolText::NoBytes | SymbolText::NotUtf8 => NameText::default(),
+            SymbolText::NoBytes | SymbolText::NotUtf8 => "".into(),
         }
     }
 }

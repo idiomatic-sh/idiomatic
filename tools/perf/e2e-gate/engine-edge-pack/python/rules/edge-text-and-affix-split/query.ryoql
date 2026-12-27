@@ -1,0 +1,8 @@
+match n: name where n.text in ["rare_exact_alpha", "rare_exact_beta", "rare_exact_gamma"];
+emit n;
+
+match n: name where n.text starts_with "rare_pfx_" and n.text ends_with "_sfx";
+emit n;
+
+match n: name where n.static_name matches "(?i)^rare_prefix_";
+emit n;

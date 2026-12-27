@@ -12,7 +12,7 @@ use instrumentation::{Instruments, PointName};
 
 impl From<&[CellWord]> for InlineKey {
     fn from(cells: &[CellWord]) -> Self {
-        let mut inline = [CellWord::default(); INLINE];
+        let mut inline = [CellWord::ZERO; INLINE];
         if let Some(prefix) = inline.get_mut(..cells.len())
             && let Ok(length) = u8::try_from(cells.len())
         {
@@ -57,8 +57,27 @@ impl Debug for InlineLength {
 
 impl From<GroupingPoint> for PointName {
     fn from(value: GroupingPoint) -> Self {
-        Self::from(<&'static str>::from(value))
+        let name: &'static str = value.into();
+        name.into()
     }
+}
+
+/// Whether two rows share identical key cells across all grouping columns.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum RowMatch {
+    /// Every key column cell matched.
+    Same,
+    /// At least one key column cell differed.
+    Distinct,
+}
+
+/// Tracks the immediately preceding kept row during deduplication without bare `Option`.
+#[derive(Clone, Copy)]
+enum PriorRow {
+    /// No row has been kept yet.
+    None,
+    /// Most recently kept row number.
+    Row(RowNumber),
 }
 
 /// Group rows by their ordered key cells while preserving the original order of the winners.
@@ -103,27 +122,18 @@ impl<I: Instruments> RowKeyServicePort for RowKeyService<I> {
                     (0..row_len).map(|row| RowNumber::from(u32::try_from(row).unwrap_or(u32::MAX))),
                 );
                 order.0.sort_unstable_by(|&left_row, &right_row| {
-                    for col in columns.clone() {
-                        match cell(col.clone(), left_row).cmp(&cell(col, right_row)) {
-                            Ordering::Equal => {}
-                            Ordering::Less => return Ordering::Less,
-                            Ordering::Greater => return Ordering::Greater,
-                        }
-                    }
-                    left_row.cmp(&right_row)
+                    compare_rows(&columns, left_row, right_row)
                 });
-                let mut prev: Option<RowNumber> = None;
+                let mut prev = PriorRow::None;
 
                 for &row in &order.0 {
-                    let same = prev.is_some_and(|prior| {
-                        columns
-                            .clone()
-                            .all(|col| cell(col.clone(), prior) == cell(col, row))
-                    });
-                    if !same {
-                        kept.0.push(row);
-                        prev = Some(row);
+                    if let PriorRow::Row(prior) = prev
+                        && same_key(&columns, prior, row) == RowMatch::Same
+                    {
+                        continue;
                     }
+                    kept.0.push(row);
+                    prev = PriorRow::Row(row);
                 }
 
                 kept.0.sort_unstable();
@@ -132,10 +142,48 @@ impl<I: Instruments> RowKeyServicePort for RowKeyService<I> {
     }
 }
 
+/// Compare two rows across all key columns, breaking ties by source row number.
+fn compare_rows<C, W>(columns: &C, left_row: RowNumber, right_row: RowNumber) -> Ordering
+where
+    C: ExactSizeIterator<Item = W> + Clone,
+    W: Iterator<Item = CellWord> + Clone,
+{
+    for col in columns.clone() {
+        match cell_pair(&col, left_row, right_row) {
+            Ordering::Equal => {}
+            Ordering::Less => return Ordering::Less,
+            Ordering::Greater => return Ordering::Greater,
+        }
+    }
+    left_row.cmp(&right_row)
+}
+
+/// Report whether two rows carry identical cells across all key columns.
+fn same_key<C, W>(columns: &C, prior: RowNumber, row: RowNumber) -> RowMatch
+where
+    C: ExactSizeIterator<Item = W> + Clone,
+    W: Iterator<Item = CellWord> + Clone,
+{
+    for col in columns.clone() {
+        if cell_pair(&col, prior, row) != Ordering::Equal {
+            return RowMatch::Distinct;
+        }
+    }
+    RowMatch::Same
+}
+
+/// Compare two source rows within one column cursor.
+fn cell_pair<W>(col: &W, left_row: RowNumber, right_row: RowNumber) -> Ordering
+where
+    W: Iterator<Item = CellWord> + Clone,
+{
+    cell(col.clone(), left_row).cmp(&cell(col.clone(), right_row))
+}
+
 /// Read one source row from the column's cursor.
-fn cell(mut words: impl Iterator<Item = CellWord>, row: RowNumber) -> Option<CellWord> {
+fn cell(mut words: impl Iterator<Item = CellWord>, row: RowNumber) -> CellWord {
     let index = usize::from(Half::from(u32::from(row)));
     let word = words.nth(index);
     assert!(word.is_some(), "each column must cover the requested rows");
-    word
+    word.unwrap_or(CellWord::ZERO)
 }

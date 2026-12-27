@@ -132,7 +132,7 @@ pub struct FlowMemberFact {
 }
 
 /// Per-file control-flow graphs retained inside `Elements` and cleared between files.
-#[derive(Debug, Default)]
+#[derive(Debug)]
 pub(crate) struct FlowGraph {
     /// Basic blocks indexed by `BlockNumber`.
     pub blocks: Vec<FlowBlockFact>,
@@ -142,4 +142,16 @@ pub(crate) struct FlowGraph {
     pub steps: Vec<FlowStepFact>,
     /// Element-to-block memberships in recording order.
     pub members: Vec<FlowMemberFact>,
+}
+
+impl FlowGraph {
+    /// Create an empty control-flow graph.
+    pub(crate) const fn empty() -> Self {
+        Self {
+            blocks: Vec::new(),
+            edges: Vec::new(),
+            steps: Vec::new(),
+            members: Vec::new(),
+        }
+    }
 }

@@ -1,6 +1,6 @@
 pattern groupby_for = lp: for {
-    iter: call { func: gf: name | attribute where gf.qualified_name = "itertools.groupby" },
-    target: tuple { count(elts: _) = 2, elts: g: name }
+    iter: it: call { func: gf: name | attribute where gf.qualified_name = "itertools.groupby" },
+    target: tuple { count(elts: _) = 2, last elts: g: name }
 };
 
 pattern obs_builtin = hf: name where hf.qualified_name in [
@@ -14,56 +14,88 @@ pattern multi_gen = comprehension {
 };
 
 match @groupby_for {
-    body: _ {
-        contains outside("function-def" | "async-function-def" | lambda) r1: name {
+    has s: except module | call | tuple {
+        contains outside("function-def" | "async-function-def" | lambda) r2: name,
+        exists contains outside("function-def" | "async-function-def" | lambda) r1: name {
             not exists parent assign { value: name },
             not exists parent element "call-arguments" { parent call { func: @obs_builtin } }
-        },
-        contains outside("function-def" | "async-function-def" | lambda) r2: name
+        } where r1.binding_id = g.binding_id and r1.binding_access = "read" and r1.start < r2.start
     }
 } where g.field_index = 1
-  and r1.binding_id = g.binding_id and r2.binding_id = g.binding_id
-  and r1.binding_access = "read" and r2.binding_access = "read"
-  and r1.start < r2.start;
+  and s.start > it.end
+  and r2.binding_id = g.binding_id
+  and r2.binding_access = "read";
 emit r2 suppress comments("B031") from "python/ruff/noqa-directives";
 
 match @groupby_for {
-    body: s1: _ {
+    has s: "function-def" | "async-function-def" {
+        contains outside("function-def" | "async-function-def") r2: name,
+        exists contains outside("function-def" | "async-function-def" | lambda) r1: name {
+            not exists parent assign { value: name },
+            not exists parent element "call-arguments" { parent call { func: @obs_builtin } }
+        } where r1.binding_id = g.binding_id and r1.binding_access = "read" and r1.start < r2.start
+    }
+} where g.field_index = 1
+  and s.start > it.end
+  and r2.binding_id = g.binding_id
+  and r2.binding_access = "read";
+emit r2 suppress comments("B031") from "python/ruff/noqa-directives";
+
+match @groupby_for {
+    has s2: except module | call | tuple {
+        contains outside("function-def" | "async-function-def" | lambda | "generator-exp") r2: name
+    },
+    exists body: s1: _ {
         contains outside("function-def" | "async-function-def" | lambda | "generator-exp") r1: name {
             not exists parent assign { value: name },
             not exists ancestor if { body: continue | break | return },
             not exists ancestor element "elif-else-clause" { body: continue | break | return },
             not exists parent element "call-arguments" { parent call { func: @obs_builtin } }
-        }
-    },
-    body: s2: _ {
-        contains outside("function-def" | "async-function-def" | lambda | "generator-exp") r2: name
-    }
+        } where r1.binding_id = g.binding_id and r1.binding_access = "read"
+    } where s1.start < s2.start
 } where g.field_index = 1
-  and r1.binding_id = g.binding_id and r2.binding_id = g.binding_id
-  and r1.binding_access = "read" and r2.binding_access = "read"
-  and s1.start < s2.start;
+  and s2.start > it.end
+  and r2.binding_id = g.binding_id
+  and r2.binding_access = "read";
 emit r2 suppress comments("B031") from "python/ruff/noqa-directives";
 
 match @groupby_for {
-    body: s1: if {
+    has s2: "function-def" | "async-function-def" {
+        contains outside("function-def" | "async-function-def") r2: name
+    },
+    exists body: s1: _ {
+        contains outside("function-def" | "async-function-def" | lambda | "generator-exp") r1: name {
+            not exists parent assign { value: name },
+            not exists ancestor if { body: continue | break | return },
+            not exists ancestor element "elif-else-clause" { body: continue | break | return },
+            not exists parent element "call-arguments" { parent call { func: @obs_builtin } }
+        } where r1.binding_id = g.binding_id and r1.binding_access = "read"
+    } where s1.start < s2.start
+} where g.field_index = 1
+  and s2.start > it.end
+  and r2.binding_id = g.binding_id
+  and r2.binding_access = "read";
+emit r2 suppress comments("B031") from "python/ruff/noqa-directives";
+
+match @groupby_for {
+    has s2: except module | call | tuple {
+        contains outside("function-def" | "async-function-def" | lambda | "generator-exp") r2: name
+    },
+    exists body: s1: if {
         orelse: element "elif-else-clause" {
             not exists body: continue | break | return,
             body: _ {
                 contains outside("function-def" | "async-function-def" | lambda | "generator-exp") r1: name {
                     not exists parent assign { value: name },
                     not exists parent element "call-arguments" { parent call { func: @obs_builtin } }
-                }
+                } where r1.binding_id = g.binding_id and r1.binding_access = "read"
             }
         }
-    },
-    body: s2: _ {
-        contains outside("function-def" | "async-function-def" | lambda | "generator-exp") r2: name
-    }
+    } where s1.start < s2.start
 } where g.field_index = 1
-  and r1.binding_id = g.binding_id and r2.binding_id = g.binding_id
-  and r1.binding_access = "read" and r2.binding_access = "read"
-  and s1.start < s2.start;
+  and s2.start > it.end
+  and r2.binding_id = g.binding_id
+  and r2.binding_access = "read";
 emit r2 suppress comments("B031") from "python/ruff/noqa-directives";
 
 match @groupby_for {
@@ -79,7 +111,7 @@ emit r suppress comments("B031") from "python/ruff/noqa-directives";
 match @groupby_for {
     body: _ {
         contains outside("function-def" | "async-function-def" | lambda) "list-comp" | "set-comp" | "dict-comp" | "generator-exp" {
-            generators: g1: @multi_gen,
+            first generators: g1: @multi_gen,
             generators: g2: comprehension { iter: r: name }
         }
     }
@@ -89,7 +121,7 @@ emit r suppress comments("B031") from "python/ruff/noqa-directives";
 match @groupby_for {
     body: _ {
         contains outside("function-def" | "async-function-def" | lambda) "list-comp" | "set-comp" | "dict-comp" | "generator-exp" {
-            generators: g1: @multi_gen,
+            first generators: g1: @multi_gen,
             generators: g2: comprehension { iter: _ { contains outside("function-def" | "async-function-def" | lambda) r: name } }
         }
     }
@@ -99,7 +131,7 @@ emit r suppress comments("B031") from "python/ruff/noqa-directives";
 match @groupby_for {
     body: _ {
         contains outside("function-def" | "async-function-def" | lambda) "list-comp" | "set-comp" | "dict-comp" | "generator-exp" {
-            generators: g1: @multi_gen,
+            first generators: g1: @multi_gen,
             generators: g2: comprehension { ifs: _ { contains outside("function-def" | "async-function-def" | lambda) r: name } }
         }
     }
@@ -135,52 +167,54 @@ exclude r;
 match r: name { parent assign { value: name } };
 exclude r;
 
-match "if-exp" { body: _ { contains r1: name }, orelse: _ { contains r2: name } }
-where r1.binding_id = r2.binding_id;
+match "if-exp" {
+    orelse: _ { contains r2: name },
+    exists body: _ { contains r1: name where r1.binding_id = r2.binding_id }
+};
 exclude r2;
 
 match blk: for | "async-for" | if | "match-case" | while | with | "async-with" | try | "except-handler" | "function-def" | "async-function-def" {
     body: st_if: if {
-        body: _ { contains r1: name where r1.binding_access = "read" },
         orelse: el: element "elif-else-clause" {
             first body: _ { contains r2: name },
             not exists contains earlier_r: name where earlier_r.binding_id = r2.binding_id and earlier_r.start < r2.start
-        }
+        },
+        exists body: _ { contains r1: name where r1.binding_access = "read" and r1.binding_id = r2.binding_id }
     },
     not exists body: s0: _ {
         contains pr: name where pr.binding_id = r2.binding_id
     } where s0.start < st_if.start
-} where r1.binding_id = r2.binding_id;
+};
 exclude r2;
 
 match blk: for | "async-for" | if | "match-case" | while | with | "async-with" | try | "except-handler" | "function-def" | "async-function-def" {
     body: st_m: match {
-        cases: mc1: "match-case" { contains r1: name where r1.binding_access = "read" },
         cases: mc2: "match-case" {
             first body: _ { contains r2: name },
             not exists contains earlier_r: name where earlier_r.binding_id = r2.binding_id and earlier_r.start < r2.start
-        }
+        },
+        exists cases: mc1: "match-case" { contains r1: name where r1.binding_access = "read" and r1.binding_id = r2.binding_id } where mc1.start < mc2.start
     },
     not exists body: s0: _ {
         contains pr: name where pr.binding_id = r2.binding_id
     } where s0.start < st_m.start
-} where mc1.field_index < mc2.field_index and r1.binding_id = r2.binding_id;
+};
 exclude r2;
 
 match if {
     orelse: element "elif-else-clause" {
         body: st_m: match {
-            cases: mc1: "match-case" { contains r1: name where r1.binding_access = "read" },
             cases: mc2: "match-case" {
                 first body: _ { contains r2: name },
                 not exists contains earlier_r: name where earlier_r.binding_id = r2.binding_id and earlier_r.start < r2.start
-            }
+            },
+            exists cases: mc1: "match-case" { contains r1: name where r1.binding_access = "read" and r1.binding_id = r2.binding_id } where mc1.start < mc2.start
         },
         not exists body: s0: _ {
             contains pr: name where pr.binding_id = r2.binding_id
         } where s0.start < st_m.start
     }
-} where mc1.field_index < mc2.field_index and r1.binding_id = r2.binding_id;
+};
 exclude r2;
 
 match for {

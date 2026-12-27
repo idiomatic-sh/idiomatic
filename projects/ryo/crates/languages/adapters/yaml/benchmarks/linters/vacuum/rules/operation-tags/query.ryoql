@@ -1,4 +1,17 @@
 match op: "block-mapping-pair" | "flow-pair" {
+    parent "block-mapping" | "flow-mapping" {
+        parent "block-node" | "flow-node" {
+            parent "block-mapping-pair" | "flow-pair" {
+                parent "block-mapping" | "flow-mapping" {
+                    parent "block-node" | "flow-node" {
+                        parent paths_p: "block-mapping-pair" | "flow-pair" {
+                            parent "block-mapping" | "flow-mapping" { parent "block-node" | "flow-node" { parent "document" } }
+                        } where paths_p.static_name = "paths"
+                    }
+                }
+            }
+        }
+    },
     key: k: "flow-node" | "block-node",
     value: "block-node" | "flow-node" {
         has "block-mapping" | "flow-mapping" {
@@ -18,5 +31,5 @@ match op: "block-mapping-pair" | "flow-pair" {
             } where tm2.static_name = "tags"
         }
     }
-} where op.qualified_name matches "^/paths/[^/]+/(get|put|post|delete|options|head|patch|trace)$";
+} where op.static_name in ["get", "put", "post", "delete", "options", "head", "patch", "trace"];
 emit k;

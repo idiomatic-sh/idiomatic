@@ -13,12 +13,15 @@ use crate::direct_match::concepts::token_roots::factory as token_roots_factory;
 use crate::direct_match::concepts::trie_dispatch::factory as trie_dispatch_factory;
 use crate::direct_match::schema::{FileContext, SourceBytes};
 use instrumentation::Off;
+use ryo_language::Flag;
 use ryo_language::author::types::ByteSlice;
 use ryo_language::walk::concepts::policy::interface::PolicyServicePort;
 use ryo_language::walk::concepts::syntax_stream::schema::{
     Disposition, ScopedAnnotation, SuppressionRequest,
 };
-use ryo_language::Flag;
+use ryo_language::walk::concepts::syntax_tree_provider::interface::{
+    MultiValuedFields, ProviderCapabilities, RawNameNormalization, SyntaxPropertyMask,
+};
 
 struct QuietPolicy;
 
@@ -43,7 +46,18 @@ impl PolicyServicePort for QuietPolicy {
 /// Shared contract proof exercised by unit and suite tests.
 fn check(subject: &mut impl WalkRunnerServicePort) {
     let compiler = compiler_factory::new(Off);
-    let program = compiler.compile(&[], &[]).expect("compile empty pack");
+    let program = compiler
+        .compile_with_capabilities(
+            &[],
+            ProviderCapabilities {
+                supported_properties: SyntaxPropertyMask::ALL,
+                token_properties: SyntaxPropertyMask::ALL,
+                static_name_raw_bytes: RawNameNormalization::Normalized,
+                multi_valued_fields: MultiValuedFields::EMPTY,
+            },
+            &[],
+        )
+        .expect("compile empty pack");
     let admitted = subject.screen_file(&program, FileContext::from("empty.rs"), SourceBytes(b""));
     assert_eq!(admitted, Flag::Lowered);
     let flags = subject.file_flags();

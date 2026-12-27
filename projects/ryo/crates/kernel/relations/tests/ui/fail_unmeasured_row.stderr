@@ -7,12 +7,12 @@ error[E0277]: the trait bound `[CellWord; 5]: From<SyntaxChildRow>` is not satis
   = help: the following other types implement trait `From<T>`:
             `&[u8]` implements `From<&winnow::BStr>`
             `&[u8]` implements `From<&winnow::Bytes>`
+            `&[u8]` implements `From<ryo_symbols::lookup::types::TextBytes<'_>>`
             `&[u8]` implements `From<ryo_tree::locate::types::PlaceBytes<'_>>`
             `[CellWord; 1]` implements `From<CatalogMembership<AnalyzedSourceRow>>`
             `[CellWord; 1]` implements `From<CatalogMembership<FilesystemFileRow>>`
             `[T; 1]` implements `From<(T,)>`
             `[T; 1]` implements `From<generic_array::GenericArray<T, typenum::UInt<typenum::UTerm, typenum::B1>>>`
-            `[CellWord; 2]` implements `From<CatalogMembership<FilePackageRow>>`
           and $N others
   = note: required for `SyntaxChildRow` to implement `Into<[CellWord; 5]>`
 

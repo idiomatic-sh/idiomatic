@@ -1,0 +1,132 @@
+description = "Forbid `std::collections::{HashMap, HashSet}` imports, uses, and type paths in production Rust."
+why = "`std::collections::{HashMap, HashSet}` defaults to cryptographically keyed SipHash-1-3, adding substantial hashing overhead on integer, symbol, and AST-node keys that do not face hash-flooding untrusted input. Use `rustc_hash::{FxHashMap, FxHashSet}` for fast non-cryptographic hashing, or `BTreeMap`/`BTreeSet` when deterministic iteration order is required. Skips `#[cfg(test)]`/`#[test]`/`#[bench]` scopes."
+
+query = '''
+let tree = project(from="syntax-tree", columns=["id", "kind", "text", "file", "span"]);
+
+let bad-imports = select occurrence as id, file, span, target as path from "static-import" where glob_any(target, "{std::collections::HashMap,::std::collections::HashMap,std::collections::HashSet,::std::collections::HashSet,std::collections::hash_map::HashMap,::std::collections::hash_map::HashMap,std::collections::hash_set::HashSet,::std::collections::hash_set::HashSet}");
+
+let refs = replace(from="reference", text="target", pattern="r#", replacement="", output="path");
+let std-hash-refs = select occurrence as id, file, span, path from refs where glob_any(path, "{std::collections::HashMap,::std::collections::HashMap,std::collections::HashSet,::std::collections::HashSet,std::collections::HashMap::*,::std::collections::HashMap::*,std::collections::HashSet::*,::std::collections::HashSet::*,std::collections::hash_map::HashMap,::std::collections::hash_map::HashMap,std::collections::hash_set::HashSet,::std::collections::hash_set::HashSet,std::collections::hash_map::HashMap::*,::std::collections::hash_map::HashMap::*,std::collections::hash_set::HashSet::*,::std::collections::hash_set::HashSet::*}");
+let uses = select id from tree where kind = "use";
+let refs-in-use = axis(from=std-hash-refs, relation="syntax-child", direction=nearest-ancestor, domain=uses);
+let bad-refs = antijoin(left=std-hash-refs, right=refs-in-use, left-on=["id"], right-on=["id"]);
+
+let candidates = union(left=bad-imports, right=bad-refs);
+
+let cfg-metas = select id from tree where kind = "cfg-meta";
+let attributes = select l.id as id, r.parent as attribute from cfg-metas as l join "syntax-child" as r on l.id = r.child;
+let metas = select l.id as id, r.parent as owner from attributes as l join "syntax-child" as r on l.attribute = r.child;
+let cfg-parts = select id, kind from tree where kind = "cfg-composite" or kind = "cfg-atom";
+let cfg-edges = select l.id as id, l.kind as kind, r.child as child from cfg-parts as l join "syntax-child" as r on l.id = r.parent;
+let cfg-terms = select l.id as id, l.kind as kind, r.text as word from cfg-edges as l join tree as r on l.child = r.id;
+let cfg-tests = select id from cfg-terms where kind = "cfg-atom" and word = "test";
+let cfg-not = select id from cfg-terms where kind = "cfg-composite" and word = "not";
+let cfg-any = select id from cfg-terms where kind = "cfg-composite" and word = "any";
+let cfg-args = select l.id as id, r.id as arg from cfg-edges as l join cfg-parts as r on l.child = r.id;
+let cfg-many = select l.id as id from cfg-args as l join cfg-args as r on l.id = r.id where l.arg != r.arg;
+let cfg-choice = select l.id as id from cfg-any as l join cfg-many as r on l.id = r.id;
+let cfg-optional = union(left=cfg-not, right=cfg-choice);
+let cfg-all = select id from cfg-terms where kind = "cfg-composite" and word = "all";
+let conjunctions = select a.arg as src, a.id as dst from cfg-args as a join cfg-all as c on a.id = c.id;
+let ancestors = closure(edges=conjunctions, source="src", destination="dst");
+let required-all = select a.dst as id from ancestors as a join cfg-tests as t on a.src = t.id;
+let required = union(left=cfg-tests, right=required-all);
+let branches = select a.id as id, a.arg as arg from cfg-args as a join cfg-choice as c on a.id = c.id;
+let optional-branches = antijoin(left=branches, right=required, left-on=["arg"], right-on=["id"]);
+let guaranteed = antijoin(left=cfg-choice, right=optional-branches, left-on=["id"], right-on=["id"]);
+let proofs = union(left=cfg-tests, right=guaranteed);
+let optional-tests = axis(from=cfg-optional, relation="syntax-child", direction=descendant, domain=proofs);
+let mandatory-tests = antijoin(left=proofs, right=optional-tests, left-on=["id"], right-on=["related"]);
+let cfg-roots = select id from metas;
+let cfg-gated = axis(from=cfg-roots, relation="syntax-child", direction=descendant, domain=mandatory-tests);
+let test-only = select l.owner as id from metas as l join cfg-gated as r on l.id = r.id;
+let test-paths = select id from "attribute-path" where glob_any(name, "{test,bench,*::test}");
+let test-meta = select e.parent as id from test-paths as p join "syntax-child" as e on p.id = e.child;
+let attrs = select e.parent as id from test-meta as m join "syntax-child" as e on m.id = e.child;
+let marked = select e.parent as id from attrs as a join "syntax-child" as e on a.id = e.child where e.field = "attrs";
+let tests = union(left=test-only, right=marked);
+let in-test = axis(from=candidates, relation="syntax-child", direction=nearest-ancestor, domain=tests);
+let found = antijoin(left=candidates, right=in-test, left-on=["id"], right-on=["id"]);
+emit found subject file key(span);
+'''
+
+[diagnostic]
+primary = "span"
+message = "Avoid `{path}` (SipHash-1-3 overhead) in production Rust"
+help = "Replace with `rustc_hash::{FxHashMap, FxHashSet}` for fast non-cryptographic hashing, or `std::collections::{BTreeMap, BTreeSet}` when deterministic ordering is required."
+
+[given]
+include = ["**/*.rs"]
+
+[[scenarios]]
+id = "std-hashmap-and-hashset-imports-rejected"
+scenario = "Importing `std::collections::HashMap` or `std::collections::HashSet` (directly, grouped, or aliased) is flagged."
+given.files.'src/lib.rs' = '''
+use std::collections::{HashMap, HashSet};
+use std::collections::hash_map::HashMap as StdMap;
+
+pub fn build() -> (HashMap<u32, u32>, HashSet<u32>, StdMap<u32, u32>) {
+    (HashMap::new(), HashSet::new(), StdMap::new())
+}
+'''
+then.findings = [
+  { path = "src/lib.rs", line = 1 },
+  { path = "src/lib.rs", line = 1 },
+  { path = "src/lib.rs", line = 2 },
+]
+
+[[scenarios]]
+id = "qualified-std-hashmap-type-and-call-paths-rejected"
+scenario = "Writing `std::collections::HashMap` or `std::collections::HashSet` directly in types or expressions is flagged."
+given.files.'src/lib.rs' = '''
+pub struct Index {
+    pub seen: std::collections::HashSet<u32>,
+}
+
+pub fn empty_map() -> std::collections::HashMap<u32, usize> {
+    std::collections::HashMap::new()
+}
+'''
+then.findings = [
+  { path = "src/lib.rs", line = 2 },
+  { path = "src/lib.rs", line = 5 },
+  { path = "src/lib.rs", line = 6 },
+]
+
+[[scenarios]]
+id = "fxhashmap-and-btreemap-pass"
+scenario = "Using `rustc_hash::{FxHashMap, FxHashSet}` and `std::collections::{BTreeMap, BTreeSet, VecDeque}` passes."
+given.files.'src/lib.rs' = '''
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
+
+mod rustc_hash {
+    pub struct FxHashMap<K, V>(std::marker::PhantomData<(K, V)>);
+    pub struct FxHashSet<K>(std::marker::PhantomData<K>);
+}
+use rustc_hash::{FxHashMap, FxHashSet};
+
+pub struct Store {
+    pub ordered: BTreeMap<u32, u32>,
+    pub unique: BTreeSet<u32>,
+    pub queue: VecDeque<u32>,
+    pub fast_map: FxHashMap<u32, u32>,
+    pub fast_set: FxHashSet<u32>,
+}
+'''
+
+[[scenarios]]
+id = "test-scoped-std-hashmap-passes"
+scenario = "`std::collections::{HashMap, HashSet}` inside `#[cfg(test)]` modules passes."
+given.files.'src/lib.rs' = '''
+#[cfg(test)]
+mod tests {
+    use std::collections::{HashMap, HashSet};
+
+    #[test]
+    fn check() {
+        let _m: HashMap<u32, u32> = HashMap::new();
+        let _s: HashSet<u32> = HashSet::new();
+    }
+}
+'''

@@ -1,10 +1,13 @@
-match m: member {
-    name: k: string,
-    value: object {
-        not exists has d: member {
-            value: s: string where s.string_decoded != ""
-        } where d.static_name = "description"
+match "json-text" {
+    has object {
+        has m: member {
+            name: k: string,
+            value: object {
+                not exists has d: member {
+                    value: s: string where s.static_name != ""
+                } where d.static_name = "description"
+            }
+        } where m.static_name = "info"
     }
-} where m.static_name = "info"
-  and m.qualified_name matches "^/info$";
+};
 emit k;

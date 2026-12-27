@@ -6,10 +6,11 @@ use crate::connection::concepts::fillers::interface::FillersServicePort;
 use crate::connection::errors::WalkError;
 use crate::connection::types::{FactAnswer, FileCompleteness, FillCompleteness, NamedRequest};
 use instrumentation::Instruments;
-use ryo_relations::rows::types::{Demand, RenderOutcome, RenderRequest, TextCarriage};
 use ryo_relations::catalog::types::Relation;
+use ryo_relations::rows::types::{ColumnSet, RenderOutcome, RenderRequest, TextCarriage};
 use ryo_symbols::intern::types::Dictionary;
-use ryo_table::table::types::ByteSpan;
+use ryo_table::table::schema::ColumnNumber;
+use ryo_table::table::types::{ByteSpan, CellWord};
 use ryo_table::table_fill::interface::TableFillServicePort as TableFill;
 use ryo_tree::tree_read::types::FileColumns;
 use ryo_tree::tree_read::types::KindBits;
@@ -89,8 +90,23 @@ pub trait FileFactsServicePort {
 
 /// Fill a single selected table.
 pub trait CatalogFillServicePort {
-    /// Answer the requested relation, preserving partial evidence.
-    fn fill(self, relation: Relation, demand: &Demand, words: &mut Dictionary) -> FactAnswer;
+    /// Answer the requested relation for a selected column set, preserving partial evidence.
+    fn fill_columns(
+        self,
+        relation: Relation,
+        columns: &ColumnSet,
+        words: &mut Dictionary,
+    ) -> FactAnswer;
+    /// Answer whether any row exists for the requested relation, preserving partial evidence.
+    fn fill_exists(self, relation: Relation, words: &mut Dictionary) -> FactAnswer;
+    /// Answer the requested relation for one equality key, preserving partial evidence.
+    fn fill_key(
+        self,
+        relation: Relation,
+        column: ColumnNumber,
+        key: CellWord,
+        words: &mut Dictionary,
+    ) -> FactAnswer;
 }
 
 /// Batch answers for a language's named schemas.

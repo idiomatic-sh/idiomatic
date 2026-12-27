@@ -1,0 +1,134 @@
+description = "Forbid `.chars().nth(...)`, `.chars().count()`, `.chars().last()`, and `.chars().skip(...)` in production Rust."
+why = "Calling `.chars().nth(i)`, `.chars().count()`, `.chars().last()`, or `.chars().skip(n)` decodes UTF-8 code points linearly from the start of the string on every call (O(N)), turning indexed or repeated calls into O(N²) scans. Use O(1) byte indexing via `.as_bytes()` when working with ASCII/UTF-8 byte offsets, or traverse once with `.char_indices()` / `.chars().next_back()`. Skips `#[cfg(test)]`/`#[test]`/`#[bench]` scopes."
+
+query = '''
+let tree = project(from="syntax-tree", columns=["id", "kind", "text", "file", "span"]);
+let idents = select id, text, file, span from tree where kind = "ident";
+let name-edges = select parent, child from "syntax-child" where field = "name-ref";
+let ref-tokens = select e.parent as owner, r.child as token from name-edges as e join "syntax-child" as r on e.child = r.parent;
+let raw-named = select r.owner as owner, t.file as file, t.span as span, t.text as spelling from ref-tokens as r join idents as t on r.token = t.id;
+let named = replace(from=raw-named, text="spelling", pattern="^r#", replacement="", output="method");
+let method-calls = select id from tree where kind = "method-call-expr";
+let all-calls = select n.owner as id, n.file as file, n.span as span, n.method as method from named as n join method-calls as m on n.owner = m.id;
+
+let arg-lists = select parent as call, child as list from "syntax-child" where field = "arg-list";
+let with-args = select l.call as id from arg-lists as l join "syntax-child" as a on l.list = a.parent where a.field = "args";
+
+let chars-all = select id from all-calls where method = "chars";
+let bare-chars = antijoin(left=chars-all, right=with-args, left-on=["id"], right-on=["id"]);
+
+let scan-calls = select id, file, span, method from all-calls where glob_any(method, "{nth,count,last,skip}");
+let scan-recvs = select s.id as id, s.file as file, s.span as span, s.method as method, e.child as recv from scan-calls as s join "syntax-child" as e on s.id = e.parent where e.field = "receiver";
+let candidates = select r.id as id, r.file as file, r.span as span, r.method as method from scan-recvs as r join bare-chars as c on r.recv = c.id;
+
+let cfg-metas = select id from tree where kind = "cfg-meta";
+let attributes = select l.id as id, r.parent as attribute from cfg-metas as l join "syntax-child" as r on l.id = r.child;
+let metas = select l.id as id, r.parent as owner from attributes as l join "syntax-child" as r on l.attribute = r.child;
+let cfg-parts = select id, kind from tree where kind = "cfg-composite" or kind = "cfg-atom";
+let cfg-edges = select l.id as id, l.kind as kind, r.child as child from cfg-parts as l join "syntax-child" as r on l.id = r.parent;
+let cfg-terms = select l.id as id, l.kind as kind, r.text as word from cfg-edges as l join tree as r on l.child = r.id;
+let cfg-tests = select id from cfg-terms where kind = "cfg-atom" and word = "test";
+let cfg-not = select id from cfg-terms where kind = "cfg-composite" and word = "not";
+let cfg-any = select id from cfg-terms where kind = "cfg-composite" and word = "any";
+let cfg-args = select l.id as id, r.id as arg from cfg-edges as l join cfg-parts as r on l.child = r.id;
+let cfg-many = select l.id as id from cfg-args as l join cfg-args as r on l.id = r.id where l.arg != r.arg;
+let cfg-choice = select l.id as id from cfg-any as l join cfg-many as r on l.id = r.id;
+let cfg-optional = union(left=cfg-not, right=cfg-choice);
+let cfg-all = select id from cfg-terms where kind = "cfg-composite" and word = "all";
+let conjunctions = select a.arg as src, a.id as dst from cfg-args as a join cfg-all as c on a.id = c.id;
+let ancestors = closure(edges=conjunctions, source="src", destination="dst");
+let required-all = select a.dst as id from ancestors as a join cfg-tests as t on a.src = t.id;
+let required = union(left=cfg-tests, right=required-all);
+let branches = select a.id as id, a.arg as arg from cfg-args as a join cfg-choice as c on a.id = c.id;
+let optional-branches = antijoin(left=branches, right=required, left-on=["arg"], right-on=["id"]);
+let guaranteed = antijoin(left=cfg-choice, right=optional-branches, left-on=["id"], right-on=["id"]);
+let proofs = union(left=cfg-tests, right=guaranteed);
+let optional-tests = axis(from=cfg-optional, relation="syntax-child", direction=descendant, domain=proofs);
+let mandatory-tests = antijoin(left=proofs, right=optional-tests, left-on=["id"], right-on=["related"]);
+let cfg-roots = select id from metas;
+let cfg-gated = axis(from=cfg-roots, relation="syntax-child", direction=descendant, domain=mandatory-tests);
+let test-only = select l.owner as id from metas as l join cfg-gated as r on l.id = r.id;
+let test-paths = select id from "attribute-path" where glob_any(name, "{test,bench,*::test}");
+let test-meta = select e.parent as id from test-paths as p join "syntax-child" as e on p.id = e.child;
+let attrs = select e.parent as id from test-meta as m join "syntax-child" as e on m.id = e.child;
+let marked = select e.parent as id from attrs as a join "syntax-child" as e on a.id = e.child where e.field = "attrs";
+let tests = union(left=test-only, right=marked);
+let in-test = axis(from=candidates, relation="syntax-child", direction=nearest-ancestor, domain=tests);
+let found = antijoin(left=candidates, right=in-test, left-on=["id"], right-on=["id"]);
+emit found subject file key(span);
+'''
+
+[diagnostic]
+primary = "span"
+message = "O(N) UTF-8 rescan via `.chars().{method}(...)`"
+help = "Use byte indexing (`as_bytes()`) for ASCII/byte-offset operations, `.chars().next_back()` for the trailing char, or a single-pass `.char_indices()` traversal."
+
+[given]
+include = ["**/*.rs"]
+
+[[scenarios]]
+id = "chars-nth-count-last-skip-rejected"
+scenario = "Calling `.chars().nth(...)`, `.chars().count()`, `.chars().last()`, or `.chars().skip(...)` is flagged."
+given.files.'src/lib.rs' = '''
+pub fn inspect(s: &str) -> (Option<char>, usize, Option<char>, Option<char>) {
+    let a = s.chars().nth(3);
+    let b = s.chars().count();
+    let c = s.chars().last();
+    let d = s.chars().skip(2).next();
+    (a, b, c, d)
+}
+'''
+then.findings = [
+  { path = "src/lib.rs", line = 2 },
+  { path = "src/lib.rs", line = 3 },
+  { path = "src/lib.rs", line = 4 },
+  { path = "src/lib.rs", line = 5 },
+]
+
+[[scenarios]]
+id = "chars-in-loop-rejected"
+scenario = "Repeated `.chars().nth(i)` inside a loop is flagged."
+given.files.'src/lib.rs' = '''
+pub fn sum_ascii(s: &str) -> u32 {
+    let mut sum = 0;
+    for i in 0..s.len() {
+        if let Some(c) = s.chars().nth(i) {
+            sum += c as u32;
+        }
+    }
+    sum
+}
+'''
+then.findings = [
+  { path = "src/lib.rs", line = 4 },
+]
+
+[[scenarios]]
+id = "byte-indexing-and-char-indices-pass"
+scenario = "Using `.as_bytes()`, `.chars().next()`, `.chars().next_back()`, and `.char_indices()` passes."
+given.files.'src/lib.rs' = '''
+pub fn fast_inspect(s: &str) -> (Option<u8>, Option<char>, Option<char>, usize) {
+    let b = s.as_bytes().get(3).copied();
+    let first = s.chars().next();
+    let last = s.chars().next_back();
+    let mut last_idx = 0;
+    for (idx, _ch) in s.char_indices() {
+        last_idx = idx;
+    }
+    (b, first, last, last_idx)
+}
+'''
+
+[[scenarios]]
+id = "test-scoped-chars-count-passes"
+scenario = "`.chars().count()` and `.chars().nth(...)` inside `#[cfg(test)]` pass."
+given.files.'src/lib.rs' = '''
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn test_chars() {
+        assert_eq!("hello".chars().count(), 5);
+        assert_eq!("hello".chars().nth(1), Some('e'));
+    }
+}
+'''

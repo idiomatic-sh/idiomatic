@@ -5,10 +5,87 @@ use super::super::schemas;
 use super::super::types::{FactMiss, GrammarTables, OperatorLookup, SourceText};
 use super::expr_key;
 use crate::domain::labels::types::Field;
+use core::fmt::Write as _;
 use ryo_language::connection::errors::WalkError;
 use ryo_language::walk::concepts::syntax_stream::schema::SyntaxValue;
-use ryo_language::{Flag, SyntaxProperty};
+use ryo_language::walk::concepts::syntax_tree_provider::interface::{
+    MultiValuedFields, ProviderCapabilities, RawNameNormalization, SyntaxPropertyMask,
+};
+use ryo_language::{FieldCode, Flag, SyntaxProperty};
 use tree_sitter::Node as TsNode;
+
+/// Immutable capability contract for the Bash `tree-sitter-bash` adapter.
+pub(in super::super) fn capabilities() -> ProviderCapabilities {
+    let supported_properties = SyntaxPropertyMask::ALL
+        .without(SyntaxProperty::QualifiedName)
+        .without(SyntaxProperty::NumericSuffix)
+        .without(SyntaxProperty::NumericExact)
+        .without(SyntaxProperty::RangeStart)
+        .without(SyntaxProperty::RangeEnd)
+        .without(SyntaxProperty::DecorationTarget)
+        .without(SyntaxProperty::DecorationArguments)
+        .without(SyntaxProperty::DecorationItem)
+        .without(SyntaxProperty::BindingTarget)
+        .without(SyntaxProperty::FlowReachable)
+        .without(SyntaxProperty::FlowImplicitReturn)
+        .without(SyntaxProperty::FlowPath)
+        .without(SyntaxProperty::PatternStatus)
+        .without(SyntaxProperty::PatternFlags)
+        .without(SyntaxProperty::PatternCharacter)
+        .without(SyntaxProperty::PatternClass)
+        .without(SyntaxProperty::PatternReference)
+        .without(SyntaxProperty::PatternSequence)
+        .without(SyntaxProperty::PatternIssue);
+    let mut multi_valued_fields = MultiValuedFields::EMPTY;
+    for field in [
+        Field::Argument,
+        Field::Condition,
+        Field::Destination,
+        Field::Initializer,
+        Field::Redirect,
+        Field::Right,
+        Field::Update,
+        Field::Value,
+    ] {
+        multi_valued_fields.insert(FieldCode::from(field));
+    }
+    ProviderCapabilities {
+        supported_properties,
+        token_properties: supported_properties,
+        static_name_raw_bytes: RawNameNormalization::VerbatimOrBackslashEscaped,
+        multi_valued_fields,
+    }
+}
+
+/// Report whether `property` is supported by the Bash `tree-sitter-bash` adapter.
+pub(in super::super) const fn is_supported_property(property: SyntaxProperty) -> Flag {
+    if matches!(
+        property,
+        SyntaxProperty::QualifiedName
+            | SyntaxProperty::NumericSuffix
+            | SyntaxProperty::NumericExact
+            | SyntaxProperty::RangeStart
+            | SyntaxProperty::RangeEnd
+            | SyntaxProperty::DecorationTarget
+            | SyntaxProperty::DecorationArguments
+            | SyntaxProperty::DecorationItem
+            | SyntaxProperty::BindingTarget
+            | SyntaxProperty::FlowReachable
+            | SyntaxProperty::FlowImplicitReturn
+            | SyntaxProperty::FlowPath
+            | SyntaxProperty::PatternStatus
+            | SyntaxProperty::PatternFlags
+            | SyntaxProperty::PatternCharacter
+            | SyntaxProperty::PatternClass
+            | SyntaxProperty::PatternReference
+            | SyntaxProperty::PatternSequence
+            | SyntaxProperty::PatternIssue
+    ) {
+        Flag::Lowered
+    } else {
+        Flag::Raised
+    }
+}
 
 /// Resolve a node-local pure Bash language fact directly from `TsNode`.
 pub(in super::super) fn node_fact(
@@ -72,7 +149,10 @@ pub(in super::super) fn node_fact(
 }
 
 /// Extract static command word from a `command_name` wrapper when it is a plain `word`.
-fn command_name_word<'ast>(node: TsNode<'ast>, source: SourceText<'ast>) -> Result<&'ast str, FactMiss> {
+fn command_name_word<'ast>(
+    node: TsNode<'ast>,
+    source: SourceText<'ast>,
+) -> Result<&'ast str, FactMiss> {
     if node.named_child_count() != 1_usize {
         return Err(FactMiss::Inapplicable);
     }
@@ -114,12 +194,12 @@ fn expansion_var_name<'ast>(
     Err(FactMiss::Inapplicable)
 }
 
-/// Static identifier, keyword, or operator spelling carried directly by a Bash AST production.
-fn static_name(
-    node: TsNode<'_>,
-    source: SourceText<'_>,
+/// Static identifier, keyword, or operator spelling borrowed directly from source text.
+pub(in super::super) fn static_name_str<'ast>(
+    node: TsNode<'ast>,
+    source: SourceText<'ast>,
     tables: &GrammarTables,
-) -> Result<SyntaxValue, FactMiss> {
+) -> Result<&'ast str, FactMiss> {
     let text = match node.kind() {
         "variable_name"
         | "special_variable_name"
@@ -134,19 +214,27 @@ fn static_name(
         "command_name" => command_name_word(node, source)?,
         "command" => {
             let name_id = schemas::ts_field_id_for(tables, Field::Name);
-            let cmd_name = node.child_by_field_id(name_id).ok_or(FactMiss::Inapplicable)?;
+            let cmd_name = node
+                .child_by_field_id(name_id)
+                .ok_or(FactMiss::Inapplicable)?;
             command_name_word(cmd_name, source)?
         }
         "function_definition" | "subscript" => {
             let name_id = schemas::ts_field_id_for(tables, Field::Name);
-            let target = node.child_by_field_id(name_id).ok_or(FactMiss::Inapplicable)?;
+            let target = node
+                .child_by_field_id(name_id)
+                .ok_or(FactMiss::Inapplicable)?;
             schemas::node_text(target, source)
         }
         "variable_assignment" => {
             let name_id = schemas::ts_field_id_for(tables, Field::Name);
-            let target = node.child_by_field_id(name_id).ok_or(FactMiss::Inapplicable)?;
+            let target = node
+                .child_by_field_id(name_id)
+                .ok_or(FactMiss::Inapplicable)?;
             if target.kind() == "subscript" {
-                let inner = target.child_by_field_id(name_id).ok_or(FactMiss::Inapplicable)?;
+                let inner = target
+                    .child_by_field_id(name_id)
+                    .ok_or(FactMiss::Inapplicable)?;
                 schemas::node_text(inner, source)
             } else {
                 schemas::node_text(target, source)
@@ -154,7 +242,9 @@ fn static_name(
         }
         "for_statement" => {
             let var_id = schemas::ts_field_id_for(tables, Field::Variable);
-            let var = node.child_by_field_id(var_id).ok_or(FactMiss::Inapplicable)?;
+            let var = node
+                .child_by_field_id(var_id)
+                .ok_or(FactMiss::Inapplicable)?;
             schemas::node_text(var, source)
         }
         "simple_expansion" => {
@@ -184,7 +274,43 @@ fn static_name(
     if text.is_empty() {
         return Err(FactMiss::Inapplicable);
     }
-    Ok(SyntaxValue::Text(text.into()))
+    Ok(text)
+}
+
+/// Raw string or word literal slice borrowed directly from source text.
+pub(in super::super) fn string_raw_str<'ast>(
+    node: TsNode<'ast>,
+    source: SourceText<'ast>,
+) -> Result<&'ast str, FactMiss> {
+    if !matches!(
+        node.kind(),
+        "raw_string" | "ansi_c_string" | "string" | "string_content" | "word"
+    ) {
+        return Err(FactMiss::Inapplicable);
+    }
+    Ok(schemas::node_text(node, source))
+}
+
+/// Numeric digits slice borrowed directly from source text.
+pub(in super::super) fn numeric_digits_str<'ast>(
+    node: TsNode<'ast>,
+    source: SourceText<'ast>,
+) -> Result<&'ast str, FactMiss> {
+    if node.kind() != "number" || node.named_child_count() > 0_usize {
+        return Err(FactMiss::Inapplicable);
+    }
+    Ok(schemas::node_text(node, source))
+}
+
+/// Static identifier, keyword, or operator spelling carried directly by a Bash AST production.
+fn static_name(
+    node: TsNode<'_>,
+    source: SourceText<'_>,
+    tables: &GrammarTables,
+) -> Result<SyntaxValue, FactMiss> {
+    Ok(SyntaxValue::Text(
+        static_name_str(node, source, tables)?.into(),
+    ))
 }
 
 /// Decode Bash double-quoted inner text (`\"`, `\\`, `\$`, `` \` ``, `\<newline>`).
@@ -297,7 +423,8 @@ fn string_fact(
                     loop {
                         let child = cursor.node();
                         if child.kind() == "string_content"
-                            && schemas::node_text(child, source).contains('\\')
+                            && contains_backslash(schemas::node_text(child, source))
+                                == BackslashPresence::Present
                         {
                             found = Flag::Raised;
                             break;
@@ -357,12 +484,49 @@ fn decode_double_quoted_node(node: TsNode<'_>, source: SourceText<'_>) -> Result
     Ok(combined)
 }
 
-/// Parse a Bash integer literal (optional leading `-`, decimal, `0x`/`0X` hex, octal, or `base#digits`).
-fn parse_bash_int(raw: &str) -> Result<(Flag, u32, u128), FactMiss> {
-    let (neg, unsigned) = if let Some(rest) = raw.strip_prefix('-') {
-        (Flag::Raised, rest)
+/// Whether a string content slice contains an escape backslash.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum BackslashPresence {
+    /// Contains at least one `\` byte.
+    Present,
+    /// Contains no `\` byte.
+    Absent,
+}
+
+/// Check whether `text` contains a backslash byte.
+fn contains_backslash(text: &str) -> BackslashPresence {
+    if text.as_bytes().contains(&b'\\') {
+        BackslashPresence::Present
     } else {
-        (Flag::Lowered, raw)
+        BackslashPresence::Absent
+    }
+}
+
+/// Sign of a parsed Bash integer literal or signed unary expression.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum IntSign {
+    /// Non-negative (`>= 0`).
+    NonNegative,
+    /// Negative (`< 0`).
+    Negative,
+}
+
+impl IntSign {
+    /// Flip `NonNegative <-> Negative`.
+    const fn toggle(self) -> Self {
+        match self {
+            Self::NonNegative => Self::Negative,
+            Self::Negative => Self::NonNegative,
+        }
+    }
+}
+
+/// Parse a Bash integer literal (optional leading `-`, decimal, `0x`/`0X` hex, octal, or `base#digits`).
+fn parse_bash_int(raw: &str) -> Result<(IntSign, u32, u128), FactMiss> {
+    let (sign, unsigned) = if let Some(rest) = raw.strip_prefix('-') {
+        (IntSign::Negative, rest)
+    } else {
+        (IntSign::NonNegative, raw)
     };
     if let Some((base_str, digits)) = unsigned.split_once('#') {
         let Ok(radix) = base_str.parse::<u32>() else {
@@ -374,7 +538,7 @@ fn parse_bash_int(raw: &str) -> Result<(Flag, u32, u128), FactMiss> {
         let Ok(val) = u128::from_str_radix(digits, radix) else {
             return Err(FactMiss::Overflow);
         };
-        return Ok((neg, radix, val));
+        return Ok((sign, radix, val));
     }
     let (radix, body) = if let Some(rest) = unsigned
         .strip_prefix(HEX_LOWER)
@@ -392,22 +556,26 @@ fn parse_bash_int(raw: &str) -> Result<(Flag, u32, u128), FactMiss> {
     let Ok(val) = u128::from_str_radix(body, radix) else {
         return Err(FactMiss::Inapplicable);
     };
-    Ok((neg, radix, val))
+    Ok((sign, radix, val))
 }
 
 /// Encode an integer magnitude with sign into a lexicographically sortable key.
-fn encode_int_order(magnitude: u128, neg: Flag) -> SyntaxValue {
-    let (tag, bits) = if neg == Flag::Raised && magnitude > 0_u128 {
+fn encode_int_order(magnitude: u128, sign: IntSign) -> Result<SyntaxValue, FactMiss> {
+    let (tag, bits) = if sign == IntSign::Negative && magnitude > 0_u128 {
         ('0', !magnitude)
     } else {
         ('1', magnitude)
     };
-    SyntaxValue::Text(format!("i{tag}{bits:032x}").into())
+    let mut key = String::with_capacity(34_usize);
+    if write!(key, "i{tag}{bits:032x}").is_err() {
+        return Err(FactMiss::Overflow);
+    }
+    Ok(SyntaxValue::Text(key.into()))
 }
 
 /// Compute `SyntaxProperty::NumericOrder` on Bash numbers and unary signed expressions.
 fn numeric_order(mut node: TsNode<'_>, source: SourceText<'_>) -> Result<SyntaxValue, FactMiss> {
-    let mut neg = Flag::Lowered;
+    let mut sign = IntSign::NonNegative;
     loop {
         match node.kind() {
             "unary_expression" => {
@@ -415,11 +583,7 @@ fn numeric_order(mut node: TsNode<'_>, source: SourceText<'_>) -> Result<SyntaxV
                     .child_by_field_name("operator")
                     .map(|op| schemas::node_text(op, source));
                 if op_text == Some("-") {
-                    neg = if neg == Flag::Raised {
-                        Flag::Lowered
-                    } else {
-                        Flag::Raised
-                    };
+                    sign = sign.toggle();
                 } else if op_text != Some("+") {
                     return Err(FactMiss::Inapplicable);
                 } else {
@@ -442,13 +606,13 @@ fn numeric_order(mut node: TsNode<'_>, source: SourceText<'_>) -> Result<SyntaxV
                 if node.named_child_count() > 0_usize {
                     return Err(FactMiss::Inapplicable);
                 }
-                let (lit_neg, _, val) = parse_bash_int(schemas::node_text(node, source))?;
-                let combined_neg = if neg == lit_neg {
-                    Flag::Lowered
+                let (lit_sign, _, val) = parse_bash_int(schemas::node_text(node, source))?;
+                let combined_sign = if sign == lit_sign {
+                    IntSign::NonNegative
                 } else {
-                    Flag::Raised
+                    IntSign::Negative
                 };
-                return Ok(encode_int_order(val, combined_neg));
+                return encode_int_order(val, combined_sign);
             }
             _ => return Err(FactMiss::Inapplicable),
         }
@@ -478,7 +642,7 @@ fn numeric_fact(
     if is_float {
         return Err(FactMiss::Inapplicable);
     }
-    let (neg, radix, val) = parse_bash_int(raw)?;
+    let (sign, radix, val) = parse_bash_int(raw)?;
     if property == SyntaxProperty::NumericRadix {
         return Ok(SyntaxValue::Number(i64::from(radix).into()));
     }
@@ -486,7 +650,7 @@ fn numeric_fact(
         let Ok(pos) = i64::try_from(val) else {
             return Err(FactMiss::Overflow);
         };
-        let signed = if neg == Flag::Raised {
+        let signed = if sign == IntSign::Negative {
             let Some(negated) = pos.checked_neg() else {
                 return Err(FactMiss::Overflow);
             };
@@ -525,7 +689,11 @@ fn subtree_is_pure(node: TsNode<'_>, tables: &GrammarTables) -> Flag {
         | "regex"
         | "extglob_pattern"
         | "simple_expansion" => Flag::Raised,
-        "number" | "string" | "concatenation" | "parenthesized_expression" | "subscript"
+        "number"
+        | "string"
+        | "concatenation"
+        | "parenthesized_expression"
+        | "subscript"
         | "ternary_expression" => children_are_pure(node, tables),
         "expansion" => {
             if let Some(op_node) =
@@ -541,7 +709,17 @@ fn subtree_is_pure(node: TsNode<'_>, tables: &GrammarTables) -> Flag {
                 node.child_by_field_id(schemas::ts_field_id_for(tables, Field::Operator))
                 && matches!(
                     op_node.kind(),
-                    "=" | "+=" | "-=" | "*=" | "/=" | "%=" | "<<=" | ">>=" | "&=" | "|=" | "^=" | "**="
+                    "=" | "+="
+                        | "-="
+                        | "*="
+                        | "/="
+                        | "%="
+                        | "<<="
+                        | ">>="
+                        | "&="
+                        | "|="
+                        | "^="
+                        | "**="
                 )
             {
                 return Flag::Lowered;

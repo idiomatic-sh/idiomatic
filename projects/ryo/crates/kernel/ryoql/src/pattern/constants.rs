@@ -180,3 +180,17 @@ pub(in crate::pattern) const ABSENT: Terminal = Terminal("absent");
 pub(in crate::pattern) const FLOW_PATH: Terminal = Terminal("flow_path");
 /// Set difference over projected spans.
 pub(in crate::pattern) const EXCLUDE: Terminal = Terminal("exclude");
+/// Parameter declaration keyword (`param <name>: <type>;`).
+pub(in crate::pattern) const PARAM: Terminal = Terminal("param");
+/// Parameter list type keyword (`list<text>` / `list<number>`).
+pub(in crate::pattern) const LIST: Terminal = Terminal("list");
+/// Parameter numeric type keyword (`number`).
+pub(in crate::pattern) const NUMBER_TYPE: Terminal = Terminal("number");
+/// Stage-1 summary row extraction keyword (`extract <relation> (...);`).
+pub(in crate::pattern) const EXTRACT: Terminal = Terminal("extract");
+/// Stage-2 multi-file / hosted-relation comparison keyword (`compare ...`).
+pub(in crate::pattern) const COMPARE: Terminal = Terminal("compare");
+/// Directed-graph cycle predicate keyword (`cyclic(...)`).
+pub(in crate::pattern) const CYCLIC: Terminal = Terminal("cyclic");
+/// Optional distinct-column modifier inside `count(d in rel distinct col where ...)`.
+pub(in crate::pattern) const DISTINCT: Terminal = Terminal("distinct");

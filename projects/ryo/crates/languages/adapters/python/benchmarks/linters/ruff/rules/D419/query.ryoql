@@ -1,14 +1,10 @@
-match t: token string {
-    parent element "string-part" {
-        not exists after element "string-part",
-        not exists before element "string-part",
-        parent c: constant {
-            parent e: expr {
-                parent module | "function-def" | "async-function-def" | "class-def" {
-                    body: s: _
-                }
-            }
+match e: expr {
+    parent module | "function-def" | "async-function-def" | "class-def",
+    value: c: constant {
+        count(has element "string-part") = 1,
+        first has element "string-part" {
+            has t: token string where t.matches = "(?is)^[ru]?(?:\x22\x22\x22\s*\x22\x22\x22|'''\s*'''|\x22\s*\x22|'\s*')$"
         }
     }
-} where s.field_index = 0 and e.start = s.start and t.matches = "(?is)^[ru]?(?:\x22\x22\x22\s*\x22\x22\x22|'''\s*'''|\x22\s*\x22|'\s*')$";
+} where e.field_index = 0;
 emit c suppress comments("D419") from "python/ruff/noqa-directives";

@@ -1,26 +1,41 @@
-//! Individual `DispatchTrie` split-node builders (`Text`/`Op`, `FirstByte`, `Field`, `ChildKind`).
+//! Individual `DispatchTrie` split-node builders (`Text`/`Op`, `FactZero`, `SemanticEdge`, `FactCmpSpan`).
+
+pub(super) mod field;
+pub(super) mod structural;
 
 use super::super::constants::{
-    ASCII_LIMIT, MAX_FIELD_DEPTH, PROVEN_BINDING_ACCESS, PROVEN_BINDING_KIND, PROVEN_BINDING_STATE,
+    PROVEN_BINDING_ACCESS, PROVEN_BINDING_KIND, PROVEN_BINDING_STATE, PROVEN_BINDING_TARGET,
     PROVEN_QUALIFIED_NAME, PROVEN_STATIC_NAME, USED_BINDING_ACCESS, USED_BINDING_KIND,
-    USED_BINDING_STATE, USED_CHILD_KIND, USED_FIRST_BYTE, USED_OP, USED_QUALIFIED_NAME,
-    USED_STATIC_NAME, USED_TEXT, WORD_MASK, WORD_SHIFT,
+    USED_BINDING_STATE, USED_BINDING_TARGET, USED_FACT_CMP_SPAN, USED_OP, USED_QUALIFIED_NAME,
+    USED_STATIC_NAME, USED_TEXT,
 };
 use super::super::types::{
-    AbsentFieldEdge, ActiveFieldEdge, BuildCtx, ByteBox, ChildSingleTest, ClauseIdSet,
-    CompilerByte, EdgeRef, Entry, FieldPick, FieldTargetEdge, KindBucket, KindCodeKey,
-    PendingChildSplit, ProvenEdges, ProvenFacts, RarityScore, SplitKind, TextSet, TrieBuildState,
-    TrieChoice, TrieDepth, TrieMask,
+    ActiveFieldEdge, BuildCtx, Entry, FactSpanCmpKey, KindBucket, PendingChildSplit, ProvenFacts,
+    RootFactSpanCmp, SplitKind, TextSet, TrieBuildState, TrieChoice, TrieMask,
 };
-use super::{classify, gates, trie_select};
-use crate::direct_match::concepts::vm_ir::schema::{
-    KindLut, RequiredNeedle, SplitKey, TRIE_EMPTY, TextTrie, TrieId, TrieNode,
-};
-use crate::direct_match::schema::CompiledShape;
+use super::trie_select;
+use crate::direct_match::concepts::vm_ir::schema::{TRIE_EMPTY, TrieId};
+use crate::direct_match::concepts::vm_ir::trie::{KindLut, SplitKey, TextTrie, TrieNode};
+use crate::direct_match::schema::internal::CompiledShape;
 use rustc_hash::FxHashMap;
-use ryo_language::{Count, Flag};
-use ryo_plan::pattern_plan::types::{EdgePath, MatchElement, Navigation, Seal};
+use ryo_language::walk::concepts::syntax_tree::schema::SemanticEdge;
+use ryo_language::{Flag, KindBits, SyntaxProperty};
+use ryo_plan::pattern_plan::types::Comparison;
 
+/// Parameters specifying a zero-valued fact split node.
+#[derive(Clone, Copy)]
+pub(super) struct FactZeroSpec {
+    /// Syntax property tested for equality with zero.
+    pub(super) property: SyntaxProperty,
+    /// `used_mask` bit marking this split as consumed.
+    pub(super) used_bit: TrieMask,
+    /// `proven_facts` bit set when split at root depth.
+    pub(super) proven_bit: ProvenFacts,
+    /// Pending child split kind discharged when split at depth 1.
+    pub(super) pending: PendingChildSplit,
+}
+
+/// Returns the `proven_facts` bit associated with a text/fact split kind.
 const fn split_proven_fact_bit(kind: SplitKind) -> ProvenFacts {
     match kind {
         SplitKind::StaticName => ProvenFacts(PROVEN_STATIC_NAME),
@@ -28,10 +43,12 @@ const fn split_proven_fact_bit(kind: SplitKind) -> ProvenFacts {
         SplitKind::BindingState => ProvenFacts(PROVEN_BINDING_STATE),
         SplitKind::BindingAccess => ProvenFacts(PROVEN_BINDING_ACCESS),
         SplitKind::BindingKind => ProvenFacts(PROVEN_BINDING_KIND),
+        SplitKind::BindingTarget => ProvenFacts(PROVEN_BINDING_TARGET),
         SplitKind::Text | SplitKind::Op => ProvenFacts(0),
     }
 }
 
+/// Reports whether `kind` discharges the pending child single-test `pending`.
 const fn split_matches_pending(kind: SplitKind, pending: PendingChildSplit) -> Flag {
     let matched = matches!(
         (kind, pending),
@@ -42,10 +59,12 @@ const fn split_matches_pending(kind: SplitKind, pending: PendingChildSplit) -> F
             | (SplitKind::BindingState, PendingChildSplit::BindingState)
             | (SplitKind::BindingAccess, PendingChildSplit::BindingAccess)
             | (SplitKind::BindingKind, PendingChildSplit::BindingKind)
+            | (SplitKind::BindingTarget, PendingChildSplit::BindingTarget)
     );
     if matched { Flag::Raised } else { Flag::Lowered }
 }
 
+/// Returns the `used_mask` bit for `kind`.
 const fn split_used_bit(kind: SplitKind) -> TrieMask {
     match kind {
         SplitKind::Text => TrieMask(USED_TEXT),
@@ -55,9 +74,11 @@ const fn split_used_bit(kind: SplitKind) -> TrieMask {
         SplitKind::BindingState => TrieMask(USED_BINDING_STATE),
         SplitKind::BindingAccess => TrieMask(USED_BINDING_ACCESS),
         SplitKind::BindingKind => TrieMask(USED_BINDING_KIND),
+        SplitKind::BindingTarget => TrieMask(USED_BINDING_TARGET),
     }
 }
 
+/// Extracts the exact byte-set constraint corresponding to `kind` from `shape`.
 fn extract_split_set(kind: SplitKind, shape: &CompiledShape) -> TextSet<'_> {
     match kind {
         SplitKind::Text => trie_select::exact_source_set(shape),
@@ -67,460 +88,371 @@ fn extract_split_set(kind: SplitKind, shape: &CompiledShape) -> TextSet<'_> {
         SplitKind::BindingState => trie_select::exact_binding_state_set(shape),
         SplitKind::BindingAccess => trie_select::exact_binding_access_set(shape),
         SplitKind::BindingKind => trie_select::exact_binding_kind_set(shape),
+        SplitKind::BindingTarget => trie_select::exact_binding_target_set(shape),
     }
 }
 
+/// Wraps a compiled `TextTrie` in the `SplitKey` variant for `kind`.
 fn wrap_split_key(kind: SplitKind, trie: TextTrie) -> SplitKey {
     match kind {
-        SplitKind::Text => SplitKey::Text(trie),
+        SplitKind::Text | SplitKind::BindingState | SplitKind::BindingAccess => {
+            SplitKey::Text(trie)
+        }
         SplitKind::Op => SplitKey::Op(trie),
         SplitKind::StaticName => SplitKey::StaticName(trie),
         SplitKind::QualifiedName => SplitKey::QualifiedName(trie),
-        SplitKind::BindingState => SplitKey::BindingState(trie),
-        SplitKind::BindingAccess => SplitKey::BindingAccess(trie),
         SplitKind::BindingKind => SplitKey::BindingKind(trie),
+        SplitKind::BindingTarget => SplitKey::BindingTarget(trie),
     }
 }
 
-fn shape_requires_byte(shape: &CompiledShape, byte: CompilerByte) -> Flag {
-    for RequiredNeedle::AnyOf(ps) in &shape.required_needles {
-        if !ps.is_empty()
-            && ps
-                .iter()
-                .all(|p| !p.as_ref().is_empty() && p.as_ref().contains(&byte.0))
-        {
-            return Flag::Raised;
+/// Lowers `BindingState` text entries into a dense 4-slot dispatch table.
+fn build_binding_state_key(entries: Vec<(Box<[u8]>, TrieId)>) -> SplitKey {
+    let mut table = [TRIE_EMPTY; 4];
+    for (word, id) in entries {
+        let idx = match word.as_ref() {
+            b"builtin" => 0,
+            b"unbound" => 1,
+            b"unique-declaration" => 2,
+            b"alternative-declarations" => 3,
+            _ => continue,
+        };
+        if let Some(slot) = table.get_mut(idx) {
+            *slot = id;
         }
     }
-    Flag::Lowered
+    SplitKey::BindingState(Box::new(table))
 }
 
-fn best_child_edge(shape: &CompiledShape, max_kind: Count) -> EdgeRef<'_> {
-    match shape
-        .edges
-        .iter()
-        .filter(|ed| {
-            classify::pos_seal(ed.seal) == Flag::Raised
-                && ed.navigation == Navigation::Child
-                && matches!(ed.through, EdgePath::Direct)
-                && ed.target.element == MatchElement::Node
-                && trie_select::is_narrow_kind_set(&ed.target, max_kind) == Flag::Raised
-        })
-        .min_by_key(|ed| ed.target.kinds.len())
+/// Lowers `BindingAccess` text entries into a dense 5-slot dispatch table.
+fn build_binding_access_key(entries: Vec<(Box<[u8]>, TrieId)>) -> SplitKey {
+    let mut table = [TRIE_EMPTY; 5];
+    for (word, id) in entries {
+        let idx = match word.as_ref() {
+            b"read" => 0,
+            b"write" => 1,
+            b"read-write" => 2,
+            b"type" => 3,
+            b"declaration" => 4,
+            _ => continue,
+        };
+        if let Some(slot) = table.get_mut(idx) {
+            *slot = id;
+        }
+    }
+    SplitKey::BindingAccess(Box::new(table))
+}
+
+/// Broadens strict span comparisons (`>`/`<`) into inclusive (`>=`/`<=`) for shared trie splits.
+const fn broaden_span_cmp(key: FactSpanCmpKey) -> FactSpanCmpKey {
+    let op = match key.op {
+        Comparison::Greater | Comparison::AtLeast => Comparison::AtLeast,
+        Comparison::Less | Comparison::AtMost => Comparison::AtMost,
+        Comparison::Equal => Comparison::Equal,
+        Comparison::Unequal => Comparison::Unequal,
+        Comparison::Matches => Comparison::Matches,
+        Comparison::Excludes => Comparison::Excludes,
+        Comparison::In => Comparison::In,
+        Comparison::NotIn => Comparison::NotIn,
+        Comparison::StartsWith => Comparison::StartsWith,
+        Comparison::NotStartsWith => Comparison::NotStartsWith,
+        Comparison::EndsWith => Comparison::EndsWith,
+        Comparison::NotEndsWith => Comparison::NotEndsWith,
+        Comparison::Glob => Comparison::Glob,
+        Comparison::NotGlob => Comparison::NotGlob,
+    };
+    FactSpanCmpKey { op, ..key }
+}
+
+/// Appends `entry` to every valid bucket in `by_kind` listed in the narrow `kinds` slice.
+pub(super) fn push_entry_for_kinds<'a>(
+    by_kind: &mut [Vec<Entry<'a>>],
+    kinds: &[KindBits],
+    entry: Entry<'a>,
+) {
+    for &kind in kinds {
+        if let Some(bucket) = by_kind.get_mut(usize::from(u16::from(kind))) {
+            bucket.push(entry);
+        }
+    }
+}
+
+/// Inserts `entry` into `by_key` under every borrowed word slice in `words`.
+fn insert_entry_words<'a>(
+    by_key: &mut FxHashMap<&'a [u8], Vec<Entry<'a>>>,
+    words: &'a [Box<[u8]>],
+    entry: Entry<'a>,
+) {
+    for word in words {
+        by_key.entry(word.as_ref()).or_default().push(entry);
+    }
+}
+
+/// Compiles up to `u16::MAX` kind buckets into a `KindLut`, spilling excess entries into `overflow`.
+pub(super) fn compile_kind_lut<'a>(
+    state: &mut TrieBuildState,
+    buckets: Vec<KindBucket<'a>>,
+    sub_ctx: BuildCtx<'_>,
+    overflow: &mut Vec<Entry<'a>>,
+) -> KindLut {
+    let mut pairs = Vec::with_capacity(buckets.len());
+    for bucket in buckets {
+        if pairs.len() < usize::from(u16::MAX) {
+            pairs.push((bucket.key.0, state.build_node(&bucket.entries, sub_ctx)));
+        } else {
+            overflow.extend(bucket.entries);
+        }
+    }
+    KindLut::from(pairs)
+}
+
+/// Attempts to build a text, op, or exact-fact `TextTrie` split for `kind`.
+pub(super) fn build_text_split<'a>(
+    state: &mut TrieBuildState,
+    entries: &[Entry<'a>],
+    ctx: BuildCtx<'_>,
+    kind: SplitKind,
+) -> TrieChoice {
+    let used_bit = split_used_bit(kind);
+    if (ctx.used_mask.0 & used_bit.0) != 0
+        || !entries
+            .iter()
+            .any(|entry| matches!(extract_split_set(kind, entry.shape), TextSet::Set(_)))
     {
-        Some(ed) => EdgeRef::Found(ed),
-        None => EdgeRef::Absent,
+        return TrieChoice::Unbuilt;
     }
+    let mut by_key: FxHashMap<&'a [u8], Vec<Entry<'a>>> = FxHashMap::default();
+    let mut wildcard = Vec::new();
+    let fact_bit = split_proven_fact_bit(kind);
+    for &entry in entries {
+        if let TextSet::Set(words) = extract_split_set(kind, entry.shape) {
+            let mut proven_facts = entry.proven_facts;
+            let mut proven_edges = entry.proven_edges;
+            let mut active_field = entry.active_field;
+            let node_only_root =
+                trie_select::is_node_only_target(entry.root, ctx.node_kinds) == Flag::Raised;
+            if ctx.depth.0 == 0 && node_only_root {
+                proven_facts.0 |= fact_bit.0;
+            } else if ctx.depth.0 == 1
+                && node_only_root
+                && let ActiveFieldEdge::Pending { edge_idx, split } = entry.active_field
+                && split_matches_pending(kind, split) == Flag::Raised
+            {
+                proven_edges.0 |= 1_u64 << edge_idx.0;
+                active_field = ActiveFieldEdge::None;
+            } else {
+                // Nested splits beyond depth 1, mixed-domain roots, or non-matching pending splits leave provenance intact.
+            }
+            let next = Entry {
+                text_or_op: Flag::Raised,
+                proven_facts,
+                proven_edges,
+                active_field,
+                ..entry
+            };
+            insert_entry_words(&mut by_key, words.0, next);
+        } else {
+            wildcard.push(entry);
+        }
+    }
+    let next_mask = TrieMask(ctx.used_mask.0 | used_bit.0);
+    let next_ctx = BuildCtx {
+        used_mask: next_mask,
+        root_used_mask: if ctx.depth.0 == 0 {
+            next_mask
+        } else {
+            ctx.root_used_mask
+        },
+        ..ctx
+    };
+    let entries_vec: Vec<_> = by_key
+        .into_iter()
+        .map(|(word, sub)| (Box::<[u8]>::from(word), state.build_node(&sub, next_ctx)))
+        .collect();
+    let wild_id = state.build_node(&wildcard, next_ctx);
+    let key = match kind {
+        SplitKind::BindingState => build_binding_state_key(entries_vec),
+        SplitKind::BindingAccess => build_binding_access_key(entries_vec),
+        SplitKind::Text
+        | SplitKind::Op
+        | SplitKind::StaticName
+        | SplitKind::QualifiedName
+        | SplitKind::BindingKind
+        | SplitKind::BindingTarget => wrap_split_key(kind, TextTrie::from(entries_vec)),
+    };
+    TrieChoice::Built(state.alloc(
+        TrieNode::Split {
+            key,
+            wildcard: wild_id,
+        },
+        trie_select::live_set(entries),
+    ))
 }
 
-impl TrieBuildState {
-    pub(super) fn build_text_split<'a>(
-        &mut self,
-        entries: &[Entry<'a>],
-        ctx: BuildCtx<'_>,
-        kind: SplitKind,
-    ) -> TrieChoice {
-        let used_bit = split_used_bit(kind);
-        if (ctx.used_mask.0 & used_bit.0) != 0
-            || !entries
-                .iter()
-                .any(|e| matches!(extract_split_set(kind, e.shape), TextSet::Set(_)))
-        {
-            return TrieChoice::Unbuilt;
-        }
-        let mut by_key: FxHashMap<ByteBox, Vec<Entry<'a>>> = FxHashMap::default();
-        let mut fallback = Vec::new();
-        let fact_bit = split_proven_fact_bit(kind);
-        for &e in entries {
-            if let TextSet::Set(words) = extract_split_set(kind, e.shape) {
-                let mut proven_facts = e.proven_facts;
-                let mut proven_edges = e.proven_edges;
-                let mut active_field = e.active_field;
-                if ctx.depth.0 == 0 {
-                    proven_facts.0 |= fact_bit.0;
-                } else if ctx.depth.0 == 1
-                    && let ActiveFieldEdge::Pending { edge_idx, split } = e.active_field
-                    && split_matches_pending(kind, split) == Flag::Raised
-                {
-                    proven_edges.0 |= 1_u64 << edge_idx.0;
-                    active_field = ActiveFieldEdge::None;
-                }
-                let next = Entry {
-                    text_or_op: Flag::Raised,
-                    proven_facts,
-                    proven_edges,
-                    active_field,
-                    ..e
-                };
-                for w in words.0 {
-                    by_key.entry(ByteBox(w.clone())).or_default().push(next);
-                }
-            } else {
-                fallback.push(e);
-            }
-        }
-        let next_ctx = BuildCtx {
-            used_mask: TrieMask(ctx.used_mask.0 | used_bit.0),
-            ..ctx
-        };
-        let entries_vec: Vec<_> = by_key
-            .into_iter()
-            .map(|(w, sub)| (w.0, self.build_node(&sub, next_ctx)))
-            .collect();
-        let fb = self.build_node(&fallback, next_ctx);
-        TrieChoice::Built(self.alloc(TrieNode::Split {
-            live: trie_select::live_set(entries),
-            key: wrap_split_key(kind, TextTrie::from(entries_vec)),
-            fallback: fb,
-        }))
+/// Attempts to build a binary `FactZero` split for `spec`.
+pub(super) fn build_fact_zero_split(
+    state: &mut TrieBuildState,
+    entries: &[Entry<'_>],
+    ctx: BuildCtx<'_>,
+    spec: FactZeroSpec,
+) -> TrieChoice {
+    if (ctx.used_mask.0 & spec.used_bit.0) != 0
+        || !entries
+            .iter()
+            .any(|entry| trie_select::has_fact_zero(entry.shape, spec.property) == Flag::Raised)
+    {
+        return TrieChoice::Unbuilt;
     }
-
-    pub(super) fn compile_kind_lut<'a>(
-        &mut self,
-        buckets: Vec<KindBucket<'a>>,
-        sub_ctx: BuildCtx<'_>,
-        overflow: &mut Vec<Entry<'a>>,
-    ) -> KindLut {
-        let mut pairs = Vec::with_capacity(buckets.len());
-        for bucket in buckets {
-            if pairs.len() < usize::from(u8::MAX) {
-                pairs.push((bucket.key.0, self.build_node(&bucket.entries, sub_ctx)));
-            } else {
-                overflow.extend(bucket.entries);
-            }
-        }
-        KindLut::from(pairs)
-    }
-
-    pub(super) fn build_first_byte_split(
-        &mut self,
-        entries: &[Entry<'_>],
-        ctx: BuildCtx<'_>,
-    ) -> TrieChoice {
-        if (ctx.used_mask.0 & USED_FIRST_BYTE) != 0 {
-            return TrieChoice::Unbuilt;
-        }
-        let mut restricted = Vec::new();
-        let mut fallback = Vec::new();
-        for &e in entries {
-            let fb = gates::shape_first_byte(e.shape);
-            if fb.0[0].count_ones() + fb.0[1].count_ones() < 64 {
-                restricted.push((e, fb));
-            } else {
-                fallback.push(e);
-            }
-        }
-        if restricted.is_empty() {
-            return TrieChoice::Unbuilt;
-        }
-        let mut lut = [u8::MAX; 128];
-        let mut key_to_slot: FxHashMap<ClauseIdSet, u8> = FxHashMap::default();
-        let mut bucket_entries: Vec<Vec<Entry<'_>>> = Vec::new();
-        for b in 0_u8..ASCII_LIMIT {
-            let mut sub = Vec::new();
-            let mut key = Vec::new();
-            for &(e, fb) in &restricted {
-                if (fb.0[usize::from(b >> WORD_SHIFT)] & (1_u64 << (b & WORD_MASK))) != 0 {
-                    sub.push(e);
-                    key.push(e.cid.0);
-                }
-            }
-            if sub.is_empty() {
-                continue;
-            }
-            key.sort_unstable();
-            key.dedup();
-            let id_set = ClauseIdSet(key);
-            if let Some(&slot) = key_to_slot.get(&id_set) {
-                lut[usize::from(b)] = slot;
-            } else if let Ok(slot) = u8::try_from(bucket_entries.len())
-                && slot < u8::MAX
+    let mut matched = Vec::new();
+    let mut wildcard = Vec::new();
+    for &entry in entries {
+        if trie_select::has_fact_zero(entry.shape, spec.property) == Flag::Raised {
+            let mut proven_facts = entry.proven_facts;
+            let mut proven_edges = entry.proven_edges;
+            let mut active_field = entry.active_field;
+            let node_only_root =
+                trie_select::is_node_only_target(entry.root, ctx.node_kinds) == Flag::Raised;
+            if ctx.depth.0 == 0 && node_only_root {
+                proven_facts.0 |= spec.proven_bit.0;
+            } else if ctx.depth.0 == 1
+                && node_only_root
+                && let ActiveFieldEdge::Pending {
+                    edge_idx,
+                    split: pend,
+                } = entry.active_field
+                && pend == spec.pending
             {
-                key_to_slot.extend([(id_set, slot)]);
-                lut[usize::from(b)] = slot;
-                bucket_entries.push(sub);
-            }
-        }
-        let next_ctx = BuildCtx {
-            used_mask: TrieMask(ctx.used_mask.0 | USED_FIRST_BYTE),
-            ..ctx
-        };
-        let buckets: Vec<TrieId> = bucket_entries
-            .into_iter()
-            .map(|sub| self.build_node(&sub, next_ctx))
-            .collect();
-        let fb = self.build_node(&fallback, next_ctx);
-        TrieChoice::Built(self.alloc(TrieNode::Split {
-            live: trie_select::live_set(entries),
-            key: SplitKey::FirstByte {
-                lut: Box::new(lut),
-                buckets: buckets.into_boxed_slice(),
-                non_ascii: TRIE_EMPTY,
-            },
-            fallback: fb,
-        }))
-    }
-
-    pub(super) fn build_has_byte_split(
-        &mut self,
-        entries: &[Entry<'_>],
-        ctx: BuildCtx<'_>,
-        min_group: Count,
-        min_rarity: RarityScore,
-    ) -> TrieChoice {
-        if ctx.depth.0 != 0 || entries.len() < min_group.0 || ctx.used_bytes.len() >= 3 {
-            return TrieChoice::Unbuilt;
-        }
-        let mut counts = [0_u16; 256];
-        for e in entries {
-            let mut seen = [0_u64; 4];
-            for RequiredNeedle::AnyOf(ps) in &e.shape.required_needles {
-                if ps.is_empty() || ps.iter().any(|p| p.as_ref().is_empty()) {
-                    continue;
-                }
-                for &b in ps[0].as_ref() {
-                    if b == 0
-                        || ctx.used_bytes.contains(&CompilerByte(b))
-                        || classify::byte_rarity(CompilerByte(b)) < min_rarity
-                        || (seen[usize::from(b >> WORD_SHIFT)] & (1_u64 << (b & WORD_MASK))) != 0
-                    {
-                        continue;
-                    }
-                    if ps[1..].iter().all(|p| p.as_ref().contains(&b)) {
-                        seen[usize::from(b >> WORD_SHIFT)] |= 1_u64 << (b & WORD_MASK);
-                        counts[usize::from(b)] = counts[usize::from(b)].saturating_add(1);
-                    }
-                }
-            }
-        }
-        let mut best_byte = 0_u8;
-        let mut best_score = (0_u16, 0_u8);
-        for (idx, &cnt) in counts.iter().enumerate() {
-            if usize::from(cnt) < min_group.0 {
-                continue;
-            }
-            let Ok(b) = u8::try_from(idx) else {
-                continue;
-            };
-            let sc = (cnt, classify::byte_rarity(CompilerByte(b)).0);
-            if sc > best_score {
-                best_score = sc;
-                best_byte = b;
-            }
-        }
-        if best_byte == 0 {
-            return TrieChoice::Unbuilt;
-        }
-        let mut with_byte = Vec::new();
-        let mut fallback = Vec::new();
-        for &e in entries {
-            if shape_requires_byte(e.shape, CompilerByte(best_byte)) == Flag::Raised {
-                with_byte.push(e);
+                proven_edges.0 |= 1_u64 << edge_idx.0;
+                active_field = ActiveFieldEdge::None;
             } else {
-                fallback.push(e);
+                // Depth > 1, mixed-domain roots, or non-matching pending split does not discharge provenance.
             }
+            matched.push(Entry {
+                proven_facts,
+                proven_edges,
+                active_field,
+                ..entry
+            });
+        } else {
+            wildcard.push(entry);
         }
-        let mut next_bytes = ctx.used_bytes.to_vec();
-        next_bytes.push(CompilerByte(best_byte));
-        let next_ctx = BuildCtx {
-            used_bytes: &next_bytes,
-            ..ctx
-        };
-        let next = self.build_node(&with_byte, next_ctx);
-        let fb = self.build_node(&fallback, next_ctx);
-        TrieChoice::Built(self.alloc(TrieNode::Split {
-            live: trie_select::live_set(entries),
-            key: SplitKey::HasByte {
-                byte: best_byte,
+    }
+    let next_mask = TrieMask(ctx.used_mask.0 | spec.used_bit.0);
+    let next_ctx = BuildCtx {
+        used_mask: next_mask,
+        root_used_mask: if ctx.depth.0 == 0 {
+            next_mask
+        } else {
+            ctx.root_used_mask
+        },
+        ..ctx
+    };
+    let next = state.build_node(&matched, next_ctx);
+    let wild_id = state.build_node(&wildcard, next_ctx);
+    TrieChoice::Built(state.alloc(
+        TrieNode::Split {
+            key: SplitKey::FactZero {
+                property: spec.property,
                 next,
             },
-            fallback: fb,
-        }))
-    }
+            wildcard: wild_id,
+        },
+        trie_select::live_set(entries),
+    ))
+}
 
-    pub(super) fn build_field_split(
-        &mut self,
-        entries: &[Entry<'_>],
-        ctx: BuildCtx<'_>,
-    ) -> TrieChoice {
-        if ctx.depth.0 >= MAX_FIELD_DEPTH {
-            return TrieChoice::Unbuilt;
-        }
-        let FieldPick::Field(field) =
-            trie_select::pick_best_field(entries, ctx.used_fields, ctx.max_kind)
-        else {
-            return TrieChoice::Unbuilt;
-        };
-        let mut by_kind: Vec<Vec<Entry<'_>>> = vec![Vec::new(); ctx.max_kind.0];
-        let (mut any_kind_entries, mut absent_entries, mut fallback) =
-            (Vec::new(), Vec::new(), Vec::new());
-        for &e in entries {
-            if let FieldTargetEdge::Found { edge_idx, target } =
-                trie_select::find_field_target_edge(e.shape, field, ctx.max_kind)
-            {
-                let narrow = trie_select::is_narrow_kind_set(target, ctx.max_kind);
-                let mut proven_edges = e.proven_edges;
-                let mut active_field = ActiveFieldEdge::None;
-                if ctx.depth.0 == 0
-                    && edge_idx.0 < 64
-                    && let Some(ed) = e.root.edges.get(edge_idx.0)
-                    && matches!(ed.seal, Seal::Exists | Seal::First | Seal::Last)
-                    && ed.target.element == MatchElement::Node
-                    && matches!(ed.through, EdgePath::Direct)
-                    && ed.target.has_captures == Flag::Lowered
-                    && ed.target.edges.is_empty()
-                    && ed.target.requires_after == Flag::Lowered
-                    && ed.target.requires_before == Flag::Lowered
-                    && ed.target.field_index_tests.is_empty()
-                    && (narrow == Flag::Raised || ed.target.kinds.is_empty())
-                {
-                    match trie_select::classify_child_single_test(&ed.target) {
-                        ChildSingleTest::None => {
-                            proven_edges = ProvenEdges(proven_edges.0 | (1_u64 << edge_idx.0));
-                        }
-                        ChildSingleTest::One(split) => {
-                            if edge_idx.0 < 64 {
-                                active_field = ActiveFieldEdge::Pending {
-                                    edge_idx,
-                                    split,
-                                };
-                            }
-                        }
-                        ChildSingleTest::Other => {}
-                    }
-                }
-                let next = Entry {
-                    shape: target,
-                    proven_edges,
-                    active_field,
-                    ..e
-                };
-                if narrow == Flag::Raised {
-                    for &k in &target.kinds {
-                        by_kind[usize::from(u16::from(k))].push(next);
-                    }
-                } else {
-                    any_kind_entries.push(next);
-                }
-            } else if trie_select::has_absent_field_guard(e.shape, field) == Flag::Raised {
-                let mut proven_edges = e.proven_edges;
-                if ctx.depth.0 == 0
-                    && let AbsentFieldEdge::Found(edge_idx) =
-                        trie_select::find_absent_field_edge(e.root, field)
-                    && edge_idx.0 < 64
-                {
-                    proven_edges = ProvenEdges(proven_edges.0 | (1_u64 << edge_idx.0));
-                }
-                absent_entries.push(Entry { proven_edges, ..e });
-            } else {
-                fallback.push(e);
-            }
-        }
-        let mut next_root_used = ctx.root_used_fields.to_vec();
-        if ctx.depth.0 == 0 {
-            next_root_used.push(field);
-        }
-        let child_ctx = BuildCtx {
-            depth: TrieDepth(ctx.depth.0 + 1),
-            used_mask: TrieMask(0),
-            used_fields: &[],
-            root_used_fields: &next_root_used,
-            used_bytes: &[],
-            max_kind: ctx.max_kind,
-        };
-        let buckets: Vec<KindBucket<'_>> = by_kind
-            .into_iter()
-            .enumerate()
-            .filter(|(_, sub)| !sub.is_empty())
-            .filter_map(|(k, sub)| match u16::try_from(k) {
-                Ok(ku) => Some(KindBucket {
-                    key: KindCodeKey(ku),
-                    entries: sub,
-                }),
-                Err(_) => None,
-            })
-            .collect();
-        let by_kind_lut = self.compile_kind_lut(buckets, child_ctx, &mut any_kind_entries);
-        let any_kind = self.build_node(&any_kind_entries, child_ctx);
-        let mut next_used = ctx.used_fields.to_vec();
-        next_used.push(field);
-        let fb_ctx = BuildCtx {
-            used_fields: &next_used,
-            root_used_fields: if ctx.depth.0 == 0 {
-                &next_root_used
-            } else {
-                ctx.root_used_fields
-            },
-            ..ctx
-        };
-        let absent = self.build_node(&absent_entries, fb_ctx);
-        let fb = self.build_node(&fallback, fb_ctx);
-        if !matches!(by_kind_lut, KindLut::Empty) || any_kind != TRIE_EMPTY || absent != TRIE_EMPTY {
-            TrieChoice::Built(self.alloc(TrieNode::Field {
-                live: trie_select::live_set(entries),
-                field,
-                by_kind: by_kind_lut,
-                any_kind,
-                absent,
-                fallback: fb,
-            }))
-        } else {
-            TrieChoice::Built(fb)
-        }
-    }
-
-    pub(super) fn build_child_kind_split(
-        &mut self,
-        entries: &[Entry<'_>],
-        ctx: BuildCtx<'_>,
-    ) -> TrieChoice {
-        if (ctx.used_mask.0 & USED_CHILD_KIND) != 0 || entries.len() < 3 {
-            return TrieChoice::Unbuilt;
-        }
-        let eligible = entries
+/// Attempts to build a binary `HasSemanticEdge` split for `edge`.
+pub(super) fn build_has_semantic_edge_split(
+    state: &mut TrieBuildState,
+    entries: &[Entry<'_>],
+    ctx: BuildCtx<'_>,
+    edge: SemanticEdge,
+    used_bit: TrieMask,
+) -> TrieChoice {
+    if (ctx.used_mask.0 & used_bit.0) != 0
+        || !entries
             .iter()
-            .filter(|e| matches!(best_child_edge(e.shape, ctx.max_kind), EdgeRef::Found(_)))
-            .count();
-        if eligible < 3 {
-            return TrieChoice::Unbuilt;
-        }
-        let mut by_kind: Vec<Vec<Entry<'_>>> = vec![Vec::new(); ctx.max_kind.0];
-        let mut fallback = Vec::new();
-        for &e in entries {
-            if let EdgeRef::Found(ed) = best_child_edge(e.shape, ctx.max_kind) {
-                for &k in &ed.target.kinds {
-                    by_kind[usize::from(u16::from(k))].push(e);
-                }
-            } else {
-                fallback.push(e);
-            }
-        }
-        let next_ctx = BuildCtx {
-            used_mask: TrieMask(ctx.used_mask.0 | USED_CHILD_KIND),
-            ..ctx
-        };
-        let buckets: Vec<KindBucket<'_>> = by_kind
-            .into_iter()
-            .enumerate()
-            .filter(|(_, sub)| !sub.is_empty())
-            .filter_map(|(k, sub)| match u16::try_from(k) {
-                Ok(ku) => Some(KindBucket {
-                    key: KindCodeKey(ku),
-                    entries: sub,
-                }),
-                Err(_) => None,
-            })
-            .collect();
-        let by_kind_lut = self.compile_kind_lut(buckets, next_ctx, &mut fallback);
-        let fb = self.build_node(&fallback, next_ctx);
-        if matches!(by_kind_lut, KindLut::Empty) {
-            TrieChoice::Built(fb)
+            .any(|entry| trie_select::has_positive_semantic_edge(entry.shape, edge) == Flag::Raised)
+    {
+        return TrieChoice::Unbuilt;
+    }
+    let mut matched = Vec::new();
+    let mut wildcard = Vec::new();
+    for &entry in entries {
+        if trie_select::has_positive_semantic_edge(entry.shape, edge) == Flag::Raised {
+            matched.push(entry);
         } else {
-            TrieChoice::Built(self.alloc(TrieNode::ChildKind {
-                live: trie_select::live_set(entries),
-                by_kind: by_kind_lut,
-                fallback: fb,
-            }))
+            wildcard.push(entry);
         }
     }
+    let next_mask = TrieMask(ctx.used_mask.0 | used_bit.0);
+    let next_ctx = BuildCtx {
+        used_mask: next_mask,
+        root_used_mask: if ctx.depth.0 == 0 {
+            next_mask
+        } else {
+            ctx.root_used_mask
+        },
+        ..ctx
+    };
+    let next = state.build_node(&matched, next_ctx);
+    let wild_id = state.build_node(&wildcard, next_ctx);
+    TrieChoice::Built(state.alloc(
+        TrieNode::Split {
+            key: SplitKey::HasSemanticEdge { edge, next },
+            wildcard: wild_id,
+        },
+        trie_select::live_set(entries),
+    ))
+}
+
+/// Attempts to build a root-depth `FactCmpSpan` split on the most common broadened span key.
+pub(super) fn build_fact_cmp_span_split(
+    state: &mut TrieBuildState,
+    entries: &[Entry<'_>],
+    ctx: BuildCtx<'_>,
+) -> TrieChoice {
+    if ctx.depth.0 != 0 || (ctx.used_mask.0 & USED_FACT_CMP_SPAN) != 0 {
+        return TrieChoice::Unbuilt;
+    }
+    let mut counts: FxHashMap<FactSpanCmpKey, usize> = FxHashMap::default();
+    for entry in entries {
+        if let RootFactSpanCmp::Found(key) = entry.root_fact_cmp_span {
+            *counts.entry(broaden_span_cmp(key)).or_insert(0) += 1;
+        }
+    }
+    let Some((best_key, _)) = counts.into_iter().max_by_key(|&(_, count)| count) else {
+        return TrieChoice::Unbuilt;
+    };
+    let mut matched = Vec::new();
+    let mut wildcard = Vec::new();
+    for &entry in entries {
+        if let RootFactSpanCmp::Found(key) = entry.root_fact_cmp_span
+            && broaden_span_cmp(key) == best_key
+        {
+            matched.push(entry);
+        } else {
+            wildcard.push(entry);
+        }
+    }
+    let next_mask = TrieMask(ctx.used_mask.0 | USED_FACT_CMP_SPAN);
+    let next_ctx = BuildCtx {
+        used_mask: next_mask,
+        root_used_mask: next_mask,
+        ..ctx
+    };
+    let next = state.build_node(&matched, next_ctx);
+    let wild_id = state.build_node(&wildcard, next_ctx);
+    TrieChoice::Built(state.alloc(
+        TrieNode::Split {
+            key: SplitKey::FactCmpSpan {
+                property: best_key.property,
+                op: best_key.op,
+                bound: best_key.bound,
+                next,
+            },
+            wildcard: wild_id,
+        },
+        trie_select::live_set(entries),
+    ))
 }

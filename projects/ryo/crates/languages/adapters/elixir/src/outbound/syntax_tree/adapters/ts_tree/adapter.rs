@@ -4,13 +4,14 @@ use super::passes::bindings::ScopeBuilderServicePort;
 use super::passes::{bindings, facts, qualified, tokens};
 use super::schemas;
 use super::types::{
-    ExBindings, ExGrammarTables, ExNode, ExQualifiedText, ExSourceText, ExSpanKey, ExTreeInput,
-    ExTreeStorage,
+    ExBindings, ExFactMiss, ExGrammarTables, ExNode, ExQualifiedText, ExSourceText, ExSpanKey,
+    ExTreeInput, ExTreeStorage,
 };
 use crate::domain::labels::types::Field;
 use crate::domain::node::interface::NodeServicePort;
 use crate::outbound::syntax_tree::interface::SyntaxTreeOutboundPort;
 use core::cell::OnceCell;
+use rustc_hash::FxHashMap;
 use ryo_language::author::types::ByteSlice;
 use ryo_language::connection::errors::WalkError;
 use ryo_language::walk::concepts::lexical_scope::interface::LexicalScopeServicePort as _;
@@ -20,19 +21,24 @@ use ryo_language::walk::concepts::syntax_tree::interface::{
     PreorderVisitorServicePort, PreorderWalkServicePort, SyntaxTreeServicePort,
 };
 use ryo_language::walk::concepts::syntax_tree::schema::{
-    AnnotationKind, FieldChild, FlowDemand, KindMask, NodeFacts, NodeInterest, NodeLookup,
-    NodeOperator, SemanticEdge, SiblingEdges, SyntaxToken, TokenSelection, WalkDecision,
+    AbsentNodeMask, AnnotationKind, FactBytesMatch, FieldChild, KindMask, NodeFacts, NodeInterest,
+    NodeLookup, NodeOperator, SemanticEdge, SiblingEdges, SyntaxToken, TokenKindMasks,
+    TokenSelection, WalkDecision,
 };
-use ryo_language::walk::concepts::syntax_tree_provider::interface::SyntaxTreeSessionServicePort;
+use ryo_language::walk::concepts::syntax_tree::service::{
+    collect_file_tokens, collect_span_tokens,
+};
+use ryo_language::walk::concepts::syntax_tree_provider::interface::{
+    ProviderCapabilities, SyntaxTreeSessionServicePort,
+};
 use ryo_language::walk::concepts::tree_consumer::interface::{
     TreeConsumerServicePort, TreeWalkServicePort as _,
 };
 use ryo_language::{
     ByteSpan, FieldCode, Flag, Instruments, KindBits, NameText, Offset, PointName,
-    SyntaxAcceptance, SyntaxProperty, TokenDemand,
+    SyntaxAcceptance, SyntaxProperty,
 };
 use std::borrow::Cow;
-use std::collections::HashMap;
 use std::sync::Arc;
 use tree_sitter::{Language, Tree};
 
@@ -131,6 +137,14 @@ where
             ExTreeStorage::with_language(&self.language)
         })
     }
+
+    fn capabilities(&self) -> ProviderCapabilities {
+        facts::capabilities()
+    }
+
+    fn provider_identity(&self) -> String {
+        String::from("elixir:ts_tree")
+    }
 }
 
 /// Bound per-worker session lending one borrowed `ExTreeReader` per Elixir file.
@@ -176,10 +190,6 @@ where
     source: ExSourceText<'ast>,
     /// Source byte length for root span.
     source_len: Offset,
-    /// Active lexical token demand.
-    demand: TokenDemand,
-    /// Active CFG flow demand.
-    flow: FlowDemand,
     /// Precomputed O(1) grammar tables.
     tables: &'a ExGrammarTables,
     /// Field-code encoder.
@@ -193,7 +203,7 @@ where
     /// Lazily materialized `#` comments in byte order.
     comments: OnceCell<Box<[RawComment]>>,
     /// Lazily resolved alias-aware qualified names keyed by `ExSpanKey`.
-    qualified: OnceCell<HashMap<ExSpanKey, ExQualifiedText>>,
+    qualified: OnceCell<FxHashMap<ExSpanKey, ExQualifiedText>>,
     /// Lazily built Elixir lexical scope and binding table with O(1) anchors.
     bindings: OnceCell<ExBindings<'ast, F::Scope>>,
 }
@@ -207,8 +217,6 @@ where
             tree: input.tree,
             source: input.source,
             source_len: input.source_len,
-            demand: input.demand,
-            flow: input.flow,
             tables: input.tables,
             nodes: input.nodes,
             instruments: input.instruments,
@@ -312,9 +320,7 @@ where
                     if descend == Flag::Raised {
                         kids.clear();
                         self.tree.children(node, &mut kids);
-                        for &child in kids.iter().rev() {
-                            stack.push(ExWalkFrame::Enter(child));
-                        }
+                        stack.extend(kids.iter().rev().copied().map(ExWalkFrame::Enter));
                     }
                 }
             }
@@ -396,9 +402,9 @@ where
             loop {
                 let child = cursor.node();
                 if self.tables.is_ast(child.kind_id()) == Flag::Raised {
-                    let field_code = cursor
-                        .field_id()
-                        .map_or(FieldCode::NO_FIELD, |raw_id| self.tables.field_code(raw_id.get()));
+                    let field_code = cursor.field_id().map_or(FieldCode::NO_FIELD, |raw_id| {
+                        self.tables.field_code(raw_id.get())
+                    });
                     out.push(ExNode {
                         raw: child,
                         field_code,
@@ -478,10 +484,62 @@ where
     }
 
     fn tokens(&self, node: Self::Node, selection: TokenSelection, out: &mut Vec<SyntaxToken>) {
-        if self.demand == TokenDemand::NodesOnly {
-            return;
-        }
         tokens::push_node_tokens(node.raw, self.tables, selection, out);
+    }
+
+    #[inline]
+    fn with_fact_bytes<R>(
+        &self,
+        node: Self::Node,
+        property: SyntaxProperty,
+        mut inspect: impl FnMut(&[u8]) -> R,
+    ) -> Result<FactBytesMatch<R>, WalkError> {
+        if property == SyntaxProperty::StaticName {
+            return Ok(
+                match facts::static_name_cow(node.raw, self.source, self.tables) {
+                    Ok(text) => FactBytesMatch::Found(inspect(text.as_bytes())),
+                    Err(ExFactMiss::Inapplicable | ExFactMiss::Overflow) => FactBytesMatch::Absent,
+                },
+            );
+        }
+        if property == SyntaxProperty::StringRaw {
+            return Ok(match facts::string_raw_str(node.raw, self.source) {
+                Ok(text) => FactBytesMatch::Found(inspect(text.as_bytes())),
+                Err(ExFactMiss::Inapplicable | ExFactMiss::Overflow) => FactBytesMatch::Absent,
+            });
+        }
+        if property == SyntaxProperty::NumericDigits {
+            return Ok(match facts::numeric_digits_str(node.raw, self.source) {
+                Ok(text) => FactBytesMatch::Found(inspect(text.as_bytes())),
+                Err(ExFactMiss::Inapplicable | ExFactMiss::Overflow) => FactBytesMatch::Absent,
+            });
+        }
+        if property == SyntaxProperty::QualifiedName {
+            if !matches!(node.raw.kind(), "alias" | "dot" | "call" | "identifier") {
+                return Ok(FactBytesMatch::Absent);
+            }
+            let span = schemas::node_span(node.raw, self.source_len);
+            let table = self.qualified.get_or_init(|| {
+                self.instruments.measure(ExTreePoint::Qualified.into(), || {
+                    qualified::collect_qualified_names(
+                        self.tree,
+                        self.source,
+                        self.source_len,
+                        self.tables,
+                    )
+                })
+            });
+            return Ok(table
+                .get(&ExSpanKey::from(span))
+                .map_or(FactBytesMatch::Absent, |name| {
+                    FactBytesMatch::Found(inspect(name.0.as_bytes()))
+                }));
+        }
+        if let SyntaxValue::Text(text) = self.fact(node, property)? {
+            Ok(FactBytesMatch::Found(inspect(text.as_bytes())))
+        } else {
+            Ok(FactBytesMatch::Absent)
+        }
     }
 
     fn fact(&self, node: Self::Node, property: SyntaxProperty) -> Result<SyntaxValue, WalkError> {
@@ -491,15 +549,14 @@ where
                 return Ok(SyntaxValue::Absent);
             }
             let table = self.qualified.get_or_init(|| {
-                self.instruments
-                    .measure(ExTreePoint::Qualified.into(), || {
-                        qualified::collect_qualified_names(
-                            self.tree,
-                            self.source,
-                            self.source_len,
-                            self.tables,
-                        )
-                    })
+                self.instruments.measure(ExTreePoint::Qualified.into(), || {
+                    qualified::collect_qualified_names(
+                        self.tree,
+                        self.source,
+                        self.source_len,
+                        self.tables,
+                    )
+                })
             });
             return Ok(table
                 .get(&ExSpanKey::from(span))
@@ -531,10 +588,13 @@ where
         token: SyntaxToken,
         property: SyntaxProperty,
     ) -> Result<SyntaxValue, WalkError> {
+        if facts::is_supported_property(property) == Flag::Lowered {
+            return Err(WalkError::Unsupported);
+        }
         if schemas::node_span(owner.raw, self.source_len) == token.span {
             return self.fact(owner, property);
         }
-        Err(WalkError::Unsupported)
+        Ok(SyntaxValue::Absent)
     }
 
     fn semantic_diagnostics(&self, out: &mut Vec<ByteSpan>) {
@@ -543,27 +603,44 @@ where
         }
     }
 
+    fn node_kind(&self, node: Self::Node) -> KindBits {
+        self.node(node).kind
+    }
+
+    fn span_tokens(
+        &self,
+        node: Self::Node,
+        _: ByteSpan,
+        selection: TokenSelection,
+        out: &mut Vec<SyntaxToken>,
+    ) {
+        collect_span_tokens(self, node, selection, out);
+    }
+
+    fn file_tokens(&self, selection: TokenSelection, out: &mut Vec<SyntaxToken>) {
+        collect_file_tokens(self, selection, out);
+    }
+
+    fn absent_node_mask(&self) -> AbsentNodeMask {
+        AbsentNodeMask::Unsupported
+    }
+
+    fn token_kind_masks(&self) -> TokenKindMasks {
+        TokenKindMasks::UNSUPPORTED
+    }
+
     fn has_token_kind(&self, kind: KindBits) -> Flag {
-        if self.demand == TokenDemand::NodesOnly {
-            return Flag::Lowered;
-        }
-        let source_empty = if self.source.0.is_empty() {
-            Flag::Raised
-        } else {
-            Flag::Lowered
-        };
         let mask = self
             .token_kinds
-            .get_or_init(|| tokens::collect_token_kinds(self.tree, source_empty, self.tables));
+            .get_or_init(|| tokens::collect_token_kinds(self.tree, self.tables));
         mask[kind]
     }
 
     fn comments(&self) -> &[RawComment] {
         self.comments.get_or_init(|| {
-            self.instruments
-                .measure(ExTreePoint::Comments.into(), || {
-                    schemas::collect_comments(self.tree, self.source)
-                })
+            self.instruments.measure(ExTreePoint::Comments.into(), || {
+                schemas::collect_comments(self.tree, self.source)
+            })
         })
     }
 
@@ -575,13 +652,7 @@ where
         offset
     }
 
-    fn semantic_edge(
-        &self,
-        node: Self::Node,
-        edge: SemanticEdge,
-        track_ancestors: Flag,
-        ancestors: &mut Vec<Self::Node>,
-    ) -> NodeLookup<Self::Node> {
+    fn semantic_edge(&self, node: Self::Node, edge: SemanticEdge) -> NodeLookup<Self::Node> {
         let table = self.ensure_bindings();
         let AnchorSpan::Found(target_span) = table.scope.semantic_anchor(SemanticAnchorQuery {
             span: schemas::node_span(node.raw, self.source_len),
@@ -592,21 +663,35 @@ where
         let Some(&target_raw) = table.anchors.get(&target_span) else {
             return NodeLookup::Absent;
         };
-        let target = ExNode {
+        NodeLookup::Found(ExNode {
             raw: target_raw,
             field_code: bindings::resolve_field_code(target_raw, self.tables),
+        })
+    }
+
+    fn semantic_edge_with_ancestors(
+        &self,
+        node: Self::Node,
+        edge: SemanticEdge,
+        ancestors: &mut Vec<Self::Node>,
+    ) -> NodeLookup<Self::Node> {
+        let NodeLookup::Found(target) = self.semantic_edge(node, edge) else {
+            return NodeLookup::Absent;
         };
-        if track_ancestors == Flag::Raised {
-            bindings::push_ancestors(target.raw, self.tables, ancestors);
-        }
+        bindings::push_ancestors(self.tree.root_node(), target.raw, self.tables, ancestors);
         NodeLookup::Found(target)
+    }
+
+    fn has_semantic_edge(&self, node: Self::Node, edge: SemanticEdge) -> Flag {
+        match self.semantic_edge(node, edge) {
+            NodeLookup::Found(_) => Flag::Raised,
+            NodeLookup::Absent => Flag::Lowered,
+        }
     }
 
     fn flow_region(&self, entry: Self::Node) -> Result<FlowRegion, WalkError> {
         let ExNode { .. } = entry;
-        match self.flow {
-            FlowDemand::Dormant | FlowDemand::Active => Err(WalkError::Unsupported),
-        }
+        Err(WalkError::Unsupported)
     }
 }
 
@@ -622,8 +707,6 @@ where
         &mut self,
         file: NameText<'_>,
         source: ByteSlice<'_>,
-        demand: TokenDemand,
-        flow: FlowDemand,
     ) -> Result<SyntaxAcceptance, WalkError> {
         if file.0.as_bytes().contains(&0_u8) || self.storage.ready == Flag::Lowered {
             return Err(WalkError::Library);
@@ -669,8 +752,6 @@ where
             tree: &tree,
             source: ExSourceText(text.as_ref()),
             source_len,
-            demand,
-            flow,
             tables: self.adapter.tables.as_ref(),
             nodes: &self.adapter.nodes,
             instruments: kit,

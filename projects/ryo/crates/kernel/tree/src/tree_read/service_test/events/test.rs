@@ -124,7 +124,7 @@ fn unlocated_and_implied_nodes_retain_distinct_spans() {
             RecordingNumbering::new(&staged, crate::numbering::factory::new(Off)),
             crate::tree_lookup::factory::new(
                 Off,
-                ryo_table::row_lookup::factory::new(Off, IndexSpare::default()),
+                ryo_table::row_lookup::factory::new(Off, IndexSpare::empty()),
                 crate::numbering::factory::new(Off),
                 crate::tree_text::factory::new(Off),
             ),

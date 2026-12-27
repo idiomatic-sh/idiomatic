@@ -6,7 +6,7 @@ use ryo_relations::{catalog::types::NameRef, terms::types::UnknownName};
 use ryo_table::table::types::{Count, NameText};
 
 /// Display name of a linked language together with its build.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct LinkedName(String);
 
 impl AsRef<str> for LinkedName {
@@ -31,23 +31,39 @@ impl From<LinkedName> for String {
 }
 
 /// Names of all linked languages in link order.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct LinkedNames(pub Vec<LinkedName>);
 
 /// All unknown-name reasons declared by linked languages without duplicates.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct UnknownReasons(pub Vec<UnknownName>);
 
 /// Names of every grammar kind a language's file trees use, indexed by `KindBits`.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct WalkKinds(pub Vec<NameText<'static>>);
 
+impl WalkKinds {
+    /// Create an empty kind-name list.
+    #[must_use]
+    pub const fn empty() -> Self {
+        Self(Vec::new())
+    }
+}
+
 /// Names of every grammar field a language's file trees use, indexed by `FieldCode`.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct FieldNames(pub Vec<NameText<'static>>);
 
+impl FieldNames {
+    /// Create an empty field-name list.
+    #[must_use]
+    pub const fn empty() -> Self {
+        Self(Vec::new())
+    }
+}
+
 /// Static names declared once for a language: kinds, fields, and fixed words.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct WalkVocabulary {
     /// Static production bounds indexed by grammar kind.
     pub grammar: Vec<GrammarClosure>,
@@ -61,6 +77,21 @@ pub struct WalkVocabulary {
     pub fields: FieldNames,
     /// Fixed words indexed by `FixedWord`.
     pub fixed: FixedNames,
+}
+
+impl WalkVocabulary {
+    /// Create an empty static walk vocabulary.
+    #[must_use]
+    pub const fn empty() -> Self {
+        Self {
+            grammar: Vec::new(),
+            roots: Vec::new(),
+            node_kinds: Count::ZERO,
+            kinds: WalkKinds::empty(),
+            fields: FieldNames::empty(),
+            fixed: FixedNames::empty(),
+        }
+    }
 }
 
 /// Directory name skipped at any depth when scanning a repository.
@@ -82,7 +113,7 @@ impl From<SkippedDirectory> for &'static str {
 }
 
 /// Canonical identity of a parser's configuration for cache reuse.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct ParseConfigurationIdentity<'a>(pub(super) &'a str);
 
 impl<'a> From<&'a str> for ParseConfigurationIdentity<'a> {

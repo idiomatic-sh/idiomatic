@@ -60,18 +60,28 @@ pub(crate) enum Dialect {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct ScriptPath<'a>(pub(crate) SourcePath<'a>);
 
-impl From<ScriptPath<'_>> for Option<Dialect> {
+/// Outcome of resolving a file path's extension to a grammar [`Dialect`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum DialectResolution {
+    /// Path matched a recognized TypeScript/JavaScript extension.
+    Matched(Dialect),
+    /// Path extension is not a supported TypeScript/JavaScript file.
+    Unknown,
+}
+
+impl From<ScriptPath<'_>> for DialectResolution {
     fn from(ScriptPath(path): ScriptPath<'_>) -> Self {
-        EXTENSIONS
-            .iter()
-            .any(|ext| path.as_ref().ends_with(ext))
-            .then(|| Dialect::from(path))
+        if EXTENSIONS.iter().any(|ext| path.as_ref().ends_with(ext)) {
+            Self::Matched(Dialect::from(path))
+        } else {
+            Self::Unknown
+        }
     }
 }
 
 impl From<SourcePath<'_>> for Dialect {
     fn from(path: SourcePath<'_>) -> Self {
-        let raw = <&str>::from(path);
+        let raw = path.as_ref();
         let name = raw.rsplit(SEPARATOR).next().unwrap_or(raw);
         if name.ends_with(SCRIPT_MODULE_EXTENSION) {
             return Dialect::JavaScriptModule;
@@ -184,7 +194,8 @@ pub(crate) struct WrittenDigits {
 
 impl From<NameText<'_>> for WrittenDigits {
     fn from(raw: NameText<'_>) -> Self {
-        let raw = <&str>::from(raw).as_bytes();
+        let raw: &str = raw.into();
+        let raw = raw.as_bytes();
         let (prefix, rest) = match raw {
             [
                 b'0',
@@ -225,15 +236,26 @@ impl From<NameText<'_>> for WrittenDigits {
     }
 }
 
-impl<'a> From<&'a WrittenDigits> for Option<NameText<'a>> {
+/// Outcome of borrowing normalized numeric digits for exact decimal decoding.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum DecodedDigits<'a> {
+    /// Valid UTF-8 normalized digits fit within the fixed decoder buffer.
+    Text(NameText<'a>),
+    /// Digits overflowed the fixed buffer or were not valid UTF-8.
+    Unavailable,
+}
+
+impl<'a> From<&'a WrittenDigits> for DecodedDigits<'a> {
     fn from(value: &'a WrittenDigits) -> Self {
         if value.overflow == Flag::Raised {
-            return None;
+            return Self::Unavailable;
         }
-        let bytes = value.digits.0.get(..usize::from(value.length))?;
-        let Ok(raw) = std::str::from_utf8(bytes) else {
-            return None;
+        let Some(bytes) = value.digits.0.get(..usize::from(value.length)) else {
+            return Self::Unavailable;
         };
-        Some(raw.into())
+        let Ok(raw) = std::str::from_utf8(bytes) else {
+            return Self::Unavailable;
+        };
+        Self::Text(raw.into())
     }
 }

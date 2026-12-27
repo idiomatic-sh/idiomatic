@@ -1,4 +1,4 @@
-pattern str_elt = constant { contains token string };
+pattern str_elt = constant { has element "string-part" };
 
 match a: assign {
     ancestor outside("function-def" | "async-function-def") "class-def",
@@ -7,8 +7,7 @@ match a: assign {
     value: v: list | tuple | set {
         not exists elts: except constant,
         not exists elts: constant { contains element "bytes-part" },
-        elts: e1: @str_elt,
-        elts: e2: @str_elt
+        elts: e1: @str_elt { first before e2: @str_elt }
     }
 } where e2.field_index = e1.field_index + 1
   and (natural_key(e1.string_decoded) > natural_key(e2.string_decoded)
@@ -22,8 +21,7 @@ match a: "ann-assign" {
     value: v: list | tuple | set {
         not exists elts: except constant,
         not exists elts: constant { contains element "bytes-part" },
-        elts: e1: @str_elt,
-        elts: e2: @str_elt
+        elts: e1: @str_elt { first before e2: @str_elt }
     }
 } where e2.field_index = e1.field_index + 1
   and (natural_key(e1.string_decoded) > natural_key(e2.string_decoded)
@@ -39,10 +37,12 @@ match a: assign {
         not exists keys: except constant,
         not exists keys: constant { contains element "bytes-part" },
         not exists contains outside(dict) token doublestar,
-        keys: k1: @str_elt,
-        keys: k2: @str_elt
+        keys: k1: @str_elt {
+            first before k2_any: _ { prior token comma },
+            first before k2: @str_elt { prior token comma }
+        }
     }
-} where k2.field_index = k1.field_index + 1
+} where k2.start = k2_any.start
   and (natural_key(k1.string_decoded) > natural_key(k2.string_decoded)
        or (natural_key(k1.string_decoded) = natural_key(k2.string_decoded)
            and k1.string_decoded > k2.string_decoded));

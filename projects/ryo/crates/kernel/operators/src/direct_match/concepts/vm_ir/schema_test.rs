@@ -1,15 +1,13 @@
 //! Unit proofs for `vm_ir::schema` conversions and defaults.
 
-use super::schema::{
-    ClauseSet, CompiledNeedle, InlineKindsMatch, KindFilter, KindLut, TRIE_EMPTY, TextTrie,
-    TokScope, TrieId,
-};
+use super::schema::{CompiledNeedle, InlineKindsMatch, KindFilter, TRIE_EMPTY, TokScope, TrieId};
+use super::trie::{ClauseSet, KindLut, TextTrie, TrieNode};
 use ryo_language::KindBits;
 use ryo_language::walk::concepts::syntax_tree::schema::TokenSelection;
 
 #[test]
 fn vm_ir_schema_conversions_preserve_variants_and_defaults() {
-    assert_eq!(TrieId::default(), TRIE_EMPTY);
+    assert_eq!(TrieId(u32::MAX), TRIE_EMPTY);
     let empty_set = ClauseSet::from(Vec::new());
     assert_eq!(empty_set.mask0, 0);
     let set = ClauseSet::from(vec![0, 65, 0]);
@@ -29,10 +27,20 @@ fn vm_ir_schema_conversions_preserve_variants_and_defaults() {
     ));
 
     let raw = vec![(Box::<[u8]>::from(*b"alpha"), TrieId(1))];
-    assert!(matches!(TextTrie::from(raw), TextTrie::Small(_)));
+    assert!(matches!(TextTrie::from(raw), TextTrie::One { .. }));
+    let raw2 = vec![
+        (Box::<[u8]>::from(*b"alpha"), TrieId(1)),
+        (Box::<[u8]>::from(*b"beta"), TrieId(2)),
+    ];
+    assert!(matches!(TextTrie::from(raw2), TextTrie::Small(_)));
 
     let lut = KindLut::from(vec![(1, TrieId(0)), (2, TrieId(1)), (5, TrieId(2))]);
-    assert!(matches!(lut, KindLut::Table { .. }));
+    assert!(matches!(lut, KindLut::Table(_)));
+    assert!(
+        size_of::<TrieNode>() <= 48,
+        "TrieNode grew to {} bytes",
+        size_of::<TrieNode>()
+    );
 
     let filter = KindFilter::from((&[KindBits(3)][..], TokenSelection::All));
     assert!(matches!(filter, KindFilter::One(KindBits(3))));

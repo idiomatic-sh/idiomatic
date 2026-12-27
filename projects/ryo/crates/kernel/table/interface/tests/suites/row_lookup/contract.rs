@@ -33,7 +33,7 @@ fn django_index_returns_captured_rows() {
     .expect("all captured get operations");
     assert_eq!(index.keys.len(), 1_043, "source rows in the pinned index");
     assert_eq!(index.probes.len(), 7, "all observed probes before release");
-    let mut indexes = ryo_table::row_lookup::factory::new(Off, IndexSpare::default());
+    let mut indexes = ryo_table::row_lookup::factory::new(Off, IndexSpare::empty());
     let built = indexes.build(index.keys.into_iter().map(IndexKey::from));
     for (key, expected) in index.probes {
         assert_eq!(
@@ -57,7 +57,7 @@ fn public_factory_preserves_the_selected_lookup_recorder() {
     let table = ryo_table::factory::new(
         Off,
         ryo_table::row_key::factory::new(Off),
-        ryo_table::row_lookup::factory::new(recorder.clone(), IndexSpare::default()),
+        ryo_table::row_lookup::factory::new(recorder.clone(), IndexSpare::empty()),
     );
     let mut lookup = table.row_lookup();
     let index = lookup.build([2, 7, 2].map(IndexKey::from).into_iter());

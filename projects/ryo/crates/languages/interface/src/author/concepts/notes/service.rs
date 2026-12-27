@@ -52,7 +52,7 @@ impl<I: Instruments> NotesServicePort for NotesService<I> {
         let index = usize::try_from(u32::from(name)).unwrap_or(usize::MAX);
         let indexed = &mut symbols.0.notes.indexed;
         if indexed.len() <= index {
-            indexed.resize(index.saturating_add(1_usize), NameNote::default());
+            indexed.resize(index.saturating_add(1_usize), NameNote::ZERO);
         }
         if let Some(slot) = indexed.get_mut(index) {
             *slot = value;

@@ -115,7 +115,7 @@ impl Fillers for KeyedWalk {
     }
 
     fn vocabulary(&self) -> WalkVocabulary {
-        WalkVocabulary::default()
+        WalkVocabulary::empty()
     }
 }
 
@@ -157,7 +157,7 @@ fn main() {
         file: FileId::from(1_u32),
         count: 3_u32,
     };
-    let base = FrozenDictionary::default();
+    let base = FrozenDictionary::empty();
     let mut words = ryo_symbols::factory::new(
         Off,
         ryo_symbols::lookup::factory::new(Off, ryo_symbols::history::factory::new(Off)),
@@ -168,7 +168,7 @@ fn main() {
     let fill = {
         let mut bound = ryo_language::fills!(@bind_keyed &reader,&mut whole,&selector);
         check_keys(&bound);
-        KeyedFillDispatch::filled_keyed(&mut bound, &mut file, &mut words, &Demand::Exists)
+        KeyedFillDispatch::fill_all(&mut bound, &mut file, &mut words)
     };
     assert_eq!(fill, Fill::Written(FillExtent::Asked));
     assert_eq!(whole.0.len(), 3_usize);
@@ -177,14 +177,12 @@ fn main() {
     let key = CellWord::from(u64::from(
         cells::factory::new(Off).node_id(FileId::from(1_u32), Position::from(1_u32)),
     ));
-    let fill = KeyedFillDispatch::filled_keyed(
+    let fill = KeyedFillDispatch::fill_by_key(
         &mut ryo_language::fills!(@bind_keyed &reader,&mut by_source,&selector),
         &mut file,
         &mut words,
-        &Demand::Key {
-            column: ColumnNumber::from(0_u32),
-            key,
-        },
+        ColumnNumber::from(0_u32),
+        key,
     );
     assert_eq!(fill, Fill::Written(FillExtent::Asked));
     assert_eq!(by_source.0.len(), 1_usize);

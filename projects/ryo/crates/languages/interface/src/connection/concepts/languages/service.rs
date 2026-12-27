@@ -72,13 +72,16 @@ impl<
     /// Maps each skipped directory name in sorted order to the linked languages that declare it.
     fn skipped(&self) -> LanguageSkippedDirectories<'_> {
         let mut skipped: BTreeMap<SkippedDirectory, Vec<&LanguageName>> = BTreeMap::new();
-        for language in &self.languages.0 {
-            for &directory in language.as_ref().walk.skips() {
-                skipped
-                    .entry(directory)
-                    .or_default()
-                    .push(&language.as_ref().identity.name);
-            }
+        for (directory, name) in self.languages.0.iter().flat_map(|language| {
+            let name = &language.as_ref().identity.name;
+            language
+                .as_ref()
+                .walk
+                .skips()
+                .iter()
+                .map(move |&dir| (dir, name))
+        }) {
+            skipped.entry(directory).or_default().push(name);
         }
         LanguageSkippedDirectories(skipped)
     }
@@ -121,8 +124,10 @@ impl<W, P> Clone for Languages<W, P> {
     }
 }
 
-impl<W, P> Default for Languages<W, P> {
-    fn default() -> Self {
+impl<W, P> Languages<W, P> {
+    /// Create an empty list of linked languages.
+    #[must_use]
+    pub const fn empty() -> Self {
         Self(Vec::new())
     }
 }

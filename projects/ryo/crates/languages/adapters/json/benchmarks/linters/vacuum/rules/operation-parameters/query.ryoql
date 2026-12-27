@@ -1,50 +1,215 @@
-match p2: object {
-    has nm2: member { value: n2: string } where nm2.static_name = "name",
-    has im2: member { value: i2: string } where im2.static_name = "in",
-    parent array {
-        parent pm: member where pm.static_name = "parameters"
-    },
-    after p1: object {
-        has nm1: member { value: n1: string } where nm1.static_name = "name",
-        has im1: member { value: i1: string } where im1.static_name = "in"
+const HTTP_METHODS = ["get", "put", "post", "delete", "options", "head", "patch", "trace"];
+
+match "json-text" {
+    has object {
+        has paths: member {
+            value: object {
+                has member {
+                    value: object {
+                        has pm: member {
+                            value: array {
+                                has p2: object {
+                                    first has nm2: member { value: n2: string } where nm2.static_name = "name",
+                                    first has im2: member { value: i2: string } where im2.static_name = "in",
+                                    after p1: object {
+                                        first has nm1: member { value: n1: string } where nm1.static_name = "name",
+                                        first has im1: member { value: i1: string } where im1.static_name = "in"
+                                    }
+                                }
+                            }
+                        } where pm.static_name = "parameters"
+                    }
+                }
+            }
+        } where paths.static_name = "paths"
     }
-} where pm.qualified_name matches "^/paths/[^/]+/parameters$|^/paths/[^/]+/(get|put|post|delete|options|head|patch|trace)/parameters$"
-  and n2.string_decoded = n1.string_decoded
-  and i2.string_decoded = i1.string_decoded;
+} where n2.static_name = n1.static_name and i2.static_name = i1.static_name;
 emit p2;
 
-match p2: object {
-    has rm2: member { value: r2: string } where rm2.static_name = "$ref",
-    parent array {
-        parent pm: member where pm.static_name = "parameters"
-    },
-    after p1: object {
-        has rm1: member { value: r1: string } where rm1.static_name = "$ref"
+match "json-text" {
+    has object {
+        has paths: member {
+            value: object {
+                has member {
+                    value: object {
+                        has op: member {
+                            value: object {
+                                has pm: member {
+                                    value: array {
+                                        has p2: object {
+                                            first has nm2: member { value: n2: string } where nm2.static_name = "name",
+                                            first has im2: member { value: i2: string } where im2.static_name = "in",
+                                            after p1: object {
+                                                first has nm1: member { value: n1: string } where nm1.static_name = "name",
+                                                first has im1: member { value: i1: string } where im1.static_name = "in"
+                                            }
+                                        }
+                                    }
+                                } where pm.static_name = "parameters"
+                            }
+                        } where op.static_name in @HTTP_METHODS
+                    }
+                }
+            }
+        } where paths.static_name = "paths"
     }
-} where pm.qualified_name matches "^/paths/[^/]+/parameters$|^/paths/[^/]+/(get|put|post|delete|options|head|patch|trace)/parameters$"
-  and r2.string_decoded = r1.string_decoded;
+} where n2.static_name = n1.static_name and i2.static_name = i1.static_name;
 emit p2;
 
-match p2: object {
-    has im2: member { value: i2: string where i2.string_decoded = "body" } where im2.static_name = "in",
-    parent array {
-        parent pm: member where pm.static_name = "parameters"
-    },
-    after p1: object {
-        has im1: member { value: i1: string where i1.string_decoded = "body" } where im1.static_name = "in"
+match "json-text" {
+    has object {
+        has paths: member {
+            value: object {
+                has member {
+                    value: object {
+                        has pm: member {
+                            value: array {
+                                has p2: object {
+                                    first has rm2: member { value: r2: string } where rm2.static_name = "$ref",
+                                    after p1: object {
+                                        first has rm1: member { value: r1: string } where rm1.static_name = "$ref"
+                                    }
+                                }
+                            }
+                        } where pm.static_name = "parameters"
+                    }
+                }
+            }
+        } where paths.static_name = "paths"
     }
-} where pm.qualified_name matches "^/paths/[^/]+/parameters$|^/paths/[^/]+/(get|put|post|delete|options|head|patch|trace)/parameters$";
+} where r2.static_name = r1.static_name;
 emit p2;
 
-match pm: member {
-    name: k: string,
-    value: array {
-        has object {
-            has b: member { value: bv: string where bv.string_decoded = "body" } where b.static_name = "in"
-        },
-        has object {
-            has f: member { value: fv: string where fv.string_decoded = "formData" } where f.static_name = "in"
-        }
+match "json-text" {
+    has object {
+        has paths: member {
+            value: object {
+                has member {
+                    value: object {
+                        has op: member {
+                            value: object {
+                                has pm: member {
+                                    value: array {
+                                        has p2: object {
+                                            first has rm2: member { value: r2: string } where rm2.static_name = "$ref",
+                                            after p1: object {
+                                                first has rm1: member { value: r1: string } where rm1.static_name = "$ref"
+                                            }
+                                        }
+                                    }
+                                } where pm.static_name = "parameters"
+                            }
+                        } where op.static_name in @HTTP_METHODS
+                    }
+                }
+            }
+        } where paths.static_name = "paths"
     }
-} where pm.qualified_name matches "^/paths/[^/]+/parameters$|^/paths/[^/]+/(get|put|post|delete|options|head|patch|trace)/parameters$";
+} where r2.static_name = r1.static_name;
+emit p2;
+
+match "json-text" {
+    has object {
+        has paths: member {
+            value: object {
+                has member {
+                    value: object {
+                        has pm: member {
+                            value: array {
+                                has p2: object {
+                                    first has im2: member { value: i2: string where i2.static_name = "body" } where im2.static_name = "in",
+                                    after p1: object {
+                                        first has im1: member { value: i1: string where i1.static_name = "body" } where im1.static_name = "in"
+                                    }
+                                }
+                            }
+                        } where pm.static_name = "parameters"
+                    }
+                }
+            }
+        } where paths.static_name = "paths"
+    }
+} where i2.static_name = i1.static_name;
+emit p2;
+
+match "json-text" {
+    has object {
+        has paths: member {
+            value: object {
+                has member {
+                    value: object {
+                        has op: member {
+                            value: object {
+                                has pm: member {
+                                    value: array {
+                                        has p2: object {
+                                            first has im2: member { value: i2: string where i2.static_name = "body" } where im2.static_name = "in",
+                                            after p1: object {
+                                                first has im1: member { value: i1: string where i1.static_name = "body" } where im1.static_name = "in"
+                                            }
+                                        }
+                                    }
+                                } where pm.static_name = "parameters"
+                            }
+                        } where op.static_name in @HTTP_METHODS
+                    }
+                }
+            }
+        } where paths.static_name = "paths"
+    }
+} where i2.static_name = i1.static_name;
+emit p2;
+
+match "json-text" {
+    has object {
+        has paths: member {
+            value: object {
+                has member {
+                    value: object {
+                        has pm: member {
+                            name: k: string,
+                            value: array {
+                                exists has object {
+                                    exists has b: member { value: bv: string where bv.static_name = "body" } where b.static_name = "in"
+                                },
+                                exists has object {
+                                    exists has f: member { value: fv: string where fv.static_name = "formData" } where f.static_name = "in"
+                                }
+                            }
+                        } where pm.static_name = "parameters"
+                    }
+                }
+            }
+        } where paths.static_name = "paths"
+    }
+};
+emit k;
+
+match "json-text" {
+    has object {
+        has paths: member {
+            value: object {
+                has member {
+                    value: object {
+                        has op: member {
+                            value: object {
+                                has pm: member {
+                                    name: k: string,
+                                    value: array {
+                                        exists has object {
+                                            exists has b: member { value: bv: string where bv.static_name = "body" } where b.static_name = "in"
+                                        },
+                                        exists has object {
+                                            exists has f: member { value: fv: string where fv.static_name = "formData" } where f.static_name = "in"
+                                        }
+                                    }
+                                } where pm.static_name = "parameters"
+                            }
+                        } where op.static_name in @HTTP_METHODS
+                    }
+                }
+            }
+        } where paths.static_name = "paths"
+    }
+};
 emit k;

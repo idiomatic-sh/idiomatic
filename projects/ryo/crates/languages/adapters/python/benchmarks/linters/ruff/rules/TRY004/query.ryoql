@@ -66,7 +66,7 @@ match outer_if: if {
 exclude r;
 
 match i: if {
-    body: prev: except "function-def" | "async-function-def" | "class-def" {
+    first body: prev: except "function-def" | "async-function-def" | "class-def" {
         contains outside("function-def" | "async-function-def" | "class-def" | lambda) return
     },
     body: r: raise

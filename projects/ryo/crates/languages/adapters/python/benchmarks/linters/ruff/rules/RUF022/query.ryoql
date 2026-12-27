@@ -6,16 +6,14 @@ pattern dunder_all_seq = assign {
     value: v: list | tuple {
         not exists elts: except constant,
         not exists elts: constant { has element "bytes-part" },
-        elts: e1: @str_elt,
-        elts: e2: @str_elt
+        elts: e1: @str_elt { first before e2: @str_elt }
     }
 } | "ann-assign" {
     target: t: name where t.static_name = "__all__",
     value: v: list | tuple {
         not exists elts: except constant,
         not exists elts: constant { has element "bytes-part" },
-        elts: e1: @str_elt,
-        elts: e2: @str_elt
+        elts: e1: @str_elt { first before e2: @str_elt }
     }
 };
 
@@ -57,8 +55,7 @@ match a: "aug-assign" {
     value: v: list | tuple {
         not exists elts: except constant,
         not exists elts: constant { has element "bytes-part" },
-        elts: e1: @str_elt,
-        elts: e2: @str_elt
+        elts: e1: @str_elt { first before e2: @str_elt }
     }
 } where a.scope_id = 0
   and a.op = "plusequal"
@@ -76,8 +73,7 @@ match c: call {
     contains outside(call) v: list | tuple {
         parent element "call-arguments",
         not exists elts: except constant,
-        elts: e1: constant { contains token string },
-        elts: e2: constant { contains token string }
+        elts: e1: @str_elt { first before e2: @str_elt }
     }
 } where c.scope_id = 0
   and v.field_index = 0

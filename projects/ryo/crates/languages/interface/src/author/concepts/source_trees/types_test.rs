@@ -15,7 +15,7 @@ use ryo_tree::tree_read::types::KindBits;
 
 #[test]
 fn lossless_tracks_end_offset_and_forwards_builder_writes() {
-    let (mut elements, mut symbols) = (Elements::default(), Symbols::default());
+    let (mut elements, mut symbols) = (Elements::empty(), Symbols::empty());
     let mut builder = author_fixture::writer(Off).table_builder(
         &mut elements,
         &mut symbols,

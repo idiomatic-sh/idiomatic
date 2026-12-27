@@ -22,8 +22,16 @@ pub struct AttachedRoot {
 
 /// Owned per-element field-code column lent for in-place classification.
 #[repr(transparent)]
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct FieldColumn(pub Vec<FieldCode>);
+
+impl FieldColumn {
+    /// Create an empty field column.
+    #[must_use]
+    pub const fn empty() -> Self {
+        Self(Vec::new())
+    }
+}
 
 impl From<Vec<FieldCode>> for FieldColumn {
     fn from(value: Vec<FieldCode>) -> Self {
@@ -50,7 +58,7 @@ impl AsMut<[FieldCode]> for FieldColumn {
 }
 
 /// Cache-line-sized structural summary for one element.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[repr(C, align(64))]
 pub struct ElementSets {
     /// Kinds present among direct children.
@@ -64,16 +72,31 @@ pub struct ElementSets {
 }
 
 /// A word of presence bits for grammar vocabulary entries.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct MaskWord(u64);
 
+impl MaskWord {
+    /// All-zero presence word.
+    pub const ZERO: Self = Self(0);
+}
+
 /// Two words of fields encountered in a structured element.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct FieldSet(pub [MaskWord; 2]);
 
+impl FieldSet {
+    /// Empty field presence set.
+    pub const EMPTY: Self = Self([MaskWord::ZERO; 2]);
+}
+
 /// Four words of kinds encountered in a structured element.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct KindSet(pub [MaskWord; 4]);
+
+impl KindSet {
+    /// Empty kind presence set.
+    pub const EMPTY: Self = Self([MaskWord::ZERO; 4]);
+}
 
 /// Zero-based position of an element among its parent’s children.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -126,10 +149,9 @@ pub enum ElementForm {
 }
 
 /// How an element was introduced into the syntax tree.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ElementOrigin {
     /// Element written directly from the file.
-    #[default]
     File,
     /// Element inferred by the grammar.
     Implied,
@@ -204,15 +226,15 @@ pub struct Expanded {
     pub expansion: ExpansionId,
 }
 /// Identity of an expansion within its parser.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, PartialOrd, Ord)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct ExpansionId(u32);
 
 /// Length of a covered range.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, PartialOrd, Ord)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct Extent(u32);
 
 /// Grammar code naming the field an element fills.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, PartialOrd, Ord)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct FieldCode(pub GrammarWord);
 
 /// Packed structural flags for tree elements.
@@ -229,15 +251,23 @@ pub enum Implied {
 }
 
 /// Numeric grammar kind of a node or token.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, PartialOrd, Ord)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct KindBits(pub GrammarWord);
 
 /// Variable-width bitmap of grammar kinds present in one tree.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct KindsPresent(pub(crate) Vec<MaskWord>);
 
+impl KindsPresent {
+    /// Create an empty grammar-kind bitmap.
+    #[must_use]
+    pub const fn empty() -> Self {
+        Self(Vec::new())
+    }
+}
+
 /// Parser vocabulary code for a scalar node property.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, PartialOrd, Ord)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct PropertyId(pub GrammarWord);
 
 /// Result of a grammar membership or set-intersection query.
@@ -259,24 +289,22 @@ pub enum PropertyText<'a> {
 }
 
 /// Distinguish a root summary from a child summary.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Rootedness {
     /// Element has a distinct parent.
-    #[default]
     Child,
     /// Element identifies itself as parent.
     Root,
 }
 
 /// Parser verdict for the complete file.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, PartialOrd, Ord)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum SyntaxAcceptance {
     /// The parser accepted the input.
     Accepted,
     /// The parser refused the input.
     Rejected,
     /// The parser supplied no verdict.
-    #[default]
     Undetermined,
 }
 
@@ -325,11 +353,11 @@ pub enum NodeColumn {
     Text,
 }
 
-/// Passive columns of a file. The default value represents an empty file.
+/// Passive columns of a file. `FileColumns::empty()` represents an empty file.
 /// Only the writer can populate the columns and establish their matching lengths.
 ///
 /// ```compile_fail,E0616
-/// let mut file = ryo_tree::tree_read::types::FileColumns::default();
+/// let mut file = ryo_tree::tree_read::types::FileColumns::empty();
 /// file.kind.clear();
 /// ```
 ///
@@ -341,12 +369,11 @@ pub enum NodeColumn {
 /// use ryo_tree::tree_read::service::TreeReadService;
 /// ```
 #[repr(C)]
-#[derive(Default)]
 pub struct FileColumns {
     /// Original source byte length for the projected visit.
     pub(crate) source_length: Count,
     /// Union of per-kind fault bits for the original source length.
-    pub(crate) invalid: Option<SpanBits>,
+    pub(crate) invalid: CachedSpanBits,
     /// Bounds by grammar kind, retained across visits.
     pub(crate) bounds: Vec<SpanBounds>,
     /// Projection requested for this worker visit.
@@ -381,6 +408,34 @@ pub struct FileColumns {
     pub(crate) sets: Vec<ElementSets>,
     /// Kinds requested by the enclosing-ancestor reader.
     pub(crate) enclosing_sets: Vec<KindSet>,
+}
+
+impl FileColumns {
+    /// Create empty file columns ready for a writer.
+    #[must_use]
+    pub fn empty() -> Self {
+        Self {
+            source_length: Count::ZERO,
+            invalid: CachedSpanBits::Uncomputed,
+            bounds: Vec::new(),
+            demand: TokenDemand::WithTokens,
+            tokens: TokenState::Materialized,
+            kind: Vec::new(),
+            field: Vec::new(),
+            ordinal: Vec::new(),
+            present: KindsPresent::empty(),
+            decoded: DecodedTokens::empty(),
+            properties: Vec::new(),
+            texts: String::new(),
+            diagnostics: Vec::new(),
+            acceptance: SyntaxAcceptance::Undetermined,
+            segments: Vec::new(),
+            roots: OnceLock::new(),
+            topology: Topology::empty(),
+            sets: Vec::new(),
+            enclosing_sets: Vec::new(),
+        }
+    }
 }
 
 /// Borrowed grammar columns and file extents after publication.
@@ -481,22 +536,20 @@ pub(crate) enum Completion {
 }
 
 /// File-level projection selected before opening a parser.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TokenDemand {
     /// No active consumer observes tokens.
     NodesOnly,
     /// Project tokens in parser order within each segment.
-    #[default]
     WithTokens,
 }
 
 /// Whether the current segment has published its token suffix.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TokenState {
     /// The segment contains its node prefix only.
     Deferred,
     /// All tokens, possibly none, have been published.
-    #[default]
     Materialized,
 }
 
@@ -521,7 +574,7 @@ pub struct TokenProjection<'a> {
 type SpanLimit = u64;
 
 /// Minimum source lengths required by each kind. A reversed range cannot spell text.
-#[derive(Clone, Copy, Default)]
+#[derive(Clone, Copy)]
 pub(crate) struct SpanBounds {
     /// Fault bits for the original visit.
     pub invalid: SpanBits,
@@ -535,9 +588,36 @@ pub(crate) struct SpanBounds {
     pub whole_places: SpanLimit,
 }
 
+impl SpanBounds {
+    /// Create empty span bounds with no recorded offsets.
+    pub(crate) const fn empty() -> Self {
+        Self {
+            invalid: SpanBits::ZERO,
+            own_text: 0,
+            whole_text: 0,
+            own_places: 0,
+            whole_places: 0,
+        }
+    }
+}
+
 /// Four independent fault bits for one kind at the consuming source length.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct SpanBits(pub u8);
+
+impl SpanBits {
+    /// No span faults recorded.
+    pub(crate) const ZERO: Self = Self(0);
+}
+
+/// Cached union of per-kind span validity bits for `FileColumns::source_length`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum CachedSpanBits {
+    /// Validity bits have not been computed since the last span mutation.
+    Uncomputed,
+    /// Precomputed union of fault bits matching `FileColumns::source_length`.
+    Computed(SpanBits),
+}
 
 /// Faults for a selected kind, source length and own or whole extent.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

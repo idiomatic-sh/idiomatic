@@ -5,8 +5,7 @@ use super::passes::pointer::RootValue;
 use super::passes::{facts, pointer, tokens};
 use super::schemas;
 use super::types::{
-    JsonInner, JsonNode, JsonPoint, JsonTreeInput, JsonTreeStorage, PointerKey, PointerTable,
-    SourceText,
+    JsonInner, JsonNode, JsonPoint, JsonTreeInput, JsonTreeStorage, LazyJsonTokens, SourceText,
 };
 use crate::domain::fields::types::Field;
 use crate::domain::syntax::types::{self as syntax_types, JsonDialect, Kind};
@@ -21,17 +20,22 @@ use ryo_language::walk::concepts::syntax_tree::interface::{
     PreorderVisitorServicePort, PreorderWalkServicePort, SyntaxTreeServicePort,
 };
 use ryo_language::walk::concepts::syntax_tree::schema::{
-    AnnotationKind, FieldChild, FlowDemand, KindMask, NodeFacts, NodeInterest, NodeLookup,
-    NodeOperator, OperatorTag, SemanticEdge, SiblingEdges, SyntaxToken, TokenSelection,
-    WalkDecision,
+    AbsentNodeMask, AnnotationKind, FactBytesMatch, FieldChild, NodeFacts, NodeInterest,
+    NodeLookup, NodeOperator, OperatorTag, SemanticEdge, SiblingEdges, SyntaxToken, TokenKindMasks,
+    TokenSelection, WalkDecision,
 };
-use ryo_language::walk::concepts::syntax_tree_provider::interface::SyntaxTreeSessionServicePort;
+use ryo_language::walk::concepts::syntax_tree::service::{
+    collect_file_tokens, collect_span_tokens,
+};
+use ryo_language::walk::concepts::syntax_tree_provider::interface::{
+    ProviderCapabilities, SyntaxTreeSessionServicePort,
+};
 use ryo_language::walk::concepts::tree_consumer::interface::{
     TreeConsumerServicePort, TreeWalkServicePort as _,
 };
 use ryo_language::{
     ByteSpan, FieldCode, Flag, Instruments, KindBits, NameText, Offset, SyntaxAcceptance,
-    SyntaxProperty, TokenDemand,
+    SyntaxProperty,
 };
 
 /// Local read-only syntax-tree view factory bound to one JSON session.
@@ -48,8 +52,6 @@ trait SyntaxTreeViewServicePort<'a> {
         source: SourceText<'ast>,
         bom: Offset,
         source_len: Offset,
-        demand: TokenDemand,
-        token_kinds: KindMask,
     ) -> Self::View<'ast>
     where
         'a: 'ast;
@@ -74,7 +76,17 @@ impl<I: Instruments> SyntaxTreeOutboundPort for SyntaxTreeJsoncTreeAdapter<I> {
 
     fn storage(&self) -> Self::Storage {
         self.instruments
-            .measure(JsonPoint::Storage.into(), JsonTreeStorage::default)
+            .measure(JsonPoint::Storage.into(), || JsonTreeStorage {
+                errors: Vec::new(),
+            })
+    }
+
+    fn capabilities(&self) -> ProviderCapabilities {
+        facts::capabilities()
+    }
+
+    fn provider_identity(&self) -> String {
+        String::from("json:jsonc_tree")
     }
 
     type Session<'a, C: TreeConsumerServicePort + 'a>
@@ -109,8 +121,6 @@ where
         source: SourceText<'ast>,
         bom: Offset,
         source_len: Offset,
-        demand: TokenDemand,
-        token_kinds: KindMask,
     ) -> Self::View<'ast>
     where
         'a: 'ast,
@@ -120,8 +130,6 @@ where
             source,
             bom,
             source_len,
-            demand,
-            token_kinds,
             instruments: &self.adapter.instruments,
         })
     }
@@ -158,12 +166,7 @@ where
         &mut self,
         file: NameText<'_>,
         source: ByteSlice<'_>,
-        demand: TokenDemand,
-        flow: FlowDemand,
     ) -> Result<SyntaxAcceptance, WalkError> {
-        match flow {
-            FlowDemand::Dormant | FlowDemand::Active => {}
-        }
         let dialect = JsonDialect::from(file);
         if dialect == JsonDialect::Unsupported {
             return Err(WalkError::Unsupported);
@@ -174,15 +177,18 @@ where
             return Err(WalkError::Rejected);
         };
         let body_text = full_text.strip_prefix(BOM).unwrap_or(full_text);
-        let bom_len = u32::try_from(full_text.len().saturating_sub(body_text.len()))
-            .unwrap_or(u32::MAX);
+        let bom_len =
+            u32::try_from(full_text.len().saturating_sub(body_text.len())).unwrap_or(u32::MAX);
         let bom = Offset::from(bom_len);
 
-        let collect = schemas::collect_options(demand);
+        let collect = schemas::collect_options();
         let options = schemas::parse_options(dialect);
-        let parsed = self.adapter.instruments.measure(JsonPoint::Parse.into(), || {
-            jsonc_parser::parse_to_ast(body_text, &collect, &options)
-        });
+        let parsed = self
+            .adapter
+            .instruments
+            .measure(JsonPoint::Parse.into(), || {
+                jsonc_parser::parse_to_ast(body_text, &collect, &options)
+            });
         let ast = match parsed {
             Ok(ast) => ast,
             Err(err) => {
@@ -199,6 +205,7 @@ where
             return Err(WalkError::Rejected);
         }
         self.storage.errors.clear();
+        self.storage.errors.shrink_to(64_usize);
         if let Some(root_val) = ast.value.as_ref() {
             schemas::collect_control_char_errors(
                 root_val,
@@ -212,23 +219,11 @@ where
                 self.consumer.syntax_diagnostic(span);
             }
             self.storage.errors.clear();
+            self.storage.errors.shrink_to(64_usize);
             return Err(WalkError::Rejected);
         }
 
-        let token_kinds = if demand == TokenDemand::WithTokens {
-            let scanned = ast.tokens.as_deref().unwrap_or_default();
-            tokens::collect_token_kinds(scanned, SourceText(body_text))
-        } else {
-            KindMask::default()
-        };
-        let view = self.view(
-            &ast,
-            SourceText(body_text),
-            bom,
-            source_len,
-            demand,
-            token_kinds,
-        );
+        let view = self.view(&ast, SourceText(body_text), bom, source_len);
         C::Walk::from((&mut *self.consumer, &view)).run()?;
         Ok(SyntaxAcceptance::Accepted)
     }
@@ -244,16 +239,12 @@ pub(super) struct JsonTreeReader<'ast, I> {
     bom: Offset,
     /// Full source length in bytes (including BOM).
     source_len: Offset,
-    /// Caller's lexical token demand.
-    demand: TokenDemand,
-    /// Exact bitset of lexical token kinds when `demand == WithTokens`.
-    token_kinds: KindMask,
     /// Worker instrumentation kit.
     instruments: &'ast I,
+    /// Lazily scanned lexical tokens and kind bitset built on first token query.
+    lazy_tokens: OnceCell<LazyJsonTokens>,
     /// Lazily materialized JSONC comments in byte order.
     comments: OnceCell<Box<[RawComment]>>,
-    /// Lazily materialized RFC 6901 JSON Pointer table.
-    pointers: OnceCell<PointerTable>,
 }
 
 impl<'ast, I> From<JsonTreeInput<'ast, I>> for JsonTreeReader<'ast, I> {
@@ -263,12 +254,19 @@ impl<'ast, I> From<JsonTreeInput<'ast, I>> for JsonTreeReader<'ast, I> {
             source: input.source,
             bom: input.bom,
             source_len: input.source_len,
-            demand: input.demand,
-            token_kinds: input.token_kinds,
             instruments: input.instruments,
+            lazy_tokens: OnceCell::new(),
             comments: OnceCell::new(),
-            pointers: OnceCell::new(),
         }
+    }
+}
+
+impl<I> JsonTreeReader<'_, I> {
+    /// Lazily scan lexical tokens and their `KindMask` at most once per file.
+    #[inline]
+    fn ensure_tokens(&self) -> &LazyJsonTokens {
+        self.lazy_tokens
+            .get_or_init(|| tokens::scan_tokens(self.source))
     }
 }
 
@@ -294,8 +292,7 @@ impl<'a, T, V> From<(&'a T, &'a mut V)> for JsonPreorderWalkService<'a, T, V> {
     }
 }
 
-impl<'ast, I, V> PreorderWalkServicePort
-    for JsonPreorderWalkService<'_, JsonTreeReader<'ast, I>, V>
+impl<'ast, I, V> PreorderWalkServicePort for JsonPreorderWalkService<'_, JsonTreeReader<'ast, I>, V>
 where
     I: Instruments,
     V: PreorderVisitorServicePort<JsonNode<'ast>>,
@@ -324,7 +321,15 @@ where
                             self.visitor.visit_leaf(node, self.tree.node(node))?;
                             Flag::Lowered
                         }
-                        NodeInterest::AncestorsOnly | NodeInterest::Visit => {
+                        NodeInterest::AncestorsOnly => {
+                            if self.visitor.enter_ancestor(node, kind)? == WalkDecision::Descend {
+                                stack.push(JsonWalkFrame::Leave(node));
+                                Flag::Raised
+                            } else {
+                                Flag::Lowered
+                            }
+                        }
+                        NodeInterest::Visit => {
                             let node_facts = self.tree.node(node);
                             if self.visitor.enter(node, node_facts)? == WalkDecision::Descend {
                                 stack.push(JsonWalkFrame::Leave(node));
@@ -337,9 +342,7 @@ where
                     if descend == Flag::Raised {
                         kids.clear();
                         self.tree.children(node, &mut kids);
-                        for &child in kids.iter().rev() {
-                            stack.push(JsonWalkFrame::Enter(child));
-                        }
+                        stack.extend(kids.iter().rev().copied().map(JsonWalkFrame::Enter));
                     }
                 }
             }
@@ -456,13 +459,16 @@ impl<'ast, I: Instruments> SyntaxTreeServicePort for JsonTreeReader<'ast, I> {
         let value_code = FieldCode::from(Field::Value);
         match node.inner {
             JsonInner::Root if field == value_code => {
-                self.parsed.value.as_ref().map_or(FieldChild::Absent, |val| {
-                    FieldChild::Single(JsonNode {
-                        inner: JsonInner::Value(val),
-                        field: value_code,
-                        edges: SiblingEdges::Neither,
+                self.parsed
+                    .value
+                    .as_ref()
+                    .map_or(FieldChild::Absent, |val| {
+                        FieldChild::Single(JsonNode {
+                            inner: JsonInner::Value(val),
+                            field: value_code,
+                            edges: SiblingEdges::Neither,
+                        })
                     })
-                })
             }
             JsonInner::Member(prop) if field == name_code => FieldChild::Single(JsonNode {
                 inner: JsonInner::PropName(&prop.name),
@@ -482,11 +488,15 @@ impl<'ast, I: Instruments> SyntaxTreeServicePort for JsonTreeReader<'ast, I> {
     }
 
     fn tokens(&self, node: Self::Node, selection: TokenSelection, out: &mut Vec<SyntaxToken>) {
-        if self.demand == TokenDemand::NodesOnly {
-            return;
-        }
-        let scanned = self.parsed.tokens.as_deref().unwrap_or_default();
-        tokens::direct_tokens(node, scanned, self.bom, self.source_len, selection, out);
+        let lazy = self.ensure_tokens();
+        tokens::direct_tokens(
+            node,
+            &lazy.tokens,
+            self.bom,
+            self.source_len,
+            selection,
+            out,
+        );
     }
 
     fn fact(&self, node: Self::Node, property: SyntaxProperty) -> Result<SyntaxValue, WalkError> {
@@ -502,26 +512,21 @@ impl<'ast, I: Instruments> SyntaxTreeServicePort for JsonTreeReader<'ast, I> {
             | SyntaxProperty::NumericOrder
             | SyntaxProperty::ExpressionKey
             | SyntaxProperty::ExpressionPure => {
-                Ok(facts::node_local_fact(node, self.source, property).unwrap_or(SyntaxValue::Absent))
+                Ok(facts::node_local_fact(node, self.source, property)
+                    .unwrap_or(SyntaxValue::Absent))
             }
             SyntaxProperty::QualifiedName => {
-                let table = self.pointers.get_or_init(|| {
-                    self.instruments.measure(JsonPoint::Pointer.into(), || {
-                        let root_val = self.parsed.value.as_ref().map_or(
-                            RootValue::Empty,
-                            RootValue::Present,
-                        );
-                        pointer::collect_pointers(root_val, self.bom, self.source_len)
-                    })
-                });
-                let key = PointerKey {
-                    span: schemas::node_span(node, self.bom, self.source_len),
-                    kind: schemas::node_kind(node),
-                };
-                Ok(table
-                    .by_node
-                    .get(&key)
-                    .map_or(SyntaxValue::Absent, |ptr| SyntaxValue::Text(ptr.as_ref().into())))
+                let root_val = self
+                    .parsed
+                    .value
+                    .as_ref()
+                    .map_or(RootValue::Empty, RootValue::Present);
+                let span = schemas::node_span(node, self.bom, self.source_len);
+                let kind = schemas::node_kind(node);
+                match pointer::resolve_pointer(root_val, span, kind, self.bom, self.source_len) {
+                    pointer::PointerLookup::Found(ptr) => Ok(SyntaxValue::Text(ptr.into())),
+                    pointer::PointerLookup::Absent => Ok(SyntaxValue::Absent),
+                }
             }
             SyntaxProperty::NumericSuffix
             | SyntaxProperty::NumericExact
@@ -551,6 +556,32 @@ impl<'ast, I: Instruments> SyntaxTreeServicePort for JsonTreeReader<'ast, I> {
             | SyntaxProperty::PatternSequence
             | SyntaxProperty::PatternIssue
             | SyntaxProperty::PatternReference => Err(WalkError::Unsupported),
+        }
+    }
+
+    #[inline]
+    fn with_fact_bytes<R>(
+        &self,
+        node: Self::Node,
+        property: SyntaxProperty,
+        mut inspect: impl FnMut(&[u8]) -> R,
+    ) -> Result<FactBytesMatch<R>, WalkError> {
+        if property == SyntaxProperty::StaticName {
+            return Ok(match facts::static_name_str(node) {
+                Ok(text) => FactBytesMatch::Found(inspect(text.as_bytes())),
+                Err(_) => FactBytesMatch::Absent,
+            });
+        }
+        match self.fact(node, property)? {
+            SyntaxValue::Text(text) => Ok(FactBytesMatch::Found(inspect(text.as_bytes()))),
+            SyntaxValue::Absent
+            | SyntaxValue::Number(_)
+            | SyntaxValue::Expression(_)
+            | SyntaxValue::BindingState(_)
+            | SyntaxValue::BindingAccess(_)
+            | SyntaxValue::PatternStatus(_)
+            | SyntaxValue::FloatOrder { .. }
+            | SyntaxValue::Items(_) => Ok(FactBytesMatch::Absent),
         }
     }
 
@@ -588,11 +619,33 @@ impl<'ast, I: Instruments> SyntaxTreeServicePort for JsonTreeReader<'ast, I> {
 
     #[inline]
     fn has_token_kind(&self, kind: KindBits) -> Flag {
-        if self.demand == TokenDemand::NodesOnly {
-            Flag::Lowered
-        } else {
-            self.token_kinds[kind]
-        }
+        self.ensure_tokens().token_kinds[kind]
+    }
+
+    fn node_kind(&self, node: Self::Node) -> KindBits {
+        self.node(node).kind
+    }
+
+    fn span_tokens(
+        &self,
+        node: Self::Node,
+        _: ByteSpan,
+        selection: TokenSelection,
+        out: &mut Vec<SyntaxToken>,
+    ) {
+        collect_span_tokens(self, node, selection, out);
+    }
+
+    fn file_tokens(&self, selection: TokenSelection, out: &mut Vec<SyntaxToken>) {
+        collect_file_tokens(self, selection, out);
+    }
+
+    fn absent_node_mask(&self) -> AbsentNodeMask {
+        AbsentNodeMask::Unsupported
+    }
+
+    fn token_kind_masks(&self) -> TokenKindMasks {
+        TokenKindMasks::UNSUPPORTED
     }
 
     fn comments(&self) -> &[RawComment] {
@@ -618,19 +671,27 @@ impl<'ast, I: Instruments> SyntaxTreeServicePort for JsonTreeReader<'ast, I> {
         Err(WalkError::Unsupported)
     }
 
-    fn semantic_edge(
+    fn semantic_edge(&self, node: Self::Node, edge: SemanticEdge) -> NodeLookup<Self::Node> {
+        let JsonNode { .. } = node;
+        match edge {
+            SemanticEdge::Declaration | SemanticEdge::Shadowed => NodeLookup::Absent,
+        }
+    }
+
+    fn semantic_edge_with_ancestors(
         &self,
         node: Self::Node,
         edge: SemanticEdge,
-        track_ancestors: Flag,
         ancestors: &mut Vec<Self::Node>,
     ) -> NodeLookup<Self::Node> {
-        let JsonNode { .. } = node;
         ancestors.clear();
-        match (edge, track_ancestors) {
-            (SemanticEdge::Declaration | SemanticEdge::Shadowed, Flag::Raised | Flag::Lowered) => {
-                NodeLookup::Absent
-            }
+        self.semantic_edge(node, edge)
+    }
+
+    fn has_semantic_edge(&self, node: Self::Node, edge: SemanticEdge) -> Flag {
+        let JsonNode { .. } = node;
+        match edge {
+            SemanticEdge::Declaration | SemanticEdge::Shadowed => Flag::Lowered,
         }
     }
 }

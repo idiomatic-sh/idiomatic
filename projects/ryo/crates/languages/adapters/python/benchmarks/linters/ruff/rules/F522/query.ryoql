@@ -9,32 +9,5 @@ match c: call {
         parent element "call-arguments"
     }
 } where s.string_decoded excludes "\.\."
-  and count_matches(s.string_decoded, "\{[a-zA-Z_][a-zA-Z0-9_]*(?:[:!}.\[]|\})") = 0;
-emit c suppress comments("F522") from "python/ruff/noqa-directives";
-
-match c: call {
-    func: attribute {
-        value: s: constant { contains t: token string where t.excludes = "^(?i)(?:b|rb|br)" },
-        attr: a: element identifier where a.text = "format"
-    },
-    not exists contains outside(call) keyword { not exists arg: _ },
-    contains outside(call) kw1: keyword { arg: ka1: element identifier, parent element "call-arguments" },
-    contains outside(call) kw2: keyword { arg: ka2: element identifier, parent element "call-arguments" }
-} where s.string_decoded excludes "\.\."
-  and kw1.start < kw2.start
-  and count_matches(s.string_decoded, "\{[a-zA-Z_][a-zA-Z0-9_]*(?:[:!}.\[]|\})") < 2;
-emit c suppress comments("F522") from "python/ruff/noqa-directives";
-
-match c: call {
-    func: attribute {
-        value: s: constant { contains t: token string where t.excludes = "^(?i)(?:b|rb|br)" },
-        attr: a: element identifier where a.text = "format"
-    },
-    not exists contains outside(call) keyword { not exists arg: _ },
-    contains outside(call) kw1: keyword { arg: ka1: element identifier, parent element "call-arguments" },
-    contains outside(call) kw2: keyword { arg: ka2: element identifier, parent element "call-arguments" },
-    contains outside(call) kw3: keyword { arg: ka3: element identifier, parent element "call-arguments" }
-} where s.string_decoded excludes "\.\."
-  and kw1.start < kw2.start and kw2.start < kw3.start
-  and count_matches(s.string_decoded, "\{[a-zA-Z_][a-zA-Z0-9_]*(?:[:!}.\[]|\})") < 3;
+  and count_distinct(ka.text) > count_matches(s.string_decoded, "\{[a-zA-Z_][a-zA-Z0-9_]*(?:[:!}.\[]|\})");
 emit c suppress comments("F522") from "python/ruff/noqa-directives";

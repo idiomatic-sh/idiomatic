@@ -17,7 +17,7 @@ fn measure_pattern_plan() {
         fixed: Vec::new(),
     };
     let tokens = ryo_ryoql::query_tokens::factory::new(Off);
-    let parser = ryo_ryoql::factory::new(tokens, PatternLibrary::default(), Off);
+    let parser = ryo_ryoql::factory::new(tokens, PatternLibrary::empty(), Off);
     let planner = ryo_plan::factory::new(parser, Off);
     let _profiler = Profiler::builder().testing().build();
     let before = HeapStats::get();

@@ -2,16 +2,15 @@
 
 use super::errors::RunError;
 use super::interface::RunEntryServicePort as _;
-use super::types::{
-    BatchBytes, BatchPath, FileFindings, FileIndex, ProfileRecording, RecordedProfile, RunRequest,
-    SourceFile,
-};
+use super::types::{BatchBytes, BatchPath, ProfileRecording, RunRequest, SourceFile};
 use crate::cases::{Case, CaseName, Expect, Word};
 use ryo_language::{KindBits, Offset};
 use ryo_operators::direct_match::schema::{DirectHit, NodeIdentity, RuleOrdinal};
 use ryo_query::inbound::use_cases::query::errors::QueryError;
 use ryo_query::inbound::use_cases::query::interface::QueryUseCase;
-use ryo_query::inbound::use_cases::query::types::{QueryReport, QueryRequest};
+use ryo_query::inbound::use_cases::query::types::{
+    BatchExecutionStats, FileFindings, FileIndex, QueryReport, QueryRequest, RecordedProfile,
+};
 
 /// Extra hit count injected to distinguish baseline and replacement workflows.
 type Input = usize;
@@ -38,7 +37,7 @@ impl QueryUseCase for StubQueryWorkflow {
         if request.files.is_empty() {
             return Err(QueryError::EmptyFiles);
         }
-        let hits = (0..self.hit_count)
+        let hits = (0_usize..self.hit_count)
             .map(|idx| DirectHit {
                 rule: RuleOrdinal(idx),
                 id: NodeIdentity {
@@ -52,9 +51,16 @@ impl QueryUseCase for StubQueryWorkflow {
             .collect();
         Ok(QueryReport {
             files: vec![FileFindings {
-                file_index: FileIndex(0),
+                file_index: FileIndex(0_usize),
                 hits,
             }],
+            rejected_files: Vec::new(),
+            diagnostics: Vec::new(),
+            stats: BatchExecutionStats {
+                files_executed: 1_usize,
+                files_from_cache: 0_usize,
+                files_rejected: 0_usize,
+            },
             profile: RecordedProfile::Off,
         })
     }
@@ -65,14 +71,14 @@ const CASES: &[Case<Input, Value, Failure>] = &[
     Case {
         name: CaseName("baseline_workflow_hit_count"),
         word: Word::Succeeds,
-        input: || 1,
-        expect: Expect::Value(|| 1),
+        input: || 1_usize,
+        expect: Expect::Value(|| 1_usize),
     },
     Case {
         name: CaseName("replacement_workflow_hit_count"),
         word: Word::Succeeds,
-        input: || 2,
-        expect: Expect::Value(|| 2),
+        input: || 2_usize,
+        expect: Expect::Value(|| 2_usize),
     },
 ];
 

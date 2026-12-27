@@ -28,6 +28,7 @@ use core::fmt::{Debug, Formatter, Result as FmtResult};
 use instrumentation::{
     CountAmount, CountName, Instruments, MeasurementCount, OutcomeName, PointName,
 };
+use rustc_hash::FxHashSet;
 use ryo_relations::catalog::types::{CatalogMembership, Relation};
 use ryo_relations::cells::interface::RelationsItem;
 use ryo_relations::cells::types::FileId;
@@ -124,12 +125,30 @@ fn wants_per_file(
     support: PerFileSupport,
     relations: &[Relation],
 ) -> WantedMatch {
-    if support == PerFileSupport::Supported
-        && wanted.iter().any(|relation| relations.contains(relation))
-    {
-        WantedMatch::Matched
-    } else {
-        WantedMatch::Unmatched
+    if support != PerFileSupport::Supported || wanted.is_empty() {
+        return WantedMatch::Unmatched;
+    }
+    match relations {
+        [] => WantedMatch::Unmatched,
+        [only] => {
+            if wanted.contains(only) {
+                WantedMatch::Matched
+            } else {
+                WantedMatch::Unmatched
+            }
+        }
+        many => {
+            let mut supported_set: FxHashSet<Relation> = FxHashSet::default();
+            supported_set.extend(many.iter().copied());
+            if wanted
+                .iter()
+                .any(|relation| supported_set.contains(relation))
+            {
+                WantedMatch::Matched
+            } else {
+                WantedMatch::Unmatched
+            }
+        }
     }
 }
 /// Keep each relation's existing SDK reader when the caller has supplied no custom plan.

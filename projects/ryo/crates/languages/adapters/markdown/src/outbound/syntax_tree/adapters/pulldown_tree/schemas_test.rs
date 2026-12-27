@@ -1,9 +1,10 @@
 //! Unit tests for `pulldown_tree::schemas` span conversion and lexical helper schemas.
 
 use super::super::schemas::{self, SourceSpanSchema};
-use super::super::types::{MdSource, SourcePos};
+use super::super::types::{MdSource, OffsetOverflow, SourcePos};
 use crate::cases::{self, Case, CaseName, Expect, Word};
 use pulldown_cmark::HeadingLevel;
+use ryo_language::connection::errors::WalkError;
 use ryo_language::{ByteSpan, Offset};
 
 #[derive(Clone, Copy, Debug)]
@@ -79,4 +80,35 @@ fn subject(input: Given) -> Seen {
 #[test]
 fn succeeds() {
     cases::run(CASES, Word::Succeeds, |input| Ok(subject(input)));
+}
+
+#[test]
+fn rejects_unrepresentable_source_len_and_bom_overflow() {
+    let max_u32 = usize::try_from(u32::MAX).expect("64-bit usize holds u32::MAX");
+    assert_eq!(
+        schemas::validate_source_len(max_u32),
+        Ok(Offset::from(u32::MAX))
+    );
+    if let Some(over_max) = max_u32.checked_add(1_usize) {
+        assert_eq!(
+            schemas::validate_source_len(over_max),
+            Err(WalkError::Library)
+        );
+        assert_eq!(
+            schemas::checked_offset(Offset::from(0_u32), SourcePos(over_max)),
+            Err(OffsetOverflow)
+        );
+    }
+    assert_eq!(
+        schemas::checked_offset(Offset::from(3_u32), SourcePos(max_u32 - 3_usize)),
+        Ok(Offset::from(u32::MAX))
+    );
+    assert_eq!(
+        schemas::checked_offset(Offset::from(3_u32), SourcePos(max_u32 - 2_usize)),
+        Err(OffsetOverflow)
+    );
+    assert_eq!(
+        schemas::checked_offset(Offset::from(1_u32), SourcePos(max_u32)),
+        Err(OffsetOverflow)
+    );
 }

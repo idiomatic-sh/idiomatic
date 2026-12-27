@@ -3,9 +3,39 @@
 use super::super::types::{
     FactMiss, MdNodeRecord, MdSlice, MdSource, NumericFact, ReadCount, TextRange,
 };
+use crate::domain::fields::types::Field;
 use ryo_language::walk::concepts::syntax_stream::schema::SyntaxValue;
 use ryo_language::walk::concepts::syntax_tree::schema::SyntaxToken;
-use ryo_language::{Flag, Offset, SyntaxProperty};
+use ryo_language::walk::concepts::syntax_tree_provider::interface::{
+    MultiValuedFields, ProviderCapabilities, RawNameNormalization, SyntaxPropertyMask,
+};
+use ryo_language::{FieldCode, Flag, Offset, SyntaxProperty};
+
+/// Immutable capability contract for the Markdown `pulldown-cmark` adapter.
+pub(in super::super) fn capabilities() -> ProviderCapabilities {
+    let supported_properties = [
+        SyntaxProperty::StaticName,
+        SyntaxProperty::StringDecoded,
+        SyntaxProperty::QualifiedName,
+        SyntaxProperty::NumericValue,
+        SyntaxProperty::BindingReads,
+    ]
+    .into_iter()
+    .collect::<SyntaxPropertyMask>();
+    let token_properties = [SyntaxProperty::StaticName]
+        .into_iter()
+        .collect::<SyntaxPropertyMask>();
+    let mut multi_valued_fields = MultiValuedFields::EMPTY;
+    multi_valued_fields.insert(FieldCode::from(Field::Row));
+    multi_valued_fields.insert(FieldCode::from(Field::Cell));
+    multi_valued_fields.insert(FieldCode::from(Field::Item));
+    ProviderCapabilities {
+        supported_properties,
+        token_properties,
+        static_name_raw_bytes: RawNameNormalization::Normalized,
+        multi_valued_fields,
+    }
+}
 
 /// Report whether `property` is supported by the Markdown syntax-tree provider.
 #[inline]
@@ -132,6 +162,85 @@ pub(in super::super) fn token_fact(
         .get(start..end)
         .map(|slice| SyntaxValue::Text(slice.into()))
         .ok_or(FactMiss::Inapplicable)
+}
+
+/// Zero-copy borrowed text resolution outcome for `with_fact_bytes`.
+pub(in super::super) enum BorrowedMdFact<'a> {
+    /// Property resolved directly to a borrowed UTF-8 text slice.
+    Text(&'a str),
+    /// Property resolved to a non-text value (`NumericValue` or `BindingReads`).
+    NonText,
+    /// Property is absent on this node.
+    Absent,
+}
+
+/// Resolve a supported `SyntaxProperty` from one `MdNodeRecord` without allocating.
+pub(in super::super) fn borrowed_node_fact<'a>(
+    rec: &MdNodeRecord,
+    text_buf: MdSlice<'a>,
+    property: SyntaxProperty,
+) -> BorrowedMdFact<'a> {
+    match property {
+        SyntaxProperty::StaticName => read_text_slice(rec.static_name, text_buf),
+        SyntaxProperty::StringDecoded => read_text_slice(rec.decoded_text, text_buf),
+        SyntaxProperty::QualifiedName => read_text_slice(rec.qualified_name, text_buf),
+        SyntaxProperty::NumericValue => match rec.numeric_value {
+            NumericFact::Absent => BorrowedMdFact::Absent,
+            NumericFact::Value(_) => BorrowedMdFact::NonText,
+        },
+        SyntaxProperty::BindingReads => match rec.binding_reads {
+            ReadCount::Absent => BorrowedMdFact::Absent,
+            ReadCount::Count(_) => BorrowedMdFact::NonText,
+        },
+        SyntaxProperty::StringRaw
+        | SyntaxProperty::StringEscaped
+        | SyntaxProperty::NumericRadix
+        | SyntaxProperty::NumericDigits
+        | SyntaxProperty::NumericSuffix
+        | SyntaxProperty::NumericFloat
+        | SyntaxProperty::NumericExact
+        | SyntaxProperty::NumericOrder
+        | SyntaxProperty::RangeStart
+        | SyntaxProperty::RangeEnd
+        | SyntaxProperty::ExpressionKey
+        | SyntaxProperty::ExpressionPure
+        | SyntaxProperty::DecorationTarget
+        | SyntaxProperty::DecorationArguments
+        | SyntaxProperty::DecorationItem
+        | SyntaxProperty::BindingId
+        | SyntaxProperty::BindingKind
+        | SyntaxProperty::BindingState
+        | SyntaxProperty::BindingAccess
+        | SyntaxProperty::BindingWrites
+        | SyntaxProperty::BindingDepth
+        | SyntaxProperty::BindingValueReads
+        | SyntaxProperty::BindingDeclaration
+        | SyntaxProperty::BindingTarget
+        | SyntaxProperty::ScopeId
+        | SyntaxProperty::FlowReachable
+        | SyntaxProperty::FlowImplicitReturn
+        | SyntaxProperty::FlowPath
+        | SyntaxProperty::PatternStatus
+        | SyntaxProperty::PatternFlags
+        | SyntaxProperty::PatternCharacter
+        | SyntaxProperty::PatternClass
+        | SyntaxProperty::PatternSequence
+        | SyntaxProperty::PatternIssue
+        | SyntaxProperty::PatternReference => BorrowedMdFact::Absent,
+    }
+}
+
+/// Slice an interned `TextRange` out of `text_buf` as a zero-copy borrowed `&str`.
+fn read_text_slice(range: TextRange, text_buf: MdSlice<'_>) -> BorrowedMdFact<'_> {
+    let TextRange::Present { start, end } = range else {
+        return BorrowedMdFact::Absent;
+    };
+    let start_idx = usize::try_from(start.0).unwrap_or(0_usize);
+    let end_idx = usize::try_from(end.0).unwrap_or(0_usize);
+    match text_buf.0.get(start_idx..end_idx) {
+        Some(slice) => BorrowedMdFact::Text(slice),
+        None => BorrowedMdFact::Absent,
+    }
 }
 
 /// Slice an interned `TextRange` out of `text_buf`.

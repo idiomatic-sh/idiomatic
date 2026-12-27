@@ -15,7 +15,7 @@ fn measure_delivery() {
     let _profiler = Profiler::builder().testing().build();
     let batch = crate::sample_rows::new();
     let expected = batch.clone();
-    let mut destination = ProjectFileRows::default();
+    let mut destination = ProjectFileRows::empty();
     let service = factory::new(Off);
     let before = crate::blocks();
     let retained = crate::live_bytes();

@@ -57,7 +57,7 @@ impl Fillers for BadKeyWalk {
     }
 
     fn vocabulary(&self) -> WalkVocabulary {
-        WalkVocabulary::default()
+        WalkVocabulary::empty()
     }
 }
 

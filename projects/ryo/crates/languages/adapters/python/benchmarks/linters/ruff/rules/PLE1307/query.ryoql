@@ -93,7 +93,7 @@ emit b suppress comments("PLE1307") from "python/ruff/noqa-directives";
 match b: "bin-op" {
     left: s: constant { contains t: token string where t.excludes = "^(?i)(?:b|rb|br)" },
     right: tuple {
-        elts: e0: constant { contains token string },
+        first elts: e0: constant { contains token string },
         elts: e1: _
     }
 } where b.op = "percent"
@@ -141,7 +141,7 @@ emit b suppress comments("PLE1307") from "python/ruff/noqa-directives";
 match b: "bin-op" {
     left: s: constant { contains t: token string where t.excludes = "^(?i)(?:b|rb|br)" },
     right: dict {
-        keys: k: constant { contains token string },
+        first keys: k: constant { contains token string },
         values: v: constant { contains token string },
         keys: k2: constant { contains token string }
     }

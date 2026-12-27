@@ -3,13 +3,13 @@
 use crate::connection_factory::Choice;
 use crate::connection_fake::{ConnFileState, ConnWalk, Registration, STATIC_FIXED_NAMES};
 use instrumentation::Instruments;
+use ryo_language::TextCarriage;
 use ryo_language::author::types::SyntaxCompleteness;
 use ryo_language::connection::concepts::fillers::interface::{FileNotes, NamedFills};
 use ryo_language::connection::concepts::vocabulary::types::WalkVocabulary;
 use ryo_language::connection::types::{
     Coverage, FileCompleteness, FileRows, Fill, FillCompleteness,
 };
-use ryo_language::TextCarriage;
 use ryo_relations::catalog::schema::TokenLinkRow;
 use ryo_relations::rows::interface::RowsServicePort as Rows;
 use ryo_relations::terms::types::AbsenceCause;
@@ -348,7 +348,7 @@ impl<D: Dictionaries, T: WorkerTablesServicePort + 'static> FillInput<D, T> {
         };
         let demand = Demand::Columns(ColumnSet(Box::new([ColumnNumber::from(0)])));
 
-        let words = dictionaries.layer(&FrozenDictionary::default());
+        let words = dictionaries.layer(&FrozenDictionary::empty());
         let shape = store.prepare(&connection_fake::token_link_shape());
         Ok(Preparation {
             prepared: FillInput(
@@ -520,6 +520,6 @@ impl<I: Instruments, D: Dictionaries> Fillers for ConnWalk<I, D> {
     }
 
     fn vocabulary(&self) -> WalkVocabulary {
-        WalkVocabulary::default()
+        WalkVocabulary::empty()
     }
 }

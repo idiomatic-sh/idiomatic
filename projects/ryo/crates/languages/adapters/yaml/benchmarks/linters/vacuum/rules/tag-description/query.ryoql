@@ -1,6 +1,33 @@
-match tag_m: "block-mapping" | "flow-mapping" {
-    not exists has d: "block-mapping-pair" | "flow-pair" {
-        value: v: "flow-node" | "block-node" where v.string_decoded != ""
-    } where d.static_name = "description"
-} where tag_m.qualified_name matches "^/tags/[0-9]+$";
+match tp: "block-mapping-pair" | "flow-pair" {
+    parent "block-mapping" | "flow-mapping" { parent "block-node" | "flow-node" { parent "document" } },
+    value: "block-node" {
+        has "block-sequence" {
+            has "block-sequence-item" {
+                has "block-node" | "flow-node" {
+                    has tag_m: "block-mapping" | "flow-mapping" {
+                        not exists has d: "block-mapping-pair" | "flow-pair" {
+                            value: v: "flow-node" | "block-node" where v.string_decoded != ""
+                        } where d.static_name = "description"
+                    }
+                }
+            }
+        }
+    }
+} where tp.static_name = "tags";
+emit tag_m;
+
+match tp: "block-mapping-pair" | "flow-pair" {
+    parent "block-mapping" | "flow-mapping" { parent "block-node" | "flow-node" { parent "document" } },
+    value: "flow-node" {
+        has "flow-sequence" {
+            has "flow-node" {
+                has tag_m: "block-mapping" | "flow-mapping" {
+                    not exists has d: "block-mapping-pair" | "flow-pair" {
+                        value: v: "flow-node" | "block-node" where v.string_decoded != ""
+                    } where d.static_name = "description"
+                }
+            }
+        }
+    }
+} where tp.static_name = "tags";
 emit tag_m;

@@ -30,14 +30,15 @@ use crate::connection::types::{
 use instrumentation::{
     CountAmount, CountName, Instruments, MeasurementCount, OutcomeName, PointName,
 };
-use ryo_relations::rows::types::{
-    Demand, RenderOutcome, RenderReason, RenderRequest, TextCarriage,
-};
 use ryo_relations::catalog::types::{CatalogMembership, Relation};
 use ryo_relations::cells::interface::RelationsItem;
+use ryo_relations::rows::types::{
+    ColumnSet, Demand, RenderOutcome, RenderReason, RenderRequest, TextCarriage,
+};
 use ryo_relations::terms::types::AbsenceCause;
 use ryo_symbols::intern::types::Dictionary;
-use ryo_table::table::types::ByteSpan;
+use ryo_table::table::schema::ColumnNumber;
+use ryo_table::table::types::{ByteSpan, CellWord};
 use ryo_table::table_fill::interface::TableFillServicePort as TableFill;
 use ryo_tree::tree_read::types::FileColumns;
 use ryo_tree::tree_read::types::KindBits;
@@ -231,6 +232,21 @@ macro_rules! fill_arm {
     };
 }
 
+/// Internal fill scope passed to generated `Fillers` dispatch without exposing a `Demand` flag.
+enum FillScope<'a> {
+    /// Selected column ordinals.
+    Columns(&'a ColumnSet),
+    /// Existence check only.
+    Exists,
+    /// Single equality key.
+    Key {
+        /// Target column ordinal.
+        column: ColumnNumber,
+        /// Key value to match.
+        key: CellWord,
+    },
+}
+
 /// Generates `FactSource` dispatch for every `Filled` catalog relation.
 macro_rules! file_source_answers {
     ( $( $group:ident { $( $variant:ident $module:ident $row:ident $column:ident ; )* } )* ) => {
@@ -243,9 +259,15 @@ macro_rules! file_source_answers {
             fn answered(
                 &mut self,
                 relation: Relation,
-                demand: &Demand,
+                scope: FillScope<'_>,
                 words: &mut Dictionary,
             ) -> FillResult {
+                let demand_val = match scope {
+                    FillScope::Columns(columns) => Demand::Columns(columns.clone()),
+                    FillScope::Exists => Demand::Exists,
+                    FillScope::Key { column, key } => Demand::Key { column, key },
+                };
+                let demand = &demand_val;
                 let worker = self.facts.worker;
                 let file = &mut *self.facts.file;
 
@@ -307,12 +329,18 @@ impl<W: Fillers<Instruments = I>, E: FillerWriterServicePort, I: Instruments> Fi
 }
 
 impl<W: Fillers<Instruments = I>, E: FillerWriterServicePort, I: Instruments, T: TableFill>
-    CatalogFillServicePort for FactsWriter<'_, FileFactsReader<'_, '_, W, E, I>, T>
+    FactsWriter<'_, FileFactsReader<'_, '_, W, E, I>, T>
 {
-    fn fill(mut self, relation: Relation, demand: &Demand, words: &mut Dictionary) -> FactAnswer {
+    /// Measure and record one catalog fill answer for `relation`.
+    fn fill_scoped(
+        mut self,
+        relation: Relation,
+        scope: FillScope<'_>,
+        words: &mut Dictionary,
+    ) -> FactAnswer {
         let point = PointName::from(LanguagePoint::Fill(relation));
         let start = self.facts.instruments.enter(point);
-        let outcome = self.answered(relation, demand, words);
+        let outcome = self.answered(relation, scope, words);
         let verdict = match &outcome.answer {
             FactAnswer::Answered(_) | FactAnswer::Partial(_) => {
                 OutcomeName::from(LanguageOutcome::Written)
@@ -328,6 +356,33 @@ impl<W: Fillers<Instruments = I>, E: FillerWriterServicePort, I: Instruments, T:
             }],
         );
         outcome.answer
+    }
+}
+
+impl<W: Fillers<Instruments = I>, E: FillerWriterServicePort, I: Instruments, T: TableFill>
+    CatalogFillServicePort for FactsWriter<'_, FileFactsReader<'_, '_, W, E, I>, T>
+{
+    fn fill_columns(
+        self,
+        relation: Relation,
+        columns: &ColumnSet,
+        words: &mut Dictionary,
+    ) -> FactAnswer {
+        self.fill_scoped(relation, FillScope::Columns(columns), words)
+    }
+
+    fn fill_exists(self, relation: Relation, words: &mut Dictionary) -> FactAnswer {
+        self.fill_scoped(relation, FillScope::Exists, words)
+    }
+
+    fn fill_key(
+        self,
+        relation: Relation,
+        column: ColumnNumber,
+        key: CellWord,
+        words: &mut Dictionary,
+    ) -> FactAnswer {
+        self.fill_scoped(relation, FillScope::Key { column, key }, words)
     }
 }
 impl<W: Fillers<Instruments = I>, E: FillerWriterServicePort, I: Instruments, T: TableFill>
@@ -437,17 +492,14 @@ impl<T: FillItem> FillDispatch for T
 where
     CatalogMembership: From<[T::Relation; 0]>,
 {
-    fn filled(
-        &mut self,
-        file: &mut Self::File<'_>,
-        words: &mut Dictionary,
-        demand: &Demand,
-    ) -> Fill {
+    fn fill_all(&mut self, file: &mut Self::File<'_>, words: &mut Dictionary) -> Fill {
         self.fill(file, words);
-        Fill::Written(match demand {
-            Demand::Columns(_) | Demand::Exists => FillExtent::Asked,
-            Demand::Key { .. } => FillExtent::Whole,
-        })
+        Fill::Written(FillExtent::Asked)
+    }
+
+    fn fill_for_key(&mut self, file: &mut Self::File<'_>, words: &mut Dictionary) -> Fill {
+        self.fill(file, words);
+        Fill::Written(FillExtent::Whole)
     }
 }
 
@@ -455,40 +507,34 @@ impl<T: KeyedFillItem> KeyedFillDispatch for T
 where
     CatalogMembership: From<[T::Relation; 0]>,
 {
-    fn filled_keyed(
+    fn fill_all(&mut self, file: &mut Self::File<'_>, words: &mut Dictionary) -> Fill {
+        self.fill(file, words);
+        Fill::Written(FillExtent::Asked)
+    }
+
+    fn fill_by_key(
         &mut self,
         file: &mut Self::File<'_>,
         words: &mut Dictionary,
-        demand: &Demand,
+        column: ColumnNumber,
+        key: CellWord,
     ) -> Fill {
-        match demand {
-            Demand::Key { column, key } => {
-                let relation_columns = Self::Relation::COLUMNS;
-                let matched = match usize::try_from(u32::from(*column)) {
-                    Ok(ordinal) => relation_columns
-                        .get(ordinal)
-                        .copied()
-                        .filter(|col| Self::KEYS.contains(col)),
-                    Err(_) => None,
-                };
-                if let Some(col) = matched {
-                    self.fill_key(file, words, col, *key);
-                    Fill::Written(FillExtent::Asked)
-                } else {
-                    self.fill(file, words);
-                    Fill::Written(FillExtent::Whole)
-                }
-            }
-            Demand::Columns(_) | Demand::Exists => {
-                self.fill(file, words);
-                Fill::Written(FillExtent::Asked)
-            }
+        let relation_columns = Self::Relation::COLUMNS;
+        if let Ok(ordinal) = usize::try_from(u32::from(column))
+            && let Some(&col) = relation_columns.get(ordinal)
+            && Self::KEYS.contains(&col)
+        {
+            self.fill_key(file, words, col, key);
+            Fill::Written(FillExtent::Asked)
+        } else {
+            self.fill(file, words);
+            Fill::Written(FillExtent::Whole)
         }
     }
 }
 
 impl From<NoSyntaxRenderer> for RenderReason {
     fn from(_: NoSyntaxRenderer) -> Self {
-        Self::from(UNRENDERED_LANGUAGE_REASON)
+        UNRENDERED_LANGUAGE_REASON.into()
     }
 }

@@ -58,7 +58,7 @@ fn root_contract(raw: u32, bytes: &[u8]) {
         let lookup = ryo_symbols::lookup::factory::new(Off, history);
         ryo_symbols::factory::new(Off, lookup)
     };
-    let frozen = FrozenDictionary::default();
+    let frozen = FrozenDictionary::empty();
     let mut words = symbols.layer(&frozen);
     let id = ordered(copied(TextId::from(raw)));
     let count = ordered(copied(TextCount::from(u64::from(raw).to_le_bytes())));
@@ -126,7 +126,7 @@ fn caller_uses_the_public_data_and_service_contracts() {
     };
     auto_traits();
     root_contract(7, b"entry");
-    let mut words = symbols.layer(&FrozenDictionary::default());
+    let mut words = symbols.layer(&FrozenDictionary::empty());
     layered_lookup_and_seeded_intern(&mut words, TextBytes::from(b"entry".as_slice()));
 }
 

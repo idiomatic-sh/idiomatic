@@ -5,26 +5,27 @@ match compare {
 emit a suppress comments("PLR0124") from "python/ruff/noqa-directives";
 
 match compare {
-    comparators: a: name,
-    comparators: b: name
-} where b.field_index = a.field_index + 1 and a.static_name = b.static_name;
+    comparators: a: name { first before imm: _, first before b: name }
+} where b.start = imm.start and a.static_name = b.static_name;
 emit a suppress comments("PLR0124") from "python/ruff/noqa-directives";
 
 match compare {
     left: a: call {
         func: f1: name | attribute,
-        contains arg1: name {
-            not exists after _,
-            not exists before _,
-            parent element "call-arguments"
+        first has element "call-arguments" {
+            first has arg1: name {
+                not exists after _,
+                not exists before _
+            }
         }
     },
     comparators: b: call {
         func: f2: name | attribute,
-        contains arg2: name {
-            not exists after _,
-            not exists before _,
-            parent element "call-arguments"
+        first has element "call-arguments" {
+            first has arg2: name {
+                not exists after _,
+                not exists before _
+            }
         }
     }
 } where b.field_index = 0
@@ -36,21 +37,23 @@ emit a suppress comments("PLR0124") from "python/ruff/noqa-directives";
 match compare {
     comparators: a: call {
         func: f1: name | attribute,
-        contains arg1: name {
-            not exists after _,
-            not exists before _,
-            parent element "call-arguments"
-        }
-    },
-    comparators: b: call {
-        func: f2: name | attribute,
-        contains arg2: name {
-            not exists after _,
-            not exists before _,
-            parent element "call-arguments"
+        first has element "call-arguments" {
+            first has arg1: name {
+                not exists after _,
+                not exists before _
+            }
+        },
+        first before imm: _,
+        first before b: call {
+            func: f2: _,
+            first has element "call-arguments" {
+                first has arg2: name,
+                last has arg2_last: _
+            }
         }
     }
-} where b.field_index = a.field_index + 1
+} where b.start = imm.start
+  and arg2.start = arg2_last.start
   and f1.qualified_name in ["builtins.id", "builtins.len", "builtins.type", "builtins.int", "builtins.bool", "builtins.str", "builtins.repr", "builtins.bytes"]
   and f1.qualified_name = f2.qualified_name
   and arg1.static_name = arg2.static_name;

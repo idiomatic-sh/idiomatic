@@ -26,16 +26,16 @@ pattern upperUpperInner = @conjunction { left: through(spine)* "logical-expressi
 pattern bound = bnd: "binary-expression" { left: ref: except literal, right: val: literal { has token numeric } } where bnd.op in ["<", "<=", ">", ">="];
 pattern preceding = @conjunction { left: through(spine)* "logical-expression" { left: through(spine)* @bound, right: n: "binary-expression" where n.op in ["<", "<=", ">", ">="] }, right: m: "binary-expression" { left: lastRef: except literal, right: lastVal: literal { has token numeric } } where m.op in ["<", "<=", ">", ">="] };
 
-match n: @ordered { left: a: _, right: b: _ } where a.expression_key = b.expression_key and a.expression_pure = 1;
+match n: @ordered { left: a: _, right: b: _ } where a.expression_pure = 1 and a.expression_key = b.expression_key;
 emit n suppress comments("const-comparisons") from "typescript/oxlint/eslint-directives";
 
-match @logicalBare { left: n: _, right: m: _ } where n.expression_key = m.expression_key and n.expression_pure = 1;
+match @logicalBare { left: n: _, right: m: _ } where n.expression_pure = 1 and n.expression_key = m.expression_key;
 emit n suppress comments("const-comparisons") from "typescript/oxlint/eslint-directives";
 
-match @logicalBare { left: n: _, right: "ts-as-expression" | "ts-type-assertion" | "ts-satisfies-expression" | "ts-non-null-expression" { expression: m: _ } } where n.expression_key = m.expression_key and n.expression_pure = 1;
+match @logicalBare { left: n: _, right: "ts-as-expression" | "ts-type-assertion" | "ts-satisfies-expression" | "ts-non-null-expression" { expression: m: _ } } where n.expression_pure = 1 and n.expression_key = m.expression_key;
 emit n suppress comments("const-comparisons") from "typescript/oxlint/eslint-directives";
 
-match @logicalBare { left: n: "ts-as-expression" | "ts-type-assertion" | "ts-satisfies-expression" | "ts-non-null-expression" { expression: linner: _ }, right: m: _ } where linner.expression_key = m.expression_key and linner.expression_pure = 1;
+match @logicalBare { left: n: "ts-as-expression" | "ts-type-assertion" | "ts-satisfies-expression" | "ts-non-null-expression" { expression: linner: _ }, right: m: _ } where linner.expression_pure = 1 and linner.expression_key = m.expression_key;
 emit n suppress comments("const-comparisons") from "typescript/oxlint/eslint-directives";
 
 match @equalityBare

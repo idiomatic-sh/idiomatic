@@ -6,12 +6,12 @@ use crate::domain::syntax::types::{self as syntax_types, Kind};
 use ryo_language::author::types::ByteSlice;
 use ryo_language::connection::errors::WalkError;
 use ryo_language::walk::concepts::syntax_tree::interface::SyntaxTreeServicePort;
-use ryo_language::walk::concepts::syntax_tree::schema::{FlowDemand, TokenSelection};
+use ryo_language::walk::concepts::syntax_tree::schema::TokenSelection;
 use ryo_language::walk::concepts::syntax_tree_provider::interface::SyntaxTreeSessionServicePort as _;
 use ryo_language::walk::concepts::tree_consumer::interface::{
     TreeConsumerServicePort, TreeWalkServicePort,
 };
-use ryo_language::{ByteSpan, NameText, SyntaxAcceptance, SyntaxProperty, TokenDemand};
+use ryo_language::{ByteSpan, NameText, SyntaxAcceptance, SyntaxProperty};
 
 /// Consumer capturing root kind, direct child count, token count, and comment count.
 #[derive(Default)]
@@ -75,14 +75,13 @@ fn open_file<P, C>(
     storage: &mut P::Storage,
     file: NameText<'_>,
     source: ByteSlice<'_>,
-    demand: TokenDemand,
 ) -> Result<SyntaxAcceptance, WalkError>
 where
     P: SyntaxTreeOutboundPort,
     C: TreeConsumerServicePort,
 {
     let mut session = P::Session::from((adapter, consumer, storage));
-    session.open_tree(file, source, demand, FlowDemand::Dormant)
+    session.open_tree(file, source)
 }
 
 /// Verify that any `SyntaxTreeOutboundPort` satisfies the shared language-fact contract.
@@ -101,13 +100,12 @@ pub(crate) fn check(adapter: &impl SyntaxTreeOutboundPort) {
             &mut storage,
             NameText::from("sample.jsonc"),
             ByteSlice::from(sample.as_slice()),
-            TokenDemand::NodesOnly,
         ),
         Ok(SyntaxAcceptance::Accepted)
     );
     assert_eq!(consumer.root_kind, expected_root);
     assert_eq!(consumer.child_count, 1_usize);
-    assert_eq!(consumer.token_count, 0_usize);
+    assert!(consumer.token_count > 0_usize);
     assert_eq!(consumer.comment_count, 1_usize);
     assert!(consumer.unsupported_refused);
 
@@ -116,22 +114,8 @@ pub(crate) fn check(adapter: &impl SyntaxTreeOutboundPort) {
             adapter,
             &mut consumer,
             &mut storage,
-            NameText::from("sample.jsonc"),
-            ByteSlice::from(sample.as_slice()),
-            TokenDemand::WithTokens,
-        ),
-        Ok(SyntaxAcceptance::Accepted)
-    );
-    assert!(consumer.token_count > 0_usize);
-
-    assert_eq!(
-        open_file(
-            adapter,
-            &mut consumer,
-            &mut storage,
             NameText::from("notes.txt"),
             ByteSlice::from(b"hello".as_slice()),
-            TokenDemand::NodesOnly,
         ),
         Err(WalkError::Unsupported)
     );
@@ -143,7 +127,6 @@ pub(crate) fn check(adapter: &impl SyntaxTreeOutboundPort) {
             &mut storage,
             NameText::from("bad.json"),
             ByteSlice::from(&[0xff_u8, 0xfe_u8][..]),
-            TokenDemand::NodesOnly,
         ),
         Err(WalkError::Rejected)
     );

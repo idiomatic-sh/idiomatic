@@ -1,13 +1,11 @@
 //! Contract for the zero-alloc flat register VM structural matcher.
 
-use super::types::{NodeStep, RootTokenCache};
+use super::types::{NodeStep, RootTokenCache, TokenRootAnchor};
 use crate::direct_match::schema::{ClauseId, CompiledClause, StructuralHit};
-use crate::direct_walk::schema::AncestorFrame;
 use instrumentation::Instruments;
-use ryo_language::Count;
 use ryo_language::connection::errors::WalkError;
 use ryo_language::walk::concepts::syntax_tree::interface::SyntaxTreeServicePort;
-use ryo_language::walk::concepts::syntax_tree::schema::{NodeFacts, SyntaxToken};
+use ryo_language::walk::concepts::syntax_tree::schema::NodeFacts;
 
 /// Per-file bound matcher session borrowing one live `SyntaxTreeServicePort` and owning reusable VM state.
 pub trait MatcherSessionServicePort<Node> {
@@ -28,7 +26,7 @@ pub trait MatcherSessionServicePort<Node> {
         hits: &mut Vec<StructuralHit<Node>>,
     ) -> Result<(), WalkError>;
 
-    /// Match a `Token` or `Element` root shape against one direct lexical token of `owner`.
+    /// Match a `Token` or `Element` root shape against one direct lexical token of `anchor.owner`.
     ///
     /// # Errors
     /// Propagates tree or span invariant failures.
@@ -36,9 +34,7 @@ pub trait MatcherSessionServicePort<Node> {
         &mut self,
         step: &mut NodeStep<'_, Node>,
         cid: ClauseId,
-        owner: AncestorFrame<Node>,
-        token: SyntaxToken,
-        field_index: Count,
+        anchor: TokenRootAnchor<Node>,
         clause: &CompiledClause,
         hits: &mut Vec<StructuralHit<Node>>,
     ) -> Result<(), WalkError>;

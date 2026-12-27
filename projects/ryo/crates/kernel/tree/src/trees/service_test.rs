@@ -10,7 +10,7 @@ use ryo_table::row_lookup::types::IndexSpare;
 fn check(service: &impl TreesServicePort) {
     let columns = FileColumns {
         present: [KindBits::from(2)].into_iter().collect(),
-        ..FileColumns::default()
+        ..FileColumns::empty()
     };
     assert_eq!(
         service.lookup().presence_of(&columns, 0.into()),
@@ -32,7 +32,7 @@ fn check(service: &impl TreesServicePort) {
 }
 #[test]
 fn empty_workers_start_before_any_input() {
-    let lookup = ryo_table::row_lookup::factory::new(Off, IndexSpare::default());
+    let lookup = ryo_table::row_lookup::factory::new(Off, IndexSpare::empty());
     let queries = crate::tree_lookup::factory::new(
         Off,
         lookup,

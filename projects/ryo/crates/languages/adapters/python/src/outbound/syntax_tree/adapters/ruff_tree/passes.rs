@@ -12,9 +12,16 @@ pub(super) mod locate;
 pub(super) mod semantic;
 pub(super) mod semantic_driver;
 pub(super) mod semantic_expr;
+pub(super) mod semantic_finalize;
+pub(super) mod semantic_qual;
 pub(super) mod semantic_targets;
 pub(super) mod semantic_types;
 pub(super) mod semantic_visit;
 pub(super) mod symtable_check;
 pub(super) mod symtable_decls;
+pub(super) mod token_masks;
 pub(super) mod tokens;
+pub(super) mod tokens_index;
+pub(super) mod walk;
+#[cfg(test)]
+mod walk_test;

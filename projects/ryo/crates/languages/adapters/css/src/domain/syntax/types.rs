@@ -30,7 +30,7 @@ pub(crate) enum CssFileRecognition {
 
 impl From<NameText<'_>> for CssFileRecognition {
     fn from(path: NameText<'_>) -> Self {
-        let raw = <&str>::from(path);
+        let raw: &str = path.into();
         let tail = raw
             .len()
             .checked_sub(CSS_EXTENSION.len())

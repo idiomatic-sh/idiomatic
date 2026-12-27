@@ -5,88 +5,74 @@ emit gn suppress comments("PLW0602") from "python/ruff/noqa-directives";
 
 match g: global {
     names: gn: element identifier,
-    nearest fn: "function-def" | "async-function-def" | "class-def" {
-        contains outside("function-def" | "async-function-def" | "class-def") t: name where t.binding_access in ["declaration", "write", "read-write"]
+    nearest "function-def" | "async-function-def" | "class-def" {
+        contains outside("function-def" | "async-function-def" | "class-def") t: name where t.binding_access in ["declaration", "write", "read-write"] and t.scope_id = g.scope_id and t.static_name = gn.text and t.start > g.start
     }
-} where g.scope_id > 0
-  and t.scope_id = g.scope_id
-  and t.static_name = gn.text
-  and t.start > g.start;
+} where g.scope_id > 0;
 exclude gn;
 
 match g: global {
     names: gn: element identifier,
-    nearest fn: "function-def" | "async-function-def" | "class-def" {
+    nearest "function-def" | "async-function-def" | "class-def" {
         contains outside("function-def" | "async-function-def" | "class-def") d: "function-def" | "async-function-def" | "class-def" {
-            name: dn: element identifier
-        }
+            name: dn: element identifier where dn.text = gn.text
+        } where d.scope_id = g.scope_id and d.start > g.start
     }
-} where g.scope_id > 0 and d.scope_id = g.scope_id and dn.text = gn.text and d.start > g.start;
+} where g.scope_id > 0;
 exclude gn;
 
 match g: global {
     names: gn: element identifier,
-    nearest fn: "function-def" | "async-function-def" | "class-def" {
+    nearest "function-def" | "async-function-def" | "class-def" {
         contains outside("function-def" | "async-function-def" | "class-def") a: alias {
-            name: an: element identifier,
+            name: an: element identifier where an.text = gn.text,
             not exists asname: element identifier
-        }
+        } where a.scope_id = g.scope_id and a.start > g.start
     }
-} where g.scope_id > 0 and a.scope_id = g.scope_id and an.text = gn.text and a.start > g.start;
+} where g.scope_id > 0;
 exclude gn;
 
 match g: global {
     names: gn: element identifier,
-    nearest fn: "function-def" | "async-function-def" | "class-def" {
+    nearest "function-def" | "async-function-def" | "class-def" {
         contains outside("function-def" | "async-function-def" | "class-def") a: alias {
-            asname: an: element identifier
-        }
+            asname: an: element identifier where an.text = gn.text
+        } where a.scope_id = g.scope_id and a.start > g.start
     }
-} where g.scope_id > 0 and a.scope_id = g.scope_id and an.text = gn.text and a.start > g.start;
+} where g.scope_id > 0;
+exclude gn;
+
+match g: global {
+    names: gn: element identifier,
+    nearest "function-def" | "async-function-def" | "class-def" {
+        contains outside("function-def" | "async-function-def" | "class-def") nl: nonlocal {
+            names: nn: element identifier where nn.text = gn.text and nn.binding_state != "unbound"
+        } where nl.scope_id = g.scope_id and nl.start > g.start
+    }
+} where g.scope_id > 0;
 exclude gn;
 
 match g: global {
     names: gn: element identifier,
     nearest fn: "function-def" | "async-function-def" | "class-def" {
         contains outside("function-def" | "async-function-def" | "class-def") nl: nonlocal {
-            names: nn: element identifier
+            names: nn: element identifier where nn.text = gn.text
+        } where nl.scope_id = g.scope_id and nl.start > g.start
+    },
+    ancestor outer_fn: "function-def" | "async-function-def" {
+        contains outside("function-def" | "async-function-def" | "class-def") delete {
+            targets: odn: name where odn.static_name = gn.text
         }
-    }
-} where g.scope_id > 0
-  and nl.scope_id = g.scope_id
-  and nn.text = gn.text
-  and g.start < nl.start
-  and nn.binding_state != "unbound";
-exclude gn;
-
-match g: global {
-    names: gn: element identifier,
-    nearest fn: "function-def" | "async-function-def" | "class-def" {
-        contains outside("function-def" | "async-function-def" | "class-def") nl: nonlocal {
-            names: nn: element identifier
-        },
-        ancestor outer_fn: "function-def" | "async-function-def" {
-            contains outside("function-def" | "async-function-def" | "class-def") od: delete {
-                targets: odn: name
-            }
-        }
-    }
-} where g.scope_id > 0
-  and nl.scope_id = g.scope_id
-  and nn.text = gn.text
-  and g.start < nl.start
-  and odn.static_name = gn.text;
+    } where outer_fn.start < fn.start
+} where g.scope_id > 0;
 exclude gn;
 
 match g1: global {
     names: gn1: element identifier,
-    nearest fn: "function-def" | "async-function-def" | "class-def" {
+    nearest "function-def" | "async-function-def" | "class-def" {
         contains outside("function-def" | "async-function-def" | "class-def") g2: global {
-            names: gn2: element identifier
-        }
+            names: gn2: element identifier where gn2.text = gn1.text
+        } where g2.scope_id = g1.scope_id and g2.start > g1.start
     }
-} where g1.scope_id > 0
-  and g2.scope_id = g1.scope_id
-  and gn1.text = gn2.text
-  and g1.start < g2.start;
+} where g1.scope_id > 0;
 exclude gn1;

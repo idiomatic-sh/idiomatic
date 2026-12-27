@@ -82,6 +82,22 @@ impl<'o, S, R, F: ?Sized, P> ColumnWriter<'o, S, R, F, P> {
     }
 }
 
+/// Claimed column buffers held while filling one typed batch.
+enum TakenColumns<const WIDTH: usize> {
+    /// No rows have been pushed yet; spare columns have not been claimed.
+    Unclaimed,
+    /// Spare columns claimed from the sink and populated row-by-row.
+    Claimed([CellColumn; WIDTH]),
+}
+
+/// Slot retaining the first partial-row report observed while filling one batch.
+enum PartialRowSlot {
+    /// No partial report has been recorded for this batch.
+    Empty,
+    /// First partial report captured during batch emission.
+    Filled(PartialRows),
+}
+
 impl<
     R: RelationsItem,
     F: TableFill + ?Sized,
@@ -108,20 +124,20 @@ where
             ..
         } = self;
         let instruments = &owner.instruments;
-        let mut taken = None;
-        let mut partial = None;
+        let mut taken = TakenColumns::<WIDTH>::Unclaimed;
+        let mut partial = PartialRowSlot::Empty;
         let outcome = {
             let push = |row: R::Row| {
                 let words = owner.cells.encode_row::<R>(row);
-                if taken.is_none() {
+                if matches!(taken, TakenColumns::Unclaimed) {
                     let mut spares = [const { CellColumn(Vec::new()) }; WIDTH];
                     for column in &mut spares {
                         *column = out.take();
                         column.0.clear();
                     }
-                    taken = Some(spares);
+                    taken = TakenColumns::Claimed(spares);
                 }
-                if let Some(columns) = taken.as_mut() {
+                if let TakenColumns::Claimed(columns) = &mut taken {
                     for (column, &word) in columns.iter_mut().zip(words.as_ref()) {
                         column.0.push(word);
                     }
@@ -141,21 +157,24 @@ where
             Fill::Absent(cause) => owner.refused(cause),
             Fill::Written(extent) => {
                 let start = instruments.enter(PointName::from(LanguagePoint::SubmitColumns));
-                let row_count = if let Some(columns) = taken {
-                    let written = columns
-                        .first()
-                        .map_or(0_u64, |col| u64::try_from(col.0.len()).unwrap_or(u64::MAX));
-                    for cells in columns {
-                        out.column(cells);
+                let row_count = match taken {
+                    TakenColumns::Claimed(columns) => {
+                        let written = columns
+                            .first()
+                            .map_or(0_u64, |col| u64::try_from(col.0.len()).unwrap_or(u64::MAX));
+                        for cells in columns {
+                            out.column(cells);
+                        }
+                        written
                     }
-                    written
-                } else {
-                    for _ in 0..WIDTH {
-                        let mut spare = out.take();
-                        spare.0.clear();
-                        out.column(spare);
+                    TakenColumns::Unclaimed => {
+                        for _ in 0..WIDTH {
+                            let mut spare = out.take();
+                            spare.0.clear();
+                            out.column(spare);
+                        }
+                        0_u64
                     }
-                    0_u64
                 };
                 let rows = CountAmount::from(row_count);
                 instruments.leave(
@@ -166,8 +185,8 @@ where
                     }],
                 );
                 let answer = match partial {
-                    Some(evidence) => FactAnswer::Partial(evidence),
-                    None => FactAnswer::Answered(extent),
+                    PartialRowSlot::Filled(evidence) => FactAnswer::Partial(evidence),
+                    PartialRowSlot::Empty => FactAnswer::Answered(extent),
                 };
                 FillResult { answer, rows }
             }
@@ -178,7 +197,7 @@ where
 /// While emitting, the service writes through the scoped column callback.
 /// Its output slot retains only the first partial report.
 impl<Row, R: RelationsItem<Row = Row>, S, Push: FnMut(Row)> Rows<Row>
-    for ColumnWriter<'_, S, R, Option<PartialRows>, Push>
+    for ColumnWriter<'_, S, R, PartialRowSlot, Push>
 where
     CatalogMembership: From<[R; 0]>,
 {
@@ -186,8 +205,8 @@ where
         (self.producer)(row);
     }
     fn partial(&mut self, report: ReportText<'_>, missing: Missing) {
-        if self.out.is_none() {
-            *self.out = Some(PartialRows {
+        if matches!(*self.out, PartialRowSlot::Empty) {
+            *self.out = PartialRowSlot::Filled(PartialRows {
                 origin: PartialOrigin::Unspecified,
                 cause: FillerSentence::from(<&str>::from(report).to_owned()),
                 missing,
@@ -196,8 +215,8 @@ where
     }
 
     fn partial_at(&mut self, file: FileId, report: ReportText<'_>, missing: Missing) {
-        if self.out.is_none() {
-            *self.out = Some(PartialRows {
+        if matches!(*self.out, PartialRowSlot::Empty) {
+            *self.out = PartialRowSlot::Filled(PartialRows {
                 origin: PartialOrigin::File(file),
                 cause: FillerSentence::from(<&str>::from(report).to_owned()),
                 missing,

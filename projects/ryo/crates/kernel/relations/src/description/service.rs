@@ -141,7 +141,8 @@ impl Display for HostRelationName {
 
 impl From<DescriptionPoint> for PointName {
     fn from(point: DescriptionPoint) -> Self {
-        Self::from(<&'static str>::from(point))
+        let name: &'static str = point.into();
+        name.into()
     }
 }
 

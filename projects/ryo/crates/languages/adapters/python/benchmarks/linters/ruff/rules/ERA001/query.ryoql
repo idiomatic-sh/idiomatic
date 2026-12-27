@@ -1,4 +1,5 @@
 match c: token comment where c.line_head = true
+  and c.text starts_with "#"
   and c.matches = "[()\[\]{}:=%]|return|break|continue|import"
   and c.excludes = "^[#\s]*(?:(?:TODO|FIXME|XXX)(?:$|[ :(])|pyright|pyrefly|ruff\s*:\s*(?:disable|enable|ignore|file-ignore)|mypy:|(?:type|ty):\s*ignore|SPDX-License-Identifier:|fmt:\s*(?:on|off|skip)|(?:end)?region|(?i:noqa|pylint|nosec|isort:\s*(?:on|off|skip|split|dont-add-imports)|(?:en)?coding[:=][ \t]*[-_.a-z0-9]+)|language=[-_.a-zA-Z0-9]+)"
   and c.excludes = "^[#\s]*[^#\s].*#\d"
@@ -7,9 +8,9 @@ match c: token comment where c.line_head = true
 emit c suppress comments("ERA001") from "python/ruff/noqa-directives";
 
 match m: module {
-    has h: token comment where h.line_head = true and h.text = "# /// script",
+    first has h: token comment where h.line_head = true and h.text = "# /// script",
     has c: token comment where c.line_head = true,
-    has e: token comment where e.line_head = true and e.text = "# ///"
+    last has e: token comment where e.line_head = true and e.text = "# ///"
 } where h.column = 1
   and h.end <= c.start and c.end <= e.start
   and between(h, e) excludes "\r?\n(?:#[^ \r\n]|[^#\r\n])";

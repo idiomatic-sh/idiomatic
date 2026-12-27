@@ -27,73 +27,76 @@ match root: if {
         body: r1: return {
             value: b1: constant,
             not exists before _
-        }
-    } where e1.text starts_with "elif",
-    orelse: e2: element "elif-else-clause" {
-        body: r2: return {
-            value: b2: constant,
-            not exists after _,
-            not exists before _
-        }
-    } where e2.text starts_with "else"
-} where e2.field_index = e1.field_index + 1
-  and r1.field_index = 0
+        },
+        first before e2: element "elif-else-clause" {
+            count(body: _) = 1,
+            body: r2: return {
+                value: b2: constant
+            }
+        } where e2.text starts_with "else"
+    } where e1.text starts_with "elif"
+} where r1.field_index = 0
   and ((b1.text = "True" and b2.text = "False") or (b1.text = "False" and b2.text = "True"));
 emit span(e1, r2) suppress comments("SIM103") from "python/ruff/noqa-directives";
 
 match "function-def" | "async-function-def" | "class-def" | if | for | "async-for" | while | with | "async-with" | try | "try-star" | "except-handler" | "match-case" {
     body: root: if {
-        has kw: token "name-token" where kw.text = "if",
+        first has kw: token "name-token" where kw.text = "if",
         not exists orelse: element _,
         count(body: _) = 1,
         body: return { value: b1: constant },
         not exists test: n: name where n.qualified_name in ["typing.TYPE_CHECKING", "typing_extensions.TYPE_CHECKING"],
     not exists test: n2: name where n2.static_name = "TYPE_CHECKING",
         not exists test: a: attribute where a.qualified_name in ["typing.TYPE_CHECKING", "typing_extensions.TYPE_CHECKING", "sys.platform", "sys.version_info"],
-        not exists test: _ { contains sa: name | attribute where sa.qualified_name in ["typing.TYPE_CHECKING", "typing_extensions.TYPE_CHECKING", "sys.platform", "sys.version_info"] }
-    },
-    body: r2: return { value: b2: constant }
-} where r2.field_index = root.field_index + 1
+        not exists test: _ { contains sa: name | attribute where sa.qualified_name in ["typing.TYPE_CHECKING", "typing_extensions.TYPE_CHECKING", "sys.platform", "sys.version_info"] },
+        first before imm: _,
+        first before r2: return { value: b2: constant }
+    }
+} where r2.start = imm.start
+  and between(root, r2) excludes "(?m)^[ \t]*(?:else|finally)\s*:"
   and kw.start = root.start
   and ((b1.text = "True" and b2.text = "False") or (b1.text = "False" and b2.text = "True"));
 emit span(kw, r2) suppress comments("SIM103") from "python/ruff/noqa-directives";
 
 match for | "async-for" | while | try | "try-star" {
     orelse: root: if {
-        has kw: token "name-token" where kw.text = "if",
+        first has kw: token "name-token" where kw.text = "if",
         not exists orelse: element _,
         count(body: _) = 1,
         body: return { value: b1: constant },
         not exists test: n: name where n.qualified_name in ["typing.TYPE_CHECKING", "typing_extensions.TYPE_CHECKING"],
     not exists test: n2: name where n2.static_name = "TYPE_CHECKING",
         not exists test: a: attribute where a.qualified_name in ["typing.TYPE_CHECKING", "typing_extensions.TYPE_CHECKING", "sys.platform", "sys.version_info"],
-        not exists test: _ { contains sa: name | attribute where sa.qualified_name in ["typing.TYPE_CHECKING", "typing_extensions.TYPE_CHECKING", "sys.platform", "sys.version_info"] }
-    },
-    orelse: r2: return { value: b2: constant }
-} where r2.field_index = root.field_index + 1
+        not exists test: _ { contains sa: name | attribute where sa.qualified_name in ["typing.TYPE_CHECKING", "typing_extensions.TYPE_CHECKING", "sys.platform", "sys.version_info"] },
+        first before imm: _,
+        first before r2: return { value: b2: constant }
+    }
+} where r2.start = imm.start
+  and between(root, r2) excludes "(?m)^[ \t]*finally\s*:"
   and kw.start = root.start
   and ((b1.text = "True" and b2.text = "False") or (b1.text = "False" and b2.text = "True"));
 emit span(kw, r2) suppress comments("SIM103") from "python/ruff/noqa-directives";
 
 match try | "try-star" {
     finalbody: root: if {
-        has kw: token "name-token" where kw.text = "if",
+        first has kw: token "name-token" where kw.text = "if",
         not exists orelse: element _,
         count(body: _) = 1,
         body: return { value: b1: constant },
         not exists test: n: name where n.qualified_name in ["typing.TYPE_CHECKING", "typing_extensions.TYPE_CHECKING"],
     not exists test: n2: name where n2.static_name = "TYPE_CHECKING",
         not exists test: a: attribute where a.qualified_name in ["typing.TYPE_CHECKING", "typing_extensions.TYPE_CHECKING", "sys.platform", "sys.version_info"],
-        not exists test: _ { contains sa: name | attribute where sa.qualified_name in ["typing.TYPE_CHECKING", "typing_extensions.TYPE_CHECKING", "sys.platform", "sys.version_info"] }
-    },
-    finalbody: r2: return { value: b2: constant }
-} where r2.field_index = root.field_index + 1
+        not exists test: _ { contains sa: name | attribute where sa.qualified_name in ["typing.TYPE_CHECKING", "typing_extensions.TYPE_CHECKING", "sys.platform", "sys.version_info"] },
+        first before imm: _,
+        first before r2: return { value: b2: constant }
+    }
+} where r2.start = imm.start
   and kw.start = root.start
   and ((b1.text = "True" and b2.text = "False") or (b1.text = "False" and b2.text = "True"));
 emit span(kw, r2) suppress comments("SIM103") from "python/ruff/noqa-directives";
 
 match root: if {
-    has kw: token "name-token" where kw.text = "if",
+    first has kw: token "name-token" where kw.text = "if",
     not exists orelse: element _,
     count(body: _) = 1,
     body: return { value: b1: constant },

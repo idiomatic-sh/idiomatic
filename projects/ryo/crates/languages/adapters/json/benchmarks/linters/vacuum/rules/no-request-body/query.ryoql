@@ -1,8 +1,19 @@
-match m: member {
-    name: k: string,
-    value: object {
-        has rb: member where rb.static_name = "requestBody"
+match "json-text" {
+    has object {
+        has pm: member {
+            value: object {
+                has member {
+                    value: object {
+                        has m: member {
+                            name: k: string,
+                            value: object {
+                                exists has rb: member where rb.static_name = "requestBody"
+                            }
+                        } where m.static_name in ["get", "delete"]
+                    }
+                }
+            }
+        } where pm.static_name = "paths"
     }
-} where m.static_name in ["get", "delete"]
-  and m.qualified_name matches "^/paths/[^/]+/(get|delete)$";
+};
 emit k;

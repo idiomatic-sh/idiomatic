@@ -57,7 +57,7 @@ impl Fillers for DuplicateKeyWalk {
     }
 
     fn vocabulary(&self) -> WalkVocabulary {
-        WalkVocabulary::default()
+        WalkVocabulary::empty()
     }
 }
 

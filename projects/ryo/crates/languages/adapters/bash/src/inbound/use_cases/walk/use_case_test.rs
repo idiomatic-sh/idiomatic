@@ -8,14 +8,13 @@ use ryo_language::connection::errors::WalkError;
 use ryo_language::walk::concepts::policy::interface::PolicyServicePort;
 use ryo_language::walk::concepts::syntax_stream::schema::{Disposition, SuppressionRequest};
 use ryo_language::walk::concepts::syntax_tree::interface::SyntaxTreeServicePort;
-use ryo_language::walk::concepts::syntax_tree::schema::FlowDemand;
 use ryo_language::walk::concepts::syntax_tree_provider::interface::{
     SyntaxTreeProviderServicePort, SyntaxTreeSessionServicePort as _,
 };
 use ryo_language::walk::concepts::tree_consumer::interface::{
     TreeConsumerServicePort, TreeWalkServicePort,
 };
-use ryo_language::{ByteSpan, NameText, SuppressionKind, SyntaxAcceptance, TokenDemand};
+use ryo_language::{ByteSpan, NameText, SuppressionKind, SyntaxAcceptance};
 
 #[derive(Default)]
 struct CountConsumer {
@@ -64,7 +63,7 @@ where
     let mut consumer = CountConsumer::default();
     let status = {
         let mut session = P::Session::from((provider, &mut consumer, &mut storage));
-        session.open_tree(file, source, TokenDemand::NodesOnly, FlowDemand::Dormant)?
+        session.open_tree(file, source)?
     };
     Ok((status, consumer.children))
 }
@@ -111,7 +110,7 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 ];
 
 fn subject((file, source): Input) -> Result<Value, Failure> {
-    let provider = crate::factory::new(QuietKit, Settings::default());
+    let provider = crate::factory::new(QuietKit, Settings::latest());
     let grammar = provider.grammar();
     assert_ne!(grammar.grammar.len(), 0_usize);
     check_policy(&provider, ByteSlice::from(source));

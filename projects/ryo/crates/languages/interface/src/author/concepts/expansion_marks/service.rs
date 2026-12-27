@@ -77,7 +77,11 @@ where
             return;
         }
         let elements = &mut *engine.elements;
-        let _popped: Option<OpenElement> = elements.0.engine.open.pop();
+        elements
+            .0
+            .engine
+            .open
+            .truncate(elements.0.engine.open.len().saturating_sub(1_usize));
         let end = u32::from(self.reads.end_of(elements));
         let added_u32 = match elements.0.engine.expanded_from {
             ExpansionBoundary::Native => 0_u32,

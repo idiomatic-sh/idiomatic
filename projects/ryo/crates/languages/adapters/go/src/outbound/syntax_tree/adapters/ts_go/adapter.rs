@@ -1,61 +1,42 @@
-//! Zero-copy `SyntaxTreeServicePort` and `PreorderWalkServicePort` over `tree-sitter-go`.
+//! Zero-copy `SyntaxTreeServicePort` over `tree-sitter-go`.
 
-use super::constants::{BOM, WALK_STACK_INIT_CAP};
-use super::passes::{bindings, children, literals, qualified, tokens};
+mod session;
+
+pub(super) use self::session::TsGoSessionService;
+use super::passes::{
+    bindings, bindings_scope, children, literals, qualified, scanner, tokens,
+    walk::TsGoPreorderWalkService,
+};
 use super::schemas;
 use super::types::{
-    CursorStep, FrameLeave, GoBindings, GoGrammarTables, GoNode, MappedNode, ParserSlot,
-    QualifiedTable, ScopeEvent, SourceText, SpanKey, TsGoPoint, TsGoStorage, TsGoTreeInput,
-    TsGoViewSpec, WalkStep,
+    GoBindings, GoGrammarTables, GoNode, MappedNode, ParserSlot, QualifiedParts, QualifiedQuery,
+    QualifiedState, SourceText, TsGoPoint, TsGoStorage, TsGoTreeInput,
 };
 use crate::domain::extras::types::Extra;
-use crate::domain::nodes::types::Node;
-use crate::domain::syntax::types::{self as syntax_types, GoFileRecognition, Kind};
+use crate::domain::syntax::types::{self as syntax_types, Kind};
+use crate::domain::tokens::types::Token;
 use crate::outbound::syntax_tree::interface::SyntaxTreeOutboundPort;
-use core::cell::OnceCell;
+use core::cell::{OnceCell, RefCell};
 use core::marker::PhantomData;
-use core::num::NonZeroUsize;
-use ryo_language::author::types::ByteSlice;
 use ryo_language::connection::errors::WalkError;
 use ryo_language::walk::concepts::lexical_scope::interface::LexicalScopeServicePort;
-use ryo_language::walk::concepts::lexical_scope::schema::{
-    AnchorSpan, DeclOutcome, DeclPlacement, DeclSpec, LexicalScopeId, NamespaceId, RefSpec,
-    SemanticAnchorQuery, SymbolResolution,
-};
+use ryo_language::walk::concepts::lexical_scope::schema::{AnchorSpan, SemanticAnchorQuery};
 use ryo_language::walk::concepts::syntax_stream::schema::{FlowRegion, RawComment, SyntaxValue};
 use ryo_language::walk::concepts::syntax_tree::interface::{
-    PreorderVisitorServicePort, PreorderWalkServicePort, SyntaxTreeServicePort,
+    PreorderVisitorServicePort, SyntaxTreeServicePort,
 };
 use ryo_language::walk::concepts::syntax_tree::schema::{
-    AnnotationKind, FieldChild, FlowDemand, KindMask, NodeFacts, NodeInterest, NodeLookup,
-    NodeOperator, SemanticEdge, SiblingEdges, SyntaxToken, TokenSelection, WalkDecision,
+    AbsentNodeMask, AnnotationKind, FieldChild, KindMask, NodeFacts, NodeLookup, NodeOperator,
+    SemanticEdge, SiblingEdges, SyntaxToken, TokenKindMasks, TokenSelection,
 };
-use ryo_language::walk::concepts::syntax_tree_provider::interface::SyntaxTreeSessionServicePort;
-use ryo_language::walk::concepts::tree_consumer::interface::{
-    TreeConsumerServicePort, TreeWalkServicePort as _,
+use ryo_language::walk::concepts::syntax_tree::service::{
+    collect_file_tokens, collect_span_tokens,
 };
-use ryo_language::{
-    ByteSpan, FieldCode, Flag, Instruments, KindBits, NameText, Offset, SyntaxAcceptance,
-    SyntaxProperty, TokenDemand,
-};
+use ryo_language::walk::concepts::syntax_tree_provider::interface::ProviderCapabilities;
+use ryo_language::walk::concepts::tree_consumer::interface::TreeConsumerServicePort;
+use ryo_language::{ByteSpan, FieldCode, Flag, Instruments, KindBits, Offset, SyntaxProperty};
 use std::sync::Arc;
-use tree_sitter::{Node as TsNode, Parser};
-
-/// Single lexical namespace for Go declarations in a block.
-const GO_NAMESPACE: NamespaceId = NamespaceId(0);
-
-/// Internal view-binding contract mapping `TsGoSessionService` to its borrowed tree view.
-trait SyntaxTreeViewServicePort<'a> {
-    /// Borrowed read-only syntax tree implementation for one parsed Go file.
-    type View<'ast>: SyntaxTreeServicePort
-    where
-        'a: 'ast;
-
-    /// Bind one parsed Go tree into the session's associated `SyntaxTreeServicePort`.
-    fn view<'ast>(&self, spec: TsGoViewSpec<'ast>) -> Self::View<'ast>
-    where
-        'a: 'ast;
-}
+use tree_sitter::{Node as TsNode, TreeCursor};
 
 /// Zero-shadow-tree Go syntax-tree outbound adapter.
 pub(super) struct SyntaxTreeTsGoAdapter<I, F, S> {
@@ -105,167 +86,23 @@ where
 
     fn storage(&self) -> Self::Storage {
         self.instruments
-            .measure(TsGoPoint::Storage.into(), TsGoStorage::default)
+            .measure(TsGoPoint::Storage.into(), || TsGoStorage {
+                parser: ParserSlot::Uninitialized,
+            })
+    }
+
+    fn capabilities(&self) -> ProviderCapabilities {
+        literals::capabilities()
+    }
+
+    fn provider_identity(&self) -> String {
+        String::from("go:ts_go")
     }
 
     type Session<'a, C: TreeConsumerServicePort + 'a>
         = TsGoSessionService<'a, I, F, S, C>
     where
         Self: 'a;
-}
-
-/// Per-file session borrowing the adapter, engine consumer, and reusable `tree_sitter::Parser`.
-pub(super) struct TsGoSessionService<'a, I, F, S, C> {
-    /// Owning adapter carrying instruments and lookup tables.
-    adapter: &'a SyntaxTreeTsGoAdapter<I, F, S>,
-    /// Downstream engine consumer walking the borrowed live tree.
-    consumer: &'a mut C,
-    /// Reusable worker-local parser storage.
-    storage: &'a mut TsGoStorage,
-}
-
-impl<'a, I, F, S, C>
-    From<(
-        &'a SyntaxTreeTsGoAdapter<I, F, S>,
-        &'a mut C,
-        &'a mut TsGoStorage,
-    )> for TsGoSessionService<'a, I, F, S, C>
-{
-    fn from(
-        (adapter, consumer, storage): (
-            &'a SyntaxTreeTsGoAdapter<I, F, S>,
-            &'a mut C,
-            &'a mut TsGoStorage,
-        ),
-    ) -> Self {
-        Self {
-            adapter,
-            consumer,
-            storage,
-        }
-    }
-}
-
-impl<'a, I, F, S, C> SyntaxTreeViewServicePort<'a> for TsGoSessionService<'a, I, F, S, C>
-where
-    I: Instruments,
-    F: Fn(I, ByteSpan) -> S + Clone + Send + Sync + 'static,
-    S: LexicalScopeServicePort + 'static,
-{
-    type View<'ast>
-        = TsGoTreeService<'ast, I, F, S>
-    where
-        'a: 'ast;
-
-    fn view<'ast>(&self, spec: TsGoViewSpec<'ast>) -> Self::View<'ast>
-    where
-        'a: 'ast,
-    {
-        Self::View::from(TsGoTreeInput {
-            root: spec.root,
-            source: spec.source,
-            bom: spec.bom,
-            demand: spec.demand,
-            tables: &self.adapter.tables,
-            instruments: &self.adapter.instruments,
-            make_scope: &self.adapter.make_scope,
-            token_kinds: spec.token_kinds,
-        })
-    }
-}
-
-/// Obtain or initialize the reusable `tree-sitter-go` parser inside worker storage.
-fn ensure_parser(storage: &mut TsGoStorage) -> Result<&mut Parser, WalkError> {
-    if matches!(storage.parser, ParserSlot::Uninitialized) {
-        let mut parser = Parser::new();
-        if parser.set_language(&schemas::go_language()).is_err() {
-            return Err(WalkError::Library);
-        }
-        storage.parser = ParserSlot::Ready(parser);
-    }
-    match &mut storage.parser {
-        ParserSlot::Ready(parser) => Ok(parser),
-        ParserSlot::Uninitialized => Err(WalkError::Library),
-    }
-}
-
-/// Reset parser state between files so worker storage stays bounded.
-fn reset_storage(storage: &mut TsGoStorage) {
-    if let ParserSlot::Ready(parser) = &mut storage.parser {
-        parser.reset();
-    }
-}
-
-impl<I, F, S, C> SyntaxTreeSessionServicePort for TsGoSessionService<'_, I, F, S, C>
-where
-    I: Instruments,
-    F: Fn(I, ByteSpan) -> S + Clone + Send + Sync + 'static,
-    S: LexicalScopeServicePort + 'static,
-    C: TreeConsumerServicePort,
-{
-    fn open_tree(
-        &mut self,
-        file: NameText<'_>,
-        source: ByteSlice<'_>,
-        demand: TokenDemand,
-        flow: FlowDemand,
-    ) -> Result<SyntaxAcceptance, WalkError> {
-        match flow {
-            FlowDemand::Dormant | FlowDemand::Active => {}
-        }
-        if GoFileRecognition::from(file) == GoFileRecognition::Unsupported {
-            return Err(WalkError::Unsupported);
-        }
-        let Ok(full_text) = str::from_utf8(source.into()) else {
-            return Err(WalkError::Rejected);
-        };
-        let body_text = full_text.strip_prefix(BOM).unwrap_or(full_text);
-        let Ok(bom_len) = u32::try_from(full_text.len() - body_text.len()) else {
-            return Err(WalkError::Library);
-        };
-        let bom = Offset::from(bom_len);
-
-        let parsed = {
-            let parser = ensure_parser(self.storage)?;
-            self.adapter
-                .instruments
-                .measure(TsGoPoint::Parse.into(), || parser.parse(body_text, None))
-        };
-        let Some(tree) = parsed else {
-            reset_storage(self.storage);
-            return Err(WalkError::Library);
-        };
-        let root = tree.root_node();
-        if root.has_error() {
-            let mut spans = Vec::new();
-            schemas::collect_parse_errors(root, bom, &mut spans);
-            for span in spans {
-                self.consumer.syntax_diagnostic(span);
-            }
-            drop(tree);
-            reset_storage(self.storage);
-            return Err(WalkError::Rejected);
-        }
-
-        let token_kinds = if demand == TokenDemand::WithTokens {
-            tokens::collect_token_kinds(root, SourceText(body_text), &self.adapter.tables)
-        } else {
-            KindMask::default()
-        };
-        let view = self.view(TsGoViewSpec {
-            root,
-            source: SourceText(body_text),
-            bom,
-            demand,
-            token_kinds,
-        });
-        let walk_result = C::Walk::from((&mut *self.consumer, &view)).run();
-        drop(view);
-        drop(tree);
-        reset_storage(self.storage);
-        walk_result?;
-        Ok(SyntaxAcceptance::Accepted)
-    }
 }
 
 /// Read-only zero-copy `SyntaxTreeServicePort` view over one live `tree_sitter::Tree`.
@@ -276,21 +113,21 @@ pub(super) struct TsGoTreeService<'ast, I, F, S> {
     source: SourceText<'ast>,
     /// Optional leading BOM byte shift.
     bom: Offset,
-    /// Caller's lexical token demand.
-    demand: TokenDemand,
     /// Shared O(1) `tree-sitter-go` lookup tables.
     tables: &'ast Arc<GoGrammarTables>,
     /// Exclusive worker instrumentation kit.
     instruments: &'ast I,
     /// Shared lexical scope factory callback.
     make_scope: &'ast F,
-    /// Exact bitset of lexical token kinds when `demand == WithTokens`.
-    token_kinds: KindMask,
+    /// Reusable per-file `TreeCursor` avoiding per-call C-heap allocations during child/token lookups.
+    cursor: RefCell<TreeCursor<'ast>>,
+    /// Lazily computed exact bitset of lexical token kinds present in the file.
+    token_kinds: OnceCell<KindMask>,
     /// Lazily materialized file comments in byte order.
     comments: OnceCell<Box<[RawComment]>>,
-    /// Lazily resolved scope-aware import-qualified names.
-    qualified: OnceCell<QualifiedTable>,
-    /// Lazily resolved lexical scopes, symbol read/write counts, and O(1) declaration anchors.
+    /// Lazily resolved file-level imports and per-top-level-item shadowing caches.
+    qualified: OnceCell<QualifiedState<'ast>>,
+    /// Lazily resolved lexical scopes, symbol read/write counts, and raw declaration anchors.
     bindings: OnceCell<GoBindings<'ast, S>>,
 }
 
@@ -300,11 +137,11 @@ impl<'ast, I, F, S> From<TsGoTreeInput<'ast, I, F>> for TsGoTreeService<'ast, I,
             root: input.root,
             source: input.source,
             bom: input.bom,
-            demand: input.demand,
             tables: input.tables,
             instruments: input.instruments,
             make_scope: input.make_scope,
-            token_kinds: input.token_kinds,
+            cursor: RefCell::new(input.root.walk()),
+            token_kinds: OnceCell::new(),
             comments: OnceCell::new(),
             qualified: OnceCell::new(),
             bindings: OnceCell::new(),
@@ -318,9 +155,21 @@ where
     F: Fn(I, ByteSpan) -> S + Clone + Send + Sync + 'static,
     S: LexicalScopeServicePort + 'static,
 {
+    /// Borrow the precomputed `tree-sitter-go` grammar lookup tables.
+    #[inline]
+    pub(super) fn tables(&self) -> &'ast GoGrammarTables {
+        self.tables
+    }
+
+    /// Leading BOM byte shift for this Go file.
+    #[inline]
+    pub(super) const fn bom(&self) -> Offset {
+        self.bom
+    }
+
     /// Map a `tree_sitter::Node` to its Ryo `KindBits` in O(1).
     #[inline]
-    fn kind_bits_of(&self, node: TsNode<'ast>) -> KindBits {
+    pub(super) fn kind_bits_of(&self, node: TsNode<'ast>) -> KindBits {
         match self.tables.node_by_id.get(usize::from(node.kind_id())) {
             Some(&MappedNode::Known(kind)) => syntax_types::kind_bits(Kind::Node(kind)),
             Some(&MappedNode::NotNode) | None => syntax_types::kind_bits(Kind::Extra(Extra::Error)),
@@ -329,192 +178,83 @@ where
 
     /// Build `NodeFacts` for `go_node`.
     #[inline]
-    fn facts_of(&self, go_node: GoNode<'ast>) -> NodeFacts {
+    pub(super) fn facts_of(&self, go_node: GoNode<'ast>) -> NodeFacts {
+        let mut cursor = self.cursor.borrow_mut();
         NodeFacts {
             kind: self.kind_bits_of(go_node.inner),
             field: go_node.field,
-            tag: tokens::operator_tag(go_node.inner, self.bom, self.tables),
+            tag: tokens::operator_tag(go_node.inner, self.tables, &mut cursor),
             span: schemas::node_span(go_node.inner, self.bom),
         }
     }
 
-    /// Lazily construct or borrow the shared lexical scope table and O(1) declaration anchors.
+    /// Lazily construct or borrow the file-level imports and per-top-level-item shadow cache.
+    #[inline]
+    fn ensure_qualified(&self) -> &QualifiedState<'ast> {
+        self.qualified.get_or_init(|| {
+            self.instruments.measure(TsGoPoint::Qualified.into(), || {
+                qualified::collect_file_imports(self.root, self.source, self.tables)
+            })
+        })
+    }
+
+    /// Lazily construct or borrow the shared lexical scope table and raw declaration anchors.
+    #[inline]
     fn ensure_bindings(&self) -> &GoBindings<'ast, S> {
         self.bindings.get_or_init(|| {
             self.instruments.measure(TsGoPoint::Bindings.into(), || {
                 let root_span = schemas::node_span(self.root, self.bom);
-                let plan =
-                    bindings::collect_binding_plan(self.root, self.source, self.bom, self.tables);
                 let mut scope = (self.make_scope)(self.instruments.clone(), root_span);
-                for event in plan.events {
-                    match event {
-                        ScopeEvent::PushScope(span) => {
-                            let LexicalScopeId(_) = scope.push_scope(span);
-                        }
-                        ScopeEvent::PopScope => {
-                            let LexicalScopeId(_) = scope.pop_scope();
-                        }
-                        ScopeEvent::RecordNodeScope(span) => scope.record_node_scope(span),
-                        ScopeEvent::Declare {
-                            name,
-                            kind,
-                            decl_span,
-                            node_span,
-                        } => match scope.declare(DeclSpec {
-                            namespace: GO_NAMESPACE,
-                            name: NameText::from(name.as_ref()),
-                            kind: NameText::from(<&'static str>::from(kind)),
-                            decl_span,
-                            node_span,
-                            placement: DeclPlacement::CurrentScope,
-                        }) {
-                            DeclOutcome::Primary(_) | DeclOutcome::Redeclared(_) => {}
-                        },
-                        ScopeEvent::RecordRef {
-                            name,
-                            span,
-                            access,
-                            builtin,
-                        } => match scope.record_ref(RefSpec {
-                            namespace: GO_NAMESPACE,
-                            name: NameText::from(name.0),
-                            span,
-                            access,
-                            builtin,
-                        }) {
-                            SymbolResolution::Symbol(_)
-                            | SymbolResolution::Builtin
-                            | SymbolResolution::Unbound => {}
-                        },
-                    }
-                }
+                let collected = bindings::collect_bindings(
+                    self.root,
+                    self.source,
+                    self.bom,
+                    self.tables,
+                    &mut scope,
+                );
                 GoBindings {
                     scope,
-                    anchors: plan.anchors,
+                    anchors: collected.anchors,
+                    scope_by_node: collected.scope_by_node,
                 }
             })
         })
     }
-}
 
-/// Bound zero-allocation preorder traversal session over `TsGoTreeService` using `tree_sitter::TreeCursor`.
-pub(crate) struct TsGoPreorderWalkService<'a, T, V> {
-    /// Borrowed `tree-sitter-go` syntax tree view.
-    tree: &'a T,
-    /// Engine-owned preorder callback.
-    visitor: &'a mut V,
-}
-
-impl<'a, T, V> From<(&'a T, &'a mut V)> for TsGoPreorderWalkService<'a, T, V> {
-    fn from((tree, visitor): (&'a T, &'a mut V)) -> Self {
-        Self { tree, visitor }
-    }
-}
-
-impl<'ast, I, F, S, V> PreorderWalkServicePort
-    for TsGoPreorderWalkService<'_, TsGoTreeService<'ast, I, F, S>, V>
-where
-    I: Instruments,
-    F: Fn(I, ByteSpan) -> S + Clone + Send + Sync + 'static,
-    S: LexicalScopeServicePort + 'static,
-    V: PreorderVisitorServicePort<GoNode<'ast>>,
-{
-    fn run(self) -> Result<(), WalkError> {
-        let root = self.tree.root();
-        let root_bits = self.tree.kind_bits_of(root.inner);
-        let root_leave = match self.visitor.interest(root_bits) {
-            NodeInterest::SkipSubtree => return Ok(()),
-            NodeInterest::DescendOnly => FrameLeave::None,
-            NodeInterest::AncestorsOnly | NodeInterest::Visit => {
-                if self.visitor.enter(root, self.tree.facts_of(root))? != WalkDecision::Descend {
-                    return Ok(());
-                }
-                FrameLeave::Leave(root)
-            }
-        };
-
-        let tables = self.tree.tables;
-        let comment_id = tables.comment_kind_id.0;
-        let mut cursor = root.inner.walk();
-        let mut stack = Vec::with_capacity(WALK_STACK_INIT_CAP);
-        stack.push(root_leave);
-        let mut step = WalkStep::Descend;
-
+    /// Resolve `SyntaxProperty::ScopeId` lazily by descending from root to `node` with one cursor.
+    #[inline]
+    fn resolve_scope_id(&self, node: TsNode<'ast>) -> SyntaxValue {
+        let table = self.ensure_bindings();
+        if let Some(&scope_id) = table.scope_by_node.get(&node.id()) {
+            return SyntaxValue::Number(i64::try_from(scope_id.0).unwrap_or(0_i64).into());
+        }
+        let target_id = node.id();
+        let target_start = node.start_byte();
+        let target_end = node.end_byte();
+        let mut cursor = self.cursor.borrow_mut();
+        cursor.reset(self.root);
+        let mut enclosing = 0_usize;
         loop {
-            match children::advance_cursor(&mut cursor, &mut step) {
-                CursorStep::AtNode => {}
-                CursorStep::LeaveParent => {
-                    if let Some(FrameLeave::Leave(leaving)) = stack.pop() {
-                        self.visitor.leave(leaving);
-                    }
-                    if stack.is_empty() {
-                        return Ok(());
-                    }
-                    continue;
+            let curr = cursor.node();
+            if curr.start_byte() <= target_start && target_end <= curr.end_byte() {
+                if let Some(&scope_id) = table.scope_by_node.get(&curr.id()) {
+                    enclosing = scope_id.0;
                 }
-                CursorStep::Done => return Ok(()),
-            }
-            let ts_node = cursor.node();
-            let raw_id = ts_node.kind_id();
-            if !ts_node.is_named() || raw_id == comment_id {
-                step = WalkStep::Advance;
-                continue;
-            }
-            let kind_idx = usize::from(raw_id);
-            let Some(&MappedNode::Known(node_kind)) = tables.node_by_id.get(kind_idx) else {
-                step = WalkStep::Advance;
-                continue;
-            };
-            let bits = syntax_types::kind_bits(Kind::Node(node_kind));
-            let leaf = match tables.leaf_by_id.get(kind_idx) {
-                Some(&flag) => flag,
-                None => Flag::Lowered,
-            };
-            let interest = self.visitor.interest(bits);
-
-            if interest == NodeInterest::SkipSubtree
-                || (leaf == Flag::Raised
-                    && matches!(
-                        interest,
-                        NodeInterest::DescendOnly | NodeInterest::AncestorsOnly
-                    ))
-            {
-                step = WalkStep::Advance;
-                continue;
-            }
-            if interest == NodeInterest::DescendOnly {
-                stack.push(FrameLeave::None);
-                step = WalkStep::Descend;
-                continue;
-            }
-
-            let field = cursor.field_id().map_or(FieldCode::NO_FIELD, |fid| {
-                tables
-                    .field_by_ts_id
-                    .get(NonZeroUsize::from(fid).get())
-                    .copied()
-                    .unwrap_or(FieldCode::NO_FIELD)
-            });
-            let go_node = GoNode {
-                inner: ts_node,
-                field,
-            };
-            let facts = NodeFacts {
-                kind: bits,
-                field,
-                tag: tokens::operator_tag(ts_node, self.tree.bom, tables),
-                span: schemas::node_span(ts_node, self.tree.bom),
-            };
-            if leaf == Flag::Raised {
-                self.visitor.visit_leaf(go_node, facts)?;
-                step = WalkStep::Advance;
-            } else if self.visitor.enter(go_node, facts)? == WalkDecision::Descend {
-                stack.push(FrameLeave::Leave(go_node));
-                step = WalkStep::Descend;
+                if curr.id() == target_id {
+                    break;
+                }
+                if cursor.goto_first_child_for_byte(target_start).is_none() {
+                    break;
+                }
+            } else if curr.start_byte() <= target_start {
+                if !cursor.goto_next_sibling() {
+                    break;
+                }
             } else {
-                step = WalkStep::Advance;
+                break;
             }
         }
+        SyntaxValue::Number(i64::try_from(enclosing).unwrap_or(0_i64).into())
     }
 }
 
@@ -544,8 +284,103 @@ where
     }
 
     #[inline]
+    fn node_kind(&self, node: Self::Node) -> KindBits {
+        self.kind_bits_of(node.inner)
+    }
+
+    #[inline]
+    fn with_fact_bytes<R>(
+        &self,
+        node: Self::Node,
+        property: SyntaxProperty,
+        mut inspect: impl FnMut(&[u8]) -> R,
+    ) -> Result<ryo_language::walk::concepts::syntax_tree::schema::FactBytesMatch<R>, WalkError>
+    {
+        use ryo_language::walk::concepts::syntax_tree::schema::FactBytesMatch;
+        if property == SyntaxProperty::StaticName {
+            return Ok(
+                match literals::with_static_name_bytes(
+                    node.inner,
+                    self.source,
+                    self.tables,
+                    inspect,
+                ) {
+                    Ok(value) => FactBytesMatch::Found(value),
+                    Err(_) => FactBytesMatch::Absent,
+                },
+            );
+        }
+        if property == SyntaxProperty::QualifiedName {
+            let QualifiedParts::Parts { pkg, member } =
+                qualified::extract_parts(node.inner, self.source, self.tables)
+            else {
+                return Ok(FactBytesMatch::Absent);
+            };
+            let state = self.ensure_qualified();
+            if state.imports.is_empty() {
+                return Ok(FactBytesMatch::Absent);
+            }
+            let mut cursor = self.cursor.borrow_mut();
+            return Ok(qualified::with_qualified_bytes(
+                state,
+                QualifiedQuery {
+                    root: self.root,
+                    node: node.inner,
+                    pkg,
+                    member,
+                    source: self.source,
+                    tables: self.tables,
+                },
+                &mut cursor,
+                inspect,
+            ));
+        }
+        if property == SyntaxProperty::StringDecoded {
+            return Ok(
+                match literals::with_string_decoded_bytes(
+                    node.inner,
+                    self.source,
+                    self.tables,
+                    inspect,
+                ) {
+                    Ok(value) => FactBytesMatch::Found(value),
+                    Err(_) => FactBytesMatch::Absent,
+                },
+            );
+        }
+        if property == SyntaxProperty::NumericDigits {
+            return Ok(
+                match literals::with_numeric_digits_bytes(
+                    node.inner,
+                    self.source,
+                    self.tables,
+                    inspect,
+                ) {
+                    Ok(value) => FactBytesMatch::Found(value),
+                    Err(_) => FactBytesMatch::Absent,
+                },
+            );
+        }
+        match self.fact(node, property)? {
+            SyntaxValue::Text(text) => Ok(FactBytesMatch::Found(inspect(text.as_bytes()))),
+            SyntaxValue::Absent
+            | SyntaxValue::Number(_)
+            | SyntaxValue::Expression(_)
+            | SyntaxValue::BindingState(_)
+            | SyntaxValue::BindingAccess(_)
+            | SyntaxValue::PatternStatus(_)
+            | SyntaxValue::FloatOrder { .. }
+            | SyntaxValue::Items(_) => Ok(FactBytesMatch::Absent),
+        }
+    }
+
+    #[inline]
     fn is_leaf(&self, node: Self::Node) -> Flag {
-        match self.tables.leaf_by_id.get(usize::from(node.inner.kind_id())) {
+        match self
+            .tables
+            .leaf_by_id
+            .get(usize::from(node.inner.kind_id()))
+        {
             Some(&flag) => flag,
             None => Flag::Lowered,
         }
@@ -558,35 +393,43 @@ where
 
     #[inline]
     fn operator(&self, node: Self::Node) -> NodeOperator {
-        tokens::operator_of(node.inner, self.bom, self.tables)
+        let mut cursor = self.cursor.borrow_mut();
+        tokens::operator_of(node.inner, self.bom, self.tables, &mut cursor)
     }
 
+    #[inline]
     fn children(&self, node: Self::Node, out: &mut Vec<Self::Node>) {
-        children::push_children(node, self.tables, out);
+        let mut cursor = self.cursor.borrow_mut();
+        children::push_children(node, self.tables, &mut cursor, out);
     }
 
+    #[inline]
     fn field_children(&self, node: Self::Node, field: FieldCode, out: &mut Vec<Self::Node>) {
-        children::push_field_children(node, field, self.tables, out);
+        let mut cursor = self.cursor.borrow_mut();
+        children::push_field_children(node, field, self.tables, &mut cursor, out);
     }
 
+    #[inline]
     fn field_child(&self, node: Self::Node, field: FieldCode) -> FieldChild<Self::Node> {
-        children::find_field_child(node, field, self.tables)
+        let mut cursor = self.cursor.borrow_mut();
+        children::find_field_child(node, field, self.tables, &mut cursor)
     }
 
+    #[inline]
     fn tokens(&self, node: Self::Node, selection: TokenSelection, out: &mut Vec<SyntaxToken>) {
-        if self.demand == TokenDemand::NodesOnly {
-            return;
-        }
+        let mut cursor = self.cursor.borrow_mut();
         tokens::direct_tokens(
             node.inner,
             self.source,
             self.bom,
             self.tables,
             selection,
+            &mut cursor,
             out,
         );
     }
 
+    #[inline]
     fn fact(&self, node: Self::Node, property: SyntaxProperty) -> Result<SyntaxValue, WalkError> {
         match property {
             SyntaxProperty::StaticName
@@ -606,33 +449,41 @@ where
                 )
             }
             SyntaxProperty::QualifiedName => {
-                let kind = self.tables.node_by_id.get(usize::from(node.inner.kind_id()));
-                if !matches!(
-                    kind,
-                    Some(&MappedNode::Known(
-                        Node::SelectorExpression | Node::QualifiedType
-                    ))
-                ) {
+                let QualifiedParts::Parts { pkg, member } =
+                    qualified::extract_parts(node.inner, self.source, self.tables)
+                else {
+                    return Ok(SyntaxValue::Absent);
+                };
+                let state = self.ensure_qualified();
+                if state.imports.is_empty() {
                     return Ok(SyntaxValue::Absent);
                 }
-                let table = self.qualified.get_or_init(|| {
-                    self.instruments.measure(TsGoPoint::Qualified.into(), || {
-                        qualified::collect_qualified_names(
-                            self.root,
-                            self.source,
-                            self.bom,
-                            self.tables,
-                        )
-                    })
-                });
-                let span = SpanKey::from(schemas::node_span(node.inner, self.bom));
-                Ok(table
-                    .by_span
-                    .get(&span)
-                    .map_or(SyntaxValue::Absent, |text| {
-                        SyntaxValue::Text(text.0.as_ref().into())
-                    }))
+                let mut cursor = self.cursor.borrow_mut();
+                match qualified::with_qualified_bytes(
+                    state,
+                    QualifiedQuery {
+                        root: self.root,
+                        node: node.inner,
+                        pkg,
+                        member,
+                        source: self.source,
+                        tables: self.tables,
+                    },
+                    &mut cursor,
+                    |bytes| {
+                        str::from_utf8(bytes)
+                            .map_or(SyntaxValue::Absent, |text| SyntaxValue::Text(text.into()))
+                    },
+                ) {
+                    ryo_language::walk::concepts::syntax_tree::schema::FactBytesMatch::Found(
+                        val,
+                    ) => Ok(val),
+                    ryo_language::walk::concepts::syntax_tree::schema::FactBytesMatch::Absent => {
+                        Ok(SyntaxValue::Absent)
+                    }
+                }
             }
+            SyntaxProperty::ScopeId => Ok(self.resolve_scope_id(node.inner)),
             SyntaxProperty::BindingId
             | SyntaxProperty::BindingKind
             | SyntaxProperty::BindingState
@@ -641,8 +492,7 @@ where
             | SyntaxProperty::BindingValueReads
             | SyntaxProperty::BindingWrites
             | SyntaxProperty::BindingDepth
-            | SyntaxProperty::BindingDeclaration
-            | SyntaxProperty::ScopeId => Ok(self
+            | SyntaxProperty::BindingDeclaration => Ok(self
                 .ensure_bindings()
                 .scope
                 .query(schemas::node_span(node.inner, self.bom), property)),
@@ -678,12 +528,12 @@ where
             return Ok(SyntaxValue::Absent);
         }
         if property == SyntaxProperty::StaticName {
-            let shift = usize::try_from(u32::from(self.bom)).unwrap_or(0);
+            let shift = usize::try_from(u32::from(self.bom)).unwrap_or(0_usize);
             let start = usize::try_from(u32::from(token.span.start))
-                .unwrap_or(0)
+                .unwrap_or(0_usize)
                 .saturating_sub(shift);
             let end = usize::try_from(u32::from(token.span.end))
-                .unwrap_or(0)
+                .unwrap_or(0_usize)
                 .saturating_sub(shift);
             Ok(self
                 .source
@@ -699,19 +549,50 @@ where
         out.clear();
     }
 
+    fn span_tokens(
+        &self,
+        node: Self::Node,
+        _: ByteSpan,
+        selection: TokenSelection,
+        out: &mut Vec<SyntaxToken>,
+    ) {
+        collect_span_tokens(self, node, selection, out);
+    }
+
+    fn file_tokens(&self, selection: TokenSelection, out: &mut Vec<SyntaxToken>) {
+        collect_file_tokens(self, selection, out);
+    }
+
+    #[inline]
+    fn absent_node_mask(&self) -> AbsentNodeMask {
+        AbsentNodeMask::Unsupported
+    }
+
+    #[inline]
+    fn token_kind_masks(&self) -> TokenKindMasks {
+        let present = *self
+            .token_kinds
+            .get_or_init(|| scanner::collect_token_kinds(self.source));
+        TokenKindMasks::supported(present, present)
+    }
+
     #[inline]
     fn has_token_kind(&self, kind: KindBits) -> Flag {
-        if self.demand == TokenDemand::NodesOnly {
-            Flag::Lowered
-        } else {
-            self.token_kinds[kind]
-        }
+        let mask = self
+            .token_kinds
+            .get_or_init(|| scanner::collect_token_kinds(self.source));
+        mask[kind]
     }
 
     fn comments(&self) -> &[RawComment] {
+        if let Some(mask) = self.token_kinds.get()
+            && mask[syntax_types::kind_bits(Kind::Token(Token::Comment))] == Flag::Lowered
+        {
+            return &[];
+        }
         self.comments.get_or_init(|| {
             self.instruments.measure(TsGoPoint::Comments.into(), || {
-                tokens::collect_comments(self.root, self.source, self.bom, self.tables)
+                scanner::collect_comments(self.source, self.bom)
             })
         })
     }
@@ -731,11 +612,31 @@ where
         offset
     }
 
-    fn semantic_edge(
+    #[inline]
+    fn semantic_edge(&self, node: Self::Node, edge: SemanticEdge) -> NodeLookup<Self::Node> {
+        let table = self.ensure_bindings();
+        let AnchorSpan::Found(target_span) = table.scope.semantic_anchor(SemanticAnchorQuery {
+            span: schemas::node_span(node.inner, self.bom),
+            edge,
+        }) else {
+            return NodeLookup::Absent;
+        };
+        let Some(&target_ts) = table.anchors.get(&target_span) else {
+            return NodeLookup::Absent;
+        };
+        let mut cursor = self.cursor.borrow_mut();
+        let field = bindings_scope::resolve_field_code(target_ts, self.tables, &mut cursor);
+        NodeLookup::Found(GoNode {
+            inner: target_ts,
+            field,
+        })
+    }
+
+    #[inline]
+    fn semantic_edge_with_ancestors(
         &self,
         node: Self::Node,
         edge: SemanticEdge,
-        track_ancestors: Flag,
         ancestors: &mut Vec<Self::Node>,
     ) -> NodeLookup<Self::Node> {
         let table = self.ensure_bindings();
@@ -745,12 +646,36 @@ where
         }) else {
             return NodeLookup::Absent;
         };
-        let Some(&target) = table.anchors.get(&target_span) else {
+        let Some(&target_ts) = table.anchors.get(&target_span) else {
             return NodeLookup::Absent;
         };
-        if track_ancestors == Flag::Raised {
-            bindings::push_ancestors(target.inner, self.tables, ancestors);
+        let mut cursor = self.cursor.borrow_mut();
+        let field = bindings_scope::push_ancestors_and_field(
+            self.root,
+            target_ts,
+            self.tables,
+            &mut cursor,
+            ancestors,
+        );
+        NodeLookup::Found(GoNode {
+            inner: target_ts,
+            field,
+        })
+    }
+
+    #[inline]
+    fn has_semantic_edge(&self, node: Self::Node, edge: SemanticEdge) -> Flag {
+        let table = self.ensure_bindings();
+        let AnchorSpan::Found(target_span) = table.scope.semantic_anchor(SemanticAnchorQuery {
+            span: schemas::node_span(node.inner, self.bom),
+            edge,
+        }) else {
+            return Flag::Lowered;
+        };
+        if table.anchors.contains_key(&target_span) {
+            Flag::Raised
+        } else {
+            Flag::Lowered
         }
-        NodeLookup::Found(target)
     }
 }

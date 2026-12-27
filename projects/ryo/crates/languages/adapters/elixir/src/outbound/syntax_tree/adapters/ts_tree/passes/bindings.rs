@@ -5,16 +5,16 @@ use super::super::schemas;
 use super::super::types::{
     ExBindings, ExGrammarTables, ExNode, ExScopeBuilderService, ExSourceText,
 };
-use super::bindings_forms;
+use super::bindings_forms::{self, ClauseFormKind};
 use crate::domain::labels::types::Field;
+use rustc_hash::{FxBuildHasher, FxHashMap, FxHashSet};
 use ryo_language::walk::concepts::lexical_scope::interface::LexicalScopeServicePort;
 use ryo_language::walk::concepts::lexical_scope::schema::{
     BuiltinStatus, DeclOutcome, DeclPlacement, DeclSpec, NamespaceId, RefSpec, SymbolResolution,
 };
 use ryo_language::walk::concepts::syntax_stream::schema::BindingAccess;
 use ryo_language::{ByteSpan, FieldCode, Flag, NameText, Offset};
-use std::collections::{HashMap, HashSet};
-use tree_sitter::{Node as TsNode, Tree};
+use tree_sitter::{Node as TsNode, Tree, TreeCursor};
 
 /// Lexical value/variable namespace for Elixir bindings.
 const EX_VAR_NS: NamespaceId = NamespaceId(0);
@@ -22,7 +22,9 @@ const EX_VAR_NS: NamespaceId = NamespaceId(0);
 pub(super) const EX_MOD_NS: NamespaceId = NamespaceId(1);
 
 /// Internal callback port constructing a fresh `LexicalScopeServicePort` for one Elixir file.
-pub(in super::super) trait ScopeBuilderServicePort<I>: Clone + Send + Sync + 'static {
+pub(in super::super) trait ScopeBuilderServicePort<I>:
+    Clone + Send + Sync + 'static
+{
     /// Concrete arena-backed lexical scope service type.
     type Scope: LexicalScopeServicePort + 'static;
 
@@ -89,9 +91,9 @@ pub(super) struct ExScopeBuilder<'ast, 'a, S> {
     /// Shared arena-indexed lexical scope service.
     scope: S,
     /// O(1) declaration anchor span -> canonical `TsNode` table.
-    anchors: HashMap<ByteSpan, TsNode<'ast>>,
+    anchors: FxHashMap<ByteSpan, TsNode<'ast>>,
     /// Spans already bound to a scope frame.
-    scope_spans: HashSet<ByteSpan>,
+    scope_spans: FxHashSet<ByteSpan>,
     /// Counter for unique synthetic scope spans when two scope nodes share one byte span.
     synth_scope: u32,
 }
@@ -108,14 +110,14 @@ where
     S: LexicalScopeServicePort,
 {
     let root = tree.root_node();
-    let mut scope_spans = HashSet::new();
+    let mut scope_spans = FxHashSet::with_hasher(FxBuildHasher);
     scope_spans.extend([schemas::node_span(root, source_len)]);
     let mut builder = ExScopeBuilder {
         source,
         source_len,
         tables,
         scope,
-        anchors: HashMap::new(),
+        anchors: FxHashMap::with_hasher(FxBuildHasher),
         scope_spans,
         synth_scope: 0_u32,
     };
@@ -126,30 +128,96 @@ where
     }
 }
 
+/// Step result while descending a `TreeCursor` from `root` to `target`.
+enum DescendStep {
+    /// Moved to an ancestor child containing `target`.
+    Descended,
+    /// Reached `target` itself; stop before pushing `target`.
+    ReachedTarget,
+    /// Could not descend further.
+    Done,
+}
+
+/// Descend `cursor` one level toward `target` using byte-indexed child lookup.
+fn descend_to_target(cursor: &mut TreeCursor<'_>, target: TsNode<'_>) -> DescendStep {
+    let target_start = target.start_byte();
+    let target_end = target.end_byte();
+    let target_id = target.id();
+    if cursor.goto_first_child_for_byte(target_start).is_none() {
+        return DescendStep::Done;
+    }
+    loop {
+        let child = cursor.node();
+        if child.id() == target_id {
+            return DescendStep::ReachedTarget;
+        }
+        let contains = if target_start < target_end {
+            child.start_byte() <= target_start && child.end_byte() >= target_end
+        } else {
+            (child.start_byte() < target_start && child.end_byte() > target_start)
+                || (child.start_byte() == target_start && child.end_byte() >= target_start)
+        };
+        if contains {
+            return DescendStep::Descended;
+        }
+        if child.start_byte() > target_start || !cursor.goto_next_sibling() {
+            return DescendStep::Done;
+        }
+    }
+}
+
 /// Append canonical AST ancestors of `target` in root-to-parent order into `ancestors`.
 pub(in super::super) fn push_ancestors<'ast>(
+    root: TsNode<'ast>,
     target: TsNode<'ast>,
     tables: &ExGrammarTables,
     ancestors: &mut Vec<ExNode<'ast>>,
 ) {
-    let start = ancestors.len();
-    let mut cursor = target.parent();
-    while let Some(parent) = cursor {
-        if tables.is_ast(parent.kind_id()) == Flag::Raised {
+    if root.id() == target.id() {
+        return;
+    }
+    let mut cursor = root.walk();
+    loop {
+        let current = cursor.node();
+        if tables.is_ast(current.kind_id()) == Flag::Raised {
+            let field_code = cursor.field_id().map_or(FieldCode::NO_FIELD, |raw_id| {
+                tables.field_code(raw_id.get())
+            });
             ancestors.push(ExNode {
-                raw: parent,
-                field_code: resolve_field_code(parent, tables),
+                raw: current,
+                field_code,
             });
         }
-        cursor = parent.parent();
+        match descend_to_target(&mut cursor, target) {
+            DescendStep::Descended => {}
+            DescendStep::ReachedTarget | DescendStep::Done => break,
+        }
     }
-    if let Some(pushed) = ancestors.get_mut(start..) {
+}
+
+/// Push named AST children of `node` onto `stack` in reverse grammar order.
+fn push_ast_children<'ast>(
+    node: TsNode<'ast>,
+    tables: &ExGrammarTables,
+    stack: &mut Vec<TsNode<'ast>>,
+) {
+    let mut cursor = node.walk();
+    let base = stack.len();
+    for child in node.named_children(&mut cursor) {
+        if tables.is_ast(child.kind_id()) == Flag::Raised {
+            stack.push(child);
+        }
+    }
+    if let Some(pushed) = stack.get_mut(base..) {
         pushed.reverse();
     }
 }
 
 /// Resolve the incoming grammar `FieldCode` of `ts_node` relative to its parent.
-pub(in super::super) fn resolve_field_code(ts_node: TsNode<'_>, tables: &ExGrammarTables) -> FieldCode {
+pub(in super::super) fn resolve_field_code(
+    ts_node: TsNode<'_>,
+    tables: &ExGrammarTables,
+) -> FieldCode {
     let Some(parent) = ts_node.parent() else {
         return FieldCode::NO_FIELD;
     };
@@ -161,9 +229,9 @@ pub(in super::super) fn resolve_field_code(ts_node: TsNode<'_>, tables: &ExGramm
         loop {
             let child = cursor.node();
             if child.id() == ts_node.id() {
-                return cursor
-                    .field_id()
-                    .map_or(FieldCode::NO_FIELD, |raw_id| tables.field_code(raw_id.get()));
+                return cursor.field_id().map_or(FieldCode::NO_FIELD, |raw_id| {
+                    tables.field_code(raw_id.get())
+                });
             }
             if child.start_byte() > ts_node.start_byte() || !cursor.goto_next_sibling() {
                 break;
@@ -321,16 +389,7 @@ where
                 "struct" | "alias" | "atom" | "integer" | "float" | "char" | "boolean" | "nil"
                 | "string" | "charlist" | "sigil" | "dot" | "call" => {}
                 _ => {
-                    let mut cursor = node.walk();
-                    let base = stack.len();
-                    for child in node.named_children(&mut cursor) {
-                        if self.tables.is_ast(child.kind_id()) == Flag::Raised {
-                            stack.push(child);
-                        }
-                    }
-                    if let Some(pushed) = stack.get_mut(base..) {
-                        pushed.reverse();
-                    }
+                    push_ast_children(node, self.tables, &mut stack);
                 }
             }
         }
@@ -379,8 +438,17 @@ where
                 }
                 return;
             }
-            "integer" | "float" | "char" | "boolean" | "nil" | "atom" | "keyword"
-            | "quoted_content" | "escape_sequence" | "sigil_name" | "sigil_modifiers"
+            "integer"
+            | "float"
+            | "char"
+            | "boolean"
+            | "nil"
+            | "atom"
+            | "keyword"
+            | "quoted_content"
+            | "escape_sequence"
+            | "sigil_name"
+            | "sigil_modifiers"
             | "operator_identifier" => return,
             _ => {}
         }
@@ -502,9 +570,9 @@ where
                 bindings_forms::visit_directive_call(self, node);
             }
             "case" | "receive" | "try" => {
-                bindings_forms::visit_clause_form(self, node, Flag::Lowered);
+                bindings_forms::visit_clause_form(self, node, ClauseFormKind::Pattern);
             }
-            "cond" => bindings_forms::visit_clause_form(self, node, Flag::Raised),
+            "cond" => bindings_forms::visit_clause_form(self, node, ClauseFormKind::Cond),
             "if" | "unless" => bindings_forms::visit_branch_form(self, node),
             "with" | "for" => bindings_forms::visit_generator_form(self, node),
             _ => {

@@ -24,18 +24,14 @@ type OwnedColumnSpelling = Box<str>;
 /// ```
 #[repr(transparent)]
 #[derive(
-    Clone,
-    Copy,
-    Debug,
-    Default,
-    PartialEq,
-    Eq,
-    PartialOrd,
-    Ord,
-    zerocopy::IntoBytes,
-    zerocopy::Immutable,
+    Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, zerocopy::IntoBytes, zerocopy::Immutable,
 )]
 pub struct CellWord(pub CellWordStorage);
+
+impl CellWord {
+    /// Zero-valued cell word.
+    pub const ZERO: Self = Self(0);
+}
 
 impl From<u64> for CellWord {
     fn from(value: u64) -> Self {
@@ -66,8 +62,13 @@ impl From<Half> for u32 {
 }
 
 /// A count of logical items.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, PartialOrd, Ord)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct Count(pub CountStorage);
+
+impl Count {
+    /// Zero logical items.
+    pub const ZERO: Self = Self(0);
+}
 
 impl From<usize> for Count {
     fn from(value: usize) -> Self {
@@ -98,7 +99,7 @@ impl From<Position> for u32 {
 }
 
 /// A byte offset in a file.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, PartialOrd, Ord)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct Offset(pub OffsetStorage);
 
 impl From<u32> for Offset {
@@ -114,7 +115,7 @@ impl From<Offset> for u32 {
 }
 
 /// The number of rows in a table.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, PartialOrd, Ord)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct RowCount(usize);
 
 impl From<usize> for RowCount {
@@ -151,7 +152,7 @@ impl From<RowNumber> for u32 {
 /// use ryo_table::table::types::NameText;
 /// let invalid = NameText(&[0xff_u8]);
 /// ```
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, PartialOrd, Ord)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct NameText<'a>(pub BorrowedColumnSpelling<'a>);
 
 impl<'a> From<&'a str> for NameText<'a> {
@@ -316,8 +317,16 @@ pub enum WordBinding {
 
 /// Reusable contiguous buffer of row ordinals passed across table boundaries.
 #[repr(transparent)]
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RowBuffer(pub Vec<RowNumber>);
+
+impl RowBuffer {
+    /// Create an empty row buffer.
+    #[must_use]
+    pub const fn empty() -> Self {
+        Self(Vec::new())
+    }
+}
 
 impl From<Vec<RowNumber>> for RowBuffer {
     fn from(value: Vec<RowNumber>) -> Self {
@@ -345,8 +354,16 @@ impl AsMut<[RowNumber]> for RowBuffer {
 
 /// Owned contiguous column of cell words moved across table boundaries without copying.
 #[repr(transparent)]
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CellColumn(pub Vec<CellWord>);
+
+impl CellColumn {
+    /// Create an empty cell column.
+    #[must_use]
+    pub const fn empty() -> Self {
+        Self(Vec::new())
+    }
+}
 
 impl From<Vec<CellWord>> for CellColumn {
     fn from(value: Vec<CellWord>) -> Self {

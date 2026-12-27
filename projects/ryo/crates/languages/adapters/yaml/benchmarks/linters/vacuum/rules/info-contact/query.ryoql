@@ -1,4 +1,5 @@
 match pair: "block-mapping-pair" | "flow-pair" {
+    parent "block-mapping" | "flow-mapping" { parent "block-node" | "flow-node" { parent "document" } },
     key: k: "flow-node" | "block-node",
     value: "block-node" | "flow-node" {
         has "block-mapping" | "flow-mapping" {
@@ -9,6 +10,5 @@ match pair: "block-mapping-pair" | "flow-pair" {
             } where c.static_name = "contact"
         }
     }
-} where pair.static_name = "info"
-  and pair.qualified_name matches "^/info$";
+} where pair.static_name = "info";
 emit k;

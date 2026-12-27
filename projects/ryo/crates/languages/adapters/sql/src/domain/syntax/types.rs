@@ -30,7 +30,7 @@ pub(crate) enum SqlFileRecognition {
 
 impl From<NameText<'_>> for SqlFileRecognition {
     fn from(path: NameText<'_>) -> Self {
-        let raw = <&str>::from(path);
+        let raw: &str = path.into();
         if raw.as_bytes().contains(&0_u8) {
             return Self::Unsupported;
         }

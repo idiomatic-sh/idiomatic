@@ -1,20 +1,12 @@
 match u: "bin-op" {
-    contains outside(call | list | dict | set | "list-comp" | "set-comp" | "dict-comp" | "generator-exp" | lambda | "unary-op" | compare) l1: subscript { value: lf1: name | attribute },
-    contains outside(call | list | dict | set | "list-comp" | "set-comp" | "dict-comp" | "generator-exp" | lambda | "unary-op" | compare) l2: subscript { value: lf2: name | attribute }
-} where u.op = "vbar"
-  and lf1.qualified_name in ["typing.Literal", "typing_extensions.Literal"]
-  and lf2.qualified_name in ["typing.Literal", "typing_extensions.Literal"]
-  and l2.start > l1.start;
+    count(contains outside(call | list | dict | set | "list-comp" | "set-comp" | "dict-comp" | "generator-exp" | lambda | "unary-op" | compare) subscript { value: lf: name | attribute where lf.qualified_name in ["typing.Literal", "typing_extensions.Literal"] }) > 1
+} where u.op = "vbar";
 emit u suppress comments("PYI030") from "python/ruff/noqa-directives";
 
 match u: subscript {
     value: uf: name | attribute,
-    contains outside(call | list | dict | set | "list-comp" | "set-comp" | "dict-comp" | "generator-exp" | lambda | "unary-op" | compare) l1: subscript { value: lf1: name | attribute },
-    contains outside(call | list | dict | set | "list-comp" | "set-comp" | "dict-comp" | "generator-exp" | lambda | "unary-op" | compare) l2: subscript { value: lf2: name | attribute }
-} where uf.qualified_name in ["typing.Union", "typing_extensions.Union"]
-  and lf1.qualified_name in ["typing.Literal", "typing_extensions.Literal"]
-  and lf2.qualified_name in ["typing.Literal", "typing_extensions.Literal"]
-  and l2.start > l1.start;
+    count(contains outside(call | list | dict | set | "list-comp" | "set-comp" | "dict-comp" | "generator-exp" | lambda | "unary-op" | compare) subscript { value: lf: name | attribute where lf.qualified_name in ["typing.Literal", "typing_extensions.Literal"] }) > 1
+} where uf.qualified_name in ["typing.Union", "typing_extensions.Union"];
 emit u suppress comments("PYI030") from "python/ruff/noqa-directives";
 
 match u: "bin-op" | subscript {

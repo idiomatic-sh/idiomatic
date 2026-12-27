@@ -15,18 +15,19 @@ use core::fmt::{Debug, Formatter, Result as FmtResult};
 use instrumentation::{CountName, Instruments, MeasurementCount, PointName};
 use rustc_hash::FxHashMap;
 use std::borrow::Borrow;
-use std::collections::hash_map::Entry;
 use std::iter::Zip;
 
 impl From<TablePoint> for PointName {
     fn from(point: TablePoint) -> Self {
-        Self::from(<&'static str>::from(point))
+        let name: &'static str = point.into();
+        name.into()
     }
 }
 
 impl From<IndexCounter> for CountName {
     fn from(counter: IndexCounter) -> Self {
-        Self::from(<&'static str>::from(counter))
+        let name: &'static str = counter.into();
+        name.into()
     }
 }
 
@@ -431,20 +432,17 @@ fn sparse(keys: &[IndexKey], spare: &mut IndexSpare) -> ColumnIndex {
     order.reserve_exact(keys.len());
     for (&key, ordinal) in numbered_rows(keys.iter()) {
         let ord = u32::from(ordinal);
-        match spans.entry(key) {
-            Entry::Vacant(slot) => {
-                let _inserted = slot.insert(PostingRange {
-                    start: ord.into(),
-                    length: 1.into(),
-                });
-                order.push(ordinal);
-            }
-            Entry::Occupied(mut slot) => {
-                let span = slot.get_mut();
-                order.push(RowNumber::from(u32::from(span.start)));
-                span.start = ord.into();
-                span.length = (u32::from(span.length) + 1).into();
-            }
+        let span = spans.entry(key).or_insert(PostingRange {
+            start: ord.into(),
+            length: 0.into(),
+        });
+        if u32::from(span.length) == 0 {
+            order.push(ordinal);
+            span.length = 1.into();
+        } else {
+            order.push(RowNumber::from(u32::from(span.start)));
+            span.start = ord.into();
+            span.length = (u32::from(span.length) + 1).into();
         }
     }
     let mut rows = take_fitting_buffer(spare, Count::from(keys.len()));
@@ -463,19 +461,13 @@ fn sparse(keys: &[IndexKey], spare: &mut IndexSpare) -> ColumnIndex {
         let length = u32::from(span.length);
         let (posting, remaining) = unfilled.split_at_mut(usize::from(span.length));
         unfilled = remaining;
-        let mut row = RowNumber::from(u32::from(span.start));
+        let head = RowNumber::from(u32::from(span.start));
         if length == 1 {
             if let Some(only) = posting.first_mut() {
-                *only = row;
+                *only = head;
             }
         } else {
-            let order_slice = spare.order.as_slice();
-            for output in posting.iter_mut().rev() {
-                *output = row;
-                if let Some(&previous) = order_slice.get(usize::from(Half::from(u32::from(row)))) {
-                    row = previous;
-                }
-            }
+            write_posting_chain(posting, spare.order.as_slice(), head);
         }
         span.start = offset.into();
         offset += length;
@@ -491,6 +483,16 @@ fn sparse(keys: &[IndexKey], spare: &mut IndexSpare) -> ColumnIndex {
         spans,
         rows,
     })
+}
+
+/// Walk one sparse predecessor chain in reverse, writing source rows in input order.
+fn write_posting_chain(posting: &mut [RowNumber], order_slice: &[RowNumber], mut row: RowNumber) {
+    for output in posting.iter_mut().rev() {
+        *output = row;
+        if let Some(&previous) = order_slice.get(usize::from(Half::from(u32::from(row)))) {
+            row = previous;
+        }
+    }
 }
 
 /// Reuses the scatter cursors for a dense build.
@@ -590,7 +592,7 @@ impl Clone for IndexSpare {
     fn clone(&self) -> Self {
         // Retained arrays are cleared. Cloning their contents would lose their capacity
         // while copying the capacity charge, leaving a worker with phantom allocations.
-        Self::default()
+        Self::empty()
     }
 }
 

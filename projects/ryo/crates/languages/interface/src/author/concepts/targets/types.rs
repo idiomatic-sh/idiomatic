@@ -7,11 +7,11 @@ use ryo_table::table::types::NameText;
 pub struct WrittenTarget<'a>(pub NameText<'a>);
 
 /// Internal owned string storage backing `ResolvedTarget`.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct ResolvedTargetText(pub String);
 
 /// Resolved repository-relative target path, or the original external target text.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ResolvedTarget(pub(super) ResolvedTargetText);
 
 impl From<ResolvedTarget> for String {

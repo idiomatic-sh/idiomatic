@@ -1,462 +1,382 @@
-//! Tree-backed child-count, group-window, and file-preorder stream methods on `EvaluatorReader`.
+//! Tree-backed child-count and group-window evaluation helpers.
 
 use super::super::types::{EvalCtx, EvalInt, EvalReject, FactRow, OpEntry, Scalar, WindowValue};
-use super::window::{CondSlotRange, GroupWinResult, StreamEnv, StreamKey, StreamSlotState};
-use super::{EvaluatorReader, condition, extent, scalars, window};
+use super::window::{GroupWinResult, StreamEnv};
+use super::{condition, extent, row_eval, scalars, window};
 use crate::direct_match::concepts::vm_ir::schema::CompiledRegex;
+use crate::direct_match::schema::internal::DirectBoundNode;
 use crate::direct_match::schema::{
-    BoundSlot, CompiledClause, CompiledCondition, DirectBoundNode, FileContext, SourceBytes,
+    BoundSlot, CompiledClause, CompiledCondition, FileContext, SourceBytes,
 };
-use rustc_hash::{FxHashMap, FxHashSet};
+use rustc_hash::FxHashSet;
 use ryo_language::walk::concepts::syntax_tree::interface::SyntaxTreeServicePort;
 use ryo_language::walk::concepts::syntax_tree::schema::NodeOperator;
 use ryo_language::{Count, Flag};
 use ryo_plan::pattern_plan::types::{MatchValue, Series};
-use std::mem;
 
-impl<Owner, T: SyntaxTreeServicePort> EvaluatorReader<'_, Owner, T> {
-    fn collect_child_counts_expr(
-        &self,
-        expr: &MatchValue,
-        bindings: &[BoundSlot<T::Node>],
-        kids: &mut Vec<T::Node>,
-        out: &mut Vec<EvalInt>,
-    ) {
-        match expr {
+/// Count children of `slot`'s bound node matching `kinds` and append the count to `out`.
+fn push_child_count<T>(
+    tree: &T,
+    slot: Count,
+    kinds: &[ryo_language::KindBits],
+    bindings: &[BoundSlot<T::Node>],
+    children: &mut Vec<T::Node>,
+    out: &mut Vec<EvalInt>,
+) where
+    T: SyntaxTreeServicePort,
+{
+    let count = match row_eval::find_bound(bindings, slot) {
+        row_eval::BoundLookup::Found(bound) => match bound.node {
+            DirectBoundNode::Node(node) => {
+                children.clear();
+                tree.children(node, children);
+                children
+                    .iter()
+                    .filter(|&&child| kinds.contains(&tree.node(child).kind))
+                    .count()
+            }
+            DirectBoundNode::Token { .. } | DirectBoundNode::Leaf => 0,
+        },
+        row_eval::BoundLookup::Absent => 0,
+    };
+    out.push(EvalInt(i64::try_from(count).unwrap_or(i64::MAX)));
+}
+
+/// Iteratively collect `ChildCount` values for `expr` in expression traversal order.
+fn collect_child_counts_expr<T>(
+    tree: &T,
+    expr: &MatchValue,
+    bindings: &[BoundSlot<T::Node>],
+    children: &mut Vec<T::Node>,
+    out: &mut Vec<EvalInt>,
+) where
+    T: SyntaxTreeServicePort,
+{
+    let mut stack = vec![expr];
+    while let Some(cur) = stack.pop() {
+        match cur {
             MatchValue::ChildCount(slot, kinds) => {
-                let count = match bindings.iter().find(|s| s.slot == *slot).map(|s| s.node) {
-                    Some(DirectBoundNode::Node(n)) => {
-                        kids.clear();
-                        self.tree.children(n, kids);
-                        kids.iter()
-                            .filter(|&&c| kinds.contains(&self.tree.node(c).kind))
-                            .count()
-                    }
-                    _ => 0,
-                };
-                out.push(EvalInt(i64::try_from(count).unwrap_or(i64::MAX)));
+                push_child_count(tree, *slot, kinds, bindings, children, out);
             }
-            MatchValue::Maximum(Series::Value(i)) | MatchValue::DistinctCount(Series::Value(i)) => {
-                self.collect_child_counts_expr(i, bindings, kids, out);
+            MatchValue::Maximum(Series::Value(inner))
+            | MatchValue::DistinctCount(Series::Value(inner))
+            | MatchValue::StripPrefix(inner, _)
+            | MatchValue::StripSuffix(inner, _)
+            | MatchValue::Lower(inner)
+            | MatchValue::NaturalKey(inner)
+            | MatchValue::CharLen(inner)
+            | MatchValue::CountMatches(inner, _)
+            | MatchValue::DistinctMatches(inner, _)
+            | MatchValue::FirstInFile(inner)
+            | MatchValue::PrevInFile(inner)
+            | MatchValue::PriorCountInFile(inner)
+            | MatchValue::CountInFile(inner) => stack.push(inner),
+            MatchValue::Tuple(items) => stack.extend(items.iter().rev()),
+            MatchValue::Concat(lhs, rhs)
+            | MatchValue::Add(lhs, rhs)
+            | MatchValue::Subtract(lhs, rhs) => {
+                stack.push(rhs);
+                stack.push(lhs);
             }
-            MatchValue::StripPrefix(i, _)
-            | MatchValue::StripSuffix(i, _)
-            | MatchValue::Lower(i)
-            | MatchValue::NaturalKey(i)
-            | MatchValue::CharLen(i)
-            | MatchValue::CountMatches(i, _)
-            | MatchValue::DistinctMatches(i, _)
-            | MatchValue::FirstInFile(i)
-            | MatchValue::PrevInFile(i)
-            | MatchValue::PriorCountInFile(i)
-            | MatchValue::CountInFile(i) => self.collect_child_counts_expr(i, bindings, kids, out),
-            MatchValue::Tuple(items) => {
-                for it in items {
-                    self.collect_child_counts_expr(it, bindings, kids, out);
-                }
-            }
-            MatchValue::Concat(a, b) | MatchValue::Add(a, b) | MatchValue::Subtract(a, b) => {
-                self.collect_child_counts_expr(a, bindings, kids, out);
-                self.collect_child_counts_expr(b, bindings, kids, out);
-            }
-            _ => {}
+            MatchValue::Path(_)
+            | MatchValue::Bytes(_)
+            | MatchValue::ByteSet(_)
+            | MatchValue::TupleSet(_)
+            | MatchValue::Number(_)
+            | MatchValue::Read(..)
+            | MatchValue::Between(..)
+            | MatchValue::LeadingGap(_)
+            | MatchValue::TrailingGap(_)
+            | MatchValue::AncestorCount(..)
+            | MatchValue::Maximum(
+                Series::Start(_)
+                | Series::Column(..)
+                | Series::Difference(..)
+                | Series::PriorMax(..),
+            )
+            | MatchValue::DistinctCount(
+                Series::Start(_)
+                | Series::Column(..)
+                | Series::Difference(..)
+                | Series::PriorMax(..),
+            ) => {}
         }
     }
+}
 
-    pub(super) fn collect_child_counts_for(
-        &self,
-        exprs: &[&MatchValue],
-        bindings: &[BoundSlot<T::Node>],
-        out: &mut Vec<EvalInt>,
-    ) {
-        out.clear();
-        if exprs.iter().all(|e| scalars::count_child_counts(e).0 == 0) {
-            return;
-        }
-        let mut kids = Vec::new();
-        for expr in exprs {
-            self.collect_child_counts_expr(expr, bindings, &mut kids, out);
+/// Populate `out` with all `ChildCount` subexpression values across `exprs`.
+pub(super) fn collect_child_counts_for<T>(
+    tree: &T,
+    exprs: &[&MatchValue],
+    bindings: &[BoundSlot<T::Node>],
+    out: &mut Vec<EvalInt>,
+) where
+    T: SyntaxTreeServicePort,
+{
+    out.clear();
+    if exprs
+        .iter()
+        .all(|expr| scalars::count_child_counts(expr).0 == 0)
+    {
+        return;
+    }
+    let mut children = Vec::new();
+    for expr in exprs {
+        collect_child_counts_expr(tree, expr, bindings, &mut children, out);
+    }
+}
+
+/// Populate `out` with operator token spans required by `MatchProperty::Op` reads in `exprs`.
+pub(super) fn collect_ops_for<T>(
+    tree: &T,
+    exprs: &[&MatchValue],
+    bindings: &[BoundSlot<T::Node>],
+    out: &mut Vec<OpEntry>,
+) where
+    T: SyntaxTreeServicePort,
+{
+    out.clear();
+    let mut slots = Vec::new();
+    for expr in exprs {
+        condition::collect_op_slots(expr, &mut slots);
+    }
+    for slot in slots {
+        if let row_eval::BoundLookup::Found(bound) = row_eval::find_bound(bindings, slot)
+            && let DirectBoundNode::Node(node) = bound.node
+            && let NodeOperator::Present { span, .. } = tree.operator(node)
+        {
+            out.push(OpEntry { slot, span });
         }
     }
+}
 
-    fn collect_ops_for(
-        &self,
-        exprs: &[&MatchValue],
-        bindings: &[BoundSlot<T::Node>],
-        out: &mut Vec<OpEntry>,
-    ) {
-        out.clear();
-        let mut slots = Vec::new();
-        for expr in exprs {
-            condition::collect_op_slots(expr, &mut slots);
-        }
-        for slot in slots {
-            if let Some(b) = bindings.iter().find(|s| s.slot == slot)
-                && let DirectBoundNode::Node(n) = b.node
-                && let NodeOperator::Present { span, .. } = self.tree.operator(n)
-            {
-                out.push(OpEntry { slot, span });
+/// Evaluate one inner stream or window expression on `row` into an owned scalar.
+pub(super) fn eval_row_inner<T>(
+    tree: &T,
+    expr: &MatchValue,
+    row: &FactRow<T::Node>,
+    env: StreamEnv<'_>,
+    expr_regexes: &[CompiledRegex],
+    rx_offset: Count,
+    ops: &mut Vec<OpEntry>,
+) -> Result<Scalar<'static>, EvalReject>
+where
+    T: SyntaxTreeServicePort,
+{
+    collect_ops_for(tree, &[expr], &row.bindings, ops);
+    let mut child_counts = Vec::new();
+    collect_child_counts_for(tree, &[expr], &row.bindings, &mut child_counts);
+    let ctx = EvalCtx {
+        bindings: &row.bindings,
+        source: env.src,
+        file: env.file,
+        line_starts: env.starts,
+        facts: &row.facts,
+        ops,
+        anc_kinds: &row.anc_kinds,
+        child_counts: &child_counts,
+        window: Err(EvalReject::Undefined),
+    };
+    let mut rx_cursor = rx_offset;
+    condition::eval_scalar_owned(expr, &ctx, expr_regexes, &mut rx_cursor)
+}
+
+/// Evaluate a group-window `Series` across all `rows` into owned scalar values.
+fn eval_series_scalar<T>(
+    tree: &T,
+    series: &Series,
+    rows: &[FactRow<T::Node>],
+    env: StreamEnv<'_>,
+    expr_regexes: &[CompiledRegex],
+    rx_offset: Count,
+) -> Result<Vec<Scalar<'static>>, EvalReject>
+where
+    T: SyntaxTreeServicePort,
+{
+    match series {
+        Series::Value(expr) => {
+            let mut ops = Vec::new();
+            let mut out = Vec::with_capacity(rows.len());
+            for row in rows {
+                out.push(eval_row_inner(
+                    tree,
+                    expr,
+                    row,
+                    env,
+                    expr_regexes,
+                    rx_offset,
+                    &mut ops,
+                )?);
             }
+            Ok(out)
+        }
+        Series::Start(_) | Series::Column(..) | Series::Difference(..) | Series::PriorMax(..) => {
+            Ok(window::eval_series(series, rows)?
+                .into_iter()
+                .map(Scalar::Number)
+                .collect())
         }
     }
+}
 
-    fn eval_row_inner(
-        &self,
-        expr: &MatchValue,
-        row: &FactRow<T::Node>,
-        env: StreamEnv<'_>,
-        expr_regexes: &[CompiledRegex],
-        rx_offset: Count,
-        ops: &mut Vec<OpEntry>,
-    ) -> Result<Scalar<'static>, EvalReject> {
-        self.collect_ops_for(&[expr], &row.bindings, ops);
-        let mut child_counts = Vec::new();
-        self.collect_child_counts_for(&[expr], &row.bindings, &mut child_counts);
-        let ctx = EvalCtx {
-            bindings: &row.bindings,
-            source: env.src,
-            file: env.file,
-            line_starts: env.starts,
-            facts: &row.facts,
-            ops,
-            anc_kinds: &row.anc_kinds,
-            child_counts: &child_counts,
-            window: Err(EvalReject::Undefined),
-        };
-        let mut rx = rx_offset;
-        condition::eval_scalar_owned(expr, &ctx, expr_regexes, &mut rx)
+/// Count distinct scalar values in `vals` for `MatchValue::DistinctCount`.
+fn distinct_scalar_count(vals: Vec<Scalar<'static>>) -> Result<Scalar<'static>, EvalReject> {
+    let mut set = FxHashSet::default();
+    for item in vals {
+        set.extend([window::scalar_to_stream_key(item)?]);
     }
+    let Ok(num) = i64::try_from(set.len()) else {
+        return Err(EvalReject::Undefined);
+    };
+    Ok(Scalar::Number(EvalInt(num)))
+}
 
-    fn eval_series_scalar(
-        &self,
-        s: &Series,
-        rows: &[FactRow<T::Node>],
-        env: StreamEnv<'_>,
-        expr_regexes: &[CompiledRegex],
-        rx_offset: Count,
-    ) -> Result<Vec<Scalar<'static>>, EvalReject> {
-        match s {
-            Series::Value(expr) => {
-                let mut ops = Vec::new();
-                let mut out = Vec::with_capacity(rows.len());
-                for row in rows {
-                    out.push(self.eval_row_inner(expr, row, env, expr_regexes, rx_offset, &mut ops)?);
-                }
-                Ok(out)
-            }
-            Series::Start(_) | Series::Column(..) | Series::Difference(..) | Series::PriorMax(..) => {
-                Ok(window::eval_series(s, rows)?.into_iter().map(Scalar::Number).collect())
-            }
-        }
-    }
-
-    fn collect_group_win_scalars(
-        &self,
-        expr: &MatchValue,
-        rows: &[FactRow<T::Node>],
-        env: StreamEnv<'_>,
-        expr_regexes: &[CompiledRegex],
-        rx_cursor: &mut Count,
-        out: &mut Vec<Result<Scalar<'static>, EvalReject>>,
-    ) {
-        match expr {
-            MatchValue::Maximum(s) => {
+/// Iteratively collect evaluated group-window scalar aggregates for `expr` in traversal order.
+fn collect_group_win_scalars<T>(
+    tree: &T,
+    expr: &MatchValue,
+    rows: &[FactRow<T::Node>],
+    env: StreamEnv<'_>,
+    expr_regexes: &[CompiledRegex],
+    rx_cursor: &mut Count,
+    out: &mut Vec<Result<Scalar<'static>, EvalReject>>,
+) where
+    T: SyntaxTreeServicePort,
+{
+    let mut stack = vec![expr];
+    while let Some(cur) = stack.pop() {
+        match cur {
+            MatchValue::Maximum(series) => {
                 let rx_offset = *rx_cursor;
-                rx_cursor.0 += scalars::count_expr_regexes(expr).0;
-                let val = self
-                    .eval_series_scalar(s, rows, env, expr_regexes, rx_offset)
+                rx_cursor.0 += scalars::count_expr_regexes(cur).0;
+                let val = eval_series_scalar(tree, series, rows, env, expr_regexes, rx_offset)
                     .and_then(|vals| vals.into_iter().max().ok_or(EvalReject::Undefined));
                 out.push(val);
             }
-            MatchValue::DistinctCount(s) => {
+            MatchValue::DistinctCount(series) => {
                 let rx_offset = *rx_cursor;
-                rx_cursor.0 += scalars::count_expr_regexes(expr).0;
-                let val = self.eval_series_scalar(s, rows, env, expr_regexes, rx_offset).and_then(|vals| {
-                    let mut set = FxHashSet::default();
-                    for item in vals {
-                        set.extend([window::scalar_to_stream_key(item)?]);
-                    }
-                    let n = i64::try_from(set.len()).map_err(|_| EvalReject::Undefined)?;
-                    Ok(Scalar::Number(EvalInt(n)))
-                });
+                rx_cursor.0 += scalars::count_expr_regexes(cur).0;
+                let val = eval_series_scalar(tree, series, rows, env, expr_regexes, rx_offset)
+                    .and_then(distinct_scalar_count);
                 out.push(val);
             }
-            MatchValue::CountMatches(i, _) | MatchValue::DistinctMatches(i, _) => {
+            MatchValue::CountMatches(inner, _) | MatchValue::DistinctMatches(inner, _) => {
                 rx_cursor.0 += 1;
-                self.collect_group_win_scalars(i, rows, env, expr_regexes, rx_cursor, out);
+                stack.push(inner);
             }
-            MatchValue::Tuple(items) => {
-                for it in items {
-                    self.collect_group_win_scalars(it, rows, env, expr_regexes, rx_cursor, out);
-                }
+            MatchValue::Tuple(items) => stack.extend(items.iter().rev()),
+            MatchValue::StripPrefix(inner, _)
+            | MatchValue::StripSuffix(inner, _)
+            | MatchValue::Lower(inner)
+            | MatchValue::NaturalKey(inner)
+            | MatchValue::CharLen(inner) => stack.push(inner),
+            MatchValue::Concat(lhs, rhs)
+            | MatchValue::Add(lhs, rhs)
+            | MatchValue::Subtract(lhs, rhs) => {
+                stack.push(rhs);
+                stack.push(lhs);
             }
-            MatchValue::StripPrefix(i, _)
-            | MatchValue::StripSuffix(i, _)
-            | MatchValue::Lower(i)
-            | MatchValue::NaturalKey(i)
-            | MatchValue::CharLen(i) => {
-                self.collect_group_win_scalars(i, rows, env, expr_regexes, rx_cursor, out);
-            }
-            MatchValue::Concat(a, b) | MatchValue::Add(a, b) | MatchValue::Subtract(a, b) => {
-                self.collect_group_win_scalars(a, rows, env, expr_regexes, rx_cursor, out);
-                self.collect_group_win_scalars(b, rows, env, expr_regexes, rx_cursor, out);
-            }
-            _ => {}
+            MatchValue::Path(_)
+            | MatchValue::Bytes(_)
+            | MatchValue::ByteSet(_)
+            | MatchValue::TupleSet(_)
+            | MatchValue::Number(_)
+            | MatchValue::Read(..)
+            | MatchValue::Between(..)
+            | MatchValue::LeadingGap(_)
+            | MatchValue::TrailingGap(_)
+            | MatchValue::AncestorCount(..)
+            | MatchValue::ChildCount(..)
+            | MatchValue::FirstInFile(_)
+            | MatchValue::PrevInFile(_)
+            | MatchValue::PriorCountInFile(_)
+            | MatchValue::CountInFile(_) => {}
         }
     }
+}
 
-    pub(super) fn compute_group_wins<'a>(
-        &self,
-        clause: &'a CompiledClause,
-        rows: &[FactRow<T::Node>],
-        file: FileContext<'_>,
-        src: SourceBytes<'_>,
-        line_starts: &mut Vec<Count>,
-    ) -> Vec<GroupWinResult<'a>> {
-        let need_lines = clause.conditions.iter().any(|c| {
-            window::cond_has_group_win(c) == Flag::Raised
-                && (condition::needs_line_index(&c.condition.left) == Flag::Raised
-                    || condition::needs_line_index(&c.condition.right) == Flag::Raised)
-        });
-        let starts = if need_lines { extent::ensure_lines(src, line_starts) } else { &[][..] };
-        let env = StreamEnv { file, src, starts };
-        let mut out = Vec::new();
-        for c in &clause.conditions {
-            let lw = window::has_group_window_expr(&c.condition.left) == Flag::Raised;
-            let rw = window::has_group_window_expr(&c.condition.right) == Flag::Raised;
-            if !lw && !rw {
-                continue;
-            }
-            if lw && !rw && window::is_classic_int_window(&c.condition.left) == Flag::Raised {
-                out.push(GroupWinResult::Int(WindowValue { cond: c, value: window::eval_win(&c.condition.left, rows) }));
-            } else if rw && !lw && window::is_classic_int_window(&c.condition.right) == Flag::Raised {
-                out.push(GroupWinResult::Int(WindowValue { cond: c, value: window::eval_win(&c.condition.right, rows) }));
-            } else {
-                let mut values = Vec::new();
-                let mut rx_cursor = Count(0);
-                self.collect_group_win_scalars(&c.condition.left, rows, env, &c.expr_regexes, &mut rx_cursor, &mut values);
-                self.collect_group_win_scalars(&c.condition.right, rows, env, &c.expr_regexes, &mut rx_cursor, &mut values);
-                out.push(GroupWinResult::Scalars { cond: c, values });
-            }
+/// Evaluate general scalar group-window aggregates for both sides of `cond`.
+fn build_group_win_scalars<'a, T>(
+    tree: &T,
+    cond: &'a CompiledCondition,
+    rows: &[FactRow<T::Node>],
+    env: StreamEnv<'_>,
+) -> GroupWinResult<'a>
+where
+    T: SyntaxTreeServicePort,
+{
+    let mut values = Vec::new();
+    let mut rx_cursor = Count(0);
+    collect_group_win_scalars(
+        tree,
+        &cond.condition.left,
+        rows,
+        env,
+        &cond.expr_regexes,
+        &mut rx_cursor,
+        &mut values,
+    );
+    collect_group_win_scalars(
+        tree,
+        &cond.condition.right,
+        rows,
+        env,
+        &cond.expr_regexes,
+        &mut rx_cursor,
+        &mut values,
+    );
+    GroupWinResult::Scalars { cond, values }
+}
+
+/// Precompute all group-window aggregates for `clause` across one grouped set of `rows`.
+pub(super) fn compute_group_wins<'a, T>(
+    tree: &T,
+    clause: &'a CompiledClause,
+    rows: &[FactRow<T::Node>],
+    file: FileContext<'_>,
+    src: SourceBytes<'_>,
+    line_starts: &mut Vec<Count>,
+) -> Vec<GroupWinResult<'a>>
+where
+    T: SyntaxTreeServicePort,
+{
+    let need_lines = clause.conditions.iter().any(|cond| {
+        window::cond_has_group_win(cond) == Flag::Raised
+            && (condition::needs_line_index(&cond.condition.left) == Flag::Raised
+                || condition::needs_line_index(&cond.condition.right) == Flag::Raised)
+    });
+    let starts = if need_lines {
+        extent::ensure_lines(src, line_starts)
+    } else {
+        &[][..]
+    };
+    let env = StreamEnv { file, src, starts };
+    let mut out = Vec::new();
+    for cond in &clause.conditions {
+        let left_win = window::has_group_window_expr(&cond.condition.left) == Flag::Raised;
+        let right_win = window::has_group_window_expr(&cond.condition.right) == Flag::Raised;
+        if !left_win && !right_win {
+            continue;
         }
-        out
-    }
-
-    fn collect_stream_slots<'a>(
-        &self,
-        expr: &'a MatchValue,
-        expr_regexes: &'a [CompiledRegex],
-        rx_cursor: &mut Count,
-        rows: &[FactRow<T::Node>],
-        env: StreamEnv<'_>,
-        out: &mut Vec<StreamSlotState<'a>>,
-    ) {
-        match expr {
-            MatchValue::FirstInFile(inner) => {
-                let rx_offset = *rx_cursor;
-                rx_cursor.0 += scalars::count_expr_regexes(inner).0;
-                let mut ops = Vec::new();
-                let value = match rows.first() {
-                    Some(first) => self.eval_row_inner(inner, first, env, expr_regexes, rx_offset, &mut ops),
-                    None => Err(EvalReject::Undefined),
-                };
-                out.push(StreamSlotState::First { value });
-            }
-            MatchValue::PrevInFile(inner) => {
-                let rx_offset = *rx_cursor;
-                rx_cursor.0 += scalars::count_expr_regexes(inner).0;
-                out.push(StreamSlotState::Prev { inner, expr_regexes, rx_offset, prev: Err(EvalReject::Undefined) });
-            }
-            MatchValue::PriorCountInFile(inner) => {
-                let rx_offset = *rx_cursor;
-                rx_cursor.0 += scalars::count_expr_regexes(inner).0;
-                out.push(StreamSlotState::PriorCount { inner, expr_regexes, rx_offset, seen: FxHashMap::default() });
-            }
-            MatchValue::CountInFile(inner) => {
-                let rx_offset = *rx_cursor;
-                rx_cursor.0 += scalars::count_expr_regexes(inner).0;
-                let mut totals: FxHashMap<StreamKey, EvalInt> = FxHashMap::default();
-                let mut ops = Vec::new();
-                for row in rows {
-                    if let Ok(val) = self.eval_row_inner(inner, row, env, expr_regexes, rx_offset, &mut ops)
-                        && let Ok(key) = window::scalar_to_stream_key(val)
-                    {
-                        let entry = totals.entry(key).or_insert(EvalInt(0));
-                        entry.0 += 1;
-                    }
-                }
-                out.push(StreamSlotState::TotalCount { inner, expr_regexes, rx_offset, totals });
-            }
-            MatchValue::CountMatches(i, _) | MatchValue::DistinctMatches(i, _) => {
-                rx_cursor.0 += 1;
-                self.collect_stream_slots(i, expr_regexes, rx_cursor, rows, env, out);
-            }
-            MatchValue::Tuple(items) => {
-                for it in items {
-                    self.collect_stream_slots(it, expr_regexes, rx_cursor, rows, env, out);
-                }
-            }
-            MatchValue::StripPrefix(i, _)
-            | MatchValue::StripSuffix(i, _)
-            | MatchValue::Lower(i)
-            | MatchValue::NaturalKey(i)
-            | MatchValue::CharLen(i) => {
-                self.collect_stream_slots(i, expr_regexes, rx_cursor, rows, env, out);
-            }
-            MatchValue::Concat(a, b) | MatchValue::Add(a, b) | MatchValue::Subtract(a, b) => {
-                self.collect_stream_slots(a, expr_regexes, rx_cursor, rows, env, out);
-                self.collect_stream_slots(b, expr_regexes, rx_cursor, rows, env, out);
-            }
-            _ => {}
-        }
-    }
-
-    fn step_stream_slot(
-        &self,
-        slot: &mut StreamSlotState<'_>,
-        row: &FactRow<T::Node>,
-        env: StreamEnv<'_>,
-        ops: &mut Vec<OpEntry>,
-    ) -> Result<Scalar<'static>, EvalReject> {
-        match slot {
-            StreamSlotState::First { value } => value.clone(),
-            StreamSlotState::Prev { inner, expr_regexes, rx_offset, prev } => {
-                let cur = self.eval_row_inner(inner, row, env, expr_regexes, *rx_offset, ops);
-                mem::replace(prev, cur)
-            }
-            StreamSlotState::PriorCount { inner, expr_regexes, rx_offset, seen } => {
-                let val = self.eval_row_inner(inner, row, env, expr_regexes, *rx_offset, ops)?;
-                let key = window::scalar_to_stream_key(val)?;
-                let entry = seen.entry(key).or_insert(EvalInt(0));
-                let prior = *entry;
-                entry.0 += 1;
-                Ok(Scalar::Number(prior))
-            }
-            StreamSlotState::TotalCount { inner, expr_regexes, rx_offset, totals } => {
-                let val = self.eval_row_inner(inner, row, env, expr_regexes, *rx_offset, ops)?;
-                let key = window::scalar_to_stream_key(val)?;
-                let total = match totals.get(&key) {
-                    Some(&c) => c,
-                    None => EvalInt(0),
-                };
-                Ok(Scalar::Number(total))
-            }
-        }
-    }
-
-    fn eval_stream_cond(
-        &self,
-        cond: &CompiledCondition,
-        range: CondSlotRange,
-        row: &FactRow<T::Node>,
-        env: StreamEnv<'_>,
-        row_vals: &[Result<Scalar<'static>, EvalReject>],
-        ops: &mut Vec<OpEntry>,
-    ) -> Flag {
-        self.collect_ops_for(&[&cond.condition.left, &cond.condition.right], &row.bindings, ops);
-        let mut child_counts = Vec::new();
-        self.collect_child_counts_for(
-            &[&cond.condition.left, &cond.condition.right],
-            &row.bindings,
-            &mut child_counts,
-        );
-        let ctx = EvalCtx {
-            bindings: &row.bindings,
-            source: env.src,
-            file: env.file,
-            line_starts: env.starts,
-            facts: &row.facts,
-            ops,
-            anc_kinds: &row.anc_kinds,
-            child_counts: &child_counts,
-            window: Err(EvalReject::Undefined),
-        };
-        if condition::eval_cond_with_windows(cond, &ctx, &row_vals[range.start.0..range.end.0]).is_ok() {
-            Flag::Raised
+        if left_win
+            && !right_win
+            && window::is_classic_int_window(&cond.condition.left) == Flag::Raised
+        {
+            out.push(GroupWinResult::Int(WindowValue {
+                cond,
+                value: window::eval_win(&cond.condition.left, rows),
+            }));
+        } else if right_win
+            && !left_win
+            && window::is_classic_int_window(&cond.condition.right) == Flag::Raised
+        {
+            out.push(GroupWinResult::Int(WindowValue {
+                cond,
+                value: window::eval_win(&cond.condition.right, rows),
+            }));
         } else {
-            Flag::Lowered
+            out.push(build_group_win_scalars(tree, cond, rows, env));
         }
     }
-
-    pub(super) fn filter_file_stream_rows(
-        &self,
-        clause: &CompiledClause,
-        mut rows: Vec<FactRow<T::Node>>,
-        file: FileContext<'_>,
-        src: SourceBytes<'_>,
-        line_starts: &mut Vec<Count>,
-    ) -> Vec<FactRow<T::Node>> {
-        if rows.is_empty() {
-            return rows;
-        }
-        if !rows.windows(2).all(|w| window::row_preorder_key(&w[0]) <= window::row_preorder_key(&w[1])) {
-            rows.sort_by_key(window::row_preorder_key);
-        }
-        let cond_needs_lines = |c: &CompiledCondition| {
-            condition::needs_line_index(&c.condition.left) == Flag::Raised
-                || condition::needs_line_index(&c.condition.right) == Flag::Raised
-        };
-        let need_lines = clause.conditions.iter().any(|c| window::cond_has_file_stream(c) == Flag::Raised && cond_needs_lines(c))
-            || clause.or_groups.iter().any(|og| {
-                window::or_group_has_file_stream(og) == Flag::Raised
-                    && og.0.iter().any(|br| br.iter().any(cond_needs_lines))
-            });
-        let starts = if need_lines { extent::ensure_lines(src, line_starts) } else { &[][..] };
-        let env = StreamEnv { file, src, starts };
-
-        let mut slots: Vec<StreamSlotState<'_>> = Vec::new();
-        let mut cond_ranges: Vec<(&CompiledCondition, CondSlotRange)> = Vec::new();
-        for c in &clause.conditions {
-            if window::cond_has_file_stream(c) == Flag::Raised && window::cond_has_group_win(c) == Flag::Lowered {
-                let start = Count(slots.len());
-                let mut rx_cursor = Count(0);
-                self.collect_stream_slots(&c.condition.left, &c.expr_regexes, &mut rx_cursor, &rows, env, &mut slots);
-                self.collect_stream_slots(&c.condition.right, &c.expr_regexes, &mut rx_cursor, &rows, env, &mut slots);
-                cond_ranges.push((c, CondSlotRange { start, end: Count(slots.len()) }));
-            }
-        }
-        let mut og_ranges: Vec<Vec<Vec<(&CompiledCondition, CondSlotRange)>>> = Vec::new();
-        for og in &clause.or_groups {
-            if window::or_group_has_file_stream(og) == Flag::Lowered {
-                continue;
-            }
-            let mut br_list = Vec::with_capacity(og.0.len());
-            for br in &og.0 {
-                let mut c_list = Vec::with_capacity(br.len());
-                for c in br {
-                    let start = Count(slots.len());
-                    let mut rx_cursor = Count(0);
-                    self.collect_stream_slots(&c.condition.left, &c.expr_regexes, &mut rx_cursor, &rows, env, &mut slots);
-                    self.collect_stream_slots(&c.condition.right, &c.expr_regexes, &mut rx_cursor, &rows, env, &mut slots);
-                    c_list.push((c, CondSlotRange { start, end: Count(slots.len()) }));
-                }
-                br_list.push(c_list);
-            }
-            og_ranges.push(br_list);
-        }
-        let mut kept = Vec::with_capacity(rows.len());
-        let mut row_vals: Vec<Result<Scalar<'static>, EvalReject>> = Vec::with_capacity(slots.len());
-        let mut ops = Vec::new();
-        for row in rows {
-            row_vals.clear();
-            for slot in &mut slots {
-                row_vals.push(self.step_stream_slot(slot, &row, env, &mut ops));
-            }
-            let conds_ok = cond_ranges
-                .iter()
-                .all(|&(c, r)| self.eval_stream_cond(c, r, &row, env, &row_vals, &mut ops) == Flag::Raised);
-            let ogs_ok = conds_ok
-                && og_ranges.iter().all(|og| {
-                    og.iter().any(|br| {
-                        br.iter().all(|&(c, r)| {
-                            self.eval_stream_cond(c, r, &row, env, &row_vals, &mut ops) == Flag::Raised
-                        })
-                    })
-                });
-            if ogs_ok {
-                kept.push(row);
-            }
-        }
-        kept
-    }
+    out
 }

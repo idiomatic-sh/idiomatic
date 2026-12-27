@@ -7,7 +7,6 @@
     Clone,
     Copy,
     Debug,
-    Default,
     PartialEq,
     Eq,
     Hash,
@@ -20,7 +19,6 @@
 #[repr(u16)]
 pub(crate) enum Field {
     /// The edge has no role.
-    #[default]
     None,
     /// The name a construct declares.
     Name,

@@ -45,15 +45,25 @@ where
         let start = self
             .instruments
             .enter(PointName::from(LanguagePoint::VocabularyFreeze));
-        let mut words = self.dictionaries.layer(&FrozenDictionary::default());
-        let _empty = self
+        let mut words = self.dictionaries.layer(&FrozenDictionary::empty());
+        let empty = self
             .dictionaries
             .intern(&mut words, TextBytes::from(&[][..]));
-        for &name in names.as_ref() {
+        debug_assert_eq!(
+            u32::from(empty),
+            0_u32,
+            "empty spelling must occupy vocabulary slot zero"
+        );
+        for (index, &name) in names.as_ref().iter().enumerate() {
             let text: &str = name.into();
-            let _id = self
+            let id = self
                 .dictionaries
                 .intern(&mut words, TextBytes::from(text.as_bytes()));
+            debug_assert_eq!(
+                usize::try_from(u32::from(id)).ok(),
+                index.checked_add(1_usize),
+                "validated fixed names must occupy consecutive slots"
+            );
         }
         let base = self.dictionaries.freeze(words);
         self.instruments.leave(
@@ -80,6 +90,9 @@ const EMPTY_STR: &str = match core::str::from_utf8(&[]) {
 };
 
 impl NameNote {
+    /// Zero note word.
+    pub const ZERO: Self = Self(0);
+
     /// Constructs a `NameNote` from its four little-endian bytes.
     #[inline]
     #[must_use = "discarding the decoded name note drops the word"]
@@ -145,9 +158,17 @@ impl AsRef<[u8]> for Bytes {
 }
 impl From<Vec<EntryObservation>> for ObservedEntries {
     /// Sorts `entries` stably by path (retaining duplicate paths and their relative order).
-    fn from(mut entries: Vec<EntryObservation>) -> Self {
-        entries.sort_by(|left, right| left.path.cmp(&right.path));
-        Self(Arc::from(entries))
+    fn from(entries: Vec<EntryObservation>) -> Self {
+        if entries.len() < 2_usize {
+            return Self(Arc::from(entries));
+        }
+        let mut indexed: Vec<(usize, EntryObservation)> = entries.into_iter().enumerate().collect();
+        indexed.sort_unstable_by(|(left_idx, left), (right_idx, right)| {
+            left.path
+                .cmp(&right.path)
+                .then_with(|| left_idx.cmp(right_idx))
+        });
+        Self(indexed.into_iter().map(|(_, entry)| entry).collect())
     }
 }
 

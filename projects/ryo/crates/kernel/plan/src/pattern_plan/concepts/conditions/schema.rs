@@ -1,13 +1,17 @@
 //! Lower written scalar expressions, window series, and `where` comparisons.
-use crate::pattern_plan::concepts::properties::schema::{ResolvedTupleSet, ResolvedWordSet};
+mod scalar;
+
+pub(crate) use self::scalar::BoundScalar;
+use self::scalar::BoundSeries;
 use crate::pattern_plan::constants as words;
-use crate::pattern_plan::schema::{BoundProperty, ScalarDomain};
+use crate::pattern_plan::schema::ScalarDomain;
 use crate::pattern_plan::types::{
-    Comparison, MatchCondition, MatchProperty, MatchValue, OrBranches, PatternFault, Series,
+    BoundInstructionSelector, BoundPathQuery, Comparison, MatchCondition, MatchProperty,
+    MatchValue, OrBranches, PatternFault,
 };
-use ryo_relations::description::types::{KindVocabulary, SyntaxProperty};
+use ryo_relations::description::types::{FlowOperator, KindVocabulary, SyntaxProperty};
 use ryo_ryoql::pattern::types::{
-    ConstDefinition, WrittenComparison, WrittenOrBranches, WrittenValue,
+    ConstDefinition, PathQuery, WrittenComparison, WrittenOrBranches, WrittenValue,
 };
 use ryo_ryoql::query_tokens::types::WordText;
 use ryo_table::table::types::Count;
@@ -15,414 +19,32 @@ use ryo_tree::tree_read::types::KindBits;
 use std::collections::BTreeMap;
 
 /// Shared compile-time environment for lowering `where` conditions and extents.
-pub(in crate::pattern_plan) struct ConditionEnv<'a> {
+pub(crate) struct ConditionEnv<'a> {
     /// Dense slot table in order of allocation (`0` is the projected binding).
-    pub(in crate::pattern_plan) names: &'a mut Vec<WordText>,
+    pub(crate) names: &'a mut Vec<WordText>,
     /// Optional `contains_self` self-match alias map (`alias -> canonical`).
-    pub(in crate::pattern_plan) aliases: &'a BTreeMap<WordText, WordText>,
+    pub(crate) aliases: &'a BTreeMap<WordText, WordText>,
     /// Declared `const` string-set or tuple-table aliases in this rule.
-    pub(in crate::pattern_plan) consts: &'a [ConstDefinition],
+    pub(crate) consts: &'a [ConstDefinition],
     /// Provider kind vocabulary for resolving `ancestor_count` / `child_count`.
-    pub(in crate::pattern_plan) vocabulary: &'a KindVocabulary,
+    pub(crate) vocabulary: &'a KindVocabulary,
     /// Boundary between grammar nodes and lexical tokens.
-    pub(in crate::pattern_plan) node_count: Count,
+    pub(crate) node_count: Count,
 }
 
 /// Dense capture slot assigned to a variable name (resolving any `contains_self` self-alias).
-pub(in crate::pattern_plan) struct AssignedSlot(pub(in crate::pattern_plan) Count);
+pub(crate) struct AssignedSlot(pub(crate) Count);
 
 impl From<(&mut Vec<WordText>, &BTreeMap<WordText, WordText>, &WordText)> for AssignedSlot {
-    fn from((names, aliases, name): (&mut Vec<WordText>, &BTreeMap<WordText, WordText>, &WordText)) -> Self {
+    fn from(
+        (names, aliases, name): (&mut Vec<WordText>, &BTreeMap<WordText, WordText>, &WordText),
+    ) -> Self {
         let canonical = aliases.get(name).unwrap_or(name);
         if let Some(index) = names.iter().position(|other| other == canonical) {
             return Self(index.into());
         }
         names.push(canonical.clone());
         Self((names.len() - 1).into())
-    }
-}
-
-/// Whether a scalar expression contains any window or file-stream aggregate.
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum WindowPresence {
-    /// Pure row-local expression.
-    Absent,
-    /// Contains a window or file-stream aggregate.
-    Present,
-}
-
-impl From<&MatchValue> for WindowPresence {
-    fn from(value: &MatchValue) -> Self {
-        let mut stack = vec![value];
-        while let Some(cur) = stack.pop() {
-            match cur {
-                MatchValue::Maximum(_)
-                | MatchValue::DistinctCount(_)
-                | MatchValue::FirstInFile(_)
-                | MatchValue::PrevInFile(_)
-                | MatchValue::PriorCountInFile(_)
-                | MatchValue::CountInFile(_) => return Self::Present,
-                MatchValue::StripPrefix(inner, _)
-                | MatchValue::StripSuffix(inner, _)
-                | MatchValue::Lower(inner)
-                | MatchValue::NaturalKey(inner)
-                | MatchValue::CharLen(inner)
-                | MatchValue::CountMatches(inner, _)
-                | MatchValue::DistinctMatches(inner, _) => stack.push(inner),
-                MatchValue::Tuple(items) => stack.extend(items.iter()),
-                MatchValue::Concat(lhs, rhs)
-                | MatchValue::Add(lhs, rhs)
-                | MatchValue::Subtract(lhs, rhs) => {
-                    stack.push(lhs);
-                    stack.push(rhs);
-                }
-                MatchValue::Path(_)
-                | MatchValue::Bytes(_)
-                | MatchValue::ByteSet(_)
-                | MatchValue::TupleSet(_)
-                | MatchValue::Number(_)
-                | MatchValue::Read(..)
-                | MatchValue::Between(..)
-                | MatchValue::LeadingGap(_)
-                | MatchValue::TrailingGap(_)
-                | MatchValue::AncestorCount(..)
-                | MatchValue::ChildCount(..) => {}
-            }
-        }
-        Self::Absent
-    }
-}
-
-/// Proof that an expression is a non-nested numeric or text scalar eligible for window/stream lifting.
-struct StreamEligible;
-
-impl TryFrom<&MatchValue> for StreamEligible {
-    type Error = PatternFault;
-
-    fn try_from(value: &MatchValue) -> Result<Self, Self::Error> {
-        if let MatchValue::Tuple(items) = value {
-            if items.len() < 2 {
-                return Err(PatternFault::Element);
-            }
-            for item in items {
-                if matches!(item, MatchValue::Tuple(_)) {
-                    return Err(PatternFault::Element);
-                }
-                let Self = Self::try_from(item)?;
-            }
-            return Ok(Self);
-        }
-        if WindowPresence::from(value) == WindowPresence::Present
-            || ScalarDomain::from(value) == ScalarDomain::Expression
-            || matches!(
-                value,
-                MatchValue::ByteSet(_)
-                    | MatchValue::TupleSet(_)
-                    | MatchValue::Path(_)
-                    | MatchValue::Read(_, MatchProperty::Fact(SyntaxProperty::FlowPath))
-            )
-        {
-            return Err(PatternFault::Element);
-        }
-        Ok(Self)
-    }
-}
-
-/// Scalar domain produced by a window `Series`.
-struct SeriesDomain(ScalarDomain);
-
-impl From<&Series> for SeriesDomain {
-    fn from(series: &Series) -> Self {
-        Self(match series {
-            Series::Value(expr) => ScalarDomain::from(expr.as_ref()),
-            Series::Start(_)
-            | Series::Column(_, _)
-            | Series::Difference(_, _)
-            | Series::PriorMax(_, _) => ScalarDomain::Number,
-        })
-    }
-}
-
-/// Resolved sorted node-kind list for `ancestor_count` / `child_count`.
-struct BoundKindList(Vec<KindBits>);
-
-impl TryFrom<(&[WrittenValue], &ConditionEnv<'_>)> for BoundKindList {
-    type Error = PatternFault;
-
-    fn try_from((items, env): (&[WrittenValue], &ConditionEnv<'_>)) -> Result<Self, Self::Error> {
-        let mut kinds = Vec::with_capacity(items.len());
-        for item in items {
-            let WrittenValue::Bytes(word) = item else {
-                return Err(PatternFault::Element);
-            };
-            let index = env
-                .vocabulary
-                .kinds
-                .iter()
-                .position(|kind| kind.as_ref() == word.as_ref())
-                .ok_or_else(|| PatternFault::Kind(word.clone()))?;
-            if index >= usize::from(env.node_count) {
-                return Err(PatternFault::Element);
-            }
-            let Ok(code) = u16::try_from(index) else {
-                return Err(PatternFault::Range);
-            };
-            kinds.push(KindBits::from(code));
-        }
-        kinds.sort_unstable();
-        kinds.dedup();
-        Ok(Self(kinds))
-    }
-}
-
-/// Lowered unary/binary text scalar call (`len`, `lower`, `concat`, `strip_*`, `count_matches`, etc.).
-struct BoundTextCall(MatchValue);
-
-impl TryFrom<(&str, &[WrittenValue], &mut ConditionEnv<'_>)> for BoundTextCall {
-    type Error = PatternFault;
-
-    fn try_from(
-        (function, args, env): (&str, &[WrittenValue], &mut ConditionEnv<'_>),
-    ) -> Result<Self, Self::Error> {
-        let bound = match (function, args) {
-            (words::CONCAT, [first, rest @ ..]) if !rest.is_empty() => {
-                let mut acc = BoundScalar::try_from((first, &mut *env))?.0;
-                if ScalarDomain::from(&acc) != ScalarDomain::Text {
-                    return Err(PatternFault::Element);
-                }
-                for arg in rest {
-                    let next = BoundScalar::try_from((arg, &mut *env))?.0;
-                    if ScalarDomain::from(&next) != ScalarDomain::Text {
-                        return Err(PatternFault::Element);
-                    }
-                    acc = MatchValue::Concat(Box::new(acc), Box::new(next));
-                }
-                acc
-            }
-            (
-                words::STRIP_PREFIX | words::STRIP_SUFFIX,
-                [source, WrittenValue::Bytes(prefix)],
-            ) => {
-                let input = BoundScalar::try_from((source, &mut *env))?.0;
-                if ScalarDomain::from(&input) != ScalarDomain::Text {
-                    return Err(PatternFault::Element);
-                }
-                if function == words::STRIP_PREFIX {
-                    MatchValue::StripPrefix(Box::new(input), prefix.clone())
-                } else {
-                    MatchValue::StripSuffix(Box::new(input), prefix.clone())
-                }
-            }
-            (words::LEN | words::LOWER | words::NATURAL_KEY, [source]) => {
-                let input = BoundScalar::try_from((source, &mut *env))?.0;
-                if ScalarDomain::from(&input) != ScalarDomain::Text {
-                    return Err(PatternFault::Element);
-                }
-                match function {
-                    words::LEN => MatchValue::CharLen(Box::new(input)),
-                    words::LOWER => MatchValue::Lower(Box::new(input)),
-                    _ => MatchValue::NaturalKey(Box::new(input)),
-                }
-            }
-            (
-                words::COUNT_MATCHES | words::DISTINCT_MATCHES,
-                [source, WrittenValue::Bytes(pattern)],
-            ) => {
-                let input = BoundScalar::try_from((source, &mut *env))?.0;
-                if ScalarDomain::from(&input) != ScalarDomain::Text {
-                    return Err(PatternFault::Element);
-                }
-                if function == words::COUNT_MATCHES {
-                    MatchValue::CountMatches(Box::new(input), pattern.clone())
-                } else {
-                    MatchValue::DistinctMatches(Box::new(input), pattern.clone())
-                }
-            }
-            _ => return Err(PatternFault::Element),
-        };
-        Ok(Self(bound))
-    }
-}
-
-/// Lowered scalar call expression (`between`, `concat`, `len`, etc.).
-struct BoundCall(MatchValue);
-
-impl TryFrom<(&str, &[WrittenValue], &mut ConditionEnv<'_>)> for BoundCall {
-    type Error = PatternFault;
-
-    fn try_from(
-        (function, args, env): (&str, &[WrittenValue], &mut ConditionEnv<'_>),
-    ) -> Result<Self, Self::Error> {
-        let bound = match (function, args) {
-            (
-                words::BETWEEN,
-                [
-                    WrittenValue::Property(lhs, first),
-                    WrittenValue::Property(rhs, last),
-                ],
-            ) if first.as_ref() == words::TEXT && last.as_ref() == words::TEXT => {
-                let left_slot = AssignedSlot::from((&mut *env.names, env.aliases, lhs)).0;
-                let right_slot = AssignedSlot::from((&mut *env.names, env.aliases, rhs)).0;
-                MatchValue::Between(left_slot, right_slot)
-            }
-            (
-                words::LEADING_GAP | words::TRAILING_GAP,
-                [WrittenValue::Property(bind, prop)],
-            ) if prop.as_ref() == words::TEXT => {
-                let slot = AssignedSlot::from((&mut *env.names, env.aliases, bind)).0;
-                if function == words::LEADING_GAP {
-                    MatchValue::LeadingGap(slot)
-                } else {
-                    MatchValue::TrailingGap(slot)
-                }
-            }
-            (
-                words::ANCESTOR_COUNT | words::CHILD_COUNT,
-                [WrittenValue::Property(bind, prop), rest @ ..],
-            ) if prop.as_ref() == words::TEXT && !rest.is_empty() => {
-                let BoundKindList(kinds) = BoundKindList::try_from((rest, &*env))?;
-                let slot = AssignedSlot::from((&mut *env.names, env.aliases, bind)).0;
-                if function == words::ANCESTOR_COUNT {
-                    MatchValue::AncestorCount(slot, kinds)
-                } else {
-                    MatchValue::ChildCount(slot, kinds)
-                }
-            }
-            (
-                words::FIRST_IN_FILE
-                | words::PREV_IN_FILE
-                | words::PRIOR_COUNT_IN_FILE
-                | words::COUNT_IN_FILE,
-                [source],
-            ) => {
-                let input = BoundScalar::try_from((source, &mut *env))?.0;
-                let StreamEligible = StreamEligible::try_from(&input)?;
-                match function {
-                    words::FIRST_IN_FILE => MatchValue::FirstInFile(Box::new(input)),
-                    words::PREV_IN_FILE => MatchValue::PrevInFile(Box::new(input)),
-                    words::PRIOR_COUNT_IN_FILE => MatchValue::PriorCountInFile(Box::new(input)),
-                    _ => MatchValue::CountInFile(Box::new(input)),
-                }
-            }
-            _ => BoundTextCall::try_from((function, args, env))?.0,
-        };
-        Ok(Self(bound))
-    }
-}
-
-/// Lowered scalar expression bound to dense capture slots.
-struct BoundScalar(MatchValue);
-
-impl TryFrom<(&WrittenValue, &mut ConditionEnv<'_>)> for BoundScalar {
-    type Error = PatternFault;
-
-    fn try_from(
-        (value, env): (&WrittenValue, &mut ConditionEnv<'_>),
-    ) -> Result<Self, Self::Error> {
-        let bound = match value {
-            WrittenValue::Path(_) => return Err(PatternFault::Element),
-            WrittenValue::Bytes(text) => MatchValue::Bytes(text.clone()),
-            WrittenValue::ByteSet(word_set) => {
-                let ResolvedWordSet(values) = ResolvedWordSet::try_from((env.consts, word_set))?;
-                MatchValue::ByteSet(values)
-            }
-            WrittenValue::Tuple(items) => {
-                if items.len() < 2 {
-                    return Err(PatternFault::Element);
-                }
-                let mut lowered = Vec::with_capacity(items.len());
-                for item in items {
-                    let bound_item = Self::try_from((item, &mut *env))?.0;
-                    if !matches!(
-                        ScalarDomain::from(&bound_item),
-                        ScalarDomain::Text | ScalarDomain::Number
-                    ) || matches!(bound_item, MatchValue::ByteSet(_))
-                    {
-                        return Err(PatternFault::Element);
-                    }
-                    lowered.push(bound_item);
-                }
-                MatchValue::Tuple(lowered)
-            }
-            WrittenValue::TupleSet(tuple_set) => {
-                let ResolvedTupleSet(rows) = ResolvedTupleSet::try_from((env.consts, tuple_set))?;
-                MatchValue::TupleSet(rows)
-            }
-            WrittenValue::Number(number) => MatchValue::Number(*number),
-            WrittenValue::Property(name, word) => {
-                let BoundProperty(prop) = BoundProperty::try_from(word)?;
-                MatchValue::Read(AssignedSlot::from((&mut *env.names, env.aliases, name)).0, prop)
-            }
-            WrittenValue::Add(lhs, rhs) | WrittenValue::Subtract(lhs, rhs) => {
-                let left = Box::new(Self::try_from((lhs.as_ref(), &mut *env))?.0);
-                let right = Box::new(Self::try_from((rhs.as_ref(), &mut *env))?.0);
-                if ScalarDomain::from(left.as_ref()) != ScalarDomain::Number
-                    || ScalarDomain::from(right.as_ref()) != ScalarDomain::Number
-                {
-                    return Err(PatternFault::Element);
-                }
-                if matches!(value, WrittenValue::Add(..)) {
-                    MatchValue::Add(left, right)
-                } else {
-                    MatchValue::Subtract(left, right)
-                }
-            }
-            WrittenValue::Call(function, args) => {
-                BoundCall::try_from((function.as_ref(), args.as_slice(), env))?.0
-            }
-        };
-        Ok(Self(bound))
-    }
-}
-
-/// Window series (numeric or text) bound to dense capture slots.
-struct BoundSeries(Series);
-
-impl TryFrom<(&WrittenValue, &mut ConditionEnv<'_>)> for BoundSeries {
-    type Error = PatternFault;
-
-    fn try_from(
-        (value, env): (&WrittenValue, &mut ConditionEnv<'_>),
-    ) -> Result<Self, Self::Error> {
-        if let WrittenValue::Subtract(lhs, rhs) = value {
-            let left = Self::try_from((lhs.as_ref(), &mut *env))?.0;
-            let right = Self::try_from((rhs.as_ref(), &mut *env))?.0;
-            if SeriesDomain::from(&left).0 != ScalarDomain::Number
-                || SeriesDomain::from(&right).0 != ScalarDomain::Number
-            {
-                return Err(PatternFault::Element);
-            }
-            return Ok(Self(Series::Difference(Box::new(left), Box::new(right))));
-        }
-        if let WrittenValue::Call(name, args) = value
-            && name.as_ref() == words::PRIOR_MAX
-            && let [values, keys] = args.as_slice()
-        {
-            let left = Self::try_from((values, &mut *env))?.0;
-            let right = Self::try_from((keys, &mut *env))?.0;
-            if SeriesDomain::from(&left).0 != ScalarDomain::Number
-                || SeriesDomain::from(&right).0 != ScalarDomain::Number
-            {
-                return Err(PatternFault::Element);
-            }
-            return Ok(Self(Series::PriorMax(Box::new(left), Box::new(right))));
-        }
-        if let WrittenValue::Property(..) = value {
-            let column = BoundScalar::try_from((value, &mut *env))?.0;
-            if let MatchValue::Read(slot, MatchProperty::Start) = column {
-                return Ok(Self(Series::Start(slot)));
-            }
-            if ScalarDomain::from(&column) == ScalarDomain::Number
-                && let MatchValue::Read(slot, MatchProperty::Fact(field)) = column
-            {
-                return Ok(Self(Series::Column(slot, field)));
-            }
-            let StreamEligible = StreamEligible::try_from(&column)?;
-            return Ok(Self(Series::Value(Box::new(column))));
-        }
-        let scalar = BoundScalar::try_from((value, env))?.0;
-        let StreamEligible = StreamEligible::try_from(&scalar)?;
-        Ok(Self(Series::Value(Box::new(scalar))))
     }
 }
 
@@ -494,9 +116,7 @@ struct BoundConditionSide(MatchValue);
 impl TryFrom<(&WrittenValue, &mut ConditionEnv<'_>)> for BoundConditionSide {
     type Error = PatternFault;
 
-    fn try_from(
-        (value, env): (&WrittenValue, &mut ConditionEnv<'_>),
-    ) -> Result<Self, Self::Error> {
+    fn try_from((value, env): (&WrittenValue, &mut ConditionEnv<'_>)) -> Result<Self, Self::Error> {
         let bound = if let WrittenValue::Call(name, args) = value
             && matches!(name.as_ref(), words::MAX | words::COUNT_DISTINCT)
             && let [input] = args.as_slice()
@@ -509,6 +129,74 @@ impl TryFrom<(&WrittenValue, &mut ConditionEnv<'_>)> for BoundConditionSide {
             }
         } else {
             BoundScalar::try_from((value, env))?.0
+        };
+        Ok(Self(bound))
+    }
+}
+
+/// Proof that every kind and operator in a flow `PathQuery` exists in `vocabulary`, lowered to `BoundPathQuery`.
+struct CheckedPathQuery(BoundPathQuery);
+
+impl TryFrom<(&PathQuery, &KindVocabulary, Count)> for CheckedPathQuery {
+    type Error = PatternFault;
+
+    fn try_from(
+        (query, vocabulary, node_count): (&PathQuery, &KindVocabulary, Count),
+    ) -> Result<Self, Self::Error> {
+        let node = |name: &WordText| -> Result<KindBits, PatternFault> {
+            let index = vocabulary
+                .kinds
+                .iter()
+                .position(|word| word.as_ref() == name.as_ref())
+                .ok_or_else(|| PatternFault::Kind(name.clone()))?;
+            if index >= usize::from(node_count) {
+                return Err(PatternFault::Element);
+            }
+            let Ok(raw) = u16::try_from(index) else {
+                return Err(PatternFault::Range);
+            };
+            Ok(KindBits::from(raw))
+        };
+        let operator = |name: &WordText| -> Result<FlowOperator, PatternFault> {
+            let Ok(parsed) = FlowOperator::parse(name.as_ref()) else {
+                return Err(PatternFault::Element);
+            };
+            if vocabulary
+                .fixed
+                .iter()
+                .any(|word| word.as_ref() == name.as_ref())
+            {
+                Ok(parsed)
+            } else {
+                Err(PatternFault::Element)
+            }
+        };
+        let bound = match query {
+            PathQuery::Void => BoundPathQuery::Void,
+            PathQuery::Before(targets, parent, child) => {
+                let bound_targets = targets.iter().map(node).collect::<Result<Vec<_>, _>>()?;
+                BoundPathQuery::Before(bound_targets, node(parent)?, node(child)?)
+            }
+            PathQuery::Count(test, selectors) => {
+                let bound_selectors = selectors
+                    .iter()
+                    .map(|path| {
+                        let bound_kinds =
+                            path.kinds.iter().map(node).collect::<Result<Vec<_>, _>>()?;
+                        let bound_ops = path
+                            .operators
+                            .iter()
+                            .map(|(&step, op_word)| Ok((step, operator(op_word)?)))
+                            .collect::<Result<BTreeMap<_, _>, PatternFault>>()?;
+                        Ok(BoundInstructionSelector {
+                            kinds: bound_kinds,
+                            operators: bound_ops,
+                            selection: path.selection,
+                        })
+                    })
+                    .collect::<Result<Vec<_>, PatternFault>>()?;
+                BoundPathQuery::Count(*test, bound_selectors)
+            }
         };
         Ok(Self(bound))
     }
@@ -528,13 +216,15 @@ impl TryFrom<(&WrittenComparison, &mut ConditionEnv<'_>)> for BoundCondition {
             && key.as_ref() == words::FLOW_PATH
             && test.operator.as_ref() == words::EQUAL
         {
+            let CheckedPathQuery(bound_query) =
+                CheckedPathQuery::try_from((query, env.vocabulary, env.node_count))?;
             return Ok(Self(MatchCondition {
                 left: MatchValue::Read(
                     AssignedSlot::from((&mut *env.names, env.aliases, owner)).0,
                     MatchProperty::Fact(SyntaxProperty::FlowPath),
                 ),
                 comparison: Comparison::Equal,
-                right: MatchValue::Path(query.clone()),
+                right: MatchValue::Path(bound_query),
             }));
         }
         let left = BoundConditionSide::try_from((&test.left, &mut *env))?.0;
@@ -592,18 +282,24 @@ impl TryFrom<(&[WrittenOrBranches], &mut ConditionEnv<'_>)> for BoundOrGroups {
     fn try_from(
         (groups, env): (&[WrittenOrBranches], &mut ConditionEnv<'_>),
     ) -> Result<Self, Self::Error> {
-        let mut lowered = Vec::with_capacity(groups.len());
-        for group in groups {
-            let mut branches = Vec::with_capacity(group.0.len());
-            for branch in &group.0 {
-                let mut conds = Vec::with_capacity(branch.len());
-                for test in branch {
-                    conds.push(BoundCondition::try_from((test, &mut *env))?.0);
-                }
-                branches.push(conds);
-            }
-            lowered.push(OrBranches(branches));
-        }
+        let lowered = groups
+            .iter()
+            .map(|group| {
+                let branches = group
+                    .0
+                    .iter()
+                    .map(|branch| {
+                        branch
+                            .iter()
+                            .map(|test| {
+                                BoundCondition::try_from((test, &mut *env)).map(|bound| bound.0)
+                            })
+                            .collect::<Result<Vec<_>, _>>()
+                    })
+                    .collect::<Result<Vec<_>, _>>()?;
+                Ok(OrBranches(branches))
+            })
+            .collect::<Result<Vec<_>, PatternFault>>()?;
         Ok(Self(lowered))
     }
 }

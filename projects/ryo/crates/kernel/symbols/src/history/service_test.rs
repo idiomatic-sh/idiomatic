@@ -2,13 +2,14 @@
 use super::interface::HistoryServicePort;
 use super::service;
 use super::service::UNBOUNDED;
-use super::types::{HashShift, HistoryPart, HistoryParts, WriterLine};
+use super::types::{EdgeUpdate, HashShift, HistoryPart, HistoryParts, WriterLine};
 use crate::intern::interface::InternServicePort as _;
+use crate::intern::types::OwnedSuffix;
 use crate::lookup::interface::LookupServicePort as _;
 use crate::lookup::types::{
-    CollisionId, FragmentHistory as LookupFragmentHistory, HashedSlot, HistoryCoverage,
-    MembershipEdge, PageNode, SpellingHash, SymbolSnapshot, TailPublication, TextBytes, TextId,
-    TextLookup, VisibleSlots, WriterFamily,
+    ActiveFamily, CollisionId, CollisionLink, EdgeTarget, FragmentHistory as LookupFragmentHistory,
+    HashedSlot, HistoryCoverage, MembershipEdge, PageNode, SpellingHash, SymbolSnapshot,
+    TailPublication, TextBytes, TextId, TextLookup, VisibleSlots, WriterFamily,
 };
 use instrumentation::Off;
 use instrumentation::recording::Recorder;
@@ -22,11 +23,11 @@ use crate::lookup::types::FrozenDictionary;
 fn forced_hash_collisions_check_bytes_and_hide_future_ids() {
     let history_index = super::factory::new(Off);
     let mut simulated = empty_membership_history();
-    let writer = WriterFamily::default();
+    let writer = WriterFamily::fresh();
     let collision = SpellingHash(0xfeed);
     let mut first_page = None;
     for ordinal in 1_u32..=32 {
-        if let Some(root) = service::insert_for_test(
+        if let EdgeUpdate::Replaced(root) = service::insert_for_test(
             &simulated.members,
             UNBOUNDED,
             HashShift(0),
@@ -38,7 +39,9 @@ fn forced_hash_collisions_check_bytes_and_hide_future_ids() {
         ) {
             simulated.members = root;
         }
-        let root = simulated.members.node.as_ref().unwrap();
+        let EdgeTarget::Node(root) = &simulated.members.node else {
+            panic!("expected populated root node");
+        };
         let first = first_page.get_or_insert_with(|| Arc::clone(root));
         assert_eq!(Arc::ptr_eq(root, first), ordinal <= 16);
         if let PageNode::Bucket(page) = root.as_ref() {
@@ -80,7 +83,7 @@ fn forced_hash_collisions_check_bytes_and_hide_future_ids() {
 
 fn empty_membership_history() -> LookupFragmentHistory {
     let symbols = crate::intern::service_test::symbols(Off);
-    let mut worker = symbols.layer(&FrozenDictionary::default());
+    let mut worker = symbols.layer(&FrozenDictionary::empty());
     for ordinal in 0_u32..80 {
         let _id = symbols.intern(&mut worker, ordinal.to_le_bytes().as_slice().into());
         drop(symbols.share(&worker));
@@ -90,7 +93,7 @@ fn empty_membership_history() -> LookupFragmentHistory {
         panic!("fixture needs sealed ID ranges");
     };
     let mut simulated = history.clone();
-    simulated.members = MembershipEdge::default();
+    simulated.members = MembershipEdge::empty();
     simulated
 }
 
@@ -98,10 +101,10 @@ fn empty_membership_history() -> LookupFragmentHistory {
 fn hashes_differing_only_in_the_high_nibble_use_sixteen_branches() {
     let history_index = super::factory::new(Off);
     let mut history = empty_membership_history();
-    let writer = WriterFamily::default();
+    let writer = WriterFamily::fresh();
     let high_nibble = |number: u32| SpellingHash(u64::from((number - 1) % 16) << 60);
     for number in 1..=17 {
-        if let Some(replacement) = service::insert_for_test(
+        if let EdgeUpdate::Replaced(replacement) = service::insert_for_test(
             &history.members,
             UNBOUNDED,
             HashShift(0),
@@ -118,12 +121,18 @@ fn hashes_differing_only_in_the_high_nibble_use_sixteen_branches() {
         let hash = high_nibble(number);
         let mut edge = &history.members;
         for offset in (0_u32..64).step_by(4) {
-            let Some(PageNode::Branch(children)) = edge.node.as_deref() else {
+            let EdgeTarget::Node(node) = &edge.node else {
+                panic!("expected one branch for each hash nibble");
+            };
+            let PageNode::Branch(children) = node.as_ref() else {
                 panic!("expected one branch for each hash nibble");
             };
             edge = &children[usize::from((hash.0 >> offset).to_le_bytes()[0] & 15)];
         }
-        assert!(matches!(edge.node.as_deref(), Some(PageNode::Bucket(_))));
+        assert!(matches!(
+            &edge.node,
+            EdgeTarget::Node(node) if matches!(node.as_ref(), PageNode::Bucket(_))
+        ));
         assert_eq!(
             history_index.historical_find(
                 &history,
@@ -140,16 +149,16 @@ fn hashes_differing_only_in_the_high_nibble_use_sixteen_branches() {
 #[test]
 fn collision_prefixes_share_storage_across_a_different_hash_and_reused_ids() {
     let history_index = super::factory::new(Off);
-    let writer = WriterFamily::default();
+    let writer = WriterFamily::fresh();
     let collision = SpellingHash(0x3300);
-    let mut root = MembershipEdge::default();
+    let mut root = MembershipEdge::empty();
     let mut versions = Vec::new();
     // Force out-of-order IDs within the original packed segment. A cap must filter every ID.
     let mut insertion_order: Vec<_> = (1_u32..=2048).collect();
     insertion_order.swap(17, 40);
     for (index, number) in insertion_order.into_iter().enumerate() {
         let prior = root.node.clone();
-        if let Some(replacement) = service::insert_for_test(
+        if let EdgeUpdate::Replaced(replacement) = service::insert_for_test(
             &root,
             UNBOUNDED,
             HashShift(0),
@@ -162,15 +171,20 @@ fn collision_prefixes_share_storage_across_a_different_hash_and_reused_ids() {
             root = replacement;
         }
         if index >= 17 {
-            let (
-                Some(PageNode::Collision { ids: old, .. }),
-                Some(PageNode::Collision { ids: new, .. }),
-            ) = (prior.as_deref(), root.node.as_deref())
+            let (EdgeTarget::Node(old_node), EdgeTarget::Node(new_node)) = (&prior, &root.node)
             else {
                 panic!("full-hash collision nodes");
             };
+            let (PageNode::Collision { ids: old, .. }, PageNode::Collision { ids: new, .. }) =
+                (old_node.as_ref(), new_node.as_ref())
+            else {
+                panic!("full-hash collision nodes");
+            };
+            let CollisionLink::Older(new_older) = &new.older else {
+                panic!("expected older collision link");
+            };
             assert!(
-                Arc::ptr_eq(old, new.older.as_ref().unwrap()),
+                Arc::ptr_eq(old, new_older),
                 "one new record must retain the preceding group"
             );
         }
@@ -178,10 +192,10 @@ fn collision_prefixes_share_storage_across_a_different_hash_and_reused_ids() {
     }
     let mut fork = root.clone();
     fork.ceiling = VisibleSlots(20);
-    let fresh = WriterFamily::default();
+    let fresh = WriterFamily::fresh();
     let different = SpellingHash(collision.0 ^ (1_u64 << 60));
     for (number, hash) in [(20, different), (21, collision)] {
-        if let Some(replacement) = service::insert_for_test(
+        if let EdgeUpdate::Replaced(replacement) = service::insert_for_test(
             &fork,
             UNBOUNDED,
             HashShift(0),
@@ -217,18 +231,18 @@ fn dropping_a_long_collision_history_fits_on_a_small_stack() {
     Builder::new()
         .stack_size(64 * 1024)
         .spawn(|| {
-            let mut head = None;
+            let mut head = CollisionLink::End;
             for ordinal in 0..65_536 {
-                head = Some(Arc::new(CollisionId {
+                head = CollisionLink::Older(Arc::new(CollisionId {
                     id: TextId::from(ordinal),
                     older: head,
                     older_limit: UNBOUNDED,
                 }));
             }
-            assert!(
-                format!("{:?}", head.as_ref().unwrap()).len() < 64,
-                "debug is bounded, too"
-            );
+            let CollisionLink::Older(top) = &head else {
+                panic!("non-empty collision list");
+            };
+            assert!(format!("{top:?}").len() < 64, "debug is bounded, too");
             drop(head);
         })
         .unwrap()
@@ -273,12 +287,14 @@ fn concurrent_workers_and_clears_share_a_sealed_multiword_tail() {
                         panic!("edited child has a retained history");
                     };
                     let cached = cache.get().unwrap();
-                    assert!(Arc::ptr_eq(
-                        history.members.node.as_ref().unwrap(),
-                        cached.members.node.as_ref().unwrap()
-                    ));
-                    assert!(cached.family.is_none());
-                    if history.family.is_some() {
+                    let (EdgeTarget::Node(hist_node), EdgeTarget::Node(cached_node)) =
+                        (&history.members.node, &cached.members.node)
+                    else {
+                        panic!("expected shared page root");
+                    };
+                    assert!(Arc::ptr_eq(hist_node, cached_node));
+                    assert_eq!(cached.family, ActiveFamily::Sealed);
+                    if matches!(history.family, ActiveFamily::Owned(_)) {
                         let _previous = owners.fetch_add(1, Ordering::Relaxed);
                     } else {
                         assert_eq!(history.members.ceiling.0, u64::from(symbols.count(parent)));
@@ -393,7 +409,7 @@ fn a_late_siblings_reserved_spelling_cannot_inherit_an_ordinary_entry_at_the_sam
 fn two_packed_segments() -> FrozenDictionary {
     let symbols = crate::intern::service_test::symbols(Off);
 
-    let mut first = symbols.layer(&FrozenDictionary::default());
+    let mut first = symbols.layer(&FrozenDictionary::empty());
     let _first_id = symbols.intern(&mut first, b"root".as_slice().into());
     let mut second = symbols.layer(&symbols.freeze(first));
     let _left = symbols.intern(&mut second, b"pair left".as_slice().into());
@@ -438,11 +454,13 @@ fn repeated_share_publishes_the_history_once_and_keeps_the_parent_isolated() {
 
 fn check(service: &impl HistoryServicePort) {
     let symbols = crate::intern::service_test::symbols(Off);
-    let mut words = symbols.layer(&FrozenDictionary::default());
+    let mut words = symbols.layer(&FrozenDictionary::empty());
     let old = TextBytes::from(&b"old"[..]);
     let _id = symbols.intern(&mut words, old);
-    let tail = words.own.as_ref().expect("packed tail");
-    let prior = LookupFragmentHistory::default();
+    let OwnedSuffix::Allocated(tail) = &words.own else {
+        panic!("packed tail");
+    };
+    let prior = LookupFragmentHistory::empty();
     assert_eq!(
         service
             .publish_history(HistoryPart {
@@ -480,16 +498,19 @@ fn publishing_retains_the_spelling_but_respects_branch_visibility() {
 #[test]
 fn the_first_indexed_publication_restores_segment_only_membership() {
     let symbols = crate::intern::service_test::symbols(Off);
-    let mut base = FrozenDictionary::default();
-    let mut history = LookupFragmentHistory::default();
+    let mut base = FrozenDictionary::empty();
+    let mut history = LookupFragmentHistory::empty();
     let index = super::factory::new(Off);
     for id in 0_u32..20 {
         let mut words = symbols.layer(&base);
         let slot = symbols.intern(&mut words, id.to_le_bytes().as_slice().into());
         assert_eq!(slot, id.into());
+        let OwnedSuffix::Allocated(tail) = &words.own else {
+            panic!("new spelling block");
+        };
         let part = HistoryPart {
             prior: &history,
-            tail: words.own.as_ref().expect("new spelling block"),
+            tail,
             line: WriterLine::Fork,
         };
         history = if id == 19 {

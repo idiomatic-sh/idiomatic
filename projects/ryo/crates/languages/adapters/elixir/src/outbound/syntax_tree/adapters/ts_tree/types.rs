@@ -3,9 +3,8 @@
 use crate::domain::labels::types::Field;
 use core::fmt::{Debug, Formatter, Result as FmtResult};
 use core::marker::PhantomData;
-use ryo_language::walk::concepts::syntax_tree::schema::FlowDemand;
-use ryo_language::{ByteSpan, FieldCode, Flag, KindBits, Offset, TokenDemand};
-use std::collections::HashMap;
+use rustc_hash::FxHashMap;
+use ryo_language::{ByteSpan, FieldCode, Flag, KindBits, Offset};
 use tree_sitter::{Language, Node as TsNode, Parser, Tree};
 
 /// Zero-copy borrowed handle to one `tree-sitter-elixir` AST production.
@@ -176,7 +175,7 @@ pub(super) struct ExBindings<'ast, S> {
     /// Shared arena-indexed lexical scope service answering `Binding*`, `ScopeId`, and `semantic_anchor`.
     pub(super) scope: S,
     /// O(1) lookup from declaration anchor `ByteSpan` to its canonical `TsNode`.
-    pub(super) anchors: HashMap<ByteSpan, TsNode<'ast>>,
+    pub(super) anchors: FxHashMap<ByteSpan, TsNode<'ast>>,
 }
 
 /// Input bundle for constructing an `ExTreeReader` via `From`.
@@ -187,10 +186,6 @@ pub(super) struct ExTreeInput<'ast, 'a, I, G, F> {
     pub(super) source: ExSourceText<'ast>,
     /// Source byte length.
     pub(super) source_len: Offset,
-    /// Active lexical token demand.
-    pub(super) demand: TokenDemand,
-    /// Active CFG flow demand.
-    pub(super) flow: FlowDemand,
     /// Precomputed O(1) grammar lookup tables.
     pub(super) tables: &'a ExGrammarTables,
     /// Field-code service.
@@ -229,7 +224,6 @@ impl From<ByteSpan> for ExSpanKey {
 }
 
 /// Buffer wrapper for constructing canonical `ExpressionKey` strings.
-#[derive(Default)]
 pub(super) struct ExKeyBuffer(pub(super) String);
 
 /// Resolved qualified name text stored in the lazy per-file table.

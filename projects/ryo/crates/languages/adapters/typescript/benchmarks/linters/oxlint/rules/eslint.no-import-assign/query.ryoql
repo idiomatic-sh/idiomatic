@@ -2,7 +2,10 @@ pattern member = n: "member-expression" { object: obj: identifier, not exists ha
 pattern mutate = "call-expression" { arguments: n: identifier { count(after _) = 1 }, count(has lp: token punctuator where lp.text = "(") = 1 };
 pattern target = "member-expression" { object: g: identifier where g.text in ["Object", "Reflect"] };
 pattern destructure = "assignment-expression" { left: "array-pattern" | "object-pattern" { contains n: identifier } };
-match "assignment-expression" | "update-expression" | "for-in-statement" | "for-of-statement" { has n: identifier } where n.binding_kind in ["import", "namespace"] and n.binding_access != "read";
+match "assignment-expression" | "for-in-statement" | "for-of-statement" { left: n: identifier } where n.binding_kind in ["import", "namespace"] and n.binding_access != "read";
+emit n suppress comments("no-import-assign") from "typescript/oxlint/eslint-directives";
+
+match "update-expression" { argument: n: identifier } where n.binding_kind in ["import", "namespace"] and n.binding_access != "read";
 emit n suppress comments("no-import-assign") from "typescript/oxlint/eslint-directives";
 
 match @destructure where n.binding_kind in ["import", "namespace"] and n.binding_access != "read";

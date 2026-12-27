@@ -86,7 +86,7 @@ fn only_populated_property_tables_need_a_search() {
 }
 
 fn check(service: &impl TreeTextServicePort) {
-    let mut columns = FileColumns::default();
+    let mut columns = FileColumns::empty();
     columns.texts.push_str("first-last");
     columns.properties.push(TextRecord {
         key: PropertyKey {

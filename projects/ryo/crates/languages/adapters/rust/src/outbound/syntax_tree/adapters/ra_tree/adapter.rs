@@ -1,13 +1,17 @@
 //! Zero-copy `SyntaxTreeServicePort` implementation over `ra_ap_syntax::GreenNode`.
 
+mod session;
+mod walk;
+
+pub(crate) use self::walk::RaPreorderWalkService;
 use super::passes::traversal::{
-    ChildVisit, ChildVisitInput, GreenBuildOutcome, RaTreePoint, RepairedInput, WalkFrameMeta,
+    ChildVisit, ChildVisitInput, GreenBuildOutcome, RaTreePoint, RepairedInput,
 };
 use super::passes::{bindings, comments, directives, literals, traversal};
 use super::schemas;
 use super::types::{
-    FrameLeave, GreenView, NodePosition, PreparedView, QualifiedSpanKey, QualifiedText, RaBindings,
-    RaFieldFilter, RaNode, RaTreeInput, RaTreeStorage,
+    GreenView, NodePosition, PreparedView, QualifiedSpanKey, QualifiedText, RaBindings,
+    RaFieldFilter, RaNode, RaTreeInput, RaTreeStorage, RepairedBuffer,
 };
 use crate::domain::fields::interface::FieldsServicePort;
 use crate::domain::labels::types::{Field, Precedence};
@@ -16,8 +20,8 @@ use crate::domain::syntax::types::{self as syntax_types, Directive, Kind, Lexeme
 use crate::outbound::syntax_tree::interface::SyntaxTreeOutboundPort;
 use core::cell::OnceCell;
 use core::marker::PhantomData;
-use ra_ap_parser::{LexedStr, TopEntryPoint};
-use ra_ap_syntax::{Edition, NodeOrToken, SyntaxKind};
+use ra_ap_syntax::{NodeOrToken, SyntaxKind};
+use rustc_hash::FxHashMap;
 use ryo_language::author::types::ByteSlice;
 use ryo_language::connection::errors::WalkError;
 use ryo_language::walk::concepts::lexical_scope::interface::LexicalScopeServicePort;
@@ -26,22 +30,21 @@ use ryo_language::walk::concepts::syntax_stream::schema::{
     FlowRegion, RawComment, ScopedAnnotation, SyntaxValue,
 };
 use ryo_language::walk::concepts::syntax_tree::interface::{
-    PreorderVisitorServicePort, PreorderWalkServicePort, SyntaxTreeServicePort,
+    PreorderVisitorServicePort, SyntaxTreeServicePort,
 };
 use ryo_language::walk::concepts::syntax_tree::schema::{
-    AnnotationKind, FieldChild, FlowDemand, KindMask, NodeFacts, NodeInterest, NodeLookup,
-    NodeOperator, OperatorTag, SemanticEdge, SiblingEdges, SyntaxToken, TokenSelection,
-    TokenSignificance, WalkDecision,
+    AbsentNodeMask, AnnotationKind, FactBytesMatch, FieldChild, KindMask, NodeFacts, NodeLookup,
+    NodeOperator, OperatorTag, SemanticEdge, SiblingEdges, SyntaxToken, TokenKindMasks,
+    TokenSelection, TokenSignificance,
 };
-use ryo_language::walk::concepts::syntax_tree_provider::interface::SyntaxTreeSessionServicePort;
-use ryo_language::walk::concepts::tree_consumer::interface::{
-    TreeConsumerServicePort, TreeWalkServicePort as _,
+use ryo_language::walk::concepts::syntax_tree::service::{
+    collect_file_tokens, collect_span_tokens,
 };
+use ryo_language::walk::concepts::syntax_tree_provider::interface::ProviderCapabilities;
+use ryo_language::walk::concepts::tree_consumer::interface::TreeConsumerServicePort;
 use ryo_language::{
-    ByteSpan, ChildOrdinal, Count, FieldCode, Flag, Instruments, KindBits, NameText, Offset,
-    SyntaxAcceptance, SyntaxProperty, TokenDemand,
+    ByteSpan, ChildOrdinal, Count, FieldCode, Flag, Instruments, KindBits, Offset, SyntaxProperty,
 };
-use std::collections::HashMap;
 
 /// Internal view-binding contract mapping `SyntaxTreeRaTreeReader` to its borrowed tree view.
 trait SyntaxTreeViewServicePort<'a> {
@@ -112,7 +115,17 @@ where
 
     fn storage(&self) -> Self::Storage {
         self.instruments
-            .measure(RaTreePoint::Storage.into(), RaTreeStorage::default)
+            .measure(RaTreePoint::Storage.into(), || RaTreeStorage {
+                repaired: RepairedBuffer(String::new()),
+            })
+    }
+
+    fn capabilities(&self) -> ProviderCapabilities {
+        traversal::capabilities(&self.fields)
+    }
+
+    fn provider_identity(&self) -> String {
+        String::from("rust:ra_tree")
     }
 
     fn directives(
@@ -159,7 +172,6 @@ where
             root: view.root,
             source: view.source,
             bom: view.bom,
-            demand: view.demand,
             fields: &self.adapter.fields,
             instruments: &self.adapter.instruments,
             scope_factory: &self.adapter.scope_factory,
@@ -169,8 +181,11 @@ where
 }
 
 impl<'a, I, F, B, S, C>
-    From<(&'a SyntaxTreeRaTreeAdapter<I, F, B, S>, &'a mut C, &'a mut RaTreeStorage)>
-    for SyntaxTreeRaTreeReader<'a, I, F, B, S, C>
+    From<(
+        &'a SyntaxTreeRaTreeAdapter<I, F, B, S>,
+        &'a mut C,
+        &'a mut RaTreeStorage,
+    )> for SyntaxTreeRaTreeReader<'a, I, F, B, S, C>
 {
     fn from(
         (adapter, consumer, storage): (
@@ -179,7 +194,11 @@ impl<'a, I, F, B, S, C>
             &'a mut RaTreeStorage,
         ),
     ) -> Self {
-        Self { adapter, consumer, storage }
+        Self {
+            adapter,
+            consumer,
+            storage,
+        }
     }
 }
 
@@ -191,8 +210,6 @@ pub(super) struct SyntaxTreeRaTreeService<'ast, I, F, B, S> {
     source: LexemeText<'ast>,
     /// Byte length of the leading UTF-8 BOM excluded from lexer offsets.
     bom: Offset,
-    /// Whether the consumer requested lexical tokens for this file.
-    demand: TokenDemand,
     /// Grammar field classifier.
     fields: &'ast F,
     /// Exclusive measurement kit.
@@ -204,19 +221,20 @@ pub(super) struct SyntaxTreeRaTreeService<'ast, I, F, B, S> {
     /// Lazily materialized file comments in byte order.
     comments: OnceCell<Box<[RawComment]>>,
     /// Lazily resolved scope-aware qualified names keyed by `QualifiedSpanKey`.
-    qualified: OnceCell<HashMap<QualifiedSpanKey, QualifiedText>>,
+    qualified: OnceCell<FxHashMap<QualifiedSpanKey, QualifiedText>>,
     /// Lazily resolved intra-file lexical scope table and O(1) declaration anchor kinds.
     bindings: OnceCell<RaBindings<S>>,
 }
 
-impl<'ast, I, F, B, S> From<RaTreeInput<'ast, I, F, B>> for SyntaxTreeRaTreeService<'ast, I, F, B, S> {
+impl<'ast, I, F, B, S> From<RaTreeInput<'ast, I, F, B>>
+    for SyntaxTreeRaTreeService<'ast, I, F, B, S>
+{
     #[inline]
     fn from(input: RaTreeInput<'ast, I, F, B>) -> Self {
         Self {
             root: input.root,
             source: input.source,
             bom: input.bom,
-            demand: input.demand,
             fields: input.fields,
             instruments: input.instruments,
             scope_factory: input.scope_factory,
@@ -341,7 +359,10 @@ where
                         field,
                         ordinal,
                         position: NodePosition::Child,
-                        sib_edges: traversal::sibling_edges_for(Count::from(green_idx), total_green),
+                        sib_edges: traversal::sibling_edges_for(
+                            Count::from(green_idx),
+                            total_green,
+                        ),
                     });
                 }
                 node_index += 1;
@@ -367,13 +388,56 @@ where
         })
     }
 
-    /// Locate a declaration anchor `RaNode` by `(target_span, target_kind)` in O(depth),
-    /// appending root-to-parent ancestors when `track_ancestors == Flag::Raised`.
+    /// Locate the first direct child of `parent` whose byte span encloses `target_span`.
+    fn child_containing(
+        &self,
+        parent: RaNode<'ast>,
+        target_span: ByteSpan,
+        kids: &mut Vec<RaNode<'ast>>,
+    ) -> NodeLookup<RaNode<'ast>> {
+        kids.clear();
+        self.push_children_filtered(parent, RaFieldFilter::All, kids);
+        let idx =
+            kids.partition_point(|cand| traversal::node_end(*cand, self.bom) < target_span.end);
+        let Some(&child) = kids.get(idx) else {
+            return NodeLookup::Absent;
+        };
+        let span = traversal::node_span(child, self.bom);
+        if span.start <= target_span.start && target_span.end <= span.end {
+            NodeLookup::Found(child)
+        } else {
+            NodeLookup::Absent
+        }
+    }
+
+    /// Locate a declaration anchor `RaNode` by `(target_span, target_kind)` in O(depth).
     fn locate_anchor(
         &self,
         target_span: ByteSpan,
         target_kind: SyntaxKind,
-        track_ancestors: Flag,
+    ) -> NodeLookup<RaNode<'ast>> {
+        let mut cur = self.root();
+        let mut kids = Vec::new();
+        loop {
+            if traversal::node_span(cur, self.bom) == target_span
+                && schemas::raw_kind(cur.green.0.kind().0) == target_kind
+            {
+                return NodeLookup::Found(cur);
+            }
+            let NodeLookup::Found(child) = self.child_containing(cur, target_span, &mut kids)
+            else {
+                return NodeLookup::Absent;
+            };
+            cur = child;
+        }
+    }
+
+    /// Locate a declaration anchor `RaNode` by `(target_span, target_kind)` in O(depth),
+    /// appending its root-to-parent ancestors to `ancestors`.
+    fn locate_anchor_with_ancestors(
+        &self,
+        target_span: ByteSpan,
+        target_kind: SyntaxKind,
         ancestors: &mut Vec<RaNode<'ast>>,
     ) -> NodeLookup<RaNode<'ast>> {
         let base = ancestors.len();
@@ -385,124 +449,14 @@ where
             {
                 return NodeLookup::Found(cur);
             }
-            kids.clear();
-            self.push_children_filtered(cur, RaFieldFilter::All, &mut kids);
-            let Some(&child) = kids.iter().find(|&&cand| {
-                let span = traversal::node_span(cand, self.bom);
-                span.start <= target_span.start && target_span.end <= span.end
-            }) else {
-                if track_ancestors == Flag::Raised {
-                    ancestors.truncate(base);
-                }
+            let NodeLookup::Found(child) = self.child_containing(cur, target_span, &mut kids)
+            else {
+                ancestors.truncate(base);
                 return NodeLookup::Absent;
             };
-            if track_ancestors == Flag::Raised {
-                ancestors.push(cur);
-            }
+            ancestors.push(cur);
             cur = child;
         }
-    }
-}
-
-/// Bound preorder traversal session pairing a `SyntaxTreeRaTreeService` with one engine visitor.
-pub(crate) struct RaPreorderWalkService<'a, T, V> {
-    /// Borrowed rust-analyzer syntax tree view.
-    tree: &'a T,
-    /// Engine-owned preorder callback.
-    visitor: &'a mut V,
-}
-
-impl<'a, T, V> From<(&'a T, &'a mut V)> for RaPreorderWalkService<'a, T, V> {
-    fn from((tree, visitor): (&'a T, &'a mut V)) -> Self {
-        Self { tree, visitor }
-    }
-}
-
-impl<'ast, I, F, B, S, V> PreorderWalkServicePort
-    for RaPreorderWalkService<'_, SyntaxTreeRaTreeService<'ast, I, F, B, S>, V>
-where
-    I: Instruments,
-    F: FieldsServicePort,
-    B: Fn(I, ByteSpan) -> S + Clone + Send + Sync + 'static,
-    S: LexicalScopeServicePort + 'static,
-    V: PreorderVisitorServicePort<RaNode<'ast>>,
-{
-    fn run(self) -> Result<(), WalkError> {
-        let root = self.tree.root();
-        let raw_root = schemas::raw_kind(root.green.0.kind().0);
-        let root_kind = schemas::kind_of(raw_root);
-        let root_leave = match self.visitor.interest(syntax_types::kind_bits(root_kind)) {
-            NodeInterest::SkipSubtree => return Ok(()),
-            NodeInterest::DescendOnly => FrameLeave::None,
-            NodeInterest::AncestorsOnly | NodeInterest::Visit => {
-                if self.visitor.enter(root, self.tree.node(root))? != WalkDecision::Descend {
-                    return Ok(());
-                }
-                FrameLeave::Leave(root)
-            }
-        };
-        let mut stack = Vec::with_capacity(32);
-        let root_kids = root.green.0.children();
-        let root_meta = WalkFrameMeta::enter(
-            root.green,
-            raw_root,
-            root_kind,
-            traversal::child_cursor(root, self.tree.bom),
-            Count::from(root_kids.len()),
-            root_leave,
-        );
-        stack.push((root_kids, root_meta));
-        while let Some((iter, meta)) = stack.last_mut() {
-            let Some(child) = iter.next() else {
-                if let Some((_, popped)) = stack.pop()
-                    && let FrameLeave::Leave(node) = popped.into_leave()
-                {
-                    self.visitor.leave(node);
-                }
-                continue;
-            };
-            let child_len = Offset::from(u32::from(child.text_len()));
-            let position = meta.advance_child(child_len);
-            let NodeOrToken::Node(green) = child else {
-                continue;
-            };
-            let input = meta.next_child_input(GreenView(green), position, child_len);
-            let leaf = schemas::is_leaf_kind(input.raw_child);
-            let interest = self.visitor.interest(input.kind_bits);
-            if interest == NodeInterest::SkipSubtree
-                || (leaf == Flag::Raised
-                    && matches!(
-                        interest,
-                        NodeInterest::DescendOnly | NodeInterest::AncestorsOnly
-                    ))
-            {
-                continue;
-            }
-            let next_leave = if interest == NodeInterest::DescendOnly {
-                FrameLeave::None
-            } else {
-                let visit = self.tree.build_child_visit(input);
-                if leaf == Flag::Raised {
-                    self.visitor.visit_leaf(visit.node, visit.facts)?;
-                    continue;
-                } else if self.visitor.enter(visit.node, visit.facts)? == WalkDecision::Descend {
-                    FrameLeave::Leave(visit.node)
-                } else {
-                    continue;
-                }
-            };
-            let kids = green.children();
-            let next_meta = WalkFrameMeta::enter(
-                input.green,
-                input.raw_child,
-                input.child_kind,
-                position.cursor(),
-                Count::from(kids.len()),
-                next_leave,
-            );
-            stack.push((kids, next_meta));
-        }
-        Ok(())
     }
 }
 
@@ -544,6 +498,45 @@ where
     }
 
     #[inline]
+    fn with_fact_bytes<R>(
+        &self,
+        node: Self::Node,
+        property: SyntaxProperty,
+        mut inspect: impl FnMut(&[u8]) -> R,
+    ) -> Result<FactBytesMatch<R>, WalkError> {
+        if property == SyntaxProperty::QualifiedName {
+            return Ok(traversal::with_qualified_bytes(
+                self.root,
+                self.bom,
+                &self.qualified,
+                node,
+                inspect,
+            ));
+        }
+        if matches!(
+            property,
+            SyntaxProperty::NumericDigits
+                | SyntaxProperty::NumericSuffix
+                | SyntaxProperty::StringDecoded
+        ) {
+            return Ok(literals::with_literal_fact_bytes(
+                node.green, property, inspect,
+            ));
+        }
+        match self.fact(node, property)? {
+            SyntaxValue::Text(text) => Ok(FactBytesMatch::Found(inspect(text.as_bytes()))),
+            SyntaxValue::Absent
+            | SyntaxValue::Number(_)
+            | SyntaxValue::PatternStatus(_)
+            | SyntaxValue::BindingState(_)
+            | SyntaxValue::BindingAccess(_)
+            | SyntaxValue::Expression(_)
+            | SyntaxValue::FloatOrder { .. }
+            | SyntaxValue::Items(_) => Ok(FactBytesMatch::Absent),
+        }
+    }
+
+    #[inline]
     fn is_leaf(&self, node: Self::Node) -> Flag {
         schemas::is_leaf_kind(schemas::raw_kind(node.green.0.kind().0))
     }
@@ -578,9 +571,6 @@ where
     }
 
     fn tokens(&self, node: Self::Node, selection: TokenSelection, out: &mut Vec<SyntaxToken>) {
-        if self.demand == TokenDemand::NodesOnly {
-            return;
-        }
         let parent_kind = schemas::kind_of(schemas::raw_kind(node.green.0.kind().0));
         let mut cursor = u32::from(traversal::child_cursor(node, self.bom));
         for child in node.green.0.children() {
@@ -613,7 +603,12 @@ where
 
     fn fact(&self, node: Self::Node, property: SyntaxProperty) -> Result<SyntaxValue, WalkError> {
         if property == SyntaxProperty::QualifiedName {
-            return Ok(traversal::lookup_qualified(self.root, self.bom, &self.qualified, node));
+            return Ok(traversal::lookup_qualified(
+                self.root,
+                self.bom,
+                &self.qualified,
+                node,
+            ));
         }
         if traversal::is_binding_property(property) == Flag::Raised {
             let span = traversal::node_span(node, self.bom);
@@ -628,9 +623,10 @@ where
         token: SyntaxToken,
         property: SyntaxProperty,
     ) -> Result<SyntaxValue, WalkError> {
-        if token.span.start < owner.start
-            || token.span.end > traversal::node_end(owner, self.bom)
-        {
+        if literals::is_supported_token_property(property) == Flag::Lowered {
+            return Err(WalkError::Unsupported);
+        }
+        if token.span.start < owner.start || token.span.end > traversal::node_end(owner, self.bom) {
             return Ok(SyntaxValue::Absent);
         }
         Ok(literals::token_fact(self.source, token, property))
@@ -640,13 +636,35 @@ where
         out.clear();
     }
 
+    fn node_kind(&self, node: Self::Node) -> KindBits {
+        self.node(node).kind
+    }
+
+    fn span_tokens(
+        &self,
+        node: Self::Node,
+        _: ByteSpan,
+        selection: TokenSelection,
+        out: &mut Vec<SyntaxToken>,
+    ) {
+        collect_span_tokens(self, node, selection, out);
+    }
+
+    fn file_tokens(&self, selection: TokenSelection, out: &mut Vec<SyntaxToken>) {
+        collect_file_tokens(self, selection, out);
+    }
+
+    fn absent_node_mask(&self) -> AbsentNodeMask {
+        AbsentNodeMask::Unsupported
+    }
+
+    fn token_kind_masks(&self) -> TokenKindMasks {
+        TokenKindMasks::UNSUPPORTED
+    }
+
     #[inline]
     fn has_token_kind(&self, kind: KindBits) -> Flag {
-        if self.demand == TokenDemand::NodesOnly {
-            Flag::Lowered
-        } else {
-            self.token_kinds[kind]
-        }
+        self.token_kinds[kind]
     }
 
     fn comments(&self) -> &[RawComment] {
@@ -661,11 +679,31 @@ where
         offset
     }
 
-    fn semantic_edge(
+    fn semantic_edge(&self, node: Self::Node, edge: SemanticEdge) -> NodeLookup<Self::Node> {
+        let span = traversal::node_span(node, self.bom);
+        let table = self.ensure_bindings();
+        let AnchorSpan::Found(target_span) = table
+            .scope
+            .semantic_anchor(SemanticAnchorQuery { span, edge })
+        else {
+            return NodeLookup::Absent;
+        };
+        let Some(&target_kind) = table.anchor_kinds.get(&target_span) else {
+            return NodeLookup::Absent;
+        };
+        if edge == SemanticEdge::Declaration
+            && target_span == span
+            && schemas::raw_kind(node.green.0.kind().0) == target_kind
+        {
+            return NodeLookup::Absent;
+        }
+        self.locate_anchor(target_span, target_kind)
+    }
+
+    fn semantic_edge_with_ancestors(
         &self,
         node: Self::Node,
         edge: SemanticEdge,
-        track_ancestors: Flag,
         ancestors: &mut Vec<Self::Node>,
     ) -> NodeLookup<Self::Node> {
         let span = traversal::node_span(node, self.bom);
@@ -685,7 +723,14 @@ where
         {
             return NodeLookup::Absent;
         }
-        self.locate_anchor(target_span, target_kind, track_ancestors, ancestors)
+        self.locate_anchor_with_ancestors(target_span, target_kind, ancestors)
+    }
+
+    fn has_semantic_edge(&self, node: Self::Node, edge: SemanticEdge) -> Flag {
+        match self.semantic_edge(node, edge) {
+            NodeLookup::Found(_) => Flag::Raised,
+            NodeLookup::Absent => Flag::Lowered,
+        }
     }
 
     fn annotation_kind(&self) -> AnnotationKind {
@@ -696,75 +741,5 @@ where
         match entry.position {
             NodePosition::Root | NodePosition::Child => Err(WalkError::Unsupported),
         }
-    }
-}
-
-impl<I, F, B, S, C> SyntaxTreeSessionServicePort for SyntaxTreeRaTreeReader<'_, I, F, B, S, C>
-where
-    I: Instruments,
-    F: FieldsServicePort,
-    B: Fn(I, ByteSpan) -> S + Clone + Send + Sync + 'static,
-    S: LexicalScopeServicePort + 'static,
-    C: TreeConsumerServicePort,
-{
-    fn open_tree(
-        &mut self,
-        file: NameText<'_>,
-        source: ByteSlice<'_>,
-        demand: TokenDemand,
-        flow: FlowDemand,
-    ) -> Result<SyntaxAcceptance, WalkError> {
-        match flow {
-            FlowDemand::Dormant | FlowDemand::Active => {}
-        }
-        if file.0.as_bytes().contains(&0) {
-            return Err(WalkError::Library);
-        }
-        let (repaired_text, bom) = match traversal::prepare_source(source, self.storage)? {
-            RepairedInput::RejectedAt(span) => {
-                self.consumer.syntax_diagnostic(span);
-                traversal::reset_storage(self.storage);
-                return Ok(SyntaxAcceptance::Rejected);
-            }
-            RepairedInput::Borrowed { full, bom } => (full.0, bom),
-            RepairedInput::InStorage { bom } => (self.storage.repaired.0.as_str(), bom),
-        };
-        let text = repaired_text
-            .get(usize::try_from(u32::from(bom)).unwrap_or(0)..)
-            .unwrap_or(repaired_text);
-        let kit = &self.adapter.instruments;
-        let lexed = kit.measure(RaTreePoint::Lex.into(), || {
-            LexedStr::new(Edition::CURRENT, text)
-        });
-        let output = kit.measure(RaTreePoint::Parse.into(), || {
-            TopEntryPoint::SourceFile.parse(&lexed.to_input(Edition::CURRENT))
-        });
-        let (parsed, token_kinds) = match kit.measure(RaTreePoint::BuildGreen.into(), || {
-            traversal::build_green(&lexed, &output)
-        }) {
-            GreenBuildOutcome::Incomplete => {
-                traversal::reset_storage(self.storage);
-                return Err(WalkError::Library);
-            }
-            GreenBuildOutcome::Rejected => {
-                traversal::reset_storage(self.storage);
-                return Ok(SyntaxAcceptance::Rejected);
-            }
-            GreenBuildOutcome::Ready { parsed, token_kinds } => (parsed, token_kinds),
-        };
-        let root_syntax = parsed.syntax_node();
-        drop(parsed);
-        let green = root_syntax.green();
-        let tree = self.view(PreparedView {
-            root: GreenView(green),
-            source: LexemeText(repaired_text),
-            bom,
-            demand,
-            token_kinds,
-        });
-        let walk_result = C::Walk::from((&mut *self.consumer, &tree)).run();
-        traversal::reset_storage(self.storage);
-        walk_result?;
-        Ok(SyntaxAcceptance::Accepted)
     }
 }

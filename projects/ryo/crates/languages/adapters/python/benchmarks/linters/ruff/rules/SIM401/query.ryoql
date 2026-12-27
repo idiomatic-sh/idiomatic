@@ -41,8 +41,8 @@ match stmt: if {
     count(body: _) = 1,
     test: compare {
         count(comparators: _) = 1,
-        has in_tok: token "name-token" where in_tok.text = "in",
-        has not_tok: token "name-token" where not_tok.text = "not",
+        first has in_tok: token "name-token" where in_tok.text = "in",
+        first has not_tok: token "name-token" where not_tok.text = "not",
         left: k1: _,
         comparators: d1: name { declaration db: name { parent assign { value: dict | "dict-comp" } } }
     },
@@ -96,19 +96,19 @@ match stmt: if {
 exclude stmt;
 
 match stmt: if {
-    test: compare { has in_tok: token "name-token" where in_tok.text = "in", has not_tok: token "name-token" where not_tok.text = "not", left: k1: _, comparators: d1: name },
+    test: compare { first has in_tok: token "name-token" where in_tok.text = "in", first has not_tok: token "name-token" where not_tok.text = "not", left: k1: _, comparators: d1: name },
     body: assign { targets: t1: _, value: dv: _ }
 } where ((dv.expression_pure = 0) or ((t1.end - t1.start) + (d1.end - d1.start) + (k1.end - k1.start) + len(dv.text) + 11 > 88));
 exclude stmt;
 
 match stmt: if {
-    test: compare { has in_tok: token "name-token" where in_tok.text = "in", has not_tok: token "name-token" where not_tok.text = "not", left: k1: _, comparators: d1: name },
+    test: compare { first has in_tok: token "name-token" where in_tok.text = "in", first has not_tok: token "name-token" where not_tok.text = "not", left: k1: _, comparators: d1: name },
     body: assign { targets: t1: _, value: dv: constant { has element "string-part" } }
 } where (t1.end - t1.start) + (d1.end - d1.start) + (k1.end - k1.start) + len(dv.text) + count_matches(dv.string_decoded, "[\x{10000}-\x{10FFFF}]") + 11 > 88;
 exclude stmt;
 
 match stmt: if {
-    test: compare { has in_tok: token "name-token" where in_tok.text = "in", has not_tok: token "name-token" where not_tok.text = "not" },
+    test: compare { first has in_tok: token "name-token" where in_tok.text = "in", first has not_tok: token "name-token" where not_tok.text = "not" },
     body: assign { value: "bin-op" | subscript }
 };
 exclude stmt;
@@ -129,8 +129,8 @@ emit expr suppress comments("SIM401") from "python/ruff/noqa-directives";
 match expr: "if-exp" {
     test: compare {
         count(comparators: _) = 1,
-        has in_tok: token "name-token" where in_tok.text = "in",
-        has not_tok: token "name-token" where not_tok.text = "not",
+        first has in_tok: token "name-token" where in_tok.text = "in",
+        first has not_tok: token "name-token" where not_tok.text = "not",
         left: k1: _,
         comparators: d1: name
     },

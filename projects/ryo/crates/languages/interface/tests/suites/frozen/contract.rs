@@ -216,7 +216,7 @@ fn render_named_corpus(samples: &[(&str, &[u8])]) -> String {
     let (mut reader, mut store) = (walk.open_typed(), store_table::open_worker(Off));
     let tag = walk_fixture::fixture_tag();
     let tag_shape = store.prepare(&walk_fixture::named_shape(tag));
-    let mut symbols = Symbols::default();
+    let mut symbols = Symbols::empty();
     let mut lines = Vec::new();
     for &(path, bytes) in samples {
         let request = WalkRequest {

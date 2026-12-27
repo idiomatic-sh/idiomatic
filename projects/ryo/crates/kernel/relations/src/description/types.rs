@@ -1,4 +1,12 @@
 //! Description data and conversions.
+mod capabilities;
+mod flow;
+
+pub use self::capabilities::{
+    FieldMultiplicity, MultiValuedFields, PropertySupport, ProviderCapabilities,
+    RawNameNormalization, SyntaxPropertyMask,
+};
+pub use self::flow::{FlowOperator, UnknownFlowOperator};
 use crate::terms::types::Vocabulary;
 use ryo_table::table::types::{CellKind, ColumnName};
 
@@ -220,7 +228,7 @@ pub struct ColumnDescription {
 
 /// Ordered column declarations resolved with their vocabularies.
 #[repr(transparent)]
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ColumnDescriptions(pub Vec<ColumnDescription>);
 
 impl From<Vec<ColumnDescription>> for ColumnDescriptions {

@@ -14,7 +14,8 @@ match c: call {
         not exists before _,
         parent element "call-arguments"
     }
-} where arg.field_index = 0
+} where f.qualified_name in ["builtins.bool", "builtins.int", "builtins.float"]
+  and arg.field_index = 0
   and (
     (f.qualified_name = "builtins.bool" and arg.text in ["True", "False"])
     or (f.qualified_name = "builtins.int" and arg.numeric_float = 0 and arg.text not in ["True", "False"])
@@ -43,7 +44,8 @@ match c: call {
         contains t: token string,
         parent element "call-arguments"
     }
-} where arg.field_index = 0
+} where f.qualified_name in ["builtins.str", "builtins.bytes"]
+  and arg.field_index = 0
   and (
     (f.qualified_name = "builtins.str" and t.text excludes "^[bB]|[rRuU][bB]|[bB][rR]")
     or (f.qualified_name = "builtins.bytes" and t.text matches "^(?:[bB]|[rR][bB]|[bB][rR])")
@@ -58,7 +60,8 @@ match c: call {
         not exists before _,
         parent element "call-arguments"
     }
-} where arg.field_index = 0
+} where f.qualified_name in ["builtins.int", "builtins.float"]
+  and arg.field_index = 0
   and arg.op in ["+", "-"]
   and (
     (f.qualified_name = "builtins.int" and op.numeric_float = 0 and op.text not in ["True", "False"])

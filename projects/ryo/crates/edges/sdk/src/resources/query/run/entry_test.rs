@@ -1,23 +1,23 @@
-//! Behavioral unit tests for the `query run` SDK entry.
+//! Behavioral unit tests for the `query run` SDK entry with sealed providers and instrumentation.
 
+use super::compile::CompiledQuery;
 use super::errors::RunError;
 use super::interface::RunEntryServicePort as _;
+use super::test_provider::DemoProvider;
 use super::types::{
-    BatchBytes, BatchPath, FileFindings, FileIndex, ProfileRecording, ProviderDescriptor,
-    ProviderName, ProviderRegistry, RecordedProfile, RunReport, RunRequest, SourceFile,
+    BatchBytes, BatchPath, BatchStats, BoundProvider, ByteOffset, FileFindings, FileIndex,
+    HitIdentity, MatchHit, NodeKindCode, ProfileRecording, ProviderDescriptor, ProviderName,
+    ProviderRegistry, QueryPackSpec, RecordedProfile, RuleIndex, RuleSource, RunConfig, RunReport,
+    RunRequest, SourceFile,
 };
 use crate::cases::{self, Case, CaseName, Expect, Word};
 use core::convert::Infallible;
-use ryo_engine::execute::interface::ExecuteServicePort;
-use ryo_engine::execute::types::{FileHits, FileInput};
+use instrumentation::recording::Recorder;
 use ryo_language::connection::errors::WalkError;
-use ryo_language::{KindBits, Offset};
-use ryo_operators::direct_match::schema::{
-    DirectHit, ExecutionProfile, NodeIdentity, RuleOrdinal,
-};
 use ryo_query::inbound::use_cases::query::errors::QueryError;
 use ryo_query::inbound::use_cases::query::interface::QueryUseCase;
 use ryo_query::inbound::use_cases::query::types::{QueryReport, QueryRequest};
+use std::thread;
 
 /// Input request tested by `CASES`.
 type Input = RunRequest;
@@ -26,49 +26,13 @@ type Value = RunReport;
 /// Failure returned by `RunEntryServicePort`.
 type Failure = RunError;
 
-/// Deterministic execution engine double for SDK entry tests.
-struct SampleEngine;
-
-impl ExecuteServicePort for SampleEngine {
-    fn new_profile(&self) -> ExecutionProfile {
-        ExecutionProfile::default()
-    }
-
-    fn execute(&mut self, file: FileInput<'_>) -> Result<FileHits, WalkError> {
-        if <&[u8]>::from(file.source).is_empty() {
-            return Err(WalkError::Rejected);
-        }
-        Ok(FileHits {
-            hits: vec![DirectHit {
-                rule: RuleOrdinal(0),
-                id: NodeIdentity {
-                    start: Offset::from(0_u32),
-                    end: Offset::from(4_u32),
-                    kind: KindBits::from(1_u16),
-                },
-                start: Offset::from(0_u32),
-                end: Offset::from(4_u32),
-            }],
-        })
-    }
-
-    fn execute_profiled(
-        &mut self,
-        file: FileInput<'_>,
-        profile: &mut ExecutionProfile,
-    ) -> Result<FileHits, WalkError> {
-        profile.files_seen.0 += 1;
-        self.execute(file)
-    }
-}
-
-/// Workflow double that always fails with a walk error.
+/// Workflow double that always fails with a walk error (internal composition test only).
 struct FailingQueryWorkflow;
 
 impl QueryUseCase for FailingQueryWorkflow {
     fn query(&mut self, request: QueryRequest) -> Result<QueryReport, QueryError> {
         let file_count = request.files.len();
-        if file_count == 0 {
+        if file_count == 0_usize {
             return Err(QueryError::EmptyFiles);
         }
         Err(QueryError::Walk(WalkError::Unsupported))
@@ -107,8 +71,8 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 fn valid_request() -> Input {
     RunRequest {
         files: vec![SourceFile {
-            path: BatchPath(String::from("sample.txt")),
-            source: BatchBytes(b"body".to_vec()),
+            path: BatchPath(String::from("sample.demo")),
+            source: BatchBytes(b"fn foo { 1 }".to_vec()),
         }],
         recording: ProfileRecording::Off,
     }
@@ -127,7 +91,7 @@ fn blank_path_request() -> Input {
     RunRequest {
         files: vec![SourceFile {
             path: BatchPath(String::from("  ")),
-            source: BatchBytes(b"body".to_vec()),
+            source: BatchBytes(b"fn foo { 1 }".to_vec()),
         }],
         recording: ProfileRecording::Off,
     }
@@ -145,52 +109,69 @@ fn blank_path_error() -> Failure {
 
 /// Expected workflow walk error.
 fn workflow_walk_error() -> Failure {
-    RunError::Workflow(QueryError::Walk(WalkError::Unsupported))
+    RunError::Walk(WalkError::Unsupported.to_string())
 }
 
-/// Expected report for `valid_request`.
+/// Expected report for `valid_request` (`fn foo { 1 }` -> `ident` `foo` at bytes `3..6`, kind `2`).
 fn expected_report() -> Value {
     RunReport {
         files: vec![FileFindings {
-            file_index: FileIndex(0),
-            hits: vec![DirectHit {
-                rule: RuleOrdinal(0),
-                id: NodeIdentity {
-                    start: Offset::from(0_u32),
-                    end: Offset::from(4_u32),
-                    kind: KindBits::from(1_u16),
+            file_index: FileIndex(0_usize),
+            hits: vec![MatchHit {
+                rule: RuleIndex(0_usize),
+                id: HitIdentity {
+                    start: ByteOffset(3_u32),
+                    end: ByteOffset(6_u32),
+                    kind: NodeKindCode(2_u16),
                 },
-                start: Offset::from(0_u32),
-                end: Offset::from(4_u32),
+                start: ByteOffset(3_u32),
+                end: ByteOffset(6_u32),
             }],
         }],
+        rejected_files: Vec::new(),
+        diagnostics: Vec::new(),
+        stats: BatchStats {
+            files_executed: 1_usize,
+            files_from_cache: 0_usize,
+            files_rejected: 0_usize,
+        },
         profile: RecordedProfile::Off,
     }
 }
 
-/// Run one request through the real query entry built by the SDK registry.
+/// Run one request through the real query entry built by the SDK registry from a sealed [`CompiledQuery`].
 fn subject(request: Input) -> Result<Value, Failure> {
     let subscriber = tracing_subscriber::fmt()
         .with_writer(std::io::sink)
         .finish();
     tracing::subscriber::with_default(subscriber, || {
-        let registry = ProviderRegistry::new()
-            .with_provider(ProviderDescriptor {
-                name: ProviderName(String::from("sample")),
-            })
+        let provider = BoundProvider::new(
+            ProviderName(String::from("sample")),
+            DemoProvider::default(),
+        )?;
+        let spec = QueryPackSpec {
+            rules: vec![RuleSource {
+                name: String::from("find_ident"),
+                source: String::from("match nm: ident; emit nm;"),
+            }],
+            settings: Vec::new(),
+        };
+        let compiled = CompiledQuery::compile(provider, &spec)?;
+        let registry = ProviderRegistry::empty()
+            .with_provider(compiled.provider_descriptor())
             .with_connections(|| -> Result<Vec<ProviderDescriptor>, Infallible> { Ok(Vec::new()) });
         let registered = match registry {
             Ok(registered) => registered,
             Err(never) => match never {},
         };
-        let mut entry = registered.build_runner(SampleEngine);
+        let mut entry = registered.build_runner(compiled, RunConfig::single_worker());
         entry.run(request)
     })
 }
 
-/// Run one request through an entry backed by a failing workflow.
+/// Run one request through an internal composition entry backed by a failing workflow.
 fn failing_subject(request: Input) -> Result<Value, Failure> {
-    let mut entry = crate::factory::new(FailingQueryWorkflow);
+    let mut entry = super::composition::build(FailingQueryWorkflow);
     entry.run(request)
 }
 
@@ -202,21 +183,57 @@ fn succeeds() {
 #[test]
 fn refuses() {
     cases::run(CASES, Word::Refuses, subject);
-    assert!(matches!(
-        subject(empty_request()),
-        Err(RunError::EmptyFiles)
-    ));
-    assert!(matches!(
-        subject(blank_path_request()),
-        Err(RunError::BlankPath)
-    ));
+    assert!(
+        matches!(subject(empty_request()), Err(RunError::EmptyFiles)),
+        "empty batch must return RunError::EmptyFiles"
+    );
+    assert!(
+        matches!(subject(blank_path_request()), Err(RunError::BlankPath)),
+        "blank path must return RunError::BlankPath"
+    );
 }
 
 #[test]
 fn fails() {
     cases::run(CASES, Word::Fails, failing_subject);
-    assert!(matches!(
-        failing_subject(valid_request()),
-        Err(RunError::Workflow(_))
-    ));
+    assert!(
+        matches!(failing_subject(valid_request()), Err(RunError::Walk(_))),
+        "failing workflow must return SDK-owned RunError::Walk"
+    );
+}
+
+#[test]
+fn caller_selected_instrumentation_records_sdk_execution_points() {
+    let recorder = Recorder::default();
+    let provider = BoundProvider::new(
+        ProviderName(String::from("measured")),
+        DemoProvider::default(),
+    )
+    .expect("valid provider");
+    let spec = QueryPackSpec {
+        rules: vec![RuleSource {
+            name: String::from("r0"),
+            source: String::from("match nm: ident; emit nm;"),
+        }],
+        settings: Vec::new(),
+    };
+    let compiled = CompiledQuery::compile_with_instruments(provider, &spec, recorder.clone())
+        .expect("compile with recorder");
+    let mut entry = crate::factory::new(
+        compiled,
+        RunConfig::single_worker().with_instruments(recorder.clone()),
+    );
+    let report = entry.run(valid_request()).expect("run succeeds");
+    assert_eq!(report.files.len(), 1_usize);
+
+    let snapshot = recorder.snapshot().expect("snapshot recorded points");
+    let points = &snapshot.threads[&thread::current().id()].points;
+    assert!(
+        points.contains_key("query.run"),
+        "caller-selected Recorder must observe query.run through SDK boundary"
+    );
+    assert!(
+        points.contains_key("engine.execute_and_extract"),
+        "caller-selected Recorder must observe engine.execute_and_extract through SDK boundary"
+    );
 }

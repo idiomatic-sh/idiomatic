@@ -188,6 +188,7 @@ where
                 .collect_words(self.state.symbols, source, spellings, self.state.words)
         } else {
             self.state.words.0.clear();
+            self.state.words.0.shrink_to(1024_usize);
             &[]
         };
         self.state.notes.as_mut().clear();

@@ -52,26 +52,13 @@ match fn: "function-def" | "async-function-def" {
 ];
 emit span(mn, fa) suppress comments("UP047") from "python/ruff/noqa-directives";
 
-match m: module {
-    body: fn: "function-def" | "async-function-def" {
-        not exists contains outside("function-def" | "async-function-def" | "class-def") "type-var" | "type-var-tuple" | "param-spec",
-        name: mn: element identifier,
-        args: fa: arguments {
-            contains arg {
-                annotation: r: name | attribute
-            }
-        }
-    }
-} where r.qualified_name in ["typing.AnyStr", "typing_extensions.AnyStr"];
-emit span(mn, fa) suppress comments("UP047") from "python/ruff/noqa-directives";
-
-match m: module {
-    body: fn: "function-def" | "async-function-def" {
-        not exists contains outside("function-def" | "async-function-def" | "class-def") "type-var" | "type-var-tuple" | "param-spec",
-        name: mn: element identifier,
-        args: fa: arguments {
-            contains arg {
-                annotation: _ { contains r: name | attribute }
+match r: name | attribute {
+    ancestor outside(expr | assign | "ann-assign" | "aug-assign" | return | if | for | "async-for" | while | with | "async-with" | try | "try-star" | raise | assert | delete | yield | "yield-from" | match | "class-def" | "function-def" | "async-function-def") arg {
+        ancestor outside("function-def" | "async-function-def" | "class-def") fa: arguments {
+            parent fn: "function-def" | "async-function-def" {
+                parent module,
+                not exists contains outside("function-def" | "async-function-def" | "class-def") "type-var" | "type-var-tuple" | "param-spec",
+                name: mn: element identifier
             }
         }
     }

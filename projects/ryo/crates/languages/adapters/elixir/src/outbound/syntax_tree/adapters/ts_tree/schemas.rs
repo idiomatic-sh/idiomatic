@@ -5,12 +5,12 @@ use crate::domain::labels::types::Field;
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::types::{self as syntax_types, Kind};
 use crate::domain::tokens::types::Token;
+use rustc_hash::FxHashMap;
 use ryo_language::author::types::ByteSlice;
 use ryo_language::walk::concepts::syntax_stream::schema::RawComment;
 use ryo_language::walk::concepts::syntax_tree::schema::{NodeOperator, OperatorTag};
 use ryo_language::{ByteSpan, FieldCode, Flag, KindBits, Offset};
 use std::borrow::Cow;
-use std::collections::HashMap;
 use strum::IntoEnumIterator as _;
 use tree_sitter::{Language, Node as TsNode, Tree};
 
@@ -57,7 +57,7 @@ enum ExNamedMapping {
 }
 
 /// Map a `tree-sitter-elixir` named symbol spelling to its `Node` variant or trivia `Token`.
-fn map_named_node(name: &str, node_by_kebab: &HashMap<&'static str, Node>) -> ExNamedMapping {
+fn map_named_node(name: &str, node_by_kebab: &FxHashMap<&'static str, Node>) -> ExNamedMapping {
     if name == "comment" {
         return ExNamedMapping::Trivia(Token::Comment);
     }
@@ -209,7 +209,7 @@ fn leaf_token_for_node(node: Node, unknown: KindBits) -> KindBits {
 
 /// Build the O(1) kind and field translation tables once from `tree_sitter_elixir::LANGUAGE`.
 pub(super) fn build_tables(language: &Language) -> ExGrammarTables {
-    let node_by_kebab: HashMap<&'static str, Node> = Node::iter()
+    let node_by_kebab: FxHashMap<&'static str, Node> = Node::iter()
         .map(|node| (<&'static str>::from(node), node))
         .collect();
     let symbol_count = language.node_kind_count();
@@ -369,21 +369,46 @@ pub(super) fn collect_comments(tree: &Tree, source: ExSourceText<'_>) -> Box<[Ra
             });
             continue;
         }
-        let mut cursor = node.walk();
-        if cursor.goto_first_child() {
-            let base = stack.len();
-            loop {
-                stack.push(cursor.node());
-                if !cursor.goto_next_sibling() {
-                    break;
-                }
-            }
-            if let Some(pushed) = stack.get_mut(base..) {
-                pushed.reverse();
-            }
-        }
+        push_all_children(node, &mut stack);
     }
     out.into_boxed_slice()
+}
+
+/// Push all direct children of `node` onto `stack` in reverse order.
+fn push_all_children<'a>(node: TsNode<'a>, stack: &mut Vec<TsNode<'a>>) {
+    let mut cursor = node.walk();
+    if cursor.goto_first_child() {
+        let base = stack.len();
+        loop {
+            stack.push(cursor.node());
+            if !cursor.goto_next_sibling() {
+                break;
+            }
+        }
+        if let Some(pushed) = stack.get_mut(base..) {
+            pushed.reverse();
+        }
+    }
+}
+
+/// Push error-bearing direct children of `node` onto `stack` in reverse order.
+fn push_error_children<'a>(node: TsNode<'a>, stack: &mut Vec<TsNode<'a>>) {
+    let mut cursor = node.walk();
+    if cursor.goto_first_child() {
+        let base = stack.len();
+        loop {
+            let child = cursor.node();
+            if child.has_error() || child.is_error() || child.is_missing() {
+                stack.push(child);
+            }
+            if !cursor.goto_next_sibling() {
+                break;
+            }
+        }
+        if let Some(pushed) = stack.get_mut(base..) {
+            pushed.reverse();
+        }
+    }
 }
 
 /// Collect syntax error spans from a `tree-sitter` tree when `root_node().has_error()`.
@@ -404,21 +429,6 @@ pub(super) fn collect_syntax_errors(tree: &Tree, out: &mut Vec<ByteSpan>) {
         if !node.has_error() {
             continue;
         }
-        let mut cursor = node.walk();
-        if cursor.goto_first_child() {
-            let base = stack.len();
-            loop {
-                let child = cursor.node();
-                if child.has_error() || child.is_error() || child.is_missing() {
-                    stack.push(child);
-                }
-                if !cursor.goto_next_sibling() {
-                    break;
-                }
-            }
-            if let Some(pushed) = stack.get_mut(base..) {
-                pushed.reverse();
-            }
-        }
+        push_error_children(node, &mut stack);
     }
 }

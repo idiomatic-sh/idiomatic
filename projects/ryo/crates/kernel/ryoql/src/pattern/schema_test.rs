@@ -1,7 +1,7 @@
 //! Proof of structural grammar classification helpers in `pattern::schema`.
 use super::schema::{
     AffixKind, BuiltAffixProperty, BuiltClauseExtent, BuiltExtent, BuiltInlineProperty,
-    BuiltOccurrenceTest, BuiltSetProperty, ClauseOutput, ConsumedMark, InlineFactMode, Polarity,
+    BuiltOccurrenceTest, BuiltSetProperty, ClauseOnlyFacts, ClauseOutput, ConsumedMark, Polarity,
     PropertyClass, Punctuation,
 };
 use super::types::{CaptureName, NodeProperty, OccurrenceTest, WordSet, WrittenExtent};
@@ -14,7 +14,7 @@ fn classifies_inline_properties_extents_and_occurrence_modes() {
         WordText::from("source"),
         "=",
         WordText::from("abc"),
-        InlineFactMode::ClauseOnly,
+        ClauseOnlyFacts,
         ByteOffset::from(0),
     ))
     .expect("source equality");
@@ -26,7 +26,7 @@ fn classifies_inline_properties_extents_and_occurrence_modes() {
         WordText::from("op"),
         Polarity::Positive,
         WordSet::Literal(vec![WordText::from("+")]),
-        InlineFactMode::ClauseOnly,
+        ClauseOnlyFacts,
         ByteOffset::from(0),
     ))
     .expect("op in set");

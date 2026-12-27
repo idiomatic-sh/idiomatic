@@ -46,9 +46,9 @@ match "class-def" {
         },
         contains outside("function-def" | "async-function-def" | "class-def" | lambda) d: name | attribute {
             parent element decorator
-        }
+        } where d.qualified_name in ["builtins.staticmethod", "abc.abstractstaticmethod"]
     }
-} where d.qualified_name in ["builtins.staticmethod", "abc.abstractstaticmethod"];
+};
 emit n suppress comments("PYI063") from "python/ruff/noqa-directives";
 
 match "class-def" {

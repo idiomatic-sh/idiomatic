@@ -1,16 +1,104 @@
 //! Node-local pure Haskell language facts (names, numbers, strings, purity, and expression keys).
 
-use super::super::constants::{
-    BIN_LOWER, BIN_UPPER, HEX_LOWER, HEX_UPPER, OCT_LOWER, OCT_UPPER,
-};
+use super::super::constants::{BIN_LOWER, BIN_UPPER, HEX_LOWER, HEX_UPPER, OCT_LOWER, OCT_UPPER};
 use super::super::schemas;
 use super::super::types::{FactMiss, GrammarTables, SourceText};
 use super::expr_key;
 use crate::domain::labels::types::Field;
+use core::fmt::Write as _;
 use ryo_language::connection::errors::WalkError;
 use ryo_language::walk::concepts::syntax_stream::schema::SyntaxValue;
-use ryo_language::{Flag, SyntaxProperty};
+use ryo_language::walk::concepts::syntax_tree_provider::interface::{
+    MultiValuedFields, ProviderCapabilities, RawNameNormalization, SyntaxPropertyMask,
+};
+use ryo_language::{FieldCode, Flag, SyntaxProperty};
 use tree_sitter::Node as TsNode;
+
+/// Immutable capability contract for the Haskell `tree-sitter-haskell` adapter.
+pub(in super::super) fn capabilities() -> ProviderCapabilities {
+    let supported_properties = SyntaxPropertyMask::ALL
+        .without(SyntaxProperty::NumericSuffix)
+        .without(SyntaxProperty::NumericExact)
+        .without(SyntaxProperty::RangeStart)
+        .without(SyntaxProperty::RangeEnd)
+        .without(SyntaxProperty::DecorationTarget)
+        .without(SyntaxProperty::DecorationArguments)
+        .without(SyntaxProperty::DecorationItem)
+        .without(SyntaxProperty::BindingTarget)
+        .without(SyntaxProperty::FlowReachable)
+        .without(SyntaxProperty::FlowImplicitReturn)
+        .without(SyntaxProperty::FlowPath)
+        .without(SyntaxProperty::PatternStatus)
+        .without(SyntaxProperty::PatternFlags)
+        .without(SyntaxProperty::PatternCharacter)
+        .without(SyntaxProperty::PatternClass)
+        .without(SyntaxProperty::PatternReference)
+        .without(SyntaxProperty::PatternSequence)
+        .without(SyntaxProperty::PatternIssue);
+    let mut multi_valued_fields = MultiValuedFields::EMPTY;
+    for field in [
+        Field::Alternative,
+        Field::Constructor,
+        Field::Decl,
+        Field::Declaration,
+        Field::Deriving,
+        Field::Determined,
+        Field::Element,
+        Field::Equation,
+        Field::Export,
+        Field::RecordSlot,
+        Field::Fundep,
+        Field::Guard,
+        Field::Import,
+        Field::Match,
+        Field::Matched,
+        Field::Name,
+        Field::Operator,
+        Field::Qualifier,
+        Field::Qualifiers,
+        Field::Role,
+        Field::Statement,
+        Field::Subfield,
+        Field::Type,
+    ] {
+        multi_valued_fields.insert(FieldCode::from(field));
+    }
+    ProviderCapabilities {
+        supported_properties,
+        token_properties: supported_properties,
+        static_name_raw_bytes: RawNameNormalization::VerbatimOrBackslashEscaped,
+        multi_valued_fields,
+    }
+}
+
+/// Report whether `property` is supported by the Haskell `tree-sitter-haskell` adapter.
+pub(in super::super) const fn is_supported_property(property: SyntaxProperty) -> Flag {
+    if matches!(
+        property,
+        SyntaxProperty::NumericSuffix
+            | SyntaxProperty::NumericExact
+            | SyntaxProperty::RangeStart
+            | SyntaxProperty::RangeEnd
+            | SyntaxProperty::DecorationTarget
+            | SyntaxProperty::DecorationArguments
+            | SyntaxProperty::DecorationItem
+            | SyntaxProperty::BindingTarget
+            | SyntaxProperty::FlowReachable
+            | SyntaxProperty::FlowImplicitReturn
+            | SyntaxProperty::FlowPath
+            | SyntaxProperty::PatternStatus
+            | SyntaxProperty::PatternFlags
+            | SyntaxProperty::PatternCharacter
+            | SyntaxProperty::PatternClass
+            | SyntaxProperty::PatternReference
+            | SyntaxProperty::PatternSequence
+            | SyntaxProperty::PatternIssue
+    ) {
+        Flag::Lowered
+    } else {
+        Flag::Raised
+    }
+}
 
 /// Resolve a node-local pure Haskell language fact directly from `TsNode`.
 pub(in super::super) fn node_fact(
@@ -84,12 +172,12 @@ fn pragma_head(raw: &str) -> &str {
     inner.split_whitespace().next().unwrap_or_default()
 }
 
-/// Static identifier name carried directly by a Haskell AST production.
-fn static_name(
-    node: TsNode<'_>,
-    source: SourceText<'_>,
+/// Static identifier name borrowed directly from Haskell source text.
+pub(in super::super) fn static_name_str<'ast>(
+    node: TsNode<'ast>,
+    source: SourceText<'ast>,
     tables: &GrammarTables,
-) -> Result<SyntaxValue, FactMiss> {
+) -> Result<&'ast str, FactMiss> {
     let text = match node.kind() {
         "variable"
         | "constructor"
@@ -109,8 +197,17 @@ fn static_name(
                 .ok_or(FactMiss::Inapplicable)?;
             schemas::node_text(id_node, source)
         }
-        "function" | "bind" | "signature" | "data_type" | "newtype" | "type_synomym"
-        | "type_synonym" | "class" | "instance" | "data_constructor" | "newtype_constructor"
+        "function"
+        | "bind"
+        | "signature"
+        | "data_type"
+        | "newtype"
+        | "type_synomym"
+        | "type_synonym"
+        | "class"
+        | "instance"
+        | "data_constructor"
+        | "newtype_constructor"
         | "field" => {
             let name_field = schemas::ts_field_id_for(tables, Field::Name);
             let name_node = node
@@ -131,7 +228,42 @@ fn static_name(
     if text.is_empty() {
         return Err(FactMiss::Inapplicable);
     }
-    Ok(SyntaxValue::Text(text.into()))
+    Ok(text)
+}
+
+/// Raw string or character literal slice borrowed directly from Haskell source text.
+pub(in super::super) fn string_raw_str<'ast>(
+    node: TsNode<'ast>,
+    source: SourceText<'ast>,
+) -> Result<&'ast str, FactMiss> {
+    let inner = unwrap_literal(node);
+    if !matches!(inner.kind(), "string" | "char") {
+        return Err(FactMiss::Inapplicable);
+    }
+    Ok(schemas::node_text(inner, source))
+}
+
+/// Numeric digits slice borrowed directly from Haskell source text.
+pub(in super::super) fn numeric_digits_str<'ast>(
+    node: TsNode<'ast>,
+    source: SourceText<'ast>,
+) -> Result<&'ast str, FactMiss> {
+    let inner = unwrap_literal(node);
+    if !matches!(inner.kind(), "integer" | "float") {
+        return Err(FactMiss::Inapplicable);
+    }
+    Ok(schemas::node_text(inner, source))
+}
+
+/// Static identifier name carried directly by a Haskell AST production.
+fn static_name(
+    node: TsNode<'_>,
+    source: SourceText<'_>,
+    tables: &GrammarTables,
+) -> Result<SyntaxValue, FactMiss> {
+    Ok(SyntaxValue::Text(
+        static_name_str(node, source, tables)?.into(),
+    ))
 }
 
 /// Decode a Haskell quoted string or character literal.
@@ -226,29 +358,56 @@ fn parse_haskell_int(raw: &str) -> Result<(u32, u128), FactMiss> {
     Ok((radix, val))
 }
 
+/// Sign of a Haskell numeric literal or unary negation expression.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum NumSign {
+    /// Positive or zero.
+    NonNegative,
+    /// Negated.
+    Negative,
+}
+
+impl NumSign {
+    /// Flip `NonNegative <-> Negative`.
+    const fn toggle(self) -> Self {
+        match self {
+            Self::NonNegative => Self::Negative,
+            Self::Negative => Self::NonNegative,
+        }
+    }
+}
+
 /// Encode an integer magnitude with sign into a lexicographically sortable key.
-fn encode_int_order(magnitude: u128, neg: Flag) -> SyntaxValue {
-    let (tag, bits) = if neg == Flag::Raised && magnitude > 0_u128 {
+fn encode_int_order(magnitude: u128, sign: NumSign) -> Result<SyntaxValue, FactMiss> {
+    let (tag, bits) = if sign == NumSign::Negative && magnitude > 0_u128 {
         ('0', !magnitude)
     } else {
         ('1', magnitude)
     };
-    SyntaxValue::Text(format!("i{tag}{bits:032x}").into())
+    let mut key = String::with_capacity(34_usize);
+    if write!(key, "i{tag}{bits:032x}").is_err() {
+        return Err(FactMiss::Overflow);
+    }
+    Ok(SyntaxValue::Text(key.into()))
 }
 
 /// Encode an `f64` with sign into a lexicographically sortable key.
-fn encode_float_order(val: f64, neg: Flag) -> Result<SyntaxValue, FactMiss> {
+fn encode_float_order(val: f64, sign: NumSign) -> Result<SyntaxValue, FactMiss> {
     if val.is_nan() {
         return Err(FactMiss::Inapplicable);
     }
-    let signed = if neg == Flag::Raised { -val } else { val };
+    let signed = if sign == NumSign::Negative { -val } else { val };
     let bits = signed.to_bits();
     let ordered = if (bits & (1_u64 << 63_u32)) != 0_u64 {
         !bits
     } else {
         bits ^ (1_u64 << 63_u32)
     };
-    Ok(SyntaxValue::Text(format!("f{ordered:016x}").into()))
+    let mut key = String::with_capacity(17_usize);
+    if write!(key, "f{ordered:016x}").is_err() {
+        return Err(FactMiss::Overflow);
+    }
+    Ok(SyntaxValue::Text(key.into()))
 }
 
 /// Compute `SyntaxProperty::NumericOrder` on integers, floats, and unary negations.
@@ -257,17 +416,13 @@ fn numeric_order(
     source: SourceText<'_>,
     tables: &GrammarTables,
 ) -> Result<SyntaxValue, FactMiss> {
-    let mut neg = Flag::Lowered;
+    let mut sign = NumSign::NonNegative;
     let expr_id = schemas::ts_field_id_for(tables, Field::Expression);
     let num_id = schemas::ts_field_id_for(tables, Field::Number);
     loop {
         match node.kind() {
             "negation" => {
-                neg = if neg == Flag::Raised {
-                    Flag::Lowered
-                } else {
-                    Flag::Raised
-                };
+                sign = sign.toggle();
                 if let Some(child) = node
                     .child_by_field_id(num_id)
                     .or_else(|| node.child_by_field_id(expr_id))
@@ -293,7 +448,7 @@ fn numeric_order(
             }
             "integer" => {
                 let (_, val) = parse_haskell_int(schemas::node_text(node, source))?;
-                return Ok(encode_int_order(val, neg));
+                return encode_int_order(val, sign);
             }
             "float" => {
                 let clean: String = schemas::node_text(node, source)
@@ -303,7 +458,7 @@ fn numeric_order(
                 let Ok(parsed) = clean.parse::<f64>() else {
                     return Err(FactMiss::Inapplicable);
                 };
-                return encode_float_order(parsed, neg);
+                return encode_float_order(parsed, sign);
             }
             _ => return Err(FactMiss::Inapplicable),
         }

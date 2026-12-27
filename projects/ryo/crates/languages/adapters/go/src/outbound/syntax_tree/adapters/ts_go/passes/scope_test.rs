@@ -1,0 +1,566 @@
+//! Regression proofs for unified Go scope semantics, import identity, and linear spec-list indexing.
+
+use super::super::super::factory as ts_go_factory;
+use super::super::super::schemas;
+use super::super::super::types::{QualifiedParts, QualifiedQuery, SourceText};
+use super::super::qualified;
+use crate::domain::nodes::types::Node;
+use crate::domain::syntax::types::{self as syntax_types, Kind};
+use crate::fixtures::contract::QuietKit;
+use crate::outbound::syntax_tree::interface::SyntaxTreeOutboundPort;
+use core::fmt::Write as _;
+use ryo_language::author::types::ByteSlice;
+use ryo_language::connection::errors::WalkError;
+use ryo_language::walk::concepts::lexical_scope::factory as lexical_scope_factory;
+use ryo_language::walk::concepts::syntax_stream::schema::{BindingAccess, SyntaxValue};
+use ryo_language::walk::concepts::syntax_tree::interface::SyntaxTreeServicePort;
+use ryo_language::walk::concepts::syntax_tree::schema::{FactBytesMatch, NodeLookup, SemanticEdge};
+use ryo_language::walk::concepts::syntax_tree_provider::interface::SyntaxTreeSessionServicePort as _;
+use ryo_language::walk::concepts::tree_consumer::interface::{
+    TreeConsumerServicePort, TreeWalkServicePort,
+};
+use ryo_language::{ByteSpan, KindBits, NameText, SyntaxAcceptance, SyntaxProperty};
+use tree_sitter::Parser;
+
+/// Observed Go AST node facts captured for assertions in scope regression tests.
+#[derive(Debug)]
+struct ObservedNode {
+    kind: KindBits,
+    span: ByteSpan,
+    static_name: Option<String>,
+    qualified_name: Option<String>,
+    access: Option<BindingAccess>,
+    reads: Option<i64>,
+    writes: Option<i64>,
+    decl_kind: Option<KindBits>,
+    shadowed_kind: Option<KindBits>,
+}
+
+#[derive(Default)]
+struct ScopeAuditConsumer {
+    nodes: Vec<ObservedNode>,
+}
+
+struct ScopeAuditWalk<'a, T>(&'a mut ScopeAuditConsumer, &'a T);
+
+impl<'a, T> From<(&'a mut ScopeAuditConsumer, &'a T)> for ScopeAuditWalk<'a, T> {
+    fn from((consumer, tree): (&'a mut ScopeAuditConsumer, &'a T)) -> Self {
+        Self(consumer, tree)
+    }
+}
+
+impl TreeConsumerServicePort for ScopeAuditConsumer {
+    fn finish_unreported(&mut self) {}
+    fn syntax_diagnostic(&mut self, _span: ByteSpan) {}
+    type Walk<'a, T: SyntaxTreeServicePort + 'a>
+        = ScopeAuditWalk<'a, T>
+    where
+        Self: 'a;
+}
+
+fn read_text_fact<T>(
+    tree: &T,
+    node: T::Node,
+    property: SyntaxProperty,
+) -> Result<Option<String>, WalkError>
+where
+    T: SyntaxTreeServicePort,
+{
+    match tree.fact(node, property)? {
+        SyntaxValue::Text(text) => Ok(Some(text.to_string())),
+        SyntaxValue::Absent => Ok(None),
+        SyntaxValue::Number(_)
+        | SyntaxValue::PatternStatus(_)
+        | SyntaxValue::BindingState(_)
+        | SyntaxValue::BindingAccess(_)
+        | SyntaxValue::Expression(_)
+        | SyntaxValue::FloatOrder { .. }
+        | SyntaxValue::Items(_) => panic!("unexpected text fact variant"),
+    }
+}
+
+fn read_number_fact<T>(
+    tree: &T,
+    node: T::Node,
+    property: SyntaxProperty,
+) -> Result<Option<i64>, WalkError>
+where
+    T: SyntaxTreeServicePort,
+{
+    match tree.fact(node, property)? {
+        SyntaxValue::Number(val) => Ok(Some(i64::from(val))),
+        SyntaxValue::Absent => Ok(None),
+        SyntaxValue::Text(_)
+        | SyntaxValue::PatternStatus(_)
+        | SyntaxValue::BindingState(_)
+        | SyntaxValue::BindingAccess(_)
+        | SyntaxValue::Expression(_)
+        | SyntaxValue::FloatOrder { .. }
+        | SyntaxValue::Items(_) => panic!("unexpected numeric fact variant"),
+    }
+}
+
+fn observe_node<T>(
+    tree: &T,
+    node: T::Node,
+    kind: KindBits,
+    span: ByteSpan,
+    ancestors: &mut Vec<T::Node>,
+) -> Result<ObservedNode, WalkError>
+where
+    T: SyntaxTreeServicePort,
+{
+    let static_name = read_text_fact(tree, node, SyntaxProperty::StaticName)?;
+    let qualified_name = read_text_fact(tree, node, SyntaxProperty::QualifiedName)?;
+    let access = match tree.fact(node, SyntaxProperty::BindingAccess)? {
+        SyntaxValue::BindingAccess(acc) => Some(acc),
+        SyntaxValue::Absent => None,
+        SyntaxValue::Text(_)
+        | SyntaxValue::Number(_)
+        | SyntaxValue::PatternStatus(_)
+        | SyntaxValue::BindingState(_)
+        | SyntaxValue::Expression(_)
+        | SyntaxValue::FloatOrder { .. }
+        | SyntaxValue::Items(_) => panic!("unexpected BindingAccess variant"),
+    };
+    let reads = read_number_fact(tree, node, SyntaxProperty::BindingReads)?;
+    let writes = read_number_fact(tree, node, SyntaxProperty::BindingWrites)?;
+    ancestors.clear();
+    let decl_kind = match tree.semantic_edge(node, SemanticEdge::Declaration) {
+        NodeLookup::Found(target) => Some(tree.node_kind(target)),
+        NodeLookup::Absent => None,
+    };
+    ancestors.clear();
+    let shadowed_kind = match tree.semantic_edge(node, SemanticEdge::Shadowed) {
+        NodeLookup::Found(target) => Some(tree.node_kind(target)),
+        NodeLookup::Absent => None,
+    };
+    Ok(ObservedNode {
+        kind,
+        span,
+        static_name,
+        qualified_name,
+        access,
+        reads,
+        writes,
+        decl_kind,
+        shadowed_kind,
+    })
+}
+
+impl<T: SyntaxTreeServicePort> TreeWalkServicePort for ScopeAuditWalk<'_, T> {
+    fn run(&mut self) -> Result<(), WalkError> {
+        let ident_kind = syntax_types::kind_bits(Kind::Node(Node::Identifier));
+        let type_ident_kind = syntax_types::kind_bits(Kind::Node(Node::TypeIdentifier));
+        let pkg_ident_kind = syntax_types::kind_bits(Kind::Node(Node::PackageIdentifier));
+        let selector_kind = syntax_types::kind_bits(Kind::Node(Node::SelectorExpression));
+        let qual_type_kind = syntax_types::kind_bits(Kind::Node(Node::QualifiedType));
+
+        let mut stack = vec![self.1.root()];
+        let mut children = Vec::new();
+        let mut ancestors = Vec::new();
+        while let Some(node) = stack.pop() {
+            let facts = self.1.node(node);
+            if facts.kind == ident_kind
+                || facts.kind == type_ident_kind
+                || facts.kind == pkg_ident_kind
+                || facts.kind == selector_kind
+                || facts.kind == qual_type_kind
+            {
+                self.0.nodes.push(observe_node(
+                    self.1,
+                    node,
+                    facts.kind,
+                    facts.span,
+                    &mut ancestors,
+                )?);
+            }
+            children.clear();
+            self.1.children(node, &mut children);
+            for child in children.iter().rev().copied() {
+                stack.push(child);
+            }
+        }
+        Ok(())
+    }
+}
+
+fn audit_go(source: &str) -> Vec<ObservedNode> {
+    let adapter = ts_go_factory::new(QuietKit, |kit: QuietKit, root_span: ByteSpan| {
+        lexical_scope_factory::new(kit, root_span)
+    });
+    let mut storage = adapter.storage();
+    let mut consumer = ScopeAuditConsumer::default();
+    let status = open_go(&adapter, &mut consumer, &mut storage, source.as_bytes());
+    assert_eq!(status, Ok(SyntaxAcceptance::Accepted));
+    consumer.nodes
+}
+
+fn open_go<P, C>(
+    adapter: &P,
+    consumer: &mut C,
+    storage: &mut P::Storage,
+    source: &[u8],
+) -> Result<SyntaxAcceptance, WalkError>
+where
+    P: SyntaxTreeOutboundPort,
+    C: TreeConsumerServicePort,
+{
+    let mut session = P::Session::from((adapter, consumer, storage));
+    session.open_tree(NameText::from("scope.go"), ByteSlice::from(source))
+}
+
+#[test]
+fn parameter_names_do_not_shadow_imports_inside_parameter_or_result_lists() {
+    let src = concat!(
+        "package p\n\n",
+        "import \"time\"\n\n",
+        "func f(time int, t time.Time) (r time.Time) {\n",
+        "    _ = time.Now()\n",
+        "    return r\n",
+        "}\n",
+    );
+    let nodes = audit_go(src);
+    let qual_type_kind = syntax_types::kind_bits(Kind::Node(Node::QualifiedType));
+    let selector_kind = syntax_types::kind_bits(Kind::Node(Node::SelectorExpression));
+    let pkg_ident_kind = syntax_types::kind_bits(Kind::Node(Node::PackageIdentifier));
+    let ident_kind = syntax_types::kind_bits(Kind::Node(Node::Identifier));
+    let import_spec_kind = syntax_types::kind_bits(Kind::Node(Node::ImportSpec));
+    let param_decl_kind = syntax_types::kind_bits(Kind::Node(Node::ParameterDeclaration));
+
+    // Both `t time.Time` and `(r time.Time)` resolve to package `time`.
+    let qual_types: Vec<&ObservedNode> = nodes
+        .iter()
+        .filter(|item| item.kind == qual_type_kind)
+        .collect();
+    assert_eq!(qual_types.len(), 2_usize);
+    for qtype in qual_types {
+        assert_eq!(qtype.qualified_name.as_deref(), Some("time.Time"));
+    }
+
+    // Both `time` package identifiers in the signature bind to `import "time"`, not parameter `time`.
+    let pkg_refs: Vec<&ObservedNode> = nodes
+        .iter()
+        .filter(|item| item.kind == pkg_ident_kind && item.static_name.as_deref() == Some("time"))
+        .collect();
+    assert_eq!(pkg_refs.len(), 2_usize);
+    for pkg_ref in pkg_refs {
+        assert_eq!(pkg_ref.access, Some(BindingAccess::Read));
+        assert_eq!(pkg_ref.decl_kind, Some(import_spec_kind));
+    }
+
+    // Inside the function body, `time.Now()` IS shadowed by parameter `time`.
+    let body_selector = nodes
+        .iter()
+        .find(|item| item.kind == selector_kind)
+        .expect("time.Now selector present");
+    assert_eq!(body_selector.qualified_name, None);
+
+    let body_time_pos = src.find("time.Now").expect("body time.Now offset");
+    let body_time = nodes
+        .iter()
+        .find(|item| {
+            item.kind == ident_kind
+                && usize::try_from(u32::from(item.span.start)) == Ok(body_time_pos)
+        })
+        .expect("body time identifier present");
+    assert_eq!(body_time.access, Some(BindingAccess::Read));
+    assert_eq!(body_time.decl_kind, Some(param_decl_kind));
+}
+
+#[test]
+fn function_body_shares_parameter_scope_for_short_var_reassignment() {
+    let src = concat!(
+        "package p\n\n",
+        "func f(x int) {\n",
+        "    x, y := 1, 2\n",
+        "    _, _ = x, y\n",
+        "    {\n",
+        "        x, z := 3, 4\n",
+        "        _, _ = x, z\n",
+        "    }\n",
+        "}\n",
+    );
+    let nodes = audit_go(src);
+    let ident_kind = syntax_types::kind_bits(Kind::Node(Node::Identifier));
+    let param_decl_kind = syntax_types::kind_bits(Kind::Node(Node::ParameterDeclaration));
+    let short_var_kind = syntax_types::kind_bits(Kind::Node(Node::ShortVarDeclaration));
+
+    // Parameter `x` is reassigned once (`x, y := 1, 2`) and read once (`_, _ = x, y`).
+    let param_x_pos = src.find("x int").expect("param x offset");
+    let param_x = nodes
+        .iter()
+        .find(|item| {
+            item.kind == ident_kind
+                && usize::try_from(u32::from(item.span.start)) == Ok(param_x_pos)
+        })
+        .expect("param x present");
+    assert_eq!(param_x.access, Some(BindingAccess::Declaration));
+    assert_eq!(param_x.writes, Some(1_i64));
+    assert_eq!(param_x.reads, Some(1_i64));
+
+    // `x` in `x, y := 1, 2` is a Write to parameter `x`, NOT a new declaration.
+    let reassign_x_pos = src.find("x, y := 1, 2").expect("short var offset");
+    let reassign_x = nodes
+        .iter()
+        .find(|item| {
+            item.kind == ident_kind
+                && usize::try_from(u32::from(item.span.start)) == Ok(reassign_x_pos)
+        })
+        .expect("short-var x present");
+    assert_eq!(reassign_x.access, Some(BindingAccess::Write));
+    assert_eq!(reassign_x.decl_kind, Some(param_decl_kind));
+
+    // `y` in `x, y := 1, 2` IS a newly declared variable.
+    let decl_y_pos = reassign_x_pos + 3_usize;
+    let decl_y = nodes
+        .iter()
+        .find(|item| {
+            item.kind == ident_kind && usize::try_from(u32::from(item.span.start)) == Ok(decl_y_pos)
+        })
+        .expect("short-var y present");
+    assert_eq!(decl_y.access, Some(BindingAccess::Declaration));
+    assert_eq!(decl_y.reads, Some(1_i64));
+
+    // In the inner block `{ x, z := 3, 4; ... }`, `x` DOES open a new shadowing declaration.
+    let inner_x_pos = src.find("x, z := 3, 4").expect("inner block offset");
+    let inner_x = nodes
+        .iter()
+        .find(|item| {
+            item.kind == ident_kind
+                && usize::try_from(u32::from(item.span.start)) == Ok(inner_x_pos)
+        })
+        .expect("inner x present");
+    assert_eq!(inner_x.access, Some(BindingAccess::Declaration));
+    assert_eq!(inner_x.shadowed_kind, Some(param_decl_kind));
+
+    // Inner read of `x` resolves to the inner short-var declaration, not the parameter.
+    let inner_read_x_pos = src.find("_, _ = x, z").expect("inner read offset") + 7_usize;
+    let inner_read_x = nodes
+        .iter()
+        .find(|item| {
+            item.kind == ident_kind
+                && usize::try_from(u32::from(item.span.start)) == Ok(inner_read_x_pos)
+        })
+        .expect("inner read x present");
+    assert_eq!(inner_read_x.access, Some(BindingAccess::Read));
+    assert_eq!(inner_read_x.decl_kind, Some(short_var_kind));
+}
+
+#[test]
+fn versioned_and_aliased_imports_agree_between_qualified_and_bindings() {
+    let src = concat!(
+        "package p\n\n",
+        "import (\n",
+        "    \"example.com/foo/v2\"\n",
+        "    \"k8s.io/api/core/v1\"\n",
+        "    alias \"example.com/bar/v10\"\n",
+        ")\n\n",
+        "func f() {\n",
+        "    _ = foo.Run()\n",
+        "    _ = v1.Pod()\n",
+        "    _ = alias.Call()\n",
+        "}\n",
+    );
+    let nodes = audit_go(src);
+    let selector_kind = syntax_types::kind_bits(Kind::Node(Node::SelectorExpression));
+    let ident_kind = syntax_types::kind_bits(Kind::Node(Node::Identifier));
+    let import_spec_kind = syntax_types::kind_bits(Kind::Node(Node::ImportSpec));
+
+    let qualified_names: Vec<&str> = nodes
+        .iter()
+        .filter(|item| item.kind == selector_kind)
+        .filter_map(|item| item.qualified_name.as_deref())
+        .collect();
+    assert_eq!(
+        qualified_names,
+        vec![
+            "example.com/foo/v2.Run",
+            "k8s.io/api/core/v1.Pod",
+            "example.com/bar/v10.Call",
+        ]
+    );
+
+    for name in ["foo", "v1", "alias"] {
+        let ident = nodes
+            .iter()
+            .find(|item| {
+                item.kind == ident_kind
+                    && item.static_name.as_deref() == Some(name)
+                    && item.access == Some(BindingAccess::Read)
+            })
+            .unwrap_or_else(|| panic!("expected binding read for imported package {name}"));
+        assert_eq!(
+            ident.decl_kind,
+            Some(import_spec_kind),
+            "package {name} must resolve to its ImportSpec in bindings pass"
+        );
+    }
+}
+
+/// Build a grouped `var (...)` declaration inside a function with `count` specs and mid-group shadowing.
+fn measure_grouped_var_scans(count: usize) -> (usize, usize, usize) {
+    let mid = count / 2_usize;
+    let mut src = String::with_capacity(count * 24_usize + 128_usize);
+    src.push_str("package p\n\nimport \"example.com/pkg\"\n\nfunc f() {\n    var (\n");
+    for idx in 0_usize..count {
+        if idx == mid {
+            src.push_str("        pkg = pkg.F()\n");
+        } else {
+            writeln!(src, "        a{idx} = pkg.F()").expect("write var spec");
+        }
+    }
+    src.push_str("    )\n    _ = pkg\n}\n");
+
+    let tables = schemas::build_tables();
+    let mut parser = Parser::new();
+    parser
+        .set_language(&schemas::go_language())
+        .expect("go grammar");
+    let tree = parser.parse(&src, None).expect("parse grouped var");
+    let root = tree.root_node();
+    assert!(!root.has_error());
+
+    let state = qualified::collect_file_imports(root, SourceText(&src), &tables);
+    let mut cursor = root.walk();
+    let mut stack = vec![root];
+    let mut resolved_count = 0_usize;
+    let mut shadowed_count = 0_usize;
+    while let Some(node) = stack.pop() {
+        if let QualifiedParts::Parts { pkg, member } =
+            qualified::extract_parts(node, SourceText(&src), &tables)
+        {
+            match qualified::with_qualified_bytes(
+                &state,
+                QualifiedQuery {
+                    root,
+                    node,
+                    pkg,
+                    member,
+                    source: SourceText(&src),
+                    tables: &tables,
+                },
+                &mut cursor,
+                |bytes| bytes == b"example.com/pkg.F",
+            ) {
+                FactBytesMatch::Found(matched) => {
+                    assert!(matched, "expected example.com/pkg.F");
+                    resolved_count += 1_usize;
+                }
+                FactBytesMatch::Absent => {
+                    shadowed_count += 1_usize;
+                }
+            }
+        }
+        let mut child_cursor = node.walk();
+        let children: Vec<_> = node.named_children(&mut child_cursor).collect();
+        for child in children.into_iter().rev() {
+            stack.push(child);
+        }
+    }
+    (state.scanned_items.get(), resolved_count, shadowed_count)
+}
+
+#[test]
+fn grouped_var_spec_qualification_scales_linearly_not_quadratically() {
+    let (scans_64, resolved_64, shadowed_64) = measure_grouped_var_scans(64_usize);
+    // Specs 0..=32 (including `pkg = pkg.F()`'s own RHS!) resolve; specs 33..64 are shadowed.
+    assert_eq!(resolved_64, 33_usize);
+    assert_eq!(shadowed_64, 31_usize);
+    assert!(
+        scans_64 <= 128_usize,
+        "expected O(N) scans for 64 specs, got {scans_64}"
+    );
+
+    let (scans_256, resolved_256, shadowed_256) = measure_grouped_var_scans(256_usize);
+    assert_eq!(resolved_256, 129_usize);
+    assert_eq!(shadowed_256, 127_usize);
+    assert!(
+        scans_256 <= 512_usize,
+        "expected O(N) scans for 256 specs, got {scans_256}"
+    );
+    assert!(
+        scans_256 <= scans_64 * 5_usize,
+        "4x larger var group must scale linearly: 64 -> {scans_64}, 256 -> {scans_256}"
+    );
+}
+
+#[test]
+fn local_recursive_type_spec_is_visible_inside_its_own_body_and_shadows_import() {
+    let src = concat!(
+        "package p\n\n",
+        "import T \"example.com/pkg\"\n\n",
+        "func f() {\n",
+        "    type (\n",
+        "        before T.Item\n",
+        "        T struct {\n",
+        "            next *T\n",
+        "            shadowed T.Item\n",
+        "        }\n",
+        "    )\n",
+        "    var _ T\n",
+        "    var _ before\n",
+        "}\n",
+    );
+    let nodes = audit_go(src);
+    let type_ident_kind = syntax_types::kind_bits(Kind::Node(Node::TypeIdentifier));
+    let type_spec_kind = syntax_types::kind_bits(Kind::Node(Node::TypeSpec));
+    let qual_type_kind = syntax_types::kind_bits(Kind::Node(Node::QualifiedType));
+
+    // Local `type T` declaration has 2 type uses (`*T` inside its own body + `var _ T`)
+    // plus 1 read from the shadowed `T.Item` inside its own body.
+    let decl_t_pos = src.find("T struct").expect("type T decl offset");
+    let decl_t = nodes
+        .iter()
+        .find(|item| {
+            item.kind == type_ident_kind
+                && usize::try_from(u32::from(item.span.start)) == Ok(decl_t_pos)
+        })
+        .expect("local type T declaration present");
+    assert_eq!(decl_t.access, Some(BindingAccess::Declaration));
+    assert!(
+        decl_t.reads.unwrap_or(0_i64) >= 2_i64,
+        "recursive local type T must count self-reference *T and var _ T"
+    );
+
+    // Recursive `*T` inside `type T struct { next *T }` resolves to local `TypeSpec`, not import `T`.
+    let self_t_pos = src.find("*T").expect("recursive *T offset") + 1_usize;
+    let self_t = nodes
+        .iter()
+        .find(|item| {
+            item.kind == type_ident_kind
+                && usize::try_from(u32::from(item.span.start)) == Ok(self_t_pos)
+        })
+        .expect("recursive *T type identifier present");
+    assert_eq!(self_t.access, Some(BindingAccess::Type));
+    assert_eq!(self_t.decl_kind, Some(type_spec_kind));
+
+    // Following `var _ T` also resolves to local `TypeSpec`.
+    let var_t_pos = src.find("var _ T").expect("var _ T offset") + 6_usize;
+    let var_t = nodes
+        .iter()
+        .find(|item| {
+            item.kind == type_ident_kind
+                && usize::try_from(u32::from(item.span.start)) == Ok(var_t_pos)
+        })
+        .expect("var _ T type identifier present");
+    assert_eq!(var_t.access, Some(BindingAccess::Type));
+    assert_eq!(var_t.decl_kind, Some(type_spec_kind));
+
+    // Earlier sibling `before T.Item` resolves to imported package `example.com/pkg.Item`,
+    // whereas `shadowed T.Item` inside `T`'s own body is shadowed by local `type T`.
+    let qual_types: Vec<&ObservedNode> = nodes
+        .iter()
+        .filter(|item| item.kind == qual_type_kind)
+        .collect();
+    assert_eq!(qual_types.len(), 2_usize);
+    assert_eq!(
+        qual_types[0].qualified_name.as_deref(),
+        Some("example.com/pkg.Item"),
+        "spec preceding `type T` must still see imported package T"
+    );
+    assert_eq!(
+        qual_types[1].qualified_name, None,
+        "local `type T` must shadow imported package T inside its own body"
+    );
+}

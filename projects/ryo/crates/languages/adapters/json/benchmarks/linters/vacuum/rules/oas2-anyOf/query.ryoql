@@ -1,7 +1,9 @@
-match m: member {
-    name: k: string,
-    ancestor root_obj: object {
-        has sw: member where sw.static_name = "swagger"
-    } where root_obj.qualified_name = ""
-} where m.static_name = "anyOf";
+match "json-text" {
+    has object {
+        exists has sw: member where sw.static_name = "swagger",
+        contains m: member {
+            name: k: string
+        } where m.static_name = "anyOf"
+    }
+};
 emit k;

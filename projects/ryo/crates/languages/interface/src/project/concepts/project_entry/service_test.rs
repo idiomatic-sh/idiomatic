@@ -1,5 +1,7 @@
 //! Tests for project entry collection, `absent`, `reads_manifests`, and the `reads!` macro.
-use super::interface::{CollectServicePort as _, EntryWriter, ProjectEntryServicePort};
+use super::interface::{
+    CollectServicePort as _, EntryWriter, ManifestModel, ProjectEntryServicePort,
+};
 use crate::author::concepts::builders::interface::BuildersServicePort as _;
 use crate::author::concepts::element_reads;
 use crate::author::concepts::element_reads::types::Elements;
@@ -45,7 +47,7 @@ struct MemberEntries(Vec<MemberEntry>);
 
 crate::reads! {
     FilteredMembers => WorkspaceMember, manifests(MemberEntries) |input, _symbols|
-    model entries: &[MemberEntry] = (Some(input.derived.0.as_slice())) {
+    model entries: &[MemberEntry] = (ManifestModel::Present(input.derived.0.as_slice())) {
         each (entries.iter()) as entry {
             require entry.include;
             row {
@@ -66,8 +68,8 @@ fn reads_macro_filters_rows_and_emits_partials() {
     };
     let root = RootPath::from("/repo".to_owned());
     let search_scope = ProjectSearchScope::Undeclared;
-    let given_inventory = GivenProjectInventory::default();
-    let observed_entries = ObservedEntries::default();
+    let given_inventory = GivenProjectInventory::empty();
+    let observed_entries = ObservedEntries::empty();
     let request = ProjectRequest {
         root: &root,
         repository: Repository::Given,
@@ -95,8 +97,8 @@ fn reads_macro_filters_rows_and_emits_partials() {
         request: &request,
         derived: &derived,
     };
-    let mut symbols = Symbols::default();
-    let mut actual = ProjectFileRows::default();
+    let mut symbols = Symbols::empty();
+    let mut actual = ProjectFileRows::empty();
     let ManifestReader::Declared { read, .. } = reader;
     read(
         &crate::connection::concepts::manifest::factory::new(Off, author_fixture::table()),
@@ -105,7 +107,7 @@ fn reads_macro_filters_rows_and_emits_partials() {
         ManifestSink::from(&mut actual),
     );
 
-    let mut expected = ProjectFileRows::default();
+    let mut expected = ProjectFileRows::empty();
     expected.write(WorkspaceMemberRow {
         workspace: FileId::from(1_u32),
         package: FileId::from(3_u32),
@@ -130,7 +132,7 @@ struct StreamCounter(AtomicUsize);
 
 crate::reads! {
     StreamingMembers => WorkspaceMember, manifests(StreamCounter) |input, _symbols|
-    model delivered: &AtomicUsize = (Some(&input.derived.0)) {
+    model delivered: &AtomicUsize = (ManifestModel::Present(&input.derived.0)) {
         row { workspace: value(FileId::from(1_u32)), package: value(FileId::from(2_u32)), }
         require delivered.load(Ordering::Relaxed) == 1;
         partial "incomplete" => Missing::Any;
@@ -168,8 +170,8 @@ fn reader_delivers_each_write_to_a_borrowed_sink_before_continuing() {
             root: &RootPath::from("/repo".to_owned()),
             repository: Repository::Given,
             search_scope: &ProjectSearchScope::Undeclared,
-            given_inventory: &GivenProjectInventory::default(),
-            observed_entries: &ObservedEntries::default(),
+            given_inventory: &GivenProjectInventory::empty(),
+            observed_entries: &ObservedEntries::empty(),
             manifests: &[],
             files: &[],
             notes: &[],
@@ -181,7 +183,7 @@ fn reader_delivers_each_write_to_a_borrowed_sink_before_continuing() {
     read(
         &crate::connection::concepts::manifest::factory::new(Off, author_fixture::table()),
         &input,
-        &mut Symbols::default(),
+        &mut Symbols::empty(),
         ManifestSink::from(&mut BorrowedSink(&delivered.0)),
     );
     assert_eq!(delivered.0.load(Ordering::Relaxed), 3);
@@ -228,7 +230,7 @@ fn build_model_with_symbols(
 
 crate::reads! {
     SymbolModelItem => WorkspaceMember, manifests((FileId, FileId)) |input, symbols, _, worker|
-    model built: InternedModel = (Some(build_model_with_symbols(input, worker.intern(symbols, NameText::from("model-symbol"))))) {
+    model built: InternedModel = (ManifestModel::Present(build_model_with_symbols(input, worker.intern(symbols, NameText::from("model-symbol"))))) {
         require built.interned != Symbol::NO_SYMBOL;
         row {
             workspace: value(built.workspace),
@@ -248,8 +250,8 @@ fn reads_macro_binds_symbols_in_model_expr_and_avoids_method_name_clash() {
     };
     let root = RootPath::from("/repo".to_owned());
     let search_scope = ProjectSearchScope::Undeclared;
-    let given_inventory = GivenProjectInventory::default();
-    let observed_entries = ObservedEntries::default();
+    let given_inventory = GivenProjectInventory::empty();
+    let observed_entries = ObservedEntries::empty();
     let request = ProjectRequest {
         root: &root,
         repository: Repository::Given,
@@ -266,8 +268,8 @@ fn reads_macro_binds_symbols_in_model_expr_and_avoids_method_name_clash() {
         request: &request,
         derived: &derived,
     };
-    let mut symbols = Symbols::default();
-    let mut actual = ProjectFileRows::default();
+    let mut symbols = Symbols::empty();
+    let mut actual = ProjectFileRows::empty();
     let ManifestReader::Declared { read, .. } = reader;
     read(
         &crate::connection::concepts::manifest::factory::new(Off, author_fixture::table()),
@@ -276,7 +278,7 @@ fn reads_macro_binds_symbols_in_model_expr_and_avoids_method_name_clash() {
         ManifestSink::from(&mut actual),
     );
 
-    let mut expected = ProjectFileRows::default();
+    let mut expected = ProjectFileRows::empty();
     expected.write(WorkspaceMemberRow {
         workspace: FileId::from(4_u32),
         package: FileId::from(9_u32),
@@ -297,8 +299,8 @@ where
         root: &RootPath::from("/repo".to_owned()),
         repository: Repository::Given,
         search_scope: &ProjectSearchScope::Undeclared,
-        given_inventory: &GivenProjectInventory::default(),
-        observed_entries: &ObservedEntries::default(),
+        given_inventory: &GivenProjectInventory::empty(),
+        observed_entries: &ObservedEntries::empty(),
         manifests: &[],
         files: &files,
         notes: &[],
@@ -339,8 +341,8 @@ struct TreeModel<'a, C, E> {
 
 #[test]
 fn manifest_column_forms_read_the_supplied_model() {
-    let mut elements = Elements::default();
-    let mut symbols = Symbols::default();
+    let mut elements = Elements::empty();
+    let mut symbols = Symbols::empty();
     let writer = author_fixture::writer(Off);
     let mut builder =
         writer.table_builder(&mut elements, &mut symbols, ByteSlice::from(&b"fn"[..]));
@@ -374,4 +376,53 @@ fn manifest_column_forms_read_the_supplied_model() {
         author_fixture::table().text_of(&symbols, ByteSlice::from(&b"fn"[..]), symbol),
         SymbolText::Text(NameText::from("fn"))
     );
+}
+
+struct AbsentMembers;
+
+crate::reads! {
+    AbsentMembers => WorkspaceMember, manifests(()) |_input, _symbols|
+    model skipped: FileId = (ManifestModel::Absent) {
+        row {
+            workspace: value(*skipped),
+            package: value(*skipped),
+        }
+    }
+}
+
+#[test]
+fn reads_macro_skips_body_when_model_is_absent() {
+    let support = Support::from(PhantomData::<(AbsentMembers, _)>);
+    let SupportAnswer::Reads(reader) = <&SupportAnswer<_>>::from(&support) else {
+        panic!("reads! must produce Reads");
+    };
+    let root = RootPath::from("/repo".to_owned());
+    let search_scope = ProjectSearchScope::Undeclared;
+    let given_inventory = GivenProjectInventory::empty();
+    let observed_entries = ObservedEntries::empty();
+    let request = ProjectRequest {
+        root: &root,
+        repository: Repository::Given,
+        search_scope: &search_scope,
+        given_inventory: &given_inventory,
+        observed_entries: &observed_entries,
+        manifests: &[],
+        files: &[],
+        notes: &[],
+        wanted: &[],
+    };
+    let input = ManifestInput {
+        request: &request,
+        derived: &(),
+    };
+    let mut symbols = Symbols::empty();
+    let mut actual = ProjectFileRows::empty();
+    let ManifestReader::Declared { read, .. } = reader;
+    read(
+        &crate::connection::concepts::manifest::factory::new(Off, author_fixture::table()),
+        &input,
+        &mut symbols,
+        ManifestSink::from(&mut actual),
+    );
+    assert_eq!(actual, ProjectFileRows::empty());
 }

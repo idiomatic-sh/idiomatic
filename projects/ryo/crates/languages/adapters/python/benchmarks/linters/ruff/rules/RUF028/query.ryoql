@@ -2,15 +2,19 @@ match c: token comment where c.line_head = true
   and c.matches = "(?:^|#)[ \x09\x0c]*fmt:[ \x09\x0c]*skip[ \x09\x0c]*(?:$|#)";
 emit c suppress comments("RUF028") from "python/ruff/noqa-directives";
 
-match blk: module | "function-def" | "async-function-def" | "class-def" | if | for | "async-for" | while | with | "async-with" | try | "try-star" | "except-handler" | "match-case" {
-    has c: token comment where c.matches = "^#[ \x09\x0c]*(?:fmt:[ \x09\x0c]*on|yapf:[ \x09\x0c]*enable)[ \x09\x0c]*$",
-    body: stmt: _
-} where ((c.line = stmt.end_line) or (c.line = stmt.line)) and c.start >= stmt.start;
+match c: token comment {
+    parent blk: module | "function-def" | "async-function-def" | "class-def" | if | for | "async-for" | while | with | "async-with" | try | "try-star" | "except-handler" | "match-case" {
+        body: stmt: _
+    }
+} where c.text matches "^#[ \x09\x0c]*(?:fmt:[ \x09\x0c]*on|yapf:[ \x09\x0c]*enable)[ \x09\x0c]*$"
+  and ((c.line = stmt.end_line) or (c.line = stmt.line))
+  and c.start >= stmt.start;
 emit c suppress comments("RUF028") from "python/ruff/noqa-directives";
 
-match e: list | dict | set | tuple | subscript | "list-comp" | "set-comp" | "dict-comp" | "generator-exp" | "bin-op" | arguments | "match-sequence" | "match-mapping" | "match-class" {
-    has c: token comment where c.matches = "(?:^|#)[ \x09\x0c]*(?:fmt:[ \x09\x0c]*(?:off|on|skip)|yapf:[ \x09\x0c]*(?:disable|enable))[ \x09\x0c]*(?:$|#)"
-} where c.start > e.start and c.end < e.end;
+match c: token comment {
+    parent e: list | dict | set | tuple | subscript | "list-comp" | "set-comp" | "dict-comp" | "generator-exp" | "bin-op" | arguments | "match-sequence" | "match-mapping" | "match-class"
+} where c.text matches "(?:^|#)[ \x09\x0c]*(?:fmt:[ \x09\x0c]*(?:off|on|skip)|yapf:[ \x09\x0c]*(?:disable|enable))[ \x09\x0c]*(?:$|#)"
+  and c.start > e.start and c.end < e.end;
 emit c suppress comments("RUF028") from "python/ruff/noqa-directives";
 
 match c: token comment {
@@ -18,67 +22,81 @@ match c: token comment {
 } where c.text matches "(?:^|#)[ \x09\x0c]*(?:fmt:[ \x09\x0c]*(?:off|on|skip)|yapf:[ \x09\x0c]*(?:disable|enable))[ \x09\x0c]*(?:$|#)";
 emit c suppress comments("RUF028") from "python/ruff/noqa-directives";
 
-match d: "function-def" | "async-function-def" | "class-def" {
-    "decorator-list": dec: element decorator,
-    name: dn: element identifier,
-    has c: token comment where c.line_head = true
-      and c.matches = "^#[ \x09\x0c]*(?:fmt:[ \x09\x0c]*(?:off|on)|yapf:[ \x09\x0c]*(?:disable|enable))[ \x09\x0c]*$"
-} where c.start > dec.end and c.end < dn.start
+match c: token comment {
+    parent d: "function-def" | "async-function-def" | "class-def" {
+        "decorator-list": dec: element decorator,
+        name: dn: element identifier
+    }
+} where c.line_head = true
+  and c.text matches "^#[ \x09\x0c]*(?:fmt:[ \x09\x0c]*(?:off|on)|yapf:[ \x09\x0c]*(?:disable|enable))[ \x09\x0c]*$"
+  and c.start > dec.end and c.end < dn.start
   and c.column <= dec.column;
 emit c suppress comments("RUF028") from "python/ruff/noqa-directives";
 
-match d: "function-def" | "async-function-def" | "class-def" {
-    "decorator-list": dec: element decorator,
-    name: dn: element identifier,
-    has c0: token comment where c0.line_head = true,
-    has c: token comment where c.line_head = true
-      and c.matches = "^#[ \x09\x0c]*(?:fmt:[ \x09\x0c]*(?:off|on)|yapf:[ \x09\x0c]*(?:disable|enable))[ \x09\x0c]*$"
-} where c0.start > dec.end and c0.end < c.start and c.end < dn.start
+match c: token comment {
+    parent d: "function-def" | "async-function-def" | "class-def" {
+        "decorator-list": dec: element decorator,
+        name: dn: element identifier,
+        has c0: token comment where c0.line_head = true
+    }
+} where c.line_head = true
+  and c.text matches "^#[ \x09\x0c]*(?:fmt:[ \x09\x0c]*(?:off|on)|yapf:[ \x09\x0c]*(?:disable|enable))[ \x09\x0c]*$"
+  and c0.start > dec.end and c0.end < c.start and c.end < dn.start
   and c0.column <= dec.column;
 emit c suppress comments("RUF028") from "python/ruff/noqa-directives";
 
-match stmt: for | "async-for" | while {
-    body: b0: _,
-    orelse: o0: _,
-    has c: token comment where c.line_head = true
-      and c.matches = "^#[ \x09\x0c]*(?:fmt:[ \x09\x0c]*off|yapf:[ \x09\x0c]*disable)[ \x09\x0c]*$"
-} where c.start > b0.end and c.end < o0.start
+match c: token comment {
+    parent stmt: for | "async-for" | while {
+        body: b0: _,
+        orelse: o0: _
+    }
+} where c.line_head = true
+  and c.text matches "^#[ \x09\x0c]*(?:fmt:[ \x09\x0c]*off|yapf:[ \x09\x0c]*disable)[ \x09\x0c]*$"
+  and c.start > b0.end and c.end < o0.start
   and c.column <= stmt.column;
 emit c suppress comments("RUF028") from "python/ruff/noqa-directives";
 
-match stmt: for | "async-for" | while {
-    body: b0: _,
-    orelse: o0: _,
-    has c0: token comment where c0.line_head = true,
-    has c: token comment where c.line_head = true
-      and c.matches = "^#[ \x09\x0c]*(?:fmt:[ \x09\x0c]*off|yapf:[ \x09\x0c]*disable)[ \x09\x0c]*$"
-} where c0.start > b0.end and c0.end < c.start and c.end < o0.start
+match c: token comment {
+    parent stmt: for | "async-for" | while {
+        body: b0: _,
+        orelse: o0: _,
+        has c0: token comment where c0.line_head = true
+    }
+} where c.line_head = true
+  and c.text matches "^#[ \x09\x0c]*(?:fmt:[ \x09\x0c]*off|yapf:[ \x09\x0c]*disable)[ \x09\x0c]*$"
+  and c0.start > b0.end and c0.end < c.start and c.end < o0.start
   and c0.column <= stmt.column;
 emit c suppress comments("RUF028") from "python/ruff/noqa-directives";
 
-match stmt: if {
-    body: b0: _,
-    orelse: o0: element "elif-else-clause" { not exists after element "elif-else-clause" },
-    has c: token comment where c.line_head = true
-      and c.matches = "^#[ \x09\x0c]*(?:fmt:[ \x09\x0c]*off|yapf:[ \x09\x0c]*disable)[ \x09\x0c]*$"
-} where c.start > b0.end and c.end < o0.start
+match c: token comment {
+    parent stmt: if {
+        body: b0: _,
+        orelse: o0: element "elif-else-clause" { not exists after element "elif-else-clause" }
+    }
+} where c.line_head = true
+  and c.text matches "^#[ \x09\x0c]*(?:fmt:[ \x09\x0c]*off|yapf:[ \x09\x0c]*disable)[ \x09\x0c]*$"
+  and c.start > b0.end and c.end < o0.start
   and c.column <= stmt.column;
 emit c suppress comments("RUF028") from "python/ruff/noqa-directives";
 
-match stmt: try | "try-star" {
-    body: b0: _,
-    handlers: h0: "except-handler",
-    has c: token comment where c.line_head = true
-      and c.matches = "^#[ \x09\x0c]*(?:fmt:[ \x09\x0c]*off|yapf:[ \x09\x0c]*disable)[ \x09\x0c]*$"
-} where h0.field_index = 0 and c.start > b0.end and c.end < h0.start
+match c: token comment {
+    parent stmt: try | "try-star" {
+        body: b0: _,
+        handlers: h0: "except-handler"
+    }
+} where c.line_head = true
+  and c.text matches "^#[ \x09\x0c]*(?:fmt:[ \x09\x0c]*off|yapf:[ \x09\x0c]*disable)[ \x09\x0c]*$"
+  and h0.field_index = 0 and c.start > b0.end and c.end < h0.start
   and c.column <= stmt.column;
 emit c suppress comments("RUF028") from "python/ruff/noqa-directives";
 
-match stmt: try | "try-star" {
-    body: b0: _,
-    finalbody: f0: _,
-    has c: token comment where c.line_head = true
-      and c.matches = "^#[ \x09\x0c]*(?:fmt:[ \x09\x0c]*off|yapf:[ \x09\x0c]*disable)[ \x09\x0c]*$"
-} where c.start > b0.end and c.end < f0.start
+match c: token comment {
+    parent stmt: try | "try-star" {
+        body: b0: _,
+        finalbody: f0: _
+    }
+} where c.line_head = true
+  and c.text matches "^#[ \x09\x0c]*(?:fmt:[ \x09\x0c]*off|yapf:[ \x09\x0c]*disable)[ \x09\x0c]*$"
+  and c.start > b0.end and c.end < f0.start
   and c.column <= stmt.column;
 emit c suppress comments("RUF028") from "python/ruff/noqa-directives";

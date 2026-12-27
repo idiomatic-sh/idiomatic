@@ -100,11 +100,13 @@ fn scheme_of(written: WrittenTarget<'_>) -> Scheme {
     let Some((scheme, _)) = <&str>::from(written.0).split_once(SCHEME_END) else {
         return Scheme::Absent;
     };
+    let [plus, dot, dash] = SCHEME_CHARACTERS;
     let mut characters = scheme.chars();
     if characters
         .next()
         .is_some_and(|first| first.is_ascii_alphabetic())
-        && characters.all(|each| each.is_ascii_alphanumeric() || SCHEME_CHARACTERS.contains(&each))
+        && characters
+            .all(|each| each.is_ascii_alphanumeric() || each == plus || each == dot || each == dash)
     {
         Scheme::Present
     } else {
@@ -129,7 +131,7 @@ fn normalize(path: PathPart<'_>, out: &mut ResolvedTarget) {
             continue;
         }
         if part == UP && parts.last().is_some_and(|last| *last != UP) {
-            let _popped: Option<&str> = parts.pop();
+            parts.truncate(parts.len().saturating_sub(1_usize));
         } else {
             parts.push(part);
         }

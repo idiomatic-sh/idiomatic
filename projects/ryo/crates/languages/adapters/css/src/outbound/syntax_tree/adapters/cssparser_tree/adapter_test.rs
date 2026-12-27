@@ -14,7 +14,7 @@ use ryo_language::walk::concepts::syntax_tree::interface::{
     PreorderVisitorServicePort, PreorderWalkServicePort as _, SyntaxTreeServicePort,
 };
 use ryo_language::walk::concepts::syntax_tree::schema::{
-    FieldChild, FlowDemand, NodeFacts, NodeInterest, NodeOperator, TokenSelection, WalkDecision,
+    FieldChild, NodeFacts, NodeInterest, NodeOperator, TokenSelection, WalkDecision,
 };
 use ryo_language::walk::concepts::syntax_tree_provider::interface::SyntaxTreeSessionServicePort as _;
 use ryo_language::walk::concepts::tree_consumer::interface::{
@@ -22,7 +22,6 @@ use ryo_language::walk::concepts::tree_consumer::interface::{
 };
 use ryo_language::{
     ByteSpan, FieldCode, Flag, KindBits, NameText, Offset, SyntaxAcceptance, SyntaxProperty,
-    TokenDemand,
 };
 
 #[derive(Default)]
@@ -60,6 +59,14 @@ impl<T: SyntaxTreeServicePort> PreorderVisitorServicePort<T::Node> for RecordVis
 
     fn enter(&mut self, node: T::Node, facts: NodeFacts) -> Result<WalkDecision, WalkError> {
         self.record_node(node, facts)?;
+        Ok(WalkDecision::Descend)
+    }
+
+    fn enter_ancestor(
+        &mut self,
+        _node: T::Node,
+        _kind: KindBits,
+    ) -> Result<WalkDecision, WalkError> {
         Ok(WalkDecision::Descend)
     }
 
@@ -159,7 +166,8 @@ impl<T: SyntaxTreeServicePort> TreeWalkServicePort for InspectWalk<'_, T> {
         self.1.children(root, &mut kids);
         if let Some(&first_rule) = kids.first() {
             assert!(matches!(
-                self.1.field_child(first_rule, FieldCode::from(Role::Prelude)),
+                self.1
+                    .field_child(first_rule, FieldCode::from(Role::Prelude)),
                 FieldChild::Single(_)
             ));
             assert!(matches!(
@@ -189,8 +197,6 @@ where
     session.open_tree(
         NameText::from("style.css"),
         ByteSlice::from(source.as_bytes()),
-        TokenDemand::WithTokens,
-        FlowDemand::Dormant,
     )
 }
 
@@ -206,7 +212,11 @@ const CASES: &[Case<Input, Value, Failure>] = &[Case {
          a[href=\"x\"] { margin: 1.23456rem !important; color: rgb(1, 2, 3); }\n\
          @media (min-width: 10px) { /* inner */ .btn { padding: 0px; } }\n"
     },
-    expect: Expect::Value(("margin,color,padding|rgb|media|rem,px|1.23456,0", 1_usize, 2_usize)),
+    expect: Expect::Value((
+        "margin,color,padding|rgb|media|rem,px|1.23456,0",
+        1_usize,
+        2_usize,
+    )),
 }];
 
 fn subject(source: Input) -> Result<Value, Failure> {

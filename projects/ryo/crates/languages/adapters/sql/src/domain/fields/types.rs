@@ -7,7 +7,6 @@ use ryo_language::FieldCode;
     Clone,
     Copy,
     Debug,
-    Default,
     PartialEq,
     Eq,
     Hash,
@@ -20,7 +19,6 @@ use ryo_language::FieldCode;
 #[repr(u16)]
 pub(crate) enum Role {
     /// Unfielded edge (`FieldCode(0)`).
-    #[default]
     None,
     /// `with`: CTE `WITH` clause of a query.
     With,

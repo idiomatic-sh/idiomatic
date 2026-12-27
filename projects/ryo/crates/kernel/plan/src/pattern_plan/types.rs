@@ -1,12 +1,13 @@
 //! Typed, file-local shapes with provider positions substituted for words.
 use ryo_relations::cells::types::Integer;
-use ryo_relations::description::types::{SuppressionKind, SyntaxProperty};
+use ryo_relations::description::types::{FlowOperator, SuppressionKind, SyntaxProperty};
 
-use ryo_ryoql::pattern::types::PathQuery;
 use ryo_ryoql::pattern::types::PatternError;
+use ryo_ryoql::pattern::types::{OccurrenceTest, WitnessSelection};
 use ryo_ryoql::query_tokens::types::WordText;
 use ryo_table::table::types::Count;
 use ryo_tree::tree_read::types::{FieldCode, KindBits};
+use std::collections::BTreeMap;
 
 /// Structural compilation rejects unresolved names before any source opens.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -247,10 +248,9 @@ pub enum MatchElement {
 }
 
 /// Spatial AST-kind containment filter attached to a `line` root (`outside(...)` / `inside(...)`).
-#[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum LineSpatialFilter {
     /// Unfiltered source lines.
-    #[default]
     Any,
     /// Skip lines contained within or overlapping any AST node of these kinds.
     Outside(Vec<KindBits>),
@@ -432,11 +432,33 @@ pub enum Series {
     Value(Box<MatchValue>),
 }
 
+/// Vocabulary-bound flow instruction selector resolved to `KindBits` and closed `FlowOperator` during planning.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct BoundInstructionSelector {
+    /// Required nested AST node kinds from root to target site.
+    pub kinds: Vec<KindBits>,
+    /// Required closed flow operator per step index (validated against vocabulary during planning).
+    pub operators: BTreeMap<Count, FlowOperator>,
+    /// Which matching occurrence(s) to select.
+    pub selection: WitnessSelection,
+}
+
+/// Vocabulary-bound control-flow reachability query lowered from `ryo_ryoql::PathQuery`.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub enum BoundPathQuery {
+    /// Any control-flow path reaches an implicit/empty block end.
+    Void,
+    /// Any target kind occurs before `child` inside `parent`.
+    Before(Vec<KindBits>, KindBits, KindBits),
+    /// Occurrence count test over instruction selectors.
+    Count(OccurrenceTest, Vec<BoundInstructionSelector>),
+}
+
 /// Typed scalar expression over a candidate.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum MatchValue {
     /// A predicate whose kinds belong to this grammar.
-    Path(PathQuery),
+    Path(BoundPathQuery),
     /// Constant bytes.
     Bytes(WordText),
     /// Exact set of constant byte spellings (`["a", "b"]`).
@@ -494,7 +516,7 @@ pub enum MatchValue {
 }
 
 /// Static RyoQL construct cost profile emitted for every lowered `MatchPlan` (`EXPLAIN`).
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct PlanProfile {
     /// Total alternative clauses in this plan (`1 + alternatives.len()`).
     pub clauses: Count,
@@ -520,6 +542,27 @@ pub struct PlanProfile {
     pub or_groups: Count,
     /// Total regex predicates (`matches` / `excludes`) across structural tests and conditions.
     pub regex_predicates: Count,
+}
+
+impl PlanProfile {
+    /// Create a zeroed static plan profile.
+    #[must_use]
+    pub const fn empty() -> Self {
+        Self {
+            clauses: Count::ZERO,
+            token_root_clauses: Count::ZERO,
+            descendant_edges: Count::ZERO,
+            ancestor_edges: Count::ZERO,
+            unkeyed_sibling_edges: Count::ZERO,
+            keyed_sibling_edges: Count::ZERO,
+            token_edges: Count::ZERO,
+            semantic_conditions: Count::ZERO,
+            flow_conditions: Count::ZERO,
+            window_conditions: Count::ZERO,
+            or_groups: Count::ZERO,
+            regex_predicates: Count::ZERO,
+        }
+    }
 }
 
 /// Bound comparison operator.

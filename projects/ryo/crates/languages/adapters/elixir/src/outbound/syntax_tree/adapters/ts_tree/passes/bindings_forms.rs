@@ -15,9 +15,39 @@ enum ExAliasOverride<'ast> {
     Alias(TsNode<'ast>),
 }
 
+/// Closed result of finding the first named child with a specific grammar kind.
+enum NamedChildMatch<'ast> {
+    /// Matching child node.
+    Found(TsNode<'ast>),
+    /// No child matched.
+    Absent,
+}
+
+/// Whether a clause special form evaluates boolean conditions (`cond`) or patterns (`case`/`receive`/`try`).
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum ClauseFormKind {
+    /// Condition-based `cond` clauses.
+    Cond,
+    /// Pattern-matching `case` / `receive` / `try` clauses.
+    Pattern,
+}
+
+/// Locate the first direct named child of `node` whose kind equals `kind`.
+fn find_named_child<'ast>(node: TsNode<'ast>, kind: &str) -> NamedChildMatch<'ast> {
+    let mut cursor = node.walk();
+    for child in node.named_children(&mut cursor) {
+        if child.kind() == kind {
+            return NamedChildMatch::Found(child);
+        }
+    }
+    NamedChildMatch::Absent
+}
+
 /// Visit `defmodule` / `defprotocol` / `defimpl` with its own module scope.
-pub(super) fn visit_module_def<'ast, S>(builder: &mut ExScopeBuilder<'ast, '_, S>, node: TsNode<'ast>)
-where
+pub(super) fn visit_module_def<'ast, S>(
+    builder: &mut ExScopeBuilder<'ast, '_, S>,
+    node: TsNode<'ast>,
+) where
     S: LexicalScopeServicePort,
 {
     builder.with_scope(node, |this| {
@@ -32,8 +62,10 @@ where
 }
 
 /// Hoist module-level `def`/`defp`/`defmacro`/`defmacrop` declarations into `EX_MOD_NS`.
-fn hoist_module_functions<'ast, S>(builder: &mut ExScopeBuilder<'ast, '_, S>, do_block: TsNode<'ast>)
-where
+fn hoist_module_functions<'ast, S>(
+    builder: &mut ExScopeBuilder<'ast, '_, S>,
+    do_block: TsNode<'ast>,
+) where
     S: LexicalScopeServicePort,
 {
     let target_id = builder.tables.ts_field_id_for(Field::Target);
@@ -54,11 +86,7 @@ where
         {
             continue;
         }
-        let mut arg_cur = stmt.walk();
-        let Some(args) = stmt
-            .named_children(&mut arg_cur)
-            .find(|child| child.kind() == "arguments")
-        else {
+        let NamedChildMatch::Found(args) = find_named_child(stmt, "arguments") else {
             continue;
         };
         let Some(first) = args.named_child(0_u32) else {
@@ -79,7 +107,56 @@ where
         if let Some(ident) = name_node {
             let name = schemas::node_text(ident, builder.source);
             let decl_span = schemas::node_span(ident, builder.source_len);
-            builder.declare(EX_MOD_NS, name, decl_span, stmt, ExBindingCategory::Function);
+            builder.declare(
+                EX_MOD_NS,
+                name,
+                decl_span,
+                stmt,
+                ExBindingCategory::Function,
+            );
+        }
+    }
+}
+
+/// Visit the `arguments` child of a `def*` function definition (head parameters, guard, keyword body).
+fn visit_fn_arguments<'ast, S>(
+    this: &mut ExScopeBuilder<'ast, '_, S>,
+    args_node: TsNode<'ast>,
+    left_id: u16,
+    right_id: u16,
+    op_id: u16,
+) where
+    S: LexicalScopeServicePort,
+{
+    let mut arg_cur = args_node.walk();
+    for (idx, arg) in args_node.named_children(&mut arg_cur).enumerate() {
+        if idx == 0_usize {
+            let (head, guard_node) = if arg.kind() == "binary_operator"
+                && arg
+                    .child_by_field_id(op_id)
+                    .is_some_and(|op| schemas::node_text(op, this.source) == "when")
+            {
+                (
+                    arg.child_by_field_id(left_id).unwrap_or(arg),
+                    arg.child_by_field_id(right_id),
+                )
+            } else {
+                (arg, None)
+            };
+            if head.kind() == "call"
+                && let NamedChildMatch::Found(params) = find_named_child(head, "arguments")
+            {
+                this.declare_pattern(
+                    params,
+                    ExPatternAnchor::SelfNode,
+                    ExBindingCategory::Parameter,
+                );
+            }
+            if let Some(guard) = guard_node {
+                this.visit(guard);
+            }
+        } else {
+            this.visit(arg);
         }
     }
 }
@@ -98,43 +175,7 @@ pub(super) fn visit_function_def<'ast, S>(
         let mut cursor = node.walk();
         for child in node.named_children(&mut cursor) {
             match child.kind() {
-                "arguments" => {
-                    let mut arg_cur = child.walk();
-                    for (idx, arg) in child.named_children(&mut arg_cur).enumerate() {
-                        if idx == 0_usize {
-                            let (head, guard_node) = if arg.kind() == "binary_operator"
-                                && arg
-                                    .child_by_field_id(op_id)
-                                    .is_some_and(|op| schemas::node_text(op, this.source) == "when")
-                            {
-                                (
-                                    arg.child_by_field_id(left_id).unwrap_or(arg),
-                                    arg.child_by_field_id(right_id),
-                                )
-                            } else {
-                                (arg, None)
-                            };
-                            if head.kind() == "call" {
-                                let mut head_cur = head.walk();
-                                if let Some(params) = head
-                                    .named_children(&mut head_cur)
-                                    .find(|sub| sub.kind() == "arguments")
-                                {
-                                    this.declare_pattern(
-                                        params,
-                                        ExPatternAnchor::SelfNode,
-                                        ExBindingCategory::Parameter,
-                                    );
-                                }
-                            }
-                            if let Some(guard) = guard_node {
-                                this.visit(guard);
-                            }
-                        } else {
-                            this.visit(arg);
-                        }
-                    }
-                }
+                "arguments" => visit_fn_arguments(this, child, left_id, right_id, op_id),
                 "do_block" => this.visit_children(child),
                 _ => {}
             }
@@ -152,11 +193,7 @@ pub(super) fn visit_directive_call<'ast, S>(
     let right_id = builder.tables.ts_field_id_for(Field::Right);
     let key_id = builder.tables.ts_field_id_for(Field::Key);
     let val_id = builder.tables.ts_field_id_for(Field::Value);
-    let mut cursor = node.walk();
-    let Some(args) = node
-        .named_children(&mut cursor)
-        .find(|child| child.kind() == "arguments")
-    else {
+    let NamedChildMatch::Found(args) = find_named_child(node, "arguments") else {
         return;
     };
     let mut arg_cur = args.walk();
@@ -218,11 +255,58 @@ pub(super) fn visit_directive_call<'ast, S>(
     }
 }
 
+/// Visit `stab_clause` and AST items inside an `else`/`rescue`/`catch`/`after` sub-block.
+fn visit_sub_clause_block<'ast, S>(
+    builder: &mut ExScopeBuilder<'ast, '_, S>,
+    sub_block: TsNode<'ast>,
+) where
+    S: LexicalScopeServicePort,
+{
+    let mut sub_cur = sub_block.walk();
+    for sub in sub_block.named_children(&mut sub_cur) {
+        if sub.kind() == "stab_clause" {
+            builder.visit_pattern_stab_clause(sub, ExBindingCategory::Variable);
+        } else if builder.tables.is_ast(sub.kind_id()) == Flag::Raised {
+            builder.visit(sub);
+        } else {
+            // Token child.
+        }
+    }
+}
+
+/// Visit the `do_block` of a `case` / `cond` / `receive` / `try` special form.
+fn visit_clause_do_block<'ast, S>(
+    builder: &mut ExScopeBuilder<'ast, '_, S>,
+    do_block: TsNode<'ast>,
+    form_kind: ClauseFormKind,
+) where
+    S: LexicalScopeServicePort,
+{
+    let mut block_cur = do_block.walk();
+    for item in do_block.named_children(&mut block_cur) {
+        match item.kind() {
+            "stab_clause" => match form_kind {
+                ClauseFormKind::Cond => builder.visit_cond_stab_clause(item),
+                ClauseFormKind::Pattern => {
+                    builder.visit_pattern_stab_clause(item, ExBindingCategory::Variable);
+                }
+            },
+            "else_block" | "rescue_block" | "catch_block" | "after_block" => {
+                visit_sub_clause_block(builder, item);
+            }
+            _ if builder.tables.is_ast(item.kind_id()) == Flag::Raised => {
+                builder.visit(item);
+            }
+            _ => {}
+        }
+    }
+}
+
 /// Visit `case` / `cond` / `receive` / `try` blocks with scoped stab clauses.
 pub(super) fn visit_clause_form<'ast, S>(
     builder: &mut ExScopeBuilder<'ast, '_, S>,
     node: TsNode<'ast>,
-    is_cond: Flag,
+    form_kind: ClauseFormKind,
 ) where
     S: LexicalScopeServicePort,
 {
@@ -230,45 +314,29 @@ pub(super) fn visit_clause_form<'ast, S>(
     for child in node.named_children(&mut cursor) {
         match child.kind() {
             "arguments" => builder.visit_children(child),
-            "do_block" => {
-                let mut block_cur = child.walk();
-                for item in child.named_children(&mut block_cur) {
-                    match item.kind() {
-                        "stab_clause" => {
-                            if is_cond == Flag::Raised {
-                                builder.visit_cond_stab_clause(item);
-                            } else {
-                                builder.visit_pattern_stab_clause(
-                                    item,
-                                    ExBindingCategory::Variable,
-                                );
-                            }
-                        }
-                        "else_block" | "rescue_block" | "catch_block" | "after_block" => {
-                            let mut sub_cur = item.walk();
-                            for sub in item.named_children(&mut sub_cur) {
-                                if sub.kind() == "stab_clause" {
-                                    builder.visit_pattern_stab_clause(
-                                        sub,
-                                        ExBindingCategory::Variable,
-                                    );
-                                } else if builder.tables.is_ast(sub.kind_id()) == Flag::Raised {
-                                    builder.visit(sub);
-                                } else {
-                                    // Token child.
-                                }
-                            }
-                        }
-                        _ if builder.tables.is_ast(item.kind_id()) == Flag::Raised => {
-                            builder.visit(item);
-                        }
-                        _ => {}
-                    }
-                }
-            }
+            "do_block" => visit_clause_do_block(builder, child, form_kind),
             _ => {}
         }
     }
+}
+
+/// Visit the `do_block` of an `if` / `unless` branch form with isolated `do` and `else` scopes.
+fn visit_branch_do_block<'ast, S>(builder: &mut ExScopeBuilder<'ast, '_, S>, do_block: TsNode<'ast>)
+where
+    S: LexicalScopeServicePort,
+{
+    builder.with_scope(do_block, |this| {
+        let mut block_cur = do_block.walk();
+        for item in do_block.named_children(&mut block_cur) {
+            if item.kind() == "else_block" {
+                this.with_scope(item, |branch| branch.visit_children(item));
+            } else if this.tables.is_ast(item.kind_id()) == Flag::Raised {
+                this.visit(item);
+            } else {
+                // Token child.
+            }
+        }
+    });
 }
 
 /// Visit `if` and `unless` forms with lexical scopes per `do` and `else` branch.
@@ -282,21 +350,60 @@ pub(super) fn visit_branch_form<'ast, S>(
     for child in node.named_children(&mut cursor) {
         match child.kind() {
             "arguments" => builder.visit_children(child),
-            "do_block" => {
-                builder.with_scope(child, |this| {
-                    let mut block_cur = child.walk();
-                    for item in child.named_children(&mut block_cur) {
-                        if item.kind() == "else_block" {
-                            this.with_scope(item, |branch| branch.visit_children(item));
-                        } else if this.tables.is_ast(item.kind_id()) == Flag::Raised {
-                            this.visit(item);
-                        } else {
-                            // Token child.
-                        }
-                    }
-                });
-            }
+            "do_block" => visit_branch_do_block(builder, child),
             _ => {}
+        }
+    }
+}
+
+/// Visit the `arguments` of a `with` / `for` form, binding sequential `<-` generators.
+fn visit_generator_arguments<'ast, S>(
+    this: &mut ExScopeBuilder<'ast, '_, S>,
+    args_node: TsNode<'ast>,
+    op_id: u16,
+    left_id: u16,
+    right_id: u16,
+) where
+    S: LexicalScopeServicePort,
+{
+    let mut arg_cur = args_node.walk();
+    for clause in args_node.named_children(&mut arg_cur) {
+        if clause.kind() == "binary_operator"
+            && clause
+                .child_by_field_id(op_id)
+                .is_some_and(|op| schemas::node_text(op, this.source) == "<-")
+        {
+            if let Some(rhs) = clause.child_by_field_id(right_id) {
+                this.visit(rhs);
+            }
+            if let Some(lhs) = clause.child_by_field_id(left_id) {
+                this.declare_pattern(
+                    lhs,
+                    ExPatternAnchor::Enclosing(clause),
+                    ExBindingCategory::Generator,
+                );
+            }
+        } else if this.tables.is_ast(clause.kind_id()) == Flag::Raised {
+            this.visit(clause);
+        } else {
+            // Token child.
+        }
+    }
+}
+
+/// Visit the `do_block` of a `with` / `for` generator form.
+fn visit_generator_do_block<'ast, S>(this: &mut ExScopeBuilder<'ast, '_, S>, do_block: TsNode<'ast>)
+where
+    S: LexicalScopeServicePort,
+{
+    let mut block_cur = do_block.walk();
+    for item in do_block.named_children(&mut block_cur) {
+        if item.kind() == "else_block" {
+            visit_sub_clause_block(this, item);
+        } else if this.tables.is_ast(item.kind_id()) == Flag::Raised {
+            this.visit(item);
+        } else {
+            // Token child.
         }
     }
 }
@@ -315,55 +422,8 @@ pub(super) fn visit_generator_form<'ast, S>(
         let mut cursor = node.walk();
         for child in node.named_children(&mut cursor) {
             match child.kind() {
-                "arguments" => {
-                    let mut arg_cur = child.walk();
-                    for clause in child.named_children(&mut arg_cur) {
-                        if clause.kind() == "binary_operator"
-                            && clause
-                                .child_by_field_id(op_id)
-                                .is_some_and(|op| schemas::node_text(op, this.source) == "<-")
-                        {
-                            if let Some(rhs) = clause.child_by_field_id(right_id) {
-                                this.visit(rhs);
-                            }
-                            if let Some(lhs) = clause.child_by_field_id(left_id) {
-                                this.declare_pattern(
-                                    lhs,
-                                    ExPatternAnchor::Enclosing(clause),
-                                    ExBindingCategory::Generator,
-                                );
-                            }
-                        } else if this.tables.is_ast(clause.kind_id()) == Flag::Raised {
-                            this.visit(clause);
-                        } else {
-                            // Token child.
-                        }
-                    }
-                }
-                "do_block" => {
-                    let mut block_cur = child.walk();
-                    for item in child.named_children(&mut block_cur) {
-                        if item.kind() == "else_block" {
-                            let mut sub_cur = item.walk();
-                            for sub in item.named_children(&mut sub_cur) {
-                                if sub.kind() == "stab_clause" {
-                                    this.visit_pattern_stab_clause(
-                                        sub,
-                                        ExBindingCategory::Variable,
-                                    );
-                                } else if this.tables.is_ast(sub.kind_id()) == Flag::Raised {
-                                    this.visit(sub);
-                                } else {
-                                    // Token child.
-                                }
-                            }
-                        } else if this.tables.is_ast(item.kind_id()) == Flag::Raised {
-                            this.visit(item);
-                        } else {
-                            // Token child.
-                        }
-                    }
-                }
+                "arguments" => visit_generator_arguments(this, child, op_id, left_id, right_id),
+                "do_block" => visit_generator_do_block(this, child),
                 _ => {}
             }
         }

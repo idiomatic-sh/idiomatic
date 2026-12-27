@@ -1,175 +1,94 @@
-//! Lazy pure Go lexical scope and binding resolution pass backed by `LexicalScopeServicePort`.
+//! Lazy pure Go lexical scope and binding resolution pass backed directly by `LexicalScopeServicePort`.
 
-use super::super::constants::{
-    BLANK_IDENT, FIELD_ALIAS, FIELD_BODY, FIELD_KEY, FIELD_LEFT, FIELD_NAME, FIELD_OPERAND,
-    FIELD_OPERATOR, FIELD_PACKAGE, FIELD_PARAMETERS, FIELD_PATH, FIELD_RECEIVER, FIELD_RESULT,
-    FIELD_RIGHT, FIELD_TYPE, FIELD_TYPE_PARAMETERS, FIELD_VALUE, OP_ASSIGN, OP_DEFINE,
-    UNIVERSE_PREDECLARED,
-};
+use super::super::constants::BLANK_IDENT;
 use super::super::schemas;
 use super::super::types::{
-    GoBindingKind, GoBindingPlan, GoGrammarTables, GoNode, IdentSlice, MappedNode, ScopeEvent,
-    SourceText,
+    CollectedBindings, GoBindingKind, GoGrammarTables, IdentSlice, MappedNode, SourceText, TsChild,
 };
-use super::literals;
+use super::bindings_scope::{self, ScopeNameTracker, VisitAction};
+use super::go_scope::{self, ResolvedImport};
 use crate::domain::nodes::types::Node;
-use core::num::NonZeroUsize;
-use ryo_language::walk::concepts::lexical_scope::schema::BuiltinStatus;
+use rustc_hash::{FxHashMap, FxHashSet};
+use ryo_language::walk::concepts::lexical_scope::interface::LexicalScopeServicePort;
+use ryo_language::walk::concepts::lexical_scope::schema::{
+    DeclOutcome, DeclPlacement, DeclSpec, LexicalScopeId, NamespaceId, RefSpec, SymbolResolution,
+};
 use ryo_language::walk::concepts::syntax_stream::schema::BindingAccess;
-use ryo_language::{ByteSpan, FieldCode, Flag, Offset};
+use ryo_language::{ByteSpan, Flag, NameText, Offset};
 use std::borrow::Cow;
-use std::collections::{HashMap, HashSet};
-use tree_sitter::Node as TsNode;
+use tree_sitter::{Node as TsNode, TreeCursor};
 
-/// Pure Go lexical scope and binding walker emitting a replayable `GoBindingPlan`.
-struct BindingWalker<'ast> {
+/// Single lexical namespace for Go declarations in a block.
+const GO_NAMESPACE: NamespaceId = NamespaceId(0);
+
+/// Initial worklist capacity avoiding early reallocations during iterative binding traversal.
+const WORK_STACK_INIT_CAP: usize = 64_usize;
+
+/// Pure Go lexical scope and binding walker feeding `LexicalScopeServicePort` directly during traversal.
+struct BindingWalker<'ast, 'scope, S> {
     /// Borrowed Go source text.
     source: SourceText<'ast>,
     /// BOM byte offset shift.
     bom: Offset,
     /// Precomputed grammar lookup tables.
     tables: &'ast GoGrammarTables,
-    /// Stack of names declared in each active lexical scope (bottom is package scope).
-    scope_names: Vec<HashSet<Cow<'ast, str>>>,
-    /// Ordered lexical scope events to replay into `LexicalScopeServicePort`.
-    events: Vec<ScopeEvent<'ast>>,
-    /// O(1) declaration anchor span -> canonical `GoNode` table.
-    anchors: HashMap<ByteSpan, GoNode<'ast>>,
+    /// Shared lexical scope service populated directly without intermediate event buffering.
+    scope: &'scope mut S,
+    /// Reusable flat stack tracking names declared in the active lexical scope.
+    names: ScopeNameTracker<'ast>,
+    /// O(1) declaration anchor span -> raw `TsNode` handle (field code resolved lazily on query).
+    anchors: FxHashMap<ByteSpan, TsNode<'ast>>,
+    /// O(1) scope-creating `TsNode::id()` -> `LexicalScopeId` for lazy `ScopeId` queries.
+    scope_by_node: FxHashMap<usize, LexicalScopeId>,
     /// Spans already bound to a scope frame (prevents collisions on same-span wrappers/root).
-    scope_spans: HashSet<ByteSpan>,
+    scope_spans: FxHashSet<ByteSpan>,
+    /// Explicit iterative worklist stack eliminating call-stack recursion.
+    work: Vec<VisitAction<'ast>>,
     /// Counter for unique synthetic scope spans when two scope nodes share one byte span.
     synth_scope: u32,
 }
 
-/// Collect pure Go lexical scope events and O(1) declaration anchors lazily.
-pub(in super::super) fn collect_binding_plan<'ast>(
+/// Populate `scope` directly with pure Go lexical scopes and bindings, returning anchors and scope map.
+pub(in super::super) fn collect_bindings<'ast, S>(
     root: TsNode<'ast>,
     source: SourceText<'ast>,
     bom: Offset,
     tables: &'ast GoGrammarTables,
-) -> GoBindingPlan<'ast> {
-    let mut scope_spans = HashSet::new();
+    scope: &mut S,
+) -> CollectedBindings<'ast>
+where
+    S: LexicalScopeServicePort,
+{
+    let mut scope_spans = FxHashSet::default();
     scope_spans.extend([schemas::node_span(root, bom)]);
     let mut walker = BindingWalker {
         source,
         bom,
         tables,
-        scope_names: vec![HashSet::new()],
-        events: Vec::new(),
-        anchors: HashMap::new(),
+        scope,
+        names: ScopeNameTracker::new(),
+        anchors: FxHashMap::default(),
+        scope_by_node: FxHashMap::default(),
         scope_spans,
+        work: Vec::with_capacity(WORK_STACK_INIT_CAP),
         synth_scope: 0_u32,
     };
+    let mut cursor = root.walk();
     walker.hoist_file_declarations(root);
-    walker.visit_children(root);
-    GoBindingPlan {
-        events: walker.events,
+    bindings_scope::push_children(root, tables, &mut cursor, &mut walker.work);
+    walker.drain_work(&mut cursor);
+    CollectedBindings {
         anchors: walker.anchors,
+        scope_by_node: walker.scope_by_node,
     }
 }
 
-/// Append canonical AST ancestors of `target` in root-to-parent order into `ancestors`.
-pub(in super::super) fn push_ancestors<'tree>(
-    target: TsNode<'tree>,
-    tables: &GoGrammarTables,
-    ancestors: &mut Vec<GoNode<'tree>>,
-) {
-    let start = ancestors.len();
-    let comment_id = tables.comment_kind_id.0;
-    let mut cursor = target.parent();
-    while let Some(parent) = cursor {
-        if parent.is_named() && parent.kind_id() != comment_id {
-            ancestors.push(GoNode {
-                inner: parent,
-                field: resolve_field_code(parent, tables),
-            });
-        }
-        cursor = parent.parent();
-    }
-    if let Some(pushed) = ancestors.get_mut(start..) {
-        pushed.reverse();
-    }
-}
-
-/// Resolve the incoming grammar `FieldCode` of `ts_node` relative to its parent.
-fn resolve_field_code(ts_node: TsNode<'_>, tables: &GoGrammarTables) -> FieldCode {
-    let Some(parent) = ts_node.parent() else {
-        return FieldCode::NO_FIELD;
-    };
-    let mut cursor = parent.walk();
-    if cursor
-        .goto_first_child_for_byte(ts_node.start_byte())
-        .is_some()
-    {
-        loop {
-            let child = cursor.node();
-            if child.id() == ts_node.id() {
-                return cursor.field_id().map_or(FieldCode::NO_FIELD, |fid| {
-                    tables
-                        .field_by_ts_id
-                        .get(NonZeroUsize::from(fid).get())
-                        .copied()
-                        .unwrap_or(FieldCode::NO_FIELD)
-                });
-            }
-            if child.start_byte() > ts_node.start_byte() || !cursor.goto_next_sibling() {
-                break;
-            }
-        }
-    }
-    FieldCode::NO_FIELD
-}
-
-/// Resolve concrete `Node` kind in O(1).
-#[inline]
-fn kind_of(node: TsNode<'_>, tables: &GoGrammarTables) -> MappedNode {
-    match tables.node_by_id.get(usize::from(node.kind_id())) {
-        Some(&mapped) => mapped,
-        None => MappedNode::NotNode,
-    }
-}
-
-/// Borrow source text for `node`.
-#[inline]
-fn text_of<'a>(node: TsNode<'_>, source: SourceText<'a>) -> IdentSlice<'a> {
-    IdentSlice(
-        source
-            .0
-            .get(node.start_byte()..node.end_byte())
-            .unwrap_or_default(),
-    )
-}
-
-/// Classify whether `name` is a Go universe-block predeclared identifier.
-fn builtin_status(name: IdentSlice<'_>) -> BuiltinStatus {
-    if UNIVERSE_PREDECLARED.binary_search(&name.0).is_ok() {
-        BuiltinStatus::Builtin
-    } else {
-        BuiltinStatus::User
-    }
-}
-
-/// Whether a composite literal type is syntactically known to be a map, slice, or array.
-fn composite_has_expr_keys(lit: TsNode<'_>, tables: &GoGrammarTables) -> Flag {
-    let Some(ty) = lit.child_by_field_name(FIELD_TYPE) else {
-        return Flag::Raised;
-    };
-    let MappedNode::Known(kind) = kind_of(ty, tables) else {
-        return Flag::Lowered;
-    };
-    if matches!(
-        kind,
-        Node::MapType | Node::SliceType | Node::ArrayType | Node::ImplicitLengthArrayType
-    ) {
-        Flag::Raised
-    } else {
-        Flag::Lowered
-    }
-}
-
-impl<'tree> BindingWalker<'tree> {
-    /// Enter a child lexical scope for `node`.
-    fn enter_scope(&mut self, node: TsNode<'tree>) {
+impl<'tree, S> BindingWalker<'tree, '_, S>
+where
+    S: LexicalScopeServicePort,
+{
+    /// Enter a child lexical scope for `node` and return its [`LexicalScopeId`].
+    fn enter_scope(&mut self, node: TsNode<'tree>) -> LexicalScopeId {
         let raw_span = schemas::node_span(node, self.bom);
         let scope_span = if self.scope_spans.insert(raw_span) {
             raw_span
@@ -180,39 +99,20 @@ impl<'tree> BindingWalker<'tree> {
                 end: Offset::from(u32::MAX),
             }
         };
-        self.scope_names.push(HashSet::new());
-        self.events.push(ScopeEvent::PushScope(scope_span));
+        self.names.push_scope();
+        let scope_id = self.scope.push_scope(scope_span);
+        self.scope_by_node.extend([(node.id(), scope_id)]);
+        scope_id
     }
 
     /// Exit the active child lexical scope.
     fn exit_scope(&mut self) {
-        let popped = self.scope_names.pop();
-        debug_assert!(popped.is_some(), "matching lexical scope frame");
-        self.events.push(ScopeEvent::PopScope);
+        self.names.pop_scope();
+        let LexicalScopeId(_) = self.scope.pop_scope();
     }
 
-    /// Whether the walker is currently inside a nested scope below the file package scope.
+    /// Declare a symbol in the active lexical scope and register its raw declaration anchor.
     #[inline]
-    fn in_nested_scope(&self) -> Flag {
-        if self.scope_names.len() > 1 {
-            Flag::Raised
-        } else {
-            Flag::Lowered
-        }
-    }
-
-    /// Record `node`'s owning scope when no same-span child or existing scope owns that span.
-    fn record_scope(&mut self, node: TsNode<'tree>) {
-        if has_same_span_child(node) == Flag::Raised {
-            return;
-        }
-        let span = schemas::node_span(node, self.bom);
-        if !self.scope_spans.contains(&span) {
-            self.events.push(ScopeEvent::RecordNodeScope(span));
-        }
-    }
-
-    /// Declare a symbol in the active lexical scope and register its O(1) declaration anchor.
     fn declare(
         &mut self,
         ident: TsNode<'tree>,
@@ -236,53 +136,58 @@ impl<'tree> BindingWalker<'tree> {
         }
         let decl_span = schemas::node_span(ident, self.bom);
         let node_span = schemas::node_span(anchor, self.bom);
-        let is_primary = self
-            .scope_names
-            .last_mut()
-            .is_some_and(|frame| frame.insert(name.clone()));
-        self.events.push(ScopeEvent::Declare {
-            name,
-            kind,
+        match self.scope.declare(DeclSpec {
+            namespace: GO_NAMESPACE,
+            name: NameText::from(name.as_ref()),
+            kind: NameText::from(<&'static str>::from(kind)),
             decl_span,
             node_span,
-        });
-        if is_primary {
-            self.anchors.extend([(
-                node_span,
-                GoNode {
-                    inner: anchor,
-                    field: resolve_field_code(anchor, self.tables),
-                },
-            )]);
+            placement: DeclPlacement::CurrentScope,
+        }) {
+            DeclOutcome::Primary(_) | DeclOutcome::Redeclared(_) => {}
+        }
+        let is_primary = self.names.insert_in_current(name);
+        if is_primary == Flag::Raised {
+            self.anchors.extend([(node_span, anchor)]);
         }
     }
 
     /// Record a reference occurrence (`Read`, `Write`, `ReadWrite`, or `Type`) on `node`.
+    #[inline]
     fn record_use(&mut self, node: TsNode<'tree>, access: BindingAccess) {
-        let name = text_of(node, self.source);
+        let name = go_scope::text_of(node, self.source);
         if name.0.is_empty() || name.0 == BLANK_IDENT {
             return;
         }
-        self.events.push(ScopeEvent::RecordRef {
-            name,
+        match self.scope.record_ref(RefSpec {
+            namespace: GO_NAMESPACE,
+            name: NameText::from(name.0),
             span: schemas::node_span(node, self.bom),
             access,
-            builtin: builtin_status(name),
-        });
+            builtin: bindings_scope::builtin_status(name),
+        }) {
+            SymbolResolution::Symbol(_) | SymbolResolution::Builtin | SymbolResolution::Unbound => {
+            }
+        }
     }
 
     /// Hoist top-level package declarations (Go package-block declarations are mutually visible).
     fn hoist_file_declarations(&mut self, root: TsNode<'tree>) {
         let mut cursor = root.walk();
         for child in root.named_children(&mut cursor) {
-            let MappedNode::Known(kind) = kind_of(child, self.tables) else {
+            let MappedNode::Known(kind) = go_scope::kind_of(child, self.tables) else {
                 continue;
             };
             if kind == Node::ImportDeclaration {
                 self.hoist_import_decl(child);
             } else if kind == Node::FunctionDeclaration {
-                if let Some(name) = child.child_by_field_name(FIELD_NAME) {
-                    self.declare(name, child, text_of(name, self.source), GoBindingKind::Function);
+                if let TsChild::Present(name) = schemas::child_of(child, self.tables.fields.name) {
+                    self.declare(
+                        name,
+                        child,
+                        go_scope::text_of(name, self.source),
+                        GoBindingKind::Function,
+                    );
                 }
             } else if kind == Node::VarDeclaration {
                 self.hoist_value_decl(child, GoBindingKind::Var);
@@ -296,335 +201,473 @@ impl<'tree> BindingWalker<'tree> {
         }
     }
 
-    /// Hoist package imports into file scope.
+    /// Hoist package imports into file scope using the shared import-identity resolver.
     fn hoist_import_decl(&mut self, decl: TsNode<'tree>) {
-        let mut cursor = decl.walk();
-        for child in decl.named_children(&mut cursor) {
-            let MappedNode::Known(kind) = kind_of(child, self.tables) else {
-                continue;
-            };
-            if kind == Node::ImportSpec {
-                self.hoist_import_spec(child);
-            } else if kind == Node::ImportSpecList {
-                let mut list_cursor = child.walk();
-                for spec in child.named_children(&mut list_cursor) {
-                    if kind_of(spec, self.tables) == MappedNode::Known(Node::ImportSpec) {
-                        self.hoist_import_spec(spec);
-                    }
-                }
-            } else {
-                // Non-spec child.
+        let source = self.source;
+        let tables = self.tables;
+        go_scope::for_each_import_spec(decl, tables, |spec| {
+            if let ResolvedImport::Bound {
+                local_name,
+                ident_node,
+                ..
+            } = go_scope::resolve_import_spec(spec, source, tables)
+            {
+                self.declare_name(ident_node, spec, local_name, GoBindingKind::Import);
             }
-        }
-    }
-
-    /// Hoist one `import_spec` binding into file scope.
-    fn hoist_import_spec(&mut self, spec: TsNode<'tree>) {
-        if let Some(name_node) = spec.child_by_field_name(FIELD_NAME) {
-            let MappedNode::Known(name_kind) = kind_of(name_node, self.tables) else {
-                return;
-            };
-            if !matches!(name_kind, Node::BlankIdentifier | Node::Dot) {
-                self.declare(
-                    name_node,
-                    spec,
-                    text_of(name_node, self.source),
-                    GoBindingKind::Import,
-                );
-            }
-            return;
-        }
-        let Some(path_node) = spec.child_by_field_name(FIELD_PATH) else {
-            return;
-        };
-        let MappedNode::Known(path_kind) = kind_of(path_node, self.tables) else {
-            return;
-        };
-        if let Ok(decoded) = literals::decode_go_string(path_kind, text_of(path_node, self.source))
-        {
-            let trimmed = decoded.0.trim_end_matches('/');
-            let last = trimmed.rsplit('/').next().unwrap_or(trimmed);
-            self.declare_name(
-                path_node,
-                spec,
-                Cow::Owned(last.to_owned()),
-                GoBindingKind::Import,
-            );
-        }
+        });
     }
 
     /// Hoist top-level `var` or `const` specs.
     fn hoist_value_decl(&mut self, decl: TsNode<'tree>, kind: GoBindingKind) {
-        let mut stack = vec![decl];
-        while let Some(curr) = stack.pop() {
-            let MappedNode::Known(node_kind) = kind_of(curr, self.tables) else {
-                continue;
-            };
-            if matches!(node_kind, Node::VarSpec | Node::ConstSpec) {
-                let mut cursor = curr.walk();
-                for name in curr.children_by_field_name(FIELD_NAME, &mut cursor) {
-                    self.declare(name, curr, text_of(name, self.source), kind);
-                }
-                continue;
-            }
-            if matches!(
-                node_kind,
-                Node::VarDeclaration | Node::VarSpecList | Node::ConstDeclaration
-            ) {
-                let mut cursor = curr.walk();
-                for child in curr.named_children(&mut cursor) {
-                    stack.push(child);
-                }
-            }
-        }
+        let tables = self.tables;
+        let source = self.source;
+        let mut spec_cursor = decl.walk();
+        go_scope::for_each_decl_value_spec(decl, tables, |spec| {
+            go_scope::for_each_value_spec_name(spec, tables, &mut spec_cursor, |name| {
+                self.declare(name, spec, go_scope::text_of(name, source), kind);
+            });
+        });
     }
 
     /// Hoist top-level `type` declarations.
     fn hoist_type_decl(&mut self, decl: TsNode<'tree>) {
-        let mut cursor = decl.walk();
-        for child in decl.named_children(&mut cursor) {
-            if matches!(
-                kind_of(child, self.tables),
-                MappedNode::Known(Node::TypeSpec | Node::TypeAlias)
-            ) && let Some(name) = child.child_by_field_name(FIELD_NAME)
-            {
-                self.declare(name, child, text_of(name, self.source), GoBindingKind::Type);
+        let tables = self.tables;
+        let source = self.source;
+        go_scope::for_each_type_spec(decl, tables, |name, spec| {
+            self.declare(
+                name,
+                spec,
+                go_scope::text_of(name, source),
+                GoBindingKind::Type,
+            );
+        });
+    }
+
+    /// Drain the explicit worklist stack iteratively until the entire AST has been visited.
+    fn drain_work(&mut self, cursor: &mut TreeCursor<'tree>) {
+        while let Some(action) = self.work.pop() {
+            match action {
+                VisitAction::Visit(node) => self.step_visit(node, cursor),
+                VisitAction::VisitChildren(node) => {
+                    bindings_scope::push_children(node, self.tables, cursor, &mut self.work);
+                }
+                VisitAction::ExitScope => self.exit_scope(),
+                VisitAction::DeclareParamList { list, kind } => {
+                    self.declare_param_list_names(list, kind, cursor);
+                }
+                VisitAction::BindShortVarLhs { lhs, anchor } => {
+                    self.bind_short_var_lhs(lhs, anchor, cursor);
+                }
+                VisitAction::AssignLhs { lhs, access } => {
+                    self.step_assign_lhs(lhs, access, cursor);
+                }
+                VisitAction::RangeOrReceiveLhs { node, lhs } => {
+                    self.step_range_or_receive_lhs(node, lhs, cursor);
+                }
+                VisitAction::DeclareLocalValueSpec { node, kind } => {
+                    self.declare_local_value_spec(node, kind, cursor);
+                }
+                VisitAction::VisitExprKeyLiteralBody(body) => {
+                    bindings_scope::push_expr_key_literal_body(
+                        body,
+                        self.tables,
+                        cursor,
+                        &mut self.work,
+                    );
+                }
+                VisitAction::VisitStructLiteralBody(body) => {
+                    bindings_scope::push_struct_literal_body(
+                        body,
+                        self.tables,
+                        cursor,
+                        &mut self.work,
+                    );
+                }
             }
         }
     }
 
-    /// Visit every named child of `node` in source order.
-    fn visit_children(&mut self, node: TsNode<'tree>) {
-        let mut cursor = node.walk();
-        for child in node.named_children(&mut cursor) {
-            self.visit(child);
-        }
+    /// Declare all named parameter bindings in `list` into the active callable scope.
+    fn declare_param_list_names(
+        &mut self,
+        list: TsNode<'tree>,
+        kind: GoBindingKind,
+        cursor: &mut TreeCursor<'tree>,
+    ) {
+        let tables = self.tables;
+        let source = self.source;
+        go_scope::for_each_param_decl_name(list, tables, cursor, |name, param| {
+            self.declare(name, param, go_scope::text_of(name, source), kind);
+        });
     }
 
-    /// Declare parameter names in `list` with category `kind` and visit their types.
-    fn visit_param_list(&mut self, list: TsNode<'tree>, kind: GoBindingKind) {
-        let mut cursor = list.walk();
-        for child in list.named_children(&mut cursor) {
-            if matches!(
-                kind_of(child, self.tables),
-                MappedNode::Known(
-                    Node::ParameterDeclaration | Node::VariadicParameterDeclaration
-                )
-            ) {
-                if let Some(ty) = child.child_by_field_name(FIELD_TYPE) {
-                    self.visit(ty);
-                }
-                let mut name_cursor = child.walk();
-                for name in child.children_by_field_name(FIELD_NAME, &mut name_cursor) {
-                    self.declare(name, child, text_of(name, self.source), kind);
-                }
-            }
-        }
-    }
-
-    /// Declare type parameter identifiers in a generic `type_parameter_list`.
-    fn visit_type_param_list(&mut self, list: TsNode<'tree>) {
-        let mut cursor = list.walk();
-        for child in list.named_children(&mut cursor) {
-            if kind_of(child, self.tables) == MappedNode::Known(Node::TypeParameterDeclaration) {
-                let mut name_cursor = child.walk();
-                for name in child.children_by_field_name(FIELD_NAME, &mut name_cursor) {
-                    self.declare(name, child, text_of(name, self.source), GoBindingKind::Type);
-                }
-                if let Some(ty) = child.child_by_field_name(FIELD_TYPE) {
-                    self.visit(ty);
-                }
-            }
-        }
+    /// Declare all generic type parameter names in `list` into the active scope.
+    fn declare_type_param_names(&mut self, list: TsNode<'tree>, cursor: &mut TreeCursor<'tree>) {
+        let tables = self.tables;
+        let source = self.source;
+        go_scope::for_each_type_param_name(list, tables, cursor, |name, decl| {
+            self.declare(
+                name,
+                decl,
+                go_scope::text_of(name, source),
+                GoBindingKind::Type,
+            );
+        });
     }
 
     /// Handle `lhs := rhs` (Go declares if not yet in innermost scope, else writes).
-    fn bind_short_var_lhs(&mut self, lhs: TsNode<'tree>, anchor: TsNode<'tree>) {
-        let mut cursor = lhs.walk();
-        for item in lhs.named_children(&mut cursor) {
-            if kind_of(item, self.tables) != MappedNode::Known(Node::Identifier) {
-                self.visit(item);
-                continue;
+    fn bind_short_var_lhs(
+        &mut self,
+        lhs: TsNode<'tree>,
+        anchor: TsNode<'tree>,
+        cursor: &mut TreeCursor<'tree>,
+    ) {
+        cursor.reset(lhs);
+        if !cursor.goto_first_child() {
+            return;
+        }
+        let start = self.work.len();
+        loop {
+            let item = cursor.node();
+            if item.is_named() {
+                self.bind_short_var_item(item, anchor);
             }
-            let name = text_of(item, self.source);
-            if name.0 == BLANK_IDENT {
-                continue;
+            if !cursor.goto_next_sibling() {
+                break;
             }
-            let in_current_scope = self
-                .scope_names
-                .last()
-                .is_some_and(|frame| frame.contains(name.0));
-            if in_current_scope {
-                self.record_use(item, BindingAccess::Write);
-            } else {
-                self.declare(item, anchor, name, GoBindingKind::Var);
-            }
+        }
+        if let Some(pushed) = self.work.get_mut(start..) {
+            pushed.reverse();
+        }
+    }
+
+    /// Bind one named LHS item of `lhs := rhs` (declaring new vars, writing existing vars).
+    fn bind_short_var_item(&mut self, item: TsNode<'tree>, anchor: TsNode<'tree>) {
+        if go_scope::kind_of(item, self.tables) != MappedNode::Known(Node::Identifier) {
+            self.work.push(VisitAction::Visit(item));
+            return;
+        }
+        let name = go_scope::text_of(item, self.source);
+        if name.0 == BLANK_IDENT {
+            return;
+        }
+        if self.names.contains_in_current(name.0) == Flag::Raised {
+            self.record_use(item, BindingAccess::Write);
+        } else {
+            self.declare(item, anchor, name, GoBindingKind::Var);
         }
     }
 
     /// Visit an assignment target expression (`x = 1`, `x += 1`, `a[i] = 1`, `s.f = 1`, `*p = 1`).
-    fn visit_assign_target(&mut self, target: TsNode<'tree>, access: BindingAccess) {
-        let MappedNode::Known(kind) = kind_of(target, self.tables) else {
+    fn visit_assign_target(&mut self, mut target: TsNode<'tree>, access: BindingAccess) {
+        loop {
+            let MappedNode::Known(kind) = go_scope::kind_of(target, self.tables) else {
+                return;
+            };
+            if kind == Node::Identifier {
+                self.record_use(target, access);
+                return;
+            }
+            if kind == Node::ParenthesizedExpression {
+                if let Some(inner) = target.named_child(0_u32) {
+                    target = inner;
+                    continue;
+                }
+                return;
+            }
+            self.work.push(VisitAction::Visit(target));
             return;
-        };
-        if kind == Node::Identifier {
-            self.record_use(target, access);
-        } else if kind == Node::ParenthesizedExpression {
-            if let Some(inner) = target.named_child(0) {
-                self.visit_assign_target(inner, access);
-            }
-        } else {
-            self.visit(target);
         }
     }
 
-    /// Visit a function, method, or closure declaration inside its own lexical scope.
-    fn visit_callable(&mut self, node: TsNode<'tree>) {
-        self.enter_scope(node);
-        if let Some(recv) = node.child_by_field_name(FIELD_RECEIVER) {
-            self.visit_param_list(recv, GoBindingKind::Receiver);
-        }
-        if let Some(tparams) = node.child_by_field_name(FIELD_TYPE_PARAMETERS) {
-            self.visit_type_param_list(tparams);
-        }
-        if let Some(params) = node.child_by_field_name(FIELD_PARAMETERS) {
-            self.visit_param_list(params, GoBindingKind::Parameter);
-        }
-        if let Some(result) = node.child_by_field_name(FIELD_RESULT) {
-            if kind_of(result, self.tables) == MappedNode::Known(Node::ParameterList) {
-                self.visit_param_list(result, GoBindingKind::Result);
-            } else {
-                self.visit(result);
-            }
-        }
-        if let Some(body) = node.child_by_field_name(FIELD_BODY) {
-            self.visit(body);
-        }
-        self.exit_scope();
-    }
-
-    /// Visit an assignment statement (`=` vs compound `+=`, `-=`, etc.).
-    fn visit_assignment(&mut self, node: TsNode<'tree>) {
-        let access = match node.child_by_field_name(FIELD_OPERATOR) {
-            Some(op_node) if text_of(op_node, self.source).0 == OP_ASSIGN => BindingAccess::Write,
-            Some(_) | None => BindingAccess::ReadWrite,
-        };
-        if let Some(rhs) = node.child_by_field_name(FIELD_RIGHT) {
-            self.visit(rhs);
-        }
-        if let Some(lhs) = node.child_by_field_name(FIELD_LEFT) {
-            let mut cursor = lhs.walk();
-            for item in lhs.named_children(&mut cursor) {
-                self.visit_assign_target(item, access);
-            }
-        }
-    }
-
-    /// Visit local `var`, `const`, `type`, `range`, `receive`, or short-var declarations.
-    fn visit_decl_or_stmt(&mut self, node: TsNode<'tree>, kind: Node) {
-        if kind == Node::ShortVarDeclaration {
-            if let Some(rhs) = node.child_by_field_name(FIELD_RIGHT) {
-                self.visit(rhs);
-            }
-            if let Some(lhs) = node.child_by_field_name(FIELD_LEFT) {
-                self.bind_short_var_lhs(lhs, node);
-            }
-        } else if matches!(kind, Node::RangeClause | Node::ReceiveStatement) {
-            if let Some(rhs) = node.child_by_field_name(FIELD_RIGHT) {
-                self.visit(rhs);
-            }
-            if let Some(lhs) = node.child_by_field_name(FIELD_LEFT) {
-                if has_define_token(node) == Flag::Raised {
-                    self.bind_short_var_lhs(lhs, node);
-                } else {
-                    let mut cursor = lhs.walk();
-                    for item in lhs.named_children(&mut cursor) {
-                        self.visit_assign_target(item, BindingAccess::Write);
-                    }
+    /// Visit every named target on an assignment LHS expression list.
+    fn step_assign_lhs(
+        &mut self,
+        lhs: TsNode<'tree>,
+        access: BindingAccess,
+        cursor: &mut TreeCursor<'tree>,
+    ) {
+        let start = self.work.len();
+        cursor.reset(lhs);
+        if cursor.goto_first_child() {
+            loop {
+                let item = cursor.node();
+                if item.is_named() {
+                    self.visit_assign_target(item, access);
+                }
+                if !cursor.goto_next_sibling() {
+                    break;
                 }
             }
-        } else if kind == Node::AssignmentStatement {
-            self.visit_assignment(node);
-        } else if matches!(kind, Node::IncStatement | Node::DecStatement) {
-            if let Some(operand) = node.named_child(0) {
-                self.visit_assign_target(operand, BindingAccess::ReadWrite);
-            }
-        } else if matches!(kind, Node::VarSpec | Node::ConstSpec) {
-            self.visit_local_value_spec(node, kind);
-        } else if matches!(kind, Node::TypeSpec | Node::TypeAlias) {
-            self.visit_local_type_spec(node);
-        } else if kind == Node::CompositeLiteral {
-            if let Some(ty) = node.child_by_field_name(FIELD_TYPE) {
-                self.visit(ty);
-            }
-            let expr_keys = composite_has_expr_keys(node, self.tables);
-            if let Some(body) = node.child_by_field_name(FIELD_BODY) {
-                self.visit_literal_value(body, expr_keys);
-            }
-        } else if kind == Node::FieldDeclaration {
-            if let Some(ty) = node.child_by_field_name(FIELD_TYPE) {
-                self.visit(ty);
-            }
-        } else if !matches!(kind, Node::ImportDeclaration | Node::PackageClause) {
-            self.visit_children(node);
-        } else {
-            // Imports and package clause carry no executable uses.
+        }
+        if let Some(pushed) = self.work.get_mut(start..) {
+            pushed.reverse();
         }
     }
 
-    /// Visit a `var_spec` or `const_spec` and declare local bindings when nested inside a scope.
-    fn visit_local_value_spec(&mut self, node: TsNode<'tree>, kind: Node) {
-        if let Some(ty) = node.child_by_field_name(FIELD_TYPE) {
-            self.visit(ty);
+    /// Process LHS targets of a `range_clause` or `receive_statement`.
+    fn step_range_or_receive_lhs(
+        &mut self,
+        node: TsNode<'tree>,
+        lhs: TsNode<'tree>,
+        cursor: &mut TreeCursor<'tree>,
+    ) {
+        if go_scope::has_define_token(node, self.tables, cursor) == Flag::Raised {
+            self.bind_short_var_lhs(lhs, node, cursor);
+        } else {
+            self.step_assign_lhs(lhs, BindingAccess::Write, cursor);
         }
-        if let Some(val) = node.child_by_field_name(FIELD_VALUE) {
-            self.visit(val);
+    }
+
+    /// Visit a function, method, or closure using Go's unified parameter+body lexical scope.
+    fn step_callable(&mut self, node: TsNode<'tree>, cursor: &mut TreeCursor<'tree>) {
+        let parts = go_scope::callable_parts(node, self.tables);
+        let scope_id = self.enter_scope(node);
+        if let TsChild::Present(body) = parts.body {
+            self.scope_by_node.extend([(body.id(), scope_id)]);
         }
-        if self.in_nested_scope() == Flag::Raised {
+
+        // 1. Generic type parameters enter scope first (visible in constraints, signature, body).
+        if let TsChild::Present(tparams) = parts.type_parameters {
+            self.declare_type_param_names(tparams, cursor);
+        }
+
+        // Push remaining stages in reverse execution order onto the LIFO worklist:
+        // (6) exit scope, (5) body children, (4) declare receiver/param/result names,
+        // (3) visit signature types, (2) visit generic type parameter constraints.
+        self.work.push(VisitAction::ExitScope);
+        if let TsChild::Present(body) = parts.body {
+            self.work.push(VisitAction::VisitChildren(body));
+        }
+        if let TsChild::Present(result) = parts.result
+            && go_scope::kind_of(result, self.tables) == MappedNode::Known(Node::ParameterList)
+        {
+            self.work.push(VisitAction::DeclareParamList {
+                list: result,
+                kind: GoBindingKind::Result,
+            });
+        }
+        if let TsChild::Present(params) = parts.parameters {
+            self.work.push(VisitAction::DeclareParamList {
+                list: params,
+                kind: GoBindingKind::Parameter,
+            });
+        }
+        if let TsChild::Present(recv) = parts.receiver {
+            self.work.push(VisitAction::DeclareParamList {
+                list: recv,
+                kind: GoBindingKind::Receiver,
+            });
+        }
+        if let TsChild::Present(result) = parts.result {
+            if go_scope::kind_of(result, self.tables) == MappedNode::Known(Node::ParameterList) {
+                bindings_scope::push_param_list_types(result, self.tables, cursor, &mut self.work);
+            } else {
+                self.work.push(VisitAction::Visit(result));
+            }
+        }
+        if let TsChild::Present(params) = parts.parameters {
+            bindings_scope::push_param_list_types(params, self.tables, cursor, &mut self.work);
+        }
+        if let TsChild::Present(recv) = parts.receiver {
+            bindings_scope::push_param_list_types(recv, self.tables, cursor, &mut self.work);
+        }
+        if let TsChild::Present(tparams) = parts.type_parameters {
+            bindings_scope::push_type_param_constraints(
+                tparams,
+                self.tables,
+                cursor,
+                &mut self.work,
+            );
+        }
+    }
+
+    /// Declare local `var_spec` or `const_spec` identifiers into the active nested scope.
+    fn declare_local_value_spec(
+        &mut self,
+        node: TsNode<'tree>,
+        kind: GoBindingKind,
+        cursor: &mut TreeCursor<'tree>,
+    ) {
+        let tables = self.tables;
+        let source = self.source;
+        go_scope::for_each_value_spec_name(node, tables, cursor, |name| {
+            self.declare(name, node, go_scope::text_of(name, source), kind);
+        });
+    }
+
+    /// Enqueue an assignment statement (`=` vs compound `+=`, `-=`, etc.).
+    fn step_assignment(&mut self, node: TsNode<'tree>) {
+        let access = match schemas::child_of(node, self.tables.fields.operator) {
+            TsChild::Present(op_node) if op_node.kind_id() == self.tables.assign_kind_id.0 => {
+                BindingAccess::Write
+            }
+            TsChild::Present(_) | TsChild::Absent => BindingAccess::ReadWrite,
+        };
+        if let TsChild::Present(lhs) = schemas::child_of(node, self.tables.fields.left) {
+            self.work.push(VisitAction::AssignLhs { lhs, access });
+        }
+        if let TsChild::Present(rhs) = schemas::child_of(node, self.tables.fields.right) {
+            self.work.push(VisitAction::Visit(rhs));
+        }
+    }
+
+    /// Enqueue a `var_spec` or `const_spec`, declaring local bindings when nested inside a scope.
+    fn step_local_value_spec(&mut self, node: TsNode<'tree>, kind: Node) {
+        if self.names.in_nested_scope() == Flag::Raised {
             let bind_kind = if kind == Node::VarSpec {
                 GoBindingKind::Var
             } else {
                 GoBindingKind::Const
             };
-            let mut cursor = node.walk();
-            for name in node.children_by_field_name(FIELD_NAME, &mut cursor) {
-                self.declare(name, node, text_of(name, self.source), bind_kind);
-            }
+            self.work.push(VisitAction::DeclareLocalValueSpec {
+                node,
+                kind: bind_kind,
+            });
+        }
+        if let TsChild::Present(val) = schemas::child_of(node, self.tables.fields.value) {
+            self.work.push(VisitAction::Visit(val));
+        }
+        if let TsChild::Present(ty) = schemas::child_of(node, self.tables.fields.ty) {
+            self.work.push(VisitAction::Visit(ty));
         }
     }
 
-    /// Visit a `type_spec` or `type_alias` and declare local type bindings when nested.
-    fn visit_local_type_spec(&mut self, node: TsNode<'tree>) {
-        if let Some(tparams) = node.child_by_field_name(FIELD_TYPE_PARAMETERS) {
-            self.enter_scope(node);
-            self.visit_type_param_list(tparams);
-            if let Some(ty) = node.child_by_field_name(FIELD_TYPE) {
-                self.visit(ty);
+    /// Visit local `var`, `const`, `type`, `range`, `receive`, or short-var declarations.
+    fn step_decl_or_stmt(
+        &mut self,
+        node: TsNode<'tree>,
+        kind: Node,
+        cursor: &mut TreeCursor<'tree>,
+    ) {
+        if kind == Node::ShortVarDeclaration {
+            if let TsChild::Present(lhs) = schemas::child_of(node, self.tables.fields.left) {
+                self.work
+                    .push(VisitAction::BindShortVarLhs { lhs, anchor: node });
             }
-            self.exit_scope();
+            if let TsChild::Present(rhs) = schemas::child_of(node, self.tables.fields.right) {
+                self.work.push(VisitAction::Visit(rhs));
+            }
+        } else if matches!(kind, Node::RangeClause | Node::ReceiveStatement) {
+            if let TsChild::Present(lhs) = schemas::child_of(node, self.tables.fields.left) {
+                self.work.push(VisitAction::RangeOrReceiveLhs { node, lhs });
+            }
+            if let TsChild::Present(rhs) = schemas::child_of(node, self.tables.fields.right) {
+                self.work.push(VisitAction::Visit(rhs));
+            }
+        } else if kind == Node::AssignmentStatement {
+            self.step_assignment(node);
+        } else if matches!(kind, Node::IncStatement | Node::DecStatement) {
+            if let Some(operand) = node.named_child(0_u32) {
+                self.visit_assign_target(operand, BindingAccess::ReadWrite);
+            }
+        } else if matches!(kind, Node::VarSpec | Node::ConstSpec) {
+            self.step_local_value_spec(node, kind);
+        } else if matches!(kind, Node::TypeSpec | Node::TypeAlias) {
+            self.step_local_type_spec(node, cursor);
+        } else if kind == Node::CompositeLiteral {
+            if let TsChild::Present(body) = schemas::child_of(node, self.tables.fields.body) {
+                if bindings_scope::composite_has_expr_keys(node, self.tables) == Flag::Raised {
+                    self.work.push(VisitAction::VisitExprKeyLiteralBody(body));
+                } else {
+                    self.work.push(VisitAction::VisitStructLiteralBody(body));
+                }
+            }
+            if let TsChild::Present(ty) = schemas::child_of(node, self.tables.fields.ty) {
+                self.work.push(VisitAction::Visit(ty));
+            }
+        } else if kind == Node::FieldDeclaration {
+            if let TsChild::Present(ty) = schemas::child_of(node, self.tables.fields.ty) {
+                self.work.push(VisitAction::Visit(ty));
+            }
+        } else if !matches!(kind, Node::ImportDeclaration | Node::PackageClause) {
+            bindings_scope::push_children(node, self.tables, cursor, &mut self.work);
         } else {
-            self.record_scope(node);
-            if let Some(ty) = node.child_by_field_name(FIELD_TYPE) {
-                self.visit(ty);
-            }
-        }
-        if self.in_nested_scope() == Flag::Raised
-            && let Some(name) = node.child_by_field_name(FIELD_NAME)
-        {
-            self.declare(name, node, text_of(name, self.source), GoBindingKind::Type);
+            // Imports and package clause carry no executable uses.
         }
     }
 
-    /// Visit a Go AST node recursively, recording scopes and identifier occurrences.
-    fn visit(&mut self, node: TsNode<'tree>) {
-        let MappedNode::Known(kind) = kind_of(node, self.tables) else {
+    /// Visit a `type_spec` or `type_alias` and declare local type bindings before its body.
+    fn step_local_type_spec(&mut self, node: TsNode<'tree>, cursor: &mut TreeCursor<'tree>) {
+        // Per Go spec, a local type identifier enters scope at the identifier in its TypeSpec,
+        // before its own type definition, enabling recursive local types (`type T struct { next *T }`).
+        if self.names.in_nested_scope() == Flag::Raised
+            && let TsChild::Present(name) = schemas::child_of(node, self.tables.fields.name)
+        {
+            self.declare(
+                name,
+                node,
+                go_scope::text_of(name, self.source),
+                GoBindingKind::Type,
+            );
+        }
+        if let TsChild::Present(tparams) =
+            schemas::child_of(node, self.tables.fields.type_parameters)
+        {
+            let LexicalScopeId(_) = self.enter_scope(node);
+            self.declare_type_param_names(tparams, cursor);
+            self.work.push(VisitAction::ExitScope);
+            if let TsChild::Present(ty) = schemas::child_of(node, self.tables.fields.ty) {
+                self.work.push(VisitAction::Visit(ty));
+            }
+            bindings_scope::push_type_param_constraints(
+                tparams,
+                self.tables,
+                cursor,
+                &mut self.work,
+            );
+        } else if let TsChild::Present(ty) = schemas::child_of(node, self.tables.fields.ty) {
+            self.work.push(VisitAction::Visit(ty));
+        } else {
+            // Type declaration without body type.
+        }
+    }
+
+    /// Process one Go AST node iteratively, recording scopes and identifier occurrences.
+    fn step_visit(&mut self, node: TsNode<'tree>, cursor: &mut TreeCursor<'tree>) {
+        let kind_idx = usize::from(node.kind_id());
+        let Some(&MappedNode::Known(kind)) = self.tables.node_by_id.get(kind_idx) else {
             return;
         };
+        if kind == Node::Identifier {
+            self.record_use(node, BindingAccess::Read);
+            return;
+        }
+        if kind == Node::TypeIdentifier {
+            self.record_use(node, BindingAccess::Type);
+            return;
+        }
+        if matches!(self.tables.leaf_by_id.get(kind_idx), Some(&Flag::Raised))
+            || matches!(
+                kind,
+                Node::InterpretedStringLiteral
+                    | Node::RawStringLiteral
+                    | Node::ImportDeclaration
+                    | Node::PackageClause
+                    | Node::BreakStatement
+                    | Node::ContinueStatement
+                    | Node::GotoStatement
+            )
+        {
+            return;
+        }
+        if kind == Node::SelectorExpression {
+            if let TsChild::Present(operand) = schemas::child_of(node, self.tables.fields.operand) {
+                self.work.push(VisitAction::Visit(operand));
+            }
+            return;
+        }
+        if kind == Node::QualifiedType {
+            if let TsChild::Present(pkg) = schemas::child_of(node, self.tables.fields.package) {
+                self.record_use(pkg, BindingAccess::Read);
+            }
+            return;
+        }
         if matches!(
             kind,
             Node::FunctionDeclaration | Node::MethodDeclaration | Node::FuncLiteral
         ) {
-            self.visit_callable(node);
+            self.step_callable(node, cursor);
             return;
         }
         if matches!(
@@ -640,82 +683,21 @@ impl<'tree> BindingWalker<'tree> {
                 | Node::DefaultCase
                 | Node::CommunicationCase
         ) {
-            self.enter_scope(node);
+            let LexicalScopeId(_) = self.enter_scope(node);
             if kind == Node::TypeSwitchStatement
-                && let Some(alias) = node.child_by_field_name(FIELD_ALIAS)
+                && let TsChild::Present(alias) = schemas::child_of(node, self.tables.fields.alias)
             {
-                self.declare(alias, node, text_of(alias, self.source), GoBindingKind::Var);
+                self.declare(
+                    alias,
+                    node,
+                    go_scope::text_of(alias, self.source),
+                    GoBindingKind::Var,
+                );
             }
-            self.visit_children(node);
-            self.exit_scope();
+            self.work.push(VisitAction::ExitScope);
+            bindings_scope::push_children(node, self.tables, cursor, &mut self.work);
             return;
         }
-        if !matches!(kind, Node::TypeSpec | Node::TypeAlias) {
-            self.record_scope(node);
-        }
-
-        if kind == Node::Identifier {
-            self.record_use(node, BindingAccess::Read);
-        } else if kind == Node::TypeIdentifier {
-            self.record_use(node, BindingAccess::Type);
-        } else if kind == Node::SelectorExpression {
-            if let Some(operand) = node.child_by_field_name(FIELD_OPERAND) {
-                self.visit(operand);
-            }
-        } else if kind == Node::QualifiedType {
-            if let Some(pkg) = node.child_by_field_name(FIELD_PACKAGE) {
-                self.record_use(pkg, BindingAccess::Read);
-            }
-        } else {
-            self.visit_decl_or_stmt(node, kind);
-        }
+        self.step_decl_or_stmt(node, kind, cursor);
     }
-
-    /// Visit composite literal elements, skipping struct field labels in `S{Field: val}`.
-    fn visit_literal_value(&mut self, body: TsNode<'tree>, expr_keys: Flag) {
-        let mut cursor = body.walk();
-        for elem in body.named_children(&mut cursor) {
-            if kind_of(elem, self.tables) == MappedNode::Known(Node::KeyedElement) {
-                if let Some(key) = elem.child_by_field_name(FIELD_KEY) {
-                    let bare_field_label = expr_keys == Flag::Lowered
-                        && kind_of(key, self.tables) == MappedNode::Known(Node::LiteralElement)
-                        && key.named_child(0).is_some_and(|inner| {
-                            kind_of(inner, self.tables) == MappedNode::Known(Node::Identifier)
-                        });
-                    if !bare_field_label {
-                        self.visit(key);
-                    }
-                }
-                if let Some(val) = elem.child_by_field_name(FIELD_VALUE) {
-                    self.visit(val);
-                }
-            } else {
-                self.visit(elem);
-            }
-        }
-    }
-}
-
-/// Whether `node` has a named child sharing its exact byte span.
-fn has_same_span_child(node: TsNode<'_>) -> Flag {
-    let start = node.start_byte();
-    let end = node.end_byte();
-    let mut cursor = node.walk();
-    for child in node.named_children(&mut cursor) {
-        if child.start_byte() == start && child.end_byte() == end {
-            return Flag::Raised;
-        }
-    }
-    Flag::Lowered
-}
-
-/// Whether `range_clause` or `receive_statement` contains the `:=` token.
-fn has_define_token(node: TsNode<'_>) -> Flag {
-    let mut cursor = node.walk();
-    for child in node.children(&mut cursor) {
-        if !child.is_named() && child.kind() == OP_DEFINE {
-            return Flag::Raised;
-        }
-    }
-    Flag::Lowered
 }

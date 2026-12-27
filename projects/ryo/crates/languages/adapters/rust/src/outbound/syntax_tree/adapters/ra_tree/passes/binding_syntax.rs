@@ -5,13 +5,27 @@ use super::super::constants::{
     BINDING_KIND_PARAMETER, BINDING_KIND_STATIC, BINDING_KIND_TYPE, BINDING_KIND_VARIABLE,
     RUST_BUILTIN_TYPES, SELF_SEGMENT,
 };
-use super::super::schemas;
+use super::super::schemas::{self, GreenChild};
 use super::super::types::{FrameIdent, GreenView, RaBindingKind};
 use crate::domain::syntax::types::LexemeText;
 use ra_ap_syntax::{NodeOrToken, SyntaxKind};
+use rustc_hash::FxHashSet;
 use ryo_language::walk::concepts::lexical_scope::schema::BuiltinStatus;
 use ryo_language::{ByteSpan, Flag, NameText, Offset};
-use std::collections::HashSet;
+
+/// Direct children summary of one Rust `USE_TREE` node.
+pub(super) struct UseTreeInfo<'ast> {
+    /// Optional `as alias` or `as _` clause.
+    pub rename: UseRename<'ast>,
+    /// Last non-`self` path segment visible to this tree or its nested list.
+    pub last_seg: FoundIdent<'ast>,
+    /// Span of the final path segment (or the tree itself).
+    pub last_span: ByteSpan,
+    /// Whether this `USE_TREE` contains a glob `*` token.
+    pub is_star: Flag,
+    /// Nested `USE_TREE_LIST`, if present.
+    pub list_node: FoundGreenSpan<'ast>,
+}
 
 /// Optional direct `NAME` child node and its identifier spelling.
 pub(super) enum DirectName<'ast> {
@@ -74,6 +88,7 @@ pub(super) struct PathSeg<'ast> {
 }
 
 /// Alias or discard target of a `RENAME` node (`as foo` vs `as _`).
+#[derive(Clone, Copy)]
 pub(super) enum UseRename<'ast> {
     /// No `as` rename clause present.
     None,
@@ -114,6 +129,15 @@ pub(super) enum AssignMode {
     ReadWrite,
     /// Non-assignment binary operator (`+`, `==`, etc.).
     ReadOnly,
+}
+
+/// Whether a Rust `PATH` begins with a leading `::` root separator.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum PathRoot {
+    /// Path has no leading `::`.
+    Relative,
+    /// Path starts with `::`.
+    Absolute,
 }
 
 /// Static binding category label for `RaBindingKind`.
@@ -315,26 +339,39 @@ pub(super) fn else_keyword_offset(green: GreenView<'_>, start: Offset) -> Offset
     Offset::from(u32::MAX)
 }
 
-/// Whether any `IDENT_PAT` inside `pat` names an identifier already present in `frame`.
-pub(super) fn pat_shadows_frame(pat: GreenView<'_>, frame: &HashSet<FrameIdent>) -> Flag {
-    if schemas::raw_kind(pat.0.kind().0) == SyntaxKind::IDENT_PAT {
-        for child in pat.0.children() {
-            if let NodeOrToken::Node(sub) = child
-                && schemas::raw_kind(sub.kind().0) == SyntaxKind::NAME
-                && let FoundIdent::Text(ident) = name_node_ident(GreenView(sub))
-                && frame.contains(ident.0)
-            {
-                return Flag::Raised;
-            }
-        }
+/// Whether a single `IDENT_PAT` node names an identifier present in `frame`.
+fn pat_ident_in_frame(node: GreenView<'_>, frame: &FxHashSet<FrameIdent>) -> Flag {
+    if schemas::raw_kind(node.0.kind().0) == SyntaxKind::IDENT_PAT
+        && let DirectName::Present { name, .. } = direct_name_info(node, Offset::from(0_u32))
+        && frame.contains(name.0)
+    {
+        Flag::Raised
+    } else {
+        Flag::Lowered
     }
-    for child in pat.0.children() {
-        if let NodeOrToken::Node(sub) = child
-            && is_binding_pat_kind(schemas::raw_kind(sub.kind().0)) == Flag::Raised
-            && pat_shadows_frame(GreenView(sub), frame) == Flag::Raised
-        {
+}
+
+/// Whether any `IDENT_PAT` inside `pat` names an identifier already present in `frame`.
+pub(super) fn pat_shadows_frame(pat: GreenView<'_>, frame: &FxHashSet<FrameIdent>) -> Flag {
+    if pat_ident_in_frame(pat, frame) == Flag::Raised {
+        return Flag::Raised;
+    }
+    let mut stack = vec![schemas::green_children(pat)];
+    while let Some(iter) = stack.last_mut() {
+        let Some(child) = iter.next() else {
+            drop(stack.pop());
+            continue;
+        };
+        let GreenChild::Node { green, .. } = child else {
+            continue;
+        };
+        if is_binding_pat_kind(schemas::raw_kind(green.0.kind().0)) == Flag::Lowered {
+            continue;
+        }
+        if pat_ident_in_frame(green, frame) == Flag::Raised {
             return Flag::Raised;
         }
+        stack.push(schemas::green_children(green));
     }
     Flag::Lowered
 }
@@ -344,35 +381,36 @@ pub(super) fn collect_path_segments<'ast>(
     path: GreenView<'ast>,
     start: Offset,
     out: &mut Vec<PathSeg<'ast>>,
-    has_leading_colon2: &mut Flag,
-) {
-    let mut cursor = u32::from(start);
-    for child in path.0.children() {
-        let len = u32::from(child.text_len());
+) -> PathRoot {
+    let mut root = PathRoot::Relative;
+    let mut stack = vec![(schemas::green_children(path), u32::from(start))];
+    while let Some((iter, cursor)) = stack.last_mut() {
+        let Some(child) = iter.next() else {
+            drop(stack.pop());
+            continue;
+        };
         match child {
-            NodeOrToken::Token(tok) => {
-                if out.is_empty() && schemas::raw_kind(tok.kind().0) == SyntaxKind::COLON2 {
-                    *has_leading_colon2 = Flag::Raised;
+            GreenChild::Token { kind, len, .. } => {
+                if out.is_empty() && kind == SyntaxKind::COLON2 {
+                    root = PathRoot::Absolute;
                 }
+                *cursor = cursor.saturating_add(u32::from(len));
             }
-            NodeOrToken::Node(sub) => {
-                let kind = schemas::raw_kind(sub.kind().0);
+            GreenChild::Node { green, len } => {
+                let child_start = Offset::from(*cursor);
+                *cursor = cursor.saturating_add(u32::from(len));
+                let kind = schemas::raw_kind(green.0.kind().0);
                 if kind == SyntaxKind::PATH {
-                    collect_path_segments(
-                        GreenView(sub),
-                        Offset::from(cursor),
-                        out,
-                        has_leading_colon2,
-                    );
+                    stack.push((schemas::green_children(green), u32::from(child_start)));
                 } else if kind == SyntaxKind::PATH_SEGMENT {
-                    collect_segment_ident(GreenView(sub), Offset::from(cursor), out);
+                    collect_segment_ident(green, child_start, out);
                 } else {
                     // Other children are not path segments.
                 }
             }
         }
-        cursor = cursor.saturating_add(len);
     }
+    root
 }
 
 /// Extract identifier or keyword tokens directly inside a `NAME_REF` node.
@@ -459,9 +497,7 @@ fn collect_segment_ident<'ast>(
 /// Extract the leading lexical identifier from a `PATH` green node.
 pub(super) fn path_head(path: GreenView<'_>, start: Offset) -> PathHead<'_> {
     let mut segs = Vec::new();
-    let mut leading_colon2 = Flag::Lowered;
-    collect_path_segments(path, start, &mut segs, &mut leading_colon2);
-    if leading_colon2 == Flag::Raised {
+    if collect_path_segments(path, start, &mut segs) == PathRoot::Absolute {
         return PathHead::NonLexical;
     }
     let Some(&first) = segs.first() else {
@@ -529,4 +565,97 @@ pub(super) fn parse_use_rename(node: GreenView<'_>, start: Offset) -> UseRename<
         cursor = cursor.saturating_add(len);
     }
     UseRename::None
+}
+
+/// Inspect the direct children of a `USE_TREE` in one pass, reusing `segs`.
+pub(super) fn inspect_use_tree<'ast>(
+    tree: GreenSpan<'ast>,
+    parent_last: FoundIdent<'ast>,
+    segs: &mut Vec<PathSeg<'ast>>,
+) -> UseTreeInfo<'ast> {
+    let mut rename = UseRename::None;
+    let mut last_seg = parent_last;
+    let mut last_span = tree.span;
+    let mut is_star = Flag::Lowered;
+    let mut list_node = FoundGreenSpan::Absent;
+    let mut cursor = u32::from(tree.span.start);
+
+    for child in schemas::green_children(tree.green) {
+        let len = child.len();
+        let start = Offset::from(cursor);
+        cursor = cursor.saturating_add(u32::from(len));
+        match child {
+            GreenChild::Token {
+                kind: SyntaxKind::STAR,
+                ..
+            } => is_star = Flag::Raised,
+            GreenChild::Token { .. } => {}
+            GreenChild::Node { green, .. } => {
+                let kind = schemas::raw_kind(green.0.kind().0);
+                if kind == SyntaxKind::PATH {
+                    segs.clear();
+                    match collect_path_segments(green, start, segs) {
+                        PathRoot::Relative | PathRoot::Absolute => {}
+                    }
+                    if let Some(&seg) = segs.last() {
+                        if seg.name.0 != SELF_SEGMENT {
+                            last_seg = FoundIdent::Text(seg.name);
+                        }
+                        last_span = seg.span;
+                    }
+                } else if kind == SyntaxKind::RENAME {
+                    rename = parse_use_rename(green, start);
+                } else if kind == SyntaxKind::USE_TREE_LIST {
+                    list_node = FoundGreenSpan::Present(GreenSpan {
+                        green,
+                        span: ByteSpan {
+                            start,
+                            end: Offset::from(cursor),
+                        },
+                    });
+                } else {
+                    // Other USE_TREE children introduce no bindings.
+                }
+            }
+        }
+    }
+    UseTreeInfo {
+        rename,
+        last_seg,
+        last_span,
+        is_star,
+        list_node,
+    }
+}
+
+/// Push nested `USE_TREE` children from `list` onto `stack` in reverse order for source-order pop.
+pub(super) fn push_use_tree_list<'ast>(
+    list: GreenSpan<'ast>,
+    parent_last: FoundIdent<'ast>,
+    stack: &mut Vec<(GreenSpan<'ast>, FoundIdent<'ast>)>,
+) {
+    let base = stack.len();
+    let mut cursor = u32::from(list.span.start);
+    for child in schemas::green_children(list.green) {
+        let len = child.len();
+        let start = Offset::from(cursor);
+        cursor = cursor.saturating_add(u32::from(len));
+        if let GreenChild::Node { green, .. } = child
+            && schemas::raw_kind(green.0.kind().0) == SyntaxKind::USE_TREE
+        {
+            stack.push((
+                GreenSpan {
+                    green,
+                    span: ByteSpan {
+                        start,
+                        end: Offset::from(cursor),
+                    },
+                },
+                parent_last,
+            ));
+        }
+    }
+    if let Some(added) = stack.get_mut(base..) {
+        added.reverse();
+    }
 }

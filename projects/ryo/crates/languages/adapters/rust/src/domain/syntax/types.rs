@@ -25,7 +25,7 @@ pub(crate) enum Kind {
 ryo_language::kinds!(@codes pub(crate) Kind { Node(Node), Token(Token), Extra(Extra) } unknown Kind::Extra(Extra::Other));
 
 /// The text of an element as the file wrote it, borrowed from the file.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct LexemeText<'a>(pub &'a str);
 
 /// Original source text, with one replacement byte per malformed byte.
@@ -42,7 +42,7 @@ impl<'a> From<(&ValidatedSource<'a>, ByteSpan)> for Repaired<'a> {
         let start = usize::try_from(u32::from(span.start)).unwrap_or(usize::MAX);
         let end = usize::try_from(u32::from(span.end)).unwrap_or(usize::MAX);
         let mut text = String::with_capacity(end - start);
-        let prefix = <&str>::from(source);
+        let prefix: &str = source.into();
         if let Some(first) = prefix.get(start..) {
             text.push_str(first);
         }

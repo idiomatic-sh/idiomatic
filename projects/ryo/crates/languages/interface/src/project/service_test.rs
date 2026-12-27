@@ -108,7 +108,7 @@ fn selected_services_classify_manifests_resolve_observations_and_index_syntax() 
     } = service.project();
     let selected = service.into_worker();
     let (shape_svc, decoder) = (selected.worker)(selected.instruments).relations;
-    let mut buffer = FloatBuffer::default();
+    let mut buffer = FloatBuffer::empty();
     let bits = FloatBits::from((-0.0_f64).to_bits());
     assert_eq!(
         decoder.binary64_text(bits, &mut buffer),
@@ -116,7 +116,7 @@ fn selected_services_classify_manifests_resolve_observations_and_index_syntax() 
     );
 
     let elements = root_elements();
-    let index = ShapeIndex::default();
+    let index = ShapeIndex::empty();
 
     assert_eq!(
         shape_classes::factory::new(
@@ -167,8 +167,8 @@ impl PartialEq<RootClass> for PreparedShapes<'_> {
 
 /// Build a single root independently of the selected shape implementation.
 fn root_elements() -> Elements {
-    let mut elements = Elements::default();
-    let mut symbols = Symbols::default();
+    let mut elements = Elements::empty();
+    let mut symbols = Symbols::empty();
     let mut builder = author_fixture::writer(Off).table_builder(
         &mut elements,
         &mut symbols,

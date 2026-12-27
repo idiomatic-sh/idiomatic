@@ -5,86 +5,54 @@ match r: raise {
 };
 emit r suppress comments("PLE0704") from "python/ruff/noqa-directives";
 
-match fn: "function-def" | "async-function-def" {
-    body: r: raise { not exists exc: _ }
+match r: raise {
+    not exists exc: _,
+    not exists ancestor outside("function-def" | "async-function-def" | "class-def" | lambda) "except-handler",
+    nearest outside("class-def" | lambda) fn: "function-def" | "async-function-def"
 } where fn.static_name != "__exit__";
 emit r suppress comments("PLE0704") from "python/ruff/noqa-directives";
 
-match fn: "function-def" | "async-function-def" {
-    body: except "function-def" | "async-function-def" | "class-def" | lambda {
-        contains outside("function-def" | "async-function-def" | "class-def" | lambda | "except-handler") r: raise { not exists exc: _ }
-    }
-} where fn.static_name != "__exit__";
-emit r suppress comments("PLE0704") from "python/ruff/noqa-directives";
-
-match fn: "function-def" | "async-function-def" {
-    not exists ancestor "class-def",
-    body: r: raise { not exists exc: _ }
-} where fn.static_name = "__exit__";
-emit r suppress comments("PLE0704") from "python/ruff/noqa-directives";
-
-match fn: "function-def" | "async-function-def" {
-    not exists ancestor "class-def",
-    body: except "function-def" | "async-function-def" | "class-def" | lambda {
-        contains outside("function-def" | "async-function-def" | "class-def" | lambda | "except-handler") r: raise { not exists exc: _ }
+match r: raise {
+    not exists exc: _,
+    not exists ancestor outside("function-def" | "async-function-def" | "class-def" | lambda) "except-handler",
+    nearest outside("class-def" | lambda) fn: "function-def" | "async-function-def" {
+        not exists ancestor "class-def"
     }
 } where fn.static_name = "__exit__";
 emit r suppress comments("PLE0704") from "python/ruff/noqa-directives";
 
-match fn: "function-def" | "async-function-def" {
-    ancestor outside("class-def") "function-def" | "async-function-def" | lambda,
-    body: r: raise { not exists exc: _ }
-} where fn.static_name = "__exit__";
-emit r suppress comments("PLE0704") from "python/ruff/noqa-directives";
-
-match fn: "function-def" | "async-function-def" {
-    ancestor outside("class-def") "function-def" | "async-function-def" | lambda,
-    body: except "function-def" | "async-function-def" | "class-def" | lambda {
-        contains outside("function-def" | "async-function-def" | "class-def" | lambda | "except-handler") r: raise { not exists exc: _ }
+match r: raise {
+    not exists exc: _,
+    not exists ancestor outside("function-def" | "async-function-def" | "class-def" | lambda) "except-handler",
+    nearest outside("class-def" | lambda) fn: "function-def" | "async-function-def" {
+        ancestor outside("class-def") "function-def" | "async-function-def" | lambda
     }
 } where fn.static_name = "__exit__";
 emit r suppress comments("PLE0704") from "python/ruff/noqa-directives";
 
-match fn: "function-def" | "async-function-def" {
-    contains outside("function-def" | "async-function-def" | "class-def") d: name | attribute { parent element decorator },
-    body: r: raise { not exists exc: _ }
-} where fn.static_name = "__exit__"
-  and d.qualified_name in ["builtins.staticmethod", "builtins.classmethod", "abc.abstractstaticmethod", "abc.abstractclassmethod"];
-emit r suppress comments("PLE0704") from "python/ruff/noqa-directives";
-
-match fn: "function-def" | "async-function-def" {
-    contains outside("function-def" | "async-function-def" | "class-def") d: name | attribute { parent element decorator },
-    body: except "function-def" | "async-function-def" | "class-def" | lambda {
-        contains outside("function-def" | "async-function-def" | "class-def" | lambda | "except-handler") r: raise { not exists exc: _ }
+match r: raise {
+    not exists exc: _,
+    not exists ancestor outside("function-def" | "async-function-def" | "class-def" | lambda) "except-handler",
+    nearest outside("class-def" | lambda) fn: "function-def" | "async-function-def" {
+        "decorator-list": element decorator { has d: name | attribute }
     }
 } where fn.static_name = "__exit__"
   and d.qualified_name in ["builtins.staticmethod", "builtins.classmethod", "abc.abstractstaticmethod", "abc.abstractclassmethod"];
 emit r suppress comments("PLE0704") from "python/ruff/noqa-directives";
 
-match fn: "function-def" | "async-function-def" {
-    contains outside("function-def" | "async-function-def" | "class-def") call { func: d: name | attribute, parent element decorator },
-    body: r: raise { not exists exc: _ }
-} where fn.static_name = "__exit__"
-  and d.qualified_name in ["builtins.staticmethod", "builtins.classmethod", "abc.abstractstaticmethod", "abc.abstractclassmethod"];
-emit r suppress comments("PLE0704") from "python/ruff/noqa-directives";
-
-match fn: "function-def" | "async-function-def" {
-    contains outside("function-def" | "async-function-def" | "class-def") call { func: d: name | attribute, parent element decorator },
-    body: except "function-def" | "async-function-def" | "class-def" | lambda {
-        contains outside("function-def" | "async-function-def" | "class-def" | lambda | "except-handler") r: raise { not exists exc: _ }
+match r: raise {
+    not exists exc: _,
+    not exists ancestor outside("function-def" | "async-function-def" | "class-def" | lambda) "except-handler",
+    nearest outside("class-def" | lambda) fn: "function-def" | "async-function-def" {
+        "decorator-list": element decorator { has call { func: d: name | attribute } }
     }
 } where fn.static_name = "__exit__"
   and d.qualified_name in ["builtins.staticmethod", "builtins.classmethod", "abc.abstractstaticmethod", "abc.abstractclassmethod"];
 emit r suppress comments("PLE0704") from "python/ruff/noqa-directives";
 
-match "class-def" {
-    body: r: raise { not exists exc: _ }
-};
-emit r suppress comments("PLE0704") from "python/ruff/noqa-directives";
-
-match "class-def" {
-    body: except "function-def" | "async-function-def" | "class-def" | lambda {
-        contains outside("function-def" | "async-function-def" | "class-def" | lambda | "except-handler") r: raise { not exists exc: _ }
-    }
+match r: raise {
+    not exists exc: _,
+    not exists ancestor outside("function-def" | "async-function-def" | "class-def" | lambda) "except-handler",
+    nearest outside("function-def" | "async-function-def" | lambda) "class-def"
 };
 emit r suppress comments("PLE0704") from "python/ruff/noqa-directives";

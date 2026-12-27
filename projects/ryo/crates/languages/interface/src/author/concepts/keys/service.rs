@@ -147,7 +147,7 @@ impl<I: Instruments> KeysServicePort for KeysService<I> {
 
     fn take_shape_keys(&self) -> RetainedKeyIndex<Position, ShapeWord> {
         let mut pool = self.spare.write().unwrap_or_else(PoisonError::into_inner);
-        pool.pop().unwrap_or_default()
+        pool.pop().unwrap_or_else(RetainedKeyIndex::empty)
     }
 }
 
@@ -178,8 +178,7 @@ where
     let place = KeyRecordIndex(index.records.len());
     let previous = index
         .buckets
-        .get(&digest)
-        .copied()
+        .insert(digest, place)
         .map_or(KeyBucketLink::First, KeyBucketLink::Previous);
     index.records.push(KeyRecord {
         words: WordRange {
@@ -189,19 +188,20 @@ where
         representative: at,
         previous,
     });
-    let _previous_head = index.buckets.insert(digest, place);
     InternedKey::Representative(at)
 }
 
-impl<Class, Word> Default for RetainedKeyIndex<Class, Word> {
-    fn default() -> Self {
+impl<Class, Word> RetainedKeyIndex<Class, Word> {
+    /// Create an empty retained structural key index.
+    #[must_use]
+    pub fn empty() -> Self {
         Self {
             classes: Vec::new(),
             words: Vec::new(),
             records: Vec::new(),
             buckets: FxHashMap::default(),
             scratch: Vec::new(),
-            state: KeyState::default(),
+            state: KeyState::Fresh,
         }
     }
 }

@@ -5,8 +5,9 @@ use crate::pattern::schema::{
     ConsumedEnd, ConsumedMark, ParsedCommentSpec, Punctuation, TrimmedSpace,
 };
 use crate::pattern::types::{
-    CaptureName, ConstValue, InstructionSelector, PathQuery, PatternLibrary, SuppressionCall,
-    TupleWordSet, WitnessSelection, WordSet, WrittenExtent, WrittenSuppression, WrittenValue,
+    CaptureName, ConstValue, InstructionSelector, NumberSet, PathQuery, PatternLibrary,
+    SuppressionCall, TupleWordSet, WitnessSelection, WordSet, WrittenExtent, WrittenSuppression,
+    WrittenValue,
 };
 use crate::query_tokens::interface::QueryTokensServicePort;
 use crate::query_tokens::schema::QueryCursor;
@@ -75,6 +76,43 @@ where
     }
 }
 
+/// One `/`-delimited instruction selector with optional `[op]` guards and `#k` witness index.
+struct ParsedInstructionSelector(InstructionSelector);
+
+impl<T> TryFrom<(&mut QueryCursor<'_>, &T)> for ParsedInstructionSelector
+where
+    T: for<'i> QueryTokensServicePort<'i, QueryCursor<'i>, GrammarFault>,
+{
+    type Error = ByteOffset;
+
+    fn try_from((cursor, tokens): (&mut QueryCursor<'_>, &T)) -> Result<Self, Self::Error> {
+        let mut kinds = Vec::new();
+        let mut operators = BTreeMap::new();
+        loop {
+            kinds.push(ConsumedName::try_from((&mut *cursor, tokens))?.0);
+            if ConsumedMark::try_from((&mut *cursor, Punctuation('['))).is_ok() {
+                let ConsumedName(op) = ConsumedName::try_from((&mut *cursor, tokens))?;
+                drop(operators.insert((kinds.len() - 1).into(), op));
+                let ConsumedMark = ConsumedMark::try_from((&mut *cursor, Punctuation(']')))?;
+            }
+            if ConsumedMark::try_from((&mut *cursor, Punctuation('/'))).is_err() {
+                break;
+            }
+        }
+        let selection = if ConsumedMark::try_from((&mut *cursor, Punctuation('#'))).is_ok() {
+            let ConsumedNumber(num) = ConsumedNumber::try_from((&mut *cursor, tokens))?;
+            BuiltWitnessSelection::try_from((num, cursor.position))?.0
+        } else {
+            WitnessSelection::All
+        };
+        Ok(Self(InstructionSelector {
+            kinds,
+            operators,
+            selection,
+        }))
+    }
+}
+
 /// Parsed `flow_path` reachability predicate.
 pub(in crate::pattern) struct ParsedPath(pub(in crate::pattern) PathQuery);
 
@@ -104,32 +142,7 @@ where
                 BuiltOccurrenceTest::try_from((mode.as_ref(), cursor.position))?;
             let mut selectors = Vec::new();
             loop {
-                let mut kinds = Vec::new();
-                let mut operators = BTreeMap::new();
-                loop {
-                    kinds.push(ConsumedName::try_from((&mut *cursor, tokens))?.0);
-                    if ConsumedMark::try_from((&mut *cursor, Punctuation('['))).is_ok() {
-                        let ConsumedName(op) = ConsumedName::try_from((&mut *cursor, tokens))?;
-                        drop(operators.insert((kinds.len() - 1).into(), op));
-                        let ConsumedMark =
-                            ConsumedMark::try_from((&mut *cursor, Punctuation(']')))?;
-                    }
-                    if ConsumedMark::try_from((&mut *cursor, Punctuation('/'))).is_err() {
-                        break;
-                    }
-                }
-                let selection = if ConsumedMark::try_from((&mut *cursor, Punctuation('#'))).is_ok()
-                {
-                    let ConsumedNumber(num) = ConsumedNumber::try_from((&mut *cursor, tokens))?;
-                    BuiltWitnessSelection::try_from((num, cursor.position))?.0
-                } else {
-                    WitnessSelection::All
-                };
-                selectors.push(InstructionSelector {
-                    kinds,
-                    operators,
-                    selection,
-                });
+                selectors.push(ParsedInstructionSelector::try_from((&mut *cursor, tokens))?.0);
                 if ConsumedMark::try_from((&mut *cursor, Punctuation(','))).is_err() {
                     break;
                 }
@@ -188,12 +201,7 @@ where
     type Error = ByteOffset;
 
     fn try_from(
-        (cursor, tokens, library, first_arg): (
-            &mut QueryCursor<'_>,
-            &T,
-            &PatternLibrary,
-            WordText,
-        ),
+        (cursor, tokens, library, first_arg): (&mut QueryCursor<'_>, &T, &PatternLibrary, WordText),
     ) -> Result<Self, Self::Error> {
         let mut args = vec![first_arg];
         while ConsumedMark::try_from((&mut *cursor, Punctuation(','))).is_ok() {
@@ -221,7 +229,9 @@ where
                 entry,
             }));
         }
-        Ok(Self(BuiltInlineComments::try_from((args, cursor.position))?.0))
+        Ok(Self(
+            BuiltInlineComments::try_from((args, cursor.position))?.0,
+        ))
     }
 }
 
@@ -336,7 +346,7 @@ where
     }
 }
 
-/// Parsed `const` body: either a 1D string list `["a", "b"]` or a fixed-arity tuple table `[("a", "b")]`.
+/// Parsed `const` body: a 1D string list `["a", "b"]`, fixed-arity tuple table `[("a", "b")]`, or `$param`.
 pub(in crate::pattern) struct ParsedConstValue(pub(in crate::pattern) ConstValue);
 
 impl<T> TryFrom<(&mut QueryCursor<'_>, &T)> for ParsedConstValue
@@ -346,6 +356,12 @@ where
     type Error = ByteOffset;
 
     fn try_from((cursor, tokens): (&mut QueryCursor<'_>, &T)) -> Result<Self, Self::Error> {
+        if ConsumedMark::try_from((&mut *cursor, Punctuation('$'))).is_ok() {
+            let Ok(word) = tokens.word(cursor) else {
+                return Err(cursor.position);
+            };
+            return Ok(Self(ConstValue::Param(WordText(word.0.into()))));
+        }
         let ConsumedMark = ConsumedMark::try_from((&mut *cursor, Punctuation('[')))?;
         let rest = <&str>::from(TrimmedSpace::from(&mut *cursor).0);
         if rest.starts_with('(') {
@@ -387,7 +403,30 @@ pub(in crate::pattern) enum SetOperandKind {
     Tuple,
 }
 
-/// Parsed RHS of `in` / `not in` (`["a", "b"]`, `[("a", "b")]`, or `@CONST`).
+/// Parsed bracketed signed integer literal list (`[1, 2, -3]`).
+struct ParsedNumberList(Vec<Integer>);
+
+impl<T> TryFrom<(&mut QueryCursor<'_>, &T)> for ParsedNumberList
+where
+    T: for<'i> QueryTokensServicePort<'i, QueryCursor<'i>, GrammarFault>,
+{
+    type Error = ByteOffset;
+
+    fn try_from((cursor, tokens): (&mut QueryCursor<'_>, &T)) -> Result<Self, Self::Error> {
+        let ConsumedMark = ConsumedMark::try_from((&mut *cursor, Punctuation('[')))?;
+        let mut items = vec![ConsumedNumber::try_from((&mut *cursor, tokens))?.0];
+        while ConsumedMark::try_from((&mut *cursor, Punctuation(','))).is_ok() {
+            if ConsumedMark::try_from((&mut *cursor, Punctuation(']'))).is_ok() {
+                return Ok(Self(items));
+            }
+            items.push(ConsumedNumber::try_from((&mut *cursor, tokens))?.0);
+        }
+        let ConsumedMark = ConsumedMark::try_from((&mut *cursor, Punctuation(']')))?;
+        Ok(Self(items))
+    }
+}
+
+/// Parsed RHS of `in` / `not in` (`["a", "b"]`, `[1, 2]`, `[("a", "b")]`, `@CONST`, or `$param`).
 pub(in crate::pattern) struct ParsedSetOperand(pub(in crate::pattern) WrittenValue);
 
 impl<T> TryFrom<(&mut QueryCursor<'_>, &T, SetOperandKind)> for ParsedSetOperand
@@ -399,6 +438,12 @@ where
     fn try_from(
         (cursor, tokens, kind): (&mut QueryCursor<'_>, &T, SetOperandKind),
     ) -> Result<Self, Self::Error> {
+        if ConsumedMark::try_from((&mut *cursor, Punctuation('$'))).is_ok() {
+            let Ok(word) = tokens.word(cursor) else {
+                return Err(cursor.position);
+            };
+            return Ok(Self(WrittenValue::Param(WordText(word.0.into()))));
+        }
         if ConsumedMark::try_from((&mut *cursor, Punctuation('@'))).is_ok() {
             let name = ConsumedName::try_from((&mut *cursor, tokens))?.0;
             return Ok(Self(match kind {
@@ -406,14 +451,24 @@ where
                 SetOperandKind::Tuple => WrittenValue::TupleSet(TupleWordSet::Const(name)),
             }));
         }
+        let mut num_probe = *cursor;
+        if kind == SetOperandKind::Scalar
+            && let Ok(ParsedNumberList(nums)) = ParsedNumberList::try_from((&mut num_probe, tokens))
+        {
+            *cursor = num_probe;
+            return Ok(Self(WrittenValue::NumberSet(NumberSet::Literal(nums))));
+        }
         match ParsedConstValue::try_from((&mut *cursor, tokens))?.0 {
             ConstValue::Words(items) => Ok(Self(WrittenValue::ByteSet(WordSet::Literal(items)))),
-            ConstValue::Tuples(rows) => Ok(Self(WrittenValue::TupleSet(TupleWordSet::Literal(rows)))),
+            ConstValue::Tuples(rows) => {
+                Ok(Self(WrittenValue::TupleSet(TupleWordSet::Literal(rows))))
+            }
+            ConstValue::Param(name) => Ok(Self(WrittenValue::Param(name))),
         }
     }
 }
 
-/// Parsed inline string set (`["a", "b"]`) or `const` alias reference (`@NAME`).
+/// Parsed inline string set (`["a", "b"]`), `const` alias (`@NAME`), or `param` (`$name`).
 pub(in crate::pattern) struct ParsedWordSet(pub(in crate::pattern) WordSet);
 
 impl<T> TryFrom<(&mut QueryCursor<'_>, &T)> for ParsedWordSet
@@ -423,7 +478,12 @@ where
     type Error = ByteOffset;
 
     fn try_from((cursor, tokens): (&mut QueryCursor<'_>, &T)) -> Result<Self, Self::Error> {
-        if ConsumedMark::try_from((&mut *cursor, Punctuation('@'))).is_ok() {
+        if ConsumedMark::try_from((&mut *cursor, Punctuation('$'))).is_ok() {
+            let Ok(word) = tokens.word(cursor) else {
+                return Err(cursor.position);
+            };
+            Ok(Self(WordSet::Param(WordText(word.0.into()))))
+        } else if ConsumedMark::try_from((&mut *cursor, Punctuation('@'))).is_ok() {
             Ok(Self(WordSet::Const(
                 ConsumedName::try_from((&mut *cursor, tokens))?.0,
             )))

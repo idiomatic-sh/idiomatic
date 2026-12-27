@@ -16,6 +16,7 @@ autotests = false
 name = "ryo_markdown"
 
 [dependencies]
+rustc-hash.workspace = true
 ryo_language = { package = "idiomatic-sh-ryo-language", path = "../../interface", version = "0.4.0" }
 strum.workspace = true
 # CommonMark + GFM pull parser giving every event with its exact UTF-8 byte range.

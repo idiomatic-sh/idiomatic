@@ -598,6 +598,20 @@ groups = ["pr", "pr-perf", "pr-perf-main", "check"]
 run = ["bash", "-c", "set -euo pipefail; cargo fetch --locked; cp Cargo.lock ../../tools/perf/e2e-gate/runner/Cargo.lock; cargo fetch --manifest-path ../../tools/perf/e2e-gate/runner/Cargo.toml; cargo test --manifest-path ../../tools/perf/e2e-gate/runner/Cargo.toml --all-targets --offline --target-dir \"${CARGO_TARGET_DIR:-../../target}\""]
 timeout-seconds = 1800
 [[tools]]
+id = "torture-and-edge-gate"
+groups = ["pr-perf", "pr-perf-main", "benchmarks"]
+# Enforce synthetic adversarial torture shapes, D/M/N/R linearity gates, parallel speedup, warm-cache force-multiplier, and strict pack hygiene.
+run = ["bash", "-c", "set -euo pipefail; cargo fetch --locked; cp Cargo.lock ../../tools/perf/e2e-gate/runner/Cargo.lock; cargo fetch --manifest-path ../../tools/perf/e2e-gate/runner/Cargo.toml; cargo run --release --offline --manifest-path ../../tools/perf/e2e-gate/runner/Cargo.toml --features jemalloc --target-dir \"${CARGO_TARGET_DIR:-../../target}\" -- torture --skip-real --with-edge-gate --enforce && cargo run --release --offline --manifest-path ../../tools/perf/e2e-gate/runner/Cargo.toml --features jemalloc --target-dir \"${CARGO_TARGET_DIR:-../../target}\" -- pack-hygiene --strict"]
+timeout-seconds = 1800
+[[tools]]
+id = "e2e-bmf-ratchet"
+groups = ["pr-perf", "pr-perf-main", "benchmarks"]
+# Emit deterministic multi-language Asymptote BMF JSON (nodes_visited, anchor_dispatches, dispatches_per_1k_nodes, alloc_count, alloc_bytes).
+run = ["bash", "-c", "set -euo pipefail; cargo fetch --locked; cp Cargo.lock ../../tools/perf/e2e-gate/runner/Cargo.lock; cargo fetch --manifest-path ../../tools/perf/e2e-gate/runner/Cargo.toml; cargo run --release --offline --manifest-path ../../tools/perf/e2e-gate/runner/Cargo.toml --features jemalloc --target-dir \"${CARGO_TARGET_DIR:-../../target}\" -- bmf-ratchet"]
+output = "bmf"
+tolerance-percent = { anchor_dispatches = 2, dispatches_per_1k_nodes = 2, alloc_count = 3, alloc_bytes = 3 }
+timeout-seconds = 1800
+[[tools]]
 id = "component-timings"
 # Linux same-runner clocks; runs on main/bench while PRs stay fast with per-crate replays and DHAT allocations.
 groups = ["pr-perf-main", "benchmarks"]

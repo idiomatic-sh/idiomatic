@@ -1,11 +1,12 @@
 //! Schema conversion tests for `token_kind`, `token_significance`, and `span_to_byte_span`.
 
-use super::super::types::{LineStart, SqlSource};
+use super::super::types::{LineIndex, OffsetOverflow, SqlSource};
 use crate::cases::{self, Case, CaseName, Expect, Word};
 use crate::domain::extras::types::Extra;
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::types::Kind;
 use crate::domain::tokens::types::Token as SqlToken;
+use ryo_language::connection::errors::WalkError;
 use ryo_language::walk::concepts::syntax_tree::schema::TokenSignificance;
 use ryo_language::{Flag, Offset};
 use sqlparser::ast::{BinaryOperator, UnaryOperator};
@@ -51,7 +52,12 @@ fn subject((): Input) -> Value {
     let neq = super::binary_op_token(&BinaryOperator::NotEq);
     let minus = super::unary_op_token(UnaryOperator::Minus);
     let src = SqlSource("SELECT a\nFROM t;\n");
-    let lines = [LineStart(0), LineStart(9)];
+    let mut lines = LineIndex {
+        lines: Vec::new(),
+        utf8_col_bytes: Vec::new(),
+        utf8_index_steps: 0_usize,
+    };
+    super::build_line_index(src, &mut lines);
     let span = super::span_to_byte_span(
         Span::new(Location::new(2, 1), Location::new(2, 5)),
         &lines,
@@ -73,4 +79,35 @@ fn subject((): Input) -> Value {
 #[test]
 fn succeeds() {
     cases::run(CASES, Word::Succeeds, |input| Ok(subject(input)));
+}
+
+#[test]
+fn rejects_unrepresentable_source_len_and_bom_overflow() {
+    let max_u32 = usize::try_from(u32::MAX).expect("64-bit usize holds u32::MAX");
+    assert_eq!(
+        super::validate_source_len(max_u32),
+        Ok(Offset::from(u32::MAX))
+    );
+    if let Some(over_max) = max_u32.checked_add(1_usize) {
+        assert_eq!(
+            super::validate_source_len(over_max),
+            Err(WalkError::Library)
+        );
+        assert_eq!(
+            super::checked_offset(over_max, Offset::from(0_u32)),
+            Err(OffsetOverflow)
+        );
+    }
+    assert_eq!(
+        super::checked_offset(max_u32 - 3_usize, Offset::from(3_u32)),
+        Ok(Offset::from(u32::MAX))
+    );
+    assert_eq!(
+        super::checked_offset(max_u32 - 2_usize, Offset::from(3_u32)),
+        Err(OffsetOverflow)
+    );
+    assert_eq!(
+        super::checked_offset(max_u32, Offset::from(1_u32)),
+        Err(OffsetOverflow)
+    );
 }

@@ -62,7 +62,7 @@ fn tree_write_conforms() {
 #[test]
 fn deferred_tokens_merge_across_independent_outer_roots() {
     let mut tree = crate::trees(Off).empty();
-    let writer = tree.projected_writer(4.into(), TokenDemand::WithTokens, 2.into());
+    let writer = tree.tokens_writer(4.into(), 2.into());
     writer.defer_tokens();
     writer.enter_node(1.into(), 0.into(), 0.into());
     writer.leave_node(1.into());

@@ -1,18 +1,91 @@
 //! Zero-alloc singleton field-child lookup for `ruff_tree`.
 
 use super::super::schemas;
-use super::super::types::{ChildFilter, ParentNode, PyNode};
+use super::super::types::{AnnotationOrigin, ParentNode, PyNode, StringContext};
 use super::children;
+use super::children_expr::ChildEmit;
 use crate::domain::labels::types::Field;
-use ruff_python_ast::AnyNodeRef;
+use ruff_python_ast::{AnyNodeRef, ArgOrKeyword, Expr, Identifier};
 use ryo_language::walk::concepts::syntax_tree::schema::FieldChild;
 use ryo_language::{FieldCode, Flag};
+
+/// Zero-alloc sink capturing at most one matching direct field child.
+struct SingleFieldSink<'ast> {
+    /// Target vocabulary field code to match.
+    wanted: FieldCode,
+    /// Accumulated singleton-or-multiple lookup result.
+    found: FieldChild<PyNode<'ast>>,
+}
+
+impl<'ast> ChildEmit<'ast> for SingleFieldSink<'ast> {
+    #[inline]
+    fn emit(
+        &mut self,
+        parent_ast: AnyNodeRef<'ast>,
+        child_strings: StringContext,
+        origin: AnnotationOrigin,
+        ast: AnyNodeRef<'ast>,
+        field: Field,
+    ) {
+        let field_code = FieldCode::from(field);
+        if field_code != self.wanted {
+            return;
+        }
+        self.found = match self.found {
+            FieldChild::Absent => FieldChild::Single(PyNode {
+                ast,
+                parent: ParentNode::Node(parent_ast),
+                field,
+                field_code,
+                strings: child_strings,
+                origin,
+            }),
+            FieldChild::Single(_) | FieldChild::Multiple => FieldChild::Multiple,
+        };
+    }
+
+    #[inline]
+    fn emit_ident(
+        &mut self,
+        parent_ast: AnyNodeRef<'ast>,
+        child_strings: StringContext,
+        origin: AnnotationOrigin,
+        ident: &'ast Identifier,
+        field: Field,
+    ) {
+        self.emit(
+            parent_ast,
+            child_strings,
+            origin,
+            AnyNodeRef::Identifier(ident),
+            field,
+        );
+    }
+
+    #[inline]
+    fn emit_expr(
+        &mut self,
+        parent_ast: AnyNodeRef<'ast>,
+        child_strings: StringContext,
+        origin: AnnotationOrigin,
+        expr: &'ast Expr,
+        field: Field,
+    ) {
+        self.emit(
+            parent_ast,
+            child_strings,
+            origin,
+            AnyNodeRef::from(expr),
+            field,
+        );
+    }
+}
 
 /// Outcome of inspecting a node's singleton field slot without allocating.
 enum SlotLookup<'ast> {
     /// Singleton field directly resolved (either present or known absent).
     Resolved(FieldChild<PyNode<'ast>>),
-    /// Field is multi-valued or composite; inspect via `push_children_direct`.
+    /// Field is multi-valued or composite; inspect via `children::emit_children`.
     Multi,
 }
 
@@ -55,38 +128,30 @@ fn check_slot<'ast>(
     }
 }
 
-/// Resolve a singleton direct child production occupying `wanted` without allocating buffers.
+/// Resolve a singleton field from an optional slice of AST items.
 #[inline]
-pub(in super::super) fn single_field_child(
-    parent: PyNode<'_>,
+fn single_slice<'ast, T>(
+    parent: PyNode<'ast>,
     wanted: FieldCode,
-) -> FieldChild<PyNode<'_>> {
-    if schemas::is_leaf(parent.ast) == Flag::Raised {
-        return FieldChild::Absent;
+    items: &'ast [T],
+    field: Field,
+    to_ref: impl FnOnce(&'ast T) -> AnyNodeRef<'ast>,
+) -> SlotLookup<'ast> {
+    if FieldCode::from(field) != wanted {
+        return SlotLookup::Resolved(FieldChild::Absent);
     }
-    if let SlotLookup::Resolved(hit) = try_def_and_assign_single(parent, wanted) {
-        return hit;
-    }
-    if let SlotLookup::Resolved(hit) = try_control_and_clause_single(parent, wanted) {
-        return hit;
-    }
-    if let SlotLookup::Resolved(hit) = try_expr_single(parent, wanted) {
-        return hit;
-    }
-    if let SlotLookup::Resolved(hit) = try_pattern_single(parent, wanted) {
-        return hit;
-    }
-    let mut kids = Vec::new();
-    children::push_children_direct(parent, ChildFilter::Only(wanted), &mut kids);
-    match kids.as_slice() {
-        [] => FieldChild::Absent,
-        [only] => FieldChild::Single(*only),
-        _ => FieldChild::Multiple,
+    match items {
+        [] => SlotLookup::Resolved(FieldChild::Absent),
+        [only] => SlotLookup::Resolved(match_single(parent, wanted, to_ref(only), field)),
+        _ => SlotLookup::Resolved(FieldChild::Multiple),
     }
 }
 
-/// Singleton field lookups for definitions, return, expression statements, and assignments.
-fn try_def_and_assign_single<'ast>(parent: PyNode<'ast>, wanted: FieldCode) -> SlotLookup<'ast> {
+/// Singleton field lookup for assignment, return, expression, and container nodes.
+fn try_assign_and_container_slot<'ast>(
+    parent: PyNode<'ast>,
+    wanted: FieldCode,
+) -> SlotLookup<'ast> {
     let single = |ast: AnyNodeRef<'ast>, field: Field| {
         SlotLookup::Resolved(match_single(parent, wanted, ast, field))
     };
@@ -100,16 +165,22 @@ fn try_def_and_assign_single<'ast>(parent: PyNode<'ast>, wanted: FieldCode) -> S
     } else if let AnyNodeRef::StmtExpr(stmt) = parent.ast {
         single(AnyNodeRef::from(stmt.value.as_ref()), Field::Value)
     } else if let AnyNodeRef::StmtAugAssign(stmt) = parent.ast {
-        if let SlotLookup::Resolved(hit) =
-            check_slot(parent, wanted, AnyNodeRef::from(stmt.target.as_ref()), Field::Target)
-        {
+        if let SlotLookup::Resolved(hit) = check_slot(
+            parent,
+            wanted,
+            AnyNodeRef::from(stmt.target.as_ref()),
+            Field::Target,
+        ) {
             return SlotLookup::Resolved(hit);
         }
         single(AnyNodeRef::from(stmt.value.as_ref()), Field::Value)
     } else if let AnyNodeRef::StmtAnnAssign(stmt) = parent.ast {
-        if let SlotLookup::Resolved(hit) =
-            check_slot(parent, wanted, AnyNodeRef::from(stmt.target.as_ref()), Field::Target)
-        {
+        if let SlotLookup::Resolved(hit) = check_slot(
+            parent,
+            wanted,
+            AnyNodeRef::from(stmt.target.as_ref()),
+            Field::Target,
+        ) {
             return SlotLookup::Resolved(hit);
         }
         if let SlotLookup::Resolved(hit) = check_slot(
@@ -128,60 +199,194 @@ fn try_def_and_assign_single<'ast>(parent: PyNode<'ast>, wanted: FieldCode) -> S
         if FieldCode::from(Field::Value) == wanted {
             single(AnyNodeRef::from(stmt.value.as_ref()), Field::Value)
         } else {
-            SlotLookup::Multi
+            single_slice(
+                parent,
+                wanted,
+                &stmt.targets,
+                Field::Targets,
+                AnyNodeRef::from,
+            )
         }
-    } else if let AnyNodeRef::StmtFunctionDef(func) = parent.ast {
-        if FieldCode::from(Field::Name) == wanted {
-            return single(AnyNodeRef::Identifier(&func.name), Field::Name);
+    } else if let AnyNodeRef::ExprDict(dict) = parent.ast {
+        if FieldCode::from(Field::Keys) == wanted {
+            let mut found = FieldChild::Absent;
+            for item in &dict.items {
+                if let Some(key) = &item.key {
+                    match found {
+                        FieldChild::Absent => {
+                            found =
+                                match_single(parent, wanted, AnyNodeRef::from(key), Field::Keys);
+                        }
+                        FieldChild::Single(_) | FieldChild::Multiple => {
+                            return SlotLookup::Resolved(FieldChild::Multiple);
+                        }
+                    }
+                }
+            }
+            SlotLookup::Resolved(found)
+        } else {
+            single_slice(parent, wanted, &dict.items, Field::Values, |item| {
+                AnyNodeRef::from(&item.value)
+            })
         }
-        if FieldCode::from(Field::Args) == wanted {
-            return single(AnyNodeRef::Parameters(func.parameters.as_ref()), Field::Args);
-        }
-        if FieldCode::from(Field::Returns) == wanted {
-            return match &func.returns {
-                Some(ret) => single(AnyNodeRef::from(ret.as_ref()), Field::Returns),
-                None => SlotLookup::Resolved(FieldChild::Absent),
-            };
-        }
-        if FieldCode::from(Field::TypeParams) == wanted {
-            return match &func.type_params {
-                Some(tp) => single(AnyNodeRef::TypeParams(tp.as_ref()), Field::TypeParams),
-                None => SlotLookup::Resolved(FieldChild::Absent),
-            };
-        }
-        SlotLookup::Multi
-    } else if let AnyNodeRef::StmtClassDef(cls) = parent.ast {
-        if FieldCode::from(Field::Name) == wanted {
-            return single(AnyNodeRef::Identifier(&cls.name), Field::Name);
-        }
-        if FieldCode::from(Field::TypeParams) == wanted {
-            return match &cls.type_params {
-                Some(tp) => single(AnyNodeRef::TypeParams(tp.as_ref()), Field::TypeParams),
-                None => SlotLookup::Resolved(FieldChild::Absent),
-            };
-        }
-        SlotLookup::Multi
+    } else if let AnyNodeRef::ExprTuple(expr) = parent.ast {
+        single_slice(parent, wanted, &expr.elts, Field::Elts, AnyNodeRef::from)
+    } else if let AnyNodeRef::ExprList(expr) = parent.ast {
+        single_slice(parent, wanted, &expr.elts, Field::Elts, AnyNodeRef::from)
+    } else if let AnyNodeRef::ExprSet(expr) = parent.ast {
+        single_slice(parent, wanted, &expr.elts, Field::Elts, AnyNodeRef::from)
+    } else if let AnyNodeRef::ExprBoolOp(expr) = parent.ast {
+        single_slice(
+            parent,
+            wanted,
+            &expr.values,
+            Field::Values,
+            AnyNodeRef::from,
+        )
     } else {
         SlotLookup::Multi
     }
 }
 
-/// Singleton field lookups for control-flow headers, aliases, parameters, keywords, and decorators.
-fn try_control_and_clause_single<'ast>(
-    parent: PyNode<'ast>,
-    wanted: FieldCode,
-) -> SlotLookup<'ast> {
+/// Singleton field lookup for declarations, imports, parameters, and call arguments.
+fn try_decl_and_param_slot<'ast>(parent: PyNode<'ast>, wanted: FieldCode) -> SlotLookup<'ast> {
+    let single = |ast: AnyNodeRef<'ast>, field: Field| {
+        SlotLookup::Resolved(match_single(parent, wanted, ast, field))
+    };
+    if let AnyNodeRef::ParameterWithDefault(param) = parent.ast {
+        let defaults = if parent.field == Field::Kwonlyargs {
+            Field::KwDefaults
+        } else {
+            Field::Defaults
+        };
+        if FieldCode::from(defaults) == wanted {
+            match &param.default {
+                Some(def) => single(AnyNodeRef::from(def.as_ref()), defaults),
+                None => SlotLookup::Resolved(FieldChild::Absent),
+            }
+        } else if FieldCode::from(parent.field) == wanted {
+            single(AnyNodeRef::Parameter(&param.parameter), parent.field)
+        } else {
+            SlotLookup::Resolved(FieldChild::Absent)
+        }
+    } else if let AnyNodeRef::Arguments(args) = parent.ast {
+        let positional = if matches!(parent.parent, ParentNode::Node(AnyNodeRef::StmtClassDef(_))) {
+            Field::Bases
+        } else {
+            Field::Args
+        };
+        if FieldCode::from(positional) == wanted {
+            let mut found = FieldChild::Absent;
+            for arg in args.iter_source_order() {
+                if let ArgOrKeyword::Arg(expr) = arg {
+                    match found {
+                        FieldChild::Absent => {
+                            found =
+                                match_single(parent, wanted, AnyNodeRef::from(expr), positional);
+                        }
+                        FieldChild::Single(_) | FieldChild::Multiple => {
+                            return SlotLookup::Resolved(FieldChild::Multiple);
+                        }
+                    }
+                }
+            }
+            SlotLookup::Resolved(found)
+        } else {
+            single_slice(
+                parent,
+                wanted,
+                &args.keywords,
+                Field::Keywords,
+                AnyNodeRef::Keyword,
+            )
+        }
+    } else {
+        try_def_and_import_slot(parent, wanted)
+    }
+}
+
+/// Singleton field lookup for function/class definitions and import statements.
+fn try_def_and_import_slot<'ast>(parent: PyNode<'ast>, wanted: FieldCode) -> SlotLookup<'ast> {
+    let single = |ast: AnyNodeRef<'ast>, field: Field| {
+        SlotLookup::Resolved(match_single(parent, wanted, ast, field))
+    };
+    if let AnyNodeRef::StmtFunctionDef(func) = parent.ast {
+        if FieldCode::from(Field::Name) == wanted {
+            single(AnyNodeRef::Identifier(&func.name), Field::Name)
+        } else if FieldCode::from(Field::Args) == wanted {
+            single(
+                AnyNodeRef::Parameters(func.parameters.as_ref()),
+                Field::Args,
+            )
+        } else if FieldCode::from(Field::Returns) == wanted {
+            match &func.returns {
+                Some(ret) => single(AnyNodeRef::from(ret.as_ref()), Field::Returns),
+                None => SlotLookup::Resolved(FieldChild::Absent),
+            }
+        } else if FieldCode::from(Field::TypeParams) == wanted {
+            match &func.type_params {
+                Some(tp) => single(AnyNodeRef::TypeParams(tp.as_ref()), Field::TypeParams),
+                None => SlotLookup::Resolved(FieldChild::Absent),
+            }
+        } else if FieldCode::from(Field::DecoratorList) == wanted {
+            single_slice(
+                parent,
+                wanted,
+                &func.decorator_list,
+                Field::DecoratorList,
+                AnyNodeRef::Decorator,
+            )
+        } else {
+            SlotLookup::Multi
+        }
+    } else if let AnyNodeRef::StmtClassDef(cls) = parent.ast {
+        if FieldCode::from(Field::Name) == wanted {
+            single(AnyNodeRef::Identifier(&cls.name), Field::Name)
+        } else if FieldCode::from(Field::TypeParams) == wanted {
+            match &cls.type_params {
+                Some(tp) => single(AnyNodeRef::TypeParams(tp.as_ref()), Field::TypeParams),
+                None => SlotLookup::Resolved(FieldChild::Absent),
+            }
+        } else if FieldCode::from(Field::DecoratorList) == wanted {
+            single_slice(
+                parent,
+                wanted,
+                &cls.decorator_list,
+                Field::DecoratorList,
+                AnyNodeRef::Decorator,
+            )
+        } else {
+            SlotLookup::Multi
+        }
+    } else if let AnyNodeRef::StmtImport(stmt) = parent.ast {
+        single_slice(parent, wanted, &stmt.names, Field::Names, AnyNodeRef::Alias)
+    } else if let AnyNodeRef::StmtImportFrom(stmt) = parent.ast {
+        if FieldCode::from(Field::Module) == wanted {
+            match &stmt.module {
+                Some(module) => single(AnyNodeRef::Identifier(module), Field::Module),
+                None => SlotLookup::Resolved(FieldChild::Absent),
+            }
+        } else {
+            single_slice(parent, wanted, &stmt.names, Field::Names, AnyNodeRef::Alias)
+        }
+    } else {
+        SlotLookup::Multi
+    }
+}
+
+/// Singleton field lookup for control-flow statements, aliases, parameters, keywords, and decorators.
+fn try_stmt_and_header_slot<'ast>(parent: PyNode<'ast>, wanted: FieldCode) -> SlotLookup<'ast> {
     let single = |ast: AnyNodeRef<'ast>, field: Field| {
         SlotLookup::Resolved(match_single(parent, wanted, ast, field))
     };
     if let AnyNodeRef::StmtFor(stmt) = parent.ast {
         if FieldCode::from(Field::Target) == wanted {
-            return single(AnyNodeRef::from(stmt.target.as_ref()), Field::Target);
+            single(AnyNodeRef::from(stmt.target.as_ref()), Field::Target)
+        } else if FieldCode::from(Field::Iter) == wanted {
+            single(AnyNodeRef::from(stmt.iter.as_ref()), Field::Iter)
+        } else {
+            SlotLookup::Multi
         }
-        if FieldCode::from(Field::Iter) == wanted {
-            return single(AnyNodeRef::from(stmt.iter.as_ref()), Field::Iter);
-        }
-        SlotLookup::Multi
     } else if let AnyNodeRef::StmtWhile(stmt) = parent.ast {
         if FieldCode::from(Field::Test) == wanted {
             single(AnyNodeRef::from(stmt.test.as_ref()), Field::Test)
@@ -228,19 +433,35 @@ fn try_control_and_clause_single<'ast>(
             None => SlotLookup::Resolved(FieldChild::Absent),
         }
     } else if let AnyNodeRef::StmtAssert(stmt) = parent.ast {
-        if let SlotLookup::Resolved(hit) =
-            check_slot(parent, wanted, AnyNodeRef::from(stmt.test.as_ref()), Field::Test)
-        {
+        if let SlotLookup::Resolved(hit) = check_slot(
+            parent,
+            wanted,
+            AnyNodeRef::from(stmt.test.as_ref()),
+            Field::Test,
+        ) {
             return SlotLookup::Resolved(hit);
         }
         match &stmt.msg {
             Some(msg) => single(AnyNodeRef::from(msg.as_ref()), Field::Msg),
             None => SlotLookup::Resolved(FieldChild::Absent),
         }
-    } else if let AnyNodeRef::Alias(alias) = parent.ast {
-        if let SlotLookup::Resolved(hit) =
-            check_slot(parent, wanted, AnyNodeRef::Identifier(&alias.name), Field::Name)
-        {
+    } else {
+        try_header_item_slot(parent, wanted)
+    }
+}
+
+/// Singleton field lookup for alias, parameter, keyword, and decorator headers.
+fn try_header_item_slot<'ast>(parent: PyNode<'ast>, wanted: FieldCode) -> SlotLookup<'ast> {
+    let single = |ast: AnyNodeRef<'ast>, field: Field| {
+        SlotLookup::Resolved(match_single(parent, wanted, ast, field))
+    };
+    if let AnyNodeRef::Alias(alias) = parent.ast {
+        if let SlotLookup::Resolved(hit) = check_slot(
+            parent,
+            wanted,
+            AnyNodeRef::Identifier(&alias.name),
+            Field::Name,
+        ) {
             return SlotLookup::Resolved(hit);
         }
         match &alias.asname {
@@ -248,9 +469,12 @@ fn try_control_and_clause_single<'ast>(
             None => SlotLookup::Resolved(FieldChild::Absent),
         }
     } else if let AnyNodeRef::Parameter(param) = parent.ast {
-        if let SlotLookup::Resolved(hit) =
-            check_slot(parent, wanted, AnyNodeRef::Identifier(&param.name), Field::Arg)
-        {
+        if let SlotLookup::Resolved(hit) = check_slot(
+            parent,
+            wanted,
+            AnyNodeRef::Identifier(&param.name),
+            Field::Arg,
+        ) {
             return SlotLookup::Resolved(hit);
         }
         match &param.annotation {
@@ -272,55 +496,74 @@ fn try_control_and_clause_single<'ast>(
     }
 }
 
-/// Singleton field lookups for expressions.
-fn try_expr_single<'ast>(parent: PyNode<'ast>, wanted: FieldCode) -> SlotLookup<'ast> {
+/// Singleton field lookup for operator, call, attribute, subscript, and conditional expressions.
+fn try_expr_slot<'ast>(parent: PyNode<'ast>, wanted: FieldCode) -> SlotLookup<'ast> {
     let single = |ast: AnyNodeRef<'ast>, field: Field| {
         SlotLookup::Resolved(match_single(parent, wanted, ast, field))
     };
     if let AnyNodeRef::ExprBinOp(expr) = parent.ast {
-        if let SlotLookup::Resolved(hit) =
-            check_slot(parent, wanted, AnyNodeRef::from(expr.left.as_ref()), Field::Left)
-        {
+        if let SlotLookup::Resolved(hit) = check_slot(
+            parent,
+            wanted,
+            AnyNodeRef::from(expr.left.as_ref()),
+            Field::Left,
+        ) {
             return SlotLookup::Resolved(hit);
         }
         single(AnyNodeRef::from(expr.right.as_ref()), Field::Right)
     } else if let AnyNodeRef::ExprUnaryOp(expr) = parent.ast {
         single(AnyNodeRef::from(expr.operand.as_ref()), Field::Operand)
     } else if let AnyNodeRef::ExprNamed(expr) = parent.ast {
-        if let SlotLookup::Resolved(hit) =
-            check_slot(parent, wanted, AnyNodeRef::from(expr.target.as_ref()), Field::Target)
-        {
+        if let SlotLookup::Resolved(hit) = check_slot(
+            parent,
+            wanted,
+            AnyNodeRef::from(expr.target.as_ref()),
+            Field::Target,
+        ) {
             return SlotLookup::Resolved(hit);
         }
         single(AnyNodeRef::from(expr.value.as_ref()), Field::Value)
     } else if let AnyNodeRef::ExprAttribute(expr) = parent.ast {
-        if let SlotLookup::Resolved(hit) =
-            check_slot(parent, wanted, AnyNodeRef::from(expr.value.as_ref()), Field::Value)
-        {
+        if let SlotLookup::Resolved(hit) = check_slot(
+            parent,
+            wanted,
+            AnyNodeRef::from(expr.value.as_ref()),
+            Field::Value,
+        ) {
             return SlotLookup::Resolved(hit);
         }
         single(AnyNodeRef::Identifier(&expr.attr), Field::Attr)
     } else if let AnyNodeRef::ExprSubscript(expr) = parent.ast {
-        if let SlotLookup::Resolved(hit) =
-            check_slot(parent, wanted, AnyNodeRef::from(expr.value.as_ref()), Field::Value)
-        {
+        if let SlotLookup::Resolved(hit) = check_slot(
+            parent,
+            wanted,
+            AnyNodeRef::from(expr.value.as_ref()),
+            Field::Value,
+        ) {
             return SlotLookup::Resolved(hit);
         }
         single(AnyNodeRef::from(expr.slice.as_ref()), Field::Slice)
     } else if let AnyNodeRef::ExprCall(expr) = parent.ast {
         if FieldCode::from(Field::Func) == wanted {
-            return single(AnyNodeRef::from(expr.func.as_ref()), Field::Func);
+            single(AnyNodeRef::from(expr.func.as_ref()), Field::Func)
+        } else {
+            single(AnyNodeRef::Arguments(&expr.arguments), Field::None)
         }
-        single(AnyNodeRef::Arguments(&expr.arguments), Field::None)
     } else if let AnyNodeRef::ExprIf(expr) = parent.ast {
-        if let SlotLookup::Resolved(hit) =
-            check_slot(parent, wanted, AnyNodeRef::from(expr.body.as_ref()), Field::Body)
-        {
+        if let SlotLookup::Resolved(hit) = check_slot(
+            parent,
+            wanted,
+            AnyNodeRef::from(expr.body.as_ref()),
+            Field::Body,
+        ) {
             return SlotLookup::Resolved(hit);
         }
-        if let SlotLookup::Resolved(hit) =
-            check_slot(parent, wanted, AnyNodeRef::from(expr.test.as_ref()), Field::Test)
-        {
+        if let SlotLookup::Resolved(hit) = check_slot(
+            parent,
+            wanted,
+            AnyNodeRef::from(expr.test.as_ref()),
+            Field::Test,
+        ) {
             return SlotLookup::Resolved(hit);
         }
         single(AnyNodeRef::from(expr.orelse.as_ref()), Field::Orelse)
@@ -333,10 +576,27 @@ fn try_expr_single<'ast>(parent: PyNode<'ast>, wanted: FieldCode) -> SlotLookup<
         } else {
             SlotLookup::Multi
         }
-    } else if let AnyNodeRef::ExprLambda(expr) = parent.ast {
+    } else {
+        try_tail_expr_and_pattern_slot(parent, wanted)
+    }
+}
+
+/// Singleton field lookup for lambda, await/yield, slice, starred, and match pattern nodes.
+fn try_tail_expr_and_pattern_slot<'ast>(
+    parent: PyNode<'ast>,
+    wanted: FieldCode,
+) -> SlotLookup<'ast> {
+    let single = |ast: AnyNodeRef<'ast>, field: Field| {
+        SlotLookup::Resolved(match_single(parent, wanted, ast, field))
+    };
+    if let AnyNodeRef::ExprLambda(expr) = parent.ast {
         if let Some(params) = &expr.parameters
-            && let SlotLookup::Resolved(hit) =
-                check_slot(parent, wanted, AnyNodeRef::Parameters(params.as_ref()), Field::Args)
+            && let SlotLookup::Resolved(hit) = check_slot(
+                parent,
+                wanted,
+                AnyNodeRef::Parameters(params.as_ref()),
+                Field::Args,
+            )
         {
             return SlotLookup::Resolved(hit);
         }
@@ -354,14 +614,22 @@ fn try_expr_single<'ast>(parent: PyNode<'ast>, wanted: FieldCode) -> SlotLookup<
         }
     } else if let AnyNodeRef::ExprSlice(expr) = parent.ast {
         if let Some(lower) = &expr.lower
-            && let SlotLookup::Resolved(hit) =
-                check_slot(parent, wanted, AnyNodeRef::from(lower.as_ref()), Field::Lower)
+            && let SlotLookup::Resolved(hit) = check_slot(
+                parent,
+                wanted,
+                AnyNodeRef::from(lower.as_ref()),
+                Field::Lower,
+            )
         {
             return SlotLookup::Resolved(hit);
         }
         if let Some(upper) = &expr.upper
-            && let SlotLookup::Resolved(hit) =
-                check_slot(parent, wanted, AnyNodeRef::from(upper.as_ref()), Field::Upper)
+            && let SlotLookup::Resolved(hit) = check_slot(
+                parent,
+                wanted,
+                AnyNodeRef::from(upper.as_ref()),
+                Field::Upper,
+            )
         {
             return SlotLookup::Resolved(hit);
         }
@@ -369,36 +637,36 @@ fn try_expr_single<'ast>(parent: PyNode<'ast>, wanted: FieldCode) -> SlotLookup<
             Some(step) => single(AnyNodeRef::from(step.as_ref()), Field::Step),
             None => SlotLookup::Resolved(FieldChild::Absent),
         }
-    } else {
-        SlotLookup::Multi
-    }
-}
-
-/// Singleton field lookups for match patterns.
-fn try_pattern_single<'ast>(parent: PyNode<'ast>, wanted: FieldCode) -> SlotLookup<'ast> {
-    let single = |ast: AnyNodeRef<'ast>, field: Field| {
-        SlotLookup::Resolved(match_single(parent, wanted, ast, field))
-    };
-    if let AnyNodeRef::PatternMatchValue(pat) = parent.ast {
+    } else if let AnyNodeRef::PatternMatchValue(pat) = parent.ast {
         single(AnyNodeRef::from(pat.value.as_ref()), Field::Value)
     } else if let AnyNodeRef::PatternMatchClass(pat) = parent.ast {
-        if let SlotLookup::Resolved(hit) =
-            check_slot(parent, wanted, AnyNodeRef::from(pat.cls.as_ref()), Field::Cls)
-        {
+        if let SlotLookup::Resolved(hit) = check_slot(
+            parent,
+            wanted,
+            AnyNodeRef::from(pat.cls.as_ref()),
+            Field::Cls,
+        ) {
             return SlotLookup::Resolved(hit);
         }
         single(AnyNodeRef::PatternArguments(&pat.arguments), Field::None)
     } else if let AnyNodeRef::PatternKeyword(kw) = parent.ast {
-        if let SlotLookup::Resolved(hit) =
-            check_slot(parent, wanted, AnyNodeRef::Identifier(&kw.attr), Field::KwdAttrs)
-        {
+        if let SlotLookup::Resolved(hit) = check_slot(
+            parent,
+            wanted,
+            AnyNodeRef::Identifier(&kw.attr),
+            Field::KwdAttrs,
+        ) {
             return SlotLookup::Resolved(hit);
         }
         single(AnyNodeRef::from(&kw.pattern), Field::KwdPatterns)
     } else if let AnyNodeRef::PatternMatchAs(pat) = parent.ast {
         if let Some(inner) = &pat.pattern
-            && let SlotLookup::Resolved(hit) =
-                check_slot(parent, wanted, AnyNodeRef::from(inner.as_ref()), Field::Pattern)
+            && let SlotLookup::Resolved(hit) = check_slot(
+                parent,
+                wanted,
+                AnyNodeRef::from(inner.as_ref()),
+                Field::Pattern,
+            )
         {
             return SlotLookup::Resolved(hit);
         }
@@ -414,4 +682,39 @@ fn try_pattern_single<'ast>(parent: PyNode<'ast>, wanted: FieldCode) -> SlotLook
     } else {
         SlotLookup::Multi
     }
+}
+
+/// Dispatch singleton field lookup across grouped `AnyNodeRef` helpers.
+#[inline]
+fn try_single_slot(parent: PyNode<'_>, wanted: FieldCode) -> SlotLookup<'_> {
+    if let SlotLookup::Resolved(hit) = try_assign_and_container_slot(parent, wanted) {
+        return SlotLookup::Resolved(hit);
+    }
+    if let SlotLookup::Resolved(hit) = try_decl_and_param_slot(parent, wanted) {
+        return SlotLookup::Resolved(hit);
+    }
+    if let SlotLookup::Resolved(hit) = try_stmt_and_header_slot(parent, wanted) {
+        return SlotLookup::Resolved(hit);
+    }
+    try_expr_slot(parent, wanted)
+}
+
+/// Resolve a singleton direct child production occupying `wanted` without allocating buffers.
+#[inline]
+pub(in super::super) fn single_field_child(
+    parent: PyNode<'_>,
+    wanted: FieldCode,
+) -> FieldChild<PyNode<'_>> {
+    if schemas::is_leaf(parent.ast) == Flag::Raised {
+        return FieldChild::Absent;
+    }
+    if let SlotLookup::Resolved(hit) = try_single_slot(parent, wanted) {
+        return hit;
+    }
+    let mut sink = SingleFieldSink {
+        wanted,
+        found: FieldChild::Absent,
+    };
+    children::emit_children(parent, &mut sink);
+    sink.found
 }

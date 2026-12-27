@@ -9,7 +9,7 @@ struct Members;
 
 ryo_language::reads! {
     Members => WorkspaceMember, manifests(FileId) |input, _symbols|
-    model file: FileId = (Some(*input.derived)) {
+    model file: FileId = (ryo_language::project::concepts::project_entry::interface::ManifestModel::Present(*input.derived)) {
         row { workspace: value(*file), package: value(*file), }
     }
 }

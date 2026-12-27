@@ -25,49 +25,49 @@ match s: set {
 exclude s;
 
 match s: set {
-    elts: e1: constant,
+    first elts: e1: constant where e1.text = "True",
     elts: e2: constant
-} where e1.start != e2.start and e1.text = "True" and e2.numeric_float = 0 and e2.numeric_value = 1;
+} where e1.start != e2.start and e2.numeric_float = 0 and e2.numeric_value = 1;
 exclude s;
 
 match s: set {
-    elts: e1: constant,
+    first elts: e1: constant where e1.text = "True",
     elts: e2: constant
-} where e1.start != e2.start and e1.text = "True" and e2.numeric_float = 1 and e2.numeric_order = "fbff0000000000000";
+} where e1.start != e2.start and e2.numeric_float = 1 and e2.numeric_order = "fbff0000000000000";
 exclude s;
 
 match s: set {
-    elts: e1: constant,
+    first elts: e1: constant where e1.text = "False",
     elts: e2: constant
-} where e1.start != e2.start and e1.text = "False" and e2.numeric_float = 0 and e2.numeric_value = 0;
+} where e1.start != e2.start and e2.numeric_float = 0 and e2.numeric_value = 0;
 exclude s;
 
 match s: set {
-    elts: e1: constant,
+    first elts: e1: constant where e1.text = "False",
     elts: e2: constant
-} where e1.start != e2.start and e1.text = "False" and e2.numeric_float = 1 and e2.numeric_order in ["f8000000000000000", "f7fffffffffffffff"];
+} where e1.start != e2.start and e2.numeric_float = 1 and e2.numeric_order in ["f8000000000000000", "f7fffffffffffffff"];
 exclude s;
 
 match s: set {
-    elts: e1: constant,
+    first elts: e1: constant where e1.text = "False",
     elts: e2: constant
-} where e1.start != e2.start and e1.text = "False" and e2.text in ["0j", "0J", "0.0j", "0.0J"];
+} where e1.start != e2.start and e2.text in ["0j", "0J", "0.0j", "0.0J"];
 exclude s;
 
 match s: set {
-    elts: e1: constant,
+    first elts: e1: constant where e1.numeric_float = 0 and e1.numeric_value = 1,
     elts: e2: constant
-} where e1.start != e2.start and e1.numeric_float = 0 and e1.numeric_value = 1 and e2.numeric_float = 1 and e2.numeric_order = "fbff0000000000000";
+} where e1.start != e2.start and e2.numeric_float = 1 and e2.numeric_order = "fbff0000000000000";
 exclude s;
 
 match s: set {
-    elts: e1: constant,
+    first elts: e1: constant where e1.numeric_float = 0 and e1.numeric_value = 0,
     elts: e2: constant
-} where e1.start != e2.start and e1.numeric_float = 0 and e1.numeric_value = 0 and e2.numeric_float = 1 and e2.numeric_order in ["f8000000000000000", "f7fffffffffffffff"];
+} where e1.start != e2.start and e2.numeric_float = 1 and e2.numeric_order in ["f8000000000000000", "f7fffffffffffffff"];
 exclude s;
 
 match s: set {
-    elts: e1: constant,
+    first elts: e1: constant where e1.numeric_float = 0 and e1.numeric_value = 0,
     elts: e2: constant
-} where e1.start != e2.start and e1.numeric_float = 0 and e1.numeric_value = 0 and e2.text in ["0j", "0J", "0.0j", "0.0J"];
+} where e1.start != e2.start and e2.text in ["0j", "0J", "0.0j", "0.0J"];
 exclude s;

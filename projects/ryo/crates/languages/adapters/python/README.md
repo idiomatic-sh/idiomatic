@@ -8,7 +8,6 @@ Ryo’s Python provider reads source files and type stubs so queries can trace n
 use ryo_language::author::types::ByteSlice;
 use ryo_language::connection::errors::WalkError;
 use ryo_language::walk::concepts::syntax_tree::interface::SyntaxTreeServicePort;
-use ryo_language::walk::concepts::syntax_tree::schema::FlowDemand;
 use ryo_language::walk::concepts::syntax_tree_provider::interface::{
     SyntaxTreeProviderServicePort, SyntaxTreeSessionServicePort as _,
 };
@@ -17,7 +16,6 @@ use ryo_language::walk::concepts::tree_consumer::interface::{
 };
 use ryo_language::{
     ByteSpan, Instruments, MeasurementCount, NameText, OutcomeName, PointName, SyntaxAcceptance,
-    TokenDemand,
 };
 use ryo_python::settings::Settings;
 
@@ -68,13 +66,11 @@ fn open_sample<P: SyntaxTreeProviderServicePort>(
     session.open_tree(
         NameText::from("api/client.py"),
         ByteSlice::from(b"def ping() -> int:\n    return 1\n".as_slice()),
-        TokenDemand::NodesOnly,
-        FlowDemand::Dormant,
     )
 }
 
 fn main() -> Result<(), WalkError> {
-    let python = ryo_python::factory::new(Quiet, Settings::default());
+    let python = ryo_python::factory::new(Quiet, Settings::latest());
     let mut consumer = CountingConsumer { root_kind: u16::MAX };
     let accepted = open_sample(&python, &mut consumer)?;
     assert_eq!(accepted, SyntaxAcceptance::Accepted);

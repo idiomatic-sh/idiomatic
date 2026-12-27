@@ -4,11 +4,11 @@ match w: call {
         has b: "binary-operator" {
             left: tuple {
                 count(has _) = 2,
-                has a1: atom { not exists prior _ }
+                first has a1: atom { not exists prior _ }
             },
             right: tuple {
                 count(has _) = 2,
-                has a2: atom { not exists prior _ }
+                first has a2: atom { not exists prior _ }
             }
         } where b.op = "<-"
     }

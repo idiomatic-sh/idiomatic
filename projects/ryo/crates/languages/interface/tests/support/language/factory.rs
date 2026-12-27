@@ -648,10 +648,10 @@ impl From<LanguageFixture> for AuthorPrepared {
     fn from(fixture: LanguageFixture) -> Self {
         Self {
             fixture,
-            elements: Elements::default(),
-            symbols: Symbols::default(),
-            shapes: ShapeIndex::default(),
-            keys: RetainedKeyIndex::default(),
+            elements: Elements::empty(),
+            symbols: Symbols::empty(),
+            shapes: ShapeIndex::empty(),
+            keys: RetainedKeyIndex::empty(),
         }
     }
 }

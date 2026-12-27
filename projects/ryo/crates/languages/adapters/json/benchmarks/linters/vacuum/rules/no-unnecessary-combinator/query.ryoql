@@ -19,11 +19,10 @@ emit k;
 
 match m: member {
     name: k: string,
+    not exists before _,
+    not exists after _,
     value: array {
         count(has _) = 1
-    },
-    parent object {
-        count(has member) = 1
     }
 } where m.static_name = "allOf";
 emit k;

@@ -6,13 +6,12 @@ use super::constants::{
 };
 use crate::domain::nodes::types::Node;
 use crate::domain::tokens::types::Token;
+use core::cell::RefCell;
 use core::num::NonZeroU16;
-use ryo_language::walk::concepts::lexical_scope::schema::BuiltinStatus;
-use ryo_language::walk::concepts::syntax_stream::schema::BindingAccess;
-use ryo_language::walk::concepts::syntax_tree::schema::KindMask;
-use ryo_language::{ByteSpan, FieldCode, Flag, Offset, PointName, TokenDemand};
+use rustc_hash::FxHashMap;
+use ryo_language::walk::concepts::lexical_scope::schema::LexicalScopeId;
+use ryo_language::{ByteSpan, FieldCode, Flag, Offset, PointName};
 use std::borrow::Cow;
-use std::collections::HashMap;
 use std::sync::Arc;
 use tree_sitter::{Node as TsNode, Parser};
 
@@ -34,7 +33,9 @@ pub(super) enum TsGoPoint {
 impl From<TsGoPoint> for PointName {
     fn from(point: TsGoPoint) -> Self {
         match point {
-            TsGoPoint::Storage => concat!(module_path!(), stringify!(.), stringify!(storage)).into(),
+            TsGoPoint::Storage => {
+                concat!(module_path!(), stringify!(.), stringify!(storage)).into()
+            }
             TsGoPoint::Parse => concat!(module_path!(), stringify!(.), stringify!(parse)).into(),
             TsGoPoint::Comments => {
                 concat!(module_path!(), stringify!(.), stringify!(comments)).into()
@@ -63,29 +64,17 @@ pub(crate) struct TsGoStorage {
     pub(crate) parser: ParserSlot,
 }
 
-impl Default for TsGoStorage {
-    fn default() -> Self {
-        Self {
-            parser: ParserSlot::Uninitialized,
-        }
-    }
-}
-
 /// Borrowed UTF-8 Go source text aligned with `tree-sitter` byte offsets.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) struct SourceText<'a>(pub &'a str);
 
 /// Borrowed Go identifier or literal spelling slice.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(super) struct IdentSlice<'a>(pub &'a str);
 
-/// Owned Go identifier spelling key stored in lexical scope maps.
+/// Borrowed or owned decoded Go import path text (for example `github.com/pkg/errors`).
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
-pub(super) struct IdentName(pub Box<str>);
-
-/// Owned decoded Go import path text (for example `github.com/pkg/errors`).
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
-pub(super) struct ImportPath(pub Box<str>);
+pub(super) struct ImportPath<'a>(pub Cow<'a, str>);
 
 /// Owned decoded Go string literal text.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -167,6 +156,58 @@ pub(super) enum MappedTsField {
     Absent,
 }
 
+/// Outcome of looking up one direct child node by precomputed `tree-sitter` field id.
+#[derive(Clone, Copy, Debug)]
+pub(super) enum TsChild<'tree> {
+    /// Matching direct child node found.
+    Present(TsNode<'tree>),
+    /// No child occupies the requested field.
+    Absent,
+}
+
+/// Precomputed numeric `tree-sitter-go` field ids used across binding, qualified, and literal passes.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct GoFieldIds {
+    /// Field `alias`.
+    pub alias: MappedTsField,
+    /// Field `body`.
+    pub body: MappedTsField,
+    /// Field `communication`.
+    pub communication: MappedTsField,
+    /// Field `field`.
+    pub field: MappedTsField,
+    /// Field `initializer`.
+    pub initializer: MappedTsField,
+    /// Field `key`.
+    pub key: MappedTsField,
+    /// Field `left`.
+    pub left: MappedTsField,
+    /// Field `name`.
+    pub name: MappedTsField,
+    /// Field `operand`.
+    pub operand: MappedTsField,
+    /// Field `operator`.
+    pub operator: MappedTsField,
+    /// Field `package`.
+    pub package: MappedTsField,
+    /// Field `parameters`.
+    pub parameters: MappedTsField,
+    /// Field `path`.
+    pub path: MappedTsField,
+    /// Field `receiver`.
+    pub receiver: MappedTsField,
+    /// Field `result`.
+    pub result: MappedTsField,
+    /// Field `right`.
+    pub right: MappedTsField,
+    /// Field `type`.
+    pub ty: MappedTsField,
+    /// Field `type_parameters`.
+    pub type_parameters: MappedTsField,
+    /// Field `value`.
+    pub value: MappedTsField,
+}
+
 /// Precomputed O(1) lookup tables bridging `tree-sitter-go` numeric ids and Ryo vocabulary codes.
 #[derive(Debug)]
 pub(super) struct GoGrammarTables {
@@ -180,10 +221,20 @@ pub(super) struct GoGrammarTables {
     pub field_by_ts_id: Box<[FieldCode]>,
     /// `FieldCode.0 -> MappedTsField`.
     pub ts_field_by_code: Box<[MappedTsField]>,
+    /// `FieldCode.0 -> Flag::Raised` when `tree-sitter-go` guarantees at most one child for this field.
+    pub single_field_by_code: Box<[Flag]>,
     /// Numeric `tree-sitter` symbol id of `comment`.
     pub comment_kind_id: TsKindId,
-    /// Numeric `tree-sitter` field id of `operator`.
-    pub operator_field_id: MappedTsField,
+    /// Numeric `tree-sitter` symbol id of `type_case`.
+    pub type_case_kind_id: TsKindId,
+    /// Numeric `tree-sitter` symbol id of `:=`.
+    pub define_kind_id: TsKindId,
+    /// Numeric `tree-sitter` symbol id of `=`.
+    pub assign_kind_id: TsKindId,
+    /// Numeric `tree-sitter` symbol id of `<-`.
+    pub arrow_kind_id: TsKindId,
+    /// Precomputed `tree-sitter` field ids for fast O(1) child lookups.
+    pub fields: GoFieldIds,
 }
 
 /// Per-file parse outputs passed to `SyntaxTreeViewServicePort::view`.
@@ -194,10 +245,6 @@ pub(super) struct TsGoViewSpec<'ast> {
     pub source: SourceText<'ast>,
     /// Optional leading BOM byte shift.
     pub bom: Offset,
-    /// Caller's lexical token demand.
-    pub demand: TokenDemand,
-    /// Exact lexical token-kind bitset when `demand == WithTokens`.
-    pub token_kinds: KindMask,
 }
 
 /// Inputs bundled to construct a borrowed `TsGoTreeService`.
@@ -208,85 +255,74 @@ pub(super) struct TsGoTreeInput<'ast, I, F> {
     pub source: SourceText<'ast>,
     /// Optional leading BOM byte shift.
     pub bom: Offset,
-    /// Caller's lexical token demand.
-    pub demand: TokenDemand,
     /// Shared O(1) grammar lookup tables.
     pub tables: &'ast Arc<GoGrammarTables>,
     /// Exclusive worker instrumentation kit.
     pub instruments: &'ast I,
     /// Shared lexical scope factory callback.
     pub make_scope: &'ast F,
-    /// Exact lexical token-kind bitset when `demand == WithTokens`.
-    pub token_kinds: KindMask,
 }
 
-/// Pure lexical-scope event produced by `bindings::collect_binding_plan`.
-pub(super) enum ScopeEvent<'a> {
-    /// Enter a child lexical scope rooted at this byte span.
-    PushScope(ByteSpan),
-    /// Leave the active lexical scope.
-    PopScope,
-    /// Associate a syntax node span with the active lexical scope.
-    RecordNodeScope(ByteSpan),
-    /// Declare a Go symbol in the active lexical scope.
-    Declare {
-        /// Identifier text (borrowed from source, or owned for decoded import paths).
-        name: Cow<'a, str>,
-        /// Go declaration classification.
-        kind: GoBindingKind,
-        /// Span of the identifier token.
-        decl_span: ByteSpan,
-        /// Span of the enclosing declaration anchor node.
-        node_span: ByteSpan,
+/// Direct package and member identifier slices extracted from a `selector_expression` or `qualified_type`.
+#[derive(Clone, Copy, Debug)]
+pub(super) enum QualifiedParts<'a> {
+    /// Node is a direct `pkg.Member` selector or qualified type.
+    Parts {
+        /// Local package identifier slice.
+        pkg: IdentSlice<'a>,
+        /// Member or type identifier slice.
+        member: IdentSlice<'a>,
     },
-    /// Record an identifier reference in the active lexical scope.
-    RecordRef {
-        /// Identifier text.
-        name: IdentSlice<'a>,
-        /// Span of the identifier occurrence.
-        span: ByteSpan,
-        /// Access kind (`Read`, `Write`, `ReadWrite`, or `Type`).
-        access: BindingAccess,
-        /// Whether `name` is a universe-block predeclared identifier.
-        builtin: BuiltinStatus,
-    },
+    /// Node cannot refer to an imported package member.
+    Inapplicable,
 }
 
-/// Pure Go lexical scope event stream and O(1) declaration anchor map.
-pub(super) struct GoBindingPlan<'ast> {
-    /// Ordered scope/declaration/reference operations to replay into `LexicalScopeServicePort`.
-    pub events: Vec<ScopeEvent<'ast>>,
-    /// O(1) lookup from declaration anchor `ByteSpan` to its canonical `GoNode`.
-    pub anchors: HashMap<ByteSpan, GoNode<'ast>>,
+/// Bundled node and file context for resolving one `SyntaxProperty::QualifiedName` query.
+#[derive(Clone, Copy)]
+pub(super) struct QualifiedQuery<'a> {
+    /// File root `source_file` node handle.
+    pub root: TsNode<'a>,
+    /// Queried `selector_expression` or `qualified_type` node handle.
+    pub node: TsNode<'a>,
+    /// Local package identifier slice.
+    pub pkg: IdentSlice<'a>,
+    /// Member or type identifier slice.
+    pub member: IdentSlice<'a>,
+    /// Borrowed Go source text.
+    pub source: SourceText<'a>,
+    /// Precomputed grammar lookup tables.
+    pub tables: &'a GoGrammarTables,
 }
 
-/// Byte span key identifying a syntax node in lazy side tables.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub(super) struct SpanKey {
-    /// Inclusive start byte offset.
-    pub start: Offset,
-    /// Exclusive end byte offset.
-    pub end: Offset,
+/// Cached earliest visibility byte offset per import-shadowing identifier inside one lexical scope node.
+#[derive(Debug)]
+pub(super) enum ScopeShadows<'a> {
+    /// No declaration in this scope shadows any imported package name.
+    Clean,
+    /// Map from shadowed local identifier -> earliest byte offset at which the binding becomes visible.
+    EarliestByName(FxHashMap<&'a str, usize>),
 }
 
-impl From<ByteSpan> for SpanKey {
-    fn from(span: ByteSpan) -> Self {
-        Self {
-            start: span.start,
-            end: span.end,
-        }
-    }
+/// Lazily computed file-level imports paired with per-scope O(1) declaration visibility caches.
+#[derive(Debug)]
+pub(super) struct QualifiedState<'a> {
+    /// File-level imported package local name -> canonical import path (excluding shadowed file decls).
+    pub imports: FxHashMap<Cow<'a, str>, ImportPath<'a>>,
+    /// Per-scope visibility cache keyed by `TsNode::id()` (blocks, callables, grouped declarations).
+    pub scope_shadows: RefCell<FxHashMap<usize, ScopeShadows<'a>>>,
+    /// Reusable bounded ancestor-path scratch buffer for O(depth) top-down shadow checks.
+    pub ancestors_scratch: RefCell<Vec<TsNode<'a>>>,
+    /// Test-only counter of scanned scope declaration items proving O(N) single-pass indexing.
+    #[cfg(test)]
+    pub scanned_items: core::cell::Cell<usize>,
 }
 
-/// Resolved import-qualified symbol name text (for example `fmt.Sprintf`).
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(super) struct QualifiedText(pub Box<str>);
-
-/// Lazily computed per-file import-qualified name map.
-#[derive(Debug, Default)]
-pub(super) struct QualifiedTable {
-    /// Resolved qualified names keyed by node byte span.
-    pub by_span: HashMap<SpanKey, QualifiedText>,
+/// Outputs produced by the lazy Go lexical binding pass.
+pub(super) struct CollectedBindings<'tree> {
+    /// O(1) lookup from declaration anchor `ByteSpan` to its raw `tree-sitter` node handle.
+    pub anchors: FxHashMap<ByteSpan, TsNode<'tree>>,
+    /// O(1) lookup from scope-creating `TsNode::id()` to its `LexicalScopeId`.
+    pub scope_by_node: FxHashMap<usize, LexicalScopeId>,
 }
 
 /// Declaration category of a Go lexical binding.
@@ -325,12 +361,14 @@ impl From<GoBindingKind> for &'static str {
     }
 }
 
-/// Lazily computed per-file Go lexical scope service paired with O(1) declaration anchors.
+/// Lazily computed per-file Go lexical scope service paired with raw declaration anchor handles.
 pub(super) struct GoBindings<'tree, S> {
-    /// Shared arena-indexed lexical scope service answering `Binding*`, `ScopeId`, and `semantic_anchor`.
+    /// Shared arena-indexed lexical scope service answering `Binding*` and `semantic_anchor`.
     pub scope: S,
-    /// O(1) lookup from declaration anchor `ByteSpan` to its canonical `GoNode`.
-    pub anchors: HashMap<ByteSpan, GoNode<'tree>>,
+    /// O(1) lookup from declaration anchor `ByteSpan` to its raw `tree-sitter` node handle.
+    pub anchors: FxHashMap<ByteSpan, TsNode<'tree>>,
+    /// O(1) lookup from scope-creating `TsNode::id()` to its `LexicalScopeId` for `ScopeId` queries.
+    pub scope_by_node: FxHashMap<usize, LexicalScopeId>,
 }
 
 /// Local outcome when resolving an optional syntax property.

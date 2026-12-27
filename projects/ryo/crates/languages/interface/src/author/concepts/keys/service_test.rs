@@ -25,7 +25,7 @@ fn equal_keys_share_the_first_occurrence() {
     check(&super::factory::new(Off));
 }
 fn check(service: &impl KeysServicePort) {
-    let mut index = RetainedKeyIndex::<Position, ShapeWord>::default();
+    let mut index = RetainedKeyIndex::<Position, ShapeWord>::empty();
     let mut observed = Vec::new();
     for (at, word) in [(2_u32, 1_u32), (6_u32, 2_u32), (9_u32, 1_u32)] {
         assert_eq!(
@@ -53,7 +53,7 @@ fn check(service: &impl KeysServicePort) {
 
 #[test]
 fn colliding_digests_stay_distinct_classes() {
-    let mut index = RetainedKeyIndex::<Position, Colliding>::default();
+    let mut index = RetainedKeyIndex::<Position, Colliding>::empty();
     let mut observed = Vec::new();
     for (at, word) in [(2_u32, 10_u32), (5_u32, 11_u32), (8_u32, 10_u32)] {
         assert_eq!(
@@ -91,7 +91,7 @@ fn clearing_empties_every_field_and_keeps_capacity() {
             KeyAssignment::Unassigned,
             KeyAssignment::Assigned(Position::from(1_u32)),
         ],
-        ..RetainedKeyIndex::default()
+        ..RetainedKeyIndex::empty()
     };
     assert_eq!(
         super::factory::new(Off).push_key_word(&mut index, ShapeWord::Literal(Symbol::from(3_u32))),
@@ -127,7 +127,7 @@ fn clearing_empties_every_field_and_keeps_capacity() {
 
 #[test]
 fn intern_key_clears_scratch_between_public_trait_calls() {
-    let mut index = RetainedKeyIndex::<Position, ShapeWord>::default();
+    let mut index = RetainedKeyIndex::<Position, ShapeWord>::empty();
     let word_a = ShapeWord::Identifier(Symbol::from(10_u32));
     let word_b = ShapeWord::Identifier(Symbol::from(20_u32));
 
@@ -180,7 +180,7 @@ fn intern_key_clears_scratch_between_public_trait_calls() {
 
 #[test]
 fn refused_arena_reservation_cannot_publish_a_fabricated_representative() {
-    let mut index = RetainedKeyIndex::<Position, u32>::default();
+    let mut index = RetainedKeyIndex::<Position, u32>::empty();
     let at = Position::from(47_u32);
     index.scratch.push(9);
     let representative =

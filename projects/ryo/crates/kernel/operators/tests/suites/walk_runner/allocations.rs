@@ -1,9 +1,10 @@
 //! Bounded heap allocation proof for `walk_runner` pre-parse file screening.
 
-use crate::composition::{self, PublishPolicy};
+use crate::composition::{self, FixtureProvider, PublishPolicy};
 use dhat::{HeapStats, Profiler};
 use instrumentation::Off;
 use ryo_language::Flag;
+use ryo_language::walk::concepts::syntax_tree_provider::interface::SyntaxTreeProviderServicePort as _;
 use ryo_operators::direct_match::concepts::compiler::interface::CompilerServicePort as _;
 use ryo_operators::direct_match::concepts::{
     compiler, evaluator, flow_reachability, matcher, screener, token_roots, trie_dispatch,
@@ -17,8 +18,9 @@ use std::hint;
 fn measure_walk_runner() {
     let source = include_str!("../../fixtures/walk_runner/screen_and_walk/input.txt").trim();
     let (grammar, plans) = composition::build_sample_pack(source);
+    let caps = FixtureProvider::for_source(source.as_bytes()).capabilities();
     let program = compiler::factory::new(Off)
-        .compile(&grammar, &plans)
+        .compile_with_capabilities(&grammar, caps, &plans)
         .expect("sample pack compiles");
     let policy = PublishPolicy;
     let sc_eval = evaluator::factory::new(&policy, flow_reachability::factory::new(Off), Off);
@@ -60,7 +62,8 @@ fn measure_walk_runner() {
     drop(profiler);
     assert_eq!(after.curr_bytes, before.curr_bytes);
     assert_eq!(
-        after.total_blocks, before.total_blocks,
+        after.total_blocks,
+        before.total_blocks,
         "steady-state file screening allocated {} blocks",
         after.total_blocks - before.total_blocks
     );

@@ -34,7 +34,7 @@ fn pos(index: u32) -> Position {
 }
 
 fn table(write: impl FnOnce(&mut TableBuilder<'_>)) -> Elements {
-    let (mut elements, mut symbols) = (Elements::default(), Symbols::default());
+    let (mut elements, mut symbols) = (Elements::empty(), Symbols::empty());
     let mut builder = author_fixture::writer(Off).table_builder(
         &mut elements,
         &mut symbols,
@@ -82,7 +82,7 @@ fn kind_and_children(elements: &Elements, at: Position, key: &mut ShapeKey<'_>) 
         shapes::factory::new(Off, keys::factory::new(Off)).push_shape_word(
             key,
             ShapeWord::Child {
-                field: FieldCode::default(),
+                field: FieldCode::NO_FIELD,
                 child: class,
             },
         );
@@ -113,7 +113,7 @@ fn prepare_classes(
     extent: ShapeExtent,
     build: impl FnMut(Position, &mut ShapeKey<'_>) -> ShapeStep,
 ) -> String {
-    let index = ShapeIndex::default();
+    let index = ShapeIndex::empty();
     let prepared =
         super::factory::new(Off, keys::factory::new(Off), author_fixture::reads(), build)
             .prepare_shapes(&index, elements, extent);
@@ -132,7 +132,7 @@ fn built_classes(elements: &Elements) -> String {
 }
 
 fn run_unbuilt(offered: &mut Vec<u32>) -> bool {
-    let (elements, index) = (twins(), ShapeIndex::default());
+    let (elements, index) = (twins(), ShapeIndex::empty());
     let prepared = super::factory::new(
         Off,
         keys::factory::new(Off),
@@ -206,7 +206,7 @@ fn different_words_get_different_classes() {
 
 #[test]
 fn tokens_are_never_offered_children_first() {
-    let (elements, index, mut offered) = (twins(), ShapeIndex::default(), Vec::new());
+    let (elements, index, mut offered) = (twins(), ShapeIndex::empty(), Vec::new());
     let prepared = super::factory::new(
         Off,
         keys::factory::new(Off),
@@ -239,7 +239,7 @@ fn incomplete_syntax_has_no_classes() {
             off(1_u32),
         );
     });
-    let (index, mut calls) = (ShapeIndex::default(), 0_u32);
+    let (index, mut calls) = (ShapeIndex::empty(), 0_u32);
     let prepared = super::factory::new(
         Off,
         keys::factory::new(Off),
@@ -321,7 +321,7 @@ fn same_as_an_unclassed_node_takes_unclassed() {
 
 #[test]
 fn built_once_until_cleared() {
-    let (elements, mut index, mut calls) = (twins(), ShapeIndex::default(), 0_u32);
+    let (elements, mut index, mut calls) = (twins(), ShapeIndex::empty(), 0_u32);
     let run = |idx: &ShapeIndex, count: &mut u32| {
         let prepared = super::factory::new(
             Off,
@@ -347,7 +347,7 @@ fn built_once_until_cleared() {
 #[test]
 fn clear_and_reprepare_reuses_retained_key_index_buffers() {
     let elements = twins();
-    let mut index = ShapeIndex::default();
+    let mut index = ShapeIndex::empty();
     let keys = keys::factory::new(Off);
     let shapes = shapes::factory::new(Off, keys.clone());
     let reads = author_fixture::reads();
@@ -479,7 +479,7 @@ fn child_class_reads_a_built_child() {
 
 #[test]
 fn two_reads_borrow_at_once() {
-    let (elements, index) = (twins(), ShapeIndex::default());
+    let (elements, index) = (twins(), ShapeIndex::empty());
     let build = |at, key: &mut ShapeKey<'_>| kind_and_children(&elements, at, key);
     let first = super::factory::new(Off, keys::factory::new(Off), author_fixture::reads(), build)
         .prepare_shapes(&index, &elements, ShapeExtent::Table);
@@ -532,7 +532,7 @@ fn cold_shape_index_preserves_representatives_and_reuses_the_first_scan() {
     );
     let probe = ShapeProbe::default();
 
-    let mut index = ShapeIndex::default();
+    let mut index = ShapeIndex::empty();
     let elements = twins();
     let mut visited = Vec::new();
     let empty = super::factory::new(
@@ -541,7 +541,7 @@ fn cold_shape_index_preserves_representatives_and_reuses_the_first_scan() {
         author_fixture::reads(),
         |_, _| panic!("empty tree"),
     )
-    .prepare_shapes(&index, &Elements::default(), ShapeExtent::OwnTree);
+    .prepare_shapes(&index, &Elements::empty(), ShapeExtent::OwnTree);
     assert!(matches!(empty, PreparedShapes::Ready(_)));
     shapes::factory::new(Off, keys::factory::new(Off)).clear_shapes(&mut index);
     for _ in 0_u8..2 {
@@ -575,7 +575,7 @@ impl PartialEq<ExpectedClasses<'_>> for PreparedShapes<'_> {
 }
 
 fn check(service: &mut impl ShapeClassesServicePort, elements: &Elements) {
-    let index = ShapeIndex::default();
+    let index = ShapeIndex::empty();
     let expected = ExpectedClasses(elements, "Class(0),Class(3),Unclassed,Class(3),Unclassed");
     assert_eq!(
         service.prepare_shapes(&index, elements, ShapeExtent::OwnTree),

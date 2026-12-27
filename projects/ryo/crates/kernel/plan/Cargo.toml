@@ -16,6 +16,9 @@ name = "ryo_plan"
 
 [dependencies]
 instrumentation = { package = "idiomatic-instrumentation", path = "../../../../../tools/perf/instrumentation/interface", version = "0.1.0" }
+regex.workspace = true
+regex-syntax.workspace = true
+rustc-hash.workspace = true
 ryo_table = { package = "idiomatic-sh-ryo-table", path = "../table/interface", version = "0.4.0" }
 ryo_tree = { package = "idiomatic-sh-ryo-tree", path = "../tree", version = "0.4.0" }
 ryo_relations = { package = "idiomatic-sh-ryo-relations", path = "../relations", version = "0.4.0" }

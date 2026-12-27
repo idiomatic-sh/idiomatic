@@ -10,7 +10,9 @@ use ryo_language::connection::concepts::parsed_file_visit::types::ParsedFile;
 
 use crate::visit_fixture::Bound;
 use instrumentation::Off;
+use ryo_language::Demand;
 use ryo_language::FileSummary;
+use ryo_language::TextCarriage;
 use ryo_language::TreeReadServicePort as TreeRead;
 use ryo_language::connection::concepts::facts::interface::CatalogFillServicePort as _;
 use ryo_language::connection::concepts::fillers::interface::{
@@ -39,8 +41,6 @@ use ryo_language::{
     DiagnosticCode, DiagnosticMetadata, DiagnosticPhase, FieldCode, KindBits, TreeImpact,
 };
 use ryo_language::{TextBytes, TextId, TextLookup};
-use ryo_language::Demand;
-use ryo_language::TextCarriage;
 use ryo_relations::catalog::interface::CatalogServicePort as _;
 use ryo_relations::catalog::schema::{TokenLink, TokenLinkRow};
 use ryo_relations::catalog::types::{Expansions, OptionalCapability, Relation};
@@ -172,12 +172,11 @@ impl<I: Instruments, C: CellsServicePort + Send + Sync + 'static> Fillers for Ba
         demand: &Demand,
         rows: &mut impl Rows<TokenLinkRow>,
     ) -> Fill {
-        FillDispatch::filled(
-            &mut ryo_language::fills!(@bind &self.links,rows),
-            file,
-            words,
-            demand,
-        )
+        let mut bound = ryo_language::fills!(@bind &self.links,rows);
+        match demand {
+            Demand::Columns(_) | Demand::Exists => FillDispatch::fill_all(&mut bound, file, words),
+            Demand::Key { .. } => FillDispatch::fill_for_key(&mut bound, file, words),
+        }
     }
 
     fn completeness(&self, _file: &Self::File<'_>) -> FileCompleteness {
@@ -208,7 +207,7 @@ impl<I: Instruments, C: CellsServicePort + Send + Sync + 'static> Fillers for Ba
 
     fn notes(&self) -> FileNotes<Self> {
         FileNotes::FromFile(|_, file, out| {
-            let mut owned = core::mem::take(out);
+            let mut owned = core::mem::replace(out, Bytes::empty());
             let mut vec = Vec::from(owned);
             vec.extend_from_slice(file.note_bytes);
             owned = Bytes::from(vec);
@@ -524,11 +523,16 @@ impl<F: FactSource, T: WorkerTablesServicePort> ConsumeServicePort
             .saturating_add(u64::try_from(non_empty).unwrap_or(u64::MAX));
 
         let mut sink = target.store.write_filled(target.shape);
-        let answer = F::Fill::from((self.1, &mut sink)).fill(
-            Relation::TokenLink,
-            target.demand,
-            file.fact_words,
-        );
+        let writer = F::Fill::from((self.1, &mut sink));
+        let answer = match target.demand {
+            Demand::Columns(columns) => {
+                writer.fill_columns(Relation::TokenLink, columns, file.fact_words)
+            }
+            Demand::Exists => writer.fill_exists(Relation::TokenLink, file.fact_words),
+            Demand::Key { column, key } => {
+                writer.fill_key(Relation::TokenLink, *column, *key, file.fact_words)
+            }
+        };
         if matches!(answer, FactAnswer::Answered(_))
             && let Ok(slot) = sink.filled()
         {

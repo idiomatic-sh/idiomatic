@@ -1,38 +1,49 @@
-//! Pure compiled program, IR, trie, VM, profile, and hit data contracts for `direct_match`.
+//! Pure compiled program, profile, and hit data contracts for `direct_match`.
 
-use super::concepts::vm_ir::schema::{
-    CapturePattern, ClauseFastGate, CompiledFactTest, CompiledFieldIndexTest, CompiledJoinTest,
-    CompiledRegex, EdgeId, KeyOrderGuard, LineExact, OpSpellingFilter, RequiredNeedle, TrieId,
-    TrieNode, VmProgram,
+pub(crate) mod internal;
+
+use self::internal::{
+    AncKindsRef, BaseAdmitState, ClauseSpatialRef, CommentDirectiveGrammar, CompiledPolicy,
+    CompiledTupleSet, ConditionRegex, DirectBoundNode, DirectoryGate, FactRead, FileGuardGroup,
+    LiteralScreen, RegexScreen, ScreenId, SlotAncKinds, TokenRootPresence,
 };
-use aho_corasick::AhoCorasick;
-use memchr::memmem::Finder;
-use regex::bytes::Regex;
-use rustc_hash::FxHashSet;
-use ryo_language::walk::concepts::syntax_tree::schema::{KindMask, SyntaxToken, TokenSelection};
-use ryo_language::{Flag, KindBits, NameText, Offset, SyntaxProperty};
-use ryo_plan::pattern_plan::types::{
-    CaptureMode, EdgeKey, EdgePath, LineSpatialFilter, MatchCondition, MatchElement, MatchExtent,
-    Navigation, PlanProfile, PolicyRequest, Seal,
-};
+use super::concepts::vm_ir::ops::VmProgram;
+use super::concepts::vm_ir::schema::{ClauseFastGate, CompiledRegex, RequiredNeedle, TrieId};
+use super::concepts::vm_ir::trie::{FusedBucket, TrieNode};
+use ryo_language::walk::concepts::syntax_tree::schema::KindMask;
+use ryo_language::{ByteSpan, Flag, KindBits, NameText, Offset, SyntaxAcceptance};
+use ryo_plan::pattern_plan::types::{LineSpatialFilter, MatchCondition, MatchExtent, PlanProfile};
 use ryo_table::table::types::Count;
 
-/// Maximum number of live lexically-scoped node/token registers in one VM frame.
-pub(crate) const MAX_VM_REGS: usize = 24;
+/// Complete canonical per-file execution outcome preserving honest syntax acceptance,
+/// emitted findings, and collected syntax/semantic diagnostics.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FileExecutionOutcome {
+    /// Honest syntax acceptance reported by the provider (never overwritten by lexical findings).
+    pub acceptance: SyntaxAcceptance,
+    /// Deduplicated Stage-1 findings emitted by the single canonical pipeline.
+    pub hits: Vec<DirectHit>,
+    /// Parser and semantic diagnostics collected during the single provider session.
+    pub diagnostics: Vec<ByteSpan>,
+}
 
-/// Maximum number of bound capture slots in one match row.
-pub(crate) const MAX_VM_SLOTS: usize = 24;
+/// Optional Stage-1 extraction program paired with ordinary matching inside one provider session.
+#[derive(Clone, Copy, Debug)]
+pub enum ExtractPlan<'a> {
+    /// Ordinary matching only.
+    None,
+    /// Also extract Stage-1 summary rows during the same provider session.
+    Extract(&'a crate::compare::schema::ExtractProgram),
+}
 
-/// Fast-gate flag: clause has a maximum end byte offset bound.
-pub(crate) const FG_HAS_MAX_END: u8 = 1 << 0;
-/// Fast-gate flag: clause has an ASCII first-byte mask.
-pub(crate) const FG_HAS_FIRST_BYTE: u8 = 1 << 1;
-/// Fast-gate flag: clause has required root needles.
-pub(crate) const FG_HAS_NEEDLES: u8 = 1 << 2;
-/// Fast-gate flag: clause requires a preceding sibling.
-pub(crate) const FG_NEEDS_PREV: u8 = 1 << 3;
-/// Fast-gate flag: clause requires a following sibling.
-pub(crate) const FG_NEEDS_NEXT: u8 = 1 << 4;
+/// Optional profiling sink passed into canonical single-session execution.
+#[derive(Debug)]
+pub enum ProfileSink<'a> {
+    /// Quiet unobserved execution.
+    Quiet,
+    /// Accumulate pure RyoQL execution counters into caller profile.
+    Profiled(&'a mut ExecutionProfile),
+}
 
 /// File identity and host-supplied metadata for one evaluated file.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -45,18 +56,6 @@ pub struct FileContext<'a> {
     pub module: NameText<'a>,
     /// Whether the host successfully read the file contents.
     pub readable: Flag,
-}
-
-impl Default for FileContext<'_> {
-    #[inline]
-    fn default() -> Self {
-        Self {
-            path: NameText(""),
-            executable: Flag::Lowered,
-            module: NameText(""),
-            readable: Flag::Raised,
-        }
-    }
 }
 
 impl<'a> From<NameText<'a>> for FileContext<'a> {
@@ -74,7 +73,12 @@ impl<'a> From<NameText<'a>> for FileContext<'a> {
 impl<'a> From<&'a str> for FileContext<'a> {
     #[inline]
     fn from(path: &'a str) -> Self {
-        Self::from(NameText::from(path))
+        Self {
+            path: NameText::from(path),
+            executable: Flag::Lowered,
+            module: NameText(""),
+            readable: Flag::Raised,
+        }
     }
 }
 
@@ -97,56 +101,46 @@ pub struct AdmittedMask<'a>(pub(crate) &'a [u64]);
 
 /// Deduplication generation counter for trie multi-child dispatch.
 #[repr(transparent)]
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct DedupGen(pub(crate) u32);
 
 /// Single 64-bit bitmask word for clause admission bitsets.
 #[repr(transparent)]
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct BitWord(pub(crate) u64);
 
 /// Per-kind active/descend/token-cache flag byte.
 #[repr(transparent)]
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct KindFlagBits(pub(crate) u8);
 
 /// Per-kind active root-token clause count.
 #[repr(transparent)]
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct KindTokCount(pub(crate) u16);
 
 /// Fast-gate flag bitmask wrapper.
 #[repr(transparent)]
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct GateFlags(pub(crate) u8);
 
 /// Single byte value wrapper for typed signatures.
 #[repr(transparent)]
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, PartialOrd, Ord)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct ByteVal(pub(crate) u8);
 
 /// Monotonic nanosecond duration wrapper.
 #[repr(transparent)]
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, PartialOrd, Ord)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct Nanos(pub(crate) u64);
 
 /// Zero-based rule index inside a compiled pack.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, PartialOrd, Ord)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct RuleOrdinal(pub usize);
 
 /// Zero-based flat clause index inside a compiled program.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, PartialOrd, Ord)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct ClauseId(pub(crate) usize);
-
-/// Index into a literal or regex screen pattern table.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
-pub(crate) struct ScreenId(pub(crate) usize);
-
-/// Borrowed UTF-8 bytes extracted from a textual `SyntaxValue`.
-pub(crate) enum FactBytes<'a> {
-    Absent,
-    Bytes(&'a [u8]),
-}
 
 /// Canonical structural identity of a matched node or token.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -172,28 +166,18 @@ pub struct DirectHit {
     pub end: Offset,
 }
 
-#[derive(Clone, Copy, Debug)]
-pub(crate) enum MaxByteOffset {
-    Unbounded,
-    AtMost(Offset),
-}
-
-#[derive(Clone, Debug)]
-pub(crate) enum ConditionRegex {
-    None,
-    Pattern(Box<CompiledRegex>),
-}
-
-/// Pre-indexed length-prefixed tuple lookup table for O(1) `(a, b, ...) in @TABLE` checks.
-#[derive(Clone, Debug)]
-pub(crate) enum CompiledTupleSet {
-    None,
-    Indexed(Box<FxHashSet<Box<[u8]>>>),
-}
-
 /// Bitset of AST kind codes whose subtrees may contain active clause roots.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct DescendBits(pub(crate) [u64; 16]);
+
+impl DescendBits {
+    /// Create an empty descend bitset with no active kind bits.
+    #[inline]
+    #[must_use]
+    pub const fn empty() -> Self {
+        Self([0_u64; 16])
+    }
+}
 
 /// Immutable per-file demand flags computed during pre-parse screening.
 #[derive(Clone, Copy, Debug)]
@@ -212,91 +196,18 @@ pub struct FileScreenFlags {
     pub file_needs_ancestors: Flag,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
-pub(crate) struct FactRead {
-    pub(crate) slot: Count,
-    pub(crate) property: SyntaxProperty,
-}
-
-#[derive(Clone, Debug)]
-pub(crate) enum CompiledPolicy {
-    Unconditional,
-    Suppress(PolicyRequest),
-    Comments(Box<[Box<str>]>),
-    AuditComments(Box<[Box<str>]>),
-}
-
-/// Whether a token-root clause carries an unanchored pre-scan regex guard.
-#[derive(Clone, Debug)]
-pub(crate) enum TokenRootPattern {
-    Any,
-    Unanchored(Box<Regex>),
-}
-
-/// Compact runtime metadata retained only for token-root clauses.
-#[derive(Clone, Debug)]
-pub(crate) struct TokenRootMeta {
-    pub(crate) kinds: Box<[KindBits]>,
-    pub(crate) whole_tokens: Flag,
-    pub(crate) unanchored_regex: TokenRootPattern,
-}
-
-/// Whether a clause anchors on AST nodes or lexical tokens.
-#[derive(Clone, Debug)]
-pub(crate) enum TokenRootPresence {
-    NodeOnly,
-    Token(TokenRootMeta),
-}
-
-#[derive(Clone, Debug)]
-pub(crate) struct CompiledShape {
-    pub(crate) element: MatchElement,
-    pub(crate) kinds: Box<[KindBits]>,
-    pub(crate) kind_mask: TokenSelection,
-    pub(crate) tags: Box<[KindBits]>,
-    pub(crate) op_spellings: OpSpellingFilter,
-    pub(crate) exclude_op_spellings: Box<[Box<[u8]>]>,
-    pub(crate) source_one_of: Box<[Box<[Box<[u8]>]>]>,
-    pub(crate) exclude_source_one_of: Box<[Box<[u8]>]>,
-    pub(crate) field_index_tests: Box<[CompiledFieldIndexTest]>,
-    pub(crate) fact_tests: Box<[CompiledFactTest]>,
-    pub(crate) fact_or_tests: Box<[Box<[CompiledFactTest]>]>,
-    pub(crate) join_tests: Box<[CompiledJoinTest]>,
-    pub(crate) matches: Box<[CompiledRegex]>,
-    pub(crate) excludes: Box<[CompiledRegex]>,
-    pub(crate) required_needles: Box<[RequiredNeedle]>,
-    pub(crate) line_head: Flag,
-    pub(crate) line_exact: LineExact,
-    pub(crate) capture: CaptureMode,
-    pub(crate) capture_pattern: CapturePattern,
-    pub(crate) edges: Box<[CompiledEdge]>,
-    pub(crate) has_captures: Flag,
-    pub(crate) uses_index: Flag,
-    pub(crate) requires_after: Flag,
-    pub(crate) requires_before: Flag,
-    pub(crate) needs_parent: Flag,
-}
-
-#[derive(Clone, Debug)]
-pub(crate) struct CompiledEdge {
-    pub(crate) id: EdgeId,
-    pub(crate) navigation: Navigation,
-    pub(crate) through: EdgePath,
-    pub(crate) seal: Seal,
-    pub(crate) key: EdgeKey,
-    pub(crate) order_guard: KeyOrderGuard,
-    pub(crate) skip_descend_mask: KindMask,
-    pub(crate) row_independent: Flag,
-    pub(crate) target: CompiledShape,
-}
-
 /// One compiled scalar or window condition with pre-collected fact reads.
 #[derive(Clone, Debug)]
 pub struct CompiledCondition {
+    /// Lowered condition AST.
     pub(crate) condition: MatchCondition,
+    /// Precompiled regex for `matches`/`excludes`/`glob`/`not glob`.
     pub(crate) regex: ConditionRegex,
+    /// Pre-indexed tuple membership hash set.
     pub(crate) tuple_set: CompiledTupleSet,
+    /// Precompiled regexes used inside `count_matches`/`distinct_matches`.
     pub(crate) expr_regexes: Box<[CompiledRegex]>,
+    /// Provider syntax facts required to evaluate this condition.
     pub(crate) reads: Box<[FactRead]>,
 }
 
@@ -304,160 +215,86 @@ pub struct CompiledCondition {
 #[derive(Clone, Debug)]
 pub struct CompiledOrGroup(pub(crate) Box<[Box<[CompiledCondition]>]>);
 
+/// Optional adjacent same-kind lexical token kind required by a clause.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum RequiredAdjacentToken {
+    /// Clause does not require adjacent same-kind tokens.
+    Any,
+    /// Clause requires at least one pair of adjacent tokens of this kind.
+    Kind(KindBits),
+}
+
 /// One compiled clause inside a `DirectProgram`.
 #[derive(Clone, Debug)]
 pub struct CompiledClause {
+    /// Owning zero-based rule ordinal.
     pub(crate) rule: RuleOrdinal,
+    /// Zero-based clause ordinal inside the owning rule.
     pub(crate) clause_in_rule: Count,
+    /// Lowered flat register bytecode program.
     pub(crate) vm: VmProgram,
+    /// Required pre-filter needles on the root anchor.
     pub(crate) root_needles: Box<[RequiredNeedle]>,
+    /// Token-root metadata if this clause anchors on lexical tokens.
     pub(crate) token_root: TokenRootPresence,
+    /// Spatial AST filter for `line` root clauses (`inside`/`outside`).
     pub(crate) line_spatial: LineSpatialFilter,
+    /// Dense compile-time deduplicated spatial containment set reference.
+    pub(crate) spatial_ref: ClauseSpatialRef,
+    /// Capture slots whose ancestor kind chains must be recorded for `ancestor_count`.
     pub(crate) anc_count_slots: Box<[Count]>,
+    /// Emitted finding span extent strategy.
     pub(crate) extent: MatchExtent,
+    /// Cheap file-level guards evaluated before parsing.
     pub(crate) file_guards: Box<[CompiledCondition]>,
+    /// Disjunctive file-level guards evaluated before parsing.
     pub(crate) file_or_groups: Box<[CompiledOrGroup]>,
+    /// Post-structural scalar and window conditions.
     pub(crate) conditions: Box<[CompiledCondition]>,
+    /// Post-structural disjunctive condition groups.
     pub(crate) or_groups: Box<[CompiledOrGroup]>,
+    /// Finding suppression or comment-audit policy.
     pub(crate) policy: CompiledPolicy,
+    /// Conjunctive literal screen groups (`ScreenId` disjunctions).
     pub(crate) literal_groups: Box<[Box<[ScreenId]>]>,
+    /// Conjunctive regex screen identifiers.
     pub(crate) regex_ids: Box<[ScreenId]>,
+    /// Raised when this clause requires lexical tokens.
     pub(crate) needs_tokens: Flag,
+    /// Raised when this clause requires CFG reachability.
     pub(crate) needs_cfg: Flag,
+    /// Raised when any condition uses a file-level window aggregate.
     pub(crate) has_window: Flag,
+    /// Raised when any shape inspects `field_index`.
     pub(crate) uses_index: Flag,
+    /// 128-bit ASCII first-byte mask on the root anchor.
     pub(crate) first_byte: [u64; 2],
+    /// Raised when matching the root anchor reads child/descendant tokens.
     pub(crate) root_needs_tokens: Flag,
+    /// Raised when matching the root anchor reuses parent-cached tokens.
     pub(crate) reuses_root_tokens: Flag,
+    /// Raised when this clause inspects parent or ancestor frames.
     pub(crate) needs_ancestors: Flag,
-    pub(crate) direct_emit: Flag,
+    /// Raised when this clause belongs to a rule's exclude set.
+    pub(crate) exclude_in_root: Flag,
+    /// 256-bit required single-kind node presence mask.
+    pub(crate) req_node_mask: KindMask,
+    /// Raised when `req_node_mask` has at least one required bit.
+    pub(crate) req_node_mask_any: Flag,
+    /// 256-bit required single-kind token presence mask.
+    pub(crate) req_token_mask: KindMask,
+    /// Raised when `req_token_mask` has at least one required bit.
+    pub(crate) req_token_mask_any: Flag,
+    /// Multi-alternative required node kind groups.
+    pub(crate) required_node_kinds: Box<[Box<[KindBits]>]>,
+    /// Multi-alternative required token kind groups.
+    pub(crate) required_token_kinds: Box<[Box<[KindBits]>]>,
+    /// Required adjacent same-kind token kind, if any.
+    pub(crate) required_adj_token_kind: RequiredAdjacentToken,
+    /// Bitset of AST kinds whose subtrees may contain this clause's root anchor.
     pub(crate) descend_bits: DescendBits,
+    /// Raised when unknown kinds (`>= 1024`) must be descended.
     pub(crate) descend_unknown: Flag,
-}
-
-#[derive(Clone, Debug)]
-pub(crate) enum DirectoryGate {
-    AllDirectories,
-    Prefixes(Box<[Box<str>]>),
-}
-
-#[derive(Clone, Debug)]
-pub(crate) struct FileGuardGroup {
-    pub(crate) representative: ClauseId,
-    pub(crate) members: Box<[ClauseId]>,
-}
-
-#[derive(Clone, Debug)]
-pub(crate) struct ScreenedClauseDelta {
-    pub(crate) clause: ClauseId,
-    pub(crate) trie_nodes: Box<[u32]>,
-    pub(crate) kinds: Box<[u16]>,
-    pub(crate) root_needs_tokens: Flag,
-    pub(crate) reuses_root_tokens: Flag,
-}
-
-#[derive(Clone, Debug)]
-pub(crate) struct BaseAdmitState {
-    pub(crate) admitted_bits: Box<[u64]>,
-    pub(crate) descend_bits: DescendBits,
-    pub(crate) descend_words: usize,
-    pub(crate) descend_unknown: Flag,
-    pub(crate) has_token_roots: Flag,
-    pub(crate) needs_tokens: Flag,
-    pub(crate) needs_cfg: Flag,
-    pub(crate) needs_ancestors: Flag,
-    pub(crate) any_unscreened: Flag,
-    pub(crate) trie_live: Box<[Flag]>,
-    pub(crate) kind_flags: Box<[u8]>,
-    pub(crate) kind_tok_counts: Box<[u16]>,
-    pub(crate) screened_deltas: Box<[ScreenedClauseDelta]>,
-    pub(crate) exclude_deltas: Box<[ScreenedClauseDelta]>,
-}
-
-#[derive(Clone, Debug)]
-pub(crate) struct LiteralChunk {
-    pub(crate) ac: AhoCorasick,
-    pub(crate) implies: Box<[Box<[u64]>]>,
-    pub(crate) all_bits: Box<[u64]>,
-    pub(crate) rewind: Box<[usize]>,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum NonAsciiScreen {
-    Absent,
-    At(ScreenId),
-}
-
-#[derive(Clone, Debug)]
-pub(crate) enum LiteralScreen {
-    Disabled,
-    Automaton {
-        chunks: Box<[LiteralChunk]>,
-        single_bytes: Box<[(u8, ScreenId)]>,
-        finders: Box<[(Finder<'static>, ScreenId)]>,
-        finder_slot: Box<[u16]>,
-        non_ascii: NonAsciiScreen,
-        pattern_count: Count,
-    },
-}
-
-#[derive(Clone, Debug)]
-pub(crate) enum RegexScreenEntry {
-    General(Regex),
-    AsciiCaseInsensitive(AhoCorasick),
-    AsciiCaseInsensitiveEscape(AhoCorasick),
-    CharClass {
-        control_bytes: Box<[u8]>,
-        unicode_lead_mask: [u64; 2],
-        unicode_ranges: Box<[(char, char)]>,
-    },
-    NonPrintable {
-        control_bytes: Box<[u8]>,
-        needs_non_ascii: Flag,
-        regex: Regex,
-    },
-}
-
-#[derive(Clone, Debug)]
-pub(crate) enum RegexScreen {
-    Disabled,
-    Patterns(Box<[RegexScreenEntry]>),
-}
-
-/// Whether a named capture group exists in a comment directive regex.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub(crate) enum CaptureGroupSlot {
-    #[default]
-    Absent,
-    Group(Count),
-}
-
-#[derive(Clone, Copy, Debug, Default)]
-pub(crate) struct DirectiveGroups {
-    pub(crate) list: CaptureGroupSlot,
-    pub(crate) name: CaptureGroupSlot,
-    pub(crate) audit: CaptureGroupSlot,
-    pub(crate) same: CaptureGroupSlot,
-    pub(crate) next: CaptureGroupSlot,
-    pub(crate) prev: CaptureGroupSlot,
-    pub(crate) lines: CaptureGroupSlot,
-    pub(crate) file: CaptureGroupSlot,
-    pub(crate) file_any: CaptureGroupSlot,
-    pub(crate) disable: CaptureGroupSlot,
-    pub(crate) disable_span: CaptureGroupSlot,
-    pub(crate) disable_flat: CaptureGroupSlot,
-    pub(crate) enable: CaptureGroupSlot,
-    pub(crate) span: CaptureGroupSlot,
-}
-
-#[derive(Clone, Debug)]
-pub(crate) enum CommentDirectiveGrammar {
-    Unused,
-    Active {
-        directive: Regex,
-        entry: Regex,
-        groups: DirectiveGroups,
-    },
 }
 
 /// Whether granular matcher sub-operation timing is active for the current node step.
@@ -488,7 +325,7 @@ pub struct ClauseOwner {
 }
 
 /// Static pack-wide RyoQL cost profile (`EXPLAIN`).
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ProgramProfile {
     /// Total compiled rules.
     pub rules: Count,
@@ -538,8 +375,41 @@ pub struct ProgramProfile {
     pub rule_profiles: Box<[PlanProfile]>,
 }
 
+impl ProgramProfile {
+    /// Create a zeroed static pack cost profile with empty summary slices.
+    #[inline]
+    #[must_use]
+    pub fn empty() -> Self {
+        Self {
+            rules: Count(0),
+            clauses: Count(0),
+            screened_clauses: Count(0),
+            unscreened_clauses: Count(0),
+            token_root_clauses: Count(0),
+            token_needing_clauses: Count(0),
+            cfg_needing_clauses: Count(0),
+            window_clauses: Count(0),
+            keyed_sibling_edges: Count(0),
+            unkeyed_sibling_edges: Count(0),
+            descendant_edges: Count(0),
+            ancestor_edges: Count(0),
+            max_anchor_fanout: Count(0),
+            pushed_fact_predicates: Count(0),
+            unpushed_fact_predicates: Count(0),
+            high_fanout_kinds: Box::new([]),
+            clause_owners: Box::new([]),
+            unscreened_rules: Box::new([]),
+            token_root_rules: Box::new([]),
+            unkeyed_sibling_rules: Box::new([]),
+            descendant_rules: Box::new([]),
+            cfg_rules: Box::new([]),
+            rule_profiles: Box::new([]),
+        }
+    }
+}
+
 /// Per-concept nanosecond breakdown inside `matcher` (recorded only under `execute_profiled`).
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct MatcherBreakdown {
     /// Local predicate, `fact_tests`, `join_tests`, and regex checks.
     pub local_ns: u64,
@@ -555,8 +425,24 @@ pub struct MatcherBreakdown {
     pub keyed_sib_ns: u64,
 }
 
+impl MatcherBreakdown {
+    /// Create a zeroed matcher nanosecond breakdown.
+    #[inline]
+    #[must_use]
+    pub const fn empty() -> Self {
+        Self {
+            local_ns: 0,
+            child_ns: 0,
+            desc_ns: 0,
+            anc_ns: 0,
+            sib_ns: 0,
+            keyed_sib_ns: 0,
+        }
+    }
+}
+
 /// Granular nanosecond decomposition of `walk_ms` (recorded only under `execute_profiled`).
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct WalkBreakdown {
     /// Total wall time spent inside `walk_tree`.
     pub total_walk_ns: u64,
@@ -574,8 +460,25 @@ pub struct WalkBreakdown {
     pub matcher: MatcherBreakdown,
 }
 
+impl WalkBreakdown {
+    /// Create a zeroed walk nanosecond breakdown.
+    #[inline]
+    #[must_use]
+    pub const fn empty() -> Self {
+        Self {
+            total_walk_ns: 0,
+            visitor_ns: 0,
+            preload_ns: 0,
+            hot_gate_ns: 0,
+            match_root_ns: 0,
+            token_root_ns: 0,
+            matcher: MatcherBreakdown::empty(),
+        }
+    }
+}
+
 /// Live RyoQL execution counters accumulated by `DirectMatchServicePort::execute_profiled`.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ExecutionProfile {
     /// Total files seen.
     pub files_seen: Count,
@@ -619,85 +522,137 @@ pub struct ExecutionProfile {
     pub per_kind_match_ns: Vec<u64>,
 }
 
-impl From<&DirectProgram> for ExecutionProfile {
-    fn from(program: &DirectProgram) -> Self {
-        let n = program.profile.rules.0;
-        let c = program.profile.clauses.0;
+impl ExecutionProfile {
+    /// Create a zeroed execution profile with empty per-rule, per-clause, and per-kind vectors.
+    #[inline]
+    #[must_use]
+    pub const fn empty() -> Self {
         Self {
-            per_rule_dispatches: vec![Count(0); n],
-            per_rule_hits: vec![Count(0); n],
-            per_rule_emitted: vec![Count(0); n],
-            per_rule_ns: vec![0; n],
-            per_clause_dispatches: vec![Count(0); c],
-            per_clause_hits: vec![Count(0); c],
-            per_clause_ns: vec![0; c],
-            ..Self::default()
+            files_seen: Count(0),
+            files_screened_out: Count(0),
+            files_parsed: Count(0),
+            nodes_visited: Count(0),
+            anchor_dispatches: Count(0),
+            structural_hits: Count(0),
+            emitted_hits: Count(0),
+            walk: WalkBreakdown::empty(),
+            per_rule_dispatches: Vec::new(),
+            per_rule_hits: Vec::new(),
+            per_rule_emitted: Vec::new(),
+            per_rule_ns: Vec::new(),
+            per_clause_dispatches: Vec::new(),
+            per_clause_hits: Vec::new(),
+            per_clause_ns: Vec::new(),
+            per_kind_nodes: Vec::new(),
+            per_kind_fast_gate: Vec::new(),
+            per_kind_dispatches: Vec::new(),
+            per_kind_gate_ns: Vec::new(),
+            per_kind_match_ns: Vec::new(),
         }
     }
+}
+
+impl From<&DirectProgram> for ExecutionProfile {
+    fn from(program: &DirectProgram) -> Self {
+        let rule_count = program.profile.rules.0;
+        let clause_count = program.profile.clauses.0;
+        Self {
+            per_rule_dispatches: vec![Count(0); rule_count],
+            per_rule_hits: vec![Count(0); rule_count],
+            per_rule_emitted: vec![Count(0); rule_count],
+            per_rule_ns: vec![0; rule_count],
+            per_clause_dispatches: vec![Count(0); clause_count],
+            per_clause_hits: vec![Count(0); clause_count],
+            per_clause_ns: vec![0; clause_count],
+            ..Self::empty()
+        }
+    }
+}
+
+/// Opaque compiled execution tables owned by `DirectProgram`.
+#[derive(Clone, Debug)]
+pub struct DirectProgramBody {
+    /// Flat array of all compiled emit and exclude clauses.
+    pub(crate) clauses: Box<[CompiledClause]>,
+    /// Parallel compact pre-matcher fast gates indexed by `ClauseId`.
+    pub(crate) fast_gates: Box<[ClauseFastGate]>,
+    /// Contiguous arena of fused `DispatchTrie` nodes.
+    pub(crate) trie_arena: Box<[TrieNode]>,
+    /// Root `TrieId` for emit clauses indexed by AST kind code.
+    pub(crate) kind_tries: Box<[TrieId]>,
+    /// Root `TrieId` for exclude clauses indexed by AST kind code.
+    pub(crate) exclude_kind_tries: Box<[TrieId]>,
+    /// Per-rule list of exclude clause ordinals.
+    pub(crate) rule_exclude_clauses: Box<[Box<[ClauseId]>]>,
+    /// AST-owned (non-flat) token-root fused dispatch buckets indexed by token kind code.
+    pub(crate) node_token_dispatch: Box<[FusedBucket]>,
+    /// AST-owned (non-flat) wildcard-kind token-root fused dispatch bucket.
+    pub(crate) node_any_token_dispatch: FusedBucket,
+    /// Flat token-root fused dispatch buckets indexed by token kind code.
+    pub(crate) flat_token_dispatch: Box<[FusedBucket]>,
+    /// Flat token-root fused dispatch bucket for wildcard-kind token clauses.
+    pub(crate) flat_any_token_dispatch: FusedBucket,
+    /// All token-root clause ordinals.
+    pub(crate) token_root_clauses: Box<[ClauseId]>,
+    /// File-root clause ordinals.
+    pub(crate) file_clauses: Box<[ClauseId]>,
+    /// Fused line-root dispatch bucket (discriminated on the target line itself).
+    pub(crate) line_dispatch: FusedBucket,
+    /// Fused line-root dispatch bucket discriminated on the preceding line (`Prev` -> target `i + 1`).
+    pub(crate) line_prev_dispatch: FusedBucket,
+    /// Fused line-root dispatch bucket discriminated on the following line (`Next` -> target `i - 1`).
+    pub(crate) line_next_dispatch: FusedBucket,
+    /// Deduplicated compile-time spatial AST kind sets indexed by `SpatialSetId`.
+    pub(crate) spatial_sets: Box<[Box<[KindBits]>]>,
+    /// Deduplicated file-guard evaluation groups.
+    pub(crate) file_guard_groups: Box<[FileGuardGroup]>,
+    /// Precomputed baseline admission state and screened-clause delta tables.
+    pub(crate) base_admit: BaseAdmitState,
+    /// Pack-wide directory prefix gate.
+    pub(crate) directory_gate: DirectoryGate,
+    /// Pack-wide pre-parse literal screening automaton.
+    pub(crate) literal_screen: LiteralScreen,
+    /// Pack-wide pre-parse regex screening table.
+    pub(crate) regex_screen: RegexScreen,
+    /// Pack-wide comment suppression/audit directive grammar.
+    pub(crate) comment_grammar: CommentDirectiveGrammar,
 }
 
 /// Immutable compiled direct-pull program shared across worker threads.
 #[derive(Clone, Debug)]
 pub struct DirectProgram {
-    pub(crate) clauses: Box<[CompiledClause]>,
-    pub(crate) fast_gates: Box<[ClauseFastGate]>,
-    pub(crate) trie_arena: Box<[TrieNode]>,
-    pub(crate) kind_tries: Box<[TrieId]>,
-    pub(crate) exclude_kind_tries: Box<[TrieId]>,
-    pub(crate) rule_exclude_clauses: Box<[Box<[ClauseId]>]>,
-    pub(crate) token_by_kind: Box<[Box<[ClauseId]>]>,
-    pub(crate) any_token_clauses: Box<[ClauseId]>,
-    pub(crate) file_clauses: Box<[ClauseId]>,
-    pub(crate) line_clauses: Box<[ClauseId]>,
-    pub(crate) file_guard_groups: Box<[FileGuardGroup]>,
-    pub(crate) screened_clauses: Box<[ClauseId]>,
-    pub(crate) base_admit: BaseAdmitState,
-    pub(crate) directory_gate: DirectoryGate,
-    pub(crate) literal_screen: LiteralScreen,
-    pub(crate) regex_screen: RegexScreen,
-    pub(crate) comment_grammar: CommentDirectiveGrammar,
+    /// Opaque compiled execution tables.
+    pub body: DirectProgramBody,
     /// Static pack-wide RyoQL cost profile (`EXPLAIN`).
     pub profile: ProgramProfile,
-}
-
-#[derive(Clone, Copy, Debug)]
-pub(crate) enum DirectBoundNode<Node> {
-    Node(Node),
-    Token { owner: Node, token: SyntaxToken },
-    Leaf,
-}
-
-/// Reference to captured ancestor kinds in `MatcherState::anc_pool` (when `ancestor_count` is used).
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub(crate) enum AncKindsRef {
-    #[default]
-    None,
-    Pool(u32),
 }
 
 /// One bound capture slot recorded during structural matching.
 #[derive(Clone, Copy, Debug)]
 pub struct BoundSlot<Node> {
+    /// Zero-based capture slot ordinal.
     pub(crate) slot: Count,
+    /// Canonical structural identity of the bound node or token.
     pub(crate) id: NodeIdentity,
+    /// Inclusive UTF-8 start byte offset.
     pub(crate) start: Offset,
+    /// Exclusive UTF-8 end byte offset.
     pub(crate) end: Offset,
+    /// Zero-based positional index within parent's field children.
     pub(crate) field_index: Count,
+    /// Underlying AST node, token, or leaf handle.
     pub(crate) node: DirectBoundNode<Node>,
+    /// Optional reference to captured ancestor kind chain.
     pub(crate) anc_ref: AncKindsRef,
-}
-
-/// Captured ancestor kind chain associated with one bound capture slot.
-#[derive(Clone, Debug)]
-pub(crate) struct SlotAncKinds {
-    pub(crate) slot: Count,
-    pub(crate) kinds: Box<[KindBits]>,
 }
 
 /// One structurally matched candidate forwarded to the evaluator.
 #[derive(Clone, Debug)]
 pub struct StructuralHit<Node> {
+    /// Zero-based clause ordinal that produced this candidate.
     pub(crate) clause: ClauseId,
+    /// Captured slot bindings for this match row.
     pub(crate) bindings: Vec<BoundSlot<Node>>,
+    /// Captured ancestor kind chains referenced by `ancestor_count`.
     pub(crate) anc_kinds: Vec<SlotAncKinds>,
 }

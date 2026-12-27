@@ -10,17 +10,9 @@ emit v suppress comments("B018") from "python/ruff/noqa-directives";
 
 match s: expr {
     value: v: constant {
-        not exists contains token string
+        not exists has element "string-part"
     }
 } where s.file excludes "\.ipynb$" and v.text != "...";
-emit v suppress comments("B018") from "python/ruff/noqa-directives";
-
-match s: expr {
-    value: v: constant {
-        contains t: token string
-    }
-} where s.file excludes "\.ipynb$"
-  and t.text matches "^(?:[bB]|[rR][bB]|[bB][rR])";
 emit v suppress comments("B018") from "python/ruff/noqa-directives";
 
 match s: expr {

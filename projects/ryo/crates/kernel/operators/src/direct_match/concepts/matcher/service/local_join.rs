@@ -1,41 +1,42 @@
 //! Pushed join-test evaluation comparing a register candidate against an already-bound slot.
 
-use super::MatcherSessionService;
-use super::local;
 use super::super::interface::MatcherServicePort;
 use super::super::types::{Cand, FloatKeyText, JoinVal, JoinValFound, KeyNum, VmRun};
+use super::{MatcherSessionService, checks, local};
 use crate::direct_match::concepts::vm_ir::schema::{CompiledJoinTest, JoinAffix, JoinTarget};
-use crate::direct_match::schema::{BoundSlot, DirectBoundNode, SourceBytes};
+use crate::direct_match::schema::internal::DirectBoundNode;
+use crate::direct_match::schema::{BoundSlot, SourceBytes};
 use ryo_language::connection::errors::WalkError;
 use ryo_language::walk::concepts::syntax_stream::schema::{FloatPrecision, SyntaxValue};
 use ryo_language::walk::concepts::syntax_tree::interface::SyntaxTreeServicePort;
 use ryo_language::walk::concepts::syntax_tree::schema::NodeOperator;
 use ryo_language::{ByteSpan, Count, Flag, NameText};
 use ryo_plan::pattern_plan::types::MatchProperty;
-use std::cmp::Ordering;
 
+/// Convert a materialized `SyntaxValue` into a comparable `JoinValFound`.
 fn from_join_fact(val: SyntaxValue) -> JoinValFound<'static> {
     match val {
-        SyntaxValue::Number(n) => JoinValFound::Found(JoinVal::Num(KeyNum(i64::from(n)))),
-        SyntaxValue::Text(t) => JoinValFound::Found(JoinVal::Compact(t)),
-        SyntaxValue::BindingState(v) => {
-            JoinValFound::Found(JoinVal::Bytes(SourceBytes(NameText::from(v).0.as_bytes())))
-        }
-        SyntaxValue::BindingAccess(v) => {
-            JoinValFound::Found(JoinVal::Bytes(SourceBytes(NameText::from(v).0.as_bytes())))
-        }
-        SyntaxValue::PatternStatus(v) => {
-            JoinValFound::Found(JoinVal::Bytes(SourceBytes(NameText::from(v).0.as_bytes())))
-        }
+        SyntaxValue::Number(num) => JoinValFound::Found(JoinVal::Num(KeyNum(i64::from(num)))),
+        SyntaxValue::Text(text) => JoinValFound::Found(JoinVal::Compact(text)),
+        SyntaxValue::BindingState(state) => JoinValFound::Found(JoinVal::Bytes(SourceBytes(
+            NameText::from(state).0.as_bytes(),
+        ))),
+        SyntaxValue::BindingAccess(access) => JoinValFound::Found(JoinVal::Bytes(SourceBytes(
+            NameText::from(access).0.as_bytes(),
+        ))),
+        SyntaxValue::PatternStatus(status) => JoinValFound::Found(JoinVal::Bytes(SourceBytes(
+            NameText::from(status).0.as_bytes(),
+        ))),
         SyntaxValue::FloatOrder { key, precision } => JoinValFound::Found(JoinVal::Float {
             key: FloatKeyText(key),
             precision,
         }),
-        SyntaxValue::Expression(ek) => JoinValFound::Found(JoinVal::Expr(ek)),
-        _ => JoinValFound::Absent,
+        SyntaxValue::Expression(expr_key) => JoinValFound::Found(JoinVal::Expr(expr_key)),
+        SyntaxValue::Absent | SyntaxValue::Items(_) => JoinValFound::Absent,
     }
 }
 
+/// Compute 1-based line, end-line, or column scalar join values for `span`.
 fn span_line_col(
     source: SourceBytes<'_>,
     line_starts: &mut Vec<Count>,
@@ -53,10 +54,10 @@ fn span_line_col(
     if off > source.0.len() {
         return JoinValFound::Absent;
     }
-    let ls = local::ensure_line_starts(source, line_starts);
-    let line = ls.partition_point(|st| st.0 <= off);
+    let starts = local::ensure_line_starts(source, line_starts);
+    let line = starts.partition_point(|start| start.0 <= off);
     let val = if prop == MatchProperty::Column {
-        let Some(base) = line.checked_sub(1).and_then(|idx| ls.get(idx)) else {
+        let Some(base) = line.checked_sub(1).and_then(|idx| starts.get(idx)) else {
             return JoinValFound::Absent;
         };
         off - base.0 + 1
@@ -64,194 +65,285 @@ fn span_line_col(
         line
     };
     match i64::try_from(val) {
-        Ok(n) => JoinValFound::Found(JoinVal::Num(KeyNum(n))),
+        Ok(num) => JoinValFound::Found(JoinVal::Num(KeyNum(num))),
         Err(_) => JoinValFound::Absent,
     }
 }
 
-impl<Owner: MatcherServicePort, T: SyntaxTreeServicePort> MatcherSessionService<'_, Owner, T> {
-    fn read_bound_join_val<'a>(
-        &self,
-        source: SourceBytes<'a>,
-        line_starts: &mut Vec<Count>,
-        slot: BoundSlot<T::Node>,
-        prop: MatchProperty,
-    ) -> Result<JoinValFound<'a>, WalkError> {
-        Ok(match prop {
-            MatchProperty::Start => {
-                JoinValFound::Found(JoinVal::Num(KeyNum(i64::from(slot.start.0))))
-            }
-            MatchProperty::End => {
-                JoinValFound::Found(JoinVal::Num(KeyNum(i64::from(slot.end.0))))
-            }
-            MatchProperty::FieldIndex => match i64::try_from(slot.field_index.0) {
-                Ok(n) => JoinValFound::Found(JoinVal::Num(KeyNum(n))),
-                Err(_) => JoinValFound::Absent,
-            },
-            MatchProperty::Line | MatchProperty::EndLine | MatchProperty::Column => span_line_col(
-                source,
-                line_starts,
-                ByteSpan {
-                    start: slot.start,
-                    end: slot.end,
-                },
-                prop,
-            ),
-            MatchProperty::Text => JoinValFound::Found(JoinVal::Bytes(local::slice_of(
-                source,
-                ByteSpan {
-                    start: slot.start,
-                    end: slot.end,
-                },
-            )?)),
-            MatchProperty::Op => {
-                let DirectBoundNode::Node(node) = slot.node else {
-                    return Ok(JoinValFound::Absent);
-                };
-                let NodeOperator::Present { span: osp, .. } = self.tree.operator(node) else {
-                    return Ok(JoinValFound::Absent);
-                };
-                JoinValFound::Found(JoinVal::Bytes(local::slice_of(source, osp)?))
-            }
-            MatchProperty::Fact(fp) => from_join_fact(self.read_bound_fact(slot.node, fp)?),
-            _ => JoinValFound::Absent,
-        })
+/// Assign total-order type rank across distinct `JoinVal` variants.
+#[inline]
+const fn join_val_rank(val: &JoinVal<'_>) -> u8 {
+    match val {
+        JoinVal::Num(_) => 0,
+        JoinVal::Bytes(_) | JoinVal::Compact(_) => 1,
+        JoinVal::Float { .. } => 2,
+        JoinVal::Expr(_) => 3,
     }
+}
 
-    fn read_cand_join_val<'a>(
-        &self,
-        source: SourceBytes<'a>,
-        line_starts: &mut Vec<Count>,
-        cand: Cand<T::Node>,
-        prop: MatchProperty,
-    ) -> Result<JoinValFound<'a>, WalkError> {
-        let (sp, fi) = match cand {
-            Cand::Node { facts, fi, .. } => (facts.span, fi),
-            Cand::Token { token, fi, .. } => (token.span, fi),
-        };
-        Ok(match prop {
-            MatchProperty::Start => {
-                JoinValFound::Found(JoinVal::Num(KeyNum(i64::from(sp.start.0))))
-            }
-            MatchProperty::End => JoinValFound::Found(JoinVal::Num(KeyNum(i64::from(sp.end.0)))),
-            MatchProperty::FieldIndex => match i64::try_from(fi.0) {
-                Ok(n) => JoinValFound::Found(JoinVal::Num(KeyNum(n))),
-                Err(_) => JoinValFound::Absent,
+/// Read a join comparison value from an already-bound capture slot.
+fn read_bound_join_val<'a, Owner, T>(
+    session: &MatcherSessionService<'_, Owner, T>,
+    source: SourceBytes<'a>,
+    line_starts: &mut Vec<Count>,
+    slot: BoundSlot<T::Node>,
+    prop: MatchProperty,
+) -> Result<JoinValFound<'a>, WalkError>
+where
+    Owner: MatcherServicePort,
+    T: SyntaxTreeServicePort,
+{
+    Ok(match prop {
+        MatchProperty::Start => JoinValFound::Found(JoinVal::Num(KeyNum(i64::from(slot.start.0)))),
+        MatchProperty::End => JoinValFound::Found(JoinVal::Num(KeyNum(i64::from(slot.end.0)))),
+        MatchProperty::FieldIndex => match i64::try_from(slot.field_index.0) {
+            Ok(num) => JoinValFound::Found(JoinVal::Num(KeyNum(num))),
+            Err(_) => JoinValFound::Absent,
+        },
+        MatchProperty::Line | MatchProperty::EndLine | MatchProperty::Column => span_line_col(
+            source,
+            line_starts,
+            ByteSpan {
+                start: slot.start,
+                end: slot.end,
             },
-            MatchProperty::Line | MatchProperty::EndLine | MatchProperty::Column => {
-                span_line_col(source, line_starts, sp, prop)
-            }
-            MatchProperty::Text => {
-                JoinValFound::Found(JoinVal::Bytes(local::slice_of(source, sp)?))
-            }
-            MatchProperty::Op => {
-                let Cand::Node { node, .. } = cand else {
-                    return Ok(JoinValFound::Absent);
-                };
-                let NodeOperator::Present { span: osp, .. } = self.tree.operator(node) else {
-                    return Ok(JoinValFound::Absent);
-                };
-                JoinValFound::Found(JoinVal::Bytes(local::slice_of(source, osp)?))
-            }
-            MatchProperty::Fact(fp) => from_join_fact(self.read_fact(cand, fp)?),
-            _ => JoinValFound::Absent,
-        })
-    }
+            prop,
+        ),
+        MatchProperty::Text => JoinValFound::Found(JoinVal::Bytes(local::slice_of(
+            source,
+            ByteSpan {
+                start: slot.start,
+                end: slot.end,
+            },
+        )?)),
+        MatchProperty::Op => {
+            let DirectBoundNode::Node(node) = slot.node else {
+                return Ok(JoinValFound::Absent);
+            };
+            let NodeOperator::Present { span: op_span, .. } = session.tree.operator(node) else {
+                return Ok(JoinValFound::Absent);
+            };
+            JoinValFound::Found(JoinVal::Bytes(local::slice_of(source, op_span)?))
+        }
+        MatchProperty::Fact(fact_prop) => {
+            from_join_fact(checks::read_bound_fact(session, slot.node, fact_prop)?)
+        }
+        MatchProperty::File
+        | MatchProperty::FileLines
+        | MatchProperty::FileExecutable
+        | MatchProperty::FileModule
+        | MatchProperty::FileReadable => JoinValFound::Absent,
+    })
+}
 
-    pub(super) fn check_join(
-        &self,
-        run: &mut VmRun<'_, '_, T::Node>,
-        cand: Cand<T::Node>,
-        jt: &CompiledJoinTest,
-    ) -> Result<Flag, WalkError> {
-        let source = run.step.source;
-        let rv = match jt.other {
-            JoinTarget::SelfCand => {
-                self.read_cand_join_val(source, run.step.line_starts, cand, jt.other_prop)?
-            }
-            JoinTarget::Slot(other_slot) => {
-                let Some(other) = self.state.slots.iter().find(|s| s.slot == other_slot).copied()
-                else {
-                    return Ok(Flag::Lowered);
-                };
-                self.read_bound_join_val(source, run.step.line_starts, other, jt.other_prop)?
-            }
-        };
-        let lv = self.read_cand_join_val(source, run.step.line_starts, cand, jt.self_prop)?;
-        let (JoinValFound::Found(lv), JoinValFound::Found(rv)) = (lv, rv) else {
-            return Ok(Flag::Lowered);
-        };
-        let ord = match (&lv, &rv) {
-            (JoinVal::Num(a), JoinVal::Num(b)) => {
-                let la = match jt.self_affix {
-                    JoinAffix::Add(d) => match a.0.checked_add(d) {
-                        Some(v) => v,
-                        None => return Ok(Flag::Lowered),
-                    },
-                    _ => a.0,
-                };
-                let rb = match jt.other_affix {
-                    JoinAffix::Add(d) => match b.0.checked_add(d) {
-                        Some(v) => v,
-                        None => return Ok(Flag::Lowered),
-                    },
-                    _ => b.0,
-                };
-                la.cmp(&rb)
-            }
-            (JoinVal::Bytes(a), JoinVal::Bytes(b)) => local::apply_join_affix(&jt.self_affix, *a)
+/// Read a join comparison value from a live VM register candidate.
+fn read_cand_join_val<'a, Owner, T>(
+    session: &MatcherSessionService<'_, Owner, T>,
+    source: SourceBytes<'a>,
+    line_starts: &mut Vec<Count>,
+    cand: Cand<T::Node>,
+    prop: MatchProperty,
+) -> Result<JoinValFound<'a>, WalkError>
+where
+    Owner: MatcherServicePort,
+    T: SyntaxTreeServicePort,
+{
+    let (span, field_idx) = match cand {
+        Cand::Node { facts, fi, .. } => (facts.span, fi),
+        Cand::Token { token, fi, .. } => (token.span, fi),
+    };
+    Ok(match prop {
+        MatchProperty::Start => JoinValFound::Found(JoinVal::Num(KeyNum(i64::from(span.start.0)))),
+        MatchProperty::End => JoinValFound::Found(JoinVal::Num(KeyNum(i64::from(span.end.0)))),
+        MatchProperty::FieldIndex => match i64::try_from(field_idx.0) {
+            Ok(num) => JoinValFound::Found(JoinVal::Num(KeyNum(num))),
+            Err(_) => JoinValFound::Absent,
+        },
+        MatchProperty::Line | MatchProperty::EndLine | MatchProperty::Column => {
+            span_line_col(source, line_starts, span, prop)
+        }
+        MatchProperty::Text => JoinValFound::Found(JoinVal::Bytes(local::slice_of(source, span)?)),
+        MatchProperty::Op => {
+            let Cand::Node { node, .. } = cand else {
+                return Ok(JoinValFound::Absent);
+            };
+            let NodeOperator::Present { span: op_span, .. } = session.tree.operator(node) else {
+                return Ok(JoinValFound::Absent);
+            };
+            JoinValFound::Found(JoinVal::Bytes(local::slice_of(source, op_span)?))
+        }
+        MatchProperty::Fact(fact_prop) => {
+            from_join_fact(checks::read_fact(session, cand, fact_prop)?)
+        }
+        MatchProperty::File
+        | MatchProperty::FileLines
+        | MatchProperty::FileExecutable
+        | MatchProperty::FileModule
+        | MatchProperty::FileReadable => JoinValFound::Absent,
+    })
+}
+
+/// Outcome of comparing two resolved join values.
+enum JoinCompareOutcome {
+    /// Comparison could not be evaluated (e.g., arithmetic overflow); predicate fails.
+    Undefined,
+    /// Comparison produced a total ordering.
+    Ordered(std::cmp::Ordering),
+}
+
+/// Compare two resolved `JoinVal`s applying numeric/affix transforms from `join_test`.
+fn compare_join_vals(
+    lhs: &JoinVal<'_>,
+    rhs: &JoinVal<'_>,
+    join_test: &CompiledJoinTest,
+) -> JoinCompareOutcome {
+    let ord = match (lhs, rhs) {
+        (JoinVal::Num(lhs_num), JoinVal::Num(rhs_num)) => {
+            let lhs_val = match join_test.self_affix {
+                JoinAffix::Add(delta) => match lhs_num.0.checked_add(delta) {
+                    Some(sum) => sum,
+                    None => return JoinCompareOutcome::Undefined,
+                },
+                JoinAffix::None | JoinAffix::StripPrefix(_) | JoinAffix::StripSuffix(_) => {
+                    lhs_num.0
+                }
+            };
+            let rhs_val = match join_test.other_affix {
+                JoinAffix::Add(delta) => match rhs_num.0.checked_add(delta) {
+                    Some(sum) => sum,
+                    None => return JoinCompareOutcome::Undefined,
+                },
+                JoinAffix::None | JoinAffix::StripPrefix(_) | JoinAffix::StripSuffix(_) => {
+                    rhs_num.0
+                }
+            };
+            lhs_val.cmp(&rhs_val)
+        }
+        (JoinVal::Bytes(lhs_bytes), JoinVal::Bytes(rhs_bytes)) => {
+            local::apply_join_affix(&join_test.self_affix, *lhs_bytes)
                 .0
-                .cmp(local::apply_join_affix(&jt.other_affix, *b).0),
-            (JoinVal::Compact(a), JoinVal::Compact(b)) => {
-                local::apply_join_affix(&jt.self_affix, SourceBytes(a.as_bytes()))
-                    .0
-                    .cmp(local::apply_join_affix(&jt.other_affix, SourceBytes(b.as_bytes())).0)
-            }
-            (JoinVal::Bytes(a), JoinVal::Compact(b)) => {
-                local::apply_join_affix(&jt.self_affix, *a)
-                    .0
-                    .cmp(local::apply_join_affix(&jt.other_affix, SourceBytes(b.as_bytes())).0)
-            }
-            (JoinVal::Compact(a), JoinVal::Bytes(b)) => {
-                local::apply_join_affix(&jt.self_affix, SourceBytes(a.as_bytes()))
-                    .0
-                    .cmp(local::apply_join_affix(&jt.other_affix, *b).0)
-            }
-            (
-                JoinVal::Float {
-                    precision: FloatPrecision::Inferred(s),
-                    ..
-                },
-                JoinVal::Float {
-                    key: b,
-                    precision: FloatPrecision::Single,
-                },
-            ) => s.as_str().cmp(b.0.as_str()),
-            (
-                JoinVal::Float {
-                    key: a,
-                    precision: FloatPrecision::Single,
-                },
-                JoinVal::Float {
-                    precision: FloatPrecision::Inferred(s),
-                    ..
-                },
-            ) => a.0.as_str().cmp(s.as_str()),
-            (JoinVal::Float { key: a, .. }, JoinVal::Float { key: b, .. }) => a.cmp(b),
-            (JoinVal::Expr(a), JoinVal::Expr(b)) => local::compare_expr_keys(a, b),
-            (JoinVal::Num(_), _) => Ordering::Less,
-            (_, JoinVal::Num(_)) => Ordering::Greater,
-            (
-                JoinVal::Bytes(_) | JoinVal::Compact(_),
-                JoinVal::Float { .. } | JoinVal::Expr(_),
-            ) => Ordering::Less,
-            (
-                JoinVal::Float { .. } | JoinVal::Expr(_),
-                JoinVal::Bytes(_) | JoinVal::Compact(_),
-            ) => Ordering::Greater,
-            (JoinVal::Float { .. }, JoinVal::Expr(_)) => Ordering::Less,
-            (JoinVal::Expr(_), JoinVal::Float { .. }) => Ordering::Greater,
-        };
-        Ok(local::apply_ord(jt.operator, ord))
+                .cmp(local::apply_join_affix(&join_test.other_affix, *rhs_bytes).0)
+        }
+        (JoinVal::Compact(lhs_text), JoinVal::Compact(rhs_text)) => {
+            local::apply_join_affix(&join_test.self_affix, SourceBytes(lhs_text.as_bytes()))
+                .0
+                .cmp(
+                    local::apply_join_affix(
+                        &join_test.other_affix,
+                        SourceBytes(rhs_text.as_bytes()),
+                    )
+                    .0,
+                )
+        }
+        (JoinVal::Bytes(lhs_bytes), JoinVal::Compact(rhs_text)) => {
+            local::apply_join_affix(&join_test.self_affix, *lhs_bytes)
+                .0
+                .cmp(
+                    local::apply_join_affix(
+                        &join_test.other_affix,
+                        SourceBytes(rhs_text.as_bytes()),
+                    )
+                    .0,
+                )
+        }
+        (JoinVal::Compact(lhs_text), JoinVal::Bytes(rhs_bytes)) => {
+            local::apply_join_affix(&join_test.self_affix, SourceBytes(lhs_text.as_bytes()))
+                .0
+                .cmp(local::apply_join_affix(&join_test.other_affix, *rhs_bytes).0)
+        }
+        (
+            JoinVal::Float {
+                precision: FloatPrecision::Inferred(inferred),
+                ..
+            },
+            JoinVal::Float {
+                key: rhs_key,
+                precision: FloatPrecision::Single,
+            },
+        ) => inferred.as_str().cmp(rhs_key.0.as_str()),
+        (
+            JoinVal::Float {
+                key: lhs_key,
+                precision: FloatPrecision::Single,
+            },
+            JoinVal::Float {
+                precision: FloatPrecision::Inferred(inferred),
+                ..
+            },
+        ) => lhs_key.0.as_str().cmp(inferred.as_str()),
+        (JoinVal::Float { key: lhs_key, .. }, JoinVal::Float { key: rhs_key, .. }) => {
+            lhs_key.cmp(rhs_key)
+        }
+        (JoinVal::Expr(lhs_expr), JoinVal::Expr(rhs_expr)) => {
+            local::compare_expr_keys(lhs_expr, rhs_expr)
+        }
+        (
+            JoinVal::Num(_)
+            | JoinVal::Bytes(_)
+            | JoinVal::Compact(_)
+            | JoinVal::Float { .. }
+            | JoinVal::Expr(_),
+            JoinVal::Num(_)
+            | JoinVal::Bytes(_)
+            | JoinVal::Compact(_)
+            | JoinVal::Float { .. }
+            | JoinVal::Expr(_),
+        ) => join_val_rank(lhs).cmp(&join_val_rank(rhs)),
+    };
+    JoinCompareOutcome::Ordered(ord)
+}
+
+/// Evaluate a pushed two-slot join predicate comparing `cand` against `join_test.other`.
+pub(super) fn check_join<Owner, T>(
+    session: &MatcherSessionService<'_, Owner, T>,
+    run: &mut VmRun<'_, '_, T::Node>,
+    cand: Cand<T::Node>,
+    join_test: &CompiledJoinTest,
+) -> Result<Flag, WalkError>
+where
+    Owner: MatcherServicePort,
+    T: SyntaxTreeServicePort,
+{
+    let source = run.step.source;
+    let rhs_found = match join_test.other {
+        JoinTarget::SelfCand => read_cand_join_val(
+            session,
+            source,
+            run.step.line_starts,
+            cand,
+            join_test.other_prop,
+        )?,
+        JoinTarget::Slot(other_slot) => {
+            let Some(other) = session
+                .state
+                .slots
+                .iter()
+                .find(|bound| bound.slot == other_slot)
+                .copied()
+            else {
+                return Ok(Flag::Lowered);
+            };
+            read_bound_join_val(
+                session,
+                source,
+                run.step.line_starts,
+                other,
+                join_test.other_prop,
+            )?
+        }
+    };
+    let lhs_found = read_cand_join_val(
+        session,
+        source,
+        run.step.line_starts,
+        cand,
+        join_test.self_prop,
+    )?;
+    let (JoinValFound::Found(lhs), JoinValFound::Found(rhs)) = (lhs_found, rhs_found) else {
+        return Ok(Flag::Lowered);
+    };
+    match compare_join_vals(&lhs, &rhs, join_test) {
+        JoinCompareOutcome::Undefined => Ok(Flag::Lowered),
+        JoinCompareOutcome::Ordered(ord) => Ok(local::apply_ord(join_test.operator, ord)),
     }
 }

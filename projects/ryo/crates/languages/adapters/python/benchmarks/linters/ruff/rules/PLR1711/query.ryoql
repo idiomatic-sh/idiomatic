@@ -1,44 +1,38 @@
-match fn: "function-def" | "async-function-def" {
-    count(body: _) > 1,
-    body: r: return { not exists before _, not exists value: _ }
+match r: return {
+    not exists value: _,
+    not exists before _,
+    parent fn: "function-def" | "async-function-def" {
+        count(body: _) > 1,
+        not exists returns: except constant,
+        not exists returns: ret: constant where ret.text != "None",
+        not exists body: r1: return where r1.start < r.start,
+        not exists body: except "function-def" | "async-function-def" | "class-def" | lambda {
+            contains outside("function-def" | "async-function-def" | "class-def" | lambda) return
+        }
+    }
 };
 emit r suppress comments("PLR1711") from "python/ruff/noqa-directives";
 
-match fn: "function-def" | "async-function-def" {
-    count(body: _) > 1,
-    body: r: return { not exists before _, value: v: constant }
-} where v.text = "None";
+match r: return {
+    value: v: constant where v.text = "None",
+    not exists before _,
+    parent fn: "function-def" | "async-function-def" {
+        count(body: _) > 1,
+        not exists returns: except constant,
+        not exists returns: ret: constant where ret.text != "None",
+        not exists body: r1: return where r1.start < r.start,
+        not exists body: except "function-def" | "async-function-def" | "class-def" | lambda {
+            contains outside("function-def" | "async-function-def" | "class-def" | lambda) return
+        }
+    }
+};
 emit r suppress comments("PLR1711") from "python/ruff/noqa-directives";
 
-match fn: "function-def" | "async-function-def" {
-    returns: except constant,
-    body: r: return { not exists before _ }
-};
-exclude r;
-
-match fn: "function-def" | "async-function-def" {
-    returns: ret: constant,
-    body: r: return { not exists before _ }
-} where ret.text != "None";
-exclude r;
-
-match fn: "function-def" | "async-function-def" {
-    body: r1: return,
-    body: r2: return { not exists before _ }
-} where r1.start < r2.start;
-exclude r2;
-
-match fn: "function-def" | "async-function-def" {
-    body: except "function-def" | "async-function-def" | "class-def" | lambda {
-        contains outside("function-def" | "async-function-def" | "class-def" | lambda) r1: return
-    },
-    body: r2: return { not exists before _ }
-};
-exclude r2;
-
-match fn: "function-def" | "async-function-def" {
-    count(body: _) = 2,
-    body: expr { value: constant { has element "string-part" } },
-    body: r: return { not exists before _ }
+match r: return {
+    not exists before _,
+    parent fn: "function-def" | "async-function-def" {
+        count(body: _) = 2,
+        first body: expr { value: constant { has element "string-part" } }
+    }
 };
 exclude r;

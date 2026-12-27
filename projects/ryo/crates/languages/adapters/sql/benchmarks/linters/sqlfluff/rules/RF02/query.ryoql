@@ -9,11 +9,10 @@ match c: "column-ref" {
 } where c.qualified_name = "";
 emit c suppress comments("RF02") from "sql/sqlfluff/sqlfluff-directives";
 
-match c: "column-ref" {
-    ancestor select {
-        from: "from-clause" {
-            count(has "table-with-joins") > 1
-        }
+match f: "from-clause" {
+    count(has "table-with-joins") > 1,
+    parent select {
+        contains outside(select) c: "column-ref" where c.qualified_name = ""
     }
-} where c.qualified_name = "";
+};
 emit c suppress comments("RF02") from "sql/sqlfluff/sqlfluff-directives";

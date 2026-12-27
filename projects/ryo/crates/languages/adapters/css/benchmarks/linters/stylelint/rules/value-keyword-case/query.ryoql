@@ -12,8 +12,9 @@ match tok: token "ident-token" {
     ancestor d: "declaration",
     not exists ancestor f: "function" where f.static_name matches "(?i)^(?:url|var|counter|counters|attr)$"
 } where tok.start > d.start
+    and tok.static_name matches "[A-Z]"
     and tok.static_name != lower(tok.static_name)
-    and tok.static_name not starts_with "--"
+    and tok.static_name excludes "^--"
     and lower(tok.static_name) not in @SYSTEM_COLORS
     and (lower(d.static_name) != "font-family" or lower(tok.static_name) in @FONT_FAMILY_KEYWORDS)
     and (lower(d.static_name) != "font" or lower(tok.static_name) in @FONT_SHORTHAND_KEYWORDS)

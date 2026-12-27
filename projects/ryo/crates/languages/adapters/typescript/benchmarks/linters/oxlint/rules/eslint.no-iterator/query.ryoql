@@ -1,5 +1,5 @@
 match n: "member-expression" { not exists has open: token punctuator where open.text = "[", property: p: identifier where p.text = "__iterator__" };
 emit n suppress comments("no-iterator") from "typescript/oxlint/eslint-directives";
 
-match n: "member-expression" { property: p: literal | "template-literal" } where p.string_decoded = "__iterator__";
+match p: literal | "template-literal" { parent n: "member-expression" { property: p2: literal | "template-literal" } } where p.start = p2.start and p.string_decoded = "__iterator__";
 emit n suppress comments("no-iterator") from "typescript/oxlint/eslint-directives";

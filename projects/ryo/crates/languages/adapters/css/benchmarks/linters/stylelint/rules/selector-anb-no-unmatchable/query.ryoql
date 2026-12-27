@@ -29,7 +29,7 @@ match f: "function" {
     ancestor "prelude" {
         parent "qualified-rule"
     },
-    has d: token "dimension-token" {
+    first has d: token "dimension-token" {
         prior token "function-token"
     },
     has b: token "number-token"

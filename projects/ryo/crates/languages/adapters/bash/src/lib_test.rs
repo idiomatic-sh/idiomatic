@@ -12,9 +12,7 @@ use ryo_language::walk::concepts::syntax_stream::schema::{
 use ryo_language::walk::concepts::syntax_tree::interface::{
     PreorderVisitorServicePort, PreorderWalkServicePort as _, SyntaxTreeServicePort,
 };
-use ryo_language::walk::concepts::syntax_tree::schema::{
-    FlowDemand, NodeFacts, NodeInterest, WalkDecision,
-};
+use ryo_language::walk::concepts::syntax_tree::schema::{NodeFacts, NodeInterest, WalkDecision};
 use ryo_language::walk::concepts::syntax_tree_provider::interface::{
     SyntaxTreeProviderServicePort, SyntaxTreeSessionServicePort as _,
 };
@@ -23,7 +21,6 @@ use ryo_language::walk::concepts::tree_consumer::interface::{
 };
 use ryo_language::{
     ByteSpan, KindBits, NameText, Offset, SuppressionKind, SyntaxAcceptance, SyntaxProperty,
-    TokenDemand,
 };
 
 /// Consumer that checks root kind, node visits, comments, and pure language facts.
@@ -83,6 +80,14 @@ where
         if let Ok(SyntaxValue::Number(num)) = self.tree.fact(node, SyntaxProperty::NumericValue) {
             self.numbers.push(i64::from(num));
         }
+        Ok(WalkDecision::Descend)
+    }
+
+    fn enter_ancestor(
+        &mut self,
+        _node: T::Node,
+        _kind: KindBits,
+    ) -> Result<WalkDecision, WalkError> {
         Ok(WalkDecision::Descend)
     }
 
@@ -153,12 +158,7 @@ where
 {
     let mut storage = provider.storage();
     let mut session = P::Session::from((provider, consumer, &mut storage));
-    session.open_tree(
-        NameText::from("script.sh"),
-        ByteSlice::from(source),
-        TokenDemand::WithTokens,
-        FlowDemand::Dormant,
-    )
+    session.open_tree(NameText::from("script.sh"), ByteSlice::from(source))
 }
 
 /// Verify `PolicyServicePort` publishes all attribute suppression requests.
@@ -184,7 +184,7 @@ where
 /// Verify provider construction, grammar vocabulary, comments, and pure facts.
 fn factory_constructs_cloneable_provider_and_parses_script() -> Result<(), WalkError> {
     let sample = b"#!/usr/bin/env bash\n# greeting comment\nfoo=42\ngreet() {\n  local name=\"$1\"\n  echo \"$name\" \"$foo\"\n}\ngreet world\n";
-    for settings in [Settings::default(), Settings::new(BashVersion::Bash4)] {
+    for settings in [Settings::latest(), Settings::new(BashVersion::Bash4)] {
         let provider = crate::factory::new(QuietKit, settings);
         let cloned = provider.clone();
         let grammar = cloned.grammar();
@@ -250,7 +250,7 @@ fn factory_constructs_cloneable_provider_and_parses_script() -> Result<(), WalkE
 
 /// Verify malformed Bash syntax is rejected cleanly.
 fn syntax_error_is_rejected() -> Result<(), WalkError> {
-    let provider = crate::factory::new(QuietKit, Settings::default());
+    let provider = crate::factory::new(QuietKit, Settings::latest());
     let mut consumer = InspectConsumer {
         root_kind: None,
         visited_nodes: 0_usize,
@@ -259,7 +259,11 @@ fn syntax_error_is_rejected() -> Result<(), WalkError> {
         numbers: Vec::new(),
         fail: false,
     };
-    let accepted = open_with(&provider, b"if true; then\n  echo unclosed\n", &mut consumer)?;
+    let accepted = open_with(
+        &provider,
+        b"if true; then\n  echo unclosed\n",
+        &mut consumer,
+    )?;
     assert_eq!(
         accepted,
         SyntaxAcceptance::Rejected,
@@ -270,7 +274,7 @@ fn syntax_error_is_rejected() -> Result<(), WalkError> {
 
 /// Verify `PolicyServicePort` publishes all attribute suppression requests.
 fn policy_publishes_all_attribute_requests() {
-    let provider = crate::factory::new(QuietKit, Settings::default());
+    let provider = crate::factory::new(QuietKit, Settings::latest());
     assert_eq!(
         check_policy(&provider),
         Disposition::Publish,
@@ -280,7 +284,7 @@ fn policy_publishes_all_attribute_requests() {
 
 /// Verify consumer errors propagate cleanly out of `open_tree`.
 fn consumer_error_propagates_through_session() -> Result<(), WalkError> {
-    let provider = crate::factory::new(QuietKit, Settings::default());
+    let provider = crate::factory::new(QuietKit, Settings::latest());
     let mut consumer = InspectConsumer {
         root_kind: None,
         visited_nodes: 0_usize,
@@ -361,4 +365,23 @@ fn succeeds() {
 #[test]
 fn refuses() {
     cases::run(CASES, Word::Refuses, subject);
+}
+
+#[test]
+fn provider_invariants() {
+    use ryo_language::walk::concepts::syntax_tree_provider::contract::{
+        ProviderContractSpec, check_provider_invariants,
+    };
+    let provider = crate::factory::new(QuietKit, Settings::latest());
+    check_provider_invariants(
+        &provider,
+        ProviderContractSpec {
+            file: "script.sh",
+            tiny: "echo ok\n",
+            prefix: "#!/usr/bin/env bash\n",
+            unit: "# note\nx=42\necho \"$x\"\n",
+            separator: "\n",
+            suffix: "",
+        },
+    );
 }

@@ -12,6 +12,6 @@ match op: token keyword | "double-colon" {
             has u2: token keyword where u2.matches = "(?i)^using$"
         }
     }
-} where (op.text matches "(?i)^(cast|convert)$" or op.text = "::")
+} where op.text matches "(?i)^(?:cast|convert|::)$"
   and first_in_file(lower(op.text)) != lower(op.text);
 emit op suppress comments("CV11") from "sql/sqlfluff/sqlfluff-directives";

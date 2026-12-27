@@ -42,9 +42,8 @@ use author_replay::{AuthorReplay, DiagnosticsReplay, KeyReplay};
 use connection_requests::{
     ColumnReplay, FillReplay, FixedReplay, LinkedVocabularyReplay, RegistrationReplay,
 };
-use ryo_language::author::concepts::builders::interface::BuildersServicePort as _;
-use ryo_language::walk::concepts::lexical_scope;
 use ryo_language::ByteSpan;
+use ryo_language::author::concepts::builders::interface::BuildersServicePort as _;
 use ryo_language::author::concepts::decoded::interface::DecodedServicePort as _;
 use ryo_language::author::concepts::decoded::types::{FloatBits, FloatBuffer};
 use ryo_language::author::concepts::element_reads::types::Elements;
@@ -54,16 +53,16 @@ use ryo_language::author::concepts::symbol_table::types::Symbols;
 use ryo_language::author::concepts::targets::interface::TargetsServicePort as _;
 use ryo_language::author::concepts::targets::types::WrittenTarget;
 use ryo_language::author::types::{ByteSlice, SourcePath};
+use ryo_language::walk::concepts::lexical_scope;
 
 use ryo_replay::{ReplayError, Suite};
 use ryo_symbols::intern::interface::InternServicePort as Dictionaries;
 use ryo_table::table::types::{NameText, Offset, Position};
 use ryo_tree::tree_read::types::KindBits;
 use ryo_tree::trees::interface::TreesServicePort as FileTrees;
-use std::io::{BufRead, Error as IoError, ErrorKind, Result as IoResult, Write as _};
+use std::hint;
+use std::io::{self, Error as IoError, Result as IoResult, Write as _};
 use std::path::Path;
-use std::process::{Command, Stdio};
-use std::{hint, io};
 use suites::author::{PrefixReplay, ShapeReplay};
 use suites::connection::ConnectionReplay;
 use suites::lexical_scope::LexicalScopeReplay;
@@ -102,6 +101,8 @@ mod numbered_fake;
 /// Project request backing storage for replay and growth workloads.
 #[path = "../tests/support/project/factory.rs"]
 mod project_requests;
+/// Stock-worker protocol and Divan report helpers.
+mod stock_worker;
 /// Local pooled `Tables` / `TableFill` mock for benchmark and replay suites.
 #[expect(
     clippy::panic,
@@ -125,13 +126,6 @@ const OPERATIONS: [&str; 4] = [
 
 /// Base size for synthetic growth arms (`SIZE` and `4 * SIZE`).
 const SIZE: u32 = 64_u32;
-
-/// Number of low address bytes covered by the stock-worker stack-placement control.
-const STACK_WINDOW: usize = 4096_usize;
-
-/// A live stack marker on a 16-byte boundary whose size shifts the recursive frame stride.
-#[repr(align(16))]
-struct StackPad<const BYTES: usize>([u8; BYTES]);
 
 /// Replay the borrowed receipt and independently timed exact path lookups.
 fn replay_project_context(suite: &mut Suite) -> Result<(), ReplayError> {
@@ -249,9 +243,17 @@ fn replay() -> Result<(), ReplayError> {
 
 /// Exercise the shared arena-indexed lexical scope service replay.
 fn replay_lexical_scope(suite: &mut Suite, linked: &Path) -> Result<(), ReplayError> {
-    let span = ByteSpan { start: Offset::from(0_u32), end: Offset::from(100_u32) };
+    let span = ByteSpan {
+        start: Offset::from(0_u32),
+        end: Offset::from(100_u32),
+    };
     suite.run_with::<LexicalScopeReplay, _>(linked.join("lexical_scope/case.toml"), |kit| {
-        lexical_scope::factory::new(kit.at_point("ryo_language::walk::concepts::lexical_scope::service::LexicalScopeService.query"), span)
+        lexical_scope::factory::new(
+            kit.at_point(
+                "ryo_language::walk::concepts::lexical_scope::service::LexicalScopeService.query",
+            ),
+            span,
+        )
     })
 }
 
@@ -357,10 +359,10 @@ fn replay_walks(suite: &mut Suite, subject_dir: &Path) -> Result<(), ReplayError
 fn bench_author_build_and_index(bencher: Bencher<'_, '_>, count: u32) {
     let (source_buf, spans) = language_capture::growth_source(count);
     let total_end = Offset::from(u32::try_from(source_buf.len()).unwrap_or(u32::MAX));
-    let mut elements = Elements::default();
-    let mut symbols = Symbols::default();
-    let mut shapes = ShapeIndex::default();
-    let mut keys: RetainedKeyIndex<Position, u32> = RetainedKeyIndex::default();
+    let mut elements = Elements::empty();
+    let mut symbols = Symbols::empty();
+    let mut shapes = ShapeIndex::empty();
+    let mut keys: RetainedKeyIndex<Position, u32> = RetainedKeyIndex::empty();
 
     bencher.bench_local(|| {
         let builders = author_fixture::writer(Off);
@@ -383,7 +385,7 @@ fn bench_author_build_and_index(bencher: Bencher<'_, '_>, count: u32) {
         let (classed, distinct) = author::index_shapes_and_keys(&elements, &mut shapes, &mut keys);
         let target_svc = ryo_language::author::concepts::targets::factory::new(Off);
         let decoded_svc = fixture_inputs::decoded(Off);
-        let mut float_buf = FloatBuffer::default();
+        let mut float_buf = FloatBuffer::empty();
         let mut resolved_len = 0_usize;
         for idx in 0_usize..spans.len() {
             let resolved = target_svc.resolve_target(
@@ -419,164 +421,6 @@ fn bench_project_resolve_manifests(bencher: Bencher<'_, '_>, count: u32) {
     project::resolve_manifests(bencher, count);
 }
 
-/// Captures the standard Divan report without wrapping a second clock around measured work.
-fn divan_report(program: &Path, samples: u32) -> IoResult<String> {
-    let child = Command::new(program)
-        .arg("--divan-samples")
-        .arg(samples.to_string())
-        .stderr(Stdio::inherit())
-        .output()?;
-    if !child.status.success() {
-        return Err(IoError::other(format!(
-            "{} failed: {}",
-            program.display(),
-            child.status
-        )));
-    }
-    String::from_utf8(child.stdout).map_err(IoError::other)
-}
-
-/// Print both the Divan table and its per-element scaling costs.
-fn measure(samples: u32) -> IoResult<()> {
-    let table = divan_report(&std::env::current_exe()?, samples)?;
-    let mut output = io::stdout().lock();
-    output.write_all(table.as_bytes())?;
-    ryo_replay::report::write(&OPERATIONS, &table, SIZE, &mut output)
-}
-
-/// Keep each recursive frame alive until the stock registration returns.
-#[inline(never)]
-fn positioned<const BYTES: usize>(depth: u8, action: &mut dyn FnMut()) {
-    let pad = hint::black_box(StackPad([0_u8; BYTES]));
-    if depth == 0_u8 {
-        hint::black_box(action)();
-    } else {
-        positioned::<BYTES>(depth - 1_u8, action);
-    }
-    let _kept = hint::black_box(&pad);
-}
-
-/// Observe the live marker in the frame calling native Divan, in both probe and run modes.
-#[inline(never)]
-fn invoke_divan(divan: &Divan, target: Option<usize>) -> IoResult<usize> {
-    let marker = StackPad([0_u8; 16]);
-    let address = std::ptr::from_ref(hint::black_box(&marker.0)).addr() % STACK_WINDOW;
-    if let Some(expected) = target {
-        if address != expected {
-            return Err(IoError::other(
-                "native caller did not reach the calibrated stack position",
-            ));
-        }
-        divan.run_benches();
-    }
-    let _kept = hint::black_box(&marker);
-    Ok(address)
-}
-
-/// Probe and run through identical stack and clock call paths.
-#[inline(never)]
-fn run_at<const BYTES: usize>(
-    depth: u8,
-    target: Option<usize>,
-    divan: &Divan,
-) -> IoResult<(usize, u128)> {
-    let mut result = Err(IoError::other("native stack callback missing"));
-    positioned::<BYTES>(depth, &mut || {
-        let timed = ryo_replay::sample(|| invoke_divan(divan, target));
-        result = timed
-            .output
-            .map(|address| (address, timed.elapsed.wall.as_nanos()));
-    });
-    result
-}
-
-/// Reach the target aligned stack residue and attest the invocation.
-fn reach_position<const BYTES: usize>(target: usize, divan: &Divan) -> IoResult<bool> {
-    let initial = run_at::<BYTES>(0_u8, None, divan)?.0;
-    let next = run_at::<BYTES>(1_u8, None, divan)?.0;
-    let stride = (next + STACK_WINDOW - initial) % STACK_WINDOW;
-    if stride % 32_usize != 16_usize {
-        return Ok(false);
-    }
-    let Some(depth) = (0_u8..=u8::MAX)
-        .find(|depth| (initial + usize::from(*depth) * stride) % STACK_WINDOW == target)
-    else {
-        return Ok(false);
-    };
-    let (observed, wall) = run_at::<BYTES>(depth, Some(target), divan)?;
-    writeln!(io::stdout(), "GROWTH_FINISHED\t{wall}\t{observed}\t{BYTES}")?;
-    io::stdout().flush()?;
-    Ok(true)
-}
-
-/// Execute the stock-worker schedule protocol over `input`.
-fn run_stock_worker(input: impl BufRead) -> IoResult<()> {
-    let large = SIZE
-        .checked_mul(4_u32)
-        .ok_or_else(|| IoError::other("invalid native input sizes"))?;
-    let root = env!("CARGO_CRATE_NAME");
-    writeln!(
-        io::stderr(),
-        "GROWTH_READY\t{SIZE}\t{}",
-        OPERATIONS.join("\t")
-    )?;
-    for line in input.lines() {
-        let line = line?;
-        if line == "end" {
-            return Ok(());
-        }
-        let mut fields = line.split('\t');
-        let name = fields
-            .next()
-            .filter(|candidate| OPERATIONS.contains(candidate))
-            .ok_or_else(|| IoError::other("unknown stock registration"))?;
-        let mut next_u32 = || {
-            fields
-                .next()
-                .ok_or_else(|| IoError::other("missing stock argument"))?
-                .parse::<u32>()
-                .map_err(IoError::other)
-        };
-        let requested = next_u32()?;
-        let batch = next_u32()?;
-        let samples = next_u32()?;
-        let position = usize::try_from(next_u32()?).map_err(IoError::other)?;
-        if ![SIZE, large].contains(&requested)
-            || batch == 0_u32
-            || samples == 0_u32
-            || batch.checked_mul(samples).is_none()
-            || position >= STACK_WINDOW
-            || !position.is_multiple_of(16_usize)
-            || fields.next().is_some()
-        {
-            return Err(IoError::other(
-                "invalid stock workload dimensions or position",
-            ));
-        }
-        let mut divan = Divan::default().sample_count(samples).sample_size(batch);
-        for other in OPERATIONS {
-            for other_size in [SIZE, large] {
-                if (other, other_size) != (name, requested) {
-                    divan = divan.skip_exact(format!("{root}::{other}::{other_size}"));
-                }
-            }
-        }
-        writeln!(
-            io::stdout(),
-            "GROWTH_NATIVE\t{name}\t{requested}\t{batch}\t{samples}\t{position}"
-        )?;
-        if !reach_position::<17_usize>(position, &divan)?
-            && !reach_position::<33_usize>(position, &divan)?
-        {
-            return Err(IoError::other("unsupported native stack frame alignment"));
-        }
-    }
-    Err(IoError::new(
-        ErrorKind::UnexpectedEof,
-        "stock schedule missing end marker",
-    ))
-}
-
 /// Run the four-corpus replay matrix and Divan growth report by default.
 fn main() -> IoResult<()> {
     let args: Vec<_> = ryo_replay::bench_args(std::env::args().skip(1)).collect();
@@ -586,7 +430,7 @@ fn main() -> IoResult<()> {
             Divan::default().sample_count(samples).run_benches();
         }
         [flag] if flag == "--stock-worker" => {
-            run_stock_worker(io::stdin().lock())?;
+            stock_worker::run_stock_worker(io::stdin().lock())?;
         }
         [flag, reference] if flag == "--compare-growth" => {
             let program = std::env::current_exe()?.canonicalize()?;
@@ -605,8 +449,8 @@ fn main() -> IoResult<()> {
             ryo_replay::report::compare_with_two_percent_scaling(
                 &OPERATIONS,
                 SIZE,
-                |samples| divan_report(&reference, samples),
-                |samples| divan_report(&program, samples),
+                |samples| stock_worker::divan_report(&reference, samples),
+                |samples| stock_worker::divan_report(&program, samples),
                 &mut output,
             )?;
         }
@@ -616,11 +460,11 @@ fn main() -> IoResult<()> {
             ));
         }
         [flag, count] if flag == "--sample-count" => {
-            measure(count.parse::<u32>().map_err(IoError::other)?)?;
+            stock_worker::measure(count.parse::<u32>().map_err(IoError::other)?)?;
         }
         [] => {
             let cases = replay().map_err(IoError::other);
-            let measurements = measure(3_u32);
+            let measurements = stock_worker::measure(3_u32);
             cases.and(measurements)?;
         }
         _ if ryo_replay::selected_from_args(&args) => {
@@ -720,7 +564,7 @@ impl ParseMemoryReplay {
         W: WalkEngineServicePort,
         P: LinkedServicePort,
     {
-        let mut service = memory_factory::new(Off, linked, |_| HeapBytes::default());
+        let mut service = memory_factory::new(Off, linked, |_| HeapBytes::from(0_usize));
         let path = SourcePath::from("contract.fixture");
         let source = ByteSlice::from(bytes);
         let naming = service.check_naming_routing(path, SourcePath::from("foreign.data"), source);
@@ -790,7 +634,11 @@ impl ScratchReplay {
 }
 
 /// Compose a measured registration for each heap trace.
-fn memory_language(kit: ComponentKit, walk: BatchWalkFactory<ComponentKit>) -> Result<LanguageConnection<impl WalkEngineServicePort, impl LinkedServicePort>, FixedNamesError> {
+fn memory_language(
+    kit: ComponentKit,
+    walk: BatchWalkFactory<ComponentKit>,
+) -> Result<LanguageConnection<impl WalkEngineServicePort, impl LinkedServicePort>, FixedNamesError>
+{
     let (recorder, description) = (kit.clone(), numbering::description(kit));
     let cells = ryo_relations::cells::factory::new(recorder.clone());
     ryo_language::link!("bench-lang", walk: walk.with_cells(cells.clone()), project: connection_fake::ConnProject, dictionaries: fixture_symbols::new(recorder.clone()), cells: cells.clone(), catalog: fixture_terms::catalog(recorder.clone()), description: description, instruments: recorder.clone(), register: &mut ryo_language::walk::concepts::registrar::factory::new(ryo_language::author::concepts::token_words::factory::new(author_fixture::table(), recorder.clone()), fixture_trees::new(recorder.clone()), recorder.clone()),)

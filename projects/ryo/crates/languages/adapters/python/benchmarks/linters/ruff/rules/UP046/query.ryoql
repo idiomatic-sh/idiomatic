@@ -22,17 +22,15 @@ match cls: "class-def" {
 exclude base;
 
 match cls: "class-def" {
-    contains outside("class-def") base1: subscript {
-        parent element "call-arguments",
-        value: gf1: name | attribute
-    },
-    contains outside("class-def") base2: subscript {
-        parent element "call-arguments",
-        value: gf2: name | attribute
+    first has element "call-arguments" {
+        first has base1: subscript {
+            value: gf1: name | attribute where gf1.qualified_name in ["typing.Generic", "typing_extensions.Generic"]
+        },
+        has base2: subscript {
+            value: gf2: name | attribute where gf2.qualified_name in ["typing.Generic", "typing_extensions.Generic"]
+        }
     }
-} where gf1.qualified_name in ["typing.Generic", "typing_extensions.Generic"]
-  and gf2.qualified_name in ["typing.Generic", "typing_extensions.Generic"]
-  and base1.start < base2.start;
+} where base1.start < base2.start;
 exclude base2;
 
 match cls: "class-def" {

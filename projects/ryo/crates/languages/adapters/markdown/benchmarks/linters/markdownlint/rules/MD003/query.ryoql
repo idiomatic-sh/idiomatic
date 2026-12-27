@@ -1,7 +1,6 @@
 match h: heading {
-    has first_tok: token "atx-open" | "setext-underline",
-    has last_tok: token "atx-open" | "atx-close" | "setext-underline",
-    not exists has later: token "atx-close" where later.start > last_tok.start
+    first has first_tok: token "atx-open" | "setext-underline",
+    last has last_tok: token "atx-open" | "atx-close" | "setext-underline"
 } where (
     first_in_file(count_matches(first_tok.text, "^[>\s]*[=-]")) != count_matches(first_tok.text, "^[>\s]*[=-]")
     or (

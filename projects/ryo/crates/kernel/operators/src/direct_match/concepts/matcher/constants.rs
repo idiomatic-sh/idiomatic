@@ -11,17 +11,17 @@ pub(super) const DIRECT_ITEMS_SLOTS: usize = 8;
 /// Number of LRU slots in `SiblingKeyCache`.
 pub(super) const SIBLING_INDEX_SLOTS: usize = 8;
 
-/// Maximum sibling list length eligible for inline cached small-array hashing.
-pub(super) const SMALL_CACHED_LIMIT: usize = 16;
-
-/// Maximum sibling list length eligible for stack-allocated uncached probing.
-pub(super) const SMALL_UNCACHED_LIMIT: usize = 6;
-
 /// Initial capacity for node/token scratch buffers in `MatcherState`.
 pub(super) const BUF_INIT_CAP: usize = 32;
 
 /// Initial capacity for sibling scratch buffer in `MatcherState`.
 pub(super) const SIB_SCRATCH_CAP: usize = 16;
+
+/// Retained capacity cap for `MatcherState::anc_chain_scratch`.
+pub(super) const ANC_CHAIN_SCRATCH_CAP: usize = 64;
+
+/// Retained capacity cap for `MatcherState::desc_stack`.
+pub(super) const DESC_STACK_CAP: usize = 64;
 
 /// Hash domain tag for byte-slice sibling keys.
 pub(super) const KEY_TAG_BYTES: u8 = 0;
@@ -35,11 +35,8 @@ pub(super) const KEY_TAG_TEXT: u8 = 2;
 /// Hash domain tag for expression sibling keys.
 pub(super) const KEY_TAG_EXPR: u8 = 3;
 
-/// Hash sub-tag for integer expression literals.
-pub(super) const KEY_LIT_INT: u8 = 0;
-
-/// Hash sub-tag for double expression literals.
-pub(super) const KEY_LIT_DOUBLE: u8 = 1;
+/// Hash domain tag for canonical floating-point ordering sibling keys.
+pub(super) const KEY_TAG_FLOAT: u8 = 4;
 
 /// Upper bound of ASCII byte values for single-byte regex class lookup.
 pub(super) const ASCII_LIMIT: u8 = 128;

@@ -1,11 +1,16 @@
 //! `SyntaxTreeOutboundPort`, `SyntaxTreeServicePort`, and `PreorderWalkServicePort` over `sqlparser`.
 
-use super::constants::{BOM, WALK_STACK_INIT_CAP};
+mod walk;
+
+pub(crate) use self::walk::SqlPreorderWalkService;
+use self::walk::record_facts;
+use super::constants::BOM;
 use super::passes::{comments, facts, parse, scope, tokens};
 use super::schemas;
 use super::types::{
-    FrameLeave, NodeLink, RecordLookup, SingleFieldMatch, SqlBindings, SqlLexeme, SqlNode,
-    SqlNodeRecord, SqlPoint, SqlSlice, SqlSource, SqlStorage, SqlTreeInput, WalkFrame,
+    DecodedLookup, LazySqlDirectTokens, LineIndex, NodeLink, RecordLookup, SingleFieldMatch,
+    SqlBindings, SqlLexeme, SqlNode, SqlNodeRecord, SqlPoint, SqlSlice, SqlSource, SqlStorage,
+    SqlTextBuffer, SqlTreeInput,
 };
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::types::{self as syntax_types, Kind, SqlFileRecognition};
@@ -20,21 +25,39 @@ use ryo_language::walk::concepts::syntax_stream::schema::{
     BindingAccess, BindingState, FlowRegion, RawComment, SyntaxValue,
 };
 use ryo_language::walk::concepts::syntax_tree::interface::{
-    PreorderVisitorServicePort, PreorderWalkServicePort, SyntaxTreeServicePort,
+    PreorderVisitorServicePort, SyntaxTreeServicePort,
 };
 use ryo_language::walk::concepts::syntax_tree::schema::{
-    AnnotationKind, FieldChild, FlowDemand, KindMask, NodeFacts, NodeInterest, NodeLookup,
-    NodeOperator, OperatorTag, SemanticEdge, SiblingEdges, SyntaxToken, TokenSelection,
-    WalkDecision,
+    AbsentNodeMask, AnnotationKind, FactBytesMatch, FieldChild, KindMask, NodeFacts, NodeLookup,
+    NodeOperator, OperatorTag, SemanticEdge, SiblingEdges, SyntaxToken, TokenKindMasks,
+    TokenSelection,
 };
-use ryo_language::walk::concepts::syntax_tree_provider::interface::SyntaxTreeSessionServicePort;
+use ryo_language::walk::concepts::syntax_tree_provider::interface::{
+    ProviderCapabilities, SyntaxTreeSessionServicePort,
+};
 use ryo_language::walk::concepts::tree_consumer::interface::{
     TreeConsumerServicePort, TreeWalkServicePort as _,
 };
 use ryo_language::{
     ByteSpan, FieldCode, Flag, Instruments, KindBits, NameText, Offset, SyntaxAcceptance,
-    SyntaxProperty, TokenDemand,
+    SyntaxProperty,
 };
+
+/// Construct an empty worker-local SQL parse arena.
+pub(super) fn empty_storage() -> SqlStorage {
+    SqlStorage {
+        nodes: Vec::new(),
+        lexemes: Vec::new(),
+        decoded_text: SqlTextBuffer(String::new()),
+        line_index: LineIndex {
+            lines: Vec::new(),
+            utf8_col_bytes: Vec::new(),
+            #[cfg(test)]
+            utf8_index_steps: 0_usize,
+        },
+        diagnostics: Vec::new(),
+    }
+}
 
 /// Local tree-reader selection wired by the adapter factory.
 pub(super) trait TreeSession<I, F, S> {
@@ -93,7 +116,15 @@ where
 
     fn storage(&self) -> Self::Storage {
         self.instruments
-            .measure(SqlPoint::Storage.into(), SqlStorage::default)
+            .measure(SqlPoint::Storage.into(), empty_storage)
+    }
+
+    fn capabilities(&self) -> ProviderCapabilities {
+        facts::capabilities()
+    }
+
+    fn provider_identity(&self) -> String {
+        String::from("sql:sqlparser_tree")
     }
 
     type Session<'a, C: TreeConsumerServicePort + 'a>
@@ -146,12 +177,7 @@ where
         &mut self,
         file: NameText<'_>,
         source: ByteSlice<'_>,
-        demand: TokenDemand,
-        flow: FlowDemand,
     ) -> Result<SyntaxAcceptance, WalkError> {
-        match flow {
-            FlowDemand::Dormant | FlowDemand::Active => {}
-        }
         if SqlFileRecognition::from(file) == SqlFileRecognition::Unsupported {
             return Err(WalkError::Unsupported);
         }
@@ -159,27 +185,28 @@ where
         let Ok(full_text) = str::from_utf8(bytes) else {
             return Err(WalkError::Rejected);
         };
+        let Offset(_) = schemas::validate_source_len(full_text.len())?;
         let body_text = full_text.strip_prefix(BOM).unwrap_or(full_text);
-        let bom_len = u32::try_from(full_text.len().saturating_sub(body_text.len()))
-            .unwrap_or(u32::MAX);
+        let Ok(bom_len) = u32::try_from(full_text.len() - body_text.len()) else {
+            return Err(WalkError::Library);
+        };
         let bom = Offset::from(bom_len);
 
-        let parsed = self.adapter.instruments.measure(SqlPoint::Parse.into(), || {
-            parse::parse_script(SqlSource(body_text), bom, self.storage)
-        });
-        let Ok(token_kinds) = parsed else {
+        let parsed = self
+            .adapter
+            .instruments
+            .measure(SqlPoint::Parse.into(), || {
+                parse::parse_script(SqlSource(body_text), bom, self.storage)
+            });
+        let Ok(masks) = parsed else {
             for &span in &self.storage.diagnostics {
                 self.consumer.syntax_diagnostic(span);
             }
             self.storage.diagnostics.clear();
+            self.storage.diagnostics.shrink_to(64_usize);
             return Err(WalkError::Rejected);
         };
 
-        let active_mask = if demand == TokenDemand::WithTokens {
-            token_kinds
-        } else {
-            KindMask::default()
-        };
         let view = <Self as TreeSession<I, F, S>>::Tree::from(SqlTreeInput {
             nodes: &self.storage.nodes,
             lexemes: &self.storage.lexemes,
@@ -187,8 +214,9 @@ where
             diagnostics: &self.storage.diagnostics,
             source: SqlSource(body_text),
             bom,
-            demand,
-            token_kinds: active_mask,
+            token_kinds: masks.present_tokens,
+            adjacent_tokens: masks.adjacent_tokens,
+            absent_nodes: masks.absent_nodes,
             instruments: &self.adapter.instruments,
             scope_factory: &self.adapter.scope_factory,
         });
@@ -203,6 +231,8 @@ pub(super) struct SqlTreeService<'a, I, F, S> {
     pub(super) nodes: &'a [SqlNodeRecord],
     /// Borrowed sorted lexical token table.
     lexemes: &'a [SqlLexeme],
+    /// Lazily bucketed direct lexical tokens grouped by owning `SqlNode`.
+    direct_tokens: OnceCell<LazySqlDirectTokens>,
     /// Borrowed decoded text buffer.
     pub(super) decoded_text: SqlSlice<'a>,
     /// Borrowed syntax diagnostic spans.
@@ -211,10 +241,12 @@ pub(super) struct SqlTreeService<'a, I, F, S> {
     source: SqlSource<'a>,
     /// Optional leading BOM byte shift.
     pub(super) bom: Offset,
-    /// Caller's lexical token demand.
-    demand: TokenDemand,
-    /// Exact lexical token-kind bitset when `demand == WithTokens`.
+    /// Exact lexical token-kind bitset observed during tokenization.
     token_kinds: KindMask,
+    /// Sound consecutive-token bitset observed during tokenization.
+    adjacent_tokens: KindMask,
+    /// Exact absent AST production-kind bitset for this file.
+    absent_nodes: KindMask,
     /// Worker instrumentation kit.
     pub(super) instruments: &'a I,
     /// Shared lexical scope service factory.
@@ -230,12 +262,14 @@ impl<'a, I, F, S> From<SqlTreeInput<'a, I, F>> for SqlTreeService<'a, I, F, S> {
         Self {
             nodes: input.nodes,
             lexemes: input.lexemes,
+            direct_tokens: OnceCell::new(),
             decoded_text: input.decoded_text,
             diagnostics: input.diagnostics,
             source: input.source,
             bom: input.bom,
-            demand: input.demand,
             token_kinds: input.token_kinds,
+            adjacent_tokens: input.adjacent_tokens,
+            absent_nodes: input.absent_nodes,
             instruments: input.instruments,
             scope_factory: input.scope_factory,
             comments: OnceCell::new(),
@@ -253,7 +287,10 @@ where
     /// Retrieve a node record by dense `SqlNode` handle.
     #[inline]
     fn record(&self, node: SqlNode) -> RecordLookup<'_> {
-        match self.nodes.get(usize::try_from(node.0).unwrap_or(usize::MAX)) {
+        match self
+            .nodes
+            .get(usize::try_from(node.0).unwrap_or(usize::MAX))
+        {
             Some(rec) => RecordLookup::Found(rec),
             None => RecordLookup::Absent,
         }
@@ -277,106 +314,12 @@ where
     }
 }
 
-/// Bound preorder traversal session pairing `SqlTreeService` with one engine visitor.
-pub(crate) struct SqlPreorderWalkService<'a, T, V> {
-    /// Borrowed SQL syntax-tree view.
-    tree: &'a T,
-    /// Engine-owned preorder callback.
-    visitor: &'a mut V,
-}
-
-impl<'a, T, V> From<(&'a T, &'a mut V)> for SqlPreorderWalkService<'a, T, V> {
-    fn from((tree, visitor): (&'a T, &'a mut V)) -> Self {
-        Self { tree, visitor }
-    }
-}
-
-impl<I, F, S, V> PreorderWalkServicePort
-    for SqlPreorderWalkService<'_, SqlTreeService<'_, I, F, S>, V>
-where
-    I: Instruments,
-    F: Fn(I, ByteSpan) -> S + Clone + Send + Sync + 'static,
-    S: LexicalScopeServicePort + 'static,
-    V: PreorderVisitorServicePort<SqlNode>,
-{
-    fn run(self) -> Result<(), WalkError> {
-        if self.tree.nodes.is_empty() {
-            return Ok(());
-        }
-        let mut stack: Vec<WalkFrame> = Vec::with_capacity(WALK_STACK_INIT_CAP);
-        let mut current = NodeLink::Node(self.tree.root());
-        loop {
-            match current {
-                NodeLink::Node(node) => {
-                    let RecordLookup::Found(rec) = self.tree.record(node) else {
-                        current = NodeLink::None;
-                        continue;
-                    };
-                    let kind = syntax_types::kind_bits(Kind::Node(rec.kind));
-                    let leaf = schemas::node_is_leaf(rec.kind);
-                    let next_sibling = rec.next_sibling;
-                    let first_child = rec.first_child;
-                    match self.visitor.interest(kind) {
-                        NodeInterest::SkipSubtree => {
-                            current = next_sibling;
-                        }
-                        NodeInterest::DescendOnly => {
-                            if leaf == Flag::Lowered && first_child != NodeLink::None {
-                                stack.push(WalkFrame {
-                                    next: next_sibling,
-                                    leave: FrameLeave::None,
-                                });
-                                current = first_child;
-                            } else {
-                                current = next_sibling;
-                            }
-                        }
-                        NodeInterest::AncestorsOnly if leaf == Flag::Raised => {
-                            current = next_sibling;
-                        }
-                        NodeInterest::Visit if leaf == Flag::Raised => {
-                            self.visitor.visit_leaf(node, self.tree.node(node))?;
-                            current = next_sibling;
-                        }
-                        NodeInterest::AncestorsOnly | NodeInterest::Visit => {
-                            let node_facts = self.tree.node(node);
-                            if self.visitor.enter(node, node_facts)? == WalkDecision::Descend {
-                                if first_child == NodeLink::None {
-                                    self.visitor.leave(node);
-                                    current = next_sibling;
-                                } else {
-                                    stack.push(WalkFrame {
-                                        next: next_sibling,
-                                        leave: FrameLeave::Leave(node),
-                                    });
-                                    current = first_child;
-                                }
-                            } else {
-                                current = next_sibling;
-                            }
-                        }
-                    }
-                }
-                NodeLink::None => {
-                    let Some(frame) = stack.pop() else {
-                        break;
-                    };
-                    if let FrameLeave::Leave(done) = frame.leave {
-                        self.visitor.leave(done);
-                    }
-                    current = frame.next;
-                }
-            }
-        }
-        Ok(())
-    }
-}
-
 impl<I, F, S> SyntaxTreeServicePort for SqlTreeService<'_, I, F, S>
 where
     I: Instruments,
     F: Fn(I, ByteSpan) -> S + Clone + Send + Sync + 'static,
-    S: LexicalScopeServicePort + 'static, {
+    S: LexicalScopeServicePort + 'static,
+{
     type Node = SqlNode;
     type Preorder<'a, V: PreorderVisitorServicePort<Self::Node> + 'a>
         = SqlPreorderWalkService<'a, Self, V>
@@ -390,8 +333,9 @@ where
 
     #[inline]
     fn node(&self, node: Self::Node) -> NodeFacts {
-        let RecordLookup::Found(rec) = self.record(node) else {
-            return NodeFacts {
+        match self.record(node) {
+            RecordLookup::Found(rec) => record_facts(rec),
+            RecordLookup::Absent => NodeFacts {
                 kind: syntax_types::kind_bits(Kind::Node(Node::Script)),
                 field: FieldCode::NO_FIELD,
                 tag: OperatorTag::Absent,
@@ -399,17 +343,15 @@ where
                     start: self.bom,
                     end: self.bom,
                 },
-            };
-        };
-        let tag = match rec.operator {
-            NodeOperator::Absent => OperatorTag::Absent,
-            NodeOperator::Present { kind, .. } => OperatorTag::Kind(kind),
-        };
-        NodeFacts {
-            kind: syntax_types::kind_bits(Kind::Node(rec.kind)),
-            field: rec.field,
-            tag,
-            span: rec.span,
+            },
+        }
+    }
+
+    #[inline]
+    fn node_kind(&self, node: Self::Node) -> KindBits {
+        match self.record(node) {
+            RecordLookup::Found(rec) => syntax_types::kind_bits(Kind::Node(rec.kind)),
+            RecordLookup::Absent => syntax_types::kind_bits(Kind::Node(Node::Script)),
         }
     }
 
@@ -497,10 +439,60 @@ where
     }
 
     fn tokens(&self, node: Self::Node, selection: TokenSelection, out: &mut Vec<SyntaxToken>) {
-        if self.demand == TokenDemand::NodesOnly {
+        let bucketed = self
+            .direct_tokens
+            .get_or_init(|| tokens::bucket_direct_tokens(self.nodes, self.lexemes));
+        let Some(&range) = bucketed
+            .ranges
+            .get(usize::try_from(node.0).unwrap_or(usize::MAX))
+        else {
             return;
+        };
+        let start = usize::try_from(range.start.0).unwrap_or(0_usize);
+        let end = usize::try_from(range.end.0).unwrap_or(0_usize);
+        let slice = bucketed.tokens.get(start..end).unwrap_or_default();
+        tokens::filter_slice(slice, selection, out);
+    }
+
+    fn span_tokens(
+        &self,
+        node: Self::Node,
+        _: ByteSpan,
+        selection: TokenSelection,
+        out: &mut Vec<SyntaxToken>,
+    ) {
+        if let RecordLookup::Found(rec) = self.record(node) {
+            tokens::push_span_lexemes(self.lexemes, rec.span, selection, out);
         }
-        tokens::direct_tokens(node, self.nodes, self.lexemes, selection, out);
+    }
+
+    fn file_tokens(&self, selection: TokenSelection, out: &mut Vec<SyntaxToken>) {
+        tokens::push_lexemes(self.lexemes, selection, out);
+    }
+
+    #[inline]
+    fn with_fact_bytes<R>(
+        &self,
+        node: Self::Node,
+        property: SyntaxProperty,
+        mut inspect: impl FnMut(&[u8]) -> R,
+    ) -> Result<FactBytesMatch<R>, WalkError> {
+        if let DecodedLookup::Found(text) =
+            facts::borrowed_text_fact(node, self.nodes, self.decoded_text, property)
+        {
+            return Ok(FactBytesMatch::Found(inspect(text.0.as_bytes())));
+        }
+        match self.fact(node, property)? {
+            SyntaxValue::Text(text) => Ok(FactBytesMatch::Found(inspect(text.as_bytes()))),
+            SyntaxValue::Absent
+            | SyntaxValue::Number(_)
+            | SyntaxValue::PatternStatus(_)
+            | SyntaxValue::BindingState(_)
+            | SyntaxValue::BindingAccess(_)
+            | SyntaxValue::Expression(_)
+            | SyntaxValue::FloatOrder { .. }
+            | SyntaxValue::Items(_) => Ok(FactBytesMatch::Absent),
+        }
     }
 
     fn fact(&self, node: Self::Node, property: SyntaxProperty) -> Result<SyntaxValue, WalkError> {
@@ -607,51 +599,13 @@ where
         if token.span.start < rec.span.start || token.span.end > rec.span.end {
             return Ok(SyntaxValue::Absent);
         }
-        match property {
-            SyntaxProperty::StaticName
-            | SyntaxProperty::StringDecoded
-            | SyntaxProperty::NumericValue
-            | SyntaxProperty::NumericRadix
-            | SyntaxProperty::NumericDigits
-            | SyntaxProperty::NumericFloat
-            | SyntaxProperty::NumericOrder => {
-                Ok(facts::token_fact(token, self.source, self.bom, property)
-                    .unwrap_or(SyntaxValue::Absent))
-            }
-            SyntaxProperty::QualifiedName
-            | SyntaxProperty::StringRaw
-            | SyntaxProperty::StringEscaped
-            | SyntaxProperty::ExpressionKey
-            | SyntaxProperty::ExpressionPure
-            | SyntaxProperty::NumericSuffix
-            | SyntaxProperty::NumericExact
-            | SyntaxProperty::RangeStart
-            | SyntaxProperty::RangeEnd
-            | SyntaxProperty::DecorationTarget
-            | SyntaxProperty::DecorationArguments
-            | SyntaxProperty::DecorationItem
-            | SyntaxProperty::BindingId
-            | SyntaxProperty::BindingKind
-            | SyntaxProperty::BindingState
-            | SyntaxProperty::BindingAccess
-            | SyntaxProperty::BindingReads
-            | SyntaxProperty::BindingWrites
-            | SyntaxProperty::BindingDepth
-            | SyntaxProperty::BindingValueReads
-            | SyntaxProperty::BindingDeclaration
-            | SyntaxProperty::BindingTarget
-            | SyntaxProperty::ScopeId
-            | SyntaxProperty::FlowReachable
-            | SyntaxProperty::FlowImplicitReturn
-            | SyntaxProperty::FlowPath
-            | SyntaxProperty::PatternStatus
-            | SyntaxProperty::PatternFlags
-            | SyntaxProperty::PatternCharacter
-            | SyntaxProperty::PatternClass
-            | SyntaxProperty::PatternSequence
-            | SyntaxProperty::PatternIssue
-            | SyntaxProperty::PatternReference => Err(WalkError::Unsupported),
+        if facts::is_supported_token_property(property) == Flag::Lowered {
+            return Err(WalkError::Unsupported);
         }
+        Ok(
+            facts::token_fact(token, self.source, self.bom, property)
+                .unwrap_or(SyntaxValue::Absent),
+        )
     }
 
     fn semantic_diagnostics(&self, out: &mut Vec<ByteSpan>) {
@@ -660,12 +614,18 @@ where
     }
 
     #[inline]
+    fn absent_node_mask(&self) -> AbsentNodeMask {
+        AbsentNodeMask::Supported(self.absent_nodes)
+    }
+
+    #[inline]
+    fn token_kind_masks(&self) -> TokenKindMasks {
+        TokenKindMasks::supported(self.token_kinds, self.adjacent_tokens)
+    }
+
+    #[inline]
     fn has_token_kind(&self, kind: KindBits) -> Flag {
-        if self.demand == TokenDemand::NodesOnly {
-            Flag::Lowered
-        } else {
-            self.token_kinds[kind]
-        }
+        self.token_kinds[kind]
     }
 
     fn comments(&self) -> &[RawComment] {
@@ -691,13 +651,7 @@ where
         Err(WalkError::Unsupported)
     }
 
-    fn semantic_edge(
-        &self,
-        node: Self::Node,
-        edge: SemanticEdge,
-        track_ancestors: Flag,
-        ancestors: &mut Vec<Self::Node>,
-    ) -> NodeLookup<Self::Node> {
+    fn semantic_edge(&self, node: Self::Node, edge: SemanticEdge) -> NodeLookup<Self::Node> {
         let RecordLookup::Found(rec) = self.record(node) else {
             return NodeLookup::Absent;
         };
@@ -714,9 +668,26 @@ where
         if edge == SemanticEdge::Declaration && target == node {
             return NodeLookup::Absent;
         }
-        if track_ancestors == Flag::Raised {
-            scope::push_ancestors(target, self.nodes, ancestors);
-        }
         NodeLookup::Found(target)
+    }
+
+    fn semantic_edge_with_ancestors(
+        &self,
+        node: Self::Node,
+        edge: SemanticEdge,
+        ancestors: &mut Vec<Self::Node>,
+    ) -> NodeLookup<Self::Node> {
+        let NodeLookup::Found(target) = self.semantic_edge(node, edge) else {
+            return NodeLookup::Absent;
+        };
+        scope::push_ancestors(target, self.nodes, ancestors);
+        NodeLookup::Found(target)
+    }
+
+    fn has_semantic_edge(&self, node: Self::Node, edge: SemanticEdge) -> Flag {
+        match self.semantic_edge(node, edge) {
+            NodeLookup::Found(_) => Flag::Raised,
+            NodeLookup::Absent => Flag::Lowered,
+        }
     }
 }

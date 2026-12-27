@@ -3,8 +3,8 @@
 use super::super::constants::{IMPORT_OPTIONS_KEY, PAREN_CLOSE, PAREN_OPEN};
 use super::super::schemas;
 use super::super::types::{
-    AngleMode, BytePos, ContextRange, ContextRank, GapToken, LexicalContext, OperatorEmitted,
-    OperatorWindow, OxcKind, OxcNode, OxcSpanBounds, SourceText, TokenScratch, TriviaEntry,
+    BytePos, ContextRange, ContextRank, GapToken, LexicalContext, OperatorEmitted, OperatorWindow,
+    OxcKind, OxcNode, OxcSpanBounds, SourceText, TokenScratch, TriviaEntry,
 };
 use super::{children, tokens_scan};
 use crate::domain::extras::types::Extra;
@@ -32,20 +32,50 @@ const fn context_rank(context: LexicalContext) -> ContextRank {
         LexicalContext::JsxString => 2,
         LexicalContext::Identifier => 3,
         LexicalContext::Normal => 4,
+        LexicalContext::Alias => 5,
     })
 }
 
 /// Collect contextual refinement spans directly contributed by `root` into `ranges` (zero subtree DFS).
 fn collect_direct_contexts(root: OxcNode<'_>, ranges: &mut Vec<ContextRange>) {
     ranges.clear();
-    if root.context != LexicalContext::Normal {
+    if !matches!(root.context, LexicalContext::Normal | LexicalContext::Alias) {
         ranges.push(ContextRange {
             span: Span::new(u32::from(root.span.start), u32::from(root.span.end)),
             context: root.context,
         });
     }
-    if let OxcKind::Native(kind) = root.kind {
-        record_node_context(kind, ranges);
+    match root.kind {
+        OxcKind::Native(kind) => record_node_context(kind, ranges),
+        OxcKind::AnnotatedParam(param) | OxcKind::AnnotatedParamBare(param) => {
+            if let BindingPattern::BindingIdentifier(ident) = &param.pattern {
+                ranges.push(ContextRange {
+                    span: ident.span,
+                    context: LexicalContext::Identifier,
+                });
+            }
+        }
+        OxcKind::AnnotatedVarDecl(decl) => {
+            if let BindingPattern::BindingIdentifier(ident) = &decl.id {
+                ranges.push(ContextRange {
+                    span: ident.span,
+                    context: LexicalContext::Identifier,
+                });
+            }
+        }
+        OxcKind::AnnotatedCatch(catch) => {
+            if let BindingPattern::BindingIdentifier(ident) = &catch.pattern {
+                ranges.push(ContextRange {
+                    span: ident.span,
+                    context: LexicalContext::Identifier,
+                });
+            }
+        }
+        OxcKind::AnnotatedRest(_)
+        | OxcKind::ParameterProperty(_)
+        | OxcKind::ParameterDefault(_)
+        | OxcKind::AssignTargetDefault(_)
+        | OxcKind::SyntheticIdentifier(_) => {}
     }
     if ranges.len() > 1 {
         ranges.sort_unstable_by_key(|entry| {
@@ -56,6 +86,18 @@ fn collect_direct_contexts(root: OxcNode<'_>, ranges: &mut Vec<ContextRange>) {
             )
         });
     }
+}
+
+/// Record contextual `ImportOptions` refinement for a module declaration's `with` / `assert` clause.
+fn record_with_clause_context(
+    clause: &oxc_ast::ast::WithClause<'_>,
+    ranges: &mut Vec<ContextRange>,
+) {
+    let kw_len = u32::try_from(clause.keyword.as_str().len()).unwrap_or(0);
+    ranges.push(ContextRange {
+        span: Span::new(clause.span.start, clause.span.start + kw_len),
+        context: LexicalContext::ImportOptions,
+    });
 }
 
 /// Record any contextual lexical overrides contributed directly by `kind`.
@@ -93,12 +135,20 @@ fn record_node_context(kind: AstKind<'_>, ranges: &mut Vec<ContextRange>) {
                 context: LexicalContext::JsxString,
             });
         }
+    } else if let AstKind::ImportDeclaration(it) = kind {
+        if let Some(clause) = it.with_clause.as_deref() {
+            record_with_clause_context(clause, ranges);
+        }
+    } else if let AstKind::ExportNamedDeclaration(it) = kind {
+        if let Some(clause) = it.with_clause.as_deref() {
+            record_with_clause_context(clause, ranges);
+        }
+    } else if let AstKind::ExportAllDeclaration(it) = kind {
+        if let Some(clause) = it.with_clause.as_deref() {
+            record_with_clause_context(clause, ranges);
+        }
     } else if let AstKind::WithClause(it) = kind {
-        let kw_len = u32::try_from(it.keyword.as_str().len()).unwrap_or(0);
-        ranges.push(ContextRange {
-            span: Span::new(it.span.start, it.span.start + kw_len),
-            context: LexicalContext::ImportOptions,
-        });
+        record_with_clause_context(it, ranges);
     } else if let AstKind::TSImportType(it) = kind {
         if let Some(opts) = &it.options {
             for prop in &opts.properties {
@@ -119,6 +169,11 @@ fn record_node_context(kind: AstKind<'_>, ranges: &mut Vec<ContextRange>) {
             context: LexicalContext::Identifier,
         });
     } else if let AstKind::LabelIdentifier(it) = kind {
+        ranges.push(ContextRange {
+            span: it.span,
+            context: LexicalContext::Identifier,
+        });
+    } else if let AstKind::BindingIdentifier(it) = kind {
         ranges.push(ContextRange {
             span: it.span,
             context: LexicalContext::Identifier,
@@ -180,7 +235,9 @@ fn fill_direct_child_spans<'ast>(
         }
     }
     if scratch.child_spans.len() > 1 {
-        scratch.child_spans.sort_unstable_by_key(|entry| entry.start);
+        scratch
+            .child_spans
+            .sort_unstable_by_key(|entry| entry.start);
     }
 }
 
@@ -281,145 +338,45 @@ fn token_field(
     }
 }
 
-/// Fast-path direct single identifier token for annotated binding wrappers when `selection`
-/// requests only `Token::Identifier` (no trivia, punctuators, or keywords outside the binding).
-fn annotated_binding_ident_only(
-    node: OxcNode<'_>,
-    selection: TokenSelection,
-    out: &mut Vec<SyntaxToken>,
-) -> Flag {
-    let TokenSelection::Only(mask) = selection else {
-        return Flag::Lowered;
-    };
-    let ident_only: KindMask = [syntax_types::kind_bits(Kind::Token(Token::Identifier))]
-        .into_iter()
-        .collect();
-    if !mask
-        .as_ref()
-        .iter()
-        .zip(ident_only.as_ref())
-        .all(|(&lhs, &rhs)| (lhs & !rhs) == 0)
-    {
-        return Flag::Lowered;
-    }
-    let pattern = match node.kind {
-        OxcKind::AnnotatedParam(param) | OxcKind::AnnotatedParamBare(param) => &param.pattern,
-        OxcKind::AnnotatedVarDecl(decl) => &decl.id,
-        OxcKind::AnnotatedRest(rest) => &rest.rest.argument,
-        OxcKind::AnnotatedCatch(catch) => &catch.pattern,
-        OxcKind::Native(_)
-        | OxcKind::ParameterProperty(_)
-        | OxcKind::ParameterDefault(_)
-        | OxcKind::AssignTargetDefault(_)
-        | OxcKind::SyntheticIdentifier(_) => return Flag::Lowered,
-    };
-    let BindingPattern::BindingIdentifier(ident) = pattern else {
-        return Flag::Lowered;
-    };
-    let mapped = schemas::lexical_kind(
-        node.context,
-        tokens_scan::classify_word(SourceText(ident.name.as_str())),
-    );
-    let bits = syntax_types::kind_bits(mapped);
-    if mask[bits] == Flag::Raised {
-        out.push(SyntaxToken {
-            kind: bits,
-            field: FieldCode::NO_FIELD,
-            span: schemas::byte_span(ident.span),
-            significance: TokenSignificance::Significant,
-        });
-    }
-    Flag::Raised
-}
-
-/// Result of checking whether an Oxc node is an exact single-token lexical leaf.
-enum SingleTokenLeaf {
-    /// Node owns exactly one significant token with identical span and known kind.
-    Exact(Kind),
-    /// Node may own child productions, multiple tokens, or internal trivia.
-    General,
-}
-
-/// Classify strict single-token AST leaves that never own child productions or internal trivia.
-const fn single_token_leaf(node: OxcNode<'_>) -> SingleTokenLeaf {
+/// Classify strict single-token AST leaves using the shared canonical leaf classifier.
+const fn single_token_leaf(node: OxcNode<'_>) -> schemas::LeafTokenClass {
     let OxcKind::Native(kind) = node.kind else {
-        return SingleTokenLeaf::General;
+        return schemas::LeafTokenClass::General;
     };
-    if let SingleTokenLeaf::Exact(leaf) = single_ident_leaf(node, kind) {
-        return SingleTokenLeaf::Exact(leaf);
-    }
-    single_literal_leaf(node.context, kind)
-}
-
-/// Classify identifier-shaped single-token AST leaves.
-const fn single_ident_leaf(node: OxcNode<'_>, kind: AstKind<'_>) -> SingleTokenLeaf {
-    let pair = if matches!(kind, AstKind::IdentifierReference(_))
-        || matches!(
-            kind,
-            AstKind::BindingIdentifier(ident) if node.span.end.0 == ident.span.end
-        )
+    if let AstKind::BindingIdentifier(ident) = kind
+        && node.span.end.0 != ident.span.end
     {
-        (node.context, Kind::Token(Token::Identifier))
-    } else if matches!(
-        kind,
-        AstKind::IdentifierName(_) | AstKind::LabelIdentifier(_)
-    ) {
-        let ctx = if matches!(node.context, LexicalContext::Normal) {
-            LexicalContext::Identifier
-        } else {
-            node.context
-        };
-        (ctx, Kind::Token(Token::Identifier))
-    } else if matches!(kind, AstKind::PrivateIdentifier(_)) {
-        (node.context, Kind::Token(Token::PrivateIdentifier))
-    } else {
-        return SingleTokenLeaf::General;
-    };
-    SingleTokenLeaf::Exact(schemas::lexical_kind(pair.0, pair.1))
-}
-
-/// Classify literal and keyword single-token AST leaves.
-const fn single_literal_leaf(ctx: LexicalContext, kind: AstKind<'_>) -> SingleTokenLeaf {
-    let token = if matches!(kind, AstKind::StringLiteral(_)) {
-        Token::String
-    } else if matches!(kind, AstKind::NumericLiteral(_) | AstKind::BigIntLiteral(_)) {
-        Token::Numeric
-    } else if matches!(kind, AstKind::BooleanLiteral(_)) {
-        Token::Boolean
-    } else if matches!(kind, AstKind::NullLiteral(_)) {
-        Token::Null
-    } else if matches!(kind, AstKind::RegExpLiteral(_)) {
-        Token::RegularExpression
-    } else if matches!(kind, AstKind::ThisExpression(_) | AstKind::Super(_)) {
-        Token::Keyword
-    } else if matches!(kind, AstKind::TemplateElement(_)) {
-        Token::Template
-    } else if matches!(kind, AstKind::JSXText(_)) {
-        Token::JsxText
-    } else {
-        return SingleTokenLeaf::General;
-    };
-    SingleTokenLeaf::Exact(schemas::lexical_kind(ctx, Kind::Token(token)))
+        return schemas::LeafTokenClass::General;
+    }
+    schemas::classify_native_leaf(node.context, kind)
 }
 
 /// Whether `node` can contribute direct contextual lexical overrides.
 const fn has_direct_context(node: OxcNode<'_>) -> Flag {
-    if !matches!(node.context, LexicalContext::Normal) {
+    if !matches!(node.context, LexicalContext::Normal | LexicalContext::Alias) {
         return Flag::Raised;
     }
     if matches!(
         node.kind,
-        OxcKind::Native(
-            AstKind::JSXIdentifier(_)
-                | AstKind::JSXOpeningElement(_)
-                | AstKind::JSXClosingElement(_)
-                | AstKind::JSXMemberExpression(_)
-                | AstKind::JSXAttribute(_)
-                | AstKind::WithClause(_)
-                | AstKind::TSImportType(_)
-                | AstKind::IdentifierName(_)
-                | AstKind::LabelIdentifier(_)
-        )
+        OxcKind::AnnotatedParam(_)
+            | OxcKind::AnnotatedParamBare(_)
+            | OxcKind::AnnotatedVarDecl(_)
+            | OxcKind::AnnotatedCatch(_)
+            | OxcKind::Native(
+                AstKind::JSXIdentifier(_)
+                    | AstKind::JSXOpeningElement(_)
+                    | AstKind::JSXClosingElement(_)
+                    | AstKind::JSXMemberExpression(_)
+                    | AstKind::JSXAttribute(_)
+                    | AstKind::ImportDeclaration(_)
+                    | AstKind::ExportNamedDeclaration(_)
+                    | AstKind::ExportAllDeclaration(_)
+                    | AstKind::WithClause(_)
+                    | AstKind::TSImportType(_)
+                    | AstKind::IdentifierName(_)
+                    | AstKind::LabelIdentifier(_)
+                    | AstKind::BindingIdentifier(_)
+            )
     ) {
         Flag::Raised
     } else {
@@ -499,13 +456,16 @@ pub(in super::super) fn push_node_tokens<'ast>(
     scratch: &mut TokenScratch<'ast>,
     out: &mut Vec<SyntaxToken>,
 ) {
+    if node.context == LexicalContext::Alias {
+        return;
+    }
     let start = u32::from(node.span.start);
     let end = u32::from(node.span.end).min(u32::from(source_len));
     if start >= end {
         return;
     }
 
-    if let SingleTokenLeaf::Exact(mapped) = single_token_leaf(node) {
+    if let schemas::LeafTokenClass::Exact(mapped) = single_token_leaf(node) {
         let bits = syntax_types::kind_bits(mapped);
         if selection_accepts(selection, bits) == Flag::Raised {
             out.push(SyntaxToken {
@@ -515,10 +475,6 @@ pub(in super::super) fn push_node_tokens<'ast>(
                 significance: TokenSignificance::Significant,
             });
         }
-        return;
-    }
-
-    if annotated_binding_ident_only(node, selection, out) == Flag::Raised {
         return;
     }
 
@@ -574,25 +530,6 @@ struct GapEmitCtx<'a> {
     wants_trivia: Flag,
 }
 
-/// Angle-bracket tokenization mode for `kind`.
-const fn angle_mode_of(kind: OxcKind<'_>) -> AngleMode {
-    if matches!(
-        kind,
-        OxcKind::Native(
-            AstKind::TSTypeParameterInstantiation(_)
-                | AstKind::TSTypeParameterDeclaration(_)
-                | AstKind::JSXOpeningElement(_)
-                | AstKind::JSXClosingElement(_)
-                | AstKind::JSXOpeningFragment(_)
-                | AstKind::JSXClosingFragment(_)
-        )
-    ) {
-        AngleMode::Single
-    } else {
-        AngleMode::Multi
-    }
-}
-
 /// Emit one scanned gap token when accepted by `ctx.selection`.
 fn emit_gap_token(ctx: &mut GapEmitCtx<'_>, gap: GapToken, out: &mut Vec<SyntaxToken>) {
     let is_trivia = matches!(
@@ -631,6 +568,30 @@ fn emit_gap_token(ctx: &mut GapEmitCtx<'_>, gap: GapToken, out: &mut Vec<SyntaxT
     }
 }
 
+/// Scan the next gap token for `kind`, using single-byte `<`/`>` inside type lists and JSX tags.
+fn scan_gap_for_node(
+    kind: OxcKind<'_>,
+    source: SourceText<'_>,
+    cursor: BytePos,
+    limit: BytePos,
+) -> GapToken {
+    if matches!(
+        kind,
+        OxcKind::Native(
+            AstKind::TSTypeParameterInstantiation(_)
+                | AstKind::TSTypeParameterDeclaration(_)
+                | AstKind::JSXOpeningElement(_)
+                | AstKind::JSXClosingElement(_)
+                | AstKind::JSXOpeningFragment(_)
+                | AstKind::JSXClosingFragment(_)
+        )
+    ) {
+        tokens_scan::next_gap_token_single_angle(source, cursor, limit)
+    } else {
+        tokens_scan::next_gap_token_multi_angle(source, cursor, limit)
+    }
+}
+
 /// Authoritative child-excluding direct token + trivia merger for general AST productions.
 fn push_general_tokens(
     parsed: &ParserReturn<'_>,
@@ -656,7 +617,6 @@ fn push_general_tokens(
     }
     let child_spans = &scratch.child_spans;
     let trivia_vec = &scratch.trivia;
-    let angle_mode = angle_mode_of(node.kind);
     let mut emit_ctx = GapEmitCtx {
         source,
         ranges: &scratch.contexts,
@@ -670,52 +630,44 @@ fn push_general_tokens(
     let mut triv_idx = 0_usize;
     let mut cursor = start;
     while cursor < end {
-        while let Some(child_bounds) = child_spans.get(child_idx) {
+        if let Some(child_bounds) = child_spans.get(child_idx) {
             if child_bounds.end.0 <= cursor {
                 child_idx += 1;
-            } else {
-                break;
+                continue;
             }
-        }
-        if let Some(child_bounds) = child_spans.get(child_idx)
-            && cursor >= child_bounds.start.0
-            && cursor < child_bounds.end.0
-        {
-            cursor = child_bounds.end.0;
-            triv_idx += trivia_vec
-                .get(triv_idx..)
-                .unwrap_or_default()
-                .partition_point(|entry| entry.span.start < cursor);
-            continue;
+            if cursor >= child_bounds.start.0 && cursor < child_bounds.end.0 {
+                cursor = child_bounds.end.0;
+                triv_idx += trivia_vec
+                    .get(triv_idx..)
+                    .unwrap_or_default()
+                    .partition_point(|entry| entry.span.start < cursor);
+                continue;
+            }
         }
         let child_limit = child_spans
             .get(child_idx)
             .map_or(end, |child_bounds| child_bounds.start.0.min(end));
-        while let Some(entry) = trivia_vec.get(triv_idx) {
+        if let Some(entry) = trivia_vec.get(triv_idx) {
             if entry.span.end <= cursor {
                 triv_idx += 1;
-            } else {
-                break;
+                continue;
             }
-        }
-        if let Some(entry) = trivia_vec.get(triv_idx)
-            && entry.span.start <= cursor
-            && entry.span.end <= end
-        {
-            triv_idx += 1;
-            cursor = cursor.max(entry.span.end);
-            if wants_trivia == Flag::Raised {
-                let bits = syntax_types::kind_bits(entry.kind);
-                if selection_accepts(selection, bits) == Flag::Raised {
-                    out.push(SyntaxToken {
-                        kind: bits,
-                        field: FieldCode::NO_FIELD,
-                        span: schemas::byte_span(entry.span),
-                        significance: TokenSignificance::Trivia,
-                    });
+            if entry.span.start <= cursor && entry.span.end <= end {
+                triv_idx += 1;
+                cursor = cursor.max(entry.span.end);
+                if wants_trivia == Flag::Raised {
+                    let bits = syntax_types::kind_bits(entry.kind);
+                    if selection_accepts(selection, bits) == Flag::Raised {
+                        out.push(SyntaxToken {
+                            kind: bits,
+                            field: FieldCode::NO_FIELD,
+                            span: schemas::byte_span(entry.span),
+                            significance: TokenSignificance::Trivia,
+                        });
+                    }
                 }
+                continue;
             }
-            continue;
         }
         let triv_limit = trivia_vec
             .get(triv_idx)
@@ -726,12 +678,7 @@ fn push_general_tokens(
                 continue;
             }
         }
-        let gap = tokens_scan::next_gap_token(
-            source,
-            BytePos(cursor),
-            BytePos(triv_limit),
-            angle_mode,
-        );
+        let gap = scan_gap_for_node(node.kind, source, BytePos(cursor), BytePos(triv_limit));
         cursor = cursor.max(gap.span.end);
         emit_gap_token(&mut emit_ctx, gap, out);
     }

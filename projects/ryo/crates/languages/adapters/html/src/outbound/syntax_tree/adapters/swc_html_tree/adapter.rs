@@ -1,35 +1,33 @@
 //! Zero-copy `SyntaxTreeServicePort` and `PreorderWalkServicePort` over `swc_html_parser`.
 
-use super::constants::{BOM, CHILD_VEC_INIT_CAP, RETAIN_TOKEN_CAP, WALK_STACK_INIT_CAP};
+mod session;
+
+use super::constants::{ATOM_GC_THRESHOLD_BYTES, BOM, CHILD_VEC_INIT_CAP, WALK_STACK_INIT_CAP};
 use super::passes::{bindings, facts, tokens};
 use super::schemas;
 use super::types::{
-    HtmlInner, HtmlNode, HtmlParseView, HtmlPoint, HtmlTreeInput, HtmlTreeStorage, IdBindingTable,
-    RecordedToken, SourceText, TargetElement,
+    FactMiss, HtmlInner, HtmlNode, HtmlParseView, HtmlPoint, HtmlTreeInput, HtmlTreeStorage,
+    IdBindingTable, SourceText, TokenBuffer,
 };
 use crate::domain::fields::types::Field;
 use crate::domain::syntax::types::{self as syntax_types, HtmlDialect, Kind};
 use crate::outbound::syntax_tree::interface::SyntaxTreeOutboundPort;
-use core::cell::OnceCell;
-use ryo_language::author::types::ByteSlice;
+use core::cell::{Cell, OnceCell, RefCell};
 use ryo_language::connection::errors::WalkError;
-use ryo_language::walk::concepts::syntax_stream::schema::{FlowRegion, RawComment, SyntaxValue};
+use ryo_language::walk::concepts::syntax_stream::schema::{
+    BindingState, FlowRegion, RawComment, SyntaxValue,
+};
 use ryo_language::walk::concepts::syntax_tree::interface::{
     PreorderVisitorServicePort, PreorderWalkServicePort, SyntaxTreeServicePort,
 };
 use ryo_language::walk::concepts::syntax_tree::schema::{
-    AnnotationKind, FieldChild, FlowDemand, KindMask, NodeFacts, NodeInterest, NodeLookup,
-    NodeOperator, OperatorTag, SemanticEdge, SiblingEdges, SyntaxToken, TokenSelection,
-    WalkDecision,
+    AbsentNodeMask, AnnotationKind, FactBytesMatch, FieldChild, KindMask, NodeFacts, NodeInterest,
+    NodeLookup, NodeOperator, OperatorTag, SemanticEdge, SiblingEdges, SyntaxToken, TokenKindMasks,
+    TokenSelection, WalkDecision,
 };
-use ryo_language::walk::concepts::syntax_tree_provider::interface::SyntaxTreeSessionServicePort;
-use ryo_language::walk::concepts::tree_consumer::interface::{
-    TreeConsumerServicePort, TreeWalkServicePort as _,
-};
-use ryo_language::{
-    ByteSpan, FieldCode, Flag, Instruments, KindBits, NameText, Offset, SyntaxAcceptance,
-    SyntaxProperty, TokenDemand,
-};
+use ryo_language::walk::concepts::syntax_tree_provider::interface::ProviderCapabilities;
+use ryo_language::walk::concepts::tree_consumer::interface::TreeConsumerServicePort;
+use ryo_language::{ByteSpan, FieldCode, Flag, Instruments, KindBits, Offset, SyntaxProperty};
 use swc_html_ast::Document;
 
 /// Local read-only syntax-tree view factory bound to one HTML5 session.
@@ -37,12 +35,14 @@ trait SyntaxTreeViewServicePort<'a> {
     /// Borrowed read-only syntax tree implementation for one parsed HTML5 file.
     type View<'ast>: SyntaxTreeServicePort
     where
-        'a: 'ast;
+        'a: 'ast,
+        Self: 'ast;
 
     /// Construct a borrowed read-only syntax-tree view over one parsed HTML5 document.
-    fn view<'ast>(&self, parsed: HtmlParseView<'ast>) -> Self::View<'ast>
+    fn view<'ast>(&'ast self, parsed: HtmlParseView<'ast>) -> Self::View<'ast>
     where
-        'a: 'ast;
+        'a: 'ast,
+        Self: 'ast;
 }
 
 /// Zero-shadow-tree HTML5 syntax-tree outbound adapter.
@@ -64,7 +64,20 @@ impl<I: Instruments> SyntaxTreeOutboundPort for SyntaxTreeSwcHtmlTreeAdapter<I> 
 
     fn storage(&self) -> Self::Storage {
         self.instruments
-            .measure(HtmlPoint::Storage.into(), HtmlTreeStorage::default)
+            .measure(HtmlPoint::Storage.into(), || HtmlTreeStorage {
+                tokens: TokenBuffer {
+                    spans: Vec::new(),
+                    meta: Vec::new(),
+                },
+            })
+    }
+
+    fn capabilities(&self) -> ProviderCapabilities {
+        facts::capabilities()
+    }
+
+    fn provider_identity(&self) -> String {
+        String::from("html:swc_html_tree")
     }
 
     type Session<'a, C: TreeConsumerServicePort + 'a>
@@ -83,19 +96,21 @@ pub(super) struct HtmlTreeSessionService<'a, I, C> {
     storage: &'a mut HtmlTreeStorage,
 }
 
-impl<'a, I, C> SyntaxTreeViewServicePort<'a> for HtmlTreeSessionService<'a, I, C>
+impl<'a, I> SyntaxTreeViewServicePort<'a> for SyntaxTreeSwcHtmlTreeAdapter<I>
 where
     I: Instruments,
 {
     type View<'ast>
         = HtmlTreeReader<'ast, I>
     where
-        'a: 'ast;
+        'a: 'ast,
+        Self: 'ast;
 
     #[inline]
-    fn view<'ast>(&self, parsed: HtmlParseView<'ast>) -> Self::View<'ast>
+    fn view<'ast>(&'ast self, parsed: HtmlParseView<'ast>) -> Self::View<'ast>
     where
         'a: 'ast,
+        Self: 'ast,
     {
         Self::View::from(HtmlTreeInput {
             document: parsed.document,
@@ -104,9 +119,7 @@ where
             source: parsed.source,
             bom: parsed.bom,
             source_len: parsed.source_len,
-            demand: parsed.demand,
-            token_kinds: parsed.token_kinds,
-            instruments: &self.adapter.instruments,
+            instruments: &self.instruments,
         })
     }
 }
@@ -133,90 +146,14 @@ impl<'a, I, C>
     }
 }
 
-impl<I, C> SyntaxTreeSessionServicePort for HtmlTreeSessionService<'_, I, C>
-where
-    I: Instruments,
-    C: TreeConsumerServicePort,
-{
-    fn open_tree(
-        &mut self,
-        file: NameText<'_>,
-        source: ByteSlice<'_>,
-        demand: TokenDemand,
-        flow: FlowDemand,
-    ) -> Result<SyntaxAcceptance, WalkError> {
-        match flow {
-            FlowDemand::Dormant | FlowDemand::Active => {}
-        }
-        let dialect = HtmlDialect::from(file);
-        if dialect == HtmlDialect::Unsupported {
-            return Err(WalkError::Unsupported);
-        }
-        let bytes = <&[u8]>::from(source);
-        let source_len = u32::try_from(bytes.len()).map_or(Offset::from(u32::MAX), Offset::from);
-        let Ok(full_text) = str::from_utf8(bytes) else {
-            return Err(WalkError::Rejected);
-        };
-        let body_text = full_text.strip_prefix(BOM).unwrap_or(full_text);
-        let bom_len = u32::try_from(full_text.len().saturating_sub(body_text.len()))
-            .unwrap_or(u32::MAX);
-        let bom = Offset::from(bom_len);
-
-        self.storage.tokens.clear();
-        if self.storage.tokens.capacity() > RETAIN_TOKEN_CAP {
-            self.storage.tokens.shrink_to(RETAIN_TOKEN_CAP);
-        }
-
-        let (parsed, parse_errors) = self.adapter.instruments.measure(HtmlPoint::Parse.into(), || {
-            let result = tokens::parse_document(SourceText(body_text));
-            if demand == TokenDemand::WithTokens {
-                tokens::scan_tokens(SourceText(body_text), bom, &mut self.storage.tokens);
-            }
-            result
-        });
-
-        let document = match parsed {
-            Ok(doc) => doc,
-            Err(err) => {
-                let span = err.into_inner().0;
-                self.consumer
-                    .syntax_diagnostic(schemas::span_to_byte_span(span, bom));
-                return Err(WalkError::Rejected);
-            }
-        };
-
-        let diagnostics: Vec<ByteSpan> = parse_errors
-            .into_iter()
-            .map(|err| schemas::span_to_byte_span(err.into_inner().0, bom))
-            .collect();
-
-        let token_kinds = if demand == TokenDemand::WithTokens {
-            tokens::collect_token_kinds(&self.storage.tokens)
-        } else {
-            KindMask::default()
-        };
-
-        let view = self.view(HtmlParseView {
-            document: &document,
-            tokens: &self.storage.tokens,
-            diagnostics: &diagnostics,
-            source: SourceText(body_text),
-            bom,
-            source_len,
-            demand,
-            token_kinds,
-        });
-        C::Walk::from((&mut *self.consumer, &view)).run()?;
-        Ok(SyntaxAcceptance::Accepted)
-    }
-}
-
 /// Read-only zero-copy `SyntaxTreeServicePort` view over one live `swc_html_ast::Document`.
 pub(super) struct HtmlTreeReader<'ast, I> {
     /// Borrowed `swc_html_ast::Document` for this file.
     document: &'ast Document,
-    /// Recorded source-ordered lexical tokens (empty when `NodesOnly`).
-    tokens: &'ast [RecordedToken],
+    /// Worker-local compact token buffer populated lazily on first `tokens(...)` demand.
+    tokens: RefCell<&'ast mut TokenBuffer>,
+    /// Whether `tokens` has already been materialized for this file.
+    tokens_ready: Cell<Flag>,
     /// Recoverable HTML5 parse error spans.
     diagnostics: &'ast [ByteSpan],
     /// Borrowed UTF-8 source text (after optional BOM).
@@ -225,10 +162,8 @@ pub(super) struct HtmlTreeReader<'ast, I> {
     bom: Offset,
     /// Full source length in bytes (including BOM).
     source_len: Offset,
-    /// Caller's lexical token demand.
-    demand: TokenDemand,
-    /// Exact bitset of lexical token kinds when `demand == WithTokens`.
-    token_kinds: KindMask,
+    /// Lazily computed exact bitset of lexical token kinds present in the document.
+    token_kinds: OnceCell<KindMask>,
     /// Worker instrumentation kit.
     instruments: &'ast I,
     /// Lazily materialized HTML comments in byte order.
@@ -241,13 +176,13 @@ impl<'ast, I> From<HtmlTreeInput<'ast, I>> for HtmlTreeReader<'ast, I> {
     fn from(input: HtmlTreeInput<'ast, I>) -> Self {
         Self {
             document: input.document,
-            tokens: input.tokens,
+            tokens: RefCell::new(input.tokens),
+            tokens_ready: Cell::new(Flag::Lowered),
             diagnostics: input.diagnostics,
             source: input.source,
             bom: input.bom,
             source_len: input.source_len,
-            demand: input.demand,
-            token_kinds: input.token_kinds,
+            token_kinds: OnceCell::new(),
             instruments: input.instruments,
             comments: OnceCell::new(),
             bindings: OnceCell::new(),
@@ -256,6 +191,16 @@ impl<'ast, I> From<HtmlTreeInput<'ast, I>> for HtmlTreeReader<'ast, I> {
 }
 
 impl<'ast, I: Instruments> HtmlTreeReader<'ast, I> {
+    /// Lazily materialize lexical tokens into worker-local storage on first `tokens(...)` call.
+    fn ensure_tokens(&self) {
+        if self.tokens_ready.get() == Flag::Raised {
+            return;
+        }
+        let mut buf = self.tokens.borrow_mut();
+        tokens::scan_tokens(self.source, self.bom, &mut buf);
+        self.tokens_ready.set(Flag::Raised);
+    }
+
     /// Lazily initialize the HTML5 document-scoped `id` binding table on first demand.
     fn id_bindings(&self) -> &IdBindingTable<'ast> {
         self.bindings.get_or_init(|| {
@@ -288,8 +233,7 @@ impl<'a, T, V> From<(&'a T, &'a mut V)> for HtmlPreorderWalkService<'a, T, V> {
     }
 }
 
-impl<'ast, I, V> PreorderWalkServicePort
-    for HtmlPreorderWalkService<'_, HtmlTreeReader<'ast, I>, V>
+impl<'ast, I, V> PreorderWalkServicePort for HtmlPreorderWalkService<'_, HtmlTreeReader<'ast, I>, V>
 where
     I: Instruments,
     V: PreorderVisitorServicePort<HtmlNode<'ast>>,
@@ -331,9 +275,7 @@ where
                     if descend == Flag::Raised {
                         kids.clear();
                         self.tree.children(node, &mut kids);
-                        for &child in kids.iter().rev() {
-                            stack.push(HtmlWalkFrame::Enter(child));
-                        }
+                        stack.extend(kids.iter().rev().copied().map(HtmlWalkFrame::Enter));
                     }
                 }
             }
@@ -503,17 +445,9 @@ impl<'ast, I: Instruments> SyntaxTreeServicePort for HtmlTreeReader<'ast, I> {
     }
 
     fn tokens(&self, node: Self::Node, selection: TokenSelection, out: &mut Vec<SyntaxToken>) {
-        if self.demand == TokenDemand::NodesOnly {
-            return;
-        }
-        tokens::direct_tokens(
-            node,
-            self.tokens,
-            self.bom,
-            self.source_len,
-            selection,
-            out,
-        );
+        self.ensure_tokens();
+        let buf = self.tokens.borrow();
+        tokens::direct_tokens(node, &buf, self.bom, self.source_len, selection, out);
     }
 
     fn fact(&self, node: Self::Node, property: SyntaxProperty) -> Result<SyntaxValue, WalkError> {
@@ -528,13 +462,12 @@ impl<'ast, I: Instruments> SyntaxTreeServicePort for HtmlTreeReader<'ast, I> {
             | SyntaxProperty::NumericDigits
             | SyntaxProperty::NumericFloat
             | SyntaxProperty::NumericOrder
-            | SyntaxProperty::ExpressionKey => Ok(facts::node_local_fact(
-                node,
-                self.source,
-                self.bom,
-                property,
-            )
-            .unwrap_or(SyntaxValue::Absent)),
+            | SyntaxProperty::ExpressionKey => {
+                Ok(
+                    facts::node_local_fact(node, self.source, self.bom, property)
+                        .unwrap_or(SyntaxValue::Absent),
+                )
+            }
             SyntaxProperty::BindingId
             | SyntaxProperty::BindingState
             | SyntaxProperty::BindingAccess
@@ -547,21 +480,30 @@ impl<'ast, I: Instruments> SyntaxTreeServicePort for HtmlTreeReader<'ast, I> {
                 let Ok(info) = bindings::lookup_attr(table, attr) else {
                     return Ok(SyntaxValue::Absent);
                 };
-                let value = if property == SyntaxProperty::BindingAccess {
-                    SyntaxValue::BindingAccess(info.access)
-                } else if property == SyntaxProperty::BindingState {
-                    SyntaxValue::BindingState(info.state)
+                if property == SyntaxProperty::BindingAccess {
+                    return Ok(SyntaxValue::BindingAccess(info.access));
+                }
+                let Ok(decl) = bindings::lookup_decl(table, info.decl) else {
+                    let unbound = if property == SyntaxProperty::BindingState {
+                        SyntaxValue::BindingState(BindingState::Unbound)
+                    } else if matches!(
+                        property,
+                        SyntaxProperty::BindingReads | SyntaxProperty::BindingWrites
+                    ) {
+                        SyntaxValue::Number(0_i64.into())
+                    } else {
+                        SyntaxValue::Absent
+                    };
+                    return Ok(unbound);
+                };
+                let value = if property == SyntaxProperty::BindingState {
+                    SyntaxValue::BindingState(decl.state)
                 } else if property == SyntaxProperty::BindingWrites {
-                    SyntaxValue::Number(info.writes.into())
+                    SyntaxValue::Number(decl.writes.into())
                 } else if property == SyntaxProperty::BindingReads {
-                    SyntaxValue::Number(info.reads.into())
+                    SyntaxValue::Number(decl.reads.into())
                 } else if property == SyntaxProperty::BindingId {
-                    match info.target {
-                        TargetElement::Absent => SyntaxValue::Absent,
-                        TargetElement::Found { decl_start, .. } => {
-                            SyntaxValue::Number(i64::from(u32::from(decl_start)).into())
-                        }
-                    }
+                    SyntaxValue::Number(i64::from(u32::from(decl.decl_start)).into())
                 } else {
                     SyntaxValue::Absent
                 };
@@ -591,6 +533,34 @@ impl<'ast, I: Instruments> SyntaxTreeServicePort for HtmlTreeReader<'ast, I> {
             | SyntaxProperty::PatternSequence
             | SyntaxProperty::PatternIssue
             | SyntaxProperty::PatternReference => Err(WalkError::Unsupported),
+        }
+    }
+
+    #[inline]
+    fn with_fact_bytes<R>(
+        &self,
+        node: Self::Node,
+        property: SyntaxProperty,
+        mut inspect: impl FnMut(&[u8]) -> R,
+    ) -> Result<FactBytesMatch<R>, WalkError> {
+        if property == SyntaxProperty::StaticName {
+            return Ok(match facts::static_name_str(node) {
+                Ok(text) => FactBytesMatch::Found(inspect(text.as_bytes())),
+                Err(FactMiss::Inapplicable | FactMiss::Overflow) => FactBytesMatch::Absent,
+            });
+        }
+        if property == SyntaxProperty::StringDecoded {
+            return Ok(
+                match facts::string_decoded_str(node, self.source, self.bom) {
+                    Ok(text) => FactBytesMatch::Found(inspect(text.as_bytes())),
+                    Err(FactMiss::Inapplicable | FactMiss::Overflow) => FactBytesMatch::Absent,
+                },
+            );
+        }
+        if let SyntaxValue::Text(text) = self.fact(node, property)? {
+            Ok(FactBytesMatch::Found(inspect(text.as_bytes())))
+        } else {
+            Ok(FactBytesMatch::Absent)
         }
     }
 
@@ -629,11 +599,50 @@ impl<'ast, I: Instruments> SyntaxTreeServicePort for HtmlTreeReader<'ast, I> {
 
     #[inline]
     fn has_token_kind(&self, kind: KindBits) -> Flag {
-        if self.demand == TokenDemand::NodesOnly {
-            Flag::Lowered
+        let mask = self.token_kinds.get_or_init(|| {
+            if self.tokens_ready.get() == Flag::Raised {
+                let buf = self.tokens.borrow();
+                tokens::collect_token_kinds(&buf)
+            } else {
+                tokens::scan_token_kinds(self.source)
+            }
+        });
+        mask[kind]
+    }
+
+    fn node_kind(&self, node: Self::Node) -> KindBits {
+        self.node(node).kind
+    }
+
+    fn span_tokens(
+        &self,
+        node: Self::Node,
+        span: ByteSpan,
+        selection: TokenSelection,
+        out: &mut Vec<SyntaxToken>,
+    ) {
+        self.ensure_tokens();
+        let buf = self.tokens.borrow();
+        let target = if span.start < span.end {
+            span
         } else {
-            self.token_kinds[kind]
-        }
+            schemas::node_span(node, self.bom, self.source_len)
+        };
+        tokens::span_tokens(&buf, target, selection, out);
+    }
+
+    fn file_tokens(&self, selection: TokenSelection, out: &mut Vec<SyntaxToken>) {
+        self.ensure_tokens();
+        let buf = self.tokens.borrow();
+        tokens::file_tokens(&buf, selection, out);
+    }
+
+    fn absent_node_mask(&self) -> AbsentNodeMask {
+        AbsentNodeMask::Unsupported
+    }
+
+    fn token_kind_masks(&self) -> TokenKindMasks {
+        TokenKindMasks::UNSUPPORTED
     }
 
     fn comments(&self) -> &[RawComment] {
@@ -659,11 +668,26 @@ impl<'ast, I: Instruments> SyntaxTreeServicePort for HtmlTreeReader<'ast, I> {
         Err(WalkError::Unsupported)
     }
 
-    fn semantic_edge(
+    fn semantic_edge(&self, node: Self::Node, edge: SemanticEdge) -> NodeLookup<Self::Node> {
+        let SemanticEdge::Declaration = edge else {
+            return NodeLookup::Absent;
+        };
+        let HtmlInner::Attribute(attr) = node.inner else {
+            return NodeLookup::Absent;
+        };
+        let table = self.id_bindings();
+        match bindings::lookup_attr(table, attr)
+            .and_then(|info| bindings::lookup_decl(table, info.decl))
+        {
+            Ok(decl) => NodeLookup::Found(decl.element),
+            Err(_) => NodeLookup::Absent,
+        }
+    }
+
+    fn semantic_edge_with_ancestors(
         &self,
         node: Self::Node,
         edge: SemanticEdge,
-        track_ancestors: Flag,
         ancestors: &mut Vec<Self::Node>,
     ) -> NodeLookup<Self::Node> {
         let SemanticEdge::Declaration = edge else {
@@ -673,21 +697,21 @@ impl<'ast, I: Instruments> SyntaxTreeServicePort for HtmlTreeReader<'ast, I> {
             return NodeLookup::Absent;
         };
         let table = self.id_bindings();
-        let Ok(info) = bindings::lookup_attr(table, attr) else {
-            return NodeLookup::Absent;
-        };
-        match &info.target {
-            TargetElement::Absent => NodeLookup::Absent,
-            TargetElement::Found {
-                element,
-                ancestors: saved,
-                ..
-            } => {
-                if track_ancestors == Flag::Raised {
-                    ancestors.extend_from_slice(saved);
-                }
-                NodeLookup::Found(*element)
+        match bindings::lookup_attr(table, attr)
+            .and_then(|info| bindings::lookup_decl(table, info.decl))
+        {
+            Ok(decl) => {
+                bindings::collect_decl_ancestors(table, decl, ancestors);
+                NodeLookup::Found(decl.element)
             }
+            Err(_) => NodeLookup::Absent,
+        }
+    }
+
+    fn has_semantic_edge(&self, node: Self::Node, edge: SemanticEdge) -> Flag {
+        match self.semantic_edge(node, edge) {
+            NodeLookup::Found(_) => Flag::Raised,
+            NodeLookup::Absent => Flag::Lowered,
         }
     }
 }

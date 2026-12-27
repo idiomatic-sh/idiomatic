@@ -36,9 +36,7 @@ impl From<NameText<'_>> for MarkdownFileRecognition {
             return Self::Unsupported;
         }
         let base = raw.rsplit(['/', '\\']).next().unwrap_or(raw);
-        let ext = Path::new(base)
-            .extension()
-            .and_then(OsStr::to_str);
+        let ext = Path::new(base).extension().and_then(OsStr::to_str);
         if ext.is_some_and(|item| {
             item.eq_ignore_ascii_case("md")
                 || item.eq_ignore_ascii_case("markdown")

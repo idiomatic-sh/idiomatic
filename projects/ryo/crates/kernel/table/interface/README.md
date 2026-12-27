@@ -10,7 +10,7 @@ use ryo_table::row_lookup::{interface::RowLookupServicePort, types::{IndexKey, I
 use ryo_table::table::{interface::TableServicePort, types::RowNumber};
 
 let keys = ryo_table::row_key::factory::new(Off);
-let indexes = ryo_table::row_lookup::factory::new(Off, IndexSpare::default());
+let indexes = ryo_table::row_lookup::factory::new(Off, IndexSpare::empty());
 let table = ryo_table::factory::new(Off, keys, indexes);
 let mut lookup = table.row_lookup();
 let index = lookup.build([7, 3, 7, 5, 7].map(IndexKey::from).into_iter());

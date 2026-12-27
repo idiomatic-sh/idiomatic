@@ -3,10 +3,20 @@
 use super::types::{HtmlInner, HtmlNode, NativeTokenKind};
 use crate::domain::nodes::types::Node;
 use crate::domain::tokens::types::Token;
+use ryo_language::connection::errors::WalkError;
 use ryo_language::walk::concepts::syntax_tree::schema::SiblingEdges;
 use ryo_language::{ByteSpan, Flag, Offset};
 use swc_common::Span;
 use swc_html_ast::{Child, Namespace, Token as NativeToken};
+
+/// Validate that the complete original source length fits in `Offset` and 1-based SWC `BytePos`.
+#[inline]
+pub(super) fn validate_source_len(total_bytes: usize) -> Result<Offset, WalkError> {
+    match u32::try_from(total_bytes) {
+        Ok(len) if len < u32::MAX => Ok(Offset::from(len)),
+        Ok(_) | Err(_) => Err(WalkError::Library),
+    }
+}
 
 /// Raw 1-based SWC `Span` paired with the file's leading BOM offset.
 pub(super) struct SwcSpanSchema {

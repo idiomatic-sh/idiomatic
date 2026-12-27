@@ -25,12 +25,12 @@ match stmt: assign {
     targets: t: name,
     value: c: call {
         func: f: name | attribute,
-        contains outside(call) s: constant {
-            parent element "call-arguments"
-        },
-        contains outside(call) kw: keyword {
-            arg: ka: element identifier where ka.text = "type_params",
-            value: tuple { not exists elts: except name }
+        first has element "call-arguments" {
+            first has s: constant,
+            first has kw: keyword {
+                arg: ka: element identifier where ka.text = "type_params",
+                value: tuple { not exists elts: except name }
+            }
         }
     }
 } where f.qualified_name in ["typing.TypeAliasType", "typing_extensions.TypeAliasType"]

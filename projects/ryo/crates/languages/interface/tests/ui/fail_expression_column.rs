@@ -12,7 +12,7 @@ struct Members;
 
 ryo_language::reads! {
     Members => WorkspaceMember, manifests(Vec<MemberEntry>) |input, _symbols|
-    model entries: &[MemberEntry] = (Some(input.derived.as_slice())) {
+    model entries: &[MemberEntry] = (ryo_language::project::concepts::project_entry::interface::ManifestModel::Present(input.derived.as_slice())) {
         each (entries.iter()) as entry {
             row {
                 workspace: { entry.workspace },

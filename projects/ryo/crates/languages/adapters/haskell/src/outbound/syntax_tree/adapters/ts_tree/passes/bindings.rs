@@ -4,10 +4,10 @@ use super::super::constants::PRELUDE_EXPORTS;
 use super::super::schemas;
 use super::super::types::{BindingCategory, GrammarTables, HsNode, ScopeAction, SourceText};
 use crate::domain::labels::types::Field;
+use rustc_hash::{FxBuildHasher, FxHashSet};
 use ryo_language::walk::concepts::lexical_scope::schema::{BuiltinStatus, NamespaceId};
 use ryo_language::{ByteSpan, FieldCode, Flag, Offset};
-use std::collections::HashSet;
-use tree_sitter::{Node as TsNode, Tree};
+use tree_sitter::{Node as TsNode, Tree, TreeCursor};
 
 /// Single value namespace for Haskell lexical bindings.
 pub(in super::super) const HS_NAMESPACE: NamespaceId = NamespaceId(0);
@@ -30,9 +30,9 @@ struct Builder<'ast, 'a> {
     /// Precomputed grammar tables.
     tables: &'a GrammarTables,
     /// Prelude export names for builtin classification.
-    prelude: HashSet<&'static str>,
+    prelude: FxHashSet<&'static str>,
     /// Spans already bound to a scope frame (prevents collisions on same-span wrappers/root).
-    scope_spans: HashSet<ByteSpan>,
+    scope_spans: FxHashSet<ByteSpan>,
     /// Counter for unique synthetic scope spans when two scope nodes share one byte span.
     synth_scope: u32,
     /// Ordered pure-data scope and binding actions.
@@ -47,7 +47,7 @@ pub(in super::super) fn collect_binding_actions<'ast>(
     tables: &GrammarTables,
 ) -> Vec<ScopeAction<'ast>> {
     let root = tree.root_node();
-    let mut scope_spans = HashSet::new();
+    let mut scope_spans = FxHashSet::with_hasher(FxBuildHasher);
     scope_spans.extend([schemas::node_span(root, source_len)]);
     let mut builder = Builder {
         source,
@@ -62,24 +62,87 @@ pub(in super::super) fn collect_binding_actions<'ast>(
     builder.actions
 }
 
+/// Step result while descending a `TreeCursor` from `root` to `target`.
+enum DescendStep {
+    /// Moved to an ancestor child containing `target`.
+    Descended,
+    /// Reached `target` itself; stop before pushing `target`.
+    ReachedTarget,
+    /// Could not descend further.
+    Done,
+}
+
+/// Descend `cursor` one level toward `target` using byte-indexed child lookup.
+fn descend_to_target(cursor: &mut TreeCursor<'_>, target: TsNode<'_>) -> DescendStep {
+    let target_start = target.start_byte();
+    let target_end = target.end_byte();
+    let target_id = target.id();
+    if cursor.goto_first_child_for_byte(target_start).is_none() {
+        return DescendStep::Done;
+    }
+    loop {
+        let child = cursor.node();
+        if child.id() == target_id {
+            return DescendStep::ReachedTarget;
+        }
+        let contains = if target_start < target_end {
+            child.start_byte() <= target_start && child.end_byte() >= target_end
+        } else {
+            (child.start_byte() < target_start && child.end_byte() > target_start)
+                || (child.start_byte() == target_start && child.end_byte() >= target_start)
+        };
+        if contains {
+            return DescendStep::Descended;
+        }
+        if child.start_byte() > target_start || !cursor.goto_next_sibling() {
+            return DescendStep::Done;
+        }
+    }
+}
+
 /// Append canonical AST ancestors of `target` in root-to-parent order into `ancestors`.
 pub(in super::super) fn push_ancestors<'ast>(
+    root: TsNode<'ast>,
     target: TsNode<'ast>,
     tables: &GrammarTables,
     ancestors: &mut Vec<HsNode<'ast>>,
 ) {
-    let start = ancestors.len();
-    let mut cursor = target.parent();
-    while let Some(parent) = cursor {
-        if schemas::is_ast(tables, parent.kind_id()) == Flag::Raised {
+    if root.id() == target.id() {
+        return;
+    }
+    let mut cursor = root.walk();
+    loop {
+        let current = cursor.node();
+        if schemas::is_ast(tables, current.kind_id()) == Flag::Raised {
+            let field_code = cursor.field_id().map_or(FieldCode::NO_FIELD, |raw_id| {
+                schemas::field_code(tables, raw_id.get())
+            });
             ancestors.push(HsNode {
-                raw: parent,
-                field_code: resolve_field_code(parent, tables),
+                raw: current,
+                field_code,
             });
         }
-        cursor = parent.parent();
+        match descend_to_target(&mut cursor, target) {
+            DescendStep::Descended => {}
+            DescendStep::ReachedTarget | DescendStep::Done => break,
+        }
     }
-    if let Some(pushed) = ancestors.get_mut(start..) {
+}
+
+/// Push named AST children of `node` onto `stack` in reverse grammar order.
+fn push_ast_children<'ast>(
+    node: TsNode<'ast>,
+    tables: &GrammarTables,
+    stack: &mut Vec<TsNode<'ast>>,
+) {
+    let mut cursor = node.walk();
+    let base = stack.len();
+    for child in node.named_children(&mut cursor) {
+        if schemas::is_ast(tables, child.kind_id()) == Flag::Raised {
+            stack.push(child);
+        }
+    }
+    if let Some(pushed) = stack.get_mut(base..) {
         pushed.reverse();
     }
 }
@@ -220,16 +283,7 @@ impl<'ast> Builder<'ast, '_> {
                 }
                 continue;
             }
-            let mut cursor = node.walk();
-            let base = stack.len();
-            for child in node.named_children(&mut cursor) {
-                if schemas::is_ast(self.tables, child.kind_id()) == Flag::Raised {
-                    stack.push(child);
-                }
-            }
-            if let Some(pushed) = stack.get_mut(base..) {
-                pushed.reverse();
-            }
+            push_ast_children(node, self.tables, &mut stack);
         }
     }
 

@@ -51,7 +51,6 @@ use crate::{store_table, walk_fixture};
 use instrumentation::PointName;
 use instrumentation::{Off, outcome_literal};
 use ryo_language::walk::concepts::walk_factory::interface::WalkFactoryServicePort as _;
-use ryo_language::Demand;
 use ryo_relations::catalog::types::Relation;
 use ryo_relations::cells::types::FileId;
 use ryo_relations::description::types::LanguageName;
@@ -118,8 +117,7 @@ fn fill_and_check<T, F>(
     F: FactSource,
 {
     let mut writer = store.write_filled(shape);
-    let answer =
-        F::Fill::from((facts, &mut writer)).fill(relation, &Demand::Exists, file.fact_words);
+    let answer = F::Fill::from((facts, &mut writer)).fill_exists(relation, file.fact_words);
     assert_eq!(&answer, expected, "fill answer for {relation:?}");
     if matches!(answer, FactAnswer::Answered(_)) {
         release_filled(store, writer);
@@ -132,8 +130,12 @@ impl<'a, C, F> From<(&'a mut C, &'a mut F)> for Bound<'a, C, F> {
         Self(consumer, facts)
     }
 }
-#[derive(Default)]
 struct OnFile(Bytes);
+impl Default for OnFile {
+    fn default() -> Self {
+        Self(Bytes::empty())
+    }
+}
 impl NumberedConsumer for OnFile {
     type Session<'a, F>
         = Bound<'a, Self, F>
@@ -217,8 +219,8 @@ fn exercise_project_points<W, P>(
     let main_fx = FilePath::from("src/main.fx".to_owned());
     let root = RootPath::from("/repo".to_owned());
     let search_scope = ProjectSearchScope::Undeclared;
-    let given_inventory = GivenProjectInventory::default();
-    let obs = ObservedEntries::default();
+    let given_inventory = GivenProjectInventory::empty();
+    let obs = ObservedEntries::empty();
     let files = [main_fx];
     let raw_notes = [ByteSlice::from(&notes_bytes)];
     let wanted = [Relation::WorkspaceMember];
@@ -233,7 +235,7 @@ fn exercise_project_points<W, P>(
         notes: &raw_notes,
         wanted: &wanted,
     };
-    let (mut entries, mut rows) = (ProjectEntries::default(), ProjectFileRows::default());
+    let (mut entries, mut rows) = (ProjectEntries::empty(), ProjectFileRows::empty());
     let (proj, fid) = (&connection.as_ref().project, FileId::from(1_u32));
     proj.file_entries(&raw, fid, &notes_bytes, &mut entries);
     assert_eq!(entries.0.len(), 1_usize, "file_entries appended");
@@ -273,7 +275,7 @@ fn exercise_project_points<W, P>(
     let got_entries = port.project_entries(&to_read);
     assert!(!got_entries.0.is_empty(), "project_entries returned");
     let mut sink = ProjectRowSink::default();
-    let mut batch = ProjectFileRows::default();
+    let mut batch = ProjectFileRows::empty();
     let answer = port.project(&to_read, symbols, &mut batch).expect("ok");
     let _delivered = Delivery::from((&mut batch, &mut sink));
     assert!(answer.refused.is_empty(), "no refusals");
@@ -295,7 +297,7 @@ fn language_enters_every_point() {
     )
     .expect("fixture language links");
 
-    let mut symbols = Symbols::default();
+    let mut symbols = Symbols::empty();
     let collected = exercise_walk_points(&connection, &mut symbols);
     exercise_project_points(connection, collected, kit.clone(), &mut symbols);
 
@@ -494,7 +496,7 @@ fn fixed_words_remain_stable_across_files_and_languages() {
     assert_ne!(pub_a, pub_b, "independent fixed word numbering");
 
     let (mut r_a, mut r_b) = (first.open_typed(), second.open_typed());
-    let mut ctx = (NoProject::undeclared(), Symbols::default());
+    let mut ctx = (NoProject::undeclared(), Symbols::empty());
     let mut check_a = FixedCheck {
         dictionaries: crate::fixture_symbols::new(Off),
         expected_pub: pub_a,

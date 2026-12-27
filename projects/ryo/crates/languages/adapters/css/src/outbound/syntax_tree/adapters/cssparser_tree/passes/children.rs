@@ -1,6 +1,6 @@
 //! Pure flat-arena child, sibling, and direct-token selection helpers for `CssTreeService`.
 
-use super::super::types::{CssNode, CssNodeRecord, NodeLink, SingleFieldMatch};
+use super::super::types::{CssNode, CssNodeRecord, NodeLink, SingleFieldMatch, TokenRange};
 use ryo_language::walk::concepts::syntax_tree::schema::{
     FieldChild, SiblingEdges, SyntaxToken, TokenSelection, TokenSignificance,
 };
@@ -109,17 +109,17 @@ pub(in super::super) fn find_field_child(
 
 /// Append direct tokens owned by `node` filtered by `selection` into `out`.
 pub(in super::super) fn push_selected_tokens(
-    nodes: &[CssNodeRecord],
+    ranges: &[TokenRange],
     tokens: &[SyntaxToken],
     node: CssNode,
     selection: TokenSelection,
     out: &mut Vec<SyntaxToken>,
 ) {
-    let NodeSlot::Found(rec) = record(nodes, node) else {
+    let Some(range) = ranges.get(usize::try_from(node.0).unwrap_or(usize::MAX)) else {
         return;
     };
-    let start = usize::try_from(rec.tokens.start.0).unwrap_or(0);
-    let end = usize::try_from(rec.tokens.end.0).unwrap_or(0);
+    let start = usize::try_from(range.start.0).unwrap_or(0);
+    let end = usize::try_from(range.end.0).unwrap_or(0);
     let slice = tokens.get(start..end).unwrap_or_default();
     match selection {
         TokenSelection::All => out.extend_from_slice(slice),

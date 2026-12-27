@@ -1,4 +1,4 @@
-pattern builtin-id = id: "identifier" | "type-identifier" where id.text in [
+const BUILTIN_IDS = [
     "any", "append", "bool", "byte", "cap", "clear", "close", "comparable",
     "complex", "complex64", "complex128", "copy", "delete", "error", "false",
     "float32", "float64", "imag", "int", "int8", "int16", "int32", "int64",
@@ -7,13 +7,21 @@ pattern builtin-id = id: "identifier" | "type-identifier" where id.text in [
     "uint16", "uint32", "uint64", "uintptr"
 ];
 
-match "var-spec" | "const-spec" | "type-spec" | "type-alias" | "function-declaration" | "type-parameter-declaration" {
-    name: @builtin-id
+pattern builtin-ident = id: "identifier" where id.text in @BUILTIN_IDS;
+pattern builtin-type-ident = id: "type-identifier" where id.text in @BUILTIN_IDS;
+
+match "var-spec" | "const-spec" | "function-declaration" | "type-parameter-declaration" {
+    name: @builtin-ident
+};
+emit id suppress comments("redefines-builtin-id") from "go/revive/revive-directives";
+
+match "type-spec" | "type-alias" {
+    name: @builtin-type-ident
 };
 emit id suppress comments("redefines-builtin-id") from "go/revive/revive-directives";
 
 match "parameter-declaration" | "variadic-parameter-declaration" {
-    name: @builtin-id,
+    name: @builtin-ident,
     not exists parent "parameter-list" {
         parent "method-elem"
     }
@@ -22,14 +30,14 @@ emit id suppress comments("redefines-builtin-id") from "go/revive/revive-directi
 
 match "short-var-declaration" | "assignment-statement" {
     left: "expression-list" {
-        has @builtin-id
+        has @builtin-ident
     }
 };
 emit id suppress comments("redefines-builtin-id") from "go/revive/revive-directives";
 
 match r: "range-clause" {
     left: "expression-list" {
-        has @builtin-id
+        has @builtin-ident
     }
 }
 where r.op = "define";
@@ -37,7 +45,7 @@ emit id suppress comments("redefines-builtin-id") from "go/revive/revive-directi
 
 match "type-switch-statement" {
     alias: "expression-list" {
-        has @builtin-id
+        has @builtin-ident
     }
 };
 emit id suppress comments("redefines-builtin-id") from "go/revive/revive-directives";

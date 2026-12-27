@@ -67,7 +67,7 @@ match "class-def" {
             slice: tuple {
                 count(elts: _) = 3,
                 elts: e1: _,
-                elts: e2: _
+                last elts: e2: _
             }
         }
     }

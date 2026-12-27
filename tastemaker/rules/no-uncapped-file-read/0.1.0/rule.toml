@@ -1,0 +1,122 @@
+description = "Forbid uncapped `fs::read` / `fs::read_to_string` calls without a file-size check (`metadata`, `symlink_metadata`, or `.take(..)`) in the same function in production Rust."
+why = "Calling `std::fs::read` or `std::fs::read_to_string` without checking file size loads arbitrarily large files (generated bundles, binaries, multi-GiB logs) straight into RAM, causing OOM kills. Check `std::fs::metadata(path)?.len() <= MAX_FILE_BYTES` beforehand or read via `File::open(path)?.take(MAX_FILE_BYTES)`. Skips `#[cfg(test)]`/`#[test]`/`#[bench]` scopes."
+
+query = '''
+let tree = project(from="syntax-tree", columns=["id", "kind", "text", "file", "span"]);
+let functions = select id from tree where kind = "fn";
+let refs = replace(from="reference", text="target", pattern="r#", replacement="", output="path");
+
+let read-refs = select occurrence as id, path as target, file, span from refs where glob_any(path, "{fs::read,*::fs::read,fs::read_to_string,*::fs::read_to_string}");
+let read-exprs = select e.parent as id, r.target as target, r.file as file, r.span as span from read-refs as r join "syntax-child" as e on r.id = e.child where e.field = "path";
+let containers = select id from tree where text = "" and kind != "paren-expr";
+let read-parents = axis(from=read-exprs, relation="syntax-child", direction=nearest-ancestor, domain=containers);
+let read-calls = select p.related as id, p.file as file, p.span as span, p.target as target from read-parents as p join tree as t on p.related = t.id where t.kind = "call-expr";
+let read-fns = axis(from=read-calls, relation="syntax-child", direction=nearest-ancestor, domain=functions);
+
+let idents = select id, text from tree where kind = "ident";
+let name-edges = select parent, child from "syntax-child" where field = "name-ref";
+let ref-tokens = select e.parent as owner, r.child as token from name-edges as e join "syntax-child" as r on e.child = r.parent;
+let named = select r.owner as owner, t.text as method from ref-tokens as r join idents as t on r.token = t.id where glob_any(t.text, "{metadata,symlink_metadata,take}");
+let method-calls = select id from tree where kind = "method-call-expr";
+let guard-methods = select n.owner as id from named as n join method-calls as m on n.owner = m.id;
+let meta-refs = select occurrence as id from refs where glob_any(path, "{fs::metadata,*::fs::metadata,fs::symlink_metadata,*::fs::symlink_metadata}");
+let meta-exprs = select e.parent as id from meta-refs as r join "syntax-child" as e on r.id = e.child where e.field = "path";
+let meta-parents = axis(from=meta-exprs, relation="syntax-child", direction=nearest-ancestor, domain=containers);
+let guard-calls = select p.related as id from meta-parents as p join tree as t on p.related = t.id where t.kind = "call-expr";
+let guards = union(left=guard-methods, right=guard-calls);
+let guard-fns = axis(from=guards, relation="syntax-child", direction=nearest-ancestor, domain=functions);
+let guarded = project(from=guard-fns, columns=["related"]);
+
+let uncapped-raw = antijoin(left=read-fns, right=guarded, left-on=["related"], right-on=["related"]);
+let uncapped = select id, file, span, target from uncapped-raw;
+
+let cfg-metas = select id from tree where kind = "cfg-meta";
+let attributes = select l.id as id, r.parent as attribute from cfg-metas as l join "syntax-child" as r on l.id = r.child;
+let metas = select l.id as id, r.parent as owner from attributes as l join "syntax-child" as r on l.attribute = r.child;
+let cfg-parts = select id, kind from tree where kind = "cfg-composite" or kind = "cfg-atom";
+let cfg-edges = select l.id as id, l.kind as kind, r.child as child from cfg-parts as l join "syntax-child" as r on l.id = r.parent;
+let cfg-terms = select l.id as id, l.kind as kind, r.text as word from cfg-edges as l join tree as r on l.child = r.id;
+let cfg-tests = select id from cfg-terms where kind = "cfg-atom" and word = "test";
+let cfg-not = select id from cfg-terms where kind = "cfg-composite" and word = "not";
+let cfg-any = select id from cfg-terms where kind = "cfg-composite" and word = "any";
+let cfg-args = select l.id as id, r.id as arg from cfg-edges as l join cfg-parts as r on l.child = r.id;
+let cfg-many = select l.id as id from cfg-args as l join cfg-args as r on l.id = r.id where l.arg != r.arg;
+let cfg-choice = select l.id as id from cfg-any as l join cfg-many as r on l.id = r.id;
+let cfg-optional = union(left=cfg-not, right=cfg-choice);
+let cfg-all = select id from cfg-terms where kind = "cfg-composite" and word = "all";
+let conjunctions = select a.arg as src, a.id as dst from cfg-args as a join cfg-all as c on a.id = c.id;
+let ancestors = closure(edges=conjunctions, source="src", destination="dst");
+let required-all = select a.dst as id from ancestors as a join cfg-tests as t on a.src = t.id;
+let required = union(left=cfg-tests, right=required-all);
+let branches = select a.id as id, a.arg as arg from cfg-args as a join cfg-choice as c on a.id = c.id;
+let optional-branches = antijoin(left=branches, right=required, left-on=["arg"], right-on=["id"]);
+let guaranteed = antijoin(left=cfg-choice, right=optional-branches, left-on=["id"], right-on=["id"]);
+let proofs = union(left=cfg-tests, right=guaranteed);
+let optional-tests = axis(from=cfg-optional, relation="syntax-child", direction=descendant, domain=proofs);
+let mandatory-tests = antijoin(left=proofs, right=optional-tests, left-on=["id"], right-on=["related"]);
+let cfg-roots = select id from metas;
+let cfg-gated = axis(from=cfg-roots, relation="syntax-child", direction=descendant, domain=mandatory-tests);
+let test-only = select l.owner as id from metas as l join cfg-gated as r on l.id = r.id;
+let test-paths = select id from "attribute-path" where glob_any(name, "{test,bench,*::test}");
+let test-meta = select e.parent as id from test-paths as p join "syntax-child" as e on p.id = e.child;
+let attrs = select e.parent as id from test-meta as m join "syntax-child" as e on m.id = e.child;
+let marked = select e.parent as id from attrs as a join "syntax-child" as e on a.id = e.child where e.field = "attrs";
+let tests = union(left=test-only, right=marked);
+let in-test = axis(from=uncapped, relation="syntax-child", direction=nearest-ancestor, domain=tests);
+let found = antijoin(left=uncapped, right=in-test, left-on=["id"], right-on=["id"]);
+emit found subject file key(span);
+'''
+
+[diagnostic]
+primary = "span"
+message = "Uncapped `{target}` reads an entire file into memory without a size check"
+help = "Check `std::fs::metadata(path)?.len() <= MAX_FILE_BYTES` before calling `fs::read`/`fs::read_to_string`, or stream through `File::open(path)?.take(MAX_FILE_BYTES)` so multi-GiB files cannot OOM the process."
+
+[given]
+include = ["**/*.rs"]
+
+[[scenarios]]
+id = "uncapped-fs-read-rejected"
+scenario = "Calling `fs::read` or `std::fs::read_to_string` without a size check in the same function is flagged."
+given.files.'src/lib.rs' = '''
+use std::fs;
+use std::path::Path;
+
+pub fn load_bytes(path: &Path) -> std::io::Result<Vec<u8>> {
+    fs::read(path)
+}
+
+pub fn load_text(path: &Path) -> std::io::Result<String> {
+    let tag = "file";
+    let _ = tag.len();
+    std::fs::read_to_string(path)
+}
+'''
+then.findings = [
+  { path = "src/lib.rs", line = 5 },
+  { path = "src/lib.rs", line = 11 },
+]
+
+[[scenarios]]
+id = "size-checked-or-take-read-passes"
+scenario = "Checking `fs::metadata(path)?.len()` before reading or using `File::open(path)?.take(..)` passes."
+given.files.'src/lib.rs' = '''
+use std::fs::{self, File};
+use std::io::Read;
+use std::path::Path;
+
+const MAX_FILE_BYTES: u64 = 16 * 1024 * 1024;
+
+pub fn load_capped(path: &Path) -> std::io::Result<Vec<u8>> {
+    if fs::metadata(path)?.len() > MAX_FILE_BYTES {
+        return Err(std::io::Error::other("file exceeds size limit"));
+    }
+    fs::read(path)
+}
+
+pub fn load_streamed(path: &Path) -> std::io::Result<Vec<u8>> {
+    let mut buf = Vec::new();
+    let _ = File::open(path)?.take(MAX_FILE_BYTES).read_to_end(&mut buf)?;
+    Ok(buf)
+}
+'''

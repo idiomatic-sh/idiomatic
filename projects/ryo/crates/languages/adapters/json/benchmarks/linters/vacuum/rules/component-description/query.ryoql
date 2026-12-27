@@ -1,10 +1,24 @@
-match m: member {
-    name: k: string,
-    value: obj: object {
-        not exists has ref_m: member where ref_m.static_name = "$ref",
-        not exists has desc_m: member {
-            value: d: string where d.string_decoded != ""
-        } where desc_m.static_name = "description"
+const COMPONENT_SECTIONS = ["schemas", "parameters", "requestBodies", "responses", "examples", "headers", "links", "callbacks"];
+
+match "json-text" {
+    has object {
+        has comps: member {
+            value: object {
+                has sec: member {
+                    value: object {
+                        has m: member {
+                            name: k: string,
+                            value: obj: object {
+                                not exists has ref_m: member where ref_m.static_name = "$ref",
+                                not exists has desc_m: member {
+                                    value: d: string where d.static_name != ""
+                                } where desc_m.static_name = "description"
+                            }
+                        }
+                    }
+                } where sec.static_name in @COMPONENT_SECTIONS
+            }
+        } where comps.static_name = "components"
     }
-} where m.qualified_name matches "^/components/(schemas|parameters|requestBodies|responses|examples|headers|links|callbacks)/[^/]+$";
+};
 emit k;

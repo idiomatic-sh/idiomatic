@@ -45,7 +45,7 @@ match sc: module | "class-def" {
   and ann.qualified_name in ["typing.TypeAlias", "typing_extensions.TypeAlias"]
   and del_stmt.start < guard.start
   and stmt.start >= guard.end
-  and dn.binding_id = r.binding_id
+  and dn.binding_id = gb.binding_id
   and gb.binding_id = r.binding_id;
 emit r suppress comments("TC007") from "python/ruff/noqa-directives";
 

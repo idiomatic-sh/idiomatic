@@ -48,7 +48,7 @@ impl Fillers for MissingNamed {
     }
 
     fn vocabulary(&self) -> WalkVocabulary {
-        WalkVocabulary::default()
+        WalkVocabulary::empty()
     }
 }
 

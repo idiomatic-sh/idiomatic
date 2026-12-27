@@ -43,7 +43,7 @@ pub(crate) fn shape_columns(bencher: Bencher<'_, '_>, count: u32) {
     let service = ryo_table::factory::new(
         Off,
         ryo_table::row_key::factory::new(Off),
-        ryo_table::row_lookup::factory::new(Off, IndexSpare::default()),
+        ryo_table::row_lookup::factory::new(Off, IndexSpare::empty()),
     );
     let shape = Shape::from(columns(count));
     let last = (count - 1).to_string();
@@ -70,7 +70,7 @@ pub(crate) fn word_map_new(bencher: Bencher<'_, '_>, count: u32) {
     let service = ryo_table::factory::new(
         Off,
         ryo_table::row_key::factory::new(Off),
-        ryo_table::row_lookup::factory::new(Off, IndexSpare::default()),
+        ryo_table::row_lookup::factory::new(Off, IndexSpare::empty()),
     );
     let prefix: Vec<Half> = (0..count).map(Half::from).collect();
     bencher.bench_local(|| {
@@ -87,7 +87,7 @@ pub(crate) fn word_map_own(bencher: Bencher<'_, '_>, count: u32) {
     let service = ryo_table::factory::new(
         Off,
         ryo_table::row_key::factory::new(Off),
-        ryo_table::row_lookup::factory::new(Off, IndexSpare::default()),
+        ryo_table::row_lookup::factory::new(Off, IndexSpare::empty()),
     );
     bencher
         .with_inputs(|| {
@@ -106,7 +106,7 @@ pub(crate) fn word_map_run_word(bencher: Bencher<'_, '_>, count: u32) {
     let service = ryo_table::factory::new(
         Off,
         ryo_table::row_key::factory::new(Off),
-        ryo_table::row_lookup::factory::new(Off, IndexSpare::default()),
+        ryo_table::row_lookup::factory::new(Off, IndexSpare::empty()),
     );
     let prefix: Vec<Half> = (0..count).rev().map(Half::from).collect();
     let map = service.word_map(
@@ -180,7 +180,7 @@ impl<I: Instruments> ReplayCase<I> for ColumnNumberReplay {
         let service = ryo_table::factory::new(
             kit.clone(),
             ryo_table::row_key::factory::new(Off),
-            ryo_table::row_lookup::factory::new(Off, IndexSpare::default()),
+            ryo_table::row_lookup::factory::new(Off, IndexSpare::empty()),
         );
         result.extend(
             inputs
@@ -246,7 +246,7 @@ impl ReplayCase<RecordingKit> for TranslateReplay {
         let service = ryo_table::factory::new(
             kit.clone(),
             ryo_table::row_key::factory::new(Off),
-            ryo_table::row_lookup::factory::new(Off, IndexSpare::default()),
+            ryo_table::row_lookup::factory::new(Off, IndexSpare::empty()),
         );
         let mut reserved = service.reserved_words(input.absent.into());
         for (file, run) in input.reserved {
@@ -270,7 +270,7 @@ impl ReplayCase<RecordingKit> for TranslateReplay {
         ryo_table::factory::new(
             state.0.clone(),
             ryo_table::row_key::factory::new(Off),
-            ryo_table::row_lookup::factory::new(Off, IndexSpare::default()),
+            ryo_table::row_lookup::factory::new(Off, IndexSpare::empty()),
         )
         .translate(&state.1, &state.2)
         .0

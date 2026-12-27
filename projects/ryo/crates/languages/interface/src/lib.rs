@@ -3,9 +3,6 @@
 
 // Provider vocabulary is limited to contracts and data. Implementation selection stays at the edge.
 pub use instrumentation::{CountName, Instruments, MeasurementCount, OutcomeName, PointName};
-pub use ryo_relations::rows::types::{
-    ColumnSet, Demand, RenderContext, RenderOutcome, RenderReason, RenderRequest, TextCarriage,
-};
 pub use ryo_relations::catalog::interface::CatalogServicePort;
 pub use ryo_relations::catalog::schema::{
     AnalyzedSource, AnalyzedSourceColumn, AnalyzedSourceRow, Annotates, AnnotatesColumn,
@@ -70,6 +67,9 @@ pub use ryo_relations::description::types::{
 };
 pub use ryo_relations::row_writer::types::{Missing, ReportText};
 pub use ryo_relations::rows::interface::RowsServicePort;
+pub use ryo_relations::rows::types::{
+    ColumnSet, Demand, RenderContext, RenderOutcome, RenderReason, RenderRequest, TextCarriage,
+};
 pub use ryo_relations::terms::interface::TermsServicePort;
 pub use ryo_relations::terms::types::{
     AbsenceCause, DeclarationKind, DependencyKind, DependencyOrigin, MappingKind, Optionality,
@@ -91,7 +91,7 @@ pub use ryo_tree::tree_read::types::{
     ChildOrdinal, Diagnostic, DiagnosticCode, DiagnosticMetadata, DiagnosticPhase, DiagnosticRows,
     Element, ElementForm, EmbeddedMapping, EmbeddedRoot, EmbeddedSpans, EmbeddedText, ExpansionId,
     FieldCode, FileColumns, FileSummary, Flags, KindBits, PropertyId, PropertyText,
-    SyntaxAcceptance, TokenDemand, TokenProjection, TokenState, TokenText, TreeImpact,
+    SyntaxAcceptance, TokenProjection, TokenState, TokenText, TreeImpact,
 };
 pub use ryo_tree::tree_reports::interface::TreeReportsServicePort;
 pub use ryo_tree::trees::interface::TreesServicePort;

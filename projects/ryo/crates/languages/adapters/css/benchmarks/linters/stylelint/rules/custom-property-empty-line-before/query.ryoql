@@ -2,7 +2,7 @@ match d: "declaration" {
     parent b: "block",
     prior token "{-token",
     not exists leading token "comment"
-} where d.static_name starts_with "--"
+} where d.static_name matches "^--"
     and b.end_line > b.line
     and d.line - b.line >= 2;
 emit d suppress comments("custom-property-empty-line-before") from "css/stylelint/stylelint-directives";
@@ -13,8 +13,8 @@ match d: "declaration" {
         prior prev: "declaration"
     },
     not exists leading token "comment"
-} where d.static_name starts_with "--"
-    and prev.static_name starts_with "--"
+} where d.static_name matches "^--"
+    and prev.static_name matches "^--"
     and b.end_line > b.line
     and d.line - prev.end_line >= 2;
 emit d suppress comments("custom-property-empty-line-before") from "css/stylelint/stylelint-directives";
@@ -25,8 +25,8 @@ match d: "declaration" {
         prior prev: "declaration"
     },
     not exists leading token "comment"
-} where d.static_name starts_with "--"
-    and prev.static_name not starts_with "--"
+} where d.static_name matches "^--"
+    and prev.static_name excludes "^--"
     and b.end_line > b.line
     and d.line - prev.end_line < 2;
 emit d suppress comments("custom-property-empty-line-before") from "css/stylelint/stylelint-directives";
@@ -35,7 +35,7 @@ match d: "declaration" {
     parent b: "block",
     prior prev: "qualified-rule" | "at-rule",
     not exists leading token "comment"
-} where d.static_name starts_with "--"
+} where d.static_name matches "^--"
     and b.end_line > b.line
     and d.line - prev.end_line < 2;
 emit d suppress comments("custom-property-empty-line-before") from "css/stylelint/stylelint-directives";

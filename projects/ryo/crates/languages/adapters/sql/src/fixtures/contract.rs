@@ -18,7 +18,9 @@ impl Instruments for QuietKit {
 
     fn leave(&self, (): Self::Start, counts: &[MeasurementCount]) {
         debug_assert!(
-            counts.iter().all(|count| !<&str>::from(count.name).is_empty()),
+            counts
+                .iter()
+                .all(|count| !<&str>::from(count.name).is_empty()),
             "measurement count name must be non-empty"
         );
     }

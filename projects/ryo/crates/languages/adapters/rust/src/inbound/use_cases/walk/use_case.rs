@@ -4,6 +4,7 @@ use crate::domain::syntax::constants::WARNINGS;
 use crate::domain::syntax::interface::SyntaxServicePort;
 use crate::domain::syntax::types::{Directive, Level};
 use crate::outbound::syntax_tree::interface::SyntaxTreeOutboundPort;
+use rustc_hash::{FxBuildHasher, FxHashSet};
 use ryo_language::author::types::ByteSlice;
 use ryo_language::connection::concepts::vocabulary::types::WalkVocabulary;
 use ryo_language::connection::errors::WalkError;
@@ -11,12 +12,11 @@ use ryo_language::walk::concepts::policy::interface::PolicyServicePort;
 use ryo_language::walk::concepts::syntax_stream::schema::{
     Disposition, ScopedAnnotation, SuppressionRequest,
 };
-use ryo_language::walk::concepts::syntax_tree::schema::FlowDemand;
 use ryo_language::walk::concepts::syntax_tree_provider::interface::{
-    SyntaxTreeProviderServicePort, SyntaxTreeSessionServicePort,
+    ProviderCapabilities, SyntaxTreeProviderServicePort, SyntaxTreeSessionServicePort,
 };
 use ryo_language::walk::concepts::tree_consumer::interface::TreeConsumerServicePort;
-use ryo_language::{Instruments, NameText, SuppressionKind, SyntaxAcceptance, TokenDemand};
+use ryo_language::{Instruments, NameText, SuppressionKind, SyntaxAcceptance};
 
 /// Whether directive resolution targets a specific lint list or the aggregate `warnings` group.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -76,6 +76,14 @@ where
             || self.syntax.vocabulary(),
         )
     }
+
+    fn capabilities(&self) -> ProviderCapabilities {
+        self.syntax_tree.capabilities()
+    }
+
+    fn provider_identity(&self) -> String {
+        self.syntax_tree.provider_identity()
+    }
 }
 
 /// Bound tree session forwarding directly to `SyntaxTreeOutboundPort`.
@@ -118,15 +126,13 @@ where
         &mut self,
         file: NameText<'_>,
         source: ByteSlice<'_>,
-        demand: TokenDemand,
-        flow: FlowDemand,
     ) -> Result<SyntaxAcceptance, WalkError> {
         T::Session::from((
             &self.provider.syntax_tree,
             &mut *self.consumer,
             &mut *self.storage,
         ))
-        .open_tree(file, source, demand, flow)
+        .open_tree(file, source)
     }
 }
 
@@ -149,32 +155,40 @@ where
 
     fn decide(&self, facts: &Self::Facts, request: SuppressionRequest<'_>) -> Disposition {
         let SuppressionKind::Attributes = request.kind;
-        let names = <&str>::from(request.argument);
-        let nearest = |target: DirectiveTarget| {
-            facts
-                .iter()
-                .rev()
-                .filter(|fact| {
-                    fact.span.start <= request.span.start
-                        && fact.span.end >= request.span.end
-                        && match target {
-                            DirectiveTarget::Warnings => fact.name.0 == WARNINGS,
-                            DirectiveTarget::Specific => {
-                                names.split(',').any(|name| name.trim() == fact.name.0)
-                            }
-                        }
-                })
-                .min_by_key(|fact| u32::from(fact.span.end) - u32::from(fact.span.start))
-        };
-        match nearest(DirectiveTarget::Specific).map_or(Level::Warn, |fact| fact.effect) {
-            Level::Silent => Disposition::Suppress,
-            Level::Warn
-                if nearest(DirectiveTarget::Warnings)
-                    .is_some_and(|fact| fact.effect == Level::Silent) =>
-            {
-                Disposition::Suppress
-            }
-            Level::Warn | Level::Error => Disposition::Publish,
+        let mut specific_names = FxHashSet::with_hasher(FxBuildHasher);
+        specific_names.extend(<&str>::from(request.argument).split(',').map(str::trim));
+        decide_with_names(facts, request, &specific_names)
+    }
+}
+
+/// Resolve the innermost applicable directive using a pre-indexed lint-name set.
+fn decide_with_names(
+    facts: &[Directive],
+    request: SuppressionRequest<'_>,
+    specific_names: &FxHashSet<&str>,
+) -> Disposition {
+    let nearest = |target: DirectiveTarget| {
+        facts
+            .iter()
+            .rev()
+            .filter(|fact| {
+                fact.span.start <= request.span.start
+                    && fact.span.end >= request.span.end
+                    && match target {
+                        DirectiveTarget::Warnings => fact.name.0 == WARNINGS,
+                        DirectiveTarget::Specific => specific_names.contains(fact.name.0.as_str()),
+                    }
+            })
+            .min_by_key(|fact| u32::from(fact.span.end) - u32::from(fact.span.start))
+    };
+    match nearest(DirectiveTarget::Specific).map_or(Level::Warn, |fact| fact.effect) {
+        Level::Silent => Disposition::Suppress,
+        Level::Warn
+            if nearest(DirectiveTarget::Warnings)
+                .is_some_and(|fact| fact.effect == Level::Silent) =>
+        {
+            Disposition::Suppress
         }
+        Level::Warn | Level::Error => Disposition::Publish,
     }
 }

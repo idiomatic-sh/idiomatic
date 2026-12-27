@@ -1,0 +1,6 @@
+match c: call {
+    func: attribute {
+        attr: a: element identifier where a.text = "rare_method_xyz"
+    }
+};
+emit c;

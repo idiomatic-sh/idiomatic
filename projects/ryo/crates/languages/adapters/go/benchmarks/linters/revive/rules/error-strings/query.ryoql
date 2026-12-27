@@ -1,5 +1,7 @@
 match "call-expression" {
-    function: fn: "selector-expression",
+    function: fn: "selector-expression" {
+        field: fld: "field-identifier" where fld.text in ["New", "Errorf"]
+    },
     arguments: "argument-list" {
         first has msg: "interpreted-string-literal" | "raw-string-literal"
     }

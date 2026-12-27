@@ -6,12 +6,19 @@ Zero-copy file-walk operators for Ryo covering pre-parse file screening, fused `
 
 ```rust
 use instrumentation::Off;
-use ryo_language::connection::concepts::vocabulary::types::WalkVocabulary;
+use ryo_language::walk::concepts::syntax_tree_provider::interface::{
+    MultiValuedFields, ProviderCapabilities, RawNameNormalization, SyntaxPropertyMask,
+};
 use ryo_operators::direct_match::concepts::compiler;
 use ryo_operators::direct_match::concepts::compiler::interface::CompilerServicePort as _;
-use ryo_plan::pattern_plan::types::MatchPlan;
 
 let compiler = compiler::factory::new(Off);
-let program = compiler.compile(&MatchPlan::default(), &WalkVocabulary::default()).unwrap();
+let caps = ProviderCapabilities {
+    supported_properties: SyntaxPropertyMask::ALL,
+    token_properties: SyntaxPropertyMask::ALL,
+    static_name_raw_bytes: RawNameNormalization::Normalized,
+    multi_valued_fields: MultiValuedFields::EMPTY,
+};
+let program = compiler.compile_with_capabilities(&[], caps, &[]).unwrap();
 assert_eq!(program.profile.rules.0, 0);
 ```

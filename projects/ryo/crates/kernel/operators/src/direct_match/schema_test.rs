@@ -8,10 +8,10 @@ fn schema_profiles_preserve_defaults_and_accumulation() {
     let mut profile = ExecutionProfile {
         walk: WalkBreakdown {
             preload_ns: 7,
-            ..WalkBreakdown::default()
+            ..WalkBreakdown::empty()
         },
         per_rule_dispatches: vec![Count(1)],
-        ..ExecutionProfile::default()
+        ..ExecutionProfile::empty()
     };
     profile.walk.preload_ns += 3;
     assert_eq!(profile.walk.preload_ns, 10);

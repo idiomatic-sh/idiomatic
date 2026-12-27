@@ -1,24 +1,27 @@
 //! Leaf pure predicates, seal classifiers, needle deduplication, and value traversal classify.
 
 use super::super::constants::MAX_NEEDLES;
-use super::super::types::{ByteSliceRef, CompilerByte, NeedleScore, RarityScore, ShapeSlotMut};
+use super::super::types::local::{NeedleScore, ShapeSlotMut};
+use super::super::types::{ByteSliceRef, CompilerByte, RarityScore};
 use crate::direct_match::concepts::vm_ir::schema::{
-    AncScope, CacheMode, KeyOrigin, LineExact, OpSpellingFilter, RequiredNeedle, SibKeyMode,
+    AncScope, KeyOrigin, LineExact, OpSpellingFilter, RequiredNeedle, SibKeyMode,
 };
-use crate::direct_match::schema::CompiledShape;
+use crate::direct_match::schema::internal::{CompiledEdge, CompiledShape};
 use ryo_language::{Flag, SyntaxProperty};
 use ryo_plan::pattern_plan::types::{
     CaptureMode, Comparison, EdgeKey, MatchCondition, MatchProperty, MatchValue, Navigation, Seal,
     Series,
 };
 use ryo_table::table::types::Count;
+use std::collections::BTreeSet;
 use std::mem;
 
-pub(super) const fn pos_seal(s: Seal) -> Flag {
+/// Returns [`Flag::Raised`] if `seal` requires at least one matching target.
+pub(super) const fn pos_seal(seal: Seal) -> Flag {
     if matches!(
-        s,
+        seal,
         Seal::Exists | Seal::First | Seal::Last | Seal::MoreThan(_)
-    ) || matches!(s, Seal::Count(n) if n.0 > 0)
+    ) || matches!(seal, Seal::Count(count) if count.0 > 0)
     {
         Flag::Raised
     } else {
@@ -26,17 +29,19 @@ pub(super) const fn pos_seal(s: Seal) -> Flag {
     }
 }
 
-pub(super) const fn bind_seal(s: Seal) -> Flag {
-    if !matches!(s, Seal::Absent | Seal::Count(Count(0))) {
-        Flag::Raised
-    } else {
+/// Returns [`Flag::Raised`] if `seal` can export capture bindings.
+pub(super) const fn bind_seal(seal: Seal) -> Flag {
+    if matches!(seal, Seal::Absent | Seal::Count(Count(0))) {
         Flag::Lowered
+    } else {
+        Flag::Raised
     }
 }
 
-pub(super) const fn is_flow(p: SyntaxProperty) -> Flag {
+/// Returns [`Flag::Raised`] if `prop` requires control-flow graph analysis.
+pub(super) const fn is_flow(prop: SyntaxProperty) -> Flag {
     if matches!(
-        p,
+        prop,
         SyntaxProperty::FlowPath
             | SyntaxProperty::FlowReachable
             | SyntaxProperty::FlowImplicitReturn
@@ -47,80 +52,100 @@ pub(super) const fn is_flow(p: SyntaxProperty) -> Flag {
     }
 }
 
-pub(super) fn has_group_win(v: &MatchValue) -> Flag {
-    match v {
-        MatchValue::Maximum(_) | MatchValue::DistinctCount(_) => Flag::Raised,
-        MatchValue::StripPrefix(i, _)
-        | MatchValue::StripSuffix(i, _)
-        | MatchValue::Lower(i)
-        | MatchValue::NaturalKey(i)
-        | MatchValue::CharLen(i)
-        | MatchValue::CountMatches(i, _)
-        | MatchValue::DistinctMatches(i, _)
-        | MatchValue::FirstInFile(i)
-        | MatchValue::PrevInFile(i)
-        | MatchValue::PriorCountInFile(i)
-        | MatchValue::CountInFile(i) => has_group_win(i),
-        MatchValue::Tuple(items) => {
-            if items.iter().any(|it| has_group_win(it) == Flag::Raised) {
-                Flag::Raised
-            } else {
-                Flag::Lowered
+/// Returns [`Flag::Raised`] if `value` contains a group-window aggregation.
+pub(super) fn has_group_win(value: &MatchValue) -> Flag {
+    let mut stack = vec![value];
+    while let Some(cur) = stack.pop() {
+        match cur {
+            MatchValue::Maximum(_) | MatchValue::DistinctCount(_) => return Flag::Raised,
+            MatchValue::StripPrefix(inner, _)
+            | MatchValue::StripSuffix(inner, _)
+            | MatchValue::Lower(inner)
+            | MatchValue::NaturalKey(inner)
+            | MatchValue::CharLen(inner)
+            | MatchValue::CountMatches(inner, _)
+            | MatchValue::DistinctMatches(inner, _)
+            | MatchValue::FirstInFile(inner)
+            | MatchValue::PrevInFile(inner)
+            | MatchValue::PriorCountInFile(inner)
+            | MatchValue::CountInFile(inner) => stack.push(inner),
+            MatchValue::Tuple(items) => stack.extend(items.iter()),
+            MatchValue::Concat(lhs, rhs)
+            | MatchValue::Add(lhs, rhs)
+            | MatchValue::Subtract(lhs, rhs) => {
+                stack.push(lhs);
+                stack.push(rhs);
             }
+            MatchValue::Path(_)
+            | MatchValue::Bytes(_)
+            | MatchValue::ByteSet(_)
+            | MatchValue::TupleSet(_)
+            | MatchValue::Number(_)
+            | MatchValue::Read(..)
+            | MatchValue::Between(..)
+            | MatchValue::LeadingGap(_)
+            | MatchValue::TrailingGap(_)
+            | MatchValue::AncestorCount(..)
+            | MatchValue::ChildCount(..) => {}
         }
-        MatchValue::Concat(a, b) | MatchValue::Add(a, b) | MatchValue::Subtract(a, b) => {
-            if has_group_win(a) == Flag::Raised {
-                Flag::Raised
-            } else {
-                has_group_win(b)
-            }
-        }
-        _ => Flag::Lowered,
     }
+    Flag::Lowered
 }
 
-pub(super) fn has_file_stream(v: &MatchValue) -> Flag {
-    match v {
-        MatchValue::FirstInFile(_)
-        | MatchValue::PrevInFile(_)
-        | MatchValue::PriorCountInFile(_)
-        | MatchValue::CountInFile(_) => Flag::Raised,
-        MatchValue::StripPrefix(i, _)
-        | MatchValue::StripSuffix(i, _)
-        | MatchValue::Lower(i)
-        | MatchValue::NaturalKey(i)
-        | MatchValue::CharLen(i)
-        | MatchValue::CountMatches(i, _)
-        | MatchValue::DistinctMatches(i, _) => has_file_stream(i),
-        MatchValue::Tuple(items) => {
-            if items.iter().any(|it| has_file_stream(it) == Flag::Raised) {
-                Flag::Raised
-            } else {
-                Flag::Lowered
+/// Returns [`Flag::Raised`] if `value` contains a file-order streaming operator.
+pub(super) fn has_file_stream(value: &MatchValue) -> Flag {
+    let mut stack = vec![value];
+    while let Some(cur) = stack.pop() {
+        match cur {
+            MatchValue::FirstInFile(_)
+            | MatchValue::PrevInFile(_)
+            | MatchValue::PriorCountInFile(_)
+            | MatchValue::CountInFile(_) => return Flag::Raised,
+            MatchValue::StripPrefix(inner, _)
+            | MatchValue::StripSuffix(inner, _)
+            | MatchValue::Lower(inner)
+            | MatchValue::NaturalKey(inner)
+            | MatchValue::CharLen(inner)
+            | MatchValue::CountMatches(inner, _)
+            | MatchValue::DistinctMatches(inner, _) => stack.push(inner),
+            MatchValue::Tuple(items) => stack.extend(items.iter()),
+            MatchValue::Concat(lhs, rhs)
+            | MatchValue::Add(lhs, rhs)
+            | MatchValue::Subtract(lhs, rhs) => {
+                stack.push(lhs);
+                stack.push(rhs);
             }
+            MatchValue::Path(_)
+            | MatchValue::Bytes(_)
+            | MatchValue::ByteSet(_)
+            | MatchValue::TupleSet(_)
+            | MatchValue::Number(_)
+            | MatchValue::Read(..)
+            | MatchValue::Between(..)
+            | MatchValue::LeadingGap(_)
+            | MatchValue::TrailingGap(_)
+            | MatchValue::AncestorCount(..)
+            | MatchValue::ChildCount(..)
+            | MatchValue::Maximum(_)
+            | MatchValue::DistinctCount(_) => {}
         }
-        MatchValue::Concat(a, b) | MatchValue::Add(a, b) | MatchValue::Subtract(a, b) => {
-            if has_file_stream(a) == Flag::Raised {
-                Flag::Raised
-            } else {
-                has_file_stream(b)
-            }
-        }
-        _ => Flag::Lowered,
     }
+    Flag::Lowered
 }
 
-pub(super) fn has_win(v: &MatchValue) -> Flag {
-    if has_group_win(v) == Flag::Raised || has_file_stream(v) == Flag::Raised {
+/// Returns [`Flag::Raised`] if `value` uses any group-window or file-stream operator.
+pub(super) fn has_win(value: &MatchValue) -> Flag {
+    if has_group_win(value) == Flag::Raised || has_file_stream(value) == Flag::Raised {
         Flag::Raised
     } else {
         Flag::Lowered
     }
 }
 
-pub(super) const fn is_col(p: SyntaxProperty) -> Flag {
+/// Returns [`Flag::Raised`] if `prop` is a multi-row collection syntax property.
+pub(super) const fn is_col(prop: SyntaxProperty) -> Flag {
     if matches!(
-        p,
+        prop,
         SyntaxProperty::PatternCharacter
             | SyntaxProperty::PatternClass
             | SyntaxProperty::PatternReference
@@ -136,32 +161,30 @@ pub(super) const fn is_col(p: SyntaxProperty) -> Flag {
     }
 }
 
-pub(super) fn shape_has_no_local_tests(s: &CompiledShape) -> Flag {
-    let empty = s.field_index_tests.is_empty()
-        && s.tags.is_empty()
-        && matches!(s.op_spellings, OpSpellingFilter::Any)
-        && s.exclude_op_spellings.is_empty()
-        && s.source_one_of.is_empty()
-        && s.exclude_source_one_of.is_empty()
-        && s.line_head == Flag::Lowered
-        && matches!(s.line_exact, LineExact::Any)
-        && s.matches.is_empty()
-        && s.excludes.is_empty()
-        && s.fact_tests.is_empty()
-        && s.fact_or_tests.is_empty()
-        && s.join_tests.is_empty();
+/// Returns [`Flag::Raised`] if `shape` carries no local value, regex, fact, or join tests.
+pub(super) fn shape_has_no_local_tests(shape: &CompiledShape) -> Flag {
+    let empty = shape.field_index_tests.is_empty()
+        && shape.tags.is_empty()
+        && matches!(shape.op_spellings, OpSpellingFilter::Any)
+        && shape.exclude_op_spellings.is_empty()
+        && shape.source_one_of.is_empty()
+        && shape.exclude_source_one_of.is_empty()
+        && shape.line_head == Flag::Lowered
+        && matches!(shape.line_exact, LineExact::Any)
+        && shape.matches.is_empty()
+        && shape.excludes.is_empty()
+        && shape.fact_tests.is_empty()
+        && shape.fact_or_tests.is_empty()
+        && shape.join_tests.is_empty();
     if empty { Flag::Raised } else { Flag::Lowered }
 }
 
+/// Lowers an edge key, origin, and cache scope into a VM sibling-key execution mode.
 pub(super) const fn resolve_sib_key(
     key: EdgeKey,
     origin: KeyOrigin,
-    cacheable: CacheMode,
+    cacheable: AncScope,
 ) -> SibKeyMode {
-    let c = match cacheable {
-        CacheMode::Cacheable => AncScope::Track,
-        CacheMode::Uncached => AncScope::None,
-    };
     match (key, origin) {
         (EdgeKey::Unkeyed, _) => SibKeyMode::Unkeyed,
         (
@@ -175,7 +198,7 @@ pub(super) const fn resolve_sib_key(
             sibling,
             owner,
             property,
-            cacheable: c,
+            cacheable,
         },
         (
             EdgeKey::Equal {
@@ -188,150 +211,187 @@ pub(super) const fn resolve_sib_key(
             sibling,
             owner,
             property,
-            cacheable: c,
+            cacheable,
         },
     }
 }
 
-pub(super) fn val_uses_field_index(v: &MatchValue) -> Flag {
-    match v {
-        MatchValue::Read(_, MatchProperty::FieldIndex) => Flag::Raised,
-        MatchValue::Maximum(Series::Value(i)) | MatchValue::DistinctCount(Series::Value(i)) => {
-            val_uses_field_index(i)
-        }
-        MatchValue::StripPrefix(i, _)
-        | MatchValue::StripSuffix(i, _)
-        | MatchValue::Lower(i)
-        | MatchValue::NaturalKey(i)
-        | MatchValue::CharLen(i)
-        | MatchValue::CountMatches(i, _)
-        | MatchValue::DistinctMatches(i, _)
-        | MatchValue::FirstInFile(i)
-        | MatchValue::PrevInFile(i)
-        | MatchValue::PriorCountInFile(i)
-        | MatchValue::CountInFile(i) => val_uses_field_index(i),
-        MatchValue::Tuple(items) => {
-            if items
-                .iter()
-                .any(|it| val_uses_field_index(it) == Flag::Raised)
-            {
-                Flag::Raised
-            } else {
-                Flag::Lowered
+/// Returns [`Flag::Raised`] if `value` reads `MatchProperty::FieldIndex`.
+pub(super) fn val_uses_field_index(value: &MatchValue) -> Flag {
+    let mut stack = vec![value];
+    while let Some(cur) = stack.pop() {
+        match cur {
+            MatchValue::Read(_, MatchProperty::FieldIndex) => return Flag::Raised,
+            MatchValue::Maximum(Series::Value(inner))
+            | MatchValue::DistinctCount(Series::Value(inner))
+            | MatchValue::StripPrefix(inner, _)
+            | MatchValue::StripSuffix(inner, _)
+            | MatchValue::Lower(inner)
+            | MatchValue::NaturalKey(inner)
+            | MatchValue::CharLen(inner)
+            | MatchValue::CountMatches(inner, _)
+            | MatchValue::DistinctMatches(inner, _)
+            | MatchValue::FirstInFile(inner)
+            | MatchValue::PrevInFile(inner)
+            | MatchValue::PriorCountInFile(inner)
+            | MatchValue::CountInFile(inner) => stack.push(inner),
+            MatchValue::Tuple(items) => stack.extend(items.iter()),
+            MatchValue::Concat(lhs, rhs)
+            | MatchValue::Add(lhs, rhs)
+            | MatchValue::Subtract(lhs, rhs) => {
+                stack.push(lhs);
+                stack.push(rhs);
             }
-        }
-        MatchValue::Concat(a, b) | MatchValue::Add(a, b) | MatchValue::Subtract(a, b) => {
-            if val_uses_field_index(a) == Flag::Raised {
-                Flag::Raised
-            } else {
-                val_uses_field_index(b)
-            }
-        }
-        _ => Flag::Lowered,
-    }
-}
-
-fn val_is_file_only(v: &MatchValue) -> Flag {
-    let leaf_ok = matches!(
-        v,
-        MatchValue::Bytes(_)
+            MatchValue::Path(_)
+            | MatchValue::Bytes(_)
             | MatchValue::ByteSet(_)
-            | MatchValue::Tuple(..)
             | MatchValue::TupleSet(_)
             | MatchValue::Number(_)
-            | MatchValue::Read(
-                _,
-                MatchProperty::File
-                    | MatchProperty::FileExecutable
-                    | MatchProperty::FileModule
-                    | MatchProperty::FileReadable,
-            )
-            | MatchValue::StripPrefix(..)
-            | MatchValue::StripSuffix(..)
-            | MatchValue::Lower(..)
-            | MatchValue::NaturalKey(..)
-            | MatchValue::Concat(..)
-            | MatchValue::CharLen(..)
-            | MatchValue::CountMatches(..)
-            | MatchValue::DistinctMatches(..)
-            | MatchValue::Add(..)
-            | MatchValue::Subtract(..)
-    );
-    if !leaf_ok {
-        return Flag::Lowered;
-    }
-    match v {
-        MatchValue::StripPrefix(i, _)
-        | MatchValue::StripSuffix(i, _)
-        | MatchValue::Lower(i)
-        | MatchValue::NaturalKey(i)
-        | MatchValue::CharLen(i)
-        | MatchValue::CountMatches(i, _)
-        | MatchValue::DistinctMatches(i, _) => val_is_file_only(i),
-        MatchValue::Tuple(items) => {
-            if items.iter().all(|it| val_is_file_only(it) == Flag::Raised) {
-                Flag::Raised
-            } else {
-                Flag::Lowered
-            }
+            | MatchValue::Read(..)
+            | MatchValue::Between(..)
+            | MatchValue::LeadingGap(_)
+            | MatchValue::TrailingGap(_)
+            | MatchValue::AncestorCount(..)
+            | MatchValue::ChildCount(..)
+            | MatchValue::Maximum(_)
+            | MatchValue::DistinctCount(_) => {}
         }
-        MatchValue::Concat(a, b) | MatchValue::Add(a, b) | MatchValue::Subtract(a, b) => {
-            if val_is_file_only(a) == Flag::Raised {
-                val_is_file_only(b)
-            } else {
-                Flag::Lowered
-            }
-        }
-        _ => Flag::Raised,
     }
+    Flag::Lowered
 }
 
-pub(super) fn is_file_only(c: &MatchCondition) -> Flag {
-    if val_is_file_only(&c.left) == Flag::Raised && val_is_file_only(&c.right) == Flag::Raised {
+/// Returns [`Flag::Raised`] if `value` depends solely on constants and file-level metadata.
+fn val_is_file_only(value: &MatchValue) -> Flag {
+    let mut stack = vec![value];
+    while let Some(cur) = stack.pop() {
+        let leaf_ok = matches!(
+            cur,
+            MatchValue::Bytes(_)
+                | MatchValue::ByteSet(_)
+                | MatchValue::Tuple(..)
+                | MatchValue::TupleSet(_)
+                | MatchValue::Number(_)
+                | MatchValue::Read(
+                    _,
+                    MatchProperty::File
+                        | MatchProperty::FileExecutable
+                        | MatchProperty::FileModule
+                        | MatchProperty::FileReadable,
+                )
+                | MatchValue::StripPrefix(..)
+                | MatchValue::StripSuffix(..)
+                | MatchValue::Lower(..)
+                | MatchValue::NaturalKey(..)
+                | MatchValue::Concat(..)
+                | MatchValue::CharLen(..)
+                | MatchValue::CountMatches(..)
+                | MatchValue::DistinctMatches(..)
+                | MatchValue::Add(..)
+                | MatchValue::Subtract(..)
+        );
+        if !leaf_ok {
+            return Flag::Lowered;
+        }
+        match cur {
+            MatchValue::StripPrefix(inner, _)
+            | MatchValue::StripSuffix(inner, _)
+            | MatchValue::Lower(inner)
+            | MatchValue::NaturalKey(inner)
+            | MatchValue::CharLen(inner)
+            | MatchValue::CountMatches(inner, _)
+            | MatchValue::DistinctMatches(inner, _) => stack.push(inner),
+            MatchValue::Tuple(items) => stack.extend(items.iter()),
+            MatchValue::Concat(lhs, rhs)
+            | MatchValue::Add(lhs, rhs)
+            | MatchValue::Subtract(lhs, rhs) => {
+                stack.push(lhs);
+                stack.push(rhs);
+            }
+            MatchValue::Path(_)
+            | MatchValue::Bytes(_)
+            | MatchValue::ByteSet(_)
+            | MatchValue::TupleSet(_)
+            | MatchValue::Number(_)
+            | MatchValue::Read(..)
+            | MatchValue::Between(..)
+            | MatchValue::LeadingGap(_)
+            | MatchValue::TrailingGap(_)
+            | MatchValue::AncestorCount(..)
+            | MatchValue::ChildCount(..)
+            | MatchValue::Maximum(_)
+            | MatchValue::DistinctCount(_)
+            | MatchValue::FirstInFile(_)
+            | MatchValue::PrevInFile(_)
+            | MatchValue::PriorCountInFile(_)
+            | MatchValue::CountInFile(_) => {}
+        }
+    }
+    Flag::Raised
+}
+
+/// Returns [`Flag::Raised`] if both sides of `cond` depend only on file-level metadata.
+pub(super) fn is_file_only(cond: &MatchCondition) -> Flag {
+    if val_is_file_only(&cond.left) == Flag::Raised && val_is_file_only(&cond.right) == Flag::Raised
+    {
         Flag::Raised
     } else {
         Flag::Lowered
     }
 }
 
-pub(super) fn collect_anc_count_slots(v: &MatchValue, out: &mut Vec<Count>) {
-    match v {
-        MatchValue::AncestorCount(slot, _) => {
-            if !out.contains(slot) {
-                out.push(*slot);
+/// Collects all unique capture slots referenced by `MatchValue::AncestorCount`.
+pub(super) fn collect_anc_count_slots(value: &MatchValue, out: &mut Vec<Count>) {
+    let mut seen: BTreeSet<Count> = out.iter().copied().collect();
+    let mut stack = vec![value];
+    while let Some(cur) = stack.pop() {
+        match cur {
+            MatchValue::AncestorCount(slot, _) => {
+                if seen.insert(*slot) {
+                    out.push(*slot);
+                }
             }
-        }
-        MatchValue::Maximum(Series::Value(i)) | MatchValue::DistinctCount(Series::Value(i)) => {
-            collect_anc_count_slots(i, out);
-        }
-        MatchValue::StripPrefix(i, _)
-        | MatchValue::StripSuffix(i, _)
-        | MatchValue::Lower(i)
-        | MatchValue::NaturalKey(i)
-        | MatchValue::CharLen(i)
-        | MatchValue::CountMatches(i, _)
-        | MatchValue::DistinctMatches(i, _)
-        | MatchValue::FirstInFile(i)
-        | MatchValue::PrevInFile(i)
-        | MatchValue::PriorCountInFile(i)
-        | MatchValue::CountInFile(i) => collect_anc_count_slots(i, out),
-        MatchValue::Tuple(items) => {
-            for it in items {
-                collect_anc_count_slots(it, out);
+            MatchValue::Maximum(Series::Value(inner))
+            | MatchValue::DistinctCount(Series::Value(inner))
+            | MatchValue::StripPrefix(inner, _)
+            | MatchValue::StripSuffix(inner, _)
+            | MatchValue::Lower(inner)
+            | MatchValue::NaturalKey(inner)
+            | MatchValue::CharLen(inner)
+            | MatchValue::CountMatches(inner, _)
+            | MatchValue::DistinctMatches(inner, _)
+            | MatchValue::FirstInFile(inner)
+            | MatchValue::PrevInFile(inner)
+            | MatchValue::PriorCountInFile(inner)
+            | MatchValue::CountInFile(inner) => stack.push(inner),
+            MatchValue::Tuple(items) => stack.extend(items.iter().rev()),
+            MatchValue::Concat(lhs, rhs)
+            | MatchValue::Add(lhs, rhs)
+            | MatchValue::Subtract(lhs, rhs) => {
+                stack.push(rhs);
+                stack.push(lhs);
             }
+            MatchValue::Path(_)
+            | MatchValue::Bytes(_)
+            | MatchValue::ByteSet(_)
+            | MatchValue::TupleSet(_)
+            | MatchValue::Number(_)
+            | MatchValue::Read(..)
+            | MatchValue::Between(..)
+            | MatchValue::LeadingGap(_)
+            | MatchValue::TrailingGap(_)
+            | MatchValue::ChildCount(..)
+            | MatchValue::Maximum(_)
+            | MatchValue::DistinctCount(_) => {}
         }
-        MatchValue::Concat(a, b) | MatchValue::Add(a, b) | MatchValue::Subtract(a, b) => {
-            collect_anc_count_slots(a, out);
-            collect_anc_count_slots(b, out);
-        }
-        _ => {}
     }
 }
 
+/// Returns [`Flag::Raised`] if `shape` or any nested edge navigates upward or along siblings.
 pub(super) fn shape_needs_ancestors(shape: &CompiledShape) -> Flag {
-    if shape.edges.iter().any(|e| {
-        matches!(
-            e.navigation,
+    let mut stack: Vec<&CompiledEdge> = shape.edges.iter().collect();
+    while let Some(edge) = stack.pop() {
+        if matches!(
+            edge.navigation,
             Navigation::Parent
                 | Navigation::Nearest
                 | Navigation::Ancestor
@@ -341,26 +401,39 @@ pub(super) fn shape_needs_ancestors(shape: &CompiledShape) -> Flag {
                 | Navigation::Prior
                 | Navigation::Next
                 | Navigation::Leading
-        ) || shape_needs_ancestors(&e.target) == Flag::Raised
-    }) {
-        Flag::Raised
-    } else {
-        Flag::Lowered
+        ) {
+            return Flag::Raised;
+        }
+        stack.extend(edge.target.edges.iter());
     }
+    Flag::Lowered
 }
 
-pub(super) const fn flip_comparison(c: Comparison) -> Comparison {
-    match c {
+/// Flips an ordering comparison when swapping its left and right operands.
+pub(super) const fn flip_comparison(cmp: Comparison) -> Comparison {
+    match cmp {
         Comparison::Less => Comparison::Greater,
         Comparison::AtMost => Comparison::AtLeast,
         Comparison::Greater => Comparison::Less,
         Comparison::AtLeast => Comparison::AtMost,
-        other => other,
+        other @ (Comparison::Equal
+        | Comparison::Unequal
+        | Comparison::Matches
+        | Comparison::Excludes
+        | Comparison::In
+        | Comparison::NotIn
+        | Comparison::StartsWith
+        | Comparison::NotStartsWith
+        | Comparison::EndsWith
+        | Comparison::NotEndsWith
+        | Comparison::Glob
+        | Comparison::NotGlob) => other,
     }
 }
 
-pub(super) fn shape_binds_slot(s: &CompiledShape, slot: Count) -> Flag {
-    let matches = s.capture
+/// Returns [`Flag::Raised`] if `shape` directly captures `slot`.
+pub(super) fn shape_binds_slot(shape: &CompiledShape, slot: Count) -> Flag {
+    let matches = shape.capture
         == if slot == Count(0) {
             CaptureMode::Project
         } else {
@@ -369,62 +442,80 @@ pub(super) fn shape_binds_slot(s: &CompiledShape, slot: Count) -> Flag {
     if matches { Flag::Raised } else { Flag::Lowered }
 }
 
-fn count_slot_bindings(
-    s: &CompiledShape,
-    slot: Count,
-    exists_only: Flag,
-    total: &mut Count,
-    ok: &mut Flag,
-) {
-    if shape_binds_slot(s, slot) == Flag::Raised {
-        total.0 += 1;
-        if exists_only == Flag::Lowered {
-            *ok = Flag::Lowered;
+/// Tracks whether every edge along a traversal path is `Seal::Exists`.
+#[derive(Clone, Copy)]
+enum ExistsPathKind {
+    /// Every edge from the root to this shape has `Seal::Exists`.
+    ExistsOnly,
+    /// At least one edge along the path has a non-`Exists` seal.
+    NonExists,
+}
+
+/// Returns [`Flag::Raised`] if `slot` is bound exactly once in `root` and only along `Exists` edges.
+fn has_unique_exists_slot(root: &CompiledShape, slot: Count) -> Flag {
+    let mut total = Count(0);
+    let mut all_exists = Flag::Raised;
+    let mut stack = vec![(root, ExistsPathKind::ExistsOnly)];
+    while let Some((shape, path_kind)) = stack.pop() {
+        if shape_binds_slot(shape, slot) == Flag::Raised {
+            total.0 += 1;
+            if matches!(path_kind, ExistsPathKind::NonExists) {
+                all_exists = Flag::Lowered;
+            }
         }
+        stack.extend(shape.edges.iter().map(|edge| {
+            let child_kind = match (path_kind, edge.seal) {
+                (ExistsPathKind::ExistsOnly, Seal::Exists) => ExistsPathKind::ExistsOnly,
+                _ => ExistsPathKind::NonExists,
+            };
+            (&edge.target, child_kind)
+        }));
     }
-    for e in &s.edges {
-        let child_exists = if exists_only == Flag::Raised && e.seal == Seal::Exists {
-            Flag::Raised
-        } else {
-            Flag::Lowered
-        };
-        count_slot_bindings(&e.target, slot, child_exists, total, ok);
+    if total.0 == 1 && all_exists == Flag::Raised {
+        Flag::Raised
+    } else {
+        Flag::Lowered
     }
 }
 
-fn find_exists_slot_mut(s: &mut CompiledShape, slot: Count) -> ShapeSlotMut<'_> {
-    if shape_binds_slot(s, slot) == Flag::Raised {
-        return ShapeSlotMut::Found(s);
-    }
-    for e in &mut s.edges {
-        if e.seal == Seal::Exists
-            && let ShapeSlotMut::Found(hit) = find_exists_slot_mut(&mut e.target, slot)
-        {
-            return ShapeSlotMut::Found(hit);
+/// Finds a mutable reference to the shape binding `slot` along pure `Exists` edges.
+fn find_exists_slot_mut(root: &mut CompiledShape, slot: Count) -> ShapeSlotMut<'_> {
+    let mut stack = vec![root];
+    while let Some(shape) = stack.pop() {
+        if shape_binds_slot(shape, slot) == Flag::Raised {
+            return ShapeSlotMut::Found(shape);
         }
+        stack.extend(
+            shape
+                .edges
+                .iter_mut()
+                .rev()
+                .filter(|edge| edge.seal == Seal::Exists)
+                .map(|edge| &mut edge.target),
+        );
     }
     ShapeSlotMut::Absent
 }
 
+/// Returns a mutable reference to `slot`'s shape if it is bound exactly once along `Exists` edges.
 pub(super) fn unique_exists_slot_mut(root: &mut CompiledShape, slot: Count) -> ShapeSlotMut<'_> {
-    let mut total = Count(0);
-    let mut ok = Flag::Raised;
-    count_slot_bindings(root, slot, Flag::Raised, &mut total, &mut ok);
-    if total.0 == 1 && ok == Flag::Raised {
+    if has_unique_exists_slot(root, slot) == Flag::Raised {
         find_exists_slot_mut(root, slot)
     } else {
         ShapeSlotMut::Absent
     }
 }
 
+/// Appends `item` onto a boxed slice in place.
 pub(super) fn push_boxed<T>(slot: &mut Box<[T]>, item: T) {
-    let mut v = mem::take(slot).into_vec();
-    v.push(item);
-    *slot = v.into_boxed_slice();
+    let mut items = mem::take(slot).into_vec();
+    items.push(item);
+    *slot = items.into_boxed_slice();
 }
 
-pub(super) const fn byte_rarity(b: CompilerByte) -> RarityScore {
-    RarityScore(match b.0 {
+/// Returns a heuristic rarity score for `byte` used to prioritize screening needles.
+pub(super) const fn byte_rarity(byte: CompilerByte) -> RarityScore {
+    RarityScore(match byte.0 {
         0 => 0,
         b' ' | b'\t' | b'\n' | b'\r' => 1,
         b'e' | b't' | b'a' | b'o' | b'i' | b'n' | b's' | b'r' => 2,
@@ -438,47 +529,63 @@ pub(super) const fn byte_rarity(b: CompilerByte) -> RarityScore {
     })
 }
 
-fn needle_score(n: &RequiredNeedle) -> NeedleScore {
+/// Computes the selection score for a required byte needle disjunction.
+fn needle_score(needle: &RequiredNeedle) -> NeedleScore {
     let rarity = |bytes: ByteSliceRef<'_>| {
         bytes
             .0
             .iter()
             .copied()
-            .map(|b| byte_rarity(CompilerByte(b)))
+            .map(|byte| byte_rarity(CompilerByte(byte)))
             .max()
             .unwrap_or(RarityScore(0))
     };
-    let RequiredNeedle::AnyOf(g) = n;
+    let RequiredNeedle::AnyOf(group) = needle;
     NeedleScore {
-        single: Count(if g.len() == 1 { 2 } else { 1 }),
-        min_len: Count(g.iter().map(|i| i.as_ref().len()).min().unwrap_or(0)),
-        min_rarity: g
+        single: Count(if group.len() == 1 { 2 } else { 1 }),
+        min_len: Count(
+            group
+                .iter()
+                .map(|item| item.as_ref().len())
+                .min()
+                .unwrap_or(0),
+        ),
+        min_rarity: group
             .iter()
-            .map(|i| rarity(ByteSliceRef(i.as_ref())))
+            .map(|item| rarity(ByteSliceRef(item.as_ref())))
             .min()
             .unwrap_or(RarityScore(0)),
-        inv_count: Count(usize::MAX - g.len()),
+        inv_count: Count(usize::MAX - group.len()),
     }
 }
 
-fn needle_subsumed_by(sub: &RequiredNeedle, sup: &RequiredNeedle) -> Flag {
-    let (RequiredNeedle::AnyOf(subs), RequiredNeedle::AnyOf(sups)) = (sub, sup);
-    if sups.iter().all(|b| {
-        let bb = b.as_ref();
-        subs.iter().any(|a| {
-            let ab = a.as_ref();
-            !ab.is_empty() && ab.len() <= bb.len() && bb.windows(ab.len()).any(|w| w == ab)
-        })
-    }) {
-        Flag::Raised
-    } else {
-        Flag::Lowered
+/// Returns [`Flag::Raised`] if every match of `wider` already implies a match of `narrower`.
+fn needle_subsumed_by(narrower: &RequiredNeedle, wider: &RequiredNeedle) -> Flag {
+    let (RequiredNeedle::AnyOf(narrow_alts), RequiredNeedle::AnyOf(wide_alts)) = (narrower, wider);
+    for wide_item in wide_alts {
+        let wide_bytes = wide_item.as_ref();
+        let mut covered = Flag::Lowered;
+        for narrow_item in narrow_alts {
+            let narrow_bytes = narrow_item.as_ref();
+            if !narrow_bytes.is_empty()
+                && narrow_bytes.len() <= wide_bytes.len()
+                && memchr::memmem::find(wide_bytes, narrow_bytes).is_some()
+            {
+                covered = Flag::Raised;
+                break;
+            }
+        }
+        if covered == Flag::Lowered {
+            return Flag::Lowered;
+        }
     }
+    Flag::Raised
 }
 
+/// Inserts `cand` into `list`, pruning subsumed entries and keeping the top `MAX_NEEDLES`.
 pub(super) fn add_needle(list: &mut Vec<RequiredNeedle>, cand: RequiredNeedle) {
-    let RequiredNeedle::AnyOf(ref g) = cand;
-    if g.is_empty() {
+    let RequiredNeedle::AnyOf(group) = &cand;
+    if group.is_empty() {
         return;
     }
     if list
@@ -488,9 +595,12 @@ pub(super) fn add_needle(list: &mut Vec<RequiredNeedle>, cand: RequiredNeedle) {
         return;
     }
     list.retain(|existing| needle_subsumed_by(existing, &cand) == Flag::Lowered);
-    list.push(cand);
-    list.sort_by(|a, b| needle_score(b).cmp(&needle_score(a)));
-    if list.len() > MAX_NEEDLES {
-        list.truncate(MAX_NEEDLES);
+    let cand_score = needle_score(&cand);
+    let insert_at = list.partition_point(|existing| needle_score(existing) >= cand_score);
+    if insert_at < MAX_NEEDLES {
+        list.insert(insert_at, cand);
+        if list.len() > MAX_NEEDLES {
+            list.truncate(MAX_NEEDLES);
+        }
     }
 }

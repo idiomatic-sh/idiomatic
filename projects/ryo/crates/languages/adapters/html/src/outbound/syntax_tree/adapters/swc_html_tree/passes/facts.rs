@@ -3,10 +3,51 @@
 use super::super::constants::{DECIMAL_RADIX, HTML_WHITESPACE};
 use super::super::schemas;
 use super::super::types::{FactMiss, HtmlInner, HtmlNode, HtmlNumberForm, SourceText};
+use crate::domain::fields::types::Field;
 use core::fmt::Write as _;
 use ryo_language::walk::concepts::syntax_stream::schema::{ExpressionKey, SyntaxValue};
-use ryo_language::{ByteSpan, Offset, SyntaxProperty};
+use ryo_language::walk::concepts::syntax_tree_provider::interface::{
+    MultiValuedFields, ProviderCapabilities, RawNameNormalization, SyntaxPropertyMask,
+};
+use ryo_language::{ByteSpan, FieldCode, Offset, SyntaxProperty};
 use swc_html_ast::{Attribute, Text};
+
+/// Immutable capability contract for the HTML5 `swc_html_parser` adapter.
+pub(in super::super) fn capabilities() -> ProviderCapabilities {
+    let supported_properties = SyntaxPropertyMask::ALL
+        .without(SyntaxProperty::ExpressionPure)
+        .without(SyntaxProperty::NumericSuffix)
+        .without(SyntaxProperty::NumericExact)
+        .without(SyntaxProperty::RangeStart)
+        .without(SyntaxProperty::RangeEnd)
+        .without(SyntaxProperty::DecorationTarget)
+        .without(SyntaxProperty::DecorationArguments)
+        .without(SyntaxProperty::DecorationItem)
+        .without(SyntaxProperty::BindingKind)
+        .without(SyntaxProperty::BindingDepth)
+        .without(SyntaxProperty::BindingValueReads)
+        .without(SyntaxProperty::BindingDeclaration)
+        .without(SyntaxProperty::BindingTarget)
+        .without(SyntaxProperty::ScopeId)
+        .without(SyntaxProperty::FlowReachable)
+        .without(SyntaxProperty::FlowImplicitReturn)
+        .without(SyntaxProperty::FlowPath)
+        .without(SyntaxProperty::PatternStatus)
+        .without(SyntaxProperty::PatternFlags)
+        .without(SyntaxProperty::PatternCharacter)
+        .without(SyntaxProperty::PatternClass)
+        .without(SyntaxProperty::PatternSequence)
+        .without(SyntaxProperty::PatternIssue)
+        .without(SyntaxProperty::PatternReference);
+    let mut multi_valued_fields = MultiValuedFields::EMPTY;
+    multi_valued_fields.insert(FieldCode::from(Field::Attribute));
+    ProviderCapabilities {
+        supported_properties,
+        token_properties: [SyntaxProperty::StaticName].into_iter().collect(),
+        static_name_raw_bytes: RawNameNormalization::Normalized,
+        multi_valued_fields,
+    }
+}
 
 /// Resolve node-local HTML5 syntax facts directly from an `HtmlNode`.
 pub(in super::super) fn node_local_fact(
@@ -59,19 +100,48 @@ pub(in super::super) fn node_local_fact(
     }
 }
 
-/// Canonical HTML5 local name or document mode.
-fn static_name(node: HtmlNode<'_>) -> Result<SyntaxValue, FactMiss> {
+/// Borrow canonical HTML5 `StaticName` UTF-8 bytes without heap allocation.
+#[inline]
+pub(in super::super) fn static_name_str(node: HtmlNode<'_>) -> Result<&str, FactMiss> {
     match node.inner {
-        HtmlInner::Document(doc) => Ok(SyntaxValue::Text(doc.mode.as_str().into())),
-        HtmlInner::DocumentType(doctype) => Ok(SyntaxValue::Text(
-            doctype.name.as_deref().unwrap_or_default().into(),
-        )),
-        HtmlInner::Element(elem) => Ok(SyntaxValue::Text(elem.tag_name.as_ref().into())),
-        HtmlInner::Attribute(attr) => Ok(SyntaxValue::Text(attr.name.as_ref().into())),
+        HtmlInner::Document(doc) => Ok(doc.mode.as_str()),
+        HtmlInner::DocumentType(doctype) => Ok(doctype.name.as_deref().unwrap_or_default()),
+        HtmlInner::Element(elem) => Ok(elem.tag_name.as_ref()),
+        HtmlInner::Attribute(attr) => Ok(attr.name.as_ref()),
         HtmlInner::Text(_) | HtmlInner::Comment(_) | HtmlInner::DocumentFragment(_) => {
             Err(FactMiss::Inapplicable)
         }
     }
+}
+
+/// Borrow `StringDecoded` UTF-8 bytes for HTML attributes, text, comments, and doctypes without allocation.
+#[inline]
+pub(in super::super) fn string_decoded_str<'a>(
+    node: HtmlNode<'a>,
+    source: SourceText<'a>,
+    bom: Offset,
+) -> Result<&'a str, FactMiss> {
+    match node.inner {
+        HtmlInner::Attribute(attr) => attr.value.as_deref().ok_or(FactMiss::Inapplicable),
+        HtmlInner::Text(text) => Ok(text.data.as_ref()),
+        HtmlInner::Comment(comment) => Ok(comment.data.as_ref()),
+        HtmlInner::DocumentType(doctype) => {
+            if let Some(raw) = doctype.raw.as_deref() {
+                Ok(raw)
+            } else {
+                let span = schemas::span_to_byte_span(doctype.span, bom);
+                Ok(slice_source(source, bom, span))
+            }
+        }
+        HtmlInner::Document(_) | HtmlInner::Element(_) | HtmlInner::DocumentFragment(_) => {
+            Err(FactMiss::Inapplicable)
+        }
+    }
+}
+
+/// Canonical HTML5 local name or document mode.
+fn static_name(node: HtmlNode<'_>) -> Result<SyntaxValue, FactMiss> {
+    static_name_str(node).map(|text| SyntaxValue::Text(text.into()))
 }
 
 /// Namespace-qualified HTML/SVG/MathML element name, prefixed attribute name, or doctype public ID.

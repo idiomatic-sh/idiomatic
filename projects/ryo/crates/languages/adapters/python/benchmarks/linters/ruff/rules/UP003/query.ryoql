@@ -1,12 +1,8 @@
-match arg: constant {
-    not exists before _,
-    not exists after _,
-    parent element "call-arguments" {
-        parent c: call {
-            func: f: name | attribute,
-            not exists contains outside(call) keyword
-        }
+match c: call {
+    func: f: name | attribute,
+    has element "call-arguments" {
+        count(has _) = 1,
+        first has arg: constant where arg.text not in ["None", "..."]
     }
-} where f.qualified_name = "builtins.type"
-  and arg.text not in ["None", "..."];
+} where f.qualified_name = "builtins.type";
 emit c suppress comments("UP003") from "python/ruff/noqa-directives";

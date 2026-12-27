@@ -9,7 +9,7 @@ use crate::domain::nodes::types::Node;
 use crate::domain::tokens::types::Token;
 use ryo_language::author::types::FixedNames;
 use ryo_language::connection::concepts::vocabulary::types::WalkVocabulary;
-use ryo_language::{GrammarClosure, Instruments, NameText};
+use ryo_language::{GrammarClosure, Instruments, NameText, PointName};
 use strum::IntoEnumIterator as _;
 
 ryo_language::kinds!(@names pub, types);
@@ -39,20 +39,21 @@ where
     F: FieldsServicePort,
 {
     fn vocabulary(&self) -> WalkVocabulary {
-        WalkVocabulary {
-            grammar: grammar(),
-            roots: vec![<&str>::from(Node::Document).into()],
-            node_kinds: usize::from(ryo_language::kinds!(@count Node)).into(),
-            kinds: kind_names(&self.instruments),
-            fields: self.fields.names(),
-            fixed: FixedNames(
-                TOML_FIXED_NAMES
-                    .iter()
-                    .copied()
-                    .map(NameText::from)
-                    .collect(),
-            ),
-        }
+        self.instruments
+            .measure_leaf(PointName::from(module_path!()), || WalkVocabulary {
+                grammar: grammar(),
+                roots: vec![<&str>::from(Node::Document).into()],
+                node_kinds: usize::from(ryo_language::kinds!(@count Node)).into(),
+                kinds: kind_names(&self.instruments),
+                fields: self.fields.names(),
+                fixed: FixedNames(
+                    TOML_FIXED_NAMES
+                        .iter()
+                        .copied()
+                        .map(NameText::from)
+                        .collect(),
+                ),
+            })
     }
 }
 
@@ -60,8 +61,16 @@ where
 fn closure(root: u16, children: &[u16], descendants: &[u16], lexical: &[u16]) -> GrammarClosure {
     GrammarClosure {
         root,
-        children: children.iter().copied().chain(lexical.iter().copied()).collect(),
-        descendants: descendants.iter().copied().chain(lexical.iter().copied()).collect(),
+        children: children
+            .iter()
+            .copied()
+            .chain(lexical.iter().copied())
+            .collect(),
+        descendants: descendants
+            .iter()
+            .copied()
+            .chain(lexical.iter().copied())
+            .collect(),
     }
 }
 
@@ -111,7 +120,12 @@ fn grammar() -> Vec<GrammarClosure> {
     rows.push(closure(code(Node::Key), &key_kids, &key_kids, &lexical));
     rows.push(closure(code(Node::Array), &values, &inner_desc, &lexical));
     let pair_only = [code(Node::Pair)];
-    rows.push(closure(code(Node::InlineTable), &pair_only, &inner_desc, &lexical));
+    rows.push(closure(
+        code(Node::InlineTable),
+        &pair_only,
+        &inner_desc,
+        &lexical,
+    ));
     let pair_kids: Vec<u16> = core::iter::once(code(Node::Key))
         .chain(values.iter().copied())
         .collect();
@@ -121,6 +135,11 @@ fn grammar() -> Vec<GrammarClosure> {
         rows.push(closure(code(section), &table_kids, &inner_desc, &lexical));
     }
     let doc_kids = [code(Node::Table), code(Node::ArrayTable), code(Node::Pair)];
-    rows.push(closure(code(Node::Document), &doc_kids, &doc_desc, &lexical));
+    rows.push(closure(
+        code(Node::Document),
+        &doc_kids,
+        &doc_desc,
+        &lexical,
+    ));
     rows
 }

@@ -1,0 +1,250 @@
+description = "Forbid runtime mode/demand/flag/toggle/switch parameters (`Flag`, `*Flag`, `bool`, `*Demand`, `*Mode`, `*Toggle`, `*Switch`, `*Enabled`, `*Disabled`), 2-variant runtime toggle enums passed to functions, and `const ...: bool` mode generics in production Rust."
+why = "Passing runtime mode/demand/flag/toggle/switch parameters (`bool`, `Flag`, `*Flag`, `*Mode`, `*Demand`, `*Toggle`, `*Switch`, `*Enabled`, `*Disabled`), 2-variant binary toggle enums (`On`/`Off`, `Enabled`/`Disabled`, `Enable`/`Disable`, `Active`/`Inactive`, `Yes`/`No`), or `const ...: bool` generics into functions and trait methods splits behavior with hidden branches, prevents dead-branch elimination, and forces adapters to carry mutually exclusive code paths. Compose distinct static trait/adapter types or expose pull-based lazy methods instead so callers pay zero branching cost for capabilities they do not use. Skips `#[cfg(test)]`/`#[test]`/`#[bench]` scopes."
+
+query = '''
+let tree = project(from="syntax-tree", columns=["id", "kind", "text", "file", "span"]);
+let idents = select id, text, file, span from tree where kind = "ident";
+
+let functions = select id from tree where kind = "fn";
+let fn-children = select e.child as id from functions as f join "syntax-child" as e on f.id = e.parent;
+let param-lists = select id from tree where kind = "param-list";
+let fn-param-lists = select c.id as id from fn-children as c join param-lists as p on c.id = p.id;
+let list-children = select e.child as id from fn-param-lists as l join "syntax-child" as e on l.id = e.parent;
+let params = select id from tree where kind = "param";
+let fn-params = select c.id as id from list-children as c join params as p on c.id = p.id;
+let param-tys = select e.child as id from fn-params as p join "syntax-child" as e on p.id = e.parent where e.field = "ty";
+
+let mode-idents = select id, text as name, file, span from idents where text = "bool" or ends_with(text, "Flag") or ends_with(text, "Demand") or ends_with(text, "Mode") or ends_with(text, "Toggle") or ends_with(text, "Switch") or ends_with(text, "Enabled") or ends_with(text, "Disabled");
+let param-mode-hits = axis(from=param-tys, relation="syntax-child", direction=descendant, domain=mode-idents);
+let bad-named-params = select r.id as id, r.name as name, r.file as file, r.span as span from param-mode-hits as h join mode-idents as r on h.related = r.id;
+
+let enums = select id, file from tree where kind = "enum";
+let names = select id from tree where kind = "name";
+let name-idents = axis(from=names, relation="syntax-child", direction=child, domain=idents);
+let name-texts = select l.id as name_id, r.text as text, r.file as file from name-idents as l join idents as r on l.related = r.id;
+
+let enum-name-nodes = axis(from=enums, relation="syntax-child", direction=child, domain=names);
+let enum-names = select n.id as enum_id, t.text as enum_name, t.file as file from enum-name-nodes as n join name-texts as t on n.related = t.name_id;
+
+let variant-lists = select id from tree where kind = "variant-list";
+let variants = select id from tree where kind = "variant";
+let enum-vlists = axis(from=enums, relation="syntax-child", direction=child, domain=variant-lists);
+let vlist-variants = axis(from=variant-lists, relation="syntax-child", direction=child, domain=variants);
+let enum-variants = select l.id as enum_id, v.related as variant_id from enum-vlists as l join vlist-variants as v on l.related = v.id;
+let enum-variant-counts = group-count(from=enum-variants, keys=[enum_id], count=n);
+let two-variant-enums = select enum_id from enum-variant-counts where n = 2;
+
+let variant-name-nodes = axis(from=variants, relation="syntax-child", direction=child, domain=names);
+let variant-names = select n.id as variant_id, t.text as vname from variant-name-nodes as n join name-texts as t on n.related = t.name_id;
+let enum-variant-names = select ev.enum_id as enum_id, vn.vname as vname from enum-variants as ev join variant-names as vn on ev.variant_id = vn.variant_id;
+
+let v-on = select enum_id from enum-variant-names where vname = "On";
+let v-off = select enum_id from enum-variant-names where vname = "Off";
+let pair-on-off = select l.enum_id as enum_id from v-on as l join v-off as r on l.enum_id = r.enum_id;
+
+let v-enabled = select enum_id from enum-variant-names where vname = "Enabled";
+let v-disabled = select enum_id from enum-variant-names where vname = "Disabled";
+let pair-enabled-disabled = select l.enum_id as enum_id from v-enabled as l join v-disabled as r on l.enum_id = r.enum_id;
+
+let v-enable = select enum_id from enum-variant-names where vname = "Enable";
+let v-disable = select enum_id from enum-variant-names where vname = "Disable";
+let pair-enable-disable = select l.enum_id as enum_id from v-enable as l join v-disable as r on l.enum_id = r.enum_id;
+
+let v-active = select enum_id from enum-variant-names where vname = "Active";
+let v-inactive = select enum_id from enum-variant-names where vname = "Inactive";
+let pair-active-inactive = select l.enum_id as enum_id from v-active as l join v-inactive as r on l.enum_id = r.enum_id;
+
+let v-yes = select enum_id from enum-variant-names where vname = "Yes";
+let v-no = select enum_id from enum-variant-names where vname = "No";
+let pair-yes-no = select l.enum_id as enum_id from v-yes as l join v-no as r on l.enum_id = r.enum_id;
+
+let toggle-0 = union(left=pair-on-off, right=pair-enabled-disabled);
+let toggle-1 = union(left=toggle-0, right=pair-enable-disable);
+let toggle-2 = union(left=toggle-1, right=pair-active-inactive);
+let toggle-all = union(left=toggle-2, right=pair-yes-no);
+let two-toggle-enums = select t.enum_id as enum_id from toggle-all as t join two-variant-enums as c on t.enum_id = c.enum_id;
+let toggle-enum-names = select n.enum_name as name, n.file as file from two-toggle-enums as t join enum-names as n on t.enum_id = n.enum_id;
+
+let param-all-ident-hits = axis(from=param-tys, relation="syntax-child", direction=descendant, domain=idents);
+let param-all-idents = select r.id as id, r.text as name, r.file as file, r.span as span from param-all-ident-hits as h join idents as r on h.related = r.id;
+let bad-toggle-enum-params = select p.id as id, p.name as name, p.file as file, p.span as span from param-all-idents as p join toggle-enum-names as e on p.file = e.file and p.name = e.name;
+
+let bad-params = union(left=bad-named-params, right=bad-toggle-enum-params);
+
+let const-params = select id from tree where kind = "const-param";
+let const-tys = select e.child as id from const-params as c join "syntax-child" as e on c.id = e.parent where e.field = "ty";
+let bool-idents = select id, text as name, file, span from idents where text = "bool";
+let const-bool-hits = axis(from=const-tys, relation="syntax-child", direction=descendant, domain=bool-idents);
+let bad-consts = select r.id as id, r.name as name, r.file as file, r.span as span from const-bool-hits as h join bool-idents as r on h.related = r.id;
+
+let candidates = union(left=bad-params, right=bad-consts);
+
+let cfg-metas = select id from tree where kind = "cfg-meta";
+let attributes = select l.id as id, r.parent as attribute from cfg-metas as l join "syntax-child" as r on l.id = r.child;
+let metas = select l.id as id, r.parent as owner from attributes as l join "syntax-child" as r on l.attribute = r.child;
+let cfg-parts = select id, kind from tree where kind = "cfg-composite" or kind = "cfg-atom";
+let cfg-edges = select l.id as id, l.kind as kind, r.child as child from cfg-parts as l join "syntax-child" as r on l.id = r.parent;
+let cfg-terms = select l.id as id, l.kind as kind, r.text as word from cfg-edges as l join tree as r on l.child = r.id;
+let cfg-tests = select id from cfg-terms where kind = "cfg-atom" and word = "test";
+let cfg-not = select id from cfg-terms where kind = "cfg-composite" and word = "not";
+let cfg-any = select id from cfg-terms where kind = "cfg-composite" and word = "any";
+let cfg-args = select l.id as id, r.id as arg from cfg-edges as l join cfg-parts as r on l.child = r.id;
+let cfg-many = select l.id as id from cfg-args as l join cfg-args as r on l.id = r.id where l.arg != r.arg;
+let cfg-choice = select l.id as id from cfg-any as l join cfg-many as r on l.id = r.id;
+let cfg-optional = union(left=cfg-not, right=cfg-choice);
+let cfg-all = select id from cfg-terms where kind = "cfg-composite" and word = "all";
+let conjunctions = select a.arg as src, a.id as dst from cfg-args as a join cfg-all as c on a.id = c.id;
+let ancestors = closure(edges=conjunctions, source="src", destination="dst");
+let required-all = select a.dst as id from ancestors as a join cfg-tests as t on a.src = t.id;
+let required = union(left=cfg-tests, right=required-all);
+let branches = select a.id as id, a.arg as arg from cfg-args as a join cfg-choice as c on a.id = c.id;
+let optional-branches = antijoin(left=branches, right=required, left-on=["arg"], right-on=["id"]);
+let guaranteed = antijoin(left=cfg-choice, right=optional-branches, left-on=["id"], right-on=["id"]);
+let proofs = union(left=cfg-tests, right=guaranteed);
+let optional-tests = axis(from=cfg-optional, relation="syntax-child", direction=descendant, domain=proofs);
+let mandatory-tests = antijoin(left=proofs, right=optional-tests, left-on=["id"], right-on=["related"]);
+let cfg-roots = select id from metas;
+let cfg-gated = axis(from=cfg-roots, relation="syntax-child", direction=descendant, domain=mandatory-tests);
+let test-only = select l.owner as id from metas as l join cfg-gated as r on l.id = r.id;
+let test-paths = select id from "attribute-path" where glob_any(name, "{test,bench,*::test}");
+let test-meta = select e.parent as id from test-paths as p join "syntax-child" as e on p.id = e.child;
+let attrs = select e.parent as id from test-meta as m join "syntax-child" as e on m.id = e.child;
+let marked = select e.parent as id from attrs as a join "syntax-child" as e on a.id = e.child where e.field = "attrs";
+let tests = union(left=test-only, right=marked);
+let in-test = axis(from=candidates, relation="syntax-child", direction=nearest-ancestor, domain=tests);
+let found = antijoin(left=candidates, right=in-test, left-on=["id"], right-on=["id"]);
+emit found subject file key(span);
+'''
+
+[diagnostic]
+primary = "span"
+message = "Mode/demand flag `{name}` splits behavior with a runtime or const-generic toggle"
+help = "Compose distinct static trait/adapter types (for example `QuietObserver` vs `ProfiledObserver`) or expose pull-based lazy methods on the session/view instead of passing runtime `Flag`/`bool`/`*Mode`/`*Demand`/`*Toggle`/`*Switch` or 2-variant toggle enum parameters or `const ...: bool` mode generics."
+
+[given]
+include = ["**/*.rs"]
+
+[[scenarios]]
+id = "static-adapters-and-lazy-methods-pass"
+scenario = "Distinct static trait adapters, pull-based lazy methods, non-toggle domain enums, 3-variant enums, non-flag parameter names, return types, and test scopes pass."
+given.files."src/lib.rs" = '''
+pub trait TreeSession {
+    fn nodes(&self) -> &[u32];
+    fn tokens_lazy(&mut self) -> &[u32];
+    fn is_ready(&self) -> bool;
+}
+
+pub trait ExecutorServicePort {
+    fn execute(&mut self);
+    fn execute_profiled(&mut self);
+}
+
+pub enum Direction { Left, Right }
+pub enum TriState { Off, On, Auto }
+
+pub fn step(dir: Direction, tri: TriState) -> usize {
+    let _ = dir;
+    match tri {
+        TriState::Off => 0,
+        TriState::On => 1,
+        TriState::Auto => 2,
+    }
+}
+
+pub fn indexed(mode: usize, demand: u32) -> usize {
+    mode + demand as usize
+}
+
+#[cfg(test)]
+mod tests {
+    pub enum ParseMode { Fast, Full }
+    pub enum ProfileRecording { Off, On }
+    #[test]
+    fn test_helper() {
+        fn inner(_mode: ParseMode, _rec: ProfileRecording, _enabled: bool) {}
+        inner(ParseMode::Fast, ProfileRecording::Off, true);
+    }
+}
+'''
+
+[[scenarios]]
+id = "flag-and-bool-params-rejected"
+scenario = "Passing `Flag`, `*Flag`, or `bool` parameters into trait methods, impl methods, or free functions fails."
+given.files."src/service.rs" = '''
+pub enum Flag { Lowered, Raised }
+pub enum StrictFlag { Strict, Lenient }
+
+pub trait ExecutorServicePort {
+    fn execute(&mut self, diagnose: Flag);
+}
+
+pub struct Runner;
+impl Runner {
+    pub fn run(&mut self, strict: StrictFlag) {}
+}
+
+pub fn helper(verbose: bool) {}
+'''
+then.findings = [
+  { path = "src/service.rs", line = 5 },
+  { path = "src/service.rs", line = 10 },
+  { path = "src/service.rs", line = 13 },
+]
+
+[[scenarios]]
+id = "demand-mode-toggle-switch-params-rejected"
+scenario = "Passing `*Demand`, `*Mode`, `*Toggle`, `*Switch`, `*Enabled`, or `*Disabled` parameters into traits, impls, or free functions fails."
+given.files."src/adapter.rs" = '''
+pub enum TokenDemand { NodesOnly, All }
+pub enum FlowDemand { Dormant, Active }
+pub enum ParseMode { Fast, Full }
+pub enum ExecMode { Sync, Async }
+pub enum TraceToggle { Silent, Verbose }
+pub enum FeatureSwitch { Alpha, Beta }
+
+pub trait ProviderPort {
+    fn open(&mut self, tokens: TokenDemand, flow: FlowDemand);
+}
+
+pub struct Adapter;
+impl Adapter {
+    pub fn parse(&mut self, mode: &ParseMode, trace: TraceToggle) {}
+}
+
+pub fn run(exec: ExecMode, sw: FeatureSwitch) {}
+'''
+then.findings = [
+  { path = "src/adapter.rs", line = 9 },
+  { path = "src/adapter.rs", line = 9 },
+  { path = "src/adapter.rs", line = 14 },
+  { path = "src/adapter.rs", line = 14 },
+  { path = "src/adapter.rs", line = 17 },
+  { path = "src/adapter.rs", line = 17 },
+]
+
+[[scenarios]]
+id = "two-variant-toggle-enum-params-rejected"
+scenario = "Passing renamed 2-variant runtime toggle enums (`Off`/`On`, `Enabled`/`Disabled`, `Active`/`Inactive`, `Yes`/`No`) into functions fails."
+given.files."src/recording.rs" = '''
+pub enum ProfileRecording { Off, On }
+pub enum TraceCapture { Enabled, Disabled }
+
+pub fn execute(recording: ProfileRecording, capture: &TraceCapture) {}
+'''
+then.findings = [
+  { path = "src/recording.rs", line = 4 },
+  { path = "src/recording.rs", line = 4 },
+]
+
+[[scenarios]]
+id = "const-bool-generic-rejected"
+scenario = "Using a `const ...: bool` mode generic on structs or functions fails."
+given.files."src/runner.rs" = '''
+pub struct Runner<const PROFILED: bool>;
+
+pub fn dispatch<const FAST: bool>() {}
+'''
+then.findings = [
+  { path = "src/runner.rs", line = 1 },
+  { path = "src/runner.rs", line = 3 },
+]

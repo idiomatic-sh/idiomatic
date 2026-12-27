@@ -9,13 +9,176 @@ use super::super::types::{
     DecodedLookup, DecodedRange, FactMiss, NodeLink, ShapeBuffer, SqlDecodedText, SqlNode,
     SqlNodeRecord, SqlNumberForm, SqlSlice, SqlSource,
 };
+use crate::domain::fields::types::Role;
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::types::{self as syntax_types, Kind};
 use crate::domain::tokens::types::Token as SqlToken;
 use core::fmt::Write as _;
 use ryo_language::walk::concepts::syntax_stream::schema::{ExpressionKey, SyntaxValue};
 use ryo_language::walk::concepts::syntax_tree::schema::{NodeOperator, SyntaxToken};
-use ryo_language::{ByteSpan, Offset, SyntaxProperty};
+use ryo_language::walk::concepts::syntax_tree_provider::interface::{
+    MultiValuedFields, ProviderCapabilities, RawNameNormalization, SyntaxPropertyMask,
+};
+use ryo_language::{ByteSpan, FieldCode, Flag, Offset, SyntaxProperty};
+
+/// Report whether `property` is supported for lexical token facts in SQL.
+#[inline]
+pub(in super::super) const fn is_supported_token_property(property: SyntaxProperty) -> Flag {
+    match property {
+        SyntaxProperty::StaticName
+        | SyntaxProperty::StringDecoded
+        | SyntaxProperty::NumericValue
+        | SyntaxProperty::NumericRadix
+        | SyntaxProperty::NumericDigits
+        | SyntaxProperty::NumericFloat
+        | SyntaxProperty::NumericOrder => Flag::Raised,
+        SyntaxProperty::QualifiedName
+        | SyntaxProperty::StringRaw
+        | SyntaxProperty::StringEscaped
+        | SyntaxProperty::ExpressionKey
+        | SyntaxProperty::ExpressionPure
+        | SyntaxProperty::NumericSuffix
+        | SyntaxProperty::NumericExact
+        | SyntaxProperty::RangeStart
+        | SyntaxProperty::RangeEnd
+        | SyntaxProperty::DecorationTarget
+        | SyntaxProperty::DecorationArguments
+        | SyntaxProperty::DecorationItem
+        | SyntaxProperty::BindingId
+        | SyntaxProperty::BindingKind
+        | SyntaxProperty::BindingState
+        | SyntaxProperty::BindingAccess
+        | SyntaxProperty::BindingReads
+        | SyntaxProperty::BindingWrites
+        | SyntaxProperty::BindingDepth
+        | SyntaxProperty::BindingValueReads
+        | SyntaxProperty::BindingDeclaration
+        | SyntaxProperty::BindingTarget
+        | SyntaxProperty::ScopeId
+        | SyntaxProperty::FlowReachable
+        | SyntaxProperty::FlowImplicitReturn
+        | SyntaxProperty::FlowPath
+        | SyntaxProperty::PatternStatus
+        | SyntaxProperty::PatternFlags
+        | SyntaxProperty::PatternCharacter
+        | SyntaxProperty::PatternClass
+        | SyntaxProperty::PatternSequence
+        | SyntaxProperty::PatternIssue
+        | SyntaxProperty::PatternReference => Flag::Lowered,
+    }
+}
+
+/// Immutable capability contract for the SQL `sqlparser` adapter.
+pub(in super::super) fn capabilities() -> ProviderCapabilities {
+    let supported_properties = SyntaxPropertyMask::ALL
+        .without(SyntaxProperty::NumericSuffix)
+        .without(SyntaxProperty::NumericExact)
+        .without(SyntaxProperty::RangeStart)
+        .without(SyntaxProperty::RangeEnd)
+        .without(SyntaxProperty::DecorationTarget)
+        .without(SyntaxProperty::DecorationArguments)
+        .without(SyntaxProperty::DecorationItem)
+        .without(SyntaxProperty::BindingTarget)
+        .without(SyntaxProperty::FlowReachable)
+        .without(SyntaxProperty::FlowImplicitReturn)
+        .without(SyntaxProperty::FlowPath)
+        .without(SyntaxProperty::PatternStatus)
+        .without(SyntaxProperty::PatternFlags)
+        .without(SyntaxProperty::PatternCharacter)
+        .without(SyntaxProperty::PatternClass)
+        .without(SyntaxProperty::PatternSequence)
+        .without(SyntaxProperty::PatternIssue)
+        .without(SyntaxProperty::PatternReference);
+    let token_properties = [
+        SyntaxProperty::StaticName,
+        SyntaxProperty::StringDecoded,
+        SyntaxProperty::NumericValue,
+        SyntaxProperty::NumericRadix,
+        SyntaxProperty::NumericDigits,
+        SyntaxProperty::NumericFloat,
+        SyntaxProperty::NumericOrder,
+    ]
+    .into_iter()
+    .collect();
+    ProviderCapabilities {
+        supported_properties,
+        token_properties,
+        static_name_raw_bytes: RawNameNormalization::Normalized,
+        multi_valued_fields: MultiValuedFields::EMPTY.with(FieldCode::from(Role::Argument)),
+    }
+}
+
+/// Zero-copy borrowed UTF-8 lookup for direct textual SQL facts stored in `decoded_text`.
+#[inline]
+pub(in super::super) fn borrowed_text_fact<'a>(
+    node: SqlNode,
+    nodes: &[SqlNodeRecord],
+    decoded_text: SqlSlice<'a>,
+    property: SyntaxProperty,
+) -> DecodedLookup<'a> {
+    let Some(record) = nodes.get(usize::try_from(node.0).unwrap_or(usize::MAX)) else {
+        return DecodedLookup::Absent;
+    };
+    match property {
+        SyntaxProperty::StaticName => decoded_slice(record.name, decoded_text),
+        SyntaxProperty::QualifiedName => match decoded_slice(record.qualified, decoded_text) {
+            DecodedLookup::Found(text) => DecodedLookup::Found(text),
+            DecodedLookup::Absent
+                if matches!(
+                    record.kind,
+                    Node::ColumnRef | Node::TableRef | Node::Wildcard
+                ) =>
+            {
+                DecodedLookup::Found(SqlSlice(EMPTY_TEXT))
+            }
+            DecodedLookup::Absent => DecodedLookup::Absent,
+        },
+        SyntaxProperty::NumericDigits if record.kind == Node::NumberLit => {
+            decoded_slice(record.name, decoded_text)
+        }
+        SyntaxProperty::StringDecoded if record.kind == Node::StringLit => {
+            decoded_slice(record.name, decoded_text)
+        }
+        SyntaxProperty::NumericDigits
+        | SyntaxProperty::StringDecoded
+        | SyntaxProperty::ExpressionKey
+        | SyntaxProperty::ExpressionPure
+        | SyntaxProperty::NumericRadix
+        | SyntaxProperty::NumericValue
+        | SyntaxProperty::NumericSuffix
+        | SyntaxProperty::NumericFloat
+        | SyntaxProperty::NumericOrder
+        | SyntaxProperty::NumericExact
+        | SyntaxProperty::RangeStart
+        | SyntaxProperty::RangeEnd
+        | SyntaxProperty::StringRaw
+        | SyntaxProperty::StringEscaped
+        | SyntaxProperty::DecorationTarget
+        | SyntaxProperty::DecorationArguments
+        | SyntaxProperty::DecorationItem
+        | SyntaxProperty::BindingId
+        | SyntaxProperty::BindingKind
+        | SyntaxProperty::BindingState
+        | SyntaxProperty::BindingAccess
+        | SyntaxProperty::BindingReads
+        | SyntaxProperty::BindingWrites
+        | SyntaxProperty::BindingDepth
+        | SyntaxProperty::BindingValueReads
+        | SyntaxProperty::BindingDeclaration
+        | SyntaxProperty::BindingTarget
+        | SyntaxProperty::ScopeId
+        | SyntaxProperty::FlowReachable
+        | SyntaxProperty::FlowImplicitReturn
+        | SyntaxProperty::FlowPath
+        | SyntaxProperty::PatternStatus
+        | SyntaxProperty::PatternFlags
+        | SyntaxProperty::PatternCharacter
+        | SyntaxProperty::PatternClass
+        | SyntaxProperty::PatternSequence
+        | SyntaxProperty::PatternIssue
+        | SyntaxProperty::PatternReference => DecodedLookup::Absent,
+    }
+}
 
 /// Resolve a pure node-local SQL fact from `nodes` and `decoded_text`.
 pub(in super::super) fn node_local_fact(
@@ -49,9 +212,7 @@ pub(in super::super) fn node_local_fact(
         },
         SyntaxProperty::StringDecoded
         | SyntaxProperty::StringRaw
-        | SyntaxProperty::StringEscaped => {
-            string_fact(record, decoded_text, source, bom, property)
-        }
+        | SyntaxProperty::StringEscaped => string_fact(record, decoded_text, source, bom, property),
         SyntaxProperty::NumericValue
         | SyntaxProperty::NumericRadix
         | SyntaxProperty::NumericDigits
@@ -177,7 +338,11 @@ pub(in super::super) fn decoded_slice(
 }
 
 /// Extract raw source text covered by `span`.
-pub(in super::super) fn raw_slice(span: ByteSpan, source: SqlSource<'_>, bom: Offset) -> SqlSlice<'_> {
+pub(in super::super) fn raw_slice(
+    span: ByteSpan,
+    source: SqlSource<'_>,
+    bom: Offset,
+) -> SqlSlice<'_> {
     let shift = usize::try_from(u32::from(bom)).unwrap_or(0_usize);
     let low = usize::try_from(u32::from(span.start))
         .unwrap_or(0_usize)
@@ -372,7 +537,7 @@ fn expression_key(
     source: SqlSource<'_>,
     bom: Offset,
 ) -> SyntaxValue {
-    let mut buf = ShapeBuffer::default();
+    let mut buf = ShapeBuffer(String::new());
     write_canonical_node(node, nodes, decoded_text, source, bom, &mut buf);
     SyntaxValue::Expression(ExpressionKey {
         shape: buf.0.into_boxed_str(),
@@ -380,39 +545,80 @@ fn expression_key(
     })
 }
 
-/// Serialize `node` recursively into a whitespace-free canonical structural key.
+/// One pending work item for iterative canonical SQL node serialization.
+enum CanonicalStep {
+    /// Serialize a SQL AST node.
+    Node(SqlNode),
+    /// Emit a separating space before the next child.
+    Space,
+    /// Emit the closing parenthesis for a completed node.
+    CloseParen,
+}
+
+/// Push child serialization steps onto `stack` in reverse child order.
+fn push_child_steps(
+    first_child: NodeLink,
+    nodes: &[SqlNodeRecord],
+    stack: &mut Vec<CanonicalStep>,
+) {
+    let mut children = Vec::new();
+    let mut cursor = first_child;
+    while let NodeLink::Node(child) = cursor {
+        children.push(child);
+        cursor = nodes
+            .get(usize::try_from(child.0).unwrap_or(usize::MAX))
+            .map_or(NodeLink::None, |rec| rec.next_sibling);
+    }
+    stack.push(CanonicalStep::CloseParen);
+    for child in children.into_iter().rev() {
+        stack.push(CanonicalStep::Node(child));
+        stack.push(CanonicalStep::Space);
+    }
+}
+
+/// Append `text` to `out` ASCII-lowercased in place without intermediate allocation.
+fn push_ascii_lowercase(out: &mut String, text: &str) {
+    let start = out.len();
+    out.push_str(text);
+    if let Some(appended) = out.get_mut(start..) {
+        appended.make_ascii_lowercase();
+    }
+}
+
+/// Serialize `root` iteratively into a whitespace-free canonical structural key.
 fn write_canonical_node(
-    node: SqlNode,
+    root: SqlNode,
     nodes: &[SqlNodeRecord],
     decoded_text: SqlSlice<'_>,
     source: SqlSource<'_>,
     bom: Offset,
     out: &mut ShapeBuffer,
 ) {
-    let Some(record) = nodes.get(usize::try_from(node.0).unwrap_or(usize::MAX)) else {
-        return;
-    };
-    out.0.push('(');
-    out.0.push_str(<&str>::from(record.kind));
-    if let DecodedLookup::Found(name) = decoded_slice(record.name, decoded_text) {
-        out.0.push(':');
-        out.0.push_str(&name.0.to_ascii_lowercase());
+    let mut stack = vec![CanonicalStep::Node(root)];
+    while let Some(step) = stack.pop() {
+        match step {
+            CanonicalStep::Space => out.0.push(' '),
+            CanonicalStep::CloseParen => out.0.push(')'),
+            CanonicalStep::Node(node) => {
+                let Some(record) = nodes.get(usize::try_from(node.0).unwrap_or(usize::MAX)) else {
+                    continue;
+                };
+                out.0.push('(');
+                out.0.push_str(<&str>::from(record.kind));
+                if let DecodedLookup::Found(name) = decoded_slice(record.name, decoded_text) {
+                    out.0.push(':');
+                    push_ascii_lowercase(&mut out.0, name.0);
+                }
+                if let DecodedLookup::Found(qual) = decoded_slice(record.qualified, decoded_text) {
+                    out.0.push('@');
+                    push_ascii_lowercase(&mut out.0, qual.0);
+                }
+                if let NodeOperator::Present { span, .. } = record.operator {
+                    out.0.push('#');
+                    out.0.push_str(raw_slice(span, source, bom).0);
+                }
+                push_child_steps(record.first_child, nodes, &mut stack);
+            }
+        }
     }
-    if let DecodedLookup::Found(qual) = decoded_slice(record.qualified, decoded_text) {
-        out.0.push('@');
-        out.0.push_str(&qual.0.to_ascii_lowercase());
-    }
-    if let NodeOperator::Present { span, .. } = record.operator {
-        out.0.push('#');
-        out.0.push_str(raw_slice(span, source, bom).0);
-    }
-    let mut cursor = record.first_child;
-    while let NodeLink::Node(child) = cursor {
-        out.0.push(' ');
-        write_canonical_node(child, nodes, decoded_text, source, bom, out);
-        cursor = nodes
-            .get(usize::try_from(child.0).unwrap_or(usize::MAX))
-            .map_or(NodeLink::None, |rec| rec.next_sibling);
-    }
-    out.0.push(')');
 }

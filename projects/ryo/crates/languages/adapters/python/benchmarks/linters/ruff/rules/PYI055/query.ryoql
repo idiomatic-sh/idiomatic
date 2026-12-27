@@ -1,16 +1,12 @@
 match u: subscript {
     value: uv: name | attribute where uv.qualified_name in ["typing.Union", "typing_extensions.Union"],
-    contains outside(call | list | dict | set) t1: subscript { value: tv1: name | attribute where tv1.qualified_name = "builtins.type", slice: except tuple },
-    contains outside(call | list | dict | set) t2: subscript { value: tv2: name | attribute where tv2.qualified_name = "builtins.type", slice: except tuple }
-} where t1.start < t2.start
-  and t1.start > u.start and t2.start > u.start;
+    count(contains outside(call | list | dict | set) subscript { value: tv: name | attribute where tv.qualified_name = "builtins.type", slice: except tuple }) > 1
+};
 emit u suppress comments("PYI055") from "python/ruff/noqa-directives";
 
 match u: "bin-op" {
-    contains outside(call | list | dict | set) t1: subscript { value: tv1: name | attribute where tv1.qualified_name = "builtins.type", slice: except tuple },
-    contains outside(call | list | dict | set) t2: subscript { value: tv2: name | attribute where tv2.qualified_name = "builtins.type", slice: except tuple }
-} where u.op = "vbar"
-  and t1.start < t2.start;
+    count(contains outside(call | list | dict | set) subscript { value: tv: name | attribute where tv.qualified_name = "builtins.type", slice: except tuple }) > 1
+} where u.op = "vbar";
 emit u suppress comments("PYI055") from "python/ruff/noqa-directives";
 
 match u: "bin-op" | subscript {

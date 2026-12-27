@@ -6,12 +6,11 @@ use crate::outbound::syntax_tree::interface::SyntaxTreeOutboundPort;
 use ryo_language::author::types::ByteSlice;
 use ryo_language::connection::errors::WalkError;
 use ryo_language::walk::concepts::syntax_tree::interface::SyntaxTreeServicePort;
-use ryo_language::walk::concepts::syntax_tree::schema::FlowDemand;
 use ryo_language::walk::concepts::syntax_tree_provider::interface::SyntaxTreeSessionServicePort as _;
 use ryo_language::walk::concepts::tree_consumer::interface::{
     TreeConsumerServicePort, TreeWalkServicePort,
 };
-use ryo_language::{ByteSpan, NameText, SyntaxAcceptance, TokenDemand};
+use ryo_language::{ByteSpan, NameText, SyntaxAcceptance};
 
 #[derive(Default)]
 struct NoopConsumer {
@@ -60,7 +59,7 @@ where
     let mut consumer = NoopConsumer::default();
     let status = {
         let mut session = P::Session::from((adapter, &mut consumer, &mut storage));
-        session.open_tree(file, source, TokenDemand::NodesOnly, FlowDemand::Dormant)?
+        session.open_tree(file, source)?
     };
     if status == SyntaxAcceptance::Accepted {
         assert_eq!(consumer.visited, 1_usize);
@@ -108,4 +107,17 @@ fn succeeds() {
 #[test]
 fn refuses() {
     cases::run(CASES, Word::Refuses, subject);
+}
+
+#[test]
+fn capabilities_declare_verbatim_or_backslash_escaped_static_names() {
+    use ryo_language::walk::concepts::syntax_tree_provider::interface::{
+        RawNameNormalization, SyntaxTreeProviderServicePort as _,
+    };
+
+    let provider = crate::factory::new(QuietKit);
+    assert_eq!(
+        provider.capabilities().static_name_raw_bytes,
+        RawNameNormalization::VerbatimOrBackslashEscaped
+    );
 }

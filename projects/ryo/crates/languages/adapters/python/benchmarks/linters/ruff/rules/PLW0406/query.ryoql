@@ -4,17 +4,17 @@ match import {
 emit a suppress comments("PLW0406") from "python/ruff/noqa-directives";
 
 match "import-from" {
-    has fk: token "name-token" where fk.text = "from",
+    not exists has token dot,
+    not exists has token ellipsis,
     module: m: element identifier,
     names: a: alias { name: n: element identifier }
 } where a.file_module != ""
-    and count_matches(between(fk, m), "\.") = 0
     and concat(m.text, ".", n.text) = a.file_module;
 emit a suppress comments("PLW0406") from "python/ruff/noqa-directives";
 
 match "import-from" {
-    has fk: token "name-token" where fk.text = "from",
-    has ik: token "name-token" where ik.text = "import",
+    first has fk: token "name-token" where fk.text = "from",
+    first has ik: token "name-token" where ik.text = "import",
     not exists module: _,
     names: a: alias { name: n: element identifier }
 } where a.file_module != ""
@@ -23,7 +23,8 @@ match "import-from" {
 emit a suppress comments("PLW0406") from "python/ruff/noqa-directives";
 
 match "import-from" {
-    has fk: token "name-token" where fk.text = "from",
+    has token dot { prior token dot },
+    first has fk: token "name-token" where fk.text = "from",
     module: m: element identifier,
     names: a: alias { name: n: element identifier }
 } where a.file_module != ""

@@ -12,9 +12,6 @@ pub(super) const ARENA_RETAIN_NODES: usize = 4_096_usize;
 /// Retained decoded-text capacity in bytes between files in worker-local storage.
 pub(super) const ARENA_RETAIN_TEXT_BYTES: usize = 65_536_usize;
 
-/// Retained lexical-token capacity between files in worker-local storage.
-pub(super) const ARENA_RETAIN_TOKENS: usize = 4_096_usize;
-
 /// UTF-8 Byte Order Mark stripped before parsing when present.
 pub(super) const BOM: char = '\u{FEFF}';
 

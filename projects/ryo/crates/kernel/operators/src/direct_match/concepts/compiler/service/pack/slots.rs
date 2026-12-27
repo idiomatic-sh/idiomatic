@@ -1,0 +1,395 @@
+//! Slot liveness, owner-dependency analysis, inline VM tuple-check extraction, and clause sorting.
+
+use super::super::super::types::{DraftClause, KindCodeKey, PrimarySortKey, PrimaryTier};
+use super::super::classify;
+use crate::direct_match::concepts::vm_ir::ops::{VmTupleCol, VmTupleSetCheck};
+use crate::direct_match::concepts::vm_ir::schema::JoinTarget;
+use crate::direct_match::schema::internal::{CompiledPolicy, CompiledShape, CompiledTupleSet};
+use crate::direct_match::schema::{CompiledClause, CompiledCondition, CompiledOrGroup};
+use ryo_language::{Flag, SyntaxProperty};
+use ryo_plan::pattern_plan::types::{
+    CaptureMode, Comparison, EdgeKey, MatchElement, MatchExtent, MatchProperty, MatchValue,
+    PolicyScope, Series, SpanBound,
+};
+use ryo_table::table::types::Count;
+use std::collections::BTreeSet;
+use std::mem;
+
+/// Returns whether any condition or OR-group branch reads a column-dependent fact property.
+fn has_column_fact_reads(conditions: &[CompiledCondition], or_groups: &[CompiledOrGroup]) -> Flag {
+    let has_col = conditions
+        .iter()
+        .chain(
+            or_groups
+                .iter()
+                .flat_map(|group| group.0.iter().flat_map(|branch| branch.iter())),
+        )
+        .flat_map(|cond| cond.reads.iter())
+        .any(|read| classify::is_col(read.property) == Flag::Raised);
+    if has_col { Flag::Raised } else { Flag::Lowered }
+}
+
+/// Parses inline VM tuple-check column descriptors from `items` into `cols`.
+fn parse_tuple_cols(items: &[MatchValue], cols: &mut Vec<VmTupleCol>) -> Flag {
+    cols.clear();
+    if items.is_empty() {
+        return Flag::Lowered;
+    }
+    for item in items {
+        let (slot, prop, lower) = if let MatchValue::Read(read_slot, read_prop) = item {
+            (*read_slot, *read_prop, Flag::Lowered)
+        } else if let MatchValue::Lower(inner) = item {
+            let MatchValue::Read(read_slot, read_prop) = inner.as_ref() else {
+                return Flag::Lowered;
+            };
+            (*read_slot, *read_prop, Flag::Raised)
+        } else {
+            return Flag::Lowered;
+        };
+        let prop_ok = match prop {
+            MatchProperty::Text => true,
+            MatchProperty::Fact(fp) => {
+                classify::is_col(fp) == Flag::Lowered
+                    && !matches!(fp, SyntaxProperty::FlowPath | SyntaxProperty::ExpressionKey)
+            }
+            MatchProperty::File
+            | MatchProperty::FileLines
+            | MatchProperty::FileExecutable
+            | MatchProperty::FileModule
+            | MatchProperty::FileReadable
+            | MatchProperty::Op
+            | MatchProperty::FieldIndex
+            | MatchProperty::Start
+            | MatchProperty::End
+            | MatchProperty::Line
+            | MatchProperty::EndLine
+            | MatchProperty::Column => false,
+        };
+        if !prop_ok {
+            return Flag::Lowered;
+        }
+        cols.push(VmTupleCol {
+            slot,
+            property: prop,
+            lower,
+        });
+    }
+    Flag::Raised
+}
+
+/// Extracts eligible indexed tuple-set `In`/`NotIn` conditions from `clause` into inline VM checks.
+pub(super) fn extract_vm_tuple_checks(clause: &mut CompiledClause) -> Vec<VmTupleSetCheck> {
+    if clause.has_window == Flag::Raised
+        || has_column_fact_reads(&clause.conditions, &clause.or_groups) == Flag::Raised
+    {
+        return Vec::new();
+    }
+    let old = mem::take(&mut clause.conditions);
+    let mut kept = Vec::with_capacity(old.len());
+    let mut checks = Vec::new();
+    let mut cols: Vec<VmTupleCol> = Vec::new();
+    for cond in Vec::from(old) {
+        let can_push = matches!(
+            cond.condition.comparison,
+            Comparison::In | Comparison::NotIn
+        ) && matches!(cond.tuple_set, CompiledTupleSet::Indexed(_));
+        if can_push
+            && let MatchValue::Tuple(items) = &cond.condition.left
+            && parse_tuple_cols(items, &mut cols) == Flag::Raised
+            && let CompiledTupleSet::Indexed(set) = cond.tuple_set
+        {
+            checks.push(VmTupleSetCheck {
+                cols: Box::<[VmTupleCol]>::from(cols.as_slice()),
+                negated: if cond.condition.comparison == Comparison::NotIn {
+                    Flag::Raised
+                } else {
+                    Flag::Lowered
+                },
+                set: *set,
+            });
+            continue;
+        }
+        kept.push(cond);
+    }
+    clause.conditions = kept.into_boxed_slice();
+    checks
+}
+
+/// Worklist item for iterative slot collection over `MatchValue` and `Series` trees.
+enum ValueOrSeries<'a> {
+    /// Inspect a `MatchValue` node.
+    Value(&'a MatchValue),
+    /// Inspect a window `Series` node.
+    Series(&'a Series),
+}
+
+/// Iteratively collects every capture slot referenced by `root` using reusable `stack`.
+fn collect_value_slots<'a>(
+    root: &'a MatchValue,
+    stack: &mut Vec<ValueOrSeries<'a>>,
+    out: &mut BTreeSet<Count>,
+) {
+    stack.clear();
+    stack.push(ValueOrSeries::Value(root));
+    while let Some(item) = stack.pop() {
+        match item {
+            ValueOrSeries::Series(series) => match series {
+                Series::Start(slot) | Series::Column(slot, _) => out.extend([*slot]),
+                Series::Difference(lhs, rhs) | Series::PriorMax(lhs, rhs) => {
+                    stack.push(ValueOrSeries::Series(lhs));
+                    stack.push(ValueOrSeries::Series(rhs));
+                }
+                Series::Value(inner) => stack.push(ValueOrSeries::Value(inner)),
+            },
+            ValueOrSeries::Value(val) => match val {
+                MatchValue::Read(slot, _)
+                | MatchValue::LeadingGap(slot)
+                | MatchValue::TrailingGap(slot)
+                | MatchValue::AncestorCount(slot, _)
+                | MatchValue::ChildCount(slot, _) => {
+                    out.extend([*slot]);
+                }
+                MatchValue::Between(lhs, rhs) => {
+                    out.extend([*lhs, *rhs]);
+                }
+                MatchValue::Maximum(series) | MatchValue::DistinctCount(series) => {
+                    stack.push(ValueOrSeries::Series(series));
+                }
+                MatchValue::StripPrefix(inner, _)
+                | MatchValue::StripSuffix(inner, _)
+                | MatchValue::Lower(inner)
+                | MatchValue::NaturalKey(inner)
+                | MatchValue::CharLen(inner)
+                | MatchValue::CountMatches(inner, _)
+                | MatchValue::DistinctMatches(inner, _)
+                | MatchValue::FirstInFile(inner)
+                | MatchValue::PrevInFile(inner)
+                | MatchValue::PriorCountInFile(inner)
+                | MatchValue::CountInFile(inner) => {
+                    stack.push(ValueOrSeries::Value(inner));
+                }
+                MatchValue::Tuple(items) => {
+                    stack.extend(items.iter().map(ValueOrSeries::Value));
+                }
+                MatchValue::Concat(lhs, rhs)
+                | MatchValue::Add(lhs, rhs)
+                | MatchValue::Subtract(lhs, rhs) => {
+                    stack.push(ValueOrSeries::Value(lhs));
+                    stack.push(ValueOrSeries::Value(rhs));
+                }
+                MatchValue::Path(_)
+                | MatchValue::Bytes(_)
+                | MatchValue::ByteSet(_)
+                | MatchValue::TupleSet(_)
+                | MatchValue::Number(_) => {}
+            },
+        }
+    }
+}
+
+/// Iteratively collects all capture slots bound inside `root` (for window row multiplicity).
+fn collect_all_bound_slots(root: &CompiledShape, out: &mut BTreeSet<Count>) {
+    let mut stack = vec![root];
+    while let Some(shape) = stack.pop() {
+        match shape.capture {
+            CaptureMode::Project => out.extend([Count(0)]),
+            CaptureMode::Operand(slot) => out.extend([slot]),
+            CaptureMode::Local => {}
+        }
+        stack.extend(shape.edges.iter().map(|edge| &edge.target));
+    }
+}
+
+/// Collects local join-operand and keyed-edge owner slots attached directly to `shape`.
+fn collect_shape_local_external_refs(shape: &CompiledShape, out: &mut BTreeSet<Count>) {
+    for jt in &shape.join_tests {
+        if let JoinTarget::Slot(slot) = jt.other {
+            out.extend([slot]);
+        }
+    }
+    for edge in &shape.edges {
+        if let EdgeKey::Equal { owner, .. } = edge.key {
+            out.extend([owner]);
+        }
+    }
+}
+
+/// Iteratively collects every slot referenced as a cross-edge join operand or keyed edge owner.
+fn collect_shape_external_slot_refs(root: &CompiledShape, out: &mut BTreeSet<Count>) {
+    let mut stack = vec![root];
+    while let Some(shape) = stack.pop() {
+        collect_shape_local_external_refs(shape, out);
+        stack.extend(shape.edges.iter().map(|edge| &edge.target));
+    }
+}
+
+/// Computes all capture slots read outside their binding edge so non-exported `Exists` edges
+/// lower to short-circuiting `AxisExec::ProbeExists` instead of streaming every witness.
+pub(super) fn compute_live_export_slots(
+    clause: &CompiledClause,
+    root: &CompiledShape,
+    extra_exported: &[Count],
+) -> BTreeSet<Count> {
+    let mut live = BTreeSet::new();
+    live.extend([Count(0)]);
+    live.extend(extra_exported.iter().copied());
+    live.extend(clause.anc_count_slots.iter().copied());
+    let add_bound = |bound: SpanBound, set: &mut BTreeSet<Count>| match bound {
+        SpanBound::Start(slot)
+        | SpanBound::End(slot)
+        | SpanBound::LineStart(slot)
+        | SpanBound::NextLine(slot) => set.extend([slot]),
+    };
+    if let CompiledPolicy::Suppress(req) = &clause.policy
+        && let PolicyScope::Binding(slot) = req.owner
+    {
+        live.extend([slot]);
+    }
+    match clause.extent {
+        MatchExtent::Span(slot)
+        | MatchExtent::ExcludeSpan(slot)
+        | MatchExtent::Keyed(slot)
+        | MatchExtent::Exclude(slot) => live.extend([slot]),
+        MatchExtent::Bounds(lo, hi) => {
+            add_bound(lo, &mut live);
+            add_bound(hi, &mut live);
+        }
+        MatchExtent::Single | MatchExtent::First | MatchExtent::Line => {}
+    }
+    let mut stack = Vec::new();
+    for cond in clause.conditions.iter().chain(
+        clause
+            .or_groups
+            .iter()
+            .flat_map(|group| group.0.iter().flat_map(|branch| branch.iter())),
+    ) {
+        live.extend(cond.reads.iter().map(|read| read.slot));
+        collect_value_slots(&cond.condition.left, &mut stack, &mut live);
+        collect_value_slots(&cond.condition.right, &mut stack, &mut live);
+    }
+    collect_shape_external_slot_refs(root, &mut live);
+    if clause.has_window == Flag::Raised {
+        collect_all_bound_slots(root, &mut live);
+    }
+    live
+}
+
+/// Iteratively records capture slots whose owning node must be retained for property evaluation.
+fn collect_owner_dep_val<'a>(
+    root: &'a MatchValue,
+    stack: &mut Vec<&'a MatchValue>,
+    mask: &mut u64,
+) {
+    stack.clear();
+    stack.push(root);
+    while let Some(val) = stack.pop() {
+        match val {
+            MatchValue::Read(slot, MatchProperty::Op | MatchProperty::FieldIndex)
+            | MatchValue::AncestorCount(slot, _)
+            | MatchValue::ChildCount(slot, _) => {
+                if slot.0 < 64 {
+                    *mask |= 1_u64 << slot.0;
+                }
+            }
+            MatchValue::StripPrefix(inner, _)
+            | MatchValue::StripSuffix(inner, _)
+            | MatchValue::Lower(inner)
+            | MatchValue::NaturalKey(inner)
+            | MatchValue::CharLen(inner)
+            | MatchValue::CountMatches(inner, _)
+            | MatchValue::DistinctMatches(inner, _)
+            | MatchValue::FirstInFile(inner)
+            | MatchValue::PrevInFile(inner)
+            | MatchValue::PriorCountInFile(inner)
+            | MatchValue::CountInFile(inner) => stack.push(inner),
+            MatchValue::Tuple(items) => {
+                stack.extend(items.iter());
+            }
+            MatchValue::Concat(lhs, rhs)
+            | MatchValue::Add(lhs, rhs)
+            | MatchValue::Subtract(lhs, rhs) => {
+                stack.push(lhs);
+                stack.push(rhs);
+            }
+            MatchValue::Path(_)
+            | MatchValue::Bytes(_)
+            | MatchValue::ByteSet(_)
+            | MatchValue::TupleSet(_)
+            | MatchValue::Number(_)
+            | MatchValue::Read(..)
+            | MatchValue::Between(..)
+            | MatchValue::LeadingGap(_)
+            | MatchValue::TrailingGap(_)
+            | MatchValue::Maximum(_)
+            | MatchValue::DistinctCount(_) => {}
+        }
+    }
+}
+
+/// Computes the bitmask of capture slots whose owner node is referenced by any condition.
+pub(super) fn compute_owner_dep_slots(
+    conditions: &[CompiledCondition],
+    or_groups: &[CompiledOrGroup],
+) -> u64 {
+    let mut mask = 0_u64;
+    let mut stack = Vec::new();
+    for read in conditions
+        .iter()
+        .chain(
+            or_groups
+                .iter()
+                .flat_map(|group| group.0.iter().flat_map(|branch| branch.iter())),
+        )
+        .flat_map(|cond| cond.reads.iter())
+    {
+        if read.slot.0 < 64 {
+            mask |= 1_u64 << read.slot.0;
+        }
+    }
+    for cond in conditions.iter().chain(
+        or_groups
+            .iter()
+            .flat_map(|group| group.0.iter().flat_map(|branch| branch.iter())),
+    ) {
+        collect_owner_dep_val(&cond.condition.left, &mut stack, &mut mask);
+        collect_owner_dep_val(&cond.condition.right, &mut stack, &mut mask);
+    }
+    mask
+}
+
+/// Computes the deterministic pack ordering key for a draft clause.
+pub(super) fn primary_sort_key(draft: &DraftClause) -> PrimarySortKey {
+    if draft.root.element == MatchElement::Node
+        && let [only] = draft.root.kinds.as_ref()
+    {
+        PrimarySortKey {
+            tier: PrimaryTier(0),
+            kind: KindCodeKey(u16::from(*only)),
+            rule: draft.clause.rule,
+            clause_in_rule: draft.clause.clause_in_rule,
+        }
+    } else if draft.root.element == MatchElement::Node
+        && let Some(&first) = draft.root.kinds.first()
+    {
+        PrimarySortKey {
+            tier: PrimaryTier(1),
+            kind: KindCodeKey(u16::from(first)),
+            rule: draft.clause.rule,
+            clause_in_rule: draft.clause.clause_in_rule,
+        }
+    } else if draft.root.element == MatchElement::Node {
+        PrimarySortKey {
+            tier: PrimaryTier(2),
+            kind: KindCodeKey(u16::MAX),
+            rule: draft.clause.rule,
+            clause_in_rule: draft.clause.clause_in_rule,
+        }
+    } else {
+        PrimarySortKey {
+            tier: PrimaryTier(3),
+            kind: KindCodeKey(u16::MAX),
+            rule: draft.clause.rule,
+            clause_in_rule: draft.clause.clause_in_rule,
+        }
+    }
+}

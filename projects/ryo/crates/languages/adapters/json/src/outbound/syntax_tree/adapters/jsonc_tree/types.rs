@@ -1,12 +1,12 @@
 //! Nominal types for the zero-copy `jsonc_tree` syntax-tree adapter.
 
-use crate::domain::nodes::types::Node;
 use jsonc_parser::ParseResult;
 use jsonc_parser::ast::{ObjectProp, ObjectPropName, Value};
-use jsonc_parser::common::Ranged as _;
-use ryo_language::walk::concepts::syntax_tree::schema::{KindMask, SiblingEdges};
-use ryo_language::{ByteSpan, FieldCode, Offset, PointName, TokenDemand};
-use std::collections::HashMap;
+use jsonc_parser::common::{Range, Ranged as _};
+use ryo_language::walk::concepts::syntax_tree::schema::{
+    KindMask, SiblingEdges, TokenSignificance,
+};
+use ryo_language::{ByteSpan, FieldCode, KindBits, Offset, PointName};
 
 /// Borrowed UTF-8 JSON/JSONC source slice (after optional BOM).
 #[derive(Clone, Copy, Debug)]
@@ -57,26 +57,29 @@ pub(crate) struct JsonNode<'ast> {
 }
 
 /// Reusable worker-local scratch storage for JSON walks.
-#[derive(Debug, Default)]
+#[derive(Debug)]
 pub(crate) struct JsonTreeStorage {
     /// Reusable buffer of syntax-error spans across files.
     pub(crate) errors: Vec<ByteSpan>,
 }
 
-/// Composite map key uniquely identifying a JSON AST node for lazy property tables.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub(super) struct PointerKey {
-    /// Source byte span of the node.
-    pub(super) span: ByteSpan,
-    /// AST production kind of the node.
-    pub(super) kind: Node,
+/// One lazily scanned lexical token from `jsonc_parser::Scanner`.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct ScannedJsonToken {
+    /// Post-BOM byte range inside the source text.
+    pub(super) range: Range,
+    /// Vocabulary kind bits for this lexical token.
+    pub(super) kind: KindBits,
+    /// Whether this token is significant or trivia.
+    pub(super) significance: TokenSignificance,
 }
 
-/// Lazily constructed RFC 6901 JSON Pointer table for a parsed JSON document.
-#[derive(Debug, Default)]
-pub(super) struct PointerTable {
-    /// Map from `(span, node-kind)` to its RFC 6901 JSON Pointer string.
-    pub(super) by_node: HashMap<PointerKey, Box<str>>,
+/// Lazily materialized lexical tokens and exact `KindMask` for one JSON/JSONC file.
+pub(super) struct LazyJsonTokens {
+    /// All non-whitespace lexical tokens and comments in source byte order.
+    pub(super) tokens: Box<[ScannedJsonToken]>,
+    /// Exact bitset of lexical token kinds (including whitespace) present in the file.
+    pub(super) token_kinds: KindMask,
 }
 
 /// Input bundle constructing a borrowed `JsonTreeReader` for one parsed file.
@@ -89,10 +92,6 @@ pub(super) struct JsonTreeInput<'ast, I> {
     pub(super) bom: Offset,
     /// Total source length in bytes (including BOM).
     pub(super) source_len: Offset,
-    /// Caller's lexical token demand.
-    pub(super) demand: TokenDemand,
-    /// Exact bitset of lexical token kinds present when `demand == WithTokens`.
-    pub(super) token_kinds: KindMask,
     /// Worker instrumentation kit.
     pub(super) instruments: &'ast I,
 }
@@ -106,19 +105,18 @@ pub(super) enum JsonPoint {
     Parse,
     /// Lazily scan JSONC comments on demand.
     Comments,
-    /// Lazily compute RFC 6901 JSON Pointer paths on demand.
-    Pointer,
 }
 
 impl From<JsonPoint> for PointName {
     fn from(point: JsonPoint) -> Self {
         match point {
-            JsonPoint::Storage => concat!(module_path!(), stringify!(.), stringify!(storage)).into(),
+            JsonPoint::Storage => {
+                concat!(module_path!(), stringify!(.), stringify!(storage)).into()
+            }
             JsonPoint::Parse => concat!(module_path!(), stringify!(.), stringify!(parse)).into(),
             JsonPoint::Comments => {
                 concat!(module_path!(), stringify!(.), stringify!(comments)).into()
             }
-            JsonPoint::Pointer => concat!(module_path!(), stringify!(.), stringify!(pointer)).into(),
         }
     }
 }

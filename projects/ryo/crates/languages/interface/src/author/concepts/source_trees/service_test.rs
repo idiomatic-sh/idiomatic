@@ -34,7 +34,7 @@ fn gap(builder: &mut TableBuilder<'_>, from: Offset, to: Offset) {
 
 /// Runs `events` under a root node and formats every child element as `kind:start-end[=decoded]`.
 fn written(text: &[u8], events: fn(&mut TableBuilder<'_>)) -> String {
-    let (mut elements, mut symbols) = (Elements::default(), Symbols::default());
+    let (mut elements, mut symbols) = (Elements::empty(), Symbols::empty());
     let mut builder = author_fixture::writer(Off).table_builder(
         &mut elements,
         &mut symbols,

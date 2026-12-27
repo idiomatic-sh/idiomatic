@@ -41,7 +41,7 @@ pub(crate) fn linked() -> Result<impl ryo::query::LanguageBundle, RegistrationEr
             ryo::connect_provider!(
                 reader_roles,
                 w,
-                ryo_python::settings::Settings::default(),
+                ryo_python::settings::Settings::latest(),
                 ryo_python::factory::new
             )
         })

@@ -90,7 +90,8 @@ impl Display for Flag {
 
 impl From<EncodingPoint> for PointName {
     fn from(point: EncodingPoint) -> Self {
-        Self::from(<&'static str>::from(point))
+        let name: &'static str = point.into();
+        name.into()
     }
 }
 

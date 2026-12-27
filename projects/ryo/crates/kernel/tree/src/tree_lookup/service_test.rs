@@ -46,7 +46,7 @@ fn check(service: &mut impl TreeLookupServicePort) {
         service.property_of(columns, 0.into(), 7.into()),
         PropertyText::Recorded("root".into())
     );
-    let mut builder = ryo_table::row_lookup::factory::new(Off, IndexSpare::default());
+    let mut builder = ryo_table::row_lookup::factory::new(Off, IndexSpare::empty());
     let detached = builder.build([IndexKey::from(1), IndexKey::from(2)].into_iter());
     service.recycle(detached);
     service.release_postings();
@@ -62,7 +62,7 @@ fn check(service: &mut impl TreeLookupServicePort) {
 fn another_worker_reads_and_releases_the_published_file() {
     check(&mut super::factory::new(
         Off,
-        ryo_table::row_lookup::factory::new(Off, IndexSpare::default()),
+        ryo_table::row_lookup::factory::new(Off, IndexSpare::empty()),
         crate::numbering::factory::new(Off),
         crate::tree_text::factory::new(Off),
     ));

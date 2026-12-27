@@ -1,0 +1,144 @@
+description = "Forbid `format!(...)` macro invocations outside `fmt::Display`/`fmt::Debug`/`Error` implementations and diagnostic formatting helpers in production Rust."
+why = "`format!(...)` allocates a fresh heap `String` on every invocation and drags formatting machinery into hot paths. Write directly into a reusable scratch buffer via `std::fmt::Write::write!` / `push_str`, pass structured enum/error fields directly without eager stringification, or defer formatting to `fmt::Display` / diagnostic rendering boundaries. Excludes `impl Display`/`Debug`/`Error`, `fn fmt`, `fn format_diagnostic*`/`render_diagnostic*`/`diagnostic_*`/`format_error*`, and `#[cfg(test)]`/`#[test]`/`#[bench]` scopes."
+
+query = '''
+let tree = project(from="syntax-tree", columns=["id", "kind", "text", "file", "span"]);
+let idents = select id, text, file, span from tree where kind = "ident";
+let refs = replace(from="reference", text="target", pattern="r#", replacement="", output="path");
+
+let macro-calls = select id from tree where kind = "macro-call";
+let macro-paths = select m.id as id, e.child as path-node from macro-calls as m join "syntax-child" as e on m.id = e.parent where e.field = "path";
+let format-macros = select p.id as id, r.file as file, r.span as span from macro-paths as p join refs as r on p.path-node = r.occurrence where glob_any(r.path, "{format,std::format,::std::format,alloc::format,::alloc::format,core::format,::core::format}");
+
+let impls = select id from tree where kind = "impl";
+let impl-traits = select i.id as impl-id, e.child as trait-ty from impls as i join "syntax-child" as e on i.id = e.parent where e.field = "trait";
+let trait-path-refs = select occurrence as id, path from refs where glob_any(path, "{Display,*::Display,Debug,*::Debug,Error,*::Error}");
+let trait-ty-roots = select impl-id, trait-ty as id from impl-traits;
+let fmt-impl-rel = axis(from=trait-ty-roots, relation="syntax-child", direction=descendant, domain=trait-path-refs);
+let fmt-impls = select impl-id as id from fmt-impl-rel;
+
+let functions = select id from tree where kind = "fn";
+let fn-name-nodes = select f.id as fn-id, e.child as name-node from functions as f join "syntax-child" as e on f.id = e.parent where e.field = "name";
+let fn-name-tokens = select n.fn-id as fn-id, e.child as tok from fn-name-nodes as n join "syntax-child" as e on n.name-node = e.parent;
+let diag-fns = select n.fn-id as id from fn-name-tokens as n join idents as t on n.tok = t.id where glob_any(t.text, "{fmt,diagnostic_*,render_diagnostic*,format_diagnostic*,format_error*}");
+
+let allowed-scopes = union(left=fmt-impls, right=diag-fns);
+let in-allowed = axis(from=format-macros, relation="syntax-child", direction=nearest-ancestor, domain=allowed-scopes);
+let candidates = antijoin(left=format-macros, right=in-allowed, left-on=["id"], right-on=["id"]);
+
+let cfg-metas = select id from tree where kind = "cfg-meta";
+let attributes = select l.id as id, r.parent as attribute from cfg-metas as l join "syntax-child" as r on l.id = r.child;
+let metas = select l.id as id, r.parent as owner from attributes as l join "syntax-child" as r on l.attribute = r.child;
+let cfg-parts = select id, kind from tree where kind = "cfg-composite" or kind = "cfg-atom";
+let cfg-edges = select l.id as id, l.kind as kind, r.child as child from cfg-parts as l join "syntax-child" as r on l.id = r.parent;
+let cfg-terms = select l.id as id, l.kind as kind, r.text as word from cfg-edges as l join tree as r on l.child = r.id;
+let cfg-tests = select id from cfg-terms where kind = "cfg-atom" and word = "test";
+let cfg-not = select id from cfg-terms where kind = "cfg-composite" and word = "not";
+let cfg-any = select id from cfg-terms where kind = "cfg-composite" and word = "any";
+let cfg-args = select l.id as id, r.id as arg from cfg-edges as l join cfg-parts as r on l.child = r.id;
+let cfg-many = select l.id as id from cfg-args as l join cfg-args as r on l.id = r.id where l.arg != r.arg;
+let cfg-choice = select l.id as id from cfg-any as l join cfg-many as r on l.id = r.id;
+let cfg-optional = union(left=cfg-not, right=cfg-choice);
+let cfg-all = select id from cfg-terms where kind = "cfg-composite" and word = "all";
+let conjunctions = select a.arg as src, a.id as dst from cfg-args as a join cfg-all as c on a.id = c.id;
+let ancestors = closure(edges=conjunctions, source="src", destination="dst");
+let required-all = select a.dst as id from ancestors as a join cfg-tests as t on a.src = t.id;
+let required = union(left=cfg-tests, right=required-all);
+let branches = select a.id as id, a.arg as arg from cfg-args as a join cfg-choice as c on a.id = c.id;
+let optional-branches = antijoin(left=branches, right=required, left-on=["arg"], right-on=["id"]);
+let guaranteed = antijoin(left=cfg-choice, right=optional-branches, left-on=["id"], right-on=["id"]);
+let proofs = union(left=cfg-tests, right=guaranteed);
+let optional-tests = axis(from=cfg-optional, relation="syntax-child", direction=descendant, domain=proofs);
+let mandatory-tests = antijoin(left=proofs, right=optional-tests, left-on=["id"], right-on=["related"]);
+let cfg-roots = select id from metas;
+let cfg-gated = axis(from=cfg-roots, relation="syntax-child", direction=descendant, domain=mandatory-tests);
+let test-only = select l.owner as id from metas as l join cfg-gated as r on l.id = r.id;
+let test-paths = select id from "attribute-path" where glob_any(name, "{test,bench,*::test}");
+let test-meta = select e.parent as id from test-paths as p join "syntax-child" as e on p.id = e.child;
+let attrs = select e.parent as id from test-meta as m join "syntax-child" as e on m.id = e.child;
+let marked = select e.parent as id from attrs as a join "syntax-child" as e on a.id = e.child where e.field = "attrs";
+let tests = union(left=test-only, right=marked);
+let in-test = axis(from=candidates, relation="syntax-child", direction=nearest-ancestor, domain=tests);
+let found = antijoin(left=candidates, right=in-test, left-on=["id"], right-on=["id"]);
+emit found subject file key(span);
+'''
+
+[diagnostic]
+primary = "span"
+message = "`format!(...)` allocates a fresh heap `String` outside a diagnostic/Display boundary"
+help = "Write into a reusable scratch buffer with `std::fmt::Write::write!` / `push_str`, return structured error enum fields instead of eagerly formatting strings, or defer stringification to `fmt::Display`."
+
+[given]
+include = ["**/*.rs"]
+
+[[scenarios]]
+id = "production-format-macro-rejected"
+scenario = "Calling `format!(...)` or `std::format!(...)` in general production functions is flagged."
+given.files.'src/lib.rs' = '''
+pub fn make_key(ns: &str, id: u32) -> String {
+    format!("{ns}:{id}")
+}
+
+pub fn make_tag(id: u32) -> String {
+    std::format!("tag-{id}")
+}
+'''
+then.findings = [
+  { path = "src/lib.rs", line = 2 },
+  { path = "src/lib.rs", line = 6 },
+]
+
+[[scenarios]]
+id = "format-in-method-rejected"
+scenario = "Calling `format!(...)` inside an inherent method is flagged."
+given.files.'src/lib.rs' = '''
+pub struct Engine;
+impl Engine {
+    pub fn label(&self, id: u32) -> String {
+        format!("engine-{id}")
+    }
+}
+'''
+then.findings = [
+  { path = "src/lib.rs", line = 4 },
+]
+
+[[scenarios]]
+id = "write-scratch-and-display-impl-pass"
+scenario = "Using `write!` into a scratch buffer, structured errors, and formatting inside `impl fmt::Display` / `impl fmt::Debug` / `render_diagnostic` passes."
+given.files.'src/lib.rs' = '''
+use std::fmt::{self, Write};
+
+pub struct ErrCode(pub u32);
+
+impl fmt::Display for ErrCode {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.pad(&format!("E{:04}", self.0))
+    }
+}
+
+pub fn render_diagnostic_line(code: u32) -> String {
+    format!("error E{code}")
+}
+
+pub fn append_key(buf: &mut String, ns: &str, id: u32) {
+    buf.clear();
+    buf.push_str(ns);
+    buf.push(':');
+    let _ = write!(buf, "{id}");
+}
+'''
+
+[[scenarios]]
+id = "test-scoped-format-passes"
+scenario = "Calling `format!(...)` inside `#[cfg(test)]` passes."
+given.files.'src/lib.rs' = '''
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn test_label() {
+        let s = format!("v={}", 42);
+        assert_eq!(s, "v=42");
+    }
+}
+'''

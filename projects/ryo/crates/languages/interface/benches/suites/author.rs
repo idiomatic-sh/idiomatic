@@ -1,5 +1,9 @@
 //! Replay and synthetic growth workloads for `author`.
 
+mod vocabulary;
+
+use vocabulary::verify_vocabulary;
+
 use crate::author_fixture;
 use crate::author_replay::{AuthorReplay, DiagnosticsReplay, KeyReplay};
 use crate::connection_fake::DiagnosticBatch;
@@ -23,7 +27,6 @@ use ryo_language::author::concepts::keys::types::{InternedKey, RetainedKeyIndex,
 use ryo_language::author::concepts::names::interface::NamesServicePort as _;
 use ryo_language::author::concepts::notes::interface::NotesServicePort as _;
 use ryo_language::author::concepts::notes::types::Noted;
-use ryo_language::author::concepts::project_context::interface::ProjectContextServicePort as _;
 use ryo_language::author::concepts::shape_classes::interface::ShapeClassesServicePort as _;
 use ryo_language::author::concepts::shapes::interface::ShapesServicePort as _;
 use ryo_language::author::concepts::shapes::types::{
@@ -35,8 +38,8 @@ use ryo_language::author::concepts::symbol_table::types::{PlaceLookup, SymbolTex
 use ryo_language::author::concepts::targets::interface::TargetsServicePort as _;
 use ryo_language::author::concepts::targets::types::{TargetReach, WrittenTarget};
 use ryo_language::author::concepts::{
-    kind_index::{self, interface::KindIndexServicePort as _},
-    token_words::{self, interface::TokenWordsServicePort as _, types::TokenWordSpelling},
+    kind_index,
+    token_words::{self, types::TokenWordSpelling},
 };
 use ryo_language::author::types::{
     ByteSlice, FilePath, ManifestName, NameNote, ObservedEntries, ObservedEntryState,
@@ -266,7 +269,7 @@ fn exercise_file_services(
     }
 
     let mut exact_floats = 0_u64;
-    let mut float_buf = FloatBuffer::default();
+    let mut float_buf = FloatBuffer::empty();
     for (written, bits_raw) in &file.floats {
         let bits = FloatBits::from(*bits_raw);
         let canonical = decoded_svc.binary64_text(bits, &mut float_buf);
@@ -389,8 +392,8 @@ fn exercise_author_contract_coverage(file: &FixtureFile) {
         role, expected_role,
         "primary_role_from_manifests classifies manifest vs source role"
     );
-    let mut scratch_elements = Elements::default();
-    let mut scratch_symbols = Symbols::default();
+    let mut scratch_elements = Elements::empty();
+    let mut scratch_symbols = Symbols::empty();
     sym_svc.clear_symbols(&mut scratch_symbols);
     let mid_offset = build_lossless_scratch(
         &mut scratch_elements,
@@ -518,8 +521,8 @@ impl<const SELECT: bool, const CLEAR: bool> ReplayCase<RecordingKit>
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
         language_capture::check_operation_count(capture, Self::OPERATION, 1)?;
         let (file, expected) = language_capture::shape_input(capture)?;
-        let mut elements = Elements::default();
-        file.populate_file(&mut elements, &mut Symbols::default());
+        let mut elements = Elements::empty();
+        file.populate_file(&mut elements, &mut Symbols::empty());
         let point = if CLEAR {
             "ryo_language::author::concepts::shapes::service::ShapesService.clear_shapes"
         } else if SELECT {
@@ -527,7 +530,7 @@ impl<const SELECT: bool, const CLEAR: bool> ReplayCase<RecordingKit>
         } else {
             "language.shapes.index"
         };
-        let index = ShapeIndex::default();
+        let index = ShapeIndex::empty();
         if CLEAR {
             // Populate a real index with one shared key. A no-op clear would keep
             // these stale representatives when the captured tree is reclassified.
@@ -750,49 +753,4 @@ impl FixtureFile {
             }
         }
     }
-}
-
-/// Check empty project state outside the file-processing measurement.
-fn verify_empty_context() {
-    let project_ctx = crate::fixture_inputs::context(Off);
-    let observed_entries = ObservedEntries::default();
-    let receipt = project_ctx.receipt(&observed_entries);
-    assert_eq!(receipt, [], "empty receipt");
-    let unobserved = FilePath::default();
-    let state = project_ctx.state(&observed_entries, &unobserved);
-    assert_eq!(state, ObservedEntryState::Unknown, "absent path");
-}
-
-/// Validate the vocabulary controls before timing any captured file.
-fn verify_vocabulary() -> Result<(), ReplayError> {
-    verify_empty_context();
-    let kinds = kind_index::factory::new(Off)
-        .collect_names(["root", "leaf"].into_iter().map(NameText::from));
-    if kinds.0 != ["root", "leaf"].map(NameText::from) {
-        return Err(ReplayError::new("kind names changed order"));
-    }
-    let mut vocabulary = Symbols::default();
-    let source = ByteSlice::from(&b"root"[..]);
-    let root = author_fixture::table().intern_source(
-        &mut vocabulary,
-        source,
-        Offset::from(0),
-        Offset::from(4),
-    );
-    if root != Symbol::from(0_u32) {
-        return Err(ReplayError::new(
-            "first spelling was not assigned the first symbol",
-        ));
-    }
-    let mut buffer = TokenWordBuffer::default();
-    let batch = token_words::factory::new(author_fixture::table(), Off).collect_words(
-        &mut vocabulary,
-        source,
-        kinds.0.iter().copied().map(TokenWordSpelling::Text),
-        &mut buffer,
-    );
-    if batch != [Symbol::from(0_u32), Symbol::from(1_u32)] {
-        return Err(ReplayError::new("token batch lost its spelling order"));
-    }
-    Ok(())
 }

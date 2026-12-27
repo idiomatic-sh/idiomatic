@@ -1,7 +1,6 @@
 match c: "class-def" {
-    contains a: element "call-arguments" {
-        parent "class-def"
-    },
-    not exists contains outside("class-def") _ { parent element "call-arguments" }
+    has a: element "call-arguments" {
+        not exists has _
+    }
 };
 emit a suppress comments("UP039") from "python/ruff/noqa-directives";

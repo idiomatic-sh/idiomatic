@@ -12,7 +12,7 @@ use ryo_language::walk::concepts::syntax_tree::interface::{
     PreorderVisitorServicePort, PreorderWalkServicePort as _, SyntaxTreeServicePort,
 };
 use ryo_language::walk::concepts::syntax_tree::schema::{
-    FlowDemand, NodeFacts, NodeInterest, NodeLookup, SemanticEdge, WalkDecision,
+    NodeFacts, NodeInterest, NodeLookup, SemanticEdge, WalkDecision,
 };
 use ryo_language::walk::concepts::syntax_tree_provider::interface::{
     SyntaxTreeProviderServicePort, SyntaxTreeSessionServicePort as _,
@@ -21,8 +21,7 @@ use ryo_language::walk::concepts::tree_consumer::interface::{
     TreeConsumerServicePort, TreeWalkServicePort,
 };
 use ryo_language::{
-    ByteSpan, Flag, NameText, Offset, SuppressionKind, SyntaxAcceptance, SyntaxProperty,
-    TokenDemand,
+    ByteSpan, KindBits, NameText, Offset, SuppressionKind, SyntaxAcceptance, SyntaxProperty,
 };
 
 /// Consumer that checks root kind, node visits, comments, qualified names, and semantic edges.
@@ -56,7 +55,7 @@ impl<T> PreorderVisitorServicePort<T::Node> for CountingVisitor<'_, T>
 where
     T: SyntaxTreeServicePort,
 {
-    fn interest(&self, _: ryo_language::KindBits) -> NodeInterest {
+    fn interest(&self, _: KindBits) -> NodeInterest {
         NodeInterest::Visit
     }
 
@@ -65,6 +64,14 @@ where
         if let Ok(SyntaxValue::Text(qname)) = self.tree.fact(node, SyntaxProperty::QualifiedName) {
             self.qualified.push(qname.as_str().to_owned());
         }
+        Ok(WalkDecision::Descend)
+    }
+
+    fn enter_ancestor(
+        &mut self,
+        _node: T::Node,
+        _kind: KindBits,
+    ) -> Result<WalkDecision, WalkError> {
         Ok(WalkDecision::Descend)
     }
 
@@ -78,18 +85,17 @@ where
         let mut ancestors = Vec::new();
         if matches!(
             self.tree
-                .semantic_edge(node, SemanticEdge::Declaration, Flag::Raised, &mut ancestors),
+                .semantic_edge_with_ancestors(node, SemanticEdge::Declaration, &mut ancestors),
             NodeLookup::Found(_)
         ) {
             self.decl_edges += 1_usize;
         }
         let mut shadow_ancestors = Vec::new();
         if matches!(
-            self.tree.semantic_edge(
+            self.tree.semantic_edge_with_ancestors(
                 node,
                 SemanticEdge::Shadowed,
-                Flag::Raised,
-                &mut shadow_ancestors,
+                &mut shadow_ancestors
             ),
             NodeLookup::Found(_)
         ) {
@@ -149,12 +155,7 @@ where
 {
     let mut storage = provider.storage();
     let mut session = P::Session::from((provider, consumer, &mut storage));
-    session.open_tree(
-        NameText::from(file),
-        ByteSlice::from(source),
-        TokenDemand::WithTokens,
-        FlowDemand::Dormant,
-    )
+    session.open_tree(NameText::from(file), ByteSlice::from(source))
 }
 
 fn check_policy<P>(provider: &P) -> Disposition
@@ -380,4 +381,23 @@ fn succeeds() {
 #[test]
 fn refuses() {
     cases::run(CASES, Word::Refuses, subject);
+}
+
+#[test]
+fn provider_invariants() {
+    use ryo_language::walk::concepts::syntax_tree_provider::contract::{
+        ProviderContractSpec, check_provider_invariants,
+    };
+    let provider = crate::factory::new(QuietKit);
+    check_provider_invariants(
+        &provider,
+        ProviderContractSpec {
+            file: "demo.ex",
+            tiny: "defmodule A do end\n",
+            prefix: "defmodule Demo do\n  def run do\n",
+            unit: "    # note\n    x = 42\n",
+            separator: "\n",
+            suffix: "    x\n  end\nend\n",
+        },
+    );
 }

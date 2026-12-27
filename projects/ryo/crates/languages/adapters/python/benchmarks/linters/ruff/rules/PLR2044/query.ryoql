@@ -2,25 +2,36 @@ match c: token comment where c.matches = "^#[ \t\x0c]*$";
 emit c suppress comments("PLR2044") from "python/ruff/noqa-directives";
 
 match m: module {
-    has c: token comment where c.line_head = true and c.matches = "^#[ \t\x0c]*$",
-    has adj: token comment where adj.line_head = true and adj.excludes = "^#[ \t\x0c]*$"
-} where ((adj.line = c.line - 1) or (adj.line = c.line + 1))
+    has c: token comment {
+        last after adj: token comment where adj.line_head = true and adj.excludes = "^#[ \t\x0c]*$"
+    } where c.line_head = true and c.matches = "^#[ \t\x0c]*$"
+} where adj.line = c.line - 1
   and adj.column = c.column;
 exclude c;
 
 match m: module {
-    has c: token comment where c.line_head = true and c.matches = "^#[ \t\x0c]*$",
-    has mid: token comment where mid.line_head = true and mid.matches = "^#[ \t\x0c]*$",
-    has adj: token comment where adj.line_head = true and adj.excludes = "^#[ \t\x0c]*$"
+    has c: token comment {
+        first before adj: token comment where adj.line_head = true and adj.excludes = "^#[ \t\x0c]*$"
+    } where c.line_head = true and c.matches = "^#[ \t\x0c]*$"
+} where adj.line = c.line + 1
+  and adj.column = c.column;
+exclude c;
+
+match m: module {
+    has c: token comment {
+        last after mid: token comment where mid.line_head = true and mid.matches = "^#[ \t\x0c]*$",
+        last after adj: token comment where adj.line_head = true and adj.excludes = "^#[ \t\x0c]*$"
+    } where c.line_head = true and c.matches = "^#[ \t\x0c]*$"
 } where mid.column = c.column and adj.column = c.column
   and mid.line = c.line - 1
   and adj.line = c.line - 2;
 exclude c;
 
 match m: module {
-    has c: token comment where c.line_head = true and c.matches = "^#[ \t\x0c]*$",
-    has mid: token comment where mid.line_head = true and mid.matches = "^#[ \t\x0c]*$",
-    has adj: token comment where adj.line_head = true and adj.excludes = "^#[ \t\x0c]*$"
+    has c: token comment {
+        first before mid: token comment where mid.line_head = true and mid.matches = "^#[ \t\x0c]*$",
+        first before adj: token comment where adj.line_head = true and adj.excludes = "^#[ \t\x0c]*$"
+    } where c.line_head = true and c.matches = "^#[ \t\x0c]*$"
 } where mid.column = c.column and adj.column = c.column
   and mid.line = c.line + 1
   and adj.line = c.line + 2;

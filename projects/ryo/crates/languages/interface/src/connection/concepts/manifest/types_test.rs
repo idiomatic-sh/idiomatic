@@ -21,8 +21,8 @@ fn manifest_types_round_trip_and_format() {
 
     let root = RootPath::from("/repo".to_owned());
     let search_scope = ProjectSearchScope::Undeclared;
-    let given_inventory = GivenProjectInventory::default();
-    let observed_entries = ObservedEntries::default();
+    let given_inventory = GivenProjectInventory::empty();
+    let observed_entries = ObservedEntries::empty();
     let request = ProjectRequest {
         root: &root,
         repository: Repository::Given,

@@ -55,10 +55,14 @@ macro_rules! relation_row {
     ) => {
         impl ErasedColumns for $crate::catalog::schema::$item {
             const ID: $crate::catalog::types::Relation = $crate::catalog::types::Relation::$item;
-            const UNIQUE_ORDINAL: Option<core::num::NonZeroU32> = match relation_row!(@unique $module $item $column, $( $unique )*) {
-                Some(column) => core::num::NonZeroU32::new(relation_row!(@ordinal column, $module $column; 1; []; $( $variant, )*)),
-                None => None,
-            };
+            const UNIQUE_ORDINAL: $crate::catalog::collections::relations::interface::UniqueColumnOrdinal =
+                match relation_row!(@unique $module $item $column, $( $unique )*) {
+                    Some(column) => match core::num::NonZeroU32::new(relation_row!(@ordinal column, $module $column; 1; []; $( $variant, )*)) {
+                        Some(ordinal) => $crate::catalog::collections::relations::interface::UniqueColumnOrdinal::Ordinal(ordinal),
+                        None => $crate::catalog::collections::relations::interface::UniqueColumnOrdinal::None,
+                    },
+                    None => $crate::catalog::collections::relations::interface::UniqueColumnOrdinal::None,
+                };
         }
         impl RelationsItem for $crate::catalog::schema::$item {
             type Row = $crate::catalog::schema::$row;
@@ -147,7 +151,8 @@ each_relation!(implement_rows);
 
 impl From<ProjectionPoint> for PointName {
     fn from(point: ProjectionPoint) -> Self {
-        Self::from(<&'static str>::from(point))
+        let name: &'static str = point.into();
+        name.into()
     }
 }
 

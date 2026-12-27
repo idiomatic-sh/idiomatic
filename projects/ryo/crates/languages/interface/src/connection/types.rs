@@ -12,7 +12,7 @@ use ryo_table::table::types::CellKind;
 use std::sync::Arc;
 
 /// Explanatory sentence attached to a partial fill report.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct FillerSentence(String);
 
 impl AsRef<str> for FillerSentence {
@@ -284,7 +284,7 @@ pub struct LanguageIdentity {
 }
 
 /// Which build of a language crate is linked (its package version).
-#[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct LanguageBuild(String);
 
 impl AsRef<str> for LanguageBuild {

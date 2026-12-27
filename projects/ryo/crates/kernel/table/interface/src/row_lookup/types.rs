@@ -79,7 +79,6 @@ pub(super) struct PostingStorage {
 
 /// Working memory shared across index builds by one worker.
 /// A clone starts a separate worker without borrowing or charging the original buffers.
-#[derive(Default)]
 pub struct IndexSpare {
     /// Input keys retained after a fitting build.
     pub(super) keys: Vec<IndexKey>,
@@ -93,4 +92,19 @@ pub struct IndexSpare {
     pub(super) maps: Vec<FxHashMap<IndexKey, PostingRange>>,
     /// Total capacity in free row and offset buffers.
     pub(super) cells: Count,
+}
+
+impl IndexSpare {
+    /// Create an empty worker spare buffer pool.
+    #[must_use]
+    pub const fn empty() -> Self {
+        Self {
+            keys: Vec::new(),
+            fill: Vec::new(),
+            order: Vec::new(),
+            buffers: Vec::new(),
+            maps: Vec::new(),
+            cells: Count::ZERO,
+        }
+    }
 }

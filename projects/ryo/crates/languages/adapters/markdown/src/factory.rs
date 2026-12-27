@@ -14,8 +14,7 @@ where
 {
     let fields = crate::domain::fields::factory::new(instruments.clone());
     let syntax = crate::domain::syntax::factory::new(instruments.clone(), fields);
-    let tree = crate::outbound::syntax_tree::adapters::pulldown_tree::factory::new(
-        instruments.clone(),
-    );
+    let tree =
+        crate::outbound::syntax_tree::adapters::pulldown_tree::factory::new(instruments.clone());
     crate::inbound::use_cases::walk::factory::new(instruments, tree, syntax)
 }

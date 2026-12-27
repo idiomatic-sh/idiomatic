@@ -1,8 +1,9 @@
 //! Pure read-only language facts for one parsed file.
 
 use super::schema::{
-    AnnotationKind, FieldChild, NodeFacts, NodeInterest, NodeLookup, NodeOperator, SemanticEdge,
-    SiblingEdges, SyntaxToken, TokenSelection, WalkDecision,
+    AbsentNodeMask, AnnotationKind, FactBytesMatch, FieldChild, NodeFacts, NodeInterest,
+    NodeLookup, NodeOperator, SemanticEdge, SiblingEdges, SyntaxToken, TokenKindMasks,
+    TokenSelection, WalkDecision,
 };
 use crate::connection::errors::WalkError;
 use crate::walk::concepts::syntax_stream::schema::{FlowRegion, RawComment, SyntaxValue};
@@ -21,6 +22,14 @@ pub trait PreorderVisitorServicePort<Node: Copy + Eq> {
     /// # Errors
     /// Propagates engine or tree failure to abort traversal immediately.
     fn enter(&mut self, node: Node, facts: NodeFacts) -> Result<WalkDecision, WalkError>;
+
+    /// Fast-path callback for non-active productions whose interest was classified as `AncestorsOnly`.
+    ///
+    /// Pushes `(node, kind)` onto the ancestor stack without materializing span or operator tag.
+    ///
+    /// # Errors
+    /// Propagates engine or tree failure to abort traversal immediately.
+    fn enter_ancestor(&mut self, node: Node, kind: KindBits) -> Result<WalkDecision, WalkError>;
 
     /// Notify the visitor after finishing all descendants of a visited node where `enter` returned `Descend`.
     fn leave(&mut self, node: Node);
@@ -63,6 +72,23 @@ pub trait SyntaxTreeServicePort {
     /// Structural kind, incoming role, operator tag, and source span of `node`.
     fn node(&self, node: Self::Node) -> NodeFacts;
 
+    /// Fast O(1) structural kind lookup for `node` without computing source span or operator tag.
+    fn node_kind(&self, node: Self::Node) -> KindBits;
+
+    /// Inspect a single-value textual language fact as borrowed UTF-8 bytes without heap allocation.
+    ///
+    /// Returns `Ok(FactBytesMatch::Found(r))` when `property` yields a textual value and `inspect`
+    /// ran on its bytes, or `Ok(FactBytesMatch::Absent)` when `property` is absent or non-textual.
+    ///
+    /// # Errors
+    /// Propagates analysis failure or an unavailable language capability.
+    fn with_fact_bytes<R>(
+        &self,
+        node: Self::Node,
+        property: SyntaxProperty,
+        inspect: impl FnMut(&[u8]) -> R,
+    ) -> Result<FactBytesMatch<R>, WalkError>;
+
     /// Whether `node` is guaranteed to have zero direct child productions.
     ///
     /// Returning `Flag::Lowered` is always sound; returning `Flag::Raised` lets
@@ -91,6 +117,26 @@ pub trait SyntaxTreeServicePort {
     /// direct child productions) matching `selection` in byte order into `out`.
     fn tokens(&self, node: Self::Node, selection: TokenSelection, out: &mut Vec<SyntaxToken>);
 
+    /// Append all lexical tokens and trivia owned by `node` or any of its descendants
+    /// matching `selection` into `out`.
+    ///
+    /// Adapters with a flat token buffer implement this in O(log T + k) without walking
+    /// descendant AST productions; other adapters delegate to
+    /// `syntax_tree::service::collect_span_tokens`.
+    fn span_tokens(
+        &self,
+        node: Self::Node,
+        span: ByteSpan,
+        selection: TokenSelection,
+        out: &mut Vec<SyntaxToken>,
+    );
+
+    /// Append all lexical tokens and trivia in the file matching `selection` into `out`.
+    ///
+    /// Adapters with a flat token buffer implement this in O(T) without walking the AST;
+    /// other adapters delegate to `syntax_tree::service::collect_file_tokens`.
+    fn file_tokens(&self, selection: TokenSelection, out: &mut Vec<SyntaxToken>);
+
     /// Resolve a language fact for `node` lazily on demand.
     ///
     /// # Errors
@@ -110,6 +156,12 @@ pub trait SyntaxTreeServicePort {
 
     /// Collect semantic syntax-error spans when diagnostic verification is explicitly requested.
     fn semantic_diagnostics(&self, out: &mut Vec<ByteSpan>);
+
+    /// Guaranteed-absent AST kind bitset for this file when supported by this adapter.
+    fn absent_node_mask(&self) -> AbsentNodeMask;
+
+    /// File-level present and consecutive-significant adjacent lexical token kind masks when supported.
+    fn token_kind_masks(&self) -> TokenKindMasks;
 
     /// Whether the parsed file may contain at least one lexical token of `kind`.
     ///
@@ -133,15 +185,20 @@ pub trait SyntaxTreeServicePort {
     fn flow_region(&self, entry: Self::Node) -> Result<FlowRegion, WalkError>;
 
     /// Resolve a pure language-neutral semantic node-to-node link (`Declaration` or `Shadowed`)
-    /// lazily in O(1).
-    ///
-    /// When `track_ancestors == Flag::Raised`, appends the target node's enclosing ancestor
-    /// chain from file root to immediate parent into `ancestors`.
-    fn semantic_edge(
+    /// lazily in O(1) without materializing the target's ancestor chain.
+    fn semantic_edge(&self, node: Self::Node, edge: SemanticEdge) -> NodeLookup<Self::Node>;
+
+    /// Resolve a pure language-neutral semantic node-to-node link (`Declaration` or `Shadowed`)
+    /// lazily in O(1) and append the target node's enclosing ancestor chain from file root to
+    /// immediate parent into `ancestors`.
+    fn semantic_edge_with_ancestors(
         &self,
         node: Self::Node,
         edge: SemanticEdge,
-        track_ancestors: Flag,
         ancestors: &mut Vec<Self::Node>,
     ) -> NodeLookup<Self::Node>;
+
+    /// Fast O(1) presence test for a semantic link (`Declaration` or `Shadowed`) without
+    /// materializing the target AST node or ancestor chain.
+    fn has_semantic_edge(&self, node: Self::Node, edge: SemanticEdge) -> Flag;
 }

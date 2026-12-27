@@ -1,2 +1,4 @@
-match a: name | attribute where a.qualified_name = "datetime.timezone.utc";
+match a: attribute {
+    value: tz: name | attribute where tz.qualified_name = "datetime.timezone"
+} where a.qualified_name = "datetime.timezone.utc";
 emit a suppress comments("UP017") from "python/ruff/noqa-directives";

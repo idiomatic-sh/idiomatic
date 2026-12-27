@@ -4,9 +4,36 @@ use super::super::constants::{ERROR_LEVELS, SILENT_LEVELS, WARN_LEVEL};
 use crate::domain::syntax::types::{Directive, DirectiveName, Level, LexemeText};
 use ra_ap_syntax::ast::{Attr, SourceFile};
 use ra_ap_syntax::{AstNode as _, Edition, SyntaxKind};
-use ryo_language::ByteSpan;
 use ryo_language::author::types::ByteSlice;
 use ryo_language::walk::concepts::syntax_stream::schema::ScopedAnnotation;
+use ryo_language::{ByteSpan, Flag};
+
+/// O(1) prefix check for attributes that may carry a lint-level directive.
+fn maybe_level_directive(text: LexemeText<'_>) -> Flag {
+    let rest = text.0.trim_start();
+    let Some(after_hash) = rest.strip_prefix('#') else {
+        return Flag::Lowered;
+    };
+    let after_bang = after_hash
+        .trim_start()
+        .strip_prefix('!')
+        .unwrap_or(after_hash);
+    let Some(after_bracket) = after_bang.trim_start().strip_prefix('[') else {
+        return Flag::Lowered;
+    };
+    let head = after_bracket.trim_start();
+    if head.starts_with('/')
+        || head.starts_with(WARN_LEVEL)
+        || head.starts_with(SILENT_LEVELS[0])
+        || head.starts_with(SILENT_LEVELS[1])
+        || head.starts_with(ERROR_LEVELS[0])
+        || head.starts_with(ERROR_LEVELS[1])
+    {
+        Flag::Raised
+    } else {
+        Flag::Lowered
+    }
+}
 
 /// Decode only attributes in files with surviving candidates. Grammar scope
 /// comes directly from the original visit.
@@ -24,11 +51,7 @@ pub(in super::super) fn directives(
             usize::try_from(u32::from(annotation.span.start)),
             usize::try_from(u32::from(annotation.span.end)),
         ) && let Some(text) = input.get(start..end)
-            && (text.contains(WARN_LEVEL)
-                || SILENT_LEVELS
-                    .iter()
-                    .chain(&ERROR_LEVELS)
-                    .any(|name| text.contains(name)))
+            && maybe_level_directive(LexemeText(text)) == Flag::Raised
         {
             extract(LexemeText(text), annotation.owner, result);
         }
@@ -66,11 +89,13 @@ fn extract(text: LexemeText<'_>, span: ByteSpan, result: &mut Vec<Directive>) {
                     effect,
                 });
             }
-        } else if matches!(
-            item.kind(),
-            SyntaxKind::IDENT | SyntaxKind::COLON | SyntaxKind::COLON2
-        ) {
-            path.push_str(&item.to_string());
+        } else if let Some(tok) = item.as_token()
+            && matches!(
+                tok.kind(),
+                SyntaxKind::IDENT | SyntaxKind::COLON | SyntaxKind::COLON2
+            )
+        {
+            path.push_str(tok.text());
         } else {
             break;
         }

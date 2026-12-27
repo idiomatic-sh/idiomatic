@@ -7,7 +7,6 @@ use super::interface::LanguagePortServicePort;
 use super::types::{
     FileNote, LanguageNumber, ManifestReading, ProjectAnswer, ProjectToRead, RefusedManifest,
 };
-use crate::TokenDemand;
 use crate::author::concepts::symbol_table::types::Symbols;
 use crate::author::types::{
     Bytes, DependencyFingerprint, EntryObservation, FilePath, FixedNames, GivenProjectInventory,
@@ -44,8 +43,8 @@ use crate::connection::types::{
 use crate::project::concepts::linked::interface::LinkedServicePort as ProjectEngine;
 use instrumentation::Off;
 use instrumentation::recording::Recorder;
-use ryo_relations::rows::types::TextCarriage;
 use ryo_relations::catalog::schema::WorkspaceMemberRow;
+use ryo_relations::rows::types::TextCarriage;
 use ryo_relations::{
     catalog::types::{Expansions, Relation},
     cells::types::FileId,
@@ -56,6 +55,7 @@ use ryo_relations::{
 };
 use ryo_table::table::types::{Count, NameText};
 use ryo_tree::tree_read::types::KindBits;
+use ryo_tree::tree_read::types::TokenDemand;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, RwLock};
 
@@ -92,7 +92,7 @@ impl WalkEngine for StubWalk {
     type Reader<'a> = NoopReader;
     compact_methods! {
         fn capabilities(&self) -> crate::connection::concepts::walk_engine::types::OptionalCapabilities {
-            crate::connection::concepts::walk_engine::types::OptionalCapabilities::default()
+            crate::connection::concepts::walk_engine::types::OptionalCapabilities(Vec::new())
         }
         fn configuration_identity(&self) -> ParseConfigurationIdentity<'_> { ParseConfigurationIdentity::from("") }
         fn coverage(&self, _: Relation) -> Coverage { Coverage::Absent(AbsenceCause::NoSuchConstruct) }
@@ -122,7 +122,7 @@ impl WalkEngine for StubWalk {
                 node_kinds: 0_usize.into(),
                 kinds: WalkKinds(vec![NameText::from("root")]),
                 fields: FieldNames(vec![NameText::from("")]),
-                fixed: FixedNames::default(),
+                fixed: FixedNames::empty(),
             }
         }
     }
@@ -192,14 +192,14 @@ impl ProjectEngine for MockProject {
                         unlisted: reply.unlisted.clone(),
                         consulted: reply.consulted.clone(),
                         observed_entries: request.observed_entries.as_ref().to_vec(),
-                        ..Resolved::default()
+                        ..Resolved::empty()
                     })
                 }
                 ReplyMode::AlteredReceipt { emit } => {
                     if *emit { emit_sample(out, true); }
                     Ok(Resolved {
                         observed_entries: vec![EntryObservation { path: file_path("tampered.cfg"), state: ObservedEntryState::File }],
-                        ..Resolved::default()
+                        ..Resolved::empty()
                     })
                 }
                 ReplyMode::FailManifest(text) => {
@@ -257,15 +257,15 @@ compact_methods! {
         make_conn((name, "0.1.0"), &[], &[], &[], NoteLog::default(), mode)
     }
     fn with_req<R>(files: &[FilePath], notes: &[FileNote], body: impl FnOnce(&ProjectToRead<'_>) -> R) -> R {
-        let (root, scope, inventory, observed) = (RootPath::from("/repo".to_owned()), ProjectSearchScope::Undeclared, GivenProjectInventory::default(), ObservedEntries::default());
+        let (root, scope, inventory, observed) = (RootPath::from("/repo".to_owned()), ProjectSearchScope::Undeclared, GivenProjectInventory::empty(), ObservedEntries::empty());
         let req = ProjectToRead { root: &root, repository: Repository::Given, search_scope: &scope, given_inventory: &inventory, observed_entries: &observed, manifests: &[], files, notes, wanted: &[Relation::WorkspaceMember] };
         body(&req)
     }
     fn run_project_with_counts(connections: Vec<LanguageConnection<StubWalk,MockProject>>, files: &[FilePath], notes: &[FileNote]) -> (Result<ProjectAnswer, LanguageError>, usize, usize) {
         let port = port(Languages(connections), Recorder::default());
         with_req(files, notes, |req| {
-            let (mut symbols, mut writer) = (Symbols::default(), CountingWriter::default());
-            let mut rows = ProjectFileRows::default();
+            let (mut symbols, mut writer) = (Symbols::empty(), CountingWriter::default());
+            let mut rows = ProjectFileRows::empty();
             let result = port.project(req, &mut symbols, &mut rows);
             let _delivered=Delivery::from((&mut rows,&mut writer));
             (result, writer.workspace_rows, writer.partials)
@@ -304,8 +304,8 @@ compact_methods! {
         assert_eq!(port.reads_manifest(&file_path("nested/other.cfg")), ManifestReading::NotRead, "declines");
         with_req(&[], &[], |req| {
             assert_eq!(port.project_entries(req).0, vec![file_path("a.cfg"), file_path("b.cfg")], "entries");
-            let (mut symbols, mut writer) = (Symbols::default(), CountingWriter::default());
-            let mut rows = ProjectFileRows::default();
+            let (mut symbols, mut writer) = (Symbols::empty(), CountingWriter::default());
+            let mut rows = ProjectFileRows::empty();
             let answer = port
                 .project(req, &mut symbols, &mut rows)
                 .expect("mixed refusal succeeds");
@@ -440,8 +440,8 @@ fn unrelated_wanted_relations_short_circuit_language_project_and_entries() {
     let port = port(Languages(vec![failing]), Recorder::default());
     let root = RootPath::from("/repo".to_owned());
     let scope = ProjectSearchScope::Undeclared;
-    let inventory = GivenProjectInventory::default();
-    let observed = ObservedEntries::default();
+    let inventory = GivenProjectInventory::empty();
+    let observed = ObservedEntries::empty();
     let wanted = [Relation::SyntaxTree];
     let req = ProjectToRead {
         root: &root,
@@ -459,8 +459,8 @@ fn unrelated_wanted_relations_short_circuit_language_project_and_entries() {
         entries.0.is_empty(),
         "unrelated wanted relations must skip project_entries"
     );
-    let (mut symbols, mut writer) = (Symbols::default(), CountingWriter::default());
-    let mut rows = ProjectFileRows::default();
+    let (mut symbols, mut writer) = (Symbols::empty(), CountingWriter::default());
+    let mut rows = ProjectFileRows::empty();
     let answer = port
         .project(&req, &mut symbols, &mut rows)
         .expect("unrelated wanted relations must short-circuit before failing adapter");
@@ -485,9 +485,9 @@ fn empty_demand_skips_the_same_project_that_answers_requested_entries_and_rows()
             wanted: &[],
             ..*requested
         };
-        let mut symbols = Symbols::default();
+        let mut symbols = Symbols::empty();
         let mut sink = CountingWriter::default();
-        let mut rows = ProjectFileRows::default();
+        let mut rows = ProjectFileRows::empty();
         assert_eq!(port.project_entries(&empty).0.len(), 0);
         let _skipped = port
             .project(&empty, &mut symbols, &mut rows)
@@ -519,14 +519,14 @@ fn validated_batches_append_in_order_and_a_failed_read_preserves_prior_rows() {
         )]),
         Recorder::default(),
     );
-    let mut rows = ProjectFileRows::default();
-    let mut symbols = Symbols::default();
+    let mut rows = ProjectFileRows::empty();
+    let mut symbols = Symbols::empty();
     let prior = WorkspaceMemberRow {
         workspace: FileId::from(3),
         package: FileId::from(4),
     };
     rows.write(prior);
-    let mut expected = ProjectFileRows::default();
+    let mut expected = ProjectFileRows::empty();
     expected.write(prior);
     expected.write(WorkspaceMemberRow {
         workspace: FileId::from(0),
@@ -580,7 +580,7 @@ fn port(
 
 #[test]
 fn empty_registry_has_no_languages() {
-    check(&port(Languages::default(), Recorder::default()));
+    check(&port(Languages::empty(), Recorder::default()));
 }
 
 fn check(service: &impl LanguagePortServicePort) {

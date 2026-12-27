@@ -1,10 +1,9 @@
 //! Closed domain vocabulary for production-only tree traversal.
 
-use ryo_language::TokenDemand;
-use ryo_language::walk::concepts::syntax_tree::schema::{FlowDemand, NodeFacts};
+use ryo_language::KindBits;
 
 /// Zero-based preorder visit ordinal within one file.
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Ord, PartialOrd, Hash)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd, Hash)]
 pub struct PreorderId(pub u64);
 
 /// Whether the walker should preload a production's direct children into its slab before `visit`.
@@ -30,8 +29,8 @@ pub enum WalkAction {
 pub enum FileSelection {
     /// Skip parsing and walking this file completely.
     Skip,
-    /// Parse once with the requested lexical and flow demands and walk productions.
-    Parse(TokenDemand, FlowDemand),
+    /// Parse once and walk productions.
+    Parse,
 }
 
 /// One open ancestor production on the engine's traversal stack.
@@ -39,6 +38,6 @@ pub enum FileSelection {
 pub struct AncestorFrame<Node> {
     /// Zero-copy native handle of the ancestor.
     pub node: Node,
-    /// Cached structural facts of the ancestor.
-    pub facts: NodeFacts,
+    /// Structural kind of the ancestor (span and operator tag are resolved lazily on match).
+    pub kind: KindBits,
 }

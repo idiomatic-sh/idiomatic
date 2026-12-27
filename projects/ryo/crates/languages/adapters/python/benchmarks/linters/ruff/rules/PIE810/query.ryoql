@@ -24,8 +24,7 @@ match b: "bool-op" {
             parent element "call-arguments"
         }
     }
-} where c1.field_index < c2.field_index
-  and arg1.field_index = 0 and arg2.field_index = 0
+} where c1.start < c2.start
   and r1.static_name = r2.static_name
   and a1.text = a2.text;
 emit keyed(b, c1) suppress comments("PIE810") from "python/ruff/noqa-directives";
@@ -39,6 +38,7 @@ match b: "bool-op" {
         },
         not exists contains outside(call) keyword,
         contains outside(call) arg0: except keyword {
+            not exists after except keyword,
             parent element "call-arguments"
         }
     },
@@ -48,8 +48,7 @@ match b: "bool-op" {
             attr: a1: element identifier where a1.text in ["startswith", "endswith"]
         }
     }
-} where c0.field_index < c1.field_index
-  and arg0.field_index = 0
+} where c0.start < c1.start
   and r0.static_name = r1.static_name
   and a0.text = a1.text;
 exclude keyed(b, c1);

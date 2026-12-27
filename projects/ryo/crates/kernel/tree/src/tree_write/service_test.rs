@@ -329,7 +329,7 @@ pub(crate) fn trees<I>(kit: I) -> impl TreesServicePort
 where
     I: Instruments,
 {
-    let indexes = ryo_table::row_lookup::factory::new(kit.clone(), IndexSpare::default());
+    let indexes = ryo_table::row_lookup::factory::new(kit.clone(), IndexSpare::empty());
     let lookup = crate::tree_lookup::factory::new(
         kit.clone(),
         indexes,
@@ -357,9 +357,9 @@ fn the_structured_pass_indexes_its_real_child_kinds() {
     let mut tree = trees(Off).empty();
     let set = KindSet([
         MaskWord::from(2),
-        MaskWord::default(),
-        MaskWord::default(),
-        MaskWord::default(),
+        MaskWord::ZERO,
+        MaskWord::ZERO,
+        MaskWord::ZERO,
     ]);
     let sink = tree.structured_writer(4.into(), &[set]);
     sink.enter_node(1.into(), 0.into(), 0.into());
@@ -376,8 +376,8 @@ fn the_structured_pass_indexes_its_real_child_kinds() {
 }
 
 fn check(service: &impl TreeWriteServicePort) {
-    let mut columns = FileColumns::default();
-    service.begin(&mut columns, TokenDemand::NodesOnly, 11.into());
+    let mut columns = FileColumns::empty();
+    service.begin_nodes_only(&mut columns, 11.into());
     assert_eq!(columns.tokens, TokenState::Deferred);
     assert_eq!(columns.source_length, 11.into());
     columns.topology.by_kind.offsets = vec![0, 1, 1, 3];

@@ -25,7 +25,7 @@ fn adopted_elements_are_marked_and_are_not_the_files_own() {
     check(&super::factory::new(Off, author_fixture::reads()));
 }
 fn check(subject: &impl ExpansionMarksServicePort) {
-    let (mut elements, mut symbols) = (Elements::default(), Symbols::default());
+    let (mut elements, mut symbols) = (Elements::empty(), Symbols::empty());
     let mut builder = author_fixture::writer(Off).table_builder(
         &mut elements,
         &mut symbols,
@@ -100,7 +100,7 @@ fn check(subject: &impl ExpansionMarksServicePort) {
 
 #[test]
 fn embedded_text_and_physical_spans_are_independent() {
-    let (mut elements, mut symbols) = (Elements::default(), Symbols::default());
+    let (mut elements, mut symbols) = (Elements::empty(), Symbols::empty());
     let source = ByteSlice::from(&b"\"\\x61\""[..]);
     let mut builder =
         author_fixture::writer(Off).table_builder(&mut elements, &mut symbols, source);
@@ -191,7 +191,7 @@ fn embedded_text_and_physical_spans_are_independent() {
 
 #[test]
 fn discarded_embedding_never_reads_or_writes_a_host() {
-    let (mut elements, mut symbols) = (Elements::default(), Symbols::default());
+    let (mut elements, mut symbols) = (Elements::empty(), Symbols::empty());
     let mut builder =
         builders::discarding_builder(&mut elements, &mut symbols, ByteSlice::from(&[][..]));
     let mut traversed = 0_usize;

@@ -98,232 +98,378 @@ pattern tv_pep695 = tv: name {
     }
 };
 
-pattern inst_args_pep695 = a: arguments {
-    contains arg {
-        annotation: through(quoted)* @tv_pep695,
-        parent element "parameter-with-default" {
-            not exists after element "parameter-with-default",
-            not exists after token star
-        }
-    }
-};
-
-pattern inst_args_assign = a: arguments {
-    contains arg {
-        annotation: through(quoted)* @tv_assign,
-        parent element "parameter-with-default" {
-            not exists after element "parameter-with-default",
-            not exists after token star
-        }
-    }
-};
-
-pattern cls_args_pep695 = a: arguments {
-    contains arg {
-        annotation: through(quoted)* subscript {
-            value: tf: name where tf.qualified_name = "builtins.type",
-            slice: through(quoted)* @tv_pep695
-        },
-        parent element "parameter-with-default" {
-            not exists after element "parameter-with-default",
-            not exists after token star
-        }
-    }
-};
-
-pattern cls_args_assign = a: arguments {
-    contains arg {
-        annotation: through(quoted)* subscript {
-            value: tf: name where tf.qualified_name = "builtins.type",
-            slice: through(quoted)* @tv_assign
-        },
-        parent element "parameter-with-default" {
-            not exists after element "parameter-with-default",
-            not exists after token star
-        }
-    }
-};
-
 pattern future_mod = module {
     body: "import-from" { names: alias { name: fut: element identifier where fut.text = "annotations" } }
 };
 
-match fn: "function-def" | "async-function-def" {
-    ancestor outside("function-def" | "async-function-def") @non_meta_class,
-    name: mn: element identifier,
-    not exists "decorator-list": element decorator { has @non_self_dec },
-    not exists "decorator-list": element decorator { has cm: name | attribute where cm.qualified_name = "builtins.classmethod" },
-    args: @inst_args_pep695,
-    returns: ret: _
+match element "type-params" {
+    parent fn: "function-def" | "async-function-def" {
+        name: mn: element identifier,
+        args: a: arguments {
+            contains arg {
+                annotation: through(quoted)* @tv_pep695,
+                parent element "parameter-with-default" {
+                    not exists after element "parameter-with-default",
+                    not exists after token star
+                }
+            }
+        },
+        returns: ret: _,
+        not exists "decorator-list": element decorator { has @non_self_dec },
+        not exists "decorator-list": element decorator { has cm: name | attribute where cm.qualified_name = "builtins.classmethod" },
+        ancestor outside("function-def" | "async-function-def") @non_meta_class
+    }
 } where fn.static_name not in @CLASS_DUNDERS;
 emit since(mn, ret) suppress comments("PYI019") from "python/ruff/noqa-directives";
 
-match fn: "function-def" | "async-function-def" {
-    ancestor outside("function-def" | "async-function-def") @non_meta_class,
-    name: mn: element identifier,
-    not exists "decorator-list": element decorator { has @non_self_dec },
-    not exists "decorator-list": element decorator { has cm: name | attribute where cm.qualified_name = "builtins.classmethod" },
-    args: @inst_args_pep695,
-    not exists returns: _
+match element "type-params" {
+    parent fn: "function-def" | "async-function-def" {
+        name: mn: element identifier,
+        args: a: arguments {
+            contains arg {
+                annotation: through(quoted)* @tv_pep695,
+                parent element "parameter-with-default" {
+                    not exists after element "parameter-with-default",
+                    not exists after token star
+                }
+            }
+        },
+        not exists returns: _,
+        not exists "decorator-list": element decorator { has @non_self_dec },
+        not exists "decorator-list": element decorator { has cm: name | attribute where cm.qualified_name = "builtins.classmethod" },
+        ancestor outside("function-def" | "async-function-def") @non_meta_class
+    }
 } where fn.static_name not in @CLASS_DUNDERS;
 emit since(mn, a) suppress comments("PYI019") from "python/ruff/noqa-directives";
 
-match fn: "function-def" | "async-function-def" {
-    ancestor outside("function-def" | "async-function-def") @non_meta_class,
-    name: mn: element identifier,
-    not exists "decorator-list": element decorator { has @non_self_dec },
-    not exists "decorator-list": element decorator { has cm: name | attribute where cm.qualified_name = "builtins.classmethod" },
-    args: @inst_args_assign,
-    returns: ret: _
+match p: arg {
+    annotation: through(quoted)* @tv_assign,
+    parent element "parameter-with-default" {
+        not exists after element "parameter-with-default",
+        not exists after token star,
+        ancestor a: arguments {
+            parent fn: "function-def" | "async-function-def" {
+                ancestor outside("function-def" | "async-function-def") @non_meta_class,
+                name: mn: element identifier,
+                not exists "decorator-list": element decorator { has @non_self_dec },
+                not exists "decorator-list": element decorator { has cm: name | attribute where cm.qualified_name = "builtins.classmethod" },
+                returns: ret: _
+            }
+        }
+    }
 } where fn.static_name not in @CLASS_DUNDERS and (lhs.start < fn.start or fn.file ends_with ".pyi");
 emit since(mn, ret) suppress comments("PYI019") from "python/ruff/noqa-directives";
 
-match fn: "function-def" | "async-function-def" {
-    ancestor outside("function-def" | "async-function-def") @non_meta_class,
-    ancestor @future_mod,
-    name: mn: element identifier,
-    not exists "decorator-list": element decorator { has @non_self_dec },
-    not exists "decorator-list": element decorator { has cm: name | attribute where cm.qualified_name = "builtins.classmethod" },
-    args: @inst_args_assign,
-    returns: ret: _
+match p: arg {
+    annotation: through(quoted)* @tv_assign,
+    parent element "parameter-with-default" {
+        not exists after element "parameter-with-default",
+        not exists after token star,
+        ancestor a: arguments {
+            parent fn: "function-def" | "async-function-def" {
+                ancestor outside("function-def" | "async-function-def") @non_meta_class,
+                ancestor @future_mod,
+                name: mn: element identifier,
+                not exists "decorator-list": element decorator { has @non_self_dec },
+                not exists "decorator-list": element decorator { has cm: name | attribute where cm.qualified_name = "builtins.classmethod" },
+                returns: ret: _
+            }
+        }
+    }
 } where fn.static_name not in @CLASS_DUNDERS;
 emit since(mn, ret) suppress comments("PYI019") from "python/ruff/noqa-directives";
 
-match fn: "function-def" | "async-function-def" {
-    ancestor outside("function-def" | "async-function-def") @non_meta_class,
-    name: mn: element identifier,
-    not exists "decorator-list": element decorator { has @non_self_dec },
-    not exists "decorator-list": element decorator { has cm: name | attribute where cm.qualified_name = "builtins.classmethod" },
-    args: @inst_args_assign,
-    not exists returns: _
+match p: arg {
+    annotation: through(quoted)* @tv_assign,
+    parent element "parameter-with-default" {
+        not exists after element "parameter-with-default",
+        not exists after token star,
+        ancestor a: arguments {
+            parent fn: "function-def" | "async-function-def" {
+                ancestor outside("function-def" | "async-function-def") @non_meta_class,
+                name: mn: element identifier,
+                not exists "decorator-list": element decorator { has @non_self_dec },
+                not exists "decorator-list": element decorator { has cm: name | attribute where cm.qualified_name = "builtins.classmethod" },
+                not exists returns: _
+            }
+        }
+    }
 } where fn.static_name not in @CLASS_DUNDERS and (lhs.start < fn.start or fn.file ends_with ".pyi");
 emit since(mn, a) suppress comments("PYI019") from "python/ruff/noqa-directives";
 
-match fn: "function-def" | "async-function-def" {
-    ancestor outside("function-def" | "async-function-def") @non_meta_class,
-    ancestor @future_mod,
-    name: mn: element identifier,
-    not exists "decorator-list": element decorator { has @non_self_dec },
-    not exists "decorator-list": element decorator { has cm: name | attribute where cm.qualified_name = "builtins.classmethod" },
-    args: @inst_args_assign,
-    not exists returns: _
+match p: arg {
+    annotation: through(quoted)* @tv_assign,
+    parent element "parameter-with-default" {
+        not exists after element "parameter-with-default",
+        not exists after token star,
+        ancestor a: arguments {
+            parent fn: "function-def" | "async-function-def" {
+                ancestor outside("function-def" | "async-function-def") @non_meta_class,
+                ancestor @future_mod,
+                name: mn: element identifier,
+                not exists "decorator-list": element decorator { has @non_self_dec },
+                not exists "decorator-list": element decorator { has cm: name | attribute where cm.qualified_name = "builtins.classmethod" },
+                not exists returns: _
+            }
+        }
+    }
 } where fn.static_name not in @CLASS_DUNDERS;
 emit since(mn, a) suppress comments("PYI019") from "python/ruff/noqa-directives";
 
-match fn: "function-def" | "async-function-def" {
-    ancestor outside("function-def" | "async-function-def") @non_meta_class,
-    name: mn: element identifier,
-    not exists "decorator-list": element decorator { has @non_self_dec },
-    "decorator-list": element decorator { has cm: name | attribute where cm.qualified_name = "builtins.classmethod" },
-    args: @cls_args_pep695,
-    returns: ret: _
+match element "type-params" {
+    parent fn: "function-def" | "async-function-def" {
+        name: mn: element identifier,
+        "decorator-list": element decorator { has cm: name | attribute where cm.qualified_name = "builtins.classmethod" },
+        args: a: arguments {
+            contains arg {
+                annotation: through(quoted)* subscript {
+                    value: tf: name where tf.qualified_name = "builtins.type",
+                    slice: through(quoted)* @tv_pep695
+                },
+                parent element "parameter-with-default" {
+                    not exists after element "parameter-with-default",
+                    not exists after token star
+                }
+            }
+        },
+        returns: ret: _,
+        not exists "decorator-list": element decorator { has @non_self_dec },
+        ancestor outside("function-def" | "async-function-def") @non_meta_class
+    }
 };
 emit since(mn, ret) suppress comments("PYI019") from "python/ruff/noqa-directives";
 
-match fn: "function-def" | "async-function-def" {
-    ancestor outside("function-def" | "async-function-def") @non_meta_class,
-    name: mn: element identifier,
-    not exists "decorator-list": element decorator { has @non_self_dec },
-    "decorator-list": element decorator { has cm: name | attribute where cm.qualified_name = "builtins.classmethod" },
-    args: @cls_args_pep695,
-    not exists returns: _
+match element "type-params" {
+    parent fn: "function-def" | "async-function-def" {
+        name: mn: element identifier,
+        "decorator-list": element decorator { has cm: name | attribute where cm.qualified_name = "builtins.classmethod" },
+        args: a: arguments {
+            contains arg {
+                annotation: through(quoted)* subscript {
+                    value: tf: name where tf.qualified_name = "builtins.type",
+                    slice: through(quoted)* @tv_pep695
+                },
+                parent element "parameter-with-default" {
+                    not exists after element "parameter-with-default",
+                    not exists after token star
+                }
+            }
+        },
+        not exists returns: _,
+        not exists "decorator-list": element decorator { has @non_self_dec },
+        ancestor outside("function-def" | "async-function-def") @non_meta_class
+    }
 };
 emit since(mn, a) suppress comments("PYI019") from "python/ruff/noqa-directives";
 
-match fn: "function-def" | "async-function-def" {
-    ancestor outside("function-def" | "async-function-def") @non_meta_class,
-    name: mn: element identifier,
-    not exists "decorator-list": element decorator { has @non_self_dec },
-    "decorator-list": element decorator { has cm: name | attribute where cm.qualified_name = "builtins.classmethod" },
-    args: @cls_args_assign,
-    returns: ret: _
+match p: arg {
+    annotation: through(quoted)* subscript {
+        value: tf: name where tf.qualified_name = "builtins.type",
+        slice: through(quoted)* @tv_assign
+    },
+    parent element "parameter-with-default" {
+        not exists after element "parameter-with-default",
+        not exists after token star,
+        ancestor a: arguments {
+            parent fn: "function-def" | "async-function-def" {
+                ancestor outside("function-def" | "async-function-def") @non_meta_class,
+                name: mn: element identifier,
+                not exists "decorator-list": element decorator { has @non_self_dec },
+                "decorator-list": element decorator { has cm: name | attribute where cm.qualified_name = "builtins.classmethod" },
+                returns: ret: _
+            }
+        }
+    }
 } where (lhs.start < fn.start or fn.file ends_with ".pyi");
 emit since(mn, ret) suppress comments("PYI019") from "python/ruff/noqa-directives";
 
-match fn: "function-def" | "async-function-def" {
-    ancestor outside("function-def" | "async-function-def") @non_meta_class,
-    ancestor @future_mod,
-    name: mn: element identifier,
-    not exists "decorator-list": element decorator { has @non_self_dec },
-    "decorator-list": element decorator { has cm: name | attribute where cm.qualified_name = "builtins.classmethod" },
-    args: @cls_args_assign,
-    returns: ret: _
+match p: arg {
+    annotation: through(quoted)* subscript {
+        value: tf: name where tf.qualified_name = "builtins.type",
+        slice: through(quoted)* @tv_assign
+    },
+    parent element "parameter-with-default" {
+        not exists after element "parameter-with-default",
+        not exists after token star,
+        ancestor a: arguments {
+            parent fn: "function-def" | "async-function-def" {
+                ancestor outside("function-def" | "async-function-def") @non_meta_class,
+                ancestor @future_mod,
+                name: mn: element identifier,
+                not exists "decorator-list": element decorator { has @non_self_dec },
+                "decorator-list": element decorator { has cm: name | attribute where cm.qualified_name = "builtins.classmethod" },
+                returns: ret: _
+            }
+        }
+    }
 };
 emit since(mn, ret) suppress comments("PYI019") from "python/ruff/noqa-directives";
 
-match fn: "function-def" | "async-function-def" {
-    ancestor outside("function-def" | "async-function-def") @non_meta_class,
-    name: mn: element identifier,
-    not exists "decorator-list": element decorator { has @non_self_dec },
-    "decorator-list": element decorator { has cm: name | attribute where cm.qualified_name = "builtins.classmethod" },
-    args: @cls_args_assign,
-    not exists returns: _
+match p: arg {
+    annotation: through(quoted)* subscript {
+        value: tf: name where tf.qualified_name = "builtins.type",
+        slice: through(quoted)* @tv_assign
+    },
+    parent element "parameter-with-default" {
+        not exists after element "parameter-with-default",
+        not exists after token star,
+        ancestor a: arguments {
+            parent fn: "function-def" | "async-function-def" {
+                ancestor outside("function-def" | "async-function-def") @non_meta_class,
+                name: mn: element identifier,
+                not exists "decorator-list": element decorator { has @non_self_dec },
+                "decorator-list": element decorator { has cm: name | attribute where cm.qualified_name = "builtins.classmethod" },
+                not exists returns: _
+            }
+        }
+    }
 } where (lhs.start < fn.start or fn.file ends_with ".pyi");
 emit since(mn, a) suppress comments("PYI019") from "python/ruff/noqa-directives";
 
-match fn: "function-def" | "async-function-def" {
-    ancestor outside("function-def" | "async-function-def") @non_meta_class,
-    ancestor @future_mod,
-    name: mn: element identifier,
-    not exists "decorator-list": element decorator { has @non_self_dec },
-    "decorator-list": element decorator { has cm: name | attribute where cm.qualified_name = "builtins.classmethod" },
-    args: @cls_args_assign,
-    not exists returns: _
+match p: arg {
+    annotation: through(quoted)* subscript {
+        value: tf: name where tf.qualified_name = "builtins.type",
+        slice: through(quoted)* @tv_assign
+    },
+    parent element "parameter-with-default" {
+        not exists after element "parameter-with-default",
+        not exists after token star,
+        ancestor a: arguments {
+            parent fn: "function-def" | "async-function-def" {
+                ancestor outside("function-def" | "async-function-def") @non_meta_class,
+                ancestor @future_mod,
+                name: mn: element identifier,
+                not exists "decorator-list": element decorator { has @non_self_dec },
+                "decorator-list": element decorator { has cm: name | attribute where cm.qualified_name = "builtins.classmethod" },
+                not exists returns: _
+            }
+        }
+    }
 };
 emit since(mn, a) suppress comments("PYI019") from "python/ruff/noqa-directives";
 
-match fn: "function-def" | "async-function-def" {
-    ancestor outside("function-def" | "async-function-def") @non_meta_class,
-    name: mn: element identifier,
-    not exists "decorator-list": element decorator { has @non_self_dec },
-    args: @cls_args_pep695,
-    returns: ret: _
+match element "type-params" {
+    parent fn: "function-def" | "async-function-def" {
+        name: mn: element identifier,
+        args: a: arguments {
+            contains arg {
+                annotation: through(quoted)* subscript {
+                    value: tf: name where tf.qualified_name = "builtins.type",
+                    slice: through(quoted)* @tv_pep695
+                },
+                parent element "parameter-with-default" {
+                    not exists after element "parameter-with-default",
+                    not exists after token star
+                }
+            }
+        },
+        returns: ret: _,
+        not exists "decorator-list": element decorator { has @non_self_dec },
+        ancestor outside("function-def" | "async-function-def") @non_meta_class
+    }
 } where fn.static_name in @CLASS_DUNDERS;
 emit since(mn, ret) suppress comments("PYI019") from "python/ruff/noqa-directives";
 
-match fn: "function-def" | "async-function-def" {
-    ancestor outside("function-def" | "async-function-def") @non_meta_class,
-    name: mn: element identifier,
-    not exists "decorator-list": element decorator { has @non_self_dec },
-    args: @cls_args_pep695,
-    not exists returns: _
+match element "type-params" {
+    parent fn: "function-def" | "async-function-def" {
+        name: mn: element identifier,
+        args: a: arguments {
+            contains arg {
+                annotation: through(quoted)* subscript {
+                    value: tf: name where tf.qualified_name = "builtins.type",
+                    slice: through(quoted)* @tv_pep695
+                },
+                parent element "parameter-with-default" {
+                    not exists after element "parameter-with-default",
+                    not exists after token star
+                }
+            }
+        },
+        not exists returns: _,
+        not exists "decorator-list": element decorator { has @non_self_dec },
+        ancestor outside("function-def" | "async-function-def") @non_meta_class
+    }
 } where fn.static_name in @CLASS_DUNDERS;
 emit since(mn, a) suppress comments("PYI019") from "python/ruff/noqa-directives";
 
-match fn: "function-def" | "async-function-def" {
-    ancestor outside("function-def" | "async-function-def") @non_meta_class,
-    name: mn: element identifier,
-    not exists "decorator-list": element decorator { has @non_self_dec },
-    args: @cls_args_assign,
-    returns: ret: _
+match p: arg {
+    annotation: through(quoted)* subscript {
+        value: tf: name where tf.qualified_name = "builtins.type",
+        slice: through(quoted)* @tv_assign
+    },
+    parent element "parameter-with-default" {
+        not exists after element "parameter-with-default",
+        not exists after token star,
+        ancestor a: arguments {
+            parent fn: "function-def" | "async-function-def" {
+                ancestor outside("function-def" | "async-function-def") @non_meta_class,
+                name: mn: element identifier,
+                not exists "decorator-list": element decorator { has @non_self_dec },
+                returns: ret: _
+            }
+        }
+    }
 } where fn.static_name in @CLASS_DUNDERS and (lhs.start < fn.start or fn.file ends_with ".pyi");
 emit since(mn, ret) suppress comments("PYI019") from "python/ruff/noqa-directives";
 
-match fn: "function-def" | "async-function-def" {
-    ancestor outside("function-def" | "async-function-def") @non_meta_class,
-    ancestor @future_mod,
-    name: mn: element identifier,
-    not exists "decorator-list": element decorator { has @non_self_dec },
-    args: @cls_args_assign,
-    returns: ret: _
+match p: arg {
+    annotation: through(quoted)* subscript {
+        value: tf: name where tf.qualified_name = "builtins.type",
+        slice: through(quoted)* @tv_assign
+    },
+    parent element "parameter-with-default" {
+        not exists after element "parameter-with-default",
+        not exists after token star,
+        ancestor a: arguments {
+            parent fn: "function-def" | "async-function-def" {
+                ancestor outside("function-def" | "async-function-def") @non_meta_class,
+                ancestor @future_mod,
+                name: mn: element identifier,
+                not exists "decorator-list": element decorator { has @non_self_dec },
+                returns: ret: _
+            }
+        }
+    }
 } where fn.static_name in @CLASS_DUNDERS;
 emit since(mn, ret) suppress comments("PYI019") from "python/ruff/noqa-directives";
 
-match fn: "function-def" | "async-function-def" {
-    ancestor outside("function-def" | "async-function-def") @non_meta_class,
-    name: mn: element identifier,
-    not exists "decorator-list": element decorator { has @non_self_dec },
-    args: @cls_args_assign,
-    not exists returns: _
+match p: arg {
+    annotation: through(quoted)* subscript {
+        value: tf: name where tf.qualified_name = "builtins.type",
+        slice: through(quoted)* @tv_assign
+    },
+    parent element "parameter-with-default" {
+        not exists after element "parameter-with-default",
+        not exists after token star,
+        ancestor a: arguments {
+            parent fn: "function-def" | "async-function-def" {
+                ancestor outside("function-def" | "async-function-def") @non_meta_class,
+                name: mn: element identifier,
+                not exists "decorator-list": element decorator { has @non_self_dec },
+                not exists returns: _
+            }
+        }
+    }
 } where fn.static_name in @CLASS_DUNDERS and (lhs.start < fn.start or fn.file ends_with ".pyi");
 emit since(mn, a) suppress comments("PYI019") from "python/ruff/noqa-directives";
 
-match fn: "function-def" | "async-function-def" {
-    ancestor outside("function-def" | "async-function-def") @non_meta_class,
-    ancestor @future_mod,
-    name: mn: element identifier,
-    not exists "decorator-list": element decorator { has @non_self_dec },
-    args: @cls_args_assign,
-    not exists returns: _
+match p: arg {
+    annotation: through(quoted)* subscript {
+        value: tf: name where tf.qualified_name = "builtins.type",
+        slice: through(quoted)* @tv_assign
+    },
+    parent element "parameter-with-default" {
+        not exists after element "parameter-with-default",
+        not exists after token star,
+        ancestor a: arguments {
+            parent fn: "function-def" | "async-function-def" {
+                ancestor outside("function-def" | "async-function-def") @non_meta_class,
+                ancestor @future_mod,
+                name: mn: element identifier,
+                not exists "decorator-list": element decorator { has @non_self_dec },
+                not exists returns: _
+            }
+        }
+    }
 } where fn.static_name in @CLASS_DUNDERS;
 emit since(mn, a) suppress comments("PYI019") from "python/ruff/noqa-directives";

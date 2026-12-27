@@ -1,157 +1,145 @@
 match dict {
+    count(keys: _) > 1,
     keys: k1: constant | tuple | "joined-str",
     keys: k2: constant | tuple | "joined-str"
 } where k1.start < k2.start and k1.expression_key = k2.expression_key;
 emit k2 suppress comments("F601") from "python/ruff/noqa-directives";
 
 match dict {
+    count(keys: _) > 1,
     keys: k1: constant | "unary-op",
     keys: k2: constant | "unary-op"
 } where k1.start < k2.start and k1.numeric_order = k2.numeric_order;
 emit k2 suppress comments("F601") from "python/ruff/noqa-directives";
 
 match dict {
-    keys: k1: constant,
-    keys: k2: constant
-} where k1.start < k2.start and k1.text = "True" and k2.numeric_float = 0 and k2.numeric_value = 1;
+    count(keys: _) > 1,
+    first keys: k1: constant where k1.text = "True",
+    keys: k2: constant | "unary-op"
+} where k1.start < k2.start and k2.numeric_order = "fbff0000000000000";
 emit k2 suppress comments("F601") from "python/ruff/noqa-directives";
 
 match dict {
-    keys: k1: constant,
-    keys: k2: constant
-} where k1.start < k2.start and k1.numeric_float = 0 and k1.numeric_value = 1 and k2.text = "True";
+    count(keys: _) > 1,
+    first keys: k1: constant where k1.text = "False",
+    keys: k2: constant | "unary-op"
+} where k1.start < k2.start and k2.numeric_order in ["f8000000000000000", "f7fffffffffffffff"];
 emit k2 suppress comments("F601") from "python/ruff/noqa-directives";
 
 match dict {
-    keys: k1: constant,
-    keys: k2: constant
-} where k1.start < k2.start and k1.text = "True" and k2.numeric_float = 1 and k2.numeric_order = "fbff0000000000000";
+    count(keys: _) > 1,
+    first keys: k1: constant where k1.numeric_float = 0 and k1.numeric_value = 1,
+    keys: k2: constant | "unary-op"
+} where k1.start < k2.start and k2.numeric_order = "fbff0000000000000";
 emit k2 suppress comments("F601") from "python/ruff/noqa-directives";
 
 match dict {
-    keys: k1: constant,
-    keys: k2: constant
-} where k1.start < k2.start and k1.numeric_float = 1 and k1.numeric_order = "fbff0000000000000" and k2.text = "True";
+    count(keys: _) > 1,
+    first keys: k1: "unary-op" {
+        operand: c1: constant where c1.numeric_float = 0 and c1.numeric_value = 1
+    } where k1.op = "+",
+    keys: k2: constant | "unary-op"
+} where k1.start < k2.start and k2.numeric_order = "fbff0000000000000";
 emit k2 suppress comments("F601") from "python/ruff/noqa-directives";
 
 match dict {
-    keys: k1: constant,
-    keys: k2: constant
-} where k1.start < k2.start and k1.text = "False" and k2.numeric_float = 0 and k2.numeric_value = 0;
+    count(keys: _) > 1,
+    first keys: k1: constant where k1.numeric_float = 0 and k1.numeric_value = 0,
+    keys: k2: constant | "unary-op"
+} where k1.start < k2.start and k2.numeric_order in ["f8000000000000000", "f7fffffffffffffff"];
 emit k2 suppress comments("F601") from "python/ruff/noqa-directives";
 
 match dict {
-    keys: k1: constant,
-    keys: k2: constant
-} where k1.start < k2.start and k1.numeric_float = 0 and k1.numeric_value = 0 and k2.text = "False";
+    count(keys: _) > 1,
+    first keys: k1: constant where k1.numeric_float = 1 and k1.numeric_digits matches "^0*1(\.[0_]*)?([eE][+]?0+)?$",
+    keys: k2: constant | "unary-op"
+} where k1.start < k2.start
+  and k1.numeric_order = "fbff0000000000000"
+  and k2.numeric_order = "i100000000000000000000000000000001";
 emit k2 suppress comments("F601") from "python/ruff/noqa-directives";
 
 match dict {
-    keys: k1: constant,
-    keys: k2: constant
-} where k1.start < k2.start and k1.text = "False" and k2.numeric_float = 1 and k2.numeric_order in ["f8000000000000000", "f7fffffffffffffff"];
+    count(keys: _) > 1,
+    first keys: k1: constant where k1.numeric_float = 1 and k1.numeric_digits matches "^[0_]*(\.[0_]*)?([eE][+-]?[0_]+)?$",
+    keys: k2: constant | "unary-op"
+} where k1.start < k2.start
+  and k1.numeric_order in ["f8000000000000000", "f7fffffffffffffff"]
+  and k2.numeric_order = "i100000000000000000000000000000000";
 emit k2 suppress comments("F601") from "python/ruff/noqa-directives";
 
 match dict {
-    keys: k1: constant,
-    keys: k2: constant
-} where k1.start < k2.start and k1.numeric_float = 1 and k1.numeric_order in ["f8000000000000000", "f7fffffffffffffff"] and k2.text = "False";
+    count(keys: _) > 1,
+    first keys: k1: "unary-op" {
+        operand: c1: constant where c1.numeric_float = 0 and c1.numeric_value = 1
+    } where k1.op = "-",
+    keys: k2: "unary-op"
+} where k1.start < k2.start and k2.numeric_order = "f400fffffffffffff";
 emit k2 suppress comments("F601") from "python/ruff/noqa-directives";
 
 match dict {
-    keys: k1: constant,
-    keys: k2: constant
-} where k1.start < k2.start and k1.numeric_float = 0 and k1.numeric_value = 1 and k2.numeric_float = 1 and k2.numeric_order = "fbff0000000000000";
+    count(keys: _) > 1,
+    first keys: k1: "unary-op" {
+        operand: c1: constant where c1.numeric_float = 1 and c1.numeric_digits matches "^0*1(\.[0_]*)?([eE][+]?0+)?$"
+    } where k1.op = "-",
+    keys: k2: "unary-op"
+} where k1.start < k2.start
+  and k1.numeric_order = "f400fffffffffffff"
+  and k2.numeric_order = "i0fffffffffffffffffffffffffffffffe";
 emit k2 suppress comments("F601") from "python/ruff/noqa-directives";
 
 match dict {
-    keys: k1: constant,
-    keys: k2: constant
-} where k1.start < k2.start and k1.numeric_float = 1 and k1.numeric_order = "fbff0000000000000" and k2.numeric_float = 0 and k2.numeric_value = 1;
-emit k2 suppress comments("F601") from "python/ruff/noqa-directives";
-
-match dict {
-    keys: k1: constant,
-    keys: k2: constant
-} where k1.start < k2.start and k1.numeric_float = 0 and k1.numeric_value = 0 and k2.numeric_float = 1 and k2.numeric_order in ["f8000000000000000", "f7fffffffffffffff"];
-emit k2 suppress comments("F601") from "python/ruff/noqa-directives";
-
-match dict {
-    keys: k1: constant,
-    keys: k2: constant
-} where k1.start < k2.start and k1.numeric_float = 1 and k1.numeric_order in ["f8000000000000000", "f7fffffffffffffff"] and k2.numeric_float = 0 and k2.numeric_value = 0;
-emit k2 suppress comments("F601") from "python/ruff/noqa-directives";
-
-match dict {
-    keys: k1: "unary-op" { operand: c1: constant },
-    keys: k2: "unary-op" { operand: c2: constant }
-} where k1.start < k2.start and k1.op = "-" and k2.op = "-"
-  and c1.numeric_float = 0 and c1.numeric_value = 1
-  and c2.numeric_float = 1 and c2.numeric_order = "fbff0000000000000";
-emit k2 suppress comments("F601") from "python/ruff/noqa-directives";
-
-match dict {
-    keys: k1: "unary-op" { operand: c1: constant },
-    keys: k2: "unary-op" { operand: c2: constant }
-} where k1.start < k2.start and k1.op = "-" and k2.op = "-"
-  and c1.numeric_float = 1 and c1.numeric_order = "fbff0000000000000"
-  and c2.numeric_float = 0 and c2.numeric_value = 1;
-emit k2 suppress comments("F601") from "python/ruff/noqa-directives";
-
-match dict {
-    keys: k1: "bin-op" { left: l1: constant, right: r1: constant },
-    keys: k2: "bin-op" { left: l2: constant, right: r2: constant }
-} where k1.start < k2.start and k1.op = "+" and k2.op = "+"
+    count(keys: _) > 1,
+    keys: k1: "bin-op" {
+        left: l1: constant,
+        right: r1: constant
+    } where k1.op = "+",
+    keys: k2: "bin-op" {
+        left: l2: constant,
+        right: r2: constant
+    } where k2.op = "+"
+} where k1.start < k2.start
   and r1.expression_key = r2.expression_key
-  and l1.numeric_float = 0 and l1.numeric_value = 1
-  and l2.numeric_float = 1 and l2.numeric_order = "fbff0000000000000";
+  and l1.numeric_order in ["i100000000000000000000000000000001", "fbff0000000000000"]
+  and l2.numeric_order in ["i100000000000000000000000000000001", "fbff0000000000000"]
+  and l1.numeric_order != l2.numeric_order;
 emit k2 suppress comments("F601") from "python/ruff/noqa-directives";
 
 match dict {
-    keys: k1: "bin-op" { left: l1: constant, right: r1: constant },
-    keys: k2: "bin-op" { left: l2: constant, right: r2: constant }
-} where k1.start < k2.start and k1.op = "+" and k2.op = "+"
-  and r1.expression_key = r2.expression_key
-  and l2.numeric_float = 0 and l2.numeric_value = 1
-  and l1.numeric_float = 1 and l1.numeric_order = "fbff0000000000000";
-emit k2 suppress comments("F601") from "python/ruff/noqa-directives";
-
-match dict {
-    keys: k1: tuple { count(elts: _) = 2, elts: a1: constant, elts: b1: constant },
-    keys: k2: tuple { count(elts: _) = 2, elts: a2: constant, elts: b2: constant }
+    count(keys: _) > 1,
+    keys: k1: tuple {
+        count(elts: _) = 2,
+        first elts: a1: constant,
+        last elts: b1: constant
+    },
+    keys: k2: tuple {
+        count(elts: _) = 2,
+        first elts: a2: constant,
+        last elts: b2: constant
+    }
 } where k1.start < k2.start
-  and a1.field_index = 0 and b1.field_index = 1
-  and a2.field_index = 0 and b2.field_index = 1
+  and a1.start < b1.start
+  and a2.start < b2.start
   and b1.expression_key = b2.expression_key
-  and a1.numeric_float = 0 and a1.numeric_value = 1 and a2.text = "True";
+  and a1.numeric_order in ["i100000000000000000000000000000001", "fbff0000000000000"]
+  and a2.numeric_order in ["i100000000000000000000000000000001", "fbff0000000000000"];
 emit k2 suppress comments("F601") from "python/ruff/noqa-directives";
 
 match dict {
-    keys: k1: tuple { count(elts: _) = 2, elts: a1: constant, elts: b1: constant },
-    keys: k2: tuple { count(elts: _) = 2, elts: a2: constant, elts: b2: constant }
+    count(keys: _) > 1,
+    keys: k1: tuple {
+        count(elts: _) = 2,
+        first elts: a1: constant,
+        last elts: b1: constant
+    },
+    keys: k2: tuple {
+        count(elts: _) = 2,
+        first elts: a2: constant,
+        last elts: b2: constant
+    }
 } where k1.start < k2.start
-  and a1.field_index = 0 and b1.field_index = 1
-  and a2.field_index = 0 and b2.field_index = 1
-  and b1.expression_key = b2.expression_key
-  and a1.numeric_float = 0 and a1.numeric_value = 1 and a2.numeric_float = 1 and a2.numeric_order = "fbff0000000000000";
-emit k2 suppress comments("F601") from "python/ruff/noqa-directives";
-
-match dict {
-    keys: k1: tuple { count(elts: _) = 2, elts: a1: constant, elts: b1: constant },
-    keys: k2: tuple { count(elts: _) = 2, elts: a2: constant, elts: b2: constant }
-} where k1.start < k2.start
-  and a1.field_index = 0 and b1.field_index = 1
-  and a2.field_index = 0 and b2.field_index = 1
+  and a1.start < b1.start
+  and a2.start < b2.start
   and a1.expression_key = a2.expression_key
-  and b1.numeric_float = 0 and b1.numeric_value = 1 and b2.text = "True";
-emit k2 suppress comments("F601") from "python/ruff/noqa-directives";
-
-match dict {
-    keys: k1: tuple { count(elts: _) = 2, elts: a1: constant, elts: b1: constant },
-    keys: k2: tuple { count(elts: _) = 2, elts: a2: constant, elts: b2: constant }
-} where k1.start < k2.start
-  and a1.field_index = 0 and b1.field_index = 1
-  and a2.field_index = 0 and b2.field_index = 1
-  and a1.expression_key = a2.expression_key
-  and b1.numeric_float = 0 and b1.numeric_value = 1 and b2.numeric_float = 1 and b2.numeric_order = "fbff0000000000000";
+  and b1.numeric_order in ["i100000000000000000000000000000001", "fbff0000000000000"]
+  and b2.numeric_order in ["i100000000000000000000000000000001", "fbff0000000000000"];
 emit k2 suppress comments("F601") from "python/ruff/noqa-directives";

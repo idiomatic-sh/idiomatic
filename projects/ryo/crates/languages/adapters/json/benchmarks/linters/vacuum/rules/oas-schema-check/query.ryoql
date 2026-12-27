@@ -1,23 +1,27 @@
-const VALID_TYPES = ["string", "number", "integer", "boolean", "array", "object", "null"];
+const VALID_TYPES = ["string", "boolean", "integer", "object", "array", "null", "number"];
 
 match tm: member {
-    value: v: string,
-    ancestor root_obj: object {
-        has oa: member where oa.static_name = "openapi"
-    } where root_obj.qualified_name = ""
-} where tm.static_name = "type"
-  and tm.qualified_name matches "^(/components/schemas/[^/]+|.*/(schema|items|additionalProperties|not)|.*/(properties|patternProperties)/[^/]+|.*/(allOf|anyOf|oneOf)/[0-9]+)/type$"
-  and v.string_decoded not in @VALID_TYPES;
+    value: v: string {
+        exists ancestor "json-text" {
+            has object {
+                exists has oa: member where oa.static_name = "openapi"
+            }
+        }
+    } where v.static_name not in @VALID_TYPES
+        and v.qualified_name matches "^(/components/schemas/[^/]+|.*/(schema|items|additionalProperties|not)|.*/(properties|patternProperties)/[^/]+|.*/(allOf|anyOf|oneOf)/[0-9]+)/type$"
+} where tm.static_name = "type";
 emit v;
 
-match item: string {
-    parent array {
-        parent tm: member {
-            ancestor root_obj: object {
-                has oa: member where oa.static_name = "openapi"
-            } where root_obj.qualified_name = ""
-        } where tm.static_name = "type"
+match tm: member {
+    value: arr: array {
+        has item: string {
+            exists ancestor "json-text" {
+                has object {
+                    exists has oa: member where oa.static_name = "openapi"
+                }
+            }
+        } where item.static_name not in @VALID_TYPES
+            and item.qualified_name matches "^(/components/schemas/[^/]+|.*/(schema|items|additionalProperties|not)|.*/(properties|patternProperties)/[^/]+|.*/(allOf|anyOf|oneOf)/[0-9]+)/type/[0-9]+$"
     }
-} where tm.qualified_name matches "^(/components/schemas/[^/]+|.*/(schema|items|additionalProperties|not)|.*/(properties|patternProperties)/[^/]+|.*/(allOf|anyOf|oneOf)/[0-9]+)/type$"
-  and item.string_decoded not in @VALID_TYPES;
+} where tm.static_name = "type";
 emit item;

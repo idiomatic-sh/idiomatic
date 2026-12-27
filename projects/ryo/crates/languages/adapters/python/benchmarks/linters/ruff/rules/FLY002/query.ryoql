@@ -48,14 +48,12 @@ match seq: list | tuple {
     not exists after _,
     not exists before _,
     elts: except constant,
-    elts: e1: constant { has element "string-part" },
-    elts: e2: constant { has element "string-part" },
+    first elts: e1: constant { has element "string-part" } where e1.string_decoded matches "'",
+    first elts: e2: constant { has element "string-part" } where e2.string_decoded matches "\x22",
     parent element "call-arguments" {
         parent outer: call { func: a: attribute { value: sep: constant { has element "string-part" } } }
     }
-} where a.static_name = "join"
-  and (e1.string_decoded matches "'" or sep.string_decoded matches "'")
-  and (e2.string_decoded matches "\x22" or sep.string_decoded matches "\x22");
+} where a.static_name = "join";
 exclude outer;
 
 match seq: list | tuple {
@@ -87,14 +85,12 @@ match seq: list | tuple {
     not exists after _,
     not exists before _,
     elts: constant { not exists has element "string-part" },
-    elts: e1: constant { has element "string-part" },
-    elts: e2: constant { has element "string-part" },
+    first elts: e1: constant { has element "string-part" } where e1.string_decoded matches "'",
+    first elts: e2: constant { has element "string-part" } where e2.string_decoded matches "\x22",
     parent element "call-arguments" {
         parent outer: call { func: a: attribute { value: sep: constant { has element "string-part" } } }
     }
-} where a.static_name = "join"
-  and (e1.string_decoded matches "'" or sep.string_decoded matches "'")
-  and (e2.string_decoded matches "\x22" or sep.string_decoded matches "\x22");
+} where a.static_name = "join";
 exclude outer;
 
 match seq: list | tuple {
@@ -156,75 +152,79 @@ match seq: list | tuple {
     not exists after _,
     not exists before _,
     elts: raw_e: constant { contains rt: token string },
-    elts: dq: constant { has element "string-part" },
-    elts: sq: constant { has element "string-part" },
+    first elts: dq: constant { has element "string-part" } where dq.string_decoded matches "\x22\x22\x22",
+    first elts: sq: constant { has element "string-part" } where sq.string_decoded matches "'''",
     parent element "call-arguments" {
         parent outer: call { func: a: attribute { value: sep: constant { has element "string-part" } } }
     }
 } where a.static_name = "join"
   and rt.text matches "^[rR]"
-  and (raw_e.string_decoded matches "\n" or sep.string_decoded matches "\n")
-  and dq.string_decoded matches "\x22\x22\x22"
-  and sq.string_decoded matches "'''";
+  and (raw_e.string_decoded matches "\n" or sep.string_decoded matches "\n");
 exclude outer;
 
 match seq: list | tuple {
     not exists after _,
     not exists before _,
     elts: raw_e: constant { contains rt: token string },
-    elts: q3: constant { has element "string-part" },
-    elts: q1: constant { has element "string-part", after q2: constant { has element "string-part" } },
+    first elts: q3: constant { has element "string-part" } where q3.string_decoded matches "\x22\x22\x22",
+    count(elts: q: constant { has element "string-part" } where q.string_decoded matches "'") > 1,
     parent element "call-arguments" {
         parent outer: call { func: a: attribute { value: sep: constant { has element "string-part" } } }
     }
 } where a.static_name = "join"
   and rt.text matches "^[rR]"
-  and (raw_e.string_decoded matches "\n" or sep.string_decoded matches "\n")
-  and q3.string_decoded matches "\x22\x22\x22"
-  and q1.string_decoded matches "'"
-  and q2.string_decoded matches "'";
+  and (raw_e.string_decoded matches "\n" or sep.string_decoded matches "\n");
 exclude outer;
 
 match seq: list | tuple {
     not exists after _,
     not exists before _,
     elts: raw_e: constant { contains rt: token string },
-    elts: q3: constant { has element "string-part" },
-    elts: q1: constant { has element "string-part", after q2: constant { has element "string-part" } },
+    first elts: q3: constant { has element "string-part" } where q3.string_decoded matches "'''",
+    count(elts: q: constant { has element "string-part" } where q.string_decoded matches "\x22") > 1,
     parent element "call-arguments" {
         parent outer: call { func: a: attribute { value: sep: constant { has element "string-part" } } }
     }
 } where a.static_name = "join"
   and rt.text matches "^[rR]"
-  and (raw_e.string_decoded matches "\n" or sep.string_decoded matches "\n")
-  and q3.string_decoded matches "'''"
-  and q1.string_decoded matches "\x22"
-  and q2.string_decoded matches "\x22";
+  and (raw_e.string_decoded matches "\n" or sep.string_decoded matches "\n");
 exclude outer;
 
 match seq: list | tuple {
     not exists after _,
     not exists before _,
     elts: raw_e: constant { contains rt: token string },
-    elts: q3: constant { has element "string-part" },
-    elts: e1: constant { has element "string-part" },
+    first elts: q3: constant { has element "string-part" } where q3.string_decoded matches "\x22\x22\x22",
+    first elts: e1: constant { has element "string-part" } where e1.string_decoded matches "'",
     parent element "call-arguments" {
         parent outer: call { func: a: attribute { value: sep: constant { has element "string-part" } } }
     }
 } where a.static_name = "join"
   and rt.text matches "^[rR]"
   and (raw_e.string_decoded matches "\n" or sep.string_decoded matches "\n")
-  and (
-      (q3.string_decoded matches "\x22\x22\x22" and sep.string_decoded matches "'" and e1.string_decoded matches "'")
-      or (q3.string_decoded matches "'''" and sep.string_decoded matches "\x22" and e1.string_decoded matches "\x22")
-  );
+  and sep.string_decoded matches "'";
 exclude outer;
 
 match seq: list | tuple {
     not exists after _,
     not exists before _,
     elts: raw_e: constant { contains rt: token string },
-    elts: q3: constant { has element "string-part" },
+    first elts: q3: constant { has element "string-part" } where q3.string_decoded matches "'''",
+    first elts: e1: constant { has element "string-part" } where e1.string_decoded matches "\x22",
+    parent element "call-arguments" {
+        parent outer: call { func: a: attribute { value: sep: constant { has element "string-part" } } }
+    }
+} where a.static_name = "join"
+  and rt.text matches "^[rR]"
+  and (raw_e.string_decoded matches "\n" or sep.string_decoded matches "\n")
+  and sep.string_decoded matches "\x22";
+exclude outer;
+
+match seq: list | tuple {
+    not exists after _,
+    not exists before _,
+    elts: raw_e: constant { contains rt: token string },
+    first elts: q3: constant { has element "string-part" } where q3.string_decoded matches "\x22\x22\x22",
     count(elts: ec: constant where ec.string_decoded = "") > 1,
     parent element "call-arguments" {
         parent outer: call { func: a: attribute { value: sep: constant { has element "string-part" } } }
@@ -232,26 +232,36 @@ match seq: list | tuple {
 } where a.static_name = "join"
   and rt.text matches "^[rR]"
   and (raw_e.string_decoded matches "\n" or sep.string_decoded matches "\n")
-  and (
-      (q3.string_decoded matches "\x22\x22\x22" and sep.string_decoded matches "'")
-      or (q3.string_decoded matches "'''" and sep.string_decoded matches "\x22")
-  );
+  and sep.string_decoded matches "'";
 exclude outer;
 
 match seq: list | tuple {
     not exists after _,
     not exists before _,
     elts: raw_e: constant { contains rt: token string },
-    elts: q3: constant { has element "string-part" },
-    elts: e1: constant { has element "string-part" },
+    first elts: q3: constant { has element "string-part" } where q3.string_decoded matches "'''",
+    count(elts: ec: constant where ec.string_decoded = "") > 1,
     parent element "call-arguments" {
         parent outer: call { func: a: attribute { value: sep: constant { has element "string-part" } } }
     }
 } where a.static_name = "join"
   and rt.text matches "^[rR]"
   and (raw_e.string_decoded matches "\n" or sep.string_decoded matches "\n")
-  and e1.string_decoded = ""
-  and q3.string_decoded matches "\x22\x22\x22"
+  and sep.string_decoded matches "\x22";
+exclude outer;
+
+match seq: list | tuple {
+    not exists after _,
+    not exists before _,
+    elts: raw_e: constant { contains rt: token string },
+    first elts: q3: constant { has element "string-part" } where q3.string_decoded matches "\x22\x22\x22",
+    first elts: e1: constant { has element "string-part" } where e1.string_decoded = "",
+    parent element "call-arguments" {
+        parent outer: call { func: a: attribute { value: sep: constant { has element "string-part" } } }
+    }
+} where a.static_name = "join"
+  and rt.text matches "^[rR]"
+  and (raw_e.string_decoded matches "\n" or sep.string_decoded matches "\n")
   and sep.string_decoded starts_with "''"
   and sep.string_decoded ends_with "'";
 exclude outer;
@@ -260,16 +270,14 @@ match seq: list | tuple {
     not exists after _,
     not exists before _,
     elts: raw_e: constant { contains rt: token string },
-    elts: q3: constant { has element "string-part" },
-    elts: e1: constant { has element "string-part" },
+    first elts: q3: constant { has element "string-part" } where q3.string_decoded matches "\x22\x22\x22",
+    first elts: e1: constant { has element "string-part" } where e1.string_decoded = "",
     parent element "call-arguments" {
         parent outer: call { func: a: attribute { value: sep: constant { has element "string-part" } } }
     }
 } where a.static_name = "join"
   and rt.text matches "^[rR]"
   and (raw_e.string_decoded matches "\n" or sep.string_decoded matches "\n")
-  and e1.string_decoded = ""
-  and q3.string_decoded matches "\x22\x22\x22"
   and sep.string_decoded starts_with "'"
   and sep.string_decoded ends_with "''";
 exclude outer;
@@ -278,16 +286,14 @@ match seq: list | tuple {
     not exists after _,
     not exists before _,
     elts: raw_e: constant { contains rt: token string },
-    elts: q3: constant { has element "string-part" },
-    elts: e1: constant { has element "string-part" },
+    first elts: q3: constant { has element "string-part" } where q3.string_decoded matches "'''",
+    first elts: e1: constant { has element "string-part" } where e1.string_decoded = "",
     parent element "call-arguments" {
         parent outer: call { func: a: attribute { value: sep: constant { has element "string-part" } } }
     }
 } where a.static_name = "join"
   and rt.text matches "^[rR]"
   and (raw_e.string_decoded matches "\n" or sep.string_decoded matches "\n")
-  and e1.string_decoded = ""
-  and q3.string_decoded matches "'''"
   and sep.string_decoded matches "^\x22\x22"
   and sep.string_decoded matches "\x22$";
 exclude outer;
@@ -296,16 +302,14 @@ match seq: list | tuple {
     not exists after _,
     not exists before _,
     elts: raw_e: constant { contains rt: token string },
-    elts: q3: constant { has element "string-part" },
-    elts: e1: constant { has element "string-part" },
+    first elts: q3: constant { has element "string-part" } where q3.string_decoded matches "'''",
+    first elts: e1: constant { has element "string-part" } where e1.string_decoded = "",
     parent element "call-arguments" {
         parent outer: call { func: a: attribute { value: sep: constant { has element "string-part" } } }
     }
 } where a.static_name = "join"
   and rt.text matches "^[rR]"
   and (raw_e.string_decoded matches "\n" or sep.string_decoded matches "\n")
-  and e1.string_decoded = ""
-  and q3.string_decoded matches "'''"
   and sep.string_decoded matches "^\x22"
   and sep.string_decoded matches "\x22\x22$";
 exclude outer;

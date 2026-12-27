@@ -8,11 +8,11 @@ match fn: "function-declaration" {
             }
         }
     }
-} where n.static_name = callee.static_name;
+} where n.text = callee.text;
 emit c suppress comments("unconditional-recursion") from "go/revive/revive-directives";
 
 match m: "method-declaration" {
-    receiver: "parameter-list" { has "parameter-declaration" { name: r: "identifier" } },
+    receiver: "parameter-list" { first has "parameter-declaration" { name: r: "identifier" } },
     name: n: "field-identifier",
     body: "block" {
         has "statement-list" {
@@ -25,5 +25,5 @@ match m: "method-declaration" {
             }
         }
     }
-} where n.static_name = meth.static_name and r.static_name = recv.static_name;
+} where n.text = meth.text and r.text = recv.text;
 emit c suppress comments("unconditional-recursion") from "go/revive/revive-directives";

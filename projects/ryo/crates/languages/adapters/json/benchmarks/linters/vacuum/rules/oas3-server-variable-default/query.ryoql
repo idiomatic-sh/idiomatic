@@ -1,27 +1,69 @@
-match def_m: member {
-    name: k: string,
-    value: def_v: string,
-    parent var_obj: object {
-        has em: member { value: array } where em.static_name = "enum",
-        ancestor root_obj: object {
-            has oa: member { value: v: string } where oa.static_name = "openapi"
-        } where root_obj.qualified_name = ""
+const HTTP_METHODS = ["get", "put", "post", "delete", "options", "head", "patch", "trace"];
+
+pattern bad_server_var = servers: member {
+    value: array {
+        has object {
+            has vars: member {
+                value: object {
+                    has member {
+                        value: object {
+                            has def_m: member {
+                                name: k: string,
+                                value: def_v: string
+                            } where def_m.static_name = "default",
+                            exists has em: member {
+                                value: array {
+                                    not exists has item: string where item.static_name = def_v.static_name
+                                }
+                            } where em.static_name = "enum"
+                        }
+                    }
+                }
+            } where vars.static_name = "variables"
+        }
     }
-} where def_m.static_name = "default"
-  and var_obj.qualified_name matches "^/servers/[0-9]+/variables/[^/]+$|^/paths/[^/]+/servers/[0-9]+/variables/[^/]+$|^/paths/[^/]+/(get|put|post|delete|options|head|patch|trace)/servers/[0-9]+/variables/[^/]+$"
-  and v.string_decoded starts_with "3.0.";
+} where servers.static_name = "servers";
+
+match "json-text" {
+    has object {
+        exists has oa: member { value: v: string where v.static_name matches "^3\.0\." } where oa.static_name = "openapi",
+        has @bad_server_var
+    }
+};
 emit k;
 
-match def_m: member {
-    name: k: string,
-    value: def_v: string,
-    parent var_obj: object {
-        has em: member {
-            value: array {
-                has item: string
+match "json-text" {
+    has object {
+        exists has oa: member { value: v: string where v.static_name matches "^3\.0\." } where oa.static_name = "openapi",
+        has paths: member {
+            value: object {
+                has member {
+                    value: object {
+                        has @bad_server_var
+                    }
+                }
             }
-        } where em.static_name = "enum"
+        } where paths.static_name = "paths"
     }
-} where def_m.static_name = "default"
-  and item.string_decoded = def_v.string_decoded;
-exclude k;
+};
+emit k;
+
+match "json-text" {
+    has object {
+        exists has oa: member { value: v: string where v.static_name matches "^3\.0\." } where oa.static_name = "openapi",
+        has paths: member {
+            value: object {
+                has member {
+                    value: object {
+                        has op: member {
+                            value: object {
+                                has @bad_server_var
+                            }
+                        } where op.static_name in @HTTP_METHODS
+                    }
+                }
+            }
+        } where paths.static_name = "paths"
+    }
+};
+emit k;

@@ -6,7 +6,7 @@ use ryo_relations::rows::interface::RowsServicePort as _;
 
 /// Build a deterministic project delivery batch.
 pub(crate) fn new() -> ProjectFileRows {
-    let mut batch = ProjectFileRows::default();
+    let mut batch = ProjectFileRows::empty();
     batch.write(WorkspaceMemberRow {
         workspace: FileId::from(1),
         package: FileId::from(2),

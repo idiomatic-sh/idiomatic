@@ -1,0 +1,6 @@
+match k: tuple {
+    parent dict {
+        keys: _
+    }
+};
+emit k;

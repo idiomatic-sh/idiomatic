@@ -2,31 +2,11 @@ match b: "bin-op" {
     left: s: constant { contains t: token string where t.excludes = "^(?i)(?:b|rb|br)" },
     right: d: dict {
         not exists contains outside(dict) token doublestar,
-        keys: k1: constant,
-        keys: k2: constant
+        keys: k: constant
     }
 } where b.op = "percent"
-  and k1.start < k2.start
-  and k1.string_decoded != k2.string_decoded
   and s.string_decoded matches "%\([^)]*\)"
-  and count_matches(s.string_decoded, "%\([^)]*\)[#0 +\x2d]*(?:\*|[0-9]+)?(?:\.(?:\*|[0-9]+))?[hlL]?[diouxXeEfFgGcrsa]") < 2;
-emit b suppress comments("F504") from "python/ruff/noqa-directives";
-
-match b: "bin-op" {
-    left: s: constant { contains t: token string where t.excludes = "^(?i)(?:b|rb|br)" },
-    right: d: dict {
-        not exists contains outside(dict) token doublestar,
-        keys: k1: constant,
-        keys: k2: constant,
-        keys: k3: constant
-    }
-} where b.op = "percent"
-  and k1.start < k2.start and k2.start < k3.start
-  and k1.string_decoded != k2.string_decoded
-  and k1.string_decoded != k3.string_decoded
-  and k2.string_decoded != k3.string_decoded
-  and s.string_decoded matches "%\([^)]*\)"
-  and count_matches(s.string_decoded, "%\([^)]*\)[#0 +\x2d]*(?:\*|[0-9]+)?(?:\.(?:\*|[0-9]+))?[hlL]?[diouxXeEfFgGcrsa]") < 3;
+  and count_distinct(k.string_decoded) > distinct_matches(s.string_decoded, "%\([^)]*\)");
 emit b suppress comments("F504") from "python/ruff/noqa-directives";
 
 match b: "bin-op" {
@@ -39,22 +19,4 @@ match b: "bin-op" {
   and s.string_decoded matches "%\([^)]*\)"
   and t.text != k.string_decoded
   and count_matches(s.string_decoded, "%\([^)]*\)[#0 +\x2d]*(?:\*|[0-9]+)?(?:\.(?:\*|[0-9]+))?[hlL]?[diouxXeEfFgGcrsa]") = 1;
-emit b suppress comments("F504") from "python/ruff/noqa-directives";
-
-match b: "bin-op" {
-    left: s: constant {
-        contains outside(call) t1: token string where t1.excludes = "^(?i)(?:b|rb|br)" and t1.capture = "%\(([^)]*)\)",
-        contains outside(call) t2: token string where t2.capture = "%\([^)]*\)[^%]*%\(([^)]*)\)"
-    },
-    right: d: dict {
-        not exists contains outside(dict) token doublestar,
-        keys: k1: constant,
-        keys: k2: constant
-    }
-} where b.op = "percent"
-  and k1.start < k2.start
-  and k1.string_decoded != k2.string_decoded
-  and t1.start < t2.start
-  and t1.text = t2.text
-  and count_matches(s.string_decoded, "%\([^)]*\)[#0 +\x2d]*(?:\*|[0-9]+)?(?:\.(?:\*|[0-9]+))?[hlL]?[diouxXeEfFgGcrsa]") = 2;
 emit b suppress comments("F504") from "python/ruff/noqa-directives";

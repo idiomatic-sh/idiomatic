@@ -62,7 +62,7 @@ where
                 .lock()
                 .unwrap_or_else(PoisonError::into_inner)
                 .pop()
-                .unwrap_or_default();
+                .unwrap_or_else(IndexSpare::empty);
             let index = L::File::from((&self.indexes, &mut spare)).build(topology.span.iter().map(
                 |span| {
                     IndexKey::from(u64::from(u32::from(match side {
@@ -110,10 +110,10 @@ where
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .pop()
-            .unwrap_or_default();
-        let _retained = L::File::from((&self.indexes, &mut spare)).give_back(index);
+            .unwrap_or_else(IndexSpare::empty);
+        let retained = L::File::from((&self.indexes, &mut spare)).give_back(index);
         let mut pool = self.postings.lock().unwrap_or_else(PoisonError::into_inner);
-        if pool.len() < POSTING_POOL_LIMIT {
+        if usize::from(retained) > 0 && pool.len() < POSTING_POOL_LIMIT {
             pool.push(spare);
         }
     }

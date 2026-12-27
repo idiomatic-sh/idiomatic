@@ -1,22 +1,12 @@
-match fn: "function-def" | "async-function-def" | "class-def" {
-    contains outside("function-def" | "async-function-def" | "class-def") g: global {
-        names: gn: element identifier
-    },
-    contains outside("function-def" | "async-function-def" | "class-def") nl: nonlocal {
-        names: nln: element identifier
+match g: global {
+    names: gn: element identifier,
+    nearest fn: "function-def" | "async-function-def" | "class-def" {
+        contains outside("function-def" | "async-function-def" | "class-def") nl: nonlocal {
+            names: nln: element identifier
+        },
+        not exists contains outside("function-def" | "async-function-def" | "class-def") g2: global {
+            names: gn2: element identifier where gn2.text = gn.text and gn2.start > gn.start
+        }
     }
 } where gn.text = nln.text;
 emit keyed(gn, nln) suppress comments("PLE0115") from "python/ruff/noqa-directives";
-
-match fn: "function-def" | "async-function-def" | "class-def" {
-    contains outside("function-def" | "async-function-def" | "class-def") g1: global {
-        names: gn1: element identifier
-    },
-    contains outside("function-def" | "async-function-def" | "class-def") g2: global {
-        names: gn2: element identifier
-    },
-    contains outside("function-def" | "async-function-def" | "class-def") nl: nonlocal {
-        names: nln: element identifier
-    }
-} where gn1.text = gn2.text and gn1.text = nln.text and gn1.start < gn2.start;
-exclude keyed(gn1, nln);
