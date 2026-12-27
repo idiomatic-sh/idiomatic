@@ -2,11 +2,11 @@
 name = "flags_slash_abbreviations_word_pairs_and_fractions"
 files = { "doc.md" = "Choose and/or pick w/o delay c/o support.\nUse foo/bar or 1/2 here.\n" }
 expected = [
-    { rule = "Google.Slashes", file = "doc.md", line = 1 },
-    { rule = "Google.Slashes", file = "doc.md", line = 1 },
-    { rule = "Google.Slashes", file = "doc.md", line = 1 },
-    { rule = "Google.Slashes", file = "doc.md", line = 2 },
-    { rule = "Google.Slashes", file = "doc.md", line = 2 },
+  { rule = "Google.Slashes", file = "doc.md", line = 1 },
+  { rule = "Google.Slashes", file = "doc.md", line = 1 },
+  { rule = "Google.Slashes", file = "doc.md", line = 1 },
+  { rule = "Google.Slashes", file = "doc.md", line = 2 },
+  { rule = "Google.Slashes", file = "doc.md", line = 2 },
 ]
 
 [[cases]]

@@ -107,30 +107,59 @@ fn bucket_slice(bucket: &SiblingBucket) -> &[Count] {
     }
 }
 
-/// Compute the full `[0, len)` range of a descendant hash bucket in `dslot`.
+/// Compute the O(log B) span-bounded `[lo, hi)` range of a descendant hash bucket in `dslot`.
 #[inline]
 fn desc_bucket_range<Owner, T>(
     session_svc: &MatcherSessionService<'_, Owner, T>,
     dslot: usize,
     hash_val: KeyHash,
+    min_start_req: u32,
+    max_start_allowed: u32,
 ) -> DescBucketRange
 where
     Owner: MatcherServicePort,
     T: SyntaxTreeServicePort,
 {
-    let Some(bucket) = session_svc
-        .state
-        .desc_index
-        .slots
-        .get(dslot)
-        .and_then(|idx_slot| idx_slot.buckets.get(&hash_val))
-    else {
+    let Some(idx_slot) = session_svc.state.desc_index.slots.get(dslot) else {
         return DescBucketRange { lo: 0, hi: 0 };
     };
-    DescBucketRange {
-        lo: 0,
-        hi: bucket_slice(bucket).len(),
+    let Some(bucket) = idx_slot.buckets.get(&hash_val) else {
+        return DescBucketRange { lo: 0, hi: 0 };
+    };
+    let idxs = bucket_slice(bucket);
+    if idx_slot.sorted_by_start == Flag::Lowered
+        || (min_start_req == 0 && max_start_allowed == u32::MAX)
+    {
+        return DescBucketRange {
+            lo: 0,
+            hi: idxs.len(),
+        };
     }
+    let cands = idx_slot.cands.as_slice();
+    let lo = if min_start_req > 0 {
+        idxs.partition_point(|cand_idx| {
+            cands
+                .get(cand_idx.0)
+                .is_some_and(|cand| cand.facts.span.start.0 < min_start_req)
+        })
+    } else {
+        0
+    };
+    let hi = if max_start_allowed < u32::MAX {
+        match idxs.get(lo..) {
+            Some(tail) => {
+                lo + tail.partition_point(|cand_idx| {
+                    cands
+                        .get(cand_idx.0)
+                        .is_some_and(|cand| cand.facts.span.start.0 <= max_start_allowed)
+                })
+            }
+            None => lo,
+        }
+    } else {
+        idxs.len()
+    };
+    DescBucketRange { lo, hi }
 }
 
 /// Peek the next candidate index from `desc_index.slots[dslot].buckets[hash_val]` at `range`.
@@ -274,6 +303,47 @@ where
     Ok(())
 }
 
+/// Build the O(log B) span-bounded `DescBucketCursor` for `probe` and `plan`.
+fn init_desc_cursor<Owner, T>(
+    session_svc: &MatcherSessionService<'_, Owner, T>,
+    probe: DescProbeState,
+    plan: &DescKeyedPlan<T::Node>,
+) -> DescBucketCursor
+where
+    Owner: MatcherServicePort,
+    T: SyntaxTreeServicePort,
+{
+    let (hash_a, use_second, hash_b) = match probe.wanted_hash {
+        HashedKey::Two(first, second) if second != first => (first, Flag::Raised, second),
+        HashedKey::One(first) | HashedKey::Two(first, _) => (first, Flag::Lowered, first),
+    };
+    let range_a = desc_bucket_range(
+        session_svc,
+        probe.dslot,
+        hash_a,
+        plan.min_end_req,
+        plan.max_start_allowed,
+    );
+    let range_b = if use_second == Flag::Raised {
+        desc_bucket_range(
+            session_svc,
+            probe.dslot,
+            hash_b,
+            plan.min_end_req,
+            plan.max_start_allowed,
+        )
+    } else {
+        DescBucketRange { lo: 0, hi: 0 }
+    };
+    DescBucketCursor {
+        hash_a,
+        range_a,
+        use_second,
+        hash_b,
+        range_b,
+    }
+}
+
 /// Lazily iterate matching hash-bucket descendant candidates under static scan order `O`.
 fn eval_desc_keyed_lazy_with<O, Owner, T>(
     session_svc: &mut MatcherSessionService<'_, Owner, T>,
@@ -289,23 +359,7 @@ where
     Owner: MatcherServicePort,
     T: SyntaxTreeServicePort,
 {
-    let (hash_a, use_second, hash_b) = match probe.wanted_hash {
-        HashedKey::Two(first, second) if second != first => (first, Flag::Raised, second),
-        HashedKey::One(first) | HashedKey::Two(first, _) => (first, Flag::Lowered, first),
-    };
-    let range_a = desc_bucket_range(session_svc, probe.dslot, hash_a);
-    let range_b = if use_second == Flag::Raised {
-        desc_bucket_range(session_svc, probe.dslot, hash_b)
-    } else {
-        DescBucketRange { lo: 0, hi: 0 }
-    };
-    let mut cursor = DescBucketCursor {
-        hash_a,
-        range_a,
-        use_second,
-        hash_b,
-        range_b,
-    };
+    let mut cursor = init_desc_cursor(session_svc, probe, plan);
     if cursor.is_empty() == Flag::Raised {
         return session::finish_axis(session_svc, run, &sess, AxisStep::More);
     }
@@ -360,7 +414,9 @@ where
         else {
             continue;
         };
-        if cand_node.facts.span.end.0 < plan.min_end_req
+        session_svc.state.desc_index.probe_visits =
+            session_svc.state.desc_index.probe_visits.saturating_add(1);
+        if cand_node.facts.span.start.0 < plan.min_end_req
             || cand_node.facts.span.start.0 > plan.max_start_allowed
         {
             continue;

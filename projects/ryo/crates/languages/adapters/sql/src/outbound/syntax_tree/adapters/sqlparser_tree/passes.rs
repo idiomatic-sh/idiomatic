@@ -4,6 +4,7 @@ pub(super) mod builder;
 pub(super) mod comments;
 pub(super) mod facts;
 pub(super) mod lower;
+pub(super) mod lower_driver;
 pub(super) mod lower_expr;
 pub(super) mod lower_expr_nodes;
 pub(super) mod lower_from;

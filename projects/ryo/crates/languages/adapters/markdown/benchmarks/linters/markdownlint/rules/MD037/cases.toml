@@ -2,8 +2,8 @@
 name = "flags_spaces_inside_emphasis_markers"
 files = { "doc.md" = "Here is ** bold** text and *italic * text.\n" }
 expected = [
-    { rule = "MD037", file = "doc.md", line = 1 },
-    { rule = "MD037", file = "doc.md", line = 1 },
+  { rule = "MD037", file = "doc.md", line = 1 },
+  { rule = "MD037", file = "doc.md", line = 1 },
 ]
 
 [[cases]]

@@ -2,10 +2,10 @@
 name = "flags_spaces_inside_code_span"
 files = { "doc.md" = "Use ` code` or `code ` or `  code  ` here.\n" }
 expected = [
-    { rule = "MD038", file = "doc.md", line = 1 },
-    { rule = "MD038", file = "doc.md", line = 1 },
-    { rule = "MD038", file = "doc.md", line = 1 },
-    { rule = "MD038", file = "doc.md", line = 1 },
+  { rule = "MD038", file = "doc.md", line = 1 },
+  { rule = "MD038", file = "doc.md", line = 1 },
+  { rule = "MD038", file = "doc.md", line = 1 },
+  { rule = "MD038", file = "doc.md", line = 1 },
 ]
 
 [[cases]]

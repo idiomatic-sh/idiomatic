@@ -8,8 +8,8 @@ use std::fs::{self, File, OpenOptions};
 use std::hash::{Hash as _, Hasher};
 use std::io::{self, BufReader, BufWriter, Read, Write};
 use std::path::{Path, PathBuf};
-use std::sync::OnceLock;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, OnceLock};
 
 const MAGIC: &[u8; 8] = b"RYOE0003";
 const TAG_REJECTED: u8 = 0;
@@ -39,7 +39,7 @@ pub(crate) struct CacheKey {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum CachedFile {
     Rejected,
-    Hits(Vec<(u32, u32, u32)>),
+    Hits(Arc<[(u32, u32, u32)]>),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -72,6 +72,7 @@ pub(crate) struct WarmCache {
     fingerprint: [u8; 32],
     active_rule_count: usize,
     dirty: bool,
+    loaded_from_disk: bool,
 }
 
 struct WarmCacheLockGuard {
@@ -454,7 +455,7 @@ fn decode_from_reader<R: Read>(
                     }
                     remaining -= batch;
                 }
-                CachedFile::Hits(hits)
+                CachedFile::Hits(Arc::from(hits))
             }
             _ => return Err(WarmCacheError::Corrupt),
         };
@@ -584,10 +585,10 @@ fn load_streaming(
     file: &Path,
     fingerprint: [u8; 32],
     active_rule_count: usize,
-) -> Result<BTreeMap<CacheKey, CachedFile>, WarmCacheError> {
+) -> Result<(BTreeMap<CacheKey, CachedFile>, bool), WarmCacheError> {
     let handle = match File::open(file) {
         Ok(handle) => handle,
-        Err(err) if err.kind() == io::ErrorKind::NotFound => return Ok(BTreeMap::new()),
+        Err(err) if err.kind() == io::ErrorKind::NotFound => return Ok((BTreeMap::new(), false)),
         Err(_) => return Err(WarmCacheError::ReadIo),
     };
     let known_len = match handle.metadata() {
@@ -604,7 +605,8 @@ fn load_streaming(
         Err(_) => None,
     };
     let reader = BufReader::with_capacity(STREAM_BUFFER_BYTES, handle);
-    decode_from_reader(reader, known_len, fingerprint, active_rule_count)
+    let entries = decode_from_reader(reader, known_len, fingerprint, active_rule_count)?;
+    Ok((entries, true))
 }
 
 fn write_atomic_stream(
@@ -649,6 +651,7 @@ impl WarmCache {
             fingerprint: [0_u8; 32],
             active_rule_count,
             dirty: false,
+            loaded_from_disk: false,
         }
     }
 
@@ -661,7 +664,8 @@ impl WarmCache {
             return Ok(Self::disabled(active_rule_count));
         };
         let file_path = dir.join(format!("{}.ryocache", hex_digest(&fingerprint)));
-        let entries = load_streaming(&file_path, fingerprint, active_rule_count)?;
+        let (entries, loaded_from_disk) =
+            load_streaming(&file_path, fingerprint, active_rule_count)?;
         Ok(Self {
             entries,
             pending: BTreeMap::new(),
@@ -669,6 +673,7 @@ impl WarmCache {
             fingerprint,
             active_rule_count,
             dirty: false,
+            loaded_from_disk,
         })
     }
 
@@ -678,18 +683,26 @@ impl WarmCache {
     }
 
     #[inline]
+    pub(crate) fn loaded_from_disk(&self) -> bool {
+        self.loaded_from_disk
+    }
+
+    #[inline]
     pub(crate) fn len(&self) -> usize {
-        self.entries.len()
+        self.entries.len().saturating_add(self.pending.len())
     }
 
     #[inline]
     pub(crate) fn get(&self, key: &CacheKey) -> Option<&CachedFile> {
-        self.entries.get(key)
+        self.pending.get(key).or_else(|| self.entries.get(key))
     }
 
+    #[cfg(test)]
     #[inline]
     pub(crate) fn take(&mut self, key: &CacheKey) -> Option<CachedFile> {
-        self.entries.remove(key)
+        self.pending
+            .remove(key)
+            .or_else(|| self.entries.remove(key))
     }
 
     pub(crate) fn extend(&mut self, updates: Vec<(CacheKey, CachedFile)>) {
@@ -705,26 +718,40 @@ impl WarmCache {
         self.pending
             .retain(|existing, _| !updated_paths.contains(&existing.path));
         for (key, val) in updates {
-            self.pending.insert(key.clone(), val.clone());
-            self.entries.insert(key, val);
+            self.pending.insert(key, val);
         }
-        if self.entries.len() > MAX_ENTRIES {
-            let excess = self.entries.len().saturating_sub(MAX_ENTRIES);
-            let stale: Vec<CacheKey> = self
+        let total = self.len();
+        if total > MAX_ENTRIES {
+            let mut excess = total.saturating_sub(MAX_ENTRIES);
+            let stale_entries: Vec<CacheKey> = self
                 .entries
                 .keys()
                 .filter(|existing| !updated_paths.contains(&existing.path))
                 .take(excess)
                 .cloned()
                 .collect();
-            for key in stale {
-                self.entries.remove(&key);
+            for key in stale_entries {
+                if self.entries.remove(&key).is_some() {
+                    excess = excess.saturating_sub(1);
+                }
+            }
+            if excess > 0 {
+                let stale_pending: Vec<CacheKey> = self
+                    .pending
+                    .keys()
+                    .filter(|existing| !updated_paths.contains(&existing.path))
+                    .take(excess)
+                    .cloned()
+                    .collect();
+                for key in stale_pending {
+                    self.pending.remove(&key);
+                }
             }
         }
         self.dirty = true;
     }
 
-    pub(crate) fn try_flush(&self) -> Result<(), WarmCacheError> {
+    pub(crate) fn try_flush(&mut self) -> Result<(), WarmCacheError> {
         if !self.dirty || self.pending.is_empty() {
             return Ok(());
         }
@@ -735,18 +762,22 @@ impl WarmCache {
             return Err(WarmCacheError::WriteIo);
         };
         let _lock = WarmCacheLockGuard::acquire(dir, file)?;
-        let mut latest = load_streaming(file, self.fingerprint, self.active_rule_count)?;
-        let updated_paths: BTreeSet<&str> =
-            self.pending.keys().map(|key| key.path.as_ref()).collect();
-        latest.retain(|existing, _| !updated_paths.contains(existing.path.as_ref()));
-        for (key, val) in &self.pending {
-            latest.insert(key.clone(), val.clone());
+        // Release prior in-memory snapshot before loading latest on-disk table so two full
+        // decoded snapshots are never resident simultaneously, and drain/move pending entries.
+        self.entries.clear();
+        let pending = std::mem::take(&mut self.pending);
+        let (mut latest, _) = load_streaming(file, self.fingerprint, self.active_rule_count)?;
+        let updated_paths: BTreeSet<Box<str>> =
+            pending.keys().map(|key| key.path.clone()).collect();
+        latest.retain(|existing, _| !updated_paths.contains(&existing.path));
+        for (key, val) in pending {
+            latest.insert(key, val);
         }
         if latest.len() > MAX_ENTRIES {
             let excess = latest.len().saturating_sub(MAX_ENTRIES);
             let stale: Vec<CacheKey> = latest
                 .keys()
-                .filter(|existing| !updated_paths.contains(existing.path.as_ref()))
+                .filter(|existing| !updated_paths.contains(&existing.path))
                 .take(excess)
                 .cloned()
                 .collect();
@@ -754,7 +785,11 @@ impl WarmCache {
                 latest.remove(&key);
             }
         }
-        write_atomic_stream(dir, file, &latest, self.fingerprint, self.active_rule_count)
+        write_atomic_stream(dir, file, &latest, self.fingerprint, self.active_rule_count)?;
+        self.entries = latest;
+        self.dirty = false;
+        self.loaded_from_disk = true;
+        Ok(())
     }
 }
 
@@ -824,12 +859,12 @@ mod tests {
 
         // Out-of-bounds hit span fails encode.
         let mut bad_span_map = BTreeMap::new();
-        bad_span_map.insert(key.clone(), CachedFile::Hits(vec![(0, 0, 99)]));
+        bad_span_map.insert(key.clone(), CachedFile::Hits(Arc::from([(0, 0, 99)])));
         assert_eq!(encode(&bad_span_map, fp, 1), Err(WarmCacheError::Corrupt));
 
         // Out-of-bounds rule ordinal fails encode AND decode (even with valid SHA-256 checksum).
         let mut oob_rule_map = BTreeMap::new();
-        oob_rule_map.insert(key.clone(), CachedFile::Hits(vec![(1, 0, 4)]));
+        oob_rule_map.insert(key.clone(), CachedFile::Hits(Arc::from([(1, 0, 4)])));
         assert_eq!(encode(&oob_rule_map, fp, 1), Err(WarmCacheError::Corrupt));
 
         let encoded_for_two_rules = encode(&oob_rule_map, fp, 2).expect("valid for 2 rules");
@@ -852,7 +887,7 @@ mod tests {
                     // Synchronize all 6 writers on the same initial snapshot before flushing.
                     sync.wait();
                     let fk = file_key(&format!("f{idx}.py"), b"0123456789", false, true, "");
-                    cache.extend(vec![(fk, CachedFile::Hits(vec![(0, 0, 4)]))]);
+                    cache.extend(vec![(fk, CachedFile::Hits(Arc::from([(0, 0, 4)])))]);
                     cache.try_flush().expect("flush");
                 }));
             }
@@ -861,6 +896,7 @@ mod tests {
             }
         });
         let merged = WarmCache::try_load(Some(temp.path()), fp, 1).expect("merged load");
+        assert!(merged.loaded_from_disk());
         assert_eq!(
             merged.len(),
             6,
@@ -870,7 +906,7 @@ mod tests {
             let fk = file_key(&format!("f{idx}.py"), b"0123456789", false, true, "");
             assert_eq!(
                 merged.get(&fk),
-                Some(&CachedFile::Hits(vec![(0, 0, 4)])),
+                Some(&CachedFile::Hits(Arc::from([(0, 0, 4)]))),
                 "lost update: f{idx}.py missing after concurrent publication"
             );
         }
@@ -893,13 +929,13 @@ mod tests {
             let h1 = scope.spawn(move || {
                 let mut c = WarmCache::try_load(Some(&dir_a), fp, 1).expect("load a");
                 sync.wait();
-                c.extend(vec![(ka, CachedFile::Hits(vec![(0, 1, 5)]))]);
+                c.extend(vec![(ka, CachedFile::Hits(Arc::from([(0, 1, 5)])))]);
                 c.try_flush().expect("flush a");
             });
             let h2 = scope.spawn(move || {
                 let mut c = WarmCache::try_load(Some(&dir_b), fp, 1).expect("load b");
                 sync.wait();
-                c.extend(vec![(kb, CachedFile::Hits(vec![(0, 2, 6)]))]);
+                c.extend(vec![(kb, CachedFile::Hits(Arc::from([(0, 2, 6)])))]);
                 c.try_flush().expect("flush b");
             });
             h1.join().expect("join a");
@@ -910,11 +946,11 @@ mod tests {
         assert_eq!(final_cache.len(), 2);
         assert_eq!(
             final_cache.get(&key_a),
-            Some(&CachedFile::Hits(vec![(0, 1, 5)]))
+            Some(&CachedFile::Hits(Arc::from([(0, 1, 5)])))
         );
         assert_eq!(
             final_cache.get(&key_b),
-            Some(&CachedFile::Hits(vec![(0, 2, 6)]))
+            Some(&CachedFile::Hits(Arc::from([(0, 2, 6)])))
         );
     }
 
@@ -935,14 +971,19 @@ mod tests {
 
         // Persist EXE001 hit for non-executable file.
         let mut cache = WarmCache::try_load(Some(temp.path()), fp, 1).expect("load");
-        cache.extend(vec![(non_exec.clone(), CachedFile::Hits(vec![(0, 0, 22)]))]);
+        assert!(!cache.loaded_from_disk());
+        cache.extend(vec![(
+            non_exec.clone(),
+            CachedFile::Hits(Arc::from([(0, 0, 22)])),
+        )]);
         cache.try_flush().expect("flush");
 
         // Reload: same permissions hit, toggled executable bit misses!
         let reloaded = WarmCache::try_load(Some(temp.path()), fp, 1).expect("reload");
+        assert!(reloaded.loaded_from_disk());
         assert_eq!(
             reloaded.get(&non_exec),
-            Some(&CachedFile::Hits(vec![(0, 0, 22)]))
+            Some(&CachedFile::Hits(Arc::from([(0, 0, 22)])))
         );
         assert_eq!(reloaded.get(&exec), None);
         assert_eq!(reloaded.get(&unreadable), None);
@@ -991,20 +1032,32 @@ mod tests {
         let big_src = vec![b'a'; 20_000];
         let key_hits = file_key("big.py", &big_src, false, true, "pkg.big");
         let key_rej = file_key("bad.py", b"def (:", true, true, "pkg.bad");
-        let many_hits: Vec<(u32, u32, u32)> = (0_u32..1_200_u32)
-            .map(|i| (0, i * 10, i * 10 + 5))
-            .collect();
+        let many_hits: Arc<[(u32, u32, u32)]> = Arc::from(
+            (0_u32..1_200_u32)
+                .map(|i| (0, i * 10, i * 10 + 5))
+                .collect::<Vec<_>>(),
+        );
 
         let mut cache = WarmCache::try_load(Some(temp.path()), fp, 1).expect("cold load");
         cache.extend(vec![
-            (key_hits.clone(), CachedFile::Hits(many_hits.clone())),
+            (key_hits.clone(), CachedFile::Hits(Arc::clone(&many_hits))),
             (key_rej.clone(), CachedFile::Rejected),
         ]);
+        // Shared Arc allocation: cache.get() and post-flush cache.get() point to the exact same slice.
+        match cache.get(&key_hits) {
+            Some(CachedFile::Hits(stored)) => assert!(Arc::ptr_eq(stored, &many_hits)),
+            other => panic!("expected Hits, got {other:?}"),
+        }
         cache.try_flush().expect("streaming flush");
+        assert!(cache.pending.is_empty(), "try_flush must drain pending");
+        match cache.get(&key_hits) {
+            Some(CachedFile::Hits(stored)) => assert!(Arc::ptr_eq(stored, &many_hits)),
+            other => panic!("expected Hits after flush, got {other:?}"),
+        }
 
         let on_disk = fs::read(&path).expect("read on disk");
         let mut expected_map = BTreeMap::new();
-        expected_map.insert(key_hits.clone(), CachedFile::Hits(many_hits.clone()));
+        expected_map.insert(key_hits.clone(), CachedFile::Hits(Arc::clone(&many_hits)));
         expected_map.insert(key_rej.clone(), CachedFile::Rejected);
         let expected_bytes = encode(&expected_map, fp, 1).expect("encode");
         assert_eq!(on_disk, expected_bytes);

@@ -2,7 +2,8 @@
 
 use super::super::interface::MatcherServicePort;
 use super::super::types::{
-    AncDelta, AxisSession, AxisStep, Cand, EndFrame, MatchFlow, PcPos, RegIdx, SubLen, VmRun,
+    AncDelta, AxisSession, AxisStep, Cand, CollectKeysBase, EndFrame, MatchFlow, PcPos, RegIdx,
+    SubLen, VmRun,
 };
 use super::{MatcherSessionService, dispatch};
 use crate::direct_match::concepts::vm_ir::schema::AxisExec;
@@ -143,6 +144,13 @@ where
     Owner: MatcherServicePort,
     T: SyntaxTreeServicePort,
 {
+    let prev_ckb = session.state.collect_keys_base;
+    let restore_ckb = if sess.exec == AxisExec::StreamFirst {
+        session.state.collect_keys_base = CollectKeysBase::Inactive;
+        prev_ckb
+    } else {
+        CollectKeysBase::Inactive
+    };
     let frame_slot = session
         .state
         .conts
@@ -152,11 +160,14 @@ where
         cont_pc: sess.cont_pc,
         anc_delta: sess.anc_delta,
         cand_hit: Flag::Lowered,
+        restore_ckb,
     };
     session.state.cont_depth = Count(depth + 1);
-    let flow = dispatch::exec_ops(session, run, sess.sub_pc)?;
+    let flow_res = dispatch::exec_ops(session, run, sess.sub_pc);
+    session.state.collect_keys_base = prev_ckb;
     session.state.cont_depth = Count(depth);
     session.state.slots.truncate(sess.saved_slots.0);
+    let flow = flow_res?;
     if matches!(
         session.state.conts.get(depth),
         Some(EndFrame::Stream {
@@ -203,11 +214,15 @@ where
         cand_hit: Flag::Lowered,
     };
     session.state.cont_depth = Count(depth + 1);
-    match dispatch::exec_ops(session, run, sess.sub_pc)? {
-        MatchFlow::Continue | MatchFlow::Stop => {}
-    }
+    let prev_ckb = session.state.collect_keys_base;
+    session.state.collect_keys_base = CollectKeysBase::Inactive;
+    let exec_res = dispatch::exec_ops(session, run, sess.sub_pc);
+    session.state.collect_keys_base = prev_ckb;
     session.state.cont_depth = Count(depth);
     session.state.slots.truncate(sess.saved_slots.0);
+    match exec_res? {
+        MatchFlow::Continue | MatchFlow::Stop => {}
+    }
     if matches!(
         session.state.conts.get(depth),
         Some(EndFrame::Collect {

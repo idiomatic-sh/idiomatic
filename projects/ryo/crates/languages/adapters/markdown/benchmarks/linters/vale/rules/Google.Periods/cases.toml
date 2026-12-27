@@ -2,8 +2,8 @@
 name = "flags_dotted_acronyms"
 files = { "doc.md" = "Avoid writing U.S.A. or A.P.I. in docs.\n" }
 expected = [
-    { rule = "Google.Periods", file = "doc.md", line = 1 },
-    { rule = "Google.Periods", file = "doc.md", line = 1 },
+  { rule = "Google.Periods", file = "doc.md", line = 1 },
+  { rule = "Google.Periods", file = "doc.md", line = 1 },
 ]
 
 [[cases]]

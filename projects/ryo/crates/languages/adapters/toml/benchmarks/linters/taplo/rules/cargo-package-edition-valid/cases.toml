@@ -2,7 +2,7 @@
 name = "flags_unknown_edition_string"
 files = { "Cargo.toml" = "[package]\nname = \"demo\"\nversion = \"0.1.0\"\nedition = \"2099\"\n" }
 expected = [
-    { rule = "cargo-package-edition-valid", file = "Cargo.toml", start = 52, end = 58 },
+  { rule = "cargo-package-edition-valid", file = "Cargo.toml", start = 52, end = 58 },
 ]
 
 [[cases]]

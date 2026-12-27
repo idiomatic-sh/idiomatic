@@ -4,16 +4,12 @@
 //! constructing `oxc_semantic`, `Scoping`, `AstNodes`, or a `ControlFlowGraph`.
 
 use super::super::schemas;
-use super::early_syntax_expr;
-use oxc_ast::ast::{
-    BindingIdentifier, BindingPattern, CatchParameter, Class, FormalParameterKind,
-    FormalParameters, Function, ImportDeclaration, ImportDeclarationSpecifier, TSEnumDeclaration,
-    TSImportEqualsDeclaration, TSInterfaceDeclaration, TSModuleDeclaration,
-    TSModuleDeclarationName, TSTypeAliasDeclaration, VariableDeclaration,
-};
+pub(super) use super::early_syntax_redecl_bind::{check_signature_params, walk_binding_pattern};
+use oxc_ast::ast::{BindingIdentifier, Class, Function, VariableDeclaration};
 use oxc_span::{SourceType, Span};
 use oxc_syntax::symbol::SymbolFlags;
 use rustc_hash::{FxBuildHasher, FxHashMap};
+use ryo_language::connection::errors::WalkError;
 use ryo_language::{ByteSpan, Flag};
 
 /// Upper bound on retained cleanup-trail capacity after draining an exited var scope.
@@ -64,23 +60,47 @@ impl ScopeKind {
 
 /// One active lexical scope frame on `RedeclTracker::scopes`.
 #[derive(Clone, Copy)]
-struct ScopeFrame {
-    /// Monotonically increasing unique scope identifier within one file.
-    id: u32,
+pub(super) struct ScopeFrame {
+    /// Monotonically increasing preorder scope entry sequence within one file.
+    enter_seq: u32,
+    /// Active stack depth of this scope frame (`0` for the program root).
+    depth: u32,
     /// Lexical vs var-boundary classification.
-    kind: ScopeKind,
+    pub(super) kind: ScopeKind,
     /// Strictness active inside this scope.
     strict: ScriptStrictness,
-    /// Start index in `RedeclTracker::cleanup` for keys inserted since entering this scope.
+    /// Start index in `RedeclTracker::cleanup` for bindings inserted since entering this scope.
     cleanup_start: usize,
+    /// Start index in `RedeclTracker::lex_cleanup` for `active_lex` entries pushed in this scope.
+    lex_cleanup_start: usize,
+    /// Start index in `RedeclTracker::hoisted_cleanup` for `hoisted_vars` keys inserted in this scope.
+    hoisted_cleanup_start: usize,
 }
 
 /// Accumulated symbol flags and first declaration span for one `(scope_id, name)` binding.
 #[derive(Clone, Copy)]
-struct BindingRecord {
+pub(super) struct BindingRecord {
     /// Union of Oxc `SymbolFlags` declared for this name in this scope.
-    flags: SymbolFlags,
+    pub(super) flags: SymbolFlags,
     /// First declaration span reported on redeclaration.
+    pub(super) span: Span,
+}
+
+/// Active non-var lexical binding stack entry for O(1) `var`-hoisting conflict checks.
+#[derive(Clone, Copy)]
+struct ActiveLexEntry {
+    /// Scope stack depth at which this lexical binding was declared.
+    depth: u32,
+    /// First declaration span reported when a nested `var` collides with this binding.
+    span: Span,
+}
+
+/// Latest `var` hoisting record per `(var_scope_id, name)` for O(1) block-lexical conflict checks.
+#[derive(Clone, Copy)]
+struct HoistedVarRecord {
+    /// Maximum preorder `enter_seq` among scopes inside `var_scope_id` that declared `var name`.
+    max_enter_seq: u32,
+    /// Declaration span of the `var` at `max_enter_seq`.
     span: Span,
 }
 
@@ -88,82 +108,39 @@ struct BindingRecord {
 pub(super) struct RedeclTracker<'a> {
     /// Source dialect (`is_typescript`, `is_module`).
     source_type: SourceType,
-    /// Next unique scope id to assign.
-    next_scope_id: u32,
+    /// Next preorder `enter_seq` to assign.
+    next_enter_seq: u32,
     /// Active nested lexical scope frames (index 0 is always the program root scope).
     scopes: Vec<ScopeFrame>,
-    /// Active bindings keyed by `(scope_id, identifier_name)`.
+    /// Indices into `scopes` of active enclosing `var` boundaries (O(1) nearest var scope lookup).
+    var_scopes: Vec<usize>,
+    /// Active bindings keyed by `(scope_enter_seq, identifier_name)`.
     bindings: FxHashMap<(u32, &'a str), BindingRecord>,
-    /// Undo trail of `(scope_id, name)` keys inserted inside non-root scopes.
+    /// Stack of open non-var lexical bindings per name for O(1) `{ let x; { var x; } }` checks.
+    active_lex: FxHashMap<&'a str, Vec<ActiveLexEntry>>,
+    /// Max preorder `enter_seq` per `(var_scope_id, name)` for O(1) `{ { var x; } let x; }` checks.
+    hoisted_vars: FxHashMap<(u32, &'a str), HoistedVarRecord>,
+    /// Undo trail of `(scope_enter_seq, name)` keys inserted inside non-root scopes.
     cleanup: Vec<(u32, &'a str)>,
-}
-
-/// Iteratively invoke `on_ident` on every `BindingIdentifier` inside `pat`.
-fn walk_binding_pattern<'a>(
-    pat: &'a BindingPattern<'a>,
-    mut on_ident: impl FnMut(&'a BindingIdentifier<'a>),
-) {
-    let mut stack = vec![pat];
-    while let Some(cur) = stack.pop() {
-        match cur {
-            BindingPattern::BindingIdentifier(ident) => on_ident(ident),
-            BindingPattern::AssignmentPattern(assign) => stack.push(&assign.left),
-            BindingPattern::ObjectPattern(obj) => {
-                if let Some(rest) = &obj.rest {
-                    stack.push(&rest.argument);
-                }
-                stack.extend(obj.properties.iter().rev().map(|prop| &prop.value));
-            }
-            BindingPattern::ArrayPattern(arr) => {
-                if let Some(rest) = &arr.rest {
-                    stack.push(&rest.argument);
-                }
-                stack.extend(arr.elements.iter().rev().flatten());
-            }
-        }
-    }
-}
-
-/// Whether `params` is an ECMAScript simple parameter list (no rest, defaults, or destructuring).
-fn is_simple_parameter_list(params: &FormalParameters<'_>) -> Flag {
-    if params.rest.is_some() {
-        return Flag::Lowered;
-    }
-    if params.items.iter().all(|item| {
-        item.initializer.is_none() && matches!(item.pattern, BindingPattern::BindingIdentifier(_))
-    }) {
-        Flag::Raised
-    } else {
-        Flag::Lowered
-    }
-}
-
-/// Check `FormalParameters` of a TypeScript overload/signature for duplicate parameter names.
-pub(super) fn check_signature_params<'a>(
-    params: &'a FormalParameters<'a>,
-    out: &mut Vec<ByteSpan>,
-) {
-    if params.kind != FormalParameterKind::Signature || params.items.len() < 2 {
-        return;
-    }
-    let mut seen: FxHashMap<&'a str, Span> = FxHashMap::with_hasher(FxBuildHasher);
-    for item in &params.items {
-        walk_binding_pattern(&item.pattern, |ident| {
-            if let Some(prev) = seen.insert(ident.name.as_str(), ident.span) {
-                out.push(schemas::byte_span(prev));
-            }
-        });
-    }
-    if let Some(rest) = &params.rest {
-        walk_binding_pattern(&rest.rest.argument, |ident| {
-            if let Some(prev) = seen.insert(ident.name.as_str(), ident.span) {
-                out.push(schemas::byte_span(prev));
-            }
-        });
-    }
+    /// Undo trail of names pushed onto `active_lex` per non-var scope.
+    lex_cleanup: Vec<&'a str>,
+    /// Undo trail of `(var_scope_id, name)` keys inserted into `hoisted_vars` in non-root var scopes.
+    hoisted_cleanup: Vec<(u32, &'a str)>,
 }
 
 impl<'a> RedeclTracker<'a> {
+    /// Whether `flags` declared in a non-var block scope forbids a nested `var` of the same name.
+    #[inline]
+    fn blocks_nested_var(&self, flags: SymbolFlags) -> Flag {
+        if flags.intersects(SymbolFlags::FunctionScopedVariableExcludes)
+            || (!self.source_type.is_typescript() && flags.intersects(SymbolFlags::Function))
+        {
+            Flag::Raised
+        } else {
+            Flag::Lowered
+        }
+    }
+
     /// Construct a new tracker initialized with the program root scope.
     pub(super) fn new(source_type: SourceType, root_strict: ScriptStrictness) -> Self {
         let root_kind = if source_type.is_module() {
@@ -173,105 +150,199 @@ impl<'a> RedeclTracker<'a> {
         };
         let mut scopes = Vec::with_capacity(16);
         scopes.push(ScopeFrame {
-            id: 0,
+            enter_seq: 0,
+            depth: 0,
             kind: root_kind,
             strict: root_strict,
             cleanup_start: 0,
+            lex_cleanup_start: 0,
+            hoisted_cleanup_start: 0,
         });
+        let mut var_scopes = Vec::with_capacity(8);
+        var_scopes.push(0);
         Self {
             source_type,
-            next_scope_id: 1,
+            next_enter_seq: 1,
             scopes,
+            var_scopes,
             bindings: FxHashMap::with_hasher(FxBuildHasher),
+            active_lex: FxHashMap::with_hasher(FxBuildHasher),
+            hoisted_vars: FxHashMap::with_hasher(FxBuildHasher),
             cleanup: Vec::new(),
+            lex_cleanup: Vec::new(),
+            hoisted_cleanup: Vec::new(),
         }
     }
 
     /// Push a nested lexical or var scope frame onto the stack.
     #[inline]
-    pub(super) fn enter_scope(&mut self, kind: ScopeKind, strict: ScriptStrictness) {
-        let id = self.next_scope_id;
-        self.next_scope_id = self.next_scope_id.saturating_add(1);
+    pub(super) fn enter_scope(
+        &mut self,
+        kind: ScopeKind,
+        strict: ScriptStrictness,
+    ) -> Result<(), WalkError> {
+        let enter_seq = self.next_enter_seq;
+        self.next_enter_seq = enter_seq.checked_add(1).ok_or(WalkError::Library)?;
+        let depth_idx = self.scopes.len();
+        let Ok(depth) = u32::try_from(depth_idx) else {
+            return Err(WalkError::Library);
+        };
+        if kind.is_var() == Flag::Raised {
+            self.var_scopes.push(depth_idx);
+        }
         self.scopes.push(ScopeFrame {
-            id,
+            enter_seq,
+            depth,
             kind,
             strict,
             cleanup_start: self.cleanup.len(),
+            lex_cleanup_start: self.lex_cleanup.len(),
+            hoisted_cleanup_start: self.hoisted_cleanup.len(),
         });
+        Ok(())
     }
 
-    /// Pop the innermost scope frame and release exited var-scope bindings to keep peak memory O(active).
+    /// Pop the innermost scope frame and release exited lexical/var-scope state.
     #[inline]
-    pub(super) fn pop_scope(&mut self) {
-        if let Some(frame) = self.scopes.pop()
-            && frame.kind.is_var() == Flag::Raised
-            && !self.scopes.is_empty()
-        {
+    pub(super) fn pop_scope(&mut self) -> Result<(), WalkError> {
+        if self.scopes.len() <= 1 {
+            return Err(WalkError::Library);
+        }
+        let frame = self.scopes.pop().ok_or(WalkError::Library)?;
+        for name in self.lex_cleanup.drain(frame.lex_cleanup_start..) {
+            if let Some(stack) = self.active_lex.get_mut(name)
+                && stack.pop().is_some()
+                && stack.is_empty()
+            {
+                drop(self.active_lex.remove(name));
+            }
+        }
+        if self.lex_cleanup.is_empty() && self.lex_cleanup.capacity() > CLEANUP_RETAIN_CAP {
+            self.lex_cleanup.shrink_to(CLEANUP_RETAIN_CAP);
+        }
+        if frame.kind.is_var() == Flag::Raised {
+            let popped_var = self.var_scopes.pop().ok_or(WalkError::Library)?;
+            if popped_var != self.scopes.len() {
+                return Err(WalkError::Library);
+            }
             for key in self.cleanup.drain(frame.cleanup_start..) {
-                if let Some(BindingRecord { .. }) = self.bindings.remove(&key) {}
+                if self.bindings.remove(&key).is_some() {}
             }
             if self.cleanup.is_empty() && self.cleanup.capacity() > CLEANUP_RETAIN_CAP {
                 self.cleanup.shrink_to(CLEANUP_RETAIN_CAP);
             }
+            for key in self.hoisted_cleanup.drain(frame.hoisted_cleanup_start..) {
+                if self.hoisted_vars.remove(&key).is_some() {}
+            }
+            if self.hoisted_cleanup.is_empty()
+                && self.hoisted_cleanup.capacity() > CLEANUP_RETAIN_CAP
+            {
+                self.hoisted_cleanup.shrink_to(CLEANUP_RETAIN_CAP);
+            }
         }
+        Ok(())
+    }
+
+    /// Source dialect active for this tracker.
+    #[inline]
+    pub(super) const fn source_type(&self) -> SourceType {
+        self.source_type
+    }
+
+    /// Look up an existing binding record in `scope`.
+    #[inline]
+    pub(super) fn binding_in(&self, scope: ScopeFrame, name: &'a str) -> Option<BindingRecord> {
+        self.bindings.get(&(scope.enter_seq, name)).copied()
     }
 
     /// Current innermost active scope frame.
     #[inline]
-    fn current(&self) -> ScopeFrame {
-        self.scopes.last().copied().unwrap_or(ScopeFrame {
-            id: 0,
-            kind: ScopeKind::TopScript,
-            strict: ScriptStrictness::Sloppy,
-            cleanup_start: 0,
-        })
+    pub(super) fn current(&self) -> Result<ScopeFrame, WalkError> {
+        self.scopes.last().copied().ok_or(WalkError::Library)
     }
 
-    /// Index of the innermost enclosing `var` scope in `self.scopes`.
+    /// Stack index and frame of the innermost enclosing `var` scope in O(1) time.
     #[inline]
-    fn nearest_var_scope_idx(&self) -> usize {
-        self.scopes
-            .iter()
-            .enumerate()
-            .rev()
-            .find_map(|(idx, frame)| (frame.kind.is_var() == Flag::Raised).then_some(idx))
-            .unwrap_or(0)
+    fn nearest_var_scope(&self) -> Result<(usize, ScopeFrame), WalkError> {
+        let idx = self.var_scopes.last().copied().ok_or(WalkError::Library)?;
+        let frame = self.scopes.get(idx).copied().ok_or(WalkError::Library)?;
+        Ok((idx, frame))
     }
 
-    /// Record or merge `(includes, span)` into `(scope_id, name)`.
-    fn record(&mut self, scope_id: u32, name: &'a str, includes: SymbolFlags, span: Span) {
-        if let Some(existing) = self.bindings.get_mut(&(scope_id, name)) {
-            existing.flags |= includes;
-            return;
-        }
-        self.bindings.extend([(
-            (scope_id, name),
-            BindingRecord {
-                flags: includes,
-                span,
-            },
-        )]);
-        if scope_id != 0 {
-            self.cleanup.push((scope_id, name));
-        }
-    }
-
-    /// Declare one symbol in `scope_id`, emitting a diagnostic if existing flags intersect `excludes`.
-    fn declare_on_scope(
+    /// Record or merge `(includes, span)` into `(scope.enter_seq, name)` and update `active_lex`.
+    pub(super) fn record(
         &mut self,
-        scope_id: u32,
+        scope: ScopeFrame,
+        name: &'a str,
+        includes: SymbolFlags,
+        span: Span,
+    ) {
+        if let Some(existing) = self.bindings.get_mut(&(scope.enter_seq, name)) {
+            existing.flags |= includes;
+        } else {
+            self.bindings.extend([(
+                (scope.enter_seq, name),
+                BindingRecord {
+                    flags: includes,
+                    span,
+                },
+            )]);
+            if scope.enter_seq != 0 {
+                self.cleanup.push((scope.enter_seq, name));
+            }
+        }
+        if scope.kind.is_var() == Flag::Lowered && self.blocks_nested_var(includes) == Flag::Raised
+        {
+            let stack = self.active_lex.entry(name).or_default();
+            if stack.last().is_none_or(|top| top.depth != scope.depth) {
+                stack.push(ActiveLexEntry {
+                    depth: scope.depth,
+                    span,
+                });
+                self.lex_cleanup.push(name);
+            }
+        }
+    }
+
+    /// Check O(1) whether an earlier nested `var` inside `scope`'s subtree conflicts with `name`.
+    fn check_hoisted_var_conflict(
+        &self,
+        scope: ScopeFrame,
+        name: &'a str,
+        out: &mut Vec<ByteSpan>,
+    ) -> Result<(), WalkError> {
+        if scope.kind.is_var() == Flag::Raised {
+            return Ok(());
+        }
+        let (_, var_scope) = self.nearest_var_scope()?;
+        if let Some(&hoisted) = self.hoisted_vars.get(&(var_scope.enter_seq, name))
+            && hoisted.max_enter_seq >= scope.enter_seq
+        {
+            out.push(schemas::byte_span(hoisted.span));
+        }
+        Ok(())
+    }
+
+    /// Declare one symbol in `scope`, emitting a diagnostic if existing flags intersect `excludes`.
+    pub(super) fn declare_on_scope(
+        &mut self,
+        scope: ScopeFrame,
         name: &'a str,
         span: Span,
         includes: SymbolFlags,
         excludes: SymbolFlags,
         out: &mut Vec<ByteSpan>,
-    ) {
-        if let Some(&prev) = self.bindings.get(&(scope_id, name))
+    ) -> Result<(), WalkError> {
+        if excludes.contains(SymbolFlags::FunctionScopedVariable) {
+            self.check_hoisted_var_conflict(scope, name, out)?;
+        }
+        if let Some(&prev) = self.bindings.get(&(scope.enter_seq, name))
             && prev.flags.intersects(excludes)
         {
             out.push(schemas::byte_span(prev.span));
         }
-        self.record(scope_id, name, includes, span);
+        self.record(scope, name, includes, span);
+        Ok(())
     }
 
     /// Check JS-module import/value collision on the top-level module scope.
@@ -284,48 +355,61 @@ impl<'a> RedeclTracker<'a> {
         if self.source_type.is_module()
             && !self.source_type.is_typescript()
             && scope.kind == ScopeKind::TopModule
-            && let Some(&prev) = self.bindings.get(&(scope.id, name))
+            && let Some(&prev) = self.bindings.get(&(scope.enter_seq, name))
             && prev.flags.contains(SymbolFlags::Import)
         {
             out.push(schemas::byte_span(prev.span));
         }
     }
 
-    /// Hoist one `var` binding through intermediate block scopes into `target` and check conflicts.
+    /// Hoist one `var` binding into `target` in O(1) time without walking intermediate blocks.
     fn hoist_var_ident(
         &mut self,
         target_idx: usize,
         target: ScopeFrame,
+        current: ScopeFrame,
         ident: &'a BindingIdentifier<'a>,
         includes: SymbolFlags,
         out: &mut Vec<ByteSpan>,
-    ) {
+    ) -> Result<(), WalkError> {
         let is_ts = self.source_type.is_typescript();
         let is_module = self.source_type.is_module();
         let excludes = SymbolFlags::FunctionScopedVariableExcludes;
         let name = ident.name.as_str();
-        for idx in (target_idx + 1)..self.scopes.len() {
-            let Some(block_id) = self.scopes.get(idx).map(|frame| frame.id) else {
-                break;
-            };
-            if let Some(&prev) = self.bindings.get(&(block_id, name))
-                && (prev.flags.intersects(excludes)
-                    || (!is_ts && prev.flags.intersects(SymbolFlags::Function)))
-            {
-                out.push(schemas::byte_span(prev.span));
+        if let Some(top) = self.active_lex.get(name).and_then(|stack| stack.last())
+            && usize::try_from(top.depth).is_ok_and(|depth| depth > target_idx)
+        {
+            out.push(schemas::byte_span(top.span));
+        }
+        if current.enter_seq != target.enter_seq {
+            if let Some(existing) = self.hoisted_vars.get_mut(&(target.enter_seq, name)) {
+                if current.enter_seq > existing.max_enter_seq {
+                    existing.max_enter_seq = current.enter_seq;
+                    existing.span = ident.span;
+                }
+            } else {
+                self.hoisted_vars.extend([(
+                    (target.enter_seq, name),
+                    HoistedVarRecord {
+                        max_enter_seq: current.enter_seq,
+                        span: ident.span,
+                    },
+                )]);
+                if target.enter_seq != 0 {
+                    self.hoisted_cleanup.push((target.enter_seq, name));
+                }
             }
-            self.record(block_id, name, includes, ident.span);
         }
         self.check_js_module_import_conflict(target, name, out);
         if !is_ts
             && is_module
             && target.kind == ScopeKind::TopModule
-            && let Some(&prev) = self.bindings.get(&(target.id, name))
+            && let Some(&prev) = self.bindings.get(&(target.enter_seq, name))
             && prev.flags.intersects(SymbolFlags::Function)
         {
             out.push(schemas::byte_span(prev.span));
         }
-        self.declare_on_scope(target.id, name, ident.span, includes, excludes, out);
+        self.declare_on_scope(target, name, ident.span, includes, excludes, out)
     }
 
     /// Bind all declarators in a `VariableDeclaration` (`let`/`const`/`using`/`await using`/`var`).
@@ -333,7 +417,7 @@ impl<'a> RedeclTracker<'a> {
         &mut self,
         var_decl: &'a VariableDeclaration<'a>,
         out: &mut Vec<ByteSpan>,
-    ) {
+    ) -> Result<(), WalkError> {
         let mut includes = if var_decl.kind.is_lexical() {
             if var_decl.kind.is_const() {
                 SymbolFlags::BlockScopedVariable | SymbolFlags::ConstVariable
@@ -346,33 +430,31 @@ impl<'a> RedeclTracker<'a> {
         if var_decl.declare {
             includes |= SymbolFlags::Ambient;
         }
+        let current = self.current()?;
         if var_decl.kind.is_lexical() {
-            let scope = self.current();
             for decl in &var_decl.declarations {
                 walk_binding_pattern(&decl.id, |ident| {
                     let name = ident.name.as_str();
-                    self.check_js_module_import_conflict(scope, name, out);
+                    self.check_js_module_import_conflict(current, name, out);
                     self.declare_on_scope(
-                        scope.id,
+                        current,
                         name,
                         ident.span,
                         includes,
                         SymbolFlags::BlockScopedVariableExcludes,
                         out,
-                    );
-                });
+                    )
+                })?;
             }
-            return;
+            return Ok(());
         }
-        let target_idx = self.nearest_var_scope_idx();
-        let Some(&target) = self.scopes.get(target_idx) else {
-            return;
-        };
+        let (target_idx, target) = self.nearest_var_scope()?;
         for decl in &var_decl.declarations {
             walk_binding_pattern(&decl.id, |ident| {
-                self.hoist_var_ident(target_idx, target, ident, includes, out);
-            });
+                self.hoist_var_ident(target_idx, target, current, ident, includes, out)
+            })?;
         }
+        Ok(())
     }
 
     /// Compute the `SymbolFlags` bitset for one `FunctionDeclaration`.
@@ -395,20 +477,19 @@ impl<'a> RedeclTracker<'a> {
         name: &'a str,
         span: Span,
         includes: SymbolFlags,
-    ) {
-        self.record(scope.id, name, includes, span);
+    ) -> Result<(), WalkError> {
+        self.record(scope, name, includes, span);
         if !func.r#async
             && !func.generator
             && scope.kind.is_var() == Flag::Lowered
             && scope.strict == ScriptStrictness::Sloppy
-            && let Some(target_id) = self
-                .scopes
-                .get(self.nearest_var_scope_idx())
-                .map(|frame| frame.id)
-            && !self.bindings.contains_key(&(target_id, name))
         {
-            self.record(target_id, name, includes, span);
+            let (_, target) = self.nearest_var_scope()?;
+            if !self.bindings.contains_key(&(target.enter_seq, name)) {
+                self.record(target, name, includes, span);
+            }
         }
+        Ok(())
     }
 
     /// Bind a `FunctionDeclaration` that is the direct consequent or alternate of an `IfStatement`.
@@ -416,49 +497,52 @@ impl<'a> RedeclTracker<'a> {
         &mut self,
         func: &'a Function<'a>,
         out: &mut Vec<ByteSpan>,
-    ) {
+    ) -> Result<(), WalkError> {
         let Some(ident) = &func.id else {
-            return;
+            return Ok(());
         };
-        let scope = self.current();
+        let scope = self.current()?;
         if !self.source_type.is_typescript() && scope.strict == ScriptStrictness::Sloppy {
             let includes = Self::function_decl_flags(func);
-            self.record_sloppy_block_function(
+            return self.record_sloppy_block_function(
                 func,
                 scope,
                 ident.name.as_str(),
                 ident.span,
                 includes,
             );
-            return;
         }
-        self.bind_function_decl(func, out);
+        self.bind_function_decl(func, out)
     }
 
     /// Bind a `FunctionDeclaration`'s name in the current scope following Oxc JS/TS rules.
-    pub(super) fn bind_function_decl(&mut self, func: &'a Function<'a>, out: &mut Vec<ByteSpan>) {
+    pub(super) fn bind_function_decl(
+        &mut self,
+        func: &'a Function<'a>,
+        out: &mut Vec<ByteSpan>,
+    ) -> Result<(), WalkError> {
         let Some(ident) = &func.id else {
-            return;
+            return Ok(());
         };
-        let scope = self.current();
+        let scope = self.current()?;
         let is_ts = self.source_type.is_typescript();
         let is_module = self.source_type.is_module();
         let name = ident.name.as_str();
         let includes = Self::function_decl_flags(func);
         if is_ts {
-            self.declare_on_scope(
-                scope.id,
+            return self.declare_on_scope(
+                scope,
                 name,
                 ident.span,
                 includes,
                 SymbolFlags::FunctionExcludes,
                 out,
             );
-            return;
         }
         self.check_js_module_import_conflict(scope, name, out);
+        self.check_hoisted_var_conflict(scope, name, out)?;
         let base_excludes = SymbolFlags::FunctionExcludes - SymbolFlags::FunctionScopedVariable;
-        if let Some(&prev) = self.bindings.get(&(scope.id, name)) {
+        if let Some(&prev) = self.bindings.get(&(scope.enter_seq, name)) {
             if prev.flags.intersects(base_excludes) {
                 out.push(schemas::byte_span(prev.span));
             } else {
@@ -477,15 +561,19 @@ impl<'a> RedeclTracker<'a> {
                 }
             }
         }
-        self.record_sloppy_block_function(func, scope, name, ident.span, includes);
+        self.record_sloppy_block_function(func, scope, name, ident.span, includes)
     }
 
     /// Bind a `ClassDeclaration`'s name in the current scope following Oxc JS/TS rules.
-    pub(super) fn bind_class_decl(&mut self, class: &'a Class<'a>, out: &mut Vec<ByteSpan>) {
+    pub(super) fn bind_class_decl(
+        &mut self,
+        class: &'a Class<'a>,
+        out: &mut Vec<ByteSpan>,
+    ) -> Result<(), WalkError> {
         let Some(ident) = &class.id else {
-            return;
+            return Ok(());
         };
-        let scope = self.current();
+        let scope = self.current()?;
         let name = ident.name.as_str();
         let includes = if class.declare {
             SymbolFlags::Class | SymbolFlags::Ambient
@@ -494,279 +582,18 @@ impl<'a> RedeclTracker<'a> {
         };
         self.check_js_module_import_conflict(scope, name, out);
         if !self.source_type.is_typescript()
-            && let Some(&prev) = self.bindings.get(&(scope.id, name))
+            && let Some(&prev) = self.bindings.get(&(scope.enter_seq, name))
             && prev.flags.contains(SymbolFlags::Function)
         {
             out.push(schemas::byte_span(prev.span));
         }
         self.declare_on_scope(
-            scope.id,
+            scope,
             name,
             ident.span,
             includes,
             SymbolFlags::ClassExcludes,
             out,
-        );
-    }
-
-    /// Bind all specifiers of an ES `ImportDeclaration` in the current scope.
-    pub(super) fn bind_import_decl(
-        &mut self,
-        decl: &'a ImportDeclaration<'a>,
-        out: &mut Vec<ByteSpan>,
-    ) {
-        let Some(specs) = &decl.specifiers else {
-            return;
-        };
-        let decl_is_type = decl.import_kind.is_type();
-        for spec in specs {
-            let (ident, is_type) = match spec {
-                ImportDeclarationSpecifier::ImportSpecifier(item) => {
-                    (&item.local, decl_is_type || item.import_kind.is_type())
-                }
-                ImportDeclarationSpecifier::ImportDefaultSpecifier(item) => {
-                    (&item.local, decl_is_type)
-                }
-                ImportDeclarationSpecifier::ImportNamespaceSpecifier(item) => {
-                    (&item.local, decl_is_type)
-                }
-            };
-            if is_type {
-                self.bind_type_import_ident(ident, out);
-            } else {
-                self.bind_value_import_ident(ident, out);
-            }
-        }
-    }
-
-    /// Bind a TypeScript `import x = require(...)` / `import x = A.B` declaration.
-    pub(super) fn bind_ts_import_equals(
-        &mut self,
-        decl: &'a TSImportEqualsDeclaration<'a>,
-        out: &mut Vec<ByteSpan>,
-    ) {
-        self.bind_value_import_ident(&decl.id, out);
-    }
-
-    /// Bind one type-only ES import identifier.
-    fn bind_type_import_ident(
-        &mut self,
-        ident: &'a BindingIdentifier<'a>,
-        out: &mut Vec<ByteSpan>,
-    ) {
-        let scope = self.current();
-        self.declare_on_scope(
-            scope.id,
-            ident.name.as_str(),
-            ident.span,
-            SymbolFlags::TypeImport,
-            SymbolFlags::ImportBindingExcludes,
-            out,
-        );
-    }
-
-    /// Bind one value ES import identifier with Oxc's JS-module value-collision check.
-    fn bind_value_import_ident(
-        &mut self,
-        ident: &'a BindingIdentifier<'a>,
-        out: &mut Vec<ByteSpan>,
-    ) {
-        let scope = self.current();
-        let name = ident.name.as_str();
-        if self.source_type.is_module()
-            && !self.source_type.is_typescript()
-            && scope.kind == ScopeKind::TopModule
-            && let Some(&prev) = self.bindings.get(&(scope.id, name))
-            && prev
-                .flags
-                .intersects(SymbolFlags::Variable | SymbolFlags::Class | SymbolFlags::Function)
-        {
-            out.push(schemas::byte_span(prev.span));
-        }
-        self.declare_on_scope(
-            scope.id,
-            name,
-            ident.span,
-            SymbolFlags::Import,
-            SymbolFlags::ImportBindingExcludes,
-            out,
-        );
-    }
-
-    /// Bind a TypeScript `type T = ...` declaration.
-    pub(super) fn bind_ts_type_alias(
-        &mut self,
-        decl: &'a TSTypeAliasDeclaration<'a>,
-        out: &mut Vec<ByteSpan>,
-    ) {
-        let scope = self.current();
-        let includes = if decl.declare {
-            SymbolFlags::TypeAlias | SymbolFlags::Ambient
-        } else {
-            SymbolFlags::TypeAlias
-        };
-        self.declare_on_scope(
-            scope.id,
-            decl.id.name.as_str(),
-            decl.id.span,
-            includes,
-            SymbolFlags::TypeAliasExcludes,
-            out,
-        );
-    }
-
-    /// Bind a TypeScript `interface I { ... }` declaration (allows interface/class merging).
-    pub(super) fn bind_ts_interface(
-        &mut self,
-        decl: &'a TSInterfaceDeclaration<'a>,
-        out: &mut Vec<ByteSpan>,
-    ) {
-        let scope = self.current();
-        let includes = if decl.declare {
-            SymbolFlags::Interface | SymbolFlags::Ambient
-        } else {
-            SymbolFlags::Interface
-        };
-        self.declare_on_scope(
-            scope.id,
-            decl.id.name.as_str(),
-            decl.id.span,
-            includes,
-            SymbolFlags::InterfaceExcludes,
-            out,
-        );
-    }
-
-    /// Bind a TypeScript `enum` / `const enum` declaration.
-    pub(super) fn bind_ts_enum(
-        &mut self,
-        decl: &'a TSEnumDeclaration<'a>,
-        out: &mut Vec<ByteSpan>,
-    ) {
-        let scope = self.current();
-        let ambient = if decl.declare {
-            SymbolFlags::Ambient
-        } else {
-            SymbolFlags::empty()
-        };
-        let (includes, excludes) = if decl.r#const {
-            (
-                SymbolFlags::ConstEnum | ambient,
-                SymbolFlags::ConstEnumExcludes,
-            )
-        } else {
-            (
-                SymbolFlags::RegularEnum | ambient,
-                SymbolFlags::RegularEnumExcludes,
-            )
-        };
-        self.declare_on_scope(
-            scope.id,
-            decl.id.name.as_str(),
-            decl.id.span,
-            includes,
-            excludes,
-            out,
-        );
-    }
-
-    /// Bind a TypeScript `namespace N { ... }` declaration if named by an identifier.
-    pub(super) fn bind_ts_module(
-        &mut self,
-        decl: &'a TSModuleDeclaration<'a>,
-        out: &mut Vec<ByteSpan>,
-    ) {
-        let TSModuleDeclarationName::Identifier(id) = &decl.id else {
-            return;
-        };
-        let scope = self.current();
-        let (mut includes, excludes) =
-            if early_syntax_expr::is_module_instantiated(decl) == Flag::Raised {
-                (SymbolFlags::ValueModule, SymbolFlags::ValueModuleExcludes)
-            } else {
-                (
-                    SymbolFlags::NamespaceModule,
-                    SymbolFlags::NamespaceModuleExcludes,
-                )
-            };
-        if decl.declare {
-            includes |= SymbolFlags::Ambient;
-        }
-        self.declare_on_scope(scope.id, id.name.as_str(), id.span, includes, excludes, out);
-    }
-
-    /// Bind formal parameters into the active `Function` scope and reject illegal duplicate names.
-    pub(super) fn bind_formal_params(
-        &mut self,
-        params: &'a FormalParameters<'a>,
-        strict: ScriptStrictness,
-        out: &mut Vec<ByteSpan>,
-    ) {
-        let scope = self.current();
-        let disallow_dups = matches!(
-            params.kind,
-            FormalParameterKind::ArrowFormalParameters
-                | FormalParameterKind::UniqueFormalParameters
-        ) || strict == ScriptStrictness::Strict
-            || is_simple_parameter_list(params) == Flag::Lowered;
-        let excludes = if disallow_dups {
-            SymbolFlags::FunctionScopedVariable | SymbolFlags::FunctionScopedVariableExcludes
-        } else {
-            SymbolFlags::FunctionScopedVariableExcludes
-        };
-        for item in &params.items {
-            walk_binding_pattern(&item.pattern, |ident| {
-                self.declare_on_scope(
-                    scope.id,
-                    ident.name.as_str(),
-                    ident.span,
-                    SymbolFlags::FunctionScopedVariable,
-                    excludes,
-                    out,
-                );
-            });
-        }
-        if let Some(rest) = &params.rest {
-            let rest_excludes =
-                SymbolFlags::FunctionScopedVariable | SymbolFlags::FunctionScopedVariableExcludes;
-            walk_binding_pattern(&rest.rest.argument, |ident| {
-                self.declare_on_scope(
-                    scope.id,
-                    ident.name.as_str(),
-                    ident.span,
-                    SymbolFlags::FunctionScopedVariable,
-                    rest_excludes,
-                    out,
-                );
-            });
-        }
-    }
-
-    /// Bind a `CatchParameter` into the active `Catch` scope following ECMAScript/Oxc rules.
-    pub(super) fn bind_catch_param(
-        &mut self,
-        param: &'a CatchParameter<'a>,
-        out: &mut Vec<ByteSpan>,
-    ) {
-        let scope = self.current();
-        if let BindingPattern::BindingIdentifier(ident) = &param.pattern {
-            self.record(
-                scope.id,
-                ident.name.as_str(),
-                SymbolFlags::FunctionScopedVariable | SymbolFlags::CatchVariable,
-                ident.span,
-            );
-            return;
-        }
-        walk_binding_pattern(&param.pattern, |ident| {
-            self.declare_on_scope(
-                scope.id,
-                ident.name.as_str(),
-                ident.span,
-                SymbolFlags::BlockScopedVariable | SymbolFlags::CatchVariable,
-                SymbolFlags::BlockScopedVariableExcludes,
-                out,
-            );
-        });
+        )
     }
 }

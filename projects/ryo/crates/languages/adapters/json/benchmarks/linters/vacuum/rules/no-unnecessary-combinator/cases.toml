@@ -2,7 +2,7 @@
 name = "flags_single_item_oneof"
 files = { "api.json" = "{\"openapi\":\"3.0.3\",\"info\":{\"title\":\"T\",\"version\":\"1.0\",\"description\":\"D\"},\"paths\":{},\"components\":{\"schemas\":{\"Pet\":{\"description\":\"P\",\"oneOf\":[{\"type\":\"string\"}]}}}}" }
 expected = [
-    { rule = "no-unnecessary-combinator", file = "api.json", start = 135, end = 142 },
+  { rule = "no-unnecessary-combinator", file = "api.json", start = 135, end = 142 },
 ]
 
 [[cases]]

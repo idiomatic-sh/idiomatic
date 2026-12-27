@@ -1,5 +1,6 @@
 //! Pure `TryFrom` expansion of pattern disjunctions and `contains_self` into concrete shapes.
 mod edges;
+mod lifecycle;
 mod self_match;
 
 use self::edges::apply_expanded_edge;
@@ -79,7 +80,7 @@ pub(in crate::pattern_plan) struct ExpandedEdge {
 }
 
 /// Single non-disjunctive concrete pattern ready for vocabulary lowering.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Debug, PartialEq, Eq)]
 pub(in crate::pattern_plan) struct ExpandedPattern {
     /// Explicit capture names attached directly to this node (including `@pattern` binds).
     pub(in crate::pattern_plan) binds: Vec<WordText>,

@@ -22,4 +22,3 @@ expected = []
 
 [cases.files]
 "index.html" = "<!DOCTYPE html><html lang=\"en\"><head><title>T</title></head><body><main><section><p>Ok</p></section></main></body></html>"
-

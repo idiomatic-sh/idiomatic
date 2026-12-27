@@ -60,14 +60,16 @@ pub(super) struct SymbolSummary {
 /// Mapping from a `BindingId` to its finalized `SymbolSummary`.
 #[derive(Clone, Copy, Debug)]
 pub(super) enum BindingTarget {
-    /// Binding does not correspond to a user lexical symbol (e.g. deletion or proxy).
-    None,
+    /// Slot not yet assigned during finalization (invariant error if observed on a live occurrence).
+    Unresolved,
     /// Resolved to lexical symbol `SymbolIdx`.
     Symbol(SymbolIdx),
     /// Explicit `global name` with no static module declaration.
     ExternalGlobal,
     /// Language-provided implicit closure cell (e.g. `__class__`) with no user declaration node.
     ImplicitBuiltin,
+    /// Explicit `del name` or `except` cleanup leaving the name unbound with no lexical symbol slot.
+    DeletedUnbound,
 }
 
 /// Compact 1-byte resolution kind stored in [`FinalOcc`].
@@ -245,7 +247,10 @@ impl PySemantic {
                 debug_assert!(
                     matches!(
                         err,
-                        ArenaHandleError::InvalidBinding(_) | ArenaHandleError::InvalidScope(_)
+                        ArenaHandleError::InvalidBinding(_)
+                            | ArenaHandleError::InvalidScope(_)
+                            | ArenaHandleError::InvalidHead(_)
+                            | ArenaHandleError::UnresolvedBinding(_)
                     ),
                     "unexpected semantic arena error: {err:?}"
                 );
@@ -408,6 +413,34 @@ impl PySemantic {
         }
     }
 
+    /// Render `SyntaxProperty::BindingTarget` text into caller-owned `out` bytes on demand.
+    pub(in super::super) fn render_binding_target_into(
+        &self,
+        key: SemanticTarget,
+        targets: &BindingTargetTable,
+        out: &mut Vec<u8>,
+    ) -> Flag {
+        let OccLookup::Found(occ) = self.lookup_occ(key) else {
+            return Flag::Lowered;
+        };
+        if occ.res_kind != FinalResKind::Symbol {
+            return Flag::Lowered;
+        }
+        let Some(&target) = targets
+            .per_symbol
+            .get(usize::try_from(occ.symbol).unwrap_or(usize::MAX))
+        else {
+            return Flag::Lowered;
+        };
+        binding_target::render_target_into(
+            target,
+            &targets.texts,
+            &self.module_prefixes,
+            &self.import_prefixes,
+            out,
+        )
+    }
+
     /// Answer `SyntaxProperty::BindingTarget` from a lazily computed [`BindingTargetTable`].
     pub(in super::super) fn query_binding_target(
         &self,
@@ -425,7 +458,12 @@ impl PySemantic {
             .get(usize::try_from(occ.symbol).unwrap_or(usize::MAX))
             .copied()
             .map_or(SyntaxValue::Absent, |target| {
-                binding_target::to_syntax_value(target, &targets.texts)
+                binding_target::to_syntax_value(
+                    target,
+                    &targets.texts,
+                    &self.module_prefixes,
+                    &self.import_prefixes,
+                )
             })
     }
 

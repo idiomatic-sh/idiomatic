@@ -2,8 +2,8 @@
 name = "flags_parenthesized_plurals"
 files = { "doc.md" = "Select the file(s) and directory node(s).\n" }
 expected = [
-    { rule = "Google.OptionalPlurals", file = "doc.md", line = 1 },
-    { rule = "Google.OptionalPlurals", file = "doc.md", line = 1 },
+  { rule = "Google.OptionalPlurals", file = "doc.md", line = 1 },
+  { rule = "Google.OptionalPlurals", file = "doc.md", line = 1 },
 ]
 
 [[cases]]

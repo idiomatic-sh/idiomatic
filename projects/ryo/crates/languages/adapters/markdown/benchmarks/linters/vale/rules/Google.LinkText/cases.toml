@@ -2,8 +2,8 @@
 name = "flags_generic_link_text"
 files = { "doc.md" = "See [click here](https://example.com) and [this page.](https://example.com).\n" }
 expected = [
-    { rule = "Google.LinkText", file = "doc.md", line = 1 },
-    { rule = "Google.LinkText", file = "doc.md", line = 1 },
+  { rule = "Google.LinkText", file = "doc.md", line = 1 },
+  { rule = "Google.LinkText", file = "doc.md", line = 1 },
 ]
 
 [[cases]]

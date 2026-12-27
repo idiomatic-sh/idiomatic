@@ -2,7 +2,7 @@
 name = "flags_string_publish"
 files = { "Cargo.toml" = "[package]\nname = \"demo\"\nversion = \"0.1.0\"\npublish = \"false\"\n" }
 expected = [
-    { rule = "cargo-package-publish-valid", file = "Cargo.toml", start = 52, end = 59 },
+  { rule = "cargo-package-publish-valid", file = "Cargo.toml", start = 52, end = 59 },
 ]
 
 [[cases]]

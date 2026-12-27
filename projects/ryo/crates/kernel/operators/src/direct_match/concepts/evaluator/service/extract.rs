@@ -8,7 +8,9 @@ use super::{condition, directives, extent, row_eval, window_eval};
 use crate::compare::schema::{
     CompareCell, CompareRow, CompiledExtractColumn, CompiledExtractSpec, ExtractedRow,
 };
-use crate::direct_match::schema::internal::{CompiledPolicy, DirectBoundNode, SlotAncKinds};
+use crate::direct_match::schema::internal::{
+    AncCountQuery, CompiledPolicy, DirectBoundNode, SlotAncCount,
+};
 use crate::direct_match::schema::{
     BoundSlot, ClauseId, CompiledClause, DirectHit, DirectProgram, FileContext, NodeIdentity,
     SourceBytes,
@@ -231,12 +233,11 @@ where
     }
     let mut facts = Vec::with_capacity(template.row.facts.len());
     facts.extend(template.row.facts.iter().cloned());
-    let mut anc_kinds = Vec::with_capacity(template.row.anc_kinds.len());
-    anc_kinds.extend(template.row.anc_kinds.iter().cloned());
+    let anc_counts = template.row.anc_counts.clone();
     let audit_row = FactRow {
         bindings,
         facts,
-        anc_kinds,
+        anc_counts,
     };
     AcceptedExtractRow {
         clause: template.clause,
@@ -382,7 +383,8 @@ where
         let mut extract_env = ExtractRowEnv {
             tree,
             bindings: &item.row.bindings,
-            anc_kinds: &item.row.anc_kinds,
+            anc_counts: &item.row.anc_counts,
+            anc_count_queries: &clause.anc_count_queries,
             facts: &mut item.row.facts,
             file,
             source,
@@ -399,8 +401,10 @@ pub(super) struct ExtractRowEnv<'a, T: SyntaxTreeServicePort> {
     pub(super) tree: &'a T,
     /// Bound capture slots for the surviving match row.
     pub(super) bindings: &'a [BoundSlot<T::Node>],
-    /// Captured ancestor kinds for `ancestor_count`.
-    pub(super) anc_kinds: &'a [SlotAncKinds],
+    /// Precomputed `ancestor_count` results per slot.
+    pub(super) anc_counts: &'a [SlotAncCount],
+    /// Clause-level deduplicated `ancestor_count(slot, kinds)` query descriptors.
+    pub(super) anc_count_queries: &'a [AncCountQuery],
     /// Mutable lazy fact cache for this row.
     pub(super) facts: &'a mut Vec<FactEntry>,
     /// File metadata for `file` / `span` columns.
@@ -494,7 +498,8 @@ where
         line_starts: starts,
         facts: env.facts,
         ops: &ops,
-        anc_kinds: env.anc_kinds,
+        anc_counts: env.anc_counts,
+        anc_count_queries: env.anc_count_queries,
         child_counts: &child_counts,
         window: Err(EvalReject::Undefined),
     };

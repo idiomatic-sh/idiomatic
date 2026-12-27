@@ -2,10 +2,10 @@
 name = "flags_inconsistent_table_pipe_styles"
 files = { "doc.md" = "| a | b |\n| - | - |\n| 1 | 2\n3 | 4 |\n5 | 6\n" }
 expected = [
-    { rule = "MD055", file = "doc.md", line = 3 },
-    { rule = "MD055", file = "doc.md", line = 4 },
-    { rule = "MD055", file = "doc.md", line = 5 },
-    { rule = "MD055", file = "doc.md", line = 5 },
+  { rule = "MD055", file = "doc.md", line = 3 },
+  { rule = "MD055", file = "doc.md", line = 4 },
+  { rule = "MD055", file = "doc.md", line = 5 },
+  { rule = "MD055", file = "doc.md", line = 5 },
 ]
 
 [[cases]]

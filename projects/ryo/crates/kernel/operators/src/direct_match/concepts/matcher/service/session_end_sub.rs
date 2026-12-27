@@ -2,7 +2,8 @@
 
 use super::super::interface::MatcherServicePort;
 use super::super::types::{
-    AncDelta, EndFrame, KeyCacheTarget, MatchFlow, MatchKeyProbe, SlotLookup, VmRun,
+    AncDelta, CollectKeysBase, EndFrame, KeyCacheTarget, MatchFlow, MatchKeyProbe, SlotLookup,
+    VmRun,
 };
 use super::{MatcherSessionService, dispatch, keyed_extract};
 use ryo_language::connection::errors::WalkError;
@@ -47,6 +48,7 @@ fn exec_end_sub_stream<Owner, T>(
     top: usize,
     cont_pc: Count,
     anc_delta: AncDelta,
+    restore_ckb: CollectKeysBase,
 ) -> Result<MatchFlow, WalkError>
 where
     Owner: MatcherServicePort,
@@ -62,7 +64,12 @@ where
         cont_pc,
         anc_delta,
         cand_hit: Flag::Raised,
+        restore_ckb,
     };
+    let saved_ckb = session.state.collect_keys_base;
+    if !matches!(restore_ckb, CollectKeysBase::Inactive) {
+        session.state.collect_keys_base = restore_ckb;
+    }
     let saved_filter = if session
         .state
         .key_stack
@@ -122,6 +129,7 @@ where
             flow
         }
     };
+    session.state.collect_keys_base = saved_ckb;
     if let Some(filter) = saved_filter {
         session.state.key_stack.push(filter);
     }
@@ -168,8 +176,11 @@ where
             Ok(MatchFlow::Stop)
         }
         EndFrame::Stream {
-            cont_pc, anc_delta, ..
-        } => exec_end_sub_stream(session, run, top, cont_pc, anc_delta),
+            cont_pc,
+            anc_delta,
+            restore_ckb,
+            ..
+        } => exec_end_sub_stream(session, run, top, cont_pc, anc_delta, restore_ckb),
         EndFrame::Collect { base_slot_len, .. } => {
             if let Some(frame_slot) = session.state.conts.get_mut(top) {
                 *frame_slot = EndFrame::Collect {

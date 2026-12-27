@@ -10,7 +10,7 @@ use super::semantic_types::{
 };
 use ruff_python_ast::{
     Arguments, Comprehension, Expr, ExprLambda, FStringPartRef, InterpolatedStringElement,
-    NodeKind as RuffNodeKind, Parameters,
+    NodeKind as RuffNodeKind, Parameters, PythonVersion,
 };
 use ruff_python_semantic::{BindingFlags, ScopeId, SemanticModelFlags};
 use ruff_text_size::{Ranged as _, TextRange};
@@ -54,6 +54,16 @@ impl TargetBindingKind {
     }
 }
 
+/// Whether a comprehension creates a separate function scope (and thus captures `__class__`
+/// when directly inside a class body) or is inlined under PEP 709 (Python 3.12+).
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum CompClassCellPolicy {
+    /// Generator expression or async comprehension: always runs in its own function scope.
+    AlwaysCell,
+    /// Synchronous list/set/dict comprehension: separate scope on `< 3.12`, inlined on `>= 3.12`.
+    PrePep709Only,
+}
+
 /// Explicit heap worklist item driving iterative expression, target, annotation, and comprehension traversal.
 enum ExprWork<'ast> {
     /// Visit one expression in value/load context.
@@ -66,8 +76,13 @@ enum ExprWork<'ast> {
     RestoreStringAnnPolicy(DeferredScopePolicy),
     /// Record one scope-span region in the active AST origin.
     RecordRegion(TextRange, ScopeId),
-    /// Push a `Generator` scope after `first.iter` finishes, then visit remaining clauses and elements.
+    /// Push a `Generator` scope (with optional `DunderClassCell` when inside a class body)
+    /// after `first.iter` finishes, then visit remaining clauses and elements.
     EnterCompScope {
+        /// Full source span of the comprehension/generator expression.
+        range: TextRange,
+        /// Whether this comprehension receives an implicit `__class__` cell inside a class body.
+        cell_policy: CompClassCellPolicy,
         /// First comprehension clause (`iter` already visited in enclosing scope).
         first: &'ast Comprehension,
         /// Trailing comprehension clauses evaluated inside the `Generator` scope.
@@ -255,12 +270,23 @@ fn push_compound_expr<'ast>(expr: &'ast Expr, stack: &mut Vec<ExprWork<'ast>>) {
     }
 }
 
+/// Determine the `__class__` cell policy for a list/set/dict comprehension.
+fn comp_cell_policy(generators: &[Comprehension]) -> CompClassCellPolicy {
+    if generators.iter().any(|clause| clause.is_async) {
+        CompClassCellPolicy::AlwaysCell
+    } else {
+        CompClassCellPolicy::PrePep709Only
+    }
+}
+
 /// Queue a comprehension or walrus expression onto `stack`.
 fn push_scoped_expr<'ast>(expr: &'ast Expr, stack: &mut Vec<ExprWork<'ast>>) {
     match expr {
         Expr::ListComp(comp) => {
             if let Some((first, rest)) = comp.generators.split_first() {
                 stack.push(ExprWork::EnterCompScope {
+                    range: comp.range(),
+                    cell_policy: comp_cell_policy(&comp.generators),
                     first,
                     rest,
                     elts: CompElements::Single(&comp.elt),
@@ -271,6 +297,8 @@ fn push_scoped_expr<'ast>(expr: &'ast Expr, stack: &mut Vec<ExprWork<'ast>>) {
         Expr::SetComp(comp) => {
             if let Some((first, rest)) = comp.generators.split_first() {
                 stack.push(ExprWork::EnterCompScope {
+                    range: comp.range(),
+                    cell_policy: comp_cell_policy(&comp.generators),
                     first,
                     rest,
                     elts: CompElements::Single(&comp.elt),
@@ -284,13 +312,21 @@ fn push_scoped_expr<'ast>(expr: &'ast Expr, stack: &mut Vec<ExprWork<'ast>>) {
                     Some(key_expr) => CompElements::DictKeyValue(key_expr, &comp.value),
                     None => CompElements::DictValueOnly(&comp.value),
                 };
-                stack.push(ExprWork::EnterCompScope { first, rest, elts });
+                stack.push(ExprWork::EnterCompScope {
+                    range: comp.range(),
+                    cell_policy: comp_cell_policy(&comp.generators),
+                    first,
+                    rest,
+                    elts,
+                });
                 stack.push(ExprWork::Expr(&first.iter));
             }
         }
         Expr::Generator(comp) => {
             if let Some((first, rest)) = comp.generators.split_first() {
                 stack.push(ExprWork::EnterCompScope {
+                    range: comp.range(),
+                    cell_policy: CompClassCellPolicy::AlwaysCell,
                     first,
                     rest,
                     elts: CompElements::Single(&comp.elt),
@@ -469,7 +505,10 @@ fn bind_named_target<'ast>(
 ) -> Result<(), ArenaHandleError> {
     let mut target_scope = driver.arena.scope_id;
     for sid in driver.arena.ancestor_ids(driver.arena.scope_id) {
-        if driver.arena.scope_kind(sid)? != ArenaScopeKind::Generator {
+        if !matches!(
+            driver.arena.scope_kind(sid)?,
+            ArenaScopeKind::Generator | ArenaScopeKind::DunderClassCell
+        ) {
             target_scope = sid;
             break;
         }
@@ -519,7 +558,22 @@ fn run_expr_worklist<'ast>(
             }
             ExprWork::RestoreStringAnnPolicy(prev) => driver.string_ann_policy = prev,
             ExprWork::RecordRegion(range, scope_id) => driver.record_scope_region(range, scope_id),
-            ExprWork::EnterCompScope { first, rest, elts } => {
+            ExprWork::EnterCompScope {
+                range,
+                cell_policy,
+                first,
+                rest,
+                elts,
+            } => {
+                let eligible = cell_policy == CompClassCellPolicy::AlwaysCell
+                    || driver.arena.target_version < PythonVersion::PY312;
+                if eligible
+                    && params::needs_dunder_class_cell(driver, driver.arena.scope_id)?
+                        == Flag::Raised
+                {
+                    params::push_dunder_class_cell(driver, range)?;
+                    stack.push(ExprWork::PopScope);
+                }
                 let gen_scope = driver.arena.push_scope(ArenaScopeKind::Generator);
                 push_comp_body(gen_scope, first, rest, elts, stack);
             }

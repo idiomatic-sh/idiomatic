@@ -200,7 +200,7 @@ where
         token_root: TokenRootPresence::NodeOnly,
         line_spatial: LineSpatialFilter::Any,
         spatial_ref: crate::direct_match::schema::internal::ClauseSpatialRef::None,
-        anc_count_slots: Box::new([]),
+        anc_count_queries: Box::new([]),
         extent: MatchExtent::Single,
         file_guards: Box::new([]),
         file_or_groups: Box::new([]),

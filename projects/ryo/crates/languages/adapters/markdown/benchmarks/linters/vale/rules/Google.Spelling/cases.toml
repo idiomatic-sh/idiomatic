@@ -2,9 +2,9 @@
 name = "flags_british_spelling"
 files = { "doc.md" = "Choose a colour at the centre and organise logs.\n" }
 expected = [
-    { rule = "Google.Spelling", file = "doc.md", line = 1 },
-    { rule = "Google.Spelling", file = "doc.md", line = 1 },
-    { rule = "Google.Spelling", file = "doc.md", line = 1 },
+  { rule = "Google.Spelling", file = "doc.md", line = 1 },
+  { rule = "Google.Spelling", file = "doc.md", line = 1 },
+  { rule = "Google.Spelling", file = "doc.md", line = 1 },
 ]
 
 [[cases]]

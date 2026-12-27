@@ -2,9 +2,9 @@
 name = "flags_internet_slang"
 files = { "doc.md" = "TL;DR: YMMV so IMO read the docs.\n" }
 expected = [
-    { rule = "Google.Slang", file = "doc.md", line = 1 },
-    { rule = "Google.Slang", file = "doc.md", line = 1 },
-    { rule = "Google.Slang", file = "doc.md", line = 1 },
+  { rule = "Google.Slang", file = "doc.md", line = 1 },
+  { rule = "Google.Slang", file = "doc.md", line = 1 },
+  { rule = "Google.Slang", file = "doc.md", line = 1 },
 ]
 
 [[cases]]

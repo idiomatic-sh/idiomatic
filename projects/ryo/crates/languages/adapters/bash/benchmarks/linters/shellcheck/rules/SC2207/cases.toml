@@ -2,7 +2,7 @@
 name = "flags_unquoted_command_substitution_in_array"
 files = { "a.sh" = "#!/bin/bash\narr=( $(ls) )\necho \"${arr[@]}\"\n" }
 expected = [
-    { rule = "SC2207", file = "a.sh", start = 18, end = 23 },
+  { rule = "SC2207", file = "a.sh", start = 18, end = 23 },
 ]
 
 [[cases]]

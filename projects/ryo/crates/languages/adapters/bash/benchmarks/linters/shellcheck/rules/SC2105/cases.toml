@@ -2,14 +2,14 @@
 name = "flags_break_outside_loop"
 files = { "a.sh" = "#!/bin/bash\nbreak\n" }
 expected = [
-    { rule = "SC2105", file = "a.sh", start = 12, end = 17 },
+  { rule = "SC2105", file = "a.sh", start = 12, end = 17 },
 ]
 
 [[cases]]
 name = "flags_continue_outside_loop"
 files = { "a.sh" = "#!/bin/bash\ncontinue\n" }
 expected = [
-    { rule = "SC2105", file = "a.sh", start = 12, end = 20 },
+  { rule = "SC2105", file = "a.sh", start = 12, end = 20 },
 ]
 
 [[cases]]

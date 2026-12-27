@@ -16,4 +16,3 @@ expected = []
 
 [cases.files]
 "index.html" = "<!DOCTYPE html><html lang=\"en\"><head><title>T</title></head><body><svg focusable=\"false\" viewBox=\"0 0 10 10\"></svg></body></html>"
-

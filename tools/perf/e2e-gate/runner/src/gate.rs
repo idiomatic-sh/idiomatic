@@ -53,6 +53,7 @@ pub struct ChildSummary {
     pub effective_workers: usize,
     pub rules_loaded: usize,
     pub files_listed: usize,
+    pub files_selected: usize,
     pub wall_ms: f64,
     pub cpu_ms: f64,
     pub rows_emitted: usize,
@@ -68,6 +69,7 @@ pub struct ChildSummary {
     pub cache_replayed: usize,
     pub tally_refused_files: usize,
     pub tally_refused: usize,
+    pub refused_files: Vec<String>,
     #[serde(default)]
     pub edited_file: Option<String>,
     #[serde(default)]
@@ -409,10 +411,22 @@ pub fn parse_summary(stdout: &str, label: &str) -> Result<ChildSummary, String> 
                     return Err(format!("{label}: invalid {metric} value {value}"));
                 }
             }
-            if summary.tally_refused_files > summary.files_listed {
+            if summary.files_selected > summary.files_listed {
                 return Err(format!(
-                    "{label}: tally_refused_files ({}) > files_listed ({})",
-                    summary.tally_refused_files, summary.files_listed
+                    "{label}: files_selected ({}) > files_listed ({})",
+                    summary.files_selected, summary.files_listed
+                ));
+            }
+            if summary.files_listed > 0 && summary.files_selected == 0 {
+                return Err(format!(
+                    "{label}: files_selected must be >= 1 when files_listed ({}) > 0",
+                    summary.files_listed
+                ));
+            }
+            if summary.tally_refused_files > summary.files_selected {
+                return Err(format!(
+                    "{label}: tally_refused_files ({}) > files_selected ({})",
+                    summary.tally_refused_files, summary.files_selected
                 ));
             }
             if summary.tally_refused < summary.tally_refused_files {
@@ -421,10 +435,18 @@ pub fn parse_summary(stdout: &str, label: &str) -> Result<ChildSummary, String> 
                     summary.tally_refused, summary.tally_refused_files
                 ));
             }
-            if summary.tally_files.saturating_add(summary.cache_replayed) != summary.files_listed {
+            if summary.refused_files.len() != summary.tally_refused_files {
                 return Err(format!(
-                    "{label}: incomplete file accounting: tally_files({}) + cache_replayed({}) != files_listed({})",
-                    summary.tally_files, summary.cache_replayed, summary.files_listed
+                    "{label}: refused_files len ({}) != tally_refused_files ({})",
+                    summary.refused_files.len(),
+                    summary.tally_refused_files
+                ));
+            }
+            if summary.tally_files.saturating_add(summary.cache_replayed) != summary.files_selected
+            {
+                return Err(format!(
+                    "{label}: incomplete file accounting: tally_files({}) + cache_replayed({}) != files_selected({})",
+                    summary.tally_files, summary.cache_replayed, summary.files_selected
                 ));
             }
             for (field, digest) in [
@@ -1500,24 +1522,62 @@ fn check_publication_digest(
     digest
 }
 
-fn snapshot_ryopacks(cache_dir: &Path) -> BTreeMap<String, (u64, u128)> {
+fn load_expected_oxlint_refused_files(path: &Path) -> Result<BTreeSet<String>, String> {
+    let raw = fs::read_to_string(path).map_err(|err| {
+        format!(
+            "failed to read oxlint refusal fixture {}: {err}",
+            path.display()
+        )
+    })?;
+    let mut expected = BTreeSet::new();
+    for (idx, line) in raw.lines().enumerate() {
+        let trimmed = line.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        let val: serde_json::Value = serde_json::from_str(trimmed).map_err(|err| {
+            format!(
+                "malformed JSON in {} line {}: {err}",
+                path.display(),
+                idx + 1
+            )
+        })?;
+        let file = val
+            .get("file")
+            .and_then(serde_json::Value::as_str)
+            .ok_or_else(|| {
+                format!(
+                    "missing \"file\" field in {} line {}",
+                    path.display(),
+                    idx + 1
+                )
+            })?;
+        expected.insert(file.to_owned());
+    }
+    Ok(expected)
+}
+
+fn snapshot_ryopacks(cache_dir: &Path) -> BTreeSet<String> {
+    let mut snap = BTreeSet::new();
+    if let Ok(entries) = fs::read_dir(cache_dir) {
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if path.extension().and_then(|ext| ext.to_str()) == Some("ryocache")
+                && let Some(name) = path.file_name().and_then(|n| n.to_str())
+            {
+                snap.insert(name.to_owned());
+            }
+        }
+    }
     let packs_dir = cache_dir.join("packs");
-    let mut snap = BTreeMap::new();
-    let Ok(entries) = fs::read_dir(&packs_dir) else {
-        return snap;
-    };
-    for entry in entries.flatten() {
-        let path = entry.path();
-        if path.extension().and_then(|ext| ext.to_str()) == Some("ryopack")
-            && let Some(name) = path.file_name().and_then(|n| n.to_str())
-            && let Ok(meta) = path.metadata()
-        {
-            let mtime_ns = meta
-                .modified()
-                .ok()
-                .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
-                .map_or(0, |d| d.as_nanos());
-            snap.insert(name.to_owned(), (meta.len(), mtime_ns));
+    if let Ok(entries) = fs::read_dir(&packs_dir) {
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if path.extension().and_then(|ext| ext.to_str()) == Some("ryopack")
+                && let Some(name) = path.file_name().and_then(|n| n.to_str())
+            {
+                snap.insert(format!("packs/{name}"));
+            }
         }
     }
     snap
@@ -1659,19 +1719,49 @@ fn evaluate_target(
         if let Some(ref err) = p_cold.refused_error {
             failures.push(format!("{name}: refused_error={err:?}"));
         }
-        if cfg.oxlint_input_errors.is_none()
-            && (p_cold.tally_refused_files > cfg.max_refused_files
-                || p_cold.tally_refused > cfg.max_refused_files)
+        if let Some(ref rel) = cfg.oxlint_input_errors {
+            match load_expected_oxlint_refused_files(&gate_dir.join(rel)) {
+                Ok(expected_refused) => {
+                    let unexpected: Vec<&str> = p_cold
+                        .refused_files
+                        .iter()
+                        .map(String::as_str)
+                        .filter(|path| !expected_refused.contains(*path))
+                        .collect();
+                    let max_total = expected_refused.len().saturating_add(cfg.max_refused_files);
+                    if unexpected.len() > cfg.max_refused_files
+                        || p_cold.tally_refused_files > max_total
+                        || p_cold.tally_refused > max_total
+                    {
+                        failures.push(format!(
+                            "{name}: unexpected refusals beyond oxlint fixture: unexpected={} (max {}, paths={unexpected:?}) total={}/{} (max {max_total})",
+                            unexpected.len(),
+                            cfg.max_refused_files,
+                            p_cold.tally_refused_files,
+                            p_cold.tally_refused,
+                        ));
+                    }
+                }
+                Err(err) => failures.push(format!("{name}: {err}")),
+            }
+        } else if p_cold.tally_refused_files > cfg.max_refused_files
+            || p_cold.tally_refused > cfg.max_refused_files
         {
             failures.push(format!(
                 "{name}: unexpected refusals tally_refused_files={} tally_refused={} (expected <= {})",
                 p_cold.tally_refused_files, p_cold.tally_refused, cfg.max_refused_files
             ));
         }
-        if p_cold.cache_replayed != 0 || p_cold.tally_files != p_cold.files_listed {
+        if p_cold.files_selected != p_cold.files_listed
+            || p_cold.cache_replayed != 0
+            || p_cold.tally_files != p_cold.files_listed
+        {
             failures.push(format!(
-                "{name} cold {workers}w: incomplete cold execution tally_files={} cache_replayed={} files_listed={}",
-                p_cold.tally_files, p_cold.cache_replayed, p_cold.files_listed
+                "{name} cold {workers}w: incomplete cold execution tally_files={} cache_replayed={} files_selected={} files_listed={}",
+                p_cold.tally_files,
+                p_cold.cache_replayed,
+                p_cold.files_selected,
+                p_cold.files_listed
             ));
         }
         if p_cold.unknowns > cfg.max_unknowns {
@@ -1788,6 +1878,8 @@ fn evaluate_target(
         let warm_cpu_s = p_warm.cpu_ms / 1000.0;
         let warm_rss_mb = p_warm.peak_rss_mb;
         let warm_det = p_warm.rules_loaded == p_cold.rules_loaded
+            && p_warm.files_listed == p_cold.files_listed
+            && p_warm.files_selected == p_cold.files_listed
             && p_warm.rows_emitted == p_cold.rows_emitted
             && p_warm.sha256_all == p_cold.sha256_all
             && p_warm.unknowns == p_cold.unknowns
@@ -1795,6 +1887,7 @@ fn evaluate_target(
             && p_warm.unread == 0
             && p_warm.tally_refused_files == p_cold.tally_refused_files
             && p_warm.tally_refused == p_cold.tally_refused
+            && p_warm.refused_files == p_cold.refused_files
             && p_warm.refused_error.is_none();
         let warm_order = p_warm.sha256_unsorted == cold_digest;
         if !warm_order {
@@ -1805,7 +1898,9 @@ fn evaluate_target(
         }
         let warm_cache_hit = p_warm.tally_files == 0
             && p_warm.tally_evaluated == 0
-            && p_warm.cache_replayed == p_warm.files_listed;
+            && p_warm.files_listed == p_cold.files_listed
+            && p_warm.files_selected == p_cold.files_listed
+            && p_warm.cache_replayed == p_cold.files_listed;
         let mut warm_ok = warm_order;
         if !warm_det {
             warm_ok = false;
@@ -1932,16 +2027,54 @@ fn evaluate_target(
                     "{name} inc {incremental_scope}: missing ryopack_hits/ryopack_misses in summary"
                 ));
             }
-            if p_inc.tally_refused_files != p_cold.tally_refused_files
+            if p_inc.files_listed != p_cold.files_listed {
+                inc_ok = false;
+                failures.push(format!(
+                    "{name} inc {incremental_scope}: files_listed={} expected {}",
+                    p_inc.files_listed, p_cold.files_listed
+                ));
+            }
+            if incremental_scope == "file" {
+                let selected_was_refused = p_inc
+                    .edited_file
+                    .as_deref()
+                    .is_some_and(|edited| p_cold.refused_files.iter().any(|r| r == edited));
+                let expected_refused = usize::from(selected_was_refused);
+                let expected_refused_paths: Vec<&str> = if selected_was_refused {
+                    p_inc.edited_file.as_deref().into_iter().collect()
+                } else {
+                    Vec::new()
+                };
+                if p_inc.tally_refused_files != expected_refused
+                    || p_inc.tally_refused != expected_refused
+                    || !p_inc
+                        .refused_files
+                        .iter()
+                        .map(String::as_str)
+                        .eq(expected_refused_paths.iter().copied())
+                {
+                    inc_ok = false;
+                    failures.push(format!(
+                        "{name} inc file: refusal mismatch for {:?}: inc=({},{},{:?}) expected=({expected_refused},{expected_refused},{expected_refused_paths:?})",
+                        p_inc.edited_file,
+                        p_inc.tally_refused_files,
+                        p_inc.tally_refused,
+                        p_inc.refused_files,
+                    ));
+                }
+            } else if p_inc.tally_refused_files != p_cold.tally_refused_files
                 || p_inc.tally_refused != p_cold.tally_refused
+                || p_inc.refused_files != p_cold.refused_files
             {
                 inc_ok = false;
                 failures.push(format!(
-                    "{name} inc {incremental_scope}: refusal mismatch inc=({},{}) vs cold=({},{})",
+                    "{name} inc {incremental_scope}: refusal mismatch inc=({},{},{:?}) vs cold=({},{},{:?})",
                     p_inc.tally_refused_files,
                     p_inc.tally_refused,
+                    p_inc.refused_files,
                     p_cold.tally_refused_files,
-                    p_cold.tally_refused
+                    p_cold.tally_refused,
+                    p_cold.refused_files
                 ));
             }
             if p_inc.rules_loaded != p_cold.rules_loaded {
@@ -2000,11 +2133,11 @@ fn evaluate_target(
                             p_inc.tally_files
                         ));
                     }
-                    if !is_cross_file && p_inc.tally_files != 1 {
+                    if !is_cross_file && (p_inc.files_selected != 1 || p_inc.tally_files != 1) {
                         inc_ok = false;
                         failures.push(format!(
-                            "{name} inc 1f: tally_files={} (expected 1 of {})",
-                            p_inc.tally_files, p_inc.files_listed
+                            "{name} inc 1f: files_selected={} tally_files={} (expected 1 of {})",
+                            p_inc.files_selected, p_inc.tally_files, p_inc.files_listed
                         ));
                     } else if is_cross_file
                         && p_inc.files_listed > 1
@@ -2016,12 +2149,18 @@ fn evaluate_target(
                             p_inc.tally_files, p_inc.files_listed
                         ));
                     }
-                    if p_cold.tally_evaluated > 0 && p_inc.tally_evaluated >= p_cold.tally_evaluated
+                    if p_cold.tally_evaluated > 1 && p_inc.tally_evaluated >= p_cold.tally_evaluated
                     {
                         inc_ok = false;
                         failures.push(format!(
                             "{name} inc 1f: tally_evaluated={} >= cold {}",
                             p_inc.tally_evaluated, p_cold.tally_evaluated
+                        ));
+                    } else if p_cold.tally_evaluated == 1 && p_inc.tally_evaluated > 1 {
+                        inc_ok = false;
+                        failures.push(format!(
+                            "{name} inc 1f: tally_evaluated={} > 1",
+                            p_inc.tally_evaluated
                         ));
                     }
                     let cold_lines: Vec<String> = fs::read_to_string(&dump_10w)
@@ -2077,10 +2216,24 @@ fn evaluate_target(
                         det,
                     )
                 } else {
+                    if p_inc.files_selected != p_cold.files_listed {
+                        inc_ok = false;
+                        failures.push(format!(
+                            "{name} inc full: files_selected={} != files_listed={}",
+                            p_inc.files_selected, p_cold.files_listed
+                        ));
+                    }
                     if p_inc.tally_files < 1 {
                         inc_ok = false;
                         failures.push(format!(
                             "{name} inc full: tally_files={} (expected >= 1)",
+                            p_inc.tally_files
+                        ));
+                    }
+                    if !is_cross_file && p_inc.tally_files != 1 {
+                        inc_ok = false;
+                        failures.push(format!(
+                            "{name} inc full: tally_files={} (expected 1 edited file re-evaluated)",
                             p_inc.tally_files
                         ));
                     }
@@ -2188,15 +2341,18 @@ fn evaluate_target(
             let w1_rss_mb = p_1w.peak_rss_mb;
             let w1_wall_budget = cfg.max_cold_1w_wall_s * single_wall_scale;
             let det_1w = p_1w.rules_loaded == p_cold.rules_loaded
+                && p_1w.files_listed == p_cold.files_listed
+                && p_1w.files_selected == p_cold.files_listed
                 && p_1w.rows_emitted == p_cold.rows_emitted
                 && p_1w.sha256_all == p_cold.sha256_all
                 && p_1w.unknowns == p_cold.unknowns
                 && p_1w.unknowns <= cfg.max_unknowns
                 && p_1w.unread == 0
-                && p_1w.tally_files == p_1w.files_listed
+                && p_1w.tally_files == p_cold.files_listed
                 && p_1w.cache_replayed == 0
                 && p_1w.tally_refused_files == p_cold.tally_refused_files
                 && p_1w.tally_refused == p_cold.tally_refused
+                && p_1w.refused_files == p_cold.refused_files
                 && p_1w.refused_error.is_none();
             let stream_1w = read_publication(&publication_1w)?;
             let digest_1w = check_publication_digest(
@@ -3447,6 +3603,7 @@ mod tests {
             "effective_workers": 10,
             "rules_loaded": 1,
             "files_listed": 1,
+            "files_selected": 1,
             "rows_emitted": 2,
             "wall_ms": 1.0,
             "cpu_ms": 1.0,
@@ -3461,6 +3618,7 @@ mod tests {
             "cache_replayed": if warm { 1 } else { 0 },
             "tally_refused_files": 0,
             "tally_refused": 0,
+            "refused_files": [],
             "sha256_all": format!("{:x}", Sha256::digest(PUBLICATION)),
             "sha256_unsorted": format!("{:x}", Sha256::digest(stream)),
         })
@@ -3473,6 +3631,7 @@ mod tests {
     #[test]
     fn summary_rejects_missing_counters_and_refusal_accounting() {
         for required in [
+            "files_selected",
             "unknowns",
             "unread",
             "tally_reads",
@@ -3481,6 +3640,7 @@ mod tests {
             "cache_replayed",
             "tally_refused_files",
             "tally_refused",
+            "refused_files",
             "proc_wall_s",
             "proc_cpu_s",
             "peak_rss_mb",
@@ -3495,9 +3655,19 @@ mod tests {
         let mut bad_refused = child_summary(PUBLICATION);
         bad_refused["tally_refused_files"] = 2.into();
         bad_refused["tally_refused"] = 2.into();
+        bad_refused["refused_files"] = serde_json::json!(["a.py", "b.py"]);
         assert!(
             parse_summary(&bad_refused.to_string(), "cold").is_err(),
-            "tally_refused_files > files_listed must fail"
+            "tally_refused_files > files_selected must fail"
+        );
+
+        let mut mismatch_refused_paths = child_summary(PUBLICATION);
+        mismatch_refused_paths["tally_refused_files"] = 1.into();
+        mismatch_refused_paths["tally_refused"] = 1.into();
+        mismatch_refused_paths["refused_files"] = serde_json::json!([]);
+        assert!(
+            parse_summary(&mismatch_refused_paths.to_string(), "cold").is_err(),
+            "refused_files len mismatch must fail"
         );
     }
 
@@ -3705,5 +3875,365 @@ mod tests {
         assert_eq!((exact.missing, exact.extra), (1, 2));
         let dedup = compare_finding_lines(&a, &o, true);
         assert_eq!((dedup.missing, dedup.extra), (1, 1));
+    }
+
+    #[test]
+    fn warm_replay_fails_when_zero_hit_file_is_dropped() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path();
+        let mut budgets: BudgetsFile =
+            toml::from_str(&fs::read_to_string("../budgets.toml").unwrap()).unwrap();
+        let mut cfg = budgets.targets.remove("polars").unwrap();
+        cfg.repo_path_override = Some(dir.to_owned());
+        cfg.expected_rules = Some(1);
+        cfg.sha256_unsorted = None;
+        cfg.unsorted_oracle_rel = None;
+        let run = GateRun {
+            binary: dir,
+            gate_dir: dir,
+            evidence_root: Some(dir),
+            targets_cache: dir,
+            py_pack: dir,
+            rs_pack: dir,
+            ts_pack: dir,
+            workers: 2,
+            include_1w: false,
+            include_incremental: false,
+            incremental_scope: "file",
+            work_dir: dir,
+            multiworker_wall_scale: 1.0,
+            single_wall_scale: 1.0,
+        };
+        let child = |_: &Path, args: &[String]| {
+            if let Some(pair) = args
+                .windows(2)
+                .find(|pair| pair[0] == "--dump-unsorted-jsonl")
+            {
+                fs::write(&pair[1], PUBLICATION).unwrap();
+            }
+            let is_warm = args.iter().any(|a| a == "--cache-dir")
+                && !args.iter().any(|a| a == "--dump-unsorted-jsonl");
+            let mut summary = child_summary_for_pass(PUBLICATION, is_warm);
+            if !is_warm {
+                // Cold processed 2 files (1 hit-producing + 1 zero-hit).
+                summary["files_listed"] = 2.into();
+                summary["files_selected"] = 2.into();
+                summary["tally_reads"] = 2.into();
+                summary["tally_files"] = 2.into();
+                summary["tally_evaluated"] = 2.into();
+            } else {
+                // Warm silently dropped the zero-hit file: files_listed=1, cache_replayed=1.
+                summary["files_listed"] = 1.into();
+                summary["files_selected"] = 1.into();
+                summary["cache_replayed"] = 1.into();
+            }
+            Ok(ChildRun {
+                rc: 0,
+                proc_wall_s: 0.0,
+                stderr: String::new(),
+                stdout: summary.to_string(),
+            })
+        };
+        let (rows, failures) = evaluate_target("drop-zero-hit", &cfg, &run, child).unwrap();
+        assert!(!rows[1].ok, "warm pass dropping a zero-hit file must fail");
+        assert!(
+            failures
+                .iter()
+                .any(|f| f.contains("warm")
+                    && (f.contains("determinism") || f.contains("cache miss"))),
+            "expected warm failure when zero-hit file is dropped, got {failures:?}"
+        );
+    }
+
+    #[test]
+    fn oxlint_refusal_fixture_still_enforces_ceiling_on_unexpected_refusals() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path();
+        fs::write(
+            dir.join("expected-errors.jsonl"),
+            "{\"file\":\"bad.js\",\"message\":\"syntax error\",\"spans\":[]}\n",
+        )
+        .unwrap();
+        let mut budgets: BudgetsFile =
+            toml::from_str(&fs::read_to_string("../budgets.toml").unwrap()).unwrap();
+        let mut cfg = budgets.targets.remove("polars").unwrap();
+        cfg.repo_path_override = Some(dir.to_owned());
+        cfg.expected_rules = Some(1);
+        cfg.sha256_unsorted = None;
+        cfg.unsorted_oracle_rel = None;
+        cfg.oxlint_input_errors = Some(String::from("expected-errors.jsonl"));
+        cfg.max_refused_files = 0;
+        let run = GateRun {
+            binary: dir,
+            gate_dir: dir,
+            evidence_root: Some(dir),
+            targets_cache: dir,
+            py_pack: dir,
+            rs_pack: dir,
+            ts_pack: dir,
+            workers: 2,
+            include_1w: false,
+            include_incremental: false,
+            incremental_scope: "file",
+            work_dir: dir,
+            multiworker_wall_scale: 1.0,
+            single_wall_scale: 1.0,
+        };
+
+        // 1. Only the expected Oxlint refusal -> PASSES.
+        let child_expected = |_: &Path, args: &[String]| {
+            if let Some(pair) = args
+                .windows(2)
+                .find(|pair| pair[0] == "--dump-unsorted-jsonl")
+            {
+                fs::write(&pair[1], PUBLICATION).unwrap();
+            }
+            let is_warm = args.iter().any(|a| a == "--cache-dir")
+                && !args.iter().any(|a| a == "--dump-unsorted-jsonl");
+            let mut s = child_summary_for_pass(PUBLICATION, is_warm);
+            s["files_listed"] = 2.into();
+            s["files_selected"] = 2.into();
+            if is_warm {
+                s["cache_replayed"] = 2.into();
+            } else {
+                s["tally_reads"] = 2.into();
+                s["tally_files"] = 2.into();
+                s["tally_evaluated"] = 1.into();
+            }
+            s["tally_refused_files"] = 1.into();
+            s["tally_refused"] = 1.into();
+            s["refused_files"] = serde_json::json!(["bad.js"]);
+            Ok(ChildRun {
+                rc: 0,
+                proc_wall_s: 0.0,
+                stderr: String::new(),
+                stdout: s.to_string(),
+            })
+        };
+        let (rows_ok, failures_ok) =
+            evaluate_target("oxlint-expected", &cfg, &run, child_expected).unwrap();
+        assert!(failures_ok.is_empty(), "{failures_ok:?}");
+        assert!(rows_ok.iter().all(|r| r.ok));
+
+        // 2. Expected refusal PLUS an unexpected refusal on a clean zero-hit file -> FAILS!
+        let child_unexpected = |_: &Path, args: &[String]| {
+            if let Some(pair) = args
+                .windows(2)
+                .find(|pair| pair[0] == "--dump-unsorted-jsonl")
+            {
+                fs::write(&pair[1], PUBLICATION).unwrap();
+            }
+            let is_warm = args.iter().any(|a| a == "--cache-dir")
+                && !args.iter().any(|a| a == "--dump-unsorted-jsonl");
+            let mut s = child_summary_for_pass(PUBLICATION, is_warm);
+            s["files_listed"] = 3.into();
+            s["files_selected"] = 3.into();
+            if is_warm {
+                s["cache_replayed"] = 3.into();
+            } else {
+                s["tally_reads"] = 3.into();
+                s["tally_files"] = 3.into();
+                s["tally_evaluated"] = 1.into();
+            }
+            s["tally_refused_files"] = 2.into();
+            s["tally_refused"] = 2.into();
+            s["refused_files"] = serde_json::json!(["bad.js", "clean_zero_hit.js"]);
+            Ok(ChildRun {
+                rc: 0,
+                proc_wall_s: 0.0,
+                stderr: String::new(),
+                stdout: s.to_string(),
+            })
+        };
+        let (rows_bad, failures_bad) =
+            evaluate_target("oxlint-unexpected", &cfg, &run, child_unexpected).unwrap();
+        assert!(!rows_bad[0].ok);
+        assert!(
+            failures_bad
+                .iter()
+                .any(|f| f.contains("unexpected refusals") && f.contains("clean_zero_hit.js")),
+            "expected unexpected refusal failure, got {failures_bad:?}"
+        );
+    }
+
+    #[test]
+    fn incremental_file_and_repo_scopes_pass_on_two_file_corpus_with_unchanged_refusal() {
+        let tmp = tempfile::tempdir().unwrap();
+        let repo_dir = tmp.path().join("repo");
+        fs::create_dir_all(&repo_dir).unwrap();
+        // Genuine 2-file Python corpus: 1 clean file with an F401 finding + 1 unchanged refused file.
+        fs::write(repo_dir.join("clean.py"), "import os\nx = 1\n").unwrap();
+        fs::write(repo_dir.join("broken.py"), "def broken(:\n").unwrap();
+
+        let pack_root = locate_repo_root()
+            .unwrap()
+            .join("projects/ryo/crates/languages/adapters/python/benchmarks/linters/ruff");
+        let req_path = tmp.path().join("request.json");
+        fs::write(
+            &req_path,
+            serde_json::json!({
+                "selected_rules": ["F401"],
+                "parser_configuration": "3.12",
+                "files": ["clean.py", "broken.py"]
+            })
+            .to_string(),
+        )
+        .unwrap();
+
+        let base_cfg = TargetConfig {
+            mode: String::from("python"),
+            repo_rel: None,
+            cache_repo_rel: None,
+            repo_path_override: Some(repo_dir.clone()),
+            subdir: None,
+            files_rel: None,
+            request_rel: Some(String::from("request.json")),
+            oracle_rel: None,
+            unsorted_oracle_rel: None,
+            sha256_unsorted: None,
+            tastemaker_pack_rel: None,
+            subset: None,
+            use_python_pack: true,
+            use_rust_pack: false,
+            use_typescript_pack: false,
+            native_oxlint_oracle: false,
+            oxlint_input_errors: None,
+            expected_rules: Some(418),
+            archived_findings: None,
+            expected_findings: None,
+            require_exact_oracle: false,
+            max_oracle_missing: 0,
+            max_oracle_extra: 0,
+            dedup_compare: false,
+            max_unknowns: 0,
+            max_refused_files: 1,
+            max_cold_10w_wall_s: 30.0,
+            max_cold_10w_rss_mb: 4096.0,
+            max_warm_10w_wall_s: 30.0,
+            max_warm_10w_rss_mb: 4096.0,
+            max_cold_1w_wall_s: 30.0,
+            max_cold_1w_rss_mb: 4096.0,
+            max_inc_1f_wall_s: Some(30.0),
+            max_inc_1f_rss_mb: Some(4096.0),
+            max_inc_full_wall_s: Some(30.0),
+            max_inc_full_rss_mb: Some(4096.0),
+        };
+
+        let real_runner = |_: &Path, args: &[String]| match crate::run_cli_args_to_json(args) {
+            Ok(lines) => Ok(ChildRun {
+                rc: 0,
+                proc_wall_s: 0.0,
+                stdout: format!("{}\n", lines.join("\n")),
+                stderr: String::new(),
+            }),
+            Err(err) => Ok(ChildRun {
+                rc: 1,
+                proc_wall_s: 0.0,
+                stdout: String::new(),
+                stderr: err,
+            }),
+        };
+
+        // 1. Exercise BOTH `file` (`inc-1f`) and `full` (`inc-full` repo-wide) scopes through `evaluate_target`.
+        for scope in ["file", "full"] {
+            let work = tmp.path().join(format!("work_{scope}"));
+            fs::create_dir_all(&work).unwrap();
+            let run = GateRun {
+                binary: tmp.path(),
+                gate_dir: tmp.path(),
+                evidence_root: Some(tmp.path()),
+                targets_cache: tmp.path(),
+                py_pack: &pack_root,
+                rs_pack: &pack_root,
+                ts_pack: &pack_root,
+                workers: 2,
+                include_1w: false,
+                include_incremental: true,
+                incremental_scope: scope,
+                work_dir: &work,
+                multiworker_wall_scale: 1.0,
+                single_wall_scale: 1.0,
+            };
+            let (rows, failures) =
+                evaluate_target(&format!("py2f-{scope}"), &base_cfg, &run, real_runner).unwrap();
+            assert!(
+                failures.is_empty(),
+                "scope={scope} unexpected failures: {failures:?}"
+            );
+            assert_eq!(rows.len(), 3, "expected cold + warm + inc rows for {scope}");
+            assert!(
+                rows.iter().all(|r| r.ok),
+                "all rows must pass for scope={scope}: {rows:?}"
+            );
+            let inc_meta = rows[2].inc_meta.as_ref().expect("inc_meta present");
+            assert!(inc_meta.pack_hit, "pack_hit must be true for {scope}");
+            assert_eq!(inc_meta.ryopack_hits, 1);
+            assert_eq!(inc_meta.ryopack_misses, 0);
+            assert_eq!(inc_meta.files_listed, 2);
+            assert_eq!(inc_meta.tally_files, 1);
+            if scope == "file" {
+                assert_eq!(rows[2].refused_files, Some(0));
+            } else {
+                assert_eq!(rows[2].refused_files, Some(1));
+            }
+        }
+
+        // 2. Verify `ryopack_hits` / `ryopack_misses` and accounting are identical whether
+        //    profiling is Off or On (`--profile-stages`).
+        let cache_dir = tmp.path().join("profile_parity_cache");
+        let make_args = |extra: &[&str]| -> Vec<String> {
+            let mut args = vec![
+                String::from("--mode"),
+                String::from("python"),
+                String::from("--repo-root"),
+                repo_dir.display().to_string(),
+                String::from("--python-pack"),
+                pack_root.display().to_string(),
+                String::from("--request-json"),
+                req_path.display().to_string(),
+                String::from("--cache-dir"),
+                cache_dir.display().to_string(),
+                String::from("--workers"),
+                String::from("1"),
+            ];
+            for e in extra {
+                args.push((*e).to_owned());
+            }
+            args
+        };
+        let cold_json = crate::run_cli_args_to_json(&make_args(&[])).unwrap();
+        let cold_sum = parse_summary(&cold_json[0], "cold-parity").unwrap();
+        assert_eq!(cold_sum.ryopack_hits, Some(0));
+        assert_eq!(cold_sum.ryopack_misses, Some(1));
+
+        let inc_off_json = crate::run_cli_args_to_json(&make_args(&[
+            "--incremental-edit-one-file",
+            "--incremental-scope",
+            "file",
+            "--incremental-file",
+            "clean.py",
+        ]))
+        .unwrap();
+        let inc_off = parse_summary(&inc_off_json[0], "inc-off").unwrap();
+
+        let inc_on_json = crate::run_cli_args_to_json(&make_args(&[
+            "--incremental-edit-one-file",
+            "--incremental-scope",
+            "file",
+            "--incremental-file",
+            "clean.py",
+            "--profile-stages",
+        ]))
+        .unwrap();
+        let inc_on = parse_summary(&inc_on_json[0], "inc-on").unwrap();
+
+        assert_eq!(inc_off.ryopack_hits, Some(1));
+        assert_eq!(inc_off.ryopack_misses, Some(0));
+        assert_eq!(inc_on.ryopack_hits, Some(1));
+        assert_eq!(inc_on.ryopack_misses, Some(0));
+        assert_eq!(inc_off.files_listed, 2);
+        assert_eq!(inc_off.files_selected, 1);
+        assert_eq!(inc_on.files_listed, 2);
+        assert_eq!(inc_on.files_selected, 1);
     }
 }

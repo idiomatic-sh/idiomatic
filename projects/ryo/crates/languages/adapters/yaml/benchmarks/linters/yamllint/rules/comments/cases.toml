@@ -2,10 +2,10 @@
 name = "flags_missing_starting_space_and_inline_comment_too_close"
 files = { "a.yaml" = "#bad\n###also\na: 1 # close\nb: 2  #tight\n" }
 expected = [
-    { rule = "comments", file = "a.yaml", start = 0, end = 4 },
-    { rule = "comments", file = "a.yaml", start = 5, end = 12 },
-    { rule = "comments", file = "a.yaml", start = 18, end = 25 },
-    { rule = "comments", file = "a.yaml", start = 32, end = 38 },
+  { rule = "comments", file = "a.yaml", start = 0, end = 4 },
+  { rule = "comments", file = "a.yaml", start = 5, end = 12 },
+  { rule = "comments", file = "a.yaml", start = 18, end = 25 },
+  { rule = "comments", file = "a.yaml", start = 32, end = 38 },
 ]
 
 [[cases]]

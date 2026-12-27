@@ -13,6 +13,182 @@ use ruff_text_size::Ranged as _;
 use ryo_language::Flag;
 use ryo_language::walk::concepts::syntax_stream::schema::SyntaxValue;
 
+/// Check whether `prefix` resolves to a live import or builtin entry without allocating.
+pub(super) fn has_valid_prefix(
+    prefix: QualPrefix,
+    module_prefixes: &[Box<str>],
+    import_prefixes: &[ImportPrefixEntry],
+) -> Flag {
+    match prefix.decode() {
+        QualPrefixKind::None => Flag::Lowered,
+        QualPrefixKind::Builtin => Flag::Raised,
+        QualPrefixKind::Import(idx) => {
+            let Some(entry) = usize::try_from(idx)
+                .ok()
+                .and_then(|pos| import_prefixes.get(pos))
+            else {
+                return Flag::Lowered;
+            };
+            let mod_id = match entry {
+                ImportPrefixEntry::Module(id)
+                | ImportPrefixEntry::FromMember { module: id, .. } => *id,
+            };
+            if usize::try_from(mod_id.0).is_ok_and(|pos| pos < module_prefixes.len()) {
+                Flag::Raised
+            } else {
+                Flag::Lowered
+            }
+        }
+    }
+}
+
+/// Render a structured `(prefix, tail)` binding target directly into caller-owned `out` bytes.
+///
+/// For `QualPrefix::NONE`, `tail` is a direct un-prefixed identifier (`MyClass`).
+/// For `QualPrefix::BUILTIN`, renders `builtins.<tail>`.
+/// For `QualPrefix::Import`, renders `<module>[.<member>][.<tail>]`.
+pub(super) fn render_prefix_tail_into(
+    prefix: QualPrefix,
+    tail: &str,
+    module_prefixes: &[Box<str>],
+    import_prefixes: &[ImportPrefixEntry],
+    out: &mut Vec<u8>,
+) -> Flag {
+    match prefix.decode() {
+        QualPrefixKind::None => {
+            out.extend_from_slice(tail.as_bytes());
+            Flag::Raised
+        }
+        QualPrefixKind::Builtin => {
+            out.reserve(BUILTIN_MODULE.len() + 1_usize + tail.len());
+            out.extend_from_slice(BUILTIN_MODULE.as_bytes());
+            if !tail.is_empty() {
+                out.push(b'.');
+                out.extend_from_slice(tail.as_bytes());
+            }
+            Flag::Raised
+        }
+        QualPrefixKind::Import(idx) => {
+            let Some(entry) = usize::try_from(idx)
+                .ok()
+                .and_then(|pos| import_prefixes.get(pos))
+            else {
+                return Flag::Lowered;
+            };
+            match entry {
+                ImportPrefixEntry::Module(mod_id) => {
+                    let Some(base) = usize::try_from(mod_id.0)
+                        .ok()
+                        .and_then(|pos| module_prefixes.get(pos))
+                    else {
+                        return Flag::Lowered;
+                    };
+                    out.reserve(base.len() + usize::from(!tail.is_empty()) + tail.len());
+                    out.extend_from_slice(base.as_bytes());
+                    if !tail.is_empty() {
+                        out.push(b'.');
+                        out.extend_from_slice(tail.as_bytes());
+                    }
+                    Flag::Raised
+                }
+                ImportPrefixEntry::FromMember { module, member } => {
+                    let Some(base) = usize::try_from(module.0)
+                        .ok()
+                        .and_then(|pos| module_prefixes.get(pos))
+                    else {
+                        return Flag::Lowered;
+                    };
+                    out.reserve(
+                        base.len()
+                            + 1_usize
+                            + member.len()
+                            + usize::from(!tail.is_empty())
+                            + tail.len(),
+                    );
+                    out.extend_from_slice(base.as_bytes());
+                    out.push(b'.');
+                    out.extend_from_slice(member.as_bytes());
+                    if !tail.is_empty() {
+                        out.push(b'.');
+                        out.extend_from_slice(tail.as_bytes());
+                    }
+                    Flag::Raised
+                }
+            }
+        }
+    }
+}
+
+/// Format a structured `(prefix, tail)` binding target into an owned `SyntaxValue::Text` on demand.
+pub(super) fn format_prefix_tail_value(
+    prefix: QualPrefix,
+    tail: &str,
+    module_prefixes: &[Box<str>],
+    import_prefixes: &[ImportPrefixEntry],
+) -> SyntaxValue {
+    match prefix.decode() {
+        QualPrefixKind::None => SyntaxValue::Text(tail.into()),
+        QualPrefixKind::Builtin => {
+            let mut out = CompactString::with_capacity(BUILTIN_MODULE.len() + 1_usize + tail.len());
+            out.push_str(BUILTIN_MODULE);
+            if !tail.is_empty() {
+                out.push('.');
+                out.push_str(tail);
+            }
+            SyntaxValue::Text(out.as_str().into())
+        }
+        QualPrefixKind::Import(idx) => {
+            let Some(entry) = usize::try_from(idx)
+                .ok()
+                .and_then(|pos| import_prefixes.get(pos))
+            else {
+                return SyntaxValue::Absent;
+            };
+            match entry {
+                ImportPrefixEntry::Module(mod_id) => {
+                    let Some(base) = usize::try_from(mod_id.0)
+                        .ok()
+                        .and_then(|pos| module_prefixes.get(pos))
+                    else {
+                        return SyntaxValue::Absent;
+                    };
+                    if tail.is_empty() {
+                        return SyntaxValue::Text(base.as_ref().into());
+                    }
+                    let mut out = CompactString::with_capacity(base.len() + 1_usize + tail.len());
+                    out.push_str(base);
+                    out.push('.');
+                    out.push_str(tail);
+                    SyntaxValue::Text(out.as_str().into())
+                }
+                ImportPrefixEntry::FromMember { module, member } => {
+                    let Some(base) = usize::try_from(module.0)
+                        .ok()
+                        .and_then(|pos| module_prefixes.get(pos))
+                    else {
+                        return SyntaxValue::Absent;
+                    };
+                    let extra = if tail.is_empty() {
+                        0_usize
+                    } else {
+                        1_usize + tail.len()
+                    };
+                    let mut out =
+                        CompactString::with_capacity(base.len() + 1_usize + member.len() + extra);
+                    out.push_str(base);
+                    out.push('.');
+                    out.push_str(member.as_str());
+                    if !tail.is_empty() {
+                        out.push('.');
+                        out.push_str(tail);
+                    }
+                    SyntaxValue::Text(out.as_str().into())
+                }
+            }
+        }
+    }
+}
+
 /// Format a resolved `QualPrefix` + root name + attribute segments into a dotted `QualifiedText`.
 pub(super) fn format_chain_with_prefix(
     prefix: QualPrefix,

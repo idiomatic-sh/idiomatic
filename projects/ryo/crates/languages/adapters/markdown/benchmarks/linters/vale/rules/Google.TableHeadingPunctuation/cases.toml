@@ -2,9 +2,9 @@
 name = "flags_table_header_punctuation"
 files = { "doc.md" = "| Name. | Status: | **Note.** |\n| --- | --- | --- |\n| value. | ok: | fine. |\n" }
 expected = [
-    { rule = "Google.TableHeadingPunctuation", file = "doc.md", line = 1 },
-    { rule = "Google.TableHeadingPunctuation", file = "doc.md", line = 1 },
-    { rule = "Google.TableHeadingPunctuation", file = "doc.md", line = 1 },
+  { rule = "Google.TableHeadingPunctuation", file = "doc.md", line = 1 },
+  { rule = "Google.TableHeadingPunctuation", file = "doc.md", line = 1 },
+  { rule = "Google.TableHeadingPunctuation", file = "doc.md", line = 1 },
 ]
 
 [[cases]]

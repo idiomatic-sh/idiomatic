@@ -2,7 +2,7 @@
 name = "flags_inconsistent_horizontal_rules"
 files = { "doc.md" = "---\n\n***\n" }
 expected = [
-    { rule = "MD035", file = "doc.md", line = 3 },
+  { rule = "MD035", file = "doc.md", line = 3 },
 ]
 
 [[cases]]
@@ -14,5 +14,5 @@ expected = []
 name = "flags_inconsistent_hr_inside_blockquote"
 files = { "doc.md" = "---\n\n> ***\n" }
 expected = [
-    { rule = "MD035", file = "doc.md", line = 3 },
+  { rule = "MD035", file = "doc.md", line = 3 },
 ]

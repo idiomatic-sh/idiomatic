@@ -2,8 +2,8 @@
 name = "flags_inline_and_block_html_elements"
 files = { "doc.md" = "Hello <span>world</span>\n\n<div>\nblock\n</div>\n" }
 expected = [
-    { rule = "MD033", file = "doc.md", line = 1 },
-    { rule = "MD033", file = "doc.md", line = 3 },
+  { rule = "MD033", file = "doc.md", line = 1 },
+  { rule = "MD033", file = "doc.md", line = 3 },
 ]
 
 [[cases]]

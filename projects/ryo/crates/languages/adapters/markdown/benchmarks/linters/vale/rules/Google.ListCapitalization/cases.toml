@@ -2,9 +2,9 @@
 name = "flags_lowercase_list_items"
 files = { "doc.md" = "- lowercase item\n- **bold** item\n- [link](https://example.com) item\n" }
 expected = [
-    { rule = "Google.ListCapitalization", file = "doc.md", line = 1 },
-    { rule = "Google.ListCapitalization", file = "doc.md", line = 2 },
-    { rule = "Google.ListCapitalization", file = "doc.md", line = 3 },
+  { rule = "Google.ListCapitalization", file = "doc.md", line = 1 },
+  { rule = "Google.ListCapitalization", file = "doc.md", line = 2 },
+  { rule = "Google.ListCapitalization", file = "doc.md", line = 3 },
 ]
 
 [[cases]]
@@ -16,7 +16,7 @@ expected = []
 name = "flags_lowercase_task_item"
 files = { "doc.md" = "- [ ] task item\n- [x] Done item\n" }
 expected = [
-    { rule = "Google.ListCapitalization", file = "doc.md", line = 1 },
+  { rule = "Google.ListCapitalization", file = "doc.md", line = 1 },
 ]
 
 [[cases]]

@@ -2,7 +2,7 @@
 name = "flags_server_url_pointing_to_example_com"
 files = { "api.yaml" = "openapi: 3.0.3\ninfo:\n  title: T\n  version: \"1.0\"\nservers:\n  - url: https://api.example.com/v1\npaths: {}\n" }
 expected = [
-    { rule = "oas3-host-not-example", file = "api.yaml", start = 67, end = 93 },
+  { rule = "oas3-host-not-example", file = "api.yaml", start = 67, end = 93 },
 ]
 
 [[cases]]

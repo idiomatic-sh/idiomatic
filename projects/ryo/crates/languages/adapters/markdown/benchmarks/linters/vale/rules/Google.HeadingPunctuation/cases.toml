@@ -2,8 +2,8 @@
 name = "flags_heading_ending_with_period"
 files = { "doc.md" = "# Install the server.\n\n## Step 2.\n" }
 expected = [
-    { rule = "Google.HeadingPunctuation", file = "doc.md", line = 1 },
-    { rule = "Google.HeadingPunctuation", file = "doc.md", line = 3 },
+  { rule = "Google.HeadingPunctuation", file = "doc.md", line = 1 },
+  { rule = "Google.HeadingPunctuation", file = "doc.md", line = 3 },
 ]
 
 [[cases]]

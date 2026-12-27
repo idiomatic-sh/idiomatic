@@ -4,220 +4,34 @@
 //! - R2.04b: >8 simultaneously nested keyed descendants grow `DescKeyCache` cleanly
 //! - R2.13: Synthetic `KeyOnly` slot preserves existential hit & window multiplicity
 
+mod counting_provider;
+
+use self::counting_provider::{
+    CountingDescProvider, build_outer_bound_plan, lower_r3_query, r2_13_vocab,
+};
 use super::super::super::concepts::compiler;
 use super::super::super::concepts::compiler::interface::CompilerServicePort as _;
 use super::super::super::concepts::vm_ir::ops::VmOp;
 use super::super::super::concepts::vm_ir::schema::{AncScope, AxisExec, SibKeyMode};
+use super::super::super::errors::DirectCompileError;
 use super::super::super::interface::DirectMatchServicePort as _;
 use super::super::super::schema::FileContext;
 use super::super::harness::{
-    DirectTestError, FixtureNode, QuietKit, RecordingPolicy, TestPreorderWalk, make_exec,
-    make_leaf_node, make_node, test_caps, test_fact_bytes,
+    DirectTestError, QuietKit, RecordingPolicy, make_exec, make_leaf_node, make_node, test_caps,
 };
 use super::{
     DescTestProvider, F_NAMES, F_TARGETS, K_ALIAS, K_BLOCK, K_DELETE, K_EXPR, K_IMPORT, K_MODULE,
-    K_NAME, direct_edge, import_alias_desc_edge, run_plan, shape, single_plan, static_name_join,
-    static_name_key,
+    K_NAME, direct_edge, run_plan, shape, single_plan, static_name_join, static_name_key,
 };
-use compact_str::CompactString;
 use ryo_language::author::types::ByteSlice;
-use ryo_language::connection::concepts::vocabulary::types::WalkVocabulary;
-use ryo_language::connection::errors::WalkError;
-use ryo_language::walk::concepts::syntax_stream::schema::{FlowRegion, RawComment, SyntaxValue};
-use ryo_language::walk::concepts::syntax_tree::interface::{
-    PreorderVisitorServicePort, SyntaxTreeServicePort,
-};
-use ryo_language::walk::concepts::syntax_tree::schema::{
-    AnnotationKind, FactBytesMatch, FieldChild, NodeFacts, NodeLookup, NodeOperator, SemanticEdge,
-    SiblingEdges, SyntaxToken, TokenSelection,
-};
-use ryo_language::walk::concepts::syntax_tree_provider::interface::{
-    ProviderCapabilities, SyntaxTreeProviderServicePort, SyntaxTreeSessionServicePort,
-};
-use ryo_language::walk::concepts::tree_consumer::interface::{
-    TreeConsumerServicePort, TreeWalkServicePort as _,
-};
-use ryo_language::{
-    ByteSpan, Count, FieldCode, Flag, KindBits, NameText, Offset, SyntaxAcceptance, SyntaxProperty,
-};
+use ryo_language::walk::concepts::syntax_tree_provider::interface::ProviderCapabilities;
+use ryo_language::{Count, FieldCode, Offset};
 use ryo_plan::pattern_plan::interface::PatternPlanServicePort as _;
 use ryo_plan::pattern_plan::types::{
     CaptureMode, Comparison, EdgeKey, MatchCondition, MatchProperty, MatchValue, Navigation, Seal,
-    StructuralTest,
 };
-use ryo_relations::description::types::{FieldWord, KindVocabulary, KindWord, LanguageName};
 use ryo_ryoql::pattern::types::PatternLibrary;
 use std::cell::Cell;
-
-struct CountingDescProvider {
-    nodes: Vec<FixtureNode>,
-    static_names: Vec<Option<String>>,
-    children_calls: Cell<usize>,
-}
-
-struct CountingDescTree<'a>(&'a CountingDescProvider);
-
-impl SyntaxTreeServicePort for CountingDescTree<'_> {
-    type Node = usize;
-    type Preorder<'a, V: PreorderVisitorServicePort<Self::Node> + 'a>
-        = TestPreorderWalk<'a, Self, V>
-    where
-        Self: 'a;
-
-    fn root(&self) -> usize {
-        0
-    }
-    fn is_leaf(&self, node: usize) -> Flag {
-        if self.0.nodes[node].children.is_empty() {
-            Flag::Raised
-        } else {
-            Flag::Lowered
-        }
-    }
-    fn sibling_edges(&self, _node: usize) -> SiblingEdges {
-        SiblingEdges::Both
-    }
-    fn field_child(&self, _node: usize, _field: FieldCode) -> FieldChild<usize> {
-        FieldChild::Multiple
-    }
-    fn node(&self, node: usize) -> NodeFacts {
-        self.0.nodes[node].facts
-    }
-    fn node_kind(&self, node: usize) -> KindBits {
-        self.0.nodes[node].facts.kind
-    }
-    fn operator(&self, _node: usize) -> NodeOperator {
-        NodeOperator::Absent
-    }
-    fn children(&self, node: usize, out: &mut Vec<usize>) {
-        self.0.children_calls.set(self.0.children_calls.get() + 1);
-        out.extend_from_slice(&self.0.nodes[node].children);
-    }
-    fn field_children(&self, node: usize, field: FieldCode, out: &mut Vec<usize>) {
-        self.0.children_calls.set(self.0.children_calls.get() + 1);
-        for &child in &self.0.nodes[node].children {
-            if self.0.nodes[child].facts.field == field {
-                out.push(child);
-            }
-        }
-    }
-    fn tokens(&self, _node: usize, _selection: TokenSelection, _out: &mut Vec<SyntaxToken>) {}
-    fn file_tokens(&self, _selection: TokenSelection, _out: &mut Vec<SyntaxToken>) {}
-    fn has_token_kind(&self, _kind: KindBits) -> Flag {
-        Flag::Lowered
-    }
-    fn fact(&self, node: usize, property: SyntaxProperty) -> Result<SyntaxValue, WalkError> {
-        if property == SyntaxProperty::StaticName
-            && let Some(Some(name)) = self.0.static_names.get(node)
-        {
-            return Ok(SyntaxValue::Text(CompactString::from(name.as_str())));
-        }
-        Ok(SyntaxValue::Absent)
-    }
-    fn token_fact(
-        &self,
-        _owner: usize,
-        _token: SyntaxToken,
-        _property: SyntaxProperty,
-    ) -> Result<SyntaxValue, WalkError> {
-        Err(WalkError::Unsupported)
-    }
-    fn comments(&self) -> &[RawComment] {
-        &[]
-    }
-    fn logical_line_end(&self, offset: Offset) -> Offset {
-        offset
-    }
-    fn span_tokens(
-        &self,
-        node: Self::Node,
-        _span: ByteSpan,
-        selection: TokenSelection,
-        out: &mut Vec<SyntaxToken>,
-    ) {
-        ryo_language::walk::concepts::syntax_tree::service::collect_span_tokens(
-            self, node, selection, out,
-        );
-    }
-    fn absent_node_mask(
-        &self,
-    ) -> ryo_language::walk::concepts::syntax_tree::schema::AbsentNodeMask {
-        ryo_language::walk::concepts::syntax_tree::schema::AbsentNodeMask::Unsupported
-    }
-    fn token_kind_masks(
-        &self,
-    ) -> ryo_language::walk::concepts::syntax_tree::schema::TokenKindMasks {
-        ryo_language::walk::concepts::syntax_tree::schema::TokenKindMasks::UNSUPPORTED
-    }
-    fn semantic_edge(&self, _node: Self::Node, _edge: SemanticEdge) -> NodeLookup<Self::Node> {
-        NodeLookup::Absent
-    }
-    fn semantic_edge_with_ancestors(
-        &self,
-        _node: Self::Node,
-        _edge: SemanticEdge,
-        _ancestors: &mut Vec<Self::Node>,
-    ) -> NodeLookup<Self::Node> {
-        NodeLookup::Absent
-    }
-    fn has_semantic_edge(&self, _node: Self::Node, _edge: SemanticEdge) -> Flag {
-        Flag::Lowered
-    }
-    fn annotation_kind(&self) -> AnnotationKind {
-        AnnotationKind::Absent
-    }
-    fn semantic_diagnostics(&self, _out: &mut Vec<ByteSpan>) {}
-    fn flow_region(&self, _entry: usize) -> Result<FlowRegion, WalkError> {
-        Err(WalkError::Unsupported)
-    }
-    fn with_fact_bytes<R>(
-        &self,
-        node: usize,
-        property: SyntaxProperty,
-        inspect: impl FnMut(&[u8]) -> R,
-    ) -> Result<FactBytesMatch<R>, WalkError> {
-        test_fact_bytes(self, node, property, inspect)
-    }
-}
-
-struct CountingDescSession<'a, C>(&'a CountingDescProvider, &'a mut C);
-
-impl<'a, C> From<(&'a CountingDescProvider, &'a mut C, &'a mut ())> for CountingDescSession<'a, C> {
-    fn from((provider, consumer, ()): (&'a CountingDescProvider, &'a mut C, &'a mut ())) -> Self {
-        Self(provider, consumer)
-    }
-}
-
-impl<C: TreeConsumerServicePort> SyntaxTreeSessionServicePort for CountingDescSession<'_, C> {
-    fn open_tree(
-        &mut self,
-        _file: NameText<'_>,
-        _source: ByteSlice<'_>,
-    ) -> Result<SyntaxAcceptance, WalkError> {
-        let tree = CountingDescTree(self.0);
-        C::Walk::from((&mut *self.1, &tree)).run()?;
-        Ok(SyntaxAcceptance::Accepted)
-    }
-}
-
-impl SyntaxTreeProviderServicePort for CountingDescProvider {
-    type Storage = ();
-    type Session<'a, C: TreeConsumerServicePort + 'a>
-        = CountingDescSession<'a, C>
-    where
-        Self: 'a;
-
-    fn storage(&self) -> Self::Storage {}
-    fn provider_identity(&self) -> String {
-        String::from("counting-desc-provider")
-    }
-    fn grammar(&self) -> WalkVocabulary {
-        WalkVocabulary::empty()
-    }
-    fn capabilities(&self) -> ProviderCapabilities {
-        test_caps()
-    }
-}
 
 #[test]
 fn r2_03_nested_streaming_keyed_descendants_enforce_outer_equality() -> Result<(), DirectTestError>
@@ -331,52 +145,6 @@ fn r2_03_nested_streaming_keyed_descendants_enforce_outer_equality() -> Result<(
     );
     assert_eq!(keyed_hits, unkeyed_hits);
     Ok(())
-}
-
-fn build_outer_bound_plan(keyed: bool) -> ryo_plan::pattern_plan::types::MatchPlan {
-    let (d_key, dn_cap, dn_tests) = if keyed {
-        (
-            static_name_key(1, 0),
-            CaptureMode::KeyOnly(Count(1)),
-            Vec::new(),
-        )
-    } else {
-        (
-            EdgeKey::Unkeyed,
-            CaptureMode::Local,
-            vec![static_name_join(0)],
-        )
-    };
-    let del_edge = direct_edge(
-        Navigation::Descendant,
-        Seal::Exists,
-        d_key,
-        shape(
-            K_DELETE,
-            CaptureMode::Local,
-            vec![StructuralTest::Join {
-                other_slot: Count(0),
-                other_prop: MatchProperty::Start,
-                self_prop: MatchProperty::Start,
-                comparison: Comparison::Greater,
-            }],
-            vec![direct_edge(
-                Navigation::Field(FieldCode(F_TARGETS)),
-                Seal::Exists,
-                EdgeKey::Unkeyed,
-                shape(K_NAME, dn_cap, dn_tests, Vec::new()),
-            )],
-        ),
-    );
-    single_plan(
-        shape(
-            K_MODULE,
-            CaptureMode::Local,
-            Vec::new(),
-            vec![import_alias_desc_edge(), del_edge],
-        ),
-        Vec::new(),
-    )
 }
 
 #[test]
@@ -564,23 +332,6 @@ fn r2_04_deeply_nested_keyed_descendants_grow_desc_cache_past_8_slots()
     Ok(())
 }
 
-fn r2_13_vocab() -> KindVocabulary {
-    KindVocabulary {
-        grammar: Vec::new(),
-        roots: vec![KindWord::from("module".to_owned())],
-        language: LanguageName::from("py".to_owned()),
-        kinds: [
-            "unused", "module", "import", "alias", "delete", "name", "expr", "block",
-        ]
-        .map(|w| KindWord::from(w.to_owned()))
-        .to_vec(),
-        fields: ["", "names", "targets"]
-            .map(|w| FieldWord::from(w.to_owned()))
-            .to_vec(),
-        fixed: Vec::new(),
-    }
-}
-
 #[test]
 fn r2_13_synthetic_key_slot_preserves_existential_hit_and_window_multiplicity()
 -> Result<(), DirectTestError> {
@@ -744,5 +495,281 @@ fn r2_04_nested_contains_shared_outer_where_key_is_acyclic_and_cacheable()
         vec![(4, 5)],
         "only alias `x` matches nested `contains block {{ contains n: name }}`"
     );
+    Ok(())
+}
+
+#[test]
+fn r3_01_nested_before_start_bound_does_not_corrupt_shared_keyed_index()
+-> Result<(), DirectTestError> {
+    // Codex R3.01 exact counterexample in BOTH source orders:
+    //   `imp x; {y}; imp y;`  -> alias `y` MUST match (block `{y}` precedes `imp y`)
+    //   `imp y; {x}; imp x;`  -> alias `x` MUST match (block `{x}` precedes `imp x`)
+    let query = "
+        match s: module {
+            contains imp: import { names: a: alias },
+            contains block {
+                contains n: name where n.start < a.start
+            }
+        } where a.static_name = n.static_name;
+        emit a;
+    ";
+    let keyed_plan = lower_r3_query(query);
+    assert!(
+        matches!(keyed_plan.first.root.edges[1].key, EdgeKey::Equal { .. }),
+        "outer contains block must infer KeyedNested EdgeKey::Equal"
+    );
+    // Unkeyed reference oracle: strip the key and move `n.static_name = a.static_name` inline on Local `n`.
+    let mut unkeyed_plan = keyed_plan.clone();
+    unkeyed_plan.first.root.edges[1].key = EdgeKey::Unkeyed;
+    unkeyed_plan.first.root.edges[1].target.edges[0]
+        .target
+        .capture = CaptureMode::Local;
+    unkeyed_plan.first.root.edges[1].target.edges[0]
+        .target
+        .tests
+        .push(static_name_join(0));
+    unkeyed_plan.first.conditions.clear();
+
+    // Fixture 1: `imp x; {y}; imp y;`
+    let src1 = b"imp x; {y}; imp y;";
+    let prov1 = DescTestProvider {
+        nodes: vec![
+            make_node(K_MODULE, 0, 0, 18, vec![1, 3, 5]),
+            make_node(K_IMPORT, 0, 0, 5, vec![2]),
+            make_leaf_node(K_ALIAS, F_NAMES, 4, 5, "x"),
+            make_node(K_BLOCK, 0, 7, 10, vec![4]),
+            make_leaf_node(K_NAME, 0, 8, 9, "y"),
+            make_node(K_IMPORT, 0, 12, 17, vec![6]),
+            make_leaf_node(K_ALIAS, F_NAMES, 16, 17, "y"),
+        ],
+        static_names: vec![None, None, Some("x"), None, Some("y"), None, Some("y")],
+    };
+    let keyed1 = run_plan(&prov1, src1, keyed_plan.clone())?;
+    let unkeyed1 = run_plan(&prov1, src1, unkeyed_plan.clone())?;
+    assert_eq!(keyed1, vec![(16, 17)], "R3.01: `imp y` must match `{{y}}`");
+    assert_eq!(keyed1, unkeyed1);
+
+    // Fixture 2: `imp y; {x}; imp x;` (reversed alias order)
+    let src2 = b"imp y; {x}; imp x;";
+    let prov2 = DescTestProvider {
+        nodes: vec![
+            make_node(K_MODULE, 0, 0, 18, vec![1, 3, 5]),
+            make_node(K_IMPORT, 0, 0, 5, vec![2]),
+            make_leaf_node(K_ALIAS, F_NAMES, 4, 5, "y"),
+            make_node(K_BLOCK, 0, 7, 10, vec![4]),
+            make_leaf_node(K_NAME, 0, 8, 9, "x"),
+            make_node(K_IMPORT, 0, 12, 17, vec![6]),
+            make_leaf_node(K_ALIAS, F_NAMES, 16, 17, "x"),
+        ],
+        static_names: vec![None, None, Some("y"), None, Some("x"), None, Some("x")],
+    };
+    let keyed2 = run_plan(&prov2, src2, keyed_plan)?;
+    let unkeyed2 = run_plan(&prov2, src2, unkeyed_plan)?;
+    assert_eq!(keyed2, vec![(16, 17)], "R3.01: `imp x` must match `{{x}}`");
+    assert_eq!(keyed2, unkeyed2);
+    Ok(())
+}
+
+#[test]
+fn r3_01_first_with_absence_and_outer_dynamic_needle_preserve_exact_parity()
+-> Result<(), DirectTestError> {
+    // Part A: Self-contained `not exists` inside `first` under a `KeyedNested` descendant MUST NOT
+    // be skipped during `CollectKeys` (skipping it would let the invalid first expr win `first`
+    // and drop the valid second expr's key `y` from the shared index!).
+    let self_contained_first = "
+        match a: alias {
+            parent import {
+                parent module {
+                    contains block {
+                        first contains expr {
+                            not exists contains delete,
+                            contains n: name
+                        }
+                    }
+                }
+            }
+        } where a.static_name = n.static_name;
+        emit a;
+    ";
+    let unkeyed_first = lower_r3_query(self_contained_first);
+    let mut keyed_first = unkeyed_first.clone();
+    keyed_first.first.root.edges[0].target.edges[0].target.edges[0].key = static_name_key(1, 0);
+
+    // Tree: imp x; imp y; { expr(del, x); expr(y); }
+    let src_first = b"imp x;imp y;{del x;y;}";
+    let prov_first = DescTestProvider {
+        nodes: vec![
+            make_node(K_MODULE, 0, 0, 22, vec![1, 3, 5]),
+            make_node(K_IMPORT, 0, 0, 5, vec![2]),
+            make_leaf_node(K_ALIAS, F_NAMES, 4, 5, "x"),
+            make_node(K_IMPORT, 0, 6, 11, vec![4]),
+            make_leaf_node(K_ALIAS, F_NAMES, 10, 11, "y"),
+            make_node(K_BLOCK, 0, 12, 22, vec![6, 9]),
+            make_node(K_EXPR, 0, 13, 18, vec![7, 8]),
+            make_leaf_node(K_DELETE, 0, 13, 16, "d"),
+            make_leaf_node(K_NAME, 0, 17, 18, "x"),
+            make_node(K_EXPR, 0, 19, 21, vec![10]),
+            make_leaf_node(K_NAME, 0, 19, 20, "y"),
+        ],
+        static_names: vec![
+            None,
+            None,
+            Some("x"),
+            None,
+            Some("y"),
+            None,
+            None,
+            None,
+            Some("x"),
+            None,
+            Some("y"),
+        ],
+    };
+    let kh_first = run_plan(&prov_first, src_first, keyed_first)?;
+    let uh_first = run_plan(&prov_first, src_first, unkeyed_first)?;
+    assert_eq!(
+        kh_first,
+        vec![(10, 11)],
+        "R3.01: `first` must reject expr1 (has delete) and collect key `y` from expr2"
+    );
+    assert_eq!(kh_first, uh_first);
+    Ok(())
+}
+
+#[test]
+fn r3_01_outer_dependent_absence_under_first_is_marked_uncacheable() -> Result<(), DirectTestError>
+{
+    // Part B: Outer-dependent `not exists` inside `first` MUST be marked uncacheable by BOTH
+    // `keys/cacheable.rs` (remains Unkeyed) AND `vm_analysis.rs` (hand-crafted KeyedNested fails).
+    let outer_dep_first = "
+        match a: alias {
+            parent import {
+                parent module {
+                    contains block {
+                        first contains expr {
+                            not exists contains d: delete {
+                                targets: dn: name where dn.static_name = a.static_name
+                            },
+                            contains n: name
+                        }
+                    }
+                }
+            }
+        } where a.static_name = n.static_name;
+        emit a;
+    ";
+    let planned_outer_first = lower_r3_query(outer_dep_first);
+    assert_eq!(
+        planned_outer_first.first.root.edges[0].target.edges[0]
+            .target
+            .edges[0]
+            .key,
+        EdgeKey::Unkeyed,
+        "R3.01: outer-dependent `not exists` inside `first` MUST remain Unkeyed"
+    );
+    let mut forced_keyed = planned_outer_first.clone();
+    forced_keyed.first.root.edges[0].target.edges[0]
+        .target
+        .edges[0]
+        .key = static_name_key(1, 0);
+    let comp = compiler::factory::new(QuietKit);
+    assert_eq!(
+        comp.compile_with_capabilities(&[], test_caps(), &[forced_keyed])
+            .unwrap_err(),
+        DirectCompileError::CyclicEdgeKey,
+        "R3.01: vm_analysis must reject forced KeyedNested with outer-dependent `not exists` under `first`"
+    );
+
+    // Executing the unkeyed plan handles both aliases accurately even though `first` picks
+    // different `expr` winners for `x` (skips expr1 due to `del x`) vs `y` (keeps expr1).
+    let src_outer = b"imp x;imp y;{del x,y;x;}";
+    let prov_outer = DescTestProvider {
+        nodes: vec![
+            make_node(K_MODULE, 0, 0, 24, vec![1, 3, 5]),
+            make_node(K_IMPORT, 0, 0, 5, vec![2]),
+            make_leaf_node(K_ALIAS, F_NAMES, 4, 5, "x"),
+            make_node(K_IMPORT, 0, 6, 11, vec![4]),
+            make_leaf_node(K_ALIAS, F_NAMES, 10, 11, "y"),
+            make_node(K_BLOCK, 0, 12, 24, vec![6, 10]),
+            make_node(K_EXPR, 0, 13, 20, vec![7, 9]),
+            make_node(K_DELETE, 0, 13, 18, vec![8]),
+            make_leaf_node(K_NAME, F_TARGETS, 17, 18, "x"),
+            make_leaf_node(K_NAME, 0, 19, 20, "y"),
+            make_node(K_EXPR, 0, 21, 23, vec![11]),
+            make_leaf_node(K_NAME, 0, 21, 22, "x"),
+        ],
+        static_names: vec![
+            None,
+            None,
+            Some("x"),
+            None,
+            Some("y"),
+            None,
+            None,
+            None,
+            Some("x"),
+            Some("y"),
+            None,
+            Some("x"),
+        ],
+    };
+    let outer_hits = run_plan(&prov_outer, src_outer, planned_outer_first)?;
+    assert_eq!(
+        outer_hits,
+        vec![(4, 5), (10, 11)],
+        "R3.01: unkeyed outer-dependent `first` matches both `x` (via expr2) and `y` (via expr1)"
+    );
+    Ok(())
+}
+
+#[test]
+fn r3_01_outer_dynamic_text_needle_does_not_prune_collect_keys() -> Result<(), DirectTestError> {
+    let dyn_needle_query = "
+        match s: module {
+            contains imp: import { names: a: alias },
+            contains block {
+                contains n: name where n.text = a.text
+            }
+        } where a.static_name = n.static_name;
+        emit a;
+    ";
+    let keyed_needle = lower_r3_query(dyn_needle_query);
+    assert!(
+        matches!(keyed_needle.first.root.edges[1].key, EdgeKey::Equal { .. }),
+        "outer dynamic text needle under `exists` remains cacheable once ignored during CollectKeys"
+    );
+    let mut unkeyed_needle = keyed_needle.clone();
+    unkeyed_needle.first.root.edges[1].key = EdgeKey::Unkeyed;
+    unkeyed_needle.first.root.edges[1].target.edges[0]
+        .target
+        .capture = CaptureMode::Local;
+    unkeyed_needle.first.root.edges[1].target.edges[0]
+        .target
+        .tests
+        .push(static_name_join(0));
+    unkeyed_needle.first.conditions.clear();
+
+    // `imp x;` appears first, `{y}` has no `x` bytes at all, `imp y;` appears second -> MUST match `y`!
+    let src_needle = b"imp x; {y}; imp y;";
+    let prov_needle = DescTestProvider {
+        nodes: vec![
+            make_node(K_MODULE, 0, 0, 18, vec![1, 3, 5]),
+            make_node(K_IMPORT, 0, 0, 5, vec![2]),
+            make_leaf_node(K_ALIAS, F_NAMES, 4, 5, "x"),
+            make_node(K_BLOCK, 0, 7, 10, vec![4]),
+            make_leaf_node(K_NAME, 0, 8, 9, "y"),
+            make_node(K_IMPORT, 0, 12, 17, vec![6]),
+            make_leaf_node(K_ALIAS, F_NAMES, 16, 17, "y"),
+        ],
+        static_names: vec![None, None, Some("x"), None, Some("y"), None, Some("y")],
+    };
+    let kh_needle = run_plan(&prov_needle, src_needle, keyed_needle)?;
+    let uh_needle = run_plan(&prov_needle, src_needle, unkeyed_needle)?;
+    assert_eq!(
+        kh_needle,
+        vec![(16, 17)],
+        "R3.01: outer dynamic text needle for `x` must not prune `{{y}}` during CollectKeys"
+    );
+    assert_eq!(kh_needle, uh_needle);
     Ok(())
 }

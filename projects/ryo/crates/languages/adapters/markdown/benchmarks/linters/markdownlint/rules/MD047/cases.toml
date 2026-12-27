@@ -2,7 +2,7 @@
 name = "flags_missing_trailing_newline"
 files = { "doc.md" = "# Heading\n\nNo trailing newline" }
 expected = [
-    { rule = "MD047", file = "doc.md", line = 3 },
+  { rule = "MD047", file = "doc.md", line = 3 },
 ]
 
 [[cases]]

@@ -1,4 +1,7 @@
 //! Typed, file-local shapes with provider positions substituted for words.
+
+mod lifecycle;
+
 use ryo_relations::cells::types::Integer;
 use ryo_relations::description::types::{FlowOperator, SuppressionKind, SyntaxProperty};
 
@@ -262,7 +265,7 @@ pub enum LineSpatialFilter {
 }
 
 /// One first-class structural plan node.
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+#[derive(Debug, PartialEq, Eq, Hash)]
 pub struct StructuralMatch {
     /// Element category bound by this state.
     pub element: MatchElement,
@@ -421,7 +424,7 @@ pub enum MatchProperty {
 }
 
 /// Numeric columns over the witnesses of a single projected binding.
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+#[derive(Debug, PartialEq, Eq, Hash)]
 pub enum Series {
     /// Source start of a binding in each row.
     Start(Count),
@@ -458,7 +461,7 @@ pub enum BoundPathQuery {
 }
 
 /// Typed scalar expression over a candidate.
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+#[derive(Debug, PartialEq, Eq, Hash)]
 pub enum MatchValue {
     /// A predicate whose kinds belong to this grammar.
     Path(BoundPathQuery),

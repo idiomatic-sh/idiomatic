@@ -2,7 +2,7 @@
 name = "flags_semicolons_in_prose"
 files = { "doc.md" = "Start the server; wait for readiness.\n" }
 expected = [
-    { rule = "Google.Semicolons", file = "doc.md", line = 1 },
+  { rule = "Google.Semicolons", file = "doc.md", line = 1 },
 ]
 
 [[cases]]

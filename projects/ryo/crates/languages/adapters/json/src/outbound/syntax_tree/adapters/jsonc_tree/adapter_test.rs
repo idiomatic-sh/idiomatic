@@ -655,3 +655,96 @@ fn with_fact_bytes_allows_reentrant_calls_on_escaped_strings_and_pointers() {
         )]
     );
 }
+
+#[test]
+fn whitespace_presence_matches_file_and_span_token_enumeration() {
+    use ryo_language::walk::concepts::syntax_tree::schema::{KindMask, TokenSignificance};
+
+    #[derive(Default)]
+    struct WsEnumConsumer {
+        has_ws: Option<Flag>,
+        file_ws: Vec<SyntaxToken>,
+        span_ws: Vec<SyntaxToken>,
+        direct_ws: Vec<SyntaxToken>,
+        file_all: Vec<SyntaxToken>,
+        file_sig: Vec<SyntaxToken>,
+    }
+
+    struct WsEnumWalk<'a, T>(&'a mut WsEnumConsumer, &'a T);
+
+    impl<'a, T> From<(&'a mut WsEnumConsumer, &'a T)> for WsEnumWalk<'a, T> {
+        fn from((consumer, tree): (&'a mut WsEnumConsumer, &'a T)) -> Self {
+            Self(consumer, tree)
+        }
+    }
+
+    impl TreeConsumerServicePort for WsEnumConsumer {
+        fn finish_unreported(&mut self) {}
+        fn syntax_diagnostic(&mut self, span: ByteSpan) {
+            let ByteSpan { .. } = span;
+        }
+        type Walk<'a, T: SyntaxTreeServicePort + 'a>
+            = WsEnumWalk<'a, T>
+        where
+            Self: 'a;
+    }
+
+    impl<T: SyntaxTreeServicePort> TreeWalkServicePort for WsEnumWalk<'_, T> {
+        fn run(&mut self) -> Result<(), WalkError> {
+            let ws_kind = syntax_types::kind_bits(Kind::Extra(Extra::Ws));
+            let mut ws_mask = KindMask::EMPTY;
+            ws_mask.extend([ws_kind]);
+            let ws_only = TokenSelection::Only(ws_mask);
+
+            self.0.has_ws = Some(self.1.has_token_kind(ws_kind));
+            self.1.file_tokens(ws_only, &mut self.0.file_ws);
+            self.1
+                .file_tokens(TokenSelection::All, &mut self.0.file_all);
+            self.1
+                .file_tokens(TokenSelection::SignificantOnly, &mut self.0.file_sig);
+
+            let mut kids = Vec::new();
+            self.1.children(self.1.root(), &mut kids);
+            let array = kids[0];
+            let array_span = self.1.node(array).span;
+            self.1
+                .span_tokens(array, array_span, ws_only, &mut self.0.span_ws);
+            self.1.tokens(array, ws_only, &mut self.0.direct_ws);
+            Ok(())
+        }
+    }
+
+    let adapter = super::factory::new(QuietKit);
+    let mut storage = adapter.storage();
+    let mut consumer = WsEnumConsumer::default();
+    let status = open_with_storage(&adapter, &mut consumer, &mut storage, "ws.json", b"[ 1 ]");
+    assert_eq!(status, Ok(SyntaxAcceptance::Accepted));
+
+    let ws_kind = syntax_types::kind_bits(Kind::Extra(Extra::Ws));
+    assert_eq!(consumer.has_ws, Some(Flag::Raised));
+
+    let spans = |toks: &[SyntaxToken]| -> Vec<(u32, u32)> {
+        toks.iter()
+            .map(|tok| {
+                assert_eq!(tok.kind, ws_kind);
+                assert_eq!(tok.significance, TokenSignificance::Trivia);
+                (u32::from(tok.span.start), u32::from(tok.span.end))
+            })
+            .collect()
+    };
+    assert_eq!(
+        spans(&consumer.file_ws),
+        vec![(1_u32, 2_u32), (3_u32, 4_u32)]
+    );
+    assert_eq!(
+        spans(&consumer.span_ws),
+        vec![(1_u32, 2_u32), (3_u32, 4_u32)]
+    );
+    assert_eq!(
+        spans(&consumer.direct_ws),
+        vec![(1_u32, 2_u32), (3_u32, 4_u32)]
+    );
+    assert_eq!(consumer.file_all.len(), 5_usize);
+    assert_eq!(consumer.file_sig.len(), 3_usize);
+    assert!(consumer.file_sig.iter().all(|tok| tok.kind != ws_kind));
+}

@@ -2,7 +2,7 @@
 name = "flags_unused_link_reference_definition"
 files = { "doc.md" = "[used][ok]\n\n[ok]: https://example.com\n[unused]: https://unused.example.com\n" }
 expected = [
-    { rule = "MD053", file = "doc.md", line = 4 },
+  { rule = "MD053", file = "doc.md", line = 4 },
 ]
 
 [[cases]]

@@ -7,13 +7,13 @@ use crate::direct_match::concepts::vm_ir::schema::{
     AncScope, KeyOrigin, LineExact, OpSpellingFilter, RequiredNeedle, SibKeyMode,
 };
 use crate::direct_match::schema::internal::{CompiledEdge, CompiledShape};
+use rustc_hash::FxHashSet;
 use ryo_language::{Flag, SyntaxProperty};
 use ryo_plan::pattern_plan::types::{
     CaptureMode, Comparison, EdgeKey, MatchCondition, MatchProperty, MatchValue, Navigation, Seal,
     Series,
 };
 use ryo_table::table::types::Count;
-use std::collections::BTreeSet;
 use std::mem;
 
 /// Returns [`Flag::Raised`] if `seal` requires at least one matching target.
@@ -339,15 +339,23 @@ pub(super) fn is_file_only(cond: &MatchCondition) -> Flag {
     }
 }
 
-/// Collects all unique capture slots referenced by `MatchValue::AncestorCount`.
-pub(super) fn collect_anc_count_slots(value: &MatchValue, out: &mut Vec<Count>) {
-    let mut seen: BTreeSet<Count> = out.iter().copied().collect();
+/// Collects all unique `(slot, kinds)` specifications referenced by `MatchValue::AncestorCount`.
+pub(super) fn collect_anc_count_queries(
+    value: &MatchValue,
+    out: &mut Vec<crate::direct_match::schema::internal::AncCountQuery>,
+) {
+    let mut seen: FxHashSet<_> = out
+        .iter()
+        .map(|entry| (entry.slot, &*entry.kinds))
+        .collect();
+    let mut pending = Vec::new();
     let mut stack = vec![value];
     while let Some(cur) = stack.pop() {
         match cur {
-            MatchValue::AncestorCount(slot, _) => {
-                if seen.insert(*slot) {
-                    out.push(*slot);
+            MatchValue::AncestorCount(slot, kinds) => {
+                let key = (*slot, kinds.as_slice());
+                if seen.insert(key) {
+                    pending.push(key);
                 }
             }
             MatchValue::Maximum(Series::Value(inner))
@@ -384,6 +392,13 @@ pub(super) fn collect_anc_count_slots(value: &MatchValue, out: &mut Vec<Count>) 
             | MatchValue::DistinctCount(_) => {}
         }
     }
+    drop(seen);
+    out.extend(pending.into_iter().map(|(slot, kinds)| {
+        crate::direct_match::schema::internal::AncCountQuery {
+            slot,
+            kinds: Box::from(kinds),
+        }
+    }));
 }
 
 /// Returns [`Flag::Raised`] if `shape` or any nested edge navigates upward or along siblings.

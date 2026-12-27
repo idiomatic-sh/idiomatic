@@ -334,9 +334,9 @@ fn push_anc_count_demand(matcher: &mut MatchClause, slot: Count, kinds: &[KindBi
 
 /// Propagate extraction column demands into `matcher.conditions` so Stage-1 compilation activates them.
 fn apply_column_demands(matcher: &mut MatchClause, demands: &ExtractColumnDemands) {
-    let mut seen_anc_slots = BTreeSet::new();
+    let mut seen_anc_queries: BTreeSet<(Count, &[KindBits])> = BTreeSet::new();
     for (slot, kinds) in &demands.anc_counts {
-        if seen_anc_slots.insert(*slot) {
+        if seen_anc_queries.insert((*slot, kinds.as_slice())) {
             push_anc_count_demand(matcher, *slot, kinds);
         }
     }

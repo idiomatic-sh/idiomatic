@@ -1,26 +1,19 @@
 //! Shared performance, laziness, and bounded-storage contract invariants for every
 //! `SyntaxTreeProviderServicePort` implementation.
 
+mod telemetry;
+mod visitors;
+
+use self::telemetry::{ProbedObserver, STORAGE_REUSE_CYCLES, StructuralOnly, TelemetryObserver};
+pub use self::telemetry::{ProviderTelemetryProbe, StorageTelemetry};
+use self::visitors::{
+    FullWalkConsumer, InterestSkipConsumer, MinimalRootConsumer, SkipRootConsumer, StaticNameProbe,
+};
 use super::interface::{SyntaxTreeProviderServicePort, SyntaxTreeSessionServicePort as _};
 use crate::author::types::ByteSlice;
-use crate::connection::errors::WalkError;
-use crate::walk::concepts::syntax_stream::schema::SyntaxValue;
-use crate::walk::concepts::syntax_tree::interface::{
-    PreorderVisitorServicePort, PreorderWalkServicePort as _, SyntaxTreeServicePort,
-};
-use crate::walk::concepts::syntax_tree::schema::{
-    FactBytesMatch, NodeFacts, NodeInterest, TokenSelection, WalkDecision,
-};
-use crate::walk::concepts::tree_consumer::interface::{
-    TreeConsumerServicePort, TreeWalkServicePort,
-};
-use crate::{ByteSpan, KindBits, NameText, SyntaxAcceptance, SyntaxProperty};
+use crate::{Flag, NameText, SyntaxAcceptance, SyntaxProperty};
 use std::time::{Duration, Instant};
 
-/// FNV-1a 64-bit initial offset basis for deterministic cross-walk fact digests.
-const FNV_OFFSET_BASIS: u64 = 0xcbf2_9ce4_8422_2325_u64;
-/// FNV-1a 64-bit prime multiplier.
-const FNV_PRIME: u64 = 0x0100_0000_01b3_u64;
 /// Minimum target byte size for the large storage-reuse probe (~16 KiB).
 const LARGE_FILE_MIN_BYTES: usize = 16_384_usize;
 /// Minimum target byte size for the baseline `N` linearity probe (~4 KiB).
@@ -31,31 +24,10 @@ const LINEAR_SCALE_FACTOR: usize = 4_usize;
 const MAX_WALL_RATIO: u32 = 11_u32;
 /// Maximum acceptable wall-clock ratio between reused-storage tiny walk and fresh tiny walk.
 const MAX_REUSE_WALL_RATIO: u32 = 6_u32;
-/// Number of consecutive `large -> tiny` reuse cycles executed on the same `Storage`.
-const STORAGE_REUSE_CYCLES: usize = 3_usize;
 /// Noise floor for tiny baseline durations in unoptimized debug builds.
 const TIMING_FLOOR: Duration = Duration::from_millis(2_u64);
 /// Number of measured iterations per size when estimating minimum wall time.
 const TIMING_SAMPLES: usize = 3_usize;
-
-/// Validate that `span` is non-inverted and lies within `0..=source_len`, returning `(start, end)`.
-fn checked_span(span: ByteSpan, source_len: u32, label: &str) -> (u32, u32) {
-    let start = u32::from(span.start);
-    let end = u32::from(span.end);
-    assert!(
-        start <= end && end <= source_len,
-        "{label} span {start}..{end} exceeded file length {source_len}"
-    );
-    (start, end)
-}
-
-/// Mix arbitrary bytes into a running 64-bit FNV-1a digest.
-fn mix_bytes(hash: &mut u64, bytes: &[u8]) {
-    for &byte in bytes {
-        *hash ^= u64::from(byte);
-        *hash = hash.wrapping_mul(FNV_PRIME);
-    }
-}
 
 /// Language-specific valid snippets supplied to [`check_provider_invariants`].
 #[derive(Clone, Copy, Debug)]
@@ -72,373 +44,6 @@ pub struct ProviderContractSpec<'a> {
     pub separator: &'a str,
     /// Suffix emitted once after repeated `unit` entries.
     pub suffix: &'a str,
-}
-
-/// Whether the provider advertises `SyntaxProperty::StaticName`.
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum StaticNameProbe {
-    /// Provider does not advertise `StaticName`; skip probing it.
-    Skip,
-    /// Provider advertises `StaticName`; probe it on visited nodes.
-    Check,
-}
-
-/// Minimal consumer touching only `root()` and `node(root)` without querying tokens,
-/// comments, facts, or control-flow regions.
-struct MinimalRootConsumer {
-    /// Number of walk invocations executed.
-    runs: usize,
-}
-
-/// Bound walk session for [`MinimalRootConsumer`].
-struct MinimalRootWalk<'a, T>(&'a mut MinimalRootConsumer, &'a T);
-
-impl<'a, T> From<(&'a mut MinimalRootConsumer, &'a T)> for MinimalRootWalk<'a, T> {
-    fn from((consumer, tree): (&'a mut MinimalRootConsumer, &'a T)) -> Self {
-        Self(consumer, tree)
-    }
-}
-
-impl TreeConsumerServicePort for MinimalRootConsumer {
-    fn finish_unreported(&mut self) {}
-
-    fn syntax_diagnostic(&mut self, span: ByteSpan) {
-        assert!(span.end >= span.start, "syntax diagnostic span inverted");
-    }
-
-    type Walk<'a, T: SyntaxTreeServicePort + 'a>
-        = MinimalRootWalk<'a, T>
-    where
-        Self: 'a;
-}
-
-impl<T: SyntaxTreeServicePort> TreeWalkServicePort for MinimalRootWalk<'_, T> {
-    fn run(&mut self) -> Result<(), WalkError> {
-        let root = self.1.root();
-        let facts = self.1.node(root);
-        assert!(facts.span.end >= facts.span.start, "root span inverted");
-        self.0.runs = self.0.runs.saturating_add(1_usize);
-        Ok(())
-    }
-}
-
-/// Consumer requesting `WalkDecision::Skip` at the root to prove on-demand subtree skipping.
-struct SkipRootConsumer {
-    /// Total `enter` / `enter_ancestor` calls observed.
-    enters: usize,
-    /// Total `leave` calls observed.
-    leaves: usize,
-    /// Total `visit_leaf` calls observed.
-    leaf_visits: usize,
-}
-
-/// Bound walk session for [`SkipRootConsumer`].
-struct SkipRootWalk<'a, T>(&'a mut SkipRootConsumer, &'a T);
-
-impl<'a, T> From<(&'a mut SkipRootConsumer, &'a T)> for SkipRootWalk<'a, T> {
-    fn from((consumer, tree): (&'a mut SkipRootConsumer, &'a T)) -> Self {
-        Self(consumer, tree)
-    }
-}
-
-impl TreeConsumerServicePort for SkipRootConsumer {
-    fn finish_unreported(&mut self) {}
-
-    fn syntax_diagnostic(&mut self, span: ByteSpan) {
-        assert!(span.end >= span.start, "syntax diagnostic span inverted");
-    }
-
-    type Walk<'a, T: SyntaxTreeServicePort + 'a>
-        = SkipRootWalk<'a, T>
-    where
-        Self: 'a;
-}
-
-/// Preorder visitor returning `WalkDecision::SkipSubtree` at every entered node.
-struct SkipRootVisitor<'a>(&'a mut SkipRootConsumer);
-
-impl<Node> PreorderVisitorServicePort<Node> for SkipRootVisitor<'_>
-where
-    Node: Copy + Eq,
-{
-    fn interest(&self, _: KindBits) -> NodeInterest {
-        NodeInterest::Visit
-    }
-
-    fn enter(&mut self, _: Node, facts: NodeFacts) -> Result<WalkDecision, WalkError> {
-        assert!(facts.span.end >= facts.span.start, "node span inverted");
-        self.0.enters = self.0.enters.saturating_add(1_usize);
-        Ok(WalkDecision::SkipSubtree)
-    }
-
-    fn enter_ancestor(&mut self, _: Node, _: KindBits) -> Result<WalkDecision, WalkError> {
-        self.0.enters = self.0.enters.saturating_add(1_usize);
-        Ok(WalkDecision::SkipSubtree)
-    }
-
-    fn leave(&mut self, _: Node) {
-        self.0.leaves = self.0.leaves.saturating_add(1_usize);
-    }
-
-    fn visit_leaf(&mut self, _: Node, facts: NodeFacts) -> Result<(), WalkError> {
-        assert!(facts.span.end >= facts.span.start, "leaf span inverted");
-        self.0.leaf_visits = self.0.leaf_visits.saturating_add(1_usize);
-        Ok(())
-    }
-}
-
-impl<T: SyntaxTreeServicePort> TreeWalkServicePort for SkipRootWalk<'_, T> {
-    fn run(&mut self) -> Result<(), WalkError> {
-        let mut visitor = SkipRootVisitor(self.0);
-        T::Preorder::from((self.1, &mut visitor)).run()
-    }
-}
-
-/// Full on-demand consumer exercising preorder walk, `with_fact_bytes`, `fact`, `tokens`, and `comments`.
-struct FullWalkConsumer {
-    /// Source byte length used to check every reported span stays in bounds.
-    source_len: u32,
-    /// Whether the provider advertises `SyntaxProperty::StaticName`.
-    probe_static_name: StaticNameProbe,
-    /// Total AST nodes visited in preorder.
-    nodes: usize,
-    /// Total direct tokens collected across visited nodes.
-    tokens: usize,
-    /// Total file comments reported by `comments()`.
-    comments: usize,
-    /// Total non-empty `StaticName` hits observed via `with_fact_bytes` and verified against `fact`.
-    static_name_hits: usize,
-    /// Total non-empty `StaticName` byte slices observed via `with_fact_bytes`.
-    name_bytes: usize,
-    /// Total `enter` / `enter_ancestor` and `leave` frames observed during preorder traversal.
-    enters: usize,
-    /// Total `leave` frames closed during preorder traversal.
-    leaves: usize,
-    /// Deterministic FNV-1a digest of visited node kinds, spans, tokens, and verified facts.
-    facts_hash: u64,
-    /// Root span observed for this file.
-    root_span: ByteSpan,
-}
-
-impl FullWalkConsumer {
-    /// Construct a fresh consumer for a file of `source_len` bytes.
-    fn new(source_len: usize, probe_static_name: StaticNameProbe) -> Self {
-        let zero = 0_u32.into();
-        Self {
-            source_len: u32::try_from(source_len).unwrap_or(u32::MAX),
-            probe_static_name,
-            nodes: 0_usize,
-            tokens: 0_usize,
-            comments: 0_usize,
-            static_name_hits: 0_usize,
-            name_bytes: 0_usize,
-            enters: 0_usize,
-            leaves: 0_usize,
-            facts_hash: FNV_OFFSET_BASIS,
-            root_span: ByteSpan {
-                start: zero,
-                end: zero,
-            },
-        }
-    }
-}
-
-/// Bound walk session for [`FullWalkConsumer`].
-struct FullWalk<'a, T>(&'a mut FullWalkConsumer, &'a T);
-
-impl<'a, T> From<(&'a mut FullWalkConsumer, &'a T)> for FullWalk<'a, T> {
-    fn from((consumer, tree): (&'a mut FullWalkConsumer, &'a T)) -> Self {
-        Self(consumer, tree)
-    }
-}
-
-impl TreeConsumerServicePort for FullWalkConsumer {
-    fn finish_unreported(&mut self) {}
-
-    fn syntax_diagnostic(&mut self, span: ByteSpan) {
-        assert!(span.end >= span.start, "syntax diagnostic span inverted");
-    }
-
-    type Walk<'a, T: SyntaxTreeServicePort + 'a>
-        = FullWalk<'a, T>
-    where
-        Self: 'a;
-}
-
-/// Preorder visitor recording node counts, direct tokens, nesting balance, and zero-copy `with_fact_bytes`.
-struct FullVisitor<'a, T> {
-    /// Borrowed live syntax tree.
-    tree: &'a T,
-    /// Consumer accumulators.
-    out: &'a mut FullWalkConsumer,
-    /// Reusable per-node direct token scratch buffer.
-    tok_buf: Vec<crate::walk::concepts::syntax_tree::schema::SyntaxToken>,
-    /// Reusable per-node scratch buffer for verifying `with_fact_bytes` against `fact`.
-    fact_buf: Vec<u8>,
-    /// Stack of open ancestor spans verifying proper nesting and enter/leave balance.
-    open_spans: Vec<ByteSpan>,
-    /// Highest `span.start` observed so far in preorder traversal.
-    last_start: u32,
-}
-
-impl<T: SyntaxTreeServicePort> FullVisitor<'_, T> {
-    /// Inspect one visited node for span validity, preorder nesting, direct tokens, and `StaticName` bytes.
-    fn inspect_node(&mut self, node: T::Node, facts: NodeFacts) -> Result<(), WalkError> {
-        let (start, end) = checked_span(facts.span, self.out.source_len, "node");
-        if start != 0_u32 || end != 0_u32 {
-            assert!(
-                start >= self.last_start,
-                "preorder traversal visited non-monotonic span.start: {start} < {}",
-                self.last_start
-            );
-            self.last_start = start;
-            if let Some(parent_span) = self
-                .open_spans
-                .iter()
-                .rev()
-                .find(|span| u32::from(span.start) != 0_u32 || u32::from(span.end) != 0_u32)
-            {
-                let (p_start, p_end) = (u32::from(parent_span.start), u32::from(parent_span.end));
-                assert!(
-                    start >= p_start && end <= p_end,
-                    "preorder child span {start}..{end} is not nested inside parent span {p_start}..{p_end}"
-                );
-            }
-        }
-        mix_bytes(
-            &mut self.out.facts_hash,
-            &u16::from(facts.kind).to_le_bytes(),
-        );
-        mix_bytes(&mut self.out.facts_hash, &start.to_le_bytes());
-        mix_bytes(&mut self.out.facts_hash, &end.to_le_bytes());
-        self.out.nodes = self.out.nodes.saturating_add(1_usize);
-        self.tok_buf.clear();
-        self.tok_buf.shrink_to(256_usize);
-        self.tree
-            .tokens(node, TokenSelection::SignificantOnly, &mut self.tok_buf);
-        for tok in &self.tok_buf {
-            let (t_start, t_end) = checked_span(tok.span, self.out.source_len, "token");
-            mix_bytes(&mut self.out.facts_hash, &u16::from(tok.kind).to_le_bytes());
-            mix_bytes(&mut self.out.facts_hash, &t_start.to_le_bytes());
-            mix_bytes(&mut self.out.facts_hash, &t_end.to_le_bytes());
-        }
-        self.out.tokens = self.out.tokens.saturating_add(self.tok_buf.len());
-        if self.out.probe_static_name == StaticNameProbe::Check {
-            self.fact_buf.clear();
-            self.fact_buf.shrink_to(256_usize);
-            let fact_buf = &mut self.fact_buf;
-            let found = self
-                .tree
-                .with_fact_bytes(node, SyntaxProperty::StaticName, |bytes| {
-                    fact_buf.extend_from_slice(bytes);
-                })?;
-            let direct = self.tree.fact(node, SyntaxProperty::StaticName)?;
-            match (found, direct) {
-                (FactBytesMatch::Found(()), SyntaxValue::Text(text)) => {
-                    assert!(
-                        !self.fact_buf.is_empty(),
-                        "empty StaticName bytes at {start}..{end}"
-                    );
-                    assert_eq!(
-                        self.fact_buf.as_slice(),
-                        text.as_bytes(),
-                        "with_fact_bytes(StaticName) disagreed with fact(StaticName) at {start}..{end}"
-                    );
-                    self.out.static_name_hits = self.out.static_name_hits.saturating_add(1_usize);
-                    self.out.name_bytes = self.out.name_bytes.saturating_add(self.fact_buf.len());
-                    mix_bytes(&mut self.out.facts_hash, self.fact_buf.as_slice());
-                }
-                (FactBytesMatch::Found(()), other) => {
-                    assert!(
-                        matches!(other, SyntaxValue::Text(_)),
-                        "with_fact_bytes(StaticName) Found vs fact() {other:?} at {start}..{end}"
-                    );
-                }
-                (FactBytesMatch::Absent, SyntaxValue::Text(text)) => {
-                    assert!(
-                        text.is_empty() && !text.is_empty(),
-                        "with_fact_bytes(StaticName) Absent vs fact() Text({text:?}) at {start}..{end}"
-                    );
-                }
-                (FactBytesMatch::Absent, _) => {}
-            }
-        }
-        Ok(())
-    }
-}
-
-impl<T: SyntaxTreeServicePort> PreorderVisitorServicePort<T::Node> for FullVisitor<'_, T> {
-    fn interest(&self, _: KindBits) -> NodeInterest {
-        NodeInterest::Visit
-    }
-
-    fn enter(&mut self, node: T::Node, facts: NodeFacts) -> Result<WalkDecision, WalkError> {
-        self.inspect_node(node, facts)?;
-        self.open_spans.push(facts.span);
-        self.out.enters = self.out.enters.saturating_add(1_usize);
-        Ok(WalkDecision::Descend)
-    }
-
-    fn enter_ancestor(&mut self, node: T::Node, _: KindBits) -> Result<WalkDecision, WalkError> {
-        let span = self.tree.node(node).span;
-        self.open_spans.push(span);
-        self.out.enters = self.out.enters.saturating_add(1_usize);
-        Ok(WalkDecision::Descend)
-    }
-
-    fn leave(&mut self, _: T::Node) {
-        assert!(
-            self.open_spans.pop().is_some(),
-            "preorder traversal called leave() without a matching enter()"
-        );
-        self.out.leaves = self.out.leaves.saturating_add(1_usize);
-    }
-
-    fn visit_leaf(&mut self, node: T::Node, facts: NodeFacts) -> Result<(), WalkError> {
-        self.inspect_node(node, facts)
-    }
-}
-
-impl<T: SyntaxTreeServicePort> TreeWalkServicePort for FullWalk<'_, T> {
-    fn run(&mut self) -> Result<(), WalkError> {
-        let root = self.1.root();
-        self.0.root_span = self.1.node(root).span;
-        let mut visitor = FullVisitor {
-            tree: self.1,
-            out: self.0,
-            tok_buf: Vec::new(),
-            fact_buf: Vec::new(),
-            open_spans: Vec::new(),
-            last_start: 0_u32,
-        };
-        T::Preorder::from((self.1, &mut visitor)).run()?;
-        assert!(
-            visitor.open_spans.is_empty(),
-            "preorder walk finished with {} unclosed enter() frames",
-            visitor.open_spans.len()
-        );
-        assert_eq!(
-            visitor.out.enters, visitor.out.leaves,
-            "preorder walk enter/leave mismatch: enters={} leaves={}",
-            visitor.out.enters, visitor.out.leaves
-        );
-        let comments = self.1.comments();
-        for comment in comments {
-            let (c_start, c_end) = checked_span(comment.span, self.0.source_len, "comment");
-            mix_bytes(&mut self.0.facts_hash, &c_start.to_le_bytes());
-            mix_bytes(&mut self.0.facts_hash, &c_end.to_le_bytes());
-            mix_bytes(
-                &mut self.0.facts_hash,
-                &u32::from(comment.body.start).to_le_bytes(),
-            );
-            mix_bytes(
-                &mut self.0.facts_hash,
-                &u32::from(comment.body.end).to_le_bytes(),
-            );
-        }
-        self.0.comments = comments.len();
-        Ok(())
-    }
 }
 
 /// Compute unit repeat count covering at least `min_bytes` (minimum 16 copies).
@@ -496,17 +101,100 @@ where
     (consumer, elapsed)
 }
 
-/// Verify lazy `open_tree`, `WalkDecision::SkipSubtree` pruning, and on-demand full walk on `Storage`.
-fn check_lazy_open<P>(
+/// Run `SkipRootConsumer` `TIMING_SAMPLES` times and return `(last_observation, min_elapsed)`.
+fn measure_skip_root<P>(
+    provider: &P,
+    storage: &mut P::Storage,
+    identity: &str,
+    file: &str,
+    large_src: &str,
+) -> (SkipRootConsumer, Duration)
+where
+    P: SyntaxTreeProviderServicePort,
+{
+    let mut min_elapsed = Duration::MAX;
+    let mut last_obs = SkipRootConsumer {
+        enters: 0_usize,
+        leaves: 0_usize,
+        leaf_visits: 0_usize,
+        entered_root_matches: Flag::Lowered,
+    };
+    for _ in 0_usize..TIMING_SAMPLES {
+        let mut obs = SkipRootConsumer {
+            enters: 0_usize,
+            leaves: 0_usize,
+            leaf_visits: 0_usize,
+            entered_root_matches: Flag::Lowered,
+        };
+        let start = Instant::now();
+        let status = P::Session::from((provider, &mut obs, storage))
+            .open_tree(NameText::from(file), ByteSlice::from(large_src.as_bytes()));
+        min_elapsed = min_elapsed.min(start.elapsed());
+        assert_eq!(
+            status,
+            Ok(SyntaxAcceptance::Accepted),
+            "{identity} skip-root open failed"
+        );
+        last_obs = obs;
+    }
+    (last_obs, min_elapsed)
+}
+
+/// Run `InterestSkipConsumer` `TIMING_SAMPLES` times and return `min_elapsed`.
+fn measure_interest_skip<P>(
+    provider: &P,
+    storage: &mut P::Storage,
+    identity: &str,
+    file: &str,
+    large_src: &str,
+) -> Duration
+where
+    P: SyntaxTreeProviderServicePort,
+{
+    let mut min_elapsed = Duration::MAX;
+    for _ in 0_usize..TIMING_SAMPLES {
+        let mut obs = InterestSkipConsumer {
+            enters: 0_usize,
+            leaves: 0_usize,
+            leaf_visits: 0_usize,
+        };
+        let start = Instant::now();
+        let status = P::Session::from((provider, &mut obs, storage))
+            .open_tree(NameText::from(file), ByteSlice::from(large_src.as_bytes()));
+        min_elapsed = min_elapsed.min(start.elapsed());
+        assert_eq!(
+            status,
+            Ok(SyntaxAcceptance::Accepted),
+            "{identity} interest-skip open failed"
+        );
+        assert_eq!(
+            (obs.enters, obs.leaves, obs.leaf_visits),
+            (0_usize, 0_usize, 0_usize),
+            "provider {identity} ignored NodeInterest::SkipSubtree at root \
+             (enters={}, leaves={}, leaves_visited={})",
+            obs.enters,
+            obs.leaves,
+            obs.leaf_visits
+        );
+    }
+    min_elapsed
+}
+
+/// Verify lazy `open_tree`, `WalkDecision::SkipSubtree` & `NodeInterest::SkipSubtree` pruning,
+/// and on-demand full walk on `Storage`.
+fn check_lazy_open<P, O>(
     provider: &P,
     storage: &mut P::Storage,
     identity: &str,
     file: &str,
     large_src: &str,
     probe_static_name: StaticNameProbe,
+    observer: &O,
 ) where
     P: SyntaxTreeProviderServicePort,
+    O: TelemetryObserver<P::Storage>,
 {
+    let before_minimal = observer.mark(storage);
     let mut min_minimal = Duration::MAX;
     for _ in 0_usize..TIMING_SAMPLES {
         let mut minimal = MinimalRootConsumer { runs: 0_usize };
@@ -524,20 +212,23 @@ fn check_lazy_open<P>(
             "{identity} minimal walk must run once"
         );
     }
+    observer.assert_dormant(identity, "minimal root open", before_minimal, storage);
 
-    let mut skip_root = SkipRootConsumer {
-        enters: 0_usize,
-        leaves: 0_usize,
-        leaf_visits: 0_usize,
-    };
-    let skip_status = P::Session::from((provider, &mut skip_root, storage))
-        .open_tree(NameText::from(file), ByteSlice::from(large_src.as_bytes()));
-    assert_eq!(
-        skip_status,
-        Ok(SyntaxAcceptance::Accepted),
-        "{identity} skip-root open failed"
+    let before_skip = observer.mark(storage);
+    let (skip_root, min_skip_root) =
+        measure_skip_root(provider, storage, identity, file, large_src);
+    observer.assert_dormant(identity, "SkipRootVisitor walk", before_skip, storage);
+
+    let before_interest = observer.mark(storage);
+    let min_interest_skip = measure_interest_skip(provider, storage, identity, file, large_src);
+    observer.assert_dormant(
+        identity,
+        "InterestSkipVisitor walk",
+        before_interest,
+        storage,
     );
 
+    let before_full = observer.mark(storage);
     let mut min_full = Duration::MAX;
     let mut on_demand = FullWalkConsumer::new(large_src.len(), probe_static_name);
     for _ in 0_usize..TIMING_SAMPLES {
@@ -546,6 +237,8 @@ fn check_lazy_open<P>(
         min_full = min_full.min(elapsed);
         on_demand = obs;
     }
+    observer.assert_materialized(identity, before_full, storage);
+
     assert!(
         on_demand.nodes >= 1_usize,
         "{identity} must visit root on demand"
@@ -559,8 +252,13 @@ fn check_lazy_open<P>(
             skip_root.leaves
         );
         assert_eq!(
+            skip_root.entered_root_matches,
+            Flag::Raised,
+            "provider {identity} SkipRootVisitor did not enter tree.root() first"
+        );
+        assert_eq!(
             skip_root.leaf_visits, 0_usize,
-            "provider {identity} descended into {} leaves despite WalkDecision::Skip at root",
+            "provider {identity} descended into {} leaves despite WalkDecision::SkipSubtree at root",
             skip_root.leaf_visits
         );
     }
@@ -568,6 +266,14 @@ fn check_lazy_open<P>(
     assert!(
         min_minimal <= lazy_budget,
         "{identity} minimal open ({min_minimal:?}) exceeded budget ({lazy_budget:?}, full={min_full:?})"
+    );
+    assert!(
+        min_skip_root <= lazy_budget,
+        "{identity} skip-root open ({min_skip_root:?}) exceeded budget ({lazy_budget:?}, full={min_full:?})"
+    );
+    assert!(
+        min_interest_skip <= lazy_budget,
+        "{identity} interest-skip open ({min_interest_skip:?}) exceeded budget ({lazy_budget:?}, full={min_full:?})"
     );
     if probe_static_name == StaticNameProbe::Check {
         assert!(
@@ -577,42 +283,50 @@ fn check_lazy_open<P>(
     }
 }
 
-/// Assert two full-walk observations of the same tiny input agree on every metric and digest.
-fn assert_tiny_matches_fresh(identity: &str, reused: &FullWalkConsumer, fresh: &FullWalkConsumer) {
+/// Assert two full-walk observations of the same input agree on every metric and digest.
+fn assert_walk_matches(
+    identity: &str,
+    label: &str,
+    expected_label: &str,
+    observed: &FullWalkConsumer,
+    expected: &FullWalkConsumer,
+) {
     assert_eq!(
-        reused.nodes, fresh.nodes,
-        "provider {identity} reused Storage node count disagreed with fresh Storage on tiny input"
+        observed.nodes, expected.nodes,
+        "provider {identity} {label} node count disagreed with {expected_label}"
     );
     assert_eq!(
-        (reused.tokens, reused.comments, reused.root_span),
-        (fresh.tokens, fresh.comments, fresh.root_span),
-        "{identity} reused Storage tokens/comments/root disagreed with fresh Storage"
+        (observed.tokens, observed.comments, observed.root_span),
+        (expected.tokens, expected.comments, expected.root_span),
+        "{identity} {label} tokens/comments/root disagreed with {expected_label}"
     );
     assert_eq!(
         (
-            reused.static_name_hits,
-            reused.name_bytes,
-            reused.facts_hash
+            observed.static_name_hits,
+            observed.name_bytes,
+            observed.facts_hash
         ),
-        (fresh.static_name_hits, fresh.name_bytes, fresh.facts_hash),
-        "{identity} reused Storage fact digest disagreed with fresh Storage"
+        (
+            expected.static_name_hits,
+            expected.name_bytes,
+            expected.facts_hash
+        ),
+        "{identity} {label} fact digest disagreed with {expected_label}"
     );
     assert_eq!(
-        (reused.enters, reused.leaves),
-        (fresh.enters, fresh.leaves),
-        "{identity} reused Storage enter/leave counts disagreed with fresh Storage"
+        (observed.enters, observed.leaves),
+        (expected.enters, expected.leaves),
+        "{identity} {label} enter/leave counts disagreed with {expected_label}"
     );
 }
 
-/// Verify reusing `Storage` across large -> tiny cycles preserves exact facts and bounded time.
-fn check_bounded_storage_reuse<P>(
+/// Measure fresh-storage tiny-file baseline `(observation, min_elapsed)` over `TIMING_SAMPLES`.
+fn measure_fresh_tiny<P>(
     provider: &P,
-    storage: &mut P::Storage,
-    identity: &str,
     spec: ProviderContractSpec<'_>,
-    large_src: &str,
     probe_static_name: StaticNameProbe,
-) where
+) -> (FullWalkConsumer, Duration)
+where
     P: SyntaxTreeProviderServicePort,
 {
     let mut fresh_storage = provider.storage();
@@ -633,17 +347,76 @@ fn check_bounded_storage_reuse<P>(
         );
         min_fresh_tiny = min_fresh_tiny.min(dur);
     }
+    (fresh_tiny, min_fresh_tiny)
+}
+
+/// Verify reusing `Storage` across 3 `large -> tiny` cycles preserves exact facts, bounded retention,
+/// and non-growing cycle latency.
+fn check_bounded_storage_reuse<P, O>(
+    provider: &P,
+    storage: &mut P::Storage,
+    identity: &str,
+    spec: ProviderContractSpec<'_>,
+    large_src: &str,
+    probe_static_name: StaticNameProbe,
+    observer: &O,
+) where
+    P: SyntaxTreeProviderServicePort,
+    O: TelemetryObserver<P::Storage>,
+{
+    let (fresh_tiny, min_fresh_tiny) = measure_fresh_tiny(provider, spec, probe_static_name);
 
     let tiny_len = u32::try_from(spec.tiny.len()).unwrap_or(u32::MAX);
     let mut min_reused_tiny = Duration::MAX;
     let mut min_large = Duration::MAX;
-    for _ in 0_usize..STORAGE_REUSE_CYCLES {
+    let mut tiny_durs = [Duration::ZERO; STORAGE_REUSE_CYCLES];
+    let mut retained_after_tiny = [0_usize; STORAGE_REUSE_CYCLES];
+
+    let (first_large, first_large_dur) =
+        run_full_walk_timed(provider, storage, spec.file, large_src, probe_static_name);
+    let (first_tiny, first_tiny_dur) =
+        run_full_walk_timed(provider, storage, spec.file, spec.tiny, probe_static_name);
+    min_large = min_large.min(first_large_dur);
+    min_reused_tiny = min_reused_tiny.min(first_tiny_dur);
+    tiny_durs[0_usize] = first_tiny_dur;
+    retained_after_tiny[0_usize] = observer.sample_tiny_retained(identity, 0_usize, storage);
+    assert!(
+        first_tiny.nodes < first_large.nodes,
+        "{identity} tiny reuse >= large nodes"
+    );
+    assert!(
+        u32::from(first_tiny.root_span.end) <= tiny_len,
+        "{identity} leaked stale root span"
+    );
+    assert_walk_matches(
+        identity,
+        "reused Storage",
+        "fresh Storage",
+        &first_tiny,
+        &fresh_tiny,
+    );
+
+    for (cycle, (dur_slot, ret_slot)) in tiny_durs
+        .iter_mut()
+        .zip(retained_after_tiny.iter_mut())
+        .enumerate()
+        .skip(1_usize)
+    {
         let (large_obs, large_dur) =
             run_full_walk_timed(provider, storage, spec.file, large_src, probe_static_name);
+        assert_walk_matches(
+            identity,
+            "repeated large Storage",
+            "first large Storage",
+            &large_obs,
+            &first_large,
+        );
         let (tiny_obs, tiny_dur) =
             run_full_walk_timed(provider, storage, spec.file, spec.tiny, probe_static_name);
         min_large = min_large.min(large_dur);
         min_reused_tiny = min_reused_tiny.min(tiny_dur);
+        *dur_slot = tiny_dur;
+        *ret_slot = observer.sample_tiny_retained(identity, cycle, storage);
         assert!(
             tiny_obs.nodes < large_obs.nodes,
             "{identity} tiny reuse >= large nodes"
@@ -652,18 +425,127 @@ fn check_bounded_storage_reuse<P>(
             u32::from(tiny_obs.root_span.end) <= tiny_len,
             "{identity} leaked stale root span"
         );
-        assert_tiny_matches_fresh(identity, &tiny_obs, &fresh_tiny);
+        assert_walk_matches(
+            identity,
+            "reused Storage",
+            "fresh Storage",
+            &tiny_obs,
+            &fresh_tiny,
+        );
     }
+
+    observer.assert_retained_non_monotonic(identity, retained_after_tiny);
     let reuse_budget = min_fresh_tiny
         .max(TIMING_FLOOR)
         .saturating_mul(MAX_REUSE_WALL_RATIO);
     assert!(
         min_reused_tiny <= reuse_budget,
-        "{identity} post-large tiny reuse ({min_reused_tiny:?}) exceeded {reuse_budget:?} (fresh={min_fresh_tiny:?}, large={min_large:?})"
+        "{identity} post-large tiny reuse ({min_reused_tiny:?}) exceeded {reuse_budget:?} \
+         (fresh={min_fresh_tiny:?}, large={min_large:?})"
+    );
+    let final_tiny_budget = tiny_durs[0_usize]
+        .max(min_fresh_tiny)
+        .max(TIMING_FLOOR)
+        .saturating_mul(MAX_REUSE_WALL_RATIO);
+    let final_tiny = tiny_durs[STORAGE_REUSE_CYCLES - 1_usize];
+    assert!(
+        final_tiny <= final_tiny_budget,
+        "{identity} final cycle tiny reuse ({final_tiny:?}) grew beyond budget ({final_tiny_budget:?}, cycles={tiny_durs:?})"
     );
 }
 
-/// Verify structural and wall-clock linearity between `N` and `4N` scaled inputs.
+/// Assert strict `O(N)` scaling of node, token, visit, comment, and fact counts between `N` and `4N`.
+fn assert_linear_counts(
+    identity: &str,
+    small_obs: &FullWalkConsumer,
+    quad_obs: &FullWalkConsumer,
+    probe_static_name: StaticNameProbe,
+) {
+    assert!(
+        quad_obs.nodes >= small_obs.nodes.saturating_mul(2_usize),
+        "{identity} 4N nodes did not scale: N={}, 4N={}",
+        small_obs.nodes,
+        quad_obs.nodes
+    );
+    assert!(
+        quad_obs.nodes
+            <= small_obs
+                .nodes
+                .saturating_mul(5_usize)
+                .saturating_add(16_usize),
+        "{identity} superlinear AST nodes: N={}, 4N={}",
+        small_obs.nodes,
+        quad_obs.nodes
+    );
+    if small_obs.tokens > 0_usize {
+        assert!(
+            quad_obs.tokens >= small_obs.tokens.saturating_mul(2_usize),
+            "{identity} 4N tokens did not scale: N={}, 4N={}",
+            small_obs.tokens,
+            quad_obs.tokens
+        );
+    }
+    assert!(
+        quad_obs.tokens
+            <= small_obs
+                .tokens
+                .saturating_mul(5_usize)
+                .saturating_add(32_usize),
+        "{identity} superlinear tokens: N={}, 4N={}",
+        small_obs.tokens,
+        quad_obs.tokens
+    );
+    assert!(
+        quad_obs.enters
+            <= small_obs
+                .enters
+                .saturating_mul(5_usize)
+                .saturating_add(16_usize),
+        "{identity} superlinear preorder enter visits: N={}, 4N={}",
+        small_obs.enters,
+        quad_obs.enters
+    );
+    assert!(
+        quad_obs.comments
+            <= small_obs
+                .comments
+                .saturating_mul(5_usize)
+                .saturating_add(16_usize),
+        "{identity} superlinear comments: N={}, 4N={}",
+        small_obs.comments,
+        quad_obs.comments
+    );
+    if probe_static_name == StaticNameProbe::Check && small_obs.static_name_hits > 0_usize {
+        assert!(
+            quad_obs.static_name_hits >= small_obs.static_name_hits.saturating_mul(2_usize),
+            "{identity} 4N StaticName hits did not scale: N={}, 4N={}",
+            small_obs.static_name_hits,
+            quad_obs.static_name_hits
+        );
+        assert!(
+            quad_obs.static_name_hits
+                <= small_obs
+                    .static_name_hits
+                    .saturating_mul(5_usize)
+                    .saturating_add(16_usize),
+            "{identity} superlinear StaticName hits: N={}, 4N={}",
+            small_obs.static_name_hits,
+            quad_obs.static_name_hits
+        );
+        assert!(
+            quad_obs.name_bytes
+                <= small_obs
+                    .name_bytes
+                    .saturating_mul(5_usize)
+                    .saturating_add(64_usize),
+            "{identity} superlinear StaticName bytes: N={}, 4N={}",
+            small_obs.name_bytes,
+            quad_obs.name_bytes
+        );
+    }
+}
+
+/// Verify strict `O(N)` scaling of node, token, fact, and comment counts plus sub-quadratic wall time.
 fn check_linearity<P>(
     provider: &P,
     storage: &mut P::Storage,
@@ -681,32 +563,7 @@ fn check_linearity<P>(
     let (quad_obs, mut min_quad) =
         run_full_walk_timed(provider, storage, spec.file, &quad_src, probe_static_name);
 
-    assert!(
-        quad_obs.nodes >= small_obs.nodes.saturating_mul(2_usize),
-        "{identity} 4N nodes did not scale: N={}, 4N={}",
-        small_obs.nodes,
-        quad_obs.nodes
-    );
-    assert!(
-        quad_obs.nodes
-            <= small_obs
-                .nodes
-                .saturating_mul(5_usize)
-                .saturating_add(16_usize),
-        "{identity} superlinear AST nodes: N={}, 4N={}",
-        small_obs.nodes,
-        quad_obs.nodes
-    );
-    assert!(
-        quad_obs.tokens
-            <= small_obs
-                .tokens
-                .saturating_mul(5_usize)
-                .saturating_add(32_usize),
-        "{identity} superlinear tokens: N={}, 4N={}",
-        small_obs.tokens,
-        quad_obs.tokens
-    );
+    assert_linear_counts(identity, &small_obs, &quad_obs, probe_static_name);
 
     for _ in 1_usize..TIMING_SAMPLES {
         let (_, dur_s) =
@@ -723,21 +580,11 @@ fn check_linearity<P>(
     );
 }
 
-/// Enforce the shared Layer-2 provider invariants on any [`SyntaxTreeProviderServicePort`]:
-///
-/// 1. **Lazy `open_tree` & `WalkDecision::SkipSubtree`:** Minimal root-only open and root-skip
-///    preorder avoid full-tree work while on-demand full walks materialize nodes, tokens, and facts.
-/// 2. **Bounded `Storage` reuse:** Repeated large (>= 16 KiB) -> tiny cycles on the same `Storage`
-///    produce exact deterministic facts and keep post-large tiny walk time bounded.
-/// 3. **Linearity (`N` vs `4N`):** Full `open_tree` + preorder walk + `with_fact_bytes` +
-///    `tokens` + `comments` scales linearly in nodes/tokens and sub-quadratically in wall time.
-///
-/// # Panics
-/// Panics if the provider violates any of the laziness, bounded storage reuse, span validity,
-/// or linearity invariants above.
-pub fn check_provider_invariants<P>(provider: &P, spec: ProviderContractSpec<'_>)
+/// Core contract runner parameterized over a static [`TelemetryObserver`].
+fn run_provider_invariants<P, O>(provider: &P, spec: ProviderContractSpec<'_>, observer: &O)
 where
     P: SyntaxTreeProviderServicePort,
+    O: TelemetryObserver<P::Storage>,
 {
     let identity = provider.provider_identity();
     assert!(!identity.is_empty(), "provider_identity must be non-empty");
@@ -762,6 +609,7 @@ where
         spec.file,
         &large_src,
         probe_static_name,
+        observer,
     );
     check_bounded_storage_reuse(
         provider,
@@ -770,10 +618,53 @@ where
         spec,
         &large_src,
         probe_static_name,
+        observer,
     );
     check_linearity(provider, &mut storage, &identity, spec, probe_static_name);
+}
+
+/// Enforce the shared Layer-2 provider invariants on any [`SyntaxTreeProviderServicePort`]:
+///
+/// 1. **Lazy `open_tree`, `WalkDecision::SkipSubtree`, and `NodeInterest::SkipSubtree`:** Minimal
+///    root-only open, root-skip preorder (strictly 1 node — the root only), and interest-skip
+///    preorder (strictly 0 nodes) avoid full-tree work while on-demand full walks materialize nodes,
+///    tokens, comments, and facts.
+/// 2. **Bounded `Storage` reuse:** Repeated large (>= 16 KiB) -> tiny cycles on the same `Storage`
+///    produce exact deterministic facts on both tiny and large files and keep post-large tiny walk
+///    time bounded without monotonic growth across cycles.
+/// 3. **Linearity (`N` vs `4N`):** Full `open_tree` + preorder walk + `with_fact_bytes` +
+///    `tokens` + `comments` scales strictly `O(N)` in nodes, tokens, facts, and comments and
+///    sub-quadratically in wall time.
+///
+/// # Panics
+/// Panics if the provider violates any of the laziness, bounded storage reuse, span validity,
+/// or linearity invariants above.
+pub fn check_provider_invariants<P>(provider: &P, spec: ProviderContractSpec<'_>)
+where
+    P: SyntaxTreeProviderServicePort,
+{
+    run_provider_invariants(provider, spec, &StructuralOnly);
+}
+
+/// Enforce all [`check_provider_invariants`] checks PLUS deterministic structural laziness and
+/// bounded retained-capacity assertions observed through a safe [`ProviderTelemetryProbe`].
+///
+/// # Panics
+/// Panics if any structural, laziness, retained-capacity, or linearity invariant is violated.
+pub fn check_provider_invariants_with_probe<P, T>(
+    provider: &P,
+    spec: ProviderContractSpec<'_>,
+    probe: &T,
+) where
+    P: SyntaxTreeProviderServicePort,
+    T: ProviderTelemetryProbe<P::Storage>,
+{
+    run_provider_invariants(provider, spec, &ProbedObserver(probe));
 }
 
 #[cfg(test)]
 #[path = "contract_test.rs"]
 mod tests;
+
+#[cfg(test)]
+mod probe_test;

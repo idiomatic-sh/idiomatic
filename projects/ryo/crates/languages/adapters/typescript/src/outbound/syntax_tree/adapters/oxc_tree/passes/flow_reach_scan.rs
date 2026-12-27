@@ -1,240 +1,242 @@
-//! Iterative nested-root scanner and O(log N) reachability index supporting `flow_reach`.
+//! Iterative nested-root scanner supporting `flow_reach`.
 
 use super::flow_reach::{BodyTask, ReachAnalyzer};
-use oxc_allocator::{Address, GetAddress as _};
-use oxc_ast::AstKind;
+pub(in super::super) use super::flow_reach_map::ReachabilityMap;
 use oxc_ast::ast::{
-    Argument, ArrayExpressionElement, BindingPattern, ChainElement, Class, ClassElement,
-    Declaration, ExportDefaultDeclarationKind, Expression, ForStatement, ForStatementInit,
-    Function, JSXAttributeItem, JSXAttributeValue, JSXChild, JSXElement, JSXExpression,
-    JSXFragment, ObjectPropertyKind, Statement, TSModuleDeclarationBody,
+    Argument, ArrayExpressionElement, AssignmentTarget, AssignmentTargetMaybeDefault,
+    AssignmentTargetPattern, AssignmentTargetProperty, BindingPattern, ChainElement, Class,
+    ClassElement, Declaration, ExportDefaultDeclarationKind, Expression, ForStatement,
+    ForStatementInit, ForStatementLeft, Function, JSXAttributeItem, JSXAttributeValue, JSXChild,
+    JSXElement, JSXExpression, JSXFragment, MemberExpression, ObjectPropertyKind,
+    SimpleAssignmentTarget, Statement, TSModuleDeclarationBody, VariableDeclaration,
 };
-use oxc_ast::match_expression;
-use oxc_span::{GetSpan as _, Span};
-use rustc_hash::{FxBuildHasher, FxHashSet};
+use oxc_ast::{
+    match_assignment_target_pattern, match_expression, match_member_expression,
+    match_simple_assignment_target,
+};
+use oxc_span::GetSpan as _;
 use ryo_language::Flag;
 
-/// Dense index into `ReachabilityMap::regions` for O(log N) laminar-region lookup.
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum RegionIdx {
-    /// No enclosing region (top-level reachable code).
-    None,
-    /// Index into `ReachabilityMap::regions`.
-    At(u32),
-}
-
-/// One dead statement or nested fresh-root interval in the laminar reachability hierarchy.
-#[derive(Clone, Copy)]
-struct ReachRegion {
-    /// Source byte span of the dead statement or fresh reachable root.
-    span: Span,
-    /// Reachability verdict for nodes strictly inside this region (`Lowered` = dead, `Raised` = live).
-    reachable: Flag,
-    /// Tightest enclosing outer region in `ReachabilityMap::regions`.
-    parent: RegionIdx,
-}
-
-/// Disjoint half-open source offset boundary mapping `[start, next_start)` to its tightest active region.
-#[derive(Clone, Copy)]
-struct ReachSegment {
-    /// Inclusive starting byte offset of this segment.
-    start: u32,
-    /// Tightest active region covering `[start, next_start)`.
-    region: RegionIdx,
-}
-
-/// Compact per-file reachability index populated lazily on first `FlowReachable` query.
-///
-/// Files with no unreachable code keep all collections empty (zero heap allocations).
-pub(in super::super) struct ReachabilityMap {
-    /// Arena addresses of unreachable statements for O(1) statement checks.
-    unreachable_addrs: FxHashSet<Address>,
-    /// Sorted laminar dead/fresh-root intervals with parent links.
-    regions: Vec<ReachRegion>,
-    /// Disjoint sorted offset segments enabling O(log N) binary-search lookups.
-    segments: Vec<ReachSegment>,
-}
-
-/// Push or overwrite the boundary segment at `start` in strictly increasing offset order.
-#[inline]
-fn push_segment(segments: &mut Vec<ReachSegment>, start: u32, region: RegionIdx) {
-    if let Some(last) = segments.last_mut()
-        && last.start == start
-    {
-        last.region = region;
-        return;
-    }
-    segments.push(ReachSegment { start, region });
-}
-
-/// Pop all active regions ending at or before `offset` and emit reopening boundary segments.
-fn close_ended_regions(
-    regions: &[ReachRegion],
-    stack: &mut Vec<u32>,
-    segments: &mut Vec<ReachSegment>,
-    offset: u32,
-) {
-    while let Some(&top) = stack.last() {
-        let top_idx = usize::try_from(top).unwrap_or(usize::MAX);
-        let Some(top_end) = regions.get(top_idx).map(|reg| reg.span.end) else {
-            break;
-        };
-        if top_end > offset {
-            break;
-        }
-        if stack.pop().is_none() {
-            break;
-        }
-        let next_region = stack.last().copied().map_or(RegionIdx::None, RegionIdx::At);
-        push_segment(segments, top_end, next_region);
-    }
-}
-
-/// Queue all initializer expressions of one `VariableDeclaration` onto `analyzer.work`.
-fn push_var_inits<'a>(
-    analyzer: &mut ReachAnalyzer<'a>,
-    var_decl: &'a oxc_ast::ast::VariableDeclaration<'a>,
-) {
+/// Queue binding-pattern expressions and initializers of one `VariableDeclaration`.
+fn push_var_decls<'a>(analyzer: &mut ReachAnalyzer<'a>, var_decl: &'a VariableDeclaration<'a>) {
+    let dead = analyzer.in_dead;
     for decl in &var_decl.declarations {
+        analyzer.work.push(BodyTask::BindingPat(&decl.id, dead));
         if let Some(init) = &decl.init {
             analyzer.push_expr(init);
         }
     }
 }
 
-impl ReachabilityMap {
-    /// Construct an empty reachability map with zero heap allocations.
-    pub(super) fn empty() -> Self {
-        Self {
-            unreachable_addrs: FxHashSet::with_hasher(FxBuildHasher),
-            regions: Vec::new(),
-            segments: Vec::new(),
-        }
-    }
+/// Static policy for queuing binding-pattern expressions and nested patterns.
+trait BindingPatPolicy {
+    /// Queue a default initializer or computed key expression encountered in a binding pattern.
+    fn queue_expr<'a>(analyzer: &mut ReachAnalyzer<'a>, expr: &'a Expression<'a>);
+    /// Queue a nested child binding pattern onto `analyzer.work`.
+    fn queue_child<'a>(analyzer: &mut ReachAnalyzer<'a>, child: &'a BindingPattern<'a>);
+}
 
-    /// Record an unreachable statement's address and byte span.
-    pub(super) fn push_dead(&mut self, addr: Address, span: Span) {
-        self.unreachable_addrs.extend([addr]);
-        self.regions.push(ReachRegion {
-            span,
-            reachable: Flag::Lowered,
-            parent: RegionIdx::None,
-        });
-    }
+/// Surrounding-context binding pattern policy (variable declarations, `catch` params).
+struct SurroundingPat;
 
-    /// Record a freshly reachable nested root span discovered inside unreachable code.
-    pub(super) fn push_fresh_root(&mut self, span: Span) {
-        self.regions.push(ReachRegion {
-            span,
-            reachable: Flag::Raised,
-            parent: RegionIdx::None,
-        });
-    }
-
-    /// Sort collected dead/fresh-root regions and build O(log N) lookup segments in one linear sweep.
-    pub(super) fn finalize(&mut self) {
-        if self.regions.is_empty() {
-            return;
-        }
-        self.regions.sort_unstable_by(|left, right| {
-            left.span
-                .start
-                .cmp(&right.span.start)
-                .then_with(|| right.span.end.cmp(&left.span.end))
-                .then_with(|| {
-                    (left.reachable == Flag::Raised).cmp(&(right.reachable == Flag::Raised))
-                })
-        });
-        self.regions
-            .dedup_by(|right, left| left.span == right.span && left.reachable == right.reachable);
-        let mut stack: Vec<u32> = Vec::new();
-        self.segments.reserve(self.regions.len().saturating_mul(2));
-        for idx in 0..self.regions.len() {
-            let Some(cur_span) = self.regions.get(idx).map(|reg| reg.span) else {
-                break;
-            };
-            close_ended_regions(
-                &self.regions,
-                &mut stack,
-                &mut self.segments,
-                cur_span.start,
-            );
-            if let Some(slot) = self.regions.get_mut(idx) {
-                slot.parent = stack.last().copied().map_or(RegionIdx::None, RegionIdx::At);
-            }
-            if cur_span.start < cur_span.end
-                && let Ok(raw) = u32::try_from(idx)
-            {
-                push_segment(&mut self.segments, cur_span.start, RegionIdx::At(raw));
-                stack.push(raw);
-            }
-        }
-        while let Some(top) = stack.pop() {
-            let top_idx = usize::try_from(top).unwrap_or(usize::MAX);
-            if let Some(top_end) = self.regions.get(top_idx).map(|reg| reg.span.end) {
-                let next_region = stack.last().copied().map_or(RegionIdx::None, RegionIdx::At);
-                push_segment(&mut self.segments, top_end, next_region);
-            }
-        }
-    }
-
-    /// Whether `kind` is reachable (`Flag::Raised`) or unreachable (`Flag::Lowered`) in O(log N) time.
+impl BindingPatPolicy for SurroundingPat {
     #[inline]
-    pub(in super::super) fn is_reachable(&self, kind: AstKind<'_>) -> Flag {
-        if self.segments.is_empty() && self.unreachable_addrs.is_empty() {
-            return Flag::Raised;
-        }
-        if self.unreachable_addrs.contains(&kind.address()) {
-            return Flag::Lowered;
-        }
-        if self.segments.is_empty() {
-            return Flag::Raised;
-        }
-        let span = kind.span();
-        let pos = self.segments.partition_point(|seg| seg.start <= span.start);
-        let Some(seg) = pos.checked_sub(1).and_then(|idx| self.segments.get(idx)) else {
-            return Flag::Raised;
-        };
-        let mut cursor = seg.region;
-        while let RegionIdx::At(raw) = cursor {
-            let Some(region) = self.regions.get(usize::try_from(raw).unwrap_or(usize::MAX)) else {
-                break;
-            };
-            if region.span.start <= span.start && span.end <= region.span.end {
-                return region.reachable;
-            }
-            cursor = region.parent;
-        }
-        Flag::Raised
+    fn queue_expr<'a>(analyzer: &mut ReachAnalyzer<'a>, expr: &'a Expression<'a>) {
+        analyzer.push_expr(expr);
+    }
+
+    #[inline]
+    fn queue_child<'a>(analyzer: &mut ReachAnalyzer<'a>, child: &'a BindingPattern<'a>) {
+        analyzer
+            .work
+            .push(BodyTask::BindingPat(child, analyzer.in_dead));
     }
 }
 
-/// Queue any default initializer expressions inside a `BindingPattern`.
-fn scan_binding_defaults<'a>(analyzer: &mut ReachAnalyzer<'a>, pat: &'a BindingPattern<'a>) {
-    let mut stack = vec![pat];
-    while let Some(cur) = stack.pop() {
-        match cur {
-            BindingPattern::BindingIdentifier(_) => {}
-            BindingPattern::AssignmentPattern(assign) => {
-                analyzer.record_fresh_root(assign.right.span());
-                analyzer
-                    .work
-                    .push(BodyTask::Expr(&assign.right, Flag::Lowered));
-                stack.push(&assign.left);
-            }
-            BindingPattern::ObjectPattern(obj) => {
-                stack.extend(obj.properties.iter().map(|prop| &prop.value));
-                if let Some(rest) = &obj.rest {
-                    stack.push(&rest.argument);
+/// Fresh-root binding pattern policy (formal function/arrow parameters).
+struct FreshRootPat;
+
+impl BindingPatPolicy for FreshRootPat {
+    #[inline]
+    fn queue_expr<'a>(analyzer: &mut ReachAnalyzer<'a>, expr: &'a Expression<'a>) {
+        analyzer.record_fresh_root(expr.span());
+        analyzer.work.push(BodyTask::Expr(expr, Flag::Lowered));
+    }
+
+    #[inline]
+    fn queue_child<'a>(analyzer: &mut ReachAnalyzer<'a>, child: &'a BindingPattern<'a>) {
+        analyzer
+            .work
+            .push(BodyTask::FreshBindingPat(child, analyzer.in_dead));
+    }
+}
+
+/// Queue child binding patterns, default initializers, and computed keys under static policy `P`.
+fn scan_binding_pat_with<'a, P>(analyzer: &mut ReachAnalyzer<'a>, pat: &'a BindingPattern<'a>)
+where
+    P: BindingPatPolicy,
+{
+    match pat {
+        BindingPattern::BindingIdentifier(_) => {}
+        BindingPattern::AssignmentPattern(assign) => {
+            P::queue_expr(analyzer, &assign.right);
+            P::queue_child(analyzer, &assign.left);
+        }
+        BindingPattern::ObjectPattern(obj) => {
+            for prop in &obj.properties {
+                if prop.computed
+                    && let Some(key_expr) = prop.key.as_expression()
+                {
+                    P::queue_expr(analyzer, key_expr);
                 }
+                P::queue_child(analyzer, &prop.value);
             }
-            BindingPattern::ArrayPattern(arr) => {
-                stack.extend(arr.elements.iter().flatten());
-                if let Some(rest) = &arr.rest {
-                    stack.push(&rest.argument);
+            if let Some(rest) = &obj.rest {
+                P::queue_child(analyzer, &rest.argument);
+            }
+        }
+        BindingPattern::ArrayPattern(arr) => {
+            for elem in arr.elements.iter().flatten() {
+                P::queue_child(analyzer, elem);
+            }
+            if let Some(rest) = &arr.rest {
+                P::queue_child(analyzer, &rest.argument);
+            }
+        }
+    }
+}
+
+/// Queue child binding patterns, default initializers, and computed keys in the surrounding context.
+pub(super) fn scan_binding_pat<'a>(analyzer: &mut ReachAnalyzer<'a>, pat: &'a BindingPattern<'a>) {
+    scan_binding_pat_with::<SurroundingPat>(analyzer, pat);
+}
+
+/// Queue formal-parameter child binding patterns, defaults, and computed keys as fresh roots.
+pub(super) fn scan_fresh_binding_pat<'a>(
+    analyzer: &mut ReachAnalyzer<'a>,
+    pat: &'a BindingPattern<'a>,
+) {
+    scan_binding_pat_with::<FreshRootPat>(analyzer, pat);
+}
+
+/// Queue child expressions of a `MemberExpression` inside an assignment target.
+fn scan_member_target<'a>(analyzer: &mut ReachAnalyzer<'a>, mem: &'a MemberExpression<'a>) {
+    match mem {
+        MemberExpression::ComputedMemberExpression(comp) => {
+            analyzer.push_expr(&comp.object);
+            analyzer.push_expr(&comp.expression);
+        }
+        MemberExpression::StaticMemberExpression(stat) => analyzer.push_expr(&stat.object),
+        MemberExpression::PrivateFieldExpression(priv_mem) => analyzer.push_expr(&priv_mem.object),
+    }
+}
+
+/// Queue child tasks from an `AssignmentTargetMaybeDefault`.
+fn queue_target_maybe_default<'a>(
+    analyzer: &mut ReachAnalyzer<'a>,
+    target: &'a AssignmentTargetMaybeDefault<'a>,
+) {
+    let dead = analyzer.in_dead;
+    if let AssignmentTargetMaybeDefault::AssignmentTargetWithDefault(with_def) = target {
+        analyzer
+            .work
+            .push(BodyTask::AssignTarget(&with_def.binding, dead));
+        analyzer.push_expr(&with_def.init);
+    } else if let Some(inner) = target.as_assignment_target() {
+        analyzer.work.push(BodyTask::AssignTarget(inner, dead));
+    } else {
+        // Exhausted `AssignmentTargetMaybeDefault` variants.
+    }
+}
+
+/// Queue default initializers, computed keys, and member expressions inside an `AssignmentTarget`.
+pub(super) fn scan_assign_target<'a>(
+    analyzer: &mut ReachAnalyzer<'a>,
+    target: &'a AssignmentTarget<'a>,
+) {
+    let dead = analyzer.in_dead;
+    match target {
+        match_simple_assignment_target!(AssignmentTarget) => {
+            let simple = target.to_simple_assignment_target();
+            match simple {
+                SimpleAssignmentTarget::AssignmentTargetIdentifier(_) => {}
+                SimpleAssignmentTarget::TSAsExpression(cast) => {
+                    analyzer.push_expr(&cast.expression);
+                }
+                SimpleAssignmentTarget::TSSatisfiesExpression(cast) => {
+                    analyzer.push_expr(&cast.expression);
+                }
+                SimpleAssignmentTarget::TSNonNullExpression(non_null) => {
+                    analyzer.push_expr(&non_null.expression);
+                }
+                SimpleAssignmentTarget::TSTypeAssertion(cast) => {
+                    analyzer.push_expr(&cast.expression);
+                }
+                match_member_expression!(SimpleAssignmentTarget) => {
+                    scan_member_target(analyzer, simple.to_member_expression());
                 }
             }
         }
+        match_assignment_target_pattern!(AssignmentTarget) => {
+            match target.to_assignment_target_pattern() {
+                AssignmentTargetPattern::ArrayAssignmentTarget(arr) => {
+                    for elem in arr.elements.iter().flatten() {
+                        queue_target_maybe_default(analyzer, elem);
+                    }
+                    if let Some(rest) = &arr.rest {
+                        analyzer
+                            .work
+                            .push(BodyTask::AssignTarget(&rest.target, dead));
+                    }
+                }
+                AssignmentTargetPattern::ObjectAssignmentTarget(obj) => {
+                    for prop in &obj.properties {
+                        match prop {
+                            AssignmentTargetProperty::AssignmentTargetPropertyIdentifier(item) => {
+                                if let Some(init) = &item.init {
+                                    analyzer.push_expr(init);
+                                }
+                            }
+                            AssignmentTargetProperty::AssignmentTargetPropertyProperty(item) => {
+                                if item.computed
+                                    && let Some(key_expr) = item.name.as_expression()
+                                {
+                                    analyzer.push_expr(key_expr);
+                                }
+                                queue_target_maybe_default(analyzer, &item.binding);
+                            }
+                        }
+                    }
+                    if let Some(rest) = &obj.rest {
+                        analyzer
+                            .work
+                            .push(BodyTask::AssignTarget(&rest.target, dead));
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// Queue formal parameter initializers and binding-pattern expressions as fresh reachable roots.
+fn queue_params<'a>(
+    analyzer: &mut ReachAnalyzer<'a>,
+    params: &'a oxc_ast::ast::FormalParameters<'a>,
+) {
+    let dead = analyzer.in_dead;
+    for param in &params.items {
+        if let Some(init) = &param.initializer {
+            analyzer.record_fresh_root(init.span());
+            analyzer.work.push(BodyTask::Expr(init, Flag::Lowered));
+        }
+        analyzer
+            .work
+            .push(BodyTask::FreshBindingPat(&param.pattern, dead));
+    }
+    if let Some(rest) = &params.rest {
+        analyzer
+            .work
+            .push(BodyTask::FreshBindingPat(&rest.rest.argument, dead));
     }
 }
 
@@ -243,30 +245,41 @@ pub(super) fn queue_func<'a>(analyzer: &mut ReachAnalyzer<'a>, func: &'a Functio
     if let Some(body) = &func.body {
         analyzer.queue_fresh_stmts(body.span, &body.statements);
     }
-    for param in &func.params.items {
-        if let Some(init) = &param.initializer {
-            analyzer.record_fresh_root(init.span());
-            analyzer.work.push(BodyTask::Expr(init, Flag::Lowered));
-        }
-        scan_binding_defaults(analyzer, &param.pattern);
-    }
+    queue_params(analyzer, &func.params);
 }
 
-/// Queue a nested class's methods, field initializers, and static blocks.
+/// Queue a nested class's methods, computed keys, field initializers, and static blocks.
 pub(super) fn queue_class<'a>(analyzer: &mut ReachAnalyzer<'a>, class: &'a Class<'a>) {
     if let Some(super_class) = &class.super_class {
         analyzer.push_expr(super_class);
     }
     for elem in &class.body.body {
         match elem {
-            ClassElement::MethodDefinition(method) => queue_func(analyzer, &method.value),
+            ClassElement::MethodDefinition(method) => {
+                if method.computed
+                    && let Some(key_expr) = method.key.as_expression()
+                {
+                    analyzer.push_expr(key_expr);
+                }
+                queue_func(analyzer, &method.value);
+            }
             ClassElement::PropertyDefinition(prop) => {
+                if prop.computed
+                    && let Some(key_expr) = prop.key.as_expression()
+                {
+                    analyzer.push_expr(key_expr);
+                }
                 if let Some(val) = &prop.value {
                     analyzer.record_fresh_root(val.span());
                     analyzer.work.push(BodyTask::Expr(val, Flag::Lowered));
                 }
             }
             ClassElement::AccessorProperty(prop) => {
+                if prop.computed
+                    && let Some(key_expr) = prop.key.as_expression()
+                {
+                    analyzer.push_expr(key_expr);
+                }
                 if let Some(val) = &prop.value {
                     analyzer.record_fresh_root(val.span());
                     analyzer.work.push(BodyTask::Expr(val, Flag::Lowered));
@@ -280,6 +293,19 @@ pub(super) fn queue_class<'a>(analyzer: &mut ReachAnalyzer<'a>, class: &'a Class
     }
 }
 
+/// Queue `for-in` / `for-of` left-hand binding pattern or assignment target expressions.
+pub(super) fn queue_for_left<'a>(analyzer: &mut ReachAnalyzer<'a>, left: &'a ForStatementLeft<'a>) {
+    if let ForStatementLeft::VariableDeclaration(var_decl) = left {
+        push_var_decls(analyzer, var_decl);
+    } else if let Some(target) = left.as_assignment_target() {
+        analyzer
+            .work
+            .push(BodyTask::AssignTarget(target, analyzer.in_dead));
+    } else {
+        // Exhausted `ForStatementLeft` variants.
+    }
+}
+
 /// Queue `for (init; test; update)` expressions for nested-root scanning.
 pub(super) fn queue_for_headers<'a>(
     analyzer: &mut ReachAnalyzer<'a>,
@@ -287,11 +313,7 @@ pub(super) fn queue_for_headers<'a>(
 ) {
     if let Some(init) = &for_stmt.init {
         if let ForStatementInit::VariableDeclaration(var_decl) = init {
-            for decl in &var_decl.declarations {
-                if let Some(expr) = &decl.init {
-                    analyzer.push_expr(expr);
-                }
-            }
+            push_var_decls(analyzer, var_decl);
         } else if let Some(expr) = init.as_expression() {
             analyzer.push_expr(expr);
         } else {
@@ -325,11 +347,7 @@ pub(super) fn queue_export_default<'a>(
 /// Queue nested roots from a declaration/export/module statement.
 pub(super) fn queue_stmt_decl<'a>(analyzer: &mut ReachAnalyzer<'a>, stmt: &'a Statement<'a>) {
     if let Statement::VariableDeclaration(var_decl) = stmt {
-        for decl in &var_decl.declarations {
-            if let Some(init) = &decl.init {
-                analyzer.push_expr(init);
-            }
-        }
+        push_var_decls(analyzer, var_decl);
     } else if let Statement::FunctionDeclaration(func) = stmt {
         queue_func(analyzer, func);
     } else if let Statement::ClassDeclaration(class) = stmt {
@@ -354,13 +372,7 @@ pub(super) fn queue_declaration<'a>(analyzer: &mut ReachAnalyzer<'a>, decl: &'a 
     match decl {
         Declaration::FunctionDeclaration(func) => queue_func(analyzer, func),
         Declaration::ClassDeclaration(class) => queue_class(analyzer, class),
-        Declaration::VariableDeclaration(var_decl) => {
-            for item in &var_decl.declarations {
-                if let Some(init) = &item.init {
-                    analyzer.push_expr(init);
-                }
-            }
-        }
+        Declaration::VariableDeclaration(var_decl) => push_var_decls(analyzer, var_decl),
         Declaration::TSModuleDeclaration(module_decl) => {
             if let Some(TSModuleDeclarationBody::TSModuleBlock(block)) = &module_decl.body {
                 analyzer.queue_fresh_stmts(block.span, &block.body);
@@ -390,9 +402,11 @@ fn scan_loop_or_switch<'a>(
         queue_for_headers(analyzer, for_stmt);
         stmts.push(&for_stmt.body);
     } else if let Statement::ForInStatement(for_in) = stmt {
+        queue_for_left(analyzer, &for_in.left);
         analyzer.push_expr(&for_in.right);
         stmts.push(&for_in.body);
     } else if let Statement::ForOfStatement(for_of) = stmt {
+        queue_for_left(analyzer, &for_of.left);
         analyzer.push_expr(&for_of.right);
         stmts.push(&for_of.body);
     } else if let Statement::SwitchStatement(sw) = stmt {
@@ -425,7 +439,7 @@ pub(super) fn scan_stmt_for_nested_roots<'a>(
                     analyzer.push_expr(arg);
                 }
             }
-            Statement::ThrowStatement(thr) => analyzer.push_expr(&thr.argument),
+            Statement::ThrowStatement(throw_stmt) => analyzer.push_expr(&throw_stmt.argument),
             Statement::IfStatement(if_stmt) => {
                 analyzer.push_expr(&if_stmt.test);
                 stmts.push(&if_stmt.consequent);
@@ -442,6 +456,11 @@ pub(super) fn scan_stmt_for_nested_roots<'a>(
             Statement::TryStatement(try_stmt) => {
                 stmts.extend(try_stmt.block.body.iter());
                 if let Some(handler) = &try_stmt.handler {
+                    if let Some(param) = &handler.param {
+                        analyzer
+                            .work
+                            .push(BodyTask::BindingPat(&param.pattern, analyzer.in_dead));
+                    }
                     stmts.extend(handler.body.body.iter());
                 }
                 if let Some(fin) = &try_stmt.finalizer {
@@ -453,7 +472,7 @@ pub(super) fn scan_stmt_for_nested_roots<'a>(
                 analyzer.push_expr(&with_stmt.object);
                 stmts.push(&with_stmt.body);
             }
-            Statement::VariableDeclaration(var_decl) => push_var_inits(analyzer, var_decl),
+            Statement::VariableDeclaration(var_decl) => push_var_decls(analyzer, var_decl),
             Statement::ExportDefaultDeclaration(exp) => {
                 queue_export_default(analyzer, &exp.declaration);
             }
@@ -618,13 +637,7 @@ pub(super) fn scan_expr<'a>(analyzer: &mut ReachAnalyzer<'a>, expr: &'a Expressi
         Expression::ClassExpression(class) => analyzer.work.push(BodyTask::Class(class, dead)),
         Expression::ArrowFunctionExpression(arrow) => {
             analyzer.queue_fresh_stmts(arrow.body.span, &arrow.body.statements);
-            for param in &arrow.params.items {
-                if let Some(init) = &param.initializer {
-                    analyzer.record_fresh_root(init.span());
-                    analyzer.work.push(BodyTask::Expr(init, Flag::Lowered));
-                }
-                scan_binding_defaults(analyzer, &param.pattern);
-            }
+            queue_params(analyzer, &arrow.params);
         }
         Expression::JSXElement(elem) => analyzer.work.push(BodyTask::JsxElement(elem, dead)),
         Expression::JSXFragment(frag) => analyzer.work.push(BodyTask::JsxFragment(frag, dead)),
@@ -649,7 +662,12 @@ pub(super) fn scan_expr<'a>(analyzer: &mut ReachAnalyzer<'a>, expr: &'a Expressi
             analyzer.push_expr(&cond.consequent);
             analyzer.push_expr(&cond.alternate);
         }
-        Expression::AssignmentExpression(assign) => analyzer.push_expr(&assign.right),
+        Expression::AssignmentExpression(assign) => {
+            analyzer
+                .work
+                .push(BodyTask::AssignTarget(&assign.left, dead));
+            analyzer.push_expr(&assign.right);
+        }
         Expression::SequenceExpression(seq) => {
             for item in &seq.expressions {
                 analyzer.push_expr(item);

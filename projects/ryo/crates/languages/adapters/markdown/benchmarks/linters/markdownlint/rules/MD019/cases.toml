@@ -2,8 +2,8 @@
 name = "flags_multiple_spaces_after_hash"
 files = { "doc.md" = "#  Heading 1\n\n##   Heading 2\n" }
 expected = [
-    { rule = "MD019", file = "doc.md", line = 1 },
-    { rule = "MD019", file = "doc.md", line = 3 },
+  { rule = "MD019", file = "doc.md", line = 1 },
+  { rule = "MD019", file = "doc.md", line = 3 },
 ]
 
 [[cases]]

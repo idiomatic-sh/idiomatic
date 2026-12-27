@@ -2,7 +2,7 @@
 name = "flags_indented_heading"
 files = { "doc.md" = "  # Indented Heading\n" }
 expected = [
-    { rule = "MD023", file = "doc.md", line = 1 },
+  { rule = "MD023", file = "doc.md", line = 1 },
 ]
 
 [[cases]]

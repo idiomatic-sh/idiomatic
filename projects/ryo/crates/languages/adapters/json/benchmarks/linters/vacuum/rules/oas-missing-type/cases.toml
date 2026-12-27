@@ -2,7 +2,7 @@
 name = "flags_component_schema_missing_type"
 files = { "api.json" = "{\"openapi\":\"3.0.3\",\"info\":{\"title\":\"T\",\"version\":\"1.0\",\"description\":\"D\"},\"paths\":{},\"components\":{\"schemas\":{\"Empty\":{\"description\":\"No type here\"}}}}" }
 expected = [
-    { rule = "oas-missing-type", file = "api.json", start = 118, end = 148 },
+  { rule = "oas-missing-type", file = "api.json", start = 118, end = 148 },
 ]
 
 [[cases]]

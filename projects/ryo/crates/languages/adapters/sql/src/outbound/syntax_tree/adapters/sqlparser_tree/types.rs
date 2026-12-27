@@ -153,6 +153,24 @@ pub(crate) struct SqlLexeme {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) struct OffsetOverflow;
 
+/// Internal invariant failure raised by the iterative SQL AST lowering driver.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum LowerError {
+    /// Expected a lowered child node on the value stack, but the stack was empty.
+    EmptyValueStack,
+    /// Value stack contained leftover nodes after lowering completed.
+    StackBalanceMismatch,
+}
+
+/// Failure outcome from parsing or lowering one SQL file.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum ParseFailure {
+    /// Lexical or syntactic error reported by `sqlparser`.
+    SyntaxError,
+    /// Internal AST lowering stack invariant failure.
+    LowerInvariant(LowerError),
+}
+
 /// Character-column-to-byte lookup strategy for one SQL source line.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum LineCharMap {

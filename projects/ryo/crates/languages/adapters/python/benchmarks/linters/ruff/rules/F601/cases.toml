@@ -118,10 +118,11 @@ name = "nonliteral-addition"
 files = { "case.py" = "values = {1 + 1: 1, 2: 2}\n" }
 expected = []
 
+# Upstream ruff 0.17.8 misses signed large-int tuple equality; CPython collapses both keys into 1 entry.
 [[cases]]
 name = "tuple-signed-large-vs-float"
 files = { "case.py" = "x = {(-18446744073709551616, 1): 0, (-18446744073709551616, 1.0): 1}\n" }
-expected = []
+expected = [{ rule = "F601", file = "case.py", start = 36, end = 64 }]
 
 [[cases]]
 name = "tuple-bare-large-identical"
@@ -177,3 +178,25 @@ expected = [{ rule = "F601", file = "case.py", start = 18, end = 22 }]
 name = "positive-thousand-int-float"
 files = { "case.py" = "d = {1000: \"a\", 1000.0: \"b\"}\n" }
 expected = [{ rule = "F601", file = "case.py", start = 16, end = 22 }]
+
+# Upstream ruff 0.17.8 misses large-int vs exact binary64 float equality; CPython collapses both keys into 1 entry.
+[[cases]]
+name = "large-int-vs-float"
+files = { "case.py" = "d = {18446744073709551616: 0, 18446744073709551616.0: 1}\n" }
+expected = [{ rule = "F601", file = "case.py", start = 30, end = 52 }]
+
+[[cases]]
+name = "tuple-both-int-float"
+files = { "case.py" = "d = {(2, 3): 1, (2.0, 3.0): 2}\n" }
+expected = [{ rule = "F601", file = "case.py", start = 16, end = 26 }]
+
+# Upstream ruff 0.17.8 misses signed/large-int tuple vs float equality; CPython collapses both keys into 1 entry.
+[[cases]]
+name = "tuple-signed-and-large-int-float"
+files = { "case.py" = "d = {(-2, 18446744073709551616): 1, (-2.0, 18446744073709551616.0): 2}\n" }
+expected = [{ rule = "F601", file = "case.py", start = 36, end = 66 }]
+
+[[cases]]
+name = "arith-precision-distinct"
+files = { "case.py" = "d = {2 + 9007199254740993: 1, 2.0 + 9007199254740993: 2}\n" }
+expected = []

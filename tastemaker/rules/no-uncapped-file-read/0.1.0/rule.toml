@@ -28,8 +28,8 @@ let method-calls = select id from tree where kind = "method-call-expr";
 
 let len-named = select r.owner as owner from ref-tokens as r join idents as t on r.token = t.id where t.text = "len";
 let len-calls = select n.owner as id from len-named as n join method-calls as m on n.owner = m.id;
+let len-recvs = select l.id as len_id, e.child as recv from len-calls as l join "syntax-child" as e on l.id = e.parent where e.field = "receiver";
 let len-fns = axis(from=len-calls, relation="syntax-child", direction=nearest-ancestor, domain=functions);
-let has-len-fn = project(from=len-fns, columns=["related"]);
 
 let meta-named = select r.owner as owner from ref-tokens as r join idents as t on r.token = t.id where glob_any(t.text, "{metadata,symlink_metadata}");
 let meta-methods = select n.owner as id from meta-named as n join method-calls as m on n.owner = m.id;
@@ -44,8 +44,57 @@ let meta-call-args = select m.id as id, a.arg as arg from meta-calls as m join c
 let meta-call-keys = select m.id as id, k.key as path_key from meta-call-args as m join expr-path-keys as k on m.arg = k.expr;
 
 let meta-guards = union(left=meta-method-keys, right=meta-call-keys);
+let meta-ids = project(from=meta-guards, columns=["id"]);
 let meta-guard-fns = axis(from=meta-guards, relation="syntax-child", direction=nearest-ancestor, domain=functions);
-let sized-meta-guards = select m.related as fn_id, m.path_key as path_key from meta-guard-fns as m join has-len-fn as l on m.related = l.related;
+
+let len-recv-nodes = select recv as id from len-recvs;
+let recv-has-meta-desc = axis(from=len-recv-nodes, relation="syntax-child", direction=descendant, domain=meta-ids);
+let direct-meta-desc = select r.len_id as len_id, d.related as meta_id from len-recvs as r join recv-has-meta-desc as d on r.recv = d.id;
+let direct-meta-self = select r.len_id as len_id, m.id as meta_id from len-recvs as r join meta-ids as m on r.recv = m.id;
+let direct-meta-lens = union(left=direct-meta-desc, right=direct-meta-self);
+let direct-meta-guards = select f.related as fn_id, f.path_key as path_key from meta-guard-fns as f join direct-meta-lens as d on f.id = d.meta_id;
+
+let let-stmts = select id from tree where kind = "let-stmt";
+let let-inits = select s.id as binder, e.child as init from let-stmts as s join "syntax-child" as e on s.id = e.parent where e.field = "initializer";
+let let-pats = select s.id as binder, e.child as pat from let-stmts as s join "syntax-child" as e on s.id = e.parent where e.field = "pat";
+let let-exprs = select id from tree where kind = "let-expr";
+let let-expr-inits = select s.id as binder, e.child as init from let-exprs as s join "syntax-child" as e on s.id = e.parent where e.field = "expr";
+let let-expr-pats = select s.id as binder, e.child as pat from let-exprs as s join "syntax-child" as e on s.id = e.parent where e.field = "pat";
+let all-inits = union(left=let-inits, right=let-expr-inits);
+let all-pats = union(left=let-pats, right=let-expr-pats);
+let init-nodes = select init as id from all-inits;
+let init-has-meta-desc = axis(from=init-nodes, relation="syntax-child", direction=descendant, domain=meta-ids);
+let binder-meta-desc = select i.binder as binder, d.related as meta_id from all-inits as i join init-has-meta-desc as d on i.init = d.id;
+let binder-meta-self = select i.binder as binder, m.id as meta_id from all-inits as i join meta-ids as m on i.init = m.id;
+let meta-binders = union(left=binder-meta-desc, right=binder-meta-self);
+
+let ident-pats = select id from tree where kind = "ident-pat";
+let pat-nodes = select pat as id from all-pats;
+let pat-desc-idents = axis(from=pat-nodes, relation="syntax-child", direction=descendant, domain=ident-pats);
+let pat-ident-desc = select p.binder as binder, d.related as ipat from all-pats as p join pat-desc-idents as d on p.pat = d.id;
+let pat-ident-self = select p.binder as binder, i.id as ipat from all-pats as p join ident-pats as i on p.pat = i.id;
+let binder-ident-pats = union(left=pat-ident-desc, right=pat-ident-self);
+let ipat-names = select b.binder as binder, e.child as name_node from binder-ident-pats as b join "syntax-child" as e on b.ipat = e.parent where e.field = "name";
+let ipat-toks = select n.binder as binder, e.child as tok from ipat-names as n join "syntax-child" as e on n.name_node = e.parent;
+let binder-vars = select t.binder as binder, i.text as var_name from ipat-toks as t join idents as i on t.tok = i.id;
+let meta-var-bindings = select m.meta_id as meta_id, v.var_name as var_name from meta-binders as m join binder-vars as v on m.binder = v.binder;
+let meta-vars-in-fn = select f.related as fn_id, f.path_key as path_key, v.var_name as var_name from meta-guard-fns as f join meta-var-bindings as v on f.id = v.meta_id;
+
+let len-recv-keys = select l.len_id as len_id, k.key as recv_var from len-recvs as l join expr-path-keys as k on l.recv = k.expr;
+let len-recv-in-fn = select f.related as fn_id, k.recv_var as recv_var from len-fns as f join len-recv-keys as k on f.id = k.len_id;
+let var-meta-guards = select m.fn_id as fn_id, m.path_key as path_key from meta-vars-in-fn as m join len-recv-in-fn as l on m.fn_id = l.fn_id and m.var_name = l.recv_var;
+
+let meta-len-guards = union(left=direct-meta-guards, right=var-meta-guards);
+
+let bin-exprs = select id from tree where kind = "bin-expr";
+let bin-children = select b.id as bin_id, e.child as child from bin-exprs as b join "syntax-child" as e on b.id = e.parent;
+let cmp-bins = select c.bin_id as id from bin-children as c join tree as t on c.child = t.id where glob_any(t.text, "{<,<=,>,>=}");
+let bound-named = select r.owner as id from ref-tokens as r join idents as t on r.token = t.id where glob_any(t.text, "{min,clamp}");
+let bound-calls = select n.id as id from bound-named as n join method-calls as m on n.id = m.id;
+let size-checks = union(left=cmp-bins, right=bound-calls);
+let size-check-fns = axis(from=size-checks, relation="syntax-child", direction=nearest-ancestor, domain=functions);
+let has-size-check-fn = project(from=size-check-fns, columns=["related"]);
+let sized-meta-guards = select m.fn_id as fn_id, m.path_key as path_key from meta-len-guards as m join has-size-check-fn as c on m.fn_id = c.related;
 
 let read-args = select r.id as id, r.file as file, r.span as span, r.target as target, r.related as fn_id, a.arg as arg from read-fns as r join call-args as a on r.id = a.call;
 let read-with-key = select r.id as id, r.file as file, r.span as span, r.target as target, r.fn_id as fn_id, k.key as path_key from read-args as r join expr-path-keys as k on r.arg = k.expr;
@@ -170,9 +219,41 @@ pub fn load_with_metadata_no_len(path: &Path) -> std::io::Result<Vec<u8>> {
     let _ = fs::metadata(path)?;
     fs::read(path)
 }
+
+pub fn load_with_unrelated_label_len(path: &Path) -> std::io::Result<Vec<u8>> {
+    let metadata = std::fs::metadata(path)?;
+    let label = "example";
+    println!("{metadata:?} {}", label.len());
+    std::fs::read(path)
+}
+
+pub fn load_with_metadata_len_without_comparison(path: &Path) -> std::io::Result<Vec<u8>> {
+    let metadata = std::fs::metadata(path)?;
+    println!("{}", metadata.len());
+    std::fs::read(path)
+}
 '''
 then.findings = [
   { path = "src/lib.rs", line = 8 },
   { path = "src/lib.rs", line = 15 },
   { path = "src/lib.rs", line = 20 },
+  { path = "src/lib.rs", line = 27 },
+  { path = "src/lib.rs", line = 33 },
 ]
+
+[[scenarios]]
+id = "bound-metadata-var-with-comparison-passes"
+scenario = "Binding `std::fs::metadata(path)?` to a local variable and comparing `metadata.len()` passes."
+given.files.'src/lib.rs' = '''
+use std::path::Path;
+
+const MAX_FILE_BYTES: u64 = 16 * 1024 * 1024;
+
+pub fn load_bound_var(path: &Path) -> std::io::Result<Vec<u8>> {
+    let metadata = std::fs::metadata(path)?;
+    if metadata.len() > MAX_FILE_BYTES {
+        return Err(std::io::Error::other("too large"));
+    }
+    std::fs::read(path)
+}
+'''

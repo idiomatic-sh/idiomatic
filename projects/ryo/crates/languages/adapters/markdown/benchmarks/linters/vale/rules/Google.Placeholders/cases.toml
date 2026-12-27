@@ -2,8 +2,8 @@
 name = "flags_possessive_placeholders"
 files = { "doc.md" = "Set `YOUR_API_KEY` and MY_PROJECT_ID first.\n" }
 expected = [
-    { rule = "Google.Placeholders", file = "doc.md", line = 1 },
-    { rule = "Google.Placeholders", file = "doc.md", line = 1 },
+  { rule = "Google.Placeholders", file = "doc.md", line = 1 },
+  { rule = "Google.Placeholders", file = "doc.md", line = 1 },
 ]
 
 [[cases]]

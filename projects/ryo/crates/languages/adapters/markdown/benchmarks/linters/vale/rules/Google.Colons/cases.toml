@@ -2,8 +2,8 @@
 name = "flags_capitalized_word_after_colon"
 files = { "doc.md" = "See the option: Capitalized is discouraged.\n\n# Heading: After Colon\n" }
 expected = [
-    { rule = "Google.Colons", file = "doc.md", line = 1 },
-    { rule = "Google.Colons", file = "doc.md", line = 3 },
+  { rule = "Google.Colons", file = "doc.md", line = 1 },
+  { rule = "Google.Colons", file = "doc.md", line = 3 },
 ]
 
 [[cases]]

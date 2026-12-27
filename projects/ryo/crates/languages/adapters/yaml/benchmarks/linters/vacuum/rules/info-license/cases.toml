@@ -2,7 +2,7 @@
 name = "flags_info_missing_license"
 files = { "api.yaml" = "openapi: 3.0.3\ninfo:\n  title: T\n  version: \"1.0\"\npaths: {}\n" }
 expected = [
-    { rule = "info-license", file = "api.yaml", start = 15, end = 19 },
+  { rule = "info-license", file = "api.yaml", start = 15, end = 19 },
 ]
 
 [[cases]]

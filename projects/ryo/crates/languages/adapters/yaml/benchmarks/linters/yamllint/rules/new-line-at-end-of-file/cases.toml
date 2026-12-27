@@ -2,7 +2,7 @@
 name = "flags_file_without_trailing_newline"
 files = { "a.yaml" = "a: 1" }
 expected = [
-    { rule = "new-line-at-end-of-file", file = "a.yaml", start = 3, end = 4 },
+  { rule = "new-line-at-end-of-file", file = "a.yaml", start = 3, end = 4 },
 ]
 
 [[cases]]

@@ -5,7 +5,7 @@ use crate::direct_match::concepts::vm_ir::ops::VmProgram;
 use crate::direct_match::concepts::vm_ir::schema::{
     AncScope, AxisExec, EdgeId, KindFilter, KindSpec,
 };
-use crate::direct_match::schema::internal::MAX_VM_REGS;
+use crate::direct_match::schema::internal::{AncCountQuery, MAX_VM_REGS, SlotAncCount};
 use crate::direct_match::schema::{
     BoundSlot, ClauseId, MatcherTiming, Nanos, NodeIdentity, SourceBytes, StructuralHit,
 };
@@ -332,6 +332,8 @@ pub(super) enum EndFrame {
         anc_delta: AncDelta,
         /// Raised when at least one sub-block match occurred for the current candidate.
         cand_hit: Flag,
+        /// Enclosing `CollectKeysBase` suspended during `StreamFirst` and restored at `cont_pc`.
+        restore_ckb: CollectKeysBase,
     },
     /// Snapshot-collecting continuation frame for `last` and counted quantifiers.
     Collect {
@@ -518,6 +520,8 @@ pub(super) struct DescKeyIndex<Node> {
     pub(super) anc_pool: Vec<CachedAncNode<Node>>,
     /// Hash buckets mapping `KeyHash` to ascending indices into `cands`.
     pub(super) buckets: FxHashMap<KeyHash, SiblingBucket>,
+    /// Raised when `cands` are monotonically non-decreasing by `facts.span.start`.
+    pub(super) sorted_by_start: Flag,
     /// Monotonic LRU tick of the most recent access.
     pub(super) last_used: u64,
     /// Monotonic build generation incremented whenever this slot is populated.
@@ -526,14 +530,21 @@ pub(super) struct DescKeyIndex<Node> {
     pub(super) build_depth: u16,
 }
 
-/// Descendant key hash LRU cache owned by `MatcherState` (dynamically grows if all slots are pinned).
+/// Descendant key hash LRU cache owned by `MatcherState` (grows up to `DESC_INDEX_MAX_SLOTS`,
+/// and grows beyond that if all slots are simultaneously pinned by active nested builds).
 pub(super) struct DescKeyCache<Node> {
-    /// Reusable slots (normally capped at `DESC_INDEX_SLOTS`; grows cleanly if >8 nested builds are pinned).
+    /// Reusable slots grown dynamically per file up to `DESC_INDEX_MAX_SLOTS` (or more if all pinned).
     pub(super) slots: Vec<DescKeyIndex<Node>>,
     /// Monotonic LRU access counter.
     pub(super) lru_tick: u64,
     /// Monotonic build generation counter assigned when any slot is populated.
     pub(super) next_gen: u64,
+    /// Number of slots currently pinned (`build_depth > 0`).
+    pub(super) active_pinned: u16,
+    /// Peak simultaneously pinned slots observed during this per-file session.
+    pub(super) peak_pinned: u16,
+    /// Total candidate entries inspected during keyed descendant bucket probes in this session.
+    pub(super) probe_visits: u64,
 }
 
 /// Cached root-token selection state for `MatcherState::root_tokens`.
@@ -589,8 +600,10 @@ pub(super) struct MatcherState<Node> {
     pub(super) collect_keys_base: CollectKeysBase,
     /// Scratch stack for saving/restoring `extra_ancestors` across continuations.
     pub(super) anc_save: Vec<AncestorFrame<Node>>,
-    /// Per-root pool of captured ancestor kind slices referenced by `AncKindsRef`.
-    pub(super) anc_pool: Vec<Box<[KindBits]>>,
+    /// Flat per-root pool of precomputed `SlotAncCount` values referenced by `AncKindsRef` (O(1) per capture).
+    pub(super) anc_pool: Vec<SlotAncCount>,
+    /// Peak `anc_pool.len()` observed during this session (for O(D) linear storage verification).
+    pub(super) anc_pool_peak: usize,
     /// Memoization table for ancestor probe outcomes keyed by `(edge_id, node_identity)`.
     pub(super) anc_probe_memo: FxHashMap<(EdgeId, NodeIdentity), (Node, Flag)>,
     /// Memoization table for enclosing ancestor/nearest chain outcomes keyed by `(edge_id, node_identity)`.
@@ -617,8 +630,8 @@ pub(super) struct VmRun<'a, 'b, Node> {
     pub(super) cid: ClauseId,
     /// Raised when any downstream predicate reads captured field indices.
     pub(super) uses_index: Flag,
-    /// Capture slot ordinals that require ancestor-kind snapshots.
-    pub(super) anc_count_slots: &'a [Count],
+    /// Deduplicated `ancestor_count(slot, kinds)` specifications for this clause.
+    pub(super) anc_count_queries: &'a [AncCountQuery],
     /// Output sink accumulating surviving structural hits.
     pub(super) hits: &'a mut Vec<StructuralHit<Node>>,
 }

@@ -1,15 +1,25 @@
-//! Unit proofs for O(N) parent-linked `anc_pool` storage in `DescKeyIndex` (R2.05).
+//! Unit proofs for O(N) parent-linked `anc_pool` and O(D) `anc_counts` storage in `DescKeyIndex` (R2.05 / R3.06).
+
+mod scaling;
 
 use super::super::super::interface::MatcherSessionServicePort as _;
 use super::super::super::types::{NodeStep, RootTokenCache};
 use super::super::MatcherService;
 use crate::direct_match::concepts::compiler;
 use crate::direct_match::concepts::compiler::interface::CompilerServicePort as _;
-use crate::direct_match::schema::{ClauseId, MatcherTiming, SourceBytes};
+use crate::direct_match::concepts::evaluator;
+use crate::direct_match::concepts::evaluator::interface::{
+    EvaluatorServicePort, EvaluatorSessionServicePort as _,
+};
+use crate::direct_match::schema::{ClauseId, FileContext, MatcherTiming, SourceBytes};
 use compact_str::CompactString;
 use instrumentation::Off;
+use ryo_language::author::types::ByteSlice;
 use ryo_language::connection::errors::WalkError;
-use ryo_language::walk::concepts::syntax_stream::schema::{FlowRegion, RawComment, SyntaxValue};
+use ryo_language::walk::concepts::policy::interface::PolicyServicePort;
+use ryo_language::walk::concepts::syntax_stream::schema::{
+    Disposition, FlowRegion, RawComment, ScopedAnnotation, SuppressionRequest, SyntaxValue,
+};
 use ryo_language::walk::concepts::syntax_tree::interface::{
     PreorderVisitorServicePort, PreorderWalkServicePort, SyntaxTreeServicePort,
 };
@@ -20,9 +30,10 @@ use ryo_language::walk::concepts::syntax_tree::schema::{
 use ryo_language::{ByteSpan, Count, FieldCode, Flag, KindBits, Offset, SyntaxProperty};
 use ryo_plan::pattern_plan::types::{
     CaptureMode, Comparison, EdgeKey, EdgePath, EmissionPolicy, LineSpatialFilter, MatchClause,
-    MatchElement, MatchExtent, MatchPlan, MatchProperty, Navigation, Seal, StructuralEdge,
-    StructuralMatch, StructuralTest,
+    MatchCondition, MatchElement, MatchExtent, MatchPlan, MatchProperty, MatchValue, Navigation,
+    Seal, StructuralEdge, StructuralMatch, StructuralTest,
 };
+use ryo_relations::cells::types::Integer;
 use ryo_relations::description::types::{
     MultiValuedFields, ProviderCapabilities, RawNameNormalization, StringDecodedSource,
     SyntaxPropertyMask,
@@ -173,7 +184,13 @@ impl SyntaxTreeServicePort for ChainTree {
     }
 }
 
-fn build_depth_chain_plan(k_module: u16, k_alias: u16, k_delete: u16, k_name: u16) -> MatchPlan {
+fn build_depth_chain_plan(
+    k_module: u16,
+    k_alias: u16,
+    k_block: u16,
+    k_delete: u16,
+    k_name: u16,
+) -> MatchPlan {
     MatchPlan {
         first: MatchClause {
             root: StructuralMatch {
@@ -235,7 +252,11 @@ fn build_depth_chain_plan(k_module: u16, k_alias: u16, k_delete: u16, k_name: u1
                 ],
                 capture: CaptureMode::Local,
             },
-            conditions: Vec::new(),
+            conditions: vec![MatchCondition {
+                left: MatchValue::AncestorCount(Count(0), vec![KindBits(k_block)]),
+                comparison: Comparison::AtLeast,
+                right: MatchValue::Number(Integer::from(500_i64)),
+            }],
             or_groups: Vec::new(),
             extent: MatchExtent::Single,
             suppression: EmissionPolicy::Unconditional,
@@ -244,21 +265,18 @@ fn build_depth_chain_plan(k_module: u16, k_alias: u16, k_delete: u16, k_name: u1
     }
 }
 
-#[test]
-fn r2_05_depth_2000_chain_anc_pool_is_linear_with_exact_parent_semantics() {
-    // Depth-2,000 chain of nested blocks (even depths = K_BLOCK, odd depths = K_DELETE),
-    // each carrying a leaf K_NAME("x"). Under `AncScope::Track` (`not exists parent delete`),
-    // anc_pool must hold O(N) parent-linked entries (<= 2,500), NOT Theta(D^2) (~2,000,000),
-    // and must match ONLY the 1,000 leaves whose parent is K_BLOCK.
-    const K_MODULE: u16 = 1;
-    const K_ALIAS: u16 = 2;
-    const K_BLOCK: u16 = 3;
-    const K_DELETE: u16 = 4;
-    const K_NAME: u16 = 5;
-    const DEPTH: usize = 2_000;
+fn default_test_caps() -> ProviderCapabilities {
+    ProviderCapabilities {
+        supported_properties: SyntaxPropertyMask::ALL,
+        token_properties: SyntaxPropertyMask::ALL,
+        static_name_raw_bytes: RawNameNormalization::Normalized,
+        string_decoded_source: StringDecodedSource::LocalSpan,
+        multi_valued_fields: MultiValuedFields::EMPTY,
+    }
+}
 
-    let mut nodes = Vec::with_capacity(DEPTH * 2 + 2);
-    let mk_facts = |kind: u16, start: u32, end: u32| NodeFacts {
+fn mk_facts(kind: u16, start: u32, end: u32) -> NodeFacts {
+    NodeFacts {
         kind: KindBits(kind),
         field: FieldCode(0),
         span: ByteSpan {
@@ -266,61 +284,97 @@ fn r2_05_depth_2000_chain_anc_pool_is_linear_with_exact_parent_semantics() {
             end: Offset(end),
         },
         tag: OperatorTag::Absent,
-    };
+    }
+}
+
+struct AllowAllPolicy;
+
+impl PolicyServicePort for AllowAllPolicy {
+    type Facts = ();
+    fn prepare(&self, _src: ByteSlice<'_>, _anns: &[ScopedAnnotation], _facts: &mut Self::Facts) {}
+    fn decide(&self, _facts: &Self::Facts, _req: SuppressionRequest<'_>) -> Disposition {
+        Disposition::Publish
+    }
+}
+
+fn make_eval_session<'a, E, T>(eval: &'a E, tree: &'a T) -> E::Session<'a, T>
+where
+    E: EvaluatorServicePort,
+    T: SyntaxTreeServicePort + 'a,
+{
+    E::Session::from((eval, tree))
+}
+
+fn build_depth_chain_tree(
+    k_module: u16,
+    k_alias: u16,
+    k_block: u16,
+    k_delete: u16,
+    k_name: u16,
+    depth: usize,
+) -> ChainTree {
+    let mut nodes = Vec::with_capacity(depth * 2 + 2);
     nodes.push(ChainNode {
-        facts: mk_facts(K_MODULE, 0, 10),
+        facts: mk_facts(k_module, 0, 4_000),
         children: vec![1, 2],
         name: None,
     });
     nodes.push(ChainNode {
-        facts: mk_facts(K_ALIAS, 0, 1),
+        facts: mk_facts(k_alias, 0, 1),
         children: Vec::new(),
         name: Some("x"),
     });
-    for level in 0..DEPTH {
+    for level in 0..depth {
         let container_idx = nodes.len();
         let leaf_idx = container_idx + 1;
         let next_container = container_idx + 2;
-        let kind = if level % 2 == 0 { K_BLOCK } else { K_DELETE };
+        let kind = if level % 2 == 0 { k_block } else { k_delete };
         let mut ch = vec![leaf_idx];
-        if level + 1 < DEPTH {
+        if level + 1 < depth {
             ch.push(next_container);
         }
+        let pos = u32::try_from(level).unwrap_or(0) * 2 + 2;
         nodes.push(ChainNode {
-            facts: mk_facts(kind, 2, 10),
+            facts: mk_facts(kind, pos, 4_000),
             children: ch,
             name: None,
         });
-        let pos = u32::try_from(level).unwrap_or(0);
         nodes.push(ChainNode {
-            facts: mk_facts(K_NAME, pos, pos + 1),
+            facts: mk_facts(k_name, pos, pos + 1),
             children: Vec::new(),
             name: Some("x"),
         });
     }
+    ChainTree { nodes }
+}
 
-    let plan = build_depth_chain_plan(K_MODULE, K_ALIAS, K_DELETE, K_NAME);
+#[test]
+fn r2_05_depth_2000_chain_anc_pool_is_linear_with_exact_parent_semantics() {
+    // Depth-2,000 chain of nested blocks (even depths = K_BLOCK, odd depths = K_DELETE),
+    // each carrying a leaf K_NAME("x"), with `ancestor_count(n, K_BLOCK) >= 500`.
+    // Verifies O(D) total storage across BOTH index anc_pool AND session/result anc_counts (R3.06).
+    const K_MODULE: u16 = 1;
+    const K_ALIAS: u16 = 2;
+    const K_BLOCK: u16 = 3;
+    const K_DELETE: u16 = 4;
+    const K_NAME: u16 = 5;
+    const DEPTH: usize = 2_000;
 
-    let caps = ProviderCapabilities {
-        supported_properties: SyntaxPropertyMask::ALL,
-        token_properties: SyntaxPropertyMask::ALL,
-        static_name_raw_bytes: RawNameNormalization::Normalized,
-        string_decoded_source: StringDecodedSource::LocalSpan,
-        multi_valued_fields: MultiValuedFields::EMPTY,
-    };
+    let plan = build_depth_chain_plan(K_MODULE, K_ALIAS, K_BLOCK, K_DELETE, K_NAME);
     let comp = compiler::factory::new(Off);
     let prog = comp
-        .compile_with_capabilities(&[], caps, &[plan])
+        .compile_with_capabilities(&[], default_test_caps(), &[plan])
         .expect("compile depth-2000 keyed descendant plan");
 
-    let tree = ChainTree { nodes };
+    let tree = build_depth_chain_tree(K_MODULE, K_ALIAS, K_BLOCK, K_DELETE, K_NAME, DEPTH);
     let matcher = MatcherService::new(Off);
     let mut session = super::super::MatcherSessionService::from((&matcher, &tree));
     let mut line_starts = Vec::new();
     let mut extra_ancestors = Vec::new();
     let mut hits = Vec::new();
+    let src = vec![b'x'; 4_000];
     let mut step = NodeStep {
-        source: SourceBytes(b"0123456789"),
+        source: SourceBytes(&src),
         line_starts: &mut line_starts,
         base_ancestors: &[],
         extra_ancestors: &mut extra_ancestors,
@@ -339,14 +393,48 @@ fn r2_05_depth_2000_chain_anc_pool_is_linear_with_exact_parent_semantics() {
         )
         .expect("match_root succeeds");
 
-    let pool_len = session.state.desc_index.slots[0].anc_pool.len();
+    let idx_pool_len = session.state.desc_index.slots[0].anc_pool.len();
     assert!(
-        pool_len <= 2_500,
-        "R2.05: anc_pool must be O(N) parent-linked (<= 2,500), got {pool_len}"
+        idx_pool_len <= 2_500,
+        "R2.05: index anc_pool must be O(D) parent-linked (<= 2,500), got {idx_pool_len}"
+    );
+    let session_anc_peak = session.state.anc_pool_peak;
+    assert!(
+        session_anc_peak <= 2_500,
+        "R3.06: session anc_pool peak must be O(D) (<= 2,500, NOT Theta(D^2)), got {session_anc_peak}"
     );
     assert_eq!(
         hits.len(),
         DEPTH / 2,
         "exact parent guard must match only the 1,000 leaves under K_BLOCK, rejecting 1,000 under K_DELETE"
+    );
+    let retained_entries: usize = hits.iter().map(|hit| hit.anc_counts.len()).sum();
+    assert_eq!(
+        retained_entries,
+        DEPTH / 2,
+        "R3.06: retained hit ancestor entries must be O(D) (1,000, NOT Theta(D^2) ~500,000)"
+    );
+
+    let policy = AllowAllPolicy;
+    let eval_svc = evaluator::factory::new(
+        &policy,
+        crate::direct_match::concepts::flow_reachability::factory::new(Off),
+        Off,
+    );
+    let eval_session = make_eval_session(&eval_svc, &tree);
+    let evaluated = eval_session
+        .evaluate(
+            &prog,
+            FileContext::from("depth.py"),
+            SourceBytes(&src),
+            hits,
+        )
+        .expect("evaluate depth-2000 ancestor_count hits");
+    // Even levels 0, 2, ..., 1998 have 1, 2, ..., 1000 K_BLOCK ancestors respectively;
+    // those with >= 500 are levels 2*499 ..= 2*999 => 501 exact matches.
+    assert_eq!(
+        evaluated.len(),
+        501,
+        "R3.06: ancestor_count(n, K_BLOCK) >= 500 must select exact 501 deep leaves"
     );
 }

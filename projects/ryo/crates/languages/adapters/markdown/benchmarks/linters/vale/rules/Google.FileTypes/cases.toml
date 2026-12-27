@@ -2,8 +2,8 @@
 name = "flags_extension_used_as_file_type"
 files = { "doc.md" = "Edit a `.json` file and an .xml file.\n" }
 expected = [
-    { rule = "Google.FileTypes", file = "doc.md", line = 1 },
-    { rule = "Google.FileTypes", file = "doc.md", line = 1 },
+  { rule = "Google.FileTypes", file = "doc.md", line = 1 },
+  { rule = "Google.FileTypes", file = "doc.md", line = 1 },
 ]
 
 [[cases]]

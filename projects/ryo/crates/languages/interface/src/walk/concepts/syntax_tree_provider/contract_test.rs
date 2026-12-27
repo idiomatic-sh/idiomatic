@@ -332,6 +332,7 @@ enum FaultKind {
     NonMonotonicSpans,
     StaleStorageLeak,
     IgnoredSkip,
+    IgnoredInterestSkip,
 }
 
 struct FaultyTree<'a> {
@@ -351,7 +352,9 @@ impl<'a, 't, V> From<(&'a FaultyTree<'t>, &'a mut V)> for FaultyWalk<'a, 't, V> 
 impl<V: PreorderVisitorServicePort<usize>> PreorderWalkServicePort for FaultyWalk<'_, '_, V> {
     fn run(self) -> Result<(), WalkError> {
         let root_facts = self.0.node(0);
-        if self.1.interest(root_facts.kind) == NodeInterest::Visit {
+        let interested = self.1.interest(root_facts.kind) == NodeInterest::Visit
+            || matches!(self.0.fault, FaultKind::IgnoredInterestSkip);
+        if interested {
             let decision = self.1.enter(0, root_facts)?;
             if decision == WalkDecision::Descend || matches!(self.0.fault, FaultKind::IgnoredSkip) {
                 match self.0.fault {
@@ -369,7 +372,8 @@ impl<V: PreorderVisitorServicePort<usize>> PreorderWalkServicePort for FaultyWal
                     }
                     FaultKind::MismatchedFactBytes
                     | FaultKind::StaleStorageLeak
-                    | FaultKind::IgnoredSkip => {
+                    | FaultKind::IgnoredSkip
+                    | FaultKind::IgnoredInterestSkip => {
                         for idx in 1..=self.0.lines.len() {
                             self.1.visit_leaf(idx, self.0.node(idx))?;
                         }
@@ -673,4 +677,13 @@ fn rejects_stale_storage_leak_across_large_to_tiny() {
 #[should_panic(expected = "ignored WalkDecision::SkipSubtree at root")]
 fn rejects_ignored_walk_decision_skip() {
     check_provider_invariants(&FaultyProvider(FaultKind::IgnoredSkip), faulty_spec());
+}
+
+#[test]
+#[should_panic(expected = "ignored NodeInterest::SkipSubtree at root")]
+fn rejects_ignored_node_interest_skip() {
+    check_provider_invariants(
+        &FaultyProvider(FaultKind::IgnoredInterestSkip),
+        faulty_spec(),
+    );
 }

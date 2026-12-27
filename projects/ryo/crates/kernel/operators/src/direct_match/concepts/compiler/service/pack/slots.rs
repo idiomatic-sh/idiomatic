@@ -233,7 +233,7 @@ pub(super) fn compute_live_export_slots(
     let mut live = BTreeSet::new();
     live.extend([Count(0)]);
     live.extend(extra_exported.iter().copied());
-    live.extend(clause.anc_count_slots.iter().copied());
+    live.extend(clause.anc_count_queries.iter().map(|query| query.slot));
     let add_bound = |bound: SpanBound, set: &mut BTreeSet<Count>| match bound {
         SpanBound::Start(slot)
         | SpanBound::End(slot)

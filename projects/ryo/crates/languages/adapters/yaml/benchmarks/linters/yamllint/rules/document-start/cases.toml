@@ -2,7 +2,7 @@
 name = "flags_missing_document_start"
 files = { "a.yaml" = "a: 1\n" }
 expected = [
-    { rule = "document-start", file = "a.yaml", start = 0, end = 5 },
+  { rule = "document-start", file = "a.yaml", start = 0, end = 5 },
 ]
 
 [[cases]]

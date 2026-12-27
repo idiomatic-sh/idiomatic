@@ -200,7 +200,8 @@ where
                     line_starts: &[],
                     facts: &[],
                     ops: &[],
-                    anc_kinds: &[],
+                    anc_counts: &[],
+                    anc_count_queries: &[],
                     child_counts: &[],
                     window: Err(EvalReject::Undefined),
                 };
@@ -273,6 +274,7 @@ where
     /// Advance all rows in `bufs.rows` across one condition `cond`, collecting survivors in `bufs.rows`.
     fn step_condition_rows(
         &self,
+        clause: &CompiledClause,
         cond: &CompiledCondition,
         env: &mut RowFileEnv<'_>,
         bufs: &mut RowWorkBufs<T::Node>,
@@ -281,7 +283,14 @@ where
         bufs.work.clear();
         bufs.work.extend(bufs.rows.drain(..).rev());
         while let Some(row) = bufs.work.pop() {
-            match row_eval::step_row(self.tree, cond, row, env, &mut bufs.work)? {
+            match row_eval::step_row(
+                self.tree,
+                cond,
+                &clause.anc_count_queries,
+                row,
+                env,
+                &mut bufs.work,
+            )? {
                 RowStep::Done => {}
                 RowStep::Keep(ready) => bufs.next.push(ready),
                 RowStep::PathQuery {
@@ -318,13 +327,13 @@ where
         bufs.rows.push(FactRow {
             bindings: hit.bindings,
             facts: Vec::new(),
-            anc_kinds: hit.anc_kinds,
+            anc_counts: hit.anc_counts,
         });
         for cond in &clause.conditions {
             if bufs.rows.is_empty() {
                 break;
             }
-            self.step_condition_rows(cond, env, bufs)?;
+            self.step_condition_rows(clause, cond, env, bufs)?;
         }
         row_eval::filter_or_groups(self.tree, clause, &mut bufs.rows, &mut bufs.next, env)
     }
@@ -403,7 +412,7 @@ where
                             self.tree,
                             clause,
                             &hit.bindings,
-                            &hit.anc_kinds,
+                            &hit.anc_counts,
                             &mut scratch_facts,
                             &mut env,
                         )? == Flag::Raised
@@ -492,7 +501,7 @@ where
                             self.tree,
                             clause,
                             &hit.bindings,
-                            &hit.anc_kinds,
+                            &hit.anc_counts,
                             &mut scratch_facts,
                             &mut env,
                         )? == Flag::Raised
@@ -563,7 +572,7 @@ where
                             self.tree,
                             clause,
                             &hit.bindings,
-                            &hit.anc_kinds,
+                            &hit.anc_counts,
                             &mut scratch_facts,
                             &mut env,
                         )? == Flag::Lowered
@@ -573,7 +582,7 @@ where
                         let row = FactRow {
                             bindings: hit.bindings,
                             facts: mem::take(&mut scratch_facts),
-                            anc_kinds: hit.anc_kinds,
+                            anc_counts: hit.anc_counts,
                         };
                         self.record_extract_with_policy(
                             clause, clause_id, row, source, &mut state,

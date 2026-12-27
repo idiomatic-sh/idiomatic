@@ -2,7 +2,7 @@
 name = "flags_build_system_missing_requires"
 files = { "pyproject.toml" = "[build-system]\nbuild-backend = \"hatchling.build\"\n" }
 expected = [
-    { rule = "pyproject-build-system-requires", file = "pyproject.toml", start = 1, end = 13 },
+  { rule = "pyproject-build-system-requires", file = "pyproject.toml", start = 1, end = 13 },
 ]
 
 [[cases]]

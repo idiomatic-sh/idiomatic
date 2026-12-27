@@ -45,13 +45,17 @@ pub(in super::super) enum SemanticAnchor {
     Found(SemanticTarget),
 }
 
-/// Internal invariant error raised when an arena lookup receives an out-of-bounds handle.
+/// Internal invariant error raised when an arena lookup receives an invalid or unresolved handle.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum ArenaHandleError {
     /// `BindingId` did not index a live entry in `SemanticArena::bindings`.
     InvalidBinding(BindingId),
     /// `ScopeId` did not index a live entry in `SemanticArena::scopes`.
     InvalidScope(ScopeId),
+    /// Intrusive scope-head index did not index a live entry in `SemanticArena::scope_heads`.
+    InvalidHead(u32),
+    /// Finalized occurrence referenced a `BindingId` that received no concrete `BindingTarget`.
+    UnresolvedBinding(BindingId),
 }
 
 /// Typed index into `PySemantic::module_prefixes` sharing one module path across imported members.
@@ -231,7 +235,7 @@ pub(super) enum OccResolution {
 }
 
 /// Compact 4-byte per-occurrence qualified-name prefix tag (zero per-node heap alloc).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(super) struct QualPrefix(u32);
 
 impl QualPrefix {
@@ -641,18 +645,24 @@ pub(super) const fn map_decl_kind(binding: &ArenaBinding, scope_kind: ArenaScope
 pub(super) fn compute_scope_depths(
     arena: &SemanticArena<'_, '_>,
     out_depths: &mut Vec<ScopeDepth>,
-) {
+) -> Result<(), ArenaHandleError> {
     out_depths.clear();
     out_depths.resize(arena.scopes.len(), ScopeDepth(0));
     for (idx, scope) in arena.scopes.iter().enumerate().skip(1) {
         let parent_depth = match scope.parent {
-            OptScopeId::Some(parent) => out_depths.get(parent.index()).map_or(0, |depth| depth.0),
+            OptScopeId::Some(parent) => {
+                out_depths
+                    .get(parent.index())
+                    .ok_or(ArenaHandleError::InvalidScope(parent))?
+                    .0
+            }
             OptScopeId::None => 0,
         };
         if let Some(slot) = out_depths.get_mut(idx) {
             *slot = ScopeDepth(parent_depth.saturating_add(1));
         }
     }
+    Ok(())
 }
 
 /// Return the first non-proxy lexical binding in `scope`'s chain starting at `head_bid`.
@@ -684,7 +694,7 @@ pub(super) fn find_shadowed_enclosing(
         if arena.scope_kind(anc_id)? == ArenaScopeKind::Class {
             continue;
         }
-        if let OptBinding::Some(head_bid) = arena.scope_get(anc_id, name.0)
+        if let OptBinding::Some(head_bid) = arena.scope_get(anc_id, name.0)?
             && let OptBinding::Some(found) = first_lexical_binding(arena, head_bid)?
         {
             return Ok(OptBinding::Some(found));

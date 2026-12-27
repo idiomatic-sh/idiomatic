@@ -17,7 +17,7 @@ fn parses_properties_comparisons_and_or_groups() {
 
     let mut cmp_cur = QueryCursor::from(r#"(a.text, b.text) in [("x", "y")]"#);
     let cmp = ParsedComparison::try_from((&mut cmp_cur, &tokens)).expect("tuple comparison");
-    assert!(matches!(cmp.0.left, WrittenValue::Tuple(items) if items.len() == 2));
+    assert!(matches!(&cmp.0.left, WrittenValue::Tuple(items) if items.len() == 2));
 
     let mut or_cur = QueryCursor::from("a.start = 1 or b.start = 2)");
     let group = ParsedOrGroup::try_from((&mut or_cur, &tokens)).expect("or group");

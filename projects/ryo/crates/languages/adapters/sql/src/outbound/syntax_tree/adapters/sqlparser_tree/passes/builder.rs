@@ -1,4 +1,4 @@
-//! Shared AST lowering cursor, span-anchoring helpers, and acyclic query bridge.
+//! Shared AST lowering cursor and span-anchoring helpers.
 
 use super::super::constants::{DOT_SEP, DOT_STAR_SUFFIX};
 use super::super::schemas;
@@ -15,17 +15,8 @@ use ryo_language::walk::concepts::syntax_tree::schema::{
     KindMask, NodeOperator, TokenSignificance,
 };
 use ryo_language::{ByteSpan, FieldCode, KindBits, Offset};
-use sqlparser::ast::{ObjectName, OrderByExpr, Query};
+use sqlparser::ast::ObjectName;
 use sqlparser::tokenizer::Span;
-
-/// Zero-cost static bridge breaking mutual recursion between expression and query lowering.
-pub(super) trait QueryBridge {
-    /// Lower a nested `Query` node inside an expression or window.
-    fn lower_query(ctx: &mut LowerCtx<'_>, query: &Query, role: Role) -> SqlNode;
-
-    /// Lower an `ORDER BY` item list inside a window specification.
-    fn lower_order_by_list(ctx: &mut LowerCtx<'_>, exprs: &[OrderByExpr]) -> SqlNode;
-}
 
 /// Mutable AST lowering cursor building `SqlStorage::nodes` in preorder.
 pub(super) struct LowerCtx<'a> {

@@ -2,10 +2,10 @@
 name = "flags_spaces_before_and_after_colons_and_question_marks"
 files = { "a.yaml" = "a : 1\nb:  2\nx: &k foo\n*k  : 3\n?  key\n: val\n" }
 expected = [
-    { rule = "colons", file = "a.yaml", start = 2, end = 3 },
-    { rule = "colons", file = "a.yaml", start = 7, end = 8 },
-    { rule = "colons", file = "a.yaml", start = 26, end = 27 },
-    { rule = "colons", file = "a.yaml", start = 30, end = 31 },
+  { rule = "colons", file = "a.yaml", start = 2, end = 3 },
+  { rule = "colons", file = "a.yaml", start = 7, end = 8 },
+  { rule = "colons", file = "a.yaml", start = 26, end = 27 },
+  { rule = "colons", file = "a.yaml", start = 30, end = 31 },
 ]
 
 [[cases]]

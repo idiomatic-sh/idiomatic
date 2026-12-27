@@ -2,7 +2,7 @@
 name = "flags_multiple_consecutive_blank_lines"
 files = { "doc.md" = "# Title\n\n\nParagraph\n" }
 expected = [
-    { rule = "MD012", file = "doc.md", line = 3 },
+  { rule = "MD012", file = "doc.md", line = 3 },
 ]
 
 [[cases]]

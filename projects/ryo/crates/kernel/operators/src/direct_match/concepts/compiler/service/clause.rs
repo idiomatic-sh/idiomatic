@@ -42,8 +42,8 @@ struct ClausePreScan {
     has_window: Flag,
     /// Whether any condition, join test, or structural edge key reads `MatchProperty::FieldIndex`.
     uses_index: Flag,
-    /// Unique capture slots referenced by `MatchValue::AncestorCount`.
-    anc_count_slots: Vec<Count>,
+    /// Deduplicated `(slot, kinds)` queries referenced by `MatchValue::AncestorCount`.
+    anc_count_queries: Vec<crate::direct_match::schema::internal::AncCountQuery>,
 }
 
 /// Returns [`Flag::Raised`] if any test in `tests` reads `MatchProperty::FieldIndex`.
@@ -101,7 +101,7 @@ fn shape_uses_field_index(shape: &StructuralMatch) -> Flag {
 fn scan_clause_flags(clause: &MatchClause) -> ClausePreScan {
     let mut has_window = Flag::Lowered;
     let mut uses_index = shape_uses_field_index(&clause.root);
-    let mut anc_count_slots = Vec::new();
+    let mut anc_count_queries = Vec::new();
     for cond in clause.conditions.iter().chain(
         clause
             .or_groups
@@ -118,13 +118,13 @@ fn scan_clause_flags(clause: &MatchClause) -> ClausePreScan {
         {
             uses_index = Flag::Raised;
         }
-        classify::collect_anc_count_slots(&cond.left, &mut anc_count_slots);
-        classify::collect_anc_count_slots(&cond.right, &mut anc_count_slots);
+        classify::collect_anc_count_queries(&cond.left, &mut anc_count_queries);
+        classify::collect_anc_count_queries(&cond.right, &mut anc_count_queries);
     }
     ClausePreScan {
         has_window,
         uses_index,
-        anc_count_slots,
+        anc_count_queries,
     }
 }
 
@@ -507,7 +507,7 @@ fn assemble_draft_clause(
             token_root,
             line_spatial: clause.root.line_spatial.clone(),
             spatial_ref: ClauseSpatialRef::None,
-            anc_count_slots: asm.pre.anc_count_slots.into_boxed_slice(),
+            anc_count_queries: asm.pre.anc_count_queries.into_boxed_slice(),
             extent: clause.extent,
             file_guards: asm.file_guards.into_boxed_slice(),
             file_or_groups: asm.file_or_groups.into_boxed_slice(),
@@ -551,7 +551,7 @@ pub(super) fn compile_clause(
     max_kind: &mut Count,
 ) -> Result<DraftClause, DirectCompileError> {
     let pre = scan_clause_flags(clause);
-    let needs_anc_capture = if pre.anc_count_slots.is_empty() {
+    let needs_anc_capture = if pre.anc_count_queries.is_empty() {
         Flag::Lowered
     } else {
         Flag::Raised

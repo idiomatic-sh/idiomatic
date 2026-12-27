@@ -4,7 +4,9 @@ use super::super::constants::{
     SOFT_CAP_LEXEMES, SOFT_CAP_LINES, SOFT_CAP_NODES, SOFT_CAP_TEXT_BYTES,
 };
 use super::super::schemas;
-use super::super::types::{ParseMasks, PrevSigKind, SqlLexeme, SqlSource, SqlStorage};
+use super::super::types::{
+    ParseFailure, ParseMasks, PrevSigKind, SqlLexeme, SqlSource, SqlStorage,
+};
 use super::lower;
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::types::{self as syntax_types, Kind};
@@ -60,13 +62,14 @@ fn absent_node_mask(present_nodes: KindMask) -> KindMask {
 ///
 /// # Errors
 ///
-/// Records diagnostic spans in `storage.diagnostics` and returns `Err(())` when `sqlparser`
-/// rejects lexically or syntactically malformed SQL.
+/// Records diagnostic spans in `storage.diagnostics` and returns `Err(ParseFailure::SyntaxError)`
+/// when `sqlparser` rejects lexically or syntactically malformed SQL, or
+/// `Err(ParseFailure::LowerInvariant)` if AST lowering violates an internal stack invariant.
 pub(in super::super) fn parse_script(
     source: SqlSource<'_>,
     bom: Offset,
     storage: &mut SqlStorage,
-) -> Result<ParseMasks, ()> {
+) -> Result<ParseMasks, ParseFailure> {
     reset_storage(storage);
     schemas::build_line_index(source, &mut storage.line_index);
 
@@ -77,7 +80,7 @@ pub(in super::super) fn parse_script(
         Err(err) => {
             let start = schemas::location_to_offset(err.location, &storage.line_index, source, bom);
             storage.diagnostics.push(ByteSpan { start, end: start });
-            return Err(());
+            return Err(ParseFailure::SyntaxError);
         }
     };
 
@@ -117,10 +120,11 @@ pub(in super::super) fn parse_script(
     else {
         let end = schemas::to_offset(source.0.len(), bom);
         storage.diagnostics.push(ByteSpan { start: bom, end });
-        return Err(());
+        return Err(ParseFailure::SyntaxError);
     };
 
-    let present_nodes = lower::lower_script(&statements, source, bom, storage);
+    let present_nodes = lower::lower_script(&statements, source, bom, storage)
+        .map_err(ParseFailure::LowerInvariant)?;
     let absent_nodes = absent_node_mask(present_nodes);
     Ok(ParseMasks {
         present_tokens,

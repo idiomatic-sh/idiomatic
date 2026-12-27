@@ -9,6 +9,7 @@ use ryo_relations::description::types::{
 };
 use ryo_ryoql::pattern::types::PatternLibrary;
 
+mod lifecycle_depth;
 mod lifts;
 
 fn patterns(_: Off, _: Off) -> impl PatternPlanServicePort {

@@ -2,10 +2,10 @@
 name = "flags_first_person_pronouns"
 files = { "doc.md" = "I think my config works for me when I, too, run it.\n" }
 expected = [
-    { rule = "Google.FirstPerson", file = "doc.md", line = 1 },
-    { rule = "Google.FirstPerson", file = "doc.md", line = 1 },
-    { rule = "Google.FirstPerson", file = "doc.md", line = 1 },
-    { rule = "Google.FirstPerson", file = "doc.md", line = 1 },
+  { rule = "Google.FirstPerson", file = "doc.md", line = 1 },
+  { rule = "Google.FirstPerson", file = "doc.md", line = 1 },
+  { rule = "Google.FirstPerson", file = "doc.md", line = 1 },
+  { rule = "Google.FirstPerson", file = "doc.md", line = 1 },
 ]
 
 [[cases]]

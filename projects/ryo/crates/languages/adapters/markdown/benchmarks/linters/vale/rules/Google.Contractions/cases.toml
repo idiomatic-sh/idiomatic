@@ -2,9 +2,9 @@
 name = "flags_uncontracted_phrases"
 files = { "doc.md" = "It is clear you do not need this and cannot fail.\n" }
 expected = [
-    { rule = "Google.Contractions", file = "doc.md", line = 1 },
-    { rule = "Google.Contractions", file = "doc.md", line = 1 },
-    { rule = "Google.Contractions", file = "doc.md", line = 1 },
+  { rule = "Google.Contractions", file = "doc.md", line = 1 },
+  { rule = "Google.Contractions", file = "doc.md", line = 1 },
+  { rule = "Google.Contractions", file = "doc.md", line = 1 },
 ]
 
 [[cases]]

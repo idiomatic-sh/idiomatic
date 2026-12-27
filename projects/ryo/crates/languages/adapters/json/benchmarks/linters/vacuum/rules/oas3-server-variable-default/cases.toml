@@ -2,14 +2,14 @@
 name = "flags_default_not_in_enum_oas30"
 files = { "api.json" = "{\"openapi\":\"3.0.3\",\"info\":{\"title\":\"T\",\"version\":\"1.0\",\"description\":\"D\"},\"servers\":[{\"url\":\"https://{env}.api.io\",\"variables\":{\"env\":{\"default\":\"staging\",\"enum\":[\"prod\",\"dev\"]}}}],\"paths\":{}}" }
 expected = [
-    { rule = "oas3-server-variable-default", file = "api.json", start = 135, end = 144 },
+  { rule = "oas3-server-variable-default", file = "api.json", start = 135, end = 144 },
 ]
 
 [[cases]]
 name = "flags_default_with_empty_enum_oas30"
 files = { "api.json" = "{\"openapi\":\"3.0.3\",\"info\":{\"title\":\"T\",\"version\":\"1.0\",\"description\":\"D\"},\"servers\":[{\"url\":\"https://{env}.api.io\",\"variables\":{\"env\":{\"default\":\"staging\",\"enum\":[]}}}],\"paths\":{}}" }
 expected = [
-    { rule = "oas3-server-variable-default", file = "api.json", start = 135, end = 144 },
+  { rule = "oas3-server-variable-default", file = "api.json", start = 135, end = 144 },
 ]
 
 [[cases]]

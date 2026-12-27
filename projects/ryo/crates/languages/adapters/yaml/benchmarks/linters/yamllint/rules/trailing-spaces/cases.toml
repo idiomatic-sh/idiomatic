@@ -2,8 +2,8 @@
 name = "flags_trailing_spaces_and_tabs"
 files = { "a.yaml" = "a: 1  \nb: 2\n# comment\t\n" }
 expected = [
-    { rule = "trailing-spaces", file = "a.yaml", start = 4, end = 6 },
-    { rule = "trailing-spaces", file = "a.yaml", start = 21, end = 22 },
+  { rule = "trailing-spaces", file = "a.yaml", start = 4, end = 6 },
+  { rule = "trailing-spaces", file = "a.yaml", start = 21, end = 22 },
 ]
 
 [[cases]]

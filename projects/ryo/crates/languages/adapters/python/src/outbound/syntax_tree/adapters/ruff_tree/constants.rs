@@ -33,6 +33,9 @@ pub(super) const SEMANTIC_SCOPES_SOFT_CAP: usize = 512;
 /// Soft retained element cap for reusable worker-local auxiliary semantic buffers.
 pub(super) const SEMANTIC_AUX_SOFT_CAP: usize = 256;
 
+/// Soft retained byte cap for reusable on-demand `BindingTarget` formatting scratch.
+pub(super) const TARGET_RENDER_BUF_SOFT_CAP: usize = 1024;
+
 /// Standard Python package manifest filename.
 pub(super) const PYPROJECT_NAME: &str = "pyproject.toml";
 

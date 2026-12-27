@@ -201,7 +201,7 @@ where
                 return Err(WalkError::Rejected);
             }
             let mut early_spans = Vec::new();
-            early_syntax::collect(&parsed.program, &mut early_spans);
+            early_syntax::collect(&parsed.program, &mut early_spans)?;
             if !early_spans.is_empty() {
                 for span in early_spans {
                     self.consumer.syntax_diagnostic(span);

@@ -1,5 +1,6 @@
 //! Read-only `SyntaxTreeServicePort` and preorder walk view over `ruff_python_parser::Parsed<Mod>`.
 
+use super::super::constants::TARGET_RENDER_BUF_SOFT_CAP;
 use super::super::passes::annotations;
 use super::super::passes::binding_target::{self, BindingTargetTable};
 use super::super::passes::semantic::PySemantic;
@@ -70,6 +71,8 @@ pub(super) struct RuffTreeReader<'ast, I> {
     locate_cache: RefCell<locate::LocateCache<'ast>>,
     /// Lazily materialized `SyntaxProperty::BindingTarget` table (only built when queried).
     binding_targets: OnceCell<BindingTargetTable>,
+    /// Borrowed worker-local scratch for rendering `BindingTarget` bytes on demand without K*L allocs.
+    target_render_buf: RefCell<&'ast mut Vec<u8>>,
 }
 
 impl<'ast, I, G: NodeServicePort> From<RuffTreeInput<'ast, I, G>> for RuffTreeReader<'ast, I> {
@@ -93,6 +96,7 @@ impl<'ast, I, G: NodeServicePort> From<RuffTreeInput<'ast, I, G>> for RuffTreeRe
             token_scratch: RefCell::new(&mut input.storage.token_scratch),
             locate_cache: RefCell::new(locate::LocateCache::empty()),
             binding_targets: OnceCell::new(),
+            target_render_buf: RefCell::new(&mut input.storage.target_render_buf),
         }
     }
 }
@@ -362,6 +366,30 @@ where
                     FactBytesLookup::Absent => FactBytesMatch::Absent,
                 },
             );
+        }
+        if property == SyntaxProperty::BindingTarget {
+            self.ensure_semantic()?;
+            let targets = self.binding_targets.get_or_init(|| {
+                let sem = self.semantic.borrow();
+                binding_target::build_lazy_targets(self.parsed.syntax(), self.annotations, &sem)
+            });
+            let mut buf = core::mem::take(*self.target_render_buf.borrow_mut());
+            buf.clear();
+            let rendered = self.semantic.borrow().render_binding_target_into(
+                self.node_target(node),
+                targets,
+                &mut buf,
+            );
+            let outcome = match rendered {
+                Flag::Raised => FactBytesMatch::Found(inspect(&buf)),
+                Flag::Lowered => FactBytesMatch::Absent,
+            };
+            buf.clear();
+            if buf.capacity() > TARGET_RENDER_BUF_SOFT_CAP {
+                buf.shrink_to(TARGET_RENDER_BUF_SOFT_CAP);
+            }
+            **self.target_render_buf.borrow_mut() = buf;
+            return Ok(outcome);
         }
         match self.fact(node, property)? {
             SyntaxValue::Text(text) => Ok(FactBytesMatch::Found(inspect(text.as_bytes()))),

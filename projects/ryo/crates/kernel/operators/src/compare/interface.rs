@@ -25,16 +25,6 @@ pub trait CompareServicePort: Send + Sync {
         plan: &ExtractPlan,
     ) -> Result<ExtractProgram, CompareCompileError>;
 
-    /// Compile a Stage-1 `ExtractPlan` against `grammar` with default capabilities into a screened `ExtractProgram`.
-    ///
-    /// # Errors
-    /// Propagates Stage-1 `DirectCompileError` or invalid column regexes.
-    fn compile_extract(
-        &self,
-        grammar: &[GrammarClosure],
-        plan: &ExtractPlan,
-    ) -> Result<ExtractProgram, CompareCompileError>;
-
     /// Execute `program` against extracted and/or hosted `tables`, emitting deterministically sorted and deduplicated `CompareHit`s.
     ///
     /// # Errors

@@ -1,10 +1,13 @@
 //! Top-level SQL script and DML/DDL statement lowering over `sqlparser`.
 
 use super::super::schemas;
-use super::super::types::{DecodedRange, ObjectNames, SqlNode, SqlSource, SqlStorage};
+use super::super::types::{DecodedRange, LowerError, ObjectNames, SqlSource, SqlStorage};
 use super::builder::LowerCtx;
-use super::lower_expr;
-use super::lower_query::{self, QueryLowerer};
+use super::lower_driver::{LowerDriver, LowerStep};
+use super::lower_expr::ExprStep;
+use super::lower_from::FromStep;
+use super::lower_query::QueryStep;
+use super::lower_query_clauses::ClauseStep;
 use crate::domain::fields::types::Role;
 use crate::domain::nodes::types::Node;
 use ryo_language::walk::concepts::syntax_tree::schema::{KindMask, NodeOperator};
@@ -14,13 +17,16 @@ use sqlparser::ast::{
     Update, UpdateTableFromKind,
 };
 
-/// Lower a parsed list of `sqlparser::ast::Statement` values into `storage.nodes`.
+/// Lower a parsed list of `sqlparser::ast::Statement` values into `storage.nodes` iteratively.
+///
+/// # Errors
+/// Returns [`LowerError`] if the iterative lowering value stack violates an internal invariant.
 pub(in super::super) fn lower_script(
     statements: &[Statement],
     source: SqlSource<'_>,
     bom: Offset,
     storage: &mut SqlStorage,
-) -> KindMask {
+) -> Result<KindMask, LowerError> {
     let mut ctx = LowerCtx {
         source,
         bom,
@@ -39,44 +45,54 @@ pub(in super::super) fn lower_script(
         DecodedRange::Absent,
         DecodedRange::Absent,
     );
-    for stmt in statements {
-        let child = lower_statement(&mut ctx, stmt);
-        ctx.attach_child(root, child);
+    let mut driver = LowerDriver::new();
+    for stmt in statements.iter().rev() {
+        driver.push_step(LowerStep::AttachOnly { parent: root });
+        driver.push_step(LowerStep::EnterStatement(stmt));
     }
-    ctx.present_nodes
+    driver.run(&mut ctx)?;
+    if !driver.results.is_empty() {
+        return Err(LowerError::StackBalanceMismatch);
+    }
+    Ok(ctx.present_nodes)
 }
 
-/// Lower one top-level `Statement`.
-fn lower_statement(ctx: &mut LowerCtx<'_>, stmt: &Statement) -> SqlNode {
+/// Schedule lowering of one top-level `Statement` onto `driver`.
+pub(super) fn enter_statement<'a>(
+    ctx: &mut LowerCtx<'_>,
+    driver: &mut LowerDriver<'a>,
+    stmt: &'a Statement,
+) {
     if let Statement::Query(query) = stmt {
-        lower_query::lower_query(ctx, query, Role::None)
+        driver.push_step(LowerStep::Query(QueryStep::EnterQuery(query, Role::None)));
     } else if let Statement::Insert(insert) = stmt {
-        lower_insert(ctx, insert)
+        enter_insert(ctx, driver, insert);
     } else if let Statement::Update(update) = stmt {
-        lower_update(ctx, update)
+        enter_update(ctx, driver, update);
     } else if let Statement::Delete(delete) = stmt {
-        lower_delete(ctx, delete)
+        enter_delete(ctx, driver, delete);
     } else if let Statement::CreateTable(table) = stmt {
-        lower_create_table(ctx, table)
+        enter_create_table(ctx, driver, table);
     } else if let Statement::CreateView(view) = stmt {
-        lower_create_view(ctx, view)
+        enter_create_view(ctx, driver, view);
     } else if let Statement::AlterTable(alter) = stmt {
-        lower_alter_table(ctx, alter)
+        enter_alter_table(ctx, driver, alter);
     } else {
         let span = ctx.raw_span(stmt.span());
-        ctx.alloc_node(
+        let node = ctx.alloc_node(
             Node::OtherStmt,
             Role::None,
             span,
             NodeOperator::Absent,
             DecodedRange::Absent,
             DecodedRange::Absent,
-        )
+        );
+        driver.push_node(node);
     }
 }
 
-/// Lower an `INSERT` statement.
-fn lower_insert(ctx: &mut LowerCtx<'_>, insert: &Insert) -> SqlNode {
+/// Schedule lowering of an `INSERT` statement onto `driver`.
+fn enter_insert<'a>(ctx: &mut LowerCtx<'_>, driver: &mut LowerDriver<'a>, insert: &'a Insert) {
     let span = ctx.raw_span(insert.span());
     let node = ctx.alloc_node(
         Node::InsertStmt,
@@ -86,15 +102,18 @@ fn lower_insert(ctx: &mut LowerCtx<'_>, insert: &Insert) -> SqlNode {
         DecodedRange::Absent,
         DecodedRange::Absent,
     );
+    driver.push_step(LowerStep::EmitNode(node));
     if let Some(source_query) = insert.source.as_ref() {
-        let child = lower_query::lower_query(ctx, source_query, Role::Body);
-        ctx.attach_child(node, child);
+        driver.push_step(LowerStep::AttachOnly { parent: node });
+        driver.push_step(LowerStep::Query(QueryStep::EnterQuery(
+            source_query,
+            Role::Body,
+        )));
     }
-    node
 }
 
-/// Lower an `UPDATE` statement.
-fn lower_update(ctx: &mut LowerCtx<'_>, update: &Update) -> SqlNode {
+/// Schedule lowering of an `UPDATE` statement onto `driver`.
+fn enter_update<'a>(ctx: &mut LowerCtx<'_>, driver: &mut LowerDriver<'a>, update: &'a Update) {
     let span = ctx.raw_span(update.span());
     let node = ctx.alloc_node(
         Node::UpdateStmt,
@@ -104,30 +123,37 @@ fn lower_update(ctx: &mut LowerCtx<'_>, update: &Update) -> SqlNode {
         DecodedRange::Absent,
         DecodedRange::Absent,
     );
-    let target = lower_query::lower_table_with_joins(ctx, &update.table);
-    ctx.attach_child(node, target);
-    for assign in &update.assignments {
-        let val = lower_expr::lower_expr::<QueryLowerer>(ctx, &assign.value, Role::None);
-        ctx.attach_child(node, val);
+    driver.push_step(LowerStep::EmitNode(node));
+    if let Some(selection) = update.selection.as_ref() {
+        driver.push_step(LowerStep::AttachOnly { parent: node });
+        driver.push_step(LowerStep::Clause(ClauseStep::FinishWhere));
+        driver.push_step(LowerStep::Expr(ExprStep::EnterExpr(
+            selection,
+            Role::Condition,
+        )));
     }
     if let Some(from_kind) = update.from.as_ref() {
         let tables = match from_kind {
             UpdateTableFromKind::BeforeSet(list) | UpdateTableFromKind::AfterSet(list) => list,
         };
         if !tables.is_empty() {
-            let from_node = lower_query::lower_from_clause(ctx, tables);
-            ctx.attach_child(node, from_node);
+            driver.push_step(LowerStep::AttachOnly { parent: node });
+            driver.push_step(LowerStep::From(FromStep::EnterFrom(tables)));
         }
     }
-    if let Some(selection) = update.selection.as_ref() {
-        let where_node = lower_query::lower_where_clause(ctx, selection);
-        ctx.attach_child(node, where_node);
+    for assign in update.assignments.iter().rev() {
+        driver.push_step(LowerStep::AttachOnly { parent: node });
+        driver.push_step(LowerStep::Expr(ExprStep::EnterExpr(
+            &assign.value,
+            Role::None,
+        )));
     }
-    node
+    driver.push_step(LowerStep::AttachOnly { parent: node });
+    driver.push_step(LowerStep::From(FromStep::EnterTwj(&update.table)));
 }
 
-/// Lower a `DELETE` statement.
-fn lower_delete(ctx: &mut LowerCtx<'_>, delete: &Delete) -> SqlNode {
+/// Schedule lowering of a `DELETE` statement onto `driver`.
+fn enter_delete<'a>(ctx: &mut LowerCtx<'_>, driver: &mut LowerDriver<'a>, delete: &'a Delete) {
     let span = ctx.raw_span(delete.span());
     let node = ctx.alloc_node(
         Node::DeleteStmt,
@@ -137,22 +163,30 @@ fn lower_delete(ctx: &mut LowerCtx<'_>, delete: &Delete) -> SqlNode {
         DecodedRange::Absent,
         DecodedRange::Absent,
     );
+    driver.push_step(LowerStep::EmitNode(node));
+    if let Some(selection) = delete.selection.as_ref() {
+        driver.push_step(LowerStep::AttachOnly { parent: node });
+        driver.push_step(LowerStep::Clause(ClauseStep::FinishWhere));
+        driver.push_step(LowerStep::Expr(ExprStep::EnterExpr(
+            selection,
+            Role::Condition,
+        )));
+    }
     let from_tables = match &delete.from {
         FromTable::WithFromKeyword(list) | FromTable::WithoutKeyword(list) => list,
     };
     if !from_tables.is_empty() {
-        let from_node = lower_query::lower_from_clause(ctx, from_tables);
-        ctx.attach_child(node, from_node);
+        driver.push_step(LowerStep::AttachOnly { parent: node });
+        driver.push_step(LowerStep::From(FromStep::EnterFrom(from_tables)));
     }
-    if let Some(selection) = delete.selection.as_ref() {
-        let where_node = lower_query::lower_where_clause(ctx, selection);
-        ctx.attach_child(node, where_node);
-    }
-    node
 }
 
-/// Lower a `CREATE TABLE` statement (including optional `AS SELECT` query).
-fn lower_create_table(ctx: &mut LowerCtx<'_>, table: &CreateTable) -> SqlNode {
+/// Schedule lowering of a `CREATE TABLE` statement (including optional `AS SELECT` query).
+fn enter_create_table<'a>(
+    ctx: &mut LowerCtx<'_>,
+    driver: &mut LowerDriver<'a>,
+    table: &'a CreateTable,
+) {
     let span = ctx.raw_span(table.span());
     let ObjectNames { simple, qualified } = ctx.intern_object_name(&table.name);
     let node = ctx.alloc_node(
@@ -163,15 +197,19 @@ fn lower_create_table(ctx: &mut LowerCtx<'_>, table: &CreateTable) -> SqlNode {
         simple,
         qualified,
     );
+    driver.push_step(LowerStep::EmitNode(node));
     if let Some(query) = table.query.as_ref() {
-        let child = lower_query::lower_query(ctx, query, Role::Body);
-        ctx.attach_child(node, child);
+        driver.push_step(LowerStep::AttachOnly { parent: node });
+        driver.push_step(LowerStep::Query(QueryStep::EnterQuery(query, Role::Body)));
     }
-    node
 }
 
-/// Lower a `CREATE VIEW` statement.
-fn lower_create_view(ctx: &mut LowerCtx<'_>, view: &CreateView) -> SqlNode {
+/// Schedule lowering of a `CREATE VIEW` statement onto `driver`.
+fn enter_create_view<'a>(
+    ctx: &mut LowerCtx<'_>,
+    driver: &mut LowerDriver<'a>,
+    view: &'a CreateView,
+) {
     let span = ctx.raw_span(view.span());
     let ObjectNames { simple, qualified } = ctx.intern_object_name(&view.name);
     let node = ctx.alloc_node(
@@ -182,21 +220,25 @@ fn lower_create_view(ctx: &mut LowerCtx<'_>, view: &CreateView) -> SqlNode {
         simple,
         qualified,
     );
-    let body = lower_query::lower_query(ctx, &view.query, Role::Body);
-    ctx.attach_child(node, body);
-    node
+    driver.push_step(LowerStep::EmitNode(node));
+    driver.push_step(LowerStep::AttachOnly { parent: node });
+    driver.push_step(LowerStep::Query(QueryStep::EnterQuery(
+        &view.query,
+        Role::Body,
+    )));
 }
 
-/// Lower an `ALTER TABLE` statement.
-fn lower_alter_table(ctx: &mut LowerCtx<'_>, alter: &AlterTable) -> SqlNode {
+/// Lower an `ALTER TABLE` statement leaf directly onto `driver.results`.
+fn enter_alter_table(ctx: &mut LowerCtx<'_>, driver: &mut LowerDriver<'_>, alter: &AlterTable) {
     let span = ctx.raw_span(alter.span());
     let ObjectNames { simple, qualified } = ctx.intern_object_name(&alter.name);
-    ctx.alloc_node(
+    let node = ctx.alloc_node(
         Node::AlterTableStmt,
         Role::None,
         span,
         NodeOperator::Absent,
         simple,
         qualified,
-    )
+    );
+    driver.push_node(node);
 }

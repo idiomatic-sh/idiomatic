@@ -2,7 +2,7 @@
 name = "flags_sequence_unit_of_replicate"
 files = { "M.hs" = "module M where\nimport Control.Monad\nf n x = sequence_ (replicate n x)\n" }
 expected = [
-    { rule = "use-replicate-m-unit", file = "M.hs", start = 44, end = 69 },
+  { rule = "use-replicate-m-unit", file = "M.hs", start = 44, end = 69 },
 ]
 
 [[cases]]

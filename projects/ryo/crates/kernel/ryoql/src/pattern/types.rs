@@ -1,4 +1,7 @@
 //! Structural patterns retain scope and cardinality instead of relation names.
+
+mod lifecycle;
+
 use crate::query_tokens::types::{ByteOffset, QueryText, WordText};
 use ryo_relations::cells::types::Integer;
 use ryo_table::table::types::Count;
@@ -326,7 +329,7 @@ pub struct PatternEdge {
 }
 
 /// Production alternatives share one set of child constraints.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Debug, PartialEq, Eq)]
 pub struct WrittenPattern {
     /// Optional name of this capture.
     pub bind: CaptureName,
@@ -475,7 +478,7 @@ pub enum WrittenExtent {
 }
 
 /// Scalar expression evaluated on one surviving set of bindings.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Debug, PartialEq, Eq)]
 pub enum WrittenValue {
     /// Path predicate on a region.
     Path(PathQuery),
@@ -629,7 +632,7 @@ pub enum WrittenOptionalPredicate {
 }
 
 /// Recursive boolean predicate tree inside a Stage-2 `compare` `where` clause.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Debug, PartialEq, Eq)]
 pub enum WrittenComparePredicate {
     /// Logical conjunction (`left and right`).
     And(Box<Self>, Box<Self>),

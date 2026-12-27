@@ -2,8 +2,8 @@
 name = "flags_trailing_period_and_colon"
 files = { "doc.md" = "# Heading.\n\n## Section:\n" }
 expected = [
-    { rule = "MD026", file = "doc.md", line = 1 },
-    { rule = "MD026", file = "doc.md", line = 3 },
+  { rule = "MD026", file = "doc.md", line = 1 },
+  { rule = "MD026", file = "doc.md", line = 3 },
 ]
 
 [[cases]]

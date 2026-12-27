@@ -886,6 +886,10 @@ fn parse_explain_stderr(stderr: &str) -> ExplainMetrics {
         metrics.error = Some(String::from("[RYOQL EXPLAIN] reported rules=0"));
         return metrics;
     }
+    if c == 0 {
+        metrics.error = Some(format!("[RYOQL EXPLAIN] reported rules={r} with clauses=0"));
+        return metrics;
+    }
     if s.saturating_add(u) != c {
         metrics.error = Some(format!(
             "[RYOQL EXPLAIN] clause sum mismatch: screened({s}) + unscreened({u}) != clauses({c})"
@@ -921,6 +925,40 @@ fn parse_explain_stderr(stderr: &str) -> ExplainMetrics {
     metrics
 }
 
+fn build_explain_probe_args(
+    mode: &str,
+    pack_dir: &Path,
+    repo_root: &Path,
+    list_file: &Path,
+) -> Vec<String> {
+    let mut args = vec![
+        String::from("--mode"),
+        mode.to_owned(),
+        String::from("--pack-dir"),
+        pack_dir.display().to_string(),
+        String::from("--repo-root"),
+        repo_root.display().to_string(),
+        String::from("--files-list"),
+        list_file.display().to_string(),
+        String::from("--workers"),
+        String::from("1"),
+        String::from("--profile-ryoql"),
+    ];
+    if mode == "python" {
+        args.push(String::from("--include-ruf100"));
+    }
+    args
+}
+
+fn reconcile_explain_inventory(metrics: &mut ExplainMetrics, discovered_rules: usize) {
+    if metrics.error.is_none() && metrics.rules != discovered_rules {
+        metrics.error = Some(format!(
+            "[RYOQL EXPLAIN] rule inventory mismatch: probed rules={} != discovered .ryoql files={discovered_rules}",
+            metrics.rules
+        ));
+    }
+}
+
 fn run_explain_probe(
     binary: &Path,
     mode: &str,
@@ -949,19 +987,7 @@ fn run_explain_probe(
             ..ExplainMetrics::default()
         };
     }
-    let args = vec![
-        String::from("--mode"),
-        mode.to_owned(),
-        String::from("--pack-dir"),
-        pack_dir.display().to_string(),
-        String::from("--repo-root"),
-        td.path().display().to_string(),
-        String::from("--files-list"),
-        list_file.display().to_string(),
-        String::from("--workers"),
-        String::from("1"),
-        String::from("--profile-ryoql"),
-    ];
+    let args = build_explain_probe_args(mode, pack_dir, td.path(), &list_file);
     match run_child_with_timeout(binary, &args, timeout) {
         Err(err) => ExplainMetrics {
             error: Some(err),
@@ -1123,8 +1149,11 @@ fn audit_pack(
         }
     }
 
-    let explain = binary
+    let mut explain = binary
         .map(|bin| run_explain_probe(bin, &mode, pack_dir, smoke_ext, smoke_content, timeout));
+    if let Some(ex) = explain.as_mut() {
+        reconcile_explain_inventory(ex, rule_files.len());
+    }
 
     let unscreened_leaf_rules: Vec<String> = if let Some(ex) = &explain
         && ex.error.is_none()
@@ -1625,6 +1654,59 @@ mod tests {
                 .as_deref()
                 .is_some_and(|e| e.contains("missing required [RYOQL EXPLAIN]")),
             "missing required rule lists must fail"
+        );
+
+        let zero_clauses = concat!(
+            "[RYOQL EXPLAIN] rules=10 clauses=0 screened=0 unscreened=0\n",
+            "[RYOQL EXPLAIN] unscreened_rules(0): []\n",
+            "[RYOQL EXPLAIN] unkeyed_sib_rules(0): []\n"
+        );
+        assert!(
+            parse_explain_stderr(zero_clauses)
+                .error
+                .as_deref()
+                .is_some_and(|e| e.contains("clauses=0")),
+            "rules > 0 with clauses == 0 must fail closed"
+        );
+    }
+
+    #[test]
+    fn explain_probe_includes_ruf100_for_python_and_reconciles_rule_inventory() {
+        let py_args = build_explain_probe_args(
+            "python",
+            Path::new("/tmp/pack"),
+            Path::new("/tmp/repo"),
+            Path::new("/tmp/files.list"),
+        );
+        assert!(
+            py_args.iter().any(|arg| arg == "--include-ruf100"),
+            "python probe must pass --include-ruf100 so all tracked Ruff rules compile"
+        );
+        let rs_args = build_explain_probe_args(
+            "rust",
+            Path::new("/tmp/pack"),
+            Path::new("/tmp/repo"),
+            Path::new("/tmp/files.list"),
+        );
+        assert!(!rs_args.iter().any(|arg| arg == "--include-ruf100"));
+
+        let stderr = concat!(
+            "[RYOQL EXPLAIN] rules=417 clauses=500 screened=400 unscreened=100\n",
+            "[RYOQL EXPLAIN] unscreened_rules(1): [\"R001\"]\n",
+            "[RYOQL EXPLAIN] unkeyed_sib_rules(0): []\n"
+        );
+        let mut metrics = parse_explain_stderr(stderr);
+        assert!(metrics.error.is_none());
+        reconcile_explain_inventory(&mut metrics, 418);
+        assert!(
+            metrics
+                .error
+                .as_deref()
+                .is_some_and(|e| e.contains("rule inventory mismatch")
+                    && e.contains("417")
+                    && e.contains("418")),
+            "inventory mismatch must fail closed: {:?}",
+            metrics.error
         );
     }
 }

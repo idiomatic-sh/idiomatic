@@ -2,9 +2,9 @@
 name = "flags_non_hyphen_phone_numbers"
 files = { "doc.md" = "Call (123) 456-7890 or 123.456.7890. Or + 1 123 456 7890.\n" }
 expected = [
-    { rule = "Google.PhoneNumbers", file = "doc.md", line = 1 },
-    { rule = "Google.PhoneNumbers", file = "doc.md", line = 1 },
-    { rule = "Google.PhoneNumbers", file = "doc.md", line = 1 },
+  { rule = "Google.PhoneNumbers", file = "doc.md", line = 1 },
+  { rule = "Google.PhoneNumbers", file = "doc.md", line = 1 },
+  { rule = "Google.PhoneNumbers", file = "doc.md", line = 1 },
 ]
 
 [[cases]]

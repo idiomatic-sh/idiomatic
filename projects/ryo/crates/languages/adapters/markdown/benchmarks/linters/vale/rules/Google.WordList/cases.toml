@@ -2,10 +2,10 @@
 name = "flags_case_sensitive_word_list"
 files = { "doc.md" = "Check the url on android with k8s and CLI.\n" }
 expected = [
-    { rule = "Google.WordList", file = "doc.md", line = 1 },
-    { rule = "Google.WordList", file = "doc.md", line = 1 },
-    { rule = "Google.WordList", file = "doc.md", line = 1 },
-    { rule = "Google.WordList", file = "doc.md", line = 1 },
+  { rule = "Google.WordList", file = "doc.md", line = 1 },
+  { rule = "Google.WordList", file = "doc.md", line = 1 },
+  { rule = "Google.WordList", file = "doc.md", line = 1 },
+  { rule = "Google.WordList", file = "doc.md", line = 1 },
 ]
 
 [[cases]]

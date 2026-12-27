@@ -397,3 +397,188 @@ fn sql_capabilities_token_properties_match_token_fact_exactly() {
         unsupported_state
     );
 }
+
+#[derive(Default)]
+struct CountConsumer {
+    queries: usize,
+    subqueries: usize,
+}
+
+struct CountWalk<'a, T>(&'a mut CountConsumer, &'a T);
+
+impl<'a, T> From<(&'a mut CountConsumer, &'a T)> for CountWalk<'a, T> {
+    fn from((consumer, tree): (&'a mut CountConsumer, &'a T)) -> Self {
+        Self(consumer, tree)
+    }
+}
+
+struct CountVisitor<'a>(&'a mut CountConsumer);
+
+impl<N: Copy + Eq> PreorderVisitorServicePort<N> for CountVisitor<'_> {
+    fn interest(&self, _: KindBits) -> NodeInterest {
+        NodeInterest::Visit
+    }
+
+    fn enter(&mut self, _: N, facts: NodeFacts) -> Result<WalkDecision, WalkError> {
+        if facts.kind == syntax_types::kind_bits(Kind::Node(Node::Query)) {
+            self.0.queries += 1_usize;
+        } else if facts.kind == syntax_types::kind_bits(Kind::Node(Node::SubqueryExpr)) {
+            self.0.subqueries += 1_usize;
+        } else {
+            // Other SQL productions are not tallied here.
+        }
+        Ok(WalkDecision::Descend)
+    }
+
+    fn enter_ancestor(&mut self, _: N, _: KindBits) -> Result<WalkDecision, WalkError> {
+        Ok(WalkDecision::Descend)
+    }
+
+    fn leave(&mut self, _: N) {}
+
+    fn visit_leaf(&mut self, _: N, _: NodeFacts) -> Result<(), WalkError> {
+        Ok(())
+    }
+}
+
+impl TreeConsumerServicePort for CountConsumer {
+    fn finish_unreported(&mut self) {}
+    fn syntax_diagnostic(&mut self, span: ByteSpan) {
+        let ByteSpan { .. } = span;
+    }
+    type Walk<'a, T: SyntaxTreeServicePort + 'a>
+        = CountWalk<'a, T>
+    where
+        Self: 'a;
+}
+
+impl<T: SyntaxTreeServicePort> TreeWalkServicePort for CountWalk<'_, T> {
+    fn run(&mut self) -> Result<(), WalkError> {
+        let mut visitor = CountVisitor(self.0);
+        T::Preorder::from((self.1, &mut visitor)).run()
+    }
+}
+
+fn open_count<P>(
+    adapter: &P,
+    consumer: &mut CountConsumer,
+    source: &str,
+) -> Result<SyntaxAcceptance, WalkError>
+where
+    P: SyntaxTreeOutboundPort,
+{
+    let mut storage = adapter.storage();
+    let mut session = P::Session::from((adapter, consumer, &mut storage));
+    session.open_tree(
+        NameText::from("nested.sql"),
+        ByteSlice::from(source.as_bytes()),
+    )
+}
+
+fn run_deep_scalar_subquery_probe() {
+    use super::passes::lower;
+    use super::types::SqlSource;
+    use sqlparser::ast::{Expr, SelectItem, SetExpr, Statement};
+    use sqlparser::dialect::GenericDialect;
+    use sqlparser::parser::Parser;
+
+    // 1. End-to-end `open_tree` with deeply nested scalar subqueries parsed by `sqlparser`.
+    let mut max_parsed_depth = 0_usize;
+    let adapter = make_adapter();
+    for depth in [10_usize, 15_usize, 20_usize, 25_usize, 30_usize] {
+        let mut sql = String::with_capacity(depth * 10_usize + 16_usize);
+        for _ in 0_usize..depth {
+            sql.push_str("SELECT (");
+        }
+        sql.push('1');
+        for _ in 0_usize..depth {
+            sql.push(')');
+        }
+        let mut consumer = CountConsumer::default();
+        let res = open_count(&adapter, &mut consumer, &sql);
+        if res == Ok(SyntaxAcceptance::Accepted) {
+            assert_eq!(consumer.queries, depth);
+            assert_eq!(consumer.subqueries, depth.saturating_sub(1_usize));
+            max_parsed_depth = depth;
+        }
+    }
+    assert!(
+        max_parsed_depth >= 15_usize,
+        "expected sqlparser to parse nested scalar subqueries, got max depth {max_parsed_depth}"
+    );
+
+    // 2. Programmatically construct a depth-150 nested scalar-subquery AST
+    //    (`SELECT (SELECT (SELECT ... 1))`) and lower it directly through `lower_script`
+    //    on a 512 KiB stack to prove zero cross-component native recursion
+    //    (`Query -> Select -> SelectItem -> Expr::Subquery -> Query`).
+    let dialect = GenericDialect {};
+    let base_stmts = Parser::parse_sql(&dialect, "SELECT 1").expect("parse base SELECT 1");
+    let wrap_stmts = Parser::parse_sql(&dialect, "SELECT (SELECT 1)").expect("parse wrapper");
+    let Statement::Query(mut current) = base_stmts.into_iter().next().expect("base query") else {
+        panic!("expected Query");
+    };
+    let Statement::Query(template_wrap) = wrap_stmts.into_iter().next().expect("wrapper query")
+    else {
+        panic!("expected wrapper Query");
+    };
+
+    let target_depth = 150_usize;
+    for _ in 0_usize..target_depth {
+        let mut outer = template_wrap.clone();
+        if let SetExpr::Select(sel) = &mut *outer.body
+            && let Some(SelectItem::UnnamedExpr(Expr::Subquery(slot))) = sel.projection.first_mut()
+        {
+            *slot = current;
+        }
+        current = outer;
+    }
+
+    let stmt = Statement::Query(current);
+    let mut lower_storage = super::adapter::empty_storage();
+    let present = lower::lower_script(
+        core::slice::from_ref(&stmt),
+        SqlSource("SELECT 1"),
+        Offset::from(0_u32),
+        &mut lower_storage,
+    )
+    .expect("depth-150 scalar subquery must lower iteratively on 512 KiB stack");
+
+    let query_bits = syntax_types::kind_bits(Kind::Node(Node::Query));
+    let subq_bits = syntax_types::kind_bits(Kind::Node(Node::SubqueryExpr));
+    assert_eq!(present[query_bits], Flag::Raised);
+    assert_eq!(present[subq_bits], Flag::Raised);
+    let query_count = lower_storage
+        .nodes
+        .iter()
+        .filter(|rec| rec.kind == Node::Query)
+        .count();
+    let subq_count = lower_storage
+        .nodes
+        .iter()
+        .filter(|rec| rec.kind == Node::SubqueryExpr)
+        .count();
+    assert_eq!(query_count, target_depth + 1_usize);
+    assert_eq!(subq_count, target_depth);
+
+    // Iteratively unwrap before drop so `Drop` on the test AST never recurses on 512 KiB.
+    let Statement::Query(mut cursor) = stmt else {
+        panic!("expected Query");
+    };
+    while let SetExpr::Select(sel) = &mut *cursor.body {
+        let Some(SelectItem::UnnamedExpr(Expr::Subquery(slot))) = sel.projection.first_mut() else {
+            break;
+        };
+        let next = core::mem::replace(slot, template_wrap.clone());
+        cursor = next;
+    }
+}
+
+#[test]
+fn deeply_nested_scalar_subqueries_lower_iteratively_on_small_stack() {
+    let handle = std::thread::Builder::new()
+        .name("sql-deep-subquery".to_owned())
+        .stack_size(512_usize * 1024_usize)
+        .spawn(run_deep_scalar_subquery_probe)
+        .expect("spawn 512 KiB stack thread");
+    handle.join().expect("512 KiB SQL lowering thread panicked");
+}

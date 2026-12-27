@@ -2,14 +2,14 @@
 name = "flags_setext_after_atx"
 files = { "doc.md" = "# ATX Heading\n\nSetext Heading\n--------------\n" }
 expected = [
-    { rule = "MD003", file = "doc.md", line = 3 },
+  { rule = "MD003", file = "doc.md", line = 3 },
 ]
 
 [[cases]]
 name = "flags_closed_atx_after_open_atx"
 files = { "doc.md" = "# Open ATX\n\n## Closed ATX ##\n" }
 expected = [
-    { rule = "MD003", file = "doc.md", line = 3 },
+  { rule = "MD003", file = "doc.md", line = 3 },
 ]
 
 [[cases]]
@@ -21,6 +21,6 @@ expected = []
 name = "flags_nested_setext_after_atx_and_h3_atx_after_setext"
 files = { "a.md" = "# Title\n\n> Sub\n> ---\n", "b.md" = "Title\n=====\n\n### Sub\n" }
 expected = [
-    { rule = "MD003", file = "a.md", line = 3 },
-    { rule = "MD003", file = "b.md", line = 4 },
+  { rule = "MD003", file = "a.md", line = 3 },
+  { rule = "MD003", file = "b.md", line = 4 },
 ]

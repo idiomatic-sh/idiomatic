@@ -5,11 +5,8 @@ use super::interface::CompareServicePort;
 use super::schema::{CompareHit, CompareProgram, ExtractProgram, RelationTable};
 use instrumentation::{Instruments, PointName};
 use ryo_language::GrammarClosure;
-use ryo_language::walk::concepts::syntax_tree_provider::interface::{
-    ProviderCapabilities, RawNameNormalization, StringDecodedSource,
-};
+use ryo_language::walk::concepts::syntax_tree_provider::interface::ProviderCapabilities;
 use ryo_plan::compare_plan::types::{ComparePlan, ExtractPlan};
-use ryo_relations::description::types::{MultiValuedFields, SyntaxPropertyMask};
 
 mod compile;
 mod compile_expr;
@@ -59,24 +56,6 @@ impl<I: Instruments> CompareServicePort for CompareService<I> {
                     &self.instruments,
                 )
             })
-    }
-
-    fn compile_extract(
-        &self,
-        grammar: &[GrammarClosure],
-        plan: &ExtractPlan,
-    ) -> Result<ExtractProgram, CompareCompileError> {
-        self.compile_extract_with_capabilities(
-            grammar,
-            ProviderCapabilities {
-                supported_properties: SyntaxPropertyMask::ALL,
-                token_properties: SyntaxPropertyMask::ALL,
-                static_name_raw_bytes: RawNameNormalization::Normalized,
-                string_decoded_source: StringDecodedSource::LocalSpan,
-                multi_valued_fields: MultiValuedFields::EMPTY,
-            },
-            plan,
-        )
     }
 
     fn execute(

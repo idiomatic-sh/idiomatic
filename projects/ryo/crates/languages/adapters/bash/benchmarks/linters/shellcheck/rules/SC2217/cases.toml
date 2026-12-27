@@ -2,7 +2,7 @@
 name = "flags_input_redirect_to_echo"
 files = { "a.sh" = "#!/bin/bash\necho hi < file\n" }
 expected = [
-    { rule = "SC2217", file = "a.sh", start = 20, end = 26 },
+  { rule = "SC2217", file = "a.sh", start = 20, end = 26 },
 ]
 
 [[cases]]

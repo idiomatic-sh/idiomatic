@@ -3,9 +3,9 @@
 pub(crate) mod internal;
 
 use self::internal::{
-    AncKindsRef, BaseAdmitState, ClauseSpatialRef, CommentDirectiveGrammar, CompiledPolicy,
-    CompiledTupleSet, ConditionRegex, DirectBoundNode, DirectoryGate, FactRead, FileGuardGroup,
-    LiteralScreen, RegexScreen, ScreenId, SlotAncKinds, TokenRootPresence,
+    AncCountQuery, AncKindsRef, BaseAdmitState, ClauseSpatialRef, CommentDirectiveGrammar,
+    CompiledPolicy, CompiledTupleSet, ConditionRegex, DirectBoundNode, DirectoryGate, FactRead,
+    FileGuardGroup, LiteralScreen, RegexScreen, ScreenId, SlotAncCount, TokenRootPresence,
 };
 use super::concepts::vm_ir::ops::VmProgram;
 use super::concepts::vm_ir::schema::{ClauseFastGate, CompiledRegex, RequiredNeedle, TrieId};
@@ -241,8 +241,8 @@ pub struct CompiledClause {
     pub(crate) line_spatial: LineSpatialFilter,
     /// Dense compile-time deduplicated spatial containment set reference.
     pub(crate) spatial_ref: ClauseSpatialRef,
-    /// Capture slots whose ancestor kind chains must be recorded for `ancestor_count`.
-    pub(crate) anc_count_slots: Box<[Count]>,
+    /// Deduplicated `ancestor_count(slot, kinds)` queries evaluated incrementally at capture time.
+    pub(crate) anc_count_queries: Box<[AncCountQuery]>,
     /// Emitted finding span extent strategy.
     pub(crate) extent: MatchExtent,
     /// Cheap file-level guards evaluated before parsing.
@@ -653,6 +653,6 @@ pub struct StructuralHit<Node> {
     pub(crate) clause: ClauseId,
     /// Captured slot bindings for this match row.
     pub(crate) bindings: Vec<BoundSlot<Node>>,
-    /// Captured ancestor kind chains referenced by `ancestor_count`.
-    pub(crate) anc_kinds: Vec<SlotAncKinds>,
+    /// Precomputed `ancestor_count` results per bound slot (O(1) per query).
+    pub(crate) anc_counts: Vec<SlotAncCount>,
 }

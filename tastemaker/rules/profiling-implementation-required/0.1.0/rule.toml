@@ -89,7 +89,29 @@ let name-edges = select parent as call, child as name_ref from "syntax-child" wh
 let ref-tokens = select e.call as call, r.child as token from name-edges as e join "syntax-child" as r on e.name_ref = r.parent;
 let inst-method-names = select id from idents where glob_any(text, "{enter,enter_pull,span,measure,measure_component,measure_leaf,measure_leaf_with_counts,measure_pulls,measure_result,measure_with_counts,leave,outcome,now_ns}");
 let inst-call-names = select r.call as call from ref-tokens as r join inst-method-names as m on r.token = m.id;
-let active-inst-calls = select l.call as id, l.file as file from inst-call-recv as l join inst-call-names as r on l.call = r.call;
+let raw-inst-calls = select l.call as id, l.file as file from inst-call-recv as l join inst-call-names as r on l.call = r.call;
+
+let arg-lists = select parent as call, child as list from "syntax-child" where field = "arg-list";
+let call-args = select l.call as call, a.child as arg from arg-lists as l join "syntax-child" as a on l.list = a.parent where a.field = "args";
+let closures = select id from tree where kind = "closure-expr";
+let call-closures = select a.call as call, c.id as closure from call-args as a join closures as c on a.arg = c.id;
+let closure-bodies = select c.call as call, e.child as body from call-closures as c join "syntax-child" as e on c.closure = e.parent where e.field = "body";
+
+let block-exprs = select id from tree where kind = "block-expr";
+let stmt-lists = select id from tree where kind = "stmt-list";
+let compound-non-empty = select id from tree where text = "" and kind != "empty-stmt";
+let non-empty-stmt-lists = select e.parent as id from compound-non-empty as n join "syntax-child" as e on n.id = e.child;
+let empty-stmt-lists = antijoin(left=stmt-lists, right=non-empty-stmt-lists, left-on=["id"], right-on=["id"]);
+let block-lists = select b.id as block, e.child as list from block-exprs as b join "syntax-child" as e on b.id = e.parent;
+let empty-block-exprs = select b.block as id from block-lists as b join empty-stmt-lists as s on b.list = s.id;
+
+let tuple-exprs = select id from tree where kind = "tuple-expr";
+let non-empty-tuples = select e.parent as id from compound-non-empty as n join "syntax-child" as e on n.id = e.child;
+let empty-tuple-exprs = antijoin(left=tuple-exprs, right=non-empty-tuples, left-on=["id"], right-on=["id"]);
+
+let sham-bodies = union(left=empty-block-exprs, right=empty-tuple-exprs);
+let sham-inst-calls = select b.call as id from closure-bodies as b join sham-bodies as s on b.body = s.id;
+let active-inst-calls = antijoin(left=raw-inst-calls, right=sham-inst-calls, left-on=["id"], right-on=["id"]);
 let inst-in-fn = axis(from=active-inst-calls, relation="syntax-child", direction=nearest-ancestor, domain=functions);
 let inst-fns = select related as id from inst-in-fn;
 let inst-in-impl = axis(from=inst-fns, relation="syntax-child", direction=nearest-ancestor, domain=port-service-impls);
@@ -125,7 +147,9 @@ given.files."src/walk/service.rs" = '''
 pub struct WalkService<I> { instruments: I }
 impl<I: Instruments> WalkServicePort for WalkService<I> {
     fn walk(&mut self) {
-        self.instruments.measure("walk".into(), || {});
+        self.instruments.measure("walk".into(), || {
+            let _ = 1_usize;
+        });
     }
 }
 '''
@@ -189,7 +213,9 @@ given.files."src/b/service.rs" = '''
 pub struct BService<I> { instruments: I }
 impl<I: Instruments> BServicePort for BService<I> {
     fn run(&mut self) {
-        self.instruments.clone().measure_leaf("b".into(), || {});
+        self.instruments.clone().measure_leaf("b".into(), || {
+            let _ = 1_usize;
+        });
     }
 }
 '''
@@ -217,7 +243,9 @@ given.files."src/walk/service.rs" = '''
 pub struct GoodService<I> { instruments: I }
 impl<I: Instruments> GoodServicePort for GoodService<I> {
     fn run(&mut self) {
-        self.instruments.measure("good".into(), || {});
+        self.instruments.measure("good".into(), || {
+            let _ = 1_usize;
+        });
     }
 }
 pub struct BadService;
@@ -241,7 +269,33 @@ impl<I: Instruments> WalkServicePort for WalkService<I> {
 }
 impl<I: Instruments> WalkSessionServicePort for WalkSession<'_, WalkService<I>> {
     fn run(&mut self) {
-        self.owner.instruments.measure("walk".into(), || {});
+        self.owner.instruments.measure("walk".into(), || {
+            let _ = 1_usize;
+        });
     }
 }
 '''
+
+[[scenarios]]
+id = "empty-closure-measurement-rejected"
+scenario = "Measuring an empty closure `|| {}` does not satisfy active profiling."
+given.files."src/walk/service.rs" = '''
+pub struct WalkService<I> { instruments: I }
+impl<I: Instruments> WalkServicePort for WalkService<I> {
+    fn walk(&mut self) {
+        self.instruments.measure_leaf("x".into(), || {});
+    }
+}
+'''
+given.files."src/other/service.rs" = '''
+pub struct OtherService<I> { instruments: I }
+impl<I: Instruments> OtherServicePort for OtherService<I> {
+    fn run(&mut self) {
+        self.instruments.measure("y".into(), || {});
+    }
+}
+'''
+then.findings = [
+  { path = "src/walk/service.rs" },
+  { path = "src/other/service.rs" },
+]

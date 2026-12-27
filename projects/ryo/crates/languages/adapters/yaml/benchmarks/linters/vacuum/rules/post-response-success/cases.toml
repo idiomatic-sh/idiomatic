@@ -2,7 +2,7 @@
 name = "flags_post_without_success_response"
 files = { "api.yaml" = "openapi: 3.0.3\ninfo:\n  title: T\n  version: \"1.0\"\npaths:\n  /pets:\n    post:\n      responses:\n        \"400\":\n          description: bad\n" }
 expected = [
-    { rule = "post-response-success", file = "api.yaml", start = 81, end = 90 },
+  { rule = "post-response-success", file = "api.yaml", start = 81, end = 90 },
 ]
 
 [[cases]]

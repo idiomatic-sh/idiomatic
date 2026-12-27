@@ -351,7 +351,7 @@ fn build_audit_comments_fixture(
             node: DirectBoundNode::Leaf,
             anc_ref: AncKindsRef::None,
         }],
-        anc_kinds: Vec::new(),
+        anc_counts: Vec::new(),
     };
     let hits = vec![
         make_hit(comment_cid, 1_u16, fn_a),
@@ -367,7 +367,11 @@ fn build_audit_comments_fixture(
 fn extraction_audit_comments_matches_ordinary_evaluation_exactly() {
     let svc = compare_factory::new(Off);
     let prog = svc
-        .compile_extract(&[], &build_audit_comments_extract_plan())
+        .compile_extract_with_capabilities(
+            &[],
+            super::super::test_caps(),
+            &build_audit_comments_extract_plan(),
+        )
         .expect("compile audit comments extract program");
     let (src, comments, provider, hits) = build_audit_comments_fixture(&prog);
     let tree = CommentedTree {

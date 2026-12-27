@@ -2,14 +2,14 @@
 name = "flags_misaligned_unordered_list_item"
 files = { "doc.md" = "* Item 1\n  * Nested 1\n   * Nested 2\n" }
 expected = [
-    { rule = "MD005", file = "doc.md", line = 3 },
+  { rule = "MD005", file = "doc.md", line = 3 },
 ]
 
 [[cases]]
 name = "flags_misaligned_ordered_list_item"
 files = { "doc.md" = "1. One\n 2. Two\n" }
 expected = [
-    { rule = "MD005", file = "doc.md", line = 2 },
+  { rule = "MD005", file = "doc.md", line = 2 },
 ]
 
 [[cases]]

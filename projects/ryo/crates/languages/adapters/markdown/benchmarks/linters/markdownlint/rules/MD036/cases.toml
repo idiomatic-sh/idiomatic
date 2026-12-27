@@ -2,8 +2,8 @@
 name = "flags_standalone_bold_or_italic_paragraph"
 files = { "doc.md" = "**Bold Heading**\n\n_Italic Heading_\n" }
 expected = [
-    { rule = "MD036", file = "doc.md", line = 1 },
-    { rule = "MD036", file = "doc.md", line = 3 },
+  { rule = "MD036", file = "doc.md", line = 1 },
+  { rule = "MD036", file = "doc.md", line = 3 },
 ]
 
 [[cases]]

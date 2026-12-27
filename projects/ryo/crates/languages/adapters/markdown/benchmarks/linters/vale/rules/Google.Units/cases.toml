@@ -2,9 +2,9 @@
 name = "flags_unspaced_units"
 files = { "doc.md" = "Allocate 10MB RAM, timeout 5ms or 30s.\n" }
 expected = [
-    { rule = "Google.Units", file = "doc.md", line = 1 },
-    { rule = "Google.Units", file = "doc.md", line = 1 },
-    { rule = "Google.Units", file = "doc.md", line = 1 },
+  { rule = "Google.Units", file = "doc.md", line = 1 },
+  { rule = "Google.Units", file = "doc.md", line = 1 },
+  { rule = "Google.Units", file = "doc.md", line = 1 },
 ]
 
 [[cases]]

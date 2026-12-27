@@ -2,8 +2,8 @@
 name = "flags_exclamation_points"
 files = { "doc.md" = "Deploy the cluster now! It works!\n" }
 expected = [
-    { rule = "Google.Exclamation", file = "doc.md", line = 1 },
-    { rule = "Google.Exclamation", file = "doc.md", line = 1 },
+  { rule = "Google.Exclamation", file = "doc.md", line = 1 },
+  { rule = "Google.Exclamation", file = "doc.md", line = 1 },
 ]
 
 [[cases]]

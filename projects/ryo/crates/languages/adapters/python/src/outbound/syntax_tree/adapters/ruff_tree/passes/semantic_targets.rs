@@ -24,7 +24,7 @@ fn visit_delete_name<'ast>(
     let directive = driver.directive_in_scope(scope, ident)?;
     let occ_res = match directive {
         DirectiveLookup::Global(OptBinding::Some(id)) | DirectiveLookup::Nonlocal(id) => {
-            driver.arena.add_ref_del(id);
+            driver.arena.add_ref_del(id)?;
             OccResolution::Binding(id)
         }
         DirectiveLookup::Global(OptBinding::None) => {
@@ -35,9 +35,9 @@ fn visit_delete_name<'ast>(
             }
         }
         DirectiveLookup::Local => {
-            let before = driver.arena.scope_get(scope, ident.0);
+            let before = driver.arena.scope_get(scope, ident.0)?;
             if let OptBinding::Some(id) = before {
-                driver.arena.add_ref_del(id);
+                driver.arena.add_ref_del(id)?;
             }
             match before {
                 OptBinding::Some(id) => {
@@ -70,9 +70,9 @@ fn visit_delete_name<'ast>(
         OptIdent::None,
         OptIdent::None,
     );
-    driver.add_to_scope(scope, ident, del_bid);
+    driver.add_to_scope(scope, ident, del_bid)?;
     let occ_target = semantic_types::target(driver.origin, name.range(), RuffNodeKind::ExprName);
-    driver.set_binding_node(del_bid, occ_target);
+    driver.set_binding_node(del_bid, occ_target)?;
     driver.put_occ(
         occ_target,
         RecordedOcc {

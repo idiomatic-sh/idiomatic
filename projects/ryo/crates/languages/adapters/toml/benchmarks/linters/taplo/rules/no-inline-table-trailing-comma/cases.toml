@@ -2,14 +2,14 @@
 name = "flags_trailing_comma_in_inline_table"
 files = { "config.toml" = "dep = { version = \"1.0\", }\n" }
 expected = [
-    { rule = "no-inline-table-trailing-comma", file = "config.toml", start = 23, end = 24 },
+  { rule = "no-inline-table-trailing-comma", file = "config.toml", start = 23, end = 24 },
 ]
 
 [[cases]]
 name = "flags_only_trailing_comma_in_multi_entry_inline_table"
 files = { "config.toml" = "dep = { version = \"1.0\", optional = true, }\n" }
 expected = [
-    { rule = "no-inline-table-trailing-comma", file = "config.toml", start = 40, end = 41 },
+  { rule = "no-inline-table-trailing-comma", file = "config.toml", start = 40, end = 41 },
 ]
 
 [[cases]]

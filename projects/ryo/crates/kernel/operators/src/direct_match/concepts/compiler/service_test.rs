@@ -714,6 +714,6 @@ fn r2_23_compiled_multi_needle_requires_teddy_and_fails_loudly_without_fallback(
     );
 
     // ASCII case-insensitive matcher is its own concrete type with zero fallback enum.
-    let ci = CompiledAsciiCiMultiNeedle::build(&[b"FoObAr"]).expect("CI automaton builds");
-    assert_eq!(ci.is_match(b"xx foobar yy"), ryo_language::Flag::Raised);
+    let ci = CompiledAsciiCiMultiNeedle::build(&[b"AbCdEf"]).expect("CI automaton builds");
+    assert_eq!(ci.is_match(b"xx abcdef yy"), ryo_language::Flag::Raised);
 }

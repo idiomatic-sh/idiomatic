@@ -3,7 +3,7 @@
 use super::constants::{
     CHILD_SPANS_SOFT_CAP, KIND_ANNOTATION, KIND_CLASS, KIND_COMPREHENSION, KIND_EXCEPTION,
     KIND_FUNCTION, KIND_IMPORT, KIND_LOOP, KIND_PARAMETER, KIND_TYPE_ALIAS, KIND_TYPE_PARAM,
-    KIND_VARIABLE, TOKEN_CSR_SOFT_CAP, TOKEN_MERGED_SOFT_CAP,
+    KIND_VARIABLE, TARGET_RENDER_BUF_SOFT_CAP, TOKEN_CSR_SOFT_CAP, TOKEN_MERGED_SOFT_CAP,
 };
 use super::passes::semantic::PySemantic;
 use super::passes::semantic_types::SemanticScratch;
@@ -351,6 +351,8 @@ pub(crate) struct RuffTreeStorage {
     pub(crate) semantic: PySemantic,
     /// Reusable transient semantic-driver scratch buffers.
     pub(crate) semantic_scratch: SemanticScratch,
+    /// Reusable on-demand formatting scratch for `with_fact_bytes(BindingTarget)`.
+    pub(crate) target_render_buf: Vec<u8>,
 }
 
 impl RuffTreeStorage {
@@ -360,6 +362,7 @@ impl RuffTreeStorage {
             token_scratch: TokenScratch::new(),
             semantic: PySemantic::new_empty(),
             semantic_scratch: SemanticScratch::new(),
+            target_render_buf: Vec::new(),
         }
     }
 
@@ -368,6 +371,10 @@ impl RuffTreeStorage {
         self.token_scratch.reset_bounded();
         self.semantic.reset_bounded();
         self.semantic_scratch.reset_bounded();
+        self.target_render_buf.clear();
+        if self.target_render_buf.capacity() > TARGET_RENDER_BUF_SOFT_CAP {
+            self.target_render_buf.shrink_to(TARGET_RENDER_BUF_SOFT_CAP);
+        }
     }
 }
 

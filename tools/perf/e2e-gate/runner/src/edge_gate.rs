@@ -686,32 +686,54 @@ fn measure_interleaved_pair<W: SyntaxTreeProviderServicePort + PolicyServicePort
     let (alloc_count_b, alloc_bytes_b) = {
         let _guard = AllocTrackingGuard::enable();
         let (c0, b0) = exclusive::thread_alloc_totals();
-        let _ = std::hint::black_box(
+        let alloc_hits_b = std::hint::black_box(
             exec.execute(case_b.program, file_ctx(case_b.file), case_b.bytes.into())
                 .map_err(|err| format!("{}: alloc probe failed: {err:?}", case_b.file))?,
         );
+        if alloc_hits_b.len() != hits_b {
+            return Err(format!(
+                "{}: alloc probe hit count mismatch: got {}, expected warmup {}",
+                case_b.file,
+                alloc_hits_b.len(),
+                hits_b
+            ));
+        }
         let (c1, b1) = exclusive::thread_alloc_totals();
         (c1.wrapping_sub(c0), b1.wrapping_sub(b0))
     };
 
     let mut samples_a = Vec::with_capacity(3);
     let mut samples_b = Vec::with_capacity(3);
-    for _ in 0..3 {
+    for batch_idx in 0..3 {
         let t0 = Instant::now();
-        for _ in 0..iters_per_batch {
-            let _ = std::hint::black_box(
+        for iter_idx in 0..iters_per_batch {
+            let timed_hits_a = std::hint::black_box(
                 exec.execute(case_a.program, file_ctx(case_a.file), case_a.bytes.into())
                     .map_err(|err| format!("{}: execute failed: {err:?}", case_a.file))?,
             );
+            if timed_hits_a.len() != hits_a {
+                return Err(format!(
+                    "{}: timed batch {batch_idx} iter {iter_idx} hit count mismatch: got {}, expected warmup {hits_a}",
+                    case_a.file,
+                    timed_hits_a.len()
+                ));
+            }
         }
         samples_a.push(t0.elapsed().as_secs_f64() * 1_000.0);
 
         let t1 = Instant::now();
-        for _ in 0..iters_per_batch {
-            let _ = std::hint::black_box(
+        for iter_idx in 0..iters_per_batch {
+            let timed_hits_b = std::hint::black_box(
                 exec.execute(case_b.program, file_ctx(case_b.file), case_b.bytes.into())
                     .map_err(|err| format!("{}: execute failed: {err:?}", case_b.file))?,
             );
+            if timed_hits_b.len() != hits_b {
+                return Err(format!(
+                    "{}: timed batch {batch_idx} iter {iter_idx} hit count mismatch: got {}, expected warmup {hits_b}",
+                    case_b.file,
+                    timed_hits_b.len()
+                ));
+            }
         }
         samples_b.push(t1.elapsed().as_secs_f64() * 1_000.0);
     }
@@ -860,6 +882,12 @@ fn run_py_overlap_screen_gate(scale: f64) -> Result<TargetedLinearityResult, Str
         },
         25,
     )?;
+    if m.hits_a != 0 || m.hits_b != 0 {
+        return Err(format!(
+            "py_overlap_screen expected (0, 0) hits, got ({}, {})",
+            m.hits_a, m.hits_b
+        ));
+    }
     let ratio = if m.t_a_ms > 0.0 {
         m.t_b_ms / m.t_a_ms
     } else {
@@ -1071,6 +1099,143 @@ fn run_rule_count_scaling_gate() -> Result<(TargetedLinearityResult, usize), Str
     ))
 }
 
+/// Measures **indistinguishable-selector** shared-kind root dispatch as rule count grows
+/// `R=5 -> R=20` on a fixed Python AST where every rule targets `call` without a discriminating
+/// root selector. Verifies linear `O(R)` dispatch/time scaling (never superlinear), exact hit
+/// multiplicity (`total_calls * R`), and exact `anchor_dispatches` linearity (`4x`).
+fn run_indistinguishable_root_dispatch_gate() -> Result<(TargetedLinearityResult, usize), String> {
+    let total_calls = 400_usize;
+    let r_small = 5_usize;
+    let r_large = 20_usize;
+    let mut src = String::with_capacity(total_calls * 20);
+    for i in 0..total_calls {
+        let _ = writeln!(&mut src, "call_{i:03}(1, 2)");
+    }
+
+    let make_rules = |count: usize| -> Vec<String> {
+        (0..count)
+            .map(|_| String::from("match c: call {\n    func: f: name\n};\nemit c;\n"))
+            .collect()
+    };
+
+    let worker = ryo_python::factory::new(
+        InstrumentsOff,
+        PythonSettings::new(PythonTargetVersion::Py312),
+    );
+    let prog_small = compile_inline_rules(
+        &worker,
+        "python",
+        &make_rules(r_small),
+        pattern::types::PatternLibrary::empty(),
+    )?;
+    let prog_large = compile_inline_rules(
+        &worker,
+        "python",
+        &make_rules(r_large),
+        pattern::types::PatternLibrary::empty(),
+    )?;
+    if prog_small.profile.rules.0 != r_small || prog_large.profile.rules.0 != r_large {
+        return Err(format!(
+            "py_shared_root_dispatch loaded ({}, {}) rules, expected ({r_small}, {r_large})",
+            prog_small.profile.rules.0, prog_large.profile.rules.0
+        ));
+    }
+
+    let mut prof_small = ExecutionProfile::from(&prog_small);
+    let mut prof_large = ExecutionProfile::from(&prog_large);
+    {
+        let mut exec = structural::direct_executor(&worker, &worker, InstrumentsOff);
+        let hits_s = exec
+            .execute_profiled(
+                &prog_small,
+                file_ctx("shared_root_5r.py"),
+                src.as_bytes().into(),
+                &mut prof_small,
+            )
+            .map_err(|err| format!("shared_root_5r profile failed: {err:?}"))?;
+        let hits_l = exec
+            .execute_profiled(
+                &prog_large,
+                file_ctx("shared_root_20r.py"),
+                src.as_bytes().into(),
+                &mut prof_large,
+            )
+            .map_err(|err| format!("shared_root_20r profile failed: {err:?}"))?;
+        if hits_s.len() != total_calls * r_small || hits_l.len() != total_calls * r_large {
+            return Err(format!(
+                "py_shared_root_dispatch profile expected ({}, {}) hits, got ({}, {})",
+                total_calls * r_small,
+                total_calls * r_large,
+                hits_s.len(),
+                hits_l.len()
+            ));
+        }
+    }
+    let nodes_visited = prof_large.nodes_visited.0;
+    if nodes_visited == 0 || prof_small.nodes_visited.0 != nodes_visited {
+        return Err(format!(
+            "py_shared_root_dispatch nodes_visited mismatch: 5r={} 20r={nodes_visited}",
+            prof_small.nodes_visited.0
+        ));
+    }
+    if prof_small.anchor_dispatches.0 == 0
+        || prof_large.anchor_dispatches.0 != prof_small.anchor_dispatches.0 * 4
+    {
+        return Err(format!(
+            "py_shared_root_dispatch anchor_dispatches expected exact 4x scaling: 5r={} 20r={}",
+            prof_small.anchor_dispatches.0, prof_large.anchor_dispatches.0
+        ));
+    }
+
+    let m = measure_interleaved_pair(
+        &worker,
+        PairCase {
+            program: &prog_small,
+            file: "shared_root_5r.py",
+            bytes: src.as_bytes(),
+        },
+        PairCase {
+            program: &prog_large,
+            file: "shared_root_20r.py",
+            bytes: src.as_bytes(),
+        },
+        20,
+    )?;
+    if m.hits_a != total_calls * r_small || m.hits_b != total_calls * r_large {
+        return Err(format!(
+            "py_shared_root_dispatch expected ({}, {}) hits, got ({}, {})",
+            total_calls * r_small,
+            total_calls * r_large,
+            m.hits_a,
+            m.hits_b
+        ));
+    }
+    let ratio = if m.t_a_ms > 0.0 {
+        m.t_b_ms / m.t_a_ms
+    } else {
+        0.0
+    };
+    Ok((
+        TargetedLinearityResult {
+            name: "py_shared_root_dispatch",
+            mode: "python (shared-kind indistinguishable)",
+            scale_desc: format!(
+                "R={r_small} -> {r_large} (nodes={nodes_visited}, dispatches={}->{})",
+                prof_small.anchor_dispatches.0, prof_large.anchor_dispatches.0
+            ),
+            t_small_ms: m.t_a_ms,
+            t_large_ms: m.t_b_ms,
+            ratio,
+            max_ratio: LINEARITY_MAX_RATIO,
+            alloc_count_large: m.alloc_count_b,
+            alloc_bytes_large: m.alloc_bytes_b,
+            hits_small: m.hits_a,
+            hits_large: m.hits_b,
+        },
+        nodes_visited,
+    ))
+}
+
 fn run_targeted_scaling_gates(scale: f64, gate_flags: &mut Vec<String>) -> Result<(), String> {
     println!();
     println!("### Part 3: Targeted Linearity (D/M/N) & Rule-Count (R vs 4R) Scaling Gates");
@@ -1085,6 +1250,7 @@ fn run_targeted_scaling_gates(scale: f64, gate_flags: &mut Vec<String>) -> Resul
         run_py_overlap_screen_gate(scale),
         run_py_ruf100_audit_gate(scale),
         run_rule_count_scaling_gate().map(|(res, _)| res),
+        run_indistinguishable_root_dispatch_gate().map(|(res, _)| res),
     ];
 
     for res in results {
@@ -1213,5 +1379,11 @@ mod tests {
         assert!(nodes >= 1_500, "expected ~2000 AST nodes, got {nodes}");
         assert_eq!(rule_res.hits_small, 5);
         assert_eq!(rule_res.hits_large, 20);
+
+        let (shared_res, shared_nodes) =
+            run_indistinguishable_root_dispatch_gate().expect("py_shared_root_dispatch");
+        assert!(shared_nodes >= 1_500);
+        assert_eq!(shared_res.hits_small, 2_000);
+        assert_eq!(shared_res.hits_large, 8_000);
     }
 }

@@ -627,18 +627,20 @@ impl CacheTable {
         Ok(())
     }
 
-    /// Acquire the exclusive cache lock, reload the latest on-disk table, merge this run's delta
-    /// without losing concurrent writers' updates, encode, and atomically publish.
-    pub(super) fn flush(&mut self, fingerprint: ProgramFingerprint) -> Result<(), CacheError> {
+    /// Acquire the exclusive cache lock, release the prior in-memory snapshot before reloading the
+    /// latest on-disk table, move pending deltas in without cloning, encode, publish, and release.
+    pub(super) fn flush(mut self, fingerprint: ProgramFingerprint) -> Result<(), CacheError> {
         if self.pending.is_empty() {
+            drop(self.entries);
             return Ok(());
         }
         if let CacheFileTarget::File { dir, file } = &self.path {
             let lock = CacheLockGuard::acquire(dir, file)?;
+            drop(self.entries);
             let mut latest = load_entries_from_file(file, fingerprint, self.domain, self.limits)?;
             merge_pending(&mut latest, std::mem::take(&mut self.pending), self.limits)?;
             write_table_atomic(dir, file, &latest, fingerprint, self.limits)?;
-            self.entries = latest;
+            drop(latest);
             drop(lock);
         }
         Ok(())

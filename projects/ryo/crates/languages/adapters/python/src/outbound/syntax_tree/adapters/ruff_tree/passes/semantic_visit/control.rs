@@ -160,7 +160,7 @@ pub(super) fn step_except_handler<'ast>(
     }
     let cleanup = if let Some(name) = &except_handler.name {
         let scope = driver.arena.scope_id;
-        let prev = driver.arena.scope_get(scope, name.as_str());
+        let prev = driver.arena.scope_get(scope, name.as_str())?;
         let is_class_scope = driver.arena.scope_kind(scope)? == ArenaScopeKind::Class;
         let restored = if is_class_scope && prev == OptBinding::None {
             match driver.arena.lookup_symbol(name.as_str())? {

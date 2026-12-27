@@ -2,8 +2,8 @@
 name = "flags_title_case_table_headers"
 files = { "doc.md" = "| First Header | Second header | API Key |\n| --- | --- | --- |\n| value | value | value |\n" }
 expected = [
-    { rule = "Google.TableHeadings", file = "doc.md", line = 1 },
-    { rule = "Google.TableHeadings", file = "doc.md", line = 1 },
+  { rule = "Google.TableHeadings", file = "doc.md", line = 1 },
+  { rule = "Google.TableHeadings", file = "doc.md", line = 1 },
 ]
 
 [[cases]]

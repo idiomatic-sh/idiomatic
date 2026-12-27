@@ -4,11 +4,13 @@ mod collect;
 
 use super::super::constants::{SEMANTIC_AUX_SOFT_CAP, TARGET_STRING};
 use super::super::types::{
-    AnnotationIdx, AnnotationOrigin, QualifiedText, ScopedSpan, StringAnnotations, SymbolIdx,
+    AnnotationIdx, AnnotationOrigin, ScopedSpan, StringAnnotations, SymbolIdx,
 };
 use super::semantic::{FinalResKind, PySemantic};
 use super::semantic_qual;
-use super::semantic_types::{BindingIdx, QualMatch, QualPrefix, SemanticTarget};
+use super::semantic_types::{
+    BindingIdx, ImportPrefixEntry, QualPrefix, QualPrefixKind, SemanticTarget,
+};
 use compact_str::CompactString;
 use ruff_python_ast::{Mod, NodeKind as RuffNodeKind};
 use rustc_hash::{FxBuildHasher, FxHashMap};
@@ -170,6 +172,18 @@ pub(super) enum DirectName {
     Ident(CompactString),
 }
 
+/// Structured `O(1)`-prefix binding target text entry sharing `PySemantic`'s deduplicated module prefixes.
+///
+/// Stores ONLY the 4-byte `QualPrefix` handle plus the short trailing attribute suffix `tail`,
+/// guaranteeing `O(K + L)` retained memory even for `K` distinct suffixes on a length-`L` module.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub(super) struct TargetTextEntry {
+    /// Shared import/builtin prefix handle (`QualPrefix::NONE` for un-prefixed bare identifiers).
+    pub(super) prefix: QualPrefix,
+    /// Trailing dotted suffix (`attrs` for `Import`, `head[.attrs]` for `Builtin`, bare name for `NONE`).
+    pub(super) tail: CompactString,
+}
+
 /// Compact finalized stable target computed for an unreassigned Python lexical symbol.
 #[derive(Clone, Copy, Debug)]
 pub(super) enum ResolvedBindingTarget {
@@ -181,11 +195,11 @@ pub(super) enum ResolvedBindingTarget {
     StringLiteral(ByteSpan),
 }
 
-/// Lazily built `BindingTarget` lookup table with deduplicated `O(K + L)` target strings.
+/// Lazily built `BindingTarget` lookup table with structured `O(K + L)` prefix-shared target entries.
 #[derive(Debug)]
 pub(in super::super) struct BindingTargetTable {
-    /// Interned qualified/symbolic target text pool shared across aliases and chained assignments.
-    pub(super) texts: Vec<QualifiedText>,
+    /// Deduplicated structured `(QualPrefix, tail)` target entries shared across aliases and assignments.
+    pub(super) texts: Vec<TargetTextEntry>,
     /// Compact per-`SymbolIdx` finalized targets.
     pub(super) per_symbol: Vec<ResolvedBindingTarget>,
 }
@@ -219,10 +233,10 @@ struct ResolveState<'a> {
     init_table: &'a BindingInitTable,
     /// Finalized Python semantic tables for qualified-name and occurrence resolution.
     semantic: &'a PySemantic,
-    /// Deduplicated output target strings.
-    texts: Vec<QualifiedText>,
-    /// Interner map from `QualifiedText` to `TargetTextId`.
-    text_intern: FxHashMap<QualifiedText, TargetTextId>,
+    /// Deduplicated structured target entries (`(QualPrefix, tail)`).
+    texts: Vec<TargetTextEntry>,
+    /// Interner map from `TargetTextEntry` to `TargetTextId`.
+    text_intern: FxHashMap<TargetTextEntry, TargetTextId>,
     /// Per-`InitId` cached qualified-name resolution.
     init_qual_cache: Vec<CachedInitQual>,
     /// Per-symbol memoization slots enabling `O(N)` resolution of arbitrary-length chains.
@@ -235,24 +249,57 @@ struct ResolveState<'a> {
     alias_path: Vec<usize>,
 }
 
+/// Optional leading identifier prepended before attribute segments in [`ResolveState::join_tail`].
+#[derive(Clone, Copy)]
+enum TailHead<'a> {
+    /// Join attribute segments only (import prefix supplies the module/member root).
+    None,
+    /// Prepend root builtin identifier before attribute segments.
+    Ident(&'a str),
+}
+
 impl ResolveState<'_> {
-    /// Intern `text` into `self.texts`, returning its shared `TargetTextId`.
-    fn intern_text(&mut self, text: QualifiedText) -> TargetTextId {
-        if let Some(&id) = self.text_intern.get(&text) {
+    /// Intern structured `entry` into `self.texts`, returning its shared `TargetTextId`.
+    fn intern_entry(&mut self, entry: TargetTextEntry) -> TargetTextId {
+        if let Some(&id) = self.text_intern.get(&entry) {
             return id;
         }
         let id = TargetTextId(u32::try_from(self.texts.len()).unwrap_or(u32::MAX));
-        self.texts.push(text.clone());
-        self.text_intern.extend([(text, id)]);
+        self.texts.push(entry.clone());
+        self.text_intern.extend([(entry, id)]);
         id
     }
 
-    /// Intern a borrowed identifier slice into `self.texts`.
+    /// Intern a direct un-prefixed identifier slice into `self.texts`.
     fn intern_str(&mut self, text: &str) -> TargetTextId {
-        self.intern_text(QualifiedText(CompactString::from(text)))
+        self.intern_entry(TargetTextEntry {
+            prefix: QualPrefix::NONE,
+            tail: CompactString::from(text),
+        })
     }
 
-    /// Resolve and cache the qualified target for `init_id`'s `QualChain` once per shared RHS.
+    /// Join `attrs` (and optional `head` for builtins) into a compact dotted tail without copying any module prefix.
+    fn join_tail(head: TailHead<'_>, attrs: &[CompactString]) -> CompactString {
+        let head_len = match head {
+            TailHead::None => 0_usize,
+            TailHead::Ident(first) => first.len(),
+        };
+        let attrs_len: usize = attrs.iter().map(|part| part.len() + 1_usize).sum();
+        let mut tail = CompactString::with_capacity(head_len + attrs_len);
+        if let TailHead::Ident(first) = head {
+            tail.push_str(first);
+        }
+        let has_head = matches!(head, TailHead::Ident(_));
+        for (idx, part) in attrs.iter().enumerate() {
+            if has_head || idx > 0_usize {
+                tail.push('.');
+            }
+            tail.push_str(part.as_str());
+        }
+        tail
+    }
+
+    /// Resolve and cache the structured qualified target for `init_id`'s `QualChain` without copying module prefixes.
     fn resolve_init_qual(&mut self, init_id: InitId, chain: &QualChain) -> ResolvedBindingTarget {
         let pos = usize::try_from(init_id.0).unwrap_or(usize::MAX);
         match self.init_qual_cache.get(pos).copied() {
@@ -265,21 +312,25 @@ impl ResolveState<'_> {
             kind: RuffNodeKind::ExprName,
         };
         let resolved = match self.semantic.occurrences.get(&head_key) {
-            Some(&occ) if occ.qual_prefix != QualPrefix::NONE => {
-                let attr_refs: Vec<&str> = chain.attrs.iter().map(CompactString::as_str).collect();
-                match semantic_qual::format_chain_with_prefix(
+            Some(&occ)
+                if semantic_qual::has_valid_prefix(
                     occ.qual_prefix,
-                    chain.head_name.as_str(),
-                    &attr_refs,
                     &self.semantic.module_prefixes,
                     &self.semantic.import_prefixes,
-                ) {
-                    QualMatch::Found(qname) => {
-                        let id = self.intern_text(qname);
-                        CachedInitQual::Text(id)
+                ) == Flag::Raised =>
+            {
+                let tail = match occ.qual_prefix.decode() {
+                    QualPrefixKind::Builtin => {
+                        Self::join_tail(TailHead::Ident(chain.head_name.as_str()), &chain.attrs)
                     }
-                    QualMatch::Absent => CachedInitQual::Absent,
-                }
+                    QualPrefixKind::Import(_) => Self::join_tail(TailHead::None, &chain.attrs),
+                    QualPrefixKind::None => CompactString::const_new(""),
+                };
+                let id = self.intern_entry(TargetTextEntry {
+                    prefix: occ.qual_prefix,
+                    tail,
+                });
+                CachedInitQual::Text(id)
             }
             Some(_) | None => CachedInitQual::Absent,
         };
@@ -572,18 +623,48 @@ pub(in super::super) fn build_lazy_targets(
     }
 }
 
-/// Convert a finalized `ResolvedBindingTarget` into a Ryo `SyntaxValue`.
+/// Render a finalized `ResolvedBindingTarget` text into caller-owned `out` bytes on demand.
+pub(super) fn render_target_into(
+    target: ResolvedBindingTarget,
+    texts: &[TargetTextEntry],
+    module_prefixes: &[Box<str>],
+    import_prefixes: &[ImportPrefixEntry],
+    out: &mut Vec<u8>,
+) -> Flag {
+    let ResolvedBindingTarget::Text(id) = target else {
+        return Flag::Lowered;
+    };
+    let Some(entry) = usize::try_from(id.0).ok().and_then(|pos| texts.get(pos)) else {
+        return Flag::Lowered;
+    };
+    semantic_qual::render_prefix_tail_into(
+        entry.prefix,
+        entry.tail.as_str(),
+        module_prefixes,
+        import_prefixes,
+        out,
+    )
+}
+
+/// Convert a finalized `ResolvedBindingTarget` into an owned Ryo `SyntaxValue` on demand.
 pub(super) fn to_syntax_value(
     target: ResolvedBindingTarget,
-    texts: &[QualifiedText],
+    texts: &[TargetTextEntry],
+    module_prefixes: &[Box<str>],
+    import_prefixes: &[ImportPrefixEntry],
 ) -> SyntaxValue {
     match target {
         ResolvedBindingTarget::Absent => SyntaxValue::Absent,
         ResolvedBindingTarget::Text(id) => usize::try_from(id.0)
             .ok()
             .and_then(|pos| texts.get(pos))
-            .map_or(SyntaxValue::Absent, |name| {
-                SyntaxValue::Text(name.0.as_str().into())
+            .map_or(SyntaxValue::Absent, |entry| {
+                semantic_qual::format_prefix_tail_value(
+                    entry.prefix,
+                    entry.tail.as_str(),
+                    module_prefixes,
+                    import_prefixes,
+                )
             }),
         ResolvedBindingTarget::StringLiteral(span) => SyntaxValue::Items(Box::new([SyntaxItem {
             span,

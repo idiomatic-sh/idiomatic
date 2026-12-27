@@ -2,7 +2,7 @@
 name = "flags_bin_without_name"
 files = { "Cargo.toml" = "[[bin]]\npath = \"src/main.rs\"\n" }
 expected = [
-    { rule = "cargo-target-name-required", file = "Cargo.toml", start = 2, end = 5 },
+  { rule = "cargo-target-name-required", file = "Cargo.toml", start = 2, end = 5 },
 ]
 
 [[cases]]

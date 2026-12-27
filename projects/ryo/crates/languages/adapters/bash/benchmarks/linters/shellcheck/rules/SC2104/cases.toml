@@ -2,7 +2,7 @@
 name = "flags_break_in_function_outside_loop"
 files = { "a.sh" = "#!/bin/bash\nf() {\n  break\n}\nf\n" }
 expected = [
-    { rule = "SC2104", file = "a.sh", start = 20, end = 25 },
+  { rule = "SC2104", file = "a.sh", start = 20, end = 25 },
 ]
 
 [[cases]]

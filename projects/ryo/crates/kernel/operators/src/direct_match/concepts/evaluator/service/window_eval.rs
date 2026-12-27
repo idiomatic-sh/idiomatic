@@ -173,7 +173,8 @@ where
         line_starts: env.starts,
         facts: &row.facts,
         ops,
-        anc_kinds: &row.anc_kinds,
+        anc_counts: &row.anc_counts,
+        anc_count_queries: env.anc_count_queries,
         child_counts: &child_counts,
         window: Err(EvalReject::Undefined),
     };
@@ -350,7 +351,12 @@ where
     } else {
         &[][..]
     };
-    let env = StreamEnv { file, src, starts };
+    let env = StreamEnv {
+        file,
+        src,
+        starts,
+        anc_count_queries: &clause.anc_count_queries,
+    };
     let mut out = Vec::new();
     for cond in &clause.conditions {
         let left_win = window::has_group_window_expr(&cond.condition.left) == Flag::Raised;

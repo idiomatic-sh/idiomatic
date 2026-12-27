@@ -2,14 +2,14 @@
 name = "flags_indented_after_fenced"
 files = { "doc.md" = "```text\nfenced\n```\n\n    indented\n" }
 expected = [
-    { rule = "MD046", file = "doc.md", line = 5 },
+  { rule = "MD046", file = "doc.md", line = 5 },
 ]
 
 [[cases]]
 name = "flags_fenced_after_indented"
 files = { "doc.md" = "    indented\n\n```text\nfenced\n```\n" }
 expected = [
-    { rule = "MD046", file = "doc.md", line = 3 },
+  { rule = "MD046", file = "doc.md", line = 3 },
 ]
 
 [[cases]]
@@ -21,5 +21,5 @@ expected = []
 name = "flags_nested_indented_code_block_after_fenced"
 files = { "doc.md" = "```js\nx\n```\n\n>     indented\n" }
 expected = [
-    { rule = "MD046", file = "doc.md", line = 5 },
+  { rule = "MD046", file = "doc.md", line = 5 },
 ]

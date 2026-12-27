@@ -8,7 +8,6 @@ use super::super::types::{
 use super::{MatcherSessionService, checks, local, session_end_sub};
 use crate::direct_match::concepts::vm_ir::ops::VmOp;
 use crate::direct_match::concepts::vm_ir::schema::{AncScope, AxisExec, InlineKinds};
-use crate::direct_match::schema::internal::{AncKindsRef, SlotAncKinds};
 use crate::direct_match::schema::{
     ClauseId, CompiledClause, MatcherTiming, SourceBytes, StructuralHit,
 };
@@ -135,11 +134,11 @@ where
         prog: &clause.vm,
         cid,
         uses_index: clause.uses_index,
-        anc_count_slots: &clause.anc_count_slots,
+        anc_count_queries: &clause.anc_count_queries,
         hits,
     };
     let res = exec_ops(session_svc, &mut run, Count(0));
-    if !clause.anc_count_slots.is_empty() && !session_svc.state.anc_pool.is_empty() {
+    if !clause.anc_count_queries.is_empty() && !session_svc.state.anc_pool.is_empty() {
         session_svc.state.anc_pool.clear();
     }
     match res {
@@ -494,7 +493,7 @@ where
     Ok(ok)
 }
 
-/// Emit a completed structural hit from the current slot bindings and ancestor pool.
+/// Emit a completed structural hit from the current slot bindings and ancestor count pool.
 #[inline]
 fn exec_emit<Owner, T>(
     session_svc: &MatcherSessionService<'_, Owner, T>,
@@ -504,31 +503,44 @@ where
     Owner: MatcherServicePort,
     T: SyntaxTreeServicePort,
 {
-    let anc_kinds = if session_svc.state.anc_pool.is_empty() {
+    let anc_counts = if session_svc.state.anc_pool.is_empty() {
         Vec::new()
     } else {
-        session_svc
-            .state
-            .slots
-            .iter()
-            .filter_map(|bound| match bound.anc_ref {
-                AncKindsRef::Pool(idx) => usize::try_from(idx)
-                    .ok()
-                    .and_then(|pos| session_svc.state.anc_pool.get(pos))
-                    .map(|kinds| SlotAncKinds {
-                        slot: bound.slot,
-                        kinds: kinds.clone(),
-                    }),
-                AncKindsRef::None => None,
-            })
-            .collect()
+        checks::collect_hit_anc_counts(&session_svc.state.slots, &session_svc.state.anc_pool)
     };
     run.hits.push(StructuralHit {
         clause: run.cid,
         bindings: session_svc.state.slots.clone(),
-        anc_kinds,
+        anc_counts,
     });
     MatchFlow::Continue
+}
+
+/// Bind a whole candidate from `reg` into capture `slot`, resolving field index and ancestor counts if needed.
+#[inline]
+fn exec_capture_whole<Owner, T>(
+    session_svc: &mut MatcherSessionService<'_, Owner, T>,
+    run: &VmRun<'_, '_, T::Node>,
+    reg: RegIdx,
+    slot: Count,
+) -> Result<Flag, WalkError>
+where
+    Owner: MatcherServicePort,
+    T: SyntaxTreeServicePort,
+{
+    let cand = session_svc.state.reg(reg)?;
+    let mut bound = local::make_bound_slot(slot, cand);
+    if run.uses_index == Flag::Raised && bound.field_index == UNRESOLVED_FI {
+        bound.field_index = checks::resolve_field_index(session_svc, run, cand);
+    }
+    if !run.anc_count_queries.is_empty()
+        && checks::slot_needs_anc_count(run.anc_count_queries, slot) == Flag::Raised
+    {
+        bound.anc_ref =
+            checks::capture_anc_kinds(session_svc, run.step, cand, slot, run.anc_count_queries);
+    }
+    session_svc.state.slots.push(bound);
+    Ok(Flag::Raised)
 }
 
 /// Execute local non-axis predicate and capture opcodes inline.
@@ -607,16 +619,7 @@ where
         }
         VmOp::CheckTupleSet(check) => checks::check_tuple_set(session_svc, run, check)?,
         VmOp::CaptureWhole { reg, slot } => {
-            let cand = session_svc.state.reg(RegIdx(*reg))?;
-            let mut bound = local::make_bound_slot(*slot, cand);
-            if run.uses_index == Flag::Raised && bound.field_index == UNRESOLVED_FI {
-                bound.field_index = checks::resolve_field_index(session_svc, run, cand);
-            }
-            if !run.anc_count_slots.is_empty() && run.anc_count_slots.contains(slot) {
-                bound.anc_ref = checks::capture_anc_kinds(session_svc, run.step, cand);
-            }
-            session_svc.state.slots.push(bound);
-            Flag::Raised
+            exec_capture_whole(session_svc, run, RegIdx(*reg), *slot)?
         }
         VmOp::CapturePattern { reg, slot, pattern } => {
             let cand = session_svc.state.reg(RegIdx(*reg))?;

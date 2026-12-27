@@ -362,10 +362,14 @@ fn wide_from_imports_and_chained_assigns_store_linear_bytes() {
     let target_table =
         binding_target::build_lazy_targets(parsed_assign.syntax(), &empty_ann, &sem_assign);
     assert_eq!(target_table.texts.len(), 1_usize);
-    let retained_target_bytes: usize = target_table.texts.iter().map(|txt| txt.0.len()).sum();
+    let retained_target_bytes: usize = target_table
+        .texts
+        .iter()
+        .map(|entry| entry.tail.len())
+        .sum();
     assert!(
-        retained_target_bytes < 15_000_usize,
-        "expected O(K + L) target bytes (< 15 KB), got {retained_target_bytes}"
+        retained_target_bytes < 100_usize,
+        "expected O(1) tail bytes (< 100 B), got {retained_target_bytes}"
     );
     let expected_target = SyntaxValue::Text(format!("{long_mod}.sub.leaf").into());
     let t0_targets = collect_name_prop("t0", SyntaxProperty::BindingTarget, assign_src.as_bytes());

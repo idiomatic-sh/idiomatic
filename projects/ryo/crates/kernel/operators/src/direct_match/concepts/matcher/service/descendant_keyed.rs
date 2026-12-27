@@ -139,12 +139,23 @@ where
     session_svc.state.desc_index.next_gen = session_svc.state.desc_index.next_gen.wrapping_add(1);
     let build_gen = session_svc.state.desc_index.next_gen;
     if let Some(idx_slot) = session_svc.state.desc_index.slots.get_mut(dslot) {
+        let newly_pinned = idx_slot.build_depth == 0;
         idx_slot.tag = tag;
         idx_slot.cands.clear();
         idx_slot.anc_pool.clear();
         idx_slot.buckets.clear();
+        idx_slot.sorted_by_start = Flag::Raised;
         idx_slot.build_gen = build_gen;
         idx_slot.build_depth = idx_slot.build_depth.saturating_add(1);
+        if newly_pinned {
+            session_svc.state.desc_index.active_pinned =
+                session_svc.state.desc_index.active_pinned.saturating_add(1);
+            if session_svc.state.desc_index.active_pinned > session_svc.state.desc_index.peak_pinned
+            {
+                session_svc.state.desc_index.peak_pinned =
+                    session_svc.state.desc_index.active_pinned;
+            }
+        }
     }
     build_gen
 }
@@ -187,6 +198,11 @@ where
     Node: Copy,
 {
     let cand_idx = Count(idx_slot.cands.len());
+    if let Some(prev) = idx_slot.cands.last()
+        && facts.span.start < prev.facts.span.start
+    {
+        idx_slot.sorted_by_start = Flag::Lowered;
+    }
     idx_slot.cands.push(CachedDescNode {
         node,
         facts,
@@ -385,7 +401,12 @@ where
     run.step.extra_ancestors.truncate(saved_extra_len);
     descendant::release_desc_stack(&mut session_svc.state.desc_stack, stack_base);
     if let Some(idx_slot) = session_svc.state.desc_index.slots.get_mut(dslot) {
+        let was_one = idx_slot.build_depth == 1;
         idx_slot.build_depth = idx_slot.build_depth.saturating_sub(1);
+        if was_one {
+            session_svc.state.desc_index.active_pinned =
+                session_svc.state.desc_index.active_pinned.saturating_sub(1);
+        }
     }
     build_res?;
     Ok(build_gen)

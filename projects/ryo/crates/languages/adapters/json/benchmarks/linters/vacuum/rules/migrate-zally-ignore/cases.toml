@@ -2,7 +2,7 @@
 name = "flags_x_zally_ignore_key"
 files = { "api.json" = "{\"openapi\":\"3.0.3\",\"info\":{\"title\":\"T\",\"version\":\"1.0\",\"description\":\"D\"},\"x-zally-ignore\":[\"100\"],\"paths\":{}}" }
 expected = [
-    { rule = "migrate-zally-ignore", file = "api.json", start = 74, end = 90 },
+  { rule = "migrate-zally-ignore", file = "api.json", start = 74, end = 90 },
 ]
 
 [[cases]]

@@ -2,7 +2,7 @@
 name = "flags_image_without_alt_text"
 files = { "doc.md" = "![](image.png)\n" }
 expected = [
-    { rule = "MD045", file = "doc.md", line = 1 },
+  { rule = "MD045", file = "doc.md", line = 1 },
 ]
 
 [[cases]]

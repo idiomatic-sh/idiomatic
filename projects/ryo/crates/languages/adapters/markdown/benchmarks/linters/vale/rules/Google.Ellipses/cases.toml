@@ -2,7 +2,7 @@
 name = "flags_three_dot_ellipsis"
 files = { "doc.md" = "Wait for the job to finish...\n" }
 expected = [
-    { rule = "Google.Ellipses", file = "doc.md", line = 1 },
+  { rule = "Google.Ellipses", file = "doc.md", line = 1 },
 ]
 
 [[cases]]

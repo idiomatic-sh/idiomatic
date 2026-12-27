@@ -2,9 +2,9 @@
 name = "flags_parenthetical_asides"
 files = { "doc.md" = "Add a note (for example) and (a) and (123).\n" }
 expected = [
-    { rule = "Google.Parens", file = "doc.md", line = 1 },
-    { rule = "Google.Parens", file = "doc.md", line = 1 },
-    { rule = "Google.Parens", file = "doc.md", line = 1 },
+  { rule = "Google.Parens", file = "doc.md", line = 1 },
+  { rule = "Google.Parens", file = "doc.md", line = 1 },
+  { rule = "Google.Parens", file = "doc.md", line = 1 },
 ]
 
 [[cases]]

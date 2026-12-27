@@ -2,7 +2,7 @@
 name = "flags_name_in_dynamic"
 files = { "pyproject.toml" = "[project]\nname = \"demo\"\nversion = \"1.0.0\"\ndynamic = [\"name\"]\n" }
 expected = [
-    { rule = "pyproject-project-dynamic-no-name", file = "pyproject.toml", start = 53, end = 59 },
+  { rule = "pyproject-project-dynamic-no-name", file = "pyproject.toml", start = 53, end = 59 },
 ]
 
 [[cases]]

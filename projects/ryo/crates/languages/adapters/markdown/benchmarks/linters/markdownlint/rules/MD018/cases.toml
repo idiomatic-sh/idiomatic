@@ -2,8 +2,8 @@
 name = "flags_atx_heading_missing_space"
 files = { "doc.md" = "#Heading 1\n\n##Heading 2\n" }
 expected = [
-    { rule = "MD018", file = "doc.md", line = 1 },
-    { rule = "MD018", file = "doc.md", line = 3 },
+  { rule = "MD018", file = "doc.md", line = 1 },
+  { rule = "MD018", file = "doc.md", line = 3 },
 ]
 
 [[cases]]

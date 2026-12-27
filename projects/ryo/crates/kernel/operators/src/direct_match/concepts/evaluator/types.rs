@@ -1,6 +1,6 @@
 //! Passive data types for post-structural evaluation, windowing, and comment directives.
 
-use crate::direct_match::schema::internal::{DirectBoundNode, SlotAncKinds};
+use crate::direct_match::schema::internal::{AncCountQuery, DirectBoundNode, SlotAncCount};
 use crate::direct_match::schema::{
     BoundSlot, ClauseId, CompiledCondition, DirectHit, FileContext, NodeIdentity, RuleOrdinal,
     SourceBytes,
@@ -289,8 +289,8 @@ pub(super) struct FactRow<N> {
     pub(super) bindings: Vec<BoundSlot<N>>,
     /// Lazy syntax facts materialized for this row.
     pub(super) facts: Vec<FactEntry>,
-    /// Captured ancestor kinds per slot for `ancestor_count`.
-    pub(super) anc_kinds: Vec<SlotAncKinds>,
+    /// Precomputed `ancestor_count` results per slot (O(1) per query).
+    pub(super) anc_counts: Vec<SlotAncCount>,
 }
 
 /// Materialized operator token span for one `(slot, MatchProperty::Op)` read.
@@ -316,8 +316,10 @@ pub(super) struct EvalCtx<'a, N> {
     pub(super) facts: &'a [FactEntry],
     /// Materialized operator token spans for the candidate row.
     pub(super) ops: &'a [OpEntry],
-    /// Captured ancestor kinds per slot.
-    pub(super) anc_kinds: &'a [SlotAncKinds],
+    /// Precomputed `ancestor_count` results per slot.
+    pub(super) anc_counts: &'a [SlotAncCount],
+    /// Clause-level deduplicated `ancestor_count(slot, kinds)` query descriptors.
+    pub(super) anc_count_queries: &'a [AncCountQuery],
     /// Precomputed `ChildCount` results in expression traversal order.
     pub(super) child_counts: &'a [EvalInt],
     /// Precomputed classic integer window aggregate for the condition.

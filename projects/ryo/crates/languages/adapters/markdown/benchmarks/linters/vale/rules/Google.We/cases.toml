@@ -2,10 +2,10 @@
 name = "flags_first_person_plural"
 files = { "doc.md" = "We recommend our guide; let's contact us.\n" }
 expected = [
-    { rule = "Google.We", file = "doc.md", line = 1 },
-    { rule = "Google.We", file = "doc.md", line = 1 },
-    { rule = "Google.We", file = "doc.md", line = 1 },
-    { rule = "Google.We", file = "doc.md", line = 1 },
+  { rule = "Google.We", file = "doc.md", line = 1 },
+  { rule = "Google.We", file = "doc.md", line = 1 },
+  { rule = "Google.We", file = "doc.md", line = 1 },
+  { rule = "Google.We", file = "doc.md", line = 1 },
 ]
 
 [[cases]]

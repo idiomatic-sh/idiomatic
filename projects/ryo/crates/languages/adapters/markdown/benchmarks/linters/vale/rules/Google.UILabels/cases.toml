@@ -2,8 +2,8 @@
 name = "flags_verbose_ui_labels"
 files = { "doc.md" = "Click the **Save** button and choose **Open...** now.\n" }
 expected = [
-    { rule = "Google.UILabels", file = "doc.md", line = 1 },
-    { rule = "Google.UILabels", file = "doc.md", line = 1 },
+  { rule = "Google.UILabels", file = "doc.md", line = 1 },
+  { rule = "Google.UILabels", file = "doc.md", line = 1 },
 ]
 
 [[cases]]

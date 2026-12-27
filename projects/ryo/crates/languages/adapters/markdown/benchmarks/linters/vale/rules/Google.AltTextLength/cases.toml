@@ -2,7 +2,7 @@
 name = "flags_alt_text_over_155_chars"
 files = { "doc.md" = "![aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa](long.png)\n" }
 expected = [
-    { rule = "Google.AltTextLength", file = "doc.md", line = 1 },
+  { rule = "Google.AltTextLength", file = "doc.md", line = 1 },
 ]
 
 [[cases]]

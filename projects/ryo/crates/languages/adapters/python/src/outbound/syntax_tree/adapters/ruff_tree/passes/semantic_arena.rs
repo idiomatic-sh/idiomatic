@@ -9,11 +9,10 @@ use super::semantic_types::{
     OptScopeId, QualPrefix, SemanticAnchor,
 };
 use compact_str::CompactString;
-use ruff_python_ast::statement_visitor::{StatementVisitor, walk_stmt};
 use ruff_python_ast::{PySourceType, PythonVersion, Stmt};
 use ruff_python_semantic::{BindingFlags, BindingId, ScopeId, SemanticModelFlags};
 use ruff_python_stdlib::builtins;
-use ruff_text_size::{Ranged as _, TextRange};
+use ruff_text_size::TextRange;
 use rustc_hash::{FxBuildHasher, FxHashMap};
 use ryo_language::Flag;
 
@@ -107,51 +106,6 @@ pub(super) struct SemanticArena<'ast, 's> {
     module_intern: FxHashMap<&'ast str, ModulePrefixId>,
     /// Borrowed interner deduplicating `(OptModulePrefix, member)` import entries in O(K).
     import_intern: FxHashMap<(OptModulePrefix, &'ast str), u32>,
-}
-
-/// Collector visiting statements inside one scope body (without descending into nested `def`/`class`)
-/// to gather `global` statement names into a flat slice.
-struct FlatGlobalsCollector<'ast, 'buf> {
-    /// Destination flat slice shared across all scopes in the file.
-    out: &'buf mut Vec<GlobalDecl<'ast>>,
-}
-
-impl<'ast> StatementVisitor<'ast> for FlatGlobalsCollector<'ast, '_> {
-    fn visit_stmt(&mut self, stmt: &'ast Stmt) {
-        match stmt {
-            Stmt::Global(glob) => {
-                for name in &glob.names {
-                    self.out.push(GlobalDecl {
-                        name: name.as_str(),
-                        range: name.range(),
-                    });
-                }
-            }
-            Stmt::FunctionDef(_) | Stmt::ClassDef(_) => {}
-            Stmt::Import(_)
-            | Stmt::ImportFrom(_)
-            | Stmt::Assign(_)
-            | Stmt::AnnAssign(_)
-            | Stmt::AugAssign(_)
-            | Stmt::TypeAlias(_)
-            | Stmt::For(_)
-            | Stmt::While(_)
-            | Stmt::If(_)
-            | Stmt::With(_)
-            | Stmt::Match(_)
-            | Stmt::Try(_)
-            | Stmt::Delete(_)
-            | Stmt::Nonlocal(_)
-            | Stmt::Return(_)
-            | Stmt::Raise(_)
-            | Stmt::Assert(_)
-            | Stmt::Expr(_)
-            | Stmt::Pass(_)
-            | Stmt::Break(_)
-            | Stmt::Continue(_)
-            | Stmt::IpyEscapeCommand(_) => walk_stmt(self, stmt),
-        }
-    }
 }
 
 impl<'ast, 's> SemanticArena<'ast, 's> {
@@ -327,17 +281,18 @@ impl<'ast, 's> SemanticArena<'ast, 's> {
         Ok(())
     }
 
-    /// Collect all `global` declarations directly inside `body` into the current scope,
+    /// Collect all `global` declarations directly inside `body` iteratively (zero native recursion),
     /// synthesizing module-scope bindings in non-top-level scopes matching `SemanticModel::set_globals`.
     pub(super) fn collect_globals_from_body(
         &mut self,
         body: &'ast [Stmt],
     ) -> Result<(), ArenaHandleError> {
         let start = self.scope_globals.len();
-        let mut collector = FlatGlobalsCollector {
-            out: &mut self.scope_globals,
-        };
-        collector.visit_body(body);
+        let mut stack: Vec<&'ast Stmt> = Vec::with_capacity(body.len());
+        stack.extend(body.iter().rev());
+        while let Some(stmt) = stack.pop() {
+            resolve::step_collect_global_stmt(stmt, &mut stack, &mut self.scope_globals);
+        }
         let end = self.scope_globals.len();
         let len = end.saturating_sub(start);
         if len == 0 {
@@ -354,7 +309,7 @@ impl<'ast, 's> SemanticArena<'ast, 's> {
                 let Some(&decl) = self.scope_globals.get(idx) else {
                     continue;
                 };
-                let should_synthesize = match self.scope_get(ScopeId::global(), decl.name) {
+                let should_synthesize = match self.scope_get(ScopeId::global(), decl.name)? {
                     OptBinding::Some(existing) => self.binding(existing)?.is_unbound(),
                     OptBinding::None => {
                         if self.is_builtin_name(IdentSlice(decl.name)) == Flag::Raised {
@@ -380,7 +335,7 @@ impl<'ast, 's> SemanticArena<'ast, 's> {
                         qual_prefix: QualPrefix::NONE,
                         decl_node: SemanticAnchor::Absent,
                     });
-                    let prev = self.scope_add(ScopeId::global(), decl.name, id);
+                    let prev = self.scope_add(ScopeId::global(), decl.name, id)?;
                     debug_assert!(
                         matches!(prev, OptBinding::None | OptBinding::Some(_)),
                         "synthesized global binding added"
@@ -425,25 +380,43 @@ impl<'ast, 's> SemanticArena<'ast, 's> {
         self.scope_kind(self.scope_id)
     }
 
-    /// Look up the latest binding for `name` directly in `scope_id`.
+    /// Look up the latest binding for `name` directly in `scope_id`, failing loudly on invalid handles.
     #[inline]
-    pub(super) fn scope_get(&self, scope_id: ScopeId, name: &str) -> OptBinding {
+    pub(super) fn scope_get(
+        &self,
+        scope_id: ScopeId,
+        name: &str,
+    ) -> Result<OptBinding, ArenaHandleError> {
+        if self.scopes.get(scope_id.index()).is_none() {
+            return Err(ArenaHandleError::InvalidScope(scope_id));
+        }
         match self.name_table.get(&(scope_id, name)) {
-            Some(&hidx) => self
-                .scope_heads
-                .get(usize::try_from(hidx.0).unwrap_or(usize::MAX))
-                .map_or(OptBinding::None, |entry| OptBinding::Some(entry.head)),
-            None => OptBinding::None,
+            Some(&hidx) => {
+                let Ok(pos) = usize::try_from(hidx.0) else {
+                    return Err(ArenaHandleError::InvalidHead(hidx.0));
+                };
+                let entry = self
+                    .scope_heads
+                    .get(pos)
+                    .ok_or(ArenaHandleError::InvalidHead(hidx.0))?;
+                Ok(OptBinding::Some(entry.head))
+            }
+            None => Ok(OptBinding::None),
         }
     }
 
-    /// Whether `scope_id` contains a `global name` declaration in its own body.
-    pub(super) fn scope_has_global(&self, scope_id: ScopeId, name: &str) -> Flag {
-        let Some(scope) = self.scopes.get(scope_id.index()) else {
-            return Flag::Lowered;
-        };
+    /// Whether `scope_id` contains a `global name` declaration in its own body, failing loudly on invalid handles.
+    pub(super) fn scope_has_global(
+        &self,
+        scope_id: ScopeId,
+        name: &str,
+    ) -> Result<Flag, ArenaHandleError> {
+        let scope = self
+            .scopes
+            .get(scope_id.index())
+            .ok_or(ArenaHandleError::InvalidScope(scope_id))?;
         if scope.globals_len == 0 {
-            return Flag::Lowered;
+            return Ok(Flag::Lowered);
         }
         let start = usize::try_from(scope.globals_start).unwrap_or(0);
         let len = usize::try_from(scope.globals_len).unwrap_or(0);
@@ -452,9 +425,9 @@ impl<'ast, 's> SemanticArena<'ast, 's> {
             .get(start..start.saturating_add(len))
             .is_some_and(|decls| decls.iter().any(|decl| decl.name == name))
         {
-            Flag::Raised
+            Ok(Flag::Raised)
         } else {
-            Flag::Lowered
+            Ok(Flag::Lowered)
         }
     }
 
@@ -502,85 +475,115 @@ impl<'ast, 's> SemanticArena<'ast, 's> {
         scope_id: ScopeId,
         name: &'ast str,
         bid: BindingId,
-    ) -> OptBinding {
+    ) -> Result<OptBinding, ArenaHandleError> {
         use std::collections::hash_map::Entry;
+        if self.scopes.get(scope_id.index()).is_none() {
+            return Err(ArenaHandleError::InvalidScope(scope_id));
+        }
+        if self.bindings.get(bid.index()).is_none() {
+            return Err(ArenaHandleError::InvalidBinding(bid));
+        }
         match self.name_table.entry((scope_id, name)) {
             Entry::Occupied(occ) => {
-                let pos = usize::try_from(occ.get().0).unwrap_or(usize::MAX);
-                if let Some(entry) = self.scope_heads.get_mut(pos) {
-                    let prev = entry.head;
-                    entry.head = bid;
-                    if let Some(binding) = self.bindings.get_mut(bid.index()) {
-                        binding.shadowed_in_scope = OptBinding::Some(prev);
-                    }
-                    return OptBinding::Some(prev);
-                }
-                OptBinding::None
+                let raw_head = occ.get().0;
+                let Ok(pos) = usize::try_from(raw_head) else {
+                    return Err(ArenaHandleError::InvalidHead(raw_head));
+                };
+                let entry = self
+                    .scope_heads
+                    .get_mut(pos)
+                    .ok_or(ArenaHandleError::InvalidHead(raw_head))?;
+                let prev = entry.head;
+                entry.head = bid;
+                let binding = self
+                    .bindings
+                    .get_mut(bid.index())
+                    .ok_or(ArenaHandleError::InvalidBinding(bid))?;
+                binding.shadowed_in_scope = OptBinding::Some(prev);
+                Ok(OptBinding::Some(prev))
             }
             Entry::Vacant(vac) => {
                 let hidx = HeadIdx(u32::try_from(self.scope_heads.len()).unwrap_or(u32::MAX));
-                let prev_head = self
+                let scope = self
                     .scopes
-                    .get(scope_id.index())
-                    .map_or(OptHeadIdx::None, |scope| scope.head_list);
+                    .get_mut(scope_id.index())
+                    .ok_or(ArenaHandleError::InvalidScope(scope_id))?;
+                let prev_head = scope.head_list;
                 self.scope_heads.push(ScopeHead {
                     name,
                     head: bid,
                     next: prev_head,
                 });
-                if let Some(scope) = self.scopes.get_mut(scope_id.index()) {
-                    scope.head_list = OptHeadIdx::Some(hidx);
-                }
+                scope.head_list = OptHeadIdx::Some(hidx);
                 let inserted = vac.insert(hidx);
                 debug_assert_eq!(
                     *inserted, hidx,
                     "vacant scope head entry matches inserted index"
                 );
-                OptBinding::None
+                Ok(OptBinding::None)
             }
         }
     }
 
-    /// Record the canonical AST node anchor for `bid`.
+    /// Record the canonical AST node anchor for `bid`, failing loudly on an invalid handle.
     #[inline]
-    pub(super) fn set_binding_node(&mut self, bid: BindingId, anchor: SemanticAnchor) {
-        if let Some(binding) = self.bindings.get_mut(bid.index()) {
-            binding.decl_node = anchor;
-        }
+    pub(super) fn set_binding_node(
+        &mut self,
+        bid: BindingId,
+        anchor: SemanticAnchor,
+    ) -> Result<(), ArenaHandleError> {
+        let binding = self
+            .bindings
+            .get_mut(bid.index())
+            .ok_or(ArenaHandleError::InvalidBinding(bid))?;
+        binding.decl_node = anchor;
+        Ok(())
     }
 
-    /// Record a runtime `Load` reference to `bid`.
+    /// Record a runtime `Load` reference to `bid`, failing loudly on an invalid handle.
     #[inline]
-    pub(super) fn add_ref_load(&mut self, bid: BindingId) {
-        if let Some(binding) = self.bindings.get_mut(bid.index()) {
-            binding.all_reads = binding.all_reads.saturating_add(1);
-            binding.value_reads = binding.value_reads.saturating_add(1);
-        }
+    pub(super) fn add_ref_load(&mut self, bid: BindingId) -> Result<(), ArenaHandleError> {
+        let binding = self
+            .bindings
+            .get_mut(bid.index())
+            .ok_or(ArenaHandleError::InvalidBinding(bid))?;
+        binding.all_reads = binding.all_reads.saturating_add(1);
+        binding.value_reads = binding.value_reads.saturating_add(1);
+        Ok(())
     }
 
-    /// Record a `Del` reference to `bid` (counts toward `all_reads` only, not `value_reads`).
+    /// Record a `Del` reference to `bid` (counts toward `all_reads` only), failing loudly on an invalid handle.
     #[inline]
-    pub(super) fn add_ref_del(&mut self, bid: BindingId) {
-        if let Some(binding) = self.bindings.get_mut(bid.index()) {
-            binding.all_reads = binding.all_reads.saturating_add(1);
-        }
+    pub(super) fn add_ref_del(&mut self, bid: BindingId) -> Result<(), ArenaHandleError> {
+        let binding = self
+            .bindings
+            .get_mut(bid.index())
+            .ok_or(ArenaHandleError::InvalidBinding(bid))?;
+        binding.all_reads = binding.all_reads.saturating_add(1);
+        Ok(())
     }
 
     /// Subtract one pre-hoist outer load reference when `CPython` local hoisting reassigns a read.
     #[inline]
-    pub(super) fn suppress_load(&mut self, bid: BindingId) {
-        if let Some(binding) = self.bindings.get_mut(bid.index()) {
-            binding.all_reads = binding.all_reads.saturating_sub(1);
-            binding.value_reads = binding.value_reads.saturating_sub(1);
-        }
+    pub(super) fn suppress_load(&mut self, bid: BindingId) -> Result<(), ArenaHandleError> {
+        let binding = self
+            .bindings
+            .get_mut(bid.index())
+            .ok_or(ArenaHandleError::InvalidBinding(bid))?;
+        binding.all_reads = binding.all_reads.saturating_sub(1);
+        binding.value_reads = binding.value_reads.saturating_sub(1);
+        Ok(())
     }
 
-    /// Record an in-place augmented-assignment write on `bid`.
+    /// Record an in-place augmented-assignment write on `bid`, failing loudly on an invalid handle.
     #[inline]
-    pub(super) fn add_extra_write(&mut self, bid: BindingId) {
-        if let Some(binding) = self.bindings.get_mut(bid.index()) {
-            binding.extra_writes = binding.extra_writes.saturating_add(1);
-        }
+    pub(super) fn add_extra_write(&mut self, bid: BindingId) -> Result<(), ArenaHandleError> {
+        let binding = self
+            .bindings
+            .get_mut(bid.index())
+            .ok_or(ArenaHandleError::InvalidBinding(bid))?;
+        binding.extra_writes = binding.extra_writes.saturating_add(1);
+        Ok(())
     }
 
     /// Iterate ancestor scope IDs starting from `scope_id` up to `ScopeId::global()`.

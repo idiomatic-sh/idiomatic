@@ -259,7 +259,12 @@ where
                 return Ok(one_cand_empty_sub_step(op.exec, cont_pc));
             }
             if op.anc == AncScope::None
-                && matches!(op.exec, AxisExec::StreamExists | AxisExec::StreamFirst)
+                && (op.exec == AxisExec::StreamExists
+                    || (op.exec == AxisExec::StreamFirst
+                        && matches!(
+                            session_svc.state.collect_keys_base,
+                            CollectKeysBase::Inactive
+                        )))
             {
                 let child_facts = session_svc.tree.node(child);
                 session_svc.state.set_reg(
@@ -352,7 +357,13 @@ where
         C::record_anc(session_svc, started, run.step);
         return Ok(one_cand_empty_sub_step(op.exec, cont_pc));
     }
-    if op.anc == AncScope::None && matches!(op.exec, AxisExec::StreamExists | AxisExec::StreamFirst)
+    if op.anc == AncScope::None
+        && (op.exec == AxisExec::StreamExists
+            || (op.exec == AxisExec::StreamFirst
+                && matches!(
+                    session_svc.state.collect_keys_base,
+                    CollectKeysBase::Inactive
+                )))
     {
         let par_facts = session_svc.tree.node(par.node);
         session_svc.state.set_reg(

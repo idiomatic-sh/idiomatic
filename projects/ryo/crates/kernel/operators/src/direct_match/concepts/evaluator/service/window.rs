@@ -5,6 +5,7 @@ use super::super::types::{
 };
 use super::condition;
 use crate::direct_match::concepts::vm_ir::schema::CompiledRegex;
+use crate::direct_match::schema::internal::AncCountQuery;
 use crate::direct_match::schema::{
     BoundSlot, CompiledClause, CompiledCondition, CompiledOrGroup, FileContext, SourceBytes,
     StructuralHit,
@@ -111,6 +112,8 @@ pub(super) struct StreamEnv<'a> {
     pub(super) src: SourceBytes<'a>,
     /// Physical line-start byte offsets when required.
     pub(super) starts: &'a [Count],
+    /// Clause-level deduplicated `ancestor_count(slot, kinds)` query descriptors.
+    pub(super) anc_count_queries: &'a [AncCountQuery],
 }
 
 /// Return whether `expr` contains any group-window aggregate (`Maximum` or `DistinctCount`).

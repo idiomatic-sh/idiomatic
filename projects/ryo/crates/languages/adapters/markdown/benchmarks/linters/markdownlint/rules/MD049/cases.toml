@@ -2,8 +2,8 @@
 name = "flags_mixed_emphasis_delimiters"
 files = { "doc.md" = "*asterisk* and _underscore_\n" }
 expected = [
-    { rule = "MD049", file = "doc.md", line = 1 },
-    { rule = "MD049", file = "doc.md", line = 1 },
+  { rule = "MD049", file = "doc.md", line = 1 },
+  { rule = "MD049", file = "doc.md", line = 1 },
 ]
 
 [[cases]]

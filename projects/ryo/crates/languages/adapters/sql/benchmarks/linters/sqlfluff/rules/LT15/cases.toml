@@ -7,8 +7,8 @@ expected = [{ file = "a.sql", start = 14, end = 14 }]
 name = "three-blank-lines-inside-statement"
 files = { "a.sql" = "SELECT\n    a\n\n\n\nFROM t;\n" }
 expected = [
-    { file = "a.sql", start = 14, end = 14 },
-    { file = "a.sql", start = 15, end = 15 },
+  { file = "a.sql", start = 14, end = 14 },
+  { file = "a.sql", start = 15, end = 15 },
 ]
 
 [[cases]]

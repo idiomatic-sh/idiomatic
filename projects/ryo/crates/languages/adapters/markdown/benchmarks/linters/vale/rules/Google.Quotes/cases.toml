@@ -2,8 +2,8 @@
 name = "flags_punctuation_outside_quotes"
 files = { "doc.md" = "Select \"Save\", then \"Close\".\n" }
 expected = [
-    { rule = "Google.Quotes", file = "doc.md", line = 1 },
-    { rule = "Google.Quotes", file = "doc.md", line = 1 },
+  { rule = "Google.Quotes", file = "doc.md", line = 1 },
+  { rule = "Google.Quotes", file = "doc.md", line = 1 },
 ]
 
 [[cases]]

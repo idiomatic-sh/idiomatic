@@ -328,22 +328,22 @@ where
 {
     let min_end_req = match spec.min_bound {
         DescLowerBound::Unbounded => 0_u32,
-        DescLowerBound::AfterStart(slot) => match session_svc.state.find_slot(slot) {
+        DescLowerBound::AfterStart(slot) => match session_svc.state.find_slot_for_pruning(slot) {
             SlotLookup::Found(bound) => bound.start.0.saturating_add(1),
             SlotLookup::Absent => 0_u32,
         },
-        DescLowerBound::AtLeastStart(slot) => match session_svc.state.find_slot(slot) {
+        DescLowerBound::AtLeastStart(slot) => match session_svc.state.find_slot_for_pruning(slot) {
             SlotLookup::Found(bound) => bound.start.0,
             SlotLookup::Absent => 0_u32,
         },
-        DescLowerBound::AtLeastEnd(slot) => match session_svc.state.find_slot(slot) {
+        DescLowerBound::AtLeastEnd(slot) => match session_svc.state.find_slot_for_pruning(slot) {
             SlotLookup::Found(bound) => bound.end.0,
             SlotLookup::Absent => 0_u32,
         },
     };
     let max_start_allowed = match spec.max_bound {
         DescUpperBound::Unbounded => u32::MAX,
-        DescUpperBound::BeforeStart(slot) => match session_svc.state.find_slot(slot) {
+        DescUpperBound::BeforeStart(slot) => match session_svc.state.find_slot_for_pruning(slot) {
             SlotLookup::Found(bound) => {
                 let Some(prev) = bound.start.0.checked_sub(1) else {
                     return DescBounds::Empty;
@@ -352,11 +352,11 @@ where
             }
             SlotLookup::Absent => u32::MAX,
         },
-        DescUpperBound::AtMostStart(slot) => match session_svc.state.find_slot(slot) {
+        DescUpperBound::AtMostStart(slot) => match session_svc.state.find_slot_for_pruning(slot) {
             SlotLookup::Found(bound) => bound.start.0,
             SlotLookup::Absent => u32::MAX,
         },
-        DescUpperBound::BeforeEnd(slot) => match session_svc.state.find_slot(slot) {
+        DescUpperBound::BeforeEnd(slot) => match session_svc.state.find_slot_for_pruning(slot) {
             SlotLookup::Found(bound) => {
                 let Some(prev) = bound.end.0.checked_sub(1) else {
                     return DescBounds::Empty;
@@ -404,7 +404,7 @@ where
         }
     }
     if let SlotTarget::Slot(slot) = spec.dyn_needle_slot
-        && let SlotLookup::Found(bound) = session_svc.state.find_slot(slot)
+        && let SlotLookup::Found(bound) = session_svc.state.find_slot_for_pruning(slot)
     {
         let needle = local::slice_of(
             run.step.source,

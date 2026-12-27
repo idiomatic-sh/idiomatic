@@ -2,7 +2,7 @@
 name = "flags_array_description"
 files = { "Cargo.toml" = "[package]\nname = \"demo\"\nversion = \"0.1.0\"\ndescription = [\"hello\"]\n" }
 expected = [
-    { rule = "cargo-package-description-type", file = "Cargo.toml", start = 56, end = 65 },
+  { rule = "cargo-package-description-type", file = "Cargo.toml", start = 56, end = 65 },
 ]
 
 [[cases]]

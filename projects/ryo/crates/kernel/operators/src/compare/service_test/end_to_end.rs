@@ -221,7 +221,7 @@ fn end_to_end_stage_one_extract_rows_feeds_stage_two_compare() {
 
     let cmp_svc = compare_factory::new(Off);
     let extract_prog = cmp_svc
-        .compile_extract(&[], &qplan.extract_plan)
+        .compile_extract_with_capabilities(&[], super::test_caps(), &qplan.extract_plan)
         .expect("compile extract");
     let compare_prog = cmp_svc
         .compile(&[qplan.compare_plan])

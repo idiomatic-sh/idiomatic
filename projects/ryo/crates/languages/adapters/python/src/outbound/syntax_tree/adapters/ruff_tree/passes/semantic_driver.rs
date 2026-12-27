@@ -182,9 +182,13 @@ impl<'ast, 's> SemanticDriver<'ast, 's> {
 
     /// Record the canonical AST node target for `bid` directly on `ArenaBinding`.
     #[inline]
-    pub(super) fn set_binding_node(&mut self, bid: BindingId, target: SemanticTarget) {
+    pub(super) fn set_binding_node(
+        &mut self,
+        bid: BindingId,
+        target: SemanticTarget,
+    ) -> Result<(), ArenaHandleError> {
         self.arena
-            .set_binding_node(bid, SemanticAnchor::Found(target));
+            .set_binding_node(bid, SemanticAnchor::Found(target))
     }
 
     /// Climb out of eagerly executed scopes (`Class`, `Type`, `DunderClassCell`) toward `defining_scope`.
@@ -372,12 +376,13 @@ impl<'ast, 's> SemanticDriver<'ast, 's> {
         scope_id: ScopeId,
         name: IdentSlice<'ast>,
         bid: BindingId,
-    ) {
-        let prev = self.arena.scope_add(scope_id, name.0, bid);
+    ) -> Result<(), ArenaHandleError> {
+        let prev = self.arena.scope_add(scope_id, name.0, bid)?;
         debug_assert!(
             matches!(prev, OptBinding::None | OptBinding::Some(_)),
             "scope_add completed"
         );
+        Ok(())
     }
 
     /// Whether `name` is a version-appropriate Python builtin or magic global.
@@ -393,7 +398,7 @@ impl<'ast, 's> SemanticDriver<'ast, 's> {
         scope_id: ScopeId,
         name: IdentSlice<'_>,
     ) -> Result<DirectiveLookup, ArenaHandleError> {
-        let existing = self.arena.scope_get(scope_id, name.0);
+        let existing = self.arena.scope_get(scope_id, name.0)?;
         self.directive_from_existing(scope_id, name, existing)
     }
 
@@ -444,9 +449,9 @@ impl<'ast, 's> SemanticDriver<'ast, 's> {
         }
         if !scope_id.is_global()
             && self.arena.scope_id == scope_id
-            && self.arena.scope_has_global(scope_id, name.0) == Flag::Raised
+            && self.arena.scope_has_global(scope_id, name.0)? == Flag::Raised
         {
-            let target = self.arena.scope_get(ScopeId::global(), name.0);
+            let target = self.arena.scope_get(ScopeId::global(), name.0)?;
             return Ok(DirectiveLookup::Global(target));
         }
         Ok(DirectiveLookup::Local)
@@ -497,7 +502,7 @@ impl<'ast, 's> SemanticDriver<'ast, 's> {
             super::semantic_qual::bloom_insert(&mut self.qual_head_bloom, name.0);
         }
         self.arena.scope_id = target_scope;
-        let existing = self.arena.scope_get(target_scope, name.0);
+        let existing = self.arena.scope_get(target_scope, name.0)?;
         let directive = self.directive_from_existing(target_scope, name, existing)?;
         let mut flags = extra_flags;
         let mut cross_target = OptBinding::None;
@@ -537,7 +542,7 @@ impl<'ast, 's> SemanticDriver<'ast, 's> {
             import_module,
             import_last_segment,
         );
-        if let OptBinding::Some(shadowed) = self.arena.scope_add(target_scope, name.0, bid) {
+        if let OptBinding::Some(shadowed) = self.arena.scope_add(target_scope, name.0, bid)? {
             self.record_branch_alias(shadowed, bid)?;
         }
         if let OptBinding::Some(target) = cross_target {
@@ -559,7 +564,7 @@ impl<'ast, 's> SemanticDriver<'ast, 's> {
             | DirectiveLookup::Nonlocal(_) => OccResolution::Binding(bid),
         };
         let occ_target = semantic_types::target(self.origin, occ.range, occ.kind);
-        self.set_binding_node(bid, occ_target);
+        self.set_binding_node(bid, occ_target)?;
         self.put_occ(
             occ_target,
             RecordedOcc {
@@ -595,7 +600,7 @@ impl<'ast, 's> SemanticDriver<'ast, 's> {
         reads: &[FunctionRead<'ast>],
     ) -> Result<(), ArenaHandleError> {
         for read in reads {
-            let OptBinding::Some(local_head) = self.arena.scope_get(scope_id, read.name.0) else {
+            let OptBinding::Some(local_head) = self.arena.scope_get(scope_id, read.name.0)? else {
                 continue;
             };
             let head_binding = *self.arena.binding(local_head)?;
@@ -614,7 +619,7 @@ impl<'ast, 's> SemanticDriver<'ast, 's> {
                 continue;
             }
             if let OptBinding::Some(outer_bid) = read.prev_outer {
-                self.arena.suppress_load(outer_bid);
+                self.arena.suppress_load(outer_bid)?;
             }
             if let Some((_, occ)) = self.occurrences.get_mut(read.occ_idx) {
                 occ.resolution = OccResolution::Binding(primary);
@@ -659,13 +664,13 @@ impl<'ast, 's> SemanticDriver<'ast, 's> {
             && let OptBinding::Some(enclosing_bid) =
                 self.enclosing_non_class_binding(name.id.as_str())?
         {
-            self.arena.add_ref_load(enclosing_bid);
+            self.arena.add_ref_load(enclosing_bid)?;
             return Ok((OccResolution::Binding(enclosing_bid), Flag::Lowered));
         }
         if self.is_decoded_origin() == Flag::Raised {
             return Ok(match self.arena.lookup_symbol(name.id.as_str())? {
                 ArenaSymbol::Binding(bid) => {
-                    self.arena.add_ref_load(bid);
+                    self.arena.add_ref_load(bid)?;
                     let local = if self.arena.binding(bid)?.scope == self.arena.scope_id {
                         Flag::Raised
                     } else {
@@ -710,7 +715,7 @@ impl<'ast, 's> SemanticDriver<'ast, 's> {
                     saw_class = Flag::Raised;
                     continue;
                 }
-                if !matches!(self.arena.scope_get(sid, name), OptBinding::None) {
+                if !matches!(self.arena.scope_get(sid, name)?, OptBinding::None) {
                     return Ok(OptBinding::None);
                 }
                 continue;
@@ -718,12 +723,12 @@ impl<'ast, 's> SemanticDriver<'ast, 's> {
             if kind == ArenaScopeKind::Class {
                 continue;
             }
-            if let OptBinding::Some(bid) = self.arena.scope_get(sid, name) {
+            if let OptBinding::Some(bid) = self.arena.scope_get(sid, name)? {
                 let binding = self.arena.binding(bid)?;
                 if binding.is_unbound() == Flag::Lowered {
                     if kind == ArenaScopeKind::Function
                         && let OptBinding::Some(glob_bid) =
-                            self.arena.scope_get(ScopeId::global(), name)
+                            self.arena.scope_get(ScopeId::global(), name)?
                         && self.arena.binding(glob_bid)?.is_unbound() == Flag::Lowered
                     {
                         return Ok(OptBinding::Some(glob_bid));
@@ -740,17 +745,17 @@ impl<'ast, 's> SemanticDriver<'ast, 's> {
         &self,
         name: IdentSlice<'_>,
     ) -> Result<Flag, ArenaHandleError> {
-        if let OptBinding::Some(bid) = self.arena.scope_get(self.arena.scope_id, name.0) {
+        if let OptBinding::Some(bid) = self.arena.scope_get(self.arena.scope_id, name.0)? {
             let binding = self.arena.binding(bid)?;
             if matches!(binding.kind, ArenaBindingKind::Deletion)
                 && (self.arena.scope_id.is_global()
-                    || self.arena.scope_has_global(self.arena.scope_id, name.0) == Flag::Raised)
+                    || self.arena.scope_has_global(self.arena.scope_id, name.0)? == Flag::Raised)
             {
                 return Ok(Flag::Raised);
             }
             return Ok(Flag::Lowered);
         }
-        if let OptBinding::Some(bid) = self.arena.scope_get(ScopeId::global(), name.0)
+        if let OptBinding::Some(bid) = self.arena.scope_get(ScopeId::global(), name.0)?
             && matches!(self.arena.binding(bid)?.kind, ArenaBindingKind::Deletion)
         {
             return Ok(Flag::Raised);

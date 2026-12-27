@@ -2,7 +2,7 @@
 name = "flags_skipped_heading_level"
 files = { "doc.md" = "# Heading 1\n\n### Heading 3\n" }
 expected = [
-    { rule = "MD001", file = "doc.md", line = 3 },
+  { rule = "MD001", file = "doc.md", line = 3 },
 ]
 
 [[cases]]
@@ -19,12 +19,12 @@ expected = []
 name = "flags_h3_after_front_matter_title"
 files = { "doc.md" = "---\ntitle: Doc\n---\n\n### Skipped\n" }
 expected = [
-    { rule = "MD001", file = "doc.md", line = 5 },
+  { rule = "MD001", file = "doc.md", line = 5 },
 ]
 
 [[cases]]
 name = "flags_skipped_heading_inside_blockquote"
 files = { "doc.md" = "# Heading 1\n\n> ### Nested H3\n" }
 expected = [
-    { rule = "MD001", file = "doc.md", line = 3 },
+  { rule = "MD001", file = "doc.md", line = 3 },
 ]

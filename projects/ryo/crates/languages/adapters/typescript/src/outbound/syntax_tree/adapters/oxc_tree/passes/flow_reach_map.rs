@@ -1,0 +1,329 @@
+//! O(log N) flat disjoint reachability index with Euler-tour LCA for zero-parent-walk lookups.
+
+use oxc_allocator::{Address, GetAddress as _};
+use oxc_ast::AstKind;
+use oxc_span::{GetSpan as _, Span};
+use rustc_hash::{FxBuildHasher, FxHashSet};
+use ryo_language::Flag;
+
+/// Dense index into `ReachabilityMap::regions` for O(log N) laminar-region lookup.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum RegionIdx {
+    /// No enclosing region (top-level reachable code).
+    None,
+    /// Index into `ReachabilityMap::regions`.
+    At(u32),
+}
+
+/// One dead statement or nested fresh-root interval in the laminar reachability hierarchy.
+#[derive(Clone, Copy)]
+struct ReachRegion {
+    /// Source byte span of the dead statement or fresh reachable root.
+    span: Span,
+    /// Reachability verdict for nodes strictly inside this region (`Lowered` = dead, `Raised` = live).
+    reachable: Flag,
+    /// First occurrence index of this region in the laminar Euler tour for O(log N) LCA queries.
+    euler_pos: u32,
+}
+
+/// Disjoint half-open source offset boundary mapping `[start, next_start)` to its tightest active region.
+#[derive(Clone, Copy)]
+struct ReachSegment {
+    /// Inclusive starting byte offset of this segment.
+    start: u32,
+    /// Tightest active region covering `[start, next_start)`.
+    region: RegionIdx,
+}
+
+/// One node in the bottom-up min-depth Euler-tour segment tree for zero-parent-walk LCA queries.
+#[derive(Clone, Copy)]
+struct EulerEntry {
+    /// Nesting depth in the laminar region tree (`0` = `RegionIdx::None`).
+    depth: u32,
+    /// Active region at this Euler-tour position.
+    region: RegionIdx,
+}
+
+/// Return whichever `EulerEntry` has the smaller laminar nesting depth.
+#[inline]
+const fn min_euler(left: EulerEntry, right: EulerEntry) -> EulerEntry {
+    if left.depth <= right.depth {
+        left
+    } else {
+        right
+    }
+}
+
+/// Push or overwrite the boundary segment at `start` in strictly increasing offset order.
+#[inline]
+fn push_segment(segments: &mut Vec<ReachSegment>, start: u32, region: RegionIdx) {
+    if let Some(last) = segments.last_mut()
+        && last.start == start
+    {
+        last.region = region;
+        return;
+    }
+    segments.push(ReachSegment { start, region });
+}
+
+/// Pop all active regions ending at or before `offset`, emitting segment boundaries and Euler exits.
+fn close_ended_regions(
+    regions: &[ReachRegion],
+    stack: &mut Vec<u32>,
+    segments: &mut Vec<ReachSegment>,
+    euler: &mut Vec<EulerEntry>,
+    offset: u32,
+) {
+    while let Some(&top) = stack.last() {
+        let top_idx = usize::try_from(top).unwrap_or(usize::MAX);
+        let Some(top_end) = regions.get(top_idx).map(|reg| reg.span.end) else {
+            break;
+        };
+        if top_end > offset {
+            break;
+        }
+        if stack.pop().is_none() {
+            break;
+        }
+        let next_region = stack.last().copied().map_or(RegionIdx::None, RegionIdx::At);
+        let next_depth = u32::try_from(stack.len()).unwrap_or(u32::MAX);
+        push_segment(segments, top_end, next_region);
+        euler.push(EulerEntry {
+            depth: next_depth,
+            region: next_region,
+        });
+    }
+}
+
+/// Compact per-file reachability index populated lazily on first `FlowReachable` query.
+///
+/// Files with no unreachable code keep all collections empty (zero heap allocations).
+pub(in super::super) struct ReachabilityMap {
+    /// Arena addresses of unreachable statements for O(1) statement checks.
+    unreachable_addrs: FxHashSet<Address>,
+    /// Sorted laminar dead/fresh-root intervals with Euler-tour positions.
+    regions: Vec<ReachRegion>,
+    /// Disjoint sorted offset segments enabling O(log N) endpoint region lookup.
+    segments: Vec<ReachSegment>,
+    /// Flat bottom-up min-depth segment tree (`2 * segtree_len` entries) over the Euler tour.
+    segtree: Vec<EulerEntry>,
+    /// Number of Euler-tour leaf entries in `segtree`.
+    segtree_len: usize,
+}
+
+impl ReachabilityMap {
+    /// Construct an empty reachability map with zero heap allocations.
+    pub(super) fn empty() -> Self {
+        Self {
+            unreachable_addrs: FxHashSet::with_hasher(FxBuildHasher),
+            regions: Vec::new(),
+            segments: Vec::new(),
+            segtree: Vec::new(),
+            segtree_len: 0,
+        }
+    }
+
+    /// Record an unreachable statement's address and byte span.
+    pub(super) fn push_dead(&mut self, addr: Address, span: Span) {
+        self.unreachable_addrs.extend([addr]);
+        self.regions.push(ReachRegion {
+            span,
+            reachable: Flag::Lowered,
+            euler_pos: 0,
+        });
+    }
+
+    /// Record a freshly reachable nested root span discovered inside unreachable code.
+    pub(super) fn push_fresh_root(&mut self, span: Span) {
+        self.regions.push(ReachRegion {
+            span,
+            reachable: Flag::Raised,
+            euler_pos: 0,
+        });
+    }
+
+    /// Sort regions and build flat disjoint O(log N) segment + Euler-LCA tables in one sweep.
+    pub(super) fn finalize(&mut self) {
+        if self.regions.is_empty() {
+            return;
+        }
+        self.regions.sort_unstable_by(|left, right| {
+            left.span
+                .start
+                .cmp(&right.span.start)
+                .then_with(|| right.span.end.cmp(&left.span.end))
+                .then_with(|| {
+                    (left.reachable == Flag::Raised).cmp(&(right.reachable == Flag::Raised))
+                })
+        });
+        self.regions
+            .dedup_by(|right, left| left.span == right.span && left.reachable == right.reachable);
+        let mut stack: Vec<u32> = Vec::new();
+        let mut euler: Vec<EulerEntry> =
+            Vec::with_capacity(self.regions.len().saturating_mul(2).saturating_add(1));
+        euler.push(EulerEntry {
+            depth: 0,
+            region: RegionIdx::None,
+        });
+        self.segments.reserve(self.regions.len().saturating_mul(2));
+        for idx in 0..self.regions.len() {
+            let Some(cur_span) = self.regions.get(idx).map(|reg| reg.span) else {
+                break;
+            };
+            close_ended_regions(
+                &self.regions,
+                &mut stack,
+                &mut self.segments,
+                &mut euler,
+                cur_span.start,
+            );
+            if cur_span.start < cur_span.end
+                && let Ok(raw) = u32::try_from(idx)
+            {
+                let euler_pos = u32::try_from(euler.len()).unwrap_or(u32::MAX);
+                if let Some(slot) = self.regions.get_mut(idx) {
+                    slot.euler_pos = euler_pos;
+                }
+                push_segment(&mut self.segments, cur_span.start, RegionIdx::At(raw));
+                stack.push(raw);
+                let depth = u32::try_from(stack.len()).unwrap_or(u32::MAX);
+                euler.push(EulerEntry {
+                    depth,
+                    region: RegionIdx::At(raw),
+                });
+            }
+        }
+        while let Some(top) = stack.pop() {
+            let top_idx = usize::try_from(top).unwrap_or(usize::MAX);
+            if let Some(top_end) = self.regions.get(top_idx).map(|reg| reg.span.end) {
+                let next_region = stack.last().copied().map_or(RegionIdx::None, RegionIdx::At);
+                let next_depth = u32::try_from(stack.len()).unwrap_or(u32::MAX);
+                push_segment(&mut self.segments, top_end, next_region);
+                euler.push(EulerEntry {
+                    depth: next_depth,
+                    region: next_region,
+                });
+            }
+        }
+        self.build_segtree(&euler);
+    }
+
+    /// Build the iterative bottom-up min-depth segment tree over `euler` in O(M) time and space.
+    fn build_segtree(&mut self, euler: &[EulerEntry]) {
+        let len = euler.len();
+        self.segtree_len = len;
+        let sentinel = EulerEntry {
+            depth: u32::MAX,
+            region: RegionIdx::None,
+        };
+        self.segtree = vec![sentinel; len.saturating_mul(2)];
+        if let Some(leaves) = self.segtree.get_mut(len..) {
+            leaves.copy_from_slice(euler);
+        }
+        for idx in (1..len).rev() {
+            let left_idx = idx.saturating_mul(2);
+            let right_idx = left_idx.saturating_add(1);
+            if let (Some(&left), Some(&right)) =
+                (self.segtree.get(left_idx), self.segtree.get(right_idx))
+                && let Some(slot) = self.segtree.get_mut(idx)
+            {
+                *slot = min_euler(left, right);
+            }
+        }
+    }
+
+    /// Look up the tightest active region covering byte `offset` in O(log M) time.
+    #[inline]
+    fn region_at_offset(&self, offset: u32) -> RegionIdx {
+        let pos = self.segments.partition_point(|seg| seg.start <= offset);
+        pos.checked_sub(1)
+            .and_then(|idx| self.segments.get(idx))
+            .map_or(RegionIdx::None, |seg| seg.region)
+    }
+
+    /// Compute minimum-depth LCA region over Euler range `[left, right]` in O(log M) time.
+    fn query_lca(&self, left: usize, right: usize) -> RegionIdx {
+        let mut lo_idx = left.saturating_add(self.segtree_len);
+        let mut hi_idx = right.saturating_add(self.segtree_len);
+        let mut best = EulerEntry {
+            depth: u32::MAX,
+            region: RegionIdx::None,
+        };
+        while lo_idx <= hi_idx {
+            if !lo_idx.is_multiple_of(2) {
+                if let Some(&entry) = self.segtree.get(lo_idx) {
+                    best = min_euler(best, entry);
+                }
+                lo_idx = lo_idx.saturating_add(1);
+            }
+            if hi_idx.is_multiple_of(2) {
+                if let Some(&entry) = self.segtree.get(hi_idx) {
+                    best = min_euler(best, entry);
+                }
+                let Some(prev) = hi_idx.checked_sub(1) else {
+                    break;
+                };
+                hi_idx = prev;
+            }
+            lo_idx /= 2;
+            hi_idx /= 2;
+        }
+        best.region
+    }
+
+    /// Reachability flag of `region` (`RegionIdx::None` is always reachable).
+    #[inline]
+    fn flag_of(&self, region: RegionIdx) -> Flag {
+        match region {
+            RegionIdx::None => Flag::Raised,
+            RegionIdx::At(raw) => usize::try_from(raw)
+                .ok()
+                .and_then(|idx| self.regions.get(idx))
+                .map_or(Flag::Raised, |reg| reg.reachable),
+        }
+    }
+
+    /// Whether `kind` is reachable (`Flag::Raised`) or unreachable (`Flag::Lowered`) in strict O(log N) time.
+    #[inline]
+    pub(in super::super) fn is_reachable(&self, kind: AstKind<'_>) -> Flag {
+        if self.segments.is_empty() && self.unreachable_addrs.is_empty() {
+            return Flag::Raised;
+        }
+        if self.unreachable_addrs.contains(&kind.address()) {
+            return Flag::Lowered;
+        }
+        if self.segments.is_empty() {
+            return Flag::Raised;
+        }
+        let span = kind.span();
+        let left_reg = self.region_at_offset(span.start);
+        if span.start >= span.end {
+            return self.flag_of(left_reg);
+        }
+        let right_reg = self.region_at_offset(span.end.saturating_sub(1));
+        if left_reg == right_reg {
+            return self.flag_of(left_reg);
+        }
+        let (RegionIdx::At(left_id), RegionIdx::At(right_id)) = (left_reg, right_reg) else {
+            return Flag::Raised;
+        };
+        let (Some(pos_a), Some(pos_b)) = (
+            usize::try_from(left_id)
+                .ok()
+                .and_then(|idx| self.regions.get(idx))
+                .and_then(|reg| usize::try_from(reg.euler_pos).ok()),
+            usize::try_from(right_id)
+                .ok()
+                .and_then(|idx| self.regions.get(idx))
+                .and_then(|reg| usize::try_from(reg.euler_pos).ok()),
+        ) else {
+            return Flag::Raised;
+        };
+        let (lo, hi) = if pos_a <= pos_b {
+            (pos_a, pos_b)
+        } else {
+            (pos_b, pos_a)
+        };
+        self.flag_of(self.query_lca(lo, hi))
+    }
+}

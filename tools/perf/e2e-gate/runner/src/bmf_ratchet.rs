@@ -36,9 +36,54 @@ pub(crate) struct BmfMeasure {
     pub(crate) value: f64,
 }
 
+/// Pinned workload invariants enforced fail-closed per deterministic BMF benchmark.
+#[derive(Clone, Copy, Debug)]
+struct WorkloadExpectation {
+    expected_files: usize,
+    expected_rules: usize,
+    min_hits: usize,
+    min_nodes_visited: u64,
+    min_anchor_dispatches: u64,
+}
+
+const PYTHON_EXPECTATION: WorkloadExpectation = WorkloadExpectation {
+    expected_files: 1,
+    expected_rules: 418,
+    min_hits: 80, // 40 F401 + 40 RUF100 on the 40 unused imports with unused noqa
+    min_nodes_visited: 8_000,
+    min_anchor_dispatches: 150,
+};
+
+const TYPESCRIPT_EXPECTATION: WorkloadExpectation = WorkloadExpectation {
+    expected_files: 1,
+    expected_rules: 96,
+    min_hits: 15, // 15 unreachable returns (`i % 8 == 1` across 0..120)
+    min_nodes_visited: 2_800,
+    min_anchor_dispatches: 500,
+};
+
+const JSON_VACUUM_EXPECTATION: WorkloadExpectation = WorkloadExpectation {
+    expected_files: 1,
+    expected_rules: 51,
+    min_hits: 300, // 300 unused/component schema findings across 300 schemas
+    min_nodes_visited: 2_400,
+    min_anchor_dispatches: 400,
+};
+
+const YAML_VACUUM_EXPECTATION: WorkloadExpectation = WorkloadExpectation {
+    expected_files: 1,
+    expected_rules: 64,
+    min_hits: 200, // 200 unused/component schema findings across 200 schemas
+    min_nodes_visited: 7_500,
+    min_anchor_dispatches: 300,
+};
+
 /// Deterministic execution and allocation metrics for one synthetic workload.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct RatchetMetrics {
+    pub(crate) files_evaluated: usize,
+    pub(crate) rules_compiled: usize,
+    pub(crate) hits_emitted: usize,
     pub(crate) nodes_visited: u64,
     pub(crate) anchor_dispatches: u64,
     pub(crate) dispatches_per_1k_nodes: f64,
@@ -234,6 +279,7 @@ pub(crate) fn collect_bmf_ratchet()
             "ratchet.py",
             b"x = 1\n",
             py_src.as_bytes(),
+            PYTHON_EXPECTATION,
         )?;
         bmf.insert(
             String::from("e2e-ratchet/python"),
@@ -259,6 +305,7 @@ pub(crate) fn collect_bmf_ratchet()
             "ratchet.ts",
             b"export const x = 1;\n",
             ts_src.as_bytes(),
+            TYPESCRIPT_EXPECTATION,
         )?;
         bmf.insert(
             String::from("e2e-ratchet/typescript"),
@@ -284,6 +331,7 @@ pub(crate) fn collect_bmf_ratchet()
             "ratchet.json",
             b"{\"openapi\":\"3.0.3\"}\n",
             json_src.as_bytes(),
+            JSON_VACUUM_EXPECTATION,
         )?;
         bmf.insert(
             String::from("e2e-ratchet/json-vacuum"),
@@ -309,6 +357,7 @@ pub(crate) fn collect_bmf_ratchet()
             "ratchet.yaml",
             b"openapi: '3.0.3'\n",
             yaml_src.as_bytes(),
+            YAML_VACUUM_EXPECTATION,
         )?;
         bmf.insert(
             String::from("e2e-ratchet/yaml-vacuum"),
@@ -319,12 +368,55 @@ pub(crate) fn collect_bmf_ratchet()
     Ok(bmf)
 }
 
+fn verify_workload_expectation(
+    file_name: &str,
+    files_evaluated: usize,
+    rules_compiled: usize,
+    hits_emitted: usize,
+    nodes_visited: u64,
+    anchor_dispatches: u64,
+    expect: WorkloadExpectation,
+) -> Result<(), String> {
+    if files_evaluated != expect.expected_files {
+        return Err(format!(
+            "{file_name}: BMF ratchet evaluated {files_evaluated} files (expected exact {})",
+            expect.expected_files
+        ));
+    }
+    if rules_compiled != expect.expected_rules {
+        return Err(format!(
+            "{file_name}: BMF ratchet compiled {rules_compiled} rules (expected exact {})",
+            expect.expected_rules
+        ));
+    }
+    if hits_emitted < expect.min_hits {
+        return Err(format!(
+            "{file_name}: BMF ratchet produced {hits_emitted} hits (expected >= {})",
+            expect.min_hits
+        ));
+    }
+    if nodes_visited < expect.min_nodes_visited {
+        return Err(format!(
+            "{file_name}: BMF ratchet visited {nodes_visited} AST nodes (expected >= {})",
+            expect.min_nodes_visited
+        ));
+    }
+    if anchor_dispatches < expect.min_anchor_dispatches {
+        return Err(format!(
+            "{file_name}: BMF ratchet recorded {anchor_dispatches} anchor dispatches (expected >= {})",
+            expect.min_anchor_dispatches
+        ));
+    }
+    Ok(())
+}
+
 fn measure_with_worker_factory<W, F>(
     make_worker: F,
     program: &DirectProgram,
     file_name: &str,
     warmup_content: &[u8],
     content: &[u8],
+    expect: WorkloadExpectation,
 ) -> Result<RatchetMetrics, String>
 where
     W: SyntaxTreeProviderServicePort + PolicyServicePort,
@@ -362,11 +454,6 @@ where
     let hits = executor
         .execute_profiled(program, file_ctx, content.into(), &mut exec_profile)
         .map_err(|err| format!("{file_name}: execution failed: {err:?}"))?;
-    if hits.is_empty() {
-        return Err(format!(
-            "{file_name}: BMF ratchet workload produced 0 hits (empty/broken execution)"
-        ));
-    }
 
     let snapshot = profiler
         .snapshot()
@@ -378,21 +465,26 @@ where
         alloc_bytes = alloc_bytes.saturating_add(totals.self_alloc_bytes);
     }
 
+    let files_evaluated = exec_profile.files_seen.0;
+    let rules_compiled = program.profile.rules.0;
+    let hits_emitted = hits.len();
     let nodes_visited = u64::try_from(exec_profile.nodes_visited.0).unwrap_or(u64::MAX);
     let anchor_dispatches = u64::try_from(exec_profile.anchor_dispatches.0).unwrap_or(u64::MAX);
-    if nodes_visited == 0 {
-        return Err(format!(
-            "{file_name}: BMF ratchet workload visited 0 AST nodes"
-        ));
-    }
-    if anchor_dispatches == 0 {
-        return Err(format!(
-            "{file_name}: BMF ratchet workload recorded 0 anchor dispatches"
-        ));
-    }
+    verify_workload_expectation(
+        file_name,
+        files_evaluated,
+        rules_compiled,
+        hits_emitted,
+        nodes_visited,
+        anchor_dispatches,
+        expect,
+    )?;
     let dispatches_per_1k_nodes = ((anchor_dispatches as f64) * 1_000.0) / (nodes_visited as f64);
 
     Ok(RatchetMetrics {
+        files_evaluated,
+        rules_compiled,
+        hits_emitted,
         nodes_visited,
         anchor_dispatches,
         dispatches_per_1k_nodes,
@@ -507,5 +599,39 @@ mod tests {
                 assert!(val.is_finite() && val >= 0.0);
             }
         }
+    }
+
+    #[test]
+    fn workload_expectation_rejects_partial_hits_wrong_files_or_missing_rules() {
+        assert!(
+            verify_workload_expectation("ratchet.py", 1, 418, 80, 8_856, 221, PYTHON_EXPECTATION,)
+                .is_ok()
+        );
+
+        // Preserving just 1 hit from a much larger workload must fail closed!
+        let err_hits =
+            verify_workload_expectation("ratchet.py", 1, 418, 1, 8_856, 221, PYTHON_EXPECTATION)
+                .expect_err("single hit must fail");
+        assert!(err_hits.contains("hits"), "{err_hits}");
+
+        let err_files =
+            verify_workload_expectation("ratchet.py", 0, 418, 80, 8_856, 221, PYTHON_EXPECTATION)
+                .expect_err("wrong file count must fail");
+        assert!(err_files.contains("files"), "{err_files}");
+
+        let err_rules =
+            verify_workload_expectation("ratchet.py", 1, 417, 80, 8_856, 221, PYTHON_EXPECTATION)
+                .expect_err("missing rule must fail");
+        assert!(err_rules.contains("rules"), "{err_rules}");
+
+        let err_nodes =
+            verify_workload_expectation("ratchet.py", 1, 418, 80, 10, 221, PYTHON_EXPECTATION)
+                .expect_err("truncated node count must fail");
+        assert!(err_nodes.contains("AST nodes"), "{err_nodes}");
+
+        let err_disp =
+            verify_workload_expectation("ratchet.py", 1, 418, 80, 8_856, 1, PYTHON_EXPECTATION)
+                .expect_err("truncated dispatches must fail");
+        assert!(err_disp.contains("anchor dispatches"), "{err_disp}");
     }
 }

@@ -15,53 +15,15 @@ emit k2 suppress comments("F601") from "python/ruff/noqa-directives";
 match dict {
     count(keys: _) > 1,
     keys: k1: "bin-op" {
-        left: l1: constant,
+        left: l1: constant | "unary-op",
         right: r1: constant
     } where k1.op = "+",
     keys: k2: "bin-op" {
-        left: l2: constant,
+        left: l2: constant | "unary-op",
         right: r2: constant
     } where k2.op = "+"
 } where k1.start < k2.start
+  and r1.numeric_digits matches "[jJ]$"
   and r1.expression_key = r2.expression_key
-  and l1.numeric_order = l2.numeric_order
-  and l1.numeric_float != l2.numeric_float;
-emit k2 suppress comments("F601") from "python/ruff/noqa-directives";
-
-match dict {
-    count(keys: _) > 1,
-    keys: k1: tuple {
-        count(elts: _) = 2,
-        first elts: a1: constant,
-        last elts: b1: constant
-    },
-    keys: k2: tuple {
-        count(elts: _) = 2,
-        first elts: a2: constant,
-        last elts: b2: constant
-    }
-} where k1.start < k2.start
-  and a1.start < b1.start
-  and a2.start < b2.start
-  and b1.expression_key = b2.expression_key
-  and a1.numeric_order = a2.numeric_order;
-emit k2 suppress comments("F601") from "python/ruff/noqa-directives";
-
-match dict {
-    count(keys: _) > 1,
-    keys: k1: tuple {
-        count(elts: _) = 2,
-        first elts: a1: constant,
-        last elts: b1: constant
-    },
-    keys: k2: tuple {
-        count(elts: _) = 2,
-        first elts: a2: constant,
-        last elts: b2: constant
-    }
-} where k1.start < k2.start
-  and a1.start < b1.start
-  and a2.start < b2.start
-  and a1.expression_key = a2.expression_key
-  and b1.numeric_order = b2.numeric_order;
+  and l1.numeric_order = l2.numeric_order;
 emit k2 suppress comments("F601") from "python/ruff/noqa-directives";

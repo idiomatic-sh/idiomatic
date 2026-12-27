@@ -2,8 +2,8 @@
 name = "flags_double_and_missing_sentence_spaces"
 files = { "doc.md" = "Done.  Next step.Final step.\n" }
 expected = [
-    { rule = "Google.Spacing", file = "doc.md", line = 1 },
-    { rule = "Google.Spacing", file = "doc.md", line = 1 },
+  { rule = "Google.Spacing", file = "doc.md", line = 1 },
+  { rule = "Google.Spacing", file = "doc.md", line = 1 },
 ]
 
 [[cases]]

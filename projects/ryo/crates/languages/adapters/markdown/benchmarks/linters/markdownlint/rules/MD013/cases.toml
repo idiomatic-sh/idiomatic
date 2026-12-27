@@ -2,8 +2,8 @@
 name = "flags_lines_exceeding_80_chars_with_breakable_space"
 files = { "doc.md" = "# Title\n\nThis paragraph line is definitely longer than eighty characters so markdownlint flags it.\n\n```text\nThis code block line is also definitely longer than eighty characters so default MD013 flags it.\n```\n" }
 expected = [
-    { rule = "MD013", file = "doc.md", line = 3 },
-    { rule = "MD013", file = "doc.md", line = 6 },
+  { rule = "MD013", file = "doc.md", line = 3 },
+  { rule = "MD013", file = "doc.md", line = 6 },
 ]
 
 [[cases]]

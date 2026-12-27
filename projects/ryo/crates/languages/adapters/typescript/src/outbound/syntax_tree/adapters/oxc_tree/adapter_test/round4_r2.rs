@@ -286,7 +286,7 @@ fn assert_matches_oxc_semantic_early_errors(file: &str, src: &str, expect_reject
         "expected parser acceptance for {file}"
     );
     let mut pure_spans = Vec::new();
-    early_syntax::collect(&parsed.program, &mut pure_spans);
+    early_syntax::collect(&parsed.program, &mut pure_spans).expect("early syntax check succeeds");
     let sem_errors = SemanticBuilder::new()
         .with_check_syntax_error(true)
         .build(&parsed.program)
@@ -411,86 +411,36 @@ fn r2_06_duplicate_lexical_redeclarations_rejected_and_valid_ts_accepted() {
 
 #[test]
 fn r2_07_abrupt_finally_override_reachability() {
-    let break_calls = collect_call_reach(
-        "finally_break_overrides_return.ts",
-        "
-function f() {
-    while (true) {
-        try {
-            return;
-        } finally {
-            break;
-        }
-    }
-    live();
-}
-",
-    );
-    assert_eq!(break_calls, vec![(String::from("live"), 1)]);
-
-    let return_calls = collect_call_reach(
-        "finally_return_overrides_break.ts",
-        "
-function f() {
-    while (true) {
-        try {
-            break;
-        } finally {
-            return;
-        }
-    }
-    dead();
-}
-",
-    );
-    assert_eq!(return_calls, vec![(String::from("dead"), 0)]);
-
-    let labeled_calls = collect_call_reach(
-        "finally_labeled_and_continue.ts",
-        "
-function f(cond: boolean) {
-    outer: while (true) {
-        try {
-            return;
-        } finally {
-            break outer;
-        }
-    }
-    liveAfterOuter();
-
-    lbl: {
-        try {
-            return;
-        } finally {
-            break lbl;
-        }
-    }
-    liveAfterLabel();
-
-    do {
-        try {
-            return;
-        } finally {
-            continue;
-        }
-    } while (cond);
-    liveAfterDo();
-
-    while (true) {
-        try {
-            break;
-        } finally {
-            if (cond) {
-                return;
-            }
-        }
-    }
-    liveAfterCondFinally();
-}
-",
+    assert_eq!(
+        collect_call_reach(
+            "finally_break_overrides_return.ts",
+            "function f() { while (true) { try { return; } finally { break; } } live(); }\n",
+        ),
+        vec![(String::from("live"), 1)]
     );
     assert_eq!(
-        labeled_calls,
+        collect_call_reach(
+            "finally_return_overrides_break.ts",
+            "function f() { while (true) { try { break; } finally { return; } } dead(); }\n",
+        ),
+        vec![(String::from("dead"), 0)]
+    );
+    assert_eq!(
+        collect_call_reach(
+            "finally_labeled_and_continue.ts",
+            concat!(
+                "function f(cond: boolean) {\n",
+                "  outer: while (true) { try { return; } finally { break outer; } }\n",
+                "  liveAfterOuter();\n",
+                "  lbl: { try { return; } finally { break lbl; } }\n",
+                "  liveAfterLabel();\n",
+                "  do { try { return; } finally { continue; } } while (cond);\n",
+                "  liveAfterDo();\n",
+                "  while (true) { try { break; } finally { if (cond) { return; } } }\n",
+                "  liveAfterCondFinally();\n",
+                "}\n",
+            ),
+        ),
         vec![
             (String::from("liveAfterOuter"), 1),
             (String::from("liveAfterLabel"), 1),
@@ -504,30 +454,14 @@ function f(cond: boolean) {
 fn r2_07_jsx_callback_reachability() {
     let jsx_calls = collect_call_reach(
         "jsx_callbacks.tsx",
-        "
-const a = <button onClick={() => {
-    liveJsxAttr();
-    return;
-    deadJsxAttr();
-}} />;
-
-const b = <>
-    <span>{(() => {
-        liveJsxChild();
-        return;
-        deadJsxChild();
-    })()}</span>
-</>;
-
-function deadOuter() {
-    return;
-    <button onClick={() => {
-        liveInsideDeadJsx();
-        return;
-        deadInsideDeadJsx();
-    }} />;
-}
-",
+        concat!(
+            "const a = <button onClick={() => { liveJsxAttr(); return; deadJsxAttr(); }} />;\n",
+            "const b = <><span>{(() => { liveJsxChild(); return; deadJsxChild(); })()}</span></>;\n",
+            "function deadOuter() {\n",
+            "  return;\n",
+            "  <button onClick={() => { liveInsideDeadJsx(); return; deadInsideDeadJsx(); }} />;\n",
+            "}\n",
+        ),
     );
     assert_eq!(
         jsx_calls,
@@ -610,5 +544,222 @@ fn r2_18_with_fact_bytes_reentrant_calls_never_panic() {
             String::from("node:fs.readFileSync"),
             String::from("node:path.join.call")
         )]
+    );
+}
+
+#[test]
+fn r3_08_binding_pattern_defaults_and_computed_keys_checked_in_early_syntax_and_reach() {
+    let adapter = super::super::factory::new(QuietKit, UnitDecoder);
+    let mut storage = adapter.storage();
+
+    for (file, src) in [
+        (
+            "destr_default_dup.js",
+            "const { cb = () => { let x; let x; } } = {};\n",
+        ),
+        (
+            "destr_computed_key_dup.js",
+            "const { [(() => { let x; let x; })()]: v } = {};\n",
+        ),
+        (
+            "assign_default_dup.js",
+            "let cb; ({ cb = () => { let x; let x; } } = {});\n",
+        ),
+        ("hoisted_var_then_let.js", "{ { var x; } let x; }\n"),
+        ("let_then_nested_var.js", "{ let x; { { var x; } } }\n"),
+    ] {
+        assert_matches_oxc_semantic_early_errors(file, src, true);
+        let mut probe = RejectProbe::default();
+        let res = open_outbound(
+            &adapter,
+            &mut probe,
+            &mut storage,
+            NameText::from(file),
+            ByteSlice::from(src.as_bytes()),
+        );
+        assert_eq!(
+            res,
+            Err(WalkError::Rejected),
+            "expected rejection for {file}"
+        );
+        assert_ne!(probe.spans.len(), 0);
+    }
+
+    let calls = collect_call_reach(
+        "destr_default_reach.js",
+        "
+const {
+    cb = () => {
+        liveDefault();
+        return;
+        deadDefault();
+    },
+    [(() => {
+        liveKey();
+        return;
+        deadKey();
+    })()]: v,
+} = {};
+",
+    );
+    assert_eq!(
+        calls,
+        vec![
+            (String::from("liveDefault"), 1),
+            (String::from("deadDefault"), 0),
+            (String::from("liveKey"), 1),
+            (String::from("deadKey"), 0),
+        ]
+    );
+}
+
+#[test]
+fn r3_08_chained_loop_labels_and_nested_finally_override_reachability() {
+    let calls = collect_call_reach(
+        "chained_loop_labels.js",
+        "
+function f() {
+    outer: inner: do {
+        try {
+            return;
+        } finally {
+            continue outer;
+        }
+    } while (false);
+    live();
+}
+
+function g() {
+    outer: while (true) {
+        try {
+            inner: while (true) {
+                try {
+                    break outer;
+                } finally {
+                    break inner;
+                }
+            }
+        } finally {
+        }
+    }
+    deadAfterOverriddenOuter();
+}
+",
+    );
+    assert_eq!(
+        calls,
+        vec![
+            (String::from("live"), 1),
+            (String::from("deadAfterOverriddenOuter"), 0),
+        ]
+    );
+}
+
+#[test]
+fn r3_07_and_r2_16_linear_scaling_for_deep_var_hoisting_finally_and_nested_reach() {
+    let adapter = super::super::factory::new(QuietKit, UnitDecoder);
+    let mut storage = adapter.storage();
+
+    // 1. D=500 nested blocks x K=200 var declarations: O(D + K) hoisting (accepted + conflict).
+    let mut deep_var = String::with_capacity(16_384);
+    deep_var.push_str("function deepVars() {\n");
+    for _ in 0..500_usize {
+        deep_var.push('{');
+    }
+    for var_idx in 0..200_usize {
+        writeln!(deep_var, "var v{var_idx} = {var_idx};").expect("write var");
+    }
+    for _ in 0..500_usize {
+        deep_var.push('}');
+    }
+    deep_var.push_str("\n}\n");
+    let mut probe = RejectProbe::default();
+    assert_eq!(
+        open_outbound(
+            &adapter,
+            &mut probe,
+            &mut storage,
+            NameText::from("deep_var_ok.js"),
+            ByteSlice::from(deep_var.as_bytes()),
+        )
+        .expect("deep hoisted vars accepted"),
+        SyntaxAcceptance::Accepted
+    );
+    let conflict_var = deep_var.replacen(
+        "function deepVars() {\n{",
+        "function deepVars() {\n{ let v199 = 0;",
+        1,
+    );
+    let mut conflict_probe = RejectProbe::default();
+    assert_eq!(
+        open_outbound(
+            &adapter,
+            &mut conflict_probe,
+            &mut storage,
+            NameText::from("deep_var_conflict.js"),
+            ByteSlice::from(conflict_var.as_bytes()),
+        ),
+        Err(WalkError::Rejected)
+    );
+
+    // 2. D=100 labels x K=100 nested try/finally: O(D + K) sparse jump tracking.
+    let mut deep_fin = String::with_capacity(16_384);
+    deep_fin.push_str("function deepFin() {\n");
+    for lbl_idx in 0..100_usize {
+        writeln!(deep_fin, "l{lbl_idx}: {{").expect("write label");
+    }
+    for _ in 0..100_usize {
+        deep_fin.push_str("try {");
+    }
+    deep_fin.push_str("break l0;");
+    for _ in 0..100_usize {
+        deep_fin.push_str("} finally {}");
+    }
+    deep_fin.push_str("deadInner();");
+    for _ in 0..100_usize {
+        deep_fin.push('}');
+    }
+    deep_fin.push_str("\nliveOuter();\n}\n");
+    assert_eq!(
+        collect_call_reach("deep_labels_finally.js", &deep_fin),
+        vec![
+            (String::from("deadInner"), 0),
+            (String::from("liveOuter"), 1),
+        ]
+    );
+
+    // 3. R2.16: Deeply nested alternating dead/fresh regions queried on all AST nodes in O(log N).
+    let mut deep_reach = String::with_capacity(8_192);
+    deep_reach.push_str("function nestedReach() {\nreturn;\n");
+    for _ in 0..120_usize {
+        deep_reach.push_str("(() => { return; ");
+    }
+    deep_reach.push_str("deepDead();");
+    for _ in 0..120_usize {
+        deep_reach.push_str(" })();");
+    }
+    deep_reach.push_str("\n}\n");
+    let mut all_nodes = AllNodesReachConsumer {
+        total_nodes: 0,
+        dead_expr_stmts: 0,
+        dead_idents: 0,
+        live_returns: 0,
+    };
+    assert_eq!(
+        open_outbound(
+            &adapter,
+            &mut all_nodes,
+            &mut storage,
+            NameText::from("deep_nested_reach.js"),
+            ByteSlice::from(deep_reach.as_bytes()),
+        )
+        .expect("deep nested reach accepted"),
+        SyntaxAcceptance::Accepted
+    );
+    assert_eq!(all_nodes.live_returns, 121);
+    assert!(all_nodes.dead_expr_stmts >= 121);
+    assert_eq!(
+        collect_call_reach("deep_nested_reach_check.js", &deep_reach),
+        vec![(String::from("deepDead"), 0)]
     );
 }

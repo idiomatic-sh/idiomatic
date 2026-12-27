@@ -2,14 +2,14 @@
 name = "flags_hex_escape_in_basic_string"
 files = { "config.toml" = "s = \"\\x41\"\n" }
 expected = [
-    { rule = "no-toml11-escape-sequence", file = "config.toml", start = 4, end = 10 },
+  { rule = "no-toml11-escape-sequence", file = "config.toml", start = 4, end = 10 },
 ]
 
 [[cases]]
 name = "flags_esc_escape_in_basic_string"
 files = { "config.toml" = "s = \"\\e[31m\"\n" }
 expected = [
-    { rule = "no-toml11-escape-sequence", file = "config.toml", start = 4, end = 12 },
+  { rule = "no-toml11-escape-sequence", file = "config.toml", start = 4, end = 12 },
 ]
 
 [[cases]]

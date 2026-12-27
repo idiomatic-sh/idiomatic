@@ -30,7 +30,6 @@ groups = ["api"]
 # The SDK's public API under [workspace.metadata.api]: what it leaks, what it records and what it breaks; a product that names none passes.
 run = ["uv", "run", "--project", "../../ci", "--locked", "ci", "lint_architecture", "compatibility"]
 timeout-seconds = 3600
-# --- table (crates/kernel/table/interface) ---
 [[tools]]
 id = "table/clippy"
 groups = ["crate/table", "crate-clippy", "pr", "pr-clippy"]
@@ -51,49 +50,6 @@ id = "table/replay"
 groups = ["crate/table", "crate-replay", "check", "pr"]
 target = "crates/kernel/table/interface/**"
 run = ["cargo", "run", "--locked", "-p", "idiomatic-sh-ryo-replay", "--bin", "ryo-replay", "--", "verify", "--package", "idiomatic-sh-ryo-table"]
-# --- store (crates/kernel/table/adapters/store) ---
-[[tools]]
-id = "store/clippy"
-groups = ["crate/store", "crate-clippy", "pr", "pr-clippy"]
-target = "crates/kernel/table/adapters/store/**"
-run = ["cargo", "clippy", "--locked", "--all-features", "--no-deps", "--all-targets", "-p", "idiomatic-sh-ryo-store"]
-[[tools]]
-id = "store/test"
-groups = ["crate/store", "crate-test", "check", "pr", "pr-test"]
-target = "crates/kernel/table/adapters/store/**"
-run = ["cargo", "nextest", "run", "--locked", "--all-features", "--no-tests=fail", "-p", "idiomatic-sh-ryo-store"]
-[[tools]]
-id = "store/doc"
-groups = ["crate/store", "crate-doc", "check", "pr", "pr-test"]
-target = "crates/kernel/table/adapters/store/**"
-run = ["cargo", "test", "--locked", "--all-features", "--doc", "-p", "idiomatic-sh-ryo-store"]
-[[tools]]
-id = "store/replay"
-groups = ["crate/store", "crate-replay", "check", "pr"]
-target = "crates/kernel/table/adapters/store/**"
-run = ["cargo", "run", "--locked", "-p", "idiomatic-sh-ryo-replay", "--bin", "ryo-replay", "--", "verify", "--package", "idiomatic-sh-ryo-store"]
-# --- column-pool (crates/kernel/table/adapters/column_pool) ---
-[[tools]]
-id = "column-pool/clippy"
-groups = ["crate/column-pool", "crate-clippy", "pr", "pr-clippy"]
-target = "crates/kernel/table/adapters/column_pool/**"
-run = ["cargo", "clippy", "--locked", "--all-features", "--no-deps", "--all-targets", "-p", "idiomatic-sh-ryo-column-pool"]
-[[tools]]
-id = "column-pool/test"
-groups = ["crate/column-pool", "crate-test", "check", "pr", "pr-test"]
-target = "crates/kernel/table/adapters/column_pool/**"
-run = ["cargo", "nextest", "run", "--locked", "--all-features", "--no-tests=fail", "-p", "idiomatic-sh-ryo-column-pool"]
-[[tools]]
-id = "column-pool/doc"
-groups = ["crate/column-pool", "crate-doc", "check", "pr", "pr-test"]
-target = "crates/kernel/table/adapters/column_pool/**"
-run = ["cargo", "test", "--locked", "--all-features", "--doc", "-p", "idiomatic-sh-ryo-column-pool"]
-[[tools]]
-id = "column-pool/replay"
-groups = ["crate/column-pool", "crate-replay", "check", "pr"]
-target = "crates/kernel/table/adapters/column_pool/**"
-run = ["cargo", "run", "--locked", "-p", "idiomatic-sh-ryo-replay", "--bin", "ryo-replay", "--", "verify", "--package", "idiomatic-sh-ryo-column-pool"]
-# --- symbols (crates/kernel/symbols) ---
 [[tools]]
 id = "symbols/clippy"
 groups = ["crate/symbols", "crate-clippy", "pr", "pr-clippy"]
@@ -114,7 +70,6 @@ id = "symbols/replay"
 groups = ["crate/symbols", "crate-replay", "check", "pr"]
 target = "crates/kernel/symbols/**"
 run = ["cargo", "run", "--locked", "-p", "idiomatic-sh-ryo-replay", "--bin", "ryo-replay", "--", "verify", "--package", "idiomatic-sh-ryo-symbols"]
-# --- tree (crates/kernel/tree) ---
 [[tools]]
 id = "tree/clippy"
 groups = ["crate/tree", "crate-clippy", "pr", "pr-clippy"]
@@ -135,7 +90,6 @@ id = "tree/replay"
 groups = ["crate/tree", "crate-replay", "check", "pr"]
 target = "crates/kernel/tree/**"
 run = ["cargo", "run", "--locked", "-p", "idiomatic-sh-ryo-replay", "--bin", "ryo-replay", "--", "verify", "--package", "idiomatic-sh-ryo-tree"]
-# --- relations (crates/kernel/relations) ---
 [[tools]]
 id = "relations/clippy"
 groups = ["crate/relations", "crate-clippy", "pr", "pr-clippy"]
@@ -156,7 +110,6 @@ id = "relations/replay"
 groups = ["crate/relations", "crate-replay", "check", "pr"]
 target = "crates/kernel/relations/**"
 run = ["cargo", "run", "--locked", "-p", "idiomatic-sh-ryo-replay", "--bin", "ryo-replay", "--", "verify", "--package", "idiomatic-sh-ryo-relations"]
-# --- operators (crates/kernel/operators) ---
 [[tools]]
 id = "operators/clippy"
 groups = ["crate/operators", "crate-clippy", "pr", "pr-clippy"]
@@ -182,7 +135,6 @@ id = "operator-baseline"
 groups = ["crate/operators", "check", "pr"]
 run = ["cargo", "run", "--locked", "-p", "idiomatic-sh-ryo-replay", "--bin", "ryo-replay", "--", "baseline"]
 timeout-seconds = 300
-# --- ryoql (crates/kernel/ryoql) ---
 [[tools]]
 id = "ryoql/clippy"
 groups = ["crate/ryoql", "crate-clippy", "pr", "pr-clippy"]
@@ -203,7 +155,6 @@ id = "ryoql/replay"
 groups = ["crate/ryoql", "crate-replay", "check", "pr"]
 target = "crates/kernel/ryoql/**"
 run = ["cargo", "run", "--locked", "-p", "idiomatic-sh-ryo-replay", "--bin", "ryo-replay", "--", "verify", "--package", "idiomatic-sh-ryo-ryoql"]
-# --- plan (crates/kernel/plan) ---
 [[tools]]
 id = "plan/clippy"
 groups = ["crate/plan", "crate-clippy", "pr", "pr-clippy"]
@@ -224,28 +175,6 @@ id = "plan/replay"
 groups = ["crate/plan", "crate-replay", "check", "pr"]
 target = "crates/kernel/plan/**"
 run = ["cargo", "run", "--locked", "-p", "idiomatic-sh-ryo-replay", "--bin", "ryo-replay", "--", "verify", "--package", "idiomatic-sh-ryo-plan"]
-# --- programs (crates/kernel/programs) ---
-[[tools]]
-id = "programs/clippy"
-groups = ["crate/programs", "crate-clippy", "pr", "pr-clippy"]
-target = "crates/kernel/programs/**"
-run = ["cargo", "clippy", "--locked", "--all-features", "--no-deps", "--all-targets", "-p", "idiomatic-sh-ryo-programs"]
-[[tools]]
-id = "programs/test"
-groups = ["crate/programs", "crate-test", "check", "pr", "pr-test"]
-target = "crates/kernel/programs/**"
-run = ["cargo", "nextest", "run", "--locked", "--all-features", "--no-tests=fail", "-p", "idiomatic-sh-ryo-programs"]
-[[tools]]
-id = "programs/doc"
-groups = ["crate/programs", "crate-doc", "check", "pr", "pr-test"]
-target = "crates/kernel/programs/**"
-run = ["cargo", "test", "--locked", "--all-features", "--doc", "-p", "idiomatic-sh-ryo-programs"]
-[[tools]]
-id = "programs/replay"
-groups = ["crate/programs", "crate-replay", "check", "pr"]
-target = "crates/kernel/programs/**"
-run = ["cargo", "run", "--locked", "-p", "idiomatic-sh-ryo-replay", "--bin", "ryo-replay", "--", "verify", "--package", "idiomatic-sh-ryo-programs"]
-# --- language (crates/languages/interface) ---
 [[tools]]
 id = "language/clippy"
 groups = ["crate/language", "crate-clippy", "pr", "pr-clippy"]
@@ -266,7 +195,6 @@ id = "language/replay"
 groups = ["crate/language", "crate-replay", "check", "pr"]
 target = "crates/languages/interface/**"
 run = ["cargo", "run", "--locked", "-p", "idiomatic-sh-ryo-replay", "--bin", "ryo-replay", "--", "verify", "--package", "idiomatic-sh-ryo-language"]
-# --- engine (crates/engine) ---
 [[tools]]
 id = "engine/clippy"
 groups = ["crate/engine", "crate-clippy", "pr", "pr-clippy"]
@@ -295,7 +223,6 @@ groups = ["crate/engine", "memory", "pr"]
 run = ["bash", "-c", "set -o pipefail; cargo test --locked --package idiomatic-sh-ryo-engine --all-features --test allocations -- --test-threads=1 --nocapture | uv run --project ../../ci --locked ci performance allocations --marker RYO_DHAT_BMF --count 15"]
 output = "bmf"
 tolerance-percent = { total-blocks = 5, max-bytes = 5 }
-# --- query (crates/workflows/query) ---
 [[tools]]
 id = "query/clippy"
 groups = ["crate/query", "crate-clippy", "pr", "pr-clippy"]
@@ -316,7 +243,6 @@ id = "query/replay"
 groups = ["crate/query", "crate-replay", "check", "pr"]
 target = "crates/workflows/query/**"
 run = ["cargo", "run", "--locked", "-p", "idiomatic-sh-ryo-replay", "--bin", "ryo-replay", "--", "verify", "--package", "idiomatic-sh-ryo-query"]
-# --- sdk (crates/edges/sdk) ---
 [[tools]]
 id = "sdk/clippy"
 groups = ["crate/sdk", "crate-clippy", "pr", "pr-clippy"]
@@ -337,7 +263,26 @@ id = "sdk/replay"
 groups = ["crate/sdk", "crate-replay", "check", "pr"]
 target = "crates/edges/sdk/**"
 run = ["cargo", "run", "--locked", "-p", "idiomatic-sh-ryo-replay", "--bin", "ryo-replay", "--", "verify", "--package", "idiomatic-sh-ryo-sdk"]
-# --- css (crates/languages/adapters/css) ---
+[[tools]]
+id = "bash/clippy"
+groups = ["crate/bash", "crate-clippy", "pr", "pr-clippy"]
+target = "crates/languages/adapters/bash/**"
+run = ["cargo", "clippy", "--locked", "--all-features", "--no-deps", "--all-targets", "-p", "idiomatic-sh-ryo-bash"]
+[[tools]]
+id = "bash/test"
+groups = ["crate/bash", "crate-test", "check", "pr", "pr-test"]
+target = "crates/languages/adapters/bash/**"
+run = ["cargo", "nextest", "run", "--locked", "--all-features", "--no-tests=fail", "-p", "idiomatic-sh-ryo-bash"]
+[[tools]]
+id = "bash/doc"
+groups = ["crate/bash", "crate-doc", "check", "pr", "pr-test"]
+target = "crates/languages/adapters/bash/**"
+run = ["cargo", "test", "--locked", "--all-features", "--doc", "-p", "idiomatic-sh-ryo-bash"]
+[[tools]]
+id = "bash/replay"
+groups = ["crate/bash", "crate-replay", "check", "pr"]
+target = "crates/languages/adapters/bash/**"
+run = ["cargo", "run", "--locked", "-p", "idiomatic-sh-ryo-replay", "--bin", "ryo-replay", "--", "verify", "--package", "idiomatic-sh-ryo-bash"]
 [[tools]]
 id = "css/clippy"
 groups = ["crate/css", "crate-clippy", "pr", "pr-clippy"]
@@ -358,7 +303,26 @@ id = "css/replay"
 groups = ["crate/css", "crate-replay", "check", "pr"]
 target = "crates/languages/adapters/css/**"
 run = ["cargo", "run", "--locked", "-p", "idiomatic-sh-ryo-replay", "--bin", "ryo-replay", "--", "verify", "--package", "idiomatic-sh-ryo-css"]
-# --- go (crates/languages/adapters/go) ---
+[[tools]]
+id = "elixir/clippy"
+groups = ["crate/elixir", "crate-clippy", "pr", "pr-clippy"]
+target = "crates/languages/adapters/elixir/**"
+run = ["cargo", "clippy", "--locked", "--all-features", "--no-deps", "--all-targets", "-p", "idiomatic-sh-ryo-elixir"]
+[[tools]]
+id = "elixir/test"
+groups = ["crate/elixir", "crate-test", "check", "pr", "pr-test"]
+target = "crates/languages/adapters/elixir/**"
+run = ["cargo", "nextest", "run", "--locked", "--all-features", "--no-tests=fail", "-p", "idiomatic-sh-ryo-elixir"]
+[[tools]]
+id = "elixir/doc"
+groups = ["crate/elixir", "crate-doc", "check", "pr", "pr-test"]
+target = "crates/languages/adapters/elixir/**"
+run = ["cargo", "test", "--locked", "--all-features", "--doc", "-p", "idiomatic-sh-ryo-elixir"]
+[[tools]]
+id = "elixir/replay"
+groups = ["crate/elixir", "crate-replay", "check", "pr"]
+target = "crates/languages/adapters/elixir/**"
+run = ["cargo", "run", "--locked", "-p", "idiomatic-sh-ryo-replay", "--bin", "ryo-replay", "--", "verify", "--package", "idiomatic-sh-ryo-elixir"]
 [[tools]]
 id = "go/clippy"
 groups = ["crate/go", "crate-clippy", "pr", "pr-clippy"]
@@ -379,7 +343,26 @@ id = "go/replay"
 groups = ["crate/go", "crate-replay", "check", "pr"]
 target = "crates/languages/adapters/go/**"
 run = ["cargo", "run", "--locked", "-p", "idiomatic-sh-ryo-replay", "--bin", "ryo-replay", "--", "verify", "--package", "idiomatic-sh-ryo-go"]
-# --- html (crates/languages/adapters/html) ---
+[[tools]]
+id = "haskell/clippy"
+groups = ["crate/haskell", "crate-clippy", "pr", "pr-clippy"]
+target = "crates/languages/adapters/haskell/**"
+run = ["cargo", "clippy", "--locked", "--all-features", "--no-deps", "--all-targets", "-p", "idiomatic-sh-ryo-haskell"]
+[[tools]]
+id = "haskell/test"
+groups = ["crate/haskell", "crate-test", "check", "pr", "pr-test"]
+target = "crates/languages/adapters/haskell/**"
+run = ["cargo", "nextest", "run", "--locked", "--all-features", "--no-tests=fail", "-p", "idiomatic-sh-ryo-haskell"]
+[[tools]]
+id = "haskell/doc"
+groups = ["crate/haskell", "crate-doc", "check", "pr", "pr-test"]
+target = "crates/languages/adapters/haskell/**"
+run = ["cargo", "test", "--locked", "--all-features", "--doc", "-p", "idiomatic-sh-ryo-haskell"]
+[[tools]]
+id = "haskell/replay"
+groups = ["crate/haskell", "crate-replay", "check", "pr"]
+target = "crates/languages/adapters/haskell/**"
+run = ["cargo", "run", "--locked", "-p", "idiomatic-sh-ryo-replay", "--bin", "ryo-replay", "--", "verify", "--package", "idiomatic-sh-ryo-haskell"]
 [[tools]]
 id = "html/clippy"
 groups = ["crate/html", "crate-clippy", "pr", "pr-clippy"]
@@ -400,7 +383,6 @@ id = "html/replay"
 groups = ["crate/html", "crate-replay", "check", "pr"]
 target = "crates/languages/adapters/html/**"
 run = ["cargo", "run", "--locked", "-p", "idiomatic-sh-ryo-replay", "--bin", "ryo-replay", "--", "verify", "--package", "idiomatic-sh-ryo-html"]
-# --- json (crates/languages/adapters/json) ---
 [[tools]]
 id = "json/clippy"
 groups = ["crate/json", "crate-clippy", "pr", "pr-clippy"]
@@ -421,7 +403,6 @@ id = "json/replay"
 groups = ["crate/json", "crate-replay", "check", "pr"]
 target = "crates/languages/adapters/json/**"
 run = ["cargo", "run", "--locked", "-p", "idiomatic-sh-ryo-replay", "--bin", "ryo-replay", "--", "verify", "--package", "idiomatic-sh-ryo-json"]
-# --- markdown (crates/languages/adapters/markdown) ---
 [[tools]]
 id = "markdown/clippy"
 groups = ["crate/markdown", "crate-clippy", "pr", "pr-clippy"]
@@ -442,7 +423,6 @@ id = "markdown/replay"
 groups = ["crate/markdown", "crate-replay", "check", "pr"]
 target = "crates/languages/adapters/markdown/**"
 run = ["cargo", "run", "--locked", "-p", "idiomatic-sh-ryo-replay", "--bin", "ryo-replay", "--", "verify", "--package", "idiomatic-sh-ryo-markdown"]
-# --- python (crates/languages/adapters/python) ---
 [[tools]]
 id = "python/clippy"
 groups = ["crate/python", "crate-clippy", "pr", "pr-clippy"]
@@ -463,7 +443,6 @@ id = "python/replay"
 groups = ["crate/python", "crate-replay", "check", "pr"]
 target = "crates/languages/adapters/python/**"
 run = ["cargo", "run", "--locked", "-p", "idiomatic-sh-ryo-replay", "--bin", "ryo-replay", "--", "verify", "--package", "idiomatic-sh-ryo-python"]
-# --- rust (crates/languages/adapters/rust) ---
 [[tools]]
 id = "rust/clippy"
 groups = ["crate/rust", "crate-clippy", "pr", "pr-clippy"]
@@ -484,7 +463,26 @@ id = "rust/replay"
 groups = ["crate/rust", "crate-replay", "check", "pr"]
 target = "crates/languages/adapters/rust/**"
 run = ["cargo", "run", "--locked", "-p", "idiomatic-sh-ryo-replay", "--bin", "ryo-replay", "--", "verify", "--package", "idiomatic-sh-ryo-rust"]
-# --- toml (crates/languages/adapters/toml) ---
+[[tools]]
+id = "sql/clippy"
+groups = ["crate/sql", "crate-clippy", "pr", "pr-clippy"]
+target = "crates/languages/adapters/sql/**"
+run = ["cargo", "clippy", "--locked", "--all-features", "--no-deps", "--all-targets", "-p", "idiomatic-sh-ryo-sql"]
+[[tools]]
+id = "sql/test"
+groups = ["crate/sql", "crate-test", "check", "pr", "pr-test"]
+target = "crates/languages/adapters/sql/**"
+run = ["cargo", "nextest", "run", "--locked", "--all-features", "--no-tests=fail", "-p", "idiomatic-sh-ryo-sql"]
+[[tools]]
+id = "sql/doc"
+groups = ["crate/sql", "crate-doc", "check", "pr", "pr-test"]
+target = "crates/languages/adapters/sql/**"
+run = ["cargo", "test", "--locked", "--all-features", "--doc", "-p", "idiomatic-sh-ryo-sql"]
+[[tools]]
+id = "sql/replay"
+groups = ["crate/sql", "crate-replay", "check", "pr"]
+target = "crates/languages/adapters/sql/**"
+run = ["cargo", "run", "--locked", "-p", "idiomatic-sh-ryo-replay", "--bin", "ryo-replay", "--", "verify", "--package", "idiomatic-sh-ryo-sql"]
 [[tools]]
 id = "toml/clippy"
 groups = ["crate/toml", "crate-clippy", "pr", "pr-clippy"]
@@ -505,7 +503,6 @@ id = "toml/replay"
 groups = ["crate/toml", "crate-replay", "check", "pr"]
 target = "crates/languages/adapters/toml/**"
 run = ["cargo", "run", "--locked", "-p", "idiomatic-sh-ryo-replay", "--bin", "ryo-replay", "--", "verify", "--package", "idiomatic-sh-ryo-toml"]
-# --- typescript (crates/languages/adapters/typescript) ---
 [[tools]]
 id = "typescript/clippy"
 groups = ["crate/typescript", "crate-clippy", "pr", "pr-clippy"]
@@ -526,7 +523,26 @@ id = "typescript/replay"
 groups = ["crate/typescript", "crate-replay", "check", "pr"]
 target = "crates/languages/adapters/typescript/**"
 run = ["cargo", "run", "--locked", "-p", "idiomatic-sh-ryo-replay", "--bin", "ryo-replay", "--", "verify", "--package", "idiomatic-sh-ryo-typescript"]
-# --- provider-fixtures (tools/provider-fixtures) ---
+[[tools]]
+id = "yaml/clippy"
+groups = ["crate/yaml", "crate-clippy", "pr", "pr-clippy"]
+target = "crates/languages/adapters/yaml/**"
+run = ["cargo", "clippy", "--locked", "--all-features", "--no-deps", "--all-targets", "-p", "idiomatic-sh-ryo-yaml"]
+[[tools]]
+id = "yaml/test"
+groups = ["crate/yaml", "crate-test", "check", "pr", "pr-test"]
+target = "crates/languages/adapters/yaml/**"
+run = ["cargo", "nextest", "run", "--locked", "--all-features", "--no-tests=fail", "-p", "idiomatic-sh-ryo-yaml"]
+[[tools]]
+id = "yaml/doc"
+groups = ["crate/yaml", "crate-doc", "check", "pr", "pr-test"]
+target = "crates/languages/adapters/yaml/**"
+run = ["cargo", "test", "--locked", "--all-features", "--doc", "-p", "idiomatic-sh-ryo-yaml"]
+[[tools]]
+id = "yaml/replay"
+groups = ["crate/yaml", "crate-replay", "check", "pr"]
+target = "crates/languages/adapters/yaml/**"
+run = ["cargo", "run", "--locked", "-p", "idiomatic-sh-ryo-replay", "--bin", "ryo-replay", "--", "verify", "--package", "idiomatic-sh-ryo-yaml"]
 [[tools]]
 id = "provider-fixtures/clippy"
 groups = ["crate/provider-fixtures", "crate-clippy", "pr", "pr-clippy"]
@@ -542,7 +558,6 @@ id = "provider-fixtures/doc"
 groups = ["crate/provider-fixtures", "crate-doc", "check", "pr", "pr-test"]
 target = "tools/provider-fixtures/**"
 run = ["cargo", "test", "--locked", "--all-features", "--doc", "-p", "idiomatic-sh-ryo-provider-fixtures"]
-# --- profiler (../../tools/perf/runners/profiler) ---
 [[tools]]
 id = "profiler/clippy"
 groups = ["crate/profiler", "crate-clippy", "pr", "pr-clippy"]
@@ -558,7 +573,6 @@ id = "profiler/doc"
 groups = ["crate/profiler", "crate-doc", "check", "pr", "pr-test"]
 target = "../../tools/perf/runners/profiler/**"
 run = ["cargo", "test", "--locked", "--all-features", "--doc", "-p", "idiomatic-sh-ryo-profiler"]
-# --- replay (../../tools/perf/runners/replay) ---
 [[tools]]
 id = "replay/clippy"
 groups = ["crate/replay", "crate-clippy", "pr", "pr-clippy"]
@@ -574,7 +588,6 @@ id = "replay/doc"
 groups = ["crate/replay", "crate-doc", "check", "pr", "pr-test"]
 target = "../../tools/perf/runners/replay/**"
 run = ["cargo", "test", "--locked", "--all-features", "--doc", "-p", "idiomatic-sh-ryo-replay"]
-# --- exclusive (../../tools/perf/instrumentation/adapters/exclusive) ---
 [[tools]]
 id = "exclusive/clippy"
 groups = ["crate/exclusive", "crate-clippy", "pr", "pr-clippy"]
@@ -599,15 +612,15 @@ run = ["bash", "-c", "set -euo pipefail; cargo fetch --locked; cp Cargo.lock ../
 timeout-seconds = 1800
 [[tools]]
 id = "torture-and-edge-gate"
-groups = ["pr-perf", "pr-perf-main", "benchmarks"]
+groups = ["pr", "pr-perf", "pr-perf-main", "benchmarks"]
 # Enforce synthetic adversarial torture shapes, D/M/N/R linearity gates, parallel speedup, warm-cache force-multiplier, and strict pack hygiene.
-run = ["bash", "-c", "set -euo pipefail; cargo fetch --locked; cp Cargo.lock ../../tools/perf/e2e-gate/runner/Cargo.lock; cargo fetch --manifest-path ../../tools/perf/e2e-gate/runner/Cargo.toml; cargo run --release --offline --manifest-path ../../tools/perf/e2e-gate/runner/Cargo.toml --features jemalloc --target-dir \"${CARGO_TARGET_DIR:-../../target}\" -- torture --skip-real --with-edge-gate --enforce && cargo run --release --offline --manifest-path ../../tools/perf/e2e-gate/runner/Cargo.toml --features jemalloc --target-dir \"${CARGO_TARGET_DIR:-../../target}\" -- pack-hygiene --strict"]
+run = ["bash", "-c", "set -euo pipefail; cargo fetch --locked; cp Cargo.lock ../../tools/perf/e2e-gate/runner/Cargo.lock; cargo fetch --manifest-path ../../tools/perf/e2e-gate/runner/Cargo.toml; target_dir=\"${CARGO_TARGET_DIR:-../../target}\"; cargo build --release --offline --manifest-path ../../tools/perf/e2e-gate/runner/Cargo.toml --features jemalloc --target-dir \"$target_dir\"; \"$target_dir/release/e2e-shootout\" torture --skip-real --with-edge-gate --enforce && \"$target_dir/release/e2e-shootout\" pack-hygiene --strict"]
 timeout-seconds = 1800
 [[tools]]
 id = "e2e-bmf-ratchet"
-groups = ["pr-perf", "pr-perf-main", "benchmarks"]
+groups = ["pr", "pr-perf", "pr-perf-main", "benchmarks"]
 # Emit deterministic multi-language Asymptote BMF JSON (nodes_visited, anchor_dispatches, dispatches_per_1k_nodes, alloc_count, alloc_bytes).
-run = ["bash", "-c", "set -euo pipefail; cargo fetch --locked; cp Cargo.lock ../../tools/perf/e2e-gate/runner/Cargo.lock; cargo fetch --manifest-path ../../tools/perf/e2e-gate/runner/Cargo.toml; cargo run --release --offline --manifest-path ../../tools/perf/e2e-gate/runner/Cargo.toml --features jemalloc --target-dir \"${CARGO_TARGET_DIR:-../../target}\" -- bmf-ratchet"]
+run = ["bash", "-c", "set -euo pipefail; cargo fetch --locked; cp Cargo.lock ../../tools/perf/e2e-gate/runner/Cargo.lock; cargo fetch --manifest-path ../../tools/perf/e2e-gate/runner/Cargo.toml; target_dir=\"${CARGO_TARGET_DIR:-../../target}\"; cargo build --release --offline --manifest-path ../../tools/perf/e2e-gate/runner/Cargo.toml --features jemalloc --target-dir \"$target_dir\" >&2; \"$target_dir/release/e2e-shootout\" bmf-ratchet"]
 output = "bmf"
 tolerance-percent = { anchor_dispatches = 2, dispatches_per_1k_nodes = 2, alloc_count = 3, alloc_bytes = 3 }
 timeout-seconds = 1800
@@ -699,7 +712,7 @@ timeout-seconds = 1800
 [[tools]]
 id = "check-32bit"
 groups = ["32bit"]
-run = ["bash", "-c", "set -euo pipefail; installed=$(rustup target list --installed); grep -qxF wasm32-unknown-unknown <<< \"$installed\" || rustup target add wasm32-unknown-unknown; cargo check --target wasm32-unknown-unknown --locked --all-features --lib -p idiomatic-sh-ryo-table -p idiomatic-sh-ryo-store -p idiomatic-sh-ryo-column-pool -p idiomatic-sh-ryo-symbols -p idiomatic-sh-ryo-tree -p idiomatic-sh-ryo-relations -p idiomatic-sh-ryo-operators -p idiomatic-sh-ryo-ryoql -p idiomatic-sh-ryo-plan -p idiomatic-sh-ryo-programs"]
+run = ["bash", "-c", "set -euo pipefail; installed=$(rustup target list --installed); grep -qxF wasm32-unknown-unknown <<< \"$installed\" || rustup target add wasm32-unknown-unknown; cargo check --target wasm32-unknown-unknown --locked --all-features --lib -p idiomatic-sh-ryo-table -p idiomatic-sh-ryo-symbols -p idiomatic-sh-ryo-tree -p idiomatic-sh-ryo-relations -p idiomatic-sh-ryo-operators -p idiomatic-sh-ryo-ryoql -p idiomatic-sh-ryo-plan"]
 timeout-seconds = 1800
 [[tools]]
 id = "cpu-instructions"
@@ -716,7 +729,7 @@ timeout-seconds = 3600
 [[tools]]
 id = "mutants/table-storage"
 groups = ["mutants"]
-run = ["uv", "run", "--project", "../../ci", "--locked", "ci", "mutation_test", "campaign", "--in-place", "--package", "idiomatic-sh-ryo-table", "--package", "idiomatic-sh-ryo-store", "--package", "idiomatic-sh-ryo-column-pool", "--output", "target/checks/mutants/table-storage"]
+run = ["uv", "run", "--project", "../../ci", "--locked", "ci", "mutation_test", "campaign", "--in-place", "--package", "idiomatic-sh-ryo-table", "--output", "target/checks/mutants/table-storage"]
 timeout-seconds = 10800
 [[tools]]
 id = "mutants/kernel-data"
@@ -741,7 +754,7 @@ timeout-seconds = 14400
 [[tools]]
 id = "mutants/ryoql-programs"
 groups = ["mutants"]
-run = ["uv", "run", "--project", "../../ci", "--locked", "ci", "mutation_test", "campaign", "--in-place", "--package", "idiomatic-sh-ryo-ryoql", "--package", "idiomatic-sh-ryo-programs", "--output", "target/checks/mutants/ryoql-programs"]
+run = ["uv", "run", "--project", "../../ci", "--locked", "ci", "mutation_test", "campaign", "--in-place", "--package", "idiomatic-sh-ryo-ryoql", "--output", "target/checks/mutants/ryoql-programs"]
 timeout-seconds = 10800
 [[tools]]
 id = "mutants/plan"

@@ -2,8 +2,8 @@
 name = "flags_from_or_between_with_hyphen_range"
 files = { "doc.md" = "Select from 1-10 or between 20 - 30 items.\n" }
 expected = [
-    { rule = "Google.Ranges", file = "doc.md", line = 1 },
-    { rule = "Google.Ranges", file = "doc.md", line = 1 },
+  { rule = "Google.Ranges", file = "doc.md", line = 1 },
+  { rule = "Google.Ranges", file = "doc.md", line = 1 },
 ]
 
 [[cases]]

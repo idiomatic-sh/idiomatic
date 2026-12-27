@@ -2,7 +2,7 @@
 name = "flags_multiple_spaces_after_blockquote_marker"
 files = { "doc.md" = ">  Quoted line\n" }
 expected = [
-    { rule = "MD027", file = "doc.md", line = 1 },
+  { rule = "MD027", file = "doc.md", line = 1 },
 ]
 
 [[cases]]

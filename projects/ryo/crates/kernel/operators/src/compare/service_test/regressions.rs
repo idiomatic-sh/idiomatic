@@ -520,7 +520,8 @@ fn rejects_unknown_and_reserved_extract_relations() {
         }],
     };
     assert_eq!(
-        svc.compile_extract(&[], &bad_extract).unwrap_err(),
+        svc.compile_extract_with_capabilities(&[], super::test_caps(), &bad_extract)
+            .unwrap_err(),
         CompareCompileError::UnknownRelation,
         "unknown extract relation rejected loudly"
     );
@@ -544,7 +545,8 @@ fn rejects_unknown_and_reserved_extract_relations() {
         }],
     };
     assert_eq!(
-        svc.compile_extract(&[], &files_extract).unwrap_err(),
+        svc.compile_extract_with_capabilities(&[], super::test_caps(), &files_extract)
+            .unwrap_err(),
         CompareCompileError::ReservedRelation,
         "reserved files relation rejected in compile_extract"
     );

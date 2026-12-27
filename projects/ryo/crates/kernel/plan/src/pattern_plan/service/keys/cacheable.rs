@@ -52,15 +52,18 @@ pub(super) enum SeenRef {
     Yes,
 }
 
-/// Whether the current traversal sits inside a bounded quantifier (`First`/`Last`/`Count`/`MoreThan`).
+/// Traversal scope while scanning a `KeyedNested` descendant target for outer-slot dependencies.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum QuantifierScope {
-    /// Strictly outside bounded quantifiers (`Exists` only).
+    /// Strictly outside bounded quantifiers (`Exists` only); exports slots and skips non-binding probes.
     Unbounded,
-    /// Inside a `First` or `Last` bounded quantifier.
+    /// Inside a binding `First` or `Last` bounded quantifier; exports bounded slots, forbids outer deps.
     BoundedPosition,
-    /// Inside a `Count` or `MoreThan` cardinality quantifier.
+    /// Inside a binding `Count` or `MoreThan` cardinality quantifier; exports bounded and cardinality slots.
     BoundedCardinality,
+    /// Inside a non-binding probe (`Absent` or `Count(0)`) nested under a bounded quantifier;
+    /// exports no slots, but still forbids outer-slot dependencies anywhere in its subtree.
+    BoundedNonBinding,
 }
 
 /// Summary of `KeyedNested` cacheability across a descendant target.
@@ -89,6 +92,7 @@ fn shape_has_outer_join(
 /// Advance the quantifier scope across `edge.seal`.
 const fn child_quantifier_scope(scope: QuantifierScope, seal: Seal) -> QuantifierScope {
     match (scope, seal) {
+        (QuantifierScope::BoundedNonBinding, _) => QuantifierScope::BoundedNonBinding,
         (QuantifierScope::BoundedCardinality, _) | (_, Seal::Count(_) | Seal::MoreThan(_)) => {
             QuantifierScope::BoundedCardinality
         }
@@ -99,7 +103,11 @@ const fn child_quantifier_scope(scope: QuantifierScope, seal: Seal) -> Quantifie
     }
 }
 
-/// Push binding child shapes of `shape` onto `stack`, rejecting bounded outer-keyed edges.
+/// Push child shapes of `shape` onto `stack`, rejecting bounded outer-keyed edges.
+///
+/// Outside bounded quantifiers, non-binding cardinality probes (`Absent` / `Count(0)`) are skipped
+/// during `CollectKeys` to build an invariant superset. Inside bounded quantifiers (`First` / `Last` /
+/// `Count` / `MoreThan`), non-binding probes run verbatim so they MUST NOT reference any outer slot.
 fn push_cache_scan_edges<'a>(
     shape: &'a StructuralMatch,
     scope: QuantifierScope,
@@ -108,6 +116,15 @@ fn push_cache_scan_edges<'a>(
 ) -> TargetCacheability {
     for edge in &shape.edges {
         if seal_binding(edge.seal) == SealBinding::NonBinding {
+            if scope == QuantifierScope::Unbounded {
+                continue;
+            }
+            if let EdgeKey::Equal { owner, .. } = edge.key
+                && owner_set.contains(&owner)
+            {
+                return TargetCacheability::Uncacheable;
+            }
+            stack.push((&edge.target, QuantifierScope::BoundedNonBinding));
             continue;
         }
         if scope != QuantifierScope::Unbounded
@@ -206,7 +223,9 @@ pub(super) fn analyze_nested_desc_cacheability(
             CaptureMode::Operand(slot) | CaptureMode::KeyOnly(slot) => Some(slot),
             CaptureMode::Local => None,
         };
-        if let Some(slot) = slot_opt {
+        if scope != QuantifierScope::BoundedNonBinding
+            && let Some(slot) = slot_opt
+        {
             inner_slots.extend([slot]);
             if scope != QuantifierScope::Unbounded {
                 bounded_slots.extend([slot]);

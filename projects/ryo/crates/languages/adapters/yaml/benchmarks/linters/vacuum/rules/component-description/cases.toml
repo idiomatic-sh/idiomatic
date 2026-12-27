@@ -2,7 +2,7 @@
 name = "flags_schema_component_missing_description"
 files = { "api.yaml" = "openapi: 3.0.3\ninfo:\n  title: T\n  version: '1.0'\n  description: D\npaths: {}\ncomponents:\n  schemas:\n    Pet:\n      type: object\n" }
 expected = [
-    { rule = "component-description", file = "api.yaml", start = 103, end = 106 },
+  { rule = "component-description", file = "api.yaml", start = 103, end = 106 },
 ]
 
 [[cases]]

@@ -2,7 +2,7 @@
 name = "flags_inconsistent_unordered_list_markers"
 files = { "doc.md" = "* Item 1\n\n- Item 2\n" }
 expected = [
-    { rule = "MD004", file = "doc.md", line = 3 },
+  { rule = "MD004", file = "doc.md", line = 3 },
 ]
 
 [[cases]]
@@ -14,6 +14,6 @@ expected = []
 name = "flags_inconsistent_nested_sublist_and_blockquote_list"
 files = { "doc.md" = "- Outer\n  * Nested\n\n> + Quoted\n" }
 expected = [
-    { rule = "MD004", file = "doc.md", line = 2 },
-    { rule = "MD004", file = "doc.md", line = 4 },
+  { rule = "MD004", file = "doc.md", line = 2 },
+  { rule = "MD004", file = "doc.md", line = 4 },
 ]

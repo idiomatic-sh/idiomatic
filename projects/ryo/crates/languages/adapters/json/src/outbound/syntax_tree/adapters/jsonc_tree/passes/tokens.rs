@@ -47,6 +47,14 @@ pub(in super::super) fn scan_tokens(source: SourceText<'_>) -> LazyJsonTokens {
         let end = scanner.token_end();
         if start > prev_end {
             mask.extend([ws_kind]);
+            tokens.push(ScannedJsonToken {
+                range: Range {
+                    start: prev_end,
+                    end: start,
+                },
+                kind: ws_kind,
+                significance: TokenSignificance::Trivia,
+            });
         }
         let kind = token_kind(&token);
         let significance = match token {
@@ -73,6 +81,14 @@ pub(in super::super) fn scan_tokens(source: SourceText<'_>) -> LazyJsonTokens {
     }
     if prev_end < source.0.len() {
         mask.extend([ws_kind]);
+        tokens.push(ScannedJsonToken {
+            range: Range {
+                start: prev_end,
+                end: source.0.len(),
+            },
+            kind: ws_kind,
+            significance: TokenSignificance::Trivia,
+        });
     }
     LazyJsonTokens {
         tokens: tokens.into_boxed_slice(),

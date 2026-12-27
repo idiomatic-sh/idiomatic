@@ -2,14 +2,14 @@
 name = "flags_paragraph_before_heading"
 files = { "doc.md" = "Some intro text.\n\n# Heading\n" }
 expected = [
-    { rule = "MD041", file = "doc.md", line = 1 },
+  { rule = "MD041", file = "doc.md", line = 1 },
 ]
 
 [[cases]]
 name = "flags_h2_as_first_line"
 files = { "doc.md" = "## Not Top Level\n" }
 expected = [
-    { rule = "MD041", file = "doc.md", line = 1 },
+  { rule = "MD041", file = "doc.md", line = 1 },
 ]
 
 [[cases]]

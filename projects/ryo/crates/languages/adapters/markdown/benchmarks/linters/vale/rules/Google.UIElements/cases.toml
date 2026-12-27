@@ -2,9 +2,9 @@
 name = "flags_discouraged_ui_terms"
 files = { "doc.md" = "Toggle the switch in the navigation bar or hamburger menu.\n" }
 expected = [
-    { rule = "Google.UIElements", file = "doc.md", line = 1 },
-    { rule = "Google.UIElements", file = "doc.md", line = 1 },
-    { rule = "Google.UIElements", file = "doc.md", line = 1 },
+  { rule = "Google.UIElements", file = "doc.md", line = 1 },
+  { rule = "Google.UIElements", file = "doc.md", line = 1 },
+  { rule = "Google.UIElements", file = "doc.md", line = 1 },
 ]
 
 [[cases]]

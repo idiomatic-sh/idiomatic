@@ -248,18 +248,22 @@ pub(crate) enum MultiNeedleMatch {
     },
 }
 
-/// Compiled case-sensitive multi-needle automaton pairing mandatory hardware SIMD Teddy lead search
-/// with a `MatchKind::Standard` DFA for single-pass overlapping tail scans (zero runtime fallback).
+/// Compiled case-sensitive multi-needle automaton pairing mandatory `aho_corasick::packed::Searcher`
+/// (Teddy) lead construction with a `MatchKind::Standard` DFA for single-pass overlapping tail scans.
+///
+/// Zero repository-side fallback: construction fails loudly if `PackedSearcher` cannot be built;
+/// `aho-corasick` itself handles sub-minimum-length haystacks internally.
 #[derive(Clone, Debug)]
 pub(crate) struct CompiledMultiNeedle {
     /// Standard Aho-Corasick DFA supporting single-pass overlapping scans.
     ac: AhoCorasick,
-    /// Mandatory hardware SIMD Teddy lead searcher (`LeftmostFirst`, guarantees leftmost match start).
+    /// Mandatory `aho_corasick::packed::Searcher` (`LeftmostFirst`, guarantees leftmost match start;
+    /// uses SIMD Teddy above minimum haystack length and `aho-corasick`'s internal short-haystack path below it).
     teddy: PackedSearcher,
 }
 
 impl CompiledMultiNeedle {
-    /// Build a case-sensitive standard multi-needle automaton paired with a mandatory SIMD Teddy lead searcher.
+    /// Build a case-sensitive standard multi-needle automaton paired with a mandatory `PackedSearcher` lead searcher.
     pub(crate) fn build_standard_case_sensitive(
         patterns: &[&[u8]],
     ) -> Result<Self, SearchBuildError> {
@@ -281,8 +285,8 @@ impl CompiledMultiNeedle {
         Ok(Self { ac, teddy })
     }
 
-    /// Find the leftmost match in `haystack` via SIMD Teddy, returning its pattern ordinal
-    /// and exact leftmost start offset for overlapping follow-up scanning.
+    /// Find the leftmost match in `haystack` via `aho_corasick::packed::Searcher`, returning its
+    /// pattern ordinal and exact leftmost start offset for overlapping follow-up scanning.
     #[inline]
     pub(crate) fn find_first(&self, haystack: &[u8]) -> MultiNeedleMatch {
         match self.teddy.find(haystack) {

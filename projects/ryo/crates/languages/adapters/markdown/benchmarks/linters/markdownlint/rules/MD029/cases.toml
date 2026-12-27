@@ -2,14 +2,14 @@
 name = "flags_out_of_order_numbered_list"
 files = { "doc.md" = "1. First\n2. Second\n4. Fourth\n" }
 expected = [
-    { rule = "MD029", file = "doc.md", line = 3 },
+  { rule = "MD029", file = "doc.md", line = 3 },
 ]
 
 [[cases]]
 name = "flags_mixed_ones_and_ordered"
 files = { "doc.md" = "1. First\n1. Second\n3. Third\n" }
 expected = [
-    { rule = "MD029", file = "doc.md", line = 3 },
+  { rule = "MD029", file = "doc.md", line = 3 },
 ]
 
 [[cases]]

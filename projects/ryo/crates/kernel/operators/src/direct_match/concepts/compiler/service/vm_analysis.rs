@@ -63,7 +63,8 @@ pub(super) fn token_scope_need(shape: &CompiledShape) -> TokenScopeNeed {
     }
 }
 
-/// Collect capture slots positively bound inside `shape` for outer-join dependency analysis.
+/// Collect all capture slots bound anywhere inside `root` (including local bindings in `Absent` probes)
+/// so outer-slot dependency checks distinguish inner vs outer slots cleanly.
 fn collect_inner_bound_slots(root: &CompiledShape, out: &mut BTreeSet<Count>) {
     let mut stack = vec![root];
     while let Some(shape) = stack.pop() {
@@ -76,13 +77,7 @@ fn collect_inner_bound_slots(root: &CompiledShape, out: &mut BTreeSet<Count>) {
             }
             CaptureMode::Local => {}
         }
-        stack.extend(
-            shape
-                .edges
-                .iter()
-                .filter(|edge| classify::bind_seal(edge.seal) == Flag::Raised)
-                .map(|edge| &edge.target),
-        );
+        stack.extend(shape.edges.iter().map(|edge| &edge.target));
     }
 }
 
@@ -153,6 +148,14 @@ fn target_has_uncacheable_outer_dep(
                 if is_probe_cardinality {
                     if shape_binds_slot(&edge.target, sibling) == Flag::Raised {
                         return Flag::Raised;
+                    }
+                    if under_bounded == Flag::Raised {
+                        if let EdgeKey::Equal { owner, .. } = edge.key
+                            && !inner.contains(&owner)
+                        {
+                            return Flag::Raised;
+                        }
+                        stack.push(CacheScanItem::Shape(&edge.target, Flag::Raised));
                     }
                     continue;
                 }
@@ -275,13 +278,16 @@ pub(super) fn find_desc_bounds(target: &CompiledShape) -> (DescLowerBound, DescU
             ) => {
                 min_bound = DescLowerBound::AtLeastEnd(slot);
             }
-            (MatchProperty::Start, Comparison::Less, MatchProperty::Start)
-            | (MatchProperty::End, Comparison::Less | Comparison::AtMost, MatchProperty::Start) => {
+            (MatchProperty::Start | MatchProperty::End, Comparison::Less, MatchProperty::Start) => {
                 if max_bound == DescUpperBound::Unbounded {
                     max_bound = DescUpperBound::BeforeStart(slot);
                 }
             }
-            (MatchProperty::Start, Comparison::AtMost, MatchProperty::Start) => {
+            (
+                MatchProperty::Start | MatchProperty::End,
+                Comparison::AtMost,
+                MatchProperty::Start,
+            ) => {
                 if max_bound == DescUpperBound::Unbounded {
                     max_bound = DescUpperBound::AtMostStart(slot);
                 }

@@ -649,20 +649,36 @@ pub(crate) enum DirectBoundNode<Node> {
     Leaf,
 }
 
-/// Reference to captured ancestor kinds in `MatcherState::anc_pool` (when `ancestor_count` is used).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum AncKindsRef {
-    /// No ancestor chain recorded for this slot.
-    None,
-    /// Zero-based index into `MatcherState::anc_pool`.
-    Pool(u32),
+/// Compile-time deduplicated `ancestor_count(slot, kinds)` query specification.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct AncCountQuery {
+    /// Capture slot whose enclosing ancestors are counted.
+    pub(crate) slot: Count,
+    /// Sorted unique ancestor kind codes counted for `slot`.
+    pub(crate) kinds: Box<[KindBits]>,
 }
 
-/// Captured ancestor kind chain associated with one bound capture slot.
-#[derive(Clone, Debug)]
-pub(crate) struct SlotAncKinds {
+/// Reference to precomputed `ancestor_count` results in `MatcherState::anc_pool`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum AncKindsRef {
+    /// No ancestor counts recorded for this slot.
+    None,
+    /// Contiguous slice `anc_pool[start..start + len]` of `SlotAncCount` entries.
+    Range {
+        /// Zero-based start index into `MatcherState::anc_pool`.
+        start: u32,
+        /// Number of `SlotAncCount` entries recorded for this slot.
+        len: u16,
+    },
+}
+
+/// One precomputed `ancestor_count` result associated with a bound capture slot (O(1) storage).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct SlotAncCount {
     /// Bound capture slot ordinal.
     pub(crate) slot: Count,
-    /// Ordered kind codes of enclosing ancestors.
-    pub(crate) kinds: Box<[KindBits]>,
+    /// Zero-based index into `CompiledClause::anc_count_queries`.
+    pub(crate) query_idx: u16,
+    /// Exact count of enclosing ancestors matching `anc_count_queries[query_idx].kinds`.
+    pub(crate) count: u32,
 }

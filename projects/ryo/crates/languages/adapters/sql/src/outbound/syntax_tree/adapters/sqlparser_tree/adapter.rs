@@ -8,9 +8,9 @@ use super::constants::BOM;
 use super::passes::{comments, facts, parse, scope, tokens};
 use super::schemas;
 use super::types::{
-    DecodedLookup, LazySqlDirectTokens, LineIndex, NodeLink, RecordLookup, SingleFieldMatch,
-    SqlBindings, SqlLexeme, SqlNode, SqlNodeRecord, SqlPoint, SqlSlice, SqlSource, SqlStorage,
-    SqlTextBuffer, SqlTreeInput,
+    DecodedLookup, LazySqlDirectTokens, LineIndex, NodeLink, ParseFailure, RecordLookup,
+    SingleFieldMatch, SqlBindings, SqlLexeme, SqlNode, SqlNodeRecord, SqlPoint, SqlSlice,
+    SqlSource, SqlStorage, SqlTextBuffer, SqlTreeInput,
 };
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::types::{self as syntax_types, Kind, SqlFileRecognition};
@@ -198,13 +198,21 @@ where
             .measure(SqlPoint::Parse.into(), || {
                 parse::parse_script(SqlSource(body_text), bom, self.storage)
             });
-        let Ok(masks) = parsed else {
-            for &span in &self.storage.diagnostics {
-                self.consumer.syntax_diagnostic(span);
+        let masks = match parsed {
+            Ok(masks) => masks,
+            Err(ParseFailure::SyntaxError) => {
+                for &span in &self.storage.diagnostics {
+                    self.consumer.syntax_diagnostic(span);
+                }
+                self.storage.diagnostics.clear();
+                self.storage.diagnostics.shrink_to(64_usize);
+                return Err(WalkError::Rejected);
             }
-            self.storage.diagnostics.clear();
-            self.storage.diagnostics.shrink_to(64_usize);
-            return Err(WalkError::Rejected);
+            Err(ParseFailure::LowerInvariant(_)) => {
+                self.storage.diagnostics.clear();
+                self.storage.diagnostics.shrink_to(64_usize);
+                return Err(WalkError::Library);
+            }
         };
 
         let view = <Self as TreeSession<I, F, S>>::Tree::from(SqlTreeInput {

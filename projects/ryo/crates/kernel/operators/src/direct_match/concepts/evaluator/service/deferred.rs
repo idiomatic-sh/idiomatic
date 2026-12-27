@@ -170,8 +170,15 @@ where
         } else {
             &[][..]
         };
-        if row_eval::eval_window_row(tree, wins, &row, input.file, input.source, starts)
-            == Flag::Raised
+        if row_eval::eval_window_row(
+            tree,
+            wins,
+            &target.clause.anc_count_queries,
+            &row,
+            input.file,
+            input.source,
+            starts,
+        ) == Flag::Raised
         {
             on_row(target.clause, target.clause_id, row, line_starts)?;
         }

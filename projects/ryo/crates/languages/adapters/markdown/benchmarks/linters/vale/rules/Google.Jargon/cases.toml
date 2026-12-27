@@ -2,9 +2,9 @@
 name = "flags_jargon_terms"
 files = { "doc.md" = "Use out-of-the-box camelCase and break-glass flows.\n" }
 expected = [
-    { rule = "Google.Jargon", file = "doc.md", line = 1 },
-    { rule = "Google.Jargon", file = "doc.md", line = 1 },
-    { rule = "Google.Jargon", file = "doc.md", line = 1 },
+  { rule = "Google.Jargon", file = "doc.md", line = 1 },
+  { rule = "Google.Jargon", file = "doc.md", line = 1 },
+  { rule = "Google.Jargon", file = "doc.md", line = 1 },
 ]
 
 [[cases]]

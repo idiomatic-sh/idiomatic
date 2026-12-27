@@ -3717,3 +3717,9 @@ name = "handler-target-in-function-hides-outer-import-from-its-read"
 comparison = "full"
 files = { "case.py" = "import e\ndef f():\n    try:\n        pass\n    except Exception as e:\n        print(e)\nf()\n" }
 expected = [{ rule = "F401", file = "case.py", start = 7, end = 8 }]
+
+[[cases]]
+name = "class-body-generator-dunder-class-leaves-import-unused"
+comparison = "full"
+files = { "case.py" = "import os as __class__\n\nclass C:\n    g = (__class__ for x in [1])\n" }
+expected = [{ rule = "F401", file = "case.py", start = 13, end = 22 }]

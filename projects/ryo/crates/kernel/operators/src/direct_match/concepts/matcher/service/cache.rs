@@ -1,6 +1,6 @@
 //! Pure state, cache, and candidate helpers on `matcher::types` work data.
 
-use super::super::constants::DESC_INDEX_SLOTS;
+use super::super::constants::DESC_INDEX_MAX_SLOTS;
 use super::super::types::{
     CachedDirectItem, Cand, CandFound, CollectKeysBase, DescIndexTag, DescKeyCache, DescKeyIndex,
     DirectItemsCache, DirectItemsGranularity, DirectItemsSlot, EndFrame, MatcherState, PcPos,
@@ -33,6 +33,9 @@ pub(super) fn new_state<Node>() -> MatcherState<Node> {
             slots: Vec::new(),
             lru_tick: 0,
             next_gen: 0,
+            active_pinned: 0,
+            peak_pinned: 0,
+            probe_visits: 0,
         },
         nodes_buf: Vec::new(),
         toks_buf: Vec::new(),
@@ -59,6 +62,7 @@ pub(super) fn new_state<Node>() -> MatcherState<Node> {
         collect_keys_base: CollectKeysBase::Inactive,
         anc_save: Vec::new(),
         anc_pool: Vec::new(),
+        anc_pool_peak: 0,
         anc_probe_memo: FxHashMap::default(),
         anc_chain_memo: FxHashMap::default(),
         anc_chain_scratch: Vec::new(),
@@ -104,6 +108,7 @@ fn empty_desc_index<Node>() -> DescKeyIndex<Node> {
         cands: Vec::new(),
         anc_pool: Vec::new(),
         buckets: FxHashMap::default(),
+        sorted_by_start: Flag::Raised,
         last_used: 0,
         build_gen: 0,
         build_depth: 0,
@@ -151,6 +156,23 @@ where
         match self.slots.iter().find(|bound| bound.slot == want).copied() {
             Some(bound) => SlotLookup::Found(bound),
             None => SlotLookup::Absent,
+        }
+    }
+
+    /// Look up `want` for pruning/bounds while remaining 100% outer-slot independent during `CollectKeys`.
+    #[inline]
+    pub(super) fn find_slot_for_pruning(&self, want: Count) -> SlotLookup<Node> {
+        match self.collect_keys_base {
+            CollectKeysBase::Inactive => self.find_slot(want),
+            CollectKeysBase::Active(base) => match self
+                .slots
+                .get(base.0..)
+                .and_then(|inner| inner.iter().find(|bound| bound.slot == want))
+                .copied()
+            {
+                Some(bound) => SlotLookup::Found(bound),
+                None => SlotLookup::Absent,
+            },
         }
     }
 
@@ -356,7 +378,7 @@ where
                 hit: Flag::Raised,
             };
         }
-        if self.slots.len() < DESC_INDEX_SLOTS {
+        if self.slots.len() < DESC_INDEX_MAX_SLOTS {
             let idx = self.slots.len();
             let mut fresh = empty_desc_index();
             fresh.last_used = tick;

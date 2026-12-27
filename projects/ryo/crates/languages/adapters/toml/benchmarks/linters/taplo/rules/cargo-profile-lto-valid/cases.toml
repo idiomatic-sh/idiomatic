@@ -2,7 +2,7 @@
 name = "flags_invalid_lto_string"
 files = { "Cargo.toml" = "[profile.release]\nlto = \"full\"\n" }
 expected = [
-    { rule = "cargo-profile-lto-valid", file = "Cargo.toml", start = 24, end = 30 },
+  { rule = "cargo-profile-lto-valid", file = "Cargo.toml", start = 24, end = 30 },
 ]
 
 [[cases]]

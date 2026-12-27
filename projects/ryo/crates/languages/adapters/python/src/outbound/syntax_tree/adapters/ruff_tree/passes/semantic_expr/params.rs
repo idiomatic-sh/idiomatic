@@ -64,7 +64,7 @@ pub(super) fn push_param_defaults_and_annotations<'ast>(
 }
 
 /// Whether `scope_id` lies inside a class scope without an intervening `DunderClassCell`.
-fn needs_lambda_dunder_class_cell(
+pub(super) fn needs_dunder_class_cell(
     driver: &SemanticDriver<'_, '_>,
     scope_id: ScopeId,
 ) -> Result<Flag, ArenaHandleError> {
@@ -82,24 +82,32 @@ fn needs_lambda_dunder_class_cell(
     Ok(Flag::Lowered)
 }
 
+/// Push the implicit `DunderClassCell` closure scope and bind `__class__` inside it.
+pub(super) fn push_dunder_class_cell(
+    driver: &mut SemanticDriver<'_, '_>,
+    range: TextRange,
+) -> Result<(), ArenaHandleError> {
+    let cell_scope = driver.arena.push_scope(ArenaScopeKind::DunderClassCell);
+    let cell_bid = driver.arena.push_binding(
+        range,
+        ArenaBindingKind::DunderClassCell,
+        BindingFlags::empty(),
+        QualPrefix::NONE,
+        OptIdent::None,
+        OptIdent::None,
+    );
+    driver.add_to_scope(cell_scope, IdentSlice(DUNDER_CLASS), cell_bid)
+}
+
 /// Bind parameters of a `lambda` inside its new scope and queue its deferred body.
 pub(super) fn finish_lambda<'ast>(
     driver: &mut SemanticDriver<'ast, '_>,
     lam: &'ast ExprLambda,
     enclosing_scope: ScopeId,
 ) -> Result<(), ArenaHandleError> {
-    let needs_cell = needs_lambda_dunder_class_cell(driver, enclosing_scope)?;
+    let needs_cell = needs_dunder_class_cell(driver, enclosing_scope)?;
     if needs_cell == Flag::Raised {
-        let cell_scope = driver.arena.push_scope(ArenaScopeKind::DunderClassCell);
-        let cell_bid = driver.arena.push_binding(
-            lam.range(),
-            ArenaBindingKind::DunderClassCell,
-            BindingFlags::empty(),
-            QualPrefix::NONE,
-            OptIdent::None,
-            OptIdent::None,
-        );
-        driver.add_to_scope(cell_scope, IdentSlice(DUNDER_CLASS), cell_bid);
+        push_dunder_class_cell(driver, lam.range())?;
     }
     let lam_scope = driver.arena.push_scope(ArenaScopeKind::Lambda);
     if let Some(params) = &lam.parameters {
@@ -178,7 +186,7 @@ pub(super) fn visit_name_expr<'ast>(
         && matches!(
             driver
                 .arena
-                .scope_get(driver.arena.scope_id, name.id.as_str()),
+                .scope_get(driver.arena.scope_id, name.id.as_str())?,
             OptBinding::None
         )
     {

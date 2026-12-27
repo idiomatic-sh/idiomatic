@@ -2,7 +2,7 @@
 name = "flags_eval_in_description"
 files = { "api.json" = "{\"openapi\":\"3.0.3\",\"info\":{\"title\":\"T\",\"version\":\"1.0\",\"description\":\"Do not run eval(x) here\"},\"paths\":{}}" }
 expected = [
-    { rule = "no-eval-in-markdown", file = "api.json", start = 69, end = 94 },
+  { rule = "no-eval-in-markdown", file = "api.json", start = 69, end = 94 },
 ]
 
 [[cases]]

@@ -2,14 +2,14 @@
 name = "flags_undefined_operation_tag"
 files = { "api.json" = "{\"openapi\":\"3.0.3\",\"info\":{\"title\":\"T\",\"version\":\"1.0\",\"description\":\"D\"},\"tags\":[{\"name\":\"pets\"}],\"paths\":{\"/items\":{\"get\":{\"operationId\":\"list\",\"tags\":[\"dogs\"],\"responses\":{\"200\":{\"description\":\"ok\"}}}}}}" }
 expected = [
-    { rule = "operation-tag-defined", file = "api.json", start = 154, end = 160 },
+  { rule = "operation-tag-defined", file = "api.json", start = 154, end = 160 },
 ]
 
 [[cases]]
 name = "flags_tag_when_no_global_tags_defined"
 files = { "api.json" = "{\"openapi\":\"3.0.3\",\"info\":{\"title\":\"T\",\"version\":\"1.0\",\"description\":\"D\"},\"paths\":{\"/items\":{\"get\":{\"operationId\":\"list\",\"tags\":[\"dogs\"],\"responses\":{\"200\":{\"description\":\"ok\"}}}}}}" }
 expected = [
-    { rule = "operation-tag-defined", file = "api.json", start = 129, end = 135 },
+  { rule = "operation-tag-defined", file = "api.json", start = 129, end = 135 },
 ]
 
 [[cases]]

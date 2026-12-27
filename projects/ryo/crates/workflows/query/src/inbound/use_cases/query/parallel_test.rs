@@ -142,3 +142,56 @@ fn in_flight_byte_budget_releases_permit_on_unwind() {
     drop(next);
     assert_eq!(budget.current_in_flight(), 0_usize);
 }
+
+#[test]
+fn in_flight_byte_budget_blocks_new_small_acquisitions_while_oversized_waiter_is_queued() {
+    let limit = 1024_usize;
+    let oversized = limit * 2_usize;
+    let budget = Arc::new(InFlightByteBudget::new(limit));
+
+    // Hold a small initial permit so the oversized waiter must block.
+    let initial = budget.acquire(256_usize);
+    let oversized_entered = Arc::new(AtomicBool::new(false));
+    let small_entered = Arc::new(AtomicBool::new(false));
+
+    let b_over = Arc::clone(&budget);
+    let over_flag = Arc::clone(&oversized_entered);
+    let over_thread = thread::spawn(move || {
+        let permit = b_over.acquire(oversized);
+        assert_eq!(
+            b_over.current_in_flight(),
+            oversized,
+            "oversized request must execute exclusively with zero overlapping small permits"
+        );
+        over_flag.store(true, Ordering::SeqCst);
+        thread::sleep(Duration::from_millis(25));
+        drop(permit);
+    });
+
+    // Give the oversized waiter time to enqueue behind `initial`.
+    thread::sleep(Duration::from_millis(20));
+    assert!(!oversized_entered.load(Ordering::SeqCst));
+
+    // A new small request arriving while an oversized waiter is queued must NOT jump ahead.
+    let b_small = Arc::clone(&budget);
+    let small_flag = Arc::clone(&small_entered);
+    let small_thread = thread::spawn(move || {
+        let permit = b_small.acquire(64_usize);
+        small_flag.store(true, Ordering::SeqCst);
+        drop(permit);
+    });
+
+    thread::sleep(Duration::from_millis(20));
+    assert!(
+        !small_entered.load(Ordering::SeqCst),
+        "new small request must wait while oversized waiter is queued"
+    );
+
+    // Releasing `initial` admits the oversized file exclusively first, then the small file.
+    drop(initial);
+    over_thread.join().expect("oversized thread completes");
+    small_thread.join().expect("small thread completes");
+    assert!(oversized_entered.load(Ordering::SeqCst));
+    assert!(small_entered.load(Ordering::SeqCst));
+    assert_eq!(budget.current_in_flight(), 0_usize);
+}

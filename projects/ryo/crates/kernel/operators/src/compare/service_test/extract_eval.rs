@@ -140,7 +140,7 @@ fn compile_sample_extract(query: &str) -> super::super::schema::ExtractProgram {
         )
         .expect("plan extract query");
     compare_factory::new(Off)
-        .compile_extract(&[], &qplan.extract_plan)
+        .compile_extract_with_capabilities(&[], super::test_caps(), &qplan.extract_plan)
         .expect("compile extract query")
 }
 
@@ -272,7 +272,7 @@ fn make_fn_hit(
                 anc_ref: AncKindsRef::None,
             },
         ],
-        anc_kinds: Vec::new(),
+        anc_counts: Vec::new(),
     }
 }
 
@@ -314,7 +314,7 @@ fn extraction_honors_exclusion_clauses() {
     let excl_hit = StructuralHit {
         clause: excl_cid,
         bindings: hit0.bindings.clone(),
-        anc_kinds: Vec::new(),
+        anc_counts: Vec::new(),
     };
     let mut excl_rows = Vec::new();
     session
@@ -391,7 +391,8 @@ fn compile_extract_rejects_compound_node_regex_and_window_projection() {
         schemas: vec![schema.clone()],
     };
     assert_eq!(
-        svc.compile_extract(&[], &bad_regex).unwrap_err(),
+        svc.compile_extract_with_capabilities(&[], super::test_caps(), &bad_regex)
+            .unwrap_err(),
         CompareCompileError::InvalidRegex,
         "compile_extract rejects regex on compound AST node text"
     );
@@ -413,7 +414,8 @@ fn compile_extract_rejects_compound_node_regex_and_window_projection() {
         schemas: vec![schema],
     };
     assert_eq!(
-        svc.compile_extract(&[], &bad_window).unwrap_err(),
+        svc.compile_extract_with_capabilities(&[], super::test_caps(), &bad_window)
+            .unwrap_err(),
         CompareCompileError::UnsupportedExtractExpr,
         "compile_extract rejects unsupported window projection expression"
     );

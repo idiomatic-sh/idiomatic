@@ -2,8 +2,8 @@
 name = "flags_ly_hyphenated_modifiers"
 files = { "doc.md" = "Use a cleanly-built and rapidly-growing system.\n" }
 expected = [
-    { rule = "Google.LyHyphens", file = "doc.md", line = 1 },
-    { rule = "Google.LyHyphens", file = "doc.md", line = 1 },
+  { rule = "Google.LyHyphens", file = "doc.md", line = 1 },
+  { rule = "Google.LyHyphens", file = "doc.md", line = 1 },
 ]
 
 [[cases]]

@@ -233,7 +233,8 @@ where
         line_starts: env.starts,
         facts: &row.facts,
         ops,
-        anc_kinds: &row.anc_kinds,
+        anc_counts: &row.anc_counts,
+        anc_count_queries: env.anc_count_queries,
         child_counts: &child_counts,
         window: Err(EvalReject::Undefined),
     };
@@ -484,7 +485,12 @@ where
     } else {
         &[][..]
     };
-    let env = StreamEnv { file, src, starts };
+    let env = StreamEnv {
+        file,
+        src,
+        starts,
+        anc_count_queries: &clause.anc_count_queries,
+    };
     let mut compiled = build_stream_slots(tree, clause, &rows, env);
     let mut kept = Vec::with_capacity(rows.len());
     let mut row_vals: Vec<Result<Scalar<'static>, EvalReject>> =

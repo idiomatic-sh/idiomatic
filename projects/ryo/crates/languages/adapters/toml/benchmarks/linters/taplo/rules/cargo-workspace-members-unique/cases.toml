@@ -2,7 +2,7 @@
 name = "flags_duplicate_workspace_member"
 files = { "Cargo.toml" = "[workspace]\nmembers = [\"crates/a\", \"crates/b\", \"crates/a\"]\n" }
 expected = [
-    { rule = "cargo-workspace-members-unique", file = "Cargo.toml", start = 47, end = 57 },
+  { rule = "cargo-workspace-members-unique", file = "Cargo.toml", start = 47, end = 57 },
 ]
 
 [[cases]]

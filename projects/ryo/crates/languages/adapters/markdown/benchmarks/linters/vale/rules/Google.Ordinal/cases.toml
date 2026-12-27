@@ -2,10 +2,10 @@
 name = "flags_numeric_ordinals"
 files = { "doc.md" = "Pick the 1st, 2nd, 3rd, and 4th entries.\n" }
 expected = [
-    { rule = "Google.Ordinal", file = "doc.md", line = 1 },
-    { rule = "Google.Ordinal", file = "doc.md", line = 1 },
-    { rule = "Google.Ordinal", file = "doc.md", line = 1 },
-    { rule = "Google.Ordinal", file = "doc.md", line = 1 },
+  { rule = "Google.Ordinal", file = "doc.md", line = 1 },
+  { rule = "Google.Ordinal", file = "doc.md", line = 1 },
+  { rule = "Google.Ordinal", file = "doc.md", line = 1 },
+  { rule = "Google.Ordinal", file = "doc.md", line = 1 },
 ]
 
 [[cases]]

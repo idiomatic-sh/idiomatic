@@ -279,7 +279,7 @@ pub(super) fn visit_body<'ast>(
                     OptIdent::None,
                 );
                 let cur = driver.arena.scope_id;
-                driver.add_to_scope(cur, IdentSlice(name.as_str()), unbind);
+                driver.add_to_scope(cur, IdentSlice(name.as_str()), unbind)?;
             }
         }
     }
@@ -355,7 +355,7 @@ fn visit_global_stmt<'ast>(
 ) -> Result<(), ArenaHandleError> {
     let cur_scope = driver.arena.scope_id;
     for name in &glob.names {
-        let real_target = driver.arena.scope_get(ScopeId::global(), name.as_str());
+        let real_target = driver.arena.scope_get(ScopeId::global(), name.as_str())?;
         let qual_prefix = match real_target {
             OptBinding::Some(id) => driver.arena.binding(id)?.qual_prefix,
             OptBinding::None => QualPrefix::NONE,
@@ -369,7 +369,7 @@ fn visit_global_stmt<'ast>(
             OptIdent::None,
         );
         if !cur_scope.is_global() {
-            driver.add_to_scope(cur_scope, IdentSlice(name.as_str()), bid);
+            driver.add_to_scope(cur_scope, IdentSlice(name.as_str()), bid)?;
         }
         let resolution = match real_target {
             OptBinding::Some(id) => OccResolution::Binding(id),
@@ -395,9 +395,9 @@ fn visit_nonlocal_stmt<'ast>(
 ) -> Result<(), ArenaHandleError> {
     let cur_scope = driver.arena.scope_id;
     for name in &nonloc.names {
-        let resolution = match driver.arena.nonlocal(name.as_str()) {
+        let resolution = match driver.arena.nonlocal(name.as_str())? {
             NonlocalLookup::Found(outer_bid) => {
-                driver.arena.add_ref_load(outer_bid);
+                driver.arena.add_ref_load(outer_bid)?;
                 let qual_prefix = driver.arena.binding(outer_bid)?.qual_prefix;
                 let bid = driver.arena.push_binding(
                     name.range(),
@@ -407,7 +407,7 @@ fn visit_nonlocal_stmt<'ast>(
                     OptIdent::None,
                     OptIdent::None,
                 );
-                driver.add_to_scope(cur_scope, IdentSlice(name.as_str()), bid);
+                driver.add_to_scope(cur_scope, IdentSlice(name.as_str()), bid)?;
                 OccResolution::Binding(outer_bid)
             }
             NonlocalLookup::Absent => OccResolution::Unbound,
@@ -434,7 +434,10 @@ fn record_body_scope_region(driver: &mut SemanticDriver<'_, '_>, body: &[Stmt], 
 }
 
 /// Push the implicit `DunderClassCell` closure scope and bind `__class__` inside it.
-fn push_dunder_class_cell(driver: &mut SemanticDriver<'_, '_>, range: TextRange) {
+fn push_dunder_class_cell(
+    driver: &mut SemanticDriver<'_, '_>,
+    range: TextRange,
+) -> Result<(), ArenaHandleError> {
     let cell_scope = driver.arena.push_scope(ArenaScopeKind::DunderClassCell);
     let cell_bid = driver.arena.push_binding(
         range,
@@ -444,7 +447,7 @@ fn push_dunder_class_cell(driver: &mut SemanticDriver<'_, '_>, range: TextRange)
         OptIdent::None,
         OptIdent::None,
     );
-    driver.add_to_scope(cell_scope, IdentSlice(DUNDER_CLASS), cell_bid);
+    driver.add_to_scope(cell_scope, IdentSlice(DUNDER_CLASS), cell_bid)
 }
 
 /// Visit `def` / `async def` with enclosing defaults, type params, `__class__` cell, and deferred body.
@@ -459,7 +462,7 @@ fn visit_function_def<'ast>(
     let in_class = driver.arena.scope_kind(enclosing_scope)? == ArenaScopeKind::Class;
     let has_type_params = def.type_params.is_some();
     if in_class && has_type_params {
-        push_dunder_class_cell(driver, def.name.range());
+        push_dunder_class_cell(driver, def.name.range())?;
     }
     if let Some(tp) = &def.type_params {
         let type_scope = driver.arena.push_scope(ArenaScopeKind::Type);
@@ -485,7 +488,7 @@ fn visit_function_def<'ast>(
         semantic_expr::visit_annotation(driver, ret, ann_policy)?;
     }
     if in_class && !has_type_params {
-        push_dunder_class_cell(driver, def.name.range());
+        push_dunder_class_cell(driver, def.name.range())?;
     }
     let fn_scope = driver.arena.push_scope(ArenaScopeKind::Function);
     driver.arena.collect_globals_from_body(&def.body)?;
@@ -599,7 +602,7 @@ fn visit_ann_assign<'ast>(
         )?;
     } else if let Expr::Name(name) = ann.target.as_ref() {
         let scope = driver.arena.scope_id;
-        if let OptBinding::Some(existing) = driver.arena.scope_get(scope, name.id.as_str())
+        if let OptBinding::Some(existing) = driver.arena.scope_get(scope, name.id.as_str())?
             && !matches!(
                 driver.arena.binding(existing)?.kind,
                 ArenaBindingKind::Deletion | ArenaBindingKind::UnboundException(_)
@@ -680,7 +683,7 @@ fn visit_aug_assign<'ast>(
             | OccResolution::Unbound => OptBinding::None,
         };
         if let OptBinding::Some(bid) = same_or_directive {
-            driver.arena.add_extra_write(bid);
+            driver.arena.add_extra_write(bid)?;
             driver.invalidate_qual(driver.arena.scope_id, bid)?;
             driver.put_occ(
                 occ_target,
@@ -701,8 +704,8 @@ fn visit_aug_assign<'ast>(
                 OptIdent::None,
                 OptIdent::None,
             );
-            driver.add_to_scope(scope, IdentSlice(name.id.as_str()), new_bid);
-            driver.set_binding_node(new_bid, occ_target);
+            driver.add_to_scope(scope, IdentSlice(name.id.as_str()), new_bid)?;
+            driver.set_binding_node(new_bid, occ_target)?;
             let resolution = if in_function {
                 OccResolution::Binding(new_bid)
             } else {

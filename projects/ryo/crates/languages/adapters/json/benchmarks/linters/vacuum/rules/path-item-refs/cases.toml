@@ -2,7 +2,7 @@
 name = "flags_ref_inside_operation"
 files = { "api.json" = "{\"openapi\":\"3.1.0\",\"info\":{\"title\":\"T\",\"version\":\"1.0\",\"description\":\"D\"},\"paths\":{\"/pets\":{\"get\":{\"$ref\":\"#/components/operations/listPets\"}}},\"components\":{\"operations\":{\"listPets\":{\"description\":\"list pets\",\"responses\":{\"200\":{\"description\":\"ok\"}}}}}}" }
 expected = [
-    { rule = "path-item-refs", file = "api.json", start = 92, end = 97 },
+  { rule = "path-item-refs", file = "api.json", start = 92, end = 97 },
 ]
 
 [[cases]]

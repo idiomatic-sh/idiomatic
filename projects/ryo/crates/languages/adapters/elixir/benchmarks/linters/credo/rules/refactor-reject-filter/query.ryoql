@@ -14,7 +14,7 @@ emit p suppress comments("Credo.Check.Refactor.RejectFilter") from "elixir/credo
 
 match c2: call {
     has arguments {
-        
+
         has c1: call { not exists prior _ } where c1.static_name = "reject" and c1.qualified_name = "Enum.reject"
     }
 } where c2.static_name = "filter" and c2.qualified_name = "Enum.filter";

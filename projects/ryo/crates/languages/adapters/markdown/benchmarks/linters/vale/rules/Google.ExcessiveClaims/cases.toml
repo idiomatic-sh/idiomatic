@@ -2,10 +2,10 @@
 name = "flags_unverifiable_superlatives_and_guarantees"
 files = { "doc.md" = "This is the best and fastest option with the simplest setup that guarantees uptime.\n" }
 expected = [
-    { rule = "Google.ExcessiveClaims", file = "doc.md", line = 1 },
-    { rule = "Google.ExcessiveClaims", file = "doc.md", line = 1 },
-    { rule = "Google.ExcessiveClaims", file = "doc.md", line = 1 },
-    { rule = "Google.ExcessiveClaims", file = "doc.md", line = 1 },
+  { rule = "Google.ExcessiveClaims", file = "doc.md", line = 1 },
+  { rule = "Google.ExcessiveClaims", file = "doc.md", line = 1 },
+  { rule = "Google.ExcessiveClaims", file = "doc.md", line = 1 },
+  { rule = "Google.ExcessiveClaims", file = "doc.md", line = 1 },
 ]
 
 [[cases]]

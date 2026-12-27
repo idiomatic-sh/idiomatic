@@ -2,7 +2,7 @@
 name = "flags_local_at_top_level"
 files = { "a.sh" = "#!/bin/bash\nlocal x=1\n" }
 expected = [
-    { rule = "SC2168", file = "a.sh", start = 12, end = 17 },
+  { rule = "SC2168", file = "a.sh", start = 12, end = 17 },
 ]
 
 [[cases]]

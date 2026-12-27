@@ -99,7 +99,7 @@ pub(super) struct ScannedJsonToken {
 
 /// Lazily materialized lexical tokens and exact `KindMask` for one JSON/JSONC file.
 pub(super) struct LazyJsonTokens {
-    /// All non-whitespace lexical tokens and comments in source byte order.
+    /// All lexical tokens, comments, and contiguous whitespace trivia in source byte order.
     pub(super) tokens: Box<[ScannedJsonToken]>,
     /// Exact bitset of lexical token kinds (including whitespace) present in the file.
     pub(super) token_kinds: KindMask,

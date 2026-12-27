@@ -4,12 +4,16 @@ use super::super::schemas;
 use super::early_syntax::{EarlySyntaxChecker, VisitTask};
 use super::early_syntax_redecl::ScriptStrictness;
 use oxc_ast::ast::{
-    Argument, ArrayExpressionElement, ChainElement, ClassBody, ClassElement, Declaration,
-    Expression, JSXAttributeItem, JSXAttributeValue, JSXChild, JSXElement, JSXExpression,
-    MethodDefinitionKind, ObjectPropertyKind, Statement, TSModuleDeclaration,
-    TSModuleDeclarationBody,
+    Argument, ArrayExpressionElement, AssignmentTarget, AssignmentTargetMaybeDefault,
+    AssignmentTargetPattern, AssignmentTargetProperty, BindingPattern, ChainElement, ClassBody,
+    ClassElement, Declaration, Expression, JSXAttributeItem, JSXAttributeValue, JSXChild,
+    JSXElement, JSXExpression, MemberExpression, MethodDefinitionKind, ObjectPropertyKind,
+    SimpleAssignmentTarget, Statement, TSModuleDeclaration, TSModuleDeclarationBody,
 };
-use oxc_ast::match_expression;
+use oxc_ast::{
+    match_assignment_target_pattern, match_expression, match_member_expression,
+    match_simple_assignment_target,
+};
 use oxc_span::{GetSpan as _, Span};
 use rustc_hash::{FxBuildHasher, FxHashMap};
 use ryo_language::Flag;
@@ -542,6 +546,9 @@ pub(super) fn push_expr_children<'a>(
         }
         Expression::AssignmentExpression(assign) => {
             checker.stack.push(VisitTask::Expr(&assign.right, strict));
+            checker
+                .stack
+                .push(VisitTask::AssignTarget(&assign.left, strict));
         }
         Expression::SequenceExpression(seq) => {
             checker.stack.extend(
@@ -588,5 +595,169 @@ pub(super) fn push_expr_children<'a>(
         | Expression::ImportMeta(_)
         | Expression::NewTarget(_)
         | Expression::V8IntrinsicExpression(_) => {}
+    }
+}
+
+/// Push nested default expressions and computed property keys inside a `BindingPattern`.
+pub(super) fn push_binding_pattern_children<'a>(
+    checker: &mut EarlySyntaxChecker<'a, '_>,
+    pat: &'a BindingPattern<'a>,
+) {
+    let strict = checker.strict;
+    match pat {
+        BindingPattern::BindingIdentifier(_) => {}
+        BindingPattern::AssignmentPattern(assign) => {
+            checker.stack.push(VisitTask::Expr(&assign.right, strict));
+            checker
+                .stack
+                .push(VisitTask::BindingPat(&assign.left, strict));
+        }
+        BindingPattern::ObjectPattern(obj) => {
+            if let Some(rest) = &obj.rest {
+                checker
+                    .stack
+                    .push(VisitTask::BindingPat(&rest.argument, strict));
+            }
+            for prop in obj.properties.iter().rev() {
+                checker
+                    .stack
+                    .push(VisitTask::BindingPat(&prop.value, strict));
+                if prop.computed
+                    && let Some(key_expr) = prop.key.as_expression()
+                {
+                    checker.stack.push(VisitTask::Expr(key_expr, strict));
+                }
+            }
+        }
+        BindingPattern::ArrayPattern(arr) => {
+            if let Some(rest) = &arr.rest {
+                checker
+                    .stack
+                    .push(VisitTask::BindingPat(&rest.argument, strict));
+            }
+            checker.stack.extend(
+                arr.elements
+                    .iter()
+                    .rev()
+                    .flatten()
+                    .map(|elem| VisitTask::BindingPat(elem, strict)),
+            );
+        }
+    }
+}
+
+/// Push child expressions from a `MemberExpression` inside an assignment target.
+fn push_member_target<'a>(checker: &mut EarlySyntaxChecker<'a, '_>, mem: &'a MemberExpression<'a>) {
+    let strict = checker.strict;
+    match mem {
+        MemberExpression::ComputedMemberExpression(comp) => {
+            checker
+                .stack
+                .push(VisitTask::Expr(&comp.expression, strict));
+            checker.stack.push(VisitTask::Expr(&comp.object, strict));
+        }
+        MemberExpression::StaticMemberExpression(stat) => {
+            checker.stack.push(VisitTask::Expr(&stat.object, strict));
+        }
+        MemberExpression::PrivateFieldExpression(priv_mem) => {
+            checker
+                .stack
+                .push(VisitTask::Expr(&priv_mem.object, strict));
+        }
+    }
+}
+
+/// Push child tasks from an `AssignmentTargetMaybeDefault`.
+fn push_target_maybe_default<'a>(
+    checker: &mut EarlySyntaxChecker<'a, '_>,
+    target: &'a AssignmentTargetMaybeDefault<'a>,
+) {
+    let strict = checker.strict;
+    if let AssignmentTargetMaybeDefault::AssignmentTargetWithDefault(with_def) = target {
+        checker.stack.push(VisitTask::Expr(&with_def.init, strict));
+        checker
+            .stack
+            .push(VisitTask::AssignTarget(&with_def.binding, strict));
+    } else if let Some(inner) = target.as_assignment_target() {
+        checker.stack.push(VisitTask::AssignTarget(inner, strict));
+    } else {
+        // Exhausted `AssignmentTargetMaybeDefault` variants.
+    }
+}
+
+/// Push nested default initializers, computed keys, and member expressions in an `AssignmentTarget`.
+pub(super) fn push_assignment_target_children<'a>(
+    checker: &mut EarlySyntaxChecker<'a, '_>,
+    target: &'a AssignmentTarget<'a>,
+) {
+    let strict = checker.strict;
+    match target {
+        match_simple_assignment_target!(AssignmentTarget) => {
+            let simple = target.to_simple_assignment_target();
+            match simple {
+                SimpleAssignmentTarget::AssignmentTargetIdentifier(_) => {}
+                SimpleAssignmentTarget::TSAsExpression(cast) => {
+                    checker
+                        .stack
+                        .push(VisitTask::Expr(&cast.expression, strict));
+                }
+                SimpleAssignmentTarget::TSSatisfiesExpression(cast) => {
+                    checker
+                        .stack
+                        .push(VisitTask::Expr(&cast.expression, strict));
+                }
+                SimpleAssignmentTarget::TSNonNullExpression(non_null) => {
+                    checker
+                        .stack
+                        .push(VisitTask::Expr(&non_null.expression, strict));
+                }
+                SimpleAssignmentTarget::TSTypeAssertion(cast) => {
+                    checker
+                        .stack
+                        .push(VisitTask::Expr(&cast.expression, strict));
+                }
+                match_member_expression!(SimpleAssignmentTarget) => {
+                    push_member_target(checker, simple.to_member_expression());
+                }
+            }
+        }
+        match_assignment_target_pattern!(AssignmentTarget) => {
+            match target.to_assignment_target_pattern() {
+                AssignmentTargetPattern::ArrayAssignmentTarget(arr) => {
+                    if let Some(rest) = &arr.rest {
+                        checker
+                            .stack
+                            .push(VisitTask::AssignTarget(&rest.target, strict));
+                    }
+                    for elem in arr.elements.iter().rev().flatten() {
+                        push_target_maybe_default(checker, elem);
+                    }
+                }
+                AssignmentTargetPattern::ObjectAssignmentTarget(obj) => {
+                    if let Some(rest) = &obj.rest {
+                        checker
+                            .stack
+                            .push(VisitTask::AssignTarget(&rest.target, strict));
+                    }
+                    for prop in obj.properties.iter().rev() {
+                        match prop {
+                            AssignmentTargetProperty::AssignmentTargetPropertyIdentifier(item) => {
+                                if let Some(init) = &item.init {
+                                    checker.stack.push(VisitTask::Expr(init, strict));
+                                }
+                            }
+                            AssignmentTargetProperty::AssignmentTargetPropertyProperty(item) => {
+                                push_target_maybe_default(checker, &item.binding);
+                                if item.computed
+                                    && let Some(key_expr) = item.name.as_expression()
+                                {
+                                    checker.stack.push(VisitTask::Expr(key_expr, strict));
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
     }
 }

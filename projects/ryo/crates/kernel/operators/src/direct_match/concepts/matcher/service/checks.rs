@@ -14,7 +14,9 @@ use crate::direct_match::concepts::vm_ir::schema::{
     AncScope, CapturePattern, CompiledFactTest, LineExact, OpSpellingFilter, SlotTarget,
 };
 use crate::direct_match::concepts::vm_ir::search::MatchedByteGroup;
-use crate::direct_match::schema::internal::{AncKindsRef, DirectBoundNode};
+use crate::direct_match::schema::internal::{
+    AncCountQuery, AncKindsRef, DirectBoundNode, SlotAncCount,
+};
 use crate::direct_match::schema::{BoundSlot, MatcherTiming, NodeIdentity};
 use instrumentation::Instruments as _;
 use ryo_language::connection::errors::WalkError;
@@ -407,24 +409,25 @@ where
     local_join::check_join(session, run, cand, join_test)
 }
 
-/// Snapshot the ancestor kind stack for a bound capture slot into `anc_pool`.
-#[inline(never)]
-pub(super) fn capture_anc_kinds<Owner, T>(
-    session: &mut MatcherSessionService<'_, Owner, T>,
-    step: &NodeStep<'_, T::Node>,
-    cand: Cand<T::Node>,
-) -> AncKindsRef
+/// Count enclosing ancestors matching sorted `kinds` for `cand` without heap allocation.
+fn count_matching_ancestors<Node>(
+    step: &NodeStep<'_, Node>,
+    cand: Cand<Node>,
+    kinds: &[KindBits],
+) -> u32
 where
-    Owner: MatcherServicePort,
-    T: SyntaxTreeServicePort,
+    Node: Copy + PartialEq,
 {
-    let mut kinds: Vec<KindBits> =
-        Vec::with_capacity(step.base_ancestors.len() + step.extra_ancestors.len() + 1);
+    let mut count = 0_u32;
     for frame in step.base_ancestors {
-        kinds.push(frame.kind);
+        if kinds.binary_search(&frame.kind).is_ok() {
+            count = count.saturating_add(1);
+        }
     }
     for frame in step.extra_ancestors.iter() {
-        kinds.push(frame.kind);
+        if kinds.binary_search(&frame.kind).is_ok() {
+            count = count.saturating_add(1);
+        }
     }
     if let Cand::Token { owner, .. } = cand {
         let last_node = step
@@ -432,15 +435,92 @@ where
             .last()
             .or_else(|| step.base_ancestors.last())
             .map(|frame| frame.node);
-        if last_node != Some(owner.node) {
-            kinds.push(owner.kind);
+        if last_node != Some(owner.node) && kinds.binary_search(&owner.kind).is_ok() {
+            count = count.saturating_add(1);
         }
     }
-    let Ok(idx) = u32::try_from(session.state.anc_pool.len()) else {
+    count
+}
+
+/// Record O(1) precomputed `ancestor_count` results for `slot` into the flat `anc_pool`.
+#[inline(never)]
+pub(super) fn capture_anc_kinds<Owner, T>(
+    session: &mut MatcherSessionService<'_, Owner, T>,
+    step: &NodeStep<'_, T::Node>,
+    cand: Cand<T::Node>,
+    slot: Count,
+    queries: &[AncCountQuery],
+) -> AncKindsRef
+where
+    Owner: MatcherServicePort,
+    T: SyntaxTreeServicePort,
+{
+    let start_usize = session.state.anc_pool.len();
+    let Ok(start) = u32::try_from(start_usize) else {
         return AncKindsRef::None;
     };
-    session.state.anc_pool.push(kinds.into_boxed_slice());
-    AncKindsRef::Pool(idx)
+    for (idx, query) in queries.iter().enumerate() {
+        if query.slot != slot {
+            continue;
+        }
+        let Ok(query_idx) = u16::try_from(idx) else {
+            break;
+        };
+        let count = count_matching_ancestors(step, cand, &query.kinds);
+        session.state.anc_pool.push(SlotAncCount {
+            slot,
+            query_idx,
+            count,
+        });
+    }
+    let added = session.state.anc_pool.len().saturating_sub(start_usize);
+    if session.state.anc_pool.len() > session.state.anc_pool_peak {
+        session.state.anc_pool_peak = session.state.anc_pool.len();
+    }
+    if added == 0 {
+        return AncKindsRef::None;
+    }
+    let Ok(len) = u16::try_from(added) else {
+        return AncKindsRef::None;
+    };
+    AncKindsRef::Range { start, len }
+}
+
+/// Collect precomputed O(1) `SlotAncCount` entries for active bound slots from the flat `anc_pool`.
+pub(super) fn collect_hit_anc_counts<Node>(
+    slots: &[BoundSlot<Node>],
+    anc_pool: &[SlotAncCount],
+) -> Vec<SlotAncCount> {
+    let mut out = Vec::new();
+    for bound in slots {
+        if let AncKindsRef::Range { start, len } = bound.anc_ref
+            && let Ok(lo) = usize::try_from(start)
+            && let Some(slice) = anc_pool.get(lo..lo + usize::from(len))
+        {
+            out.extend_from_slice(slice);
+        }
+    }
+    out
+}
+
+/// Return `Flag::Raised` when `queries` contains at least one `ancestor_count` query for `slot`.
+#[inline]
+pub(super) fn slot_needs_anc_count(queries: &[AncCountQuery], slot: Count) -> Flag {
+    if queries.iter().any(|query| query.slot == slot) {
+        Flag::Raised
+    } else {
+        Flag::Lowered
+    }
+}
+
+/// Return `Flag::Raised` when `slot` is bound inside `inner_slots`.
+#[inline]
+fn slot_bound_in_slice<Node>(inner_slots: &[BoundSlot<Node>], slot: Count) -> Flag {
+    if inner_slots.iter().any(|bound| bound.slot == slot) {
+        Flag::Raised
+    } else {
+        Flag::Lowered
+    }
 }
 
 /// Execute `VmOp::CapturePattern` for whole-span or regex capture-group bindings.
@@ -469,8 +549,10 @@ where
         }
         return dispatch::exec_ops(session, run, Count(pc.0 + 1));
     };
-    let anc_ref = if !run.anc_count_slots.is_empty() && run.anc_count_slots.contains(&slot_id) {
-        capture_anc_kinds(session, run.step, cand)
+    let anc_ref = if !run.anc_count_queries.is_empty()
+        && slot_needs_anc_count(run.anc_count_queries, slot_id) == Flag::Raised
+    {
+        capture_anc_kinds(session, run.step, cand, slot_id, run.anc_count_queries)
     } else {
         AncKindsRef::None
     };
@@ -581,6 +663,14 @@ where
     T: SyntaxTreeServicePort,
 {
     let started = session.stamp(run.step);
+    if let CollectKeysBase::Active(base) = session.state.collect_keys_base {
+        let inner = session.state.slots.get(base.0..).unwrap_or(&[]);
+        for col in &check.cols {
+            if slot_bound_in_slice(inner, col.slot) == Flag::Lowered {
+                return Ok(Flag::Raised);
+            }
+        }
+    }
     session.state.tuple_buf.clear();
     let mut defined = Flag::Raised;
     for col in &check.cols {

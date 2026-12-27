@@ -179,7 +179,7 @@ fn lower_clauses_to_vm(
         } else {
             ProvenEdges(0)
         };
-        let track_anc_all = if draft.clause.anc_count_slots.is_empty() {
+        let track_anc_all = if draft.clause.anc_count_queries.is_empty() {
             Flag::Lowered
         } else {
             Flag::Raised

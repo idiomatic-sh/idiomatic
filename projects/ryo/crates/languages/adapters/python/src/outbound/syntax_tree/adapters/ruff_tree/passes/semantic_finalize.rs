@@ -188,8 +188,14 @@ fn push_decl_symbol(
     let mut total_writes = 0_u32;
     for (pos, &bid) in decl_bids.iter().enumerate() {
         let binding = arena.binding(bid)?;
-        let reads = site_reads.get(bid.index()).map_or(0, |count| count.0);
-        let val_reads = site_value_reads.get(bid.index()).map_or(0, |count| count.0);
+        let reads = site_reads
+            .get(bid.index())
+            .ok_or(ArenaHandleError::InvalidBinding(bid))?
+            .0;
+        let val_reads = site_value_reads
+            .get(bid.index())
+            .ok_or(ArenaHandleError::InvalidBinding(bid))?
+            .0;
         total_reads = total_reads.saturating_add(reads);
         total_value_reads = total_value_reads.saturating_add(val_reads);
         if pos > 0 {
@@ -197,9 +203,10 @@ fn push_decl_symbol(
             total_writes = total_writes.saturating_add(1);
         }
         total_writes = total_writes.saturating_add(binding.extra_writes);
-        if let Some(slot) = targets.get_mut(bid.index()) {
-            *slot = BindingTarget::Symbol(sym_idx);
-        }
+        let slot = targets
+            .get_mut(bid.index())
+            .ok_or(ArenaHandleError::InvalidBinding(bid))?;
+        *slot = BindingTarget::Symbol(sym_idx);
     }
     let add_len = u32::try_from(additional_decls.len())
         .unwrap_or(u32::MAX)
@@ -235,9 +242,10 @@ fn push_deletion_symbol(
 ) -> Result<(), ArenaHandleError> {
     let sym_idx = SymbolIdx(u32::try_from(symbols.len()).unwrap_or(u32::MAX));
     let del = arena.binding(del_bid)?;
-    if let Some(slot) = targets.get_mut(del_bid.index()) {
-        *slot = BindingTarget::Symbol(sym_idx);
-    }
+    let slot = targets
+        .get_mut(del_bid.index())
+        .ok_or(ArenaHandleError::InvalidBinding(del_bid))?;
+    *slot = BindingTarget::Symbol(sym_idx);
     symbols.push(SymbolSummary {
         primary: semantic_types::span_of(del.range),
         primary_node: del.decl_node,
@@ -269,13 +277,17 @@ fn first_symbol_in_chain(
     arena: &SemanticArena<'_, '_>,
     head_bid: BindingId,
     targets: &[BindingTarget],
-) -> SymbolHit {
+) -> Result<SymbolHit, ArenaHandleError> {
     for bid in arena.shadowed_bindings(head_bid) {
-        if let Some(BindingTarget::Symbol(sym_idx)) = targets.get(bid.index()).copied() {
-            return SymbolHit::Found(sym_idx);
+        let target = targets
+            .get(bid.index())
+            .copied()
+            .ok_or(ArenaHandleError::InvalidBinding(bid))?;
+        if let BindingTarget::Symbol(sym_idx) = target {
+            return Ok(SymbolHit::Found(sym_idx));
         }
     }
-    SymbolHit::Absent
+    Ok(SymbolHit::Absent)
 }
 
 /// Populate `shadowed_node` on all symbols declared directly inside one scope `sid`.
@@ -286,20 +298,26 @@ fn populate_scope_shadowed_nodes(
     symbols: &mut [SymbolSummary],
 ) -> Result<(), ArenaHandleError> {
     for (name, head_bid) in arena.scope_bindings(sid) {
-        let SymbolHit::Found(sym_idx) = first_symbol_in_chain(arena, head_bid, targets) else {
+        let SymbolHit::Found(sym_idx) = first_symbol_in_chain(arena, head_bid, targets)? else {
             continue;
         };
         if let OptBinding::Some(outer_bid) =
             semantic_types::find_shadowed_enclosing(arena, sid, IdentSlice(name))?
-            && let Some(BindingTarget::Symbol(outer_sym)) = targets.get(outer_bid.index()).copied()
-            && outer_sym != sym_idx
-            && let Some(SemanticAnchor::Found(outer_node)) = symbols
-                .get(usize::try_from(outer_sym.0).unwrap_or(usize::MAX))
-                .map(|sym| sym.primary_node)
-            && let Some(inner_sym) =
-                symbols.get_mut(usize::try_from(sym_idx.0).unwrap_or(usize::MAX))
         {
-            inner_sym.shadowed_node = SemanticAnchor::Found(outer_node);
+            let outer_target = targets
+                .get(outer_bid.index())
+                .copied()
+                .ok_or(ArenaHandleError::InvalidBinding(outer_bid))?;
+            if let BindingTarget::Symbol(outer_sym) = outer_target
+                && outer_sym != sym_idx
+                && let Some(SemanticAnchor::Found(outer_node)) = symbols
+                    .get(usize::try_from(outer_sym.0).unwrap_or(usize::MAX))
+                    .map(|sym| sym.primary_node)
+                && let Some(inner_sym) =
+                    symbols.get_mut(usize::try_from(sym_idx.0).unwrap_or(usize::MAX))
+            {
+                inner_sym.shadowed_node = SemanticAnchor::Found(outer_node);
+            }
         }
     }
     Ok(())
@@ -320,6 +338,42 @@ fn populate_shadowed_nodes(
     Ok(())
 }
 
+/// Mark direct non-symbol bindings (external globals, implicit cells, deletions, exception unbinds)
+/// before resolving `global`/`nonlocal` proxies so proxy targets are order-independent.
+fn mark_direct_non_symbol_targets(arena: &SemanticArena<'_, '_>, targets: &mut [BindingTarget]) {
+    for (idx, binding) in arena.bindings.iter().enumerate() {
+        let Some(slot) = targets.get_mut(idx) else {
+            continue;
+        };
+        if !matches!(*slot, BindingTarget::Unresolved) {
+            continue;
+        }
+        match binding.kind {
+            ArenaBindingKind::Global(OptBinding::None) => *slot = BindingTarget::ExternalGlobal,
+            ArenaBindingKind::DunderClassCell => *slot = BindingTarget::ImplicitBuiltin,
+            ArenaBindingKind::Deletion | ArenaBindingKind::UnboundException(_) => {
+                *slot = BindingTarget::DeletedUnbound;
+            }
+            ArenaBindingKind::Global(OptBinding::Some(_))
+            | ArenaBindingKind::Nonlocal(_)
+            | ArenaBindingKind::Annotation
+            | ArenaBindingKind::Argument
+            | ArenaBindingKind::NamedExprAssignment
+            | ArenaBindingKind::Assignment
+            | ArenaBindingKind::TypeParam
+            | ArenaBindingKind::LoopVar
+            | ArenaBindingKind::WithItemVar
+            | ArenaBindingKind::ClassDefinition
+            | ArenaBindingKind::FunctionDefinition
+            | ArenaBindingKind::FutureImport
+            | ArenaBindingKind::Import
+            | ArenaBindingKind::FromImport
+            | ArenaBindingKind::SubmoduleImport
+            | ArenaBindingKind::BoundException => {}
+        }
+    }
+}
+
 /// Resolve `global`/`nonlocal` proxy bindings and propagate their read/write counts to target symbols.
 fn resolve_shadowed_and_proxies(
     arena: &SemanticArena<'_, '_>,
@@ -330,9 +384,10 @@ fn resolve_shadowed_and_proxies(
     symbols: &mut [SymbolSummary],
 ) -> Result<(), ArenaHandleError> {
     populate_shadowed_nodes(arena, targets, symbols)?;
+    mark_direct_non_symbol_targets(arena, targets);
 
     for (idx, binding) in arena.bindings.iter().enumerate() {
-        if !matches!(targets.get(idx).copied(), Some(BindingTarget::None)) {
+        if !matches!(targets.get(idx).copied(), Some(BindingTarget::Unresolved)) {
             continue;
         }
         match binding.kind {
@@ -341,21 +396,15 @@ fn resolve_shadowed_and_proxies(
                 let resolved = targets
                     .get(target.index())
                     .copied()
-                    .unwrap_or(BindingTarget::None);
+                    .ok_or(ArenaHandleError::InvalidBinding(target))?;
                 if let Some(slot) = targets.get_mut(idx) {
                     *slot = resolved;
                 }
             }
-            ArenaBindingKind::Global(OptBinding::None) => {
-                if let Some(slot) = targets.get_mut(idx) {
-                    *slot = BindingTarget::ExternalGlobal;
-                }
-            }
-            ArenaBindingKind::DunderClassCell => {
-                if let Some(slot) = targets.get_mut(idx) {
-                    *slot = BindingTarget::ImplicitBuiltin;
-                }
-            }
+            ArenaBindingKind::Global(OptBinding::None)
+            | ArenaBindingKind::DunderClassCell
+            | ArenaBindingKind::Deletion
+            | ArenaBindingKind::UnboundException(_) => {}
             ArenaBindingKind::Annotation
             | ArenaBindingKind::Argument
             | ArenaBindingKind::NamedExprAssignment
@@ -369,15 +418,13 @@ fn resolve_shadowed_and_proxies(
             | ArenaBindingKind::Import
             | ArenaBindingKind::FromImport
             | ArenaBindingKind::SubmoduleImport
-            | ArenaBindingKind::BoundException
-            | ArenaBindingKind::Deletion
-            | ArenaBindingKind::UnboundException(_) => {
+            | ArenaBindingKind::BoundException => {
                 let bidx = BindingIdx(u32::try_from(idx).unwrap_or(u32::MAX));
                 if let Some(&target) = directive_targets.get(&bidx) {
                     let target_slot = targets
                         .get(target.index())
                         .copied()
-                        .unwrap_or(BindingTarget::None);
+                        .ok_or(ArenaHandleError::InvalidBinding(target))?;
                     if let Some(slot) = targets.get_mut(idx) {
                         *slot = target_slot;
                     }
@@ -399,11 +446,17 @@ fn resolve_shadowed_and_proxies(
     for (idx, binding) in arena.bindings.iter().enumerate() {
         if binding.extra_writes > 0 {
             let bidx = BindingIdx(u32::try_from(idx).unwrap_or(u32::MAX));
-            if let Some(&target) = directive_targets.get(&bidx)
-                && let Some(BindingTarget::Symbol(symbol)) = targets.get(target.index()).copied()
-                && let Some(sym) = symbols.get_mut(usize::try_from(symbol.0).unwrap_or(usize::MAX))
-            {
-                sym.writes.0 = sym.writes.0.saturating_add(binding.extra_writes);
+            if let Some(&target) = directive_targets.get(&bidx) {
+                let target_slot = targets
+                    .get(target.index())
+                    .copied()
+                    .ok_or(ArenaHandleError::InvalidBinding(target))?;
+                if let BindingTarget::Symbol(symbol) = target_slot
+                    && let Some(sym) =
+                        symbols.get_mut(usize::try_from(symbol.0).unwrap_or(usize::MAX))
+                {
+                    sym.writes.0 = sym.writes.0.saturating_add(binding.extra_writes);
+                }
             }
         }
     }
@@ -458,7 +511,7 @@ pub(super) fn finalize_into(
     mut scratch: FinalizeScratch<'_>,
     out: &mut FinalizeOut<'_>,
 ) -> Result<(), ArenaHandleError> {
-    semantic_types::compute_scope_depths(arena, out.scope_depths);
+    semantic_types::compute_scope_depths(arena, out.scope_depths)?;
     finalize_scope_regions(out.scope_regions, scratch.region_stack);
 
     let binding_count = arena.bindings.len();
@@ -473,22 +526,33 @@ pub(super) fn finalize_into(
         out.site_value_reads.push(AccessCount(binding.value_reads));
         out.binding_nodes.push(binding.decl_node);
     }
-    for BranchAlias { older, newer } in branch_aliases.iter().rev() {
-        let add_all = out.site_reads.get(newer.index()).map_or(0, |count| count.0);
-        if let Some(older_slot) = out.site_reads.get_mut(older.index()) {
-            older_slot.0 = older_slot.0.saturating_add(add_all);
-        }
+    for &BranchAlias { older, newer } in branch_aliases.iter().rev() {
+        let add_all = out
+            .site_reads
+            .get(newer.index())
+            .ok_or(ArenaHandleError::InvalidBinding(newer))?
+            .0;
+        let older_all = out
+            .site_reads
+            .get_mut(older.index())
+            .ok_or(ArenaHandleError::InvalidBinding(older))?;
+        older_all.0 = older_all.0.saturating_add(add_all);
         let add_val = out
             .site_value_reads
             .get(newer.index())
-            .map_or(0, |count| count.0);
-        if let Some(older_slot) = out.site_value_reads.get_mut(older.index()) {
-            older_slot.0 = older_slot.0.saturating_add(add_val);
-        }
+            .ok_or(ArenaHandleError::InvalidBinding(newer))?
+            .0;
+        let older_val = out
+            .site_value_reads
+            .get_mut(older.index())
+            .ok_or(ArenaHandleError::InvalidBinding(older))?;
+        older_val.0 = older_val.0.saturating_add(add_val);
     }
 
     scratch.targets.clear();
-    scratch.targets.resize(binding_count, BindingTarget::None);
+    scratch
+        .targets
+        .resize(binding_count, BindingTarget::Unresolved);
     out.symbols.clear();
     out.additional_decls.clear();
     for scope_idx in 0..arena.scopes.len() {
@@ -535,12 +599,14 @@ fn resolve_recorded_occ(
             } else {
                 arena.binding(bid)?.qual_prefix
             };
-            let raw_bid = u32::try_from(bid.index()).unwrap_or(NO_BINDING_IDX);
-            match targets
+            let Ok(raw_bid) = u32::try_from(bid.index()) else {
+                return Err(ArenaHandleError::InvalidBinding(bid));
+            };
+            let target = targets
                 .get(bid.index())
                 .copied()
-                .unwrap_or(BindingTarget::None)
-            {
+                .ok_or(ArenaHandleError::InvalidBinding(bid))?;
+            match target {
                 BindingTarget::Symbol(symbol) => FinalOcc {
                     symbol: symbol.0,
                     bid: raw_bid,
@@ -565,7 +631,7 @@ fn resolve_recorded_occ(
                     access: rec.access,
                     use_site_reads: Flag::Lowered,
                 },
-                BindingTarget::None => FinalOcc {
+                BindingTarget::DeletedUnbound => FinalOcc {
                     symbol: 0,
                     bid: NO_BINDING_IDX,
                     qual_prefix,
@@ -573,6 +639,9 @@ fn resolve_recorded_occ(
                     access: rec.access,
                     use_site_reads: Flag::Lowered,
                 },
+                BindingTarget::Unresolved => {
+                    return Err(ArenaHandleError::UnresolvedBinding(bid));
+                }
             }
         }
         OccResolution::Builtin => FinalOcc {

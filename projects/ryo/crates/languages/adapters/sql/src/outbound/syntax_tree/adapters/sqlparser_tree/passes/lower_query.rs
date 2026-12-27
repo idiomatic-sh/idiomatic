@@ -1,72 +1,50 @@
-//! Query, CTE, SELECT, GROUP BY, HAVING, ORDER BY, and LIMIT AST lowering.
+//! Iterative Query, CTE, `SetExpr`, `SELECT`, and `SelectItem` AST lowering steps.
 
 use super::super::constants::{
-    KW_AS, KW_HAVING, SET_EXCEPT, SET_EXCEPT_ALL, SET_EXCEPT_DISTINCT, SET_INTERSECT,
-    SET_INTERSECT_ALL, SET_INTERSECT_DISTINCT, SET_UNION, SET_UNION_ALL, SET_UNION_DISTINCT,
-    STAR_TEXT,
+    KW_AS, SET_EXCEPT, SET_EXCEPT_ALL, SET_EXCEPT_DISTINCT, SET_INTERSECT, SET_INTERSECT_ALL,
+    SET_INTERSECT_DISTINCT, SET_UNION, SET_UNION_ALL, SET_UNION_DISTINCT, STAR_TEXT,
 };
-use super::super::types::{DecodedRange, NodeLink, SpanLookup, SqlLabel, SqlNode, SqlSlice};
-use super::builder::{LowerCtx, QueryBridge};
-use super::{lower_expr, lower_from, lower_query_clauses};
+use super::super::types::{
+    DecodedRange, LowerError, NodeLink, SpanLookup, SqlLabel, SqlNode, SqlSlice,
+};
+use super::builder::LowerCtx;
+use super::lower_driver::{LowerDriver, LowerStep};
+use super::lower_expr::ExprStep;
+use super::lower_from::FromStep;
+use super::lower_query_clauses::ClauseStep;
 use crate::domain::fields::types::Role;
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::types::{self as syntax_types, Kind};
 use crate::domain::tokens::types::Token as SqlToken;
-use ryo_language::ByteSpan;
 use ryo_language::walk::concepts::syntax_tree::schema::NodeOperator;
+use ryo_language::{ByteSpan, Offset};
 use sqlparser::ast::{
-    Cte, Expr, OrderByExpr, Query, Select, SelectItem, SelectItemQualifiedWildcardKind, SetExpr,
-    SetOperator, SetQuantifier, Spanned as _, TableWithJoins, Values, With,
+    Cte, Fetch, GroupByExpr, Ident, Query, Select, SelectItem, SelectItemQualifiedWildcardKind,
+    SetExpr, SetOperator, SetQuantifier, Spanned as _, With,
 };
 
-/// Zero-sized bridge type wiring query lowering back into `lower_expr` and `lower_from`.
-pub(super) struct QueryLowerer;
-
-impl QueryBridge for QueryLowerer {
-    fn lower_query(ctx: &mut LowerCtx<'_>, query: &Query, role: Role) -> SqlNode {
-        build_query(ctx, query, role)
-    }
-
-    fn lower_order_by_list(ctx: &mut LowerCtx<'_>, exprs: &[OrderByExpr]) -> SqlNode {
-        lower_query_clauses::build_order_by_list::<Self>(ctx, exprs)
-    }
+/// Trailing alias metadata attached to a `SelectItem` after its operand expression is lowered.
+#[derive(Clone, Copy)]
+pub(super) enum SelectItemTail<'a> {
+    /// Unnamed projection expression with no alias.
+    None,
+    /// Single `AS alias` or bare `alias`.
+    Alias(&'a Ident),
+    /// Multi-alias projection expression.
+    Aliases(&'a [Ident]),
 }
 
-/// Lower a `FROM` clause bound to `QueryLowerer`.
-pub(super) fn lower_from_clause(ctx: &mut LowerCtx<'_>, tables: &[TableWithJoins]) -> SqlNode {
-    lower_from::lower_from::<QueryLowerer>(ctx, tables)
-}
-
-/// Lower a `TableWithJoins` node bound to `QueryLowerer`.
-pub(super) fn lower_table_with_joins(ctx: &mut LowerCtx<'_>, twj: &TableWithJoins) -> SqlNode {
-    lower_from::lower_table_with_joins::<QueryLowerer>(ctx, twj)
-}
-
-/// Lower a `WHERE <expr>` clause, anchoring its span on the preceding `WHERE` keyword.
-pub(super) fn lower_where_clause(ctx: &mut LowerCtx<'_>, expr: &Expr) -> SqlNode {
-    lower_query_clauses::lower_where_clause::<QueryLowerer>(ctx, expr)
-}
-
-/// Lower a SQL `Query` (including optional `WITH`, body, `ORDER BY`, `LIMIT`).
-pub(super) fn lower_query(ctx: &mut LowerCtx<'_>, query: &Query, role: Role) -> SqlNode {
-    build_query(ctx, query, role)
-}
-
-/// Pending work item for iterative `Query`, `With`, `Cte`, and `SetExpr` lowering.
-enum QueryStep<'a> {
+/// Pending work item for iterative `Query`, `With`, `Cte`, `SetExpr`, `Select`, and `SelectItem` lowering.
+#[derive(Clone, Copy)]
+pub(super) enum QueryStep<'a> {
     /// Lower a `Query` node under `role` and push its `SqlNode` onto `results`.
     EnterQuery(&'a Query, Role),
-    /// Pop a lowered child from `results`, union its span into `parent`, and attach it.
-    AttachChild {
-        /// Pre-allocated parent node receiving the lowered child.
-        parent: SqlNode,
-    },
-    /// Attach trailing `ORDER BY`, `LIMIT`, and `FETCH` clauses onto `node` and emit it.
-    FinishQuery {
+    /// Allocate and attach a trailing `FETCH` clause onto `parent`.
+    AttachFetch {
         /// Pre-allocated `Node::Query` record.
-        node: SqlNode,
-        /// Borrowed source `Query` for trailing clauses.
-        query: &'a Query,
+        parent: SqlNode,
+        /// Borrowed `Fetch` AST item.
+        fetch: &'a Fetch,
     },
     /// Lower a `WITH` clause and push its `SqlNode` onto `results`.
     EnterWith(&'a With),
@@ -77,8 +55,6 @@ enum QueryStep<'a> {
         /// Borrowed `Cte` AST item.
         cte: &'a Cte,
     },
-    /// Push a pre-allocated node onto `results` once all its children have been attached.
-    EmitNode(SqlNode),
     /// Lower a `SetExpr` subtree under `role` and push its `SqlNode` onto `results`.
     EnterSetExpr(&'a SetExpr, Role),
     /// Expand the top `results` node's span to wrap immediately surrounding parentheses.
@@ -92,41 +68,54 @@ enum QueryStep<'a> {
         /// Structural role of the resulting node.
         role: Role,
     },
+    /// Expand `select_node`'s span to cover a trailing projection comma when present.
+    FinishSelectProjection {
+        /// Pre-allocated `Node::Select` record whose current children are its projection items.
+        select_node: SqlNode,
+        /// Exclusive end offset of the leading `SELECT` keyword token.
+        sel_tok_end: Offset,
+    },
+    /// Lower one `SelectItem` in a `SELECT` projection list.
+    EnterSelectItem(&'a SelectItem),
+    /// Wrap a lowered projection operand expression into `Node::SelectItem` with optional aliases.
+    FinishSelectItem(SelectItemTail<'a>),
 }
 
-/// Core iterative implementation lowering a SQL `Query` into a `Node::Query` subtree.
-fn build_query(ctx: &mut LowerCtx<'_>, root_query: &Query, root_role: Role) -> SqlNode {
-    let mut stack = vec![QueryStep::EnterQuery(root_query, root_role)];
-    let mut results: Vec<SqlNode> = Vec::new();
-    while let Some(step) = stack.pop() {
-        match step {
-            QueryStep::EnterQuery(query, role) => enter_query(ctx, &mut stack, query, role),
-            QueryStep::AttachChild { parent } => attach_and_union(ctx, parent, &mut results),
-            QueryStep::FinishQuery { node, query } => {
-                finish_query_clauses(ctx, node, query);
-                results.push(node);
-            }
-            QueryStep::EnterWith(with) => enter_with(ctx, &mut stack, with),
-            QueryStep::EnterCte { with_node, cte } => enter_cte(ctx, &mut stack, with_node, cte),
-            QueryStep::EmitNode(node) => results.push(node),
-            QueryStep::EnterSetExpr(expr, role) => {
-                enter_set_expr(ctx, &mut stack, &mut results, expr, role);
-            }
-            QueryStep::WrapParens => wrap_top_parens(ctx, &mut results),
-            QueryStep::CombineSetOp {
-                op,
-                quantifier,
-                role,
-            } => combine_set_op(ctx, &mut results, op, quantifier, role),
-        }
+/// Execute one iterative query-lowering step on `driver`.
+///
+/// # Errors
+/// Returns [`LowerError`] on any value-stack underflow.
+pub(super) fn step_query<'a>(
+    ctx: &mut LowerCtx<'_>,
+    driver: &mut LowerDriver<'a>,
+    step: QueryStep<'a>,
+) -> Result<(), LowerError> {
+    match step {
+        QueryStep::EnterQuery(query, role) => enter_query(ctx, driver, query, role),
+        QueryStep::AttachFetch { parent, fetch } => attach_fetch(ctx, parent, fetch),
+        QueryStep::EnterWith(with) => enter_with(ctx, driver, with),
+        QueryStep::EnterCte { with_node, cte } => enter_cte(ctx, driver, with_node, cte),
+        QueryStep::EnterSetExpr(expr, role) => enter_set_expr(ctx, driver, expr, role),
+        QueryStep::WrapParens => wrap_top_parens(ctx, driver)?,
+        QueryStep::CombineSetOp {
+            op,
+            quantifier,
+            role,
+        } => combine_set_op(ctx, driver, op, quantifier, role)?,
+        QueryStep::FinishSelectProjection {
+            select_node,
+            sel_tok_end,
+        } => finish_select_projection(ctx, select_node, sel_tok_end),
+        QueryStep::EnterSelectItem(item) => enter_select_item(ctx, driver, item),
+        QueryStep::FinishSelectItem(tail) => finish_select_item(ctx, driver, tail)?,
     }
-    results.pop().unwrap_or(SqlNode(0_u32))
+    Ok(())
 }
 
-/// Allocate `Node::Query` and push its `WITH`, body, and trailing-clause steps onto `stack`.
+/// Allocate `Node::Query` and push its `WITH`, body, `ORDER BY`, and `LIMIT`/`FETCH` steps onto `driver`.
 fn enter_query<'a>(
     ctx: &mut LowerCtx<'_>,
-    stack: &mut Vec<QueryStep<'a>>,
+    driver: &mut LowerDriver<'a>,
     query: &'a Query,
     role: Role,
 ) {
@@ -139,59 +128,51 @@ fn enter_query<'a>(
         DecodedRange::Absent,
         DecodedRange::Absent,
     );
-    stack.push(QueryStep::FinishQuery { node, query });
-    stack.push(QueryStep::AttachChild { parent: node });
-    stack.push(QueryStep::EnterSetExpr(&query.body, Role::Body));
-    if let Some(with) = query.with.as_ref() {
-        stack.push(QueryStep::AttachChild { parent: node });
-        stack.push(QueryStep::EnterWith(with));
-    }
-}
-
-/// Pop one lowered child from `results`, union its span into `parent`, and attach it.
-fn attach_and_union(ctx: &mut LowerCtx<'_>, parent: SqlNode, results: &mut Vec<SqlNode>) {
-    let Some(child) = results.pop() else {
-        return;
-    };
-    let span = LowerCtx::union_spans(ctx.node_span(parent), ctx.node_span(child));
-    ctx.set_span(parent, span);
-    ctx.attach_child(parent, child);
-}
-
-/// Lower trailing `ORDER BY`, `LIMIT`, and `FETCH` clauses onto `node`.
-fn finish_query_clauses(ctx: &mut LowerCtx<'_>, node: SqlNode, query: &Query) {
-    let mut span = ctx.node_span(node);
-    if let Some(order_by) = query.order_by.as_ref() {
-        let order_node = lower_query_clauses::lower_order_by::<QueryLowerer>(ctx, order_by);
-        span = LowerCtx::union_spans(span, ctx.node_span(order_node));
-        ctx.attach_child(node, order_node);
-    }
-
+    driver.push_step(LowerStep::EmitNode(node));
     if let Some(limit_clause) = query.limit_clause.as_ref() {
-        let limit_node = lower_query_clauses::lower_limit_clause::<QueryLowerer>(ctx, limit_clause);
-        span = LowerCtx::union_spans(span, ctx.node_span(limit_node));
-        ctx.attach_child(node, limit_node);
+        driver.push_step(LowerStep::AttachAndUnion { parent: node });
+        driver.push_step(LowerStep::Clause(ClauseStep::EnterLimit(limit_clause)));
     } else if let Some(fetch) = query.fetch.as_ref() {
-        let fetch_span = ctx.raw_span(fetch.span());
-        let limit_node = ctx.alloc_node(
-            Node::LimitClause,
-            Role::Limit,
-            fetch_span,
-            NodeOperator::Absent,
-            DecodedRange::Absent,
-            DecodedRange::Absent,
-        );
-        span = LowerCtx::union_spans(span, fetch_span);
-        ctx.attach_child(node, limit_node);
+        driver.push_step(LowerStep::Query(QueryStep::AttachFetch {
+            parent: node,
+            fetch,
+        }));
     } else {
         // Query has neither LIMIT nor FETCH clause.
     }
-
-    ctx.set_span(node, span);
+    if let Some(order_by) = query.order_by.as_ref() {
+        driver.push_step(LowerStep::AttachAndUnion { parent: node });
+        driver.push_step(LowerStep::Clause(ClauseStep::EnterOrderBy(order_by)));
+    }
+    driver.push_step(LowerStep::AttachAndUnion { parent: node });
+    driver.push_step(LowerStep::Query(QueryStep::EnterSetExpr(
+        &query.body,
+        Role::Body,
+    )));
+    if let Some(with) = query.with.as_ref() {
+        driver.push_step(LowerStep::AttachAndUnion { parent: node });
+        driver.push_step(LowerStep::Query(QueryStep::EnterWith(with)));
+    }
 }
 
-/// Allocate `Node::WithClause` and push its CTE items onto `stack`.
-fn enter_with<'a>(ctx: &mut LowerCtx<'_>, stack: &mut Vec<QueryStep<'a>>, with: &'a With) {
+/// Allocate and attach a `FETCH` clause leaf onto `parent`.
+fn attach_fetch(ctx: &mut LowerCtx<'_>, parent: SqlNode, fetch: &Fetch) {
+    let fetch_span = ctx.raw_span(fetch.span());
+    let limit_node = ctx.alloc_node(
+        Node::LimitClause,
+        Role::Limit,
+        fetch_span,
+        NodeOperator::Absent,
+        DecodedRange::Absent,
+        DecodedRange::Absent,
+    );
+    let span = LowerCtx::union_spans(ctx.node_span(parent), fetch_span);
+    ctx.set_span(parent, span);
+    ctx.attach_child(parent, limit_node);
+}
+
+/// Allocate `Node::WithClause` and push its CTE items onto `driver`.
+fn enter_with<'a>(ctx: &mut LowerCtx<'_>, driver: &mut LowerDriver<'a>, with: &'a With) {
     let span = LowerCtx::union_spans(
         ctx.raw_span(with.with_token.0.span),
         ctx.raw_span(with.span()),
@@ -204,16 +185,16 @@ fn enter_with<'a>(ctx: &mut LowerCtx<'_>, stack: &mut Vec<QueryStep<'a>>, with: 
         DecodedRange::Absent,
         DecodedRange::Absent,
     );
-    stack.push(QueryStep::EmitNode(with_node));
+    driver.push_step(LowerStep::EmitNode(with_node));
     for cte in with.cte_tables.iter().rev() {
-        stack.push(QueryStep::EnterCte { with_node, cte });
+        driver.push_step(LowerStep::Query(QueryStep::EnterCte { with_node, cte }));
     }
 }
 
 /// Allocate `Node::Cte` and schedule lowering of its query body and attachment to `with_node`.
 fn enter_cte<'a>(
     ctx: &mut LowerCtx<'_>,
-    stack: &mut Vec<QueryStep<'a>>,
+    driver: &mut LowerDriver<'a>,
     with_node: SqlNode,
     cte: &'a Cte,
 ) {
@@ -230,17 +211,19 @@ fn enter_cte<'a>(
         name,
         DecodedRange::Absent,
     );
-    stack.push(QueryStep::AttachChild { parent: with_node });
-    stack.push(QueryStep::EmitNode(cte_node));
-    stack.push(QueryStep::AttachChild { parent: cte_node });
-    stack.push(QueryStep::EnterQuery(&cte.query, Role::Body));
+    driver.push_step(LowerStep::AttachAndUnion { parent: with_node });
+    driver.push_step(LowerStep::EmitNode(cte_node));
+    driver.push_step(LowerStep::AttachAndUnion { parent: cte_node });
+    driver.push_step(LowerStep::Query(QueryStep::EnterQuery(
+        &cte.query,
+        Role::Body,
+    )));
 }
 
-/// Dispatch one `SetExpr` onto `stack` or lower leaf set expressions directly onto `results`.
+/// Dispatch one `SetExpr` onto `driver.stack` or push leaf set expressions directly onto `driver.results`.
 fn enter_set_expr<'a>(
     ctx: &mut LowerCtx<'_>,
-    stack: &mut Vec<QueryStep<'a>>,
-    results: &mut Vec<SqlNode>,
+    driver: &mut LowerDriver<'a>,
     expr: &'a SetExpr,
     role: Role,
 ) {
@@ -251,26 +234,49 @@ fn enter_set_expr<'a>(
             left,
             right,
         } => {
-            stack.push(QueryStep::CombineSetOp {
+            driver.push_step(LowerStep::Query(QueryStep::CombineSetOp {
                 op: *op,
                 quantifier: *set_quantifier,
                 role,
-            });
-            stack.push(QueryStep::EnterSetExpr(right, Role::Right));
-            stack.push(QueryStep::EnterSetExpr(left, Role::Left));
+            }));
+            driver.push_step(LowerStep::Query(QueryStep::EnterSetExpr(
+                right,
+                Role::Right,
+            )));
+            driver.push_step(LowerStep::Query(QueryStep::EnterSetExpr(left, Role::Left)));
         }
-        SetExpr::Select(select) => results.push(lower_select(ctx, select, role)),
+        SetExpr::Select(select) => enter_select(ctx, driver, select, role),
         SetExpr::Query(inner) => {
-            stack.push(QueryStep::WrapParens);
-            stack.push(QueryStep::EnterQuery(inner, role));
+            driver.push_step(LowerStep::Query(QueryStep::WrapParens));
+            driver.push_step(LowerStep::Query(QueryStep::EnterQuery(inner, role)));
         }
-        SetExpr::Values(values) => results.push(lower_values(ctx, values, role)),
+        SetExpr::Values(values) => {
+            let span = ctx.raw_span(values.span());
+            let node = ctx.alloc_node(
+                Node::Values,
+                role,
+                span,
+                NodeOperator::Absent,
+                DecodedRange::Absent,
+                DecodedRange::Absent,
+            );
+            driver.push_step(LowerStep::EmitNode(node));
+            for item in values
+                .rows
+                .iter()
+                .rev()
+                .flat_map(|row| row.content.iter().rev())
+            {
+                driver.push_step(LowerStep::AttachOnly { parent: node });
+                driver.push_step(LowerStep::Expr(ExprStep::EnterExpr(item, Role::None)));
+            }
+        }
         SetExpr::Insert(stmt)
         | SetExpr::Update(stmt)
         | SetExpr::Delete(stmt)
         | SetExpr::Merge(stmt) => {
             let span = ctx.raw_span(stmt.span());
-            results.push(ctx.alloc_node(
+            driver.push_node(ctx.alloc_node(
                 Node::OtherStmt,
                 role,
                 span,
@@ -293,7 +299,7 @@ fn enter_set_expr<'a>(
                 .map_or(DecodedRange::Absent, |ident| {
                     ctx.intern_text(SqlSlice(ident.value.as_str()))
                 });
-            results.push(ctx.alloc_node(
+            driver.push_node(ctx.alloc_node(
                 Node::TableRef,
                 role,
                 span,
@@ -306,29 +312,23 @@ fn enter_set_expr<'a>(
 }
 
 /// Expand the span of the top `results` node to include immediately surrounding parentheses.
-fn wrap_top_parens(ctx: &mut LowerCtx<'_>, results: &mut [SqlNode]) {
-    let Some(&node) = results.last() else {
-        return;
-    };
+fn wrap_top_parens(ctx: &mut LowerCtx<'_>, driver: &LowerDriver<'_>) -> Result<(), LowerError> {
+    let node = driver.top_node()?;
     let wrapped = ctx.wrap_parens(ctx.node_span(node));
     ctx.set_span(node, wrapped);
+    Ok(())
 }
 
 /// Combine the two lowered child nodes on `results` into a `Node::SetOperation`.
 fn combine_set_op(
     ctx: &mut LowerCtx<'_>,
-    results: &mut Vec<SqlNode>,
+    driver: &mut LowerDriver<'_>,
     op: SetOperator,
     quantifier: SetQuantifier,
     role: Role,
-) {
-    let Some(right_node) = results.pop() else {
-        return;
-    };
-    let Some(left_node) = results.pop() else {
-        results.push(right_node);
-        return;
-    };
+) -> Result<(), LowerError> {
+    let right_node = driver.pop_node()?;
+    let left_node = driver.pop_node()?;
     let span = LowerCtx::union_spans(ctx.node_span(left_node), ctx.node_span(right_node));
     let name = ctx.intern_label(set_operation_label(op, quantifier));
     let node = ctx.alloc_node(
@@ -341,25 +341,8 @@ fn combine_set_op(
     );
     ctx.attach_child(node, left_node);
     ctx.attach_child(node, right_node);
-    results.push(node);
-}
-
-/// Lower a `VALUES (...)` row list into a `Node::Values` production.
-fn lower_values(ctx: &mut LowerCtx<'_>, values: &Values, role: Role) -> SqlNode {
-    let span = ctx.raw_span(values.span());
-    let node = ctx.alloc_node(
-        Node::Values,
-        role,
-        span,
-        NodeOperator::Absent,
-        DecodedRange::Absent,
-        DecodedRange::Absent,
-    );
-    for item in values.rows.iter().flat_map(|row| row.content.iter()) {
-        let expr_node = lower_expr::lower_expr::<QueryLowerer>(ctx, item, Role::None);
-        ctx.attach_child(node, expr_node);
-    }
-    node
+    driver.push_node(node);
+    Ok(())
 }
 
 /// Canonical pure SQL set-operation label combining operator and quantifier.
@@ -395,10 +378,15 @@ const fn set_operation_label(op: SetOperator, quantifier: SetQuantifier) -> SqlL
     }
 }
 
-/// Lower a `SELECT` specification.
-fn lower_select(ctx: &mut LowerCtx<'_>, select: &Select, role: Role) -> SqlNode {
+/// Allocate `Node::Select` and push its projection, `FROM`, `WHERE`, `GROUP BY`, and `HAVING` steps.
+fn enter_select<'a>(
+    ctx: &mut LowerCtx<'_>,
+    driver: &mut LowerDriver<'a>,
+    select: &'a Select,
+    role: Role,
+) {
     let sel_tok = ctx.raw_span(select.select_token.0.span);
-    let mut span = LowerCtx::union_spans(sel_tok, ctx.raw_span(select.span()));
+    let span = LowerCtx::union_spans(sel_tok, ctx.raw_span(select.span()));
     let node = ctx.alloc_node(
         Node::Select,
         role,
@@ -408,108 +396,97 @@ fn lower_select(ctx: &mut LowerCtx<'_>, select: &Select, role: Role) -> SqlNode 
         DecodedRange::Absent,
     );
 
-    let mut last_item_end = sel_tok.end;
-    for item in &select.projection {
-        let item_node = lower_select_item(ctx, item);
-        let item_span = ctx.node_span(item_node);
-        last_item_end = last_item_end.max(item_span.end);
-        span = LowerCtx::union_spans(span, item_span);
-        ctx.attach_child(node, item_node);
-    }
-
-    let comma_kind = syntax_types::kind_bits(Kind::Token(SqlToken::Comma));
-    if let SpanLookup::Found(trailing_comma) = ctx.find_next_token(last_item_end, comma_kind) {
-        span = LowerCtx::union_spans(span, trailing_comma);
-    }
-
-    if !select.from.is_empty() {
-        let from_node = lower_from_clause(ctx, &select.from);
-        span = LowerCtx::union_spans(span, ctx.node_span(from_node));
-        ctx.attach_child(node, from_node);
-    }
-
-    if let Some(selection) = select.selection.as_ref() {
-        let where_node = lower_where_clause(ctx, selection);
-        span = LowerCtx::union_spans(span, ctx.node_span(where_node));
-        ctx.attach_child(node, where_node);
-    }
-
-    if let NodeLink::Node(group_node) =
-        lower_query_clauses::lower_group_by::<QueryLowerer>(ctx, &select.group_by)
-    {
-        span = LowerCtx::union_spans(span, ctx.node_span(group_node));
-        ctx.attach_child(node, group_node);
-    }
-
+    driver.push_step(LowerStep::EmitNode(node));
     if let Some(having) = select.having.as_ref() {
-        let cond = lower_expr::lower_expr::<QueryLowerer>(ctx, having, Role::Condition);
-        let cond_span = ctx.node_span(cond);
-        let having_span = match ctx.find_prev_keyword(cond_span.start, SqlLabel(KW_HAVING)) {
-            SpanLookup::Found(kw_span) => LowerCtx::union_spans(kw_span, cond_span),
-            SpanLookup::Absent => cond_span,
-        };
-        let having_node = ctx.alloc_node(
-            Node::HavingClause,
-            Role::Having,
-            having_span,
-            NodeOperator::Absent,
-            DecodedRange::Absent,
-            DecodedRange::Absent,
-        );
-        ctx.attach_child(having_node, cond);
-        span = LowerCtx::union_spans(span, having_span);
-        ctx.attach_child(node, having_node);
+        driver.push_step(LowerStep::AttachAndUnion { parent: node });
+        driver.push_step(LowerStep::Clause(ClauseStep::FinishHaving));
+        driver.push_step(LowerStep::Expr(ExprStep::EnterExpr(
+            having,
+            Role::Condition,
+        )));
     }
-
-    ctx.set_span(node, span);
-    node
+    let has_group_by = match &select.group_by {
+        GroupByExpr::All(_) => true,
+        GroupByExpr::Expressions(exprs, _) => !exprs.is_empty(),
+    };
+    if has_group_by {
+        driver.push_step(LowerStep::AttachAndUnion { parent: node });
+        driver.push_step(LowerStep::Clause(ClauseStep::EnterGroupBy(
+            &select.group_by,
+        )));
+    }
+    if let Some(selection) = select.selection.as_ref() {
+        driver.push_step(LowerStep::AttachAndUnion { parent: node });
+        driver.push_step(LowerStep::Clause(ClauseStep::FinishWhere));
+        driver.push_step(LowerStep::Expr(ExprStep::EnterExpr(
+            selection,
+            Role::Condition,
+        )));
+    }
+    if !select.from.is_empty() {
+        driver.push_step(LowerStep::AttachAndUnion { parent: node });
+        driver.push_step(LowerStep::From(FromStep::EnterFrom(&select.from)));
+    }
+    driver.push_step(LowerStep::Query(QueryStep::FinishSelectProjection {
+        select_node: node,
+        sel_tok_end: sel_tok.end,
+    }));
+    for item in select.projection.iter().rev() {
+        driver.push_step(LowerStep::AttachAndUnion { parent: node });
+        driver.push_step(LowerStep::Query(QueryStep::EnterSelectItem(item)));
+    }
 }
 
-/// Lower one `SelectItem` in a `SELECT` projection list.
-fn lower_select_item(ctx: &mut LowerCtx<'_>, item: &SelectItem) -> SqlNode {
+/// Union any trailing projection comma immediately following `select_node`'s projection items.
+fn finish_select_projection(ctx: &mut LowerCtx<'_>, select_node: SqlNode, sel_tok_end: Offset) {
+    let mut last_item_end = sel_tok_end;
+    let mut cursor = ctx
+        .storage
+        .nodes
+        .get(usize::try_from(select_node.0).unwrap_or(usize::MAX))
+        .map_or(NodeLink::None, |rec| rec.first_child);
+    while let NodeLink::Node(child) = cursor {
+        let Some(rec) = ctx
+            .storage
+            .nodes
+            .get(usize::try_from(child.0).unwrap_or(usize::MAX))
+        else {
+            break;
+        };
+        last_item_end = last_item_end.max(rec.span.end);
+        cursor = rec.next_sibling;
+    }
+    let comma_kind = syntax_types::kind_bits(Kind::Token(SqlToken::Comma));
+    if let SpanLookup::Found(trailing_comma) = ctx.find_next_token(last_item_end, comma_kind) {
+        let span = LowerCtx::union_spans(ctx.node_span(select_node), trailing_comma);
+        ctx.set_span(select_node, span);
+    }
+}
+
+/// Schedule lowering of one `SelectItem` onto `driver`.
+fn enter_select_item<'a>(
+    ctx: &mut LowerCtx<'_>,
+    driver: &mut LowerDriver<'a>,
+    item: &'a SelectItem,
+) {
     match item {
         SelectItem::UnnamedExpr(expr) => {
-            let expr_node = lower_expr::lower_expr::<QueryLowerer>(ctx, expr, Role::Operand);
-            wrap_select_item(ctx, expr_node, NodeLink::None)
+            driver.push_step(LowerStep::Query(QueryStep::FinishSelectItem(
+                SelectItemTail::None,
+            )));
+            driver.push_step(LowerStep::Expr(ExprStep::EnterExpr(expr, Role::Operand)));
         }
         SelectItem::ExprWithAlias { expr, alias } => {
-            let expr_node = lower_expr::lower_expr::<QueryLowerer>(ctx, expr, Role::Operand);
-            let alias_ident_span = ctx.raw_span(alias.span);
-            let alias_span = match ctx.find_prev_keyword(alias_ident_span.start, SqlLabel(KW_AS)) {
-                SpanLookup::Found(kw_span) => LowerCtx::union_spans(kw_span, alias_ident_span),
-                SpanLookup::Absent => alias_ident_span,
-            };
-            let alias_name = ctx.intern_text(SqlSlice(alias.value.as_str()));
-            let alias_node = ctx.alloc_node(
-                Node::ColumnAlias,
-                Role::Alias,
-                alias_span,
-                NodeOperator::Absent,
-                alias_name,
-                DecodedRange::Absent,
-            );
-            wrap_select_item(ctx, expr_node, NodeLink::Node(alias_node))
+            driver.push_step(LowerStep::Query(QueryStep::FinishSelectItem(
+                SelectItemTail::Alias(alias),
+            )));
+            driver.push_step(LowerStep::Expr(ExprStep::EnterExpr(expr, Role::Operand)));
         }
         SelectItem::ExprWithAliases { expr, aliases } => {
-            let expr_node = lower_expr::lower_expr::<QueryLowerer>(ctx, expr, Role::Operand);
-            let node = wrap_select_item(ctx, expr_node, NodeLink::None);
-            let mut span = ctx.node_span(node);
-            for alias in aliases {
-                let alias_span = ctx.raw_span(alias.span);
-                let alias_name = ctx.intern_text(SqlSlice(alias.value.as_str()));
-                let alias_node = ctx.alloc_node(
-                    Node::ColumnAlias,
-                    Role::Alias,
-                    alias_span,
-                    NodeOperator::Absent,
-                    alias_name,
-                    DecodedRange::Absent,
-                );
-                span = LowerCtx::union_spans(span, alias_span);
-                ctx.attach_child(node, alias_node);
-            }
-            ctx.set_span(node, span);
-            node
+            driver.push_step(LowerStep::Query(QueryStep::FinishSelectItem(
+                SelectItemTail::Aliases(aliases),
+            )));
+            driver.push_step(LowerStep::Expr(ExprStep::EnterExpr(expr, Role::Operand)));
         }
         SelectItem::QualifiedWildcard(kind, opts) => {
             let span = LowerCtx::union_spans(ctx.raw_span(kind.span()), ctx.raw_span(opts.span()));
@@ -528,7 +505,7 @@ fn lower_select_item(ctx: &mut LowerCtx<'_>, item: &SelectItem) -> SqlNode {
                 star,
                 qualified,
             );
-            wrap_select_item(ctx, wild, NodeLink::None)
+            driver.push_node(wrap_select_item(ctx, wild, NodeLink::None));
         }
         SelectItem::Wildcard(opts) => {
             let span = ctx.raw_span(opts.span());
@@ -541,9 +518,60 @@ fn lower_select_item(ctx: &mut LowerCtx<'_>, item: &SelectItem) -> SqlNode {
                 star,
                 DecodedRange::Absent,
             );
-            wrap_select_item(ctx, wild, NodeLink::None)
+            driver.push_node(wrap_select_item(ctx, wild, NodeLink::None));
         }
     }
+}
+
+/// Pop the lowered operand of a `SelectItem` and wrap it with its optional alias node(s).
+fn finish_select_item(
+    ctx: &mut LowerCtx<'_>,
+    driver: &mut LowerDriver<'_>,
+    tail: SelectItemTail<'_>,
+) -> Result<(), LowerError> {
+    let expr_node = driver.pop_node()?;
+    let node = match tail {
+        SelectItemTail::None => wrap_select_item(ctx, expr_node, NodeLink::None),
+        SelectItemTail::Alias(alias) => {
+            let alias_ident_span = ctx.raw_span(alias.span);
+            let alias_span = match ctx.find_prev_keyword(alias_ident_span.start, SqlLabel(KW_AS)) {
+                SpanLookup::Found(kw_span) => LowerCtx::union_spans(kw_span, alias_ident_span),
+                SpanLookup::Absent => alias_ident_span,
+            };
+            let alias_name = ctx.intern_text(SqlSlice(alias.value.as_str()));
+            let alias_node = ctx.alloc_node(
+                Node::ColumnAlias,
+                Role::Alias,
+                alias_span,
+                NodeOperator::Absent,
+                alias_name,
+                DecodedRange::Absent,
+            );
+            wrap_select_item(ctx, expr_node, NodeLink::Node(alias_node))
+        }
+        SelectItemTail::Aliases(aliases) => {
+            let item_node = wrap_select_item(ctx, expr_node, NodeLink::None);
+            let mut span = ctx.node_span(item_node);
+            for alias in aliases {
+                let alias_span = ctx.raw_span(alias.span);
+                let alias_name = ctx.intern_text(SqlSlice(alias.value.as_str()));
+                let alias_node = ctx.alloc_node(
+                    Node::ColumnAlias,
+                    Role::Alias,
+                    alias_span,
+                    NodeOperator::Absent,
+                    alias_name,
+                    DecodedRange::Absent,
+                );
+                span = LowerCtx::union_spans(span, alias_span);
+                ctx.attach_child(item_node, alias_node);
+            }
+            ctx.set_span(item_node, span);
+            item_node
+        }
+    };
+    driver.push_node(node);
+    Ok(())
 }
 
 /// Allocate a `SelectItem` wrapper around `operand` and an optional `alias`.

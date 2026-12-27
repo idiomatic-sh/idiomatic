@@ -2,7 +2,7 @@
 name = "flags_empty_where_clause"
 files = { "M.hs" = "module M where\nf x = x\n  where\n" }
 expected = [
-    { rule = "redundant-where", file = "M.hs", start = 25, end = 30 },
+  { rule = "redundant-where", file = "M.hs", start = 25, end = 30 },
 ]
 
 [[cases]]

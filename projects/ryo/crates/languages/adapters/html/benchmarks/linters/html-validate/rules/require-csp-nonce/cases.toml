@@ -22,4 +22,3 @@ expected = []
 
 [cases.files]
 "index.html" = "<!DOCTYPE html><html lang=\"en\"><head><title>T</title><style nonce=\"abc\">p{}</style><script nonce=\"abc\">1</script><script src=\"/app.js\"></script></head><body></body></html>"
-

@@ -2,7 +2,7 @@
 name = "flags_camel_and_snake_case_paths"
 files = { "api.json" = "{\"openapi\":\"3.0.3\",\"info\":{\"title\":\"T\",\"version\":\"1.0\",\"description\":\"D\"},\"paths\":{\"/petStore/my_pets\":{\"get\":{\"responses\":{\"200\":{\"description\":\"ok\"}}}}}}" }
 expected = [
-    { rule = "paths-kebab-case", file = "api.json", start = 83, end = 102 },
+  { rule = "paths-kebab-case", file = "api.json", start = 83, end = 102 },
 ]
 
 [[cases]]

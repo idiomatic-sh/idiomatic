@@ -2,8 +2,8 @@
 name = "flags_spaced_em_and_en_dashes"
 files = { "doc.md" = "Use dashes — like this – carefully.\n" }
 expected = [
-    { rule = "Google.EmDash", file = "doc.md", line = 1 },
-    { rule = "Google.EmDash", file = "doc.md", line = 1 },
+  { rule = "Google.EmDash", file = "doc.md", line = 1 },
+  { rule = "Google.EmDash", file = "doc.md", line = 1 },
 ]
 
 [[cases]]

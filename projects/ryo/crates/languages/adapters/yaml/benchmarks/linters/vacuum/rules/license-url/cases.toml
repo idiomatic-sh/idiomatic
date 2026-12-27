@@ -2,7 +2,7 @@
 name = "flags_license_missing_url_and_identifier"
 files = { "api.yaml" = "openapi: 3.0.3\ninfo:\n  title: T\n  version: \"1.0\"\n  license:\n    name: MIT\npaths: {}\n" }
 expected = [
-    { rule = "license-url", file = "api.yaml", start = 51, end = 58 },
+  { rule = "license-url", file = "api.yaml", start = 51, end = 58 },
 ]
 
 [[cases]]

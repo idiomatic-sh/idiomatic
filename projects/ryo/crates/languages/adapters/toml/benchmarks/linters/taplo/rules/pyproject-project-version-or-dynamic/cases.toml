@@ -2,7 +2,7 @@
 name = "flags_project_without_version_or_dynamic"
 files = { "pyproject.toml" = "[project]\nname = \"demo\"\n" }
 expected = [
-    { rule = "pyproject-project-version-or-dynamic", file = "pyproject.toml", start = 1, end = 8 },
+  { rule = "pyproject-project-version-or-dynamic", file = "pyproject.toml", start = 1, end = 8 },
 ]
 
 [[cases]]

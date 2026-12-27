@@ -469,7 +469,7 @@ where
     Ok(FactRow {
         bindings: next_bindings,
         facts: next_facts,
-        anc_kinds: row.anc_kinds.clone(),
+        anc_counts: row.anc_counts.clone(),
     })
 }
 
@@ -529,7 +529,7 @@ where
     FactRow {
         bindings: next_bindings,
         facts: next_facts,
-        anc_kinds: row.anc_kinds.clone(),
+        anc_counts: row.anc_counts.clone(),
     }
 }
 

@@ -2,8 +2,8 @@
 name = "flags_passive_voice"
 files = { "doc.md" = "The file is created and the request was sent.\n" }
 expected = [
-    { rule = "Google.Passive", file = "doc.md", line = 1 },
-    { rule = "Google.Passive", file = "doc.md", line = 1 },
+  { rule = "Google.Passive", file = "doc.md", line = 1 },
+  { rule = "Google.Passive", file = "doc.md", line = 1 },
 ]
 
 [[cases]]

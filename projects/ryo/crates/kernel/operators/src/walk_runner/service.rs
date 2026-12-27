@@ -24,6 +24,37 @@ use ryo_language::walk::concepts::tree_consumer::interface::{
 };
 use ryo_language::{ByteSpan, Count, Flag, KindBits, Offset};
 
+/// Distinct non-nested profiling points owned by `walk_runner`.
+#[derive(Clone, Copy)]
+enum WalkRunnerPoint {
+    /// Whole-file pre-screening before syntax tree opening.
+    ScreenFile,
+    /// Recording a parser syntax diagnostic span.
+    SyntaxDiagnostic,
+    /// Running a live tree walk via `WalkRunnerWalkReader`.
+    WalkReader,
+    /// Running a live tree walk directly via `WalkRunnerTreeReader`.
+    TreeReader,
+}
+
+impl WalkRunnerPoint {
+    /// Stable static point label for this walk runner profiling point.
+    const fn label(self) -> &'static str {
+        match self {
+            Self::ScreenFile => "walk_runner.screen_file",
+            Self::SyntaxDiagnostic => "walk_runner.syntax_diagnostic",
+            Self::WalkReader => "walk_runner.walk_reader",
+            Self::TreeReader => "walk_runner.tree_reader",
+        }
+    }
+}
+
+impl From<WalkRunnerPoint> for PointName {
+    fn from(point: WalkRunnerPoint) -> Self {
+        PointName::from(point.label())
+    }
+}
+
 /// Per-worker walk runner composing pass execution, matcher, trie dispatch, evaluator, and metrics.
 pub(super) struct WalkRunnerService<P, M, Td, E, I> {
     /// Preorder walk pass executor and screener coordinator.
@@ -89,7 +120,7 @@ where
         src: SourceBytes<'_>,
     ) -> Flag {
         self.instruments
-            .measure(PointName::from(module_path!()), || {
+            .measure(PointName::from(WalkRunnerPoint::ScreenFile), || {
                 self.pass.screen_file(program, file, src)
             })
     }
@@ -128,14 +159,15 @@ impl<
     I: Instruments,
 > TreeConsumerServicePort for WalkRunnerReader<'_, WalkRunnerService<P, M, Td, E, I>>
 {
-    fn finish_unreported(&mut self) {
-        self.owner
-            .instruments
-            .measure_leaf(PointName::from(module_path!()), || {});
-    }
+    fn finish_unreported(&mut self) {}
 
     fn syntax_diagnostic(&mut self, span: ByteSpan) {
-        self.input.diagnostics.push(span);
+        self.owner.instruments.measure_leaf(
+            PointName::from(WalkRunnerPoint::SyntaxDiagnostic),
+            || {
+                self.input.diagnostics.push(span);
+            },
+        );
     }
 
     type Walk<'s, T: SyntaxTreeServicePort + 's>
@@ -180,7 +212,7 @@ impl<
             .consumer
             .owner
             .instruments
-            .enter(PointName::from(module_path!()));
+            .enter(PointName::from(WalkRunnerPoint::WalkReader));
         let input = WalkRunInput {
             match_target: match &mut self.consumer.input.match_target {
                 MatchTarget::None => MatchTarget::None,
@@ -203,7 +235,7 @@ impl<
             diagnostics: self.consumer.input.diagnostics,
         };
         let mut walk = WalkRunnerTreeReader::from((&mut *self.consumer.owner, self.tree, input));
-        let outcome = walk.run();
+        let outcome = walk.run_all_targets();
         self.consumer.owner.instruments.leave(start, &[]);
         outcome
     }
@@ -404,7 +436,7 @@ impl<
         let start = self
             .owner
             .instruments
-            .enter(PointName::from(module_path!()));
+            .enter(PointName::from(WalkRunnerPoint::TreeReader));
         let outcome = self.run_all_targets();
         self.owner.instruments.leave(start, &[]);
         outcome

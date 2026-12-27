@@ -2,8 +2,8 @@
 name = "flags_redundant_image_of_alt"
 files = { "doc.md" = "![image of a cluster](cluster.png)\n\n![An photo of logs](logs.png)\n" }
 expected = [
-    { rule = "Google.AltText", file = "doc.md", line = 1 },
-    { rule = "Google.AltText", file = "doc.md", line = 3 },
+  { rule = "Google.AltText", file = "doc.md", line = 1 },
+  { rule = "Google.AltText", file = "doc.md", line = 3 },
 ]
 
 [[cases]]

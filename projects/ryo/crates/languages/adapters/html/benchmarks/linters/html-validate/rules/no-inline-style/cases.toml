@@ -23,4 +23,3 @@ expected = []
 
 [cases.files]
 "index.html" = "<!DOCTYPE html>\n<html lang=\"en\">\n<head><title>T</title></head>\n<body>\n<!-- [html-validate-disable-next no-inline-style] -->\n<div style=\"color: red\">Hi</div>\n</body>\n</html>"
-

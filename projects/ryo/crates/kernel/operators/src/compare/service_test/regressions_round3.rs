@@ -338,7 +338,9 @@ fn round3_build_tables_rejects_invalid_relation_index_and_width() {
             }],
         }],
     };
-    let prog = svc.compile_extract(&[], &plan).expect("compile extract");
+    let prog = svc
+        .compile_extract_with_capabilities(&[], super::test_caps(), &plan)
+        .expect("compile extract");
     let bad_index = [ExtractedRow {
         relation_index: 99_usize,
         row: row(vec![text("x")]),

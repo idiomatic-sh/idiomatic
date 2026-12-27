@@ -2,7 +2,7 @@
 name = "flags_package_missing_name"
 files = { "Cargo.toml" = "[package]\nversion = \"0.1.0\"\n" }
 expected = [
-    { rule = "cargo-package-name-required", file = "Cargo.toml", start = 1, end = 8 },
+  { rule = "cargo-package-name-required", file = "Cargo.toml", start = 1, end = 8 },
 ]
 
 [[cases]]

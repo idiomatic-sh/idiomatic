@@ -3,7 +3,7 @@
 use super::super::types::{EvalCtx, EvalReject, FactEntry, FactRow, OpEntry};
 use super::window::GroupWinResult;
 use super::{condition, extent, scalars, window, window_eval};
-use crate::direct_match::schema::internal::{DirectBoundNode, SlotAncKinds};
+use crate::direct_match::schema::internal::{AncCountQuery, DirectBoundNode, SlotAncCount};
 use crate::direct_match::schema::{
     BoundSlot, CompiledClause, CompiledCondition, CompiledOrGroup, FileContext, SourceBytes,
 };
@@ -206,7 +206,8 @@ fn eval_simple<T>(
     tree: &T,
     cond: &CompiledCondition,
     bindings: &[BoundSlot<T::Node>],
-    anc_kinds: &[SlotAncKinds],
+    anc_counts: &[SlotAncCount],
+    anc_count_queries: &[AncCountQuery],
     facts: &mut Vec<FactEntry>,
     env: &mut RowFileEnv<'_>,
 ) -> Result<Flag, WalkError>
@@ -252,7 +253,8 @@ where
         line_starts: starts,
         facts,
         ops: &ops,
-        anc_kinds,
+        anc_counts,
+        anc_count_queries,
         child_counts: &child_counts,
         window: Err(EvalReject::Undefined),
     };
@@ -268,7 +270,8 @@ fn eval_or_branch<T>(
     tree: &T,
     branch: &[CompiledCondition],
     bindings: &[BoundSlot<T::Node>],
-    anc_kinds: &[SlotAncKinds],
+    anc_counts: &[SlotAncCount],
+    anc_count_queries: &[AncCountQuery],
     facts: &mut Vec<FactEntry>,
     env: &mut RowFileEnv<'_>,
 ) -> Result<Flag, WalkError>
@@ -276,7 +279,16 @@ where
     T: SyntaxTreeServicePort,
 {
     for cond in branch {
-        if eval_simple(tree, cond, bindings, anc_kinds, facts, env)? == Flag::Lowered {
+        if eval_simple(
+            tree,
+            cond,
+            bindings,
+            anc_counts,
+            anc_count_queries,
+            facts,
+            env,
+        )? == Flag::Lowered
+        {
             return Ok(Flag::Lowered);
         }
     }
@@ -288,7 +300,8 @@ fn eval_or<T>(
     tree: &T,
     or_group: &CompiledOrGroup,
     bindings: &[BoundSlot<T::Node>],
-    anc_kinds: &[SlotAncKinds],
+    anc_counts: &[SlotAncCount],
+    anc_count_queries: &[AncCountQuery],
     facts: &mut Vec<FactEntry>,
     env: &mut RowFileEnv<'_>,
 ) -> Result<Flag, WalkError>
@@ -296,7 +309,16 @@ where
     T: SyntaxTreeServicePort,
 {
     for branch in &or_group.0 {
-        if eval_or_branch(tree, branch, bindings, anc_kinds, facts, env)? == Flag::Raised {
+        if eval_or_branch(
+            tree,
+            branch,
+            bindings,
+            anc_counts,
+            anc_count_queries,
+            facts,
+            env,
+        )? == Flag::Raised
+        {
             return Ok(Flag::Raised);
         }
     }
@@ -308,7 +330,7 @@ pub(super) fn eval_simple_clause<T>(
     tree: &T,
     clause: &CompiledClause,
     bindings: &[BoundSlot<T::Node>],
-    anc_kinds: &[SlotAncKinds],
+    anc_counts: &[SlotAncCount],
     scratch_facts: &mut Vec<FactEntry>,
     env: &mut RowFileEnv<'_>,
 ) -> Result<Flag, WalkError>
@@ -317,12 +339,30 @@ where
 {
     scratch_facts.clear();
     for cond in &clause.conditions {
-        if eval_simple(tree, cond, bindings, anc_kinds, scratch_facts, env)? == Flag::Lowered {
+        if eval_simple(
+            tree,
+            cond,
+            bindings,
+            anc_counts,
+            &clause.anc_count_queries,
+            scratch_facts,
+            env,
+        )? == Flag::Lowered
+        {
             return Ok(Flag::Lowered);
         }
     }
     for or_group in &clause.or_groups {
-        if eval_or(tree, or_group, bindings, anc_kinds, scratch_facts, env)? == Flag::Lowered {
+        if eval_or(
+            tree,
+            or_group,
+            bindings,
+            anc_counts,
+            &clause.anc_count_queries,
+            scratch_facts,
+            env,
+        )? == Flag::Lowered
+        {
             return Ok(Flag::Lowered);
         }
     }
@@ -333,6 +373,7 @@ where
 pub(super) fn step_row<'c, T>(
     tree: &T,
     cond: &'c CompiledCondition,
+    anc_count_queries: &[AncCountQuery],
     mut row: FactRow<T::Node>,
     env: &mut RowFileEnv<'_>,
     work: &mut Vec<FactRow<T::Node>>,
@@ -409,7 +450,8 @@ where
         line_starts: starts,
         facts: &row.facts,
         ops: &ops,
-        anc_kinds: &row.anc_kinds,
+        anc_counts: &row.anc_counts,
+        anc_count_queries,
         child_counts: &child_counts,
         window: Err(EvalReject::Undefined),
     };
@@ -424,6 +466,7 @@ where
 pub(super) fn eval_window_row<T>(
     tree: &T,
     wins: &[GroupWinResult<'_>],
+    anc_count_queries: &[AncCountQuery],
     row: &FactRow<T::Node>,
     file: FileContext<'_>,
     source: SourceBytes<'_>,
@@ -451,7 +494,8 @@ where
                     line_starts: starts,
                     facts: &row.facts,
                     ops: &ops,
-                    anc_kinds: &row.anc_kinds,
+                    anc_counts: &row.anc_counts,
+                    anc_count_queries,
                     child_counts: &child_counts,
                     window: win_val.value,
                 };
@@ -472,7 +516,8 @@ where
                     line_starts: starts,
                     facts: &row.facts,
                     ops: &ops,
-                    anc_kinds: &row.anc_kinds,
+                    anc_counts: &row.anc_counts,
+                    anc_count_queries,
                     child_counts: &child_counts,
                     window: Err(EvalReject::Undefined),
                 };
@@ -560,6 +605,7 @@ where
 fn filter_rows_by_or_group<T>(
     tree: &T,
     or_group: &CompiledOrGroup,
+    anc_count_queries: &[AncCountQuery],
     rows: &mut Vec<FactRow<T::Node>>,
     next: &mut Vec<FactRow<T::Node>>,
     env: &mut RowFileEnv<'_>,
@@ -573,7 +619,8 @@ where
             tree,
             or_group,
             &row.bindings,
-            &row.anc_kinds,
+            &row.anc_counts,
+            anc_count_queries,
             &mut row.facts,
             env,
         )? == Flag::Raised
@@ -604,7 +651,7 @@ where
             preload_rows_for_or_group(tree, or_group, rows)?;
             continue;
         }
-        filter_rows_by_or_group(tree, or_group, rows, next, env)?;
+        filter_rows_by_or_group(tree, or_group, &clause.anc_count_queries, rows, next, env)?;
     }
     Ok(())
 }

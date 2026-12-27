@@ -2,7 +2,7 @@
 name = "flags_list_without_blank_line_before"
 files = { "doc.md" = "Some text\n- Item 1\n- Item 2\n" }
 expected = [
-    { rule = "MD032", file = "doc.md", line = 2 },
+  { rule = "MD032", file = "doc.md", line = 2 },
 ]
 
 [[cases]]

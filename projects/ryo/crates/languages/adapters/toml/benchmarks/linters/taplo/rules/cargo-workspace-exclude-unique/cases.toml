@@ -2,7 +2,7 @@
 name = "flags_duplicate_workspace_exclude"
 files = { "Cargo.toml" = "[workspace]\nexclude = [\"examples/a\", \"examples/a\"]\n" }
 expected = [
-    { rule = "cargo-workspace-exclude-unique", file = "Cargo.toml", start = 37, end = 49 },
+  { rule = "cargo-workspace-exclude-unique", file = "Cargo.toml", start = 37, end = 49 },
 ]
 
 [[cases]]

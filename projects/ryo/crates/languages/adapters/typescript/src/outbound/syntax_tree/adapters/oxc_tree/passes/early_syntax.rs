@@ -6,13 +6,15 @@
 
 use super::early_syntax_expr;
 use super::early_syntax_redecl::{self, RedeclTracker, ScopeKind, ScriptStrictness};
+use super::early_syntax_redecl_bind;
 use oxc_ast::ast::{
-    ArrowFunctionExpression, CatchClause, Class, ClassElement, Declaration,
-    ExportDefaultDeclarationKind, Expression, ForStatementInit, ForStatementLeft, Function,
-    JSXElement, JSXFragment, Program, Statement, SwitchCase, TSModuleDeclaration,
-    TSModuleDeclarationBody,
+    ArrowFunctionExpression, AssignmentTarget, BindingPattern, CatchClause, Class, ClassElement,
+    Declaration, ExportDefaultDeclarationKind, Expression, ForStatementInit, ForStatementLeft,
+    Function, JSXElement, JSXFragment, Program, Statement, SwitchCase, TSModuleDeclaration,
+    TSModuleDeclarationBody, VariableDeclaration,
 };
 use oxc_span::SourceType;
+use ryo_language::connection::errors::WalkError;
 use ryo_language::{ByteSpan, Flag, Offset};
 
 /// Explicit stack frame for iterative early-syntax traversal (stack-safe on arbitrary nesting).
@@ -38,6 +40,10 @@ pub(super) enum VisitTask<'a> {
     Decl(&'a Declaration<'a>, ScriptStrictness),
     /// Check one expression under `strict`.
     Expr(&'a Expression<'a>, ScriptStrictness),
+    /// Check default expressions and computed keys inside one `BindingPattern` under `strict`.
+    BindingPat(&'a BindingPattern<'a>, ScriptStrictness),
+    /// Check default expressions and computed keys inside one `AssignmentTarget` under `strict`.
+    AssignTarget(&'a AssignmentTarget<'a>, ScriptStrictness),
     /// Check one class declaration or expression (always strict inside class body).
     Class(&'a Class<'a>),
     /// Check one function declaration or expression under enclosing `strict`.
@@ -78,50 +84,56 @@ fn has_use_strict(directives: &[oxc_ast::ast::Directive<'_>]) -> Flag {
 }
 
 impl<'a> EarlySyntaxChecker<'a, '_> {
+    /// Push declarator binding-pattern expressions and initializers for `var_decl`.
+    fn push_var_decl_exprs(&mut self, var_decl: &'a VariableDeclaration<'a>) {
+        let strict = self.strict;
+        for decl in var_decl.declarations.iter().rev() {
+            if let Some(init) = &decl.init {
+                self.stack.push(VisitTask::Expr(init, strict));
+            }
+            self.stack.push(VisitTask::BindingPat(&decl.id, strict));
+        }
+    }
+
     /// Bind and push child expressions from a `ForStatementInit`.
-    fn push_for_init(&mut self, init: &'a ForStatementInit<'a>) {
+    fn push_for_init(&mut self, init: &'a ForStatementInit<'a>) -> Result<(), WalkError> {
         let strict = self.strict;
         if let ForStatementInit::VariableDeclaration(var_decl) = init {
-            self.redecl.bind_var_decl(var_decl, self.out);
-            self.stack.extend(
-                var_decl
-                    .declarations
-                    .iter()
-                    .rev()
-                    .filter_map(|decl| decl.init.as_ref())
-                    .map(|init_expr| VisitTask::Expr(init_expr, strict)),
-            );
+            self.redecl.bind_var_decl(var_decl, self.out)?;
+            self.push_var_decl_exprs(var_decl);
         } else if let Some(init_expr) = init.as_expression() {
             self.stack.push(VisitTask::Expr(init_expr, strict));
         } else {
             // Other init forms carry no nested classes or functions.
         }
+        Ok(())
     }
 
     /// Bind and push child items from a `ForStatementLeft`.
-    fn bind_for_left(&mut self, left: &'a ForStatementLeft<'a>) {
+    fn bind_for_left(&mut self, left: &'a ForStatementLeft<'a>) -> Result<(), WalkError> {
         let strict = self.strict;
         if let ForStatementLeft::VariableDeclaration(var_decl) = left {
-            self.redecl.bind_var_decl(var_decl, self.out);
-            self.stack.extend(
-                var_decl
-                    .declarations
-                    .iter()
-                    .rev()
-                    .filter_map(|decl| decl.init.as_ref())
-                    .map(|init_expr| VisitTask::Expr(init_expr, strict)),
-            );
+            self.redecl.bind_var_decl(var_decl, self.out)?;
+            self.push_var_decl_exprs(var_decl);
+        } else if let Some(target) = left.as_assignment_target() {
+            self.stack.push(VisitTask::AssignTarget(target, strict));
+        } else {
+            // Exhausted `ForStatementLeft` forms.
         }
+        Ok(())
     }
 
     /// Bind and push child items from an `ExportDefaultDeclarationKind`.
-    fn push_export_default(&mut self, kind: &'a ExportDefaultDeclarationKind<'a>) {
+    fn push_export_default(
+        &mut self,
+        kind: &'a ExportDefaultDeclarationKind<'a>,
+    ) -> Result<(), WalkError> {
         if let ExportDefaultDeclarationKind::FunctionDeclaration(func) = kind {
-            self.redecl.bind_function_decl(func, self.out);
+            self.redecl.bind_function_decl(func, self.out)?;
             self.stack
                 .push(VisitTask::Function(func, ScriptStrictness::Strict));
         } else if let ExportDefaultDeclarationKind::ClassDeclaration(class) = kind {
-            self.redecl.bind_class_decl(class, self.out);
+            self.redecl.bind_class_decl(class, self.out)?;
             self.stack.push(VisitTask::Class(class));
         } else if let Some(expr) = kind.as_expression() {
             self.stack
@@ -129,10 +141,11 @@ impl<'a> EarlySyntaxChecker<'a, '_> {
         } else {
             // Type-only default exports carry no executable statements or class bodies.
         }
+        Ok(())
     }
 
     /// Push child statements/expressions of a loop, `switch`, or `try` statement.
-    fn push_control_stmt(&mut self, stmt: &'a Statement<'a>) {
+    fn push_control_stmt(&mut self, stmt: &'a Statement<'a>) -> Result<(), WalkError> {
         let strict = self.strict;
         if let Statement::WhileStatement(whl) = stmt {
             self.stack.push(VisitTask::Stmt(&whl.body, strict));
@@ -141,7 +154,7 @@ impl<'a> EarlySyntaxChecker<'a, '_> {
             self.stack.push(VisitTask::Expr(&dowhl.test, strict));
             self.stack.push(VisitTask::Stmt(&dowhl.body, strict));
         } else if let Statement::ForStatement(for_stmt) = stmt {
-            self.redecl.enter_scope(ScopeKind::Block, strict);
+            self.redecl.enter_scope(ScopeKind::Block, strict)?;
             self.stack.push(VisitTask::PopScope);
             self.stack.push(VisitTask::Stmt(&for_stmt.body, strict));
             if let Some(update) = &for_stmt.update {
@@ -151,20 +164,20 @@ impl<'a> EarlySyntaxChecker<'a, '_> {
                 self.stack.push(VisitTask::Expr(test, strict));
             }
             if let Some(init) = &for_stmt.init {
-                self.push_for_init(init);
+                self.push_for_init(init)?;
             }
         } else if let Statement::ForInStatement(for_in) = stmt {
-            self.redecl.enter_scope(ScopeKind::Block, strict);
+            self.redecl.enter_scope(ScopeKind::Block, strict)?;
             self.stack.push(VisitTask::PopScope);
             self.stack.push(VisitTask::Stmt(&for_in.body, strict));
             self.stack.push(VisitTask::Expr(&for_in.right, strict));
-            self.bind_for_left(&for_in.left);
+            self.bind_for_left(&for_in.left)?;
         } else if let Statement::ForOfStatement(for_of) = stmt {
-            self.redecl.enter_scope(ScopeKind::Block, strict);
+            self.redecl.enter_scope(ScopeKind::Block, strict)?;
             self.stack.push(VisitTask::PopScope);
             self.stack.push(VisitTask::Stmt(&for_of.body, strict));
             self.stack.push(VisitTask::Expr(&for_of.right, strict));
-            self.bind_for_left(&for_of.left);
+            self.bind_for_left(&for_of.left)?;
         } else if let Statement::SwitchStatement(sw) = stmt {
             self.stack.push(VisitTask::SwitchCases(&sw.cases, strict));
             self.stack.push(VisitTask::Expr(&sw.discriminant, strict));
@@ -180,21 +193,23 @@ impl<'a> EarlySyntaxChecker<'a, '_> {
         } else {
             // Unreachable for callers passing only loop, switch, or try statements.
         }
+        Ok(())
     }
 
     /// Push a direct branch of an `IfStatement`, handling Annex B sloppy-mode `if (c) function f() {}`.
-    fn push_if_branch(&mut self, branch: &'a Statement<'a>) {
+    fn push_if_branch(&mut self, branch: &'a Statement<'a>) -> Result<(), WalkError> {
         let strict = self.strict;
         if let Statement::FunctionDeclaration(func) = branch {
-            self.redecl.bind_if_branch_function_decl(func, self.out);
+            self.redecl.bind_if_branch_function_decl(func, self.out)?;
             self.stack.push(VisitTask::Function(func, strict));
-            return;
+            return Ok(());
         }
         self.stack.push(VisitTask::Stmt(branch, strict));
+        Ok(())
     }
 
     /// Push child statements/expressions of `stmt` and check bindings + strict-mode `with`.
-    fn visit_stmt(&mut self, stmt: &'a Statement<'a>) {
+    fn visit_stmt(&mut self, stmt: &'a Statement<'a>) -> Result<(), WalkError> {
         let strict = self.strict;
         match stmt {
             Statement::WithStatement(with_stmt) => {
@@ -219,14 +234,15 @@ impl<'a> EarlySyntaxChecker<'a, '_> {
                     self.stack.push(VisitTask::Expr(arg, strict));
                 }
             }
-            Statement::ThrowStatement(thr) => {
-                self.stack.push(VisitTask::Expr(&thr.argument, strict));
+            Statement::ThrowStatement(throw_stmt) => {
+                self.stack
+                    .push(VisitTask::Expr(&throw_stmt.argument, strict));
             }
             Statement::IfStatement(if_stmt) => {
                 if let Some(alt) = &if_stmt.alternate {
-                    self.push_if_branch(alt);
+                    self.push_if_branch(alt)?;
                 }
-                self.push_if_branch(&if_stmt.consequent);
+                self.push_if_branch(&if_stmt.consequent)?;
                 self.stack.push(VisitTask::Expr(&if_stmt.test, strict));
             }
             Statement::WhileStatement(_)
@@ -235,30 +251,25 @@ impl<'a> EarlySyntaxChecker<'a, '_> {
             | Statement::ForInStatement(_)
             | Statement::ForOfStatement(_)
             | Statement::SwitchStatement(_)
-            | Statement::TryStatement(_) => self.push_control_stmt(stmt),
+            | Statement::TryStatement(_) => self.push_control_stmt(stmt)?,
             Statement::LabeledStatement(labeled) => {
                 self.stack.push(VisitTask::Stmt(&labeled.body, strict));
             }
             Statement::FunctionDeclaration(func) => {
-                self.redecl.bind_function_decl(func, self.out);
+                self.redecl.bind_function_decl(func, self.out)?;
                 self.stack.push(VisitTask::Function(func, strict));
             }
             Statement::ClassDeclaration(class) => {
-                self.redecl.bind_class_decl(class, self.out);
+                self.redecl.bind_class_decl(class, self.out)?;
                 self.stack.push(VisitTask::Class(class));
             }
             Statement::VariableDeclaration(var_decl) => {
-                self.redecl.bind_var_decl(var_decl, self.out);
-                self.stack.extend(
-                    var_decl
-                        .declarations
-                        .iter()
-                        .rev()
-                        .filter_map(|decl| decl.init.as_ref())
-                        .map(|init| VisitTask::Expr(init, strict)),
-                );
+                self.redecl.bind_var_decl(var_decl, self.out)?;
+                self.push_var_decl_exprs(var_decl);
             }
-            Statement::ExportDefaultDeclaration(exp) => self.push_export_default(&exp.declaration),
+            Statement::ExportDefaultDeclaration(exp) => {
+                self.push_export_default(&exp.declaration)?;
+            }
             Statement::ExportNamedDeclaration(exp) => {
                 if let Some(decl) = &exp.declaration {
                     self.stack
@@ -271,7 +282,7 @@ impl<'a> EarlySyntaxChecker<'a, '_> {
             | Statement::TSInterfaceDeclaration(_)
             | Statement::TSEnumDeclaration(_)
             | Statement::TSModuleDeclaration(_)
-            | Statement::TSGlobalDeclaration(_) => self.visit_ts_or_import_stmt(stmt),
+            | Statement::TSGlobalDeclaration(_) => self.visit_ts_or_import_stmt(stmt)?,
             Statement::BreakStatement(_)
             | Statement::ContinueStatement(_)
             | Statement::DebuggerStatement(_)
@@ -280,56 +291,76 @@ impl<'a> EarlySyntaxChecker<'a, '_> {
             | Statement::TSExportAssignment(_)
             | Statement::TSNamespaceExportDeclaration(_) => {}
         }
+        Ok(())
     }
 
     /// Bind and traverse import or TypeScript-specific declaration statements.
-    fn visit_ts_or_import_stmt(&mut self, stmt: &'a Statement<'a>) {
+    fn visit_ts_or_import_stmt(&mut self, stmt: &'a Statement<'a>) -> Result<(), WalkError> {
         let strict = self.strict;
         if let Statement::ImportDeclaration(imp) = stmt {
-            self.redecl.bind_import_decl(imp, self.out);
+            early_syntax_redecl_bind::bind_import_decl(&mut self.redecl, imp, self.out)?;
         } else if let Statement::TSImportEqualsDeclaration(imp) = stmt {
-            self.redecl.bind_ts_import_equals(imp, self.out);
+            early_syntax_redecl_bind::bind_ts_import_equals(&mut self.redecl, imp, self.out)?;
         } else if let Statement::TSTypeAliasDeclaration(alias) = stmt {
-            self.redecl.bind_ts_type_alias(alias, self.out);
+            early_syntax_redecl_bind::bind_ts_type_alias(&mut self.redecl, alias, self.out)?;
         } else if let Statement::TSInterfaceDeclaration(iface) = stmt {
-            self.redecl.bind_ts_interface(iface, self.out);
+            early_syntax_redecl_bind::bind_ts_interface(&mut self.redecl, iface, self.out)?;
         } else if let Statement::TSEnumDeclaration(en) = stmt {
-            self.redecl.bind_ts_enum(en, self.out);
+            early_syntax_redecl_bind::bind_ts_enum(&mut self.redecl, en, self.out)?;
         } else if let Statement::TSModuleDeclaration(module_decl) = stmt {
-            self.redecl.bind_ts_module(module_decl, self.out);
+            early_syntax_redecl_bind::bind_ts_module(&mut self.redecl, module_decl, self.out)?;
             self.stack.push(VisitTask::TsModule(module_decl, strict));
         } else if let Statement::TSGlobalDeclaration(global_decl) = stmt {
-            self.redecl.enter_scope(ScopeKind::TsModule, strict);
+            self.redecl.enter_scope(ScopeKind::TsModule, strict)?;
             self.stack.push(VisitTask::PopScope);
             self.stack
                 .push(VisitTask::Stmts(&global_decl.body.body, strict));
         } else {
             // Unreachable for callers passing only TS/import declaration statements.
         }
+        Ok(())
     }
 
     /// Push child items of a `Class` and check its body for duplicate class elements.
-    fn visit_class(&mut self, class: &'a Class<'a>) {
+    fn visit_class(&mut self, class: &'a Class<'a>) -> Result<(), WalkError> {
         early_syntax_expr::check_class_body(self, &class.body);
         self.redecl
-            .enter_scope(ScopeKind::Block, ScriptStrictness::Strict);
+            .enter_scope(ScopeKind::Block, ScriptStrictness::Strict)?;
         self.stack.push(VisitTask::PopScope);
         for elem in class.body.body.iter().rev() {
             match elem {
                 ClassElement::MethodDefinition(method) => {
                     self.stack
                         .push(VisitTask::Function(&method.value, ScriptStrictness::Strict));
+                    if method.computed
+                        && let Some(key_expr) = method.key.as_expression()
+                    {
+                        self.stack
+                            .push(VisitTask::Expr(key_expr, ScriptStrictness::Strict));
+                    }
                 }
                 ClassElement::PropertyDefinition(prop) => {
                     if let Some(val) = &prop.value {
                         self.stack
                             .push(VisitTask::Expr(val, ScriptStrictness::Strict));
                     }
+                    if prop.computed
+                        && let Some(key_expr) = prop.key.as_expression()
+                    {
+                        self.stack
+                            .push(VisitTask::Expr(key_expr, ScriptStrictness::Strict));
+                    }
                 }
                 ClassElement::AccessorProperty(prop) => {
                     if let Some(val) = &prop.value {
                         self.stack
                             .push(VisitTask::Expr(val, ScriptStrictness::Strict));
+                    }
+                    if prop.computed
+                        && let Some(key_expr) = prop.key.as_expression()
+                    {
+                        self.stack
+                            .push(VisitTask::Expr(key_expr, ScriptStrictness::Strict));
                     }
                 }
                 ClassElement::StaticBlock(block) => {
@@ -342,59 +373,78 @@ impl<'a> EarlySyntaxChecker<'a, '_> {
             self.stack
                 .push(VisitTask::Expr(super_class, ScriptStrictness::Strict));
         }
+        Ok(())
     }
 
     /// Bind and push child items of a `Declaration`.
-    fn visit_decl(&mut self, decl: &'a Declaration<'a>) {
+    fn visit_decl(&mut self, decl: &'a Declaration<'a>) -> Result<(), WalkError> {
         let strict = self.strict;
         match decl {
             Declaration::FunctionDeclaration(func) => {
-                self.redecl.bind_function_decl(func, self.out);
+                self.redecl.bind_function_decl(func, self.out)?;
                 self.stack.push(VisitTask::Function(func, strict));
             }
             Declaration::ClassDeclaration(class) => {
-                self.redecl.bind_class_decl(class, self.out);
+                self.redecl.bind_class_decl(class, self.out)?;
                 self.stack.push(VisitTask::Class(class));
             }
             Declaration::VariableDeclaration(var_decl) => {
-                self.redecl.bind_var_decl(var_decl, self.out);
-                self.stack.extend(
-                    var_decl
-                        .declarations
-                        .iter()
-                        .rev()
-                        .filter_map(|item| item.init.as_ref())
-                        .map(|init| VisitTask::Expr(init, strict)),
-                );
+                self.redecl.bind_var_decl(var_decl, self.out)?;
+                self.push_var_decl_exprs(var_decl);
             }
             Declaration::TSModuleDeclaration(module_decl) => {
-                self.redecl.bind_ts_module(module_decl, self.out);
+                early_syntax_redecl_bind::bind_ts_module(&mut self.redecl, module_decl, self.out)?;
                 self.stack.push(VisitTask::TsModule(module_decl, strict));
             }
             Declaration::TSGlobalDeclaration(global_decl) => {
-                self.redecl.enter_scope(ScopeKind::TsModule, strict);
+                self.redecl.enter_scope(ScopeKind::TsModule, strict)?;
                 self.stack.push(VisitTask::PopScope);
                 self.stack
                     .push(VisitTask::Stmts(&global_decl.body.body, strict));
             }
             Declaration::TSTypeAliasDeclaration(alias) => {
-                self.redecl.bind_ts_type_alias(alias, self.out);
+                early_syntax_redecl_bind::bind_ts_type_alias(&mut self.redecl, alias, self.out)?;
             }
             Declaration::TSInterfaceDeclaration(iface) => {
-                self.redecl.bind_ts_interface(iface, self.out);
+                early_syntax_redecl_bind::bind_ts_interface(&mut self.redecl, iface, self.out)?;
             }
-            Declaration::TSEnumDeclaration(en) => self.redecl.bind_ts_enum(en, self.out),
+            Declaration::TSEnumDeclaration(en) => {
+                early_syntax_redecl_bind::bind_ts_enum(&mut self.redecl, en, self.out)?;
+            }
             Declaration::TSImportEqualsDeclaration(imp) => {
-                self.redecl.bind_ts_import_equals(imp, self.out);
+                early_syntax_redecl_bind::bind_ts_import_equals(&mut self.redecl, imp, self.out)?;
             }
+        }
+        Ok(())
+    }
+
+    /// Queue formal parameter default initializers and nested binding-pattern expressions.
+    fn push_param_exprs(
+        &mut self,
+        params: &'a oxc_ast::ast::FormalParameters<'a>,
+        strict: ScriptStrictness,
+    ) {
+        if let Some(rest) = &params.rest {
+            self.stack
+                .push(VisitTask::BindingPat(&rest.rest.argument, strict));
+        }
+        for param in params.items.iter().rev() {
+            if let Some(init) = &param.initializer {
+                self.stack.push(VisitTask::Expr(init, strict));
+            }
+            self.stack
+                .push(VisitTask::BindingPat(&param.pattern, strict));
         }
     }
 
     /// Enter a `Function` scope, check parameter bindings/defaults, and queue its body.
-    fn visit_function(&mut self, func: &'a Function<'a>, strict: ScriptStrictness) {
+    fn visit_function(
+        &mut self,
+        func: &'a Function<'a>,
+        strict: ScriptStrictness,
+    ) -> Result<(), WalkError> {
         if func.is_typescript_syntax() {
-            early_syntax_redecl::check_signature_params(&func.params, self.out);
-            return;
+            return early_syntax_redecl::check_signature_params(&func.params, self.out);
         }
         let inner_strict = if strict == ScriptStrictness::Strict
             || func
@@ -406,23 +456,28 @@ impl<'a> EarlySyntaxChecker<'a, '_> {
         } else {
             ScriptStrictness::Sloppy
         };
-        self.redecl.enter_scope(ScopeKind::Function, inner_strict);
+        self.redecl.enter_scope(ScopeKind::Function, inner_strict)?;
         self.stack.push(VisitTask::PopScope);
-        self.redecl
-            .bind_formal_params(&func.params, inner_strict, self.out);
+        early_syntax_redecl_bind::bind_formal_params(
+            &mut self.redecl,
+            &func.params,
+            inner_strict,
+            self.out,
+        )?;
         if let Some(body) = &func.body {
             self.stack
                 .push(VisitTask::Stmts(&body.statements, inner_strict));
         }
-        for param in func.params.items.iter().rev() {
-            if let Some(init) = &param.initializer {
-                self.stack.push(VisitTask::Expr(init, inner_strict));
-            }
-        }
+        self.push_param_exprs(&func.params, inner_strict);
+        Ok(())
     }
 
     /// Enter an `ArrowFunctionExpression` scope, check parameter bindings/defaults, and queue its body.
-    fn visit_arrow(&mut self, arrow: &'a ArrowFunctionExpression<'a>, strict: ScriptStrictness) {
+    fn visit_arrow(
+        &mut self,
+        arrow: &'a ArrowFunctionExpression<'a>,
+        strict: ScriptStrictness,
+    ) -> Result<(), WalkError> {
         let inner_strict = if strict == ScriptStrictness::Strict
             || has_use_strict(&arrow.body.directives) == Flag::Raised
         {
@@ -430,40 +485,42 @@ impl<'a> EarlySyntaxChecker<'a, '_> {
         } else {
             ScriptStrictness::Sloppy
         };
-        self.redecl.enter_scope(ScopeKind::Function, inner_strict);
+        self.redecl.enter_scope(ScopeKind::Function, inner_strict)?;
         self.stack.push(VisitTask::PopScope);
-        self.redecl
-            .bind_formal_params(&arrow.params, inner_strict, self.out);
+        early_syntax_redecl_bind::bind_formal_params(
+            &mut self.redecl,
+            &arrow.params,
+            inner_strict,
+            self.out,
+        )?;
         self.stack
             .push(VisitTask::Stmts(&arrow.body.statements, inner_strict));
-        for param in arrow.params.items.iter().rev() {
-            if let Some(init) = &param.initializer {
-                self.stack.push(VisitTask::Expr(init, inner_strict));
-            }
-        }
+        self.push_param_exprs(&arrow.params, inner_strict);
+        Ok(())
     }
+
     /// Process one popped `VisitTask` from `self.stack`.
-    fn step_task(&mut self, task: VisitTask<'a>) {
+    fn step_task(&mut self, task: VisitTask<'a>) -> Result<(), WalkError> {
         match task {
-            VisitTask::PopScope => self.redecl.pop_scope(),
+            VisitTask::PopScope => self.redecl.pop_scope()?,
             VisitTask::Stmts(stmts, strict) => {
                 self.stack
                     .extend(stmts.iter().rev().map(|stmt| VisitTask::Stmt(stmt, strict)));
             }
             VisitTask::Block(stmts, strict) => {
-                self.redecl.enter_scope(ScopeKind::Block, strict);
+                self.redecl.enter_scope(ScopeKind::Block, strict)?;
                 self.stack.push(VisitTask::PopScope);
                 self.stack.push(VisitTask::Stmts(stmts, strict));
             }
             VisitTask::StaticBlock(stmts) => {
                 self.redecl
-                    .enter_scope(ScopeKind::StaticBlock, ScriptStrictness::Strict);
+                    .enter_scope(ScopeKind::StaticBlock, ScriptStrictness::Strict)?;
                 self.stack.push(VisitTask::PopScope);
                 self.stack
                     .push(VisitTask::Stmts(stmts, ScriptStrictness::Strict));
             }
             VisitTask::SwitchCases(cases, strict) => {
-                self.redecl.enter_scope(ScopeKind::Block, strict);
+                self.redecl.enter_scope(ScopeKind::Block, strict)?;
                 self.stack.push(VisitTask::PopScope);
                 for case in cases.iter().rev() {
                     self.stack.push(VisitTask::Stmts(&case.consequent, strict));
@@ -473,30 +530,42 @@ impl<'a> EarlySyntaxChecker<'a, '_> {
                 }
             }
             VisitTask::Catch(handler, strict) => {
-                self.redecl.enter_scope(ScopeKind::Catch, strict);
+                self.redecl.enter_scope(ScopeKind::Catch, strict)?;
                 self.stack.push(VisitTask::PopScope);
-                if let Some(param) = &handler.param {
-                    self.redecl.bind_catch_param(param, self.out);
-                }
                 self.stack
                     .push(VisitTask::Stmts(&handler.body.body, strict));
+                if let Some(param) = &handler.param {
+                    early_syntax_redecl_bind::bind_catch_param(&mut self.redecl, param, self.out)?;
+                    self.stack
+                        .push(VisitTask::BindingPat(&param.pattern, strict));
+                }
             }
-            VisitTask::TsModule(module_decl, strict) => self.visit_ts_module(module_decl, strict),
+            VisitTask::TsModule(module_decl, strict) => {
+                self.visit_ts_module(module_decl, strict)?;
+            }
             VisitTask::Stmt(stmt, strict) => {
                 self.strict = strict;
-                self.visit_stmt(stmt);
+                self.visit_stmt(stmt)?;
             }
             VisitTask::Decl(decl, strict) => {
                 self.strict = strict;
-                self.visit_decl(decl);
+                self.visit_decl(decl)?;
             }
             VisitTask::Expr(expr, strict) => {
                 self.strict = strict;
                 early_syntax_expr::push_expr_children(self, expr);
             }
-            VisitTask::Class(class) => self.visit_class(class),
-            VisitTask::Function(func, strict) => self.visit_function(func, strict),
-            VisitTask::Arrow(arrow, strict) => self.visit_arrow(arrow, strict),
+            VisitTask::BindingPat(pat, strict) => {
+                self.strict = strict;
+                early_syntax_expr::push_binding_pattern_children(self, pat);
+            }
+            VisitTask::AssignTarget(target, strict) => {
+                self.strict = strict;
+                early_syntax_expr::push_assignment_target_children(self, target);
+            }
+            VisitTask::Class(class) => self.visit_class(class)?,
+            VisitTask::Function(func, strict) => self.visit_function(func, strict)?,
+            VisitTask::Arrow(arrow, strict) => self.visit_arrow(arrow, strict)?,
             VisitTask::JsxElement(elem, strict) => {
                 self.strict = strict;
                 early_syntax_expr::visit_jsx_element(self, elem);
@@ -506,6 +575,7 @@ impl<'a> EarlySyntaxChecker<'a, '_> {
                 early_syntax_expr::push_jsx_children(self, &frag.children);
             }
         }
+        Ok(())
     }
 
     /// Enter a `TsModule` scope for a namespace block or nested dotted namespace declaration.
@@ -513,9 +583,9 @@ impl<'a> EarlySyntaxChecker<'a, '_> {
         &mut self,
         module_decl: &'a TSModuleDeclaration<'a>,
         strict: ScriptStrictness,
-    ) {
+    ) -> Result<(), WalkError> {
         let Some(body) = &module_decl.body else {
-            return;
+            return Ok(());
         };
         match body {
             TSModuleDeclarationBody::TSModuleBlock(block) => {
@@ -526,25 +596,29 @@ impl<'a> EarlySyntaxChecker<'a, '_> {
                 } else {
                     ScriptStrictness::Sloppy
                 };
-                self.redecl.enter_scope(ScopeKind::TsModule, inner_strict);
+                self.redecl.enter_scope(ScopeKind::TsModule, inner_strict)?;
                 self.stack.push(VisitTask::PopScope);
                 self.stack.push(VisitTask::Stmts(&block.body, inner_strict));
             }
             TSModuleDeclarationBody::TSModuleDeclaration(inner) => {
-                self.redecl.enter_scope(ScopeKind::TsModule, strict);
+                self.redecl.enter_scope(ScopeKind::TsModule, strict)?;
                 self.stack.push(VisitTask::PopScope);
-                self.redecl.bind_ts_module(inner, self.out);
+                early_syntax_redecl_bind::bind_ts_module(&mut self.redecl, inner, self.out)?;
                 self.stack.push(VisitTask::TsModule(inner, strict));
             }
         }
+        Ok(())
     }
 }
 
 /// Collect pure-AST early syntax diagnostics into `out` without building `oxc_semantic`.
-pub(in super::super) fn collect(program: &Program<'_>, out: &mut Vec<ByteSpan>) {
+pub(in super::super) fn collect(
+    program: &Program<'_>,
+    out: &mut Vec<ByteSpan>,
+) -> Result<(), WalkError> {
     out.clear();
     if program.body.is_empty() {
-        return;
+        return Ok(());
     }
     let root_strict =
         if program.source_type.is_module() || has_use_strict(&program.directives) == Flag::Raised {
@@ -563,6 +637,7 @@ pub(in super::super) fn collect(program: &Program<'_>, out: &mut Vec<ByteSpan>) 
         .stack
         .push(VisitTask::Stmts(&program.body, root_strict));
     while let Some(task) = checker.stack.pop() {
-        checker.step_task(task);
+        checker.step_task(task)?;
     }
+    Ok(())
 }

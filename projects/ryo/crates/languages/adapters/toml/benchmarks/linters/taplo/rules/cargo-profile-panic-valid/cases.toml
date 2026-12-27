@@ -2,7 +2,7 @@
 name = "flags_invalid_panic_strategy"
 files = { "Cargo.toml" = "[profile.release]\npanic = \"trap\"\n" }
 expected = [
-    { rule = "cargo-profile-panic-valid", file = "Cargo.toml", start = 26, end = 32 },
+  { rule = "cargo-profile-panic-valid", file = "Cargo.toml", start = 26, end = 32 },
 ]
 
 [[cases]]

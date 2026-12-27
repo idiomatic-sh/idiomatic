@@ -4,10 +4,77 @@ use super::super::super::types::IdentSlice;
 use super::super::semantic_types::{
     ArenaBindingKind, ArenaHandleError, ArenaScopeKind, OptBinding, OptScopeId,
 };
-use super::{OptIdent, SemanticArena};
-use ruff_python_ast::ExprName;
+use super::{GlobalDecl, OptIdent, SemanticArena};
+use ruff_python_ast::{ExceptHandler, ExprName, Stmt};
 use ruff_python_semantic::{BindingId, ScopeId};
+use ruff_text_size::Ranged as _;
 use ryo_language::Flag;
+
+/// Process one statement during iterative `global` collection, pushing compound children in
+/// reverse order onto `stack` while skipping nested `def`/`class` scope bodies.
+pub(super) fn step_collect_global_stmt<'ast>(
+    stmt: &'ast Stmt,
+    stack: &mut Vec<&'ast Stmt>,
+    out: &mut Vec<GlobalDecl<'ast>>,
+) {
+    match stmt {
+        Stmt::Global(glob) => {
+            for name in &glob.names {
+                out.push(GlobalDecl {
+                    name: name.as_str(),
+                    range: name.range(),
+                });
+            }
+        }
+        Stmt::For(stmt_for) => {
+            stack.extend(stmt_for.orelse.iter().rev());
+            stack.extend(stmt_for.body.iter().rev());
+        }
+        Stmt::While(stmt_while) => {
+            stack.extend(stmt_while.orelse.iter().rev());
+            stack.extend(stmt_while.body.iter().rev());
+        }
+        Stmt::If(stmt_if) => {
+            for clause in stmt_if.elif_else_clauses.iter().rev() {
+                stack.extend(clause.body.iter().rev());
+            }
+            stack.extend(stmt_if.body.iter().rev());
+        }
+        Stmt::With(stmt_with) => stack.extend(stmt_with.body.iter().rev()),
+        Stmt::Match(stmt_match) => {
+            for case in stmt_match.cases.iter().rev() {
+                stack.extend(case.body.iter().rev());
+            }
+        }
+        Stmt::Try(stmt_try) => {
+            stack.extend(stmt_try.finalbody.iter().rev());
+            stack.extend(stmt_try.orelse.iter().rev());
+            for handler in stmt_try.handlers.iter().rev() {
+                let ExceptHandler::ExceptHandler(except_handler) = handler;
+                stack.extend(except_handler.body.iter().rev());
+            }
+            stack.extend(stmt_try.body.iter().rev());
+        }
+        Stmt::FunctionDef(_)
+        | Stmt::ClassDef(_)
+        | Stmt::Import(_)
+        | Stmt::ImportFrom(_)
+        | Stmt::Assign(_)
+        | Stmt::AnnAssign(_)
+        | Stmt::AugAssign(_)
+        | Stmt::TypeAlias(_)
+        | Stmt::Delete(_)
+        | Stmt::Nonlocal(_)
+        | Stmt::Return(_)
+        | Stmt::Raise(_)
+        | Stmt::Assert(_)
+        | Stmt::Expr(_)
+        | Stmt::Pass(_)
+        | Stmt::Break(_)
+        | Stmt::Continue(_)
+        | Stmt::IpyEscapeCommand(_) => {}
+    }
+}
 
 /// Outcome of resolving a `Load` `ExprName` against [`SemanticArena`].
 #[derive(Clone, Copy)]
@@ -54,19 +121,23 @@ enum LoadStep {
 
 impl SemanticArena<'_, '_> {
     /// Resolve a `nonlocal name` declaration to the closest enclosing function/type/generator binding.
-    pub(in super::super) fn nonlocal(&self, name: &str) -> NonlocalLookup {
+    pub(in super::super) fn nonlocal(
+        &self,
+        name: &str,
+    ) -> Result<NonlocalLookup, ArenaHandleError> {
         for sid in self.ancestor_ids(self.scope_id).skip(1) {
-            let Some(scope) = self.scopes.get(sid.index()) else {
-                continue;
-            };
-            if matches!(scope.kind, ArenaScopeKind::Module | ArenaScopeKind::Class) {
+            let kind = self.scope_kind(sid)?;
+            if matches!(
+                kind,
+                ArenaScopeKind::Module | ArenaScopeKind::Class | ArenaScopeKind::DunderClassCell
+            ) {
                 continue;
             }
-            if let OptBinding::Some(bid) = self.scope_get(sid, name) {
-                return NonlocalLookup::Found(bid);
+            if let OptBinding::Some(bid) = self.scope_get(sid, name)? {
+                return Ok(NonlocalLookup::Found(bid));
             }
         }
-        NonlocalLookup::Absent
+        Ok(NonlocalLookup::Absent)
     }
 
     /// Mark an aliased submodule import as used when its top-level module alias is loaded.
@@ -88,7 +159,7 @@ impl SemanticArena<'_, '_> {
         if segment == symbol {
             return Ok(OptBinding::None);
         }
-        let OptBinding::Some(sub_bid) = self.scope_get(scope_id, segment) else {
+        let OptBinding::Some(sub_bid) = self.scope_get(scope_id, segment)? else {
             return Ok(OptBinding::None);
         };
         if self.binding(sub_bid)?.kind != ArenaBindingKind::SubmoduleImport {
@@ -109,7 +180,7 @@ impl SemanticArena<'_, '_> {
         symbol: &str,
     ) -> Result<ArenaSymbol, ArenaHandleError> {
         if self.in_forward_reference() == Flag::Raised {
-            match self.scope_get(ScopeId::global(), symbol) {
+            match self.scope_get(ScopeId::global(), symbol)? {
                 OptBinding::Some(bid) if self.binding(bid)?.is_unbound() == Flag::Lowered => {
                     return Ok(ArenaSymbol::Binding(bid));
                 }
@@ -137,7 +208,7 @@ impl SemanticArena<'_, '_> {
             } else {
                 Flag::Lowered
             };
-            if let OptBinding::Some(bid) = self.scope_get(sid, symbol) {
+            if let OptBinding::Some(bid) = self.scope_get(sid, symbol)? {
                 match self.binding(bid)?.kind {
                     ArenaBindingKind::Annotation => continue,
                     ArenaBindingKind::Deletion
@@ -187,9 +258,9 @@ impl SemanticArena<'_, '_> {
         bid: BindingId,
     ) -> Result<LoadStep, ArenaHandleError> {
         let sym = name.id.as_str();
-        self.add_ref_load(bid);
+        self.add_ref_load(bid)?;
         if let OptBinding::Some(sub) = self.resolve_submodule_alias(sym, sid, bid)? {
-            self.add_ref_load(sub);
+            self.add_ref_load(sub)?;
         }
         let binding = *self.binding(bid)?;
         let kind = binding.kind;
@@ -208,22 +279,22 @@ impl SemanticArena<'_, '_> {
                     && self.binding(shadowed)?.is_unbound() == Flag::Lowered
                     && name.range.start() < binding.range.start()
                 {
-                    self.add_ref_load(shadowed);
+                    self.add_ref_load(shadowed)?;
                     return Ok(LoadStep::Resolved(shadowed));
                 }
                 Ok(LoadStep::Unbound)
             }
             ArenaBindingKind::UnboundException(OptBinding::None) => Ok(LoadStep::Unbound),
             ArenaBindingKind::UnboundException(OptBinding::Some(restored)) => {
-                self.add_ref_load(restored);
+                self.add_ref_load(restored)?;
                 if let OptBinding::Some(sub) = self.resolve_submodule_alias(sym, sid, restored)? {
-                    self.add_ref_load(sub);
+                    self.add_ref_load(sub)?;
                 }
                 Ok(LoadStep::Resolved(restored))
             }
             ArenaBindingKind::Global(OptBinding::Some(target))
             | ArenaBindingKind::Nonlocal(target) => {
-                self.add_ref_load(target);
+                self.add_ref_load(target)?;
                 Ok(LoadStep::Resolved(target))
             }
             ArenaBindingKind::Annotation
@@ -252,13 +323,13 @@ impl SemanticArena<'_, '_> {
     ) -> Result<ArenaReadResult, ArenaHandleError> {
         let sym = name.id.as_str();
         if self.in_forward_reference() == Flag::Raised {
-            match self.scope_get(ScopeId::global(), sym) {
+            match self.scope_get(ScopeId::global(), sym)? {
                 OptBinding::Some(bid) if self.binding(bid)?.is_unbound() == Flag::Lowered => {
-                    self.add_ref_load(bid);
+                    self.add_ref_load(bid)?;
                     if let OptBinding::Some(sub) =
                         self.resolve_submodule_alias(sym, ScopeId::global(), bid)?
                     {
-                        self.add_ref_load(sub);
+                        self.add_ref_load(sub)?;
                     }
                     return Ok(if self.scope_id.is_global() {
                         ArenaReadResult::ResolvedLocal(bid)
@@ -295,7 +366,7 @@ impl SemanticArena<'_, '_> {
             } else {
                 Flag::Lowered
             };
-            if let OptBinding::Some(bid) = self.scope_get(sid, sym) {
+            if let OptBinding::Some(bid) = self.scope_get(sid, sym)? {
                 match self.resolve_load_hit(name, sid, bid)? {
                     LoadStep::Continue => {}
                     LoadStep::Resolved(resolved) => {

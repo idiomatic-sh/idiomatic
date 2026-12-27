@@ -553,3 +553,42 @@ fn params_extract_and_compare_clauses_parse_cleanly() {
         assert!(matches!(err, PatternError::Rule(_)), "{bad}");
     }
 }
+
+#[test]
+fn r3_13_depth_3000_pattern_parse_clone_drop_on_512kib_stack() {
+    const DEPTH: usize = 3_000;
+    let handle = std::thread::Builder::new()
+        .name(String::from("r3-13-ryoql-512k"))
+        .stack_size(512 * 1024)
+        .spawn(|| {
+            let mut src = String::with_capacity(DEPTH * 16 + 32);
+            src.push_str("match r: block");
+            for _ in 0..DEPTH {
+                src.push_str(" { contains block");
+            }
+            for _ in 0..DEPTH {
+                src.push_str(" }");
+            }
+            src.push_str("; emit r;");
+
+            let tokens = query_tokens::factory::new(Off);
+            let parser = super::factory::new(tokens, PatternLibrary::empty(), Off);
+            let rule = parser
+                .parse(src.as_str().into())
+                .expect("depth-3000 pattern parses iteratively");
+            let cloned = rule.first.root.clone();
+            let mut depth = 0_usize;
+            let mut cur = &cloned;
+            while let Some(edge) = cur.edges.first() {
+                depth += 1;
+                cur = &edge.target;
+            }
+            assert_eq!(depth, DEPTH, "cloned pattern preserves exact nesting depth");
+            drop(cloned);
+            drop(rule);
+        })
+        .expect("spawn 512 KiB stack test thread");
+    handle
+        .join()
+        .expect("depth-3000 parse -> clone -> drop must not overflow 512 KiB stack");
+}

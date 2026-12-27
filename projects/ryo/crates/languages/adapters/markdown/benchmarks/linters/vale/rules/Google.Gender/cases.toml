@@ -2,8 +2,8 @@
 name = "flags_gendered_slash_pronouns"
 files = { "doc.md" = "Ask whether he/she or s/he approves.\n" }
 expected = [
-    { rule = "Google.Gender", file = "doc.md", line = 1 },
-    { rule = "Google.Gender", file = "doc.md", line = 1 },
+  { rule = "Google.Gender", file = "doc.md", line = 1 },
+  { rule = "Google.Gender", file = "doc.md", line = 1 },
 ]
 
 [[cases]]
