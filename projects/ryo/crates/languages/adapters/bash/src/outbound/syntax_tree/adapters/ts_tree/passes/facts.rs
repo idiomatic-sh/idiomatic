@@ -9,7 +9,8 @@ use core::fmt::Write as _;
 use ryo_language::connection::errors::WalkError;
 use ryo_language::walk::concepts::syntax_stream::schema::SyntaxValue;
 use ryo_language::walk::concepts::syntax_tree_provider::interface::{
-    MultiValuedFields, ProviderCapabilities, RawNameNormalization, SyntaxPropertyMask,
+    MultiValuedFields, ProviderCapabilities, RawNameNormalization, StringDecodedSource,
+    SyntaxPropertyMask,
 };
 use ryo_language::{FieldCode, Flag, SyntaxProperty};
 use tree_sitter::Node as TsNode;
@@ -53,6 +54,7 @@ pub(in super::super) fn capabilities() -> ProviderCapabilities {
         supported_properties,
         token_properties: supported_properties,
         static_name_raw_bytes: RawNameNormalization::VerbatimOrBackslashEscaped,
+        string_decoded_source: StringDecodedSource::LocalSpan,
         multi_valued_fields,
     }
 }
@@ -676,84 +678,91 @@ fn expression_pure(node: TsNode<'_>, tables: &GrammarTables) -> Result<SyntaxVal
     Ok(SyntaxValue::Number(num.into()))
 }
 
-/// Recursively test whether `node` performs no command execution or state mutation.
-fn subtree_is_pure(node: TsNode<'_>, tables: &GrammarTables) -> Flag {
-    match node.kind() {
-        "word"
-        | "raw_string"
-        | "ansi_c_string"
-        | "string_content"
-        | "variable_name"
-        | "special_variable_name"
-        | "test_operator"
-        | "regex"
-        | "extglob_pattern"
-        | "simple_expansion" => Flag::Raised,
-        "number"
-        | "string"
-        | "concatenation"
-        | "parenthesized_expression"
-        | "subscript"
-        | "ternary_expression" => children_are_pure(node, tables),
-        "expansion" => {
-            if let Some(op_node) =
-                node.child_by_field_id(schemas::ts_field_id_for(tables, Field::Operator))
-                && matches!(op_node.kind(), "=" | ":=")
-            {
-                return Flag::Lowered;
+/// Iteratively test whether `root` performs no command execution or state mutation.
+fn subtree_is_pure(root: TsNode<'_>, tables: &GrammarTables) -> Flag {
+    let op_id = schemas::ts_field_id_for(tables, Field::Operator);
+    let mut stack = vec![root];
+    while let Some(node) = stack.pop() {
+        match node.kind() {
+            "word"
+            | "raw_string"
+            | "ansi_c_string"
+            | "string_content"
+            | "variable_name"
+            | "special_variable_name"
+            | "test_operator"
+            | "regex"
+            | "extglob_pattern"
+            | "simple_expansion" => {}
+            "number"
+            | "string"
+            | "concatenation"
+            | "parenthesized_expression"
+            | "subscript"
+            | "ternary_expression" => push_pure_children(node, tables, &mut stack),
+            "expansion" => {
+                if let Some(op_node) = node.child_by_field_id(op_id)
+                    && matches!(op_node.kind(), "=" | ":=")
+                {
+                    return Flag::Lowered;
+                }
+                push_pure_children(node, tables, &mut stack);
             }
-            children_are_pure(node, tables)
-        }
-        "binary_expression" => {
-            if let Some(op_node) =
-                node.child_by_field_id(schemas::ts_field_id_for(tables, Field::Operator))
-                && matches!(
-                    op_node.kind(),
-                    "=" | "+="
-                        | "-="
-                        | "*="
-                        | "/="
-                        | "%="
-                        | "<<="
-                        | ">>="
-                        | "&="
-                        | "|="
-                        | "^="
-                        | "**="
-                )
-            {
-                return Flag::Lowered;
+            "binary_expression" => {
+                if let Some(op_node) = node.child_by_field_id(op_id)
+                    && matches!(
+                        op_node.kind(),
+                        "=" | "+="
+                            | "-="
+                            | "*="
+                            | "/="
+                            | "%="
+                            | "<<="
+                            | ">>="
+                            | "&="
+                            | "|="
+                            | "^="
+                            | "**="
+                    )
+                {
+                    return Flag::Lowered;
+                }
+                push_pure_children(node, tables, &mut stack);
             }
-            children_are_pure(node, tables)
-        }
-        "unary_expression" => {
-            if let Some(op_node) =
-                node.child_by_field_id(schemas::ts_field_id_for(tables, Field::Operator))
-                && matches!(op_node.kind(), "++" | "--")
-            {
-                return Flag::Lowered;
+            "unary_expression" => {
+                if let Some(op_node) = node.child_by_field_id(op_id)
+                    && matches!(op_node.kind(), "++" | "--")
+                {
+                    return Flag::Lowered;
+                }
+                push_pure_children(node, tables, &mut stack);
             }
-            children_are_pure(node, tables)
+            _ => return Flag::Lowered,
         }
-        _ => Flag::Lowered,
     }
+    Flag::Raised
 }
 
-/// Check that every AST child of `node` is syntactically pure.
-fn children_are_pure(node: TsNode<'_>, tables: &GrammarTables) -> Flag {
+/// Push every AST child of `node` onto `stack` in reverse grammar order.
+fn push_pure_children<'ast>(
+    node: TsNode<'ast>,
+    tables: &GrammarTables,
+    stack: &mut Vec<TsNode<'ast>>,
+) {
+    let base = stack.len();
     let mut cursor = node.walk();
     if cursor.goto_first_child() {
         loop {
             let child = cursor.node();
-            if schemas::is_ast(tables, child.kind_id()) == Flag::Raised
-                && subtree_is_pure(child, tables) == Flag::Lowered
-            {
-                return Flag::Lowered;
+            if schemas::is_ast(tables, child.kind_id()) == Flag::Raised {
+                stack.push(child);
             }
             if !cursor.goto_next_sibling() {
                 break;
             }
         }
     }
-    Flag::Raised
+    if let Some(pushed) = stack.get_mut(base..) {
+        pushed.reverse();
+    }
 }

@@ -7,9 +7,9 @@ use crate::direct_match::concepts::screener::types::{
 };
 use crate::direct_match::concepts::vm_ir::search::{CompiledByteFinder, MultiNeedleMatch};
 use crate::direct_match::schema::internal::{
-    ChunkSlot, LiteralChunk, LiteralLane, LiteralScreen, NonAsciiScreen, RegexScreen,
-    RegexScreenEntry, SC_DESCEND_UNKNOWN, SC_HAS_TOKEN_ROOT, SC_NEEDS_ANCESTORS, SC_NEEDS_CFG,
-    SC_NEEDS_TOKENS, ScreenId,
+    ChunkSlot, CiLiteralChunk, LiteralChunk, LiteralLane, LiteralScreen, NonAsciiScreen,
+    RegexScreen, RegexScreenEntry, SC_DESCEND_UNKNOWN, SC_HAS_TOKEN_ROOT, SC_NEEDS_ANCESTORS,
+    SC_NEEDS_CFG, SC_NEEDS_TOKENS, ScreenId,
 };
 use crate::direct_match::schema::{
     BitWord, ClauseId, DescendBits, DirectProgram, FileContext, SourceBytes,
@@ -65,10 +65,51 @@ where
     }
 }
 
-/// Scan one literal automaton chunk using SIMD `find_first` + bounded O(N) overlapping tail scan,
-/// setting matching pattern IDs in `present_bits`.
+/// Mark every global `ScreenId` corresponding to a set bit in `seen` into `present_bits`.
+#[inline]
+fn record_chunk_seen_bits(mut seen: u64, ids: &[ScreenId], present_bits: &mut [BitWord]) {
+    while seen != 0 {
+        let Ok(bit) = usize::try_from(seen.trailing_zeros()) else {
+            break;
+        };
+        seen &= seen - 1;
+        if let Some(&id) = ids.get(bit)
+            && let Some(word) = present_bits.get_mut(id.0 >> 6_u32)
+        {
+            word.0 |= 1_u64 << (id.0 & 63);
+        }
+    }
+}
+
+/// Scan one case-sensitive literal chunk using mandatory SIMD Teddy `find_first` + bounded O(N) overlapping tail scan.
 #[inline]
 fn scan_literal_chunk(chunk: &LiteralChunk, src: SourceBytes<'_>, present_bits: &mut [BitWord]) {
+    let MultiNeedleMatch::Found { pattern, resume_at } = chunk.ac.find_first(src.0) else {
+        return;
+    };
+    let mut seen = 0_u64;
+    let all = chunk.local_all;
+    if pattern < 64 {
+        seen |= 1_u64 << pattern;
+    }
+    if seen != all
+        && let Some(tail) = src.0.get(resume_at..)
+    {
+        for pat in chunk.ac.overlapping_patterns(tail) {
+            if pat < 64 {
+                seen |= 1_u64 << pat;
+                if seen == all {
+                    break;
+                }
+            }
+        }
+    }
+    record_chunk_seen_bits(seen, &chunk.ids, present_bits);
+}
+
+/// Scan one ASCII case-insensitive chunk using `find_first` + bounded O(N) overlapping tail scan.
+#[inline]
+fn scan_ci_chunk(chunk: &CiLiteralChunk, src: SourceBytes<'_>, present_bits: &mut [BitWord]) {
     let MultiNeedleMatch::Found { pattern, resume_at } =
         chunk.ac.find_first(src.0, chunk.max_pat_len)
     else {
@@ -91,17 +132,7 @@ fn scan_literal_chunk(chunk: &LiteralChunk, src: SourceBytes<'_>, present_bits: 
             }
         }
     }
-    while seen != 0 {
-        let Ok(bit) = usize::try_from(seen.trailing_zeros()) else {
-            break;
-        };
-        seen &= seen - 1;
-        if let Some(&id) = chunk.ids.get(bit)
-            && let Some(word) = present_bits.get_mut(id.0 >> 6_u32)
-        {
-            word.0 |= 1_u64 << (id.0 & 63);
-        }
-    }
+    record_chunk_seen_bits(seen, &chunk.ids, present_bits);
 }
 
 /// Resolve and cache whether `src` contains non-ASCII bytes on `scratch`.
@@ -397,7 +428,7 @@ pub(super) fn run_literal_screen(
 /// Lazily scan case-insensitive screen chunks to test whether any ID in `ids` appears in `src`.
 fn ci_ids_match(
     ids: &[ScreenId],
-    ci_chunks: &[LiteralChunk],
+    ci_chunks: &[CiLiteralChunk],
     ci_word_chunk: &[ChunkSlot],
     src: SourceBytes<'_>,
     chunk_scanned: &mut [ChunkScanState],
@@ -417,7 +448,7 @@ fn ci_ids_match(
                     *state = ChunkScanState::Scanned;
                 }
                 if let Some(chunk) = ci_chunks.get(cidx) {
-                    scan_literal_chunk(chunk, src, bits);
+                    scan_ci_chunk(chunk, src, bits);
                 }
                 if bits
                     .get(wid.0 >> 6_u32)
@@ -436,7 +467,7 @@ struct RegexTables<'a> {
     /// Per-`ScreenId` regex screen entries.
     entries: &'a [RegexScreenEntry],
     /// Lazy case-insensitive multi-needle chunks.
-    ci_chunks: &'a [LiteralChunk],
+    ci_chunks: &'a [CiLiteralChunk],
     /// Map from CI word ordinal to owning chunk index.
     ci_word_chunk: &'a [ChunkSlot],
 }

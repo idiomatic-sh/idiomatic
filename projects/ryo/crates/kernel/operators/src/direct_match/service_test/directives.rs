@@ -1,5 +1,7 @@
 //! Comment directives, suppression policies, rejected-file behavior, and relocated-span tests.
 
+mod round2_scaling;
+
 use super::super::concepts::compiler;
 use super::super::concepts::compiler::interface::CompilerServicePort as _;
 use super::super::interface::DirectMatchServicePort as _;
@@ -294,7 +296,8 @@ fn comment_governed_line_rules_reject_invalid_syntax_and_honor_comments_on_accep
 #[test]
 fn synthesized_qualified_name_never_prefilters_out_verbatim_provider() {
     use ryo_relations::description::types::{
-        MultiValuedFields, ProviderCapabilities, RawNameNormalization, SyntaxPropertyMask,
+        MultiValuedFields, ProviderCapabilities, RawNameNormalization, StringDecodedSource,
+        SyntaxPropertyMask,
     };
 
     let compiler = compiler::factory::new(QuietKit);
@@ -326,6 +329,7 @@ fn synthesized_qualified_name_never_prefilters_out_verbatim_provider() {
         supported_properties: SyntaxPropertyMask::ALL,
         token_properties: SyntaxPropertyMask::ALL,
         static_name_raw_bytes: RawNameNormalization::VerbatimOrBackslashEscaped,
+        string_decoded_source: StringDecodedSource::LocalSpan,
         multi_valued_fields: MultiValuedFields::EMPTY,
     };
     let prog = compiler

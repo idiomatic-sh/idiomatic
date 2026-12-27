@@ -2,9 +2,9 @@
 
 use super::super::interface::MatcherServicePort;
 use super::super::types::{
-    AxisSession, AxisStep, CachedDirectItem, CandFound, DirectItemsGranularity, DirectItemsSlot,
-    EndFrame, HashedKey, KeyCacheTarget, MatchFlow, MatchKeyProbe, RootNode, SiblingIndexTag,
-    SlotLookup, SlotSelect, VmRun,
+    AxisSession, AxisStep, CachedDirectItem, CandFound, CollectKeysBase, DirectItemsGranularity,
+    DirectItemsSlot, EndFrame, HashedKey, KeyCacheTarget, MatchFlow, MatchKeyProbe, RootNode,
+    SiblingIndexTag, SlotLookup, SlotSelect, VmRun,
 };
 use super::{MatcherSessionService, cache, dispatch, keyed_extract, local, session, sibling};
 use crate::direct_match::concepts::vm_ir::ops::SibAxisData;
@@ -419,7 +419,12 @@ where
             };
             *end_slot = sess.end_pc;
             session_svc.state.cont_depth = Count(depth + 1);
+            let prev_ckb = session_svc.state.collect_keys_base;
+            if plan.cacheable == Flag::Raised {
+                session_svc.state.collect_keys_base = CollectKeysBase::Active(Count(saved));
+            }
             let exec_res = dispatch::exec_ops(session_svc, run, sess.sub_pc);
+            session_svc.state.collect_keys_base = prev_ckb;
             session_svc.state.cont_depth = Count(depth);
             session_svc.state.slots.truncate(saved);
             match exec_res {

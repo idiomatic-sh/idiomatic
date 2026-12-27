@@ -167,3 +167,13 @@ expected = [{ rule = "F601", file = "case.py", start = 19, end = 20 }]
 name = "zero-float-before-int-space-before-colon"
 files = { "case.py" = "values = {0.0 : 1, 0: 2}\n" }
 expected = [{ rule = "F601", file = "case.py", start = 19, end = 20 }]
+
+[[cases]]
+name = "signed-negative-two-int-float"
+files = { "case.py" = "d = {-2: \"first\", -2.0: \"second\"}\n" }
+expected = [{ rule = "F601", file = "case.py", start = 18, end = 22 }]
+
+[[cases]]
+name = "positive-thousand-int-float"
+files = { "case.py" = "d = {1000: \"a\", 1000.0: \"b\"}\n" }
+expected = [{ rule = "F601", file = "case.py", start = 16, end = 22 }]

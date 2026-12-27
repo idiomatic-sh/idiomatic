@@ -88,7 +88,7 @@ fn check_shape_capabilities(
                     CaptureMode::Project => {
                         slot_elements.extend([(0_usize, cur.element)]);
                     }
-                    CaptureMode::Operand(slot) => {
+                    CaptureMode::Operand(slot) | CaptureMode::KeyOnly(slot) => {
                         slot_elements.extend([(usize::from(slot), cur.element)]);
                     }
                     CaptureMode::Local => {}
@@ -283,7 +283,7 @@ enum RootSlot {
 const fn root_capture_slot(root: &StructuralMatch) -> RootSlot {
     match root.capture {
         CaptureMode::Project => RootSlot::Slot(0_usize),
-        CaptureMode::Operand(slot) => RootSlot::Slot(slot.0),
+        CaptureMode::Operand(slot) | CaptureMode::KeyOnly(slot) => RootSlot::Slot(slot.0),
         CaptureMode::Local => RootSlot::Absent,
     }
 }

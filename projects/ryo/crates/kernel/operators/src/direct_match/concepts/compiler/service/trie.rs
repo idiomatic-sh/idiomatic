@@ -4,22 +4,20 @@ use super::super::constants::{
     ARENA_INIT_CAP, PROVEN_BINDING_READS_ZERO, PROVEN_BINDING_VALUE_READS_ZERO,
     PROVEN_EXPRESSION_PURE_ZERO, PROVEN_FLOW_IMPLICIT_RETURN_ZERO, PROVEN_FLOW_REACHABLE_ZERO,
     PROVEN_NUMERIC_EXACT_ZERO, PROVEN_STRING_ESCAPED_ZERO, USED_BINDING_READS_ZERO,
-    USED_BINDING_VALUE_READS_ZERO, USED_EXPRESSION_PURE_ZERO, USED_FIRST_BYTE,
-    USED_FLOW_IMPLICIT_RETURN_ZERO, USED_FLOW_REACHABLE_ZERO, USED_HAS_SHADOWED,
-    USED_NUMERIC_EXACT_ZERO, USED_OP, USED_PARENT, USED_STRING_ESCAPED_ZERO, USED_TAG, USED_TEXT,
+    USED_BINDING_VALUE_READS_ZERO, USED_EXPRESSION_PURE_ZERO, USED_FLOW_IMPLICIT_RETURN_ZERO,
+    USED_FLOW_REACHABLE_ZERO, USED_HAS_SHADOWED, USED_NUMERIC_EXACT_ZERO, USED_STRING_ESCAPED_ZERO,
     WORD_MASK, WORD_SHIFT,
 };
 use super::super::types::{
-    ActiveFieldEdge, BuildCtx, BuiltTries, ClauseU16, DraftClause, Entry, FieldPick, KindBucket,
-    KindCodeKey, ParentKinds, PendingChildSplit, ProvenEdges, ProvenFacts, RarityScore, SplitKind,
-    TrieAscent, TrieBuildState, TrieChoice, TrieDepth, TrieMask,
+    ActiveFieldEdge, BuildCtx, BuiltTries, ClauseU16, DraftClause, Entry, PendingChildSplit,
+    ProvenEdges, ProvenFacts, RarityScore, SplitKind, TrieAscent, TrieBuildState, TrieChoice,
+    TrieDepth, TrieMask,
 };
-use super::{trie_select, trie_splits};
+use super::trie_splits;
 use crate::direct_match::concepts::vm_ir::schema::{ClauseFastGate, TRIE_EMPTY, TrieId};
-use crate::direct_match::concepts::vm_ir::trie::{ClauseSet, KindLut, SplitKey, TrieNode};
+use crate::direct_match::concepts::vm_ir::trie::{ClauseSet, TrieNode};
 use crate::direct_match::errors::DirectCompileError;
 use crate::direct_match::schema::ClauseId;
-use rustc_hash::FxHashMap;
 use ryo_language::walk::concepts::syntax_tree::schema::{KindMask, SemanticEdge};
 use ryo_language::{Count, Flag, SyntaxProperty};
 use ryo_relations::description::types::MultiValuedFields;
@@ -263,216 +261,12 @@ impl TrieBuildState {
         self.alloc(TrieNode::Leaf(set.clone()), set)
     }
 
-    /// Attempts to build a tag lookup split when any entry requires a single exact tag.
-    fn build_tag_split(&mut self, entries: &[Entry<'_>], ctx: BuildCtx<'_>) -> TrieChoice {
-        if (ctx.used_mask.0 & USED_TAG) != 0
-            || !entries.iter().any(|entry| entry.shape.tags.len() == 1)
-        {
-            return TrieChoice::Unbuilt;
-        }
-        let mut by_tag: FxHashMap<KindCodeKey, Vec<Entry<'_>>> = FxHashMap::default();
-        let mut wildcard = Vec::new();
-        for &entry in entries {
-            if let [only_tag] = entry.shape.tags.as_ref() {
-                let mut next = entry;
-                if ctx.depth.0 == 1
-                    && trie_select::is_node_only_target(entry.root, ctx.node_kinds) == Flag::Raised
-                    && let ActiveFieldEdge::Pending {
-                        edge_idx,
-                        split: PendingChildSplit::Tag,
-                    } = entry.active_field
-                {
-                    next.proven_edges.0 |= 1_u64 << edge_idx.0;
-                    next.active_field = ActiveFieldEdge::None;
-                }
-                by_tag
-                    .entry(KindCodeKey(u16::from(*only_tag)))
-                    .or_default()
-                    .push(next);
-            } else {
-                wildcard.push(entry);
-            }
-        }
-        let mut buckets: Vec<KindBucket<'_>> = by_tag
-            .into_iter()
-            .map(|(key, sub_entries)| KindBucket {
-                key,
-                entries: sub_entries,
-            })
-            .collect();
-        buckets.sort_unstable_by_key(|bucket| bucket.key);
-        let next_mask = TrieMask(ctx.used_mask.0 | USED_TAG);
-        let next_ctx = BuildCtx {
-            used_mask: next_mask,
-            root_used_mask: if ctx.depth.0 == 0 {
-                next_mask
-            } else {
-                ctx.root_used_mask
-            },
-            ..ctx
-        };
-        let lut = trie_splits::compile_kind_lut(self, buckets, next_ctx, &mut wildcard);
-        let wild_id = self.build_node(&wildcard, next_ctx);
-        let node_id = if matches!(lut, KindLut::Empty) {
-            wild_id
-        } else {
-            self.alloc(
-                TrieNode::Split {
-                    key: SplitKey::Tag(lut),
-                    wildcard: wild_id,
-                },
-                trie_select::live_set(entries),
-            )
-        };
-        TrieChoice::Built(node_id)
-    }
-
-    /// Attempts to build a direct parent-kind lookup split at root depth.
-    fn build_parent_kind_split(&mut self, entries: &[Entry<'_>], ctx: BuildCtx<'_>) -> TrieChoice {
-        if ctx.depth.0 != 0
-            || (ctx.used_mask.0 & USED_PARENT) != 0
-            || !entries.iter().any(|entry| {
-                matches!(
-                    trie_select::direct_parent_kinds(entry.shape, ctx.max_kind),
-                    ParentKinds::Edge { .. }
-                )
-            })
-        {
-            return TrieChoice::Unbuilt;
-        }
-        let mut by_par: Vec<Vec<Entry<'_>>> = vec![Vec::new(); ctx.max_kind.0];
-        let mut wildcard = Vec::new();
-        for &entry in entries {
-            if let ParentKinds::Edge {
-                edge_idx,
-                kinds,
-                fully_proven,
-            } = trie_select::direct_parent_kinds(entry.shape, ctx.max_kind)
-            {
-                let mut proven_edges = entry.proven_edges;
-                if fully_proven == Flag::Raised
-                    && edge_idx.0 < 64
-                    && trie_select::is_node_only_target(entry.root, ctx.node_kinds) == Flag::Raised
-                {
-                    proven_edges = ProvenEdges(proven_edges.0 | (1_u64 << edge_idx.0));
-                }
-                let proven = Entry {
-                    proven_edges,
-                    ..entry
-                };
-                trie_splits::push_entry_for_kinds(&mut by_par, kinds, proven);
-            } else {
-                wildcard.push(entry);
-            }
-        }
-        let next_mask = TrieMask(ctx.used_mask.0 | USED_PARENT);
-        let next_ctx = BuildCtx {
-            used_mask: next_mask,
-            root_used_mask: next_mask,
-            ..ctx
-        };
-        let buckets: Vec<KindBucket<'_>> = by_par
-            .into_iter()
-            .enumerate()
-            .filter(|(_, sub)| !sub.is_empty())
-            .filter_map(|(kind_idx, sub)| {
-                u16::try_from(kind_idx).ok().map(|ku| KindBucket {
-                    key: KindCodeKey(ku),
-                    entries: sub,
-                })
-            })
-            .collect();
-        let mut overflow = Vec::new();
-        let lut = trie_splits::compile_kind_lut(self, buckets, next_ctx, &mut overflow);
-        for entry in overflow {
-            let mut stripped = entry;
-            if let ParentKinds::Edge { edge_idx, .. } =
-                trie_select::direct_parent_kinds(entry.shape, ctx.max_kind)
-                && edge_idx.0 < 64
-            {
-                stripped.proven_edges =
-                    ProvenEdges(stripped.proven_edges.0 & !(1_u64 << edge_idx.0));
-            }
-            wildcard.push(stripped);
-        }
-        let wild_id = self.build_node(&wildcard, next_ctx);
-        let node_id = if matches!(lut, KindLut::Empty) {
-            wild_id
-        } else {
-            self.alloc(
-                TrieNode::Split {
-                    key: SplitKey::ParentKind(lut),
-                    wildcard: wild_id,
-                },
-                trie_select::live_set(entries),
-            )
-        };
-        TrieChoice::Built(node_id)
-    }
-
-    /// Attempts to reset traversal back to the root node to perform additional root splits.
-    fn build_reset_to_root(&mut self, entries: &[Entry<'_>], ctx: BuildCtx<'_>) -> TrieChoice {
-        if ctx.depth.0 == 0 || ctx.in_multi_field == Flag::Raised || ctx.root_used_fields.len() >= 3
-        {
-            return TrieChoice::Unbuilt;
-        }
-        let reset_entries: Vec<Entry<'_>> = entries
-            .iter()
-            .map(|&entry| Entry {
-                shape: entry.root,
-                active_field: ActiveFieldEdge::None,
-                ..entry
-            })
-            .collect();
-        let reset_mask = TrieMask(
-            ctx.root_used_mask.0 | USED_TAG | USED_TEXT | USED_OP | USED_PARENT | USED_FIRST_BYTE,
-        );
-        let has_field = matches!(
-            trie_select::fields::pick_best_field(
-                &reset_entries,
-                ctx.root_used_fields,
-                ctx.max_kind,
-                ctx.node_kinds,
-                TrieAscent::AtOrBelowRoot,
-                ctx.multi_valued_fields,
-            ),
-            FieldPick::Field(_)
-        );
-        let has_root_split = trie_select::has_remaining_root_split(
-            &reset_entries,
-            reset_mask,
-            ctx.max_kind,
-            ctx.multi_valued_fields,
-        ) == Flag::Raised;
-        if !has_field && !has_root_split {
-            return TrieChoice::Unbuilt;
-        }
-        let next_ctx = BuildCtx {
-            depth: TrieDepth(0),
-            used_mask: reset_mask,
-            root_used_mask: reset_mask,
-            used_fields: ctx.root_used_fields,
-            root_used_fields: ctx.root_used_fields,
-            used_bytes: ctx.used_bytes,
-            max_kind: ctx.max_kind,
-            node_kinds: ctx.node_kinds,
-            multi_valued_fields: ctx.multi_valued_fields,
-            in_multi_field: Flag::Lowered,
-            ascent: TrieAscent::AtOrBelowRoot,
-        };
-        let next = self.build_node(&reset_entries, next_ctx);
-        TrieChoice::Built(self.alloc(
-            TrieNode::ResetToRoot { next },
-            trie_select::live_set(entries),
-        ))
-    }
-
-    /// Recursively compiles a dispatch trie node for `entries` under context `ctx`.
+    /// Compiles a dispatch trie node for `entries` under context `ctx`.
     pub(super) fn build_node(&mut self, entries: &[Entry<'_>], ctx: BuildCtx<'_>) -> TrieId {
         if entries.is_empty() {
             return TRIE_EMPTY;
         }
-        if let TrieChoice::Built(id) = self.build_tag_split(entries, ctx) {
+        if let TrieChoice::Built(id) = trie_splits::root::build_tag_split(self, entries, ctx) {
             return id;
         }
         for kind in [SplitKind::Text, SplitKind::Op] {
@@ -480,7 +274,9 @@ impl TrieBuildState {
                 return id;
             }
         }
-        if let TrieChoice::Built(id) = self.build_parent_kind_split(entries, ctx) {
+        if let TrieChoice::Built(id) =
+            trie_splits::root::build_parent_kind_split(self, entries, ctx)
+        {
             return id;
         }
         if let TrieChoice::Built(id) =
@@ -553,7 +349,7 @@ impl TrieBuildState {
         {
             return id;
         }
-        if let TrieChoice::Built(id) = self.build_reset_to_root(entries, ctx) {
+        if let TrieChoice::Built(id) = trie_splits::root::build_reset_to_root(self, entries, ctx) {
             return id;
         }
         self.record_leaf(entries)

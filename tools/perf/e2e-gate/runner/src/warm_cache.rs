@@ -67,10 +67,46 @@ impl fmt::Display for WarmCacheError {
 
 pub(crate) struct WarmCache {
     entries: BTreeMap<CacheKey, CachedFile>,
+    pending: BTreeMap<CacheKey, CachedFile>,
     file_path: Option<PathBuf>,
     fingerprint: [u8; 32],
     active_rule_count: usize,
     dirty: bool,
+}
+
+struct WarmCacheLockGuard {
+    lock_file: File,
+}
+
+impl WarmCacheLockGuard {
+    fn acquire(dir: &Path, cache_file: &Path) -> Result<Self, WarmCacheError> {
+        if fs::create_dir_all(dir).is_err() {
+            return Err(WarmCacheError::WriteIo);
+        }
+        let file_name = cache_file
+            .file_name()
+            .and_then(|name| name.to_str())
+            .unwrap_or("cache");
+        let lock_path = dir.join(format!(".{file_name}.lock"));
+        let Ok(lock_file) = OpenOptions::new()
+            .create(true)
+            .truncate(false)
+            .write(true)
+            .open(&lock_path)
+        else {
+            return Err(WarmCacheError::WriteIo);
+        };
+        if lock_file.lock().is_err() {
+            return Err(WarmCacheError::WriteIo);
+        }
+        Ok(Self { lock_file })
+    }
+}
+
+impl Drop for WarmCacheLockGuard {
+    fn drop(&mut self) {
+        let _ = self.lock_file.unlock();
+    }
 }
 
 struct Sha256Hasher {
@@ -605,24 +641,30 @@ fn write_atomic_stream(
 }
 
 impl WarmCache {
+    pub(crate) fn disabled(active_rule_count: usize) -> Self {
+        Self {
+            entries: BTreeMap::new(),
+            pending: BTreeMap::new(),
+            file_path: None,
+            fingerprint: [0_u8; 32],
+            active_rule_count,
+            dirty: false,
+        }
+    }
+
     pub(crate) fn try_load(
         dir: Option<&Path>,
         fingerprint: [u8; 32],
         active_rule_count: usize,
     ) -> Result<Self, WarmCacheError> {
         let Some(dir) = dir else {
-            return Ok(Self {
-                entries: BTreeMap::new(),
-                file_path: None,
-                fingerprint,
-                active_rule_count,
-                dirty: false,
-            });
+            return Ok(Self::disabled(active_rule_count));
         };
         let file_path = dir.join(format!("{}.ryocache", hex_digest(&fingerprint)));
         let entries = load_streaming(&file_path, fingerprint, active_rule_count)?;
         Ok(Self {
             entries,
+            pending: BTreeMap::new(),
             file_path: Some(file_path),
             fingerprint,
             active_rule_count,
@@ -660,7 +702,10 @@ impl WarmCache {
         }
         self.entries
             .retain(|existing, _| !updated_paths.contains(&existing.path));
+        self.pending
+            .retain(|existing, _| !updated_paths.contains(&existing.path));
         for (key, val) in updates {
+            self.pending.insert(key.clone(), val.clone());
             self.entries.insert(key, val);
         }
         if self.entries.len() > MAX_ENTRIES {
@@ -680,7 +725,7 @@ impl WarmCache {
     }
 
     pub(crate) fn try_flush(&self) -> Result<(), WarmCacheError> {
-        if !self.dirty {
+        if !self.dirty || self.pending.is_empty() {
             return Ok(());
         }
         let Some(file) = &self.file_path else {
@@ -689,13 +734,27 @@ impl WarmCache {
         let Some(dir) = file.parent() else {
             return Err(WarmCacheError::WriteIo);
         };
-        write_atomic_stream(
-            dir,
-            file,
-            &self.entries,
-            self.fingerprint,
-            self.active_rule_count,
-        )
+        let _lock = WarmCacheLockGuard::acquire(dir, file)?;
+        let mut latest = load_streaming(file, self.fingerprint, self.active_rule_count)?;
+        let updated_paths: BTreeSet<&str> =
+            self.pending.keys().map(|key| key.path.as_ref()).collect();
+        latest.retain(|existing, _| !updated_paths.contains(existing.path.as_ref()));
+        for (key, val) in &self.pending {
+            latest.insert(key.clone(), val.clone());
+        }
+        if latest.len() > MAX_ENTRIES {
+            let excess = latest.len().saturating_sub(MAX_ENTRIES);
+            let stale: Vec<CacheKey> = latest
+                .keys()
+                .filter(|existing| !updated_paths.contains(existing.path.as_ref()))
+                .take(excess)
+                .cloned()
+                .collect();
+            for key in stale {
+                latest.remove(&key);
+            }
+        }
+        write_atomic_stream(dir, file, &latest, self.fingerprint, self.active_rule_count)
     }
 }
 
@@ -703,7 +762,8 @@ impl WarmCache {
 mod tests {
     use super::*;
     use ryo_relations::description::types::{
-        MultiValuedFields, RawNameNormalization, SyntaxProperty, SyntaxPropertyMask,
+        MultiValuedFields, RawNameNormalization, StringDecodedSource, SyntaxProperty,
+        SyntaxPropertyMask,
     };
 
     fn sample_caps() -> ProviderCapabilities {
@@ -711,6 +771,7 @@ mod tests {
             supported_properties: SyntaxPropertyMask::EMPTY.with(SyntaxProperty::StaticName),
             token_properties: SyntaxPropertyMask::EMPTY,
             static_name_raw_bytes: RawNameNormalization::VerbatimOrBackslashEscaped,
+            string_decoded_source: StringDecodedSource::LocalSpan,
             multi_valued_fields: MultiValuedFields::EMPTY,
         }
     }
@@ -779,13 +840,17 @@ mod tests {
         );
         fs::remove_file(&path).expect("clean oob rule cache");
 
-        // Concurrent same-process writers succeed with unique temp files.
+        // Concurrent same-process writers must preserve the UNION of all disjoint keys.
+        let barrier = std::sync::Barrier::new(6);
         std::thread::scope(|scope| {
             let mut handles = Vec::new();
             for idx in 0..6 {
                 let dir = temp.path().to_path_buf();
+                let sync = &barrier;
                 handles.push(scope.spawn(move || {
                     let mut cache = WarmCache::try_load(Some(&dir), fp, 1).expect("load");
+                    // Synchronize all 6 writers on the same initial snapshot before flushing.
+                    sync.wait();
                     let fk = file_key(&format!("f{idx}.py"), b"0123456789", false, true, "");
                     cache.extend(vec![(fk, CachedFile::Hits(vec![(0, 0, 4)]))]);
                     cache.try_flush().expect("flush");
@@ -795,7 +860,62 @@ mod tests {
                 handle.join().expect("join");
             }
         });
-        assert!(WarmCache::try_load(Some(temp.path()), fp, 1).is_ok());
+        let merged = WarmCache::try_load(Some(temp.path()), fp, 1).expect("merged load");
+        assert_eq!(
+            merged.len(),
+            6,
+            "concurrent writers must preserve union of all 6 disjoint entries"
+        );
+        for idx in 0..6 {
+            let fk = file_key(&format!("f{idx}.py"), b"0123456789", false, true, "");
+            assert_eq!(
+                merged.get(&fk),
+                Some(&CachedFile::Hits(vec![(0, 0, 4)])),
+                "lost update: f{idx}.py missing after concurrent publication"
+            );
+        }
+    }
+
+    #[test]
+    fn two_concurrent_writers_preserve_union_of_disjoint_keys() {
+        let fp = sample_fp();
+        let temp = tempfile::tempdir().expect("tempdir");
+        let barrier = std::sync::Barrier::new(2);
+        let key_a = file_key("alpha.py", b"0123456789", false, true, "pkg.alpha");
+        let key_b = file_key("beta.py", b"abcdefghij", false, true, "pkg.beta");
+
+        std::thread::scope(|scope| {
+            let dir_a = temp.path().to_path_buf();
+            let dir_b = temp.path().to_path_buf();
+            let ka = key_a.clone();
+            let kb = key_b.clone();
+            let sync = &barrier;
+            let h1 = scope.spawn(move || {
+                let mut c = WarmCache::try_load(Some(&dir_a), fp, 1).expect("load a");
+                sync.wait();
+                c.extend(vec![(ka, CachedFile::Hits(vec![(0, 1, 5)]))]);
+                c.try_flush().expect("flush a");
+            });
+            let h2 = scope.spawn(move || {
+                let mut c = WarmCache::try_load(Some(&dir_b), fp, 1).expect("load b");
+                sync.wait();
+                c.extend(vec![(kb, CachedFile::Hits(vec![(0, 2, 6)]))]);
+                c.try_flush().expect("flush b");
+            });
+            h1.join().expect("join a");
+            h2.join().expect("join b");
+        });
+
+        let final_cache = WarmCache::try_load(Some(temp.path()), fp, 1).expect("final load");
+        assert_eq!(final_cache.len(), 2);
+        assert_eq!(
+            final_cache.get(&key_a),
+            Some(&CachedFile::Hits(vec![(0, 1, 5)]))
+        );
+        assert_eq!(
+            final_cache.get(&key_b),
+            Some(&CachedFile::Hits(vec![(0, 2, 6)]))
+        );
     }
 
     #[test]

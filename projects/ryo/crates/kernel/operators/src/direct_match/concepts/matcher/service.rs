@@ -58,7 +58,8 @@ where
 
     #[inline]
     fn kit(&self) -> &Self::Kit {
-        &self.instruments
+        self.instruments
+            .measure_leaf(PointName::from(module_path!()), || &self.instruments)
     }
 }
 

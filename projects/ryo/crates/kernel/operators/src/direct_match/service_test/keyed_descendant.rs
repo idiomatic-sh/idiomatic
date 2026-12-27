@@ -52,6 +52,8 @@ const K_BLOCK: u16 = 7;
 const F_NAMES: u16 = 1;
 const F_TARGETS: u16 = 2;
 
+mod round2_regressions;
+
 struct DescTestProvider {
     nodes: Vec<FixtureNode>,
     static_names: Vec<Option<&'static str>>,

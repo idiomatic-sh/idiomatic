@@ -25,7 +25,7 @@ fn shape_binds_live_slot(root: &CompiledShape, live_slots: &BTreeSet<Count>) -> 
     while let Some(shape) = stack.pop() {
         let here = match shape.capture {
             CaptureMode::Project => live_slots.contains(&Count(0)),
-            CaptureMode::Operand(slot) => live_slots.contains(&slot),
+            CaptureMode::Operand(slot) | CaptureMode::KeyOnly(slot) => live_slots.contains(&slot),
             CaptureMode::Local => false,
         };
         if here {
@@ -79,7 +79,7 @@ const fn resolve_key_origin(edge_key: EdgeKey, target: &CompiledShape) -> KeyOri
             if matches!(target.capture_pattern, CapturePattern::Whole)
                 && match target.capture {
                     CaptureMode::Project => sibling.0 == 0,
-                    CaptureMode::Operand(slot) => sibling.0 == slot.0,
+                    CaptureMode::Operand(slot) | CaptureMode::KeyOnly(slot) => sibling.0 == slot.0,
                     CaptureMode::Local => false,
                 } =>
         {
@@ -106,7 +106,13 @@ fn ancestor_memo_id(edge: &CompiledEdge, exec: AxisExec) -> EdgeId {
 fn build_sibling_op(edge: &CompiledEdge, spec: EdgeEmitSpec, anc: AncScope) -> VmOp {
     let target = &edge.target;
     let origin = resolve_key_origin(edge.key, target);
-    let cache_scope = if vm_analysis::edge_target_is_cacheable(target) == Flag::Raised {
+    let sibling = match edge.key {
+        EdgeKey::Equal { sibling, .. } => sibling,
+        EdgeKey::Unkeyed => Count(0),
+    };
+    let cache_scope = if origin == KeyOrigin::Root
+        || vm_analysis::edge_target_is_cacheable(target, sibling) == Flag::Raised
+    {
         AncScope::Track
     } else {
         AncScope::None
@@ -134,18 +140,17 @@ fn build_descendant_op(
 ) -> Result<VmOp, DirectCompileError> {
     let target = &edge.target;
     let stops = edge_stops(&edge.through);
-    let key_mode = if matches!(edge.key, EdgeKey::Unkeyed) {
-        crate::direct_match::concepts::vm_ir::schema::SibKeyMode::Unkeyed
-    } else {
-        let origin = resolve_key_origin(edge.key, target);
-        let cache_scope = if origin == KeyOrigin::Root
-            || vm_analysis::edge_target_is_cacheable(target) == Flag::Raised
-        {
-            AncScope::Track
-        } else {
-            AncScope::None
-        };
-        classify::resolve_sib_key(edge.key, origin, cache_scope)
+    let key_mode = match edge.key {
+        EdgeKey::Unkeyed => crate::direct_match::concepts::vm_ir::schema::SibKeyMode::Unkeyed,
+        EdgeKey::Equal { sibling, .. } => {
+            let origin = resolve_key_origin(edge.key, target);
+            if origin == KeyOrigin::Nested
+                && vm_analysis::edge_target_is_cacheable(target, sibling) == Flag::Lowered
+            {
+                return Err(DirectCompileError::CyclicEdgeKey);
+            }
+            classify::resolve_sib_key(edge.key, origin, AncScope::Track)
+        }
     };
     let is_keyed = !matches!(
         key_mode,
@@ -173,7 +178,7 @@ fn build_descendant_op(
         ExportCaps::Export => match target.capture {
             CaptureMode::Local => true,
             CaptureMode::Project => (builder.owner_dep_slots & 1) == 0,
-            CaptureMode::Operand(slot) => {
+            CaptureMode::Operand(slot) | CaptureMode::KeyOnly(slot) => {
                 slot.0 < 64 && (builder.owner_dep_slots & (1_u64 << slot.0)) == 0
             }
         },

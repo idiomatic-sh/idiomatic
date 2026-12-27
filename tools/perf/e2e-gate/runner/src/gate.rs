@@ -58,21 +58,15 @@ pub struct ChildSummary {
     pub rows_emitted: usize,
     pub sha256_all: String,
     pub sha256_unsorted: String,
-    #[serde(default)]
     pub unknowns: usize,
-    #[serde(default)]
     pub unread: usize,
     #[serde(default)]
     pub refused_error: Option<String>,
-    #[serde(default)]
     pub tally_reads: usize,
-    #[serde(default)]
     pub tally_files: usize,
-    #[serde(default)]
     pub tally_evaluated: usize,
-    #[serde(default)]
+    pub cache_replayed: usize,
     pub tally_refused_files: usize,
-    #[serde(default)]
     pub tally_refused: usize,
     #[serde(default)]
     pub edited_file: Option<String>,
@@ -80,11 +74,8 @@ pub struct ChildSummary {
     pub ryopack_hits: Option<usize>,
     #[serde(default)]
     pub ryopack_misses: Option<usize>,
-    #[serde(default)]
     pub proc_wall_s: f64,
-    #[serde(default)]
     pub proc_cpu_s: f64,
-    #[serde(default)]
     pub peak_rss_mb: f64,
 }
 
@@ -224,6 +215,8 @@ struct TargetConfig {
     dedup_compare: bool,
     #[serde(default)]
     max_unknowns: usize,
+    #[serde(default)]
+    max_refused_files: usize,
     max_cold_10w_wall_s: f64,
     max_cold_10w_rss_mb: f64,
     max_warm_10w_wall_s: f64,
@@ -401,6 +394,38 @@ pub fn parse_summary(stdout: &str, label: &str) -> Result<ChildSummary, String> 
                 .map_err(|err| format!("{label}: malformed JSON summary: {err}"))?;
             if summary.effective_workers == 0 {
                 return Err(format!("{label}: effective_workers must be >= 1"));
+            }
+            if summary.rules_loaded == 0 {
+                return Err(format!("{label}: rules_loaded must be >= 1"));
+            }
+            for (metric, value) in [
+                ("wall_ms", summary.wall_ms),
+                ("cpu_ms", summary.cpu_ms),
+                ("proc_wall_s", summary.proc_wall_s),
+                ("proc_cpu_s", summary.proc_cpu_s),
+                ("peak_rss_mb", summary.peak_rss_mb),
+            ] {
+                if !value.is_finite() || value < 0.0 {
+                    return Err(format!("{label}: invalid {metric} value {value}"));
+                }
+            }
+            if summary.tally_refused_files > summary.files_listed {
+                return Err(format!(
+                    "{label}: tally_refused_files ({}) > files_listed ({})",
+                    summary.tally_refused_files, summary.files_listed
+                ));
+            }
+            if summary.tally_refused < summary.tally_refused_files {
+                return Err(format!(
+                    "{label}: tally_refused ({}) < tally_refused_files ({})",
+                    summary.tally_refused, summary.tally_refused_files
+                ));
+            }
+            if summary.tally_files.saturating_add(summary.cache_replayed) != summary.files_listed {
+                return Err(format!(
+                    "{label}: incomplete file accounting: tally_files({}) + cache_replayed({}) != files_listed({})",
+                    summary.tally_files, summary.cache_replayed, summary.files_listed
+                ));
             }
             for (field, digest) in [
                 ("sha256_all", &summary.sha256_all),
@@ -1634,6 +1659,21 @@ fn evaluate_target(
         if let Some(ref err) = p_cold.refused_error {
             failures.push(format!("{name}: refused_error={err:?}"));
         }
+        if cfg.oxlint_input_errors.is_none()
+            && (p_cold.tally_refused_files > cfg.max_refused_files
+                || p_cold.tally_refused > cfg.max_refused_files)
+        {
+            failures.push(format!(
+                "{name}: unexpected refusals tally_refused_files={} tally_refused={} (expected <= {})",
+                p_cold.tally_refused_files, p_cold.tally_refused, cfg.max_refused_files
+            ));
+        }
+        if p_cold.cache_replayed != 0 || p_cold.tally_files != p_cold.files_listed {
+            failures.push(format!(
+                "{name} cold {workers}w: incomplete cold execution tally_files={} cache_replayed={} files_listed={}",
+                p_cold.tally_files, p_cold.cache_replayed, p_cold.files_listed
+            ));
+        }
         if p_cold.unknowns > cfg.max_unknowns {
             failures.push(format!(
                 "{name}: unknowns={} (expected <= {})",
@@ -1722,8 +1762,8 @@ fn evaluate_target(
             ok: cold_ok && failures.is_empty(),
             oracle: None,
             inc_meta: None,
-            refused_files: None,
-            refused: None,
+            refused_files: Some(p_cold.tally_refused_files),
+            refused: Some(p_cold.tally_refused),
         });
 
         // 2. Warm-cache N-worker run in a fresh child process.
@@ -1753,6 +1793,8 @@ fn evaluate_target(
             && p_warm.unknowns == p_cold.unknowns
             && p_warm.unknowns <= cfg.max_unknowns
             && p_warm.unread == 0
+            && p_warm.tally_refused_files == p_cold.tally_refused_files
+            && p_warm.tally_refused == p_cold.tally_refused
             && p_warm.refused_error.is_none();
         let warm_order = p_warm.sha256_unsorted == cold_digest;
         if !warm_order {
@@ -1761,23 +1803,29 @@ fn evaluate_target(
                 p_warm.sha256_unsorted, cold_digest
             ));
         }
-        let warm_cache_hit = p_warm.tally_files == 0 && p_warm.tally_evaluated == 0;
+        let warm_cache_hit = p_warm.tally_files == 0
+            && p_warm.tally_evaluated == 0
+            && p_warm.cache_replayed == p_warm.files_listed;
         let mut warm_ok = warm_order;
         if !warm_det {
             warm_ok = false;
             failures.push(format!(
-                "{name} warm {workers}w determinism mismatch: warm=({}, {}) vs cold=({}, {})",
+                "{name} warm {workers}w determinism mismatch: warm=({}, {}, refused={}/{}) vs cold=({}, {}, refused={}/{})",
                 p_warm.rows_emitted,
                 &p_warm.sha256_all[..p_warm.sha256_all.len().min(16)],
+                p_warm.tally_refused_files,
+                p_warm.tally_refused,
                 p_cold.rows_emitted,
-                &p_cold.sha256_all[..p_cold.sha256_all.len().min(16)]
+                &p_cold.sha256_all[..p_cold.sha256_all.len().min(16)],
+                p_cold.tally_refused_files,
+                p_cold.tally_refused
             ));
         }
         if !warm_cache_hit {
             warm_ok = false;
             failures.push(format!(
-                "{name} warm {workers}w cache miss: tally_files={} tally_evaluated={}",
-                p_warm.tally_files, p_warm.tally_evaluated
+                "{name} warm {workers}w cache miss: tally_files={} tally_evaluated={} cache_replayed={}/{}",
+                p_warm.tally_files, p_warm.tally_evaluated, p_warm.cache_replayed, p_warm.files_listed
             ));
         }
         let warm_wall_budget = cfg.max_warm_10w_wall_s * multiworker_wall_scale;
@@ -1827,8 +1875,8 @@ fn evaluate_target(
             ok: warm_ok,
             oracle: None,
             inc_meta: None,
-            refused_files: None,
-            refused: None,
+            refused_files: Some(p_warm.tally_refused_files),
+            refused: Some(p_warm.tally_refused),
         });
 
         // 3. Optional 1-file incremental edit pass.
@@ -1866,14 +1914,36 @@ fn evaluate_target(
             let inc_wall_s = p_inc.wall_ms / 1000.0;
             let inc_cpu_s = p_inc.cpu_ms / 1000.0;
             let inc_rss_mb = p_inc.peak_rss_mb;
-            let ryopack_hits = p_inc.ryopack_hits.unwrap_or(0);
-            let ryopack_misses = p_inc.ryopack_misses.unwrap_or(0);
-            let pack_hit = ryopack_hits >= 1
+            let (ryopack_hits, ryopack_misses, pack_counts_present) =
+                match (p_inc.ryopack_hits, p_inc.ryopack_misses) {
+                    (Some(hits), Some(misses)) => (hits, misses, true),
+                    _ => (0, 0, false),
+                };
+            let pack_hit = pack_counts_present
+                && ryopack_hits >= 1
                 && ryopack_misses == 0
                 && !packs_before.is_empty()
                 && packs_after == packs_before;
 
             let mut inc_ok = true;
+            if !pack_counts_present {
+                inc_ok = false;
+                failures.push(format!(
+                    "{name} inc {incremental_scope}: missing ryopack_hits/ryopack_misses in summary"
+                ));
+            }
+            if p_inc.tally_refused_files != p_cold.tally_refused_files
+                || p_inc.tally_refused != p_cold.tally_refused
+            {
+                inc_ok = false;
+                failures.push(format!(
+                    "{name} inc {incremental_scope}: refusal mismatch inc=({},{}) vs cold=({},{})",
+                    p_inc.tally_refused_files,
+                    p_inc.tally_refused,
+                    p_cold.tally_refused_files,
+                    p_cold.tally_refused
+                ));
+            }
             if p_inc.rules_loaded != p_cold.rules_loaded {
                 inc_ok = false;
                 failures.push(format!(
@@ -2088,8 +2158,8 @@ fn evaluate_target(
                     ryopack_misses,
                     pack_hit,
                 }),
-                refused_files: None,
-                refused: None,
+                refused_files: Some(p_inc.tally_refused_files),
+                refused: Some(p_inc.tally_refused),
             });
         }
 
@@ -2123,6 +2193,10 @@ fn evaluate_target(
                 && p_1w.unknowns == p_cold.unknowns
                 && p_1w.unknowns <= cfg.max_unknowns
                 && p_1w.unread == 0
+                && p_1w.tally_files == p_1w.files_listed
+                && p_1w.cache_replayed == 0
+                && p_1w.tally_refused_files == p_cold.tally_refused_files
+                && p_1w.tally_refused == p_cold.tally_refused
                 && p_1w.refused_error.is_none();
             let stream_1w = read_publication(&publication_1w)?;
             let digest_1w = check_publication_digest(
@@ -2196,8 +2270,8 @@ fn evaluate_target(
                 ok: w1_ok,
                 oracle: None,
                 inc_meta: None,
-                refused_files: None,
-                refused: None,
+                refused_files: Some(p_1w.tally_refused_files),
+                refused: Some(p_1w.tally_refused),
             });
         }
 
@@ -2651,8 +2725,10 @@ pub fn run_gate(args: Vec<String>) -> Result<(), String> {
                     format!(
                         "{}: refused_files={} refused={}",
                         r.target,
-                        r.refused_files.unwrap_or(0),
-                        r.refused.unwrap_or(0)
+                        r.refused_files
+                            .map_or_else(|| String::from("missing"), |v| v.to_string()),
+                        r.refused
+                            .map_or_else(|| String::from("missing"), |v| v.to_string())
                     )
                 })
                 .collect();
@@ -2981,6 +3057,7 @@ mod tests {
             max_oracle_extra: 0,
             dedup_compare: false,
             max_unknowns: 0,
+            max_refused_files: 0,
             max_cold_10w_wall_s: 1.0,
             max_cold_10w_rss_mb: 100.0,
             max_warm_10w_wall_s: 1.0,
@@ -3342,7 +3419,9 @@ mod tests {
             {
                 fs::write(&pair[1], PUBLICATION).unwrap();
             }
-            let mut summary = child_summary(PUBLICATION);
+            let is_warm = args.iter().any(|a| a == "--cache-dir")
+                && !args.iter().any(|a| a == "--dump-unsorted-jsonl");
+            let mut summary = child_summary_for_pass(PUBLICATION, is_warm);
             summary["effective_workers"] = 1.into();
             Ok(ChildRun {
                 rc: 0,
@@ -3363,14 +3442,63 @@ mod tests {
     const PUBLICATION: &str = "1\n2\n";
     const REORDERED: &str = "2\n1\n";
 
-    fn child_summary(stream: &str) -> serde_json::Value {
+    fn child_summary_for_pass(stream: &str, warm: bool) -> serde_json::Value {
         serde_json::json!({
             "effective_workers": 10,
-            "rules_loaded": 1, "files_listed": 1, "rows_emitted": 2,
-            "wall_ms": 1.0, "cpu_ms": 1.0, "peak_rss_mb": 1.0,
+            "rules_loaded": 1,
+            "files_listed": 1,
+            "rows_emitted": 2,
+            "wall_ms": 1.0,
+            "cpu_ms": 1.0,
+            "proc_wall_s": 0.001,
+            "proc_cpu_s": 0.001,
+            "peak_rss_mb": 1.0,
+            "unknowns": 0,
+            "unread": 0,
+            "tally_reads": if warm { 0 } else { 1 },
+            "tally_files": if warm { 0 } else { 1 },
+            "tally_evaluated": if warm { 0 } else { 1 },
+            "cache_replayed": if warm { 1 } else { 0 },
+            "tally_refused_files": 0,
+            "tally_refused": 0,
             "sha256_all": format!("{:x}", Sha256::digest(PUBLICATION)),
             "sha256_unsorted": format!("{:x}", Sha256::digest(stream)),
         })
+    }
+
+    fn child_summary(stream: &str) -> serde_json::Value {
+        child_summary_for_pass(stream, false)
+    }
+
+    #[test]
+    fn summary_rejects_missing_counters_and_refusal_accounting() {
+        for required in [
+            "unknowns",
+            "unread",
+            "tally_reads",
+            "tally_files",
+            "tally_evaluated",
+            "cache_replayed",
+            "tally_refused_files",
+            "tally_refused",
+            "proc_wall_s",
+            "proc_cpu_s",
+            "peak_rss_mb",
+        ] {
+            let mut summary = child_summary(PUBLICATION);
+            summary.as_object_mut().unwrap().remove(required);
+            let err = parse_summary(&summary.to_string(), "cold")
+                .expect_err(&format!("missing {required} must fail parse_summary"));
+            assert!(err.contains(required), "{required}: {err}");
+        }
+
+        let mut bad_refused = child_summary(PUBLICATION);
+        bad_refused["tally_refused_files"] = 2.into();
+        bad_refused["tally_refused"] = 2.into();
+        assert!(
+            parse_summary(&bad_refused.to_string(), "cold").is_err(),
+            "tally_refused_files > files_listed must fail"
+        );
     }
 
     #[test]
@@ -3456,11 +3584,13 @@ mod tests {
             {
                 fs::write(&pair[1], PUBLICATION).unwrap();
             }
+            let is_warm = args.iter().any(|a| a == "--cache-dir")
+                && !args.iter().any(|a| a == "--dump-unsorted-jsonl");
             Ok(ChildRun {
                 rc: 0,
                 proc_wall_s: 0.0,
                 stderr: String::new(),
-                stdout: child_summary(streams.next().unwrap()).to_string(),
+                stdout: child_summary_for_pass(streams.next().unwrap(), is_warm).to_string(),
             })
         };
         evaluate_target("test", &cfg, &run, child).expect("keep target rows")

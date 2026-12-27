@@ -6,7 +6,8 @@ use crate::connection::errors::WalkError;
 use crate::walk::concepts::tree_consumer::interface::TreeConsumerServicePort;
 use crate::{NameText, SyntaxAcceptance};
 pub use ryo_relations::description::types::{
-    MultiValuedFields, ProviderCapabilities, RawNameNormalization, SyntaxPropertyMask,
+    MultiValuedFields, ProviderCapabilities, RawNameNormalization, StringDecodedSource,
+    SyntaxPropertyMask,
 };
 
 /// Language parser that lends a zero-copy native tree within its storage scope.

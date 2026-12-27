@@ -1,15 +1,13 @@
 //! Round-3 and Round-4 static query validation regressions (join keys, regex/globs, capabilities, dispatch).
 
 use super::super::errors::ComparePlanError;
-use super::super::service::{
-    QueryValidationContext, validate_query, validate_query_with_capabilities,
-};
+use super::super::service::{QueryValidationContext, validate_query_with_capabilities};
 use super::super::types::{CompareCellType, RelationColumnSchema, RelationSchema};
-use super::test_vocab;
+use super::{test_caps, test_vocab};
 use instrumentation::Off;
 use ryo_relations::description::types::{
-    MultiValuedFields, ProviderCapabilities, RawNameNormalization, SyntaxProperty,
-    SyntaxPropertyMask,
+    MultiValuedFields, ProviderCapabilities, RawNameNormalization, StringDecodedSource,
+    SyntaxProperty, SyntaxPropertyMask,
 };
 use ryo_ryoql::pattern::types::PatternLibrary;
 use ryo_ryoql::query_tokens::types::WordText;
@@ -53,6 +51,14 @@ fn round3_rejects_foreign_canceled_keys_and_constant_captures() {
     let vocab = test_vocab();
     let hosted = round3_hosted_schemas();
 
+    let ctx = QueryValidationContext {
+        vocabulary: &vocab,
+        node_count: Count(4_usize),
+        hosted_schemas: &hosted,
+        declared_params: &[],
+        capabilities: test_caps(),
+    };
+
     // R3-P0-07: foreign syntactic reference on build side must NEVER be forgiven by cancellation.
     for query in [
         "compare a in left_rows, b in right_rows where a.val = b.val + a.val - a.val; emit a.file;",
@@ -61,15 +67,7 @@ fn round3_rejects_foreign_canceled_keys_and_constant_captures() {
         "compare a in left_rows where exists (b in right_rows where a.val = b.val + a.val - a.val); emit a.file;",
     ] {
         assert_eq!(
-            validate_query(
-                &parser,
-                Off,
-                query.into(),
-                &vocab,
-                Count(4_usize),
-                &hosted,
-                &[]
-            ),
+            validate_query_with_capabilities(&parser, Off, query.into(), &ctx),
             Err(ComparePlanError::UnboundedJoin),
             "R3-P0-07 foreign canceled key rejected: {query}"
         );
@@ -82,16 +80,7 @@ fn round3_rejects_foreign_canceled_keys_and_constant_captures() {
         emit a.file;
     ";
     assert!(
-        validate_query(
-            &parser,
-            Off,
-            valid_with_residual.into(),
-            &vocab,
-            Count(4_usize),
-            &hosted,
-            &[],
-        )
-        .is_ok(),
+        validate_query_with_capabilities(&parser, Off, valid_with_residual.into(), &ctx).is_ok(),
         "real equi-key plus canceled residual accepted"
     );
 
@@ -105,15 +94,7 @@ fn round3_rejects_foreign_canceled_keys_and_constant_captures() {
         r#"compare a in left_rows, b in right_rows where len(capture(a.file, "^(abc)")) = len(capture(b.file, "^(abc)")); emit a.file;"#,
     ] {
         assert_eq!(
-            validate_query(
-                &parser,
-                Off,
-                query.into(),
-                &vocab,
-                Count(4_usize),
-                &hosted,
-                &[]
-            ),
+            validate_query_with_capabilities(&parser, Off, query.into(), &ctx),
             Err(ComparePlanError::UnboundedJoin),
             "R2-P0-11 constant-output capture join key rejected: {query}"
         );
@@ -126,16 +107,7 @@ fn round3_rejects_foreign_canceled_keys_and_constant_captures() {
         emit a.file;
     "#;
     assert!(
-        validate_query(
-            &parser,
-            Off,
-            dynamic_capture.into(),
-            &vocab,
-            Count(4_usize),
-            &hosted,
-            &[],
-        )
-        .is_ok(),
+        validate_query_with_capabilities(&parser, Off, dynamic_capture.into(), &ctx).is_ok(),
         "dynamic capture join key accepted"
     );
 }
@@ -147,7 +119,15 @@ fn round3_validate_query_rejects_invalid_regex_and_glob_literals() {
     let vocab = test_vocab();
     let hosted = round3_hosted_schemas();
 
-    // R2-P1-10: invalid regex/glob literals rejected identically inside validate_query.
+    let ctx = QueryValidationContext {
+        vocabulary: &vocab,
+        node_count: Count(4_usize),
+        hosted_schemas: &hosted,
+        declared_params: &[],
+        capabilities: test_caps(),
+    };
+
+    // R2-P1-10: invalid regex/glob literals rejected identically inside validate_query_with_capabilities.
     for bad_regex_query in [
         r#"compare a in left_rows where capture(a.file, "[") = "x"; emit a.file;"#,
         r#"compare a in left_rows where a.file matches "["; emit a.file;"#,
@@ -159,18 +139,10 @@ fn round3_validate_query_rejects_invalid_regex_and_glob_literals() {
     ] {
         assert!(
             matches!(
-                validate_query(
-                    &parser,
-                    Off,
-                    bad_regex_query.into(),
-                    &vocab,
-                    Count(4_usize),
-                    &hosted,
-                    &[],
-                ),
+                validate_query_with_capabilities(&parser, Off, bad_regex_query.into(), &ctx),
                 Err(ComparePlanError::InvalidRegex(_))
             ),
-            "R2-P1-10 invalid regex/glob rejected by validate_query: {bad_regex_query}"
+            "R2-P1-10 invalid regex/glob rejected by validate_query_with_capabilities: {bad_regex_query}"
         );
     }
 }
@@ -187,6 +159,7 @@ fn round4_validate_query_enforces_capabilities_and_dispatch_admissibility() {
         supported_properties: SyntaxPropertyMask::ALL.without(SyntaxProperty::RangeStart),
         token_properties: SyntaxPropertyMask::ALL,
         static_name_raw_bytes: RawNameNormalization::Normalized,
+        string_decoded_source: StringDecodedSource::LocalSpan,
         multi_valued_fields: MultiValuedFields::EMPTY,
     };
     let no_range_ctx = QueryValidationContext {
@@ -226,6 +199,7 @@ fn round4_validate_query_enforces_capabilities_and_dispatch_admissibility() {
         supported_properties: SyntaxPropertyMask::ALL,
         token_properties: SyntaxPropertyMask::ALL.without(SyntaxProperty::QualifiedName),
         static_name_raw_bytes: RawNameNormalization::Normalized,
+        string_decoded_source: StringDecodedSource::LocalSpan,
         multi_valued_fields: MultiValuedFields::EMPTY,
     };
     let no_tok_ctx = QueryValidationContext {
@@ -249,30 +223,26 @@ fn round4_validate_query_enforces_capabilities_and_dispatch_admissibility() {
     );
 
     // 3. Unindexable bare `line` or wildcard `token _` clause rejected identically to physical compiler.
+    let full_ctx = QueryValidationContext {
+        vocabulary: &vocab,
+        node_count: Count(4_usize),
+        hosted_schemas: &hosted,
+        declared_params: &[],
+        capabilities: test_caps(),
+    };
     assert_eq!(
-        validate_query(
-            &parser,
-            Off,
-            "match l: line; emit l;".into(),
-            &vocab,
-            Count(4_usize),
-            &hosted,
-            &[],
-        ),
+        validate_query_with_capabilities(&parser, Off, "match l: line; emit l;".into(), &full_ctx),
         Err(ComparePlanError::UnindexableClause),
-        "bare line clause without discriminator must be rejected by validate_query"
+        "bare line clause without discriminator must be rejected by validate_query_with_capabilities"
     );
     assert_eq!(
-        validate_query(
+        validate_query_with_capabilities(
             &parser,
             Off,
             "match t: token _; emit t;".into(),
-            &vocab,
-            Count(4_usize),
-            &hosted,
-            &[],
+            &full_ctx,
         ),
         Err(ComparePlanError::UnindexableClause),
-        "bare wildcard token clause without discriminator must be rejected by validate_query"
+        "bare wildcard token clause without discriminator must be rejected by validate_query_with_capabilities"
     );
 }

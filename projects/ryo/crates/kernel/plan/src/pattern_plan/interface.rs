@@ -19,18 +19,6 @@ pub trait PatternPlanServicePort: Send + Sync {
         capabilities: ProviderCapabilities,
     ) -> Result<MatchPlan, PatternFault>;
 
-    /// Read and resolve a structural rule with default conservative capabilities.
-    ///
-    /// # Errors
-    ///
-    /// Refuses malformed patterns, unknown words, and invalid captures.
-    fn lower(
-        &self,
-        source: QueryView<'_>,
-        vocabulary: &KindVocabulary,
-        node_count: Count,
-    ) -> Result<MatchPlan, PatternFault>;
-
     /// Compute the static RyoQL construct cost profile (`EXPLAIN`) for a lowered `MatchPlan`.
     fn explain(&self, plan: &MatchPlan) -> PlanProfile;
 }

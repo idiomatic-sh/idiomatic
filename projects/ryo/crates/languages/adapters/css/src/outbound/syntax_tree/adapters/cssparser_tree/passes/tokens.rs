@@ -11,7 +11,7 @@ use crate::domain::fields::types::Role;
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::types::{self as syntax_types, Kind};
 use crate::domain::tokens::types::Token as Lexeme;
-use cssparser::{ParseError, Parser};
+use cssparser::{Parser, Token};
 use ryo_language::walk::concepts::syntax_tree::schema::{
     KindMask, NodeOperator, SyntaxToken, TokenSignificance,
 };
@@ -74,106 +74,101 @@ impl TokenCollector<'_> {
         if slice.is_empty() {
             return;
         }
+        let mut open_blocks: Vec<Kind> = Vec::new();
+        let mut rel_shift = 0_usize;
         let mut parser = Self::make_parser(slice);
-        self.tokenize_parser(&mut parser, from, field);
-    }
-
-    /// Tokenize one bounded `cssparser::Parser` slice into `self.tokens`.
-    fn tokenize_parser(&mut self, parser: &mut Parser<'_>, shift: SourcePos, field: FieldCode) {
         loop {
-            let local_start = schemas::parser_pos(parser);
+            let local_start = schemas::parser_pos(&parser);
             let Ok(token) = parser.next_including_whitespace_and_comments().cloned() else {
                 break;
             };
-            let local_end = schemas::parser_pos(parser);
-            let abs_start = SourcePos(shift.0 + local_start.0);
-            let abs_end = SourcePos(shift.0 + local_end.0);
+            let local_end = schemas::parser_pos(&parser);
+            let abs_start = SourcePos(from.0 + rel_shift + local_start.0);
+            let abs_end = SourcePos(from.0 + rel_shift + local_end.0);
             let kind = schemas::token_kind(&token);
-            let sig = schemas::token_significance(&token);
-            let tok_field = if sig == TokenSignificance::Trivia
-                || matches!(
-                    kind,
-                    Kind::Token(
-                        Lexeme::Colon
-                            | Lexeme::Semicolon
-                            | Lexeme::LeftCurly
-                            | Lexeme::RightCurly
-                            | Lexeme::RightParenthesis
-                            | Lexeme::RightSquare
-                    )
-                ) {
-                FieldCode::NO_FIELD
-            } else {
-                field
-            };
-
-            match schemas::token_pieces(&token) {
-                TokenPieces::TwoDelims => {
-                    let mid = SourcePos(abs_start.0 + 1);
-                    self.push(
-                        kind,
-                        tok_field,
-                        ByteSpan {
-                            start: schemas::file_offset(self.bom, abs_start),
-                            end: schemas::file_offset(self.bom, mid),
-                        },
-                        sig,
-                    );
-                    self.push(
-                        kind,
-                        tok_field,
-                        ByteSpan {
-                            start: schemas::file_offset(self.bom, mid),
-                            end: schemas::file_offset(self.bom, abs_end),
-                        },
-                        sig,
-                    );
-                }
-                TokenPieces::Whole => {
-                    self.push(
-                        kind,
-                        tok_field,
-                        ByteSpan {
-                            start: schemas::file_offset(self.bom, abs_start),
-                            end: schemas::file_offset(self.bom, abs_end),
-                        },
-                        sig,
-                    );
-                }
+            if open_blocks.last() == Some(&kind)
+                && let Some(close_kind) = open_blocks.pop()
+            {
+                self.push(
+                    close_kind,
+                    FieldCode::NO_FIELD,
+                    ByteSpan {
+                        start: schemas::file_offset(self.bom, abs_start),
+                        end: schemas::file_offset(self.bom, abs_end),
+                    },
+                    TokenSignificance::Significant,
+                );
+                continue;
             }
-
+            self.emit_token(&token, kind, abs_start, abs_end, field);
             if schemas::is_opening_kind(kind) == Flag::Raised {
-                self.tokenize_nested_block(parser, kind, abs_end, shift, field);
+                open_blocks.push(schemas::closing_token_kind(kind));
+                rel_shift = rel_shift.saturating_add(local_end.0);
+                parser = Self::make_parser(slice.get(rel_shift..).unwrap_or_default());
             }
         }
     }
 
-    /// Enter one `cssparser` nested block (depth-capped by `cssparser::Parser`) and emit its closing token.
-    fn tokenize_nested_block(
+    /// Emit one classified `cssparser::Token` (splitting two-character match delims).
+    fn emit_token(
         &mut self,
-        parser: &mut Parser<'_>,
+        token: &Token<'_>,
         kind: Kind,
+        abs_start: SourcePos,
         abs_end: SourcePos,
-        shift: SourcePos,
         field: FieldCode,
     ) {
-        let mut inside_end = abs_end;
-        let nested: Result<(), ParseError<()>> = parser.parse_nested_block(|inner| {
-            self.tokenize_parser(inner, shift, field);
-            inside_end = SourcePos(shift.0 + schemas::parser_pos(inner).0);
-            Ok(())
-        });
-        let after = SourcePos(shift.0 + schemas::parser_pos(parser).0);
-        if nested.is_ok() && after > inside_end {
-            self.push(
-                schemas::closing_token_kind(kind),
-                FieldCode::NO_FIELD,
-                ByteSpan {
-                    start: schemas::file_offset(self.bom, inside_end),
-                    end: schemas::file_offset(self.bom, after),
-                },
-                TokenSignificance::Significant,
-            );
+        let sig = schemas::token_significance(token);
+        let tok_field = if sig == TokenSignificance::Trivia
+            || matches!(
+                kind,
+                Kind::Token(
+                    Lexeme::Colon
+                        | Lexeme::Semicolon
+                        | Lexeme::LeftCurly
+                        | Lexeme::RightCurly
+                        | Lexeme::RightParenthesis
+                        | Lexeme::RightSquare
+                )
+            ) {
+            FieldCode::NO_FIELD
+        } else {
+            field
+        };
+
+        match schemas::token_pieces(token) {
+            TokenPieces::TwoDelims => {
+                let mid = SourcePos(abs_start.0 + 1);
+                self.push(
+                    kind,
+                    tok_field,
+                    ByteSpan {
+                        start: schemas::file_offset(self.bom, abs_start),
+                        end: schemas::file_offset(self.bom, mid),
+                    },
+                    sig,
+                );
+                self.push(
+                    kind,
+                    tok_field,
+                    ByteSpan {
+                        start: schemas::file_offset(self.bom, mid),
+                        end: schemas::file_offset(self.bom, abs_end),
+                    },
+                    sig,
+                );
+            }
+            TokenPieces::Whole => {
+                self.push(
+                    kind,
+                    tok_field,
+                    ByteSpan {
+                        start: schemas::file_offset(self.bom, abs_start),
+                        end: schemas::file_offset(self.bom, abs_end),
+                    },
+                    sig,
+                );
+            }
         }
     }
 

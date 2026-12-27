@@ -9,16 +9,20 @@ use super::super::types::{
 };
 use super::classify;
 use crate::direct_match::concepts::vm_ir::schema::OpSpellingFilter;
-use crate::direct_match::concepts::vm_ir::search::{CompiledByteFinder, CompiledMultiNeedle};
+use crate::direct_match::concepts::vm_ir::search::{
+    CompiledAsciiCiMultiNeedle, CompiledByteFinder, CompiledMultiNeedle,
+};
 use crate::direct_match::errors::DirectCompileError;
 use crate::direct_match::schema::CompiledClause;
 use crate::direct_match::schema::internal::{
-    ChunkSlot, CompiledEdge, CompiledShape, LiteralChunk, LiteralLane, LiteralScreen,
-    NonAsciiScreen, ScreenId,
+    ChunkSlot, CiLiteralChunk, CompiledEdge, CompiledShape, LiteralChunk, LiteralLane,
+    LiteralScreen, NonAsciiScreen, ScreenId,
 };
 use rustc_hash::FxHashSet;
 use ryo_language::{Flag, SyntaxProperty};
-use ryo_relations::description::types::RawNameNormalization;
+use ryo_relations::description::types::{
+    ProviderCapabilities, RawNameNormalization, StringDecodedSource,
+};
 use ryo_table::table::types::Count;
 
 /// Returns whether a byte sequence is selective enough for pre-parse literal screening.
@@ -109,7 +113,7 @@ fn push_screen_group(
 /// Extracts local pre-parse literal and regex screens directly attached to `shape`.
 fn screen_shape_local(
     shape: &CompiledShape,
-    static_name_raw_bytes: RawNameNormalization,
+    capabilities: ProviderCapabilities,
     needles: &mut NeedleInterner,
     groups: &mut Vec<Box<[ScreenId]>>,
     regexes: &mut Vec<RegexScreenSpec>,
@@ -124,18 +128,22 @@ fn screen_shape_local(
     facts::screen_shape_matches(&shape.matches, needles, groups, regexes, regex_ids);
     for ft in &shape.fact_tests {
         if ft.property == SyntaxProperty::BindingTarget
-            && static_name_raw_bytes == RawNameNormalization::VerbatimOrBackslashEscaped
+            && capabilities.static_name_raw_bytes
+                == RawNameNormalization::VerbatimOrBackslashEscaped
         {
             facts::screen_binding_target_fact(ft, needles, groups);
-        } else if ft.property == SyntaxProperty::StringDecoded {
+        } else if ft.property == SyntaxProperty::StringDecoded
+            && capabilities.string_decoded_source == StringDecodedSource::LocalSpan
+        {
             facts::screen_string_decoded_fact(ft, needles, groups);
         } else if ft.property == SyntaxProperty::StaticName
-            && static_name_raw_bytes == RawNameNormalization::VerbatimOrBackslashEscaped
+            && capabilities.static_name_raw_bytes
+                == RawNameNormalization::VerbatimOrBackslashEscaped
         {
             facts::screen_static_name_fact(ft, needles, groups, regexes, regex_ids);
         } else {
-            // Other properties (including synthesized QualifiedName or normalized StaticName/BindingTarget providers)
-            // do not yield sound raw-source screens.
+            // Other properties (including synthesized QualifiedName, alias-resolved StringDecoded,
+            // or normalized StaticName/BindingTarget providers) do not yield sound raw-source screens.
         }
     }
 }
@@ -143,20 +151,13 @@ fn screen_shape_local(
 /// Iteratively walks a compiled shape's positive edges and extracts pre-parse literal and regex screens.
 pub(super) fn screen_pushed_shape(
     root: &CompiledShape,
-    static_name_raw_bytes: RawNameNormalization,
+    capabilities: ProviderCapabilities,
     needles: &mut NeedleInterner,
     groups: &mut Vec<Box<[ScreenId]>>,
     regexes: &mut Vec<RegexScreenSpec>,
     regex_ids: &mut Vec<ScreenId>,
 ) {
-    screen_shape_local(
-        root,
-        static_name_raw_bytes,
-        needles,
-        groups,
-        regexes,
-        regex_ids,
-    );
+    screen_shape_local(root, capabilities, needles, groups, regexes, regex_ids);
     let mut stack: Vec<&[CompiledEdge]> = Vec::new();
     if !root.edges.is_empty() {
         stack.push(&root.edges);
@@ -171,7 +172,7 @@ pub(super) fn screen_pushed_shape(
         if classify::pos_seal(edge.seal) == Flag::Raised {
             screen_shape_local(
                 &edge.target,
-                static_name_raw_bytes,
+                capabilities,
                 needles,
                 groups,
                 regexes,
@@ -223,7 +224,7 @@ fn prepare_chunk<'a>(items: &[ChunkItem<'a>]) -> PreparedChunk<'a> {
     }
 }
 
-/// Builds a case-sensitive standard Aho-Corasick multi-needle chunk for SIMD + overlapping scans.
+/// Builds a case-sensitive standard Aho-Corasick + mandatory SIMD Teddy multi-needle chunk.
 fn build_chunk_exact(items: &[ChunkItem<'_>]) -> Result<LiteralChunk, DirectCompileError> {
     let prep = prepare_chunk(items);
     let ac = CompiledMultiNeedle::build_standard_case_sensitive(&prep.pats)
@@ -232,18 +233,17 @@ fn build_chunk_exact(items: &[ChunkItem<'_>]) -> Result<LiteralChunk, DirectComp
     Ok(LiteralChunk {
         ac,
         local_all: prep.local_all,
-        max_pat_len: prep.max_pat_len,
         ids: prep.ids,
     })
 }
 
-/// Builds an ASCII case-insensitive standard Aho-Corasick multi-needle chunk for SIMD + overlapping scans.
-fn build_chunk_ci(items: &[ChunkItem<'_>]) -> Result<LiteralChunk, DirectCompileError> {
+/// Builds an ASCII case-insensitive standard Aho-Corasick multi-needle chunk for overlapping scans.
+fn build_chunk_ci(items: &[ChunkItem<'_>]) -> Result<CiLiteralChunk, DirectCompileError> {
     let prep = prepare_chunk(items);
-    let ac = CompiledMultiNeedle::build_standard_ascii_ci(&prep.pats)
+    let ac = CompiledAsciiCiMultiNeedle::build(&prep.pats)
         .ok()
         .ok_or(DirectCompileError::LiteralAutomaton)?;
-    Ok(LiteralChunk {
+    Ok(CiLiteralChunk {
         ac,
         local_all: prep.local_all,
         max_pat_len: prep.max_pat_len,
@@ -254,7 +254,7 @@ fn build_chunk_ci(items: &[ChunkItem<'_>]) -> Result<LiteralChunk, DirectCompile
 /// Compiled case-insensitive Aho-Corasick chunks and per-word chunk ownership index.
 pub(super) struct CiChunks {
     /// Compiled case-insensitive multi-needle chunks.
-    pub(super) chunks: Box<[LiteralChunk]>,
+    pub(super) chunks: Box<[CiLiteralChunk]>,
     /// Maps each CI word ordinal to the chunk index that owns it.
     pub(super) word_chunk: Box<[ChunkSlot]>,
 }

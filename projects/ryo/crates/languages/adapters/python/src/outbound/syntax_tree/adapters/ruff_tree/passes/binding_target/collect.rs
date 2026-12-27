@@ -3,11 +3,10 @@
 use super::super::super::types::AnnotationOrigin;
 use super::super::semantic::{NO_BINDING_IDX, PySemantic};
 use super::super::semantic_types::{self, BindingIdx};
-use super::{BindingInit, DirectName, InitCapture, InitChain, QualChain};
+use super::{BindingInit, BindingInitTable, DirectName, InitCapture, InitChain, InitId, QualChain};
 use compact_str::CompactString;
 use ruff_python_ast::{Comprehension, ExceptHandler, Expr, NodeKind as RuffNodeKind, Stmt};
 use ruff_text_size::Ranged as _;
-use rustc_hash::FxHashMap;
 
 /// Extract a `QualChain` from a `Name` or `Attribute` chain rooted at an `Expr::Name`.
 fn extract_chain(origin: AnnotationOrigin, mut expr: &Expr) -> InitChain {
@@ -66,13 +65,22 @@ fn classify_init(origin: AnnotationOrigin, expr: &Expr) -> InitCapture {
     }
 }
 
-/// Record a `BindingInit` for an assignment target `Expr::Name` using `semantic.occurrences`.
+/// Closed optional [`InitId`] lazily initialized once for a shared assignment RHS.
+#[derive(Clone, Copy)]
+enum SharedInit {
+    /// RHS has not yet been classified.
+    Unchecked,
+    /// RHS classified once and stored at `InitId`.
+    Stored(InitId),
+}
+
+/// Record a shared `BindingInit` for one assignment target `Expr::Name` using `semantic.occurrences`.
 fn record_target_init(
     origin: AnnotationOrigin,
     target: &Expr,
     rhs: &Expr,
     semantic: &PySemantic,
-    out: &mut FxHashMap<BindingIdx, BindingInit>,
+    out: &mut BindingInitTable,
 ) {
     let Expr::Name(name) = target else {
         return;
@@ -85,7 +93,43 @@ fn record_target_init(
         return;
     }
     if let InitCapture::Captured(init) = classify_init(origin, rhs) {
-        drop(out.insert(BindingIdx(occ.bid), init));
+        let init_id = out.push_init(init);
+        out.by_binding.extend([(BindingIdx(occ.bid), init_id)]);
+    }
+}
+
+/// Record a single shared `BindingInit` across all `Expr::Name` targets of `a1 = a2 = ... = rhs` in `O(K + L)`.
+fn record_assign_targets(
+    origin: AnnotationOrigin,
+    targets: &[Expr],
+    rhs: &Expr,
+    semantic: &PySemantic,
+    out: &mut BindingInitTable,
+) {
+    let mut shared = SharedInit::Unchecked;
+    for target in targets {
+        let Expr::Name(name) = target else {
+            continue;
+        };
+        let key = semantic_types::target(origin, name.range(), RuffNodeKind::ExprName);
+        let Some(&occ) = semantic.occurrences.get(&key) else {
+            continue;
+        };
+        if occ.bid == NO_BINDING_IDX {
+            continue;
+        }
+        let init_id = match shared {
+            SharedInit::Stored(id) => id,
+            SharedInit::Unchecked => match classify_init(origin, rhs) {
+                InitCapture::Captured(init) => {
+                    let id = out.push_init(init);
+                    shared = SharedInit::Stored(id);
+                    id
+                }
+                InitCapture::None => return,
+            },
+        };
+        out.by_binding.extend([(BindingIdx(occ.bid), init_id)]);
     }
 }
 
@@ -178,7 +222,7 @@ pub(super) fn collect_expr_inits<'a>(
     root: &'a Expr,
     semantic: &PySemantic,
     expr_stack: &mut Vec<&'a Expr>,
-    out: &mut FxHashMap<BindingIdx, BindingInit>,
+    out: &mut BindingInitTable,
 ) {
     expr_stack.push(root);
     while let Some(expr) = expr_stack.pop() {
@@ -255,7 +299,7 @@ fn collect_control_stmt_inits<'a>(
     semantic: &PySemantic,
     stmt_stack: &mut Vec<&'a Stmt>,
     expr_stack: &mut Vec<&'a Expr>,
-    out: &mut FxHashMap<BindingIdx, BindingInit>,
+    out: &mut BindingInitTable,
 ) {
     let origin = AnnotationOrigin::Main;
     match stmt {
@@ -331,14 +375,12 @@ fn collect_one_stmt_init<'a>(
     semantic: &PySemantic,
     stmt_stack: &mut Vec<&'a Stmt>,
     expr_stack: &mut Vec<&'a Expr>,
-    out: &mut FxHashMap<BindingIdx, BindingInit>,
+    out: &mut BindingInitTable,
 ) {
     let origin = AnnotationOrigin::Main;
     match stmt {
         Stmt::Assign(asg) => {
-            for target in &asg.targets {
-                record_target_init(origin, target, &asg.value, semantic, out);
-            }
+            record_assign_targets(origin, &asg.targets, &asg.value, semantic, out);
             collect_expr_inits(origin, &asg.value, semantic, expr_stack, out);
         }
         Stmt::AnnAssign(ann) => {
@@ -420,7 +462,7 @@ fn collect_one_stmt_init<'a>(
 pub(super) fn collect_stmt_inits(
     stmts: &[Stmt],
     semantic: &PySemantic,
-    out: &mut FxHashMap<BindingIdx, BindingInit>,
+    out: &mut BindingInitTable,
 ) {
     let mut stmt_stack: Vec<&Stmt> = Vec::with_capacity(stmts.len());
     let mut expr_stack: Vec<&Expr> = Vec::new();

@@ -136,7 +136,10 @@ impl<V: WalkVisitorServicePort, I: Instruments> FileWalkerServicePort for FileWa
         self.visited = WalkCount(0);
         self.skipped = WalkCount(0);
         self.report = WalkReport::Pending;
-        let selection = self.visitor.enter_file(file)?;
+        let visitor = &mut self.visitor;
+        let selection = self
+            .instruments
+            .measure_leaf(FileWalkerPoint::Walk.into(), || visitor.enter_file(file))?;
         if selection == FileSelection::Skip {
             self.skipped = WalkCount(1);
         }

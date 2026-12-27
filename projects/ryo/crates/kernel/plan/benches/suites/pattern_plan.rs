@@ -4,7 +4,10 @@ use ryo_plan::pattern_plan::{
     interface::PatternPlanServicePort,
     types::{CaptureMode, MatchPlan, PatternFault},
 };
-use ryo_relations::description::types::{KindVocabulary, KindWord, LanguageName};
+use ryo_relations::description::types::{
+    KindVocabulary, KindWord, LanguageName, MultiValuedFields, ProviderCapabilities,
+    RawNameNormalization, StringDecodedSource, SyntaxPropertyMask,
+};
 use ryo_replay::{
     Capture, OperationId, OracleChecks, Preparation, RecordingKit, ReplayCase, ReplayError,
 };
@@ -53,11 +56,19 @@ impl ReplayCase<RecordingKit> for PatternPlanReplay {
         let tokens = ryo_ryoql::query_tokens::factory::new(Off);
         let parser = ryo_ryoql::factory::new(tokens, PatternLibrary::empty(), Off);
         let planner = ryo_plan::factory::new(parser, state.2.clone());
-        let plan = PatternPlanServicePort::lower(
+        let capabilities = ProviderCapabilities {
+            supported_properties: SyntaxPropertyMask::ALL,
+            token_properties: SyntaxPropertyMask::ALL,
+            static_name_raw_bytes: RawNameNormalization::Normalized,
+            string_decoded_source: StringDecodedSource::LocalSpan,
+            multi_valued_fields: MultiValuedFields::EMPTY,
+        };
+        let plan = PatternPlanServicePort::lower_with_capabilities(
             &planner,
             state.0.as_str().into(),
             &state.1,
             1_usize.into(),
+            capabilities,
         )?;
         let profile = PatternPlanServicePort::explain(&planner, &plan);
         debug_assert_eq!(

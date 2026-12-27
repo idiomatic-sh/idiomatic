@@ -1,7 +1,9 @@
 //! Python LEGB name-load, symbol-lookup, `nonlocal`, and submodule-alias resolution over [`SemanticArena`].
 
 use super::super::super::types::IdentSlice;
-use super::super::semantic_types::{ArenaBindingKind, ArenaScopeKind, OptBinding, OptScopeId};
+use super::super::semantic_types::{
+    ArenaBindingKind, ArenaHandleError, ArenaScopeKind, OptBinding, OptScopeId,
+};
 use super::{OptIdent, SemanticArena};
 use ruff_python_ast::ExprName;
 use ruff_python_semantic::{BindingId, ScopeId};
@@ -73,72 +75,77 @@ impl SemanticArena<'_, '_> {
         symbol: &str,
         scope_id: ScopeId,
         bid: BindingId,
-    ) -> OptBinding {
-        if self.binding(bid).kind != ArenaBindingKind::Import {
-            return OptBinding::None;
+    ) -> Result<OptBinding, ArenaHandleError> {
+        if self.binding(bid)?.kind != ArenaBindingKind::Import {
+            return Ok(OptBinding::None);
         }
         let Some(meta) = self.import_meta.get(&bid) else {
-            return OptBinding::None;
+            return Ok(OptBinding::None);
         };
         let OptIdent::Some(segment) = meta.last_segment else {
-            return OptBinding::None;
+            return Ok(OptBinding::None);
         };
         if segment == symbol {
-            return OptBinding::None;
+            return Ok(OptBinding::None);
         }
         let OptBinding::Some(sub_bid) = self.scope_get(scope_id, segment) else {
-            return OptBinding::None;
+            return Ok(OptBinding::None);
         };
-        if self.binding(sub_bid).kind != ArenaBindingKind::SubmoduleImport {
-            return OptBinding::None;
+        if self.binding(sub_bid)?.kind != ArenaBindingKind::SubmoduleImport {
+            return Ok(OptBinding::None);
         }
         let Some(sub_meta) = self.import_meta.get(&sub_bid) else {
-            return OptBinding::None;
+            return Ok(OptBinding::None);
         };
         if meta.module != sub_meta.module {
-            return OptBinding::None;
+            return Ok(OptBinding::None);
         }
-        OptBinding::Some(sub_bid)
+        Ok(OptBinding::Some(sub_bid))
     }
 
     /// Look up `symbol` in the active scope without recording any read references.
-    pub(in super::super) fn lookup_symbol(&self, symbol: &str) -> ArenaSymbol {
+    pub(in super::super) fn lookup_symbol(
+        &self,
+        symbol: &str,
+    ) -> Result<ArenaSymbol, ArenaHandleError> {
         if self.in_forward_reference() == Flag::Raised {
             match self.scope_get(ScopeId::global(), symbol) {
-                OptBinding::Some(bid) if self.binding(bid).is_unbound() == Flag::Lowered => {
-                    return ArenaSymbol::Binding(bid);
+                OptBinding::Some(bid) if self.binding(bid)?.is_unbound() == Flag::Lowered => {
+                    return Ok(ArenaSymbol::Binding(bid));
                 }
                 OptBinding::None if self.is_builtin_name(IdentSlice(symbol)) == Flag::Raised => {
-                    return ArenaSymbol::Builtin;
+                    return Ok(ArenaSymbol::Builtin);
                 }
                 OptBinding::Some(_) | OptBinding::None => {}
             }
         }
         let mut class_vars_visible = Flag::Raised;
         for (index, sid) in self.ancestor_ids(self.scope_id).enumerate() {
-            let Some(scope) = self.scopes.get(sid.index()) else {
-                continue;
-            };
+            let scope = self
+                .scopes
+                .get(sid.index())
+                .ok_or(ArenaHandleError::InvalidScope(sid))?;
             if scope.kind == ArenaScopeKind::Class && class_vars_visible == Flag::Lowered {
                 continue;
             }
-            class_vars_visible = if matches!(
-                (scope.kind, index),
-                (ArenaScopeKind::Type, 0) | (ArenaScopeKind::DunderClassCell, 1)
-            ) {
+            class_vars_visible = if class_vars_visible == Flag::Raised
+                && matches!(
+                    (scope.kind, index),
+                    (ArenaScopeKind::Type, 0) | (ArenaScopeKind::DunderClassCell, 1)
+                ) {
                 Flag::Raised
             } else {
                 Flag::Lowered
             };
             if let OptBinding::Some(bid) = self.scope_get(sid, symbol) {
-                match self.binding(bid).kind {
+                match self.binding(bid)?.kind {
                     ArenaBindingKind::Annotation => continue,
                     ArenaBindingKind::Deletion
                     | ArenaBindingKind::UnboundException(OptBinding::None) => {
-                        return ArenaSymbol::Unbound;
+                        return Ok(ArenaSymbol::Unbound);
                     }
                     ArenaBindingKind::UnboundException(OptBinding::Some(restored)) => {
-                        return ArenaSymbol::Binding(restored);
+                        return Ok(ArenaSymbol::Binding(restored));
                     }
                     ArenaBindingKind::Argument
                     | ArenaBindingKind::NamedExprAssignment
@@ -155,67 +162,69 @@ impl SemanticArena<'_, '_> {
                     | ArenaBindingKind::BoundException
                     | ArenaBindingKind::Global(_)
                     | ArenaBindingKind::Nonlocal(_)
-                    | ArenaBindingKind::DunderClassCell => return ArenaSymbol::Binding(bid),
+                    | ArenaBindingKind::DunderClassCell => return Ok(ArenaSymbol::Binding(bid)),
                 }
             }
             if index == 0
                 && scope.kind == ArenaScopeKind::Class
                 && matches!(symbol, "__module__" | "__qualname__")
             {
-                return ArenaSymbol::Unbound;
+                return Ok(ArenaSymbol::Unbound);
             }
         }
         if self.is_builtin_name(IdentSlice(symbol)) == Flag::Raised {
-            ArenaSymbol::Builtin
+            Ok(ArenaSymbol::Builtin)
         } else {
-            ArenaSymbol::Unbound
+            Ok(ArenaSymbol::Unbound)
         }
     }
 
     /// Resolve a binding hit `bid` inside `sid` during `resolve_load`.
-    fn resolve_load_hit(&mut self, name: &ExprName, sid: ScopeId, bid: BindingId) -> LoadStep {
+    fn resolve_load_hit(
+        &mut self,
+        name: &ExprName,
+        sid: ScopeId,
+        bid: BindingId,
+    ) -> Result<LoadStep, ArenaHandleError> {
         let sym = name.id.as_str();
         self.add_ref_load(bid);
-        if let OptBinding::Some(sub) = self.resolve_submodule_alias(sym, sid, bid) {
+        if let OptBinding::Some(sub) = self.resolve_submodule_alias(sym, sid, bid)? {
             self.add_ref_load(sub);
         }
-        let kind = self.binding(bid).kind;
-        let bind_scope = self.binding(bid).scope;
+        let binding = *self.binding(bid)?;
+        let kind = binding.kind;
+        let bind_scope = binding.scope;
         match kind {
             ArenaBindingKind::Annotation if self.in_stub_file() == Flag::Lowered => {
-                if self
-                    .scopes
-                    .get(bind_scope.index())
-                    .is_some_and(|sc| sc.kind == ArenaScopeKind::Function)
-                {
-                    LoadStep::Unbound
+                if self.scope_kind(bind_scope)? == ArenaScopeKind::Function {
+                    Ok(LoadStep::Unbound)
                 } else {
-                    LoadStep::Continue
+                    Ok(LoadStep::Continue)
                 }
             }
             ArenaBindingKind::Deletion => {
                 if self.in_stub_file() == Flag::Raised
-                    && let OptBinding::Some(shadowed) = self.binding(bid).shadowed_in_scope
-                    && self.binding(shadowed).is_unbound() == Flag::Lowered
-                    && name.range.start() < self.binding(bid).range.start()
+                    && let OptBinding::Some(shadowed) = binding.shadowed_in_scope
+                    && self.binding(shadowed)?.is_unbound() == Flag::Lowered
+                    && name.range.start() < binding.range.start()
                 {
                     self.add_ref_load(shadowed);
-                    return LoadStep::Resolved(shadowed);
+                    return Ok(LoadStep::Resolved(shadowed));
                 }
-                LoadStep::Unbound
+                Ok(LoadStep::Unbound)
             }
-            ArenaBindingKind::UnboundException(OptBinding::None) => LoadStep::Unbound,
+            ArenaBindingKind::UnboundException(OptBinding::None) => Ok(LoadStep::Unbound),
             ArenaBindingKind::UnboundException(OptBinding::Some(restored)) => {
                 self.add_ref_load(restored);
-                if let OptBinding::Some(sub) = self.resolve_submodule_alias(sym, sid, restored) {
+                if let OptBinding::Some(sub) = self.resolve_submodule_alias(sym, sid, restored)? {
                     self.add_ref_load(sub);
                 }
-                LoadStep::Resolved(restored)
+                Ok(LoadStep::Resolved(restored))
             }
             ArenaBindingKind::Global(OptBinding::Some(target))
             | ArenaBindingKind::Nonlocal(target) => {
                 self.add_ref_load(target);
-                LoadStep::Resolved(target)
+                Ok(LoadStep::Resolved(target))
             }
             ArenaBindingKind::Annotation
             | ArenaBindingKind::Argument
@@ -232,30 +241,33 @@ impl SemanticArena<'_, '_> {
             | ArenaBindingKind::SubmoduleImport
             | ArenaBindingKind::BoundException
             | ArenaBindingKind::Global(OptBinding::None)
-            | ArenaBindingKind::DunderClassCell => LoadStep::Resolved(bid),
+            | ArenaBindingKind::DunderClassCell => Ok(LoadStep::Resolved(bid)),
         }
     }
 
     /// Resolve a `Load` `ExprName` matching `ruff_python_semantic::SemanticModel::resolve_load` 1:1.
-    pub(in super::super) fn resolve_load(&mut self, name: &ExprName) -> ArenaReadResult {
+    pub(in super::super) fn resolve_load(
+        &mut self,
+        name: &ExprName,
+    ) -> Result<ArenaReadResult, ArenaHandleError> {
         let sym = name.id.as_str();
         if self.in_forward_reference() == Flag::Raised {
             match self.scope_get(ScopeId::global(), sym) {
-                OptBinding::Some(bid) if self.binding(bid).is_unbound() == Flag::Lowered => {
+                OptBinding::Some(bid) if self.binding(bid)?.is_unbound() == Flag::Lowered => {
                     self.add_ref_load(bid);
                     if let OptBinding::Some(sub) =
-                        self.resolve_submodule_alias(sym, ScopeId::global(), bid)
+                        self.resolve_submodule_alias(sym, ScopeId::global(), bid)?
                     {
                         self.add_ref_load(sub);
                     }
-                    return if self.scope_id.is_global() {
+                    return Ok(if self.scope_id.is_global() {
                         ArenaReadResult::ResolvedLocal(bid)
                     } else {
                         ArenaReadResult::ResolvedOuter(bid)
-                    };
+                    });
                 }
                 OptBinding::None if self.is_builtin_name(IdentSlice(sym)) == Flag::Raised => {
-                    return ArenaReadResult::Builtin;
+                    return Ok(ArenaReadResult::Builtin);
                 }
                 OptBinding::Some(_) | OptBinding::None => {}
             }
@@ -264,47 +276,49 @@ impl SemanticArena<'_, '_> {
         let mut cur_scope = OptScopeId::Some(self.scope_id);
         let mut index = 0_usize;
         while let OptScopeId::Some(sid) = cur_scope {
-            let Some(scope) = self.scopes.get(sid.index()).copied() else {
-                break;
-            };
+            let scope = *self
+                .scopes
+                .get(sid.index())
+                .ok_or(ArenaHandleError::InvalidScope(sid))?;
             cur_scope = scope.parent;
             let step = index;
             index += 1;
             if scope.kind == ArenaScopeKind::Class && class_vars_visible == Flag::Lowered {
                 continue;
             }
-            class_vars_visible = if matches!(
-                (scope.kind, step),
-                (ArenaScopeKind::Type, 0) | (ArenaScopeKind::DunderClassCell, 1)
-            ) {
+            class_vars_visible = if class_vars_visible == Flag::Raised
+                && matches!(
+                    (scope.kind, step),
+                    (ArenaScopeKind::Type, 0) | (ArenaScopeKind::DunderClassCell, 1)
+                ) {
                 Flag::Raised
             } else {
                 Flag::Lowered
             };
             if let OptBinding::Some(bid) = self.scope_get(sid, sym) {
-                match self.resolve_load_hit(name, sid, bid) {
+                match self.resolve_load_hit(name, sid, bid)? {
                     LoadStep::Continue => {}
                     LoadStep::Resolved(resolved) => {
-                        return if step == 0 {
+                        return Ok(if step == 0 {
                             ArenaReadResult::ResolvedLocal(resolved)
                         } else {
                             ArenaReadResult::ResolvedOuter(resolved)
-                        };
+                        });
                     }
-                    LoadStep::Unbound => return ArenaReadResult::Unbound,
+                    LoadStep::Unbound => return Ok(ArenaReadResult::Unbound),
                 }
             }
             if step == 0
                 && scope.kind == ArenaScopeKind::Class
                 && matches!(sym, "__module__" | "__qualname__")
             {
-                return ArenaReadResult::Builtin;
+                return Ok(ArenaReadResult::Builtin);
             }
         }
         if self.is_builtin_name(IdentSlice(sym)) == Flag::Raised {
-            ArenaReadResult::Builtin
+            Ok(ArenaReadResult::Builtin)
         } else {
-            ArenaReadResult::Unbound
+            Ok(ArenaReadResult::Unbound)
         }
     }
 }

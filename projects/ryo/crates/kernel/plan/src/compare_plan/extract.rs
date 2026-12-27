@@ -556,6 +556,7 @@ fn lower_one_extract(
         &extra_slots,
         ctx.vocabulary,
         ctx.node_count,
+        ctx.capabilities.multi_valued_fields,
     )?;
     for (matcher, names, aliases) in bound_list {
         lower_bound_extract_clause(ctx, written, matcher, names, &aliases, acc)?;
@@ -631,4 +632,25 @@ fn lower_bound_extract_clause(
         columns: cols,
     });
     Ok(())
+}
+
+/// Borrowed reader allowing `validate_query_with_capabilities` to accept `&impl PatternServicePort` directly.
+pub(super) struct BorrowedParserReader<'a, P>(pub(super) &'a P);
+
+impl<P: ryo_ryoql::pattern::interface::PatternServicePort>
+    ryo_ryoql::pattern::interface::PatternServicePort for BorrowedParserReader<'_, P>
+{
+    fn parse(
+        &self,
+        source: ryo_ryoql::query_tokens::types::QueryView<'_>,
+    ) -> Result<ryo_ryoql::pattern::types::MatchRule, ryo_ryoql::pattern::types::PatternError> {
+        self.0.parse(source)
+    }
+
+    fn parse_program(
+        &self,
+        source: ryo_ryoql::query_tokens::types::QueryView<'_>,
+    ) -> Result<QueryProgram, ryo_ryoql::pattern::types::PatternError> {
+        self.0.parse_program(source)
+    }
 }

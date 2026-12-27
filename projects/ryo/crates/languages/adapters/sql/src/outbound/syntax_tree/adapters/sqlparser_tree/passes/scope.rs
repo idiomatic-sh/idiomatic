@@ -80,12 +80,24 @@ where
         from_depth: FromScopeDepth(0_usize),
     };
     if !nodes.is_empty() {
-        walker.walk_node(SqlNode(0_u32));
+        walker.walk_root(SqlNode(0_u32));
     }
     SqlBindings {
         scope: walker.scope,
         anchors: walker.anchors,
     }
+}
+
+/// Explicit heap-allocated work item for iterative SQL lexical scope traversal.
+enum WalkStep {
+    /// Visit one `SqlNode` in lexical SQL evaluation order.
+    Node(SqlNode),
+    /// Declare one `Cte` node and schedule its children before subsequent CTEs.
+    Cte(SqlNode),
+    /// Close a `WITH` clause scope frame and pop its CTE visibility frame.
+    ExitWith(LexicalScopeId),
+    /// Close a `SELECT` scope frame and decrement `from_depth`.
+    ExitSelect(LexicalScopeId),
 }
 
 /// Append canonical AST ancestors of `target` in root-to-parent order into `ancestors`.
@@ -244,17 +256,36 @@ where
         }
     }
 
-    /// Walk `node` in lexical SQL evaluation order, feeding `self.scope`.
-    fn walk_node(&mut self, node: SqlNode) {
+    /// Iteratively walk `root` in lexical SQL evaluation order, feeding `self.scope`.
+    fn walk_root(&mut self, root: SqlNode) {
+        let mut stack = vec![WalkStep::Node(root)];
+        while let Some(step) = stack.pop() {
+            match step {
+                WalkStep::Node(node) => self.step_node(&mut stack, node),
+                WalkStep::Cte(cte) => self.step_cte(&mut stack, cte),
+                WalkStep::ExitWith(saved) => {
+                    self.pop_cte_frame();
+                    self.exit_scope(saved);
+                }
+                WalkStep::ExitSelect(saved) => {
+                    self.from_depth = FromScopeDepth(self.from_depth.0.saturating_sub(1_usize));
+                    self.exit_scope(saved);
+                }
+            }
+        }
+    }
+
+    /// Dispatch one `SqlNode` during iterative traversal.
+    fn step_node(&mut self, stack: &mut Vec<WalkStep>, node: SqlNode) {
         let RecordLookup::Found(&rec) = self.record(node) else {
             return;
         };
         match rec.kind {
-            Node::Query => self.walk_query(node),
-            Node::Select => self.walk_select(node),
+            Node::Query => self.step_query(stack, node),
+            Node::Select => self.step_select(stack, node),
             Node::TableRef => {
                 self.resolve_table_ref(node);
-                self.walk_children(node);
+                self.push_children_rev(stack, node);
             }
             Node::ColumnRef | Node::Wildcard => self.resolve_qualified_ref(node),
             Node::Script
@@ -305,28 +336,28 @@ where
             | Node::StringLit
             | Node::BooleanLit
             | Node::NullLit
-            | Node::OtherExpr => self.walk_children(node),
+            | Node::OtherExpr => self.push_children_rev(stack, node),
         }
     }
 
-    /// Walk every direct child of `node` in source order.
-    fn walk_children(&mut self, node: SqlNode) {
+    /// Push every direct child of `node` in reverse source order so LIFO visits source order.
+    fn push_children_rev(&self, stack: &mut Vec<WalkStep>, node: SqlNode) {
         let mut cursor = match self.record(node) {
-            RecordLookup::Found(rec) => rec.first_child,
+            RecordLookup::Found(rec) => rec.last_child,
             RecordLookup::Absent => NodeLink::None,
         };
         while let NodeLink::Node(child) = cursor {
-            let next = match self.record(child) {
-                RecordLookup::Found(rec) => rec.next_sibling,
+            let prev = match self.record(child) {
+                RecordLookup::Found(rec) => rec.prev_sibling,
                 RecordLookup::Absent => NodeLink::None,
             };
-            self.walk_node(child);
-            cursor = next;
+            stack.push(WalkStep::Node(child));
+            cursor = prev;
         }
     }
 
-    /// Walk a `Query`, introducing a lexical CTE scope when a `WITH` clause is present.
-    fn walk_query(&mut self, query: SqlNode) {
+    /// Enter a `Query`, introducing a lexical CTE scope when a `WITH` clause is present.
+    fn step_query(&mut self, stack: &mut Vec<WalkStep>, query: SqlNode) {
         let mut with_node = NodeLink::None;
         let mut cursor = match self.record(query) {
             RecordLookup::Found(rec) => rec.first_child,
@@ -346,57 +377,61 @@ where
         if let NodeLink::Node(with_id) = with_node {
             let saved = self.enter_scope(with_id);
             self.cte_marks.push(self.cte_stack.len());
-            self.walk_with_clause(with_id);
-            self.walk_query_body(query);
-            self.pop_cte_frame();
-            self.exit_scope(saved);
+            stack.push(WalkStep::ExitWith(saved));
+            self.push_query_body_rev(stack, query);
+            self.push_with_ctes_rev(stack, with_id);
         } else {
-            self.walk_query_body(query);
+            self.push_query_body_rev(stack, query);
         }
     }
 
-    /// Walk all non-`WithClause` children of a `Query`.
-    fn walk_query_body(&mut self, query: SqlNode) {
+    /// Push all non-`WithClause` children of a `Query` in reverse source order.
+    fn push_query_body_rev(&self, stack: &mut Vec<WalkStep>, query: SqlNode) {
         let mut cursor = match self.record(query) {
-            RecordLookup::Found(rec) => rec.first_child,
+            RecordLookup::Found(rec) => rec.last_child,
             RecordLookup::Absent => NodeLink::None,
         };
         while let NodeLink::Node(child) = cursor {
             let RecordLookup::Found(rec) = self.record(child) else {
                 break;
             };
-            let next = rec.next_sibling;
+            let prev = rec.prev_sibling;
             if rec.kind != Node::WithClause {
-                self.walk_node(child);
+                stack.push(WalkStep::Node(child));
             }
-            cursor = next;
+            cursor = prev;
         }
     }
 
-    /// Register each CTE sequentially so later CTEs and the query body resolve earlier CTEs.
-    fn walk_with_clause(&mut self, with_id: SqlNode) {
+    /// Push all `Cte` children of `with_id` in reverse source order so each registers sequentially.
+    fn push_with_ctes_rev(&self, stack: &mut Vec<WalkStep>, with_id: SqlNode) {
         let mut cursor = match self.record(with_id) {
-            RecordLookup::Found(rec) => rec.first_child,
+            RecordLookup::Found(rec) => rec.last_child,
             RecordLookup::Absent => NodeLink::None,
         };
         while let NodeLink::Node(cte) = cursor {
             let RecordLookup::Found(rec) = self.record(cte) else {
                 break;
             };
-            let next = rec.next_sibling;
+            let prev = rec.prev_sibling;
             if rec.kind == Node::Cte {
-                if let NameLookup::Found(key) = self.folded_name(cte) {
-                    self.declare(CTE_NAMESPACE, cte, &key, SqlBindingKind::Cte);
-                    self.push_cte_name(key);
-                }
-                self.walk_children(cte);
+                stack.push(WalkStep::Cte(cte));
             }
-            cursor = next;
+            cursor = prev;
         }
     }
 
-    /// Walk a `Select`, registering all `FROM`/`JOIN` table sources before walking projection and clauses.
-    fn walk_select(&mut self, select: SqlNode) {
+    /// Declare one CTE in the active `WITH` frame and push its children onto `stack`.
+    fn step_cte(&mut self, stack: &mut Vec<WalkStep>, cte: SqlNode) {
+        if let NameLookup::Found(key) = self.folded_name(cte) {
+            self.declare(CTE_NAMESPACE, cte, &key, SqlBindingKind::Cte);
+            self.push_cte_name(key);
+        }
+        self.push_children_rev(stack, cte);
+    }
+
+    /// Enter a `Select`, registering all `FROM`/`JOIN` table sources before walking projection and clauses.
+    fn step_select(&mut self, stack: &mut Vec<WalkStep>, select: SqlNode) {
         let mut from_node = NodeLink::None;
         let mut cursor = match self.record(select) {
             RecordLookup::Found(rec) => rec.first_child,
@@ -418,9 +453,8 @@ where
         if let NodeLink::Node(from_id) = from_node {
             self.collect_from_sources(from_id);
         }
-        self.walk_children(select);
-        self.from_depth = FromScopeDepth(self.from_depth.0.saturating_sub(1_usize));
-        self.exit_scope(saved);
+        stack.push(WalkStep::ExitSelect(saved));
+        self.push_children_rev(stack, select);
     }
 
     /// Register every direct table source and joined table source in `from_id`.

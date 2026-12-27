@@ -209,12 +209,13 @@ fn end_to_end_stage_one_extract_rows_feeds_stage_two_compare() {
     let planner = plan_factory::new(parser, Off);
     let vocab = sample_vocab();
     let qplan = planner
-        .plan_query(
+        .plan_query_with_capabilities(
             query.into(),
             &vocab,
             Count(4_usize),
             &[],
             &ParameterBindings::empty(),
+            super::test_caps(),
         )
         .expect("plan end-to-end query");
 

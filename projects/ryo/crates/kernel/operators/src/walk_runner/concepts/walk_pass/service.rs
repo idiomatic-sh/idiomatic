@@ -402,12 +402,19 @@ impl<
     for WalkPassReader<'_, '_, WalkPassService<Sc, Tr, I>, T, MS, TDS>
 {
     fn prepare_emit(&mut self, program: &DirectProgram) -> TokenRootPlan {
+        let start = self
+            .owner
+            .instruments
+            .enter(PointName::from(module_path!()));
+        self.owner.token_roots.reset_file();
         self.owner.line_starts.clear();
         if self.owner.line_starts.capacity() > LINE_STARTS_RETAIN_CAP {
             self.owner.line_starts.shrink_to(LINE_STARTS_RETAIN_CAP);
         }
         let mut tbl = Sc::TableSession::from((&mut self.owner.screener, self.tree));
-        tbl.prepare_tables(program, self.input.source)
+        let plan = tbl.prepare_tables(program, self.input.source);
+        self.owner.instruments.leave(start, &[]);
+        plan
     }
 
     fn prepare_exclude(&mut self, program: &DirectProgram) -> ExcludePlan {
@@ -631,8 +638,13 @@ impl<
 
     #[inline]
     fn enter_ancestor(&mut self, node: T::Node, kind: KindBits) -> Result<WalkDecision, WalkError> {
+        let start = self
+            .owner
+            .instruments
+            .enter(PointName::from(module_path!()));
         self.walk_depth.0 += 1;
         self.ancestors.push(AncestorFrame { node, kind });
+        self.owner.instruments.leave(start, &[]);
         Ok(WalkDecision::Descend)
     }
 

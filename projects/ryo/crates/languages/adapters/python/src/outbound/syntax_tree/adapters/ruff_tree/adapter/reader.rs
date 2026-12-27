@@ -1,7 +1,7 @@
 //! Read-only `SyntaxTreeServicePort` and preorder walk view over `ruff_python_parser::Parsed<Mod>`.
 
 use super::super::passes::annotations;
-use super::super::passes::binding_target::{self, ResolvedBindingTarget};
+use super::super::passes::binding_target::{self, BindingTargetTable};
 use super::super::passes::semantic::PySemantic;
 use super::super::passes::semantic_types::{SemanticAnchor, SemanticScratch, SemanticTarget};
 use super::super::passes::{
@@ -69,7 +69,7 @@ pub(super) struct RuffTreeReader<'ast, I> {
     /// Per-file memoized target cache for `semantic_edge` span descent.
     locate_cache: RefCell<locate::LocateCache<'ast>>,
     /// Lazily materialized `SyntaxProperty::BindingTarget` table (only built when queried).
-    binding_targets: OnceCell<Vec<ResolvedBindingTarget>>,
+    binding_targets: OnceCell<BindingTargetTable>,
 }
 
 impl<'ast, I, G: NodeServicePort> From<RuffTreeInput<'ast, I, G>> for RuffTreeReader<'ast, I> {
@@ -199,22 +199,23 @@ impl<'ast, I> RuffTreeReader<'ast, I> {
 
     /// Ensure the reusable `PySemantic` tables are populated for this file.
     #[inline]
-    fn ensure_semantic(&self)
+    fn ensure_semantic(&self) -> Result<(), WalkError>
     where
         I: Instruments,
     {
         if self.semantic_built.get() == Flag::Lowered {
-            self.build_semantic_cold();
+            self.build_semantic_cold()?;
         }
+        Ok(())
     }
 
     /// Cold path building `PySemantic` in place inside the worker-local `RuffTreeStorage`.
     #[cold]
-    fn build_semantic_cold(&self)
+    fn build_semantic_cold(&self) -> Result<(), WalkError>
     where
         I: Instruments,
     {
-        self.instruments.measure(TreePoint::Semantic.into(), || {
+        let built = self.instruments.measure(TreePoint::Semantic.into(), || {
             let mut sem = self.semantic.borrow_mut();
             let mut scratch = self.semantic_scratch.borrow_mut();
             PySemantic::build_into(
@@ -224,9 +225,22 @@ impl<'ast, I> RuffTreeReader<'ast, I> {
                 self.annotations,
                 &mut scratch,
                 &mut sem,
-            );
+            )
         });
+        built?;
         self.semantic_built.set(Flag::Raised);
+        Ok(())
+    }
+
+    /// Ensure semantic tables are built on infallible edge queries, failing loudly on internal invariant violation.
+    #[inline]
+    fn ensure_semantic_infallible(&self)
+    where
+        I: Instruments,
+    {
+        let built = self.ensure_semantic();
+        let valid = matches!(built, Ok(()));
+        assert!(valid, "semantic arena handle invariant violated");
     }
 }
 
@@ -324,7 +338,7 @@ where
             ) {
                 return Ok(FactBytesMatch::Absent);
             }
-            self.ensure_semantic();
+            self.ensure_semantic()?;
             return Ok(
                 match self.semantic.borrow().with_qualified_name_bytes(
                     node.ast,
@@ -337,7 +351,7 @@ where
             );
         }
         if property == SyntaxProperty::BindingKind {
-            self.ensure_semantic();
+            self.ensure_semantic()?;
             return Ok(
                 match self
                     .semantic
@@ -514,11 +528,11 @@ where
             ) {
                 return Ok(SyntaxValue::Absent);
             }
-            self.ensure_semantic();
+            self.ensure_semantic()?;
             return Ok(self.semantic.borrow().qualified_name(node.ast, node.origin));
         }
         if property == SyntaxProperty::BindingTarget {
-            self.ensure_semantic();
+            self.ensure_semantic()?;
             let targets = self.binding_targets.get_or_init(|| {
                 let sem = self.semantic.borrow();
                 binding_target::build_lazy_targets(self.parsed.syntax(), self.annotations, &sem)
@@ -541,7 +555,7 @@ where
                 | SyntaxProperty::BindingDeclaration
                 | SyntaxProperty::ScopeId
         ) {
-            self.ensure_semantic();
+            self.ensure_semantic()?;
             return Ok(self
                 .semantic
                 .borrow()
@@ -635,7 +649,7 @@ where
     }
 
     fn semantic_edge(&self, node: Self::Node, edge: SemanticEdge) -> NodeLookup<Self::Node> {
-        self.ensure_semantic();
+        self.ensure_semantic_infallible();
         let SemanticAnchor::Found(target) = self
             .semantic
             .borrow()
@@ -659,7 +673,7 @@ where
         edge: SemanticEdge,
         ancestors: &mut Vec<Self::Node>,
     ) -> NodeLookup<Self::Node> {
-        self.ensure_semantic();
+        self.ensure_semantic_infallible();
         let SemanticAnchor::Found(target) = self
             .semantic
             .borrow()
@@ -680,7 +694,7 @@ where
 
     #[inline]
     fn has_semantic_edge(&self, node: Self::Node, edge: SemanticEdge) -> Flag {
-        self.ensure_semantic();
+        self.ensure_semantic_infallible();
         match self
             .semantic
             .borrow()

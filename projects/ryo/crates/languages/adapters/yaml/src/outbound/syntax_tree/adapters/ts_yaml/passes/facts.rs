@@ -7,9 +7,9 @@ use super::{expr_key, scalar};
 use crate::domain::nodes::types::Node;
 use core::cell::RefCell;
 use core::fmt::Write as _;
-use ryo_language::SyntaxProperty;
 use ryo_language::walk::concepts::syntax_stream::schema::SyntaxValue;
 use ryo_language::walk::concepts::syntax_tree::schema::FactBytesMatch;
+use ryo_language::{Flag, SyntaxProperty};
 use tree_sitter::Node as TsNode;
 
 /// Resolve node-local YAML syntax facts directly from a `tree_sitter::Node`.
@@ -144,9 +144,12 @@ fn decode_scalar_with_kind<'a>(
             | Node::FloatScalar
             | Node::TimestampScalar
     ) {
-        return Ok(ScalarText::Borrowed(
-            schemas::node_text(node, source).trim(),
-        ));
+        let trimmed = schemas::node_text(node, source).trim_matches([' ', '\t', '\r', '\n']);
+        return if scalar::plain_needs_folding(trimmed) == Flag::Raised {
+            Ok(ScalarText::Owned(scalar::fold_plain_scalar(trimmed)))
+        } else {
+            Ok(ScalarText::Borrowed(trimmed))
+        };
     }
     if kind == Node::DoubleQuoteScalar {
         let raw = schemas::node_text(node, source);
@@ -193,7 +196,32 @@ pub(super) fn decode_scalar<'a>(
     decode_scalar_with_kind(node, kind, source, tables)
 }
 
-/// Inspect a YAML scalar node's decoded UTF-8 bytes using reusable scratch when decoding is needed.
+/// Fill the reusable scratch buffer without holding a `RefCell` borrow across `inspect`.
+#[inline]
+fn with_scratch_bytes<R>(
+    scratch: &RefCell<String>,
+    fill: impl FnOnce(&mut String) -> Result<(), FactMiss>,
+    mut inspect: impl FnMut(&[u8]) -> R,
+) -> FactBytesMatch<R> {
+    let mut buf = {
+        let mut slot = scratch.borrow_mut();
+        core::mem::take(&mut *slot)
+    };
+    buf.clear();
+    let filled = fill(&mut buf);
+    let outcome = match filled {
+        Ok(()) => FactBytesMatch::Found(inspect(buf.as_bytes())),
+        Err(FactMiss::Inapplicable | FactMiss::Overflow) => FactBytesMatch::Absent,
+    };
+    shrink_fact_scratch(&mut buf);
+    let mut slot = scratch.borrow_mut();
+    if buf.capacity() >= slot.capacity() {
+        *slot = buf;
+    }
+    outcome
+}
+
+/// Inspect a YAML scalar node's decoded UTF-8 bytes without holding a `RefCell` borrow across `inspect`.
 #[inline]
 fn inspect_scalar_with_kind<R>(
     mut node: TsNode<'_>,
@@ -220,7 +248,18 @@ fn inspect_scalar_with_kind<R>(
             | Node::FloatScalar
             | Node::TimestampScalar
     ) {
-        return FactBytesMatch::Found(inspect(schemas::node_text(node, source).trim().as_bytes()));
+        let trimmed = schemas::node_text(node, source).trim_matches([' ', '\t', '\r', '\n']);
+        if scalar::plain_needs_folding(trimmed) == Flag::Lowered {
+            return FactBytesMatch::Found(inspect(trimmed.as_bytes()));
+        }
+        return with_scratch_bytes(
+            scratch,
+            |buf| {
+                scalar::fold_plain_scalar_into(trimmed, buf);
+                Ok(())
+            },
+            inspect,
+        );
     }
     if kind == Node::DoubleQuoteScalar {
         let raw = schemas::node_text(node, source);
@@ -233,15 +272,11 @@ fn inspect_scalar_with_kind<R>(
         if !body.as_bytes().contains(&b'\\') {
             return FactBytesMatch::Found(inspect(body.as_bytes()));
         }
-        let mut buf = scratch.borrow_mut();
-        buf.clear();
-        if scalar::decode_double_quoted_into(body, &mut buf).is_err() {
-            shrink_fact_scratch(&mut buf);
-            return FactBytesMatch::Absent;
-        }
-        let result = inspect(buf.as_bytes());
-        shrink_fact_scratch(&mut buf);
-        return FactBytesMatch::Found(result);
+        return with_scratch_bytes(
+            scratch,
+            |buf| scalar::decode_double_quoted_into(body, buf),
+            inspect,
+        );
     }
     if kind == Node::SingleQuoteScalar {
         let raw = schemas::node_text(node, source);
@@ -254,20 +289,24 @@ fn inspect_scalar_with_kind<R>(
         if !body.as_bytes().contains(&b'\'') {
             return FactBytesMatch::Found(inspect(body.as_bytes()));
         }
-        let mut buf = scratch.borrow_mut();
-        buf.clear();
-        scalar::decode_single_quoted_into(body, &mut buf);
-        let result = inspect(buf.as_bytes());
-        shrink_fact_scratch(&mut buf);
-        return FactBytesMatch::Found(result);
+        return with_scratch_bytes(
+            scratch,
+            |buf| {
+                scalar::decode_single_quoted_into(body, buf);
+                Ok(())
+            },
+            inspect,
+        );
     }
     if kind == Node::BlockScalar {
-        let mut buf = scratch.borrow_mut();
-        buf.clear();
-        scalar::decode_block_scalar_into(node, source, tables, &mut buf);
-        let result = inspect(buf.as_bytes());
-        shrink_fact_scratch(&mut buf);
-        return FactBytesMatch::Found(result);
+        return with_scratch_bytes(
+            scratch,
+            |buf| {
+                scalar::decode_block_scalar_into(node, source, tables, buf);
+                Ok(())
+            },
+            inspect,
+        );
     }
     FactBytesMatch::Absent
 }

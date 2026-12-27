@@ -6,7 +6,7 @@ use super::super::concepts::vm_ir::schema::{
     EdgeId, KeyOrderGuard, LineExact, OpSpellingFilter, RequiredNeedle,
 };
 use super::super::concepts::vm_ir::search::{
-    CompiledByteFinder, CompiledByteRegex, CompiledMultiNeedle,
+    CompiledAsciiCiMultiNeedle, CompiledByteFinder, CompiledByteRegex, CompiledMultiNeedle,
 };
 use super::{BitWord, ClauseId, DescendBits, KindFlagBits, KindTokCount, RequiredAdjacentToken};
 use rustc_hash::FxHashSet;
@@ -440,11 +440,22 @@ pub(crate) struct BaseAdmitState {
     pub(crate) exclude_deltas: Box<[ScreenedClauseDelta]>,
 }
 
-/// One `<= 64`-pattern SIMD multi-needle literal screening chunk.
+/// One `<= 64`-pattern SIMD Teddy + Aho-Corasick case-sensitive literal screening chunk.
 #[derive(Clone, Debug)]
 pub(crate) struct LiteralChunk {
-    /// Kernel-owned standard multi-needle automaton supporting SIMD first-match + O(N) overlapping scans.
+    /// Kernel-owned case-sensitive automaton pairing mandatory SIMD Teddy with O(N) overlapping scans.
     pub(crate) ac: CompiledMultiNeedle,
+    /// Bitmask with all local pattern bits set.
+    pub(crate) local_all: u64,
+    /// Global `ScreenId` corresponding to each local pattern bit.
+    pub(crate) ids: Box<[ScreenId]>,
+}
+
+/// One `<= 64`-pattern ASCII case-insensitive multi-needle screening chunk.
+#[derive(Clone, Debug)]
+pub(crate) struct CiLiteralChunk {
+    /// Kernel-owned ASCII case-insensitive Aho-Corasick automaton supporting O(N) overlapping scans.
+    pub(crate) ac: CompiledAsciiCiMultiNeedle,
     /// Bitmask with all local pattern bits set.
     pub(crate) local_all: u64,
     /// Longest pattern byte length inside this chunk (exact rewind window after `find_first`).
@@ -552,7 +563,7 @@ pub(crate) enum RegexScreen {
         /// Per-`ScreenId` regex screen entries.
         entries: Box<[RegexScreenEntry]>,
         /// Lazy ASCII case-insensitive word chunks.
-        ci_chunks: Box<[LiteralChunk]>,
+        ci_chunks: Box<[CiLiteralChunk]>,
         /// Map from CI word ordinal to owning chunk index.
         ci_word_chunk: Box<[ChunkSlot]>,
         /// Total number of distinct CI words.

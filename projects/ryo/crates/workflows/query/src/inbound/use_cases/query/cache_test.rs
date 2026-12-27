@@ -661,3 +661,103 @@ fn streaming_flush_matches_encode_table_bit_for_bit_and_enforces_file_limit() {
         "failed streaming flush must leave zero .tmp files: {leftover_tmp:?}"
     );
 }
+
+#[test]
+fn streaming_load_verifies_checksum_trailing_bytes_and_file_size_limit() {
+    let sealed = fixtures::compile_sealed_query(
+        MockSyntaxProvider::default(),
+        "demo-stream-load",
+        &[("r0", "match f: fn_def; emit f;")],
+        &[],
+    );
+    let fp = sealed.fingerprint();
+    let domain = sealed.domain();
+    let temp = tempfile::tempdir().expect("tempdir");
+    let cache_file = temp
+        .path()
+        .join(format!("{}.ryocache", cache::hex_digest(fp.as_bytes())));
+
+    let key_a = file_key("a.demo", b"fn a { 1 }").expect("key a");
+    let key_b = file_key("b.demo", b"fn b { 2 }").expect("key b");
+    let outcome = CachedOutcome::Accepted {
+        hits: Arc::from([DirectHit {
+            rule: RuleOrdinal(0_usize),
+            id: NodeIdentity {
+                start: Offset::from(0_u32),
+                end: Offset::from(10_u32),
+                kind: KindBits::from(1_u16),
+            },
+            start: Offset::from(0_u32),
+            end: Offset::from(10_u32),
+        }]),
+        diagnostics: Arc::from([]),
+    };
+
+    let mut table = CacheTable::load(
+        &BatchCache::Directory(temp.path().to_path_buf()),
+        fp,
+        domain,
+    )
+    .expect("cold load");
+    table
+        .insert_batch(vec![
+            (key_a.clone(), outcome.clone()),
+            (key_b.clone(), outcome.clone()),
+        ])
+        .expect("insert");
+    table.flush(fp).expect("flush");
+
+    // Clean streaming round-trip load succeeds and preserves every entry.
+    let reloaded = CacheTable::load(
+        &BatchCache::Directory(temp.path().to_path_buf()),
+        fp,
+        domain,
+    )
+    .expect("streaming reload succeeds");
+    assert!(matches!(reloaded.get(&key_a), CacheLookup::Hit(_)));
+    assert!(matches!(reloaded.get(&key_b), CacheLookup::Hit(_)));
+
+    let valid_bytes = fs::read(&cache_file).expect("read flushed file");
+
+    // Enforcing a file_bytes cap smaller than the file rejects on streaming load.
+    let tight = CacheLimits {
+        file_bytes: valid_bytes.len().saturating_sub(1_usize),
+        ..CacheLimits::DEFAULT
+    };
+    assert_eq!(
+        CacheTable::load_with_limits(
+            &BatchCache::Directory(temp.path().to_path_buf()),
+            fp,
+            domain,
+            tight,
+        )
+        .err(),
+        Some(CacheError::LimitExceeded),
+        "oversized cache file must fail streaming load with LimitExceeded"
+    );
+
+    // Flipping 1 bit in the trailing SHA-256 fails streaming load with Corrupt.
+    let mut bad_ck = valid_bytes.clone();
+    let last = bad_ck.len() - 1_usize;
+    bad_ck[last] ^= 0x01_u8;
+    let mut trailing = valid_bytes.clone();
+    trailing.push(0_u8);
+    let truncated = &valid_bytes[..valid_bytes.len() - 1_usize];
+    for (label, payload) in [
+        ("tampered trailing checksum", bad_ck.as_slice()),
+        ("trailing byte after checksum", trailing.as_slice()),
+        ("truncated checksum", truncated),
+    ] {
+        fs::write(&cache_file, payload).expect(label);
+        assert_eq!(
+            CacheTable::load(
+                &BatchCache::Directory(temp.path().to_path_buf()),
+                fp,
+                domain
+            )
+            .err(),
+            Some(CacheError::Corrupt),
+            "{label} must fail streaming load with Corrupt"
+        );
+    }
+}

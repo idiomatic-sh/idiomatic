@@ -790,6 +790,13 @@ struct ExplainMetrics {
 fn parse_explain_stderr(stderr: &str) -> ExplainMetrics {
     let mut metrics = ExplainMetrics::default();
     let mut found_summary = false;
+    let mut rules: Option<usize> = None;
+    let mut clauses: Option<usize> = None;
+    let mut screened: Option<usize> = None;
+    let mut unscreened: Option<usize> = None;
+    let mut unkeyed_sibs: Option<usize> = None;
+    let mut saw_unscreened_list = false;
+    let mut saw_unkeyed_sib_list = false;
 
     for line in stderr.lines() {
         let Some(rest) = line.split_once("[RYOQL EXPLAIN]").map(|(_, r)| r.trim()) else {
@@ -798,32 +805,62 @@ fn parse_explain_stderr(stderr: &str) -> ExplainMetrics {
         if rest.starts_with("rules=") {
             found_summary = true;
             for tok in rest.split_whitespace() {
-                if let Some((k, v)) = tok.split_once('=')
-                    && let Ok(num) = v.parse::<usize>()
-                {
-                    match k {
-                        "rules" => metrics.rules = num,
-                        "clauses" => metrics.clauses = num,
-                        "screened" => metrics.screened = num,
-                        "unscreened" => metrics.unscreened = num,
-                        _ => {}
-                    }
+                let Some((k, v)) = tok.split_once('=') else {
+                    metrics.error = Some(format!(
+                        "malformed [RYOQL EXPLAIN] summary token {tok:?} (missing '=')"
+                    ));
+                    return metrics;
+                };
+                let Ok(num) = v.parse::<usize>() else {
+                    metrics.error = Some(format!(
+                        "malformed [RYOQL EXPLAIN] summary token {k}={v} (invalid integer)"
+                    ));
+                    return metrics;
+                };
+                match k {
+                    "rules" => rules = Some(num),
+                    "clauses" => clauses = Some(num),
+                    "screened" => screened = Some(num),
+                    "unscreened" => unscreened = Some(num),
+                    "unkeyed_sibs" => unkeyed_sibs = Some(num),
+                    _ => {}
                 }
             }
             continue;
         }
         if let Some((head, raw_list)) = rest.split_once("):")
-            && let Some((key, _count)) = head.split_once('(')
+            && let Some((key, raw_count)) = head.split_once('(')
         {
             let trimmed_list = raw_list.trim();
             let key = key.trim();
             if matches!(key, "unscreened_rules" | "unkeyed_sib_rules") {
+                let Ok(declared_count) = raw_count.trim().parse::<usize>() else {
+                    metrics.error = Some(format!(
+                        "malformed [RYOQL EXPLAIN] {key} declared count ({raw_count:?})"
+                    ));
+                    return metrics;
+                };
                 match serde_json::from_str::<Vec<String>>(trimmed_list) {
-                    Ok(parsed) => match key {
-                        "unscreened_rules" => metrics.unscreened_rules = parsed,
-                        "unkeyed_sib_rules" => metrics.unkeyed_sib_rules = parsed,
-                        _ => {}
-                    },
+                    Ok(parsed) => {
+                        if parsed.len() != declared_count {
+                            metrics.error = Some(format!(
+                                "[RYOQL EXPLAIN] {key} count mismatch: declared {declared_count}, parsed {}",
+                                parsed.len()
+                            ));
+                            return metrics;
+                        }
+                        match key {
+                            "unscreened_rules" => {
+                                saw_unscreened_list = true;
+                                metrics.unscreened_rules = parsed;
+                            }
+                            "unkeyed_sib_rules" => {
+                                saw_unkeyed_sib_list = true;
+                                metrics.unkeyed_sib_rules = parsed;
+                            }
+                            _ => {}
+                        }
+                    }
                     Err(err) => {
                         metrics.error = Some(format!(
                             "malformed [RYOQL EXPLAIN] {key} list ({trimmed_list}): {err}"
@@ -837,7 +874,50 @@ fn parse_explain_stderr(stderr: &str) -> ExplainMetrics {
 
     if !found_summary {
         metrics.error = Some(String::from("missing [RYOQL EXPLAIN] output"));
+        return metrics;
     }
+    let (Some(r), Some(c), Some(s), Some(u)) = (rules, clauses, screened, unscreened) else {
+        metrics.error = Some(String::from(
+            "incomplete [RYOQL EXPLAIN] summary (requires rules, clauses, screened, unscreened)",
+        ));
+        return metrics;
+    };
+    if r == 0 {
+        metrics.error = Some(String::from("[RYOQL EXPLAIN] reported rules=0"));
+        return metrics;
+    }
+    if s.saturating_add(u) != c {
+        metrics.error = Some(format!(
+            "[RYOQL EXPLAIN] clause sum mismatch: screened({s}) + unscreened({u}) != clauses({c})"
+        ));
+        return metrics;
+    }
+    if !saw_unscreened_list || !saw_unkeyed_sib_list {
+        metrics.error = Some(String::from(
+            "missing required [RYOQL EXPLAIN] unscreened_rules/unkeyed_sib_rules list",
+        ));
+        return metrics;
+    }
+    if (u > 0) != !metrics.unscreened_rules.is_empty() {
+        metrics.error = Some(format!(
+            "[RYOQL EXPLAIN] unscreened={u} conflicts with unscreened_rules len {}",
+            metrics.unscreened_rules.len()
+        ));
+        return metrics;
+    }
+    if let Some(usib) = unkeyed_sibs
+        && (usib > 0) != !metrics.unkeyed_sib_rules.is_empty()
+    {
+        metrics.error = Some(format!(
+            "[RYOQL EXPLAIN] unkeyed_sibs={usib} conflicts with unkeyed_sib_rules len {}",
+            metrics.unkeyed_sib_rules.len()
+        ));
+        return metrics;
+    }
+    metrics.rules = r;
+    metrics.clauses = c;
+    metrics.screened = s;
+    metrics.unscreened = u;
     metrics
 }
 
@@ -1471,6 +1551,7 @@ mod tests {
     fn rejects_malformed_explain_rule_lists() {
         let stderr = concat!(
             "[RYOQL EXPLAIN] rules=42 clauses=88 screened=70 unscreened=18\n",
+            "[RYOQL EXPLAIN] unscreened_rules(1): [\"R001\"]\n",
             "[RYOQL EXPLAIN] unkeyed_sib_rules(1): [not valid json\n"
         );
         let m = parse_explain_stderr(stderr);
@@ -1480,6 +1561,70 @@ mod tests {
                 .is_some_and(|e| e.contains("malformed [RYOQL EXPLAIN] unkeyed_sib_rules list")),
             "expected malformed list error, got {:?}",
             m.error
+        );
+    }
+
+    #[test]
+    fn rejects_malformed_summary_tokens_missing_keys_and_count_mismatches() {
+        let bad_rules = concat!(
+            "[RYOQL EXPLAIN] rules=bad clauses=88 screened=70 unscreened=18\n",
+            "[RYOQL EXPLAIN] unscreened_rules(1): [\"R001\"]\n",
+            "[RYOQL EXPLAIN] unkeyed_sib_rules(0): []\n"
+        );
+        assert!(
+            parse_explain_stderr(bad_rules)
+                .error
+                .as_deref()
+                .is_some_and(|e| e.contains("rules=bad")),
+            "rules=bad must fail explicitly"
+        );
+
+        let bad_clauses = concat!(
+            "[RYOQL EXPLAIN] rules=10 clauses=bad screened=10 unscreened=0\n",
+            "[RYOQL EXPLAIN] unscreened_rules(0): []\n",
+            "[RYOQL EXPLAIN] unkeyed_sib_rules(0): []\n"
+        );
+        assert!(
+            parse_explain_stderr(bad_clauses)
+                .error
+                .as_deref()
+                .is_some_and(|e| e.contains("clauses=bad")),
+            "clauses=bad must fail explicitly"
+        );
+
+        let missing_key = concat!(
+            "[RYOQL EXPLAIN] rules=10 clauses=10 screened=10\n",
+            "[RYOQL EXPLAIN] unscreened_rules(0): []\n",
+            "[RYOQL EXPLAIN] unkeyed_sib_rules(0): []\n"
+        );
+        assert!(
+            parse_explain_stderr(missing_key)
+                .error
+                .as_deref()
+                .is_some_and(|e| e.contains("incomplete [RYOQL EXPLAIN] summary")),
+            "missing required summary key must fail"
+        );
+
+        let count_mismatch = concat!(
+            "[RYOQL EXPLAIN] rules=10 clauses=10 screened=8 unscreened=2\n",
+            "[RYOQL EXPLAIN] unscreened_rules(2): [\"R001\"]\n",
+            "[RYOQL EXPLAIN] unkeyed_sib_rules(0): []\n"
+        );
+        assert!(
+            parse_explain_stderr(count_mismatch)
+                .error
+                .as_deref()
+                .is_some_and(|e| e.contains("count mismatch")),
+            "declared list count mismatch must fail"
+        );
+
+        let missing_list = "[RYOQL EXPLAIN] rules=10 clauses=10 screened=10 unscreened=0\n";
+        assert!(
+            parse_explain_stderr(missing_list)
+                .error
+                .as_deref()
+                .is_some_and(|e| e.contains("missing required [RYOQL EXPLAIN]")),
+            "missing required rule lists must fail"
         );
     }
 }

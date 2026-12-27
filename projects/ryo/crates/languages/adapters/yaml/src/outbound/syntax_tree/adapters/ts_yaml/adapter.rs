@@ -26,8 +26,8 @@ use ryo_language::walk::concepts::syntax_tree::service::{
     collect_file_tokens, collect_span_tokens,
 };
 use ryo_language::walk::concepts::syntax_tree_provider::interface::{
-    MultiValuedFields, ProviderCapabilities, RawNameNormalization, SyntaxPropertyMask,
-    SyntaxTreeSessionServicePort,
+    MultiValuedFields, ProviderCapabilities, RawNameNormalization, StringDecodedSource,
+    SyntaxPropertyMask, SyntaxTreeSessionServicePort,
 };
 use ryo_language::walk::concepts::tree_consumer::interface::{
     TreeConsumerServicePort, TreeWalkServicePort as _,
@@ -121,6 +121,7 @@ impl<I: Instruments> SyntaxTreeOutboundPort for SyntaxTreeTsYamlAdapter<I> {
             supported_properties,
             token_properties: [SyntaxProperty::StaticName].into_iter().collect(),
             static_name_raw_bytes: RawNameNormalization::VerbatimOrBackslashEscaped,
+            string_decoded_source: StringDecodedSource::LocalSpan,
             multi_valued_fields: MultiValuedFields::EMPTY,
         }
     }

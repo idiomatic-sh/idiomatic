@@ -1,6 +1,14 @@
 //! Acyclic `EdgeKey::Equal` inference for sibling, multi-valued field, and descendant edges.
 
-use super::super::schema::{BoundSlots, EnclosingSeal, InferredEdgeKey, KeyIndexability};
+mod cacheable;
+
+use self::cacheable::{
+    RootKeyTarget, SealBinding, SeenRef, TargetCacheability, analyze_nested_desc_cacheability,
+    classify_key_target, seal_binding,
+};
+use super::super::schema::{
+    BoundSlots, EnclosingSeal, InferredEdgeKey, KeyIndexability, SlotPresence,
+};
 use super::super::types::{
     CaptureMode, Comparison, EdgeKey, EdgePath, MatchCondition, MatchElement, MatchProperty,
     Navigation, Seal, StructuralEdge, StructuralMatch, StructuralTest, WrapperField,
@@ -39,6 +47,30 @@ enum TargetExportState {
     Exporting,
 }
 
+/// Whether a `StructuralMatch` frame is the root target of an enclosing `KeyedNested` edge.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum KeyedNestedScope {
+    /// Frame is not the target of an enclosing `KeyedNested` edge.
+    None,
+    /// Frame is the target of an enclosing `KeyedNested` edge keying on `sibling`.
+    /// Any owner slot in `undo_slots[..outer_watermark]` is an outer slot relative to this target.
+    Active {
+        /// Nested capture slot keyed by the enclosing `KeyedNested` edge.
+        sibling: Count,
+        /// Undo-log watermark at entry to this target before binding its own slots.
+        outer_watermark: usize,
+    },
+}
+
+/// Optional nested sibling slot carried by a `KeyedNested` edge into its child frame.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum KeyedNestedSibling {
+    /// Edge is unkeyed or `KeyedRoot`.
+    Absent,
+    /// Edge is `KeyedNested` keying on `Count`.
+    Slot(Count),
+}
+
 /// Result of searching a single shape's inline `StructuralTest::Join` list for an indexable equality.
 enum InlineJoinFound {
     /// No eligible inline equality join was found on this shape.
@@ -48,6 +80,23 @@ enum InlineJoinFound {
         /// Index of the promoted `StructuralTest::Join` inside `shape.tests`.
         test_idx: usize,
         /// Already-bound enclosing or prior-sibling owner slot.
+        owner: Count,
+        /// Shared indexable property.
+        property: MatchProperty,
+    },
+}
+
+/// Result of locating a nested inline `StructuralTest::Join` to promote onto a descendant edge.
+enum PromotedInlineJoin<'a> {
+    /// No promotable nested inline equality join was found.
+    Absent,
+    /// Found a promotable join on `shape` at `test_idx`.
+    Found {
+        /// Shape owning the promoted inline join.
+        shape: &'a mut StructuralMatch,
+        /// Index of the promoted join inside `shape.tests`.
+        test_idx: usize,
+        /// Already-bound owner slot.
         owner: Count,
         /// Shared indexable property.
         property: MatchProperty,
@@ -66,7 +115,7 @@ enum PendingPost {
         seal: Seal,
         /// Multiplicity of the completed field navigation, if applicable.
         multiplicity: FieldMultiplicity,
-        /// Non-`Absent` capture slots bound inside the edge target.
+        /// Binding-seal capture slots bound inside the edge target.
         bound: Vec<Count>,
     },
 }
@@ -75,6 +124,10 @@ enum PendingPost {
 struct KeyFrame<'a> {
     /// Enclosing seal context for this shape.
     enclosing: EnclosingSeal,
+    /// Seal of the edge that entered this shape (`Seal::Exists` for root).
+    entry_seal: Seal,
+    /// Enclosing `KeyedNested` scope if this frame is the target of a `KeyedNested` edge.
+    keyed_nested: KeyedNestedScope,
     /// Undo log watermark to unwind `owner_set` when this frame exits.
     watermark: usize,
     /// Current pass phase over `edges`.
@@ -89,6 +142,22 @@ struct KeyFrame<'a> {
     multi_field_slots: FxHashSet<Count>,
     /// Deferred slot recording to apply once the active direct-edge child completes.
     pending_post: PendingPost,
+}
+
+/// Shared mutable state threaded through iterative `infer_edge_keys` traversal.
+struct KeyInferState<'a> {
+    /// Clause-level `where` conditions.
+    conditions: &'a [MatchCondition],
+    /// Provider multi-valued field contract.
+    multi_valued_fields: MultiValuedFields,
+    /// Mutable slot-name table for allocating synthetic `KeyOnly` slots.
+    names: &'a mut Vec<WordText>,
+    /// Currently visible owner slots.
+    owner_set: FxHashSet<Count>,
+    /// Reusable scratch set for restricted inner-only owner views inside `KeyedNested` scopes.
+    restricted_owners: FxHashSet<Count>,
+    /// Chronological undo trail of slots inserted into `owner_set`.
+    undo_slots: Vec<Count>,
 }
 
 /// Combine an enclosing seal with a child edge's quantifier seal.
@@ -110,7 +179,7 @@ fn push_owner_slot(owner_set: &mut FxHashSet<Count>, undo_slots: &mut Vec<Count>
 fn ensure_inline_key_slot(names: &mut Vec<WordText>, shape: &mut StructuralMatch) -> Count {
     match shape.capture {
         CaptureMode::Project => Count(0),
-        CaptureMode::Operand(index) => index,
+        CaptureMode::Operand(index) | CaptureMode::KeyOnly(index) => index,
         CaptureMode::Local => {
             let index = Count::from(names.len());
             let mut label = String::with_capacity(24);
@@ -119,7 +188,7 @@ fn ensure_inline_key_slot(names: &mut Vec<WordText>, shape: &mut StructuralMatch
                 // Writing to an in-memory String is infallible.
             }
             names.push(WordText::from(label));
-            shape.capture = CaptureMode::Operand(index);
+            shape.capture = CaptureMode::KeyOnly(index);
             index
         }
     }
@@ -195,6 +264,27 @@ fn find_inline_desc_join(shape: &StructuralMatch, owner_set: &FxHashSet<Count>) 
     InlineJoinFound::Absent
 }
 
+/// Push `Seal::Exists` unkeyed children of `cur` onto the nested-join search worklist.
+fn push_nested_exists_children<'a>(
+    cur: &'a mut StructuralMatch,
+    path_fanout: PathFanout,
+    multi_valued_fields: MultiValuedFields,
+    stack: &mut Vec<(&'a mut StructuralMatch, PathFanout)>,
+) {
+    for child in cur.edges.iter_mut().rev() {
+        if child.seal == Seal::Exists && child.key == EdgeKey::Unkeyed {
+            let next_fanout = if path_fanout == PathFanout::Multiple
+                || nested_edge_fanout(child, multi_valued_fields) == PathFanout::Multiple
+            {
+                PathFanout::Multiple
+            } else {
+                PathFanout::Single
+            };
+            stack.push((&mut child.target, next_fanout));
+        }
+    }
+}
+
 /// Promote a nested inline `StructuralTest::Join` along `Seal::Exists` edges inside a descendant target.
 fn promote_nested_desc_inline_join(
     target: &mut StructuralMatch,
@@ -203,18 +293,11 @@ fn promote_nested_desc_inline_join(
     export_state: TargetExportState,
     names: &mut Vec<WordText>,
 ) -> EdgeKey {
-    let mut stack: Vec<(&mut StructuralMatch, PathFanout)> = target
-        .edges
-        .iter_mut()
-        .rev()
-        .filter(|child| child.seal == Seal::Exists && child.key == EdgeKey::Unkeyed)
-        .map(|child| {
-            let fanout = nested_edge_fanout(child, multi_valued_fields);
-            (&mut child.target, fanout)
-        })
-        .collect();
+    let mut stack: Vec<(&mut StructuralMatch, PathFanout)> = Vec::new();
+    push_nested_exists_children(target, PathFanout::Single, multi_valued_fields, &mut stack);
+    let mut matched = PromotedInlineJoin::Absent;
     while let Some((cur, path_fanout)) = stack.pop() {
-        let local_safe = cur.capture != CaptureMode::Local
+        let local_safe = matches!(cur.capture, CaptureMode::Project | CaptureMode::Operand(_))
             || export_state == TargetExportState::ProbeOnly
             || path_fanout == PathFanout::Single;
         if local_safe
@@ -224,28 +307,32 @@ fn promote_nested_desc_inline_join(
                 property,
             } = find_inline_desc_join(cur, owner_set)
         {
-            let sibling = ensure_inline_key_slot(names, cur);
-            drop(cur.tests.remove(test_idx));
-            return EdgeKey::Equal {
-                sibling,
+            matched = PromotedInlineJoin::Found {
+                shape: cur,
+                test_idx,
                 owner,
                 property,
             };
+            break;
         }
-        for child in cur.edges.iter_mut().rev() {
-            if child.seal == Seal::Exists && child.key == EdgeKey::Unkeyed {
-                let next_fanout = if path_fanout == PathFanout::Multiple
-                    || nested_edge_fanout(child, multi_valued_fields) == PathFanout::Multiple
-                {
-                    PathFanout::Multiple
-                } else {
-                    PathFanout::Single
-                };
-                stack.push((&mut child.target, next_fanout));
-            }
-        }
+        push_nested_exists_children(cur, path_fanout, multi_valued_fields, &mut stack);
     }
-    EdgeKey::Unkeyed
+    let PromotedInlineJoin::Found {
+        shape: cur,
+        test_idx,
+        owner,
+        property,
+    } = matched
+    else {
+        return EdgeKey::Unkeyed;
+    };
+    let sibling = ensure_inline_key_slot(names, cur);
+    drop(cur.tests.remove(test_idx));
+    EdgeKey::Equal {
+        sibling,
+        owner,
+        property,
+    }
 }
 
 /// Infer an acyclic `EdgeKey::Equal` on a node-only `Navigation::Descendant` edge.
@@ -275,12 +362,21 @@ fn infer_descendant_edge_key(
         };
         return;
     }
+    let summary = analyze_nested_desc_cacheability(&edge.target, owner_set, conditions);
     if enclosing == EnclosingSeal::ExistsOnly && edge.seal == Seal::Exists {
         let inferred = InferredEdgeKey::from((&*edge, conditions, owner_set)).0;
-        if inferred != EdgeKey::Unkeyed {
-            edge.key = inferred;
-            return;
+        if let EdgeKey::Equal { sibling, .. } = inferred {
+            let root = classify_key_target(&edge.target, sibling) == RootKeyTarget::Root;
+            let nested_safe = summary.bounded_ok == TargetCacheability::Cacheable
+                && !summary.cardinality_slots.contains(&sibling);
+            if root || nested_safe {
+                edge.key = inferred;
+                return;
+            }
         }
+    }
+    if summary.bounded_ok == TargetCacheability::Uncacheable {
+        return;
     }
     let export_state = if BoundSlots::from(&edge.target).0.is_empty() {
         TargetExportState::ProbeOnly
@@ -296,21 +392,71 @@ fn infer_descendant_edge_key(
     );
 }
 
+/// Compute the minimum `undo_slots` watermark permitted for `owner` when inferring a key on `edge`.
+fn min_allowed_owner_watermark(stack: &[KeyFrame<'_>], edge: &StructuralEdge) -> usize {
+    let mut min_watermark = 0_usize;
+    let mut crossed_bounded = if edge.seal == Seal::Exists {
+        SeenRef::No
+    } else {
+        SeenRef::Yes
+    };
+    for frame in stack.iter().rev() {
+        if let KeyedNestedScope::Active {
+            sibling,
+            outer_watermark,
+        } = frame.keyed_nested
+            && (crossed_bounded == SeenRef::Yes
+                || SlotPresence::from((&edge.target, sibling)) == SlotPresence::Bound)
+        {
+            min_watermark = min_watermark.max(outer_watermark);
+        }
+        if frame.entry_seal != Seal::Exists {
+            crossed_bounded = SeenRef::Yes;
+        }
+    }
+    min_watermark
+}
+
+/// Populate `restricted` with only slots inserted at or after `min_watermark` in `undo_slots`.
+fn fill_restricted_owners(
+    undo_slots: &[Count],
+    min_watermark: usize,
+    restricted: &mut FxHashSet<Count>,
+) {
+    restricted.clear();
+    if let Some(tail) = undo_slots.get(min_watermark..) {
+        restricted.extend(tail.iter().copied());
+    }
+}
+
 /// Enter a non-leaf `StructuralMatch`, recording its capture slot and returning its stack frame.
 fn enter_shape<'a>(
     shape: &'a mut StructuralMatch,
     enclosing: EnclosingSeal,
+    entry_seal: Seal,
+    keyed_nested_sibling: KeyedNestedSibling,
     owner_set: &mut FxHashSet<Count>,
     undo_slots: &mut Vec<Count>,
 ) -> KeyFrame<'a> {
     let watermark = undo_slots.len();
+    let keyed_nested = match keyed_nested_sibling {
+        KeyedNestedSibling::Slot(sibling) => KeyedNestedScope::Active {
+            sibling,
+            outer_watermark: watermark,
+        },
+        KeyedNestedSibling::Absent => KeyedNestedScope::None,
+    };
     match shape.capture {
         CaptureMode::Project => push_owner_slot(owner_set, undo_slots, Count(0)),
-        CaptureMode::Operand(index) => push_owner_slot(owner_set, undo_slots, index),
+        CaptureMode::Operand(index) | CaptureMode::KeyOnly(index) => {
+            push_owner_slot(owner_set, undo_slots, index);
+        }
         CaptureMode::Local => {}
     }
     KeyFrame {
         enclosing,
+        entry_seal,
+        keyed_nested,
         watermark,
         phase: FramePhase::Direct,
         remaining: shape.edges.iter_mut(),
@@ -318,6 +464,18 @@ fn enter_shape<'a>(
         sibling_field_slots: FxHashMap::default(),
         multi_field_slots: FxHashSet::default(),
         pending_post: PendingPost::None,
+    }
+}
+
+/// Extract the nested sibling slot if `edge` is a `KeyedNested` edge, or `Absent` otherwise.
+fn keyed_nested_sibling_of(edge: &StructuralEdge) -> KeyedNestedSibling {
+    match edge.key {
+        EdgeKey::Equal { sibling, .. }
+            if classify_key_target(&edge.target, sibling) == RootKeyTarget::Nested =>
+        {
+            KeyedNestedSibling::Slot(sibling)
+        }
+        EdgeKey::Unkeyed | EdgeKey::Equal { .. } => KeyedNestedSibling::Absent,
     }
 }
 
@@ -365,36 +523,152 @@ fn infer_direct_edge_key(
     edge: &mut StructuralEdge,
     frame: &KeyFrame<'_>,
     multiplicity: FieldMultiplicity,
-    conditions: &[MatchCondition],
-    owner_set: &FxHashSet<Count>,
-    multi_valued_fields: MultiValuedFields,
-    names: &mut Vec<WordText>,
+    use_restricted: SeenRef,
+    state: &mut KeyInferState<'_>,
 ) {
     if edge.key != EdgeKey::Unkeyed {
         return;
     }
     if edge.navigation == Navigation::Descendant {
+        let allowed_owners = if use_restricted == SeenRef::Yes {
+            &state.restricted_owners
+        } else {
+            &state.owner_set
+        };
         infer_descendant_edge_key(
             edge,
-            conditions,
+            state.conditions,
             frame.enclosing,
-            owner_set,
-            multi_valued_fields,
-            names,
+            allowed_owners,
+            state.multi_valued_fields,
+            state.names,
         );
     } else if matches!(edge.navigation, Navigation::Field(_) | Navigation::Child)
         && frame.enclosing == EnclosingSeal::ExistsOnly
     {
         if let Some(prior_slots) = frame.sibling_field_slots.get(&edge.navigation) {
-            edge.key = InferredEdgeKey::from((&*edge, conditions, prior_slots)).0;
+            edge.key = InferredEdgeKey::from((&*edge, state.conditions, prior_slots)).0;
         } else if multiplicity == FieldMultiplicity::Multiple && !frame.multi_field_slots.is_empty()
         {
-            edge.key = InferredEdgeKey::from((&*edge, conditions, &frame.multi_field_slots)).0;
+            edge.key =
+                InferredEdgeKey::from((&*edge, state.conditions, &frame.multi_field_slots)).0;
         } else {
             // No prior multi-valued or matching field edge to key against.
         }
     } else {
         // Other axes do not infer keys in the Direct pass.
+    }
+}
+
+/// Advance one `Direct`-phase step on the top frame of `stack`.
+fn step_direct_phase(stack: &mut Vec<KeyFrame<'_>>, state: &mut KeyInferState<'_>) {
+    let next_edge = {
+        let Some(top) = stack.last_mut() else {
+            return;
+        };
+        if let Some(edge) = top.remaining.next() {
+            edge
+        } else {
+            top.deferred.reverse();
+            top.phase = FramePhase::Sibling;
+            return;
+        }
+    };
+    if matches!(next_edge.navigation, Navigation::After | Navigation::Before) {
+        if let Some(top) = stack.last_mut() {
+            top.deferred.push(next_edge);
+        }
+        return;
+    }
+    let multiplicity = if let Navigation::Field(field) = next_edge.navigation {
+        state.multi_valued_fields.multiplicity(field)
+    } else {
+        FieldMultiplicity::Single
+    };
+    let prior_bound = if seal_binding(next_edge.seal) == SealBinding::NonBinding {
+        Vec::new()
+    } else {
+        BoundSlots::from(&next_edge.target).0
+    };
+    let min_watermark = min_allowed_owner_watermark(stack, next_edge);
+    let use_restricted = if min_watermark == 0 {
+        SeenRef::No
+    } else {
+        fill_restricted_owners(
+            &state.undo_slots,
+            min_watermark,
+            &mut state.restricted_owners,
+        );
+        SeenRef::Yes
+    };
+    let Some(top) = stack.last_mut() else {
+        return;
+    };
+    infer_direct_edge_key(next_edge, top, multiplicity, use_restricted, state);
+    if seal_binding(next_edge.seal) == SealBinding::Binds {
+        top.pending_post = PendingPost::Record {
+            navigation: next_edge.navigation,
+            seal: next_edge.seal,
+            multiplicity,
+            bound: prior_bound,
+        };
+    }
+    let child_enclosing = next_seal(top.enclosing, next_edge.seal);
+    let child_keyed_nested = keyed_nested_sibling_of(next_edge);
+    if !next_edge.target.edges.is_empty() {
+        let child_frame = enter_shape(
+            &mut next_edge.target,
+            child_enclosing,
+            next_edge.seal,
+            child_keyed_nested,
+            &mut state.owner_set,
+            &mut state.undo_slots,
+        );
+        stack.push(child_frame);
+    }
+}
+
+/// Advance one `Sibling`-phase step on the top frame of `stack`.
+fn step_sibling_phase(stack: &mut Vec<KeyFrame<'_>>, state: &mut KeyInferState<'_>) {
+    let (next_edge, frame_enclosing) = {
+        let Some(top) = stack.last_mut() else {
+            return;
+        };
+        if let Some(edge) = top.deferred.pop() {
+            (edge, top.enclosing)
+        } else {
+            let watermark = top.watermark;
+            drop(stack.pop());
+            unwind_owners(&mut state.owner_set, &mut state.undo_slots, watermark);
+            return;
+        }
+    };
+    if next_edge.key == EdgeKey::Unkeyed && frame_enclosing == EnclosingSeal::ExistsOnly {
+        let min_watermark = min_allowed_owner_watermark(stack, next_edge);
+        let allowed_owners = if min_watermark == 0 {
+            &state.owner_set
+        } else {
+            fill_restricted_owners(
+                &state.undo_slots,
+                min_watermark,
+                &mut state.restricted_owners,
+            );
+            &state.restricted_owners
+        };
+        next_edge.key = InferredEdgeKey::from((&*next_edge, state.conditions, allowed_owners)).0;
+    }
+    let child_enclosing = next_seal(frame_enclosing, next_edge.seal);
+    let child_keyed_nested = keyed_nested_sibling_of(next_edge);
+    if !next_edge.target.edges.is_empty() {
+        let child_frame = enter_shape(
+            &mut next_edge.target,
+            child_enclosing,
+            next_edge.seal,
+            child_keyed_nested,
+            &mut state.owner_set,
+            &mut state.undo_slots,
+        );
+        stack.push(child_frame);
     }
 }
 
@@ -409,87 +683,27 @@ pub(super) fn infer_edge_keys(
     if shape.edges.is_empty() {
         return;
     }
-    let mut owner_set = FxHashSet::default();
-    let mut undo_slots = Vec::new();
+    let mut state = KeyInferState {
+        conditions,
+        multi_valued_fields,
+        names,
+        owner_set: FxHashSet::default(),
+        restricted_owners: FxHashSet::default(),
+        undo_slots: Vec::new(),
+    };
     let mut stack = vec![enter_shape(
         shape,
         enclosing,
-        &mut owner_set,
-        &mut undo_slots,
+        Seal::Exists,
+        KeyedNestedSibling::Absent,
+        &mut state.owner_set,
+        &mut state.undo_slots,
     )];
-    while let Some(frame) = stack.last_mut() {
-        apply_pending_post(frame, &mut owner_set, &mut undo_slots);
-        match frame.phase {
-            FramePhase::Direct => {
-                if let Some(edge) = frame.remaining.next() {
-                    if matches!(edge.navigation, Navigation::After | Navigation::Before) {
-                        frame.deferred.push(edge);
-                        continue;
-                    }
-                    let multiplicity = if let Navigation::Field(field) = edge.navigation {
-                        multi_valued_fields.multiplicity(field)
-                    } else {
-                        FieldMultiplicity::Single
-                    };
-                    let prior_bound = if edge.seal == Seal::Absent {
-                        Vec::new()
-                    } else {
-                        BoundSlots::from(&edge.target).0
-                    };
-                    infer_direct_edge_key(
-                        edge,
-                        frame,
-                        multiplicity,
-                        conditions,
-                        &owner_set,
-                        multi_valued_fields,
-                        names,
-                    );
-                    if edge.seal != Seal::Absent {
-                        frame.pending_post = PendingPost::Record {
-                            navigation: edge.navigation,
-                            seal: edge.seal,
-                            multiplicity,
-                            bound: prior_bound,
-                        };
-                    }
-                    let child_enclosing = next_seal(frame.enclosing, edge.seal);
-                    if !edge.target.edges.is_empty() {
-                        let child_frame = enter_shape(
-                            &mut edge.target,
-                            child_enclosing,
-                            &mut owner_set,
-                            &mut undo_slots,
-                        );
-                        stack.push(child_frame);
-                    }
-                } else {
-                    frame.deferred.reverse();
-                    frame.phase = FramePhase::Sibling;
-                }
-            }
-            FramePhase::Sibling => {
-                if let Some(edge) = frame.deferred.pop() {
-                    if edge.key == EdgeKey::Unkeyed && frame.enclosing == EnclosingSeal::ExistsOnly
-                    {
-                        edge.key = InferredEdgeKey::from((&*edge, conditions, &owner_set)).0;
-                    }
-                    let child_enclosing = next_seal(frame.enclosing, edge.seal);
-                    if !edge.target.edges.is_empty() {
-                        let child_frame = enter_shape(
-                            &mut edge.target,
-                            child_enclosing,
-                            &mut owner_set,
-                            &mut undo_slots,
-                        );
-                        stack.push(child_frame);
-                    }
-                } else {
-                    let watermark = frame.watermark;
-                    drop(stack.pop());
-                    unwind_owners(&mut owner_set, &mut undo_slots, watermark);
-                }
-            }
+    while let Some(top) = stack.last_mut() {
+        apply_pending_post(top, &mut state.owner_set, &mut state.undo_slots);
+        match top.phase {
+            FramePhase::Direct => step_direct_phase(&mut stack, &mut state),
+            FramePhase::Sibling => step_sibling_phase(&mut stack, &mut state),
         }
     }
 }

@@ -5,8 +5,8 @@ use super::semantic_arena::OptIdent;
 use super::semantic_driver::SemanticDriver;
 use super::semantic_expr;
 use super::semantic_types::{
-    self, ArenaBindingKind, DirectiveLookup, OccResolution, OccSite, OptBinding, QualPrefix,
-    RecordedOcc,
+    self, ArenaBindingKind, ArenaHandleError, DirectiveLookup, OccResolution, OccSite, OptBinding,
+    QualPrefix, RecordedOcc,
 };
 use ruff_python_ast::{Expr, ExprName, Identifier, NodeKind as RuffNodeKind, Pattern};
 use ruff_python_semantic::BindingFlags;
@@ -15,10 +15,13 @@ use ryo_language::Flag;
 use ryo_language::walk::concepts::syntax_stream::schema::BindingAccess;
 
 /// Resolve and record deletion of a single `ExprName` target.
-fn visit_delete_name<'ast>(driver: &mut SemanticDriver<'ast, '_>, name: &'ast ExprName) {
+fn visit_delete_name<'ast>(
+    driver: &mut SemanticDriver<'ast, '_>,
+    name: &'ast ExprName,
+) -> Result<(), ArenaHandleError> {
     let scope = driver.arena.scope_id;
     let ident = IdentSlice(name.id.as_str());
-    let directive = driver.directive_in_scope(scope, ident);
+    let directive = driver.directive_in_scope(scope, ident)?;
     let occ_res = match directive {
         DirectiveLookup::Global(OptBinding::Some(id)) | DirectiveLookup::Nonlocal(id) => {
             driver.arena.add_ref_del(id);
@@ -38,7 +41,7 @@ fn visit_delete_name<'ast>(driver: &mut SemanticDriver<'ast, '_>, name: &'ast Ex
             }
             match before {
                 OptBinding::Some(id) => {
-                    let kind = driver.arena.binding(id).kind;
+                    let kind = driver.arena.binding(id)?.kind;
                     if matches!(
                         kind,
                         ArenaBindingKind::Deletion
@@ -79,22 +82,25 @@ fn visit_delete_name<'ast>(driver: &mut SemanticDriver<'ast, '_>, name: &'ast Ex
             qual_eligible: Flag::Lowered,
         },
     );
+    Ok(())
 }
 
 /// Iteratively visit a `del` target expression.
-pub(super) fn visit_delete_target<'ast>(driver: &mut SemanticDriver<'ast, '_>, root: &'ast Expr) {
+pub(super) fn visit_delete_target<'ast>(
+    driver: &mut SemanticDriver<'ast, '_>,
+    root: &'ast Expr,
+) -> Result<(), ArenaHandleError> {
     if let Expr::Name(name) = root {
-        visit_delete_name(driver, name);
-        return;
+        return visit_delete_name(driver, name);
     }
     let mut stack = vec![root];
     while let Some(target) = stack.pop() {
         match target {
-            Expr::Name(name) => visit_delete_name(driver, name),
-            Expr::Attribute(attr) => semantic_expr::visit_expr(driver, &attr.value),
+            Expr::Name(name) => visit_delete_name(driver, name)?,
+            Expr::Attribute(attr) => semantic_expr::visit_expr(driver, &attr.value)?,
             Expr::Subscript(sub) => {
-                semantic_expr::visit_expr(driver, &sub.value);
-                semantic_expr::visit_expr(driver, &sub.slice);
+                semantic_expr::visit_expr(driver, &sub.value)?;
+                semantic_expr::visit_expr(driver, &sub.slice)?;
             }
             Expr::Tuple(tup) => stack.extend(tup.elts.iter().rev()),
             Expr::List(list) => stack.extend(list.elts.iter().rev()),
@@ -125,9 +131,10 @@ pub(super) fn visit_delete_target<'ast>(driver: &mut SemanticDriver<'ast, '_>, r
             | Expr::NoneLiteral(_)
             | Expr::EllipsisLiteral(_)
             | Expr::Slice(_)
-            | Expr::IpyEscapeCommand(_) => semantic_expr::visit_expr(driver, target),
+            | Expr::IpyEscapeCommand(_) => semantic_expr::visit_expr(driver, target)?,
         }
     }
+    Ok(())
 }
 
 /// Worklist item for iterative structural `match` pattern traversal.
@@ -141,12 +148,15 @@ enum PatternWork<'ast> {
 }
 
 /// Iteratively visit a structural `match` pattern.
-pub(super) fn visit_pattern<'ast>(driver: &mut SemanticDriver<'ast, '_>, root: &'ast Pattern) {
+pub(super) fn visit_pattern<'ast>(
+    driver: &mut SemanticDriver<'ast, '_>,
+    root: &'ast Pattern,
+) -> Result<(), ArenaHandleError> {
     let scope = driver.arena.scope_id;
     let mut stack = vec![PatternWork::Pat(root)];
     while let Some(work) = stack.pop() {
         match work {
-            PatternWork::Expr(expr) => semantic_expr::visit_expr(driver, expr),
+            PatternWork::Expr(expr) => semantic_expr::visit_expr(driver, expr)?,
             PatternWork::Bind(name) => {
                 driver.bind_in_scope(
                     scope,
@@ -158,10 +168,10 @@ pub(super) fn visit_pattern<'ast>(driver: &mut SemanticDriver<'ast, '_>, root: &
                         range: name.range(),
                         kind: RuffNodeKind::Identifier,
                     },
-                );
+                )?;
             }
             PatternWork::Pat(pat) => match pat {
-                Pattern::MatchValue(node) => semantic_expr::visit_expr(driver, &node.value),
+                Pattern::MatchValue(node) => semantic_expr::visit_expr(driver, &node.value)?,
                 Pattern::MatchSingleton(_) => {}
                 Pattern::MatchSequence(node) => {
                     stack.extend(node.patterns.iter().rev().map(PatternWork::Pat));
@@ -203,4 +213,5 @@ pub(super) fn visit_pattern<'ast>(driver: &mut SemanticDriver<'ast, '_>, root: &
             },
         }
     }
+    Ok(())
 }

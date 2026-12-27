@@ -76,6 +76,31 @@ fn collect_value_slots(value: &MatchValue, out: &mut FxHashSet<Count>) {
     }
 }
 
+/// Record outer slot references from inline join tests on one shape.
+fn record_inline_join_slots(tests: &[StructuralTest], external: &mut FxHashSet<Count>) {
+    for test in tests {
+        if let StructuralTest::Join { other_slot, .. } = test {
+            external.extend([*other_slot]);
+        }
+    }
+}
+
+/// Record key sibling/owner slots from `edges` and push their targets onto `stack`.
+fn push_key_edges<'a>(
+    edges: &'a [StructuralEdge],
+    key_siblings: &mut FxHashSet<Count>,
+    external: &mut FxHashSet<Count>,
+    stack: &mut Vec<&'a StructuralMatch>,
+) {
+    for edge in edges {
+        if let EdgeKey::Equal { sibling, owner, .. } = edge.key {
+            key_siblings.extend([sibling]);
+            external.extend([owner]);
+        }
+        stack.push(&edge.target);
+    }
+}
+
 /// Collect `EdgeKey::Equal.sibling` slots that are never referenced anywhere outside their own key.
 fn collect_key_only_slots(clause: &MatchClause) -> FxHashSet<Count> {
     let mut key_siblings = FxHashSet::default();
@@ -116,18 +141,8 @@ fn collect_key_only_slots(clause: &MatchClause) -> FxHashSet<Count> {
     }
     let mut stack = vec![&clause.root];
     while let Some(cur) = stack.pop() {
-        for test in &cur.tests {
-            if let StructuralTest::Join { other_slot, .. } = test {
-                external.extend([*other_slot]);
-            }
-        }
-        for edge in &cur.edges {
-            if let EdgeKey::Equal { sibling, owner, .. } = edge.key {
-                key_siblings.extend([sibling]);
-                external.extend([owner]);
-            }
-            stack.push(&edge.target);
-        }
+        record_inline_join_slots(&cur.tests, &mut external);
+        push_key_edges(&cur.edges, &mut key_siblings, &mut external, &mut stack);
     }
     key_siblings.retain(|slot| !external.contains(slot));
     key_siblings
@@ -318,7 +333,7 @@ impl<'a> ScanFrame<'a> {
             RowCardinality::AtMostOne
         };
         let exported_cap = match shape.capture {
-            CaptureMode::Local => 0_usize,
+            CaptureMode::Local | CaptureMode::KeyOnly(_) => 0_usize,
             CaptureMode::Project => 1_usize,
             CaptureMode::Operand(slot) => usize::from(!key_only_slots.contains(&slot)),
         };

@@ -80,6 +80,59 @@ pub(in super::super) fn scan_tokens(source: SourceText<'_>) -> LazyJsonTokens {
     }
 }
 
+/// Push `tok` into `out` when accepted by `selection`.
+#[inline]
+fn push_matching_token(
+    tok: ScannedJsonToken,
+    bom: Offset,
+    selection: TokenSelection,
+    out: &mut Vec<SyntaxToken>,
+) {
+    let include = match selection {
+        TokenSelection::All => Flag::Raised,
+        TokenSelection::SignificantOnly => {
+            if tok.significance == TokenSignificance::Significant {
+                Flag::Raised
+            } else {
+                Flag::Lowered
+            }
+        }
+        TokenSelection::Only(mask) => mask[tok.kind],
+    };
+    if include == Flag::Raised {
+        out.push(SyntaxToken {
+            kind: tok.kind,
+            field: FieldCode::NO_FIELD,
+            span: schemas::range_span(tok.range, bom),
+            significance: tok.significance,
+        });
+    }
+}
+
+/// Binary-search and append all tokens contained in `[start_local, end_local)` in `O(log T + k)`.
+fn emit_tokens_in_range(
+    tokens: &[ScannedJsonToken],
+    start_local: usize,
+    end_local: usize,
+    bom: Offset,
+    selection: TokenSelection,
+    out: &mut Vec<SyntaxToken>,
+) {
+    if start_local >= end_local {
+        return;
+    }
+    let first_idx = tokens.partition_point(|tok| tok.range.end <= start_local);
+    for &tok in tokens.get(first_idx..).unwrap_or_default() {
+        if tok.range.start >= end_local {
+            break;
+        }
+        if tok.range.start < start_local || tok.range.end > end_local {
+            continue;
+        }
+        push_matching_token(tok, bom, selection, out);
+    }
+}
+
 /// Collect direct lexical tokens owned by `node` (excluding tokens inside direct child AST nodes).
 pub(in super::super) fn direct_tokens(
     nodes: &[FlatJsonNode],
@@ -90,7 +143,10 @@ pub(in super::super) fn direct_tokens(
     selection: TokenSelection,
     out: &mut Vec<SyntaxToken>,
 ) {
-    let span = schemas::node_span(nodes, node, bom, source_len);
+    let Some(&flat) = nodes.get(schemas::u32_to_usize(node.0)) else {
+        return;
+    };
+    let span = schemas::flat_node_span(flat, bom, source_len);
     let shift = usize::try_from(u32::from(bom)).unwrap_or(0_usize);
     let start_local = usize::try_from(u32::from(span.start))
         .unwrap_or(0_usize)
@@ -98,74 +154,67 @@ pub(in super::super) fn direct_tokens(
     let end_local = usize::try_from(u32::from(span.end))
         .unwrap_or(0_usize)
         .saturating_sub(shift);
-    let child_ranges = direct_child_ranges(nodes, node);
-    let first_idx = tokens.partition_point(|tok| tok.range.end <= start_local);
-    for tok in tokens.get(first_idx..).unwrap_or_default() {
-        if tok.range.start >= end_local {
-            break;
-        }
-        if is_inside_any(tok.range, &child_ranges) == Flag::Raised {
-            continue;
-        }
-        let include = match selection {
-            TokenSelection::All => Flag::Raised,
-            TokenSelection::SignificantOnly => {
-                if tok.significance == TokenSignificance::Significant {
-                    Flag::Raised
-                } else {
-                    Flag::Lowered
-                }
-            }
-            TokenSelection::Only(mask) => mask[tok.kind],
-        };
-        if include == Flag::Lowered {
-            continue;
-        }
-        out.push(SyntaxToken {
-            kind: tok.kind,
-            field: FieldCode::NO_FIELD,
-            span: schemas::range_span(tok.range, bom),
-            significance: tok.significance,
-        });
-    }
-}
-
-/// Collect direct child AST byte ranges of `node` so `direct_tokens` skips child-owned tokens.
-fn direct_child_ranges(nodes: &[FlatJsonNode], node: JsonNode) -> Vec<Range> {
-    let Some(&flat) = nodes.get(schemas::u32_to_usize(node.0)) else {
-        return Vec::new();
-    };
-    if !matches!(
+    let mut cursor = start_local;
+    if matches!(
         flat.kind,
-        FlatKind::Object | FlatKind::Array | FlatKind::Member
+        FlatKind::JsonText | FlatKind::Object | FlatKind::Array | FlatKind::Member
     ) {
-        return Vec::new();
+        let mut child = node.0.saturating_add(1_u32);
+        while child < flat.subtree_end {
+            let Some(&child_flat) = nodes.get(schemas::u32_to_usize(child)) else {
+                break;
+            };
+            let child_start = schemas::u32_to_usize(child_flat.start);
+            let child_end = schemas::u32_to_usize(child_flat.end);
+            if child_start > cursor {
+                emit_tokens_in_range(
+                    tokens,
+                    cursor,
+                    child_start.min(end_local),
+                    bom,
+                    selection,
+                    out,
+                );
+            }
+            cursor = cursor.max(child_end);
+            child = child_flat.subtree_end;
+        }
     }
-    let mut ranges = Vec::new();
-    let mut child = node.0.saturating_add(1_u32);
-    while child < flat.subtree_end {
-        let Some(&child_flat) = nodes.get(schemas::u32_to_usize(child)) else {
-            break;
-        };
-        ranges.push(Range {
-            start: schemas::u32_to_usize(child_flat.start),
-            end: schemas::u32_to_usize(child_flat.end),
-        });
-        child = child_flat.subtree_end;
+    if cursor < end_local {
+        emit_tokens_in_range(tokens, cursor, end_local, bom, selection, out);
     }
-    ranges
 }
 
-/// Return `Flag::Raised` when `range` falls inside any direct child range.
-fn is_inside_any(range: Range, children: &[Range]) -> Flag {
-    let idx = children.partition_point(|child| child.end <= range.start);
-    if children
-        .get(idx)
-        .is_some_and(|child| range.start >= child.start && range.end <= child.end)
-    {
-        Flag::Raised
-    } else {
-        Flag::Lowered
+/// Binary-search and append all tokens contained in `span` matching `selection` in `O(log T + k)`.
+pub(in super::super) fn span_tokens(
+    tokens: &[ScannedJsonToken],
+    span: ByteSpan,
+    bom: Offset,
+    selection: TokenSelection,
+    out: &mut Vec<SyntaxToken>,
+) {
+    if span.start >= span.end {
+        return;
+    }
+    let shift = usize::try_from(u32::from(bom)).unwrap_or(0_usize);
+    let start_local = usize::try_from(u32::from(span.start))
+        .unwrap_or(0_usize)
+        .saturating_sub(shift);
+    let end_local = usize::try_from(u32::from(span.end))
+        .unwrap_or(0_usize)
+        .saturating_sub(shift);
+    emit_tokens_in_range(tokens, start_local, end_local, bom, selection, out);
+}
+
+/// Append all tokens in `tokens` matching `selection` in one linear `O(T)` pass.
+pub(in super::super) fn file_tokens(
+    tokens: &[ScannedJsonToken],
+    bom: Offset,
+    selection: TokenSelection,
+    out: &mut Vec<SyntaxToken>,
+) {
+    for &tok in tokens {
+        push_matching_token(tok, bom, selection, out);
     }
 }
 

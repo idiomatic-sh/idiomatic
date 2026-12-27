@@ -14,8 +14,8 @@ use crate::walk::concepts::syntax_tree::schema::{
     WalkDecision,
 };
 use crate::walk::concepts::syntax_tree_provider::interface::{
-    MultiValuedFields, ProviderCapabilities, RawNameNormalization, SyntaxPropertyMask,
-    SyntaxTreeProviderServicePort, SyntaxTreeSessionServicePort,
+    MultiValuedFields, ProviderCapabilities, RawNameNormalization, StringDecodedSource,
+    SyntaxPropertyMask, SyntaxTreeProviderServicePort, SyntaxTreeSessionServicePort,
 };
 use crate::walk::concepts::tree_consumer::interface::{
     TreeConsumerServicePort, TreeWalkServicePort as _,
@@ -267,6 +267,7 @@ impl SyntaxTreeProviderServicePort for LineProvider {
             supported_properties: SyntaxPropertyMask::EMPTY.with(SyntaxProperty::StaticName),
             token_properties: SyntaxPropertyMask::EMPTY,
             static_name_raw_bytes: RawNameNormalization::VerbatimOrBackslashEscaped,
+            string_decoded_source: StringDecodedSource::LocalSpan,
             multi_valued_fields: MultiValuedFields::EMPTY,
         }
     }
@@ -330,6 +331,7 @@ enum FaultKind {
     UnbalancedLeave,
     NonMonotonicSpans,
     StaleStorageLeak,
+    IgnoredSkip,
 }
 
 struct FaultyTree<'a> {
@@ -349,27 +351,30 @@ impl<'a, 't, V> From<(&'a FaultyTree<'t>, &'a mut V)> for FaultyWalk<'a, 't, V> 
 impl<V: PreorderVisitorServicePort<usize>> PreorderWalkServicePort for FaultyWalk<'_, '_, V> {
     fn run(self) -> Result<(), WalkError> {
         let root_facts = self.0.node(0);
-        if self.1.interest(root_facts.kind) == NodeInterest::Visit
-            && self.1.enter(0, root_facts)? == WalkDecision::Descend
-        {
-            match self.0.fault {
-                FaultKind::NonMonotonicSpans => {
-                    for idx in (1..=self.0.lines.len()).rev() {
-                        self.1.visit_leaf(idx, self.0.node(idx))?;
+        if self.1.interest(root_facts.kind) == NodeInterest::Visit {
+            let decision = self.1.enter(0, root_facts)?;
+            if decision == WalkDecision::Descend || matches!(self.0.fault, FaultKind::IgnoredSkip) {
+                match self.0.fault {
+                    FaultKind::NonMonotonicSpans => {
+                        for idx in (1..=self.0.lines.len()).rev() {
+                            self.1.visit_leaf(idx, self.0.node(idx))?;
+                        }
+                        self.1.leave(0);
                     }
-                    self.1.leave(0);
-                }
-                FaultKind::UnbalancedLeave => {
-                    for idx in 1..=self.0.lines.len() {
-                        self.1.visit_leaf(idx, self.0.node(idx))?;
+                    FaultKind::UnbalancedLeave => {
+                        for idx in 1..=self.0.lines.len() {
+                            self.1.visit_leaf(idx, self.0.node(idx))?;
+                        }
+                        // Deliberately omit `leave(0)`.
                     }
-                    // Deliberately omit `leave(0)`.
-                }
-                FaultKind::MismatchedFactBytes | FaultKind::StaleStorageLeak => {
-                    for idx in 1..=self.0.lines.len() {
-                        self.1.visit_leaf(idx, self.0.node(idx))?;
+                    FaultKind::MismatchedFactBytes
+                    | FaultKind::StaleStorageLeak
+                    | FaultKind::IgnoredSkip => {
+                        for idx in 1..=self.0.lines.len() {
+                            self.1.visit_leaf(idx, self.0.node(idx))?;
+                        }
+                        self.1.leave(0);
                     }
-                    self.1.leave(0);
                 }
             }
         }
@@ -662,4 +667,10 @@ fn rejects_non_monotonic_preorder_spans() {
 #[should_panic(expected = "reused Storage node count disagreed with fresh Storage")]
 fn rejects_stale_storage_leak_across_large_to_tiny() {
     check_provider_invariants(&FaultyProvider(FaultKind::StaleStorageLeak), faulty_spec());
+}
+
+#[test]
+#[should_panic(expected = "ignored WalkDecision::SkipSubtree at root")]
+fn rejects_ignored_walk_decision_skip() {
+    check_provider_invariants(&FaultyProvider(FaultKind::IgnoredSkip), faulty_spec());
 }

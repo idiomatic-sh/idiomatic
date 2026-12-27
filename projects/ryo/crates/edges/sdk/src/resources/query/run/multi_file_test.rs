@@ -20,7 +20,8 @@ use super::types::{
 use instrumentation::Off;
 use ryo_language::SyntaxProperty;
 use ryo_language::walk::concepts::syntax_tree_provider::interface::{
-    MultiValuedFields, ProviderCapabilities, RawNameNormalization, SyntaxPropertyMask,
+    MultiValuedFields, ProviderCapabilities, RawNameNormalization, StringDecodedSource,
+    SyntaxPropertyMask,
 };
 use std::num::NonZeroUsize;
 use std::sync::Arc;
@@ -399,6 +400,7 @@ fn sdk_compile_rejects_unsupported_provider_capabilities_and_reordered_hosted_co
         supported_properties: SyntaxPropertyMask::ALL.without(SyntaxProperty::RangeStart),
         token_properties: SyntaxPropertyMask::ALL,
         static_name_raw_bytes: RawNameNormalization::Normalized,
+        string_decoded_source: StringDecodedSource::LocalSpan,
         multi_valued_fields: MultiValuedFields::EMPTY,
     };
     let limited_provider = BoundProvider::new(

@@ -11,7 +11,8 @@ use ryo_language::SyntaxProperty;
 use ryo_language::walk::concepts::syntax_stream::schema::{ExpressionKey, SyntaxValue};
 use ryo_language::walk::concepts::syntax_tree::schema::FactBytesMatch;
 use ryo_language::walk::concepts::syntax_tree_provider::interface::{
-    MultiValuedFields, ProviderCapabilities, RawNameNormalization, SyntaxPropertyMask,
+    MultiValuedFields, ProviderCapabilities, RawNameNormalization, StringDecodedSource,
+    SyntaxPropertyMask,
 };
 
 /// Immutable capability contract for the JSON/JSONC adapter.
@@ -49,6 +50,7 @@ pub(in super::super) fn capabilities() -> ProviderCapabilities {
         supported_properties,
         token_properties: [SyntaxProperty::StaticName].into_iter().collect(),
         static_name_raw_bytes: RawNameNormalization::VerbatimOrBackslashEscaped,
+        string_decoded_source: StringDecodedSource::LocalSpan,
         multi_valued_fields: MultiValuedFields::EMPTY,
     }
 }
@@ -213,7 +215,7 @@ fn decode_string_node(flat: FlatJsonNode, source: SourceText<'_>) -> DecodedStri
     }
 }
 
-/// Inspect a `FlatKind::String` node's decoded UTF-8 bytes using reusable scratch when escaped.
+/// Inspect a `FlatKind::String` node's decoded UTF-8 bytes without holding a `RefCell` borrow across `inspect`.
 #[inline]
 fn inspect_string_bytes<R>(
     flat: FlatJsonNode,
@@ -225,13 +227,20 @@ fn inspect_string_bytes<R>(
     match flat.escaped {
         EscapePresence::Plain => FactBytesMatch::Found(inspect(inner.as_bytes())),
         EscapePresence::Escaped => {
-            let mut buf = scratch.borrow_mut();
+            let mut buf = {
+                let mut slot = scratch.borrow_mut();
+                core::mem::take(&mut *slot)
+            };
             buf.clear();
             decode_json_string_into(inner, &mut buf);
             let result = inspect(buf.as_bytes());
             if buf.capacity() > SCRATCH_RETAIN_BYTES {
                 buf.clear();
                 buf.shrink_to(SCRATCH_RETAIN_BYTES);
+            }
+            let mut slot = scratch.borrow_mut();
+            if buf.capacity() >= slot.capacity() {
+                *slot = buf;
             }
             FactBytesMatch::Found(result)
         }

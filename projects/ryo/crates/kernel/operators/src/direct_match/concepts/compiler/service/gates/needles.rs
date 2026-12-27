@@ -10,7 +10,9 @@ use crate::direct_match::concepts::vm_ir::schema::{
 use crate::direct_match::schema::internal::{CompiledEdge, CompiledShape};
 use ryo_language::{Flag, SyntaxProperty};
 use ryo_plan::pattern_plan::types::{Comparison, Navigation};
-use ryo_relations::description::types::RawNameNormalization;
+use ryo_relations::description::types::{
+    ProviderCapabilities, RawNameNormalization, StringDecodedSource,
+};
 use std::mem;
 
 /// Constructs a `CompiledNeedle` from a borrowed byte slice without cloning single-byte slices.
@@ -347,7 +349,7 @@ fn collect_string_decoded_needles(ft: &CompiledFactTest, out: &mut Vec<RequiredN
 /// Collects all local required substring needles implied by `shape`, moving existing needles out.
 pub(super) fn collect_shape_needles(
     shape: &mut CompiledShape,
-    static_name_raw_bytes: RawNameNormalization,
+    capabilities: ProviderCapabilities,
     out: &mut Vec<RequiredNeedle>,
 ) {
     let existing = mem::take(&mut shape.required_needles);
@@ -363,13 +365,17 @@ pub(super) fn collect_shape_needles(
     }
     for ft in &shape.fact_tests {
         if ft.property == SyntaxProperty::StaticName
-            && static_name_raw_bytes == RawNameNormalization::VerbatimOrBackslashEscaped
+            && capabilities.static_name_raw_bytes
+                == RawNameNormalization::VerbatimOrBackslashEscaped
         {
             collect_static_name_needles(ft, out);
-        } else if ft.property == SyntaxProperty::StringDecoded {
+        } else if ft.property == SyntaxProperty::StringDecoded
+            && capabilities.string_decoded_source == StringDecodedSource::LocalSpan
+        {
             collect_string_decoded_needles(ft, out);
         } else {
-            // Other syntax properties (or normalized StaticName providers) do not yield sound raw-byte needles.
+            // Other syntax properties (including alias-resolved StringDecoded or normalized StaticName)
+            // do not yield sound raw-byte needles.
         }
     }
 }
@@ -406,20 +412,20 @@ fn store_and_lift_needles(
 /// Collects local required needles for a single `shape` into a fresh buffer.
 fn collect_child_needles(
     shape: &mut CompiledShape,
-    static_name_raw_bytes: RawNameNormalization,
+    capabilities: ProviderCapabilities,
 ) -> Vec<RequiredNeedle> {
     let mut local = Vec::new();
-    collect_shape_needles(shape, static_name_raw_bytes, &mut local);
+    collect_shape_needles(shape, capabilities, &mut local);
     local
 }
 
 /// Iteratively populates `shape.required_needles` and lifts positive subtree needles into `out`.
 pub(super) fn lift_needles(
     root: &mut CompiledShape,
-    static_name_raw_bytes: RawNameNormalization,
+    capabilities: ProviderCapabilities,
     out: &mut Vec<RequiredNeedle>,
 ) {
-    let root_local = collect_child_needles(root, static_name_raw_bytes);
+    let root_local = collect_child_needles(root, capabilities);
     let root_edges = mem::take(&mut root.edges);
     let mut stack = vec![LiftFrame {
         edges: root_edges,
@@ -440,7 +446,7 @@ pub(super) fn lift_needles(
             } else {
                 Flag::Lowered
             };
-            let child_local = collect_child_needles(&mut edge.target, static_name_raw_bytes);
+            let child_local = collect_child_needles(&mut edge.target, capabilities);
             let child_edges = mem::take(&mut edge.target.edges);
             stack.push(LiftFrame {
                 edges: child_edges,

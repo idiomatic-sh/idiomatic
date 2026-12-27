@@ -154,7 +154,7 @@ fn collect_first_slot_domains(
     while let Some(cur) = stack.pop() {
         let slot_opt = match cur.capture {
             CaptureMode::Project => Some(Count(0)),
-            CaptureMode::Operand(slot) => Some(slot),
+            CaptureMode::Operand(slot) | CaptureMode::KeyOnly(slot) => Some(slot),
             CaptureMode::Local => None,
         };
         if let Some(slot) = slot_opt
@@ -348,7 +348,7 @@ fn stable_root_slot(root: &CompiledShape, col_slots: &BTreeSet<Count>) -> SlotTa
     }
     let slot = match root.capture {
         CaptureMode::Project => Count(0),
-        CaptureMode::Operand(slot_idx) => slot_idx,
+        CaptureMode::Operand(slot_idx) | CaptureMode::KeyOnly(slot_idx) => slot_idx,
         CaptureMode::Local => return SlotTarget::Absent,
     };
     if col_slots.contains(&slot) {
@@ -384,7 +384,7 @@ fn run_clause_pushdowns(
     pushdown_facts::push_or_group_necessary_unions(state.root, state.or_groups, state.col_slots);
     screening::screen_pushed_shape(
         state.root,
-        state.pack.capabilities.static_name_raw_bytes,
+        state.pack.capabilities,
         &mut state.pack.needles,
         state.literal_groups,
         &mut state.pack.regexes,
@@ -464,11 +464,7 @@ fn assemble_draft_clause(
         SlotTarget::Absent => MaxByteOffset::Unbounded,
         SlotTarget::Slot(_) => gates::extract_max_end(&root, &asm.cond_list),
     };
-    let derived = gates::derive_needles_and_flags(
-        &mut root,
-        node_kinds,
-        pack.capabilities.static_name_raw_bytes,
-    );
+    let derived = gates::derive_needles_and_flags(&mut root, node_kinds, pack.capabilities);
     let reuses_root_tokens = root_reuses_tokens(&root, node_kinds);
     let needs_ancestors = if asm.pre.uses_index == Flag::Raised
         || asm.needs_anc_capture == Flag::Raised

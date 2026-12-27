@@ -364,7 +364,7 @@ fn compute_root_min_len(draft: &DraftClause) -> usize {
     if matches!(root.capture_pattern, CapturePattern::Whole) {
         let slot = match root.capture {
             CaptureMode::Project => Count(0),
-            CaptureMode::Operand(operand) => operand,
+            CaptureMode::Operand(operand) | CaptureMode::KeyOnly(operand) => operand,
             CaptureMode::Local => return min_len,
         };
         for cond in &draft.clause.conditions {

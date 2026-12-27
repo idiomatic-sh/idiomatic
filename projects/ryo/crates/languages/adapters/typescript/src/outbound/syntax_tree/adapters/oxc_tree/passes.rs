@@ -4,6 +4,8 @@ pub(super) mod child_emit;
 pub(super) mod child_stmt;
 pub(super) mod children;
 pub(super) mod early_syntax;
+pub(super) mod early_syntax_expr;
+pub(super) mod early_syntax_redecl;
 pub(super) mod expressions;
 pub(super) mod expressions_key;
 pub(super) mod facts;

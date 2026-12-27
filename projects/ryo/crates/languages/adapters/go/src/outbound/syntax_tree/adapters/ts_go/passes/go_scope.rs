@@ -460,6 +460,63 @@ pub(super) fn for_each_short_var_ident<'a>(
     }
 }
 
+/// Return the first named child of `node` that is not a Go `comment` node, reusing `cursor` when needed.
+#[inline]
+pub(super) fn first_non_comment_named_child_with_cursor<'a>(
+    node: TsNode<'a>,
+    tables: &GoGrammarTables,
+    cursor: &mut TreeCursor<'a>,
+) -> TsChild<'a> {
+    let comment_id = tables.comment_kind_id.0;
+    let Some(first) = node.named_child(0_u32) else {
+        return TsChild::Absent;
+    };
+    if first.kind_id() != comment_id {
+        return TsChild::Present(first);
+    }
+    cursor.reset(node);
+    if cursor.goto_first_child() {
+        loop {
+            let child = cursor.node();
+            if child.is_named() && child.kind_id() != comment_id {
+                return TsChild::Present(child);
+            }
+            if !cursor.goto_next_sibling() {
+                break;
+            }
+        }
+    }
+    TsChild::Absent
+}
+
+/// Return the first named child of `node` that is not a Go `comment` node without clobbering an active cursor.
+#[inline]
+pub(super) fn first_non_comment_named_child<'a>(
+    node: TsNode<'a>,
+    tables: &GoGrammarTables,
+) -> TsChild<'a> {
+    let comment_id = tables.comment_kind_id.0;
+    let Some(first) = node.named_child(0_u32) else {
+        return TsChild::Absent;
+    };
+    if first.kind_id() != comment_id {
+        return TsChild::Present(first);
+    }
+    let mut local_cursor = node.walk();
+    if local_cursor.goto_first_child() {
+        loop {
+            let child = local_cursor.node();
+            if child.is_named() && child.kind_id() != comment_id {
+                return TsChild::Present(child);
+            }
+            if !local_cursor.goto_next_sibling() {
+                break;
+            }
+        }
+    }
+    TsChild::Absent
+}
+
 #[cfg(test)]
-#[path = "scope_test.rs"]
+#[path = "go_scope_test.rs"]
 mod tests;

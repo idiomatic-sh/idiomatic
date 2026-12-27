@@ -1,10 +1,12 @@
 //! Comment-directive suppression application, unused-directive auditing, and final finding deduplication.
 
 use super::super::types::{
-    AuditedDirective, DirectiveCode, DirectiveMarks, DirectiveScope, DirectiveTarget, EvalSpanKey,
-    ExcludedKey, GovernedHit, HitKey, MarkedRange, OutState, PublishedHit, RangeSpanScope,
+    AuditedDirective, DirectiveMarks, DirectiveScope, DirectiveTarget, EvalSpanKey, ExcludedKey,
+    GovernedHit, HitKey, MarkedRange, OutState, PublishedHit, RangeSpanScope,
 };
-use super::directives_index::{AuditDirectiveIndex, EarliestDir};
+use super::directives_index::{
+    AuditDirectiveIndex, CodeSlotLookup, EarliestDir, INLINE_CODE_SCAN_MAX,
+};
 use super::{directives_parse, extent};
 use crate::direct_match::schema::internal::{
     CommentDirectiveGrammar, CompiledPolicy, DirectBoundNode,
@@ -448,50 +450,17 @@ fn collect_audit_spans(
     Ok(audit_spans)
 }
 
-/// Return whether `name` appears in a small `rules` slice.
+/// Check whether `code` matches any rule name in `rules` (only invoked for `<= 4` directive codes).
 #[inline]
-fn rule_slice_contains(rules: &[Box<str>], name: &[u8]) -> Flag {
-    if rules.iter().any(|rule| rule.as_bytes() == name) {
+fn code_matches_rules(code: DirectiveTarget<'_>, rules: &[Box<str>]) -> Flag {
+    if rules.iter().any(|rule| rule.as_bytes() == code.0) {
         Flag::Raised
     } else {
         Flag::Lowered
     }
 }
 
-/// Probe whether `rule_set` contains `name` in O(1) expected time.
-#[inline]
-fn rule_set_has(rule_set: &FxHashSet<&[u8]>, name: &[u8]) -> Flag {
-    if rule_set.contains(name) {
-        Flag::Raised
-    } else {
-        Flag::Lowered
-    }
-}
-
-/// Mark every code in `codes` matching `rules` as used, returning `Flag::Raised` if any matched.
-#[inline]
-fn mark_matching_codes(codes: &mut [DirectiveCode<'_>], rules: &[Box<str>]) -> Flag {
-    let mut matched = Flag::Lowered;
-    if rules.len() <= 4 {
-        for code in codes {
-            if rule_slice_contains(rules, code.name.0) == Flag::Raised {
-                code.used = Flag::Raised;
-                matched = Flag::Raised;
-            }
-        }
-    } else {
-        let rule_set: FxHashSet<&[u8]> = rules.iter().map(|rule| rule.as_bytes()).collect();
-        for code in codes {
-            if rule_set_has(&rule_set, code.name.0) == Flag::Raised {
-                code.used = Flag::Raised;
-                matched = Flag::Raised;
-            }
-        }
-    }
-    matched
-}
-
-/// Apply the first matching indexed directive to `hit`, updating usage flags in `parsed`.
+/// Apply the first matching indexed directive to `hit`, marking matched codes in O(|rules|) via `index`.
 fn apply_indexed_directive(
     index: &AuditDirectiveIndex<'_>,
     parsed: &mut [AuditedDirective<'_>],
@@ -509,8 +478,27 @@ fn apply_indexed_directive(
     if dir.blanket == Flag::Raised {
         dir.blanket_used = Flag::Raised;
         Flag::Raised
+    } else if dir.codes.len() <= INLINE_CODE_SCAN_MAX {
+        let mut matched = Flag::Lowered;
+        for code in &mut dir.codes {
+            if code_matches_rules(code.name, rules) == Flag::Raised {
+                code.used = Flag::Raised;
+                matched = Flag::Raised;
+            }
+        }
+        matched
     } else {
-        mark_matching_codes(&mut dir.codes, rules)
+        let mut matched = Flag::Lowered;
+        for rule in rules {
+            if let CodeSlotLookup::At(code_idx) =
+                index.code_slot(dir_idx, DirectiveTarget(rule.as_bytes()))
+                && let Some(code) = dir.codes.get_mut(code_idx.0)
+            {
+                code.used = Flag::Raised;
+                matched = Flag::Raised;
+            }
+        }
+        matched
     }
 }
 

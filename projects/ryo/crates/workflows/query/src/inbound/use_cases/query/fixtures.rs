@@ -20,8 +20,8 @@ use ryo_language::walk::concepts::syntax_tree::schema::{
     OperatorTag, SemanticEdge, SiblingEdges, SyntaxToken, TokenSelection, WalkDecision,
 };
 use ryo_language::walk::concepts::syntax_tree_provider::interface::{
-    MultiValuedFields, ProviderCapabilities, RawNameNormalization, SyntaxPropertyMask,
-    SyntaxTreeProviderServicePort, SyntaxTreeSessionServicePort,
+    MultiValuedFields, ProviderCapabilities, RawNameNormalization, StringDecodedSource,
+    SyntaxPropertyMask, SyntaxTreeProviderServicePort, SyntaxTreeSessionServicePort,
 };
 use ryo_language::walk::concepts::tree_consumer::interface::{
     TreeConsumerServicePort, TreeWalkServicePort as _,
@@ -402,6 +402,7 @@ impl MockSyntaxProvider {
             supported_properties: SyntaxPropertyMask::ALL,
             token_properties: SyntaxPropertyMask::ALL,
             static_name_raw_bytes: RawNameNormalization::Normalized,
+            string_decoded_source: StringDecodedSource::LocalSpan,
             multi_valued_fields: MultiValuedFields::EMPTY,
         }
     }
@@ -605,12 +606,13 @@ pub(crate) fn compile_sealed_multi(
     let parser = ryo_ryoql::factory::new(tokens, PatternLibrary::empty(), Off);
     let planner = ryo_plan::compare_plan::factory::new(parser, Off);
     let plan = planner
-        .plan_query(
+        .plan_query_with_capabilities(
             source.into(),
             &vocab,
             node_count,
             &planner_schemas,
             &ParameterBindings::empty(),
+            provider.capabilities(),
         )
         .expect("multi-file test query plans cleanly");
     SealedMultiFileQuery::compile(provider, adapter_id, &plan, expected_hosted, Off)

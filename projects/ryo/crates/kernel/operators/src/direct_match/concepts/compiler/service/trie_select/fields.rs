@@ -163,7 +163,7 @@ fn has_present_through_field_edge(
 const fn shape_capture_slot(shape: &CompiledShape) -> Count {
     match shape.capture {
         CaptureMode::Project => Count(0),
-        CaptureMode::Operand(slot) => slot,
+        CaptureMode::Operand(slot) | CaptureMode::KeyOnly(slot) => slot,
         CaptureMode::Local => Count(usize::MAX),
     }
 }
@@ -269,7 +269,9 @@ pub(in super::super) fn requires_multi_field(
                     EdgeKey::Equal { sibling, .. }
                         if match edge.target.capture {
                             CaptureMode::Project => sibling == Count(0),
-                            CaptureMode::Operand(slot) => sibling == slot,
+                            CaptureMode::Operand(slot) | CaptureMode::KeyOnly(slot) => {
+                                sibling == slot
+                            }
                             CaptureMode::Local => false,
                         }
                 );

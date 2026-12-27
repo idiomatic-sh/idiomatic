@@ -472,24 +472,7 @@ pub(super) fn visit_ann_expr(
                     parse::parse_and_record(lit, source, origin, outer, depth, out);
                 }
             }
-            Expr::Subscript(sub) => {
-                if let TrailingName::Named(head) = trailing_name(&sub.value) {
-                    if head.0 == TYPING_LITERAL {
-                        continue;
-                    }
-                    if head.0 == TYPING_ANNOTATED {
-                        if let Expr::Tuple(tup) = sub.slice.as_ref() {
-                            if let Some(first) = tup.elts.first() {
-                                stack.push(first);
-                            }
-                        } else {
-                            stack.push(&sub.slice);
-                        }
-                        continue;
-                    }
-                }
-                stack.push(&sub.slice);
-            }
+            Expr::Subscript(sub) => push_subscript_annotation(sub, &mut stack),
             Expr::BinOp(bin) if bin.op == Operator::BitOr => {
                 stack.push(&bin.right);
                 stack.push(&bin.left);
@@ -527,4 +510,24 @@ pub(super) fn visit_ann_expr(
             | Expr::IpyEscapeCommand(_) => {}
         }
     }
+}
+
+/// Push the type-argument children of a subscript annotation onto `stack`.
+fn push_subscript_annotation<'a>(sub: &'a ExprSubscript, stack: &mut Vec<&'a Expr>) {
+    if let TrailingName::Named(head) = trailing_name(&sub.value) {
+        if head.0 == TYPING_LITERAL {
+            return;
+        }
+        if head.0 == TYPING_ANNOTATED {
+            if let Expr::Tuple(tup) = sub.slice.as_ref() {
+                if let Some(first) = tup.elts.first() {
+                    stack.push(first);
+                }
+            } else {
+                stack.push(&sub.slice);
+            }
+            return;
+        }
+    }
+    stack.push(&sub.slice);
 }

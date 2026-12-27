@@ -12,7 +12,9 @@ use crate::direct_match::concepts::vm_ir::fused::{
     ExactLineMap, ExcludePrefixIndex, MinLenIndex, OwnerKindMap,
 };
 use crate::direct_match::concepts::vm_ir::schema::ClauseFastGate;
-use crate::direct_match::concepts::vm_ir::search::{CompiledByteRegexSet, CompiledMultiNeedle};
+use crate::direct_match::concepts::vm_ir::search::{
+    CompiledAsciiCiMultiNeedle, CompiledByteRegexSet,
+};
 use crate::direct_match::concepts::vm_ir::trie::{
     ChunkPrefilter, ExactClauseMap, FusedBucket, FusedRegexChunk,
 };
@@ -102,7 +104,7 @@ fn finalize_chunk<'a>(
             if meta.folds.long_s == Flag::Raised {
                 slices.push(LONG_S_UTF8);
             }
-            let Ok(ac) = CompiledMultiNeedle::build_standard_ascii_ci(&slices) else {
+            let Ok(ac) = CompiledAsciiCiMultiNeedle::build(&slices) else {
                 return Err(DirectCompileError::LiteralAutomaton);
             };
             ChunkPrefilter::AsciiCaseInsensitive(Box::new(ac))

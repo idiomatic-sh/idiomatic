@@ -156,15 +156,53 @@ struct AnnFlushCtx<'a> {
     span_hi: u32,
 }
 
-/// Emit all tokens inside one parsed PEP 484 stringized annotation subtree in canonical source order.
-fn emit_annotation_subtree(
+/// Closed optional outer span for decoded stringized annotations (zero bare `Option`).
+#[derive(Clone, Copy)]
+enum DecodedSpan {
+    /// Annotation tokens use exact main-file byte offsets.
+    Direct,
+    /// Annotation tokens remap to this enclosing literal span.
+    Remap(ByteSpan),
+}
+
+/// Active frame for iterative nested PEP 484 annotation token emission.
+struct AnnEmitFrame<'a> {
+    /// Tokens of the active parsed annotation sub-AST.
+    tokens: &'a [RuffToken],
+    /// Next token index to inspect in `tokens`.
+    tok_pos: usize,
+    /// Start byte offset of the annotation expression.
+    expr_start: u32,
+    /// End byte offset of the annotation expression.
+    expr_end: u32,
+    /// Current byte cursor inside `expr_start..expr_end`.
+    cur: u32,
+    /// Output slice start index for decoded-span remapping on frame pop.
+    out_start: usize,
+    /// Optional decoded outer span to stamp on all emitted tokens in this frame.
+    decoded_outer: DecodedSpan,
+    /// Nested child annotations owned by this sub-AST.
+    child_anns: &'a [AnnotationIdx],
+    /// Next child annotation index to flush.
+    ann_pos: usize,
+}
+
+/// Closed outcome of building an [`AnnEmitFrame`] (zero bare `Option`).
+enum EmitFrameBuild<'a> {
+    /// Annotation index was absent.
+    Absent,
+    /// Ready iterative frame for this annotation subtree.
+    Frame(AnnEmitFrame<'a>),
+}
+
+/// Construct one [`AnnEmitFrame`] for `idx`, if present in `annotations`.
+fn make_emit_frame(
     idx: AnnotationIdx,
     annotations: &StringAnnotations,
-    selection: TokenSelection,
-    out: &mut Vec<SyntaxToken>,
-) {
+    out_start: usize,
+) -> EmitFrameBuild<'_> {
     let Some(entry) = annotations.entries.get(idx.0) else {
-        return;
+        return EmitFrameBuild::Absent;
     };
     let expr_range = entry.parsed.expr().range();
     let expr_start = expr_range.start().to_u32();
@@ -173,26 +211,99 @@ fn emit_annotation_subtree(
         .sub_children
         .get(idx.0)
         .map_or(&[][..], Vec::as_slice);
-    let ctx = AnnFlushCtx {
-        annotations,
-        selection,
-        span_lo: expr_start,
-        span_hi: expr_end,
+    let decoded_outer = match entry.source {
+        AnnotationSource::Direct => DecodedSpan::Direct,
+        AnnotationSource::Decoded { outer_span, .. } => DecodedSpan::Remap(outer_span),
     };
-    let mut ann_pos = 0_usize;
-    let out_start = out.len();
-    let mut cur = expr_start;
-    for tok in entry.parsed.tokens() {
-        if tok.kind() == TokenKind::Comment {
-            continue;
+    EmitFrameBuild::Frame(AnnEmitFrame {
+        tokens: entry.parsed.tokens(),
+        tok_pos: 0_usize,
+        expr_start,
+        expr_end,
+        cur: expr_start,
+        out_start,
+        decoded_outer,
+        child_anns,
+        ann_pos: 0_usize,
+    })
+}
+
+/// Remap emitted tokens in `out[out_start..]` when `decoded_outer` is `Remap`.
+fn finish_emit_frame(out: &mut [SyntaxToken], out_start: usize, decoded_outer: DecodedSpan) {
+    if let DecodedSpan::Remap(outer_span) = decoded_outer
+        && let Some(added) = out.get_mut(out_start..)
+    {
+        for tok in added {
+            tok.span = outer_span;
         }
+    }
+}
+
+/// Iteratively emit all tokens inside one parsed PEP 484 stringized annotation subtree in canonical source order.
+fn emit_annotation_subtree(
+    root_idx: AnnotationIdx,
+    annotations: &StringAnnotations,
+    selection: TokenSelection,
+    out: &mut Vec<SyntaxToken>,
+) {
+    let EmitFrameBuild::Frame(first) = make_emit_frame(root_idx, annotations, out.len()) else {
+        return;
+    };
+    let mut stack = vec![first];
+    while let Some(frame) = stack.last_mut() {
+        let Some(tok) = frame.tokens.get(frame.tok_pos) else {
+            if let Some(&ann_idx) = frame.child_anns.get(frame.ann_pos) {
+                frame.ann_pos += 1;
+                if let Some(entry) = annotations.entries.get(ann_idx.0) {
+                    let p_lo = u32::from(entry.parent_span.start);
+                    let p_hi = u32::from(entry.parent_span.end);
+                    if p_lo >= frame.expr_start
+                        && p_hi <= frame.expr_end
+                        && let EmitFrameBuild::Frame(child) =
+                            make_emit_frame(ann_idx, annotations, out.len())
+                    {
+                        stack.push(child);
+                    }
+                }
+                continue;
+            }
+            push_gap_if_selected(
+                selection,
+                Offset::from(frame.cur),
+                Offset::from(frame.expr_end),
+                out,
+            );
+            let out_start = frame.out_start;
+            let decoded_outer = frame.decoded_outer;
+            let popped = stack.pop();
+            debug_assert!(popped.is_some(), "active annotation emit frame popped");
+            finish_emit_frame(out, out_start, decoded_outer);
+            continue;
+        };
         let ts = tok.start().to_u32();
         let te = tok.end().to_u32();
-        if ts < expr_start || te > expr_end {
+        if tok.kind() == TokenKind::Comment || ts < frame.expr_start || te > frame.expr_end {
+            frame.tok_pos += 1;
             continue;
         }
-        flush_annotations_before(child_anns, &mut ann_pos, ts, &ctx, out);
-        push_gap_if_selected(selection, Offset::from(cur), Offset::from(ts), out);
+        if let Some(&ann_idx) = frame.child_anns.get(frame.ann_pos)
+            && let Some(entry) = annotations.entries.get(ann_idx.0)
+            && u32::from(entry.parent_span.end) <= ts
+        {
+            frame.ann_pos += 1;
+            let p_lo = u32::from(entry.parent_span.start);
+            let p_hi = u32::from(entry.parent_span.end);
+            if p_lo >= frame.expr_start
+                && p_hi <= frame.expr_end
+                && let EmitFrameBuild::Frame(child) =
+                    make_emit_frame(ann_idx, annotations, out.len())
+            {
+                stack.push(child);
+            }
+            continue;
+        }
+        frame.tok_pos += 1;
+        push_gap_if_selected(selection, Offset::from(frame.cur), Offset::from(ts), out);
         emit_token_if_selected(
             tok.kind(),
             Offset::from(ts),
@@ -200,16 +311,7 @@ fn emit_annotation_subtree(
             selection,
             out,
         );
-        cur = cur.max(te);
-    }
-    flush_annotations_remaining(child_anns, &mut ann_pos, &ctx, out);
-    push_gap_if_selected(selection, Offset::from(cur), Offset::from(expr_end), out);
-    if let AnnotationSource::Decoded { outer_span, .. } = &entry.source
-        && let Some(added) = out.get_mut(out_start..)
-    {
-        for tok in added {
-            tok.span = *outer_span;
-        }
+        frame.cur = frame.cur.max(te);
     }
 }
 

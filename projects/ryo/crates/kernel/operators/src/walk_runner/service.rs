@@ -2,7 +2,7 @@
 
 use super::concepts::walk_pass::interface::{WalkPassServicePort, WalkPassSessionServicePort as _};
 use super::concepts::walk_pass::types::WalkPassInput;
-use super::interface::{WalkRunnerConsumerServicePort, WalkRunnerServicePort};
+use super::interface::WalkRunnerServicePort;
 use super::types::{ExtractTarget, MatchTarget, WalkPhase, WalkProfile, WalkRunInput};
 use crate::compare::schema::{ExtractProgram, ExtractedRow};
 use crate::direct_match::concepts::evaluator::interface::{
@@ -126,12 +126,13 @@ impl<
     Td: TrieDispatchServicePort,
     E: EvaluatorServicePort,
     I: Instruments,
-> WalkRunnerConsumerServicePort for WalkRunnerReader<'_, WalkRunnerService<P, M, Td, E, I>>
+> TreeConsumerServicePort for WalkRunnerReader<'_, WalkRunnerService<P, M, Td, E, I>>
 {
-}
-
-impl<Owner: WalkRunnerServicePort> TreeConsumerServicePort for WalkRunnerReader<'_, Owner> {
-    fn finish_unreported(&mut self) {}
+    fn finish_unreported(&mut self) {
+        self.owner
+            .instruments
+            .measure_leaf(PointName::from(module_path!()), || {});
+    }
 
     fn syntax_diagnostic(&mut self, span: ByteSpan) {
         self.input.diagnostics.push(span);
@@ -164,10 +165,22 @@ impl<'s, Consumer, T> From<(&'s mut Consumer, &'s T)> for WalkRunnerWalkReader<'
     }
 }
 
-impl<Owner: WalkRunnerServicePort, T: SyntaxTreeServicePort> TreeWalkServicePort
-    for WalkRunnerWalkReader<'_, WalkRunnerReader<'_, Owner>, T>
+impl<
+    P: WalkPassServicePort,
+    M: MatcherServicePort,
+    Td: TrieDispatchServicePort,
+    E: EvaluatorServicePort,
+    I: Instruments,
+    T: SyntaxTreeServicePort,
+> TreeWalkServicePort
+    for WalkRunnerWalkReader<'_, WalkRunnerReader<'_, WalkRunnerService<P, M, Td, E, I>>, T>
 {
     fn run(&mut self) -> Result<(), WalkError> {
+        let start = self
+            .consumer
+            .owner
+            .instruments
+            .enter(PointName::from(module_path!()));
         let input = WalkRunInput {
             match_target: match &mut self.consumer.input.match_target {
                 MatchTarget::None => MatchTarget::None,
@@ -189,8 +202,10 @@ impl<Owner: WalkRunnerServicePort, T: SyntaxTreeServicePort> TreeWalkServicePort
             },
             diagnostics: self.consumer.input.diagnostics,
         };
-        let mut walk = Owner::Walk::from((self.consumer.owner, self.tree, input));
-        walk.run()
+        let mut walk = WalkRunnerTreeReader::from((&mut *self.consumer.owner, self.tree, input));
+        let outcome = walk.run();
+        self.consumer.owner.instruments.leave(start, &[]);
+        outcome
     }
 }
 
@@ -386,6 +401,27 @@ impl<
 > TreeWalkServicePort for WalkRunnerTreeReader<'_, WalkRunnerService<P, M, Td, E, I>, T>
 {
     fn run(&mut self) -> Result<(), WalkError> {
+        let start = self
+            .owner
+            .instruments
+            .enter(PointName::from(module_path!()));
+        let outcome = self.run_all_targets();
+        self.owner.instruments.leave(start, &[]);
+        outcome
+    }
+}
+
+impl<
+    P: WalkPassServicePort,
+    M: MatcherServicePort,
+    Td: TrieDispatchServicePort,
+    E: EvaluatorServicePort,
+    I: Instruments,
+    T: SyntaxTreeServicePort,
+> WalkRunnerTreeReader<'_, WalkRunnerService<P, M, Td, E, I>, T>
+{
+    /// Execute active match and extraction passes against `self.tree`.
+    fn run_all_targets(&mut self) -> Result<(), WalkError> {
         let both_active = matches!(self.input.match_target, MatchTarget::Collect { .. })
             && matches!(self.input.extract, ExtractTarget::Collect { .. });
         if let MatchTarget::Collect { program, .. } = &self.input.match_target {

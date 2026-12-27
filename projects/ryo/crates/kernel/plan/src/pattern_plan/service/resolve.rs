@@ -195,11 +195,11 @@ pub(super) fn resolve_wrapper(
     Ok(EdgePath::ThroughAny(branches))
 }
 
-/// Allocate an internal operand slot when an anonymous node participates in an explicit `by <prop>` key.
+/// Allocate an internal key-only slot when an anonymous node participates in an explicit `by <prop>` key.
 pub(super) fn ensure_key_slot(scope: &mut Resolution<'_>, shape: &mut StructuralMatch) -> Count {
     match shape.capture {
         CaptureMode::Project => Count(0),
-        CaptureMode::Operand(index) => index,
+        CaptureMode::Operand(index) | CaptureMode::KeyOnly(index) => index,
         CaptureMode::Local => {
             let index = Count::from(scope.names.len());
             let mut label = String::with_capacity(24);
@@ -209,18 +209,18 @@ pub(super) fn ensure_key_slot(scope: &mut Resolution<'_>, shape: &mut Structural
             }
             let synthetic = WordText::from(label);
             scope.names.push(synthetic);
-            shape.capture = CaptureMode::Operand(index);
+            shape.capture = CaptureMode::KeyOnly(index);
             index
         }
     }
 }
 
-/// Identify the first escaping capture inside a reduction.
+/// Identify the first escaping user capture inside a reduction.
 pub(super) fn first_capture(shape: &StructuralMatch) -> ControlFlow<Count> {
     match shape.capture {
         CaptureMode::Project => return ControlFlow::Break(Count(0)),
         CaptureMode::Operand(index) => return ControlFlow::Break(index),
-        CaptureMode::Local => {}
+        CaptureMode::Local | CaptureMode::KeyOnly(_) => {}
     }
     if shape.edges.is_empty() {
         return ControlFlow::Continue(());
@@ -231,7 +231,7 @@ pub(super) fn first_capture(shape: &StructuralMatch) -> ControlFlow<Count> {
         match current.capture {
             CaptureMode::Project => return ControlFlow::Break(Count(0)),
             CaptureMode::Operand(index) => return ControlFlow::Break(index),
-            CaptureMode::Local => {
+            CaptureMode::Local | CaptureMode::KeyOnly(_) => {
                 stack.extend(current.edges.iter().rev().map(|edge| &edge.target));
             }
         }

@@ -1,8 +1,8 @@
 //! Representation boundaries used by the description contract.
 use super::types::{
     FieldMultiplicity, FlowOperator, HostRelationName, MultiValuedFields, PropertySupport,
-    ProviderCapabilities, RawNameNormalization, SuppressionKind, SyntaxProperty,
-    SyntaxPropertyMask, UnknownFlowOperator,
+    ProviderCapabilities, RawNameNormalization, StringDecodedSource, SuppressionKind,
+    SyntaxProperty, SyntaxPropertyMask, UnknownFlowOperator,
 };
 use ryo_tree::tree_read::types::FieldCode;
 use strum::{EnumCount as _, IntoEnumIterator as _};
@@ -75,6 +75,7 @@ fn provider_capabilities_and_flow_operator_contracts() {
         supported_properties: SyntaxPropertyMask::ALL,
         token_properties: SyntaxPropertyMask::ALL,
         static_name_raw_bytes: RawNameNormalization::Normalized,
+        string_decoded_source: StringDecodedSource::LocalSpan,
         multi_valued_fields: MultiValuedFields::EMPTY,
     };
     assert_eq!(caps.static_name_raw_bytes, RawNameNormalization::Normalized);

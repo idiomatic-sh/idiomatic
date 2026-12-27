@@ -442,7 +442,9 @@ impl<'tree> BindingWalker<'tree, '_> {
                 return;
             }
             if kind == Node::ParenthesizedExpression {
-                if let Some(inner) = target.named_child(0_u32) {
+                if let TsChild::Present(inner) =
+                    go_scope::first_non_comment_named_child(target, self.tables)
+                {
                     target = inner;
                     continue;
                 }
@@ -656,6 +658,25 @@ impl<'tree> BindingWalker<'tree, '_> {
         }
     }
 
+    /// Unwrap a parenthesized expression skipping any leading Go comments.
+    #[inline]
+    fn step_paren(&self, node: TsNode<'tree>, cursor: &mut TreeCursor<'tree>) -> VisitNext<'tree> {
+        match go_scope::first_non_comment_named_child_with_cursor(node, self.tables, cursor) {
+            TsChild::Present(inner) => VisitNext::Continue(inner),
+            TsChild::Absent => VisitNext::Done,
+        }
+    }
+
+    /// Record a read-write access on the operand of an `inc_statement` / `dec_statement`.
+    #[inline]
+    fn step_inc_dec(&mut self, node: TsNode<'tree>, cursor: &mut TreeCursor<'tree>) {
+        if let TsChild::Present(operand) =
+            go_scope::first_non_comment_named_child_with_cursor(node, self.tables, cursor)
+        {
+            self.visit_assign_target(operand, BindingAccess::ReadWrite);
+        }
+    }
+
     /// Process one Go AST node iteratively using one O(1) action table and single-child tail loop.
     fn step_visit(&mut self, mut node: TsNode<'tree>, cursor: &mut TreeCursor<'tree>) {
         loop {
@@ -686,10 +707,7 @@ impl<'tree> BindingWalker<'tree, '_> {
                         TsChild::Absent => VisitNext::Done,
                     }
                 }
-                BindingNodeAction::Paren => match node.named_child(0_u32) {
-                    Some(inner) => VisitNext::Continue(inner),
-                    None => VisitNext::Done,
-                },
+                BindingNodeAction::Paren => self.step_paren(node, cursor),
                 BindingNodeAction::QualifiedType => {
                     if let TsChild::Present(pkg) =
                         schemas::child_of(node, self.tables.fields.package)
@@ -729,9 +747,7 @@ impl<'tree> BindingWalker<'tree, '_> {
                 }
                 BindingNodeAction::Assign => self.step_assignment(node),
                 BindingNodeAction::IncDec => {
-                    if let Some(operand) = node.named_child(0_u32) {
-                        self.visit_assign_target(operand, BindingAccess::ReadWrite);
-                    }
+                    self.step_inc_dec(node, cursor);
                     return;
                 }
                 BindingNodeAction::VarSpec => self.step_local_value_spec(node, GoBindingKind::Var),

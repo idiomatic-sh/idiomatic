@@ -1,5 +1,5 @@
-description = "Forbid direct self-recursive function and method calls in production Rust."
-why = "Direct recursion on syntax trees, expressions, or nested data structures overflows the thread call stack on deeply nested inputs (e.g., thousands of nested parentheses, binary expressions, or blocks) and hides O(depth) re-traversal costs. Replace recursion with an explicit heap-allocated `Vec` worklist stack. Distinguishes true self-recursion (`foo(..)`, `self.foo(..)`, `Self::foo(..)`) from delegation (`self.inner.foo(..)`, `module::foo(..)`) and skips `#[cfg(test)]`/`#[test]`/`#[bench]` scopes."
+description = "Forbid direct self-recursion and intra-file mutual recursion cycles in production Rust."
+why = "Direct or mutual recursion on syntax trees, expressions, or nested data structures overflows the thread call stack on deeply nested inputs (e.g., thousands of nested parentheses, binary expressions, or blocks) and hides O(depth) re-traversal costs. Replace recursion with an explicit heap-allocated `Vec` worklist stack. Detects direct self-recursion (`foo(..)`, `self.foo(..)`, `Self::foo(..)`) and intra-file mutual recursion cycles within the same `impl` block or module scope (`a() -> b() -> a()`, `self.a() -> self.b() -> self.a()`), while distinguishing forwarding delegation (`self.inner.foo(..)`, `module::foo(..)`) and skipping `#[cfg(test)]`/`#[test]`/`#[bench]` scopes. Scope note: cross-file mutual recursion and dynamic-dispatch (`dyn`/closure) recursion lie outside single-file syntactic analysis."
 
 query = '''
 let tree = project(from="syntax-tree", columns=["id", "kind", "text", "file", "span"]);
@@ -36,7 +36,35 @@ let bare-recursive = select c.id as id, c.file as file, c.span as span, f.name a
 let assoc-recursive = select c.id as id, c.file as file, c.span as span, f.name as name from direct-enclosing as c join fn-named as f on c.related = f.id where c.target = concat("Self::", f.name);
 
 let direct-recursive = union(left=bare-recursive, right=assoc-recursive);
-let recursive = union(left=recursive-methods, right=direct-recursive);
+let direct-all = union(left=recursive-methods, right=direct-recursive);
+
+let impls = select id from tree where kind = "impl";
+let fn-in-impl = axis(from=fn-named, relation="syntax-child", direction=nearest-ancestor, domain=impls);
+let impl-fns = select id, name, related as owner from fn-in-impl;
+
+let method-calls-in-impl = select c.id as call_id, c.file as file, c.span as span, c.name as callee_name, c.related as src, caller.owner as owner from self-method-enclosing as c join impl-fns as caller on c.related = caller.id;
+let method-mutual-edges = select m.call_id as id, m.file as file, m.span as span, callee.name as name, m.src as src, callee.id as dst from method-calls-in-impl as m join impl-fns as callee on m.owner = callee.owner and m.callee_name = callee.name where m.src != callee.id;
+
+let assoc-calls-in-impl = select c.id as call_id, c.file as file, c.span as span, c.target as target, c.related as src, caller.owner as owner from direct-enclosing as c join impl-fns as caller on c.related = caller.id;
+let assoc-mutual-edges = select a.call_id as id, a.file as file, a.span as span, callee.name as name, a.src as src, callee.id as dst from assoc-calls-in-impl as a join impl-fns as callee on a.owner = callee.owner where a.target = concat("Self::", callee.name) and a.src != callee.id;
+
+let containers = select id from tree where glob_any(kind, "{impl,trait,fn}");
+let fn-nested = axis(from=non-self-fns, relation="syntax-child", direction=nearest-ancestor, domain=containers);
+let top-free-fns = antijoin(left=non-self-fns, right=fn-nested, left-on=["id"], right-on=["id"]);
+let mod-scopes = select id from tree where kind = "source-file" or kind = "module";
+let free-in-scope = axis(from=top-free-fns, relation="syntax-child", direction=nearest-ancestor, domain=mod-scopes);
+let free-fns = select id, name, related as owner from free-in-scope;
+
+let free-calls-in-scope = select c.id as call_id, c.file as file, c.span as span, c.target as target, c.related as src, caller.owner as owner from direct-enclosing as c join free-fns as caller on c.related = caller.id;
+let free-mutual-edges = select a.call_id as id, a.file as file, a.span as span, callee.name as name, a.src as src, callee.id as dst from free-calls-in-scope as a join free-fns as callee on a.owner = callee.owner where (a.target = callee.name or a.target = concat("self::", callee.name)) and a.src != callee.id;
+
+let impl-mutual-edges = union(left=method-mutual-edges, right=assoc-mutual-edges);
+let all-mutual-edges = union(left=impl-mutual-edges, right=free-mutual-edges);
+let call-graph = select src, dst from all-mutual-edges;
+let call-reach = closure(edges=call-graph, source="src", destination="dst");
+let mutual-recursive = select e.id as id, e.file as file, e.span as span, e.name as name from all-mutual-edges as e join call-reach as r on e.dst = r.src and e.src = r.dst;
+
+let recursive = union(left=direct-all, right=mutual-recursive);
 
 let cfg-metas = select id from tree where kind = "cfg-meta";
 let attributes = select l.id as id, r.parent as attribute from cfg-metas as l join "syntax-child" as r on l.id = r.child;
@@ -77,8 +105,8 @@ emit found subject file key(span);
 
 [diagnostic]
 primary = "span"
-message = "Direct self-recursive call to `{name}` risks stack overflow on deeply nested inputs"
-help = "Replace recursion with an explicit `Vec` worklist stack (`let mut stack = vec![root]; while let Some(frame) = stack.pop() { ... }`) so deep inputs never overflow the call stack."
+message = "Recursive call to `{name}` (direct or intra-file mutual cycle) risks stack overflow on deeply nested inputs"
+help = "Replace direct and mutual recursion with an explicit `Vec` worklist stack (`let mut stack = vec![root]; while let Some(frame) = stack.pop() { ... }`) so deep inputs never overflow the call stack."
 
 [given]
 include = ["**/*.rs"]
@@ -140,5 +168,52 @@ pub fn walk_iterative(root: usize) -> usize {
         }
     }
     total
+}
+'''
+
+[[scenarios]]
+id = "mutual-recursion-free-fn-and-method-rejected"
+scenario = "Intra-file mutual recursion cycles between free functions or methods in the same impl block are flagged."
+given.files.'src/lib.rs' = '''
+pub fn is_even(n: usize) -> bool {
+    if n == 0 { true } else { is_odd(n - 1) }
+}
+pub fn is_odd(n: usize) -> bool {
+    if n == 0 { false } else { is_even(n - 1) }
+}
+
+pub struct Walk;
+impl Walk {
+    pub fn ping(&mut self, n: usize) -> usize {
+        if n == 0 { 0 } else { self.pong(n - 1) }
+    }
+    pub fn pong(&mut self, n: usize) -> usize {
+        if n == 0 { 0 } else { self.ping(n - 1) }
+    }
+}
+'''
+then.findings = [
+  { path = "src/lib.rs", line = 2 },
+  { path = "src/lib.rs", line = 5 },
+  { path = "src/lib.rs", line = 11 },
+  { path = "src/lib.rs", line = 14 },
+]
+
+[[scenarios]]
+id = "separate-impls-and-non-cyclic-helpers-pass"
+scenario = "Acyclic helper calls and identically named methods on distinct impl blocks pass."
+given.files.'src/lib.rs' = '''
+pub fn entry(n: usize) -> usize { helper(n) }
+pub fn helper(n: usize) -> usize { n + 1 }
+
+pub struct A;
+impl A {
+    pub fn step(&self, n: usize) -> usize { self.finish(n) }
+    pub fn finish(&self, n: usize) -> usize { n }
+}
+pub struct B;
+impl B {
+    pub fn finish(&self, n: usize) -> usize { self.step(n) }
+    pub fn step(&self, n: usize) -> usize { n }
 }
 '''

@@ -27,7 +27,7 @@ use ryo_language::walk::concepts::syntax_tree::schema::{
     OperatorTag, SemanticEdge, SiblingEdges, SyntaxToken, TokenSelection,
 };
 use ryo_language::walk::concepts::syntax_tree_provider::interface::{
-    MultiValuedFields, ProviderCapabilities, RawNameNormalization, SyntaxPropertyMask,
+    MultiValuedFields, ProviderCapabilities, RawNameNormalization, StringDecodedSource, SyntaxPropertyMask,
     SyntaxTreeProviderServicePort, SyntaxTreeSessionServicePort,
 };
 use ryo_language::walk::concepts::tree_consumer::interface::{
@@ -110,7 +110,7 @@ impl SyntaxTreeProviderServicePort for DemoProvider {
         WalkVocabulary { grammar: Vec::new(), roots: vec![NameText("item")], node_kinds: Count(1), kinds: WalkKinds(vec![NameText("item")]), fields: FieldNames(vec![NameText("")]), fixed: FixedNames(Vec::new()) }
     }
     fn capabilities(&self) -> ProviderCapabilities {
-        ProviderCapabilities { supported_properties: SyntaxPropertyMask::EMPTY, token_properties: SyntaxPropertyMask::EMPTY, static_name_raw_bytes: RawNameNormalization::Normalized, multi_valued_fields: MultiValuedFields::EMPTY }
+        ProviderCapabilities { supported_properties: SyntaxPropertyMask::EMPTY, token_properties: SyntaxPropertyMask::EMPTY, static_name_raw_bytes: RawNameNormalization::Normalized, string_decoded_source: StringDecodedSource::LocalSpan, multi_valued_fields: MultiValuedFields::EMPTY }
     }
     fn provider_identity(&self) -> String { String::from("sdk-readme:demo") }
 }

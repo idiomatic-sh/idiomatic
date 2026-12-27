@@ -5,7 +5,8 @@ use ryo_engine::execute::interface::ExecuteServicePort;
 use ryo_language::author::types::ByteSlice;
 use ryo_language::connection::errors::WalkError;
 use ryo_language::walk::concepts::syntax_tree_provider::interface::{
-    MultiValuedFields, ProviderCapabilities, RawNameNormalization, SyntaxPropertyMask,
+    MultiValuedFields, ProviderCapabilities, RawNameNormalization, StringDecodedSource,
+    SyntaxPropertyMask,
 };
 use ryo_language::{ByteSpan, NameText, SyntaxAcceptance};
 use ryo_operators::compare::schema::{ExtractProgram, ExtractedRow};
@@ -96,6 +97,7 @@ pub(crate) fn engine() -> impl ExecuteServicePort {
         supported_properties: SyntaxPropertyMask::ALL,
         token_properties: SyntaxPropertyMask::ALL,
         static_name_raw_bytes: RawNameNormalization::Normalized,
+        string_decoded_source: StringDecodedSource::LocalSpan,
         multi_valued_fields: MultiValuedFields::EMPTY,
     };
     let program = match compiler.compile_with_capabilities(&[], caps, &[]) {

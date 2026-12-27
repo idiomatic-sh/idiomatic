@@ -622,15 +622,16 @@ fn compile_inline_rules<W: SyntaxTreeProviderServicePort + PolicyServicePort>(
         InstrumentsOff,
     );
     let node_kinds = worker.grammar().node_kinds;
+    let capabilities = worker.capabilities();
     let mut plans = Vec::with_capacity(queries.len());
     for (idx, query) in queries.iter().enumerate() {
         let plan = planner
-            .lower(query.as_str().into(), &vocab, node_kinds)
+            .lower_with_capabilities(query.as_str().into(), &vocab, node_kinds, capabilities)
             .map_err(|err| format!("{language_name}/rule_{idx}: lower error: {err:?}"))?;
         plans.push(plan);
     }
     structural::direct_compiler(InstrumentsOff)
-        .compile_with_capabilities(&vocab.grammar, worker.capabilities(), &plans)
+        .compile_with_capabilities(&vocab.grammar, capabilities, &plans)
         .map_err(|err| format!("{language_name}: compile error: {err:?}"))
 }
 
@@ -956,6 +957,12 @@ fn run_py_ruf100_audit_gate(scale: f64) -> Result<TargetedLinearityResult, Strin
     })
 }
 
+/// Measures **discriminated-name** `DispatchTrie` `O(1)` lookup scaling as rule count grows
+/// `R=5 -> R=20` on a fixed Python AST. Each rule pins a distinct `f.static_name = "target_XX"`
+/// so the trie dispatches each call site in `O(1)` independent of `R`; this intentionally tests
+/// discriminated `DispatchTrie` fan-out rather than indistinguishable-root dispatch (where rules
+/// share the same root kind without a discriminating selector and candidate iteration scales with
+/// surviving rules).
 fn run_rule_count_scaling_gate() -> Result<(TargetedLinearityResult, usize), String> {
     // Fixed synthetic Python AST (~2,000 AST nodes: 400 call statements × ~5 nodes each).
     let total_calls = 400_usize;
@@ -996,6 +1003,12 @@ fn run_rule_count_scaling_gate() -> Result<(TargetedLinearityResult, usize), Str
         &make_rules(r_large),
         pattern::types::PatternLibrary::empty(),
     )?;
+    if prog_small.profile.rules.0 != r_small || prog_large.profile.rules.0 != r_large {
+        return Err(format!(
+            "py_rule_count_scaling loaded ({}, {}) rules, expected ({r_small}, {r_large})",
+            prog_small.profile.rules.0, prog_large.profile.rules.0
+        ));
+    }
 
     // Confirm AST node count via ExecutionProfile.
     let mut prof = ExecutionProfile::from(&prog_large);
@@ -1011,6 +1024,9 @@ fn run_rule_count_scaling_gate() -> Result<(TargetedLinearityResult, usize), Str
             .map_err(|err| format!("rule_scale profile failed: {err:?}"))?;
     }
     let nodes_visited = prof.nodes_visited.0;
+    if nodes_visited == 0 {
+        return Err(String::from("py_rule_count_scaling visited 0 AST nodes"));
+    }
 
     let m = measure_interleaved_pair(
         &worker,
@@ -1026,9 +1042,9 @@ fn run_rule_count_scaling_gate() -> Result<(TargetedLinearityResult, usize), Str
         },
         50,
     )?;
-    if m.hits_a != r_small || m.hits_b != r_large {
+    if m.hits_a == 0 || m.hits_b == 0 || m.hits_a != r_small || m.hits_b != r_large {
         return Err(format!(
-            "py_rule_scaling expected ({r_small}, {r_large}) hits, got ({}, {})",
+            "py_rule_scaling expected non-zero ({r_small}, {r_large}) hits, got ({}, {})",
             m.hits_a, m.hits_b
         ));
     }
@@ -1040,7 +1056,7 @@ fn run_rule_count_scaling_gate() -> Result<(TargetedLinearityResult, usize), Str
     Ok((
         TargetedLinearityResult {
             name: "py_rule_count_scaling",
-            mode: "python (DispatchTrie)",
+            mode: "python (DispatchTrie discriminated)",
             scale_desc: format!("R={r_small} -> {r_large} (nodes={nodes_visited})"),
             t_small_ms: m.t_a_ms,
             t_large_ms: m.t_b_ms,

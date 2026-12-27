@@ -19,7 +19,8 @@ use ryo_plan::pattern_plan::types::{
     StructuralMatch, StructuralTest,
 };
 use ryo_relations::description::types::{
-    MultiValuedFields, ProviderCapabilities, RawNameNormalization, SyntaxPropertyMask,
+    MultiValuedFields, ProviderCapabilities, RawNameNormalization, StringDecodedSource,
+    SyntaxPropertyMask,
 };
 use ryo_ryoql::query_tokens::types::WordText;
 use std::cell::Cell;
@@ -93,6 +94,7 @@ fn static_name_screening_respects_raw_name_normalization_capability() -> Result<
         supported_properties: SyntaxPropertyMask::ALL,
         token_properties: SyntaxPropertyMask::ALL,
         static_name_raw_bytes: RawNameNormalization::VerbatimOrBackslashEscaped,
+        string_decoded_source: StringDecodedSource::LocalSpan,
         multi_valued_fields: MultiValuedFields::EMPTY,
     };
     let verbatim_prog =
@@ -259,6 +261,7 @@ fn normalized_qualified_name_markdown_label_is_not_screened_out() -> Result<(), 
         supported_properties: SyntaxPropertyMask::ALL,
         token_properties: SyntaxPropertyMask::ALL,
         static_name_raw_bytes: RawNameNormalization::Normalized,
+        string_decoded_source: StringDecodedSource::LocalSpan,
         multi_valued_fields: MultiValuedFields::EMPTY,
     };
     let prog = compiler.compile_with_capabilities(&[], norm_caps, &[plan])?;
@@ -290,5 +293,136 @@ fn normalized_qualified_name_markdown_label_is_not_screened_out() -> Result<(), 
     );
     assert_eq!(hits.len(), 1);
     assert_eq!((hits[0].start.0, hits[0].end.0), (16, 26));
+    Ok(())
+}
+
+fn build_alias_string_decoded_plan() -> MatchPlan {
+    MatchPlan {
+        first: MatchClause {
+            root: StructuralMatch {
+                line_spatial: LineSpatialFilter::Any,
+                element: MatchElement::Node,
+                kinds: vec![KindBits(2)], // call
+                tests: Vec::new(),
+                edges: vec![StructuralEdge {
+                    navigation: Navigation::Field(FieldCode(1)), // arg
+                    through: EdgePath::Direct,
+                    seal: Seal::Exists,
+                    key: EdgeKey::Unkeyed,
+                    target: StructuralMatch {
+                        line_spatial: LineSpatialFilter::Any,
+                        element: MatchElement::Node,
+                        kinds: vec![KindBits(3)], // ident
+                        tests: vec![StructuralTest::Fact {
+                            property: SyntaxProperty::StringDecoded,
+                            comparison: Comparison::Equal,
+                            value: StructuralFactValue::Bytes(WordText::from("!")),
+                        }],
+                        edges: Vec::new(),
+                        capture: CaptureMode::Local,
+                    },
+                }],
+                capture: CaptureMode::Project,
+            },
+            conditions: Vec::new(),
+            or_groups: Vec::new(),
+            extent: MatchExtent::Single,
+            suppression: EmissionPolicy::Unconditional,
+        },
+        alternatives: Vec::new(),
+    }
+}
+
+#[test]
+fn alias_resolved_string_decoded_is_not_screened_out_and_matches_call_arg()
+-> Result<(), DirectTestError> {
+    // R2.02: Under `StringDecodedSource::AliasResolved` (e.g., TypeScript `const k = "!"; f(k);`),
+    // `StringDecoded` MUST NOT derive raw-source screens or lifted fast-gate needles from `x.string_decoded = "!"`,
+    // because `f(k)` contains no `"!"` bytes.
+    use super::super::super::schema::internal::LiteralScreen;
+
+    let compiler = compiler::factory::new(QuietKit);
+    let plan = build_alias_string_decoded_plan();
+
+    let alias_caps = ProviderCapabilities {
+        supported_properties: SyntaxPropertyMask::ALL,
+        token_properties: SyntaxPropertyMask::ALL,
+        static_name_raw_bytes: RawNameNormalization::VerbatimOrBackslashEscaped,
+        string_decoded_source: StringDecodedSource::AliasResolved,
+        multi_valued_fields: MultiValuedFields::EMPTY,
+    };
+    let local_caps = ProviderCapabilities {
+        string_decoded_source: StringDecodedSource::LocalSpan,
+        ..alias_caps
+    };
+
+    let alias_prog =
+        compiler.compile_with_capabilities(&[], alias_caps, std::slice::from_ref(&plan))?;
+    assert!(
+        matches!(alias_prog.body.literal_screen, LiteralScreen::Disabled),
+        "AliasResolved StringDecoded must not produce a file-level raw literal screen"
+    );
+    assert!(
+        alias_prog.body.clauses[0].root_needles.is_empty(),
+        "AliasResolved StringDecoded must not lift raw needles into the enclosing call shape"
+    );
+
+    let local_prog = compiler.compile_with_capabilities(&[], local_caps, &[plan])?;
+    assert!(
+        !local_prog.body.clauses[0].root_needles.is_empty(),
+        "LocalSpan StringDecoded continues to lift raw needles into the enclosing call shape"
+    );
+
+    // Case 1: `const k = "!"; f(k);` — call span `f(k)` has NO `!` byte; alias-resolved `k` returns "!".
+    let src_with_const = b"const k = \"!\"; f(k);";
+    let provider_const = FixtureProvider {
+        nodes: vec![
+            make_node(1, 0, 0, 20, vec![1]),
+            make_node(2, 0, 15, 19, vec![2]), // f(k)
+            make_leaf_node(3, 1, 17, 18, "!"),
+        ],
+        tokens: Vec::new(),
+        comments: Vec::new(),
+        annotation_kind: AnnotationKind::Absent,
+        acceptance: SyntaxAcceptance::Accepted,
+        parses: Cell::new(0),
+        fact_calls: Cell::new(0),
+        comment_calls: Cell::new(0),
+    };
+    let policy = RecordingPolicy::default();
+    let mut exec = make_exec(&provider_const, &policy);
+    let hits = exec.execute(
+        &alias_prog,
+        FileContext::from("alias.ts"),
+        ByteSlice::from(&src_with_const[..]),
+    )?;
+    assert_eq!(hits.len(), 1, "f(k) must match when k.string_decoded = '!'");
+    assert_eq!((hits[0].start.0, hits[0].end.0), (15, 19));
+
+    // Case 2: `f(k);` — entire file has NO `!`, `\\`, or `&` bytes at all; must NOT be pre-screened out.
+    let src_no_bang = b"f(k);";
+    let provider_no_bang = FixtureProvider {
+        nodes: vec![
+            make_node(1, 0, 0, 5, vec![1]),
+            make_node(2, 0, 0, 4, vec![2]), // f(k)
+            make_leaf_node(3, 1, 2, 3, "!"),
+        ],
+        tokens: Vec::new(),
+        comments: Vec::new(),
+        annotation_kind: AnnotationKind::Absent,
+        acceptance: SyntaxAcceptance::Accepted,
+        parses: Cell::new(0),
+        fact_calls: Cell::new(0),
+        comment_calls: Cell::new(0),
+    };
+    let mut exec_no_bang = make_exec(&provider_no_bang, &policy);
+    let hits_no_bang = exec_no_bang.execute(
+        &alias_prog,
+        FileContext::from("alias_import.ts"),
+        ByteSlice::from(&src_no_bang[..]),
+    )?;
+    assert_eq!(provider_no_bang.parses.get(), 1);
+    assert_eq!(hits_no_bang.len(), 1);
+    assert_eq!((hits_no_bang[0].start.0, hits_no_bang[0].end.0), (0, 4));
     Ok(())
 }

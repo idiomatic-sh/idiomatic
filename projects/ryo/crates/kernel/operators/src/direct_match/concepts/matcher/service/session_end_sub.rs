@@ -19,12 +19,15 @@ where
     Owner: MatcherServicePort,
     T: SyntaxTreeServicePort,
 {
-    let Some(filter) = session.state.key_stack.last() else {
+    let Some(filter) = session
+        .state
+        .key_stack
+        .iter()
+        .rev()
+        .find(|entry| entry.depth.0 == top)
+    else {
         return Ok(Flag::Raised);
     };
-    if filter.depth.0 != top {
-        return Ok(Flag::Raised);
-    }
     let SlotLookup::Found(bound) = session.state.find_slot(filter.sibling) else {
         return Ok(Flag::Lowered);
     };
@@ -59,6 +62,16 @@ where
         cont_pc,
         anc_delta,
         cand_hit: Flag::Raised,
+    };
+    let saved_filter = if session
+        .state
+        .key_stack
+        .last()
+        .is_some_and(|filter| filter.depth.0 == top)
+    {
+        session.state.key_stack.pop()
+    } else {
+        None
     };
     session.state.cont_depth = Count(top);
     let res = match anc_delta {
@@ -109,6 +122,9 @@ where
             flow
         }
     };
+    if let Some(filter) = saved_filter {
+        session.state.key_stack.push(filter);
+    }
     if let Some(frame_slot) = session.state.conts.get_mut(top) {
         *frame_slot = updated;
     }

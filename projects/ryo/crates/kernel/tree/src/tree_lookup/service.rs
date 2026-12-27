@@ -51,34 +51,29 @@ where
         }
     }
     /// Build a previously unrequested offset index, reusing spare capacity from the shared pool.
-    fn offset_index(&self, columns: &FileColumns, side: Boundary) -> ColumnIndex
+    fn build_offset_index(&self, columns: &FileColumns, side: Boundary) -> ColumnIndex
     where
         L: RowLookupServicePort,
     {
-        let build = || {
-            let topology = &columns.topology;
-            let mut spare = self
-                .postings
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner)
-                .pop()
-                .unwrap_or_else(IndexSpare::empty);
-            let index = L::File::from((&self.indexes, &mut spare)).build(topology.span.iter().map(
-                |span| {
-                    IndexKey::from(u64::from(u32::from(match side {
-                        Boundary::Start => span.start,
-                        Boundary::End => span.end,
-                    })))
-                },
-            ));
-            let mut pool = self.postings.lock().unwrap_or_else(PoisonError::into_inner);
-            if pool.len() < POSTING_POOL_LIMIT {
-                pool.push(spare);
-            }
-            index
-        };
-        self.instruments
-            .measure(FileTreePoint::OffsetIndex.into(), build)
+        let topology = &columns.topology;
+        let mut spare = self
+            .postings
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .pop()
+            .unwrap_or_else(IndexSpare::empty);
+        let index =
+            L::File::from((&self.indexes, &mut spare)).build(topology.span.iter().map(|span| {
+                IndexKey::from(u64::from(u32::from(match side {
+                    Boundary::Start => span.start,
+                    Boundary::End => span.end,
+                })))
+            }));
+        let mut pool = self.postings.lock().unwrap_or_else(PoisonError::into_inner);
+        if pool.len() < POSTING_POOL_LIMIT {
+            pool.push(spare);
+        }
+        index
     }
 
     /// Borrow matching element positions from an initialized offset index.
@@ -188,10 +183,12 @@ where
         columns: &'a FileColumns,
         at: Offset,
     ) -> impl Iterator<Item = Position> + 'a {
-        let index = columns
-            .topology
-            .by_start
-            .get_or_init(|| self.offset_index(columns, Boundary::Start));
+        let index = columns.topology.by_start.get_or_init(|| {
+            self.instruments
+                .measure(FileTreePoint::OffsetIndex.into(), || {
+                    self.build_offset_index(columns, Boundary::Start)
+                })
+        });
         self.positions_at(index, at)
     }
     fn ending_at<'a>(
@@ -199,10 +196,12 @@ where
         columns: &'a FileColumns,
         at: Offset,
     ) -> impl Iterator<Item = Position> + 'a {
-        let index = columns
-            .topology
-            .by_end
-            .get_or_init(|| self.offset_index(columns, Boundary::End));
+        let index = columns.topology.by_end.get_or_init(|| {
+            self.instruments
+                .measure(FileTreePoint::OffsetIndex.into(), || {
+                    self.build_offset_index(columns, Boundary::End)
+                })
+        });
         self.positions_at(index, at)
     }
     fn decoded_of<'a>(&self, columns: &'a FileColumns, at: Position) -> TokenText<'a> {

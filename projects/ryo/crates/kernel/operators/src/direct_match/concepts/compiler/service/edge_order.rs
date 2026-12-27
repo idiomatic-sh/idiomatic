@@ -259,7 +259,7 @@ fn collect_bound(shape: &CompiledShape, out: &mut BTreeSet<Count>) {
             CaptureMode::Project => {
                 out.extend([Count(0)]);
             }
-            CaptureMode::Operand(slot) => {
+            CaptureMode::Operand(slot) | CaptureMode::KeyOnly(slot) => {
                 out.extend([slot]);
             }
             CaptureMode::Local => {}
@@ -586,7 +586,7 @@ fn collect_inner_slots(shape: &CompiledShape, out: &mut BTreeSet<Count>) {
             CaptureMode::Project => {
                 out.extend([Count(0)]);
             }
-            CaptureMode::Operand(slot) => {
+            CaptureMode::Operand(slot) | CaptureMode::KeyOnly(slot) => {
                 out.extend([slot]);
             }
             CaptureMode::Local => {}

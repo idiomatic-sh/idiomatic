@@ -8,13 +8,10 @@ use ryo_language::walk::concepts::tree_consumer::interface::{
     TreeConsumerServicePort, TreeWalkServicePort,
 };
 
-/// Per-file `TreeConsumerServicePort` handle returned by `WalkRunnerServicePort::Consumer`.
-pub trait WalkRunnerConsumerServicePort: TreeConsumerServicePort {}
-
 /// Composes screening, preorder pass execution, matching, and post-structural evaluation for one worker.
 pub trait WalkRunnerServicePort {
     /// Single-file `TreeConsumerServicePort` borrowing this runner and per-file `WalkRunInput`.
-    type Consumer<'a>: WalkRunnerConsumerServicePort + From<(&'a mut Self, WalkRunInput<'a>)>
+    type Consumer<'a>: TreeConsumerServicePort + From<(&'a mut Self, WalkRunInput<'a>)>
     where
         Self: 'a;
 

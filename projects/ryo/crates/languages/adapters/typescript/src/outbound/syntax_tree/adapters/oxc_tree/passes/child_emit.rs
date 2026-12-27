@@ -10,7 +10,7 @@ use crate::domain::fields::types::Field;
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::types::{self as syntax_types, Kind};
 use core::cmp::Ordering;
-use oxc_ast::ast::{Argument, Expression, PropertyKey};
+use oxc_ast::ast::{Argument, Expression, PropertyKey, V8IntrinsicExpression};
 use oxc_ast::{AstKind, match_expression};
 use oxc_span::{GetSpan as _, Span};
 use ryo_language::walk::concepts::syntax_tree::schema::{NodeInterest, OperatorTag, SiblingEdges};
@@ -397,20 +397,16 @@ fn push_fast_branch<'ast, S>(
     );
 }
 
-/// Push an unwrapped `Expression` child.
+/// Emit one already-unwrapped expression that is not a `V8IntrinsicExpression`.
 #[inline]
-pub(super) fn push_expr<'ast, S>(
+fn emit_direct_expr<'ast, S>(
     out: &mut ChildCollector<'_, S>,
-    expr: &'ast Expression<'ast>,
+    inner: &'ast Expression<'ast>,
     field: Field,
     len: Offset,
 ) where
     S: NodeSink<'ast>,
 {
-    if wants(out, field) == Flag::Lowered {
-        return;
-    }
-    let inner = expr.without_parentheses();
     let fc = FieldCode::from(field);
     if let Expression::Identifier(id) = inner {
         push_fast_leaf(
@@ -486,13 +482,59 @@ pub(super) fn push_expr<'ast, S>(
             fc,
             arr.span,
         );
-    } else if let Expression::V8IntrinsicExpression(intr) = inner {
-        push_native(out, AstKind::IdentifierName(&intr.name), field, len);
-        for arg in &intr.arguments {
-            push_arg(out, arg, field, len);
-        }
     } else {
         push_native(out, AstKind::from_expression(inner), field, len);
+    }
+}
+
+/// Iteratively emit a `V8IntrinsicExpression` and any nested intrinsics via an explicit stack.
+fn push_v8_intrinsic<'ast, S>(
+    out: &mut ChildCollector<'_, S>,
+    root: &'ast V8IntrinsicExpression<'ast>,
+    field: Field,
+    len: Offset,
+) where
+    S: NodeSink<'ast>,
+{
+    let mut stack: Vec<&'ast Argument<'ast>> = Vec::with_capacity(root.arguments.len());
+    push_native(out, AstKind::IdentifierName(&root.name), field, len);
+    stack.extend(root.arguments.iter().rev());
+    while let Some(arg) = stack.pop() {
+        match arg {
+            Argument::SpreadElement(spread) => {
+                push_native(out, AstKind::SpreadElement(spread), field, len);
+            }
+            match_expression!(Argument) => {
+                let inner = arg.to_expression().without_parentheses();
+                if let Expression::V8IntrinsicExpression(nested) = inner {
+                    push_native(out, AstKind::IdentifierName(&nested.name), field, len);
+                    stack.extend(nested.arguments.iter().rev());
+                } else {
+                    emit_direct_expr(out, inner, field, len);
+                }
+            }
+        }
+    }
+}
+
+/// Push an unwrapped `Expression` child.
+#[inline]
+pub(super) fn push_expr<'ast, S>(
+    out: &mut ChildCollector<'_, S>,
+    expr: &'ast Expression<'ast>,
+    field: Field,
+    len: Offset,
+) where
+    S: NodeSink<'ast>,
+{
+    if wants(out, field) == Flag::Lowered {
+        return;
+    }
+    let inner = expr.without_parentheses();
+    if let Expression::V8IntrinsicExpression(intr) = inner {
+        push_v8_intrinsic(out, intr, field, len);
+    } else {
+        emit_direct_expr(out, inner, field, len);
     }
 }
 

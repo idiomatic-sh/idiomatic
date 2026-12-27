@@ -139,7 +139,7 @@ match h: "except-handler" {
         }
     }
 } where ((f.qualified_name in @LOG_METHOD_QNS) or (f.static_name in @LOG_METHOD_NAMES))
-  and ((v.numeric_float = 0 and v.numeric_value != 0) or (v.numeric_float = 1 and v.numeric_order != "f8000000000000000" and v.numeric_order != "f7fffffffffffffff"));
+  and ((v.numeric_float = 0 and v.numeric_value != 0) or (v.numeric_float = 1 and v.numeric_order != "i100000000000000000000000000000000"));
 exclude e;
 
 match h: "except-handler" {

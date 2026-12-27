@@ -20,7 +20,7 @@ use ryo_language::walk::concepts::syntax_tree::schema::{
     SemanticEdge, SiblingEdges, SyntaxToken, TokenSelection,
 };
 use ryo_language::walk::concepts::syntax_tree_provider::interface::{
-    ProviderCapabilities, RawNameNormalization, SyntaxTreeProviderServicePort,
+    ProviderCapabilities, RawNameNormalization, StringDecodedSource, SyntaxTreeProviderServicePort,
     SyntaxTreeSessionServicePort,
 };
 use ryo_language::walk::concepts::tree_consumer::interface::{
@@ -208,6 +208,7 @@ impl SyntaxTreeProviderServicePort for UnitProvider {
             supported_properties: SyntaxPropertyMask::ALL,
             token_properties: SyntaxPropertyMask::ALL,
             static_name_raw_bytes: RawNameNormalization::Normalized,
+            string_decoded_source: StringDecodedSource::LocalSpan,
             multi_valued_fields: MultiValuedFields::EMPTY,
         }
     }

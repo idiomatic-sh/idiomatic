@@ -4,7 +4,7 @@ use super::super::super::constants::UNRESOLVED_FI;
 use super::super::super::interface::MatcherServicePort;
 use super::super::super::types::{
     ActiveKeyFilter, AncDelta, AxisSession, AxisStep, CachedDescNode, Cand, DescIndexTag,
-    HashedKey, KeyHash, MatchFlow, MatchKeyProbe, SiblingBucket, VmRun,
+    HashedKey, KeyHash, MatchFlow, MatchKeyProbe, NO_ANC_PARENT, SiblingBucket, VmRun,
 };
 use super::super::{MatcherSessionService, keyed_extract, session};
 use super::{DescKeyedPlan, DescProbeState};
@@ -237,7 +237,7 @@ impl DescBucketCursor {
     }
 }
 
-/// Push the cached relative ancestor frames of `cand_node` onto `run.step.extra_ancestors`.
+/// Reconstruct the parent-linked relative ancestor chain of `cand_node` into `run.step.extra_ancestors` in O(D).
 fn push_cand_ancestors<Owner, T>(
     session_svc: &MatcherSessionService<'_, Owner, T>,
     run: &mut VmRun<'_, '_, T::Node>,
@@ -248,24 +248,29 @@ where
     Owner: MatcherServicePort,
     T: SyntaxTreeServicePort,
 {
-    if cand_node.anc_len == 0 {
+    if cand_node.anc_head == NO_ANC_PARENT {
         return Ok(());
     }
-    let Ok(anc_start) = usize::try_from(cand_node.anc_start) else {
-        return Err(WalkError::Library);
-    };
-    let Ok(anc_len) = usize::try_from(cand_node.anc_len) else {
-        return Err(WalkError::Library);
-    };
-    let anc_end = anc_start.checked_add(anc_len).ok_or(WalkError::Library)?;
-    let anc_slice = session_svc
+    let anc_pool = session_svc
         .state
         .desc_index
         .slots
         .get(cur_dslot)
-        .and_then(|slot| slot.anc_pool.get(anc_start..anc_end))
+        .map(|slot| slot.anc_pool.as_slice())
         .ok_or(WalkError::Library)?;
-    run.step.extra_ancestors.extend_from_slice(anc_slice);
+    let start_len = run.step.extra_ancestors.len();
+    let mut head = cand_node.anc_head;
+    while head != NO_ANC_PARENT {
+        let Ok(idx) = usize::try_from(head) else {
+            return Err(WalkError::Library);
+        };
+        let entry = anc_pool.get(idx).copied().ok_or(WalkError::Library)?;
+        run.step.extra_ancestors.push(entry.frame);
+        head = entry.parent;
+    }
+    if let Some(pushed) = run.step.extra_ancestors.get_mut(start_len..) {
+        pushed.reverse();
+    }
     Ok(())
 }
 

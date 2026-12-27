@@ -26,19 +26,6 @@ pub trait ComparePlanServicePort: Send + Sync {
         capabilities: ProviderCapabilities,
     ) -> Result<QueryPlan, ComparePlanError>;
 
-    /// Parse, substitute static `bindings`, and lower a full RyoQL query with default capabilities.
-    ///
-    /// # Errors
-    /// Refuses syntax errors, missing/mismatched parameters, invalid kinds/fields/columns, or schema mismatches.
-    fn plan_query(
-        &self,
-        source: QueryView<'_>,
-        vocabulary: &KindVocabulary,
-        node_count: Count,
-        hosted_schemas: &[RelationSchema],
-        bindings: &ParameterBindings,
-    ) -> Result<QueryPlan, ComparePlanError>;
-
     /// Parse, substitute static `bindings`, and lower a parameterized Stage-1 `match` rule directly into a `MatchPlan`
     /// validated against `capabilities`.
     ///
@@ -51,18 +38,6 @@ pub trait ComparePlanServicePort: Send + Sync {
         node_count: Count,
         bindings: &ParameterBindings,
         capabilities: ProviderCapabilities,
-    ) -> Result<MatchPlan, ComparePlanError>;
-
-    /// Parse, substitute static `bindings`, and lower a parameterized Stage-1 `match` rule directly into a `MatchPlan`.
-    ///
-    /// # Errors
-    /// Refuses syntax errors, missing/mismatched parameters, missing `match` clauses, or structural faults.
-    fn lower_with_params(
-        &self,
-        source: QueryView<'_>,
-        vocabulary: &KindVocabulary,
-        node_count: Count,
-        bindings: &ParameterBindings,
     ) -> Result<MatchPlan, ComparePlanError>;
 
     /// Validate any single-file or multi-file RyoQL query against `(vocabulary, hosted_schemas, declared_params, capabilities)`
@@ -79,18 +54,5 @@ pub trait ComparePlanServicePort: Send + Sync {
         hosted_schemas: &[RelationSchema],
         declared_params: &[ParamDefinition],
         capabilities: ProviderCapabilities,
-    ) -> Result<ValidatedQuery, ComparePlanError>;
-
-    /// Validate any single-file or multi-file RyoQL query against `(vocabulary, hosted_schemas, declared_params)` without opening any source file.
-    ///
-    /// # Errors
-    /// Refuses syntax errors, undeclared/mismatched parameters, unknown kinds/fields/relations/columns, or structural compiler-law violations.
-    fn validate_query(
-        &self,
-        source: QueryView<'_>,
-        vocabulary: &KindVocabulary,
-        node_count: Count,
-        hosted_schemas: &[RelationSchema],
-        declared_params: &[ParamDefinition],
     ) -> Result<ValidatedQuery, ComparePlanError>;
 }

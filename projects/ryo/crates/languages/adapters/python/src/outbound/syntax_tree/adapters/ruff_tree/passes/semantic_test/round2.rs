@@ -1,6 +1,6 @@
 //! Round 2 adversarial regression tests for Python qualification, semantic targets, and token ordering.
 
-use super::super::super::super::factory;
+use super::super::super::factory;
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::types::{self as syntax_types, Kind};
 use crate::domain::tokens::types::Token;

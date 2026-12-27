@@ -1,12 +1,19 @@
 //! Lazy pure-Rust intra-file lexical scope and binding resolution pass backed by
 //! the shared `LexicalScopeServicePort`.
 
+mod work;
+
+use self::work::{
+    PathArgParent, Work, green_child_nodes, push_assign_target, push_bin_expr, push_children_with,
+    push_for_expr, push_non_pat_then, push_path_generic_args, push_path_wrapper,
+    push_visit_children, push_visit_skipping_name_ref, reverse_from,
+};
 use super::super::constants::{SELF_SEGMENT, WILDCARD_IDENT};
-use super::super::schemas::{self, GreenChild};
+use super::super::schemas;
 use super::super::types::{FrameIdent, GreenView, RaBindingKind, RaBindings, SynthScopeSeq};
 use super::binding_syntax::{
-    self as syn, AssignMode, DirectName, FoundGreenSpan, FoundIdent, GreenSpan, HoistedItem,
-    PathHead, UseRename,
+    self as syn, DirectName, FoundGreenSpan, FoundIdent, GreenSpan, HoistedItem, PathHead,
+    UseRename,
 };
 use crate::domain::syntax::types::LexemeText;
 use ra_ap_syntax::SyntaxKind;
@@ -20,31 +27,6 @@ use ryo_language::{ByteSpan, Flag, NameText, Offset};
 
 /// Single lexical namespace for Rust intra-file bindings.
 const RUST_NAMESPACE: NamespaceId = NamespaceId(0);
-
-/// Step outcome when entering a pattern production during iterative `bind_pat`.
-enum PatStep {
-    /// Pattern handled completely without descending further.
-    Done,
-    /// Descend into direct child productions of a pattern with this `SyntaxKind`.
-    Descend(SyntaxKind),
-}
-
-/// Step outcome when entering an assignment target during iterative `visit_assign_target`.
-enum AssignStep {
-    /// Target handled without descending further.
-    Done,
-    /// Descend into direct child productions of a tuple or parenthesized target.
-    Descend,
-}
-
-/// Parent node category on the iterative generic-argument stack inside a `PATH`.
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum PathArgParent {
-    /// Inside a `PATH` node looking for nested `PATH` or `PATH_SEGMENT` children.
-    Path,
-    /// Inside a `PATH_SEGMENT` node looking for `GENERIC_ARG_LIST` children.
-    Segment,
-}
 
 /// Pure Rust intra-file lexical scope walker feeding the shared `LexicalScopeServicePort`.
 struct BindingWalker<S> {
@@ -83,7 +65,9 @@ where
         frame_names: vec![FxHashSet::with_hasher(FxBuildHasher)],
     };
     walker.hoist_container(root, bom);
-    walker.visit_children(root, bom);
+    let mut stack = Vec::new();
+    push_visit_children(root, bom, &mut stack);
+    walker.run_worklist(&mut stack);
     RaBindings {
         scope: walker.scope,
         anchor_kinds: walker.anchor_kinds,
@@ -94,6 +78,50 @@ impl<S> BindingWalker<S>
 where
     S: LexicalScopeServicePort,
 {
+    /// Drain the explicit heap worklist until all scopes, bindings, and references are collected.
+    fn run_worklist(&mut self, stack: &mut Vec<Work<'_>>) {
+        while let Some(work) = stack.pop() {
+            match work {
+                Work::Visit(node) => self.step_visit(node, stack),
+                Work::BindPat { pat, bind_kind } => self.step_bind_pat(pat, bind_kind, stack),
+                Work::FinishLetStmt { stmt_span, pat } => {
+                    if self.pat_shadows_current_frame(pat.green) == Flag::Raised {
+                        self.push_frame(stmt_span);
+                    }
+                    stack.push(Work::BindPat {
+                        pat,
+                        bind_kind: RaBindingKind::Variable,
+                    });
+                }
+                Work::GenericParamList(list) => {
+                    push_children_with(list.green, list.span.start, stack, |child, out| {
+                        out.push(Work::GenericParam(child));
+                    });
+                }
+                Work::GenericParam(param) => self.step_generic_param(param, stack),
+                Work::ParamList(list) => {
+                    push_children_with(list.green, list.span.start, stack, |child, out| {
+                        out.push(Work::Param(child));
+                    });
+                }
+                Work::Param(param) => self.step_param(param, stack),
+                Work::AssignTarget { target, access } => push_assign_target(target, access, stack),
+                Work::RecordPath {
+                    path,
+                    use_span,
+                    access,
+                } => self.step_record_path(path, use_span, access, stack),
+                Work::PathGenericArgs { node, parent } => {
+                    push_path_generic_args(node.green, node.span.start, parent, stack);
+                }
+                Work::EnterForScope { span, pat, body } => {
+                    self.step_enter_for_scope(span, pat, body, stack);
+                }
+                Work::ExitScopeTo(saved) => self.exit_scope_to(saved),
+            }
+        }
+    }
+
     /// Push a new lexical scope frame anchored at `raw_span` (or a synthetic span on collision).
     fn push_frame(&mut self, raw_span: ByteSpan) {
         let scope_span = if self.scope_spans.insert(raw_span) {
@@ -251,381 +279,152 @@ where
         }
     }
 
-    /// Process a single pattern node on entry and report whether to descend into its children.
-    fn enter_bind_pat(&mut self, pat: GreenSpan<'_>, bind_kind: RaBindingKind) -> PatStep {
+    /// Bind one pattern node and schedule any child patterns or embedded path references.
+    fn step_bind_pat<'ast>(
+        &mut self,
+        pat: GreenSpan<'ast>,
+        bind_kind: RaBindingKind,
+        stack: &mut Vec<Work<'ast>>,
+    ) {
         let kind = schemas::raw_kind(pat.green.0.kind().0);
-        if kind == SyntaxKind::IDENT_PAT {
-            if let DirectName::Present { name, .. } =
+        if kind == SyntaxKind::PATH_PAT {
+            stack.push(Work::Visit(pat));
+            return;
+        }
+        if kind == SyntaxKind::IDENT_PAT
+            && let DirectName::Present { name, .. } =
                 syn::direct_name_info(pat.green, pat.span.start)
-            {
-                self.declare(pat.span, pat.span, SyntaxKind::IDENT_PAT, name, bind_kind);
-            }
-            PatStep::Descend(kind)
-        } else if kind == SyntaxKind::PATH_PAT {
-            self.visit(pat);
-            PatStep::Done
-        } else {
-            PatStep::Descend(kind)
+        {
+            self.declare(pat.span, pat.span, SyntaxKind::IDENT_PAT, name, bind_kind);
         }
-    }
-
-    /// Iteratively bind all `IDENT_PAT` identifiers inside `pat`.
-    fn bind_pat(&mut self, pat: GreenSpan<'_>, bind_kind: RaBindingKind) {
-        let mut stack = Vec::new();
-        if let PatStep::Descend(kind) = self.enter_bind_pat(pat, bind_kind) {
-            stack.push((
-                schemas::green_children(pat.green),
-                u32::from(pat.span.start),
-                kind,
-            ));
-        }
-        while let Some((iter, cursor, parent_kind)) = stack.last_mut() {
-            let Some(child) = iter.next() else {
-                drop(stack.pop());
-                continue;
-            };
-            let len = child.len();
-            let start = Offset::from(*cursor);
-            *cursor = cursor.saturating_add(u32::from(len));
-            let GreenChild::Node { green, .. } = child else {
-                continue;
-            };
-            let child_span = GreenSpan {
-                green,
-                span: ByteSpan {
-                    start,
-                    end: Offset::from(*cursor),
-                },
-            };
-            let sub_kind = schemas::raw_kind(green.0.kind().0);
-            if *parent_kind == SyntaxKind::IDENT_PAT {
-                if syn::is_pat_kind(sub_kind) == Flag::Raised
-                    && let PatStep::Descend(next_kind) = self.enter_bind_pat(child_span, bind_kind)
-                {
-                    stack.push((schemas::green_children(green), u32::from(start), next_kind));
+        push_children_with(pat.green, pat.span.start, stack, |child, out| {
+            let sub_kind = schemas::raw_kind(child.green.0.kind().0);
+            if kind == SyntaxKind::IDENT_PAT {
+                if syn::is_pat_kind(sub_kind) == Flag::Raised {
+                    out.push(Work::BindPat {
+                        pat: child,
+                        bind_kind,
+                    });
                 }
             } else if syn::is_binding_pat_kind(sub_kind) == Flag::Raised
                 || sub_kind == SyntaxKind::PATH_PAT
             {
-                if let PatStep::Descend(next_kind) = self.enter_bind_pat(child_span, bind_kind) {
-                    stack.push((schemas::green_children(green), u32::from(start), next_kind));
-                }
+                out.push(Work::BindPat {
+                    pat: child,
+                    bind_kind,
+                });
             } else if sub_kind == SyntaxKind::PATH {
-                self.record_path_node(child_span, BindingAccess::Read);
+                out.push(Work::RecordPath {
+                    path: child,
+                    use_span: child.span,
+                    access: BindingAccess::Read,
+                });
             } else {
                 // Literals, wildcards, and field labels introduce no bindings.
             }
-        }
+        });
     }
 
-    /// Visit all direct child productions of `parent` starting at byte `start`.
-    fn visit_children(&mut self, parent: GreenView<'_>, start: Offset) {
-        for child in syn::child_nodes(parent, start) {
-            self.visit(child);
-        }
-    }
-
-    /// Visit a `FN` or `CLOSURE_EXPR` with its parameter/generic scope.
-    fn visit_callable(&mut self, node: GreenSpan<'_>) {
-        let saved = self.enter_scope(node.span);
-        for child in syn::child_nodes(node.green, node.span.start) {
-            let kind = schemas::raw_kind(child.green.0.kind().0);
-            if kind == SyntaxKind::GENERIC_PARAM_LIST {
-                self.visit_generic_params(child.green, child.span.start);
-            } else if kind == SyntaxKind::PARAM_LIST {
-                self.visit_param_list(child.green, child.span.start);
-            } else {
-                self.visit(child);
-            }
-        }
-        self.exit_scope_to(saved);
-    }
-
-    /// Declare type and const parameters in a `GENERIC_PARAM_LIST`.
-    fn visit_generic_params(&mut self, list: GreenView<'_>, start: Offset) {
-        for param in syn::child_nodes(list, start) {
-            let kind = schemas::raw_kind(param.green.0.kind().0);
-            if kind == SyntaxKind::TYPE_PARAM {
-                if let DirectName::Present { name, span } =
-                    syn::direct_name_info(param.green, param.span.start)
-                {
-                    self.declare(span, param.span, kind, name, RaBindingKind::Type);
-                }
-                self.visit_children(param.green, param.span.start);
-            } else if kind == SyntaxKind::CONST_PARAM {
-                if let DirectName::Present { name, span } =
-                    syn::direct_name_info(param.green, param.span.start)
-                {
-                    self.declare(span, param.span, kind, name, RaBindingKind::Const);
-                }
-                self.visit_children(param.green, param.span.start);
-            } else {
-                self.visit(param);
-            }
-        }
-    }
-
-    /// Visit one `PARAM` node, visiting its type before binding its pattern.
-    fn visit_param(&mut self, param: GreenSpan<'_>) {
-        let mut pat_node = FoundGreenSpan::Absent;
-        for child in syn::child_nodes(param.green, param.span.start) {
-            if syn::is_pat_kind(schemas::raw_kind(child.green.0.kind().0)) == Flag::Raised
-                && matches!(pat_node, FoundGreenSpan::Absent)
-            {
-                pat_node = FoundGreenSpan::Present(child);
-            } else {
-                self.visit(child);
-            }
-        }
-        if let FoundGreenSpan::Present(pat) = pat_node {
-            self.bind_pat(pat, RaBindingKind::Parameter);
-        }
-    }
-
-    /// Visit parameter types and bind `SELF_PARAM` and `PARAM` patterns in a `PARAM_LIST`.
-    fn visit_param_list(&mut self, list: GreenView<'_>, start: Offset) {
-        for param in syn::child_nodes(list, start) {
-            let kind = schemas::raw_kind(param.green.0.kind().0);
-            if kind == SyntaxKind::SELF_PARAM {
-                self.declare(
-                    param.span,
-                    param.span,
-                    SyntaxKind::SELF_PARAM,
-                    LexemeText(SELF_SEGMENT),
-                    RaBindingKind::Parameter,
-                );
-            } else if kind == SyntaxKind::PARAM {
-                self.visit_param(param);
-            } else {
-                self.visit(param);
-            }
-        }
-    }
-
-    /// Visit non-pattern children of a `LET_STMT` or `LET_EXPR` and return its first pattern.
-    fn visit_let_parts<'ast>(&mut self, node: GreenSpan<'ast>) -> FoundGreenSpan<'ast> {
-        let mut pat_node = FoundGreenSpan::Absent;
-        for child in syn::child_nodes(node.green, node.span.start) {
-            if syn::is_pat_kind(schemas::raw_kind(child.green.0.kind().0)) == Flag::Raised
-                && matches!(pat_node, FoundGreenSpan::Absent)
-            {
-                pat_node = FoundGreenSpan::Present(child);
-            } else {
-                self.visit(child);
-            }
-        }
-        pat_node
-    }
-
-    /// Visit a `LET_STMT`: evaluate initializer/else, shadow in a fresh frame if needed, then bind.
-    fn visit_let_stmt(&mut self, node: GreenSpan<'_>) {
-        if let FoundGreenSpan::Present(pat) = self.visit_let_parts(node) {
-            if self.pat_shadows_current_frame(pat.green) == Flag::Raised {
-                self.push_frame(node.span);
-            }
-            self.bind_pat(pat, RaBindingKind::Variable);
-        }
-    }
-
-    /// Visit a `LET_EXPR`: evaluate initializer before binding the pattern in the active frame.
-    fn visit_let_expr(&mut self, node: GreenSpan<'_>) {
-        if let FoundGreenSpan::Present(pat) = self.visit_let_parts(node) {
-            self.bind_pat(pat, RaBindingKind::Variable);
-        }
-    }
-
-    /// Visit an `IF_EXPR`, keeping `if let` bindings scoped strictly to condition and then-branch.
-    fn visit_if_expr(&mut self, node: GreenSpan<'_>) {
-        let else_offset = syn::else_keyword_offset(node.green, node.span.start);
-        let saved = self.enter_scope(node.span);
-        let mut popped = Flag::Lowered;
-        for child in syn::child_nodes(node.green, node.span.start) {
-            if child.span.start >= else_offset && popped == Flag::Lowered {
-                self.exit_scope_to(saved);
-                popped = Flag::Raised;
-            }
-            self.visit(child);
-        }
-        if popped == Flag::Lowered {
-            self.exit_scope_to(saved);
-        }
-    }
-
-    /// Visit a `FOR_EXPR`, evaluating its iterable in outer scope before binding the loop pattern.
-    fn visit_for_expr(&mut self, node: GreenSpan<'_>) {
-        let mut pat_node = FoundGreenSpan::Absent;
-        let mut body_node = FoundGreenSpan::Absent;
-        for child in syn::child_nodes(node.green, node.span.start) {
-            let kind = schemas::raw_kind(child.green.0.kind().0);
-            if syn::is_pat_kind(kind) == Flag::Raised && matches!(pat_node, FoundGreenSpan::Absent)
-            {
-                pat_node = FoundGreenSpan::Present(child);
-            } else if kind == SyntaxKind::BLOCK_EXPR {
-                body_node = FoundGreenSpan::Present(child);
-            } else {
-                self.visit(child);
-            }
-        }
-        let saved = self.enter_scope(node.span);
-        if let FoundGreenSpan::Present(pat) = pat_node {
-            self.bind_pat(pat, RaBindingKind::Variable);
-        }
-        if let FoundGreenSpan::Present(body) = body_node {
-            self.visit(body);
-        }
-        self.exit_scope_to(saved);
-    }
-
-    /// Visit a `MATCH_ARM` inside its own pattern-binding scope frame.
-    fn visit_match_arm(&mut self, node: GreenSpan<'_>) {
-        let saved = self.enter_scope(node.span);
-        for child in syn::child_nodes(node.green, node.span.start) {
-            if syn::is_pat_kind(schemas::raw_kind(child.green.0.kind().0)) == Flag::Raised {
-                self.bind_pat(child, RaBindingKind::Variable);
-            } else {
-                self.visit(child);
-            }
-        }
-        self.exit_scope_to(saved);
-    }
-
-    /// Handle one assignment target node on entry and report whether to descend into children.
-    fn enter_assign_target(&mut self, target: GreenSpan<'_>, access: BindingAccess) -> AssignStep {
-        let kind = schemas::raw_kind(target.green.0.kind().0);
-        if kind == SyntaxKind::PATH_EXPR {
-            self.visit_path_wrapper(target, access);
-            AssignStep::Done
-        } else if matches!(kind, SyntaxKind::PAREN_EXPR | SyntaxKind::TUPLE_EXPR) {
-            AssignStep::Descend
+    /// Process one direct child of a `GENERIC_PARAM_LIST`.
+    fn step_generic_param<'ast>(&mut self, param: GreenSpan<'ast>, stack: &mut Vec<Work<'ast>>) {
+        let kind = schemas::raw_kind(param.green.0.kind().0);
+        let bind_kind = if kind == SyntaxKind::TYPE_PARAM {
+            RaBindingKind::Type
+        } else if kind == SyntaxKind::CONST_PARAM {
+            RaBindingKind::Const
         } else {
-            self.visit(target);
-            AssignStep::Done
+            stack.push(Work::Visit(param));
+            return;
+        };
+        if let DirectName::Present { name, span } =
+            syn::direct_name_info(param.green, param.span.start)
+        {
+            self.declare(span, param.span, kind, name, bind_kind);
+        }
+        push_visit_children(param.green, param.span.start, stack);
+    }
+
+    /// Process one direct child of a `PARAM_LIST`.
+    fn step_param<'ast>(&mut self, param: GreenSpan<'ast>, stack: &mut Vec<Work<'ast>>) {
+        let kind = schemas::raw_kind(param.green.0.kind().0);
+        if kind == SyntaxKind::SELF_PARAM {
+            self.declare(
+                param.span,
+                param.span,
+                SyntaxKind::SELF_PARAM,
+                LexemeText(SELF_SEGMENT),
+                RaBindingKind::Parameter,
+            );
+        } else if kind == SyntaxKind::PARAM {
+            push_non_pat_then(param, stack, |pat| Work::BindPat {
+                pat,
+                bind_kind: RaBindingKind::Parameter,
+            });
+        } else {
+            stack.push(Work::Visit(param));
         }
     }
 
-    /// Iteratively visit an assignment target expression (`x = 1`, `(a, b) = (1, 2)`, `a[i] = 1`).
-    fn visit_assign_target(&mut self, target: GreenSpan<'_>, access: BindingAccess) {
-        let mut stack = Vec::new();
-        if matches!(
-            self.enter_assign_target(target, access),
-            AssignStep::Descend
-        ) {
-            stack.push((
-                schemas::green_children(target.green),
-                u32::from(target.span.start),
-            ));
-        }
-        while let Some((iter, cursor)) = stack.last_mut() {
-            let Some(child) = iter.next() else {
-                drop(stack.pop());
-                continue;
-            };
-            let len = child.len();
-            let start = Offset::from(*cursor);
-            *cursor = cursor.saturating_add(u32::from(len));
-            let GreenChild::Node { green, .. } = child else {
-                continue;
-            };
-            let child_span = GreenSpan {
-                green,
-                span: ByteSpan {
-                    start,
-                    end: Offset::from(*cursor),
-                },
-            };
-            if matches!(
-                self.enter_assign_target(child_span, access),
-                AssignStep::Descend
-            ) {
-                stack.push((schemas::green_children(green), u32::from(start)));
-            }
-        }
-    }
-
-    /// Record a lexical reference for a `PATH_EXPR` or `PATH_TYPE` wrapper and visit generic args.
-    fn visit_path_wrapper(&mut self, wrapper: GreenSpan<'_>, access: BindingAccess) {
-        for child in syn::child_nodes(wrapper.green, wrapper.span.start) {
-            if schemas::raw_kind(child.green.0.kind().0) == SyntaxKind::PATH {
-                match syn::path_head(child.green, child.span.start) {
-                    PathHead::Single { name } => self.record_use(name, wrapper.span, access),
-                    PathHead::QualifiedHead { name, span } => {
-                        self.record_use(name, span, BindingAccess::Read);
-                    }
-                    PathHead::NonLexical => {}
-                }
-                self.visit_path_generic_args(child.green, child.span.start);
-            } else {
-                self.visit(child);
-            }
-        }
-    }
-
-    /// Record a bare `PATH` node (e.g. inside `RECORD_EXPR` or `RECORD_PAT`) and visit generic args.
-    fn record_path_node(&mut self, path: GreenSpan<'_>, access: BindingAccess) {
+    /// Record a lexical path reference and schedule any generic arguments inside `path`.
+    fn step_record_path<'ast>(
+        &mut self,
+        path: GreenSpan<'ast>,
+        use_span: ByteSpan,
+        access: BindingAccess,
+        stack: &mut Vec<Work<'ast>>,
+    ) {
         match syn::path_head(path.green, path.span.start) {
-            PathHead::Single { name } => self.record_use(name, path.span, access),
-            PathHead::QualifiedHead { name, span: head } => {
-                self.record_use(name, head, BindingAccess::Read);
+            PathHead::Single { name } => self.record_use(name, use_span, access),
+            PathHead::QualifiedHead { name, span } => {
+                self.record_use(name, span, BindingAccess::Read);
             }
             PathHead::NonLexical => {}
         }
-        self.visit_path_generic_args(path.green, path.span.start);
+        push_path_generic_args(path.green, path.span.start, PathArgParent::Path, stack);
     }
 
-    /// Iteratively visit any `GENERIC_ARG_LIST` descendants inside a `PATH`.
-    fn visit_path_generic_args(&mut self, path: GreenView<'_>, start: Offset) {
-        let mut stack = vec![(
-            schemas::green_children(path),
-            u32::from(start),
-            PathArgParent::Path,
-        )];
-        while let Some((iter, cursor, parent)) = stack.last_mut() {
-            let Some(child) = iter.next() else {
-                drop(stack.pop());
-                continue;
-            };
-            let len = child.len();
-            let child_start = Offset::from(*cursor);
-            *cursor = cursor.saturating_add(u32::from(len));
-            let GreenChild::Node { green, .. } = child else {
-                continue;
-            };
-            let kind = schemas::raw_kind(green.0.kind().0);
-            match *parent {
-                PathArgParent::Path => {
-                    if kind == SyntaxKind::PATH {
-                        stack.push((
-                            schemas::green_children(green),
-                            u32::from(child_start),
-                            PathArgParent::Path,
-                        ));
-                    } else if kind == SyntaxKind::PATH_SEGMENT {
-                        stack.push((
-                            schemas::green_children(green),
-                            u32::from(child_start),
-                            PathArgParent::Segment,
-                        ));
-                    } else {
-                        // Other PATH children carry no generic argument expressions/types.
-                    }
-                }
-                PathArgParent::Segment => {
-                    if kind == SyntaxKind::GENERIC_ARG_LIST {
-                        self.visit(GreenSpan {
-                            green,
-                            span: ByteSpan {
-                                start: child_start,
-                                end: Offset::from(*cursor),
-                            },
-                        });
-                    }
-                }
-            }
+    /// Enter a `FOR_EXPR` scope after its iterable expression has been visited.
+    fn step_enter_for_scope<'ast>(
+        &mut self,
+        span: ByteSpan,
+        pat: FoundGreenSpan<'ast>,
+        body: FoundGreenSpan<'ast>,
+        stack: &mut Vec<Work<'ast>>,
+    ) {
+        let saved = self.enter_scope(span);
+        stack.push(Work::ExitScopeTo(saved));
+        if let FoundGreenSpan::Present(body_node) = body {
+            stack.push(Work::Visit(body_node));
+        }
+        if let FoundGreenSpan::Present(pat_node) = pat {
+            stack.push(Work::BindPat {
+                pat: pat_node,
+                bind_kind: RaBindingKind::Variable,
+            });
         }
     }
 
-    /// Recursively visit a Rust syntax node, populating scopes, bindings, and references.
-    fn visit(&mut self, node: GreenSpan<'_>) {
+    /// Schedule an `IF_EXPR`, keeping `if let` bindings scoped strictly to condition and then-branch.
+    fn step_if_expr<'ast>(&mut self, node: GreenSpan<'ast>, stack: &mut Vec<Work<'ast>>) {
+        let else_offset = syn::else_keyword_offset(node.green, node.span.start);
+        let saved = self.enter_scope(node.span);
+        let base = stack.len();
+        let mut popped = Flag::Lowered;
+        for child in green_child_nodes(node.green, node.span.start) {
+            if child.span.start >= else_offset && popped == Flag::Lowered {
+                stack.push(Work::ExitScopeTo(saved));
+                popped = Flag::Raised;
+            }
+            stack.push(Work::Visit(child));
+        }
+        if popped == Flag::Lowered {
+            stack.push(Work::ExitScopeTo(saved));
+        }
+        reverse_from(stack, base);
+    }
+
+    /// Visit one Rust syntax node, populating scopes, bindings, and references via `stack`.
+    fn step_visit<'ast>(&mut self, node: GreenSpan<'ast>, stack: &mut Vec<Work<'ast>>) {
         let kind = schemas::raw_kind(node.green.0.kind().0);
         if matches!(kind, SyntaxKind::USE | SyntaxKind::ATTR) {
             return;
@@ -633,38 +432,66 @@ where
         if matches!(kind, SyntaxKind::STMT_LIST | SyntaxKind::ITEM_LIST) {
             let saved = self.enter_scope(node.span);
             self.hoist_container(node.green, node.span.start);
-            self.visit_children(node.green, node.span.start);
-            self.exit_scope_to(saved);
+            stack.push(Work::ExitScopeTo(saved));
+            push_visit_children(node.green, node.span.start, stack);
             return;
         }
         if matches!(kind, SyntaxKind::FN | SyntaxKind::CLOSURE_EXPR) {
-            self.visit_callable(node);
+            let saved = self.enter_scope(node.span);
+            stack.push(Work::ExitScopeTo(saved));
+            push_children_with(node.green, node.span.start, stack, |child, out| {
+                let child_kind = schemas::raw_kind(child.green.0.kind().0);
+                if child_kind == SyntaxKind::GENERIC_PARAM_LIST {
+                    out.push(Work::GenericParamList(child));
+                } else if child_kind == SyntaxKind::PARAM_LIST {
+                    out.push(Work::ParamList(child));
+                } else {
+                    out.push(Work::Visit(child));
+                }
+            });
             return;
         }
         if kind == SyntaxKind::LET_STMT {
-            self.visit_let_stmt(node);
+            push_non_pat_then(node, stack, |pat| Work::FinishLetStmt {
+                stmt_span: node.span,
+                pat,
+            });
             return;
         }
         if kind == SyntaxKind::LET_EXPR {
-            self.visit_let_expr(node);
+            push_non_pat_then(node, stack, |pat| Work::BindPat {
+                pat,
+                bind_kind: RaBindingKind::Variable,
+            });
             return;
         }
         if kind == SyntaxKind::IF_EXPR {
-            self.visit_if_expr(node);
+            self.step_if_expr(node, stack);
             return;
         }
         if kind == SyntaxKind::WHILE_EXPR {
             let saved = self.enter_scope(node.span);
-            self.visit_children(node.green, node.span.start);
-            self.exit_scope_to(saved);
+            stack.push(Work::ExitScopeTo(saved));
+            push_visit_children(node.green, node.span.start, stack);
             return;
         }
         if kind == SyntaxKind::FOR_EXPR {
-            self.visit_for_expr(node);
+            push_for_expr(node, stack);
             return;
         }
         if kind == SyntaxKind::MATCH_ARM {
-            self.visit_match_arm(node);
+            let saved = self.enter_scope(node.span);
+            stack.push(Work::ExitScopeTo(saved));
+            push_children_with(node.green, node.span.start, stack, |child, out| {
+                if syn::is_pat_kind(schemas::raw_kind(child.green.0.kind().0)) == Flag::Raised {
+                    out.push(Work::BindPat {
+                        pat: child,
+                        bind_kind: RaBindingKind::Variable,
+                    });
+                } else {
+                    out.push(Work::Visit(child));
+                }
+            });
             return;
         }
         if syn::has_same_span_child(node.green, node.span) == Flag::Lowered
@@ -672,33 +499,42 @@ where
         {
             self.scope.record_node_scope(node.span);
         }
-        self.visit_expr_or_item(node, kind);
+        self.step_expr_or_item(node, kind, stack);
     }
 
-    /// Visit non-control-flow expressions, field/record accesses, and generic item declarations.
-    fn visit_expr_or_item(&mut self, node: GreenSpan<'_>, kind: SyntaxKind) {
+    /// Schedule non-control-flow expressions, field/record accesses, and generic item declarations.
+    fn step_expr_or_item<'ast>(
+        &mut self,
+        node: GreenSpan<'ast>,
+        kind: SyntaxKind,
+        stack: &mut Vec<Work<'ast>>,
+    ) {
         if kind == SyntaxKind::PATH_EXPR {
-            self.visit_path_wrapper(node, BindingAccess::Read);
+            push_path_wrapper(node, BindingAccess::Read, stack);
         } else if kind == SyntaxKind::PATH_TYPE {
-            self.visit_path_wrapper(node, BindingAccess::Type);
+            push_path_wrapper(node, BindingAccess::Type, stack);
         } else if kind == SyntaxKind::BIN_EXPR {
-            self.visit_bin_expr(node);
+            push_bin_expr(node, stack);
         } else if matches!(kind, SyntaxKind::FIELD_EXPR | SyntaxKind::METHOD_CALL_EXPR) {
-            self.visit_skipping_name_ref(node.green, node.span.start);
+            push_visit_skipping_name_ref(node.green, node.span.start, stack);
         } else if kind == SyntaxKind::RECORD_EXPR_FIELD {
             if syn::has_direct_colon(node.green) == Flag::Raised {
-                self.visit_skipping_name_ref(node.green, node.span.start);
+                push_visit_skipping_name_ref(node.green, node.span.start, stack);
             } else {
-                self.visit_children(node.green, node.span.start);
+                push_visit_children(node.green, node.span.start, stack);
             }
         } else if kind == SyntaxKind::RECORD_EXPR {
-            for child in syn::child_nodes(node.green, node.span.start) {
+            push_children_with(node.green, node.span.start, stack, |child, out| {
                 if schemas::raw_kind(child.green.0.kind().0) == SyntaxKind::PATH {
-                    self.record_path_node(child, BindingAccess::Read);
+                    out.push(Work::RecordPath {
+                        path: child,
+                        use_span: child.span,
+                        access: BindingAccess::Read,
+                    });
                 } else {
-                    self.visit(child);
+                    out.push(Work::Visit(child));
                 }
-            }
+            });
         } else if matches!(
             kind,
             SyntaxKind::STRUCT
@@ -708,50 +544,16 @@ where
                 | SyntaxKind::TYPE_ALIAS
         ) {
             let saved = self.enter_scope(node.span);
-            for child in syn::child_nodes(node.green, node.span.start) {
+            stack.push(Work::ExitScopeTo(saved));
+            push_children_with(node.green, node.span.start, stack, |child, out| {
                 if schemas::raw_kind(child.green.0.kind().0) == SyntaxKind::GENERIC_PARAM_LIST {
-                    self.visit_generic_params(child.green, child.span.start);
+                    out.push(Work::GenericParamList(child));
                 } else {
-                    self.visit(child);
+                    out.push(Work::Visit(child));
                 }
-            }
-            self.exit_scope_to(saved);
+            });
         } else {
-            self.visit_children(node.green, node.span.start);
-        }
-    }
-
-    /// Visit direct children of `node` while skipping direct `NAME_REF` field/method labels.
-    fn visit_skipping_name_ref(&mut self, node: GreenView<'_>, start: Offset) {
-        for child in syn::child_nodes(node, start) {
-            if schemas::raw_kind(child.green.0.kind().0) != SyntaxKind::NAME_REF {
-                self.visit(child);
-            }
-        }
-    }
-
-    /// Visit a `BIN_EXPR`, distinguishing plain/compound assignments from ordinary reads.
-    fn visit_bin_expr(&mut self, node: GreenSpan<'_>) {
-        let mode = syn::bin_assign_mode(node.green);
-        if matches!(mode, AssignMode::ReadOnly) {
-            self.visit_children(node.green, node.span.start);
-            return;
-        }
-        let access = match mode {
-            AssignMode::Write => BindingAccess::Write,
-            AssignMode::ReadWrite => BindingAccess::ReadWrite,
-            AssignMode::ReadOnly => BindingAccess::Read,
-        };
-        let mut lhs = FoundGreenSpan::Absent;
-        for child in syn::child_nodes(node.green, node.span.start) {
-            if matches!(lhs, FoundGreenSpan::Absent) {
-                lhs = FoundGreenSpan::Present(child);
-            } else {
-                self.visit(child);
-            }
-        }
-        if let FoundGreenSpan::Present(target) = lhs {
-            self.visit_assign_target(target, access);
+            push_visit_children(node.green, node.span.start, stack);
         }
     }
 }

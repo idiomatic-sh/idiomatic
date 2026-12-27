@@ -364,7 +364,7 @@ fn collect_slot_elements(shape: &StructuralMatch, out: &mut BTreeMap<usize, Matc
             CaptureMode::Project => {
                 out.extend([(0_usize, cur.element)]);
             }
-            CaptureMode::Operand(slot) => {
+            CaptureMode::Operand(slot) | CaptureMode::KeyOnly(slot) => {
                 out.extend([(usize::from(slot), cur.element)]);
             }
             CaptureMode::Local => {}

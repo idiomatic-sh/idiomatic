@@ -89,4 +89,7 @@ pub trait TokenRootsServicePort {
         + From<(&'a mut Self, &'a T)>
     where
         Self: 'a;
+
+    /// Clear and cap per-file scratch buffers before evaluating a new file.
+    fn reset_file(&mut self);
 }

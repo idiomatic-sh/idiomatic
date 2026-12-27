@@ -5,19 +5,20 @@ use super::super::constants::{
     SEMANTIC_OCC_SOFT_CAP, SEMANTIC_SCOPES_SOFT_CAP, SEMANTIC_SYMBOLS_SOFT_CAP,
 };
 use super::super::types::{
-    AccessCount, AnnotationOrigin, DeclKind, FactBytesLookup, PackedOrigin, QualifiedText,
-    ScopeDepth, ScopeIdx, StringAnnotations, SymbolIdx,
+    AccessCount, AnnotationOrigin, DeclKind, FactBytesLookup, PackedOrigin, ScopeDepth, ScopeIdx,
+    StringAnnotations, SymbolIdx,
 };
-use super::binding_target::{self, ResolvedBindingTarget};
+use super::binding_target::{self, BindingTargetTable};
 use super::semantic_qual;
 use super::semantic_types::{
-    BindingIdx, NO_REGION_PARENT, QualPrefix, ScopeRegion, SemanticAnchor, SemanticScratch,
-    SemanticTarget,
+    ArenaHandleError, BindingIdx, ImportPrefixEntry, NO_REGION_PARENT, QualPrefix, ScopeRegion,
+    SemanticAnchor, SemanticScratch, SemanticTarget,
 };
 use super::semantic_visit;
 use core::cell::Cell;
 use ruff_python_ast::{AnyNodeRef, Mod, NodeKind as RuffNodeKind, PythonVersion};
 use rustc_hash::{FxBuildHasher, FxHashMap};
+use ryo_language::connection::errors::WalkError;
 use ryo_language::walk::concepts::syntax_stream::schema::{
     BindingAccess, BindingState, SyntaxItem, SyntaxItemKey, SyntaxValue,
 };
@@ -65,6 +66,8 @@ pub(super) enum BindingTarget {
     Symbol(SymbolIdx),
     /// Explicit `global name` with no static module declaration.
     ExternalGlobal,
+    /// Language-provided implicit closure cell (e.g. `__class__`) with no user declaration node.
+    ImplicitBuiltin,
 }
 
 /// Compact 1-byte resolution kind stored in [`FinalOcc`].
@@ -145,8 +148,10 @@ pub(in super::super) struct PySemantic {
     pub(super) binding_nodes: Vec<SemanticAnchor>,
     /// Finalized binding occurrences keyed by compact 16-byte `SemanticTarget`.
     pub(super) occurrences: FxHashMap<SemanticTarget, FinalOcc>,
-    /// Interned import prefixes referenced by `FinalOcc::qual_prefix`.
-    pub(super) import_prefixes: Vec<QualifiedText>,
+    /// Deduplicated module-prefix strings shared by `import_prefixes` (`O(L)` storage).
+    pub(super) module_prefixes: Vec<Box<str>>,
+    /// Compact `O(K + L)` interned import prefixes referenced by `FinalOcc::qual_prefix`.
+    pub(super) import_prefixes: Vec<ImportPrefixEntry>,
     /// 256-bit bloom filter of identifier names that resolved to an import or builtin.
     pub(super) qual_head_bloom: [u64; 4],
     /// Inline 1-entry lookup cache for consecutive semantic property queries on the same node.
@@ -165,6 +170,7 @@ impl PySemantic {
             site_value_reads: Vec::new(),
             binding_nodes: Vec::new(),
             occurrences: FxHashMap::with_hasher(FxBuildHasher),
+            module_prefixes: Vec::new(),
             import_prefixes: Vec::new(),
             qual_head_bloom: [0; 4],
             last_occ: Cell::new(LastOccCache::Empty),
@@ -205,6 +211,10 @@ impl PySemantic {
         if self.occurrences.capacity() > SEMANTIC_OCC_SOFT_CAP {
             self.occurrences.shrink_to(SEMANTIC_OCC_SOFT_CAP);
         }
+        self.module_prefixes.clear();
+        if self.module_prefixes.capacity() > SEMANTIC_AUX_SOFT_CAP {
+            self.module_prefixes.shrink_to(SEMANTIC_AUX_SOFT_CAP);
+        }
         self.import_prefixes.clear();
         if self.import_prefixes.capacity() > SEMANTIC_AUX_SOFT_CAP {
             self.import_prefixes.shrink_to(SEMANTIC_AUX_SOFT_CAP);
@@ -221,15 +231,27 @@ impl PySemantic {
         annotations: &StringAnnotations,
         scratch: &mut SemanticScratch,
         out: &mut Self,
-    ) {
-        semantic_visit::run_into(
+    ) -> Result<(), WalkError> {
+        match semantic_visit::run_into(
             module,
             source_type,
             target_version,
             annotations,
             scratch,
             out,
-        );
+        ) {
+            Ok(()) => Ok(()),
+            Err(err) => {
+                debug_assert!(
+                    matches!(
+                        err,
+                        ArenaHandleError::InvalidBinding(_) | ArenaHandleError::InvalidScope(_)
+                    ),
+                    "unexpected semantic arena error: {err:?}"
+                );
+                Err(WalkError::Library)
+            }
+        }
     }
 
     /// Lookup `FinalOcc` for `key` with 1-slot inline caching for repeated queries on one node.
@@ -302,6 +324,7 @@ impl PySemantic {
         semantic_qual::with_ast_qualified_bytes(
             ast,
             origin,
+            &self.module_prefixes,
             &self.import_prefixes,
             &self.qual_head_bloom,
             |head_key| match self.lookup_occ(head_key) {
@@ -340,12 +363,16 @@ impl PySemantic {
         ast: AnyNodeRef<'_>,
         origin: AnnotationOrigin,
     ) -> SyntaxValue {
-        semantic_qual::resolve_ast_qualified(ast, origin, &self.import_prefixes, |head_key| {
-            match self.lookup_occ(head_key) {
+        semantic_qual::resolve_ast_qualified(
+            ast,
+            origin,
+            &self.module_prefixes,
+            &self.import_prefixes,
+            |head_key| match self.lookup_occ(head_key) {
                 OccLookup::Found(occ) => occ.qual_prefix,
                 OccLookup::Absent => QualPrefix::NONE,
-            }
-        })
+            },
+        )
     }
 
     /// Resolve a pure O(1) semantic edge (`Declaration` or `Shadowed`) to its target `SemanticAnchor`.
@@ -381,11 +408,11 @@ impl PySemantic {
         }
     }
 
-    /// Answer `SyntaxProperty::BindingTarget` from a lazily computed `targets` slice.
+    /// Answer `SyntaxProperty::BindingTarget` from a lazily computed [`BindingTargetTable`].
     pub(in super::super) fn query_binding_target(
         &self,
         key: SemanticTarget,
-        targets: &[ResolvedBindingTarget],
+        targets: &BindingTargetTable,
     ) -> SyntaxValue {
         let OccLookup::Found(occ) = self.lookup_occ(key) else {
             return SyntaxValue::Absent;
@@ -394,8 +421,12 @@ impl PySemantic {
             return SyntaxValue::Absent;
         }
         targets
+            .per_symbol
             .get(usize::try_from(occ.symbol).unwrap_or(usize::MAX))
-            .map_or(SyntaxValue::Absent, binding_target::to_syntax_value)
+            .copied()
+            .map_or(SyntaxValue::Absent, |target| {
+                binding_target::to_syntax_value(target, &targets.texts)
+            })
     }
 
     /// Answer a `Binding*` or `ScopeId` property for `key`.
@@ -538,7 +569,3 @@ fn query_external_global(property: SyntaxProperty) -> SyntaxValue {
         SyntaxValue::Absent
     }
 }
-
-#[cfg(test)]
-#[path = "semantic_test.rs"]
-mod tests;

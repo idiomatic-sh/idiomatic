@@ -15,7 +15,8 @@ use ryo_language::walk::concepts::syntax_stream::schema::{
     Disposition, ScopedAnnotation, SuppressionRequest,
 };
 use ryo_language::walk::concepts::syntax_tree_provider::interface::{
-    MultiValuedFields, ProviderCapabilities, RawNameNormalization, SyntaxPropertyMask,
+    MultiValuedFields, ProviderCapabilities, RawNameNormalization, StringDecodedSource,
+    SyntaxPropertyMask,
 };
 
 struct NoopPolicy;
@@ -39,6 +40,7 @@ fn check(mut subject: impl WalkPassServicePort) {
                 supported_properties: SyntaxPropertyMask::ALL,
                 token_properties: SyntaxPropertyMask::ALL,
                 static_name_raw_bytes: RawNameNormalization::Normalized,
+                string_decoded_source: StringDecodedSource::LocalSpan,
                 multi_valued_fields: MultiValuedFields::EMPTY,
             },
             &[],

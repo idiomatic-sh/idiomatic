@@ -1,5 +1,5 @@
-description = "Require active `self.instruments` profiling in every `*ServicePort` service implementation and forbid unused `_instruments` bindings."
-why = "Exposing profiling only on an interface or injecting an `Instruments` collaborator without recording leaves hot paths unmeasured. Every concrete `*ServicePort` service implementation must actively record timings via `.instruments` and never silence `_instruments`. Skips `#[cfg(test)]`/`#[test]`/`#[bench]` scopes."
+description = "Require active `.instruments` profiling on every concrete `*ServicePort` service in `service.rs` and forbid unused `_instruments` bindings."
+why = "Exposing profiling only on an interface or recording `.instruments` only in an unrelated service or inherent helper leaves concrete `*ServicePort` hot paths unmeasured. Every concrete `*ServicePort` service in `service.rs` (excluding pure reference/generic forwarders, zero-`fn` associated-type impls, and external non-service marker types) must actively record timings via `.instruments` inside one of its own `*ServicePort` (or session `*ServicePort`) `fn` bodies and never silence `_instruments`. Skips `#[cfg(test)]`/`#[test]`/`#[bench]` scopes."
 
 query = '''
 let tree = project(from="syntax-tree", columns=["id", "kind", "text", "file", "span"]);
@@ -46,12 +46,34 @@ let for-kws = select id from tree where kind = "for-kw";
 let impl-fors = select l.impl as impl, l.ordinal as sep from impl-children as l join for-kws as r on l.child = r.id;
 let path-types = select id from tree where kind = "path-type";
 let impl-pts = select l.impl as impl, l.file as file, l.ordinal as ordinal, r.id as pt from impl-children as l join path-types as r on l.child = r.id;
-let trait-pts = select l.pt as id, l.file as file from impl-pts as l join impl-fors as r on l.impl = r.impl where l.ordinal < r.sep;
+let trait-pts = select l.pt as id, l.impl as impl_id, l.file as file from impl-pts as l join impl-fors as r on l.impl = r.impl where l.ordinal < r.sep;
 
 let idents = select id, file, span, text from tree where kind = "ident";
 let port-idents = select id from idents where ends_with(text, "ServicePort");
-let port-impls = axis(from=trait-pts, relation="syntax-child", direction=descendant, domain=port-idents);
-let port-service-files = select l.file as file from service-files as l join port-impls as r on l.file = r.file;
+let port-trait-pts = axis(from=trait-pts, relation="syntax-child", direction=descendant, domain=port-idents);
+let port-impl-ids = select l.impl_id as id, l.file as file from trait-pts as l join port-trait-pts as r on l.id = r.id;
+let port-service-impls = select l.id as id, l.file as file from port-impl-ids as l join service-files as r on l.file = r.file;
+
+let functions = select id from tree where kind = "fn";
+let fn-in-port-impl = axis(from=functions, relation="syntax-child", direction=nearest-ancestor, domain=port-service-impls);
+let impls-with-fns = select related as id from fn-in-port-impl;
+let port-impls-with-fns = select l.id as id, l.file as file from port-service-impls as l join impls-with-fns as r on l.id = r.id;
+
+let self-pts = select l.pt as id, l.impl as impl_id, l.file as file from impl-pts as l join impl-fors as r on l.impl = r.impl where l.ordinal > r.sep;
+let port-self-pts = select s.id as id, s.impl_id as impl_id, s.file as file from self-pts as s join port-impls-with-fns as p on s.impl_id = p.id;
+let self-pt-idents = axis(from=port-self-pts, relation="syntax-child", direction=descendant, domain=idents);
+let self-pt-rel = select p.impl_id as impl_id, p.file as file, r.related as ident_id from port-self-pts as p join self-pt-idents as r on p.id = r.id;
+let self-type-names = select r.impl_id as impl_id, r.file as file, i.text as type_name from self-pt-rel as r join idents as i on r.ident_id = i.id;
+
+let type-defs = select id, file from tree where kind = "struct" or kind = "enum";
+let type-def-names = select d.file as file, e.child as name_node from type-defs as d join "syntax-child" as e on d.id = e.parent where e.field = "name";
+let type-def-toks = select n.file as file, e.child as tok from type-def-names as n join "syntax-child" as e on n.name_node = e.parent;
+let local-types = select n.file as file, i.text as type_name from type-def-toks as n join idents as i on n.tok = i.id;
+
+let local-self-types = select s.impl_id as impl_id, s.file as file, s.type_name as type_name from self-type-names as s join local-types as l on s.file = l.file and s.type_name = l.type_name;
+let service-named-self-types = select impl_id, file, type_name from self-type-names where ends_with(type_name, "Service");
+let concrete-self-types = union(left=local-self-types, right=service-named-self-types);
+let checked-impls = select impl_id as id, file from concrete-self-types;
 
 let inst-idents = select id, file from idents where text = "instruments";
 let method-calls = select id, file from tree where kind = "method-call-expr";
@@ -67,9 +89,17 @@ let name-edges = select parent as call, child as name_ref from "syntax-child" wh
 let ref-tokens = select e.call as call, r.child as token from name-edges as e join "syntax-child" as r on e.name_ref = r.parent;
 let inst-method-names = select id from idents where glob_any(text, "{enter,enter_pull,span,measure,measure_component,measure_leaf,measure_leaf_with_counts,measure_pulls,measure_result,measure_with_counts,leave,outcome,now_ns}");
 let inst-call-names = select r.call as call from ref-tokens as r join inst-method-names as m on r.token = m.id;
-let active-inst = select l.file as file from inst-call-recv as l join inst-call-names as r on l.call = r.call;
-let instrumented-files = select l.file as file from port-service-files as l join active-inst as r on l.file = r.file;
-let uninstrumented = antijoin(left=port-service-files, right=instrumented-files, left-on=["file"], right-on=["file"]);
+let active-inst-calls = select l.call as id, l.file as file from inst-call-recv as l join inst-call-names as r on l.call = r.call;
+let inst-in-fn = axis(from=active-inst-calls, relation="syntax-child", direction=nearest-ancestor, domain=functions);
+let inst-fns = select related as id from inst-in-fn;
+let inst-in-impl = axis(from=inst-fns, relation="syntax-child", direction=nearest-ancestor, domain=port-service-impls);
+let direct-instrumented-impls = select related as id from inst-in-impl;
+
+let instrumented-types = select c.file as file, c.type_name as type_name from concrete-self-types as c join direct-instrumented-impls as d on c.impl_id = d.id;
+let session-instrumented-impls = select c.impl_id as id from concrete-self-types as c join instrumented-types as t on c.file = t.file and c.type_name = t.type_name;
+let instrumented-impls = union(left=direct-instrumented-impls, right=session-instrumented-impls);
+let uninstrumented-impls = antijoin(left=checked-impls, right=instrumented-impls, left-on=["id"], right-on=["id"]);
+let uninstrumented = select file from uninstrumented-impls;
 
 let raw-unused-inst = select id, file from idents where text = "_instruments";
 let unused-in-test = axis(from=raw-unused-inst, relation="syntax-child", direction=nearest-ancestor, domain=tests);
@@ -160,6 +190,58 @@ pub struct BService<I> { instruments: I }
 impl<I: Instruments> BServicePort for BService<I> {
     fn run(&mut self) {
         self.instruments.clone().measure_leaf("b".into(), || {});
+    }
+}
+'''
+
+[[scenarios]]
+id = "unrelated-impl-instruments-does-not-satisfy-port-impl"
+scenario = "Recording `.instruments` in an inherent helper impl does not satisfy an uninstrumented `*ServicePort` impl."
+given.files."src/walk/service.rs" = '''
+pub struct WalkService<I> { instruments: I }
+impl<I: Instruments> WalkService<I> {
+    fn helper(&self) {
+        self.instruments.measure("helper".into(), || {});
+    }
+}
+impl<I: Instruments> WalkServicePort for WalkService<I> {
+    fn walk(&mut self) {}
+}
+'''
+then.findings = [{ path = "src/walk/service.rs" }]
+
+[[scenarios]]
+id = "unrelated-service-in-same-file-rejected"
+scenario = "Instrumenting `GoodService` in `service.rs` does not excuse an uninstrumented `BadService` in the same file."
+given.files."src/walk/service.rs" = '''
+pub struct GoodService<I> { instruments: I }
+impl<I: Instruments> GoodServicePort for GoodService<I> {
+    fn run(&mut self) {
+        self.instruments.measure("good".into(), || {});
+    }
+}
+pub struct BadService;
+impl BadServicePort for BadService {
+    fn run(&mut self) {}
+}
+'''
+then.findings = [{ path = "src/walk/service.rs" }]
+
+[[scenarios]]
+id = "session-and-blanket-forwarder-pass"
+scenario = "A blanket `&S` forwarder and a factory `*ServicePort` whose session `*ServicePort` actively records through the owning service pass."
+given.files."src/walk/service.rs" = '''
+pub struct WalkService<I> { instruments: I }
+pub struct WalkSession<'a, S> { owner: &'a S }
+impl<S: WalkServicePort + ?Sized> WalkServicePort for &S {
+    fn open(&self) {}
+}
+impl<I: Instruments> WalkServicePort for WalkService<I> {
+    fn open(&self) {}
+}
+impl<I: Instruments> WalkSessionServicePort for WalkSession<'_, WalkService<I>> {
+    fn run(&mut self) {
+        self.owner.instruments.measure("walk".into(), || {});
     }
 }
 '''

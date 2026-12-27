@@ -27,10 +27,7 @@ use super::types::{
 };
 use instrumentation::Instruments;
 use rustc_hash::{FxHashMap, FxHashSet};
-use ryo_relations::description::types::{
-    KindVocabulary, MultiValuedFields, ProviderCapabilities, RawNameNormalization,
-    SyntaxPropertyMask,
-};
+use ryo_relations::description::types::{KindVocabulary, MultiValuedFields, ProviderCapabilities};
 use ryo_ryoql::pattern::interface::PatternServicePort;
 use ryo_ryoql::pattern::types::{
     CaptureName, ConstDefinition, ConstValue, EdgeKeySpec, ElementClass, MatchRule,
@@ -110,25 +107,6 @@ where
             let rule = self.parser.parse(source).map_err(PatternFault::Syntax)?;
             lower_parsed_rule_with_capabilities(&rule, vocabulary, node_count, capabilities)
         })
-    }
-
-    fn lower(
-        &self,
-        source: QueryView<'_>,
-        vocabulary: &KindVocabulary,
-        node_count: Count,
-    ) -> Result<MatchPlan, PatternFault> {
-        self.lower_with_capabilities(
-            source,
-            vocabulary,
-            node_count,
-            ProviderCapabilities {
-                supported_properties: SyntaxPropertyMask::ALL,
-                token_properties: SyntaxPropertyMask::ALL,
-                static_name_raw_bytes: RawNameNormalization::Normalized,
-                multi_valued_fields: MultiValuedFields::EMPTY,
-            },
-        )
     }
 
     fn explain(&self, plan: &MatchPlan) -> PlanProfile {
@@ -252,13 +230,15 @@ fn bind_clause(
 /// Bound structural clause together with its dense capture slot table and self-alias map.
 pub(crate) type BoundClauseSlots = (MatchClause, Vec<WordText>, BTreeMap<WordText, WordText>);
 
-/// Expand disjunctive patterns/`contains_self`, allocating optional extra slots before resolving.
+/// Expand disjunctive patterns/`contains_self` with explicit field-multiplicity metadata,
+/// allocating optional extra slots before resolving.
 pub(crate) fn bind_clause_with_slots(
     defs: RuleDefs<'_>,
     clause: &WrittenClause,
     extra_slots: &[WordText],
     vocabulary: &KindVocabulary,
     node_count: Count,
+    multi_valued_fields: MultiValuedFields,
 ) -> Result<Vec<BoundClauseSlots>, PatternFault> {
     bind_clause_with_slots_and_fields(
         defs,
@@ -266,7 +246,7 @@ pub(crate) fn bind_clause_with_slots(
         extra_slots,
         vocabulary,
         node_count,
-        MultiValuedFields::EMPTY,
+        multi_valued_fields,
     )
 }
 
@@ -406,166 +386,53 @@ fn bind_expanded_clause(
     ))
 }
 
-/// Seal the subquery in its parent's scope.
-fn resolve_edge<'a>(
-    scope: &mut Resolution<'a>,
-    parent: &mut StructuralMatch,
-    edge: &'a ExpandedEdge,
-) -> Result<StructuralEdge, PatternFault> {
-    let parent_element = parent.element;
-    let navigation = match &edge.axis {
-        ExpandedAxis::Field(name) => Navigation::Field(resolve_field(scope, name)?),
-        ExpandedAxis::Has => Navigation::Child,
-        ExpandedAxis::Contains => Navigation::Descendant,
-        ExpandedAxis::Parent => Navigation::Parent,
-        ExpandedAxis::Nearest => Navigation::Nearest,
-        ExpandedAxis::After => Navigation::After,
-        ExpandedAxis::Ancestor => Navigation::Ancestor,
-        ExpandedAxis::Before => Navigation::Before,
-        ExpandedAxis::Next => Navigation::Next,
-        ExpandedAxis::Leading => Navigation::Leading,
-        ExpandedAxis::Prior => Navigation::Prior,
-        ExpandedAxis::Prev => Navigation::Prev,
-        ExpandedAxis::Declaration => Navigation::Declaration,
-        ExpandedAxis::Shadowed => Navigation::Shadowed,
-    };
-    let seal = match edge.seal {
-        Quantifier::First => Seal::First,
-        Quantifier::Last => Seal::Last,
-        Quantifier::Exists => Seal::Exists,
-        Quantifier::Absent => Seal::Absent,
-        Quantifier::Count(value) => Seal::Count(count(value)?),
-        Quantifier::MoreThan(value) => Seal::MoreThan(count(value)?),
-    };
-    let through = match &edge.through {
-        PatternPath::Outside(stops) => {
-            EdgePath::Outside(resolve_kinds(scope, ElementClass::Node, stops)?)
-        }
-        PatternPath::Direct => EdgePath::Direct,
-        PatternPath::Through(name) => resolve_wrapper(scope, name)?,
-    };
-    let mut target = resolve_shape(scope, &edge.target)?;
-    if target.element == MatchElement::File
-        || (parent_element == MatchElement::Line
-            && (target.element != MatchElement::Line
-                || !matches!(navigation, Navigation::Prev | Navigation::Next)
-                || !matches!(through, EdgePath::Direct)
-                || target.line_spatial != LineSpatialFilter::Any))
-        || (parent_element != MatchElement::Line && target.element == MatchElement::Line)
-    {
-        return Err(PatternFault::Element);
-    }
-    if matches!(navigation, Navigation::Declaration | Navigation::Shadowed)
-        && (target.element != MatchElement::Node || !matches!(through, EdgePath::Direct))
-    {
-        return Err(PatternFault::Element);
-    }
-    if matches!(seal, Seal::Absent | Seal::Count(_) | Seal::MoreThan(_))
-        && let ControlFlow::Break(index) = first_capture(&target)
-    {
-        return Err(PatternFault::Binding(
-            scope
-                .names
-                .get(usize::from(index))
-                .ok_or(PatternFault::Element)?
-                .clone(),
-        ));
-    }
-    let key = match &edge.key {
-        EdgeKeySpec::Unkeyed => EdgeKey::Unkeyed,
-        EdgeKeySpec::By(prop_word) => {
-            if !matches!(navigation, Navigation::After | Navigation::Before) {
-                return Err(PatternFault::Element);
-            }
-            let BoundProperty(property) = BoundProperty::try_from(prop_word)?;
-            if KeyIndexability::from(property) != KeyIndexability::Indexable {
-                return Err(PatternFault::Element);
-            }
-            let owner = ensure_key_slot(scope, parent);
-            let sibling = ensure_key_slot(scope, &mut target);
-            EdgeKey::Equal {
-                sibling,
-                owner,
-                property,
-            }
-        }
-    };
-    Ok(StructuralEdge {
-        navigation,
-        through,
-        seal,
-        key,
-        target,
-    })
+/// Resolved edge metadata waiting for its target `StructuralMatch` to finish lowering.
+struct PendingEdgeMeta<'a> {
+    /// Resolved navigation axis.
+    navigation: Navigation,
+    /// Resolved quantifier seal.
+    seal: Seal,
+    /// Resolved wrapper or stop-kind path.
+    through: EdgePath,
+    /// Surface key specification.
+    key: &'a EdgeKeySpec,
+    /// Whether this edge scopes visibility (`Absent` / `Count` / `MoreThan`).
+    scoped: ScopedEdge,
+    /// Visibility undo-log mark captured before entering this edge's target.
+    visible_mark: usize,
 }
 
-/// Resolve a concrete expanded pattern and specialize operator tags.
-fn resolve_shape<'a>(
-    scope: &mut Resolution<'a>,
-    tree: &'a ExpandedPattern,
-) -> Result<StructuralMatch, PatternFault> {
-    let mut shape = lower_expanded(scope, tree)?;
-    if let Some(index) = scope
-        .vocabulary
-        .fields
-        .iter()
-        .position(|field| field.as_ref() == words::OP)
-    {
-        let Ok(code) = u16::try_from(index) else {
-            return Err(PatternFault::Element);
-        };
-        let op = Navigation::Field(code.into());
-        shape.edges.retain(|edge| {
-            if edge.navigation != op
-                || edge.through != EdgePath::Direct
-                || !matches!(edge.seal, Seal::Exists | Seal::First | Seal::Last)
-                || edge.target.element != MatchElement::Token
-                || edge.target.kinds.is_empty()
-            {
-                return true;
-            }
-            refine_tag(&mut shape.tests, &edge.target.kinds);
-            edge.target.capture != CaptureMode::Local
-                || !edge.target.tests.is_empty()
-                || !edge.target.edges.is_empty()
-        });
-    }
-    if shape
-        .tests
-        .iter()
-        .any(|test| matches!(test, StructuralTest::Tag(tags) if tags.is_empty()))
-    {
-        return Err(PatternFault::Element);
-    }
-    Ok(shape)
+/// Whether an edge rolls back binding visibility after resolving its target.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ScopedEdge {
+    /// Bindings inside this edge remain visible to subsequent sibling edges.
+    Unscoped,
+    /// Bindings inside this edge are rolled back on exit.
+    Scoped,
 }
 
-/// Insert one binding name into `visible` and record it in the undo trail if newly added.
-fn insert_visible_name<'a>(
-    visible: &mut FxHashSet<WordText>,
-    undo: &mut Vec<&'a WordText>,
-    name: &'a WordText,
-) {
-    if !visible.contains(name) {
-        visible.extend([name.clone()]);
-        undo.push(name);
-    }
+/// Active stack frame for iterative `resolve_shape` lowering (zero call-stack recursion).
+struct ResolveFrame<'a> {
+    /// Partially built `StructuralMatch` for this expanded pattern node.
+    shape: StructuralMatch,
+    /// Source expanded edges remaining to lower for `shape`.
+    edges: &'a [ExpandedEdge],
+    /// Index of the next edge in `edges` to lower.
+    next_edge: usize,
+    /// Pending resolved metadata for the child edge currently on top of the stack.
+    pending: PendingEdgeSlot<'a>,
 }
 
-/// Roll back names added to `visible` inside a scoped (`Absent`/`Count`/`MoreThan`) edge.
-fn rollback_visible(visible: &mut FxHashSet<WordText>, undo: &mut Vec<&WordText>, mark: usize) {
-    for name in undo.drain(mark..) {
-        drop(visible.take(name));
-    }
+/// Optional pending child edge waiting on the child frame immediately above.
+enum PendingEdgeSlot<'a> {
+    /// No child edge currently active.
+    Empty,
+    /// Child edge waiting for its lowered `StructuralMatch`.
+    Waiting(PendingEdgeMeta<'a>),
 }
 
-/// Construct a `PatternFault::Duplicate` error for a conflicting binding name.
-fn duplicate_binding_fault(name: &WordText) -> PatternFault {
-    PatternFault::Duplicate(name.clone())
-}
-
-/// Lower one concrete expanded node into a `StructuralMatch`.
-fn lower_expanded<'a>(
+/// Lower the header (kinds, spatial, bindings, and inline properties) of one `ExpandedPattern`.
+fn init_expanded_shape<'a>(
     scope: &mut Resolution<'a>,
     tree: &'a ExpandedPattern,
 ) -> Result<StructuralMatch, PatternFault> {
@@ -618,31 +485,270 @@ fn lower_expanded<'a>(
     for name in tree.binds.iter().chain(&tree.self_aliases) {
         insert_visible_name(&mut scope.visible, &mut scope.visible_undo, name);
     }
-    let token = matches!(shape.element, MatchElement::Token | MatchElement::Line);
-    for edge in &tree.edges {
-        if shape.element == MatchElement::Line
-            && !matches!(edge.axis, ExpandedAxis::Prev | ExpandedAxis::Next)
-        {
-            return Err(PatternFault::Element);
-        }
-        if token
-            && matches!(
-                edge.axis,
-                ExpandedAxis::Field(_) | ExpandedAxis::Has | ExpandedAxis::Contains
-            )
-        {
-            return Err(PatternFault::Element);
-        }
-        let scoped = matches!(
-            edge.seal,
-            Quantifier::Absent | Quantifier::Count(_) | Quantifier::MoreThan(_)
-        );
-        let visible_mark = scope.visible_undo.len();
-        let resolved = resolve_edge(scope, &mut shape, edge)?;
-        shape.edges.push(resolved);
-        if scoped {
-            rollback_visible(&mut scope.visible, &mut scope.visible_undo, visible_mark);
-        }
-    }
     Ok(shape)
+}
+
+/// Validate and resolve the header of one outgoing `ExpandedEdge` before lowering its target.
+fn prepare_edge_meta<'a>(
+    scope: &mut Resolution<'a>,
+    parent_element: MatchElement,
+    edge: &'a ExpandedEdge,
+) -> Result<PendingEdgeMeta<'a>, PatternFault> {
+    let token = matches!(parent_element, MatchElement::Token | MatchElement::Line);
+    if parent_element == MatchElement::Line
+        && !matches!(edge.axis, ExpandedAxis::Prev | ExpandedAxis::Next)
+    {
+        return Err(PatternFault::Element);
+    }
+    if token
+        && matches!(
+            edge.axis,
+            ExpandedAxis::Field(_) | ExpandedAxis::Has | ExpandedAxis::Contains
+        )
+    {
+        return Err(PatternFault::Element);
+    }
+    let navigation = match &edge.axis {
+        ExpandedAxis::Field(name) => Navigation::Field(resolve_field(scope, name)?),
+        ExpandedAxis::Has => Navigation::Child,
+        ExpandedAxis::Contains => Navigation::Descendant,
+        ExpandedAxis::Parent => Navigation::Parent,
+        ExpandedAxis::Nearest => Navigation::Nearest,
+        ExpandedAxis::After => Navigation::After,
+        ExpandedAxis::Ancestor => Navigation::Ancestor,
+        ExpandedAxis::Before => Navigation::Before,
+        ExpandedAxis::Next => Navigation::Next,
+        ExpandedAxis::Leading => Navigation::Leading,
+        ExpandedAxis::Prior => Navigation::Prior,
+        ExpandedAxis::Prev => Navigation::Prev,
+        ExpandedAxis::Declaration => Navigation::Declaration,
+        ExpandedAxis::Shadowed => Navigation::Shadowed,
+    };
+    let seal = match edge.seal {
+        Quantifier::First => Seal::First,
+        Quantifier::Last => Seal::Last,
+        Quantifier::Exists => Seal::Exists,
+        Quantifier::Absent => Seal::Absent,
+        Quantifier::Count(value) => Seal::Count(count(value)?),
+        Quantifier::MoreThan(value) => Seal::MoreThan(count(value)?),
+    };
+    let through = match &edge.through {
+        PatternPath::Outside(stops) => {
+            EdgePath::Outside(resolve_kinds(scope, ElementClass::Node, stops)?)
+        }
+        PatternPath::Direct => EdgePath::Direct,
+        PatternPath::Through(name) => resolve_wrapper(scope, name)?,
+    };
+    let scoped = if matches!(
+        edge.seal,
+        Quantifier::Absent | Quantifier::Count(_) | Quantifier::MoreThan(_)
+    ) {
+        ScopedEdge::Scoped
+    } else {
+        ScopedEdge::Unscoped
+    };
+    Ok(PendingEdgeMeta {
+        navigation,
+        seal,
+        through,
+        key: &edge.key,
+        scoped,
+        visible_mark: scope.visible_undo.len(),
+    })
+}
+
+/// Finalize one lowered `StructuralEdge` against its `parent` shape and `meta`.
+fn finish_resolved_edge(
+    scope: &mut Resolution<'_>,
+    parent: &mut StructuralMatch,
+    meta: PendingEdgeMeta<'_>,
+    mut target: StructuralMatch,
+) -> Result<StructuralEdge, PatternFault> {
+    let parent_element = parent.element;
+    if target.element == MatchElement::File
+        || (parent_element == MatchElement::Line
+            && (target.element != MatchElement::Line
+                || !matches!(meta.navigation, Navigation::Prev | Navigation::Next)
+                || !matches!(meta.through, EdgePath::Direct)
+                || target.line_spatial != LineSpatialFilter::Any))
+        || (parent_element != MatchElement::Line && target.element == MatchElement::Line)
+    {
+        return Err(PatternFault::Element);
+    }
+    if matches!(
+        meta.navigation,
+        Navigation::Declaration | Navigation::Shadowed
+    ) && (target.element != MatchElement::Node || !matches!(meta.through, EdgePath::Direct))
+    {
+        return Err(PatternFault::Element);
+    }
+    if matches!(meta.seal, Seal::Absent | Seal::Count(_) | Seal::MoreThan(_))
+        && let ControlFlow::Break(index) = first_capture(&target)
+    {
+        return Err(PatternFault::Binding(
+            scope
+                .names
+                .get(usize::from(index))
+                .ok_or(PatternFault::Element)?
+                .clone(),
+        ));
+    }
+    let key = match meta.key {
+        EdgeKeySpec::Unkeyed => EdgeKey::Unkeyed,
+        EdgeKeySpec::By(prop_word) => {
+            if !matches!(meta.navigation, Navigation::After | Navigation::Before) {
+                return Err(PatternFault::Element);
+            }
+            let BoundProperty(property) = BoundProperty::try_from(prop_word)?;
+            if KeyIndexability::from(property) != KeyIndexability::Indexable {
+                return Err(PatternFault::Element);
+            }
+            let owner = ensure_key_slot(scope, parent);
+            let sibling = ensure_key_slot(scope, &mut target);
+            EdgeKey::Equal {
+                sibling,
+                owner,
+                property,
+            }
+        }
+    };
+    if meta.scoped == ScopedEdge::Scoped {
+        rollback_visible(
+            &mut scope.visible,
+            &mut scope.visible_undo,
+            meta.visible_mark,
+        );
+    }
+    Ok(StructuralEdge {
+        navigation: meta.navigation,
+        through: meta.through,
+        seal: meta.seal,
+        key,
+        target,
+    })
+}
+
+/// Specialize `op` field token edges into operator tag tests on a finished `StructuralMatch`.
+fn specialize_op_tags(
+    scope: &Resolution<'_>,
+    shape: &mut StructuralMatch,
+) -> Result<(), PatternFault> {
+    if let Some(index) = scope
+        .vocabulary
+        .fields
+        .iter()
+        .position(|field| field.as_ref() == words::OP)
+    {
+        let Ok(code) = u16::try_from(index) else {
+            return Err(PatternFault::Element);
+        };
+        let op = Navigation::Field(code.into());
+        shape.edges.retain(|edge| {
+            if edge.navigation != op
+                || edge.through != EdgePath::Direct
+                || !matches!(edge.seal, Seal::Exists | Seal::First | Seal::Last)
+                || edge.target.element != MatchElement::Token
+                || edge.target.kinds.is_empty()
+            {
+                return true;
+            }
+            refine_tag(&mut shape.tests, &edge.target.kinds);
+            edge.target.capture != CaptureMode::Local
+                || !edge.target.tests.is_empty()
+                || !edge.target.edges.is_empty()
+        });
+    }
+    if shape
+        .tests
+        .iter()
+        .any(|test| matches!(test, StructuralTest::Tag(tags) if tags.is_empty()))
+    {
+        return Err(PatternFault::Element);
+    }
+    Ok(())
+}
+
+/// Next step returned when inspecting the top `ResolveFrame` in `resolve_shape`.
+enum NextResolveChild<'a> {
+    /// Descend into the next unvisited edge target.
+    Descend(&'a ExpandedPattern),
+    /// All edges of the top frame are lowered; pop and finalize it.
+    FinishFrame,
+}
+
+/// Resolve a concrete expanded pattern iteratively and specialize operator tags.
+fn resolve_shape<'a>(
+    scope: &mut Resolution<'a>,
+    tree: &'a ExpandedPattern,
+) -> Result<StructuralMatch, PatternFault> {
+    let root_shape = init_expanded_shape(scope, tree)?;
+    let mut stack = vec![ResolveFrame {
+        shape: root_shape,
+        edges: tree.edges.as_slice(),
+        next_edge: 0,
+        pending: PendingEdgeSlot::Empty,
+    }];
+    loop {
+        let next_child = {
+            let Some(frame) = stack.last_mut() else {
+                return Err(PatternFault::Element);
+            };
+            if let Some(edge) = frame.edges.get(frame.next_edge) {
+                frame.next_edge += 1;
+                let meta = prepare_edge_meta(scope, frame.shape.element, edge)?;
+                frame.pending = PendingEdgeSlot::Waiting(meta);
+                NextResolveChild::Descend(&edge.target)
+            } else {
+                NextResolveChild::FinishFrame
+            }
+        };
+        if let NextResolveChild::Descend(target_tree) = next_child {
+            let child_shape = init_expanded_shape(scope, target_tree)?;
+            stack.push(ResolveFrame {
+                shape: child_shape,
+                edges: target_tree.edges.as_slice(),
+                next_edge: 0,
+                pending: PendingEdgeSlot::Empty,
+            });
+            continue;
+        }
+        let Some(mut finished) = stack.pop() else {
+            return Err(PatternFault::Element);
+        };
+        specialize_op_tags(scope, &mut finished.shape)?;
+        let Some(parent) = stack.last_mut() else {
+            return Ok(finished.shape);
+        };
+        let PendingEdgeSlot::Waiting(meta) =
+            std::mem::replace(&mut parent.pending, PendingEdgeSlot::Empty)
+        else {
+            return Err(PatternFault::Element);
+        };
+        let resolved = finish_resolved_edge(scope, &mut parent.shape, meta, finished.shape)?;
+        parent.shape.edges.push(resolved);
+    }
+}
+
+/// Insert one binding name into `visible` and record it in the undo trail if newly added.
+fn insert_visible_name<'a>(
+    visible: &mut FxHashSet<WordText>,
+    undo: &mut Vec<&'a WordText>,
+    name: &'a WordText,
+) {
+    if !visible.contains(name) {
+        visible.extend([name.clone()]);
+        undo.push(name);
+    }
+}
+
+/// Roll back names added to `visible` inside a scoped (`Absent`/`Count`/`MoreThan`) edge.
+fn rollback_visible(visible: &mut FxHashSet<WordText>, undo: &mut Vec<&WordText>, mark: usize) {
+    for name in undo.drain(mark..) {
+        drop(visible.take(name));
+    }
+}
+
+/// Construct a `PatternFault::Duplicate` error for a conflicting binding name.
+fn duplicate_binding_fault(name: &WordText) -> PatternFault {
+    PatternFault::Duplicate(name.clone())
 }

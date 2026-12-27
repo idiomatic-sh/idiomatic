@@ -13,7 +13,8 @@ use ryo_plan::pattern_plan::types::{
     Navigation, Seal, StructuralFactValue, StructuralTest,
 };
 use ryo_relations::description::types::{
-    MultiValuedFields, ProviderCapabilities, RawNameNormalization, SyntaxPropertyMask,
+    MultiValuedFields, ProviderCapabilities, RawNameNormalization, StringDecodedSource,
+    SyntaxPropertyMask,
 };
 use ryo_ryoql::query_tokens::types::WordText;
 use ryo_table::table::types::Count;
@@ -338,6 +339,7 @@ fn deterministic_randomized_wide_and_deep_tree_fuzzer() -> Result<(), DirectTest
         supported_properties: SyntaxPropertyMask::ALL,
         token_properties: SyntaxPropertyMask::ALL,
         static_name_raw_bytes: RawNameNormalization::Normalized,
+        string_decoded_source: StringDecodedSource::LocalSpan,
         multi_valued_fields: MultiValuedFields::EMPTY.with(FieldCode(3_u16)),
     };
     let mut plans = Vec::new();

@@ -7,7 +7,10 @@ Binds parsed structural RyoQL rules against a language's closed `KindVocabulary`
 ```rust
 use instrumentation::Off;
 use ryo_plan::pattern_plan::interface::PatternPlanServicePort as _;
-use ryo_relations::description::types::{KindVocabulary, KindWord, LanguageName};
+use ryo_relations::description::types::{
+    KindVocabulary, KindWord, LanguageName, MultiValuedFields, ProviderCapabilities,
+    RawNameNormalization, StringDecodedSource, SyntaxPropertyMask,
+};
 use ryo_ryoql::pattern::types::PatternLibrary;
 
 let tokens = ryo_ryoql::query_tokens::factory::new(Off);
@@ -21,8 +24,20 @@ let vocabulary = KindVocabulary {
     fields: Vec::new(),
     fixed: Vec::new(),
 };
+let capabilities = ProviderCapabilities {
+    supported_properties: SyntaxPropertyMask::ALL,
+    token_properties: SyntaxPropertyMask::ALL,
+    static_name_raw_bytes: RawNameNormalization::Normalized,
+    string_decoded_source: StringDecodedSource::LocalSpan,
+    multi_valued_fields: MultiValuedFields::EMPTY,
+};
 let plan = planner
-    .lower("match n: item; emit n;".into(), &vocabulary, 1_usize.into())
+    .lower_with_capabilities(
+        "match n: item; emit n;".into(),
+        &vocabulary,
+        1_usize.into(),
+        capabilities,
+    )
     .expect("valid plan");
 assert_eq!(planner.explain(&plan).clauses, 1_usize.into());
 ```

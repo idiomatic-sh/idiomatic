@@ -7,7 +7,7 @@ Zero-copy file-walk operators for Ryo covering pre-parse file screening, fused `
 ```rust
 use instrumentation::Off;
 use ryo_language::walk::concepts::syntax_tree_provider::interface::{
-    MultiValuedFields, ProviderCapabilities, RawNameNormalization, SyntaxPropertyMask,
+    MultiValuedFields, ProviderCapabilities, RawNameNormalization, StringDecodedSource, SyntaxPropertyMask,
 };
 use ryo_operators::direct_match::concepts::compiler;
 use ryo_operators::direct_match::concepts::compiler::interface::CompilerServicePort as _;
@@ -17,6 +17,7 @@ let caps = ProviderCapabilities {
     supported_properties: SyntaxPropertyMask::ALL,
     token_properties: SyntaxPropertyMask::ALL,
     static_name_raw_bytes: RawNameNormalization::Normalized,
+    string_decoded_source: StringDecodedSource::LocalSpan,
     multi_valued_fields: MultiValuedFields::EMPTY,
 };
 let program = compiler.compile_with_capabilities(&[], caps, &[]).unwrap();

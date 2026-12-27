@@ -10,6 +10,7 @@ use super::super::types::{
 };
 use super::semantic::BindingTarget;
 use super::semantic_arena::{HeadIdx, SemanticArena};
+use compact_str::CompactString;
 use ruff_python_ast::{Expr, NodeKind as RuffNodeKind, Stmt};
 use ruff_python_semantic::{BindingFlags, BindingId, ScopeId, SemanticModelFlags};
 use ruff_text_size::TextRange;
@@ -42,6 +43,42 @@ pub(in super::super) enum SemanticAnchor {
     Absent,
     /// Resolved target AST node identity within its owning parsed tree.
     Found(SemanticTarget),
+}
+
+/// Internal invariant error raised when an arena lookup receives an out-of-bounds handle.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum ArenaHandleError {
+    /// `BindingId` did not index a live entry in `SemanticArena::bindings`.
+    InvalidBinding(BindingId),
+    /// `ScopeId` did not index a live entry in `SemanticArena::scopes`.
+    InvalidScope(ScopeId),
+}
+
+/// Typed index into `PySemantic::module_prefixes` sharing one module path across imported members.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(super) struct ModulePrefixId(pub(super) u32);
+
+/// Closed optional [`ModulePrefixId`] (zero bare `Option` in production structs).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(super) enum OptModulePrefix {
+    /// No shared module prefix attached.
+    None,
+    /// Shared module prefix index into `PySemantic::module_prefixes`.
+    Some(ModulePrefixId),
+}
+
+/// Compact `O(K + L)` representation of an interned import qualified-name prefix.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub(super) enum ImportPrefixEntry {
+    /// Whole module prefix (`import pkg.sub as ps` or `import pkg`): shares `module_prefixes[id]`.
+    Module(ModulePrefixId),
+    /// Member imported from a shared module (`from long_mod import member`): stores `long_mod` once.
+    FromMember {
+        /// Shared index into `PySemantic::module_prefixes`.
+        module: ModulePrefixId,
+        /// Imported member identifier without duplicating the module prefix.
+        member: CompactString,
+    },
 }
 
 /// Compact 4-byte arena index corresponding to `ruff_python_semantic::BindingId::index()`.
@@ -374,8 +411,6 @@ pub(crate) struct SemanticScratch {
     pub(super) invalidated_qual: Vec<Flag>,
     /// Reusable per-`(ScopeId, BindingId)` import-qualification invalidation set.
     pub(super) invalidated_scope_qual: FxHashSet<(ScopeId, BindingId)>,
-    /// Reusable import-prefix interner map.
-    pub(super) import_intern: FxHashMap<QualifiedText, u32>,
     /// Reusable finalize `BindingId -> BindingTarget` mapping.
     pub(super) targets: Vec<BindingTarget>,
     /// Reusable finalize chain scratch (reversed shadowed chain).
@@ -399,7 +434,6 @@ impl SemanticScratch {
             branch_aliases: Vec::new(),
             invalidated_qual: Vec::new(),
             invalidated_scope_qual: FxHashSet::with_hasher(FxBuildHasher),
-            import_intern: FxHashMap::with_hasher(FxBuildHasher),
             targets: Vec::new(),
             chain: Vec::new(),
             decl_bids: Vec::new(),
@@ -437,10 +471,6 @@ impl SemanticScratch {
         self.invalidated_scope_qual.clear();
         if self.invalidated_scope_qual.capacity() > SEMANTIC_AUX_SOFT_CAP {
             self.invalidated_scope_qual.shrink_to(SEMANTIC_AUX_SOFT_CAP);
-        }
-        self.import_intern.clear();
-        if self.import_intern.capacity() > SEMANTIC_AUX_SOFT_CAP {
-            self.import_intern.shrink_to(SEMANTIC_AUX_SOFT_CAP);
         }
         self.targets.clear();
         if self.targets.capacity() > SEMANTIC_BINDINGS_SOFT_CAP {
@@ -626,19 +656,22 @@ pub(super) fn compute_scope_depths(
 }
 
 /// Return the first non-proxy lexical binding in `scope`'s chain starting at `head_bid`.
-fn first_lexical_binding(arena: &SemanticArena<'_, '_>, head_bid: BindingId) -> OptBinding {
+fn first_lexical_binding(
+    arena: &SemanticArena<'_, '_>,
+    head_bid: BindingId,
+) -> Result<OptBinding, ArenaHandleError> {
     for bid in arena.shadowed_bindings(head_bid) {
         if !matches!(
-            arena.binding(bid).kind,
+            arena.binding(bid)?.kind,
             ArenaBindingKind::Deletion
                 | ArenaBindingKind::UnboundException(_)
                 | ArenaBindingKind::Global(_)
                 | ArenaBindingKind::Nonlocal(_)
         ) {
-            return OptBinding::Some(bid);
+            return Ok(OptBinding::Some(bid));
         }
     }
-    OptBinding::None
+    Ok(OptBinding::None)
 }
 
 /// Find the nearest enclosing-scope lexical binding shadowed by `name` in `scope_id`.
@@ -646,18 +679,18 @@ pub(super) fn find_shadowed_enclosing(
     arena: &SemanticArena<'_, '_>,
     scope_id: ScopeId,
     name: IdentSlice<'_>,
-) -> OptBinding {
+) -> Result<OptBinding, ArenaHandleError> {
     for anc_id in arena.ancestor_ids(scope_id).skip(1) {
-        if arena.scope_kind(anc_id) == ArenaScopeKind::Class {
+        if arena.scope_kind(anc_id)? == ArenaScopeKind::Class {
             continue;
         }
         if let OptBinding::Some(head_bid) = arena.scope_get(anc_id, name.0)
-            && let OptBinding::Some(found) = first_lexical_binding(arena, head_bid)
+            && let OptBinding::Some(found) = first_lexical_binding(arena, head_bid)?
         {
-            return OptBinding::Some(found);
+            return Ok(OptBinding::Some(found));
         }
     }
-    OptBinding::None
+    Ok(OptBinding::None)
 }
 
 /// Whether an `ArenaBindingKind` represents a concrete lexical declaration/write site.

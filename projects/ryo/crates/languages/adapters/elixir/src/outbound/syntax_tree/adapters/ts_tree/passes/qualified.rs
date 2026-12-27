@@ -334,13 +334,16 @@ pub(in super::super) fn collect_qualified_names(
     tables: &ExGrammarTables,
 ) -> FxHashMap<ExSpanKey, ExQualifiedText> {
     let root = tree.root_node();
-    let root_id = ExRootNodeId(root.id());
-    let mut env = AliasEnv::new();
-    let mut out = FxHashMap::with_hasher(FxBuildHasher);
-    walk_qualify(
-        root, root_id, source, source_len, tables, &mut env, &mut out,
-    );
-    out
+    let mut walker = QualifyWalker {
+        root_id: ExRootNodeId(root.id()),
+        source,
+        source_len,
+        tables,
+        env: AliasEnv::new(),
+        out: FxHashMap::with_hasher(FxBuildHasher),
+    };
+    walker.run(root);
+    walker.out
 }
 
 /// Resolve a `dot` node (`Mod.fun` or `:erlang.fun`) to its canonical qualified name, if static.
@@ -449,102 +452,148 @@ fn hoist_module_defs(
     }
 }
 
-/// Walk `node` in lexical order, resolving aliases and `Kernel` qualified names.
-fn walk_qualify(
-    node: TsNode<'_>,
+/// Iterative walker state for scope-aware Elixir qualified-name resolution.
+struct QualifyWalker<'ast, 'a> {
+    /// O(1) root node id for span clamping.
     root_id: ExRootNodeId,
-    source: ExSourceText<'_>,
+    /// Source text.
+    source: ExSourceText<'ast>,
+    /// Source byte length for span clamping.
     source_len: Offset,
-    tables: &ExGrammarTables,
-    env: &mut AliasEnv,
-    out: &mut FxHashMap<ExSpanKey, ExQualifiedText>,
-) {
-    let kind = node.kind();
-    let span = ExSpanKey::from(schemas::node_span(node, root_id, source_len));
+    /// Precomputed grammar tables.
+    tables: &'a ExGrammarTables,
+    /// Active lexical alias and local-shadowing environment.
+    env: AliasEnv,
+    /// Collected span -> qualified-name output map.
+    out: FxHashMap<ExSpanKey, ExQualifiedText>,
+}
 
-    if kind == "alias" {
-        let resolved = env.resolve_alias(schemas::node_text(node, source));
-        if !resolved.is_empty() {
-            drop(out.insert(span, ExQualifiedText(resolved.into_boxed_str())));
-        }
-        return;
-    }
+/// One pending work item for iterative Elixir qualified-name traversal.
+enum QualifyStep<'ast> {
+    /// Visit an AST node in lexical order.
+    Visit(TsNode<'ast>),
+    /// Pop the innermost lexical alias/local frame on scope exit.
+    PopFrame,
+    /// Pop the innermost enclosing module name on module exit.
+    PopModule,
+}
 
-    if kind == "dot" {
-        let resolved = resolve_dot(node, source, tables, env);
-        if !resolved.is_empty() {
-            drop(out.insert(span, ExQualifiedText(resolved.into_boxed_str())));
-        }
-        walk_dot_children(node, root_id, source, source_len, tables, env, out);
-        return;
-    }
-
-    if kind == "call" {
-        let target_id = tables.ts_field_id_for(Field::Target);
-        if let Some(target) = node.child_by_field_id(target_id) {
-            match target.kind() {
-                "dot" => {
-                    let resolved = resolve_dot(target, source, tables, env);
-                    if !resolved.is_empty() {
-                        drop(out.insert(span, ExQualifiedText(resolved.into_boxed_str())));
-                    }
-                }
-                "identifier" => {
-                    let callee = schemas::node_text(target, source);
-                    if callee == "alias" {
-                        apply_alias_call(node, source, tables, env);
-                    }
-                    if env.is_local(callee) == Flag::Lowered
-                        && KERNEL_EXPORTS.binary_search(&callee).is_ok()
-                    {
-                        let resolved = join_dot(KERNEL_MODULE, callee);
-                        drop(out.insert(span, ExQualifiedText(resolved.into_boxed_str())));
-                    }
-                    if matches!(callee, "defmodule" | "defprotocol" | "defimpl") {
-                        walk_module_call(node, root_id, source, source_len, tables, env, out);
-                        return;
-                    }
-                }
-                _ => {}
+impl<'ast> QualifyWalker<'ast, '_> {
+    /// Iteratively walk `root` in lexical order, resolving aliases and `Kernel` qualified names.
+    fn run(&mut self, root: TsNode<'ast>) {
+        let mut stack = vec![QualifyStep::Visit(root)];
+        while let Some(step) = stack.pop() {
+            match step {
+                QualifyStep::PopFrame => self.env.pop_frame(),
+                QualifyStep::PopModule => drop(self.env.module_stack.pop()),
+                QualifyStep::Visit(node) => self.step_qualify(node, &mut stack),
             }
         }
-        walk_children(node, root_id, source, source_len, tables, env, out);
-        return;
     }
 
-    if kind == "identifier" {
-        let name = schemas::node_text(node, source);
-        if env.is_local(name) == Flag::Lowered && KERNEL_EXPORTS.binary_search(&name).is_ok() {
-            let resolved = join_dot(KERNEL_MODULE, name);
-            drop(out.insert(span, ExQualifiedText(resolved.into_boxed_str())));
+    /// Process one AST node during qualified-name resolution and enqueue child work onto `stack`.
+    fn step_qualify(&mut self, node: TsNode<'ast>, stack: &mut Vec<QualifyStep<'ast>>) {
+        let kind = node.kind();
+        let span = ExSpanKey::from(schemas::node_span(node, self.root_id, self.source_len));
+
+        if kind == "alias" {
+            let resolved = self
+                .env
+                .resolve_alias(schemas::node_text(node, self.source));
+            if !resolved.is_empty() {
+                drop(
+                    self.out
+                        .insert(span, ExQualifiedText(resolved.into_boxed_str())),
+                );
+            }
+            return;
         }
-        return;
-    }
 
-    let scoped = matches!(
-        kind,
-        "do_block" | "stab_clause" | "else_block" | "rescue_block"
-    );
-    if scoped {
-        env.push_frame();
-    }
-    walk_children(node, root_id, source, source_len, tables, env, out);
-    if scoped {
-        env.pop_frame();
+        if kind == "dot" {
+            let resolved = resolve_dot(node, self.source, self.tables, &self.env);
+            if !resolved.is_empty() {
+                drop(
+                    self.out
+                        .insert(span, ExQualifiedText(resolved.into_boxed_str())),
+                );
+            }
+            push_dot_children(node, self.tables, stack);
+            return;
+        }
+
+        if kind == "call" {
+            let target_id = self.tables.ts_field_id_for(Field::Target);
+            if let Some(target) = node.child_by_field_id(target_id) {
+                match target.kind() {
+                    "dot" => {
+                        let resolved = resolve_dot(target, self.source, self.tables, &self.env);
+                        if !resolved.is_empty() {
+                            drop(
+                                self.out
+                                    .insert(span, ExQualifiedText(resolved.into_boxed_str())),
+                            );
+                        }
+                    }
+                    "identifier" => {
+                        let callee = schemas::node_text(target, self.source);
+                        if callee == "alias" {
+                            apply_alias_call(node, self.source, self.tables, &mut self.env);
+                        }
+                        if self.env.is_local(callee) == Flag::Lowered
+                            && KERNEL_EXPORTS.binary_search(&callee).is_ok()
+                        {
+                            let resolved = join_dot(KERNEL_MODULE, callee);
+                            drop(
+                                self.out
+                                    .insert(span, ExQualifiedText(resolved.into_boxed_str())),
+                            );
+                        }
+                        if matches!(callee, "defmodule" | "defprotocol" | "defimpl") {
+                            enter_module_call(node, self.source, self.tables, &mut self.env, stack);
+                            return;
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            push_ast_children(node, self.tables, stack);
+            return;
+        }
+
+        if kind == "identifier" {
+            let name = schemas::node_text(node, self.source);
+            if self.env.is_local(name) == Flag::Lowered
+                && KERNEL_EXPORTS.binary_search(&name).is_ok()
+            {
+                let resolved = join_dot(KERNEL_MODULE, name);
+                drop(
+                    self.out
+                        .insert(span, ExQualifiedText(resolved.into_boxed_str())),
+                );
+            }
+            return;
+        }
+
+        let scoped = matches!(
+            kind,
+            "do_block" | "stab_clause" | "else_block" | "rescue_block"
+        );
+        if scoped {
+            self.env.push_frame();
+            stack.push(QualifyStep::PopFrame);
+        }
+        push_ast_children(node, self.tables, stack);
     }
 }
 
-/// Walk a `defmodule` / `defprotocol` / `defimpl` call with module-name tracking and scoped aliases.
-fn walk_module_call(
-    node: TsNode<'_>,
-    root_id: ExRootNodeId,
-    source: ExSourceText<'_>,
-    source_len: Offset,
+/// Enter a `defmodule` / `defprotocol` / `defimpl` call with module-name tracking and scoped aliases.
+fn enter_module_call<'ast>(
+    node: TsNode<'ast>,
+    source: ExSourceText<'ast>,
     tables: &ExGrammarTables,
     env: &mut AliasEnv,
-    out: &mut FxHashMap<ExSpanKey, ExQualifiedText>,
+    stack: &mut Vec<QualifyStep<'ast>>,
 ) {
-    let mut mod_pushed = Flag::Lowered;
     if let NamedChildMatch::Found(args) = find_named_child(node, "arguments")
         && let Some(first) = args.named_child(0_u32)
         && first.kind() == "alias"
@@ -558,34 +607,28 @@ fn walk_module_call(
             ModuleName::Absent => name_clean,
         };
         env.module_stack.push(full.into_boxed_str());
-        mod_pushed = Flag::Raised;
+        stack.push(QualifyStep::PopModule);
     }
     env.push_frame();
+    stack.push(QualifyStep::PopFrame);
     let mut do_cur = node.walk();
     for child in node.named_children(&mut do_cur) {
         if child.kind() == "do_block" {
             hoist_module_defs(child, source, tables, env);
         }
     }
-    walk_children(node, root_id, source, source_len, tables, env, out);
-    env.pop_frame();
-    if mod_pushed == Flag::Raised {
-        drop(env.module_stack.pop());
-    }
+    push_ast_children(node, tables, stack);
 }
 
-/// Visit concrete AST children of a `dot` node, skipping its member-name `right` identifier.
-fn walk_dot_children(
-    node: TsNode<'_>,
-    root_id: ExRootNodeId,
-    source: ExSourceText<'_>,
-    source_len: Offset,
+/// Push concrete AST children of a `dot` node onto `stack` in reverse order, skipping `right` identifier.
+fn push_dot_children<'ast>(
+    node: TsNode<'ast>,
     tables: &ExGrammarTables,
-    env: &mut AliasEnv,
-    out: &mut FxHashMap<ExSpanKey, ExQualifiedText>,
+    stack: &mut Vec<QualifyStep<'ast>>,
 ) {
     let right_id = tables.ts_field_id_for(Field::Right);
     let dot_right = node.child_by_field_id(right_id);
+    let base = stack.len();
     let mut cursor = node.walk();
     if cursor.goto_first_child() {
         loop {
@@ -594,35 +637,38 @@ fn walk_dot_children(
                 && !(child.kind() == "identifier"
                     && dot_right.is_some_and(|right| right.id() == child.id()))
             {
-                walk_qualify(child, root_id, source, source_len, tables, env, out);
+                stack.push(QualifyStep::Visit(child));
             }
             if !cursor.goto_next_sibling() {
                 break;
             }
         }
     }
+    if let Some(pushed) = stack.get_mut(base..) {
+        pushed.reverse();
+    }
 }
 
-/// Visit all concrete AST children of `node`.
-fn walk_children(
-    node: TsNode<'_>,
-    root_id: ExRootNodeId,
-    source: ExSourceText<'_>,
-    source_len: Offset,
+/// Push all concrete AST children of `node` onto `stack` in reverse grammar order.
+fn push_ast_children<'ast>(
+    node: TsNode<'ast>,
     tables: &ExGrammarTables,
-    env: &mut AliasEnv,
-    out: &mut FxHashMap<ExSpanKey, ExQualifiedText>,
+    stack: &mut Vec<QualifyStep<'ast>>,
 ) {
+    let base = stack.len();
     let mut cursor = node.walk();
     if cursor.goto_first_child() {
         loop {
             let child = cursor.node();
             if tables.is_ast(child.kind_id()) == Flag::Raised {
-                walk_qualify(child, root_id, source, source_len, tables, env, out);
+                stack.push(QualifyStep::Visit(child));
             }
             if !cursor.goto_next_sibling() {
                 break;
             }
         }
+    }
+    if let Some(pushed) = stack.get_mut(base..) {
+        pushed.reverse();
     }
 }

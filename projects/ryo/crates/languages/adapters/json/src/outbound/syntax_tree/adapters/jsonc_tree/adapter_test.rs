@@ -1,16 +1,22 @@
 //! Contract and unit proofs for `SyntaxTreeJsoncTreeAdapter`.
 
 use crate::cases::{self, Case, CaseName, Expect, Word};
+use crate::domain::extras::types::Extra;
+use crate::domain::syntax::types::{self as syntax_types, Kind};
+use crate::domain::tokens::types::Token;
 use crate::fixtures::contract::QuietKit;
 use crate::outbound::syntax_tree::interface::SyntaxTreeOutboundPort;
 use ryo_language::author::types::ByteSlice;
 use ryo_language::connection::errors::WalkError;
 use ryo_language::walk::concepts::syntax_tree::interface::SyntaxTreeServicePort;
+use ryo_language::walk::concepts::syntax_tree::schema::{
+    FactBytesMatch, SyntaxToken, TokenSelection,
+};
 use ryo_language::walk::concepts::syntax_tree_provider::interface::SyntaxTreeSessionServicePort as _;
 use ryo_language::walk::concepts::tree_consumer::interface::{
     TreeConsumerServicePort, TreeWalkServicePort,
 };
-use ryo_language::{ByteSpan, NameText, SyntaxAcceptance};
+use ryo_language::{ByteSpan, Flag, NameText, SyntaxAcceptance, SyntaxProperty};
 
 #[derive(Default)]
 struct NoopConsumer {
@@ -151,9 +157,7 @@ impl TreeConsumerServicePort for InspectConsumer {
 
 impl<T: SyntaxTreeServicePort> TreeWalkServicePort for InspectWalk<'_, T> {
     fn run(&mut self) -> Result<(), WalkError> {
-        use ryo_language::SyntaxProperty;
         use ryo_language::walk::concepts::syntax_stream::schema::SyntaxValue;
-        use ryo_language::walk::concepts::syntax_tree::schema::FactBytesMatch;
 
         let mut stack = vec![self.1.root()];
         let mut kids = Vec::new();
@@ -266,4 +270,388 @@ fn flat_parser_decodes_escapes_surrogates_pointers_and_rejects_malformed() {
             String::from_utf8_lossy(ok)
         );
     }
+}
+
+fn open_with_storage<P, C>(
+    adapter: &P,
+    consumer: &mut C,
+    storage: &mut P::Storage,
+    file: &str,
+    source: &[u8],
+) -> Result<SyntaxAcceptance, WalkError>
+where
+    P: SyntaxTreeOutboundPort,
+    C: TreeConsumerServicePort,
+{
+    let mut session = P::Session::from((adapter, consumer, storage));
+    session.open_tree(NameText::from(file), ByteSlice::from(source))
+}
+
+#[test]
+fn strict_json_enforces_rfc_8259_whitespace_only() {
+    let adapter = super::factory::new(QuietKit);
+    for ok in [
+        "[ \t\r\n1]",
+        " \t\r\n{\"a\"\t:\r\n1}\n ",
+        "[\u{0020}\u{0009}\u{000A}\u{000D}true]",
+    ] {
+        assert_eq!(
+            open_outbound(
+                &adapter,
+                NameText::from("strict.json"),
+                ByteSlice::from(ok.as_bytes()),
+            ),
+            Ok(SyntaxAcceptance::Accepted),
+            "strict JSON must accept RFC 8259 whitespace: {ok:?}"
+        );
+    }
+
+    for bad in [
+        "[\x0b1]",
+        "[\x0c1]",
+        "[\u{00A0}1]",
+        "[\u{FEFF}1]",
+        "[\u{2000}1]",
+        "\x0b1",
+        "1\x0c",
+        "\u{00A0}1",
+        "1\u{00A0}",
+    ] {
+        assert_eq!(
+            open_outbound(
+                &adapter,
+                NameText::from("strict.json"),
+                ByteSlice::from(bad.as_bytes()),
+            ),
+            Err(WalkError::Rejected),
+            "strict JSON must reject non-RFC 8259 whitespace: {bad:?}"
+        );
+    }
+}
+
+#[derive(Default)]
+struct MaskConsumer {
+    ws: Option<Flag>,
+    colon: Option<Flag>,
+    comment: Option<Flag>,
+}
+
+struct MaskWalk<'a, T>(&'a mut MaskConsumer, &'a T);
+
+impl<'a, T> From<(&'a mut MaskConsumer, &'a T)> for MaskWalk<'a, T> {
+    fn from((consumer, tree): (&'a mut MaskConsumer, &'a T)) -> Self {
+        Self(consumer, tree)
+    }
+}
+
+impl TreeConsumerServicePort for MaskConsumer {
+    fn finish_unreported(&mut self) {}
+    fn syntax_diagnostic(&mut self, span: ByteSpan) {
+        let ByteSpan { .. } = span;
+    }
+    type Walk<'a, T: SyntaxTreeServicePort + 'a>
+        = MaskWalk<'a, T>
+    where
+        Self: 'a;
+}
+
+impl<T: SyntaxTreeServicePort> TreeWalkServicePort for MaskWalk<'_, T> {
+    fn run(&mut self) -> Result<(), WalkError> {
+        self.0.ws = Some(
+            self.1
+                .has_token_kind(syntax_types::kind_bits(Kind::Extra(Extra::Ws))),
+        );
+        self.0.colon = Some(
+            self.1
+                .has_token_kind(syntax_types::kind_bits(Kind::Token(Token::Colon))),
+        );
+        self.0.comment = Some(
+            self.1
+                .has_token_kind(syntax_types::kind_bits(Kind::Token(Token::LineComment))),
+        );
+        Ok(())
+    }
+}
+
+#[test]
+fn whitespace_token_mask_contract() {
+    let adapter = super::factory::new(QuietKit);
+    let mut storage = adapter.storage();
+    let cases = [
+        (
+            "compact.json",
+            "{\"a\":1}",
+            Flag::Lowered,
+            Flag::Raised,
+            Flag::Lowered,
+        ),
+        (
+            "internal.json",
+            "{\"a\": 1}",
+            Flag::Raised,
+            Flag::Raised,
+            Flag::Lowered,
+        ),
+        (
+            "leading.json",
+            " {\"a\":1}",
+            Flag::Raised,
+            Flag::Raised,
+            Flag::Lowered,
+        ),
+        (
+            "trailing.json",
+            "{\"a\":1}\n",
+            Flag::Raised,
+            Flag::Raised,
+            Flag::Lowered,
+        ),
+        (
+            "empty.jsonc",
+            "",
+            Flag::Lowered,
+            Flag::Lowered,
+            Flag::Lowered,
+        ),
+        (
+            "ws_only.jsonc",
+            "  \t\n",
+            Flag::Raised,
+            Flag::Lowered,
+            Flag::Lowered,
+        ),
+        (
+            "comment_only.jsonc",
+            "//note",
+            Flag::Lowered,
+            Flag::Lowered,
+            Flag::Raised,
+        ),
+        (
+            "comment_nl.jsonc",
+            "//note\n",
+            Flag::Raised,
+            Flag::Lowered,
+            Flag::Raised,
+        ),
+    ];
+
+    for (file, src, expect_ws, expect_colon, expect_comment) in cases {
+        let mut consumer = MaskConsumer::default();
+        let status = open_with_storage(&adapter, &mut consumer, &mut storage, file, src.as_bytes());
+        assert_eq!(status, Ok(SyntaxAcceptance::Accepted), "file={file}");
+        assert_eq!(consumer.ws, Some(expect_ws), "ws mask for {file}");
+        assert_eq!(consumer.colon, Some(expect_colon), "colon mask for {file}");
+        assert_eq!(
+            consumer.comment,
+            Some(expect_comment),
+            "comment mask for {file}"
+        );
+    }
+}
+
+#[test]
+fn file_tokens_and_span_tokens_scale_linearly_on_deep_nested_arrays() {
+    #[derive(Default)]
+    struct DeepTokenConsumer {
+        file_tokens: Vec<SyntaxToken>,
+        root_array_direct: Vec<SyntaxToken>,
+        inner_span_tokens: Vec<SyntaxToken>,
+    }
+
+    struct DeepTokenWalk<'a, T>(&'a mut DeepTokenConsumer, &'a T);
+
+    impl<'a, T> From<(&'a mut DeepTokenConsumer, &'a T)> for DeepTokenWalk<'a, T> {
+        fn from((consumer, tree): (&'a mut DeepTokenConsumer, &'a T)) -> Self {
+            Self(consumer, tree)
+        }
+    }
+
+    impl TreeConsumerServicePort for DeepTokenConsumer {
+        fn finish_unreported(&mut self) {}
+        fn syntax_diagnostic(&mut self, span: ByteSpan) {
+            let ByteSpan { .. } = span;
+        }
+        type Walk<'a, T: SyntaxTreeServicePort + 'a>
+            = DeepTokenWalk<'a, T>
+        where
+            Self: 'a;
+    }
+
+    impl<T: SyntaxTreeServicePort> TreeWalkServicePort for DeepTokenWalk<'_, T> {
+        fn run(&mut self) -> Result<(), WalkError> {
+            self.1
+                .file_tokens(TokenSelection::All, &mut self.0.file_tokens);
+            let mut kids = Vec::new();
+            self.1.children(self.1.root(), &mut kids);
+            let root_array = kids[0];
+            self.1.tokens(
+                root_array,
+                TokenSelection::All,
+                &mut self.0.root_array_direct,
+            );
+            kids.clear();
+            self.1.children(root_array, &mut kids);
+            let inner_array = kids[0];
+            let inner_span = self.1.node(inner_array).span;
+            self.1.span_tokens(
+                inner_array,
+                inner_span,
+                TokenSelection::All,
+                &mut self.0.inner_span_tokens,
+            );
+            Ok(())
+        }
+    }
+
+    let depth = 2_000_usize;
+    let mut src = String::with_capacity(depth * 2_usize + 1_usize);
+    for _ in 0_usize..depth {
+        src.push('[');
+    }
+    src.push('0');
+    for _ in 0_usize..depth {
+        src.push(']');
+    }
+
+    let adapter = super::factory::new(QuietKit);
+    let mut storage = adapter.storage();
+    let mut consumer = DeepTokenConsumer::default();
+    let status = open_with_storage(
+        &adapter,
+        &mut consumer,
+        &mut storage,
+        "deep.json",
+        src.as_bytes(),
+    );
+    assert_eq!(status, Ok(SyntaxAcceptance::Accepted));
+
+    let open_bracket = syntax_types::kind_bits(Kind::Token(Token::OpenBracket));
+    let close_bracket = syntax_types::kind_bits(Kind::Token(Token::CloseBracket));
+    let num_lit = syntax_types::kind_bits(Kind::Token(Token::NumberLit));
+
+    assert_eq!(consumer.file_tokens.len(), depth * 2_usize + 1_usize);
+    assert_eq!(consumer.file_tokens[0].kind, open_bracket);
+    assert_eq!(consumer.file_tokens[depth].kind, num_lit);
+    assert_eq!(consumer.file_tokens[depth * 2_usize].kind, close_bracket);
+    for pair in consumer.file_tokens.windows(2_usize) {
+        if let [prev, next] = pair {
+            assert!(
+                u32::from(prev.span.end) <= u32::from(next.span.start),
+                "file_tokens must be in strict ascending byte order"
+            );
+        }
+    }
+    assert_eq!(consumer.root_array_direct.len(), 2_usize);
+    assert_eq!(consumer.root_array_direct[0].kind, open_bracket);
+    assert_eq!(consumer.root_array_direct[1].kind, close_bracket);
+    assert_eq!(consumer.inner_span_tokens.len(), depth * 2_usize - 1_usize);
+}
+
+#[derive(Default)]
+struct ReentrantConsumer {
+    pairs: Vec<(String, String, String, String)>,
+}
+
+struct ReentrantWalk<'a, T>(&'a mut ReentrantConsumer, &'a T);
+
+impl<'a, T> From<(&'a mut ReentrantConsumer, &'a T)> for ReentrantWalk<'a, T> {
+    fn from((consumer, tree): (&'a mut ReentrantConsumer, &'a T)) -> Self {
+        Self(consumer, tree)
+    }
+}
+
+impl TreeConsumerServicePort for ReentrantConsumer {
+    fn finish_unreported(&mut self) {}
+    fn syntax_diagnostic(&mut self, span: ByteSpan) {
+        let ByteSpan { .. } = span;
+    }
+    type Walk<'a, T: SyntaxTreeServicePort + 'a>
+        = ReentrantWalk<'a, T>
+    where
+        Self: 'a;
+}
+
+impl<T: SyntaxTreeServicePort> TreeWalkServicePort for ReentrantWalk<'_, T> {
+    fn run(&mut self) -> Result<(), WalkError> {
+        let mut kids = Vec::new();
+        self.1.children(self.1.root(), &mut kids);
+        let obj = kids[0];
+        kids.clear();
+        self.1.children(obj, &mut kids);
+        let m0 = kids[0];
+        let m1 = kids[1];
+        let mut m0_kids = Vec::new();
+        let mut m1_kids = Vec::new();
+        self.1.children(m0, &mut m0_kids);
+        self.1.children(m1, &mut m1_kids);
+        let s0 = m0_kids[1];
+        let s1 = m1_kids[1];
+
+        let mut out = None;
+        let outer = self
+            .1
+            .with_fact_bytes(s0, SyntaxProperty::StringDecoded, |b0| {
+                let outer_str = str::from_utf8(b0).expect("utf8").to_owned();
+                let inner = self
+                    .1
+                    .with_fact_bytes(s1, SyntaxProperty::StringDecoded, |b1| {
+                        str::from_utf8(b1).expect("utf8").to_owned()
+                    })
+                    .expect("reentrant StringDecoded");
+                let FactBytesMatch::Found(inner_str) = inner else {
+                    panic!("expected inner StringDecoded");
+                };
+                let ptr_pair = self
+                    .1
+                    .with_fact_bytes(m0, SyntaxProperty::QualifiedName, |p0| {
+                        let p0_str = str::from_utf8(p0).expect("utf8").to_owned();
+                        let p1 = self
+                            .1
+                            .with_fact_bytes(m1, SyntaxProperty::QualifiedName, |p1| {
+                                str::from_utf8(p1).expect("utf8").to_owned()
+                            })
+                            .expect("reentrant QualifiedName");
+                        let FactBytesMatch::Found(p1_str) = p1 else {
+                            panic!("expected inner QualifiedName");
+                        };
+                        (p0_str, p1_str)
+                    })
+                    .expect("outer QualifiedName");
+                let FactBytesMatch::Found((p0_str, p1_str)) = ptr_pair else {
+                    panic!("expected outer QualifiedName");
+                };
+                out = Some((outer_str, inner_str, p0_str, p1_str));
+            })?;
+        assert!(matches!(outer, FactBytesMatch::Found(())));
+        if let Some(entry) = out {
+            self.0.pairs.push(entry);
+        }
+        Ok(())
+    }
+}
+
+#[test]
+fn with_fact_bytes_allows_reentrant_calls_on_escaped_strings_and_pointers() {
+    let adapter = super::factory::new(QuietKit);
+    let mut storage = adapter.storage();
+    let mut consumer = ReentrantConsumer::default();
+    let sample = br#"{"k/1": "hello\nworld", "k~2": "tab\there"}"#;
+    let status = open_with_storage(
+        &adapter,
+        &mut consumer,
+        &mut storage,
+        "reentrant.json",
+        sample.as_slice(),
+    );
+    assert_eq!(status, Ok(SyntaxAcceptance::Accepted));
+    assert_eq!(
+        consumer.pairs,
+        vec![(
+            "hello\nworld".to_owned(),
+            "tab\there".to_owned(),
+            "/k~11".to_owned(),
+            "/k~02".to_owned(),
+        )]
+    );
 }

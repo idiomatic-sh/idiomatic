@@ -1,6 +1,7 @@
 //! Individual `DispatchTrie` split-node builders (`Text`/`Op`, `FactZero`, `SemanticEdge`, `FactCmpSpan`).
 
 pub(super) mod field;
+pub(super) mod root;
 pub(super) mod structural;
 
 use super::super::constants::{

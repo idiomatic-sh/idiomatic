@@ -425,6 +425,29 @@ where
     assert_eq!(recorder.count("cfg_builds"), 1);
     assert_eq!(order_a.before, order_b.after);
 
+    let mut dup_c = MatrixConsumer::new(QueryOrder::SyntacticOnly);
+    assert_eq!(
+        open_session(
+            adapter,
+            &mut dup_c,
+            storage,
+            NameText::from("early_dup.ts"),
+            ByteSlice::from(b"let dup = 1; let dup = 2;".as_slice()),
+        ),
+        Err(WalkError::Rejected)
+    );
+    let mut with_c = MatrixConsumer::new(QueryOrder::SyntacticOnly);
+    assert_eq!(
+        open_session(
+            adapter,
+            &mut with_c,
+            storage,
+            NameText::from("strict_with.ts"),
+            ByteSlice::from(b"export const x = 1; with (x) {}".as_slice()),
+        ),
+        Err(WalkError::Rejected)
+    );
+
     let mut big = String::with_capacity(600_000);
     for idx in 0..20_000_usize {
         writeln!(big, "const big_{idx} = {idx};").expect("format big");

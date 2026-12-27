@@ -3,7 +3,7 @@
 use super::super::constants::UNRESOLVED_FI;
 use super::super::interface::MatcherServicePort;
 use super::super::types::{
-    Cand, JoinIdx, KeyNum, MatchFlow, NodeStep, RegIdx, SubLen, TimeStamp, VmRun,
+    Cand, CollectKeysBase, JoinIdx, KeyNum, MatchFlow, NodeStep, RegIdx, SubLen, TimeStamp, VmRun,
 };
 use super::{MatcherSessionService, checks, local, session_end_sub};
 use crate::direct_match::concepts::vm_ir::ops::VmOp;
@@ -79,6 +79,7 @@ where
     session_svc.state.snap_slots.clear();
     session_svc.state.snap_ends.clear();
     session_svc.state.key_stack.clear();
+    session_svc.state.collect_keys_base = CollectKeysBase::Inactive;
     session_svc.state.anc_save.clear();
     session_svc.state.anc_pool.clear();
 }

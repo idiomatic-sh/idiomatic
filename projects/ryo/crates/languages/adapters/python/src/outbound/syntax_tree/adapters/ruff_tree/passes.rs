@@ -16,6 +16,8 @@ pub(super) mod semantic_expr;
 pub(super) mod semantic_finalize;
 pub(super) mod semantic_qual;
 pub(super) mod semantic_targets;
+#[cfg(test)]
+mod semantic_test;
 pub(super) mod semantic_types;
 pub(super) mod semantic_visit;
 pub(super) mod symtable_check;

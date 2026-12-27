@@ -3,7 +3,7 @@
 mod query_facts;
 
 use super::passes::{
-    children, early_syntax, facts, flow, flow_reach, semantics_locate, single_child, tokens,
+    children, early_syntax, facts, flow, flow_reach_scan, semantics_locate, single_child, tokens,
     walk::OxcPreorderWalkService,
 };
 use super::schemas;
@@ -255,7 +255,7 @@ pub(super) struct OxcTreeReader<'ast, I, D> {
     /// Per-region lazy projected `FlowRegion` cache keyed by entry `NodeIdx`.
     flow_regions: RefCell<FxHashMap<NodeIdx, FlowRegion>>,
     /// Lazily computed pure-AST reachability map for `SyntaxProperty::FlowReachable`.
-    flow_reach: OnceCell<flow_reach::ReachabilityMap>,
+    flow_reach: OnceCell<flow_reach_scan::ReachabilityMap>,
     /// Per-node parsed regular-expression cache keyed by `(AstType, Address)`.
     regex_cache: RefCell<FxHashMap<NodeKey, CachedPattern>>,
     /// Memoized `ExpressionPure` verdicts keyed by arena address.

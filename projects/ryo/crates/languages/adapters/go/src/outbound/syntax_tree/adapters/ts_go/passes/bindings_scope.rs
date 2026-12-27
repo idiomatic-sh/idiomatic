@@ -723,9 +723,11 @@ fn push_struct_literal_elem<'tree>(
     if let TsChild::Present(key) = schemas::child_of(elem, tables.fields.key) {
         let bare_field_label = go_scope::kind_of(key, tables)
             == MappedNode::Known(Node::LiteralElement)
-            && key.named_child(0_u32).is_some_and(|inner| {
-                go_scope::kind_of(inner, tables) == MappedNode::Known(Node::Identifier)
-            });
+            && matches!(
+                go_scope::first_non_comment_named_child(key, tables),
+                TsChild::Present(inner)
+                    if go_scope::kind_of(inner, tables) == MappedNode::Known(Node::Identifier)
+            );
         if !bare_field_label {
             work.push(VisitAction::Visit(key));
         }

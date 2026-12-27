@@ -58,14 +58,16 @@ impl<I: Instruments> TrieDispatchServicePort for TrieDispatchService<I> {
         Self: 'a;
 
     fn reset_file(&mut self, clause_count: Count) {
-        self.state.node_gen = DedupGen(0);
-        if self.state.dispatched_gen.len() < clause_count.0 {
-            self.state
-                .dispatched_gen
-                .resize(clause_count.0, DedupGen(0));
-        }
-        self.state.dispatched_gen.fill(DedupGen(0));
-        self.state.gen_epoch = DedupGen(0);
+        let state = &mut self.state;
+        self.instruments
+            .measure_leaf(PointName::from(module_path!()), || {
+                state.node_gen = DedupGen(0);
+                if state.dispatched_gen.len() < clause_count.0 {
+                    state.dispatched_gen.resize(clause_count.0, DedupGen(0));
+                }
+                state.dispatched_gen.fill(DedupGen(0));
+                state.gen_epoch = DedupGen(0);
+            });
     }
 }
 

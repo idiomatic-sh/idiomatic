@@ -70,18 +70,93 @@ where
     node
 }
 
-/// Lower one `TableWithJoins` item (primary relation plus zero or more `JOIN`s).
-pub(super) fn lower_table_with_joins<Q>(ctx: &mut LowerCtx<'_>, twj: &TableWithJoins) -> SqlNode
+/// Closed optional `TableAlias` reference for nested join finalization.
+#[derive(Clone, Copy)]
+enum OptionalTableAlias<'a> {
+    /// Table alias is omitted.
+    Absent,
+    /// Table alias is present.
+    Present(&'a TableAlias),
+}
+
+/// Pending work item for iterative `TableWithJoins`, `TableFactor`, and `Join` lowering.
+enum FromStep<'a> {
+    /// Lower one `TableWithJoins` subtree and push its `SqlNode` onto `results`.
+    EnterTwj(&'a TableWithJoins),
+    /// Allocate `Node::TableWithJoins` from `1 + join_count` lowered children on `results`.
+    FinishTwj {
+        /// Number of `Join` children following the primary relation.
+        join_count: usize,
+    },
+    /// Lower one `TableFactor` with `role` and push its `SqlNode` onto `results`.
+    EnterFactor(&'a TableFactor, Role),
+    /// Finalize a `TableFactor::NestedJoin` by updating its role and attaching an optional alias.
+    FinishNestedJoin {
+        /// Structural role assigned to the nested `TableWithJoins` node.
+        role: Role,
+        /// Optional trailing table alias on the parenthesized join.
+        alias: OptionalTableAlias<'a>,
+    },
+    /// Lower one `Join` clause and push its `SqlNode` onto `results`.
+    EnterJoin(&'a Join),
+    /// Finalize a `Join` after its relation factor has been lowered onto `results`.
+    FinishJoin(&'a Join),
+}
+
+/// Lower one `TableWithJoins` item (primary relation plus zero or more `JOIN`s) iteratively.
+pub(super) fn lower_table_with_joins<Q>(ctx: &mut LowerCtx<'_>, root: &TableWithJoins) -> SqlNode
 where
     Q: QueryBridge,
 {
-    let rel_node = lower_table_factor::<Q>(ctx, &twj.relation, Role::Relation);
-    let mut span = ctx.node_span(rel_node);
-    let mut join_nodes = Vec::with_capacity(twj.joins.len());
-    for join in &twj.joins {
-        let join_node = lower_join::<Q>(ctx, join);
-        span = LowerCtx::union_spans(span, ctx.node_span(join_node));
-        join_nodes.push(join_node);
+    let mut stack = vec![FromStep::EnterTwj(root)];
+    let mut results: Vec<SqlNode> = Vec::new();
+    while let Some(step) = stack.pop() {
+        match step {
+            FromStep::EnterTwj(twj) => enter_twj(&mut stack, twj),
+            FromStep::FinishTwj { join_count } => finish_twj(ctx, &mut results, join_count),
+            FromStep::EnterFactor(factor, role) => {
+                enter_table_factor::<Q>(ctx, &mut stack, &mut results, factor, role);
+            }
+            FromStep::FinishNestedJoin { role, alias } => {
+                finish_nested_join(ctx, &mut results, role, alias);
+            }
+            FromStep::EnterJoin(join) => {
+                stack.push(FromStep::FinishJoin(join));
+                stack.push(FromStep::EnterFactor(&join.relation, Role::Relation));
+            }
+            FromStep::FinishJoin(join) => finish_join::<Q>(ctx, &mut results, join),
+        }
+    }
+    results.pop().unwrap_or(SqlNode(0_u32))
+}
+
+/// Schedule lowering of `twj`'s primary relation and all `JOIN`s onto `stack`.
+fn enter_twj<'a>(stack: &mut Vec<FromStep<'a>>, twj: &'a TableWithJoins) {
+    stack.push(FromStep::FinishTwj {
+        join_count: twj.joins.len(),
+    });
+    for join in twj.joins.iter().rev() {
+        stack.push(FromStep::EnterJoin(join));
+    }
+    stack.push(FromStep::EnterFactor(&twj.relation, Role::Relation));
+}
+
+/// Allocate `Node::TableWithJoins` from `1 + join_count` lowered child nodes on `results`.
+fn finish_twj(ctx: &mut LowerCtx<'_>, results: &mut Vec<SqlNode>, join_count: usize) {
+    let total = join_count.saturating_add(1_usize);
+    let base = results.len().saturating_sub(total);
+    let mut span = results.get(base).map_or(
+        ByteSpan {
+            start: ctx.bom,
+            end: ctx.bom,
+        },
+        |&rel| ctx.node_span(rel),
+    );
+    for &child in results
+        .get(base.saturating_add(1_usize)..)
+        .unwrap_or_default()
+    {
+        span = LowerCtx::union_spans(span, ctx.node_span(child));
     }
     let node = ctx.alloc_node(
         Node::TableWithJoins,
@@ -91,16 +166,21 @@ where
         DecodedRange::Absent,
         DecodedRange::Absent,
     );
-    ctx.attach_child(node, rel_node);
-    for join_node in join_nodes {
-        ctx.attach_child(node, join_node);
+    for &child in results.get(base..).unwrap_or_default() {
+        ctx.attach_child(node, child);
     }
-    node
+    results.truncate(base);
+    results.push(node);
 }
 
 /// Lower one `TableFactor` (`TableRef`, `DerivedTable`, or parenthesized join).
-fn lower_table_factor<Q>(ctx: &mut LowerCtx<'_>, factor: &TableFactor, role: Role) -> SqlNode
-where
+fn enter_table_factor<'a, Q>(
+    ctx: &mut LowerCtx<'_>,
+    stack: &mut Vec<FromStep<'a>>,
+    results: &mut Vec<SqlNode>,
+    factor: &'a TableFactor,
+    role: Role,
+) where
     Q: QueryBridge,
 {
     if let TableFactor::Table { name, alias, .. } = factor {
@@ -120,7 +200,7 @@ where
             ctx.set_span(node, span);
             ctx.attach_child(node, alias_node);
         }
-        node
+        results.push(node);
     } else if let TableFactor::Derived {
         subquery, alias, ..
     } = factor
@@ -142,32 +222,50 @@ where
             ctx.set_span(node, span);
             ctx.attach_child(node, alias_node);
         }
-        node
+        results.push(node);
     } else if let TableFactor::NestedJoin {
         table_with_joins,
         alias,
     } = factor
     {
-        let inner = lower_table_with_joins::<Q>(ctx, table_with_joins);
-        ctx.set_field(inner, role);
-        if let Some(tbl_alias) = alias.as_ref() {
-            let alias_node = lower_table_alias(ctx, tbl_alias);
-            let span = LowerCtx::union_spans(ctx.node_span(inner), ctx.node_span(alias_node));
-            ctx.set_span(inner, span);
-            ctx.attach_child(inner, alias_node);
-        }
-        inner
+        stack.push(FromStep::FinishNestedJoin {
+            role,
+            alias: alias
+                .as_ref()
+                .map_or(OptionalTableAlias::Absent, OptionalTableAlias::Present),
+        });
+        stack.push(FromStep::EnterTwj(table_with_joins));
     } else {
         let span = ctx.raw_span(factor.span());
-        ctx.alloc_node(
+        results.push(ctx.alloc_node(
             Node::TableRef,
             role,
             span,
             NodeOperator::Absent,
             DecodedRange::Absent,
             DecodedRange::Absent,
-        )
+        ));
     }
+}
+
+/// Finalize a lowered `TableFactor::NestedJoin` by setting its field role and optional alias.
+fn finish_nested_join(
+    ctx: &mut LowerCtx<'_>,
+    results: &mut Vec<SqlNode>,
+    role: Role,
+    alias: OptionalTableAlias<'_>,
+) {
+    let Some(inner) = results.pop() else {
+        return;
+    };
+    ctx.set_field(inner, role);
+    if let OptionalTableAlias::Present(tbl_alias) = alias {
+        let alias_node = lower_table_alias(ctx, tbl_alias);
+        let span = LowerCtx::union_spans(ctx.node_span(inner), ctx.node_span(alias_node));
+        ctx.set_span(inner, span);
+        ctx.attach_child(inner, alias_node);
+    }
+    results.push(inner);
 }
 
 /// Lower a `TableAlias` (`[AS] name [(cols)]`).
@@ -189,12 +287,14 @@ fn lower_table_alias(ctx: &mut LowerCtx<'_>, alias: &TableAlias) -> SqlNode {
     )
 }
 
-/// Lower one `JOIN` clause and its `ON` / `USING` constraint.
-fn lower_join<Q>(ctx: &mut LowerCtx<'_>, join: &Join) -> SqlNode
+/// Finalize one `JOIN` clause and its `ON` / `USING` constraint after its relation is lowered.
+fn finish_join<Q>(ctx: &mut LowerCtx<'_>, results: &mut Vec<SqlNode>, join: &Join)
 where
     Q: QueryBridge,
 {
-    let rel_node = lower_table_factor::<Q>(ctx, &join.relation, Role::Relation);
+    let Some(rel_node) = results.pop() else {
+        return;
+    };
     let rel_span = ctx.node_span(rel_node);
     let mut span = rel_span;
 
@@ -227,7 +327,7 @@ where
     if let NodeLink::Node(cnode) = constraint_node {
         ctx.attach_child(node, cnode);
     }
-    node
+    results.push(node);
 }
 
 /// Lower a `JoinConstraint` (`ON expr` or `USING (...)`).

@@ -25,7 +25,7 @@ use ryo_language::walk::concepts::syntax_tree::schema::{
     OperatorTag, SemanticEdge, SiblingEdges, SyntaxToken, TokenSelection, WalkDecision,
 };
 use ryo_language::walk::concepts::syntax_tree_provider::interface::{
-    ProviderCapabilities, RawNameNormalization, SyntaxTreeProviderServicePort,
+    ProviderCapabilities, RawNameNormalization, StringDecodedSource, SyntaxTreeProviderServicePort,
     SyntaxTreeSessionServicePort,
 };
 use ryo_language::walk::concepts::tree_consumer::interface::{
@@ -77,6 +77,16 @@ fn rel_schema(name: &str, cols: &[(&str, CompareCellType)]) -> RelationSchema {
     }
 }
 
+fn test_caps() -> ProviderCapabilities {
+    ProviderCapabilities {
+        supported_properties: SyntaxPropertyMask::ALL,
+        token_properties: SyntaxPropertyMask::ALL,
+        static_name_raw_bytes: RawNameNormalization::Normalized,
+        string_decoded_source: StringDecodedSource::LocalSpan,
+        multi_valued_fields: MultiValuedFields::EMPTY,
+    }
+}
+
 fn plan_compare(
     query: &str,
     schemas: &[RelationSchema],
@@ -87,7 +97,14 @@ fn plan_compare(
     let planner = plan_factory::new(parser, Off);
     let vocab = sample_vocab();
     planner
-        .plan_query(query.into(), &vocab, Count(4_usize), schemas, params)
+        .plan_query_with_capabilities(
+            query.into(),
+            &vocab,
+            Count(4_usize),
+            schemas,
+            params,
+            test_caps(),
+        )
         .expect("compare query plans cleanly")
         .compare_plan
 }
@@ -676,6 +693,7 @@ impl SyntaxTreeProviderServicePort for MiniProvider {
             supported_properties: SyntaxPropertyMask::ALL,
             token_properties: SyntaxPropertyMask::ALL,
             static_name_raw_bytes: RawNameNormalization::Normalized,
+            string_decoded_source: StringDecodedSource::LocalSpan,
             multi_valued_fields: MultiValuedFields::EMPTY,
         }
     }

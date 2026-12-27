@@ -145,7 +145,7 @@ match c: call {
         }
     }
 } where a1.field_index = 0 and a2.field_index = 1
-  and a1.static_name = "__class__" and a1.binding_state = "unbound"
+  and a1.static_name = "__class__" and a1.binding_state = "builtin"
   and a2.binding_id = p.binding_id and a2.binding_state = "unique-declaration";
 emit ca suppress comments("UP008") from "python/ruff/noqa-directives";
 
@@ -154,7 +154,7 @@ match c: call {
     contains outside(call) a1: name | attribute { parent ca: element "call-arguments" },
     nearest outside("class-def" | "list-comp" | "set-comp" | "dict-comp" | "generator-exp") fn: "function-def" | "async-function-def" | lambda {
         not exists contains outside("class-def") rn: name where rn.static_name = "super" and rn.binding_access = "read",
-        not exists contains outside("class-def") rn2: name where rn2.static_name = "__class__" and rn2.binding_access = "read" and rn2.binding_state = "unbound"
+        not exists contains outside("class-def") rn2: name where rn2.static_name = "__class__" and rn2.binding_access = "read" and rn2.binding_state = "builtin"
     }
 } where a1.field_index = 0;
 exclude ca;

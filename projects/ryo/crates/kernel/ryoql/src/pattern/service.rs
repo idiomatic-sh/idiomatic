@@ -1,4 +1,6 @@
-//! Recursive descent over the shared RyoQL token reader.
+//! Iterative structural grammar parser over the shared RyoQL token reader.
+
+mod shape;
 
 use super::concepts::clauses::schema::{ParsedConstValue, ParsedProjection, ParsedSuppression};
 use super::concepts::compare::schema::{ParsedCompareClause, ParsedExtractBody, ParsedParamDecl};
@@ -6,15 +8,13 @@ use super::concepts::expressions::schema::{ParsedComparison, ParsedOrGroup, Pars
 use super::constants::{self as words, Terminal};
 use super::interface::PatternServicePort;
 use super::schema::{
-    AXIS_KEYWORDS, AllowInlineFacts, BranchBoundary, BuiltClauseExtent, CLASS_KEYWORDS,
-    CaptureSeen, ClauseOnlyFacts, ClauseOutput, ClauseOutputSpec, ConsumedEnd, ConsumedMark,
-    DeclarationKind, InlineFactPolicy, OutputKeyword, PolicyDecision, Punctuation, TrimmedSpace,
-    emit_output_specs,
+    AllowInlineFacts, BranchBoundary, BuiltClauseExtent, CLASS_KEYWORDS, CaptureSeen,
+    ClauseOnlyFacts, ClauseOutput, ClauseOutputSpec, ConsumedEnd, ConsumedMark, DeclarationKind,
+    InlineFactPolicy, OutputKeyword, PolicyDecision, Punctuation, TrimmedSpace, emit_output_specs,
 };
 use super::types::{
-    CaptureName, ConstDefinition, EdgeKeySpec, ElementClass, MatchRule, NodeProperty,
-    ParamDefinition, PatternAxis, PatternDefinition, PatternEdge, PatternError, PatternHead,
-    PatternLibrary, PatternPath, Quantifier, QueryProgram, StepDefinition, WrapperStep,
+    CaptureName, ConstDefinition, MatchRule, NodeProperty, ParamDefinition, PatternDefinition,
+    PatternError, PatternLibrary, PatternPath, QueryProgram, StepDefinition, WrapperStep,
     WrittenClause, WrittenComparison, WrittenExtractClause, WrittenOrBranches, WrittenPattern,
     WrittenSpatialFilter, WrittenWrapperField,
 };
@@ -119,18 +119,6 @@ where
         }
     }
 
-    /// A nested shape, optionally prefixed by a capture and element class.
-    fn read_tree(&self, cursor: &mut QueryCursor<'_>) -> Result<WrittenPattern, ByteOffset> {
-        let mut conditions = Vec::new();
-        let mut or_groups = Vec::new();
-        let tree = self.read_shape(cursor, &mut conditions, &mut or_groups, AllowInlineFacts)?;
-        if conditions.is_empty() && or_groups.is_empty() {
-            Ok(tree)
-        } else {
-            Err(cursor.position)
-        }
-    }
-
     /// Peek past `|` to decide whether it begins a new disjunctive pattern branch or another kind.
     fn classify_bar_boundary(&self, cursor: &QueryCursor<'_>) -> BranchBoundary {
         let mut probe = *cursor;
@@ -170,25 +158,6 @@ where
             items.push(self.read_name(cursor)?);
         }
         Ok(items)
-    }
-
-    /// Read the body of a `{ edge1, edge2, ... }` block after `{` has been consumed.
-    fn read_edge_block(
-        &self,
-        cursor: &mut QueryCursor<'_>,
-    ) -> Result<Vec<PatternEdge>, ByteOffset> {
-        let mut edges = Vec::new();
-        if read_mark(cursor, Punctuation('}')).is_ok() {
-            return Ok(edges);
-        }
-        loop {
-            edges.push(self.read_edge(cursor)?);
-            if read_mark(cursor, Punctuation('}')).is_ok() {
-                break;
-            }
-            read_mark(cursor, Punctuation(','))?;
-        }
-        Ok(edges)
     }
 
     /// Read optional `outside(k1, ...)` or `inside(k1, ...)` spatial containment filter.
@@ -260,95 +229,6 @@ where
         Ok(())
     }
 
-    /// Match-level scalar comparisons may refer to any positive binding.
-    fn read_shape<P>(
-        &self,
-        cursor: &mut QueryCursor<'_>,
-        conditions: &mut Vec<WrittenComparison>,
-        or_groups: &mut Vec<WrittenOrBranches>,
-        policy: P,
-    ) -> Result<WrittenPattern, ByteOffset>
-    where
-        P: InlineFactPolicy,
-    {
-        let saved = *cursor;
-        let bind = if let Ok(name) = self.read_name(cursor)
-            && read_mark(cursor, Punctuation(':')).is_ok()
-        {
-            CaptureName::Named(name)
-        } else {
-            *cursor = saved;
-            CaptureName::Anonymous
-        };
-        let class = CLASS_KEYWORDS
-            .iter()
-            .find_map(|(kw, kind)| match self.consume_keyword(cursor, *kw) {
-                Ok(()) => Some(*kind),
-                Err(..) => None,
-            })
-            .unwrap_or_else(|| {
-                let consumed = self.consume_keyword(cursor, words::NODE);
-                debug_assert!(
-                    consumed.is_ok() || consumed.is_err(),
-                    "optional node keyword"
-                );
-                ElementClass::Node
-            });
-        let head = if matches!(class, ElementClass::File | ElementClass::Line) {
-            PatternHead::Kinds(Vec::new())
-        } else if read_mark(cursor, Punctuation('@')).is_ok() {
-            PatternHead::Reference(self.read_name(cursor)?)
-        } else {
-            let complement = self.consume_keyword(cursor, words::EXCEPT).is_ok();
-            let kinds = self.read_kind_list(cursor)?;
-            if complement {
-                PatternHead::Except(kinds)
-            } else {
-                PatternHead::Kinds(kinds)
-            }
-        };
-        let spatial = self.read_spatial_filter(cursor)?;
-        let mut edges = Vec::new();
-        let mut edge_alternatives = Vec::new();
-        if read_mark(cursor, Punctuation('{')).is_ok() {
-            edges = self.read_edge_block(cursor)?;
-            loop {
-                let alt_saved = *cursor;
-                if read_mark(cursor, Punctuation('|')).is_ok()
-                    && read_mark(cursor, Punctuation('{')).is_ok()
-                {
-                    edge_alternatives.push(self.read_edge_block(cursor)?);
-                } else {
-                    *cursor = alt_saved;
-                    break;
-                }
-            }
-        }
-        if self.consume_keyword(cursor, words::WITHIN).is_ok() {
-            self.consume_keyword(cursor, words::NEAREST)?;
-            edges.push(PatternEdge {
-                axis: PatternAxis::Nearest,
-                through: PatternPath::Direct,
-                seal: Quantifier::Exists,
-                key: EdgeKeySpec::Unkeyed,
-                target: self.read_tree(cursor)?,
-            });
-        }
-        let mut tree = WrittenPattern {
-            bind,
-            head,
-            class,
-            spatial,
-            edges,
-            edge_alternatives,
-            properties: Vec::new(),
-        };
-        if self.consume_keyword(cursor, words::WHERE).is_ok() {
-            self.read_where_clause(cursor, &mut tree, conditions, or_groups, policy)?;
-        }
-        Ok(tree)
-    }
-
     /// Read one or more names separated by `sep`.
     fn read_names(
         &self,
@@ -378,107 +258,6 @@ where
         } else {
             Ok(PatternPath::Direct)
         }
-    }
-
-    /// Read a correlated scope, including its reduction and optional wrapper path.
-    fn read_edge(&self, cursor: &mut QueryCursor<'_>) -> Result<PatternEdge, ByteOffset> {
-        let count = self.consume_keyword(cursor, words::COUNT);
-        let mut seal = if count.is_ok() {
-            read_mark(cursor, Punctuation('('))?;
-            Quantifier::Exists
-        } else if self.consume_keyword(cursor, words::NOT).is_ok() {
-            self.consume_keyword(cursor, words::EXISTS)?;
-            Quantifier::Absent
-        } else if self.consume_keyword(cursor, words::FIRST).is_ok() {
-            Quantifier::First
-        } else if self.consume_keyword(cursor, words::LAST).is_ok() {
-            Quantifier::Last
-        } else {
-            let consumed = self.consume_keyword(cursor, words::EXISTS);
-            debug_assert!(
-                consumed.is_ok() || consumed.is_err(),
-                "optional exists keyword"
-            );
-            Quantifier::Exists
-        };
-        let axis = AXIS_KEYWORDS.iter().find_map(|(kw, axis)| {
-            let mut probe = *cursor;
-            (self.consume_keyword(&mut probe, *kw).is_ok()
-                && !<&str>::from(read_space(&mut probe)).starts_with(':'))
-            .then(|| {
-                *cursor = probe;
-                axis.clone()
-            })
-        });
-        let mut field_contains = false;
-        let axis = if let Some(axis) = axis {
-            axis
-        } else {
-            let field = self.read_name(cursor)?;
-            read_mark(cursor, Punctuation(':'))?;
-            if self.consume_keyword(cursor, words::CONTAINS_SELF).is_ok() {
-                PatternAxis::FieldContainsSelf(field)
-            } else {
-                let mut cprobe = *cursor;
-                if self.consume_keyword(&mut cprobe, words::CONTAINS).is_ok()
-                    && !<&str>::from(read_space(&mut cprobe))
-                        .starts_with([',', '}', ';', '|', '{', ')'])
-                {
-                    *cursor = cprobe;
-                    field_contains = true;
-                }
-                PatternAxis::Field(field)
-            }
-        };
-        let through = self.read_edge_path(cursor)?;
-        let target = self.read_tree(cursor)?;
-        let key = if matches!(axis, PatternAxis::After | PatternAxis::Before)
-            && self.consume_keyword(cursor, words::BY).is_ok()
-        {
-            EdgeKeySpec::By(self.read_name(cursor)?)
-        } else {
-            EdgeKeySpec::Unkeyed
-        };
-        if count.is_ok() {
-            read_mark(cursor, Punctuation(')'))?;
-            seal = if read_mark(cursor, Punctuation('>')).is_ok() {
-                Quantifier::MoreThan(self.read_number(cursor)?)
-            } else {
-                read_mark(cursor, Punctuation('='))?;
-                Quantifier::Count(self.read_number(cursor)?)
-            };
-        }
-        if field_contains {
-            let wrapped = WrittenPattern {
-                bind: CaptureName::Anonymous,
-                head: PatternHead::Kinds(vec![WordText::from(words::WILDCARD.0.to_owned())]),
-                class: ElementClass::Node,
-                spatial: WrittenSpatialFilter::Any,
-                properties: Vec::new(),
-                edges: vec![PatternEdge {
-                    axis: PatternAxis::Contains,
-                    through,
-                    seal: Quantifier::Exists,
-                    key: EdgeKeySpec::Unkeyed,
-                    target,
-                }],
-                edge_alternatives: Vec::new(),
-            };
-            return Ok(PatternEdge {
-                axis,
-                through: PatternPath::Direct,
-                seal,
-                key,
-                target: wrapped,
-            });
-        }
-        Ok(PatternEdge {
-            axis,
-            through,
-            seal,
-            key,
-            target,
-        })
     }
 
     /// Read one branch of a `step` declaration (`[bind:] Kind.(field | _) [where bind.prop ...]`).

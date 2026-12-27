@@ -12,12 +12,24 @@ use std::collections::BTreeSet;
 /// Maximum inclusive line-span width expanded directly into `by_line` for O(1) lookup.
 const INLINE_LINE_RANGE_MAX: usize = 16;
 
+/// Code-list length above which `(dir_idx, code_name) -> code_idx` is hash-indexed for O(1) marking.
+pub(super) const INLINE_CODE_SCAN_MAX: usize = 4;
+
 /// Earliest winning directive index in `parsed` covering a finding.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum EarliestDir {
     /// No directive covers the finding.
     Absent,
     /// Smallest index in `parsed` covering the finding.
+    At(Count),
+}
+
+/// Direct O(1) lookup outcome for a named code slot inside `AuditedDirective::codes`.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum CodeSlotLookup {
+    /// Named rule code does not appear in that directive.
+    Absent,
+    /// Zero-based index of the code entry inside `AuditedDirective::codes`.
     At(Count),
 }
 
@@ -469,10 +481,11 @@ fn push_target_directive<'a>(
     target_slots.extend([(target, slot)]);
 }
 
-/// Insert one parsed directive into its blanket or rule-code target builders.
+/// Insert one parsed directive into its blanket or rule-code target builders and code-slot index.
 fn insert_directive<'a>(
     target_slots: &mut FxHashMap<DirectiveTarget<'a>, usize>,
     builders: &mut Vec<(DirectiveTarget<'a>, TargetIndexBuilder)>,
+    code_slots: &mut FxHashMap<(Count, DirectiveTarget<'a>), Count>,
     dir_idx: Count,
     dir: &AuditedDirective<'a>,
 ) {
@@ -486,9 +499,13 @@ fn insert_directive<'a>(
         );
         return;
     }
-    for code in &dir.codes {
+    let index_codes = dir.codes.len() > INLINE_CODE_SCAN_MAX;
+    for (code_idx, code) in dir.codes.iter().enumerate() {
         if code.duplicate == Flag::Raised {
             continue;
+        }
+        if index_codes {
+            code_slots.extend([((dir_idx, code.name), Count(code_idx))]);
         }
         push_target_directive(target_slots, builders, code.name, dir_idx, dir.scope);
     }
@@ -498,6 +515,8 @@ fn insert_directive<'a>(
 pub(super) struct AuditDirectiveIndex<'a> {
     /// Per-target (`DirectiveTarget(&[])` for blanket, rule name bytes for named) indices.
     targets: FxHashMap<DirectiveTarget<'a>, TargetDirectiveIndex>,
+    /// Direct O(1) lookup from `(dir_idx, code_name)` to the entry index in `parsed[dir_idx].codes`.
+    code_slots: FxHashMap<(Count, DirectiveTarget<'a>), Count>,
 }
 
 impl<'a> AuditDirectiveIndex<'a> {
@@ -505,8 +524,15 @@ impl<'a> AuditDirectiveIndex<'a> {
     pub(super) fn build(parsed: &[AuditedDirective<'a>]) -> Self {
         let mut target_slots: FxHashMap<DirectiveTarget<'a>, usize> = FxHashMap::default();
         let mut builders: Vec<(DirectiveTarget<'a>, TargetIndexBuilder)> = Vec::new();
+        let mut code_slots: FxHashMap<(Count, DirectiveTarget<'a>), Count> = FxHashMap::default();
         for (idx, dir) in parsed.iter().enumerate() {
-            insert_directive(&mut target_slots, &mut builders, Count(idx), dir);
+            insert_directive(
+                &mut target_slots,
+                &mut builders,
+                &mut code_slots,
+                Count(idx),
+                dir,
+            );
         }
         let mut targets: FxHashMap<DirectiveTarget<'a>, TargetDirectiveIndex> =
             FxHashMap::default();
@@ -514,7 +540,19 @@ impl<'a> AuditDirectiveIndex<'a> {
         for (target, builder) in builders {
             targets.extend([(target, builder.finish())]);
         }
-        Self { targets }
+        Self {
+            targets,
+            code_slots,
+        }
+    }
+
+    /// Look up the zero-based index of `code` inside `parsed[dir_idx].codes` in O(1).
+    #[inline]
+    pub(super) fn code_slot(&self, dir_idx: Count, code: DirectiveTarget<'_>) -> CodeSlotLookup {
+        match self.code_slots.get(&(dir_idx, code)).copied() {
+            Some(slot) => CodeSlotLookup::At(slot),
+            None => CodeSlotLookup::Absent,
+        }
     }
 
     /// Query a single target key against `(hit, hit_line, hit_logical)`.

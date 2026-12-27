@@ -137,150 +137,121 @@ where
 }
 
 /// Step into the wrapped child(ren) of `item.node` selected by `field`.
-fn eval_through_children<Owner, T>(
+/// Worklist step for iterative `through` wrapper unwrapping (zero call-stack recursion).
+enum ThroughWorkItem<Node> {
+    /// Push a wrapper node's ancestor frame right before visiting its children.
+    EnterAnc(AncestorFrame<Node>),
+    /// Visit one candidate node and enqueue matching `through` wrapper children.
+    Visit(ChildNodeItem<Node>),
+    /// Pop the ancestor frame pushed when entering a `through` wrapper node.
+    LeaveAnc,
+}
+
+/// Enqueue direct children of `item` along `field` onto `work` in reverse DFS order.
+fn push_through_field_children<Owner, T>(
     session_svc: &mut MatcherSessionService<'_, Owner, T>,
-    run: &mut VmRun<'_, '_, T::Node>,
     item: ChildNodeItem<T::Node>,
     field: WrapperField,
-    ctx: ThroughCtx<'_>,
-    sess: &mut AxisSession,
-) -> Result<AxisStep, WalkError>
-where
+    anc: AncScope,
+    work: &mut Vec<ThroughWorkItem<T::Node>>,
+) where
     Owner: MatcherServicePort,
     T: SyntaxTreeServicePort,
 {
-    let saved_anc = run.step.extra_ancestors.len();
-    if ctx.anc == AncScope::Track {
-        run.step.extra_ancestors.push(AncestorFrame {
-            node: item.node,
-            kind: item.facts.kind,
-        });
+    let start_len = work.len();
+    if anc == AncScope::Track {
+        work.push(ThroughWorkItem::LeaveAnc);
     }
-    let node_base = session_svc.state.nodes_buf.len();
-    let res = match field {
+    let after_leave = work.len();
+    match field {
         WrapperField::Field(field_code) => {
             match session_svc.tree.field_child(item.node, field_code) {
-                FieldChild::Absent => Ok(AxisStep::More),
+                FieldChild::Absent => {
+                    work.truncate(start_len);
+                }
                 FieldChild::Single(child) => {
                     let child_facts = session_svc.tree.node(child);
-                    eval_through(
-                        session_svc,
-                        run,
-                        ChildNodeItem {
-                            node: child,
-                            facts: child_facts,
-                        },
-                        ctx,
-                        sess,
-                    )
+                    work.push(ThroughWorkItem::Visit(ChildNodeItem {
+                        node: child,
+                        facts: child_facts,
+                    }));
                 }
                 FieldChild::Multiple => {
+                    let node_base = session_svc.state.nodes_buf.len();
                     session_svc.tree.field_children(
                         item.node,
                         field_code,
                         &mut session_svc.state.nodes_buf,
                     );
-                    let node_end = session_svc.state.nodes_buf.len();
-                    let mut step = Ok(AxisStep::More);
-                    for idx in node_base..node_end {
-                        let Some(&child) = session_svc.state.nodes_buf.get(idx) else {
-                            break;
-                        };
-                        let child_facts = session_svc.tree.node(child);
-                        step = eval_through(
-                            session_svc,
-                            run,
-                            ChildNodeItem {
+                    for idx in (node_base..session_svc.state.nodes_buf.len()).rev() {
+                        if let Some(&child) = session_svc.state.nodes_buf.get(idx) {
+                            let child_facts = session_svc.tree.node(child);
+                            work.push(ThroughWorkItem::Visit(ChildNodeItem {
                                 node: child,
                                 facts: child_facts,
-                            },
-                            ctx,
-                            sess,
-                        );
-                        if !matches!(step, Ok(AxisStep::More)) {
-                            break;
+                            }));
                         }
                     }
-                    step
+                    session_svc.state.nodes_buf.truncate(node_base);
+                    if work.len() == after_leave {
+                        work.truncate(start_len);
+                    }
                 }
             }
         }
         WrapperField::Any => {
+            let node_base = session_svc.state.nodes_buf.len();
             session_svc
                 .tree
                 .children(item.node, &mut session_svc.state.nodes_buf);
-            let node_end = session_svc.state.nodes_buf.len();
-            let mut step = Ok(AxisStep::More);
-            for idx in node_base..node_end {
-                let Some(&child) = session_svc.state.nodes_buf.get(idx) else {
-                    break;
-                };
-                let child_facts = session_svc.tree.node(child);
-                step = eval_through(
-                    session_svc,
-                    run,
-                    ChildNodeItem {
+            for idx in (node_base..session_svc.state.nodes_buf.len()).rev() {
+                if let Some(&child) = session_svc.state.nodes_buf.get(idx) {
+                    let child_facts = session_svc.tree.node(child);
+                    work.push(ThroughWorkItem::Visit(ChildNodeItem {
                         node: child,
                         facts: child_facts,
-                    },
-                    ctx,
-                    sess,
-                );
-                if !matches!(step, Ok(AxisStep::More)) {
-                    break;
+                    }));
                 }
             }
-            step
+            session_svc.state.nodes_buf.truncate(node_base);
+            if work.len() == after_leave {
+                work.truncate(start_len);
+            }
         }
-    };
-    session_svc.state.nodes_buf.truncate(node_base);
-    if ctx.anc == AncScope::Track {
-        run.step.extra_ancestors.truncate(saved_anc);
     }
-    res
+    if anc == AncScope::Track && work.len() > after_leave {
+        work.push(ThroughWorkItem::EnterAnc(AncestorFrame {
+            node: item.node,
+            kind: item.facts.kind,
+        }));
+    }
 }
 
-/// Yield `item` if its kind matches `ctx.kinds` and recursively unwrap matching `through` wrappers.
-fn eval_through<Owner, T>(
+/// Push matching `through` wrapper children of `item` onto `work`, tracking ancestor stack depth if needed.
+fn enqueue_through_wrappers<Owner, T>(
     session_svc: &mut MatcherSessionService<'_, Owner, T>,
     run: &mut VmRun<'_, '_, T::Node>,
     item: ChildNodeItem<T::Node>,
     ctx: ThroughCtx<'_>,
-    sess: &mut AxisSession,
-) -> Result<AxisStep, WalkError>
+    work: &mut Vec<ThroughWorkItem<T::Node>>,
+) -> Result<(), WalkError>
 where
     Owner: MatcherServicePort,
     T: SyntaxTreeServicePort,
 {
-    if local::kind_filter_matches(ctx.kinds, item.facts.kind) == Flag::Raised {
-        let res = session::step_cand(
-            session_svc,
-            run,
-            sess,
-            Cand::Node {
-                node: item.node,
-                facts: item.facts,
-                fi: ctx.field_idx,
-            },
-        )?;
-        if res != AxisStep::More {
-            return Ok(res);
-        }
-    }
     match ctx.through {
         CompiledChildThrough::Through(wrapper) if item.facts.kind == wrapper.kind => {
-            eval_through_children(
+            push_through_field_children(
                 session_svc,
-                run,
                 item,
                 WrapperField::Field(wrapper.field),
-                ctx,
-                sess,
-            )
+                ctx.anc,
+                work,
+            );
         }
-        CompiledChildThrough::Direct | CompiledChildThrough::Through(_) => Ok(AxisStep::More),
+        CompiledChildThrough::Direct | CompiledChildThrough::Through(_) => {}
         CompiledChildThrough::ThroughAny(branches) => {
-            for branch in branches {
+            for branch in branches.iter().rev() {
                 if branch.kind != item.facts.kind {
                     continue;
                 }
@@ -289,14 +260,72 @@ where
                 {
                     continue;
                 }
-                let res = eval_through_children(session_svc, run, item, branch.field, ctx, sess)?;
-                if res != AxisStep::More {
-                    return Ok(res);
-                }
+                push_through_field_children(session_svc, item, branch.field, ctx.anc, work);
             }
-            Ok(AxisStep::More)
         }
     }
+    Ok(())
+}
+
+/// Yield `root_item` if its kind matches `ctx.kinds` and iteratively unwrap matching `through` wrappers.
+fn eval_through<Owner, T>(
+    session_svc: &mut MatcherSessionService<'_, Owner, T>,
+    run: &mut VmRun<'_, '_, T::Node>,
+    root_item: ChildNodeItem<T::Node>,
+    ctx: ThroughCtx<'_>,
+    sess: &mut AxisSession,
+) -> Result<AxisStep, WalkError>
+where
+    Owner: MatcherServicePort,
+    T: SyntaxTreeServicePort,
+{
+    let saved_anc = run.step.extra_ancestors.len();
+    let mut work = vec![ThroughWorkItem::Visit(root_item)];
+    let mut outcome = Ok(AxisStep::More);
+    while let Some(step_item) = work.pop() {
+        match step_item {
+            ThroughWorkItem::EnterAnc(frame) => {
+                if ctx.anc == AncScope::Track {
+                    run.step.extra_ancestors.push(frame);
+                }
+            }
+            ThroughWorkItem::LeaveAnc => {
+                if ctx.anc == AncScope::Track {
+                    run.step
+                        .extra_ancestors
+                        .truncate(run.step.extra_ancestors.len().saturating_sub(1));
+                }
+            }
+            ThroughWorkItem::Visit(item) => {
+                if local::kind_filter_matches(ctx.kinds, item.facts.kind) == Flag::Raised {
+                    match session::step_cand(
+                        session_svc,
+                        run,
+                        sess,
+                        Cand::Node {
+                            node: item.node,
+                            facts: item.facts,
+                            fi: ctx.field_idx,
+                        },
+                    ) {
+                        Ok(AxisStep::More) => {}
+                        other => {
+                            outcome = other;
+                            break;
+                        }
+                    }
+                }
+                if let Err(err) = enqueue_through_wrappers(session_svc, run, item, ctx, &mut work) {
+                    outcome = Err(err);
+                    break;
+                }
+            }
+        }
+    }
+    if ctx.anc == AncScope::Track {
+        run.step.extra_ancestors.truncate(saved_anc);
+    }
+    outcome
 }
 
 /// Traverse mixed direct child AST nodes and tokens (`MatchElement::Element`).

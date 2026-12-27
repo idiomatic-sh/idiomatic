@@ -4,7 +4,7 @@ mod flow;
 
 pub use self::capabilities::{
     FieldMultiplicity, MultiValuedFields, PropertySupport, ProviderCapabilities,
-    RawNameNormalization, SyntaxPropertyMask,
+    RawNameNormalization, StringDecodedSource, SyntaxPropertyMask,
 };
 pub use self::flow::{FlowOperator, UnknownFlowOperator};
 use crate::terms::types::Vocabulary;

@@ -313,6 +313,7 @@ pub(super) fn run_parse_syntax_errors() -> Result<Value, Failure> {
             "strict_with.ts",
             b"function f(o) { with (o) {} }\n".as_slice(),
         ),
+        ("early_dup.ts", b"let dup = 1; let dup = 2;\n".as_slice()),
     ] {
         let mut consumer = DiagnosticConsumer::default();
         let res = open_outbound(

@@ -335,6 +335,19 @@ impl<I: Instruments> TokenRootsServicePort for TokenRootsService<I> {
         = TokenRootsReader<'a, Self, T>
     where
         Self: 'a;
+
+    fn reset_file(&mut self) {
+        let scratch_tokens = &mut self.scratch_tokens;
+        let flat_scratch = &mut self.flat_scratch;
+        self.instruments
+            .measure_leaf(PointName::from(module_path!()), || {
+                scratch_tokens.clear();
+                if scratch_tokens.capacity() > SCRATCH_TOKENS_RETAIN_CAP {
+                    scratch_tokens.shrink_to(SCRATCH_TOKENS_RETAIN_CAP);
+                }
+                flat_scratch.reset(0);
+            });
+    }
 }
 
 /// Per-file token-root reader borrowing the owning token-roots service and one live syntax tree.

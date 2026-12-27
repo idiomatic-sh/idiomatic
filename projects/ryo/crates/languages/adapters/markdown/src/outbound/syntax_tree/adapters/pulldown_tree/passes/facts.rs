@@ -7,7 +7,8 @@ use crate::domain::fields::types::Field;
 use ryo_language::walk::concepts::syntax_stream::schema::SyntaxValue;
 use ryo_language::walk::concepts::syntax_tree::schema::SyntaxToken;
 use ryo_language::walk::concepts::syntax_tree_provider::interface::{
-    MultiValuedFields, ProviderCapabilities, RawNameNormalization, SyntaxPropertyMask,
+    MultiValuedFields, ProviderCapabilities, RawNameNormalization, StringDecodedSource,
+    SyntaxPropertyMask,
 };
 use ryo_language::{FieldCode, Flag, Offset, SyntaxProperty};
 
@@ -33,6 +34,7 @@ pub(in super::super) fn capabilities() -> ProviderCapabilities {
         supported_properties,
         token_properties,
         static_name_raw_bytes: RawNameNormalization::Normalized,
+        string_decoded_source: StringDecodedSource::LocalSpan,
         multi_valued_fields,
     }
 }

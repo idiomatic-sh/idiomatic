@@ -57,7 +57,7 @@ pub(super) fn collect_slot_domains(
         let domain = classify_element_domain(cur.element, &cur.kinds, node_kinds);
         let slot_opt = match cur.capture {
             CaptureMode::Project => Some(Count(0)),
-            CaptureMode::Operand(slot) => Some(slot),
+            CaptureMode::Operand(slot) | CaptureMode::KeyOnly(slot) => Some(slot),
             CaptureMode::Local => None,
         };
         if let Some(slot) = slot_opt {
@@ -132,7 +132,7 @@ fn bound_slots(shape: &CompiledShape, out: &mut BTreeSet<Count>) {
     while let Some(cur) = stack.pop() {
         match cur.capture {
             CaptureMode::Project => out.extend([Count(0)]),
-            CaptureMode::Operand(slot) => out.extend([slot]),
+            CaptureMode::Operand(slot) | CaptureMode::KeyOnly(slot) => out.extend([slot]),
             CaptureMode::Local => {}
         }
         stack.extend(
@@ -154,7 +154,7 @@ pub(super) fn shape_has_exported_capture(
         let exported = match cur.capture {
             CaptureMode::Project => true,
             CaptureMode::Operand(slot) => !key_only.contains(&slot),
-            CaptureMode::Local => false,
+            CaptureMode::Local | CaptureMode::KeyOnly(_) => false,
         };
         if exported {
             return Flag::Raised;
@@ -288,8 +288,10 @@ fn enter_validate_frame<'a>(
 ) -> Result<ValidateFrame<'a>, DirectCompileError> {
     let slot = match shape.capture {
         CaptureMode::Project => Some(Count(0)),
-        CaptureMode::Operand(Count(0)) => return Err(DirectCompileError::InvalidCapture),
-        CaptureMode::Operand(operand) => Some(operand),
+        CaptureMode::Operand(Count(0)) | CaptureMode::KeyOnly(Count(0)) => {
+            return Err(DirectCompileError::InvalidCapture);
+        }
+        CaptureMode::Operand(operand) | CaptureMode::KeyOnly(operand) => Some(operand),
         CaptureMode::Local => None,
     };
     let has_exported_cap = match slot {

@@ -370,14 +370,36 @@ impl MaskAccumulator {
     }
 }
 
-/// Scan one parsed PEP 484 stringized annotation subtree in exact canonical emission order.
-fn scan_annotation_subtree(
-    idx: AnnotationIdx,
-    annotations: &StringAnnotations,
-    acc: &mut MaskAccumulator,
-) {
+/// Active frame for iterative nested PEP 484 annotation token-mask scanning.
+struct AnnScanFrame<'a> {
+    /// Tokens of the active parsed annotation sub-AST.
+    tokens: &'a [RuffToken],
+    /// Next token index to inspect in `tokens`.
+    tok_pos: usize,
+    /// Start byte offset of the annotation expression.
+    expr_start: u32,
+    /// End byte offset of the annotation expression.
+    expr_end: u32,
+    /// Current byte cursor inside `expr_start..expr_end`.
+    cur: u32,
+    /// Nested child annotations owned by this sub-AST.
+    child_anns: &'a [AnnotationIdx],
+    /// Next child annotation index to flush.
+    ann_pos: usize,
+}
+
+/// Closed outcome of building an [`AnnScanFrame`] (zero bare `Option`).
+enum ScanFrameBuild<'a> {
+    /// Annotation index was absent.
+    Absent,
+    /// Ready iterative frame for this annotation subtree.
+    Frame(AnnScanFrame<'a>),
+}
+
+/// Construct one [`AnnScanFrame`] for `idx`, if present in `annotations`.
+fn make_scan_frame(idx: AnnotationIdx, annotations: &StringAnnotations) -> ScanFrameBuild<'_> {
     let Some(entry) = annotations.entries.get(idx.0) else {
-        return;
+        return ScanFrameBuild::Absent;
     };
     let expr_range = entry.parsed.expr().range();
     let expr_start = expr_range.start().to_u32();
@@ -386,43 +408,78 @@ fn scan_annotation_subtree(
         .sub_children
         .get(idx.0)
         .map_or(&[][..], Vec::as_slice);
-    let mut ann_pos = 0_usize;
-    let mut cur = expr_start;
-    for tok in entry.parsed.tokens() {
-        let kind = tok.kind();
-        if kind == TokenKind::Comment {
+    ScanFrameBuild::Frame(AnnScanFrame {
+        tokens: entry.parsed.tokens(),
+        tok_pos: 0_usize,
+        expr_start,
+        expr_end,
+        cur: expr_start,
+        child_anns,
+        ann_pos: 0_usize,
+    })
+}
+
+/// Iteratively scan one parsed PEP 484 stringized annotation subtree in exact canonical emission order.
+fn scan_annotation_subtree(
+    root_idx: AnnotationIdx,
+    annotations: &StringAnnotations,
+    acc: &mut MaskAccumulator,
+) {
+    let ScanFrameBuild::Frame(first) = make_scan_frame(root_idx, annotations) else {
+        return;
+    };
+    let mut stack = vec![first];
+    while let Some(frame) = stack.last_mut() {
+        let Some(tok) = frame.tokens.get(frame.tok_pos) else {
+            if let Some(&ann_idx) = frame.child_anns.get(frame.ann_pos) {
+                frame.ann_pos += 1;
+                if let Some(entry) = annotations.entries.get(ann_idx.0) {
+                    let p_lo = u32::from(entry.parent_span.start);
+                    let p_hi = u32::from(entry.parent_span.end);
+                    if p_lo >= frame.expr_start
+                        && p_hi <= frame.expr_end
+                        && let ScanFrameBuild::Frame(child) = make_scan_frame(ann_idx, annotations)
+                    {
+                        stack.push(child);
+                    }
+                }
+                continue;
+            }
+            if frame.cur < frame.expr_end {
+                acc.record_ws();
+            }
+            let popped = stack.pop();
+            debug_assert!(popped.is_some(), "active annotation scan frame popped");
             continue;
-        }
+        };
+        let kind = tok.kind();
         let ts = tok.start().to_u32();
         let te = tok.end().to_u32();
-        if ts < expr_start || te > expr_end {
+        if kind == TokenKind::Comment || ts < frame.expr_start || te > frame.expr_end {
+            frame.tok_pos += 1;
             continue;
         }
-        flush_annotations_before(
-            child_anns,
-            &mut ann_pos,
-            ts,
-            expr_start,
-            expr_end,
-            annotations,
-            acc,
-        );
-        if cur < ts {
+        if let Some(&ann_idx) = frame.child_anns.get(frame.ann_pos)
+            && let Some(entry) = annotations.entries.get(ann_idx.0)
+            && u32::from(entry.parent_span.end) <= ts
+        {
+            frame.ann_pos += 1;
+            let p_lo = u32::from(entry.parent_span.start);
+            let p_hi = u32::from(entry.parent_span.end);
+            if p_lo >= frame.expr_start
+                && p_hi <= frame.expr_end
+                && let ScanFrameBuild::Frame(child) = make_scan_frame(ann_idx, annotations)
+            {
+                stack.push(child);
+            }
+            continue;
+        }
+        frame.tok_pos += 1;
+        if frame.cur < ts {
             acc.record_ws();
         }
         acc.record_token(kind);
-        cur = cur.max(te);
-    }
-    flush_annotations_remaining(
-        child_anns,
-        &mut ann_pos,
-        expr_start,
-        expr_end,
-        annotations,
-        acc,
-    );
-    if cur < expr_end {
-        acc.record_ws();
+        frame.cur = frame.cur.max(te);
     }
 }
 

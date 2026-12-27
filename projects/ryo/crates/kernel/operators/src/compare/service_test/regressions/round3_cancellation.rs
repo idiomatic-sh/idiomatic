@@ -51,7 +51,14 @@ fn round3_rejects_foreign_canceled_keys_at_plan_and_compile_time() {
         "compare a in rel_a, b in rel_b where a.val - a.val = b.val - b.val; emit a.file;",
     ] {
         assert_eq!(
-            planner.plan_query(query.into(), &vocab, Count(4_usize), &schemas, &empty),
+            planner.plan_query_with_capabilities(
+                query.into(),
+                &vocab,
+                Count(4_usize),
+                &schemas,
+                &empty,
+                super::super::test_caps(),
+            ),
             Err(ComparePlanError::UnboundedJoin),
             "planner rejects R3-P0-07 key: {query}"
         );

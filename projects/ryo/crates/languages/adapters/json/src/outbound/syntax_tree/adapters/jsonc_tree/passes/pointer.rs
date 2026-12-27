@@ -177,29 +177,19 @@ fn append_segment(
     }
 }
 
-/// Materialize the exact RFC 6901 JSON Pointer for `node` into reusable scratch and pass to `inspect`.
-#[inline]
-pub(in super::super) fn with_pointer<R>(
+/// Populate `local.output` with the RFC 6901 JSON Pointer for `node`.
+fn fill_pointer(
     nodes: &[FlatJsonNode],
     parents: &ParentTable,
     node: JsonNode,
     source: SourceText<'_>,
-    scratch: &RefCell<PointerScratch>,
-    inspect: impl FnOnce(&str) -> R,
-) -> PointerLookup<R> {
-    if nodes.get(schemas::u32_to_usize(node.0)).is_none() {
-        return PointerLookup::Absent;
-    }
-    if node.0 == 0_u32 {
-        return PointerLookup::Found(inspect(""));
-    }
-
-    let mut guard = scratch.borrow_mut();
+    local: &mut PointerScratch,
+) -> PointerLookup<()> {
     let PointerScratch {
         segments,
         key_buf,
         output,
-    } = &mut *guard;
+    } = local;
     segments.clear();
     output.clear();
 
@@ -231,19 +221,54 @@ pub(in super::super) fn with_pointer<R>(
     for &seg in segments.iter().rev() {
         append_segment(seg, nodes, source, key_buf, output);
     }
+    PointerLookup::Found(())
+}
 
-    let result = inspect(output.as_str());
-    if output.capacity() > SCRATCH_RETAIN_BYTES {
-        output.clear();
-        output.shrink_to(SCRATCH_RETAIN_BYTES);
+/// Cap reusable pointer scratch allocations and restore into `scratch` if larger than current slot.
+fn restore_pointer_scratch(mut local: PointerScratch, scratch: &RefCell<PointerScratch>) {
+    if local.output.capacity() > SCRATCH_RETAIN_BYTES {
+        local.output.clear();
+        local.output.shrink_to(SCRATCH_RETAIN_BYTES);
     }
-    if key_buf.capacity() > SCRATCH_RETAIN_BYTES {
-        key_buf.clear();
-        key_buf.shrink_to(SCRATCH_RETAIN_BYTES);
+    if local.key_buf.capacity() > SCRATCH_RETAIN_BYTES {
+        local.key_buf.clear();
+        local.key_buf.shrink_to(SCRATCH_RETAIN_BYTES);
     }
-    if segments.capacity() > SCRATCH_RETAIN_SEGMENTS {
-        segments.clear();
-        segments.shrink_to(SCRATCH_RETAIN_SEGMENTS);
+    if local.segments.capacity() > SCRATCH_RETAIN_SEGMENTS {
+        local.segments.clear();
+        local.segments.shrink_to(SCRATCH_RETAIN_SEGMENTS);
     }
-    PointerLookup::Found(result)
+    let mut slot = scratch.borrow_mut();
+    if local.output.capacity() >= slot.output.capacity() {
+        *slot = local;
+    }
+}
+
+/// Materialize the exact RFC 6901 JSON Pointer for `node` into reusable scratch without holding a `RefCell` borrow across `inspect`.
+#[inline]
+pub(in super::super) fn with_pointer<R>(
+    nodes: &[FlatJsonNode],
+    parents: &ParentTable,
+    node: JsonNode,
+    source: SourceText<'_>,
+    scratch: &RefCell<PointerScratch>,
+    inspect: impl FnOnce(&str) -> R,
+) -> PointerLookup<R> {
+    if nodes.get(schemas::u32_to_usize(node.0)).is_none() {
+        return PointerLookup::Absent;
+    }
+    if node.0 == 0_u32 {
+        return PointerLookup::Found(inspect(""));
+    }
+
+    let mut local = {
+        let mut slot = scratch.borrow_mut();
+        core::mem::replace(&mut *slot, PointerScratch::empty())
+    };
+    let outcome = match fill_pointer(nodes, parents, node, source, &mut local) {
+        PointerLookup::Found(()) => PointerLookup::Found(inspect(local.output.as_str())),
+        PointerLookup::Absent => PointerLookup::Absent,
+    };
+    restore_pointer_scratch(local, scratch);
+    outcome
 }

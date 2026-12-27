@@ -191,26 +191,29 @@ where
         or_groups: &[CompiledOrGroup],
         file: FileContext<'_>,
     ) -> Flag {
-        let ctx = EvalCtx::<()> {
-            bindings: &[],
-            source: SourceBytes(&[]),
-            file,
-            line_starts: &[],
-            facts: &[],
-            ops: &[],
-            anc_kinds: &[],
-            child_counts: &[],
-            window: Err(EvalReject::Undefined),
-        };
-        if file_branch_holds(guards, &ctx) == Flag::Lowered {
-            return Flag::Lowered;
-        }
-        for group in or_groups {
-            if file_or_group_holds(group, &ctx) == Flag::Lowered {
-                return Flag::Lowered;
-            }
-        }
-        Flag::Raised
+        self.instruments
+            .measure_leaf(PointName::from(module_path!()), || {
+                let ctx = EvalCtx::<()> {
+                    bindings: &[],
+                    source: SourceBytes(&[]),
+                    file,
+                    line_starts: &[],
+                    facts: &[],
+                    ops: &[],
+                    anc_kinds: &[],
+                    child_counts: &[],
+                    window: Err(EvalReject::Undefined),
+                };
+                if file_branch_holds(guards, &ctx) == Flag::Lowered {
+                    return Flag::Lowered;
+                }
+                for group in or_groups {
+                    if file_or_group_holds(group, &ctx) == Flag::Lowered {
+                        return Flag::Lowered;
+                    }
+                }
+                Flag::Raised
+            })
     }
 }
 

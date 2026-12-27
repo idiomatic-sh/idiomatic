@@ -5,6 +5,7 @@ use super::super::schemas;
 use super::super::types::{
     BashNode, BindingCategory, GrammarTables, RootNodeId, ScopeAction, SourceText,
 };
+use super::bindings_cursor;
 use crate::domain::labels::types::Field;
 use core::num::NonZeroU16;
 use rustc_hash::{FxBuildHasher, FxHashSet};
@@ -13,8 +14,8 @@ use ryo_language::walk::concepts::lexical_scope::schema::{
 };
 use ryo_language::walk::concepts::syntax_stream::schema::BindingAccess;
 use ryo_language::walk::concepts::syntax_tree::schema::SiblingEdges;
-use ryo_language::{ByteSpan, FieldCode, Flag, Offset};
-use tree_sitter::{Node as TsNode, Tree, TreeCursor};
+use ryo_language::{ByteSpan, Flag, Offset};
+use tree_sitter::{Node as TsNode, Tree};
 
 /// Lexical namespace for Bash variables.
 pub(in super::super) const NAMESPACE_VAR: NamespaceId = NamespaceId(0);
@@ -75,46 +76,8 @@ pub(in super::super) fn collect_binding_actions<'ast>(
         actions: Vec::new(),
     };
     builder.hoist_functions(root);
-    builder.visit_children(root);
+    builder.run_visit(root);
     builder.actions
-}
-
-/// Step result while descending a `TreeCursor` from `root` to `target`.
-enum DescendStep {
-    /// Moved to an ancestor child containing `target`.
-    Descended,
-    /// Reached `target` itself; stop before pushing `target`.
-    ReachedTarget,
-    /// Could not descend further.
-    Done,
-}
-
-/// Descend `cursor` one level toward `target` using byte-indexed child lookup.
-fn descend_to_target(cursor: &mut TreeCursor<'_>, target: TsNode<'_>) -> DescendStep {
-    let target_start = target.start_byte();
-    let target_end = target.end_byte();
-    let target_id = target.id();
-    if cursor.goto_first_child_for_byte(target_start).is_none() {
-        return DescendStep::Done;
-    }
-    loop {
-        let child = cursor.node();
-        if child.id() == target_id {
-            return DescendStep::ReachedTarget;
-        }
-        let contains = if target_start < target_end {
-            child.start_byte() <= target_start && child.end_byte() >= target_end
-        } else {
-            (child.start_byte() < target_start && child.end_byte() > target_start)
-                || (child.start_byte() == target_start && child.end_byte() >= target_start)
-        };
-        if contains {
-            return DescendStep::Descended;
-        }
-        if child.start_byte() > target_start || !cursor.goto_next_sibling() {
-            return DescendStep::Done;
-        }
-    }
 }
 
 /// Append canonical AST ancestors of `target` in root-to-parent order into `ancestors`.
@@ -124,65 +87,7 @@ pub(in super::super) fn push_ancestors<'ast>(
     tables: &GrammarTables,
     ancestors: &mut Vec<BashNode<'ast>>,
 ) {
-    if root.id() == target.id() {
-        return;
-    }
-    let root_id = root.id();
-    let mut cursor = root.walk();
-    loop {
-        let current = cursor.node();
-        if schemas::is_ast(tables, current.kind_id()) == Flag::Raised {
-            let field_code = cursor.field_id().map_or(FieldCode::NO_FIELD, |raw_id| {
-                schemas::field_code(tables, raw_id.get())
-            });
-            let edges = if current.id() == root_id {
-                SiblingEdges::Neither
-            } else {
-                SiblingEdges::Both
-            };
-            ancestors.push(BashNode {
-                raw: current,
-                field_code,
-                edges,
-            });
-        }
-        match descend_to_target(&mut cursor, target) {
-            DescendStep::Descended => {}
-            DescendStep::ReachedTarget | DescendStep::Done => break,
-        }
-    }
-}
-
-/// Whether `node` has a named child sharing its exact byte span.
-fn has_same_span_child(node: TsNode<'_>) -> Flag {
-    let start = node.start_byte();
-    let end = node.end_byte();
-    let mut cursor = node.walk();
-    for child in node.named_children(&mut cursor) {
-        if child.start_byte() == start && child.end_byte() == end {
-            return Flag::Raised;
-        }
-    }
-    Flag::Lowered
-}
-
-/// Resolve the incoming grammar `FieldCode` of `target` by top-down cursor descent from `root`.
-fn resolve_field_code(root: TsNode<'_>, target: TsNode<'_>, tables: &GrammarTables) -> FieldCode {
-    if root.id() == target.id() {
-        return FieldCode::NO_FIELD;
-    }
-    let mut cursor = root.walk();
-    loop {
-        match descend_to_target(&mut cursor, target) {
-            DescendStep::Descended => {}
-            DescendStep::ReachedTarget => {
-                return cursor.field_id().map_or(FieldCode::NO_FIELD, |raw_id| {
-                    schemas::field_code(tables, raw_id.get())
-                });
-            }
-            DescendStep::Done => return FieldCode::NO_FIELD,
-        }
-    }
+    bindings_cursor::push_ancestors(root, target, tables, ancestors);
 }
 
 impl<'ast> Builder<'ast, '_> {
@@ -219,7 +124,9 @@ impl<'ast> Builder<'ast, '_> {
 
     /// Record `node`'s owning scope when no same-span child or existing scope owns that span.
     fn record_scope(&mut self, node: TsNode<'ast>, span: ByteSpan) {
-        if has_same_span_child(node) == Flag::Lowered && !self.scope_spans.contains(&span) {
+        if bindings_cursor::has_same_span_child(node) == Flag::Lowered
+            && !self.scope_spans.contains(&span)
+        {
             self.actions.push(ScopeAction::RecordNodeScope(span));
         }
     }
@@ -233,7 +140,7 @@ impl<'ast> Builder<'ast, '_> {
         };
         BashNode {
             raw: anchor,
-            field_code: resolve_field_code(self.root, anchor, self.tables),
+            field_code: bindings_cursor::resolve_field_code(self.root, anchor, self.tables),
             edges,
         }
     }
@@ -308,37 +215,90 @@ impl<'ast> Builder<'ast, '_> {
         }
     }
 
-    /// Visit `node` in Bash execution/lexical order.
-    fn visit(&mut self, node: TsNode<'ast>) {
+    /// Iteratively visit all AST descendants of `root` in Bash execution/lexical order.
+    fn run_visit(&mut self, root: TsNode<'ast>) {
+        let mut stack = Vec::new();
+        push_visit_children(root, self.tables, &mut stack);
+        while let Some(step) = stack.pop() {
+            match step {
+                VisitStep::Visit(node) => self.step_visit(node, &mut stack),
+                VisitStep::PopScope => self.pop_scope(),
+                VisitStep::RestoreArith(saved) => self.in_arithmetic = saved,
+                VisitStep::EnterArith(node) => {
+                    let saved = self.in_arithmetic;
+                    self.in_arithmetic = Flag::Raised;
+                    stack.push(VisitStep::RestoreArith(saved));
+                    stack.push(VisitStep::ArithVisit(node));
+                }
+                VisitStep::ArithVisit(node) => self.step_arith_visit(node, &mut stack),
+                VisitStep::ArithAssignVar { lhs, node, access } => {
+                    self.record_arith_assign(lhs, node, access);
+                }
+                VisitStep::Assignment {
+                    node,
+                    category,
+                    placement,
+                } => self.enqueue_assignment(node, category, placement, &mut stack),
+                VisitStep::DeclareVar {
+                    target_var,
+                    anchor,
+                    category,
+                    placement,
+                } => {
+                    let name = schemas::node_text(target_var, self.source);
+                    if !name.is_empty() {
+                        let span = schemas::node_span(target_var, self.root_id, self.source_len);
+                        self.declare_var(name, span, anchor, category, placement);
+                    }
+                }
+                VisitStep::DeclVarName {
+                    var_node,
+                    decl_node,
+                    category,
+                    placement,
+                } => self.record_decl_var_name(var_node, decl_node, category, placement),
+                VisitStep::RecordVarRead(node) => self.record_var_ref(node, BindingAccess::Read),
+            }
+        }
+    }
+
+    /// Process one `VisitStep::Visit` node and enqueue its child work onto `stack`.
+    fn step_visit(&mut self, node: TsNode<'ast>, stack: &mut Vec<VisitStep<'ast>>) {
         if node.kind() == "function_definition" {
-            self.visit_function(node);
+            let body_id = schemas::ts_field_id_for(self.tables, Field::Body);
+            self.push_scope(node);
+            stack.push(VisitStep::PopScope);
+            if let Some(body) = node.child_by_field_id(body_id) {
+                stack.push(VisitStep::Visit(body));
+            }
             return;
         }
         let span = schemas::node_span(node, self.root_id, self.source_len);
         self.record_scope(node, span);
 
         match node.kind() {
-            "declaration_command" => self.visit_declaration(node),
-            "variable_assignment" => {
-                self.visit_assignment(
-                    node,
-                    BindingCategory::Variable,
-                    DeclPlacement::RootOrEnclosing,
-                );
+            "declaration_command" => self.enqueue_declaration(node, stack),
+            "variable_assignment" => self.enqueue_assignment(
+                node,
+                BindingCategory::Variable,
+                DeclPlacement::RootOrEnclosing,
+                stack,
+            ),
+            "for_statement" => self.enqueue_for(node, stack),
+            "simple_expansion" => self.step_simple_expansion(node, stack),
+            "expansion" => self.enqueue_expansion(node, stack),
+            "arithmetic_expansion" | "c_style_for_statement" => {
+                stack.push(VisitStep::EnterArith(node));
             }
-            "for_statement" => self.visit_for(node),
-            "simple_expansion" => self.visit_simple_expansion(node),
-            "expansion" => self.visit_expansion(node),
-            "arithmetic_expansion" | "c_style_for_statement" => self.visit_arithmetic_subtree(node),
             "test_command" => {
                 let is_arith = node.child(0_u32).is_some_and(|first| first.kind() == "((");
                 if is_arith {
-                    self.visit_arithmetic_subtree(node);
+                    stack.push(VisitStep::EnterArith(node));
                 } else {
-                    self.visit_children(node);
+                    push_visit_children(node, self.tables, stack);
                 }
             }
-            "command" => self.visit_command(node),
+            "command" => self.step_command(node, stack),
             "variable_name" => {
                 if self.in_arithmetic == Flag::Raised {
                     let name = schemas::node_text(node, self.source);
@@ -349,32 +309,42 @@ impl<'ast> Builder<'ast, '_> {
                     });
                 }
             }
-            _ => self.visit_children(node),
+            _ => push_visit_children(node, self.tables, stack),
         }
     }
 
-    /// Visit all AST child productions of `node` in grammar order.
-    fn visit_children(&mut self, node: TsNode<'ast>) {
-        let mut cursor = node.walk();
-        for child in node.named_children(&mut cursor) {
-            if schemas::is_ast(self.tables, child.kind_id()) == Flag::Raised {
-                self.visit(child);
-            }
+    /// Record a bare `variable_name` argument of a `declaration_command`.
+    fn record_decl_var_name(
+        &mut self,
+        var_node: TsNode<'ast>,
+        decl_node: TsNode<'ast>,
+        category: BindingCategory,
+        placement: DeclPlacement,
+    ) {
+        let name = schemas::node_text(var_node, self.source);
+        if name.is_empty() {
+            return;
+        }
+        let span = schemas::node_span(var_node, self.root_id, self.source_len);
+        if category == BindingCategory::Export {
+            let node_span = schemas::node_span(decl_node, self.root_id, self.source_len);
+            self.actions.push(ScopeAction::RefOrDeclare {
+                name,
+                decl_span: span,
+                node_span,
+                ref_access: BindingAccess::Read,
+                category,
+                placement,
+                builtin: self.builtin_status(name),
+                anchor: self.make_anchor(decl_node),
+            });
+        } else {
+            self.declare_var(name, span, decl_node, category, placement);
         }
     }
 
-    /// Visit a `function_definition` inside a dedicated child scope.
-    fn visit_function(&mut self, node: TsNode<'ast>) {
-        let body_id = schemas::ts_field_id_for(self.tables, Field::Body);
-        self.push_scope(node);
-        if let Some(body) = node.child_by_field_id(body_id) {
-            self.visit(body);
-        }
-        self.pop_scope();
-    }
-
-    /// Visit a `declaration_command` (`local`, `export`, `declare`, `readonly`, `typeset`).
-    fn visit_declaration(&mut self, node: TsNode<'ast>) {
+    /// Enqueue children of a `declaration_command` (`local`, `export`, `declare`, `readonly`, `typeset`).
+    fn enqueue_declaration(&self, node: TsNode<'ast>, stack: &mut Vec<VisitStep<'ast>>) {
         let keyword = node.child(0_u32).map_or("", |tok| tok.kind());
         let mut flags = DeclFlags::new();
         let mut cursor = node.walk();
@@ -409,104 +379,102 @@ impl<'ast> Builder<'ast, '_> {
             (BindingCategory::Variable, DeclPlacement::RootOrEnclosing)
         };
 
+        let base = stack.len();
         let mut arg_cursor = node.walk();
         for child in node.named_children(&mut arg_cursor) {
             if schemas::is_ast(self.tables, child.kind_id()) != Flag::Raised {
                 continue;
             }
             match child.kind() {
-                "variable_assignment" => self.visit_assignment(child, category, placement),
-                "variable_name" => {
-                    let name = schemas::node_text(child, self.source);
-                    if !name.is_empty() {
-                        let span = schemas::node_span(child, self.root_id, self.source_len);
-                        if category == BindingCategory::Export {
-                            let node_span = schemas::node_span(node, self.root_id, self.source_len);
-                            self.actions.push(ScopeAction::RefOrDeclare {
-                                name,
-                                decl_span: span,
-                                node_span,
-                                ref_access: BindingAccess::Read,
-                                category,
-                                placement,
-                                builtin: self.builtin_status(name),
-                                anchor: self.make_anchor(node),
-                            });
-                        } else {
-                            self.declare_var(name, span, node, category, placement);
-                        }
-                    }
-                }
-                _ => self.visit(child),
+                "variable_assignment" => stack.push(VisitStep::Assignment {
+                    node: child,
+                    category,
+                    placement,
+                }),
+                "variable_name" => stack.push(VisitStep::DeclVarName {
+                    var_node: child,
+                    decl_node: node,
+                    category,
+                    placement,
+                }),
+                _ => stack.push(VisitStep::Visit(child)),
             }
+        }
+        if let Some(pushed) = stack.get_mut(base..) {
+            pushed.reverse();
         }
     }
 
-    /// Visit a `variable_assignment` (`name=value` or `arr[idx]=value`).
-    fn visit_assignment(
-        &mut self,
+    /// Enqueue a `variable_assignment` (`name=value` or `arr[idx]=value`).
+    fn enqueue_assignment(
+        &self,
         node: TsNode<'ast>,
         category: BindingCategory,
         placement: DeclPlacement,
+        stack: &mut Vec<VisitStep<'ast>>,
     ) {
         let name_id = schemas::ts_field_id_for(self.tables, Field::Name);
         let value_id = schemas::ts_field_id_for(self.tables, Field::Value);
         let index_id = schemas::ts_field_id_for(self.tables, Field::Index);
+        let base = stack.len();
         if let Some(val) = node.child_by_field_id(value_id) {
-            self.visit(val);
+            stack.push(VisitStep::Visit(val));
         }
         if let Some(lhs) = node.child_by_field_id(name_id) {
             let var_node = if lhs.kind() == "subscript" {
                 if let Some(idx_node) = lhs.child_by_field_id(index_id) {
-                    self.visit_arithmetic_subtree(idx_node);
+                    stack.push(VisitStep::EnterArith(idx_node));
                 }
                 lhs.child_by_field_id(name_id)
             } else {
                 Some(lhs)
             };
             if let Some(target_var) = var_node {
-                let name = schemas::node_text(target_var, self.source);
-                if !name.is_empty() {
-                    let span = schemas::node_span(target_var, self.root_id, self.source_len);
-                    self.declare_var(name, span, node, category, placement);
-                }
+                stack.push(VisitStep::DeclareVar {
+                    target_var,
+                    anchor: node,
+                    category,
+                    placement,
+                });
             }
+        }
+        if let Some(pushed) = stack.get_mut(base..) {
+            pushed.reverse();
         }
     }
 
-    /// Visit a `for var in words; do ... done` statement.
-    fn visit_for(&mut self, node: TsNode<'ast>) {
+    /// Enqueue a `for var in words; do ... done` statement.
+    fn enqueue_for(&self, node: TsNode<'ast>, stack: &mut Vec<VisitStep<'ast>>) {
         let var_id = schemas::ts_field_id_for(self.tables, Field::Variable);
         let body_id = schemas::ts_field_id_for(self.tables, Field::Body);
         let value_id = schemas::ts_field_id_for(self.tables, Field::Value);
+        let base = stack.len();
         let mut cursor = node.walk();
         if let Some(fid) = NonZeroU16::new(value_id) {
             for child in node.children_by_field_id(fid, &mut cursor) {
                 if schemas::is_ast(self.tables, child.kind_id()) == Flag::Raised {
-                    self.visit(child);
+                    stack.push(VisitStep::Visit(child));
                 }
             }
         }
         if let Some(var_node) = node.child_by_field_id(var_id) {
-            let name = schemas::node_text(var_node, self.source);
-            if !name.is_empty() {
-                let span = schemas::node_span(var_node, self.root_id, self.source_len);
-                self.declare_var(
-                    name,
-                    span,
-                    node,
-                    BindingCategory::Variable,
-                    DeclPlacement::RootOrEnclosing,
-                );
-            }
+            stack.push(VisitStep::DeclareVar {
+                target_var: var_node,
+                anchor: node,
+                category: BindingCategory::Variable,
+                placement: DeclPlacement::RootOrEnclosing,
+            });
         }
         if let Some(body) = node.child_by_field_id(body_id) {
-            self.visit(body);
+            stack.push(VisitStep::Visit(body));
+        }
+        if let Some(pushed) = stack.get_mut(base..) {
+            pushed.reverse();
         }
     }
 
-    /// Visit a `$var` `simple_expansion`.
-    fn visit_simple_expansion(&mut self, node: TsNode<'ast>) {
+    /// Handle a `$var` `simple_expansion`.
+    fn step_simple_expansion(&mut self, node: TsNode<'ast>, stack: &mut Vec<VisitStep<'ast>>) {
         if let Some(inner) = node.named_child(0_u32) {
             if inner.kind() == "variable_name" {
                 self.record_var_ref(inner, BindingAccess::Read);
@@ -520,19 +488,20 @@ impl<'ast> Builder<'ast, '_> {
                     builtin: BuiltinStatus::Builtin,
                 });
             } else {
-                self.visit_children(node);
+                push_visit_children(node, self.tables, stack);
             }
         }
     }
 
-    /// Visit a `${...}` `expansion`.
-    fn visit_expansion(&mut self, node: TsNode<'ast>) {
+    /// Enqueue a `${...}` `expansion`.
+    fn enqueue_expansion(&self, node: TsNode<'ast>, stack: &mut Vec<VisitStep<'ast>>) {
         let name_id = schemas::ts_field_id_for(self.tables, Field::Name);
         let index_id = schemas::ts_field_id_for(self.tables, Field::Index);
         let op_id = schemas::ts_field_id_for(self.tables, Field::Operator);
         let is_default_assign = node
             .child_by_field_id(op_id)
             .is_some_and(|op| matches!(op.kind(), ":=" | "="));
+        let base = stack.len();
         let mut cursor = node.walk();
         let mut saw_target = Flag::Lowered;
         for child in node.named_children(&mut cursor) {
@@ -542,101 +511,88 @@ impl<'ast> Builder<'ast, '_> {
             if saw_target == Flag::Lowered && child.kind() == "variable_name" {
                 saw_target = Flag::Raised;
                 if is_default_assign {
-                    let name = schemas::node_text(child, self.source);
-                    let span = schemas::node_span(child, self.root_id, self.source_len);
-                    self.declare_var(
-                        name,
-                        span,
-                        node,
-                        BindingCategory::Variable,
-                        DeclPlacement::RootOrEnclosing,
-                    );
+                    stack.push(VisitStep::DeclareVar {
+                        target_var: child,
+                        anchor: node,
+                        category: BindingCategory::Variable,
+                        placement: DeclPlacement::RootOrEnclosing,
+                    });
                 } else {
-                    self.record_var_ref(child, BindingAccess::Read);
+                    stack.push(VisitStep::RecordVarRead(child));
                 }
             } else if saw_target == Flag::Lowered && child.kind() == "subscript" {
                 saw_target = Flag::Raised;
                 if let Some(arr_var) = child.child_by_field_id(name_id) {
-                    self.record_var_ref(arr_var, BindingAccess::Read);
+                    stack.push(VisitStep::RecordVarRead(arr_var));
                 }
                 if let Some(idx_node) = child.child_by_field_id(index_id) {
-                    self.visit_arithmetic_subtree(idx_node);
+                    stack.push(VisitStep::EnterArith(idx_node));
                 }
             } else {
-                self.visit(child);
+                stack.push(VisitStep::Visit(child));
             }
+        }
+        if let Some(pushed) = stack.get_mut(base..) {
+            pushed.reverse();
         }
     }
 
-    /// Visit an arithmetic context where bare `variable_name` tokens are variable reads/writes.
-    fn visit_arithmetic_subtree(&mut self, root: TsNode<'ast>) {
-        let saved = self.in_arithmetic;
-        self.in_arithmetic = Flag::Raised;
+    /// Record an arithmetic assignment target variable after its RHS has been visited.
+    fn record_arith_assign(
+        &mut self,
+        lhs: TsNode<'ast>,
+        node: TsNode<'ast>,
+        access: BindingAccess,
+    ) {
+        let name = schemas::node_text(lhs, self.source);
+        let span = schemas::node_span(lhs, self.root_id, self.source_len);
+        let node_span = schemas::node_span(node, self.root_id, self.source_len);
+        self.actions.push(ScopeAction::RefOrDeclare {
+            name,
+            decl_span: span,
+            node_span,
+            ref_access: access,
+            category: BindingCategory::Variable,
+            placement: DeclPlacement::RootOrEnclosing,
+            builtin: self.builtin_status(name),
+            anchor: self.make_anchor(node),
+        });
+    }
+
+    /// Process one arithmetic expression node, pushing RHS before LHS assignments.
+    fn step_arith_visit(&self, node: TsNode<'ast>, stack: &mut Vec<VisitStep<'ast>>) {
         let left_id = schemas::ts_field_id_for(self.tables, Field::Left);
         let right_id = schemas::ts_field_id_for(self.tables, Field::Right);
         let op_id = schemas::ts_field_id_for(self.tables, Field::Operator);
-        let mut stack = vec![ArithStep::Visit(root)];
-        while let Some(step) = stack.pop() {
-            match step {
-                ArithStep::AssignVar { lhs, node, access } => {
-                    let name = schemas::node_text(lhs, self.source);
-                    let span = schemas::node_span(lhs, self.root_id, self.source_len);
-                    let node_span = schemas::node_span(node, self.root_id, self.source_len);
-                    self.actions.push(ScopeAction::RefOrDeclare {
-                        name,
-                        decl_span: span,
-                        node_span,
-                        ref_access: access,
-                        category: BindingCategory::Variable,
-                        placement: DeclPlacement::RootOrEnclosing,
-                        builtin: self.builtin_status(name),
-                        anchor: self.make_anchor(node),
-                    });
-                }
-                ArithStep::Visit(node) => {
-                    if node.kind() == "binary_expression"
-                        && let Some(op_node) = node.child_by_field_id(op_id)
-                        && matches!(
-                            op_node.kind(),
-                            "=" | "+="
-                                | "-="
-                                | "*="
-                                | "/="
-                                | "%="
-                                | "<<="
-                                | ">>="
-                                | "&="
-                                | "|="
-                                | "^="
-                                | "**="
-                        )
-                    {
-                        if let Some(lhs) = node.child_by_field_id(left_id) {
-                            if lhs.kind() == "variable_name" {
-                                let access = if op_node.kind() == "=" {
-                                    BindingAccess::Write
-                                } else {
-                                    BindingAccess::ReadWrite
-                                };
-                                stack.push(ArithStep::AssignVar { lhs, node, access });
-                            } else {
-                                stack.push(ArithStep::Visit(lhs));
-                            }
-                        }
-                        if let Some(rhs) = node.child_by_field_id(right_id) {
-                            stack.push(ArithStep::Visit(rhs));
-                        }
+        if node.kind() == "binary_expression"
+            && let Some(op_node) = node.child_by_field_id(op_id)
+            && matches!(
+                op_node.kind(),
+                "=" | "+=" | "-=" | "*=" | "/=" | "%=" | "<<=" | ">>=" | "&=" | "|=" | "^=" | "**="
+            )
+        {
+            if let Some(lhs) = node.child_by_field_id(left_id) {
+                if lhs.kind() == "variable_name" {
+                    let access = if op_node.kind() == "=" {
+                        BindingAccess::Write
                     } else {
-                        self.visit_children(node);
-                    }
+                        BindingAccess::ReadWrite
+                    };
+                    stack.push(VisitStep::ArithAssignVar { lhs, node, access });
+                } else {
+                    stack.push(VisitStep::ArithVisit(lhs));
                 }
             }
+            if let Some(rhs) = node.child_by_field_id(right_id) {
+                stack.push(VisitStep::ArithVisit(rhs));
+            }
+        } else {
+            push_visit_children(node, self.tables, stack);
         }
-        self.in_arithmetic = saved;
     }
 
-    /// Visit a simple `command`, resolving calls to declared shell functions.
-    fn visit_command(&mut self, node: TsNode<'ast>) {
+    /// Handle a simple `command`, resolving calls to declared shell functions.
+    fn step_command(&mut self, node: TsNode<'ast>, stack: &mut Vec<VisitStep<'ast>>) {
         let name_id = schemas::ts_field_id_for(self.tables, Field::Name);
         if let Some(cmd_name) = node.child_by_field_id(name_id)
             && cmd_name.named_child_count() == 1_usize
@@ -655,7 +611,7 @@ impl<'ast> Builder<'ast, '_> {
                 });
             }
         }
-        self.visit_children(node);
+        push_visit_children(node, self.tables, stack);
     }
 }
 
@@ -710,12 +666,38 @@ fn push_ast_children<'ast>(
     }
 }
 
-/// One pending work item for iterative Bash arithmetic-subtree traversal.
-enum ArithStep<'ast> {
-    /// Visit an arithmetic expression node.
+/// Push named AST children of `node` as `VisitStep::Visit` items in reverse grammar order.
+fn push_visit_children<'ast>(
+    node: TsNode<'ast>,
+    tables: &GrammarTables,
+    stack: &mut Vec<VisitStep<'ast>>,
+) {
+    let mut cursor = node.walk();
+    let base = stack.len();
+    for child in node.named_children(&mut cursor) {
+        if schemas::is_ast(tables, child.kind_id()) == Flag::Raised {
+            stack.push(VisitStep::Visit(child));
+        }
+    }
+    if let Some(pushed) = stack.get_mut(base..) {
+        pushed.reverse();
+    }
+}
+
+/// One pending work item for iterative Bash lexical-scope traversal.
+enum VisitStep<'ast> {
+    /// Visit an AST node in Bash execution/lexical order.
     Visit(TsNode<'ast>),
-    /// Record an assignment target variable after its RHS has been visited.
-    AssignVar {
+    /// Pop the active lexical scope frame after a function body finishes.
+    PopScope,
+    /// Restore `in_arithmetic` flag after leaving an arithmetic context.
+    RestoreArith(Flag),
+    /// Enter an arithmetic context rooted at `node`.
+    EnterArith(TsNode<'ast>),
+    /// Visit an arithmetic expression node.
+    ArithVisit(TsNode<'ast>),
+    /// Record an arithmetic assignment target variable after its RHS has been visited.
+    ArithAssignVar {
         /// LHS `variable_name` node.
         lhs: TsNode<'ast>,
         /// Enclosing assignment `binary_expression` node.
@@ -723,4 +705,37 @@ enum ArithStep<'ast> {
         /// Write or read-write access kind.
         access: BindingAccess,
     },
+    /// Visit a `variable_assignment` (`name=value` or `arr[idx]=value`).
+    Assignment {
+        /// Enclosing `variable_assignment` node.
+        node: TsNode<'ast>,
+        /// Variable binding category.
+        category: BindingCategory,
+        /// Scope placement for the variable.
+        placement: DeclPlacement,
+    },
+    /// Declare a variable binding at `target_var` anchored to `anchor`.
+    DeclareVar {
+        /// Bound `variable_name` node.
+        target_var: TsNode<'ast>,
+        /// Enclosing declaration anchor node.
+        anchor: TsNode<'ast>,
+        /// Variable binding category.
+        category: BindingCategory,
+        /// Scope placement for the variable.
+        placement: DeclPlacement,
+    },
+    /// Record a bare `variable_name` argument of a `declaration_command`.
+    DeclVarName {
+        /// Bare `variable_name` child node.
+        var_node: TsNode<'ast>,
+        /// Enclosing `declaration_command` node.
+        decl_node: TsNode<'ast>,
+        /// Variable binding category.
+        category: BindingCategory,
+        /// Scope placement for the variable.
+        placement: DeclPlacement,
+    },
+    /// Record a variable read occurrence at `node`.
+    RecordVarRead(TsNode<'ast>),
 }

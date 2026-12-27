@@ -87,16 +87,35 @@ where
         })
     }
 
-    /// Inspect `SyntaxProperty::QualifiedName` as `&str`, skipping `oxc_semantic` when root is unimported.
+    /// Return a member-segment buffer to `self.qname_parts` with bounded retained capacity.
+    fn restore_qname_parts(&self, mut parts: Vec<&'ast str>) {
+        parts.clear();
+        if parts.capacity() > import_pass::QNAME_PARTS_RETAIN_CAP {
+            parts.shrink_to(import_pass::QNAME_PARTS_RETAIN_CAP);
+        }
+        *self.qname_parts.borrow_mut() = parts;
+    }
+
+    /// Return a UTF-8 formatting buffer to `self.qname_scratch` with bounded retained capacity.
+    fn restore_qname_scratch(&self, mut scratch: String) {
+        scratch.clear();
+        if scratch.capacity() > import_pass::QNAME_SCRATCH_RETAIN_BYTES {
+            scratch.shrink_to(import_pass::QNAME_SCRATCH_RETAIN_BYTES);
+        }
+        *self.qname_scratch.borrow_mut() = scratch;
+    }
+
+    /// Inspect `SyntaxProperty::QualifiedName` as `&str`, never holding a `RefCell` borrow across `inspect`.
     fn eval_qualified_name_str<R>(
         &self,
         native: AstKind<'ast>,
-        inspect: impl FnMut(&str) -> R,
+        mut inspect: impl FnMut(&str) -> R,
     ) -> FactBytesMatch<R> {
-        let mut parts = self.qname_parts.borrow_mut();
+        let mut parts = core::mem::take(&mut *self.qname_parts.borrow_mut());
         let import_pass::QNameRoot::Ident(root) =
             import_pass::extract_qname_root(native, &mut parts)
         else {
+            self.restore_qname_parts(parts);
             return FactBytesMatch::Absent;
         };
         let imports = self.ensure_imports();
@@ -114,18 +133,19 @@ where
                     })
             }),
         };
-        let mut scratch = self.qname_scratch.borrow_mut();
-        match import_pass::format_qualified_name_str(
-            root,
-            &parts,
-            import_match,
-            imports,
-            &mut scratch,
-            inspect,
-        ) {
-            StaticNameBytes::Found(val) => FactBytesMatch::Found(val),
-            StaticNameBytes::Absent => FactBytesMatch::Absent,
+        if parts.is_empty()
+            && let StaticNameBytes::Found(text) =
+                import_pass::direct_qualified_name_str(root, import_match, imports)
+        {
+            self.restore_qname_parts(parts);
+            return FactBytesMatch::Found(inspect(text));
         }
+        let mut scratch = core::mem::take(&mut *self.qname_scratch.borrow_mut());
+        import_pass::write_qualified_name_str(root, &parts, import_match, imports, &mut scratch);
+        self.restore_qname_parts(parts);
+        let result = inspect(scratch.as_str());
+        self.restore_qname_scratch(scratch);
+        FactBytesMatch::Found(result)
     }
 
     /// Inspect `SyntaxProperty::QualifiedName` bytes via a bounded scratch buffer.

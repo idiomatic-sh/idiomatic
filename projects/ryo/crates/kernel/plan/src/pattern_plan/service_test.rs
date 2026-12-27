@@ -4,6 +4,8 @@ use super::types::{CaptureMode, Navigation, PatternFault, Seal};
 use instrumentation::Off;
 use ryo_relations::description::types::{
     FieldWord, FixedName, GrammarClosure, KindVocabulary, KindWord, LanguageName,
+    MultiValuedFields, ProviderCapabilities, RawNameNormalization, StringDecodedSource,
+    SyntaxPropertyMask,
 };
 use ryo_ryoql::pattern::types::PatternLibrary;
 
@@ -20,6 +22,16 @@ fn patterns(_: Off, _: Off) -> impl PatternPlanServicePort {
 fn patterns_with_library(_: Off, _: Off, library: PatternLibrary) -> impl PatternPlanServicePort {
     let tokens = ryo_ryoql::query_tokens::factory::new(Off);
     crate::factory::new(ryo_ryoql::factory::new(tokens, library, Off), Off)
+}
+
+fn sample_caps() -> ProviderCapabilities {
+    ProviderCapabilities {
+        supported_properties: SyntaxPropertyMask::ALL,
+        token_properties: SyntaxPropertyMask::ALL,
+        static_name_raw_bytes: RawNameNormalization::Normalized,
+        string_decoded_source: StringDecodedSource::LocalSpan,
+        multi_valued_fields: MultiValuedFields::EMPTY,
+    }
 }
 
 fn sample_vocab() -> KindVocabulary {
@@ -46,7 +58,12 @@ fn expression_keys_only_compare_for_compatibility_with_other_keys() {
     let lower = |predicate: &str| {
         let text =
             format!("match x: root {{has y: root}} where x.expression_key {predicate}; emit x;");
-        planner.lower(text.as_str().into(), &vocabulary, 1_usize.into())
+        planner.lower_with_capabilities(
+            text.as_str().into(),
+            &vocabulary,
+            1_usize.into(),
+            sample_caps(),
+        )
     };
     for valid in ["= y.expression_key", "!= y.expression_key"] {
         let _plan = lower(valid).expect("compatible domains");
@@ -71,11 +88,11 @@ fn ancestor_rejects_sibling_descendant_searches_after_expansion() {
     vocabulary.kinds = vec![KindWord::from("node".to_owned())];
     let single = r#"pattern scope = "node" { contains "node" }; match x: "node" { ancestor @scope }; emit x;"#;
     let _plan = planner
-        .lower(single.into(), &vocabulary, 1_usize.into())
+        .lower_with_capabilities(single.into(), &vocabulary, 1_usize.into(), sample_caps())
         .expect("one descendant search is valid");
     let query = r#"pattern scope = "node" { contains "node" }; match x: "node" { ancestor @scope { contains "node" } }; emit x;"#;
     assert!(matches!(
-        planner.lower(query.into(), &vocabulary, 1_usize.into()),
+        planner.lower_with_capabilities(query.into(), &vocabulary, 1_usize.into(), sample_caps()),
         Err(PatternFault::Element)
     ));
 }
@@ -93,7 +110,9 @@ fn check(planner: &impl PatternPlanServicePort) {
     vocabulary.fields = ["", "items", "member"]
         .map(|word| FieldWord::from(word.to_owned()))
         .to_vec();
-    let lower = |source| planner.lower(source, &vocabulary, 3_usize.into());
+    let lower = |source| {
+        planner.lower_with_capabilities(source, &vocabulary, 3_usize.into(), sample_caps())
+    };
     let plan = lower("match x: root { items: list { count(member: item) > 7 } }; emit x;".into())
         .expect("bound plan");
     assert_eq!(plan.first.root.capture, CaptureMode::Project);
@@ -138,7 +157,9 @@ fn regex_requires_a_lexical_binding_after_reference_expansion() {
     vocabulary.fields = ["", "op"]
         .map(|word| FieldWord::from(word.to_owned()))
         .to_vec();
-    let lower = |source| planner.lower(source, &vocabulary, 1_usize.into());
+    let lower = |source| {
+        planner.lower_with_capabilities(source, &vocabulary, 1_usize.into(), sample_caps())
+    };
     for source in [
         r#"match n: fn where n.matches = "foo"; emit n;"#,
         r#"match n: fn where n.capture = "(foo)"; emit n;"#,
@@ -189,10 +210,11 @@ fn specializes_an_imported_operator_after_refinement() {
         .map(|word| FieldWord::from(word.to_owned()))
         .to_vec();
     let plan = planner
-        .lower(
+        .lower_with_capabilities(
             "import pattern sum from arithmetic; match n: @sum where n.op = plus; emit n;".into(),
             &vocabulary,
             1_usize.into(),
+            sample_caps(),
         )
         .expect("refine");
     assert_eq!(plan.first.root.edges.len(), 0);
@@ -211,7 +233,12 @@ fn path_predicates_require_declared_node_kinds() {
         .to_vec();
     let lower = |query: &str| {
         let source = format!("match x: root where x.flow_path = {query}; emit x;");
-        planner.lower(source.as_str().into(), &vocabulary, 2_usize.into())
+        planner.lower_with_capabilities(
+            source.as_str().into(),
+            &vocabulary,
+            2_usize.into(),
+            sample_caps(),
+        )
     };
     assert!(matches!(
         lower(r#"missing(root["["]/child)"#),
@@ -263,7 +290,12 @@ fn ancestor_products_are_checked_after_substitution() {
         "pattern indirect = root { contains item }; match n: item { ancestor @indirect { contains item } }; emit n;",
     ] {
         assert!(matches!(
-            planner.lower(query.into(), &vocabulary, 2_usize.into()),
+            planner.lower_with_capabilities(
+                query.into(),
+                &vocabulary,
+                2_usize.into(),
+                sample_caps()
+            ),
             Err(PatternFault::Element)
         ));
     }
@@ -279,7 +311,9 @@ fn rejects_whole_file_and_cartesian_scans_in_lowered_ancestors() {
     vocabulary.kinds = ["leaf", "scope", "program", "source-file"]
         .map(|word| KindWord::from(word.to_owned()))
         .to_vec();
-    let lower = |query: &str| planner.lower(query.into(), &vocabulary, 4_usize.into());
+    let lower = |query: &str| {
+        planner.lower_with_capabilities(query.into(), &vocabulary, 4_usize.into(), sample_caps())
+    };
     for query in [
         "match x: leaf { ancestor program { contains leaf } }; emit x;",
         r#"match x: leaf { ancestor "source-file" { has scope { contains leaf } } }; emit x;"#,
@@ -323,7 +357,12 @@ fn ancestor_scans_depend_on_the_declared_file_root() {
                 "pattern scope = {ancestor}; match x: leaf {{ ancestor @scope {{ contains leaf }} }}; emit x;"
             ),
         ] {
-            let result = planner.lower(query.as_str().into(), &vocabulary, 3_usize.into());
+            let result = planner.lower_with_capabilities(
+                query.as_str().into(),
+                &vocabulary,
+                3_usize.into(),
+                sample_caps(),
+            );
             if accepted {
                 let _plan = result.expect(&query);
             } else {
@@ -359,7 +398,9 @@ fn op_spelling_in_sets_and_token_only_regex_validate_against_vocabulary() -> Res
             descendants: vec![0, 1, 2],
         },
     ];
-    let lower = |query: &str| planner.lower(query.into(), &vocabulary, 2_usize.into());
+    let lower = |query: &str| {
+        planner.lower_with_capabilities(query.into(), &vocabulary, 2_usize.into(), sample_caps())
+    };
 
     // Exact byte sets (`in` / `not in`) work on AST nodes; regexes remain strictly token-only.
     let _leaf_in = lower(r#"match x: leaf where x.text in ["bool", "char"]; emit x;"#)?;
@@ -410,7 +451,9 @@ fn keyed_after_inference_and_sibling_cartesian_rails_enforce_at_compile_time()
     vocabulary.kinds = ["item", "leaf", "box"]
         .map(|name| KindWord::from(name.to_owned()))
         .to_vec();
-    let lower = |query: &str| planner.lower(query.into(), &vocabulary, 3_usize.into());
+    let lower = |query: &str| {
+        planner.lower_with_capabilities(query.into(), &vocabulary, 3_usize.into(), sample_caps())
+    };
 
     // Existential `after` with an indexable `where` equality automatically infers `EdgeKey::Equal`.
     let plan = lower(
@@ -508,7 +551,9 @@ fn sibling_cartesian_rails_and_op_spelling_enforce_at_compile_time() -> Result<(
     vocabulary.kinds = ["item", "leaf", "box"]
         .map(|name| KindWord::from(name.to_owned()))
         .to_vec();
-    let lower = |query: &str| planner.lower(query.into(), &vocabulary, 3_usize.into());
+    let lower = |query: &str| {
+        planner.lower_with_capabilities(query.into(), &vocabulary, 3_usize.into(), sample_caps())
+    };
 
     // Compile-time perf rails: forbid nested/paired multi-row siblings, ancestor+sibling, and after + contains.
     assert!(matches!(
@@ -535,7 +580,9 @@ fn sibling_cartesian_rails_and_op_spelling_enforce_at_compile_time() -> Result<(
     tok_vocab.fixed = ["==", "!="]
         .map(|word| FixedName::from(word.to_owned()))
         .to_vec();
-    let lower_tok = |query: &str| planner.lower(query.into(), &tok_vocab, 3_usize.into());
+    let lower_tok = |query: &str| {
+        planner.lower_with_capabilities(query.into(), &tok_vocab, 3_usize.into(), sample_caps())
+    };
     let _single_capture =
         lower_tok("match item { first after a: token tok where a.capture = \"(x)\" }; emit a;")?;
     assert!(matches!(
@@ -586,7 +633,9 @@ fn qualified_name_and_where_or_enforce_rails() -> Result<(), PatternFault> {
     vocabulary.kinds = ["call", "name", "expr"]
         .map(|name| KindWord::from(name.to_owned()))
         .to_vec();
-    let lower = |query: &str| planner.lower(query.into(), &vocabulary, 3_usize.into());
+    let lower = |query: &str| {
+        planner.lower_with_capabilities(query.into(), &vocabulary, 3_usize.into(), sample_caps())
+    };
 
     // QualifiedName with `in [...]` for import-resolved call matching.
     let qn = lower(
@@ -660,20 +709,22 @@ fn qualified_name_and_where_or_enforce_rails() -> Result<(), PatternFault> {
     let mut op_vocab = vocabulary.clone();
     op_vocab.fields.push(FieldWord::from("op".to_owned()));
     op_vocab.kinds.push(KindWord::from("plus".to_owned()));
-    let wildcard_op = planner.lower(
+    let wildcard_op = planner.lower_with_capabilities(
         "match n: call { op: token _ }; emit n;".into(),
         &op_vocab,
         3_usize.into(),
+        sample_caps(),
     )?;
     assert_eq!(
         wildcard_op.first.root.edges.len(),
         1,
         "local wildcard op token-field edge must be preserved for presence checking"
     );
-    let concrete_op = planner.lower(
+    let concrete_op = planner.lower_with_capabilities(
         "match n: call { op: token plus }; emit n;".into(),
         &op_vocab,
         3_usize.into(),
+        sample_caps(),
     )?;
     assert_eq!(concrete_op.first.root.edges.len(), 0);
     assert_eq!(concrete_op.first.root.tests.len(), 1);

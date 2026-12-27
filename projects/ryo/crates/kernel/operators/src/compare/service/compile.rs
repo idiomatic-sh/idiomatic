@@ -2,9 +2,9 @@
 
 use super::super::errors::CompareCompileError;
 use super::super::schema::{
-    CompareProgram, CompiledAntijoin, CompiledCompareClause, CompiledComparePred,
-    CompiledCycleSpec, CompiledEmitField, CompiledGroupCount, CompiledJoinKeyPair,
-    CompiledSubquery, CycleId, ExistencePolarity, RelationId, SubqueryId,
+    CompareProgram, CompiledAntijoin, CompiledCompareClause, CompiledCompareExpr,
+    CompiledComparePred, CompiledCycleSpec, CompiledEmitField, CompiledGroupCount,
+    CompiledJoinKeyPair, CompiledSubquery, CycleId, ExistencePolarity, RelationId, SubqueryId,
 };
 use super::compile_expr::{compile_comparison, compile_expr};
 use super::compile_join::build_join_plan;
@@ -153,74 +153,214 @@ fn compile_cycle_spec(
 
 /// Post-order stack frame for iterative `compile_pred` (zero call-stack recursion).
 enum CompilePredFrame<'a> {
-    /// Compile `pred` and push onto the result stack.
-    Compile(&'a ComparePredicate),
+    /// Compile `pred` under `outer_bindings` and push onto the result stack.
+    Compile {
+        /// Predicate subtree to compile.
+        pred: &'a ComparePredicate,
+        /// Count of outer bindings visible to `pred`.
+        outer_bindings: usize,
+    },
     /// Combine the top two compiled predicates into `CompiledComparePred::And`.
     CombineAnd,
     /// Combine the top two compiled predicates into `CompiledComparePred::Or`.
     CombineOr,
+    /// Assemble a hoisted `CompiledAntijoin` from its compiled inner-local and residual predicates.
+    FinishAntijoin {
+        /// Existential polarity (`Present` vs `Absent`).
+        polarity: ExistencePolarity,
+        /// Interned inner relation identifier.
+        relation: RelationId,
+        /// Binding slot assigned to the inner relation row.
+        inner_binding: Count,
+        /// Correlated equi-join key pairs.
+        key_pairs: Box<[CompiledJoinKeyPair]>,
+        /// Whether the subquery references any outer binding.
+        correlated: Flag,
+        /// Number of compiled inner-local filters on `built`.
+        inner_len: usize,
+        /// Number of compiled residual filters on `built`.
+        residual_len: usize,
+    },
+    /// Assemble a hoisted `CompiledGroupCount` from its compiled inner-local and residual predicates.
+    FinishGroupCount {
+        /// Interned inner relation identifier.
+        relation: RelationId,
+        /// Binding slot assigned to the inner relation row.
+        inner_binding: Count,
+        /// Distinctness projection for counting.
+        distinct: CompareDistinct,
+        /// Correlated equi-join key pairs.
+        key_pairs: Box<[CompiledJoinKeyPair]>,
+        /// Whether the subquery references any outer binding.
+        correlated: Flag,
+        /// Count comparison operator.
+        comparison: Comparison,
+        /// Compiled count right-hand side expression.
+        rhs: CompiledCompareExpr,
+        /// Number of compiled inner-local filters on `built`.
+        inner_len: usize,
+        /// Number of compiled residual filters on `built`.
+        residual_len: usize,
+    },
 }
 
-/// Compile one non-branching `ComparePredicate` leaf into `CompiledComparePred`.
-fn compile_pred_leaf(
-    cur: &ComparePredicate,
-    outer_bindings: usize,
+/// Push inner-local and residual subquery conjuncts onto `work` in reverse so `built` preserves order.
+fn push_subquery_slices<'a>(
+    inner_local: &[&'a ComparePredicate],
+    residual: &[&'a ComparePredicate],
+    inner_outer_bindings: usize,
+    work: &mut Vec<CompilePredFrame<'a>>,
+) {
+    for &pred in residual.iter().rev() {
+        work.push(CompilePredFrame::Compile {
+            pred,
+            outer_bindings: inner_outer_bindings,
+        });
+    }
+    for &pred in inner_local.iter().rev() {
+        work.push(CompilePredFrame::Compile {
+            pred,
+            outer_bindings: inner_outer_bindings,
+        });
+    }
+}
+
+/// Drained inner-local and residual predicate slices for one hoisted subquery.
+struct DrainedSubqueryFilters {
+    /// Inner-only local predicate filters.
+    inner_local: Box<[CompiledComparePred]>,
+    /// Correlated residual predicate filters.
+    residual: Box<[CompiledComparePred]>,
+}
+
+/// Drain `(inner_local, residual)` compiled predicates from the top of `built`.
+fn drain_subquery_filters(
+    built: &mut Vec<CompiledComparePred>,
+    inner_len: usize,
+    residual_len: usize,
+) -> Result<DrainedSubqueryFilters, CompareCompileError> {
+    let total = inner_len + residual_len;
+    if built.len() < total {
+        return Err(CompareCompileError::UnboundedJoin);
+    }
+    let start = built.len() - total;
+    let mut drained = built.drain(start..);
+    let inner_local: Box<[CompiledComparePred]> = drained.by_ref().take(inner_len).collect();
+    let residual: Box<[CompiledComparePred]> = drained.collect();
+    Ok(DrainedSubqueryFilters {
+        inner_local,
+        residual,
+    })
+}
+
+/// Push work frames to compile one `NotExists` or `Exists` subquery predicate.
+fn enqueue_antijoin_frame<'a>(
+    polarity: ExistencePolarity,
+    relation: &str,
+    predicate: &'a ComparePredicate,
+    outer: usize,
     hoist: &mut ClauseHoist<'_>,
-) -> Result<CompiledComparePred, CompareCompileError> {
+    work: &mut Vec<CompilePredFrame<'a>>,
+) -> Result<(), CompareCompileError> {
+    let part = partition_subquery_raw(predicate, outer)?;
+    let rel_id = hoist.relations.intern(relation);
+    let inner_len = part.inner_local.len();
+    let residual_len = part.residual.len();
+    let RawSubqueryPartition {
+        inner_local,
+        key_pairs,
+        residual,
+        correlated,
+    } = part;
+    work.push(CompilePredFrame::FinishAntijoin {
+        polarity,
+        relation: rel_id,
+        inner_binding: Count(outer),
+        key_pairs,
+        correlated,
+        inner_len,
+        residual_len,
+    });
+    push_subquery_slices(&inner_local, &residual, outer + 1_usize, work);
+    Ok(())
+}
+
+/// Push work frames to compile one `ComparePredicate::Count` subquery predicate.
+fn enqueue_group_count_frame<'a>(
+    cur: &'a ComparePredicate,
+    outer: usize,
+    hoist: &mut ClauseHoist<'_>,
+    work: &mut Vec<CompilePredFrame<'a>>,
+) -> Result<(), CompareCompileError> {
+    let ComparePredicate::Count {
+        relation,
+        distinct,
+        predicate,
+        comparison,
+        rhs,
+    } = cur
+    else {
+        return Err(CompareCompileError::UnboundedJoin);
+    };
+    let part = partition_subquery_raw(predicate, outer)?;
+    let rel_id = hoist.relations.intern(relation.as_ref());
+    let inner_len = part.inner_local.len();
+    let residual_len = part.residual.len();
+    let RawSubqueryPartition {
+        inner_local,
+        key_pairs,
+        residual,
+        correlated,
+    } = part;
+    work.push(CompilePredFrame::FinishGroupCount {
+        relation: rel_id,
+        inner_binding: Count(outer),
+        distinct: *distinct,
+        key_pairs,
+        correlated,
+        comparison: *comparison,
+        rhs: compile_expr(rhs)?,
+        inner_len,
+        residual_len,
+    });
+    push_subquery_slices(&inner_local, &residual, outer + 1_usize, work);
+    Ok(())
+}
+
+/// Compile one `ComparePredicate` node on the iterative work stack.
+fn step_compile_pred<'a>(
+    cur: &'a ComparePredicate,
+    outer: usize,
+    hoist: &mut ClauseHoist<'_>,
+    work: &mut Vec<CompilePredFrame<'a>>,
+    built: &mut Vec<CompiledComparePred>,
+) -> Result<(), CompareCompileError> {
     match cur {
-        ComparePredicate::True => Ok(CompiledComparePred::True),
+        ComparePredicate::And(lhs, rhs) => {
+            work.push(CompilePredFrame::CombineAnd);
+            work.push(CompilePredFrame::Compile {
+                pred: rhs,
+                outer_bindings: outer,
+            });
+            work.push(CompilePredFrame::Compile {
+                pred: lhs,
+                outer_bindings: outer,
+            });
+        }
+        ComparePredicate::Or(lhs, rhs) => {
+            work.push(CompilePredFrame::CombineOr);
+            work.push(CompilePredFrame::Compile {
+                pred: rhs,
+                outer_bindings: outer,
+            });
+            work.push(CompilePredFrame::Compile {
+                pred: lhs,
+                outer_bindings: outer,
+            });
+        }
+        ComparePredicate::True => built.push(CompiledComparePred::True),
         ComparePredicate::Compare(comp) => {
-            Ok(CompiledComparePred::Compare(compile_comparison(comp)?))
-        }
-        ComparePredicate::NotExists {
-            relation,
-            predicate,
-        } => {
-            let spec = compile_antijoin(
-                ExistencePolarity::Absent,
-                relation.as_ref(),
-                predicate,
-                outer_bindings,
-                hoist,
-            )?;
-            Ok(CompiledComparePred::Subquery(
-                hoist.push_subquery(CompiledSubquery::Antijoin(spec)),
-            ))
-        }
-        ComparePredicate::Exists {
-            relation,
-            predicate,
-        } => {
-            let spec = compile_antijoin(
-                ExistencePolarity::Present,
-                relation.as_ref(),
-                predicate,
-                outer_bindings,
-                hoist,
-            )?;
-            Ok(CompiledComparePred::Subquery(
-                hoist.push_subquery(CompiledSubquery::Antijoin(spec)),
-            ))
-        }
-        ComparePredicate::Count {
-            relation,
-            distinct,
-            predicate,
-            comparison,
-            rhs,
-        } => {
-            let spec = compile_group_count(
-                relation.as_ref(),
-                *distinct,
-                predicate,
-                *comparison,
-                rhs,
-                outer_bindings,
-                hoist,
-            )?;
-            Ok(CompiledComparePred::Subquery(
-                hoist.push_subquery(CompiledSubquery::GroupCount(spec)),
-            ))
+            built.push(CompiledComparePred::Compare(compile_comparison(comp)?));
         }
         ComparePredicate::Cyclic {
             edge_relation,
@@ -237,21 +377,45 @@ fn compile_pred_leaf(
                 to_expr,
                 hoist,
             )?;
-            Ok(CompiledComparePred::Cycle(id))
+            built.push(CompiledComparePred::Cycle(id));
         }
-        ComparePredicate::And(..) | ComparePredicate::Or(..) => {
-            Err(CompareCompileError::UnboundedJoin)
-        }
+        ComparePredicate::NotExists {
+            relation,
+            predicate,
+        } => enqueue_antijoin_frame(
+            ExistencePolarity::Absent,
+            relation.as_ref(),
+            predicate,
+            outer,
+            hoist,
+            work,
+        )?,
+        ComparePredicate::Exists {
+            relation,
+            predicate,
+        } => enqueue_antijoin_frame(
+            ExistencePolarity::Present,
+            relation.as_ref(),
+            predicate,
+            outer,
+            hoist,
+            work,
+        )?,
+        ComparePredicate::Count { .. } => enqueue_group_count_frame(cur, outer, hoist, work)?,
     }
+    Ok(())
 }
 
-/// Compile a general `ComparePredicate` into `CompiledComparePred`, hoisting every subquery & cycle.
+/// Compile a general `ComparePredicate` iteratively into `CompiledComparePred`, hoisting every subquery & cycle.
 pub(super) fn compile_pred(
     pred: &ComparePredicate,
     outer_bindings: usize,
     hoist: &mut ClauseHoist<'_>,
 ) -> Result<CompiledComparePred, CompareCompileError> {
-    let mut work = vec![CompilePredFrame::Compile(pred)];
+    let mut work = vec![CompilePredFrame::Compile {
+        pred,
+        outer_bindings,
+    }];
     let mut built: Vec<CompiledComparePred> = Vec::with_capacity(4);
     while let Some(frame) = work.pop() {
         match frame {
@@ -267,19 +431,60 @@ pub(super) fn compile_pred(
                 };
                 built.push(CompiledComparePred::Or(Box::new(lhs), Box::new(rhs)));
             }
-            CompilePredFrame::Compile(ComparePredicate::And(lhs, rhs)) => {
-                work.push(CompilePredFrame::CombineAnd);
-                work.push(CompilePredFrame::Compile(rhs));
-                work.push(CompilePredFrame::Compile(lhs));
+            CompilePredFrame::FinishAntijoin {
+                polarity,
+                relation,
+                inner_binding,
+                key_pairs,
+                correlated,
+                inner_len,
+                residual_len,
+            } => {
+                let filters = drain_subquery_filters(&mut built, inner_len, residual_len)?;
+                let spec = CompiledAntijoin {
+                    polarity,
+                    relation,
+                    inner_binding,
+                    inner_local_filters: filters.inner_local,
+                    key_pairs,
+                    residual: filters.residual,
+                    correlated,
+                };
+                built.push(CompiledComparePred::Subquery(
+                    hoist.push_subquery(CompiledSubquery::Antijoin(spec)),
+                ));
             }
-            CompilePredFrame::Compile(ComparePredicate::Or(lhs, rhs)) => {
-                work.push(CompilePredFrame::CombineOr);
-                work.push(CompilePredFrame::Compile(rhs));
-                work.push(CompilePredFrame::Compile(lhs));
+            CompilePredFrame::FinishGroupCount {
+                relation,
+                inner_binding,
+                distinct,
+                key_pairs,
+                correlated,
+                comparison,
+                rhs,
+                inner_len,
+                residual_len,
+            } => {
+                let filters = drain_subquery_filters(&mut built, inner_len, residual_len)?;
+                let spec = CompiledGroupCount {
+                    relation,
+                    inner_binding,
+                    distinct,
+                    inner_local_filters: filters.inner_local,
+                    key_pairs,
+                    residual: filters.residual,
+                    correlated,
+                    comparison,
+                    rhs,
+                };
+                built.push(CompiledComparePred::Subquery(
+                    hoist.push_subquery(CompiledSubquery::GroupCount(spec)),
+                ));
             }
-            CompilePredFrame::Compile(cur) => {
-                built.push(compile_pred_leaf(cur, outer_bindings, hoist)?);
-            }
+            CompilePredFrame::Compile {
+                pred: cur,
+                outer_bindings: outer,
+            } => step_compile_pred(cur, outer, hoist, &mut work, &mut built)?,
         }
     }
     built.pop().ok_or(CompareCompileError::UnboundedJoin)
@@ -352,24 +557,23 @@ pub(super) fn extract_equi_keys(
     }
 }
 
-/// Partition subquery conjuncts into inner local filters, correlated equi-join keys, and residuals.
-struct SubqueryPartition {
-    /// Inner-only local filters.
-    inner_local: Box<[CompiledComparePred]>,
+/// Partitioned uncompiled subquery conjuncts ready for iterative compilation.
+struct RawSubqueryPartition<'a> {
+    /// Inner-only local predicate conjuncts.
+    inner_local: Vec<&'a ComparePredicate>,
     /// Correlated equi-join key pairs.
     key_pairs: Box<[CompiledJoinKeyPair]>,
-    /// Residual correlated predicates checked within matching hash buckets.
-    residual: Box<[CompiledComparePred]>,
+    /// Residual correlated predicate conjuncts checked within matching hash buckets.
+    residual: Vec<&'a ComparePredicate>,
     /// Whether the subquery references any outer binding.
     correlated: Flag,
 }
 
-/// Partition a subquery's predicate against `inner_binding = outer_bindings`.
-fn partition_subquery(
+/// Partition a subquery's predicate against `inner_binding = outer_bindings` without recursion.
+fn partition_subquery_raw(
     predicate: &ComparePredicate,
     outer_bindings: usize,
-    hoist: &mut ClauseHoist<'_>,
-) -> Result<SubqueryPartition, CompareCompileError> {
+) -> Result<RawSubqueryPartition<'_>, CompareCompileError> {
     let mut conjuncts = Vec::new();
     flatten_conjuncts(predicate, &mut conjuncts);
     let inner_binding = outer_bindings;
@@ -384,7 +588,7 @@ fn partition_subquery(
         outer_refs.clear();
         pred_bindings(conj, outer_bindings, &mut outer_refs);
         if outer_refs.is_empty() {
-            inner_local.push(compile_pred(conj, outer_bindings + 1_usize, hoist)?);
+            inner_local.push(conj);
             continue;
         }
         references_outer = Flag::Raised;
@@ -394,10 +598,10 @@ fn partition_subquery(
             }
             EquiExtract::Partial(pairs) => {
                 key_pairs.extend(pairs);
-                residual.push(compile_pred(conj, outer_bindings + 1_usize, hoist)?);
+                residual.push(conj);
             }
             EquiExtract::None => {
-                residual.push(compile_pred(conj, outer_bindings + 1_usize, hoist)?);
+                residual.push(conj);
             }
         }
     }
@@ -406,57 +610,11 @@ fn partition_subquery(
         return Err(CompareCompileError::UnboundedJoin);
     }
 
-    Ok(SubqueryPartition {
-        inner_local: inner_local.into_boxed_slice(),
+    Ok(RawSubqueryPartition {
+        inner_local,
         key_pairs: key_pairs.into_boxed_slice(),
-        residual: residual.into_boxed_slice(),
+        residual,
         correlated: references_outer,
-    })
-}
-
-/// Compile a `not exists` or `exists` predicate into a hash-indexed `CompiledAntijoin`.
-fn compile_antijoin(
-    polarity: ExistencePolarity,
-    relation: &str,
-    predicate: &ComparePredicate,
-    outer_bindings: usize,
-    hoist: &mut ClauseHoist<'_>,
-) -> Result<CompiledAntijoin, CompareCompileError> {
-    let part = partition_subquery(predicate, outer_bindings, hoist)?;
-    let rel_id = hoist.relations.intern(relation);
-    Ok(CompiledAntijoin {
-        polarity,
-        relation: rel_id,
-        inner_binding: Count(outer_bindings),
-        inner_local_filters: part.inner_local,
-        key_pairs: part.key_pairs,
-        residual: part.residual,
-        correlated: part.correlated,
-    })
-}
-
-/// Compile a `count(...) <cmp> <rhs>` predicate into a hash-bucketed `CompiledGroupCount`.
-fn compile_group_count(
-    relation: &str,
-    distinct: CompareDistinct,
-    predicate: &ComparePredicate,
-    comparison: Comparison,
-    rhs: &CompareExpr,
-    outer_bindings: usize,
-    hoist: &mut ClauseHoist<'_>,
-) -> Result<CompiledGroupCount, CompareCompileError> {
-    let part = partition_subquery(predicate, outer_bindings, hoist)?;
-    let rel_id = hoist.relations.intern(relation);
-    Ok(CompiledGroupCount {
-        relation: rel_id,
-        inner_binding: Count(outer_bindings),
-        distinct,
-        inner_local_filters: part.inner_local,
-        key_pairs: part.key_pairs,
-        residual: part.residual,
-        correlated: part.correlated,
-        comparison,
-        rhs: compile_expr(rhs)?,
     })
 }
 
@@ -485,49 +643,14 @@ fn partition_clause_conjuncts<'a>(
     let mut refs = BTreeSet::new();
     for &conj in conjuncts {
         match conj {
-            ComparePredicate::NotExists {
-                relation,
-                predicate,
-            } => {
-                let spec = compile_antijoin(
-                    ExistencePolarity::Absent,
-                    relation.as_ref(),
-                    predicate,
-                    binding_count,
-                    hoist,
-                )?;
-                top_subqueries.push(hoist.push_subquery(CompiledSubquery::Antijoin(spec)));
-            }
-            ComparePredicate::Exists {
-                relation,
-                predicate,
-            } => {
-                let spec = compile_antijoin(
-                    ExistencePolarity::Present,
-                    relation.as_ref(),
-                    predicate,
-                    binding_count,
-                    hoist,
-                )?;
-                top_subqueries.push(hoist.push_subquery(CompiledSubquery::Antijoin(spec)));
-            }
-            ComparePredicate::Count {
-                relation,
-                distinct,
-                predicate,
-                comparison,
-                rhs,
-            } => {
-                let spec = compile_group_count(
-                    relation.as_ref(),
-                    *distinct,
-                    predicate,
-                    *comparison,
-                    rhs,
-                    binding_count,
-                    hoist,
-                )?;
-                top_subqueries.push(hoist.push_subquery(CompiledSubquery::GroupCount(spec)));
+            ComparePredicate::NotExists { .. }
+            | ComparePredicate::Exists { .. }
+            | ComparePredicate::Count { .. } => {
+                let CompiledComparePred::Subquery(id) = compile_pred(conj, binding_count, hoist)?
+                else {
+                    return Err(CompareCompileError::UnboundedJoin);
+                };
+                top_subqueries.push(id);
             }
             ComparePredicate::Cyclic {
                 edge_relation,

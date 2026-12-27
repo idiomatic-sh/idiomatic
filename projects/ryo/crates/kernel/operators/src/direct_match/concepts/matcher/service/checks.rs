@@ -3,8 +3,8 @@
 use super::super::constants::UNRESOLVED_FI;
 use super::super::interface::MatcherServicePort;
 use super::super::types::{
-    CachedDirectItem, Cand, CandMeta, JoinIdx, MatchFlow, NodeStep, RegIdx, SlotLookup, TimeStamp,
-    VmRun,
+    CachedDirectItem, Cand, CandMeta, CollectKeysBase, JoinIdx, MatchFlow, NodeStep, RegIdx,
+    SlotLookup, TimeStamp, VmRun,
 };
 use super::{MatcherSessionService, dispatch, local, local_join, sibling};
 use crate::direct_match::concepts::vm_ir::ops::{
@@ -392,6 +392,17 @@ where
         .joins
         .get(usize::from(join_idx.0))
         .ok_or(WalkError::Library)?;
+    if let CollectKeysBase::Active(base) = session.state.collect_keys_base
+        && let crate::direct_match::concepts::vm_ir::schema::JoinTarget::Slot(other_slot) =
+            join_test.other
+        && !session
+            .state
+            .slots
+            .get(base.0..)
+            .is_some_and(|inner| inner.iter().any(|bound| bound.slot == other_slot))
+    {
+        return Ok(Flag::Raised);
+    }
     let cand = session.state.reg(self_reg)?;
     local_join::check_join(session, run, cand, join_test)
 }

@@ -9,12 +9,12 @@ use super::stack::{PoppedFrame, TrieFrame, TrieFrameStack};
 use crate::direct_match::concepts::screener::types::ActiveScreenView;
 use crate::direct_match::concepts::trie_dispatch::interface::TrieDispatchInput;
 use crate::direct_match::concepts::vm_ir::schema::{TRIE_EMPTY, TrieId};
-use crate::direct_match::concepts::vm_ir::trie::{ClauseSet, KindLut, TrieNode};
+use crate::direct_match::concepts::vm_ir::trie::{ClauseSet, KindLut, SplitKey, TrieNode};
 use crate::direct_match::schema::{BitWord, ClauseId, DedupGen};
 use ryo_language::connection::errors::WalkError;
 use ryo_language::walk::concepts::syntax_tree::interface::SyntaxTreeServicePort;
 use ryo_language::walk::concepts::syntax_tree::schema::{FieldChild, KindMask, NodeFacts};
-use ryo_language::{FieldCode, Flag};
+use ryo_language::{FieldCode, Flag, KindBits};
 
 /// Allocate or reuse a non-zero deduplication generation for branching trie traversal.
 #[inline]
@@ -29,6 +29,34 @@ fn advance_gen(gen_counter: &mut DedupGen, dedup_gen: DedupGen) -> DedupGen {
         DedupGen(next)
     };
     *gen_counter
+}
+
+/// Return `Flag::Raised` if every constrained branch of `key` is dead in `trie_live`,
+/// allowing the cursor to skip `tree.fact()` / `has_semantic_edge()` / byte scanning completely.
+#[inline]
+fn split_branches_all_dead(trie_live: &[BitWord], key: &SplitKey) -> Flag {
+    let dead = match key {
+        SplitKey::FactZero { next, .. }
+        | SplitKey::FactCmpSpan { next, .. }
+        | SplitKey::HasSemanticEdge { next, .. }
+        | SplitKey::HasByte { next, .. } => trie_is_live(trie_live, *next) == Flag::Lowered,
+        SplitKey::BindingState(table) => table
+            .iter()
+            .all(|&id| trie_is_live(trie_live, id) == Flag::Lowered),
+        SplitKey::BindingAccess(table) => table
+            .iter()
+            .all(|&id| trie_is_live(trie_live, id) == Flag::Lowered),
+        SplitKey::Tag(_)
+        | SplitKey::Text(_)
+        | SplitKey::StaticName(_)
+        | SplitKey::QualifiedName(_)
+        | SplitKey::BindingKind(_)
+        | SplitKey::BindingTarget(_)
+        | SplitKey::Op(_)
+        | SplitKey::ParentKind(_)
+        | SplitKey::FirstByte(_) => false,
+    };
+    if dead { Flag::Raised } else { Flag::Lowered }
 }
 
 /// Push a branch onto `stack` when `id` is non-empty and live in `trie_live`.
@@ -280,6 +308,30 @@ fn is_terminal_leaf(arena: &[TrieNode], id: TrieId) -> Flag {
     if leaf { Flag::Raised } else { Flag::Lowered }
 }
 
+/// Resolve a child-kind lookup branch, deduplicating empty and terminal-leaf kinds.
+#[inline]
+fn resolve_child_kind_branch(
+    arena: &[TrieNode],
+    trie_live: &[BitWord],
+    by_kind: &KindLut,
+    child_kind: KindBits,
+    seen_leaf_kinds: &mut KindMask,
+) -> (TrieId, Flag) {
+    if seen_leaf_kinds[child_kind] == Flag::Raised {
+        return (TRIE_EMPTY, Flag::Lowered);
+    }
+    let sub_live = live_or_empty(trie_live, kind_lut_get(by_kind, child_kind));
+    if trie_is_empty(sub_live) == Flag::Raised {
+        seen_leaf_kinds.extend([child_kind]);
+        return (TRIE_EMPTY, Flag::Lowered);
+    }
+    if is_terminal_leaf(arena, sub_live) == Flag::Raised {
+        seen_leaf_kinds.extend([child_kind]);
+        return (sub_live, Flag::Raised);
+    }
+    (sub_live, Flag::Lowered)
+}
+
 /// Push live child branches for a multi-valued field, deduplicating pure terminal leaf branches.
 #[inline]
 fn step_multi_field_children<T>(
@@ -341,48 +393,43 @@ fn step_multi_field_children<T>(
         {
             let mut seen_leaf_kinds = KindMask::EMPTY;
             for &child in children.iter().rev() {
-                let mut sub_live = TRIE_EMPTY;
-                let mut sub_is_leaf = Flag::Lowered;
-                if has_by_kind == Flag::Raised {
+                let (sub_live, sub_is_leaf) = if has_by_kind == Flag::Raised {
                     let child_kind = tree.node_kind(child);
-                    if seen_leaf_kinds[child_kind] == Flag::Lowered {
-                        sub_live =
-                            live_or_empty(trie_live, kind_lut_get(branch.by_kind, child_kind));
-                        if trie_is_empty(sub_live) == Flag::Raised {
-                            seen_leaf_kinds.extend([child_kind]);
-                        } else if is_terminal_leaf(arena, sub_live) == Flag::Raised {
-                            sub_is_leaf = Flag::Raised;
-                            seen_leaf_kinds.extend([child_kind]);
-                        } else {
-                            // Non-leaf subtree inspects `child` and must visit every child.
-                        }
-                    }
-                }
+                    resolve_child_kind_branch(
+                        arena,
+                        trie_live,
+                        branch.by_kind,
+                        child_kind,
+                        &mut seen_leaf_kinds,
+                    )
+                } else {
+                    (TRIE_EMPTY, Flag::Lowered)
+                };
                 let has_sub = trie_is_empty(sub_live) == Flag::Lowered;
-                if has_sub || any_per_child == Flag::Raised {
-                    let (frame_cur, frame_facts) = if any_per_child == Flag::Raised
-                        || (has_sub && sub_is_leaf == Flag::Lowered)
-                    {
+                if !has_sub && any_per_child == Flag::Lowered {
+                    continue;
+                }
+                let (frame_cur, frame_facts) =
+                    if any_per_child == Flag::Raised || (has_sub && sub_is_leaf == Flag::Lowered) {
                         (child, tree.node(child))
                     } else {
                         (cursor.cur, cursor.cur_facts)
                     };
-                    if any_per_child == Flag::Raised {
-                        cursor.stack.push(TrieFrame {
-                            cur: frame_cur,
-                            cur_facts: frame_facts,
-                            id: any_live,
-                            dedup_gen: cur_gen,
-                        });
-                    }
-                    if has_sub {
-                        cursor.stack.push(TrieFrame {
-                            cur: frame_cur,
-                            cur_facts: frame_facts,
-                            id: sub_live,
-                            dedup_gen: cur_gen,
-                        });
-                    }
+                if any_per_child == Flag::Raised {
+                    cursor.stack.push(TrieFrame {
+                        cur: frame_cur,
+                        cur_facts: frame_facts,
+                        id: any_live,
+                        dedup_gen: cur_gen,
+                    });
+                }
+                if has_sub {
+                    cursor.stack.push(TrieFrame {
+                        cur: frame_cur,
+                        cur_facts: frame_facts,
+                        id: sub_live,
+                        dedup_gen: cur_gen,
+                    });
                 }
             }
         }
@@ -566,6 +613,10 @@ where
             cursor.cur_id = live_or_empty(active.trie_live, *next);
         }
         TrieNode::Split { key, wildcard } => {
+            if split_branches_all_dead(active.trie_live, key) == Flag::Raised {
+                cursor.cur_id = live_or_empty(active.trie_live, *wildcard);
+                return Ok(());
+            }
             let sub = lookup_split(tree, input, key, cursor.cur, cursor.cur_facts)?;
             let sub_live = live_or_empty(active.trie_live, sub);
             if trie_is_empty(sub_live) == Flag::Lowered {
@@ -644,29 +695,33 @@ where
     let mut node = first_node;
     loop {
         if let TrieNode::Split { key, wildcard } = node {
-            let sub = match lookup_split(tree, input, key, cursor.cur, cursor.cur_facts) {
-                Ok(id) => id,
-                Err(err) => {
-                    cursor.stack.clear();
-                    return Err(err);
-                }
-            };
-            if trie_is_empty(sub) == Flag::Lowered
-                && trie_is_live(active.trie_live, sub) == Flag::Raised
-            {
-                if trie_is_empty(*wildcard) == Flag::Lowered {
-                    push_if_live(
-                        cursor.stack,
-                        active.trie_live,
-                        cursor.cur,
-                        cursor.cur_facts,
-                        *wildcard,
-                        cursor.dedup_gen,
-                    );
-                }
-                cursor.cur_id = sub;
-            } else {
+            if split_branches_all_dead(active.trie_live, key) == Flag::Raised {
                 cursor.cur_id = live_or_empty(active.trie_live, *wildcard);
+            } else {
+                let sub = match lookup_split(tree, input, key, cursor.cur, cursor.cur_facts) {
+                    Ok(id) => id,
+                    Err(err) => {
+                        cursor.stack.clear();
+                        return Err(err);
+                    }
+                };
+                if trie_is_empty(sub) == Flag::Lowered
+                    && trie_is_live(active.trie_live, sub) == Flag::Raised
+                {
+                    if trie_is_empty(*wildcard) == Flag::Lowered {
+                        push_if_live(
+                            cursor.stack,
+                            active.trie_live,
+                            cursor.cur,
+                            cursor.cur_facts,
+                            *wildcard,
+                            cursor.dedup_gen,
+                        );
+                    }
+                    cursor.cur_id = sub;
+                } else {
+                    cursor.cur_id = live_or_empty(active.trie_live, *wildcard);
+                }
             }
         } else if let Err(err) = step_trie_node(tree, active, input, cursor, node, out) {
             cursor.stack.clear();

@@ -71,7 +71,7 @@ fn collect_inner_bound_slots(root: &CompiledShape, out: &mut BTreeSet<Count>) {
             CaptureMode::Project => {
                 out.extend([Count(0)]);
             }
-            CaptureMode::Operand(slot) => {
+            CaptureMode::Operand(slot) | CaptureMode::KeyOnly(slot) => {
                 out.extend([slot]);
             }
             CaptureMode::Local => {}
@@ -86,33 +86,96 @@ fn collect_inner_bound_slots(root: &CompiledShape, out: &mut BTreeSet<Count>) {
     }
 }
 
-/// Worklist item for checking nested keyed edges and outer-slot joins without recursion.
-enum CacheScanItem<'a> {
-    /// Inspect edges and join tests on this shape.
-    Shape(&'a CompiledShape),
-    /// Inspect an outgoing edge and its target shape.
-    Edge(&'a CompiledEdge),
-    /// Inspect a single join test for outer-slot references.
-    Join(&'a CompiledJoinTest),
+/// Returns `Flag::Raised` if `root` positively binds `wanted` anywhere in its subtree.
+fn shape_binds_slot(root: &CompiledShape, wanted: Count) -> Flag {
+    let mut stack = vec![root];
+    while let Some(shape) = stack.pop() {
+        let here = match shape.capture {
+            CaptureMode::Project => wanted == Count(0),
+            CaptureMode::Operand(slot) | CaptureMode::KeyOnly(slot) => slot == wanted,
+            CaptureMode::Local => false,
+        };
+        if here {
+            return Flag::Raised;
+        }
+        stack.extend(
+            shape
+                .edges
+                .iter()
+                .filter(|edge| classify::bind_seal(edge.seal) == Flag::Raised)
+                .map(|edge| &edge.target),
+        );
+    }
+    Flag::Lowered
 }
 
-/// Reports whether `shape` contains a nested keyed edge or any join test referencing an outer slot.
-fn target_has_nested_key_or_outer_join(root: &CompiledShape, inner: &BTreeSet<Count>) -> Flag {
-    let mut stack = vec![CacheScanItem::Shape(root)];
+/// Worklist item for checking nested outer-slot dependencies under bounded quantifiers.
+enum CacheScanItem<'a> {
+    /// Inspect edges and join tests on this shape with bounded-quantifier nesting flag.
+    Shape(&'a CompiledShape, Flag),
+    /// Inspect an outgoing edge and its target shape with parent bounded-quantifier nesting flag.
+    Edge(&'a CompiledEdge, Flag),
+    /// Inspect a single join test for outer-slot references under bounded quantifiers.
+    Join(&'a CompiledJoinTest, Flag),
+}
+
+/// Reports whether `root` has any outer-slot dependency that cannot be soundly skipped during `CollectKeys`.
+///
+/// Outside bounded quantifiers (`First`/`Last`/`CollectCount`/`CollectMoreThan`), outer-slot `CheckJoin`s,
+/// non-binding cardinality probes (`ProbeAbsent`/`ProbeCount`/`ProbeMoreThan`), and outer-keyed edges that do
+/// not bind `sibling` are skipped during `CollectKeys` to build an invariant superset index ONCE per owner.
+fn target_has_uncacheable_outer_dep(
+    root: &CompiledShape,
+    inner: &BTreeSet<Count>,
+    sibling: Count,
+) -> Flag {
+    let mut stack = vec![CacheScanItem::Shape(root, Flag::Lowered)];
     while let Some(item) = stack.pop() {
         match item {
-            CacheScanItem::Shape(shape) => {
-                stack.extend(shape.edges.iter().map(CacheScanItem::Edge));
-                stack.extend(shape.join_tests.iter().map(CacheScanItem::Join));
+            CacheScanItem::Shape(shape, under_bounded) => {
+                stack.extend(
+                    shape
+                        .edges
+                        .iter()
+                        .map(|edge| CacheScanItem::Edge(edge, under_bounded)),
+                );
+                stack.extend(
+                    shape
+                        .join_tests
+                        .iter()
+                        .map(|jt| CacheScanItem::Join(jt, under_bounded)),
+                );
             }
-            CacheScanItem::Edge(edge) => {
-                if !matches!(edge.key, EdgeKey::Unkeyed) {
-                    return Flag::Raised;
+            CacheScanItem::Edge(edge, under_bounded) => {
+                let is_probe_cardinality = matches!(edge.seal, Seal::Absent)
+                    || (matches!(edge.seal, Seal::Count(_) | Seal::MoreThan(_))
+                        && edge.target.has_captures == Flag::Lowered);
+                if is_probe_cardinality {
+                    if shape_binds_slot(&edge.target, sibling) == Flag::Raised {
+                        return Flag::Raised;
+                    }
+                    continue;
                 }
-                stack.push(CacheScanItem::Shape(&edge.target));
+                if let EdgeKey::Equal { owner, .. } = edge.key
+                    && !inner.contains(&owner)
+                {
+                    if under_bounded == Flag::Raised
+                        || shape_binds_slot(&edge.target, sibling) == Flag::Raised
+                    {
+                        return Flag::Raised;
+                    }
+                    continue;
+                }
+                let child_bounded = if under_bounded == Flag::Raised || edge.seal != Seal::Exists {
+                    Flag::Raised
+                } else {
+                    Flag::Lowered
+                };
+                stack.push(CacheScanItem::Shape(&edge.target, child_bounded));
             }
-            CacheScanItem::Join(join_test) => {
-                if let JoinTarget::Slot(slot) = join_test.other
+            CacheScanItem::Join(join_test, under_bounded) => {
+                if under_bounded == Flag::Raised
+                    && let JoinTarget::Slot(slot) = join_test.other
                     && !inner.contains(&slot)
                 {
                     return Flag::Raised;
@@ -123,14 +186,15 @@ fn target_has_nested_key_or_outer_join(root: &CompiledShape, inner: &BTreeSet<Co
     Flag::Lowered
 }
 
-/// Reports whether a keyed sibling/child edge target is safe to cache across distinct owners.
+/// Reports whether a keyed sibling/child/descendant edge target is safe to cache across distinct owners.
 ///
-/// Returns [`Flag::Lowered`] whenever `target` contains a nested keyed edge OR any
-/// `CompiledJoinTest` referencing an outer slot not bound inside `target`.
-pub(super) fn edge_target_is_cacheable(target: &CompiledShape) -> Flag {
+/// Outer-slot joins on `target` itself (such as `d.start > a.start`) and along `Seal::Exists` paths,
+/// non-binding cardinality probes, and outer-keyed edges not binding `sibling` are skipped during
+/// `CollectKeys` and enforced verbatim at probe time, so they preserve O(1) index cacheability.
+pub(super) fn edge_target_is_cacheable(target: &CompiledShape, sibling: Count) -> Flag {
     let mut inner = BTreeSet::new();
     collect_inner_bound_slots(target, &mut inner);
-    if target_has_nested_key_or_outer_join(target, &inner) == Flag::Raised {
+    if target_has_uncacheable_outer_dep(target, &inner, sibling) == Flag::Raised {
         Flag::Lowered
     } else {
         Flag::Raised

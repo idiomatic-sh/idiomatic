@@ -4,7 +4,9 @@ use super::super::constants::BUILTIN_MODULE;
 use super::super::types::{
     AnnotationOrigin, FactBytesLookup, PackedOrigin, QualifiedText, ScopedSpan, SpanKey,
 };
-use super::semantic_types::{QualMatch, QualPrefix, QualPrefixKind, SemanticTarget};
+use super::semantic_types::{
+    ImportPrefixEntry, QualMatch, QualPrefix, QualPrefixKind, SemanticTarget,
+};
 use compact_str::CompactString;
 use ruff_python_ast::{AnyNodeRef, Expr, ExprContext, ExprName, NodeKind as RuffNodeKind};
 use ruff_text_size::Ranged as _;
@@ -16,7 +18,8 @@ pub(super) fn format_chain_with_prefix(
     prefix: QualPrefix,
     head_name: &str,
     attrs: &[&str],
-    import_prefixes: &[QualifiedText],
+    module_prefixes: &[Box<str>],
+    import_prefixes: &[ImportPrefixEntry],
 ) -> QualMatch {
     match prefix.decode() {
         QualPrefixKind::None => QualMatch::Absent,
@@ -36,23 +39,51 @@ pub(super) fn format_chain_with_prefix(
             QualMatch::Found(QualifiedText(out))
         }
         QualPrefixKind::Import(idx) => {
-            let Some(base) = usize::try_from(idx)
+            let Some(entry) = usize::try_from(idx)
                 .ok()
                 .and_then(|pos| import_prefixes.get(pos))
             else {
                 return QualMatch::Absent;
             };
-            if attrs.is_empty() {
-                return QualMatch::Found(base.clone());
+            match entry {
+                ImportPrefixEntry::Module(mod_id) => {
+                    let Some(base) = usize::try_from(mod_id.0)
+                        .ok()
+                        .and_then(|pos| module_prefixes.get(pos))
+                    else {
+                        return QualMatch::Absent;
+                    };
+                    let len = base.len() + attrs.iter().map(|part| part.len() + 1).sum::<usize>();
+                    let mut out = CompactString::with_capacity(len);
+                    out.push_str(base);
+                    for part in attrs {
+                        out.push('.');
+                        out.push_str(part);
+                    }
+                    QualMatch::Found(QualifiedText(out))
+                }
+                ImportPrefixEntry::FromMember { module, member } => {
+                    let Some(base) = usize::try_from(module.0)
+                        .ok()
+                        .and_then(|pos| module_prefixes.get(pos))
+                    else {
+                        return QualMatch::Absent;
+                    };
+                    let len = base.len()
+                        + 1
+                        + member.len()
+                        + attrs.iter().map(|part| part.len() + 1).sum::<usize>();
+                    let mut out = CompactString::with_capacity(len);
+                    out.push_str(base);
+                    out.push('.');
+                    out.push_str(member.as_str());
+                    for part in attrs {
+                        out.push('.');
+                        out.push_str(part);
+                    }
+                    QualMatch::Found(QualifiedText(out))
+                }
             }
-            let len = base.0.len() + attrs.iter().map(|part| part.len() + 1).sum::<usize>();
-            let mut out = CompactString::with_capacity(len);
-            out.push_str(base.0.as_str());
-            for part in attrs {
-                out.push('.');
-                out.push_str(part);
-            }
-            QualMatch::Found(QualifiedText(out))
         }
     }
 }
@@ -238,7 +269,8 @@ fn emit_dotted_bytes<R>(
 pub(super) fn with_ast_qualified_bytes<R>(
     ast: AnyNodeRef<'_>,
     origin: AnnotationOrigin,
-    import_prefixes: &[QualifiedText],
+    module_prefixes: &[Box<str>],
+    import_prefixes: &[ImportPrefixEntry],
     qual_head_bloom: &[u64; 4],
     lookup_prefix: impl Fn(SemanticTarget) -> QualPrefix,
     mut inspect: impl FnMut(&[u8]) -> R,
@@ -264,21 +296,37 @@ pub(super) fn with_ast_qualified_bytes<R>(
     };
     match prefix.decode() {
         QualPrefixKind::None => FactBytesLookup::Absent,
-        QualPrefixKind::Import(idx) if attrs.is_empty() => usize::try_from(idx)
-            .ok()
-            .and_then(|pos| import_prefixes.get(pos))
-            .map_or(FactBytesLookup::Absent, |base| {
-                FactBytesLookup::Found(inspect(base.0.as_bytes()))
-            }),
         QualPrefixKind::Import(idx) => {
-            let Some(base) = usize::try_from(idx)
+            let Some(entry) = usize::try_from(idx)
                 .ok()
                 .and_then(|pos| import_prefixes.get(pos))
-                .map(|entry| entry.0.as_bytes())
             else {
                 return FactBytesLookup::Absent;
             };
-            emit_dotted_bytes(&[base], attrs, inspect)
+            match entry {
+                ImportPrefixEntry::Module(mod_id) => {
+                    let Some(base) = usize::try_from(mod_id.0)
+                        .ok()
+                        .and_then(|pos| module_prefixes.get(pos))
+                    else {
+                        return FactBytesLookup::Absent;
+                    };
+                    if attrs.is_empty() {
+                        FactBytesLookup::Found(inspect(base.as_bytes()))
+                    } else {
+                        emit_dotted_bytes(&[base.as_bytes()], attrs, inspect)
+                    }
+                }
+                ImportPrefixEntry::FromMember { module, member } => {
+                    let Some(base) = usize::try_from(module.0)
+                        .ok()
+                        .and_then(|pos| module_prefixes.get(pos))
+                    else {
+                        return FactBytesLookup::Absent;
+                    };
+                    emit_dotted_bytes(&[base.as_bytes(), member.as_bytes()], attrs, inspect)
+                }
+            }
         }
         QualPrefixKind::Builtin => emit_dotted_bytes(
             &[BUILTIN_MODULE.as_bytes(), parts.head.id.as_str().as_bytes()],
@@ -292,7 +340,8 @@ pub(super) fn with_ast_qualified_bytes<R>(
 pub(super) fn resolve_ast_qualified(
     ast: AnyNodeRef<'_>,
     origin: AnnotationOrigin,
-    import_prefixes: &[QualifiedText],
+    module_prefixes: &[Box<str>],
+    import_prefixes: &[ImportPrefixEntry],
     lookup_prefix: impl Fn(SemanticTarget) -> QualPrefix,
 ) -> SyntaxValue {
     let ChainDecompose::Found(parts) = decompose_chain(ast) else {
@@ -314,7 +363,13 @@ pub(super) fn resolve_ast_qualified(
     } else {
         &parts.attrs_overflow
     };
-    match format_chain_with_prefix(prefix, parts.head.id.as_str(), attrs, import_prefixes) {
+    match format_chain_with_prefix(
+        prefix,
+        parts.head.id.as_str(),
+        attrs,
+        module_prefixes,
+        import_prefixes,
+    ) {
         QualMatch::Found(text) => SyntaxValue::Text(text.0.as_str().into()),
         QualMatch::Absent => SyntaxValue::Absent,
     }

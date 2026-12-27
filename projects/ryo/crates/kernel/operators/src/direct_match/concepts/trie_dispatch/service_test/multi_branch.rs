@@ -145,6 +145,7 @@ fn compile_multi_branch_program() -> DirectProgram {
         supported_properties: ryo_relations::description::types::SyntaxPropertyMask::ALL,
         token_properties: ryo_relations::description::types::SyntaxPropertyMask::ALL,
         static_name_raw_bytes: ryo_relations::description::types::RawNameNormalization::Normalized,
+        string_decoded_source: ryo_relations::description::types::StringDecodedSource::LocalSpan,
         multi_valued_fields: ryo_relations::description::types::MultiValuedFields::EMPTY,
     };
     compiler

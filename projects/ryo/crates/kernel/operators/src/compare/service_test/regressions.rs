@@ -85,7 +85,14 @@ fn rejects_unbounded_and_cancelling_cartesian_joins_at_plan_and_compile_time() {
         "compare left in rel_a where count(right in rel_b where right.val > left.val) > 0; emit left;",
     ] {
         assert_eq!(
-            planner.plan_query(query.into(), &vocab, Count(4_usize), &schemas, &empty),
+            planner.plan_query_with_capabilities(
+                query.into(),
+                &vocab,
+                Count(4_usize),
+                &schemas,
+                &empty,
+                super::test_caps(),
+            ),
             Err(ComparePlanError::UnboundedJoin),
             "planner rejects unbounded join: {query}"
         );

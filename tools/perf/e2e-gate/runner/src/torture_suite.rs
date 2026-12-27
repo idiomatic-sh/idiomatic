@@ -44,9 +44,7 @@ pub(crate) struct TortureChildMetrics {
     pub(crate) tally_refused_files: usize,
     #[serde(default)]
     pub(crate) refused_error: Option<String>,
-    #[serde(default)]
     pub(crate) sha256_dedup: String,
-    #[serde(default)]
     pub(crate) cache_replayed: usize,
     #[serde(default)]
     pub(crate) total_alloc_count: u64,
@@ -1726,17 +1724,20 @@ fn run_high_hit_warm_cache_gate(
 
     match (cold, warm) {
         (Ok(mc), Ok(mw)) => {
+            let expected_files = files.len();
             let tc = mc.run_ms();
             let tw = mw.run_ms();
             let speedup = if tw > 0.0 { tc / tw } else { 0.0 };
             let parity_ok = !mc.sha256_dedup.is_empty() && mc.sha256_dedup == mw.sha256_dedup;
             let hits_ok = mc.canonical_dedup_findings >= expected_hits;
-            let replayed_ok = mw.cache_replayed > 0;
+            let replayed_ok = mw.cache_replayed == expected_files && mw.tally_evaluated == 0;
             let speed_ok = tw <= tc / WARM_CACHE_MIN_SPEEDUP || tw < WARM_CACHE_FAST_FLOOR_MS;
             let invalid = mc.rules_loaded == 0
                 || mw.rules_loaded == 0
-                || mc.tally_refused_files > 0
-                || mw.tally_refused_files > 0
+                || mc.cache_replayed != 0
+                || mc.tally_evaluated != expected_files
+                || mc.tally_refused_files != 0
+                || mw.tally_refused_files != 0
                 || !hits_ok;
             let status = if invalid {
                 "**ERR**"
@@ -1751,7 +1752,7 @@ fn run_high_hit_warm_cache_gate(
             };
             println!(
                 "| cold | {} | {} | {tc:.1} | 1.00x | {} | {:.1} | {:.1} | {} | base | OK |",
-                files.len(),
+                expected_files,
                 mc.cache_replayed,
                 mc.total_alloc_count,
                 mc.alloc_kb(),
@@ -1760,7 +1761,7 @@ fn run_high_hit_warm_cache_gate(
             );
             println!(
                 "| warm | {} | {} | {tw:.1} | {speedup:.2}x | {} | {:.1} | {:.1} | {} | {} | {status} |",
-                files.len(),
+                expected_files,
                 mw.cache_replayed,
                 mw.total_alloc_count,
                 mw.alloc_kb(),
@@ -1770,8 +1771,8 @@ fn run_high_hit_warm_cache_gate(
             );
             if invalid {
                 gate_flags.push(format!(
-                    "ERR: warm_cache gate invalid run (cold_hits={}, expected>={expected_hits}, refused={}/{})",
-                    mc.canonical_dedup_findings, mc.tally_refused_files, mw.tally_refused_files
+                    "ERR: warm_cache gate invalid run (cold_eval={}/{expected_files}, cold_replayed={}, cold_hits={}, expected>={expected_hits}, refused={}/{})",
+                    mc.tally_evaluated, mc.cache_replayed, mc.canonical_dedup_findings, mc.tally_refused_files, mw.tally_refused_files
                 ));
             }
             if !parity_ok {
@@ -1782,8 +1783,8 @@ fn run_high_hit_warm_cache_gate(
             }
             if !replayed_ok {
                 gate_flags.push(format!(
-                    "WARM_CACHE_REPLAY: warm pass replayed {} files (expected > 0)",
-                    mw.cache_replayed
+                    "WARM_CACHE_REPLAY: warm pass replayed {} files with {} live evaluated (expected {expected_files} replayed, 0 live)",
+                    mw.cache_replayed, mw.tally_evaluated
                 ));
             }
             if !speed_ok {
@@ -1878,12 +1879,18 @@ mod tests {
     fn parse_child_metrics_rejects_empty_and_incomplete_json() {
         assert!(parse_child_metrics("{}").is_err());
         assert!(parse_child_metrics(r#"{"rules_loaded": 5}"#).is_err());
-        let valid = r#"{"rules_loaded":5,"tally_evaluated":1,"canonical_dedup_findings":2,"tally_refused_files":0,"peak_rss_mb":42.5,"wall_ms":12.0,"proc_wall_s":0.02}"#;
+        let missing_replay = r#"{"rules_loaded":5,"tally_evaluated":1,"canonical_dedup_findings":2,"tally_refused_files":0,"sha256_dedup":"abc","peak_rss_mb":42.5,"wall_ms":12.0,"proc_wall_s":0.02}"#;
+        assert!(
+            parse_child_metrics(missing_replay).is_err(),
+            "missing cache_replayed must fail"
+        );
+        let valid = r#"{"rules_loaded":5,"tally_evaluated":1,"canonical_dedup_findings":2,"tally_refused_files":0,"sha256_dedup":"abc","cache_replayed":0,"peak_rss_mb":42.5,"wall_ms":12.0,"proc_wall_s":0.02}"#;
         let parsed = parse_child_metrics(valid).expect("valid summary json");
         assert_eq!(parsed.rules_loaded, 5);
         assert_eq!(parsed.tally_evaluated, 1);
         assert_eq!(parsed.canonical_dedup_findings, 2);
         assert_eq!(parsed.tally_refused_files, 0);
+        assert_eq!(parsed.cache_replayed, 0);
     }
 
     #[test]

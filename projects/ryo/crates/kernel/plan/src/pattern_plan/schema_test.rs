@@ -6,7 +6,9 @@ use super::types::{
 };
 use instrumentation::Off;
 use ryo_relations::description::types::{
-    FieldWord, FixedName, KindVocabulary, KindWord, LanguageName, SyntaxProperty,
+    FieldWord, FixedName, KindVocabulary, KindWord, LanguageName, MultiValuedFields,
+    ProviderCapabilities, RawNameNormalization, StringDecodedSource, SyntaxProperty,
+    SyntaxPropertyMask,
 };
 use ryo_ryoql::pattern::types::PatternLibrary;
 
@@ -46,8 +48,16 @@ fn lowers_correlated_not_exists_joins_and_file_stream_or_groups() {
     );
     let planner = crate::factory::new(parser, Off);
 
+    let caps = ProviderCapabilities {
+        supported_properties: SyntaxPropertyMask::ALL,
+        token_properties: SyntaxPropertyMask::ALL,
+        static_name_raw_bytes: RawNameNormalization::Normalized,
+        string_decoded_source: StringDecodedSource::LocalSpan,
+        multi_valued_fields: MultiValuedFields::EMPTY,
+    };
+
     let plan = planner
-        .lower(
+        .lower_with_capabilities(
             "
             match a: assign {
                 target: t: name,
@@ -58,6 +68,7 @@ fn lowers_correlated_not_exists_joins_and_file_stream_or_groups() {
             .into(),
             &vocabulary,
             3_usize.into(),
+            caps,
         )
         .expect("correlated not exists + file stream or group");
     assert_eq!(plan.first.root.capture, CaptureMode::Project);
@@ -88,7 +99,7 @@ fn lowers_correlated_not_exists_joins_and_file_stream_or_groups() {
     assert_eq!(plan.first.or_groups.len(), 1);
 
     // Reject forward reference to a sibling bound in a later edge.
-    let later_sibling = planner.lower(
+    let later_sibling = planner.lower_with_capabilities(
         "
         match a: assign {
             not exists value: contains r: name where r.static_name = t.static_name,
@@ -99,11 +110,12 @@ fn lowers_correlated_not_exists_joins_and_file_stream_or_groups() {
         .into(),
         &vocabulary,
         3_usize.into(),
+        caps,
     );
     assert!(matches!(later_sibling, Err(PatternFault::Binding(w)) if w.as_ref() == "t"));
 
     // Reject unbound capture inside correlated not exists.
-    let unbound = planner.lower(
+    let unbound = planner.lower_with_capabilities(
         "
         match a: assign {
             not exists value: contains r: name where r.static_name = ghost.static_name
@@ -113,6 +125,7 @@ fn lowers_correlated_not_exists_joins_and_file_stream_or_groups() {
         .into(),
         &vocabulary,
         3_usize.into(),
+        caps,
     );
     assert!(matches!(unbound, Err(PatternFault::Binding(w)) if w.as_ref() == "ghost"));
 }
@@ -121,7 +134,8 @@ fn lowers_correlated_not_exists_joins_and_file_stream_or_groups() {
 fn stage1_cartesian_guard_rejects_unkeyed_distinct_multi_valued_fields_and_accepts_singleton_or_keyed()
  {
     use ryo_relations::description::types::{
-        MultiValuedFields, ProviderCapabilities, RawNameNormalization, SyntaxPropertyMask,
+        MultiValuedFields, ProviderCapabilities, RawNameNormalization, StringDecodedSource,
+        SyntaxPropertyMask,
     };
     use ryo_tree::tree_read::types::FieldCode;
 
@@ -146,6 +160,7 @@ fn stage1_cartesian_guard_rejects_unkeyed_distinct_multi_valued_fields_and_accep
         supported_properties: SyntaxPropertyMask::ALL,
         token_properties: SyntaxPropertyMask::ALL,
         static_name_raw_bytes: RawNameNormalization::Normalized,
+        string_decoded_source: StringDecodedSource::LocalSpan,
         multi_valued_fields: MultiValuedFields::EMPTY
             .with(FieldCode::from(2_u16))
             .with(FieldCode::from(3_u16)),
@@ -195,7 +210,8 @@ fn stage1_cartesian_guard_rejects_unkeyed_distinct_multi_valued_fields_and_accep
 #[test]
 fn stage1_cartesian_guard_rejects_multi_valued_named_wrapper_fanout() {
     use ryo_relations::description::types::{
-        MultiValuedFields, ProviderCapabilities, RawNameNormalization, SyntaxPropertyMask,
+        MultiValuedFields, ProviderCapabilities, RawNameNormalization, StringDecodedSource,
+        SyntaxPropertyMask,
     };
     use ryo_tree::tree_read::types::FieldCode;
 
@@ -224,6 +240,7 @@ fn stage1_cartesian_guard_rejects_multi_valued_named_wrapper_fanout() {
         supported_properties: SyntaxPropertyMask::ALL,
         token_properties: SyntaxPropertyMask::ALL,
         static_name_raw_bytes: RawNameNormalization::Normalized,
+        string_decoded_source: StringDecodedSource::LocalSpan,
         multi_valued_fields: MultiValuedFields::EMPTY.with(FieldCode::from(3_u16)),
     };
     let parser = ryo_ryoql::factory::new(

@@ -14,7 +14,8 @@ use ryo_plan::pattern_plan::types::{
     Navigation, Seal, StructuralFactValue, StructuralTest,
 };
 use ryo_relations::description::types::{
-    MultiValuedFields, ProviderCapabilities, RawNameNormalization, SyntaxPropertyMask,
+    MultiValuedFields, ProviderCapabilities, RawNameNormalization, StringDecodedSource,
+    SyntaxPropertyMask,
 };
 use ryo_ryoql::query_tokens::types::WordText;
 use ryo_table::table::types::Count;
@@ -187,6 +188,7 @@ fn parent_ascent_multi_valued_field_is_linear() -> Result<(), DirectTestError> {
         supported_properties: SyntaxPropertyMask::ALL,
         token_properties: SyntaxPropertyMask::ALL,
         static_name_raw_bytes: RawNameNormalization::Normalized,
+        string_decoded_source: StringDecodedSource::LocalSpan,
         multi_valued_fields: MultiValuedFields::EMPTY.with(keys_field),
     };
     let (prov_100, src_100) = build_wide_dict(100_usize);
@@ -284,6 +286,7 @@ fn multi_valued_field_terminal_leaf_existence_is_linear() -> Result<(), DirectTe
         supported_properties: SyntaxPropertyMask::ALL,
         token_properties: SyntaxPropertyMask::ALL,
         static_name_raw_bytes: RawNameNormalization::Normalized,
+        string_decoded_source: StringDecodedSource::LocalSpan,
         multi_valued_fields: MultiValuedFields::EMPTY.with(items_field),
     };
     let plans: Vec<MatchPlan> = [10_u16, 11_u16, 12_u16, 13_u16]
@@ -628,6 +631,7 @@ fn file_level_static_name_positive_ancestor_screening_skips_walk() -> Result<(),
         supported_properties: SyntaxPropertyMask::ALL,
         token_properties: SyntaxPropertyMask::ALL,
         static_name_raw_bytes: RawNameNormalization::VerbatimOrBackslashEscaped,
+        string_decoded_source: StringDecodedSource::LocalSpan,
         multi_valued_fields: MultiValuedFields::EMPTY,
     };
     let anc_plan = plan(

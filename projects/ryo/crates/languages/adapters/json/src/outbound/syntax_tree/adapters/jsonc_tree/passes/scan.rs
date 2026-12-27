@@ -83,10 +83,20 @@ pub(super) fn to_u32(value: usize) -> u32 {
     u32::try_from(value).unwrap_or(u32::MAX)
 }
 
-/// Check whether `byte` is ASCII whitespace accepted by `jsonc_parser`.
+/// Check whether `byte` is strict RFC 8259 §2 JSON whitespace (`SP`, `HTAB`, `LF`, `CR`).
 #[inline]
-const fn is_ascii_ws(byte: u8) -> Flag {
-    if matches!(byte, b' ' | b'\t' | b'\n' | b'\r' | 0x0B_u8 | 0x0C_u8) {
+const fn is_rfc8259_ws(byte: u8) -> Flag {
+    if matches!(byte, b' ' | b'\t' | b'\n' | b'\r') {
+        Flag::Raised
+    } else {
+        Flag::Lowered
+    }
+}
+
+/// Check whether `byte` is extra ASCII whitespace accepted in JSONC (`VT`, `FF`).
+#[inline]
+const fn is_jsonc_extra_ascii_ws(byte: u8) -> Flag {
+    if matches!(byte, 0x0B_u8 | 0x0C_u8) {
         Flag::Raised
     } else {
         Flag::Lowered
@@ -121,7 +131,10 @@ fn skip_block_comment(bytes: &[u8], open_start: usize, bom: Offset) -> Result<us
 pub(super) fn skip_trivia(cursor: &mut Cursor<'_>) -> TriviaStep {
     while let Some(&byte) = cursor.bytes.get(cursor.pos) {
         if byte <= b' ' {
-            if is_ascii_ws(byte) == Flag::Raised {
+            if is_rfc8259_ws(byte) == Flag::Raised
+                || (cursor.dialect == JsonDialect::Jsonc
+                    && is_jsonc_extra_ascii_ws(byte) == Flag::Raised)
+            {
                 cursor.pos = cursor.pos.saturating_add(1_usize);
                 continue;
             }
@@ -157,10 +170,11 @@ pub(super) fn skip_trivia(cursor: &mut Cursor<'_>) -> TriviaStep {
             break;
         }
         if byte >= 0x80_u8 {
-            if let Some(ch) = cursor
-                .text
-                .get(cursor.pos..)
-                .and_then(|tail| tail.chars().next())
+            if cursor.dialect == JsonDialect::Jsonc
+                && let Some(ch) = cursor
+                    .text
+                    .get(cursor.pos..)
+                    .and_then(|tail| tail.chars().next())
                 && ch.is_whitespace()
             {
                 cursor.pos = cursor.pos.saturating_add(ch.len_utf8());

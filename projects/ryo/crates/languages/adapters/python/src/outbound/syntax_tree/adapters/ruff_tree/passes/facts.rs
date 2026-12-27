@@ -16,7 +16,8 @@ use ruff_text_size::Ranged as _;
 use ryo_language::connection::errors::WalkError;
 use ryo_language::walk::concepts::syntax_stream::schema::SyntaxValue;
 use ryo_language::walk::concepts::syntax_tree_provider::interface::{
-    MultiValuedFields, ProviderCapabilities, RawNameNormalization, SyntaxPropertyMask,
+    MultiValuedFields, ProviderCapabilities, RawNameNormalization, StringDecodedSource,
+    SyntaxPropertyMask,
 };
 use ryo_language::{FieldCode, Flag, SyntaxProperty};
 
@@ -71,6 +72,7 @@ pub(in super::super) fn capabilities() -> ProviderCapabilities {
         supported_properties,
         token_properties: supported_properties,
         static_name_raw_bytes: RawNameNormalization::VerbatimOrBackslashEscaped,
+        string_decoded_source: StringDecodedSource::LocalSpan,
         multi_valued_fields,
     }
 }
@@ -360,8 +362,8 @@ fn push_hex_bytes<const N: usize>(out: &mut String, bytes: [u8; N]) {
     }
 }
 
-/// Encode a `u128` magnitude and sign into a lexicographically sortable integer order key.
-fn encode_u128_order(magnitude: u128, sign: NumericSign) -> SyntaxValue {
+/// Format a `u128` magnitude and sign into a lexicographically sortable integer order key string.
+fn format_u128_order(magnitude: u128, sign: NumericSign) -> String {
     let (tag, bits) = if sign == NumericSign::Negative && magnitude > 0 {
         ('0', !magnitude)
     } else {
@@ -371,6 +373,87 @@ fn encode_u128_order(magnitude: u128, sign: NumericSign) -> SyntaxValue {
     out.push('i');
     out.push(tag);
     push_hex_bytes(&mut out, bits.to_be_bytes());
+    out
+}
+
+/// Encode a `u128` magnitude and sign into a lexicographically sortable integer order key.
+fn encode_u128_order(magnitude: u128, sign: NumericSign) -> SyntaxValue {
+    SyntaxValue::Text(format_u128_order(magnitude, sign).into())
+}
+
+/// Encode a non-NaN IEEE-754 `f64` with `sign` into the same unified total-order domain as integers.
+///
+/// Exact-integer finite floats (`|x| < 2^64`, e.g. `-2.0`, `0.0`, `1000.0`) emit the exact same key
+/// as the corresponding integer literal; fractional finite floats append `.` + exact order-preserving
+/// 16-hex-digit fractional bits after their exact floor integer key; floats with `|x| >= 2^64`
+/// (including infinities) occupy `"i."` (negative) and `"i3"` (positive) preserving global order.
+fn encode_float_order(float_val: f64, sign: NumericSign) -> SyntaxValue {
+    let signed = if sign == NumericSign::Negative {
+        -float_val
+    } else {
+        float_val
+    };
+    let bits = signed.to_bits();
+    let is_neg = (bits >> 63_u32) != 0_u64;
+    let exp_bits = (bits >> 52_u32) & 0x7ff_u64;
+    let mantissa = bits & 0x000f_ffff_ffff_ffff_u64;
+    if exp_bits == 0_u64 && mantissa == 0_u64 {
+        return encode_u128_order(0_u128, NumericSign::Positive);
+    }
+    if exp_bits >= 1087_u64 {
+        let mut out = String::with_capacity(18_usize);
+        out.push('i');
+        if is_neg {
+            out.push('.');
+            push_hex_bytes(&mut out, (!bits).to_be_bytes());
+        } else {
+            out.push('3');
+            push_hex_bytes(&mut out, bits.to_be_bytes());
+        }
+        return SyntaxValue::Text(out.into());
+    }
+    let (int_mag, frac_bits) = if exp_bits < 1023_u64 {
+        (0_u64, bits & 0x7fff_ffff_ffff_ffff_u64)
+    } else {
+        let exp = u32::try_from(exp_bits - 1023_u64).unwrap_or(0_u32);
+        let sig = (1_u64 << 52_u32) | mantissa;
+        if exp >= 52_u32 {
+            (sig << (exp - 52_u32), 0_u64)
+        } else {
+            let shift = 52_u32 - exp;
+            let mag = sig >> shift;
+            let rem = sig & ((1_u64 << shift) - 1_u64);
+            if rem == 0_u64 {
+                (mag, 0_u64)
+            } else {
+                let top = rem.ilog2();
+                let frac_exp = 1023_u32 - (shift - top);
+                let frac_mant = (rem << (52_u32 - top)) & 0x000f_ffff_ffff_ffff_u64;
+                (mag, (u64::from(frac_exp) << 52_u32) | frac_mant)
+            }
+        }
+    };
+    if frac_bits == 0_u64 {
+        let eff_sign = if is_neg {
+            NumericSign::Negative
+        } else {
+            NumericSign::Positive
+        };
+        return encode_u128_order(u128::from(int_mag), eff_sign);
+    }
+    let (floor_mag, floor_sign, ord_frac) = if is_neg {
+        (
+            u128::from(int_mag).saturating_add(1_u128),
+            NumericSign::Negative,
+            !frac_bits,
+        )
+    } else {
+        (u128::from(int_mag), NumericSign::Positive, frac_bits)
+    };
+    let mut out = String::with_capacity(51_usize);
+    out.push_str(&format_u128_order(floor_mag, floor_sign));
+    out.push('.');
+    push_hex_bytes(&mut out, ord_frac.to_be_bytes());
     SyntaxValue::Text(out.into())
 }
 
@@ -419,18 +502,7 @@ fn encode_numeric_order(number: &Number, sign: NumericSign) -> Result<SyntaxValu
             if float_val.is_nan() {
                 return Err(FactMiss::Inapplicable);
             }
-            let signed = if is_neg { -*float_val } else { *float_val };
-            let normalized = if signed == 0.0 { 0.0_f64 } else { signed };
-            let bits = normalized.to_bits();
-            let ordered = if (bits & (1_u64 << 63)) != 0 {
-                !bits
-            } else {
-                bits ^ (1_u64 << 63)
-            };
-            let mut out = String::with_capacity(17_usize);
-            out.push('f');
-            push_hex_bytes(&mut out, ordered.to_be_bytes());
-            Ok(SyntaxValue::Text(out.into()))
+            Ok(encode_float_order(*float_val, sign))
         }
         Number::Complex { .. } => Err(FactMiss::Inapplicable),
     }

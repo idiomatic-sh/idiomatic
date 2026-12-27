@@ -2,7 +2,9 @@
 
 use super::super::super::constants::UNRESOLVED_FI;
 use super::super::super::interface::MatcherServicePort;
-use super::super::super::types::{AncAxisQuery, AncMode, Cand, MatchFlow, RegIdx, SubLen, VmRun};
+use super::super::super::types::{
+    AncAxisQuery, AncMode, Cand, CollectKeysBase, MatchFlow, RegIdx, SubLen, VmRun,
+};
 use super::super::{
     MatcherSessionService, axes, axes_ancestors, axes_child, descendant, local, session, sibling,
 };
@@ -24,6 +26,120 @@ enum ImmediateParent<Node> {
     Absent,
     /// Immediate enclosing ancestor frame.
     Found(AncestorFrame<Node>),
+}
+
+/// Return `Flag::Raised` if `exec` is a non-binding cardinality probe skipped during cacheable `CollectKeys`.
+#[inline]
+const fn is_collect_keys_skipped_exec(exec: AxisExec) -> Flag {
+    if matches!(
+        exec,
+        AxisExec::ProbeAbsent | AxisExec::ProbeCount(_) | AxisExec::ProbeMoreThan(_)
+    ) {
+        Flag::Raised
+    } else {
+        Flag::Lowered
+    }
+}
+
+/// Return `Flag::Raised` if `owner` is an outer slot not bound inside `slots[base..]`.
+#[inline]
+fn owner_slot_is_outer<Node>(
+    slots: &[crate::direct_match::schema::BoundSlot<Node>],
+    base: Count,
+    owner: Count,
+) -> Flag {
+    if slots
+        .get(base.0..)
+        .is_some_and(|inner| inner.iter().any(|bound| bound.slot == owner))
+    {
+        Flag::Lowered
+    } else {
+        Flag::Raised
+    }
+}
+
+/// Skip outcome for a general axis instruction during cacheable `CollectKeys`.
+enum CollectKeysAxisSkip {
+    /// Execute the axis normally.
+    Run,
+    /// Skip this axis and resume at `cont_pc`.
+    SkipTo(Count),
+}
+
+/// Check whether a general axis opcode should be skipped during cacheable `CollectKeys`.
+#[inline]
+fn collect_keys_general_skip<Node>(
+    collect_keys_base: CollectKeysBase,
+    slots: &[crate::direct_match::schema::BoundSlot<Node>],
+    pc: usize,
+    op: &VmOp,
+) -> CollectKeysAxisSkip {
+    let CollectKeysBase::Active(base) = collect_keys_base else {
+        return CollectKeysAxisSkip::Run;
+    };
+    let (skip, sub_len) = match op {
+        VmOp::FieldNodeMulti(data)
+        | VmOp::ParentNodeMulti(data)
+        | VmOp::NearestNode(data)
+        | VmOp::AncestorNode(data) => (is_collect_keys_skipped_exec(data.exec), data.sub_len),
+        VmOp::SemanticEdge(data) => (is_collect_keys_skipped_exec(data.exec), data.sub_len),
+        VmOp::ChildAxis(data) => (is_collect_keys_skipped_exec(data.exec), data.sub_len),
+        VmOp::DescendantAxis(data) => {
+            let skip_exec = is_collect_keys_skipped_exec(data.exec);
+            let skip_key = match data.key_mode {
+                SibKeyMode::KeyedRoot { owner, .. } | SibKeyMode::KeyedNested { owner, .. } => {
+                    owner_slot_is_outer(slots, base, owner)
+                }
+                SibKeyMode::Unkeyed => Flag::Lowered,
+            };
+            let skip = if skip_exec == Flag::Raised || skip_key == Flag::Raised {
+                Flag::Raised
+            } else {
+                Flag::Lowered
+            };
+            (skip, data.sub_len)
+        }
+        VmOp::SiblingAxis(data) => {
+            let skip_exec = is_collect_keys_skipped_exec(data.exec);
+            let skip_key = match data.key_mode {
+                SibKeyMode::KeyedRoot { owner, .. } | SibKeyMode::KeyedNested { owner, .. } => {
+                    owner_slot_is_outer(slots, base, owner)
+                }
+                SibKeyMode::Unkeyed => Flag::Lowered,
+            };
+            let skip = if skip_exec == Flag::Raised || skip_key == Flag::Raised {
+                Flag::Raised
+            } else {
+                Flag::Lowered
+            };
+            (skip, data.sub_len)
+        }
+        VmOp::CheckPrefix { .. }
+        | VmOp::ExcludePrefix { .. }
+        | VmOp::CheckFactNum { .. }
+        | VmOp::CheckFactBytes { .. }
+        | VmOp::CheckFact { .. }
+        | VmOp::CheckFactOr { .. }
+        | VmOp::CheckFieldIndex { .. }
+        | VmOp::CheckTag { .. }
+        | VmOp::CheckOp { .. }
+        | VmOp::CheckSource { .. }
+        | VmOp::CheckLine { .. }
+        | VmOp::CheckRegex { .. }
+        | VmOp::CheckJoin { .. }
+        | VmOp::CheckTupleSet(_)
+        | VmOp::CaptureWhole { .. }
+        | VmOp::CapturePattern { .. }
+        | VmOp::FieldNode { .. }
+        | VmOp::ParentNode { .. }
+        | VmOp::EndSub
+        | VmOp::Emit => (Flag::Lowered, 0_u16),
+    };
+    if skip == Flag::Raised {
+        CollectKeysAxisSkip::SkipTo(Count(pc + usize::from(sub_len)))
+    } else {
+        CollectKeysAxisSkip::Run
+    }
 }
 
 /// Resolve the zero-candidate outcome for `exec` without allocating an `AxisSession`.
@@ -104,8 +220,15 @@ where
     T: SyntaxTreeServicePort,
 {
     let started = C::stamp(session_svc, run.step);
-    let owner = session_svc.state.reg(op.src)?;
     let cont_pc = pc + usize::from(op.sub_len.0);
+    if matches!(
+        session_svc.state.collect_keys_base,
+        CollectKeysBase::Active(_)
+    ) && is_collect_keys_skipped_exec(op.exec) == Flag::Raised
+    {
+        return Ok(OpStep::Jump(cont_pc));
+    }
+    let owner = session_svc.state.reg(op.src)?;
     let Cand::Node {
         node: owner_node,
         facts: owner_facts,
@@ -202,8 +325,15 @@ where
     T: SyntaxTreeServicePort,
 {
     let started = C::stamp(session_svc, run.step);
-    let owner = session_svc.state.reg(op.src)?;
     let cont_pc = pc + usize::from(op.sub_len.0);
+    if matches!(
+        session_svc.state.collect_keys_base,
+        CollectKeysBase::Active(_)
+    ) && is_collect_keys_skipped_exec(op.exec) == Flag::Raised
+    {
+        return Ok(OpStep::Jump(cont_pc));
+    }
+    let owner = session_svc.state.reg(op.src)?;
     let ImmediateParent::Found(par) =
         immediate_parent_frame(owner, run.step.extra_ancestors, run.step.base_ancestors)
     else {
@@ -398,6 +528,14 @@ where
     Owner: MatcherServicePort,
     T: SyntaxTreeServicePort,
 {
+    if let CollectKeysAxisSkip::SkipTo(cont_pc) = collect_keys_general_skip(
+        session_svc.state.collect_keys_base,
+        &session_svc.state.slots,
+        pc,
+        op,
+    ) {
+        return super::exec_ops(session_svc, run, cont_pc);
+    }
     match op {
         VmOp::FieldNodeMulti(data) => {
             let started = C::stamp(session_svc, run.step);

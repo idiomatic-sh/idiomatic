@@ -17,7 +17,7 @@ match c: call {
             not exists after _
         }
     }
-} where v.numeric_float = 1 and v.numeric_order > "fc0f5180000000000";
+} where v.numeric_float = 1 and v.numeric_order > "i100000000000000000000000000015180";
 emit c suppress comments("ASYNC116") from "python/ruff/noqa-directives";
 
 match c: call {
@@ -45,5 +45,5 @@ match c: call {
         }
     }
 } where ((f.qualified_name = "trio.sleep" and a.text = "seconds") or (f.qualified_name = "anyio.sleep" and a.text = "delay"))
-  and v.numeric_float = 1 and v.numeric_order > "fc0f5180000000000";
+  and v.numeric_float = 1 and v.numeric_order > "i100000000000000000000000000015180";
 emit c suppress comments("ASYNC116") from "python/ruff/noqa-directives";

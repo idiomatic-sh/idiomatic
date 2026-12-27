@@ -116,6 +116,17 @@ pub enum RawNameNormalization {
     VerbatimOrBackslashEscaped,
 }
 
+/// Whether a provider's [`SyntaxProperty::StringDecoded`] is recoverable from the node's own raw span.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum StringDecodedSource {
+    /// Decoded string content is derived strictly from the matched node's own raw source bytes
+    /// (allowing backslash/entity escape alternatives when screening).
+    LocalSpan,
+    /// Decoded string content may resolve across semantic aliases (for example, `const k = "!"; f(k)`),
+    /// so raw-byte needle screening on the node's own span is unsound and must not be inferred.
+    AliasResolved,
+}
+
 /// Grammar multiplicity classification of a named child field.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum FieldMultiplicity {
@@ -218,6 +229,8 @@ pub struct ProviderCapabilities {
     pub token_properties: SyntaxPropertyMask,
     /// Raw-byte normalization guarantee for `SyntaxProperty::StaticName` and `QualifiedName`.
     pub static_name_raw_bytes: RawNameNormalization,
+    /// Locality guarantee for `SyntaxProperty::StringDecoded` raw-byte screening.
+    pub string_decoded_source: StringDecodedSource,
     /// Fields that may yield multiple direct child productions (`FieldChild::Multiple`).
     pub multi_valued_fields: MultiValuedFields,
 }

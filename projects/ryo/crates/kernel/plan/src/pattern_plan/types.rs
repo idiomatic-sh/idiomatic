@@ -37,8 +37,11 @@ pub enum PatternFault {
 pub enum CaptureMode {
     /// The output is this node.
     Project,
-    /// Secondary binding required by a condition or composite span.
+    /// Secondary user-declared binding required by a condition or composite span.
     Operand(Count),
+    /// Compiler-synthesized key slot used solely for `EdgeKey::Equal` indexing and verification
+    /// (never contributes to user capture export or window row multiplicity).
+    KeyOnly(Count),
     /// Only nested captures can reach the result.
     Local,
 }

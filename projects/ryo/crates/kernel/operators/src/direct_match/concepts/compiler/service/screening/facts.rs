@@ -371,6 +371,7 @@ fn collect_rare_decoded_alts(alts: &[CompiledNeedle], rares: &mut Vec<u8>) -> Fl
 
 /// Extracts sound single-rare-byte file-level screen groups from a `StringDecoded` fact test.
 ///
+/// Callers MUST invoke this ONLY when `string_decoded_source == StringDecodedSource::LocalSpan`.
 /// Single non-alphanumeric ASCII punctuation bytes paired with `\\` and `&` remain sound even
 /// under adjacent string concatenation, backslash escapes, and HTML/Markdown character references.
 pub(super) fn screen_string_decoded_fact(

@@ -18,8 +18,8 @@ use ryo_language::walk::concepts::syntax_tree::schema::{
     OperatorTag, SemanticEdge, SiblingEdges, SyntaxToken, TokenSelection, WalkDecision,
 };
 use ryo_language::walk::concepts::syntax_tree_provider::interface::{
-    MultiValuedFields, ProviderCapabilities, RawNameNormalization, SyntaxPropertyMask,
-    SyntaxTreeProviderServicePort, SyntaxTreeSessionServicePort,
+    MultiValuedFields, ProviderCapabilities, RawNameNormalization, StringDecodedSource,
+    SyntaxPropertyMask, SyntaxTreeProviderServicePort, SyntaxTreeSessionServicePort,
 };
 use ryo_language::walk::concepts::tree_consumer::interface::{
     TreeConsumerServicePort, TreeWalkServicePort as _,
@@ -399,6 +399,7 @@ impl DemoProvider {
             supported_properties: SyntaxPropertyMask::ALL,
             token_properties: SyntaxPropertyMask::ALL,
             static_name_raw_bytes: RawNameNormalization::Normalized,
+            string_decoded_source: StringDecodedSource::LocalSpan,
             multi_valued_fields: MultiValuedFields::EMPTY,
         }
     }

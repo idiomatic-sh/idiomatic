@@ -3,11 +3,11 @@
 use super::super::constants::UNRESOLVED_FI;
 use super::super::interface::MatcherServicePort;
 use super::super::types::{
-    AxisSession, AxisStep, CachedDescNode, Cand, DescIndexTag, DescKeyIndex, DescWorkItem,
-    EndFrame, HashedKey, KeyCacheTarget, MatchFlow, MatchKeyProbe, RootNode, SlotLookup,
-    SlotSelect, VmRun,
+    AxisSession, AxisStep, CachedAncNode, CachedDescNode, Cand, CollectKeysBase, DescIndexTag,
+    DescKeyIndex, DescWorkItem, EndFrame, HashedKey, KeyCacheTarget, MatchFlow, MatchKeyProbe,
+    NO_ANC_PARENT, RootNode, SlotLookup, VmRun,
 };
-use super::{MatcherSessionService, cache, descendant, dispatch, keyed_extract, local, session};
+use super::{MatcherSessionService, descendant, dispatch, keyed_extract, local, session};
 use crate::direct_match::concepts::vm_ir::ops::DescAxisData;
 use crate::direct_match::concepts::vm_ir::schema::{AncScope, AxisExec, SibKeyMode};
 use crate::direct_match::schema::BoundSlot;
@@ -19,6 +19,8 @@ use ryo_language::{Count, Flag};
 use ryo_plan::pattern_plan::types::MatchProperty;
 
 mod probe;
+#[cfg(test)]
+mod tests;
 
 /// Entrypoint owner node and resolved byte-offset bounds for `exec_desc_keyed`.
 #[derive(Clone, Copy)]
@@ -47,13 +49,11 @@ pub(super) struct DescKeyedPlan<Node> {
     pub(super) property: MatchProperty,
     /// Raised for `KeyedRoot`, lowered for `KeyedNested`.
     pub(super) key_is_root: Flag,
-    /// Raised when the index is reusable across distinct outer rows for `(owner_node, edge_id)`.
-    pub(super) cacheable: Flag,
     /// Raised for reverse-order `CollectLast` bucket iteration.
     pub(super) reverse_last: Flag,
-    /// Minimum allowed `span.end` byte offset for probe filtering (and ephemeral build pruning).
+    /// Minimum allowed `span.end` byte offset for probe filtering.
     pub(super) min_end_req: u32,
-    /// Maximum allowed `span.start` byte offset for probe filtering (and ephemeral build pruning).
+    /// Maximum allowed `span.start` byte offset for probe filtering.
     pub(super) max_start_allowed: u32,
 }
 
@@ -87,39 +87,19 @@ where
     Owner: MatcherServicePort,
     T: SyntaxTreeServicePort,
 {
-    let (sibling, owner_slot, property, key_is_root, cacheable) = match spec.key_mode {
+    let (sibling, owner_slot, property, key_is_root) = match spec.key_mode {
         SibKeyMode::KeyedRoot {
             sibling,
             owner,
             property,
-            cacheable,
-        } => (
-            sibling,
-            owner,
-            property,
-            Flag::Raised,
-            if cacheable == AncScope::Track {
-                Flag::Raised
-            } else {
-                Flag::Lowered
-            },
-        ),
+            ..
+        } => (sibling, owner, property, Flag::Raised),
         SibKeyMode::KeyedNested {
             sibling,
             owner,
             property,
-            cacheable,
-        } => (
-            sibling,
-            owner,
-            property,
-            Flag::Lowered,
-            if cacheable == AncScope::Track {
-                Flag::Raised
-            } else {
-                Flag::Lowered
-            },
-        ),
+            ..
+        } => (sibling, owner, property, Flag::Lowered),
         SibKeyMode::Unkeyed => return Ok(DescPlanInit::Empty),
     };
     let SlotLookup::Found(owner_bound) = session_svc.state.find_slot(owner_slot) else {
@@ -140,19 +120,17 @@ where
         owner_bound,
         property,
         key_is_root,
-        cacheable,
         reverse_last,
         min_end_req: entry.min_end_req,
         max_start_allowed: entry.max_start_allowed,
     }))
 }
 
-/// Reset and pin `desc_index.slots[dslot]` for a new descendant index build, returning its `build_gen`.
+/// Reset and pin `desc_index.slots[dslot]` for a new cacheable descendant index build, returning its `build_gen`.
 fn init_desc_index_slot<Owner, T>(
     session_svc: &mut MatcherSessionService<'_, Owner, T>,
     dslot: usize,
     tag: DescIndexTag<T::Node>,
-    plan: &DescKeyedPlan<T::Node>,
 ) -> u64
 where
     Owner: MatcherServicePort,
@@ -161,11 +139,7 @@ where
     session_svc.state.desc_index.next_gen = session_svc.state.desc_index.next_gen.wrapping_add(1);
     let build_gen = session_svc.state.desc_index.next_gen;
     if let Some(idx_slot) = session_svc.state.desc_index.slots.get_mut(dslot) {
-        idx_slot.tag = if plan.cacheable == Flag::Raised {
-            tag
-        } else {
-            cache::empty_desc_tag()
-        };
+        idx_slot.tag = tag;
         idx_slot.cands.clear();
         idx_slot.anc_pool.clear();
         idx_slot.buckets.clear();
@@ -175,38 +149,50 @@ where
     build_gen
 }
 
-/// Append one candidate descendant node (and its relative ancestor slice when `anc == AncScope::Track`)
-/// into `idx_slot`, returning its dense candidate index.
+/// Append one parent-linked ancestor frame into `desc_index.slots[dslot].anc_pool` in O(1).
+fn push_anc_pool_node<Owner, T>(
+    session_svc: &mut MatcherSessionService<'_, Owner, T>,
+    dslot: usize,
+    frame: AncestorFrame<T::Node>,
+    parent: u32,
+) -> Result<u32, WalkError>
+where
+    Owner: MatcherServicePort,
+    T: SyntaxTreeServicePort,
+{
+    let idx_slot = session_svc
+        .state
+        .desc_index
+        .slots
+        .get_mut(dslot)
+        .ok_or(WalkError::Library)?;
+    let Ok(head) = u32::try_from(idx_slot.anc_pool.len()) else {
+        return Err(WalkError::Library);
+    };
+    if head == NO_ANC_PARENT {
+        return Err(WalkError::Library);
+    }
+    idx_slot.anc_pool.push(CachedAncNode { frame, parent });
+    Ok(head)
+}
+
+/// Append one candidate descendant node with its O(1) parent-linked ancestor head into `idx_slot`.
 fn append_desc_cand<Node>(
     idx_slot: &mut DescKeyIndex<Node>,
     node: Node,
     facts: NodeFacts,
-    anc_scope: AncScope,
-    rel_ancestors: &[AncestorFrame<Node>],
-) -> Result<Count, WalkError>
+    anc_head: u32,
+) -> Count
 where
     Node: Copy,
 {
-    let (anc_start, anc_len) = if anc_scope == AncScope::Track {
-        let Ok(start) = u32::try_from(idx_slot.anc_pool.len()) else {
-            return Err(WalkError::Library);
-        };
-        let Ok(len) = u32::try_from(rel_ancestors.len()) else {
-            return Err(WalkError::Library);
-        };
-        idx_slot.anc_pool.extend_from_slice(rel_ancestors);
-        (start, len)
-    } else {
-        (0_u32, 0_u32)
-    };
     let cand_idx = Count(idx_slot.cands.len());
     idx_slot.cands.push(CachedDescNode {
         node,
         facts,
-        anc_start,
-        anc_len,
+        anc_head,
     });
-    Ok(cand_idx)
+    cand_idx
 }
 
 /// Indexing context threaded while populating one `DescKeyIndex` slot.
@@ -215,8 +201,6 @@ struct IndexNodeCtx {
     dslot: usize,
     /// Monotonic build generation verifying `dslot` was not overwritten.
     build_gen: u64,
-    /// Base length of `run.step.extra_ancestors` before entering `build_desc_index`.
-    saved_extra_len: usize,
 }
 
 /// Extract key hash(es) for one matching descendant candidate node and record them in `dslot`.
@@ -225,7 +209,7 @@ fn index_desc_candidate<Owner, T>(
     run: &mut VmRun<'_, '_, T::Node>,
     ctx: &IndexNodeCtx,
     child_entry: (T::Node, NodeFacts),
-    spec: &DescAxisData,
+    anc_head: u32,
     plan: &DescKeyedPlan<T::Node>,
     sess: &AxisSession,
 ) -> Result<(), WalkError>
@@ -244,34 +228,24 @@ where
         if let MatchKeyProbe::Present(key_hash) =
             keyed_extract::eval_key_hash(session_svc, run.step.source, bound, plan.property)?
         {
-            let rel_anc = run
-                .step
-                .extra_ancestors
-                .get(ctx.saved_extra_len..)
-                .ok_or(WalkError::Library)?;
             let idx_slot = session_svc
                 .state
                 .desc_index
                 .slots
                 .get_mut(ctx.dslot)
                 .ok_or(WalkError::Library)?;
-            let cand_idx = append_desc_cand(idx_slot, child, child_facts, spec.anc, rel_anc)?;
+            let cand_idx = append_desc_cand(idx_slot, child, child_facts, anc_head);
             keyed_extract::record_desc_key_hash(idx_slot, key_hash, cand_idx);
         }
         return Ok(());
     }
-    let rel_anc = run
-        .step
-        .extra_ancestors
-        .get(ctx.saved_extra_len..)
-        .ok_or(WalkError::Library)?;
     let idx_slot = session_svc
         .state
         .desc_index
         .slots
         .get_mut(ctx.dslot)
         .ok_or(WalkError::Library)?;
-    let cand_idx = append_desc_cand(idx_slot, child, child_facts, spec.anc, rel_anc)?;
+    let cand_idx = append_desc_cand(idx_slot, child, child_facts, anc_head);
     let saved_slots = session_svc.state.slots.len();
     let depth = session_svc.state.cont_depth.0;
     session_svc.state.set_reg(sess.dst, cand);
@@ -296,7 +270,10 @@ where
         .ok_or(WalkError::Library)?;
     *end_slot = sess.end_pc;
     session_svc.state.cont_depth = Count(depth + 1);
+    let prev_ckb = session_svc.state.collect_keys_base;
+    session_svc.state.collect_keys_base = CollectKeysBase::Active(Count(saved_slots));
     let exec_res = dispatch::exec_ops(session_svc, run, sess.sub_pc);
+    session_svc.state.collect_keys_base = prev_ckb;
     session_svc.state.cont_depth = Count(depth);
     session_svc.state.slots.truncate(saved_slots);
     match exec_res? {
@@ -305,7 +282,7 @@ where
 }
 
 /// Populate `desc_index.slots[dslot]` via one iterative preorder DFS over `plan.owner_node`,
-/// honoring `stops`, `skip_mask`, `kinds`, and `spec.anc`.
+/// storing an O(N) parent-linked ancestor tree when `spec.anc == AncScope::Track`.
 fn build_desc_index<Owner, T>(
     session_svc: &mut MatcherSessionService<'_, Owner, T>,
     run: &mut VmRun<'_, '_, T::Node>,
@@ -319,27 +296,21 @@ where
     Owner: MatcherServicePort,
     T: SyntaxTreeServicePort,
 {
-    let build_gen = init_desc_index_slot(session_svc, dslot, tag, plan);
-    let (build_min_end, build_max_start) = if plan.cacheable == Flag::Raised {
-        (0_u32, u32::MAX)
-    } else {
-        (plan.min_end_req, plan.max_start_allowed)
-    };
+    let build_gen = init_desc_index_slot(session_svc, dslot, tag);
     let saved_extra_len = run.step.extra_ancestors.len();
     let stack_base = session_svc.state.desc_stack.len();
     let track_anc = spec.anc == AncScope::Track;
-    if track_anc {
-        run.step.extra_ancestors.push(AncestorFrame {
-            node: plan.owner_node,
-            kind: plan.owner_facts.kind,
-        });
-    }
-    let ctx = IndexNodeCtx {
-        dslot,
-        build_gen,
-        saved_extra_len,
-    };
+    let mut cur_anc_head = NO_ANC_PARENT;
+    let ctx = IndexNodeCtx { dslot, build_gen };
     let build_res = (|| -> Result<(), WalkError> {
+        if track_anc {
+            let owner_frame = AncestorFrame {
+                node: plan.owner_node,
+                kind: plan.owner_facts.kind,
+            };
+            run.step.extra_ancestors.push(owner_frame);
+            cur_anc_head = push_anc_pool_node(session_svc, dslot, owner_frame, NO_ANC_PARENT)?;
+        }
         descendant::push_children_reversed(session_svc, plan.owner_node);
         while session_svc.state.desc_stack.len() > stack_base
             && let Some(item) = session_svc.state.desc_stack.pop()
@@ -349,6 +320,18 @@ where
                     run.step
                         .extra_ancestors
                         .truncate(run.step.extra_ancestors.len().saturating_sub(1));
+                    if cur_anc_head != NO_ANC_PARENT {
+                        let Ok(head_idx) = usize::try_from(cur_anc_head) else {
+                            return Err(WalkError::Library);
+                        };
+                        cur_anc_head = session_svc
+                            .state
+                            .desc_index
+                            .slots
+                            .get(dslot)
+                            .and_then(|slot| slot.anc_pool.get(head_idx))
+                            .map_or(NO_ANC_PARENT, |node| node.parent);
+                    }
                 }
                 DescWorkItem::Visit(child) => {
                     let child_kind = session_svc.tree.node_kind(child);
@@ -359,44 +342,38 @@ where
                     if child_leaf == Flag::Raised || spec.skip_mask[child_kind] == Flag::Raised {
                         if local::kind_filter_matches(&spec.kinds, child_kind) == Flag::Raised {
                             let child_facts = session_svc.tree.node(child);
-                            if child_facts.span.end.0 >= build_min_end
-                                && child_facts.span.start.0 <= build_max_start
-                            {
-                                index_desc_candidate(
-                                    session_svc,
-                                    run,
-                                    &ctx,
-                                    (child, child_facts),
-                                    spec,
-                                    plan,
-                                    sess,
-                                )?;
-                            }
+                            index_desc_candidate(
+                                session_svc,
+                                run,
+                                &ctx,
+                                (child, child_facts),
+                                cur_anc_head,
+                                plan,
+                                sess,
+                            )?;
                         }
                         continue;
                     }
                     let child_facts = session_svc.tree.node(child);
-                    if child_facts.span.end.0 < build_min_end
-                        || child_facts.span.start.0 > build_max_start
-                    {
-                        continue;
-                    }
                     if local::kind_filter_matches(&spec.kinds, child_facts.kind) == Flag::Raised {
                         index_desc_candidate(
                             session_svc,
                             run,
                             &ctx,
                             (child, child_facts),
-                            spec,
+                            cur_anc_head,
                             plan,
                             sess,
                         )?;
                     }
                     if track_anc {
-                        run.step.extra_ancestors.push(AncestorFrame {
+                        let child_frame = AncestorFrame {
                             node: child,
                             kind: child_facts.kind,
-                        });
+                        };
+                        run.step.extra_ancestors.push(child_frame);
+                        cur_anc_head =
+                            push_anc_pool_node(session_svc, dslot, child_frame, cur_anc_head)?;
                         session_svc.state.desc_stack.push(DescWorkItem::Leave);
                     }
                     descendant::push_children_reversed(session_svc, child);
@@ -412,26 +389,6 @@ where
     }
     build_res?;
     Ok(build_gen)
-}
-
-/// Select an unpinned LRU slot in `DescKeyCache` for an uncached ephemeral descendant index.
-fn select_ephemeral_desc_slot<Owner, T>(
-    session_svc: &mut MatcherSessionService<'_, Owner, T>,
-) -> Result<SlotSelect, WalkError>
-where
-    Owner: MatcherServicePort,
-    T: SyntaxTreeServicePort,
-{
-    session_svc.state.desc_index.lru_tick = session_svc.state.desc_index.lru_tick.wrapping_add(1);
-    let tick = session_svc.state.desc_index.lru_tick;
-    let idx = session_svc.state.desc_index.lru_slot()?;
-    if let Some(slot) = session_svc.state.desc_index.slots.get_mut(idx.0) {
-        slot.last_used = tick;
-    }
-    Ok(SlotSelect {
-        idx,
-        hit: Flag::Lowered,
-    })
 }
 
 /// Rebuild an evicted descendant key slot during lazy bucket iteration without disturbing `key_stack`.
@@ -452,21 +409,8 @@ where
     } else {
         None
     };
-    let sel_res = if plan.cacheable == Flag::Raised {
-        session_svc.state.desc_index.select(&tag)
-    } else {
-        select_ephemeral_desc_slot(session_svc)
-    };
-    let sel = match sel_res {
-        Ok(selected) => selected,
-        Err(err) => {
-            if let Some(filter) = saved_filter {
-                session_svc.state.key_stack.push(filter);
-            }
-            return Err(err);
-        }
-    };
-    let build_res = if plan.cacheable == Flag::Raised && sel.hit == Flag::Raised {
+    let sel = session_svc.state.desc_index.select(&tag);
+    let build_res = if sel.hit == Flag::Raised {
         Ok(session_svc
             .state
             .desc_index
@@ -511,12 +455,8 @@ where
         owner: RootNode::Bound(entry.owner_node),
         edge: spec.edge_id,
     };
-    let sel = if plan.cacheable == Flag::Raised {
-        session_svc.state.desc_index.select(&tag)?
-    } else {
-        select_ephemeral_desc_slot(session_svc)?
-    };
-    let expected_gen = if plan.cacheable == Flag::Lowered || sel.hit == Flag::Lowered {
+    let sel = session_svc.state.desc_index.select(&tag);
+    let expected_gen = if sel.hit == Flag::Lowered {
         build_desc_index(session_svc, run, sel.idx.0, tag, spec, &plan, &sess)?
     } else {
         session_svc

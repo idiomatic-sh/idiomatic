@@ -1,11 +1,10 @@
 //! Semantic, qualified-name, LEGB hoisting, and binding tests for `ruff_tree`.
 
-#[path = "semantic_round2_test.rs"]
+mod hardening;
 mod round2;
-#[path = "semantic_round3_test.rs"]
 mod round3;
 
-use super::super::super::factory;
+use super::super::factory;
 use crate::cases::{self, Case, CaseName, Expect, Word};
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::types::{self as syntax_types, Kind};

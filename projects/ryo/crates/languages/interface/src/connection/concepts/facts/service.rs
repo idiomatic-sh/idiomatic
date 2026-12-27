@@ -113,7 +113,7 @@ impl<W: Fillers<Instruments = I>, E: FillerWriterServicePort + Send + Sync, I: I
 {
     type Worker = W;
     type File<'a, 'f>
-        = FileFactsReader<'a, 'f, W, E, I>
+        = FileFactsReader<'a, 'f, FactsService<E, I>, W>
     where
         Self: 'a,
         'f: 'a;
@@ -121,41 +121,28 @@ impl<W: Fillers<Instruments = I>, E: FillerWriterServicePort + Send + Sync, I: I
     where
         'f: 'a,
     {
-        Self::File::with(
-            self.worker,
-            file,
-            &self.policy.writers,
-            &self.policy.instruments,
-        )
+        Self::File::with(self.worker, file, self.policy)
     }
     fn spells(&self, kind: KindBits) -> TextCarriage {
         self.worker.spells(kind)
     }
 }
 /// File state is only retained while the provider lends it.
-pub(super) struct FileFactsReader<'a, 'f, W: Fillers, E, I> {
+pub(super) struct FileFactsReader<'a, 'f, S, W: Fillers> {
     /// Language worker held for the current session.
     worker: &'a W,
     /// Parser state borrowed for this file.
     file: &'a mut W::File<'f>,
-    /// Column policy selected at registration.
-    writers: &'a E,
-    /// Recorder shared by this worker.
-    instruments: &'a I,
+    /// Shared encoding and measurement policy.
+    policy: &'a S,
 }
-impl<'a, 'f, W: Fillers, E, I> FileFactsReader<'a, 'f, W, E, I> {
+impl<'a, 'f, S, W: Fillers> FileFactsReader<'a, 'f, S, W> {
     /// Borrow a parsed file and its selected worker.
-    pub(super) fn with(
-        worker: &'a W,
-        file: &'a mut W::File<'f>,
-        writers: &'a E,
-        instruments: &'a I,
-    ) -> Self {
+    pub(super) fn with(worker: &'a W, file: &'a mut W::File<'f>, policy: &'a S) -> Self {
         Self {
             worker,
             file,
-            writers,
-            instruments,
+            policy,
         }
     }
 }
@@ -250,7 +237,7 @@ enum FillScope<'a> {
 /// Generates `FactSource` dispatch for every `Filled` catalog relation.
 macro_rules! file_source_answers {
     ( $( $group:ident { $( $variant:ident $module:ident $row:ident $column:ident ; )* } )* ) => {
-        impl<W, E:FillerWriterServicePort, I,T:TableFill> FactsWriter<'_, FileFactsReader<'_, '_, W,E,I>,T>
+        impl<W, E:FillerWriterServicePort, I,T:TableFill> FactsWriter<'_, FileFactsReader<'_, '_, FactsService<E, I>, W>,T>
         where
             W: Fillers<Instruments=I>,
             I: Instruments,
@@ -271,7 +258,7 @@ macro_rules! file_source_answers {
                 let worker = self.facts.worker;
                 let file = &mut *self.facts.file;
 
-                let writers=self.facts.writers;
+                let writers=&self.facts.policy.writers;
                 let out=&mut *self.output;
                 $( $( ::ryo_relations::$module!(fill_arm, $module, W, worker, file, relation, demand, words, out, writers); )* )*
                 writers.refused(AbsenceCause::NoSuchConstruct)
@@ -285,7 +272,7 @@ macro_rules! file_source_answers {
 ryo_relations::each_relation!(file_source_answers);
 
 impl<W: Fillers<Instruments = I>, E: FillerWriterServicePort, I: Instruments> FileFactsServicePort
-    for FileFactsReader<'_, '_, W, E, I>
+    for FileFactsReader<'_, '_, FactsService<E, I>, W>
 {
     type Fill<'a, T>
         = FactsWriter<'a, Self, T>
@@ -329,7 +316,7 @@ impl<W: Fillers<Instruments = I>, E: FillerWriterServicePort, I: Instruments> Fi
 }
 
 impl<W: Fillers<Instruments = I>, E: FillerWriterServicePort, I: Instruments, T: TableFill>
-    FactsWriter<'_, FileFactsReader<'_, '_, W, E, I>, T>
+    FactsWriter<'_, FileFactsReader<'_, '_, FactsService<E, I>, W>, T>
 {
     /// Measure and record one catalog fill answer for `relation`.
     fn fill_scoped(
@@ -339,7 +326,7 @@ impl<W: Fillers<Instruments = I>, E: FillerWriterServicePort, I: Instruments, T:
         words: &mut Dictionary,
     ) -> FactAnswer {
         let point = PointName::from(LanguagePoint::Fill(relation));
-        let start = self.facts.instruments.enter(point);
+        let start = self.facts.policy.instruments.enter(point);
         let outcome = self.answered(relation, scope, words);
         let verdict = match &outcome.answer {
             FactAnswer::Answered(_) | FactAnswer::Partial(_) => {
@@ -347,8 +334,8 @@ impl<W: Fillers<Instruments = I>, E: FillerWriterServicePort, I: Instruments, T:
             }
             FactAnswer::Refused(_) => OutcomeName::from(LanguageOutcome::Absent),
         };
-        self.facts.instruments.outcome(point, verdict);
-        self.facts.instruments.leave(
+        self.facts.policy.instruments.outcome(point, verdict);
+        self.facts.policy.instruments.leave(
             start,
             &[MeasurementCount {
                 name: CountName::from(LanguageCount::Rows),
@@ -360,7 +347,7 @@ impl<W: Fillers<Instruments = I>, E: FillerWriterServicePort, I: Instruments, T:
 }
 
 impl<W: Fillers<Instruments = I>, E: FillerWriterServicePort, I: Instruments, T: TableFill>
-    CatalogFillServicePort for FactsWriter<'_, FileFactsReader<'_, '_, W, E, I>, T>
+    CatalogFillServicePort for FactsWriter<'_, FileFactsReader<'_, '_, FactsService<E, I>, W>, T>
 {
     fn fill_columns(
         self,
@@ -386,11 +373,12 @@ impl<W: Fillers<Instruments = I>, E: FillerWriterServicePort, I: Instruments, T:
     }
 }
 impl<W: Fillers<Instruments = I>, E: FillerWriterServicePort, I: Instruments, T: TableFill>
-    NamedFillServicePort for NamedBatchWriter<'_, '_, FileFactsReader<'_, '_, W, E, I>, T>
+    NamedFillServicePort
+    for NamedBatchWriter<'_, '_, FileFactsReader<'_, '_, FactsService<E, I>, W>, T>
 {
     fn named(self, request: NamedRequest<'_, '_>) -> NamedFillOutcomes {
         let point = PointName::from(LanguagePoint::Named);
-        let start = self.facts.instruments.enter(point);
+        let start = self.facts.policy.instruments.enter(point);
         let expected = request.relations.len();
         let raw_replies = match self.facts.worker.named() {
             NamedFills::Unsupported => vec![Err(WalkError::Unsupported); expected],
@@ -407,7 +395,7 @@ impl<W: Fillers<Instruments = I>, E: FillerWriterServicePort, I: Instruments, T:
             vec![Err(WalkError::Library); expected]
         };
         let count = u64::try_from(expected).unwrap_or(u64::MAX);
-        self.facts.instruments.leave(
+        self.facts.policy.instruments.leave(
             start,
             &[MeasurementCount {
                 name: CountName::from(LanguageCount::Relations),

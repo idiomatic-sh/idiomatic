@@ -62,7 +62,7 @@ fn collect_ranks(root: &CompiledShape) -> FxHashMap<Count, EdgeRank> {
         next_rank.0 += 1;
         let bound = match shape.capture {
             CaptureMode::Project => Some(Count(0)),
-            CaptureMode::Operand(operand) => Some(operand),
+            CaptureMode::Operand(operand) | CaptureMode::KeyOnly(operand) => Some(operand),
             CaptureMode::Local => None,
         };
         if let Some(slot) = bound {

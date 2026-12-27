@@ -1,6 +1,6 @@
 //! Passive data types and reusable per-file scratch buffers for the flat register VM matcher.
 
-use super::constants::{DESC_INDEX_SLOTS, DIRECT_ITEMS_SLOTS, SIBLING_INDEX_SLOTS};
+use super::constants::{DIRECT_ITEMS_SLOTS, SIBLING_INDEX_SLOTS};
 use crate::direct_match::concepts::vm_ir::ops::VmProgram;
 use crate::direct_match::concepts::vm_ir::schema::{
     AncScope, AxisExec, EdgeId, KindFilter, KindSpec,
@@ -476,17 +476,36 @@ pub(super) struct DescIndexTag<Node> {
     pub(super) edge: EdgeId,
 }
 
-/// One candidate descendant AST node stored in a `DescKeyIndex` with its relative ancestor range.
+/// Sentinel parent index indicating the root of a relative ancestor chain in `DescKeyIndex::anc_pool`.
+pub(super) const NO_ANC_PARENT: u32 = u32::MAX;
+
+/// One node in the O(N) parent-linked relative ancestor tree stored in `DescKeyIndex::anc_pool`.
+#[derive(Clone, Copy)]
+pub(super) struct CachedAncNode<Node> {
+    /// Enclosing AST node frame at this depth.
+    pub(super) frame: AncestorFrame<Node>,
+    /// Parent entry index in `DescKeyIndex::anc_pool`, or `NO_ANC_PARENT` at the root.
+    pub(super) parent: u32,
+}
+
+/// Active `CollectKeys` index-building slot watermark (skipping outer-slot joins/filters).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum CollectKeysBase {
+    /// Normal VM execution (evaluate every join and axis).
+    Inactive,
+    /// Cacheable `CollectKeys` build whose inner slots start at `Count`.
+    Active(Count),
+}
+
+/// One candidate descendant AST node stored in a `DescKeyIndex` with its parent-linked ancestor head.
 #[derive(Clone, Copy)]
 pub(super) struct CachedDescNode<Node> {
     /// Matched descendant AST node handle.
     pub(super) node: Node,
     /// Cached descendant node facts (kind, field, span, operator tag).
     pub(super) facts: NodeFacts,
-    /// Start index into `DescKeyIndex::anc_pool` (`0` when `anc_len == 0`).
-    pub(super) anc_start: u32,
-    /// Number of relative ancestor frames in `DescKeyIndex::anc_pool` (`0` when `AncScope::None`).
-    pub(super) anc_len: u32,
+    /// Head index into `DescKeyIndex::anc_pool` (`NO_ANC_PARENT` when `AncScope::None`).
+    pub(super) anc_head: u32,
 }
 
 /// One slot in the descendant key hash LRU cache.
@@ -495,8 +514,8 @@ pub(super) struct DescKeyIndex<Node> {
     pub(super) tag: DescIndexTag<Node>,
     /// Preorder list of candidate descendant nodes indexed in this slot.
     pub(super) cands: Vec<CachedDescNode<Node>>,
-    /// Flat pool of relative ancestor frames `[owner, ..., parent_of_cand]` when `AncScope::Track`.
-    pub(super) anc_pool: Vec<AncestorFrame<Node>>,
+    /// O(N) parent-linked pool of relative ancestor frames when `AncScope::Track`.
+    pub(super) anc_pool: Vec<CachedAncNode<Node>>,
     /// Hash buckets mapping `KeyHash` to ascending indices into `cands`.
     pub(super) buckets: FxHashMap<KeyHash, SiblingBucket>,
     /// Monotonic LRU tick of the most recent access.
@@ -507,10 +526,10 @@ pub(super) struct DescKeyIndex<Node> {
     pub(super) build_depth: u16,
 }
 
-/// Descendant key hash LRU cache owned by `MatcherState`.
+/// Descendant key hash LRU cache owned by `MatcherState` (dynamically grows if all slots are pinned).
 pub(super) struct DescKeyCache<Node> {
-    /// Fixed-size array of descendant hash index slots.
-    pub(super) slots: [DescKeyIndex<Node>; DESC_INDEX_SLOTS],
+    /// Reusable slots (normally capped at `DESC_INDEX_SLOTS`; grows cleanly if >8 nested builds are pinned).
+    pub(super) slots: Vec<DescKeyIndex<Node>>,
     /// Monotonic LRU access counter.
     pub(super) lru_tick: u64,
     /// Monotonic build generation counter assigned when any slot is populated.
@@ -566,6 +585,8 @@ pub(super) struct MatcherState<Node> {
     pub(super) snap_ends: Vec<Count>,
     /// Stack of active exact sibling key filters verified at `EndSub`.
     pub(super) key_stack: Vec<ActiveKeyFilter>,
+    /// Active `CollectKeys` outer-slot skip watermark during cacheable key-index construction.
+    pub(super) collect_keys_base: CollectKeysBase,
     /// Scratch stack for saving/restoring `extra_ancestors` across continuations.
     pub(super) anc_save: Vec<AncestorFrame<Node>>,
     /// Per-root pool of captured ancestor kind slices referenced by `AncKindsRef`.

@@ -171,7 +171,9 @@ impl VmBuilder {
         let bound_slot = if ctx.export_caps == ExportCaps::Export {
             match shape.capture {
                 CaptureMode::Project => SlotTarget::Slot(Count(0)),
-                CaptureMode::Operand(slot_idx) => SlotTarget::Slot(slot_idx),
+                CaptureMode::Operand(slot_idx) | CaptureMode::KeyOnly(slot_idx) => {
+                    SlotTarget::Slot(slot_idx)
+                }
                 CaptureMode::Local => SlotTarget::Absent,
             }
         } else {

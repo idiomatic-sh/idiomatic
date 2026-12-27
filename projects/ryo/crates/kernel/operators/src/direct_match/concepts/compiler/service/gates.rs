@@ -16,7 +16,7 @@ use ryo_language::{Count, Flag, GrammarClosure, KindBits, Offset};
 use ryo_plan::pattern_plan::types::{
     CaptureMode, Comparison, LineSpatialFilter, MatchElement, MatchProperty, MatchValue, Navigation,
 };
-use ryo_relations::description::types::RawNameNormalization;
+use ryo_relations::description::types::ProviderCapabilities;
 
 /// Sets the bit corresponding to an ASCII byte in a 128-bit first-byte mask.
 fn set_ascii_bit(mask: &mut [u64; 2], byte: u8) {
@@ -178,7 +178,7 @@ pub(super) fn extract_root_fact_cmp_span(
     }
     let slot = match root.capture {
         CaptureMode::Project => Count(0),
-        CaptureMode::Operand(slot_idx) => slot_idx,
+        CaptureMode::Operand(slot_idx) | CaptureMode::KeyOnly(slot_idx) => slot_idx,
         CaptureMode::Local => return RootFactSpanCmp::Absent,
     };
     for cond in conds {
@@ -243,7 +243,7 @@ pub(super) fn extract_max_end(root: &CompiledShape, conds: &[CompiledCondition])
     }
     let slot = match root.capture {
         CaptureMode::Project => Count(0),
-        CaptureMode::Operand(slot_idx) => slot_idx,
+        CaptureMode::Operand(slot_idx) | CaptureMode::KeyOnly(slot_idx) => slot_idx,
         CaptureMode::Local => return MaxByteOffset::Unbounded,
     };
     let mut best = MaxByteOffset::Unbounded;
@@ -543,12 +543,12 @@ pub(super) fn root_is_nonempty(root: &CompiledShape) -> Flag {
 pub(super) fn derive_needles_and_flags(
     root: &mut CompiledShape,
     node_kinds: KindMask,
-    static_name_raw_bytes: RawNameNormalization,
+    capabilities: ProviderCapabilities,
 ) -> NeedlesAndMask {
     let mut req_needles = Vec::new();
     let mut sink = Vec::new();
     let mut toks = Flag::Lowered;
-    needles::collect_shape_needles(root, static_name_raw_bytes, &mut req_needles);
+    needles::collect_shape_needles(root, capabilities, &mut req_needles);
     for edge in &mut root.edges {
         if super::classify::pos_seal(edge.seal) == Flag::Raised
             && matches!(
@@ -556,10 +556,10 @@ pub(super) fn derive_needles_and_flags(
                 Navigation::Child | Navigation::Field(_) | Navigation::Descendant
             )
         {
-            needles::lift_needles(&mut edge.target, static_name_raw_bytes, &mut req_needles);
+            needles::lift_needles(&mut edge.target, capabilities, &mut req_needles);
         } else {
             sink.clear();
-            needles::lift_needles(&mut edge.target, static_name_raw_bytes, &mut sink);
+            needles::lift_needles(&mut edge.target, capabilities, &mut sink);
         }
         if matches!(edge.navigation, Navigation::Child | Navigation::Field(_))
             && super::trie_select::is_node_only_target(&edge.target, node_kinds) == Flag::Lowered

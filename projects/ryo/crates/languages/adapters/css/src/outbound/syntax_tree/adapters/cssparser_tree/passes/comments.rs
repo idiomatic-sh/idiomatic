@@ -3,40 +3,39 @@
 use super::super::constants::{COMMENT_CLOSE, COMMENT_OPEN};
 use super::super::schemas;
 use super::super::types::{CssSource, SourcePos};
-use cssparser::{ParseError, Parser, Token};
+use cssparser::{Parser, Token};
 use ryo_language::walk::concepts::syntax_stream::schema::RawComment;
 use ryo_language::{ByteSpan, Flag, Offset};
 
-/// Collect every CSS `/* ... */` comment in byte order using `cssparser::Parser`.
-pub(in super::super) fn collect_comments(source: CssSource<'_>, bom: Offset) -> Box<[RawComment]> {
-    let mut out = Vec::new();
-    let mut parser = Parser::new(source.0);
-    scan_comments(&mut parser, source, bom, &mut out);
-    out.into_boxed_slice()
+/// Construct one bounded `cssparser::Parser` over a source slice.
+#[inline]
+fn make_parser(slice: &str) -> Parser<'_> {
+    Parser::new(slice)
 }
 
-/// Recursively scan `parser` and any nested blocks for `Token::Comment` tokens.
-fn scan_comments(
-    parser: &mut Parser<'_>,
-    source: CssSource<'_>,
-    bom: Offset,
-    out: &mut Vec<RawComment>,
-) {
+/// Collect every CSS `/* ... */` comment in byte order using an iterative `cssparser` scan.
+pub(in super::super) fn collect_comments(source: CssSource<'_>, bom: Offset) -> Box<[RawComment]> {
+    let mut out = Vec::new();
+    let mut shift = SourcePos(0);
+    let mut parser = make_parser(source.0);
     loop {
-        let start = schemas::parser_pos(parser);
+        let local_start = schemas::parser_pos(&parser);
         let Ok(token) = parser.next_including_whitespace_and_comments().cloned() else {
             break;
         };
-        let end = schemas::parser_pos(parser);
+        let local_end = schemas::parser_pos(&parser);
+        let abs_start = SourcePos(shift.0 + local_start.0);
+        let abs_end = SourcePos(shift.0 + local_end.0);
         match &token {
             Token::Comment(_) => {
-                out.push(make_raw_comment(source, bom, start, end));
+                out.push(make_raw_comment(source, bom, abs_start, abs_end));
             }
             Token::Function(_)
             | Token::ParenthesisBlock
             | Token::SquareBracketBlock
             | Token::CurlyBracketBlock => {
-                scan_nested_comments(parser, source, bom, out);
+                shift = abs_end;
+                parser = make_parser(source.0.get(shift.0..).unwrap_or_default());
             }
             Token::Ident(_)
             | Token::AtKeyword(_)
@@ -66,22 +65,7 @@ fn scan_comments(
             | Token::CloseCurlyBracket => {}
         }
     }
-}
-
-/// Enter one `cssparser` nested block (depth-capped by `cssparser::Parser`) to scan comments.
-fn scan_nested_comments(
-    parser: &mut Parser<'_>,
-    source: CssSource<'_>,
-    bom: Offset,
-    out: &mut Vec<RawComment>,
-) {
-    let nested: Result<(), ParseError<()>> = parser.parse_nested_block(|inner| {
-        scan_comments(inner, source, bom, out);
-        Ok(())
-    });
-    match nested {
-        Ok(()) | Err(_) => {}
-    }
+    out.into_boxed_slice()
 }
 
 /// Build one `RawComment` with exact outer `/* ... */` span and trimmed interior body span.

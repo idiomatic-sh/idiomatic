@@ -1,7 +1,7 @@
 //! Elixir special-form lexical scope handlers (`defmodule`, `def`, `alias`, `case`, `cond`, `with`, `for`).
 
 use super::super::schemas;
-use super::bindings::{EX_MOD_NS, ExBindingCategory, ExPatternAnchor, ExScopeBuilder};
+use super::bindings::{EX_MOD_NS, ExBindingCategory, ExPatternAnchor, ExScopeBuilder, ExWorkStep};
 use crate::domain::labels::types::Field;
 use ryo_language::Flag;
 use ryo_language::walk::concepts::lexical_scope::interface::LexicalScopeServicePort;
@@ -50,15 +50,15 @@ pub(super) fn visit_module_def<'ast, S>(
 ) where
     S: LexicalScopeServicePort,
 {
-    builder.with_scope(node, |this| {
-        let mut cursor = node.walk();
-        for child in node.named_children(&mut cursor) {
-            if child.kind() == "do_block" {
-                hoist_module_functions(this, child);
-            }
+    builder.enter_scope(node);
+    let mut cursor = node.walk();
+    for child in node.named_children(&mut cursor) {
+        if child.kind() == "do_block" {
+            hoist_module_functions(builder, child);
         }
-        this.visit_children(node);
-    });
+    }
+    builder.push_step(ExWorkStep::ExitScope);
+    builder.push_ast_children(node);
 }
 
 /// Hoist module-level `def`/`defp`/`defmacro`/`defmacrop` declarations into `EX_MOD_NS`.
@@ -118,8 +118,8 @@ fn hoist_module_functions<'ast, S>(
     }
 }
 
-/// Visit the `arguments` child of a `def*` function definition (head parameters, guard, keyword body).
-fn visit_fn_arguments<'ast, S>(
+/// Enqueue the `arguments` child of a `def*` function definition in forward execution order.
+fn enqueue_fn_arguments_forward<'ast, S>(
     this: &mut ExScopeBuilder<'ast, '_, S>,
     args_node: TsNode<'ast>,
     left_id: u16,
@@ -146,17 +146,17 @@ fn visit_fn_arguments<'ast, S>(
             if head.kind() == "call"
                 && let NamedChildMatch::Found(params) = find_named_child(head, "arguments")
             {
-                this.declare_pattern(
-                    params,
-                    ExPatternAnchor::SelfNode,
-                    ExBindingCategory::Parameter,
-                );
+                this.push_step(ExWorkStep::Pattern {
+                    node: params,
+                    anchor_mode: ExPatternAnchor::SelfNode,
+                    category: ExBindingCategory::Parameter,
+                });
             }
             if let Some(guard) = guard_node {
-                this.visit(guard);
+                this.push_step(ExWorkStep::Visit(guard));
             }
         } else {
-            this.visit(arg);
+            this.push_step(ExWorkStep::Visit(arg));
         }
     }
 }
@@ -171,16 +171,18 @@ pub(super) fn visit_function_def<'ast, S>(
     let left_id = builder.tables.ts_field_id_for(Field::Left);
     let right_id = builder.tables.ts_field_id_for(Field::Right);
     let op_id = builder.tables.ts_field_id_for(Field::Operator);
-    builder.with_scope(node, |this| {
-        let mut cursor = node.walk();
-        for child in node.named_children(&mut cursor) {
-            match child.kind() {
-                "arguments" => visit_fn_arguments(this, child, left_id, right_id, op_id),
-                "do_block" => this.visit_children(child),
-                _ => {}
-            }
+    builder.enter_scope(node);
+    builder.push_step(ExWorkStep::ExitScope);
+    let base = builder.work_len();
+    let mut cursor = node.walk();
+    for child in node.named_children(&mut cursor) {
+        match child.kind() {
+            "arguments" => enqueue_fn_arguments_forward(builder, child, left_id, right_id, op_id),
+            "do_block" => builder.enqueue_ast_children_forward(child),
+            _ => {}
         }
-    });
+    }
+    builder.reverse_work_from(base);
 }
 
 /// Visit `alias` / `import` / `require` / `use` and record module alias bindings in `EX_MOD_NS`.
@@ -255,8 +257,8 @@ pub(super) fn visit_directive_call<'ast, S>(
     }
 }
 
-/// Visit `stab_clause` and AST items inside an `else`/`rescue`/`catch`/`after` sub-block.
-fn visit_sub_clause_block<'ast, S>(
+/// Enqueue `stab_clause` and AST items inside an `else`/`rescue`/`catch`/`after` sub-block.
+fn enqueue_sub_clause_block_forward<'ast, S>(
     builder: &mut ExScopeBuilder<'ast, '_, S>,
     sub_block: TsNode<'ast>,
 ) where
@@ -265,17 +267,17 @@ fn visit_sub_clause_block<'ast, S>(
     let mut sub_cur = sub_block.walk();
     for sub in sub_block.named_children(&mut sub_cur) {
         if sub.kind() == "stab_clause" {
-            builder.visit_pattern_stab_clause(sub, ExBindingCategory::Variable);
+            builder.enqueue_pattern_stab_clause_forward(sub, ExBindingCategory::Variable);
         } else if builder.tables.is_ast(sub.kind_id()) == Flag::Raised {
-            builder.visit(sub);
+            builder.push_step(ExWorkStep::Visit(sub));
         } else {
             // Token child.
         }
     }
 }
 
-/// Visit the `do_block` of a `case` / `cond` / `receive` / `try` special form.
-fn visit_clause_do_block<'ast, S>(
+/// Enqueue the `do_block` of a `case` / `cond` / `receive` / `try` special form in forward order.
+fn enqueue_clause_do_block_forward<'ast, S>(
     builder: &mut ExScopeBuilder<'ast, '_, S>,
     do_block: TsNode<'ast>,
     form_kind: ClauseFormKind,
@@ -286,16 +288,16 @@ fn visit_clause_do_block<'ast, S>(
     for item in do_block.named_children(&mut block_cur) {
         match item.kind() {
             "stab_clause" => match form_kind {
-                ClauseFormKind::Cond => builder.visit_cond_stab_clause(item),
+                ClauseFormKind::Cond => builder.enqueue_cond_stab_clause_forward(item),
                 ClauseFormKind::Pattern => {
-                    builder.visit_pattern_stab_clause(item, ExBindingCategory::Variable);
+                    builder.enqueue_pattern_stab_clause_forward(item, ExBindingCategory::Variable);
                 }
             },
             "else_block" | "rescue_block" | "catch_block" | "after_block" => {
-                visit_sub_clause_block(builder, item);
+                enqueue_sub_clause_block_forward(builder, item);
             }
             _ if builder.tables.is_ast(item.kind_id()) == Flag::Raised => {
-                builder.visit(item);
+                builder.push_step(ExWorkStep::Visit(item));
             }
             _ => {}
         }
@@ -310,33 +312,39 @@ pub(super) fn visit_clause_form<'ast, S>(
 ) where
     S: LexicalScopeServicePort,
 {
+    let base = builder.work_len();
     let mut cursor = node.walk();
     for child in node.named_children(&mut cursor) {
         match child.kind() {
-            "arguments" => builder.visit_children(child),
-            "do_block" => visit_clause_do_block(builder, child, form_kind),
+            "arguments" => builder.enqueue_ast_children_forward(child),
+            "do_block" => enqueue_clause_do_block_forward(builder, child, form_kind),
             _ => {}
         }
     }
+    builder.reverse_work_from(base);
 }
 
-/// Visit the `do_block` of an `if` / `unless` branch form with isolated `do` and `else` scopes.
-fn visit_branch_do_block<'ast, S>(builder: &mut ExScopeBuilder<'ast, '_, S>, do_block: TsNode<'ast>)
-where
+/// Enqueue the `do_block` of an `if` / `unless` branch form with isolated `do` and `else` scopes.
+fn enqueue_branch_do_block_forward<'ast, S>(
+    builder: &mut ExScopeBuilder<'ast, '_, S>,
+    do_block: TsNode<'ast>,
+) where
     S: LexicalScopeServicePort,
 {
-    builder.with_scope(do_block, |this| {
-        let mut block_cur = do_block.walk();
-        for item in do_block.named_children(&mut block_cur) {
-            if item.kind() == "else_block" {
-                this.with_scope(item, |branch| branch.visit_children(item));
-            } else if this.tables.is_ast(item.kind_id()) == Flag::Raised {
-                this.visit(item);
-            } else {
-                // Token child.
-            }
+    builder.push_step(ExWorkStep::EnterScope(do_block));
+    let mut block_cur = do_block.walk();
+    for item in do_block.named_children(&mut block_cur) {
+        if item.kind() == "else_block" {
+            builder.push_step(ExWorkStep::EnterScope(item));
+            builder.enqueue_ast_children_forward(item);
+            builder.push_step(ExWorkStep::ExitScope);
+        } else if builder.tables.is_ast(item.kind_id()) == Flag::Raised {
+            builder.push_step(ExWorkStep::Visit(item));
+        } else {
+            // Token child.
         }
-    });
+    }
+    builder.push_step(ExWorkStep::ExitScope);
 }
 
 /// Visit `if` and `unless` forms with lexical scopes per `do` and `else` branch.
@@ -346,18 +354,20 @@ pub(super) fn visit_branch_form<'ast, S>(
 ) where
     S: LexicalScopeServicePort,
 {
+    let base = builder.work_len();
     let mut cursor = node.walk();
     for child in node.named_children(&mut cursor) {
         match child.kind() {
-            "arguments" => builder.visit_children(child),
-            "do_block" => visit_branch_do_block(builder, child),
+            "arguments" => builder.enqueue_ast_children_forward(child),
+            "do_block" => enqueue_branch_do_block_forward(builder, child),
             _ => {}
         }
     }
+    builder.reverse_work_from(base);
 }
 
-/// Visit the `arguments` of a `with` / `for` form, binding sequential `<-` generators.
-fn visit_generator_arguments<'ast, S>(
+/// Enqueue the `arguments` of a `with` / `for` form, binding sequential `<-` generators.
+fn enqueue_generator_arguments_forward<'ast, S>(
     this: &mut ExScopeBuilder<'ast, '_, S>,
     args_node: TsNode<'ast>,
     op_id: u16,
@@ -374,34 +384,36 @@ fn visit_generator_arguments<'ast, S>(
                 .is_some_and(|op| schemas::node_text(op, this.source) == "<-")
         {
             if let Some(rhs) = clause.child_by_field_id(right_id) {
-                this.visit(rhs);
+                this.push_step(ExWorkStep::Visit(rhs));
             }
             if let Some(lhs) = clause.child_by_field_id(left_id) {
-                this.declare_pattern(
-                    lhs,
-                    ExPatternAnchor::Enclosing(clause),
-                    ExBindingCategory::Generator,
-                );
+                this.push_step(ExWorkStep::Pattern {
+                    node: lhs,
+                    anchor_mode: ExPatternAnchor::Enclosing(clause),
+                    category: ExBindingCategory::Generator,
+                });
             }
         } else if this.tables.is_ast(clause.kind_id()) == Flag::Raised {
-            this.visit(clause);
+            this.push_step(ExWorkStep::Visit(clause));
         } else {
             // Token child.
         }
     }
 }
 
-/// Visit the `do_block` of a `with` / `for` generator form.
-fn visit_generator_do_block<'ast, S>(this: &mut ExScopeBuilder<'ast, '_, S>, do_block: TsNode<'ast>)
-where
+/// Enqueue the `do_block` of a `with` / `for` generator form in forward execution order.
+fn enqueue_generator_do_block_forward<'ast, S>(
+    this: &mut ExScopeBuilder<'ast, '_, S>,
+    do_block: TsNode<'ast>,
+) where
     S: LexicalScopeServicePort,
 {
     let mut block_cur = do_block.walk();
     for item in do_block.named_children(&mut block_cur) {
         if item.kind() == "else_block" {
-            visit_sub_clause_block(this, item);
+            enqueue_sub_clause_block_forward(this, item);
         } else if this.tables.is_ast(item.kind_id()) == Flag::Raised {
-            this.visit(item);
+            this.push_step(ExWorkStep::Visit(item));
         } else {
             // Token child.
         }
@@ -418,14 +430,18 @@ pub(super) fn visit_generator_form<'ast, S>(
     let op_id = builder.tables.ts_field_id_for(Field::Operator);
     let left_id = builder.tables.ts_field_id_for(Field::Left);
     let right_id = builder.tables.ts_field_id_for(Field::Right);
-    builder.with_scope(node, |this| {
-        let mut cursor = node.walk();
-        for child in node.named_children(&mut cursor) {
-            match child.kind() {
-                "arguments" => visit_generator_arguments(this, child, op_id, left_id, right_id),
-                "do_block" => visit_generator_do_block(this, child),
-                _ => {}
+    builder.enter_scope(node);
+    builder.push_step(ExWorkStep::ExitScope);
+    let base = builder.work_len();
+    let mut cursor = node.walk();
+    for child in node.named_children(&mut cursor) {
+        match child.kind() {
+            "arguments" => {
+                enqueue_generator_arguments_forward(builder, child, op_id, left_id, right_id);
             }
+            "do_block" => enqueue_generator_do_block_forward(builder, child),
+            _ => {}
         }
-    });
+    }
+    builder.reverse_work_from(base);
 }

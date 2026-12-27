@@ -1,30 +1,34 @@
 use std::alloc::{GlobalAlloc, Layout};
 use std::sync::atomic::AtomicBool;
 
-static ALLOC_TRACKING: AtomicBool = AtomicBool::new(false);
+static ALLOC_TRACKING_GLOBAL: AtomicBool = AtomicBool::new(false);
+static ALLOC_TRACKING_USERS: AtomicUsize = AtomicUsize::new(0);
 
 pub(crate) fn set_alloc_tracking(enabled: bool) {
-    ALLOC_TRACKING.store(enabled, Ordering::Relaxed);
+    let prev = ALLOC_TRACKING_GLOBAL.swap(enabled, Ordering::AcqRel);
+    if !prev && enabled {
+        ALLOC_TRACKING_USERS.fetch_add(1, Ordering::AcqRel);
+    } else if prev && !enabled {
+        ALLOC_TRACKING_USERS.fetch_sub(1, Ordering::AcqRel);
+    }
 }
 
 pub(crate) fn alloc_tracking_enabled() -> bool {
-    ALLOC_TRACKING.load(Ordering::Relaxed)
+    ALLOC_TRACKING_USERS.load(Ordering::Acquire) > 0
 }
 
-pub(crate) struct AllocTrackingGuard {
-    prev: bool,
-}
+pub(crate) struct AllocTrackingGuard;
 
 impl AllocTrackingGuard {
     pub(crate) fn enable() -> Self {
-        let prev = ALLOC_TRACKING.swap(true, Ordering::Relaxed);
-        Self { prev }
+        ALLOC_TRACKING_USERS.fetch_add(1, Ordering::AcqRel);
+        Self
     }
 }
 
 impl Drop for AllocTrackingGuard {
     fn drop(&mut self) {
-        ALLOC_TRACKING.store(self.prev, Ordering::Relaxed);
+        ALLOC_TRACKING_USERS.fetch_sub(1, Ordering::AcqRel);
     }
 }
 
@@ -34,7 +38,7 @@ unsafe impl<A: GlobalAlloc> GlobalAlloc for CountingAlloc<A> {
     #[inline]
     unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
         let ptr = unsafe { self.0.alloc(layout) };
-        if !ptr.is_null() && ALLOC_TRACKING.load(Ordering::Relaxed) {
+        if !ptr.is_null() && ALLOC_TRACKING_USERS.load(Ordering::Relaxed) > 0 {
             exclusive::record_thread_alloc(layout.size());
         }
         ptr
@@ -43,7 +47,7 @@ unsafe impl<A: GlobalAlloc> GlobalAlloc for CountingAlloc<A> {
     #[inline]
     unsafe fn alloc_zeroed(&self, layout: Layout) -> *mut u8 {
         let ptr = unsafe { self.0.alloc_zeroed(layout) };
-        if !ptr.is_null() && ALLOC_TRACKING.load(Ordering::Relaxed) {
+        if !ptr.is_null() && ALLOC_TRACKING_USERS.load(Ordering::Relaxed) > 0 {
             exclusive::record_thread_alloc(layout.size());
         }
         ptr
@@ -52,7 +56,7 @@ unsafe impl<A: GlobalAlloc> GlobalAlloc for CountingAlloc<A> {
     #[inline]
     unsafe fn realloc(&self, ptr: *mut u8, layout: Layout, new_size: usize) -> *mut u8 {
         let new_ptr = unsafe { self.0.realloc(ptr, layout, new_size) };
-        if !new_ptr.is_null() && ALLOC_TRACKING.load(Ordering::Relaxed) {
+        if !new_ptr.is_null() && ALLOC_TRACKING_USERS.load(Ordering::Relaxed) > 0 {
             exclusive::record_thread_alloc(new_size);
         }
         new_ptr
@@ -2841,7 +2845,12 @@ pub(crate) mod structural {
         for (rule, text) in &request.rules {
             plans.push(
                 planner
-                    .lower(text.as_str().into(), &vocab, worker.grammar().node_kinds)
+                    .lower_with_capabilities(
+                        text.as_str().into(),
+                        &vocab,
+                        worker.grammar().node_kinds,
+                        capabilities,
+                    )
                     .map_err(|err| format!("{rule}: {err:?}"))?,
             );
             owners.push(rule.clone());
@@ -2849,20 +2858,23 @@ pub(crate) mod structural {
         let program = direct_compiler(kit.clone())
             .compile_with_capabilities(&vocab.grammar, capabilities, &plans)
             .map_err(|err| format!("compile {err:?}"))?;
-        let binary_digest = warm_cache::current_binary_digest()
-            .map_err(|err| format!("warm cache binary digest failed: {err}"))?;
-        let cache_fp = warm_cache::pack_fingerprint(
-            prefix,
-            &provider_identity,
-            capabilities,
-            binary_digest,
-            module_entries.iter().map(|(k, v)| (k.as_str(), v.as_str())),
-            request.rules.iter().map(|(k, v)| (k.as_str(), v.as_str())),
-        );
         let active_rule_count = owners.len();
-        let mut cache =
-            warm_cache::WarmCache::try_load(cli.cache_dir.as_deref(), cache_fp, active_rule_count)
-                .map_err(|err| format!("warm cache load failed: {err}"))?;
+        let mut cache = if let Some(cache_dir) = cli.cache_dir.as_deref() {
+            let binary_digest = warm_cache::current_binary_digest()
+                .map_err(|err| format!("warm cache binary digest failed: {err}"))?;
+            let cache_fp = warm_cache::pack_fingerprint(
+                prefix,
+                &provider_identity,
+                capabilities,
+                binary_digest,
+                module_entries.iter().map(|(k, v)| (k.as_str(), v.as_str())),
+                request.rules.iter().map(|(k, v)| (k.as_str(), v.as_str())),
+            );
+            warm_cache::WarmCache::try_load(Some(cache_dir), cache_fp, active_rule_count)
+                .map_err(|err| format!("warm cache load failed: {err}"))?
+        } else {
+            warm_cache::WarmCache::disabled(active_rule_count)
+        };
         // LPT (longest-processing-time-first) scheduling on multi-worker runs eliminates tail stragglers.
         let mut order: Vec<(usize, u64)> = (0..paths.len())
             .map(|idx| {
@@ -3520,6 +3532,7 @@ pub(crate) mod structural {
                 fields: vec![],
                 fixed: vec![],
             };
+            let json_caps = ryo_json::factory::new(InstrumentsOff).capabilities();
             for query in [
                 r#"match x: member { ancestor "json-text" { contains member } }; emit x;"#,
                 r#"pattern scope = "json-text" { contains member }; match x: member { ancestor @scope }; emit x;"#,
@@ -3527,7 +3540,12 @@ pub(crate) mod structural {
             ] {
                 assert!(
                     matches!(
-                        planner.lower(query.into(), &vocabulary, 2_usize.into()),
+                        planner.lower_with_capabilities(
+                            query.into(),
+                            &vocabulary,
+                            2_usize.into(),
+                            json_caps,
+                        ),
                         Err(PatternFault::Element)
                     ),
                     "{query}"
@@ -3662,11 +3680,12 @@ pub(crate) mod structural {
             );
             let compiler = direct_compiler(kit.clone());
             let run = |rule: &str, path: &str, source: &str| {
+                let caps = worker.capabilities();
                 let plan = planner
-                    .lower(rule.into(), &vocab, worker.grammar().node_kinds)
+                    .lower_with_capabilities(rule.into(), &vocab, worker.grammar().node_kinds, caps)
                     .expect(rule);
                 let pack = compiler
-                    .compile_with_capabilities(&vocab.grammar, worker.capabilities(), &[plan])
+                    .compile_with_capabilities(&vocab.grammar, caps, &[plan])
                     .expect(rule);
                 let mut executor = direct_executor(&worker, &worker, kit.clone());
                 executor
@@ -3935,6 +3954,7 @@ pub(crate) mod structural {
                 ),
                 kit,
             );
+            let caps = worker.capabilities();
             let plans = [
                 r#"match n: "fn" { "param-list": "param-list" {count(params: param) > 1} }; emit n suppress attributes(keep);"#,
                 r#"match n: "bin-expr" where n.op = "plus"; emit n suppress attributes(keep);"#,
@@ -3943,11 +3963,11 @@ pub(crate) mod structural {
             ]
             .map(|source| {
                 planner
-                    .lower(source.into(), &vocab, grammar.node_kinds)
+                    .lower_with_capabilities(source.into(), &vocab, grammar.node_kinds, caps)
                     .expect(source)
             });
             let pack = direct_compiler(kit)
-                .compile_with_capabilities(&vocab.grammar, worker.capabilities(), &plans)
+                .compile_with_capabilities(&vocab.grammar, caps, &plans)
                 .expect("valid pack");
             let calls = Cell::new(0);
             let filter = Filter(&calls);
@@ -3984,7 +4004,7 @@ pub(crate) mod structural {
             let mut native = direct_executor(&worker, &worker, kit);
             let lower = |source: &str| {
                 planner
-                    .lower(source.into(), &vocab, grammar.node_kinds)
+                    .lower_with_capabilities(source.into(), &vocab, grammar.node_kinds, caps)
                     .expect(source)
             };
             let compiler = direct_compiler(kit);
@@ -4180,18 +4200,24 @@ pub(crate) mod structural {
                 kit.clone(),
             );
             let grammar = worker.grammar();
+            let caps = worker.capabilities();
             let target_rules = ["E902", "EXE001", "EXE002", "PLW0406", "RUF200", "UP034"];
             let mut plans = Vec::new();
             for name in target_rules {
                 let query =
                     fs::read_to_string(pack.join("rules").join(name).join("query.ryoql")).unwrap();
                 let plan = planner
-                    .lower(query.as_str().into(), &vocab, grammar.node_kinds)
+                    .lower_with_capabilities(
+                        query.as_str().into(),
+                        &vocab,
+                        grammar.node_kinds,
+                        caps,
+                    )
                     .unwrap_or_else(|e| panic!("{name}: {e:?}"));
                 plans.push(plan);
             }
             let program = direct_compiler(kit.clone())
-                .compile_with_capabilities(&vocab.grammar, worker.capabilities(), &plans)
+                .compile_with_capabilities(&vocab.grammar, caps, &plans)
                 .expect("meta rules compile");
             let mut executor = direct_executor(&worker, &worker, kit);
             let mut total = 0;
@@ -4359,8 +4385,21 @@ pub(crate) mod structural {
             for (idx, name) in all_rules.iter().enumerate() {
                 let query =
                     fs::read_to_string(pack.join("rules").join(name).join("query.ryoql")).unwrap();
+                let caps = match rule_target_version(&pack, name) {
+                    PythonTargetVersion::Py37 => worker_37.capabilities(),
+                    PythonTargetVersion::Py311 => worker_311.capabilities(),
+                    PythonTargetVersion::Py312 => worker_312.capabilities(),
+                    PythonTargetVersion::Py313 => worker_313.capabilities(),
+                    PythonTargetVersion::Py314 => worker_314.capabilities(),
+                    _ => worker_310.capabilities(),
+                };
                 let plan = planner
-                    .lower(query.as_str().into(), &vocab, grammar.node_kinds)
+                    .lower_with_capabilities(
+                        query.as_str().into(),
+                        &vocab,
+                        grammar.node_kinds,
+                        caps,
+                    )
                     .unwrap_or_else(|e| panic!("{name}: {e:?}"));
                 plans.push(plan);
                 by_name.insert(name.clone(), idx);
@@ -4664,13 +4703,19 @@ pub(crate) mod structural {
                 kit.clone(),
             );
             let grammar = worker.grammar();
+            let caps = worker.capabilities();
             let mut plans = Vec::new();
             let mut owners = Vec::new();
             let mut failures = Vec::new();
             for name in &rules {
                 let query =
                     fs::read_to_string(pack.join("rules").join(name).join("query.ryoql")).unwrap();
-                match planner.lower(query.as_str().into(), vocab, grammar.node_kinds) {
+                match planner.lower_with_capabilities(
+                    query.as_str().into(),
+                    vocab,
+                    grammar.node_kinds,
+                    caps,
+                ) {
                     Ok(plan) => {
                         owners.push(name.clone());
                         plans.push(plan);
@@ -4679,7 +4724,7 @@ pub(crate) mod structural {
                 }
             }
             let program = direct_compiler(kit.clone())
-                .compile_with_capabilities(&vocab.grammar, worker.capabilities(), &plans)
+                .compile_with_capabilities(&vocab.grammar, caps, &plans)
                 .expect("valid pack");
             let executor = direct_executor(worker, worker, kit);
             TestPack {
@@ -5574,6 +5619,20 @@ pub(crate) mod structural {
             assert_eq!(after_chmod.canonical_dedup_findings, 0);
             assert_eq!(after_chmod.tally_evaluated, 1);
             assert_eq!(after_chmod.cache_replayed, 0);
+        }
+
+        #[test]
+        fn overlapping_alloc_tracking_guards_never_disable_tracking_prematurely() {
+            let guard_a = AllocTrackingGuard::enable();
+            assert!(alloc_tracking_enabled());
+            let guard_b = AllocTrackingGuard::enable();
+            assert!(alloc_tracking_enabled());
+            drop(guard_a);
+            assert!(
+                alloc_tracking_enabled(),
+                "dropping guard_a must not disable tracking while guard_b is still active"
+            );
+            drop(guard_b);
         }
     }
 }

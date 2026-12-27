@@ -27,7 +27,8 @@ use ryo_language::walk::concepts::syntax_tree::schema::{
     FactBytesMatch, KindMask, NodeFacts, OperatorTag,
 };
 use ryo_language::walk::concepts::syntax_tree_provider::interface::{
-    MultiValuedFields, ProviderCapabilities, RawNameNormalization, SyntaxPropertyMask,
+    MultiValuedFields, ProviderCapabilities, RawNameNormalization, StringDecodedSource,
+    SyntaxPropertyMask,
 };
 use ryo_language::{
     ByteSpan, CountName, FieldCode, Flag, KindBits, MeasurementCount, NameText, Offset,
@@ -573,6 +574,7 @@ pub(in super::super) fn capabilities() -> ProviderCapabilities {
         supported_properties,
         token_properties: supported_properties,
         static_name_raw_bytes: RawNameNormalization::VerbatimOrBackslashEscaped,
+        string_decoded_source: StringDecodedSource::AliasResolved,
         multi_valued_fields,
     }
 }

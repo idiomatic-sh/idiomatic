@@ -561,28 +561,14 @@ impl PointerTable {
         })
     }
 
-    /// Materialize the exact RFC 6901 JSON Pointer for `node` into reusable scratch and pass it to `inspect`.
-    #[inline]
-    pub(in super::super) fn with_pointer<R>(
+    /// Materialize the pointer for `leaf_idx` into `local` without borrowing `self.scratch`.
+    fn fill_pointer(
         &self,
-        node: TsNode<'_>,
-        inspect: impl FnOnce(&str) -> R,
-    ) -> Result<PointerLookup<R>, PointerInvariantError> {
-        let Some(&entry) = self.by_node_id.get(&node.id()) else {
-            return Ok(PointerLookup::Absent);
-        };
-        let leaf_idx = match entry {
-            PointerEntry::Root => return Ok(PointerLookup::Found(inspect(""))),
-            PointerEntry::Unrepresentable => return Ok(PointerLookup::Unrepresentable),
-            PointerEntry::Valid(idx) => idx,
-        };
-        let Some(leaf) = self.nodes.get(leaf_idx.0) else {
-            return Err(PointerInvariantError);
-        };
-        let Ok(mut scratch_guard) = self.scratch.try_borrow_mut() else {
-            return Err(PointerInvariantError);
-        };
-        let PointerScratch { segments, output } = &mut *scratch_guard;
+        leaf_idx: PointerNodeIdx,
+        leaf: PointerNode,
+        local: &mut PointerScratch,
+    ) -> Result<(), PointerInvariantError> {
+        let PointerScratch { segments, output } = local;
         segments.clear();
         output.clear();
 
@@ -613,16 +599,54 @@ impl PointerTable {
         if output.len() != leaf.total_len {
             return Err(PointerInvariantError);
         }
-        let result = inspect(output.as_str());
-        if output.capacity() > SCRATCH_RETAIN_BYTES {
-            output.clear();
-            output.shrink_to(SCRATCH_RETAIN_BYTES);
+        Ok(())
+    }
+
+    /// Cap reusable pointer scratch allocations and restore into `self.scratch`.
+    fn restore_scratch(&self, mut local: PointerScratch) {
+        if local.output.capacity() > SCRATCH_RETAIN_BYTES {
+            local.output.clear();
+            local.output.shrink_to(SCRATCH_RETAIN_BYTES);
         }
-        if segments.capacity() > SCRATCH_RETAIN_SEGMENTS {
-            segments.clear();
-            segments.shrink_to(SCRATCH_RETAIN_SEGMENTS);
+        if local.segments.capacity() > SCRATCH_RETAIN_SEGMENTS {
+            local.segments.clear();
+            local.segments.shrink_to(SCRATCH_RETAIN_SEGMENTS);
         }
-        Ok(PointerLookup::Found(result))
+        let mut slot = self.scratch.borrow_mut();
+        if local.output.capacity() >= slot.output.capacity() {
+            *slot = local;
+        }
+    }
+
+    /// Materialize the exact RFC 6901 JSON Pointer for `node` into reusable scratch without holding a `RefCell` borrow across `inspect`.
+    #[inline]
+    pub(in super::super) fn with_pointer<R>(
+        &self,
+        node: TsNode<'_>,
+        inspect: impl FnOnce(&str) -> R,
+    ) -> Result<PointerLookup<R>, PointerInvariantError> {
+        let Some(&entry) = self.by_node_id.get(&node.id()) else {
+            return Ok(PointerLookup::Absent);
+        };
+        let leaf_idx = match entry {
+            PointerEntry::Root => return Ok(PointerLookup::Found(inspect(""))),
+            PointerEntry::Unrepresentable => return Ok(PointerLookup::Unrepresentable),
+            PointerEntry::Valid(idx) => idx,
+        };
+        let Some(&leaf) = self.nodes.get(leaf_idx.0) else {
+            return Err(PointerInvariantError);
+        };
+        let mut local = {
+            let mut slot = self.scratch.borrow_mut();
+            core::mem::replace(&mut *slot, PointerScratch::empty())
+        };
+        let filled = self.fill_pointer(leaf_idx, leaf, &mut local);
+        let outcome = match filled {
+            Ok(()) => Ok(PointerLookup::Found(inspect(local.output.as_str()))),
+            Err(err) => Err(err),
+        };
+        self.restore_scratch(local);
+        outcome
     }
 
     /// Return `(node_count, interned_segment_bytes)` for asymptotic memory/node-count tests.

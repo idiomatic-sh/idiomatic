@@ -37,7 +37,8 @@ use ryo_plan::pattern_plan::types::{
     StructuralTest,
 };
 use ryo_relations::description::types::{
-    MultiValuedFields, ProviderCapabilities, RawNameNormalization, SyntaxPropertyMask,
+    MultiValuedFields, ProviderCapabilities, RawNameNormalization, StringDecodedSource,
+    SyntaxPropertyMask,
 };
 use ryo_ryoql::query_tokens::types::WordText;
 use std::cell::Cell;
@@ -324,6 +325,7 @@ fn r4_p0_03_multi_valued_non_exporting_dict_fields_avoid_quadratic_reset_to_root
         supported_properties: SyntaxPropertyMask::ALL,
         token_properties: SyntaxPropertyMask::ALL,
         static_name_raw_bytes: RawNameNormalization::Normalized,
+        string_decoded_source: StringDecodedSource::LocalSpan,
         multi_valued_fields: MultiValuedFields::EMPTY
             .with(FieldCode(1))
             .with(FieldCode(2)),

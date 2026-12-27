@@ -304,6 +304,7 @@ impl<P: SyntaxTreeProviderServicePort, R: WalkRunnerServicePort, I: Instruments>
         file: FileContext<'_>,
         source: ByteSlice<'_>,
     ) -> Result<Vec<DirectHit>, WalkError> {
+        let start = self.instruments.enter(PointName::from(module_path!()));
         let mut unused_rows = Vec::new();
         let outcome = self.run_canonical_file(
             CanonicalFileRequest {
@@ -315,7 +316,9 @@ impl<P: SyntaxTreeProviderServicePort, R: WalkRunnerServicePort, I: Instruments>
                 force_parse_diagnostics: Flag::Lowered,
             },
             &mut unused_rows,
-        )?;
+        );
+        self.instruments.leave(start, &[]);
+        let outcome = outcome?;
         match outcome.acceptance {
             SyntaxAcceptance::Rejected if outcome.hits.is_empty() => Err(WalkError::Rejected),
             SyntaxAcceptance::Undetermined => Err(WalkError::Library),

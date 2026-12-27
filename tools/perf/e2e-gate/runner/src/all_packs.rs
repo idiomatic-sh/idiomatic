@@ -500,18 +500,19 @@ mod tests {
             kit.clone(),
         );
         let node_kinds = worker.grammar().node_kinds;
+        let capabilities = worker.capabilities();
         let mut plans = Vec::with_capacity(rules.len());
         for name in &rules {
             let query_path = pack.join("rules").join(name).join("query.ryoql");
             let query = fs::read_to_string(&query_path)
                 .unwrap_or_else(|e| panic!("read {}: {e}", query_path.display()));
             let plan = planner
-                .lower(query.as_str().into(), &vocab, node_kinds)
+                .lower_with_capabilities(query.as_str().into(), &vocab, node_kinds, capabilities)
                 .unwrap_or_else(|e| panic!("{fragment_prefix}/{name}: lower error: {e:?}"));
             plans.push(plan);
         }
         let program = structural::direct_compiler(kit)
-            .compile_with_capabilities(&vocab.grammar, worker.capabilities(), &plans)
+            .compile_with_capabilities(&vocab.grammar, capabilities, &plans)
             .unwrap_or_else(|e| panic!("{fragment_prefix}: fused compile error: {e:?}"));
         assert_eq!(
             program.profile.rules.0,

@@ -1,10 +1,11 @@
 //! Pure state, cache, and candidate helpers on `matcher::types` work data.
 
+use super::super::constants::DESC_INDEX_SLOTS;
 use super::super::types::{
-    CachedDirectItem, Cand, CandFound, DescIndexTag, DescKeyCache, DescKeyIndex, DirectItemsCache,
-    DirectItemsGranularity, DirectItemsSlot, EndFrame, MatcherState, PcPos, RegIdx, RegSlot,
-    RootNode, RootTokenCache, RootTokenState, SiblingBucket, SiblingIndexTag, SiblingKeyCache,
-    SiblingKeyIndex, SlotLookup, SlotSelect,
+    CachedDirectItem, Cand, CandFound, CollectKeysBase, DescIndexTag, DescKeyCache, DescKeyIndex,
+    DirectItemsCache, DirectItemsGranularity, DirectItemsSlot, EndFrame, MatcherState, PcPos,
+    RegIdx, RegSlot, RootNode, RootTokenCache, RootTokenState, SiblingBucket, SiblingIndexTag,
+    SiblingKeyCache, SiblingKeyIndex, SlotLookup, SlotSelect,
 };
 use crate::direct_match::concepts::vm_ir::schema::EdgeId;
 use crate::direct_match::schema::internal::MAX_VM_REGS;
@@ -29,7 +30,7 @@ pub(super) fn new_state<Node>() -> MatcherState<Node> {
             next_gen: 0,
         },
         desc_index: DescKeyCache {
-            slots: array::from_fn(|_| empty_desc_index()),
+            slots: Vec::new(),
             lru_tick: 0,
             next_gen: 0,
         },
@@ -55,6 +56,7 @@ pub(super) fn new_state<Node>() -> MatcherState<Node> {
         snap_slots: Vec::new(),
         snap_ends: Vec::new(),
         key_stack: Vec::new(),
+        collect_keys_base: CollectKeysBase::Inactive,
         anc_save: Vec::new(),
         anc_pool: Vec::new(),
         anc_probe_memo: FxHashMap::default(),
@@ -335,9 +337,35 @@ impl<Node> DescKeyCache<Node>
 where
     Node: PartialEq,
 {
-    /// Return the index of the least-recently-used unpinned descendant key cache slot.
+    /// Select the matching unpinned slot for `tag`, reuse/evict the LRU unpinned slot,
+    /// or grow cleanly if all existing slots are pinned by active nested builds.
     #[inline]
-    pub(super) fn lru_slot(&self) -> Result<Count, WalkError> {
+    pub(super) fn select(&mut self, tag: &DescIndexTag<Node>) -> SlotSelect {
+        self.lru_tick = self.lru_tick.wrapping_add(1);
+        let tick = self.lru_tick;
+        if let Some(idx) = self
+            .slots
+            .iter()
+            .position(|slot| slot.build_depth == 0 && &slot.tag == tag)
+        {
+            if let Some(slot) = self.slots.get_mut(idx) {
+                slot.last_used = tick;
+            }
+            return SlotSelect {
+                idx: Count(idx),
+                hit: Flag::Raised,
+            };
+        }
+        if self.slots.len() < DESC_INDEX_SLOTS {
+            let idx = self.slots.len();
+            let mut fresh = empty_desc_index();
+            fresh.last_used = tick;
+            self.slots.push(fresh);
+            return SlotSelect {
+                idx: Count(idx),
+                hit: Flag::Lowered,
+            };
+        }
         let mut found = Flag::Lowered;
         let mut best_idx = 0_usize;
         let mut best_tick = u64::MAX;
@@ -352,37 +380,21 @@ where
             }
         }
         if found == Flag::Raised {
-            Ok(Count(best_idx))
-        } else {
-            Err(WalkError::Library)
-        }
-    }
-
-    /// Select the matching unpinned slot for `tag` or evict the LRU unpinned slot, updating timestamps.
-    #[inline]
-    pub(super) fn select(&mut self, tag: &DescIndexTag<Node>) -> Result<SlotSelect, WalkError> {
-        self.lru_tick = self.lru_tick.wrapping_add(1);
-        let tick = self.lru_tick;
-        if let Some(idx) = self
-            .slots
-            .iter()
-            .position(|slot| slot.build_depth == 0 && &slot.tag == tag)
-        {
-            if let Some(slot) = self.slots.get_mut(idx) {
+            if let Some(slot) = self.slots.get_mut(best_idx) {
                 slot.last_used = tick;
             }
-            return Ok(SlotSelect {
-                idx: Count(idx),
-                hit: Flag::Raised,
-            });
+            return SlotSelect {
+                idx: Count(best_idx),
+                hit: Flag::Lowered,
+            };
         }
-        let idx = self.lru_slot()?.0;
-        if let Some(slot) = self.slots.get_mut(idx) {
-            slot.last_used = tick;
-        }
-        Ok(SlotSelect {
+        let idx = self.slots.len();
+        let mut fresh = empty_desc_index();
+        fresh.last_used = tick;
+        self.slots.push(fresh);
+        SlotSelect {
             idx: Count(idx),
             hit: Flag::Lowered,
-        })
+        }
     }
 }

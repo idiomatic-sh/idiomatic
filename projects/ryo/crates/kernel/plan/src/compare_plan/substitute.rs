@@ -5,6 +5,7 @@ mod pred;
 use self::pred::sub_opt_pred;
 use super::errors::ComparePlanError;
 use super::types::{ParamValue, ParameterBindings};
+use crate::pattern_plan::types::PatternFault;
 use ryo_ryoql::pattern::types::{
     ConstDefinition, ConstValue, InlineFactValue, NodeProperty, NumberSet, ParamDefinition,
     ParamType, PatternDefinition, PatternEdge, QueryProgram, StepDefinition, WordSet, WrapperStep,
@@ -330,51 +331,130 @@ fn sub_node_property(
     }
 }
 
-/// Substitute parameters recursively inside a `WrittenPattern`.
-fn sub_pattern(
-    tree: &WrittenPattern,
-    env: &BoundParams<'_>,
-) -> Result<WrittenPattern, ComparePlanError> {
-    let properties = tree
-        .properties
-        .iter()
-        .map(|prop| sub_node_property(prop, env))
-        .collect::<Result<Vec<_>, _>>()?;
-    let edges = tree
-        .edges
-        .iter()
-        .map(|edge| sub_edge(edge, env))
-        .collect::<Result<Vec<_>, _>>()?;
-    let edge_alternatives = tree
-        .edge_alternatives
-        .iter()
-        .map(|branch| {
-            branch
-                .iter()
-                .map(|edge| sub_edge(edge, env))
-                .collect::<Result<Vec<_>, _>>()
-        })
-        .collect::<Result<Vec<_>, _>>()?;
-    Ok(WrittenPattern {
-        bind: tree.bind.clone(),
-        head: tree.head.clone(),
-        class: tree.class,
-        spatial: tree.spatial.clone(),
-        properties,
-        edges,
-        edge_alternatives,
-    })
+/// Explicit post-order stack step for iterative parameter substitution inside `WrittenPattern`.
+enum SubPatternTask<'a> {
+    /// Enter `pattern` and push its edges/alternatives onto the work stack.
+    Enter(&'a WrittenPattern),
+    /// Assemble one `PatternEdge` from the top substituted target `WrittenPattern`.
+    FinishEdge(&'a PatternEdge),
+    /// Assemble one `WrittenPattern` from its substituted edges and alternative branches.
+    FinishPattern {
+        /// Source pattern metadata (`bind`, `head`, `class`, `spatial`).
+        source: &'a WrittenPattern,
+        /// Substituted inline node properties.
+        properties: Vec<NodeProperty>,
+        /// Number of direct edges on `edges_out` belonging to this pattern.
+        edge_count: usize,
+        /// Number of edges in each alternative branch in original order.
+        alt_lengths: Vec<usize>,
+    },
 }
 
-/// Substitute parameters inside one `PatternEdge`.
-fn sub_edge(edge: &PatternEdge, env: &BoundParams<'_>) -> Result<PatternEdge, ComparePlanError> {
-    Ok(PatternEdge {
+/// Push edge-substitution tasks for `edges` in reverse so `edges_out` preserves source order.
+fn push_sub_edges<'a>(edges: &'a [PatternEdge], work: &mut Vec<SubPatternTask<'a>>) {
+    for edge in edges.iter().rev() {
+        work.push(SubPatternTask::FinishEdge(edge));
+        work.push(SubPatternTask::Enter(&edge.target));
+    }
+}
+
+/// Push edge-substitution tasks for alternative edge branches in reverse source order.
+fn push_sub_alt_branches<'a>(branches: &'a [Vec<PatternEdge>], work: &mut Vec<SubPatternTask<'a>>) {
+    for branch in branches.iter().rev() {
+        push_sub_edges(branch, work);
+    }
+}
+
+/// Assemble one substituted `PatternEdge` from its popped target `WrittenPattern`.
+fn build_sub_edge(edge: &PatternEdge, target: WrittenPattern) -> PatternEdge {
+    PatternEdge {
         axis: edge.axis.clone(),
         through: edge.through.clone(),
         seal: edge.seal,
         key: edge.key.clone(),
-        target: sub_pattern(&edge.target, env)?,
-    })
+        target,
+    }
+}
+
+/// Assemble one substituted `WrittenPattern` by draining its substituted edges from `edges_out`.
+fn build_sub_pattern(
+    source: &WrittenPattern,
+    properties: Vec<NodeProperty>,
+    edge_count: usize,
+    alt_lengths: &[usize],
+    edges_out: &mut Vec<PatternEdge>,
+) -> WrittenPattern {
+    let alt_total: usize = alt_lengths.iter().sum();
+    let total_edges = edge_count + alt_total;
+    let start = edges_out.len().saturating_sub(total_edges);
+    let mut drained = edges_out.drain(start..);
+    let edges: Vec<PatternEdge> = drained.by_ref().take(edge_count).collect();
+    let edge_alternatives: Vec<Vec<PatternEdge>> = alt_lengths
+        .iter()
+        .map(|&len| drained.by_ref().take(len).collect())
+        .collect();
+    WrittenPattern {
+        bind: source.bind.clone(),
+        head: source.head.clone(),
+        class: source.class,
+        spatial: source.spatial.clone(),
+        properties,
+        edges,
+        edge_alternatives,
+    }
+}
+
+/// Substitute parameters iteratively inside a `WrittenPattern` without call-stack recursion.
+fn sub_pattern(
+    tree: &WrittenPattern,
+    env: &BoundParams<'_>,
+) -> Result<WrittenPattern, ComparePlanError> {
+    let mut work = vec![SubPatternTask::Enter(tree)];
+    let mut patterns_out: Vec<WrittenPattern> = Vec::new();
+    let mut edges_out: Vec<PatternEdge> = Vec::new();
+    while let Some(task) = work.pop() {
+        match task {
+            SubPatternTask::Enter(cur) => {
+                let properties = cur
+                    .properties
+                    .iter()
+                    .map(|prop| sub_node_property(prop, env))
+                    .collect::<Result<Vec<_>, _>>()?;
+                let alt_lengths: Vec<usize> = cur.edge_alternatives.iter().map(Vec::len).collect();
+                work.push(SubPatternTask::FinishPattern {
+                    source: cur,
+                    properties,
+                    edge_count: cur.edges.len(),
+                    alt_lengths,
+                });
+                push_sub_alt_branches(&cur.edge_alternatives, &mut work);
+                push_sub_edges(&cur.edges, &mut work);
+            }
+            SubPatternTask::FinishEdge(edge) => {
+                let target = patterns_out
+                    .pop()
+                    .ok_or(ComparePlanError::Pattern(PatternFault::Element))?;
+                edges_out.push(build_sub_edge(edge, target));
+            }
+            SubPatternTask::FinishPattern {
+                source,
+                properties,
+                edge_count,
+                alt_lengths,
+            } => {
+                patterns_out.push(build_sub_pattern(
+                    source,
+                    properties,
+                    edge_count,
+                    &alt_lengths,
+                    &mut edges_out,
+                ));
+            }
+        }
+    }
+    patterns_out
+        .pop()
+        .ok_or(ComparePlanError::Pattern(PatternFault::Element))
 }
 
 /// Substitute parameters inside a non-compound leaf `WrittenValue`.

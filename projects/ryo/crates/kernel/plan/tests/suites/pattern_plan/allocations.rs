@@ -2,7 +2,10 @@
 use dhat::{HeapStats, Profiler};
 use instrumentation::Off;
 use ryo_plan::pattern_plan::{interface::PatternPlanServicePort as _, types::CaptureMode};
-use ryo_relations::description::types::{KindVocabulary, KindWord, LanguageName};
+use ryo_relations::description::types::{
+    KindVocabulary, KindWord, LanguageName, MultiValuedFields, ProviderCapabilities,
+    RawNameNormalization, StringDecodedSource, SyntaxPropertyMask,
+};
 use ryo_ryoql::pattern::types::PatternLibrary;
 use std::hint;
 
@@ -19,18 +22,26 @@ fn measure_pattern_plan() {
     let tokens = ryo_ryoql::query_tokens::factory::new(Off);
     let parser = ryo_ryoql::factory::new(tokens, PatternLibrary::empty(), Off);
     let planner = ryo_plan::factory::new(parser, Off);
+    let capabilities = ProviderCapabilities {
+        supported_properties: SyntaxPropertyMask::ALL,
+        token_properties: SyntaxPropertyMask::ALL,
+        static_name_raw_bytes: RawNameNormalization::Normalized,
+        string_decoded_source: StringDecodedSource::LocalSpan,
+        multi_valued_fields: MultiValuedFields::EMPTY,
+    };
     let _profiler = Profiler::builder().testing().build();
     let before = HeapStats::get();
     {
         let plan = hint::black_box(
             planner
-                .lower(
+                .lower_with_capabilities(
                     hint::black_box(
                         "match x: root where x.source = abc; emit x suppress attributes(whole);",
                     )
                     .into(),
                     &vocabulary,
                     1_usize.into(),
+                    capabilities,
                 )
                 .expect("resolved"),
         );

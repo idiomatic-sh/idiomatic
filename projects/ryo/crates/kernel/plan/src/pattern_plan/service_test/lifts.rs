@@ -4,7 +4,7 @@ use super::super::interface::PatternPlanServicePort as _;
 use super::super::types::{
     EdgePath, LineSpatialFilter, MatchElement, Navigation, PatternFault, WrapperField,
 };
-use super::{patterns, patterns_with_library, sample_vocab};
+use super::{patterns, patterns_with_library, sample_caps, sample_vocab};
 use instrumentation::Off;
 use ryo_relations::description::types::{FieldWord, FixedName, KindVocabulary, KindWord};
 use ryo_ryoql::pattern::types::PatternLibrary;
@@ -33,7 +33,9 @@ fn lowers_const_aliases_disjunctive_patterns_and_contains_self() -> Result<(), P
     vocabulary.fixed = ["+", "|"]
         .map(|word| FixedName::from(word.to_owned()))
         .to_vec();
-    let lower = |query: &str| planner.lower(query.into(), &vocabulary, 6_usize.into());
+    let lower = |query: &str| {
+        planner.lower_with_capabilities(query.into(), &vocabulary, 6_usize.into(), sample_caps())
+    };
 
     // Lift 1: local + imported `const` aliases resolve into ByteSet / OpSpelling / SourceOneOf.
     let const_plan = lower(
@@ -135,7 +137,9 @@ fn lowers_multi_branch_steps_and_inline_not_exists_regex() -> Result<(), Pattern
         .map(|name| FieldWord::from(name.to_owned()))
         .to_vec();
     vocabulary.fixed = ["|"].map(|word| FixedName::from(word.to_owned())).to_vec();
-    let lower = |query: &str| planner.lower(query.into(), &vocabulary, 5_usize.into());
+    let lower = |query: &str| {
+        planner.lower_with_capabilities(query.into(), &vocabulary, 5_usize.into(), sample_caps())
+    };
 
     // Lift 4: single named step preserves `EdgePath::Through`; multi/unfielded/predicated lowers to `ThroughAny`.
     let single = lower(
@@ -207,7 +211,9 @@ fn wave_c_vocab() -> KindVocabulary {
 fn wave_c_line_spatial_and_prev_next_contracts() -> Result<(), PatternFault> {
     let planner = patterns(Off, Off);
     let vocabulary = wave_c_vocab();
-    let lower = |query: &str| planner.lower(query.into(), &vocabulary, 4_usize.into());
+    let lower = |query: &str| {
+        planner.lower_with_capabilities(query.into(), &vocabulary, 4_usize.into(), sample_caps())
+    };
 
     let line_out = lower(
         r#"match l: line outside("code-block") { prev p: line where p.text = "" } where l.text matches " +$"; emit l;"#,
@@ -245,7 +251,9 @@ fn wave_c_line_spatial_and_prev_next_contracts() -> Result<(), PatternFault> {
 fn wave_c_tuples_gaps_distinct_and_depth_metrics() -> Result<(), PatternFault> {
     let planner = patterns(Off, Off);
     let vocabulary = wave_c_vocab();
-    let lower = |query: &str| planner.lower(query.into(), &vocabulary, 4_usize.into());
+    let lower = |query: &str| {
+        planner.lower_with_capabilities(query.into(), &vocabulary, 4_usize.into(), sample_caps())
+    };
 
     let plan = lower(
         r#"
@@ -300,7 +308,9 @@ fn keyed_descendant_inference_covers_root_nested_absent_and_probe_isolation()
     vocabulary.fields = ["names", "targets", "body"]
         .map(|name| FieldWord::from(name.to_owned()))
         .to_vec();
-    let lower = |query: &str| planner.lower(query.into(), &vocabulary, 6_usize.into());
+    let lower = |query: &str| {
+        planner.lower_with_capabilities(query.into(), &vocabulary, 6_usize.into(), sample_caps())
+    };
     let static_prop = MatchProperty::Fact(SyntaxProperty::StaticName);
     let binding_prop = MatchProperty::Fact(SyntaxProperty::BindingId);
 

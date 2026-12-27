@@ -26,7 +26,7 @@ use ryo_language::walk::concepts::syntax_tree::schema::{
     WalkDecision,
 };
 use ryo_language::walk::concepts::syntax_tree_provider::interface::{
-    ProviderCapabilities, RawNameNormalization, SyntaxTreeProviderServicePort,
+    ProviderCapabilities, RawNameNormalization, StringDecodedSource, SyntaxTreeProviderServicePort,
     SyntaxTreeSessionServicePort,
 };
 use ryo_language::walk::concepts::tree_consumer::interface::{
@@ -307,7 +307,9 @@ impl SyntaxTreeServicePort for FixtureTree<'_> {
         self.0.fact_calls.set(self.0.fact_calls.get() + 1);
         if matches!(
             property,
-            SyntaxProperty::StaticName | SyntaxProperty::QualifiedName
+            SyntaxProperty::StaticName
+                | SyntaxProperty::QualifiedName
+                | SyntaxProperty::StringDecoded
         ) {
             return Ok(self.0.nodes[node]
                 .fact_name
@@ -426,6 +428,7 @@ pub(super) const fn test_caps() -> ProviderCapabilities {
         supported_properties: SyntaxPropertyMask::ALL,
         token_properties: SyntaxPropertyMask::ALL,
         static_name_raw_bytes: RawNameNormalization::Normalized,
+        string_decoded_source: StringDecodedSource::LocalSpan,
         multi_valued_fields: MultiValuedFields::EMPTY,
     }
 }

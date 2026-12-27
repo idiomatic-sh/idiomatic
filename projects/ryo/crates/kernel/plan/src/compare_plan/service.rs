@@ -7,7 +7,7 @@ pub mod regex_check;
 use self::admit_check::validate_match_clause_admissibility;
 use self::regex_check::validate_match_clause_regexes;
 use super::errors::ComparePlanError;
-use super::extract::lower_extract_plan_with_capabilities;
+use super::extract::{BorrowedParserReader, lower_extract_plan_with_capabilities};
 use super::interface::ComparePlanServicePort;
 use super::lower::lower_compare_plan;
 use super::substitute::substitute_program;
@@ -20,13 +20,10 @@ use crate::pattern_plan::types::{MatchPlan, PatternFault};
 use instrumentation::Instruments;
 use rustc_hash::FxHashSet;
 use ryo_relations::cells::types::Integer;
-use ryo_relations::description::types::{
-    KindVocabulary, MultiValuedFields, ProviderCapabilities, RawNameNormalization,
-    SyntaxPropertyMask,
-};
+use ryo_relations::description::types::{KindVocabulary, ProviderCapabilities};
 use ryo_ryoql::pattern::interface::PatternServicePort;
 use ryo_ryoql::pattern::types::{
-    ConstDefinition, ConstValue, MatchRule, ParamDefinition, ParamType, QueryProgram, WrittenClause,
+    ConstDefinition, ConstValue, ParamDefinition, ParamType, QueryProgram, WrittenClause,
 };
 use ryo_ryoql::query_tokens::types::{QueryView, WordText};
 use ryo_table::table::types::Count;
@@ -309,29 +306,6 @@ where
         })
     }
 
-    fn plan_query(
-        &self,
-        source: QueryView<'_>,
-        vocabulary: &KindVocabulary,
-        node_count: Count,
-        hosted_schemas: &[RelationSchema],
-        bindings: &ParameterBindings,
-    ) -> Result<QueryPlan, ComparePlanError> {
-        self.plan_query_with_capabilities(
-            source,
-            vocabulary,
-            node_count,
-            hosted_schemas,
-            bindings,
-            ProviderCapabilities {
-                supported_properties: SyntaxPropertyMask::ALL,
-                token_properties: SyntaxPropertyMask::ALL,
-                static_name_raw_bytes: RawNameNormalization::Normalized,
-                multi_valued_fields: MultiValuedFields::EMPTY,
-            },
-        )
-    }
-
     fn lower_with_params_and_capabilities(
         &self,
         source: QueryView<'_>,
@@ -364,27 +338,6 @@ where
             }
             Ok(lowered_match)
         })
-    }
-
-    fn lower_with_params(
-        &self,
-        source: QueryView<'_>,
-        vocabulary: &KindVocabulary,
-        node_count: Count,
-        bindings: &ParameterBindings,
-    ) -> Result<MatchPlan, ComparePlanError> {
-        self.lower_with_params_and_capabilities(
-            source,
-            vocabulary,
-            node_count,
-            bindings,
-            ProviderCapabilities {
-                supported_properties: SyntaxPropertyMask::ALL,
-                token_properties: SyntaxPropertyMask::ALL,
-                static_name_raw_bytes: RawNameNormalization::Normalized,
-                multi_valued_fields: MultiValuedFields::EMPTY,
-            },
-        )
     }
 
     fn validate_query_with_capabilities(
@@ -428,29 +381,6 @@ where
             })
         })
     }
-
-    fn validate_query(
-        &self,
-        source: QueryView<'_>,
-        vocabulary: &KindVocabulary,
-        node_count: Count,
-        hosted_schemas: &[RelationSchema],
-        declared_params: &[ParamDefinition],
-    ) -> Result<ValidatedQuery, ComparePlanError> {
-        self.validate_query_with_capabilities(
-            source,
-            vocabulary,
-            node_count,
-            hosted_schemas,
-            declared_params,
-            ProviderCapabilities {
-                supported_properties: SyntaxPropertyMask::ALL,
-                token_properties: SyntaxPropertyMask::ALL,
-                static_name_raw_bytes: RawNameNormalization::Normalized,
-                multi_valued_fields: MultiValuedFields::EMPTY,
-            },
-        )
-    }
 }
 
 /// Bundled vocabulary, schema, parameter, and capability contract for `validate_query_with_capabilities`.
@@ -478,7 +408,7 @@ pub fn validate_query_with_capabilities(
     source: QueryView<'_>,
     context: &QueryValidationContext<'_>,
 ) -> Result<ValidatedQuery, ComparePlanError> {
-    let service = ComparePlanService::new(BorrowedParser(parser), instruments);
+    let service = ComparePlanService::new(BorrowedParserReader(parser), instruments);
     service.validate_query_with_capabilities(
         source,
         context.vocabulary,
@@ -487,55 +417,4 @@ pub fn validate_query_with_capabilities(
         context.declared_params,
         context.capabilities,
     )
-}
-
-/// Convenience helper validating any RyoQL query against `(vocabulary, hosted_schemas, declared_params)` without opening any source file.
-///
-/// # Errors
-/// Propagates any syntax, parameter, schema, or structural validation fault.
-pub fn validate_query(
-    parser: &impl PatternServicePort,
-    instruments: impl Instruments,
-    source: QueryView<'_>,
-    vocabulary: &KindVocabulary,
-    node_count: Count,
-    hosted_schemas: &[RelationSchema],
-    declared_params: &[ParamDefinition],
-) -> Result<ValidatedQuery, ComparePlanError> {
-    validate_query_with_capabilities(
-        parser,
-        instruments,
-        source,
-        &QueryValidationContext {
-            vocabulary,
-            node_count,
-            hosted_schemas,
-            declared_params,
-            capabilities: ProviderCapabilities {
-                supported_properties: SyntaxPropertyMask::ALL,
-                token_properties: SyntaxPropertyMask::ALL,
-                static_name_raw_bytes: RawNameNormalization::Normalized,
-                multi_valued_fields: MultiValuedFields::EMPTY,
-            },
-        },
-    )
-}
-
-/// Borrowed adapter allowing `validate_query` to accept `&impl PatternServicePort` directly.
-struct BorrowedParser<'a, P>(&'a P);
-
-impl<P: PatternServicePort> PatternServicePort for BorrowedParser<'_, P> {
-    fn parse(
-        &self,
-        source: QueryView<'_>,
-    ) -> Result<MatchRule, ryo_ryoql::pattern::types::PatternError> {
-        self.0.parse(source)
-    }
-
-    fn parse_program(
-        &self,
-        source: QueryView<'_>,
-    ) -> Result<QueryProgram, ryo_ryoql::pattern::types::PatternError> {
-        self.0.parse_program(source)
-    }
 }

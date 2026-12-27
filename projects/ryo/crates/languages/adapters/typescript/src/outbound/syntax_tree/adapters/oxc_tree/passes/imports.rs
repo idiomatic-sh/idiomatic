@@ -61,7 +61,10 @@ pub(in super::super) enum ImportSymbolMatch<'ast> {
 }
 
 /// Upper bound on retained UTF-8 scratch capacity for `QualifiedName` materialization.
-const QNAME_SCRATCH_RETAIN_BYTES: usize = 4_096_usize;
+pub(in super::super) const QNAME_SCRATCH_RETAIN_BYTES: usize = 4_096_usize;
+
+/// Upper bound on retained member-segment scratch capacity for `QualifiedName` extraction.
+pub(in super::super) const QNAME_PARTS_RETAIN_CAP: usize = 64_usize;
 
 /// Check in O(1) whether any top-level ES import binds `local_name` (zero `oxc_semantic`).
 #[inline]
@@ -207,31 +210,35 @@ pub(in super::super) fn extract_qname_root<'ast>(
     QNameRoot::Absent
 }
 
-/// Format scope-aware `QualifiedName` as `&str` using a bounded scratch buffer when needed.
-pub(in super::super) fn format_qualified_name_str<R>(
+/// Return a direct borrowed `QualifiedName` slice when no dotted concatenation is required.
+pub(in super::super) fn direct_qualified_name_str<'a>(
+    root: &'a IdentifierReference<'a>,
+    import_match: ImportSymbolMatch<'a>,
+    imports: &ImportTable<'a>,
+) -> StaticNameBytes<&'a str> {
+    match import_match {
+        ImportSymbolMatch::Found(entry) => {
+            if matches!(entry.export, ImportExportName::Namespace)
+                && let Some(&module) = imports
+                    .modules
+                    .get(usize::try_from(entry.module.0).unwrap_or(usize::MAX))
+            {
+                return StaticNameBytes::Found(module);
+            }
+            StaticNameBytes::Absent
+        }
+        ImportSymbolMatch::Absent => StaticNameBytes::Found(root.name.as_str()),
+    }
+}
+
+/// Write scope-aware `QualifiedName` into `scratch` without invoking caller callbacks under a borrow.
+pub(in super::super) fn write_qualified_name_str(
     root: &IdentifierReference<'_>,
     parts: &[&str],
     import_match: ImportSymbolMatch<'_>,
     imports: &ImportTable<'_>,
     scratch: &mut String,
-    mut inspect: impl FnMut(&str) -> R,
-) -> StaticNameBytes<R> {
-    if parts.is_empty() {
-        match import_match {
-            ImportSymbolMatch::Found(entry) => {
-                if matches!(entry.export, ImportExportName::Namespace)
-                    && let Some(&module) = imports
-                        .modules
-                        .get(usize::try_from(entry.module.0).unwrap_or(usize::MAX))
-                {
-                    return StaticNameBytes::Found(inspect(module));
-                }
-            }
-            ImportSymbolMatch::Absent => {
-                return StaticNameBytes::Found(inspect(root.name.as_str()));
-            }
-        }
-    }
+) {
     scratch.clear();
     if let ImportSymbolMatch::Found(entry) = import_match
         && let Some(&module) = imports
@@ -254,10 +261,4 @@ pub(in super::super) fn format_qualified_name_str<R>(
         scratch.push('.');
         scratch.push_str(part);
     }
-    let result = inspect(scratch.as_str());
-    if scratch.capacity() > QNAME_SCRATCH_RETAIN_BYTES {
-        scratch.clear();
-        scratch.shrink_to(QNAME_SCRATCH_RETAIN_BYTES);
-    }
-    StaticNameBytes::Found(result)
 }

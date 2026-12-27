@@ -11,15 +11,14 @@ use ryo_plan::pattern_plan::types::{
     Seal, StructuralEdge, StructuralFactValue, StructuralMatch, StructuralTest,
 };
 use ryo_relations::description::types::{
-    MultiValuedFields, ProviderCapabilities, RawNameNormalization, SyntaxPropertyMask,
+    MultiValuedFields, ProviderCapabilities, RawNameNormalization, StringDecodedSource,
+    SyntaxPropertyMask,
 };
 use ryo_ryoql::query_tokens::types::WordText;
 use ryo_table::table::types::Count;
 
-#[test]
-fn compile_enforces_distinct_multi_valued_fields_cartesian_guard() {
-    let compiler = compiler::factory::new(QuietKit);
-    let make_two_fields_plan = |key1: EdgeKey, key2: EdgeKey| MatchPlan {
+fn make_two_fields_plan(key1: EdgeKey, key2: EdgeKey) -> MatchPlan {
+    MatchPlan {
         first: MatchClause {
             root: StructuralMatch {
                 line_spatial: LineSpatialFilter::Any,
@@ -64,13 +63,19 @@ fn compile_enforces_distinct_multi_valued_fields_cartesian_guard() {
             suppression: EmissionPolicy::Unconditional,
         },
         alternatives: Vec::new(),
-    };
+    }
+}
+
+#[test]
+fn compile_enforces_distinct_multi_valued_fields_cartesian_guard() {
+    let compiler = compiler::factory::new(QuietKit);
 
     // 1. Positive: singleton fields (`lhs` + `rhs`) are accepted without keys.
     let singleton_caps = ProviderCapabilities {
         supported_properties: SyntaxPropertyMask::ALL,
         token_properties: SyntaxPropertyMask::ALL,
         static_name_raw_bytes: RawNameNormalization::Normalized,
+        string_decoded_source: StringDecodedSource::LocalSpan,
         multi_valued_fields: MultiValuedFields::EMPTY,
     };
     assert!(
@@ -92,6 +97,7 @@ fn compile_enforces_distinct_multi_valued_fields_cartesian_guard() {
         supported_properties: SyntaxPropertyMask::ALL,
         token_properties: SyntaxPropertyMask::ALL,
         static_name_raw_bytes: RawNameNormalization::Normalized,
+        string_decoded_source: StringDecodedSource::LocalSpan,
         multi_valued_fields: multi_fields,
     };
     assert_eq!(
@@ -134,6 +140,7 @@ fn compile_rejects_unsupported_syntax_properties_against_provider_capabilities()
         supported_properties: mask,
         token_properties: SyntaxPropertyMask::ALL,
         static_name_raw_bytes: RawNameNormalization::Normalized,
+        string_decoded_source: StringDecodedSource::LocalSpan,
         multi_valued_fields: MultiValuedFields::EMPTY,
     };
 

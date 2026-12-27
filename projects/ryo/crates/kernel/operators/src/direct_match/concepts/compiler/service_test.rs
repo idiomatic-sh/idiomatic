@@ -16,7 +16,8 @@ use ryo_plan::pattern_plan::types::{
     Seal, StructuralEdge, StructuralFactValue, StructuralMatch, StructuralTest,
 };
 use ryo_relations::description::types::{
-    MultiValuedFields, ProviderCapabilities, RawNameNormalization, SyntaxPropertyMask,
+    MultiValuedFields, ProviderCapabilities, RawNameNormalization, StringDecodedSource,
+    SyntaxPropertyMask,
 };
 use ryo_ryoql::query_tokens::types::WordText;
 use ryo_table::table::types::Count;
@@ -26,6 +27,7 @@ const fn normalized_caps() -> ProviderCapabilities {
         supported_properties: SyntaxPropertyMask::ALL,
         token_properties: SyntaxPropertyMask::ALL,
         static_name_raw_bytes: RawNameNormalization::Normalized,
+        string_decoded_source: StringDecodedSource::LocalSpan,
         multi_valued_fields: MultiValuedFields::EMPTY,
     }
 }
@@ -35,6 +37,7 @@ const fn verbatim_caps() -> ProviderCapabilities {
         supported_properties: SyntaxPropertyMask::ALL,
         token_properties: SyntaxPropertyMask::ALL,
         static_name_raw_bytes: RawNameNormalization::VerbatimOrBackslashEscaped,
+        string_decoded_source: StringDecodedSource::LocalSpan,
         multi_valued_fields: MultiValuedFields::EMPTY,
     }
 }
@@ -667,4 +670,50 @@ fn binding_target_screens_include_non_ascii_and_backslash_and_respect_normalizat
         );
     }
     Ok(())
+}
+
+#[test]
+fn r2_23_compiled_multi_needle_requires_teddy_and_fails_loudly_without_fallback() {
+    use crate::direct_match::concepts::vm_ir::search::{
+        CompiledAsciiCiMultiNeedle, CompiledMultiNeedle, MultiNeedleMatch, SearchBuildError,
+    };
+
+    // Valid 1-pattern and multi-pattern case-sensitive sets succeed with mandatory Teddy.
+    let one = CompiledMultiNeedle::build_standard_case_sensitive(&[b"needle_one"])
+        .expect("single pattern builds mandatory Teddy searcher");
+    assert_eq!(
+        one.find_first(b"prefix needle_one suffix"),
+        MultiNeedleMatch::Found {
+            pattern: 0,
+            resume_at: 7,
+        }
+    );
+
+    let multi = CompiledMultiNeedle::build_standard_case_sensitive(&[b"alpha_beta", b"beta_gamma"])
+        .expect("multi-pattern chunk builds mandatory Teddy searcher");
+    let hay = b"xx alpha_beta_gamma yy";
+    let MultiNeedleMatch::Found { pattern, resume_at } = multi.find_first(hay) else {
+        panic!("expected leftmost match");
+    };
+    assert_eq!((pattern, resume_at), (0, 3));
+    let overlaps: Vec<usize> = multi.overlapping_patterns(&hay[resume_at..]).collect();
+    assert_eq!(overlaps, vec![0, 1]);
+
+    // Invalid empty or >64 pattern sets fail loudly (zero fallback to automaton).
+    assert_eq!(
+        CompiledMultiNeedle::build_standard_case_sensitive(&[]).err(),
+        Some(SearchBuildError::MultiNeedle)
+    );
+    let owned_65: Vec<String> = (0_usize..65_usize)
+        .map(|idx| format!("pat_{idx:04}"))
+        .collect();
+    let refs_65: Vec<&[u8]> = owned_65.iter().map(String::as_bytes).collect();
+    assert_eq!(
+        CompiledMultiNeedle::build_standard_case_sensitive(&refs_65).err(),
+        Some(SearchBuildError::MultiNeedle)
+    );
+
+    // ASCII case-insensitive matcher is its own concrete type with zero fallback enum.
+    let ci = CompiledAsciiCiMultiNeedle::build(&[b"FoObAr"]).expect("CI automaton builds");
+    assert_eq!(ci.is_match(b"xx foobar yy"), ryo_language::Flag::Raised);
 }

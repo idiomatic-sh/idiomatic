@@ -2,7 +2,7 @@
 
 use super::fused::{ExactLineMap, ExcludePrefixIndex, MinLenIndex, OwnerKindMap};
 use super::schema::{ClauseFastGate, TrieId};
-use super::search::{CompiledByteRegexSet, CompiledMultiNeedle};
+use super::search::{CompiledAsciiCiMultiNeedle, CompiledByteRegexSet};
 use crate::direct_match::schema::ClauseId;
 use rustc_hash::{FxBuildHasher, FxHashMap};
 use ryo_language::walk::concepts::syntax_tree::schema::SemanticEdge;
@@ -389,7 +389,7 @@ pub(crate) enum ChunkPrefilter {
     /// No prefilter; evaluate the regex set directly.
     None,
     /// Case-insensitive multi-needle prefilter that must match before running the regex set.
-    AsciiCaseInsensitive(Box<CompiledMultiNeedle>),
+    AsciiCaseInsensitive(Box<CompiledAsciiCiMultiNeedle>),
 }
 
 /// One chunk of a fused multi-clause regex-set pre-dispatcher (`<= 16` patterns per chunk).

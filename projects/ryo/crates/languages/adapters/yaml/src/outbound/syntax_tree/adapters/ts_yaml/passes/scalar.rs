@@ -7,6 +7,7 @@ use super::super::types::{
 };
 use crate::domain::nodes::types::Node;
 use core::str::Chars;
+use ryo_language::Flag;
 use tree_sitter::Node as TsNode;
 
 /// Previous non-empty content line category while folding a YAML 1.2 `>` block scalar.
@@ -322,6 +323,79 @@ pub(super) fn decode_block_scalar_into(
     }
 }
 
+/// Return `Flag::Raised` when `text` contains a line break requiring YAML 1.2 plain scalar folding.
+#[inline]
+pub(super) fn plain_needs_folding(text: &str) -> Flag {
+    if text.as_bytes().contains(&b'\n') || text.as_bytes().contains(&b'\r') {
+        Flag::Raised
+    } else {
+        Flag::Lowered
+    }
+}
+
+/// Emit one non-empty folded plain scalar line into `out`, applying YAML 1.2 line-folding rules.
+#[inline]
+fn push_folded_plain_line(
+    line: &str,
+    state: &mut LiteralLineState,
+    line_breaks: &mut usize,
+    out: &mut String,
+) {
+    if line.is_empty() {
+        return;
+    }
+    if *state == LiteralLineState::AfterContent {
+        if *line_breaks <= 1_usize {
+            out.push(' ');
+        } else {
+            push_newlines(out, (*line_breaks).saturating_sub(1_usize));
+        }
+    }
+    out.push_str(line);
+    *state = LiteralLineState::AfterContent;
+    *line_breaks = 0_usize;
+}
+
+/// Fold a YAML 1.2 multiline plain scalar directly into `out` in one linear pass (zero intermediate `Vec`s).
+pub(super) fn fold_plain_scalar_into(raw: &str, out: &mut String) {
+    let trimmed = raw.trim_matches([' ', '\t', '\r', '\n']);
+    out.reserve(trimmed.len());
+    let bytes = trimmed.as_bytes();
+    let mut line_start = 0_usize;
+    let mut pos = 0_usize;
+    let mut state = LiteralLineState::BeforeFirst;
+    let mut line_breaks = 0_usize;
+    while let Some(&byte) = bytes.get(pos) {
+        if byte == b'\n' || byte == b'\r' {
+            let line = trimmed
+                .get(line_start..pos)
+                .unwrap_or_default()
+                .trim_matches([' ', '\t']);
+            push_folded_plain_line(line, &mut state, &mut line_breaks, out);
+            line_breaks = line_breaks.saturating_add(1_usize);
+            pos = pos.saturating_add(1_usize);
+            if byte == b'\r' && bytes.get(pos) == Some(&b'\n') {
+                pos = pos.saturating_add(1_usize);
+            }
+            line_start = pos;
+            continue;
+        }
+        pos = pos.saturating_add(1_usize);
+    }
+    let tail = trimmed
+        .get(line_start..)
+        .unwrap_or_default()
+        .trim_matches([' ', '\t']);
+    push_folded_plain_line(tail, &mut state, &mut line_breaks, out);
+}
+
+/// Fold a YAML 1.2 multiline plain scalar into a newly allocated `String`.
+pub(super) fn fold_plain_scalar(raw: &str) -> String {
+    let mut out = String::new();
+    fold_plain_scalar_into(raw, &mut out);
+    out
+}
+
 /// Decode a YAML 1.2 literal (`|`) or folded (`>`) block scalar.
 pub(super) fn decode_block_scalar(
     node: TsNode<'_>,
@@ -332,3 +406,7 @@ pub(super) fn decode_block_scalar(
     decode_block_scalar_into(node, source, tables, &mut out);
     out
 }
+
+#[cfg(test)]
+#[path = "scalar_test.rs"]
+mod tests;

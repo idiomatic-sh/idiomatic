@@ -130,12 +130,13 @@ fn compile_sample_extract(query: &str) -> super::super::schema::ExtractProgram {
     let planner = plan_factory::new(parser, Off);
     let vocab = sample_vocab();
     let qplan = planner
-        .plan_query(
+        .plan_query_with_capabilities(
             query.into(),
             &vocab,
             Count(4_usize),
             &[],
             &ParameterBindings::empty(),
+            super::test_caps(),
         )
         .expect("plan extract query");
     compare_factory::new(Off)

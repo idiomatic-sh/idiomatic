@@ -191,18 +191,19 @@ fn compile_pack_program<W: SyntaxTreeProviderServicePort + PolicyServicePort>(
         InstrumentsOff,
     );
     let node_kinds = worker.grammar().node_kinds;
+    let capabilities = worker.capabilities();
     let mut plans = Vec::with_capacity(rules.len());
     for name in &rules {
         let query_path = pack.join("rules").join(name).join("query.ryoql");
         let query = fs::read_to_string(&query_path)
             .map_err(|err| format!("read {}: {err}", query_path.display()))?;
         let plan = planner
-            .lower(query.as_str().into(), &vocab, node_kinds)
+            .lower_with_capabilities(query.as_str().into(), &vocab, node_kinds, capabilities)
             .map_err(|err| format!("{fragment_prefix}/{name}: lower error: {err:?}"))?;
         plans.push(plan);
     }
     structural::direct_compiler(InstrumentsOff)
-        .compile_with_capabilities(&vocab.grammar, worker.capabilities(), &plans)
+        .compile_with_capabilities(&vocab.grammar, capabilities, &plans)
         .map_err(|err| format!("{fragment_prefix}: compile error: {err:?}"))
 }
 
@@ -341,12 +342,9 @@ where
             module: "".into(),
             readable: ryo_language::Flag::Raised,
         };
-        let _ = warmup_exec.execute_profiled(
-            program,
-            warmup_ctx,
-            warmup_content.into(),
-            &mut warmup_prof,
-        );
+        warmup_exec
+            .execute_profiled(program, warmup_ctx, warmup_content.into(), &mut warmup_prof)
+            .map_err(|err| format!("{file_name}: warmup failed: {err:?}"))?;
     }
     profiler
         .reset()
@@ -361,9 +359,14 @@ where
         module: "".into(),
         readable: ryo_language::Flag::Raised,
     };
-    let _hits = executor
+    let hits = executor
         .execute_profiled(program, file_ctx, content.into(), &mut exec_profile)
         .map_err(|err| format!("{file_name}: execution failed: {err:?}"))?;
+    if hits.is_empty() {
+        return Err(format!(
+            "{file_name}: BMF ratchet workload produced 0 hits (empty/broken execution)"
+        ));
+    }
 
     let snapshot = profiler
         .snapshot()
@@ -377,11 +380,17 @@ where
 
     let nodes_visited = u64::try_from(exec_profile.nodes_visited.0).unwrap_or(u64::MAX);
     let anchor_dispatches = u64::try_from(exec_profile.anchor_dispatches.0).unwrap_or(u64::MAX);
-    let dispatches_per_1k_nodes = if nodes_visited > 0 {
-        ((anchor_dispatches as f64) * 1_000.0) / (nodes_visited as f64)
-    } else {
-        0.0
-    };
+    if nodes_visited == 0 {
+        return Err(format!(
+            "{file_name}: BMF ratchet workload visited 0 AST nodes"
+        ));
+    }
+    if anchor_dispatches == 0 {
+        return Err(format!(
+            "{file_name}: BMF ratchet workload recorded 0 anchor dispatches"
+        ));
+    }
+    let dispatches_per_1k_nodes = ((anchor_dispatches as f64) * 1_000.0) / (nodes_visited as f64);
 
     Ok(RatchetMetrics {
         nodes_visited,
@@ -466,6 +475,14 @@ mod tests {
             assert!(
                 m1["nodes_visited"].value > 0.0,
                 "{expected_bench} visited 0 nodes"
+            );
+            assert!(
+                m1["anchor_dispatches"].value > 0.0,
+                "{expected_bench} recorded 0 anchor dispatches"
+            );
+            assert!(
+                m1["dispatches_per_1k_nodes"].value > 0.0,
+                "{expected_bench} recorded 0 dispatches_per_1k_nodes"
             );
             assert!(
                 m1["alloc_count"].value > 0.0,

@@ -22,9 +22,6 @@ use ryo_language::walk::concepts::syntax_tree::schema::{
     NodeLookup, NodeOperator, OperatorTag, SemanticEdge, SiblingEdges, SyntaxToken, TokenKindMasks,
     TokenSelection, WalkDecision,
 };
-use ryo_language::walk::concepts::syntax_tree::service::{
-    collect_file_tokens, collect_span_tokens,
-};
 use ryo_language::walk::concepts::syntax_tree_provider::interface::{
     ProviderCapabilities, SyntaxTreeSessionServicePort,
 };
@@ -674,15 +671,22 @@ impl<I: Instruments> SyntaxTreeServicePort for JsonTreeReader<'_, I> {
     fn span_tokens(
         &self,
         node: Self::Node,
-        _: ByteSpan,
+        span: ByteSpan,
         selection: TokenSelection,
         out: &mut Vec<SyntaxToken>,
     ) {
-        collect_span_tokens(self, node, selection, out);
+        let lazy = self.ensure_tokens();
+        let target = if span.start < span.end {
+            span
+        } else {
+            schemas::node_span(self.nodes, node, self.bom, self.source_len)
+        };
+        tokens::span_tokens(&lazy.tokens, target, self.bom, selection, out);
     }
 
     fn file_tokens(&self, selection: TokenSelection, out: &mut Vec<SyntaxToken>) {
-        collect_file_tokens(self, selection, out);
+        let lazy = self.ensure_tokens();
+        tokens::file_tokens(&lazy.tokens, self.bom, selection, out);
     }
 
     fn absent_node_mask(&self) -> AbsentNodeMask {

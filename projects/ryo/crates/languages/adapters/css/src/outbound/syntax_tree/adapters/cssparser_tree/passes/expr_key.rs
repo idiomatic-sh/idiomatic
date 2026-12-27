@@ -7,7 +7,7 @@ use super::super::types::{
 };
 use super::facts;
 use crate::domain::nodes::types::Node;
-use cssparser::{ParseError, Parser, Token};
+use cssparser::{Parser, Token};
 use ryo_language::Offset;
 use ryo_language::walk::concepts::syntax_stream::schema::{ExpressionKey, SyntaxValue};
 
@@ -29,6 +29,60 @@ enum ColonSeen {
     Yes,
 }
 
+/// Delimiter classification for iterative nested-block tracking.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum BlockDelimiter {
+    /// Token opens a nested function or simple block expecting this closing delimiter.
+    Open(CloseDelim),
+    /// Token is a closing delimiter that may close the innermost open block.
+    Close(CloseDelim),
+    /// Any other non-trivia token.
+    Other,
+}
+
+/// Construct one bounded `cssparser::Parser` over a source slice.
+#[inline]
+fn make_parser(slice: &str) -> Parser<'_> {
+    Parser::new(slice)
+}
+
+/// Classify a non-trivia token's block-delimiter role.
+#[inline]
+const fn classify_delimiter(token: &Token<'_>) -> BlockDelimiter {
+    match token {
+        Token::Function(_) | Token::ParenthesisBlock => BlockDelimiter::Open(CloseDelim(')')),
+        Token::SquareBracketBlock => BlockDelimiter::Open(CloseDelim(']')),
+        Token::CurlyBracketBlock => BlockDelimiter::Open(CloseDelim('}')),
+        Token::CloseParenthesis => BlockDelimiter::Close(CloseDelim(')')),
+        Token::CloseSquareBracket => BlockDelimiter::Close(CloseDelim(']')),
+        Token::CloseCurlyBracket => BlockDelimiter::Close(CloseDelim('}')),
+        Token::Ident(_)
+        | Token::AtKeyword(_)
+        | Token::Hash(_)
+        | Token::IDHash(_)
+        | Token::QuotedString(_)
+        | Token::UnquotedUrl(_)
+        | Token::Delim(_)
+        | Token::Number { .. }
+        | Token::Percentage { .. }
+        | Token::Dimension { .. }
+        | Token::WhiteSpace(_)
+        | Token::Comment(_)
+        | Token::Colon
+        | Token::Semicolon
+        | Token::Comma
+        | Token::IncludeMatch
+        | Token::DashMatch
+        | Token::PrefixMatch
+        | Token::SuffixMatch
+        | Token::SubstringMatch
+        | Token::CDO
+        | Token::CDC
+        | Token::BadUrl(_)
+        | Token::BadString(_) => BlockDelimiter::Other,
+    }
+}
+
 /// Position-independent structural expression key for CSS preludes, declarations, functions, and simple blocks.
 pub(super) fn node_expression_key(
     record: &CssNodeRecord,
@@ -42,9 +96,9 @@ pub(super) fn node_expression_key(
         return Err(FactMiss::Inapplicable);
     }
     let slice = facts::span_slice(source, bom, record.span)?;
-    let mut parser = Parser::new(slice.0);
     let mut shape = ShapeBuffer(String::with_capacity(slice.0.len()));
-    if record.kind == Node::Declaration {
+    let start_offset = if record.kind == Node::Declaration {
+        let mut parser = make_parser(slice.0);
         let mut saw_colon = ColonSeen::No;
         while let Ok(tok) = parser.next_including_whitespace_and_comments() {
             if matches!(tok, Token::Colon) {
@@ -55,8 +109,11 @@ pub(super) fn node_expression_key(
         if saw_colon == ColonSeen::No {
             return Err(FactMiss::Inapplicable);
         }
-    }
-    append_normalized_tokens(&mut parser, slice, &mut shape);
+        schemas::parser_pos(&parser)
+    } else {
+        SourcePos(0)
+    };
+    append_normalized_tokens(slice, start_offset, &mut shape);
     if record.kind == Node::Declaration {
         strip_trailing_important(&mut shape);
     }
@@ -70,114 +127,57 @@ pub(super) fn node_expression_key(
     }))
 }
 
-/// Append comment-free, whitespace-normalized tokens from `parser` into `out`.
-fn append_normalized_tokens(parser: &mut Parser<'_>, slice: CssSlice<'_>, out: &mut ShapeBuffer) {
+/// Append comment-free, whitespace-normalized tokens from `slice[start_offset..]` into `out`.
+fn append_normalized_tokens(slice: CssSlice<'_>, start_offset: SourcePos, out: &mut ShapeBuffer) {
+    let mut stack: Vec<CloseDelim> = Vec::new();
+    let mut shift = start_offset;
+    let mut parser = make_parser(slice.0.get(shift.0..).unwrap_or_default());
     let mut pending_space = PendingSpace::None;
     loop {
-        let start = schemas::parser_pos(parser);
+        let local_start = schemas::parser_pos(&parser);
         let Ok(token) = parser.next_including_whitespace_and_comments().cloned() else {
             break;
         };
-        let end = schemas::parser_pos(parser);
-        match &token {
-            Token::WhiteSpace(_) | Token::Comment(_) => {
-                if !out.0.is_empty() {
-                    pending_space = PendingSpace::Emit;
-                }
+        let local_end = schemas::parser_pos(&parser);
+        let abs_start = SourcePos(shift.0 + local_start.0);
+        let abs_end = SourcePos(shift.0 + local_end.0);
+        if matches!(token, Token::WhiteSpace(_) | Token::Comment(_)) {
+            if !out.0.is_empty() {
+                pending_space = PendingSpace::Emit;
             }
-            Token::Function(_) | Token::ParenthesisBlock => {
-                append_nested_block(
-                    parser,
-                    slice,
-                    start,
-                    end,
-                    CloseDelim(')'),
-                    &mut pending_space,
-                    out,
-                );
-            }
-            Token::SquareBracketBlock => {
-                append_nested_block(
-                    parser,
-                    slice,
-                    start,
-                    end,
-                    CloseDelim(']'),
-                    &mut pending_space,
-                    out,
-                );
-            }
-            Token::CurlyBracketBlock => {
-                append_nested_block(
-                    parser,
-                    slice,
-                    start,
-                    end,
-                    CloseDelim('}'),
-                    &mut pending_space,
-                    out,
-                );
-            }
-            Token::Ident(_)
-            | Token::AtKeyword(_)
-            | Token::Hash(_)
-            | Token::IDHash(_)
-            | Token::QuotedString(_)
-            | Token::UnquotedUrl(_)
-            | Token::Delim(_)
-            | Token::Number { .. }
-            | Token::Percentage { .. }
-            | Token::Dimension { .. }
-            | Token::Colon
-            | Token::Semicolon
-            | Token::Comma
-            | Token::IncludeMatch
-            | Token::DashMatch
-            | Token::PrefixMatch
-            | Token::SuffixMatch
-            | Token::SubstringMatch
-            | Token::CDO
-            | Token::CDC
-            | Token::BadUrl(_)
-            | Token::BadString(_)
-            | Token::CloseParenthesis
-            | Token::CloseSquareBracket
-            | Token::CloseCurlyBracket => {
+            continue;
+        }
+        match classify_delimiter(&token) {
+            BlockDelimiter::Open(close_ch) => {
                 if pending_space == PendingSpace::Emit {
                     out.0.push(' ');
                     pending_space = PendingSpace::None;
                 }
                 out.0
-                    .push_str(slice.0.get(start.0..end.0).unwrap_or_default());
+                    .push_str(slice.0.get(abs_start.0..abs_end.0).unwrap_or_default());
+                stack.push(close_ch);
+                shift = abs_end;
+                parser = make_parser(slice.0.get(shift.0..).unwrap_or_default());
+            }
+            BlockDelimiter::Close(close_ch) if stack.last() == Some(&close_ch) => {
+                if let Some(popped) = stack.pop() {
+                    pending_space = PendingSpace::None;
+                    out.0.push(popped.0);
+                }
+            }
+            BlockDelimiter::Close(_) | BlockDelimiter::Other => {
+                if pending_space == PendingSpace::Emit {
+                    out.0.push(' ');
+                    pending_space = PendingSpace::None;
+                }
+                out.0
+                    .push_str(slice.0.get(abs_start.0..abs_end.0).unwrap_or_default());
             }
         }
     }
-}
-
-/// Append one nested function or simple block with its closing delimiter into `out`.
-fn append_nested_block(
-    parser: &mut Parser<'_>,
-    slice: CssSlice<'_>,
-    start: SourcePos,
-    end: SourcePos,
-    close_ch: CloseDelim,
-    pending_space: &mut PendingSpace,
-    out: &mut ShapeBuffer,
-) {
-    if *pending_space == PendingSpace::Emit {
-        out.0.push(' ');
-        *pending_space = PendingSpace::None;
+    while let Some(close_ch) = stack.pop() {
+        out.0.push(close_ch.0);
     }
-    out.0
-        .push_str(slice.0.get(start.0..end.0).unwrap_or_default());
-    let nested: Result<(), ParseError<()>> = parser.parse_nested_block(|inner| {
-        append_normalized_tokens(inner, slice, out);
-        Ok(())
-    });
-    match nested {
-        Ok(()) | Err(_) => {}
-    }
-    out.0.push(close_ch.0);
 }
 
 /// Remove a trailing `!important` marker from a normalized declaration value key.

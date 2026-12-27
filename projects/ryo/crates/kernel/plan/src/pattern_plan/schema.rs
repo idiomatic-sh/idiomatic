@@ -15,7 +15,7 @@ use ryo_ryoql::pattern::types::WrittenSuppression;
 use ryo_ryoql::query_tokens::types::WordText;
 use ryo_table::table::types::Count;
 
-/// All non-`Absent` capture slots bound anywhere inside a `StructuralMatch`.
+/// All binding-seal capture slots bound anywhere inside a `StructuralMatch`.
 pub(super) struct BoundSlots(pub(super) Vec<Count>);
 
 impl From<&StructuralMatch> for BoundSlots {
@@ -26,13 +26,13 @@ impl From<&StructuralMatch> for BoundSlots {
             match current.capture {
                 CaptureMode::Project => out.push(Count(0)),
                 CaptureMode::Operand(index) => out.push(index),
-                CaptureMode::Local => {}
+                CaptureMode::Local | CaptureMode::KeyOnly(_) => {}
             }
             stack.extend(
                 current
                     .edges
                     .iter()
-                    .filter(|edge| edge.seal != Seal::Absent)
+                    .filter(|edge| !matches!(edge.seal, Seal::Absent | Seal::Count(Count(0))))
                     .map(|edge| &edge.target),
             );
         }
@@ -163,7 +163,7 @@ impl From<(&StructuralEdge, &[MatchCondition], &FxHashSet<Count>)> for InferredE
                     };
                     let is_root = match edge.target.capture {
                         CaptureMode::Project => sibling == Count(0),
-                        CaptureMode::Operand(slot) => sibling == slot,
+                        CaptureMode::Operand(slot) | CaptureMode::KeyOnly(slot) => sibling == slot,
                         CaptureMode::Local => false,
                     };
                     if is_root {
@@ -227,29 +227,29 @@ pub(super) enum SlotPresence {
 
 impl From<(&StructuralMatch, Count)> for SlotPresence {
     fn from((shape, wanted): (&StructuralMatch, Count)) -> Self {
-        let mode = if wanted == Count(0) {
-            CaptureMode::Project
-        } else {
-            CaptureMode::Operand(wanted)
+        let matches = |cap: CaptureMode| match cap {
+            CaptureMode::Project => wanted == Count(0),
+            CaptureMode::Operand(slot) | CaptureMode::KeyOnly(slot) => slot == wanted,
+            CaptureMode::Local => false,
         };
-        if shape.capture == mode {
+        if matches(shape.capture) {
             return Self::Bound;
         }
         let mut stack: Vec<&StructuralMatch> = shape
             .edges
             .iter()
-            .filter(|edge| edge.seal != Seal::Absent)
+            .filter(|edge| !matches!(edge.seal, Seal::Absent | Seal::Count(Count(0))))
             .map(|edge| &edge.target)
             .collect();
         while let Some(current) = stack.pop() {
-            if current.capture == mode {
+            if matches(current.capture) {
                 return Self::Bound;
             }
             stack.extend(
                 current
                     .edges
                     .iter()
-                    .filter(|edge| edge.seal != Seal::Absent)
+                    .filter(|edge| !matches!(edge.seal, Seal::Absent | Seal::Count(Count(0))))
                     .map(|edge| &edge.target),
             );
         }

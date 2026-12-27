@@ -687,3 +687,81 @@ fn bindings_support_redeclarations_builtins_bom_scope_id_and_storage_reuse() {
     );
     assert_eq!(consumer.verified, 2_usize);
 }
+
+#[test]
+fn parenthesized_expressions_preserve_binding_uses_through_comments() {
+    let src = concat!(
+        "package p\n\n",
+        "type S struct { Field int }\n\n",
+        "func f(x int) int {\n",
+        "    return (/* c */ x)\n",
+        "}\n\n",
+        "func g(x int, y int, z int) S {\n",
+        "    (/* c1 */ /* c2 */ y) = (/* c3 */ x)\n",
+        "    (/* c4 */ z)++\n",
+        "    return S{/* c5 */ Field: z}\n",
+        "}\n",
+    );
+    let nodes = audit_go(src);
+    let ident_kind = syntax_types::kind_bits(Kind::Node(Node::Identifier));
+    let param_decl_kind = syntax_types::kind_bits(Kind::Node(Node::ParameterDeclaration));
+
+    // `func f(x int) int { return (/* c */ x) }` must record `BindingReads = 1` and `Read`.
+    let f_param_x_pos = src.find("func f(x int)").expect("f param offset") + 7_usize;
+    let f_param_x = nodes
+        .iter()
+        .find(|item| {
+            item.kind == ident_kind
+                && usize::try_from(u32::from(item.span.start)) == Ok(f_param_x_pos)
+        })
+        .expect("f param x present");
+    assert_eq!(f_param_x.access, Some(BindingAccess::Declaration));
+    assert_eq!(f_param_x.reads, Some(1_i64));
+
+    let f_ret_x_pos = src.find("(/* c */ x)").expect("f return offset") + 9_usize;
+    let f_ret_x = nodes
+        .iter()
+        .find(|item| {
+            item.kind == ident_kind
+                && usize::try_from(u32::from(item.span.start)) == Ok(f_ret_x_pos)
+        })
+        .expect("f return x present");
+    assert_eq!(f_ret_x.access, Some(BindingAccess::Read));
+    assert_eq!(f_ret_x.decl_kind, Some(param_decl_kind));
+
+    // Parenthesized LHS with multiple comments `(/* c1 */ /* c2 */ y) = (/* c3 */ x)`.
+    let g_y_lhs_pos = src.find("/* c2 */ y)").expect("g lhs y offset") + 9_usize;
+    let g_y_lhs = nodes
+        .iter()
+        .find(|item| {
+            item.kind == ident_kind
+                && usize::try_from(u32::from(item.span.start)) == Ok(g_y_lhs_pos)
+        })
+        .expect("g lhs y present");
+    assert_eq!(g_y_lhs.access, Some(BindingAccess::Write));
+    assert_eq!(g_y_lhs.writes, Some(1_i64));
+
+    // Parenthesized inc target `(/* c4 */ z)++` plus read in `S{/* c5 */ Field: z}`.
+    let g_z_inc_pos = src.find("(/* c4 */ z)++").expect("g z inc offset") + 10_usize;
+    let g_z_inc = nodes
+        .iter()
+        .find(|item| {
+            item.kind == ident_kind
+                && usize::try_from(u32::from(item.span.start)) == Ok(g_z_inc_pos)
+        })
+        .expect("g z inc present");
+    assert_eq!(g_z_inc.access, Some(BindingAccess::ReadWrite));
+    assert_eq!(g_z_inc.reads, Some(2_i64));
+    assert_eq!(g_z_inc.writes, Some(1_i64));
+
+    // Struct literal field label with leading comment `S{/* c5 */ Field: z}` is NOT a var read.
+    let field_label_pos = src.find("Field: z").expect("field label offset");
+    let field_label = nodes.iter().find(|item| {
+        item.kind == ident_kind
+            && usize::try_from(u32::from(item.span.start)) == Ok(field_label_pos)
+    });
+    assert!(
+        field_label.is_none_or(|item| item.access.is_none()),
+        "struct literal field label after comment must not be recorded as a binding reference"
+    );
+}

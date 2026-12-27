@@ -16,8 +16,8 @@ use ryo_language::walk::concepts::syntax_tree::schema::{
     SemanticEdge, SiblingEdges, SyntaxToken, TokenSelection, TokenSignificance,
 };
 use ryo_language::walk::concepts::syntax_tree_provider::interface::{
-    MultiValuedFields, ProviderCapabilities, RawNameNormalization, SyntaxPropertyMask,
-    SyntaxTreeSessionServicePort,
+    MultiValuedFields, ProviderCapabilities, RawNameNormalization, StringDecodedSource,
+    SyntaxPropertyMask, SyntaxTreeSessionServicePort,
 };
 use ryo_language::walk::concepts::tree_consumer::interface::{
     TreeConsumerServicePort, TreeWalkServicePort as _,
@@ -241,6 +241,7 @@ impl SyntaxTreeOutboundPort for SyntaxTreeFake {
             supported_properties: SyntaxPropertyMask::ALL.without(SyntaxProperty::DecorationItem),
             token_properties: SyntaxPropertyMask::EMPTY,
             static_name_raw_bytes: RawNameNormalization::Normalized,
+            string_decoded_source: StringDecodedSource::LocalSpan,
             multi_valued_fields: MultiValuedFields::EMPTY,
         }
     }

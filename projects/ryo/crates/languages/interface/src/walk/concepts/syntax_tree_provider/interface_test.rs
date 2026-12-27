@@ -1,7 +1,7 @@
 //! Bound provider, consumer, and lazy read-only syntax tree contract test.
 
 use super::interface::{
-    ProviderCapabilities, RawNameNormalization, SyntaxTreeProviderServicePort,
+    ProviderCapabilities, RawNameNormalization, StringDecodedSource, SyntaxTreeProviderServicePort,
     SyntaxTreeSessionServicePort,
 };
 use crate::author::types::ByteSlice;
@@ -275,6 +275,7 @@ impl SyntaxTreeProviderServicePort for SampleProvider {
             supported_properties: SyntaxPropertyMask::ALL,
             token_properties: SyntaxPropertyMask::ALL,
             static_name_raw_bytes: RawNameNormalization::Normalized,
+            string_decoded_source: StringDecodedSource::LocalSpan,
             multi_valued_fields: MultiValuedFields::EMPTY,
         }
     }

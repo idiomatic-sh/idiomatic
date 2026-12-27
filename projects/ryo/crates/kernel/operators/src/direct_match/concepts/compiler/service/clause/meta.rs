@@ -202,7 +202,7 @@ fn slot_bound_only_downward(root: &CompiledShape, slot: Count) -> Flag {
     while let Some((shape, dir)) = stack.pop() {
         let matches_slot = match shape.capture {
             CaptureMode::Project => slot == Count(0),
-            CaptureMode::Operand(operand) => slot == operand,
+            CaptureMode::Operand(operand) | CaptureMode::KeyOnly(operand) => slot == operand,
             CaptureMode::Local => false,
         };
         if matches_slot {

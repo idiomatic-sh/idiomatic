@@ -1,7 +1,7 @@
 //! Round 3 adversarial regression tests for Python eager class-body qualification invalidation,
 //! source-side equal-span semantic identity, cached wide child locate, and exact whitespace masks.
 
-use super::super::super::super::factory;
+use super::super::super::factory;
 use crate::domain::extras::types::Extra;
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::types::{self as syntax_types, Kind};

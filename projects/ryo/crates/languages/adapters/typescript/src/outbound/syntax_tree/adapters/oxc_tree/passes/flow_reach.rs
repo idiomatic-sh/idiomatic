@@ -3,73 +3,13 @@
 //! Computes exact ECMAScript/TypeScript reachability iteratively over the live Oxc AST without
 //! constructing `oxc_semantic::AstNodes` or a `ControlFlowGraph`.
 
-use super::flow_reach_scan;
-use oxc_allocator::{Address, GetAddress as _};
-use oxc_ast::AstKind;
-use oxc_ast::ast::{Class, Expression, Function, Program, Statement, SwitchCase};
+use super::flow_reach_scan::{self, ReachabilityMap};
+use oxc_allocator::GetAddress as _;
+use oxc_ast::ast::{
+    Class, Expression, Function, JSXElement, JSXFragment, Program, Statement, SwitchCase,
+};
 use oxc_span::{GetSpan as _, Span};
-use rustc_hash::FxHashSet;
 use ryo_language::Flag;
-
-/// Compact per-file reachability index populated lazily on first `FlowReachable` query.
-///
-/// Files with no unreachable code keep all collections empty (zero heap allocations).
-pub(in super::super) struct ReachabilityMap {
-    /// Arena addresses of unreachable statements for O(1) statement checks.
-    pub(super) unreachable_addrs: FxHashSet<Address>,
-    /// Byte spans of unreachable statements (used for sub-expression queries inside dead code).
-    pub(super) unreachable_spans: Vec<Span>,
-    /// Byte spans of nested reachable roots (functions, arrows, static blocks) inside dead code.
-    pub(super) fresh_roots: Vec<Span>,
-}
-
-/// Tightest enclosing unreachable statement span found during a lookup.
-#[derive(Clone, Copy)]
-enum EnclosingDead {
-    /// No unreachable statement encloses the queried span.
-    None,
-    /// Tightest enclosing unreachable statement span.
-    At(Span),
-}
-
-impl ReachabilityMap {
-    /// Whether `kind` is reachable (`Flag::Raised`) or unreachable (`Flag::Lowered`).
-    #[inline]
-    pub(in super::super) fn is_reachable(&self, kind: AstKind<'_>) -> Flag {
-        if self.unreachable_spans.is_empty() {
-            return Flag::Raised;
-        }
-        if self.unreachable_addrs.contains(&kind.address()) {
-            return Flag::Lowered;
-        }
-        let span = kind.span();
-        let mut enclosing_dead = EnclosingDead::None;
-        for &dead in &self.unreachable_spans {
-            if dead.start <= span.start && span.end <= dead.end {
-                let tighter = match enclosing_dead {
-                    EnclosingDead::None => true,
-                    EnclosingDead::At(prev) => prev.start <= dead.start && dead.end <= prev.end,
-                };
-                if tighter {
-                    enclosing_dead = EnclosingDead::At(dead);
-                }
-            }
-        }
-        let EnclosingDead::At(dead) = enclosing_dead else {
-            return Flag::Raised;
-        };
-        if self.fresh_roots.iter().any(|&root| {
-            dead.start <= root.start
-                && root.end <= dead.end
-                && root.start <= span.start
-                && span.end <= root.end
-        }) {
-            Flag::Raised
-        } else {
-            Flag::Lowered
-        }
-    }
-}
 
 /// Kind of structured jump target on the active break/continue stack.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -146,8 +86,10 @@ struct TryCatchStep<'a> {
 struct TryFinallyStep {
     /// Combined reachability at the end of `try`/`catch`.
     after_try_catch: Flag,
-    /// Saved outer jump-target states prior to the `try` statement.
-    saved: Vec<TargetSnapshot>,
+    /// Saved outer jump-target states prior to entering the `try` statement.
+    pre_try: Vec<TargetSnapshot>,
+    /// Saved outer jump-target states after `try`/`catch` (before entering `finally`).
+    after_try_catch_targets: Vec<TargetSnapshot>,
 }
 
 /// Explicit control-stack step for zero-recursion iterative reachability evaluation.
@@ -186,12 +128,16 @@ enum EvalStep<'a> {
 pub(super) enum BodyTask<'a> {
     /// Slice of statements starting freshly reachable.
     Stmts(&'a [Statement<'a>]),
-    /// Expression scanned iteratively for nested functions, arrows, and classes.
-    Expr(&'a Expression<'a>),
-    /// Class body scanned for methods, field initializers, and static blocks.
-    Class(&'a Class<'a>),
-    /// Function body starting freshly reachable.
-    Func(&'a Function<'a>),
+    /// Expression scanned iteratively for nested functions, arrows, classes, and JSX (`in_dead`).
+    Expr(&'a Expression<'a>, Flag),
+    /// Class body scanned for methods, field initializers, and static blocks (`in_dead`).
+    Class(&'a Class<'a>, Flag),
+    /// Function body starting freshly reachable (`in_dead`).
+    Func(&'a Function<'a>, Flag),
+    /// JSX element scanned iteratively for attribute expressions and nested children (`in_dead`).
+    JsxElement(&'a JSXElement<'a>, Flag),
+    /// JSX fragment scanned iteratively for nested children (`in_dead`).
+    JsxFragment(&'a JSXFragment<'a>, Flag),
 }
 
 /// Mutable state threaded through iterative pure-AST statement reachability analysis.
@@ -213,8 +159,7 @@ pub(super) struct ReachAnalyzer<'a> {
 impl<'a> ReachAnalyzer<'a> {
     /// Record an unreachable statement and scan its subtrees for nested reachable functions/classes.
     fn mark_dead_stmt(&mut self, stmt: &'a Statement<'a>) {
-        self.map.unreachable_addrs.extend([stmt.address()]);
-        self.map.unreachable_spans.push(stmt.span());
+        self.map.push_dead(stmt.address(), stmt.span());
         let prev_dead = self.in_dead;
         self.in_dead = Flag::Raised;
         flow_reach_scan::scan_stmt_for_nested_roots(self, stmt);
@@ -222,13 +167,24 @@ impl<'a> ReachAnalyzer<'a> {
     }
 
     /// Record a freshly reachable nested root span when discovered inside dead code.
-    pub(super) fn queue_fresh_stmts(&mut self, span: Span, stmts: &'a [Statement<'a>]) {
+    pub(super) fn record_fresh_root(&mut self, span: Span) {
         if self.in_dead == Flag::Raised {
-            self.map.fresh_roots.push(span);
+            self.map.push_fresh_root(span);
         }
+    }
+
+    /// Record a freshly reachable nested root span and queue its statements for analysis.
+    pub(super) fn queue_fresh_stmts(&mut self, span: Span, stmts: &'a [Statement<'a>]) {
+        self.record_fresh_root(span);
         if !stmts.is_empty() {
             self.work.push(BodyTask::Stmts(stmts));
         }
+    }
+
+    /// Queue an expression carrying the current dead-region status.
+    #[inline]
+    pub(super) fn push_expr(&mut self, expr: &'a Expression<'a>) {
+        self.work.push(BodyTask::Expr(expr, self.in_dead));
     }
 
     /// Record a reachable `break` statement against its matching target frame.
@@ -267,7 +223,7 @@ impl<'a> ReachAnalyzer<'a> {
     /// Schedule a loop statement on `self.ctrl` with its matching target frame.
     fn schedule_loop(&mut self, stmt: &'a Statement<'a>, label: TargetLabel<'a>) {
         if let Statement::WhileStatement(whl) = stmt {
-            self.work.push(BodyTask::Expr(&whl.test));
+            self.push_expr(&whl.test);
             let always_true = if matches!(
                 whl.test.without_parentheses(),
                 Expression::BooleanLiteral(lit) if lit.value
@@ -285,7 +241,7 @@ impl<'a> ReachAnalyzer<'a> {
             self.ctrl.push(EvalStep::LoopEnd(always_true));
             self.ctrl.push(EvalStep::Stmt(&whl.body, TargetLabel::None));
         } else if let Statement::DoWhileStatement(dowhl) = stmt {
-            self.work.push(BodyTask::Expr(&dowhl.test));
+            self.push_expr(&dowhl.test);
             let end_step = if matches!(
                 dowhl.test.without_parentheses(),
                 Expression::BooleanLiteral(lit) if lit.value
@@ -325,7 +281,7 @@ impl<'a> ReachAnalyzer<'a> {
             self.ctrl
                 .push(EvalStep::Stmt(&for_stmt.body, TargetLabel::None));
         } else if let Statement::ForInStatement(for_in) = stmt {
-            self.work.push(BodyTask::Expr(&for_in.right));
+            self.push_expr(&for_in.right);
             self.targets.push(TargetFrame {
                 label,
                 kind: TargetKind::Loop,
@@ -336,7 +292,7 @@ impl<'a> ReachAnalyzer<'a> {
             self.ctrl
                 .push(EvalStep::Stmt(&for_in.body, TargetLabel::None));
         } else if let Statement::ForOfStatement(for_of) = stmt {
-            self.work.push(BodyTask::Expr(&for_of.right));
+            self.push_expr(&for_of.right);
             self.targets.push(TargetFrame {
                 label,
                 kind: TargetKind::Loop,
@@ -354,7 +310,7 @@ impl<'a> ReachAnalyzer<'a> {
     /// Schedule a `switch`, `try`, or `labeled` statement onto `self.ctrl`.
     fn schedule_structured_stmt(&mut self, stmt: &'a Statement<'a>, label: TargetLabel<'a>) {
         if let Statement::SwitchStatement(sw) = stmt {
-            self.work.push(BodyTask::Expr(&sw.discriminant));
+            self.push_expr(&sw.discriminant);
             let has_default = if sw.cases.iter().any(|case| case.test.is_none()) {
                 Flag::Raised
             } else {
@@ -379,13 +335,7 @@ impl<'a> ReachAnalyzer<'a> {
                 .as_ref()
                 .map_or(StmtSlice::Absent, |hdl| StmtSlice::Present(&hdl.body.body));
             let saved = if matches!(fin_body, StmtSlice::Present(_)) {
-                self.targets
-                    .iter()
-                    .map(|frame| TargetSnapshot {
-                        broke: frame.broke,
-                        continued: frame.continued,
-                    })
-                    .collect()
+                self.snapshot_targets()
             } else {
                 Vec::new()
             };
@@ -428,12 +378,12 @@ impl<'a> ReachAnalyzer<'a> {
         match stmt {
             Statement::ReturnStatement(ret) => {
                 if let Some(arg) = &ret.argument {
-                    self.work.push(BodyTask::Expr(arg));
+                    self.push_expr(arg);
                 }
                 self.reachable = Flag::Lowered;
             }
             Statement::ThrowStatement(thr) => {
-                self.work.push(BodyTask::Expr(&thr.argument));
+                self.push_expr(&thr.argument);
                 self.reachable = Flag::Lowered;
             }
             Statement::BreakStatement(brk) => {
@@ -454,7 +404,7 @@ impl<'a> ReachAnalyzer<'a> {
             }
             Statement::BlockStatement(block) => self.ctrl.push(EvalStep::Stmts(&block.body)),
             Statement::IfStatement(if_stmt) => {
-                self.work.push(BodyTask::Expr(&if_stmt.test));
+                self.push_expr(&if_stmt.test);
                 if let Some(alt) = &if_stmt.alternate {
                     self.ctrl.push(EvalStep::IfRunAlt(alt));
                 } else {
@@ -472,12 +422,12 @@ impl<'a> ReachAnalyzer<'a> {
             | Statement::ForInStatement(_)
             | Statement::ForOfStatement(_) => self.schedule_loop(stmt, label),
             Statement::WithStatement(with_stmt) => {
-                self.work.push(BodyTask::Expr(&with_stmt.object));
+                self.push_expr(&with_stmt.object);
                 self.ctrl
                     .push(EvalStep::Stmt(&with_stmt.body, TargetLabel::None));
             }
             Statement::ExpressionStatement(expr) => {
-                self.work.push(BodyTask::Expr(&expr.expression));
+                self.push_expr(&expr.expression);
             }
             Statement::VariableDeclaration(_)
             | Statement::FunctionDeclaration(_)
@@ -558,7 +508,7 @@ impl<'a> ReachAnalyzer<'a> {
             EvalStep::SwitchCases(cases) => {
                 if let Some((first, rest)) = cases.split_first() {
                     if let Some(test) = &first.test {
-                        self.work.push(BodyTask::Expr(test));
+                        self.push_expr(test);
                     }
                     if !rest.is_empty() {
                         self.ctrl.push(EvalStep::SwitchCases(rest));
@@ -580,9 +530,12 @@ impl<'a> ReachAnalyzer<'a> {
             EvalStep::TryAfterCatch(catch_step) => self.step_try_after_catch(catch_step),
             EvalStep::TryAfterFinally(fin_step) => {
                 if self.reachable == Flag::Lowered {
-                    self.restore_target_states(&fin_step.saved);
+                    // Abrupt finalizer overrides pending try/catch completions while preserving its own jumps.
+                    self.merge_target_states(&fin_step.pre_try);
                     self.reachable = Flag::Lowered;
                 } else {
+                    // Normal finalizer allows both try/catch and finalizer jumps to propagate.
+                    self.merge_target_states(&fin_step.after_try_catch_targets);
                     self.reachable = fin_step.after_try_catch;
                 }
             }
@@ -596,6 +549,20 @@ impl<'a> ReachAnalyzer<'a> {
                 }
             }
         }
+    }
+
+    /// Enter a `finally` block using `self.reachable` as `after_try_catch` with isolated jump tracking.
+    fn enter_finally(&mut self, pre_try: Vec<TargetSnapshot>, fin_stmts: &'a [Statement<'a>]) {
+        let after_try_catch = self.reachable;
+        let after_try_catch_targets = self.snapshot_targets();
+        self.clear_target_flags();
+        self.reachable = Flag::Raised;
+        self.ctrl.push(EvalStep::TryAfterFinally(TryFinallyStep {
+            after_try_catch,
+            pre_try,
+            after_try_catch_targets,
+        }));
+        self.ctrl.push(EvalStep::Stmts(fin_stmts));
     }
 
     /// Continue a `TryStatement` after its `try` block completes.
@@ -613,12 +580,8 @@ impl<'a> ReachAnalyzer<'a> {
             }
             StmtSlice::Absent => match step.fin_body {
                 StmtSlice::Present(fin_stmts) => {
-                    self.reachable = Flag::Raised;
-                    self.ctrl.push(EvalStep::TryAfterFinally(TryFinallyStep {
-                        after_try_catch: try_reach,
-                        saved: step.saved,
-                    }));
-                    self.ctrl.push(EvalStep::Stmts(fin_stmts));
+                    self.reachable = try_reach;
+                    self.enter_finally(step.saved, fin_stmts);
                 }
                 StmtSlice::Absent => self.reachable = try_reach,
             },
@@ -634,12 +597,8 @@ impl<'a> ReachAnalyzer<'a> {
         };
         match step.fin_body {
             StmtSlice::Present(fin_stmts) => {
-                self.reachable = Flag::Raised;
-                self.ctrl.push(EvalStep::TryAfterFinally(TryFinallyStep {
-                    after_try_catch,
-                    saved: step.saved,
-                }));
-                self.ctrl.push(EvalStep::Stmts(fin_stmts));
+                self.reachable = after_try_catch;
+                self.enter_finally(step.saved, fin_stmts);
             }
             StmtSlice::Absent => self.reachable = after_try_catch,
         }
@@ -662,11 +621,34 @@ impl<'a> ReachAnalyzer<'a> {
         }
     }
 
-    /// Restore enclosing target break/continue states when a `finally` block abruptly terminates.
-    fn restore_target_states(&mut self, saved: &[TargetSnapshot]) {
-        for (frame, snapshot) in self.targets.iter_mut().zip(saved) {
-            frame.broke = snapshot.broke;
-            frame.continued = snapshot.continued;
+    /// Snapshot current enclosing target break/continue flags.
+    fn snapshot_targets(&self) -> Vec<TargetSnapshot> {
+        self.targets
+            .iter()
+            .map(|frame| TargetSnapshot {
+                broke: frame.broke,
+                continued: frame.continued,
+            })
+            .collect()
+    }
+
+    /// Reset active target break/continue flags before analyzing a `finally` body.
+    fn clear_target_flags(&mut self) {
+        for frame in &mut self.targets {
+            frame.broke = Flag::Lowered;
+            frame.continued = Flag::Lowered;
+        }
+    }
+
+    /// OR `base` snapshots into the current `finally` jump-target flags.
+    fn merge_target_states(&mut self, base: &[TargetSnapshot]) {
+        for (frame, snapshot) in self.targets.iter_mut().zip(base) {
+            if snapshot.broke == Flag::Raised {
+                frame.broke = Flag::Raised;
+            }
+            if snapshot.continued == Flag::Raised {
+                frame.continued = Flag::Raised;
+            }
         }
     }
 }
@@ -674,11 +656,7 @@ impl<'a> ReachAnalyzer<'a> {
 /// Analyze statement reachability across `program` without building `oxc_semantic` or a CFG.
 pub(in super::super) fn analyze(program: &Program<'_>) -> ReachabilityMap {
     let mut analyzer = ReachAnalyzer {
-        map: ReachabilityMap {
-            unreachable_addrs: FxHashSet::default(),
-            unreachable_spans: Vec::new(),
-            fresh_roots: Vec::new(),
-        },
+        map: ReachabilityMap::empty(),
         targets: Vec::new(),
         ctrl: Vec::new(),
         reachable: Flag::Raised,
@@ -690,11 +668,32 @@ pub(in super::super) fn analyze(program: &Program<'_>) -> ReachabilityMap {
     }
     while let Some(task) = analyzer.work.pop() {
         match task {
-            BodyTask::Stmts(stmts) => analyzer.drain_ctrl(stmts),
-            BodyTask::Expr(expr) => flow_reach_scan::scan_expr(&mut analyzer, expr),
-            BodyTask::Class(class) => flow_reach_scan::queue_class(&mut analyzer, class),
-            BodyTask::Func(func) => flow_reach_scan::queue_func(&mut analyzer, func),
+            BodyTask::Stmts(stmts) => {
+                analyzer.in_dead = Flag::Lowered;
+                analyzer.drain_ctrl(stmts);
+            }
+            BodyTask::Expr(expr, dead) => {
+                analyzer.in_dead = dead;
+                flow_reach_scan::scan_expr(&mut analyzer, expr);
+            }
+            BodyTask::Class(class, dead) => {
+                analyzer.in_dead = dead;
+                flow_reach_scan::queue_class(&mut analyzer, class);
+            }
+            BodyTask::Func(func, dead) => {
+                analyzer.in_dead = dead;
+                flow_reach_scan::queue_func(&mut analyzer, func);
+            }
+            BodyTask::JsxElement(elem, dead) => {
+                analyzer.in_dead = dead;
+                flow_reach_scan::scan_jsx_element(&mut analyzer, elem);
+            }
+            BodyTask::JsxFragment(frag, dead) => {
+                analyzer.in_dead = dead;
+                flow_reach_scan::scan_jsx_fragment(&mut analyzer, frag);
+            }
         }
     }
+    analyzer.map.finalize();
     analyzer.map
 }

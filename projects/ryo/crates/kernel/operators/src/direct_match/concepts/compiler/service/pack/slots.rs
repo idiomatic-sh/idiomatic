@@ -187,14 +187,14 @@ fn collect_value_slots<'a>(
     }
 }
 
-/// Iteratively collects all capture slots bound inside `root` (for window row multiplicity).
+/// Iteratively collects all user-declared capture slots bound inside `root` (for window row multiplicity).
 fn collect_all_bound_slots(root: &CompiledShape, out: &mut BTreeSet<Count>) {
     let mut stack = vec![root];
     while let Some(shape) = stack.pop() {
         match shape.capture {
             CaptureMode::Project => out.extend([Count(0)]),
             CaptureMode::Operand(slot) => out.extend([slot]),
-            CaptureMode::Local => {}
+            CaptureMode::Local | CaptureMode::KeyOnly(_) => {}
         }
         stack.extend(shape.edges.iter().map(|edge| &edge.target));
     }
