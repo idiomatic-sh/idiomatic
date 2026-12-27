@@ -285,3 +285,89 @@ fn wave_c_tuples_gaps_distinct_and_depth_metrics() -> Result<(), PatternFault> {
     ));
     Ok(())
 }
+
+#[test]
+fn keyed_descendant_inference_covers_root_nested_absent_and_probe_isolation()
+-> Result<(), PatternFault> {
+    use super::super::types::{EdgeKey, MatchProperty};
+    use ryo_relations::description::types::SyntaxProperty;
+
+    let planner = patterns(Off, Off);
+    let mut vocabulary = sample_vocab();
+    vocabulary.kinds = ["module", "import", "alias", "delete", "name", "box"]
+        .map(|name| KindWord::from(name.to_owned()))
+        .to_vec();
+    vocabulary.fields = ["names", "targets", "body"]
+        .map(|name| FieldWord::from(name.to_owned()))
+        .to_vec();
+    let lower = |query: &str| planner.lower(query.into(), &vocabulary, 6_usize.into());
+    let static_prop = MatchProperty::Fact(SyntaxProperty::StaticName);
+    let binding_prop = MatchProperty::Fact(SyntaxProperty::BindingId);
+
+    let root_inline = lower(
+        "match s: module {
+            contains imp: import { names: a: alias },
+            contains r: name { not exists parent delete } where r.static_name = a.static_name and r.start < a.start
+        }; exclude a;",
+    )?;
+    assert!(matches!(
+        root_inline.first.root.edges[1].key,
+        EdgeKey::Equal { owner, property, .. } if owner == 0_usize.into() && property == static_prop
+    ));
+
+    let root_top = lower(
+        "match s: module { contains a: alias, contains r: name } where r.static_name = a.static_name; emit r;",
+    )?;
+    assert_eq!(
+        root_top.first.root.edges[1].key,
+        EdgeKey::Equal {
+            sibling: 0_usize.into(),
+            owner: 1_usize.into(),
+            property: static_prop,
+        }
+    );
+    let first_top = lower(
+        "match s: module { contains a: alias, first contains r: name } where r.static_name = a.static_name; emit r;",
+    )?;
+    assert_eq!(first_top.first.root.edges[1].key, EdgeKey::Unkeyed);
+
+    let nested_inline = lower(
+        "match s: module {
+            contains imp: import { names: a: alias },
+            contains d: delete { targets: dn: name where dn.static_name = a.static_name } where d.start > a.start
+        }; exclude a;",
+    )?;
+    assert!(matches!(
+        nested_inline.first.root.edges[1].key,
+        EdgeKey::Equal { owner, property, .. } if owner == 0_usize.into() && property == static_prop
+    ));
+    assert_eq!(
+        nested_inline.first.root.edges[1].target.edges[0]
+            .target
+            .tests
+            .len(),
+        0
+    );
+
+    let absent_and_probe = lower(
+        "match s: module {
+            body: a: alias,
+            not exists contains r: name where r.binding_id = a.binding_id,
+            exists contains b: box { contains n: name where n.static_name = a.static_name },
+            exists body: b2: box { contains n2: name where n2.static_name = a.static_name }
+        }; emit a;",
+    )?;
+    assert!(matches!(
+        absent_and_probe.first.root.edges[1].key,
+        EdgeKey::Equal { property, .. } if property == binding_prop
+    ));
+    assert!(matches!(
+        absent_and_probe.first.root.edges[2].key,
+        EdgeKey::Equal { property, .. } if property == static_prop
+    ));
+    assert!(matches!(
+        absent_and_probe.first.root.edges[3].target.edges[0].key,
+        EdgeKey::Equal { property, .. } if property == static_prop
+    ));
+    Ok(())
+}

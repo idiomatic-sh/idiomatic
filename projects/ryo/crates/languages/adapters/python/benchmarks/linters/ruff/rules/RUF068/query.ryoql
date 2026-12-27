@@ -1,7 +1,7 @@
 match assign {
     not exists ancestor "function-def" | "async-function-def" | "class-def" | lambda | "list-comp" | "set-comp" | "dict-comp" | "generator-exp",
     count(targets: _) = 1,
-    targets: t: name,
+    first targets: t: name,
     value: list | tuple {
         elts: e1: constant { has element "string-part" },
         elts: e2: constant { has element "string-part" }
@@ -41,7 +41,7 @@ match v: list | tuple {
     parent element "call-arguments" {
         parent call {
             not exists ancestor "function-def" | "async-function-def" | "class-def" | lambda | "list-comp" | "set-comp" | "dict-comp" | "generator-exp",
-            func: f: attribute { value: r: name }
+            func: f: attribute { first value: r: name }
         }
     },
     elts: e1: constant { has element "string-part" },

@@ -1,12 +1,17 @@
 //! Lazy semantic model and `SyntaxProperty` fact evaluation for `OxcTreeReader`.
 
-use super::super::passes::{expressions, facts, semantics_locate};
+use super::super::passes::imports::{
+    self as import_pass, ImportNameLookup, ImportNext, ImportSymbolMatch,
+};
+use super::super::passes::{
+    expressions, facts, flow_reach, patterns, patterns_carrier, semantics_locate,
+};
 use super::super::types::{
-    EarlySemantic, ImportCache, LazySemantic, NativeLookup, OxcKind, OxcNode, OxcTreePoint,
+    ImportTable, LazyScoping, LazySemantic, NativeLookup, NodeKey, OxcKind, OxcNode, OxcTreePoint,
     PatternEvalCtx, ResolveCtx, ScopingRef, StaticNameBytes,
 };
 use super::OxcTreeReader;
-use core::cell::OnceCell;
+use oxc_allocator::GetAddress as _;
 use oxc_ast::AstKind;
 use ryo_language::author::concepts::decoded::interface::DecodedServicePort;
 use ryo_language::connection::errors::WalkError;
@@ -20,48 +25,107 @@ where
     I: Instruments,
     D: DecodedServicePort,
 {
-    /// Borrow the active `Scoping` without triggering a second `SemanticBuilder` run.
+    /// Borrow or lazily build the pure-AST ES import table without invoking `oxc_semantic`.
+    fn ensure_imports(&self) -> &ImportTable<'ast> {
+        self.imports
+            .get_or_init(|| import_pass::collect_imports(&self.parsed.program))
+    }
+
+    /// Borrow the active `Scoping`, lazily building a `Scoping`-only model when no full model exists.
     pub(super) fn with_scoping<R>(&self, inspect: impl FnOnce(ScopingRef<'_>) -> R) -> R {
         if let Some(full) = self.semantic.get() {
             return inspect(ScopingRef::Present(full.semantic.scoping()));
         }
-        let guard = self.early_semantic.borrow();
+        if self.parsed.program.body.is_empty() && self.parsed.program.directives.is_empty() {
+            return inspect(ScopingRef::Absent);
+        }
+        {
+            let mut slot = self.scoping.borrow_mut();
+            if matches!(*slot, LazyScoping::Unbuilt) {
+                let tok = self.instruments.enter(OxcTreePoint::Semantic.into());
+                let built = facts::build_scoping_semantic(&self.parsed.program, self.source_len);
+                let counts = facts::scoping_semantic_counts(&built);
+                self.instruments.leave(tok, &counts);
+                *slot = LazyScoping::Built(Box::new(built));
+            }
+        }
+        let guard = self.scoping.borrow();
         let scoping = match &*guard {
-            EarlySemantic::Scoping(early) => ScopingRef::Present(early.scoping()),
-            EarlySemantic::Empty => ScopingRef::Absent,
+            LazyScoping::Built(sem) => ScopingRef::Present(sem.scoping()),
+            LazyScoping::Unbuilt => ScopingRef::Absent,
         };
         inspect(scoping)
     }
 
-    /// Build or borrow the single lazy semantic model (dropping `early_semantic` first to halve peak memory).
+    /// Build or borrow the single lazy full semantic + CFG model (dropping any prior `LazyScoping` first).
     pub(super) fn ensure_semantic(&self) -> &LazySemantic<'ast> {
         self.semantic.get_or_init(|| {
-            let early_stats = {
-                let mut slot = self.early_semantic.borrow_mut();
-                let stats = match &*slot {
-                    EarlySemantic::Scoping(prev) => facts::EarlyStats::Recorded(prev.stats()),
-                    EarlySemantic::Empty => facts::EarlyStats::Unmeasured,
+            let (prev_stats, had_scoping) = {
+                let mut slot = self.scoping.borrow_mut();
+                let state = match &*slot {
+                    LazyScoping::Built(prev) => {
+                        (facts::ScopingStats::Recorded(prev.stats()), Flag::Raised)
+                    }
+                    LazyScoping::Unbuilt => (facts::ScopingStats::Unmeasured, Flag::Lowered),
                 };
-                *slot = EarlySemantic::Empty;
-                stats
+                *slot = LazyScoping::Unbuilt;
+                state
             };
             let tok = self.instruments.enter(OxcTreePoint::Cfg.into());
-            let semantic =
-                facts::build_semantic(&self.parsed.program, self.source_len, early_stats);
+            let semantic = facts::build_semantic(&self.parsed.program, self.source_len, prev_stats);
             let counts = facts::full_semantic_counts();
             self.instruments.leave(tok, &counts);
-            let mut access_counts = self.early_counts.borrow_mut();
-            access_counts.reads.clear();
-            access_counts.reads.shrink_to(0);
-            access_counts.writes.clear();
-            access_counts.writes.shrink_to(0);
-            self.locate_cache.borrow_mut().clear_symbol_caches();
-            *self.imports.borrow_mut() = ImportCache::Unbuilt;
-            LazySemantic {
-                semantic,
-                live: OnceCell::new(),
+            if had_scoping == Flag::Raised {
+                let mut access_counts = self.access_counts.borrow_mut();
+                access_counts.reads.clear();
+                access_counts.reads.shrink_to(0);
+                access_counts.writes.clear();
+                access_counts.writes.shrink_to(0);
+                self.locate_cache.borrow_mut().clear_symbol_caches();
             }
+            LazySemantic { semantic }
         })
+    }
+
+    /// Inspect `SyntaxProperty::QualifiedName` as `&str`, skipping `oxc_semantic` when root is unimported.
+    fn eval_qualified_name_str<R>(
+        &self,
+        native: AstKind<'ast>,
+        inspect: impl FnMut(&str) -> R,
+    ) -> FactBytesMatch<R> {
+        let mut parts = self.qname_parts.borrow_mut();
+        let import_pass::QNameRoot::Ident(root) =
+            import_pass::extract_qname_root(native, &mut parts)
+        else {
+            return FactBytesMatch::Absent;
+        };
+        let imports = self.ensure_imports();
+        let import_match = match import_pass::lookup_import_name(imports, root.name.as_str()) {
+            ImportNameLookup::Absent => ImportSymbolMatch::Absent,
+            ImportNameLookup::Head(head) => self.with_scoping(|scoping_ref| {
+                let ScopingRef::Present(scoping) = scoping_ref else {
+                    return ImportSymbolMatch::Absent;
+                };
+                root.reference_id
+                    .get()
+                    .and_then(|ref_id| scoping.get_reference(ref_id).symbol_id())
+                    .map_or(ImportSymbolMatch::Absent, |sym| {
+                        import_pass::match_import_symbol(imports, ImportNext::Index(head), sym)
+                    })
+            }),
+        };
+        let mut scratch = self.qname_scratch.borrow_mut();
+        match import_pass::format_qualified_name_str(
+            root,
+            &parts,
+            import_match,
+            imports,
+            &mut scratch,
+            inspect,
+        ) {
+            StaticNameBytes::Found(val) => FactBytesMatch::Found(val),
+            StaticNameBytes::Absent => FactBytesMatch::Absent,
+        }
     }
 
     /// Inspect `SyntaxProperty::QualifiedName` bytes via a bounded scratch buffer.
@@ -73,24 +137,7 @@ where
         let NativeLookup::Native(native) = facts::native_kind(node.kind) else {
             return FactBytesMatch::Absent;
         };
-        self.with_scoping(|scoping_ref| {
-            let ScopingRef::Present(scoping) = scoping_ref else {
-                return FactBytesMatch::Absent;
-            };
-            facts::with_imports(&self.imports, &self.parsed.program, |imports| {
-                let mut scratch = self.qname_scratch.borrow_mut();
-                match expressions::with_qualified_name_str(
-                    native,
-                    scoping,
-                    imports,
-                    &mut scratch,
-                    |text| inspect(text.as_bytes()),
-                ) {
-                    StaticNameBytes::Found(val) => FactBytesMatch::Found(val),
-                    StaticNameBytes::Absent => FactBytesMatch::Absent,
-                }
-            })
-        })
+        self.eval_qualified_name_str(native, |text| inspect(text.as_bytes()))
     }
 
     /// Dispatch one `SyntaxProperty` query on a live `OxcNode` with strict fail-loud refusal on unsupported properties.
@@ -135,15 +182,12 @@ where
             ));
         }
         if property == SyntaxProperty::QualifiedName {
-            return Ok(self.with_scoping(|scoping_ref| {
-                let ScopingRef::Present(scoping) = scoping_ref else {
-                    return SyntaxValue::Absent;
-                };
-                facts::with_imports(&self.imports, &self.parsed.program, |imports| {
-                    let mut scratch = self.qname_scratch.borrow_mut();
-                    expressions::qualified_name_fact(native, scoping, imports, &mut scratch)
-                })
-            }));
+            return Ok(
+                match self.eval_qualified_name_str(native, |text| SyntaxValue::Text(text.into())) {
+                    FactBytesMatch::Found(val) => val,
+                    FactBytesMatch::Absent => SyntaxValue::Absent,
+                },
+            );
         }
         if property == SyntaxProperty::NumericExact {
             return Ok(facts::numeric_exact_value(
@@ -180,36 +224,97 @@ where
                 | SyntaxProperty::PatternIssue
                 | SyntaxProperty::PatternSequence
         ) {
-            let mut regex_cache = self.regex_cache.borrow_mut();
-            let mut locate_cache = self.locate_cache.borrow_mut();
-            return Ok(self.with_scoping(|scoping| {
-                facts::eval_pattern_fact(
-                    PatternEvalCtx {
-                        arena: self.arena,
-                        source: self.source,
-                        scoping,
-                        root: self.root(),
-                        source_len: self.source_len,
-                    },
-                    native,
-                    property,
-                    &mut regex_cache,
-                    &mut locate_cache,
-                )
-            }));
+            return Ok(self.pattern_fact(native, property));
+        }
+        if property == SyntaxProperty::FlowReachable {
+            let reach = self
+                .flow_reach
+                .get_or_init(|| flow_reach::analyze(&self.parsed.program));
+            return Ok(SyntaxValue::Number(
+                i64::from(reach.is_reachable(native) == Flag::Raised).into(),
+            ));
         }
         if matches!(
             property,
-            SyntaxProperty::FlowPath
-                | SyntaxProperty::FlowReachable
-                | SyntaxProperty::FlowImplicitReturn
+            SyntaxProperty::FlowPath | SyntaxProperty::FlowImplicitReturn
         ) {
             return facts::flow_fact(self.ensure_semantic(), native, property);
         }
         Ok(self.binding_fact(native, property))
     }
 
-    /// Evaluate `Binding*` and `ScopeId` properties, preferring `early_semantic` scoping when sufficient.
+    /// Evaluate `Pattern*` properties, skipping `oxc_semantic` for regex literals and literal `RegExp(...)` calls.
+    fn pattern_fact(&self, native: AstKind<'ast>, property: SyntaxProperty) -> SyntaxValue {
+        if !matches!(
+            native,
+            AstKind::RegExpLiteral(_)
+                | AstKind::CallExpression(_)
+                | AstKind::NewExpression(_)
+                | AstKind::IdentifierReference(_)
+        ) {
+            return SyntaxValue::Absent;
+        }
+        let cache_key = NodeKey {
+            ty: native.ty(),
+            addr: native.address(),
+        };
+        if let Some(cached) = self.regex_cache.borrow().get(&cache_key) {
+            return patterns::project_cached_pattern(cached, property);
+        }
+        if let AstKind::RegExpLiteral(lit) = native {
+            let Ok(input) = patterns_carrier::literal_pattern_input(self.source, lit.span) else {
+                return SyntaxValue::Absent;
+            };
+            let mut regex_cache = self.regex_cache.borrow_mut();
+            return facts::cache_and_project_pattern(
+                self.arena,
+                self.source,
+                native,
+                property,
+                &input,
+                &mut regex_cache,
+            );
+        }
+        if matches!(
+            native,
+            AstKind::CallExpression(_) | AstKind::NewExpression(_)
+        ) {
+            match patterns_carrier::check_direct_constructor(self.source, native) {
+                patterns_carrier::DirectPatternCheck::NotCarrier => return SyntaxValue::Absent,
+                patterns_carrier::DirectPatternCheck::Resolved(input) => {
+                    let mut regex_cache = self.regex_cache.borrow_mut();
+                    return facts::cache_and_project_pattern(
+                        self.arena,
+                        self.source,
+                        native,
+                        property,
+                        &input,
+                        &mut regex_cache,
+                    );
+                }
+                patterns_carrier::DirectPatternCheck::NeedsScoping => {}
+            }
+        }
+        self.with_scoping(|scoping| {
+            let mut regex_cache = self.regex_cache.borrow_mut();
+            let mut locate_cache = self.locate_cache.borrow_mut();
+            facts::eval_scoping_pattern_fact(
+                PatternEvalCtx {
+                    arena: self.arena,
+                    source: self.source,
+                    scoping,
+                    root: self.root(),
+                    source_len: self.source_len,
+                },
+                native,
+                property,
+                &mut regex_cache,
+                &mut locate_cache,
+            )
+        })
+    }
+
+    /// Evaluate `Binding*` and `ScopeId` properties, preferring lazy `Scoping` when sufficient.
     fn binding_fact(&self, native: AstKind<'ast>, property: SyntaxProperty) -> SyntaxValue {
         if property == SyntaxProperty::ScopeId {
             return facts::scope_id_fact(self.ensure_semantic(), native);
@@ -246,19 +351,18 @@ where
             };
             if property == SyntaxProperty::BindingKind {
                 let mut cache = self.locate_cache.borrow_mut();
-                return facts::with_imports(&self.imports, &self.parsed.program, |imports| {
-                    semantics_locate::scoping_binding_kind_fact(
-                        scoping,
-                        self.root(),
-                        self.source_len,
-                        imports,
-                        native,
-                        &mut cache,
-                    )
-                })
+                return semantics_locate::scoping_binding_kind_fact(
+                    scoping,
+                    self.root(),
+                    self.source_len,
+                    &self.parsed.program,
+                    &self.imports,
+                    native,
+                    &mut cache,
+                )
                 .unwrap_or(SyntaxValue::Absent);
             }
-            let mut counts = self.early_counts.borrow_mut();
+            let mut counts = self.access_counts.borrow_mut();
             facts::scoping_binding_fact(scoping, native, property, &mut counts)
         })
     }

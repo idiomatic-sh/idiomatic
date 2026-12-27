@@ -20,7 +20,7 @@ pattern non_meta_class = cls: "class-def" {
         has b1: name | attribute where b1.qualified_name in @METACLASS_BASES
     },
     not exists has element "call-arguments" {
-        has subscript { value: b2: name | attribute where b2.qualified_name = "builtins.type" }
+        has subscript { first value: b2: name | attribute where b2.qualified_name = "builtins.type" }
     },
     not exists has element "call-arguments" {
         has through(unsub)* name {
@@ -35,14 +35,14 @@ pattern non_meta_class = cls: "class-def" {
         has through(unsub)* name {
             declaration "class-def" {
                 has element "call-arguments" {
-                    has subscript { value: b4: name | attribute where b4.qualified_name = "builtins.type" }
+                    has subscript { first value: b4: name | attribute where b4.qualified_name = "builtins.type" }
                 }
             }
         }
     },
     not exists has element "call-arguments" {
         has through(unsub)* attribute {
-            value: name {
+            first value: name {
                 declaration "class-def" {
                     body: "class-def" {
                         has element "call-arguments" { has b5: name | attribute where b5.qualified_name in @METACLASS_BASES }
@@ -53,8 +53,8 @@ pattern non_meta_class = cls: "class-def" {
     },
     not exists has element "call-arguments" {
         has through(unsub)* attribute {
-            value: attribute {
-                value: name {
+            first value: attribute {
+                first value: name {
                     declaration "class-def" {
                         body: "class-def" {
                             body: "class-def" {
@@ -81,7 +81,7 @@ pattern non_meta_class = cls: "class-def" {
 pattern tv_assign = tv: name {
     declaration lhs: name {
         parent assign {
-            value: call {
+            first value: call {
                 func: tvf: name | attribute where tvf.qualified_name in [
                     "typing.TypeVar", "typing_extensions.TypeVar"
                 ]
@@ -147,7 +147,7 @@ match p: arg {
     parent element "parameter-with-default" {
         not exists after element "parameter-with-default",
         not exists after token star,
-        ancestor a: arguments {
+        nearest a: arguments {
             parent fn: "function-def" | "async-function-def" {
                 ancestor outside("function-def" | "async-function-def") @non_meta_class,
                 name: mn: element identifier,
@@ -165,7 +165,7 @@ match p: arg {
     parent element "parameter-with-default" {
         not exists after element "parameter-with-default",
         not exists after token star,
-        ancestor a: arguments {
+        nearest a: arguments {
             parent fn: "function-def" | "async-function-def" {
                 ancestor outside("function-def" | "async-function-def") @non_meta_class,
                 ancestor @future_mod,
@@ -184,7 +184,7 @@ match p: arg {
     parent element "parameter-with-default" {
         not exists after element "parameter-with-default",
         not exists after token star,
-        ancestor a: arguments {
+        nearest a: arguments {
             parent fn: "function-def" | "async-function-def" {
                 ancestor outside("function-def" | "async-function-def") @non_meta_class,
                 name: mn: element identifier,
@@ -202,7 +202,7 @@ match p: arg {
     parent element "parameter-with-default" {
         not exists after element "parameter-with-default",
         not exists after token star,
-        ancestor a: arguments {
+        nearest a: arguments {
             parent fn: "function-def" | "async-function-def" {
                 ancestor outside("function-def" | "async-function-def") @non_meta_class,
                 ancestor @future_mod,
@@ -223,7 +223,7 @@ match element "type-params" {
         args: a: arguments {
             contains arg {
                 annotation: through(quoted)* subscript {
-                    value: tf: name where tf.qualified_name = "builtins.type",
+                    first value: tf: name where tf.qualified_name = "builtins.type",
                     slice: through(quoted)* @tv_pep695
                 },
                 parent element "parameter-with-default" {
@@ -246,7 +246,7 @@ match element "type-params" {
         args: a: arguments {
             contains arg {
                 annotation: through(quoted)* subscript {
-                    value: tf: name where tf.qualified_name = "builtins.type",
+                    first value: tf: name where tf.qualified_name = "builtins.type",
                     slice: through(quoted)* @tv_pep695
                 },
                 parent element "parameter-with-default" {
@@ -264,13 +264,13 @@ emit since(mn, a) suppress comments("PYI019") from "python/ruff/noqa-directives"
 
 match p: arg {
     annotation: through(quoted)* subscript {
-        value: tf: name where tf.qualified_name = "builtins.type",
+        first value: tf: name where tf.qualified_name = "builtins.type",
         slice: through(quoted)* @tv_assign
     },
     parent element "parameter-with-default" {
         not exists after element "parameter-with-default",
         not exists after token star,
-        ancestor a: arguments {
+        nearest a: arguments {
             parent fn: "function-def" | "async-function-def" {
                 ancestor outside("function-def" | "async-function-def") @non_meta_class,
                 name: mn: element identifier,
@@ -285,13 +285,13 @@ emit since(mn, ret) suppress comments("PYI019") from "python/ruff/noqa-directive
 
 match p: arg {
     annotation: through(quoted)* subscript {
-        value: tf: name where tf.qualified_name = "builtins.type",
+        first value: tf: name where tf.qualified_name = "builtins.type",
         slice: through(quoted)* @tv_assign
     },
     parent element "parameter-with-default" {
         not exists after element "parameter-with-default",
         not exists after token star,
-        ancestor a: arguments {
+        nearest a: arguments {
             parent fn: "function-def" | "async-function-def" {
                 ancestor outside("function-def" | "async-function-def") @non_meta_class,
                 ancestor @future_mod,
@@ -307,13 +307,13 @@ emit since(mn, ret) suppress comments("PYI019") from "python/ruff/noqa-directive
 
 match p: arg {
     annotation: through(quoted)* subscript {
-        value: tf: name where tf.qualified_name = "builtins.type",
+        first value: tf: name where tf.qualified_name = "builtins.type",
         slice: through(quoted)* @tv_assign
     },
     parent element "parameter-with-default" {
         not exists after element "parameter-with-default",
         not exists after token star,
-        ancestor a: arguments {
+        nearest a: arguments {
             parent fn: "function-def" | "async-function-def" {
                 ancestor outside("function-def" | "async-function-def") @non_meta_class,
                 name: mn: element identifier,
@@ -328,13 +328,13 @@ emit since(mn, a) suppress comments("PYI019") from "python/ruff/noqa-directives"
 
 match p: arg {
     annotation: through(quoted)* subscript {
-        value: tf: name where tf.qualified_name = "builtins.type",
+        first value: tf: name where tf.qualified_name = "builtins.type",
         slice: through(quoted)* @tv_assign
     },
     parent element "parameter-with-default" {
         not exists after element "parameter-with-default",
         not exists after token star,
-        ancestor a: arguments {
+        nearest a: arguments {
             parent fn: "function-def" | "async-function-def" {
                 ancestor outside("function-def" | "async-function-def") @non_meta_class,
                 ancestor @future_mod,
@@ -354,7 +354,7 @@ match element "type-params" {
         args: a: arguments {
             contains arg {
                 annotation: through(quoted)* subscript {
-                    value: tf: name where tf.qualified_name = "builtins.type",
+                    first value: tf: name where tf.qualified_name = "builtins.type",
                     slice: through(quoted)* @tv_pep695
                 },
                 parent element "parameter-with-default" {
@@ -376,7 +376,7 @@ match element "type-params" {
         args: a: arguments {
             contains arg {
                 annotation: through(quoted)* subscript {
-                    value: tf: name where tf.qualified_name = "builtins.type",
+                    first value: tf: name where tf.qualified_name = "builtins.type",
                     slice: through(quoted)* @tv_pep695
                 },
                 parent element "parameter-with-default" {
@@ -394,13 +394,13 @@ emit since(mn, a) suppress comments("PYI019") from "python/ruff/noqa-directives"
 
 match p: arg {
     annotation: through(quoted)* subscript {
-        value: tf: name where tf.qualified_name = "builtins.type",
+        first value: tf: name where tf.qualified_name = "builtins.type",
         slice: through(quoted)* @tv_assign
     },
     parent element "parameter-with-default" {
         not exists after element "parameter-with-default",
         not exists after token star,
-        ancestor a: arguments {
+        nearest a: arguments {
             parent fn: "function-def" | "async-function-def" {
                 ancestor outside("function-def" | "async-function-def") @non_meta_class,
                 name: mn: element identifier,
@@ -414,13 +414,13 @@ emit since(mn, ret) suppress comments("PYI019") from "python/ruff/noqa-directive
 
 match p: arg {
     annotation: through(quoted)* subscript {
-        value: tf: name where tf.qualified_name = "builtins.type",
+        first value: tf: name where tf.qualified_name = "builtins.type",
         slice: through(quoted)* @tv_assign
     },
     parent element "parameter-with-default" {
         not exists after element "parameter-with-default",
         not exists after token star,
-        ancestor a: arguments {
+        nearest a: arguments {
             parent fn: "function-def" | "async-function-def" {
                 ancestor outside("function-def" | "async-function-def") @non_meta_class,
                 ancestor @future_mod,
@@ -435,13 +435,13 @@ emit since(mn, ret) suppress comments("PYI019") from "python/ruff/noqa-directive
 
 match p: arg {
     annotation: through(quoted)* subscript {
-        value: tf: name where tf.qualified_name = "builtins.type",
+        first value: tf: name where tf.qualified_name = "builtins.type",
         slice: through(quoted)* @tv_assign
     },
     parent element "parameter-with-default" {
         not exists after element "parameter-with-default",
         not exists after token star,
-        ancestor a: arguments {
+        nearest a: arguments {
             parent fn: "function-def" | "async-function-def" {
                 ancestor outside("function-def" | "async-function-def") @non_meta_class,
                 name: mn: element identifier,
@@ -455,13 +455,13 @@ emit since(mn, a) suppress comments("PYI019") from "python/ruff/noqa-directives"
 
 match p: arg {
     annotation: through(quoted)* subscript {
-        value: tf: name where tf.qualified_name = "builtins.type",
+        first value: tf: name where tf.qualified_name = "builtins.type",
         slice: through(quoted)* @tv_assign
     },
     parent element "parameter-with-default" {
         not exists after element "parameter-with-default",
         not exists after token star,
-        ancestor a: arguments {
+        nearest a: arguments {
             parent fn: "function-def" | "async-function-def" {
                 ancestor outside("function-def" | "async-function-def") @non_meta_class,
                 ancestor @future_mod,

@@ -13,7 +13,7 @@ match b: "bin-op" {
     left: s: constant { contains t: token string where t.excludes = "^(?i)(?:b|rb|br)" and t.capture = "%\(([^)]*)\)" },
     right: d: dict {
         not exists contains outside(dict) token doublestar,
-        keys: k: constant
+        first keys: k: constant
     }
 } where b.op = "percent"
   and s.string_decoded matches "%\([^)]*\)"

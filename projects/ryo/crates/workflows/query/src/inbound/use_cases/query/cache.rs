@@ -8,8 +8,8 @@ use ryo_operators::direct_match::schema::{DirectHit, NodeIdentity, RuleOrdinal};
 use sha2::{Digest as _, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
-use std::fs::{self, OpenOptions};
-use std::io::{self, Read as _, Write as _};
+use std::fs::{self, File, OpenOptions};
+use std::io::{BufWriter, ErrorKind, Read as _, Write};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -34,6 +34,8 @@ const DEFAULT_MAX_ENTRIES: usize = 262_144;
 const DEFAULT_MAX_HITS_PER_FILE: usize = 4_194_304;
 /// Default maximum UTF-8 path length in bytes.
 const DEFAULT_MAX_PATH_BYTES: usize = 65_536;
+/// Streaming buffered writer capacity (64 KiB) used when flushing packed cache files.
+const STREAM_BUFFER_BYTES: usize = 64 * 1024;
 
 /// Process-wide monotonic sequence counter preventing concurrent temp-file collisions.
 static TMP_FILE_SEQ: AtomicU64 = AtomicU64::new(0);
@@ -131,44 +133,37 @@ pub(super) fn file_key(path: &str, source: &[u8]) -> Result<CacheKey, CacheError
     let Ok(source_len) = u64::try_from(source.len()) else {
         return Err(CacheError::EncodingOverflow);
     };
-    let digest: [u8; 32] = Sha256::digest(source).into();
     Ok(CacheKey {
         path: Arc::from(path),
         source_len,
-        source_sha256: digest,
+        source_sha256: Sha256::digest(source).into(),
     })
-}
-
-/// Convert one 4-bit nibble (`0..=15`) into a lowercase ASCII hex character.
-const fn hex_nibble(nibble: u8) -> char {
-    match nibble & 0x0f_u8 {
-        0 => '0',
-        1 => '1',
-        2 => '2',
-        3 => '3',
-        4 => '4',
-        5 => '5',
-        6 => '6',
-        7 => '7',
-        8 => '8',
-        9 => '9',
-        10 => 'a',
-        11 => 'b',
-        12 => 'c',
-        13 => 'd',
-        14 => 'e',
-        _ => 'f',
-    }
 }
 
 /// Format a 32-byte digest as 64 lowercase hexadecimal ASCII characters.
 pub(super) fn hex_digest(bytes: &[u8; 32]) -> String {
-    let mut out = String::with_capacity(64);
+    let nibble = |val: u8| {
+        let low = val & 0x0f_u8;
+        if low < 10_u8 {
+            char::from(b'0'.wrapping_add(low))
+        } else {
+            char::from(b'a'.wrapping_add(low.wrapping_sub(10_u8)))
+        }
+    };
+    let mut out = String::with_capacity(64_usize);
     for &byte in bytes {
-        out.push(hex_nibble(byte >> 4_u8));
-        out.push(hex_nibble(byte));
+        out.push(nibble(byte >> 4_u8));
+        out.push(nibble(byte));
     }
     out
+}
+
+/// Validate that `[start, end]` lies within `0..=source_len`.
+fn validate_span(start: Offset, end: Offset, source_len: u64) -> Result<(), CacheError> {
+    if u64::from(start.0) > u64::from(end.0) || u64::from(end.0) > source_len {
+        return Err(CacheError::Corrupt);
+    }
+    Ok(())
 }
 
 /// Validate one `DirectHit` against the sealed program identity domain and source length.
@@ -183,27 +178,8 @@ fn validate_hit(
     if domain.kind_count > 0_usize && usize::from(u16::from(hit.id.kind)) >= domain.kind_count {
         return Err(CacheError::Corrupt);
     }
-    let start = u64::from(hit.start.0);
-    let end = u64::from(hit.end.0);
-    if start > end || end > source_len {
-        return Err(CacheError::Corrupt);
-    }
-    let id_start = u64::from(hit.id.start.0);
-    let id_end = u64::from(hit.id.end.0);
-    if id_start > id_end || id_end > source_len {
-        return Err(CacheError::Corrupt);
-    }
-    Ok(())
-}
-
-/// Validate one diagnostic span against the source file length.
-fn validate_diagnostic(span: ByteSpan, source_len: u64) -> Result<(), CacheError> {
-    let start = u64::from(span.start.0);
-    let end = u64::from(span.end.0);
-    if start > end || end > source_len {
-        return Err(CacheError::Corrupt);
-    }
-    Ok(())
+    validate_span(hit.start, hit.end, source_len)?;
+    validate_span(hit.id.start, hit.id.end, source_len)
 }
 
 /// Validate every hit and diagnostic inside one [`CachedOutcome`].
@@ -224,7 +200,7 @@ fn validate_outcome(
         validate_hit(hit, domain, source_len)?;
     }
     for &diag in diagnostics.iter() {
-        validate_diagnostic(diag, source_len)?;
+        validate_span(diag.start, diag.end, source_len)?;
     }
     Ok(())
 }
@@ -298,20 +274,15 @@ fn decode_hits(
         let Ok(rule) = usize::try_from(reader.take_u32()?) else {
             return Err(CacheError::Corrupt);
         };
-        let id_start = reader.take_u32()?;
-        let id_end = reader.take_u32()?;
-        let id_kind = reader.take_u16()?;
-        let start = reader.take_u32()?;
-        let end = reader.take_u32()?;
         let hit = DirectHit {
             rule: RuleOrdinal(rule),
             id: NodeIdentity {
-                start: Offset::from(id_start),
-                end: Offset::from(id_end),
-                kind: KindBits::from(id_kind),
+                start: Offset::from(reader.take_u32()?),
+                end: Offset::from(reader.take_u32()?),
+                kind: KindBits::from(reader.take_u16()?),
             },
-            start: Offset::from(start),
-            end: Offset::from(end),
+            start: Offset::from(reader.take_u32()?),
+            end: Offset::from(reader.take_u32()?),
         };
         validate_hit(&hit, domain, source_len)?;
         hits.push(hit);
@@ -333,10 +304,11 @@ fn decode_diagnostics(
     }
     let mut diagnostics = Vec::with_capacity(diag_count.min(1024_usize));
     for _ in 0_usize..diag_count {
-        let start = Offset::from(reader.take_u32()?);
-        let end = Offset::from(reader.take_u32()?);
-        let span = ByteSpan { start, end };
-        validate_diagnostic(span, source_len)?;
+        let span = ByteSpan {
+            start: Offset::from(reader.take_u32()?),
+            end: Offset::from(reader.take_u32()?),
+        };
+        validate_span(span.start, span.end, source_len)?;
         diagnostics.push(span);
     }
     Ok(Arc::from(diagnostics))
@@ -368,12 +340,14 @@ fn decode_entry(
         TAG_ACCEPTED => CachedOutcome::Accepted { hits, diagnostics },
         _ => return Err(CacheError::Corrupt),
     };
-    let key = CacheKey {
-        path: Arc::from(path_str),
-        source_len,
-        source_sha256,
-    };
-    Ok((key, outcome))
+    Ok((
+        CacheKey {
+            path: Arc::from(path_str),
+            source_len,
+            source_sha256,
+        },
+        outcome,
+    ))
 }
 
 /// Decode and strictly validate a packed v3 `.ryocache` payload matching `expected_fp`.
@@ -404,8 +378,7 @@ pub(super) fn decode_table(
     if &reader.take_array::<32>()? != expected_fp.as_bytes() {
         return Err(CacheError::Corrupt);
     }
-    let count_u64 = reader.take_u64()?;
-    let Ok(count) = usize::try_from(count_u64) else {
+    let Ok(count) = usize::try_from(reader.take_u64()?) else {
         return Err(CacheError::LimitExceeded);
     };
     if count > limits.entries {
@@ -425,20 +398,15 @@ pub(super) fn decode_table(
     Ok(entries)
 }
 
-/// Compute exact serialized byte size of `entries`, validating all configured limits.
-fn measure_encoded_bytes(
+/// Validate exact serialized byte size and entry/path/hit bounds of `entries` before writing.
+fn validate_encoded_bounds(
     entries: &BTreeMap<CacheKey, CachedOutcome>,
     limits: CacheLimits,
-) -> Result<usize, CacheError> {
+) -> Result<(), CacheError> {
     if entries.len() > limits.entries {
         return Err(CacheError::LimitExceeded);
     }
-    let mut exact_bytes = CACHE_MAGIC
-        .len()
-        .checked_add(32_usize)
-        .and_then(|val| val.checked_add(8_usize))
-        .and_then(|val| val.checked_add(CHECKSUM_BYTES))
-        .ok_or(CacheError::EncodingOverflow)?;
+    let mut exact_bytes = CACHE_MAGIC.len() + 32_usize + 8_usize + CHECKSUM_BYTES;
     for (key, outcome) in entries {
         if key.path.len() > limits.path_bytes {
             return Err(CacheError::LimitExceeded);
@@ -450,132 +418,194 @@ fn measure_encoded_bytes(
         if hits.len() > limits.hits_per_file || diagnostics.len() > limits.hits_per_file {
             return Err(CacheError::LimitExceeded);
         }
-        let header_width = 4_usize
-            .checked_add(key.path.len())
-            .and_then(|val| val.checked_add(8_usize + 32_usize + 1_usize + 4_usize + 4_usize))
-            .ok_or(CacheError::EncodingOverflow)?;
-        let hits_width = hits
+        let entry_bytes = key
+            .path
             .len()
-            .checked_mul(HIT_BYTES)
-            .ok_or(CacheError::EncodingOverflow)?;
-        let diag_width = diagnostics
-            .len()
-            .checked_mul(DIAG_BYTES)
+            .checked_add(53_usize)
+            .and_then(|val| val.checked_add(hits.len().checked_mul(HIT_BYTES)?))
+            .and_then(|val| val.checked_add(diagnostics.len().checked_mul(DIAG_BYTES)?))
             .ok_or(CacheError::EncodingOverflow)?;
         exact_bytes = exact_bytes
-            .checked_add(header_width)
-            .and_then(|val| val.checked_add(hits_width))
-            .and_then(|val| val.checked_add(diag_width))
+            .checked_add(entry_bytes)
             .ok_or(CacheError::EncodingOverflow)?;
     }
     if exact_bytes > limits.file_bytes {
         return Err(CacheError::LimitExceeded);
     }
-    Ok(exact_bytes)
+    Ok(())
 }
 
-/// Append little-endian encoded `DirectHit` records to `out`.
-fn encode_hits(out: &mut Vec<u8>, hits: &[DirectHit]) -> Result<(), CacheError> {
-    let Ok(hit_count) = u32::try_from(hits.len()) else {
-        return Err(CacheError::EncodingOverflow);
-    };
-    out.extend_from_slice(&hit_count.to_le_bytes());
-    for hit in hits {
-        let Ok(rule) = u32::try_from(hit.rule.0) else {
+/// Streaming writer folding all body bytes into a running `Sha256` while enforcing a byte cap.
+struct HashingWriter<W> {
+    /// Underlying output sink (typically `BufWriter<File>`).
+    inner: W,
+    /// Running SHA-256 digest covering all payload body bytes written so far.
+    hasher: Sha256,
+    /// Total body bytes written so far.
+    written: usize,
+    /// Maximum body bytes permitted before the trailing 32-byte checksum.
+    max_body_bytes: usize,
+}
+
+impl<W> HashingWriter<W>
+where
+    W: Write,
+{
+    /// Construct a streaming hashing writer enforcing `max_body_bytes`.
+    fn new(inner: W, max_body_bytes: usize) -> Self {
+        Self {
+            inner,
+            hasher: Sha256::new(),
+            written: 0_usize,
+            max_body_bytes,
+        }
+    }
+
+    /// Write `bytes` to `inner` while folding them into the running SHA-256 digest.
+    fn write_all(&mut self, bytes: &[u8]) -> Result<(), CacheError> {
+        let Some(next) = self.written.checked_add(bytes.len()) else {
             return Err(CacheError::EncodingOverflow);
         };
-        out.extend_from_slice(&rule.to_le_bytes());
-        out.extend_from_slice(&u32::from(hit.id.start).to_le_bytes());
-        out.extend_from_slice(&u32::from(hit.id.end).to_le_bytes());
-        out.extend_from_slice(&u16::from(hit.id.kind).to_le_bytes());
-        out.extend_from_slice(&u32::from(hit.start).to_le_bytes());
-        out.extend_from_slice(&u32::from(hit.end).to_le_bytes());
+        if next > self.max_body_bytes {
+            return Err(CacheError::LimitExceeded);
+        }
+        self.written = next;
+        self.hasher.update(bytes);
+        if self.inner.write_all(bytes).is_err() {
+            return Err(CacheError::WriteIo);
+        }
+        Ok(())
     }
-    Ok(())
+
+    /// Stream little-endian encoded `DirectHit` records into this writer.
+    fn write_hits(&mut self, hits: &[DirectHit]) -> Result<(), CacheError> {
+        let Ok(hit_count) = u32::try_from(hits.len()) else {
+            return Err(CacheError::EncodingOverflow);
+        };
+        self.write_all(&hit_count.to_le_bytes())?;
+        for hit in hits {
+            let Ok(rule) = u32::try_from(hit.rule.0) else {
+                return Err(CacheError::EncodingOverflow);
+            };
+            self.write_all(&rule.to_le_bytes())?;
+            self.write_all(&u32::from(hit.id.start).to_le_bytes())?;
+            self.write_all(&u32::from(hit.id.end).to_le_bytes())?;
+            self.write_all(&u16::from(hit.id.kind).to_le_bytes())?;
+            self.write_all(&u32::from(hit.start).to_le_bytes())?;
+            self.write_all(&u32::from(hit.end).to_le_bytes())?;
+        }
+        Ok(())
+    }
+
+    /// Stream little-endian encoded diagnostic `ByteSpan` records into this writer.
+    fn write_diagnostics(&mut self, diagnostics: &[ByteSpan]) -> Result<(), CacheError> {
+        let Ok(diag_count) = u32::try_from(diagnostics.len()) else {
+            return Err(CacheError::EncodingOverflow);
+        };
+        self.write_all(&diag_count.to_le_bytes())?;
+        for diag in diagnostics {
+            self.write_all(&u32::from(diag.start).to_le_bytes())?;
+            self.write_all(&u32::from(diag.end).to_le_bytes())?;
+        }
+        Ok(())
+    }
+
+    /// Finalize the body digest, append the trailing 32-byte checksum, and flush `inner`.
+    fn finish(mut self) -> Result<(), CacheError> {
+        let checksum: [u8; 32] = self.hasher.finalize().into();
+        if self.inner.write_all(&checksum).is_err() || self.inner.flush().is_err() {
+            return Err(CacheError::WriteIo);
+        }
+        Ok(())
+    }
 }
 
-/// Append little-endian encoded diagnostic `ByteSpan` records to `out`.
-fn encode_diagnostics(out: &mut Vec<u8>, diagnostics: &[ByteSpan]) -> Result<(), CacheError> {
-    let Ok(diag_count) = u32::try_from(diagnostics.len()) else {
+/// Stream `entries` in packed v3 `.ryocache` format into `sink` without full-payload buffering.
+fn encode_table_to_writer<W>(
+    entries: &BTreeMap<CacheKey, CachedOutcome>,
+    fingerprint: ProgramFingerprint,
+    limits: CacheLimits,
+    sink: W,
+) -> Result<(), CacheError>
+where
+    W: Write,
+{
+    validate_encoded_bounds(entries, limits)?;
+    let mut out = HashingWriter::new(sink, limits.file_bytes.saturating_sub(CHECKSUM_BYTES));
+    out.write_all(CACHE_MAGIC)?;
+    out.write_all(fingerprint.as_bytes())?;
+    let Ok(count) = u64::try_from(entries.len()) else {
         return Err(CacheError::EncodingOverflow);
     };
-    out.extend_from_slice(&diag_count.to_le_bytes());
-    for diag in diagnostics {
-        out.extend_from_slice(&u32::from(diag.start).to_le_bytes());
-        out.extend_from_slice(&u32::from(diag.end).to_le_bytes());
+    out.write_all(&count.to_le_bytes())?;
+    for (key, outcome) in entries {
+        let Ok(path_len) = u32::try_from(key.path.len()) else {
+            return Err(CacheError::EncodingOverflow);
+        };
+        out.write_all(&path_len.to_le_bytes())?;
+        out.write_all(key.path.as_bytes())?;
+        out.write_all(&key.source_len.to_le_bytes())?;
+        out.write_all(&key.source_sha256)?;
+        let (tag, hits, diagnostics) = match outcome {
+            CachedOutcome::Rejected { hits, diagnostics } => (TAG_REJECTED, hits, diagnostics),
+            CachedOutcome::Accepted { hits, diagnostics } => (TAG_ACCEPTED, hits, diagnostics),
+        };
+        out.write_all(&[tag])?;
+        out.write_hits(hits)?;
+        out.write_diagnostics(diagnostics)?;
     }
-    Ok(())
+    out.finish()
 }
 
-/// Encode `entries` into one deterministic packed v3 `.ryocache` buffer with checked bounds.
+/// Encode `entries` into an in-memory packed v3 `.ryocache` buffer for unit tests.
+#[cfg(test)]
 pub(super) fn encode_table(
     entries: &BTreeMap<CacheKey, CachedOutcome>,
     fingerprint: ProgramFingerprint,
     limits: CacheLimits,
 ) -> Result<Vec<u8>, CacheError> {
-    let exact_bytes = measure_encoded_bytes(entries, limits)?;
-    let mut out = Vec::with_capacity(exact_bytes);
-    out.extend_from_slice(CACHE_MAGIC);
-    out.extend_from_slice(fingerprint.as_bytes());
-    let Ok(count) = u64::try_from(entries.len()) else {
-        return Err(CacheError::EncodingOverflow);
-    };
-    out.extend_from_slice(&count.to_le_bytes());
-    for (key, outcome) in entries {
-        let Ok(path_len) = u32::try_from(key.path.len()) else {
-            return Err(CacheError::EncodingOverflow);
-        };
-        out.extend_from_slice(&path_len.to_le_bytes());
-        out.extend_from_slice(key.path.as_bytes());
-        out.extend_from_slice(&key.source_len.to_le_bytes());
-        out.extend_from_slice(&key.source_sha256);
-        let (tag, hits, diagnostics) = match outcome {
-            CachedOutcome::Rejected { hits, diagnostics } => (TAG_REJECTED, hits, diagnostics),
-            CachedOutcome::Accepted { hits, diagnostics } => (TAG_ACCEPTED, hits, diagnostics),
-        };
-        out.push(tag);
-        encode_hits(&mut out, hits)?;
-        encode_diagnostics(&mut out, diagnostics)?;
-    }
-    let checksum: [u8; 32] = Sha256::digest(&out).into();
-    out.extend_from_slice(&checksum);
+    let mut out = Vec::new();
+    encode_table_to_writer(entries, fingerprint, limits, &mut out)?;
     Ok(out)
 }
 
-/// Read up to `max_bytes + 1` bytes from `file`, surfacing `NotFound` as `ReadOutcome::NotFound`.
-enum ReadOutcome {
-    /// No cache file existed yet (clean cold miss).
-    NotFound,
-    /// Existing cache file bytes read within configured bounds.
-    Bytes(Vec<u8>),
-}
-
-/// Read an existing cache file with a hard byte bound.
-fn read_bounded(file: &Path, max_bytes: usize) -> Result<ReadOutcome, CacheError> {
-    let handle = match fs::File::open(file) {
+/// Read and decode an existing packed cache file, returning an empty map on clean cold miss.
+fn load_entries_from_file(
+    file: &Path,
+    fingerprint: ProgramFingerprint,
+    domain: CacheIdentityDomain,
+    limits: CacheLimits,
+) -> Result<BTreeMap<CacheKey, CachedOutcome>, CacheError> {
+    let handle = match File::open(file) {
         Ok(handle) => handle,
-        Err(err) if err.kind() == io::ErrorKind::NotFound => return Ok(ReadOutcome::NotFound),
+        Err(err) if err.kind() == ErrorKind::NotFound => return Ok(BTreeMap::new()),
         Err(_) => return Err(CacheError::ReadIo),
     };
-    let Ok(limit_u64) = u64::try_from(max_bytes) else {
+    let Ok(limit_u64) = u64::try_from(limits.file_bytes) else {
         return Err(CacheError::LimitExceeded);
     };
     let Some(take_limit) = limit_u64.checked_add(1_u64) else {
         return Err(CacheError::LimitExceeded);
     };
     let mut raw = Vec::new();
-    let mut bounded = handle.take(take_limit);
-    if bounded.read_to_end(&mut raw).is_err() {
+    if handle.take(take_limit).read_to_end(&mut raw).is_err() {
         return Err(CacheError::ReadIo);
     }
-    if raw.len() > max_bytes {
+    if raw.len() > limits.file_bytes {
         return Err(CacheError::LimitExceeded);
     }
-    Ok(ReadOutcome::Bytes(raw))
+    decode_table(&raw, fingerprint, domain, limits)
 }
 
-/// Atomically persist `bytes` into `dir`/`file` via a unique process+sequence temp file + rename.
-pub(super) fn write_atomic(dir: &Path, file: &Path, bytes: &[u8]) -> Result<(), CacheError> {
+/// Stream `entries` atomically into `dir`/`file` via a unique temp file, `BufWriter`, and rename.
+fn write_table_atomic(
+    dir: &Path,
+    file: &Path,
+    entries: &BTreeMap<CacheKey, CachedOutcome>,
+    fingerprint: ProgramFingerprint,
+    limits: CacheLimits,
+) -> Result<(), CacheError> {
+    validate_encoded_bounds(entries, limits)?;
     if fs::create_dir_all(dir).is_err() {
         return Err(CacheError::WriteIo);
     }
@@ -586,22 +616,18 @@ pub(super) fn write_atomic(dir: &Path, file: &Path, bytes: &[u8]) -> Result<(), 
         .and_then(|name| name.to_str())
         .unwrap_or("cache");
     let mut tmp_name = String::with_capacity(file_name.len().saturating_add(48_usize));
-    tmp_name.push('.');
-    tmp_name.push_str(file_name);
-    tmp_name.push('.');
-    if write!(&mut tmp_name, "{pid}.{seq}.tmp").is_err() {
+    if write!(&mut tmp_name, ".{file_name}.{pid}.{seq}.tmp").is_err() {
         return Err(CacheError::WriteIo);
     }
     let tmp = dir.join(tmp_name);
-    let Ok(mut handle) = OpenOptions::new().write(true).create_new(true).open(&tmp) else {
+    let Ok(handle) = OpenOptions::new().write(true).create_new(true).open(&tmp) else {
         return Err(CacheError::WriteIo);
     };
-    if handle.write_all(bytes).is_err() || handle.flush().is_err() {
-        drop(handle);
+    let buffered: BufWriter<File> = BufWriter::with_capacity(STREAM_BUFFER_BYTES, handle);
+    if let Err(err) = encode_table_to_writer(entries, fingerprint, limits, buffered) {
         remove_file_quiet(&tmp);
-        return Err(CacheError::WriteIo);
+        return Err(err);
     }
-    drop(handle);
     if fs::rename(&tmp, file).is_err() {
         remove_file_quiet(&tmp);
         return Err(CacheError::WriteIo);
@@ -622,15 +648,9 @@ fn merge_pending(
     updated_paths.extend(pending.keys().map(|key| key.path.as_ref()));
     entries.retain(|existing_key, _| !updated_paths.contains(existing_key.path.as_ref()));
     drop(updated_paths);
-    let combined = entries.len().saturating_add(pending.len());
-    if combined > limits.entries {
-        let excess = combined.saturating_sub(limits.entries);
-        for _ in 0_usize..excess {
-            if entries.pop_first().is_none() {
-                break;
-            }
-        }
-    }
+    while entries.len().saturating_add(pending.len()) > limits.entries
+        && entries.pop_first().is_some()
+    {}
     entries.append(&mut pending);
     if entries.len() > limits.entries {
         return Err(CacheError::LimitExceeded);
@@ -655,34 +675,29 @@ impl CacheTable {
         domain: CacheIdentityDomain,
         limits: CacheLimits,
     ) -> Result<Self, CacheError> {
-        match config {
-            BatchCache::Off => Ok(Self {
-                entries: BTreeMap::new(),
-                pending: BTreeMap::new(),
-                path: CacheFileTarget::Disabled,
-                domain,
-                limits,
-            }),
+        let (entries, path) = match config {
+            BatchCache::Off => (BTreeMap::new(), CacheFileTarget::Disabled),
             BatchCache::Directory(dir) => {
                 let mut file_name = hex_digest(fingerprint.as_bytes());
                 file_name.push_str(".ryocache");
                 let file = dir.join(file_name);
-                let entries = match read_bounded(&file, limits.file_bytes)? {
-                    ReadOutcome::NotFound => BTreeMap::new(),
-                    ReadOutcome::Bytes(raw) => decode_table(&raw, fingerprint, domain, limits)?,
-                };
-                Ok(Self {
-                    entries,
-                    pending: BTreeMap::new(),
-                    path: CacheFileTarget::File {
+                let loaded = load_entries_from_file(&file, fingerprint, domain, limits)?;
+                (
+                    loaded,
+                    CacheFileTarget::File {
                         dir: dir.clone(),
                         file,
                     },
-                    domain,
-                    limits,
-                })
+                )
             }
-        }
+        };
+        Ok(Self {
+            entries,
+            pending: BTreeMap::new(),
+            path,
+            domain,
+            limits,
+        })
     }
 
     /// Whether warm-cache lookup and persistence are enabled.
@@ -697,10 +712,7 @@ impl CacheTable {
     /// Look up `key` in the read-only in-memory snapshot and pending updates.
     #[inline]
     pub(super) fn get(&self, key: &CacheKey) -> CacheLookup<'_> {
-        if let Some(outcome) = self.pending.get(key) {
-            return CacheLookup::Hit(outcome);
-        }
-        match self.entries.get(key) {
+        match self.pending.get(key).or_else(|| self.entries.get(key)) {
             Some(outcome) => CacheLookup::Hit(outcome),
             None => CacheLookup::Miss,
         }
@@ -727,23 +739,18 @@ impl CacheTable {
         self.pending
             .retain(|existing_key, _| !updated_paths.contains(existing_key.path.as_ref()));
         drop(updated_paths);
-        let mut fresh: BTreeMap<CacheKey, CachedOutcome> = BTreeMap::new();
-        for (key, outcome) in updates {
-            drop(fresh.insert(key, outcome));
-        }
-        let combined = self
+        let mut fresh: BTreeMap<CacheKey, CachedOutcome> = updates.into_iter().collect();
+        let mut excess = self
             .entries
             .len()
             .saturating_add(self.pending.len())
-            .saturating_add(fresh.len());
-        if combined > self.limits.entries {
-            let mut excess = combined.saturating_sub(self.limits.entries);
-            while excess > 0_usize && self.entries.pop_first().is_some() {
-                excess = excess.saturating_sub(1_usize);
-            }
-            while excess > 0_usize && self.pending.pop_first().is_some() {
-                excess = excess.saturating_sub(1_usize);
-            }
+            .saturating_add(fresh.len())
+            .saturating_sub(self.limits.entries);
+        while excess > 0_usize && self.entries.pop_first().is_some() {
+            excess = excess.saturating_sub(1_usize);
+        }
+        while excess > 0_usize && self.pending.pop_first().is_some() {
+            excess = excess.saturating_sub(1_usize);
         }
         self.pending.append(&mut fresh);
         if self.entries.len().saturating_add(self.pending.len()) > self.limits.entries {
@@ -760,16 +767,10 @@ impl CacheTable {
         }
         if let CacheFileTarget::File { dir, file } = &self.path {
             let lock = CacheLockGuard::acquire(dir, file)?;
-            let mut latest = match read_bounded(file, self.limits.file_bytes)? {
-                ReadOutcome::NotFound => BTreeMap::new(),
-                ReadOutcome::Bytes(raw) => {
-                    decode_table(&raw, fingerprint, self.domain, self.limits)?
-                }
-            };
+            let mut latest = load_entries_from_file(file, fingerprint, self.domain, self.limits)?;
             let pending = std::mem::take(&mut self.pending);
             merge_pending(&mut latest, pending, self.limits)?;
-            let encoded = encode_table(&latest, fingerprint, self.limits)?;
-            write_atomic(dir, file, &encoded)?;
+            write_table_atomic(dir, file, &latest, fingerprint, self.limits)?;
             self.entries = latest;
             drop(lock);
         }

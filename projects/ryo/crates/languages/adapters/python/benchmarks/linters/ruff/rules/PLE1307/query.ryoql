@@ -45,8 +45,8 @@ emit b suppress comments("PLE1307") from "python/ruff/noqa-directives";
 match b: "bin-op" {
     left: s: constant { contains t: token string where t.excludes = "^(?i)(?:b|rb|br)" },
     right: "if-exp" {
-        body: b1: list | dict | set | constant,
-        orelse: b2: list | dict | set | constant
+        first body: b1: list | dict | set | constant,
+        first orelse: b2: list | dict | set | constant
     }
 } where b.op = "percent"
   and count_matches(s.string_decoded, "%[#0 +\x2d]*(?:[0-9]+)?(?:\.[0-9]+)?[hlL]?[diouxXeEfFgGcrsa]") = 1
@@ -124,75 +124,70 @@ match b: "bin-op" {
 emit b suppress comments("PLE1307") from "python/ruff/noqa-directives";
 
 match b: "bin-op" {
-    left: s: constant { contains t: token string where t.excludes = "^(?i)(?:b|rb|br)" },
+    left: s: constant { contains t: token string where t.excludes = "^(?i)(?:b|rb|br)" and t.excludes = "\x5cx" },
     right: dict {
-        keys: k: constant { contains token string },
-        values: v: constant { contains token string }
+        first keys: k: constant { contains token string },
+        first values: v: constant { contains token string }
     }
 } where b.op = "percent"
   and k.field_index = 0
   and v.field_index = 0
-  and t.text excludes "\x5cx"
   and s.string_decoded matches "%\([^)]+\)[#0 +\x2d]*(?:[0-9]+)?(?:\.[0-9]+)?[hlL]?[doxXeEfFgG]"
   and count_matches(s.string_decoded, "%\([^)]+\)") = 1
   and s.string_decoded excludes "%\([^)]+\)[#0 +\x2d]*(?:[0-9]+)?(?:\.[0-9]+)?[hlL]?[doxXeEfFgG].*%\([^)]+\)[#0 +\x2d]*(?:[0-9]+)?(?:\.[0-9]+)?[hlL]?[sra]";
 emit b suppress comments("PLE1307") from "python/ruff/noqa-directives";
 
 match b: "bin-op" {
-    left: s: constant { contains t: token string where t.excludes = "^(?i)(?:b|rb|br)" },
+    left: s: constant { contains t: token string where t.excludes = "^(?i)(?:b|rb|br)" and t.excludes = "\x5cx" },
     right: dict {
         first keys: k: constant { contains token string },
-        values: v: constant { contains token string },
+        first values: v: constant { contains token string },
         keys: k2: constant { contains token string }
     }
 } where b.op = "percent"
   and k.field_index = 0
   and v.field_index = 0
   and k2.field_index = 1
-  and t.text excludes "\x5cx"
   and s.string_decoded matches "%\([^)]+\)[#0 +\x2d]*(?:[0-9]+)?(?:\.[0-9]+)?[hlL]?[doxXeEfFgG]"
   and count_matches(s.string_decoded, "%\([^)]+\)") = 2
   and s.string_decoded excludes "%\([^)]+\)[#0 +\x2d]*(?:[0-9]+)?(?:\.[0-9]+)?[hlL]?[doxXeEfFgG].*%\([^)]+\)[#0 +\x2d]*(?:[0-9]+)?(?:\.[0-9]+)?[hlL]?[sra]";
 emit b suppress comments("PLE1307") from "python/ruff/noqa-directives";
 
 match b: "bin-op" {
-    left: s: constant { contains t: token string where t.excludes = "^(?i)(?:b|rb|br)" },
+    left: s: constant { contains t: token string where t.excludes = "^(?i)(?:b|rb|br)" and t.excludes = "\x5cx" },
     right: dict {
-        keys: k: constant { contains token string },
-        values: v: list | dict | set | tuple
+        first keys: k: constant { contains token string },
+        first values: v: list | dict | set | tuple
     }
 } where b.op = "percent"
   and k.field_index = 0
   and v.field_index = 0
-  and t.text excludes "\x5cx"
   and s.string_decoded matches "%\([^)]+\)[#0 +\x2d]*(?:[0-9]+)?(?:\.[0-9]+)?[hlL]?[doxXeEfFgG]"
   and count_matches(s.string_decoded, "%\([^)]+\)") = 1;
 emit b suppress comments("PLE1307") from "python/ruff/noqa-directives";
 
 match b: "bin-op" {
-    left: s: constant { contains t: token string where t.excludes = "^(?i)(?:b|rb|br)" },
+    left: s: constant { contains t: token string where t.excludes = "^(?i)(?:b|rb|br)" and t.excludes = "\x5cx" },
     right: dict {
-        keys: k: constant { contains token string },
-        values: v: constant
+        first keys: k: constant { contains token string },
+        first values: v: constant
     }
 } where b.op = "percent"
   and k.field_index = 0
   and v.field_index = 0
   and v.numeric_float = 1
-  and t.text excludes "\x5cx"
   and s.string_decoded matches "%\([^)]+\)[#0 +\x2d]*(?:[0-9]+)?(?:\.[0-9]+)?[hlL]?[oxX]"
   and count_matches(s.string_decoded, "%\([^)]+\)") = 1;
 emit b suppress comments("PLE1307") from "python/ruff/noqa-directives";
 
 match b: "bin-op" {
-    left: s: constant { contains t: token string where t.excludes = "^(?i)(?:b|rb|br)" },
+    left: s: constant { contains t: token string where t.excludes = "^(?i)(?:b|rb|br)" and t.excludes = "\x5cx" },
     right: dict {
-        keys: k: constant { contains token string },
-        values: v: constant { contains token string }
+        first keys: k: constant { contains token string },
+        first values: v: constant { contains token string }
     }
 } where b.op = "percent"
   and k.field_index = 0
   and v.field_index = 0
-  and t.text excludes "\x5cx"
   and s.string_decoded matches "%\([^)]+\)[#0 +\x2d]*(?:[0-9]+)?(?:\.[0-9]+)?[hlL]?[sra].*%\([^)]+\)[#0 +\x2d]*(?:[0-9]+)?(?:\.[0-9]+)?[hlL]?[doxXeEfFgG]";
 emit b suppress comments("PLE1307") from "python/ruff/noqa-directives";

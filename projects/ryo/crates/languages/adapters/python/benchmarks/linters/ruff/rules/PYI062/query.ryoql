@@ -1,5 +1,5 @@
 match root: subscript {
-    value: rv: name | attribute,
+    first value: rv: name | attribute,
     slice: tuple {
         elts: m1: except subscript,
         elts: m2: except subscript
@@ -10,11 +10,11 @@ match root: subscript {
 emit m2 suppress comments("PYI062") from "python/ruff/noqa-directives";
 
 match root: subscript {
-    value: rv: name | attribute,
+    first value: rv: name | attribute,
     slice: tuple {
         elts: m1: except subscript,
         elts: inner: subscript {
-            value: iv: name | attribute,
+            first value: iv: name | attribute,
             slice: m2: except subscript | tuple
         }
     }
@@ -25,11 +25,11 @@ match root: subscript {
 emit m2 suppress comments("PYI062") from "python/ruff/noqa-directives";
 
 match root: subscript {
-    value: rv: name | attribute,
+    first value: rv: name | attribute,
     slice: tuple {
         elts: m1: except subscript,
         elts: inner: subscript {
-            value: iv: name | attribute,
+            first value: iv: name | attribute,
             slice: tuple { elts: m2: except subscript }
         }
     }
@@ -40,10 +40,10 @@ match root: subscript {
 emit m2 suppress comments("PYI062") from "python/ruff/noqa-directives";
 
 match root: subscript {
-    value: rv: name | attribute,
+    first value: rv: name | attribute,
     slice: tuple {
         elts: inner: subscript {
-            value: iv: name | attribute,
+            first value: iv: name | attribute,
             slice: m1: except subscript | tuple
         },
         elts: m2: except subscript
@@ -55,10 +55,10 @@ match root: subscript {
 emit m2 suppress comments("PYI062") from "python/ruff/noqa-directives";
 
 match root: subscript {
-    value: rv: name | attribute,
+    first value: rv: name | attribute,
     slice: tuple {
         elts: inner: subscript {
-            value: iv: name | attribute,
+            first value: iv: name | attribute,
             slice: tuple { elts: m1: except subscript }
         },
         elts: m2: except subscript
@@ -70,14 +70,14 @@ match root: subscript {
 emit m2 suppress comments("PYI062") from "python/ruff/noqa-directives";
 
 match root: subscript {
-    value: rv: name | attribute,
+    first value: rv: name | attribute,
     slice: tuple {
         elts: i1: subscript {
-            value: iv1: name | attribute,
+            first value: iv1: name | attribute,
             slice: m1: except subscript | tuple
         },
         elts: i2: subscript {
-            value: iv2: name | attribute,
+            first value: iv2: name | attribute,
             slice: m2: except subscript | tuple
         }
     }
@@ -89,14 +89,14 @@ match root: subscript {
 emit m2 suppress comments("PYI062") from "python/ruff/noqa-directives";
 
 match root: subscript {
-    value: rv: name | attribute,
+    first value: rv: name | attribute,
     slice: tuple {
         elts: i1: subscript {
-            value: iv1: name | attribute,
+            first value: iv1: name | attribute,
             slice: tuple { elts: m1: except subscript }
         },
         elts: i2: subscript {
-            value: iv2: name | attribute,
+            first value: iv2: name | attribute,
             slice: tuple { elts: m2: except subscript }
         }
     }
@@ -108,14 +108,14 @@ match root: subscript {
 emit m2 suppress comments("PYI062") from "python/ruff/noqa-directives";
 
 match root: subscript {
-    value: rv: name | attribute,
+    first value: rv: name | attribute,
     slice: tuple {
         elts: i1: subscript {
-            value: iv1: name | attribute,
+            first value: iv1: name | attribute,
             slice: m1: except subscript | tuple
         },
         elts: i2: subscript {
-            value: iv2: name | attribute,
+            first value: iv2: name | attribute,
             slice: tuple { elts: m2: except subscript }
         }
     }
@@ -127,14 +127,14 @@ match root: subscript {
 emit m2 suppress comments("PYI062") from "python/ruff/noqa-directives";
 
 match root: subscript {
-    value: rv: name | attribute,
+    first value: rv: name | attribute,
     slice: tuple {
         elts: i1: subscript {
-            value: iv1: name | attribute,
+            first value: iv1: name | attribute,
             slice: tuple { elts: m1: except subscript }
         },
         elts: i2: subscript {
-            value: iv2: name | attribute,
+            first value: iv2: name | attribute,
             slice: m2: except subscript | tuple
         }
     }
@@ -146,9 +146,9 @@ match root: subscript {
 emit m2 suppress comments("PYI062") from "python/ruff/noqa-directives";
 
 match root: subscript {
-    value: rv: name | attribute,
+    first value: rv: name | attribute,
     slice: mid: subscript {
-        value: mv: name | attribute,
+        first value: mv: name | attribute,
         contains outside(call | list | dict | set) m2: except subscript | tuple,
         exists contains outside(call | list | dict | set) m1: except subscript | tuple where m1.start < m2.start and m1.expression_key = m2.expression_key
     }
@@ -157,11 +157,11 @@ match root: subscript {
 emit m2 suppress comments("PYI062") from "python/ruff/noqa-directives";
 
 match root: subscript {
-    value: rv: name | attribute,
+    first value: rv: name | attribute,
     slice: tuple {
         elts: m1: except subscript,
         elts: mid: subscript {
-            value: mv: name | attribute,
+            first value: mv: name | attribute,
             contains m2: except subscript | tuple
         }
     }
@@ -172,10 +172,10 @@ match root: subscript {
 emit m2 suppress comments("PYI062") from "python/ruff/noqa-directives";
 
 match root: subscript {
-    value: rv: name | attribute,
+    first value: rv: name | attribute,
     slice: tuple {
         elts: mid: subscript {
-            value: mv: name | attribute,
+            first value: mv: name | attribute,
             contains m1: except subscript | tuple
         },
         elts: m2: except subscript
@@ -187,14 +187,14 @@ match root: subscript {
 emit m2 suppress comments("PYI062") from "python/ruff/noqa-directives";
 
 match root: subscript {
-    value: rv: name | attribute,
+    first value: rv: name | attribute,
     slice: tuple {
         elts: mid1: subscript {
-            value: mv1: name | attribute,
+            first value: mv1: name | attribute,
             contains m1: except subscript | tuple
         },
         elts: mid2: subscript {
-            value: mv2: name | attribute,
+            first value: mv2: name | attribute,
             contains m2: except subscript | tuple
         }
     }
@@ -206,13 +206,13 @@ match root: subscript {
 emit m2 suppress comments("PYI062") from "python/ruff/noqa-directives";
 
 match subscript {
-    value: m: _,
-    ancestor subscript { value: rv: name | attribute where rv.qualified_name in ["typing.Literal", "typing_extensions.Literal"] }
+    first value: m: _,
+    ancestor subscript { first value: rv: name | attribute where rv.qualified_name in ["typing.Literal", "typing_extensions.Literal"] }
 };
 exclude m;
 
 match attribute {
-    value: m: _,
-    ancestor subscript { value: rv: name | attribute where rv.qualified_name in ["typing.Literal", "typing_extensions.Literal"] }
+    first value: m: _,
+    ancestor subscript { first value: rv: name | attribute where rv.qualified_name in ["typing.Literal", "typing_extensions.Literal"] }
 };
 exclude m;

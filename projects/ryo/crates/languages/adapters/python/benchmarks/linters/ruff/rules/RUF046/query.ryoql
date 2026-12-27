@@ -134,7 +134,7 @@ match c: call {
     not exists contains outside(call) starred,
     not exists contains outside(call) keyword,
     contains outside(call) v: "named-expr" {
-        value: init: constant,
+        first value: init: constant,
         not exists before except keyword,
         parent element "call-arguments"
     }
@@ -146,8 +146,8 @@ match c: call {
     not exists contains outside(call) starred,
     not exists contains outside(call) keyword,
     contains outside(call) v: "if-exp" {
-        body: b1: constant,
-        orelse: b2: constant,
+        first body: b1: constant,
+        first orelse: b2: constant,
         not exists before except keyword,
         parent element "call-arguments"
     }
@@ -182,7 +182,7 @@ match c: call {
             first has ra: name {
                 declaration t: name {
                     parent assign {
-                        value: init: constant where init.numeric_float = 0 and init.text not in ["True", "False"]
+                        first value: init: constant where init.numeric_float = 0 and init.text not in ["True", "False"]
                     }
                 }
             },
@@ -206,7 +206,7 @@ match c: call {
         parent element "call-arguments",
         declaration t: name {
             parent assign {
-                value: init: constant where init.numeric_float = 0 and init.text not in ["True", "False"]
+                first value: init: constant where init.numeric_float = 0 and init.text not in ["True", "False"]
             }
         }
     }

@@ -126,7 +126,7 @@ fn build_sibling_op(edge: &CompiledEdge, spec: EdgeEmitSpec, anc: AncScope) -> V
     }))
 }
 
-/// Builds a `VmOp::DescendantAxis` instruction with needle, bound, and flat-token flags.
+/// Builds a `VmOp::DescendantAxis` instruction with needle, bound, key, and flat-token flags.
 fn build_descendant_op(
     builder: &mut VmBuilder,
     edge: &CompiledEdge,
@@ -134,7 +134,24 @@ fn build_descendant_op(
 ) -> Result<VmOp, DirectCompileError> {
     let target = &edge.target;
     let stops = edge_stops(&edge.through);
-    let needles_idx = if target.required_needles.is_empty() {
+    let key_mode = if matches!(edge.key, EdgeKey::Unkeyed) {
+        crate::direct_match::concepts::vm_ir::schema::SibKeyMode::Unkeyed
+    } else {
+        let origin = resolve_key_origin(edge.key, target);
+        let cache_scope = if origin == KeyOrigin::Root
+            || vm_analysis::edge_target_is_cacheable(target) == Flag::Raised
+        {
+            AncScope::Track
+        } else {
+            AncScope::None
+        };
+        classify::resolve_sib_key(edge.key, origin, cache_scope)
+    };
+    let is_keyed = !matches!(
+        key_mode,
+        crate::direct_match::concepts::vm_ir::schema::SibKeyMode::Unkeyed
+    );
+    let needles_idx = if is_keyed || target.required_needles.is_empty() {
         NeedleSlot::Absent
     } else {
         let idx = u16::try_from(builder.needles.len())
@@ -145,7 +162,7 @@ fn build_descendant_op(
             .push(target.required_needles.iter().cloned().collect());
         NeedleSlot::At(idx)
     };
-    let dyn_needle_slot = if matches!(edge.seal, Seal::Absent | Seal::Count(Count(0))) {
+    let dyn_needle_slot = if is_keyed || matches!(edge.seal, Seal::Absent | Seal::Count(Count(0))) {
         SlotTarget::Absent
     } else {
         vm_analysis::find_dyn_text_needle(target)
@@ -185,17 +202,20 @@ fn build_descendant_op(
         src: spec.src.0,
         dst: spec.dst.0,
         sub_len: 0,
+        edge_id: edge.id,
         element: target.element,
         kinds: spec.kinds,
         tok_scope: spec.tok_scope,
         stops,
         skip_mask: Box::new(edge.skip_descend_mask),
+        key_mode,
         needles_idx,
         dyn_needle_slot,
         min_bound,
         max_bound,
         flat_tokens,
         exec: spec.exec,
+        anc: spec.push_anc,
     })))
 }
 

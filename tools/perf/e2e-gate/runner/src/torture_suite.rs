@@ -1449,11 +1449,11 @@ pub(crate) fn run_torture_suite(args: &[String]) -> Result<(), String> {
 fn generate_mixed_parallel_python_corpus(dir: &Path, scale: f64) -> Result<Vec<String>, String> {
     fs::create_dir_all(dir).map_err(|err| format!("failed to create {}: {err}", dir.display()))?;
     let mut files = Vec::with_capacity(64);
-    let large_blocks = scaled(500, scale).max(20);
-    let small_blocks = scaled(12, scale).max(2);
+    let large_blocks = scaled(900, scale).max(20);
+    let small_blocks = scaled(22, scale).max(2);
 
     let make_py_module = |seed: usize, blocks: usize| -> String {
-        let mut s = String::with_capacity(blocks * 420);
+        let mut s = String::with_capacity(blocks * 256);
         let _ = writeln!(&mut s, "import os as unused_mod_{seed}");
         for b in 0..blocks {
             let _ = writeln!(

@@ -1,31 +1,25 @@
 //! Lazy regular-expression carrier detection, shadowed-`RegExp` protection, and pattern parsing.
 
-use super::super::constants::{
-    EMPTY, EMPTY_PATTERN, GLOBAL, GLOBAL_THIS, HEX_ESCAPE, REGEX_DELIMITER, REGEXP_CONSTRUCTOR,
-    UNICODE_ESCAPE, WINDOW,
-};
+use super::super::constants::{HEX_ESCAPE, UNICODE_ESCAPE};
 use super::super::schemas;
 use super::super::types::{
-    CachedItem, CachedPattern, OwnedFlags, OxcFactMiss, OxcPatternBody, OxcPatternCarrier,
-    OxcPatternInput, ResolveCtx, SourceText,
+    CachedItem, CachedPattern, OwnedFlags, OxcPatternBody, OxcPatternCarrier, OxcPatternInput,
+    SourceText,
 };
-use super::{semantics, semantics_locate};
 use oxc_allocator::Allocator;
-use oxc_ast::AstKind;
-use oxc_ast::ast::{Argument, Expression};
 use oxc_regular_expression::ast::{
     Alternative, Character, CharacterClassContents, CharacterKind, ClassString, Disjunction,
     LookAroundAssertionKind as Assertion, Pattern, Term,
 };
 use oxc_regular_expression::visit::RegExpAstKind;
-use oxc_regular_expression::{ConstructorParser, LiteralParser, Options};
-use oxc_span::{GetSpan as _, Span};
+use oxc_regular_expression::{ConstructorParser, LiteralParser};
+use oxc_span::Span;
 use rustc_hash::FxHashMap;
+use ryo_language::SyntaxProperty;
 use ryo_language::walk::concepts::syntax_stream::schema::{
     CharacterEscape, PatternClass, PatternReference, PatternSequence, PatternStatus, SyntaxItem,
     SyntaxItemKey, SyntaxValue,
 };
-use ryo_language::{Flag, SyntaxProperty};
 use unicode_properties::{GeneralCategoryGroup, UnicodeGeneralCategory as _};
 
 /// Explicit stack frame for iterative preorder regular-expression AST collection.
@@ -179,112 +173,6 @@ fn collect_pattern_nodes<'a>(pattern: &'a Pattern<'a>, out: &mut Vec<RegExpAstKi
             }
         }
     }
-}
-
-/// Extract regex literal body/flags without allocations.
-pub(in super::super) fn literal_pattern_input(
-    source: SourceText<'_>,
-    span: Span,
-) -> Result<OxcPatternInput<'_>, OxcFactMiss> {
-    let (body, flags) = span
-        .source_text(source.0)
-        .strip_prefix(REGEX_DELIMITER)
-        .ok_or(OxcFactMiss::Pattern)?
-        .rsplit_once(REGEX_DELIMITER)
-        .ok_or(OxcFactMiss::Pattern)?;
-    let Ok(size) = u32::try_from(flags.len()) else {
-        return Err(OxcFactMiss::Pattern);
-    };
-    Ok(OxcPatternInput {
-        body: SourceText(body),
-        flags: SourceText(flags),
-        carrier: OxcPatternCarrier::Literal,
-        body_kind: OxcPatternBody::Static,
-        options: Options {
-            pattern_span_offset: span.start + 1,
-            flags_span_offset: span.end - size,
-        },
-    })
-}
-
-/// Extract `RegExp(...)` constructor carrier while respecting lexical shadowing of both `RegExp`
-/// and global receiver objects (`globalThis`, `global`, `window`).
-pub(in super::super) fn constructor_pattern_input<'a>(
-    ctx: ResolveCtx<'_, 'a>,
-    source: SourceText<'a>,
-    kind: AstKind<'a>,
-    cache: &mut semantics_locate::LocateCache<'a>,
-) -> Result<OxcPatternInput<'a>, OxcFactMiss> {
-    if let AstKind::RegExpLiteral(lit) = kind {
-        return literal_pattern_input(source, lit.span);
-    }
-    let (callee, args) = if let AstKind::CallExpression(call) = kind {
-        (&call.callee, &call.arguments)
-    } else if let AstKind::NewExpression(call) = kind {
-        (&call.callee, &call.arguments)
-    } else {
-        return Err(OxcFactMiss::Pattern);
-    };
-    let is_regexp = if let Expression::Identifier(ident) = callee {
-        ident.name == REGEXP_CONSTRUCTOR
-    } else {
-        callee.as_member_expression().is_some_and(|member| {
-            member.static_property_name() == Some(REGEXP_CONSTRUCTOR)
-                && matches!(
-                    member.object(),
-                    Expression::Identifier(ident)
-                        if matches!(ident.name.as_str(), GLOBAL_THIS | GLOBAL | WINDOW)
-                            && semantics::is_unbound_ident(ctx.scopes, ident) == Flag::Raised
-                )
-        })
-    };
-    if !is_regexp {
-        return Err(OxcFactMiss::Pattern);
-    }
-    let mut resolve = |arg: &'a Argument<'a>| {
-        let expr = arg
-            .as_expression()
-            .ok_or(OxcFactMiss::Pattern)?
-            .without_parentheses();
-        semantics_locate::resolve_target_from_scoping(ctx, AstKind::from_expression(expr), cache)
-            .map(|resolved| resolved.target)
-    };
-    let first_resolved = args.first().map(&mut resolve);
-    let body = match first_resolved {
-        Some(Ok(dest)) if semantics::decoded_string(dest).is_ok() => Some(dest),
-        Some(Ok(_) | Err(_)) | None => None,
-    };
-    let is_regex_arg = matches!(first_resolved, Some(Ok(AstKind::RegExpLiteral(_))));
-    let flags = match args.get(1) {
-        Some(arg) => Some(resolve(arg)?),
-        None => None,
-    };
-    let body_kind = if body.is_some() || args.is_empty() {
-        OxcPatternBody::Static
-    } else {
-        OxcPatternBody::Dynamic
-    };
-    if body_kind == OxcPatternBody::Dynamic && flags.is_none() && !is_regex_arg {
-        return Err(OxcFactMiss::Pattern);
-    }
-    Ok(OxcPatternInput {
-        body: SourceText(body.map_or(EMPTY_PATTERN, |dest| dest.span().source_text(source.0))),
-        flags: match flags {
-            Some(dest) => semantics::decoded_string(dest)?,
-            None => SourceText(EMPTY),
-        },
-        carrier: match flags {
-            Some(dest) => {
-                OxcPatternCarrier::WithFlags(SourceText(dest.span().source_text(source.0)))
-            }
-            None => OxcPatternCarrier::Constructor,
-        },
-        body_kind,
-        options: Options {
-            pattern_span_offset: body.map_or(0, |dest| dest.span().start),
-            flags_span_offset: flags.map_or(0, |dest| dest.span().start),
-        },
-    })
 }
 
 /// Collected regex pattern AST items before freezing into `CachedPattern`.

@@ -7,14 +7,14 @@ pub(crate) use self::walk::TsPreorderWalkService;
 use super::passes::{bindings, facts, qualified, tokens};
 use super::schemas;
 use super::types::{
-    FactMiss, GrammarTables, HsBindings, HsNode, QualifiedText, ScopeAction, SourceText, SpanKey,
-    TsParseView, TsTreeInput, TsTreeStorage,
+    FactMiss, GrammarTables, HsBindings, HsNode, QualifiedText, RootNodeId, ScopeAction,
+    SourceText, SpanKey, TsParseView, TsTreeInput, TsTreeStorage,
 };
 use crate::domain::labels::types::Field;
 use crate::domain::node::interface::NodeServicePort;
 use crate::outbound::syntax_tree::interface::SyntaxTreeOutboundPort;
 use crate::settings::{HaskellEdition, Settings};
-use core::cell::OnceCell;
+use core::cell::{OnceCell, RefCell, RefMut};
 use core::marker::PhantomData;
 use rustc_hash::{FxBuildHasher, FxHashMap};
 use ryo_language::connection::errors::WalkError;
@@ -42,7 +42,7 @@ use ryo_language::{
     ByteSpan, FieldCode, Flag, Instruments, KindBits, NameText, Offset, PointName, SyntaxProperty,
 };
 use std::sync::Arc;
-use tree_sitter::{Language, Tree};
+use tree_sitter::{Language, Tree, TreeCursor};
 
 /// Exclusive measurement points owned by `ts_tree`.
 enum TreePoint {
@@ -245,6 +245,8 @@ where
 {
     /// Borrowed `tree-sitter` syntax tree.
     tree: &'ast Tree,
+    /// O(1) root node id for span clamping without `TsNode::parent()` walks.
+    root_id: RootNodeId,
     /// Validated UTF-8 source text.
     source: SourceText<'ast>,
     /// Source byte length for root span.
@@ -257,6 +259,8 @@ where
     instruments: &'ast I,
     /// Shared lexical scope service factory closure.
     scope_factory: &'ast F,
+    /// Lazily initialized reusable per-file `TreeCursor` avoiding per-call C-heap allocations.
+    cursor: OnceCell<RefCell<TreeCursor<'ast>>>,
     /// Lazy exact bitset of lexical token kinds present in `tree`.
     token_kinds: OnceCell<KindMask>,
     /// Lazily materialized comments, haddock, and pragmas in byte order.
@@ -274,12 +278,14 @@ where
     fn from(input: TsTreeInput<'ast, I, G, F, S>) -> Self {
         Self {
             tree: input.tree,
+            root_id: RootNodeId(input.tree.root_node().id()),
             source: input.source,
             source_len: input.source_len,
             tables: input.tables,
             nodes: input.nodes,
             instruments: input.instruments,
             scope_factory: input.scope_factory,
+            cursor: OnceCell::new(),
             token_kinds: OnceCell::new(),
             comments: OnceCell::new(),
             qualified: OnceCell::new(),
@@ -294,6 +300,20 @@ where
     F: Fn(I, ByteSpan) -> S,
     S: LexicalScopeServicePort,
 {
+    /// Borrow the lazily initialized reusable per-file `TreeCursor`.
+    #[inline]
+    fn borrow_cursor(&self) -> RefMut<'_, TreeCursor<'ast>> {
+        self.cursor
+            .get_or_init(|| RefCell::new(self.tree.root_node().walk()))
+            .borrow_mut()
+    }
+
+    /// Borrow precomputed grammar lookup tables for sibling-aware preorder walking.
+    #[inline]
+    pub(super) const fn tables(&self) -> &'ast GrammarTables {
+        self.tables
+    }
+
     /// Lazily build or borrow the import-aware qualified name lookup table.
     fn ensure_qualified(&self) -> &FxHashMap<SpanKey, QualifiedText> {
         self.qualified.get_or_init(|| {
@@ -307,7 +327,8 @@ where
     fn ensure_bindings(&self) -> &HsBindings<'ast, S> {
         self.bindings.get_or_init(|| {
             self.instruments.measure(TreePoint::Bindings.into(), || {
-                let root_span = schemas::node_span(self.tree.root_node(), self.source_len);
+                let root_span =
+                    schemas::node_span(self.tree.root_node(), self.root_id, self.source_len);
                 let mut scope = (self.scope_factory)(self.instruments.clone(), root_span);
                 let actions = bindings::collect_binding_actions(
                     self.tree,
@@ -403,6 +424,7 @@ where
         HsNode {
             raw: self.tree.root_node(),
             field_code: root_field,
+            edges: SiblingEdges::Neither,
         }
     }
 
@@ -411,7 +433,7 @@ where
             kind: schemas::kind_bits(self.tables, node.raw.kind_id()),
             field: node.field_code,
             tag: schemas::operator_tag(node.raw, self.tables),
-            span: schemas::node_span(node.raw, self.source_len),
+            span: schemas::node_span(node.raw, self.root_id, self.source_len),
         }
     }
 
@@ -419,31 +441,9 @@ where
         schemas::is_leaf(self.tables, node.raw.kind_id())
     }
 
+    #[inline]
     fn sibling_edges(&self, node: Self::Node) -> SiblingEdges {
-        let mut prev_cursor = node.raw.prev_named_sibling();
-        let mut has_prev = Flag::Lowered;
-        while let Some(sib) = prev_cursor {
-            if schemas::is_ast(self.tables, sib.kind_id()) == Flag::Raised {
-                has_prev = Flag::Raised;
-                break;
-            }
-            prev_cursor = sib.prev_named_sibling();
-        }
-        let mut next_cursor = node.raw.next_named_sibling();
-        let mut has_next = Flag::Lowered;
-        while let Some(sib) = next_cursor {
-            if schemas::is_ast(self.tables, sib.kind_id()) == Flag::Raised {
-                has_next = Flag::Raised;
-                break;
-            }
-            next_cursor = sib.next_named_sibling();
-        }
-        match (has_prev, has_next) {
-            (Flag::Lowered, Flag::Lowered) => SiblingEdges::Neither,
-            (Flag::Lowered, Flag::Raised) => SiblingEdges::NoPrev,
-            (Flag::Raised, Flag::Lowered) => SiblingEdges::NoNext,
-            (Flag::Raised, Flag::Raised) => SiblingEdges::Both,
-        }
+        node.edges
     }
 
     fn operator(&self, node: Self::Node) -> NodeOperator {
@@ -451,27 +451,8 @@ where
     }
 
     fn children(&self, node: Self::Node, out: &mut Vec<Self::Node>) {
-        if schemas::is_leaf(self.tables, node.raw.kind_id()) == Flag::Raised {
-            return;
-        }
-        let mut cursor = node.raw.walk();
-        if cursor.goto_first_child() {
-            loop {
-                let child = cursor.node();
-                if schemas::is_ast(self.tables, child.kind_id()) == Flag::Raised {
-                    let field_code = cursor.field_id().map_or(FieldCode::NO_FIELD, |raw_id| {
-                        schemas::field_code(self.tables, raw_id.get())
-                    });
-                    out.push(HsNode {
-                        raw: child,
-                        field_code,
-                    });
-                }
-                if !cursor.goto_next_sibling() {
-                    break;
-                }
-            }
-        }
+        let mut cursor = self.borrow_cursor();
+        schemas::push_ast_children(node, self.tables, &mut cursor, out);
     }
 
     fn field_children(&self, node: Self::Node, field: FieldCode, out: &mut Vec<Self::Node>) {
@@ -482,7 +463,8 @@ where
         if target_ts_id == 0_u16 {
             return;
         }
-        let mut cursor = node.raw.walk();
+        let mut cursor = self.borrow_cursor();
+        cursor.reset(node.raw);
         if cursor.goto_first_child() {
             loop {
                 let child = cursor.node();
@@ -494,6 +476,7 @@ where
                     out.push(HsNode {
                         raw: child,
                         field_code: field,
+                        edges: SiblingEdges::Both,
                     });
                 }
                 if !cursor.goto_next_sibling() {
@@ -512,7 +495,8 @@ where
             return FieldChild::Absent;
         }
         let mut found = FieldChild::Absent;
-        let mut cursor = node.raw.walk();
+        let mut cursor = self.borrow_cursor();
+        cursor.reset(node.raw);
         if cursor.goto_first_child() {
             loop {
                 let child = cursor.node();
@@ -524,6 +508,7 @@ where
                     let hs_child = HsNode {
                         raw: child,
                         field_code: field,
+                        edges: SiblingEdges::Both,
                     };
                     match found {
                         FieldChild::Absent => found = FieldChild::Single(hs_child),
@@ -578,7 +563,7 @@ where
             ) {
                 return Ok(FactBytesMatch::Absent);
             }
-            let span = schemas::node_span(node.raw, self.source_len);
+            let span = schemas::node_span(node.raw, self.root_id, self.source_len);
             return Ok(self
                 .ensure_qualified()
                 .get(&SpanKey::from(span))
@@ -594,7 +579,7 @@ where
     }
 
     fn fact(&self, node: Self::Node, property: SyntaxProperty) -> Result<SyntaxValue, WalkError> {
-        let span = schemas::node_span(node.raw, self.source_len);
+        let span = schemas::node_span(node.raw, self.root_id, self.source_len);
         if property == SyntaxProperty::QualifiedName {
             if !matches!(
                 node.raw.kind(),
@@ -636,7 +621,7 @@ where
         if facts::is_supported_property(property) == Flag::Lowered {
             return Err(WalkError::Unsupported);
         }
-        if schemas::node_span(owner.raw, self.source_len) == token.span {
+        if schemas::node_span(owner.raw, self.root_id, self.source_len) == token.span {
             return self.fact(owner, property);
         }
         Ok(SyntaxValue::Absent)
@@ -648,8 +633,9 @@ where
         }
     }
 
+    #[inline]
     fn node_kind(&self, node: Self::Node) -> KindBits {
-        self.node(node).kind
+        schemas::kind_bits(self.tables, node.raw.kind_id())
     }
 
     fn span_tokens(
@@ -700,7 +686,7 @@ where
     fn semantic_edge(&self, node: Self::Node, edge: SemanticEdge) -> NodeLookup<Self::Node> {
         let table = self.ensure_bindings();
         let AnchorSpan::Found(target_span) = table.scope.semantic_anchor(SemanticAnchorQuery {
-            span: schemas::node_span(node.raw, self.source_len),
+            span: schemas::node_span(node.raw, self.root_id, self.source_len),
             edge,
         }) else {
             return NodeLookup::Absent;

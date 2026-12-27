@@ -10,7 +10,7 @@ use crate::direct_match::schema::internal::{
 };
 use crate::direct_match::schema::{CompiledClause, RuleOrdinal};
 use regex_syntax::hir::ClassUnicode;
-use rustc_hash::FxHashMap;
+use rustc_hash::{FxHashMap, FxHashSet};
 use ryo_language::walk::concepts::syntax_tree::schema::KindMask;
 use ryo_language::{Count, FieldCode, Flag, KindBits, SyntaxProperty};
 use ryo_plan::pattern_plan::types::Comparison;
@@ -257,6 +257,8 @@ pub(super) struct ShapeCtx<'a> {
     pub(super) has_window: Flag,
     /// Whether the clause requires ancestor-chain capture for ancestor counts.
     pub(super) needs_anc_capture: Flag,
+    /// Key-only `EdgeKey::Equal.sibling` slots not referenced outside their own key edge.
+    pub(super) key_only_slots: FxHashSet<Count>,
 }
 
 /// Key identifying a pushable comparison between a root fact and a span bound.

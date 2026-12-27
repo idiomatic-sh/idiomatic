@@ -51,18 +51,20 @@ match r: name {
   ];
 emit r suppress comments("F823") from "python/ruff/noqa-directives";
 
-match fn: "function-def" | "async-function-def" | lambda {
-    contains outside("function-def" | "async-function-def" | "class-def" | lambda) r: name,
-    body: delete {
-        targets: dn: name
+match r: name {
+    nearest outside("class-def") fn: "function-def" | "async-function-def" | lambda {
+        body: delete {
+            targets: dn: name
+        }
     }
 } where r.static_name = dn.static_name;
 exclude r;
 
-match fn: "function-def" | "async-function-def" | lambda {
-    contains outside("function-def" | "async-function-def" | "class-def" | lambda) r: name,
-    body: assign { targets: w1: name },
-    body: assign { targets: w2: name }
+match r: name {
+    nearest outside("class-def") fn: "function-def" | "async-function-def" | lambda {
+        body: assign { targets: w1: name },
+        body: assign { targets: w2: name }
+    }
 } where r.binding_id = w1.binding_id
   and w1.binding_id = w2.binding_id
   and w1.start < w2.start;

@@ -1,48 +1,42 @@
-match sc: module | "class-def" {
-    body: guard: if {
-        test: tc: name | attribute
-    },
-    contains outside("function-def" | "async-function-def" | lambda) stmt: "ann-assign" {
-        annotation: ann: name | attribute,
-        value: _ { contains r: name }
+match stmt: "ann-assign" {
+    annotation: ann: name | attribute where ann.qualified_name in ["typing.TypeAlias", "typing_extensions.TypeAlias"],
+    first value: _ { contains r: name },
+    nearest outside("function-def" | "async-function-def" | lambda) sc: module | "class-def" {
+        body: guard: if {
+            test: tc: name | attribute where tc.qualified_name in ["typing.TYPE_CHECKING", "typing_extensions.TYPE_CHECKING"]
+        }
     }
 } where sc.file excludes "\.pyi$"
-  and tc.qualified_name in ["typing.TYPE_CHECKING", "typing_extensions.TYPE_CHECKING"]
-  and ann.qualified_name in ["typing.TypeAlias", "typing_extensions.TypeAlias"]
   and ((stmt.start < guard.start) or (stmt.start >= guard.end))
   and r.binding_id >= guard.start and r.binding_id < guard.end
   and r.static_name not in ["int", "str", "float", "bool", "bytes", "list", "dict", "set", "tuple", "frozenset", "object", "type", "complex", "range", "slice", "bytearray", "memoryview"];
 emit r suppress comments("TC007") from "python/ruff/noqa-directives";
 
-match sc: module | "class-def" {
-    body: guard: if {
-        test: tc: name | attribute
-    },
-    contains outside("function-def" | "async-function-def" | lambda) stmt: "ann-assign" {
-        annotation: ann: name | attribute,
-        value: r: name
+match stmt: "ann-assign" {
+    annotation: ann: name | attribute where ann.qualified_name in ["typing.TypeAlias", "typing_extensions.TypeAlias"],
+    first value: r: name,
+    nearest outside("function-def" | "async-function-def" | lambda) sc: module | "class-def" {
+        body: guard: if {
+            test: tc: name | attribute where tc.qualified_name in ["typing.TYPE_CHECKING", "typing_extensions.TYPE_CHECKING"]
+        }
     }
 } where sc.file excludes "\.pyi$"
-  and tc.qualified_name in ["typing.TYPE_CHECKING", "typing_extensions.TYPE_CHECKING"]
-  and ann.qualified_name in ["typing.TypeAlias", "typing_extensions.TypeAlias"]
   and ((stmt.start < guard.start) or (stmt.start >= guard.end))
   and r.binding_id >= guard.start and r.binding_id < guard.end
   and r.static_name not in ["int", "str", "float", "bool", "bytes", "list", "dict", "set", "tuple", "frozenset", "object", "type", "complex", "range", "slice", "bytearray", "memoryview"];
 emit r suppress comments("TC007") from "python/ruff/noqa-directives";
 
-match sc: module | "class-def" {
-    body: del_stmt: delete { targets: dn: name },
-    body: guard: if {
-        test: tc: name | attribute,
-        contains gb: alias | "class-def" | "function-def" | name
-    },
-    contains outside("function-def" | "async-function-def" | lambda) stmt: "ann-assign" {
-        annotation: ann: name | attribute,
-        value: r: name
+match stmt: "ann-assign" {
+    annotation: ann: name | attribute where ann.qualified_name in ["typing.TypeAlias", "typing_extensions.TypeAlias"],
+    first value: r: name,
+    nearest outside("function-def" | "async-function-def" | lambda) sc: module | "class-def" {
+        body: del_stmt: delete { targets: dn: name },
+        body: guard: if {
+            test: tc: name | attribute where tc.qualified_name in ["typing.TYPE_CHECKING", "typing_extensions.TYPE_CHECKING"],
+            contains gb: alias | "class-def" | "function-def" | name
+        }
     }
 } where sc.file excludes "\.pyi$"
-  and tc.qualified_name in ["typing.TYPE_CHECKING", "typing_extensions.TYPE_CHECKING"]
-  and ann.qualified_name in ["typing.TypeAlias", "typing_extensions.TypeAlias"]
   and del_stmt.start < guard.start
   and stmt.start >= guard.end
   and dn.binding_id = gb.binding_id
@@ -51,7 +45,7 @@ emit r suppress comments("TC007") from "python/ruff/noqa-directives";
 
 match stmt: "ann-assign" {
     annotation: ann: name | attribute,
-    value: _ { contains r: name },
+    first value: _ { contains r: name },
     not exists ancestor "function-def" | "async-function-def" | lambda
 } where stmt.file excludes "\.pyi$"
   and ann.qualified_name in ["typing.TypeAlias", "typing_extensions.TypeAlias"]
@@ -60,40 +54,40 @@ emit r suppress comments("TC007") from "python/ruff/noqa-directives";
 
 match stmt: "ann-assign" {
     annotation: ann: name | attribute,
-    value: r: name,
+    first value: r: name,
     not exists ancestor "function-def" | "async-function-def" | lambda
 } where stmt.file excludes "\.pyi$"
   and ann.qualified_name in ["typing.TypeAlias", "typing_extensions.TypeAlias"]
   and r.binding_id > r.start;
 emit r suppress comments("TC007") from "python/ruff/noqa-directives";
 
-match m: module {
-    body: mb: "class-def" | "function-def" | "async-function-def",
-    contains cls: "class-def" {
-        body: "ann-assign" {
-            value: r: name
+match "ann-assign" {
+    first value: r: name,
+    parent cls: "class-def" {
+        ancestor m: module {
+            body: mb: "class-def" | "function-def" | "async-function-def"
         }
     }
 } where mb.start < cls.start
   and mb.static_name = r.static_name;
 exclude r;
 
-match m: module {
-    body: mb: assign { targets: ob: name },
-    contains cls: "class-def" {
-        body: "ann-assign" {
-            value: r: name
+match "ann-assign" {
+    first value: r: name,
+    parent cls: "class-def" {
+        ancestor m: module {
+            body: mb: assign { targets: ob: name }
         }
     }
 } where mb.start < cls.start
   and ob.static_name = r.static_name;
 exclude r;
 
-match m: module {
-    body: mb: import | "import-from" { names: ob: alias },
-    contains cls: "class-def" {
-        body: "ann-assign" {
-            value: r: name
+match "ann-assign" {
+    first value: r: name,
+    parent cls: "class-def" {
+        ancestor m: module {
+            body: mb: import | "import-from" { names: ob: alias }
         }
     }
 } where mb.start < cls.start
@@ -106,19 +100,19 @@ match call {
 exclude r;
 
 match subscript {
-    value: lf: name | attribute,
+    first value: lf: name | attribute,
     slice: _ { contains r: name }
 } where lf.qualified_name in ["typing.Literal", "typing_extensions.Literal"];
 exclude r;
 
 match subscript {
-    value: lf: name | attribute,
+    first value: lf: name | attribute,
     slice: r: name
 } where lf.qualified_name in ["typing.Literal", "typing_extensions.Literal"];
 exclude r;
 
 match subscript {
-    value: af: name | attribute,
+    first value: af: name | attribute,
     slice: tuple {
         elts: e: _ { contains r: name }
     }
@@ -127,7 +121,7 @@ match subscript {
 exclude r;
 
 match subscript {
-    value: af: name | attribute,
+    first value: af: name | attribute,
     slice: tuple {
         elts: r: name
     }

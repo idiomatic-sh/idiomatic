@@ -9,8 +9,13 @@ use ryo_language::walk::concepts::lexical_scope::schema::{
     BuiltinStatus, DeclPlacement, NamespaceId,
 };
 use ryo_language::walk::concepts::syntax_stream::schema::BindingAccess;
+use ryo_language::walk::concepts::syntax_tree::schema::SiblingEdges;
 use ryo_language::{ByteSpan, FieldCode, Flag, KindBits, NameText, Offset};
 use tree_sitter::{Node as TsNode, Parser, Tree};
+
+/// O(1) root node identity avoiding `TsNode::parent()` C-FFI walks during span projection.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct RootNodeId(pub(super) usize);
 
 /// Zero-copy borrowed handle to one `tree-sitter-bash` AST production.
 #[derive(Clone, Copy, Debug)]
@@ -19,6 +24,8 @@ pub(crate) struct BashNode<'ast> {
     pub(crate) raw: TsNode<'ast>,
     /// Incoming grammar field role from parent, or `FieldCode::NO_FIELD` at root.
     pub(crate) field_code: FieldCode,
+    /// O(1) sibling boundary edges resolved at child-enumeration time.
+    pub(crate) edges: SiblingEdges,
 }
 
 impl PartialEq for BashNode<'_> {

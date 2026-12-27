@@ -20,7 +20,7 @@ match e: "element" {
 emit e suppress comments("unique-landmark") from "html/html-validate/html-validate-directives";
 
 match e: "element" {
-    has st: token "start-tag",
+    first has st: token "start-tag",
     attribute: r: attribute where r.static_name = "role"
         and r.string_decoded in ["navigation", "complementary", "main", "banner", "contentinfo", "form", "region"]
 } where e.qualified_name starts_with "html:"

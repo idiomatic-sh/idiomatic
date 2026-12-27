@@ -65,27 +65,36 @@ match guard: if {
   and ((r.start < guard.start) or (r.start >= guard.end));
 emit an suppress comments("TC004") from "python/ruff/noqa-directives";
 
-match guard: if {
-    test: tc: name | attribute where tc.qualified_name in @TC_GUARDS,
-    body: import | "import-from" { names: a: alias { name: an: element identifier, not exists asname: element identifier } },
-    parent m: module {
-        not exists body: "function-def" { name: ga: element identifier where ga.text = "__getattr__" },
-        body: assign | "aug-assign" {
-            targets: all_t: name where all_t.static_name = "__all__",
-            value: list | tuple | set { elts: s: constant { contains token string } }
+match a: alias {
+    name: an: element identifier,
+    not exists asname: element identifier,
+    parent import | "import-from" {
+        parent guard: if {
+            test: tc: name | attribute where tc.qualified_name in @TC_GUARDS,
+            parent m: module {
+                not exists body: "function-def" { name: ga: element identifier where ga.text = "__getattr__" },
+                body: assign | "aug-assign" {
+                    targets: all_t: name where all_t.static_name = "__all__",
+                    first value: list | tuple | set { elts: s: constant { contains token string } }
+                }
+            }
         }
     }
 } where m.file excludes "\.pyi$" and s.string_decoded = an.text;
 emit a suppress comments("TC004") from "python/ruff/noqa-directives";
 
-match guard: if {
-    test: tc: name | attribute where tc.qualified_name in @TC_GUARDS,
-    body: import | "import-from" { names: a: alias { asname: an: element identifier } },
-    parent m: module {
-        not exists body: "function-def" { name: ga: element identifier where ga.text = "__getattr__" },
-        body: assign | "aug-assign" {
-            targets: all_t: name where all_t.static_name = "__all__",
-            value: list | tuple | set { elts: s: constant { contains token string } }
+match a: alias {
+    asname: an: element identifier,
+    parent import | "import-from" {
+        parent guard: if {
+            test: tc: name | attribute where tc.qualified_name in @TC_GUARDS,
+            parent m: module {
+                not exists body: "function-def" { name: ga: element identifier where ga.text = "__getattr__" },
+                body: assign | "aug-assign" {
+                    targets: all_t: name where all_t.static_name = "__all__",
+                    first value: list | tuple | set { elts: s: constant { contains token string } }
+                }
+            }
         }
     }
 } where m.file excludes "\.pyi$" and s.string_decoded = an.text;
@@ -105,11 +114,15 @@ exclude a;
 match "function-def" | "async-function-def" { returns: contains_self r: name { declaration @tc_plain_future_decl } } where r.binding_reads = 1;
 exclude a;
 
-match m: module {
-    body: guard: if {
-        test: tc: name | attribute where tc.qualified_name in @TC_GUARDS,
-        body: import | "import-from" { names: a: alias { name: an: element identifier, not exists asname: element identifier } },
-        contains assign { targets: t: name, parent element "elif-else-clause" }
+match a: alias {
+    name: an: element identifier,
+    not exists asname: element identifier,
+    parent import | "import-from" {
+        parent guard: if {
+            parent m: module,
+            test: tc: name | attribute where tc.qualified_name in @TC_GUARDS,
+            contains assign { targets: t: name, parent element "elif-else-clause" }
+        }
     }
 } where t.static_name = an.text;
 exclude a;

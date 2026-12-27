@@ -9,15 +9,17 @@ match for | "async-for" {
 emit t suppress comments("F402") from "python/ruff/noqa-directives";
 
 match i: if {
-    body: b: _,
+    first body: b_lo: _,
+    last body: b_hi: _,
     orelse: o: _ { contains t: name }
 } where t.binding_kind = "import" and t.binding_access = "write"
-  and t.binding_id >= b.start and t.binding_id < b.end;
+  and t.binding_id >= b_lo.start and t.binding_id < b_hi.end;
 exclude t;
 
 match i: if {
     body: b: _ { contains t: name },
-    orelse: o: _
+    first orelse: o_lo: _,
+    last orelse: o_hi: _
 } where t.binding_kind = "import" and t.binding_access = "write"
-  and t.binding_id >= o.start and t.binding_id < o.end;
+  and t.binding_id >= o_lo.start and t.binding_id < o_hi.end;
 exclude t;

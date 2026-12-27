@@ -3,6 +3,8 @@ pattern data = "object-expression" { not exists properties: "spread-element", la
 pattern method = property { key: name: identifier where name.text = "method" };
 pattern verb = identifier { has methodWord: token "identifier-token" where methodWord.text = "method" };
 pattern ref = @data { last properties: @method { value: x: identifier } };
+pattern refUntypedParam = @data { last properties: @method { value: x: identifier { declaration a: identifier { parent "function-declaration" | "function-expression" | "arrow-function-expression", not exists "type-annotation": _ } } } };
+pattern refTypedTemplateParam = @data { last properties: @method { value: x: identifier { declaration a: identifier { parent "function-declaration" | "function-expression" | "arrow-function-expression", "type-annotation": "ts-type-annotation" { contains m: "template-literal" where m.string_decoded matches "(?i)^(GET|HEAD)$" } } } } };
 match @invoke { arguments: @data { not exists properties: @method } } where n.start = lastBody.start;
 emit n suppress comments("no-invalid-fetch-options") from "typescript/oxlint/eslint-directives";
 
@@ -15,8 +17,8 @@ emit n suppress comments("no-invalid-fetch-options") from "typescript/oxlint/esl
 match @invoke { arguments: @ref } where n.start = lastBody.start and x.binding_depth = 1 and x.binding_target = "template" and x.string_escaped = 0 and x.string_decoded matches "(?i)^(GET|HEAD)$";
 emit n suppress comments("no-invalid-fetch-options") from "typescript/oxlint/eslint-directives";
 
-match @invoke { arguments: @ref, ancestor "function-declaration" | "function-expression" | "arrow-function-expression" { params: a: identifier { not exists "type-annotation": _ } } } where n.start = lastBody.start and a.binding_id = x.binding_id;
+match @invoke { arguments: @refUntypedParam } where n.start = lastBody.start;
 emit n suppress comments("no-invalid-fetch-options") from "typescript/oxlint/eslint-directives";
 
-match @invoke { arguments: @ref, ancestor "function-declaration" | "function-expression" | "arrow-function-expression" { params: a: identifier { "type-annotation": "ts-type-annotation" { contains m: "template-literal" } } } } where n.start = lastBody.start and a.binding_id = x.binding_id and m.string_decoded matches "(?i)^(GET|HEAD)$";
+match @invoke { arguments: @refTypedTemplateParam } where n.start = lastBody.start;
 emit n suppress comments("no-invalid-fetch-options") from "typescript/oxlint/eslint-directives";

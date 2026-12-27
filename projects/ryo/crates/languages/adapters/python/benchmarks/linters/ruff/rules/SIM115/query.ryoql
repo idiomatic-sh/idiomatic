@@ -18,7 +18,7 @@ emit f suppress comments("SIM115") from "python/ruff/noqa-directives";
 
 match c: call {
     func: f: attribute {
-        value: call {
+        first value: call {
             func: cf: name | attribute
         }
     },
@@ -48,7 +48,7 @@ match c: call {
     func: f: name | attribute,
     parent element "call-arguments" {
         parent call {
-            func: m: attribute { value: recv: name }
+            func: m: attribute { first value: recv: name }
         }
     }
 } where ((recv.static_name = "cls" and m.static_name = "enterClassContext")
@@ -60,7 +60,7 @@ match c: call {
     parent keyword {
         parent element "call-arguments" {
             parent call {
-                func: m: attribute { value: recv: name }
+                func: m: attribute { first value: recv: name }
             }
         }
     }
@@ -70,35 +70,35 @@ exclude f;
 
 match w: with | "async-with" {
     items: element withitem {
-        "context-expr": call { func: sf: name | attribute }
+        "context-expr": call { func: sf: name | attribute where sf.qualified_name = "contextlib.ExitStack" }
     },
     body: _ {
         contains c: call {
             func: f: name | attribute,
             parent element "call-arguments" {
-                parent call { func: m: attribute }
+                parent call { func: m: attribute where m.static_name = "enter_context" }
             }
         }
     }
-} where sf.qualified_name = "contextlib.ExitStack" and m.static_name = "enter_context";
+};
 exclude f;
 
 match w: with | "async-with" {
     items: element withitem {
-        "context-expr": call { func: sf: name | attribute }
+        "context-expr": call { func: sf: name | attribute where sf.qualified_name = "contextlib.AsyncExitStack" }
     },
     body: _ {
         contains c: call {
             func: f: name | attribute,
             parent element "call-arguments" {
                 parent call {
-                    func: m: attribute,
+                    func: m: attribute where m.static_name = "enter_async_context",
                     parent await
                 }
             }
         }
     }
-} where sf.qualified_name = "contextlib.AsyncExitStack" and m.static_name = "enter_async_context";
+};
 exclude f;
 
 match c: call {

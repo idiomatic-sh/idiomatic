@@ -106,7 +106,7 @@ fn hoist_module_functions<'ast, S>(
         };
         if let Some(ident) = name_node {
             let name = schemas::node_text(ident, builder.source);
-            let decl_span = schemas::node_span(ident, builder.source_len);
+            let decl_span = schemas::node_span(ident, builder.root_id, builder.source_len);
             builder.declare(
                 EX_MOD_NS,
                 name,
@@ -227,7 +227,7 @@ pub(super) fn visit_directive_call<'ast, S>(
 
     if let ExAliasOverride::Alias(as_node) = alias_override {
         let short = schemas::node_text(as_node, builder.source);
-        let span = schemas::node_span(as_node, builder.source_len);
+        let span = schemas::node_span(as_node, builder.root_id, builder.source_len);
         builder.declare(EX_MOD_NS, short, span, node, ExBindingCategory::Alias);
         return;
     }
@@ -235,7 +235,7 @@ pub(super) fn visit_directive_call<'ast, S>(
     if first.kind() == "alias" {
         let raw = schemas::node_text(first, builder.source);
         let short = raw.rsplit('.').next().unwrap_or(raw).trim();
-        let span = schemas::node_span(first, builder.source_len);
+        let span = schemas::node_span(first, builder.root_id, builder.source_len);
         builder.declare(EX_MOD_NS, short, span, node, ExBindingCategory::Alias);
     } else if first.kind() == "dot"
         && let Some(right) = first.child_by_field_id(right_id)
@@ -246,7 +246,7 @@ pub(super) fn visit_directive_call<'ast, S>(
             if elem.kind() == "alias" {
                 let raw = schemas::node_text(elem, builder.source);
                 let short = raw.rsplit('.').next().unwrap_or(raw).trim();
-                let span = schemas::node_span(elem, builder.source_len);
+                let span = schemas::node_span(elem, builder.root_id, builder.source_len);
                 builder.declare(EX_MOD_NS, short, span, node, ExBindingCategory::Alias);
             }
         }

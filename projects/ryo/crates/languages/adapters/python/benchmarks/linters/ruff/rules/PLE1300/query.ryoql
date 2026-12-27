@@ -19,7 +19,7 @@ emit c suppress comments("PLE1300") from "python/ruff/noqa-directives";
 
 match c: call {
     func: attribute {
-        value: s: constant { contains t: token string where t.excludes = "^(?i)(?:b|rb|br)" },
+        first value: s: constant { contains t: token string where t.excludes = "^(?i)(?:b|rb|br)" },
         attr: a: element identifier where a.text = "format"
     }
 } where ((s.string_decoded matches "\{[^{}:]*:(?:[^{}][<>=^]|[<>=^])[+\x2d ]?#?0?[\p{Nd}]*[_,]?(?:\.[\p{Nd}]+)?[^bcdeEfFgGnosxX%0-9.<>=^+\x2d #_,{}\p{Nd}][^{}]*\}")
@@ -28,7 +28,7 @@ emit c suppress comments("PLE1300") from "python/ruff/noqa-directives";
 
 match c: call {
     func: attribute {
-        value: s: constant { contains t: token string where t.excludes = "^(?i)(?:b|rb|br)" },
+        first value: s: constant { contains t: token string where t.excludes = "^(?i)(?:b|rb|br)" },
         attr: a: element identifier where a.text = "format"
     }
 } where s.string_decoded matches "\{[^{}:]*:(?:(?:[^{}][<>=^]|[<>=^])[+\x2d ]?#?0?[\p{Nd}]*[_,]?(?:\.[\p{Nd}]+)?[^bcdeEfFgGnosxX%0-9.<>=^+\x2d #_,{}\p{Nd}][^{}]*|[+\x2d ]?#?0?[\p{Nd}]*[_,]?(?:\.[\p{Nd}]+)?[^bcdeEfFgGnosxX%0-9.<>=^+\x2d #_,{}\p{Nd}](?:[^<>=^}][^{}]*)?)\}.*\{[^{}:]*:(?:(?:[^{}][<>=^]|[<>=^])[+\x2d ]?#?0?[\p{Nd}]*[_,]?(?:\.[\p{Nd}]+)?[^bcdeEfFgGnosxX%0-9.<>=^+\x2d #_,{}\p{Nd}][^{}]*|[+\x2d ]?#?0?[\p{Nd}]*[_,]?(?:\.[\p{Nd}]+)?[^bcdeEfFgGnosxX%0-9.<>=^+\x2d #_,{}\p{Nd}](?:[^<>=^}][^{}]*)?)\}";
@@ -36,7 +36,7 @@ emit keyed(c, s) suppress comments("PLE1300") from "python/ruff/noqa-directives"
 
 match c: call {
     func: attribute {
-        value: s: constant { contains token string },
+        first value: s: constant { contains token string },
         attr: a: element identifier where a.text = "format"
     },
     contains arg_call: call {
@@ -56,11 +56,11 @@ exclude c;
 
 match c: call {
     func: attribute {
-        value: s: constant { contains token string },
+        first value: s: constant { contains token string },
         attr: a: element identifier where a.text = "format"
     },
     contains outside(call) keyword {
-        value: call {
+        first value: call {
             func: cf: name {
                 declaration cls: "class-def" {
                     body: "function-def" { name: fn: element identifier where fn.text = "__format__" }
@@ -78,14 +78,14 @@ exclude c;
 
 match c: call {
     func: attribute {
-        value: s: constant { contains token string },
+        first value: s: constant { contains token string },
         attr: a: element identifier where a.text = "format"
     },
     contains outside(call) arg_var: name {
         parent element "call-arguments",
         declaration lhs: name {
             parent assign {
-                value: call {
+                first value: call {
                     func: cf: name {
                         declaration cls: "class-def" {
                             body: "function-def" { name: fn: element identifier where fn.text = "__format__" }

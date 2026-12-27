@@ -13,10 +13,11 @@ use super::types::{
     QualifiedState, SourceText, TsGoPoint, TsGoStorage, TsGoTreeInput,
 };
 use crate::domain::extras::types::Extra;
+use crate::domain::nodes::types::Node;
 use crate::domain::syntax::types::{self as syntax_types, Kind};
 use crate::domain::tokens::types::Token;
 use crate::outbound::syntax_tree::interface::SyntaxTreeOutboundPort;
-use core::cell::{OnceCell, RefCell};
+use core::cell::{OnceCell, RefCell, RefMut};
 use core::marker::PhantomData;
 use ryo_language::connection::errors::WalkError;
 use ryo_language::walk::concepts::lexical_scope::interface::LexicalScopeServicePort;
@@ -27,7 +28,7 @@ use ryo_language::walk::concepts::syntax_tree::interface::{
 };
 use ryo_language::walk::concepts::syntax_tree::schema::{
     AbsentNodeMask, AnnotationKind, FieldChild, KindMask, NodeFacts, NodeLookup, NodeOperator,
-    SemanticEdge, SiblingEdges, SyntaxToken, TokenKindMasks, TokenSelection,
+    OperatorTag, SemanticEdge, SiblingEdges, SyntaxToken, TokenKindMasks, TokenSelection,
 };
 use ryo_language::walk::concepts::syntax_tree::service::{
     collect_file_tokens, collect_span_tokens,
@@ -119,8 +120,8 @@ pub(super) struct TsGoTreeService<'ast, I, F, S> {
     instruments: &'ast I,
     /// Shared lexical scope factory callback.
     make_scope: &'ast F,
-    /// Reusable per-file `TreeCursor` avoiding per-call C-heap allocations during child/token lookups.
-    cursor: RefCell<TreeCursor<'ast>>,
+    /// Lazily initialized reusable per-file `TreeCursor` avoiding C-heap allocations on skipped files.
+    cursor: OnceCell<RefCell<TreeCursor<'ast>>>,
     /// Lazily computed exact bitset of lexical token kinds present in the file.
     token_kinds: OnceCell<KindMask>,
     /// Lazily materialized file comments in byte order.
@@ -140,7 +141,7 @@ impl<'ast, I, F, S> From<TsGoTreeInput<'ast, I, F>> for TsGoTreeService<'ast, I,
             tables: input.tables,
             instruments: input.instruments,
             make_scope: input.make_scope,
-            cursor: RefCell::new(input.root.walk()),
+            cursor: OnceCell::new(),
             token_kinds: OnceCell::new(),
             comments: OnceCell::new(),
             qualified: OnceCell::new(),
@@ -167,6 +168,14 @@ where
         self.bom
     }
 
+    /// Borrow the lazily initialized reusable per-file `TreeCursor`.
+    #[inline]
+    pub(super) fn borrow_cursor(&self) -> RefMut<'_, TreeCursor<'ast>> {
+        self.cursor
+            .get_or_init(|| RefCell::new(self.root.walk()))
+            .borrow_mut()
+    }
+
     /// Map a `tree_sitter::Node` to its Ryo `KindBits` in O(1).
     #[inline]
     pub(super) fn kind_bits_of(&self, node: TsNode<'ast>) -> KindBits {
@@ -176,14 +185,39 @@ where
         }
     }
 
+    /// Resolve `OperatorTag` for a known Go `Node` kind, borrowing `self.cursor` only when required.
+    #[inline]
+    pub(super) fn operator_tag_of(&self, node: TsNode<'ast>, kind: Node) -> OperatorTag {
+        match tokens::operator_tag_fast(node, kind, self.tables) {
+            tokens::OperatorTagFast::Resolved(tag) => tag,
+            tokens::OperatorTagFast::ScanImplicit => {
+                let mut cursor = self.borrow_cursor();
+                tokens::scan_implicit_operator_tag(node, kind, self.tables, &mut cursor)
+            }
+        }
+    }
+
     /// Build `NodeFacts` for `go_node`.
     #[inline]
     pub(super) fn facts_of(&self, go_node: GoNode<'ast>) -> NodeFacts {
-        let mut cursor = self.cursor.borrow_mut();
+        let (kind, tag) = match self
+            .tables
+            .node_by_id
+            .get(usize::from(go_node.inner.kind_id()))
+        {
+            Some(&MappedNode::Known(node_kind)) => (
+                syntax_types::kind_bits(Kind::Node(node_kind)),
+                self.operator_tag_of(go_node.inner, node_kind),
+            ),
+            Some(&MappedNode::NotNode) | None => (
+                syntax_types::kind_bits(Kind::Extra(Extra::Error)),
+                OperatorTag::Absent,
+            ),
+        };
         NodeFacts {
-            kind: self.kind_bits_of(go_node.inner),
+            kind,
             field: go_node.field,
-            tag: tokens::operator_tag(go_node.inner, self.tables, &mut cursor),
+            tag,
             span: schemas::node_span(go_node.inner, self.bom),
         }
     }
@@ -231,7 +265,7 @@ where
         let target_id = node.id();
         let target_start = node.start_byte();
         let target_end = node.end_byte();
-        let mut cursor = self.cursor.borrow_mut();
+        let mut cursor = self.borrow_cursor();
         cursor.reset(self.root);
         let mut enclosing = 0_usize;
         loop {
@@ -275,6 +309,7 @@ where
         GoNode {
             inner: self.root,
             field: FieldCode::NO_FIELD,
+            edges: SiblingEdges::Neither,
         }
     }
 
@@ -320,7 +355,7 @@ where
             if state.imports.is_empty() {
                 return Ok(FactBytesMatch::Absent);
             }
-            let mut cursor = self.cursor.borrow_mut();
+            let mut cursor = self.borrow_cursor();
             return Ok(qualified::with_qualified_bytes(
                 state,
                 QualifiedQuery {
@@ -388,36 +423,36 @@ where
 
     #[inline]
     fn sibling_edges(&self, node: Self::Node) -> SiblingEdges {
-        children::sibling_edges(node, self.tables)
+        node.edges
     }
 
     #[inline]
     fn operator(&self, node: Self::Node) -> NodeOperator {
-        let mut cursor = self.cursor.borrow_mut();
+        let mut cursor = self.borrow_cursor();
         tokens::operator_of(node.inner, self.bom, self.tables, &mut cursor)
     }
 
     #[inline]
     fn children(&self, node: Self::Node, out: &mut Vec<Self::Node>) {
-        let mut cursor = self.cursor.borrow_mut();
+        let mut cursor = self.borrow_cursor();
         children::push_children(node, self.tables, &mut cursor, out);
     }
 
     #[inline]
     fn field_children(&self, node: Self::Node, field: FieldCode, out: &mut Vec<Self::Node>) {
-        let mut cursor = self.cursor.borrow_mut();
+        let mut cursor = self.borrow_cursor();
         children::push_field_children(node, field, self.tables, &mut cursor, out);
     }
 
     #[inline]
     fn field_child(&self, node: Self::Node, field: FieldCode) -> FieldChild<Self::Node> {
-        let mut cursor = self.cursor.borrow_mut();
+        let mut cursor = self.borrow_cursor();
         children::find_field_child(node, field, self.tables, &mut cursor)
     }
 
     #[inline]
     fn tokens(&self, node: Self::Node, selection: TokenSelection, out: &mut Vec<SyntaxToken>) {
-        let mut cursor = self.cursor.borrow_mut();
+        let mut cursor = self.borrow_cursor();
         tokens::direct_tokens(
             node.inner,
             self.source,
@@ -458,7 +493,7 @@ where
                 if state.imports.is_empty() {
                     return Ok(SyntaxValue::Absent);
                 }
-                let mut cursor = self.cursor.borrow_mut();
+                let mut cursor = self.borrow_cursor();
                 match qualified::with_qualified_bytes(
                     state,
                     QualifiedQuery {
@@ -624,11 +659,18 @@ where
         let Some(&target_ts) = table.anchors.get(&target_span) else {
             return NodeLookup::Absent;
         };
-        let mut cursor = self.cursor.borrow_mut();
-        let field = bindings_scope::resolve_field_code(target_ts, self.tables, &mut cursor);
+        let mut cursor = self.borrow_cursor();
+        let field =
+            bindings_scope::resolve_field_code(self.root, target_ts, self.tables, &mut cursor);
+        let edges = if target_ts.id() == self.root.id() {
+            SiblingEdges::Neither
+        } else {
+            SiblingEdges::Both
+        };
         NodeLookup::Found(GoNode {
             inner: target_ts,
             field,
+            edges,
         })
     }
 
@@ -649,7 +691,7 @@ where
         let Some(&target_ts) = table.anchors.get(&target_span) else {
             return NodeLookup::Absent;
         };
-        let mut cursor = self.cursor.borrow_mut();
+        let mut cursor = self.borrow_cursor();
         let field = bindings_scope::push_ancestors_and_field(
             self.root,
             target_ts,
@@ -657,9 +699,15 @@ where
             &mut cursor,
             ancestors,
         );
+        let edges = if target_ts.id() == self.root.id() {
+            SiblingEdges::Neither
+        } else {
+            SiblingEdges::Both
+        };
         NodeLookup::Found(GoNode {
             inner: target_ts,
             field,
+            edges,
         })
     }
 

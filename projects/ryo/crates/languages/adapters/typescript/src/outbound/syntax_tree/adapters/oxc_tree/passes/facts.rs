@@ -2,11 +2,13 @@
 
 use super::super::constants::{ALLOCATOR_RETAIN_BYTES, ESCAPE_MARKER};
 use super::super::types::{
-    AccessCounts, CachedPattern, EarlySyntaxCheck, ImportCache, ImportTable, LazySemantic,
-    NativeLookup, NodeKey, NumericExactSpec, OxcExpressionEffect, OxcFactMiss, OxcKind, OxcNode,
-    PatternEvalCtx, ResolveCtx, ScopingRef, SourceText, StaticNameBytes,
+    AccessCounts, CachedPattern, LazySemantic, NativeLookup, NodeKey, NumericExactSpec,
+    OxcExpressionEffect, OxcFactMiss, OxcKind, OxcNode, PatternEvalCtx, ResolveCtx, ScopingRef,
+    SourceText, StaticNameBytes,
 };
-use super::{children, expressions, flow, patterns, semantics, semantics_locate, token_mask};
+use super::{
+    children, expressions, patterns, patterns_carrier, semantics, semantics_locate, token_mask,
+};
 use crate::domain::fields::types::Field;
 use crate::domain::syntax::types::{self as syntax_types, DecodedDigits, Kind, WrittenDigits};
 use oxc_allocator::{Address, Allocator, GetAddress as _};
@@ -35,14 +37,14 @@ use ryo_language::{
 /// Typed per-file semantic construction counters reported through `Instruments::leave`.
 #[derive(Clone, Copy)]
 pub(in super::super) enum OxcTreeCount {
-    /// Early `SemanticBuilder::build` executions performed during `EarlyErrors`.
-    EarlySemanticBuilds,
-    /// Scopes constructed by the early semantic pass.
-    EarlySemanticScopes,
-    /// Symbols constructed by the early semantic pass.
-    EarlySemanticSymbols,
-    /// References constructed by the early semantic pass.
-    EarlySemanticReferences,
+    /// Lazy `Scoping`-only `SemanticBuilder::build` executions performed on demand.
+    ScopingSemanticBuilds,
+    /// Scopes constructed by the lazy `Scoping`-only semantic pass.
+    ScopingSemanticScopes,
+    /// Symbols constructed by the lazy `Scoping`-only semantic pass.
+    ScopingSemanticSymbols,
+    /// References constructed by the lazy `Scoping`-only semantic pass.
+    ScopingSemanticReferences,
     /// Full `SemanticBuilder::build` executions (with `AstNodes`) performed lazily.
     FullSemanticBuilds,
     /// Full `SemanticBuilder::build` executions that also constructed a `ControlFlowGraph`.
@@ -52,49 +54,35 @@ pub(in super::super) enum OxcTreeCount {
 impl From<OxcTreeCount> for CountName {
     fn from(count: OxcTreeCount) -> Self {
         match count {
-            OxcTreeCount::EarlySemanticBuilds => "early_semantic_builds".into(),
-            OxcTreeCount::EarlySemanticScopes => "early_semantic_scopes".into(),
-            OxcTreeCount::EarlySemanticSymbols => "early_semantic_symbols".into(),
-            OxcTreeCount::EarlySemanticReferences => "early_semantic_references".into(),
+            OxcTreeCount::ScopingSemanticBuilds => "scoping_semantic_builds".into(),
+            OxcTreeCount::ScopingSemanticScopes => "scoping_semantic_scopes".into(),
+            OxcTreeCount::ScopingSemanticSymbols => "scoping_semantic_symbols".into(),
+            OxcTreeCount::ScopingSemanticReferences => "scoping_semantic_references".into(),
             OxcTreeCount::FullSemanticBuilds => "full_semantic_builds".into(),
             OxcTreeCount::CfgBuilds => "cfg_builds".into(),
         }
     }
 }
 
-/// Format exact `MeasurementCount` totals for one `EarlyErrors` semantic check.
-pub(in super::super) fn early_semantic_counts(
-    check: &EarlySyntaxCheck<'_>,
-) -> [MeasurementCount; 4] {
-    let (builds, scopes, symbols, refs) = match check {
-        EarlySyntaxCheck::Empty => (0_u64, 0_u64, 0_u64, 0_u64),
-        EarlySyntaxCheck::Accepted(sem) => {
-            let stats = sem.stats();
-            (
-                1_u64,
-                u64::from(stats.scopes),
-                u64::from(stats.symbols),
-                u64::from(stats.references),
-            )
-        }
-        EarlySyntaxCheck::Rejected => (1_u64, 0_u64, 0_u64, 0_u64),
-    };
+/// Format exact `MeasurementCount` totals for one lazy `Scoping`-only semantic build.
+pub(in super::super) fn scoping_semantic_counts(sem: &Semantic<'_>) -> [MeasurementCount; 4] {
+    let stats = sem.stats();
     [
         MeasurementCount {
-            name: OxcTreeCount::EarlySemanticBuilds.into(),
-            value: builds.into(),
+            name: OxcTreeCount::ScopingSemanticBuilds.into(),
+            value: 1_u64.into(),
         },
         MeasurementCount {
-            name: OxcTreeCount::EarlySemanticScopes.into(),
-            value: scopes.into(),
+            name: OxcTreeCount::ScopingSemanticScopes.into(),
+            value: u64::from(stats.scopes).into(),
         },
         MeasurementCount {
-            name: OxcTreeCount::EarlySemanticSymbols.into(),
-            value: symbols.into(),
+            name: OxcTreeCount::ScopingSemanticSymbols.into(),
+            value: u64::from(stats.symbols).into(),
         },
         MeasurementCount {
-            name: OxcTreeCount::EarlySemanticReferences.into(),
-            value: refs.into(),
+            name: OxcTreeCount::ScopingSemanticReferences.into(),
+            value: u64::from(stats.references).into(),
         },
     ]
 }
@@ -184,28 +172,6 @@ pub(in super::super) fn build_token_kind_mask<'ast>(
     token_mask::collect_token_kinds(parsed, source, source_len)
 }
 
-/// Run `inspect` against the lazily populated shared-prefix ES import table for the active semantic model.
-pub(in super::super) fn with_imports<R>(
-    cache: &core::cell::RefCell<ImportCache>,
-    program: &Program<'_>,
-    inspect: impl FnOnce(&ImportTable) -> R,
-) -> R {
-    let mut guard = cache.borrow_mut();
-    if matches!(*guard, ImportCache::Unbuilt) {
-        *guard = ImportCache::Built(expressions::collect_imports(program));
-    }
-    match &*guard {
-        ImportCache::Built(table) => inspect(table),
-        ImportCache::Unbuilt => {
-            let empty = ImportTable {
-                modules: Vec::new(),
-                by_symbol: FxHashMap::default(),
-            };
-            inspect(&empty)
-        }
-    }
-}
-
 /// Evaluate `SyntaxProperty::StaticName` as borrowed UTF-8 bytes without heap allocation.
 #[inline]
 pub(in super::super) fn with_static_name_fact_bytes<R>(
@@ -266,63 +232,55 @@ pub(in super::super) fn eval_expression_fact<'ast>(
     expressions::expression_key_with(kind, source, source_len, scratch)
 }
 
-/// Evaluate `Pattern*` properties with carrier validation and `NodeKey`-keyed caching.
-pub(in super::super) fn eval_pattern_fact<'ast>(
+/// Parse and cache one already-prepared regex `OxcPatternInput` without invoking `oxc_semantic`.
+pub(in super::super) fn cache_and_project_pattern(
+    arena: &Allocator,
+    source: SourceText<'_>,
+    kind: AstKind<'_>,
+    property: SyntaxProperty,
+    input: &super::super::types::OxcPatternInput<'_>,
+    regex_cache: &mut FxHashMap<NodeKey, CachedPattern>,
+) -> SyntaxValue {
+    let cache_key = NodeKey {
+        ty: kind.ty(),
+        addr: kind.address(),
+    };
+    let cached = patterns::parse_pattern(arena, source, kind.span(), input);
+    let value = patterns::project_cached_pattern(&cached, property);
+    drop(regex_cache.insert(cache_key, cached));
+    value
+}
+
+/// Evaluate `Pattern*` properties that require `Scoping` (global receiver check or alias resolution).
+pub(in super::super) fn eval_scoping_pattern_fact<'ast>(
     ctx: PatternEvalCtx<'_, 'ast>,
     kind: AstKind<'ast>,
     property: SyntaxProperty,
     regex_cache: &mut FxHashMap<NodeKey, CachedPattern>,
     locate_cache: &mut semantics_locate::LocateCache<'ast>,
 ) -> SyntaxValue {
-    if !matches!(
-        kind,
-        AstKind::RegExpLiteral(_)
-            | AstKind::CallExpression(_)
-            | AstKind::NewExpression(_)
-            | AstKind::IdentifierReference(_)
-    ) {
+    let ScopingRef::Present(scopes) = ctx.scoping else {
         return SyntaxValue::Absent;
-    }
-    let cache_key = NodeKey {
-        ty: kind.ty(),
-        addr: kind.address(),
     };
-    if let Some(cached) = regex_cache.get(&cache_key) {
-        return patterns::project_cached_pattern(cached, property);
-    }
-    let input = if let AstKind::RegExpLiteral(lit) = kind {
-        let Ok(parsed) = patterns::literal_pattern_input(ctx.source, lit.span) else {
-            return SyntaxValue::Absent;
-        };
-        parsed
-    } else {
-        let ScopingRef::Present(scopes) = ctx.scoping else {
-            return SyntaxValue::Absent;
-        };
-        let resolve_ctx = ResolveCtx {
-            scopes,
-            root: ctx.root,
-            source_len: ctx.source_len,
-        };
-        let Ok(resolved) =
-            semantics_locate::resolve_target_from_scoping(resolve_ctx, kind, locate_cache)
-        else {
-            return SyntaxValue::Absent;
-        };
-        let Ok(parsed) = patterns::constructor_pattern_input(
-            resolve_ctx,
-            ctx.source,
-            resolved.target,
-            locate_cache,
-        ) else {
-            return SyntaxValue::Absent;
-        };
-        parsed
+    let resolve_ctx = ResolveCtx {
+        scopes,
+        root: ctx.root,
+        source_len: ctx.source_len,
     };
-    let cached = patterns::parse_pattern(ctx.arena, ctx.source, kind.span(), &input);
-    let value = patterns::project_cached_pattern(&cached, property);
-    drop(regex_cache.insert(cache_key, cached));
-    value
+    let Ok(resolved) =
+        semantics_locate::resolve_target_from_scoping(resolve_ctx, kind, locate_cache)
+    else {
+        return SyntaxValue::Absent;
+    };
+    let Ok(input) = patterns_carrier::constructor_pattern_input(
+        resolve_ctx,
+        ctx.source,
+        resolved.target,
+        locate_cache,
+    ) else {
+        return SyntaxValue::Absent;
+    };
+    cache_and_project_pattern(ctx.arena, ctx.source, kind, property, &input, regex_cache)
 }
 
 /// Classify `SyntaxProperty::NumericExact` input for decoder verification.
@@ -386,7 +344,7 @@ pub(in super::super) fn resolved_string_fact<'ast>(
     }
 }
 
-/// Answer `FlowPath`, `FlowReachable`, or `FlowImplicitReturn` from `sem`.
+/// Answer `FlowPath` or `FlowImplicitReturn` from `sem`.
 pub(in super::super) fn flow_fact<'ast>(
     sem: &LazySemantic<'ast>,
     kind: AstKind<'ast>,
@@ -402,18 +360,6 @@ pub(in super::super) fn flow_fact<'ast>(
                 SyntaxValue::Number(i64::from(idx).into())
             }),
         );
-    }
-    if property == SyntaxProperty::FlowReachable {
-        let live = sem
-            .live
-            .get_or_init(|| flow::reachable_blocks(&sem.semantic))
-            .as_ref()
-            .map_err(|err| *err)?;
-        return Ok(live
-            .get(block.index())
-            .map_or(SyntaxValue::Absent, |&flag| {
-                SyntaxValue::Number(i64::from(flag == Flag::Raised).into())
-            }));
     }
     let cfg = sem.semantic.cfg().ok_or(WalkError::Library)?;
     let implicit = cfg
@@ -479,79 +425,59 @@ pub(in super::super) fn collect_parse_diagnostics(
     }
 }
 
-/// Check ECMAScript early syntax errors without constructing `AstNodes` or a `ControlFlowGraph`.
-pub(in super::super) fn collect_semantic_diagnostics<'ast>(
-    program: &'ast Program<'ast>,
-    source_bytes: Offset,
-    out: &mut Vec<ByteSpan>,
-) -> EarlySyntaxCheck<'ast> {
+/// Estimate `oxc_semantic::Stats` from source byte size to skip `Stats::count`'s extra AST pass.
+fn estimated_stats(program: &Program<'_>, source_bytes: Offset) -> Stats {
     if program.body.is_empty() && program.directives.is_empty() {
-        return EarlySyntaxCheck::Empty;
+        Stats::new(4, 1, 1, 1)
+    } else {
+        let bytes = u32::from(source_bytes);
+        Stats::new(
+            (bytes / 18).max(16),
+            (bytes / 240).max(4),
+            (bytes / 140).max(8),
+            (bytes / 48).max(8),
+        )
     }
-    let bytes = u32::from(source_bytes);
-    let stats = Stats::new(
-        (bytes / 12).max(16),
-        (bytes / 120).max(4),
-        (bytes / 48).max(8),
-        (bytes / 24).max(8),
-    );
-    let analysis = SemanticBuilder::new()
-        .with_check_syntax_error(true)
-        .with_build_nodes(false)
-        .with_cfg(false)
-        .with_stats(stats)
-        .build(program);
-    if analysis.diagnostics.is_empty() {
-        return EarlySyntaxCheck::Accepted(Box::new(analysis.semantic));
-    }
-    for issue in &analysis.diagnostics {
-        if let Some(label) = issue.labels.as_slice().first() {
-            let start = label.offset();
-            let end = label.offset().saturating_add(label.len());
-            out.push(ByteSpan {
-                start: Offset::from(start),
-                end: Offset::from(end),
-            });
-        }
-    }
-    EarlySyntaxCheck::Rejected
 }
 
-/// Observed `oxc_semantic::Stats` captured before dropping `EarlySemantic` on lazy full build.
+/// Lazily build a lightweight `Scoping`-only `Semantic` model (zero `AstNodes`, zero `CFG`).
+pub(in super::super) fn build_scoping_semantic<'ast>(
+    program: &'ast Program<'ast>,
+    source_bytes: Offset,
+) -> Semantic<'ast> {
+    SemanticBuilder::new()
+        .with_check_syntax_error(false)
+        .with_build_nodes(false)
+        .with_cfg(false)
+        .with_stats(estimated_stats(program, source_bytes))
+        .build(program)
+        .semantic
+}
+
+/// Observed `oxc_semantic::Stats` captured before dropping `LazyScoping` on lazy full build.
 #[derive(Clone, Copy)]
-pub(in super::super) enum EarlyStats {
-    /// Exact counts recorded from the dropped early `Scoping`-only semantic pass.
+pub(in super::super) enum ScopingStats {
+    /// Exact counts recorded from the dropped lazy `Scoping`-only semantic pass.
     Recorded(Stats),
-    /// Program had no early semantic model (empty file).
+    /// No prior `Scoping`-only model existed for this file.
     Unmeasured,
 }
 
 /// Lazily build the full `Semantic` model (with `AstNodes` and CFG) on first `ScopeId`/CFG query.
 ///
-/// The caller drops `EarlySemantic` BEFORE calling `build_semantic`, so two `Semantic` models
-/// are never retained in memory simultaneously.
+/// The caller drops any prior `LazyScoping` BEFORE calling `build_semantic`, so two `Semantic`
+/// models are never retained in memory simultaneously.
 pub(in super::super) fn build_semantic<'ast>(
     program: &'ast Program<'ast>,
     source_bytes: Offset,
-    early: EarlyStats,
+    prev: ScopingStats,
 ) -> Semantic<'ast> {
-    let stats = match early {
-        EarlyStats::Recorded(prev) => prev,
-        EarlyStats::Unmeasured => {
-            if program.body.is_empty() && program.directives.is_empty() {
-                Stats::new(4, 1, 1, 1)
-            } else {
-                let bytes = u32::from(source_bytes);
-                Stats::new(
-                    (bytes / 12).max(16),
-                    (bytes / 120).max(4),
-                    (bytes / 48).max(8),
-                    (bytes / 24).max(8),
-                )
-            }
-        }
+    let stats = match prev {
+        ScopingStats::Recorded(recorded) => recorded,
+        ScopingStats::Unmeasured => estimated_stats(program, source_bytes),
     };
     SemanticBuilder::new()
+        .with_check_syntax_error(false)
         .with_build_nodes(true)
         .with_cfg(true)
         .with_stats(stats)

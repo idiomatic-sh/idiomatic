@@ -1,5 +1,5 @@
 match fn: "function-declaration" {
-    name: n: "identifier",
+    first name: n: "identifier",
     body: "block" {
         has "statement-list" {
             not exists has "if-statement" | "expression-switch-statement" | "type-switch-statement" | "select-statement" | "for-statement",
@@ -12,8 +12,8 @@ match fn: "function-declaration" {
 emit c suppress comments("unconditional-recursion") from "go/revive/revive-directives";
 
 match m: "method-declaration" {
-    receiver: "parameter-list" { first has "parameter-declaration" { name: r: "identifier" } },
-    name: n: "field-identifier",
+    receiver: "parameter-list" { first has "parameter-declaration" { first name: r: "identifier" } },
+    first name: n: "field-identifier",
     body: "block" {
         has "statement-list" {
             not exists has "if-statement" | "expression-switch-statement" | "type-switch-statement" | "select-statement" | "for-statement",

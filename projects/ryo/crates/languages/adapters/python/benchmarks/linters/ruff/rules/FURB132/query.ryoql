@@ -14,7 +14,7 @@ pattern set_val = set {}
                 | "if-exp" { body: set | "set-comp", orelse: set | "set-comp" };
 
 pattern set_ann = sf: name | attribute where sf.qualified_name in @SET_TYPES
-                | subscript { value: sf: name | attribute where sf.qualified_name in @SET_TYPES };
+                | subscript { first value: sf: name | attribute where sf.qualified_name in @SET_TYPES };
 
 pattern set_decl_var = sb: name { parent assign { value: @set_val } }
                      | sb: name { parent "named-expr" { value: @set_val } }
@@ -25,7 +25,7 @@ pattern remove_if_base = c: call {
         attr: a: element identifier where a.text = "remove"
     },
     not exists contains outside(call) keyword,
-    contains outside(call) k2: except keyword {
+    first contains outside(call) k2: except keyword {
         not exists before except keyword,
         parent element "call-arguments"
     },
@@ -39,7 +39,7 @@ pattern remove_if_base = c: call {
                 has in_tok: token "name-token" where in_tok.text = "in",
                 not exists has not_tok: token "name-token" where not_tok.text = "not",
                 left: k1: _,
-                comparators: s1: name
+                first comparators: s1: name
             }
         }
     }
@@ -50,7 +50,7 @@ pattern remove_if_empty_ctor = c: call {
         attr: a: element identifier where a.text = "remove"
     },
     not exists contains outside(call) keyword,
-    contains k2: call {
+    first contains k2: call {
         func: cf2: name,
         not exists contains outside(call) _ { parent element "call-arguments" },
         not exists before except keyword,
@@ -69,7 +69,7 @@ pattern remove_if_empty_ctor = c: call {
                     func: cf1: name,
                     not exists contains _ { parent element "call-arguments" }
                 },
-                comparators: s1: name
+                first comparators: s1: name
             }
         }
     }
@@ -95,10 +95,10 @@ emit stmt suppress comments("FURB132") from "python/ruff/noqa-directives";
 
 match @remove_if_base {
     func: attribute {
-        value: s2: name {
+        first value: s2: name {
             declaration sb: name {
                 parent tuple | list {
-                    parent assign { value: tuple | list | set { elts: sv: set | "set-comp" } }
+                    parent assign { first value: tuple | list | set { elts: sv: set | "set-comp" } }
                 }
             }
         }
@@ -114,11 +114,11 @@ emit stmt suppress comments("FURB132") from "python/ruff/noqa-directives";
 
 match @remove_if_base {
     func: attribute {
-        value: s2: name {
+        first value: s2: name {
             declaration sb: name {
                 parent inner_t: tuple | list {
                     parent tuple | list {
-                        parent assign { value: tuple | list { elts: inner_v: tuple | list { elts: sv: set | "set-comp" } } }
+                        parent assign { first value: tuple | list { elts: inner_v: tuple | list { elts: sv: set | "set-comp" } } }
                     }
                 }
             }

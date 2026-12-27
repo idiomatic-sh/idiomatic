@@ -575,11 +575,10 @@ fn run_lazy_dormancy() -> Result<&'static str, WalkError> {
     assert_eq!(status, SyntaxAcceptance::Accepted);
     assert!(consumer.0 > 5);
     let points = recorder.0.lock().expect("lock recorder");
-    assert_eq!(points.len(), 4);
+    assert_eq!(points.len(), 3);
     assert_eq!(points[0].rsplit('.').next(), Some("storage"));
     assert_eq!(points[1].rsplit('.').next(), Some("dialect"));
     assert_eq!(points[2].rsplit('.').next(), Some("parse"));
-    assert_eq!(points[3].rsplit('.').next(), Some("early_errors"));
     Ok("dormant")
 }
 
@@ -636,10 +635,10 @@ const CASES: &[Case<Input, Value, Failure>] = &[
         expect: Expect::Error(WalkError::Rejected),
     },
     Case {
-        name: CaseName("ecmascript_early_syntax_errors_rejected_consistently"),
+        name: CaseName("parse_syntax_errors_rejected_without_eager_semantic"),
         word: Word::Succeeds,
-        input: || regressions::run_early_syntax_errors,
-        expect: Expect::Value("early_syntax_ok"),
+        input: || regressions::run_parse_syntax_errors,
+        expect: Expect::Value("parse_syntax_ok"),
     },
     Case {
         name: CaseName("qualified_name_resolves_imports_and_respects_shadowing"),

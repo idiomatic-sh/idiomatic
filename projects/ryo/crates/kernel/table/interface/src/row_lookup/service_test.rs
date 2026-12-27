@@ -333,9 +333,10 @@ fn non_zero_based_and_nullable_dense_keys_use_offset_csr() {
 fn dense_layout_handles_large_sequential_keys_above_zero_dense_max_span() {
     let mut indexes = super::factory::new(Off, IndexSpare::empty());
 
-    let count = 270_000_u64;
-    let keys: Vec<_> = (0..count).map(IndexKey::from).collect();
-    let built = indexes.build(keys.into_iter());
+    let count = 270_000_usize;
+    let built =
+        indexes.build((0..count).map(|idx| IndexKey::from(u64::try_from(idx).expect("fits u64"))));
+    let count = u64::try_from(count).expect("fits u64");
     assert!(
         !built.0.offsets.is_empty() && built.0.spans.is_empty(),
         "dense sequential keys above ZERO_DENSE_MAX_SPAN must select dense CSR when span < key_count"
@@ -456,10 +457,10 @@ fn large_sparse_index_handles_high_and_low_cardinality_and_frees_oversized_order
 
     // High-cardinality oversized (> 65_536) sparse keys: exact lookups + oversized `order` released.
     let total = 70_000_usize;
-    let high_keys: Vec<IndexKey> = (0..total)
-        .map(|idx| IndexKey::from((u64::try_from(idx).expect("fits u64") << 32_u32) | 3_u64))
-        .collect();
-    let high_index = indexes.build(high_keys.into_iter());
+    let high_index = indexes.build(
+        (0..total)
+            .map(|idx| IndexKey::from((u64::try_from(idx).expect("fits u64") << 32_u32) | 3_u64)),
+    );
     assert_eq!(
         indexes.as_ref().order.capacity(),
         0,
@@ -478,10 +479,9 @@ fn large_sparse_index_handles_high_and_low_cardinality_and_frees_oversized_order
     let _retained_after_high_index = indexes.give_back(high_index);
 
     // Low-cardinality oversized sparse keys (wide spread prevents dense CSR): small map reservation.
-    let low_keys: Vec<IndexKey> = (0..total)
-        .map(|idx| IndexKey::from((u64::try_from(idx % 4).expect("fits u64")) << 40_u32))
-        .collect();
-    let low_index = indexes.build(low_keys.into_iter());
+    let low_index = indexes.build(
+        (0..total).map(|idx| IndexKey::from((u64::try_from(idx % 4).expect("fits u64")) << 40_u32)),
+    );
     assert_eq!(
         indexes
             .get(&low_index, IndexKey::from(2_u64 << 40_u32))

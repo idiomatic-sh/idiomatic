@@ -207,20 +207,23 @@ fn best_needle_pair(alts: &[CompiledNeedle]) -> NeedlePairChoice {
     }
 }
 
+/// Returns [`Flag::Raised`] if `set` is non-empty and every literal in `set` contains `byte`.
+fn word_set_forces_byte(set: &[Box<[u8]>], byte: u8) -> Flag {
+    if set.is_empty() {
+        return Flag::Lowered;
+    }
+    for word in set {
+        if memchr::memchr(byte, word.as_ref()).is_none() {
+            return Flag::Lowered;
+        }
+    }
+    Flag::Raised
+}
+
 /// Returns whether every matching source string for `shape` contains `byte`.
 fn shape_forces_byte(shape: &CompiledShape, byte: u8) -> Flag {
     for set in &shape.source_one_of {
-        if set.is_empty() {
-            continue;
-        }
-        let mut all_have = Flag::Raised;
-        for word in set {
-            if !word.contains(&byte) {
-                all_have = Flag::Lowered;
-                break;
-            }
-        }
-        if all_have == Flag::Raised {
+        if word_set_forces_byte(set, byte) == Flag::Raised {
             return Flag::Raised;
         }
     }

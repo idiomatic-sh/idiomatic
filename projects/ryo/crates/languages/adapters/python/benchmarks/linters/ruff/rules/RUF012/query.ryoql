@@ -1,7 +1,7 @@
 match cls: "class-def" {
     body: assign {
         targets: t: name,
-        value: v: list | dict | set | "list-comp" | "dict-comp" | "set-comp"
+        first value: v: list | dict | set | "list-comp" | "dict-comp" | "set-comp"
     }
 } where t.static_name not in ["__slots__", "__dict__", "__weakref__", "__annotations__"];
 emit v suppress comments("RUF012") from "python/ruff/noqa-directives";
@@ -9,7 +9,7 @@ emit v suppress comments("RUF012") from "python/ruff/noqa-directives";
 match cls: "class-def" {
     body: "ann-assign" {
         target: t: name,
-        value: v: list | dict | set | "list-comp" | "dict-comp" | "set-comp"
+        first value: v: list | dict | set | "list-comp" | "dict-comp" | "set-comp"
     }
 } where t.static_name not in ["__slots__", "__dict__", "__weakref__", "__annotations__"];
 emit v suppress comments("RUF012") from "python/ruff/noqa-directives";
@@ -17,7 +17,7 @@ emit v suppress comments("RUF012") from "python/ruff/noqa-directives";
 match cls: "class-def" {
     body: assign {
         targets: t: name,
-        value: v: call { func: f: name | attribute }
+        first value: v: call { func: f: name | attribute }
     }
 } where t.static_name not in ["__slots__", "__dict__", "__weakref__", "__annotations__"]
   and f.qualified_name in [
@@ -29,7 +29,7 @@ emit v suppress comments("RUF012") from "python/ruff/noqa-directives";
 match cls: "class-def" {
     body: "ann-assign" {
         target: t: name,
-        value: v: call { func: f: name | attribute }
+        first value: v: call { func: f: name | attribute }
     }
 } where t.static_name not in ["__slots__", "__dict__", "__weakref__", "__annotations__"]
   and f.qualified_name in [
@@ -40,7 +40,7 @@ emit v suppress comments("RUF012") from "python/ruff/noqa-directives";
 
 match "ann-assign" {
     annotation: ann: name | attribute,
-    value: v: _
+    first value: v: _
 } where ann.qualified_name in [
     "typing.ClassVar", "typing_extensions.ClassVar",
     "typing.Final", "typing_extensions.Final",
@@ -51,8 +51,8 @@ match "ann-assign" {
 exclude v;
 
 match "ann-assign" {
-    annotation: subscript { value: ann: name | attribute },
-    value: v: _
+    annotation: subscript { first value: ann: name | attribute },
+    first value: v: _
 } where ann.qualified_name in [
     "typing.ClassVar", "typing_extensions.ClassVar",
     "typing.Final", "typing_extensions.Final",
@@ -63,69 +63,37 @@ match "ann-assign" {
 exclude v;
 
 match cls: "class-def" {
-    "decorator-list": element decorator { has df: name | attribute },
-    body: "ann-assign" { value: v: _ }
-} where df.qualified_name in [
-    "dataclasses.dataclass", "attr.define", "attr.frozen", "attr.mutable",
-    "attrs.define", "attrs.frozen", "attrs.mutable", "attr.s"
-];
+    "decorator-list": element decorator { has df: name | attribute where df.qualified_name in [
+        "dataclasses.dataclass", "attr.define", "attr.frozen", "attr.mutable",
+        "attrs.define", "attrs.frozen", "attrs.mutable", "attr.s"
+    ] },
+    body: "ann-assign" { first value: v: _ }
+};
 exclude v;
 
 match cls: "class-def" {
-    "decorator-list": element decorator { has call { func: df: name | attribute } },
-    body: "ann-assign" { value: v: _ }
-} where df.qualified_name in [
-    "dataclasses.dataclass", "attr.define", "attr.frozen", "attr.mutable",
-    "attrs.define", "attrs.frozen", "attrs.mutable", "attr.s"
-];
+    "decorator-list": element decorator { has call { func: df: name | attribute where df.qualified_name in [
+        "dataclasses.dataclass", "attr.define", "attr.frozen", "attr.mutable",
+        "attrs.define", "attrs.frozen", "attrs.mutable", "attr.s"
+    ] } },
+    body: "ann-assign" { first value: v: _ }
+};
 exclude v;
 
 match cls: "class-def" {
-    has element "call-arguments" { has base: name | attribute },
-    body: assign | "ann-assign" { value: v: _ }
-} where base.qualified_name in [
-    "typing.TypedDict", "typing_extensions.TypedDict",
-    "typing.NamedTuple", "typing_extensions.NamedTuple",
-    "pydantic.BaseModel", "pydantic.v1.BaseModel",
-    "pydantic.BaseConfig", "pydantic.v1.BaseConfig",
-    "pydantic.generics.GenericModel", "pydantic.v1.generics.GenericModel",
-    "pydantic.BaseSettings", "pydantic.v1.BaseSettings", "pydantic_settings.BaseSettings",
-    "sqlmodel.SQLModel",
-    "msgspec.Struct",
-    "enum.Enum", "enum.IntEnum", "enum.StrEnum", "enum.Flag", "enum.IntFlag"
-];
-exclude v;
-
-match cls: "class-def" {
-    has element "call-arguments" {
-        has bref: name {
-            declaration base_cls: "class-def" {
-                parent module,
-                has element "call-arguments" { has eb: name | attribute }
-            }
-        }
-    },
-    body: assign | "ann-assign" { value: v: _ }
-} where eb.qualified_name in [
-    "typing.TypedDict", "typing_extensions.TypedDict",
-    "typing.NamedTuple", "typing_extensions.NamedTuple",
-    "pydantic.BaseModel", "pydantic.v1.BaseModel",
-    "pydantic.BaseConfig", "pydantic.v1.BaseConfig",
-    "pydantic.generics.GenericModel", "pydantic.v1.generics.GenericModel",
-    "pydantic.BaseSettings", "pydantic.v1.BaseSettings", "pydantic_settings.BaseSettings",
-    "sqlmodel.SQLModel",
-    "msgspec.Struct",
-    "enum.Enum", "enum.IntEnum", "enum.StrEnum", "enum.Flag", "enum.IntFlag"
-] and base_cls.binding_writes = 0;
-exclude v;
-
-match cls: "class-def" {
-    has element "call-arguments" { has base: name | attribute },
-    body: assign { targets: t: name, value: v: _ }
-} where base.qualified_name in [
-    "ctypes.Structure", "ctypes.Union", "ctypes.BigEndianStructure", "ctypes.LittleEndianStructure",
-    "ctypes.BigEndianUnion", "ctypes.LittleEndianUnion"
-] and t.static_name = "_fields_";
+    has element "call-arguments" { has base: name | attribute where base.qualified_name in [
+        "typing.TypedDict", "typing_extensions.TypedDict",
+        "typing.NamedTuple", "typing_extensions.NamedTuple",
+        "pydantic.BaseModel", "pydantic.v1.BaseModel",
+        "pydantic.BaseConfig", "pydantic.v1.BaseConfig",
+        "pydantic.generics.GenericModel", "pydantic.v1.generics.GenericModel",
+        "pydantic.BaseSettings", "pydantic.v1.BaseSettings", "pydantic_settings.BaseSettings",
+        "sqlmodel.SQLModel",
+        "msgspec.Struct",
+        "enum.Enum", "enum.IntEnum", "enum.StrEnum", "enum.Flag", "enum.IntFlag"
+    ] },
+    body: assign | "ann-assign" { first value: v: _ }
+};
 exclude v;
 
 match cls: "class-def" {
@@ -133,27 +101,58 @@ match cls: "class-def" {
         has bref: name {
             declaration base_cls: "class-def" {
                 parent module,
-                has element "call-arguments" { has eb: name | attribute }
+                has element "call-arguments" { has eb: name | attribute where eb.qualified_name in [
+                    "typing.TypedDict", "typing_extensions.TypedDict",
+                    "typing.NamedTuple", "typing_extensions.NamedTuple",
+                    "pydantic.BaseModel", "pydantic.v1.BaseModel",
+                    "pydantic.BaseConfig", "pydantic.v1.BaseConfig",
+                    "pydantic.generics.GenericModel", "pydantic.v1.generics.GenericModel",
+                    "pydantic.BaseSettings", "pydantic.v1.BaseSettings", "pydantic_settings.BaseSettings",
+                    "sqlmodel.SQLModel",
+                    "msgspec.Struct",
+                    "enum.Enum", "enum.IntEnum", "enum.StrEnum", "enum.Flag", "enum.IntFlag"
+                ] }
+            } where base_cls.binding_writes = 0
+        }
+    },
+    body: assign | "ann-assign" { first value: v: _ }
+};
+exclude v;
+
+match cls: "class-def" {
+    has element "call-arguments" { has base: name | attribute where base.qualified_name in [
+        "ctypes.Structure", "ctypes.Union", "ctypes.BigEndianStructure", "ctypes.LittleEndianStructure",
+        "ctypes.BigEndianUnion", "ctypes.LittleEndianUnion"
+    ] },
+    body: assign { targets: t: name where t.static_name = "_fields_", first value: v: _ }
+};
+exclude v;
+
+match cls: "class-def" {
+    has element "call-arguments" {
+        has bref: name {
+            declaration base_cls: "class-def" {
+                parent module,
+                has element "call-arguments" { has eb: name | attribute where eb.qualified_name in [
+                    "ctypes.Structure", "ctypes.Union", "ctypes.BigEndianStructure", "ctypes.LittleEndianStructure",
+                    "ctypes.BigEndianUnion", "ctypes.LittleEndianUnion"
+                ] }
             }
         }
     },
-    body: assign { targets: t: name, value: v: _ }
-} where eb.qualified_name in [
-    "ctypes.Structure", "ctypes.Union", "ctypes.BigEndianStructure", "ctypes.LittleEndianStructure",
-    "ctypes.BigEndianUnion", "ctypes.LittleEndianUnion"
-] and t.static_name = "_fields_";
+    body: assign { targets: t: name where t.static_name = "_fields_", first value: v: _ }
+};
 exclude v;
 
 match cls: "class-def" {
     body: a1: "ann-assign" {
         target: t1: name,
-        annotation: subscript { value: ann: name | attribute }
+        annotation: subscript { first value: ann: name | attribute where ann.qualified_name in ["typing.ClassVar", "typing_extensions.ClassVar", "typing.Final", "typing_extensions.Final"] }
     },
     body: a2: assign {
         targets: t2: name,
-        value: v: _
+        first value: v: _
     }
-} where ann.qualified_name in ["typing.ClassVar", "typing_extensions.ClassVar", "typing.Final", "typing_extensions.Final"]
-  and t1.static_name = t2.static_name
+} where t1.static_name = t2.static_name
   and a1.start < a2.start;
 exclude v;

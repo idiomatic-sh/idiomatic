@@ -133,6 +133,33 @@ fn draft_kind_screen_coverage(
     KindScreenCoverage::Partial
 }
 
+/// Returns [`Flag::Raised`] if every screen needle referenced by `grp` is a single byte.
+fn is_single_byte_group(grp: &[ScreenId], needles: &[ByteBox]) -> Flag {
+    if grp
+        .iter()
+        .all(|id| needles.get(id.0).is_some_and(|raw| raw.0.len() == 1))
+    {
+        Flag::Raised
+    } else {
+        Flag::Lowered
+    }
+}
+
+/// Returns [`Flag::Raised`] if `bucket` is non-empty and every clause in `bucket` has a literal screen.
+fn bucket_all_screened(bucket: &[ClauseId], drafts: &[DraftClause]) -> Flag {
+    if !bucket.is_empty()
+        && bucket.iter().all(|id| {
+            drafts
+                .get(id.0)
+                .is_some_and(|draft| !draft.clause.literal_groups.is_empty())
+        })
+    {
+        Flag::Raised
+    } else {
+        Flag::Lowered
+    }
+}
+
 /// Prunes literal and regex pre-parse screens for a single draft clause under an unscreened pack.
 fn prune_single_draft_screens(
     draft: &mut DraftClause,
@@ -143,10 +170,13 @@ fn prune_single_draft_screens(
     regex_entries: &[RegexScreenEntry],
 ) -> Flag {
     let clause = &mut draft.clause;
-    let mut keeps_heavy_fact_screen = false;
-    if draft.root.element == MatchElement::Node {
-        for edge in &draft.root.edges {
-            if edge.target.fact_tests.iter().any(|ft| {
+    let keeps_heavy_fact_screen = draft.root.element == MatchElement::Node
+        && draft
+            .root
+            .edges
+            .iter()
+            .flat_map(|edge| edge.target.fact_tests.iter())
+            .any(|ft| {
                 matches!(
                     ft.property,
                     SyntaxProperty::BindingTarget
@@ -157,12 +187,7 @@ fn prune_single_draft_screens(
                         | SyntaxProperty::PatternReference
                         | SyntaxProperty::PatternSequence
                 )
-            }) {
-                keeps_heavy_fact_screen = true;
-                break;
-            }
-        }
-    }
+            });
     let mut recovered = Flag::Lowered;
     if draft.root.element == MatchElement::Node
         && text_coverage == TextIndexCoverage::Full
@@ -188,16 +213,9 @@ fn prune_single_draft_screens(
                 recovered = Flag::Raised;
             }
         } else if !draft.root.edges.is_empty() && !clause.literal_groups.is_empty() {
-            let mut single_byte_groups = Vec::new();
-            for grp in &clause.literal_groups {
-                if grp
-                    .iter()
-                    .all(|id| needles.get(id.0).is_some_and(|raw| raw.0.len() == 1))
-                {
-                    single_byte_groups.push(grp.clone());
-                }
-            }
-            clause.literal_groups = single_byte_groups.into_boxed_slice();
+            let mut groups = mem::replace(&mut clause.literal_groups, Box::new([])).into_vec();
+            groups.retain(|grp| is_single_byte_group(grp, needles) == Flag::Raised);
+            clause.literal_groups = groups.into_boxed_slice();
         } else {
             clause.literal_groups = Box::new([]);
         }
@@ -249,12 +267,7 @@ pub(super) fn prune_screens_for_unscreened_pack(
     let mut lazy_recovered: FxHashSet<usize> = FxHashSet::default();
     let mut screened_kinds: FxHashSet<KindBits> = FxHashSet::default();
     for (kidx, bucket) in by_kind.iter().enumerate() {
-        if !bucket.is_empty()
-            && bucket.iter().all(|id| {
-                drafts
-                    .get(id.0)
-                    .is_some_and(|draft| !draft.clause.literal_groups.is_empty())
-            })
+        if bucket_all_screened(bucket, drafts) == Flag::Raised
             && let Ok(code) = u16::try_from(kidx)
         {
             screened_kinds.extend([KindBits(code)]);

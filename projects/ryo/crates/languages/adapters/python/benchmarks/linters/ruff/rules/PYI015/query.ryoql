@@ -2,54 +2,54 @@ match a: assign {
     not exists ancestor "function-def" | "async-function-def",
     count(targets: _) = 1,
     targets: t: name,
-    value: v: except constant | call | name | attribute | subscript
+    first value: v: except constant | call | name | attribute | subscript
 } where a.file matches "\.pyi$";
 emit v suppress comments("PYI015") from "python/ruff/noqa-directives";
 
 match a: "ann-assign" {
     not exists ancestor "function-def" | "async-function-def",
-    value: v: except constant
+    first value: v: except constant
 } where a.file matches "\.pyi$";
 emit v suppress comments("PYI015") from "python/ruff/noqa-directives";
 
 match assign {
     not exists ancestor "class-def",
     targets: t: name,
-    value: v: _
+    first value: v: _
 } where t.static_name = "__all__";
 exclude v;
 
 match "ann-assign" {
     not exists ancestor "class-def",
     target: t: name,
-    value: v: _
+    first value: v: _
 } where t.static_name = "__all__";
 exclude v;
 
 match "class-def" {
-    body: assign { targets: t: name, value: v: _ }
+    body: assign { targets: t: name, first value: v: _ }
 } where t.static_name in ["__slots__", "__match_args__"];
 exclude v;
 
 match "class-def" {
-    body: "ann-assign" { target: t: name, value: v: _ }
+    body: "ann-assign" { target: t: name, first value: v: _ }
 } where t.static_name in ["__slots__", "__match_args__"];
 exclude v;
 
 match "ann-assign" {
     annotation: ann: name | attribute,
-    value: v: _
+    first value: v: _
 } where ann.qualified_name in ["typing.TypeAlias", "typing_extensions.TypeAlias"];
 exclude v;
 
 match "ann-assign" {
     annotation: ann: name | attribute,
-    value: v: name | attribute
+    first value: v: name | attribute
 } where ann.qualified_name in ["typing.Final", "typing_extensions.Final"];
 exclude v;
 
 match assign {
-    value: v: call { func: f: name | attribute }
+    first value: v: call { func: f: name | attribute }
 } where f.qualified_name in [
     "typing.TypeVar", "typing.ParamSpec", "typing.TypeVarTuple", "typing.NewType",
     "typing_extensions.TypeVar", "typing_extensions.ParamSpec", "typing_extensions.TypeVarTuple", "typing_extensions.NewType"
@@ -57,7 +57,7 @@ match assign {
 exclude v;
 
 match "ann-assign" {
-    value: v: call { func: f: name | attribute }
+    first value: v: call { func: f: name | attribute }
 } where f.qualified_name in [
     "typing.TypeVar", "typing.ParamSpec", "typing.TypeVarTuple", "typing.NewType",
     "typing_extensions.TypeVar", "typing_extensions.ParamSpec", "typing_extensions.TypeVarTuple", "typing_extensions.NewType"
@@ -115,7 +115,7 @@ match v: attribute where v.qualified_name in [
 exclude v;
 
 match assign {
-    value: v: "bin-op" {
+    first value: v: "bin-op" {
         not exists contains except "bin-op" | name | attribute | subscript | constant,
         not exists contains c: constant where c.text not in ["None"],
         not exists contains b: "bin-op" where b.op in ["plus", "minus", "star", "slash", "doubleslash", "percent", "doublestar", "at", "leftshift", "rightshift", "amper", "circumflex"]

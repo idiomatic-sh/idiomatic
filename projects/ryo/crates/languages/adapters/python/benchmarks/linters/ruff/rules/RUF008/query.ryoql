@@ -1,40 +1,36 @@
-match cls: "class-def" {
-    "decorator-list": element decorator,
-    contains outside("function-def" | "async-function-def" | "class-def" | assign | "ann-assign" | "aug-assign" | expr | if | for | "async-for" | while | with | "async-with" | try | "try-star" | match | raise | assert | delete | import | "import-from") d: name | attribute { parent element decorator },
-    body: "ann-assign" {
-        value: v: list | dict | set | "list-comp" | "dict-comp" | "set-comp"
-    }
-} where d.qualified_name in [
+const DC_DECS = [
     "dataclasses.dataclass", "attr.define", "attr.frozen", "attr.mutable",
     "attrs.define", "attrs.frozen", "attrs.mutable", "attr.s", "attr.attributes", "attr.attrs"
 ];
+
+match cls: "class-def" {
+    "decorator-list": element decorator,
+    contains outside("function-def" | "async-function-def" | "class-def" | assign | "ann-assign" | "aug-assign" | expr | if | for | "async-for" | while | with | "async-with" | try | "try-star" | match | raise | assert | delete | import | "import-from") d: name | attribute { parent element decorator } where d.qualified_name in @DC_DECS,
+    body: "ann-assign" {
+        first value: v: list | dict | set | "list-comp" | "dict-comp" | "set-comp"
+    }
+};
 emit v suppress comments("RUF008") from "python/ruff/noqa-directives";
 
 match cls: "class-def" {
     "decorator-list": element decorator,
     contains outside("function-def" | "async-function-def" | "class-def" | assign | "ann-assign" | "aug-assign" | expr | if | for | "async-for" | while | with | "async-with" | try | "try-star" | match | raise | assert | delete | import | "import-from") call {
-        func: d: name | attribute,
+        func: d: name | attribute where d.qualified_name in @DC_DECS,
         parent element decorator
     },
     body: "ann-assign" {
-        value: v: list | dict | set | "list-comp" | "dict-comp" | "set-comp"
+        first value: v: list | dict | set | "list-comp" | "dict-comp" | "set-comp"
     }
-} where d.qualified_name in [
-    "dataclasses.dataclass", "attr.define", "attr.frozen", "attr.mutable",
-    "attrs.define", "attrs.frozen", "attrs.mutable", "attr.s", "attr.attributes", "attr.attrs"
-];
+};
 emit v suppress comments("RUF008") from "python/ruff/noqa-directives";
 
 match cls: "class-def" {
     "decorator-list": element decorator,
-    contains outside("function-def" | "async-function-def" | "class-def" | assign | "ann-assign" | "aug-assign" | expr | if | for | "async-for" | while | with | "async-with" | try | "try-star" | match | raise | assert | delete | import | "import-from") d: name | attribute { parent element decorator },
+    contains outside("function-def" | "async-function-def" | "class-def" | assign | "ann-assign" | "aug-assign" | expr | if | for | "async-for" | while | with | "async-with" | try | "try-star" | match | raise | assert | delete | import | "import-from") d: name | attribute { parent element decorator } where d.qualified_name in @DC_DECS,
     body: "ann-assign" {
-        value: v: call { func: f: name | attribute }
+        first value: v: call { func: f: name | attribute }
     }
-} where d.qualified_name in [
-    "dataclasses.dataclass", "attr.define", "attr.frozen", "attr.mutable",
-    "attrs.define", "attrs.frozen", "attrs.mutable", "attr.s", "attr.attributes", "attr.attrs"
-] and f.qualified_name in [
+} where f.qualified_name in [
     "builtins.list", "builtins.dict", "builtins.set",
     "collections.Counter", "collections.OrderedDict", "collections.defaultdict", "collections.deque"
 ];
@@ -43,16 +39,13 @@ emit v suppress comments("RUF008") from "python/ruff/noqa-directives";
 match cls: "class-def" {
     "decorator-list": element decorator,
     contains outside("function-def" | "async-function-def" | "class-def" | assign | "ann-assign" | "aug-assign" | expr | if | for | "async-for" | while | with | "async-with" | try | "try-star" | match | raise | assert | delete | import | "import-from") call {
-        func: d: name | attribute,
+        func: d: name | attribute where d.qualified_name in @DC_DECS,
         parent element decorator
     },
     body: "ann-assign" {
-        value: v: call { func: f: name | attribute }
+        first value: v: call { func: f: name | attribute }
     }
-} where d.qualified_name in [
-    "dataclasses.dataclass", "attr.define", "attr.frozen", "attr.mutable",
-    "attrs.define", "attrs.frozen", "attrs.mutable", "attr.s", "attr.attributes", "attr.attrs"
-] and f.qualified_name in [
+} where f.qualified_name in [
     "builtins.list", "builtins.dict", "builtins.set",
     "collections.Counter", "collections.OrderedDict", "collections.defaultdict", "collections.deque"
 ];
@@ -60,14 +53,11 @@ emit v suppress comments("RUF008") from "python/ruff/noqa-directives";
 
 match cls: "class-def" {
     "decorator-list": element decorator,
-    contains outside("function-def" | "async-function-def" | "class-def" | assign | "ann-assign" | "aug-assign" | expr | if | for | "async-for" | while | with | "async-with" | try | "try-star" | match | raise | assert | delete | import | "import-from") d: name | attribute { parent element decorator },
+    contains outside("function-def" | "async-function-def" | "class-def" | assign | "ann-assign" | "aug-assign" | expr | if | for | "async-for" | while | with | "async-with" | try | "try-star" | match | raise | assert | delete | import | "import-from") d: name | attribute { parent element decorator } where d.qualified_name in @DC_DECS,
     body: "ann-assign" {
-        value: v: call { func: subscript { value: f: name | attribute } }
+        first value: v: call { func: subscript { first value: f: name | attribute } }
     }
-} where d.qualified_name in [
-    "dataclasses.dataclass", "attr.define", "attr.frozen", "attr.mutable",
-    "attrs.define", "attrs.frozen", "attrs.mutable", "attr.s", "attr.attributes", "attr.attrs"
-] and f.qualified_name in [
+} where f.qualified_name in [
     "builtins.list", "builtins.dict", "builtins.set",
     "collections.Counter", "collections.OrderedDict", "collections.defaultdict", "collections.deque"
 ];
@@ -76,16 +66,13 @@ emit v suppress comments("RUF008") from "python/ruff/noqa-directives";
 match cls: "class-def" {
     "decorator-list": element decorator,
     contains outside("function-def" | "async-function-def" | "class-def" | assign | "ann-assign" | "aug-assign" | expr | if | for | "async-for" | while | with | "async-with" | try | "try-star" | match | raise | assert | delete | import | "import-from") call {
-        func: d: name | attribute,
+        func: d: name | attribute where d.qualified_name in @DC_DECS,
         parent element decorator
     },
     body: "ann-assign" {
-        value: v: call { func: subscript { value: f: name | attribute } }
+        first value: v: call { func: subscript { first value: f: name | attribute } }
     }
-} where d.qualified_name in [
-    "dataclasses.dataclass", "attr.define", "attr.frozen", "attr.mutable",
-    "attrs.define", "attrs.frozen", "attrs.mutable", "attr.s", "attr.attributes", "attr.attrs"
-] and f.qualified_name in [
+} where f.qualified_name in [
     "builtins.list", "builtins.dict", "builtins.set",
     "collections.Counter", "collections.OrderedDict", "collections.defaultdict", "collections.deque"
 ];
@@ -93,22 +80,22 @@ emit v suppress comments("RUF008") from "python/ruff/noqa-directives";
 
 match "ann-assign" {
     annotation: a: constant where a.text = "None",
-    value: v: _
+    first value: v: _
 };
 exclude v;
 
 match "ann-assign" {
     annotation: subscript {
-        value: u: name | attribute where u.qualified_name in ["typing.Union", "typing_extensions.Union"],
+        first value: u: name | attribute where u.qualified_name in ["typing.Union", "typing_extensions.Union"],
         slice: tuple { not exists elts: _ }
     },
-    value: v: _
+    first value: v: _
 };
 exclude v;
 
 match "ann-assign" {
     annotation: a: name,
-    value: v: _
+    first value: v: _
 } where a.binding_state = "builtin" and a.qualified_name in [
     "builtins.bool", "builtins.bytes", "builtins.complex", "builtins.float",
     "builtins.int", "builtins.object", "builtins.range", "builtins.str"
@@ -117,7 +104,7 @@ exclude v;
 
 match "ann-assign" {
     annotation: a: name | attribute,
-    value: v: _
+    first value: v: _
 } where a.qualified_name in [
     "builtins.frozenset", "builtins.tuple", "builtins.frozendict",
     "typing.ClassVar", "typing_extensions.ClassVar",
@@ -132,8 +119,8 @@ match "ann-assign" {
 exclude v;
 
 match "ann-assign" {
-    annotation: subscript { value: a: name | attribute },
-    value: v: _
+    annotation: subscript { first value: a: name | attribute },
+    first value: v: _
 } where a.qualified_name in [
     "builtins.frozenset", "builtins.tuple", "builtins.frozendict",
     "typing.ClassVar", "typing_extensions.ClassVar",
@@ -151,7 +138,7 @@ match "ann-assign" {
         left: l: constant | name | attribute,
         right: r: constant | name | attribute
     } where b.op = "vbar",
-    value: v: _
+    first value: v: _
 } where (l.text = "None" or l.qualified_name in [
     "collections.abc.Sized", "typing.LiteralString", "typing.Sized",
     "builtins.bool", "builtins.bytes", "builtins.complex", "builtins.float",
@@ -179,10 +166,10 @@ exclude v;
 
 match "ann-assign" {
     annotation: subscript {
-        value: o: name | attribute,
+        first value: o: name | attribute,
         slice: e0: constant | name | attribute
     },
-    value: v: _
+    first value: v: _
 } where o.qualified_name in ["typing.Optional", "typing_extensions.Optional"]
   and (e0.text = "None" or e0.qualified_name in [
     "collections.abc.Sized", "typing.LiteralString", "typing.Sized",
@@ -200,10 +187,10 @@ exclude v;
 
 match "ann-assign" {
     annotation: subscript {
-        value: o: name | attribute,
-        slice: subscript { value: e0: name | attribute }
+        first value: o: name | attribute,
+        slice: subscript { first value: e0: name | attribute }
     },
-    value: v: _
+    first value: v: _
 } where o.qualified_name in ["typing.Optional", "typing_extensions.Optional"]
   and e0.qualified_name in [
     "builtins.frozenset", "builtins.tuple", "builtins.frozendict",
@@ -218,14 +205,14 @@ exclude v;
 
 match "ann-assign" {
     annotation: subscript {
-        value: u: name | attribute,
+        first value: u: name | attribute,
         slice: tuple {
             count(elts: _) = 2,
             first elts: e0: constant | name | attribute,
             last elts: e1: constant | name | attribute
         }
     },
-    value: v: _
+    first value: v: _
 } where u.qualified_name in ["typing.Union", "typing_extensions.Union"]
   and e0.field_index = 0 and e1.field_index = 1
   and (e0.text = "None" or e0.qualified_name in [
@@ -255,10 +242,10 @@ exclude v;
 
 match "ann-assign" {
     annotation: subscript {
-        value: ann: name | attribute,
+        first value: ann: name | attribute,
         slice: tuple { elts: e0: constant | name | attribute }
     },
-    value: v: _
+    first value: v: _
 } where ann.qualified_name in ["typing.Annotated", "typing_extensions.Annotated"]
   and e0.field_index = 0
   and (e0.text = "None" or e0.qualified_name in [

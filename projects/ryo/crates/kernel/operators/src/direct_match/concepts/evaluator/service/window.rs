@@ -6,11 +6,12 @@ use super::super::types::{
 use super::condition;
 use crate::direct_match::concepts::vm_ir::schema::CompiledRegex;
 use crate::direct_match::schema::{
-    CompiledClause, CompiledCondition, CompiledOrGroup, FileContext, SourceBytes, StructuralHit,
+    BoundSlot, CompiledClause, CompiledCondition, CompiledOrGroup, FileContext, SourceBytes,
+    StructuralHit,
 };
 use rustc_hash::FxHashMap;
 use ryo_language::walk::concepts::syntax_stream::schema::SyntaxValue;
-use ryo_language::{Count, Flag, Offset};
+use ryo_language::{Count, Flag, Offset, SyntaxProperty};
 use ryo_plan::pattern_plan::types::{MatchValue, Series};
 use std::cmp::Ordering;
 use std::collections::BTreeSet;
@@ -217,15 +218,16 @@ pub(super) fn cond_has_group_win(cond: &CompiledCondition) -> Flag {
 
 /// Return whether any branch of `or_group` contains a file-stream condition.
 pub(super) fn or_group_has_file_stream(or_group: &CompiledOrGroup) -> Flag {
-    for branch in &or_group.0 {
-        if branch
-            .iter()
-            .any(|cond| cond_has_file_stream(cond) == Flag::Raised)
-        {
-            return Flag::Raised;
-        }
+    if or_group
+        .0
+        .iter()
+        .flat_map(|branch| branch.iter())
+        .any(|cond| cond_has_file_stream(cond) == Flag::Raised)
+    {
+        Flag::Raised
+    } else {
+        Flag::Lowered
     }
-    Flag::Lowered
 }
 
 /// Return whether `clause` uses any file-stream condition or `or` group.
@@ -261,20 +263,21 @@ pub(super) fn clause_has_group_win(clause: &CompiledClause) -> Flag {
 /// Return whether `clause` can run on the single-row fast path without row expansion or windows.
 #[inline]
 pub(super) fn is_simple_clause(clause: &CompiledClause) -> Flag {
-    if clause.has_window != Flag::Lowered {
-        return Flag::Lowered;
+    if clause.has_window != Flag::Lowered
+        || clause
+            .conditions
+            .iter()
+            .any(|cond| matches!(cond.condition.right, MatchValue::Path(_)))
+        || clause
+            .conditions
+            .iter()
+            .flat_map(|cond| cond.reads.iter())
+            .any(|read| condition::is_collection_prop(read.property) == Flag::Raised)
+    {
+        Flag::Lowered
+    } else {
+        Flag::Raised
     }
-    for cond in &clause.conditions {
-        if matches!(cond.condition.right, MatchValue::Path(_))
-            || cond
-                .reads
-                .iter()
-                .any(|read| condition::is_collection_prop(read.property) == Flag::Raised)
-        {
-            return Flag::Lowered;
-        }
-    }
-    Flag::Raised
 }
 
 /// Partition hits stably in O(N) so clauses requiring CFG flow queries execute before non-CFG clauses.
@@ -312,6 +315,38 @@ enum SeriesStep<'a> {
     CombinePriorMax,
 }
 
+/// Looks up the start byte offset of capture `slot` in one row's bounded binding list.
+#[inline]
+fn find_bound_start<N>(bindings: &[BoundSlot<N>], slot: Count) -> Result<EvalInt, EvalReject>
+where
+    N: Copy,
+{
+    let bound = bindings
+        .iter()
+        .find(|bound| bound.slot == slot)
+        .ok_or(EvalReject::Undefined)?;
+    Ok(EvalInt(i64::from(bound.start.0)))
+}
+
+/// Looks up one numeric fact `(slot, prop)` in one row's bounded fact list.
+#[inline]
+fn find_numeric_fact(
+    facts: &[FactEntry],
+    slot: Count,
+    prop: SyntaxProperty,
+) -> Result<EvalInt, EvalReject> {
+    match facts
+        .iter()
+        .find(|fact| fact.slot == slot && fact.prop == prop)
+    {
+        Some(FactEntry {
+            val: SyntaxValue::Number(num),
+            ..
+        }) => Ok(EvalInt(i64::from(*num))),
+        _ => Err(EvalReject::Undefined),
+    }
+}
+
 /// Evaluate one leaf `Series::Start` or `Series::Column` directly across `rows`.
 fn eval_leaf_series<N>(series: &Series, rows: &[FactRow<N>]) -> Result<Vec<EvalInt>, EvalReject>
 where
@@ -321,28 +356,13 @@ where
     match series {
         Series::Start(slot) => {
             for row in rows {
-                let bound = row
-                    .bindings
-                    .iter()
-                    .find(|bound| bound.slot == *slot)
-                    .ok_or(EvalReject::Undefined)?;
-                out.push(EvalInt(i64::from(bound.start.0)));
+                out.push(find_bound_start(&row.bindings, *slot)?);
             }
             Ok(out)
         }
         Series::Column(slot, prop) => {
             for row in rows {
-                match row
-                    .facts
-                    .iter()
-                    .find(|fact| fact.slot == *slot && fact.prop == *prop)
-                {
-                    Some(FactEntry {
-                        val: SyntaxValue::Number(num),
-                        ..
-                    }) => out.push(EvalInt(i64::from(*num))),
-                    _ => return Err(EvalReject::Undefined),
-                }
+                out.push(find_numeric_fact(&row.facts, *slot, *prop)?);
             }
             Ok(out)
         }

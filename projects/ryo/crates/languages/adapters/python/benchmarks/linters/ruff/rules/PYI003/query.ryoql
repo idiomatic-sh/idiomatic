@@ -1,13 +1,13 @@
 match c: compare {
     count(comparators: _) = 1,
-    left: subscript { value: v: name | attribute },
+    left: subscript { first value: v: name | attribute },
     parent if
 } where c.file matches "\.pyi$" and v.qualified_name = "sys.version_info";
 emit c suppress comments("PYI003") from "python/ruff/noqa-directives";
 
 match c: compare {
     count(comparators: _) = 1,
-    left: subscript { value: v: name | attribute },
+    left: subscript { first value: v: name | attribute },
     parent "bool-op" { parent if }
 } where c.file matches "\.pyi$" and v.qualified_name = "sys.version_info";
 emit c suppress comments("PYI003") from "python/ruff/noqa-directives";
@@ -29,7 +29,7 @@ emit c suppress comments("PYI003") from "python/ruff/noqa-directives";
 match c: compare {
     count(comparators: _) = 1,
     left: subscript {
-        value: v: name | attribute,
+        first value: v: name | attribute,
         slice: z: constant
     },
     comparators: n: constant
@@ -54,7 +54,7 @@ exclude c;
 match c: compare {
     count(comparators: _) = 1,
     left: subscript {
-        value: v: name | attribute,
+        first value: v: name | attribute,
         slice: slice {
             not exists lower: _,
             not exists step: _,

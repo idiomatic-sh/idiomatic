@@ -3,14 +3,14 @@ pattern mutable_or_call = list | dict | set | "list-comp" | "dict-comp" | "set-c
 match kw: keyword {
     parent element "call-arguments" { parent call { func: f: name | attribute } },
     arg: element identifier,
-    value: v: @mutable_or_call
+    first value: v: @mutable_or_call
 } where f.qualified_name = "contextvars.ContextVar" and kw.static_name = "default";
 emit v suppress comments("B039") from "python/ruff/noqa-directives";
 
 match kw: keyword {
-    parent element "call-arguments" { parent call { func: subscript { value: f: name | attribute } } },
+    parent element "call-arguments" { parent call { func: subscript { first value: f: name | attribute } } },
     arg: element identifier,
-    value: v: @mutable_or_call
+    first value: v: @mutable_or_call
 } where f.qualified_name = "contextvars.ContextVar" and kw.static_name = "default";
 emit v suppress comments("B039") from "python/ruff/noqa-directives";
 
@@ -29,7 +29,7 @@ match v: call {
 exclude v;
 
 match v: call {
-    func: subscript { value: cf: name | attribute },
+    func: subscript { first value: cf: name | attribute },
     parent kw: keyword { arg: element identifier }
 } where kw.static_name = "default" and cf.qualified_name in [
     "datetime.date", "datetime.datetime", "datetime.time", "datetime.timedelta",

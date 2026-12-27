@@ -4,8 +4,8 @@
 mod meta;
 
 use self::meta::{
-    RequiredKindCollector, TokenRootInputs, build_token_root_presence, collect_required_kinds,
-    compute_exclude_in_root, mark_keyed_order_guards,
+    RequiredKindCollector, TokenRootInputs, build_token_root_presence, collect_key_only_slots,
+    collect_required_kinds, compute_exclude_in_root, mark_keyed_order_guards,
 };
 use super::super::types::local::OrGroupSplit;
 use super::super::types::{
@@ -19,7 +19,7 @@ use crate::direct_match::concepts::vm_ir::ops::VmProgram;
 use crate::direct_match::concepts::vm_ir::schema::{CapturePattern, SlotTarget};
 use crate::direct_match::errors::DirectCompileError;
 use crate::direct_match::schema::internal::{
-    ClauseSpatialRef, CompiledShape, FactRead, MaxByteOffset, ScreenId,
+    ClauseSpatialRef, CompiledEdge, CompiledShape, FactRead, MaxByteOffset, ScreenId,
 };
 use crate::direct_match::schema::{
     CompiledClause, CompiledCondition, CompiledOrGroup, DescendBits, RequiredAdjacentToken,
@@ -291,21 +291,30 @@ fn compile_clause_conditions(
     })
 }
 
+/// Returns [`Flag::Raised`] if any direct edge in `edges` navigates across siblings.
+fn has_sibling_navigation(edges: &[CompiledEdge]) -> Flag {
+    if edges.iter().any(|sub_edge| {
+        matches!(
+            sub_edge.navigation,
+            Navigation::After
+                | Navigation::Before
+                | Navigation::Prev
+                | Navigation::Prior
+                | Navigation::Next
+                | Navigation::Leading
+        )
+    }) {
+        Flag::Raised
+    } else {
+        Flag::Lowered
+    }
+}
+
 /// Returns [`Flag::Raised`] if any root child target is token-based and navigates siblings.
 fn root_reuses_tokens(root: &CompiledShape, node_kinds: KindMask) -> Flag {
     for edge in &root.edges {
         if trie_select::is_node_only_target(&edge.target, node_kinds) == Flag::Lowered
-            && edge.target.edges.iter().any(|sub_edge| {
-                matches!(
-                    sub_edge.navigation,
-                    Navigation::After
-                        | Navigation::Before
-                        | Navigation::Prev
-                        | Navigation::Prior
-                        | Navigation::Next
-                        | Navigation::Leading
-                )
-            })
+            && has_sibling_navigation(&edge.target.edges) == Flag::Raised
         {
             return Flag::Raised;
         }
@@ -553,6 +562,7 @@ pub(super) fn compile_clause(
     };
     let mut slot_domains = BTreeMap::new();
     shape_validate::collect_slot_domains(&clause.root, node_kinds, &mut slot_domains);
+    let key_only_slots = collect_key_only_slots(clause);
     let mut ctx = ShapeCtx {
         pack,
         node_kinds,
@@ -565,6 +575,7 @@ pub(super) fn compile_clause(
         uses_index: pre.uses_index,
         has_window: pre.has_window,
         needs_anc_capture,
+        key_only_slots,
     };
     let mut root = shape::compile_root_shape(&clause.root, &mut ctx)?;
     *max_kind = ctx.max_kind;
@@ -573,10 +584,16 @@ pub(super) fn compile_clause(
         mut needs_cfg,
         mut literal_groups,
         mut regex_ids,
+        key_only_slots: validated_key_only,
         ..
     } = ctx;
     let mut seen = BTreeSet::new();
-    shape_validate::validate_shape(&root, &mut seen, pack.capabilities.multi_valued_fields)?;
+    shape_validate::validate_shape(
+        &root,
+        &mut seen,
+        pack.capabilities.multi_valued_fields,
+        &validated_key_only,
+    )?;
 
     let CompiledClauseConds {
         file_guards,

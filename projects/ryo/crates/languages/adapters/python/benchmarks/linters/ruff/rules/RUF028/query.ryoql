@@ -35,7 +35,7 @@ emit c suppress comments("RUF028") from "python/ruff/noqa-directives";
 
 match c: token comment {
     parent d: "function-def" | "async-function-def" | "class-def" {
-        "decorator-list": dec: element decorator,
+        first "decorator-list": dec: element decorator,
         name: dn: element identifier,
         has c0: token comment where c0.line_head = true
     }
@@ -47,8 +47,8 @@ emit c suppress comments("RUF028") from "python/ruff/noqa-directives";
 
 match c: token comment {
     parent stmt: for | "async-for" | while {
-        body: b0: _,
-        orelse: o0: _
+        first body: b0: _,
+        last orelse: o0: _
     }
 } where c.line_head = true
   and c.text matches "^#[ \x09\x0c]*(?:fmt:[ \x09\x0c]*off|yapf:[ \x09\x0c]*disable)[ \x09\x0c]*$"
@@ -58,8 +58,8 @@ emit c suppress comments("RUF028") from "python/ruff/noqa-directives";
 
 match c: token comment {
     parent stmt: for | "async-for" | while {
-        body: b0: _,
-        orelse: o0: _,
+        first body: b0: _,
+        last orelse: o0: _,
         has c0: token comment where c0.line_head = true
     }
 } where c.line_head = true
@@ -70,8 +70,8 @@ emit c suppress comments("RUF028") from "python/ruff/noqa-directives";
 
 match c: token comment {
     parent stmt: if {
-        body: b0: _,
-        orelse: o0: element "elif-else-clause" { not exists after element "elif-else-clause" }
+        first body: b0: _,
+        first orelse: o0: element "elif-else-clause" { not exists after element "elif-else-clause" }
     }
 } where c.line_head = true
   and c.text matches "^#[ \x09\x0c]*(?:fmt:[ \x09\x0c]*off|yapf:[ \x09\x0c]*disable)[ \x09\x0c]*$"
@@ -81,8 +81,8 @@ emit c suppress comments("RUF028") from "python/ruff/noqa-directives";
 
 match c: token comment {
     parent stmt: try | "try-star" {
-        body: b0: _,
-        handlers: h0: "except-handler"
+        first body: b0: _,
+        first handlers: h0: "except-handler"
     }
 } where c.line_head = true
   and c.text matches "^#[ \x09\x0c]*(?:fmt:[ \x09\x0c]*off|yapf:[ \x09\x0c]*disable)[ \x09\x0c]*$"
@@ -92,8 +92,8 @@ emit c suppress comments("RUF028") from "python/ruff/noqa-directives";
 
 match c: token comment {
     parent stmt: try | "try-star" {
-        body: b0: _,
-        finalbody: f0: _
+        first body: b0: _,
+        last finalbody: f0: _
     }
 } where c.line_head = true
   and c.text matches "^#[ \x09\x0c]*(?:fmt:[ \x09\x0c]*off|yapf:[ \x09\x0c]*disable)[ \x09\x0c]*$"

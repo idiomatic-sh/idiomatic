@@ -198,13 +198,10 @@ fn emit_static_name_segments(
     regexes: &mut Vec<RegexScreenSpec>,
     regex_ids: &mut Vec<ScreenId>,
 ) {
-    let mut has_ascii_alpha = false;
-    for word in &words {
-        if word.0.iter().any(u8::is_ascii_alphabetic) {
-            has_ascii_alpha = true;
-            break;
-        }
-    }
+    let has_ascii_alpha = words
+        .iter()
+        .flat_map(|word| word.0.iter())
+        .any(u8::is_ascii_alphabetic);
     if has_ascii_alpha {
         intern_ci_static_name(words, regexes, regex_ids);
     } else {

@@ -2,7 +2,7 @@ match s: constant {
     not exists after _,
     not exists before keyword { arg: a: element identifier where a.text = "name" },
     has element "string-part",
-    not exists before keyword { arg: co: element identifier where co.text = "covariant", value: v: constant where v.text = "True" },
+    not exists before keyword { arg: co: element identifier where co.text = "covariant", first value: v: constant where v.text = "True" },
     parent element "call-arguments" {
         parent call {
             func: f: name | attribute,
@@ -17,7 +17,7 @@ match s: constant {
     not exists after _,
     not exists before keyword { arg: a: element identifier where a.text = "name" },
     has element "string-part",
-    not exists before keyword { arg: co: element identifier where co.text = "contravariant", value: v: constant where v.text = "True" },
+    not exists before keyword { arg: co: element identifier where co.text = "contravariant", first value: v: constant where v.text = "True" },
     parent element "call-arguments" {
         parent call {
             func: f: name | attribute,
@@ -32,7 +32,7 @@ match s: constant {
     not exists after _,
     not exists before keyword { arg: a: element identifier where a.text = "name" },
     has element "string-part",
-    before keyword { arg: co: element identifier where co.text in ["covariant", "contravariant"], value: v: constant where v.text = "True" },
+    before keyword { arg: co: element identifier where co.text in ["covariant", "contravariant"], first value: v: constant where v.text = "True" },
     parent element "call-arguments" {
         parent call {
             func: f: name | attribute,
@@ -45,9 +45,9 @@ emit f suppress comments("PLC0105") from "python/ruff/noqa-directives";
 
 match kw: keyword {
     arg: a: element identifier,
-    value: s: constant { has element "string-part" },
-    not exists before keyword { arg: co: element identifier where co.text = "covariant", value: v: constant where v.text = "True" },
-    not exists after keyword { arg: co2: element identifier where co2.text = "covariant", value: v2: constant where v2.text = "True" },
+    first value: s: constant { has element "string-part" },
+    not exists before keyword { arg: co: element identifier where co.text = "covariant", first value: v: constant where v.text = "True" },
+    not exists after keyword { arg: co2: element identifier where co2.text = "covariant", first value: v2: constant where v2.text = "True" },
     parent element "call-arguments" {
         parent call {
             func: f: name | attribute,
@@ -61,9 +61,9 @@ emit f suppress comments("PLC0105") from "python/ruff/noqa-directives";
 
 match kw: keyword {
     arg: a: element identifier,
-    value: s: constant { has element "string-part" },
-    not exists before keyword { arg: co: element identifier where co.text = "contravariant", value: v: constant where v.text = "True" },
-    not exists after keyword { arg: co2: element identifier where co2.text = "contravariant", value: v2: constant where v2.text = "True" },
+    first value: s: constant { has element "string-part" },
+    not exists before keyword { arg: co: element identifier where co.text = "contravariant", first value: v: constant where v.text = "True" },
+    not exists after keyword { arg: co2: element identifier where co2.text = "contravariant", first value: v2: constant where v2.text = "True" },
     parent element "call-arguments" {
         parent call {
             func: f: name | attribute,
@@ -77,8 +77,8 @@ emit f suppress comments("PLC0105") from "python/ruff/noqa-directives";
 
 match kw: keyword {
     arg: a: element identifier,
-    value: s: constant { has element "string-part" },
-    before keyword { arg: co: element identifier where co.text in ["covariant", "contravariant"], value: v: constant where v.text = "True" },
+    first value: s: constant { has element "string-part" },
+    before keyword { arg: co: element identifier where co.text in ["covariant", "contravariant"], first value: v: constant where v.text = "True" },
     parent element "call-arguments" {
         parent call {
             func: f: name | attribute,
@@ -92,8 +92,8 @@ emit f suppress comments("PLC0105") from "python/ruff/noqa-directives";
 
 match kw: keyword {
     arg: a: element identifier,
-    value: s: constant { has element "string-part" },
-    after keyword { arg: co: element identifier where co.text in ["covariant", "contravariant"], value: v: constant where v.text = "True" },
+    first value: s: constant { has element "string-part" },
+    after keyword { arg: co: element identifier where co.text in ["covariant", "contravariant"], first value: v: constant where v.text = "True" },
     parent element "call-arguments" {
         parent call {
             func: f: name | attribute,
@@ -107,10 +107,10 @@ emit f suppress comments("PLC0105") from "python/ruff/noqa-directives";
 
 match kw1: keyword {
     arg: a1: element identifier,
-    value: v1: constant,
+    first value: v1: constant,
     before kw2: keyword {
         arg: a2: element identifier,
-        value: v2: constant
+        first value: v2: constant
     },
     parent element "call-arguments" {
         parent call { func: f: name | attribute, parent assign }

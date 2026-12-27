@@ -154,6 +154,26 @@ where
     }
 }
 
+/// Returns [`Flag::Raised`] if every file-level guard in `branch` succeeds under `ctx`.
+fn file_branch_holds(branch: &[CompiledCondition], ctx: &EvalCtx<'_, ()>) -> Flag {
+    for guard in branch {
+        if condition::eval_file_cond(guard, ctx).is_err() {
+            return Flag::Lowered;
+        }
+    }
+    Flag::Raised
+}
+
+/// Returns [`Flag::Raised`] if at least one branch in `group` holds under `ctx`.
+fn file_or_group_holds(group: &CompiledOrGroup, ctx: &EvalCtx<'_, ()>) -> Flag {
+    for branch in &group.0 {
+        if file_branch_holds(branch, ctx) == Flag::Raised {
+            return Flag::Raised;
+        }
+    }
+    Flag::Lowered
+}
+
 impl<Pol, G, I> EvaluatorServicePort for EvaluatorService<'_, Pol, G, I>
 where
     Pol: PolicyServicePort,
@@ -182,27 +202,11 @@ where
             child_counts: &[],
             window: Err(EvalReject::Undefined),
         };
-        for guard in guards {
-            if condition::eval_file_cond(guard, &ctx).is_err() {
-                return Flag::Lowered;
-            }
+        if file_branch_holds(guards, &ctx) == Flag::Lowered {
+            return Flag::Lowered;
         }
         for group in or_groups {
-            let mut branch_ok = Flag::Lowered;
-            for branch in &group.0 {
-                let mut all_ok = Flag::Raised;
-                for guard in branch {
-                    if condition::eval_file_cond(guard, &ctx).is_err() {
-                        all_ok = Flag::Lowered;
-                        break;
-                    }
-                }
-                if all_ok == Flag::Raised {
-                    branch_ok = Flag::Raised;
-                    break;
-                }
-            }
-            if branch_ok == Flag::Lowered {
+            if file_or_group_holds(group, &ctx) == Flag::Lowered {
                 return Flag::Lowered;
             }
         }

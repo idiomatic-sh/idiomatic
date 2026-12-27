@@ -1,8 +1,8 @@
 match a: "ann-assign" {
     annotation: subscript {
-        value: fin: name | attribute,
+        first value: fin: name | attribute,
         slice: subscript {
-            value: lit: name | attribute,
+            first value: lit: name | attribute,
             slice: constant
         }
     }

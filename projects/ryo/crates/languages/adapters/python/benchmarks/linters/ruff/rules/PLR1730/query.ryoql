@@ -5,12 +5,12 @@ match s: if {
     test: c: compare {
         count(comparators: _) = 1,
         left: l: _,
-        comparators: r: _
+        first comparators: r: _
     } where c.op in ["less", "lessequal", "greater", "greaterequal"],
-    body: assign {
+    first body: assign {
         count(targets: _) = 1,
-        targets: t: _,
-        value: v: _
+        first targets: t: _,
+        first value: v: _
     }
 } where ((t.expression_key = l.expression_key and v.expression_key = r.expression_key)
      or (t.expression_key = r.expression_key and v.expression_key = l.expression_key));

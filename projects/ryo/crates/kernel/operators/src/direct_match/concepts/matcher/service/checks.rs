@@ -74,6 +74,14 @@ impl TupleColCodec for ExactTupleCol {
     }
 }
 
+/// Appends the Unicode lowercase expansion of one scalar `ch` (at most 3 chars) to `buf`.
+#[inline]
+fn push_char_lowercase_utf8(ch: char, buf: &mut Vec<u8>, utf8_buf: &mut [u8; 4]) {
+    for lc in ch.to_lowercase() {
+        buf.extend_from_slice(lc.encode_utf8(utf8_buf).as_bytes());
+    }
+}
+
 /// Encode tuple-set column bytes in lowercase.
 struct LowerTupleCol;
 
@@ -97,9 +105,7 @@ impl TupleColCodec for LowerTupleCol {
             let start = buf.len();
             let mut utf8_buf = [0_u8; 4];
             for ch in text.chars() {
-                for lc in ch.to_lowercase() {
-                    buf.extend_from_slice(lc.encode_utf8(&mut utf8_buf).as_bytes());
-                }
+                push_char_lowercase_utf8(ch, buf, &mut utf8_buf);
             }
             let Ok(len) = u32::try_from(buf.len().saturating_sub(start)) else {
                 return Err(WalkError::Library);
@@ -283,7 +289,7 @@ where
 {
     let bytes = local::slice_of(run.step.source, session.state.reg(reg)?.span())?;
     for group in &data.allow {
-        if !group.iter().any(|item| item.as_ref() == bytes.0) {
+        if local::word_list_matches(group, bytes.0) == Flag::Lowered {
             return Ok(Flag::Lowered);
         }
     }

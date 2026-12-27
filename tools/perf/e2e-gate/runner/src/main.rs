@@ -93,13 +93,13 @@ use ruff_python_ast::PythonVersion;
 use ryo_python::settings::PythonTargetVersion;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fs;
 use std::io::{BufWriter, Write};
 use std::num::NonZeroUsize;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Condvar, Mutex, PoisonError};
 use std::time::Instant;
 
 #[derive(Clone, Default)]
@@ -693,6 +693,87 @@ struct PassMeta<'a> {
     dump_dedup_jsonl: Option<&'a Path>,
 }
 
+/// Maximum concurrent source bytes admitted across parallel workers before throttling large files.
+const MAX_INFLIGHT_BYTES: usize = 32 * 1024 * 1024;
+
+struct BudgetState {
+    in_flight: usize,
+    waiters: usize,
+}
+
+/// Deadlock-free concurrent source-byte budget preventing multi-worker RSS spikes on giant files.
+///
+/// Whenever `in_flight == 0`, any single file is admitted unconditionally even if its size exceeds
+/// `limit`, guaranteeing forward progress without deadlock.
+struct InFlightByteBudget {
+    state: Mutex<BudgetState>,
+    released: Condvar,
+    limit: usize,
+}
+
+struct InFlightBytePermit<'a> {
+    budget: &'a InFlightByteBudget,
+    bytes: usize,
+}
+
+impl InFlightByteBudget {
+    const fn new(limit: usize) -> Self {
+        Self {
+            state: Mutex::new(BudgetState {
+                in_flight: 0,
+                waiters: 0,
+            }),
+            released: Condvar::new(),
+            limit,
+        }
+    }
+
+    fn acquire(&self, bytes: usize) -> InFlightBytePermit<'_> {
+        let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+        if state.in_flight > 0 && state.in_flight.saturating_add(bytes) > self.limit {
+            state.waiters = state.waiters.saturating_add(1);
+            state = self
+                .released
+                .wait_while(state, |guard| {
+                    guard.in_flight > 0 && guard.in_flight.saturating_add(bytes) > self.limit
+                })
+                .unwrap_or_else(PoisonError::into_inner);
+            state.waiters = state.waiters.saturating_sub(1);
+        }
+        state.in_flight = state.in_flight.saturating_add(bytes);
+        drop(state);
+        InFlightBytePermit {
+            budget: self,
+            bytes,
+        }
+    }
+
+    #[cfg(test)]
+    fn current_in_flight(&self) -> usize {
+        self.state
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .in_flight
+    }
+}
+
+impl Drop for InFlightBytePermit<'_> {
+    fn drop(&mut self) {
+        let waiters = {
+            let mut state = self
+                .budget
+                .state
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner);
+            state.in_flight = state.in_flight.saturating_sub(self.bytes);
+            state.waiters
+        };
+        if waiters > 0 {
+            self.budget.released.notify_all();
+        }
+    }
+}
+
 /// The digest covers exactly the bytes of the optional JSONL dump, including each LF.
 struct FindingStream {
     hasher: Sha256,
@@ -759,6 +840,103 @@ impl FindingStream {
     }
 }
 
+/// Streams canonical `all` and `dedup` findings simultaneously while eliding the second SHA-256
+/// until the first duplicate is observed (cloning the exact running digest state on divergence).
+struct DualFindingStream {
+    all: FindingStream,
+    dedup_dump: Option<BufWriter<fs::File>>,
+    dedup_hasher: Option<Sha256>,
+    dedup_chunk: Vec<u8>,
+}
+
+impl DualFindingStream {
+    fn new(all_path: Option<&Path>, dedup_path: Option<&Path>) -> Result<Self, String> {
+        let all = FindingStream::new(all_path)?;
+        let dedup_dump = dedup_path
+            .map(|path| {
+                fs::File::create(path)
+                    .map(BufWriter::new)
+                    .map_err(|err| format!("failed to create {}: {err}", path.display()))
+            })
+            .transpose()?;
+        Ok(Self {
+            all,
+            dedup_dump,
+            dedup_hasher: None,
+            dedup_chunk: Vec::new(),
+        })
+    }
+
+    fn flush_dedup_chunk(&mut self) -> Result<(), String> {
+        if self.dedup_chunk.is_empty() {
+            return Ok(());
+        }
+        if let Some(hasher) = &mut self.dedup_hasher {
+            hasher.update(&self.dedup_chunk);
+        }
+        if let Some(writer) = &mut self.dedup_dump {
+            writer
+                .write_all(&self.dedup_chunk)
+                .map_err(|err| err.to_string())?;
+        }
+        self.dedup_chunk.clear();
+        Ok(())
+    }
+
+    fn push_unique(&mut self, line: &[u8]) -> Result<(), String> {
+        self.all.push(line)?;
+        if self.dedup_hasher.is_some() {
+            if self.dedup_chunk.len() + line.len() + 1 > FindingStream::CHUNK_CAPACITY {
+                self.flush_dedup_chunk()?;
+            }
+            if line.len() + 1 > FindingStream::CHUNK_CAPACITY {
+                if let Some(hasher) = &mut self.dedup_hasher {
+                    hasher.update(line);
+                    hasher.update(b"\n");
+                }
+                if let Some(writer) = &mut self.dedup_dump {
+                    writer.write_all(line).map_err(|err| err.to_string())?;
+                    writer.write_all(b"\n").map_err(|err| err.to_string())?;
+                }
+            } else {
+                self.dedup_chunk.extend_from_slice(line);
+                self.dedup_chunk.push(b'\n');
+            }
+        } else if let Some(writer) = &mut self.dedup_dump {
+            writer.write_all(line).map_err(|err| err.to_string())?;
+            writer.write_all(b"\n").map_err(|err| err.to_string())?;
+        }
+        Ok(())
+    }
+
+    fn push_duplicate(&mut self, line: &[u8]) -> Result<(), String> {
+        if self.dedup_hasher.is_none() {
+            self.all.flush_chunk()?;
+            self.dedup_hasher = Some(self.all.hasher.clone());
+            self.dedup_chunk = Vec::with_capacity(FindingStream::CHUNK_CAPACITY);
+        }
+        self.all.push(line)
+    }
+
+    fn finish(mut self) -> Result<(String, String), String> {
+        self.flush_dedup_chunk()?;
+        let sha256_all = self.all.finish()?;
+        let sha256_dedup = if let Some(hasher) = self.dedup_hasher.take() {
+            if let Some(writer) = &mut self.dedup_dump {
+                writer.flush().map_err(|err| err.to_string())?;
+            }
+            format!("{:x}", hasher.finalize())
+        } else {
+            if let Some(writer) = &mut self.dedup_dump {
+                writer.flush().map_err(|err| err.to_string())?;
+            }
+            sha256_all.clone()
+        };
+        Ok((sha256_all, sha256_dedup))
+    }
+}
+
+#[cfg(test)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct CompactFinding {
     rule_idx: u32,
@@ -767,7 +945,17 @@ pub(crate) struct CompactFinding {
     end: u32,
 }
 
+#[cfg(test)]
 const _: () = assert!(std::mem::size_of::<CompactFinding>() == 16);
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct BucketHit {
+    file_rank: u32,
+    start: u32,
+    end: u32,
+}
+
+const _: () = assert!(std::mem::size_of::<BucketHit>() == 12);
 
 const POW10: [u64; 10] = [
     1,
@@ -844,22 +1032,76 @@ fn push_u32_decimal(buf: &mut Vec<u8>, mut n: u32) {
 }
 
 #[inline]
-fn write_canonical_json_line(
+fn write_canonical_json_parts(
     buf: &mut Vec<u8>,
-    finding: CompactFinding,
-    json_rules: &[Vec<u8>],
-    json_files: &[Vec<u8>],
+    json_rule: &[u8],
+    json_file: &[u8],
+    start: u32,
+    end: u32,
 ) {
     buf.clear();
     buf.extend_from_slice(br#"{"rule":"#);
-    buf.extend_from_slice(&json_rules[finding.rule_idx as usize]);
+    buf.extend_from_slice(json_rule);
     buf.extend_from_slice(br#","file":"#);
-    buf.extend_from_slice(&json_files[finding.file_idx as usize]);
+    buf.extend_from_slice(json_file);
     buf.extend_from_slice(br#","start":"#);
-    push_u32_decimal(buf, finding.start);
+    push_u32_decimal(buf, start);
     buf.extend_from_slice(br#","end":"#);
-    push_u32_decimal(buf, finding.end);
+    push_u32_decimal(buf, end);
     buf.push(b'}');
+}
+
+/// Zero-auxiliary-buffer in-place parallel unstable sort bounded to `max_threads`.
+fn par_sort_slice<T, F>(slice: &mut [T], max_threads: usize, cmp: &F)
+where
+    T: Copy + Send,
+    F: Fn(&T, &T) -> std::cmp::Ordering + Sync,
+{
+    const SEQ_THRESHOLD: usize = 32_768;
+    let len = slice.len();
+    if max_threads <= 1 || len < SEQ_THRESHOLD {
+        slice.sort_unstable_by(cmp);
+        return;
+    }
+    let mid = len / 2;
+    if cmp(&slice[mid], &slice[0]) == std::cmp::Ordering::Less {
+        slice.swap(0, mid);
+    }
+    if cmp(&slice[len - 1], &slice[mid]) == std::cmp::Ordering::Less {
+        slice.swap(mid, len - 1);
+        if cmp(&slice[mid], &slice[0]) == std::cmp::Ordering::Less {
+            slice.swap(0, mid);
+        }
+    }
+    let pivot = slice[mid];
+    let mut left_idx = 0_usize;
+    let mut right_idx = len - 1;
+    loop {
+        while cmp(&slice[left_idx], &pivot) == std::cmp::Ordering::Less {
+            left_idx += 1;
+        }
+        while cmp(&slice[right_idx], &pivot) == std::cmp::Ordering::Greater {
+            right_idx -= 1;
+        }
+        if left_idx >= right_idx {
+            break;
+        }
+        slice.swap(left_idx, right_idx);
+        left_idx += 1;
+        right_idx -= 1;
+    }
+    let split = right_idx + 1;
+    if split == 0 || split == len {
+        slice.sort_unstable_by(cmp);
+        return;
+    }
+    let (left, right) = slice.split_at_mut(split);
+    let left_threads = ((max_threads * left.len()) / len).clamp(1, max_threads - 1);
+    let right_threads = max_threads - left_threads;
+    std::thread::scope(|scope| {
+        scope.spawn(|| par_sort_slice(left, left_threads, cmp));
+        par_sort_slice(right, right_threads, cmp);
+    });
 }
 
 fn compute_json_ranks(encoded: &[Vec<u8>]) -> (Vec<u32>, usize) {
@@ -880,11 +1122,15 @@ fn compute_json_ranks(encoded: &[Vec<u8>]) -> (Vec<u32>, usize) {
     (ranks, (rank as usize) + 1)
 }
 
+/// Compact per-file hit list `(file_idx, Vec<(rule_idx, start, end)>)`.
+type FileHitChunk = (u32, Vec<(u32, u32, u32)>);
+
 #[derive(Default)]
 pub(crate) struct NativeBatch {
     rules: Vec<String>,
     files: Vec<String>,
-    findings: Vec<CompactFinding>,
+    /// Per-file hit chunks `(file_idx, Vec<(rule_idx, start, end)>)` in exact publication order.
+    chunks: Vec<FileHitChunk>,
     workers: usize,
     files_processed: usize,
     cache_replayed: usize,
@@ -895,6 +1141,21 @@ pub(crate) struct NativeBatch {
 }
 
 impl NativeBatch {
+    #[cfg(test)]
+    fn chunks_from_compact(findings: Vec<CompactFinding>) -> Vec<FileHitChunk> {
+        let mut chunks: Vec<FileHitChunk> = Vec::new();
+        for hit in findings {
+            if let Some((last_file, last_hits)) = chunks.last_mut()
+                && *last_file == hit.file_idx
+            {
+                last_hits.push((hit.rule_idx, hit.start, hit.end));
+            } else {
+                chunks.push((hit.file_idx, vec![(hit.rule_idx, hit.start, hit.end)]));
+            }
+        }
+        chunks
+    }
+
     fn merge(&mut self, other: Self) {
         self.workers = self.workers.max(other.workers);
         self.files_processed += other.files_processed;
@@ -904,13 +1165,13 @@ impl NativeBatch {
         self.wall_ms += other.wall_ms;
         self.cpu_ms += other.cpu_ms;
 
-        if self.rules.is_empty() && self.files.is_empty() && self.findings.is_empty() {
+        if self.rules.is_empty() && self.files.is_empty() && self.chunks.is_empty() {
             self.rules = other.rules;
             self.files = other.files;
-            self.findings = other.findings;
+            self.chunks = other.chunks;
             return;
         }
-        if other.findings.is_empty() {
+        if other.chunks.is_empty() {
             return;
         }
 
@@ -950,19 +1211,18 @@ impl NativeBatch {
             file_remap.push(mapped);
         }
 
-        self.findings.reserve(other.findings.len());
-        for hit in other.findings {
-            self.findings.push(CompactFinding {
-                rule_idx: rule_remap[hit.rule_idx as usize],
-                file_idx: file_remap[hit.file_idx as usize],
-                start: hit.start,
-                end: hit.end,
-            });
+        self.chunks.reserve(other.chunks.len());
+        for (file_idx, mut hits) in other.chunks {
+            let mapped_file = file_remap[file_idx as usize];
+            for (rule_idx, _, _) in &mut hits {
+                *rule_idx = rule_remap[*rule_idx as usize];
+            }
+            self.chunks.push((mapped_file, hits));
         }
     }
 }
 
-fn summarize_batch(mut native: NativeBatch, meta: &PassMeta<'_>) -> Result<PassSummary, String> {
+fn summarize_batch(native: NativeBatch, meta: &PassMeta<'_>) -> Result<PassSummary, String> {
     let json_rules: Vec<Vec<u8>> = native
         .rules
         .iter()
@@ -973,75 +1233,271 @@ fn summarize_batch(mut native: NativeBatch, meta: &PassMeta<'_>) -> Result<PassS
         .iter()
         .map(|file| serde_json::to_vec(file).map_err(|e| e.to_string()))
         .collect::<Result<_, _>>()?;
-    let (rule_rank, _) = compute_json_ranks(&json_rules);
+    let (rule_rank, unique_rules) = compute_json_ranks(&json_rules);
     let (file_rank, unique_files) = compute_json_ranks(&json_files);
 
-    let rows_emitted = native.findings.len();
+    let mut rank_to_rule = vec![0_usize; unique_rules];
+    for (idx, &rank) in rule_rank.iter().enumerate() {
+        rank_to_rule[rank as usize] = idx;
+    }
+    let mut rank_to_file = vec![0_usize; unique_files];
+    for (idx, &rank) in file_rank.iter().enumerate() {
+        rank_to_file[rank as usize] = idx;
+    }
+
+    let workers = native.workers.max(1);
     let mut line_buf = Vec::with_capacity(256);
 
-    // Pass 1: unsorted publication hash/dump + distinct productive file count.
+    // Single-chunk fast path: zero-copy in-place parallel sort with zero auxiliary buffer.
+    if native.chunks.len() == 1 {
+        let (file_idx, mut hits) = native.chunks.into_iter().next().expect("len == 1");
+        let rows_emitted = hits.len();
+        let productive = usize::from(!hits.is_empty());
+        let json_file = &json_files[file_idx as usize];
+
+        let mut publication = FindingStream::new(meta.dump_unsorted_jsonl)?;
+        for &(rule_idx, start, end) in &hits {
+            write_canonical_json_parts(
+                &mut line_buf,
+                &json_rules[rule_idx as usize],
+                json_file,
+                start,
+                end,
+            );
+            publication.push(&line_buf)?;
+        }
+        let sha256_unsorted = publication.finish()?;
+
+        par_sort_slice(&mut hits, workers, &|a, b| {
+            rule_rank[a.0 as usize]
+                .cmp(&rule_rank[b.0 as usize])
+                .then_with(|| cmp_u32_json_decimal(a.1, b.1, true))
+                .then_with(|| cmp_u32_json_decimal(a.2, b.2, false))
+        });
+
+        let canonical_findings = hits.len();
+        let mut streams = DualFindingStream::new(meta.dump_jsonl, meta.dump_dedup_jsonl)?;
+        let mut canonical_dedup_findings = 0_usize;
+        let mut prev_rule_rank: Option<u32> = None;
+        let mut prev_key: Option<(u32, u32, u32)> = None;
+        let mut prefix_len = 0_usize;
+        let stderr_handle = std::io::stderr();
+        let mut stderr_writer = meta
+            .emit_findings_stderr
+            .then(|| BufWriter::new(stderr_handle.lock()));
+
+        for &(rule_idx, start, end) in &hits {
+            let rr = rule_rank[rule_idx as usize];
+            let key = (rr, start, end);
+            let is_new = prev_key != Some(key);
+            if is_new {
+                prev_key = Some(key);
+                canonical_dedup_findings += 1;
+                if prev_rule_rank != Some(rr) {
+                    prev_rule_rank = Some(rr);
+                    line_buf.clear();
+                    line_buf.extend_from_slice(br#"{"rule":"#);
+                    line_buf.extend_from_slice(&json_rules[rank_to_rule[rr as usize]]);
+                    line_buf.extend_from_slice(br#","file":"#);
+                    line_buf.extend_from_slice(json_file);
+                    line_buf.extend_from_slice(br#","start":"#);
+                    prefix_len = line_buf.len();
+                } else {
+                    line_buf.truncate(prefix_len);
+                }
+                push_u32_decimal(&mut line_buf, start);
+                line_buf.extend_from_slice(br#","end":"#);
+                push_u32_decimal(&mut line_buf, end);
+                line_buf.push(b'}');
+                streams.push_unique(&line_buf)?;
+            } else {
+                streams.push_duplicate(&line_buf)?;
+            }
+            if let Some(err) = stderr_writer.as_mut() {
+                err.write_all(&line_buf).map_err(|e| e.to_string())?;
+                err.write_all(b"\n").map_err(|e| e.to_string())?;
+            }
+        }
+        drop(hits);
+        if let Some(mut err) = stderr_writer {
+            err.flush().map_err(|e| e.to_string())?;
+        }
+        let (sha256_all, sha256_dedup) = streams.finish()?;
+
+        return Ok(PassSummary {
+            pass_name: meta.pass_name.to_owned(),
+            effective_workers: native.workers,
+            rules_loaded: meta.rules_loaded,
+            files_listed: meta.files_listed,
+            wall_ms: native.wall_ms,
+            cpu_ms: native.cpu_ms,
+            rows_emitted,
+            canonical_findings,
+            canonical_dedup_findings,
+            sha256_unsorted,
+            sha256_all,
+            sha256_dedup,
+            tally_reads: native.files_processed,
+            tally_files: native.files_processed,
+            tally_evaluated: native.files_processed.saturating_sub(native.live_refused),
+            cache_replayed: native.cache_replayed,
+            tally_productive: productive,
+            tally_refused_files: native.refused,
+            tally_refused: native.refused,
+            ..PassSummary::default()
+        });
+    }
+
+    // Multi-chunk path: stream Pass 1 (`sha256_unsorted`) while draining chunks directly into
+    // `rule_rank`-ordered buckets (freeing each chunk immediately as it is drained).
     let mut publication = FindingStream::new(meta.dump_unsorted_jsonl)?;
     let mut seen_file = vec![false; unique_files];
     let mut productive = 0_usize;
-    for &finding in &native.findings {
-        let fr = file_rank[finding.file_idx as usize] as usize;
-        if !seen_file[fr] {
-            seen_file[fr] = true;
+    let mut rows_emitted = 0_usize;
+    let mut buckets: Vec<Vec<BucketHit>> = (0..unique_rules).map(|_| Vec::new()).collect();
+
+    for (file_idx, hits) in native.chunks {
+        if hits.is_empty() {
+            continue;
+        }
+        let fr = file_rank[file_idx as usize];
+        let fr_usize = fr as usize;
+        if !seen_file[fr_usize] {
+            seen_file[fr_usize] = true;
             productive += 1;
         }
-        write_canonical_json_line(&mut line_buf, finding, &json_rules, &json_files);
-        publication.push(&line_buf)?;
+        rows_emitted += hits.len();
+        let json_file = &json_files[file_idx as usize];
+        for &(rule_idx, start, end) in &hits {
+            write_canonical_json_parts(
+                &mut line_buf,
+                &json_rules[rule_idx as usize],
+                json_file,
+                start,
+                end,
+            );
+            publication.push(&line_buf)?;
+            buckets[rule_rank[rule_idx as usize] as usize].push(BucketHit {
+                file_rank: fr,
+                start,
+                end,
+            });
+        }
+        drop(hits);
     }
     let sha256_unsorted = publication.finish()?;
 
-    // Sort compact findings IN-PLACE in exact canonical JSON byte-order.
-    // Because JSON-encoded strings include their closing quote `"` and escape internal quotes,
-    // no encoded string is ever a proper prefix of another, so `(rule_rank, file_rank)` matches
-    // UTF-8 byte order of `{"rule":...,"file":...` identically.
-    native.findings.sort_unstable_by(|a, b| {
-        rule_rank[a.rule_idx as usize]
-            .cmp(&rule_rank[b.rule_idx as usize])
-            .then_with(|| file_rank[a.file_idx as usize].cmp(&file_rank[b.file_idx as usize]))
+    // Sort all `rule_rank` buckets in exact canonical JSON order in parallel across `workers`
+    // threads using in-place unstable sort (zero auxiliary merge-sort buffer).
+    let cmp_bucket = |a: &BucketHit, b: &BucketHit| {
+        a.file_rank
+            .cmp(&b.file_rank)
             .then_with(|| cmp_u32_json_decimal(a.start, b.start, true))
             .then_with(|| cmp_u32_json_decimal(a.end, b.end, false))
-    });
+    };
+    if workers == 1 {
+        for bucket in &mut buckets {
+            if bucket.len() > 1 {
+                bucket.sort_unstable_by(cmp_bucket);
+            }
+        }
+    } else {
+        let large_threshold = (rows_emitted / workers).max(65_536);
+        let mut small_buckets: Vec<&mut [BucketHit]> = Vec::new();
+        let mut large_buckets: Vec<&mut [BucketHit]> = Vec::new();
+        for bucket in &mut buckets {
+            if bucket.len() <= 1 {
+                continue;
+            }
+            if bucket.len() >= large_threshold {
+                large_buckets.push(bucket.as_mut_slice());
+            } else {
+                small_buckets.push(bucket.as_mut_slice());
+            }
+        }
+        if !small_buckets.is_empty() {
+            // Sort ascending so `.pop()` dispatches longest buckets first (LPT).
+            small_buckets.sort_unstable_by_key(|slice| slice.len());
+            let pool = Mutex::new(small_buckets);
+            let pool_ref = &pool;
+            let num_threads = workers.min(pool_ref.lock().expect("pool lock").len());
+            std::thread::scope(|scope| {
+                for _ in 0..num_threads {
+                    scope.spawn(move || {
+                        loop {
+                            let next = pool_ref
+                                .lock()
+                                .unwrap_or_else(PoisonError::into_inner)
+                                .pop();
+                            let Some(slice) = next else {
+                                break;
+                            };
+                            slice.sort_unstable_by(cmp_bucket);
+                        }
+                    });
+                }
+            });
+        }
+        for large in large_buckets {
+            par_sort_slice(large, workers, &cmp_bucket);
+        }
+    }
 
-    // Pass 2: single streaming pass over sorted compact findings for both `all` and `dedup`.
-    let canonical_findings = native.findings.len();
-    let mut all = FindingStream::new(meta.dump_jsonl)?;
-    let mut dedup = FindingStream::new(meta.dump_dedup_jsonl)?;
+    // Pass 2: single streaming pass across sorted buckets in canonical `rule_rank` order,
+    // dropping each bucket immediately after streaming.
+    let canonical_findings = rows_emitted;
+    let mut streams = DualFindingStream::new(meta.dump_jsonl, meta.dump_dedup_jsonl)?;
     let mut canonical_dedup_findings = 0_usize;
-    let mut prev_key: Option<(u32, u32, u32, u32)> = None;
     let stderr_handle = std::io::stderr();
     let mut stderr_writer = meta
         .emit_findings_stderr
         .then(|| BufWriter::new(stderr_handle.lock()));
 
-    for &finding in &native.findings {
-        let key = (
-            rule_rank[finding.rule_idx as usize],
-            file_rank[finding.file_idx as usize],
-            finding.start,
-            finding.end,
-        );
-        let is_new = prev_key != Some(key);
-        if is_new {
-            prev_key = Some(key);
-            canonical_dedup_findings += 1;
-            write_canonical_json_line(&mut line_buf, finding, &json_rules, &json_files);
-            dedup.push(&line_buf)?;
+    for (r_rank, bucket) in buckets.into_iter().enumerate() {
+        if bucket.is_empty() {
+            continue;
         }
-        all.push(&line_buf)?;
-        if let Some(err) = stderr_writer.as_mut() {
-            err.write_all(&line_buf).map_err(|e| e.to_string())?;
-            err.write_all(b"\n").map_err(|e| e.to_string())?;
+        let json_rule = &json_rules[rank_to_rule[r_rank]];
+        let mut prev_file_rank: Option<u32> = None;
+        let mut prev_hit: Option<(u32, u32, u32)> = None;
+        let mut prefix_len = 0_usize;
+        for hit in &bucket {
+            let key = (hit.file_rank, hit.start, hit.end);
+            let is_new = prev_hit != Some(key);
+            if is_new {
+                prev_hit = Some(key);
+                canonical_dedup_findings += 1;
+                if prev_file_rank != Some(hit.file_rank) {
+                    prev_file_rank = Some(hit.file_rank);
+                    line_buf.clear();
+                    line_buf.extend_from_slice(br#"{"rule":"#);
+                    line_buf.extend_from_slice(json_rule);
+                    line_buf.extend_from_slice(br#","file":"#);
+                    line_buf.extend_from_slice(&json_files[rank_to_file[hit.file_rank as usize]]);
+                    line_buf.extend_from_slice(br#","start":"#);
+                    prefix_len = line_buf.len();
+                } else {
+                    line_buf.truncate(prefix_len);
+                }
+                push_u32_decimal(&mut line_buf, hit.start);
+                line_buf.extend_from_slice(br#","end":"#);
+                push_u32_decimal(&mut line_buf, hit.end);
+                line_buf.push(b'}');
+                streams.push_unique(&line_buf)?;
+            } else {
+                streams.push_duplicate(&line_buf)?;
+            }
+            if let Some(err) = stderr_writer.as_mut() {
+                err.write_all(&line_buf).map_err(|e| e.to_string())?;
+                err.write_all(b"\n").map_err(|e| e.to_string())?;
+            }
         }
+        drop(bucket);
     }
     if let Some(mut err) = stderr_writer {
         err.flush().map_err(|e| e.to_string())?;
     }
-    let sha256_all = all.finish()?;
-    let sha256_dedup = dedup.finish()?;
+    let (sha256_all, sha256_dedup) = streams.finish()?;
 
     Ok(PassSummary {
         pass_name: meta.pass_name.to_owned(),
@@ -1697,7 +2153,7 @@ mod tests {
             NativeBatch {
                 rules: vec!["a".to_owned(), "b".to_owned()],
                 files: vec!["lib.rs".to_owned()],
-                findings: vec![b1, a, b2],
+                chunks: NativeBatch::chunks_from_compact(vec![b1, a, b2]),
                 workers: 1,
                 files_processed: 1,
                 cache_replayed: 0,
@@ -1852,7 +2308,7 @@ mod tests {
                 NativeBatch {
                     rules,
                     files,
-                    findings,
+                    chunks: NativeBatch::chunks_from_compact(findings),
                     workers: 2,
                     files_processed,
                     cache_replayed: 0,
@@ -1948,6 +2404,119 @@ mod tests {
             summary.sha256_dedup,
             format!("{:x}", Sha256::digest(&ref_dedup_bytes))
         );
+    }
+
+    #[test]
+    fn summarize_batch_parallel_compact_finding_matches_single_worker_bit_for_bit() {
+        // Exercises both single-chunk and multi-chunk paths above par_sort_slice's 32K threshold,
+        // with both unique-only and duplicate-heavy workloads across 1w and 4w.
+        let rules: Vec<String> = (0..12).map(|i| format!("R{i}")).collect();
+        let files: Vec<String> = (0..6).map(|i| format!("dir/file_{i}.json")).collect();
+
+        // Deterministic xorshift64 sequence spanning multi-digit offsets and duplicates.
+        let mut seed = 0x9e37_79b9_7f4a_7c15_u64;
+        let mut next_u32 = || -> u32 {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            (seed as u32) % 200_000
+        };
+
+        // 1. Multi-chunk workload with large bucket (> 65,536 hits in rule 0) + small buckets + dups.
+        let mut multi_chunks: Vec<FileHitChunk> = Vec::new();
+        for f_idx in 0_u32..6_u32 {
+            let mut hits = Vec::with_capacity(16_000);
+            for i in 0..16_000 {
+                let r_idx = if i % 2 == 0 {
+                    0_u32
+                } else {
+                    1 + (i as u32 % 11)
+                };
+                let start = if i % 17 == 0 { 42 } else { next_u32() };
+                let end = start.saturating_add(1 + (next_u32() % 50));
+                hits.push((r_idx, start, end));
+            }
+            multi_chunks.push((f_idx, hits));
+        }
+
+        let run_case = |chunks: Vec<FileHitChunk>, workers: usize| {
+            summarize_batch(
+                NativeBatch {
+                    rules: rules.clone(),
+                    files: files.clone(),
+                    chunks,
+                    workers,
+                    files_processed: 6,
+                    cache_replayed: 0,
+                    refused: 0,
+                    live_refused: 0,
+                    wall_ms: 1.0,
+                    cpu_ms: 1.0,
+                },
+                &PassMeta {
+                    pass_name: "par",
+                    rules_loaded: rules.len(),
+                    files_listed: files.len(),
+                    emit_findings_stderr: false,
+                    dump_unsorted_jsonl: None,
+                    dump_jsonl: None,
+                    dump_dedup_jsonl: None,
+                },
+            )
+            .expect("summarize")
+        };
+
+        let multi_1w = run_case(multi_chunks.clone(), 1);
+        let multi_4w = run_case(multi_chunks, 4);
+        assert_eq!(multi_1w.rows_emitted, multi_4w.rows_emitted);
+        assert_eq!(multi_1w.canonical_findings, multi_4w.canonical_findings);
+        assert_eq!(
+            multi_1w.canonical_dedup_findings,
+            multi_4w.canonical_dedup_findings
+        );
+        assert_eq!(multi_1w.sha256_unsorted, multi_4w.sha256_unsorted);
+        assert_eq!(multi_1w.sha256_all, multi_4w.sha256_all);
+        assert_eq!(multi_1w.sha256_dedup, multi_4w.sha256_dedup);
+        assert!(multi_1w.canonical_dedup_findings < multi_1w.canonical_findings);
+
+        // 2. Single-chunk zero-duplicate workload (> 40K hits) exercising par_sort_slice + elided dedup SHA.
+        let single_hits: Vec<(u32, u32, u32)> = (0_u32..40_000_u32)
+            .map(|i| (i % 12, i * 3 + (i % 7), i * 3 + 20))
+            .collect();
+        let single_1w = run_case(vec![(0, single_hits.clone())], 1);
+        let single_4w = run_case(vec![(0, single_hits)], 4);
+        assert_eq!(single_1w.sha256_unsorted, single_4w.sha256_unsorted);
+        assert_eq!(single_1w.sha256_all, single_4w.sha256_all);
+        assert_eq!(single_1w.sha256_dedup, single_4w.sha256_dedup);
+        assert_eq!(single_4w.sha256_all, single_4w.sha256_dedup);
+        assert_eq!(single_4w.canonical_dedup_findings, 40_000);
+    }
+
+    #[test]
+    fn in_flight_byte_budget_admits_giant_file_without_deadlock_and_bounds_concurrency() {
+        let budget = InFlightByteBudget::new(1_000);
+        // Giant single file exceeding limit is admitted immediately when in_flight == 0.
+        let giant = budget.acquire(5_000);
+        assert_eq!(budget.current_in_flight(), 5_000);
+        drop(giant);
+        assert_eq!(budget.current_in_flight(), 0);
+
+        // Concurrent workers never exceed limit when holding <= limit sized permits.
+        let max_seen = AtomicUsize::new(0);
+        std::thread::scope(|scope| {
+            for _ in 0..4 {
+                scope.spawn(|| {
+                    for _ in 0..10 {
+                        let _permit = budget.acquire(400);
+                        let cur = budget.current_in_flight();
+                        max_seen.fetch_max(cur, Ordering::Relaxed);
+                        std::thread::yield_now();
+                    }
+                });
+            }
+        });
+        assert_eq!(budget.current_in_flight(), 0);
+        assert!(max_seen.load(Ordering::Relaxed) <= 1_000);
     }
 
     #[test]
@@ -2291,7 +2860,6 @@ pub(crate) mod structural {
         let mut cache =
             warm_cache::WarmCache::try_load(cli.cache_dir.as_deref(), cache_fp, active_rule_count)
                 .map_err(|err| format!("warm cache load failed: {err}"))?;
-        let cache_ref = &cache;
         // LPT (longest-processing-time-first) scheduling on multi-worker runs eliminates tail stragglers.
         let mut order: Vec<(usize, u64)> = (0..paths.len())
             .map(|idx| {
@@ -2308,10 +2876,11 @@ pub(crate) mod structural {
         if workers > 1 {
             order.sort_unstable_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
         }
-        let order_ref = &order;
         let profile_ryoql = cli.profile_ryoql;
         struct WorkerBatchOutput {
-            chunks: Vec<(usize, Vec<CompactFinding>)>,
+            chunks: Vec<FileHitChunk>,
+            replayed_refs: Vec<(usize, warm_cache::CacheKey)>,
+            live_refs: Vec<(usize, warm_cache::CacheKey)>,
             live_executed: usize,
             cache_replayed: usize,
             refused: usize,
@@ -2320,206 +2889,203 @@ pub(crate) mod structural {
             file_stats: Vec<(String, f64, usize, usize, usize)>,
             cache_updates: Vec<(warm_cache::CacheKey, warm_cache::CachedFile)>,
         }
-        let execute = |next: &AtomicUsize| -> Result<WorkerBatchOutput, String> {
-            let worker = worker.clone();
-            let mut executor = direct_executor(&worker, &worker, kit.clone());
-            let mut run_prof = profile_ryoql.then(|| ExecutionProfile::from(&program));
-            let mut file_stats: Vec<(String, f64, usize, usize, usize)> = Vec::new();
-            let mut chunks = Vec::new();
-            let mut cache_updates = Vec::new();
-            let mut init_cache: HashMap<PathBuf, bool> = HashMap::new();
-            let mut live_executed = 0_usize;
-            let mut cache_replayed = 0_usize;
-            let mut refused = 0_usize;
-            let mut live_refused = 0_usize;
-            const LARGE_BYTES: u64 = 32_768;
-            const SMALL_CHUNK: usize = 8;
-            loop {
-                let cur = next.load(Ordering::Relaxed);
-                if cur >= order_ref.len() {
-                    break;
-                }
-                let step = if workers > 1 && order_ref[cur].1 >= LARGE_BYTES {
-                    1
-                } else {
-                    SMALL_CHUNK
-                };
-                let lo = next.fetch_add(step, Ordering::Relaxed);
-                if lo >= order_ref.len() {
-                    break;
-                }
-                let hi = (lo + step).min(order_ref.len());
-                for &(file_idx, _) in &order_ref[lo..hi] {
-                    let file = paths[file_idx];
-                    let full_path = request.root.join(file);
-                    let mut executable = ryo_language::Flag::Lowered;
-                    let mut readable = ryo_language::Flag::Raised;
-                    #[cfg(unix)]
-                    {
-                        use std::os::unix::fs::PermissionsExt as _;
-                        if let Ok(meta) = fs::metadata(&full_path)
-                            && (meta.permissions().mode() & 0o111) != 0
-                        {
-                            executable = ryo_language::Flag::Raised;
-                        }
+        let mut total_prof = profile_ryoql.then(|| ExecutionProfile::from(&program));
+        let mut all_file_stats: Vec<(String, f64, usize, usize, usize)> = Vec::new();
+        let (
+            mut all_chunks,
+            replayed_refs,
+            live_refs,
+            live_executed,
+            cache_replayed,
+            refused,
+            live_refused,
+            new_cache_updates,
+        ) = {
+            let cache_ref = &cache;
+            let order_ref = &order;
+            let budget = InFlightByteBudget::new(MAX_INFLIGHT_BYTES);
+            let budget_ref = &budget;
+            let execute = |next: &AtomicUsize| -> Result<WorkerBatchOutput, String> {
+                let worker = worker.clone();
+                let mut executor = direct_executor(&worker, &worker, kit.clone());
+                let mut run_prof = profile_ryoql.then(|| ExecutionProfile::from(&program));
+                let mut file_stats: Vec<(String, f64, usize, usize, usize)> = Vec::new();
+                let mut chunks: Vec<FileHitChunk> = Vec::new();
+                let mut replayed_refs: Vec<(usize, warm_cache::CacheKey)> = Vec::new();
+                let mut live_refs: Vec<(usize, warm_cache::CacheKey)> = Vec::new();
+                let mut cache_updates = Vec::new();
+                let mut init_cache: HashMap<PathBuf, bool> = HashMap::new();
+                let mut live_executed = 0_usize;
+                let mut cache_replayed = 0_usize;
+                let mut refused = 0_usize;
+                let mut live_refused = 0_usize;
+                const LARGE_BYTES: u64 = 32_768;
+                const SMALL_CHUNK: usize = 8;
+                loop {
+                    let cur = next.load(Ordering::Relaxed);
+                    if cur >= order_ref.len() {
+                        break;
                     }
-                    let disk;
-                    let bytes: &[u8] = if let Some((_, edited)) =
-                        request.beside.iter().find(|(path, _)| path == file)
-                    {
-                        edited.as_bytes()
+                    let step = if workers > 1 && order_ref[cur].1 >= LARGE_BYTES {
+                        1
                     } else {
-                        match fs::read(&full_path) {
-                            Ok(content) => {
-                                disk = content;
-                                &disk
-                            }
-                            Err(_) if prefix == "python/ruff" => {
-                                readable = ryo_language::Flag::Lowered;
-                                b""
-                            }
-                            Err(e) => return Err(format!("{file}: {e}")),
-                        }
+                        SMALL_CHUNK
                     };
-                    let module_str = if prefix == "python/ruff" {
-                        python_module_path_on_disk_cached(&request.root, file, &mut init_cache)
-                    } else {
-                        String::new()
-                    };
-                    let cache_key = if cache_ref.is_enabled() {
-                        let key = warm_cache::file_key(
-                            file,
-                            bytes,
-                            executable == ryo_language::Flag::Raised,
-                            readable == ryo_language::Flag::Raised,
-                            &module_str,
-                        );
-                        if let Some(cached) = cache_ref.get(&key) {
-                            cache_replayed += 1;
-                            match cached {
-                                warm_cache::CachedFile::Rejected => refused += 1,
-                                warm_cache::CachedFile::Hits(cached_hits) => {
-                                    if !cached_hits.is_empty() {
-                                        let file_idx_u32 =
-                                            u32::try_from(file_idx).map_err(|_| {
-                                                String::from("file index exceeds u32::MAX")
-                                            })?;
-                                        let mut file_hits = Vec::with_capacity(cached_hits.len());
-                                        for &(rule_idx, start_off, end_off) in cached_hits {
-                                            if usize::try_from(rule_idx)
-                                                .map_or(true, |idx| idx >= active_rule_count)
-                                            {
-                                                return Err(format!(
-                                                    "warm cache corrupt: rule ordinal {rule_idx} >= active rules {active_rule_count}"
-                                                ));
-                                            }
-                                            file_hits.push(CompactFinding {
-                                                rule_idx,
-                                                file_idx: file_idx_u32,
-                                                start: start_off,
-                                                end: end_off,
-                                            });
-                                        }
-                                        chunks.push((file_idx, file_hits));
-                                    }
+                    let lo = next.fetch_add(step, Ordering::Relaxed);
+                    if lo >= order_ref.len() {
+                        break;
+                    }
+                    let hi = (lo + step).min(order_ref.len());
+                    for &(file_idx, scheduled_len) in &order_ref[lo..hi] {
+                        let file = paths[file_idx];
+                        let full_path = request.root.join(file);
+                        let mut executable = ryo_language::Flag::Lowered;
+                        let mut readable = ryo_language::Flag::Raised;
+                        let mut meta_len = scheduled_len;
+                        #[cfg(unix)]
+                        {
+                            use std::os::unix::fs::PermissionsExt as _;
+                            if let Ok(meta) = fs::metadata(&full_path) {
+                                meta_len = meta.len();
+                                if (meta.permissions().mode() & 0o111) != 0 {
+                                    executable = ryo_language::Flag::Raised;
                                 }
                             }
-                            continue;
                         }
-                        Some(key)
-                    } else {
-                        None
-                    };
-                    let file_ctx = ryo_operators::direct_match::schema::FileContext {
-                        path: file.into(),
-                        executable,
-                        module: module_str.as_str().into(),
-                        readable,
-                    };
-                    live_executed += 1;
-                    let raw = if let Some(prof) = run_prof.as_mut() {
-                        let t0 = Instant::now();
-                        let n0 = prof.nodes_visited.0;
-                        let d0 = prof.anchor_dispatches.0;
-                        let h0 = prof.structural_hits.0;
-                        let res = executor.execute_profiled(&program, file_ctx, bytes.into(), prof);
-                        let dt_ms = t0.elapsed().as_secs_f64() * 1_000.0;
-                        file_stats.push((
-                            file.to_owned(),
-                            dt_ms,
-                            prof.nodes_visited.0 - n0,
-                            prof.anchor_dispatches.0 - d0,
-                            prof.structural_hits.0 - h0,
-                        ));
-                        res
-                    } else {
-                        executor.execute(&program, file_ctx, bytes.into())
-                    };
-                    let hits = match raw {
-                        Ok(hits) => hits,
-                        Err(ryo_language::connection::errors::WalkError::Rejected) => {
-                            refused += 1;
-                            live_refused += 1;
-                            if let Some(key) = cache_key {
-                                cache_updates.push((key, warm_cache::CachedFile::Rejected));
+                        #[cfg(not(unix))]
+                        if meta_len == 0
+                            && let Ok(meta) = fs::metadata(&full_path)
+                        {
+                            meta_len = meta.len();
+                        }
+                        let beside_edit = request.beside.iter().find(|(path, _)| path == file);
+                        let reserve_bytes = match beside_edit {
+                            Some((_, edited)) => edited.len(),
+                            None => usize::try_from(meta_len).unwrap_or(usize::MAX),
+                        };
+                        let budget_permit = budget_ref.acquire(reserve_bytes);
+                        let mut disk: Option<Vec<u8>> = None;
+                        let bytes: &[u8] = if let Some((_, edited)) = beside_edit {
+                            edited.as_bytes()
+                        } else {
+                            match fs::read(&full_path) {
+                                Ok(content) => {
+                                    disk = Some(content);
+                                    disk.as_deref().unwrap_or(b"")
+                                }
+                                Err(_) if prefix == "python/ruff" => {
+                                    readable = ryo_language::Flag::Lowered;
+                                    b""
+                                }
+                                Err(e) => return Err(format!("{file}: {e}")),
                             }
-                            continue;
-                        }
-                        Err(error) => return Err(format!("{file}: {error:?}")),
-                    };
-                    if let Some(key) = cache_key {
-                        let compact: Vec<(u32, u32, u32)> = hits
-                            .iter()
-                            .map(|h| (h.rule.0 as u32, h.start.0, h.end.0))
-                            .collect();
-                        cache_updates.push((key, warm_cache::CachedFile::Hits(compact)));
-                    }
-                    if !hits.is_empty() {
-                        let file_idx_u32 = u32::try_from(file_idx)
-                            .map_err(|_| String::from("file index exceeds u32::MAX"))?;
-                        let mut file_hits = Vec::with_capacity(hits.len());
+                        };
+                        let module_str = if prefix == "python/ruff" {
+                            python_module_path_on_disk_cached(&request.root, file, &mut init_cache)
+                        } else {
+                            String::new()
+                        };
+                        let cache_key = if cache_ref.is_enabled() {
+                            let key = warm_cache::file_key(
+                                file,
+                                bytes,
+                                executable == ryo_language::Flag::Raised,
+                                readable == ryo_language::Flag::Raised,
+                                &module_str,
+                            );
+                            if let Some(cached) = cache_ref.get(&key) {
+                                // Free raw source bytes and release byte budget immediately on hit.
+                                drop(disk);
+                                drop(budget_permit);
+                                cache_replayed += 1;
+                                match cached {
+                                    warm_cache::CachedFile::Rejected => refused += 1,
+                                    warm_cache::CachedFile::Hits(cached_hits) => {
+                                        if !cached_hits.is_empty() {
+                                            replayed_refs.push((file_idx, key));
+                                        }
+                                    }
+                                }
+                                continue;
+                            }
+                            Some(key)
+                        } else {
+                            None
+                        };
+                        let file_ctx = ryo_operators::direct_match::schema::FileContext {
+                            path: file.into(),
+                            executable,
+                            module: module_str.as_str().into(),
+                            readable,
+                        };
+                        live_executed += 1;
+                        let raw = if let Some(prof) = run_prof.as_mut() {
+                            let t0 = Instant::now();
+                            let n0 = prof.nodes_visited.0;
+                            let d0 = prof.anchor_dispatches.0;
+                            let h0 = prof.structural_hits.0;
+                            let res =
+                                executor.execute_profiled(&program, file_ctx, bytes.into(), prof);
+                            let dt_ms = t0.elapsed().as_secs_f64() * 1_000.0;
+                            file_stats.push((
+                                file.to_owned(),
+                                dt_ms,
+                                prof.nodes_visited.0 - n0,
+                                prof.anchor_dispatches.0 - d0,
+                                prof.structural_hits.0 - h0,
+                            ));
+                            res
+                        } else {
+                            executor.execute(&program, file_ctx, bytes.into())
+                        };
+                        // Free raw file bytes and release concurrent byte budget immediately
+                        // after execution before constructing hit vectors or cache updates.
+                        drop(disk);
+                        drop(budget_permit);
+                        let hits = match raw {
+                            Ok(hits) => hits,
+                            Err(ryo_language::connection::errors::WalkError::Rejected) => {
+                                refused += 1;
+                                live_refused += 1;
+                                if let Some(key) = cache_key {
+                                    cache_updates.push((key, warm_cache::CachedFile::Rejected));
+                                }
+                                continue;
+                            }
+                            Err(error) => return Err(format!("{file}: {error:?}")),
+                        };
+                        let mut compact: Vec<(u32, u32, u32)> = Vec::with_capacity(hits.len());
                         for hit in hits {
                             let rule_idx = u32::try_from(hit.rule.0)
                                 .map_err(|_| String::from("rule index exceeds u32::MAX"))?;
-                            file_hits.push(CompactFinding {
-                                rule_idx,
-                                file_idx: file_idx_u32,
-                                start: hit.start.0,
-                                end: hit.end.0,
-                            });
+                            compact.push((rule_idx, hit.start.0, hit.end.0));
                         }
-                        chunks.push((file_idx, file_hits));
+                        if let Some(key) = cache_key {
+                            if !compact.is_empty() {
+                                live_refs.push((file_idx, key.clone()));
+                            }
+                            cache_updates.push((key, warm_cache::CachedFile::Hits(compact)));
+                        } else if !compact.is_empty() {
+                            let file_idx_u32 = u32::try_from(file_idx)
+                                .map_err(|_| String::from("file index exceeds u32::MAX"))?;
+                            chunks.push((file_idx_u32, compact));
+                        }
                     }
                 }
-            }
-            Ok(WorkerBatchOutput {
-                chunks,
-                live_executed,
-                cache_replayed,
-                refused,
-                live_refused,
-                profile: run_prof,
-                file_stats,
-                cache_updates,
-            })
-        };
-        let next = AtomicUsize::new(0);
-        let mut total_prof = profile_ryoql.then(|| ExecutionProfile::from(&program));
-        let mut all_file_stats: Vec<(String, f64, usize, usize, usize)> = Vec::new();
-        let flatten_chunks =
-            |mut chunks: Vec<(usize, Vec<CompactFinding>)>| -> Vec<CompactFinding> {
-                chunks.sort_by_key(|(idx, _)| *idx);
-                if chunks.len() == 1 {
-                    return chunks.into_iter().next().unwrap().1;
-                }
-                let total: usize = chunks.iter().map(|(_, hits)| hits.len()).sum();
-                let mut rows = Vec::with_capacity(total);
-                for (_lo, hits) in chunks {
-                    rows.extend(hits);
-                }
-                rows
+                Ok(WorkerBatchOutput {
+                    chunks,
+                    replayed_refs,
+                    live_refs,
+                    live_executed,
+                    cache_replayed,
+                    refused,
+                    live_refused,
+                    profile: run_prof,
+                    file_stats,
+                    cache_updates,
+                })
             };
-        let (findings, live_executed, cache_replayed, refused, live_refused, new_cache_updates) =
+            let next = AtomicUsize::new(0);
             if workers == 1 {
                 let out = execute(&next)?;
                 if let (Some(total), Some(part)) = (total_prof.as_mut(), out.profile.as_ref()) {
@@ -2527,7 +3093,9 @@ pub(crate) mod structural {
                 }
                 all_file_stats = out.file_stats;
                 (
-                    flatten_chunks(out.chunks),
+                    out.chunks,
+                    out.replayed_refs,
+                    out.live_refs,
                     out.live_executed,
                     out.cache_replayed,
                     out.refused,
@@ -2544,6 +3112,8 @@ pub(crate) mod structural {
                         })
                         .collect();
                     let mut all_chunks = Vec::new();
+                    let mut all_replayed_refs = Vec::new();
+                    let mut all_live_refs = Vec::new();
                     let mut all_updates = Vec::new();
                     let mut live_executed = 0_usize;
                     let mut cache_replayed = 0_usize;
@@ -2552,6 +3122,8 @@ pub(crate) mod structural {
                     for job in jobs {
                         let out = job.join().map_err(|_| "worker panic")??;
                         all_chunks.extend(out.chunks);
+                        all_replayed_refs.extend(out.replayed_refs);
+                        all_live_refs.extend(out.live_refs);
                         all_updates.extend(out.cache_updates);
                         live_executed += out.live_executed;
                         cache_replayed += out.cache_replayed;
@@ -2565,7 +3137,9 @@ pub(crate) mod structural {
                         all_file_stats.extend(out.file_stats);
                     }
                     Ok((
-                        flatten_chunks(all_chunks),
+                        all_chunks,
+                        all_replayed_refs,
+                        all_live_refs,
                         live_executed,
                         cache_replayed,
                         refused,
@@ -2573,11 +3147,97 @@ pub(crate) mod structural {
                         all_updates,
                     ))
                 })?
-            };
-        cache.extend(new_cache_updates);
-        cache
-            .try_flush()
-            .map_err(|err| format!("warm cache flush failed: {err}"))?;
+            }
+        };
+        let drain_refs_from_cache = |cache: &mut warm_cache::WarmCache,
+                                     refs: Vec<(usize, warm_cache::CacheKey)>,
+                                     out: &mut Vec<FileHitChunk>|
+         -> Result<(), String> {
+            if refs.is_empty() {
+                return Ok(());
+            }
+            let mut ref_counts: HashMap<warm_cache::CacheKey, usize> =
+                HashMap::with_capacity(refs.len());
+            for (_, key) in &refs {
+                *ref_counts.entry(key.clone()).or_insert(0) += 1;
+            }
+            out.reserve(refs.len());
+            for (file_idx, key) in refs {
+                let file_idx_u32 = u32::try_from(file_idx)
+                    .map_err(|_| String::from("file index exceeds u32::MAX"))?;
+                let remaining = ref_counts.get_mut(&key).expect("key counted");
+                *remaining -= 1;
+                let hits = if *remaining == 0 {
+                    match cache.take(&key) {
+                        Some(warm_cache::CachedFile::Hits(hits)) => hits,
+                        other => {
+                            return Err(format!(
+                                "warm cache state mismatch for file index {file_idx}: {other:?}"
+                            ));
+                        }
+                    }
+                } else {
+                    match cache.get(&key) {
+                        Some(warm_cache::CachedFile::Hits(hits)) => hits.clone(),
+                        other => {
+                            return Err(format!(
+                                "warm cache state mismatch for file index {file_idx}: {other:?}"
+                            ));
+                        }
+                    }
+                };
+                for &(rule_idx, _, _) in &hits {
+                    if usize::try_from(rule_idx).map_or(true, |idx| idx >= active_rule_count) {
+                        return Err(format!(
+                            "warm cache corrupt: rule ordinal {rule_idx} >= active rules {active_rule_count}"
+                        ));
+                    }
+                }
+                if !hits.is_empty() {
+                    out.push((file_idx_u32, hits));
+                }
+            }
+            Ok(())
+        };
+        if new_cache_updates.is_empty() {
+            // Warm hit run (not dirty): zero-copy move cached hit vectors out of WarmCache
+            // and drop WarmCache immediately before sorting/summarizing.
+            drain_refs_from_cache(&mut cache, replayed_refs, &mut all_chunks)?;
+            drop(cache);
+        } else {
+            // Cold or partial run: preserve any replayed hits that could be evicted or superseded,
+            // flush via streaming writer, then zero-copy move hit vectors out and drop WarmCache.
+            let eviction_possible =
+                cache.len().saturating_add(new_cache_updates.len()) > warm_cache::MAX_ENTRIES;
+            let mut post_flush_refs = Vec::with_capacity(replayed_refs.len() + live_refs.len());
+            if !replayed_refs.is_empty() {
+                let updated_paths: HashSet<&str> = new_cache_updates
+                    .iter()
+                    .map(|(k, _)| k.path.as_ref())
+                    .collect();
+                for (file_idx, key) in replayed_refs {
+                    if eviction_possible || updated_paths.contains(key.path.as_ref()) {
+                        let file_idx_u32 = u32::try_from(file_idx)
+                            .map_err(|_| String::from("file index exceeds u32::MAX"))?;
+                        if let Some(warm_cache::CachedFile::Hits(hits)) = cache.get(&key)
+                            && !hits.is_empty()
+                        {
+                            all_chunks.push((file_idx_u32, hits.clone()));
+                        }
+                    } else {
+                        post_flush_refs.push((file_idx, key));
+                    }
+                }
+            }
+            cache.extend(new_cache_updates);
+            cache
+                .try_flush()
+                .map_err(|err| format!("warm cache flush failed: {err}"))?;
+            post_flush_refs.extend(live_refs);
+            drain_refs_from_cache(&mut cache, post_flush_refs, &mut all_chunks)?;
+            drop(cache);
+        }
+        all_chunks.sort_unstable_by_key(|(idx, _)| *idx);
         if let Some(total_prof) = total_prof.as_ref() {
             let sp = &program.profile;
             eprintln!(
@@ -2813,7 +3473,7 @@ pub(crate) mod structural {
         Ok(NativeBatch {
             rules: owners,
             files: request.files.clone(),
-            findings,
+            chunks: all_chunks,
             workers,
             files_processed: live_executed,
             cache_replayed,
@@ -3072,7 +3732,7 @@ pub(crate) mod structural {
                 run(guarded, "used.ts", "let x=0; x; // unrelated").unwrap(),
                 ["x", "x"]
             );
-            assert_eq!(counts(), [0, 1, 1]);
+            assert_eq!(counts(), [1, 0, 1]);
             let check = |rule: &str, source: &str, expected: &[&str]| {
                 assert_eq!(
                     run(rule, "used.ts", source).expect(rule),
@@ -3085,7 +3745,7 @@ pub(crate) mod structural {
                 "let x=0; x=1; x;",
                 &["x"],
             );
-            assert_eq!(counts(), [0, 2, 1]);
+            assert_eq!(counts(), [2, 1, 1]);
             check(
                 r#"match x: literal where x.numeric_radix = 16 and x.numeric_value = 15; emit x;"#,
                 "[0xf,15,0x10];",
@@ -3101,7 +3761,7 @@ pub(crate) mod structural {
                 "`hello`;",
                 &["`hello`"],
             );
-            assert_eq!(counts(), [0, 2, 1]);
+            assert_eq!(counts(), [2, 1, 1]);
             check(
                 r#"match x: "binary-expression" {left: a: _, right: b: _} where a.expression_key = b.expression_key and x.op = "punctuator"; emit x;"#,
                 "x===x; x===y; f(1)===f(0x1);",

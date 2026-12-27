@@ -10,7 +10,7 @@ use ryo_language::walk::concepts::syntax_tree::schema::{
     KindMask, SyntaxToken, TokenSelection, TokenSignificance,
 };
 use ryo_language::{ByteSpan, FieldCode, Flag, Offset};
-use tree_sitter::Node as TsNode;
+use tree_sitter::{Node as TsNode, TreeCursor};
 
 /// Build the exact `KindMask` of lexical tokens present in `root` using one reusable `TreeCursor`.
 pub(in super::super) fn collect_token_kinds(
@@ -60,15 +60,16 @@ pub(in super::super) fn collect_token_kinds(
 }
 
 /// Append direct lexical tokens owned by `node` (excluding tokens inside direct child AST nodes).
-pub(in super::super) fn direct_tokens(
-    node: TsNode<'_>,
+pub(in super::super) fn direct_tokens<'tree>(
+    node: TsNode<'tree>,
     bom: Offset,
     tables: &YamlGrammarTables,
     selection: TokenSelection,
+    cursor: &mut TreeCursor<'tree>,
     out: &mut Vec<SyntaxToken>,
 ) {
     let comment_id = tables.comment_kind_id.0;
-    let mut cursor = node.walk();
+    cursor.reset(node);
     if !cursor.goto_first_child() {
         return;
     }

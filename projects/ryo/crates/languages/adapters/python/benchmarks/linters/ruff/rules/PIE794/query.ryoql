@@ -23,28 +23,28 @@ match "class-def" {
 emit s2 suppress comments("PIE794") from "python/ruff/noqa-directives";
 
 match "class-def" {
-    body: s: assign { count(targets: _) = 1, targets: n: name, value: r: name }
+    body: s: assign { count(targets: _) = 1, targets: n: name, first value: r: name }
 } where n.static_name = r.static_name;
 exclude s;
 
 match "class-def" {
-    body: s: assign { count(targets: _) = 1, targets: n: name, value: _ { contains r: name } }
+    body: s: assign { count(targets: _) = 1, targets: n: name, first value: _ { contains r: name } }
 } where n.static_name = r.static_name;
 exclude s;
 
 match "class-def" {
-    body: s: "ann-assign" { target: n: name, value: r: name }
+    body: s: "ann-assign" { target: n: name, first value: r: name }
 } where n.static_name = r.static_name;
 exclude s;
 
 match "class-def" {
-    body: s: "ann-assign" { target: n: name, value: _ { contains r: name } }
+    body: s: "ann-assign" { target: n: name, first value: _ { contains r: name } }
 } where n.static_name = r.static_name;
 exclude s;
 
 match "class-def" {
     count(body: assign) = 2,
-    body: s1: assign { count(targets: _) = 1, targets: n1: name, value: _ { contains r: name } },
+    body: s1: assign { count(targets: _) = 1, targets: n1: name, first value: _ { contains r: name } },
     body: s2: assign { count(targets: _) = 1, targets: n2: name }
 } where n1.static_name = r.static_name
   and n1.static_name = n2.static_name

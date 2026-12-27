@@ -36,32 +36,6 @@ pub(in super::super) fn advance_cursor(
     }
 }
 
-/// Classify whether `node` has non-comment named previous and/or next siblings.
-#[inline]
-pub(in super::super) fn sibling_edges(node: GoNode<'_>, tables: &GoGrammarTables) -> SiblingEdges {
-    let comment_id = tables.comment_kind_id.0;
-    let mut prev = node.inner.prev_named_sibling();
-    while let Some(cand) = prev {
-        if cand.kind_id() != comment_id {
-            break;
-        }
-        prev = cand.prev_named_sibling();
-    }
-    let mut next = node.inner.next_named_sibling();
-    while let Some(cand) = next {
-        if cand.kind_id() != comment_id {
-            break;
-        }
-        next = cand.next_named_sibling();
-    }
-    match (prev.is_some(), next.is_some()) {
-        (true, true) => SiblingEdges::Both,
-        (false, true) => SiblingEdges::NoPrev,
-        (true, false) => SiblingEdges::NoNext,
-        (false, false) => SiblingEdges::Neither,
-    }
-}
-
 /// Whether `field` is guaranteed to hold at most one child on `node` by `tree-sitter-go`.
 #[inline]
 fn is_single_for_node(node: TsNode<'_>, field: FieldCode, tables: &GoGrammarTables) -> Flag {
@@ -106,14 +80,17 @@ pub(in super::super) fn push_children<'ast>(
     cursor: &mut TreeCursor<'ast>,
     out: &mut Vec<GoNode<'ast>>,
 ) {
-    let comment_id = tables.comment_kind_id.0;
+    let start = out.len();
     cursor.reset(node.inner);
     if !cursor.goto_first_child() {
         return;
     }
     loop {
         let child = cursor.node();
-        if child.is_named() && child.kind_id() != comment_id {
+        if matches!(
+            tables.node_by_id.get(usize::from(child.kind_id())),
+            Some(&MappedNode::Known(_))
+        ) {
             let field = cursor.field_id().map_or(FieldCode::NO_FIELD, |fid| {
                 tables
                     .field_by_ts_id
@@ -124,10 +101,21 @@ pub(in super::super) fn push_children<'ast>(
             out.push(GoNode {
                 inner: child,
                 field,
+                edges: SiblingEdges::Both,
             });
         }
         if !cursor.goto_next_sibling() {
             break;
+        }
+    }
+    if let Some(slice) = out.get_mut(start..) {
+        match slice {
+            [] => {}
+            [sole] => sole.edges = SiblingEdges::Neither,
+            [first, .., last] => {
+                first.edges = SiblingEdges::NoPrev;
+                last.edges = SiblingEdges::NoNext;
+            }
         }
     }
 }
@@ -146,15 +134,17 @@ pub(in super::super) fn push_field_children<'ast>(
     else {
         return;
     };
-    let comment_id = tables.comment_kind_id.0;
-    let Some(first) = node.inner.child_by_field_id(ts_field_id.get()) else {
-        return;
-    };
     if is_single_for_node(node.inner, field, tables) == Flag::Raised {
-        if first.is_named() && first.kind_id() != comment_id {
+        if let Some(first) = node.inner.child_by_field_id(ts_field_id.get())
+            && matches!(
+                tables.node_by_id.get(usize::from(first.kind_id())),
+                Some(&MappedNode::Known(_))
+            )
+        {
             out.push(GoNode {
                 inner: first,
                 field,
+                edges: SiblingEdges::Both,
             });
         }
         return;
@@ -166,10 +156,14 @@ pub(in super::super) fn push_field_children<'ast>(
     loop {
         if cursor.field_id() == Some(ts_field_id) {
             let child = cursor.node();
-            if child.is_named() && child.kind_id() != comment_id {
+            if matches!(
+                tables.node_by_id.get(usize::from(child.kind_id())),
+                Some(&MappedNode::Known(_))
+            ) {
                 out.push(GoNode {
                     inner: child,
                     field,
+                    edges: SiblingEdges::Both,
                 });
             }
         }
@@ -192,18 +186,21 @@ pub(in super::super) fn find_field_child<'ast>(
     else {
         return FieldChild::Absent;
     };
-    let comment_id = tables.comment_kind_id.0;
-    let Some(first) = node.inner.child_by_field_id(ts_field_id.get()) else {
-        return FieldChild::Absent;
-    };
     if is_single_for_node(node.inner, field, tables) == Flag::Raised {
-        return if first.is_named() && first.kind_id() != comment_id {
-            FieldChild::Single(GoNode {
-                inner: first,
-                field,
-            })
-        } else {
-            FieldChild::Absent
+        return match node.inner.child_by_field_id(ts_field_id.get()) {
+            Some(first)
+                if matches!(
+                    tables.node_by_id.get(usize::from(first.kind_id())),
+                    Some(&MappedNode::Known(_))
+                ) =>
+            {
+                FieldChild::Single(GoNode {
+                    inner: first,
+                    field,
+                    edges: SiblingEdges::Both,
+                })
+            }
+            Some(_) | None => FieldChild::Absent,
         };
     }
     cursor.reset(node.inner);
@@ -214,12 +211,16 @@ pub(in super::super) fn find_field_child<'ast>(
     loop {
         if cursor.field_id() == Some(ts_field_id) {
             let child = cursor.node();
-            if child.is_named() && child.kind_id() != comment_id {
+            if matches!(
+                tables.node_by_id.get(usize::from(child.kind_id())),
+                Some(&MappedNode::Known(_))
+            ) {
                 match matched {
                     SingleMatch::Absent => {
                         matched = SingleMatch::Single(GoNode {
                             inner: child,
                             field,
+                            edges: SiblingEdges::Both,
                         });
                     }
                     SingleMatch::Single(_) => return FieldChild::Multiple,

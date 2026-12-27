@@ -10,6 +10,7 @@ use core::cell::RefCell;
 use core::num::NonZeroU16;
 use rustc_hash::FxHashMap;
 use ryo_language::walk::concepts::lexical_scope::schema::LexicalScopeId;
+use ryo_language::walk::concepts::syntax_tree::schema::SiblingEdges;
 use ryo_language::{ByteSpan, FieldCode, Flag, Offset, PointName};
 use std::borrow::Cow;
 use std::sync::Arc;
@@ -119,6 +120,8 @@ pub(crate) struct GoNode<'tree> {
     pub inner: TsNode<'tree>,
     /// Incoming grammar field code resolved at traversal or lookup time.
     pub field: FieldCode,
+    /// O(1) sibling boundary edges resolved at traversal or child-enumeration time.
+    pub edges: SiblingEdges,
 }
 
 impl PartialEq for GoNode<'_> {
@@ -380,6 +383,15 @@ pub(super) enum FactMiss {
     Overflow,
 }
 
+/// Whether an AST child production has already been seen under the active parent frame.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum SiblingSeen {
+    /// No AST child production has been visited under this parent yet.
+    None,
+    /// At least one AST child production has already been visited under this parent.
+    Seen,
+}
+
 /// Balanced leave action tracked on the preorder traversal stack.
 #[derive(Clone, Copy, Debug)]
 pub(super) enum FrameLeave<'tree> {
@@ -387,6 +399,15 @@ pub(super) enum FrameLeave<'tree> {
     None,
     /// Call `visitor.leave(node)` when leaving this ancestor.
     Leave(GoNode<'tree>),
+}
+
+/// Parent traversal frame pairing balanced leave handling with preceding-sibling state.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct WalkFrame<'tree> {
+    /// Balanced leave action fired when exiting this parent.
+    pub leave: FrameLeave<'tree>,
+    /// Whether an AST child has already been visited under this parent.
+    pub seen_child: SiblingSeen,
 }
 
 /// Cursor motion step for zero-allocation preorder traversal.

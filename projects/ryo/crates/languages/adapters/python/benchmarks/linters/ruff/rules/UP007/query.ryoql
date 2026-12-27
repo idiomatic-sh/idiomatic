@@ -1,36 +1,36 @@
 match s: subscript {
-    value: v: name | attribute
+    first value: v: name | attribute
 } where v.qualified_name in ["typing.Union", "typing_extensions.Union"];
 emit s suppress comments("UP007") from "python/ruff/noqa-directives";
 
 match s: subscript {
-    value: v: name | attribute,
+    first value: v: name | attribute,
     slice: starred
 } where v.qualified_name in ["typing.Union", "typing_extensions.Union"];
 exclude s;
 
 match s: subscript {
-    value: v: name | attribute,
+    first value: v: name | attribute,
     slice: tuple { contains starred }
 } where v.qualified_name in ["typing.Union", "typing_extensions.Union"];
 exclude s;
 
 match s: subscript {
-    value: v: name | attribute,
+    first value: v: name | attribute,
     slice: m: name | attribute
 } where v.qualified_name in ["typing.Union", "typing_extensions.Union"]
   and m.qualified_name in ["typing.NamedTuple", "typing_extensions.NamedTuple"];
 exclude s;
 
 match s: subscript {
-    value: v: name | attribute,
+    first value: v: name | attribute,
     slice: tuple { elts: m: name | attribute }
 } where v.qualified_name in ["typing.Union", "typing_extensions.Union"]
   and m.qualified_name in ["typing.NamedTuple", "typing_extensions.NamedTuple"];
 exclude s;
 
 match s: subscript {
-    value: v: name | attribute,
+    first value: v: name | attribute,
     slice: c: constant,
     not exists ancestor constant,
     not exists ancestor "ann-assign" { ancestor "function-def" | "async-function-def" },
@@ -48,7 +48,7 @@ match s: subscript {
 exclude s;
 
 match s: subscript {
-    value: v: name | attribute,
+    first value: v: name | attribute,
     slice: tuple { elts: c: constant },
     not exists ancestor constant,
     not exists ancestor "ann-assign" { ancestor "function-def" | "async-function-def" },
@@ -66,7 +66,7 @@ match s: subscript {
 exclude s;
 
 match s: subscript {
-    value: v: name | attribute,
+    first value: v: name | attribute,
     slice: tuple { elts: tuple { elts: c: constant } },
     not exists ancestor constant,
     not exists ancestor "ann-assign" { ancestor "function-def" | "async-function-def" },
@@ -84,8 +84,8 @@ match s: subscript {
 exclude s;
 
 match s: subscript {
-    value: v: name | attribute,
-    slice: c: constant,
+    first value: v: name | attribute,
+    slice: c: constant { has element "string-part" },
     not exists ancestor constant,
     not exists ancestor "ann-assign" { ancestor "function-def" | "async-function-def" },
     not exists ancestor if { test: tc: name | attribute where tc.text = "TYPE_CHECKING" },
@@ -98,13 +98,12 @@ match s: subscript {
     }
 } where s.file excludes "\.pyi$"
   and v.qualified_name in ["typing.Union", "typing_extensions.Union"]
-  and c.string_decoded = c.string_decoded
   and fi.start > s.start;
 exclude s;
 
 match s: subscript {
-    value: v: name | attribute,
-    slice: tuple { elts: c: constant },
+    first value: v: name | attribute,
+    slice: tuple { elts: c: constant { has element "string-part" } },
     not exists ancestor constant,
     not exists ancestor "ann-assign" { ancestor "function-def" | "async-function-def" },
     not exists ancestor if { test: tc: name | attribute where tc.text = "TYPE_CHECKING" },
@@ -117,13 +116,12 @@ match s: subscript {
     }
 } where s.file excludes "\.pyi$"
   and v.qualified_name in ["typing.Union", "typing_extensions.Union"]
-  and c.string_decoded = c.string_decoded
   and fi.start > s.start;
 exclude s;
 
 match s: subscript {
-    value: v: name | attribute,
-    slice: tuple { elts: tuple { elts: c: constant } },
+    first value: v: name | attribute,
+    slice: tuple { elts: tuple { elts: c: constant { has element "string-part" } } },
     not exists ancestor constant,
     not exists ancestor "ann-assign" { ancestor "function-def" | "async-function-def" },
     not exists ancestor if { test: tc: name | attribute where tc.text = "TYPE_CHECKING" },
@@ -136,30 +134,25 @@ match s: subscript {
     }
 } where s.file excludes "\.pyi$"
   and v.qualified_name in ["typing.Union", "typing_extensions.Union"]
-  and c.string_decoded = c.string_decoded
   and fi.start > s.start;
 exclude s;
 
 match s: subscript {
-    value: v: name | attribute,
-    slice: c: constant,
+    first value: v: name | attribute,
+    slice: c: constant { has element "string-part" },
     ancestor element "elif-else-clause" {
-        parent if { test: tc: name | attribute }
+        parent if { test: tc: name | attribute where tc.static_name = "TYPE_CHECKING" }
     }
 } where s.file excludes "\.pyi$"
-  and tc.static_name = "TYPE_CHECKING"
-  and v.qualified_name in ["typing.Union", "typing_extensions.Union"]
-  and c.string_decoded = c.string_decoded;
+  and v.qualified_name in ["typing.Union", "typing_extensions.Union"];
 exclude s;
 
 match s: subscript {
-    value: v: name | attribute,
-    slice: tuple { elts: c: constant },
+    first value: v: name | attribute,
+    slice: tuple { elts: c: constant { has element "string-part" } },
     ancestor element "elif-else-clause" {
-        parent if { test: tc: name | attribute }
+        parent if { test: tc: name | attribute where tc.static_name = "TYPE_CHECKING" }
     }
 } where s.file excludes "\.pyi$"
-  and tc.static_name = "TYPE_CHECKING"
-  and v.qualified_name in ["typing.Union", "typing_extensions.Union"]
-  and c.string_decoded = c.string_decoded;
+  and v.qualified_name in ["typing.Union", "typing_extensions.Union"];
 exclude s;

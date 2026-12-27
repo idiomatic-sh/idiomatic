@@ -1,13 +1,137 @@
 //! Iterative bottom-up validation of descendant and sibling scan bounds.
 
 use crate::pattern_plan::types::{
-    CaptureMode, EdgeKey, EdgePath, Navigation, PatternFault, Seal, StructuralEdge,
+    CaptureMode, EdgeKey, EdgePath, EmissionPolicy, MatchClause, MatchExtent, MatchValue,
+    Navigation, PatternFault, PolicyRequest, PolicyScope, Seal, Series, SpanBound, StructuralEdge,
     StructuralMatch, StructuralTest, WrapperField,
 };
 use rustc_hash::FxHashSet;
 use ryo_relations::description::types::{FieldMultiplicity, KindVocabulary, MultiValuedFields};
 use ryo_table::table::types::Count;
 use ryo_tree::tree_read::types::FieldCode;
+
+/// Collect all capture slots read inside a `Series` expression tree.
+fn collect_series_slots<'a>(
+    series: &'a Series,
+    out: &mut FxHashSet<Count>,
+    values: &mut Vec<&'a MatchValue>,
+) {
+    let mut stack = vec![series];
+    while let Some(cur) = stack.pop() {
+        match cur {
+            Series::Start(slot) | Series::Column(slot, _) => {
+                out.extend([*slot]);
+            }
+            Series::Difference(lhs, rhs) | Series::PriorMax(lhs, rhs) => {
+                stack.push(lhs);
+                stack.push(rhs);
+            }
+            Series::Value(inner) => values.push(inner),
+        }
+    }
+}
+
+/// Collect all capture slots read inside a `MatchValue` expression tree.
+fn collect_value_slots(value: &MatchValue, out: &mut FxHashSet<Count>) {
+    let mut stack = vec![value];
+    while let Some(cur) = stack.pop() {
+        match cur {
+            MatchValue::Read(slot, _)
+            | MatchValue::LeadingGap(slot)
+            | MatchValue::TrailingGap(slot)
+            | MatchValue::AncestorCount(slot, _)
+            | MatchValue::ChildCount(slot, _) => {
+                out.extend([*slot]);
+            }
+            MatchValue::Between(lhs, rhs) => {
+                out.extend([*lhs, *rhs]);
+            }
+            MatchValue::Maximum(series) | MatchValue::DistinctCount(series) => {
+                collect_series_slots(series, out, &mut stack);
+            }
+            MatchValue::StripPrefix(inner, _)
+            | MatchValue::StripSuffix(inner, _)
+            | MatchValue::Lower(inner)
+            | MatchValue::NaturalKey(inner)
+            | MatchValue::CharLen(inner)
+            | MatchValue::CountMatches(inner, _)
+            | MatchValue::DistinctMatches(inner, _)
+            | MatchValue::FirstInFile(inner)
+            | MatchValue::PrevInFile(inner)
+            | MatchValue::PriorCountInFile(inner)
+            | MatchValue::CountInFile(inner) => stack.push(inner),
+            MatchValue::Tuple(items) => stack.extend(items.iter()),
+            MatchValue::Concat(lhs, rhs)
+            | MatchValue::Add(lhs, rhs)
+            | MatchValue::Subtract(lhs, rhs) => {
+                stack.push(lhs);
+                stack.push(rhs);
+            }
+            MatchValue::Path(_)
+            | MatchValue::Bytes(_)
+            | MatchValue::ByteSet(_)
+            | MatchValue::TupleSet(_)
+            | MatchValue::Number(_) => {}
+        }
+    }
+}
+
+/// Collect `EdgeKey::Equal.sibling` slots that are never referenced anywhere outside their own key.
+fn collect_key_only_slots(clause: &MatchClause) -> FxHashSet<Count> {
+    let mut key_siblings = FxHashSet::default();
+    let mut external = FxHashSet::default();
+    external.extend([Count(0)]);
+    let add_bound = |bound: SpanBound, set: &mut FxHashSet<Count>| match bound {
+        SpanBound::Start(slot)
+        | SpanBound::End(slot)
+        | SpanBound::LineStart(slot)
+        | SpanBound::NextLine(slot) => set.extend([slot]),
+    };
+    match clause.extent {
+        MatchExtent::Span(slot)
+        | MatchExtent::Exclude(slot)
+        | MatchExtent::ExcludeSpan(slot)
+        | MatchExtent::Keyed(slot) => external.extend([slot]),
+        MatchExtent::Bounds(lhs, rhs) => {
+            add_bound(lhs, &mut external);
+            add_bound(rhs, &mut external);
+        }
+        MatchExtent::First | MatchExtent::Single | MatchExtent::Line => {}
+    }
+    if let EmissionPolicy::Suppress(PolicyRequest {
+        owner: PolicyScope::Binding(slot),
+        ..
+    }) = &clause.suppression
+    {
+        external.extend([*slot]);
+    }
+    for cond in clause.conditions.iter().chain(
+        clause
+            .or_groups
+            .iter()
+            .flat_map(|group| group.0.iter().flat_map(|branch| branch.iter())),
+    ) {
+        collect_value_slots(&cond.left, &mut external);
+        collect_value_slots(&cond.right, &mut external);
+    }
+    let mut stack = vec![&clause.root];
+    while let Some(cur) = stack.pop() {
+        for test in &cur.tests {
+            if let StructuralTest::Join { other_slot, .. } = test {
+                external.extend([*other_slot]);
+            }
+        }
+        for edge in &cur.edges {
+            if let EdgeKey::Equal { sibling, owner, .. } = edge.key {
+                key_siblings.extend([sibling]);
+                external.extend([owner]);
+            }
+            stack.push(&edge.target);
+        }
+    }
+    key_siblings.retain(|slot| !external.contains(slot));
+    key_siblings
+}
 
 /// Upper bound on rows emitted by a lowered structural subtree for one matched owner element.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -35,7 +159,8 @@ impl TryFrom<(&StructuralMatch, &KindVocabulary)> for DescendantScans {
     fn try_from(
         (shape, vocabulary): (&StructuralMatch, &KindVocabulary),
     ) -> Result<Self, Self::Error> {
-        analyze_descendant_scans(shape, vocabulary, MultiValuedFields::EMPTY)
+        let empty = FxHashSet::default();
+        analyze_descendant_scans(shape, vocabulary, MultiValuedFields::EMPTY, &empty)
     }
 }
 
@@ -48,7 +173,22 @@ impl TryFrom<(&StructuralMatch, &KindVocabulary, MultiValuedFields)> for Descend
             MultiValuedFields,
         ),
     ) -> Result<Self, Self::Error> {
-        analyze_descendant_scans(shape, vocabulary, multi_valued_fields)
+        let empty = FxHashSet::default();
+        analyze_descendant_scans(shape, vocabulary, multi_valued_fields, &empty)
+    }
+}
+
+impl TryFrom<(&MatchClause, &KindVocabulary, MultiValuedFields)> for DescendantScans {
+    type Error = PatternFault;
+    fn try_from(
+        (clause, vocabulary, multi_valued_fields): (
+            &MatchClause,
+            &KindVocabulary,
+            MultiValuedFields,
+        ),
+    ) -> Result<Self, Self::Error> {
+        let key_only = collect_key_only_slots(clause);
+        analyze_descendant_scans(&clause.root, vocabulary, multi_valued_fields, &key_only)
     }
 }
 
@@ -167,7 +307,7 @@ struct ScanFrame<'a> {
 
 impl<'a> ScanFrame<'a> {
     /// Initialize an analysis frame for `shape`.
-    fn new(shape: &'a StructuralMatch) -> Self {
+    fn new(shape: &'a StructuralMatch, key_only_slots: &FxHashSet<Count>) -> Self {
         let has_regex_capture = shape
             .tests
             .iter()
@@ -176,6 +316,11 @@ impl<'a> ScanFrame<'a> {
             RowCardinality::Unbounded
         } else {
             RowCardinality::AtMostOne
+        };
+        let exported_cap = match shape.capture {
+            CaptureMode::Local => 0_usize,
+            CaptureMode::Project => 1_usize,
+            CaptureMode::Operand(slot) => usize::from(!key_only_slots.contains(&slot)),
         };
         Self {
             shape,
@@ -186,7 +331,7 @@ impl<'a> ScanFrame<'a> {
             unbounded_exporting_axes: 0,
             streaming_field_set: FxHashSet::default(),
             cardinality,
-            has_capture: usize::from(shape.capture != CaptureMode::Local),
+            has_capture: exported_cap,
         }
     }
 
@@ -262,11 +407,12 @@ fn analyze_descendant_scans(
     root: &StructuralMatch,
     vocabulary: &KindVocabulary,
     multi_valued_fields: MultiValuedFields,
+    key_only_slots: &FxHashSet<Count>,
 ) -> Result<DescendantScans, PatternFault> {
     if root.edges.is_empty() {
-        return Ok(ScanFrame::new(root).finish());
+        return Ok(ScanFrame::new(root, key_only_slots).finish());
     }
-    let mut stack = vec![ScanFrame::new(root)];
+    let mut stack = vec![ScanFrame::new(root, key_only_slots)];
     loop {
         let next_child = match stack.last() {
             Some(frame) => frame
@@ -277,7 +423,7 @@ fn analyze_descendant_scans(
             None => return Err(PatternFault::Element),
         };
         if let Some(child_shape) = next_child {
-            stack.push(ScanFrame::new(child_shape));
+            stack.push(ScanFrame::new(child_shape, key_only_slots));
             continue;
         }
         let Some(finished) = stack.pop() else {

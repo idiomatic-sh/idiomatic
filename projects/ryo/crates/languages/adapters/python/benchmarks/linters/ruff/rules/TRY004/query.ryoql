@@ -49,14 +49,12 @@ match r: raise {
     parent el: element "elif-else-clause" {
         parent i: if {
             test: call { func: tf: name | attribute where tf.qualified_name in @TYPE_CHECKS },
-            orelse: prev_el: element "elif-else-clause",
-            contains outside("function-def" | "async-function-def" | "class-def") tc2: call {
-                func: tf2: name | attribute where tf2.qualified_name in @TYPE_CHECKS,
-                parent tc2_el: element "elif-else-clause"
+            orelse: prev_el: element "elif-else-clause" {
+                has tc2: call { func: tf2: name | attribute where tf2.qualified_name in @TYPE_CHECKS }
             }
         }
     }
-} where el.text starts_with "else" and prev_el.start < el.start and tc2_el.start = prev_el.start;
+} where el.text starts_with "else" and prev_el.start < el.start;
 emit r suppress comments("TRY004") from "python/ruff/noqa-directives";
 
 match outer_if: if {

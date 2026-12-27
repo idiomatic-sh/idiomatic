@@ -394,17 +394,23 @@ fn store_shape_needles(target: &mut CompiledShape, local: Vec<RequiredNeedle>) {
 /// Stores `local` on `target.required_needles` and lifts its needles into `parent_local`.
 fn store_and_lift_needles(
     target: &mut CompiledShape,
-    local: &mut Vec<RequiredNeedle>,
+    local: Vec<RequiredNeedle>,
     parent_local: &mut Vec<RequiredNeedle>,
 ) {
-    let mut stored = Vec::with_capacity(local.len());
-    for needle in local.iter() {
-        stored.push(needle.clone());
+    target.required_needles = local.into_boxed_slice();
+    for needle in &target.required_needles {
+        classify::add_needle_ref(parent_local, needle);
     }
-    target.required_needles = stored.into_boxed_slice();
-    for needle in local.drain(..) {
-        classify::add_needle(parent_local, needle);
-    }
+}
+
+/// Collects local required needles for a single `shape` into a fresh buffer.
+fn collect_child_needles(
+    shape: &mut CompiledShape,
+    static_name_raw_bytes: RawNameNormalization,
+) -> Vec<RequiredNeedle> {
+    let mut local = Vec::new();
+    collect_shape_needles(shape, static_name_raw_bytes, &mut local);
+    local
 }
 
 /// Iteratively populates `shape.required_needles` and lifts positive subtree needles into `out`.
@@ -413,9 +419,7 @@ pub(super) fn lift_needles(
     static_name_raw_bytes: RawNameNormalization,
     out: &mut Vec<RequiredNeedle>,
 ) {
-    let mut free_vecs: Vec<Vec<RequiredNeedle>> = Vec::new();
-    let mut root_local = Vec::new();
-    collect_shape_needles(root, static_name_raw_bytes, &mut root_local);
+    let root_local = collect_child_needles(root, static_name_raw_bytes);
     let root_edges = mem::take(&mut root.edges);
     let mut stack = vec![LiftFrame {
         edges: root_edges,
@@ -436,9 +440,7 @@ pub(super) fn lift_needles(
             } else {
                 Flag::Lowered
             };
-            let mut child_local = free_vecs.pop().unwrap_or_default();
-            child_local.clear();
-            collect_shape_needles(&mut edge.target, static_name_raw_bytes, &mut child_local);
+            let child_local = collect_child_needles(&mut edge.target, static_name_raw_bytes);
             let child_edges = mem::take(&mut edge.target.edges);
             stack.push(LiftFrame {
                 edges: child_edges,
@@ -447,7 +449,7 @@ pub(super) fn lift_needles(
                 lift_to_parent: lift_child,
             });
         } else {
-            let Some(mut frame) = stack.pop() else {
+            let Some(frame) = stack.pop() else {
                 break;
             };
             if let Some(parent) = stack.last_mut() {
@@ -458,18 +460,16 @@ pub(super) fn lift_needles(
                     if frame.lift_to_parent == Flag::Raised {
                         store_and_lift_needles(
                             &mut owner_edge.target,
-                            &mut frame.local,
+                            frame.local,
                             &mut parent.local,
                         );
-                        free_vecs.push(frame.local);
                     } else {
                         store_shape_needles(&mut owner_edge.target, frame.local);
                     }
                 }
             } else {
                 root.edges = frame.edges;
-                store_and_lift_needles(root, &mut frame.local, out);
-                free_vecs.push(frame.local);
+                store_and_lift_needles(root, frame.local, out);
             }
         }
     }

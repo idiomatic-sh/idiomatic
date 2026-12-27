@@ -4,8 +4,13 @@ use crate::domain::labels::types::Field;
 use core::fmt::{Debug, Formatter, Result as FmtResult};
 use core::marker::PhantomData;
 use rustc_hash::FxHashMap;
+use ryo_language::walk::concepts::syntax_tree::schema::SiblingEdges;
 use ryo_language::{ByteSpan, FieldCode, Flag, KindBits, Offset};
 use tree_sitter::{Language, Node as TsNode, Parser, Tree};
+
+/// O(1) root node identity avoiding `TsNode::parent()` C-FFI walks during span projection.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct ExRootNodeId(pub(super) usize);
 
 /// Zero-copy borrowed handle to one `tree-sitter-elixir` AST production.
 #[derive(Clone, Copy, Debug)]
@@ -14,6 +19,8 @@ pub(crate) struct ExNode<'ast> {
     pub(super) raw: TsNode<'ast>,
     /// Incoming grammar field role from parent, or `FieldCode::NO_FIELD` at root.
     pub(super) field_code: FieldCode,
+    /// O(1) sibling boundary edges resolved at child-enumeration time.
+    pub(super) edges: SiblingEdges,
 }
 
 impl PartialEq for ExNode<'_> {

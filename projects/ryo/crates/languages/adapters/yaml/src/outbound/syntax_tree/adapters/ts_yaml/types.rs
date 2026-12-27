@@ -3,6 +3,7 @@
 use crate::domain::nodes::types::Node;
 use crate::domain::tokens::types::Token;
 use core::num::NonZeroU16;
+use ryo_language::walk::concepts::syntax_tree::schema::SiblingEdges;
 use ryo_language::{FieldCode, Flag, Offset, PointName};
 use std::sync::Arc;
 use tree_sitter::{Node as TsNode, Parser};
@@ -18,6 +19,8 @@ pub(crate) struct YamlNode<'tree> {
     pub(crate) inner: TsNode<'tree>,
     /// Incoming structural field code from the parent production.
     pub(crate) field: FieldCode,
+    /// O(1) sibling boundary edges resolved at traversal or child-enumeration time.
+    pub(crate) edges: SiblingEdges,
 }
 
 impl PartialEq for YamlNode<'_> {
@@ -121,6 +124,15 @@ pub(super) enum CursorStep {
     Done,
 }
 
+/// Whether an AST child production has already been seen under the active parent frame.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum SiblingSeen {
+    /// No AST child production has been visited under this parent yet.
+    None,
+    /// At least one AST child production has already been visited under this parent.
+    Seen,
+}
+
 /// Stack entry recording whether `visitor.leave` must fire when leaving a parent frame.
 #[derive(Clone, Copy)]
 pub(super) enum FrameLeave<'tree> {
@@ -128,6 +140,15 @@ pub(super) enum FrameLeave<'tree> {
     None,
     /// Parent received `enter` and requires a matching `leave`.
     Leave(YamlNode<'tree>),
+}
+
+/// Parent traversal frame pairing balanced leave handling with preceding-sibling state.
+#[derive(Clone, Copy)]
+pub(super) struct WalkFrame<'tree> {
+    /// Balanced leave action fired when exiting this parent.
+    pub(super) leave: FrameLeave<'tree>,
+    /// Whether an AST child has already been visited under this parent.
+    pub(super) seen_child: SiblingSeen,
 }
 
 /// Outcome of entering the root production in `TsYamlPreorderWalkService::run`.

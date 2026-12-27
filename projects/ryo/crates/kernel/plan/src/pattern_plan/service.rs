@@ -224,11 +224,8 @@ pub(crate) fn lower_clauses_with_capabilities(
         alternatives: iter.collect(),
     };
     for clause in std::iter::once(&plan.first).chain(&plan.alternatives) {
-        let DescendantScans { .. } = DescendantScans::try_from((
-            &clause.root,
-            vocabulary,
-            capabilities.multi_valued_fields,
-        ))?;
+        let DescendantScans { .. } =
+            DescendantScans::try_from((clause, vocabulary, capabilities.multi_valued_fields))?;
     }
     Ok(plan)
 }
@@ -382,6 +379,7 @@ fn bind_expanded_clause(
         &conditions,
         EnclosingSeal::ExistsOnly,
         multi_valued_fields,
+        &mut scope.names,
     );
     for group in &or_groups {
         let CheckedOrGroup = CheckedOrGroup::try_from(group)?;

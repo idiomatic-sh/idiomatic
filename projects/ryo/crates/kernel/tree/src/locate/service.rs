@@ -98,11 +98,7 @@ impl<I: Instruments> LocateServicePort for LocateService<I> {
         } else {
             let mut count = 0_usize;
             for chunk in prefix.utf8_chunks() {
-                for &byte in chunk.valid().as_bytes() {
-                    if (byte & 0b1100_0000) != 0b1000_0000 {
-                        count += 1;
-                    }
-                }
+                count += count_utf8_scalars(chunk.valid());
                 if !chunk.invalid().is_empty() {
                     count += 1;
                 }
@@ -124,4 +120,14 @@ impl<I: Instruments> LocateServicePort for LocateService<I> {
         self.starts.last = 0;
         self.instruments.leave(span, &[]);
     }
+}
+
+/// Counts UTF-8 scalar values in a valid UTF-8 slice in a single byte scan.
+#[inline]
+fn count_utf8_scalars(valid: &str) -> usize {
+    valid
+        .as_bytes()
+        .iter()
+        .filter(|&&byte| (byte & 0b1100_0000) != 0b1000_0000)
+        .count()
 }

@@ -5,8 +5,8 @@ use super::super::constants::{
 };
 use super::super::interface::MatcherServicePort;
 use super::super::types::{
-    EdgeKeyOwned, FloatKeyText, HashedKey, KeyBytes, KeyHash, KeyNum, MatchKeyProbe, SiblingBucket,
-    SiblingKeyIndex,
+    DescKeyIndex, EdgeKeyOwned, FloatKeyText, HashedKey, KeyBytes, KeyHash, KeyNum, MatchKeyProbe,
+    SiblingBucket, SiblingKeyIndex,
 };
 use super::{MatcherSessionService, checks, local};
 use crate::direct_match::schema::internal::DirectBoundNode;
@@ -82,6 +82,34 @@ fn insert_one_hash<Node>(index: &mut SiblingKeyIndex<Node>, hash_val: KeyHash, c
         index
             .buckets
             .extend([(hash_val, SiblingBucket::One(cand_idx))]);
+    }
+}
+
+/// Insert one concrete hash into a `DescKeyIndex` bucket map.
+fn insert_one_desc_hash<Node>(index: &mut DescKeyIndex<Node>, hash_val: KeyHash, cand_idx: Count) {
+    if let Some(entry) = index.buckets.get_mut(&hash_val) {
+        entry.push_dedup(cand_idx);
+    } else {
+        index
+            .buckets
+            .extend([(hash_val, SiblingBucket::One(cand_idx))]);
+    }
+}
+
+/// Insert a hashed descendant key for candidate index `cand_idx` into `index`.
+pub(super) fn record_desc_key_hash<Node>(
+    index: &mut DescKeyIndex<Node>,
+    key_hash: HashedKey,
+    cand_idx: Count,
+) {
+    match key_hash {
+        HashedKey::One(hash_val) => insert_one_desc_hash(index, hash_val, cand_idx),
+        HashedKey::Two(first_hash, second_hash) => {
+            insert_one_desc_hash(index, first_hash, cand_idx);
+            if second_hash != first_hash {
+                insert_one_desc_hash(index, second_hash, cand_idx);
+            }
+        }
     }
 }
 

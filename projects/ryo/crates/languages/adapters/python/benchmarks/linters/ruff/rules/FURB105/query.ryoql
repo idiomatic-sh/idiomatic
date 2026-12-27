@@ -14,7 +14,7 @@ match c: call {
     first has element "call-arguments" {
         first has kw: keyword {
             arg: a: element identifier where a.text = "sep",
-            value: sv: except constant
+            first value: sv: except constant
         },
         has a2: except keyword
     }
@@ -26,7 +26,7 @@ match c: call {
     first has element "call-arguments" {
         first has kw: keyword {
             arg: a: element identifier where a.text = "sep",
-            value: sv: constant where sv.string_decoded != ""
+            first value: sv: constant where sv.string_decoded != ""
         },
         has a2: except keyword
     }
@@ -78,7 +78,7 @@ emit c suppress comments("FURB105") from "python/ruff/noqa-directives";
 
 match kw: keyword {
     arg: a: element identifier where a.text = "sep",
-    value: sv: constant,
+    first value: sv: constant,
     parent element "call-arguments" {
         not exists has keyword { not exists arg: _ },
         first has arg: constant where arg.string_decoded = "",
@@ -93,7 +93,7 @@ emit c suppress comments("FURB105") from "python/ruff/noqa-directives";
 
 match kw: keyword {
     arg: a: element identifier where a.text = "sep",
-    value: sv: constant,
+    first value: sv: constant,
     parent element "call-arguments" {
         not exists has keyword { not exists arg: _ },
         first has arg: "joined-str" { not exists values: _ },

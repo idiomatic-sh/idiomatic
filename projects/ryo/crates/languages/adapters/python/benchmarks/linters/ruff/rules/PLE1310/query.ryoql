@@ -1,6 +1,6 @@
 match c: call {
     func: attribute {
-        value: recv: constant { contains t1: token string where t1.excludes = "^(?i)(?:b|rb|br)" },
+        first value: recv: constant { contains t1: token string where t1.excludes = "^(?i)(?:b|rb|br)" },
         attr: a: element identifier where a.text in ["strip", "lstrip", "rstrip"]
     },
     not exists contains outside(call) keyword,
@@ -15,7 +15,7 @@ emit arg suppress comments("PLE1310") from "python/ruff/noqa-directives";
 
 match c: call {
     func: attribute {
-        value: recv: constant { contains t1: token string where t1.matches = "^(?i)(?:b|rb|br)" },
+        first value: recv: constant { contains t1: token string where t1.matches = "^(?i)(?:b|rb|br)" },
         attr: a: element identifier where a.text in ["strip", "lstrip", "rstrip"]
     },
     not exists contains outside(call) keyword,
@@ -30,10 +30,10 @@ emit arg suppress comments("PLE1310") from "python/ruff/noqa-directives";
 
 match c: call {
     func: attribute {
-        value: recv: name {
+        first value: recv: name {
             declaration d: name {
                 parent assign {
-                    value: init: constant { contains t1: token string where t1.excludes = "^(?i)(?:b|rb|br)" }
+                    first value: init: constant { contains t1: token string where t1.excludes = "^(?i)(?:b|rb|br)" }
                 }
             }
         },
@@ -52,10 +52,10 @@ emit arg suppress comments("PLE1310") from "python/ruff/noqa-directives";
 
 match c: call {
     func: attribute {
-        value: recv: name {
+        first value: recv: name {
             declaration d: name {
                 parent assign {
-                    value: init: constant { contains t1: token string where t1.matches = "^(?i)(?:b|rb|br)" }
+                    first value: init: constant { contains t1: token string where t1.matches = "^(?i)(?:b|rb|br)" }
                 }
             }
         },
@@ -74,7 +74,7 @@ emit arg suppress comments("PLE1310") from "python/ruff/noqa-directives";
 
 match c: call {
     func: attribute {
-        value: recv: name {
+        first value: recv: name {
             declaration d: name {
                 parent "ann-assign" {
                     annotation: af: name | attribute where af.qualified_name = "builtins.str"
@@ -96,7 +96,7 @@ emit arg suppress comments("PLE1310") from "python/ruff/noqa-directives";
 
 match c: call {
     func: attribute {
-        value: recv: name {
+        first value: recv: name {
             declaration p: arg {
                 annotation: af: name | attribute where af.qualified_name = "builtins.str"
             }
@@ -116,7 +116,7 @@ emit arg suppress comments("PLE1310") from "python/ruff/noqa-directives";
 
 match c: call {
     func: attribute {
-        value: recv: name {
+        first value: recv: name {
             declaration d: name {
                 parent "ann-assign" {
                     annotation: af: name | attribute where af.qualified_name in ["builtins.bytes", "builtins.bytearray"]
@@ -138,7 +138,7 @@ emit arg suppress comments("PLE1310") from "python/ruff/noqa-directives";
 
 match c: call {
     func: attribute {
-        value: recv: name {
+        first value: recv: name {
             declaration p: arg {
                 annotation: af: name | attribute where af.qualified_name in ["builtins.bytes", "builtins.bytearray"]
             }

@@ -144,6 +144,31 @@ fn bound_slots(shape: &CompiledShape, out: &mut BTreeSet<Count>) {
     }
 }
 
+/// Returns [`Flag::Raised`] if `shape` positively binds at least one capture outside `key_only`.
+pub(super) fn shape_has_exported_capture(
+    shape: &CompiledShape,
+    key_only: &FxHashSet<Count>,
+) -> Flag {
+    let mut stack = vec![shape];
+    while let Some(cur) = stack.pop() {
+        let exported = match cur.capture {
+            CaptureMode::Project => true,
+            CaptureMode::Operand(slot) => !key_only.contains(&slot),
+            CaptureMode::Local => false,
+        };
+        if exported {
+            return Flag::Raised;
+        }
+        stack.extend(
+            cur.edges
+                .iter()
+                .filter(|edge| classify::bind_seal(edge.seal) == Flag::Raised)
+                .map(|edge| &edge.target),
+        );
+    }
+    Flag::Lowered
+}
+
 /// Validates an edge key's property domain, owner availability, and target slot presence.
 fn validate_edge_key(
     edge: &CompiledEdge,
@@ -158,6 +183,11 @@ fn validate_edge_key(
     else {
         return Ok(());
     };
+    if edge.navigation == Navigation::Descendant
+        && (property == MatchProperty::FieldIndex || edge.target.element != MatchElement::Node)
+    {
+        return Err(DirectCompileError::CyclicEdgeKey);
+    }
     let ok_prop = matches!(
         property,
         MatchProperty::Text
@@ -225,6 +255,8 @@ struct ValidateFrame<'a> {
     frame_id: usize,
     /// Accumulated upper-bound row cardinality for `shape`.
     cardinality: RowCardinality,
+    /// Whether `shape` exports any non-key-only capture slot.
+    has_exported_cap: Flag,
     /// Count of unbounded unkeyed streaming axes seen on `shape`.
     unbounded_axes: usize,
     /// Saved undo-log length for `seen` before descending into the current edge.
@@ -252,6 +284,7 @@ fn enter_validate_frame<'a>(
     seen_log: &mut Vec<Count>,
     avail: &mut BTreeSet<Count>,
     avail_log: &mut Vec<Count>,
+    key_only: &FxHashSet<Count>,
 ) -> Result<ValidateFrame<'a>, DirectCompileError> {
     let slot = match shape.capture {
         CaptureMode::Project => Some(Count(0)),
@@ -259,15 +292,23 @@ fn enter_validate_frame<'a>(
         CaptureMode::Operand(operand) => Some(operand),
         CaptureMode::Local => None,
     };
-    if let Some(bound_slot) = slot {
-        if !seen.insert(bound_slot) {
-            return Err(DirectCompileError::InvalidCapture);
+    let has_exported_cap = match slot {
+        Some(bound_slot) => {
+            if !seen.insert(bound_slot) {
+                return Err(DirectCompileError::InvalidCapture);
+            }
+            seen_log.push(bound_slot);
+            if avail.insert(bound_slot) {
+                avail_log.push(bound_slot);
+            }
+            if key_only.contains(&bound_slot) {
+                Flag::Lowered
+            } else {
+                Flag::Raised
+            }
         }
-        seen_log.push(bound_slot);
-        if avail.insert(bound_slot) {
-            avail_log.push(bound_slot);
-        }
-    }
+        None => Flag::Lowered,
+    };
     let cardinality = if matches!(shape.capture_pattern, CapturePattern::Group(_)) {
         RowCardinality::Unbounded
     } else {
@@ -278,6 +319,7 @@ fn enter_validate_frame<'a>(
         edge_idx: 0,
         frame_id,
         cardinality,
+        has_exported_cap,
         unbounded_axes: 0,
         child_seen_save: 0,
         child_avail_save: 0,
@@ -287,7 +329,7 @@ fn enter_validate_frame<'a>(
 /// Applies fanout and streaming-axis validation after finishing a child edge.
 fn record_finished_edge(
     edge: &CompiledEdge,
-    child_card: RowCardinality,
+    finished: &ValidateFrame<'_>,
     frame: &mut ValidateFrame<'_>,
     multi_valued_fields: MultiValuedFields,
     streaming_fields: &mut FxHashSet<(usize, FieldCode)>,
@@ -295,10 +337,10 @@ fn record_finished_edge(
     let fans_out = edge_fans_out(edge, multi_valued_fields) == Flag::Raised;
     let is_unkeyed_stream = classify::bind_seal(edge.seal) == Flag::Raised
         && matches!(edge.seal, Seal::Exists | Seal::MoreThan(_))
-        && edge.target.has_captures == Flag::Raised
+        && finished.has_exported_cap == Flag::Raised
         && edge.key == EdgeKey::Unkeyed;
     if is_unkeyed_stream {
-        if fans_out || child_card == RowCardinality::Unbounded {
+        if fans_out || finished.cardinality == RowCardinality::Unbounded {
             frame.unbounded_axes += 1;
             if frame.unbounded_axes >= 2 {
                 return Err(DirectCompileError::CartesianDescendantScan);
@@ -311,13 +353,17 @@ fn record_finished_edge(
             // Single-candidate axes with at-most-one child cardinality do not multiply rows.
         }
     }
-    if edge.seal != Seal::Absent
-        && (child_card == RowCardinality::Unbounded
+    if edge.seal != Seal::Absent {
+        if finished.has_exported_cap == Flag::Raised {
+            frame.has_exported_cap = Flag::Raised;
+        }
+        if finished.cardinality == RowCardinality::Unbounded
             || (matches!(edge.seal, Seal::Exists | Seal::MoreThan(_))
                 && fans_out
-                && edge.target.has_captures == Flag::Raised))
-    {
-        frame.cardinality = RowCardinality::Unbounded;
+                && finished.has_exported_cap == Flag::Raised)
+        {
+            frame.cardinality = RowCardinality::Unbounded;
+        }
     }
     Ok(())
 }
@@ -327,6 +373,7 @@ pub(super) fn validate_shape(
     shape: &CompiledShape,
     seen: &mut BTreeSet<Count>,
     multi_valued_fields: MultiValuedFields,
+    key_only: &FxHashSet<Count>,
 ) -> Result<(), DirectCompileError> {
     let mut avail = BTreeSet::new();
     let mut seen_log = Vec::new();
@@ -341,6 +388,7 @@ pub(super) fn validate_shape(
         &mut seen_log,
         &mut avail,
         &mut avail_log,
+        key_only,
     )?;
     next_frame_id += 1;
     let mut stack = vec![root_frame];
@@ -358,6 +406,7 @@ pub(super) fn validate_shape(
                 &mut seen_log,
                 &mut avail,
                 &mut avail_log,
+                key_only,
             )?;
             stack.push(child_frame);
         } else if let Some(finished) = stack.pop() {
@@ -369,7 +418,7 @@ pub(super) fn validate_shape(
                     }
                     record_finished_edge(
                         edge,
-                        finished.cardinality,
+                        &finished,
                         parent,
                         multi_valued_fields,
                         &mut streaming_fields,

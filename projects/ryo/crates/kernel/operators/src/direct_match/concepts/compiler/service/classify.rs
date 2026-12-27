@@ -559,23 +559,27 @@ fn needle_score(needle: &RequiredNeedle) -> NeedleScore {
     }
 }
 
+/// Returns [`Flag::Raised`] if `wide_bytes` contains at least one non-empty alternative in the
+/// small, constant-bounded `narrower` needle disjunction.
+fn bytes_covered_by_needle(wide_bytes: &[u8], narrower: &RequiredNeedle) -> Flag {
+    let RequiredNeedle::AnyOf(narrow_alts) = narrower;
+    for narrow_item in narrow_alts {
+        let narrow_bytes = narrow_item.as_ref();
+        if !narrow_bytes.is_empty()
+            && narrow_bytes.len() <= wide_bytes.len()
+            && memchr::memmem::find(wide_bytes, narrow_bytes).is_some()
+        {
+            return Flag::Raised;
+        }
+    }
+    Flag::Lowered
+}
+
 /// Returns [`Flag::Raised`] if every match of `wider` already implies a match of `narrower`.
 fn needle_subsumed_by(narrower: &RequiredNeedle, wider: &RequiredNeedle) -> Flag {
-    let (RequiredNeedle::AnyOf(narrow_alts), RequiredNeedle::AnyOf(wide_alts)) = (narrower, wider);
+    let RequiredNeedle::AnyOf(wide_alts) = wider;
     for wide_item in wide_alts {
-        let wide_bytes = wide_item.as_ref();
-        let mut covered = Flag::Lowered;
-        for narrow_item in narrow_alts {
-            let narrow_bytes = narrow_item.as_ref();
-            if !narrow_bytes.is_empty()
-                && narrow_bytes.len() <= wide_bytes.len()
-                && memchr::memmem::find(wide_bytes, narrow_bytes).is_some()
-            {
-                covered = Flag::Raised;
-                break;
-            }
-        }
-        if covered == Flag::Lowered {
+        if bytes_covered_by_needle(wide_item.as_ref(), narrower) == Flag::Lowered {
             return Flag::Lowered;
         }
     }
@@ -599,6 +603,29 @@ pub(super) fn add_needle(list: &mut Vec<RequiredNeedle>, cand: RequiredNeedle) {
     let insert_at = list.partition_point(|existing| needle_score(existing) >= cand_score);
     if insert_at < MAX_NEEDLES {
         list.insert(insert_at, cand);
+        if list.len() > MAX_NEEDLES {
+            list.truncate(MAX_NEEDLES);
+        }
+    }
+}
+
+/// Inserts a clone of `cand` into `list` only when it is not subsumed and ranks within `MAX_NEEDLES`.
+pub(super) fn add_needle_ref(list: &mut Vec<RequiredNeedle>, cand: &RequiredNeedle) {
+    let RequiredNeedle::AnyOf(group) = cand;
+    if group.is_empty() {
+        return;
+    }
+    if list
+        .iter()
+        .any(|existing| needle_subsumed_by(cand, existing) == Flag::Raised)
+    {
+        return;
+    }
+    list.retain(|existing| needle_subsumed_by(existing, cand) == Flag::Lowered);
+    let cand_score = needle_score(cand);
+    let insert_at = list.partition_point(|existing| needle_score(existing) >= cand_score);
+    if insert_at < MAX_NEEDLES {
+        list.insert(insert_at, cand.clone());
         if list.len() > MAX_NEEDLES {
             list.truncate(MAX_NEEDLES);
         }

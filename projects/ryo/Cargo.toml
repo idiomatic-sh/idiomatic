@@ -144,9 +144,17 @@ mod_module_files = "deny"
 correctness = { level = "deny", priority = -1 }
 suspicious = { level = "warn", priority = -1 }
 complexity = { level = "warn", priority = -1 }
-perf = { level = "warn", priority = -1 }
+perf = { level = "deny", priority = -1 }
 style = { level = "warn", priority = -1 }
 pedantic = { level = "warn", priority = -1 }
+# Type-aware performance & layout lints promoted to deny workspace-wide.
+large_enum_variant = "deny"
+large_stack_arrays = "deny"
+needless_collect = "deny"
+unnecessary_to_owned = "deny"
+inefficient_to_string = "deny"
+cloned_instead_of_copied = "deny"
+rc_buffer = "deny"
 # Pedantic's two doc sections, at deny: a public function that returns a Result states its errors, one that can
 # panic states when; the Rust gate failed these by hand (332 F1).
 missing_errors_doc = "deny"
@@ -224,7 +232,6 @@ precedence_bits = "warn"
 print_stderr = "warn"
 print_stdout = "warn"
 pub_without_shorthand = "warn"
-rc_buffer = "warn"
 rc_mutex = "warn"
 redundant_test_prefix = "warn"
 redundant_type_annotations = "warn"

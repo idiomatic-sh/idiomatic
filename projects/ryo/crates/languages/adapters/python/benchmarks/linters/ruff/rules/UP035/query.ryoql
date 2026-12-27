@@ -157,7 +157,7 @@ match stmt: "import-from" {
 emit keyed(stmt, a) suppress comments("UP035") from "python/ruff/noqa-directives";
 
 match stmt: "import-from" {
-    has d: token dot,
+    first has d: token dot,
     module: m: element identifier,
     names: a: alias
 } where d.end <= m.start;

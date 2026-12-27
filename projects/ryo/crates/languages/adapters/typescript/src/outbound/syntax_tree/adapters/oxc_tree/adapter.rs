@@ -3,13 +3,14 @@
 mod query_facts;
 
 use super::passes::{
-    children, facts, flow, semantics_locate, single_child, tokens, walk::OxcPreorderWalkService,
+    children, early_syntax, facts, flow, flow_reach, semantics_locate, single_child, tokens,
+    walk::OxcPreorderWalkService,
 };
 use super::schemas;
 use super::types::{
-    AccessCounts, CachedPattern, EarlySemantic, EarlySyntaxCheck, ImportCache, LazySemantic,
-    NativeLookup, NodeIdx, NodeKey, OxcExpressionEffect, OxcNode, OxcTreeInput, OxcTreePoint,
-    OxcTreeStorage, OxcViewSpec, ScopingRef, SemanticEdgeQuery, SourceText, TokenScratch,
+    AccessCounts, CachedPattern, ImportTable, LazyScoping, LazySemantic, NativeLookup, NodeIdx,
+    NodeKey, OxcExpressionEffect, OxcNode, OxcTreeInput, OxcTreePoint, OxcTreeStorage, OxcViewSpec,
+    ScopingRef, SemanticEdgeQuery, SourceText, TokenScratch,
 };
 use crate::domain::syntax::types::{Dialect, Kind};
 use crate::outbound::syntax_tree::interface::SyntaxTreeOutboundPort;
@@ -156,7 +157,6 @@ where
     {
         Self::View::from(OxcTreeInput {
             parsed: spec.parsed,
-            early_semantic: spec.early_semantic,
             arena: spec.arena,
             source: spec.source,
             source_len: spec.source_len,
@@ -201,35 +201,15 @@ where
                 return Err(WalkError::Rejected);
             }
             let mut early_spans = Vec::new();
-            let early_semantic =
-                if parsed.program.body.is_empty() && parsed.program.directives.is_empty() {
-                    EarlySemantic::Empty
-                } else {
-                    let early_tok = self
-                        .adapter
-                        .instruments
-                        .enter(OxcTreePoint::EarlyErrors.into());
-                    let check = facts::collect_semantic_diagnostics(
-                        &parsed.program,
-                        source_len,
-                        &mut early_spans,
-                    );
-                    let counts = facts::early_semantic_counts(&check);
-                    self.adapter.instruments.leave(early_tok, &counts);
-                    match check {
-                        EarlySyntaxCheck::Empty => EarlySemantic::Empty,
-                        EarlySyntaxCheck::Accepted(sem) => EarlySemantic::Scoping(sem),
-                        EarlySyntaxCheck::Rejected => {
-                            for span in early_spans {
-                                self.consumer.syntax_diagnostic(span);
-                            }
-                            return Err(WalkError::Rejected);
-                        }
-                    }
-                };
+            early_syntax::collect(&parsed.program, &mut early_spans);
+            if !early_spans.is_empty() {
+                for span in early_spans {
+                    self.consumer.syntax_diagnostic(span);
+                }
+                return Err(WalkError::Rejected);
+            }
             let tree = self.view(OxcViewSpec {
                 parsed: &parsed,
-                early_semantic,
                 arena: &self.storage.allocator,
                 source: SourceText(text),
                 source_len,
@@ -246,10 +226,10 @@ where
 pub(super) struct OxcTreeReader<'ast, I, D> {
     /// Parsed Oxc program and optional tokens.
     parsed: &'ast ParserReturn<'ast>,
-    /// Lightweight `Scoping`-only semantic model retained from `EarlyErrors`, dropped before any full build.
-    early_semantic: RefCell<EarlySemantic<'ast>>,
-    /// Memoized per-symbol read/write totals for `early_semantic`.
-    early_counts: RefCell<AccessCounts>,
+    /// Lazily constructed `Scoping`-only semantic model, dropped before any full build.
+    scoping: RefCell<LazyScoping<'ast>>,
+    /// Memoized per-symbol read/write totals for the active `Scoping`.
+    access_counts: RefCell<AccessCounts>,
     /// Live Oxc arena (used for regex ASTs when queried).
     arena: &'ast Allocator,
     /// Validated UTF-8 source text.
@@ -264,14 +244,18 @@ pub(super) struct OxcTreeReader<'ast, I, D> {
     comments: OnceCell<Vec<RawComment>>,
     /// Lazy bitset of lexical token kinds present in `parsed.tokens` + comments (`OnceCell`).
     token_kinds: OnceCell<KindMask>,
-    /// Single lazy semantic + CFG model built at most once on demand.
+    /// Single lazy full semantic + CFG model built at most once on demand.
     semantic: OnceCell<LazySemantic<'ast>>,
-    /// Lazily built ES import target table keyed by Oxc `SymbolId` for `SyntaxProperty::QualifiedName`.
-    imports: RefCell<ImportCache>,
+    /// Lazily built pure-AST ES import target table for `QualifiedName` and `BindingKind`.
+    imports: OnceCell<ImportTable<'ast>>,
+    /// Reusable member-segment scratch buffer for `QualifiedName` extraction.
+    qname_parts: RefCell<Vec<&'ast str>>,
     /// Bounded reusable UTF-8 scratch buffer for `QualifiedName` materialization.
     qname_scratch: RefCell<String>,
     /// Per-region lazy projected `FlowRegion` cache keyed by entry `NodeIdx`.
     flow_regions: RefCell<FxHashMap<NodeIdx, FlowRegion>>,
+    /// Lazily computed pure-AST reachability map for `SyntaxProperty::FlowReachable`.
+    flow_reach: OnceCell<flow_reach::ReachabilityMap>,
     /// Per-node parsed regular-expression cache keyed by `(AstType, Address)`.
     regex_cache: RefCell<FxHashMap<NodeKey, CachedPattern>>,
     /// Memoized `ExpressionPure` verdicts keyed by arena address.
@@ -288,8 +272,8 @@ impl<'ast, I, D> From<OxcTreeInput<'ast, I, D>> for OxcTreeReader<'ast, I, D> {
     fn from(input: OxcTreeInput<'ast, I, D>) -> Self {
         Self {
             parsed: input.parsed,
-            early_semantic: RefCell::new(input.early_semantic),
-            early_counts: RefCell::new(AccessCounts {
+            scoping: RefCell::new(LazyScoping::Unbuilt),
+            access_counts: RefCell::new(AccessCounts {
                 reads: Vec::new(),
                 writes: Vec::new(),
             }),
@@ -301,9 +285,11 @@ impl<'ast, I, D> From<OxcTreeInput<'ast, I, D>> for OxcTreeReader<'ast, I, D> {
             comments: OnceCell::new(),
             token_kinds: OnceCell::new(),
             semantic: OnceCell::new(),
-            imports: RefCell::new(ImportCache::Unbuilt),
+            imports: OnceCell::new(),
+            qname_parts: RefCell::new(Vec::new()),
             qname_scratch: RefCell::new(String::new()),
             flow_regions: RefCell::new(FxHashMap::default()),
+            flow_reach: OnceCell::new(),
             regex_cache: RefCell::new(FxHashMap::default()),
             pure_cache: RefCell::new(FxHashMap::default()),
             expr_scratch: RefCell::new(Vec::new()),

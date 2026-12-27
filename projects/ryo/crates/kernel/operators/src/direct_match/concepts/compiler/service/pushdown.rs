@@ -29,7 +29,7 @@ fn intersect_op_spellings(current: OpSpellingFilter, next: WordList) -> OpSpelli
         OpSpellingFilter::Any if next.0.is_empty() => OpSpellingFilter::Impossible,
         OpSpellingFilter::Any => OpSpellingFilter::OneOf(next.0),
         OpSpellingFilter::OneOf(prev) => {
-            let allowed: FxHashSet<&[u8]> = next.0.iter().map(Box::as_ref).collect();
+            let allowed = FxHashSet::from_iter(next.0.iter().map(Box::as_ref));
             let mut kept = Vec::new();
             for word in prev {
                 if allowed.contains(word.as_ref()) {

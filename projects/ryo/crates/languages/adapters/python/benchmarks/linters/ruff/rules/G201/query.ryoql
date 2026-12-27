@@ -1,6 +1,6 @@
 match kw: keyword {
     arg: a: element identifier where a.text = "exc_info",
-    value: v: constant where v.text = "True",
+    first value: v: constant where v.text = "True",
     parent element "call-arguments" {
         parent c: call {
             func: f: name,
@@ -12,7 +12,7 @@ emit f suppress comments("G201") from "python/ruff/noqa-directives";
 
 match kw: keyword {
     arg: a: element identifier where a.text = "exc_info",
-    value: v: constant where v.text = "True",
+    first value: v: constant where v.text = "True",
     parent element "call-arguments" {
         parent c: call {
             func: f: attribute { attr: an: element identifier },
@@ -24,7 +24,7 @@ emit an suppress comments("G201") from "python/ruff/noqa-directives";
 
 match kw: keyword {
     arg: a: element identifier where a.text = "exc_info",
-    value: call { func: sf: name | attribute },
+    first value: call { func: sf: name | attribute },
     parent element "call-arguments" {
         parent c: call {
             func: f: name,
@@ -37,7 +37,7 @@ emit f suppress comments("G201") from "python/ruff/noqa-directives";
 
 match kw: keyword {
     arg: a: element identifier where a.text = "exc_info",
-    value: call { func: sf: name | attribute },
+    first value: call { func: sf: name | attribute },
     parent element "call-arguments" {
         parent c: call {
             func: f: attribute { attr: an: element identifier },
@@ -50,14 +50,14 @@ emit an suppress comments("G201") from "python/ruff/noqa-directives";
 
 match kw: keyword {
     arg: ka: element identifier where ka.text = "exc_info",
-    value: v: constant where v.text = "True",
+    first value: v: constant where v.text = "True",
     parent element "call-arguments" {
         parent c: call {
             func: f: attribute {
-                value: recv: name {
+                first value: recv: name {
                     declaration lhs: name {
                         parent a: assign {
-                            value: call { func: gf: name | attribute }
+                            first value: call { func: gf: name | attribute }
                         }
                     }
                 },
@@ -71,14 +71,14 @@ emit an suppress comments("G201") from "python/ruff/noqa-directives";
 
 match kw: keyword {
     arg: ka: element identifier where ka.text = "exc_info",
-    value: call { func: sf: name | attribute },
+    first value: call { func: sf: name | attribute },
     parent element "call-arguments" {
         parent c: call {
             func: f: attribute {
-                value: recv: name {
+                first value: recv: name {
                     declaration lhs: name {
                         parent a: assign {
-                            value: call { func: gf: name | attribute }
+                            first value: call { func: gf: name | attribute }
                         }
                     }
                 },

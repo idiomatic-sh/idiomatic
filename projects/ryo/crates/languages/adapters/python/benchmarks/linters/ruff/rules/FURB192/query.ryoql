@@ -1,68 +1,68 @@
 match sub: subscript {
-    value: sc: call {
+    first value: sc: call {
         func: sf: name | attribute,
         not exists has ca: element "call-arguments" where ca.text = "()",
         not exists contains outside(call) except keyword { exists after _, parent element "call-arguments" },
         not exists contains outside(call) keyword { not exists after _, parent element "call-arguments" },
         not exists contains outside(call) keyword { not exists arg: element _, parent element "call-arguments" },
         not exists contains outside(call) kw1: keyword { arg: a1: element identifier where a1.static_name not in ["key", "reverse"], parent element "call-arguments" },
-        not exists contains outside(call) kw2: keyword { arg: a2: element identifier where a2.static_name = "reverse", value: except constant, parent element "call-arguments" },
-        not exists contains outside(call) kw3: keyword { arg: a3: element identifier where a3.static_name = "reverse", value: v3: constant where v3.text not in ["True", "False"], parent element "call-arguments" }
+        not exists contains outside(call) kw2: keyword { arg: a2: element identifier where a2.static_name = "reverse", first value: except constant, parent element "call-arguments" },
+        not exists contains outside(call) kw3: keyword { arg: a3: element identifier where a3.static_name = "reverse", first value: v3: constant where v3.text not in ["True", "False"], parent element "call-arguments" }
     },
     slice: z: constant
 } where sf.qualified_name = "builtins.sorted" and z.numeric_float = 0 and z.numeric_value = 0;
 emit sub suppress comments("FURB192") from "python/ruff/noqa-directives";
 
 match sub: subscript {
-    value: sc: call {
+    first value: sc: call {
         func: sf: name | attribute,
         not exists has ca: element "call-arguments" where ca.text = "()",
         not exists contains outside(call) except keyword { exists after _, parent element "call-arguments" },
         not exists contains outside(call) keyword { not exists after _, parent element "call-arguments" },
         not exists contains outside(call) keyword { not exists arg: element _, parent element "call-arguments" },
         not exists contains outside(call) kw1: keyword { arg: a1: element identifier where a1.static_name not in ["key", "reverse"], parent element "call-arguments" },
-        not exists contains outside(call) kw2: keyword { arg: a2: element identifier where a2.static_name = "reverse", value: except constant, parent element "call-arguments" },
-        not exists contains outside(call) kw3: keyword { arg: a3: element identifier where a3.static_name = "reverse", value: v3: constant where v3.text not in ["True", "False"], parent element "call-arguments" }
+        not exists contains outside(call) kw2: keyword { arg: a2: element identifier where a2.static_name = "reverse", first value: except constant, parent element "call-arguments" },
+        not exists contains outside(call) kw3: keyword { arg: a3: element identifier where a3.static_name = "reverse", first value: v3: constant where v3.text not in ["True", "False"], parent element "call-arguments" }
     },
     slice: u: "unary-op" { operand: o: constant } where u.op = "minus"
 } where sf.qualified_name = "builtins.sorted" and o.numeric_float = 0 and o.numeric_value = 1;
 emit sub suppress comments("FURB192") from "python/ruff/noqa-directives";
 
 match sub: subscript {
-    value: call { func: sf: name | attribute },
+    first value: call { func: sf: name | attribute },
     parent assign | delete { targets: sub2: subscript }
 } where sf.qualified_name = "builtins.sorted" and sub2.start = sub.start;
 exclude sub;
 
 match sub: subscript {
-    value: call { func: sf: name | attribute },
+    first value: call { func: sf: name | attribute },
     parent for | "async-for" | comprehension | "aug-assign" | "ann-assign" { target: sub2: subscript }
 } where sf.qualified_name = "builtins.sorted" and sub2.start = sub.start;
 exclude sub;
 
 match sub: subscript {
-    value: call { func: sf: name | attribute },
+    first value: call { func: sf: name | attribute },
     parent withitem { "optional-vars": sub2: subscript }
 } where sf.qualified_name = "builtins.sorted" and sub2.start = sub.start;
 exclude sub;
 
 match assign | delete {
     targets: tuple | list | starred {
-        contains outside(attribute | call) sub: subscript { value: call { func: sf: name | attribute } }
+        contains outside(attribute | call) sub: subscript { first value: call { func: sf: name | attribute } }
     }
 } where sf.qualified_name = "builtins.sorted";
 exclude sub;
 
 match for | "async-for" | comprehension {
     target: tuple | list | starred {
-        contains outside(attribute | call) sub: subscript { value: call { func: sf: name | attribute } }
+        contains outside(attribute | call) sub: subscript { first value: call { func: sf: name | attribute } }
     }
 } where sf.qualified_name = "builtins.sorted";
 exclude sub;
 
 match withitem {
     "optional-vars": tuple | list | starred {
-        contains outside(attribute | call) sub: subscript { value: call { func: sf: name | attribute } }
+        contains outside(attribute | call) sub: subscript { first value: call { func: sf: name | attribute } }
     }
 } where sf.qualified_name = "builtins.sorted";
 exclude sub;

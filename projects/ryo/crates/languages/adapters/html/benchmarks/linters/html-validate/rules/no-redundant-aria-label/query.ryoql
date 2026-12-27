@@ -1,7 +1,7 @@
 match lbl: "element" {
-    attribute: f: attribute {
+    first attribute: f: attribute {
         declaration target: "element" {
-            attribute: al: attribute where al.static_name = "aria-label"
+            first attribute: al: attribute where al.static_name = "aria-label"
         }
     } where f.static_name = "for",
     has t: text

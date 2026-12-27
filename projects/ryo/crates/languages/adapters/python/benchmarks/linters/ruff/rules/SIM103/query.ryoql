@@ -1,13 +1,13 @@
 match r2: return {
-    value: b2: constant,
+    first value: b2: constant,
     not exists after _,
     not exists before _,
     parent e: element "elif-else-clause" {
         not exists after element "elif-else-clause",
         parent root: if {
-            has kw: token "name-token" where kw.text = "if",
+            first has kw: token "name-token" where kw.text = "if",
             count(body: _) = 1,
-            body: return { value: b1: constant },
+            first body: return { first value: b1: constant },
             not exists test: n: name where n.qualified_name in ["typing.TYPE_CHECKING", "typing_extensions.TYPE_CHECKING"],
     not exists test: n2: name where n2.static_name = "TYPE_CHECKING",
             not exists test: a: attribute where a.qualified_name in ["typing.TYPE_CHECKING", "typing_extensions.TYPE_CHECKING", "sys.platform", "sys.version_info"],
@@ -25,13 +25,13 @@ match root: if {
     not exists test: _ { contains sa: name | attribute where sa.qualified_name in ["typing.TYPE_CHECKING", "typing_extensions.TYPE_CHECKING", "sys.platform", "sys.version_info"] },
     orelse: e1: element "elif-else-clause" {
         body: r1: return {
-            value: b1: constant,
+            first value: b1: constant,
             not exists before _
         },
         first before e2: element "elif-else-clause" {
             count(body: _) = 1,
-            body: r2: return {
-                value: b2: constant
+            first body: r2: return {
+                first value: b2: constant
             }
         } where e2.text starts_with "else"
     } where e1.text starts_with "elif"
@@ -44,13 +44,13 @@ match "function-def" | "async-function-def" | "class-def" | if | for | "async-fo
         first has kw: token "name-token" where kw.text = "if",
         not exists orelse: element _,
         count(body: _) = 1,
-        body: return { value: b1: constant },
+        first body: return { first value: b1: constant },
         not exists test: n: name where n.qualified_name in ["typing.TYPE_CHECKING", "typing_extensions.TYPE_CHECKING"],
     not exists test: n2: name where n2.static_name = "TYPE_CHECKING",
         not exists test: a: attribute where a.qualified_name in ["typing.TYPE_CHECKING", "typing_extensions.TYPE_CHECKING", "sys.platform", "sys.version_info"],
         not exists test: _ { contains sa: name | attribute where sa.qualified_name in ["typing.TYPE_CHECKING", "typing_extensions.TYPE_CHECKING", "sys.platform", "sys.version_info"] },
         first before imm: _,
-        first before r2: return { value: b2: constant }
+        first before r2: return { first value: b2: constant }
     }
 } where r2.start = imm.start
   and between(root, r2) excludes "(?m)^[ \t]*(?:else|finally)\s*:"
@@ -63,13 +63,13 @@ match for | "async-for" | while | try | "try-star" {
         first has kw: token "name-token" where kw.text = "if",
         not exists orelse: element _,
         count(body: _) = 1,
-        body: return { value: b1: constant },
+        first body: return { first value: b1: constant },
         not exists test: n: name where n.qualified_name in ["typing.TYPE_CHECKING", "typing_extensions.TYPE_CHECKING"],
     not exists test: n2: name where n2.static_name = "TYPE_CHECKING",
         not exists test: a: attribute where a.qualified_name in ["typing.TYPE_CHECKING", "typing_extensions.TYPE_CHECKING", "sys.platform", "sys.version_info"],
         not exists test: _ { contains sa: name | attribute where sa.qualified_name in ["typing.TYPE_CHECKING", "typing_extensions.TYPE_CHECKING", "sys.platform", "sys.version_info"] },
         first before imm: _,
-        first before r2: return { value: b2: constant }
+        first before r2: return { first value: b2: constant }
     }
 } where r2.start = imm.start
   and between(root, r2) excludes "(?m)^[ \t]*finally\s*:"
@@ -82,13 +82,13 @@ match try | "try-star" {
         first has kw: token "name-token" where kw.text = "if",
         not exists orelse: element _,
         count(body: _) = 1,
-        body: return { value: b1: constant },
+        first body: return { first value: b1: constant },
         not exists test: n: name where n.qualified_name in ["typing.TYPE_CHECKING", "typing_extensions.TYPE_CHECKING"],
     not exists test: n2: name where n2.static_name = "TYPE_CHECKING",
         not exists test: a: attribute where a.qualified_name in ["typing.TYPE_CHECKING", "typing_extensions.TYPE_CHECKING", "sys.platform", "sys.version_info"],
         not exists test: _ { contains sa: name | attribute where sa.qualified_name in ["typing.TYPE_CHECKING", "typing_extensions.TYPE_CHECKING", "sys.platform", "sys.version_info"] },
         first before imm: _,
-        first before r2: return { value: b2: constant }
+        first before r2: return { first value: b2: constant }
     }
 } where r2.start = imm.start
   and kw.start = root.start
@@ -99,12 +99,12 @@ match root: if {
     first has kw: token "name-token" where kw.text = "if",
     not exists orelse: element _,
     count(body: _) = 1,
-    body: return { value: b1: constant },
+    first body: return { first value: b1: constant },
     not exists test: n: name where n.qualified_name in ["typing.TYPE_CHECKING", "typing_extensions.TYPE_CHECKING"],
     not exists test: n2: name where n2.static_name = "TYPE_CHECKING",
     not exists test: a: attribute where a.qualified_name in ["typing.TYPE_CHECKING", "typing_extensions.TYPE_CHECKING", "sys.platform", "sys.version_info"],
     not exists test: _ { contains sa: name | attribute where sa.qualified_name in ["typing.TYPE_CHECKING", "typing_extensions.TYPE_CHECKING", "sys.platform", "sys.version_info"] },
-    before r2: return { value: b2: constant },
+    before r2: return { first value: b2: constant },
     parent element "elif-else-clause"
 } where kw.start = root.start
   and between(root, r2) matches "^\s*$"

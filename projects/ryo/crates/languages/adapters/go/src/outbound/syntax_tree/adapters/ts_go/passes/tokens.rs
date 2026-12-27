@@ -94,17 +94,22 @@ pub(in super::super) fn operator_of<'ast>(
     NodeOperator::Absent
 }
 
-/// Extract only the `OperatorTag` for `NodeFacts` construction without computing operator span or field.
-#[inline]
-pub(in super::super) fn operator_tag<'ast>(
-    node: TsNode<'ast>,
-    tables: &GoGrammarTables,
-    cursor: &mut TreeCursor<'ast>,
-) -> OperatorTag {
-    let Some(&MappedNode::Known(kind)) = tables.node_by_id.get(usize::from(node.kind_id())) else {
-        return OperatorTag::Absent;
-    };
+/// Outcome of fast cursor-free `OperatorTag` extraction for a known Go `Node` kind.
+#[derive(Clone, Copy, Debug)]
+pub(in super::super) enum OperatorTagFast {
+    /// Operator tag resolved in O(1) without touching a `TreeCursor`.
+    Resolved(OperatorTag),
+    /// Implicit operator must be scanned from direct unnamed children with a reusable cursor.
+    ScanImplicit,
+}
 
+/// Extract `OperatorTag` without borrowing a `TreeCursor` for 99% of Go AST kinds.
+#[inline]
+pub(in super::super) fn operator_tag_fast(
+    node: TsNode<'_>,
+    kind: Node,
+    tables: &GoGrammarTables,
+) -> OperatorTagFast {
     if matches!(
         kind,
         Node::BinaryExpression | Node::UnaryExpression | Node::AssignmentStatement
@@ -114,31 +119,49 @@ pub(in super::super) fn operator_tag<'ast>(
             && let Some(&MappedToken::Known(tok)) =
                 tables.token_by_id.get(usize::from(op_node.kind_id()))
         {
-            return OperatorTag::Kind(syntax_types::kind_bits(Kind::Token(tok)));
+            return OperatorTagFast::Resolved(OperatorTag::Kind(syntax_types::kind_bits(
+                Kind::Token(tok),
+            )));
         }
-        return OperatorTag::Absent;
+        return OperatorTagFast::Resolved(OperatorTag::Absent);
     }
-
     if kind == Node::ShortVarDeclaration {
-        return OperatorTag::Kind(syntax_types::kind_bits(Kind::Token(Token::Define)));
+        return OperatorTagFast::Resolved(OperatorTag::Kind(syntax_types::kind_bits(Kind::Token(
+            Token::Define,
+        ))));
     }
     if kind == Node::IncStatement {
-        return OperatorTag::Kind(syntax_types::kind_bits(Kind::Token(Token::Inc)));
+        return OperatorTagFast::Resolved(OperatorTag::Kind(syntax_types::kind_bits(Kind::Token(
+            Token::Inc,
+        ))));
     }
     if kind == Node::DecStatement {
-        return OperatorTag::Kind(syntax_types::kind_bits(Kind::Token(Token::Dec)));
+        return OperatorTagFast::Resolved(OperatorTag::Kind(syntax_types::kind_bits(Kind::Token(
+            Token::Dec,
+        ))));
     }
     if kind == Node::SendStatement {
-        return OperatorTag::Kind(syntax_types::kind_bits(Kind::Token(Token::Arrow)));
+        return OperatorTagFast::Resolved(OperatorTag::Kind(syntax_types::kind_bits(Kind::Token(
+            Token::Arrow,
+        ))));
     }
-
-    if !matches!(
+    if matches!(
         kind,
         Node::RangeClause | Node::ChannelType | Node::ConstSpec | Node::VarSpec
     ) {
-        return OperatorTag::Absent;
+        return OperatorTagFast::ScanImplicit;
     }
+    OperatorTagFast::Resolved(OperatorTag::Absent)
+}
 
+/// Scan direct unnamed children of `RangeClause`/`ChannelType`/`ConstSpec`/`VarSpec` for an implicit operator.
+#[inline]
+pub(in super::super) fn scan_implicit_operator_tag<'ast>(
+    node: TsNode<'ast>,
+    kind: Node,
+    tables: &GoGrammarTables,
+    cursor: &mut TreeCursor<'ast>,
+) -> OperatorTag {
     cursor.reset(node);
     if !cursor.goto_first_child() {
         return OperatorTag::Absent;

@@ -4,7 +4,7 @@ match s: constant {
     has element "string-part",
     parent element "call-arguments" {
         parent sc: call {
-            func: sa: attribute { value: v: name | attribute },
+            func: sa: attribute { first value: v: name | attribute },
             count(after _) = 1,
             not exists before _,
             after fn: name | attribute,
@@ -24,10 +24,10 @@ match kw: keyword {
     not exists after _,
     not exists before _,
     arg: a: element identifier,
-    value: s: constant { has element "string-part" },
+    first value: s: constant { has element "string-part" },
     parent element "call-arguments" {
         parent sc: call {
-            func: sa: attribute { value: v: name | attribute },
+            func: sa: attribute { first value: v: name | attribute },
             count(after _) = 1,
             not exists before _,
             after fn: name | attribute,

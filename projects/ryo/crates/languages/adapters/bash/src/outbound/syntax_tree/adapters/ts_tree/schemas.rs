@@ -1,7 +1,8 @@
 //! Pure grammar-table builders, operator extraction, UTF-8 decoding, line continuations, and comment scanning.
 
 use super::types::{
-    GrammarTables, LeafToken, NamedMapping, OperatorLookup, SourceText, TsTreeStorage,
+    BashNode, GrammarTables, LeafToken, NamedMapping, OperatorLookup, RootNodeId, SourceText,
+    TsTreeStorage,
 };
 use crate::domain::labels::types::Field;
 use crate::domain::nodes::types::Node;
@@ -10,11 +11,11 @@ use crate::domain::tokens::types::Token;
 use rustc_hash::FxHashMap;
 use ryo_language::author::types::ByteSlice;
 use ryo_language::walk::concepts::syntax_stream::schema::RawComment;
-use ryo_language::walk::concepts::syntax_tree::schema::{NodeOperator, OperatorTag};
+use ryo_language::walk::concepts::syntax_tree::schema::{NodeOperator, OperatorTag, SiblingEdges};
 use ryo_language::{ByteSpan, FieldCode, Flag, KindBits, Offset};
 use std::borrow::Cow;
 use strum::IntoEnumIterator as _;
-use tree_sitter::{Language, Node as TsNode, Parser, Tree};
+use tree_sitter::{Language, Node as TsNode, Parser, Tree, TreeCursor};
 
 /// Raw `tree-sitter-bash` byte range schema converted into a `ByteSpan`.
 pub(super) struct TsRangeSpanSchema {
@@ -128,9 +129,53 @@ pub(super) fn to_offset(byte_pos: usize) -> Offset {
     Offset::from(u32::try_from(byte_pos).unwrap_or(u32::MAX))
 }
 
-/// Half-open UTF-8 byte span of `raw`, returning `0..source_len` on the root node.
-pub(super) fn node_span(raw: TsNode<'_>, source_len: Offset) -> ByteSpan {
-    if raw.parent().is_none() {
+/// Push direct AST children of `node` with exact O(1) `SiblingEdges` reusing `cursor`.
+#[inline]
+pub(super) fn push_ast_children<'ast>(
+    node: BashNode<'ast>,
+    tables: &GrammarTables,
+    cursor: &mut TreeCursor<'ast>,
+    out: &mut Vec<BashNode<'ast>>,
+) {
+    if is_leaf(tables, node.raw.kind_id()) == Flag::Raised {
+        return;
+    }
+    let start = out.len();
+    cursor.reset(node.raw);
+    if cursor.goto_first_child() {
+        loop {
+            let child = cursor.node();
+            if is_ast(tables, child.kind_id()) == Flag::Raised {
+                let field_code = cursor.field_id().map_or(FieldCode::NO_FIELD, |raw_id| {
+                    field_code(tables, raw_id.get())
+                });
+                out.push(BashNode {
+                    raw: child,
+                    field_code,
+                    edges: SiblingEdges::Both,
+                });
+            }
+            if !cursor.goto_next_sibling() {
+                break;
+            }
+        }
+    }
+    if let Some(slice) = out.get_mut(start..) {
+        match slice {
+            [] => {}
+            [sole] => sole.edges = SiblingEdges::Neither,
+            [first, .., last] => {
+                first.edges = SiblingEdges::NoPrev;
+                last.edges = SiblingEdges::NoNext;
+            }
+        }
+    }
+}
+
+/// Half-open UTF-8 byte span of `raw`, returning `0..source_len` on the root node in O(1).
+#[inline]
+pub(super) fn node_span(raw: TsNode<'_>, root_id: RootNodeId, source_len: Offset) -> ByteSpan {
+    if raw.id() == root_id.0 {
         return ByteSpan {
             start: Offset::from(0_u32),
             end: source_len,

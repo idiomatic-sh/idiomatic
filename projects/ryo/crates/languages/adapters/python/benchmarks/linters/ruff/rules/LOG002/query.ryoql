@@ -11,7 +11,7 @@ match c: call {
     func: f: name | attribute,
     contains outside(call) keyword {
         arg: k: element identifier where k.text = "name",
-        value: arg: name,
+        first value: arg: name,
         parent element "call-arguments"
     }
 } where f.qualified_name = "logging.getLogger"
@@ -19,12 +19,13 @@ match c: call {
   and ((arg.binding_state in ["builtin", "unbound"]) or (arg.binding_id > arg.start));
 emit arg suppress comments("LOG002") from "python/ruff/noqa-directives";
 
-match del: delete {
-    targets: d: name,
-    parent m: module {
-        contains c: call {
-            func: f: name | attribute,
-            contains outside(call) arg: name { parent element "call-arguments" }
+match d: name {
+    parent del: delete {
+        parent m: module {
+            contains c: call {
+                func: f: name | attribute,
+                contains outside(call) arg: name { parent element "call-arguments" }
+            }
         }
     }
 } where f.qualified_name = "logging.getLogger"

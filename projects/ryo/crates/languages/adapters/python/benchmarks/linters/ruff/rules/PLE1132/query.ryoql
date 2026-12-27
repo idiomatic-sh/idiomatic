@@ -2,7 +2,7 @@ match kw: keyword {
     parent element "call-arguments" { parent call },
     first has ds: token doublestar where ds.text = "**",
     not exists arg: element identifier,
-    value: dict { keys: k: constant { has element "string-part" } },
+    first value: dict { keys: k: constant { has element "string-part" } },
     after kw2: keyword { arg: element identifier }
 } where k.string_decoded = kw2.static_name;
 emit k suppress comments("PLE1132") from "python/ruff/noqa-directives";
@@ -11,7 +11,7 @@ match kw: keyword {
     parent element "call-arguments" { parent call },
     first has ds: token doublestar where ds.text = "**",
     not exists arg: element identifier,
-    value: dict { keys: k: constant { has element "string-part" } },
+    first value: dict { keys: k: constant { has element "string-part" } },
     before kw2: keyword { arg: element identifier }
 } where k.string_decoded = kw2.static_name;
 emit k suppress comments("PLE1132") from "python/ruff/noqa-directives";
@@ -20,8 +20,8 @@ match kw: keyword {
     parent element "call-arguments" { parent call },
     first has ds: token doublestar where ds.text = "**",
     not exists arg: element identifier,
-    value: dict { keys: k: constant { has element "string-part" } },
-    after kw2: keyword { not exists arg: element identifier, value: dict { keys: k2: constant { has element "string-part" } } }
+    first value: dict { keys: k: constant { has element "string-part" } },
+    after kw2: keyword { not exists arg: element identifier, first value: dict { keys: k2: constant { has element "string-part" } } }
 } where k.string_decoded = k2.string_decoded;
 emit k suppress comments("PLE1132") from "python/ruff/noqa-directives";
 

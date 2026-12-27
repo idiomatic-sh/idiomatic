@@ -5,22 +5,25 @@ match col: list | tuple | set {
 };
 emit s suppress comments("ISC004") from "python/ruff/noqa-directives";
 
-match col: list | set {
-    has lp: token lpar,
-    elts: s: constant | "joined-str"
+match s: constant | "joined-str" {
+    parent col: list | set {
+        has lp: token lpar
+    }
 } where lp.end <= s.start and between(lp, s) matches "^(?:\s|\\|#[^\n]*)*$";
 exclude s;
 
-match col: tuple {
-    has lp: token lpar,
-    elts: s: constant | "joined-str"
+match s: constant | "joined-str" {
+    parent col: tuple {
+        has lp: token lpar
+    }
 } where lp.start > col.start and lp.end <= s.start and between(lp, s) matches "^(?:\s|\\|#[^\n]*)*$";
 exclude s;
 
-match col: tuple {
-    first has lp: token lpar,
-    has rp: token rpar,
-    elts: s: constant | "joined-str"
+match s: constant | "joined-str" {
+    parent col: tuple {
+        first has lp: token lpar,
+        has rp: token rpar
+    }
 } where lp.start = col.start and lp.end <= s.start and between(lp, s) matches "^(?:\s|\\|#[^\n]*)*$"
   and rp.start >= s.end and rp.end < col.end and between(s, rp) matches "^(?:\s|\\|#[^\n]*)*$";
 exclude s;

@@ -123,26 +123,39 @@ pub(super) fn has_positive_semantic_edge(shape: &CompiledShape, edge: SemanticEd
     }
 }
 
+/// Reports whether `shape` exposes an eligible 1- to 4-step parent ascent split.
+fn shape_has_parent_ascend(
+    shape: &CompiledShape,
+    max_kind: Count,
+    multi_valued_fields: &MultiValuedFields,
+) -> Flag {
+    for steps in [4_u8, 3_u8, 2_u8, 1_u8] {
+        if matches!(
+            parent_chain_target(shape, steps, max_kind),
+            ParentTarget::Found { target, .. }
+                if steps >= 2
+                    || shape_has_parent_discriminator(target, max_kind, multi_valued_fields)
+                        == Flag::Raised
+        ) {
+            return Flag::Raised;
+        }
+    }
+    Flag::Lowered
+}
+
 /// Reports whether any entry exposes an eligible 1- to 4-step parent ascent split.
 pub(super) fn has_parent_ascend_candidate(
     entries: &[Entry<'_>],
     max_kind: Count,
     multi_valued_fields: &MultiValuedFields,
 ) -> Flag {
-    for steps in [4_u8, 3_u8, 2_u8, 1_u8] {
-        if entries.iter().any(|entry| {
-            matches!(
-                parent_chain_target(entry.shape, steps, max_kind),
-                ParentTarget::Found { target, .. }
-                    if steps >= 2
-                        || shape_has_parent_discriminator(target, max_kind, multi_valued_fields)
-                            == Flag::Raised
-            )
-        }) {
-            return Flag::Raised;
-        }
+    if entries.iter().any(|entry| {
+        shape_has_parent_ascend(entry.shape, max_kind, multi_valued_fields) == Flag::Raised
+    }) {
+        Flag::Raised
+    } else {
+        Flag::Lowered
     }
-    Flag::Lowered
 }
 
 /// Reports whether resetting back to root unlocks an unused semantic-edge, qualified-name, or parent-ascent split.

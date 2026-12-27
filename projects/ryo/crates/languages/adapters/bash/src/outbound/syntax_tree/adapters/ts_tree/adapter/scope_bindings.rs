@@ -195,7 +195,8 @@ where
     pub(super) fn ensure_bindings(&self) -> &BashBindings<'ast, S> {
         self.bindings.get_or_init(|| {
             self.instruments.measure(TreePoint::Bindings.into(), || {
-                let root_span = schemas::node_span(self.tree.root_node(), self.source_len);
+                let root_span =
+                    schemas::node_span(self.tree.root_node(), self.root_id, self.source_len);
                 let mut scope = (self.scope_factory)(self.instruments.clone(), root_span);
                 let actions = bindings::collect_binding_actions(
                     self.tree,

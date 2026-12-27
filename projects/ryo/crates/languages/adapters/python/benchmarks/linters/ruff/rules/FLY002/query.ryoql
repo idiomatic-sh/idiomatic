@@ -7,7 +7,7 @@ match seq: list | tuple {
     not exists elts: constant { has element "bytes-part" },
     parent element "call-arguments" {
         parent outer: call {
-            func: a: attribute { value: sep: constant { has element "string-part" } }
+            func: a: attribute { first value: sep: constant { has element "string-part" } }
         }
     }
 } where a.static_name = "join";
@@ -18,7 +18,7 @@ match seq: list | tuple {
     not exists before _,
     elts: call { func: except name | attribute },
     parent element "call-arguments" {
-        parent outer: call { func: a: attribute { value: constant { has element "string-part" } } }
+        parent outer: call { func: a: attribute { first value: constant { has element "string-part" } } }
     }
 } where a.static_name = "join";
 exclude outer;
@@ -28,13 +28,13 @@ match seq: list | tuple {
     not exists before _,
     elts: call { func: attribute { contains except name | attribute } },
     parent element "call-arguments" {
-        parent outer: call { func: a: attribute { value: constant { has element "string-part" } } }
+        parent outer: call { func: a: attribute { first value: constant { has element "string-part" } } }
     }
 } where a.static_name = "join";
 exclude outer;
 
 match outer: call {
-    func: a: attribute { value: constant { has element "string-part" } },
+    func: a: attribute { first value: constant { has element "string-part" } },
     contains outside(call) list | tuple {
         parent element "call-arguments",
         elts: call {
@@ -51,7 +51,7 @@ match seq: list | tuple {
     first elts: e1: constant { has element "string-part" } where e1.string_decoded matches "'",
     first elts: e2: constant { has element "string-part" } where e2.string_decoded matches "\x22",
     parent element "call-arguments" {
-        parent outer: call { func: a: attribute { value: sep: constant { has element "string-part" } } }
+        parent outer: call { func: a: attribute { first value: sep: constant { has element "string-part" } } }
     }
 } where a.static_name = "join";
 exclude outer;
@@ -61,7 +61,7 @@ match seq: list | tuple {
     not exists before _,
     elts: except constant,
     parent element "call-arguments" {
-        parent outer: call { func: a: attribute { value: sep: constant { has element "string-part" } } }
+        parent outer: call { func: a: attribute { first value: sep: constant { has element "string-part" } } }
     }
 } where a.static_name = "join"
   and sep.string_decoded matches "'"
@@ -74,7 +74,7 @@ match seq: list | tuple {
     elts: e: constant { has element "string-part" },
     elts: except constant,
     parent element "call-arguments" {
-        parent outer: call { func: a: attribute { value: sep: constant { has element "string-part" } } }
+        parent outer: call { func: a: attribute { first value: sep: constant { has element "string-part" } } }
     }
 } where a.static_name = "join"
   and e.string_decoded matches "'"
@@ -88,7 +88,7 @@ match seq: list | tuple {
     first elts: e1: constant { has element "string-part" } where e1.string_decoded matches "'",
     first elts: e2: constant { has element "string-part" } where e2.string_decoded matches "\x22",
     parent element "call-arguments" {
-        parent outer: call { func: a: attribute { value: sep: constant { has element "string-part" } } }
+        parent outer: call { func: a: attribute { first value: sep: constant { has element "string-part" } } }
     }
 } where a.static_name = "join";
 exclude outer;
@@ -98,7 +98,7 @@ match seq: list | tuple {
     not exists before _,
     elts: constant { not exists has element "string-part" },
     parent element "call-arguments" {
-        parent outer: call { func: a: attribute { value: sep: constant { has element "string-part" } } }
+        parent outer: call { func: a: attribute { first value: sep: constant { has element "string-part" } } }
     }
 } where a.static_name = "join"
   and sep.string_decoded matches "'"
@@ -111,7 +111,7 @@ match seq: list | tuple {
     elts: e: constant { has element "string-part" },
     elts: constant { not exists has element "string-part" },
     parent element "call-arguments" {
-        parent outer: call { func: a: attribute { value: sep: constant { has element "string-part" } } }
+        parent outer: call { func: a: attribute { first value: sep: constant { has element "string-part" } } }
     }
 } where a.static_name = "join"
   and e.string_decoded matches "'"
@@ -124,7 +124,7 @@ match seq: list | tuple {
     elts: e: constant { has element "string-part" },
     elts: constant { not exists has element "string-part" },
     parent element "call-arguments" {
-        parent outer: call { func: a: attribute { value: sep: constant { has element "string-part" } } }
+        parent outer: call { func: a: attribute { first value: sep: constant { has element "string-part" } } }
     }
 } where a.static_name = "join"
   and (
@@ -139,7 +139,7 @@ match seq: list | tuple {
     elts: e: constant { has element "string-part" },
     elts: except constant,
     parent element "call-arguments" {
-        parent outer: call { func: a: attribute { value: sep: constant { has element "string-part" } } }
+        parent outer: call { func: a: attribute { first value: sep: constant { has element "string-part" } } }
     }
 } where a.static_name = "join"
   and (
@@ -155,7 +155,7 @@ match seq: list | tuple {
     first elts: dq: constant { has element "string-part" } where dq.string_decoded matches "\x22\x22\x22",
     first elts: sq: constant { has element "string-part" } where sq.string_decoded matches "'''",
     parent element "call-arguments" {
-        parent outer: call { func: a: attribute { value: sep: constant { has element "string-part" } } }
+        parent outer: call { func: a: attribute { first value: sep: constant { has element "string-part" } } }
     }
 } where a.static_name = "join"
   and rt.text matches "^[rR]"
@@ -169,7 +169,7 @@ match seq: list | tuple {
     first elts: q3: constant { has element "string-part" } where q3.string_decoded matches "\x22\x22\x22",
     count(elts: q: constant { has element "string-part" } where q.string_decoded matches "'") > 1,
     parent element "call-arguments" {
-        parent outer: call { func: a: attribute { value: sep: constant { has element "string-part" } } }
+        parent outer: call { func: a: attribute { first value: sep: constant { has element "string-part" } } }
     }
 } where a.static_name = "join"
   and rt.text matches "^[rR]"
@@ -183,7 +183,7 @@ match seq: list | tuple {
     first elts: q3: constant { has element "string-part" } where q3.string_decoded matches "'''",
     count(elts: q: constant { has element "string-part" } where q.string_decoded matches "\x22") > 1,
     parent element "call-arguments" {
-        parent outer: call { func: a: attribute { value: sep: constant { has element "string-part" } } }
+        parent outer: call { func: a: attribute { first value: sep: constant { has element "string-part" } } }
     }
 } where a.static_name = "join"
   and rt.text matches "^[rR]"
@@ -197,7 +197,7 @@ match seq: list | tuple {
     first elts: q3: constant { has element "string-part" } where q3.string_decoded matches "\x22\x22\x22",
     first elts: e1: constant { has element "string-part" } where e1.string_decoded matches "'",
     parent element "call-arguments" {
-        parent outer: call { func: a: attribute { value: sep: constant { has element "string-part" } } }
+        parent outer: call { func: a: attribute { first value: sep: constant { has element "string-part" } } }
     }
 } where a.static_name = "join"
   and rt.text matches "^[rR]"
@@ -212,7 +212,7 @@ match seq: list | tuple {
     first elts: q3: constant { has element "string-part" } where q3.string_decoded matches "'''",
     first elts: e1: constant { has element "string-part" } where e1.string_decoded matches "\x22",
     parent element "call-arguments" {
-        parent outer: call { func: a: attribute { value: sep: constant { has element "string-part" } } }
+        parent outer: call { func: a: attribute { first value: sep: constant { has element "string-part" } } }
     }
 } where a.static_name = "join"
   and rt.text matches "^[rR]"
@@ -227,7 +227,7 @@ match seq: list | tuple {
     first elts: q3: constant { has element "string-part" } where q3.string_decoded matches "\x22\x22\x22",
     count(elts: ec: constant where ec.string_decoded = "") > 1,
     parent element "call-arguments" {
-        parent outer: call { func: a: attribute { value: sep: constant { has element "string-part" } } }
+        parent outer: call { func: a: attribute { first value: sep: constant { has element "string-part" } } }
     }
 } where a.static_name = "join"
   and rt.text matches "^[rR]"
@@ -242,7 +242,7 @@ match seq: list | tuple {
     first elts: q3: constant { has element "string-part" } where q3.string_decoded matches "'''",
     count(elts: ec: constant where ec.string_decoded = "") > 1,
     parent element "call-arguments" {
-        parent outer: call { func: a: attribute { value: sep: constant { has element "string-part" } } }
+        parent outer: call { func: a: attribute { first value: sep: constant { has element "string-part" } } }
     }
 } where a.static_name = "join"
   and rt.text matches "^[rR]"
@@ -257,7 +257,7 @@ match seq: list | tuple {
     first elts: q3: constant { has element "string-part" } where q3.string_decoded matches "\x22\x22\x22",
     first elts: e1: constant { has element "string-part" } where e1.string_decoded = "",
     parent element "call-arguments" {
-        parent outer: call { func: a: attribute { value: sep: constant { has element "string-part" } } }
+        parent outer: call { func: a: attribute { first value: sep: constant { has element "string-part" } } }
     }
 } where a.static_name = "join"
   and rt.text matches "^[rR]"
@@ -273,7 +273,7 @@ match seq: list | tuple {
     first elts: q3: constant { has element "string-part" } where q3.string_decoded matches "\x22\x22\x22",
     first elts: e1: constant { has element "string-part" } where e1.string_decoded = "",
     parent element "call-arguments" {
-        parent outer: call { func: a: attribute { value: sep: constant { has element "string-part" } } }
+        parent outer: call { func: a: attribute { first value: sep: constant { has element "string-part" } } }
     }
 } where a.static_name = "join"
   and rt.text matches "^[rR]"
@@ -289,7 +289,7 @@ match seq: list | tuple {
     first elts: q3: constant { has element "string-part" } where q3.string_decoded matches "'''",
     first elts: e1: constant { has element "string-part" } where e1.string_decoded = "",
     parent element "call-arguments" {
-        parent outer: call { func: a: attribute { value: sep: constant { has element "string-part" } } }
+        parent outer: call { func: a: attribute { first value: sep: constant { has element "string-part" } } }
     }
 } where a.static_name = "join"
   and rt.text matches "^[rR]"
@@ -305,7 +305,7 @@ match seq: list | tuple {
     first elts: q3: constant { has element "string-part" } where q3.string_decoded matches "'''",
     first elts: e1: constant { has element "string-part" } where e1.string_decoded = "",
     parent element "call-arguments" {
-        parent outer: call { func: a: attribute { value: sep: constant { has element "string-part" } } }
+        parent outer: call { func: a: attribute { first value: sep: constant { has element "string-part" } } }
     }
 } where a.static_name = "join"
   and rt.text matches "^[rR]"

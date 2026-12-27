@@ -1,6 +1,6 @@
 match c: call {
     func: attribute {
-        value: s: constant { contains t: token string where t.excludes = "^(?i)(?:b|rb|br)" },
+        first value: s: constant { contains t: token string where t.excludes = "^(?i)(?:b|rb|br)" },
         attr: a: element identifier where a.text = "format"
     },
     has element "call-arguments" { has arg0: _ },
@@ -19,7 +19,7 @@ exclude c;
 
 match c: call {
     func: attribute {
-        value: s: constant { contains token string },
+        first value: s: constant { contains token string },
         attr: a: element identifier where a.text = "format"
     },
     has element "call-arguments" { has arg: _ }
@@ -28,7 +28,7 @@ exclude c;
 
 match c: call {
     func: attribute {
-        value: s: constant { contains token string },
+        first value: s: constant { contains token string },
         attr: a: element identifier where a.text = "format"
     },
     not exists has element "call-arguments" { has keyword }
@@ -37,7 +37,7 @@ exclude c;
 
 match c: call {
     func: attribute {
-        value: s: constant { contains token string },
+        first value: s: constant { contains token string },
         attr: a: element identifier where a.text = "format"
     },
     not exists has element "call-arguments" {
@@ -49,7 +49,7 @@ exclude c;
 
 match c: call {
     func: attribute {
-        value: s: constant { contains token string },
+        first value: s: constant { contains token string },
         attr: a: element identifier where a.text = "format"
     },
     not exists has element "call-arguments" {
@@ -60,7 +60,7 @@ exclude c;
 
 match c: call {
     func: attribute {
-        value: s: constant { contains token string },
+        first value: s: constant { contains token string },
         attr: a: element identifier where a.text = "format"
     },
     not exists has element "call-arguments" {
@@ -71,7 +71,7 @@ exclude c;
 
 match c: call {
     func: attribute {
-        value: s: constant { contains token string },
+        first value: s: constant { contains token string },
         attr: a: element identifier where a.text = "format"
     },
     has element "call-arguments" { has arg: except keyword }
@@ -82,12 +82,12 @@ exclude c;
 
 match c: call {
     func: attribute {
-        value: s: constant { contains token string },
+        first value: s: constant { contains token string },
         attr: a: element identifier where a.text = "format"
     },
     has element "call-arguments" {
         count(has keyword) = 1,
-        has keyword { value: kv: _ }
+        has keyword { first value: kv: _ }
     }
 } where count_matches(s.string_decoded, "(?:^|[^{])(?:\{\{)*\{[a-zA-Z_]") > 1
   and kv.expression_pure = 0;
@@ -95,7 +95,7 @@ exclude c;
 
 match c: call {
     func: attribute {
-        value: s: constant { contains token string },
+        first value: s: constant { contains token string },
         attr: a: element identifier where a.text = "format"
     },
     has element "call-arguments" {
@@ -106,7 +106,7 @@ exclude c;
 
 match c: call {
     func: attribute {
-        value: s: constant { contains token string },
+        first value: s: constant { contains token string },
         attr: a: element identifier where a.text = "format"
     },
     has element "call-arguments" { has arg: subscript }

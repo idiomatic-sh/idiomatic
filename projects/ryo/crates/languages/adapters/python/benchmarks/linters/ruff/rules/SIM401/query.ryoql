@@ -1,9 +1,9 @@
 const DICT_TYPES = ["builtins.dict", "typing.Dict"];
 
-pattern dict_decl = db: name { parent assign { value: dict | "dict-comp" } }
-                  | db: name { parent assign { value: call { func: df: name | attribute where df.qualified_name = "builtins.dict" } } }
+pattern dict_decl = db: name { parent assign { first value: dict | "dict-comp" } }
+                  | db: name { parent assign { first value: call { func: df: name | attribute where df.qualified_name = "builtins.dict" } } }
                   | db: name { parent "ann-assign" { annotation: df: name | attribute where df.qualified_name in @DICT_TYPES } }
-                  | db: name { parent "ann-assign" { annotation: subscript { value: df: name | attribute where df.qualified_name in @DICT_TYPES } } }
+                  | db: name { parent "ann-assign" { annotation: subscript { first value: df: name | attribute where df.qualified_name in @DICT_TYPES } } }
                   | p: arg { annotation: df: name | attribute where df.qualified_name in @DICT_TYPES };
 
 match stmt: if {
@@ -15,24 +15,21 @@ match stmt: if {
         left: k1: _,
         comparators: d1: name { declaration @dict_decl }
     },
-    body: assign {
+    first body: assign {
         count(targets: _) = 1,
-        targets: t1: _,
-        value: subscript { value: d2: name, slice: k2: _ }
+        first targets: t1: _,
+        first value: subscript { first value: d2: name, slice: k2: _ }
     },
-    orelse: el: element "elif-else-clause" {
+    first orelse: el: element "elif-else-clause" {
         not exists after element "elif-else-clause",
-        not exists before element "elif-else-clause"
-    } where el.text starts_with "else",
-    contains a2: assign {
-        count(targets: _) = 1,
-        targets: t2: _,
-        not exists after _,
-        not exists before _,
-        parent element "elif-else-clause"
-    }
+        not exists before element "elif-else-clause",
+        count(body: _) = 1,
+        first body: a2: assign {
+            count(targets: _) = 1,
+            first targets: t2: _
+        }
+    } where el.text starts_with "else"
 } where d1.binding_id = d2.binding_id
-  and a2.start >= el.start and a2.end <= el.end
   and t1.expression_key = t2.expression_key
   and k1.expression_key = k2.expression_key;
 emit stmt suppress comments("SIM401") from "python/ruff/noqa-directives";
@@ -44,17 +41,17 @@ match stmt: if {
         first has in_tok: token "name-token" where in_tok.text = "in",
         first has not_tok: token "name-token" where not_tok.text = "not",
         left: k1: _,
-        comparators: d1: name { declaration db: name { parent assign { value: dict | "dict-comp" } } }
+        first comparators: d1: name { declaration db: name { parent assign { first value: dict | "dict-comp" } } }
     },
-    body: assign { count(targets: _) = 1, targets: t1: _ },
-    orelse: el: element "elif-else-clause" {
+    first body: assign { count(targets: _) = 1, first targets: t1: _ },
+    first orelse: el: element "elif-else-clause" {
         not exists after element "elif-else-clause",
         not exists before element "elif-else-clause"
     } where el.text starts_with "else",
     contains a2: assign {
         count(targets: _) = 1,
-        targets: t2: _,
-        value: subscript { value: d2: name, slice: k2: _ },
+        first targets: t2: _,
+        first value: subscript { first value: d2: name, slice: k2: _ },
         not exists after _,
         not exists before _,
         parent element "elif-else-clause"
@@ -70,10 +67,10 @@ match stmt: if {
         has in_tok: token "name-token" where in_tok.text = "in",
         not exists has not_tok: token "name-token" where not_tok.text = "not",
         left: k1: _,
-        comparators: d1: name
+        first comparators: d1: name
     },
-    body: assign { targets: t1: _ },
-    contains a2: assign { value: dv: _, parent element "elif-else-clause" }
+    first body: assign { first targets: t1: _ },
+    contains a2: assign { first value: dv: _, parent element "elif-else-clause" }
 } where ((dv.expression_pure = 0) or ((t1.end - t1.start) + (d1.end - d1.start) + (k1.end - k1.start) + len(dv.text) + 11 > 88));
 exclude stmt;
 
@@ -82,34 +79,34 @@ match stmt: if {
         has in_tok: token "name-token" where in_tok.text = "in",
         not exists has not_tok: token "name-token" where not_tok.text = "not",
         left: k1: _,
-        comparators: d1: name
+        first comparators: d1: name
     },
-    body: assign { targets: t1: _ },
-    contains a2: assign { value: dv: constant { has element "string-part" }, parent element "elif-else-clause" }
+    first body: assign { first targets: t1: _ },
+    contains a2: assign { first value: dv: constant { has element "string-part" }, parent element "elif-else-clause" }
 } where (t1.end - t1.start) + (d1.end - d1.start) + (k1.end - k1.start) + len(dv.text) + count_matches(dv.string_decoded, "[\x{10000}-\x{10FFFF}]") + 11 > 88;
 exclude stmt;
 
 match stmt: if {
     test: compare { has in_tok: token "name-token" where in_tok.text = "in", not exists has not_tok: token "name-token" where not_tok.text = "not" },
-    contains a2: assign { value: "bin-op" | subscript, parent element "elif-else-clause" }
+    contains a2: assign { first value: "bin-op" | subscript, parent element "elif-else-clause" }
 };
 exclude stmt;
 
 match stmt: if {
-    test: compare { first has in_tok: token "name-token" where in_tok.text = "in", first has not_tok: token "name-token" where not_tok.text = "not", left: k1: _, comparators: d1: name },
-    body: assign { targets: t1: _, value: dv: _ }
+    test: compare { first has in_tok: token "name-token" where in_tok.text = "in", first has not_tok: token "name-token" where not_tok.text = "not", left: k1: _, first comparators: d1: name },
+    first body: assign { first targets: t1: _, first value: dv: _ }
 } where ((dv.expression_pure = 0) or ((t1.end - t1.start) + (d1.end - d1.start) + (k1.end - k1.start) + len(dv.text) + 11 > 88));
 exclude stmt;
 
 match stmt: if {
-    test: compare { first has in_tok: token "name-token" where in_tok.text = "in", first has not_tok: token "name-token" where not_tok.text = "not", left: k1: _, comparators: d1: name },
-    body: assign { targets: t1: _, value: dv: constant { has element "string-part" } }
+    test: compare { first has in_tok: token "name-token" where in_tok.text = "in", first has not_tok: token "name-token" where not_tok.text = "not", left: k1: _, first comparators: d1: name },
+    first body: assign { first targets: t1: _, first value: dv: constant { has element "string-part" } }
 } where (t1.end - t1.start) + (d1.end - d1.start) + (k1.end - k1.start) + len(dv.text) + count_matches(dv.string_decoded, "[\x{10000}-\x{10FFFF}]") + 11 > 88;
 exclude stmt;
 
 match stmt: if {
     test: compare { first has in_tok: token "name-token" where in_tok.text = "in", first has not_tok: token "name-token" where not_tok.text = "not" },
-    body: assign { value: "bin-op" | subscript }
+    body: assign { first value: "bin-op" | subscript }
 };
 exclude stmt;
 
@@ -119,10 +116,10 @@ match expr: "if-exp" {
         has in_tok: token "name-token" where in_tok.text = "in",
         not exists has not_tok: token "name-token" where not_tok.text = "not",
         left: k1: _,
-        comparators: d1: name
+        first comparators: d1: name
     },
-    body: subscript { value: d2: name, slice: k2: _ },
-    orelse: dv: except "bin-op" | subscript
+    first body: subscript { first value: d2: name, slice: k2: _ },
+    first orelse: dv: except "bin-op" | subscript
 } where d1.static_name = d2.static_name and k1.expression_key = k2.expression_key and dv.expression_pure = 1;
 emit expr suppress comments("SIM401") from "python/ruff/noqa-directives";
 
@@ -132,9 +129,9 @@ match expr: "if-exp" {
         first has in_tok: token "name-token" where in_tok.text = "in",
         first has not_tok: token "name-token" where not_tok.text = "not",
         left: k1: _,
-        comparators: d1: name
+        first comparators: d1: name
     },
-    body: dv: except "bin-op" | subscript,
-    orelse: subscript { value: d2: name, slice: k2: _ }
+    first body: dv: except "bin-op" | subscript,
+    first orelse: subscript { first value: d2: name, slice: k2: _ }
 } where d1.static_name = d2.static_name and k1.expression_key = k2.expression_key and dv.expression_pure = 1;
 emit expr suppress comments("SIM401") from "python/ruff/noqa-directives";

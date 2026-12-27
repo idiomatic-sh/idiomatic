@@ -22,11 +22,11 @@ exclude c;
 match kw: keyword {
     parent element "call-arguments" {
         parent call {
-            func: r: attribute { value: c: call { func: f: name | attribute } }
+            func: r: attribute { first value: c: call { func: f: name | attribute } }
         }
     },
     arg: element identifier,
-    value: v: _
+    first value: v: _
 } where f.qualified_name = "datetime.datetime.strptime" and r.static_name = "replace" and kw.static_name = "tzinfo" and v.text != "None";
 exclude c;
 
@@ -48,6 +48,6 @@ exclude c;
 match kw: keyword {
     parent element "call-arguments" { parent c: call { func: f: name | attribute } },
     arg: element identifier,
-    value: fmt: "joined-str" { contains outside("formatted-value") tok: token "fstring-middle" | string where tok.matches = "(?s)%z" }
+    first value: fmt: "joined-str" { contains outside("formatted-value") tok: token "fstring-middle" | string where tok.matches = "(?s)%z" }
 } where f.qualified_name = "datetime.datetime.strptime" and kw.static_name = "format";
 exclude c;

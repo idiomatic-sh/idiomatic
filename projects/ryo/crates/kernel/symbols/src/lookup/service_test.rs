@@ -121,26 +121,25 @@ fn concurrent_children_of_same_frontier_do_not_leak_words() {
     let root = symbols.freeze(initial);
     let gate = Arc::new(Barrier::new(8));
     let branches = std::thread::scope(|scope| {
-        let handles: Vec<_> = (0_u32..8)
-            .map(|branch| {
-                let gate = Arc::clone(&gate);
-                let root = &root;
-                let symbols = &symbols;
-                scope.spawn(move || {
-                    let mut worker = symbols.layer(root);
-                    let _arrival = gate.wait();
-                    for edit in 0_u32..40 {
-                        let word = 10_000 + 100 * branch + edit;
-                        assert_eq!(
-                            symbols.intern(&mut worker, word.to_le_bytes().as_slice().into()),
-                            (75 + edit).into()
-                        );
-                        drop(symbols.share(&worker));
-                    }
-                    symbols.freeze(worker)
-                })
-            })
-            .collect();
+        let mut handles = Vec::with_capacity(8);
+        for branch in 0_u32..8 {
+            let gate = Arc::clone(&gate);
+            let root = &root;
+            let symbols = &symbols;
+            handles.push(scope.spawn(move || {
+                let mut worker = symbols.layer(root);
+                let _arrival = gate.wait();
+                for edit in 0_u32..40 {
+                    let word = 10_000 + 100 * branch + edit;
+                    assert_eq!(
+                        symbols.intern(&mut worker, word.to_le_bytes().as_slice().into()),
+                        (75 + edit).into()
+                    );
+                    drop(symbols.share(&worker));
+                }
+                symbols.freeze(worker)
+            }));
+        }
         handles
             .into_iter()
             .map(|handle| handle.join().unwrap())

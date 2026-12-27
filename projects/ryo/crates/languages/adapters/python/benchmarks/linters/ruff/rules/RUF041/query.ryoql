@@ -1,7 +1,7 @@
 match root: subscript {
-    value: rv: name | attribute,
+    first value: rv: name | attribute,
     slice: inner: subscript {
-        value: iv: name | attribute,
+        first value: iv: name | attribute,
         slice: except subscript | tuple
     }
 } where rv.qualified_name in ["typing.Literal", "typing_extensions.Literal"]
@@ -9,9 +9,9 @@ match root: subscript {
 emit root suppress comments("RUF041") from "python/ruff/noqa-directives";
 
 match root: subscript {
-    value: rv: name | attribute,
+    first value: rv: name | attribute,
     slice: inner: subscript {
-        value: iv: name | attribute,
+        first value: iv: name | attribute,
         slice: tuple { elts: except subscript }
     }
 } where rv.qualified_name in ["typing.Literal", "typing_extensions.Literal"]
@@ -19,10 +19,10 @@ match root: subscript {
 emit root suppress comments("RUF041") from "python/ruff/noqa-directives";
 
 match root: subscript {
-    value: rv: name | attribute,
+    first value: rv: name | attribute,
     slice: tuple {
         elts: inner: subscript {
-            value: iv: name | attribute,
+            first value: iv: name | attribute,
             slice: except subscript | tuple
         }
     }
@@ -31,10 +31,10 @@ match root: subscript {
 emit root suppress comments("RUF041") from "python/ruff/noqa-directives";
 
 match root: subscript {
-    value: rv: name | attribute,
+    first value: rv: name | attribute,
     slice: tuple {
         elts: inner: subscript {
-            value: iv: name | attribute,
+            first value: iv: name | attribute,
             slice: tuple { elts: except subscript }
         }
     }
@@ -43,11 +43,11 @@ match root: subscript {
 emit root suppress comments("RUF041") from "python/ruff/noqa-directives";
 
 match root: subscript {
-    value: rv: name | attribute,
+    first value: rv: name | attribute,
     slice: mid: subscript {
-        value: mv: name | attribute,
+        first value: mv: name | attribute,
         contains inner: subscript {
-            value: iv: name | attribute,
+            first value: iv: name | attribute,
             slice: except subscript | tuple
         }
     }
@@ -57,12 +57,12 @@ match root: subscript {
 emit root suppress comments("RUF041") from "python/ruff/noqa-directives";
 
 match root: subscript {
-    value: rv: name | attribute,
+    first value: rv: name | attribute,
     slice: tuple {
         elts: mid: subscript {
-            value: mv: name | attribute,
+            first value: mv: name | attribute,
             contains inner: subscript {
-                value: iv: name | attribute,
+                first value: iv: name | attribute,
                 slice: except subscript | tuple
             }
         }
@@ -73,25 +73,25 @@ match root: subscript {
 emit root suppress comments("RUF041") from "python/ruff/noqa-directives";
 
 match outer: subscript {
-    value: ov: name | attribute,
+    first value: ov: name | attribute,
     slice: root: subscript
 } where ov.qualified_name in ["typing.Literal", "typing_extensions.Literal"];
 exclude root;
 
 match outer: subscript {
-    value: ov: name | attribute,
+    first value: ov: name | attribute,
     slice: tuple { elts: root: subscript }
 } where ov.qualified_name in ["typing.Literal", "typing_extensions.Literal"];
 exclude root;
 
 match call {
     func: f: name | attribute,
-    contains keyword { value: root: subscript }
+    contains keyword { first value: root: subscript }
 } where f.qualified_name = "builtins.bool";
 exclude root;
 
 match call {
     func: f: name | attribute,
-    contains keyword { value: _ { contains root: subscript } }
+    contains keyword { first value: _ { contains root: subscript } }
 } where f.qualified_name = "builtins.bool";
 exclude root;

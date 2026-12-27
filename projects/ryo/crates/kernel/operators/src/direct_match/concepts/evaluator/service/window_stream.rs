@@ -469,23 +469,16 @@ where
         condition::needs_line_index(&cond.condition.left) == Flag::Raised
             || condition::needs_line_index(&cond.condition.right) == Flag::Raised
     };
-    let mut need_lines = clause
-        .conditions
-        .iter()
-        .any(|cond| window::cond_has_file_stream(cond) == Flag::Raised && cond_needs_lines(cond));
-    if !need_lines {
-        'groups: for group in &clause.or_groups {
-            if window::or_group_has_file_stream(group) == Flag::Lowered {
-                continue;
-            }
-            for branch in &group.0 {
-                if branch.iter().any(cond_needs_lines) {
-                    need_lines = true;
-                    break 'groups;
-                }
-            }
-        }
-    }
+    let need_lines =
+        clause.conditions.iter().any(|cond| {
+            window::cond_has_file_stream(cond) == Flag::Raised && cond_needs_lines(cond)
+        }) || clause
+            .or_groups
+            .iter()
+            .filter(|group| window::or_group_has_file_stream(group) == Flag::Raised)
+            .flat_map(|group| group.0.iter())
+            .flat_map(|branch| branch.iter())
+            .any(cond_needs_lines);
     let starts = if need_lines {
         extent::ensure_lines(src, line_starts)
     } else {

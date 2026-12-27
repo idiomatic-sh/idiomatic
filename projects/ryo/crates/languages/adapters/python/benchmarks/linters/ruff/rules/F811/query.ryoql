@@ -235,16 +235,17 @@ match a2: alias {
   and imp.text not starts_with "from __future__";
 emit an2 suppress comments("F811") from "python/ruff/noqa-directives";
 
-match del_stmt: delete {
-    targets: dn: name,
-    parent s: @block_owner {
-        body: d1: "function-def" | "async-function-def" | "class-def" {
-            not exists "decorator-list": element decorator { has od: name | attribute where od.qualified_name in @OVERLOAD_DECS }
-        },
-        body: d2: "function-def" | "async-function-def" | "class-def" {
-            name: n2: element identifier
-        },
-        not exists contains outside("function-def" | "async-function-def" | lambda) r: name where r.static_name = d2.static_name and r.binding_access in ["read", "read-write"] and r.start > d1.start and r.start < d2.start
+match dn: name {
+    parent del_stmt: delete {
+        parent s: @block_owner {
+            body: d1: "function-def" | "async-function-def" | "class-def" {
+                not exists "decorator-list": element decorator { has od: name | attribute where od.qualified_name in @OVERLOAD_DECS }
+            },
+            body: d2: "function-def" | "async-function-def" | "class-def" {
+                name: n2: element identifier
+            },
+            not exists contains outside("function-def" | "async-function-def" | lambda) r: name where r.static_name = d2.static_name and r.binding_access in ["read", "read-write"] and r.start > d1.start and r.start < d2.start
+        }
     }
 } where dn.static_name = d2.static_name
   and d1.static_name = d2.static_name
@@ -263,10 +264,11 @@ match p: arg {
   and imp.text not starts_with "from __future__";
 emit p suppress comments("F811") from "python/ruff/noqa-directives";
 
-match g: global {
-    names: gn: element identifier,
-    parent fn: "function-def" | "async-function-def" {
-        body: assign { targets: t1: name }
+match gn: element identifier {
+    parent g: global {
+        parent fn: "function-def" | "async-function-def" {
+            body: assign { targets: t1: name }
+        }
     }
 } where t1.static_name = gn.text and t1.start < g.start and t1.binding_reads = 0;
 emit gn suppress comments("F811") from "python/ruff/noqa-directives";

@@ -560,3 +560,104 @@ fn warm_cache_replay_accurately_accounts_stats_profile_and_instrumentation_count
         "instrumentation exposes files_from_cache == 2 on warm replay: {counts:?}"
     );
 }
+
+#[test]
+fn streaming_flush_matches_encode_table_bit_for_bit_and_enforces_file_limit() {
+    let sealed = fixtures::compile_sealed_query(
+        MockSyntaxProvider::default(),
+        "demo-stream-flush",
+        &[("r0", "match f: fn_def; emit f;")],
+        &[],
+    );
+    let fp = sealed.fingerprint();
+    let domain = sealed.domain();
+    let temp = tempfile::tempdir().expect("tempdir");
+    let key_a = file_key("a.demo", b"fn a { 1 }").expect("key a");
+    let key_b = file_key("b.demo", b"broken").expect("key b");
+    let outcome_a = CachedOutcome::Accepted {
+        hits: Arc::from([DirectHit {
+            rule: RuleOrdinal(0_usize),
+            id: NodeIdentity {
+                start: Offset::from(0_u32),
+                end: Offset::from(10_u32),
+                kind: KindBits::from(1_u16),
+            },
+            start: Offset::from(0_u32),
+            end: Offset::from(10_u32),
+        }]),
+        diagnostics: Arc::from([]),
+    };
+    let outcome_b = CachedOutcome::Rejected {
+        hits: Arc::from([]),
+        diagnostics: Arc::from([ByteSpan {
+            start: Offset::from(0_u32),
+            end: Offset::from(6_u32),
+        }]),
+    };
+
+    let mut table = CacheTable::load(
+        &BatchCache::Directory(temp.path().to_path_buf()),
+        fp,
+        domain,
+    )
+    .expect("cold load");
+    table
+        .insert_batch(vec![
+            (key_a.clone(), outcome_a.clone()),
+            (key_b.clone(), outcome_b.clone()),
+        ])
+        .expect("insert");
+    table.flush(fp).expect("streaming flush succeeds");
+
+    let cache_file = temp
+        .path()
+        .join(format!("{}.ryocache", cache::hex_digest(fp.as_bytes())));
+    let on_disk = fs::read(&cache_file).expect("read flushed cache file");
+
+    let mut expected_map = BTreeMap::new();
+    drop(expected_map.insert(key_a.clone(), outcome_a.clone()));
+    drop(expected_map.insert(key_b, outcome_b));
+    let expected_bytes = encode_table(&expected_map, fp, CacheLimits::DEFAULT).expect("encode");
+    assert_eq!(
+        on_disk, expected_bytes,
+        "streaming flush must be bit-for-bit identical to encode_table"
+    );
+
+    // Enforcing a tiny file_bytes limit fails with LimitExceeded and leaves zero .tmp files.
+    let tiny_dir = tempfile::tempdir().expect("tiny tempdir");
+    let tiny_limits = CacheLimits {
+        file_bytes: 64_usize,
+        ..CacheLimits::DEFAULT
+    };
+    let mut tiny_table = CacheTable::load_with_limits(
+        &BatchCache::Directory(tiny_dir.path().to_path_buf()),
+        fp,
+        domain,
+        tiny_limits,
+    )
+    .expect("load tiny");
+    tiny_table
+        .insert_batch(vec![(key_a, outcome_a)])
+        .expect("insert tiny");
+    assert_eq!(
+        tiny_table.flush(fp),
+        Err(CacheError::LimitExceeded),
+        "streaming flush must reject payload exceeding file_bytes limit"
+    );
+    let leftover_tmp: Vec<_> = fs::read_dir(tiny_dir.path())
+        .expect("read tiny dir")
+        .collect::<Result<Vec<_>, _>>()
+        .expect("entries")
+        .into_iter()
+        .filter(|entry| {
+            entry
+                .path()
+                .extension()
+                .is_some_and(|ext| ext.eq_ignore_ascii_case("tmp"))
+        })
+        .collect();
+    assert!(
+        leftover_tmp.is_empty(),
+        "failed streaming flush must leave zero .tmp files: {leftover_tmp:?}"
+    );
+}

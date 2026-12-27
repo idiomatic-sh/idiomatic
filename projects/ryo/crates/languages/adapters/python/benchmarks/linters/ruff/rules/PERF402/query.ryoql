@@ -3,19 +3,19 @@ match lp: for {
     count(body: _) = 1,
     target: lt: name,
     body: expr {
-        value: c: call {
+        first value: c: call {
             func: attribute {
-                value: recv: name {
+                first value: recv: name {
                     declaration d: name {
                         parent assign {
-                            value: list | "list-comp"
+                            first value: list | "list-comp"
                         }
                     }
                 },
                 attr: a: element identifier where a.text in ["append", "insert"]
             },
             not exists contains outside(call) keyword,
-            contains outside(call) av: name {
+            first contains outside(call) av: name {
                 not exists before except keyword,
                 parent element "call-arguments"
             }
@@ -32,12 +32,12 @@ match lp: for {
     count(body: _) = 1,
     target: lt: name,
     body: expr {
-        value: c: call {
+        first value: c: call {
             func: attribute {
-                value: recv: name {
+                first value: recv: name {
                     declaration d: name {
                         parent assign {
-                            value: "if-exp" {
+                            first value: "if-exp" {
                                 body: list | "list-comp",
                                 orelse: list | "list-comp"
                             }
@@ -47,7 +47,7 @@ match lp: for {
                 attr: a: element identifier where a.text in ["append", "insert"]
             },
             not exists contains outside(call) keyword,
-            contains outside(call) av: name {
+            first contains outside(call) av: name {
                 not exists before except keyword,
                 parent element "call-arguments"
             }
@@ -64,13 +64,13 @@ match lp: for {
     count(body: _) = 1,
     target: lt: name,
     body: expr {
-        value: c: call {
+        first value: c: call {
             func: attribute {
-                value: recv: name {
+                first value: recv: name {
                     declaration d: name {
                         parent tuple | list {
                             parent assign {
-                                value: tuple | list | set { elts: lv: list | "list-comp" }
+                                first value: tuple | list | set { elts: lv: list | "list-comp" }
                             }
                         }
                     }
@@ -78,7 +78,7 @@ match lp: for {
                 attr: a: element identifier where a.text in ["append", "insert"]
             },
             not exists contains outside(call) keyword,
-            contains outside(call) av: name {
+            first contains outside(call) av: name {
                 not exists before except keyword,
                 parent element "call-arguments"
             }
@@ -96,14 +96,14 @@ match lp: for {
     count(body: _) = 1,
     target: lt: name,
     body: expr {
-        value: c: call {
+        first value: c: call {
             func: attribute {
-                value: recv: name {
+                first value: recv: name {
                     declaration d: name {
                         parent inner_t: tuple | list {
                             parent tuple | list {
                                 parent assign {
-                                    value: tuple | list { elts: inner_v: tuple | list { elts: lv: list | "list-comp" } }
+                                    first value: tuple | list { elts: inner_v: tuple | list { elts: lv: list | "list-comp" } }
                                 }
                             }
                         }
@@ -112,7 +112,7 @@ match lp: for {
                 attr: a: element identifier where a.text in ["append", "insert"]
             },
             not exists contains outside(call) keyword,
-            contains outside(call) av: name {
+            first contains outside(call) av: name {
                 not exists before except keyword,
                 parent element "call-arguments"
             }
@@ -131,19 +131,19 @@ match lp: for {
     count(body: _) = 1,
     target: lt: name,
     body: expr {
-        value: c: call {
+        first value: c: call {
             func: attribute {
-                value: recv: name {
+                first value: recv: name {
                     declaration d: name {
                         parent assign {
-                            value: call { func: lf: name | attribute where lf.qualified_name = "builtins.list" }
+                            first value: call { func: lf: name | attribute where lf.qualified_name = "builtins.list" }
                         }
                     }
                 },
                 attr: a: element identifier where a.text in ["append", "insert"]
             },
             not exists contains outside(call) keyword,
-            contains outside(call) av: name {
+            first contains outside(call) av: name {
                 not exists before except keyword,
                 parent element "call-arguments"
             }
@@ -160,9 +160,9 @@ match lp: for {
     count(body: _) = 1,
     target: lt: name,
     body: expr {
-        value: c: call {
+        first value: c: call {
             func: attribute {
-                value: recv: name {
+                first value: recv: name {
                     declaration d: name {
                         parent "ann-assign" {
                             annotation: af: name | attribute where af.qualified_name in ["builtins.list", "typing.List", "typing_extensions.List", "_typeshed.List", "typing.MutableSequence", "typing_extensions.MutableSequence", "collections.abc.MutableSequence", "_typeshed.MutableSequence"]
@@ -172,7 +172,7 @@ match lp: for {
                 attr: a: element identifier where a.text in ["append", "insert"]
             },
             not exists contains outside(call) keyword,
-            contains outside(call) av: name {
+            first contains outside(call) av: name {
                 not exists before except keyword,
                 parent element "call-arguments"
             }
@@ -189,19 +189,19 @@ match lp: for {
     count(body: _) = 1,
     target: lt: name,
     body: expr {
-        value: c: call {
+        first value: c: call {
             func: attribute {
-                value: recv: name {
+                first value: recv: name {
                     declaration d: name {
                         parent "ann-assign" {
-                            annotation: subscript { value: af: name | attribute where af.qualified_name in ["builtins.list", "typing.List", "typing_extensions.List", "_typeshed.List", "typing.MutableSequence", "typing_extensions.MutableSequence", "collections.abc.MutableSequence", "_typeshed.MutableSequence"] }
+                            annotation: subscript { first value: af: name | attribute where af.qualified_name in ["builtins.list", "typing.List", "typing_extensions.List", "_typeshed.List", "typing.MutableSequence", "typing_extensions.MutableSequence", "collections.abc.MutableSequence", "_typeshed.MutableSequence"] }
                         }
                     }
                 },
                 attr: a: element identifier where a.text in ["append", "insert"]
             },
             not exists contains outside(call) keyword,
-            contains outside(call) av: name {
+            first contains outside(call) av: name {
                 not exists before except keyword,
                 parent element "call-arguments"
             }
@@ -218,9 +218,9 @@ match lp: for {
     count(body: _) = 1,
     target: lt: name,
     body: expr {
-        value: c: call {
+        first value: c: call {
             func: attribute {
-                value: recv: name {
+                first value: recv: name {
                     declaration p: arg {
                         annotation: af: name | attribute where af.qualified_name in ["builtins.list", "typing.List", "typing_extensions.List", "_typeshed.List", "typing.MutableSequence", "typing_extensions.MutableSequence", "collections.abc.MutableSequence", "_typeshed.MutableSequence"]
                     }
@@ -228,7 +228,7 @@ match lp: for {
                 attr: a: element identifier where a.text in ["append", "insert"]
             },
             not exists contains outside(call) keyword,
-            contains outside(call) av: name {
+            first contains outside(call) av: name {
                 not exists before except keyword,
                 parent element "call-arguments"
             }
@@ -244,9 +244,9 @@ match lp: for {
     count(body: _) = 1,
     target: lt: name,
     body: expr {
-        value: c: call {
+        first value: c: call {
             func: attribute {
-                value: recv: name {
+                first value: recv: name {
                     declaration t2: name {
                         parent asg: assign {
                             before ann: "ann-assign" {
@@ -269,17 +269,17 @@ match lp: for {
     count(body: _) = 1,
     target: lt: name,
     body: expr {
-        value: c: call {
+        first value: c: call {
             func: attribute {
-                value: recv: name {
+                first value: recv: name {
                     declaration p: arg {
-                        annotation: subscript { value: af: name | attribute where af.qualified_name in ["builtins.list", "typing.List", "typing_extensions.List", "_typeshed.List", "typing.MutableSequence", "typing_extensions.MutableSequence", "collections.abc.MutableSequence", "_typeshed.MutableSequence"] }
+                        annotation: subscript { first value: af: name | attribute where af.qualified_name in ["builtins.list", "typing.List", "typing_extensions.List", "_typeshed.List", "typing.MutableSequence", "typing_extensions.MutableSequence", "collections.abc.MutableSequence", "_typeshed.MutableSequence"] }
                     }
                 },
                 attr: a: element identifier where a.text in ["append", "insert"]
             },
             not exists contains outside(call) keyword,
-            contains outside(call) av: name {
+            first contains outside(call) av: name {
                 not exists before except keyword,
                 parent element "call-arguments"
             }

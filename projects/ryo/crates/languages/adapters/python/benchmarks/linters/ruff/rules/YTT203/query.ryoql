@@ -1,6 +1,6 @@
 match cmp: compare {
     left: l: subscript {
-        value: v: name | attribute,
+        first value: v: name | attribute,
         slice: idx: constant
     },
     count(comparators: _) = 1,

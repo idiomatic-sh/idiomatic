@@ -8,7 +8,7 @@ emit stmt suppress comments("UP040") from "python/ruff/noqa-directives";
 match stmt: assign {
     count(targets: _) = 1,
     targets: t: name,
-    value: c: call {
+    first value: c: call {
         func: f: name | attribute,
         not exists contains outside(call) keyword,
         contains outside(call) s: constant {
@@ -23,13 +23,13 @@ emit stmt suppress comments("UP040") from "python/ruff/noqa-directives";
 match stmt: assign {
     count(targets: _) = 1,
     targets: t: name,
-    value: c: call {
+    first value: c: call {
         func: f: name | attribute,
         first has element "call-arguments" {
             first has s: constant,
             first has kw: keyword {
                 arg: ka: element identifier where ka.text = "type_params",
-                value: tuple { not exists elts: except name }
+                first value: tuple { not exists elts: except name }
             }
         }
     }
@@ -40,12 +40,12 @@ emit stmt suppress comments("UP040") from "python/ruff/noqa-directives";
 
 match stmt: "ann-assign" {
     parent module,
-    value: except constant {
+    first value: except constant {
         contains r: name {
             declaration tv: name {
                 parent tv_stmt: assign {
                     parent module,
-                    value: call {
+                    first value: call {
                         func: tvf: name | attribute,
                         contains outside(call) keyword { arg: ka: element identifier where ka.text = "default" }
                     }
@@ -62,15 +62,15 @@ exclude stmt;
 
 match stmt: assign {
     parent module,
-    value: call {
+    first value: call {
         contains outside(call) keyword {
             arg: ka2: element identifier where ka2.text = "type_params",
-            value: tuple {
+            first value: tuple {
                 elts: r: name {
                     declaration tv: name {
                         parent tv_stmt: assign {
                             parent module,
-                            value: call {
+                            first value: call {
                                 func: tvf: name | attribute,
                                 contains outside(call) keyword { arg: ka: element identifier where ka.text = "default" }
                             }

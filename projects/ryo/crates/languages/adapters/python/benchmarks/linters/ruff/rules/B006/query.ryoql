@@ -74,7 +74,7 @@ exclude v;
 match v: list | dict | set | "list-comp" | "dict-comp" | "set-comp" | call {
     parent element "parameter-with-default",
     after arg {
-        annotation: subscript { value: a: name | attribute }
+        annotation: subscript { first value: a: name | attribute }
     }
 } where a.qualified_name in [
     "builtins.frozenset",
@@ -142,7 +142,7 @@ match v: list | dict | set | "list-comp" | "dict-comp" | "set-comp" | call {
     parent element "parameter-with-default",
     after arg {
         annotation: subscript {
-            value: u: name | attribute,
+            first value: u: name | attribute,
             slice: tuple {
                 count(elts: _) = 2,
                 first elts: e0: constant | name | attribute,
@@ -181,9 +181,9 @@ match v: list | dict | set | "list-comp" | "dict-comp" | "set-comp" | call {
     parent element "parameter-with-default",
     after arg {
         annotation: subscript {
-            value: o: name | attribute,
+            first value: o: name | attribute,
             slice: subscript {
-                value: ann: name | attribute,
+                first value: ann: name | attribute,
                 slice: tuple {
                     elts: e0: constant | name | attribute
                 }
@@ -211,7 +211,7 @@ match v: list | dict | set | "list-comp" | "dict-comp" | "set-comp" | call {
     parent element "parameter-with-default",
     after arg {
         annotation: subscript {
-            value: o: name | attribute,
+            first value: o: name | attribute,
             slice: e0: constant | name | attribute
         }
     }

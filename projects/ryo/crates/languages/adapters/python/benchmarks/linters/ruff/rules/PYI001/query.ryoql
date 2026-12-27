@@ -2,7 +2,7 @@ match assign {
     not exists ancestor "function-def" | "async-function-def",
     count(targets: _) = 1,
     targets: t: name,
-    value: c: call {
+    first value: c: call {
         func: f: name | attribute
     }
 } where c.file matches "\.pyi$"
@@ -21,7 +21,7 @@ match assign {
     not exists ancestor "function-def" | "async-function-def",
     count(targets: _) = 1,
     targets: except name,
-    value: c: call {
+    first value: c: call {
         func: f: name | attribute
     }
 } where c.file matches "\.pyi$"

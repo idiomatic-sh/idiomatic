@@ -1,13 +1,13 @@
 //! Descendant (`contains`) axis adapter with grammar `skip_mask`, `Outside` stops, and needle pre-filters.
 
-use super::super::constants::{DESC_STACK_CAP, UNRESOLVED_FI};
+use super::super::constants::UNRESOLVED_FI;
 use super::super::interface::MatcherServicePort;
 use super::super::types::{
     AncDelta, AxisSession, AxisStep, Cand, DescCtx, DescWorkItem, MatchFlow, SlotLookup, VmRun,
 };
-use super::{MatcherSessionService, axes, local, session};
+use super::{MatcherSessionService, axes, descendant_keyed, local, session};
 use crate::direct_match::concepts::vm_ir::ops::{DescAxisData, DescLowerBound, DescUpperBound};
-use crate::direct_match::concepts::vm_ir::schema::{NeedleSlot, SlotTarget};
+use crate::direct_match::concepts::vm_ir::schema::{NeedleSlot, SibKeyMode, SlotTarget};
 use crate::direct_walk::schema::AncestorFrame;
 use ryo_language::connection::errors::WalkError;
 use ryo_language::walk::concepts::syntax_tree::interface::SyntaxTreeServicePort;
@@ -31,7 +31,7 @@ enum DescBounds {
 
 /// Return `Flag::Raised` when `stops` is non-empty and contains `kind`.
 #[inline]
-fn stops_contain(stops: &[KindBits], kind: KindBits) -> Flag {
+pub(super) fn stops_contain(stops: &[KindBits], kind: KindBits) -> Flag {
     if !stops.is_empty() && stops.contains(&kind) {
         Flag::Raised
     } else {
@@ -39,22 +39,15 @@ fn stops_contain(stops: &[KindBits], kind: KindBits) -> Flag {
     }
 }
 
-/// Release `desc_stack` back to `stack_base`, capping retained capacity at top level.
+/// Release `desc_stack` back to `stack_base` without freeing intra-file capacity.
 #[inline]
-fn release_desc_stack<Node>(stack: &mut Vec<DescWorkItem<Node>>, stack_base: usize) {
-    if stack_base == 0 {
-        stack.clear();
-        if stack.capacity() > DESC_STACK_CAP {
-            stack.shrink_to(DESC_STACK_CAP);
-        }
-    } else {
-        stack.truncate(stack_base);
-    }
+pub(super) fn release_desc_stack<Node>(stack: &mut Vec<DescWorkItem<Node>>, stack_base: usize) {
+    stack.truncate(stack_base);
 }
 
 /// Push direct children of `node` onto `desc_stack` in reverse order for exact preorder traversal.
 #[inline]
-fn push_children_reversed<Owner, T>(
+pub(super) fn push_children_reversed<Owner, T>(
     session_svc: &mut MatcherSessionService<'_, Owner, T>,
     node: T::Node,
 ) where
@@ -524,6 +517,20 @@ where
     else {
         return session::finish_axis(session_svc, run, &sess, AxisStep::More);
     };
+    if !matches!(spec.key_mode, SibKeyMode::Unkeyed) {
+        return descendant_keyed::exec_desc_keyed(
+            session_svc,
+            run,
+            descendant_keyed::DescKeyedEntry {
+                owner_node: node,
+                owner_facts: facts,
+                min_end_req,
+                max_start_allowed,
+            },
+            spec,
+            sess,
+        );
+    }
     if check_desc_needles(
         session_svc,
         run,

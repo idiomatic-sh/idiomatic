@@ -29,7 +29,7 @@ emit cmp suppress comments("UP036") from "python/ruff/noqa-directives";
 match cmp: compare {
     parent if,
     count(comparators: _) = 1,
-    left: subscript { value: l: attribute | name },
+    left: subscript { first value: l: attribute | name },
     comparators: t: tuple {
         not exists elts: except constant,
         count(elts: _) = 1,
@@ -79,7 +79,7 @@ emit cmp suppress comments("UP036") from "python/ruff/noqa-directives";
 match cmp: compare {
     parent if,
     count(comparators: _) = 1,
-    left: subscript { value: l: attribute | name },
+    left: subscript { first value: l: attribute | name },
     comparators: t: tuple {
         not exists elts: except constant,
         count(elts: _) = 2,
@@ -116,7 +116,7 @@ emit cmp suppress comments("UP036") from "python/ruff/noqa-directives";
 match cmp: compare {
     parent if,
     count(comparators: _) = 1,
-    left: subscript { value: l: attribute | name },
+    left: subscript { first value: l: attribute | name },
     comparators: t: tuple {
         not exists elts: except constant,
         count(elts: _) = 3,
@@ -146,7 +146,7 @@ match cmp: compare {
     parent if,
     count(comparators: _) = 1,
     left: subscript {
-        value: l: attribute | name,
+        first value: l: attribute | name,
         slice: idx: constant
     },
     comparators: r: constant

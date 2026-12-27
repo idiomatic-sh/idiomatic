@@ -285,50 +285,72 @@ impl<T: SyntaxTreeServicePort> TreeWalkServicePort for DiagnosticWalk<'_, T> {
     }
 }
 
-/// Verify ECMAScript early syntax errors (e.g., strict-mode duplicate formal parameters) are rejected.
-pub(super) fn run_early_syntax_errors() -> Result<Value, Failure> {
+/// Verify parser and pure-AST early syntax errors reject cleanly without invoking `oxc_semantic`.
+pub(super) fn run_parse_syntax_errors() -> Result<Value, Failure> {
     let adapter = super::super::factory::new(QuietKit, UnitDecoder);
     let mut storage = adapter.storage();
 
-    // Strict-mode script (`conway.js`-style duplicate formal parameters) MUST be rejected.
-    let mut conway_consumer = DiagnosticConsumer::default();
-    let res = open_outbound(
-        &adapter,
-        &mut conway_consumer,
-        &mut storage,
-        NameText::from("conway.js"),
-        ByteSlice::from(b"\"use strict\";\nfunction step(a, a) { return a; }\n".as_slice()),
-    );
-    assert_eq!(res, Err(WalkError::Rejected));
-    assert_ne!(conway_consumer.spans.len(), 0);
-    assert_eq!(conway_consumer.walks, 0);
+    for (file, src) in [
+        ("empty_parens.js", b"();\n".as_slice()),
+        (
+            "broken_import.ts",
+            b"import foo = require(`foo`);\n".as_slice(),
+        ),
+        ("generic_arrow.js", b"const c = <T,>(x) => x;\n".as_slice()),
+        (
+            "conway.js",
+            b"\"use strict\";\nfunction step(a, a) { return a; }\n".as_slice(),
+        ),
+        (
+            "strict.mjs",
+            b"export function f(x, x) { return x; }\n".as_slice(),
+        ),
+        (
+            "dupe_member.ts",
+            b"class A { foo() {} foo() {} }\n".as_slice(),
+        ),
+        (
+            "strict_with.ts",
+            b"function f(o) { with (o) {} }\n".as_slice(),
+        ),
+    ] {
+        let mut consumer = DiagnosticConsumer::default();
+        let res = open_outbound(
+            &adapter,
+            &mut consumer,
+            &mut storage,
+            NameText::from(file),
+            ByteSlice::from(src),
+        );
+        assert_eq!(
+            res,
+            Err(WalkError::Rejected),
+            "expected rejection for {file}"
+        );
+        assert_ne!(consumer.spans.len(), 0);
+        assert_eq!(consumer.walks, 0);
+    }
 
-    // ES module (`strict.mjs`) is implicitly strict -> duplicate formal parameters rejected.
-    let mut module_consumer = DiagnosticConsumer::default();
-    let res_mjs = open_outbound(
-        &adapter,
-        &mut module_consumer,
-        &mut storage,
-        NameText::from("strict.mjs"),
-        ByteSlice::from(b"export function f(x, x) { return x; }\n".as_slice()),
-    );
-    assert_eq!(res_mjs, Err(WalkError::Rejected));
-    assert_ne!(module_consumer.spans.len(), 0);
-    assert_eq!(module_consumer.walks, 0);
-
-    // Non-strict JS script allows duplicate formal parameters -> accepted.
-    let mut sloppy_consumer = DiagnosticConsumer::default();
-    let res_sloppy = open_outbound(
-        &adapter,
-        &mut sloppy_consumer,
-        &mut storage,
-        NameText::from("sloppy.js"),
-        ByteSlice::from(b"function f(a, a) { return a; }\n".as_slice()),
-    )?;
-    assert_eq!(res_sloppy, SyntaxAcceptance::Accepted);
-    assert_eq!(sloppy_consumer.spans.len(), 0);
-    assert_eq!(sloppy_consumer.walks, 1);
-    Ok("early_syntax_ok")
+    for (file, src) in [
+        ("sloppy.js", b"function f(a, a) { return a; }\n".as_slice()),
+        (
+            "valid.ts",
+            b"export function f(a: number) { return a + 1; }\n".as_slice(),
+        ),
+    ] {
+        let mut valid_consumer = DiagnosticConsumer::default();
+        let res_valid = open_outbound(
+            &adapter,
+            &mut valid_consumer,
+            &mut storage,
+            NameText::from(file),
+            ByteSlice::from(src),
+        )?;
+        assert_eq!(res_valid, SyntaxAcceptance::Accepted);
+        assert_eq!(valid_consumer.spans.len(), 0);
+        assert_eq!(valid_consumer.walks, 1);
+    }
+    Ok("parse_syntax_ok")
 }
 
 /// Consumer collecting resolved `SyntaxProperty::QualifiedName` values.
@@ -674,12 +696,11 @@ fn deep_member_chain_walks_iteratively_on_512kib_thread_stack() {
 
 #[test]
 fn shared_import_prefix_deduplicates_module_and_matches_fact_bytes() {
-    use super::super::passes::expressions;
+    use super::super::passes::imports;
     use super::super::schemas;
     use core::fmt::Write as _;
     use oxc_allocator::Allocator;
     use oxc_parser::Parser;
-    use oxc_semantic::SemanticBuilder;
     use oxc_span::SourceType;
 
     let long_module = format!("@org/{}/entry", "segment/".repeat(48_usize));
@@ -700,11 +721,10 @@ fn shared_import_prefix_deduplicates_module_and_matches_fact_bytes() {
         .with_options(schemas::parse_options())
         .parse();
     assert!(!parsed.panicked && parsed.diagnostics.is_empty());
-    let _sem = SemanticBuilder::new().build(&parsed.program);
-    let table = expressions::collect_imports(&parsed.program);
+    let table = imports::collect_imports(&parsed.program);
     assert_eq!(table.modules.len(), 1_usize);
-    assert_eq!(table.modules[0].as_ref(), long_module.as_str());
-    assert_eq!(table.by_symbol.len(), spec_count + 2_usize);
+    assert_eq!(table.modules[0], long_module.as_str());
+    assert_eq!(table.entries.len(), spec_count + 2_usize);
 
     let adapter = super::super::factory::new(QuietKit, UnitDecoder);
     let mut storage = adapter.storage();

@@ -6,13 +6,17 @@ use super::super::constants::{
 };
 use super::super::schemas;
 use super::super::types::{
-    HopDepth, ImportExportName, ImportTable, OxcFactMiss, OxcKind, OxcNode, OxcResolvedTarget,
-    ResolveCtx, SemanticEdgeQuery, SymbolLookup,
+    HopDepth, ImportTable, OxcFactMiss, OxcKind, OxcNode, OxcResolvedTarget, ResolveCtx,
+    SemanticEdgeQuery, SymbolLookup,
+};
+use super::imports::{
+    self as import_pass, ImportExportName, ImportNameLookup, ImportNext, ImportSymbolMatch,
 };
 use super::{children, semantics};
 use crate::domain::fields::types::Field;
+use core::cell::OnceCell;
 use oxc_allocator::{Address, GetAddress as _};
-use oxc_ast::ast::{BindingPattern, TSModuleDeclarationName};
+use oxc_ast::ast::{BindingPattern, Program, TSModuleDeclarationName};
 use oxc_ast::{AstKind, AstType};
 use oxc_semantic::{Scoping, SymbolFlags, SymbolId};
 use oxc_span::{GetSpan as _, Span};
@@ -624,12 +628,13 @@ pub(in super::super) fn resolve_target_from_scoping<'ast>(
     ))
 }
 
-/// Answer `SyntaxProperty::BindingKind` from `Scoping` + top-level imports without building `AstNodes` or `CFG`.
+/// Answer `SyntaxProperty::BindingKind` from `Scoping` + lazy imports without building `AstNodes` or `CFG`.
 pub(in super::super) fn scoping_binding_kind_fact<'ast>(
     scopes: &Scoping,
     root: OxcNode<'ast>,
     source_len: Offset,
-    imports: &ImportTable,
+    program: &'ast Program<'ast>,
+    imports: &OnceCell<ImportTable<'ast>>,
     kind: AstKind<'_>,
     cache: &mut LocateCache<'ast>,
 ) -> Result<SyntaxValue, OxcFactMiss> {
@@ -645,10 +650,21 @@ pub(in super::super) fn scoping_binding_kind_fact<'ast>(
         if flags.is_function() {
             FUNCTION
         } else if flags.is_import() {
-            match imports.by_symbol.get(&sym) {
-                Some(entry) if matches!(entry.export, ImportExportName::Namespace) => NAMESPACE,
-                Some(_) => IMPORT,
-                None => IMPORT_EQUALS,
+            let table = imports.get_or_init(|| import_pass::collect_imports(program));
+            let matched = match import_pass::lookup_import_name(table, scopes.symbol_name(sym)) {
+                ImportNameLookup::Head(head) => {
+                    import_pass::match_import_symbol(table, ImportNext::Index(head), sym)
+                }
+                ImportNameLookup::Absent => ImportSymbolMatch::Absent,
+            };
+            match matched {
+                ImportSymbolMatch::Found(entry)
+                    if matches!(entry.export, ImportExportName::Namespace) =>
+                {
+                    NAMESPACE
+                }
+                ImportSymbolMatch::Found(_) => IMPORT,
+                ImportSymbolMatch::Absent => IMPORT_EQUALS,
             }
         } else if flags.is_class() {
             CLASS

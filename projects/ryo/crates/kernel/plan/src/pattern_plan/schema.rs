@@ -40,7 +40,68 @@ impl From<&StructuralMatch> for BoundSlots {
     }
 }
 
-/// Equality key inferred automatically from `where` for an existential `After`/`Before` edge.
+/// Whether a scalar expression reads `MatchProperty::FieldIndex` from a slot bound inside `target`.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum TargetFieldIndexUse {
+    /// Expression reads `FieldIndex` from a slot bound inside `target`.
+    Reads,
+    /// Expression does not read `FieldIndex` from `target`.
+    Unused,
+}
+
+/// Inspect `val` iteratively for `MatchProperty::FieldIndex` reads on slots bound in `target`.
+fn value_reads_target_field_index(
+    target: &StructuralMatch,
+    val: &MatchValue,
+) -> TargetFieldIndexUse {
+    let mut stack = vec![val];
+    while let Some(cur) = stack.pop() {
+        match cur {
+            MatchValue::Read(slot, MatchProperty::FieldIndex)
+                if SlotPresence::from((target, *slot)) == SlotPresence::Bound =>
+            {
+                return TargetFieldIndexUse::Reads;
+            }
+            MatchValue::Add(lhs, rhs)
+            | MatchValue::Subtract(lhs, rhs)
+            | MatchValue::Concat(lhs, rhs) => {
+                stack.push(lhs);
+                stack.push(rhs);
+            }
+            MatchValue::StripPrefix(inner, _)
+            | MatchValue::StripSuffix(inner, _)
+            | MatchValue::Lower(inner)
+            | MatchValue::NaturalKey(inner)
+            | MatchValue::CharLen(inner)
+            | MatchValue::CountMatches(inner, _)
+            | MatchValue::DistinctMatches(inner, _)
+            | MatchValue::FirstInFile(inner)
+            | MatchValue::PrevInFile(inner)
+            | MatchValue::PriorCountInFile(inner)
+            | MatchValue::CountInFile(inner)
+            | MatchValue::Maximum(Series::Value(inner))
+            | MatchValue::DistinctCount(Series::Value(inner)) => stack.push(inner),
+            MatchValue::Tuple(items) => stack.extend(items.iter()),
+            MatchValue::Path(_)
+            | MatchValue::Bytes(_)
+            | MatchValue::ByteSet(_)
+            | MatchValue::TupleSet(_)
+            | MatchValue::Number(_)
+            | MatchValue::Read(..)
+            | MatchValue::Between(..)
+            | MatchValue::LeadingGap(_)
+            | MatchValue::TrailingGap(_)
+            | MatchValue::AncestorCount(..)
+            | MatchValue::ChildCount(..)
+            | MatchValue::Maximum(_)
+            | MatchValue::DistinctCount(_) => {}
+        }
+    }
+    TargetFieldIndexUse::Unused
+}
+
+/// Equality key inferred automatically from `where` for existential `After`/`Before`,
+/// multi-valued `Field`/`Child`, and node-only `Descendant` edges.
 ///
 /// Only `Seal::Exists` edges whose `owner` slot is already bound in `available_owners`
 /// qualify, preventing cyclic sibling inference and preserving non-existential quantifiers.
@@ -54,67 +115,22 @@ impl From<(&StructuralEdge, &[MatchCondition], &FxHashSet<Count>)> for InferredE
             &FxHashSet<Count>,
         ),
     ) -> Self {
+        let is_descendant = edge.navigation == Navigation::Descendant;
         let eligible_nav = matches!(edge.navigation, Navigation::After | Navigation::Before)
+            || (is_descendant && edge.target.element == MatchElement::Node)
             || (matches!(edge.navigation, Navigation::Field(_) | Navigation::Child)
                 && matches!(edge.through, EdgePath::Direct)
                 && edge.target.element == MatchElement::Node
                 && !conditions.iter().any(|cond| {
-                    let reads_fi = |val: &MatchValue| {
-                        let mut found = false;
-                        let mut stack = vec![val];
-                        while let Some(cur) = stack.pop() {
-                            match cur {
-                                MatchValue::Read(slot, MatchProperty::FieldIndex)
-                                    if SlotPresence::from((&edge.target, *slot))
-                                        == SlotPresence::Bound =>
-                                {
-                                    found = true;
-                                    break;
-                                }
-                                MatchValue::Add(lhs, rhs)
-                                | MatchValue::Subtract(lhs, rhs)
-                                | MatchValue::Concat(lhs, rhs) => {
-                                    stack.push(lhs);
-                                    stack.push(rhs);
-                                }
-                                MatchValue::StripPrefix(inner, _)
-                                | MatchValue::StripSuffix(inner, _)
-                                | MatchValue::Lower(inner)
-                                | MatchValue::NaturalKey(inner)
-                                | MatchValue::CharLen(inner)
-                                | MatchValue::CountMatches(inner, _)
-                                | MatchValue::DistinctMatches(inner, _)
-                                | MatchValue::FirstInFile(inner)
-                                | MatchValue::PrevInFile(inner)
-                                | MatchValue::PriorCountInFile(inner)
-                                | MatchValue::CountInFile(inner) => stack.push(inner),
-                                MatchValue::Tuple(items) => stack.extend(items.iter()),
-                                MatchValue::Maximum(Series::Value(inner))
-                                | MatchValue::DistinctCount(Series::Value(inner)) => {
-                                    stack.push(inner);
-                                }
-                                MatchValue::Path(_)
-                                | MatchValue::Bytes(_)
-                                | MatchValue::ByteSet(_)
-                                | MatchValue::TupleSet(_)
-                                | MatchValue::Number(_)
-                                | MatchValue::Read(..)
-                                | MatchValue::Between(..)
-                                | MatchValue::LeadingGap(_)
-                                | MatchValue::TrailingGap(_)
-                                | MatchValue::AncestorCount(..)
-                                | MatchValue::ChildCount(..)
-                                | MatchValue::Maximum(_)
-                                | MatchValue::DistinctCount(_) => {}
-                            }
-                        }
-                        found
-                    };
-                    reads_fi(&cond.left) || reads_fi(&cond.right)
+                    value_reads_target_field_index(&edge.target, &cond.left)
+                        == TargetFieldIndexUse::Reads
+                        || value_reads_target_field_index(&edge.target, &cond.right)
+                            == TargetFieldIndexUse::Reads
                 }));
         if !eligible_nav || edge.seal != Seal::Exists {
             return Self(EdgeKey::Unkeyed);
         }
+        let mut fallback_nested = EdgeKey::Unkeyed;
         for cond in conditions {
             if cond.comparison != Comparison::Equal {
                 continue;
@@ -127,6 +143,7 @@ impl From<(&StructuralEdge, &[MatchCondition], &FxHashSet<Count>)> for InferredE
             if left_slot == right_slot
                 || left_prop != right_prop
                 || KeyIndexability::from(*left_prop) != KeyIndexability::Indexable
+                || (is_descendant && *left_prop == MatchProperty::FieldIndex)
             {
                 continue;
             }
@@ -139,15 +156,26 @@ impl From<(&StructuralEdge, &[MatchCondition], &FxHashSet<Count>)> for InferredE
                     (*right_slot, *left_slot)
                 };
                 if available_owner_set.get(&owner).is_some() {
-                    return Self(EdgeKey::Equal {
+                    let candidate = EdgeKey::Equal {
                         sibling,
                         owner,
                         property: *left_prop,
-                    });
+                    };
+                    let is_root = match edge.target.capture {
+                        CaptureMode::Project => sibling == Count(0),
+                        CaptureMode::Operand(slot) => sibling == slot,
+                        CaptureMode::Local => false,
+                    };
+                    if is_root {
+                        return Self(candidate);
+                    }
+                    if fallback_nested == EdgeKey::Unkeyed {
+                        fallback_nested = candidate;
+                    }
                 }
             }
         }
-        Self(EdgeKey::Unkeyed)
+        Self(fallback_nested)
     }
 }
 

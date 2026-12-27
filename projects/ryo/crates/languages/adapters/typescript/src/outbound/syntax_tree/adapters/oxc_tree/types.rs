@@ -2,7 +2,6 @@
 
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::types::Kind;
-use core::cell::OnceCell;
 use oxc_allocator::{Address, Allocator, GetAddress as _};
 use oxc_ast::ast::{
     AssignmentTargetPropertyIdentifier, CatchParameter, FormalParameter, FormalParameterRest,
@@ -15,7 +14,6 @@ use oxc_regular_expression::Options;
 use oxc_semantic::{Semantic, SymbolId};
 use oxc_span::Span;
 use ryo_language::author::concepts::decoded::types::FloatBits;
-use ryo_language::connection::errors::WalkError;
 use ryo_language::walk::concepts::syntax_stream::schema::{
     BindingAccess, CharacterEscape, FlowEdge, PatternClass, PatternReference, PatternSequence,
     PatternStatus,
@@ -42,40 +40,14 @@ pub(super) struct OwnedFlags(pub String);
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(super) struct ModuleSpecId(pub u32);
 
-/// Export selector for an ES import binding without duplicating the module specifier prefix.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(super) enum ImportExportName {
-    /// Named ES import specifier (`import { imported as local } from "mod"`).
-    Named(Box<str>),
-    /// Default ES import specifier (`import local from "mod"` -> `<mod>.default`).
-    Default,
-    /// Namespace ES import specifier (`import * as ns from "mod"` -> `<mod>`).
-    Namespace,
-}
-
-/// Compact ES import target referencing one shared module specifier in `ImportTable::modules`.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(super) struct ImportTarget {
-    /// Shared module specifier index in `ImportTable::modules`.
-    pub module: ModuleSpecId,
-    /// Imported export selector (`Named`, `Default`, or `Namespace`).
-    pub export: ImportExportName,
-}
-
-/// Shared-prefix ES import table (`O(K + L)` memory for K specifiers from one L-byte module).
-pub(super) struct ImportTable {
-    /// Deduplicated module specifier strings indexed by `ModuleSpecId`.
-    pub modules: Vec<Box<str>>,
-    /// Per-symbol compact import targets referencing `modules`.
-    pub by_symbol: rustc_hash::FxHashMap<SymbolId, ImportTarget>,
-}
-
-/// Lazy ES import-target table cache that resets cleanly if full semantic analysis is built later.
-pub(super) enum ImportCache {
-    /// Import table has not been collected under the active semantic model yet.
-    Unbuilt,
-    /// Import table collected under the active semantic model's `SymbolId` space.
-    Built(ImportTable),
+/// Shared-prefix ES import table (`O(K + L)` memory, pure AST, zero `oxc_semantic` dependency).
+pub(super) struct ImportTable<'ast> {
+    /// Deduplicated module specifier slices borrowed directly from the Oxc arena.
+    pub modules: Vec<&'ast str>,
+    /// Flat pool of import specifier entries.
+    pub entries: Vec<super::passes::imports::ImportTarget<'ast>>,
+    /// Head entry index in `entries` keyed by local identifier name.
+    pub by_name: rustc_hash::FxHashMap<&'ast str, u32>,
 }
 
 /// Precomputed `OperatorTag` storage (`u16::MAX` = `Absent`, else `KindBits(raw)`).
@@ -277,8 +249,6 @@ impl Eq for OxcNode<'_> {}
 pub(super) struct OxcTreeInput<'ast, I, D> {
     /// Parsed Oxc program and optional tokens.
     pub parsed: &'ast ParserReturn<'ast>,
-    /// Lightweight `Scoping`-only semantic model retained from `EarlyErrors`.
-    pub early_semantic: EarlySemantic<'ast>,
     /// Live Oxc arena (used for regex ASTs when queried).
     pub arena: &'ast Allocator,
     /// Validated UTF-8 source text.
@@ -299,8 +269,8 @@ pub(super) enum OxcTreePoint {
     Dialect,
     /// Source parsing into the reusable Oxc arena.
     Parse,
-    /// ECMAScript early syntax error validation (`SemanticBuilder::with_check_syntax_error`).
-    EarlyErrors,
+    /// Lazy `Scoping`-only semantic construction on first binding/edge query without CFG demand.
+    Semantic,
     /// Lazy raw comment table projection when queried.
     Comments,
     /// Lazy full semantic and control-flow graph construction when queried by surviving candidates.
@@ -319,8 +289,8 @@ impl From<OxcTreePoint> for PointName {
                 concat!(module_path!(), stringify!(.), stringify!(dialect)).into()
             }
             OxcTreePoint::Parse => concat!(module_path!(), stringify!(.), stringify!(parse)).into(),
-            OxcTreePoint::EarlyErrors => {
-                concat!(module_path!(), stringify!(.), stringify!(early_errors)).into()
+            OxcTreePoint::Semantic => {
+                concat!(module_path!(), stringify!(.), stringify!(semantic)).into()
             }
             OxcTreePoint::Comments => {
                 concat!(module_path!(), stringify!(.), stringify!(comments)).into()
@@ -398,8 +368,6 @@ pub(super) struct AccessCounts {
 pub(super) struct LazySemantic<'ast> {
     /// Live Oxc semantic tables built over `program`.
     pub semantic: Semantic<'ast>,
-    /// Lazy live-block reachability vector (populated only for CFG semantic builds).
-    pub live: OnceCell<Result<Vec<Flag>, WalkError>>,
 }
 
 /// Contextual lexical refinement categories for Oxc tokens.
@@ -694,22 +662,12 @@ pub(super) enum StaticNameBytes<R> {
     Found(R),
 }
 
-/// Outcome of ECMAScript early syntax validation via `SemanticBuilder::with_check_syntax_error(true)`.
-pub(super) enum EarlySyntaxCheck<'ast> {
-    /// File has no statements or directives; no semantic model needed.
-    Empty,
-    /// File passed early syntax checks, retaining its lightweight `Scoping`-only `Semantic`.
-    Accepted(Box<Semantic<'ast>>),
-    /// At least one ECMAScript early syntax error was detected.
-    Rejected,
-}
-
-/// Lightweight `Scoping`-only semantic model retained from `EarlyErrors` (zero `AstNodes`, zero `CFG`).
-pub(super) enum EarlySemantic<'ast> {
-    /// Empty program (no symbols or references).
-    Empty,
-    /// Pre-validated `Semantic` carrying `Scoping` and exact `Stats` (no `AstNodes`, no `CFG`).
-    Scoping(Box<Semantic<'ast>>),
+/// Lazy `Scoping`-only semantic model built on first binding/edge query when no full model exists.
+pub(super) enum LazyScoping<'ast> {
+    /// No scoping model has been constructed yet.
+    Unbuilt,
+    /// Lazily constructed `Scoping`-only `Semantic` (`with_build_nodes(false)`, `with_cfg(false)`).
+    Built(Box<Semantic<'ast>>),
 }
 
 /// Bundled query parameters for `semantics_locate::resolve_and_locate_edge`.
@@ -764,8 +722,6 @@ pub(super) enum ScopingRef<'a> {
 pub(super) struct OxcViewSpec<'ast> {
     /// Parsed Oxc program and optional tokens.
     pub parsed: &'ast ParserReturn<'ast>,
-    /// Lightweight `Scoping`-only semantic model retained from `EarlyErrors`.
-    pub early_semantic: EarlySemantic<'ast>,
     /// Live Oxc arena.
     pub arena: &'ast Allocator,
     /// Validated UTF-8 source text.

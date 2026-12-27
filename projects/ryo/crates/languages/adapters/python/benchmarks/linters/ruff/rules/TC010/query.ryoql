@@ -123,7 +123,7 @@ match b: "bin-op" {
 emit s suppress comments("TC010") from "python/ruff/noqa-directives";
 
 match subscript {
-    value: ann: name | attribute,
+    first value: ann: name | attribute,
     slice: tuple {
         elts: e: _ { contains s: constant }
     }

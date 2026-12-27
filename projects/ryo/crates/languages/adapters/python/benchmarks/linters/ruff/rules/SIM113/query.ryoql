@@ -1,6 +1,6 @@
 match inc: "aug-assign" {
     target: idx: name,
-    value: one: constant where one.numeric_value = 1 and one.numeric_float = 0,
+    first value: one: constant where one.numeric_value = 1 and one.numeric_float = 0,
     parent lp: for {
         not exists orelse: inc2: "aug-assign" where inc2.start = inc.start,
         not exists body: continue,
@@ -10,7 +10,7 @@ match inc: "aug-assign" {
         parent s: "function-def" | "async-function-def" | "class-def" | module | if | for | "async-for" | while | with | "async-with" | try | "except-handler" | "match-case" {
             body: init: assign {
                 targets: lhs: name,
-                value: v: constant where v.numeric_value = 0 and v.numeric_float = 0 and v.text not in ["True", "False"]
+                first value: v: constant where v.numeric_value = 0 and v.numeric_float = 0 and v.text not in ["True", "False"]
             }
         }
     }
@@ -21,7 +21,7 @@ emit inc suppress comments("SIM113") from "python/ruff/noqa-directives";
 
 match inc: "aug-assign" {
     target: idx: name,
-    value: one: constant where one.numeric_value = 1 and one.numeric_float = 0,
+    first value: one: constant where one.numeric_value = 1 and one.numeric_float = 0,
     parent lp: for {
         not exists orelse: inc2: "aug-assign" where inc2.start = inc.start,
         not exists body: continue,
@@ -31,7 +31,7 @@ match inc: "aug-assign" {
         parent s: "function-def" | "async-function-def" | "class-def" | module | if | for | "async-for" | while | with | "async-with" | try | "except-handler" | "match-case" {
             body: init: assign {
                 targets: tuple { elts: lhs: name },
-                value: tuple { elts: v: constant where v.numeric_value = 0 and v.numeric_float = 0 and v.text not in ["True", "False"] }
+                first value: tuple { elts: v: constant where v.numeric_value = 0 and v.numeric_float = 0 and v.text not in ["True", "False"] }
             }
         }
     }
@@ -43,7 +43,7 @@ emit inc suppress comments("SIM113") from "python/ruff/noqa-directives";
 
 match inc: "aug-assign" {
     target: idx: name,
-    value: one: constant where one.numeric_value = 1 and one.numeric_float = 0,
+    first value: one: constant where one.numeric_value = 1 and one.numeric_float = 0,
     parent lp: for {
         not exists orelse: inc2: "aug-assign" where inc2.start = inc.start,
         not exists body: continue,
@@ -53,7 +53,7 @@ match inc: "aug-assign" {
         parent s: "function-def" | "async-function-def" | "class-def" | module | if | for | "async-for" | while | with | "async-with" | try | "except-handler" | "match-case" {
             body: init: "ann-assign" {
                 target: lhs: name,
-                value: v: constant where v.numeric_value = 0 and v.numeric_float = 0 and v.text not in ["True", "False"]
+                first value: v: constant where v.numeric_value = 0 and v.numeric_float = 0 and v.text not in ["True", "False"]
             }
         }
     }
@@ -62,9 +62,11 @@ match inc: "aug-assign" {
   and lhs.start < lp.start;
 emit inc suppress comments("SIM113") from "python/ruff/noqa-directives";
 
-match lp: for {
-    body: inc: "aug-assign" { target: idx: name },
-    contains outside("function-def" | "async-function-def" | "class-def") w: name where w.binding_access in ["declaration", "write", "read-write"]
+match inc: "aug-assign" {
+    target: idx: name,
+    parent lp: for {
+        contains outside("function-def" | "async-function-def" | "class-def") w: name where w.binding_access in ["declaration", "write", "read-write"]
+    }
 } where w.binding_id = idx.binding_id and w.start != idx.start;
 exclude inc;
 
@@ -83,7 +85,7 @@ exclude inc;
 match s: "function-def" | "async-function-def" | "class-def" | module | if | for | "async-for" | while | with | "async-with" | try | "except-handler" | "match-case" {
     body: prev: assign {
         targets: t: name,
-        value: v: except constant,
+        first value: v: except constant,
         first before imm: _,
         first before lp: for {
             body: inc: "aug-assign" { target: idx: name }
@@ -96,7 +98,7 @@ exclude inc;
 match s: "function-def" | "async-function-def" | "class-def" | module | if | for | "async-for" | while | with | "async-with" | try | "except-handler" | "match-case" {
     body: prev: assign {
         targets: t: name,
-        value: v: constant,
+        first value: v: constant,
         first before imm: _,
         first before lp: for {
             body: inc: "aug-assign" { target: idx: name }
@@ -119,40 +121,48 @@ match s: "function-def" | "async-function-def" | "class-def" | module | if | for
   and r.binding_id = idx.binding_id;
 exclude inc;
 
-match lp: for {
-    body: inc: "aug-assign" { target: idx: name },
-    nearest s: "function-def" | "async-function-def" | "class-def" | module {
-        contains outside("function-def" | "async-function-def" | "class-def") r: name where r.binding_access = "read"
+match inc: "aug-assign" {
+    target: idx: name,
+    parent lp: for {
+        nearest s: "function-def" | "async-function-def" | "class-def" | module {
+            contains outside("function-def" | "async-function-def" | "class-def") r: name where r.binding_access = "read"
+        }
     }
 } where r.binding_id = idx.binding_id
   and r.start >= lp.end
   and idx.binding_writes = 1;
 exclude inc;
 
-match lp: for {
-    body: inc: "aug-assign" { target: idx: name },
-    nearest s: "function-def" | "async-function-def" | "class-def" | module {
-        contains f_inner: "function-def" | "async-function-def" | lambda {
-            contains r: name
+match inc: "aug-assign" {
+    target: idx: name,
+    parent lp: for {
+        nearest s: "function-def" | "async-function-def" | "class-def" | module {
+            contains f_inner: "function-def" | "async-function-def" | lambda {
+                contains r: name
+            }
         }
     }
 } where r.binding_id = idx.binding_id
   and f_inner.start > s.start;
 exclude inc;
 
-match lp: for {
-    body: inc: "aug-assign" { target: idx: name },
-    contains "function-def" | "async-function-def" | lambda {
-        contains r: name
+match inc: "aug-assign" {
+    target: idx: name,
+    parent lp: for {
+        contains "function-def" | "async-function-def" | lambda {
+            contains r: name
+        }
     }
 } where r.binding_id = idx.binding_id;
 exclude inc;
 
-match lp: for {
-    body: inc: "aug-assign" { target: idx: name },
-    nearest s: "function-def" | "async-function-def" | "class-def" | module {
-        contains outside("function-def" | "async-function-def" | "class-def") g: global | nonlocal {
-            names: gn: element identifier
+match inc: "aug-assign" {
+    target: idx: name,
+    parent lp: for {
+        nearest s: "function-def" | "async-function-def" | "class-def" | module {
+            contains outside("function-def" | "async-function-def" | "class-def") g: global | nonlocal {
+                names: gn: element identifier
+            }
         }
     }
 } where gn.text = idx.static_name and g.scope_id = idx.scope_id;

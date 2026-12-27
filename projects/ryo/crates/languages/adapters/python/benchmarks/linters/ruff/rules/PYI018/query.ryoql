@@ -1,7 +1,7 @@
 match assign {
     count(targets: _) = 1,
     targets: t: name,
-    value: call { func: f: name | attribute }
+    first value: call { func: f: name | attribute }
 } where t.static_name matches "^_"
   and t.binding_reads = 0
   and f.qualified_name in [

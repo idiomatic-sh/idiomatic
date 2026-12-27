@@ -10,7 +10,7 @@ use super::types::{
 use crate::domain::extras::types::Extra;
 use crate::domain::syntax::types::{self as syntax_types, Kind, YamlFileRecognition};
 use crate::outbound::syntax_tree::interface::SyntaxTreeOutboundPort;
-use core::cell::OnceCell;
+use core::cell::{OnceCell, RefCell, RefMut};
 use ryo_language::author::types::ByteSlice;
 use ryo_language::connection::errors::WalkError;
 use ryo_language::walk::concepts::syntax_stream::schema::{FlowRegion, RawComment, SyntaxValue};
@@ -37,7 +37,7 @@ use ryo_language::{
     SyntaxProperty,
 };
 use std::sync::Arc;
-use tree_sitter::{Node as TsNode, Parser};
+use tree_sitter::{Node as TsNode, Parser, TreeCursor};
 
 /// Local read-only syntax-tree view factory bound to one YAML session.
 trait SyntaxTreeViewServicePort<'a> {
@@ -299,6 +299,8 @@ pub(super) struct TsYamlTreeService<'tree, I> {
     tables: &'tree Arc<YamlGrammarTables>,
     /// Exclusive worker instrumentation kit.
     instruments: &'tree I,
+    /// Lazily initialized reusable per-file `TreeCursor` avoiding per-call C-heap allocations.
+    cursor: OnceCell<RefCell<TreeCursor<'tree>>>,
     /// Lazily computed exact bitset of lexical token kinds.
     token_kinds: OnceCell<KindMask>,
     /// Lazily materialized `#` comments in byte order.
@@ -316,6 +318,7 @@ impl<'tree, I> From<TsYamlTreeInput<'tree, I>> for TsYamlTreeService<'tree, I> {
             source_len: input.source_len,
             tables: input.tables,
             instruments: input.instruments,
+            cursor: OnceCell::new(),
             token_kinds: OnceCell::new(),
             comments: OnceCell::new(),
             pointers: OnceCell::new(),
@@ -334,6 +337,14 @@ impl<'tree, I: Instruments> TsYamlTreeService<'tree, I> {
     #[inline]
     pub(super) const fn bom(&self) -> Offset {
         self.bom
+    }
+
+    /// Borrow the lazily initialized reusable per-file `TreeCursor`.
+    #[inline]
+    fn borrow_cursor(&self) -> RefMut<'_, TreeCursor<'tree>> {
+        self.cursor
+            .get_or_init(|| RefCell::new(self.root.walk()))
+            .borrow_mut()
     }
 
     /// Obtain or lazily build the O(N) parent-linked RFC 6901 JSON Pointer table once per file.
@@ -383,6 +394,7 @@ impl<'tree, I: Instruments> SyntaxTreeServicePort for TsYamlTreeService<'tree, I
         YamlNode {
             inner: self.root,
             field: FieldCode::NO_FIELD,
+            edges: SiblingEdges::Neither,
         }
     }
 
@@ -410,31 +422,7 @@ impl<'tree, I: Instruments> SyntaxTreeServicePort for TsYamlTreeService<'tree, I
 
     #[inline]
     fn sibling_edges(&self, node: Self::Node) -> SiblingEdges {
-        let comment_id = self.tables.comment_kind_id.0;
-        let mut prev = node.inner.prev_named_sibling();
-        while let Some(cand) = prev {
-            if cand.kind_id() != comment_id
-                && matches!(schemas::kind_of(cand, self.tables), MappedNode::Known(_))
-            {
-                break;
-            }
-            prev = cand.prev_named_sibling();
-        }
-        let mut next = node.inner.next_named_sibling();
-        while let Some(cand) = next {
-            if cand.kind_id() != comment_id
-                && matches!(schemas::kind_of(cand, self.tables), MappedNode::Known(_))
-            {
-                break;
-            }
-            next = cand.next_named_sibling();
-        }
-        match (prev.is_some(), next.is_some()) {
-            (true, true) => SiblingEdges::Both,
-            (false, true) => SiblingEdges::NoPrev,
-            (true, false) => SiblingEdges::NoNext,
-            (false, false) => SiblingEdges::Neither,
-        }
+        node.edges
     }
 
     #[inline]
@@ -444,7 +432,9 @@ impl<'tree, I: Instruments> SyntaxTreeServicePort for TsYamlTreeService<'tree, I
     }
 
     fn children(&self, node: Self::Node, out: &mut Vec<Self::Node>) {
-        let mut cursor = node.inner.walk();
+        let start = out.len();
+        let mut cursor = self.borrow_cursor();
+        cursor.reset(node.inner);
         if !cursor.goto_first_child() {
             return;
         }
@@ -455,10 +445,21 @@ impl<'tree, I: Instruments> SyntaxTreeServicePort for TsYamlTreeService<'tree, I
                 out.push(YamlNode {
                     inner: child,
                     field,
+                    edges: SiblingEdges::Both,
                 });
             }
             if !cursor.goto_next_sibling() {
                 break;
+            }
+        }
+        if let Some(slice) = out.get_mut(start..) {
+            match slice {
+                [] => {}
+                [sole] => sole.edges = SiblingEdges::Neither,
+                [first, .., last] => {
+                    first.edges = SiblingEdges::NoPrev;
+                    last.edges = SiblingEdges::NoNext;
+                }
             }
         }
     }
@@ -482,6 +483,7 @@ impl<'tree, I: Instruments> SyntaxTreeServicePort for TsYamlTreeService<'tree, I
             FieldChild::Single(YamlNode {
                 inner: child,
                 field,
+                edges: SiblingEdges::Both,
             })
         } else {
             FieldChild::Absent
@@ -489,7 +491,15 @@ impl<'tree, I: Instruments> SyntaxTreeServicePort for TsYamlTreeService<'tree, I
     }
 
     fn tokens(&self, node: Self::Node, selection: TokenSelection, out: &mut Vec<SyntaxToken>) {
-        tokens::direct_tokens(node.inner, self.bom, self.tables, selection, out);
+        let mut cursor = self.borrow_cursor();
+        tokens::direct_tokens(
+            node.inner,
+            self.bom,
+            self.tables,
+            selection,
+            &mut cursor,
+            out,
+        );
     }
 
     fn fact(&self, node: Self::Node, property: SyntaxProperty) -> Result<SyntaxValue, WalkError> {

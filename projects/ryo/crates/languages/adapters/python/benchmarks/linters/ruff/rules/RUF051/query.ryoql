@@ -3,7 +3,7 @@ const DICT_TYPES = ["builtins.dict", "typing.Dict"];
 pattern dict_init_val = dict {} | "dict-comp" {} | call { func: df: name | attribute where df.qualified_name = "builtins.dict" };
 
 pattern dict_ann = da: name | attribute where da.qualified_name in @DICT_TYPES
-                 | subscript { value: da: name | attribute where da.qualified_name in @DICT_TYPES };
+                 | subscript { first value: da: name | attribute where da.qualified_name in @DICT_TYPES };
 
 pattern del_in_if = delete {
     count(targets: _) = 1,
@@ -19,7 +19,7 @@ pattern del_in_if = delete {
             has in_tok: token "name-token" where in_tok.text = "in",
             not exists has not_tok: token "name-token" where not_tok.text = "not",
             left: k1: name | constant,
-            comparators: d1: name
+            first comparators: d1: name
         }
     }
 };
@@ -41,12 +41,12 @@ emit del_stmt suppress comments("RUF051") from "python/ruff/noqa-directives";
 
 match del_stmt: @del_in_if {
     targets: subscript {
-        value: d2: name {
+        first value: d2: name {
             declaration db: name {
                 parent inner_t: tuple | list {
                     parent tuple | list {
                         parent assign {
-                            value: tuple | list { elts: inner_v: tuple | list { elts: dv: dict | "dict-comp" } }
+                            first value: tuple | list { elts: inner_v: tuple | list { elts: dv: dict | "dict-comp" } }
                         }
                     }
                 }
@@ -91,7 +91,7 @@ emit del_stmt suppress comments("RUF051") from "python/ruff/noqa-directives";
 
 match del_stmt: delete {
     targets: subscript {
-        value: d2: name {
+        first value: d2: name {
             declaration t2: name {
                 parent asg: assign {
                     before ann: "ann-assign" {
@@ -110,7 +110,7 @@ exclude del_stmt;
 
 match del_stmt: delete {
     targets: subscript {
-        value: d2: name {
+        first value: d2: name {
             declaration t2: name {
                 parent asg: assign {
                     after prior_del: delete {
@@ -129,7 +129,7 @@ exclude del_stmt;
 
 match del_stmt: delete {
     targets: subscript {
-        value: d2: name {
+        first value: d2: name {
             declaration t2: name {
                 parent w2: assign
             }

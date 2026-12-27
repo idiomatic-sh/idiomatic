@@ -2,10 +2,13 @@
 
 use super::super::constants::PRELUDE_EXPORTS;
 use super::super::schemas;
-use super::super::types::{BindingCategory, GrammarTables, HsNode, ScopeAction, SourceText};
+use super::super::types::{
+    BindingCategory, GrammarTables, HsNode, RootNodeId, ScopeAction, SourceText,
+};
 use crate::domain::labels::types::Field;
 use rustc_hash::{FxBuildHasher, FxHashSet};
 use ryo_language::walk::concepts::lexical_scope::schema::{BuiltinStatus, NamespaceId};
+use ryo_language::walk::concepts::syntax_tree::schema::SiblingEdges;
 use ryo_language::{ByteSpan, FieldCode, Flag, Offset};
 use tree_sitter::{Node as TsNode, Tree, TreeCursor};
 
@@ -23,6 +26,10 @@ enum PatternAnchor<'ast> {
 
 /// Pure-data Haskell walker collecting ordered `ScopeAction`s for `LexicalScopeServicePort`.
 struct Builder<'ast, 'a> {
+    /// File root node for top-down field lookup without `TsNode::parent()`.
+    root: TsNode<'ast>,
+    /// O(1) root node id for span clamping without `TsNode::parent()`.
+    root_id: RootNodeId,
     /// Source text.
     source: SourceText<'ast>,
     /// Source byte length for span clamping.
@@ -47,9 +54,12 @@ pub(in super::super) fn collect_binding_actions<'ast>(
     tables: &GrammarTables,
 ) -> Vec<ScopeAction<'ast>> {
     let root = tree.root_node();
+    let root_id = RootNodeId(root.id());
     let mut scope_spans = FxHashSet::with_hasher(FxBuildHasher);
-    scope_spans.extend([schemas::node_span(root, source_len)]);
+    scope_spans.extend([schemas::node_span(root, root_id, source_len)]);
     let mut builder = Builder {
+        root,
+        root_id,
         source,
         source_len,
         tables,
@@ -110,6 +120,7 @@ pub(in super::super) fn push_ancestors<'ast>(
     if root.id() == target.id() {
         return;
     }
+    let root_id = root.id();
     let mut cursor = root.walk();
     loop {
         let current = cursor.node();
@@ -117,9 +128,15 @@ pub(in super::super) fn push_ancestors<'ast>(
             let field_code = cursor.field_id().map_or(FieldCode::NO_FIELD, |raw_id| {
                 schemas::field_code(tables, raw_id.get())
             });
+            let edges = if current.id() == root_id {
+                SiblingEdges::Neither
+            } else {
+                SiblingEdges::Both
+            };
             ancestors.push(HsNode {
                 raw: current,
                 field_code,
+                edges,
             });
         }
         match descend_to_target(&mut cursor, target) {
@@ -160,35 +177,29 @@ fn has_same_span_child(node: TsNode<'_>) -> Flag {
     Flag::Lowered
 }
 
-/// Resolve the incoming grammar `FieldCode` of `ts_node` relative to its parent.
-fn resolve_field_code(ts_node: TsNode<'_>, tables: &GrammarTables) -> FieldCode {
-    let Some(parent) = ts_node.parent() else {
+/// Resolve the incoming grammar `FieldCode` of `target` by top-down cursor descent from `root`.
+fn resolve_field_code(root: TsNode<'_>, target: TsNode<'_>, tables: &GrammarTables) -> FieldCode {
+    if root.id() == target.id() {
         return FieldCode::NO_FIELD;
-    };
-    let mut cursor = parent.walk();
-    if cursor
-        .goto_first_child_for_byte(ts_node.start_byte())
-        .is_some()
-    {
-        loop {
-            let child = cursor.node();
-            if child.id() == ts_node.id() {
+    }
+    let mut cursor = root.walk();
+    loop {
+        match descend_to_target(&mut cursor, target) {
+            DescendStep::Descended => {}
+            DescendStep::ReachedTarget => {
                 return cursor.field_id().map_or(FieldCode::NO_FIELD, |raw_id| {
                     schemas::field_code(tables, raw_id.get())
                 });
             }
-            if child.start_byte() > ts_node.start_byte() || !cursor.goto_next_sibling() {
-                break;
-            }
+            DescendStep::Done => return FieldCode::NO_FIELD,
         }
     }
-    FieldCode::NO_FIELD
 }
 
 impl<'ast> Builder<'ast, '_> {
     /// Push a lexical scope for `node`.
     fn push_scope(&mut self, node: TsNode<'ast>) {
-        let raw_span = schemas::node_span(node, self.source_len);
+        let raw_span = schemas::node_span(node, self.root_id, self.source_len);
         let scope_span = if self.scope_spans.insert(raw_span) {
             raw_span
         } else {
@@ -221,7 +232,12 @@ impl<'ast> Builder<'ast, '_> {
         anchor: TsNode<'ast>,
         category: BindingCategory,
     ) {
-        let node_span = schemas::node_span(anchor, self.source_len);
+        let node_span = schemas::node_span(anchor, self.root_id, self.source_len);
+        let edges = if anchor.id() == self.root_id.0 {
+            SiblingEdges::Neither
+        } else {
+            SiblingEdges::Both
+        };
         self.actions.push(ScopeAction::Declare {
             name,
             category,
@@ -229,14 +245,15 @@ impl<'ast> Builder<'ast, '_> {
             node_span,
             anchor: HsNode {
                 raw: anchor,
-                field_code: resolve_field_code(anchor, self.tables),
+                field_code: resolve_field_code(self.root, anchor, self.tables),
+                edges,
             },
         });
     }
 
     /// Record a variable read occurrence at `node` when not already a declaration anchor.
     fn record_read(&mut self, node: TsNode<'ast>) {
-        let span = schemas::node_span(node, self.source_len);
+        let span = schemas::node_span(node, self.root_id, self.source_len);
         let name = schemas::node_text(node, self.source);
         let builtin = if self.prelude.contains(name) {
             BuiltinStatus::Builtin
@@ -263,7 +280,7 @@ impl<'ast> Builder<'ast, '_> {
             if kind == "variable" {
                 let name = schemas::node_text(node, self.source);
                 if !name.is_empty() {
-                    let span = schemas::node_span(node, self.source_len);
+                    let span = schemas::node_span(node, self.root_id, self.source_len);
                     let anchor = match anchor_mode {
                         PatternAnchor::SelfNode => node,
                         PatternAnchor::Enclosing(enclosing) => enclosing,
@@ -298,7 +315,7 @@ impl<'ast> Builder<'ast, '_> {
                     if let Some(name_node) = decl.child_by_field_id(name_field) {
                         let name = schemas::node_text(name_node, self.source);
                         if !name.is_empty() {
-                            let span = schemas::node_span(name_node, self.source_len);
+                            let span = schemas::node_span(name_node, self.root_id, self.source_len);
                             self.declare(name, span, decl, BindingCategory::Function);
                         }
                     }
@@ -307,7 +324,7 @@ impl<'ast> Builder<'ast, '_> {
                     if let Some(name_node) = decl.child_by_field_id(name_field) {
                         let name = schemas::node_text(name_node, self.source);
                         if !name.is_empty() {
-                            let span = schemas::node_span(name_node, self.source_len);
+                            let span = schemas::node_span(name_node, self.root_id, self.source_len);
                             self.declare(name, span, decl, BindingCategory::Variable);
                         }
                     } else if let Some(pat_node) = decl.child_by_field_id(pat_field) {
@@ -358,7 +375,7 @@ impl<'ast> Builder<'ast, '_> {
             }
             _ => {}
         }
-        let span = schemas::node_span(node, self.source_len);
+        let span = schemas::node_span(node, self.root_id, self.source_len);
         self.record_scope(node, span);
 
         match node.kind() {
@@ -550,7 +567,7 @@ impl<'ast> Builder<'ast, '_> {
             self.visit_children(binds);
             self.pop_scope();
         } else {
-            let span = schemas::node_span(node, self.source_len);
+            let span = schemas::node_span(node, self.root_id, self.source_len);
             self.record_scope(node, span);
             if let Some(rhs) = node.child_by_field_id(match_id) {
                 self.visit(rhs);

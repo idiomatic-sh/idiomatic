@@ -1,5 +1,5 @@
 match sub: subscript {
-    value: r: name | attribute where r.qualified_name in [
+    first value: r: name | attribute where r.qualified_name in [
         "typing.Dict", "typing.FrozenSet", "typing.List", "typing.Optional",
         "typing.Set", "typing.Tuple", "typing.Type", "typing.Union"
     ],
@@ -17,7 +17,7 @@ match sub: subscript {
 emit r suppress comments("FA100") from "python/ruff/noqa-directives";
 
 match sub: subscript {
-    value: r: name | attribute where r.qualified_name in [
+    first value: r: name | attribute where r.qualified_name in [
         "typing.Dict", "typing.FrozenSet", "typing.List", "typing.Optional",
         "typing.Set", "typing.Tuple", "typing.Type", "typing.Union"
     ],
@@ -35,7 +35,7 @@ match sub: subscript {
 emit r suppress comments("FA100") from "python/ruff/noqa-directives";
 
 match sub: subscript {
-    value: r: name | attribute where r.qualified_name in [
+    first value: r: name | attribute where r.qualified_name in [
         "typing.Dict", "typing.FrozenSet", "typing.List", "typing.Optional",
         "typing.Set", "typing.Tuple", "typing.Type", "typing.Union"
     ],
@@ -55,7 +55,7 @@ match sub: subscript {
 emit r suppress comments("FA100") from "python/ruff/noqa-directives";
 
 match sub: subscript {
-    value: r: name | attribute where r.qualified_name in [
+    first value: r: name | attribute where r.qualified_name in [
         "typing.Dict", "typing.FrozenSet", "typing.List", "typing.Optional",
         "typing.Set", "typing.Tuple", "typing.Type", "typing.Union"
     ],

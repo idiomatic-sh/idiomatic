@@ -1,9 +1,9 @@
 match kw1: keyword {
     arg: a1: element identifier,
-    value: v1: constant,
+    first value: v1: constant,
     before kw2: keyword {
         arg: a2: element identifier,
-        value: v2: constant
+        first value: v2: constant
     },
     parent element "call-arguments" {
         parent call { func: f: name | attribute, parent assign }

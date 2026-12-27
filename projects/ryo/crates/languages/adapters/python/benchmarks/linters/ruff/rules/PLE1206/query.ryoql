@@ -41,7 +41,7 @@ emit f suppress comments("PLE1206") from "python/ruff/noqa-directives";
 
 match c: call {
     func: f: attribute {
-        value: recv: name,
+        first value: recv: name,
         attr: ma: element identifier where ma.text in ["debug", "info", "warning", "warn", "error", "critical", "fatal", "exception"]
     },
     has element "call-arguments" {
@@ -65,8 +65,8 @@ emit f suppress comments("PLE1206") from "python/ruff/noqa-directives";
 
 match c: call {
     func: f: attribute {
-        value: attribute {
-            value: base: name,
+        first value: attribute {
+            first value: base: name,
             attr: la: element identifier where la.text in ["logger", "log"]
         },
         attr: ma: element identifier where ma.text in ["debug", "info", "warning", "warn", "error", "critical", "fatal", "exception"]
@@ -91,7 +91,7 @@ emit f suppress comments("PLE1206") from "python/ruff/noqa-directives";
 
 match c: call {
     func: f: attribute {
-        value: call { func: gf: name | attribute where gf.qualified_name = "logging.getLogger" },
+        first value: call { func: gf: name | attribute where gf.qualified_name = "logging.getLogger" },
         attr: ma: element identifier where ma.text in ["debug", "info", "warning", "warn", "error", "critical", "fatal", "exception"]
     },
     has element "call-arguments" {

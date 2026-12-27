@@ -27,34 +27,34 @@ match b: "bool-op" {
 } where p.static_name = n.static_name;
 emit keyed(b, u) suppress comments("SIM220") from "python/ruff/noqa-directives";
 
-match b: "bool-op" {
-    values: u: "unary-op",
-    contains lambda {
-        contains call {
-            func: f2: name {
-                shadowed sh: name {
-                    parent s: assign | delete
-                }
+match u: "unary-op" {
+    parent b: "bool-op" {
+        contains lambda {
+            contains call {
+                func: f2: name {
+                    shadowed sh: name {
+                        parent s: assign | delete
+                    }
+                } where f2.static_name in ["list", "tuple", "set", "dict", "frozenset"]
             }
         }
     }
-} where f2.static_name in ["list", "tuple", "set", "dict", "frozenset"]
-  and ((s.start < b.start) or (s.scope_id = 0 and b.scope_id > 0));
+} where ((s.start < b.start) or (s.scope_id = 0 and b.scope_id > 0));
 exclude keyed(b, u);
 
-match b: "bool-op" {
-    values: u: "unary-op",
-    contains lambda {
-        contains call {
-            func: f2: name {
-                declaration sh: name {
-                    parent s: assign | delete
-                }
+match u: "unary-op" {
+    parent b: "bool-op" {
+        contains lambda {
+            contains call {
+                func: f2: name {
+                    declaration sh: name {
+                        parent s: assign | delete
+                    }
+                } where f2.static_name in ["list", "tuple", "set", "dict", "frozenset"]
             }
         }
     }
-} where f2.static_name in ["list", "tuple", "set", "dict", "frozenset"]
-  and ((s.start < b.start) or (s.scope_id = 0 and b.scope_id > 0));
+} where ((s.start < b.start) or (s.scope_id = 0 and b.scope_id > 0));
 exclude keyed(b, u);
 
 match b: "bool-op" {
@@ -63,10 +63,10 @@ match b: "bool-op" {
         contains call {
             func: f2: name {
                 shadowed sh: arg
-            }
+            } where f2.static_name in ["list", "tuple", "set", "dict", "frozenset"]
         }
     }
-} where f2.static_name in ["list", "tuple", "set", "dict", "frozenset"];
+};
 exclude keyed(b, u);
 
 match b: "bool-op" {
@@ -77,21 +77,58 @@ match b: "bool-op" {
                 declaration sh: arg {
                     ancestor outside(lambda) "function-def" | "async-function-def"
                 }
-            }
+            } where f2.static_name in ["list", "tuple", "set", "dict", "frozenset"]
         }
     }
-} where f2.static_name in ["list", "tuple", "set", "dict", "frozenset"];
+};
 exclude keyed(b, u);
 
-match cls: "class-def" {
-    body: s: assign { targets: sh: name },
-    body: st: except "function-def" | "async-function-def" | "class-def" {
-        contains outside("function-def" | "async-function-def" | "class-def") b: "bool-op" {
-            values: u: "unary-op",
-            contains lambda { contains call { func: f2: name } }
-        }
+match st: except "function-def" | "async-function-def" | "class-def" {
+    parent "class-def",
+    after assign { targets: sh: name where sh.static_name = "list" },
+    contains outside("function-def" | "async-function-def" | "class-def") b: "bool-op" {
+        values: u: "unary-op",
+        contains lambda { contains call { func: f2: name where f2.static_name = "list" } }
     }
-} where sh.static_name in ["list", "tuple", "set", "dict", "frozenset"]
-  and f2.static_name = sh.static_name
-  and s.start < b.start;
+};
+exclude keyed(b, u);
+
+match st: except "function-def" | "async-function-def" | "class-def" {
+    parent "class-def",
+    after assign { targets: sh: name where sh.static_name = "tuple" },
+    contains outside("function-def" | "async-function-def" | "class-def") b: "bool-op" {
+        values: u: "unary-op",
+        contains lambda { contains call { func: f2: name where f2.static_name = "tuple" } }
+    }
+};
+exclude keyed(b, u);
+
+match st: except "function-def" | "async-function-def" | "class-def" {
+    parent "class-def",
+    after assign { targets: sh: name where sh.static_name = "set" },
+    contains outside("function-def" | "async-function-def" | "class-def") b: "bool-op" {
+        values: u: "unary-op",
+        contains lambda { contains call { func: f2: name where f2.static_name = "set" } }
+    }
+};
+exclude keyed(b, u);
+
+match st: except "function-def" | "async-function-def" | "class-def" {
+    parent "class-def",
+    after assign { targets: sh: name where sh.static_name = "dict" },
+    contains outside("function-def" | "async-function-def" | "class-def") b: "bool-op" {
+        values: u: "unary-op",
+        contains lambda { contains call { func: f2: name where f2.static_name = "dict" } }
+    }
+};
+exclude keyed(b, u);
+
+match st: except "function-def" | "async-function-def" | "class-def" {
+    parent "class-def",
+    after assign { targets: sh: name where sh.static_name = "frozenset" },
+    contains outside("function-def" | "async-function-def" | "class-def") b: "bool-op" {
+        values: u: "unary-op",
+        contains lambda { contains call { func: f2: name where f2.static_name = "frozenset" } }
+    }
+};
 exclude keyed(b, u);

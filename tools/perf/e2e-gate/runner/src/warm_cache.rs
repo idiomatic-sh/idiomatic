@@ -4,9 +4,9 @@ use ryo_relations::description::types::ProviderCapabilities;
 use sha2::{Digest as _, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
-use std::fs::{self, OpenOptions};
+use std::fs::{self, File, OpenOptions};
 use std::hash::{Hash as _, Hasher};
-use std::io::{self, Read as _, Write as _};
+use std::io::{self, BufReader, BufWriter, Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -17,9 +17,11 @@ const TAG_HITS: u8 = 1;
 const CHECKSUM_BYTES: usize = 32;
 const HIT_BYTES: usize = 12;
 const MAX_FILE_BYTES: usize = 1024 * 1024 * 1024;
-const MAX_ENTRIES: usize = 262_144;
+pub(crate) const MAX_ENTRIES: usize = 262_144;
 const MAX_HITS_PER_FILE: usize = 4_194_304;
 const MAX_PATH_BYTES: usize = 65_536;
+const STREAM_BUFFER_BYTES: usize = 64 * 1024;
+const HIT_CHUNK_COUNT: usize = 512;
 
 static TMP_FILE_SEQ: AtomicU64 = AtomicU64::new(0);
 static BINARY_DIGEST: OnceLock<Result<[u8; 32], WarmCacheError>> = OnceLock::new();
@@ -174,60 +176,153 @@ fn hex_digest(bytes: &[u8; 32]) -> String {
     out
 }
 
-struct ByteReader<'a> {
-    bytes: &'a [u8],
+struct HashingReader<R> {
+    inner: R,
+    hasher: Sha256,
+    total_read: usize,
+    max_file_bytes: usize,
 }
 
-impl<'a> ByteReader<'a> {
-    const fn new(bytes: &'a [u8]) -> Self {
-        Self { bytes }
+impl<R: Read> HashingReader<R> {
+    fn new(inner: R, max_file_bytes: usize) -> Self {
+        Self {
+            inner,
+            hasher: Sha256::new(),
+            total_read: 0,
+            max_file_bytes,
+        }
     }
 
-    fn take(&mut self, len: usize) -> Result<&'a [u8], WarmCacheError> {
-        let Some((head, tail)) = self.bytes.split_at_checked(len) else {
-            return Err(WarmCacheError::Corrupt);
+    fn read_body_exact(&mut self, buf: &mut [u8]) -> Result<(), WarmCacheError> {
+        let Some(next) = self.total_read.checked_add(buf.len()) else {
+            return Err(WarmCacheError::LimitExceeded);
         };
-        self.bytes = tail;
-        Ok(head)
+        if next > self.max_file_bytes {
+            return Err(WarmCacheError::LimitExceeded);
+        }
+        match self.inner.read_exact(buf) {
+            Ok(()) => {
+                self.total_read = next;
+                self.hasher.update(buf);
+                Ok(())
+            }
+            Err(err) if err.kind() == io::ErrorKind::UnexpectedEof => Err(WarmCacheError::Corrupt),
+            Err(_) => Err(WarmCacheError::ReadIo),
+        }
     }
 
-    fn take_array<const N: usize>(&mut self) -> Result<[u8; N], WarmCacheError> {
-        let raw = self.take(N)?;
+    fn read_array<const N: usize>(&mut self) -> Result<[u8; N], WarmCacheError> {
         let mut arr = [0_u8; N];
-        arr.copy_from_slice(raw);
+        self.read_body_exact(&mut arr)?;
         Ok(arr)
     }
 
-    fn take_u8(&mut self) -> Result<u8, WarmCacheError> {
-        let [val] = self.take_array::<1>()?;
+    fn read_u8(&mut self) -> Result<u8, WarmCacheError> {
+        let [val] = self.read_array::<1>()?;
         Ok(val)
     }
 
-    fn take_bool(&mut self) -> Result<bool, WarmCacheError> {
-        match self.take_u8()? {
+    fn read_bool(&mut self) -> Result<bool, WarmCacheError> {
+        match self.read_u8()? {
             0 => Ok(false),
             1 => Ok(true),
             _ => Err(WarmCacheError::Corrupt),
         }
     }
 
-    fn take_u32(&mut self) -> Result<u32, WarmCacheError> {
-        Ok(u32::from_le_bytes(self.take_array::<4>()?))
+    fn read_u32(&mut self) -> Result<u32, WarmCacheError> {
+        Ok(u32::from_le_bytes(self.read_array::<4>()?))
     }
 
-    fn take_u64(&mut self) -> Result<u64, WarmCacheError> {
-        Ok(u64::from_le_bytes(self.take_array::<8>()?))
+    fn read_u64(&mut self) -> Result<u64, WarmCacheError> {
+        Ok(u64::from_le_bytes(self.read_array::<8>()?))
     }
 
-    fn take_str(&mut self) -> Result<&'a str, WarmCacheError> {
-        let Ok(slen) = usize::try_from(self.take_u32()?) else {
+    fn read_str(&mut self, scratch: &mut Vec<u8>) -> Result<Box<str>, WarmCacheError> {
+        let Ok(slen) = usize::try_from(self.read_u32()?) else {
             return Err(WarmCacheError::LimitExceeded);
         };
         if slen > MAX_PATH_BYTES {
             return Err(WarmCacheError::LimitExceeded);
         }
-        let raw = self.take(slen)?;
-        std::str::from_utf8(raw).map_err(|_| WarmCacheError::Corrupt)
+        scratch.resize(slen, 0);
+        self.read_body_exact(scratch)?;
+        let text = std::str::from_utf8(scratch).map_err(|_| WarmCacheError::Corrupt)?;
+        Ok(Box::from(text))
+    }
+
+    fn verify_trailing_checksum(mut self) -> Result<(), WarmCacheError> {
+        let Some(next) = self.total_read.checked_add(CHECKSUM_BYTES) else {
+            return Err(WarmCacheError::LimitExceeded);
+        };
+        if next > self.max_file_bytes {
+            return Err(WarmCacheError::LimitExceeded);
+        }
+        let mut stored = [0_u8; CHECKSUM_BYTES];
+        match self.inner.read_exact(&mut stored) {
+            Ok(()) => self.total_read = next,
+            Err(err) if err.kind() == io::ErrorKind::UnexpectedEof => {
+                return Err(WarmCacheError::Corrupt);
+            }
+            Err(_) => return Err(WarmCacheError::ReadIo),
+        }
+        let mut extra = [0_u8; 1];
+        match self.inner.read(&mut extra) {
+            Ok(0) => {}
+            Ok(_) => {
+                return Err(if self.total_read >= self.max_file_bytes {
+                    WarmCacheError::LimitExceeded
+                } else {
+                    WarmCacheError::Corrupt
+                });
+            }
+            Err(_) => return Err(WarmCacheError::ReadIo),
+        }
+        let computed: [u8; 32] = self.hasher.finalize().into();
+        if stored != computed {
+            return Err(WarmCacheError::Corrupt);
+        }
+        Ok(())
+    }
+}
+
+struct HashingWriter<W> {
+    inner: W,
+    hasher: Sha256,
+    written: usize,
+    max_body_bytes: usize,
+}
+
+impl<W: Write> HashingWriter<W> {
+    fn new(inner: W, max_body_bytes: usize) -> Self {
+        Self {
+            inner,
+            hasher: Sha256::new(),
+            written: 0,
+            max_body_bytes,
+        }
+    }
+
+    fn write_all(&mut self, bytes: &[u8]) -> Result<(), WarmCacheError> {
+        let Some(next) = self.written.checked_add(bytes.len()) else {
+            return Err(WarmCacheError::EncodingOverflow);
+        };
+        if next > self.max_body_bytes {
+            return Err(WarmCacheError::LimitExceeded);
+        }
+        self.written = next;
+        self.hasher.update(bytes);
+        self.inner
+            .write_all(bytes)
+            .map_err(|_| WarmCacheError::WriteIo)
+    }
+
+    fn finish(mut self) -> Result<(), WarmCacheError> {
+        let checksum: [u8; 32] = self.hasher.finalize().into();
+        self.inner
+            .write_all(&checksum)
+            .map_err(|_| WarmCacheError::WriteIo)?;
+        self.inner.flush().map_err(|_| WarmCacheError::WriteIo)
     }
 }
 
@@ -250,33 +345,25 @@ fn validate_hit(
     Ok(())
 }
 
-fn decode(
-    raw: &[u8],
+fn decode_from_reader<R: Read>(
+    source: R,
+    known_file_len: Option<usize>,
     expected_fp: [u8; 32],
     active_rule_count: usize,
 ) -> Result<BTreeMap<CacheKey, CachedFile>, WarmCacheError> {
-    if raw.len() > MAX_FILE_BYTES {
+    if let Some(len) = known_file_len
+        && len > MAX_FILE_BYTES
+    {
         return Err(WarmCacheError::LimitExceeded);
     }
-    let Some(body_len) = raw.len().checked_sub(CHECKSUM_BYTES) else {
-        return Err(WarmCacheError::Corrupt);
-    };
-    let Some((body, stored_checksum)) = raw.split_at_checked(body_len) else {
-        return Err(WarmCacheError::Corrupt);
-    };
-    let computed: [u8; 32] = Sha256::digest(body).into();
-    if stored_checksum != computed {
+    let mut reader = HashingReader::new(source, MAX_FILE_BYTES);
+    if &reader.read_array::<8>()? != MAGIC {
         return Err(WarmCacheError::Corrupt);
     }
-
-    let mut reader = ByteReader::new(body);
-    if reader.take(MAGIC.len())? != MAGIC {
+    if reader.read_array::<32>()? != expected_fp {
         return Err(WarmCacheError::Corrupt);
     }
-    if reader.take_array::<32>()? != expected_fp {
-        return Err(WarmCacheError::Corrupt);
-    }
-    let count_u64 = reader.take_u64()?;
+    let count_u64 = reader.read_u64()?;
     let Ok(count) = usize::try_from(count_u64) else {
         return Err(WarmCacheError::LimitExceeded);
     };
@@ -285,58 +372,82 @@ fn decode(
     }
 
     let mut entries = BTreeMap::new();
+    let mut str_scratch = Vec::with_capacity(256);
+    let mut hit_chunk = [0_u8; HIT_BYTES * HIT_CHUNK_COUNT];
     for _ in 0..count {
-        let path = reader.take_str()?;
-        let len = reader.take_u64()?;
-        let sha256 = reader.take_array::<32>()?;
-        let executable = reader.take_bool()?;
-        let readable = reader.take_bool()?;
-        let module = reader.take_str()?;
-        let tag = reader.take_u8()?;
+        let path = reader.read_str(&mut str_scratch)?;
+        let len = reader.read_u64()?;
+        let sha256 = reader.read_array::<32>()?;
+        let executable = reader.read_bool()?;
+        let readable = reader.read_bool()?;
+        let module = reader.read_str(&mut str_scratch)?;
+        let tag = reader.read_u8()?;
         let val = match tag {
             TAG_REJECTED => CachedFile::Rejected,
             TAG_HITS => {
-                let Ok(hcount) = usize::try_from(reader.take_u32()?) else {
+                let Ok(hcount) = usize::try_from(reader.read_u32()?) else {
                     return Err(WarmCacheError::LimitExceeded);
                 };
                 if hcount > MAX_HITS_PER_FILE {
                     return Err(WarmCacheError::LimitExceeded);
                 }
-                let mut hits = Vec::with_capacity(hcount.min(4096));
-                for _ in 0..hcount {
-                    let rule = reader.take_u32()?;
-                    let start = reader.take_u32()?;
-                    let end = reader.take_u32()?;
-                    validate_hit(rule, start, end, len, active_rule_count)?;
-                    hits.push((rule, start, end));
+                let cap = match known_file_len {
+                    Some(total) => {
+                        let rem = total
+                            .saturating_sub(reader.total_read)
+                            .saturating_sub(CHECKSUM_BYTES);
+                        hcount.min(rem / HIT_BYTES)
+                    }
+                    None => hcount.min(4096),
+                };
+                let mut hits = Vec::with_capacity(cap);
+                let mut remaining = hcount;
+                while remaining > 0 {
+                    let batch = remaining.min(HIT_CHUNK_COUNT);
+                    let slice = &mut hit_chunk[..batch * HIT_BYTES];
+                    reader.read_body_exact(slice)?;
+                    for raw_hit in slice.as_chunks::<HIT_BYTES>().0 {
+                        let rule =
+                            u32::from_le_bytes([raw_hit[0], raw_hit[1], raw_hit[2], raw_hit[3]]);
+                        let start =
+                            u32::from_le_bytes([raw_hit[4], raw_hit[5], raw_hit[6], raw_hit[7]]);
+                        let end =
+                            u32::from_le_bytes([raw_hit[8], raw_hit[9], raw_hit[10], raw_hit[11]]);
+                        validate_hit(rule, start, end, len, active_rule_count)?;
+                        hits.push((rule, start, end));
+                    }
+                    remaining -= batch;
                 }
                 CachedFile::Hits(hits)
             }
             _ => return Err(WarmCacheError::Corrupt),
         };
         let key = CacheKey {
-            path: Box::from(path),
+            path,
             len,
             sha256,
             executable,
             readable,
-            module: Box::from(module),
+            module,
         };
         if entries.insert(key, val).is_some() {
             return Err(WarmCacheError::DuplicateKey);
         }
     }
-    if !reader.bytes.is_empty() {
-        return Err(WarmCacheError::Corrupt);
-    }
+    reader.verify_trailing_checksum()?;
     Ok(entries)
 }
 
-fn encode(
-    entries: &BTreeMap<CacheKey, CachedFile>,
-    fingerprint: [u8; 32],
+#[cfg(test)]
+fn decode(
+    raw: &[u8],
+    expected_fp: [u8; 32],
     active_rule_count: usize,
-) -> Result<Vec<u8>, WarmCacheError> {
+) -> Result<BTreeMap<CacheKey, CachedFile>, WarmCacheError> {
+    decode_from_reader(raw, Some(raw.len()), expected_fp, active_rule_count)
+}
+
+fn validate_encoded_bounds(entries: &BTreeMap<CacheKey, CachedFile>) -> Result<(), WarmCacheError> {
     if entries.len() > MAX_ENTRIES {
         return Err(WarmCacheError::LimitExceeded);
     }
@@ -372,66 +483,102 @@ fn encode(
     if exact > MAX_FILE_BYTES {
         return Err(WarmCacheError::LimitExceeded);
     }
+    Ok(())
+}
 
-    let mut out = Vec::with_capacity(exact);
-    out.extend_from_slice(MAGIC);
-    out.extend_from_slice(&fingerprint);
+fn encode_to_writer<W: Write>(
+    entries: &BTreeMap<CacheKey, CachedFile>,
+    fingerprint: [u8; 32],
+    active_rule_count: usize,
+    sink: W,
+) -> Result<(), WarmCacheError> {
+    validate_encoded_bounds(entries)?;
+    let mut out = HashingWriter::new(sink, MAX_FILE_BYTES.saturating_sub(CHECKSUM_BYTES));
+    out.write_all(MAGIC)?;
+    out.write_all(&fingerprint)?;
     let count = u64::try_from(entries.len()).map_err(|_| WarmCacheError::EncodingOverflow)?;
-    out.extend_from_slice(&count.to_le_bytes());
+    out.write_all(&count.to_le_bytes())?;
+    let mut hit_chunk = [0_u8; HIT_BYTES * HIT_CHUNK_COUNT];
     for (key, val) in entries {
         let plen = u32::try_from(key.path.len()).map_err(|_| WarmCacheError::EncodingOverflow)?;
-        out.extend_from_slice(&plen.to_le_bytes());
-        out.extend_from_slice(key.path.as_bytes());
-        out.extend_from_slice(&key.len.to_le_bytes());
-        out.extend_from_slice(&key.sha256);
-        out.push(u8::from(key.executable));
-        out.push(u8::from(key.readable));
+        out.write_all(&plen.to_le_bytes())?;
+        out.write_all(key.path.as_bytes())?;
+        out.write_all(&key.len.to_le_bytes())?;
+        out.write_all(&key.sha256)?;
+        out.write_all(&[u8::from(key.executable), u8::from(key.readable)])?;
         let mlen = u32::try_from(key.module.len()).map_err(|_| WarmCacheError::EncodingOverflow)?;
-        out.extend_from_slice(&mlen.to_le_bytes());
-        out.extend_from_slice(key.module.as_bytes());
+        out.write_all(&mlen.to_le_bytes())?;
+        out.write_all(key.module.as_bytes())?;
         match val {
-            CachedFile::Rejected => out.push(TAG_REJECTED),
+            CachedFile::Rejected => out.write_all(&[TAG_REJECTED])?,
             CachedFile::Hits(hits) => {
-                out.push(TAG_HITS);
+                out.write_all(&[TAG_HITS])?;
                 let hcount =
                     u32::try_from(hits.len()).map_err(|_| WarmCacheError::EncodingOverflow)?;
-                out.extend_from_slice(&hcount.to_le_bytes());
-                for &(rule, start, end) in hits {
-                    validate_hit(rule, start, end, key.len, active_rule_count)?;
-                    out.extend_from_slice(&rule.to_le_bytes());
-                    out.extend_from_slice(&start.to_le_bytes());
-                    out.extend_from_slice(&end.to_le_bytes());
+                out.write_all(&hcount.to_le_bytes())?;
+                for chunk in hits.chunks(HIT_CHUNK_COUNT) {
+                    let mut pos = 0;
+                    for &(rule, start, end) in chunk {
+                        validate_hit(rule, start, end, key.len, active_rule_count)?;
+                        hit_chunk[pos..pos + 4].copy_from_slice(&rule.to_le_bytes());
+                        hit_chunk[pos + 4..pos + 8].copy_from_slice(&start.to_le_bytes());
+                        hit_chunk[pos + 8..pos + 12].copy_from_slice(&end.to_le_bytes());
+                        pos += HIT_BYTES;
+                    }
+                    out.write_all(&hit_chunk[..pos])?;
                 }
             }
         }
     }
-    let checksum: [u8; 32] = Sha256::digest(&out).into();
-    out.extend_from_slice(&checksum);
+    out.finish()
+}
+
+#[cfg(test)]
+fn encode(
+    entries: &BTreeMap<CacheKey, CachedFile>,
+    fingerprint: [u8; 32],
+    active_rule_count: usize,
+) -> Result<Vec<u8>, WarmCacheError> {
+    let mut out = Vec::new();
+    encode_to_writer(entries, fingerprint, active_rule_count, &mut out)?;
     Ok(out)
 }
 
-fn read_bounded(file: &Path) -> Result<Option<Vec<u8>>, WarmCacheError> {
-    let handle = match fs::File::open(file) {
+fn load_streaming(
+    file: &Path,
+    fingerprint: [u8; 32],
+    active_rule_count: usize,
+) -> Result<BTreeMap<CacheKey, CachedFile>, WarmCacheError> {
+    let handle = match File::open(file) {
         Ok(handle) => handle,
-        Err(err) if err.kind() == io::ErrorKind::NotFound => return Ok(None),
+        Err(err) if err.kind() == io::ErrorKind::NotFound => return Ok(BTreeMap::new()),
         Err(_) => return Err(WarmCacheError::ReadIo),
     };
-    let take_limit = u64::try_from(MAX_FILE_BYTES)
-        .ok()
-        .and_then(|limit| limit.checked_add(1))
-        .ok_or(WarmCacheError::LimitExceeded)?;
-    let mut raw = Vec::new();
-    let mut bounded = handle.take(take_limit);
-    if bounded.read_to_end(&mut raw).is_err() {
-        return Err(WarmCacheError::ReadIo);
-    }
-    if raw.len() > MAX_FILE_BYTES {
-        return Err(WarmCacheError::LimitExceeded);
-    }
-    Ok(Some(raw))
+    let known_len = match handle.metadata() {
+        Ok(meta) => {
+            let len_u64 = meta.len();
+            let Ok(len) = usize::try_from(len_u64) else {
+                return Err(WarmCacheError::LimitExceeded);
+            };
+            if len > MAX_FILE_BYTES {
+                return Err(WarmCacheError::LimitExceeded);
+            }
+            Some(len)
+        }
+        Err(_) => None,
+    };
+    let reader = BufReader::with_capacity(STREAM_BUFFER_BYTES, handle);
+    decode_from_reader(reader, known_len, fingerprint, active_rule_count)
 }
 
-fn write_atomic(dir: &Path, file: &Path, bytes: &[u8]) -> Result<(), WarmCacheError> {
+fn write_atomic_stream(
+    dir: &Path,
+    file: &Path,
+    entries: &BTreeMap<CacheKey, CachedFile>,
+    fingerprint: [u8; 32],
+    active_rule_count: usize,
+) -> Result<(), WarmCacheError> {
+    validate_encoded_bounds(entries)?;
     if fs::create_dir_all(dir).is_err() {
         return Err(WarmCacheError::WriteIo);
     }
@@ -442,15 +589,14 @@ fn write_atomic(dir: &Path, file: &Path, bytes: &[u8]) -> Result<(), WarmCacheEr
         .and_then(|name| name.to_str())
         .unwrap_or("cache");
     let tmp = dir.join(format!(".{file_name}.{pid}.{seq}.tmp"));
-    let Ok(mut handle) = OpenOptions::new().write(true).create_new(true).open(&tmp) else {
+    let Ok(handle) = OpenOptions::new().write(true).create_new(true).open(&tmp) else {
         return Err(WarmCacheError::WriteIo);
     };
-    if handle.write_all(bytes).is_err() || handle.flush().is_err() {
-        drop(handle);
+    let writer = BufWriter::with_capacity(STREAM_BUFFER_BYTES, handle);
+    if let Err(err) = encode_to_writer(entries, fingerprint, active_rule_count, writer) {
         drop(fs::remove_file(&tmp));
-        return Err(WarmCacheError::WriteIo);
+        return Err(err);
     }
-    drop(handle);
     if fs::rename(&tmp, file).is_err() {
         drop(fs::remove_file(&tmp));
         return Err(WarmCacheError::WriteIo);
@@ -474,10 +620,7 @@ impl WarmCache {
             });
         };
         let file_path = dir.join(format!("{}.ryocache", hex_digest(&fingerprint)));
-        let entries = match read_bounded(&file_path)? {
-            None => BTreeMap::new(),
-            Some(raw) => decode(&raw, fingerprint, active_rule_count)?,
-        };
+        let entries = load_streaming(&file_path, fingerprint, active_rule_count)?;
         Ok(Self {
             entries,
             file_path: Some(file_path),
@@ -493,8 +636,18 @@ impl WarmCache {
     }
 
     #[inline]
+    pub(crate) fn len(&self) -> usize {
+        self.entries.len()
+    }
+
+    #[inline]
     pub(crate) fn get(&self, key: &CacheKey) -> Option<&CachedFile> {
         self.entries.get(key)
+    }
+
+    #[inline]
+    pub(crate) fn take(&mut self, key: &CacheKey) -> Option<CachedFile> {
+        self.entries.remove(key)
     }
 
     pub(crate) fn extend(&mut self, updates: Vec<(CacheKey, CachedFile)>) {
@@ -536,8 +689,13 @@ impl WarmCache {
         let Some(dir) = file.parent() else {
             return Err(WarmCacheError::WriteIo);
         };
-        let bytes = encode(&self.entries, self.fingerprint, self.active_rule_count)?;
-        write_atomic(dir, file, &bytes)
+        write_atomic_stream(
+            dir,
+            file,
+            &self.entries,
+            self.fingerprint,
+            self.active_rule_count,
+        )
     }
 }
 
@@ -701,5 +859,66 @@ mod tests {
         assert_ne!(fp, fp_py312);
         assert_ne!(fp, fp_other_caps);
         assert_ne!(fp, fp_other_bin);
+    }
+
+    #[test]
+    fn streaming_flush_and_load_preserve_ryoe0003_format_and_reject_tampering() {
+        let fp = sample_fp();
+        let temp = tempfile::tempdir().expect("tempdir");
+        let path = temp.path().join(format!("{}.ryocache", hex_digest(&fp)));
+
+        // Build > HIT_CHUNK_COUNT hits (1,200 hits) plus a rejected file to span multiple chunks.
+        let big_src = vec![b'a'; 20_000];
+        let key_hits = file_key("big.py", &big_src, false, true, "pkg.big");
+        let key_rej = file_key("bad.py", b"def (:", true, true, "pkg.bad");
+        let many_hits: Vec<(u32, u32, u32)> = (0_u32..1_200_u32)
+            .map(|i| (0, i * 10, i * 10 + 5))
+            .collect();
+
+        let mut cache = WarmCache::try_load(Some(temp.path()), fp, 1).expect("cold load");
+        cache.extend(vec![
+            (key_hits.clone(), CachedFile::Hits(many_hits.clone())),
+            (key_rej.clone(), CachedFile::Rejected),
+        ]);
+        cache.try_flush().expect("streaming flush");
+
+        let on_disk = fs::read(&path).expect("read on disk");
+        let mut expected_map = BTreeMap::new();
+        expected_map.insert(key_hits.clone(), CachedFile::Hits(many_hits.clone()));
+        expected_map.insert(key_rej.clone(), CachedFile::Rejected);
+        let expected_bytes = encode(&expected_map, fp, 1).expect("encode");
+        assert_eq!(on_disk, expected_bytes);
+
+        let mut reloaded = WarmCache::try_load(Some(temp.path()), fp, 1).expect("streaming load");
+        assert_eq!(reloaded.len(), 2);
+        assert_eq!(reloaded.take(&key_hits), Some(CachedFile::Hits(many_hits)));
+        assert_eq!(reloaded.take(&key_rej), Some(CachedFile::Rejected));
+        assert_eq!(reloaded.len(), 0);
+
+        // Flip 1 bit in trailing checksum -> Corrupt.
+        let mut bad_ck = on_disk.clone();
+        let last = bad_ck.len() - 1;
+        bad_ck[last] ^= 0x01;
+        fs::write(&path, &bad_ck).expect("write bad checksum");
+        assert_eq!(
+            WarmCache::try_load(Some(temp.path()), fp, 1).err(),
+            Some(WarmCacheError::Corrupt)
+        );
+
+        // Append 1 trailing byte past valid checksum -> Corrupt.
+        let mut trailing = on_disk.clone();
+        trailing.push(0);
+        fs::write(&path, &trailing).expect("write trailing");
+        assert_eq!(
+            WarmCache::try_load(Some(temp.path()), fp, 1).err(),
+            Some(WarmCacheError::Corrupt)
+        );
+
+        // Truncate 1 byte from checksum -> Corrupt.
+        fs::write(&path, &on_disk[..on_disk.len() - 1]).expect("write truncated");
+        assert_eq!(
+            WarmCache::try_load(Some(temp.path()), fp, 1).err(),
+            Some(WarmCacheError::Corrupt)
+        );
     }
 }

@@ -3,56 +3,55 @@ pattern main-file = "source-file" {
 };
 pattern unexported-nested = ti: "type-identifier" {
     not exists ancestor "function-type" | "struct-type" | "interface-type" | "type-arguments" | "qualified-type"
-};
+} where ti.static_name matches "^[a-z]" and ti.binding_state != "builtin";
 pattern wrapped-type = "pointer-type" | "slice-type" | "array-type" | "map-type" | "channel-type" | "parenthesized-type";
 pattern unexported-recv = "parameter-list" {
-    has "parameter-declaration" { contains rt: "type-identifier" { not exists ancestor "type-arguments" } }
+    has "parameter-declaration" { contains rt: "type-identifier" { not exists ancestor "type-arguments" } where rt.static_name matches "^[a-z]" }
 };
+pattern exported-fn-name = fn: "identifier" | "field-identifier" where fn.static_name matches "^[A-Z]";
 
 match "function-declaration" | "method-declaration" {
-    name: fn: "identifier" | "field-identifier",
+    first name: @exported-fn-name,
     result: ti: "type-identifier",
     not exists ancestor @main-file
-} where fn.static_name matches "^[A-Z]" and fn.file not glob ["*_test.go", "**/*_test.go"]
+} where fn.file not glob ["*_test.go", "**/*_test.go"]
   and ti.static_name matches "^[a-z]" and ti.binding_state != "builtin";
 emit ti suppress comments("unexported-return") from "go/revive/revive-directives";
 
 match "function-declaration" | "method-declaration" {
-    name: fn: "identifier" | "field-identifier",
+    first name: @exported-fn-name,
     result: ret: @wrapped-type { contains @unexported-nested },
     not exists ancestor @main-file
-} where fn.static_name matches "^[A-Z]" and fn.file not glob ["*_test.go", "**/*_test.go"]
-  and ti.static_name matches "^[a-z]" and ti.binding_state != "builtin";
+} where fn.file not glob ["*_test.go", "**/*_test.go"];
 emit ret suppress comments("unexported-return") from "go/revive/revive-directives";
 
 match "function-declaration" | "method-declaration" {
-    name: fn: "identifier" | "field-identifier",
-    result: "parameter-list" { has "parameter-declaration" { type: ti: "type-identifier" } },
+    first name: @exported-fn-name,
+    result: "parameter-list" { has "parameter-declaration" { first type: ti: "type-identifier" } },
     not exists ancestor @main-file
-} where fn.static_name matches "^[A-Z]" and fn.file not glob ["*_test.go", "**/*_test.go"]
+} where fn.file not glob ["*_test.go", "**/*_test.go"]
   and ti.static_name matches "^[a-z]" and ti.binding_state != "builtin";
 emit ti suppress comments("unexported-return") from "go/revive/revive-directives";
 
 match "function-declaration" | "method-declaration" {
-    name: fn: "identifier" | "field-identifier",
-    result: "parameter-list" { has "parameter-declaration" { type: ret: @wrapped-type { contains @unexported-nested } } },
+    first name: @exported-fn-name,
+    result: "parameter-list" { has "parameter-declaration" { first type: ret: @wrapped-type { contains @unexported-nested } } },
     not exists ancestor @main-file
-} where fn.static_name matches "^[A-Z]" and fn.file not glob ["*_test.go", "**/*_test.go"]
-  and ti.static_name matches "^[a-z]" and ti.binding_state != "builtin";
+} where fn.file not glob ["*_test.go", "**/*_test.go"];
 emit ret suppress comments("unexported-return") from "go/revive/revive-directives";
 
-match "method-declaration" { receiver: @unexported-recv, result: ret: _ } where rt.static_name matches "^[a-z]";
+match "method-declaration" { receiver: @unexported-recv, result: ret: _ };
 exclude ret;
 
 match "parameter-declaration" {
-    type: ret: _,
+    first type: ret: _,
     parent pl: "parameter-list" {
         parent "method-declaration" {
             receiver: @unexported-recv,
             result: pl_res: "parameter-list"
         }
     }
-} where pl.start = pl_res.start and rt.static_name matches "^[a-z]";
+} where pl.start = pl_res.start;
 exclude ret;
 
 match "function-declaration" {

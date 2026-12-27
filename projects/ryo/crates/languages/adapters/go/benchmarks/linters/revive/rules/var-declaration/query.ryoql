@@ -13,8 +13,8 @@ match "var-spec" {
 emit z suppress comments("var-declaration") from "go/revive/revive-directives";
 
 match "var-spec" {
-    type: t: "type-identifier",
-    value: @single-val { has v: "int-literal" | "float-literal" | "rune-literal" | "true" }
+    first type: t: "type-identifier",
+    value: @single-val { first has v: "int-literal" | "float-literal" | "rune-literal" | "true" }
 } where (
     (t.static_name = "int" and v.numeric_float = 0 and v.text != "0")
     or (t.static_name = "float64" and v.numeric_float = 1 and v.text != "0.0")
@@ -24,15 +24,15 @@ match "var-spec" {
 emit t suppress comments("var-declaration") from "go/revive/revive-directives";
 
 match "var-spec" {
-    type: t: "type-identifier",
-    value: @single-val { has v: "interpreted-string-literal" | "raw-string-literal" }
+    first type: t: "type-identifier",
+    value: @single-val { first has v: "interpreted-string-literal" | "raw-string-literal" }
 } where t.static_name = "string" and v.string_decoded != "";
 emit t suppress comments("var-declaration") from "go/revive/revive-directives";
 
 match "var-spec" {
-    type: t: "type-identifier",
+    first type: t: "type-identifier",
     value: @single-val {
-        has "call-expression" {
+        first has "call-expression" {
             function: "identifier" {
                 declaration "function-declaration" { result: r: "type-identifier" }
             }
@@ -42,7 +42,7 @@ match "var-spec" {
 emit t suppress comments("var-declaration") from "go/revive/revive-directives";
 
 match "var-spec" {
-    type: t: "type-identifier",
-    value: @single-val { has "composite-literal" { type: ct: "type-identifier" } }
+    first type: t: "type-identifier",
+    value: @single-val { first has "composite-literal" { first type: ct: "type-identifier" } }
 } where t.static_name = ct.static_name;
 emit t suppress comments("var-declaration") from "go/revive/revive-directives";

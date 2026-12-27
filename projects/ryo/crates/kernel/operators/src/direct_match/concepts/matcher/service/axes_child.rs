@@ -107,7 +107,7 @@ where
     {
         let src = local::slice_of(run.step.source, facts.span)?;
         for group in &branch.source_one_of {
-            if !group.iter().any(|item| item.as_ref() == src.0) {
+            if local::word_list_matches(group, src.0) == Flag::Lowered {
                 return Ok(Flag::Lowered);
             }
         }

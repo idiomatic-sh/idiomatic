@@ -10,6 +10,7 @@ use core::num::NonZeroUsize;
 use rustc_hash::FxHashMap;
 use ryo_language::walk::concepts::lexical_scope::schema::BuiltinStatus;
 use ryo_language::walk::concepts::syntax_stream::schema::BindingAccess;
+use ryo_language::walk::concepts::syntax_tree::schema::SiblingEdges;
 use ryo_language::{FieldCode, Flag};
 use std::borrow::Cow;
 use tree_sitter::{Node as TsNode, TreeCursor};
@@ -187,7 +188,7 @@ pub(in super::super) fn push_ancestors_and_field<'tree>(
     cursor: &mut TreeCursor<'tree>,
     ancestors: &mut Vec<GoNode<'tree>>,
 ) -> FieldCode {
-    let comment_id = tables.comment_kind_id.0;
+    let root_id = root.id();
     let target_id = target.id();
     let target_start = target.start_byte();
     let target_end = target.end_byte();
@@ -199,8 +200,20 @@ pub(in super::super) fn push_ancestors_and_field<'tree>(
             if curr.id() == target_id {
                 return field;
             }
-            if curr.is_named() && curr.kind_id() != comment_id {
-                ancestors.push(GoNode { inner: curr, field });
+            if matches!(
+                tables.node_by_id.get(usize::from(curr.kind_id())),
+                Some(&MappedNode::Known(_))
+            ) {
+                let edges = if curr.id() == root_id {
+                    SiblingEdges::Neither
+                } else {
+                    SiblingEdges::Both
+                };
+                ancestors.push(GoNode {
+                    inner: curr,
+                    field,
+                    edges,
+                });
             }
             if cursor.goto_first_child_for_byte(target_start).is_none() {
                 return FieldCode::NO_FIELD;
@@ -215,31 +228,37 @@ pub(in super::super) fn push_ancestors_and_field<'tree>(
     }
 }
 
-/// Resolve the incoming grammar `FieldCode` of `ts_node` relative to its parent lazily.
+/// Resolve the incoming grammar `FieldCode` of `target` by top-down cursor descent from `root`.
 pub(in super::super) fn resolve_field_code<'tree>(
-    ts_node: TsNode<'tree>,
+    root: TsNode<'tree>,
+    target: TsNode<'tree>,
     tables: &GoGrammarTables,
     cursor: &mut TreeCursor<'tree>,
 ) -> FieldCode {
-    let Some(parent) = ts_node.parent() else {
+    let target_id = target.id();
+    if root.id() == target_id {
         return FieldCode::NO_FIELD;
-    };
-    cursor.reset(parent);
-    if cursor
-        .goto_first_child_for_byte(ts_node.start_byte())
-        .is_some()
-    {
-        loop {
-            let child = cursor.node();
-            if child.id() == ts_node.id() {
+    }
+    let target_start = target.start_byte();
+    let target_end = target.end_byte();
+    cursor.reset(root);
+    loop {
+        let curr = cursor.node();
+        if curr.start_byte() <= target_start && target_end <= curr.end_byte() {
+            if curr.id() == target_id {
                 return cursor_field_code(cursor, tables);
             }
-            if child.start_byte() > ts_node.start_byte() || !cursor.goto_next_sibling() {
-                break;
+            if cursor.goto_first_child_for_byte(target_start).is_none() {
+                return FieldCode::NO_FIELD;
             }
+        } else if curr.start_byte() <= target_start {
+            if !cursor.goto_next_sibling() {
+                return FieldCode::NO_FIELD;
+            }
+        } else {
+            return FieldCode::NO_FIELD;
         }
     }
-    FieldCode::NO_FIELD
 }
 
 /// Classify whether `name` is a Go universe-block predeclared identifier (Go 1.21+).

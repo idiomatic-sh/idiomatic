@@ -17,7 +17,7 @@ match element "parameter-with-default" {
     last has def_val: constant where def_val.text = "None",
     first has p: arg {
         annotation: ann: subscript {
-            value: base: name | attribute,
+            first value: base: name | attribute,
             not exists contains nc: constant where nc.text = "None"
         }
     }
@@ -33,7 +33,7 @@ match element "parameter-with-default" {
     last has def_val: constant where def_val.text = "None",
     first has p: arg {
         annotation: subscript {
-            value: base: name | attribute,
+            first value: base: name | attribute,
             slice: tuple { elts: ann: name | attribute }
         }
     }
@@ -53,10 +53,10 @@ match element "parameter-with-default" {
     last has def_val: constant where def_val.text = "None",
     first has p: arg {
         annotation: subscript {
-            value: base: name | attribute,
+            first value: base: name | attribute,
             slice: tuple {
                 elts: subscript {
-                    value: base2: name | attribute,
+                    first value: base2: name | attribute,
                     slice: tuple { elts: ann: "bin-op" }
                 }
             }
@@ -73,7 +73,7 @@ match element "parameter-with-default" {
     last has def_val: constant where def_val.text = "None",
     first has p: arg {
         annotation: subscript {
-            value: base: name | attribute,
+            first value: base: name | attribute,
             slice: tuple { elts: ann: "bin-op" }
         }
     }
@@ -115,7 +115,7 @@ match element "parameter-with-default" {
     first has p: arg {
         annotation: constant {
             has ann: subscript {
-                value: base: name | attribute,
+                first value: base: name | attribute,
                 not exists contains nc: constant where nc.text = "None"
             }
         }
@@ -151,7 +151,7 @@ match ann: subscript | "bin-op" {
 exclude ann;
 
 match ann: subscript {
-    value: uv: name | attribute,
+    first value: uv: name | attribute,
     slice: tuple { elts: t: name }
 } where uv.qualified_name in ["typing.Union", "typing_extensions.Union"]
   and t.binding_kind in ["variable", "type-alias"];

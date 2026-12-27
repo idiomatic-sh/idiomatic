@@ -1,32 +1,32 @@
 match a: assign {
     targets: t: name,
-    value: subscript
+    first value: subscript
 } where a.file matches "\.pyi$";
 emit t suppress comments("PYI026") from "python/ruff/noqa-directives";
 
 match a: assign {
     targets: t: name,
-    value: v: name | attribute
+    first value: v: name | attribute
 } where a.file matches "\.pyi$"
   and v.qualified_name in ["typing.Any", "typing_extensions.Any"];
 emit t suppress comments("PYI026") from "python/ruff/noqa-directives";
 
 match a: assign {
     targets: t: name,
-    value: v: constant where v.text = "None"
+    first value: v: constant where v.text = "None"
 } where a.file matches "\.pyi$";
 emit t suppress comments("PYI026") from "python/ruff/noqa-directives";
 
 match a: assign {
     targets: t: name,
-    value: b: "bin-op"
+    first value: b: "bin-op"
 } where a.file matches "\.pyi$" and b.op = "|";
 emit t suppress comments("PYI026") from "python/ruff/noqa-directives";
 
 match cls: "class-def" {
-    contains base: name | attribute { parent element "call-arguments" },
+    contains base: name | attribute { parent element "call-arguments" } where base.qualified_name in [
+        "enum.Enum", "enum.IntEnum", "enum.StrEnum", "enum.Flag", "enum.IntFlag", "enum.ReprEnum"
+    ],
     body: assign { targets: t: name }
-} where base.qualified_name in [
-    "enum.Enum", "enum.IntEnum", "enum.StrEnum", "enum.Flag", "enum.IntFlag", "enum.ReprEnum"
-];
+};
 exclude t;

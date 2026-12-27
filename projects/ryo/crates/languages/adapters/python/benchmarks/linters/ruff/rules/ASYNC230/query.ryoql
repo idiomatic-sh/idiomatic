@@ -12,7 +12,7 @@ emit f suppress comments("ASYNC230") from "python/ruff/noqa-directives";
 
 match c: call {
     func: f: attribute {
-        value: call {
+        first value: call {
             func: pf: name | attribute
         }
     },
@@ -22,12 +22,12 @@ emit f suppress comments("ASYNC230") from "python/ruff/noqa-directives";
 
 match c: call {
     func: f: attribute {
-        value: recv: name
+        first value: recv: name
     },
     ancestor outside("function-def" | "class-def" | lambda) "async-function-def" {
         contains outside("function-def" | "async-function-def" | "class-def" | lambda) a: assign {
             targets: lhs: name,
-            value: call { func: pf: name | attribute }
+            first value: call { func: pf: name | attribute }
         }
     }
 } where f.static_name = "open"
@@ -38,12 +38,12 @@ emit f suppress comments("ASYNC230") from "python/ruff/noqa-directives";
 
 match c: call {
     func: f: attribute {
-        value: recv: name
+        first value: recv: name
     },
     ancestor outside("function-def" | "class-def" | lambda) "async-function-def" {
         contains outside("function-def" | "async-function-def" | "class-def" | lambda) a: "ann-assign" {
             target: lhs: name,
-            value: call { func: pf: name | attribute }
+            first value: call { func: pf: name | attribute }
         }
     }
 } where f.static_name = "open"
@@ -54,15 +54,15 @@ emit f suppress comments("ASYNC230") from "python/ruff/noqa-directives";
 
 match c: call {
     func: f: attribute {
-        value: recv: name
+        first value: recv: name
     },
     nearest outside("function-def" | "class-def" | lambda) "async-function-def" {
         contains outside("function-def" | "async-function-def" | "class-def" | lambda) a2: assign {
             targets: lhs2: name,
-            value: _,
+            first value: _,
             after a1: assign {
                 targets: lhs1: name,
-                value: call { func: pf1: name | attribute }
+                first value: call { func: pf1: name | attribute }
             }
         }
     }
@@ -76,15 +76,15 @@ exclude f;
 
 match c: call {
     func: f: attribute {
-        value: recv: name
+        first value: recv: name
     },
     nearest outside("function-def" | "class-def" | lambda) "async-function-def" {
         contains outside("function-def" | "async-function-def" | "class-def" | lambda) a2: assign {
             targets: lhs2: name,
-            value: _,
+            first value: _,
             after a1: "ann-assign" {
                 target: lhs1: name,
-                value: call { func: pf1: name | attribute }
+                first value: call { func: pf1: name | attribute }
             }
         }
     }
@@ -98,15 +98,15 @@ exclude f;
 
 match c: call {
     func: f: attribute {
-        value: recv: name
+        first value: recv: name
     },
     nearest outside("function-def" | "class-def" | lambda) "async-function-def" {
         contains outside("function-def" | "async-function-def" | "class-def" | lambda) a2: "ann-assign" {
             target: lhs2: name,
-            value: _,
+            first value: _,
             after a1: assign {
                 targets: lhs1: name,
-                value: call { func: pf1: name | attribute }
+                first value: call { func: pf1: name | attribute }
             }
         }
     }
@@ -120,15 +120,15 @@ exclude f;
 
 match c: call {
     func: f: attribute {
-        value: recv: name
+        first value: recv: name
     },
     nearest outside("function-def" | "class-def" | lambda) "async-function-def" {
         contains outside("function-def" | "async-function-def" | "class-def" | lambda) a2: "ann-assign" {
             target: lhs2: name,
-            value: _,
+            first value: _,
             after a1: "ann-assign" {
                 target: lhs1: name,
-                value: call { func: pf1: name | attribute }
+                first value: call { func: pf1: name | attribute }
             }
         }
     }

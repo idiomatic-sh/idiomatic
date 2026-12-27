@@ -1,9 +1,9 @@
 match kw1: keyword {
     arg: element identifier,
-    value: v1: name | attribute,
+    first value: v1: name | attribute,
     before kw2: keyword {
         arg: element identifier,
-        value: v2: name | attribute
+        first value: v2: name | attribute
     },
     parent element "call-arguments" {
         parent c: call { func: f: name | attribute }
@@ -15,10 +15,10 @@ emit c suppress comments("UP022") from "python/ruff/noqa-directives";
 
 match kw1: keyword {
     arg: element identifier,
-    value: v1: name | attribute,
+    first value: v1: name | attribute,
     before kw2: keyword {
         arg: element identifier,
-        value: v2: name | attribute
+        first value: v2: name | attribute
     },
     parent element "call-arguments" {
         parent c: call { func: f: name | attribute }
@@ -30,7 +30,7 @@ emit c suppress comments("UP022") from "python/ruff/noqa-directives";
 
 match kw1: keyword {
     arg: element identifier,
-    value: except name | attribute,
+    first value: except name | attribute,
     before kw2: keyword { arg: element identifier },
     parent element "call-arguments" {
         parent c: call { func: f: name | attribute }
@@ -42,7 +42,7 @@ exclude c;
 
 match kw1: keyword {
     arg: element identifier,
-    value: v1: name | attribute,
+    first value: v1: name | attribute,
     before kw2: keyword { arg: element identifier },
     parent element "call-arguments" {
         parent c: call { func: f: name | attribute }

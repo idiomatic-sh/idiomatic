@@ -13,7 +13,7 @@ match f: "function-def" | "async-function-def" {
     returns: except call {
         contains outside(call) s: constant {
             contains st: token string where st.matches = "['\x22]",
-            not exists ancestor subscript { value: lf: name | attribute where lf.qualified_name in ["typing.Literal", "typing_extensions.Literal"] }
+            not exists ancestor subscript { first value: lf: name | attribute where lf.qualified_name in ["typing.Literal", "typing_extensions.Literal"] }
         }
     },
     ancestor m: module {
@@ -40,7 +40,7 @@ match p: arg {
     annotation: except call {
         contains outside(call) s: constant {
             contains st: token string where st.matches = "['\x22]",
-            not exists ancestor subscript { value: lf: name | attribute where lf.qualified_name in ["typing.Literal", "typing_extensions.Literal"] }
+            not exists ancestor subscript { first value: lf: name | attribute where lf.qualified_name in ["typing.Literal", "typing_extensions.Literal"] }
         }
     },
     ancestor m: module {
@@ -67,7 +67,7 @@ match a: "ann-assign" {
     annotation: except call {
         contains outside(call) s: constant {
             contains st: token string where st.matches = "['\x22]",
-            not exists ancestor subscript { value: lf: name | attribute where lf.qualified_name in ["typing.Literal", "typing_extensions.Literal"] }
+            not exists ancestor subscript { first value: lf: name | attribute where lf.qualified_name in ["typing.Literal", "typing_extensions.Literal"] }
         }
     },
     ancestor m: module {
@@ -88,7 +88,7 @@ match f: "function-def" | "async-function-def" {
     returns: except call {
         contains outside(call) s: constant {
             contains st: token string where st.matches = "['\x22]",
-            not exists ancestor subscript { value: lf: name | attribute where lf.qualified_name in ["typing.Literal", "typing_extensions.Literal"] }
+            not exists ancestor subscript { first value: lf: name | attribute where lf.qualified_name in ["typing.Literal", "typing_extensions.Literal"] }
         }
     }
 } where f.file ends_with ".pyi";
@@ -103,7 +103,7 @@ match p: arg {
     annotation: except call {
         contains outside(call) s: constant {
             contains st: token string where st.matches = "['\x22]",
-            not exists ancestor subscript { value: lf: name | attribute where lf.qualified_name in ["typing.Literal", "typing_extensions.Literal"] }
+            not exists ancestor subscript { first value: lf: name | attribute where lf.qualified_name in ["typing.Literal", "typing_extensions.Literal"] }
         }
     }
 } where p.file ends_with ".pyi";
@@ -118,7 +118,7 @@ match a: "ann-assign" {
     annotation: except call {
         contains outside(call) s: constant {
             contains st: token string where st.matches = "['\x22]",
-            not exists ancestor subscript { value: lf: name | attribute where lf.qualified_name in ["typing.Literal", "typing_extensions.Literal"] }
+            not exists ancestor subscript { first value: lf: name | attribute where lf.qualified_name in ["typing.Literal", "typing_extensions.Literal"] }
         }
     }
 } where a.file ends_with ".pyi";
@@ -134,7 +134,7 @@ match a: "ann-assign" {
     annotation: except call {
         contains outside(call) s: constant {
             contains st: token string where st.matches = "['\x22]",
-            not exists ancestor subscript { value: lf: name | attribute where lf.qualified_name in ["typing.Literal", "typing_extensions.Literal"] }
+            not exists ancestor subscript { first value: lf: name | attribute where lf.qualified_name in ["typing.Literal", "typing_extensions.Literal"] }
         }
     },
     ancestor outside("class-def") "function-def" | "async-function-def"
@@ -145,7 +145,7 @@ match c: call {
     func: tf: name | attribute where tf.qualified_name in ["typing.TypedDict", "typing_extensions.TypedDict"],
     contains outside(call) keyword {
         arg: ka: element identifier where ka.text not in ["total", "closed"],
-        value: s: constant { contains token string }
+        first value: s: constant { contains token string }
     },
     ancestor "ann-assign" | arg | "function-def" | "async-function-def"
 };
@@ -202,7 +202,7 @@ match c: call {
     ],
     contains outside(call) keyword {
         arg: ka: element identifier where ka.text = "type",
-        value: s: constant { contains token string }
+        first value: s: constant { contains token string }
     },
     ancestor "ann-assign" | arg | "function-def" | "async-function-def"
 };
@@ -214,7 +214,7 @@ match s: constant {
 exclude s;
 
 match subscript {
-    value: af: name | attribute,
+    first value: af: name | attribute,
     slice: tuple {
         elts: s: constant { contains token string }
     }
@@ -223,7 +223,7 @@ match subscript {
 exclude s;
 
 match subscript {
-    value: af: name | attribute,
+    first value: af: name | attribute,
     slice: tuple {
         elts: e: _ { contains s: constant { contains token string } }
     }

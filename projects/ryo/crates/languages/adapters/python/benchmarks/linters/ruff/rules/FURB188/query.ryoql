@@ -10,46 +10,46 @@ pattern valid_slice_step = slice {
 };
 
 pattern startswith_call_const = call {
-    func: attribute { value: recv: _, attr: m: element identifier where m.text = "startswith" },
+    func: attribute { first value: recv: _, attr: m: element identifier where m.text = "startswith" },
     not exists contains outside(call) keyword,
     first contains outside(call) affix: constant { not exists before except keyword, parent element "call-arguments" }
 };
 
 pattern startswith_call_any = call {
-    func: attribute { value: recv: _, attr: m: element identifier where m.text = "startswith" },
+    func: attribute { first value: recv: _, attr: m: element identifier where m.text = "startswith" },
     not exists contains outside(call) keyword,
     first contains outside(call) affix: _ { not exists before except keyword, parent element "call-arguments" }
 };
 
 pattern endswith_call_const = call {
-    func: attribute { value: recv: _, attr: m: element identifier where m.text = "endswith" },
+    func: attribute { first value: recv: _, attr: m: element identifier where m.text = "endswith" },
     not exists contains outside(call) keyword,
     first contains outside(call) affix: constant { not exists before except keyword, parent element "call-arguments" } where affix.string_decoded != ""
 };
 
 pattern endswith_call_nonempty = call {
-    func: attribute { value: recv: _, attr: m: element identifier where m.text = "endswith" },
+    func: attribute { first value: recv: _, attr: m: element identifier where m.text = "endswith" },
     not exists contains outside(call) keyword,
     first contains outside(call) affix: except constant { not exists before except keyword, parent element "call-arguments" }
 } | @endswith_call_const;
 
 pattern prefix_slice_const = subscript {
-    value: sv: _,
+    first value: sv: _,
     slice: @valid_slice_step { lower: lb: constant, not exists upper: _ }
 };
 
 pattern prefix_slice_len = subscript {
-    value: sv: _,
+    first value: sv: _,
     slice: @valid_slice_step { lower: @one_arg_len, not exists upper: _ }
 };
 
 pattern suffix_slice_const = subscript {
-    value: sv: _,
+    first value: sv: _,
     slice: @valid_slice_step { not exists lower: _, upper: u: "unary-op" { operand: ub: constant } where u.op = "-" }
 };
 
 pattern suffix_slice_len = subscript {
-    value: sv: _,
+    first value: sv: _,
     slice: @valid_slice_step { not exists lower: _, upper: u: "unary-op" { operand: @one_arg_len } where u.op = "-" }
 };
 
@@ -60,42 +60,42 @@ pattern simple_if_assign = stmt: if {
     first body: assign { count(targets: _) = 1, first targets: other: _ }
 };
 
-match ie: "if-exp" { test: @startswith_call_const, body: @prefix_slice_const, orelse: other: _ }
+match ie: "if-exp" { test: @startswith_call_const, first body: @prefix_slice_const, first orelse: other: _ }
 where affix.field_index = 0 and recv.expression_key = sv.expression_key and recv.expression_key = other.expression_key
   and lb.numeric_float = 0 and lb.text not in ["True", "False"] and lb.numeric_value = len(affix.string_decoded);
 emit ie suppress comments("FURB188") from "python/ruff/noqa-directives";
 
-match ie: "if-exp" { test: @startswith_call_any, body: @prefix_slice_len, orelse: other: _ }
+match ie: "if-exp" { test: @startswith_call_any, first body: @prefix_slice_len, first orelse: other: _ }
 where affix.field_index = 0 and la.field_index = 0 and recv.expression_key = sv.expression_key
   and recv.expression_key = other.expression_key and affix.expression_key = la.expression_key;
 emit ie suppress comments("FURB188") from "python/ruff/noqa-directives";
 
-match ie: "if-exp" { test: @endswith_call_const, body: @suffix_slice_const, orelse: other: _ }
+match ie: "if-exp" { test: @endswith_call_const, first body: @suffix_slice_const, first orelse: other: _ }
 where affix.field_index = 0 and recv.expression_key = sv.expression_key and recv.expression_key = other.expression_key
   and ub.numeric_float = 0 and ub.text not in ["True", "False"] and ub.numeric_value = len(affix.string_decoded);
 emit ie suppress comments("FURB188") from "python/ruff/noqa-directives";
 
-match ie: "if-exp" { test: @endswith_call_nonempty, body: @suffix_slice_len, orelse: other: _ }
+match ie: "if-exp" { test: @endswith_call_nonempty, first body: @suffix_slice_len, first orelse: other: _ }
 where affix.field_index = 0 and la.field_index = 0 and recv.expression_key = sv.expression_key
   and recv.expression_key = other.expression_key and affix.expression_key = la.expression_key;
 emit ie suppress comments("FURB188") from "python/ruff/noqa-directives";
 
-match @simple_if_assign { test: @startswith_call_const, first body: assign { value: @prefix_slice_const } }
+match @simple_if_assign { test: @startswith_call_const, first body: assign { first value: @prefix_slice_const } }
 where affix.field_index = 0 and recv.expression_key = sv.expression_key and recv.expression_key = other.expression_key
   and lb.numeric_float = 0 and lb.text not in ["True", "False"] and lb.numeric_value = len(affix.string_decoded);
 emit stmt suppress comments("FURB188") from "python/ruff/noqa-directives";
 
-match @simple_if_assign { test: @startswith_call_any, first body: assign { value: @prefix_slice_len } }
+match @simple_if_assign { test: @startswith_call_any, first body: assign { first value: @prefix_slice_len } }
 where affix.field_index = 0 and la.field_index = 0 and recv.expression_key = sv.expression_key
   and recv.expression_key = other.expression_key and affix.expression_key = la.expression_key;
 emit stmt suppress comments("FURB188") from "python/ruff/noqa-directives";
 
-match @simple_if_assign { test: @endswith_call_const, first body: assign { value: @suffix_slice_const } }
+match @simple_if_assign { test: @endswith_call_const, first body: assign { first value: @suffix_slice_const } }
 where affix.field_index = 0 and recv.expression_key = sv.expression_key and recv.expression_key = other.expression_key
   and ub.numeric_float = 0 and ub.text not in ["True", "False"] and ub.numeric_value = len(affix.string_decoded);
 emit stmt suppress comments("FURB188") from "python/ruff/noqa-directives";
 
-match @simple_if_assign { test: @endswith_call_nonempty, first body: assign { value: @suffix_slice_len } }
+match @simple_if_assign { test: @endswith_call_nonempty, first body: assign { first value: @suffix_slice_len } }
 where affix.field_index = 0 and la.field_index = 0 and recv.expression_key = sv.expression_key
   and recv.expression_key = other.expression_key and affix.expression_key = la.expression_key;
 emit stmt suppress comments("FURB188") from "python/ruff/noqa-directives";

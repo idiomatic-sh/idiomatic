@@ -1,6 +1,6 @@
 //! Ancestor axis adapter (`parent`, `nearest`, `ancestor`) unified over static `KindSpec`.
 
-use super::super::constants::{ANC_CHAIN_SCRATCH_CAP, UNRESOLVED_FI};
+use super::super::constants::UNRESOLVED_FI;
 use super::super::interface::MatcherServicePort;
 use super::super::types::{
     AncAxisQuery, AncDelta, AncMode, AxisSession, AxisStep, Cand, MatchFlow, VmRun,
@@ -53,17 +53,10 @@ fn stops_contain(stops: &[KindBits], kind: KindBits) -> Flag {
     }
 }
 
-/// Release `anc_chain_scratch` back to `scratch_base`, capping retained capacity at top level.
+/// Release `anc_chain_scratch` back to `scratch_base` without freeing intra-file capacity.
 #[inline]
 fn release_anc_chain_scratch<Node>(scratch: &mut Vec<(NodeIdentity, Node)>, scratch_base: usize) {
-    if scratch_base == 0 {
-        scratch.clear();
-        if scratch.capacity() > ANC_CHAIN_SCRATCH_CAP {
-            scratch.shrink_to(ANC_CHAIN_SCRATCH_CAP);
-        }
-    } else {
-        scratch.truncate(scratch_base);
-    }
+    scratch.truncate(scratch_base);
 }
 
 /// Resolve the `step_idx`-th enclosing ancestor frame and remaining stack lengths above it.

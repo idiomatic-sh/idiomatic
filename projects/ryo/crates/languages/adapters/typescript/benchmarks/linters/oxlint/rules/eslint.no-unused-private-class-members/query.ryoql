@@ -7,8 +7,8 @@ emit n suppress comments("no-unused-private-class-members") from "typescript/oxl
 match "class-body" { body: "method-definition" { key: n: "private-identifier" } };
 emit n suppress comments("no-unused-private-class-members") from "typescript/oxlint/eslint-directives";
 
-match "class-body" { body: "method-definition" { key: n: "private-identifier" }, contains outside("class-expression" | "class-declaration") "member-expression" { property: used: "private-identifier" } } where n.text = used.text;
+match "method-definition" { key: n: "private-identifier", parent "class-body" { contains outside("class-expression" | "class-declaration") "member-expression" { property: used: "private-identifier" } } } where n.text = used.text;
 exclude n;
 
-match "class-body" { body: "method-definition" { key: n: "private-identifier" }, contains outside("class-expression" | "class-declaration") "binary-expression" { left: used: "private-identifier" } } where n.text = used.text;
+match "method-definition" { key: n: "private-identifier", parent "class-body" { contains outside("class-expression" | "class-declaration") "binary-expression" { left: used: "private-identifier" } } } where n.text = used.text;
 exclude n;

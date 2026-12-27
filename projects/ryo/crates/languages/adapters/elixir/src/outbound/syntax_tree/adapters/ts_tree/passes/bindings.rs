@@ -3,7 +3,7 @@
 use super::super::constants::KERNEL_EXPORTS;
 use super::super::schemas;
 use super::super::types::{
-    ExBindings, ExGrammarTables, ExNode, ExScopeBuilderService, ExSourceText,
+    ExBindings, ExGrammarTables, ExNode, ExRootNodeId, ExScopeBuilderService, ExSourceText,
 };
 use super::bindings_forms::{self, ClauseFormKind};
 use crate::domain::labels::types::Field;
@@ -13,6 +13,7 @@ use ryo_language::walk::concepts::lexical_scope::schema::{
     BuiltinStatus, DeclOutcome, DeclPlacement, DeclSpec, NamespaceId, RefSpec, SymbolResolution,
 };
 use ryo_language::walk::concepts::syntax_stream::schema::BindingAccess;
+use ryo_language::walk::concepts::syntax_tree::schema::SiblingEdges;
 use ryo_language::{ByteSpan, FieldCode, Flag, NameText, Offset};
 use tree_sitter::{Node as TsNode, Tree, TreeCursor};
 
@@ -82,6 +83,8 @@ pub(super) enum ExPatternAnchor<'ast> {
 
 /// Mutable Elixir walker feeding the shared `LexicalScopeServicePort`.
 pub(super) struct ExScopeBuilder<'ast, 'a, S> {
+    /// O(1) root node id for span clamping without `TsNode::parent()`.
+    pub(super) root_id: ExRootNodeId,
     /// Source text.
     pub(super) source: ExSourceText<'ast>,
     /// Source byte length for span clamping.
@@ -110,9 +113,11 @@ where
     S: LexicalScopeServicePort,
 {
     let root = tree.root_node();
+    let root_id = ExRootNodeId(root.id());
     let mut scope_spans = FxHashSet::with_hasher(FxBuildHasher);
-    scope_spans.extend([schemas::node_span(root, source_len)]);
+    scope_spans.extend([schemas::node_span(root, root_id, source_len)]);
     let mut builder = ExScopeBuilder {
+        root_id,
         source,
         source_len,
         tables,
@@ -176,6 +181,7 @@ pub(in super::super) fn push_ancestors<'ast>(
     if root.id() == target.id() {
         return;
     }
+    let root_id = root.id();
     let mut cursor = root.walk();
     loop {
         let current = cursor.node();
@@ -183,9 +189,15 @@ pub(in super::super) fn push_ancestors<'ast>(
             let field_code = cursor.field_id().map_or(FieldCode::NO_FIELD, |raw_id| {
                 tables.field_code(raw_id.get())
             });
+            let edges = if current.id() == root_id {
+                SiblingEdges::Neither
+            } else {
+                SiblingEdges::Both
+            };
             ancestors.push(ExNode {
                 raw: current,
                 field_code,
+                edges,
             });
         }
         match descend_to_target(&mut cursor, target) {
@@ -213,32 +225,27 @@ fn push_ast_children<'ast>(
     }
 }
 
-/// Resolve the incoming grammar `FieldCode` of `ts_node` relative to its parent.
+/// Resolve the incoming grammar `FieldCode` of `target` by top-down cursor descent from `root`.
 pub(in super::super) fn resolve_field_code(
-    ts_node: TsNode<'_>,
+    root: TsNode<'_>,
+    target: TsNode<'_>,
     tables: &ExGrammarTables,
 ) -> FieldCode {
-    let Some(parent) = ts_node.parent() else {
+    if root.id() == target.id() {
         return FieldCode::NO_FIELD;
-    };
-    let mut cursor = parent.walk();
-    if cursor
-        .goto_first_child_for_byte(ts_node.start_byte())
-        .is_some()
-    {
-        loop {
-            let child = cursor.node();
-            if child.id() == ts_node.id() {
+    }
+    let mut cursor = root.walk();
+    loop {
+        match descend_to_target(&mut cursor, target) {
+            DescendStep::Descended => {}
+            DescendStep::ReachedTarget => {
                 return cursor.field_id().map_or(FieldCode::NO_FIELD, |raw_id| {
                     tables.field_code(raw_id.get())
                 });
             }
-            if child.start_byte() > ts_node.start_byte() || !cursor.goto_next_sibling() {
-                break;
-            }
+            DescendStep::Done => return FieldCode::NO_FIELD,
         }
     }
-    FieldCode::NO_FIELD
 }
 
 impl<'ast, S> ExScopeBuilder<'ast, '_, S>
@@ -248,7 +255,7 @@ where
     /// Push a lexical scope for `node`, execute `body`, and restore the enclosing scope.
     pub(super) fn with_scope(&mut self, node: TsNode<'ast>, body: impl FnOnce(&mut Self)) {
         let saved = self.scope.current_scope();
-        let raw_span = schemas::node_span(node, self.source_len);
+        let raw_span = schemas::node_span(node, self.root_id, self.source_len);
         let scope_span = if self.scope_spans.insert(raw_span) {
             raw_span
         } else {
@@ -274,7 +281,7 @@ where
         anchor: TsNode<'ast>,
         category: ExBindingCategory,
     ) {
-        let node_span = schemas::node_span(anchor, self.source_len);
+        let node_span = schemas::node_span(anchor, self.root_id, self.source_len);
         match self.scope.declare(DeclSpec {
             namespace,
             name: NameText::from(name),
@@ -292,7 +299,7 @@ where
 
     /// Record a variable read occurrence at `node`.
     fn record_read(&mut self, node: TsNode<'ast>) {
-        let span = schemas::node_span(node, self.source_len);
+        let span = schemas::node_span(node, self.root_id, self.source_len);
         let name = schemas::node_text(node, self.source);
         if name == "_" {
             return;
@@ -333,7 +340,7 @@ where
                 "identifier" => {
                     let name = schemas::node_text(node, self.source);
                     if !name.is_empty() && name != "_" {
-                        let span = schemas::node_span(node, self.source_len);
+                        let span = schemas::node_span(node, self.root_id, self.source_len);
                         let anchor = match anchor_mode {
                             ExPatternAnchor::SelfNode => node,
                             ExPatternAnchor::Enclosing(enclosing) => enclosing,
@@ -409,20 +416,16 @@ where
             "binary_operator" if self.visit_binary_operator(node) == Flag::Raised => {
                 return;
             }
+            "dot" => {
+                self.visit_dot_children(node);
+                return;
+            }
             "identifier" => {
-                let is_dot_right = node.parent().is_some_and(|parent| {
-                    parent.kind() == "dot"
-                        && parent
-                            .child_by_field_id(self.tables.ts_field_id_for(Field::Right))
-                            .is_some_and(|right| right.id() == node.id())
-                });
-                if !is_dot_right {
-                    self.record_read(node);
-                }
+                self.record_read(node);
                 return;
             }
             "alias" => {
-                let span = schemas::node_span(node, self.source_len);
+                let span = schemas::node_span(node, self.root_id, self.source_len);
                 let name = schemas::node_text(node, self.source);
                 let first = name.split('.').next().unwrap_or(name).trim();
                 match self.scope.record_ref(RefSpec {
@@ -453,6 +456,21 @@ where
             _ => {}
         }
         self.visit_children(node);
+    }
+
+    /// Visit all concrete AST children of a `dot` node, skipping its member-name `right` identifier.
+    fn visit_dot_children(&mut self, node: TsNode<'ast>) {
+        let right_id = self.tables.ts_field_id_for(Field::Right);
+        let dot_right = node.child_by_field_id(right_id);
+        let mut cursor = node.walk();
+        for child in node.named_children(&mut cursor) {
+            if self.tables.is_ast(child.kind_id()) == Flag::Raised
+                && !(child.kind() == "identifier"
+                    && dot_right.is_some_and(|right| right.id() == child.id()))
+            {
+                self.visit(child);
+            }
+        }
     }
 
     /// Visit all concrete AST children of `node` in grammar order.

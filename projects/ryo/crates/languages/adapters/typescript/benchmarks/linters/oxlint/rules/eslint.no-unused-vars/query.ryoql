@@ -28,7 +28,7 @@ emit n suppress comments("no-unused-vars") from "typescript/oxlint/eslint-direct
 match "catch-clause" { param: n: identifier } where n.binding_reads = 0 and n.file excludes "\.d\..*ts$";
 emit n suppress comments("no-unused-vars") from "typescript/oxlint/eslint-directives";
 
-match @callable { params: @unusedParam, not exists parent @signature, not exists params: "rest-element", body: body: _ } where n.end <= body.start and x.binding_reads = 0 and n.file excludes "\.d\..*ts$";
+match @callable { params: @unusedParam, not exists parent @signature, not exists params: "rest-element", first body: body: _ } where n.end <= body.start and x.binding_reads = 0 and n.file excludes "\.d\..*ts$";
 emit n suppress comments("no-unused-vars") from "typescript/oxlint/eslint-directives";
 
 match @callable { params: @unusedParam, params: "rest-element", not exists parent @signature } where x.binding_reads = 0 and n.file excludes "\.d\..*ts$";

@@ -2,7 +2,7 @@
 
 use super::super::constants::{PRELUDE_EXPORTS, PRELUDE_MODULE};
 use super::super::schemas;
-use super::super::types::{GrammarTables, QualifiedText, SourceText, SpanKey};
+use super::super::types::{GrammarTables, QualifiedText, RootNodeId, SourceText, SpanKey};
 use crate::domain::labels::types::Field;
 use rustc_hash::{FxBuildHasher, FxHashMap, FxHashSet};
 use ryo_language::Flag;
@@ -451,6 +451,7 @@ pub(in super::super) fn collect_qualified_names(
     let pat_list_field = schemas::ts_field_id_for(tables, Field::Patterns);
     let single_pat_field = schemas::ts_field_id_for(tables, Field::Pattern);
     let source_len = schemas::to_offset(source.0.len());
+    let root_id = RootNodeId(root.id());
     let mut qual_buf = String::with_capacity(64_usize);
     let mut stack = vec![QualifyStep::Visit(root)];
 
@@ -463,7 +464,7 @@ pub(in super::super) fn collect_qualified_names(
             QualifyStep::Visit(node) => node,
         };
         let kind = node.kind();
-        let span = SpanKey::from(schemas::node_span(node, source_len));
+        let span = SpanKey::from(schemas::node_span(node, root_id, source_len));
 
         if kind == "qualified" {
             if let (Some(mod_node), Some(id_node)) = (

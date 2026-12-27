@@ -12,7 +12,7 @@ match lp: for | "async-for" {
     },
     body: _ {
         contains outside(constant) sub: subscript {
-            value: rs: name,
+            first value: rs: name,
             slice: ri: name
         }
     }
@@ -38,7 +38,7 @@ match lp: for | "async-for" {
     },
     orelse: _ {
         contains sub: subscript {
-            value: rs: name,
+            first value: rs: name,
             slice: ri: name
         }
     }
@@ -77,7 +77,7 @@ match lp: for | "async-for" {
     iter: c: call {
         contains outside(call) kw: keyword {
             arg: a: element identifier where a.text = "start",
-            value: sv: except constant
+            first value: sv: except constant
         }
     },
     body: _ { contains sub: subscript }
@@ -88,7 +88,7 @@ match lp: for | "async-for" {
     iter: c: call {
         contains outside(call) kw: keyword {
             arg: a: element identifier where a.text = "start",
-            value: sv: constant where sv.numeric_value != 0
+            first value: sv: constant where sv.numeric_value != 0
         }
     },
     body: _ { contains sub: subscript }
@@ -131,7 +131,7 @@ match lp: for | "async-for" {
 exclude keyed(sub, lp);
 
 match sub: subscript {
-    value: rs: name,
+    first value: rs: name,
     slice: ri: name,
     ancestor outside("function-def" | "async-function-def" | "class-def" | lambda) lp: for | "async-for" {
         target: tuple {
@@ -167,18 +167,19 @@ match sub: subscript {
 } where mut.start < sub.start and t.expression_key = sub.expression_key;
 exclude keyed(sub, lp);
 
-match assign {
-    targets: t: name,
-    ancestor mut: "function-def" | "async-function-def" | "class-def" {
-        ancestor lp: for | "async-for" {
-            target: tuple {
-                count(elts: _) = 2,
-                first elts: idx: name,
-                last elts: val: name
-            },
-            contains outside(constant) sub: subscript {
-                value: rs: name,
-                slice: ri: name
+match t: name {
+    parent assign {
+        ancestor mut: "function-def" | "async-function-def" | "class-def" {
+            ancestor lp: for | "async-for" {
+                target: tuple {
+                    count(elts: _) = 2,
+                    first elts: idx: name,
+                    last elts: val: name
+                },
+                contains outside(constant) sub: subscript {
+                    first value: rs: name,
+                    slice: ri: name
+                }
             }
         }
     }
@@ -188,7 +189,7 @@ match assign {
 exclude keyed(sub, lp);
 
 match sub: subscript {
-    value: rs: name,
+    first value: rs: name,
     slice: ri: name,
     ancestor outside("function-def" | "async-function-def" | "class-def" | lambda) lp: for | "async-for" {
         target: tuple {
@@ -206,7 +207,7 @@ match sub: subscript {
 exclude keyed(sub, lp);
 
 match sub: subscript {
-    value: rs: name,
+    first value: rs: name,
     slice: ri: name,
     ancestor outside("function-def" | "async-function-def" | "class-def" | lambda) lp: for | "async-for" {
         target: tuple {
@@ -234,7 +235,7 @@ exclude keyed(sub, lp);
 match lp: for | "async-for" {
     contains outside("function-def" | "async-function-def" | "class-def" | lambda) mut: "aug-assign" {
         target: t: subscript,
-        value: sub: subscript
+        first value: sub: subscript
     }
 } where t.expression_key = sub.expression_key;
 exclude keyed(sub, lp);
@@ -254,7 +255,7 @@ match comp: "list-comp" | "set-comp" | "generator-exp" {
         }
     },
     elt: sub: subscript {
-        value: rs: name,
+        first value: rs: name,
         slice: ri: name
     }
 } where gen.field_index = 0
@@ -280,8 +281,8 @@ match comp: "dict-comp" {
             }
         }
     },
-    value: sub: subscript {
-        value: rs: name,
+    first value: sub: subscript {
+        first value: rs: name,
         slice: ri: name
     }
 } where gen.field_index = 0
@@ -309,7 +310,7 @@ match comp: "list-comp" | "set-comp" | "generator-exp" {
     },
     elt: _ {
         contains sub: subscript {
-            value: rs: name,
+            first value: rs: name,
             slice: ri: name
         }
     }

@@ -1,7 +1,7 @@
 match kw: keyword {
     parent element "call-arguments" { parent call { func: f: name | attribute } },
     arg: ek: element identifier where ek.text = "extra",
-    value: dict { keys: k: constant { has element "string-part" } }
+    first value: dict { keys: k: constant { has element "string-part" } }
 } where f.qualified_name in [
     "logging.debug", "logging.info", "logging.warn", "logging.warning",
     "logging.error", "logging.critical", "logging.exception", "logging.log",
@@ -18,11 +18,11 @@ emit k suppress comments("G101") from "python/ruff/noqa-directives";
 match kw: keyword {
     parent element "call-arguments" {
         parent call {
-            func: m: attribute { value: recv: name | attribute }
+            func: m: attribute { first value: recv: name | attribute }
         }
     },
     arg: ek: element identifier where ek.text = "extra",
-    value: dict { keys: k: constant { has element "string-part" } }
+    first value: dict { keys: k: constant { has element "string-part" } }
 } where m.static_name in ["debug", "info", "warn", "warning", "error", "critical", "exception", "log"]
   and recv.static_name matches "(?:^log|logger$|logging$|^LOG|LOGGER$|LOGGING$)"
   and k.string_decoded in [
@@ -64,7 +64,7 @@ match dkw: keyword {
             func: df: name | attribute,
             parent keyword {
                 parent element "call-arguments" {
-                    parent call { func: m: attribute { value: recv: name | attribute } }
+                    parent call { func: m: attribute { first value: recv: name | attribute } }
                 },
                 arg: ek: element identifier where ek.text = "extra"
             }

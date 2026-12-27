@@ -1,5 +1,5 @@
 match s: subscript {
-    value: v: name | attribute,
+    first value: v: name | attribute,
     slice: tuple {
         count(elts: _) = 2,
         elts: last: constant {
@@ -17,7 +17,7 @@ match s: subscript {
 emit s suppress comments("UP043") from "python/ruff/noqa-directives";
 
 match s: subscript {
-    value: v: name | attribute,
+    first value: v: name | attribute,
     slice: tuple {
         count(elts: _) = 3,
         elts: last: constant {

@@ -1,6 +1,6 @@
 match c: call {
     func: attribute {
-        value: s: constant { contains t: token string where t.excludes = "^(?i)(?:b|rb|br)" },
+        first value: s: constant { contains t: token string where t.excludes = "^(?i)(?:b|rb|br)" },
         attr: a: element identifier where a.text = "format"
     }
 } where s.string_decoded matches "(?:^|[^{])(?:\{\{)*\{0*0(?:[:!}]|\.[a-zA-Z_]|\[)"
@@ -25,7 +25,7 @@ emit c suppress comments("UP030") from "python/ruff/noqa-directives";
 
 match c: call {
     func: attribute {
-        value: s: constant { contains t: token string where t.excludes = "^(?i)(?:b|rb|br)" },
+        first value: s: constant { contains t: token string where t.excludes = "^(?i)(?:b|rb|br)" },
         attr: a: element identifier where a.text = "format"
     },
     contains outside(call) st: starred {
@@ -38,7 +38,7 @@ exclude c;
 
 match c: call {
     func: attribute {
-        value: s: constant { contains t: token string where t.excludes = "^(?i)(?:b|rb|br)" },
+        first value: s: constant { contains t: token string where t.excludes = "^(?i)(?:b|rb|br)" },
         attr: a: element identifier where a.text = "format"
     },
     contains outside(call) keyword
@@ -48,7 +48,7 @@ exclude c;
 
 match c: call {
     func: attribute {
-        value: s: constant { contains t: token string where t.excludes = "^(?i)(?:b|rb|br)" },
+        first value: s: constant { contains t: token string where t.excludes = "^(?i)(?:b|rb|br)" },
         attr: a: element identifier where a.text = "format"
     },
     not exists contains outside(call) starred,

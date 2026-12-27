@@ -1,5 +1,6 @@
 //! Preorder traversal session over `TsTreeReader` for Haskell.
 
+use super::super::schemas;
 use super::super::types::HsNode;
 use super::TsTreeReader;
 use crate::domain::node::interface::NodeServicePort;
@@ -43,16 +44,18 @@ where
     V: PreorderVisitorServicePort<HsNode<'ast>>,
 {
     fn run(self) -> Result<(), WalkError> {
+        let root = self.tree.root();
+        let mut cursor = root.raw.walk();
         let mut stack = Vec::with_capacity(64_usize);
         let mut kids = Vec::with_capacity(16_usize);
-        stack.push(TsWalkFrame::Enter(self.tree.root()));
+        stack.push(TsWalkFrame::Enter(root));
         while let Some(frame) = stack.pop() {
             match frame {
                 TsWalkFrame::Leave(node) => self.visitor.leave(node),
                 TsWalkFrame::Enter(node) => {
-                    let node_facts = self.tree.node(node);
+                    let kind = self.tree.node_kind(node);
                     let leaf = self.tree.is_leaf(node);
-                    let descend = match self.visitor.interest(node_facts.kind) {
+                    let descend = match self.visitor.interest(kind) {
                         NodeInterest::SkipSubtree => Flag::Lowered,
                         NodeInterest::DescendOnly => {
                             if leaf == Flag::Lowered {
@@ -62,12 +65,22 @@ where
                             }
                         }
                         NodeInterest::AncestorsOnly if leaf == Flag::Raised => Flag::Lowered,
+                        NodeInterest::AncestorsOnly => {
+                            if self.visitor.enter_ancestor(node, kind)? == WalkDecision::Descend {
+                                stack.push(TsWalkFrame::Leave(node));
+                                Flag::Raised
+                            } else {
+                                Flag::Lowered
+                            }
+                        }
                         NodeInterest::Visit if leaf == Flag::Raised => {
-                            self.visitor.visit_leaf(node, node_facts)?;
+                            self.visitor.visit_leaf(node, self.tree.node(node))?;
                             Flag::Lowered
                         }
-                        NodeInterest::AncestorsOnly | NodeInterest::Visit => {
-                            if self.visitor.enter(node, node_facts)? == WalkDecision::Descend {
+                        NodeInterest::Visit => {
+                            if self.visitor.enter(node, self.tree.node(node))?
+                                == WalkDecision::Descend
+                            {
                                 stack.push(TsWalkFrame::Leave(node));
                                 Flag::Raised
                             } else {
@@ -77,7 +90,12 @@ where
                     };
                     if descend == Flag::Raised {
                         kids.clear();
-                        self.tree.children(node, &mut kids);
+                        schemas::push_ast_children(
+                            node,
+                            self.tree.tables(),
+                            &mut cursor,
+                            &mut kids,
+                        );
                         stack.extend(kids.iter().rev().copied().map(TsWalkFrame::Enter));
                     }
                 }

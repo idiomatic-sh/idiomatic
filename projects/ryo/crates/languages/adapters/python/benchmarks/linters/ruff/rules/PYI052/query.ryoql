@@ -1,7 +1,7 @@
 match a: assign {
     count(targets: _) = 1,
-    targets: t: name,
-    value: v: constant
+    first targets: t: name,
+    first value: v: constant
 } where a.file matches "\.pyi$"
   and v.text not in ["None", "..."]
   and ((a.scope_id = 0 and t.static_name != "__all__") or (a.scope_id > 0 and t.static_name not in ["__slots__", "__match_args__"]));
@@ -9,8 +9,8 @@ emit v suppress comments("PYI052") from "python/ruff/noqa-directives";
 
 match a: assign {
     count(targets: _) = 1,
-    targets: t: name,
-    value: v: "unary-op" { operand: op: constant }
+    first targets: t: name,
+    first value: v: "unary-op" { operand: op: constant }
 } where a.file matches "\.pyi$"
   and v.op = "-"
   and op.text not in ["True", "False", "None", "..."]
@@ -19,8 +19,8 @@ emit v suppress comments("PYI052") from "python/ruff/noqa-directives";
 
 match a: assign {
     count(targets: _) = 1,
-    targets: t: name,
-    value: v: "unary-op" { operand: op: name | attribute }
+    first targets: t: name,
+    first value: v: "unary-op" { operand: op: name | attribute }
 } where a.file matches "\.pyi$"
   and v.op = "-"
   and op.qualified_name in ["math.inf", "math.e", "math.pi", "math.tau"]
@@ -29,22 +29,21 @@ emit v suppress comments("PYI052") from "python/ruff/noqa-directives";
 
 match a: assign {
     count(targets: _) = 1,
-    targets: t: name,
-    value: v: "bin-op" {
+    first targets: t: name,
+    first value: v: "bin-op" {
         left: l: constant,
-        right: r: constant { contains rt: token _ }
+        right: r: constant { contains rt: token _ where rt.text matches "[jJ]$" }
     }
 } where a.file matches "\.pyi$"
   and v.op in ["+", "-"]
   and l.end - l.start <= 10
-  and rt.text matches "[jJ]$"
   and ((a.scope_id = 0 and t.static_name != "__all__") or (a.scope_id > 0 and t.static_name not in ["__slots__", "__match_args__"]));
 emit v suppress comments("PYI052") from "python/ruff/noqa-directives";
 
 match a: assign {
     count(targets: _) = 1,
-    targets: t: name,
-    value: v: "bin-op" {
+    first targets: t: name,
+    first value: v: "bin-op" {
         left: u: "unary-op" { operand: l: constant },
         right: r: constant { contains rt: token _ }
     }
@@ -58,8 +57,8 @@ emit v suppress comments("PYI052") from "python/ruff/noqa-directives";
 
 match a: assign {
     count(targets: _) = 1,
-    targets: t: name,
-    value: v: list | tuple | set {
+    first targets: t: name,
+    first value: v: list | tuple | set {
         not exists elts: except constant,
         not exists elts: _ { count(after _) = 10 }
     }
@@ -69,8 +68,8 @@ emit v suppress comments("PYI052") from "python/ruff/noqa-directives";
 
 match a: assign {
     count(targets: _) = 1,
-    targets: t: name,
-    value: v: dict {
+    first targets: t: name,
+    first value: v: dict {
         not exists keys: except constant,
         not exists values: except constant,
         not exists values: _ { count(after _) = 10 }
@@ -80,107 +79,117 @@ match a: assign {
 emit v suppress comments("PYI052") from "python/ruff/noqa-directives";
 
 match a: assign {
-    value: v: _,
+    first value: v: _,
     ancestor "function-def" | "async-function-def" | lambda
 };
 exclude v;
 
 match cls: "class-def" {
-    contains outside("function-def" | "async-function-def" | "class-def" | assign | "ann-assign") base: name | attribute { parent element "call-arguments" },
-    body: assign { value: v: _ }
-} where base.qualified_name in [
-    "enum.Enum", "enum.IntEnum", "enum.StrEnum", "enum.Flag", "enum.IntFlag", "enum.ReprEnum", "enum.CheckEnum"
-];
+    contains outside("function-def" | "async-function-def" | "class-def" | assign | "ann-assign") base: name | attribute { parent element "call-arguments" } where base.qualified_name in [
+        "enum.Enum", "enum.IntEnum", "enum.StrEnum", "enum.Flag", "enum.IntFlag", "enum.ReprEnum", "enum.CheckEnum"
+    ],
+    body: assign { first value: v: _ }
+};
 exclude v;
 
 match cls: "class-def" {
-    contains outside("function-def" | "async-function-def" | "class-def" | assign | "ann-assign") subscript { value: base: name | attribute, parent element "call-arguments" },
-    body: assign { value: v: _ }
-} where base.qualified_name in [
-    "enum.Enum", "enum.IntEnum", "enum.StrEnum", "enum.Flag", "enum.IntFlag", "enum.ReprEnum", "enum.CheckEnum"
-];
+    contains outside("function-def" | "async-function-def" | "class-def" | assign | "ann-assign") subscript { first value: base: name | attribute where base.qualified_name in [
+        "enum.Enum", "enum.IntEnum", "enum.StrEnum", "enum.Flag", "enum.IntFlag", "enum.ReprEnum", "enum.CheckEnum"
+    ], parent element "call-arguments" },
+    body: assign { first value: v: _ }
+};
 exclude v;
 
-match cls: "class-def" {
-    has element "call-arguments" {
-        has bref: name {
-            declaration base_cls: "class-def" {
-                has element "call-arguments" { has eb: name | attribute }
+match a: assign {
+    first value: v: _,
+    parent cls: "class-def" {
+        has element "call-arguments" {
+            has bref: name {
+                declaration base_cls: "class-def" {
+                    has element "call-arguments" { has eb: name | attribute where eb.qualified_name in [
+                        "enum.Enum", "enum.IntEnum", "enum.StrEnum", "enum.Flag", "enum.IntFlag", "enum.ReprEnum", "enum.CheckEnum"
+                    ] }
+                }
             }
         }
-    },
-    body: assign { value: v: _ }
-} where eb.qualified_name in [
-    "enum.Enum", "enum.IntEnum", "enum.StrEnum", "enum.Flag", "enum.IntFlag", "enum.ReprEnum", "enum.CheckEnum"
-] and base_cls.start < cls.start;
-exclude v;
-
-match module {
-    body: base_cls: "class-def" {
-        has element "call-arguments" { has bref2: name }
-    },
-    body: base_cls2: "class-def" {
-        name: b2n: element identifier,
-        has element "call-arguments" { has eb: name | attribute }
-    },
-    body: cls: "class-def" {
-        has element "call-arguments" {
-            has bref: name { declaration base_cls_ref: "class-def" }
-        },
-        body: assign { value: v: _ }
     }
-} where eb.qualified_name in [
-    "enum.Enum", "enum.IntEnum", "enum.StrEnum", "enum.Flag", "enum.IntFlag", "enum.ReprEnum", "enum.CheckEnum"
-] and base_cls_ref.start = base_cls.start
-  and bref2.text = b2n.text
-  and base_cls.start < cls.start;
+} where base_cls.start < cls.start;
 exclude v;
 
-match cls: "class-def" {
-    has element "call-arguments" {
-        has attribute {
-            value: oref: name {
-                declaration outer_cls: "class-def" {
-                    body: base_cls: "class-def" {
-                        name: bname: element identifier,
-                        has element "call-arguments" { has eb: name | attribute }
-                    }
-                }
-            },
-            attr: aname: element identifier
-        }
-    },
-    body: assign { value: v: _ }
-} where eb.qualified_name in [
-    "enum.Enum", "enum.IntEnum", "enum.StrEnum", "enum.Flag", "enum.IntFlag", "enum.ReprEnum", "enum.CheckEnum"
-] and aname.text = bname.text
-  and base_cls.binding_writes = 0;
-exclude v;
-
-match cls: "class-def" {
-    has element "call-arguments" {
-        has attribute {
-            value: attribute {
-                value: oref: name {
-                    declaration outer_cls: "class-def" {
-                        body: inner_cls: "class-def" {
-                            name: iname: element identifier,
-                            body: base_cls: "class-def" {
-                                name: bname: element identifier,
-                                has element "call-arguments" { has eb: name | attribute }
+match a: assign {
+    first value: v: _,
+    parent cls: "class-def" {
+        first has element "call-arguments" {
+            has bref: name {
+                declaration base_cls: "class-def" {
+                    first has element "call-arguments" {
+                        has bref2: name
+                    },
+                    parent m: module {
+                        body: base_cls2: "class-def" {
+                            name: b2n: element identifier,
+                            has element "call-arguments" {
+                                has eb: name | attribute where eb.qualified_name in [
+                                    "enum.Enum", "enum.IntEnum", "enum.StrEnum", "enum.Flag", "enum.IntFlag", "enum.ReprEnum", "enum.CheckEnum"
+                                ]
                             }
                         }
                     }
-                },
-                attr: mid: element identifier
-            },
-            attr: aname: element identifier
+                }
+            }
         }
-    },
-    body: assign { value: v: _ }
-} where eb.qualified_name in [
-    "enum.Enum", "enum.IntEnum", "enum.StrEnum", "enum.Flag", "enum.IntFlag", "enum.ReprEnum", "enum.CheckEnum"
-] and mid.text = iname.text
-  and aname.text = bname.text
-  and base_cls.binding_writes = 0;
+    }
+} where bref2.text = b2n.text
+  and base_cls.start < cls.start;
+exclude v;
+
+match a: assign {
+    first value: v: _,
+    parent cls: "class-def" {
+        has element "call-arguments" {
+            has attribute {
+                first value: oref: name {
+                    declaration outer_cls: "class-def" {
+                        body: base_cls: "class-def" {
+                            name: bname: element identifier,
+                            has element "call-arguments" { has eb: name | attribute where eb.qualified_name in [
+                                "enum.Enum", "enum.IntEnum", "enum.StrEnum", "enum.Flag", "enum.IntFlag", "enum.ReprEnum", "enum.CheckEnum"
+                            ] }
+                        } where base_cls.binding_writes = 0
+                    }
+                },
+                attr: aname: element identifier
+            }
+        }
+    }
+} where aname.text = bname.text;
+exclude v;
+
+match a: assign {
+    first value: v: _,
+    parent cls: "class-def" {
+        has element "call-arguments" {
+            has attribute {
+                first value: attribute {
+                    first value: oref: name {
+                        declaration outer_cls: "class-def" {
+                            body: inner_cls: "class-def" {
+                                name: iname: element identifier,
+                                body: base_cls: "class-def" {
+                                    name: bname: element identifier,
+                                    has element "call-arguments" { has eb: name | attribute where eb.qualified_name in [
+                                        "enum.Enum", "enum.IntEnum", "enum.StrEnum", "enum.Flag", "enum.IntFlag", "enum.ReprEnum", "enum.CheckEnum"
+                                    ] }
+                                } where base_cls.binding_writes = 0
+                            }
+                        }
+                    },
+                    attr: mid: element identifier
+                },
+                attr: aname: element identifier
+            }
+        }
+    }
+} where mid.text = iname.text
+  and aname.text = bname.text;
 exclude v;

@@ -10,10 +10,128 @@ use rustc_hash::FxHashSet;
 use ryo_language::walk::concepts::syntax_tree::schema::KindMask;
 use ryo_language::{Flag, KindBits, SyntaxProperty};
 use ryo_plan::pattern_plan::types::{
-    CaptureMode, Comparison, EdgeKey, EdgePath, MatchElement, MatchExtent, MatchProperty,
-    MatchValue, Navigation,
+    CaptureMode, Comparison, EdgeKey, EdgePath, EmissionPolicy, MatchClause, MatchElement,
+    MatchExtent, MatchProperty, MatchValue, Navigation, PolicyRequest, PolicyScope, Series,
+    SpanBound, StructuralTest,
 };
 use ryo_table::table::types::Count;
+
+/// Collect all capture slots read inside a `Series` expression tree.
+fn collect_series_slots<'a>(
+    series: &'a Series,
+    out: &mut FxHashSet<Count>,
+    values: &mut Vec<&'a MatchValue>,
+) {
+    let mut stack = vec![series];
+    while let Some(cur) = stack.pop() {
+        match cur {
+            Series::Start(slot) | Series::Column(slot, _) => out.extend([*slot]),
+            Series::Difference(lhs, rhs) | Series::PriorMax(lhs, rhs) => {
+                stack.push(lhs);
+                stack.push(rhs);
+            }
+            Series::Value(inner) => values.push(inner),
+        }
+    }
+}
+
+/// Collect all capture slots read inside a `MatchValue` expression tree.
+fn collect_value_slots(value: &MatchValue, out: &mut FxHashSet<Count>) {
+    let mut stack = vec![value];
+    while let Some(cur) = stack.pop() {
+        match cur {
+            MatchValue::Read(slot, _)
+            | MatchValue::LeadingGap(slot)
+            | MatchValue::TrailingGap(slot)
+            | MatchValue::AncestorCount(slot, _)
+            | MatchValue::ChildCount(slot, _) => out.extend([*slot]),
+            MatchValue::Between(lhs, rhs) => out.extend([*lhs, *rhs]),
+            MatchValue::Maximum(series) | MatchValue::DistinctCount(series) => {
+                collect_series_slots(series, out, &mut stack);
+            }
+            MatchValue::StripPrefix(inner, _)
+            | MatchValue::StripSuffix(inner, _)
+            | MatchValue::Lower(inner)
+            | MatchValue::NaturalKey(inner)
+            | MatchValue::CharLen(inner)
+            | MatchValue::CountMatches(inner, _)
+            | MatchValue::DistinctMatches(inner, _)
+            | MatchValue::FirstInFile(inner)
+            | MatchValue::PrevInFile(inner)
+            | MatchValue::PriorCountInFile(inner)
+            | MatchValue::CountInFile(inner) => stack.push(inner),
+            MatchValue::Tuple(items) => stack.extend(items.iter()),
+            MatchValue::Concat(lhs, rhs)
+            | MatchValue::Add(lhs, rhs)
+            | MatchValue::Subtract(lhs, rhs) => {
+                stack.push(lhs);
+                stack.push(rhs);
+            }
+            MatchValue::Path(_)
+            | MatchValue::Bytes(_)
+            | MatchValue::ByteSet(_)
+            | MatchValue::TupleSet(_)
+            | MatchValue::Number(_) => {}
+        }
+    }
+}
+
+/// Collect `EdgeKey::Equal.sibling` slots that are never referenced outside their own key edge.
+pub(super) fn collect_key_only_slots(clause: &MatchClause) -> FxHashSet<Count> {
+    let mut key_siblings = FxHashSet::default();
+    let mut external = FxHashSet::default();
+    external.extend([Count(0)]);
+    let add_bound = |bound: SpanBound, set: &mut FxHashSet<Count>| match bound {
+        SpanBound::Start(slot)
+        | SpanBound::End(slot)
+        | SpanBound::LineStart(slot)
+        | SpanBound::NextLine(slot) => set.extend([slot]),
+    };
+    match clause.extent {
+        MatchExtent::Span(slot)
+        | MatchExtent::Exclude(slot)
+        | MatchExtent::ExcludeSpan(slot)
+        | MatchExtent::Keyed(slot) => external.extend([slot]),
+        MatchExtent::Bounds(lhs, rhs) => {
+            add_bound(lhs, &mut external);
+            add_bound(rhs, &mut external);
+        }
+        MatchExtent::First | MatchExtent::Single | MatchExtent::Line => {}
+    }
+    if let EmissionPolicy::Suppress(PolicyRequest {
+        owner: PolicyScope::Binding(slot),
+        ..
+    }) = &clause.suppression
+    {
+        external.extend([*slot]);
+    }
+    for cond in clause.conditions.iter().chain(
+        clause
+            .or_groups
+            .iter()
+            .flat_map(|group| group.0.iter().flat_map(|branch| branch.iter())),
+    ) {
+        collect_value_slots(&cond.left, &mut external);
+        collect_value_slots(&cond.right, &mut external);
+    }
+    let mut stack = vec![&clause.root];
+    while let Some(cur) = stack.pop() {
+        for test in &cur.tests {
+            if let StructuralTest::Join { other_slot, .. } = test {
+                external.extend([*other_slot]);
+            }
+        }
+        for edge in &cur.edges {
+            if let EdgeKey::Equal { sibling, owner, .. } = edge.key {
+                key_siblings.extend([sibling]);
+                external.extend([owner]);
+            }
+            stack.push(&edge.target);
+        }
+    }
+    key_siblings.retain(|slot| !external.contains(slot));
+    key_siblings
+}
 
 /// Returns [`Flag::Raised`] if `val` requires parent/owner syntax context at runtime.
 fn value_uses_owner_context(val: &MatchValue) -> Flag {
@@ -113,24 +231,24 @@ fn slot_in_root_subtree(
     if slot_bound_only_downward(root, slot) == Flag::Lowered {
         return Flag::Lowered;
     }
-    let expands_slot = |cond: &CompiledCondition| {
-        cond.reads.iter().any(|read| {
+    if conditions
+        .iter()
+        .chain(
+            or_groups
+                .iter()
+                .flat_map(|group| group.0.iter())
+                .flat_map(|branch| branch.iter()),
+        )
+        .flat_map(|cond| cond.reads.iter())
+        .any(|read| {
             read.slot == slot
                 && matches!(
                     read.property,
                     SyntaxProperty::BindingDeclaration | SyntaxProperty::BindingTarget
                 )
         })
-    };
-    if conditions.iter().any(expands_slot) {
+    {
         return Flag::Lowered;
-    }
-    for group in or_groups {
-        for branch in &group.0 {
-            if branch.iter().any(expands_slot) {
-                return Flag::Lowered;
-            }
-        }
     }
     Flag::Raised
 }
@@ -483,12 +601,30 @@ fn collect_token_root_anc_masks(
     )
 }
 
-/// Returns [`Flag::Raised`] if a single-kind token root requires a same-kind sibling along `navs`.
-fn requires_same_kind_token_edge(root: &CompiledShape, navs: &[Navigation]) -> Flag {
+/// Sibling-direction scope checked by [`requires_same_kind_token_edge`].
+#[derive(Clone, Copy)]
+enum SameKindNavScope {
+    /// Any prior, previous, or after sibling edge.
+    PriorPrevOrAfter,
+    /// Only immediately preceding sibling edges (`Prior` or `Prev`).
+    PriorOrPrev,
+}
+
+/// Returns [`Flag::Raised`] if a single-kind token root requires a same-kind sibling along `scope`.
+fn requires_same_kind_token_edge(root: &CompiledShape, scope: SameKindNavScope) -> Flag {
     if let [req_kind] = root.kinds.as_ref() {
         for edge in &root.edges {
+            let nav_matches = match scope {
+                SameKindNavScope::PriorPrevOrAfter => matches!(
+                    edge.navigation,
+                    Navigation::Prior | Navigation::Prev | Navigation::After
+                ),
+                SameKindNavScope::PriorOrPrev => {
+                    matches!(edge.navigation, Navigation::Prior | Navigation::Prev)
+                }
+            };
             if classify::pos_seal(edge.seal) == Flag::Raised
-                && navs.contains(&edge.navigation)
+                && nav_matches
                 && edge.target.element == MatchElement::Token
                 && edge.target.kinds.as_ref() == [*req_kind]
             {
@@ -501,17 +637,16 @@ fn requires_same_kind_token_edge(root: &CompiledShape, navs: &[Navigation]) -> F
 
 /// Returns [`Flag::Raised`] if no condition inside any branch of `or_groups` reads owner context.
 fn all_or_groups_owner_free(or_groups: &[CompiledOrGroup]) -> Flag {
-    for group in or_groups {
-        for branch in &group.0 {
-            if branch
-                .iter()
-                .any(|cond| cond_uses_owner_context(cond) == Flag::Raised)
-            {
-                return Flag::Lowered;
-            }
-        }
+    if or_groups
+        .iter()
+        .flat_map(|group| group.0.iter())
+        .flat_map(|branch| branch.iter())
+        .any(|cond| cond_uses_owner_context(cond) == Flag::Raised)
+    {
+        Flag::Lowered
+    } else {
+        Flag::Raised
     }
-    Flag::Raised
 }
 
 /// Builds token-root dispatch metadata if the clause can match tokens directly at its root.
@@ -540,12 +675,10 @@ pub(super) fn build_token_root_presence(inputs: &TokenRootInputs<'_>) -> TokenRo
     } else {
         Flag::Lowered
     };
-    let require_prior_same_kind = requires_same_kind_token_edge(
-        root,
-        &[Navigation::Prior, Navigation::Prev, Navigation::After],
-    );
+    let require_prior_same_kind =
+        requires_same_kind_token_edge(root, SameKindNavScope::PriorPrevOrAfter);
     let require_adjacent_same_kind =
-        requires_same_kind_token_edge(root, &[Navigation::Prior, Navigation::Prev]);
+        requires_same_kind_token_edge(root, SameKindNavScope::PriorOrPrev);
     let flat_scope = if root.element == MatchElement::Token
         && root.edges.is_empty()
         && root.field_index_tests.is_empty()

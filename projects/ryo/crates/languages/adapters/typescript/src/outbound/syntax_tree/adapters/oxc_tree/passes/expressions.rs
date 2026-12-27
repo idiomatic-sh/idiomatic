@@ -5,19 +5,15 @@ pub(in super::super) use super::expressions_key::expression_key_with;
 use super::super::constants::{LITERAL_FALSE, LITERAL_NULL, LITERAL_TRUE};
 use super::super::schemas;
 use super::super::types::{
-    ImportExportName, ImportTable, ImportTarget, LexicalContext, ModuleSpecId, NodeForm,
-    OxcExpressionEffect, OxcKind, OxcNode, SourceText, StaticNameBytes, TagBits,
+    LexicalContext, NodeForm, OxcExpressionEffect, OxcKind, OxcNode, SourceText, StaticNameBytes,
+    TagBits,
 };
 use super::children;
 use crate::domain::fields::types::Field;
 use crate::domain::nodes::types::Node;
 use oxc_allocator::{Address, GetAddress as _};
 use oxc_ast::AstKind;
-use oxc_ast::ast::{
-    ClassElement, Decorator, Expression, ImportDeclarationSpecifier, Program, PropertyKey,
-    Statement, UnaryOperator,
-};
-use oxc_semantic::{Scoping, SymbolId};
+use oxc_ast::ast::{ClassElement, Decorator, PropertyKey, UnaryOperator};
 use oxc_span::GetSpan as _;
 use oxc_syntax::number::{BigintBase, NumberBase};
 use rustc_hash::FxHashMap;
@@ -390,179 +386,6 @@ pub(in super::super) fn literal_or_name_fact(
         };
     }
     SyntaxValue::Absent
-}
-
-/// Upper bound on retained UTF-8 scratch capacity for `QualifiedName` materialization.
-const QNAME_SCRATCH_RETAIN_BYTES: usize = 4_096_usize;
-
-/// Record all specifiers from one ES `ImportDeclaration` referencing shared `module_id`.
-fn collect_decl_specifiers(
-    module: ModuleSpecId,
-    specs: &[ImportDeclarationSpecifier<'_>],
-    by_symbol: &mut FxHashMap<SymbolId, ImportTarget>,
-) {
-    for spec in specs {
-        match spec {
-            ImportDeclarationSpecifier::ImportSpecifier(item) => {
-                if let Some(sym) = item.local.symbol_id.get() {
-                    drop(by_symbol.insert(
-                        sym,
-                        ImportTarget {
-                            module,
-                            export: ImportExportName::Named(item.imported.name().as_str().into()),
-                        },
-                    ));
-                }
-            }
-            ImportDeclarationSpecifier::ImportDefaultSpecifier(item) => {
-                if let Some(sym) = item.local.symbol_id.get() {
-                    drop(by_symbol.insert(
-                        sym,
-                        ImportTarget {
-                            module,
-                            export: ImportExportName::Default,
-                        },
-                    ));
-                }
-            }
-            ImportDeclarationSpecifier::ImportNamespaceSpecifier(item) => {
-                if let Some(sym) = item.local.symbol_id.get() {
-                    drop(by_symbol.insert(
-                        sym,
-                        ImportTarget {
-                            module,
-                            export: ImportExportName::Namespace,
-                        },
-                    ));
-                }
-            }
-        }
-    }
-}
-
-/// Collect ES import declarations into an O(K + L) shared-prefix `ImportTable`.
-pub(in super::super) fn collect_imports(program: &Program<'_>) -> ImportTable {
-    let mut modules: Vec<Box<str>> = Vec::new();
-    let mut module_ids: FxHashMap<&str, ModuleSpecId> = FxHashMap::default();
-    let mut by_symbol = FxHashMap::default();
-    for stmt in &program.body {
-        let Statement::ImportDeclaration(decl) = stmt else {
-            continue;
-        };
-        let Some(specs) = decl.specifiers.as_ref() else {
-            continue;
-        };
-        if specs.is_empty() {
-            continue;
-        }
-        let spec_str = decl.source.value.as_str();
-        let mod_id = if let Some(&existing) = module_ids.get(spec_str) {
-            existing
-        } else {
-            let Ok(raw_id) = u32::try_from(modules.len()) else {
-                continue;
-            };
-            let id = ModuleSpecId(raw_id);
-            modules.push(Box::from(spec_str));
-            module_ids.extend([(spec_str, id)]);
-            id
-        };
-        collect_decl_specifiers(mod_id, specs, &mut by_symbol);
-    }
-    ImportTable { modules, by_symbol }
-}
-
-/// Inspect scope-aware `QualifiedName` as `&str` using a bounded scratch buffer when needed.
-pub(in super::super) fn with_qualified_name_str<R>(
-    kind: AstKind<'_>,
-    scoping: &Scoping,
-    imports: &ImportTable,
-    scratch: &mut String,
-    mut inspect: impl FnMut(&str) -> R,
-) -> StaticNameBytes<R> {
-    let mut parts = Vec::new();
-    let root = if let AstKind::IdentifierReference(ident) = kind {
-        ident
-    } else if let AstKind::StaticMemberExpression(member) = kind {
-        parts.push(member.property.name.as_str());
-        let mut cur = member.object.without_parentheses();
-        loop {
-            if let Expression::Identifier(ident) = cur {
-                break ident.as_ref();
-            }
-            if let Expression::StaticMemberExpression(inner) = cur {
-                parts.push(inner.property.name.as_str());
-                cur = inner.object.without_parentheses();
-                continue;
-            }
-            return StaticNameBytes::Absent;
-        }
-    } else {
-        return StaticNameBytes::Absent;
-    };
-    let import_entry = root
-        .reference_id
-        .get()
-        .and_then(|ref_id| scoping.get_reference(ref_id).symbol_id())
-        .and_then(|sym| imports.by_symbol.get(&sym));
-
-    if parts.is_empty() {
-        if let Some(entry) = import_entry {
-            if matches!(entry.export, ImportExportName::Namespace)
-                && let Some(module) = imports
-                    .modules
-                    .get(usize::try_from(entry.module.0).unwrap_or(usize::MAX))
-            {
-                return StaticNameBytes::Found(inspect(module.as_ref()));
-            }
-        } else {
-            return StaticNameBytes::Found(inspect(root.name.as_str()));
-        }
-    }
-
-    scratch.clear();
-    if let Some(entry) = import_entry
-        && let Some(module) = imports
-            .modules
-            .get(usize::try_from(entry.module.0).unwrap_or(usize::MAX))
-    {
-        scratch.push_str(module.as_ref());
-        match &entry.export {
-            ImportExportName::Named(exported) => {
-                scratch.push('.');
-                scratch.push_str(exported.as_ref());
-            }
-            ImportExportName::Default => scratch.push_str(".default"),
-            ImportExportName::Namespace => {}
-        }
-    } else {
-        scratch.push_str(root.name.as_str());
-    }
-    for part in parts.iter().rev() {
-        scratch.push('.');
-        scratch.push_str(part);
-    }
-    let result = inspect(scratch.as_str());
-    if scratch.capacity() > QNAME_SCRATCH_RETAIN_BYTES {
-        scratch.clear();
-        scratch.shrink_to(QNAME_SCRATCH_RETAIN_BYTES);
-    }
-    StaticNameBytes::Found(result)
-}
-
-/// Answer scope-aware `QualifiedName` for identifier references and dotted static member chains.
-pub(in super::super) fn qualified_name_fact(
-    kind: AstKind<'_>,
-    scoping: &Scoping,
-    imports: &ImportTable,
-    scratch: &mut String,
-) -> SyntaxValue {
-    match with_qualified_name_str(kind, scoping, imports, scratch, |text| {
-        SyntaxValue::Text(text.into())
-    }) {
-        StaticNameBytes::Found(val) => val,
-        StaticNameBytes::Absent => SyntaxValue::Absent,
-    }
 }
 
 /// Inspect `StaticName` as borrowed UTF-8 bytes without heap allocation on common AST kinds.

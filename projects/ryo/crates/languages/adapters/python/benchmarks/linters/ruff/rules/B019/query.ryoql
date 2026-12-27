@@ -13,10 +13,10 @@ const STATIC_OR_CLASS_DECS = [
 step unsub = subscript.value;
 
 pattern enum_base_expr = eb: name | attribute where eb.qualified_name in @ENUM_BASES
-                       | subscript { value: eb: name | attribute where eb.qualified_name in @ENUM_BASES };
+                       | subscript { first value: eb: name | attribute where eb.qualified_name in @ENUM_BASES };
 
 pattern enum_cls_0_direct = "class-def" { has element "call-arguments" { has eb: name | attribute where eb.qualified_name in @ENUM_BASES } };
-pattern enum_cls_0_sub = "class-def" { has element "call-arguments" { has subscript { value: eb: name | attribute where eb.qualified_name in @ENUM_BASES } } };
+pattern enum_cls_0_sub = "class-def" { has element "call-arguments" { has subscript { first value: eb: name | attribute where eb.qualified_name in @ENUM_BASES } } };
 pattern enum_cls_0 = @enum_cls_0_direct | @enum_cls_0_sub;
 pattern enum_cls_1 = "class-def" { has element "call-arguments" { has through(unsub)* ref1: name { declaration @enum_cls_0, not exists declaration fwd1: "class-def" where fwd1.scope_id = ref1.scope_id and fwd1.start > ref1.start } } };
 pattern enum_cls_2 = "class-def" { has element "call-arguments" { has through(unsub)* ref2: name { declaration @enum_cls_1, not exists declaration fwd2: "class-def" where fwd2.scope_id = ref2.scope_id and fwd2.start > ref2.start } } };
@@ -29,7 +29,7 @@ pattern dec_call_or_name = f: name {} | f: attribute {} | call { func: f: name |
 
 pattern attr1_enum_direct = attribute {
     attr: aname: element identifier,
-    value: oref: name {
+    first value: oref: name {
         declaration outer_cls: "class-def" {
             body: base_cls: @enum_cls_0_direct {
                 name: bname: element identifier where bname.text = aname.text,
@@ -42,7 +42,7 @@ pattern attr1_enum_direct = attribute {
 
 pattern attr1_enum_sub = attribute {
     attr: aname: element identifier,
-    value: oref: name {
+    first value: oref: name {
         declaration outer_cls: "class-def" {
             body: base_cls: @enum_cls_0_sub {
                 name: bname: element identifier where bname.text = aname.text,
@@ -67,9 +67,10 @@ match d: element decorator {
 } where f.qualified_name in @STATIC_OR_CLASS_DECS;
 exclude d;
 
-match fn: "function-def" | "async-function-def" {
-    "decorator-list": d: element decorator,
-    nearest cls: @enum_cls_any
+match d: element decorator {
+    parent fn: "function-def" | "async-function-def" {
+        nearest cls: @enum_cls_any
+    }
 };
 exclude d;
 
@@ -109,24 +110,25 @@ match cls: "class-def" {
 };
 exclude d;
 
-match fn: "function-def" | "async-function-def" {
-    "decorator-list": d: element decorator,
-    nearest cls: "class-def" {
-        has element "call-arguments" {
-            has through(unsub)* attribute {
-                attr: aname: element identifier,
-                value: attribute {
-                    attr: ai: element identifier,
+match d: element decorator {
+    parent fn: "function-def" | "async-function-def" {
+        nearest cls: "class-def" {
+            has element "call-arguments" {
+                has through(unsub)* attribute {
+                    attr: aname: element identifier,
                     value: attribute {
-                        attr: am: element identifier,
-                        value: oref: name {
-                            declaration outer_cls: "class-def" {
-                                body: mid_cls: "class-def" {
-                                    name: mname: element identifier where mname.text = am.text,
-                                    body: inner_cls: "class-def" {
-                                        name: iname: element identifier where iname.text = ai.text,
-                                        body: base_cls: @enum_cls_0 {
-                                            name: bname: element identifier where bname.text = aname.text
+                        attr: ai: element identifier,
+                        value: attribute {
+                            attr: am: element identifier,
+                            value: oref: name {
+                                declaration outer_cls: "class-def" {
+                                    body: mid_cls: "class-def" {
+                                        name: mname: element identifier where mname.text = am.text,
+                                        body: inner_cls: "class-def" {
+                                            name: iname: element identifier where iname.text = ai.text,
+                                            body: base_cls: @enum_cls_0 {
+                                                name: bname: element identifier where bname.text = aname.text
+                                            }
                                         }
                                     }
                                 }

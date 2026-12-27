@@ -2,7 +2,9 @@
 
 use super::super::constants::BASH_BUILTIN_VARIABLES;
 use super::super::schemas;
-use super::super::types::{BashNode, BindingCategory, GrammarTables, ScopeAction, SourceText};
+use super::super::types::{
+    BashNode, BindingCategory, GrammarTables, RootNodeId, ScopeAction, SourceText,
+};
 use crate::domain::labels::types::Field;
 use core::num::NonZeroU16;
 use rustc_hash::{FxBuildHasher, FxHashSet};
@@ -10,6 +12,7 @@ use ryo_language::walk::concepts::lexical_scope::schema::{
     BuiltinStatus, DeclPlacement, NamespaceId,
 };
 use ryo_language::walk::concepts::syntax_stream::schema::BindingAccess;
+use ryo_language::walk::concepts::syntax_tree::schema::SiblingEdges;
 use ryo_language::{ByteSpan, FieldCode, Flag, Offset};
 use tree_sitter::{Node as TsNode, Tree, TreeCursor};
 
@@ -20,6 +23,10 @@ pub(in super::super) const NAMESPACE_FUNC: NamespaceId = NamespaceId(1);
 
 /// Pure-data Bash walker collecting ordered `ScopeAction`s for `LexicalScopeServicePort`.
 struct Builder<'ast, 'a> {
+    /// File root node for top-down field lookup without `TsNode::parent()`.
+    root: TsNode<'ast>,
+    /// O(1) root node id for span clamping without `TsNode::parent()`.
+    root_id: RootNodeId,
     /// Source text.
     source: SourceText<'ast>,
     /// Source byte length for span clamping.
@@ -50,9 +57,12 @@ pub(in super::super) fn collect_binding_actions<'ast>(
     tables: &GrammarTables,
 ) -> Vec<ScopeAction<'ast>> {
     let root = tree.root_node();
+    let root_id = RootNodeId(root.id());
     let mut scope_spans = FxHashSet::with_hasher(FxBuildHasher);
-    scope_spans.extend([schemas::node_span(root, source_len)]);
+    scope_spans.extend([schemas::node_span(root, root_id, source_len)]);
     let mut builder = Builder {
+        root,
+        root_id,
         source,
         source_len,
         tables,
@@ -117,6 +127,7 @@ pub(in super::super) fn push_ancestors<'ast>(
     if root.id() == target.id() {
         return;
     }
+    let root_id = root.id();
     let mut cursor = root.walk();
     loop {
         let current = cursor.node();
@@ -124,9 +135,15 @@ pub(in super::super) fn push_ancestors<'ast>(
             let field_code = cursor.field_id().map_or(FieldCode::NO_FIELD, |raw_id| {
                 schemas::field_code(tables, raw_id.get())
             });
+            let edges = if current.id() == root_id {
+                SiblingEdges::Neither
+            } else {
+                SiblingEdges::Both
+            };
             ancestors.push(BashNode {
                 raw: current,
                 field_code,
+                edges,
             });
         }
         match descend_to_target(&mut cursor, target) {
@@ -149,29 +166,23 @@ fn has_same_span_child(node: TsNode<'_>) -> Flag {
     Flag::Lowered
 }
 
-/// Resolve the incoming grammar `FieldCode` of `ts_node` relative to its parent.
-fn resolve_field_code(ts_node: TsNode<'_>, tables: &GrammarTables) -> FieldCode {
-    let Some(parent) = ts_node.parent() else {
+/// Resolve the incoming grammar `FieldCode` of `target` by top-down cursor descent from `root`.
+fn resolve_field_code(root: TsNode<'_>, target: TsNode<'_>, tables: &GrammarTables) -> FieldCode {
+    if root.id() == target.id() {
         return FieldCode::NO_FIELD;
-    };
-    let mut cursor = parent.walk();
-    if cursor
-        .goto_first_child_for_byte(ts_node.start_byte())
-        .is_some()
-    {
-        loop {
-            let child = cursor.node();
-            if child.id() == ts_node.id() {
+    }
+    let mut cursor = root.walk();
+    loop {
+        match descend_to_target(&mut cursor, target) {
+            DescendStep::Descended => {}
+            DescendStep::ReachedTarget => {
                 return cursor.field_id().map_or(FieldCode::NO_FIELD, |raw_id| {
                     schemas::field_code(tables, raw_id.get())
                 });
             }
-            if child.start_byte() > ts_node.start_byte() || !cursor.goto_next_sibling() {
-                break;
-            }
+            DescendStep::Done => return FieldCode::NO_FIELD,
         }
     }
-    FieldCode::NO_FIELD
 }
 
 impl<'ast> Builder<'ast, '_> {
@@ -186,7 +197,7 @@ impl<'ast> Builder<'ast, '_> {
 
     /// Push a lexical scope for `node`.
     fn push_scope(&mut self, node: TsNode<'ast>) {
-        let raw_span = schemas::node_span(node, self.source_len);
+        let raw_span = schemas::node_span(node, self.root_id, self.source_len);
         let scope_span = if self.scope_spans.insert(raw_span) {
             raw_span
         } else {
@@ -215,9 +226,15 @@ impl<'ast> Builder<'ast, '_> {
 
     /// Build a canonical `BashNode` anchor for `anchor`.
     fn make_anchor(&self, anchor: TsNode<'ast>) -> BashNode<'ast> {
+        let edges = if anchor.id() == self.root_id.0 {
+            SiblingEdges::Neither
+        } else {
+            SiblingEdges::Both
+        };
         BashNode {
             raw: anchor,
-            field_code: resolve_field_code(anchor, self.tables),
+            field_code: resolve_field_code(self.root, anchor, self.tables),
+            edges,
         }
     }
 
@@ -230,7 +247,7 @@ impl<'ast> Builder<'ast, '_> {
         category: BindingCategory,
         placement: DeclPlacement,
     ) {
-        let node_span = schemas::node_span(anchor, self.source_len);
+        let node_span = schemas::node_span(anchor, self.root_id, self.source_len);
         self.actions.push(ScopeAction::RecordNodeScope(decl_span));
         self.actions.push(ScopeAction::Declare {
             namespace: NAMESPACE_VAR,
@@ -245,7 +262,7 @@ impl<'ast> Builder<'ast, '_> {
 
     /// Declare a function symbol in the script root scope.
     fn declare_func(&mut self, name: &'ast str, decl_span: ByteSpan, anchor: TsNode<'ast>) {
-        let node_span = schemas::node_span(anchor, self.source_len);
+        let node_span = schemas::node_span(anchor, self.root_id, self.source_len);
         self.known_funcs.extend([name]);
         self.actions.push(ScopeAction::RecordNodeScope(decl_span));
         self.actions.push(ScopeAction::Declare {
@@ -261,7 +278,7 @@ impl<'ast> Builder<'ast, '_> {
 
     /// Record a variable reference occurrence at `node`.
     fn record_var_ref(&mut self, node: TsNode<'ast>, access: BindingAccess) {
-        let span = schemas::node_span(node, self.source_len);
+        let span = schemas::node_span(node, self.root_id, self.source_len);
         let name = schemas::node_text(node, self.source);
         self.actions.push(ScopeAction::RecordNodeScope(span));
         self.actions.push(ScopeAction::RecordRef {
@@ -283,7 +300,7 @@ impl<'ast> Builder<'ast, '_> {
             {
                 let name = schemas::node_text(name_node, self.source);
                 if !name.is_empty() {
-                    let span = schemas::node_span(name_node, self.source_len);
+                    let span = schemas::node_span(name_node, self.root_id, self.source_len);
                     self.declare_func(name, span, node);
                 }
             }
@@ -297,7 +314,7 @@ impl<'ast> Builder<'ast, '_> {
             self.visit_function(node);
             return;
         }
-        let span = schemas::node_span(node, self.source_len);
+        let span = schemas::node_span(node, self.root_id, self.source_len);
         self.record_scope(node, span);
 
         match node.kind() {
@@ -402,9 +419,9 @@ impl<'ast> Builder<'ast, '_> {
                 "variable_name" => {
                     let name = schemas::node_text(child, self.source);
                     if !name.is_empty() {
-                        let span = schemas::node_span(child, self.source_len);
+                        let span = schemas::node_span(child, self.root_id, self.source_len);
                         if category == BindingCategory::Export {
-                            let node_span = schemas::node_span(node, self.source_len);
+                            let node_span = schemas::node_span(node, self.root_id, self.source_len);
                             self.actions.push(ScopeAction::RefOrDeclare {
                                 name,
                                 decl_span: span,
@@ -450,7 +467,7 @@ impl<'ast> Builder<'ast, '_> {
             if let Some(target_var) = var_node {
                 let name = schemas::node_text(target_var, self.source);
                 if !name.is_empty() {
-                    let span = schemas::node_span(target_var, self.source_len);
+                    let span = schemas::node_span(target_var, self.root_id, self.source_len);
                     self.declare_var(name, span, node, category, placement);
                 }
             }
@@ -473,7 +490,7 @@ impl<'ast> Builder<'ast, '_> {
         if let Some(var_node) = node.child_by_field_id(var_id) {
             let name = schemas::node_text(var_node, self.source);
             if !name.is_empty() {
-                let span = schemas::node_span(var_node, self.source_len);
+                let span = schemas::node_span(var_node, self.root_id, self.source_len);
                 self.declare_var(
                     name,
                     span,
@@ -494,7 +511,7 @@ impl<'ast> Builder<'ast, '_> {
             if inner.kind() == "variable_name" {
                 self.record_var_ref(inner, BindingAccess::Read);
             } else if inner.kind() == "special_variable_name" {
-                let span = schemas::node_span(node, self.source_len);
+                let span = schemas::node_span(node, self.root_id, self.source_len);
                 self.actions.push(ScopeAction::RecordRef {
                     namespace: NAMESPACE_VAR,
                     name: schemas::node_text(inner, self.source),
@@ -526,7 +543,7 @@ impl<'ast> Builder<'ast, '_> {
                 saw_target = Flag::Raised;
                 if is_default_assign {
                     let name = schemas::node_text(child, self.source);
-                    let span = schemas::node_span(child, self.source_len);
+                    let span = schemas::node_span(child, self.root_id, self.source_len);
                     self.declare_var(
                         name,
                         span,
@@ -563,8 +580,8 @@ impl<'ast> Builder<'ast, '_> {
             match step {
                 ArithStep::AssignVar { lhs, node, access } => {
                     let name = schemas::node_text(lhs, self.source);
-                    let span = schemas::node_span(lhs, self.source_len);
-                    let node_span = schemas::node_span(node, self.source_len);
+                    let span = schemas::node_span(lhs, self.root_id, self.source_len);
+                    let node_span = schemas::node_span(node, self.root_id, self.source_len);
                     self.actions.push(ScopeAction::RefOrDeclare {
                         name,
                         decl_span: span,
@@ -628,7 +645,7 @@ impl<'ast> Builder<'ast, '_> {
         {
             let name = schemas::node_text(word_node, self.source);
             if self.known_funcs.contains(name) {
-                let span = schemas::node_span(word_node, self.source_len);
+                let span = schemas::node_span(word_node, self.root_id, self.source_len);
                 self.actions.push(ScopeAction::RecordRef {
                     namespace: NAMESPACE_FUNC,
                     name,

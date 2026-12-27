@@ -21,7 +21,7 @@ emit c suppress comments("PLC0132") from "python/ruff/noqa-directives";
 
 match kw: keyword {
     arg: a: element identifier,
-    value: s: constant { has element "string-part" },
+    first value: s: constant { has element "string-part" },
     parent element "call-arguments" {
         parent c: call {
             func: f: name | attribute,

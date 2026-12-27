@@ -168,6 +168,7 @@ enum QueryOrder {
     BindingsThenFlowThenBindings,
     FlowThenBindings,
     SyntacticOnly,
+    CheapFactsOnly,
     BindingsOnly,
     ScopeOnly,
 }
@@ -213,6 +214,25 @@ impl<T: SyntaxTreeServicePort> TreeWalkServicePort for MatrixWalk<'_, T> {
             QueryOrder::SyntacticOnly => {
                 let nodes = collect_nodes(self.1);
                 assert!(!nodes.is_empty());
+            }
+            QueryOrder::CheapFactsOnly => {
+                let ident_kind = syntax_types::kind_bits(Kind::Node(Node::Identifier));
+                for (node, facts) in collect_nodes(self.1) {
+                    drop(self.1.fact(node, SyntaxProperty::StaticName)?);
+                    drop(self.1.fact(node, SyntaxProperty::NumericRadix)?);
+                    drop(self.1.fact(node, SyntaxProperty::NumericValue)?);
+                    drop(self.1.fact(node, SyntaxProperty::NumericExact)?);
+                    drop(self.1.fact(node, SyntaxProperty::ExpressionPure)?);
+                    drop(self.1.fact(node, SyntaxProperty::ExpressionKey)?);
+                    drop(self.1.fact(node, SyntaxProperty::FlowReachable)?);
+                    if facts.kind != ident_kind {
+                        drop(self.1.fact(node, SyntaxProperty::StringDecoded)?);
+                        drop(self.1.fact(node, SyntaxProperty::StringEscaped)?);
+                        drop(self.1.fact(node, SyntaxProperty::PatternStatus)?);
+                        drop(self.1.fact(node, SyntaxProperty::PatternFlags)?);
+                    }
+                    drop(self.1.fact(node, SyntaxProperty::QualifiedName)?);
+                }
             }
             QueryOrder::BindingsOnly => {
                 self.0.before = Some(snapshot_bindings(self.1)?);
@@ -276,7 +296,7 @@ where
         ),
         Ok(SyntaxAcceptance::Accepted)
     );
-    assert_eq!(recorder.count("early_semantic_builds"), 0);
+    assert_eq!(recorder.count("scoping_semantic_builds"), 0);
     assert_eq!(recorder.count("full_semantic_builds"), 0);
 
     recorder.reset();
@@ -291,7 +311,7 @@ where
         ),
         Err(WalkError::Rejected)
     );
-    assert_eq!(recorder.count("early_semantic_builds"), 0);
+    assert_eq!(recorder.count("scoping_semantic_builds"), 0);
     assert_eq!(recorder.count("full_semantic_builds"), 0);
 
     recorder.reset();
@@ -306,8 +326,24 @@ where
         )?,
         SyntaxAcceptance::Accepted
     );
-    assert_eq!(recorder.count("early_semantic_builds"), 1);
-    assert!(recorder.count("early_semantic_symbols") > 0);
+    assert_eq!(recorder.count("scoping_semantic_builds"), 0);
+    assert_eq!(recorder.count("full_semantic_builds"), 0);
+    assert_eq!(recorder.count("cfg_builds"), 0);
+
+    recorder.reset();
+    let mut cheap_c = MatrixConsumer::new(QueryOrder::CheapFactsOnly);
+    let cheap_src = b"import { used } from \"pkg\";\nconst n = 42 + 1;\nconst s = \"hi\\n\";\nconst r = /abc/g;\nconst r2 = new RegExp(\"xyz\", \"i\");\nconsole.log(n, s, r, r2);\n";
+    assert_eq!(
+        open_session(
+            adapter,
+            &mut cheap_c,
+            storage,
+            NameText::from("cheap.ts"),
+            ByteSlice::from(cheap_src.as_slice()),
+        )?,
+        SyntaxAcceptance::Accepted
+    );
+    assert_eq!(recorder.count("scoping_semantic_builds"), 0);
     assert_eq!(recorder.count("full_semantic_builds"), 0);
     assert_eq!(recorder.count("cfg_builds"), 0);
 
@@ -323,7 +359,8 @@ where
         )?,
         SyntaxAcceptance::Accepted
     );
-    assert_eq!(recorder.count("early_semantic_builds"), 1);
+    assert_eq!(recorder.count("scoping_semantic_builds"), 1);
+    assert!(recorder.count("scoping_semantic_symbols") > 0);
     assert_eq!(recorder.count("full_semantic_builds"), 0);
     assert_eq!(recorder.count("cfg_builds"), 0);
 
@@ -339,7 +376,7 @@ where
         )?,
         SyntaxAcceptance::Accepted
     );
-    assert_eq!(recorder.count("early_semantic_builds"), 1);
+    assert_eq!(recorder.count("scoping_semantic_builds"), 0);
     assert_eq!(recorder.count("full_semantic_builds"), 1);
     assert_eq!(recorder.count("cfg_builds"), 1);
     Ok(())
@@ -365,12 +402,13 @@ where
         )?,
         SyntaxAcceptance::Accepted
     );
-    assert_eq!(recorder.count("early_semantic_builds"), 1);
+    assert_eq!(recorder.count("scoping_semantic_builds"), 1);
     assert_eq!(recorder.count("full_semantic_builds"), 1);
     assert_eq!(recorder.count("cfg_builds"), 1);
     assert_eq!(order_a.flow_fns, 1);
     assert_eq!(order_a.before, order_a.after);
 
+    recorder.reset();
     let mut order_b = MatrixConsumer::new(QueryOrder::FlowThenBindings);
     assert_eq!(
         open_session(
@@ -382,30 +420,11 @@ where
         )?,
         SyntaxAcceptance::Accepted
     );
+    assert_eq!(recorder.count("scoping_semantic_builds"), 0);
+    assert_eq!(recorder.count("full_semantic_builds"), 1);
+    assert_eq!(recorder.count("cfg_builds"), 1);
     assert_eq!(order_a.before, order_b.after);
 
-    let mut rej_c = MatrixConsumer::new(QueryOrder::SyntacticOnly);
-    assert_eq!(
-        open_session(
-            adapter,
-            &mut rej_c,
-            storage,
-            NameText::from("early_dup.ts"),
-            ByteSlice::from(b"let dup = 1; let dup = 2;".as_slice()),
-        ),
-        Err(WalkError::Rejected)
-    );
-    let mut with_c = MatrixConsumer::new(QueryOrder::SyntacticOnly);
-    assert_eq!(
-        open_session(
-            adapter,
-            &mut with_c,
-            storage,
-            NameText::from("strict_with.ts"),
-            ByteSlice::from(b"export const x = 1; with (x) {}".as_slice()),
-        ),
-        Err(WalkError::Rejected)
-    );
     let mut big = String::with_capacity(600_000);
     for idx in 0..20_000_usize {
         writeln!(big, "const big_{idx} = {idx};").expect("format big");

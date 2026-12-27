@@ -11,7 +11,8 @@ use crate::direct_match::schema::internal::{
     TokenRootPresence,
 };
 use crate::direct_match::schema::{
-    AdmittedMask, BitWord, ClauseId, CompiledClause, DescendBits, RequiredAdjacentToken,
+    AdmittedMask, BitWord, ClauseId, CompiledClause, CompiledCondition, CompiledOrGroup,
+    DescendBits, RequiredAdjacentToken,
 };
 use ryo_language::{Count, Flag};
 use ryo_plan::pattern_plan::types::MatchExtent;
@@ -150,31 +151,42 @@ fn clause_set_count_live(set: &ClauseSet, admitted: AdmittedMask<'_>) -> Count {
     Count(total)
 }
 
-/// Returns whether two clauses have identical file guards and file-OR groups.
-fn same_file_guards(left: &CompiledClause, right: &CompiledClause) -> Flag {
-    if left.file_guards.len() != right.file_guards.len()
-        || left.file_or_groups.len() != right.file_or_groups.len()
-    {
+/// Returns [`Flag::Raised`] if two condition slices have identical underlying conditions in order.
+fn same_condition_slice(left: &[CompiledCondition], right: &[CompiledCondition]) -> Flag {
+    if left.len() != right.len() {
         return Flag::Lowered;
     }
-    for (lhs, rhs) in left.file_guards.iter().zip(&right.file_guards) {
+    for (lhs, rhs) in left.iter().zip(right) {
         if lhs.condition != rhs.condition {
             return Flag::Lowered;
         }
     }
-    for (lhs_group, rhs_group) in left.file_or_groups.iter().zip(&right.file_or_groups) {
-        if lhs_group.0.len() != rhs_group.0.len() {
+    Flag::Raised
+}
+
+/// Returns [`Flag::Raised`] if two file-OR groups have identical branches in order.
+fn same_file_or_group(left: &CompiledOrGroup, right: &CompiledOrGroup) -> Flag {
+    if left.0.len() != right.0.len() {
+        return Flag::Lowered;
+    }
+    for (lhs_alt, rhs_alt) in left.0.iter().zip(&right.0) {
+        if same_condition_slice(lhs_alt, rhs_alt) == Flag::Lowered {
             return Flag::Lowered;
         }
-        for (lhs_alt, rhs_alt) in lhs_group.0.iter().zip(&rhs_group.0) {
-            if lhs_alt.len() != rhs_alt.len() {
-                return Flag::Lowered;
-            }
-            for (lhs_cond, rhs_cond) in lhs_alt.iter().zip(rhs_alt.iter()) {
-                if lhs_cond.condition != rhs_cond.condition {
-                    return Flag::Lowered;
-                }
-            }
+    }
+    Flag::Raised
+}
+
+/// Returns whether two clauses have identical file guards and file-OR groups.
+fn same_file_guards(left: &CompiledClause, right: &CompiledClause) -> Flag {
+    if left.file_or_groups.len() != right.file_or_groups.len()
+        || same_condition_slice(&left.file_guards, &right.file_guards) == Flag::Lowered
+    {
+        return Flag::Lowered;
+    }
+    for (lhs_group, rhs_group) in left.file_or_groups.iter().zip(&right.file_or_groups) {
+        if same_file_or_group(lhs_group, rhs_group) == Flag::Lowered {
+            return Flag::Lowered;
         }
     }
     Flag::Raised

@@ -14,7 +14,7 @@ emit s suppress comments("PLW1501") from "python/ruff/noqa-directives";
 
 match kw: keyword {
     arg: a: element identifier,
-    value: s: constant { has element "string-part" },
+    first value: s: constant { has element "string-part" },
     parent element "call-arguments" {
         parent call { func: f: name | attribute }
     }
@@ -32,7 +32,7 @@ match s: constant {
     not exists after except keyword,
     parent element "call-arguments" {
         parent call {
-            func: op: attribute { value: call { func: pf: name | attribute } }
+            func: op: attribute { first value: call { func: pf: name | attribute } }
         }
     }
 } where op.static_name = "open"
@@ -46,10 +46,10 @@ emit s suppress comments("PLW1501") from "python/ruff/noqa-directives";
 
 match kw: keyword {
     arg: a: element identifier,
-    value: s: constant { has element "string-part" },
+    first value: s: constant { has element "string-part" },
     parent element "call-arguments" {
         parent call {
-            func: op: attribute { value: call { func: pf: name | attribute } }
+            func: op: attribute { first value: call { func: pf: name | attribute } }
         }
     }
 } where op.static_name = "open"

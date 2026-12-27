@@ -15,7 +15,7 @@ use ryo_plan::pattern_plan::types::{
 
 /// Intersects `tags` in place with `tag_set` using an O(N) hash set lookup.
 pub(super) fn intersect_tags(tags: &mut Vec<KindBits>, tag_set: &[KindBits]) {
-    let allowed: FxHashSet<KindBits> = tag_set.iter().copied().collect();
+    let allowed = FxHashSet::from_iter(tag_set.iter().copied());
     let mut write = 0_usize;
     for read in 0..tags.len() {
         if let Some(&tag) = tags.get(read)
@@ -40,7 +40,7 @@ pub(super) fn intersect_op_filter(
         OpSpellingFilter::Any if next.is_empty() => OpSpellingFilter::Impossible,
         OpSpellingFilter::Any => OpSpellingFilter::OneOf(next),
         OpSpellingFilter::OneOf(prev) => {
-            let allowed: FxHashSet<&[u8]> = next.iter().map(Box::as_ref).collect();
+            let allowed = FxHashSet::from_iter(next.iter().map(Box::as_ref));
             let mut kept = Vec::new();
             for word in prev {
                 if allowed.contains(word.as_ref()) {

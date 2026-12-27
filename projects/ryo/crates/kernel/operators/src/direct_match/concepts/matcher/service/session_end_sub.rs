@@ -1,7 +1,9 @@
 //! `EndSub` continuation handler for sealed VM sub-blocks.
 
 use super::super::interface::MatcherServicePort;
-use super::super::types::{AncDelta, EndFrame, MatchFlow, MatchKeyProbe, SlotLookup, VmRun};
+use super::super::types::{
+    AncDelta, EndFrame, KeyCacheTarget, MatchFlow, MatchKeyProbe, SlotLookup, VmRun,
+};
 use super::{MatcherSessionService, dispatch, keyed_extract};
 use ryo_language::connection::errors::WalkError;
 use ryo_language::walk::concepts::syntax_tree::interface::SyntaxTreeServicePort;
@@ -169,6 +171,7 @@ where
             Ok(MatchFlow::Continue)
         }
         EndFrame::CollectKeys {
+            target,
             base_slot_len,
             sibling,
             property,
@@ -184,13 +187,28 @@ where
                 && let MatchKeyProbe::Present(key_hash) =
                     keyed_extract::eval_key_hash(session, run.step.source, bound, property)?
             {
-                let Some(index_slot) = session.state.sibling_index.slots.get_mut(kslot.0) else {
-                    return Err(WalkError::Library);
-                };
-                if index_slot.build_gen != build_gen {
-                    return Err(WalkError::Library);
+                match target {
+                    KeyCacheTarget::Sibling => {
+                        let Some(index_slot) = session.state.sibling_index.slots.get_mut(kslot.0)
+                        else {
+                            return Err(WalkError::Library);
+                        };
+                        if index_slot.build_gen != build_gen {
+                            return Err(WalkError::Library);
+                        }
+                        keyed_extract::record_key_hash(index_slot, key_hash, idx);
+                    }
+                    KeyCacheTarget::Descendant => {
+                        let Some(index_slot) = session.state.desc_index.slots.get_mut(kslot.0)
+                        else {
+                            return Err(WalkError::Library);
+                        };
+                        if index_slot.build_gen != build_gen {
+                            return Err(WalkError::Library);
+                        }
+                        keyed_extract::record_desc_key_hash(index_slot, key_hash, idx);
+                    }
                 }
-                keyed_extract::record_key_hash(index_slot, key_hash, idx);
             }
             Ok(MatchFlow::Continue)
         }

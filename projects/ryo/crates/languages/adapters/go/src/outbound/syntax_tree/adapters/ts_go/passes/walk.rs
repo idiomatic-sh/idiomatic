@@ -3,8 +3,10 @@
 use super::super::adapter::TsGoTreeService;
 use super::super::constants::WALK_STACK_INIT_CAP;
 use super::super::schemas;
-use super::super::types::{CursorStep, FrameLeave, GoNode, MappedNode, MappedTsField, WalkStep};
-use super::{children, tokens};
+use super::super::types::{
+    CursorStep, FrameLeave, GoNode, MappedNode, SiblingSeen, WalkFrame, WalkStep,
+};
+use super::children;
 use crate::domain::syntax::types::{self as syntax_types, Kind};
 use core::num::NonZeroUsize;
 use ryo_language::connection::errors::WalkError;
@@ -12,9 +14,11 @@ use ryo_language::walk::concepts::lexical_scope::interface::LexicalScopeServiceP
 use ryo_language::walk::concepts::syntax_tree::interface::{
     PreorderVisitorServicePort, PreorderWalkServicePort, SyntaxTreeServicePort as _,
 };
-use ryo_language::walk::concepts::syntax_tree::schema::{NodeFacts, NodeInterest, WalkDecision};
+use ryo_language::walk::concepts::syntax_tree::schema::{
+    NodeFacts, NodeInterest, SiblingEdges, WalkDecision,
+};
 use ryo_language::{ByteSpan, FieldCode, Flag, Instruments};
-use tree_sitter::{Node as TsNode, TreeCursor};
+use tree_sitter::TreeCursor;
 
 /// Bound zero-allocation preorder traversal session over `TsGoTreeService` using `tree_sitter::TreeCursor`.
 pub(crate) struct TsGoPreorderWalkService<'a, T, V> {
@@ -59,17 +63,22 @@ where
         };
 
         let mut cursor = root.inner.walk();
-        let mut op_cursor = root.inner.walk();
         let mut stack = Vec::with_capacity(WALK_STACK_INIT_CAP);
-        stack.push(root_leave);
+        stack.push(WalkFrame {
+            leave: root_leave,
+            seen_child: SiblingSeen::None,
+        });
         let mut step = WalkStep::Descend;
-        let comment_id = self.tree.tables().comment_kind_id.0;
 
         loop {
             match children::advance_cursor(&mut cursor, &mut step) {
                 CursorStep::AtNode => {}
                 CursorStep::LeaveParent => {
-                    if let Some(FrameLeave::Leave(leaving)) = stack.pop() {
+                    if let Some(WalkFrame {
+                        leave: FrameLeave::Leave(leaving),
+                        ..
+                    }) = stack.pop()
+                    {
                         self.visitor.leave(leaving);
                     }
                     if stack.is_empty() {
@@ -79,16 +88,7 @@ where
                 }
                 CursorStep::Done => return Ok(()),
             }
-            let ts_node = cursor.node();
-            let raw_id = ts_node.kind_id();
-            if !ts_node.is_named() || raw_id == comment_id {
-                step = WalkStep::Advance;
-                continue;
-            }
-            let field_id = cursor
-                .field_id()
-                .map_or(MappedTsField::Absent, MappedTsField::Present);
-            step = self.visit_cursor_node(ts_node, raw_id, field_id, &mut op_cursor, &mut stack)?;
+            step = self.visit_cursor_node(&cursor, &mut stack)?;
         }
     }
 }
@@ -100,20 +100,25 @@ where
     S: LexicalScopeServicePort + 'static,
     V: PreorderVisitorServicePort<GoNode<'ast>>,
 {
-    /// Process one named non-comment `TreeCursor` node and return the next traversal step.
+    /// Process the current `TreeCursor` node and return the next traversal step.
     #[inline]
     fn visit_cursor_node(
         &mut self,
-        ts_node: TsNode<'ast>,
-        raw_id: u16,
-        field_id: MappedTsField,
-        op_cursor: &mut TreeCursor<'ast>,
-        stack: &mut Vec<FrameLeave<'ast>>,
+        cursor: &TreeCursor<'ast>,
+        stack: &mut Vec<WalkFrame<'ast>>,
     ) -> Result<WalkStep, WalkError> {
+        let ts_node = cursor.node();
         let tables = self.tree.tables();
-        let kind_idx = usize::from(raw_id);
+        let kind_idx = usize::from(ts_node.kind_id());
         let Some(&MappedNode::Known(node_kind)) = tables.node_by_id.get(kind_idx) else {
             return Ok(WalkStep::Advance);
+        };
+        let has_prev = if let Some(parent_frame) = stack.last_mut() {
+            let prev = parent_frame.seen_child;
+            parent_frame.seen_child = SiblingSeen::Seen;
+            prev
+        } else {
+            SiblingSeen::None
         };
         let bits = syntax_types::kind_bits(Kind::Node(node_kind));
         let leaf = match tables.leaf_by_id.get(kind_idx) {
@@ -132,25 +137,35 @@ where
             return Ok(WalkStep::Advance);
         }
         if interest == NodeInterest::DescendOnly {
-            stack.push(FrameLeave::None);
+            stack.push(WalkFrame {
+                leave: FrameLeave::None,
+                seen_child: SiblingSeen::None,
+            });
             return Ok(WalkStep::Descend);
         }
 
-        let field = match field_id {
-            MappedTsField::Present(fid) => tables
+        let field = cursor.field_id().map_or(FieldCode::NO_FIELD, |fid| {
+            tables
                 .field_by_ts_id
                 .get(NonZeroUsize::from(fid).get())
                 .copied()
-                .unwrap_or(FieldCode::NO_FIELD),
-            MappedTsField::Absent => FieldCode::NO_FIELD,
+                .unwrap_or(FieldCode::NO_FIELD)
+        });
+        let edges = match has_prev {
+            SiblingSeen::None => SiblingEdges::NoPrev,
+            SiblingSeen::Seen => SiblingEdges::Both,
         };
         let go_node = GoNode {
             inner: ts_node,
             field,
+            edges,
         };
         if interest == NodeInterest::AncestorsOnly {
             return if self.visitor.enter_ancestor(go_node, bits)? == WalkDecision::Descend {
-                stack.push(FrameLeave::Leave(go_node));
+                stack.push(WalkFrame {
+                    leave: FrameLeave::Leave(go_node),
+                    seen_child: SiblingSeen::None,
+                });
                 Ok(WalkStep::Descend)
             } else {
                 Ok(WalkStep::Advance)
@@ -162,14 +177,17 @@ where
         let facts = NodeFacts {
             kind: bits,
             field,
-            tag: tokens::operator_tag(ts_node, tables, op_cursor),
+            tag: self.tree.operator_tag_of(ts_node, node_kind),
             span,
         };
         if leaf == Flag::Raised {
             self.visitor.visit_leaf(go_node, facts)?;
             Ok(WalkStep::Advance)
         } else if self.visitor.enter(go_node, facts)? == WalkDecision::Descend {
-            stack.push(FrameLeave::Leave(go_node));
+            stack.push(WalkFrame {
+                leave: FrameLeave::Leave(go_node),
+                seen_child: SiblingSeen::None,
+            });
             Ok(WalkStep::Descend)
         } else {
             Ok(WalkStep::Advance)

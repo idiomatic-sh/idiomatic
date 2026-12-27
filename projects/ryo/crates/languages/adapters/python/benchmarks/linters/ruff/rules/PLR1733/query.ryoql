@@ -6,14 +6,14 @@ match lp: for | "async-for" {
     },
     iter: c: call {
         func: attribute {
-            value: d: name,
+            first value: d: name,
             attr: a: element identifier where a.text = "items"
         },
         not exists contains outside(call) _ { parent element "call-arguments" }
     },
     body: _ {
         contains outside(constant) sub: subscript {
-            value: rd: name,
+            first value: rd: name,
             slice: rk: name
         }
     }
@@ -31,7 +31,7 @@ match lp: for | "async-for" {
     },
     iter: c: call {
         func: attribute {
-            value: d: name,
+            first value: d: name,
             attr: a: element identifier where a.text = "items"
         },
         not exists contains outside(call) _ { parent element "call-arguments" }
@@ -76,7 +76,7 @@ match lp: for | "async-for" {
 exclude keyed(sub, lp);
 
 match sub: subscript {
-    value: rd: name,
+    first value: rd: name,
     slice: rk: name,
     ancestor outside("function-def" | "async-function-def" | "class-def" | lambda) lp: for | "async-for" {
         target: tuple {
@@ -112,18 +112,19 @@ match sub: subscript {
 } where mut.start < sub.start and t.expression_key = sub.expression_key;
 exclude keyed(sub, lp);
 
-match assign {
-    targets: t: name,
-    ancestor mut: "function-def" | "async-function-def" | "class-def" {
-        ancestor lp: for | "async-for" {
-            target: tuple {
-                count(elts: _) = 2,
-                first elts: k: name,
-                last elts: v: name
-            },
-            contains outside(constant) sub: subscript {
-                value: rd: name,
-                slice: rk: name
+match t: name {
+    parent assign {
+        ancestor mut: "function-def" | "async-function-def" | "class-def" {
+            ancestor lp: for | "async-for" {
+                target: tuple {
+                    count(elts: _) = 2,
+                    first elts: k: name,
+                    last elts: v: name
+                },
+                contains outside(constant) sub: subscript {
+                    first value: rd: name,
+                    slice: rk: name
+                }
             }
         }
     }
@@ -133,7 +134,7 @@ match assign {
 exclude keyed(sub, lp);
 
 match sub: subscript {
-    value: rd: name,
+    first value: rd: name,
     slice: rk: name,
     ancestor outside("function-def" | "async-function-def" | "class-def" | lambda) lp: for | "async-for" {
         target: tuple {
@@ -151,7 +152,7 @@ match sub: subscript {
 exclude keyed(sub, lp);
 
 match sub: subscript {
-    value: rd: name,
+    first value: rd: name,
     slice: rk: name,
     ancestor outside("function-def" | "async-function-def" | "class-def" | lambda) lp: for | "async-for" {
         target: tuple {
@@ -179,7 +180,7 @@ exclude keyed(sub, lp);
 match lp: for | "async-for" {
     contains outside("function-def" | "async-function-def" | "class-def" | lambda) mut: "aug-assign" {
         target: t: subscript,
-        value: sub: subscript
+        first value: sub: subscript
     }
 } where t.expression_key = sub.expression_key;
 exclude keyed(sub, lp);
@@ -193,14 +194,14 @@ match comp: "list-comp" | "set-comp" | "generator-exp" {
         },
         iter: c: call {
             func: attribute {
-                value: d: name,
+                first value: d: name,
                 attr: a: element identifier where a.text = "items"
             },
             not exists contains outside(call) _ { parent element "call-arguments" }
         }
     },
     elt: sub: subscript {
-        value: rd: name,
+        first value: rd: name,
         slice: rk: name
     }
 } where k.field_index = 0 and v.field_index = 1
@@ -218,14 +219,14 @@ match comp: "dict-comp" {
         },
         iter: c: call {
             func: attribute {
-                value: d: name,
+                first value: d: name,
                 attr: a: element identifier where a.text = "items"
             },
             not exists contains outside(call) _ { parent element "call-arguments" }
         }
     },
-    value: sub: subscript {
-        value: rd: name,
+    first value: sub: subscript {
+        first value: rd: name,
         slice: rk: name
     }
 } where k.field_index = 0 and v.field_index = 1
@@ -243,13 +244,13 @@ match comp: "list-comp" | "set-comp" | "dict-comp" | "generator-exp" {
         },
         iter: c: call {
             func: attribute {
-                value: d: name,
+                first value: d: name,
                 attr: a: element identifier where a.text = "items"
             },
             not exists contains outside(call) _ { parent element "call-arguments" }
         },
         ifs: sub: subscript {
-            value: rd: name,
+            first value: rd: name,
             slice: rk: name
         }
     }
@@ -268,14 +269,14 @@ match comp: "list-comp" | "set-comp" | "dict-comp" | "generator-exp" {
         },
         iter: c: call {
             func: attribute {
-                value: d: name,
+                first value: d: name,
                 attr: a: element identifier where a.text = "items"
             },
             not exists contains outside(call) _ { parent element "call-arguments" }
         },
         ifs: _ {
             contains sub: subscript {
-                value: rd: name,
+                first value: rd: name,
                 slice: rk: name
             }
         }
@@ -286,28 +287,28 @@ match comp: "list-comp" | "set-comp" | "dict-comp" | "generator-exp" {
   and rk.static_name = k.static_name;
 emit keyed(sub, gen) suppress comments("PLR1733") from "python/ruff/noqa-directives";
 
-match comp: "list-comp" | "set-comp" | "generator-exp" {
-    generators: gen: comprehension {
-        target: tuple {
-            count(elts: _) = 2,
-            first elts: k: name,
-            last elts: v: name
-        },
-        iter: c: call {
-            func: attribute {
-                value: d: name,
-                attr: a: element identifier where a.text = "items"
+match sub: subscript {
+    first value: rd: name,
+    slice: rk: name,
+    ancestor comp: "list-comp" | "set-comp" | "generator-exp" {
+        generators: gen: comprehension {
+            target: tuple {
+                count(elts: _) = 2,
+                first elts: k: name,
+                last elts: v: name
             },
-            not exists contains outside(call) _ { parent element "call-arguments" }
-        }
-    },
-    elt: _ {
-        contains sub: subscript {
-            value: rd: name,
-            slice: rk: name
-        }
+            iter: c: call {
+                func: attribute {
+                    first value: d: name,
+                    attr: a: element identifier where a.text = "items"
+                },
+                not exists contains outside(call) _ { parent element "call-arguments" }
+            }
+        },
+        elt: el: _
     }
-} where k.field_index = 0 and v.field_index = 1
+} where sub.start >= el.start and sub.end <= el.end
+  and k.field_index = 0 and v.field_index = 1
   and k.static_name != "_" and v.static_name != "_"
   and rd.static_name = d.static_name
   and rk.static_name = k.static_name;

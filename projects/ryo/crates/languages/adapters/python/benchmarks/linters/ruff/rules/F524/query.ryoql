@@ -1,6 +1,6 @@
 match c: call {
     func: attribute {
-        value: s: constant { contains t: token string where t.excludes = "^(?i)(?:b|rb|br)" },
+        first value: s: constant { contains t: token string where t.excludes = "^(?i)(?:b|rb|br)" },
         attr: a: element identifier where a.text = "format"
     },
     not exists contains outside(call) except keyword { parent element "call-arguments" }
@@ -9,7 +9,7 @@ emit c suppress comments("F524") from "python/ruff/noqa-directives";
 
 match c: call {
     func: attribute {
-        value: s: constant { contains t: token string where t.excludes = "^(?i)(?:b|rb|br)" },
+        first value: s: constant { contains t: token string where t.excludes = "^(?i)(?:b|rb|br)" },
         attr: a: element identifier where a.text = "format"
     },
     not exists contains outside(call) starred,
@@ -23,7 +23,7 @@ emit c suppress comments("F524") from "python/ruff/noqa-directives";
 
 match c: call {
     func: attribute {
-        value: s: constant { contains t: token string where t.excludes = "^(?i)(?:b|rb|br)" },
+        first value: s: constant { contains t: token string where t.excludes = "^(?i)(?:b|rb|br)" },
         attr: a: element identifier where a.text = "format"
     },
     not exists contains outside(call) starred,
@@ -37,7 +37,7 @@ emit c suppress comments("F524") from "python/ruff/noqa-directives";
 
 match c: call {
     func: attribute {
-        value: s: constant { contains t: token string where t.excludes = "^(?i)(?:b|rb|br)" },
+        first value: s: constant { contains t: token string where t.excludes = "^(?i)(?:b|rb|br)" },
         attr: a: element identifier where a.text = "format"
     },
     not exists contains outside(call) starred,
@@ -51,7 +51,7 @@ emit c suppress comments("F524") from "python/ruff/noqa-directives";
 
 match c: call {
     func: attribute {
-        value: s: constant { contains t: token string where t.excludes = "^(?i)(?:b|rb|br)" },
+        first value: s: constant { contains t: token string where t.excludes = "^(?i)(?:b|rb|br)" },
         attr: a: element identifier where a.text = "format"
     },
     not exists contains outside(call) keyword { not exists arg: _ },
@@ -62,7 +62,7 @@ emit c suppress comments("F524") from "python/ruff/noqa-directives";
 
 match c: call {
     func: attribute {
-        value: s: constant { contains t: token string where t.excludes = "^(?i)(?:b|rb|br)" },
+        first value: s: constant { contains t: token string where t.excludes = "^(?i)(?:b|rb|br)" },
         attr: a: element identifier where a.text = "format"
     },
     not exists contains outside(call) keyword { not exists arg: _ },
@@ -78,7 +78,7 @@ emit c suppress comments("F524") from "python/ruff/noqa-directives";
 
 match c: call {
     func: attribute {
-        value: s: constant { contains t: token string where t.excludes = "^(?i)(?:b|rb|br)" },
+        first value: s: constant { contains t: token string where t.excludes = "^(?i)(?:b|rb|br)" },
         attr: a: element identifier where a.text = "format"
     },
     not exists contains outside(call) starred,

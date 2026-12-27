@@ -38,7 +38,7 @@ const NEWTYPE_FNS = ["typing.NewType", "typing_extensions.NewType"];
 
 pattern immutable_tp = nt: name where nt.binding_state = "builtin" and nt.qualified_name in @IMMUTABLE_BUILTINS
                      | nt: name | attribute where nt.qualified_name in @IMMUTABLE_CONTAINERS
-                     | subscript { value: nt: name | attribute where nt.qualified_name in @IMMUTABLE_CONTAINERS };
+                     | subscript { first value: nt: name | attribute where nt.qualified_name in @IMMUTABLE_CONTAINERS };
 
 match c: call {
     parent element "parameter-with-default" {
@@ -70,7 +70,7 @@ match c: call {
 exclude c;
 
 match c: call {
-    func: subscript { value: f: name }
+    func: subscript { first value: f: name }
 } where f.binding_state = "builtin" and f.qualified_name in ["builtins.frozenset", "builtins.tuple"];
 exclude c;
 
@@ -134,10 +134,10 @@ match c: call {
         declaration lhs: name {
             parent asg: assign {
                 not exists ancestor if | try | "except-handler",
-                value: ntc: call {
+                first value: ntc: call {
                     func: ntf: name | attribute where ntf.qualified_name in @NEWTYPE_FNS,
-                    contains outside(call) tp_arg: subscript {
-                        value: ann: name,
+                    first contains outside(call) tp_arg: subscript {
+                        first value: ann: name,
                         not exists before _,
                         parent element "call-arguments"
                     }
@@ -163,7 +163,7 @@ match c: call {
         declaration lhs: name {
             parent asg: assign {
                 ancestor cls: "class-def",
-                value: ntc: call {
+                first value: ntc: call {
                     func: ntf: name | attribute where ntf.qualified_name in @NEWTYPE_FNS,
                     contains outside(call) tp_arg: name {
                         not exists before _,
@@ -199,7 +199,7 @@ exclude c;
 match c: call {
     parent element "parameter-with-default",
     after p: arg {
-        annotation: subscript { value: ann: name | attribute }
+        annotation: subscript { first value: ann: name | attribute }
     }
 } where ann.qualified_name in @IMMUTABLE_CONTAINERS;
 exclude c;
@@ -207,7 +207,7 @@ exclude c;
 match c: call {
     parent element "parameter-with-default",
     first after p: arg {
-        annotation: subscript { value: ann: name }
+        annotation: subscript { first value: ann: name }
     },
     nearest mod: module {
         not exists body: "import-from" {
@@ -226,7 +226,7 @@ match c: call {
     parent element "parameter-with-default",
     first after p: arg {
         annotation: subscript {
-            value: attribute { value: mod_ref: name, attr: attr_n: element identifier }
+            first value: attribute { first value: mod_ref: name, attr: attr_n: element identifier }
         }
     },
     nearest mod: module {
@@ -258,7 +258,7 @@ match c: call {
     parent element "parameter-with-default",
     after p: arg {
         annotation: subscript {
-            value: u: name | attribute,
+            first value: u: name | attribute,
             slice: tuple {
                 not exists elts: e: except constant where e.qualified_name not in @IMMUTABLE_SCALARS
             }
@@ -271,7 +271,7 @@ match c: call {
     parent element "parameter-with-default",
     after p: arg {
         annotation: subscript {
-            value: u: name | attribute,
+            first value: u: name | attribute,
             slice: inner: name | attribute
         }
     }
@@ -283,9 +283,9 @@ match c: call {
     parent element "parameter-with-default",
     after p: arg {
         annotation: subscript {
-            value: u: name | attribute,
+            first value: u: name | attribute,
             slice: subscript {
-                value: a: name | attribute,
+                first value: a: name | attribute,
                 slice: tuple { elts: first: name | attribute }
             }
         }
@@ -300,7 +300,7 @@ match c: call {
     parent element "parameter-with-default",
     after p: arg {
         annotation: subscript {
-            value: a: name | attribute,
+            first value: a: name | attribute,
             slice: tuple { elts: first: name | attribute }
         }
     }

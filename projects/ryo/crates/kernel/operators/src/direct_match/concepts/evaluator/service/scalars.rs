@@ -331,6 +331,14 @@ pub(super) fn char_len_scalar(bytes: SourceBytes<'_>) -> Result<Scalar<'static>,
     Ok(Scalar::Number(EvalInt(num)))
 }
 
+/// Appends the Unicode lowercase expansion of one scalar `ch` (at most 3 chars) to `out`.
+#[inline]
+fn push_char_lowercase_utf8(ch: char, out: &mut Vec<u8>, utf8_buf: &mut [u8; 4]) {
+    for lc in ch.to_lowercase() {
+        out.extend_from_slice(lc.encode_utf8(utf8_buf).as_bytes());
+    }
+}
+
 /// Lowercase `bytes`, using fast ASCII lowering when valid ASCII and UTF-8 lowering otherwise.
 pub(super) fn lower_scalar(bytes: SourceBytes<'_>) -> Scalar<'static> {
     let mut out = Vec::with_capacity(bytes.0.len());
@@ -339,9 +347,7 @@ pub(super) fn lower_scalar(bytes: SourceBytes<'_>) -> Scalar<'static> {
     } else if let Ok(text) = str::from_utf8(bytes.0) {
         let mut utf8_buf = [0_u8; 4];
         for ch in text.chars() {
-            for lc in ch.to_lowercase() {
-                out.extend_from_slice(lc.encode_utf8(&mut utf8_buf).as_bytes());
-            }
+            push_char_lowercase_utf8(ch, &mut out, &mut utf8_buf);
         }
     } else {
         out.extend(bytes.0.iter().map(u8::to_ascii_lowercase));

@@ -175,6 +175,9 @@ fn shape_has_positive_value_filter(shape: &CompiledShape) -> Flag {
 /// Classifies `edge` into a static cost tier for hoisting cheaper guards first.
 fn edge_cost_tier(edge: &CompiledEdge) -> EdgeCostTier {
     if matches!(edge.navigation, Navigation::Descendant) {
+        if !matches!(edge.key, EdgeKey::Unkeyed) {
+            return EdgeCostTier::KeyedSibling;
+        }
         if matches!(edge.seal, Seal::Absent | Seal::Count(Count(0))) {
             return EdgeCostTier::AbsentDescendantGuard;
         }
@@ -531,17 +534,23 @@ where
         }
     }
     for start in 0..edge_count {
-        let mut curr = start;
-        while let Some(&next) = order.get(curr) {
-            if let Some(slot) = order.get_mut(curr) {
-                *slot = curr;
-            }
-            if next == start || next == curr {
-                break;
-            }
-            edges.swap(curr, next);
-            curr = next;
+        apply_permutation_cycle(edges, &mut order, start);
+    }
+}
+
+/// Rotates one unvisited permutation cycle starting at `start` in place, marking each visited
+/// index fixed so total swaps across all starts are bounded by `edges.len()`.
+fn apply_permutation_cycle(edges: &mut [CompiledEdge], order: &mut [usize], start: usize) {
+    let mut curr = start;
+    while let Some(&next) = order.get(curr) {
+        if let Some(slot) = order.get_mut(curr) {
+            *slot = curr;
         }
+        if next == start || next == curr {
+            break;
+        }
+        edges.swap(curr, next);
+        curr = next;
     }
 }
 

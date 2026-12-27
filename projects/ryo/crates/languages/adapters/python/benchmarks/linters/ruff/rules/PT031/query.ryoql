@@ -1,11 +1,11 @@
 pattern warns_with = w: with | "async-with" {
-    items: withitem { "context-expr": call { func: f: name | attribute } }
+    items: withitem { "context-expr": call { func: f: name | attribute where f.qualified_name = "pytest.warns" } }
 };
 
-match @warns_with { count(body: _) > 1 } where f.qualified_name = "pytest.warns";
+match @warns_with { count(body: _) > 1 };
 emit w suppress comments("PT031") from "python/ruff/noqa-directives";
 
-match @warns_with { count(body: _) = 1, body: if | while | match | try } where f.qualified_name = "pytest.warns";
+match @warns_with { count(body: _) = 1, body: if | while | match | try };
 emit w suppress comments("PT031") from "python/ruff/noqa-directives";
 
 match @warns_with {
@@ -13,7 +13,7 @@ match @warns_with {
     body: for | "async-for" {
         count(body: _) > 1
     }
-} where f.qualified_name = "pytest.warns";
+};
 emit w suppress comments("PT031") from "python/ruff/noqa-directives";
 
 match @warns_with {
@@ -22,16 +22,16 @@ match @warns_with {
         count(body: _) = 1,
         body: except pass | expr
     }
-} where f.qualified_name = "pytest.warns";
+};
 emit w suppress comments("PT031") from "python/ruff/noqa-directives";
 
 match @warns_with {
     count(body: _) = 1,
     body: for | "async-for" {
         count(body: _) = 1,
-        body: expr { value: v: _ }
+        body: expr { first value: v: _ where v.text != "..." }
     }
-} where f.qualified_name = "pytest.warns" and v.text != "...";
+};
 emit w suppress comments("PT031") from "python/ruff/noqa-directives";
 
 match @warns_with {
@@ -39,7 +39,7 @@ match @warns_with {
     body: with | "async-with" {
         count(body: _) > 1
     }
-} where f.qualified_name = "pytest.warns";
+};
 emit w suppress comments("PT031") from "python/ruff/noqa-directives";
 
 match @warns_with {
@@ -48,5 +48,5 @@ match @warns_with {
         count(body: _) = 1,
         body: if | while | match | try | with | "async-with" | for | "async-for" | "class-def" | "function-def" | "async-function-def"
     }
-} where f.qualified_name = "pytest.warns";
+};
 emit w suppress comments("PT031") from "python/ruff/noqa-directives";

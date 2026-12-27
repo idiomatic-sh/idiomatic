@@ -331,6 +331,23 @@ where
     )
 }
 
+/// Returns [`Flag::Raised`] if any clause ID in `clauses` is active in `owner`'s clause bitset.
+fn any_clause_live<Sc, Tr, I>(owner: &WalkPassService<Sc, Tr, I>, clauses: &[ClauseId]) -> Flag
+where
+    Sc: ScreenerServicePort,
+    Tr: TokenRootsServicePort,
+    I: Instruments,
+{
+    if clauses
+        .iter()
+        .any(|&cid| owner.clause_bit_set(cid) == Flag::Raised)
+    {
+        Flag::Raised
+    } else {
+        Flag::Lowered
+    }
+}
+
 /// Collect live regex chunk indices for `bucket` under `reader`'s active clause bitset.
 fn collect_live_chunks<Sc, Tr, I, T, MS, TDS>(
     reader: &WalkPassReader<'_, '_, WalkPassService<Sc, Tr, I>, T, MS, TDS>,
@@ -346,11 +363,7 @@ where
 {
     let mut live = Vec::with_capacity(bucket.regex_chunks.len());
     for (ci, chunk) in bucket.regex_chunks.iter().enumerate() {
-        if chunk
-            .clauses
-            .iter()
-            .any(|&cid| reader.owner.clause_bit_set(cid) == Flag::Raised)
-        {
+        if any_clause_live(reader.owner, &chunk.clauses) == Flag::Raised {
             live.push(ci);
         }
     }

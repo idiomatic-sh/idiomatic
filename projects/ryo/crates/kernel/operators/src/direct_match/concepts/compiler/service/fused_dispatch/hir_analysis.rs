@@ -103,6 +103,18 @@ where
     vals.pop().unwrap_or(Flag::Lowered)
 }
 
+/// Returns [`Flag::Raised`] if every scalar in `start..=end` encodes to a UTF-8 leading byte in
+/// ASCII `'0'..='9'` or `{0xD9, 0xDB, 0xDF, 0xE0, 0xE1, 0xEA, 0xEF, 0xF0}` (all `\p{Nd}` prefixes).
+const fn unicode_range_all_digit_first_bytes(start: u32, end: u32) -> Flag {
+    let ok = (start >= 0x0030 && end <= 0x0039)
+        || (start >= 0x0640 && end <= 0x067F)
+        || (start >= 0x06C0 && end <= 0x06FF)
+        || (start >= 0x07C0 && end <= 0x1FFF)
+        || (start >= 0xA000 && end <= 0xAFFF)
+        || (start >= 0xF000 && end <= 0x3_FFFF);
+    if ok { Flag::Raised } else { Flag::Lowered }
+}
+
 /// Evaluates the leaf digit-requirement check for `Literal` and `Class` HIR nodes.
 fn leaf_needs_digit(hir: &Hir) -> Flag {
     let ok = match hir.kind() {
@@ -114,30 +126,13 @@ fn leaf_needs_digit(hir: &Hir) -> Flag {
                     .all(|range| range.start() >= b'0' && range.end() <= b'9')
         }
         HirKind::Class(Class::Unicode(cls)) => {
-            if cls.ranges().is_empty() {
-                false
-            } else {
-                let mut all_digits = true;
-                'ranges: for range in cls.iter() {
-                    for ch in range.start()..=range.end() {
-                        let mut buf = [0_u8; 4];
-                        let Some(&first) = ch.encode_utf8(&mut buf).as_bytes().first() else {
-                            all_digits = false;
-                            break 'ranges;
-                        };
-                        if !first.is_ascii_digit()
-                            && !matches!(
-                                first,
-                                0xD9 | 0xDB | 0xDF | 0xE0 | 0xE1 | 0xEA | 0xEF | 0xF0
-                            )
-                        {
-                            all_digits = false;
-                            break 'ranges;
-                        }
-                    }
-                }
-                all_digits
-            }
+            !cls.ranges().is_empty()
+                && cls.iter().all(|range| {
+                    unicode_range_all_digit_first_bytes(
+                        u32::from(range.start()),
+                        u32::from(range.end()),
+                    ) == Flag::Raised
+                })
         }
         HirKind::Empty
         | HirKind::Look(_)
@@ -154,45 +149,28 @@ fn hir_needs_digit(hir: &Hir) -> Flag {
     eval_hir_predicate(hir, leaf_needs_digit)
 }
 
+/// Returns [`Flag::Raised`] if every code point in `start..=end` is ASCII and not whitespace.
+const fn range_is_ascii_non_ws(start: u32, end: u32) -> Flag {
+    let ok = start < 128
+        && end < 128
+        && !(start <= 9 && 9 <= end)
+        && !(start <= 10 && 10 <= end)
+        && !(start <= 13 && 13 <= end)
+        && !(start <= 32 && 32 <= end);
+    if ok { Flag::Raised } else { Flag::Lowered }
+}
+
 /// Evaluates the leaf ASCII non-whitespace requirement check for `Literal` and `Class` HIR nodes.
 fn leaf_needs_ascii_non_ws(hir: &Hir) -> Flag {
     let is_ascii_non_ws = |byte: u8| byte < 128 && !matches!(byte, b' ' | b'\t' | b'\n' | b'\r');
     let ok = match hir.kind() {
         HirKind::Literal(lit) => lit.0.iter().copied().any(is_ascii_non_ws),
-        HirKind::Class(Class::Bytes(cls)) => {
-            let mut all_ok = true;
-            'byte_ranges: for range in cls.iter() {
-                if range.start() >= 128 || range.end() >= 128 {
-                    all_ok = false;
-                    break;
-                }
-                for byte in range.start()..=range.end() {
-                    if !is_ascii_non_ws(byte) {
-                        all_ok = false;
-                        break 'byte_ranges;
-                    }
-                }
-            }
-            all_ok
-        }
-        HirKind::Class(Class::Unicode(cls)) => {
-            let mut all_ok = true;
-            'unicode_ranges: for range in cls.iter() {
-                let start = u32::from(range.start());
-                let end = u32::from(range.end());
-                if start >= 128 || end >= 128 {
-                    all_ok = false;
-                    break;
-                }
-                for code in start..=end {
-                    if !u8::try_from(code).is_ok_and(is_ascii_non_ws) {
-                        all_ok = false;
-                        break 'unicode_ranges;
-                    }
-                }
-            }
-            all_ok
-        }
+        HirKind::Class(Class::Bytes(cls)) => cls.iter().all(|range| {
+            range_is_ascii_non_ws(u32::from(range.start()), u32::from(range.end())) == Flag::Raised
+        }),
+        HirKind::Class(Class::Unicode(cls)) => cls.iter().all(|range| {
+            range_is_ascii_non_ws(u32::from(range.start()), u32::from(range.end())) == Flag::Raised
+        }),
         HirKind::Empty
         | HirKind::Look(_)
         | HirKind::Repetition(_)

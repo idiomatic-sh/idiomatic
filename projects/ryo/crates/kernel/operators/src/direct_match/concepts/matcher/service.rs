@@ -18,6 +18,7 @@ mod axes_child;
 mod cache;
 mod checks;
 mod descendant;
+mod descendant_keyed;
 mod dispatch;
 mod keyed;
 mod keyed_extract;

@@ -453,9 +453,10 @@ fn measure_grouped_var_scans(count: usize) -> (usize, usize, usize) {
             }
         }
         let mut child_cursor = node.walk();
-        let children: Vec<_> = node.named_children(&mut child_cursor).collect();
-        for child in children.into_iter().rev() {
-            stack.push(child);
+        let before = stack.len();
+        stack.extend(node.named_children(&mut child_cursor));
+        if let Some(added) = stack.get_mut(before..) {
+            added.reverse();
         }
     }
     (state.scanned_items.get(), resolved_count, shadowed_count)

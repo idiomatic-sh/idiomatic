@@ -3,7 +3,7 @@ match list | dict | set | "list-comp" | "dict-comp" | "set-comp" {
     not exists before except keyword,
     parent element "call-arguments" {
         parent c: call {
-            func: a: attribute { value: recv: name | attribute }
+            func: a: attribute { first value: recv: name | attribute }
         }
     }
 } where a.static_name = "fromkeys" and recv.qualified_name = "builtins.dict";
@@ -15,7 +15,7 @@ match call {
     not exists before except keyword,
     parent element "call-arguments" {
         parent c: call {
-            func: a: attribute { value: recv: name | attribute }
+            func: a: attribute { first value: recv: name | attribute }
         }
     }
 } where a.static_name = "fromkeys"
@@ -27,12 +27,12 @@ match call {
 emit c suppress comments("RUF024") from "python/ruff/noqa-directives";
 
 match call {
-    func: subscript { value: mf: name | attribute },
+    func: subscript { first value: mf: name | attribute },
     count(after except keyword) = 1,
     not exists before except keyword,
     parent element "call-arguments" {
         parent c: call {
-            func: a: attribute { value: recv: name | attribute }
+            func: a: attribute { first value: recv: name | attribute }
         }
     }
 } where a.static_name = "fromkeys"

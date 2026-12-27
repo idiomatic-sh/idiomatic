@@ -619,6 +619,11 @@ fn compute_shape_edge_flags(
         || edges.iter().any(|edge| {
             classify::bind_seal(edge.seal) == Flag::Raised
                 && edge.target.has_captures == Flag::Raised
+                && (matches!(edge.key, EdgeKey::Unkeyed)
+                    || shape_validate::shape_has_exported_capture(
+                        &edge.target,
+                        &ctx.key_only_slots,
+                    ) == Flag::Raised)
         }) {
         Flag::Raised
     } else {

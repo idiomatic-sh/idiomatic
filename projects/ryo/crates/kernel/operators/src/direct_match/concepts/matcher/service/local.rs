@@ -335,17 +335,36 @@ pub(super) fn check_fact_bytes(
     }
 }
 
+/// Returns [`Flag::Raised`] if `needle` matches any literal in the compile-time `words` slice.
+#[inline]
+pub(super) fn word_list_matches(words: &[Box<[u8]>], needle: &[u8]) -> Flag {
+    if words.iter().any(|item| item.as_ref() == needle) {
+        Flag::Raised
+    } else {
+        Flag::Lowered
+    }
+}
+
+/// Advances `rest` past the UTF-8 lowercase expansion of one scalar `ch` (at most 3 chars).
+#[inline]
+fn strip_char_lowercase_prefix(ch: char, rest: &mut &[u8], utf8_buf: &mut [u8; 4]) -> Flag {
+    for lc in ch.to_lowercase() {
+        let encoded = lc.encode_utf8(utf8_buf).as_bytes();
+        let Some(tail) = rest.strip_prefix(encoded) else {
+            return Flag::Lowered;
+        };
+        *rest = tail;
+    }
+    Flag::Raised
+}
+
 /// Compare UTF-8 `text` case-insensitively (Unicode `to_lowercase`) against pre-lowercased bytes without allocating.
 fn str_eq_lower_bytes(text: &str, expected_lower: &[u8]) -> Flag {
     let mut rest = expected_lower;
     let mut utf8_buf = [0_u8; 4];
     for ch in text.chars() {
-        for lc in ch.to_lowercase() {
-            let encoded = lc.encode_utf8(&mut utf8_buf).as_bytes();
-            let Some(tail) = rest.strip_prefix(encoded) else {
-                return Flag::Lowered;
-            };
-            rest = tail;
+        if strip_char_lowercase_prefix(ch, &mut rest, &mut utf8_buf) == Flag::Lowered {
+            return Flag::Lowered;
         }
     }
     if rest.is_empty() {

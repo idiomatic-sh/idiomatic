@@ -12,6 +12,7 @@ mod equivalence_semantics_edges;
 mod equivalence_structural;
 mod harness;
 mod joins;
+mod keyed_descendant;
 mod operators;
 mod round4;
 mod round4_dispatch;

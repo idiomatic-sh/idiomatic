@@ -472,15 +472,27 @@ pub(super) fn build_descent(grammar: &[GrammarClosure], max_k: Count, drafts: &m
     }
 }
 
+/// Returns [`Flag::Raised`] if `items` is non-empty and every entry is a non-empty byte slice.
+fn all_slices_nonempty<T>(items: &[T]) -> Flag
+where
+    T: AsRef<[u8]>,
+{
+    if !items.is_empty() && items.iter().all(|item| !item.as_ref().is_empty()) {
+        Flag::Raised
+    } else {
+        Flag::Lowered
+    }
+}
+
 /// Returns whether a root shape's local constraints require a non-empty matched span.
 pub(super) fn root_is_nonempty(root: &CompiledShape) -> Flag {
     for set in &root.source_one_of {
-        if !set.is_empty() && set.iter().all(|bytes| !bytes.is_empty()) {
+        if all_slices_nonempty(set) == Flag::Raised {
             return Flag::Raised;
         }
     }
     for RequiredNeedle::AnyOf(alts) in &root.required_needles {
-        if !alts.is_empty() && alts.iter().all(|alt| !alt.as_ref().is_empty()) {
+        if all_slices_nonempty(alts) == Flag::Raised {
             return Flag::Raised;
         }
     }
@@ -489,9 +501,7 @@ pub(super) fn root_is_nonempty(root: &CompiledShape) -> Flag {
             CompiledRegex::StartsWith(prefix) | CompiledRegex::EndsWith(prefix) => {
                 !prefix.is_empty()
             }
-            CompiledRegex::ExactOneOf(set) => {
-                !set.is_empty() && set.iter().all(|word| !word.is_empty())
-            }
+            CompiledRegex::ExactOneOf(set) => all_slices_nonempty(set) == Flag::Raised,
             CompiledRegex::SingleByteClass(_) | CompiledRegex::AnyAsciiOrWords(_) => true,
             CompiledRegex::PrefixAsciiClass(data) => !data.prefix.is_empty() || data.min_rep > 0,
             CompiledRegex::StartsWithOneOf(data) => data.min_len > 0,

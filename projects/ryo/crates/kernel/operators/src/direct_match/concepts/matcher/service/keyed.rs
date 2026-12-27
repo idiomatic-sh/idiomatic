@@ -3,8 +3,8 @@
 use super::super::interface::MatcherServicePort;
 use super::super::types::{
     AxisSession, AxisStep, CachedDirectItem, CandFound, DirectItemsGranularity, DirectItemsSlot,
-    EndFrame, HashedKey, MatchFlow, MatchKeyProbe, RootNode, SiblingIndexTag, SlotLookup,
-    SlotSelect, VmRun,
+    EndFrame, HashedKey, KeyCacheTarget, MatchFlow, MatchKeyProbe, RootNode, SiblingIndexTag,
+    SlotLookup, SlotSelect, VmRun,
 };
 use super::{MatcherSessionService, cache, dispatch, keyed_extract, local, session, sibling};
 use crate::direct_match::concepts::vm_ir::ops::SibAxisData;
@@ -405,6 +405,7 @@ where
                 break;
             };
             *frame_slot = EndFrame::CollectKeys {
+                target: KeyCacheTarget::Sibling,
                 base_slot_len: Count(saved),
                 sibling: plan.sibling,
                 property: plan.property,

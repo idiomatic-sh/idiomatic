@@ -1,6 +1,6 @@
 //! Passive data types and reusable per-file scratch buffers for the flat register VM matcher.
 
-use super::constants::{DIRECT_ITEMS_SLOTS, SIBLING_INDEX_SLOTS};
+use super::constants::{DESC_INDEX_SLOTS, DIRECT_ITEMS_SLOTS, SIBLING_INDEX_SLOTS};
 use crate::direct_match::concepts::vm_ir::ops::VmProgram;
 use crate::direct_match::concepts::vm_ir::schema::{
     AncScope, AxisExec, EdgeId, KindFilter, KindSpec,
@@ -304,6 +304,15 @@ pub(super) enum AncDelta {
     },
 }
 
+/// Target key-index cache populated by `EndFrame::CollectKeys`.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum KeyCacheTarget {
+    /// Populate `MatcherState::sibling_index`.
+    Sibling,
+    /// Populate `MatcherState::desc_index`.
+    Descendant,
+}
+
 /// Active continuation frame on the VM continuation stack.
 #[derive(Clone, Copy)]
 pub(super) enum EndFrame {
@@ -330,17 +339,19 @@ pub(super) enum EndFrame {
         /// Raised when at least one sub-block match occurred for the current candidate.
         cand_hit: Flag,
     },
-    /// Index-building continuation frame collecting nested sibling keys.
+    /// Index-building continuation frame collecting nested sibling or descendant keys.
     CollectKeys {
+        /// Target key cache receiving hashed candidate indices.
+        target: KeyCacheTarget,
         /// Slot stack length prior to evaluating the candidate sub-block.
         base_slot_len: Count,
-        /// Sibling slot ordinal supplying the build-side key.
+        /// Sibling/descendant slot ordinal supplying the build-side key.
         sibling: Count,
-        /// Property hashed into the target `SiblingKeyIndex`.
+        /// Property hashed into the target key index.
         property: MatchProperty,
-        /// Candidate index in the parent's direct-items list.
+        /// Candidate index in the parent direct-items or descendant candidate list.
         idx: Count,
-        /// Exact target slot index in `SiblingKeyCache::slots`.
+        /// Exact target slot index in `SiblingKeyCache::slots` or `DescKeyCache::slots`.
         kslot: Count,
         /// Expected build generation verifying `kslot` was not overwritten.
         build_gen: u64,
@@ -455,6 +466,56 @@ pub(super) struct SiblingKeyCache<Node> {
     pub(super) next_gen: u64,
 }
 
+/// Cache key identifying a `(owner_node, edge_id)` descendant hash index.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct DescIndexTag<Node> {
+    /// Subtree root AST node owning the descendant index.
+    pub(super) owner: RootNode<Node>,
+    /// Compiled edge identifier distinguishing stops, `skip_mask`, kinds, property, and ancestor scope.
+    pub(super) edge: EdgeId,
+}
+
+/// One candidate descendant AST node stored in a `DescKeyIndex` with its relative ancestor range.
+#[derive(Clone, Copy)]
+pub(super) struct CachedDescNode<Node> {
+    /// Matched descendant AST node handle.
+    pub(super) node: Node,
+    /// Cached descendant node facts (kind, field, span, operator tag).
+    pub(super) facts: NodeFacts,
+    /// Start index into `DescKeyIndex::anc_pool` (`0` when `anc_len == 0`).
+    pub(super) anc_start: u32,
+    /// Number of relative ancestor frames in `DescKeyIndex::anc_pool` (`0` when `AncScope::None`).
+    pub(super) anc_len: u32,
+}
+
+/// One slot in the descendant key hash LRU cache.
+pub(super) struct DescKeyIndex<Node> {
+    /// Tag identifying which subtree owner and edge built this index.
+    pub(super) tag: DescIndexTag<Node>,
+    /// Preorder list of candidate descendant nodes indexed in this slot.
+    pub(super) cands: Vec<CachedDescNode<Node>>,
+    /// Flat pool of relative ancestor frames `[owner, ..., parent_of_cand]` when `AncScope::Track`.
+    pub(super) anc_pool: Vec<AncestorFrame<Node>>,
+    /// Hash buckets mapping `KeyHash` to ascending indices into `cands`.
+    pub(super) buckets: FxHashMap<KeyHash, SiblingBucket>,
+    /// Monotonic LRU tick of the most recent access.
+    pub(super) last_used: u64,
+    /// Monotonic build generation incremented whenever this slot is populated.
+    pub(super) build_gen: u64,
+    /// Active `build_desc_index` nesting depth pinning this slot against eviction.
+    pub(super) build_depth: u16,
+}
+
+/// Descendant key hash LRU cache owned by `MatcherState`.
+pub(super) struct DescKeyCache<Node> {
+    /// Fixed-size array of descendant hash index slots.
+    pub(super) slots: [DescKeyIndex<Node>; DESC_INDEX_SLOTS],
+    /// Monotonic LRU access counter.
+    pub(super) lru_tick: u64,
+    /// Monotonic build generation counter assigned when any slot is populated.
+    pub(super) next_gen: u64,
+}
+
 /// Cached root-token selection state for `MatcherState::root_tokens`.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum RootTokenState {
@@ -476,6 +537,8 @@ pub(super) struct MatcherState<Node> {
     pub(super) cache_root_tokens: RootTokenCache,
     /// LRU cache of keyed sibling hash indices.
     pub(super) sibling_index: SiblingKeyCache<Node>,
+    /// LRU cache of keyed descendant hash indices.
+    pub(super) desc_index: DescKeyCache<Node>,
     /// Reusable scratch buffer for child/field AST node lists.
     pub(super) nodes_buf: Vec<Node>,
     /// Reusable scratch buffer for lexical token lists.

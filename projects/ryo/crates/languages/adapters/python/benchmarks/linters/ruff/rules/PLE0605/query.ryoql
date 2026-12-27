@@ -1,66 +1,66 @@
 match a: assign {
     targets: t: name,
-    value: v: _
+    first value: v: _
 } where a.scope_id = 0 and t.static_name = "__all__";
 emit t suppress comments("PLE0605") from "python/ruff/noqa-directives";
 
 match a: "ann-assign" | "aug-assign" {
     target: t: name,
-    value: v: _
+    first value: v: _
 } where a.scope_id = 0 and t.static_name = "__all__";
 emit t suppress comments("PLE0605") from "python/ruff/noqa-directives";
 
 match a: assign {
     targets: t: name,
-    value: "named-expr" { target: wt: name, value: _ }
+    first value: "named-expr" { target: wt: name, first value: _ }
 } where a.scope_id = 0 and t.static_name = "__all__";
 emit wt suppress comments("PLE0605") from "python/ruff/noqa-directives";
 
 match a: "ann-assign" | "aug-assign" {
     target: t: name,
-    value: "named-expr" { target: wt: name, value: _ }
+    first value: "named-expr" { target: wt: name, first value: _ }
 } where a.scope_id = 0 and t.static_name = "__all__";
 emit wt suppress comments("PLE0605") from "python/ruff/noqa-directives";
 
 match a: assign {
     targets: t: name,
-    value: list | tuple | "list-comp"
+    first value: list | tuple | "list-comp"
 } where a.scope_id = 0 and t.static_name = "__all__";
 exclude t;
 
 match a: "ann-assign" | "aug-assign" {
     target: t: name,
-    value: list | tuple | "list-comp"
+    first value: list | tuple | "list-comp"
 } where a.scope_id = 0 and t.static_name = "__all__";
 exclude t;
 
 match a: assign {
     targets: t: name,
-    value: v: name
+    first value: v: name
 } where a.scope_id = 0 and t.static_name = "__all__" and v.static_name = "__all__";
 exclude t;
 
 match a: "ann-assign" | "aug-assign" {
     target: t: name,
-    value: v: name
+    first value: v: name
 } where a.scope_id = 0 and t.static_name = "__all__" and v.static_name = "__all__";
 exclude t;
 
 match a: assign {
     targets: t: name,
-    value: v: attribute
+    first value: v: attribute
 } where a.scope_id = 0 and t.static_name = "__all__" and v.static_name = "__all__";
 exclude t;
 
 match a: "ann-assign" | "aug-assign" {
     target: t: name,
-    value: v: attribute
+    first value: v: attribute
 } where a.scope_id = 0 and t.static_name = "__all__" and v.static_name = "__all__";
 exclude t;
 
 match a: assign {
     targets: t: name,
-    value: c: call {
+    first value: c: call {
         func: f: name | attribute,
         not exists contains outside(call) keyword,
         not exists contains outside(call) _ { exists before _, parent element "call-arguments" }
@@ -71,7 +71,7 @@ exclude t;
 
 match a: "ann-assign" | "aug-assign" {
     target: t: name,
-    value: c: call {
+    first value: c: call {
         func: f: name | attribute,
         not exists contains outside(call) keyword,
         not exists contains outside(call) _ { exists before _, parent element "call-arguments" }
@@ -82,7 +82,7 @@ exclude t;
 
 match a: assign {
     targets: t: name,
-    value: b: "bin-op" {
+    first value: b: "bin-op" {
         not exists right: "bin-op"
     }
 } where a.scope_id = 0 and t.static_name = "__all__" and b.op = "+";
@@ -90,7 +90,7 @@ exclude t;
 
 match a: "ann-assign" | "aug-assign" {
     target: t: name,
-    value: b: "bin-op" {
+    first value: b: "bin-op" {
         not exists right: "bin-op"
     }
 } where a.scope_id = 0 and t.static_name = "__all__" and b.op = "+";
@@ -98,24 +98,24 @@ exclude t;
 
 match a: assign {
     targets: t: name,
-    value: "named-expr" { target: wt: name, value: list | tuple | "list-comp" }
+    first value: "named-expr" { target: wt: name, first value: list | tuple | "list-comp" }
 } where a.scope_id = 0 and t.static_name = "__all__";
 exclude t;
 
 match a: assign {
     targets: t: name,
-    value: "named-expr" { target: wt: name, value: list | tuple | "list-comp" }
+    first value: "named-expr" { target: wt: name, first value: list | tuple | "list-comp" }
 } where a.scope_id = 0 and t.static_name = "__all__";
 exclude wt;
 
 match a: "ann-assign" | "aug-assign" {
     target: t: name,
-    value: "named-expr" { target: wt: name, value: list | tuple | "list-comp" }
+    first value: "named-expr" { target: wt: name, first value: list | tuple | "list-comp" }
 } where a.scope_id = 0 and t.static_name = "__all__";
 exclude t;
 
 match a: "ann-assign" | "aug-assign" {
     target: t: name,
-    value: "named-expr" { target: wt: name, value: list | tuple | "list-comp" }
+    first value: "named-expr" { target: wt: name, first value: list | tuple | "list-comp" }
 } where a.scope_id = 0 and t.static_name = "__all__";
 exclude wt;

@@ -13,7 +13,7 @@ match p: arg {
     annotation: ann: "bin-op" {
         first contains outside(subscript | call | list | tuple | set | dict) t1: name | attribute where t1.qualified_name in ["builtins.int", "builtins.float", "builtins.complex"],
         contains outside(call | list | tuple | set | dict) subscript {
-            value: uf: name | attribute where uf.qualified_name in ["typing.Union", "typing_extensions.Union"],
+            first value: uf: name | attribute where uf.qualified_name in ["typing.Union", "typing_extensions.Union"],
             slice: tuple {
                 contains outside(subscript | call | list | tuple | set | dict) t2: name | attribute
             }
@@ -27,7 +27,7 @@ emit ann suppress comments("PYI041") from "python/ruff/noqa-directives";
 
 match p: arg {
     annotation: ann: subscript {
-        value: uf: name | attribute,
+        first value: uf: name | attribute,
         slice: tuple {
             first contains outside(subscript | call | list | tuple | set | dict) t1: name | attribute where t1.qualified_name in ["builtins.int", "builtins.float", "builtins.complex"],
             contains outside(subscript | call | list | tuple | set | dict) t2: name | attribute
@@ -41,7 +41,7 @@ emit ann suppress comments("PYI041") from "python/ruff/noqa-directives";
 
 match p: arg {
     annotation: ann: subscript {
-        value: uf: name | attribute,
+        first value: uf: name | attribute,
         slice: b: "bin-op" {
             first contains outside(subscript | call | list | tuple | set | dict) t1: name | attribute where t1.qualified_name in ["builtins.int", "builtins.float", "builtins.complex"],
             contains outside(subscript | call | list | tuple | set | dict) t2: name | attribute
@@ -55,9 +55,9 @@ emit ann suppress comments("PYI041") from "python/ruff/noqa-directives";
 
 match p: arg {
     annotation: ann: subscript {
-        value: uf: name | attribute,
+        first value: uf: name | attribute,
         contains inner: subscript {
-            value: uf2: name | attribute,
+            first value: uf2: name | attribute,
             slice: tuple {
                 first contains outside(subscript | call | list | tuple | set | dict) t1: name | attribute where t1.qualified_name in ["builtins.int", "builtins.float", "builtins.complex"],
                 contains outside(subscript | call | list | tuple | set | dict) t2: name | attribute
@@ -73,9 +73,9 @@ emit ann suppress comments("PYI041") from "python/ruff/noqa-directives";
 
 match p: arg {
     annotation: ann: subscript {
-        value: uf: name | attribute,
+        first value: uf: name | attribute,
         contains inner: subscript {
-            value: uf2: name | attribute,
+            first value: uf2: name | attribute,
             slice: b: "bin-op" {
                 first contains outside(subscript | call | list | tuple | set | dict) t1: name | attribute where t1.qualified_name in ["builtins.int", "builtins.float", "builtins.complex"],
                 contains outside(subscript | call | list | tuple | set | dict) t2: name | attribute
@@ -92,7 +92,7 @@ emit ann suppress comments("PYI041") from "python/ruff/noqa-directives";
 match fn: "function-def" | "async-function-def" {
     "decorator-list": element decorator {
         has attr: attribute {
-            value: fref: name {
+            first value: fref: name {
                 declaration disp: "function-def" | "async-function-def" {
                     "decorator-list": element decorator { has sd: name | attribute where sd.qualified_name in ["functools.singledispatch", "functools.singledispatchmethod"] }
                 } where disp.binding_writes = 0
@@ -100,7 +100,7 @@ match fn: "function-def" | "async-function-def" {
             attr: a: element identifier where a.text = "register"
         }
     },
-    args: arguments {
+    first args: arguments {
         first has element "parameter-with-default" {
             not exists after element "parameter-with-default",
             first has p: arg { annotation: ann: _ }
@@ -112,7 +112,7 @@ exclude ann;
 match fn: "function-def" | "async-function-def" {
     "decorator-list": element decorator {
         has attr: attribute {
-            value: fref: name {
+            first value: fref: name {
                 declaration disp: "function-def" | "async-function-def" {
                     "decorator-list": element decorator { has sd: name | attribute where sd.qualified_name in ["functools.singledispatch", "functools.singledispatchmethod"] }
                 } where disp.binding_writes = 0
@@ -120,7 +120,7 @@ match fn: "function-def" | "async-function-def" {
             attr: a: element identifier where a.text = "register"
         }
     },
-    args: arguments {
+    first args: arguments {
         first has element "parameter-with-default" {
             not exists after element "parameter-with-default",
             first has p0: arg { not exists annotation: _ }
@@ -136,8 +136,8 @@ exclude ann;
 match fn: "function-def" | "async-function-def" {
     "decorator-list": element decorator {
         has attr: attribute {
-            value: outer_attr: attribute {
-                value: cref: name {
+            first value: outer_attr: attribute {
+                first value: cref: name {
                     declaration cls: "class-def" {
                         body: disp: "function-def" | "async-function-def" {
                             name: dname: element identifier,
@@ -150,7 +150,7 @@ match fn: "function-def" | "async-function-def" {
             attr: a: element identifier where a.text = "register"
         }
     },
-    args: arguments {
+    first args: arguments {
         first has element "parameter-with-default" {
             not exists after element "parameter-with-default",
             first has p: arg { annotation: ann: _ }
@@ -162,9 +162,9 @@ exclude ann;
 match fn: "function-def" | "async-function-def" {
     "decorator-list": element decorator {
         has attr: attribute {
-            value: attribute {
-                value: attribute {
-                    value: oref: name {
+            first value: attribute {
+                first value: attribute {
+                    first value: oref: name {
                         declaration outer_cls: "class-def" {
                             body: inner_cls: "class-def" {
                                 name: iname: element identifier,
@@ -182,7 +182,7 @@ match fn: "function-def" | "async-function-def" {
             attr: a: element identifier where a.text = "register"
         }
     },
-    args: arguments {
+    first args: arguments {
         first has element "parameter-with-default" {
             not exists after element "parameter-with-default",
             first has p: arg { annotation: ann: _ }

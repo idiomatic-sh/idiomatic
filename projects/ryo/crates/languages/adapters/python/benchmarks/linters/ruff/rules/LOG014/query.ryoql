@@ -1,6 +1,6 @@
 match kw: keyword {
     arg: element identifier,
-    value: v: constant,
+    first value: v: constant,
     not exists ancestor "except-handler",
     parent element "call-arguments" {
         parent call { func: f: name | attribute }
@@ -19,7 +19,7 @@ emit kw suppress comments("LOG014") from "python/ruff/noqa-directives";
 
 match kw: keyword {
     arg: element identifier,
-    value: v: constant,
+    first value: v: constant,
     not exists ancestor "except-handler",
     parent element "call-arguments" {
         parent call { func: f: name }
@@ -38,11 +38,11 @@ emit kw suppress comments("LOG014") from "python/ruff/noqa-directives";
 
 match kw: keyword {
     arg: element identifier,
-    value: v: constant,
+    first value: v: constant,
     not exists ancestor "except-handler",
     parent element "call-arguments" {
         parent call {
-            func: a: attribute { value: b: name | attribute }
+            func: a: attribute { first value: b: name | attribute }
         }
     }
 } where kw.static_name = "exc_info"
@@ -63,11 +63,11 @@ emit kw suppress comments("LOG014") from "python/ruff/noqa-directives";
 
 match kw: keyword {
     arg: element identifier,
-    value: v: constant,
+    first value: v: constant,
     not exists ancestor "except-handler",
     parent element "call-arguments" {
         parent call {
-            func: a: attribute { value: call { func: cf: name | attribute } }
+            func: a: attribute { first value: call { func: cf: name | attribute } }
         }
     }
 } where kw.static_name = "exc_info"

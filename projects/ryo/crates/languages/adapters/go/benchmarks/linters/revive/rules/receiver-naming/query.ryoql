@@ -11,9 +11,9 @@ emit m suppress comments("receiver-naming") from "go/revive/revive-directives";
 
 match m: "method-declaration" {
     receiver: "parameter-list" {
-        has "parameter-declaration" {
-            name: n1: "identifier" where n1.text not in ["_", "this", "self"],
-            type: through(recv_type)* t1: "type-identifier"
+        first has "parameter-declaration" {
+            first name: n1: "identifier" where n1.text not in ["_", "this", "self"],
+            first type: through(recv_type)* t1: "type-identifier"
         }
     }
 } where prior_count_in_file(t1.static_name) > prior_count_in_file((t1.static_name, n1.static_name));

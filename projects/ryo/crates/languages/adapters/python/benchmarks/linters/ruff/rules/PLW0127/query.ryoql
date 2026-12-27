@@ -1,21 +1,21 @@
 match assign {
     not exists ancestor outside("function-def" | "async-function-def" | lambda) "class-def",
     targets: t: name,
-    value: v: name
+    first value: v: name
 } where t.static_name = v.static_name;
 emit t suppress comments("PLW0127") from "python/ruff/noqa-directives";
 
 match "ann-assign" {
     not exists ancestor outside("function-def" | "async-function-def" | lambda) "class-def",
     target: t: name,
-    value: v: name
+    first value: v: name
 } where t.static_name = v.static_name;
 emit t suppress comments("PLW0127") from "python/ruff/noqa-directives";
 
 match assign {
     not exists ancestor outside("function-def" | "async-function-def" | lambda) "class-def",
     targets: tuple { elts: t: name },
-    value: tuple { elts: v: name }
+    first value: tuple { elts: v: name }
 } where t.field_index = v.field_index and t.static_name = v.static_name;
 emit t suppress comments("PLW0127") from "python/ruff/noqa-directives";
 

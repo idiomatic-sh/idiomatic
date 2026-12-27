@@ -186,6 +186,8 @@ pub(crate) struct DescAxisData {
     pub(crate) dst: u8,
     /// Sub-program instruction length terminated by `VmOp::EndSub`.
     pub(crate) sub_len: u16,
+    /// Unique edge ordinal used for keyed descendant index caching.
+    pub(crate) edge_id: EdgeId,
     /// Whether this axis yields AST nodes or lexical tokens.
     pub(crate) element: MatchElement,
     /// Kind filter applied to yielded descendants.
@@ -196,6 +198,8 @@ pub(crate) struct DescAxisData {
     pub(crate) stops: Box<[KindBits]>,
     /// Grammar closure mask of subtrees that can reach `kinds`.
     pub(crate) skip_mask: Box<KindMask>,
+    /// Unkeyed vs hash-keyed descendant lookup mode.
+    pub(crate) key_mode: SibKeyMode,
     /// Optional pre-filter needle table index in `VmProgram::needles`.
     pub(crate) needles_idx: NeedleSlot,
     /// Optional dynamic needle slot whose text must appear in the subtree.
@@ -208,6 +212,8 @@ pub(crate) struct DescAxisData {
     pub(crate) flat_tokens: Flag,
     /// Quantifier execution strategy for this edge.
     pub(crate) exec: AxisExec,
+    /// Ancestor tracking discipline for the sub-program.
+    pub(crate) anc: AncScope,
 }
 
 /// Boxed payload for `VmOp::SiblingAxis`.

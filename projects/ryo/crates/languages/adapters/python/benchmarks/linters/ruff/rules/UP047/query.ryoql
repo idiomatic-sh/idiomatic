@@ -8,7 +8,7 @@ match fn: "function-def" | "async-function-def" {
                 declaration tv: name {
                     parent assign {
                         parent module,
-                        value: call {
+                        first value: call {
                             func: tvf: name | attribute,
                             not exists contains outside(call) keyword { arg: ka: element identifier where ka.text = "default" }
                         }
@@ -35,7 +35,7 @@ match fn: "function-def" | "async-function-def" {
                     declaration tv: name {
                         parent assign {
                             parent module,
-                            value: call {
+                            first value: call {
                                 func: tvf: name | attribute,
                                 not exists contains outside(call) keyword { arg: ka: element identifier where ka.text = "default" }
                             }
@@ -66,27 +66,27 @@ match r: name | attribute {
 emit span(mn, fa) suppress comments("UP047") from "python/ruff/noqa-directives";
 
 match m: module {
-    contains sh: name where sh.static_name in ["str", "bytes"] and sh.binding_access in ["declaration", "write"],
+    contains sh: name where sh.static_name in ["str", "bytes"] and sh.binding_access in ["declaration", "write"] and sh.scope_id = 0,
     body: fn: "function-def" | "async-function-def" {
         name: mn: element identifier,
-        args: fa: arguments {
+        first args: fa: arguments {
             contains arg {
                 annotation: r: name | attribute where r.qualified_name in ["typing.AnyStr", "typing_extensions.AnyStr"]
             }
         }
     }
-} where sh.scope_id = 0;
+};
 exclude span(mn, fa);
 
 match m: module {
-    contains sh: name where sh.static_name in ["str", "bytes"] and sh.binding_access in ["declaration", "write"],
+    contains sh: name where sh.static_name in ["str", "bytes"] and sh.binding_access in ["declaration", "write"] and sh.scope_id = 0,
     body: fn: "function-def" | "async-function-def" {
         name: mn: element identifier,
-        args: fa: arguments {
+        first args: fa: arguments {
             contains arg {
                 annotation: _ { contains r: name | attribute where r.qualified_name in ["typing.AnyStr", "typing_extensions.AnyStr"] }
             }
         }
     }
-} where sh.scope_id = 0;
+};
 exclude span(mn, fa);
