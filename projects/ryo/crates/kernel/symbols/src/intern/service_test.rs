@@ -224,13 +224,25 @@ fn stream_keeps_prefix_on_error() {
         .into_iter()
         .inspect(|_| events.borrow_mut().push("poll"));
     let mut ids = TextIds::empty();
-    let result = symbols.intern_all(&mut words, input, &mut ids);
+    let result = symbols.intern_all(
+        &mut super::types::InternBatch {
+            words: &mut words,
+            ids: &mut ids,
+        },
+        input,
+    );
     assert_eq!(result, Err(3));
     assert_eq!(ids.0.as_slice(), [0.into(), 0.into()]);
     assert_eq!(*events.borrow(), ["poll", "poll", "poll"]);
     let mut empty = TextIds::empty();
     symbols
-        .intern_all(&mut words, Vec::<Result<Vec<u8>, u8>>::new(), &mut empty)
+        .intern_all(
+            &mut super::types::InternBatch {
+                words: &mut words,
+                ids: &mut empty,
+            },
+            Vec::<Result<Vec<u8>, u8>>::new(),
+        )
         .unwrap();
     assert_eq!(empty.0.as_slice(), []);
 }
@@ -498,12 +510,24 @@ fn check(service: &impl InternServicePort) {
     let ids = vec![TextId::from(0), TextId::from(2)];
     let mut assigned = TextIds::empty();
     assert_eq!(
-        service.intern_all(&mut words, [Ok(b"red"), Ok(b"fox")], &mut assigned),
+        service.intern_all(
+            &mut super::types::InternBatch {
+                words: &mut words,
+                ids: &mut assigned,
+            },
+            [Ok(b"red"), Ok(b"fox")],
+        ),
         Ok::<(), u8>(())
     );
     assert_eq!(assigned.0.as_slice(), ids.as_slice());
     assert_eq!(
-        service.intern_all(&mut words, [Err(9_u8), Ok(b"owe")], &mut assigned),
+        service.intern_all(
+            &mut super::types::InternBatch {
+                words: &mut words,
+                ids: &mut assigned,
+            },
+            [Err(9_u8), Ok(b"owe")],
+        ),
         Err(9_u8)
     );
     assert_eq!(assigned.0.as_slice(), ids.as_slice());

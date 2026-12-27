@@ -1,14 +1,17 @@
 //! Edge application helpers for pattern disjunction and `contains_self` expansion.
 
-use super::self_match::{SelfExcludedShape, SelfMergeOutcome};
+pub(super) mod build;
+
+use self::build::{
+    append_contains_self_pair, build_standard_edge, build_standard_edge_owned,
+    exclude_contains_self_targets_in_place, field_contains_self_branch_pair,
+    field_contains_self_edge_pair, push_absent_edges_cloned, with_standard_edge,
+};
 use super::{ExpandedAxis, ExpandedEdge, ExpandedHead, ExpandedPattern, MAX_EXPANDED_BRANCHES};
 use crate::pattern_plan::constants as words;
 use crate::pattern_plan::types::PatternFault;
 use ryo_relations::description::types::KindVocabulary;
-use ryo_ryoql::pattern::types::{
-    EdgeKeySpec, ElementClass, PatternAxis, PatternEdge, PatternPath, Quantifier,
-    WrittenSpatialFilter,
-};
+use ryo_ryoql::pattern::types::{PatternAxis, PatternEdge, PatternPath, Quantifier};
 use ryo_ryoql::query_tokens::types::WordText;
 use ryo_table::table::types::Count;
 
@@ -41,67 +44,6 @@ impl TryFrom<&PatternAxis> for ConcreteAxis {
     }
 }
 
-/// Build the two field-rooted edges (`direct` and `descendant-through-wrapper`) for one target.
-fn field_contains_self_edge_pair(
-    field: &WordText,
-    through: &PatternPath,
-    wrapper_head: &ExpandedHead,
-    seal: Quantifier,
-    target: &ExpandedPattern,
-) -> [ExpandedEdge; 2] {
-    let direct = ExpandedEdge {
-        axis: ExpandedAxis::Field(field.clone()),
-        through: PatternPath::Direct,
-        seal,
-        key: EdgeKeySpec::Unkeyed,
-        target: target.clone(),
-    };
-    let desc = ExpandedEdge {
-        axis: ExpandedAxis::Field(field.clone()),
-        through: PatternPath::Direct,
-        seal,
-        key: EdgeKeySpec::Unkeyed,
-        target: ExpandedPattern {
-            binds: Vec::new(),
-            self_aliases: Vec::new(),
-            head: wrapper_head.clone(),
-            class: ElementClass::Node,
-            spatial: WrittenSpatialFilter::Any,
-            properties: Vec::new(),
-            edges: vec![ExpandedEdge {
-                axis: ExpandedAxis::Contains,
-                through: through.clone(),
-                seal: Quantifier::Exists,
-                key: EdgeKeySpec::Unkeyed,
-                target: target.clone(),
-            }],
-        },
-    };
-    [direct, desc]
-}
-
-/// Build the two existential branch shapes for one `(parent, target)` pair on `field: contains_self`.
-fn field_contains_self_branch_pair(
-    parent: &ExpandedPattern,
-    target: &ExpandedPattern,
-    field: &WordText,
-    through: &PatternPath,
-    wrapper_head: &ExpandedHead,
-) -> [ExpandedPattern; 2] {
-    let [direct_edge, desc_edge] =
-        field_contains_self_edge_pair(field, through, wrapper_head, Quantifier::Exists, target);
-    let mut direct = parent.clone();
-    direct.edges.push(direct_edge);
-    let mut desc = parent.clone();
-    desc.edges.push(desc_edge);
-    [direct, desc]
-}
-
-/// Append a slice of pre-built edges onto `parent`.
-fn extend_parent_edges(parent: &mut ExpandedPattern, edges: &[ExpandedEdge]) {
-    parent.edges.extend(edges.iter().cloned());
-}
-
 /// Apply a field-rooted `field: contains_self` edge across parent branches.
 fn apply_field_contains_self(
     mut parents: Vec<ExpandedPattern>,
@@ -121,7 +63,7 @@ fn apply_field_contains_self(
         }
     };
     if edge.seal == Quantifier::Absent {
-        let mut absent_edges = Vec::with_capacity(targets.len().saturating_mul(2));
+        let mut absent_edges = Vec::with_capacity(targets.len().saturating_mul(2_usize));
         for target in targets {
             absent_edges.extend(field_contains_self_edge_pair(
                 field,
@@ -133,7 +75,7 @@ fn apply_field_contains_self(
         }
         if let Some((last, earlier)) = parents.split_last_mut() {
             for parent in earlier {
-                extend_parent_edges(parent, &absent_edges);
+                parent.edges.extend(absent_edges.iter().cloned());
             }
             last.edges.extend(absent_edges);
         }
@@ -142,7 +84,7 @@ fn apply_field_contains_self(
     let total = parents
         .len()
         .saturating_mul(targets.len())
-        .saturating_mul(2);
+        .saturating_mul(2_usize);
     if total > MAX_EXPANDED_BRANCHES {
         return Err(PatternFault::Range);
     }
@@ -162,60 +104,9 @@ fn apply_field_contains_self(
     Ok(out)
 }
 
-/// Exclude one `not exists contains_self` target from a parent shape and append the absent descendant edge.
-fn exclude_contains_self_target(
-    parent: &ExpandedPattern,
-    target: &ExpandedPattern,
-    through: &PatternPath,
-    vocabulary: &KindVocabulary,
-    node_count: Count,
-) -> Result<ExpandedPattern, PatternFault> {
-    let mut updated = SelfExcludedShape::try_from((parent, target, vocabulary, node_count))?.0;
-    updated.edges.push(ExpandedEdge {
-        axis: ExpandedAxis::Contains,
-        through: through.clone(),
-        seal: Quantifier::Absent,
-        key: EdgeKeySpec::Unkeyed,
-        target: target.clone(),
-    });
-    Ok(updated)
-}
-
-/// Append the self-match (if compatible) and descendant branch for one `(parent, target)` pair.
-fn append_contains_self_pair(
-    out: &mut Vec<ExpandedPattern>,
-    parent: &ExpandedPattern,
-    target: &ExpandedPattern,
-    through: &PatternPath,
-    vocabulary: &KindVocabulary,
-    node_count: Count,
-) -> Result<(), PatternFault> {
-    if let SelfMergeOutcome::Merged(merged) =
-        SelfMergeOutcome::try_from((parent, target, vocabulary, node_count))?
-    {
-        if out.len() + 1 > MAX_EXPANDED_BRANCHES {
-            return Err(PatternFault::Range);
-        }
-        out.push(merged);
-    }
-    if out.len() + 1 > MAX_EXPANDED_BRANCHES {
-        return Err(PatternFault::Range);
-    }
-    let mut desc = parent.clone();
-    desc.edges.push(ExpandedEdge {
-        axis: ExpandedAxis::Contains,
-        through: through.clone(),
-        seal: Quantifier::Exists,
-        key: EdgeKeySpec::Unkeyed,
-        target: target.clone(),
-    });
-    out.push(desc);
-    Ok(())
-}
-
 /// Apply a standalone `contains_self` edge across parent branches.
 fn apply_contains_self(
-    parents: Vec<ExpandedPattern>,
+    mut parents: Vec<ExpandedPattern>,
     edge: &PatternEdge,
     targets: &[ExpandedPattern],
     vocabulary: &KindVocabulary,
@@ -227,16 +118,23 @@ fn apply_contains_self(
         return Err(PatternFault::Element);
     }
     if edge.seal == Quantifier::Absent {
-        let mut out = Vec::with_capacity(parents.len());
-        for parent in parents {
-            let updated = targets.iter().try_fold(parent, |acc, target| {
-                exclude_contains_self_target(&acc, target, &edge.through, vocabulary, node_count)
-            })?;
-            out.push(updated);
+        for parent in &mut parents {
+            exclude_contains_self_targets_in_place(
+                parent,
+                targets,
+                &edge.through,
+                vocabulary,
+                node_count,
+            )?;
         }
-        return Ok(out);
+        return Ok(parents);
     }
-    let mut out = Vec::new();
+    let estimated = parents
+        .len()
+        .saturating_mul(targets.len())
+        .saturating_mul(2_usize)
+        .min(MAX_EXPANDED_BRANCHES);
+    let mut out = Vec::with_capacity(estimated);
     for (parent, target) in parents
         .iter()
         .flat_map(|parent| targets.iter().map(move |target| (parent, target)))
@@ -253,51 +151,6 @@ fn apply_contains_self(
     Ok(out)
 }
 
-/// Construct a standard concrete `ExpandedEdge` by cloning metadata and target.
-fn build_standard_edge(
-    axis: &ExpandedAxis,
-    edge: &PatternEdge,
-    seal: Quantifier,
-    target: &ExpandedPattern,
-) -> ExpandedEdge {
-    ExpandedEdge {
-        axis: axis.clone(),
-        through: edge.through.clone(),
-        seal,
-        key: edge.key.clone(),
-        target: target.clone(),
-    }
-}
-
-/// Construct a standard `ExpandedEdge` by moving owned `target`.
-fn build_standard_edge_owned(
-    axis: &ExpandedAxis,
-    edge: &PatternEdge,
-    seal: Quantifier,
-    target: ExpandedPattern,
-) -> ExpandedEdge {
-    ExpandedEdge {
-        axis: axis.clone(),
-        through: edge.through.clone(),
-        seal,
-        key: edge.key.clone(),
-        target,
-    }
-}
-
-/// Clone `parent` and append one standard existential edge.
-fn with_standard_edge(
-    parent: &ExpandedPattern,
-    axis: &ExpandedAxis,
-    edge: &PatternEdge,
-    target: &ExpandedPattern,
-) -> ExpandedPattern {
-    let mut next = parent.clone();
-    next.edges
-        .push(build_standard_edge(axis, edge, Quantifier::Exists, target));
-    next
-}
-
 /// Apply one standard (non-`contains_self`) edge across parent branches.
 fn apply_standard_edge(
     mut parents: Vec<ExpandedPattern>,
@@ -307,25 +160,24 @@ fn apply_standard_edge(
 ) -> Result<Vec<ExpandedPattern>, PatternFault> {
     match edge.seal {
         Quantifier::Absent => {
-            let mut absent_edges = Vec::with_capacity(targets.len());
-            for target in targets {
-                absent_edges.push(build_standard_edge_owned(
-                    &axis,
-                    edge,
-                    Quantifier::Absent,
-                    target,
-                ));
-            }
             if let Some((last, earlier)) = parents.split_last_mut() {
                 for parent in earlier {
-                    extend_parent_edges(parent, &absent_edges);
+                    push_absent_edges_cloned(parent, &axis, edge, &targets);
                 }
-                last.edges.extend(absent_edges);
+                last.edges.reserve(targets.len());
+                for target in targets {
+                    last.edges.push(build_standard_edge_owned(
+                        &axis,
+                        edge,
+                        Quantifier::Absent,
+                        target,
+                    ));
+                }
             }
             Ok(parents)
         }
         Quantifier::Exists => {
-            if parents.len() == 1 && targets.len() == 1 {
+            if parents.len() == 1_usize && targets.len() == 1_usize {
                 if let (Some(parent), Some(target)) = (parents.first_mut(), targets.pop()) {
                     parent.edges.push(ExpandedEdge {
                         axis,
@@ -351,7 +203,7 @@ fn apply_standard_edge(
             Ok(out)
         }
         Quantifier::First | Quantifier::Last | Quantifier::Count(_) | Quantifier::MoreThan(_) => {
-            if targets.len() != 1 {
+            if targets.len() != 1_usize {
                 return Err(PatternFault::Element);
             }
             let Some(single) = targets.pop() else {

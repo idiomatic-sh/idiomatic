@@ -1,0 +1,130 @@
+description = "Forbid `.get(...).unwrap_or(...)`, `.get(...).unwrap_or_else(...)`, and `.get(...).unwrap_or_default()` chains (with optional `.copied()`/`.cloned()`/`.as_deref()`/`.as_ref()`/`.as_mut()`/`.map(...)` adapters) in production Rust."
+why = "Answering a missing `.get(...)` lookup with `.unwrap_or(...)`, `.unwrap_or_else(...)`, or `.unwrap_or_default()` silently fabricates sentinel values (`0`, `u32::MAX`, empty strings, or fallback entries) when an invariant breaks or a key is unexpectedly absent. Propagate missing lookups explicitly via `.ok_or(...)` / `.ok_or_else(...)` or handle `Some`/`None` with `match` or `if let`. Skips 0-argument `.get()` getters and `#[cfg(test)]`/`#[test]`/`#[bench]` scopes."
+
+query = '''
+let tree = project(from="syntax-tree", columns=["id", "kind", "text", "file", "span"]);
+let idents = select id, text, file, span from tree where kind = "ident";
+let name-edges = select parent, child from "syntax-child" where field = "name-ref";
+let ref-tokens = select e.parent as owner, e.child as name_ref, r.child as token from name-edges as e join "syntax-child" as r on e.child = r.parent;
+let raw-named = select r.owner as owner, r.name_ref as name_ref, t.file as file, t.span as span, t.text as spelling from ref-tokens as r join idents as t on r.token = t.id;
+let named = replace(from=raw-named, text="spelling", pattern="^r#", replacement="", output="method");
+let method-calls = select id from tree where kind = "method-call-expr";
+let all-calls = select n.owner as id, n.name_ref as name_ref, n.file as file, n.span as span, n.method as method from named as n join method-calls as m on n.owner = m.id;
+
+let arg-lists = select parent as call, child as list from "syntax-child" where field = "arg-list";
+let with-args-raw = select l.call as id from arg-lists as l join "syntax-child" as a on l.list = a.parent where a.field = "args";
+let with-args = project(from=with-args-raw, columns=["id"]);
+
+let gets-all = select id from all-calls where method = "get";
+let gets = select g.id as id from gets-all as g join with-args as w on g.id = w.id;
+
+let fallbacks = select id, name_ref, file, span, method from all-calls where glob_any(method, "{unwrap_or,unwrap_or_else,unwrap_or_default}");
+let receiver-edges = select parent, child from "syntax-child" where field = "receiver";
+let combinators = select id from all-calls where glob_any(method, "{copied,cloned,as_deref,as_ref,as_mut,map}");
+let comb-recv = select c.id as id, r.child as next from combinators as c join receiver-edges as r on c.id = r.parent;
+
+let step0 = select f.id as id, f.file as file, f.span as span, f.method as method, r.child as recv from fallbacks as f join receiver-edges as r on f.id = r.parent;
+let step1-peel = select s.id as id, s.file as file, s.span as span, s.method as method, c.next as recv from step0 as s join comb-recv as c on s.recv = c.id;
+let step1-stay = antijoin(left=step0, right=comb-recv, left-on=["recv"], right-on=["id"]);
+let step1 = union(left=step1-peel, right=step1-stay);
+let step2-peel = select s.id as id, s.file as file, s.span as span, s.method as method, c.next as recv from step1 as s join comb-recv as c on s.recv = c.id;
+let step2-stay = antijoin(left=step1, right=comb-recv, left-on=["recv"], right-on=["id"]);
+let step2 = union(left=step2-peel, right=step2-stay);
+let step3-peel = select s.id as id, s.file as file, s.span as span, s.method as method, c.next as recv from step2 as s join comb-recv as c on s.recv = c.id;
+let step3-stay = antijoin(left=step2, right=comb-recv, left-on=["recv"], right-on=["id"]);
+let step3 = union(left=step3-peel, right=step3-stay);
+let step4-peel = select s.id as id, s.file as file, s.span as span, s.method as method, c.next as recv from step3 as s join comb-recv as c on s.recv = c.id;
+let step4-stay = antijoin(left=step3, right=comb-recv, left-on=["recv"], right-on=["id"]);
+let root-recv = union(left=step4-peel, right=step4-stay);
+
+let candidates = select r.id as id, r.file as file, r.span as span, r.method as method from root-recv as r join gets as g on r.recv = g.id;
+
+let cfg-metas = select id from tree where kind = "cfg-meta";
+let attributes = select l.id as id, r.parent as attribute from cfg-metas as l join "syntax-child" as r on l.id = r.child;
+let metas = select l.id as id, r.parent as owner from attributes as l join "syntax-child" as r on l.attribute = r.child;
+let cfg-parts = select id, kind from tree where kind = "cfg-composite" or kind = "cfg-atom";
+let cfg-edges = select l.id as id, l.kind as kind, r.child as child from cfg-parts as l join "syntax-child" as r on l.id = r.parent;
+let cfg-terms = select l.id as id, l.kind as kind, r.text as word from cfg-edges as l join tree as r on l.child = r.id;
+let cfg-tests = select id from cfg-terms where kind = "cfg-atom" and word = "test";
+let cfg-not = select id from cfg-terms where kind = "cfg-composite" and word = "not";
+let cfg-any = select id from cfg-terms where kind = "cfg-composite" and word = "any";
+let cfg-args = select l.id as id, r.id as arg from cfg-edges as l join cfg-parts as r on l.child = r.id;
+let cfg-many = select l.id as id from cfg-args as l join cfg-args as r on l.id = r.id where l.arg != r.arg;
+let cfg-choice = select l.id as id from cfg-any as l join cfg-many as r on l.id = r.id;
+let cfg-optional = union(left=cfg-not, right=cfg-choice);
+let cfg-all = select id from cfg-terms where kind = "cfg-composite" and word = "all";
+let conjunctions = select a.arg as src, a.id as dst from cfg-args as a join cfg-all as c on a.id = c.id;
+let ancestors = closure(edges=conjunctions, source="src", destination="dst");
+let required-all = select a.dst as id from ancestors as a join cfg-tests as t on a.src = t.id;
+let required = union(left=cfg-tests, right=required-all);
+let branches = select a.id as id, a.arg as arg from cfg-args as a join cfg-choice as c on a.id = c.id;
+let optional-branches = antijoin(left=branches, right=required, left-on=["arg"], right-on=["id"]);
+let guaranteed = antijoin(left=cfg-choice, right=optional-branches, left-on=["id"], right-on=["id"]);
+let proofs = union(left=cfg-tests, right=guaranteed);
+let optional-tests = axis(from=cfg-optional, relation="syntax-child", direction=descendant, domain=proofs);
+let mandatory-tests = antijoin(left=proofs, right=optional-tests, left-on=["id"], right-on=["related"]);
+let cfg-roots = select id from metas;
+let cfg-gated = axis(from=cfg-roots, relation="syntax-child", direction=descendant, domain=mandatory-tests);
+let test-only = select l.owner as id from metas as l join cfg-gated as r on l.id = r.id;
+let test-paths = select id from "attribute-path" where glob_any(name, "{test,bench,*::test}");
+let test-meta = select e.parent as id from test-paths as p join "syntax-child" as e on p.id = e.child;
+let attrs = select e.parent as id from test-meta as m join "syntax-child" as e on m.id = e.child;
+let marked = select e.parent as id from attrs as a join "syntax-child" as e on a.id = e.child where e.field = "attrs";
+let tests = union(left=test-only, right=marked);
+let in-test = axis(from=candidates, relation="syntax-child", direction=nearest-ancestor, domain=tests);
+let found = antijoin(left=candidates, right=in-test, left-on=["id"], right-on=["id"]);
+emit found subject file key(span);
+'''
+
+[diagnostic]
+primary = "span"
+message = "Chaining `.get(...).{method}(...)` silently fabricates a sentinel value on a missing lookup"
+help = "Handle missing entries explicitly with `.ok_or(...)` / `.ok_or_else(...)` or `match` / `if let Some(v) = ...` instead of silently substituting a fallback sentinel."
+
+[given]
+include = ["**/*.rs"]
+
+[[scenarios]]
+id = "get-unwrap-or-variants-rejected"
+scenario = "Chaining `.get(...)` (directly or through `.copied()`/`.cloned()`/`.as_deref()`/`.map(..)`) into `.unwrap_or`, `.unwrap_or_else`, or `.unwrap_or_default` is flagged."
+given.files.'src/lib.rs' = '''
+use std::collections::BTreeMap;
+
+pub fn read_vals(slice: &[u32], map: &BTreeMap<u32, String>, idx: usize) -> (u32, String, usize) {
+    let a = slice.get(idx).copied().unwrap_or(u32::MAX);
+    let b = map.get(&a).cloned().unwrap_or_else(String::new);
+    let c = map.get(&a).map(String::len).unwrap_or_default();
+    (a, b, c)
+}
+'''
+then.findings = [
+  { path = "src/lib.rs", line = 4 },
+  { path = "src/lib.rs", line = 5 },
+  { path = "src/lib.rs", line = 6 },
+]
+
+[[scenarios]]
+id = "explicit-ok-or-match-and-zero-arg-get-pass"
+scenario = "Handling `.get(...)` via `.ok_or(...)`, `match`, `if let`, 0-arg `OnceLock::get()`, and test scopes passes."
+given.files.'src/lib.rs' = '''
+use std::sync::OnceLock;
+
+pub fn read_checked(slice: &[u32], idx: usize, lock: &OnceLock<u32>) -> Result<u32, &'static str> {
+    let v = slice.get(idx).copied().ok_or("missing index")?;
+    let extra = match slice.get(idx + 1) {
+        Some(&x) => x,
+        None => 0,
+    };
+    let cached = lock.get().copied().unwrap_or(0);
+    Ok(v + extra + cached)
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn test_lookup() {
+        let xs = [1u32, 2];
+        assert_eq!(xs.get(5).copied().unwrap_or(0), 0);
+    }
+}
+'''

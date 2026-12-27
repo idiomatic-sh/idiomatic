@@ -15,7 +15,7 @@ fn make_parser(slice: &str) -> Parser<'_> {
 
 /// Collect every CSS `/* ... */` comment in byte order using an iterative `cssparser` scan.
 pub(in super::super) fn collect_comments(source: CssSource<'_>, bom: Offset) -> Box<[RawComment]> {
-    let mut out = Vec::new();
+    let mut out = Vec::with_capacity(8_usize);
     let mut shift = SourcePos(0);
     let mut parser = make_parser(source.0);
     loop {
@@ -35,7 +35,10 @@ pub(in super::super) fn collect_comments(source: CssSource<'_>, bom: Offset) -> 
             | Token::SquareBracketBlock
             | Token::CurlyBracketBlock => {
                 shift = abs_end;
-                parser = make_parser(source.0.get(shift.0..).unwrap_or_default());
+                let Some(rest) = source.0.get(shift.0..) else {
+                    break;
+                };
+                parser = make_parser(rest);
             }
             Token::Ident(_)
             | Token::AtKeyword(_)
@@ -79,7 +82,10 @@ fn make_raw_comment(
         start: schemas::file_offset(bom, start),
         end: schemas::file_offset(bom, end),
     };
-    let raw = source.0.get(start.0..end.0).unwrap_or_default();
+    let mut raw = "";
+    if let Some(slice) = source.0.get(start.0..end.0) {
+        raw = slice;
+    }
     let mut inner_start = start.0;
     let mut inner_end = end.0;
     if raw.starts_with(COMMENT_OPEN) {
@@ -89,7 +95,10 @@ fn make_raw_comment(
     {
         inner_end = inner_end.saturating_sub(COMMENT_CLOSE.len());
     }
-    let inner = source.0.get(inner_start..inner_end).unwrap_or_default();
+    let mut inner = "";
+    if let Some(slice) = source.0.get(inner_start..inner_end) {
+        inner = slice;
+    }
     let leading = inner.len() - inner.trim_start().len();
     let trailing = inner.len() - inner.trim_end().len();
     let body_start = inner_start.saturating_add(leading).min(inner_end);

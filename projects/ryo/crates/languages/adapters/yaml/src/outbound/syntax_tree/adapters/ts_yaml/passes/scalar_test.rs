@@ -3,11 +3,12 @@
 use super::super::super::factory as ts_yaml_factory;
 use super::super::super::schemas;
 use super::super::super::types::{ScalarText, SourceText};
-use super::super::facts;
+use super::super::{facts, lower};
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::types::{self as syntax_types, Kind};
 use crate::fixtures::contract::QuietKit;
 use crate::outbound::syntax_tree::interface::SyntaxTreeOutboundPort;
+use oxc_yaml_parser::{Allocator, Parser};
 use ryo_language::author::types::ByteSlice;
 use ryo_language::connection::errors::WalkError;
 use ryo_language::walk::concepts::syntax_stream::schema::SyntaxValue;
@@ -18,7 +19,6 @@ use ryo_language::walk::concepts::tree_consumer::interface::{
     TreeConsumerServicePort, TreeWalkServicePort,
 };
 use ryo_language::{ByteSpan, NameText, SyntaxAcceptance, SyntaxProperty};
-use tree_sitter::Parser;
 
 fn open_with_storage<P, C>(
     adapter: &P,
@@ -37,96 +37,105 @@ where
 
 #[test]
 fn single_line_plain_scalar_borrows_without_allocating() {
-    let tables = schemas::build_tables(&schemas::yaml_language());
-    let mut parser = Parser::new();
-    parser
-        .set_language(&schemas::yaml_language())
-        .expect("yaml grammar");
     let yaml = "key: hello\n";
-    let tree = parser.parse(yaml, None).expect("parse yaml");
-    let pos = yaml.find("hello").expect("hello offset");
-    let node = tree
-        .root_node()
-        .descendant_for_byte_range(pos, pos + "hello".len())
+    let mut storage = schemas::new_storage();
+    let allocator = Allocator::new();
+    let root = Parser::new(&allocator, yaml).parse().expect("parse yaml");
+    lower::lower_root_into(yaml, &root, &mut storage.flat);
+    let pos = u32::try_from(yaml.find("hello").expect("hello offset")).expect("u32");
+    let end = pos + u32::try_from("hello".len()).expect("u32");
+    let idx = storage
+        .flat
+        .nodes
+        .iter()
+        .enumerate()
+        .rev()
+        .find(|(_, flat)| flat.start == pos && flat.end == end)
+        .map(|(i, _)| u32::try_from(i).expect("u32"))
         .expect("plain scalar node");
-    let decoded = facts::decode_scalar(node, SourceText(yaml), &tables).expect("decode plain");
+    let decoded = facts::decode_scalar(
+        &storage.flat.nodes,
+        &storage.flat.block_scalars,
+        idx,
+        SourceText(yaml),
+    )
+    .expect("decode plain");
     assert!(
         matches!(decoded, ScalarText::Borrowed("hello")),
         "single-line plain scalar must borrow directly without allocation, got {decoded:?}"
     );
 }
 
+#[derive(Default)]
+struct PlainConsumer {
+    decoded: Vec<String>,
+}
+
+struct PlainWalk<'a, T>(&'a mut PlainConsumer, &'a T);
+
+impl<'a, T> From<(&'a mut PlainConsumer, &'a T)> for PlainWalk<'a, T> {
+    fn from((consumer, tree): (&'a mut PlainConsumer, &'a T)) -> Self {
+        Self(consumer, tree)
+    }
+}
+
+impl TreeConsumerServicePort for PlainConsumer {
+    fn finish_unreported(&mut self) {}
+    fn syntax_diagnostic(&mut self, span: ByteSpan) {
+        let ByteSpan { .. } = span;
+    }
+    type Walk<'a, T: SyntaxTreeServicePort + 'a>
+        = PlainWalk<'a, T>
+    where
+        Self: 'a;
+}
+
+impl<T: SyntaxTreeServicePort> TreeWalkServicePort for PlainWalk<'_, T> {
+    fn run(&mut self) -> Result<(), WalkError> {
+        let pair_kind = syntax_types::kind_bits(Kind::Node(Node::BlockMappingPair));
+        let val_field = ryo_language::FieldCode::from(crate::domain::fields::types::Field::Value);
+        let mut stack = vec![self.1.root()];
+        let mut kids = Vec::new();
+        while let Some(node) = stack.pop() {
+            if self.1.node_kind(node) == pair_kind {
+                let mut vals = Vec::new();
+                self.1.field_children(node, val_field, &mut vals);
+                let val = vals[0];
+                let SyntaxValue::Text(fact_text) =
+                    self.1.fact(val, SyntaxProperty::StringDecoded)?
+                else {
+                    panic!("expected StringDecoded text");
+                };
+                let FactBytesMatch::Found(bytes_text) =
+                    self.1
+                        .with_fact_bytes(val, SyntaxProperty::StringDecoded, |bytes| {
+                            str::from_utf8(bytes).expect("utf8").to_owned()
+                        })?
+                else {
+                    panic!("expected with_fact_bytes Found");
+                };
+                assert_eq!(fact_text.as_str(), bytes_text.as_str());
+                let FactBytesMatch::Found(static_text) =
+                    self.1
+                        .with_fact_bytes(val, SyntaxProperty::StaticName, |bytes| {
+                            str::from_utf8(bytes).expect("utf8").to_owned()
+                        })?
+                else {
+                    panic!("expected StaticName Found");
+                };
+                assert_eq!(fact_text.as_str(), static_text.as_str());
+                self.0.decoded.push(bytes_text);
+            }
+            kids.clear();
+            self.1.children(node, &mut kids);
+            stack.extend(kids.iter().rev().copied());
+        }
+        Ok(())
+    }
+}
+
 #[test]
 fn multiline_plain_scalars_fold_per_yaml_1_2_spec() {
-    #[derive(Default)]
-    struct PlainConsumer {
-        decoded: Vec<String>,
-    }
-
-    struct PlainWalk<'a, T>(&'a mut PlainConsumer, &'a T);
-
-    impl<'a, T> From<(&'a mut PlainConsumer, &'a T)> for PlainWalk<'a, T> {
-        fn from((consumer, tree): (&'a mut PlainConsumer, &'a T)) -> Self {
-            Self(consumer, tree)
-        }
-    }
-
-    impl TreeConsumerServicePort for PlainConsumer {
-        fn finish_unreported(&mut self) {}
-        fn syntax_diagnostic(&mut self, span: ByteSpan) {
-            let ByteSpan { .. } = span;
-        }
-        type Walk<'a, T: SyntaxTreeServicePort + 'a>
-            = PlainWalk<'a, T>
-        where
-            Self: 'a;
-    }
-
-    impl<T: SyntaxTreeServicePort> TreeWalkServicePort for PlainWalk<'_, T> {
-        fn run(&mut self) -> Result<(), WalkError> {
-            let pair_kind = syntax_types::kind_bits(Kind::Node(Node::BlockMappingPair));
-            let val_field =
-                ryo_language::FieldCode::from(crate::domain::fields::types::Field::Value);
-            let mut stack = vec![self.1.root()];
-            let mut kids = Vec::new();
-            while let Some(node) = stack.pop() {
-                if self.1.node_kind(node) == pair_kind {
-                    let mut vals = Vec::new();
-                    self.1.field_children(node, val_field, &mut vals);
-                    let val = vals[0];
-                    let SyntaxValue::Text(fact_text) =
-                        self.1.fact(val, SyntaxProperty::StringDecoded)?
-                    else {
-                        panic!("expected StringDecoded text");
-                    };
-                    let FactBytesMatch::Found(bytes_text) =
-                        self.1
-                            .with_fact_bytes(val, SyntaxProperty::StringDecoded, |bytes| {
-                                str::from_utf8(bytes).expect("utf8").to_owned()
-                            })?
-                    else {
-                        panic!("expected with_fact_bytes Found");
-                    };
-                    assert_eq!(fact_text.as_str(), bytes_text.as_str());
-                    let FactBytesMatch::Found(static_text) =
-                        self.1
-                            .with_fact_bytes(val, SyntaxProperty::StaticName, |bytes| {
-                                str::from_utf8(bytes).expect("utf8").to_owned()
-                            })?
-                    else {
-                        panic!("expected StaticName Found");
-                    };
-                    assert_eq!(fact_text.as_str(), static_text.as_str());
-                    self.0.decoded.push(bytes_text);
-                }
-                kids.clear();
-                self.1.children(node, &mut kids);
-                stack.extend(kids.iter().rev().copied());
-            }
-            Ok(())
-        }
-    }
-
     let adapter = ts_yaml_factory::new(QuietKit);
     let mut storage = adapter.storage();
     let cases = [
@@ -136,7 +145,7 @@ fn multiline_plain_scalars_fold_per_yaml_1_2_spec() {
         ("key: hello\n  world\n\n  again\n", "hello world\nagain"),
         ("key: hello\n\n\n  world\n", "hello\n\nworld"),
         (
-            "key: hello   \n\t  world  \n  \n  again\n",
+            "key: hello   \n  \tworld  \n  \n  again\n",
             "hello world\nagain",
         ),
         (
@@ -161,6 +170,10 @@ fn multiline_plain_scalars_fold_per_yaml_1_2_spec() {
             "folded mismatch for yaml:\n{yaml}"
         );
     }
+    assert_eq!(
+        super::fold_plain_scalar("hello   \n\t  world  \n  \n  again"),
+        "hello world\nagain"
+    );
 }
 
 #[derive(Default)]

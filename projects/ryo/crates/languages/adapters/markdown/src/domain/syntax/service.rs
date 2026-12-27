@@ -57,6 +57,35 @@ where
     }
 }
 
+/// Leaf Markdown AST productions that contain only lexical tokens and extras.
+const LEAF_NODES: [Node; 13] = [
+    Node::FrontMatter,
+    Node::FencedCodeBlock,
+    Node::IndentedCodeBlock,
+    Node::HtmlBlock,
+    Node::ThematicBreak,
+    Node::LinkDefinition,
+    Node::InlineCode,
+    Node::InlineHtml,
+    Node::Text,
+    Node::SoftBreak,
+    Node::HardBreak,
+    Node::FootnoteReference,
+    Node::TaskMarker,
+];
+
+/// Inline-owner Markdown AST productions whose children and descendants are inline nodes.
+const INLINE_OWNER_NODES: [Node; 8] = [
+    Node::Heading,
+    Node::Paragraph,
+    Node::TableCell,
+    Node::Emphasis,
+    Node::Strong,
+    Node::Strikethrough,
+    Node::Link,
+    Node::Image,
+];
+
 /// Exact static child-kind and descendant-kind closures for every Markdown AST production.
 fn grammar() -> Vec<GrammarClosure> {
     let lexical: Vec<u16> = Token::iter()
@@ -74,9 +103,40 @@ fn grammar() -> Vec<GrammarClosure> {
     let block_plus_lex = with_lexical(blocks.iter().copied(), &lexical);
 
     let mut rows = Vec::with_capacity(usize::from(ryo_language::kinds!(@count Node)));
-    push_leaf_closures(&mut rows, &lexical);
-    push_inline_owner_closures(&mut rows, &inline_plus_lex);
-    push_table_closures(&mut rows, &inlines, &lexical);
+    rows.extend(LEAF_NODES.into_iter().map(|leaf| GrammarClosure {
+        root: node_code(leaf),
+        children: lexical.clone(),
+        descendants: lexical.clone(),
+    }));
+    rows.extend(
+        INLINE_OWNER_NODES
+            .into_iter()
+            .map(|inline_owner| GrammarClosure {
+                root: node_code(inline_owner),
+                children: inline_plus_lex.clone(),
+                descendants: inline_plus_lex.clone(),
+            }),
+    );
+    rows.push(GrammarClosure {
+        root: node_code(Node::Table),
+        children: with_lexical([Node::TableHead, Node::TableRow].into_iter(), &lexical),
+        descendants: with_lexical(
+            [Node::TableHead, Node::TableRow, Node::TableCell]
+                .into_iter()
+                .chain(inlines.iter().copied()),
+            &lexical,
+        ),
+    });
+    for row_kind in [Node::TableHead, Node::TableRow] {
+        rows.push(GrammarClosure {
+            root: node_code(row_kind),
+            children: with_lexical(core::iter::once(Node::TableCell), &lexical),
+            descendants: with_lexical(
+                core::iter::once(Node::TableCell).chain(inlines.iter().copied()),
+                &lexical,
+            ),
+        });
+    }
     rows.push(GrammarClosure {
         root: node_code(Node::List),
         children: with_lexical(core::iter::once(Node::ListItem), &lexical),
@@ -87,19 +147,23 @@ fn grammar() -> Vec<GrammarClosure> {
         children: block_plus_lex,
         descendants: all_non_root,
     });
-    for container in [Node::Blockquote, Node::ListItem, Node::FootnoteDefinition] {
-        rows.push(GrammarClosure {
-            root: node_code(container),
-            children: with_lexical(
-                blocks.iter().copied().chain(inlines.iter().copied()),
-                &lexical,
-            ),
-            descendants: with_lexical(
-                Node::iter().filter(|&node| node != Node::Document),
-                &lexical,
-            ),
-        });
-    }
+    let container_children = with_lexical(
+        blocks.iter().copied().chain(inlines.iter().copied()),
+        &lexical,
+    );
+    let container_descendants = with_lexical(
+        Node::iter().filter(|&node| node != Node::Document),
+        &lexical,
+    );
+    rows.extend(
+        [Node::Blockquote, Node::ListItem, Node::FootnoteDefinition]
+            .into_iter()
+            .map(|container| GrammarClosure {
+                root: node_code(container),
+                children: container_children.clone(),
+                descendants: container_descendants.clone(),
+            }),
+    );
     rows
 }
 
@@ -112,7 +176,7 @@ fn node_code(node: Node) -> u16 {
 /// Combine node codes with all lexical token/extra codes.
 fn with_lexical(nodes: impl Iterator<Item = Node>, lexical: &[u16]) -> Vec<u16> {
     nodes
-        .map(node_code)
+        .map(|node| u16::from(types::kind_bits(Kind::Node(node))))
         .chain(lexical.iter().copied())
         .collect()
 }
@@ -151,74 +215,4 @@ const fn block_nodes() -> [Node; 12] {
         Node::LinkDefinition,
         Node::FootnoteDefinition,
     ]
-}
-
-/// Build one `GrammarClosure` whose direct children and descendants share the same `codes`.
-fn uniform_closure(root: Node, codes: &[u16]) -> GrammarClosure {
-    GrammarClosure {
-        root: node_code(root),
-        children: codes.to_vec(),
-        descendants: codes.to_vec(),
-    }
-}
-
-/// Append closures for leaf AST nodes that have no child AST productions.
-fn push_leaf_closures(rows: &mut Vec<GrammarClosure>, lexical: &[u16]) {
-    for leaf in [
-        Node::FrontMatter,
-        Node::FencedCodeBlock,
-        Node::IndentedCodeBlock,
-        Node::HtmlBlock,
-        Node::ThematicBreak,
-        Node::LinkDefinition,
-        Node::InlineCode,
-        Node::InlineHtml,
-        Node::Text,
-        Node::SoftBreak,
-        Node::HardBreak,
-        Node::FootnoteReference,
-        Node::TaskMarker,
-    ] {
-        rows.push(uniform_closure(leaf, lexical));
-    }
-}
-
-/// Append closures for nodes whose children and descendants are strictly inline productions.
-fn push_inline_owner_closures(rows: &mut Vec<GrammarClosure>, inline_plus_lex: &[u16]) {
-    for inline_owner in [
-        Node::Heading,
-        Node::Paragraph,
-        Node::TableCell,
-        Node::Emphasis,
-        Node::Strong,
-        Node::Strikethrough,
-        Node::Link,
-        Node::Image,
-    ] {
-        rows.push(uniform_closure(inline_owner, inline_plus_lex));
-    }
-}
-
-/// Append closures for `Table`, `TableHead`, and `TableRow`.
-fn push_table_closures(rows: &mut Vec<GrammarClosure>, inlines: &[Node], lexical: &[u16]) {
-    rows.push(GrammarClosure {
-        root: node_code(Node::Table),
-        children: with_lexical([Node::TableHead, Node::TableRow].into_iter(), lexical),
-        descendants: with_lexical(
-            [Node::TableHead, Node::TableRow, Node::TableCell]
-                .into_iter()
-                .chain(inlines.iter().copied()),
-            lexical,
-        ),
-    });
-    for row_kind in [Node::TableHead, Node::TableRow] {
-        rows.push(GrammarClosure {
-            root: node_code(row_kind),
-            children: with_lexical(core::iter::once(Node::TableCell), lexical),
-            descendants: with_lexical(
-                core::iter::once(Node::TableCell).chain(inlines.iter().copied()),
-                lexical,
-            ),
-        });
-    }
 }

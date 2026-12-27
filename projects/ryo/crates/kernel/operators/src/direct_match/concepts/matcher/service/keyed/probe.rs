@@ -2,10 +2,10 @@
 
 use super::super::super::interface::MatcherServicePort;
 use super::super::super::types::{
-    ActiveKeyFilter, AxisSession, AxisStep, CachedDirectItem, CandFound, HashedKey, KeyHash,
-    MatchFlow, MatchKeyProbe, SiblingBucket, SiblingIndexTag, VmRun,
+    ActiveKeyFilter, AxisEval, AxisStep, CachedDirectItem, CandFound, HashedKey, KeyHash,
+    MatchFlow, MatchKeyProbe, SiblingBucket, SiblingIndexTag,
 };
-use super::super::{MatcherSessionService, keyed_extract, local, session, sibling};
+use super::super::{MatcherSessionService, keyed_extract, local, sibling};
 use super::{KeyedPlan, KeyedProbeState};
 use crate::direct_match::concepts::vm_ir::ops::SibAxisData;
 use crate::direct_match::concepts::vm_ir::schema::KeyOrderGuard;
@@ -18,7 +18,7 @@ use std::slice;
 
 /// Half-open cursor `[lo, hi)` over a single sorted `SiblingBucket`.
 #[derive(Clone, Copy)]
-struct BucketRange {
+pub(super) struct BucketRange {
     /// Inclusive lower bound inside the bucket slice.
     lo: usize,
     /// Exclusive upper bound inside the bucket slice.
@@ -46,15 +46,6 @@ enum PeekIdx {
     Some(Count),
 }
 
-/// Borrow the sorted ascending candidate-index slice stored in `bucket`.
-#[inline]
-fn bucket_slice(bucket: &SiblingBucket) -> &[Count] {
-    match bucket {
-        SiblingBucket::One(single) => slice::from_ref(single),
-        SiblingBucket::Many(list) => list.as_slice(),
-    }
-}
-
 /// Compute the O(log N) directional sub-range of a sorted `SiblingBucket` slice.
 fn compute_bucket_range<Owner, T>(
     session_svc: &MatcherSessionService<'_, Owner, T>,
@@ -76,7 +67,10 @@ where
     else {
         return BucketRange { lo: 0, hi: 0 };
     };
-    let idxs = bucket_slice(bucket);
+    let idxs = match bucket {
+        SiblingBucket::One(single) => slice::from_ref(single),
+        SiblingBucket::Many(list) => list.as_slice(),
+    };
     match spec.nav {
         Navigation::After => BucketRange {
             lo: 0,
@@ -142,7 +136,7 @@ where
 }
 
 /// Static ZST scan-direction adapter eliminating runtime reverse branches during bucket merging.
-trait BucketScanOrder {
+pub(super) trait BucketScanOrder {
     /// Return the next slice index to peek inside non-empty `range`.
     fn peek_pos(range: BucketRange) -> usize;
 
@@ -154,7 +148,7 @@ trait BucketScanOrder {
 }
 
 /// Ascending scan order over sorted bucket indices.
-struct ForwardBucketScan;
+pub(super) struct ForwardBucketScan;
 
 impl BucketScanOrder for ForwardBucketScan {
     #[inline]
@@ -174,7 +168,7 @@ impl BucketScanOrder for ForwardBucketScan {
 }
 
 /// Descending scan order over sorted bucket indices (`CollectLast`).
-struct ReverseBucketScan;
+pub(super) struct ReverseBucketScan;
 
 impl BucketScanOrder for ReverseBucketScan {
     #[inline]
@@ -218,7 +212,10 @@ where
     else {
         return PeekIdx::None;
     };
-    let idxs = bucket_slice(bucket);
+    let idxs = match bucket {
+        SiblingBucket::One(single) => slice::from_ref(single),
+        SiblingBucket::Many(list) => list.as_slice(),
+    };
     match idxs.get(O::peek_pos(range)).copied() {
         Some(idx) => PeekIdx::Some(idx),
         None => PeekIdx::None,
@@ -296,145 +293,117 @@ impl BucketCursor {
     }
 }
 
-/// Lazily iterate matching hash-bucket candidates under static scan direction `O`.
-fn eval_keyed_lazy_with<O, Owner, T>(
-    session_svc: &mut MatcherSessionService<'_, Owner, T>,
-    run: &mut VmRun<'_, '_, T::Node>,
-    probe: KeyedProbeState,
-    tag: SiblingIndexTag<T::Node>,
-    spec: &SibAxisData,
-    plan: &KeyedPlan<T::Node>,
-    mut sess: AxisSession,
-) -> Result<MatchFlow, WalkError>
-where
-    O: BucketScanOrder,
-    Owner: MatcherServicePort,
-    T: SyntaxTreeServicePort,
-{
-    let (hash_a, use_second, hash_b) = match probe.wanted_hash {
-        HashedKey::Two(first, second) if second != first => (first, Flag::Raised, second),
-        HashedKey::One(first) | HashedKey::Two(first, _) => (first, Flag::Lowered, first),
-    };
-    let range_a = compute_bucket_range(session_svc, probe.kslot, hash_a, spec, plan);
-    let range_b = if use_second == Flag::Raised {
-        compute_bucket_range(session_svc, probe.kslot, hash_b, spec, plan)
-    } else {
-        BucketRange { lo: 0, hi: 0 }
-    };
-    let mut cursor = BucketCursor {
-        hash_a,
-        range_a,
-        use_second,
-        hash_b,
-        range_b,
-    };
-    if cursor.is_empty() == Flag::Raised {
-        return session::finish_axis(session_svc, run, &sess, AxisStep::More);
-    }
-    let MatchKeyProbe::Present(wanted) = keyed_extract::eval_key(
-        session_svc,
-        run.step.source,
-        plan.owner_bound,
-        plan.property,
-    )?
-    else {
-        return session::finish_axis(session_svc, run, &sess, AxisStep::More);
-    };
-    session_svc.state.key_stack.push(ActiveKeyFilter {
-        depth: session_svc.state.cont_depth,
-        sibling: plan.sibling,
-        property: plan.property,
-        wanted,
-    });
-    sess.key_pushed = Flag::Raised;
-    let mut cur_sidx = plan.sidx;
-    let mut cur_kslot = probe.kslot;
-    let mut expected_gen = probe.expected_gen;
-    let mut step_res = AxisStep::More;
-    while cursor.is_empty() == Flag::Lowered {
-        let slot_stale = session_svc
-            .state
-            .sibling_index
-            .slots
-            .get(cur_kslot)
-            .is_none_or(|slot| slot.build_gen != expected_gen);
-        if slot_stale {
-            let (rebuilt_slot, rebuilt_gen) = super::rebuild_evicted_index(
-                session_svc,
-                run,
-                &mut cur_sidx,
-                tag,
-                spec,
-                plan,
-                &sess,
-            )?;
-            cur_kslot = rebuilt_slot;
-            expected_gen = rebuilt_gen;
-        }
-        let PeekIdx::Some(cand_idx) = cursor.pop_next::<O, _, _>(session_svc, cur_kslot) else {
-            break;
-        };
-        let sibling::DirectItemLookup::Found(item) = sibling::fetch_direct_item(
-            session_svc,
-            run.step,
-            plan.parent.node,
-            plan.saved_granularity,
-            &mut cur_sidx,
-            cand_idx.0,
-        ) else {
-            continue;
-        };
-        if child_order_ok(item, spec, plan) == Flag::Lowered {
-            continue;
-        }
-        if let CandFound::Found(cand) = item.into_cand(plan.parent, spec.element)
-            && local::cand_matches_kind(cand, &spec.kinds) == Flag::Raised
-        {
-            step_res = session::step_cand(session_svc, run, &mut sess, cand)?;
-            if step_res != AxisStep::More
-                || (plan.reverse_last == Flag::Raised && sess.has_hit() == Flag::Raised)
-            {
-                break;
-            }
-        }
-    }
-    session::finish_axis(session_svc, run, &sess, step_res)
+/// Borrowed execution stage for `keyed/probe.rs`.
+pub(super) struct KeyedProbeStage<'m, S> {
+    /// Borrowed matcher session service.
+    pub(super) svc: &'m mut S,
 }
 
-/// Lazily iterate matching hash-bucket candidates in O(log N) + O(witnesses) with zero copies,
-/// short-circuiting immediately on the first witness for `First`, `Last`, `Exists`, and `Absent`.
-pub(super) fn eval_keyed_lazy<Owner, T>(
-    session_svc: &mut MatcherSessionService<'_, Owner, T>,
-    run: &mut VmRun<'_, '_, T::Node>,
-    probe: KeyedProbeState,
-    tag: SiblingIndexTag<T::Node>,
-    spec: &SibAxisData,
-    plan: &KeyedPlan<T::Node>,
-    sess: AxisSession,
-) -> Result<MatchFlow, WalkError>
+impl<Owner, T> KeyedProbeStage<'_, MatcherSessionService<'_, Owner, T>>
 where
     Owner: MatcherServicePort,
     T: SyntaxTreeServicePort,
 {
-    if plan.reverse_last == Flag::Raised {
-        eval_keyed_lazy_with::<ReverseBucketScan, _, _>(
-            session_svc,
-            run,
-            probe,
-            tag,
-            spec,
-            plan,
-            sess,
-        )
-    } else {
-        eval_keyed_lazy_with::<ForwardBucketScan, _, _>(
-            session_svc,
-            run,
-            probe,
-            tag,
-            spec,
-            plan,
-            sess,
-        )
+    /// Lazily iterate matching hash-bucket candidates under static scan direction `O`.
+    pub(super) fn eval_keyed_lazy_with<O>(
+        &mut self,
+        axis: &mut AxisEval<'_, '_, '_, T::Node>,
+        probe: KeyedProbeState,
+        tag: SiblingIndexTag<T::Node>,
+        spec: &SibAxisData,
+        plan: &KeyedPlan<T::Node>,
+    ) -> Result<MatchFlow, WalkError>
+    where
+        O: BucketScanOrder,
+    {
+        let (hash_a, use_second, hash_b) = match probe.wanted_hash {
+            HashedKey::Two(first, second) if second != first => (first, Flag::Raised, second),
+            HashedKey::One(first) | HashedKey::Two(first, _) => (first, Flag::Lowered, first),
+        };
+        let range_a = compute_bucket_range(self.svc, probe.kslot, hash_a, spec, plan);
+        let range_b = if use_second == Flag::Raised {
+            compute_bucket_range(self.svc, probe.kslot, hash_b, spec, plan)
+        } else {
+            BucketRange { lo: 0, hi: 0 }
+        };
+        let mut cursor = BucketCursor {
+            hash_a,
+            range_a,
+            use_second,
+            hash_b,
+            range_b,
+        };
+        if cursor.is_empty() == Flag::Raised {
+            return super::super::session::SessionStage { svc: self.svc }
+                .finish_axis(axis, AxisStep::More);
+        }
+        let MatchKeyProbe::Present(wanted) = keyed_extract::eval_key(
+            self.svc,
+            axis.run.step.source,
+            plan.owner_bound,
+            plan.property,
+        )?
+        else {
+            return super::super::session::SessionStage { svc: self.svc }
+                .finish_axis(axis, AxisStep::More);
+        };
+        self.svc.state.key_stack.push(ActiveKeyFilter {
+            depth: self.svc.state.cont_depth,
+            sibling: plan.sibling,
+            property: plan.property,
+            wanted,
+        });
+        axis.sess.key_pushed = Flag::Raised;
+        let mut cur_sidx = plan.sidx;
+        let mut cur_kslot = probe.kslot;
+        let mut expected_gen = probe.expected_gen;
+        let mut step_res = AxisStep::More;
+        while cursor.is_empty() == Flag::Lowered {
+            let slot_stale = self
+                .svc
+                .state
+                .sibling_index
+                .slots
+                .get(cur_kslot)
+                .is_none_or(|slot| slot.build_gen != expected_gen);
+            if slot_stale {
+                let (rebuilt_slot, rebuilt_gen, next_sidx) =
+                    super::super::keyed::KeyedStage { svc: self.svc }
+                        .rebuild_evicted_index(axis, tag, spec, plan)?;
+                cur_kslot = rebuilt_slot;
+                expected_gen = rebuilt_gen;
+                cur_sidx = next_sidx;
+            }
+            let PeekIdx::Some(cand_idx) = cursor.pop_next::<O, _, _>(self.svc, cur_kslot) else {
+                break;
+            };
+            let (lookup, next_sidx) =
+                super::super::sibling_items::SiblingItemsStage { svc: self.svc }.fetch_direct_item(
+                    axis.run.step,
+                    plan.parent.node,
+                    plan.saved_granularity,
+                    cur_sidx,
+                    cand_idx.0,
+                );
+            cur_sidx = next_sidx;
+            let sibling::DirectItemLookup::Found(item) = lookup else {
+                continue;
+            };
+            if child_order_ok(item, spec, plan) == Flag::Lowered {
+                continue;
+            }
+            if let CandFound::Found(cand) = item.into_cand(plan.parent, spec.element)
+                && local::cand_matches_kind(cand, &spec.kinds) == Flag::Raised
+            {
+                step_res =
+                    super::super::session::SessionStage { svc: self.svc }.step_cand(axis, cand)?;
+                if step_res != AxisStep::More
+                    || (plan.reverse_last == Flag::Raised && axis.sess.has_hit() == Flag::Raised)
+                {
+                    break;
+                }
+            }
+        }
+        super::super::session::SessionStage { svc: self.svc }.finish_axis(axis, step_res)
     }
 }

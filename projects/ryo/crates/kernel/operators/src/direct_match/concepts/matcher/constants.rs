@@ -34,3 +34,6 @@ pub(super) const WORD_SHIFT: u8 = 6;
 
 /// Bit mask selecting a bit within a 64-bit mask word.
 pub(super) const WORD_MASK: u8 = 63;
+
+/// Maximum retained element capacity for reusable per-session scratch vectors after clear.
+pub(super) const SCRATCH_RETAIN_CAP: usize = 65_536;

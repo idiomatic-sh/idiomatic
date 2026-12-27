@@ -6,17 +6,17 @@ mod wrapper;
 pub(super) use self::wrapper::compile_child_through;
 
 use self::wrapper::{
-    build_kind_selection, compile_fact_const, compute_shape_edge_flags, intersect_op_filter,
-    intersect_tags,
+    OpFilterAcc, build_kind_selection, compile_fact_const, compute_shape_edge_flags,
+    copy_edge_path, intersect_tags, validate_wrapper_branch_tests,
 };
 use super::super::constants::KIND_MASK_BITS;
 use super::super::types::{CompilerStr, ShapeCtx, SlotCapabilityDomain, WordSlice};
+use super::screening_policy::CompiledPosRegex;
 use super::{classify, regex_opt, screening, screening_policy, shape_validate};
 use crate::direct_match::concepts::vm_ir::schema::{
     CapturePattern, CompiledFactTest, CompiledJoinTest, CompiledRegex, EdgeId, JoinAffix,
-    JoinTarget, KeyOrderGuard, LineExact, OpSpellingFilter, RequiredNeedle,
+    JoinTarget, KeyOrderGuard, LineExact, RequiredNeedle,
 };
-use crate::direct_match::concepts::vm_ir::search::CompiledByteRegex;
 use crate::direct_match::errors::DirectCompileError;
 use crate::direct_match::schema::internal::{CompiledEdge, CompiledShape};
 use ryo_language::walk::concepts::syntax_tree::schema::{KindMask, TokenSelection};
@@ -35,9 +35,8 @@ trait ShapeScreenPolicy {
     fn compile_pos_regex(
         pat: CompilerStr<'_>,
         element: MatchElement,
-        needles_out: &mut Vec<RequiredNeedle>,
         ctx: &mut ShapeCtx<'_>,
-    ) -> Result<CompiledByteRegex, DirectCompileError>;
+    ) -> Result<CompiledPosRegex, DirectCompileError>;
 
     /// Builds the child worklist step across an edge with `edge_seal`.
     fn child_step(target: &StructuralMatch, edge_seal: Seal) -> CompileShapeStep<'_>;
@@ -48,20 +47,19 @@ struct RootScreenPolicy;
 
 impl ShapeScreenPolicy for RootScreenPolicy {
     fn screen_words(words: &[Box<[u8]>], ctx: &mut ShapeCtx<'_>) {
-        screening::screen_words(
-            WordSlice(words),
-            &mut ctx.pack.needles,
-            &mut ctx.literal_groups,
-        );
+        screening::LiteralScreenSink {
+            needles: &mut ctx.pack.needles,
+            groups: &mut ctx.literal_groups,
+        }
+        .screen_words(WordSlice(words));
     }
 
     fn compile_pos_regex(
         pat: CompilerStr<'_>,
         element: MatchElement,
-        needles_out: &mut Vec<RequiredNeedle>,
         ctx: &mut ShapeCtx<'_>,
-    ) -> Result<CompiledByteRegex, DirectCompileError> {
-        screening_policy::compile_pos_regex_root(pat, element, needles_out, ctx)
+    ) -> Result<CompiledPosRegex, DirectCompileError> {
+        screening_policy::compile_pos_regex_root(pat, element, ctx)
     }
 
     fn child_step(target: &StructuralMatch, edge_seal: Seal) -> CompileShapeStep<'_> {
@@ -78,20 +76,19 @@ struct PositiveScreenPolicy;
 
 impl ShapeScreenPolicy for PositiveScreenPolicy {
     fn screen_words(words: &[Box<[u8]>], ctx: &mut ShapeCtx<'_>) {
-        screening::screen_words(
-            WordSlice(words),
-            &mut ctx.pack.needles,
-            &mut ctx.literal_groups,
-        );
+        screening::LiteralScreenSink {
+            needles: &mut ctx.pack.needles,
+            groups: &mut ctx.literal_groups,
+        }
+        .screen_words(WordSlice(words));
     }
 
     fn compile_pos_regex(
         pat: CompilerStr<'_>,
         _: MatchElement,
-        needles_out: &mut Vec<RequiredNeedle>,
         ctx: &mut ShapeCtx<'_>,
-    ) -> Result<CompiledByteRegex, DirectCompileError> {
-        screening_policy::compile_pos_regex_positive(pat, needles_out, ctx)
+    ) -> Result<CompiledPosRegex, DirectCompileError> {
+        screening_policy::compile_pos_regex_positive(pat, ctx)
     }
 
     fn child_step(target: &StructuralMatch, edge_seal: Seal) -> CompileShapeStep<'_> {
@@ -112,10 +109,9 @@ impl ShapeScreenPolicy for UnscreenedPolicy {
     fn compile_pos_regex(
         pat: CompilerStr<'_>,
         _: MatchElement,
-        needles_out: &mut Vec<RequiredNeedle>,
         _: &mut ShapeCtx<'_>,
-    ) -> Result<CompiledByteRegex, DirectCompileError> {
-        screening_policy::compile_pos_regex_unscreened(pat, needles_out)
+    ) -> Result<CompiledPosRegex, DirectCompileError> {
+        screening_policy::compile_pos_regex_unscreened(pat)
     }
 
     fn child_step(target: &StructuralMatch, _: Seal) -> CompileShapeStep<'_> {
@@ -127,8 +123,8 @@ impl ShapeScreenPolicy for UnscreenedPolicy {
 struct ShapeTestAccum {
     /// Required structural tags.
     tags: Vec<KindBits>,
-    /// Intersected operator spelling filter.
-    op_spellings: OpSpellingFilter,
+    /// Intersected operator spelling filter accumulator.
+    op_spellings: OpFilterAcc,
     /// Excluded operator spellings.
     exclude_op_spellings: Vec<Box<[u8]>>,
     /// Required source-text disjunction groups.
@@ -153,55 +149,6 @@ struct ShapeTestAccum {
     join_tests: Vec<CompiledJoinTest>,
 }
 
-/// Validates and appends a `StructuralTest::Fact` entry into `acc`.
-fn apply_fact_test(
-    element: MatchElement,
-    kinds: &[KindBits],
-    property: SyntaxProperty,
-    comparison: Comparison,
-    value: &StructuralFactValue,
-    ctx: &mut ShapeCtx<'_>,
-    acc: &mut ShapeTestAccum,
-) -> Result<(), DirectCompileError> {
-    shape_validate::require_element_property_supported(
-        ctx.pack.capabilities,
-        element,
-        kinds,
-        ctx.node_kinds,
-        property,
-    )?;
-    if property == SyntaxProperty::FlowPath {
-        return Err(DirectCompileError::InvalidRegex);
-    }
-    if matches!(comparison, Comparison::Matches | Comparison::Excludes)
-        && !matches!(
-            property,
-            SyntaxProperty::StringDecoded
-                | SyntaxProperty::StaticName
-                | SyntaxProperty::QualifiedName
-                | SyntaxProperty::BindingTarget
-                | SyntaxProperty::PatternFlags
-                | SyntaxProperty::PatternCharacter
-                | SyntaxProperty::DecorationItem
-                | SyntaxProperty::DecorationTarget
-                | SyntaxProperty::NumericDigits
-                | SyntaxProperty::NumericSuffix
-        )
-    {
-        return Err(DirectCompileError::InvalidRegex);
-    }
-    if classify::is_flow(property) == Flag::Raised {
-        ctx.needs_cfg = Flag::Raised;
-    }
-    let expected = compile_fact_const(comparison, value)?;
-    acc.fact_tests.push(CompiledFactTest {
-        property,
-        operator: comparison,
-        expected,
-    });
-    Ok(())
-}
-
 /// Unpacked fields of a `StructuralTest::Join` entry.
 #[derive(Clone, Copy)]
 struct JoinTestSpec {
@@ -215,216 +162,275 @@ struct JoinTestSpec {
     comparison: Comparison,
 }
 
-/// Validates and appends a `StructuralTest::Join` entry into `acc`.
-fn apply_join_test(
+/// Cohesive lowering state applying a shape's local `StructuralTest`s into `acc`.
+struct ShapeTestLowerer<'a, 'b> {
+    /// Shared shape lowering context.
+    ctx: &'a mut ShapeCtx<'b>,
+    /// Element domain of the current shape.
     element: MatchElement,
-    kinds: &[KindBits],
-    spec: JoinTestSpec,
-    ctx: &mut ShapeCtx<'_>,
-    acc: &mut ShapeTestAccum,
-) -> Result<(), DirectCompileError> {
-    if let MatchProperty::Fact(prop) = spec.other_prop {
-        let other_domain = ctx
-            .slot_domains
-            .get(&spec.other_slot)
-            .copied()
-            .unwrap_or(SlotCapabilityDomain::Node);
-        shape_validate::require_domain_property_supported(
-            ctx.pack.capabilities,
-            other_domain,
-            prop,
-        )?;
-        if classify::is_flow(prop) == Flag::Raised {
-            ctx.needs_cfg = Flag::Raised;
-        }
-    }
-    if let MatchProperty::Fact(prop) = spec.self_prop {
-        shape_validate::require_element_property_supported(
-            ctx.pack.capabilities,
-            element,
-            kinds,
-            ctx.node_kinds,
-            prop,
-        )?;
-        if classify::is_flow(prop) == Flag::Raised {
-            ctx.needs_cfg = Flag::Raised;
-        }
-    }
-    if spec.other_prop == MatchProperty::FieldIndex || spec.self_prop == MatchProperty::FieldIndex {
-        ctx.uses_index = Flag::Raised;
-    }
-    acc.join_tests.push(CompiledJoinTest {
-        other: JoinTarget::Slot(spec.other_slot),
-        other_prop: spec.other_prop,
-        other_affix: JoinAffix::None,
-        self_prop: spec.self_prop,
-        self_affix: JoinAffix::None,
-        operator: spec.comparison,
-    });
-    Ok(())
+    /// Syntax kinds of the current shape.
+    kinds: &'a [KindBits],
+    /// Accumulated local predicates.
+    acc: ShapeTestAccum,
 }
 
-/// Applies a regex, line, fact, or join `StructuralTest` to `acc`.
-fn apply_regex_or_fact_test<P>(
-    test: &StructuralTest,
-    element: MatchElement,
-    kinds: &[KindBits],
-    ctx: &mut ShapeCtx<'_>,
-    acc: &mut ShapeTestAccum,
-) -> Result<(), DirectCompileError>
-where
-    P: ShapeScreenPolicy,
-{
-    match test {
-        StructuralTest::Matches(pat) | StructuralTest::Capture(pat) => {
-            if !matches!(
-                element,
-                MatchElement::Token | MatchElement::Line | MatchElement::File
-            ) {
-                return Err(DirectCompileError::InvalidRegex);
+impl<'a, 'b> ShapeTestLowerer<'a, 'b> {
+    /// Creates an empty local test lowerer for `(element, kinds)`.
+    fn new(ctx: &'a mut ShapeCtx<'b>, element: MatchElement, kinds: &'a [KindBits]) -> Self {
+        Self {
+            ctx,
+            element,
+            kinds,
+            acc: ShapeTestAccum {
+                tags: Vec::new(),
+                op_spellings: OpFilterAcc::new(),
+                exclude_op_spellings: Vec::new(),
+                source_one_of: Vec::new(),
+                exclude_source_one_of: Vec::new(),
+                matches: Vec::new(),
+                excludes: Vec::new(),
+                needles: Vec::new(),
+                line_head: Flag::Lowered,
+                line_exact: LineExact::Any,
+                capture_pattern: CapturePattern::Whole,
+                fact_tests: Vec::new(),
+                join_tests: Vec::new(),
+            },
+        }
+    }
+
+    /// Validates and appends a `StructuralTest::Fact` entry.
+    fn apply_fact_test(
+        &mut self,
+        property: SyntaxProperty,
+        comparison: Comparison,
+        value: &StructuralFactValue,
+    ) -> Result<(), DirectCompileError> {
+        shape_validate::require_element_property_supported(
+            self.ctx.pack.capabilities,
+            self.element,
+            self.kinds,
+            self.ctx.node_kinds,
+            property,
+        )?;
+        if property == SyntaxProperty::FlowPath {
+            return Err(DirectCompileError::InvalidRegex);
+        }
+        if matches!(comparison, Comparison::Matches | Comparison::Excludes)
+            && !matches!(
+                property,
+                SyntaxProperty::StringDecoded
+                    | SyntaxProperty::StaticName
+                    | SyntaxProperty::QualifiedName
+                    | SyntaxProperty::BindingTarget
+                    | SyntaxProperty::PatternFlags
+                    | SyntaxProperty::PatternCharacter
+                    | SyntaxProperty::DecorationItem
+                    | SyntaxProperty::DecorationTarget
+                    | SyntaxProperty::NumericDigits
+                    | SyntaxProperty::NumericSuffix
+            )
+        {
+            return Err(DirectCompileError::InvalidRegex);
+        }
+        if classify::is_flow(property) == Flag::Raised {
+            self.ctx.needs_cfg = Flag::Raised;
+        }
+        let expected = compile_fact_const(comparison, value)?;
+        self.acc.fact_tests.push(CompiledFactTest {
+            property,
+            operator: comparison,
+            expected,
+        });
+        Ok(())
+    }
+
+    /// Validates and appends a `StructuralTest::Join` entry.
+    fn apply_join_test(&mut self, spec: JoinTestSpec) -> Result<(), DirectCompileError> {
+        if let MatchProperty::Fact(prop) = spec.other_prop {
+            let other_domain = match self.ctx.slot_domains.get(&spec.other_slot) {
+                Some(&domain) => domain,
+                None => SlotCapabilityDomain::Node,
+            };
+            shape_validate::require_domain_property_supported(
+                self.ctx.pack.capabilities,
+                other_domain,
+                prop,
+            )?;
+            if classify::is_flow(prop) == Flag::Raised {
+                self.ctx.needs_cfg = Flag::Raised;
             }
-            let re =
-                P::compile_pos_regex(CompilerStr(pat.as_ref()), element, &mut acc.needles, ctx)?;
-            if matches!(test, StructuralTest::Capture(_)) {
-                acc.capture_pattern = CapturePattern::Group(Box::new(re));
-            } else {
-                acc.matches
+        }
+        if let MatchProperty::Fact(prop) = spec.self_prop {
+            shape_validate::require_element_property_supported(
+                self.ctx.pack.capabilities,
+                self.element,
+                self.kinds,
+                self.ctx.node_kinds,
+                prop,
+            )?;
+            if classify::is_flow(prop) == Flag::Raised {
+                self.ctx.needs_cfg = Flag::Raised;
+            }
+        }
+        if spec.other_prop == MatchProperty::FieldIndex
+            || spec.self_prop == MatchProperty::FieldIndex
+        {
+            self.ctx.uses_index = Flag::Raised;
+        }
+        self.acc.join_tests.push(CompiledJoinTest {
+            other: JoinTarget::Slot(spec.other_slot),
+            other_prop: spec.other_prop,
+            other_affix: JoinAffix::None,
+            self_prop: spec.self_prop,
+            self_affix: JoinAffix::None,
+            operator: spec.comparison,
+        });
+        Ok(())
+    }
+
+    /// Applies a positive/negative regex or capture test under screening policy `P`.
+    fn apply_regex_test<P>(&mut self, test: &StructuralTest) -> Result<(), DirectCompileError>
+    where
+        P: ShapeScreenPolicy,
+    {
+        if !matches!(
+            self.element,
+            MatchElement::Token | MatchElement::Line | MatchElement::File
+        ) {
+            return Err(DirectCompileError::InvalidRegex);
+        }
+        match test {
+            StructuralTest::Matches(pat) | StructuralTest::Capture(pat) => {
+                let compiled =
+                    P::compile_pos_regex(CompilerStr(pat.as_ref()), self.element, self.ctx)?;
+                self.acc.needles.extend(compiled.needles);
+                if matches!(test, StructuralTest::Capture(_)) {
+                    self.acc.capture_pattern = CapturePattern::Group(Box::new(compiled.regex));
+                } else {
+                    self.acc
+                        .matches
+                        .push(regex_opt::compile_compiled_regex(CompilerStr(
+                            pat.as_ref(),
+                        ))?);
+                }
+            }
+            StructuralTest::Excludes(pat) => {
+                self.acc
+                    .excludes
                     .push(regex_opt::compile_compiled_regex(CompilerStr(
                         pat.as_ref(),
                     ))?);
             }
+            StructuralTest::Tag(_)
+            | StructuralTest::OpSpelling(_)
+            | StructuralTest::ExcludeOpSpelling(_)
+            | StructuralTest::Source(_)
+            | StructuralTest::SourceOneOf(_)
+            | StructuralTest::ExcludeSourceOneOf(_)
+            | StructuralTest::StartsWith(_)
+            | StructuralTest::NotStartsWith(_)
+            | StructuralTest::EndsWith(_)
+            | StructuralTest::NotEndsWith(_)
+            | StructuralTest::LineHead
+            | StructuralTest::Line(_)
+            | StructuralTest::Fact { .. }
+            | StructuralTest::Join { .. } => {}
         }
-        StructuralTest::Excludes(pat) => {
-            if !matches!(
-                element,
-                MatchElement::Token | MatchElement::Line | MatchElement::File
-            ) {
-                return Err(DirectCompileError::InvalidRegex);
+        Ok(())
+    }
+
+    /// Applies a single `StructuralTest` under screening policy `P`.
+    fn apply_test<P>(&mut self, test: &StructuralTest) -> Result<(), DirectCompileError>
+    where
+        P: ShapeScreenPolicy,
+    {
+        match test {
+            StructuralTest::Tag(tag_set) => {
+                if tag_set.is_empty() {
+                    return Err(DirectCompileError::InvalidRegex);
+                }
+                if self.acc.tags.is_empty() {
+                    self.acc.tags.clone_from(tag_set);
+                } else {
+                    intersect_tags(&mut self.acc.tags, tag_set);
+                }
             }
-            acc.excludes
-                .push(regex_opt::compile_compiled_regex(CompilerStr(
-                    pat.as_ref(),
-                ))?);
-        }
-        StructuralTest::LineHead => acc.line_head = Flag::Raised,
-        StructuralTest::Line(line_num) => acc.line_exact = LineExact::Exact(*line_num),
-        StructuralTest::Fact {
-            property,
-            comparison,
-            value,
-        } => apply_fact_test(element, kinds, *property, *comparison, value, ctx, acc)?,
-        StructuralTest::Join {
-            other_slot,
-            other_prop,
-            self_prop,
-            comparison,
-        } => apply_join_test(
-            element,
-            kinds,
-            JoinTestSpec {
+            StructuralTest::OpSpelling(words) => {
+                let next: Box<[Box<[u8]>]> = words
+                    .iter()
+                    .map(|word| word.as_ref().as_bytes().into())
+                    .collect();
+                P::screen_words(&next, self.ctx);
+                self.acc.op_spellings.intersect(next);
+            }
+            StructuralTest::ExcludeOpSpelling(words) => {
+                self.acc
+                    .exclude_op_spellings
+                    .extend(words.iter().map(|word| word.as_ref().as_bytes().into()));
+            }
+            StructuralTest::Source(word) => {
+                let set: Box<[Box<[u8]>]> = Box::new([word.as_ref().as_bytes().into()]);
+                P::screen_words(&set, self.ctx);
+                self.acc.source_one_of.push(set);
+            }
+            StructuralTest::SourceOneOf(words) => {
+                let set: Box<[Box<[u8]>]> = words
+                    .iter()
+                    .map(|word| word.as_ref().as_bytes().into())
+                    .collect();
+                P::screen_words(&set, self.ctx);
+                self.acc.source_one_of.push(set);
+            }
+            StructuralTest::ExcludeSourceOneOf(words) => {
+                self.acc
+                    .exclude_source_one_of
+                    .extend(words.iter().map(|word| word.as_ref().as_bytes().into()));
+            }
+            StructuralTest::StartsWith(word) => {
+                let bytes: Box<[u8]> = word.as_ref().as_bytes().into();
+                P::screen_words(std::slice::from_ref(&bytes), self.ctx);
+                self.acc.matches.push(CompiledRegex::StartsWith(bytes));
+            }
+            StructuralTest::NotStartsWith(word) => {
+                self.acc
+                    .excludes
+                    .push(CompiledRegex::StartsWith(word.as_ref().as_bytes().into()));
+            }
+            StructuralTest::EndsWith(word) => {
+                let bytes: Box<[u8]> = word.as_ref().as_bytes().into();
+                P::screen_words(std::slice::from_ref(&bytes), self.ctx);
+                self.acc.matches.push(CompiledRegex::EndsWith(bytes));
+            }
+            StructuralTest::NotEndsWith(word) => {
+                self.acc
+                    .excludes
+                    .push(CompiledRegex::EndsWith(word.as_ref().as_bytes().into()));
+            }
+            StructuralTest::Matches(_)
+            | StructuralTest::Capture(_)
+            | StructuralTest::Excludes(_) => self.apply_regex_test::<P>(test)?,
+            StructuralTest::LineHead => self.acc.line_head = Flag::Raised,
+            StructuralTest::Line(line_num) => self.acc.line_exact = LineExact::Exact(*line_num),
+            StructuralTest::Fact {
+                property,
+                comparison,
+                value,
+            } => self.apply_fact_test(*property, *comparison, value)?,
+            StructuralTest::Join {
+                other_slot,
+                other_prop,
+                self_prop,
+                comparison,
+            } => self.apply_join_test(JoinTestSpec {
                 other_slot: *other_slot,
                 other_prop: *other_prop,
                 self_prop: *self_prop,
                 comparison: *comparison,
-            },
-            ctx,
-            acc,
-        )?,
-        StructuralTest::Tag(_)
-        | StructuralTest::OpSpelling(_)
-        | StructuralTest::ExcludeOpSpelling(_)
-        | StructuralTest::Source(_)
-        | StructuralTest::SourceOneOf(_)
-        | StructuralTest::ExcludeSourceOneOf(_)
-        | StructuralTest::StartsWith(_)
-        | StructuralTest::NotStartsWith(_)
-        | StructuralTest::EndsWith(_)
-        | StructuralTest::NotEndsWith(_) => {}
+            })?,
+        }
+        Ok(())
     }
-    Ok(())
-}
-
-/// Applies a single `StructuralTest` to the shape test accumulator and screening context.
-fn apply_structural_test<P>(
-    test: &StructuralTest,
-    element: MatchElement,
-    kinds: &[KindBits],
-    ctx: &mut ShapeCtx<'_>,
-    acc: &mut ShapeTestAccum,
-) -> Result<(), DirectCompileError>
-where
-    P: ShapeScreenPolicy,
-{
-    match test {
-        StructuralTest::Tag(tag_set) => {
-            if tag_set.is_empty() {
-                return Err(DirectCompileError::InvalidRegex);
-            }
-            if acc.tags.is_empty() {
-                acc.tags.clone_from(tag_set);
-            } else {
-                intersect_tags(&mut acc.tags, tag_set);
-            }
-        }
-        StructuralTest::OpSpelling(words) => {
-            let next: Box<[Box<[u8]>]> = words
-                .iter()
-                .map(|word| word.as_ref().as_bytes().into())
-                .collect();
-            P::screen_words(&next, ctx);
-            let prev = std::mem::replace(&mut acc.op_spellings, OpSpellingFilter::Any);
-            acc.op_spellings = intersect_op_filter(prev, next);
-        }
-        StructuralTest::ExcludeOpSpelling(words) => {
-            acc.exclude_op_spellings
-                .extend(words.iter().map(|word| word.as_ref().as_bytes().into()));
-        }
-        StructuralTest::Source(word) => {
-            let set: Box<[Box<[u8]>]> = Box::new([word.as_ref().as_bytes().into()]);
-            P::screen_words(&set, ctx);
-            acc.source_one_of.push(set);
-        }
-        StructuralTest::SourceOneOf(words) => {
-            let set: Box<[Box<[u8]>]> = words
-                .iter()
-                .map(|word| word.as_ref().as_bytes().into())
-                .collect();
-            P::screen_words(&set, ctx);
-            acc.source_one_of.push(set);
-        }
-        StructuralTest::ExcludeSourceOneOf(words) => {
-            acc.exclude_source_one_of
-                .extend(words.iter().map(|word| word.as_ref().as_bytes().into()));
-        }
-        StructuralTest::StartsWith(word) => {
-            let bytes: Box<[u8]> = word.as_ref().as_bytes().into();
-            P::screen_words(std::slice::from_ref(&bytes), ctx);
-            acc.matches.push(CompiledRegex::StartsWith(bytes));
-        }
-        StructuralTest::NotStartsWith(word) => {
-            acc.excludes
-                .push(CompiledRegex::StartsWith(word.as_ref().as_bytes().into()));
-        }
-        StructuralTest::EndsWith(word) => {
-            let bytes: Box<[u8]> = word.as_ref().as_bytes().into();
-            P::screen_words(std::slice::from_ref(&bytes), ctx);
-            acc.matches.push(CompiledRegex::EndsWith(bytes));
-        }
-        StructuralTest::NotEndsWith(word) => {
-            acc.excludes
-                .push(CompiledRegex::EndsWith(word.as_ref().as_bytes().into()));
-        }
-        StructuralTest::Matches(_)
-        | StructuralTest::Capture(_)
-        | StructuralTest::Excludes(_)
-        | StructuralTest::LineHead
-        | StructuralTest::Line(_)
-        | StructuralTest::Fact { .. }
-        | StructuralTest::Join { .. } => {
-            apply_regex_or_fact_test::<P>(test, element, kinds, ctx, acc)?;
-        }
-    }
-    Ok(())
 }
 
 /// Validates provider capability support for a keyed edge's `Fact` property on both slots.
@@ -439,16 +445,20 @@ fn validate_edge_key_capabilities(
         property: MatchProperty::Fact(prop),
     } = edge.key
     {
-        let owner_domain = ctx.slot_domains.get(&owner).copied().unwrap_or_else(|| {
-            shape_validate::classify_element_domain(shape.element, &shape.kinds, ctx.node_kinds)
-        });
-        let sibling_domain = ctx.slot_domains.get(&sibling).copied().unwrap_or_else(|| {
-            shape_validate::classify_element_domain(
+        let owner_domain = match ctx.slot_domains.get(&owner) {
+            Some(&domain) => domain,
+            None => {
+                shape_validate::classify_element_domain(shape.element, &shape.kinds, ctx.node_kinds)
+            }
+        };
+        let sibling_domain = match ctx.slot_domains.get(&sibling) {
+            Some(&domain) => domain,
+            None => shape_validate::classify_element_domain(
                 edge.target.element,
                 &edge.target.kinds,
                 ctx.node_kinds,
-            )
-        });
+            ),
+        };
         shape_validate::require_domain_property_supported(
             ctx.pack.capabilities,
             owner_domain,
@@ -461,77 +471,6 @@ fn validate_edge_key_capabilities(
         )?;
     }
     Ok(())
-}
-
-/// Validates fact property support on a single wrapper branch's structural tests.
-fn validate_wrapper_branch_tests(
-    tests: &[StructuralTest],
-    ctx: &mut ShapeCtx<'_>,
-) -> Result<(), DirectCompileError> {
-    for test in tests {
-        if let StructuralTest::Fact { property, .. } = test {
-            shape_validate::require_property_supported(
-                ctx.pack.capabilities.supported_properties,
-                *property,
-            )?;
-            if classify::is_flow(*property) == Flag::Raised {
-                ctx.needs_cfg = Flag::Raised;
-            }
-        }
-    }
-    Ok(())
-}
-
-/// Validates syntax kind bounds and fact capabilities across an edge's `EdgePath`.
-fn validate_edge_through(
-    through: &EdgePath,
-    ctx: &mut ShapeCtx<'_>,
-) -> Result<(), DirectCompileError> {
-    match through {
-        EdgePath::Direct => Ok(()),
-        EdgePath::Through(wrapper) => {
-            if usize::from(u16::from(wrapper.kind)) >= KIND_MASK_BITS {
-                return Err(DirectCompileError::InvalidCapture);
-            }
-            Ok(())
-        }
-        EdgePath::Outside(stops) => {
-            for &stop in stops {
-                if usize::from(u16::from(stop)) >= KIND_MASK_BITS {
-                    return Err(DirectCompileError::InvalidCapture);
-                }
-            }
-            Ok(())
-        }
-        EdgePath::ThroughAny(branches) => {
-            for branch in branches {
-                if usize::from(u16::from(branch.kind)) >= KIND_MASK_BITS {
-                    return Err(DirectCompileError::InvalidCapture);
-                }
-                ctx.max_kind.0 = ctx.max_kind.0.max(usize::from(u16::from(branch.kind)) + 1);
-                validate_wrapper_branch_tests(&branch.tests, ctx)?;
-            }
-            Ok(())
-        }
-    }
-}
-
-/// Validates one outgoing edge of `shape` before descending into its target.
-fn validate_outgoing_edge(
-    shape: &StructuralMatch,
-    edge: &StructuralEdge,
-    ctx: &mut ShapeCtx<'_>,
-) -> Result<(), DirectCompileError> {
-    if shape.element != MatchElement::Line
-        && matches!(
-            edge.navigation,
-            Navigation::Prev | Navigation::Prior | Navigation::Next | Navigation::Leading
-        )
-    {
-        ctx.needs_tokens = Flag::Raised;
-    }
-    validate_edge_key_capabilities(shape, edge, ctx)?;
-    validate_edge_through(&edge.through, ctx)
 }
 
 /// Deferred assembly frame for iterative `compile_root_shape`.
@@ -556,138 +495,194 @@ enum CompileShapeStep<'a> {
     Finish(Box<CompileShapeFrame<'a>>),
 }
 
-/// Lower local predicates on `shape`, validate outgoing edges, and push child steps onto `work`.
-fn enter_compile_shape<'a, P>(
-    shape: &'a StructuralMatch,
-    ctx: &mut ShapeCtx<'_>,
-    work: &mut Vec<CompileShapeStep<'a>>,
-) -> Result<(), DirectCompileError>
-where
-    P: ShapeScreenPolicy,
-{
-    let element_is_node_only = shape.element == MatchElement::Element
-        && !shape.kinds.is_empty()
-        && shape
-            .kinds
-            .iter()
-            .all(|&kind| ctx.node_kinds[kind] == Flag::Raised);
-    if !matches!(
-        shape.element,
-        MatchElement::Node | MatchElement::Line | MatchElement::File
-    ) && !element_is_node_only
-    {
-        ctx.needs_tokens = Flag::Raised;
-    }
-    for &kind in &shape.kinds {
-        if usize::from(u16::from(kind)) >= KIND_MASK_BITS {
-            return Err(DirectCompileError::InvalidCapture);
+/// Stateful iterative lowering driver for `StructuralMatch` trees.
+struct ShapeCompiler<'a, 'b, 's> {
+    /// Shared shape lowering context.
+    ctx: &'a mut ShapeCtx<'b>,
+    /// Explicit DFS worklist stack.
+    work: Vec<CompileShapeStep<'s>>,
+    /// Post-order compiled child shapes awaiting parent assembly.
+    results: Vec<CompiledShape>,
+    /// Reusable edge buffer assembled per finished shape frame.
+    edges_scratch: Vec<CompiledEdge>,
+}
+
+impl<'a, 'b, 's> ShapeCompiler<'a, 'b, 's> {
+    /// Creates an iterative compiler seeded with the clause root `shape`.
+    fn new(shape: &'s StructuralMatch, ctx: &'a mut ShapeCtx<'b>) -> Self {
+        Self {
+            ctx,
+            work: vec![CompileShapeStep::EnterRoot(shape)],
+            results: Vec::with_capacity(8),
+            edges_scratch: Vec::with_capacity(8),
         }
-        ctx.max_kind.0 = ctx.max_kind.0.max(usize::from(u16::from(kind)) + 1);
     }
-    let kind_mask = build_kind_selection(&shape.kinds)?;
-    let mut acc = ShapeTestAccum {
-        tags: Vec::new(),
-        op_spellings: OpSpellingFilter::Any,
-        exclude_op_spellings: Vec::new(),
-        source_one_of: Vec::new(),
-        exclude_source_one_of: Vec::new(),
-        matches: Vec::new(),
-        excludes: Vec::new(),
-        needles: Vec::new(),
-        line_head: Flag::Lowered,
-        line_exact: LineExact::Any,
-        capture_pattern: CapturePattern::Whole,
-        fact_tests: Vec::new(),
-        join_tests: Vec::new(),
-    };
-    for test in &shape.tests {
-        apply_structural_test::<P>(test, shape.element, &shape.kinds, ctx, &mut acc)?;
-    }
-    for edge in &shape.edges {
-        validate_outgoing_edge(shape, edge, ctx)?;
-    }
-    work.push(CompileShapeStep::Finish(Box::new(CompileShapeFrame {
-        shape,
-        kind_mask,
-        acc,
-    })));
-    for edge in shape.edges.iter().rev() {
-        work.push(P::child_step(&edge.target, edge.seal));
-    }
-    Ok(())
-}
 
-/// Construct one `CompiledEdge` from source metadata and its compiled target shape.
-fn build_compiled_edge(
-    edge: &StructuralEdge,
-    target: CompiledShape,
-    ctx: &mut ShapeCtx<'_>,
-) -> CompiledEdge {
-    let id = ctx.pack.next_edge;
-    ctx.pack.next_edge = EdgeId(id.0.wrapping_add(1).max(1));
-    CompiledEdge {
-        id,
-        navigation: edge.navigation,
-        through: edge.through.clone(),
-        seal: edge.seal,
-        key: edge.key,
-        order_guard: KeyOrderGuard::Any,
-        skip_descend_mask: KindMask::EMPTY,
-        row_independent: Flag::Lowered,
-        target,
+    /// Validates syntax kind bounds and fact capabilities across an edge's `EdgePath`.
+    fn validate_edge_through(&mut self, through: &EdgePath) -> Result<(), DirectCompileError> {
+        match through {
+            EdgePath::Direct => Ok(()),
+            EdgePath::Through(wrapper) => {
+                if usize::from(u16::from(wrapper.kind)) >= KIND_MASK_BITS {
+                    return Err(DirectCompileError::InvalidCapture);
+                }
+                Ok(())
+            }
+            EdgePath::Outside(stops) => {
+                for &stop in stops {
+                    if usize::from(u16::from(stop)) >= KIND_MASK_BITS {
+                        return Err(DirectCompileError::InvalidCapture);
+                    }
+                }
+                Ok(())
+            }
+            EdgePath::ThroughAny(branches) => {
+                for branch in branches {
+                    if usize::from(u16::from(branch.kind)) >= KIND_MASK_BITS {
+                        return Err(DirectCompileError::InvalidCapture);
+                    }
+                    self.ctx.max_kind.0 = self
+                        .ctx
+                        .max_kind
+                        .0
+                        .max(usize::from(u16::from(branch.kind)) + 1);
+                    validate_wrapper_branch_tests(&branch.tests, self.ctx)?;
+                }
+                Ok(())
+            }
+        }
     }
-}
 
-/// Assemble one `CompiledShape` from `frame` and its compiled child shapes at the tail of `results`.
-fn finish_compile_shape(
-    frame: CompileShapeFrame<'_>,
-    ctx: &mut ShapeCtx<'_>,
-    results: &mut Vec<CompiledShape>,
-) -> Result<CompiledShape, DirectCompileError> {
-    let shape = frame.shape;
-    let start = results
-        .len()
-        .checked_sub(shape.edges.len())
-        .ok_or(DirectCompileError::InvalidCapture)?;
-    let mut drained = results.drain(start..);
-    let mut edges = Vec::with_capacity(shape.edges.len());
-    for edge in &shape.edges {
-        let target = drained.next().ok_or(DirectCompileError::InvalidCapture)?;
-        edges.push(build_compiled_edge(edge, target, ctx));
+    /// Validates one outgoing edge of `shape` before descending into its target.
+    fn validate_outgoing_edge(
+        &mut self,
+        shape: &StructuralMatch,
+        edge: &StructuralEdge,
+    ) -> Result<(), DirectCompileError> {
+        if shape.element != MatchElement::Line
+            && matches!(
+                edge.navigation,
+                Navigation::Prev | Navigation::Prior | Navigation::Next | Navigation::Leading
+            )
+        {
+            self.ctx.needs_tokens = Flag::Raised;
+        }
+        validate_edge_key_capabilities(shape, edge, self.ctx)?;
+        self.validate_edge_through(&edge.through)
     }
-    if ctx.has_window == Flag::Raised {
-        shape_validate::order_edges_with_window(&mut edges)?;
-    } else {
-        shape_validate::order_edges_without_window(&mut edges)?;
+
+    /// Lowers local predicates on `shape`, validates outgoing edges, and pushes child steps.
+    fn enter_shape<P>(&mut self, shape: &'s StructuralMatch) -> Result<(), DirectCompileError>
+    where
+        P: ShapeScreenPolicy,
+    {
+        let mut all_kinds_are_nodes = !shape.kinds.is_empty();
+        for &kind in &shape.kinds {
+            if usize::from(u16::from(kind)) >= KIND_MASK_BITS {
+                return Err(DirectCompileError::InvalidCapture);
+            }
+            if self.ctx.node_kinds[kind] == Flag::Lowered {
+                all_kinds_are_nodes = false;
+            }
+            self.ctx.max_kind.0 = self.ctx.max_kind.0.max(usize::from(u16::from(kind)) + 1);
+        }
+        let element_is_node_only = shape.element == MatchElement::Element && all_kinds_are_nodes;
+        if !matches!(
+            shape.element,
+            MatchElement::Node | MatchElement::Line | MatchElement::File
+        ) && !element_is_node_only
+        {
+            self.ctx.needs_tokens = Flag::Raised;
+        }
+        let kind_mask = build_kind_selection(&shape.kinds)?;
+        let mut lowerer = ShapeTestLowerer::new(self.ctx, shape.element, &shape.kinds);
+        for test in &shape.tests {
+            lowerer.apply_test::<P>(test)?;
+        }
+        let acc = lowerer.acc;
+        for edge in &shape.edges {
+            self.validate_outgoing_edge(shape, edge)?;
+        }
+        self.work
+            .push(CompileShapeStep::Finish(Box::new(CompileShapeFrame {
+                shape,
+                kind_mask,
+                acc,
+            })));
+        for edge in shape.edges.iter().rev() {
+            self.work.push(P::child_step(&edge.target, edge.seal));
+        }
+        Ok(())
     }
-    let flags = compute_shape_edge_flags(shape, &edges, ctx);
-    Ok(CompiledShape {
-        element: shape.element,
-        kinds: shape.kinds.clone().into_boxed_slice(),
-        kind_mask: frame.kind_mask,
-        tags: frame.acc.tags.into_boxed_slice(),
-        op_spellings: frame.acc.op_spellings,
-        exclude_op_spellings: frame.acc.exclude_op_spellings.into_boxed_slice(),
-        source_one_of: frame.acc.source_one_of.into_boxed_slice(),
-        exclude_source_one_of: frame.acc.exclude_source_one_of.into_boxed_slice(),
-        field_index_tests: Box::new([]),
-        fact_tests: frame.acc.fact_tests.into_boxed_slice(),
-        fact_or_tests: Box::new([]),
-        join_tests: frame.acc.join_tests.into_boxed_slice(),
-        matches: frame.acc.matches.into_boxed_slice(),
-        excludes: frame.acc.excludes.into_boxed_slice(),
-        required_needles: frame.acc.needles.into_boxed_slice(),
-        line_head: frame.acc.line_head,
-        line_exact: frame.acc.line_exact,
-        capture: shape.capture,
-        capture_pattern: frame.acc.capture_pattern,
-        edges: edges.into_boxed_slice(),
-        has_captures: flags.has_captures,
-        uses_index: ctx.uses_index,
-        requires_after: flags.requires_after,
-        requires_before: flags.requires_before,
-        needs_parent: flags.needs_parent,
-    })
+
+    /// Assembles one `CompiledShape` from `frame` and its compiled child shapes.
+    fn finish_shape(
+        &mut self,
+        frame: CompileShapeFrame<'s>,
+    ) -> Result<CompiledShape, DirectCompileError> {
+        const RETAIN_CAP: usize = 32;
+        let shape = frame.shape;
+        let start = self
+            .results
+            .len()
+            .checked_sub(shape.edges.len())
+            .ok_or(DirectCompileError::InvalidCapture)?;
+        self.edges_scratch.clear();
+        if self.edges_scratch.capacity() > RETAIN_CAP {
+            self.edges_scratch.shrink_to(RETAIN_CAP);
+        }
+        let mut drained = self.results.drain(start..);
+        for edge in &shape.edges {
+            let target = drained.next().ok_or(DirectCompileError::InvalidCapture)?;
+            let id = self.ctx.pack.next_edge;
+            self.ctx.pack.next_edge = EdgeId(id.0.wrapping_add(1).max(1));
+            self.edges_scratch.push(CompiledEdge {
+                id,
+                navigation: edge.navigation,
+                through: copy_edge_path(&edge.through),
+                seal: edge.seal,
+                key: edge.key,
+                order_guard: KeyOrderGuard::Any,
+                skip_descend_mask: KindMask::EMPTY,
+                row_independent: Flag::Lowered,
+                target,
+            });
+        }
+        if self.ctx.has_window == Flag::Raised {
+            shape_validate::order_edges_with_window(&mut self.edges_scratch)?;
+        } else {
+            shape_validate::order_edges_without_window(&mut self.edges_scratch)?;
+        }
+        let flags = compute_shape_edge_flags(shape, &self.edges_scratch, self.ctx);
+        let edges: Box<[CompiledEdge]> = Box::from_iter(self.edges_scratch.drain(..));
+        Ok(CompiledShape {
+            element: shape.element,
+            kinds: Box::from(shape.kinds.as_slice()),
+            kind_mask: frame.kind_mask,
+            tags: frame.acc.tags.into_boxed_slice(),
+            op_spellings: frame.acc.op_spellings.into_filter(),
+            exclude_op_spellings: frame.acc.exclude_op_spellings.into_boxed_slice(),
+            source_one_of: frame.acc.source_one_of.into_boxed_slice(),
+            exclude_source_one_of: frame.acc.exclude_source_one_of.into_boxed_slice(),
+            field_index_tests: Box::new([]),
+            fact_tests: frame.acc.fact_tests.into_boxed_slice(),
+            fact_or_tests: Box::new([]),
+            join_tests: frame.acc.join_tests.into_boxed_slice(),
+            matches: frame.acc.matches.into_boxed_slice(),
+            excludes: frame.acc.excludes.into_boxed_slice(),
+            required_needles: frame.acc.needles.into_boxed_slice(),
+            line_head: frame.acc.line_head,
+            line_exact: frame.acc.line_exact,
+            capture: shape.capture,
+            capture_pattern: frame.acc.capture_pattern,
+            edges,
+            has_captures: flags.has_captures,
+            uses_index: self.ctx.uses_index,
+            requires_after: flags.requires_after,
+            requires_before: flags.requires_before,
+            needs_parent: flags.needs_parent,
+        })
+    }
 }
 
 /// Lowers a clause root `StructuralMatch` tree into a `CompiledShape` iteratively (zero recursion).
@@ -695,24 +690,24 @@ pub(super) fn compile_root_shape(
     shape: &StructuralMatch,
     ctx: &mut ShapeCtx<'_>,
 ) -> Result<CompiledShape, DirectCompileError> {
-    let mut work = vec![CompileShapeStep::EnterRoot(shape)];
-    let mut results = Vec::new();
-    while let Some(step) = work.pop() {
+    let mut compiler = ShapeCompiler::new(shape, ctx);
+    while let Some(step) = compiler.work.pop() {
         match step {
-            CompileShapeStep::EnterRoot(cur) => {
-                enter_compile_shape::<RootScreenPolicy>(cur, ctx, &mut work)?;
-            }
+            CompileShapeStep::EnterRoot(cur) => compiler.enter_shape::<RootScreenPolicy>(cur)?,
             CompileShapeStep::EnterPositive(cur) => {
-                enter_compile_shape::<PositiveScreenPolicy>(cur, ctx, &mut work)?;
+                compiler.enter_shape::<PositiveScreenPolicy>(cur)?;
             }
             CompileShapeStep::EnterUnscreened(cur) => {
-                enter_compile_shape::<UnscreenedPolicy>(cur, ctx, &mut work)?;
+                compiler.enter_shape::<UnscreenedPolicy>(cur)?;
             }
             CompileShapeStep::Finish(frame) => {
-                let compiled = finish_compile_shape(*frame, ctx, &mut results)?;
-                results.push(compiled);
+                let lowered = compiler.finish_shape(*frame)?;
+                compiler.results.push(lowered);
             }
         }
     }
-    results.pop().ok_or(DirectCompileError::InvalidCapture)
+    compiler
+        .results
+        .pop()
+        .ok_or(DirectCompileError::InvalidCapture)
 }

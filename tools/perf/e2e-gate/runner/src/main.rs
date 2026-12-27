@@ -206,15 +206,38 @@ struct PackManifest {
 }
 
 #[derive(Deserialize)]
-struct BenchRequestJson {
+pub(crate) struct BenchRequestJson {
     #[serde(default)]
-    selected_rules: Vec<String>,
+    pub(crate) selected_rules: Vec<String>,
     #[serde(default)]
-    parser_configuration: Option<String>,
+    pub(crate) parser_configuration: Option<String>,
     #[serde(default)]
-    files: Vec<String>,
+    pub(crate) files: Vec<String>,
     #[serde(default)]
-    query_modules: Option<BTreeMap<String, PathBuf>>,
+    pub(crate) query_modules: Option<BTreeMap<String, PathBuf>>,
+}
+
+#[derive(Deserialize)]
+struct ExportedRule {
+    id: String,
+    #[serde(default)]
+    category: String,
+    query: String,
+}
+
+#[derive(Deserialize)]
+struct ExportedBesideFile {
+    path: String,
+    text: String,
+}
+
+#[derive(Deserialize)]
+struct ExportedPack {
+    #[serde(default)]
+    corpus_files: Vec<String>,
+    #[serde(default)]
+    beside: Vec<ExportedBesideFile>,
+    rules: Vec<ExportedRule>,
 }
 
 #[cfg(test)]
@@ -236,14 +259,19 @@ struct PassSummary {
     total_alloc_count: Option<u64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     total_alloc_bytes: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    alloc_bytes_per_source_byte: Option<f64>,
     pass_name: String,
     effective_workers: usize,
     rules_loaded: usize,
     files_listed: usize,
     files_selected: usize,
+    source_bytes: u64,
     selected_paths_sha256: String,
     wall_ms: f64,
     cpu_ms: f64,
+    wall_mb_per_s: f64,
+    cpu_mb_per_s: f64,
     rows_emitted: usize,
     canonical_findings: usize,
     canonical_dedup_findings: usize,
@@ -316,6 +344,7 @@ pub(crate) struct Cli {
     pub(crate) rust_pack: Option<PathBuf>,
     pub(crate) typescript_pack: Option<PathBuf>,
     pub(crate) tastemaker_pack: Option<PathBuf>,
+    pub(crate) subset: Option<String>,
     pub(crate) workers: usize,
     pub(crate) cache_dir: Option<PathBuf>,
     pub(crate) warm_second_pass: bool,
@@ -348,6 +377,7 @@ fn parse_cli(args: &[String]) -> Result<Cli, String> {
     let mut rust_pack = None;
     let mut typescript_pack = None;
     let mut tastemaker_pack = None;
+    let mut subset = None;
     let mut workers = std::thread::available_parallelism().map_or(1, NonZeroUsize::get);
     let mut cache_dir = None;
     let mut warm_second_pass = false;
@@ -388,10 +418,11 @@ fn parse_cli(args: &[String]) -> Result<Cli, String> {
             "--typescript-pack" => typescript_pack = Some(PathBuf::from(next(&mut i)?)),
             "--tastemaker-pack" => tastemaker_pack = Some(PathBuf::from(next(&mut i)?)),
             "--subset" => {
-                let subset = next(&mut i)?;
-                if subset.is_empty() {
+                let value = next(&mut i)?;
+                if value.is_empty() {
                     return Err("empty value for --subset".into());
                 }
+                subset = Some(value);
             }
             "--workers" => {
                 let raw = next(&mut i)?;
@@ -478,6 +509,21 @@ fn parse_cli(args: &[String]) -> Result<Cli, String> {
             "--incremental-file and --incremental-scope require --incremental-edit-one-file".into(),
         );
     }
+    if let Some(ref value) = subset {
+        if mode != "tastemaker" {
+            return Err(format!(
+                "--subset `{value}` is only supported in --mode tastemaker"
+            ));
+        }
+        if !matches!(
+            value.as_str(),
+            "all" | "placed" | "placed-and-cond" | "no-contracts"
+        ) {
+            return Err(format!(
+                "invalid --subset `{value}` (expected `all`, `placed`, `placed-and-cond`, or `no-contracts`)"
+            ));
+        }
+    }
     Ok(Cli {
         profile_stages,
         profile_ryoql,
@@ -493,6 +539,7 @@ fn parse_cli(args: &[String]) -> Result<Cli, String> {
         rust_pack,
         typescript_pack,
         tastemaker_pack,
+        subset,
         workers,
         cache_dir,
         warm_second_pass,
@@ -575,6 +622,13 @@ pub(crate) fn load_request_json(path: Option<&Path>) -> Result<Option<BenchReque
         }
         None => Ok(None),
     }
+}
+
+pub(crate) fn load_tastemaker_pack_files(path: &Path) -> Result<Vec<String>, String> {
+    let raw = fs::read_to_string(path).map_err(|e| format!("read {}: {e}", path.display()))?;
+    let exported: ExportedPack =
+        serde_json::from_str(&raw).map_err(|e| format!("parse {}: {e}", path.display()))?;
+    Ok(exported.corpus_files)
 }
 
 pub(crate) fn load_rules_map(
@@ -684,11 +738,23 @@ struct PassMeta<'a> {
     rules_loaded: usize,
     files_listed: usize,
     files_selected: usize,
-    selected_paths_sha256: &'a str,
     emit_findings_stderr: bool,
     dump_unsorted_jsonl: Option<&'a Path>,
     dump_jsonl: Option<&'a Path>,
     dump_dedup_jsonl: Option<&'a Path>,
+}
+
+/// Reject duplicate relative paths in a workload file list (fail closed).
+pub(crate) fn ensure_unique_paths<'a>(
+    paths: impl IntoIterator<Item = &'a str>,
+) -> Result<(), String> {
+    let mut seen = BTreeSet::new();
+    for path in paths {
+        if !seen.insert(path) {
+            return Err(format!("duplicate path in selected file list: `{path}`"));
+        }
+    }
+    Ok(())
 }
 
 /// Deterministic SHA-256 of sorted selected relative file paths (newline-terminated, preserving
@@ -962,15 +1028,6 @@ pub(crate) struct CompactFinding {
 #[cfg(test)]
 const _: () = assert!(std::mem::size_of::<CompactFinding>() == 16);
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-struct BucketHit {
-    file_rank: u32,
-    start: u32,
-    end: u32,
-}
-
-const _: () = assert!(std::mem::size_of::<BucketHit>() == 12);
-
 const POW10: [u64; 10] = [
     1,
     10,
@@ -1142,7 +1199,7 @@ type HitTuple = (u32, u32, u32);
 #[derive(Clone)]
 enum ChunkHits {
     Owned(Vec<HitTuple>),
-    Shared(Arc<[HitTuple]>),
+    Shared(Arc<Vec<HitTuple>>),
 }
 
 impl ChunkHits {
@@ -1150,7 +1207,7 @@ impl ChunkHits {
     fn as_slice(&self) -> &[HitTuple] {
         match self {
             Self::Owned(hits) => hits.as_slice(),
-            Self::Shared(hits) => hits.as_ref(),
+            Self::Shared(hits) => hits.as_slice(),
         }
     }
 
@@ -1163,6 +1220,15 @@ impl ChunkHits {
     fn is_empty(&self) -> bool {
         self.as_slice().is_empty()
     }
+
+    fn into_owned_vec(self) -> Vec<HitTuple> {
+        match self {
+            Self::Owned(hits) => hits,
+            Self::Shared(arc) => {
+                Arc::try_unwrap(arc).unwrap_or_else(|shared| shared.as_ref().clone())
+            }
+        }
+    }
 }
 
 type FileHitChunk = (u32, ChunkHits);
@@ -1171,11 +1237,14 @@ type FileHitChunk = (u32, ChunkHits);
 pub(crate) struct NativeBatch {
     rules: Vec<String>,
     files: Vec<String>,
+    /// Actual paths processed (live-evaluated or cache-replayed) by workers during execution.
+    processed_paths: Vec<String>,
     /// Per-file hit chunks `(file_idx, ChunkHits)` in exact publication order.
     chunks: Vec<FileHitChunk>,
     workers: usize,
     files_processed: usize,
     cache_replayed: usize,
+    source_bytes: u64,
     unread: usize,
     unread_samples: Vec<String>,
     refused: usize,
@@ -1211,6 +1280,8 @@ impl NativeBatch {
         self.workers = self.workers.max(other.workers);
         self.files_processed += other.files_processed;
         self.cache_replayed += other.cache_replayed;
+        self.source_bytes = self.source_bytes.saturating_add(other.source_bytes);
+        self.processed_paths.extend(other.processed_paths);
         self.unread += other.unread;
         for sample in other.unread_samples {
             if self.unread_samples.len() < 16 {
@@ -1288,6 +1359,17 @@ impl NativeBatch {
 }
 
 fn summarize_batch(native: NativeBatch, meta: &PassMeta<'_>) -> Result<PassSummary, String> {
+    ensure_unique_paths(native.processed_paths.iter().map(String::as_str))?;
+    if native.processed_paths.len() != meta.files_selected {
+        return Err(format!(
+            "processed path count mismatch: processed={} != files_selected={}",
+            native.processed_paths.len(),
+            meta.files_selected
+        ));
+    }
+    let selected_paths_sha256 =
+        sha256_sorted_paths(native.processed_paths.iter().map(String::as_str));
+
     let json_rules: Vec<Vec<u8>> = native
         .rules
         .iter()
@@ -1394,42 +1476,41 @@ fn summarize_batch(native: NativeBatch, meta: &PassMeta<'_>) -> Result<PassSumma
             }
             drop(chunk_hits);
         } else {
-            match chunk_hits {
-                ChunkHits::Owned(mut hits) => {
-                    par_sort_slice(&mut hits, workers, &cmp_hit);
-                    for &(rule_idx, start, end) in &hits {
-                        emit_sorted_hit(rule_idx, start, end)?;
-                    }
-                    drop(hits);
-                }
-                ChunkHits::Shared(hits_arc) => {
-                    let slice = hits_arc.as_ref();
-                    let mut order: Vec<usize> = (0..slice.len()).collect();
-                    par_sort_slice(&mut order, workers, &|&lhs, &rhs| {
-                        cmp_hit(&slice[lhs], &slice[rhs])
-                    });
-                    for idx in order {
-                        let (rule_idx, start, end) = slice[idx];
-                        emit_sorted_hit(rule_idx, start, end)?;
-                    }
-                    drop(hits_arc);
-                }
+            let mut hits = chunk_hits.into_owned_vec();
+            par_sort_slice(&mut hits, workers, &cmp_hit);
+            for &(rule_idx, start, end) in &hits {
+                emit_sorted_hit(rule_idx, start, end)?;
             }
+            drop(hits);
         }
         if let Some(mut err) = stderr_writer {
             err.flush().map_err(|e| e.to_string())?;
         }
         let (sha256_all, sha256_dedup) = streams.finish()?;
 
+        let source_mb = (native.source_bytes as f64) / (1024.0 * 1024.0);
+        let wall_mb_per_s = if native.wall_ms > 0.0 {
+            source_mb / (native.wall_ms / 1_000.0)
+        } else {
+            0.0
+        };
+        let cpu_mb_per_s = if native.cpu_ms > 0.0 {
+            source_mb / (native.cpu_ms / 1_000.0)
+        } else {
+            0.0
+        };
         return Ok(PassSummary {
             pass_name: meta.pass_name.to_owned(),
             effective_workers: native.workers,
             rules_loaded: meta.rules_loaded,
             files_listed: meta.files_listed,
             files_selected: meta.files_selected,
-            selected_paths_sha256: meta.selected_paths_sha256.to_owned(),
+            source_bytes: native.source_bytes,
+            selected_paths_sha256,
             wall_ms: native.wall_ms,
             cpu_ms: native.cpu_ms,
+            wall_mb_per_s,
+            cpu_mb_per_s,
             rows_emitted,
             canonical_findings,
             canonical_dedup_findings,
@@ -1450,77 +1531,102 @@ fn summarize_batch(native: NativeBatch, meta: &PassMeta<'_>) -> Result<PassSumma
         });
     }
 
-    // Multi-chunk path: stream Pass 1 (`sha256_unsorted`) while draining chunks directly into
-    // `rule_rank`-ordered buckets (freeing each chunk immediately as it is drained).
+    // Multi-chunk path:
+    // Pass 1 streams `sha256_unsorted` directly from `native.chunks` with ZERO duplicate buffer.
     let mut publication = FindingStream::new(meta.dump_unsorted_jsonl)?;
     let mut seen_file = vec![false; unique_files];
     let mut productive = 0_usize;
     let mut rows_emitted = 0_usize;
-    let mut buckets: Vec<Vec<BucketHit>> = (0..unique_rules).map(|_| Vec::new()).collect();
 
-    for (file_idx, hits) in native.chunks {
+    for (file_idx, hits) in &native.chunks {
         if hits.is_empty() {
             continue;
         }
-        let fr = file_rank[file_idx as usize];
+        let fr = file_rank[*file_idx as usize];
         let fr_usize = fr as usize;
         if !seen_file[fr_usize] {
             seen_file[fr_usize] = true;
             productive += 1;
         }
         rows_emitted += hits.len();
-        let json_file = &json_files[file_idx as usize];
+        let json_file = &json_files[*file_idx as usize];
+        let mut prev_rule: Option<u32> = None;
+        let mut prefix_len = 0_usize;
         for &(rule_idx, start, end) in hits.as_slice() {
-            write_canonical_json_parts(
-                &mut line_buf,
-                &json_rules[rule_idx as usize],
-                json_file,
-                start,
-                end,
-            );
+            if prev_rule != Some(rule_idx) {
+                prev_rule = Some(rule_idx);
+                line_buf.clear();
+                line_buf.extend_from_slice(br#"{"rule":"#);
+                line_buf.extend_from_slice(&json_rules[rule_idx as usize]);
+                line_buf.extend_from_slice(br#","file":"#);
+                line_buf.extend_from_slice(json_file);
+                line_buf.extend_from_slice(br#","start":"#);
+                prefix_len = line_buf.len();
+            } else {
+                line_buf.truncate(prefix_len);
+            }
+            push_u32_decimal(&mut line_buf, start);
+            line_buf.extend_from_slice(br#","end":"#);
+            push_u32_decimal(&mut line_buf, end);
+            line_buf.push(b'}');
             publication.push(&line_buf)?;
-            buckets[rule_rank[rule_idx as usize] as usize].push(BucketHit {
-                file_rank: fr,
-                start,
-                end,
-            });
         }
-        drop(hits);
     }
     let sha256_unsorted = publication.finish()?;
 
-    // Sort all `rule_rank` buckets in exact canonical JSON order in parallel across `workers`
-    // threads using in-place unstable sort (zero auxiliary merge-sort buffer).
-    let cmp_bucket = |a: &BucketHit, b: &BucketHit| {
-        a.file_rank
-            .cmp(&b.file_rank)
-            .then_with(|| cmp_u32_json_decimal(a.start, b.start, true))
-            .then_with(|| cmp_u32_json_decimal(a.end, b.end, false))
+    // Convert chunks to owned `Vec<HitTuple>` via zero-copy `Arc::try_unwrap` (after streaming
+    // warm-cache flush dropped cache-side references), group by `file_rank`, and sort each file's
+    // hits IN-PLACE in parallel across `workers` threads (ZERO duplicate `buckets` allocation!).
+    let mut ranked_chunks: Vec<(u32, Vec<HitTuple>)> = native
+        .chunks
+        .into_iter()
+        .filter(|(_, hits)| !hits.is_empty())
+        .map(|(file_idx, hits)| (file_rank[file_idx as usize], hits.into_owned_vec()))
+        .collect();
+    ranked_chunks.sort_unstable_by_key(|(fr, _)| *fr);
+
+    // Coalesce any duplicate chunks sharing the same `file_rank` (multi-pack / synthetic tests).
+    let mut coalesced: Vec<(u32, Vec<HitTuple>)> = Vec::with_capacity(ranked_chunks.len());
+    for (fr, hits) in ranked_chunks {
+        if let Some((last_fr, last_hits)) = coalesced.last_mut()
+            && *last_fr == fr
+        {
+            last_hits.extend(hits);
+        } else {
+            coalesced.push((fr, hits));
+        }
+    }
+
+    let cmp_file_hit = |a: &HitTuple, b: &HitTuple| {
+        rule_rank[a.0 as usize]
+            .cmp(&rule_rank[b.0 as usize])
+            .then_with(|| cmp_u32_json_decimal(a.1, b.1, true))
+            .then_with(|| cmp_u32_json_decimal(a.2, b.2, false))
     };
     if workers == 1 {
-        for bucket in &mut buckets {
-            if bucket.len() > 1 {
-                bucket.sort_unstable_by(cmp_bucket);
+        for (_, hits) in &mut coalesced {
+            if hits.len() > 1 {
+                hits.sort_unstable_by(cmp_file_hit);
             }
         }
     } else {
         let large_threshold = (rows_emitted / workers).max(65_536);
-        let mut small_buckets: Vec<&mut [BucketHit]> = Vec::new();
-        let mut large_buckets: Vec<&mut [BucketHit]> = Vec::new();
-        for bucket in &mut buckets {
-            if bucket.len() <= 1 {
+        let mut small_slices: Vec<&mut [HitTuple]> = Vec::new();
+        let mut large_slices: Vec<&mut [HitTuple]> = Vec::new();
+        for (_, hits) in &mut coalesced {
+            if hits.len() <= 1 {
                 continue;
             }
-            if bucket.len() >= large_threshold {
-                large_buckets.push(bucket.as_mut_slice());
+            if hits.len() >= large_threshold {
+                large_slices.push(hits.as_mut_slice());
             } else {
-                small_buckets.push(bucket.as_mut_slice());
+                small_slices.push(hits.as_mut_slice());
             }
         }
-        if !small_buckets.is_empty() {
-            // Sort ascending so `.pop()` dispatches longest buckets first (LPT).
-            small_buckets.sort_unstable_by_key(|slice| slice.len());
-            let pool = Mutex::new(small_buckets);
+        if !small_slices.is_empty() {
+            // Sort ascending so `.pop()` dispatches longest files first (LPT).
+            small_slices.sort_unstable_by_key(|slice| slice.len());
+            let pool = Mutex::new(small_slices);
             let pool_ref = &pool;
             let num_threads = workers.min(pool_ref.lock().expect("pool lock").len());
             std::thread::scope(|scope| {
@@ -1534,19 +1640,20 @@ fn summarize_batch(native: NativeBatch, meta: &PassMeta<'_>) -> Result<PassSumma
                             let Some(slice) = next else {
                                 break;
                             };
-                            slice.sort_unstable_by(cmp_bucket);
+                            slice.sort_unstable_by(cmp_file_hit);
                         }
                     });
                 }
             });
         }
-        for large in large_buckets {
-            par_sort_slice(large, workers, &cmp_bucket);
+        for large in large_slices {
+            par_sort_slice(large, workers, &cmp_file_hit);
         }
     }
 
-    // Pass 2: single streaming pass across sorted buckets in canonical `rule_rank` order,
-    // dropping each bucket immediately after streaming.
+    // Pass 2: stream in exact canonical `(rule_rank, file_rank, start_dec, end_dec)` order using
+    // per-file cursors and an active-chunk-per-rule index (~4 B/active file), dropping each file's
+    // hit vector immediately once its final rule finishes.
     let canonical_findings = rows_emitted;
     let mut streams = DualFindingStream::new(meta.dump_jsonl, meta.dump_dedup_jsonl)?;
     let mut canonical_dedup_findings = 0_usize;
@@ -1555,61 +1662,95 @@ fn summarize_batch(native: NativeBatch, meta: &PassMeta<'_>) -> Result<PassSumma
         .emit_findings_stderr
         .then(|| BufWriter::new(stderr_handle.lock()));
 
-    for (r_rank, bucket) in buckets.into_iter().enumerate() {
-        if bucket.is_empty() {
+    let mut cursors = vec![0_usize; coalesced.len()];
+    let mut active_by_rule: Vec<Vec<usize>> = (0..unique_rules).map(|_| Vec::new()).collect();
+    for (c_idx, (_, hits)) in coalesced.iter().enumerate() {
+        if let Some(&(first_rule, _, _)) = hits.first() {
+            active_by_rule[rule_rank[first_rule as usize] as usize].push(c_idx);
+        }
+    }
+
+    for r_rank in 0..unique_rules {
+        let mut chunk_ids = std::mem::take(&mut active_by_rule[r_rank]);
+        if chunk_ids.is_empty() {
             continue;
         }
+        chunk_ids.sort_unstable();
         let json_rule = &json_rules[rank_to_rule[r_rank]];
-        let mut prev_file_rank: Option<u32> = None;
-        let mut prev_hit: Option<(u32, u32, u32)> = None;
-        let mut prefix_len = 0_usize;
-        for hit in &bucket {
-            let key = (hit.file_rank, hit.start, hit.end);
-            let is_new = prev_hit != Some(key);
-            if is_new {
-                prev_hit = Some(key);
-                canonical_dedup_findings += 1;
-                if prev_file_rank != Some(hit.file_rank) {
-                    prev_file_rank = Some(hit.file_rank);
-                    line_buf.clear();
-                    line_buf.extend_from_slice(br#"{"rule":"#);
-                    line_buf.extend_from_slice(json_rule);
-                    line_buf.extend_from_slice(br#","file":"#);
-                    line_buf.extend_from_slice(&json_files[rank_to_file[hit.file_rank as usize]]);
-                    line_buf.extend_from_slice(br#","start":"#);
-                    prefix_len = line_buf.len();
-                } else {
-                    line_buf.truncate(prefix_len);
+        for c_idx in chunk_ids {
+            let (fr, hits) = &mut coalesced[c_idx];
+            let json_file = &json_files[rank_to_file[*fr as usize]];
+            let mut cursor = cursors[c_idx];
+            line_buf.clear();
+            line_buf.extend_from_slice(br#"{"rule":"#);
+            line_buf.extend_from_slice(json_rule);
+            line_buf.extend_from_slice(br#","file":"#);
+            line_buf.extend_from_slice(json_file);
+            line_buf.extend_from_slice(br#","start":"#);
+            let prefix_len = line_buf.len();
+            let mut prev_span: Option<(u32, u32)> = None;
+            while cursor < hits.len() {
+                let (rule_idx, start, end) = hits[cursor];
+                if rule_rank[rule_idx as usize] as usize != r_rank {
+                    break;
                 }
-                push_u32_decimal(&mut line_buf, hit.start);
-                line_buf.extend_from_slice(br#","end":"#);
-                push_u32_decimal(&mut line_buf, hit.end);
-                line_buf.push(b'}');
-                streams.push_unique(&line_buf)?;
-            } else {
-                streams.push_duplicate(&line_buf)?;
+                cursor += 1;
+                let span = (start, end);
+                if prev_span != Some(span) {
+                    prev_span = Some(span);
+                    canonical_dedup_findings += 1;
+                    line_buf.truncate(prefix_len);
+                    push_u32_decimal(&mut line_buf, start);
+                    line_buf.extend_from_slice(br#","end":"#);
+                    push_u32_decimal(&mut line_buf, end);
+                    line_buf.push(b'}');
+                    streams.push_unique(&line_buf)?;
+                } else {
+                    streams.push_duplicate(&line_buf)?;
+                }
+                if let Some(err) = stderr_writer.as_mut() {
+                    err.write_all(&line_buf).map_err(|e| e.to_string())?;
+                    err.write_all(b"\n").map_err(|e| e.to_string())?;
+                }
             }
-            if let Some(err) = stderr_writer.as_mut() {
-                err.write_all(&line_buf).map_err(|e| e.to_string())?;
-                err.write_all(b"\n").map_err(|e| e.to_string())?;
+            cursors[c_idx] = cursor;
+            if cursor < hits.len() {
+                let next_rule = rule_rank[hits[cursor].0 as usize] as usize;
+                active_by_rule[next_rule].push(c_idx);
+            } else {
+                // Free this file's hit buffer immediately once all its rules have streamed.
+                *hits = Vec::new();
             }
         }
-        drop(bucket);
     }
     if let Some(mut err) = stderr_writer {
         err.flush().map_err(|e| e.to_string())?;
     }
     let (sha256_all, sha256_dedup) = streams.finish()?;
 
+    let source_mb = (native.source_bytes as f64) / (1024.0 * 1024.0);
+    let wall_mb_per_s = if native.wall_ms > 0.0 {
+        source_mb / (native.wall_ms / 1_000.0)
+    } else {
+        0.0
+    };
+    let cpu_mb_per_s = if native.cpu_ms > 0.0 {
+        source_mb / (native.cpu_ms / 1_000.0)
+    } else {
+        0.0
+    };
     Ok(PassSummary {
         pass_name: meta.pass_name.to_owned(),
         effective_workers: native.workers,
         rules_loaded: meta.rules_loaded,
         files_listed: meta.files_listed,
         files_selected: meta.files_selected,
-        selected_paths_sha256: meta.selected_paths_sha256.to_owned(),
+        source_bytes: native.source_bytes,
+        selected_paths_sha256,
         wall_ms: native.wall_ms,
         cpu_ms: native.cpu_ms,
+        wall_mb_per_s,
+        cpu_mb_per_s,
         rows_emitted,
         canonical_findings,
         canonical_dedup_findings,
@@ -1777,7 +1918,67 @@ fn build_typescript_request(cli: &Cli) -> Result<(PackRequest, usize, usize), St
 fn build_tastemaker_request(cli: &Cli) -> Result<(PackRequest, usize, usize), String> {
     let pack = all_packs::resolve_pack_dir(cli, PackLanguage::Tastemaker);
     let pack = pack.as_path();
+    if !pack.exists() {
+        return Err(format!("tastemaker pack not found: {}", pack.display()));
+    }
     let req_json = load_request_json(cli.request_json.as_deref())?;
+    let subset = cli.subset.as_deref().unwrap_or("placed");
+
+    if pack.is_file() {
+        let raw = fs::read_to_string(pack).map_err(|e| format!("read {}: {e}", pack.display()))?;
+        let exported: ExportedPack =
+            serde_json::from_str(&raw).map_err(|e| format!("parse {}: {e}", pack.display()))?;
+        let mut rules = BTreeMap::new();
+        for rule in exported.rules {
+            let keep_subset = match subset {
+                "all" => true,
+                "placed" => rule.category == "rule",
+                "placed-and-cond" => rule.category == "rule" || rule.category == "condition",
+                "no-contracts" => rule.category != "builtin_contracts",
+                other => {
+                    return Err(format!(
+                        "invalid --subset `{other}` (expected `all`, `placed`, `placed-and-cond`, or `no-contracts`)"
+                    ));
+                }
+            };
+            if !keep_subset || cli.exclude_rules.contains(&rule.id) {
+                continue;
+            }
+            rules.insert(rule.id, rule.query);
+        }
+        let rules_loaded = rules.len();
+        let files = if let Some(list_path) = &cli.files_list {
+            load_files_list(&cli.repo_root, list_path)?
+        } else if let Some(r) = &req_json
+            && !r.files.is_empty()
+        {
+            r.files.clone()
+        } else if !exported.corpus_files.is_empty() {
+            exported.corpus_files
+        } else {
+            walk_matching_files(&cli.repo_root, cli.subdir.as_deref(), &["rs"])?
+        };
+        let beside = if subset == "all" {
+            exported
+                .beside
+                .into_iter()
+                .map(|b| (b.path, b.text))
+                .collect()
+        } else {
+            Vec::new()
+        };
+        let files_count = files.len();
+        return Ok((
+            PackRequest {
+                root: cli.repo_root.clone(),
+                files,
+                rules,
+                beside,
+            },
+            rules_loaded,
+            files_count,
+        ));
+    }
 
     let mut rule_names = match &req_json {
         Some(r) if !r.selected_rules.is_empty() => r.selected_rules.clone(),
@@ -1811,7 +2012,7 @@ fn build_tastemaker_request(cli: &Cli) -> Result<(PackRequest, usize, usize), St
     ))
 }
 
-fn incremental_comment_for(path: &str) -> Option<&'static str> {
+pub(crate) fn incremental_comment_for(path: &str) -> Option<&'static str> {
     let ext = Path::new(path).extension().and_then(|s| s.to_str())?;
     match ext {
         "py" | "pyi" => Some("# ryo-incremental-edit"),
@@ -1948,11 +2149,10 @@ fn run_cli_pass(
             ));
         }
     }
-    // Extract pending warm-cache flushes BEFORE `summarize_batch` consumes and drops all
-    // replayed/worker hit chunks, ensuring replayed `Arc` payloads are freed before `try_flush`
-    // decodes the on-disk `.ryocache` snapshot.
+    // Flush pending warm-cache updates via streaming zero-allocation merge BEFORE `summarize_batch`
+    // and drop `pending_caches` immediately so every chunk's `Arc::strong_count` drops to 1,
+    // allowing `summarize_batch` to unwrap and sort every file's hits in-place with zero copies.
     let pending_caches = std::mem::take(&mut combined.pending_caches);
-    let mut summary = summarize_batch(combined, meta)?;
     if !pending_caches.is_empty() {
         let flush_start = Instant::now();
         let flush_cpu = ProcessTime::now();
@@ -1962,9 +2162,10 @@ fn run_cli_pass(
                 .map_err(|err| format!("warm cache flush failed: {err}"))?;
             drop(cache);
         }
-        summary.wall_ms += flush_start.elapsed().as_secs_f64() * 1000.0;
-        summary.cpu_ms += flush_cpu.elapsed().as_secs_f64() * 1000.0;
+        combined.wall_ms += flush_start.elapsed().as_secs_f64() * 1000.0;
+        combined.cpu_ms += flush_cpu.elapsed().as_secs_f64() * 1000.0;
     }
+    let mut summary = summarize_batch(combined, meta)?;
     if cli.incremental_edit_one_file || cli.cache_dir.is_some() {
         summary.warm_cache_loaded = Some(warm_cache_loaded);
         summary.warm_cache_created = Some(warm_cache_created);
@@ -1998,8 +2199,12 @@ fn run_cli_pass(
                 summary.stage_alloc_bytes = Some(stage_alloc_bytes);
                 summary.total_alloc_count =
                     Some(u64::try_from(total_alloc_count).unwrap_or(u64::MAX));
-                summary.total_alloc_bytes =
-                    Some(u64::try_from(total_alloc_bytes).unwrap_or(u64::MAX));
+                let alloc_bytes_u64 = u64::try_from(total_alloc_bytes).unwrap_or(u64::MAX);
+                summary.total_alloc_bytes = Some(alloc_bytes_u64);
+                if summary.source_bytes > 0 {
+                    summary.alloc_bytes_per_source_byte =
+                        Some((alloc_bytes_u64 as f64) / (summary.source_bytes as f64));
+                }
             }
         }
         if let Some(out) = tsv {
@@ -2063,6 +2268,12 @@ pub(crate) fn run_cli_args_to_json(args: &[String]) -> Result<Vec<String>, Strin
         }
     };
 
+    ensure_unique_paths(
+        requests
+            .iter()
+            .flat_map(|(_, req)| req.files.iter().map(String::as_str)),
+    )?;
+
     if cli.print_workload {
         if cli.incremental_edit_one_file {
             return Err("--print-workload requires an unedited corpus".into());
@@ -2081,11 +2292,6 @@ pub(crate) fn run_cli_args_to_json(args: &[String]) -> Result<Vec<String>, Strin
         None
     };
     let files_selected: usize = requests.iter().map(|(_, req)| req.files.len()).sum();
-    let selected_paths_sha256 = sha256_sorted_paths(
-        requests
-            .iter()
-            .flat_map(|(_, req)| req.files.iter().map(String::as_str)),
-    );
 
     let pass1_name = if let Some((_, ref scope)) = incremental_info {
         if scope == "file" {
@@ -2104,7 +2310,6 @@ pub(crate) fn run_cli_args_to_json(args: &[String]) -> Result<Vec<String>, Strin
         rules_loaded,
         files_listed,
         files_selected,
-        selected_paths_sha256: &selected_paths_sha256,
         emit_findings_stderr: cli.emit_findings_stderr,
         dump_unsorted_jsonl: cli.dump_unsorted_jsonl.as_deref(),
         dump_jsonl: cli.dump_jsonl.as_deref(),
@@ -2134,7 +2339,6 @@ pub(crate) fn run_cli_args_to_json(args: &[String]) -> Result<Vec<String>, Strin
             rules_loaded,
             files_listed,
             files_selected,
-            selected_paths_sha256: &selected_paths_sha256,
             emit_findings_stderr: false,
             dump_unsorted_jsonl: None,
             dump_jsonl: None,
@@ -2293,10 +2497,12 @@ mod tests {
             NativeBatch {
                 rules: vec!["a".to_owned(), "b".to_owned()],
                 files: vec!["lib.rs".to_owned()],
+                processed_paths: vec!["lib.rs".to_owned()],
                 chunks: NativeBatch::chunks_from_compact(vec![b1, a, b2]),
                 workers: 1,
                 files_processed: 1,
                 cache_replayed: 0,
+                source_bytes: 0,
                 refused: 0,
                 live_refused: 0,
                 refused_files: Vec::new(),
@@ -2313,7 +2519,6 @@ mod tests {
                 rules_loaded: 2,
                 files_listed: 1,
                 files_selected: 1,
-                selected_paths_sha256: &sha256_sorted_paths(["lib.rs"]),
                 emit_findings_stderr: false,
                 dump_unsorted_jsonl: Some(&tmp.path().join("publication")),
                 dump_jsonl: Some(&tmp.path().join("sorted")),
@@ -2453,13 +2658,18 @@ mod tests {
                         end,
                     });
                 }
+                let processed_paths: Vec<String> = (0..files_processed)
+                    .map(|idx| format!("batch_{files_processed}_{refused}_{idx}.rs"))
+                    .collect();
                 NativeBatch {
                     rules,
                     files,
+                    processed_paths,
                     chunks: NativeBatch::chunks_from_compact(findings),
                     workers: 2,
                     files_processed,
                     cache_replayed: 0,
+                    source_bytes: 0,
                     refused,
                     live_refused: refused,
                     refused_files: Vec::new(),
@@ -2489,7 +2699,6 @@ mod tests {
                 rules_loaded: 5,
                 files_listed: 18,
                 files_selected: 18,
-                selected_paths_sha256: &sha256_sorted_paths(["a.rs"]),
                 emit_findings_stderr: false,
                 dump_unsorted_jsonl: Some(&dump_unsorted),
                 dump_jsonl: Some(&dump_all),
@@ -2592,7 +2801,7 @@ mod tests {
                 let end = start.saturating_add(1 + (next_u32() % 50));
                 hits.push((r_idx, start, end));
             }
-            multi_chunks.push((f_idx, ChunkHits::Shared(Arc::from(hits))));
+            multi_chunks.push((f_idx, ChunkHits::Shared(Arc::new(hits))));
         }
 
         let run_case = |chunks: Vec<FileHitChunk>, workers: usize| {
@@ -2600,10 +2809,12 @@ mod tests {
                 NativeBatch {
                     rules: rules.clone(),
                     files: files.clone(),
+                    processed_paths: files.clone(),
                     chunks,
                     workers,
                     files_processed: 6,
                     cache_replayed: 0,
+                    source_bytes: 0,
                     unread: 0,
                     unread_samples: Vec::new(),
                     refused: 0,
@@ -2620,7 +2831,6 @@ mod tests {
                     rules_loaded: rules.len(),
                     files_listed: files.len(),
                     files_selected: files.len(),
-                    selected_paths_sha256: &sha256_sorted_paths(files.iter().map(String::as_str)),
                     emit_findings_stderr: false,
                     dump_unsorted_jsonl: None,
                     dump_jsonl: None,
@@ -2644,7 +2854,7 @@ mod tests {
         assert!(multi_1w.canonical_dedup_findings < multi_1w.canonical_findings);
 
         // 2. Single-chunk zero-duplicate workload (> 40K hits) exercising par_sort_slice + elided dedup SHA.
-        let single_hits: Arc<[(u32, u32, u32)]> = Arc::from(
+        let single_hits: Arc<Vec<(u32, u32, u32)>> = Arc::new(
             (0_u32..40_000_u32)
                 .map(|i| (i % 12, i * 3 + (i % 7), i * 3 + 20))
                 .collect::<Vec<_>>(),
@@ -2796,6 +3006,242 @@ mod tests {
             let _ = structural::register_python(InstrumentsOff, tv);
         }
         assert!(python_target("unknown").is_err());
+    }
+
+    #[test]
+    fn duplicate_selected_paths_fail_closed_in_cli_and_summarize() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let repo = tmp.path().join("repo");
+        fs::create_dir_all(&repo).expect("mkdir repo");
+        fs::write(repo.join("a.rs"), "fn main() {}\n").expect("write a.rs");
+        let files_list = tmp.path().join("dup.files");
+        fs::write(&files_list, "a.rs\na.rs\n").expect("write dup.files");
+
+        let pack = all_packs::canonical_pack_dir("rust", "clippy");
+        let args: Vec<String> = [
+            "--mode",
+            "rust",
+            "--repo-root",
+            &repo.display().to_string(),
+            "--rust-pack",
+            &pack.display().to_string(),
+            "--files-list",
+            &files_list.display().to_string(),
+            "--workers",
+            "1",
+        ]
+        .into_iter()
+        .map(String::from)
+        .collect();
+        let err = run_cli_args_to_json(&args).expect_err("duplicate paths must fail closed");
+        assert!(
+            err.contains("duplicate path") && err.contains("a.rs"),
+            "unexpected error: {err}"
+        );
+
+        // `summarize_batch` computes `selected_paths_sha256` strictly from actual `processed_paths`
+        // and rejects duplicates or count mismatches.
+        let dup_batch = NativeBatch {
+            rules: vec!["R".to_owned()],
+            files: vec!["a.rs".to_owned(), "b.rs".to_owned()],
+            processed_paths: vec!["a.rs".to_owned(), "a.rs".to_owned()],
+            chunks: Vec::new(),
+            workers: 1,
+            files_processed: 2,
+            ..NativeBatch::default()
+        };
+        let meta = PassMeta {
+            pass_name: "cold",
+            rules_loaded: 1,
+            files_listed: 2,
+            files_selected: 2,
+            emit_findings_stderr: false,
+            dump_unsorted_jsonl: None,
+            dump_jsonl: None,
+            dump_dedup_jsonl: None,
+        };
+        let sum_err = summarize_batch(dup_batch, &meta)
+            .err()
+            .expect("duplicate processed_paths must fail");
+        assert!(sum_err.contains("duplicate path"), "{sum_err}");
+
+        let short_batch = NativeBatch {
+            rules: vec!["R".to_owned()],
+            files: vec!["a.rs".to_owned(), "b.rs".to_owned()],
+            processed_paths: vec!["a.rs".to_owned()],
+            chunks: Vec::new(),
+            workers: 1,
+            files_processed: 1,
+            ..NativeBatch::default()
+        };
+        let short_err = summarize_batch(short_batch, &meta)
+            .err()
+            .expect("short processed_paths must fail");
+        assert!(
+            short_err.contains("processed path count mismatch"),
+            "{short_err}"
+        );
+    }
+
+    #[test]
+    fn tastemaker_pack_json_loads_rules_and_honors_subset_without_not_a_directory() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let repo = tmp.path().join("repo");
+        fs::create_dir_all(&repo).expect("mkdir repo");
+        fs::write(repo.join("lib.rs"), "pub fn demo() { let _ = 1; }\n").expect("write lib.rs");
+
+        // Build an ExportedPack request.json containing all 3 Tastemaker categories.
+        let pack_json = tmp.path().join("request.json");
+        let rule_query = "match n: \"fn\"; emit n;";
+        let cond_query = "match n: let_stmt; emit n;";
+        let contract_query = "match n: block_expr; emit n;";
+        fs::write(
+            &pack_json,
+            serde_json::json!({
+                "corpus_files": ["lib.rs"],
+                "placed": [],
+                "beside": [{"path": "extra.rs", "text": "pub fn extra() {}\n"}],
+                "rules": [
+                    {"id": "tm/placed-rule", "category": "rule", "query": rule_query},
+                    {"id": "tm/cond-rule", "category": "condition", "query": cond_query},
+                    {"id": "tm/contract-rule", "category": "builtin_contracts", "query": contract_query}
+                ]
+            })
+            .to_string(),
+        )
+        .expect("write request.json");
+
+        let workload_rules = |subset: &str| -> Vec<String> {
+            let args: Vec<String> = [
+                "--mode",
+                "tastemaker",
+                "--repo-root",
+                &repo.display().to_string(),
+                "--tastemaker-pack",
+                &pack_json.display().to_string(),
+                "--subset",
+                subset,
+                "--print-workload",
+            ]
+            .into_iter()
+            .map(String::from)
+            .collect();
+            let lines = run_cli_args_to_json(&args)
+                .unwrap_or_else(|e| panic!("subset={subset} failed: {e}"));
+            let parsed: serde_json::Value =
+                serde_json::from_str(&lines[0]).expect("parse workload JSON");
+            parsed[0]["rules"]
+                .as_array()
+                .expect("rules array")
+                .iter()
+                .map(|v| v.as_str().expect("str").to_owned())
+                .collect()
+        };
+
+        assert_eq!(workload_rules("placed"), vec!["tm/placed-rule"]);
+        assert_eq!(
+            workload_rules("placed-and-cond"),
+            vec!["tm/cond-rule", "tm/placed-rule"]
+        );
+        assert_eq!(
+            workload_rules("no-contracts"),
+            vec!["tm/cond-rule", "tm/placed-rule"]
+        );
+        assert_eq!(
+            workload_rules("all"),
+            vec!["tm/cond-rule", "tm/contract-rule", "tm/placed-rule"]
+        );
+
+        // Execute end-to-end (not just --print-workload) on the JSON request pack.
+        let run_args: Vec<String> = [
+            "--mode",
+            "tastemaker",
+            "--repo-root",
+            &repo.display().to_string(),
+            "--tastemaker-pack",
+            &pack_json.display().to_string(),
+            "--subset",
+            "placed",
+            "--workers",
+            "1",
+        ]
+        .into_iter()
+        .map(String::from)
+        .collect();
+        let summary_lines = run_cli_args_to_json(&run_args).expect("execute tastemaker request");
+        let summary: serde_json::Value =
+            serde_json::from_str(&summary_lines[0]).expect("parse pass summary");
+        assert_eq!(summary["rules_loaded"].as_u64(), Some(1));
+        assert_eq!(summary["files_selected"].as_u64(), Some(1));
+        assert_eq!(summary["rows_emitted"].as_u64(), Some(1));
+        assert_eq!(
+            summary["selected_paths_sha256"].as_str(),
+            Some(sha256_sorted_paths(["lib.rs"]).as_str())
+        );
+
+        // Invalid --subset value must fail closed.
+        let bad_subset_args: Vec<String> = [
+            "--mode",
+            "tastemaker",
+            "--repo-root",
+            &repo.display().to_string(),
+            "--tastemaker-pack",
+            &pack_json.display().to_string(),
+            "--subset",
+            "bogus-subset",
+            "--print-workload",
+        ]
+        .into_iter()
+        .map(String::from)
+        .collect();
+        let bad_err =
+            run_cli_args_to_json(&bad_subset_args).expect_err("invalid --subset must fail");
+        assert!(bad_err.contains("invalid --subset"), "{bad_err}");
+
+        // --subset on non-tastemaker mode must fail closed instead of silently discarding it.
+        let wrong_mode_args: Vec<String> = [
+            "--mode",
+            "rust",
+            "--repo-root",
+            &repo.display().to_string(),
+            "--subset",
+            "placed",
+            "--print-workload",
+        ]
+        .into_iter()
+        .map(String::from)
+        .collect();
+        let wrong_err = run_cli_args_to_json(&wrong_mode_args)
+            .expect_err("--subset on non-tastemaker mode must fail");
+        assert!(
+            wrong_err.contains("only supported in --mode tastemaker"),
+            "{wrong_err}"
+        );
+
+        // Non-pack JSON file fails with JSON parse error, NOT `Not a directory (os error 20)`.
+        let bogus_json = tmp.path().join("not-a-pack.json");
+        fs::write(&bogus_json, "[]").expect("write bogus json");
+        let bogus_args: Vec<String> = [
+            "--mode",
+            "tastemaker",
+            "--repo-root",
+            &repo.display().to_string(),
+            "--tastemaker-pack",
+            &bogus_json.display().to_string(),
+            "--subset",
+            "placed",
+            "--print-workload",
+        ]
+        .into_iter()
+        .map(String::from)
+        .collect();
+        let bogus_err =
+            run_cli_args_to_json(&bogus_args).expect_err("non-pack JSON must fail cleanly");
+        assert!(
+            !bogus_err.contains("Not a directory"),
+            "must not fail with Not a directory: {bogus_err}"
+        );
+        assert!(bogus_err.contains("parse"), "{bogus_err}");
     }
 }
 
@@ -2960,7 +3406,7 @@ pub(crate) mod structural {
                 request,
                 kit.clone(),
                 register_rust(kit),
-                &all_packs::resolve_pack_dir(cli, PackLanguage::Tastemaker),
+                &all_packs::resolve_pack_module_dir(cli, PackLanguage::Tastemaker),
                 "rust/tastemaker",
             ),
             other => all_packs::run_extended_language(cli, other, request, kit),
@@ -3019,6 +3465,7 @@ pub(crate) mod structural {
         prefix: &str,
     ) -> Result<NativeBatch, String> {
         let paths: Vec<&str> = request.files.iter().map(String::as_str).collect();
+        ensure_unique_paths(paths.iter().copied())?;
         if cli.workers == 0 {
             return Err("workers must be positive".into());
         }
@@ -3115,8 +3562,10 @@ pub(crate) mod structural {
         let profile_ryoql = cli.profile_ryoql;
         struct WorkerBatchOutput {
             chunks: Vec<FileHitChunk>,
+            processed_indices: Vec<usize>,
             live_executed: usize,
             cache_replayed: usize,
+            source_bytes: u64,
             unread: usize,
             unread_samples: Vec<String>,
             refused: usize,
@@ -3130,8 +3579,10 @@ pub(crate) mod structural {
         let mut all_file_stats: Vec<(String, f64, usize, usize, usize)> = Vec::new();
         let (
             mut all_chunks,
+            processed_indices,
             live_executed,
             cache_replayed,
+            source_bytes,
             unread,
             unread_samples,
             refused,
@@ -3149,10 +3600,12 @@ pub(crate) mod structural {
                 let mut run_prof = profile_ryoql.then(|| ExecutionProfile::from(&program));
                 let mut file_stats: Vec<(String, f64, usize, usize, usize)> = Vec::new();
                 let mut chunks: Vec<FileHitChunk> = Vec::new();
+                let mut processed_indices: Vec<usize> = Vec::new();
                 let mut cache_updates = Vec::new();
                 let mut init_cache: HashMap<PathBuf, bool> = HashMap::new();
                 let mut live_executed = 0_usize;
                 let mut cache_replayed = 0_usize;
+                let mut source_bytes = 0_u64;
                 let mut unread = 0_usize;
                 let mut unread_samples: Vec<String> = Vec::new();
                 let mut refused = 0_usize;
@@ -3223,6 +3676,8 @@ pub(crate) mod structural {
                                 Err(e) => return Err(format!("{file}: {e}")),
                             }
                         };
+                        source_bytes = source_bytes
+                            .saturating_add(u64::try_from(bytes.len()).unwrap_or(u64::MAX));
                         let module_str = if prefix == "python/ruff" {
                             python_module_path_on_disk_cached(&request.root, file, &mut init_cache)
                         } else {
@@ -3259,6 +3714,7 @@ pub(crate) mod structural {
                                         }
                                     }
                                 }
+                                processed_indices.push(file_idx);
                                 continue;
                             }
                             Some(key)
@@ -3303,6 +3759,7 @@ pub(crate) mod structural {
                                 if let Some(key) = cache_key {
                                     cache_updates.push((key, warm_cache::CachedFile::Rejected));
                                 }
+                                processed_indices.push(file_idx);
                                 drop(budget_permit);
                                 continue;
                             }
@@ -3318,7 +3775,8 @@ pub(crate) mod structural {
                             compact.push((rule_idx, hit.start.0, hit.end.0));
                         }
                         if let Some(key) = cache_key {
-                            let shared_hits: Arc<[(u32, u32, u32)]> = Arc::from(compact);
+                            compact.shrink_to_fit();
+                            let shared_hits: Arc<Vec<(u32, u32, u32)>> = Arc::new(compact);
                             if !shared_hits.is_empty() {
                                 let file_idx_u32 = u32::try_from(file_idx)
                                     .map_err(|_| String::from("file index exceeds u32::MAX"))?;
@@ -3333,13 +3791,16 @@ pub(crate) mod structural {
                                 .map_err(|_| String::from("file index exceeds u32::MAX"))?;
                             chunks.push((file_idx_u32, ChunkHits::Owned(compact)));
                         }
+                        processed_indices.push(file_idx);
                         drop(budget_permit);
                     }
                 }
                 Ok(WorkerBatchOutput {
                     chunks,
+                    processed_indices,
                     live_executed,
                     cache_replayed,
+                    source_bytes,
                     unread,
                     unread_samples,
                     refused,
@@ -3359,8 +3820,10 @@ pub(crate) mod structural {
                 all_file_stats = out.file_stats;
                 (
                     out.chunks,
+                    out.processed_indices,
                     out.live_executed,
                     out.cache_replayed,
+                    out.source_bytes,
                     out.unread,
                     out.unread_samples,
                     out.refused,
@@ -3378,10 +3841,12 @@ pub(crate) mod structural {
                         })
                         .collect();
                     let mut all_chunks = Vec::new();
+                    let mut all_processed_indices = Vec::new();
                     let mut all_updates = Vec::new();
                     let mut all_refused_files = Vec::new();
                     let mut live_executed = 0_usize;
                     let mut cache_replayed = 0_usize;
+                    let mut source_bytes = 0_u64;
                     let mut unread = 0_usize;
                     let mut unread_samples = Vec::new();
                     let mut refused = 0_usize;
@@ -3389,10 +3854,12 @@ pub(crate) mod structural {
                     for job in jobs {
                         let out = job.join().map_err(|_| "worker panic")??;
                         all_chunks.extend(out.chunks);
+                        all_processed_indices.extend(out.processed_indices);
                         all_updates.extend(out.cache_updates);
                         all_refused_files.extend(out.refused_files);
                         live_executed += out.live_executed;
                         cache_replayed += out.cache_replayed;
+                        source_bytes = source_bytes.saturating_add(out.source_bytes);
                         unread += out.unread;
                         for sample in out.unread_samples {
                             if unread_samples.len() < 16 {
@@ -3410,8 +3877,10 @@ pub(crate) mod structural {
                     }
                     Ok((
                         all_chunks,
+                        all_processed_indices,
                         live_executed,
                         cache_replayed,
+                        source_bytes,
                         unread,
                         unread_samples,
                         refused,
@@ -3422,6 +3891,26 @@ pub(crate) mod structural {
                 })?
             }
         };
+        let mut seen_indices = vec![false; paths.len()];
+        let mut processed_paths = Vec::with_capacity(processed_indices.len());
+        for idx in processed_indices {
+            if idx >= paths.len() || seen_indices[idx] {
+                return Err(format!(
+                    "worker processed invalid or duplicate file index {idx} (len={})",
+                    paths.len()
+                ));
+            }
+            seen_indices[idx] = true;
+            processed_paths.push(request.files[idx].clone());
+        }
+        if processed_paths.len() != paths.len() {
+            return Err(format!(
+                "incomplete worker execution: processed {} of {} selected files",
+                processed_paths.len(),
+                paths.len()
+            ));
+        }
+        processed_paths.sort_unstable();
         // Release the cache's prior in-memory snapshot now and defer `try_flush()` until after
         // `summarize_batch` drops all publication chunks, avoiding 2x decoded-hit memory overlap.
         let mut pending_caches = Vec::new();
@@ -3675,10 +4164,12 @@ pub(crate) mod structural {
         Ok(NativeBatch {
             rules: owners,
             files: request.files.clone(),
+            processed_paths,
             chunks: all_chunks,
             workers,
             files_processed: live_executed,
             cache_replayed,
+            source_bytes,
             unread,
             unread_samples,
             refused,
@@ -5601,13 +6092,11 @@ pub(crate) mod structural {
                 fs::write(&list, inventory).unwrap();
                 let (request, rules_loaded, files_listed) = build_typescript_request(&cli).unwrap();
                 assert_eq!(rules_loaded, 95);
-                let paths_sha = sha256_sorted_paths(request.files.iter().map(String::as_str));
                 let meta = PassMeta {
                     pass_name: "cold",
                     rules_loaded,
                     files_listed,
                     files_selected: files_listed,
-                    selected_paths_sha256: &paths_sha,
                     emit_findings_stderr: false,
                     dump_unsorted_jsonl: cli.dump_unsorted_jsonl.as_deref(),
                     dump_jsonl: None,
@@ -5711,17 +6200,11 @@ pub(crate) mod structural {
                 }
                 requests.push((PackLanguage::Rust, rust));
                 let dump = root.path().join("findings.jsonl");
-                let paths_sha = sha256_sorted_paths(
-                    requests
-                        .iter()
-                        .flat_map(|(_, req)| req.files.iter().map(String::as_str)),
-                );
                 let meta = PassMeta {
                     pass_name: mode,
                     rules_loaded: rules,
                     files_listed: files,
                     files_selected: files,
-                    selected_paths_sha256: &paths_sha,
                     emit_findings_stderr: false,
                     dump_jsonl: Some(&dump),
                     dump_unsorted_jsonl: None,
@@ -5783,13 +6266,11 @@ pub(crate) mod structural {
             assert_eq!(files, 1);
 
             let run_once = |pass_name: &'static str| {
-                let paths_sha = sha256_sorted_paths(req.files.iter().map(String::as_str));
                 let meta = PassMeta {
                     pass_name,
                     rules_loaded: 1,
                     files_listed: 1,
                     files_selected: 1,
-                    selected_paths_sha256: &paths_sha,
                     emit_findings_stderr: false,
                     dump_unsorted_jsonl: None,
                     dump_jsonl: None,

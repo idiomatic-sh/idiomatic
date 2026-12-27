@@ -81,8 +81,10 @@ fn check(service: &impl DecodedServicePort) {
     );
     let (mut elements, mut symbols) = (Elements::empty(), Symbols::empty());
     let mut builder = author_fixture::writer(Off).table_builder(
-        &mut elements,
-        &mut symbols,
+        crate::author::concepts::element_reads::types::TableStorage {
+            elements: &mut elements,
+            symbols: &mut symbols,
+        },
         ByteSlice::from(b"\"\\u{41}\"fn".as_slice()),
     );
     author_fixture::writer(Off).enter_node(

@@ -1,8 +1,6 @@
 # The go language's own placement (paths are directory-relative).
-# The parser crates go reads with are declared here, once, as the variable `libraries`: `imports-allow` adds them to the
-# language's allow-list, and its own `client-at-adapter` below keeps them in its syntax adapter. Its own Cargo.toml names them, and
-# nothing else does.
-variables = { domain-libraries = [], libraries = ["rustc_hash::*", "tree_sitter::*", "tree_sitter_go::*"] }
+# Go uses an internal pure-Rust flat preorder parser with zero external C-FFI parser dependencies.
+variables = { domain-libraries = [], libraries = ["rustc_hash::*"] }
 imports-allow = [{ variable = "libraries" }, { variable = "domain-libraries" }]
 rules = [
   { rule = "idiomatic.ryo.language/source-import-allowlist", include = ["tastemaker.toml", "src/tastemaker.toml"] },

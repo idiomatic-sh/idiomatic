@@ -2,7 +2,7 @@
 
 use super::super::types::{DecodedRange, LowerError, ObjectNames, SqlNode};
 use super::builder::LowerCtx;
-use super::lower_driver::{LowerDriver, LowerStep};
+use super::lower_driver::{LowerStep, Lowerer};
 use super::lower_expr::{ExprStep, OptionalExpr};
 use super::lower_from::{FromStep, OptionalTableAlias, attach_optional_alias};
 use super::lower_query::QueryStep;
@@ -33,21 +33,19 @@ enum OptionalFnArgs<'a> {
 }
 
 /// Borrowed lowering context for `TableFactor` variants.
-struct FactorLower<'a, 'ctx, 'src> {
-    /// Mutable lowering cursor.
-    ctx: &'ctx mut LowerCtx<'src>,
-    /// Shared iterative lowering driver.
-    driver: &'ctx mut LowerDriver<'a>,
+struct FactorLower<'b, 'a, 'ctx, 'src> {
+    /// Active SQL lowering cursor.
+    lowerer: &'b mut Lowerer<'a, 'ctx, 'src>,
     /// Target structural role for the lowered factor node.
     role: Role,
 }
 
-impl<'a> FactorLower<'a, '_, '_> {
+impl<'a> FactorLower<'_, 'a, '_, '_> {
     /// Return a zero-length byte span anchored at `bom`.
     const fn empty_span(&self) -> ByteSpan {
         ByteSpan {
-            start: self.ctx.bom,
-            end: self.ctx.bom,
+            start: self.lowerer.ctx.bom,
+            end: self.lowerer.ctx.bom,
         }
     }
 
@@ -58,7 +56,7 @@ impl<'a> FactorLower<'a, '_, '_> {
         names: ObjectNames,
         alias: OptionalTableAlias<'_>,
     ) -> SqlNode {
-        let node = self.ctx.alloc_node(
+        let node = self.lowerer.ctx.alloc_node(
             Node::TableRef,
             self.role,
             init_span,
@@ -66,31 +64,39 @@ impl<'a> FactorLower<'a, '_, '_> {
             names.simple,
             names.qualified,
         );
-        attach_optional_alias(self.ctx, node, alias);
-        self.driver.push_step(LowerStep::EmitNode(node));
+        attach_optional_alias(self.lowerer, node, alias);
+        self.lowerer.driver.push_step(LowerStep::EmitNode(node));
         node
     }
 
     /// Schedule one child expression attached to `parent` with bottom-up span unioning.
     fn push_expr(&mut self, parent: SqlNode, expr: &'a Expr, role: Role) {
-        self.driver.push_step(LowerStep::AttachAndUnion { parent });
-        self.driver
+        self.lowerer
+            .driver
+            .push_step(LowerStep::AttachAndUnion { parent });
+        self.lowerer
+            .driver
             .push_step(LowerStep::Expr(ExprStep::EnterExpr(expr, role)));
     }
 
     /// Schedule a nested `TableFactor` attached to `parent` with bottom-up span unioning.
     fn push_factor(&mut self, parent: SqlNode, table: &'a Tf) {
-        self.driver.push_step(LowerStep::AttachAndUnion { parent });
-        self.driver.push_step(LowerStep::From(FromStep::EnterFactor(
-            table,
-            Role::Relation,
-        )));
+        self.lowerer
+            .driver
+            .push_step(LowerStep::AttachAndUnion { parent });
+        self.lowerer
+            .driver
+            .push_step(LowerStep::From(FromStep::EnterFactor(
+                table,
+                Role::Relation,
+            )));
     }
 
     /// Schedule a slice of `FunctionArg` items attached to `parent`.
     fn push_fn_args(&mut self, parent: SqlNode, args: &'a [FunctionArg]) {
         for arg in args.iter().rev() {
-            self.driver
+            self.lowerer
+                .driver
                 .push_step(LowerStep::Expr(ExprStep::EnterFunctionArg {
                     func_node: parent,
                     arg,
@@ -106,8 +112,8 @@ impl<'a> FactorLower<'a, '_, '_> {
         args: OptionalFnArgs<'a>,
         with_hints: &'a [Expr],
     ) {
-        let span = self.ctx.object_name_span(name);
-        let names = self.ctx.intern_object_name(name);
+        let span = self.lowerer.ctx.object_name_span(name);
+        let names = self.lowerer.ctx.intern_object_name(name);
         let node = self.alloc_ref(span, names, alias);
         for hint in with_hints.iter().rev() {
             self.push_expr(node, hint, Role::None);
@@ -119,12 +125,14 @@ impl<'a> FactorLower<'a, '_, '_> {
 
     /// Lower `TableFactor::Derived`.
     fn enter_derived(&mut self, subquery: &'a Query, alias: OptionalTableAlias<'a>) {
-        self.driver
+        self.lowerer
+            .driver
             .push_step(LowerStep::From(FromStep::FinishDerived {
                 role: self.role,
                 alias,
             }));
-        self.driver
+        self.lowerer
+            .driver
             .push_step(LowerStep::Query(QueryStep::EnterQuery(
                 subquery,
                 Role::Body,
@@ -133,12 +141,14 @@ impl<'a> FactorLower<'a, '_, '_> {
 
     /// Lower `TableFactor::NestedJoin`.
     fn enter_nested_join(&mut self, twj: &'a TableWithJoins, alias: OptionalTableAlias<'a>) {
-        self.driver
+        self.lowerer
+            .driver
             .push_step(LowerStep::From(FromStep::FinishNestedJoin {
                 role: self.role,
                 alias,
             }));
-        self.driver
+        self.lowerer
+            .driver
             .push_step(LowerStep::From(FromStep::EnterTwj(twj)));
     }
 
@@ -160,8 +170,8 @@ impl<'a> FactorLower<'a, '_, '_> {
         args: &'a [FunctionArg],
         alias: OptionalTableAlias<'_>,
     ) {
-        let span = self.ctx.object_name_span(name);
-        let names = self.ctx.intern_object_name(name);
+        let span = self.lowerer.ctx.object_name_span(name);
+        let names = self.lowerer.ctx.intern_object_name(name);
         let node = self.alloc_ref(span, names, alias);
         self.push_fn_args(node, args);
     }
@@ -196,16 +206,20 @@ impl<'a> FactorLower<'a, '_, '_> {
             }
             PivotValueSource::Any(orders) => {
                 if !orders.is_empty() {
-                    self.driver
+                    self.lowerer
+                        .driver
                         .push_step(LowerStep::AttachAndUnion { parent: node });
-                    self.driver
+                    self.lowerer
+                        .driver
                         .push_step(LowerStep::Clause(ClauseStep::EnterOrderByList(orders)));
                 }
             }
             PivotValueSource::Subquery(subquery) => {
-                self.driver
+                self.lowerer
+                    .driver
                     .push_step(LowerStep::AttachAndUnion { parent: node });
-                self.driver
+                self.lowerer
+                    .driver
                     .push_step(LowerStep::Query(QueryStep::EnterQuery(
                         subquery,
                         Role::Body,
@@ -230,7 +244,7 @@ impl<'a> FactorLower<'a, '_, '_> {
         columns: &'a [ExprWithAlias],
         alias: OptionalTableAlias<'_>,
     ) {
-        let span = self.ctx.raw_span(name.span);
+        let span = self.lowerer.ctx.raw_span(name.span);
         let node = self.alloc_ref(span, NO_NAMES, alias);
         for col in columns.iter().rev() {
             self.push_expr(node, &col.expr, Role::None);
@@ -257,9 +271,11 @@ impl<'a> FactorLower<'a, '_, '_> {
             self.push_expr(node, &measure.expr, Role::None);
         }
         if !order_by.is_empty() {
-            self.driver
+            self.lowerer
+                .driver
                 .push_step(LowerStep::AttachAndUnion { parent: node });
-            self.driver
+            self.lowerer
+                .driver
                 .push_step(LowerStep::Clause(ClauseStep::EnterOrderByList(order_by)));
         }
         for expr in partition_by.iter().rev() {
@@ -296,8 +312,8 @@ impl<'a> FactorLower<'a, '_, '_> {
         where_clause: OptionalExpr<'a>,
         alias: OptionalTableAlias<'_>,
     ) {
-        let span = self.ctx.object_name_span(name);
-        let names = self.ctx.intern_object_name(name);
+        let span = self.lowerer.ctx.object_name_span(name);
+        let names = self.lowerer.ctx.intern_object_name(name);
         let node = self.alloc_ref(span, names, alias);
         if let OptionalExpr::Present(wc) = where_clause {
             self.push_expr(node, wc, Role::Condition);
@@ -391,13 +407,12 @@ impl<'a> FactorLower<'a, '_, '_> {
 /// # Errors
 /// Returns [`LowerError::UnexpectedVariant`] if internal variant routing is violated.
 pub(super) fn enter_table_factor<'a>(
-    ctx: &mut LowerCtx<'_>,
-    driver: &mut LowerDriver<'a>,
+    lo: &mut Lowerer<'a, '_, '_>,
     factor: &'a Tf,
     role: Role,
 ) -> Result<(), LowerError> {
-    let mut lo = FactorLower { ctx, driver, role };
-    let empty = lo.empty_span();
+    let mut factor_lo = FactorLower { lowerer: lo, role };
+    let empty = factor_lo.empty_span();
     let to_alias = |opt| match opt {
         Some(tbl_alias) => OptionalTableAlias::Present(tbl_alias),
         None => OptionalTableAlias::Absent,
@@ -413,32 +428,32 @@ pub(super) fn enter_table_factor<'a>(
             let fn_args = args.as_ref().map_or(OptionalFnArgs::Absent, |fa| {
                 OptionalFnArgs::Present(fa.args.as_slice())
             });
-            lo.enter_table(name, to_alias(alias.as_ref()), fn_args, with_hints);
+            factor_lo.enter_table(name, to_alias(alias.as_ref()), fn_args, with_hints);
         }
         Tf::Derived {
             subquery, alias, ..
-        } => lo.enter_derived(subquery, to_alias(alias.as_ref())),
+        } => factor_lo.enter_derived(subquery, to_alias(alias.as_ref())),
         Tf::NestedJoin {
             table_with_joins,
             alias,
-        } => lo.enter_nested_join(table_with_joins, to_alias(alias.as_ref())),
+        } => factor_lo.enter_nested_join(table_with_joins, to_alias(alias.as_ref())),
         Tf::TableFunction { expr, alias } => {
-            lo.enter_single_expr(empty, expr, to_alias(alias.as_ref()));
+            factor_lo.enter_single_expr(empty, expr, to_alias(alias.as_ref()));
         }
         Tf::Function {
             name, args, alias, ..
-        } => lo.enter_function(name, args, to_alias(alias.as_ref())),
+        } => factor_lo.enter_function(name, args, to_alias(alias.as_ref())),
         Tf::UNNEST {
             alias, array_exprs, ..
-        } => lo.enter_unnest(array_exprs, to_alias(alias.as_ref())),
+        } => factor_lo.enter_unnest(array_exprs, to_alias(alias.as_ref())),
         Tf::JsonTable {
             json_expr,
             json_path,
             alias,
             ..
         } => {
-            let span = lo.ctx.raw_span(json_path.span);
-            lo.enter_single_expr(span, json_expr, to_alias(alias.as_ref()));
+            let span = factor_lo.lowerer.ctx.raw_span(json_path.span);
+            factor_lo.enter_single_expr(span, json_expr, to_alias(alias.as_ref()));
         }
         Tf::OpenJsonTable {
             json_expr,
@@ -448,8 +463,8 @@ pub(super) fn enter_table_factor<'a>(
         } => {
             let span = json_path
                 .as_ref()
-                .map_or(empty, |path| lo.ctx.raw_span(path.span));
-            lo.enter_single_expr(span, json_expr, to_alias(alias.as_ref()));
+                .map_or(empty, |path| factor_lo.lowerer.ctx.raw_span(path.span));
+            factor_lo.enter_single_expr(span, json_expr, to_alias(alias.as_ref()));
         }
         Tf::Unpivot {
             table,
@@ -458,22 +473,22 @@ pub(super) fn enter_table_factor<'a>(
             columns,
             alias,
             ..
-        } => lo.enter_unpivot(table, value, name, columns, to_alias(alias.as_ref())),
+        } => factor_lo.enter_unpivot(table, value, name, columns, to_alias(alias.as_ref())),
         Tf::UnpivotExpr {
             expression,
             value_alias,
             attribute_alias,
         } => {
-            let mut span = lo.ctx.raw_span(value_alias.span);
+            let mut span = factor_lo.lowerer.ctx.raw_span(value_alias.span);
             if let Some(attr) = attribute_alias.as_ref() {
-                span = LowerCtx::union_spans(span, lo.ctx.raw_span(attr.span));
+                span = LowerCtx::union_spans(span, factor_lo.lowerer.ctx.raw_span(attr.span));
             }
-            lo.enter_single_expr(span, expression, OptionalTableAlias::Absent);
+            factor_lo.enter_single_expr(span, expression, OptionalTableAlias::Absent);
         }
         Tf::Pivot { .. }
         | Tf::MatchRecognize { .. }
         | Tf::XmlTable { .. }
-        | Tf::SemanticView { .. } => lo.enter_complex_factor(factor)?,
+        | Tf::SemanticView { .. } => factor_lo.enter_complex_factor(factor)?,
     }
     Ok(())
 }

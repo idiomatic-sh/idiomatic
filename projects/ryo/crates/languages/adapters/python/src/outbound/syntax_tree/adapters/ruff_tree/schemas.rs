@@ -403,7 +403,10 @@ pub(super) fn node_operator(node: AnyNodeRef<'_>, tokens: &[RuffToken]) -> NodeO
         return NodeOperator::Absent;
     };
     let idx = tokens.partition_point(|tok| tok.start().to_u32() < lo);
-    for tok in tokens.get(idx..).unwrap_or_default() {
+    let Some(tail) = tokens.get(idx..) else {
+        return NodeOperator::Absent;
+    };
+    for tok in tail {
         let t_start = tok.start().to_u32();
         let t_end = tok.end().to_u32();
         if t_start >= hi {
@@ -496,7 +499,11 @@ pub(super) const fn is_leaf(node: AnyNodeRef<'_>) -> Flag {
 
 /// Collect raw `#` comments from Ruff's pre-lexed token stream lazily on demand.
 pub(super) fn collect_comments(tokens: &[RuffToken], source: &str) -> Box<[RawComment]> {
-    let mut out = Vec::new();
+    let comment_count = tokens
+        .iter()
+        .filter(|tok| tok.kind() == TokenKind::Comment)
+        .count();
+    let mut out = Vec::with_capacity(comment_count);
     for tok in tokens {
         if tok.kind() != TokenKind::Comment {
             continue;

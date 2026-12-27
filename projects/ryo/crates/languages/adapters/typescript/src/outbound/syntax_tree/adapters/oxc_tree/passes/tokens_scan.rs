@@ -290,10 +290,11 @@ fn scan_ascii_ws_gap(rest: SourceText<'_>, cursor: BytePos) -> GapToken {
         }
     }
     if bytes.get(idx).is_some_and(|&byte| !byte.is_ascii()) {
-        let extra = rest
-            .0
-            .get(idx..)
-            .unwrap_or(EMPTY)
+        let tail = match rest.0.get(idx..) {
+            Some(slice) => slice,
+            None => EMPTY,
+        };
+        let extra = tail
             .find(|ch| is_gap_ws(GapChar(ch)) == Flag::Lowered)
             .unwrap_or(rest.0.len() - idx);
         idx += extra;
@@ -374,7 +375,7 @@ fn scan_numeric_gap(slice: ByteSlice<'_>, cursor: BytePos) -> GapToken {
 }
 
 /// Outcome of scanning a gap token before syntactic angle-bracket width resolution.
-enum GapProbe {
+pub(super) enum GapProbe {
     /// Fully resolved gap token.
     Token(GapToken),
     /// Leading `<` or `>` punctuator deferred to single-angle or multi-angle entry point.
@@ -382,12 +383,15 @@ enum GapProbe {
 }
 
 /// Scan the next non-angle lexical token or whitespace run inside `source[cursor..limit]`.
-fn probe_gap_token(source: SourceText<'_>, cursor: BytePos, limit: BytePos) -> GapProbe {
+pub(super) fn probe_gap_token(source: SourceText<'_>, cursor: BytePos, limit: BytePos) -> GapProbe {
     let lo = usize::try_from(cursor.0).unwrap_or(source.0.len());
     let hi = usize::try_from(limit.0)
         .unwrap_or(source.0.len())
         .min(source.0.len());
-    let rest = source.0.get(lo..hi).unwrap_or(EMPTY);
+    let rest = match source.0.get(lo..hi) {
+        Some(slice) => slice,
+        None => EMPTY,
+    };
     let bytes = rest.as_bytes();
     let Some(&b0) = bytes.first() else {
         return GapProbe::Token(GapToken {
@@ -426,7 +430,10 @@ fn probe_gap_token(source: SourceText<'_>, cursor: BytePos, limit: BytePos) -> G
                 || !byte.is_ascii()
         })
     {
-        let tail = rest.get(1..).unwrap_or(EMPTY);
+        let tail = match rest.get(1..) {
+            Some(slice) => slice,
+            None => EMPTY,
+        };
         let tail_len = scan_ident_len(tail);
         if tail_len > 0 {
             let end = cursor.0 + u32::try_from(1 + tail_len).unwrap_or(1);
@@ -439,7 +446,10 @@ fn probe_gap_token(source: SourceText<'_>, cursor: BytePos, limit: BytePos) -> G
     if b0.is_ascii_alphabetic() || matches!(b0, b'_' | b'$' | b'\\') || !b0.is_ascii() {
         let len = scan_ident_len(rest);
         if len > 0 {
-            let word = rest.get(..len).unwrap_or(EMPTY);
+            let word = match rest.get(..len) {
+                Some(slice) => slice,
+                None => EMPTY,
+            };
             let end = cursor.0 + u32::try_from(len).unwrap_or(0);
             return GapProbe::Token(GapToken {
                 span: Span::new(cursor.0, end),
@@ -497,7 +507,10 @@ pub(super) fn next_gap_token_multi_angle(
             let hi = usize::try_from(limit.0)
                 .unwrap_or(source.0.len())
                 .min(source.0.len());
-            let rest = source.0.get(lo..hi).unwrap_or(EMPTY);
+            let rest = match source.0.get(lo..hi) {
+                Some(slice) => slice,
+                None => EMPTY,
+            };
             let width = multi_angle_width(ByteSlice::from(rest.as_bytes())).0;
             let end = cursor.0 + u32::try_from(width).unwrap_or(1);
             GapToken {

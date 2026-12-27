@@ -13,29 +13,28 @@ use instrumentation::{CountAmount, CountName, Instruments, MeasurementCount, Poi
 use ryo_table::table::types::Count;
 /// Per-provider retained state and dependencies.
 #[derive(Clone, Debug)]
-pub(super) struct KeyClassesService<I, K, X = (), C = (), B = ()> {
+pub(super) struct KeyClassesService<I, K> {
     /// Selected recorder.
     instruments: I,
     /// Key policy.
     keys: K,
-    /// Retained key arena while bound.
-    index: X,
-    /// Output slots while bound.
-    classes: C,
-    /// Builds a key from descendants.
-    build: B,
 }
 impl<I: Instruments, K: KeysServicePort> KeyClassesService<I, K> {
     /// Bind worker policies.
     pub(super) fn new(instruments: I, keys: K) -> Self {
-        Self {
-            instruments,
-            keys,
-            index: (),
-            classes: (),
-            build: (),
-        }
+        Self { instruments, keys }
     }
+}
+/// File-scoped classification session borrowing worker policies and caller-retained buffers.
+pub(super) struct KeyClassesSession<'a, S, Word, B> {
+    /// Owning service holding instruments and key policy.
+    owner: &'a S,
+    /// Retained key arena while bound.
+    index: &'a mut RetainedKeyIndex<Position, Word>,
+    /// Output slots while bound.
+    classes: &'a mut StructuralKeySlots,
+    /// Builds a key from descendants.
+    build: B,
 }
 impl<I: Instruments, K: KeysServicePort> KeyClassesServicePort for KeyClassesService<I, K> {
     type Recorder = I;
@@ -47,13 +46,7 @@ impl<I: Instruments, K: KeysServicePort> KeyClassesServicePort for KeyClassesSer
         &self.keys
     }
     type Session<'a, Word, Builder>
-        = KeyClassesService<
-        &'a I,
-        &'a K,
-        &'a mut RetainedKeyIndex<Position, Word>,
-        &'a mut StructuralKeySlots,
-        Builder,
-    >
+        = KeyClassesSession<'a, Self, Word, Builder>
     where
         Self: 'a,
         Word: Clone + Eq + Hash + 'a,
@@ -66,14 +59,7 @@ impl<'a, S: KeyClassesServicePort, Word, B>
         &'a mut RetainedKeyIndex<Position, Word>,
         &'a mut StructuralKeySlots,
         B,
-    )>
-    for KeyClassesService<
-        &'a S::Recorder,
-        &'a S::Keys,
-        &'a mut RetainedKeyIndex<Position, Word>,
-        &'a mut StructuralKeySlots,
-        B,
-    >
+    )> for KeyClassesSession<'a, S, Word, B>
 {
     fn from(
         (owner, index, classes, build): (
@@ -84,16 +70,14 @@ impl<'a, S: KeyClassesServicePort, Word, B>
         ),
     ) -> Self {
         Self {
-            instruments: owner.instruments(),
-            keys: owner.keys(),
+            owner,
             index,
             classes,
             build,
         }
     }
 }
-impl<I, K, Word, B> ClassifyServicePort
-    for KeyClassesService<&I, &K, &mut RetainedKeyIndex<Position, Word>, &mut StructuralKeySlots, B>
+impl<I, K, Word, B> ClassifyServicePort for KeyClassesSession<'_, KeyClassesService<I, K>, Word, B>
 where
     I: Instruments,
     K: KeysServicePort,
@@ -102,9 +86,10 @@ where
 {
     fn classify(&mut self, count: Count) -> KeyBatch {
         let start = self
+            .owner
             .instruments
             .enter(PointName::from(LanguagePoint::KeyClasses));
-        self.keys.clear_keys(self.index);
+        self.owner.keys.clear_keys(self.index);
         self.classes.0.clear();
         self.classes.0.shrink_to(1024_usize);
         let assigned = (|| {
@@ -134,7 +119,7 @@ where
                         let Some(slot) = classes.0.get_mut(raw) else {
                             return KeyBatch::Partial;
                         };
-                        *slot = match self.keys.intern_key(index, at) {
+                        *slot = match self.owner.keys.intern_key(index, at) {
                             InternedKey::Representative(rep) => StructuralKeySlot::Class(rep),
                             InternedKey::Refused => return KeyBatch::Partial,
                         }
@@ -152,7 +137,7 @@ where
             self.index.state = KeyState::Partial;
             KeyBatch::Partial
         };
-        self.instruments.leave(
+        self.owner.instruments.leave(
             start,
             &[MeasurementCount {
                 name: CountName::from(LanguageCount::Elements),

@@ -187,13 +187,17 @@ const fn expression_category(node: Node) -> Category {
             | Node::YieldExpr
     ) {
         Category::Expression
+    } else if !matches!(pattern_category(node), Category::Other) {
+        Category::Pattern
+    } else if !matches!(type_category(node), Category::Other) {
+        Category::Type
     } else {
-        pattern_or_declaration(node)
+        declaration_category(node)
     }
 }
 
 /// Classifies `node` if it is a pattern syntax kind.
-const fn pattern_or_declaration(node: Node) -> Category {
+const fn pattern_category(node: Node) -> Category {
     if matches!(
         node,
         Node::BoxPat
@@ -216,12 +220,12 @@ const fn pattern_or_declaration(node: Node) -> Category {
     ) {
         Category::Pattern
     } else {
-        type_or_declaration(node)
+        Category::Other
     }
 }
 
 /// Classifies `node` if it is a type syntax kind.
-const fn type_or_declaration(node: Node) -> Category {
+const fn type_category(node: Node) -> Category {
     if matches!(
         node,
         Node::ArrayType
@@ -241,7 +245,7 @@ const fn type_or_declaration(node: Node) -> Category {
     ) {
         Category::Type
     } else {
-        declaration_category(node)
+        Category::Other
     }
 }
 

@@ -5,15 +5,14 @@ use super::super::super::constants::{
     WORD_SHIFT,
 };
 use super::super::super::types::{
-    ByteBox, ByteSliceRef, CiAsciiWords, CompilerByte, CompilerStr, NeedleInterner, RarityScore,
-    RegexScreenSpec, WordSlice,
+    ByteBox, ByteSliceRef, CiAsciiWords, CompilerByte, CompilerStr, RarityScore, RegexScreenSpec,
+    WordSlice,
 };
 use super::super::{classify, regex_opt, screening_policy};
-use super::{is_high_value_screen_word, is_rare_decoded_byte, push_screen_group, screen_words};
+use super::{LiteralScreenSink, ShapeScreenSink, is_rare_decoded_byte};
 use crate::direct_match::concepts::vm_ir::schema::{
     CompiledFactConst, CompiledFactTest, CompiledNeedle, CompiledRegex, RequiredNeedle,
 };
-use crate::direct_match::schema::internal::ScreenId;
 use rustc_hash::FxHashSet;
 use ryo_language::Flag;
 use ryo_plan::pattern_plan::types::Comparison;
@@ -40,36 +39,10 @@ fn ok_target(bytes: ByteSliceRef<'_>) -> Flag {
     }
 }
 
-/// Interns a case-insensitive ASCII-plus-escape screen spec for static name checks.
-fn intern_ci_static_name(
-    words: Vec<ByteBox>,
-    regexes: &mut Vec<RegexScreenSpec>,
-    regex_ids: &mut Vec<ScreenId>,
-) {
-    let spec = RegexScreenSpec::CiAsciiEscape(words.into_boxed_slice());
-    let id = regexes
-        .iter()
-        .position(|existing| *existing == spec)
-        .map_or_else(
-            || {
-                regexes.push(spec);
-                ScreenId(regexes.len() - 1)
-            },
-            ScreenId,
-        );
-    if !regex_ids.contains(&id) {
-        regex_ids.push(id);
-    }
-}
-
 /// Extracts literal screen groups from a `BindingTarget` fact test.
 ///
 /// Callers MUST invoke this ONLY when `static_name_raw_bytes == RawNameNormalization::VerbatimOrBackslashEscaped`.
-pub(super) fn screen_binding_target_fact(
-    ft: &CompiledFactTest,
-    needles: &mut NeedleInterner,
-    groups: &mut Vec<Box<[ScreenId]>>,
-) {
+pub(super) fn screen_binding_target_fact(ft: &CompiledFactTest, sink: &mut LiteralScreenSink<'_>) {
     match (ft.operator, &ft.expected) {
         (Comparison::Equal, CompiledFactConst::Bytes(bytes))
             if ok_target(ByteSliceRef(bytes)) == Flag::Raised =>
@@ -79,7 +52,7 @@ pub(super) fn screen_binding_target_fact(
                 BACKSLASH_BYTES.into(),
                 NON_ASCII_MARKER.into(),
             ];
-            push_screen_group(WordSlice(&words), needles, groups);
+            sink.push_group(WordSlice(&words));
         }
         (Comparison::In, CompiledFactConst::ByteSet(byte_set))
             if !byte_set.is_empty()
@@ -91,20 +64,9 @@ pub(super) fn screen_binding_target_fact(
             let mut words: Vec<Box<[u8]>> = byte_set.to_vec();
             words.push(BACKSLASH_BYTES.into());
             words.push(NON_ASCII_MARKER.into());
-            push_screen_group(WordSlice(&words), needles, groups);
+            sink.push_group(WordSlice(&words));
         }
         _ => {}
-    }
-}
-
-/// Returns [`Flag::Raised`] if `byte` may not appear verbatim in raw source under
-/// `VerbatimOrBackslashEscaped` (YAML `'' -> '` escapes, folded block whitespace, or
-/// TOML/Python whitespace/quotes around `.` in dotted names).
-const fn is_non_verbatim_static_byte(byte: u8) -> Flag {
-    if matches!(byte, b'\'' | b'"' | b'.' | b' ' | b'\t' | b'\r' | b'\n') {
-        Flag::Raised
-    } else {
-        Flag::Lowered
     }
 }
 
@@ -124,46 +86,61 @@ enum SafeStaticSegmentSet {
     Words(Vec<ByteBox>),
 }
 
-/// Returns whether `bytes` is a safe, selective `StaticName` segment free of non-verbatim bytes.
-fn static_ident_like(bytes: &[u8]) -> Flag {
-    let ok = (bytes.len() >= 5
-        || (bytes.len() >= 4
-            && bytes
-                .iter()
-                .any(|byte| byte.is_ascii_uppercase() || matches!(byte, b'_' | b'$' | b'-'))))
-        && bytes
-            .first()
-            .is_some_and(|byte| byte.is_ascii_alphabetic() || matches!(byte, b'_' | b'$'))
-        && bytes
-            .iter()
-            .all(|&byte| is_non_verbatim_static_byte(byte) == Flag::Lowered)
-        && is_high_value_screen_word(ByteSliceRef(bytes)) == Flag::Raised;
-    if ok { Flag::Raised } else { Flag::Lowered }
-}
-
-/// Splits `bytes` on `[.'" \t\r\n]` and selects the highest-value safe `StaticName` segment.
+/// Single-pass scan splitting `bytes` on `[.'" \t\r\n]` and picking the highest-value safe segment.
 fn safe_static_name_segment(bytes: &[u8]) -> StaticScreenSegment<'_> {
-    let max_rarity = |seg: &[u8]| {
-        seg.iter()
-            .copied()
-            .map(|byte| classify::byte_rarity(CompilerByte(byte)))
-            .max()
-            .unwrap_or(RarityScore(0))
-    };
     let mut best = StaticScreenSegment::Skip;
-    for seg in bytes.split(|&byte| is_non_verbatim_static_byte(byte) == Flag::Raised) {
-        if static_ident_like(seg) != Flag::Raised {
-            continue;
-        }
-        best = match best {
-            StaticScreenSegment::Skip => StaticScreenSegment::Word(seg),
-            StaticScreenSegment::Word(prev)
-                if (seg.len(), max_rarity(seg)) > (prev.len(), max_rarity(prev)) =>
-            {
-                StaticScreenSegment::Word(seg)
-            }
-            StaticScreenSegment::Word(prev) => StaticScreenSegment::Word(prev),
+    let mut best_score = (0_usize, RarityScore(0));
+    let mut seg_start = 0_usize;
+    let mut first_ok = false;
+    let mut ok_chars = true;
+    let mut has_ident_hint = false;
+    let mut seg_rarity = RarityScore(0);
+    for idx in 0..=bytes.len() {
+        let sep = match bytes.get(idx) {
+            Some(&byte) => matches!(byte, b'\'' | b'"' | b'.' | b' ' | b'\t' | b'\r' | b'\n'),
+            None => true,
         };
+        if sep {
+            let seg_len = idx - seg_start;
+            let len_ok = seg_len >= 5 || (seg_len >= 4 && has_ident_hint);
+            if first_ok && ok_chars && len_ok {
+                let score = (seg_len, seg_rarity);
+                let replace = match best {
+                    StaticScreenSegment::Skip => true,
+                    StaticScreenSegment::Word(_) => score > best_score,
+                };
+                if replace && let Some(seg) = bytes.get(seg_start..idx) {
+                    best = StaticScreenSegment::Word(seg);
+                    best_score = score;
+                }
+            }
+            seg_start = idx + 1;
+            first_ok = false;
+            ok_chars = true;
+            has_ident_hint = false;
+            seg_rarity = RarityScore(0);
+        } else if let Some(&byte) = bytes.get(idx) {
+            if idx == seg_start {
+                first_ok = byte.is_ascii_alphabetic() || matches!(byte, b'_' | b'$');
+            }
+            if byte.is_ascii_uppercase() || matches!(byte, b'_' | b'$' | b'-') {
+                has_ident_hint = true;
+            }
+            if !byte.is_ascii_alphanumeric()
+                && !matches!(
+                    byte,
+                    b'_' | b'$' | b'<' | b'/' | b'\\' | b':' | b'-' | b'(' | b')' | b'@'
+                )
+            {
+                ok_chars = false;
+            }
+            let rarity = classify::byte_rarity(CompilerByte(byte));
+            if rarity > seg_rarity {
+                seg_rarity = rarity;
+            }
+        } else {
+            // Unreachable: `sep` is true whenever `idx == bytes.len()`.
+        }
     }
     best
 }
@@ -190,63 +167,68 @@ fn collect_safe_static_segments(byte_set: &[Box<[u8]>]) -> SafeStaticSegmentSet 
     }
 }
 
-/// Emits either a CI-escape regex screen or an exact-plus-escape literal group for safe segments.
-fn emit_static_name_segments(
-    words: Vec<ByteBox>,
-    needles: &mut NeedleInterner,
-    groups: &mut Vec<Box<[ScreenId]>>,
-    regexes: &mut Vec<RegexScreenSpec>,
-    regex_ids: &mut Vec<ScreenId>,
-) {
-    let has_ascii_alpha = words
-        .iter()
-        .flat_map(|word| word.0.iter())
-        .any(u8::is_ascii_alphabetic);
-    if has_ascii_alpha {
-        intern_ci_static_name(words, regexes, regex_ids);
-    } else {
-        let mut raw_words: Vec<Box<[u8]>> = words.into_iter().map(|word| word.0).collect();
-        raw_words.push(BACKSLASH_BYTES.into());
-        raw_words.push(NON_ASCII_MARKER.into());
-        push_screen_group(WordSlice(&raw_words), needles, groups);
+/// Returns the maximum byte rarity score across `bytes`.
+pub(super) fn max_byte_rarity(bytes: &[u8]) -> RarityScore {
+    let mut best = RarityScore(0);
+    for &byte in bytes {
+        let rarity = classify::byte_rarity(CompilerByte(byte));
+        if rarity > best {
+            best = rarity;
+        }
+    }
+    best
+}
+
+/// Stateful helper emitting static-name screen segments into a `ShapeScreenSink`.
+struct StaticNameEmitter<'a, 'b> {
+    /// Target literal-and-regex screen sink.
+    sink: &'a mut ShapeScreenSink<'b>,
+}
+
+impl StaticNameEmitter<'_, '_> {
+    /// Emits either a CI-escape regex screen or an exact-plus-escape literal group for safe segments.
+    fn emit(&mut self, words: Vec<ByteBox>) {
+        let has_ascii_alpha = words
+            .iter()
+            .flat_map(|word| word.0.iter())
+            .any(u8::is_ascii_alphabetic);
+        if has_ascii_alpha {
+            self.sink
+                .intern_regex_spec(RegexScreenSpec::CiAsciiEscape(words.into_boxed_slice()));
+        } else {
+            let mut raw_words: Vec<Box<[u8]>> = words.into_iter().map(|word| word.0).collect();
+            raw_words.push(BACKSLASH_BYTES.into());
+            raw_words.push(NON_ASCII_MARKER.into());
+            self.sink.literals().push_group(WordSlice(&raw_words));
+        }
     }
 }
 
 /// Extracts literal or case-insensitive screen entries from a `StaticName` fact test.
 ///
 /// Callers MUST invoke this ONLY when `static_name_raw_bytes == RawNameNormalization::VerbatimOrBackslashEscaped`.
-pub(super) fn screen_static_name_fact(
-    ft: &CompiledFactTest,
-    needles: &mut NeedleInterner,
-    groups: &mut Vec<Box<[ScreenId]>>,
-    regexes: &mut Vec<RegexScreenSpec>,
-    regex_ids: &mut Vec<ScreenId>,
-) {
+pub(super) fn screen_static_name_fact(ft: &CompiledFactTest, sink: &mut ShapeScreenSink<'_>) {
     match (ft.operator, &ft.expected) {
         (Comparison::Equal, CompiledFactConst::Bytes(bytes)) => {
             if let StaticScreenSegment::Word(seg) = safe_static_name_segment(bytes) {
-                emit_static_name_segments(
-                    vec![ByteBox(seg.into())],
-                    needles,
-                    groups,
-                    regexes,
-                    regex_ids,
-                );
+                StaticNameEmitter { sink }.emit(vec![ByteBox(seg.into())]);
             }
         }
         (Comparison::Equal, CompiledFactConst::BytesCi(bytes)) => {
             if let StaticScreenSegment::Word(seg) = safe_static_name_segment(bytes) {
-                intern_ci_static_name(vec![ByteBox(seg.into())], regexes, regex_ids);
+                sink.intern_regex_spec(RegexScreenSpec::CiAsciiEscape(Box::new([ByteBox(
+                    seg.into(),
+                )])));
             }
         }
         (Comparison::In, CompiledFactConst::ByteSet(byte_set)) => {
             if let SafeStaticSegmentSet::Words(words) = collect_safe_static_segments(byte_set) {
-                emit_static_name_segments(words, needles, groups, regexes, regex_ids);
+                StaticNameEmitter { sink }.emit(words);
             }
         }
         (Comparison::In, CompiledFactConst::ByteSetCi(byte_set)) => {
             if let SafeStaticSegmentSet::Words(words) = collect_safe_static_segments(byte_set) {
-                intern_ci_static_name(words, regexes, regex_ids);
+                sink.intern_regex_spec(RegexScreenSpec::CiAsciiEscape(words.into_boxed_slice()));
             }
         }
         (Comparison::Matches, CompiledFactConst::Regex(re)) => match &**re {
@@ -256,7 +238,7 @@ pub(super) fn screen_static_name_fact(
                     && affix.iter().all(|&byte| {
                         byte.is_ascii()
                             && !byte.is_ascii_alphabetic()
-                            && is_non_verbatim_static_byte(byte) == Flag::Lowered
+                            && !matches!(byte, b'\'' | b'"' | b'.' | b' ' | b'\t' | b'\r' | b'\n')
                     })
                     && affix.iter().any(|byte| matches!(byte, b'_' | b'$' | b'-'))
                 {
@@ -265,9 +247,11 @@ pub(super) fn screen_static_name_fact(
                         BACKSLASH_BYTES.into(),
                         NON_ASCII_MARKER.into(),
                     ];
-                    push_screen_group(WordSlice(&words), needles, groups);
+                    sink.literals().push_group(WordSlice(&words));
                 } else if let StaticScreenSegment::Word(seg) = safe_static_name_segment(affix) {
-                    intern_ci_static_name(vec![ByteBox(seg.into())], regexes, regex_ids);
+                    sink.intern_regex_spec(RegexScreenSpec::CiAsciiEscape(Box::new([ByteBox(
+                        seg.into(),
+                    )])));
                 } else {
                     // Affix is not selective enough or contains only non-verbatim bytes.
                 }
@@ -280,7 +264,9 @@ pub(super) fn screen_static_name_fact(
                 {
                     let raw: Vec<Box<[u8]>> = words.into_iter().map(|word| word.0).collect();
                     if let SafeStaticSegmentSet::Words(safe) = collect_safe_static_segments(&raw) {
-                        intern_ci_static_name(safe, regexes, regex_ids);
+                        sink.intern_regex_spec(RegexScreenSpec::CiAsciiEscape(
+                            safe.into_boxed_slice(),
+                        ));
                     }
                 }
             }
@@ -296,77 +282,105 @@ pub(super) fn screen_static_name_fact(
 
 /// Picks the rarest sound single punctuation byte from a `StringDecoded` literal, or `0`.
 fn pick_rare_decoded_byte(bytes: &[u8]) -> CompilerByte {
-    bytes
-        .iter()
-        .copied()
-        .filter(|&byte| is_rare_decoded_byte(byte) == Flag::Raised)
-        .max_by_key(|&byte| classify::byte_rarity(CompilerByte(byte)))
-        .map_or(CompilerByte(0), CompilerByte)
-}
-
-/// Pushes a single-byte rare punctuation screen group alongside `\` and `&` escape sentinels.
-fn push_decoded_screen_bytes(
-    bytes: &[u8],
-    needles: &mut NeedleInterner,
-    groups: &mut Vec<Box<[ScreenId]>>,
-) {
-    if bytes.is_empty() || bytes.len() > 4 {
-        return;
-    }
-    let mut words: Vec<Box<[u8]>> = Vec::with_capacity(bytes.len() + 2);
+    let mut best = 0_u8;
+    let mut best_rarity = RarityScore(0);
     for &byte in bytes {
-        words.push(Box::new([byte]));
+        if is_rare_decoded_byte(byte) == Flag::Raised {
+            let rarity = classify::byte_rarity(CompilerByte(byte));
+            if best == 0 || rarity > best_rarity {
+                best = byte;
+                best_rarity = rarity;
+            }
+        }
     }
-    words.push(BACKSLASH_BYTES.into());
-    words.push(AMPERSAND_BYTES.into());
-    push_screen_group(WordSlice(&words), needles, groups);
+    CompilerByte(best)
 }
 
-/// Records an ASCII byte in `out` if not yet present in `seen_mask`.
-#[inline]
-fn record_unique_ascii_byte(byte: u8, seen_mask: &mut [u64; 2], out: &mut Vec<u8>) {
-    let word_idx = usize::from(byte >> WORD_SHIFT);
-    let bit = 1_u64 << (byte & WORD_MASK);
-    if let Some(word) = seen_mask.get_mut(word_idx)
-        && (*word & bit) == 0
-    {
-        *word |= bit;
-        out.push(byte);
-    }
+/// Reusable accumulator deduplicating rare punctuation bytes for `StringDecoded` screening.
+struct RareDecodedCollector {
+    /// 128-bit ASCII deduplication bitmask.
+    seen_mask: [u64; 2],
+    /// Collected deduplicated rare punctuation bytes.
+    rares: Vec<u8>,
 }
 
-/// Collects a deduplicated slice of rare decoded bytes across `slices`, returning `Flag::Lowered` on any miss.
-fn collect_rare_decoded_set(slices: &[Box<[u8]>], out: &mut Vec<u8>) -> Flag {
-    if slices.is_empty() || slices.len() > 4 {
-        return Flag::Lowered;
+impl RareDecodedCollector {
+    /// Creates an empty collector sized for up to 4 decoded byte alternatives.
+    fn new() -> Self {
+        Self {
+            seen_mask: [0_u64; 2],
+            rares: Vec::with_capacity(4),
+        }
     }
-    let mut seen_mask = [0_u64; 2];
-    for bytes in slices {
-        let rare = pick_rare_decoded_byte(bytes);
-        if rare.0 == 0 {
+
+    /// Resets the deduplication mask and byte buffer for the next disjunction.
+    fn reset(&mut self) {
+        const RETAIN_CAP: usize = 16;
+        self.seen_mask = [0_u64; 2];
+        self.rares.clear();
+        if self.rares.capacity() > RETAIN_CAP {
+            self.rares.shrink_to(RETAIN_CAP);
+        }
+    }
+
+    /// Records an ASCII byte if not yet present in `self.seen_mask`.
+    fn record_unique(&mut self, byte: u8) {
+        let word_idx = usize::from(byte >> WORD_SHIFT);
+        let bit = 1_u64 << (byte & WORD_MASK);
+        if let Some(word) = self.seen_mask.get_mut(word_idx)
+            && (*word & bit) == 0
+        {
+            *word |= bit;
+            self.rares.push(byte);
+        }
+    }
+
+    /// Collects deduplicated rare decoded bytes across `slices`, returning `Flag::Lowered` on any miss.
+    fn collect_set(&mut self, slices: &[Box<[u8]>]) -> Flag {
+        if slices.is_empty() || slices.len() > 4 {
             return Flag::Lowered;
         }
-        record_unique_ascii_byte(rare.0, &mut seen_mask, out);
-    }
-    Flag::Raised
-}
-
-/// Extracts deduplicated rare decoded bytes from one HIR needle disjunction into `rares`.
-fn collect_rare_decoded_alts(alts: &[CompiledNeedle], rares: &mut Vec<u8>) -> Flag {
-    rares.clear();
-    let mut seen_mask = [0_u64; 2];
-    for alt in alts {
-        let rare = match alt {
-            CompiledNeedle::Byte(byte) => pick_rare_decoded_byte(&[*byte]),
-            CompiledNeedle::Finder(bytes, _) => pick_rare_decoded_byte(bytes),
-            CompiledNeedle::Empty | CompiledNeedle::NonAscii => CompilerByte(0),
-        };
-        if rare.0 == 0 {
-            return Flag::Lowered;
+        self.reset();
+        for bytes in slices {
+            let rare = pick_rare_decoded_byte(bytes);
+            if rare.0 == 0 {
+                return Flag::Lowered;
+            }
+            self.record_unique(rare.0);
         }
-        record_unique_ascii_byte(rare.0, &mut seen_mask, rares);
+        Flag::Raised
     }
-    Flag::Raised
+
+    /// Collects deduplicated rare decoded bytes from one HIR needle disjunction.
+    fn collect_alts(&mut self, alts: &[CompiledNeedle]) -> Flag {
+        self.reset();
+        for alt in alts {
+            let rare = match alt {
+                CompiledNeedle::Byte(byte) => pick_rare_decoded_byte(&[*byte]),
+                CompiledNeedle::Finder(bytes, _) => pick_rare_decoded_byte(bytes),
+                CompiledNeedle::Empty | CompiledNeedle::NonAscii => CompilerByte(0),
+            };
+            if rare.0 == 0 {
+                return Flag::Lowered;
+            }
+            self.record_unique(rare.0);
+        }
+        Flag::Raised
+    }
+
+    /// Pushes the collected rare bytes alongside `\` and `&` escape sentinels into `sink`.
+    fn push_into(&self, sink: &mut LiteralScreenSink<'_>) {
+        if self.rares.is_empty() || self.rares.len() > 4 {
+            return;
+        }
+        let mut words: Vec<Box<[u8]>> = Vec::with_capacity(self.rares.len() + 2);
+        for &byte in &self.rares {
+            words.push(Box::new([byte]));
+        }
+        words.push(BACKSLASH_BYTES.into());
+        words.push(AMPERSAND_BYTES.into());
+        sink.push_group(WordSlice(&words));
+    }
 }
 
 /// Extracts sound single-rare-byte file-level screen groups from a `StringDecoded` fact test.
@@ -374,54 +388,49 @@ fn collect_rare_decoded_alts(alts: &[CompiledNeedle], rares: &mut Vec<u8>) -> Fl
 /// Callers MUST invoke this ONLY when `string_decoded_source == StringDecodedSource::LocalSpan`.
 /// Single non-alphanumeric ASCII punctuation bytes paired with `\\` and `&` remain sound even
 /// under adjacent string concatenation, backslash escapes, and HTML/Markdown character references.
-pub(super) fn screen_string_decoded_fact(
-    ft: &CompiledFactTest,
-    needles: &mut NeedleInterner,
-    groups: &mut Vec<Box<[ScreenId]>>,
-) {
+pub(super) fn screen_string_decoded_fact(ft: &CompiledFactTest, sink: &mut LiteralScreenSink<'_>) {
+    let mut collector = RareDecodedCollector::new();
     match (ft.operator, &ft.expected) {
         (Comparison::Equal, CompiledFactConst::Bytes(bytes)) => {
             let rare = pick_rare_decoded_byte(bytes);
             if rare.0 != 0 {
-                push_decoded_screen_bytes(&[rare.0], needles, groups);
+                collector.record_unique(rare.0);
+                collector.push_into(sink);
             }
         }
         (Comparison::In, CompiledFactConst::ByteSet(byte_set)) => {
-            let mut rares = Vec::with_capacity(byte_set.len());
-            if collect_rare_decoded_set(byte_set, &mut rares) == Flag::Raised {
-                push_decoded_screen_bytes(&rares, needles, groups);
+            if collector.collect_set(byte_set) == Flag::Raised {
+                collector.push_into(sink);
             }
         }
         (Comparison::Matches, CompiledFactConst::Regex(re)) => match &**re {
             CompiledRegex::StartsWith(prefix) | CompiledRegex::EndsWith(prefix) => {
                 let rare = pick_rare_decoded_byte(prefix);
                 if rare.0 != 0 {
-                    push_decoded_screen_bytes(&[rare.0], needles, groups);
+                    collector.record_unique(rare.0);
+                    collector.push_into(sink);
                 }
             }
             CompiledRegex::ExactOneOf(alts) => {
-                let mut rares = Vec::with_capacity(alts.len());
-                if collect_rare_decoded_set(alts, &mut rares) == Flag::Raised {
-                    push_decoded_screen_bytes(&rares, needles, groups);
+                if collector.collect_set(alts) == Flag::Raised {
+                    collector.push_into(sink);
                 }
             }
             CompiledRegex::AnyAsciiOrWords(data) if data.mask == [0, 0] => {
-                let mut rares = Vec::with_capacity(data.words.len());
-                if collect_rare_decoded_set(&data.words, &mut rares) == Flag::Raised {
-                    push_decoded_screen_bytes(&rares, needles, groups);
+                if collector.collect_set(&data.words) == Flag::Raised {
+                    collector.push_into(sink);
                 }
             }
             CompiledRegex::Full(data) => {
                 if let Ok(hir) = regex_syntax::parse(data.regex.as_str()) {
                     let mut tmp = Vec::new();
                     regex_opt::extract_hir_needles(&hir, &mut tmp);
-                    let mut rares = Vec::new();
                     for RequiredNeedle::AnyOf(alts) in &tmp {
                         if alts.is_empty() || alts.len() > 4 {
                             continue;
                         }
-                        if collect_rare_decoded_alts(alts, &mut rares) == Flag::Raised {
-                            push_decoded_screen_bytes(&rares, needles, groups);
+                        if collector.collect_alts(alts) == Flag::Raised {
+                            collector.push_into(sink);
                         }
                     }
                 }
@@ -436,40 +445,30 @@ pub(super) fn screen_string_decoded_fact(
 }
 
 /// Extracts raw-source literal and case-insensitive screen entries from pushed `Text` regexes.
-pub(super) fn screen_shape_matches(
-    matches: &[CompiledRegex],
-    needles: &mut NeedleInterner,
-    groups: &mut Vec<Box<[ScreenId]>>,
-    regexes: &mut Vec<RegexScreenSpec>,
-    regex_ids: &mut Vec<ScreenId>,
-) {
+pub(super) fn screen_shape_matches(matches: &[CompiledRegex], sink: &mut ShapeScreenSink<'_>) {
     for re in matches {
         match re {
             CompiledRegex::StartsWith(affix) | CompiledRegex::EndsWith(affix) => {
-                screen_words(WordSlice(slice::from_ref(affix)), needles, groups);
+                sink.literals()
+                    .screen_words(WordSlice(slice::from_ref(affix)));
             }
             CompiledRegex::ExactOneOf(alts) => {
-                screen_words(WordSlice(alts), needles, groups);
+                sink.literals().screen_words(WordSlice(alts));
             }
             CompiledRegex::StartsWithOneOf(data) => {
-                screen_words(WordSlice(&data.prefixes), needles, groups);
+                sink.literals().screen_words(WordSlice(&data.prefixes));
             }
             CompiledRegex::PrefixAsciiClass(data) if !data.prefix.is_empty() => {
-                screen_words(WordSlice(slice::from_ref(&data.prefix)), needles, groups);
+                sink.literals()
+                    .screen_words(WordSlice(slice::from_ref(&data.prefix)));
             }
             CompiledRegex::AnyAsciiOrWords(data)
                 if data.mask == [0, 0] && !data.words.is_empty() =>
             {
-                screen_words(WordSlice(&data.words), needles, groups);
+                sink.literals().screen_words(WordSlice(&data.words));
             }
             CompiledRegex::Full(data) => {
-                screening_policy::screen_pos_regex_with_ci(
-                    CompilerStr(data.regex.as_str()),
-                    needles,
-                    groups,
-                    regexes,
-                    regex_ids,
-                );
+                screening_policy::screen_pos_regex_with_ci(CompilerStr(data.regex.as_str()), sink);
             }
             CompiledRegex::SingleByteClass(_)
             | CompiledRegex::PrefixAsciiClass(_)

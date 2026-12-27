@@ -1,18 +1,74 @@
 //! Pure grammar-table builders, operator extraction, UTF-8 decoding, and comment scanning.
 
-use super::types::{ExGrammarTables, ExNode, ExRootNodeId, ExSourceText};
+use super::constants::{COMMENTS_RETAIN_CAP, DIAGNOSTICS_RETAIN_CAP, PARSER_RETAIN_BYTES};
+use super::types::{
+    ExGrammarTables, ExNode, ExRootNodeId, ExSourceText, ExTreeStorage, ParserSlot,
+};
 use crate::domain::labels::types::Field;
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::types::{self as syntax_types, Kind};
 use crate::domain::tokens::types::Token;
 use rustc_hash::FxHashMap;
 use ryo_language::author::types::ByteSlice;
+use ryo_language::connection::errors::WalkError;
 use ryo_language::walk::concepts::syntax_stream::schema::RawComment;
 use ryo_language::walk::concepts::syntax_tree::schema::{NodeOperator, OperatorTag, SiblingEdges};
 use ryo_language::{ByteSpan, FieldCode, Flag, KindBits, Offset};
 use std::borrow::Cow;
 use strum::IntoEnumIterator as _;
-use tree_sitter::{Language, Node as TsNode, Tree, TreeCursor};
+use tree_sitter::{Language, Node as TsNode, Parser, Tree, TreeCursor};
+
+/// Construct empty worker-local parser and scratch storage.
+pub(super) const fn new_storage() -> ExTreeStorage {
+    ExTreeStorage {
+        parser: ParserSlot::Uninitialized,
+        comments: Vec::new(),
+        diagnostics: Vec::new(),
+    }
+}
+
+/// Obtain or lazily initialize the reusable `tree-sitter-elixir` parser inside worker storage.
+pub(super) fn ensure_parser<'s>(
+    storage: &'s mut ExTreeStorage,
+    language: &Language,
+) -> Result<&'s mut Parser, WalkError> {
+    if matches!(storage.parser, ParserSlot::Uninitialized) {
+        let mut parser = Parser::new();
+        if parser.set_language(language).is_err() {
+            return Err(WalkError::Library);
+        }
+        storage.parser = ParserSlot::Ready(parser);
+    }
+    match &mut storage.parser {
+        ParserSlot::Ready(parser) => Ok(parser),
+        ParserSlot::Uninitialized => Err(WalkError::Library),
+    }
+}
+
+/// Reset parser and bounded scratch buffers between files so worker memory stays capped.
+pub(super) fn reset_storage(storage: &mut ExTreeStorage, source_bytes: usize) {
+    if source_bytes > PARSER_RETAIN_BYTES {
+        storage.parser = ParserSlot::Uninitialized;
+    } else if let ParserSlot::Ready(parser) = &mut storage.parser {
+        parser.reset();
+    } else {
+        // Parser was not initialized.
+    }
+    storage.comments.clear();
+    if storage.comments.capacity() > COMMENTS_RETAIN_CAP {
+        storage.comments.shrink_to(COMMENTS_RETAIN_CAP);
+    }
+    storage.diagnostics.clear();
+    if storage.diagnostics.capacity() > DIAGNOSTICS_RETAIN_CAP {
+        storage.diagnostics.shrink_to(DIAGNOSTICS_RETAIN_CAP);
+    }
+}
+
+/// Downgrade a populated worker-local comments buffer to an immutable `'ast` slice.
+#[inline]
+pub(super) fn freeze_comments(buf: &mut Vec<RawComment>) -> &[RawComment] {
+    buf.as_slice()
+}
 
 /// Decode raw file bytes into UTF-8 (borrowing zero-copy when valid UTF-8).
 pub(super) fn readable(source: ByteSlice<'_>) -> Cow<'_, str> {
@@ -39,44 +95,59 @@ pub(super) fn node_span(raw: TsNode<'_>, root_id: ExRootNodeId, source_len: Offs
     }
 }
 
-/// Push direct AST children of `node` with exact O(1) `SiblingEdges` reusing `cursor`.
-#[inline]
-pub(super) fn push_ast_children<'ast>(
-    node: ExNode<'ast>,
-    tables: &ExGrammarTables,
-    cursor: &mut TreeCursor<'ast>,
-    out: &mut Vec<ExNode<'ast>>,
-) {
-    if tables.is_leaf(node.raw.kind_id()) == Flag::Raised {
-        return;
+/// Cursor-backed collector appending direct AST children with exact O(1) `SiblingEdges`.
+pub(super) struct ExChildCollector<'ast, 'a> {
+    /// Precomputed grammar lookup tables.
+    tables: &'a ExGrammarTables,
+    /// Borrowed reusable `tree-sitter` cursor.
+    cursor: &'a mut TreeCursor<'ast>,
+}
+
+impl<'ast, 'a> ExChildCollector<'ast, 'a> {
+    /// Bind a reusable cursor and grammar tables for direct AST child enumeration.
+    #[inline]
+    pub(super) const fn new(tables: &'a ExGrammarTables, cursor: &'a mut TreeCursor<'ast>) -> Self {
+        Self { tables, cursor }
     }
-    let start = out.len();
-    cursor.reset(node.raw);
-    if cursor.goto_first_child() {
-        loop {
-            let child = cursor.node();
-            if tables.is_ast(child.kind_id()) == Flag::Raised {
-                let field_code = cursor.field_id().map_or(FieldCode::NO_FIELD, |raw_id| {
-                    tables.field_code(raw_id.get())
-                });
-                out.push(ExNode {
-                    raw: child,
-                    field_code,
-                    edges: SiblingEdges::Both,
-                });
-            }
-            if !cursor.goto_next_sibling() {
-                break;
+
+    /// Push direct AST children of `node` with exact O(1) `SiblingEdges`.
+    #[inline]
+    pub(super) fn push_ast_children(&mut self, node: ExNode<'ast>, out: &mut Vec<ExNode<'ast>>) {
+        if self.tables.is_leaf(node.raw.kind_id()) == Flag::Raised {
+            return;
+        }
+        let start = out.len();
+        self.cursor.reset(node.raw);
+        let child_count = node.raw.child_count();
+        if child_count > 0_usize && self.cursor.goto_first_child() {
+            for idx in 0_usize..child_count {
+                if idx > 0_usize && !self.cursor.goto_next_sibling() {
+                    break;
+                }
+                let child = self.cursor.node();
+                if self.tables.is_ast(child.kind_id()) == Flag::Raised {
+                    let field_code = self
+                        .cursor
+                        .field_id()
+                        .map_or(FieldCode::NO_FIELD, |raw_id| {
+                            self.tables.field_code(raw_id.get())
+                        });
+                    out.push(ExNode {
+                        raw: child,
+                        field_code,
+                        edges: SiblingEdges::Both,
+                    });
+                }
             }
         }
-    }
-    if let Some(slice) = out.get_mut(start..) {
-        match slice {
-            [] => {}
-            [sole] => sole.edges = SiblingEdges::Neither,
-            [first, .., last] => {
-                first.edges = SiblingEdges::NoPrev;
-                last.edges = SiblingEdges::NoNext;
+        if let Some(slice) = out.get_mut(start..) {
+            match slice {
+                [] => {}
+                [sole] => sole.edges = SiblingEdges::Neither,
+                [first, .., last] => {
+                    first.edges = SiblingEdges::NoPrev;
+                    last.edges = SiblingEdges::NoNext;
+                }
             }
         }
     }
@@ -84,10 +155,10 @@ pub(super) fn push_ast_children<'ast>(
 
 /// Borrow the source slice spanned by `raw`.
 pub(super) fn node_text<'ast>(raw: TsNode<'_>, source: ExSourceText<'ast>) -> &'ast str {
-    source
-        .0
-        .get(raw.start_byte()..raw.end_byte())
-        .unwrap_or_default()
+    if let Some(slice) = source.0.get(raw.start_byte()..raw.end_byte()) {
+        return slice;
+    }
+    ""
 }
 
 /// Classification of one named `tree-sitter-elixir` symbol.
@@ -387,15 +458,55 @@ pub(super) fn node_operator(raw: TsNode<'_>, tables: &ExGrammarTables) -> NodeOp
     }
 }
 
-/// Collect all `# ...` Elixir comments in byte order with the leading `#` stripped from `body`.
-pub(super) fn collect_comments(tree: &Tree, source: ExSourceText<'_>) -> Box<[RawComment]> {
-    let mut out = Vec::new();
-    let mut stack = vec![tree.root_node()];
-    while let Some(node) = stack.pop() {
+/// Explicit stack for single-pass preorder node traversal.
+struct ExNodeStack<'ast> {
+    /// Pending nodes in reverse execution order.
+    stack: Vec<TsNode<'ast>>,
+}
+
+impl<'ast> ExNodeStack<'ast> {
+    /// Push all direct children of `node` onto `self.stack` in reverse order.
+    fn push_all_children(&mut self, node: TsNode<'ast>) {
+        let base = self.stack.len();
+        let mut cursor = node.walk();
+        for child in node.children(&mut cursor) {
+            self.stack.push(child);
+        }
+        if let Some(pushed) = self.stack.get_mut(base..) {
+            pushed.reverse();
+        }
+    }
+
+    /// Push error-bearing direct children of `node` onto `self.stack` in reverse order.
+    fn push_error_children(&mut self, node: TsNode<'ast>) {
+        let base = self.stack.len();
+        let mut cursor = node.walk();
+        for child in node.children(&mut cursor) {
+            if child.has_error() || child.is_error() || child.is_missing() {
+                self.stack.push(child);
+            }
+        }
+        if let Some(pushed) = self.stack.get_mut(base..) {
+            pushed.reverse();
+        }
+    }
+}
+
+/// Collect all `# ...` Elixir comments in byte order into `out` with leading `#` stripped from `body`.
+pub(super) fn collect_comments_into(
+    tree: &Tree,
+    source: ExSourceText<'_>,
+    out: &mut Vec<RawComment>,
+) {
+    out.clear();
+    let mut walk = ExNodeStack {
+        stack: vec![tree.root_node()],
+    };
+    while let Some(node) = walk.stack.pop() {
         if node.kind() == "comment" {
             let start = node.start_byte();
             let end = node.end_byte();
-            let text = source.0.get(start..end).unwrap_or_default();
+            let text = node_text(node, source);
             let body_start = if text.starts_with('#') {
                 start + 1_usize
             } else {
@@ -413,45 +524,7 @@ pub(super) fn collect_comments(tree: &Tree, source: ExSourceText<'_>) -> Box<[Ra
             });
             continue;
         }
-        push_all_children(node, &mut stack);
-    }
-    out.into_boxed_slice()
-}
-
-/// Push all direct children of `node` onto `stack` in reverse order.
-fn push_all_children<'a>(node: TsNode<'a>, stack: &mut Vec<TsNode<'a>>) {
-    let mut cursor = node.walk();
-    if cursor.goto_first_child() {
-        let base = stack.len();
-        loop {
-            stack.push(cursor.node());
-            if !cursor.goto_next_sibling() {
-                break;
-            }
-        }
-        if let Some(pushed) = stack.get_mut(base..) {
-            pushed.reverse();
-        }
-    }
-}
-
-/// Push error-bearing direct children of `node` onto `stack` in reverse order.
-fn push_error_children<'a>(node: TsNode<'a>, stack: &mut Vec<TsNode<'a>>) {
-    let mut cursor = node.walk();
-    if cursor.goto_first_child() {
-        let base = stack.len();
-        loop {
-            let child = cursor.node();
-            if child.has_error() || child.is_error() || child.is_missing() {
-                stack.push(child);
-            }
-            if !cursor.goto_next_sibling() {
-                break;
-            }
-        }
-        if let Some(pushed) = stack.get_mut(base..) {
-            pushed.reverse();
-        }
+        walk.push_all_children(node);
     }
 }
 
@@ -461,8 +534,8 @@ pub(super) fn collect_syntax_errors(tree: &Tree, out: &mut Vec<ByteSpan>) {
     if !root.has_error() {
         return;
     }
-    let mut stack = vec![root];
-    while let Some(node) = stack.pop() {
+    let mut walk = ExNodeStack { stack: vec![root] };
+    while let Some(node) = walk.stack.pop() {
         if node.is_error() || node.is_missing() {
             out.push(ByteSpan {
                 start: to_offset(node.start_byte()),
@@ -473,6 +546,6 @@ pub(super) fn collect_syntax_errors(tree: &Tree, out: &mut Vec<ByteSpan>) {
         if !node.has_error() {
             continue;
         }
-        push_error_children(node, &mut stack);
+        walk.push_error_children(node);
     }
 }

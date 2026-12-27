@@ -144,7 +144,10 @@ pub(super) fn text_trie_get(trie: &TextTrie, key: SourceBytes<'_>) -> TrieId {
             {
                 return TRIE_EMPTY;
             }
-            detail.map.get(key.0).copied().unwrap_or(TRIE_EMPTY)
+            match detail.map.get(key.0) {
+                Some(&id) => id,
+                None => TRIE_EMPTY,
+            }
         }
     }
 }
@@ -178,11 +181,10 @@ pub(super) fn kind_lut_get(lut: &KindLut, kind: KindBits) -> TrieId {
             if slot == u16::MAX {
                 return TRIE_EMPTY;
             }
-            table
-                .slots
-                .get(usize::from(slot))
-                .copied()
-                .unwrap_or(TRIE_EMPTY)
+            match table.slots.get(usize::from(slot)) {
+                Some(&id) => id,
+                None => TRIE_EMPTY,
+            }
         }
     }
 }
@@ -202,7 +204,10 @@ where
                     BindingState::UniqueDeclaration => 2,
                     BindingState::AlternativeDeclarations => 3,
                 };
-                table.get(slot).copied().unwrap_or(TRIE_EMPTY)
+                match table.get(slot) {
+                    Some(&id) => id,
+                    None => TRIE_EMPTY,
+                }
             }
             SyntaxValue::Absent
             | SyntaxValue::Number(_)
@@ -222,7 +227,10 @@ where
                     BindingAccess::Type => 3,
                     BindingAccess::Declaration => 4,
                 };
-                table.get(slot).copied().unwrap_or(TRIE_EMPTY)
+                match table.get(slot) {
+                    Some(&id) => id,
+                    None => TRIE_EMPTY,
+                }
             }
             SyntaxValue::Absent
             | SyntaxValue::Number(_)
@@ -295,22 +303,15 @@ where
                 slice_span(input.source, cur_facts.span)?.0.first().copied()
             };
             match first {
-                Some(byte) if byte < 128 => {
-                    let idx = first_byte
-                        .lut
-                        .get(usize::from(byte))
-                        .copied()
-                        .unwrap_or(u8::MAX);
-                    if idx == u8::MAX {
-                        TRIE_EMPTY
-                    } else {
-                        first_byte
-                            .buckets
-                            .get(usize::from(idx))
-                            .copied()
-                            .unwrap_or(TRIE_EMPTY)
+                Some(byte) if byte < 128 => match first_byte.lut.get(usize::from(byte)) {
+                    Some(&idx) if idx != u8::MAX => {
+                        match first_byte.buckets.get(usize::from(idx)) {
+                            Some(&id) => id,
+                            None => TRIE_EMPTY,
+                        }
                     }
-                }
+                    Some(_) | None => TRIE_EMPTY,
+                },
                 Some(_) | None => first_byte.non_ascii,
             }
         }

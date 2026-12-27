@@ -618,3 +618,21 @@ pub struct MatchCondition {
     /// Right operand.
     pub right: MatchValue,
 }
+
+impl Drop for StructuralMatch {
+    fn drop(&mut self) {
+        lifecycle::drop_structural_match(self);
+    }
+}
+
+impl Drop for MatchValue {
+    fn drop(&mut self) {
+        lifecycle::drop_match_value(self);
+    }
+}
+
+impl Drop for Series {
+    fn drop(&mut self) {
+        lifecycle::drop_series(self);
+    }
+}

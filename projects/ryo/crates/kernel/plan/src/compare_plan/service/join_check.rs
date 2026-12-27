@@ -1,8 +1,10 @@
 //! Algebraic normalization and Stage-2 Cartesian join connectivity validation.
 
 mod canon;
+mod subquery;
 
 use self::canon::{effective_expr_bindings_impl, syntactic_expr_bindings_bounded};
+use self::subquery::{SubqueryScratch, validate_all_subqueries};
 use super::super::errors::ComparePlanError;
 use super::super::types::{CompareClause, CompareExpr, ComparePredicate};
 use crate::pattern_plan::types::Comparison;
@@ -32,56 +34,6 @@ enum BindingReach {
 /// return an empty set so they can never masquerade as connecting equi-join keys.
 pub fn effective_expr_bindings(expr: &CompareExpr, out: &mut BTreeSet<usize>) {
     effective_expr_bindings_impl(expr, out);
-}
-
-/// Collect all syntactic outer binding indices (`< limit`) inside `pred`.
-fn syntactic_pred_bindings(pred: &ComparePredicate, limit: usize, out: &mut BTreeSet<usize>) {
-    let mut stack = vec![pred];
-    while let Some(cur) = stack.pop() {
-        match cur {
-            ComparePredicate::True => {}
-            ComparePredicate::And(lhs, rhs) | ComparePredicate::Or(lhs, rhs) => {
-                stack.push(rhs);
-                stack.push(lhs);
-            }
-            ComparePredicate::Compare(comp) => {
-                syntactic_expr_bindings_bounded(&comp.left, limit, out);
-                syntactic_expr_bindings_bounded(&comp.right, limit, out);
-            }
-            ComparePredicate::NotExists { predicate, .. }
-            | ComparePredicate::Exists { predicate, .. } => stack.push(predicate),
-            ComparePredicate::Count { predicate, rhs, .. } => {
-                stack.push(predicate);
-                syntactic_expr_bindings_bounded(rhs, limit, out);
-            }
-            ComparePredicate::Cyclic {
-                from_expr, to_expr, ..
-            } => {
-                syntactic_expr_bindings_bounded(from_expr, limit, out);
-                syntactic_expr_bindings_bounded(to_expr, limit, out);
-            }
-        }
-    }
-}
-
-/// Flatten top-level `And` conjuncts into `out` preserving left-to-right order.
-fn flatten_conjuncts<'a>(pred: &'a ComparePredicate, out: &mut Vec<&'a ComparePredicate>) {
-    let mut stack = vec![pred];
-    while let Some(cur) = stack.pop() {
-        match cur {
-            ComparePredicate::True => {}
-            ComparePredicate::And(lhs, rhs) => {
-                stack.push(rhs);
-                stack.push(lhs);
-            }
-            ComparePredicate::Or(..)
-            | ComparePredicate::Compare(_)
-            | ComparePredicate::NotExists { .. }
-            | ComparePredicate::Exists { .. }
-            | ComparePredicate::Count { .. }
-            | ComparePredicate::Cyclic { .. } => out.push(cur),
-        }
-    }
 }
 
 /// Classification of one scalar equality pair relative to `joined` bindings and `next_binding`.
@@ -168,105 +120,8 @@ pub fn match_scalar_equi_pair(
     ScalarEquiDir::None
 }
 
-/// Test whether a top-level conjunct connects `joined` to `next_binding` via a non-constant equi-join key.
-fn conjunct_connects(
-    pred: &ComparePredicate,
-    joined: &BTreeSet<usize>,
-    next_binding: usize,
-) -> JoinVerdict {
-    let ComparePredicate::Compare(comp) = pred else {
-        return JoinVerdict::No;
-    };
-    if comp.comparison != Comparison::Equal {
-        return JoinVerdict::No;
-    }
-    if let (CompareExpr::Tuple(left_items), CompareExpr::Tuple(right_items)) =
-        (&comp.left, &comp.right)
-    {
-        if left_items.len() != right_items.len() {
-            return JoinVerdict::No;
-        }
-        let any_key = left_items.iter().zip(right_items).any(|(l_item, r_item)| {
-            match_scalar_equi_pair(l_item, r_item, joined, next_binding) != ScalarEquiDir::None
-        });
-        return if any_key {
-            JoinVerdict::Yes
-        } else {
-            JoinVerdict::No
-        };
-    }
-    if match_scalar_equi_pair(&comp.left, &comp.right, joined, next_binding) == ScalarEquiDir::None
-    {
-        JoinVerdict::No
-    } else {
-        JoinVerdict::Yes
-    }
-}
-
-/// Validate one correlated subquery predicate reusing scratch buffers.
-fn validate_one_subquery<'a>(
-    predicate: &'a ComparePredicate,
-    outer_bindings: usize,
-    conjuncts: &mut Vec<&'a ComparePredicate>,
-    outer_refs: &mut BTreeSet<usize>,
-) -> Result<(), ComparePlanError> {
-    conjuncts.clear();
-    flatten_conjuncts(predicate, conjuncts);
-    let inner_binding = outer_bindings;
-    let outer_set: BTreeSet<usize> = (0_usize..outer_bindings).collect();
-    let mut references_outer = JoinVerdict::No;
-    let mut has_equi_key = JoinVerdict::No;
-
-    for &conj in &*conjuncts {
-        outer_refs.clear();
-        syntactic_pred_bindings(conj, outer_bindings, outer_refs);
-        if outer_refs.is_empty() {
-            continue;
-        }
-        references_outer = JoinVerdict::Yes;
-        if conjunct_connects(conj, &outer_set, inner_binding) == JoinVerdict::Yes {
-            has_equi_key = JoinVerdict::Yes;
-        }
-    }
-    if references_outer == JoinVerdict::Yes && has_equi_key == JoinVerdict::No {
-        return Err(ComparePlanError::UnboundedJoin);
-    }
-    Ok(())
-}
-
-/// Validate all nested subqueries (`Exists`, `NotExists`, `Count`) iteratively inside `root`.
-fn validate_all_subqueries(
-    root: &ComparePredicate,
-    root_bindings: usize,
-) -> Result<(), ComparePlanError> {
-    let mut stack = vec![(root, root_bindings)];
-    let mut subqueries = Vec::new();
-    while let Some((cur, outer_bindings)) = stack.pop() {
-        match cur {
-            ComparePredicate::True
-            | ComparePredicate::Compare(_)
-            | ComparePredicate::Cyclic { .. } => {}
-            ComparePredicate::And(lhs, rhs) | ComparePredicate::Or(lhs, rhs) => {
-                stack.push((rhs, outer_bindings));
-                stack.push((lhs, outer_bindings));
-            }
-            ComparePredicate::NotExists { predicate, .. }
-            | ComparePredicate::Exists { predicate, .. }
-            | ComparePredicate::Count { predicate, .. } => {
-                subqueries.push((predicate, outer_bindings));
-                stack.push((predicate, outer_bindings + 1_usize));
-            }
-        }
-    }
-    let mut conjuncts = Vec::new();
-    let mut outer_refs = BTreeSet::new();
-    for (sub_pred, outer_bindings) in subqueries {
-        validate_one_subquery(sub_pred, outer_bindings, &mut conjuncts, &mut outer_refs)?;
-    }
-    Ok(())
-}
-
-/// Directed hypergraph encoding `probe_bindings -> target_binding` equi-join dependencies.
+/// Directed hypergraph encoding `probe_bindings -> target_binding` equi-join dependencies
+/// along with reachability propagation state.
 struct JoinGraph {
     /// For each binding `u`, hyperedge indices that require `u` in their probe set.
     dependents: Vec<Vec<usize>>,
@@ -274,126 +129,123 @@ struct JoinGraph {
     remaining_prereqs: Vec<usize>,
     /// Target binding unlocked once `remaining_prereqs[edge_id]` reaches zero.
     targets: Vec<usize>,
+    /// Reachability status for each binding.
+    reached: Vec<BindingReach>,
+    /// Count of bindings reached so far.
+    joined_count: usize,
+    /// Worklist of newly reached bindings whose outgoing edges await propagation.
+    ready: Vec<usize>,
 }
 
-/// Register one directed hyperedge `probe -> build` if both sides are non-constant and syntactically safe.
-fn try_add_hyperedge(
-    probe_syn: &BTreeSet<usize>,
-    build_syn: &BTreeSet<usize>,
-    probe_eff: &BTreeSet<usize>,
-    build_eff: &BTreeSet<usize>,
-    graph: &mut JoinGraph,
-) {
-    if build_syn.len() != 1_usize || build_eff.len() != 1_usize {
-        return;
-    }
-    let Some(&target) = build_syn.iter().next() else {
-        return;
-    };
-    if !build_eff.contains(&target) || target >= graph.dependents.len() {
-        return;
-    }
-    if probe_syn.is_empty() || probe_eff.is_empty() {
-        return;
-    }
-    let mut prereqs = BTreeSet::new();
-    prereqs.extend(probe_syn.iter().copied());
-    prereqs.extend(probe_eff.iter().copied());
-    if prereqs.contains(&target)
-        || prereqs
-            .last()
-            .is_none_or(|&max_binding| max_binding >= graph.dependents.len())
-    {
-        return;
-    }
-    let edge_id = graph.targets.len();
-    let prereq_count = prereqs.len();
-    for binding in prereqs {
-        if let Some(dep_list) = graph.dependents.get_mut(binding) {
-            dep_list.push(edge_id);
+impl JoinGraph {
+    /// Create a join hypergraph sized for `binding_count` bindings with binding 0 initially reached.
+    fn with_bindings(binding_count: usize) -> Self {
+        let mut reached = vec![BindingReach::Unreached; binding_count];
+        if let Some(first) = reached.first_mut() {
+            *first = BindingReach::Reached;
+        }
+        let mut ready = Vec::with_capacity(binding_count);
+        ready.push(0_usize);
+        Self {
+            dependents: vec![Vec::new(); binding_count],
+            remaining_prereqs: Vec::with_capacity(binding_count),
+            targets: Vec::with_capacity(binding_count),
+            reached,
+            joined_count: 1_usize,
+            ready,
         }
     }
-    graph.targets.push(target);
-    graph.remaining_prereqs.push(prereq_count);
-}
 
-/// Register both directions of one scalar equality pair into `graph`.
-fn register_scalar_pair(left: &CompareExpr, right: &CompareExpr, graph: &mut JoinGraph) {
-    if matches!(left, CompareExpr::Tuple(_)) || matches!(right, CompareExpr::Tuple(_)) {
-        return;
-    }
-    let mut left_syn = BTreeSet::new();
-    let mut right_syn = BTreeSet::new();
-    syntactic_expr_bindings_bounded(left, usize::MAX, &mut left_syn);
-    syntactic_expr_bindings_bounded(right, usize::MAX, &mut right_syn);
-
-    let mut left_eff = BTreeSet::new();
-    let mut right_eff = BTreeSet::new();
-    effective_expr_bindings(left, &mut left_eff);
-    effective_expr_bindings(right, &mut right_eff);
-
-    try_add_hyperedge(&left_syn, &right_syn, &left_eff, &right_eff, graph);
-    try_add_hyperedge(&right_syn, &left_syn, &right_eff, &left_eff, graph);
-}
-
-/// Register element-wise pairs from an equality between two equal-arity tuples.
-fn register_tuple_pairs(
-    left_items: &[CompareExpr],
-    right_items: &[CompareExpr],
-    graph: &mut JoinGraph,
-) {
-    for (l_item, r_item) in left_items.iter().zip(right_items) {
-        register_scalar_pair(l_item, r_item, graph);
-    }
-}
-
-/// Register any non-constant equi-join hyperedges contributed by `pred`.
-fn register_conjunct_edges(pred: &ComparePredicate, graph: &mut JoinGraph) {
-    let ComparePredicate::Compare(comp) = pred else {
-        return;
-    };
-    if comp.comparison != Comparison::Equal {
-        return;
-    }
-    if let (CompareExpr::Tuple(left_items), CompareExpr::Tuple(right_items)) =
-        (&comp.left, &comp.right)
-    {
-        if left_items.len() == right_items.len() {
-            register_tuple_pairs(left_items, right_items, graph);
+    /// Register one directed hyperedge `probe -> build` if both sides are non-constant and syntactically safe.
+    fn try_add_hyperedge(
+        &mut self,
+        probe_syn: &BTreeSet<usize>,
+        build_syn: &BTreeSet<usize>,
+        probe_eff: &BTreeSet<usize>,
+        build_eff: &BTreeSet<usize>,
+    ) {
+        if build_syn.len() != 1_usize || build_eff.len() != 1_usize {
+            return;
         }
-        return;
-    }
-    register_scalar_pair(&comp.left, &comp.right, graph);
-}
-
-/// Propagate reachability along all hyperedges depending on newly joined `binding`.
-fn advance_binding_edges(
-    binding: usize,
-    graph: &mut JoinGraph,
-    reached: &mut [BindingReach],
-    joined_count: &mut usize,
-    ready: &mut Vec<usize>,
-) {
-    let Some(edges) = graph.dependents.get(binding) else {
-        return;
-    };
-    for &edge_id in edges {
-        let Some(rem) = graph.remaining_prereqs.get_mut(edge_id) else {
-            continue;
+        let Some(&target) = build_syn.iter().next() else {
+            return;
         };
-        *rem = rem.saturating_sub(1_usize);
-        if *rem != 0_usize {
-            continue;
+        if !build_eff.contains(&target) || target >= self.dependents.len() {
+            return;
         }
-        let Some(&target) = graph.targets.get(edge_id) else {
-            continue;
-        };
-        if let Some(state) = reached.get_mut(target)
-            && *state == BindingReach::Unreached
+        if probe_syn.is_empty() || probe_eff.is_empty() {
+            return;
+        }
+        let mut prereqs = BTreeSet::new();
+        prereqs.extend(probe_syn.iter().copied());
+        prereqs.extend(probe_eff.iter().copied());
+        if prereqs.contains(&target)
+            || prereqs
+                .last()
+                .is_none_or(|&max_binding| max_binding >= self.dependents.len())
         {
-            *state = BindingReach::Reached;
-            *joined_count += 1_usize;
-            ready.push(target);
+            return;
+        }
+        let edge_id = self.targets.len();
+        let prereq_count = prereqs.len();
+        for binding in prereqs {
+            if let Some(dep_list) = self.dependents.get_mut(binding) {
+                dep_list.push(edge_id);
+            }
+        }
+        self.targets.push(target);
+        self.remaining_prereqs.push(prereq_count);
+    }
+
+    /// Register both directions of one scalar equality pair into `self`.
+    fn register_scalar_pair(&mut self, left: &CompareExpr, right: &CompareExpr) {
+        if matches!(left, CompareExpr::Tuple(_)) || matches!(right, CompareExpr::Tuple(_)) {
+            return;
+        }
+        let mut left_syn = BTreeSet::new();
+        let mut right_syn = BTreeSet::new();
+        syntactic_expr_bindings_bounded(left, usize::MAX, &mut left_syn);
+        syntactic_expr_bindings_bounded(right, usize::MAX, &mut right_syn);
+
+        let mut left_eff = BTreeSet::new();
+        let mut right_eff = BTreeSet::new();
+        effective_expr_bindings(left, &mut left_eff);
+        effective_expr_bindings(right, &mut right_eff);
+
+        self.try_add_hyperedge(&left_syn, &right_syn, &left_eff, &right_eff);
+        self.try_add_hyperedge(&right_syn, &left_syn, &right_eff, &left_eff);
+    }
+
+    /// Register both directions of every element-wise pair in a tuple equality.
+    fn register_tuple_pairs(&mut self, left_items: &[CompareExpr], right_items: &[CompareExpr]) {
+        for (l_item, r_item) in left_items.iter().zip(right_items) {
+            self.register_scalar_pair(l_item, r_item);
+        }
+    }
+
+    /// Propagate reachability along all hyperedges depending on newly joined `binding`.
+    fn advance_binding(&mut self, binding: usize) {
+        let Some(edges) = self.dependents.get(binding) else {
+            return;
+        };
+        for &edge_id in edges {
+            let Some(rem) = self.remaining_prereqs.get_mut(edge_id) else {
+                continue;
+            };
+            *rem = rem.saturating_sub(1_usize);
+            if *rem != 0_usize {
+                continue;
+            }
+            let Some(&target) = self.targets.get(edge_id) else {
+                continue;
+            };
+            if let Some(state) = self.reached.get_mut(target)
+                && *state == BindingReach::Unreached
+            {
+                *state = BindingReach::Reached;
+                self.joined_count += 1_usize;
+                self.ready.push(target);
+            }
         }
     }
 }
@@ -410,32 +262,31 @@ pub(crate) fn validate_compare_clause_joins(
     if binding_count <= 1_usize {
         return Ok(());
     }
-    let mut conjuncts = Vec::new();
-    flatten_conjuncts(&clause.predicate, &mut conjuncts);
-    let mut graph = JoinGraph {
-        dependents: vec![Vec::new(); binding_count],
-        remaining_prereqs: Vec::new(),
-        targets: Vec::new(),
-    };
-    for conj in conjuncts {
-        register_conjunct_edges(conj, &mut graph);
+    let mut scratch = SubqueryScratch::new();
+    scratch.populate_conjuncts(&clause.predicate);
+    let conjuncts = scratch.conjuncts();
+    let mut graph = JoinGraph::with_bindings(binding_count);
+    for &conj in conjuncts {
+        let ComparePredicate::Compare(comp) = conj else {
+            continue;
+        };
+        if comp.comparison != Comparison::Equal {
+            continue;
+        }
+        if let (CompareExpr::Tuple(left_items), CompareExpr::Tuple(right_items)) =
+            (&comp.left, &comp.right)
+        {
+            if left_items.len() == right_items.len() {
+                graph.register_tuple_pairs(left_items, right_items);
+            }
+        } else {
+            graph.register_scalar_pair(&comp.left, &comp.right);
+        }
     }
-    let mut reached = vec![BindingReach::Unreached; binding_count];
-    if let Some(first) = reached.first_mut() {
-        *first = BindingReach::Reached;
+    while let Some(binding) = graph.ready.pop() {
+        graph.advance_binding(binding);
     }
-    let mut joined_count = 1_usize;
-    let mut ready = vec![0_usize];
-    while let Some(binding) = ready.pop() {
-        advance_binding_edges(
-            binding,
-            &mut graph,
-            &mut reached,
-            &mut joined_count,
-            &mut ready,
-        );
-    }
-    if joined_count == binding_count {
+    if graph.joined_count == binding_count {
         Ok(())
     } else {
         Err(ComparePlanError::UnboundedJoin)

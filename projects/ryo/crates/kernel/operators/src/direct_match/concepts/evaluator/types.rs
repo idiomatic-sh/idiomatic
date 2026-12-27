@@ -14,6 +14,7 @@ use ryo_language::{ByteSpan, Flag, Offset, SyntaxProperty};
 use ryo_plan::pattern_plan::types::PolicyRequest;
 use ryo_table::table::types::Count;
 use std::borrow::Cow;
+use std::rc::Rc;
 
 /// Typed scalar integer produced during condition and window evaluation.
 #[repr(transparent)]
@@ -189,7 +190,7 @@ pub(super) struct AuditedDirective<'a> {
     /// Raised when a blanket directive suppressed at least one hit.
     pub(super) blanket_used: Flag,
     /// Explicit rule codes listed in the directive.
-    pub(super) codes: Vec<DirectiveCode<'a>>,
+    pub(super) codes: Box<[DirectiveCode<'a>]>,
 }
 
 /// Classification of whether a comment and matched directive sit standalone on a physical line.
@@ -206,7 +207,7 @@ pub(super) enum StandaloneIndent<'a> {
 /// One open block-disable directive awaiting a matching enable or dedent boundary.
 pub(super) struct OpenDisable<'a> {
     /// Listed rule-code targets opened by this disable directive.
-    pub(super) key: Vec<DirectiveTarget<'a>>,
+    pub(super) key: Box<[DirectiveTarget<'a>]>,
     /// Implicit end offset from dedent or end of file.
     pub(super) implicit_end: Offset,
     /// Index of the corresponding entry in the parsed directive vector.
@@ -244,8 +245,6 @@ pub(super) struct OutState<N, F> {
     pub(super) excluded: FxHashSet<ExcludedKey>,
     /// Earliest observed span per `HitKey` for `MatchExtent::First`.
     pub(super) earliest: FxHashMap<HitKey, EvalSpanKey>,
-    /// Lazily populated byte offsets of line starts.
-    pub(super) line_starts: Vec<Count>,
     /// Lazily populated per-file policy suppression facts.
     pub(super) policy_facts: PolicyCache<F>,
 }
@@ -259,6 +258,26 @@ pub(super) enum EvalReject {
     Mismatch,
     /// Compiled contract invariant failed (e.g. missing `AncCountQuery` evidence); must surface `WalkError::Library`.
     LibraryFault,
+}
+
+/// Shared owned scalar value for precomputed group-window and file-stream slots.
+#[derive(Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub(super) enum WinScalar {
+    /// Signed 64-bit integer scalar.
+    Number(EvalInt),
+    /// Shared immutable byte sequence (O(1) refcount share across streamed rows).
+    Bytes(Rc<[u8]>),
+}
+
+impl WinScalar {
+    /// Share this window scalar in O(1) without duplicating backing bytes.
+    #[inline]
+    pub(super) fn share(&self) -> Self {
+        match self {
+            Self::Number(num) => Self::Number(*num),
+            Self::Bytes(bytes) => Self::Bytes(Rc::clone(bytes)),
+        }
+    }
 }
 
 /// Evaluated scalar value in a `where` condition.
@@ -275,14 +294,25 @@ pub(super) enum Scalar<'a> {
 }
 
 /// Materialized semantic fact for one `(slot, property)` pair.
-#[derive(Clone)]
 pub(super) struct FactEntry {
     /// Capture slot index.
     pub(super) slot: Count,
     /// Materialized syntax property.
     pub(super) prop: SyntaxProperty,
-    /// Materialized property value.
-    pub(super) val: SyntaxValue,
+    /// Shared materialized property value (O(1) refcount share across expanded rows).
+    pub(super) val: Rc<SyntaxValue>,
+}
+
+impl FactEntry {
+    /// Share this materialized fact entry with an expanded row in O(1) without deep cloning.
+    #[inline]
+    pub(super) fn share(&self) -> Self {
+        Self {
+            slot: self.slot,
+            prop: self.prop,
+            val: Rc::clone(&self.val),
+        }
+    }
 }
 
 /// One surviving structural hit together with its materialized facts.
@@ -291,8 +321,8 @@ pub(super) struct FactRow<N> {
     pub(super) bindings: Vec<BoundSlot<N>>,
     /// Lazy syntax facts materialized for this row.
     pub(super) facts: Vec<FactEntry>,
-    /// Precomputed `ancestor_count` results per slot (O(1) per query).
-    pub(super) anc_counts: Vec<SlotAncCount>,
+    /// Shared precomputed `ancestor_count` results per slot (O(1) per query and row expansion).
+    pub(super) anc_counts: Rc<[SlotAncCount]>,
 }
 
 /// Materialized operator token span for one `(slot, MatchProperty::Op)` read.

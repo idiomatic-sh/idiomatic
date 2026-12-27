@@ -5,7 +5,6 @@ use super::interface::LanguagePortServicePort;
 use super::types::{
     FileNote, LanguageNumber, ManifestReading, ProjectAnswer, ProjectToRead, RefusedManifest,
 };
-use crate::author::concepts::symbol_table::types::Symbols;
 use crate::author::types::{
     ByteSlice, FilePath, ProjectDependency, ProjectDependencyState, ProjectEntries, ToolMessage,
 };
@@ -13,7 +12,7 @@ use crate::connection::concepts::languages::interface::LanguagesServicePort;
 use crate::connection::concepts::manifest::types::{ProjectRequest, Refused};
 use crate::connection::concepts::points::types::{LanguageCount, LanguagePoint};
 use crate::connection::concepts::project_rows::interface::ProjectRowsServicePort;
-use crate::connection::concepts::project_rows::types::ProjectFileRows;
+use crate::connection::concepts::project_rows::types::{ProjectFileRows, ProjectOutput};
 use crate::connection::concepts::vocabulary::types::{LinkedName, LinkedNames, UnknownReasons};
 use crate::connection::concepts::walk_engine::interface::WalkEngineServicePort as _;
 use crate::connection::types::Coverage;
@@ -22,7 +21,7 @@ use crate::project::concepts::linked::interface::LinkedServicePort as _;
 use instrumentation::{CountAmount, CountName, Instruments, MeasurementCount, PointName};
 use rustc_hash::FxHashSet;
 use ryo_relations::catalog::types::Relation;
-use ryo_relations::description::types::{KindVocabularies, LanguageName};
+use ryo_relations::description::types::KindVocabularies;
 use ryo_relations::terms::types::UnknownName;
 use std::ffi::OsStr;
 use std::path::Path;
@@ -91,43 +90,43 @@ impl<L: LanguagesServicePort, R: ProjectRowsServicePort + Send + Sync, I: Instru
         else {
             return ProjectDemand::Skipped;
         };
-        if wanted
-            .iter()
-            .any(|&relation| language.as_ref().project.coverage(relation) == Coverage::Answers)
-        {
-            ProjectDemand::Needed
-        } else {
-            ProjectDemand::Skipped
+        for &relation in wanted {
+            if language.as_ref().project.coverage(relation) == Coverage::Answers {
+                return ProjectDemand::Needed;
+            }
         }
+        ProjectDemand::Skipped
     }
 
     /// Runs the per-language project loop and validates receipts and unlisted manifests before draining rows.
     fn run_project(
         &self,
         project: &ProjectToRead<'_>,
-        symbols: &mut Symbols,
-        rows: &mut ProjectFileRows,
+        out: &mut ProjectOutput<'_>,
     ) -> Result<ProjectAnswer, LanguageError> {
+        let connections = self.languages.connections();
         let mut buffered = ProjectFileRows::empty();
         let mut verified_receipt = None;
-        let mut refused = Vec::new();
-        let mut unlisted: Vec<FilePath> = Vec::new();
+        let mut refused_batches: Vec<(usize, Vec<Refused>)> = Vec::with_capacity(connections.len());
+        let mut unlisted_tracker = UnlistedTracker::empty();
         let mut consulted: Vec<ProjectDependency> = Vec::new();
-        let mut notes_buf: Vec<ByteSlice<'_>> = Vec::new();
+        let mut notes_buf = NotesBuffer::empty();
         let mut loop_error: Option<ProjectLoopFailure> = None;
 
-        for (index, language) in self.languages.connections().iter().enumerate() {
+        for (index, language) in connections.iter().enumerate() {
             let number = LanguageNumber::from(u32::try_from(index).unwrap_or(u32::MAX));
             if self.language_wants_project(number, project.wanted) == ProjectDemand::Skipped {
                 continue;
             }
-            fill_language_notes(project.notes, number, &mut notes_buf);
-            let request = borrowed_project_request(project, &notes_buf);
-            let resolved = match language
-                .as_ref()
-                .project
-                .project(&request, symbols, &mut buffered)
-            {
+            notes_buf.fill_for(project.notes, number);
+            let request = borrowed_project_request(project, notes_buf.as_slice());
+            let resolved = match language.as_ref().project.project(
+                &request,
+                ProjectOutput {
+                    symbols: out.symbols,
+                    rows: &mut buffered,
+                },
+            ) {
                 Ok(resolved) => resolved,
                 Err(error) => {
                     loop_error = Some(ProjectLoopFailure::Provider(error));
@@ -141,15 +140,13 @@ impl<L: LanguagesServicePort, R: ProjectRowsServicePort + Send + Sync, I: Instru
             // Reuse a verified answer. No provider runs when the requested relations are unsupported.
             verified_receipt = Some(resolved.observed_entries);
             consulted.extend(resolved.consulted);
-            if merge_unlisted(&mut unlisted, resolved.unlisted) == UnlistedMerge::Conflict {
+            if unlisted_tracker.merge(resolved.unlisted) == UnlistedMerge::Conflict {
                 loop_error = Some(ProjectLoopFailure::UnlistedConflict);
                 break;
             }
-            append_refused(
-                &mut refused,
-                &language.as_ref().identity.name,
-                resolved.refused,
-            );
+            if !resolved.refused.is_empty() {
+                refused_batches.push((index, resolved.refused));
+            }
         }
 
         if let Some(failure) = loop_error {
@@ -165,6 +162,23 @@ impl<L: LanguagesServicePort, R: ProjectRowsServicePort + Send + Sync, I: Instru
             return Err(LanguageError::Manifest { reason });
         }
 
+        let refused: Vec<RefusedManifest> = refused_batches
+            .into_iter()
+            .flat_map(|(index, entries)| {
+                let name = connections
+                    .get(index)
+                    .map(|conn| &conn.as_ref().identity.name);
+                entries.into_iter().filter_map(move |entry| {
+                    name.map(|language| RefusedManifest {
+                        language: language.clone(),
+                        path: entry.path,
+                        reason: entry.reason,
+                    })
+                })
+            })
+            .collect();
+        let unlisted = unlisted_tracker.into_sorted_vec();
+
         consulted.sort_unstable_by(|left, right| {
             let state_key = |state: ProjectDependencyState| match state {
                 ProjectDependencyState::Missing => (0_u8, 0_u128),
@@ -175,7 +189,7 @@ impl<L: LanguagesServicePort, R: ProjectRowsServicePort + Send + Sync, I: Instru
                 .then_with(|| state_key(left.state).cmp(&state_key(right.state)))
         });
         consulted.dedup();
-        self.delivery.deliver(buffered, rows);
+        self.delivery.deliver(buffered, out.rows);
 
         Ok(ProjectAnswer {
             refused,
@@ -205,50 +219,86 @@ enum UnlistedMerge {
     Conflict,
 }
 
-/// Sort, deduplicate, and merge one language's unlisted manifests into `target`.
-fn merge_unlisted(target: &mut Vec<FilePath>, mut incoming: Vec<FilePath>) -> UnlistedMerge {
-    if incoming.is_empty() {
-        return UnlistedMerge::Accepted;
-    }
-    incoming.sort_unstable();
-    incoming.dedup();
-    if !target.is_empty() && *target != incoming {
-        return UnlistedMerge::Conflict;
-    }
-    *target = incoming;
-    UnlistedMerge::Accepted
+/// Retained capacity cap for per-project scratch buffers.
+const RETAIN_SCRATCH_CAP: usize = 512_usize;
+
+/// Deduplicated unlisted-manifest accumulator verifying cross-language agreement without in-loop sorting.
+struct UnlistedTracker {
+    /// First non-empty unlisted set seen in this project run.
+    accepted: FxHashSet<FilePath>,
+    /// Reusable scratch set for comparing subsequent languages' unlisted sets.
+    scratch: FxHashSet<FilePath>,
 }
 
-/// Tag each refused manifest entry with its owning language name.
-fn append_refused(
-    target: &mut Vec<RefusedManifest>,
-    language: &LanguageName,
-    entries: Vec<Refused>,
-) {
-    target.extend(entries.into_iter().map(|entry| RefusedManifest {
-        language: language.clone(),
-        path: entry.path,
-        reason: entry.reason,
-    }));
+impl UnlistedTracker {
+    /// Creates an empty tracker with no accepted unlisted manifests.
+    fn empty() -> Self {
+        Self {
+            accepted: FxHashSet::default(),
+            scratch: FxHashSet::default(),
+        }
+    }
+
+    /// Merges one language's unlisted manifests, reporting a conflict when two non-empty sets differ.
+    fn merge(&mut self, incoming: Vec<FilePath>) -> UnlistedMerge {
+        if incoming.is_empty() {
+            return UnlistedMerge::Accepted;
+        }
+        if self.accepted.is_empty() {
+            self.accepted.extend(incoming);
+            return UnlistedMerge::Accepted;
+        }
+        self.scratch.clear();
+        if self.scratch.capacity() > RETAIN_SCRATCH_CAP {
+            self.scratch.shrink_to(RETAIN_SCRATCH_CAP);
+        }
+        self.scratch.extend(incoming);
+        if self.accepted == self.scratch {
+            UnlistedMerge::Accepted
+        } else {
+            UnlistedMerge::Conflict
+        }
+    }
+
+    /// Materializes the accepted unlisted manifests in sorted order once after the loop.
+    fn into_sorted_vec(self) -> Vec<FilePath> {
+        let mut out: Vec<FilePath> = self.accepted.into_iter().collect();
+        out.sort_unstable();
+        out
+    }
 }
 
-/// Populates `out` with borrowed per-file note slices authored by `number`, borrowing `&[]` for others.
-fn fill_language_notes<'a>(
-    notes: &'a [FileNote],
-    number: LanguageNumber,
-    out: &mut Vec<ByteSlice<'a>>,
-) {
-    out.clear();
-    out.reserve(notes.len());
-    for entry in notes {
-        let slice = match entry {
-            FileNote::Written {
-                language,
-                notes: written,
-            } if *language == number => ByteSlice::from(written),
-            FileNote::Written { .. } | FileNote::Unwritten => ByteSlice::from(&[][..]),
-        };
-        out.push(slice);
+/// Reusable buffer projecting per-file notes for one language index.
+struct NotesBuffer<'a>(Vec<ByteSlice<'a>>);
+
+impl<'a> NotesBuffer<'a> {
+    /// Creates an empty reusable notes slice buffer.
+    const fn empty() -> Self {
+        Self(Vec::new())
+    }
+
+    /// Borrows the populated note slices.
+    fn as_slice(&self) -> &[ByteSlice<'a>] {
+        &self.0
+    }
+
+    /// Populates `self` with borrowed per-file note slices authored by `number`, borrowing `&[]` for others.
+    fn fill_for(&mut self, notes: &'a [FileNote], number: LanguageNumber) {
+        self.0.clear();
+        if self.0.capacity() > RETAIN_SCRATCH_CAP {
+            self.0.shrink_to(RETAIN_SCRATCH_CAP);
+        }
+        self.0.reserve(notes.len());
+        for entry in notes {
+            let slice = match entry {
+                FileNote::Written {
+                    language,
+                    notes: written,
+                } if *language == number => ByteSlice::from(written),
+                FileNote::Written { .. } | FileNote::Unwritten => ByteSlice::from(&[][..]),
+            };
+            self.0.push(slice);
+        }
     }
 }
 
@@ -318,13 +368,12 @@ impl<L: LanguagesServicePort, R: ProjectRowsServicePort + Send + Sync, I: Instru
     fn project(
         &self,
         project: &ProjectToRead<'_>,
-        symbols: &mut Symbols,
-        rows: &mut ProjectFileRows,
+        mut out: ProjectOutput<'_>,
     ) -> Result<ProjectAnswer, LanguageError> {
         let start = self
             .instruments
             .enter(PointName::from(LanguagePoint::Project));
-        let outcome = self.run_project(project, symbols, rows);
+        let outcome = self.run_project(project, &mut out);
         let consulted_count = match &outcome {
             Ok(answer) => u64::try_from(answer.consulted.len()).unwrap_or(u64::MAX),
             Err(_) => 0_u64,
@@ -344,14 +393,14 @@ impl<L: LanguagesServicePort, R: ProjectRowsServicePort + Send + Sync, I: Instru
             .instruments
             .enter(PointName::from(LanguagePoint::ProjectEntries));
         let mut collected = ProjectEntries::empty();
-        let mut notes_buf: Vec<ByteSlice<'_>> = Vec::new();
+        let mut notes_buf = NotesBuffer::empty();
         for (index, language) in self.languages.connections().iter().enumerate() {
             let number = LanguageNumber::from(u32::try_from(index).unwrap_or(u32::MAX));
             if self.language_wants_project(number, project.wanted) == ProjectDemand::Skipped {
                 continue;
             }
-            fill_language_notes(project.notes, number, &mut notes_buf);
-            let request = borrowed_project_request(project, &notes_buf);
+            notes_buf.fill_for(project.notes, number);
+            let request = borrowed_project_request(project, notes_buf.as_slice());
             language
                 .as_ref()
                 .project
@@ -391,7 +440,13 @@ impl<L: LanguagesServicePort, R: ProjectRowsServicePort + Send + Sync, I: Instru
 
     fn unknown_reasons(&self) -> UnknownReasons {
         let mut seen: FxHashSet<UnknownName> = FxHashSet::default();
-        let mut reasons: Vec<UnknownName> = Vec::new();
+        let total: usize = self
+            .languages
+            .connections()
+            .iter()
+            .map(|connection| connection.as_ref().walk.unknown_reasons().len())
+            .sum();
+        let mut reasons: Vec<UnknownName> = Vec::with_capacity(total);
         for &reason in self
             .languages
             .connections()
@@ -428,10 +483,9 @@ where
     fn project(
         &self,
         project: &ProjectToRead<'_>,
-        symbols: &mut Symbols,
-        rows: &mut ProjectFileRows,
+        out: ProjectOutput<'_>,
     ) -> Result<ProjectAnswer, LanguageError> {
-        (**self).project(project, symbols, rows)
+        (**self).project(project, out)
     }
 
     fn project_entries(&self, project: &ProjectToRead<'_>) -> ProjectEntries {

@@ -1,320 +1,201 @@
-//! Exhaustive `tree-sitter-go 0.25.0` symbol/field schemas, lookup tables, and parse-error extraction.
+//! Pure-Rust Go vocabulary encoding, flat-node helpers, and checked coordinate conversions.
 
-use super::constants::{
-    FIELD_ALIAS, FIELD_BODY, FIELD_COMMUNICATION, FIELD_FIELD, FIELD_INITIALIZER, FIELD_KEY,
-    FIELD_LEFT, FIELD_NAME, FIELD_OPERAND, FIELD_OPERATOR, FIELD_PACKAGE, FIELD_PARAMETERS,
-    FIELD_PATH, FIELD_RECEIVER, FIELD_RESULT, FIELD_RIGHT, FIELD_TYPE, FIELD_TYPE_PARAMETERS,
-    FIELD_VALUE, KIND_COMMENT, OP_ARROW, OP_ASSIGN, OP_DEFINE,
-};
 use super::types::{
-    BindingNodeAction, GoFieldIds, GoGrammarTables, MappedNode, MappedToken, MappedTsField,
-    TsChild, TsKindId, WalkStep,
+    BindingNodeAction, DecodedNodeKind, FlatGoNode, GoNode, LexKind, NodeSlot, OpLookup, SourceText,
 };
+use crate::domain::extras::types::Extra;
 use crate::domain::fields::types::Role;
 use crate::domain::nodes::types::Node;
+use crate::domain::syntax::types::{self as syntax_types, Kind};
 use crate::domain::tokens::types::Token;
-use core::num::NonZeroU16;
 use ryo_language::connection::errors::WalkError;
-use ryo_language::{ByteSpan, FieldCode, Flag, Offset};
-use strum::EnumCount as _;
-use tree_sitter::{Language, Node as TsNode};
+use ryo_language::walk::concepts::syntax_tree::schema::{FieldChild, OperatorTag};
+use ryo_language::{ByteSpan, FieldCode, Flag, KindBits, Offset};
 
 /// Checked coordinate conversion failure when a byte offset plus BOM exceeds `u32::MAX`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) struct OffsetOverflow;
 
-/// Named concrete grammar symbol exported by `tree-sitter-go`.
-pub(super) struct KindSchema<'a>(pub &'a str);
-
-/// Anonymous token or comment spelling exported by `tree-sitter-go`.
-pub(super) struct TokenSchema<'a>(pub &'a str);
-
-/// Named grammar field exported by `tree-sitter-go`.
-pub(super) struct FieldSchema<'a>(pub &'a str);
-
-/// Obtain the pinned `tree_sitter::Language` for Go.
-pub(super) fn go_language() -> Language {
-    Language::from(tree_sitter_go::LANGUAGE)
+/// Convert a `u32` preorder index or byte offset into `usize` without `as`.
+#[inline]
+pub(super) fn u32_to_usize(value: u32) -> usize {
+    usize::try_from(value).unwrap_or(usize::MAX)
 }
 
-/// Map first half of `tree-sitter-go` named kinds (`argument_list`..`method_elem`).
-fn map_node_first_half(name: &str) -> MappedNode {
-    match name {
-        "argument_list" => MappedNode::Known(Node::ArgumentList),
-        "array_type" => MappedNode::Known(Node::ArrayType),
-        "assignment_statement" => MappedNode::Known(Node::AssignmentStatement),
-        "binary_expression" => MappedNode::Known(Node::BinaryExpression),
-        "blank_identifier" => MappedNode::Known(Node::BlankIdentifier),
-        "block" => MappedNode::Known(Node::Block),
-        "break_statement" => MappedNode::Known(Node::BreakStatement),
-        "call_expression" => MappedNode::Known(Node::CallExpression),
-        "channel_type" => MappedNode::Known(Node::ChannelType),
-        "communication_case" => MappedNode::Known(Node::CommunicationCase),
-        "composite_literal" => MappedNode::Known(Node::CompositeLiteral),
-        "const_declaration" => MappedNode::Known(Node::ConstDeclaration),
-        "const_spec" => MappedNode::Known(Node::ConstSpec),
-        "continue_statement" => MappedNode::Known(Node::ContinueStatement),
-        "dec_statement" => MappedNode::Known(Node::DecStatement),
-        "default_case" => MappedNode::Known(Node::DefaultCase),
-        "defer_statement" => MappedNode::Known(Node::DeferStatement),
-        "dot" => MappedNode::Known(Node::Dot),
-        "empty_statement" => MappedNode::Known(Node::EmptyStatement),
-        "escape_sequence" => MappedNode::Known(Node::EscapeSequence),
-        "expression_case" => MappedNode::Known(Node::ExpressionCase),
-        "expression_list" => MappedNode::Known(Node::ExpressionList),
-        "expression_statement" => MappedNode::Known(Node::ExpressionStatement),
-        "expression_switch_statement" => MappedNode::Known(Node::ExpressionSwitchStatement),
-        "fallthrough_statement" => MappedNode::Known(Node::FallthroughStatement),
-        "false" => MappedNode::Known(Node::False),
-        "field_declaration" => MappedNode::Known(Node::FieldDeclaration),
-        "field_declaration_list" => MappedNode::Known(Node::FieldDeclarationList),
-        "field_identifier" => MappedNode::Known(Node::FieldIdentifier),
-        "float_literal" => MappedNode::Known(Node::FloatLiteral),
-        "for_clause" => MappedNode::Known(Node::ForClause),
-        "for_statement" => MappedNode::Known(Node::ForStatement),
-        "func_literal" => MappedNode::Known(Node::FuncLiteral),
-        "function_declaration" => MappedNode::Known(Node::FunctionDeclaration),
-        "function_type" => MappedNode::Known(Node::FunctionType),
-        "generic_type" => MappedNode::Known(Node::GenericType),
-        "go_statement" => MappedNode::Known(Node::GoStatement),
-        "goto_statement" => MappedNode::Known(Node::GotoStatement),
-        "identifier" => MappedNode::Known(Node::Identifier),
-        "if_statement" => MappedNode::Known(Node::IfStatement),
-        "imaginary_literal" => MappedNode::Known(Node::ImaginaryLiteral),
-        "implicit_length_array_type" => MappedNode::Known(Node::ImplicitLengthArrayType),
-        "import_declaration" => MappedNode::Known(Node::ImportDeclaration),
-        "import_spec" => MappedNode::Known(Node::ImportSpec),
-        "import_spec_list" => MappedNode::Known(Node::ImportSpecList),
-        "inc_statement" => MappedNode::Known(Node::IncStatement),
-        "index_expression" => MappedNode::Known(Node::IndexExpression),
-        "int_literal" => MappedNode::Known(Node::IntLiteral),
-        "interface_type" => MappedNode::Known(Node::InterfaceType),
-        "interpreted_string_literal" => MappedNode::Known(Node::InterpretedStringLiteral),
-        "interpreted_string_literal_content" => {
-            MappedNode::Known(Node::InterpretedStringLiteralContent)
-        }
-        "iota" => MappedNode::Known(Node::Iota),
-        "keyed_element" => MappedNode::Known(Node::KeyedElement),
-        "label_name" => MappedNode::Known(Node::LabelName),
-        "labeled_statement" => MappedNode::Known(Node::LabeledStatement),
-        "literal_element" => MappedNode::Known(Node::LiteralElement),
-        "literal_value" => MappedNode::Known(Node::LiteralValue),
-        "map_type" => MappedNode::Known(Node::MapType),
-        "method_declaration" => MappedNode::Known(Node::MethodDeclaration),
-        "method_elem" => MappedNode::Known(Node::MethodElem),
-        unmapped => {
-            debug_assert!(
-                unmapped.len() < usize::MAX,
-                "unmapped symbol name fits memory"
-            );
-            MappedNode::NotNode
-        }
+/// Convert a `usize` index or length into `u32` saturating at `u32::MAX` without `as`.
+#[inline]
+pub(super) fn usize_to_u32(value: usize) -> u32 {
+    u32::try_from(value).unwrap_or(u32::MAX)
+}
+
+/// Encode a Go AST [`Node`] into a compact 1-byte raw discriminant (`0..Node::COUNT`).
+#[inline]
+pub(super) fn encode_node(node: Node) -> u8 {
+    let bits = u16::from(syntax_types::kind_bits(Kind::Node(node)));
+    u8::try_from(bits).unwrap_or(u8::MAX)
+}
+
+/// Decode a compact 1-byte raw discriminant back to its Go AST [`Node`].
+#[inline]
+pub(super) fn decode_node(raw: u8) -> DecodedNodeKind {
+    match Node::from_repr(u16::from(raw)) {
+        Some(node) => DecodedNodeKind::Known(node),
+        None => DecodedNodeKind::Unknown,
     }
 }
 
-impl From<KindSchema<'_>> for MappedNode {
-    fn from(KindSchema(name): KindSchema<'_>) -> Self {
-        if let Self::Known(node) = map_node_first_half(name) {
-            return Self::Known(node);
-        }
-        match name {
-            "negated_type" => Self::Known(Node::NegatedType),
-            "nil" => Self::Known(Node::Nil),
-            "package_clause" => Self::Known(Node::PackageClause),
-            "package_identifier" => Self::Known(Node::PackageIdentifier),
-            "parameter_declaration" => Self::Known(Node::ParameterDeclaration),
-            "parameter_list" => Self::Known(Node::ParameterList),
-            "parenthesized_expression" => Self::Known(Node::ParenthesizedExpression),
-            "parenthesized_type" => Self::Known(Node::ParenthesizedType),
-            "pointer_type" => Self::Known(Node::PointerType),
-            "qualified_type" => Self::Known(Node::QualifiedType),
-            "range_clause" => Self::Known(Node::RangeClause),
-            "raw_string_literal" => Self::Known(Node::RawStringLiteral),
-            "raw_string_literal_content" => Self::Known(Node::RawStringLiteralContent),
-            "receive_statement" => Self::Known(Node::ReceiveStatement),
-            "return_statement" => Self::Known(Node::ReturnStatement),
-            "rune_literal" => Self::Known(Node::RuneLiteral),
-            "select_statement" => Self::Known(Node::SelectStatement),
-            "selector_expression" => Self::Known(Node::SelectorExpression),
-            "send_statement" => Self::Known(Node::SendStatement),
-            "short_var_declaration" => Self::Known(Node::ShortVarDeclaration),
-            "slice_expression" => Self::Known(Node::SliceExpression),
-            "slice_type" => Self::Known(Node::SliceType),
-            "source_file" => Self::Known(Node::SourceFile),
-            "statement_list" => Self::Known(Node::StatementList),
-            "struct_type" => Self::Known(Node::StructType),
-            "true" => Self::Known(Node::True),
-            "type_alias" => Self::Known(Node::TypeAlias),
-            "type_arguments" => Self::Known(Node::TypeArguments),
-            "type_assertion_expression" => Self::Known(Node::TypeAssertionExpression),
-            "type_case" => Self::Known(Node::TypeCase),
-            "type_constraint" => Self::Known(Node::TypeConstraint),
-            "type_conversion_expression" => Self::Known(Node::TypeConversionExpression),
-            "type_declaration" => Self::Known(Node::TypeDeclaration),
-            "type_elem" => Self::Known(Node::TypeElem),
-            "type_identifier" => Self::Known(Node::TypeIdentifier),
-            "type_instantiation_expression" => Self::Known(Node::TypeInstantiationExpression),
-            "type_parameter_declaration" => Self::Known(Node::TypeParameterDeclaration),
-            "type_parameter_list" => Self::Known(Node::TypeParameterList),
-            "type_spec" => Self::Known(Node::TypeSpec),
-            "type_switch_statement" => Self::Known(Node::TypeSwitchStatement),
-            "unary_expression" => Self::Known(Node::UnaryExpression),
-            "var_declaration" => Self::Known(Node::VarDeclaration),
-            "var_spec" => Self::Known(Node::VarSpec),
-            "var_spec_list" => Self::Known(Node::VarSpecList),
-            "variadic_argument" => Self::Known(Node::VariadicArgument),
-            "variadic_parameter_declaration" => Self::Known(Node::VariadicParameterDeclaration),
-            unmapped => {
-                debug_assert!(
-                    unmapped.len() < usize::MAX,
-                    "unmapped symbol name fits memory"
-                );
-                Self::NotNode
-            }
-        }
+/// Convert a packed 1-byte `Node` tag directly to its Ryo [`KindBits`].
+#[inline]
+pub(super) fn flat_kind_bits(raw: u8) -> KindBits {
+    match decode_node(raw) {
+        DecodedNodeKind::Known(node) => syntax_types::kind_bits(Kind::Node(node)),
+        DecodedNodeKind::Unknown => syntax_types::kind_bits(Kind::Extra(Extra::Error)),
     }
 }
 
-impl From<TokenSchema<'_>> for MappedToken {
-    fn from(TokenSchema(spelling): TokenSchema<'_>) -> Self {
-        match spelling {
-            KIND_COMMENT => Self::Known(Token::Comment),
-            "+" => Self::Known(Token::Add),
-            "-" => Self::Known(Token::Sub),
-            "*" => Self::Known(Token::Mul),
-            "/" => Self::Known(Token::Quo),
-            "%" => Self::Known(Token::Rem),
-            "&" => Self::Known(Token::And),
-            "|" => Self::Known(Token::Or),
-            "^" => Self::Known(Token::Xor),
-            "<<" => Self::Known(Token::Shl),
-            ">>" => Self::Known(Token::Shr),
-            "&^" => Self::Known(Token::AndNot),
-            "+=" => Self::Known(Token::AddAssign),
-            "-=" => Self::Known(Token::SubAssign),
-            "*=" => Self::Known(Token::MulAssign),
-            "/=" => Self::Known(Token::QuoAssign),
-            "%=" => Self::Known(Token::RemAssign),
-            "&=" => Self::Known(Token::AndAssign),
-            "|=" => Self::Known(Token::OrAssign),
-            "^=" => Self::Known(Token::XorAssign),
-            "<<=" => Self::Known(Token::ShlAssign),
-            ">>=" => Self::Known(Token::ShrAssign),
-            "&^=" => Self::Known(Token::AndNotAssign),
-            "&&" => Self::Known(Token::Land),
-            "||" => Self::Known(Token::Lor),
-            "<-" => Self::Known(Token::Arrow),
-            "++" => Self::Known(Token::Inc),
-            "--" => Self::Known(Token::Dec),
-            "==" => Self::Known(Token::Eql),
-            "<" => Self::Known(Token::Lss),
-            ">" => Self::Known(Token::Gtr),
-            "=" => Self::Known(Token::Assign),
-            "!" => Self::Known(Token::Not),
-            "!=" => Self::Known(Token::Neq),
-            "<=" => Self::Known(Token::Leq),
-            ">=" => Self::Known(Token::Geq),
-            ":=" => Self::Known(Token::Define),
-            "..." => Self::Known(Token::Ellipsis),
-            "(" => Self::Known(Token::Lparen),
-            "[" => Self::Known(Token::Lbrack),
-            "{" => Self::Known(Token::Lbrace),
-            "," => Self::Known(Token::Comma),
-            "." => Self::Known(Token::Period),
-            ")" => Self::Known(Token::Rparen),
-            "]" => Self::Known(Token::Rbrack),
-            "}" => Self::Known(Token::Rbrace),
-            ";" => Self::Known(Token::Semicolon),
-            ":" => Self::Known(Token::Colon),
-            "~" => Self::Known(Token::Tilde),
-            "\"" => Self::Known(Token::DoubleQuote),
-            "`" => Self::Known(Token::Backtick),
-            "break" => Self::Known(Token::Break),
-            "case" => Self::Known(Token::Case),
-            "chan" => Self::Known(Token::Chan),
-            "const" => Self::Known(Token::Const),
-            "continue" => Self::Known(Token::Continue),
-            "default" => Self::Known(Token::Default),
-            "defer" => Self::Known(Token::Defer),
-            "else" => Self::Known(Token::Else),
-            "fallthrough" => Self::Known(Token::Fallthrough),
-            "for" => Self::Known(Token::For),
-            "func" => Self::Known(Token::Func),
-            "go" => Self::Known(Token::Go),
-            "goto" => Self::Known(Token::Goto),
-            "if" => Self::Known(Token::If),
-            "import" => Self::Known(Token::Import),
-            "interface" => Self::Known(Token::Interface),
-            "map" => Self::Known(Token::Map),
-            "package" => Self::Known(Token::Package),
-            "range" => Self::Known(Token::Range),
-            "return" => Self::Known(Token::Return),
-            "select" => Self::Known(Token::Select),
-            "struct" => Self::Known(Token::Struct),
-            "switch" => Self::Known(Token::Switch),
-            "type" => Self::Known(Token::Type),
-            "var" => Self::Known(Token::Var),
-            unmapped => {
-                debug_assert!(
-                    unmapped.len() < usize::MAX,
-                    "unmapped token spelling fits memory"
-                );
-                Self::NotToken
-            }
-        }
+/// Encode a Go structural [`Role`] into a compact 1-byte raw discriminant (`0..Role::COUNT`).
+#[inline]
+pub(super) fn encode_role(role: Role) -> u8 {
+    let code = FieldCode::from(role).0;
+    u8::try_from(code).unwrap_or(0_u8)
+}
+
+/// Decode a compact 1-byte raw role discriminant directly to [`FieldCode`].
+#[inline]
+pub(super) fn flat_field_code(raw: u8) -> FieldCode {
+    FieldCode(u16::from(raw))
+}
+
+/// Encode an optional operator [`Token`] into a compact 1-byte raw tag (`0` = absent).
+#[inline]
+pub(super) fn encode_op(tok: Token) -> u8 {
+    let base = u16::from(syntax_types::kind_bits(Kind::Token(Token::Comment)));
+    let code = u16::from(syntax_types::kind_bits(Kind::Token(tok)));
+    let offset = code.saturating_sub(base).saturating_add(1_u16);
+    u8::try_from(offset).unwrap_or(0_u8)
+}
+
+/// Decode a compact 1-byte operator raw tag back to [`OpLookup`].
+#[inline]
+pub(super) fn decode_op(raw: u8) -> OpLookup {
+    if raw == 0_u8 {
+        return OpLookup::Absent;
+    }
+    let idx = u16::from(raw.saturating_sub(1_u8));
+    match Token::from_repr(idx) {
+        Some(tok) => OpLookup::Present(tok),
+        None => OpLookup::Absent,
     }
 }
 
-impl From<FieldSchema<'_>> for Role {
-    fn from(FieldSchema(name): FieldSchema<'_>) -> Self {
-        match name {
-            "alias" => Self::Alias,
-            "alternative" => Self::Alternative,
-            "arguments" => Self::Arguments,
-            "body" => Self::Body,
-            "capacity" => Self::Capacity,
-            "channel" => Self::Channel,
-            "communication" => Self::Communication,
-            "condition" => Self::Condition,
-            "consequence" => Self::Consequence,
-            "element" => Self::Element,
-            "end" => Self::End,
-            "field" => Self::Field,
-            "function" => Self::Function,
-            "index" => Self::Index,
-            "initializer" => Self::Initializer,
-            "key" => Self::Key,
-            "label" => Self::Label,
-            "left" => Self::Left,
-            "length" => Self::Length,
-            "name" => Self::Name,
-            "operand" => Self::Operand,
-            "operator" => Self::Operator,
-            "package" => Self::Package,
-            "parameters" => Self::Parameters,
-            "path" => Self::Path,
-            "receiver" => Self::Receiver,
-            "result" => Self::Result,
-            "right" => Self::Right,
-            "start" => Self::Start,
-            "tag" => Self::Tag,
-            "type" => Self::Type,
-            "type_arguments" => Self::TypeArguments,
-            "type_parameters" => Self::TypeParameters,
-            "update" => Self::Update,
-            "value" => Self::Value,
-            unmapped => {
-                debug_assert!(
-                    unmapped.len() < usize::MAX,
-                    "unmapped field name fits memory"
-                );
-                Self::None
-            }
-        }
+/// Resolve the Ryo [`OperatorTag`] carried by a [`FlatGoNode`] in O(1).
+#[inline]
+pub(super) fn flat_operator_tag(flat: FlatGoNode) -> OperatorTag {
+    if flat.op_raw == 0_u8 {
+        return OperatorTag::Absent;
+    }
+    let DecodedNodeKind::Known(node) = decode_node(flat.kind_raw) else {
+        return OperatorTag::Absent;
+    };
+    if node == Node::ReceiveStatement {
+        return OperatorTag::Absent;
+    }
+    match decode_op(flat.op_raw) {
+        OpLookup::Present(tok) => OperatorTag::Kind(syntax_types::kind_bits(Kind::Token(tok))),
+        OpLookup::Absent => OperatorTag::Absent,
     }
 }
 
-/// Whether `node` is guaranteed to have zero direct named child productions in `tree-sitter-go`.
+/// Map a lexical token kind to its vocabulary [`Token`], if it is a direct anonymous token.
+#[inline]
+pub(super) const fn lex_to_token(kind: LexKind) -> OpLookup {
+    match kind {
+        LexKind::Add => OpLookup::Present(Token::Add),
+        LexKind::Sub => OpLookup::Present(Token::Sub),
+        LexKind::Mul => OpLookup::Present(Token::Mul),
+        LexKind::Quo => OpLookup::Present(Token::Quo),
+        LexKind::Rem => OpLookup::Present(Token::Rem),
+        LexKind::And => OpLookup::Present(Token::And),
+        LexKind::Or => OpLookup::Present(Token::Or),
+        LexKind::Xor => OpLookup::Present(Token::Xor),
+        LexKind::Shl => OpLookup::Present(Token::Shl),
+        LexKind::Shr => OpLookup::Present(Token::Shr),
+        LexKind::AndNot => OpLookup::Present(Token::AndNot),
+        LexKind::AddAssign => OpLookup::Present(Token::AddAssign),
+        LexKind::SubAssign => OpLookup::Present(Token::SubAssign),
+        LexKind::MulAssign => OpLookup::Present(Token::MulAssign),
+        LexKind::QuoAssign => OpLookup::Present(Token::QuoAssign),
+        LexKind::RemAssign => OpLookup::Present(Token::RemAssign),
+        LexKind::AndAssign => OpLookup::Present(Token::AndAssign),
+        LexKind::OrAssign => OpLookup::Present(Token::OrAssign),
+        LexKind::XorAssign => OpLookup::Present(Token::XorAssign),
+        LexKind::ShlAssign => OpLookup::Present(Token::ShlAssign),
+        LexKind::ShrAssign => OpLookup::Present(Token::ShrAssign),
+        LexKind::AndNotAssign => OpLookup::Present(Token::AndNotAssign),
+        LexKind::Land => OpLookup::Present(Token::Land),
+        LexKind::Lor => OpLookup::Present(Token::Lor),
+        LexKind::Arrow => OpLookup::Present(Token::Arrow),
+        LexKind::Inc => OpLookup::Present(Token::Inc),
+        LexKind::Dec => OpLookup::Present(Token::Dec),
+        LexKind::Eql => OpLookup::Present(Token::Eql),
+        LexKind::Lss => OpLookup::Present(Token::Lss),
+        LexKind::Gtr => OpLookup::Present(Token::Gtr),
+        LexKind::Assign => OpLookup::Present(Token::Assign),
+        LexKind::Not => OpLookup::Present(Token::Not),
+        LexKind::Neq => OpLookup::Present(Token::Neq),
+        LexKind::Leq => OpLookup::Present(Token::Leq),
+        LexKind::Geq => OpLookup::Present(Token::Geq),
+        LexKind::Define => OpLookup::Present(Token::Define),
+        LexKind::Ellipsis => OpLookup::Present(Token::Ellipsis),
+        LexKind::Lparen => OpLookup::Present(Token::Lparen),
+        LexKind::Lbrack => OpLookup::Present(Token::Lbrack),
+        LexKind::Lbrace => OpLookup::Present(Token::Lbrace),
+        LexKind::Comma => OpLookup::Present(Token::Comma),
+        LexKind::Period => OpLookup::Present(Token::Period),
+        LexKind::Rparen => OpLookup::Present(Token::Rparen),
+        LexKind::Rbrack => OpLookup::Present(Token::Rbrack),
+        LexKind::Rbrace => OpLookup::Present(Token::Rbrace),
+        LexKind::Semi => OpLookup::Present(Token::Semicolon),
+        LexKind::Colon => OpLookup::Present(Token::Colon),
+        LexKind::Tilde => OpLookup::Present(Token::Tilde),
+        LexKind::KwBreak => OpLookup::Present(Token::Break),
+        LexKind::KwCase => OpLookup::Present(Token::Case),
+        LexKind::KwChan => OpLookup::Present(Token::Chan),
+        LexKind::KwConst => OpLookup::Present(Token::Const),
+        LexKind::KwContinue => OpLookup::Present(Token::Continue),
+        LexKind::KwDefault => OpLookup::Present(Token::Default),
+        LexKind::KwDefer => OpLookup::Present(Token::Defer),
+        LexKind::KwElse => OpLookup::Present(Token::Else),
+        LexKind::KwFallthrough => OpLookup::Present(Token::Fallthrough),
+        LexKind::KwFor => OpLookup::Present(Token::For),
+        LexKind::KwFunc => OpLookup::Present(Token::Func),
+        LexKind::KwGo => OpLookup::Present(Token::Go),
+        LexKind::KwGoto => OpLookup::Present(Token::Goto),
+        LexKind::KwIf => OpLookup::Present(Token::If),
+        LexKind::KwImport => OpLookup::Present(Token::Import),
+        LexKind::KwInterface => OpLookup::Present(Token::Interface),
+        LexKind::KwMap => OpLookup::Present(Token::Map),
+        LexKind::KwPackage => OpLookup::Present(Token::Package),
+        LexKind::KwRange => OpLookup::Present(Token::Range),
+        LexKind::KwReturn => OpLookup::Present(Token::Return),
+        LexKind::KwSelect => OpLookup::Present(Token::Select),
+        LexKind::KwStruct => OpLookup::Present(Token::Struct),
+        LexKind::KwSwitch => OpLookup::Present(Token::Switch),
+        LexKind::KwType => OpLookup::Present(Token::Type),
+        LexKind::KwVar => OpLookup::Present(Token::Var),
+        LexKind::Eof
+        | LexKind::AsiSemi
+        | LexKind::Ident
+        | LexKind::IntLit
+        | LexKind::FloatLit
+        | LexKind::ImagLit
+        | LexKind::RuneLit
+        | LexKind::StringLit
+        | LexKind::RawStringLit => OpLookup::Absent,
+    }
+}
+
+/// Whether `node` is guaranteed to have zero direct named child productions.
 pub(super) const fn is_leaf_node(node: Node) -> Flag {
     if matches!(
         node,
@@ -342,6 +223,15 @@ pub(super) const fn is_leaf_node(node: Node) -> Flag {
         Flag::Raised
     } else {
         Flag::Lowered
+    }
+}
+
+/// Whether the packed `FlatGoNode` kind is guaranteed leaf.
+#[inline]
+pub(super) fn flat_is_leaf(raw: u8) -> Flag {
+    match decode_node(raw) {
+        DecodedNodeKind::Known(node) => is_leaf_node(node),
+        DecodedNodeKind::Unknown => Flag::Raised,
     }
 }
 
@@ -386,8 +276,9 @@ const fn binding_decl_or_expr_action(node: Node) -> BindingNodeAction {
     BindingNodeAction::Children
 }
 
-/// Precompute the O(1) binding-walk dispatch action for a concrete Go `Node`.
-const fn binding_action_of(node: Node) -> BindingNodeAction {
+/// Precompute the O(1) binding-walk dispatch action for a concrete Go [`Node`].
+#[inline]
+pub(super) const fn binding_action_of(node: Node) -> BindingNodeAction {
     if matches!(node, Node::Identifier) {
         return BindingNodeAction::Ident;
     }
@@ -434,154 +325,84 @@ const fn binding_action_of(node: Node) -> BindingNodeAction {
     binding_decl_or_expr_action(node)
 }
 
-/// Build the O(1) lookup tables once at provider construction from `tree_sitter_go::LANGUAGE`.
-pub(super) fn build_tables() -> GoGrammarTables {
-    let lang = go_language();
-    let kind_count = lang.node_kind_count();
-    let mut node_by_id = vec![MappedNode::NotNode; kind_count];
-    let mut token_by_id = vec![MappedToken::NotToken; kind_count];
-    let mut leaf_by_id = vec![Flag::Lowered; kind_count];
-    let mut binding_action_by_id = vec![BindingNodeAction::Skip; kind_count];
-    let mut comment_kind_id = TsKindId(u16::MAX);
-    let mut type_case_kind_id = TsKindId(u16::MAX);
-    let mut define_kind_id = TsKindId(u16::MAX);
-    let mut assign_kind_id = TsKindId(u16::MAX);
-    let mut arrow_kind_id = TsKindId(u16::MAX);
-
-    for raw_id in 0..kind_count {
-        let Ok(kind_id) = u16::try_from(raw_id) else {
-            break;
-        };
-        let Some(name) = lang.node_kind_for_id(kind_id) else {
-            continue;
-        };
-        if lang.node_kind_is_named(kind_id) {
-            if name == KIND_COMMENT {
-                comment_kind_id = TsKindId(kind_id);
-                if let Some(slot) = token_by_id.get_mut(raw_id) {
-                    *slot = MappedToken::Known(Token::Comment);
-                }
-            } else if let MappedNode::Known(node) = MappedNode::from(KindSchema(name)) {
-                if node == Node::TypeCase {
-                    type_case_kind_id = TsKindId(kind_id);
-                }
-                if let Some(slot) = node_by_id.get_mut(raw_id) {
-                    *slot = MappedNode::Known(node);
-                }
-                if let Some(slot) = leaf_by_id.get_mut(raw_id) {
-                    *slot = is_leaf_node(node);
-                }
-                if let Some(slot) = binding_action_by_id.get_mut(raw_id) {
-                    *slot = binding_action_of(node);
-                }
-            } else {
-                // Supertype or unnamed hidden grammar rule; not emitted as a concrete node.
-            }
-        } else if let MappedToken::Known(tok) = MappedToken::from(TokenSchema(name)) {
-            if name == OP_DEFINE {
-                define_kind_id = TsKindId(kind_id);
-            } else if name == OP_ASSIGN {
-                assign_kind_id = TsKindId(kind_id);
-            } else if name == OP_ARROW {
-                arrow_kind_id = TsKindId(kind_id);
-            } else {
-                // Other anonymous token.
-            }
-            if let Some(slot) = token_by_id.get_mut(raw_id) {
-                *slot = MappedToken::Known(tok);
-            }
-        } else {
-            // Unmapped anonymous sentinel such as NUL.
-        }
-    }
-
-    let field_count = lang.field_count();
-    let mut field_by_ts_id = vec![FieldCode::NO_FIELD; field_count + 1];
-    let mut ts_field_by_code = vec![MappedTsField::Absent; Role::COUNT];
-    let mut single_field_by_code = vec![Flag::Lowered; Role::COUNT];
-    for raw_id in 1..=field_count {
-        let Ok(ts_id) = u16::try_from(raw_id) else {
-            break;
-        };
-        let Some(name) = lang.field_name_for_id(ts_id) else {
-            continue;
-        };
-        let mapped = Role::from(FieldSchema(name));
-        let code = FieldCode::from(mapped);
-        if let Some(slot) = field_by_ts_id.get_mut(raw_id) {
-            *slot = code;
-        }
-        if let Some(nz) = NonZeroU16::new(ts_id)
-            && let Some(slot) = ts_field_by_code.get_mut(usize::from(code.0))
-        {
-            *slot = MappedTsField::Present(nz);
-        }
-        if !matches!(mapped, Role::None | Role::Name | Role::Type)
-            && let Some(slot) = single_field_by_code.get_mut(usize::from(code.0))
-        {
-            *slot = Flag::Raised;
-        }
-    }
-
-    let fields = build_field_ids(&lang);
-
-    GoGrammarTables {
-        node_by_id: node_by_id.into_boxed_slice(),
-        token_by_id: token_by_id.into_boxed_slice(),
-        leaf_by_id: leaf_by_id.into_boxed_slice(),
-        binding_action_by_id: binding_action_by_id.into_boxed_slice(),
-        field_by_ts_id: field_by_ts_id.into_boxed_slice(),
-        ts_field_by_code: ts_field_by_code.into_boxed_slice(),
-        single_field_by_code: single_field_by_code.into_boxed_slice(),
-        comment_kind_id,
-        type_case_kind_id,
-        define_kind_id,
-        assign_kind_id,
-        arrow_kind_id,
-        fields,
-    }
-}
-
-/// Resolve one named `tree-sitter-go` field into a `MappedTsField`.
-fn lookup_field(lang: &Language, name: &str) -> MappedTsField {
-    lang.field_id_for_name(name)
-        .map_or(MappedTsField::Absent, MappedTsField::Present)
-}
-
-/// Precompute all numeric `tree-sitter-go` field ids used by internal analysis passes.
-fn build_field_ids(lang: &Language) -> GoFieldIds {
-    GoFieldIds {
-        alias: lookup_field(lang, FIELD_ALIAS),
-        body: lookup_field(lang, FIELD_BODY),
-        communication: lookup_field(lang, FIELD_COMMUNICATION),
-        field: lookup_field(lang, FIELD_FIELD),
-        initializer: lookup_field(lang, FIELD_INITIALIZER),
-        key: lookup_field(lang, FIELD_KEY),
-        left: lookup_field(lang, FIELD_LEFT),
-        name: lookup_field(lang, FIELD_NAME),
-        operand: lookup_field(lang, FIELD_OPERAND),
-        operator: lookup_field(lang, FIELD_OPERATOR),
-        package: lookup_field(lang, FIELD_PACKAGE),
-        parameters: lookup_field(lang, FIELD_PARAMETERS),
-        path: lookup_field(lang, FIELD_PATH),
-        receiver: lookup_field(lang, FIELD_RECEIVER),
-        result: lookup_field(lang, FIELD_RESULT),
-        right: lookup_field(lang, FIELD_RIGHT),
-        ty: lookup_field(lang, FIELD_TYPE),
-        type_parameters: lookup_field(lang, FIELD_TYPE_PARAMETERS),
-        value: lookup_field(lang, FIELD_VALUE),
-    }
-}
-
-/// Look up a single direct child of `node` by precomputed `tree-sitter` field id.
+/// Borrow source text slice covered by `flat`.
 #[inline]
-pub(super) fn child_of(node: TsNode<'_>, field: MappedTsField) -> TsChild<'_> {
-    match field {
-        MappedTsField::Present(fid) => match node.child_by_field_id(fid.get()) {
-            Some(child) => TsChild::Present(child),
-            None => TsChild::Absent,
-        },
-        MappedTsField::Absent => TsChild::Absent,
+pub(super) fn flat_text(flat: FlatGoNode, source: SourceText<'_>) -> &str {
+    let Some(text) = source
+        .0
+        .get(u32_to_usize(flat.start)..u32_to_usize(flat.end))
+    else {
+        return "";
+    };
+    text
+}
+
+/// Look up the first direct child of `parent` whose field matches `role`.
+#[inline]
+pub(super) fn child_by_role(nodes: &[FlatGoNode], parent: GoNode, role: Role) -> NodeSlot {
+    let Some(&pflat) = nodes.get(u32_to_usize(parent.0)) else {
+        return NodeSlot::Absent;
+    };
+    let target = encode_role(role);
+    let mut idx = parent.0.saturating_add(1_u32);
+    while idx < pflat.subtree_end {
+        let Some(&cflat) = nodes.get(u32_to_usize(idx)) else {
+            break;
+        };
+        if cflat.field_raw == target {
+            return NodeSlot::Present(GoNode(idx));
+        }
+        idx = cflat.subtree_end;
+    }
+    NodeSlot::Absent
+}
+
+/// Look up the first direct child of `parent` regardless of field role.
+#[inline]
+pub(super) fn first_child(nodes: &[FlatGoNode], parent: GoNode) -> NodeSlot {
+    let Some(&pflat) = nodes.get(u32_to_usize(parent.0)) else {
+        return NodeSlot::Absent;
+    };
+    let child_idx = parent.0.saturating_add(1_u32);
+    if child_idx < pflat.subtree_end {
+        NodeSlot::Present(GoNode(child_idx))
+    } else {
+        NodeSlot::Absent
+    }
+}
+
+/// Find the unique direct child of `parent` with matching `field` code.
+#[inline]
+pub(super) fn find_field_child(
+    nodes: &[FlatGoNode],
+    parent: GoNode,
+    field: FieldCode,
+) -> FieldChild<GoNode> {
+    let Ok(target) = u8::try_from(field.0) else {
+        return FieldChild::Absent;
+    };
+    let Some(&pflat) = nodes.get(u32_to_usize(parent.0)) else {
+        return FieldChild::Absent;
+    };
+    let mut found = super::types::SingleMatch::Absent;
+    let mut idx = parent.0.saturating_add(1_u32);
+    while idx < pflat.subtree_end {
+        let Some(&cflat) = nodes.get(u32_to_usize(idx)) else {
+            break;
+        };
+        if cflat.field_raw == target {
+            match found {
+                super::types::SingleMatch::Absent => {
+                    found = super::types::SingleMatch::Single(GoNode(idx));
+                }
+                super::types::SingleMatch::Single(_) => return FieldChild::Multiple,
+            }
+        }
+        idx = cflat.subtree_end;
+    }
+    match found {
+        super::types::SingleMatch::Absent => FieldChild::Absent,
+        super::types::SingleMatch::Single(node) => FieldChild::Single(node),
     }
 }
 
@@ -622,64 +443,26 @@ pub(super) fn to_offset(byte_pos: usize, bom: Offset) -> Offset {
     }
 }
 
-/// Convert a `tree_sitter::Node` byte range into a checked `ByteSpan` shifted by optional BOM length.
+/// Convert a `FlatGoNode` byte range into a BOM-shifted `ByteSpan`.
 #[inline]
-pub(super) fn checked_node_span(node: TsNode<'_>, bom: Offset) -> Result<ByteSpan, OffsetOverflow> {
-    Ok(ByteSpan {
-        start: checked_offset(node.start_byte(), bom)?,
-        end: checked_offset(node.end_byte(), bom)?,
-    })
-}
-
-/// Convert a `tree_sitter::Node` byte range into a `ByteSpan` shifted by optional BOM length.
-#[inline]
-pub(super) fn node_span(node: TsNode<'_>, bom: Offset) -> ByteSpan {
+pub(super) fn flat_span(flat: FlatGoNode, bom: Offset) -> ByteSpan {
+    let shift = u32::from(bom);
     ByteSpan {
-        start: to_offset(node.start_byte(), bom),
-        end: to_offset(node.end_byte(), bom),
+        start: Offset::from(flat.start.saturating_add(shift)),
+        end: Offset::from(flat.end.saturating_add(shift)),
     }
 }
 
-/// Collect syntax error and missing-token spans when `root.has_error()` is raised.
-pub(super) fn collect_parse_errors(
-    root: TsNode<'_>,
-    bom: Offset,
-    out: &mut Vec<ByteSpan>,
-) -> Result<(), WalkError> {
-    let mut cursor = root.walk();
-    let mut depth = 0_usize;
-    let mut step = WalkStep::Descend;
-    loop {
-        if step == WalkStep::Advance {
-            if depth == 0_usize {
-                break;
-            }
-            if cursor.goto_next_sibling() {
-                step = WalkStep::Descend;
-                continue;
-            }
-            if !cursor.goto_parent() {
-                break;
-            }
-            depth = depth.saturating_sub(1_usize);
-            continue;
-        }
-        let node = cursor.node();
-        if node.is_error() || node.is_missing() {
-            let Ok(span) = checked_node_span(node, bom) else {
-                return Err(WalkError::Library);
-            };
-            out.push(span);
-            step = WalkStep::Advance;
-            continue;
-        }
-        if node.has_error() && cursor.goto_first_child() {
-            depth = depth.saturating_add(1_usize);
-            continue;
-        }
-        step = WalkStep::Advance;
-    }
-    Ok(())
+/// Convert a `GoNode` inside `nodes` into its BOM-shifted `ByteSpan`.
+#[inline]
+pub(super) fn node_span(nodes: &[FlatGoNode], node: GoNode, bom: Offset) -> ByteSpan {
+    nodes.get(u32_to_usize(node.0)).map_or(
+        ByteSpan {
+            start: Offset::from(0_u32),
+            end: Offset::from(0_u32),
+        },
+        |&flat| flat_span(flat, bom),
+    )
 }
 
 #[cfg(test)]

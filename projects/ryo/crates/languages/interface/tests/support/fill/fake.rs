@@ -163,16 +163,16 @@ impl Fillers for PooledFillWalk {
             let provider=PooledFunctionItem { instruments: Off };
             let mut bound = ryo_language::fills!(@bind &provider,rows);
             match demand {
-                Demand::Columns(_) | Demand::Exists => ryo_language::connection::concepts::fill_dispatch::interface::FillDispatchServicePort::fill_all(&mut bound, file, words),
-                Demand::Key { .. } => ryo_language::connection::concepts::fill_dispatch::interface::FillDispatchServicePort::fill_for_key(&mut bound, file, words),
+                Demand::Columns(_) | Demand::Exists => ryo_language::connection::concepts::fill_dispatch::interface::FillDispatchServicePort::fill_all(&mut bound, ryo_language::connection::types::FillContext { file, words }),
+                Demand::Key { .. } => ryo_language::connection::concepts::fill_dispatch::interface::FillDispatchServicePort::fill_for_key(&mut bound, ryo_language::connection::types::FillContext { file, words }),
             }
         }
         fn token_link(&self,file: &mut Self::File<'_>, words: &mut Dictionary, demand: &Demand, rows: &mut impl Rows<TokenLinkRow>) -> Fill {
             let provider=PooledTokenLinkItem { instruments: Off };
             let mut bound = ryo_language::fills!(@bind &provider,rows,ryo_language::walk::factory::new(*self.instruments()));
             match demand {
-                Demand::Columns(_) | Demand::Exists => ryo_language::connection::concepts::keyed_fill_dispatch::interface::KeyedFillDispatchServicePort::fill_all(&mut bound, file, words),
-                Demand::Key { column, key } => ryo_language::connection::concepts::keyed_fill_dispatch::interface::KeyedFillDispatchServicePort::fill_by_key(&mut bound, file, words, *column, *key),
+                Demand::Columns(_) | Demand::Exists => ryo_language::connection::concepts::keyed_fill_dispatch::interface::KeyedFillDispatchServicePort::fill_all(&mut bound, ryo_language::connection::types::FillContext { file, words }),
+                Demand::Key { column, key } => ryo_language::connection::concepts::keyed_fill_dispatch::interface::KeyedFillDispatchServicePort::fill_by_key(&mut bound, ryo_language::connection::types::FillContext { file, words }, *column, *key),
             }
         }
         fn completeness(&self,_: &Self::File<'_>) -> FileCompleteness {

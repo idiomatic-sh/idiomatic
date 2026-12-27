@@ -1,8 +1,8 @@
 //! File-preorder stream slot state machines and filtering helpers for `evaluator`.
 
-use super::super::types::{EvalCtx, EvalInt, EvalReject, FactRow, OpEntry, Scalar};
-use super::window::{CondSlotRange, StreamEnv, StreamKey, StreamSlotState};
-use super::window_eval::{collect_child_counts_for, collect_ops_for, eval_row_inner};
+use super::super::types::{EvalCtx, EvalInt, EvalReject, FactRow, WinScalar};
+use super::window::{CondSlotRange, StreamEnv, StreamSlotState};
+use super::window_eval::StreamEvalScratch;
 use super::{condition, extent, row_eval, scalars, window};
 use crate::direct_match::concepts::vm_ir::schema::CompiledRegex;
 use crate::direct_match::schema::{CompiledClause, CompiledCondition, FileContext, SourceBytes};
@@ -13,437 +13,509 @@ use ryo_language::{Count, Flag};
 use ryo_plan::pattern_plan::types::MatchValue;
 use std::mem;
 
-/// Construct an empty `StreamSlotState::PriorCount` entry.
-#[inline]
-fn make_prior_count_slot<'a>(
+/// High-water retain capacity for reusable stream slot compilation buffers.
+const STREAM_SCRATCH_RETAIN_CAP: usize = 64;
+
+/// Half-open `[start, end)` range inside a flat CSR vector.
+#[derive(Clone, Copy)]
+struct SliceRange {
+    /// Inclusive start index.
+    start: usize,
+    /// Exclusive end index.
+    end: usize,
+}
+
+/// Discriminant for a pending stream operator discovered during pure AST collection.
+#[derive(Clone, Copy)]
+enum PendingSlotKind {
+    /// `FirstInFile(inner)`.
+    First,
+    /// `PrevInFile(inner)`.
+    Prev,
+    /// `PriorCountInFile(inner)`.
+    PriorCount,
+    /// `CountInFile(inner)`.
+    TotalCount,
+}
+
+/// Pending stream slot specification awaiting initialization against `rows`.
+#[derive(Clone, Copy)]
+struct PendingStreamSlot<'a> {
+    /// Stream operator kind.
+    kind: PendingSlotKind,
+    /// Inner expression evaluated per row.
     inner: &'a MatchValue,
+    /// Inline regex table for `inner`.
     expr_regexes: &'a [CompiledRegex],
+    /// Starting regex cursor offset for `inner`.
     rx_offset: Count,
-) -> StreamSlotState<'a> {
-    StreamSlotState::PriorCount {
-        inner,
-        expr_regexes,
-        rx_offset,
-        seen: FxHashMap::default(),
-    }
 }
 
-/// Count per-key occurrences of `inner` across all `rows` for `MatchValue::CountInFile`.
-fn count_stream_totals<T>(
-    tree: &T,
-    inner: &MatchValue,
-    expr_regexes: &[CompiledRegex],
-    rx_offset: Count,
-    rows: &[FactRow<T::Node>],
-    env: StreamEnv<'_>,
-) -> FxHashMap<StreamKey, EvalInt>
-where
-    T: SyntaxTreeServicePort,
-{
-    let mut totals: FxHashMap<StreamKey, EvalInt> = FxHashMap::default();
-    let mut ops = Vec::new();
-    for row in rows {
-        if let Ok(val) = eval_row_inner(tree, inner, row, env, expr_regexes, rx_offset, &mut ops)
-            && let Ok(key) = window::scalar_to_stream_key(val)
-        {
-            let entry = totals.entry(key).or_insert(EvalInt(0));
-            entry.0 += 1;
-        }
-    }
-    totals
+/// One compiled `or`-group branch tagged with its owning group ordinal.
+#[derive(Clone, Copy)]
+struct CompiledStreamBranch {
+    /// Owning stream `or`-group ordinal.
+    group_id: usize,
+    /// Slice range of conditions in `CompiledStreamSlots::conds`.
+    conds: SliceRange,
 }
 
-/// Evaluate the first row's scalar value for `MatchValue::FirstInFile`.
-fn eval_first_in_file<T>(
-    tree: &T,
-    inner: &MatchValue,
-    expr_regexes: &[CompiledRegex],
-    rx_offset: Count,
-    rows: &[FactRow<T::Node>],
-    env: StreamEnv<'_>,
-) -> Result<Scalar<'static>, EvalReject>
-where
-    T: SyntaxTreeServicePort,
-{
-    let mut ops = Vec::new();
-    match rows.first() {
-        Some(first) => eval_row_inner(tree, inner, first, env, expr_regexes, rx_offset, &mut ops),
-        None => Err(EvalReject::Undefined),
-    }
-}
-
-/// Iteratively initialize per-slot file-stream state machines for all stream expressions in `expr`.
-fn collect_stream_slots<'a, T>(
-    tree: &T,
-    expr: &'a MatchValue,
-    expr_regexes: &'a [CompiledRegex],
-    rx_cursor: &mut Count,
-    rows: &[FactRow<T::Node>],
-    env: StreamEnv<'_>,
-    out: &mut Vec<StreamSlotState<'a>>,
-) where
-    T: SyntaxTreeServicePort,
-{
-    let mut stack = vec![expr];
-    while let Some(cur) = stack.pop() {
-        match cur {
-            MatchValue::FirstInFile(inner) => {
-                let rx_offset = *rx_cursor;
-                rx_cursor.0 += scalars::count_expr_regexes(inner).0;
-                let value = eval_first_in_file(tree, inner, expr_regexes, rx_offset, rows, env);
-                out.push(StreamSlotState::First { value });
-            }
-            MatchValue::PrevInFile(inner) => {
-                let rx_offset = *rx_cursor;
-                rx_cursor.0 += scalars::count_expr_regexes(inner).0;
-                out.push(StreamSlotState::Prev {
-                    inner,
-                    expr_regexes,
-                    rx_offset,
-                    prev: Err(EvalReject::Undefined),
-                });
-            }
-            MatchValue::PriorCountInFile(inner) => {
-                let rx_offset = *rx_cursor;
-                rx_cursor.0 += scalars::count_expr_regexes(inner).0;
-                out.push(make_prior_count_slot(inner, expr_regexes, rx_offset));
-            }
-            MatchValue::CountInFile(inner) => {
-                let rx_offset = *rx_cursor;
-                rx_cursor.0 += scalars::count_expr_regexes(inner).0;
-                let totals = count_stream_totals(tree, inner, expr_regexes, rx_offset, rows, env);
-                out.push(StreamSlotState::TotalCount {
-                    inner,
-                    expr_regexes,
-                    rx_offset,
-                    totals,
-                });
-            }
-            MatchValue::CountMatches(inner, _) | MatchValue::DistinctMatches(inner, _) => {
-                rx_cursor.0 += 1;
-                stack.push(inner);
-            }
-            MatchValue::Tuple(items) => stack.extend(items.iter().rev()),
-            MatchValue::StripPrefix(inner, _)
-            | MatchValue::StripSuffix(inner, _)
-            | MatchValue::Lower(inner)
-            | MatchValue::NaturalKey(inner)
-            | MatchValue::CharLen(inner) => stack.push(inner),
-            MatchValue::Concat(lhs, rhs)
-            | MatchValue::Add(lhs, rhs)
-            | MatchValue::Subtract(lhs, rhs) => {
-                stack.push(rhs);
-                stack.push(lhs);
-            }
-            MatchValue::Path(_)
-            | MatchValue::Bytes(_)
-            | MatchValue::ByteSet(_)
-            | MatchValue::TupleSet(_)
-            | MatchValue::Number(_)
-            | MatchValue::Read(..)
-            | MatchValue::Between(..)
-            | MatchValue::LeadingGap(_)
-            | MatchValue::TrailingGap(_)
-            | MatchValue::AncestorCount(..)
-            | MatchValue::ChildCount(..)
-            | MatchValue::Maximum(_)
-            | MatchValue::DistinctCount(_) => {}
-        }
-    }
-}
-
-/// Advance one file-stream slot state machine for `row` and return its current value.
-fn step_stream_slot<T>(
-    tree: &T,
-    slot: &mut StreamSlotState<'_>,
-    row: &FactRow<T::Node>,
-    env: StreamEnv<'_>,
-    ops: &mut Vec<OpEntry>,
-) -> Result<Scalar<'static>, EvalReject>
-where
-    T: SyntaxTreeServicePort,
-{
-    match slot {
-        StreamSlotState::First { value } => value.clone(),
-        StreamSlotState::Prev {
-            inner,
-            expr_regexes,
-            rx_offset,
-            prev,
-        } => {
-            let cur = eval_row_inner(tree, inner, row, env, expr_regexes, *rx_offset, ops);
-            mem::replace(prev, cur)
-        }
-        StreamSlotState::PriorCount {
-            inner,
-            expr_regexes,
-            rx_offset,
-            seen,
-        } => {
-            let val = eval_row_inner(tree, inner, row, env, expr_regexes, *rx_offset, ops)?;
-            let key = window::scalar_to_stream_key(val)?;
-            let entry = seen.entry(key).or_insert(EvalInt(0));
-            let prior = *entry;
-            entry.0 += 1;
-            Ok(Scalar::Number(prior))
-        }
-        StreamSlotState::TotalCount {
-            inner,
-            expr_regexes,
-            rx_offset,
-            totals,
-        } => {
-            let val = eval_row_inner(tree, inner, row, env, expr_regexes, *rx_offset, ops)?;
-            let key = window::scalar_to_stream_key(val)?;
-            let total = totals.get(&key).copied().unwrap_or(EvalInt(0));
-            Ok(Scalar::Number(total))
-        }
-    }
-}
-
-/// Evaluate one stream-windowed condition against the current row's precomputed slot values.
-fn eval_stream_cond<T>(
-    tree: &T,
-    cond: &CompiledCondition,
-    range: CondSlotRange,
-    row: &FactRow<T::Node>,
-    env: StreamEnv<'_>,
-    row_vals: &[Result<Scalar<'static>, EvalReject>],
-    ops: &mut Vec<OpEntry>,
-) -> Result<Flag, WalkError>
-where
-    T: SyntaxTreeServicePort,
-{
-    collect_ops_for(
-        tree,
-        &[&cond.condition.left, &cond.condition.right],
-        &row.bindings,
-        ops,
-    );
-    let mut child_counts = Vec::new();
-    collect_child_counts_for(
-        tree,
-        &[&cond.condition.left, &cond.condition.right],
-        &row.bindings,
-        &mut child_counts,
-    );
-    let ctx = EvalCtx {
-        bindings: &row.bindings,
-        source: env.src,
-        file: env.file,
-        line_starts: env.starts,
-        facts: &row.facts,
-        ops,
-        anc_counts: &row.anc_counts,
-        anc_count_queries: env.anc_count_queries,
-        child_counts: &child_counts,
-        window: Err(EvalReject::Undefined),
-    };
-    let slice = row_vals.get(range.start.0..range.end.0).unwrap_or(&[]);
-    row_eval::eval_result_to_flag(condition::eval_cond_with_windows(cond, &ctx, slice))
-}
-
-/// Registered file-stream slot state machines and their per-condition ranges for one clause.
+/// Flat CSR representation of registered file-stream slot state machines and condition ranges.
 struct CompiledStreamSlots<'a> {
     /// Ordered slot state machines stepped once per row.
     slots: Vec<StreamSlotState<'a>>,
-    /// Top-level stream conditions paired with their slot range.
-    cond_ranges: Vec<(&'a CompiledCondition, CondSlotRange)>,
-    /// Stream `or` groups paired with per-branch condition slot ranges.
-    og_ranges: Vec<Vec<Vec<(&'a CompiledCondition, CondSlotRange)>>>,
+    /// Shared prior-occurrence map keyed by `(slot_idx, key)` for all `PriorCountInFile` slots.
+    prior_seen: FxHashMap<(usize, WinScalar), EvalInt>,
+    /// Shared total-occurrence map keyed by `(slot_idx, key)` for all `CountInFile` slots.
+    total_counts: FxHashMap<(usize, WinScalar), EvalInt>,
+    /// Flat list of all stream conditions (top-level followed by `or`-group branch conditions).
+    conds: Vec<(&'a CompiledCondition, CondSlotRange)>,
+    /// Exclusive end index of top-level stream conditions inside `conds`.
+    top_cond_end: usize,
+    /// Flat list of `or`-group branches in ascending `group_id` order.
+    branches: Vec<CompiledStreamBranch>,
+    /// Number of active stream `or` groups.
+    group_count: usize,
 }
 
-/// Register stream slots for one condition's left and right sides and return their slot range.
-fn register_cond_stream_slots<'a, T>(
-    tree: &T,
-    cond: &'a CompiledCondition,
-    rows: &[FactRow<T::Node>],
-    env: StreamEnv<'_>,
-    slots: &mut Vec<StreamSlotState<'a>>,
-) -> CondSlotRange
+/// Builder compiling file-stream slots into a flat CSR `CompiledStreamSlots` structure.
+struct StreamSlotBuilder<'a, 't, 'r, T: SyntaxTreeServicePort> {
+    /// Live syntax tree for evaluating `FirstInFile` and `CountInFile` initial states.
+    tree: &'t T,
+    /// File-ordered rows for the clause.
+    rows: &'r [FactRow<T::Node>],
+    /// Borrowed file metadata and line-start index.
+    env: StreamEnv<'t>,
+    /// Accumulated compiled slots and CSR condition tables.
+    compiled: CompiledStreamSlots<'a>,
+    /// Reusable evaluation scratch buffers.
+    scratch: StreamEvalScratch<'a, T::Node>,
+    /// Reusable AST traversal stack for pure slot collection.
+    ast_stack: Vec<&'a MatchValue>,
+    /// Reusable pending slot buffer for one condition.
+    pending: Vec<PendingStreamSlot<'a>>,
+}
+
+impl<'a, T> StreamSlotBuilder<'a, '_, '_, T>
 where
     T: SyntaxTreeServicePort,
 {
-    let start = Count(slots.len());
-    let mut rx_cursor = Count(0);
-    collect_stream_slots(
-        tree,
-        &cond.condition.left,
-        &cond.expr_regexes,
-        &mut rx_cursor,
-        rows,
-        env,
-        slots,
-    );
-    collect_stream_slots(
-        tree,
-        &cond.condition.right,
-        &cond.expr_regexes,
-        &mut rx_cursor,
-        rows,
-        env,
-        slots,
-    );
-    CondSlotRange {
-        start,
-        end: Count(slots.len()),
+    /// Walk `expr` with a pure AST worklist and append pending stream slot specs to `self.pending`.
+    fn collect_pending_expr(
+        &mut self,
+        expr: &'a MatchValue,
+        expr_regexes: &'a [CompiledRegex],
+        rx_cursor: &mut Count,
+    ) {
+        self.ast_stack.clear();
+        if self.ast_stack.capacity() > STREAM_SCRATCH_RETAIN_CAP {
+            self.ast_stack.shrink_to(STREAM_SCRATCH_RETAIN_CAP);
+        }
+        self.ast_stack.push(expr);
+        while let Some(cur) = self.ast_stack.pop() {
+            match cur {
+                MatchValue::FirstInFile(inner) => {
+                    let rx_offset = *rx_cursor;
+                    rx_cursor.0 += scalars::count_expr_regexes(inner).0;
+                    self.pending.push(PendingStreamSlot {
+                        kind: PendingSlotKind::First,
+                        inner,
+                        expr_regexes,
+                        rx_offset,
+                    });
+                }
+                MatchValue::PrevInFile(inner) => {
+                    let rx_offset = *rx_cursor;
+                    rx_cursor.0 += scalars::count_expr_regexes(inner).0;
+                    self.pending.push(PendingStreamSlot {
+                        kind: PendingSlotKind::Prev,
+                        inner,
+                        expr_regexes,
+                        rx_offset,
+                    });
+                }
+                MatchValue::PriorCountInFile(inner) => {
+                    let rx_offset = *rx_cursor;
+                    rx_cursor.0 += scalars::count_expr_regexes(inner).0;
+                    self.pending.push(PendingStreamSlot {
+                        kind: PendingSlotKind::PriorCount,
+                        inner,
+                        expr_regexes,
+                        rx_offset,
+                    });
+                }
+                MatchValue::CountInFile(inner) => {
+                    let rx_offset = *rx_cursor;
+                    rx_cursor.0 += scalars::count_expr_regexes(inner).0;
+                    self.pending.push(PendingStreamSlot {
+                        kind: PendingSlotKind::TotalCount,
+                        inner,
+                        expr_regexes,
+                        rx_offset,
+                    });
+                }
+                MatchValue::CountMatches(inner, _) | MatchValue::DistinctMatches(inner, _) => {
+                    rx_cursor.0 += 1;
+                    self.ast_stack.push(inner);
+                }
+                MatchValue::Tuple(items) => self.ast_stack.extend(items.iter().rev()),
+                MatchValue::StripPrefix(inner, _)
+                | MatchValue::StripSuffix(inner, _)
+                | MatchValue::Lower(inner)
+                | MatchValue::NaturalKey(inner)
+                | MatchValue::CharLen(inner) => self.ast_stack.push(inner),
+                MatchValue::Concat(lhs, rhs)
+                | MatchValue::Add(lhs, rhs)
+                | MatchValue::Subtract(lhs, rhs) => {
+                    self.ast_stack.push(rhs);
+                    self.ast_stack.push(lhs);
+                }
+                MatchValue::Path(_)
+                | MatchValue::Bytes(_)
+                | MatchValue::ByteSet(_)
+                | MatchValue::TupleSet(_)
+                | MatchValue::Number(_)
+                | MatchValue::Read(..)
+                | MatchValue::Between(..)
+                | MatchValue::LeadingGap(_)
+                | MatchValue::TrailingGap(_)
+                | MatchValue::AncestorCount(..)
+                | MatchValue::ChildCount(..)
+                | MatchValue::Maximum(_)
+                | MatchValue::DistinctCount(_) => {}
+            }
+        }
+    }
+
+    /// Materialize all pending stream slot specifications in `self.pending` into `self.compiled.slots`.
+    fn init_pending_slots(&mut self) {
+        let count = self.pending.len();
+        for idx in 0..count {
+            let Some(&spec) = self.pending.get(idx) else {
+                continue;
+            };
+            match spec.kind {
+                PendingSlotKind::First => {
+                    let value = match self.rows.first() {
+                        Some(first) => self.scratch.eval_row_inner(
+                            self.tree,
+                            spec.inner,
+                            first,
+                            self.env,
+                            spec.expr_regexes,
+                            spec.rx_offset,
+                        ),
+                        None => Err(EvalReject::Undefined),
+                    };
+                    self.compiled.slots.push(StreamSlotState::First { value });
+                }
+                PendingSlotKind::Prev => {
+                    self.compiled.slots.push(StreamSlotState::Prev {
+                        inner: spec.inner,
+                        expr_regexes: spec.expr_regexes,
+                        rx_offset: spec.rx_offset,
+                        prev: Err(EvalReject::Undefined),
+                    });
+                }
+                PendingSlotKind::PriorCount => {
+                    self.compiled.slots.push(StreamSlotState::PriorCount {
+                        inner: spec.inner,
+                        expr_regexes: spec.expr_regexes,
+                        rx_offset: spec.rx_offset,
+                    });
+                }
+                PendingSlotKind::TotalCount => {
+                    self.compiled.slots.push(StreamSlotState::TotalCount {
+                        inner: spec.inner,
+                        expr_regexes: spec.expr_regexes,
+                        rx_offset: spec.rx_offset,
+                    });
+                }
+            }
+        }
+    }
+
+    /// Count per-key occurrences across `self.rows` for one `TotalCount` slot.
+    fn populate_one_total_slot(
+        &mut self,
+        slot_idx: usize,
+        inner: &'a MatchValue,
+        expr_regexes: &'a [CompiledRegex],
+        rx_offset: Count,
+    ) {
+        for row in self.rows {
+            if let Ok(key) = self.scratch.eval_row_inner(
+                self.tree,
+                inner,
+                row,
+                self.env,
+                expr_regexes,
+                rx_offset,
+            ) {
+                let entry = self
+                    .compiled
+                    .total_counts
+                    .entry((slot_idx, key))
+                    .or_insert(EvalInt(0));
+                entry.0 += 1;
+            }
+        }
+    }
+
+    /// Populate `self.compiled.total_counts` for every registered `TotalCount` slot.
+    fn populate_total_counts(&mut self) {
+        let slot_count = self.compiled.slots.len();
+        for slot_idx in 0..slot_count {
+            let Some(StreamSlotState::TotalCount {
+                inner,
+                expr_regexes,
+                rx_offset,
+            }) = self.compiled.slots.get(slot_idx)
+            else {
+                continue;
+            };
+            let (inner, expr_regexes, rx_offset) = (*inner, *expr_regexes, *rx_offset);
+            self.populate_one_total_slot(slot_idx, inner, expr_regexes, rx_offset);
+        }
+    }
+
+    /// Register all stream slots for `cond` and record `(cond, range)` in `self.compiled.conds`.
+    fn register_cond(&mut self, cond: &'a CompiledCondition) {
+        let start = Count(self.compiled.slots.len());
+        self.pending.clear();
+        if self.pending.capacity() > STREAM_SCRATCH_RETAIN_CAP {
+            self.pending.shrink_to(STREAM_SCRATCH_RETAIN_CAP);
+        }
+        let mut rx_cursor = Count(0);
+        self.collect_pending_expr(&cond.condition.left, &cond.expr_regexes, &mut rx_cursor);
+        self.collect_pending_expr(&cond.condition.right, &cond.expr_regexes, &mut rx_cursor);
+        self.init_pending_slots();
+        let range = CondSlotRange {
+            start,
+            end: Count(self.compiled.slots.len()),
+        };
+        self.compiled.conds.push((cond, range));
+    }
+
+    /// Register all conditions of one `or` branch and append its branch slice for `group_id`.
+    fn register_branch(&mut self, group_id: usize, branch: &'a [CompiledCondition]) {
+        let branch_start = self.compiled.conds.len();
+        for cond in branch {
+            let start = Count(self.compiled.slots.len());
+            self.pending.clear();
+            if self.pending.capacity() > STREAM_SCRATCH_RETAIN_CAP {
+                self.pending.shrink_to(STREAM_SCRATCH_RETAIN_CAP);
+            }
+            let mut rx_cursor = Count(0);
+            self.collect_pending_expr(&cond.condition.left, &cond.expr_regexes, &mut rx_cursor);
+            self.collect_pending_expr(&cond.condition.right, &cond.expr_regexes, &mut rx_cursor);
+            self.init_pending_slots();
+            let range = CondSlotRange {
+                start,
+                end: Count(self.compiled.slots.len()),
+            };
+            self.compiled.conds.push((cond, range));
+        }
+        self.compiled.branches.push(CompiledStreamBranch {
+            group_id,
+            conds: SliceRange {
+                start: branch_start,
+                end: self.compiled.conds.len(),
+            },
+        });
     }
 }
 
-/// Register stream slots for all conditions in one `or` branch.
-fn build_branch_stream_slots<'a, T>(
-    tree: &T,
-    branch: &'a [CompiledCondition],
-    rows: &[FactRow<T::Node>],
-    env: StreamEnv<'_>,
-    slots: &mut Vec<StreamSlotState<'a>>,
-) -> Vec<(&'a CompiledCondition, CondSlotRange)>
-where
-    T: SyntaxTreeServicePort,
-{
-    let mut cond_list = Vec::with_capacity(branch.len());
-    for cond in branch {
-        let range = register_cond_stream_slots(tree, cond, rows, env, slots);
-        cond_list.push((cond, range));
-    }
-    cond_list
+/// Stateful per-file stream runner stepping compiled slot state machines and evaluating filters.
+struct StreamRunner<'a, 't, T: SyntaxTreeServicePort> {
+    /// Live syntax tree.
+    tree: &'t T,
+    /// Borrowed file metadata and line-start index.
+    env: StreamEnv<'t>,
+    /// Compiled stream slots and CSR condition tables.
+    compiled: CompiledStreamSlots<'a>,
+    /// Reusable operator/child-count evaluation scratch buffers.
+    scratch: StreamEvalScratch<'a, T::Node>,
+    /// Current row's stepped slot values aligned 1:1 with `compiled.slots`.
+    row_vals: Vec<Result<WinScalar, EvalReject>>,
 }
 
-/// Register stream slots for all branches in one stream `or` group.
-fn build_or_group_stream_slots<'a, T>(
-    tree: &T,
-    branches: &'a [Box<[CompiledCondition]>],
-    rows: &[FactRow<T::Node>],
-    env: StreamEnv<'_>,
-    slots: &mut Vec<StreamSlotState<'a>>,
-) -> Vec<Vec<(&'a CompiledCondition, CondSlotRange)>>
+impl<T> StreamRunner<'_, '_, T>
 where
     T: SyntaxTreeServicePort,
 {
-    let mut branch_list = Vec::with_capacity(branches.len());
-    for branch in branches {
-        branch_list.push(build_branch_stream_slots(tree, branch, rows, env, slots));
-    }
-    branch_list
-}
-
-/// Build all file-stream slot state machines and condition ranges for `clause`.
-fn build_stream_slots<'a, T>(
-    tree: &T,
-    clause: &'a CompiledClause,
-    rows: &[FactRow<T::Node>],
-    env: StreamEnv<'_>,
-) -> CompiledStreamSlots<'a>
-where
-    T: SyntaxTreeServicePort,
-{
-    let mut slots: Vec<StreamSlotState<'a>> = Vec::new();
-    let mut cond_ranges = Vec::new();
-    for cond in &clause.conditions {
-        if window::cond_has_file_stream(cond) == Flag::Raised
-            && window::cond_has_group_win(cond) == Flag::Lowered
+    /// Advance all stream slot state machines once for `row`, storing results in `self.row_vals`.
+    fn step_all(&mut self, row: &FactRow<T::Node>) {
+        self.row_vals.clear();
+        if self.row_vals.capacity() > STREAM_SCRATCH_RETAIN_CAP
+            && self.compiled.slots.len() <= STREAM_SCRATCH_RETAIN_CAP
         {
-            let range = register_cond_stream_slots(tree, cond, rows, env, &mut slots);
-            cond_ranges.push((cond, range));
+            self.row_vals.shrink_to(STREAM_SCRATCH_RETAIN_CAP);
+        }
+        for (slot_idx, slot) in self.compiled.slots.iter_mut().enumerate() {
+            let val = match slot {
+                StreamSlotState::First { value } => match value {
+                    Ok(scalar) => Ok(scalar.share()),
+                    Err(err) => Err(*err),
+                },
+                StreamSlotState::Prev {
+                    inner,
+                    expr_regexes,
+                    rx_offset,
+                    prev,
+                } => {
+                    let cur = self.scratch.eval_row_inner(
+                        self.tree,
+                        inner,
+                        row,
+                        self.env,
+                        expr_regexes,
+                        *rx_offset,
+                    );
+                    mem::replace(prev, cur)
+                }
+                StreamSlotState::PriorCount {
+                    inner,
+                    expr_regexes,
+                    rx_offset,
+                } => match self.scratch.eval_row_inner(
+                    self.tree,
+                    inner,
+                    row,
+                    self.env,
+                    expr_regexes,
+                    *rx_offset,
+                ) {
+                    Ok(key) => {
+                        let entry = self
+                            .compiled
+                            .prior_seen
+                            .entry((slot_idx, key))
+                            .or_insert(EvalInt(0));
+                        let prior = *entry;
+                        entry.0 += 1;
+                        Ok(WinScalar::Number(prior))
+                    }
+                    Err(err) => Err(err),
+                },
+                StreamSlotState::TotalCount {
+                    inner,
+                    expr_regexes,
+                    rx_offset,
+                } => match self.scratch.eval_row_inner(
+                    self.tree,
+                    inner,
+                    row,
+                    self.env,
+                    expr_regexes,
+                    *rx_offset,
+                ) {
+                    Ok(key) => {
+                        let total = match self.compiled.total_counts.get(&(slot_idx, key)) {
+                            Some(&count) => count,
+                            None => EvalInt(0),
+                        };
+                        Ok(WinScalar::Number(total))
+                    }
+                    Err(err) => Err(err),
+                },
+            };
+            self.row_vals.push(val);
         }
     }
-    let mut og_ranges = Vec::new();
-    for group in &clause.or_groups {
-        if window::or_group_has_file_stream(group) == Flag::Lowered {
-            continue;
+
+    /// Evaluate every condition in `cond_range` against `row` and `self.row_vals`.
+    fn cond_slice_holds(
+        &mut self,
+        cond_range: SliceRange,
+        row: &FactRow<T::Node>,
+    ) -> Result<Flag, WalkError> {
+        for idx in cond_range.start..cond_range.end {
+            let Some(&(cond, range)) = self.compiled.conds.get(idx) else {
+                continue;
+            };
+            self.scratch.collect_ops_for(
+                self.tree,
+                &[&cond.condition.left, &cond.condition.right],
+                &row.bindings,
+            );
+            self.scratch.collect_child_counts_for(
+                self.tree,
+                &[&cond.condition.left, &cond.condition.right],
+                &row.bindings,
+            );
+            let ctx = EvalCtx {
+                bindings: &row.bindings,
+                source: self.env.src,
+                file: self.env.file,
+                line_starts: self.env.starts,
+                facts: &row.facts,
+                ops: &self.scratch.ops,
+                anc_counts: &row.anc_counts,
+                anc_count_queries: self.env.anc_count_queries,
+                child_counts: &self.scratch.child_counts,
+                window: Err(EvalReject::Undefined),
+            };
+            let slice = match self.row_vals.get(range.start.0..range.end.0) {
+                Some(vals) => vals,
+                None => &[],
+            };
+            if row_eval::eval_result_to_flag(condition::eval_cond_with_windows(cond, &ctx, slice))?
+                == Flag::Lowered
+            {
+                return Ok(Flag::Lowered);
+            }
         }
-        og_ranges.push(build_or_group_stream_slots(
-            tree, &group.0, rows, env, &mut slots,
-        ));
+        Ok(Flag::Raised)
     }
-    CompiledStreamSlots {
-        slots,
-        cond_ranges,
-        og_ranges,
-    }
-}
 
-/// Advance all stream slot state machines once for `row`, storing results in `row_vals`.
-fn step_all_stream_slots<T>(
-    tree: &T,
-    slots: &mut [StreamSlotState<'_>],
-    row: &FactRow<T::Node>,
-    env: StreamEnv<'_>,
-    ops: &mut Vec<OpEntry>,
-    row_vals: &mut Vec<Result<Scalar<'static>, EvalReject>>,
-) where
-    T: SyntaxTreeServicePort,
-{
-    row_vals.clear();
-    for slot in slots {
-        row_vals.push(step_stream_slot(tree, slot, row, env, ops));
-    }
-}
-
-/// Return whether every condition in a stream slice holds for `row`.
-fn stream_conds_hold<T>(
-    tree: &T,
-    conds: &[(&CompiledCondition, CondSlotRange)],
-    row: &FactRow<T::Node>,
-    env: StreamEnv<'_>,
-    row_vals: &[Result<Scalar<'static>, EvalReject>],
-    ops: &mut Vec<OpEntry>,
-) -> Result<Flag, WalkError>
-where
-    T: SyntaxTreeServicePort,
-{
-    for &(cond, range) in conds {
-        if eval_stream_cond(tree, cond, range, row, env, row_vals, ops)? == Flag::Lowered {
+    /// Return whether all top-level stream conditions and stream `or` groups hold for `row`.
+    fn passes_filters(&mut self, row: &FactRow<T::Node>) -> Result<Flag, WalkError> {
+        let top = SliceRange {
+            start: 0,
+            end: self.compiled.top_cond_end,
+        };
+        if self.cond_slice_holds(top, row)? == Flag::Lowered {
             return Ok(Flag::Lowered);
         }
-    }
-    Ok(Flag::Raised)
-}
-
-/// Return whether at least one branch in a stream `or` group holds for `row`.
-fn stream_or_group_holds<T>(
-    tree: &T,
-    group: &[Vec<(&CompiledCondition, CondSlotRange)>],
-    row: &FactRow<T::Node>,
-    env: StreamEnv<'_>,
-    row_vals: &[Result<Scalar<'static>, EvalReject>],
-    ops: &mut Vec<OpEntry>,
-) -> Result<Flag, WalkError>
-where
-    T: SyntaxTreeServicePort,
-{
-    for branch in group {
-        if stream_conds_hold(tree, branch, row, env, row_vals, ops)? == Flag::Raised {
+        if self.compiled.group_count == 0 {
             return Ok(Flag::Raised);
         }
-    }
-    Ok(Flag::Lowered)
-}
-
-/// Return whether all top-level stream conditions and stream `or` groups hold for `row`.
-fn row_passes_stream_filters<T>(
-    tree: &T,
-    compiled: &CompiledStreamSlots<'_>,
-    row: &FactRow<T::Node>,
-    env: StreamEnv<'_>,
-    row_vals: &[Result<Scalar<'static>, EvalReject>],
-    ops: &mut Vec<OpEntry>,
-) -> Result<Flag, WalkError>
-where
-    T: SyntaxTreeServicePort,
-{
-    if stream_conds_hold(tree, &compiled.cond_ranges, row, env, row_vals, ops)? == Flag::Lowered {
-        return Ok(Flag::Lowered);
-    }
-    for group in &compiled.og_ranges {
-        if stream_or_group_holds(tree, group, row, env, row_vals, ops)? == Flag::Lowered {
+        let mut cur_group = 0_usize;
+        let mut group_ok = Flag::Lowered;
+        let mut seen_groups = 0_usize;
+        let branch_count = self.compiled.branches.len();
+        for branch_idx in 0..branch_count {
+            let Some(&branch) = self.compiled.branches.get(branch_idx) else {
+                continue;
+            };
+            if branch_idx == 0 {
+                cur_group = branch.group_id;
+                seen_groups = 1;
+            } else if branch.group_id != cur_group {
+                if group_ok == Flag::Lowered {
+                    return Ok(Flag::Lowered);
+                }
+                cur_group = branch.group_id;
+                group_ok = Flag::Lowered;
+                seen_groups += 1;
+            } else {
+                // Continue evaluating remaining branches in the same `or` group.
+            }
+            if group_ok == Flag::Lowered
+                && self.cond_slice_holds(branch.conds, row)? == Flag::Raised
+            {
+                group_ok = Flag::Raised;
+            }
+        }
+        if seen_groups < self.compiled.group_count || group_ok == Flag::Lowered {
             return Ok(Flag::Lowered);
         }
+        Ok(Flag::Raised)
     }
-    Ok(Flag::Raised)
 }
 
-/// Sort `rows` in file preorder and filter them through all file-stream conditions and `or` groups.
+/// Sort `rows` in file preorder and filter them in place through all file-stream conditions and `or` groups.
 pub(super) fn filter_file_stream_rows<T>(
     tree: &T,
     clause: &CompiledClause,
@@ -488,25 +560,68 @@ where
         starts,
         anc_count_queries: &clause.anc_count_queries,
     };
-    let mut compiled = build_stream_slots(tree, clause, &rows, env);
-    let mut kept = Vec::with_capacity(rows.len());
-    let mut row_vals: Vec<Result<Scalar<'static>, EvalReject>> =
-        Vec::with_capacity(compiled.slots.len());
-    let mut ops = Vec::new();
-    for row in rows {
-        step_all_stream_slots(
-            tree,
-            &mut compiled.slots,
-            &row,
-            env,
-            &mut ops,
-            &mut row_vals,
-        );
-        if row_passes_stream_filters(tree, &compiled, &row, env, &row_vals, &mut ops)?
-            == Flag::Raised
+    let mut builder = StreamSlotBuilder {
+        tree,
+        rows: &rows,
+        env,
+        compiled: CompiledStreamSlots {
+            slots: Vec::with_capacity(4),
+            prior_seen: FxHashMap::default(),
+            total_counts: FxHashMap::default(),
+            conds: Vec::with_capacity(clause.conditions.len()),
+            top_cond_end: 0,
+            branches: Vec::with_capacity(clause.or_groups.len()),
+            group_count: 0,
+        },
+        scratch: StreamEvalScratch::new(),
+        ast_stack: Vec::with_capacity(8),
+        pending: Vec::with_capacity(4),
+    };
+    for cond in &clause.conditions {
+        if window::cond_has_file_stream(cond) == Flag::Raised
+            && window::cond_has_group_win(cond) == Flag::Lowered
         {
-            kept.push(row);
+            builder.register_cond(cond);
         }
     }
-    Ok(kept)
+    builder.compiled.top_cond_end = builder.compiled.conds.len();
+    builder.compiled.group_count = clause
+        .or_groups
+        .iter()
+        .filter(|group| window::or_group_has_file_stream(group) == Flag::Raised)
+        .count();
+    for (group_id, branch) in clause
+        .or_groups
+        .iter()
+        .filter(|group| window::or_group_has_file_stream(group) == Flag::Raised)
+        .enumerate()
+        .flat_map(|(gi, group)| group.0.iter().map(move |branch| (gi, branch)))
+    {
+        builder.register_branch(group_id, branch);
+    }
+    builder.populate_total_counts();
+    let slot_cap = builder.compiled.slots.len();
+    let mut runner = StreamRunner {
+        tree,
+        env,
+        compiled: builder.compiled,
+        scratch: builder.scratch,
+        row_vals: Vec::with_capacity(slot_cap),
+    };
+    let mut write = 0_usize;
+    for read in 0..rows.len() {
+        let Some(row) = rows.get(read) else {
+            break;
+        };
+        runner.step_all(row);
+        let keep = runner.passes_filters(row)?;
+        if keep == Flag::Raised {
+            if write != read {
+                rows.swap(write, read);
+            }
+            write += 1;
+        }
+    }
+    rows.truncate(write);
+    Ok(rows)
 }

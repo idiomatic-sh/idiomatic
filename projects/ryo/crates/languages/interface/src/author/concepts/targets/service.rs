@@ -28,6 +28,27 @@ impl ResolvedTarget {
     fn push_separator(&mut self) {
         self.0.0.push(SEPARATOR);
     }
+
+    /// Normalizes `.` and `..` segments in `path`, preserving leading `..` segments that escape the root.
+    fn push_normalized(&mut self, path: PathPart<'_>) {
+        let mut parts: Vec<&str> = Vec::with_capacity(16_usize);
+        for part in path.0.split(SEPARATOR) {
+            if part.is_empty() || part == HERE {
+                continue;
+            }
+            if part == UP && parts.last().is_some_and(|last| *last != UP) {
+                parts.truncate(parts.len().saturating_sub(1_usize));
+            } else {
+                parts.push(part);
+            }
+        }
+        for (place, part) in parts.iter().enumerate() {
+            if place > 0_usize {
+                self.push_separator();
+            }
+            self.push_part(PathPart(part));
+        }
+    }
 }
 
 /// Records targets operations on the caller's worker.
@@ -78,14 +99,14 @@ impl<I: Instruments> TargetsServicePort for TargetsService<I> {
             let split = text.find([FRAGMENT, QUERY]).unwrap_or(text.len());
             let (path, rest) = text.split_at(split);
             if let Some(from_root) = path.strip_prefix(SEPARATOR) {
-                normalize(PathPart(from_root), &mut out);
+                out.push_normalized(PathPart(from_root));
             } else {
                 let directory = directory_of(located).0;
                 let mut joined = String::with_capacity(directory.len() + 1_usize + path.len());
                 joined.push_str(directory);
                 joined.push(SEPARATOR);
                 joined.push_str(path);
-                normalize(PathPart(&joined), &mut out);
+                out.push_normalized(PathPart(&joined));
             }
             out.push_part(PathPart(rest));
             out
@@ -121,27 +142,6 @@ fn directory_of(located: SourcePath<'_>) -> PathPart<'_> {
             .rsplit_once(SEPARATOR)
             .map_or(EMPTY, |(directory, _)| directory),
     )
-}
-
-/// Normalizes `.` and `..` segments in `path`, preserving leading `..` segments that escape the root.
-fn normalize(path: PathPart<'_>, out: &mut ResolvedTarget) {
-    let mut parts: Vec<&str> = Vec::new();
-    for part in path.0.split(SEPARATOR) {
-        if part.is_empty() || part == HERE {
-            continue;
-        }
-        if part == UP && parts.last().is_some_and(|last| *last != UP) {
-            parts.truncate(parts.len().saturating_sub(1_usize));
-        } else {
-            parts.push(part);
-        }
-    }
-    for (place, part) in parts.iter().enumerate() {
-        if place > 0_usize {
-            out.push_separator();
-        }
-        out.push_part(PathPart(part));
-    }
 }
 
 impl From<String> for ResolvedTarget {

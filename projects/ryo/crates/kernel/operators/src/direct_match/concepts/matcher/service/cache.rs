@@ -1,13 +1,13 @@
 //! Pure state, cache, and candidate helpers on `matcher::types` work data.
 
+use super::super::constants::SCRATCH_RETAIN_CAP;
 use super::super::types::{
-    CachedDirectItem, Cand, CandFound, CollectKeysBase, DescIndexTag, DescKeyCache, DescKeyIndex,
-    DescLookupEntry, DirectItemsCache, DirectItemsGranularity, DirectItemsSlot, EndFrame,
-    MatcherState, PcPos, RegIdx, RegSlot, RootNode, RootTokenCache, RootTokenState, SiblingBucket,
-    SiblingIndexTag, SiblingKeyCache, SiblingKeyIndex, SlotLookup, SlotSelect,
+    CachedDirectItem, Cand, CandFound, CollectKeysBase, DescKeyCache, DirectItemsCache,
+    DirectItemsGranularity, DirectItemsSlot, EndFrame, MatcherState, PcPos, RegIdx, RegSlot,
+    RootNode, RootTokenCache, RootTokenState, SiblingBucket, SiblingIndexTag, SiblingKeyCache,
+    SiblingKeyIndex, SlotLookup, SlotSelect, SnapEnd,
 };
 use crate::direct_match::concepts::vm_ir::schema::EdgeId;
-use crate::direct_match::schema::NodeIdentity;
 use crate::direct_match::schema::internal::{AncCountQuery, MAX_VM_REGS};
 use crate::direct_walk::schema::AncestorFrame;
 use rustc_hash::FxHashMap;
@@ -31,7 +31,17 @@ pub(super) fn new_state<Node>() -> MatcherState<Node> {
         },
         desc_index: DescKeyCache {
             slots: Vec::new(),
+            edge_lists: Vec::new(),
             slot_lookup: FxHashMap::default(),
+            probe_scratch: Vec::new(),
+            build_dfs_stack: Vec::new(),
+            build_open_stack: Vec::new(),
+            build_abs_counts: Vec::new(),
+            build_frame_abs: Vec::new(),
+            build_links: Vec::new(),
+            build_multi_heads: Vec::new(),
+            build_by_start_scratch: Vec::new(),
+            pending_nested: Vec::new(),
             next_gen: 0,
             active_pinned: 0,
             peak_pinned: 0,
@@ -66,10 +76,12 @@ pub(super) fn new_state<Node>() -> MatcherState<Node> {
         anc_pool_peak: 0,
         anc_query_counts: Vec::new(),
         anc_query_save: Vec::new(),
+        anc_init_steps: 0,
         anc_probe_memo: FxHashMap::default(),
         anc_chain_memo: FxHashMap::default(),
         anc_chain_scratch: Vec::new(),
         desc_stack: Vec::new(),
+        through_work: Vec::new(),
         sem_neg_memo: FxHashMap::default(),
         tuple_buf: Vec::new(),
     }
@@ -91,33 +103,6 @@ fn empty_sibling_index<Node>() -> SiblingKeyIndex<Node> {
         buckets: FxHashMap::default(),
         has_any_duplicate: Flag::Raised,
         last_used: 0,
-        build_gen: 0,
-        build_depth: 0,
-    }
-}
-
-/// Construct an unset `DescIndexTag` sentinel.
-pub(super) fn empty_desc_tag<Node>() -> DescIndexTag<Node> {
-    DescIndexTag {
-        owner: RootNode::Unset,
-        owner_id: NodeIdentity {
-            start: Offset(0),
-            end: Offset(0),
-            kind: KindBits(0),
-        },
-        edge: EdgeId(0),
-    }
-}
-
-/// Construct an empty `DescKeyIndex` slot.
-fn empty_desc_index<Node>() -> DescKeyIndex<Node> {
-    DescKeyIndex {
-        tag: empty_desc_tag(),
-        cands: Vec::new(),
-        anc_pool: Vec::new(),
-        cand_anc_counts: Vec::new(),
-        buckets: FxHashMap::default(),
-        multi_bucket_keys: Vec::new(),
         build_gen: 0,
         build_depth: 0,
     }
@@ -197,6 +182,213 @@ where
             Some(bound) => SlotLookup::Found(bound),
             None => SlotLookup::Absent,
         }
+    }
+
+    /// Truncate `slots` back to `len`.
+    #[inline]
+    pub(super) fn truncate_slots(&mut self, len: usize) {
+        self.slots.truncate(len);
+    }
+
+    /// Truncate `nodes_buf` back to `len`.
+    #[inline]
+    pub(super) fn truncate_nodes_buf(&mut self, len: usize) {
+        self.nodes_buf.truncate(len);
+    }
+
+    /// Truncate `toks_buf` back to `len`.
+    #[inline]
+    pub(super) fn truncate_toks_buf(&mut self, len: usize) {
+        self.toks_buf.truncate(len);
+    }
+
+    /// Truncate `sib_scratch` back to `len`.
+    #[inline]
+    pub(super) fn truncate_sib_scratch(&mut self, len: usize) {
+        self.sib_scratch.truncate(len);
+    }
+
+    /// Truncate `anc_save` back to `len`.
+    #[inline]
+    pub(super) fn truncate_anc_save(&mut self, len: usize) {
+        self.anc_save.truncate(len);
+    }
+
+    /// Truncate `anc_chain_scratch` back to `len`.
+    #[inline]
+    pub(super) fn truncate_anc_chain_scratch(&mut self, len: usize) {
+        self.anc_chain_scratch.truncate(len);
+    }
+
+    /// Truncate `desc_stack` back to `len`.
+    #[inline]
+    pub(super) fn truncate_desc_stack(&mut self, len: usize) {
+        self.desc_stack.truncate(len);
+    }
+
+    /// Truncate `through_work` back to `len`.
+    #[inline]
+    pub(super) fn truncate_through_work(&mut self, len: usize) {
+        self.through_work.truncate(len);
+    }
+
+    /// Truncate snapshot buffers back to `(slots_len, ends_len)`.
+    #[inline]
+    pub(super) fn truncate_snaps(&mut self, slots_len: usize, ends_len: usize) {
+        self.snap_slots.truncate(slots_len);
+        self.snap_ends.truncate(ends_len);
+    }
+
+    /// Rewind `anc_pool` to `target` without truncating evidence referenced by any live snapshot.
+    #[inline]
+    pub(super) fn unwind_anc_pool(&mut self, target: usize) {
+        self.anc_pool
+            .truncate(target.max(live_anc_pin(&self.snap_ends)));
+    }
+
+    /// Clear `tuple_buf` while capping peak retained capacity.
+    #[inline]
+    pub(super) fn clear_tuple_buf(&mut self) {
+        self.tuple_buf.clear();
+        if self.tuple_buf.capacity() > SCRATCH_RETAIN_CAP {
+            self.tuple_buf.shrink_to(SCRATCH_RETAIN_CAP);
+        }
+    }
+
+    /// Clear `field_counts` while capping peak retained capacity.
+    #[inline]
+    pub(super) fn clear_field_counts(&mut self) {
+        self.field_counts.clear();
+        if self.field_counts.capacity() > SCRATCH_RETAIN_CAP {
+            self.field_counts.shrink_to(SCRATCH_RETAIN_CAP);
+        }
+    }
+
+    /// Clear `root_tokens` while capping peak retained capacity.
+    #[inline]
+    pub(super) fn clear_root_tokens(&mut self) {
+        self.root_tokens.clear();
+        if self.root_tokens.capacity() > SCRATCH_RETAIN_CAP {
+            self.root_tokens.shrink_to(SCRATCH_RETAIN_CAP);
+        }
+    }
+
+    /// Save a snapshot of `anc_query_counts` onto `anc_query_save` in O(Q).
+    #[inline]
+    pub(super) fn save_anc_counts(&mut self) -> Count {
+        let pos = Count(self.anc_query_save.len());
+        if !self.anc_query_counts.is_empty() {
+            self.anc_query_save
+                .extend_from_slice(&self.anc_query_counts);
+        }
+        pos
+    }
+
+    /// Load a saved snapshot at `pos` from `anc_query_save` into `anc_query_counts`.
+    #[inline]
+    pub(super) fn load_anc_counts_snapshot(&mut self, pos: Count) -> Result<(), WalkError> {
+        anc_counts_load_snapshot(&mut self.anc_query_counts, &self.anc_query_save, pos)
+    }
+
+    /// Restore `anc_query_counts` from `anc_query_save` at `pos` and truncate `anc_query_save`.
+    #[inline]
+    pub(super) fn restore_anc_counts(&mut self, pos: Count) -> Result<(), WalkError> {
+        if !self.anc_query_counts.is_empty() {
+            let end = pos
+                .0
+                .checked_add(self.anc_query_counts.len())
+                .ok_or(WalkError::Library)?;
+            let slice = self
+                .anc_query_save
+                .get(pos.0..end)
+                .ok_or(WalkError::Library)?;
+            self.anc_query_counts.copy_from_slice(slice);
+        }
+        self.anc_query_save.truncate(pos.0);
+        Ok(())
+    }
+
+    /// Initialize `anc_query_counts` in O(Q * |kinds|) from `base_counts` plus `extra`.
+    pub(super) fn init_anc_counts_from_base(
+        &mut self,
+        queries: &[AncCountQuery],
+        base: &[AncestorFrame<Node>],
+        base_counts: &[u32],
+        extra: &[AncestorFrame<Node>],
+    ) -> Result<(), WalkError> {
+        self.anc_query_counts.clear();
+        if self.anc_query_counts.capacity() > SCRATCH_RETAIN_CAP {
+            self.anc_query_counts.shrink_to(SCRATCH_RETAIN_CAP);
+        }
+        if queries.is_empty() {
+            return Ok(());
+        }
+        if !base.is_empty() && base_counts.is_empty() {
+            return Err(WalkError::Library);
+        }
+        self.anc_query_counts.reserve(queries.len());
+        for query in queries {
+            let (sum, steps) = sum_query_base_counts(&query.kinds, base_counts)?;
+            self.anc_init_steps = self.anc_init_steps.saturating_add(steps);
+            self.anc_query_counts.push(sum);
+        }
+        for frame in extra {
+            anc_counts_add_kind(&mut self.anc_query_counts, queries, frame.kind)?;
+            self.anc_init_steps = self.anc_init_steps.saturating_add(1);
+        }
+        Ok(())
+    }
+
+    /// Clear `anc_query_counts`, `anc_query_save`, and `anc_pool` after a VM invocation.
+    #[inline]
+    pub(super) fn clear_anc_run_buffers(&mut self) {
+        if !self.anc_pool.is_empty() {
+            self.anc_pool.clear();
+            if self.anc_pool.capacity() > SCRATCH_RETAIN_CAP {
+                self.anc_pool.shrink_to(SCRATCH_RETAIN_CAP);
+            }
+        }
+        if !self.anc_query_counts.is_empty() {
+            self.anc_query_counts.clear();
+            if self.anc_query_counts.capacity() > SCRATCH_RETAIN_CAP {
+                self.anc_query_counts.shrink_to(SCRATCH_RETAIN_CAP);
+            }
+        }
+        if !self.anc_query_save.is_empty() {
+            self.anc_query_save.clear();
+            if self.anc_query_save.capacity() > SCRATCH_RETAIN_CAP {
+                self.anc_query_save.shrink_to(SCRATCH_RETAIN_CAP);
+            }
+        }
+    }
+
+    /// Clear all per-invocation VM scratch stacks after an abnormal error exit.
+    #[cold]
+    #[inline(never)]
+    pub(super) fn clear_vm_scratch_on_err(&mut self) {
+        self.slots.clear();
+        if self.slots.capacity() > SCRATCH_RETAIN_CAP {
+            self.slots.shrink_to(SCRATCH_RETAIN_CAP);
+        }
+        self.cont_depth = Count(0);
+        self.snap_slots.clear();
+        if self.snap_slots.capacity() > SCRATCH_RETAIN_CAP {
+            self.snap_slots.shrink_to(SCRATCH_RETAIN_CAP);
+        }
+        self.snap_ends.clear();
+        if self.snap_ends.capacity() > SCRATCH_RETAIN_CAP {
+            self.snap_ends.shrink_to(SCRATCH_RETAIN_CAP);
+        }
+        self.key_stack.clear();
+        if self.key_stack.capacity() > SCRATCH_RETAIN_CAP {
+            self.key_stack.shrink_to(SCRATCH_RETAIN_CAP);
+        }
+        self.collect_keys_base = CollectKeysBase::Inactive;
+        self.anc_save.clear();
+        if self.anc_save.capacity() > SCRATCH_RETAIN_CAP {
+            self.anc_save.shrink_to(SCRATCH_RETAIN_CAP);
+        }
+        self.clear_anc_run_buffers();
     }
 }
 
@@ -363,56 +555,27 @@ where
     }
 }
 
-impl<Node> DescKeyCache<Node>
-where
-    Node: PartialEq,
-{
-    /// Select the matching unpinned slot for `tag` in O(1) or grow cleanly with zero LRU eviction.
-    #[inline]
-    pub(super) fn select(&mut self, tag: &DescIndexTag<Node>) -> SlotSelect {
-        let lookup_key = (tag.owner_id, tag.edge);
-        if let Some(entry) = self.slot_lookup.get(&lookup_key) {
-            let hit_idx = match entry {
-                DescLookupEntry::One(idx) => self
-                    .slots
-                    .get(*idx)
-                    .is_some_and(|slot| slot.build_depth == 0 && slot.tag.owner == tag.owner)
-                    .then_some(*idx),
-                DescLookupEntry::Many(indices) => indices.iter().copied().find(|idx| {
-                    self.slots
-                        .get(*idx)
-                        .is_some_and(|slot| slot.build_depth == 0 && slot.tag.owner == tag.owner)
-                }),
-            };
-            if let Some(idx) = hit_idx {
-                return SlotSelect {
-                    idx: Count(idx),
-                    hit: Flag::Raised,
-                };
-            }
-        }
-        let idx = self.slots.len();
-        self.slots.push(empty_desc_index());
-        match self.slot_lookup.get_mut(&lookup_key) {
-            Some(DescLookupEntry::One(existing)) => {
-                let prev = *existing;
-                if let Some(slot_entry) = self.slot_lookup.get_mut(&lookup_key) {
-                    *slot_entry = DescLookupEntry::Many(vec![prev, idx]);
-                }
-            }
-            Some(DescLookupEntry::Many(list)) => {
-                list.push(idx);
-            }
-            None => {
-                self.slot_lookup
-                    .extend([(lookup_key, DescLookupEntry::One(idx))]);
-            }
-        }
-        SlotSelect {
-            idx: Count(idx),
-            hit: Flag::Lowered,
-        }
+/// Return the highest `anc_pool` index referenced by any currently live collector snapshot.
+#[inline]
+pub(super) fn live_anc_pin(snap_ends: &[SnapEnd]) -> usize {
+    snap_ends.last().map_or(0, |end| end.anc_end.0)
+}
+
+/// Sum `base_counts` over one `AncCountQuery`'s constant-sized kind list in O(|kinds|).
+#[inline]
+fn sum_query_base_counts(kinds: &[KindBits], base_counts: &[u32]) -> Result<(u32, u64), WalkError> {
+    let mut sum = 0_u32;
+    let mut steps = 0_u64;
+    for &kind in kinds {
+        let kidx = usize::from(u16::from(kind));
+        let val = match base_counts.get(kidx) {
+            Some(&count) => count,
+            None => 0,
+        };
+        sum = sum.checked_add(val).ok_or(WalkError::Library)?;
+        steps = steps.saturating_add(1);
     }
+    Ok((sum, steps))
 }
 
 /// Increment every `AncCountQuery` counter whose sorted `kinds` contains `kind` in O(Q).
@@ -433,24 +596,28 @@ pub(super) fn anc_counts_add_kind(
     Ok(())
 }
 
-/// Decrement every `AncCountQuery` counter whose sorted `kinds` contains `kind` in O(Q).
+/// Decrement every `AncCountQuery` counter whose sorted `kinds` contains `kind` in O(Q), failing loudly on underflow.
 #[inline]
-pub(super) fn anc_counts_sub_kind(counts: &mut [u32], queries: &[AncCountQuery], kind: KindBits) {
+pub(super) fn anc_counts_sub_kind(
+    counts: &mut [u32],
+    queries: &[AncCountQuery],
+    kind: KindBits,
+) -> Result<(), WalkError> {
     if queries.is_empty() {
-        return;
+        return Ok(());
     }
     for (count, query) in counts.iter_mut().zip(queries.iter()) {
         if query.kinds.binary_search(&kind).is_ok() {
-            *count = count.saturating_sub(1);
+            *count = count.checked_sub(1).ok_or(WalkError::Library)?;
         }
     }
+    Ok(())
 }
 
-/// Initialize `counts` from `base` and `extra` ancestor slices once at VM entry.
-pub(super) fn anc_counts_init<Node>(
+/// Initialize `counts` from a semantic-edge ancestor slice `extra`.
+pub(super) fn anc_counts_init_slice<Node>(
     counts: &mut Vec<u32>,
     queries: &[AncCountQuery],
-    base: &[AncestorFrame<Node>],
     extra: &[AncestorFrame<Node>],
 ) -> Result<(), WalkError> {
     counts.clear();
@@ -458,37 +625,25 @@ pub(super) fn anc_counts_init<Node>(
         return Ok(());
     }
     counts.resize(queries.len(), 0);
-    for frame in base {
-        anc_counts_add_kind(counts, queries, frame.kind)?;
-    }
     for frame in extra {
         anc_counts_add_kind(counts, queries, frame.kind)?;
     }
     Ok(())
 }
 
-/// Subtract counts for every frame in `frames` from `counts`.
+/// Subtract counts for every frame in `frames` from `counts`, failing loudly on underflow.
 pub(super) fn anc_counts_sub_slice<Node>(
     counts: &mut [u32],
     queries: &[AncCountQuery],
     frames: &[AncestorFrame<Node>],
-) {
+) -> Result<(), WalkError> {
     if queries.is_empty() {
-        return;
+        return Ok(());
     }
     for frame in frames {
-        anc_counts_sub_kind(counts, queries, frame.kind);
+        anc_counts_sub_kind(counts, queries, frame.kind)?;
     }
-}
-
-/// Save a snapshot of `counts` onto `save` in O(Q), returning its start watermark.
-#[inline]
-pub(super) fn anc_counts_save(counts: &[u32], save: &mut Vec<u32>) -> Count {
-    let pos = Count(save.len());
-    if !counts.is_empty() {
-        save.extend_from_slice(counts);
-    }
-    pos
+    Ok(())
 }
 
 /// Load a saved snapshot at `pos` from `save` into `counts` without truncating `save`.
@@ -501,32 +656,25 @@ pub(super) fn anc_counts_load_snapshot(
     if counts.is_empty() {
         return Ok(());
     }
-    let slice = save
-        .get(pos.0..pos.0 + counts.len())
-        .ok_or(WalkError::Library)?;
+    let end = pos.0.checked_add(counts.len()).ok_or(WalkError::Library)?;
+    let slice = save.get(pos.0..end).ok_or(WalkError::Library)?;
     counts.copy_from_slice(slice);
     Ok(())
 }
 
-/// Restore `counts` from `save` at `pos` and truncate `save` back to `pos`.
+/// Add the relative count delta `(cand_abs - owner_abs)` into `counts` in O(Q) with loud underflow/overflow checks.
 #[inline]
-pub(super) fn anc_counts_restore(counts: &mut [u32], save: &mut Vec<u32>, pos: Count) {
-    if !counts.is_empty()
-        && let Some(slice) = save.get(pos.0..pos.0 + counts.len())
-    {
-        counts.copy_from_slice(slice);
-    }
-    save.truncate(pos.0);
-}
-
-/// Add a precomputed relative count delta slice into `counts` in O(Q) with loud overflow checks.
-#[inline]
-pub(super) fn anc_counts_add_delta(counts: &mut [u32], delta: &[u32]) -> Result<(), WalkError> {
-    if counts.len() != delta.len() {
+pub(super) fn anc_counts_add_relative(
+    counts: &mut [u32],
+    cand_abs: &[u32],
+    owner_abs: &[u32],
+) -> Result<(), WalkError> {
+    if counts.len() != cand_abs.len() || counts.len() != owner_abs.len() {
         return Err(WalkError::Library);
     }
-    for (dst, &add) in counts.iter_mut().zip(delta.iter()) {
-        *dst = dst.checked_add(add).ok_or(WalkError::Library)?;
+    for ((dst, &cand_c), &owner_c) in counts.iter_mut().zip(cand_abs.iter()).zip(owner_abs.iter()) {
+        let delta = cand_c.checked_sub(owner_c).ok_or(WalkError::Library)?;
+        *dst = dst.checked_add(delta).ok_or(WalkError::Library)?;
     }
     Ok(())
 }

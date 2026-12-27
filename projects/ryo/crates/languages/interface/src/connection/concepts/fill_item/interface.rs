@@ -1,8 +1,8 @@
 //! Relation filling through a typed catalog item.
+use crate::connection::types::FillContext;
 use instrumentation::Instruments;
 use ryo_relations::catalog::types::CatalogMembership;
 use ryo_relations::cells::interface::RelationsItem;
-use ryo_symbols::intern::types::Dictionary;
 
 /// A worker-owned reader that streams one catalog relation into a caller-provided sink.
 pub trait FillItemServicePort
@@ -20,5 +20,5 @@ where
     type File<'f>;
 
     /// Writes every row of `Self::Relation` for the open file.
-    fn fill(&mut self, file: &mut Self::File<'_>, words: &mut Dictionary);
+    fn fill(&mut self, context: FillContext<'_, Self::File<'_>>);
 }

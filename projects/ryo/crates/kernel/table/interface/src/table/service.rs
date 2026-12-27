@@ -56,10 +56,10 @@ impl Index<CellWord> for WordMap {
             return number;
         }
         match u32::try_from(raw) {
-            Ok(key) => reserved
-                .words
-                .get(&Half::from(key))
-                .unwrap_or(&reserved.absent),
+            Ok(key) => match reserved.words.get(&Half::from(key)) {
+                Some(word) => word,
+                None => &reserved.absent,
+            },
             Err(_) => &reserved.absent,
         }
     }

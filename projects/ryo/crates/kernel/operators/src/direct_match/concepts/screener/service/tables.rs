@@ -15,7 +15,7 @@ use crate::direct_match::concepts::screener::types::{
     ExcludePlan, ScreenWorkerScratch, TokenRootPlan,
 };
 use crate::direct_match::schema::internal::{
-    BaseAdmitState, ScreenedClauseDelta, TokenRootPresence, TrieWordMask,
+    BaseAdmitState, ScreenedClauseDelta, TokenRootPresence,
 };
 use crate::direct_match::schema::{
     BitWord, DescendBits, DirectProgram, KindFlagBits, KindTokCount, SourceBytes,
@@ -30,154 +30,104 @@ use ryo_language::walk::concepts::syntax_tree::schema::{
 /// Minimum retained capacity floor for per-program scratch tables on a worker.
 const TABLE_RETAIN_FLOOR: usize = 512;
 
-/// OR a slice of word-packed trie masks into `trie_live`.
-#[inline]
-fn mark_delta_trie_words(trie_live: &mut [BitWord], words: &[TrieWordMask]) {
-    for &entry in words {
-        if let Ok(word_idx) = usize::try_from(entry.word)
-            && let Some(word) = trie_live.get_mut(word_idx)
+/// Mutable borrow wrapper scoping table-merge methods without a duplicate inherent `impl` on `ScreenWorkerScratch`.
+struct TableScratchMut<'a>(&'a mut ScreenWorkerScratch);
+
+impl TableScratchMut<'_> {
+    /// Set `KF_DESCEND` on `self.0.kind_flags` for every set bit in one 64-bit `file_descend` word.
+    #[inline]
+    fn mark_descend_word(&mut self, word_idx: usize, mut bits: u64) {
+        let base = word_idx << 6_u32;
+        while bits != 0 {
+            let Ok(bit) = usize::try_from(bits.trailing_zeros()) else {
+                break;
+            };
+            bits &= bits - 1;
+            if let Some(kf) = self.0.kind_flags.get_mut(base | bit) {
+                kf.0 |= KF_DESCEND;
+            }
+        }
+    }
+
+    /// Apply one admitted `ScreenedClauseDelta` into `self.0.trie_live` and `self.0.kind_flags`.
+    #[inline]
+    fn apply_one_delta(&mut self, base: &BaseAdmitState, delta: &ScreenedClauseDelta) {
+        if let Ok(tstart) = usize::try_from(delta.trie_start)
+            && let Ok(tlen) = usize::try_from(delta.trie_len)
+            && let Some(words) = base.delta_trie_words.get(tstart..tstart + tlen)
         {
-            word.0 |= entry.mask;
+            for &entry in words {
+                if let Ok(word_idx) = usize::try_from(entry.word)
+                    && let Some(word) = self.0.trie_live.get_mut(word_idx)
+                {
+                    word.0 |= entry.mask;
+                }
+            }
         }
-    }
-}
-
-/// Apply kind-activity and token-cache flags for one live `delta`'s root kinds.
-#[inline]
-fn mark_delta_kinds(
-    kind_flags: &mut [KindFlagBits],
-    kind_tok_scratch: &mut [KindTokCount],
-    kinds: &[u16],
-    delta: &ScreenedClauseDelta,
-) {
-    for &k16 in kinds {
-        let kidx = usize::from(k16);
-        if let Some(flag) = kind_flags.get_mut(kidx) {
-            flag.0 |= KF_ACTIVE;
-        }
-        if delta.root_needs_tokens == Flag::Raised
-            && let Some(count) = kind_tok_scratch.get_mut(kidx)
+        if let Ok(kstart) = usize::try_from(delta.kind_start)
+            && let Some(kinds) = base
+                .delta_kinds
+                .get(kstart..kstart + usize::from(delta.kind_len))
         {
-            count.0 = count.0.saturating_add(1);
+            for &k16 in kinds {
+                let kidx = usize::from(k16);
+                if let Some(flag) = self.0.kind_flags.get_mut(kidx) {
+                    flag.0 |= KF_ACTIVE;
+                }
+                if delta.root_needs_tokens == Flag::Raised
+                    && let Some(count) = self.0.kind_tok_scratch.get_mut(kidx)
+                {
+                    count.0 = count.0.saturating_add(1);
+                }
+                let count_ge_two = self
+                    .0
+                    .kind_tok_scratch
+                    .get(kidx)
+                    .is_some_and(|count| count.0 >= 2);
+                if (delta.reuses_root_tokens == Flag::Raised || count_ge_two)
+                    && let Some(flag) = self.0.kind_flags.get_mut(kidx)
+                {
+                    flag.0 |= KF_CACHE_TOKS;
+                }
+            }
         }
-        let count_ge_two = kind_tok_scratch.get(kidx).is_some_and(|count| count.0 >= 2);
-        if (delta.reuses_root_tokens == Flag::Raised || count_ge_two)
-            && let Some(flag) = kind_flags.get_mut(kidx)
+    }
+
+    /// Merge `self.0.file_descend` bits into `self.0.kind_flags`.
+    #[inline]
+    fn merge_descend_flags(&mut self) {
+        let words = self.0.file_descend.0;
+        for (word_idx, word) in words.into_iter().enumerate() {
+            if word != 0 {
+                self.mark_descend_word(word_idx, word);
+            }
+        }
+        if self.0.descend_unknown == Flag::Raised
+            && let Some(tail) = self.0.kind_flags.get_mut(1024..)
         {
-            flag.0 |= KF_CACHE_TOKS;
+            for kf in tail {
+                kf.0 |= KF_DESCEND;
+            }
         }
     }
-}
 
-/// Set `KF_DESCEND` on `kind_flags` for every set bit in one 64-bit `file_descend` word.
-#[inline]
-fn mark_descend_word(kind_flags: &mut [KindFlagBits], word_idx: usize, mut bits: u64) {
-    let base = word_idx << 6_u32;
-    while bits != 0 {
-        let Ok(bit) = usize::try_from(bits.trailing_zeros()) else {
-            break;
-        };
-        bits &= bits - 1;
-        if let Some(kf) = kind_flags.get_mut(base | bit) {
-            kf.0 |= KF_DESCEND;
+    /// Apply all live screened emit deltas set in one 64-bit word.
+    #[inline]
+    fn apply_screened_delta_word(&mut self, base: &BaseAdmitState, word_idx: usize, mut live: u64) {
+        let base_cid = word_idx << 6_u32;
+        while live != 0 {
+            let Ok(bit) = usize::try_from(live.trailing_zeros()) else {
+                break;
+            };
+            live &= live - 1;
+            let cid_idx = base_cid | bit;
+            if let Some(&slot) = base.screened_delta_slot.get(cid_idx)
+                && let Some(delta) = base.screened_deltas.get(usize::from(slot))
+            {
+                self.apply_one_delta(base, delta);
+            }
         }
     }
-}
-
-/// Apply one admitted `ScreenedClauseDelta` into `trie_live` and `kind_flags`.
-#[inline]
-fn apply_one_delta(
-    scratch: &mut ScreenWorkerScratch,
-    base: &BaseAdmitState,
-    delta: &ScreenedClauseDelta,
-) {
-    if let Ok(tstart) = usize::try_from(delta.trie_start)
-        && let Ok(tlen) = usize::try_from(delta.trie_len)
-        && let Some(words) = base.delta_trie_words.get(tstart..tstart + tlen)
-    {
-        mark_delta_trie_words(&mut scratch.trie_live, words);
-    }
-    if let Ok(kstart) = usize::try_from(delta.kind_start)
-        && let Some(kinds) = base
-            .delta_kinds
-            .get(kstart..kstart + usize::from(delta.kind_len))
-    {
-        mark_delta_kinds(
-            &mut scratch.kind_flags,
-            &mut scratch.kind_tok_scratch,
-            kinds,
-            delta,
-        );
-    }
-}
-
-/// Merge `file_descend` bits into `scratch.kind_flags`.
-#[inline]
-fn merge_descend_flags(scratch: &mut ScreenWorkerScratch) {
-    for (word_idx, &word) in scratch.file_descend.0.iter().enumerate() {
-        if word != 0 {
-            mark_descend_word(&mut scratch.kind_flags, word_idx, word);
-        }
-    }
-    if scratch.descend_unknown == Flag::Raised
-        && let Some(tail) = scratch.kind_flags.get_mut(1024..)
-    {
-        for kf in tail {
-            kf.0 |= KF_DESCEND;
-        }
-    }
-}
-
-/// Apply all live screened emit deltas set in one 64-bit word.
-#[inline]
-fn apply_screened_delta_word(
-    scratch: &mut ScreenWorkerScratch,
-    base: &BaseAdmitState,
-    word_idx: usize,
-    mut live: u64,
-) {
-    let base_cid = word_idx << 6_u32;
-    while live != 0 {
-        let Ok(bit) = usize::try_from(live.trailing_zeros()) else {
-            break;
-        };
-        live &= live - 1;
-        let cid_idx = base_cid | bit;
-        if let Some(&slot) = base.screened_delta_slot.get(cid_idx)
-            && let Some(delta) = base.screened_deltas.get(usize::from(slot))
-        {
-            apply_one_delta(scratch, base, delta);
-        }
-    }
-}
-
-/// Apply live Phase-1 screened emit deltas via bitset intersection, then merge `KF_DESCEND` bits.
-fn apply_screened_deltas_and_descend(scratch: &mut ScreenWorkerScratch, base: &BaseAdmitState) {
-    for (word_idx, &delta_mask) in base.screened_delta_bits.iter().enumerate() {
-        let Some(admit_word) = scratch.admitted_bits.get(word_idx) else {
-            break;
-        };
-        let live = admit_word.0 & delta_mask;
-        if live != 0 {
-            apply_screened_delta_word(scratch, base, word_idx, live);
-        }
-    }
-    merge_descend_flags(scratch);
-}
-
-/// Apply live Phase-2 exclude deltas into `trie_live` and `kind_flags`, then merge `KF_DESCEND` bits.
-fn apply_deltas_and_descend(
-    scratch: &mut ScreenWorkerScratch,
-    base: &BaseAdmitState,
-    deltas: &[ScreenedClauseDelta],
-) {
-    for delta in deltas {
-        if scratch.bit_is_set(delta.clause) == Flag::Lowered {
-            continue;
-        }
-        apply_one_delta(scratch, base, delta);
-    }
-    merge_descend_flags(scratch);
 }
 
 /// Snapshot node-only kind masks from `tree` for Phase-2 exclude filtering.
@@ -277,7 +227,17 @@ impl<E: EvaluatorServicePort, I: Instruments, T: SyntaxTreeServicePort>
             .scratch
             .kind_tok_scratch
             .extend_from_slice(&base.kind_tok_counts);
-        apply_screened_deltas_and_descend(&mut self.owner.scratch, base);
+        for (word_idx, &delta_mask) in base.screened_delta_bits.iter().enumerate() {
+            let Some(admit_word) = self.owner.scratch.admitted_bits.get(word_idx) else {
+                break;
+            };
+            let live = admit_word.0 & delta_mask;
+            if live != 0 {
+                TableScratchMut(&mut self.owner.scratch)
+                    .apply_screened_delta_word(base, word_idx, live);
+            }
+        }
+        TableScratchMut(&mut self.owner.scratch).merge_descend_flags();
         self.owner.instruments.leave(started, &[]);
         token_plan
     }
@@ -367,7 +327,12 @@ impl<E: EvaluatorServicePort, I: Instruments, T: SyntaxTreeServicePort>
         scratch.trie_live.fill(BitWord(0));
         scratch.kind_flags.fill(KindFlagBits(0));
         scratch.kind_tok_scratch.fill(KindTokCount(0));
-        apply_deltas_and_descend(scratch, base, &base.exclude_deltas);
+        for delta in &base.exclude_deltas {
+            if scratch.bit_is_set(delta.clause) == Flag::Raised {
+                TableScratchMut(scratch).apply_one_delta(base, delta);
+            }
+        }
+        TableScratchMut(scratch).merge_descend_flags();
         let exclude_token_masks = if tree_masks.has_token_mask == Flag::Raised {
             TokenKindMasks::supported(tree_masks.present_tokens, tree_masks.adjacent_tokens)
         } else {

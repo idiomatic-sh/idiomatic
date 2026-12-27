@@ -29,7 +29,7 @@ pub(super) fn count_renders(
 pub(super) fn check_registry(registry: &impl LanguagesServicePort) {
     let languages = LanguagesServicePort::connections(registry).len();
     assert_eq!(languages, 1, "one language was registered");
-    let skipped = LanguagesServicePort::skipped(registry).0.is_empty();
+    let skipped = LanguagesServicePort::skipped(registry).ranges.is_empty();
     assert!(skipped, "no directory is skipped");
     let reads = LanguagesServicePort::reads(registry, SourcePath::from("Cargo.toml"));
     assert_eq!(
@@ -50,9 +50,15 @@ where
     T: KeyedFillDispatch<Relation = TokenLink>,
 {
     match demand {
-        Demand::Columns(_) | Demand::Exists => KeyedFillDispatch::fill_all(reader, file, words),
-        Demand::Key { column, key } => {
-            KeyedFillDispatch::fill_by_key(reader, file, words, *column, *key)
-        }
+        Demand::Columns(_) | Demand::Exists => KeyedFillDispatch::fill_all(
+            reader,
+            ryo_language::connection::types::FillContext { file, words },
+        ),
+        Demand::Key { column, key } => KeyedFillDispatch::fill_by_key(
+            reader,
+            ryo_language::connection::types::FillContext { file, words },
+            *column,
+            *key,
+        ),
     }
 }

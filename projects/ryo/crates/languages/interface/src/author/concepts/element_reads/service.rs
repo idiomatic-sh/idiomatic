@@ -156,7 +156,10 @@ where
     let Ok(slot) = usize::try_from(u32::from(at)) else {
         return fallback;
     };
-    column.values.get(slot).copied().unwrap_or(fallback)
+    match column.values.get(slot) {
+        Some(&value) => value,
+        None => fallback,
+    }
 }
 
 /// Number of descendants below `at`, or zero when `at` is out of bounds.
@@ -184,31 +187,33 @@ fn listed(found: &Diagnostics) -> impl Iterator<Item = Diagnostic<'_>> {
         .map(|(number, (from, to))| {
             let from_index = usize::try_from(u32::from(*from)).unwrap_or(usize::MAX);
             let to_index = usize::try_from(u32::from(*to)).unwrap_or(usize::MAX);
-            let message = found.text.0.get(from_index..to_index).unwrap_or_default();
+            let message = match found.text.0.get(from_index..to_index) {
+                Some(text) => NameText::from(text),
+                None => NameText::from(""),
+            };
             Diagnostic {
-                start: found
-                    .start
-                    .get(number)
-                    .copied()
-                    .unwrap_or(Offset::from(0_u32)),
-                end: found
-                    .end
-                    .get(number)
-                    .copied()
-                    .unwrap_or(Offset::from(0_u32)),
-                message: NameText::from(message),
+                start: match found.start.get(number) {
+                    Some(&start) => start,
+                    None => Offset::from(0_u32),
+                },
+                end: match found.end.get(number) {
+                    Some(&end) => end,
+                    None => Offset::from(0_u32),
+                },
+                message,
                 metadata: DiagnosticMetadata {
-                    phase: found
-                        .phase
-                        .get(number)
-                        .copied()
-                        .unwrap_or(DiagnosticPhase::Parse),
-                    impact: found
-                        .impact
-                        .get(number)
-                        .copied()
-                        .unwrap_or(TreeImpact::Incomplete),
-                    code: found.code.get(number).copied().unwrap_or(UNSPECIFIED_CODE),
+                    phase: match found.phase.get(number) {
+                        Some(&phase) => phase,
+                        None => DiagnosticPhase::Parse,
+                    },
+                    impact: match found.impact.get(number) {
+                        Some(&impact) => impact,
+                        None => TreeImpact::Incomplete,
+                    },
+                    code: match found.code.get(number) {
+                        Some(&code) => code,
+                        None => UNSPECIFIED_CODE,
+                    },
                 },
             }
         })

@@ -18,33 +18,6 @@ enum RawInner<'a> {
     Slice(SourceText<'a>),
 }
 
-/// Insert `entry` into `out`, updating root/child indices, and return its assigned `AnnotationIdx`.
-fn push_annotation_entry(
-    key: ScopedSpan,
-    origin: AnnotationOrigin,
-    entry: ParsedAnnotation,
-    out: &mut StringAnnotations,
-) -> AnnotationIdx {
-    let idx = AnnotationIdx(out.entries.len());
-    out.entries.push(entry);
-    out.sub_children.push(Vec::new());
-    match origin {
-        AnnotationOrigin::Main => out.main_roots.push(idx),
-        AnnotationOrigin::SubAst(parent_idx) => {
-            if let Some(children) = out.sub_children.get_mut(parent_idx.0) {
-                children.push(idx);
-            }
-        }
-    }
-    if let Some(prev) = out.by_span.insert(key, idx) {
-        debug_assert!(
-            prev.0 < out.entries.len(),
-            "replaced annotation index must stay in bounds",
-        );
-    }
-    idx
-}
-
 /// Parse one PEP 484 stringized annotation literal and record its sub-AST into `out`.
 pub(super) fn parse_and_record(
     lit: &ExprStringLiteral,
@@ -108,7 +81,14 @@ pub(super) fn parse_and_record(
             parent_span,
         }
     };
-    let idx = push_annotation_entry(key, origin, entry, out);
+    let idx = AnnotationIdx(out.entries.len());
+    out.entries.push(entry);
+    if let Some(prev) = out.by_span.insert(key, idx) {
+        debug_assert!(
+            prev.0 < out.entries.len(),
+            "replaced annotation index must stay in bounds",
+        );
+    }
     let sub_origin = AnnotationOrigin::SubAst(idx);
     let Some(recorded) = out.entries.get(idx.0) else {
         return;

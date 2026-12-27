@@ -168,7 +168,19 @@ fn positional_role(
             Field::Start
         };
     }
-    branch_role(view, parent_node, element, what)
+    let branch = branch_role(view, parent_node, element, what);
+    if branch != Field::None {
+        return branch;
+    }
+    let member = member_role(parent_node, element, what);
+    if member != Field::None {
+        return member;
+    }
+    let decl = declaration_role(view, parent_node, element, what);
+    if decl != Field::None {
+        return decl;
+    }
+    binding_role(parent_node, element, what)
 }
 
 /// The role of an element under a branch or loop construct.
@@ -225,11 +237,11 @@ fn branch_role(view: SiblingContext, parent_node: Node, element: Kind, what: Cat
     if parent_node == Node::MatchGuard && what == Category::Expression {
         return Field::Condition;
     }
-    member_role(view, parent_node, element, what)
+    Field::None
 }
 
 /// The role of an element under a construct that lists members.
-fn member_role(view: SiblingContext, parent_node: Node, element: Kind, what: Category) -> Field {
+fn member_role(parent_node: Node, element: Kind, what: Category) -> Field {
     if parent_node == Node::RecordExprFieldList {
         if element == Kind::Node(Node::RecordExprField) {
             return Field::Fields;
@@ -259,7 +271,7 @@ fn member_role(view: SiblingContext, parent_node: Node, element: Kind, what: Cat
     {
         return Field::Fields;
     }
-    declaration_role(view, parent_node, element, what)
+    Field::None
 }
 
 /// The role of an element under an argument, parameter, generic list, or declaration.
@@ -344,7 +356,7 @@ fn declaration_role(
             Field::None
         };
     }
-    binding_role(parent_node, element, what)
+    Field::None
 }
 
 /// The role of an element under a parameter, field, pattern, unary expression, or path.

@@ -40,8 +40,9 @@ fn eval_hir_predicate<F>(root: &Hir, leaf: F) -> Flag
 where
     F: Fn(&Hir) -> Flag,
 {
-    let mut stack = vec![HirBoolStep::Eval(root)];
-    let mut vals: Vec<Flag> = Vec::new();
+    let mut stack = Vec::with_capacity(16);
+    stack.push(HirBoolStep::Eval(root));
+    let mut vals: Vec<Flag> = Vec::with_capacity(16);
     while let Some(step) = stack.pop() {
         match step {
             HirBoolStep::Eval(hir) => match hir.kind() {

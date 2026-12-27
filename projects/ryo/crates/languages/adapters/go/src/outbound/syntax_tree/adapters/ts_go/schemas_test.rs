@@ -1,14 +1,13 @@
-//! Exhaustive grammar coverage tests for `tree-sitter-go 0.25.0` symbol and field mappings.
+//! Exhaustive vocabulary encoding and overflow contract tests for the pure-Rust flat Go adapter.
 
 use super::super::schemas::{self, OffsetOverflow};
-use super::super::types::{MappedNode, MappedToken, MappedTsField, TsKindId};
+use super::super::types::{DecodedNodeKind, FlatGoNode, OpLookup};
 use crate::cases::{self, Case, CaseName, Expect, Word};
 use crate::domain::fields::types::Role;
 use crate::domain::nodes::types::Node;
 use crate::domain::tokens::types::Token;
 use ryo_language::connection::errors::WalkError;
 use ryo_language::{FieldCode, Offset};
-use std::collections::HashSet;
 use strum::{EnumCount as _, IntoEnumIterator as _};
 
 type Input = ();
@@ -16,63 +15,37 @@ type Value = usize;
 type Failure = ();
 
 const CASES: &[Case<Input, Value, Failure>] = &[Case {
-    name: CaseName("all_nodes_tokens_and_fields_map_cleanly"),
+    name: CaseName("all_nodes_tokens_and_fields_roundtrip_cleanly"),
     word: Word::Succeeds,
     input: || (),
     expect: Expect::Value(Node::COUNT + Token::COUNT + Role::COUNT),
 }];
 
 fn subject((): Input) -> Value {
-    let lang = super::go_language();
-    let tbl = super::build_tables();
-
-    let mut seen_nodes = HashSet::new();
-    let mut seen_tokens = HashSet::new();
-    for raw_id in 0..lang.node_kind_count() {
-        let kind_id = u16::try_from(raw_id).expect("kind id fits u16");
-        if !lang.node_kind_is_visible(kind_id) {
-            continue;
-        }
-        let name = lang.node_kind_for_id(kind_id).expect("visible kind name");
-        if lang.node_kind_is_named(kind_id) {
-            if name == "comment" {
-                assert_eq!(tbl.comment_kind_id, TsKindId(kind_id));
-                seen_tokens.extend([Token::Comment]);
-            } else {
-                match tbl.node_by_id[raw_id] {
-                    MappedNode::Known(node) => {
-                        seen_nodes.extend([node]);
-                    }
-                    MappedNode::NotNode => panic!("unmapped tree-sitter-go named node: {name}"),
-                }
-            }
-        } else if !name.is_empty() && name != "\0" && name != "\n" {
-            match tbl.token_by_id[raw_id] {
-                MappedToken::Known(tok) => {
-                    seen_tokens.extend([tok]);
-                }
-                MappedToken::NotToken => panic!("unmapped tree-sitter-go token: {name:?}"),
-            }
-        } else {
-            // Tree-sitter internal NUL end-of-input sentinel.
-        }
+    assert_eq!(size_of::<FlatGoNode>(), 20_usize);
+    let mut node_count = 0_usize;
+    for node in Node::iter() {
+        let raw = schemas::encode_node(node);
+        assert_eq!(schemas::decode_node(raw), DecodedNodeKind::Known(node));
+        node_count += 1_usize;
     }
 
-    assert_eq!(seen_nodes.len(), Node::COUNT);
-    assert_eq!(seen_tokens.len(), Token::COUNT);
-
-    for field in Role::iter().skip(1) {
-        let code = FieldCode::from(field);
-        assert!(
-            matches!(
-                tbl.ts_field_by_code[usize::from(code.0)],
-                MappedTsField::Present(_)
-            ),
-            "Go field {field:?} missing in tree-sitter-go"
-        );
+    let mut token_count = 0_usize;
+    for tok in Token::iter() {
+        let raw = schemas::encode_op(tok);
+        assert_ne!(raw, 0_u8);
+        assert_eq!(schemas::decode_op(raw), OpLookup::Present(tok));
+        token_count += 1_usize;
     }
 
-    seen_nodes.len() + seen_tokens.len() + Role::COUNT
+    let mut role_count = 0_usize;
+    for role in Role::iter() {
+        let raw = schemas::encode_role(role);
+        assert_eq!(schemas::flat_field_code(raw), FieldCode::from(role));
+        role_count += 1_usize;
+    }
+
+    node_count + token_count + role_count
 }
 
 #[test]

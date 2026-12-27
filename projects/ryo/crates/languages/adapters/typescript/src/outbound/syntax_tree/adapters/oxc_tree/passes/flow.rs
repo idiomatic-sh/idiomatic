@@ -20,44 +20,53 @@ use ryo_language::{ByteSpan, Count, Flag, Offset};
 use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 
-/// Drain a CFG worklist into `seen` and report whether any `Finalize` edge was traversed.
-fn drain_region_worklist(
-    cfg: &ControlFlowGraph,
-    work: &mut Vec<BlockNodeId>,
-    seen: &mut BTreeSet<BlockIdx>,
-) -> Flag {
-    let graph = cfg.graph();
-    let mut has_finalize = Flag::Lowered;
-    while let Some(blk) = work.pop() {
-        if !seen.insert(BlockIdx(blk.index())) {
-            continue;
-        }
-        work.extend(graph.edges(blk).filter_map(|edge| match edge.weight() {
-            EdgeType::Normal
-            | EdgeType::Jump
-            | EdgeType::Backedge
-            | EdgeType::Join
-            | EdgeType::Error(ErrorEdgeKind::Explicit) => Some(edge.target()),
-            EdgeType::Finalize => {
-                has_finalize = Flag::Raised;
-                match flow_cleanup::cleanup_body(cfg, blk) {
-                    CleanupTarget::Present(body) => Some(body),
-                    CleanupTarget::Absent => None,
-                }
+/// Iterative CFG block reachability collector for one function/program region.
+struct RegionCollector<'a> {
+    /// Source Oxc control-flow graph.
+    cfg: &'a ControlFlowGraph,
+    /// Pending blocks to explore.
+    work: Vec<BlockNodeId>,
+    /// Visited native block indices in deterministic order.
+    seen: BTreeSet<BlockIdx>,
+}
+
+impl RegionCollector<'_> {
+    /// Drain `self.work` into `self.seen` and report whether any `Finalize` edge was traversed.
+    fn drain(&mut self) -> Flag {
+        let graph = self.cfg.graph();
+        let mut has_finalize = Flag::Lowered;
+        while let Some(blk) = self.work.pop() {
+            if !self.seen.insert(BlockIdx(blk.index())) {
+                continue;
             }
-            EdgeType::Unreachable
-            | EdgeType::NewFunction
-            | EdgeType::Error(ErrorEdgeKind::Implicit) => None,
-        }));
+            self.work
+                .extend(graph.edges(blk).filter_map(|edge| match edge.weight() {
+                    EdgeType::Normal
+                    | EdgeType::Jump
+                    | EdgeType::Backedge
+                    | EdgeType::Join
+                    | EdgeType::Error(ErrorEdgeKind::Explicit) => Some(edge.target()),
+                    EdgeType::Finalize => {
+                        has_finalize = Flag::Raised;
+                        match flow_cleanup::cleanup_body(self.cfg, blk) {
+                            CleanupTarget::Present(body) => Some(body),
+                            CleanupTarget::Absent => None,
+                        }
+                    }
+                    EdgeType::Unreachable
+                    | EdgeType::NewFunction
+                    | EdgeType::Error(ErrorEdgeKind::Implicit) => None,
+                }));
+        }
+        has_finalize
     }
-    has_finalize
 }
 
 /// Project one native CFG block into its initial `FlowBlock` shell.
 fn build_flow_block(cfg: &ControlFlowGraph, orig: BlockIdx) -> FlowBlock {
     let block = cfg.basic_block(BlockNodeId::new(orig.0));
     let mut end = FlowEnd::Open;
-    let mut instructions = Vec::new();
+    let mut instructions = Vec::with_capacity(block.instructions().len());
     for inst in block.instructions() {
         match inst.kind {
             InstructionKind::ImplicitReturn => end = FlowEnd::Implicit,
@@ -105,28 +114,33 @@ pub(in super::super) fn build_flow_region(
     let graph = cfg.graph();
     let nodes = semantic.nodes();
 
-    let mut seen: BTreeSet<BlockIdx> = BTreeSet::new();
-    let mut work: Vec<BlockNodeId> = vec![entry];
-    let has_finalize = drain_region_worklist(cfg, &mut work, &mut seen);
+    let mut collector = RegionCollector {
+        cfg,
+        work: vec![entry],
+        seen: BTreeSet::new(),
+    };
+    let has_finalize = collector.drain();
 
     let regions = if has_finalize == Flag::Raised {
         let map = flow_cleanup::collect_subtree_cleanup_regions(cfg, nodes, owner_id)?;
-        work.extend(
+        collector.work.extend(
             map.iter()
                 .flat_map(|(&body, &after)| (body.index()..=after.index()).map(BlockNodeId::new)),
         );
-        work.extend(seen.iter().copied().flat_map(|blk_idx| {
-            let blk = BlockNodeId::new(blk_idx.0);
-            let has_cleanup = matches!(
-                flow_cleanup::cleanup_body(cfg, blk),
-                CleanupTarget::Present(_)
-            );
-            graph.edges(blk).filter_map(move |edge| {
-                (has_cleanup && matches!(edge.weight(), EdgeType::Unreachable))
-                    .then_some(edge.target())
-            })
-        }));
-        if drain_region_worklist(cfg, &mut work, &mut seen) == Flag::Raised {
+        collector
+            .work
+            .extend(collector.seen.iter().copied().flat_map(|blk_idx| {
+                let blk = BlockNodeId::new(blk_idx.0);
+                let has_cleanup = matches!(
+                    flow_cleanup::cleanup_body(cfg, blk),
+                    CleanupTarget::Present(_)
+                );
+                graph.edges(blk).filter_map(move |edge| {
+                    (has_cleanup && matches!(edge.weight(), EdgeType::Unreachable))
+                        .then_some(edge.target())
+                })
+            }));
+        if collector.drain() == Flag::Raised {
             // Additional cleanup edges discovered while expanding finally subgraphs.
         }
         map
@@ -134,7 +148,7 @@ pub(in super::super) fn build_flow_region(
         BTreeMap::new()
     };
 
-    let native_blocks: Vec<BlockIdx> = seen.into_iter().collect();
+    let native_blocks: Vec<BlockIdx> = collector.seen.into_iter().collect();
     let block_map: FxHashMap<BlockIdx, LocalBlockIdx> = native_blocks
         .iter()
         .enumerate()
@@ -188,7 +202,12 @@ pub(in super::super) fn build_flow_region(
             &mut output,
         )?
     };
-    populate_region_sites(nodes, owner_id, &block_map, &mut output, &origins)?;
+    let mut populator = RegionSitePopulator {
+        nodes,
+        block_map: &block_map,
+        output: &mut output,
+    };
+    populator.populate(owner_id, &origins)?;
     Ok(FlowRegion {
         graph: Rc::new(output),
         entry: local_entry,
@@ -206,107 +225,116 @@ fn flow_operator_of(node_kind: AstKind<'_>) -> Result<FlowOperator, WalkError> {
     }
 }
 
-/// Populate `FileFlow::sites` and block member lists strictly over `owner_id`'s preorder subtree.
-fn populate_region_sites(
-    nodes: &AstNodes<'_>,
-    owner_id: NodeId,
-    block_map: &FxHashMap<BlockIdx, LocalBlockIdx>,
-    output: &mut FileFlow,
-    origins: &[Count],
-) -> Result<(), WalkError> {
-    let native = output
-        .blocks
-        .len()
-        .checked_sub(origins.len())
-        .ok_or(WalkError::Library)?;
-    let start_idx = owner_id.index();
-    let mut site_remap: Vec<usize> = Vec::new();
-    for idx in start_idx..nodes.len() {
-        let nid = NodeId::from_usize(idx);
-        let par_orig = nodes.parent_id(nid).index();
-        if idx > start_idx && par_orig < start_idx {
-            break;
-        }
-        let orig_blk = BlockIdx(nodes.cfg_id(nid).index());
-        let Some(&local_blk) = block_map.get(&orig_blk) else {
-            site_remap.push(usize::MAX);
-            continue;
-        };
-        let site_idx = output.sites.len();
-        site_remap.push(site_idx);
-        let node = nodes.get_node(nid);
-        let node_kind = node.kind();
-        let (kind, span, operator, ordinal) = match schemas::map_node_kind(node_kind) {
-            NodeForm::Emit(emitted) => {
-                let block = output
-                    .blocks
-                    .get_mut(local_blk.0)
-                    .ok_or(WalkError::Library)?;
-                let ord = if block.reachable == Flag::Raised {
-                    let next = Count(block.members.len());
-                    block.members.push(Count(site_idx));
-                    next
-                } else {
-                    Count(0)
+/// Stateful builder populating `FileFlow::sites` and block members for one CFG region.
+struct RegionSitePopulator<'a> {
+    /// Semantic AST node table.
+    nodes: &'a AstNodes<'a>,
+    /// Native block index to region-local block index map.
+    block_map: &'a FxHashMap<BlockIdx, LocalBlockIdx>,
+    /// Projected `FileFlow` being populated.
+    output: &'a mut FileFlow,
+}
+
+impl RegionSitePopulator<'_> {
+    /// Populate `FileFlow::sites` and block member lists strictly over `owner_id`'s preorder subtree.
+    fn populate(&mut self, owner_id: NodeId, origins: &[Count]) -> Result<(), WalkError> {
+        let native = self
+            .output
+            .blocks
+            .len()
+            .checked_sub(origins.len())
+            .ok_or(WalkError::Library)?;
+        let start_idx = owner_id.index();
+        let mut site_remap: Vec<usize> =
+            Vec::with_capacity(self.nodes.len().saturating_sub(start_idx).min(256));
+        for idx in start_idx..self.nodes.len() {
+            let nid = NodeId::from_usize(idx);
+            let par_orig = self.nodes.parent_id(nid).index();
+            if idx > start_idx && par_orig < start_idx {
+                break;
+            }
+            let orig_blk = BlockIdx(self.nodes.cfg_id(nid).index());
+            let Some(&local_blk) = self.block_map.get(&orig_blk) else {
+                site_remap.push(usize::MAX);
+                continue;
+            };
+            let site_idx = self.output.sites.len();
+            site_remap.push(site_idx);
+            let node = self.nodes.get_node(nid);
+            let node_kind = node.kind();
+            let (kind, span, operator, ordinal) = match schemas::map_node_kind(node_kind) {
+                NodeForm::Emit(emitted) => {
+                    let block = self
+                        .output
+                        .blocks
+                        .get_mut(local_blk.0)
+                        .ok_or(WalkError::Library)?;
+                    let ord = if block.reachable == Flag::Raised {
+                        let next = Count(block.members.len());
+                        block.members.push(Count(site_idx));
+                        next
+                    } else {
+                        Count(0)
+                    };
+                    let op = flow_operator_of(node_kind)?;
+                    (
+                        FlowKind::Kind(syntax_types::kind_bits(Kind::Node(emitted))),
+                        schemas::byte_span(node.span()),
+                        op,
+                        ord,
+                    )
+                }
+                NodeForm::Transparent => (
+                    FlowKind::Transparent,
+                    ByteSpan {
+                        start: Offset(0),
+                        end: Offset(0),
+                    },
+                    FlowOperator::Absent,
+                    Count(0),
+                ),
+            };
+            let local_parent = if idx == start_idx {
+                Count(0)
+            } else {
+                let mapped = match site_remap.get(par_orig.saturating_sub(start_idx)) {
+                    Some(&slot) => slot,
+                    None => usize::MAX,
                 };
-                let op = flow_operator_of(node_kind)?;
-                (
-                    FlowKind::Kind(syntax_types::kind_bits(Kind::Node(emitted))),
-                    schemas::byte_span(node.span()),
-                    op,
-                    ord,
-                )
-            }
-            NodeForm::Transparent => (
-                FlowKind::Transparent,
-                ByteSpan {
-                    start: Offset(0),
-                    end: Offset(0),
-                },
-                FlowOperator::Absent,
-                Count(0),
-            ),
-        };
-        let local_parent = if idx == start_idx {
-            Count(0)
-        } else {
-            let mapped = site_remap
-                .get(par_orig.saturating_sub(start_idx))
-                .copied()
-                .unwrap_or(usize::MAX);
-            Count(if mapped == usize::MAX { 0 } else { mapped })
-        };
-        output.sites.push(FlowSite {
-            operator,
-            span,
-            kind,
-            parent: local_parent,
-            block: Count(local_blk.0),
-            ordinal,
-        });
-    }
-    for block in &mut output.blocks {
-        block.instructions.retain_mut(|inst| {
-            let Some(off) = inst.0.checked_sub(start_idx) else {
-                return false;
+                Count(if mapped == usize::MAX { 0 } else { mapped })
             };
-            let Some(&mapped) = site_remap.get(off) else {
-                return false;
-            };
-            if mapped == usize::MAX {
-                return false;
-            }
-            *inst = Count(mapped);
-            true
-        });
-    }
-    if !origins.is_empty() {
-        let (originals, copies) = output.blocks.split_at_mut(native);
-        for (block, origin) in copies.iter_mut().zip(origins) {
-            block
-                .members
-                .clone_from(&originals.get(origin.0).ok_or(WalkError::Library)?.members);
+            self.output.sites.push(FlowSite {
+                operator,
+                span,
+                kind,
+                parent: local_parent,
+                block: Count(local_blk.0),
+                ordinal,
+            });
         }
+        for block in &mut self.output.blocks {
+            block.instructions.retain_mut(|inst| {
+                let Some(off) = inst.0.checked_sub(start_idx) else {
+                    return false;
+                };
+                let Some(&mapped) = site_remap.get(off) else {
+                    return false;
+                };
+                if mapped == usize::MAX {
+                    return false;
+                }
+                *inst = Count(mapped);
+                true
+            });
+        }
+        if !origins.is_empty() {
+            let (originals, copies) = self.output.blocks.split_at_mut(native);
+            for (block, origin) in copies.iter_mut().zip(origins) {
+                block
+                    .members
+                    .clone_from(&originals.get(origin.0).ok_or(WalkError::Library)?.members);
+            }
+        }
+        Ok(())
     }
-    Ok(())
 }

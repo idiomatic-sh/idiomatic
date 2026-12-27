@@ -197,14 +197,18 @@ fn syntax_independent_file_and_line_rules_run_on_rejected_syntax() {
     let policy = RecordingPolicy::default();
     let mut exec = make_exec(&provider, &policy);
     let src = b"broken (\nBADLINE here\n";
-    assert_eq!(
-        exec.execute(
+    let hits = exec
+        .execute(
             &prog,
             FileContext::from("bad.txt"),
-            ByteSlice::from(&src[..])
-        ),
-        Err(WalkError::Rejected),
-        "rejected syntax must return WalkError::Rejected without an alternate raw-source VM"
+            ByteSlice::from(&src[..]),
+        )
+        .expect("syntax-independent file/line rules must still emit on rejected syntax");
+    let rules: Vec<usize> = hits.iter().map(|hit| hit.rule.0).collect();
+    assert_eq!(
+        rules,
+        vec![0, 1],
+        "R4.13: rejected syntax must retain syntax-independent line/file rules and drop AST rules"
     );
 }
 
@@ -246,7 +250,10 @@ fn comment_governed_line_rules_reject_invalid_syntax_and_honor_comments_on_accep
     let raw_rejected_provider = FixtureProvider {
         nodes: vec![make_node(1, 0, 0, 47, Vec::new())],
         tokens: Vec::new(),
-        comments: Vec::new(),
+        comments: vec![RawComment {
+            span: span(17, 33),
+            body: span(18, 33),
+        }],
         annotation_kind: AnnotationKind::Absent,
         acceptance: SyntaxAcceptance::Rejected,
         parses: Cell::new(0),
@@ -254,14 +261,23 @@ fn comment_governed_line_rules_reject_invalid_syntax_and_honor_comments_on_accep
         comment_calls: Cell::new(0),
     };
     let mut exec_raw = make_exec(&raw_rejected_provider, &policy);
-    assert_eq!(
-        exec_raw.execute(
+    let rej_hits = exec_raw
+        .execute(
             &comment_prog,
             FileContext::from("bad.py"),
             ByteSlice::from(&src_with_comment[..]),
-        ),
-        Err(WalkError::Rejected),
-        "comment-governed rule must reject syntax-invalid files honestly"
+        )
+        .expect(
+            "comment-governed syntax-independent line rule emits on lexical-only rejected tree",
+        );
+    let rej_spans: Vec<(u32, u32)> = rej_hits
+        .iter()
+        .map(|hit| (hit.start.0, hit.end.0))
+        .collect();
+    assert_eq!(
+        rej_spans,
+        vec![(34, 46)],
+        "R4.13: rejected tree with real lexed comments must suppress line 2 and emit line 3"
     );
 
     let accepted_provider = FixtureProvider {
@@ -704,9 +720,11 @@ fn execute_and_extract_runs_single_session_and_preserves_rejected_acceptance() {
         .expect("rejected execute_and_extract surfaces honest acceptance");
     assert_eq!(rejected_provider.parses.get(), 1, "must parse only once");
     assert_eq!(rej_outcome.acceptance, SyntaxAcceptance::Rejected);
-    assert!(
-        rej_outcome.hits.is_empty(),
-        "rejected file must emit zero hits through the single canonical pipeline"
+    let rej_rules: Vec<usize> = rej_outcome.hits.iter().map(|hit| hit.rule.0).collect();
+    assert_eq!(
+        rej_rules,
+        vec![0],
+        "R4.13: rejected file must retain syntax-independent line hit (rule 0) and drop AST hit (rule 1)"
     );
     assert_eq!(
         rej_rows,

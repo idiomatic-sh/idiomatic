@@ -10,102 +10,109 @@ use ryo_relations::description::types::{FieldMultiplicity, KindVocabulary, Multi
 use ryo_table::table::types::Count;
 use ryo_tree::tree_read::types::FieldCode;
 
-/// Collect all capture slots read inside a `Series` expression tree.
-fn collect_series_slots<'a>(
-    series: &'a Series,
-    out: &mut FxHashSet<Count>,
-    values: &mut Vec<&'a MatchValue>,
-) {
-    let mut stack = vec![series];
-    while let Some(cur) = stack.pop() {
-        match cur {
-            Series::Start(slot) | Series::Column(slot, _) => {
-                out.extend([*slot]);
-            }
-            Series::Difference(lhs, rhs) | Series::PriorMax(lhs, rhs) => {
-                stack.push(lhs);
-                stack.push(rhs);
-            }
-            Series::Value(inner) => values.push(inner),
-        }
-    }
+/// Unified worklist item for collecting capture slots across `MatchValue` and `Series`.
+enum SlotWalkItem<'a> {
+    /// Scalar expression node.
+    Value(&'a MatchValue),
+    /// Window series node.
+    Series(&'a Series),
 }
 
-/// Collect all capture slots read inside a `MatchValue` expression tree.
-fn collect_value_slots(value: &MatchValue, out: &mut FxHashSet<Count>) {
-    let mut stack = vec![value];
-    while let Some(cur) = stack.pop() {
-        match cur {
-            MatchValue::Read(slot, _)
-            | MatchValue::LeadingGap(slot)
-            | MatchValue::TrailingGap(slot)
-            | MatchValue::AncestorCount(slot, _)
-            | MatchValue::ChildCount(slot, _) => {
-                out.extend([*slot]);
-            }
-            MatchValue::Between(lhs, rhs) => {
-                out.extend([*lhs, *rhs]);
-            }
-            MatchValue::Maximum(series) | MatchValue::DistinctCount(series) => {
-                collect_series_slots(series, out, &mut stack);
-            }
-            MatchValue::StripPrefix(inner, _)
-            | MatchValue::StripSuffix(inner, _)
-            | MatchValue::Lower(inner)
-            | MatchValue::NaturalKey(inner)
-            | MatchValue::CharLen(inner)
-            | MatchValue::CountMatches(inner, _)
-            | MatchValue::DistinctMatches(inner, _)
-            | MatchValue::FirstInFile(inner)
-            | MatchValue::PrevInFile(inner)
-            | MatchValue::PriorCountInFile(inner)
-            | MatchValue::CountInFile(inner) => stack.push(inner),
-            MatchValue::Tuple(items) => stack.extend(items.iter()),
-            MatchValue::Concat(lhs, rhs)
-            | MatchValue::Add(lhs, rhs)
-            | MatchValue::Subtract(lhs, rhs) => {
-                stack.push(lhs);
-                stack.push(rhs);
-            }
-            MatchValue::Path(_)
-            | MatchValue::Bytes(_)
-            | MatchValue::ByteSet(_)
-            | MatchValue::TupleSet(_)
-            | MatchValue::Number(_) => {}
-        }
-    }
+/// Cohesive collector gathering external capture slots and key-only candidate slots across a clause.
+struct ExternalSlotCollector<'a> {
+    /// Accumulated externally referenced capture slots.
+    external: FxHashSet<Count>,
+    /// Candidate sibling slots referenced by `EdgeKey::Equal`.
+    key_siblings: FxHashSet<Count>,
+    /// Explicit traversal stack over structural shapes.
+    shape_stack: Vec<&'a StructuralMatch>,
 }
 
-/// Record outer slot references from inline join tests on one shape.
-fn record_inline_join_slots(tests: &[StructuralTest], external: &mut FxHashSet<Count>) {
-    for test in tests {
-        if let StructuralTest::Join { other_slot, .. } = test {
-            external.extend([*other_slot]);
+impl<'a> ExternalSlotCollector<'a> {
+    /// Record outer slot references and child edges from one `StructuralMatch`.
+    fn visit_shape(&mut self, cur: &'a StructuralMatch) {
+        for test in &cur.tests {
+            if let StructuralTest::Join { other_slot, .. } = test {
+                self.external.extend([*other_slot]);
+            }
+        }
+        for edge in &cur.edges {
+            if let EdgeKey::Equal { sibling, owner, .. } = edge.key {
+                self.key_siblings.extend([sibling]);
+                self.external.extend([owner]);
+            }
+            self.shape_stack.push(&edge.target);
         }
     }
-}
 
-/// Record key sibling/owner slots from `edges` and push their targets onto `stack`.
-fn push_key_edges<'a>(
-    edges: &'a [StructuralEdge],
-    key_siblings: &mut FxHashSet<Count>,
-    external: &mut FxHashSet<Count>,
-    stack: &mut Vec<&'a StructuralMatch>,
-) {
-    for edge in edges {
-        if let EdgeKey::Equal { sibling, owner, .. } = edge.key {
-            key_siblings.extend([sibling]);
-            external.extend([owner]);
+    /// Collect all capture slots read anywhere inside `value` in a single unified worklist pass.
+    fn collect_value(&mut self, value: &MatchValue) {
+        let mut stack = vec![SlotWalkItem::Value(value)];
+        while let Some(item) = stack.pop() {
+            match item {
+                SlotWalkItem::Value(cur) => match cur {
+                    MatchValue::Read(slot, _)
+                    | MatchValue::LeadingGap(slot)
+                    | MatchValue::TrailingGap(slot)
+                    | MatchValue::AncestorCount(slot, _)
+                    | MatchValue::ChildCount(slot, _) => {
+                        self.external.extend([*slot]);
+                    }
+                    MatchValue::Between(lhs, rhs) => {
+                        self.external.extend([*lhs, *rhs]);
+                    }
+                    MatchValue::Maximum(series) | MatchValue::DistinctCount(series) => {
+                        stack.push(SlotWalkItem::Series(series));
+                    }
+                    MatchValue::StripPrefix(inner, _)
+                    | MatchValue::StripSuffix(inner, _)
+                    | MatchValue::Lower(inner)
+                    | MatchValue::NaturalKey(inner)
+                    | MatchValue::CharLen(inner)
+                    | MatchValue::CountMatches(inner, _)
+                    | MatchValue::DistinctMatches(inner, _)
+                    | MatchValue::FirstInFile(inner)
+                    | MatchValue::PrevInFile(inner)
+                    | MatchValue::PriorCountInFile(inner)
+                    | MatchValue::CountInFile(inner) => stack.push(SlotWalkItem::Value(inner)),
+                    MatchValue::Tuple(items) => {
+                        stack.extend(items.iter().map(SlotWalkItem::Value));
+                    }
+                    MatchValue::Concat(lhs, rhs)
+                    | MatchValue::Add(lhs, rhs)
+                    | MatchValue::Subtract(lhs, rhs) => {
+                        stack.push(SlotWalkItem::Value(lhs));
+                        stack.push(SlotWalkItem::Value(rhs));
+                    }
+                    MatchValue::Path(_)
+                    | MatchValue::Bytes(_)
+                    | MatchValue::ByteSet(_)
+                    | MatchValue::TupleSet(_)
+                    | MatchValue::Number(_) => {}
+                },
+                SlotWalkItem::Series(cur) => match cur {
+                    Series::Start(slot) | Series::Column(slot, _) => {
+                        self.external.extend([*slot]);
+                    }
+                    Series::Difference(lhs, rhs) | Series::PriorMax(lhs, rhs) => {
+                        stack.push(SlotWalkItem::Series(lhs));
+                        stack.push(SlotWalkItem::Series(rhs));
+                    }
+                    Series::Value(inner) => stack.push(SlotWalkItem::Value(inner)),
+                },
+            }
         }
-        stack.push(&edge.target);
     }
 }
 
 /// Collect `EdgeKey::Equal.sibling` slots that are never referenced anywhere outside their own key.
 fn collect_key_only_slots(clause: &MatchClause) -> FxHashSet<Count> {
-    let mut key_siblings = FxHashSet::default();
-    let mut external = FxHashSet::default();
-    external.extend([Count(0)]);
+    let mut collector = ExternalSlotCollector {
+        external: FxHashSet::default(),
+        key_siblings: FxHashSet::default(),
+        shape_stack: vec![&clause.root],
+    };
+    collector.external.extend([Count(0)]);
     let add_bound = |bound: SpanBound, set: &mut FxHashSet<Count>| match bound {
         SpanBound::Start(slot)
         | SpanBound::End(slot)
@@ -116,10 +123,10 @@ fn collect_key_only_slots(clause: &MatchClause) -> FxHashSet<Count> {
         MatchExtent::Span(slot)
         | MatchExtent::Exclude(slot)
         | MatchExtent::ExcludeSpan(slot)
-        | MatchExtent::Keyed(slot) => external.extend([slot]),
+        | MatchExtent::Keyed(slot) => collector.external.extend([slot]),
         MatchExtent::Bounds(lhs, rhs) => {
-            add_bound(lhs, &mut external);
-            add_bound(rhs, &mut external);
+            add_bound(lhs, &mut collector.external);
+            add_bound(rhs, &mut collector.external);
         }
         MatchExtent::First | MatchExtent::Single | MatchExtent::Line => {}
     }
@@ -128,7 +135,7 @@ fn collect_key_only_slots(clause: &MatchClause) -> FxHashSet<Count> {
         ..
     }) = &clause.suppression
     {
-        external.extend([*slot]);
+        collector.external.extend([*slot]);
     }
     for cond in clause.conditions.iter().chain(
         clause
@@ -136,16 +143,16 @@ fn collect_key_only_slots(clause: &MatchClause) -> FxHashSet<Count> {
             .iter()
             .flat_map(|group| group.0.iter().flat_map(|branch| branch.iter())),
     ) {
-        collect_value_slots(&cond.left, &mut external);
-        collect_value_slots(&cond.right, &mut external);
+        collector.collect_value(&cond.left);
+        collector.collect_value(&cond.right);
     }
-    let mut stack = vec![&clause.root];
-    while let Some(cur) = stack.pop() {
-        record_inline_join_slots(&cur.tests, &mut external);
-        push_key_edges(&cur.edges, &mut key_siblings, &mut external, &mut stack);
+    while let Some(cur) = collector.shape_stack.pop() {
+        collector.visit_shape(cur);
     }
-    key_siblings.retain(|slot| !external.contains(slot));
-    key_siblings
+    collector
+        .key_siblings
+        .retain(|slot| !collector.external.contains(slot));
+    collector.key_siblings
 }
 
 /// Upper bound on rows emitted by a lowered structural subtree for one matched owner element.
@@ -323,15 +330,13 @@ struct ScanFrame<'a> {
 impl<'a> ScanFrame<'a> {
     /// Initialize an analysis frame for `shape`.
     fn new(shape: &'a StructuralMatch, key_only_slots: &FxHashSet<Count>) -> Self {
-        let has_regex_capture = shape
-            .tests
-            .iter()
-            .any(|test| matches!(test, StructuralTest::Capture(_)));
-        let cardinality = if has_regex_capture {
-            RowCardinality::Unbounded
-        } else {
-            RowCardinality::AtMostOne
-        };
+        let mut cardinality = RowCardinality::AtMostOne;
+        for test in &shape.tests {
+            if matches!(test, StructuralTest::Capture(_)) {
+                cardinality = RowCardinality::Unbounded;
+                break;
+            }
+        }
         let exported_cap = match shape.capture {
             CaptureMode::Local | CaptureMode::KeyOnly(_) => 0_usize,
             CaptureMode::Project => 1_usize,

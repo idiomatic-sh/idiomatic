@@ -1,10 +1,12 @@
 //! Unit proofs for O(N) parent-linked `anc_pool` and O(D) `anc_counts` storage in `DescKeyIndex` (R2.05 / R3.06).
 
 mod r4_08_anc_counts;
+mod round5_anc_lifetime;
+mod round5_codex;
 mod scaling;
 
 use super::super::super::interface::MatcherSessionServicePort as _;
-use super::super::super::types::{NodeStep, RootTokenCache};
+use super::super::super::types::{MatchTarget, NodeStep, RootTokenCache};
 use super::super::MatcherService;
 use crate::direct_match::concepts::compiler;
 use crate::direct_match::concepts::compiler::interface::CompilerServicePort as _;
@@ -379,19 +381,23 @@ fn r2_05_depth_2000_chain_anc_pool_is_linear_with_exact_parent_semantics() {
         source: SourceBytes(&src),
         line_starts: &mut line_starts,
         base_ancestors: &[],
+        base_anc_counts: &[],
         extra_ancestors: &mut extra_ancestors,
         line_tokens: &[],
         timing: MatcherTiming::Unobserved,
     };
     session.begin_node(0, RootTokenCache::Direct);
+    let mut target = MatchTarget {
+        step: &mut step,
+        hits: &mut hits,
+    };
     session
         .match_root(
-            &mut step,
+            &mut target,
             ClauseId(0),
             0,
             tree.node(0),
             &prog.body.clauses[0],
-            &mut hits,
         )
         .expect("match_root succeeds");
 

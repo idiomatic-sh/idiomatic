@@ -2,7 +2,6 @@
 use super::interface::LinkedServicePort;
 use super::interface::ManifestPlan;
 use super::types::RegisteredManifest;
-use crate::author::concepts::symbol_table::types::Symbols;
 use crate::author::types::{
     Bytes, ManifestName, ObservedEntries, PrimaryFileRole, ProjectEntries, SourcePath,
 };
@@ -14,7 +13,7 @@ use crate::connection::concepts::manifest::types::{
 };
 use crate::connection::concepts::manifest_item::interface::ManifestRoute;
 use crate::connection::concepts::points::types::{LanguageCount, LanguageOutcome, LanguagePoint};
-use crate::connection::concepts::project_rows::types::ProjectFileRows;
+use crate::connection::concepts::project_rows::types::{ProjectFileRows, ProjectOutput};
 use crate::connection::errors::ProjectError;
 use crate::connection::types::Coverage;
 use crate::project::concepts::project_entry::interface::{
@@ -78,8 +77,7 @@ macro_rules! manifest_readings {
         fn write_wanted<P,I,D,M,A>(
             language: &LinkedService<P,I,D,M,A>,
             input: &ManifestInput<'_, P::Derived>,
-            symbols: &mut Symbols,
-            out: &mut ProjectFileRows,
+            out: ProjectOutput<'_>,
         ) where
             P: ProjectUseCase,
             I: Instruments,
@@ -93,7 +91,7 @@ macro_rules! manifest_readings {
                     if let SupportAnswer::Reads(registered) = <&SupportAnswer<_>>::from(&supported) {
                         let item = <D::$variant as ManifestRoute<ryo_relations::catalog::schema::$variant,P::Derived,M>>::ROUTE;
                         let ManifestReader::Declared { read, .. } = match &item { ManifestSelection::Registered => registered, ManifestSelection::Declared(reader) => reader };
-                        read(&language.manifests,input,symbols,(&mut *out).into());
+                        read(&language.manifests,input,out.symbols,(&mut *out.rows).into());
                     }
                 }
             )*
@@ -242,8 +240,7 @@ where
         file: FileId,
         bytes: &Bytes,
         observed: &ObservedEntries,
-        symbols: &mut Symbols,
-        rows: &mut ProjectFileRows,
+        out: ProjectOutput<'_>,
     ) -> Result<Resolved, ProjectError> {
         let instruments = &self.instruments;
         let point = PointName::from(LanguagePoint::ProjectFileRows);
@@ -264,7 +261,7 @@ where
             match self.project.per_file() {
                 PerFileHandle::Unsupported => Err(ProjectError::Unsupported),
                 PerFileHandle::Supported(per_file) => {
-                    per_file.file_rows(request, file, bytes, observed, symbols, rows)
+                    per_file.file_rows(request, file, bytes, observed, out)
                 }
             }
         };
@@ -290,8 +287,7 @@ where
     fn project(
         &self,
         request: &ProjectRequest<'_>,
-        symbols: &mut Symbols,
-        out: &mut ProjectFileRows,
+        out: ProjectOutput<'_>,
     ) -> Result<Resolved, ProjectError> {
         let instruments = &self.instruments;
         let point = PointName::from(LanguagePoint::ProjectResolve);
@@ -320,7 +316,7 @@ where
                     request,
                     derived: &resolved.derived,
                 };
-                write_wanted(self, &input, symbols, out);
+                write_wanted(self, &input, out);
                 let refused_count = u64::try_from(resolved.refused.len()).unwrap_or(u64::MAX);
                 instruments.outcome(point, OutcomeName::from(LanguageOutcome::Resolved));
                 instruments.leave(
@@ -377,9 +373,8 @@ impl PerFileServicePort for NoPerFileReader {
         file: FileId,
         bytes: &Bytes,
         observed: &ObservedEntries,
-        symbols: &mut Symbols,
-        rows: &mut ProjectFileRows,
+        out: ProjectOutput<'_>,
     ) -> Result<Resolved, ProjectError> {
-        match (request, file, bytes, observed, symbols, rows, *self) {}
+        match (request, file, bytes, observed, out, *self) {}
     }
 }

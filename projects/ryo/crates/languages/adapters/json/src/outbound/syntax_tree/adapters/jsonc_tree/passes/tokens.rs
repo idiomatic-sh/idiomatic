@@ -37,7 +37,7 @@ pub(in super::super) fn token_kind(token: &Scanned<'_>) -> KindBits {
 
 /// Lazily scan all lexical tokens and compute their exact `KindMask` in one linear pass.
 pub(in super::super) fn scan_tokens(source: SourceText<'_>) -> LazyJsonTokens {
-    let mut tokens = Vec::new();
+    let mut tokens = Vec::with_capacity((source.0.len() / 4_usize).max(8_usize));
     let mut mask = KindMask::EMPTY;
     let mut prev_end = 0_usize;
     let ws_kind = syntax_types::kind_bits(Kind::Extra(Extra::Ws));
@@ -96,56 +96,63 @@ pub(in super::super) fn scan_tokens(source: SourceText<'_>) -> LazyJsonTokens {
     }
 }
 
-/// Push `tok` into `out` when accepted by `selection`.
-#[inline]
-fn push_matching_token(
-    tok: ScannedJsonToken,
+/// Stateful token emitter appending filtered `ScannedJsonToken`s into `out`.
+struct TokenEmitter<'a> {
+    /// Full scanned token slice for the file.
+    tokens: &'a [ScannedJsonToken],
+    /// Leading BOM byte shift.
     bom: Offset,
+    /// Caller's token selection filter.
     selection: TokenSelection,
-    out: &mut Vec<SyntaxToken>,
-) {
-    let include = match selection {
-        TokenSelection::All => Flag::Raised,
-        TokenSelection::SignificantOnly => {
-            if tok.significance == TokenSignificance::Significant {
-                Flag::Raised
-            } else {
-                Flag::Lowered
-            }
-        }
-        TokenSelection::Only(mask) => mask[tok.kind],
-    };
-    if include == Flag::Raised {
-        out.push(SyntaxToken {
-            kind: tok.kind,
-            field: FieldCode::NO_FIELD,
-            span: schemas::range_span(tok.range, bom),
-            significance: tok.significance,
-        });
-    }
+    /// Destination token sink.
+    out: &'a mut Vec<SyntaxToken>,
 }
 
-/// Binary-search and append all tokens contained in `[start_local, end_local)` in `O(log T + k)`.
-fn emit_tokens_in_range(
-    tokens: &[ScannedJsonToken],
-    start_local: usize,
-    end_local: usize,
-    bom: Offset,
-    selection: TokenSelection,
-    out: &mut Vec<SyntaxToken>,
-) {
-    if start_local >= end_local {
-        return;
+impl TokenEmitter<'_> {
+    /// Push `tok` into `self.out` when accepted by `self.selection`.
+    #[inline]
+    fn push_matching(&mut self, tok: ScannedJsonToken) {
+        let include = match self.selection {
+            TokenSelection::All => Flag::Raised,
+            TokenSelection::SignificantOnly => {
+                if tok.significance == TokenSignificance::Significant {
+                    Flag::Raised
+                } else {
+                    Flag::Lowered
+                }
+            }
+            TokenSelection::Only(mask) => mask[tok.kind],
+        };
+        if include == Flag::Raised {
+            self.out.push(SyntaxToken {
+                kind: tok.kind,
+                field: FieldCode::NO_FIELD,
+                span: schemas::range_span(tok.range, self.bom),
+                significance: tok.significance,
+            });
+        }
     }
-    let first_idx = tokens.partition_point(|tok| tok.range.end <= start_local);
-    for &tok in tokens.get(first_idx..).unwrap_or_default() {
-        if tok.range.start >= end_local {
-            break;
+
+    /// Binary-search and append all tokens contained in `[start_local, end_local)` in `O(log T + k)`.
+    fn emit_in_range(&mut self, start_local: usize, end_local: usize) {
+        if start_local >= end_local {
+            return;
         }
-        if tok.range.start < start_local || tok.range.end > end_local {
-            continue;
+        let first_idx = self
+            .tokens
+            .partition_point(|tok| tok.range.end <= start_local);
+        let Some(tail) = self.tokens.get(first_idx..) else {
+            return;
+        };
+        for &tok in tail {
+            if tok.range.start >= end_local {
+                break;
+            }
+            if tok.range.start < start_local || tok.range.end > end_local {
+                continue;
+            }
+            self.push_matching(tok);
         }
-        push_matching_token(tok, bom, selection, out);
     }
 }
 
@@ -170,6 +177,12 @@ pub(in super::super) fn direct_tokens(
     let end_local = usize::try_from(u32::from(span.end))
         .unwrap_or(0_usize)
         .saturating_sub(shift);
+    let mut emitter = TokenEmitter {
+        tokens,
+        bom,
+        selection,
+        out,
+    };
     let mut cursor = start_local;
     if matches!(
         flat.kind,
@@ -183,21 +196,14 @@ pub(in super::super) fn direct_tokens(
             let child_start = schemas::u32_to_usize(child_flat.start);
             let child_end = schemas::u32_to_usize(child_flat.end);
             if child_start > cursor {
-                emit_tokens_in_range(
-                    tokens,
-                    cursor,
-                    child_start.min(end_local),
-                    bom,
-                    selection,
-                    out,
-                );
+                emitter.emit_in_range(cursor, child_start.min(end_local));
             }
             cursor = cursor.max(child_end);
             child = child_flat.subtree_end;
         }
     }
     if cursor < end_local {
-        emit_tokens_in_range(tokens, cursor, end_local, bom, selection, out);
+        emitter.emit_in_range(cursor, end_local);
     }
 }
 
@@ -219,7 +225,13 @@ pub(in super::super) fn span_tokens(
     let end_local = usize::try_from(u32::from(span.end))
         .unwrap_or(0_usize)
         .saturating_sub(shift);
-    emit_tokens_in_range(tokens, start_local, end_local, bom, selection, out);
+    let mut emitter = TokenEmitter {
+        tokens,
+        bom,
+        selection,
+        out,
+    };
+    emitter.emit_in_range(start_local, end_local);
 }
 
 /// Append all tokens in `tokens` matching `selection` in one linear `O(T)` pass.
@@ -229,14 +241,20 @@ pub(in super::super) fn file_tokens(
     selection: TokenSelection,
     out: &mut Vec<SyntaxToken>,
 ) {
+    let mut emitter = TokenEmitter {
+        tokens,
+        bom,
+        selection,
+        out,
+    };
     for &tok in tokens {
-        push_matching_token(tok, bom, selection, out);
+        emitter.push_matching(tok);
     }
 }
 
 /// Lazily scan JSONC line and block comments in byte order using `jsonc_parser::Scanner`.
 pub(in super::super) fn collect_comments(source: SourceText<'_>, bom: Offset) -> Box<[RawComment]> {
-    let mut out = Vec::new();
+    let mut out = Vec::with_capacity(8_usize);
     let mut scanner = Scanner::new(source.0, &schemas::scanner_options());
     while let Ok(Some(token)) = scanner.scan() {
         let start = scanner.token_start();

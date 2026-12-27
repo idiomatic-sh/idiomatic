@@ -87,7 +87,7 @@ const MASK_KINDS: [Kind; 17] = [
 
 /// Map a scanned gap `Kind` to its compact bit flag.
 #[inline]
-const fn kind_bit(kind: Kind) -> u32 {
+pub(super) const fn kind_bit(kind: Kind) -> u32 {
     match kind {
         Kind::Token(Token::Boolean) => BIT_BOOLEAN,
         Kind::Token(Token::Identifier) => BIT_IDENTIFIER,
@@ -212,7 +212,7 @@ impl TokenMaskVisitor<'_> {
     }
 
     /// Scan non-comment gap bytes in `[self.gap_pos .. end)` while any gap bit remains unset.
-    fn scan_gap_until(&mut self, end: u32) {
+    pub(super) fn scan_gap_until(&mut self, end: u32) {
         if (self.bits & GAP_BITS) == GAP_BITS || end <= self.gap_pos {
             return;
         }
@@ -497,30 +497,38 @@ impl<'a> Visit<'a> for TokenMaskVisitor<'a> {
     }
 
     fn visit_jsx_member_expression(&mut self, it: &JSXMemberExpression<'a>) {
+        enum JsxMemberRoot<'a> {
+            Ident(&'a IdentifierReference<'a>),
+            This(&'a ThisExpression),
+        }
         if self.done() == Flag::Raised {
             return;
         }
-        let mut props = Vec::new();
+        let mut props = Vec::with_capacity(4);
         let mut cur = it;
-        loop {
+        let root = loop {
             props.push(&cur.property);
             match &cur.object {
                 JSXMemberExpressionObject::IdentifierReference(ident) => {
-                    self.record_native_leaf(
-                        ident.span,
-                        LexicalContext::JsxName,
-                        AstKind::IdentifierReference(ident),
-                    );
-                    break;
+                    break JsxMemberRoot::Ident(ident);
                 }
                 JSXMemberExpressionObject::MemberExpression(mem) => {
                     cur = mem;
                 }
                 JSXMemberExpressionObject::ThisExpression(this_expr) => {
-                    self.visit_this_expression(this_expr);
-                    break;
+                    break JsxMemberRoot::This(this_expr);
                 }
             }
+        };
+        match root {
+            JsxMemberRoot::Ident(ident) => {
+                self.record_native_leaf(
+                    ident.span,
+                    LexicalContext::JsxName,
+                    AstKind::IdentifierReference(ident),
+                );
+            }
+            JsxMemberRoot::This(this_expr) => self.visit_this_expression(this_expr),
         }
         for prop in props.into_iter().rev() {
             if self.done() == Flag::Raised {

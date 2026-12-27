@@ -170,8 +170,10 @@ fn root_elements() -> Elements {
     let mut elements = Elements::empty();
     let mut symbols = Symbols::empty();
     let mut builder = author_fixture::writer(Off).table_builder(
-        &mut elements,
-        &mut symbols,
+        crate::author::concepts::element_reads::types::TableStorage {
+            elements: &mut elements,
+            symbols: &mut symbols,
+        },
         ByteSlice::from(&b"x"[..]),
     );
     author_fixture::writer(Off).enter_node(&mut builder, 1_u16.into(), 0_u32.into());

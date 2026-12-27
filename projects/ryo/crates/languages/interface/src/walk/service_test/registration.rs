@@ -30,7 +30,7 @@ use ryo_relations::cells::types::{FileId, NodeId};
 use ryo_relations::description::types::LanguageName;
 use ryo_relations::rows::interface::RowsServicePort as Rows;
 use ryo_symbols::intern::interface::InternServicePort as Dictionaries;
-use ryo_symbols::intern::types::{Dictionary, DictionaryRestoreFault, DictionarySnapshot, TextIds};
+use ryo_symbols::intern::types::{Dictionary, DictionaryRestoreFault, DictionarySnapshot};
 use ryo_symbols::lookup::interface::LookupServicePort as Lookup;
 use ryo_symbols::lookup::types::{
     DictionaryView, FrozenDictionary, TextBytes, TextCount, TextId, TextLookup,
@@ -268,8 +268,10 @@ fn diagnostic_filler_lends_the_same_worker_to_the_nested_batch() {
     };
     let answer = FillDispatch::fill_all(
         &mut crate::fills!(@bind &diagnostics,&mut rows),
-        &mut file,
-        &mut words,
+        crate::connection::types::FillContext {
+            file: &mut file,
+            words: &mut words,
+        },
     );
     assert_eq!(answer, Fill::Written(FillExtent::Asked));
     assert_eq!(
@@ -370,14 +372,13 @@ impl<D: Dictionaries<Instruments = RegistrationProbe>> Dictionaries
     }
     fn intern_all<B, E>(
         &self,
-        words: &mut Dictionary,
+        batch: &mut ryo_symbols::intern::types::InternBatch<'_>,
         input: impl IntoIterator<Item = Result<B, E>>,
-        ids: &mut TextIds,
     ) -> Result<(), E>
     where
         B: AsRef<[u8]>,
     {
-        self.factory.intern_all(words, input, ids)
+        self.factory.intern_all(batch, input)
     }
     fn snapshot_frozen(&self, words: &FrozenDictionary) -> DictionarySnapshot {
         self.factory.snapshot_frozen(words)
@@ -616,8 +617,10 @@ fn keyed_fill_dispatches_once_for_first_second_and_missing_arms() {
         };
         let selector = crate::walk::factory::new(kit.clone());
         crate::fills!(@bind_keyed &links,&mut rows,&selector).fill_key(
-            &mut file,
-            &mut words,
+            crate::connection::types::FillContext {
+                file: &mut file,
+                words: &mut words,
+            },
             Column::TokenLink(column),
             CellWord::from(0x0000_0002_0000_0007_u64),
         );

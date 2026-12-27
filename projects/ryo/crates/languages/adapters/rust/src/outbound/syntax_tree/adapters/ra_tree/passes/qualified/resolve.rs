@@ -77,6 +77,7 @@ pub(super) enum ResolvedPath {
 }
 
 /// Optional borrowed green node found while scanning children.
+#[derive(Clone, Copy)]
 pub(super) enum FoundGreen<'ast> {
     /// No matching child node encountered yet.
     Absent,
@@ -84,13 +85,240 @@ pub(super) enum FoundGreen<'ast> {
     Node(GreenView<'ast>),
 }
 
-/// Pre-collect all `USE_TREE` imports inside a single `USE` item.
-fn precollect_use_item(use_node: GreenView<'_>, scope: &mut RaScope) {
-    for item in schemas::green_children(use_node) {
-        if let GreenChild::Node { green, .. } = item
-            && schemas::raw_kind(green.0.kind().0) == SyntaxKind::USE_TREE
+/// Completion payload for finishing one `USE_TREE` after its leading `PATH` segments are read.
+#[derive(Clone, Copy)]
+struct FinishTreeItem<'ast> {
+    /// Optional nested `USE_TREE_LIST` node.
+    list: FoundGreen<'ast>,
+    /// Optional rename clause (`as foo` / `as _`).
+    rename: UseRename<'ast>,
+    /// Whether this tree is a glob `*` import.
+    is_star: Flag,
+    /// `prefix.len()` before entering this `USE_TREE`.
+    saved_len: usize,
+}
+
+/// Work item on the single-loop `use`-tree and nested-path flattener worklist.
+enum UseWork<'ast> {
+    /// Expand one `USE` item into its direct `USE_TREE` children.
+    UseStmt(GreenView<'ast>),
+    /// Enter one `USE_TREE` node.
+    Tree(GreenView<'ast>),
+    /// Collect segments from a nested `PATH` node into `UseTreeCollector::segs`.
+    Path(GreenView<'ast>),
+    /// Record one `PATH_SEGMENT` identifier in exact left-to-right source order.
+    PathSeg(GreenView<'ast>),
+    /// Finish one `USE_TREE` after its leading `PATH` segments have been collected.
+    FinishTree(FinishTreeItem<'ast>),
+    /// Restore `prefix` back to `saved_len` after a `USE_TREE_LIST` finishes.
+    RestorePrefix(usize),
+}
+
+/// Reusable single-worklist collector flattening `use` items into one `RaScope`.
+struct UseTreeCollector<'scope, 'ast> {
+    /// Active lexical scope receiving imported bindings.
+    scope: &'scope mut RaScope,
+    /// Shared canonical `::`-separated prefix buffer across nested `USE_TREE_LIST`s.
+    prefix: String,
+    /// Scratch buffer accumulating segments of the current `PATH` node.
+    segs: Vec<LexemeText<'ast>>,
+    /// Explicit LIFO traversal stack across `USE_TREE` and `PATH` nodes.
+    stack: Vec<UseWork<'ast>>,
+}
+
+impl<'ast> UseTreeCollector<'_, 'ast> {
+    /// Enqueue direct `USE_TREE` children of one `USE` statement in source order.
+    fn push_use_stmt(&mut self, use_node: GreenView<'ast>) {
+        let base = self.stack.len();
+        for item in schemas::green_children(use_node) {
+            if let GreenChild::Node { green, .. } = item
+                && schemas::raw_kind(green.0.kind().0) == SyntaxKind::USE_TREE
+            {
+                self.stack.push(UseWork::Tree(green));
+            }
+        }
+        if let Some(added) = self.stack.get_mut(base..) {
+            added.reverse();
+        }
+    }
+
+    /// Enqueue child `PATH` and `PATH_SEGMENT` nodes of one `PATH` in left-to-right order.
+    fn expand_path(&mut self, path: GreenView<'ast>) {
+        let base = self.stack.len();
+        for child in schemas::green_children(path) {
+            let GreenChild::Node { green, .. } = child else {
+                continue;
+            };
+            let kind = schemas::raw_kind(green.0.kind().0);
+            if kind == SyntaxKind::PATH {
+                self.stack.push(UseWork::Path(green));
+            } else if kind == SyntaxKind::PATH_SEGMENT {
+                self.stack.push(UseWork::PathSeg(green));
+            } else {
+                // Other nodes inside PATH are not segment identifiers.
+            }
+        }
+        if let Some(added) = self.stack.get_mut(base..) {
+            added.reverse();
+        }
+    }
+
+    /// Append segment identifier or keyword tokens from one `PATH_SEGMENT` into `self.segs`.
+    fn push_path_segment(&mut self, segment: GreenView<'ast>) {
+        for part in segment.0.children() {
+            match part {
+                NodeOrToken::Node(name_ref)
+                    if schemas::raw_kind(name_ref.kind().0) == SyntaxKind::NAME_REF =>
+                {
+                    if let schemas::NameRefToken::Found { text, kind, .. } =
+                        schemas::name_ref_token(GreenView(name_ref))
+                        && kind != SyntaxKind::SELF_TYPE_KW
+                    {
+                        self.segs.push(LexemeText(text));
+                    }
+                }
+                NodeOrToken::Token(leaf_tok)
+                    if matches!(
+                        schemas::raw_kind(leaf_tok.kind().0),
+                        SyntaxKind::SELF_KW | SyntaxKind::SUPER_KW | SyntaxKind::CRATE_KW
+                    ) =>
+                {
+                    self.segs.push(LexemeText(leaf_tok.text()));
+                }
+                NodeOrToken::Node(_) | NodeOrToken::Token(_) => {}
+            }
+        }
+    }
+
+    /// Inspect one `USE_TREE` and enqueue its path and completion steps onto `self.stack`.
+    fn enter_tree(&mut self, tree: GreenView<'ast>) {
+        self.segs.clear();
+        if self.segs.capacity() > 16_usize {
+            self.segs.shrink_to(16_usize);
+        }
+        let saved_len = self.prefix.len();
+        let mut path_node = FoundGreen::Absent;
+        let mut rename = UseRename::None;
+        let mut list = FoundGreen::Absent;
+        let mut is_star = Flag::Lowered;
+        for child in schemas::green_children(tree) {
+            match child {
+                GreenChild::Node { green, .. } => {
+                    let kind = schemas::raw_kind(green.0.kind().0);
+                    if kind == SyntaxKind::PATH {
+                        path_node = FoundGreen::Node(green);
+                    } else if kind == SyntaxKind::RENAME {
+                        rename = syn::parse_use_rename(green, Offset::from(0_u32));
+                    } else if kind == SyntaxKind::USE_TREE_LIST {
+                        list = FoundGreen::Node(green);
+                    } else {
+                        // Other children inside USE_TREE do not introduce aliases.
+                    }
+                }
+                GreenChild::Token {
+                    kind: SyntaxKind::STAR,
+                    ..
+                } => is_star = Flag::Raised,
+                GreenChild::Token { .. } => {}
+            }
+        }
+        self.stack.push(UseWork::FinishTree(FinishTreeItem {
+            list,
+            rename,
+            is_star,
+            saved_len,
+        }));
+        if let FoundGreen::Node(path) = path_node {
+            self.stack.push(UseWork::Path(path));
+        }
+    }
+
+    /// Complete one `USE_TREE`, recording its binding or enqueuing its `USE_TREE_LIST` children.
+    fn finish_tree(&mut self, item: FinishTreeItem<'ast>) {
+        let FinishTreeItem {
+            list,
+            rename,
+            is_star,
+            saved_len,
+        } = item;
+        if !self.segs.is_empty()
+            && (self.prefix.is_empty()
+                || !matches!(self.segs.as_slice(), [only] if only.0 == SELF_SEGMENT))
         {
-            collect_use_tree(green, scope);
+            for seg in &self.segs {
+                if !self.prefix.is_empty() {
+                    self.prefix.push_str(PATH_SEPARATOR);
+                }
+                self.prefix.push_str(seg.0);
+            }
+        }
+        if let FoundGreen::Node(list_node) = list {
+            self.stack.push(UseWork::RestorePrefix(saved_len));
+            let base = self.stack.len();
+            for child in schemas::green_children(list_node) {
+                if let GreenChild::Node { green, .. } = child
+                    && schemas::raw_kind(green.0.kind().0) == SyntaxKind::USE_TREE
+                {
+                    self.stack.push(UseWork::Tree(green));
+                }
+            }
+            if let Some(added) = self.stack.get_mut(base..) {
+                added.reverse();
+            }
+            return;
+        }
+        if is_star == Flag::Lowered && !self.prefix.is_empty() {
+            match rename {
+                UseRename::Discard => {}
+                UseRename::Alias { name, .. } => {
+                    drop(self.scope.values.insert(
+                        BindingKey(Box::from(name.0)),
+                        RaBinding::Use(QualifiedText(Box::from(self.prefix.as_str()))),
+                    ));
+                    drop(self.scope.types.insert(
+                        BindingKey(Box::from(name.0)),
+                        RaBinding::Use(QualifiedText(Box::from(self.prefix.as_str()))),
+                    ));
+                }
+                UseRename::None => {
+                    let local_str = self
+                        .prefix
+                        .rsplit(PATH_SEPARATOR)
+                        .next()
+                        .unwrap_or(self.prefix.as_str());
+                    drop(self.scope.values.insert(
+                        BindingKey(Box::from(local_str)),
+                        RaBinding::Use(QualifiedText(Box::from(self.prefix.as_str()))),
+                    ));
+                    drop(self.scope.types.insert(
+                        BindingKey(Box::from(local_str)),
+                        RaBinding::Use(QualifiedText(Box::from(self.prefix.as_str()))),
+                    ));
+                }
+            }
+        }
+        self.prefix.truncate(saved_len);
+        if self.prefix.capacity() > 512_usize && self.prefix.is_empty() {
+            self.prefix.shrink_to(512_usize);
+        }
+    }
+
+    /// Flatten all enqueued `USE` roots in one unified worklist.
+    fn drain(&mut self) {
+        while let Some(work) = self.stack.pop() {
+            match work {
+                UseWork::UseStmt(use_node) => self.push_use_stmt(use_node),
+                UseWork::Tree(tree) => self.enter_tree(tree),
+                UseWork::Path(path) => self.expand_path(path),
+                UseWork::PathSeg(seg) => self.push_path_segment(seg),
+                UseWork::FinishTree(item) => self.finish_tree(item),
+                UseWork::RestorePrefix(saved_len) => {
+                    self.prefix.truncate(saved_len);
+                    if self.prefix.capacity() > 512_usize && self.prefix.is_empty() {
+                        self.prefix.shrink_to(512_usize);
+                    }
+                }
+            }
         }
     }
 }
@@ -100,13 +328,14 @@ pub(super) fn precollect_container_bindings(container: GreenView<'_>, scopes: &m
     let Some(scope) = scopes.last_mut() else {
         return;
     };
+    let mut use_stmts = Vec::with_capacity(4_usize);
     for child in schemas::green_children(container) {
         let GreenChild::Node { green, .. } = child else {
             continue;
         };
         let kind = schemas::raw_kind(green.0.kind().0);
         if kind == SyntaxKind::USE {
-            precollect_use_item(green, scope);
+            use_stmts.push(green);
         } else if matches!(
             kind,
             SyntaxKind::FN | SyntaxKind::CONST | SyntaxKind::STATIC
@@ -141,19 +370,17 @@ pub(super) fn precollect_container_bindings(container: GreenView<'_>, scopes: &m
             // Other container children do not introduce hoisted bindings.
         }
     }
-}
-
-/// Record one `IDENT_PAT` node as `RaBinding::Local` in the active scope.
-fn record_ident_pat(node: GreenView<'_>, scopes: &mut [RaScope]) {
-    if schemas::raw_kind(node.0.kind().0) == SyntaxKind::IDENT_PAT
-        && let DirectName::Present { name, .. } = syn::direct_name_info(node, Offset::from(0_u32))
-        && let Some(scope) = scopes.last_mut()
-    {
-        drop(
-            scope
-                .values
-                .insert(BindingKey(name.0.into()), RaBinding::Local),
-        );
+    if !use_stmts.is_empty() {
+        let mut collector = UseTreeCollector {
+            scope,
+            prefix: String::with_capacity(64_usize),
+            segs: Vec::with_capacity(8_usize),
+            stack: Vec::with_capacity(use_stmts.len().saturating_mul(2_usize)),
+        };
+        for use_stmt in use_stmts.into_iter().rev() {
+            collector.stack.push(UseWork::UseStmt(use_stmt));
+        }
+        collector.drain();
     }
 }
 
@@ -168,7 +395,18 @@ const fn is_bindable_pat_node(kind: SyntaxKind) -> Flag {
 
 /// Iteratively bind all identifier pattern names inside `root` as `RaBinding::Local`.
 pub(super) fn bind_ra_pat(root: GreenView<'_>, scopes: &mut [RaScope]) {
-    record_ident_pat(root, scopes);
+    let Some(scope) = scopes.last_mut() else {
+        return;
+    };
+    if schemas::raw_kind(root.0.kind().0) == SyntaxKind::IDENT_PAT
+        && let DirectName::Present { name, .. } = syn::direct_name_info(root, Offset::from(0_u32))
+    {
+        drop(
+            scope
+                .values
+                .insert(BindingKey(name.0.into()), RaBinding::Local),
+        );
+    }
     let mut stack = vec![schemas::green_children(root)];
     while let Some(iter) = stack.last_mut() {
         let Some(child) = iter.next() else {
@@ -178,173 +416,19 @@ pub(super) fn bind_ra_pat(root: GreenView<'_>, scopes: &mut [RaScope]) {
         let GreenChild::Node { green, .. } = child else {
             continue;
         };
-        if is_bindable_pat_node(schemas::raw_kind(green.0.kind().0)) == Flag::Raised {
-            record_ident_pat(green, scopes);
-            stack.push(schemas::green_children(green));
-        }
-    }
-}
-
-/// Append `segs` onto `prefix`, honoring `self` as referring to the enclosing prefix.
-fn append_use_segments(prefix: &mut String, segs: &[LexemeText<'_>]) {
-    if segs.is_empty() || (!prefix.is_empty() && matches!(segs, [only] if only.0 == SELF_SEGMENT)) {
-        return;
-    }
-    for seg in segs {
-        if !prefix.is_empty() {
-            prefix.push_str(PATH_SEPARATOR);
-        }
-        prefix.push_str(seg.0);
-    }
-}
-
-/// Insert one leaf `use` import into both value and type namespaces of `scope`.
-fn insert_use_binding(scope: &mut RaScope, full: &str, rename: UseRename<'_>) {
-    if full.is_empty() {
-        return;
-    }
-    let local = match rename {
-        UseRename::Discard => return,
-        UseRename::Alias { name, .. } => BindingKey(name.0.into()),
-        UseRename::None => BindingKey(full.rsplit(PATH_SEPARATOR).next().unwrap_or(full).into()),
-    };
-    let path_val = QualifiedText(Box::from(full));
-    drop(
-        scope
-            .values
-            .insert(local.clone(), RaBinding::Use(path_val.clone())),
-    );
-    drop(scope.types.insert(local, RaBinding::Use(path_val)));
-}
-
-/// Inspect one `USE_TREE`, append its segments to `prefix`, and either insert a leaf or return its nested list.
-fn enter_use_tree<'ast>(
-    tree: GreenView<'ast>,
-    prefix: &mut String,
-    segs: &mut Vec<LexemeText<'ast>>,
-    scope: &mut RaScope,
-) -> FoundGreen<'ast> {
-    segs.clear();
-    let mut rename = UseRename::None;
-    let mut list = FoundGreen::Absent;
-    let mut is_star = Flag::Lowered;
-    for child in schemas::green_children(tree) {
-        match child {
-            GreenChild::Node { green, .. } => {
-                let kind = schemas::raw_kind(green.0.kind().0);
-                if kind == SyntaxKind::PATH {
-                    collect_path_segments(green, segs);
-                } else if kind == SyntaxKind::RENAME {
-                    rename = syn::parse_use_rename(green, Offset::from(0_u32));
-                } else if kind == SyntaxKind::USE_TREE_LIST {
-                    list = FoundGreen::Node(green);
-                } else {
-                    // Other children inside USE_TREE do not introduce aliases.
-                }
-            }
-            GreenChild::Token {
-                kind: SyntaxKind::STAR,
-                ..
-            } => is_star = Flag::Raised,
-            GreenChild::Token { .. } => {}
-        }
-    }
-    append_use_segments(prefix, segs);
-    if matches!(list, FoundGreen::Node(_)) {
-        return list;
-    }
-    if is_star == Flag::Lowered {
-        insert_use_binding(scope, prefix, rename);
-    }
-    FoundGreen::Absent
-}
-
-/// Iteratively flatten one `USE_TREE` (`a::b::{self, c as d, e as _}`) into both namespaces.
-fn collect_use_tree(root: GreenView<'_>, scope: &mut RaScope) {
-    let mut prefix = String::new();
-    let mut segs = Vec::new();
-    let mut stack = Vec::new();
-    if let FoundGreen::Node(list) = enter_use_tree(root, &mut prefix, &mut segs, scope) {
-        stack.push((schemas::green_children(list), 0_usize));
-    }
-    while let Some((iter, saved_len)) = stack.last_mut() {
-        let Some(child) = iter.next() else {
-            prefix.truncate(*saved_len);
-            drop(stack.pop());
-            continue;
-        };
-        let GreenChild::Node { green, .. } = child else {
-            continue;
-        };
-        if schemas::raw_kind(green.0.kind().0) != SyntaxKind::USE_TREE {
-            continue;
-        }
-        let before_len = prefix.len();
-        if let FoundGreen::Node(list) = enter_use_tree(green, &mut prefix, &mut segs, scope) {
-            stack.push((schemas::green_children(list), before_len));
-        } else {
-            prefix.truncate(before_len);
-        }
-    }
-}
-
-/// Push identifier or path-keyword tokens found inside a `NAME_REF` node.
-fn collect_name_ref_tokens<'ast>(name_ref: GreenView<'ast>, out: &mut Vec<LexemeText<'ast>>) {
-    for tok in name_ref.0.children() {
-        if let NodeOrToken::Token(leaf_tok) = tok
-            && matches!(
-                schemas::raw_kind(leaf_tok.kind().0),
-                SyntaxKind::IDENT
-                    | SyntaxKind::SELF_KW
-                    | SyntaxKind::SUPER_KW
-                    | SyntaxKind::CRATE_KW
-            )
-        {
-            out.push(LexemeText(leaf_tok.text()));
-        }
-    }
-}
-
-/// Push segment identifier or keyword tokens from a single `PATH_SEGMENT` node.
-fn collect_path_segment<'ast>(segment: GreenView<'ast>, out: &mut Vec<LexemeText<'ast>>) {
-    for part in segment.0.children() {
-        match part {
-            NodeOrToken::Node(name_ref)
-                if schemas::raw_kind(name_ref.kind().0) == SyntaxKind::NAME_REF =>
-            {
-                collect_name_ref_tokens(GreenView(name_ref), out);
-            }
-            NodeOrToken::Token(leaf_tok)
-                if matches!(
-                    schemas::raw_kind(leaf_tok.kind().0),
-                    SyntaxKind::SELF_KW | SyntaxKind::SUPER_KW | SyntaxKind::CRATE_KW
-                ) =>
-            {
-                out.push(LexemeText(leaf_tok.text()));
-            }
-            NodeOrToken::Node(_) | NodeOrToken::Token(_) => {}
-        }
-    }
-}
-
-/// Iteratively extract ordered identifier/keyword segments from a Rust `PATH` green node.
-fn collect_path_segments<'ast>(path: GreenView<'ast>, out: &mut Vec<LexemeText<'ast>>) {
-    let mut stack = vec![schemas::green_children(path)];
-    while let Some(iter) = stack.last_mut() {
-        let Some(child) = iter.next() else {
-            drop(stack.pop());
-            continue;
-        };
-        let GreenChild::Node { green, .. } = child else {
-            continue;
-        };
         let kind = schemas::raw_kind(green.0.kind().0);
-        if kind == SyntaxKind::PATH {
+        if is_bindable_pat_node(kind) == Flag::Raised {
+            if kind == SyntaxKind::IDENT_PAT
+                && let DirectName::Present { name, .. } =
+                    syn::direct_name_info(green, Offset::from(0_u32))
+            {
+                drop(
+                    scope
+                        .values
+                        .insert(BindingKey(name.0.into()), RaBinding::Local),
+                );
+            }
             stack.push(schemas::green_children(green));
-        } else if kind == SyntaxKind::PATH_SEGMENT {
-            collect_path_segment(green, out);
-        } else {
-            // Other nodes inside PATH are not segment identifiers.
         }
     }
 }
@@ -355,14 +439,19 @@ pub(super) fn resolve_ra_path_expr(
     scopes: &[RaScope],
     ns: RaNamespace,
 ) -> ResolvedPath {
+    let mut found = FoundGreen::Absent;
     for child in green.0.children() {
         if let NodeOrToken::Node(node) = child
             && schemas::raw_kind(node.kind().0) == SyntaxKind::PATH
         {
-            return resolve_ra_path(GreenView(node), scopes, ns);
+            found = FoundGreen::Node(GreenView(node));
+            break;
         }
     }
-    ResolvedPath::Absent
+    match found {
+        FoundGreen::Node(path_node) => resolve_ra_path(path_node, scopes, ns),
+        FoundGreen::Absent => ResolvedPath::Absent,
+    }
 }
 
 /// Resolve a Rust `PATH` node through active lexical scopes.
@@ -371,8 +460,36 @@ pub(super) fn resolve_ra_path(
     scopes: &[RaScope],
     ns: RaNamespace,
 ) -> ResolvedPath {
-    let mut segs = Vec::new();
-    collect_path_segments(path_node, &mut segs);
+    let mut segs = Vec::with_capacity(4_usize);
+    let mut stack = vec![schemas::green_children(path_node)];
+    while let Some(iter) = stack.last_mut() {
+        let Some(child) = iter.next() else {
+            drop(stack.pop());
+            continue;
+        };
+        match child {
+            GreenChild::Node { green, .. } => {
+                let kind = schemas::raw_kind(green.0.kind().0);
+                if matches!(
+                    kind,
+                    SyntaxKind::PATH | SyntaxKind::PATH_SEGMENT | SyntaxKind::NAME_REF
+                ) {
+                    stack.push(schemas::green_children(green));
+                }
+            }
+            GreenChild::Token { kind, text, .. } => {
+                if matches!(
+                    kind,
+                    SyntaxKind::IDENT
+                        | SyntaxKind::SELF_KW
+                        | SyntaxKind::SUPER_KW
+                        | SyntaxKind::CRATE_KW
+                ) {
+                    segs.push(text);
+                }
+            }
+        }
+    }
     let Some((&head, rest)) = segs.split_first() else {
         return ResolvedPath::Absent;
     };

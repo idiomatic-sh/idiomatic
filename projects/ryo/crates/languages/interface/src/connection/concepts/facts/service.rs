@@ -25,7 +25,7 @@ use crate::connection::concepts::points::types::{LanguageCount, LanguageOutcome,
 use crate::connection::constants::UNRENDERED_LANGUAGE_REASON;
 use crate::connection::errors::WalkError;
 use crate::connection::types::{
-    FactAnswer, FileCompleteness, Fill, FillCompleteness, FillExtent, NamedRequest,
+    FactAnswer, FileCompleteness, Fill, FillCompleteness, FillContext, FillExtent, NamedRequest,
 };
 use instrumentation::{
     CountAmount, CountName, Instruments, MeasurementCount, OutcomeName, PointName,
@@ -153,15 +153,9 @@ pub(super) struct FactsWriter<'a, F, T: ?Sized> {
     /// Destination for the requested relations.
     output: &'a mut T,
 }
-impl<'a, F, T: ?Sized> FactsWriter<'a, F, T> {
-    /// Route one catalog request to its table.
-    pub(super) fn with(facts: &'a mut F, output: &'a mut T) -> Self {
-        Self { facts, output }
-    }
-}
 impl<'a, F, T: ?Sized> From<(&'a mut F, &'a mut T)> for FactsWriter<'a, F, T> {
     fn from((facts, output): (&'a mut F, &'a mut T)) -> Self {
-        Self::with(facts, output)
+        Self { facts, output }
     }
 }
 
@@ -173,15 +167,9 @@ pub(super) struct NamedBatchWriter<'a, 'b, F, T> {
     output: &'a mut [&'b mut T],
 }
 
-impl<'a, 'b, F, T> NamedBatchWriter<'a, 'b, F, T> {
-    /// Bind an ordered list of sinks to a named batch.
-    pub(super) fn with(facts: &'a mut F, output: &'a mut [&'b mut T]) -> Self {
-        Self { facts, output }
-    }
-}
 impl<'a, 'b, F, T> From<(&'a mut F, &'a mut [&'b mut T])> for NamedBatchWriter<'a, 'b, F, T> {
     fn from((facts, output): (&'a mut F, &'a mut [&'b mut T])) -> Self {
-        Self::with(facts, output)
+        Self { facts, output }
     }
 }
 
@@ -480,13 +468,13 @@ impl<T: FillItem> FillDispatch for T
 where
     CatalogMembership: From<[T::Relation; 0]>,
 {
-    fn fill_all(&mut self, file: &mut Self::File<'_>, words: &mut Dictionary) -> Fill {
-        self.fill(file, words);
+    fn fill_all(&mut self, context: FillContext<'_, Self::File<'_>>) -> Fill {
+        self.fill(context);
         Fill::Written(FillExtent::Asked)
     }
 
-    fn fill_for_key(&mut self, file: &mut Self::File<'_>, words: &mut Dictionary) -> Fill {
-        self.fill(file, words);
+    fn fill_for_key(&mut self, context: FillContext<'_, Self::File<'_>>) -> Fill {
+        self.fill(context);
         Fill::Written(FillExtent::Whole)
     }
 }
@@ -495,15 +483,14 @@ impl<T: KeyedFillItem> KeyedFillDispatch for T
 where
     CatalogMembership: From<[T::Relation; 0]>,
 {
-    fn fill_all(&mut self, file: &mut Self::File<'_>, words: &mut Dictionary) -> Fill {
-        self.fill(file, words);
+    fn fill_all(&mut self, context: FillContext<'_, Self::File<'_>>) -> Fill {
+        self.fill(context);
         Fill::Written(FillExtent::Asked)
     }
 
     fn fill_by_key(
         &mut self,
-        file: &mut Self::File<'_>,
-        words: &mut Dictionary,
+        context: FillContext<'_, Self::File<'_>>,
         column: ColumnNumber,
         key: CellWord,
     ) -> Fill {
@@ -512,10 +499,10 @@ where
             && let Some(&col) = relation_columns.get(ordinal)
             && Self::KEYS.contains(&col)
         {
-            self.fill_key(file, words, col, key);
+            self.fill_key(context, col, key);
             Fill::Written(FillExtent::Asked)
         } else {
-            self.fill(file, words);
+            self.fill(context);
             Fill::Written(FillExtent::Whole)
         }
     }

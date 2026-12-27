@@ -10,7 +10,7 @@ use super::super::types::{FactBytesLookup, FactMiss, SourceText};
 use super::expr_key;
 use crate::domain::labels::types::Field;
 use ruff_python_ast::{
-    AnyNodeRef, Comprehension, Expr, ExprRef, FStringPartRef, InterpolatedStringElement,
+    AnyNodeRef, Comprehension, ExprRef, FStringPartRef, InterpolatedStringElement,
     NodeKind as RuffNode, Number,
 };
 use ruff_text_size::Ranged as _;
@@ -127,7 +127,9 @@ pub(in super::super) fn node_fact(
         | SyntaxProperty::NumericOrder => {
             Ok(numeric_fact(node, source, property).unwrap_or(SyntaxValue::Absent))
         }
-        SyntaxProperty::ExpressionPure => Ok(expression_pure(node).unwrap_or(SyntaxValue::Absent)),
+        SyntaxProperty::ExpressionPure => {
+            Ok(PurityWalker::expression_pure(node).unwrap_or(SyntaxValue::Absent))
+        }
         SyntaxProperty::ExpressionKey => {
             Ok(expr_key::expression_key(node, source).unwrap_or(SyntaxValue::Absent))
         }
@@ -227,6 +229,15 @@ fn static_name(node: AnyNodeRef<'_>) -> Result<SyntaxValue, FactMiss> {
     Ok(SyntaxValue::Text(norm.as_ref().into()))
 }
 
+/// Borrow `source[start..end]`, returning `""` if the span is out of bounds.
+#[inline]
+fn slice_source(source: SourceText<'_>, start: usize, end: usize) -> &str {
+    let Some(slice) = source.0.get(start..end) else {
+        return "";
+    };
+    slice
+}
+
 /// Decoded, raw, or escaped string facts for Python string literals.
 fn string_fact(
     node: AnyNodeRef<'_>,
@@ -240,7 +251,7 @@ fn string_fact(
         (
             expr.value.to_str().to_owned(),
             is_raw,
-            source.0.get(start..end).unwrap_or_default(),
+            slice_source(source, start, end),
         )
     } else if let AnyNodeRef::StringLiteral(part) = node {
         let start = usize::from(part.range().start());
@@ -248,18 +259,14 @@ fn string_fact(
         (
             part.value.to_string(),
             part.flags.prefix().is_raw(),
-            source.0.get(start..end).unwrap_or_default(),
+            slice_source(source, start, end),
         )
     } else if let AnyNodeRef::ExprBytesLiteral(expr) = node {
         let start = usize::from(expr.range().start());
         let end = usize::from(expr.range().end());
         let is_raw = expr.value.iter().all(|part| part.flags.prefix().is_raw());
         let decoded: String = expr.value.bytes().map(char::from).collect();
-        (
-            decoded,
-            is_raw,
-            source.0.get(start..end).unwrap_or_default(),
-        )
+        (decoded, is_raw, slice_source(source, start, end))
     } else if let AnyNodeRef::BytesLiteral(part) = node {
         let start = usize::from(part.range().start());
         let end = usize::from(part.range().end());
@@ -267,7 +274,7 @@ fn string_fact(
         (
             decoded,
             part.flags.prefix().is_raw(),
-            source.0.get(start..end).unwrap_or_default(),
+            slice_source(source, start, end),
         )
     } else {
         return Err(FactMiss::Inapplicable);
@@ -299,7 +306,7 @@ fn numeric_fact(
     };
     let start = usize::from(lit.range().start());
     let end = usize::from(lit.range().end());
-    let raw = source.0.get(start..end).unwrap_or_default();
+    let raw = slice_source(source, start, end);
     if property == SyntaxProperty::NumericFloat {
         return Ok(SyntaxValue::Number(
             i64::from(matches!(lit.value, Number::Float(_))).into(),
@@ -330,22 +337,6 @@ fn numeric_fact(
     Err(FactMiss::Inapplicable)
 }
 
-/// Whether a single Python expression node itself carries side effects.
-const fn is_impure_kind(kind: RuffNode) -> Flag {
-    if matches!(
-        kind,
-        RuffNode::ExprCall
-            | RuffNode::ExprAwait
-            | RuffNode::ExprYield
-            | RuffNode::ExprYieldFrom
-            | RuffNode::ExprNamed
-    ) {
-        Flag::Raised
-    } else {
-        Flag::Lowered
-    }
-}
-
 /// Worklist item for iterative expression-purity traversal.
 enum PurityWork<'a> {
     /// Inspect one expression subtree.
@@ -354,115 +345,58 @@ enum PurityWork<'a> {
     Interp(&'a [InterpolatedStringElement]),
 }
 
-/// Queue every expression in `exprs` onto `stack`.
-fn push_purity_exprs<'a>(exprs: &'a [Expr], stack: &mut Vec<PurityWork<'a>>) {
-    stack.extend(
-        exprs
-            .iter()
-            .map(|expr| PurityWork::Expr(ExprRef::from(expr))),
-    );
+/// Iterative expression-purity checker owning its explicit traversal worklist.
+struct PurityWalker<'a> {
+    /// Pending sub-expressions and interpolated string element slices.
+    stack: Vec<PurityWork<'a>>,
 }
 
-/// Queue comprehension clause sub-expressions onto `stack`.
-fn push_comp_work<'a>(clauses: &'a [Comprehension], stack: &mut Vec<PurityWork<'a>>) {
-    for clause in clauses {
-        stack.push(PurityWork::Expr(ExprRef::from(&clause.target)));
-        stack.push(PurityWork::Expr(ExprRef::from(&clause.iter)));
-        push_purity_exprs(&clause.ifs, stack);
-    }
-}
-
-/// Queue compound collection, comprehension, slice, and interpolated-string sub-expressions onto `stack`.
-fn push_compound_purity_work<'a>(expr: ExprRef<'a>, stack: &mut Vec<PurityWork<'a>>) {
-    if let ExprRef::Dict(node) = expr {
-        for item in &node.items {
+impl<'a> PurityWalker<'a> {
+    /// Queue comprehension body and generator clause sub-expressions.
+    fn push_comp_node(&mut self, expr: ExprRef<'a>) {
+        let clauses: &[Comprehension] = if let ExprRef::ListComp(item) = expr {
+            self.stack
+                .push(PurityWork::Expr(ExprRef::from(item.elt.as_ref())));
+            &item.generators
+        } else if let ExprRef::SetComp(item) = expr {
+            self.stack
+                .push(PurityWork::Expr(ExprRef::from(item.elt.as_ref())));
+            &item.generators
+        } else if let ExprRef::Generator(item) = expr {
+            self.stack
+                .push(PurityWork::Expr(ExprRef::from(item.elt.as_ref())));
+            &item.generators
+        } else if let ExprRef::DictComp(item) = expr {
             if let Some(key) = &item.key {
-                stack.push(PurityWork::Expr(ExprRef::from(key)));
+                self.stack
+                    .push(PurityWork::Expr(ExprRef::from(key.as_ref())));
             }
-            stack.push(PurityWork::Expr(ExprRef::from(&item.value)));
-        }
-    } else if let ExprRef::DictComp(node) = expr {
-        if let Some(key) = &node.key {
-            stack.push(PurityWork::Expr(ExprRef::from(key.as_ref())));
-        }
-        stack.push(PurityWork::Expr(ExprRef::from(node.value.as_ref())));
-        push_comp_work(&node.generators, stack);
-    } else if let ExprRef::Slice(node) = expr {
-        if let Some(lower) = &node.lower {
-            stack.push(PurityWork::Expr(ExprRef::from(lower.as_ref())));
-        }
-        if let Some(upper) = &node.upper {
-            stack.push(PurityWork::Expr(ExprRef::from(upper.as_ref())));
-        }
-        if let Some(step) = &node.step {
-            stack.push(PurityWork::Expr(ExprRef::from(step.as_ref())));
-        }
-    } else if let ExprRef::FString(node) = expr {
-        for part in &node.value {
-            if let FStringPartRef::FString(fstr) = part {
-                stack.push(PurityWork::Interp(&fstr.elements));
-            }
-        }
-    } else if let ExprRef::TString(node) = expr {
-        for tstr in &node.value {
-            stack.push(PurityWork::Interp(&tstr.elements));
-        }
-    } else {
-        // Other expression variants are handled directly in `expr_ref_is_impure`.
-    }
-}
-
-/// Queue interpolated string elements onto `stack`.
-fn push_interp_work<'a>(
-    elements: &'a [InterpolatedStringElement],
-    stack: &mut Vec<PurityWork<'a>>,
-) {
-    for element in elements {
-        if let InterpolatedStringElement::Interpolation(interp) = element {
-            stack.push(PurityWork::Expr(ExprRef::from(interp.expression.as_ref())));
-            if let Some(spec) = &interp.format_spec {
-                stack.push(PurityWork::Interp(&spec.elements));
-            }
-        }
-    }
-}
-
-/// Iteratively determine whether evaluating `root` can produce side effects.
-///
-/// Evaluating a `lambda` creates a function object without executing its body; only default
-/// parameter values are evaluated at creation time.
-fn expr_ref_is_impure(root: ExprRef<'_>) -> Flag {
-    if matches!(
-        root,
-        ExprRef::StringLiteral(_)
-            | ExprRef::BytesLiteral(_)
-            | ExprRef::NumberLiteral(_)
-            | ExprRef::BooleanLiteral(_)
-            | ExprRef::NoneLiteral(_)
-            | ExprRef::EllipsisLiteral(_)
-            | ExprRef::Name(_)
-            | ExprRef::IpyEscapeCommand(_)
-    ) {
-        return Flag::Lowered;
-    }
-    let mut stack = vec![PurityWork::Expr(root)];
-    while let Some(work) = stack.pop() {
-        let expr = match work {
-            PurityWork::Expr(expr) => expr,
-            PurityWork::Interp(elements) => {
-                push_interp_work(elements, &mut stack);
-                continue;
-            }
+            self.stack
+                .push(PurityWork::Expr(ExprRef::from(item.value.as_ref())));
+            &item.generators
+        } else {
+            return;
         };
+        for clause in clauses {
+            self.stack
+                .push(PurityWork::Expr(ExprRef::from(&clause.target)));
+            self.stack
+                .push(PurityWork::Expr(ExprRef::from(&clause.iter)));
+            self.stack.extend(
+                clause
+                    .ifs
+                    .iter()
+                    .map(|cond| PurityWork::Expr(ExprRef::from(cond))),
+            );
+        }
+    }
+
+    /// Queue child expressions for scalar-nesting, sequence, operator, and lambda nodes.
+    fn push_simple(&mut self, expr: ExprRef<'a>) {
         match expr {
-            ExprRef::Call(_)
-            | ExprRef::Await(_)
-            | ExprRef::Yield(_)
-            | ExprRef::YieldFrom(_)
-            | ExprRef::Named(_) => return Flag::Raised,
             ExprRef::Lambda(lam) => {
                 if let Some(params) = &lam.parameters {
-                    stack.extend(
+                    self.stack.extend(
                         params
                             .posonlyargs
                             .iter()
@@ -473,51 +407,77 @@ fn expr_ref_is_impure(root: ExprRef<'_>) -> Flag {
                     );
                 }
             }
-            ExprRef::BoolOp(node) => push_purity_exprs(&node.values, &mut stack),
-            ExprRef::BinOp(node) => {
-                stack.push(PurityWork::Expr(ExprRef::from(node.left.as_ref())));
-                stack.push(PurityWork::Expr(ExprRef::from(node.right.as_ref())));
+            ExprRef::BoolOp(item) => self.stack.extend(
+                item.values
+                    .iter()
+                    .map(|val| PurityWork::Expr(ExprRef::from(val))),
+            ),
+            ExprRef::BinOp(item) => {
+                self.stack
+                    .push(PurityWork::Expr(ExprRef::from(item.left.as_ref())));
+                self.stack
+                    .push(PurityWork::Expr(ExprRef::from(item.right.as_ref())));
             }
-            ExprRef::UnaryOp(node) => {
-                stack.push(PurityWork::Expr(ExprRef::from(node.operand.as_ref())));
+            ExprRef::UnaryOp(item) => {
+                self.stack
+                    .push(PurityWork::Expr(ExprRef::from(item.operand.as_ref())));
             }
-            ExprRef::If(node) => {
-                stack.push(PurityWork::Expr(ExprRef::from(node.test.as_ref())));
-                stack.push(PurityWork::Expr(ExprRef::from(node.body.as_ref())));
-                stack.push(PurityWork::Expr(ExprRef::from(node.orelse.as_ref())));
+            ExprRef::If(item) => {
+                self.stack
+                    .push(PurityWork::Expr(ExprRef::from(item.test.as_ref())));
+                self.stack
+                    .push(PurityWork::Expr(ExprRef::from(item.body.as_ref())));
+                self.stack
+                    .push(PurityWork::Expr(ExprRef::from(item.orelse.as_ref())));
             }
-            ExprRef::Set(node) => push_purity_exprs(&node.elts, &mut stack),
-            ExprRef::List(node) => push_purity_exprs(&node.elts, &mut stack),
-            ExprRef::Tuple(node) => push_purity_exprs(&node.elts, &mut stack),
-            ExprRef::ListComp(node) => {
-                stack.push(PurityWork::Expr(ExprRef::from(node.elt.as_ref())));
-                push_comp_work(&node.generators, &mut stack);
+            ExprRef::Set(item) => self.stack.extend(
+                item.elts
+                    .iter()
+                    .map(|elt| PurityWork::Expr(ExprRef::from(elt))),
+            ),
+            ExprRef::List(item) => self.stack.extend(
+                item.elts
+                    .iter()
+                    .map(|elt| PurityWork::Expr(ExprRef::from(elt))),
+            ),
+            ExprRef::Tuple(item) => self.stack.extend(
+                item.elts
+                    .iter()
+                    .map(|elt| PurityWork::Expr(ExprRef::from(elt))),
+            ),
+            ExprRef::Compare(item) => self.stack.extend(
+                item.operands
+                    .iter()
+                    .map(|op| PurityWork::Expr(ExprRef::from(op))),
+            ),
+            ExprRef::Attribute(item) => {
+                self.stack
+                    .push(PurityWork::Expr(ExprRef::from(item.value.as_ref())));
             }
-            ExprRef::SetComp(node) => {
-                stack.push(PurityWork::Expr(ExprRef::from(node.elt.as_ref())));
-                push_comp_work(&node.generators, &mut stack);
+            ExprRef::Subscript(item) => {
+                self.stack
+                    .push(PurityWork::Expr(ExprRef::from(item.value.as_ref())));
+                self.stack
+                    .push(PurityWork::Expr(ExprRef::from(item.slice.as_ref())));
             }
-            ExprRef::Generator(node) => {
-                stack.push(PurityWork::Expr(ExprRef::from(node.elt.as_ref())));
-                push_comp_work(&node.generators, &mut stack);
+            ExprRef::Starred(item) => {
+                self.stack
+                    .push(PurityWork::Expr(ExprRef::from(item.value.as_ref())));
             }
-            ExprRef::Compare(node) => push_purity_exprs(&node.operands, &mut stack),
-            ExprRef::Attribute(node) => {
-                stack.push(PurityWork::Expr(ExprRef::from(node.value.as_ref())));
-            }
-            ExprRef::Subscript(node) => {
-                stack.push(PurityWork::Expr(ExprRef::from(node.value.as_ref())));
-                stack.push(PurityWork::Expr(ExprRef::from(node.slice.as_ref())));
-            }
-            ExprRef::Starred(node) => {
-                stack.push(PurityWork::Expr(ExprRef::from(node.value.as_ref())));
-            }
-            ExprRef::Dict(_)
+            ExprRef::Call(_)
+            | ExprRef::Await(_)
+            | ExprRef::Yield(_)
+            | ExprRef::YieldFrom(_)
+            | ExprRef::Named(_)
+            | ExprRef::ListComp(_)
+            | ExprRef::SetComp(_)
+            | ExprRef::Generator(_)
             | ExprRef::DictComp(_)
+            | ExprRef::Dict(_)
             | ExprRef::Slice(_)
             | ExprRef::FString(_)
-            | ExprRef::TString(_) => push_compound_purity_work(expr, &mut stack),
-            ExprRef::StringLiteral(_)
+            | ExprRef::TString(_)
+            | ExprRef::StringLiteral(_)
             | ExprRef::BytesLiteral(_)
             | ExprRef::NumberLiteral(_)
             | ExprRef::BooleanLiteral(_)
@@ -527,17 +487,135 @@ fn expr_ref_is_impure(root: ExprRef<'_>) -> Flag {
             | ExprRef::IpyEscapeCommand(_) => {}
         }
     }
-    Flag::Lowered
-}
 
-/// Pure-expression predicate over Python `Expr` nodes.
-fn expression_pure(node: AnyNodeRef<'_>) -> Result<SyntaxValue, FactMiss> {
-    let expr = node.as_expr_ref().ok_or(FactMiss::Inapplicable)?;
-    if is_impure_kind(node.kind()) == Flag::Raised {
-        return Ok(SyntaxValue::Number(0_i64.into()));
+    /// Queue compound collection, slice, and interpolated-string sub-expressions.
+    fn push_compound(&mut self, expr: ExprRef<'a>) {
+        if let ExprRef::Dict(node) = expr {
+            for item in &node.items {
+                if let Some(key) = &item.key {
+                    self.stack.push(PurityWork::Expr(ExprRef::from(key)));
+                }
+                self.stack
+                    .push(PurityWork::Expr(ExprRef::from(&item.value)));
+            }
+        } else if let ExprRef::Slice(node) = expr {
+            if let Some(lower) = &node.lower {
+                self.stack
+                    .push(PurityWork::Expr(ExprRef::from(lower.as_ref())));
+            }
+            if let Some(upper) = &node.upper {
+                self.stack
+                    .push(PurityWork::Expr(ExprRef::from(upper.as_ref())));
+            }
+            if let Some(step) = &node.step {
+                self.stack
+                    .push(PurityWork::Expr(ExprRef::from(step.as_ref())));
+            }
+        } else if let ExprRef::FString(node) = expr {
+            for part in &node.value {
+                if let FStringPartRef::FString(fstr) = part {
+                    self.stack.push(PurityWork::Interp(&fstr.elements));
+                }
+            }
+        } else if let ExprRef::TString(node) = expr {
+            for tstr in &node.value {
+                self.stack.push(PurityWork::Interp(&tstr.elements));
+            }
+        } else {
+            // Other expression variants are handled directly in `expression_pure`.
+        }
     }
-    let impure = expr_ref_is_impure(expr);
-    Ok(SyntaxValue::Number(
-        i64::from(matches!(impure, Flag::Lowered)).into(),
-    ))
+
+    /// Queue interpolated string elements.
+    fn push_interp(&mut self, elements: &'a [InterpolatedStringElement]) {
+        for element in elements {
+            if let InterpolatedStringElement::Interpolation(interp) = element {
+                self.stack
+                    .push(PurityWork::Expr(ExprRef::from(interp.expression.as_ref())));
+                if let Some(spec) = &interp.format_spec {
+                    self.stack.push(PurityWork::Interp(&spec.elements));
+                }
+            }
+        }
+    }
+
+    /// Pure-expression predicate over Python `Expr` nodes.
+    ///
+    /// Evaluating a `lambda` creates a function object without executing its body; only default
+    /// parameter values are evaluated at creation time.
+    fn expression_pure(node: AnyNodeRef<'a>) -> Result<SyntaxValue, FactMiss> {
+        let root = node.as_expr_ref().ok_or(FactMiss::Inapplicable)?;
+        if matches!(
+            node.kind(),
+            RuffNode::ExprCall
+                | RuffNode::ExprAwait
+                | RuffNode::ExprYield
+                | RuffNode::ExprYieldFrom
+                | RuffNode::ExprNamed
+        ) {
+            return Ok(SyntaxValue::Number(0_i64.into()));
+        }
+        if matches!(
+            root,
+            ExprRef::StringLiteral(_)
+                | ExprRef::BytesLiteral(_)
+                | ExprRef::NumberLiteral(_)
+                | ExprRef::BooleanLiteral(_)
+                | ExprRef::NoneLiteral(_)
+                | ExprRef::EllipsisLiteral(_)
+                | ExprRef::Name(_)
+                | ExprRef::IpyEscapeCommand(_)
+        ) {
+            return Ok(SyntaxValue::Number(1_i64.into()));
+        }
+        let mut walker = Self {
+            stack: Vec::with_capacity(8_usize),
+        };
+        walker.stack.push(PurityWork::Expr(root));
+        while let Some(work) = walker.stack.pop() {
+            let expr = match work {
+                PurityWork::Expr(expr) => expr,
+                PurityWork::Interp(elements) => {
+                    walker.push_interp(elements);
+                    continue;
+                }
+            };
+            match expr {
+                ExprRef::Call(_)
+                | ExprRef::Await(_)
+                | ExprRef::Yield(_)
+                | ExprRef::YieldFrom(_)
+                | ExprRef::Named(_) => return Ok(SyntaxValue::Number(0_i64.into())),
+                ExprRef::ListComp(_)
+                | ExprRef::SetComp(_)
+                | ExprRef::Generator(_)
+                | ExprRef::DictComp(_) => walker.push_comp_node(expr),
+                ExprRef::Dict(_)
+                | ExprRef::Slice(_)
+                | ExprRef::FString(_)
+                | ExprRef::TString(_) => walker.push_compound(expr),
+                ExprRef::Lambda(_)
+                | ExprRef::BoolOp(_)
+                | ExprRef::BinOp(_)
+                | ExprRef::UnaryOp(_)
+                | ExprRef::If(_)
+                | ExprRef::Set(_)
+                | ExprRef::List(_)
+                | ExprRef::Tuple(_)
+                | ExprRef::Compare(_)
+                | ExprRef::Attribute(_)
+                | ExprRef::Subscript(_)
+                | ExprRef::Starred(_) => walker.push_simple(expr),
+                ExprRef::StringLiteral(_)
+                | ExprRef::BytesLiteral(_)
+                | ExprRef::NumberLiteral(_)
+                | ExprRef::BooleanLiteral(_)
+                | ExprRef::NoneLiteral(_)
+                | ExprRef::EllipsisLiteral(_)
+                | ExprRef::Name(_)
+                | ExprRef::IpyEscapeCommand(_) => {}
+            }
+        }
+        Ok(SyntaxValue::Number(1_i64.into()))
+    }
 }

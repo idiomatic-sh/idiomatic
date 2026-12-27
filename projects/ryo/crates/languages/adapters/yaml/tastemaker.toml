@@ -1,5 +1,5 @@
 # The yaml language's own placement (paths are directory-relative).
-variables = { domain-libraries = [], libraries = ["tree_sitter::*", "tree_sitter_yaml::*"] }
+variables = { domain-libraries = [], libraries = ["oxc_yaml_parser::*"] }
 imports-allow = [{ variable = "libraries" }, { variable = "domain-libraries" }]
 rules = [
   { rule = "idiomatic.ryo.language/source-import-allowlist", include = ["tastemaker.toml", "src/tastemaker.toml"] },

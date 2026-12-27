@@ -129,16 +129,9 @@ pub(super) fn push_ts_name<'ast, S>(
     child_emit::push_native(out, kind, field, len);
 }
 
-/// Push a `TSSignature` child.
-fn push_ts_sig<'ast, S>(
-    out: &mut ChildCollector<'_, S>,
-    sig: &'ast TSSignature<'ast>,
-    field: Field,
-    len: Offset,
-) where
-    S: NodeSink<'ast>,
-{
-    let kind = match sig {
+/// Convert a `TSSignature` into its direct `AstKind`.
+fn ts_sig_kind<'ast>(sig: &'ast TSSignature<'ast>) -> AstKind<'ast> {
+    match sig {
         TSSignature::TSIndexSignature(item) => AstKind::TSIndexSignature(item),
         TSSignature::TSPropertySignature(item) => AstKind::TSPropertySignature(item),
         TSSignature::TSCallSignatureDeclaration(item) => AstKind::TSCallSignatureDeclaration(item),
@@ -146,8 +139,7 @@ fn push_ts_sig<'ast, S>(
             AstKind::TSConstructSignatureDeclaration(item)
         }
         TSSignature::TSMethodSignature(item) => AstKind::TSMethodSignature(item),
-    };
-    child_emit::push_native(out, kind, field, len);
+    }
 }
 
 /// Push a `TSTupleElement` child.
@@ -435,7 +427,7 @@ pub(super) fn push_ts_sigs<'ast, S>(
     S: NodeSink<'ast>,
 {
     for sig in sigs {
-        push_ts_sig(out, sig, field, len);
+        child_emit::push_native(out, ts_sig_kind(sig), field, len);
     }
 }
 

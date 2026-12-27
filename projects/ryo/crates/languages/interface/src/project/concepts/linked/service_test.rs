@@ -97,18 +97,17 @@ impl PerFileProject for PerFileMockProjectUseCase {
         file: FileId,
         _bytes: &Bytes,
         _observed: &ObservedEntries,
-        _symbols: &mut Symbols,
-        rows: &mut ProjectFileRows,
+        out: crate::connection::concepts::project_rows::types::ProjectOutput<'_>,
     ) -> Result<Resolved, ProjectError> {
         Rows::<WorkspaceMemberRow>::write(
-            rows,
+            out.rows,
             WorkspaceMemberRow {
                 workspace: file,
                 package: FileId::from(9_u32),
             },
         );
         Rows::<WorkspaceMemberRow>::partial_at(
-            rows,
+            out.rows,
             file,
             ReportText::from("unlisted sibling"),
             Missing::Kind(RowKind::from("member")),
@@ -367,7 +366,13 @@ fn resolves_empty_files_and_mixed_refusal_with_readable_rows() {
     let mut rows = ProjectFileRows::empty();
     let mut sink = Sink::default();
     let resolved = engine
-        .project(&request, &mut symbols, &mut rows)
+        .project(
+            &request,
+            crate::connection::concepts::project_rows::types::ProjectOutput {
+                symbols: &mut symbols,
+                rows: &mut rows,
+            },
+        )
         .expect("resolve succeeds even with empty file list and refused manifest");
     let _delivered = Delivery::from((&mut rows, &mut sink));
     assert_eq!(resolved.refused.len(), 1_usize, "retains refused manifest");
@@ -390,7 +395,13 @@ fn propagates_project_errors() {
     let ctx_engine = crate::link!(@compose MockProjectUseCase {
             mode: ProjectMode::FailContext,
         },Off,crate::author::types_test::author_fixture::table(),RegisteredManifest);
-    let ctx_err = ctx_engine.project(&request, &mut symbols, &mut sink);
+    let ctx_err = ctx_engine.project(
+        &request,
+        crate::connection::concepts::project_rows::types::ProjectOutput {
+            symbols: &mut symbols,
+            rows: &mut sink,
+        },
+    );
     assert_eq!(sink, prior);
     assert!(
         matches!(
@@ -408,7 +419,13 @@ fn propagates_project_errors() {
     let man_engine = crate::link!(@compose MockProjectUseCase {
             mode: ProjectMode::FailManifest,
         },Off,crate::author::types_test::author_fixture::table(),RegisteredManifest);
-    let man_err = man_engine.project(&request, &mut symbols, &mut sink);
+    let man_err = man_engine.project(
+        &request,
+        crate::connection::concepts::project_rows::types::ProjectOutput {
+            symbols: &mut symbols,
+            rows: &mut sink,
+        },
+    );
     assert_eq!(sink, prior);
     assert!(
         matches!(
@@ -429,8 +446,10 @@ fn propagates_project_errors() {
         FileId::from(0_u32),
         &Bytes::empty(),
         &ObservedEntries::empty(),
-        &mut symbols,
-        &mut rows,
+        crate::connection::concepts::project_rows::types::ProjectOutput {
+            symbols: &mut symbols,
+            rows: &mut rows,
+        },
     );
     assert!(
         matches!(unsupported, Err(ProjectError::Unsupported)),
@@ -466,8 +485,10 @@ fn file_rows_drains_into_row_writer_preserving_partials() {
         FileId::from(3_u32),
         &Bytes::empty(),
         &ObservedEntries::empty(),
-        &mut symbols,
-        &mut buffer,
+        crate::connection::concepts::project_rows::types::ProjectOutput {
+            symbols: &mut symbols,
+            rows: &mut buffer,
+        },
     );
     let resolved = result.expect("per-file project rows succeed");
     assert!(resolved.refused.is_empty(), "no manifests refused");
@@ -511,8 +532,10 @@ fn file_rows_drains_into_row_writer_preserving_partials() {
                 FileId::from(3_u32),
                 &Bytes::empty(),
                 &ObservedEntries::empty(),
-                &mut symbols,
-                &mut skipped_rows,
+                crate::connection::concepts::project_rows::types::ProjectOutput {
+                    symbols: &mut symbols,
+                    rows: &mut skipped_rows,
+                },
             )
             .expect("unrelated wanted short-circuits cleanly");
         assert_eq!(skipped.refused.len(), 0_usize);
@@ -550,7 +573,13 @@ fn unrelated_wanted_relations_short_circuit_before_resolve() {
         let mut rows = ProjectFileRows::empty();
         let mut sink = Sink::default();
         let resolved = engine
-            .project(&request, &mut symbols, &mut rows)
+            .project(
+                &request,
+                crate::connection::concepts::project_rows::types::ProjectOutput {
+                    symbols: &mut symbols,
+                    rows: &mut rows,
+                },
+            )
             .expect("unrelated or empty wanted short-circuits without calling resolve");
         let _delivered = Delivery::from((&mut rows, &mut sink));
         assert_eq!(resolved.refused.len(), 0_usize);
@@ -625,7 +654,13 @@ fn typed_plan_opens_one_scope_per_requested_reader_regardless_of_rows() {
     let mut sink = Sink::default();
     let skipped = SampleRequestStorage::new(vec![Relation::PackageDependency]);
     let _skipped_result = engine
-        .project(&skipped.as_request(), &mut symbols, &mut rows)
+        .project(
+            &skipped.as_request(),
+            crate::connection::concepts::project_rows::types::ProjectOutput {
+                symbols: &mut symbols,
+                rows: &mut rows,
+            },
+        )
         .expect("unsupported request");
     let _delivered = Delivery::from((&mut rows, &mut sink));
     assert_eq!(sink.members.len(), 0);
@@ -636,7 +671,13 @@ fn typed_plan_opens_one_scope_per_requested_reader_regardless_of_rows() {
     };
     rows.write(prior);
     let _resolved = engine
-        .project(&sample_request().as_request(), &mut symbols, &mut rows)
+        .project(
+            &sample_request().as_request(),
+            crate::connection::concepts::project_rows::types::ProjectOutput {
+                symbols: &mut symbols,
+                rows: &mut rows,
+            },
+        )
         .expect("read members");
     let _next_delivery = Delivery::from((&mut rows, &mut sink));
     assert_eq!(sink.members.len(), 3);
@@ -650,8 +691,10 @@ fn registered_and_typed_manifest_bodies_borrow_their_own_linked_worker() {
         let _result = engine
             .project(
                 &sample_request().as_request(),
-                &mut Symbols::empty(),
-                &mut ProjectFileRows::empty(),
+                crate::connection::concepts::project_rows::types::ProjectOutput {
+                    symbols: &mut Symbols::empty(),
+                    rows: &mut ProjectFileRows::empty(),
+                },
             )
             .expect("empty manifest");
     }

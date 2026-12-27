@@ -105,10 +105,10 @@ pub(super) fn directive_standalone<'a>(
         && let MatchedByteGroup::Matched { start, .. } = caps.group(slot.0)
     {
         let body_start = usize::try_from(comment.body.start.0).unwrap_or(usize::MAX);
-        let before = src
-            .0
-            .get(body_start..body_start.saturating_add(start))
-            .unwrap_or(&[]);
+        let before = match src.0.get(body_start..body_start.saturating_add(start)) {
+            Some(slice) => slice,
+            None => &[],
+        };
         if trim_horiz_ws_len(SourceBytes(before)).0 != 0 {
             return StandaloneIndent::OwnLineEmbedded;
         }
@@ -121,15 +121,19 @@ pub(super) fn directive_standalone<'a>(
 fn line_raw_slice<'a>(src: SourceBytes<'a>, starts: &[Count], line: Count) -> SourceBytes<'a> {
     let lo = starts.get(line.0).map_or(src.0.len(), |entry| entry.0);
     let hi = starts.get(line.0 + 1).map_or(src.0.len(), |entry| entry.0);
-    let mut slice = src.0.get(lo..hi).unwrap_or(&[]);
-    while let Some((&last, rest)) = slice.split_last() {
-        if last == b'\n' || last == b'\r' {
-            slice = rest;
-        } else {
-            break;
-        }
-    }
-    SourceBytes(slice)
+    let raw = match src.0.get(lo..hi) {
+        Some(slice) => slice,
+        None => &[],
+    };
+    let without_lf = match raw.strip_suffix(b"\n") {
+        Some(rest) => rest,
+        None => raw,
+    };
+    let without_cr = match without_lf.strip_suffix(b"\r") {
+        Some(rest) => rest,
+        None => without_lf,
+    };
+    SourceBytes(without_cr)
 }
 
 /// Return the leading horizontal indentation prefix of `line_bytes`.
@@ -140,7 +144,11 @@ fn leading_indent(line_bytes: SourceBytes<'_>) -> SourceBytes<'_> {
         .iter()
         .take_while(|&&byte| matches!(byte, b' ' | b'\t' | b'\x0c'))
         .count();
-    SourceBytes(line_bytes.0.get(..len).unwrap_or(&[]))
+    let slice = match line_bytes.0.get(..len) {
+        Some(prefix) => prefix,
+        None => &[],
+    };
+    SourceBytes(slice)
 }
 
 /// Return whether physical `line` starts with non-comment code tokens.
@@ -152,7 +160,10 @@ fn is_code_line(
     comments: &[RawComment],
 ) -> Flag {
     let ind = leading_indent(line_bytes);
-    let rest = line_bytes.0.get(ind.0.len()..).unwrap_or(&[]);
+    let rest = match line_bytes.0.get(ind.0.len()..) {
+        Some(tail) => tail,
+        None => &[],
+    };
     if rest.is_empty() {
         return Flag::Lowered;
     }
@@ -180,9 +191,7 @@ pub(super) fn classify_disable_indent<'a>(
         return DisableIndent::Valid(indent);
     }
     let mut prev_ind = AdjacentIndent::Absent;
-    let mut back = line.0;
-    while back > 0 {
-        back -= 1;
+    for back in (0..line.0).rev() {
         let line_bytes = line_raw_slice(src, starts, Count(back));
         if is_code_line(starts, Count(back), line_bytes, comments) == Flag::Raised {
             prev_ind = AdjacentIndent::Indent(leading_indent(line_bytes));
@@ -246,64 +255,74 @@ pub(super) fn implicit_disable_end(
     end_off
 }
 
-/// Advance `comment_idx` past any comments ending at or before `idx`.
-#[inline]
-fn advance_comment_cursor(comments: &[RawComment], comment_idx: &mut usize, idx: usize) {
-    while comments
-        .get(*comment_idx)
-        .is_some_and(|comment| usize::try_from(comment.span.end.0).unwrap_or(usize::MAX) <= idx)
-    {
-        *comment_idx += 1;
-    }
+/// Monotonic bracket-depth scanner tracking comment cursor and open delimiter depth.
+struct BracketScanner<'a> {
+    /// Raw file source bytes.
+    src: SourceBytes<'a>,
+    /// Sorted comments for the file.
+    comments: &'a [RawComment],
+    /// Monotonic index into `comments`.
+    comment_idx: usize,
+    /// Current unclosed `(` / `[` nesting depth.
+    depth: Count,
 }
 
-/// Update parenthesis/bracket nesting `depth` across `[lo..hi)` while skipping comments and strings.
-fn scan_code_brackets(
-    src: SourceBytes<'_>,
-    comments: &[RawComment],
-    lo: Count,
-    hi: Count,
-    depth: &mut Count,
-) {
-    let mut comment_idx = comments.partition_point(|comment| {
-        usize::try_from(comment.span.end.0).unwrap_or(usize::MAX) <= lo.0
-    });
-    let (mut idx, mut quote, mut escaped) = (lo.0, 0_u8, false);
-    while idx < hi.0 {
-        advance_comment_cursor(comments, &mut comment_idx, idx);
-        if let Some(comment) = comments.get(comment_idx) {
-            let comment_start = usize::try_from(comment.span.start.0).unwrap_or(usize::MAX);
-            let comment_end = usize::try_from(comment.span.end.0).unwrap_or(usize::MAX);
-            if idx >= comment_start && idx < comment_end {
-                idx = comment_end.min(hi.0);
-                quote = 0;
-                escaped = false;
-                continue;
-            }
+impl<'a> BracketScanner<'a> {
+    /// Construct a scanner positioned at the first comment ending after `start_off`.
+    fn at(src: SourceBytes<'a>, comments: &'a [RawComment], start_off: Count) -> Self {
+        let comment_idx = comments.partition_point(|comment| {
+            usize::try_from(comment.span.end.0).unwrap_or(usize::MAX) <= start_off.0
+        });
+        Self {
+            src,
+            comments,
+            comment_idx,
+            depth: Count(0),
         }
-        let Some(&byte) = src.0.get(idx) else {
-            break;
-        };
-        if quote != 0 {
-            if escaped {
-                escaped = false;
-            } else if byte == b'\\' {
-                escaped = true;
-            } else if byte == quote {
-                quote = 0;
+    }
+
+    /// Update parenthesis/bracket nesting depth across `[lo..hi)` while skipping comments and strings.
+    fn scan_range(&mut self, lo: Count, hi: Count) {
+        let (mut idx, mut quote, mut escaped) = (lo.0, 0_u8, false);
+        while idx < hi.0 {
+            if let Some(comment) = self.comments.get(self.comment_idx) {
+                let comment_end = usize::try_from(comment.span.end.0).unwrap_or(usize::MAX);
+                if comment_end <= idx {
+                    self.comment_idx += 1;
+                    continue;
+                }
+                let comment_start = usize::try_from(comment.span.start.0).unwrap_or(usize::MAX);
+                if idx >= comment_start {
+                    idx = comment_end.min(hi.0);
+                    quote = 0;
+                    escaped = false;
+                    continue;
+                }
+            }
+            let Some(&byte) = self.src.0.get(idx) else {
+                break;
+            };
+            if quote != 0 {
+                if escaped {
+                    escaped = false;
+                } else if byte == b'\\' {
+                    escaped = true;
+                } else if byte == quote {
+                    quote = 0;
+                } else {
+                    // Continue scanning inside the quoted literal.
+                }
+            } else if matches!(byte, b'\'' | b'"') {
+                quote = byte;
+            } else if matches!(byte, b'(' | b'[') {
+                self.depth.0 += 1;
+            } else if matches!(byte, b')' | b']') {
+                self.depth.0 = self.depth.0.saturating_sub(1);
             } else {
-                // Continue scanning inside the quoted literal.
+                // Non-bracket code byte leaves nesting depth unchanged.
             }
-        } else if matches!(byte, b'\'' | b'"') {
-            quote = byte;
-        } else if matches!(byte, b'(' | b'[') {
-            depth.0 += 1;
-        } else if matches!(byte, b')' | b']') {
-            depth.0 = depth.0.saturating_sub(1);
-        } else {
-            // Non-bracket code byte leaves nesting depth unchanged.
+            idx += 1;
         }
-        idx += 1;
     }
 }
 
@@ -317,25 +336,25 @@ pub(super) fn bracket_line_end(
     let Some(&lo) = starts.get(target_line.0) else {
         return target_line;
     };
-    let mut depth = Count(0);
-    let hi = starts
-        .get(target_line.0 + 1)
-        .copied()
-        .unwrap_or(Count(src.0.len()));
-    scan_code_brackets(src, comments, lo, hi, &mut depth);
-    if depth.0 == 0 {
+    let mut scanner = BracketScanner::at(src, comments, lo);
+    let hi = match starts.get(target_line.0 + 1) {
+        Some(&next) => next,
+        None => Count(src.0.len()),
+    };
+    scanner.scan_range(lo, hi);
+    if scanner.depth.0 == 0 {
         return target_line;
     }
     for line_idx in (target_line.0 + 1)..starts.len() {
         let Some(&line_lo) = starts.get(line_idx) else {
             break;
         };
-        let line_hi = starts
-            .get(line_idx + 1)
-            .copied()
-            .unwrap_or(Count(src.0.len()));
-        scan_code_brackets(src, comments, line_lo, line_hi, &mut depth);
-        if depth.0 == 0 {
+        let line_hi = match starts.get(line_idx + 1) {
+            Some(&next) => next,
+            None => Count(src.0.len()),
+        };
+        scanner.scan_range(line_lo, line_hi);
+        if scanner.depth.0 == 0 {
             return Count(line_idx);
         }
     }
@@ -360,11 +379,17 @@ pub(super) fn directive_span(
         let end_delta = u32::try_from(match_end).unwrap_or(0);
         let comment_start = usize::try_from(comment.span.start.0).unwrap_or(0);
         let body_start = usize::try_from(comment.body.start.0).unwrap_or(comment_start);
-        let leader = src.0.get(comment_start..body_start).unwrap_or(&[]);
-        let prefix = src
+        let leader = match src.0.get(comment_start..body_start) {
+            Some(slice) => slice,
+            None => &[],
+        };
+        let prefix = match src
             .0
             .get(body_start..body_start.saturating_add(match_start))
-            .unwrap_or(&[]);
+        {
+            Some(slice) => slice,
+            None => &[],
+        };
         let trimmed = trim_horiz_ws_len(SourceBytes(prefix)).0;
         let start = if trimmed == 0 {
             comment.span.start

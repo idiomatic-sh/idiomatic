@@ -469,8 +469,8 @@ impl<I: Instruments, D: Dictionaries> Fillers for MockWalk<I, D> {
         fn token_link(&self,file: &mut Self::File<'_>, words: &mut Dictionary, demand: &Demand, rows: &mut impl Rows<TokenLinkRow>) -> Fill {
             let mut bound = crate::fills!(@bind &self.0, rows,crate::walk::factory::new(self.instruments().clone()));
             match demand {
-                Demand::Columns(_) | Demand::Exists => crate::connection::concepts::keyed_fill_dispatch::interface::KeyedFillDispatchServicePort::fill_all(&mut bound, &mut file.file, words),
-                Demand::Key { column, key } => crate::connection::concepts::keyed_fill_dispatch::interface::KeyedFillDispatchServicePort::fill_by_key(&mut bound, &mut file.file, words, *column, *key),
+                Demand::Columns(_) | Demand::Exists => crate::connection::concepts::keyed_fill_dispatch::interface::KeyedFillDispatchServicePort::fill_all(&mut bound, crate::connection::types::FillContext { file: &mut file.file, words }),
+                Demand::Key { column, key } => crate::connection::concepts::keyed_fill_dispatch::interface::KeyedFillDispatchServicePort::fill_by_key(&mut bound, crate::connection::types::FillContext { file: &mut file.file, words }, *column, *key),
             }
         }
         fn completeness(&self, _: &Self::File<'_>) -> FileCompleteness {

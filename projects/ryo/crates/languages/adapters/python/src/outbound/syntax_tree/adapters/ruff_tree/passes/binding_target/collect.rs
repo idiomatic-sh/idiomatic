@@ -1,273 +1,455 @@
 //! Lazy AST collection of assignment and walrus `BindingInit` records for `SyntaxProperty::BindingTarget`.
 
-use super::super::super::types::AnnotationOrigin;
+use super::super::super::constants::SEMANTIC_AUX_SOFT_CAP;
+use super::super::super::types::{AnnotationIdx, AnnotationOrigin, ScopedSpan, StringAnnotations};
 use super::super::semantic::{NO_BINDING_IDX, PySemantic};
 use super::super::semantic_types::{self, BindingIdx};
-use super::{BindingInit, BindingInitTable, DirectName, InitCapture, InitChain, InitId, QualChain};
+use super::{BindingInit, BindingInitTable, DirectName, InitChain, InitId, QualChain};
 use compact_str::CompactString;
-use ruff_python_ast::{Comprehension, ExceptHandler, Expr, NodeKind as RuffNodeKind, Stmt};
+use ruff_python_ast::{
+    ExceptHandler, Expr, Mod, NodeKind as RuffNodeKind, Stmt, StmtAssign, StmtClassDef,
+    StmtFunctionDef,
+};
 use ruff_text_size::Ranged as _;
 
-/// Extract a `QualChain` from a `Name` or `Attribute` chain rooted at an `Expr::Name`.
-fn extract_chain(origin: AnnotationOrigin, mut expr: &Expr) -> InitChain {
-    let mut attrs: Vec<CompactString> = Vec::new();
-    while let Expr::Attribute(attr) = expr {
-        attrs.push(attr.attr.as_str().into());
-        expr = attr.value.as_ref();
-    }
-    let Expr::Name(name) = expr else {
-        return InitChain::None;
-    };
-    attrs.reverse();
-    InitChain::Chain(QualChain {
-        head: semantic_types::scoped_span(origin, name.range()),
-        head_name: name.id.as_str().into(),
-        attrs: attrs.into_boxed_slice(),
-    })
+/// Unified traversal work item covering both main-file statements and expressions across all AST origins.
+enum CollectWork<'a> {
+    /// Statement node inside the main module AST.
+    Stmt(&'a Stmt),
+    /// Expression node inside `AnnotationOrigin::Main` or a parsed stringized annotation sub-AST.
+    Expr(AnnotationOrigin, &'a Expr),
 }
 
-/// Classify a RHS initializer expression into `BindingInit` when it carries a stable target shape.
-fn classify_init(origin: AnnotationOrigin, expr: &Expr) -> InitCapture {
-    if let Expr::Name(name) = expr {
-        InitCapture::Captured(BindingInit::Alias {
-            rhs: semantic_types::scoped_span(origin, name.range()),
-            chain: extract_chain(origin, expr),
-            direct_name: DirectName::Ident(name.id.as_str().into()),
-        })
-    } else if let Expr::Attribute(attr) = expr {
-        InitCapture::Captured(BindingInit::Alias {
-            rhs: semantic_types::scoped_span(origin, attr.range()),
-            chain: extract_chain(origin, expr),
-            direct_name: DirectName::None,
-        })
-    } else if let Expr::Call(call) = expr {
-        if let Expr::Name(name) = call.func.as_ref() {
-            InitCapture::Captured(BindingInit::Call {
-                func: semantic_types::scoped_span(origin, name.range()),
-                chain: extract_chain(origin, call.func.as_ref()),
-                direct_name: DirectName::Ident(name.id.as_str().into()),
-            })
-        } else if let Expr::Attribute(attr) = call.func.as_ref() {
-            InitCapture::Captured(BindingInit::Call {
-                func: semantic_types::scoped_span(origin, attr.range()),
-                chain: extract_chain(origin, call.func.as_ref()),
-                direct_name: DirectName::None,
-            })
-        } else {
-            InitCapture::None
-        }
-    } else if let Expr::StringLiteral(lit) = expr {
-        InitCapture::Captured(BindingInit::StringLiteral(semantic_types::span_of(
-            lit.range(),
-        )))
-    } else {
-        InitCapture::None
-    }
-}
-
-/// Closed optional [`InitId`] lazily initialized once for a shared assignment RHS.
+/// Whether a shared RHS slot has been allocated for a multi-target assignment (`a = b = rhs`).
 #[derive(Clone, Copy)]
-enum SharedInit {
-    /// RHS has not yet been classified.
-    Unchecked,
-    /// RHS classified once and stored at `InitId`.
+enum SlotChoice {
+    /// No valid `Name` target has been seen yet.
+    Unallocated,
+    /// Shared RHS expression already recorded at this index in `rhs_list`.
+    Allocated(usize),
+}
+
+/// Whether an attribute chain belongs to an alias RHS or a call callee.
+#[derive(Clone, Copy)]
+enum InitKind {
+    /// Direct alias (`x = a.b.c`).
+    Alias,
+    /// Call initializer (`x = a.b.c(...)`).
+    Call,
+}
+
+/// State machine peeling nested `Expr::Attribute` chains in a single flat loop without nested iteration.
+enum PeelState<'a> {
+    /// Ready to start classifying the next queued RHS slot.
+    Idle,
+    /// Peeling one `Expr::Attribute` chain toward its root `Expr::Name`.
+    Active {
+        /// Index in `slot_inits` receiving the finalized `InitId`.
+        slot: usize,
+        /// AST origin of the initializer expression.
+        origin: AnnotationOrigin,
+        /// Scoped span of the outermost RHS or callee attribute node.
+        span: ScopedSpan,
+        /// Whether the enclosing initializer is an alias or call.
+        kind: InitKind,
+        /// Next nested receiver expression to inspect.
+        cur: &'a Expr,
+    },
+}
+
+/// Finalized `InitId` recorded for each deduplicated RHS slot.
+#[derive(Clone, Copy)]
+enum SlotInit {
+    /// RHS expression does not represent a trackable binding target.
+    Absent,
+    /// RHS expression classified and stored at `InitId`.
     Stored(InitId),
 }
 
-/// Record a shared `BindingInit` for one assignment target `Expr::Name` using `semantic.occurrences`.
-fn record_target_init(
-    origin: AnnotationOrigin,
-    target: &Expr,
-    rhs: &Expr,
-    semantic: &PySemantic,
-    out: &mut BindingInitTable,
-) {
-    let Expr::Name(name) = target else {
-        return;
-    };
-    let key = semantic_types::target(origin, name.range(), RuffNodeKind::ExprName);
-    let Some(&occ) = semantic.occurrences.get(&key) else {
-        return;
-    };
-    if occ.bid == NO_BINDING_IDX {
-        return;
-    }
-    if let InitCapture::Captured(init) = classify_init(origin, rhs) {
-        let init_id = out.push_init(init);
-        out.by_binding.extend([(BindingIdx(occ.bid), init_id)]);
-    }
+/// Cohesive collector building [`BindingInitTable`] in two flat passes without nested worklists.
+struct InitCollector<'a, 's> {
+    /// Finalized Python semantic table for `Expr::Name` binding lookups.
+    semantic: &'s PySemantic,
+    /// Unified worklist of remaining statements and expressions.
+    work: Vec<CollectWork<'a>>,
+    /// Deduplicated `(origin, rhs)` expressions referenced by at least one binding target.
+    rhs_list: Vec<(AnnotationOrigin, &'a Expr)>,
+    /// Flat mapping from concrete `BindingIdx` to its shared `rhs_list` slot.
+    binding_links: Vec<(BindingIdx, usize)>,
+    /// Reusable buffer for peeling `Expr::Attribute` segment names in reverse order.
+    attr_scratch: Vec<CompactString>,
+    /// Per-slot materialized `InitId` populated during phase 2.
+    slot_inits: Vec<SlotInit>,
+    /// Output `BindingInitTable` populated during phase 2.
+    out: BindingInitTable,
 }
 
-/// Record a single shared `BindingInit` across all `Expr::Name` targets of `a1 = a2 = ... = rhs` in `O(K + L)`.
-fn record_assign_targets(
-    origin: AnnotationOrigin,
-    targets: &[Expr],
-    rhs: &Expr,
-    semantic: &PySemantic,
-    out: &mut BindingInitTable,
-) {
-    let mut shared = SharedInit::Unchecked;
-    for target in targets {
+impl<'a> InitCollector<'a, '_> {
+    /// Queue one assignment or walrus target `Expr::Name` against `rhs`.
+    fn queue_single_target(&mut self, origin: AnnotationOrigin, target: &Expr, rhs: &'a Expr) {
         let Expr::Name(name) = target else {
-            continue;
+            return;
         };
         let key = semantic_types::target(origin, name.range(), RuffNodeKind::ExprName);
-        let Some(&occ) = semantic.occurrences.get(&key) else {
-            continue;
+        let Some(&occ) = self.semantic.occurrences.get(&key) else {
+            return;
         };
         if occ.bid == NO_BINDING_IDX {
-            continue;
+            return;
         }
-        let init_id = match shared {
-            SharedInit::Stored(id) => id,
-            SharedInit::Unchecked => match classify_init(origin, rhs) {
-                InitCapture::Captured(init) => {
-                    let id = out.push_init(init);
-                    shared = SharedInit::Stored(id);
-                    id
+        let slot = self.rhs_list.len();
+        self.rhs_list.push((origin, rhs));
+        self.binding_links.push((BindingIdx(occ.bid), slot));
+    }
+
+    /// Queue all `Expr::Name` targets of `a1 = a2 = ... = rhs` sharing a single RHS slot.
+    fn queue_assign_targets(&mut self, asg: &'a StmtAssign) {
+        let origin = AnnotationOrigin::Main;
+        let mut choice = SlotChoice::Unallocated;
+        for target in &asg.targets {
+            let Expr::Name(name) = target else {
+                continue;
+            };
+            let key = semantic_types::target(origin, name.range(), RuffNodeKind::ExprName);
+            let Some(&occ) = self.semantic.occurrences.get(&key) else {
+                continue;
+            };
+            if occ.bid == NO_BINDING_IDX {
+                continue;
+            }
+            let slot = match choice {
+                SlotChoice::Allocated(existing) => existing,
+                SlotChoice::Unallocated => {
+                    let next = self.rhs_list.len();
+                    self.rhs_list.push((origin, &asg.value));
+                    choice = SlotChoice::Allocated(next);
+                    next
                 }
-                InitCapture::None => return,
-            },
-        };
-        out.by_binding.extend([(BindingIdx(occ.bid), init_id)]);
+            };
+            self.binding_links.push((BindingIdx(occ.bid), slot));
+        }
     }
-}
 
-/// Push comprehension generator sub-expressions onto `expr_stack`.
-fn push_comp_exprs<'a>(generators: &'a [Comprehension], expr_stack: &mut Vec<&'a Expr>) {
-    for clause in generators {
-        expr_stack.push(&clause.iter);
-        expr_stack.extend(clause.ifs.iter());
+    /// Queue decorators, default arguments, and body statements of a function definition.
+    fn queue_function_def(&mut self, def: &'a StmtFunctionDef) {
+        let origin = AnnotationOrigin::Main;
+        for dec in &def.decorator_list {
+            self.work.push(CollectWork::Expr(origin, &dec.expression));
+        }
+        for param in def
+            .parameters
+            .posonlyargs
+            .iter()
+            .chain(&def.parameters.args)
+            .chain(&def.parameters.kwonlyargs)
+        {
+            if let Some(default) = &param.default {
+                self.work.push(CollectWork::Expr(origin, default));
+            }
+        }
+        self.work
+            .extend(def.body.iter().rev().map(CollectWork::Stmt));
     }
-}
 
-/// Push child expressions of container, comprehension, call, and slice nodes onto `expr_stack`.
-fn push_compound_init_exprs<'a>(expr: &'a Expr, expr_stack: &mut Vec<&'a Expr>) {
-    match expr {
-        Expr::Dict(dict) => {
+    /// Queue decorators and body statements of a class definition.
+    fn queue_class_def(&mut self, cls: &'a StmtClassDef) {
+        let origin = AnnotationOrigin::Main;
+        for dec in &cls.decorator_list {
+            self.work.push(CollectWork::Expr(origin, &dec.expression));
+        }
+        self.work
+            .extend(cls.body.iter().rev().map(CollectWork::Stmt));
+    }
+
+    /// Queue control-flow statement bodies and condition expressions onto `self.work`.
+    fn queue_control_stmt(&mut self, stmt: &'a Stmt) {
+        let origin = AnnotationOrigin::Main;
+        match stmt {
+            Stmt::If(stmt_if) => {
+                self.work.push(CollectWork::Expr(origin, &stmt_if.test));
+                for clause in stmt_if.elif_else_clauses.iter().rev() {
+                    self.work
+                        .extend(clause.body.iter().rev().map(CollectWork::Stmt));
+                    if let Some(test) = &clause.test {
+                        self.work.push(CollectWork::Expr(origin, test));
+                    }
+                }
+                self.work
+                    .extend(stmt_if.body.iter().rev().map(CollectWork::Stmt));
+            }
+            Stmt::For(stmt_for) => {
+                self.work.push(CollectWork::Expr(origin, &stmt_for.iter));
+                self.work
+                    .extend(stmt_for.orelse.iter().rev().map(CollectWork::Stmt));
+                self.work
+                    .extend(stmt_for.body.iter().rev().map(CollectWork::Stmt));
+            }
+            Stmt::While(stmt_while) => {
+                self.work.push(CollectWork::Expr(origin, &stmt_while.test));
+                self.work
+                    .extend(stmt_while.orelse.iter().rev().map(CollectWork::Stmt));
+                self.work
+                    .extend(stmt_while.body.iter().rev().map(CollectWork::Stmt));
+            }
+            Stmt::With(stmt_with) => {
+                for item in &stmt_with.items {
+                    self.work
+                        .push(CollectWork::Expr(origin, &item.context_expr));
+                }
+                self.work
+                    .extend(stmt_with.body.iter().rev().map(CollectWork::Stmt));
+            }
+            Stmt::Try(stmt_try) => {
+                self.work
+                    .extend(stmt_try.finalbody.iter().rev().map(CollectWork::Stmt));
+                self.work
+                    .extend(stmt_try.orelse.iter().rev().map(CollectWork::Stmt));
+                for handler in stmt_try.handlers.iter().rev() {
+                    let ExceptHandler::ExceptHandler(except_handler) = handler;
+                    self.work
+                        .extend(except_handler.body.iter().rev().map(CollectWork::Stmt));
+                }
+                self.work
+                    .extend(stmt_try.body.iter().rev().map(CollectWork::Stmt));
+            }
+            Stmt::Match(stmt_match) => {
+                self.work
+                    .push(CollectWork::Expr(origin, &stmt_match.subject));
+                for case in stmt_match.cases.iter().rev() {
+                    self.work
+                        .extend(case.body.iter().rev().map(CollectWork::Stmt));
+                    if let Some(guard) = &case.guard {
+                        self.work.push(CollectWork::Expr(origin, guard));
+                    }
+                }
+            }
+            Stmt::FunctionDef(_)
+            | Stmt::ClassDef(_)
+            | Stmt::Assign(_)
+            | Stmt::AnnAssign(_)
+            | Stmt::AugAssign(_)
+            | Stmt::Return(_)
+            | Stmt::Expr(_)
+            | Stmt::Assert(_)
+            | Stmt::Raise(_)
+            | Stmt::Import(_)
+            | Stmt::ImportFrom(_)
+            | Stmt::TypeAlias(_)
+            | Stmt::Delete(_)
+            | Stmt::Global(_)
+            | Stmt::Nonlocal(_)
+            | Stmt::Pass(_)
+            | Stmt::Break(_)
+            | Stmt::Continue(_)
+            | Stmt::IpyEscapeCommand(_) => {}
+        }
+    }
+
+    /// Push child expressions of container, comprehension, call, and slice nodes onto `self.work`.
+    fn queue_compound_expr(&mut self, origin: AnnotationOrigin, expr: &'a Expr) {
+        if let Expr::Dict(dict) = expr {
             for item in &dict.items {
                 if let Some(key) = &item.key {
-                    expr_stack.push(key);
+                    self.work.push(CollectWork::Expr(origin, key));
                 }
-                expr_stack.push(&item.value);
+                self.work.push(CollectWork::Expr(origin, &item.value));
             }
-        }
-        Expr::Set(set_expr) => expr_stack.extend(set_expr.elts.iter()),
-        Expr::List(list) => expr_stack.extend(list.elts.iter()),
-        Expr::Tuple(tup) => expr_stack.extend(tup.elts.iter()),
-        Expr::ListComp(comp) => {
-            expr_stack.push(&comp.elt);
-            push_comp_exprs(&comp.generators, expr_stack);
-        }
-        Expr::SetComp(comp) => {
-            expr_stack.push(&comp.elt);
-            push_comp_exprs(&comp.generators, expr_stack);
-        }
-        Expr::Generator(comp) => {
-            expr_stack.push(&comp.elt);
-            push_comp_exprs(&comp.generators, expr_stack);
-        }
-        Expr::DictComp(comp) => {
-            if let Some(key) = &comp.key {
-                expr_stack.push(key);
+        } else if let Expr::Set(set_expr) = expr {
+            self.work.extend(
+                set_expr
+                    .elts
+                    .iter()
+                    .map(|elt| CollectWork::Expr(origin, elt)),
+            );
+        } else if let Expr::List(list) = expr {
+            self.work
+                .extend(list.elts.iter().map(|elt| CollectWork::Expr(origin, elt)));
+        } else if let Expr::Tuple(tup) = expr {
+            self.work
+                .extend(tup.elts.iter().map(|elt| CollectWork::Expr(origin, elt)));
+        } else if let Expr::ListComp(_)
+        | Expr::SetComp(_)
+        | Expr::Generator(_)
+        | Expr::DictComp(_) = expr
+        {
+            let (key, value, generators): (
+                Option<&Expr>,
+                &Expr,
+                &[ruff_python_ast::Comprehension],
+            ) = if let Expr::ListComp(comp) = expr {
+                (None, comp.elt.as_ref(), &comp.generators)
+            } else if let Expr::SetComp(comp) = expr {
+                (None, comp.elt.as_ref(), &comp.generators)
+            } else if let Expr::Generator(comp) = expr {
+                (None, comp.elt.as_ref(), &comp.generators)
+            } else if let Expr::DictComp(comp) = expr {
+                (comp.key.as_deref(), comp.value.as_ref(), &comp.generators)
+            } else {
+                return;
+            };
+            if let Some(key_expr) = key {
+                self.work.push(CollectWork::Expr(origin, key_expr));
             }
-            expr_stack.push(&comp.value);
-            push_comp_exprs(&comp.generators, expr_stack);
-        }
-        Expr::Compare(cmp) => expr_stack.extend(cmp.operands.iter()),
-        Expr::Call(call) => {
-            expr_stack.push(&call.func);
-            expr_stack.extend(call.arguments.args.iter());
-            expr_stack.extend(call.arguments.keywords.iter().map(|kw| &kw.value));
-        }
-        Expr::Slice(sl) => {
+            self.work.push(CollectWork::Expr(origin, value));
+            for clause in generators {
+                self.work.push(CollectWork::Expr(origin, &clause.iter));
+                self.work.extend(
+                    clause
+                        .ifs
+                        .iter()
+                        .map(|cond| CollectWork::Expr(origin, cond)),
+                );
+            }
+        } else if let Expr::Compare(cmp) = expr {
+            self.work
+                .extend(cmp.operands.iter().map(|op| CollectWork::Expr(origin, op)));
+        } else if let Expr::Call(call) = expr {
+            self.work.push(CollectWork::Expr(origin, &call.func));
+            self.work.extend(
+                call.arguments
+                    .args
+                    .iter()
+                    .map(|arg| CollectWork::Expr(origin, arg)),
+            );
+            self.work.extend(
+                call.arguments
+                    .keywords
+                    .iter()
+                    .map(|kw| CollectWork::Expr(origin, &kw.value)),
+            );
+        } else if let Expr::Slice(sl) = expr {
             if let Some(lo) = &sl.lower {
-                expr_stack.push(lo);
+                self.work.push(CollectWork::Expr(origin, lo));
             }
             if let Some(hi) = &sl.upper {
-                expr_stack.push(hi);
+                self.work.push(CollectWork::Expr(origin, hi));
             }
             if let Some(step) = &sl.step {
-                expr_stack.push(step);
+                self.work.push(CollectWork::Expr(origin, step));
             }
+        } else {
+            // Non-compound expressions are handled directly in `step_expr`.
         }
-        Expr::Named(_)
-        | Expr::BoolOp(_)
-        | Expr::BinOp(_)
-        | Expr::UnaryOp(_)
-        | Expr::Lambda(_)
-        | Expr::If(_)
-        | Expr::Await(_)
-        | Expr::Yield(_)
-        | Expr::YieldFrom(_)
-        | Expr::Attribute(_)
-        | Expr::Subscript(_)
-        | Expr::Starred(_)
-        | Expr::FString(_)
-        | Expr::TString(_)
-        | Expr::StringLiteral(_)
-        | Expr::BytesLiteral(_)
-        | Expr::NumberLiteral(_)
-        | Expr::BooleanLiteral(_)
-        | Expr::NoneLiteral(_)
-        | Expr::EllipsisLiteral(_)
-        | Expr::Name(_)
-        | Expr::IpyEscapeCommand(_) => {}
     }
-}
 
-/// Iteratively collect `BindingInit` records for walrus expressions inside `root`.
-pub(super) fn collect_expr_inits<'a>(
-    origin: AnnotationOrigin,
-    root: &'a Expr,
-    semantic: &PySemantic,
-    expr_stack: &mut Vec<&'a Expr>,
-    out: &mut BindingInitTable,
-) {
-    expr_stack.push(root);
-    while let Some(expr) = expr_stack.pop() {
+    /// Process one popped statement work item.
+    fn step_stmt(&mut self, stmt: &'a Stmt) {
+        match stmt {
+            Stmt::Assign(asg) => {
+                self.queue_assign_targets(asg);
+                self.work
+                    .push(CollectWork::Expr(AnnotationOrigin::Main, &asg.value));
+            }
+            Stmt::AnnAssign(ann) => {
+                if let Some(value) = &ann.value {
+                    self.queue_single_target(AnnotationOrigin::Main, &ann.target, value);
+                    self.work
+                        .push(CollectWork::Expr(AnnotationOrigin::Main, value));
+                }
+            }
+            Stmt::FunctionDef(def) => self.queue_function_def(def),
+            Stmt::ClassDef(cls) => self.queue_class_def(cls),
+            Stmt::If(_)
+            | Stmt::For(_)
+            | Stmt::While(_)
+            | Stmt::With(_)
+            | Stmt::Try(_)
+            | Stmt::Match(_) => self.queue_control_stmt(stmt),
+            Stmt::Expr(expr_stmt) => {
+                self.work
+                    .push(CollectWork::Expr(AnnotationOrigin::Main, &expr_stmt.value));
+            }
+            Stmt::Return(ret) => {
+                if let Some(val) = &ret.value {
+                    self.work
+                        .push(CollectWork::Expr(AnnotationOrigin::Main, val));
+                }
+            }
+            Stmt::AugAssign(aug) => {
+                self.work
+                    .push(CollectWork::Expr(AnnotationOrigin::Main, &aug.value));
+            }
+            Stmt::Assert(stmt_assert) => {
+                self.work
+                    .push(CollectWork::Expr(AnnotationOrigin::Main, &stmt_assert.test));
+                if let Some(msg) = &stmt_assert.msg {
+                    self.work
+                        .push(CollectWork::Expr(AnnotationOrigin::Main, msg));
+                }
+            }
+            Stmt::Raise(raise) => {
+                if let Some(exc) = &raise.exc {
+                    self.work
+                        .push(CollectWork::Expr(AnnotationOrigin::Main, exc));
+                }
+                if let Some(cause) = &raise.cause {
+                    self.work
+                        .push(CollectWork::Expr(AnnotationOrigin::Main, cause));
+                }
+            }
+            Stmt::Import(_)
+            | Stmt::ImportFrom(_)
+            | Stmt::TypeAlias(_)
+            | Stmt::Delete(_)
+            | Stmt::Global(_)
+            | Stmt::Nonlocal(_)
+            | Stmt::Pass(_)
+            | Stmt::Break(_)
+            | Stmt::Continue(_)
+            | Stmt::IpyEscapeCommand(_) => {}
+        }
+    }
+
+    /// Process one popped expression work item.
+    fn step_expr(&mut self, origin: AnnotationOrigin, expr: &'a Expr) {
         match expr {
             Expr::Named(named) => {
-                record_target_init(origin, &named.target, &named.value, semantic, out);
-                expr_stack.push(&named.value);
+                self.queue_single_target(origin, &named.target, &named.value);
+                self.work.push(CollectWork::Expr(origin, &named.value));
             }
-            Expr::BoolOp(op) => expr_stack.extend(op.values.iter()),
+            Expr::BoolOp(op) => {
+                self.work
+                    .extend(op.values.iter().map(|val| CollectWork::Expr(origin, val)));
+            }
             Expr::BinOp(op) => {
-                expr_stack.push(&op.left);
-                expr_stack.push(&op.right);
+                self.work.push(CollectWork::Expr(origin, &op.left));
+                self.work.push(CollectWork::Expr(origin, &op.right));
             }
-            Expr::UnaryOp(op) => expr_stack.push(&op.operand),
+            Expr::UnaryOp(op) => self.work.push(CollectWork::Expr(origin, &op.operand)),
             Expr::Lambda(lam) => {
                 if let Some(params) = &lam.parameters {
-                    expr_stack.extend(
+                    self.work.extend(
                         params
                             .posonlyargs
                             .iter()
                             .chain(&params.args)
                             .chain(&params.kwonlyargs)
-                            .filter_map(|param| param.default.as_deref()),
+                            .filter_map(|param| param.default.as_deref())
+                            .map(|def| CollectWork::Expr(origin, def)),
                     );
                 }
-                expr_stack.push(&lam.body);
+                self.work.push(CollectWork::Expr(origin, &lam.body));
             }
             Expr::If(cond) => {
-                expr_stack.push(&cond.test);
-                expr_stack.push(&cond.body);
-                expr_stack.push(&cond.orelse);
+                self.work.push(CollectWork::Expr(origin, &cond.test));
+                self.work.push(CollectWork::Expr(origin, &cond.body));
+                self.work.push(CollectWork::Expr(origin, &cond.orelse));
             }
-            Expr::Await(aw) => expr_stack.push(&aw.value),
-            Expr::Yield(y) => {
-                if let Some(val) = &y.value {
-                    expr_stack.push(val);
+            Expr::Await(aw) => self.work.push(CollectWork::Expr(origin, &aw.value)),
+            Expr::Yield(yield_expr) => {
+                if let Some(val) = &yield_expr.value {
+                    self.work.push(CollectWork::Expr(origin, val));
                 }
             }
-            Expr::YieldFrom(yf) => expr_stack.push(&yf.value),
-            Expr::Attribute(attr) => expr_stack.push(&attr.value),
-            Expr::Subscript(sub) => {
-                expr_stack.push(&sub.value);
-                expr_stack.push(&sub.slice);
+            Expr::YieldFrom(yf) => self.work.push(CollectWork::Expr(origin, &yf.value)),
+            Expr::Attribute(attr) => {
+                self.work.push(CollectWork::Expr(origin, &attr.value));
             }
-            Expr::Starred(st) => expr_stack.push(&st.value),
+            Expr::Subscript(sub) => {
+                self.work.push(CollectWork::Expr(origin, &sub.value));
+                self.work.push(CollectWork::Expr(origin, &sub.slice));
+            }
+            Expr::Starred(st) => self.work.push(CollectWork::Expr(origin, &st.value)),
             Expr::Dict(_)
             | Expr::Set(_)
             | Expr::List(_)
@@ -278,7 +460,7 @@ pub(super) fn collect_expr_inits<'a>(
             | Expr::DictComp(_)
             | Expr::Compare(_)
             | Expr::Call(_)
-            | Expr::Slice(_) => push_compound_init_exprs(expr, expr_stack),
+            | Expr::Slice(_) => self.queue_compound_expr(origin, expr),
             Expr::FString(_)
             | Expr::TString(_)
             | Expr::StringLiteral(_)
@@ -291,183 +473,223 @@ pub(super) fn collect_expr_inits<'a>(
             | Expr::IpyEscapeCommand(_) => {}
         }
     }
-}
 
-/// Queue control-flow statement bodies and expressions for lazy `BindingInit` collection.
-fn collect_control_stmt_inits<'a>(
-    stmt: &'a Stmt,
-    semantic: &PySemantic,
-    stmt_stack: &mut Vec<&'a Stmt>,
-    expr_stack: &mut Vec<&'a Expr>,
-    out: &mut BindingInitTable,
-) {
-    let origin = AnnotationOrigin::Main;
-    match stmt {
-        Stmt::If(stmt_if) => {
-            collect_expr_inits(origin, &stmt_if.test, semantic, expr_stack, out);
-            for clause in stmt_if.elif_else_clauses.iter().rev() {
-                stmt_stack.extend(clause.body.iter().rev());
-                if let Some(test) = &clause.test {
-                    collect_expr_inits(origin, test, semantic, expr_stack, out);
+    /// Classify one queued RHS slot, either storing immediately or entering `PeelState::Active` for attribute chains.
+    fn start_slot(
+        &mut self,
+        slot: usize,
+        origin: AnnotationOrigin,
+        rhs: &'a Expr,
+    ) -> PeelState<'a> {
+        if let Expr::Name(name) = rhs {
+            let span = semantic_types::scoped_span(origin, name.range());
+            let head_name: CompactString = name.id.as_str().into();
+            let id = self.out.push_init(BindingInit::Alias {
+                rhs: span,
+                chain: InitChain::Chain(QualChain {
+                    head: span,
+                    head_name: CompactString::from(name.id.as_str()),
+                    attrs: Box::new([]),
+                }),
+                direct_name: DirectName::Ident(head_name),
+            });
+            if let Some(entry) = self.slot_inits.get_mut(slot) {
+                *entry = SlotInit::Stored(id);
+            }
+            PeelState::Idle
+        } else if let Expr::Attribute(attr) = rhs {
+            self.attr_scratch.clear();
+            if self.attr_scratch.capacity() > SEMANTIC_AUX_SOFT_CAP {
+                self.attr_scratch.shrink_to(SEMANTIC_AUX_SOFT_CAP);
+            }
+            self.attr_scratch.push(attr.attr.as_str().into());
+            PeelState::Active {
+                slot,
+                origin,
+                span: semantic_types::scoped_span(origin, attr.range()),
+                kind: InitKind::Alias,
+                cur: attr.value.as_ref(),
+            }
+        } else if let Expr::Call(call) = rhs {
+            if let Expr::Name(name) = call.func.as_ref() {
+                let span = semantic_types::scoped_span(origin, name.range());
+                let head_name: CompactString = name.id.as_str().into();
+                let id = self.out.push_init(BindingInit::Call {
+                    func: span,
+                    chain: InitChain::Chain(QualChain {
+                        head: span,
+                        head_name: CompactString::from(name.id.as_str()),
+                        attrs: Box::new([]),
+                    }),
+                    direct_name: DirectName::Ident(head_name),
+                });
+                if let Some(entry) = self.slot_inits.get_mut(slot) {
+                    *entry = SlotInit::Stored(id);
+                }
+                PeelState::Idle
+            } else if let Expr::Attribute(attr) = call.func.as_ref() {
+                self.attr_scratch.clear();
+                if self.attr_scratch.capacity() > SEMANTIC_AUX_SOFT_CAP {
+                    self.attr_scratch.shrink_to(SEMANTIC_AUX_SOFT_CAP);
+                }
+                self.attr_scratch.push(attr.attr.as_str().into());
+                PeelState::Active {
+                    slot,
+                    origin,
+                    span: semantic_types::scoped_span(origin, attr.range()),
+                    kind: InitKind::Call,
+                    cur: attr.value.as_ref(),
+                }
+            } else {
+                PeelState::Idle
+            }
+        } else if let Expr::StringLiteral(lit) = rhs {
+            let id = self
+                .out
+                .push_init(BindingInit::StringLiteral(semantic_types::span_of(
+                    lit.range(),
+                )));
+            if let Some(entry) = self.slot_inits.get_mut(slot) {
+                *entry = SlotInit::Stored(id);
+            }
+            PeelState::Idle
+        } else {
+            PeelState::Idle
+        }
+    }
+
+    /// Finalize one peeled `Expr::Attribute` chain at its root expression and store the resulting `BindingInit`.
+    fn finish_peel(
+        &mut self,
+        slot: usize,
+        origin: AnnotationOrigin,
+        span: ScopedSpan,
+        kind: InitKind,
+        root: &Expr,
+    ) {
+        let chain = if let Expr::Name(name) = root {
+            self.attr_scratch.reverse();
+            let attrs: Box<[CompactString]> = self.attr_scratch.drain(..).collect();
+            InitChain::Chain(QualChain {
+                head: semantic_types::scoped_span(origin, name.range()),
+                head_name: name.id.as_str().into(),
+                attrs,
+            })
+        } else {
+            self.attr_scratch.clear();
+            if self.attr_scratch.capacity() > SEMANTIC_AUX_SOFT_CAP {
+                self.attr_scratch.shrink_to(SEMANTIC_AUX_SOFT_CAP);
+            }
+            InitChain::None
+        };
+        let init = match kind {
+            InitKind::Alias => BindingInit::Alias {
+                rhs: span,
+                chain,
+                direct_name: DirectName::None,
+            },
+            InitKind::Call => BindingInit::Call {
+                func: span,
+                chain,
+                direct_name: DirectName::None,
+            },
+        };
+        let id = self.out.push_init(init);
+        if let Some(entry) = self.slot_inits.get_mut(slot) {
+            *entry = SlotInit::Stored(id);
+        }
+    }
+
+    /// Classify all queued RHS expressions in one flat state-machine loop and wire `by_binding`.
+    fn materialize_inits(mut self) -> BindingInitTable {
+        self.slot_inits
+            .resize(self.rhs_list.len(), SlotInit::Absent);
+        let mut next_slot = 0_usize;
+        let mut state = PeelState::Idle;
+        loop {
+            match state {
+                PeelState::Idle => {
+                    let Some(&(origin, rhs)) = self.rhs_list.get(next_slot) else {
+                        break;
+                    };
+                    let slot = next_slot;
+                    next_slot += 1;
+                    state = self.start_slot(slot, origin, rhs);
+                }
+                PeelState::Active {
+                    slot,
+                    origin,
+                    span,
+                    kind,
+                    cur,
+                } => {
+                    if let Expr::Attribute(attr) = cur {
+                        self.attr_scratch.push(attr.attr.as_str().into());
+                        state = PeelState::Active {
+                            slot,
+                            origin,
+                            span,
+                            kind,
+                            cur: attr.value.as_ref(),
+                        };
+                    } else {
+                        self.finish_peel(slot, origin, span, kind, cur);
+                        state = PeelState::Idle;
+                    }
                 }
             }
-            stmt_stack.extend(stmt_if.body.iter().rev());
         }
-        Stmt::For(stmt_for) => {
-            collect_expr_inits(origin, &stmt_for.iter, semantic, expr_stack, out);
-            stmt_stack.extend(stmt_for.orelse.iter().rev());
-            stmt_stack.extend(stmt_for.body.iter().rev());
-        }
-        Stmt::While(stmt_while) => {
-            collect_expr_inits(origin, &stmt_while.test, semantic, expr_stack, out);
-            stmt_stack.extend(stmt_while.orelse.iter().rev());
-            stmt_stack.extend(stmt_while.body.iter().rev());
-        }
-        Stmt::With(stmt_with) => {
-            for item in &stmt_with.items {
-                collect_expr_inits(origin, &item.context_expr, semantic, expr_stack, out);
-            }
-            stmt_stack.extend(stmt_with.body.iter().rev());
-        }
-        Stmt::Try(stmt_try) => {
-            stmt_stack.extend(stmt_try.finalbody.iter().rev());
-            stmt_stack.extend(stmt_try.orelse.iter().rev());
-            for handler in stmt_try.handlers.iter().rev() {
-                let ExceptHandler::ExceptHandler(except_handler) = handler;
-                stmt_stack.extend(except_handler.body.iter().rev());
-            }
-            stmt_stack.extend(stmt_try.body.iter().rev());
-        }
-        Stmt::Match(stmt_match) => {
-            collect_expr_inits(origin, &stmt_match.subject, semantic, expr_stack, out);
-            for case in stmt_match.cases.iter().rev() {
-                stmt_stack.extend(case.body.iter().rev());
-                if let Some(guard) = &case.guard {
-                    collect_expr_inits(origin, guard, semantic, expr_stack, out);
-                }
+        for (bid, slot) in self.binding_links {
+            if let Some(&SlotInit::Stored(init_id)) = self.slot_inits.get(slot) {
+                self.out.by_binding.extend([(bid, init_id)]);
             }
         }
-        Stmt::FunctionDef(_)
-        | Stmt::ClassDef(_)
-        | Stmt::Assign(_)
-        | Stmt::AnnAssign(_)
-        | Stmt::AugAssign(_)
-        | Stmt::Return(_)
-        | Stmt::Expr(_)
-        | Stmt::Assert(_)
-        | Stmt::Raise(_)
-        | Stmt::Import(_)
-        | Stmt::ImportFrom(_)
-        | Stmt::TypeAlias(_)
-        | Stmt::Delete(_)
-        | Stmt::Global(_)
-        | Stmt::Nonlocal(_)
-        | Stmt::Pass(_)
-        | Stmt::Break(_)
-        | Stmt::Continue(_)
-        | Stmt::IpyEscapeCommand(_) => {}
+        self.out
     }
 }
 
-/// Collect `BindingInit` records from one non-control statement and queue nested bodies.
-fn collect_one_stmt_init<'a>(
-    stmt: &'a Stmt,
+/// Iteratively collect all assignment and walrus `BindingInit` records across the module and stringized annotations.
+pub(super) fn collect_all_inits(
+    module: &Mod,
+    annotations: &StringAnnotations,
     semantic: &PySemantic,
-    stmt_stack: &mut Vec<&'a Stmt>,
-    expr_stack: &mut Vec<&'a Expr>,
-    out: &mut BindingInitTable,
-) {
-    let origin = AnnotationOrigin::Main;
-    match stmt {
-        Stmt::Assign(asg) => {
-            record_assign_targets(origin, &asg.targets, &asg.value, semantic, out);
-            collect_expr_inits(origin, &asg.value, semantic, expr_stack, out);
-        }
-        Stmt::AnnAssign(ann) => {
-            if let Some(value) = &ann.value {
-                record_target_init(origin, &ann.target, value, semantic, out);
-                collect_expr_inits(origin, value, semantic, expr_stack, out);
-            }
-        }
-        Stmt::FunctionDef(def) => {
-            for dec in &def.decorator_list {
-                collect_expr_inits(origin, &dec.expression, semantic, expr_stack, out);
-            }
-            for param in def
-                .parameters
-                .posonlyargs
-                .iter()
-                .chain(&def.parameters.args)
-                .chain(&def.parameters.kwonlyargs)
-            {
-                if let Some(default) = &param.default {
-                    collect_expr_inits(origin, default, semantic, expr_stack, out);
-                }
-            }
-            stmt_stack.extend(def.body.iter().rev());
-        }
-        Stmt::ClassDef(cls) => {
-            for dec in &cls.decorator_list {
-                collect_expr_inits(origin, &dec.expression, semantic, expr_stack, out);
-            }
-            stmt_stack.extend(cls.body.iter().rev());
-        }
-        Stmt::If(_)
-        | Stmt::For(_)
-        | Stmt::While(_)
-        | Stmt::With(_)
-        | Stmt::Try(_)
-        | Stmt::Match(_) => {
-            collect_control_stmt_inits(stmt, semantic, stmt_stack, expr_stack, out);
-        }
-        Stmt::Expr(expr_stmt) => {
-            collect_expr_inits(origin, &expr_stmt.value, semantic, expr_stack, out);
-        }
-        Stmt::Return(ret) => {
-            if let Some(val) = &ret.value {
-                collect_expr_inits(origin, val, semantic, expr_stack, out);
-            }
-        }
-        Stmt::AugAssign(aug) => {
-            collect_expr_inits(origin, &aug.value, semantic, expr_stack, out);
-        }
-        Stmt::Assert(stmt_assert) => {
-            collect_expr_inits(origin, &stmt_assert.test, semantic, expr_stack, out);
-            if let Some(msg) = &stmt_assert.msg {
-                collect_expr_inits(origin, msg, semantic, expr_stack, out);
-            }
-        }
-        Stmt::Raise(raise) => {
-            if let Some(exc) = &raise.exc {
-                collect_expr_inits(origin, exc, semantic, expr_stack, out);
-            }
-            if let Some(cause) = &raise.cause {
-                collect_expr_inits(origin, cause, semantic, expr_stack, out);
-            }
-        }
-        Stmt::Import(_)
-        | Stmt::ImportFrom(_)
-        | Stmt::TypeAlias(_)
-        | Stmt::Delete(_)
-        | Stmt::Global(_)
-        | Stmt::Nonlocal(_)
-        | Stmt::Pass(_)
-        | Stmt::Break(_)
-        | Stmt::Continue(_)
-        | Stmt::IpyEscapeCommand(_) => {}
+) -> BindingInitTable {
+    let initial_work = match module {
+        Mod::Module(mod_body) => mod_body.body.len() + annotations.entries.len(),
+        Mod::Expression(_) => 1 + annotations.entries.len(),
+    };
+    let mut collector = InitCollector {
+        semantic,
+        work: Vec::with_capacity(initial_work),
+        rhs_list: Vec::with_capacity(16),
+        binding_links: Vec::with_capacity(16),
+        attr_scratch: Vec::with_capacity(8),
+        slot_inits: Vec::new(),
+        out: BindingInitTable::new(),
+    };
+    for (idx, entry) in annotations.entries.iter().enumerate().rev() {
+        collector.work.push(CollectWork::Expr(
+            AnnotationOrigin::SubAst(AnnotationIdx(idx)),
+            entry.parsed.expr(),
+        ));
     }
-}
-
-/// Iteratively walk statements collecting assignment & walrus `BindingInit` records.
-pub(super) fn collect_stmt_inits(
-    stmts: &[Stmt],
-    semantic: &PySemantic,
-    out: &mut BindingInitTable,
-) {
-    let mut stmt_stack: Vec<&Stmt> = Vec::with_capacity(stmts.len());
-    let mut expr_stack: Vec<&Expr> = Vec::new();
-    stmt_stack.extend(stmts.iter().rev());
-    while let Some(stmt) = stmt_stack.pop() {
-        collect_one_stmt_init(stmt, semantic, &mut stmt_stack, &mut expr_stack, out);
+    match module {
+        Mod::Module(mod_body) => {
+            collector
+                .work
+                .extend(mod_body.body.iter().rev().map(CollectWork::Stmt));
+        }
+        Mod::Expression(expr_mod) => {
+            collector
+                .work
+                .push(CollectWork::Expr(AnnotationOrigin::Main, &expr_mod.body));
+        }
     }
+    while let Some(item) = collector.work.pop() {
+        match item {
+            CollectWork::Stmt(stmt) => collector.step_stmt(stmt),
+            CollectWork::Expr(origin, expr) => collector.step_expr(origin, expr),
+        }
+    }
+    collector.materialize_inits()
 }

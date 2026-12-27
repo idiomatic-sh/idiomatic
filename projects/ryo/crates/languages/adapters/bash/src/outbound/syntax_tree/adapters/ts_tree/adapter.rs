@@ -5,8 +5,8 @@ mod scope_bindings;
 use super::passes::{bindings, facts, tokens};
 use super::schemas;
 use super::types::{
-    BashBindings, BashNode, FactMiss, GrammarTables, RootNodeId, SourceText, TsParseView,
-    TsTreeInput, TsTreeStorage,
+    AstChildCursor, BashBindings, BashNode, CommentScratch, FactMiss, GrammarTables, RootNodeId,
+    SourceText, TsParseView, TsTreeInput, TsTreeStorage,
 };
 use crate::domain::labels::types::Field;
 use crate::domain::node::interface::NodeServicePort;
@@ -42,7 +42,7 @@ use ryo_language::{
 };
 use std::borrow::Cow;
 use std::sync::Arc;
-use tree_sitter::{Language, Tree, TreeCursor};
+use tree_sitter::{Language, Tree};
 
 /// Exclusive measurement points owned by `ts_tree`.
 enum TreePoint {
@@ -73,17 +73,15 @@ impl From<TreePoint> for PointName {
     }
 }
 
-/// Local read-only syntax-tree view factory bound to one Bash session.
-trait SyntaxTreeViewServicePort<'a> {
+/// Local read-only syntax-tree view factory bound to one Bash adapter.
+trait SyntaxTreeViewServicePort {
     /// Borrowed read-only syntax-tree view for one parsed Bash file.
     type View<'ast>: SyntaxTreeServicePort
     where
-        'a: 'ast;
+        Self: 'ast;
 
     /// Construct a borrowed read-only syntax-tree view over one parsed Bash tree.
-    fn view<'ast>(&self, parsed: TsParseView<'ast>) -> Self::View<'ast>
-    where
-        'a: 'ast;
+    fn view<'ast>(&'ast self, parsed: TsParseView<'ast>) -> Self::View<'ast>;
 }
 
 /// Zero-shadow-tree Bash syntax-tree adapter backed by `tree-sitter-bash`.
@@ -152,9 +150,8 @@ where
         Self: 'a;
 
     fn storage(&self) -> Self::Storage {
-        self.instruments.measure(TreePoint::Storage.into(), || {
-            schemas::new_storage(&self.language)
-        })
+        self.instruments
+            .measure(TreePoint::Storage.into(), schemas::new_storage)
     }
 
     fn capabilities(&self) -> ProviderCapabilities {
@@ -180,7 +177,7 @@ pub(super) struct TsTreeSessionService<'a, I, G, F, S, C> {
     storage: &'a mut TsTreeStorage,
 }
 
-impl<'a, I, G, F, S, C> SyntaxTreeViewServicePort<'a> for TsTreeSessionService<'a, I, G, F, S, C>
+impl<I, G, F, S> SyntaxTreeViewServicePort for SyntaxTreeTsTreeAdapter<I, G, F, S>
 where
     I: Instruments,
     G: NodeServicePort + Send + Sync + 'static,
@@ -190,21 +187,19 @@ where
     type View<'ast>
         = TsTreeReader<'ast, I, G, F, S>
     where
-        'a: 'ast;
+        Self: 'ast;
 
     #[inline]
-    fn view<'ast>(&self, parsed: TsParseView<'ast>) -> Self::View<'ast>
-    where
-        'a: 'ast,
-    {
+    fn view<'ast>(&'ast self, parsed: TsParseView<'ast>) -> Self::View<'ast> {
         Self::View::from(TsTreeInput {
             tree: parsed.tree,
             source: parsed.source,
             source_len: parsed.source_len,
-            tables: self.adapter.tables.as_ref(),
-            nodes: &self.adapter.nodes,
-            instruments: &self.adapter.instruments,
-            scope_factory: &self.adapter.scope_factory,
+            tables: self.tables.as_ref(),
+            nodes: &self.nodes,
+            instruments: &self.instruments,
+            scope_factory: &self.scope_factory,
+            comments: parsed.comments,
             scope_marker: PhantomData,
         })
     }
@@ -254,11 +249,13 @@ where
     /// Shared lexical scope service factory closure.
     scope_factory: &'ast F,
     /// Lazily initialized reusable per-file `TreeCursor` avoiding per-call C-heap allocations.
-    cursor: OnceCell<RefCell<TreeCursor<'ast>>>,
+    cursor: OnceCell<RefCell<AstChildCursor<'ast>>>,
     /// Lazy exact bitset of lexical token kinds present in `tree`.
     token_kinds: OnceCell<KindMask>,
-    /// Lazily materialized comments in byte order.
-    comments: OnceCell<Box<[RawComment]>>,
+    /// Borrowed worker-local mutable comments buffer consumed at most once on demand.
+    comments_scratch: RefCell<CommentScratch<'ast>>,
+    /// Lazily materialized comments frozen from worker storage in byte order.
+    comments: OnceCell<&'ast [RawComment]>,
     /// Lazily built Bash scope and variable/function binding table with O(1) anchors.
     bindings: OnceCell<BashBindings<'ast, S>>,
 }
@@ -279,6 +276,7 @@ where
             scope_factory: input.scope_factory,
             cursor: OnceCell::new(),
             token_kinds: OnceCell::new(),
+            comments_scratch: RefCell::new(CommentScratch::Available(input.comments)),
             comments: OnceCell::new(),
             bindings: OnceCell::new(),
         }
@@ -291,9 +289,9 @@ where
 {
     /// Borrow the lazily initialized reusable per-file `TreeCursor`.
     #[inline]
-    fn borrow_cursor(&self) -> RefMut<'_, TreeCursor<'ast>> {
+    fn borrow_cursor(&self) -> RefMut<'_, AstChildCursor<'ast>> {
         self.cursor
-            .get_or_init(|| RefCell::new(self.tree.root_node().walk()))
+            .get_or_init(|| RefCell::new(AstChildCursor(self.tree.root_node().walk())))
             .borrow_mut()
     }
 }
@@ -331,7 +329,7 @@ where
 {
     fn run(self) -> Result<(), WalkError> {
         let root = self.tree.root();
-        let mut cursor = root.raw.walk();
+        let mut cursor = AstChildCursor(root.raw.walk());
         let mut stack = Vec::with_capacity(64_usize);
         let mut kids = Vec::with_capacity(16_usize);
         stack.push(TsWalkFrame::Enter(root));
@@ -376,7 +374,7 @@ where
                     };
                     if descend == Flag::Raised {
                         kids.clear();
-                        schemas::push_ast_children(node, self.tree.tables, &mut cursor, &mut kids);
+                        cursor.push_ast_children(node, self.tree.tables, &mut kids);
                         stack.extend(kids.iter().rev().copied().map(TsWalkFrame::Enter));
                     }
                 }
@@ -432,7 +430,7 @@ where
 
     fn children(&self, node: Self::Node, out: &mut Vec<Self::Node>) {
         let mut cursor = self.borrow_cursor();
-        schemas::push_ast_children(node, self.tables, &mut cursor, out);
+        cursor.push_ast_children(node, self.tables, out);
     }
 
     fn field_children(&self, node: Self::Node, field: FieldCode, out: &mut Vec<Self::Node>) {
@@ -444,12 +442,13 @@ where
             return;
         }
         let mut cursor = self.borrow_cursor();
-        cursor.reset(node.raw);
-        if cursor.goto_first_child() {
+        cursor.0.reset(node.raw);
+        if cursor.0.goto_first_child() {
             loop {
-                let child = cursor.node();
+                let child = cursor.0.node();
                 if schemas::is_ast(self.tables, child.kind_id()) == Flag::Raised
                     && cursor
+                        .0
                         .field_id()
                         .is_some_and(|raw_id| raw_id.get() == target_ts_id)
                 {
@@ -459,7 +458,7 @@ where
                         edges: SiblingEdges::Both,
                     });
                 }
-                if !cursor.goto_next_sibling() {
+                if !cursor.0.goto_next_sibling() {
                     break;
                 }
             }
@@ -476,12 +475,13 @@ where
         }
         let mut found = FieldChild::Absent;
         let mut cursor = self.borrow_cursor();
-        cursor.reset(node.raw);
-        if cursor.goto_first_child() {
+        cursor.0.reset(node.raw);
+        if cursor.0.goto_first_child() {
             loop {
-                let child = cursor.node();
+                let child = cursor.0.node();
                 if schemas::is_ast(self.tables, child.kind_id()) == Flag::Raised
                     && cursor
+                        .0
                         .field_id()
                         .is_some_and(|raw_id| raw_id.get() == target_ts_id)
                 {
@@ -497,7 +497,7 @@ where
                         }
                     }
                 }
-                if !cursor.goto_next_sibling() {
+                if !cursor.0.goto_next_sibling() {
                     break;
                 }
             }
@@ -620,9 +620,15 @@ where
 
     fn comments(&self) -> &[RawComment] {
         self.comments.get_or_init(|| {
-            self.instruments.measure(TreePoint::Comments.into(), || {
-                schemas::collect_comments(self.tree, self.source)
-            })
+            let mut slot = self.comments_scratch.borrow_mut();
+            match core::mem::replace(&mut *slot, CommentScratch::Taken) {
+                CommentScratch::Available(buf) => {
+                    self.instruments.measure(TreePoint::Comments.into(), || {
+                        schemas::collect_comments_into(self.tree, self.source, buf)
+                    })
+                }
+                CommentScratch::Taken => &[],
+            }
         })
     }
 
@@ -688,7 +694,7 @@ where
         file: NameText<'_>,
         source: ByteSlice<'_>,
     ) -> Result<SyntaxAcceptance, WalkError> {
-        if file.0.as_bytes().contains(&0_u8) || self.storage.ready == Flag::Lowered {
+        if file.0.as_bytes().contains(&0_u8) {
             return Err(WalkError::Library);
         }
         match self.adapter.settings.version() {
@@ -712,31 +718,42 @@ where
             Flag::Lowered
         };
         let kit = &self.adapter.instruments;
-        let parsed = kit.measure(TreePoint::Parse.into(), || {
-            self.storage.parser.parse(text.as_ref(), None)
-        });
+        let parsed = {
+            let parser = schemas::ensure_parser(self.storage, &self.adapter.language)?;
+            kit.measure(TreePoint::Parse.into(), || {
+                parser.parse(text.as_ref(), None)
+            })
+        };
         let Some(tree) = parsed else {
+            schemas::reset_storage(self.storage, bytes.len());
             return Err(WalkError::Library);
         };
-        let mut errors = Vec::new();
-        schemas::collect_syntax_errors(&tree, &mut errors);
-        for span in &errors {
+        schemas::collect_syntax_errors(&tree, &mut self.storage.diagnostics);
+        for span in &self.storage.diagnostics {
             self.consumer.syntax_diagnostic(*span);
         }
-        let accepted = if utf8_valid == Flag::Raised && errors.is_empty() {
+        let accepted = if utf8_valid == Flag::Raised && self.storage.diagnostics.is_empty() {
             SyntaxAcceptance::Accepted
         } else {
             SyntaxAcceptance::Rejected
         };
         if accepted == SyntaxAcceptance::Rejected {
+            drop(tree);
+            schemas::reset_storage(self.storage, bytes.len());
             return Ok(SyntaxAcceptance::Rejected);
         }
-        let view = self.view(TsParseView {
-            tree: &tree,
-            source: SourceText(text.as_ref()),
-            source_len,
-        });
-        C::Walk::from((&mut *self.consumer, &view)).run()?;
+        let walk_result = {
+            let view = self.adapter.view(TsParseView {
+                tree: &tree,
+                source: SourceText(text.as_ref()),
+                source_len,
+                comments: &mut self.storage.comments,
+            });
+            C::Walk::from((&mut *self.consumer, &view)).run()
+        };
+        drop(tree);
+        schemas::reset_storage(self.storage, bytes.len());
+        walk_result?;
         Ok(accepted)
     }
 }

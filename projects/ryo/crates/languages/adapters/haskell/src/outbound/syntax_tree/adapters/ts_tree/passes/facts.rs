@@ -122,9 +122,11 @@ pub(in super::super) fn node_fact(
         SyntaxProperty::NumericValue
         | SyntaxProperty::NumericFloat
         | SyntaxProperty::NumericRadix
-        | SyntaxProperty::NumericDigits
-        | SyntaxProperty::NumericOrder => {
-            Ok(numeric_fact(node, source, tables, property).unwrap_or(SyntaxValue::Absent))
+        | SyntaxProperty::NumericDigits => {
+            Ok(numeric_fact(node, source, property).unwrap_or(SyntaxValue::Absent))
+        }
+        SyntaxProperty::NumericOrder => {
+            Ok(numeric_order(node, source, tables).unwrap_or(SyntaxValue::Absent))
         }
         SyntaxProperty::ExpressionPure => {
             Ok(expression_pure(node, tables).unwrap_or(SyntaxValue::Absent))
@@ -450,35 +452,34 @@ fn numeric_order(
                     return Err(FactMiss::Inapplicable);
                 }
             }
-            "integer" => {
-                let (_, val) = parse_haskell_int(schemas::node_text(node, source))?;
-                return encode_int_order(val, sign);
-            }
-            "float" => {
-                let clean: String = schemas::node_text(node, source)
-                    .chars()
-                    .filter(|ch| *ch != '_')
-                    .collect();
-                let Ok(parsed) = clean.parse::<f64>() else {
-                    return Err(FactMiss::Inapplicable);
-                };
-                return encode_float_order(parsed, sign);
-            }
-            _ => return Err(FactMiss::Inapplicable),
+            _ => break,
         }
+    }
+    match node.kind() {
+        "integer" => {
+            let (_, val) = parse_haskell_int(schemas::node_text(node, source))?;
+            encode_int_order(val, sign)
+        }
+        "float" => {
+            let clean: String = schemas::node_text(node, source)
+                .chars()
+                .filter(|ch| *ch != '_')
+                .collect();
+            let Ok(parsed) = clean.parse::<f64>() else {
+                return Err(FactMiss::Inapplicable);
+            };
+            encode_float_order(parsed, sign)
+        }
+        _ => Err(FactMiss::Inapplicable),
     }
 }
 
-/// Numeric literal facts for Haskell `integer`, `float`, `literal`, and `negation`.
+/// Numeric literal facts for Haskell `integer`, `float`, and `literal` nodes.
 fn numeric_fact(
     node: TsNode<'_>,
     source: SourceText<'_>,
-    tables: &GrammarTables,
     property: SyntaxProperty,
 ) -> Result<SyntaxValue, FactMiss> {
-    if property == SyntaxProperty::NumericOrder {
-        return numeric_order(node, source, tables);
-    }
     let inner = unwrap_literal(node);
     let kind = inner.kind();
     if !matches!(kind, "integer" | "float") {

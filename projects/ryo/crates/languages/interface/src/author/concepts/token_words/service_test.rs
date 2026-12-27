@@ -108,7 +108,14 @@ fn check(worker: &impl TokenWordsServicePort) {
         TokenWordSpelling::Text(NameText::from("first")),
         TokenWordSpelling::Text(NameText::from("second")),
     ];
-    let batch = worker.collect_words(&mut symbols, source, spellings.into_iter(), &mut words);
+    let batch = worker.collect_words(
+        super::types::TokenWordSink {
+            symbols: &mut symbols,
+            words: &mut words,
+        },
+        source,
+        spellings.into_iter(),
+    );
     let expected = [
         Symbol::from(1_u32),
         Symbol::NO_SYMBOL,
@@ -129,7 +136,14 @@ fn check(worker: &impl TokenWordsServicePort) {
     );
     assert_eq!(words.0.as_ptr(), buffer);
     assert_eq!(
-        worker.collect_words(&mut symbols, source, std::iter::empty(), &mut words),
+        worker.collect_words(
+            super::types::TokenWordSink {
+                symbols: &mut symbols,
+                words: &mut words,
+            },
+            source,
+            std::iter::empty(),
+        ),
         &[]
     );
     assert_eq!(words.0.len(), 0);

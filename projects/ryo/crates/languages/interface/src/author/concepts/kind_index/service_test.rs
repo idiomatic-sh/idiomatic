@@ -262,8 +262,10 @@ fn index_kinds_groups_positions_by_kind_in_order() {
     let (mut elements, mut symbols) = (Elements::empty(), Symbols::empty());
     {
         let mut builder = author_fixture::writer(Off).table_builder(
-            &mut elements,
-            &mut symbols,
+            crate::author::concepts::element_reads::types::TableStorage {
+                elements: &mut elements,
+                symbols: &mut symbols,
+            },
             ByteSlice::from(&b"ab"[..]),
         );
         author_fixture::writer(Off).enter_node(

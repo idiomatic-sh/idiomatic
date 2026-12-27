@@ -116,9 +116,10 @@ macro_rules! fills {
 
             fn fill(
                 &mut self,
-                $file: &mut Self::File<'_>,
-                $words: &mut $crate::Dictionary,
+                context: $crate::connection::types::FillContext<'_, Self::File<'_>>,
             ) {
+                let $file = context.file;
+                let $words = context.words;
                 let instruments: &$kit = $crate::connection::concepts::fill_binding::interface::FillBindingServicePort::instruments(self.binding.0);
                 let $rows=&mut *self.output;
                 $crate::fills!(@measure instruments, $item.fill, {
@@ -205,11 +206,12 @@ macro_rules! fills {
 
         fn fill_key(
             &mut $this,
-            file: &mut Self::File<'_>,
-            words: &mut $crate::Dictionary,
+            context: $crate::connection::types::FillContext<'_, Self::File<'_>>,
             column: $crate::Column,
             key: $crate::CellWord,
         ) {
+            let file = context.file;
+            let words = context.words;
             let $worker: &Self::Instruments = $selected;
             let rows=&mut *$this.output;
             let selected = $crate::walk::interface::WalkServicePort::key_ordinal(&$this.binding.1,<Self as $crate::connection::concepts::keyed_fill_item::interface::KeyedFillItemServicePort>::KEYS, column);

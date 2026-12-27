@@ -126,8 +126,8 @@ impl Fillers for AllocatingLanguage {
             let provider=FunctionFiller { instruments: Off };
             let mut bound = ryo_language::fills!(@bind &provider,rows);
             match demand {
-                Demand::Columns(_) | Demand::Exists => ryo_language::connection::concepts::fill_dispatch::interface::FillDispatchServicePort::fill_all(&mut bound, file, words),
-                Demand::Key { .. } => ryo_language::connection::concepts::fill_dispatch::interface::FillDispatchServicePort::fill_for_key(&mut bound, file, words),
+                Demand::Columns(_) | Demand::Exists => ryo_language::connection::concepts::fill_dispatch::interface::FillDispatchServicePort::fill_all(&mut bound, ryo_language::connection::types::FillContext { file, words }),
+                Demand::Key { .. } => ryo_language::connection::concepts::fill_dispatch::interface::FillDispatchServicePort::fill_for_key(&mut bound, ryo_language::connection::types::FillContext { file, words }),
             }
         }
         fn completeness(&self,_: &Self::File<'_>) -> FileCompleteness {

@@ -1,9 +1,8 @@
 //! Regression proofs for unified Go scope semantics, import identity, and linear spec-list indexing.
 
 use super::super::super::factory as ts_go_factory;
-use super::super::super::schemas;
-use super::super::super::types::{QualifiedParts, QualifiedQuery, SourceText};
-use super::super::qualified;
+use super::super::super::types::{GoNode, QualifiedParts, QualifiedQuery, SourceText};
+use super::super::{parser, qualified};
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::types::{self as syntax_types, Kind};
 use crate::fixtures::contract::QuietKit;
@@ -18,8 +17,7 @@ use ryo_language::walk::concepts::syntax_tree_provider::interface::SyntaxTreeSes
 use ryo_language::walk::concepts::tree_consumer::interface::{
     TreeConsumerServicePort, TreeWalkServicePort,
 };
-use ryo_language::{ByteSpan, KindBits, NameText, SyntaxAcceptance, SyntaxProperty};
-use tree_sitter::Parser;
+use ryo_language::{ByteSpan, KindBits, NameText, Offset, SyntaxAcceptance, SyntaxProperty};
 
 /// Observed Go AST node facts captured for assertions in scope regression tests.
 #[derive(Debug)]
@@ -409,35 +407,40 @@ fn measure_grouped_var_scans(count: usize) -> (usize, usize, usize) {
     }
     src.push_str("    )\n    _ = pkg\n}\n");
 
-    let tables = schemas::build_tables();
-    let mut parser = Parser::new();
-    parser
-        .set_language(&schemas::go_language())
-        .expect("go grammar");
-    let tree = parser.parse(&src, None).expect("parse grouped var");
-    let root = tree.root_node();
-    assert!(!root.has_error());
+    let mut storage = crate::outbound::syntax_tree::adapters::ts_go::types::TsGoStorage {
+        nodes: Vec::new(),
+        tokens: Vec::new(),
+        draft: Vec::new(),
+        bindings:
+            crate::outbound::syntax_tree::adapters::ts_go::passes::bindings_scope::new_bindings_buf(
+            ),
+        comments: Vec::new(),
+    };
+    let mask = parser::parse_into_flat(SourceText(&src), Offset::from(0_u32), &mut storage)
+        .expect("parse grouped var");
+    assert_eq!(
+        mask[syntax_types::kind_bits(Kind::Token(crate::domain::tokens::types::Token::Var))],
+        ryo_language::Flag::Raised
+    );
 
-    let state = qualified::collect_file_imports(root, SourceText(&src), &tables);
-    let mut cursor = root.walk();
-    let mut stack = vec![root];
+    let nodes = &storage.nodes;
+    let state = qualified::collect_file_imports(nodes, SourceText(&src));
     let mut resolved_count = 0_usize;
     let mut shadowed_count = 0_usize;
-    while let Some(node) = stack.pop() {
+    for idx in 0_usize..nodes.len() {
+        let node = GoNode(u32::try_from(idx).expect("idx fits u32"));
         if let QualifiedParts::Parts { pkg, member } =
-            qualified::extract_parts(node, SourceText(&src), &tables)
+            qualified::extract_parts(nodes, node, SourceText(&src))
         {
             match qualified::with_qualified_bytes(
                 &state,
                 QualifiedQuery {
-                    root,
+                    nodes,
                     node,
                     pkg,
                     member,
                     source: SourceText(&src),
-                    tables: &tables,
                 },
-                &mut cursor,
                 |bytes| bytes == b"example.com/pkg.F",
             ) {
                 FactBytesMatch::Found(matched) => {
@@ -448,12 +451,6 @@ fn measure_grouped_var_scans(count: usize) -> (usize, usize, usize) {
                     shadowed_count += 1_usize;
                 }
             }
-        }
-        let mut child_cursor = node.walk();
-        let before = stack.len();
-        stack.extend(node.named_children(&mut child_cursor));
-        if let Some(added) = stack.get_mut(before..) {
-            added.reverse();
         }
     }
     (state.scanned_items.get(), resolved_count, shadowed_count)

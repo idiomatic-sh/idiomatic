@@ -1,6 +1,16 @@
 //! Token spellings supplied by the syntax reader.
+use crate::author::concepts::symbol_table::types::Symbols;
 use ryo_relations::terms::types::Symbol;
 use ryo_table::table::types::{ByteSpan, NameText};
+
+/// Co-mutated symbol table and reusable output buffer populated by `collect_words`.
+#[derive(Debug)]
+pub struct TokenWordSink<'a, 'out> {
+    /// Per-file symbol table interning token spellings.
+    pub symbols: &'a mut Symbols,
+    /// Reusable output buffer filled in element order.
+    pub words: &'out mut TokenWordBuffer,
+}
 
 /// Reusable per-worker buffer holding interned token symbols in element order.
 #[repr(transparent)]

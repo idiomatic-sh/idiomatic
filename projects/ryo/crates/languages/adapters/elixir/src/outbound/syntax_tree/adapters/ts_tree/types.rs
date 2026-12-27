@@ -4,9 +4,10 @@ use crate::domain::labels::types::Field;
 use core::fmt::{Debug, Formatter, Result as FmtResult};
 use core::marker::PhantomData;
 use rustc_hash::FxHashMap;
+use ryo_language::walk::concepts::syntax_stream::schema::RawComment;
 use ryo_language::walk::concepts::syntax_tree::schema::SiblingEdges;
 use ryo_language::{ByteSpan, FieldCode, Flag, KindBits, Offset};
-use tree_sitter::{Language, Node as TsNode, Parser, Tree};
+use tree_sitter::{Node as TsNode, Parser, Tree};
 
 /// O(1) root node identity avoiding `TsNode::parent()` C-FFI walks during span projection.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -55,64 +56,60 @@ pub(super) struct ExGrammarTables {
 impl ExGrammarTables {
     /// Lookup `KindBits` for a `tree-sitter` `kind_id` in O(1).
     pub(super) fn kind_bits(&self, kind_id: u16) -> KindBits {
-        self.kinds
-            .get(usize::from(kind_id))
-            .copied()
-            .unwrap_or(self.unknown_kind)
+        if let Some(&bits) = self.kinds.get(usize::from(kind_id)) {
+            return bits;
+        }
+        self.unknown_kind
     }
 
     /// Whether `kind_id` represents a concrete AST `Node` production.
     pub(super) fn is_ast(&self, kind_id: u16) -> Flag {
-        self.is_ast_node
-            .get(usize::from(kind_id))
-            .copied()
-            .unwrap_or(Flag::Lowered)
+        if let Some(&flag) = self.is_ast_node.get(usize::from(kind_id)) {
+            return flag;
+        }
+        Flag::Lowered
     }
 
     /// Whether `kind_id` is a pure leaf AST production with zero child AST nodes.
     pub(super) fn is_leaf(&self, kind_id: u16) -> Flag {
-        self.is_leaf_node
-            .get(usize::from(kind_id))
-            .copied()
-            .unwrap_or(Flag::Lowered)
+        if let Some(&flag) = self.is_leaf_node.get(usize::from(kind_id)) {
+            return flag;
+        }
+        Flag::Lowered
     }
 
     /// Optional lexical `Token` kind representing a leaf AST production's own span.
     pub(super) fn leaf_token(&self, kind_id: u16) -> ExLeafToken {
-        let bits = self
-            .leaf_token_kind
-            .get(usize::from(kind_id))
-            .copied()
-            .unwrap_or(self.unknown_kind);
-        if bits == self.unknown_kind {
-            ExLeafToken::Absent
-        } else {
-            ExLeafToken::Present(bits)
+        if let Some(&bits) = self.leaf_token_kind.get(usize::from(kind_id))
+            && bits != self.unknown_kind
+        {
+            return ExLeafToken::Present(bits);
         }
+        ExLeafToken::Absent
     }
 
     /// Whether `kind_id` is lexical trivia (`comment`).
     pub(super) fn is_trivia(&self, kind_id: u16) -> Flag {
-        self.is_trivia
-            .get(usize::from(kind_id))
-            .copied()
-            .unwrap_or(Flag::Lowered)
+        if let Some(&flag) = self.is_trivia.get(usize::from(kind_id)) {
+            return flag;
+        }
+        Flag::Lowered
     }
 
     /// Lookup `FieldCode` for a `tree-sitter` `field_id` in O(1).
     pub(super) fn field_code(&self, ts_field_id: u16) -> FieldCode {
-        self.fields
-            .get(usize::from(ts_field_id))
-            .copied()
-            .unwrap_or(FieldCode::NO_FIELD)
+        if let Some(&code) = self.fields.get(usize::from(ts_field_id)) {
+            return code;
+        }
+        FieldCode::NO_FIELD
     }
 
     /// Lookup `tree-sitter` `field_id` for a `FieldCode` in O(1).
     pub(super) fn ts_field_id(&self, field: FieldCode) -> u16 {
-        self.ts_field_ids
-            .get(usize::from(field.0))
-            .copied()
-            .unwrap_or(0_u16)
+        if let Some(&id) = self.ts_field_ids.get(usize::from(field.0)) {
+            return id;
+        }
+        0_u16
     }
 
     /// Lookup `tree-sitter` `field_id` for a typed `Field` in O(1).
@@ -130,33 +127,41 @@ pub(super) enum ExLeafToken {
     Present(KindBits),
 }
 
-/// Worker-local reusable parser storage retained across Elixir files.
+/// Reusable worker-local `tree_sitter::Parser` slot.
+pub(crate) enum ParserSlot {
+    /// Parser has not been initialized yet (or was released after an oversized file).
+    Uninitialized,
+    /// Configured `tree-sitter-elixir` parser ready for reuse.
+    Ready(Parser),
+}
+
+/// Worker-local reusable parser and bounded analysis scratch retained across Elixir files.
 pub(crate) struct ExTreeStorage {
-    /// Reusable `tree-sitter` parser configured for Elixir.
-    pub(super) parser: Parser,
-    /// Whether `parser` successfully loaded `tree_sitter_elixir::LANGUAGE`.
-    pub(super) ready: Flag,
+    /// Lazily initialized `tree-sitter` parser reset on reuse and dropped above `PARSER_RETAIN_BYTES`.
+    pub(crate) parser: ParserSlot,
+    /// Reusable bounded raw comments buffer populated lazily on demand.
+    pub(crate) comments: Vec<RawComment>,
+    /// Reusable bounded syntax-error span buffer used during parse validation.
+    pub(crate) diagnostics: Vec<ByteSpan>,
 }
 
 impl Debug for ExTreeStorage {
     fn fmt(&self, f: &mut Formatter<'_>) -> FmtResult {
+        let ready = matches!(self.parser, ParserSlot::Ready(_));
         f.debug_struct("ExTreeStorage")
-            .field("ready", &self.ready)
+            .field("ready", &ready)
+            .field("comments_cap", &self.comments.capacity())
+            .field("diagnostics_cap", &self.diagnostics.capacity())
             .finish_non_exhaustive()
     }
 }
 
-impl ExTreeStorage {
-    /// Construct worker-local storage with a pre-configured Elixir `Parser`.
-    pub(super) fn with_language(language: &Language) -> Self {
-        let mut parser = Parser::new();
-        let ready = if parser.set_language(language).is_ok() {
-            Flag::Raised
-        } else {
-            Flag::Lowered
-        };
-        Self { parser, ready }
-    }
+/// Borrowed worker-local mutable comments scratch slot consumed at most once per file.
+pub(super) enum CommentScratch<'ast> {
+    /// Reusable worker buffer available to populate on first `comments()` query.
+    Available(&'ast mut Vec<RawComment>),
+    /// Buffer has been populated and frozen into `ExTreeReader::comments`.
+    Taken,
 }
 
 /// Borrowed UTF-8 source text of the parsed Elixir file.
@@ -201,6 +206,8 @@ pub(super) struct ExTreeInput<'ast, 'a, I, G, F> {
     pub(super) instruments: &'a I,
     /// Shared lexical scope service factory.
     pub(super) scope_factory: &'a F,
+    /// Borrowed worker-local comments buffer populated lazily on demand.
+    pub(super) comments: &'ast mut Vec<RawComment>,
 }
 
 /// Internal reason a node-local language fact does not apply to a given node.

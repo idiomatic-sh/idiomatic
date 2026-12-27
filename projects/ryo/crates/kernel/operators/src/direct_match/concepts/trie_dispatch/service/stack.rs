@@ -95,9 +95,9 @@ where
         }
     }
 
-    /// Clear all deferred frames while bounding retained overflow capacity.
+    /// Reset all deferred frames while bounding retained overflow capacity.
     #[inline]
-    pub(super) fn clear(&mut self) {
+    pub(super) fn reset(&mut self) {
         self.inline_len = 0;
         self.overflow.clear();
         if self.overflow.capacity() > OVERFLOW_STACK_RETAIN_CAP {

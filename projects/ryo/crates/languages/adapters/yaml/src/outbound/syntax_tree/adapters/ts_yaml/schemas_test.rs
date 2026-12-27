@@ -1,20 +1,22 @@
-//! Unit tests for `ts_yaml::schemas` grammar tables and span conversion schemas.
+//! Unit tests for `ts_yaml::schemas` flat-node mapping and span conversion schemas.
 
 use super::super::schemas::{self, OffsetOverflow, TsRangeSpanSchema};
+use super::super::types::{FlatField, FlatKind};
 use crate::cases::{self, Case, CaseName, Expect, Word};
 use ryo_language::connection::errors::WalkError;
-use ryo_language::{ByteSpan, Offset};
+use ryo_language::{ByteSpan, FieldCode, Flag, Offset};
 
 #[derive(Clone, Copy, Debug)]
 enum Given {
     SpanWithBom,
-    TablesBuilt,
+    FieldCodesMapped,
+    LeafClassification,
 }
 
 #[derive(Debug, PartialEq, Eq)]
 enum Seen {
     Span(ByteSpan),
-    HasKeyAndValueFields(bool),
+    Mapped(bool),
 }
 
 type Input = Given;
@@ -32,10 +34,16 @@ const CASES: &[Case<Input, Value, Failure>] = &[
         })),
     },
     Case {
-        name: CaseName("tables_bind_key_and_value_field_ids"),
+        name: CaseName("flat_field_codes_bind_key_and_value"),
         word: Word::Succeeds,
-        input: || Given::TablesBuilt,
-        expect: Expect::Value(Seen::HasKeyAndValueFields(true)),
+        input: || Given::FieldCodesMapped,
+        expect: Expect::Value(Seen::Mapped(true)),
+    },
+    Case {
+        name: CaseName("leaf_classification_matches_grammar"),
+        word: Word::Succeeds,
+        input: || Given::LeafClassification,
+        expect: Expect::Value(Seen::Mapped(true)),
     },
 ];
 
@@ -46,12 +54,19 @@ fn subject(input: Given) -> Seen {
             end: 7_usize,
             bom: Offset::from(3_u32),
         })),
-        Given::TablesBuilt => {
-            let tables = schemas::build_tables(&schemas::yaml_language());
-            Seen::HasKeyAndValueFields(
-                tables.key_field_id != 0_u16 && tables.value_field_id != 0_u16,
-            )
-        }
+        Given::FieldCodesMapped => Seen::Mapped(
+            schemas::flat_field_code(FlatField::None) == FieldCode::NO_FIELD
+                && schemas::flat_field_code(FlatField::Key) != FieldCode::NO_FIELD
+                && schemas::flat_field_code(FlatField::Value) != FieldCode::NO_FIELD
+                && schemas::flat_field_code(FlatField::Key)
+                    != schemas::flat_field_code(FlatField::Value),
+        ),
+        Given::LeafClassification => Seen::Mapped(
+            schemas::flat_is_leaf(FlatKind::StringScalar) == Flag::Raised
+                && schemas::flat_is_leaf(FlatKind::BlockScalar) == Flag::Raised
+                && schemas::flat_is_leaf(FlatKind::BlockMapping) == Flag::Lowered
+                && schemas::flat_is_leaf(FlatKind::DoubleQuoteScalar) == Flag::Lowered,
+        ),
     }
 }
 

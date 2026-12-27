@@ -221,7 +221,15 @@ pub(in super::super) fn node_local_fact(
         | SyntaxProperty::NumericRadix
         | SyntaxProperty::NumericDigits
         | SyntaxProperty::NumericFloat
-        | SyntaxProperty::NumericOrder => numeric_fact(record, decoded_text, property),
+        | SyntaxProperty::NumericOrder => {
+            if record.kind != Node::NumberLit {
+                return Err(FactMiss::Inapplicable);
+            }
+            let DecodedLookup::Found(digits) = decoded_slice(record.name, decoded_text) else {
+                return Err(FactMiss::Inapplicable);
+            };
+            numeric_from_raw(digits, property)
+        }
         SyntaxProperty::ExpressionKey => Ok(expression_key(node, nodes, decoded_text, source, bom)),
         SyntaxProperty::ExpressionPure => Ok(expression_pure(record)),
         SyntaxProperty::NumericSuffix
@@ -356,7 +364,11 @@ pub(in super::super) fn raw_slice(
     let high = usize::try_from(u32::from(span.end))
         .unwrap_or(0_usize)
         .saturating_sub(shift);
-    SqlSlice(source.0.get(low..high).unwrap_or_default())
+    let mut text = "";
+    if let Some(sub) = source.0.get(low..high) {
+        text = sub;
+    }
+    SqlSlice(text)
 }
 
 /// Strip matching SQL quotes (`'...'`, `"..."`, `` `...` ``, `[...]`) from a token slice.
@@ -419,21 +431,6 @@ fn string_fact(
         return Ok(SyntaxValue::Number(i64::from(escaped).into()));
     }
     Err(FactMiss::Inapplicable)
-}
-
-/// Numeric literal facts on `NumberLit` nodes.
-fn numeric_fact(
-    record: &SqlNodeRecord,
-    decoded_text: SqlSlice<'_>,
-    property: SyntaxProperty,
-) -> Result<SyntaxValue, FactMiss> {
-    if record.kind != Node::NumberLit {
-        return Err(FactMiss::Inapplicable);
-    }
-    let DecodedLookup::Found(digits) = decoded_slice(record.name, decoded_text) else {
-        return Err(FactMiss::Inapplicable);
-    };
-    numeric_from_raw(digits, property)
 }
 
 /// Evaluate numeric facts from raw SQL numeric literal spelling.
@@ -535,76 +532,42 @@ fn expression_pure(record: &SqlNodeRecord) -> SyntaxValue {
     SyntaxValue::Number(i64::from(pure).into())
 }
 
-/// Position-independent canonical structural key for SQL expressions and clauses.
-fn expression_key(
-    node: SqlNode,
-    nodes: &[SqlNodeRecord],
-    decoded_text: SqlSlice<'_>,
-    source: SqlSource<'_>,
-    bom: Offset,
-) -> SyntaxValue {
-    let mut buf = ShapeBuffer(String::new());
-    write_canonical_node(node, nodes, decoded_text, source, bom, &mut buf);
-    SyntaxValue::Expression(ExpressionKey {
-        shape: buf.0.into_boxed_str(),
-        literals: Vec::new().into_boxed_slice(),
-    })
-}
-
-/// One pending work item for iterative canonical SQL node serialization.
+/// One pending work item for single-worklist canonical SQL node serialization.
 enum CanonicalStep {
     /// Serialize a SQL AST node.
     Node(SqlNode),
+    /// Advance through direct child siblings in forward source order.
+    ChildNext(SqlNode),
     /// Emit a separating space before the next child.
     Space,
     /// Emit the closing parenthesis for a completed node.
     CloseParen,
 }
 
-/// Push child serialization steps onto `stack` in reverse child order.
-fn push_child_steps(
-    first_child: NodeLink,
-    nodes: &[SqlNodeRecord],
-    stack: &mut Vec<CanonicalStep>,
-) {
-    let mut children = Vec::new();
-    let mut cursor = first_child;
-    while let NodeLink::Node(child) = cursor {
-        children.push(child);
-        cursor = nodes
-            .get(usize::try_from(child.0).unwrap_or(usize::MAX))
-            .map_or(NodeLink::None, |rec| rec.next_sibling);
-    }
-    stack.push(CanonicalStep::CloseParen);
-    for child in children.into_iter().rev() {
-        stack.push(CanonicalStep::Node(child));
-        stack.push(CanonicalStep::Space);
-    }
-}
-
-/// Append `text` to `out` ASCII-lowercased in place without intermediate allocation.
-fn push_ascii_lowercase(out: &mut String, text: &str) {
-    let start = out.len();
-    out.push_str(text);
-    if let Some(appended) = out.get_mut(start..) {
-        appended.make_ascii_lowercase();
-    }
-}
-
-/// Serialize `root` iteratively into a whitespace-free canonical structural key.
-fn write_canonical_node(
+/// Position-independent canonical structural key for SQL expressions and clauses.
+fn expression_key(
     root: SqlNode,
     nodes: &[SqlNodeRecord],
     decoded_text: SqlSlice<'_>,
     source: SqlSource<'_>,
     bom: Offset,
-    out: &mut ShapeBuffer,
-) {
-    let mut stack = vec![CanonicalStep::Node(root)];
+) -> SyntaxValue {
+    let mut out = ShapeBuffer(String::with_capacity(32_usize));
+    let mut stack = Vec::with_capacity(16_usize);
+    stack.push(CanonicalStep::Node(root));
     while let Some(step) = stack.pop() {
         match step {
             CanonicalStep::Space => out.0.push(' '),
             CanonicalStep::CloseParen => out.0.push(')'),
+            CanonicalStep::ChildNext(child) => {
+                if let Some(child_rec) = nodes.get(usize::try_from(child.0).unwrap_or(usize::MAX))
+                    && let NodeLink::Node(next) = child_rec.next_sibling
+                {
+                    stack.push(CanonicalStep::ChildNext(next));
+                }
+                stack.push(CanonicalStep::Node(child));
+                stack.push(CanonicalStep::Space);
+            }
             CanonicalStep::Node(node) => {
                 let Some(record) = nodes.get(usize::try_from(node.0).unwrap_or(usize::MAX)) else {
                     continue;
@@ -613,18 +576,33 @@ fn write_canonical_node(
                 out.0.push_str(<&str>::from(record.kind));
                 if let DecodedLookup::Found(name) = decoded_slice(record.name, decoded_text) {
                     out.0.push(':');
-                    push_ascii_lowercase(&mut out.0, name.0);
+                    let start = out.0.len();
+                    out.0.push_str(name.0);
+                    if let Some(appended) = out.0.get_mut(start..) {
+                        appended.make_ascii_lowercase();
+                    }
                 }
                 if let DecodedLookup::Found(qual) = decoded_slice(record.qualified, decoded_text) {
                     out.0.push('@');
-                    push_ascii_lowercase(&mut out.0, qual.0);
+                    let start = out.0.len();
+                    out.0.push_str(qual.0);
+                    if let Some(appended) = out.0.get_mut(start..) {
+                        appended.make_ascii_lowercase();
+                    }
                 }
                 if let NodeOperator::Present { span, .. } = record.operator {
                     out.0.push('#');
                     out.0.push_str(raw_slice(span, source, bom).0);
                 }
-                push_child_steps(record.first_child, nodes, &mut stack);
+                stack.push(CanonicalStep::CloseParen);
+                if let NodeLink::Node(first) = record.first_child {
+                    stack.push(CanonicalStep::ChildNext(first));
+                }
             }
         }
     }
+    SyntaxValue::Expression(ExpressionKey {
+        shape: out.0.into_boxed_str(),
+        literals: Vec::new().into_boxed_slice(),
+    })
 }

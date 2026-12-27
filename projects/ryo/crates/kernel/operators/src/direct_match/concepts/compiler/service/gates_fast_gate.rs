@@ -18,81 +18,8 @@ use ryo_plan::pattern_plan::types::{
 };
 use ryo_table::table::types::Count;
 
-/// Sets the bit for `byte` in a 256-bit four-word byte mask.
-#[inline]
-fn mask_set_byte(mask: &mut [u64; 4], byte: u8) {
-    if let Some(word) = mask.get_mut(usize::from(byte >> 6_u8)) {
-        *word |= 1_u64 << (byte & 63_u8);
-    }
-}
-
-/// Tests whether `byte` is present in a 256-bit four-word byte mask.
-#[inline]
-fn mask_has_byte(mask: [u64; 4], byte: u8) -> Flag {
-    if mask
-        .get(usize::from(byte >> 6_u8))
-        .is_some_and(|&word| (word & (1_u64 << (byte & 63_u8))) != 0)
-    {
-        Flag::Raised
-    } else {
-        Flag::Lowered
-    }
-}
-
-/// Builds a 256-bit byte membership mask for `bytes`.
-fn slice_byte_mask(bytes: &[u8]) -> [u64; 4] {
-    let mut mask = [0_u64; 4];
-    for &byte in bytes {
-        mask_set_byte(&mut mask, byte);
-    }
-    mask
-}
-
-/// Adds `byte` to `cands` if nonzero and not yet marked in `seen_mask`.
-#[inline]
-fn add_cand_byte(byte: u8, seen_mask: &mut [u64; 4], cands: &mut Vec<u8>) {
-    if byte != 0 && mask_has_byte(*seen_mask, byte) == Flag::Lowered {
-        mask_set_byte(seen_mask, byte);
-        cands.push(byte);
-    }
-}
-
-/// Adds every unique nonzero byte from `bytes` into `cands` using `seen_mask`.
-fn add_slice_cands(bytes: &[u8], seen_mask: &mut [u64; 4], cands: &mut Vec<u8>) {
-    for &byte in bytes {
-        add_cand_byte(byte, seen_mask, cands);
-    }
-}
-
-/// Intersects the byte masks of all alternatives not already covered by `covered_byte`.
-fn intersect_uncovered_masks(alt_masks: &[[u64; 4]], covered_byte: u8) -> [u64; 4] {
-    let mut rem_common = [u64::MAX; 4];
-    for &alt_mask in alt_masks {
-        if mask_has_byte(alt_mask, covered_byte) == Flag::Lowered {
-            rem_common[0] &= alt_mask[0];
-            rem_common[1] &= alt_mask[1];
-            rem_common[2] &= alt_mask[2];
-            rem_common[3] &= alt_mask[3];
-        }
-    }
-    rem_common
-}
-
-/// Picks the first candidate in `rest_cands` present in `rem_common` with highest rarity.
-fn pick_best_second_cand(rest_cands: &[u8], rem_common: [u64; 4]) -> CompilerByte {
-    let mut best_byte = 0_u8;
-    let mut best_rar = 0_u8;
-    for &second_byte in rest_cands {
-        if mask_has_byte(rem_common, second_byte) == Flag::Raised {
-            let rar = classify::byte_rarity(CompilerByte(second_byte)).0;
-            if rar > best_rar {
-                best_rar = rar;
-                best_byte = second_byte;
-            }
-        }
-    }
-    CompilerByte(best_byte)
-}
+/// Retained scratch capacity cap for reusable needle-pair picker buffers.
+const MAX_PICKER_CAP: usize = 64;
 
 /// Picks the rarest nonzero byte from `bytes`, or zero if none exists.
 fn pick_rarest_byte(bytes: ByteSliceRef<'_>) -> CompilerByte {
@@ -105,106 +32,218 @@ fn pick_rarest_byte(bytes: ByteSliceRef<'_>) -> CompilerByte {
         .map_or(CompilerByte(0), CompilerByte)
 }
 
-/// Finds the single byte or 2-byte covering pair with highest rarity across all alternatives.
-fn best_needle_pair(alts: &[CompiledNeedle]) -> NeedlePairChoice {
-    if let [only] = alts {
-        let rarest = pick_rarest_byte(ByteSliceRef(only.as_ref()));
-        return if rarest.0 != 0 {
-            NeedlePairChoice::Pair {
+/// Reusable scratch state for picking the highest-rarity 1- or 2-byte cover of a needle group.
+struct NeedlePairPicker {
+    /// Per-alternative 256-bit byte membership masks.
+    alt_masks: Vec<[u64; 4]>,
+    /// Deduplicated candidate cover bytes.
+    cands: Vec<u8>,
+    /// 256-bit deduplication mask for `cands`.
+    seen: [u64; 4],
+}
+
+/// Outcome of the fast single-byte cover pass before searching 2-byte covers.
+enum SingleCoverOutcome {
+    /// Exact single-byte cover or impossible empty needle group already decided.
+    Decided(NeedlePairChoice),
+    /// No single byte covers all alternatives; `alt_masks` is populated for 2-byte cover search.
+    NeedsPair,
+}
+
+impl NeedlePairPicker {
+    /// Creates a reusable picker with preallocated scratch buffers.
+    fn with_capacity() -> Self {
+        Self {
+            alt_masks: Vec::with_capacity(16),
+            cands: Vec::with_capacity(32),
+            seen: [0_u64; 4],
+        }
+    }
+
+    /// Adds `byte` to `self.cands` if nonzero and not yet marked in `self.seen`.
+    #[inline]
+    fn add_cand(&mut self, byte: u8) {
+        if byte == 0 {
+            return;
+        }
+        let word_idx = usize::from(byte >> 6_u8);
+        let bit = 1_u64 << (byte & 63_u8);
+        if let Some(word) = self.seen.get_mut(word_idx)
+            && (*word & bit) == 0
+        {
+            *word |= bit;
+            self.cands.push(byte);
+        }
+    }
+
+    /// Checks for a single covering byte across `alts` and populates `self.alt_masks`.
+    fn try_pick_single(&mut self, alts: &[CompiledNeedle]) -> SingleCoverOutcome {
+        if let [only] = alts {
+            let rarest = pick_rarest_byte(ByteSliceRef(only.as_ref()));
+            return SingleCoverOutcome::Decided(if rarest.0 != 0 {
+                NeedlePairChoice::Pair {
+                    bytes: NeedleBytes {
+                        first: rarest,
+                        second: CompilerByte(0),
+                    },
+                    rank: NeedlePairRank {
+                        kind: CostBucket(2),
+                        score: KindCodeKey(u16::from(classify::byte_rarity(rarest).0)),
+                    },
+                }
+            } else {
+                NeedlePairChoice::Absent
+            });
+        }
+        let Some((first, rest)) = alts.split_first() else {
+            return SingleCoverOutcome::Decided(NeedlePairChoice::Absent);
+        };
+        if rest.is_empty() {
+            return SingleCoverOutcome::Decided(NeedlePairChoice::Absent);
+        }
+        self.alt_masks.clear();
+        self.alt_masks.shrink_to(MAX_PICKER_CAP);
+        let mut common_mask = [u64::MAX; 4];
+        for alt in alts {
+            let raw = alt.as_ref();
+            if raw.is_empty() {
+                return SingleCoverOutcome::Decided(NeedlePairChoice::Absent);
+            }
+            let mask = slice_byte_mask(raw);
+            common_mask[0] &= mask[0];
+            common_mask[1] &= mask[1];
+            common_mask[2] &= mask[2];
+            common_mask[3] &= mask[3];
+            self.alt_masks.push(mask);
+        }
+        let common = first
+            .as_ref()
+            .iter()
+            .copied()
+            .filter(|&byte| {
+                byte != 0
+                    && common_mask
+                        .get(usize::from(byte >> 6_u8))
+                        .is_some_and(|&word| (word & (1_u64 << (byte & 63_u8))) != 0)
+            })
+            .max_by_key(|&byte| classify::byte_rarity(CompilerByte(byte)));
+        if let Some(byte) = common {
+            return SingleCoverOutcome::Decided(NeedlePairChoice::Pair {
                 bytes: NeedleBytes {
-                    first: rarest,
+                    first: CompilerByte(byte),
                     second: CompilerByte(0),
                 },
                 rank: NeedlePairRank {
                     kind: CostBucket(2),
-                    score: KindCodeKey(u16::from(classify::byte_rarity(rarest).0)),
+                    score: KindCodeKey(u16::from(classify::byte_rarity(CompilerByte(byte)).0)),
+                },
+            });
+        }
+        SingleCoverOutcome::NeedsPair
+    }
+
+    /// Searches for the highest-rarity 2-byte cover across `alts` using populated `self.alt_masks`.
+    fn pick_pair_cover(&mut self, alts: &[CompiledNeedle]) -> NeedlePairChoice {
+        self.cands.clear();
+        self.cands.shrink_to(MAX_PICKER_CAP);
+        self.seen = [0_u64; 4];
+        if let Some(shortest) = alts.iter().min_by_key(|alt| alt.as_ref().len()) {
+            for &byte in shortest.as_ref() {
+                self.add_cand(byte);
+            }
+        }
+        for alt in alts {
+            let rarest = pick_rarest_byte(ByteSliceRef(alt.as_ref())).0;
+            self.add_cand(rarest);
+            if let Some(&lead) = alt.as_ref().first() {
+                self.add_cand(lead);
+            }
+        }
+        let mut cover = NeedleBytes {
+            first: CompilerByte(0),
+            second: CompilerByte(0),
+        };
+        let mut best_sc = 0_u16;
+        for (idx, &first_byte) in self.cands.iter().enumerate() {
+            let rem_common = intersect_uncovered_masks(&self.alt_masks, first_byte);
+            let rest_cands = match self.cands.get(idx + 1..) {
+                Some(slice) => slice,
+                None => &[],
+            };
+            let second = pick_best_second_cand(rest_cands, rem_common);
+            if second.0 != 0 {
+                let score = u16::from(classify::byte_rarity(CompilerByte(first_byte)).0)
+                    + u16::from(classify::byte_rarity(second).0);
+                if score > best_sc {
+                    best_sc = score;
+                    cover = NeedleBytes {
+                        first: CompilerByte(first_byte),
+                        second,
+                    };
+                }
+            }
+        }
+        if cover.first.0 != 0 {
+            NeedlePairChoice::Pair {
+                bytes: cover,
+                rank: NeedlePairRank {
+                    kind: CostBucket(1),
+                    score: KindCodeKey(best_sc),
                 },
             }
         } else {
             NeedlePairChoice::Absent
-        };
-    }
-    let Some((first, rest)) = alts.split_first() else {
-        return NeedlePairChoice::Absent;
-    };
-    if rest.is_empty() {
-        return NeedlePairChoice::Absent;
-    }
-    let mut alt_masks = Vec::with_capacity(alts.len());
-    let mut common_mask = [u64::MAX; 4];
-    for alt in alts {
-        let raw = alt.as_ref();
-        if raw.is_empty() {
-            return NeedlePairChoice::Absent;
-        }
-        let mask = slice_byte_mask(raw);
-        common_mask[0] &= mask[0];
-        common_mask[1] &= mask[1];
-        common_mask[2] &= mask[2];
-        common_mask[3] &= mask[3];
-        alt_masks.push(mask);
-    }
-    let common = first
-        .as_ref()
-        .iter()
-        .copied()
-        .filter(|&byte| byte != 0 && mask_has_byte(common_mask, byte) == Flag::Raised)
-        .max_by_key(|&byte| classify::byte_rarity(CompilerByte(byte)));
-    if let Some(byte) = common {
-        return NeedlePairChoice::Pair {
-            bytes: NeedleBytes {
-                first: CompilerByte(byte),
-                second: CompilerByte(0),
-            },
-            rank: NeedlePairRank {
-                kind: CostBucket(2),
-                score: KindCodeKey(u16::from(classify::byte_rarity(CompilerByte(byte)).0)),
-            },
-        };
-    }
-    let mut cands = Vec::new();
-    let mut seen_mask = [0_u64; 4];
-    if let Some(shortest) = alts.iter().min_by_key(|alt| alt.as_ref().len()) {
-        add_slice_cands(shortest.as_ref(), &mut seen_mask, &mut cands);
-    }
-    for alt in alts {
-        let rarest = pick_rarest_byte(ByteSliceRef(alt.as_ref())).0;
-        add_cand_byte(rarest, &mut seen_mask, &mut cands);
-        if let Some(&lead) = alt.as_ref().first() {
-            add_cand_byte(lead, &mut seen_mask, &mut cands);
         }
     }
-    let mut cover = NeedleBytes {
-        first: CompilerByte(0),
-        second: CompilerByte(0),
-    };
-    let mut best_sc = 0_u16;
-    for (idx, &first_byte) in cands.iter().enumerate() {
-        let rem_common = intersect_uncovered_masks(&alt_masks, first_byte);
-        let second = pick_best_second_cand(cands.get(idx + 1..).unwrap_or(&[]), rem_common);
-        if second.0 != 0 {
-            let score = u16::from(classify::byte_rarity(CompilerByte(first_byte)).0)
-                + u16::from(classify::byte_rarity(second).0);
-            if score > best_sc {
-                best_sc = score;
-                cover = NeedleBytes {
-                    first: CompilerByte(first_byte),
-                    second,
-                };
+}
+
+/// Builds a 256-bit byte membership mask for `bytes`.
+fn slice_byte_mask(bytes: &[u8]) -> [u64; 4] {
+    let mut mask = [0_u64; 4];
+    for &byte in bytes {
+        if let Some(word) = mask.get_mut(usize::from(byte >> 6_u8)) {
+            *word |= 1_u64 << (byte & 63_u8);
+        }
+    }
+    mask
+}
+
+/// Intersects the byte masks of all alternatives not already covered by `covered_byte`.
+fn intersect_uncovered_masks(alt_masks: &[[u64; 4]], covered_byte: u8) -> [u64; 4] {
+    let word_idx = usize::from(covered_byte >> 6_u8);
+    let bit = 1_u64 << (covered_byte & 63_u8);
+    let mut rem_common = [u64::MAX; 4];
+    for &alt_mask in alt_masks {
+        if alt_mask
+            .get(word_idx)
+            .is_some_and(|&word| (word & bit) == 0)
+        {
+            rem_common[0] &= alt_mask[0];
+            rem_common[1] &= alt_mask[1];
+            rem_common[2] &= alt_mask[2];
+            rem_common[3] &= alt_mask[3];
+        }
+    }
+    rem_common
+}
+
+/// Picks the candidate in `rest_cands` present in `rem_common` with highest rarity.
+fn pick_best_second_cand(rest_cands: &[u8], rem_common: [u64; 4]) -> CompilerByte {
+    let mut best_byte = 0_u8;
+    let mut best_rar = 0_u8;
+    for &second_byte in rest_cands {
+        if rem_common
+            .get(usize::from(second_byte >> 6_u8))
+            .is_some_and(|&word| (word & (1_u64 << (second_byte & 63_u8))) != 0)
+        {
+            let rar = classify::byte_rarity(CompilerByte(second_byte)).0;
+            if rar > best_rar {
+                best_rar = rar;
+                best_byte = second_byte;
             }
         }
     }
-    if cover.first.0 != 0 {
-        NeedlePairChoice::Pair {
-            bytes: cover,
-            rank: NeedlePairRank {
-                kind: CostBucket(1),
-                score: KindCodeKey(best_sc),
-            },
-        }
-    } else {
-        NeedlePairChoice::Absent
-    }
+    CompilerByte(best_byte)
 }
 
 /// Returns [`Flag::Raised`] if `set` is non-empty and every literal in `set` contains `byte`.
@@ -220,107 +259,113 @@ fn word_set_forces_byte(set: &[Box<[u8]>], byte: u8) -> Flag {
     Flag::Raised
 }
 
-/// Returns whether every matching source string for `shape` contains `byte`.
-fn shape_forces_byte(shape: &CompiledShape, byte: u8) -> Flag {
-    for set in &shape.source_one_of {
-        if word_set_forces_byte(set, byte) == Flag::Raised {
-            return Flag::Raised;
-        }
-    }
-    Flag::Lowered
+/// Action taken once a token shape's `source_one_of` sets prove it forces `byte`.
+enum TwiceForceAction<'a> {
+    /// Token is the first forced occurrence; inspect its positive sibling token edges next.
+    InspectSiblings(&'a [CompiledEdge]),
+    /// Token is a sibling of an already-forced token; immediately proves two distinct occurrences.
+    ConfirmTwice,
 }
 
-/// Returns whether `shape` directly forces two distinct token occurrences of `byte`.
-fn shape_requires_byte_twice_local(shape: &CompiledShape, byte: u8) -> Flag {
-    if shape.element == MatchElement::Token
-        && shape_forces_byte(shape, byte) == Flag::Raised
-        && shape.edges.iter().any(|edge| {
-            classify::pos_seal(edge.seal) == Flag::Raised
-                && matches!(
-                    edge.navigation,
-                    Navigation::Prior
-                        | Navigation::Prev
-                        | Navigation::After
-                        | Navigation::Before
-                        | Navigation::Next
-                )
-                && edge.target.element == MatchElement::Token
-                && shape_forces_byte(&edge.target, byte) == Flag::Raised
-        })
-    {
-        Flag::Raised
-    } else {
-        Flag::Lowered
-    }
+/// Single unified worklist item for `requires_byte_twice`.
+enum TwiceTask<'a> {
+    /// Descend through positive child/field/descendant edges.
+    Descend(&'a [CompiledEdge]),
+    /// Check whether any positive sibling token edge forces `byte`.
+    CheckSiblings(&'a [CompiledEdge]),
+    /// Test whether any `source_one_of` word set forces `byte`, then execute `action`.
+    CheckForceSets {
+        /// Remaining `source_one_of` sets to check on the token shape.
+        sets: &'a [Box<[Box<[u8]>]>],
+        /// Follow-up action when a set forces `byte`.
+        action: TwiceForceAction<'a>,
+    },
 }
 
 /// Iteratively checks whether matching `root` forces at least two distinct occurrences of `byte`.
 fn requires_byte_twice(root: &CompiledShape, byte: u8) -> Flag {
-    if shape_requires_byte_twice_local(root, byte) == Flag::Raised {
-        return Flag::Raised;
-    }
-    let mut stack: Vec<&[CompiledEdge]> = Vec::new();
+    let mut stack: Vec<TwiceTask<'_>> = Vec::with_capacity(16);
     if !root.edges.is_empty() {
-        stack.push(&root.edges);
-    }
-    while let Some(edges) = stack.pop() {
-        let Some((edge, rest)) = edges.split_first() else {
-            continue;
-        };
-        if !rest.is_empty() {
-            stack.push(rest);
+        stack.push(TwiceTask::Descend(&root.edges));
+        if root.element == MatchElement::Token && !root.source_one_of.is_empty() {
+            stack.push(TwiceTask::CheckForceSets {
+                sets: &root.source_one_of,
+                action: TwiceForceAction::InspectSiblings(&root.edges),
+            });
         }
-        if classify::pos_seal(edge.seal) == Flag::Raised
-            && matches!(
-                edge.navigation,
-                Navigation::Child | Navigation::Field(_) | Navigation::Descendant
-            )
-        {
-            if shape_requires_byte_twice_local(&edge.target, byte) == Flag::Raised {
-                return Flag::Raised;
+    }
+    while let Some(task) = stack.pop() {
+        match task {
+            TwiceTask::CheckForceSets { sets, action } => {
+                let Some((set, rest)) = sets.split_first() else {
+                    continue;
+                };
+                if word_set_forces_byte(set, byte) == Flag::Raised {
+                    match action {
+                        TwiceForceAction::ConfirmTwice => return Flag::Raised,
+                        TwiceForceAction::InspectSiblings(edges) => {
+                            stack.push(TwiceTask::CheckSiblings(edges));
+                        }
+                    }
+                } else if !rest.is_empty() {
+                    stack.push(TwiceTask::CheckForceSets { sets: rest, action });
+                } else {
+                    // Exhausted all sets on this shape without forcing `byte`.
+                }
             }
-            if !edge.target.edges.is_empty() {
-                stack.push(&edge.target.edges);
+            TwiceTask::CheckSiblings(edges) => {
+                let Some((edge, rest)) = edges.split_first() else {
+                    continue;
+                };
+                if !rest.is_empty() {
+                    stack.push(TwiceTask::CheckSiblings(rest));
+                }
+                if classify::pos_seal(edge.seal) == Flag::Raised
+                    && matches!(
+                        edge.navigation,
+                        Navigation::Prior
+                            | Navigation::Prev
+                            | Navigation::After
+                            | Navigation::Before
+                            | Navigation::Next
+                    )
+                    && edge.target.element == MatchElement::Token
+                    && !edge.target.source_one_of.is_empty()
+                {
+                    stack.push(TwiceTask::CheckForceSets {
+                        sets: &edge.target.source_one_of,
+                        action: TwiceForceAction::ConfirmTwice,
+                    });
+                }
+            }
+            TwiceTask::Descend(edges) => {
+                let Some((edge, rest)) = edges.split_first() else {
+                    continue;
+                };
+                if !rest.is_empty() {
+                    stack.push(TwiceTask::Descend(rest));
+                }
+                if classify::pos_seal(edge.seal) == Flag::Raised
+                    && matches!(
+                        edge.navigation,
+                        Navigation::Child | Navigation::Field(_) | Navigation::Descendant
+                    )
+                    && !edge.target.edges.is_empty()
+                {
+                    stack.push(TwiceTask::Descend(&edge.target.edges));
+                    if edge.target.element == MatchElement::Token
+                        && !edge.target.source_one_of.is_empty()
+                    {
+                        stack.push(TwiceTask::CheckForceSets {
+                            sets: &edge.target.source_one_of,
+                            action: TwiceForceAction::InspectSiblings(&edge.target.edges),
+                        });
+                    }
+                }
             }
         }
     }
     Flag::Lowered
-}
-
-/// Extracts a lower bound on root text byte length from a single `CharLen(Read(slot, Text))` condition.
-fn char_len_min_bound(cond: &crate::direct_match::schema::CompiledCondition, slot: Count) -> usize {
-    let is_root_text = |inner: &MatchValue| {
-        matches!(
-            inner,
-            MatchValue::Read(read_slot, MatchProperty::Text) if *read_slot == slot
-        )
-    };
-    match (
-        &cond.condition.left,
-        cond.condition.comparison,
-        &cond.condition.right,
-    ) {
-        (MatchValue::CharLen(inner), Comparison::Greater, MatchValue::Number(num))
-        | (MatchValue::Number(num), Comparison::Less, MatchValue::CharLen(inner))
-            if is_root_text(inner) =>
-        {
-            i64::from(*num)
-                .checked_add(1)
-                .and_then(|val| usize::try_from(val).ok())
-                .unwrap_or(0)
-        }
-        (
-            MatchValue::CharLen(inner),
-            Comparison::AtLeast | Comparison::Equal,
-            MatchValue::Number(num),
-        )
-        | (
-            MatchValue::Number(num),
-            Comparison::AtMost | Comparison::Equal,
-            MatchValue::CharLen(inner),
-        ) if is_root_text(inner) => usize::try_from(i64::from(*num)).unwrap_or(0),
-        _ => 0,
-    }
 }
 
 /// Computes the minimum required UTF-8 byte length of a root match from all positive predicates.
@@ -367,8 +412,40 @@ fn compute_root_min_len(draft: &DraftClause) -> usize {
             CaptureMode::Operand(operand) | CaptureMode::KeyOnly(operand) => operand,
             CaptureMode::Local => return min_len,
         };
+        let is_root_text = |inner: &MatchValue| {
+            matches!(
+                inner,
+                MatchValue::Read(read_slot, MatchProperty::Text) if *read_slot == slot
+            )
+        };
         for cond in &draft.clause.conditions {
-            min_len = min_len.max(char_len_min_bound(cond, slot));
+            let bound = match (
+                &cond.condition.left,
+                cond.condition.comparison,
+                &cond.condition.right,
+            ) {
+                (MatchValue::CharLen(inner), Comparison::Greater, MatchValue::Number(num))
+                | (MatchValue::Number(num), Comparison::Less, MatchValue::CharLen(inner))
+                    if is_root_text(inner) =>
+                {
+                    i64::from(*num)
+                        .checked_add(1)
+                        .and_then(|val| usize::try_from(val).ok())
+                        .unwrap_or(0)
+                }
+                (
+                    MatchValue::CharLen(inner),
+                    Comparison::AtLeast | Comparison::Equal,
+                    MatchValue::Number(num),
+                )
+                | (
+                    MatchValue::Number(num),
+                    Comparison::AtMost | Comparison::Equal,
+                    MatchValue::CharLen(inner),
+                ) if is_root_text(inner) => usize::try_from(i64::from(*num)).unwrap_or(0),
+                _ => 0,
+            };
+            min_len = min_len.max(bound);
         }
     }
     min_len
@@ -415,9 +492,14 @@ pub(super) fn compute_fast_gate_unindexed(draft: &DraftClause) -> ClauseFastGate
         kind: CostBucket(0),
         score: KindCodeKey(0),
     };
+    let mut picker = NeedlePairPicker::with_capacity();
     for RequiredNeedle::AnyOf(alts) in &root.required_needles {
         has_needles = Flag::Raised;
-        if let NeedlePairChoice::Pair { bytes, rank } = best_needle_pair(alts)
+        let choice = match picker.try_pick_single(alts) {
+            SingleCoverOutcome::Decided(decided) => decided,
+            SingleCoverOutcome::NeedsPair => picker.pick_pair_cover(alts),
+        };
+        if let NeedlePairChoice::Pair { bytes, rank } = choice
             && rank > best_rank
         {
             best_rank = rank;

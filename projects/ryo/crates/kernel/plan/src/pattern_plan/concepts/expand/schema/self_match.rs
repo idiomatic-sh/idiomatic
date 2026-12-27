@@ -1,35 +1,17 @@
 //! Kind-set resolution and `contains_self` self-match intersection/exclusion helpers.
 
-use super::{ExpandedHead, ExpandedPattern};
+use super::{ExpandedAxis, ExpandedEdge, ExpandedHead, ExpandedPattern};
 use crate::pattern_plan::constants as words;
 use crate::pattern_plan::types::PatternFault;
 use rustc_hash::FxHashMap;
 use ryo_relations::description::types::KindVocabulary;
-use ryo_ryoql::pattern::types::{ElementClass, WrittenSpatialFilter};
+use ryo_ryoql::pattern::types::{
+    EdgeKeySpec, ElementClass, PatternEdge, PatternPath, Quantifier, WrittenSpatialFilter,
+};
 use ryo_ryoql::query_tokens::types::WordText;
 use ryo_table::table::types::Count;
 use ryo_tree::tree_read::types::KindBits;
-
-/// Resolve one non-wildcard vocabulary word via a pre-indexed kind table.
-fn lookup_kind_in_map(
-    kind_map: &FxHashMap<&str, usize>,
-    word: &WordText,
-    class: ElementClass,
-    node_count: Count,
-) -> Result<KindBits, PatternFault> {
-    let Some(&index) = kind_map.get(word.as_ref()) else {
-        return Err(PatternFault::Kind(word.clone()));
-    };
-    if class != ElementClass::Element
-        && (index < usize::from(node_count)) != (class == ElementClass::Node)
-    {
-        return Err(PatternFault::Element);
-    }
-    let Ok(code) = u16::try_from(index) else {
-        return Err(PatternFault::Range);
-    };
-    Ok(KindBits::from(code))
-}
+use std::ops::ControlFlow;
 
 /// Whether a resolved kind set represents an unconstrained wildcard for its class.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -84,13 +66,29 @@ impl TryFrom<(&ExpandedHead, ElementClass, &KindVocabulary, Count)> for Resolved
                 .rev()
                 .map(|(index, item)| (item.as_ref(), index))
                 .collect();
-            let mut out = Vec::new();
+            let mut out = Vec::with_capacity(list.len());
+            let mut unknown = ControlFlow::Continue(());
             for word in list {
                 if word.as_ref() == words::WILDCARD {
                     out.extend(all_for_class()?);
                     continue;
                 }
-                out.push(lookup_kind_in_map(&kind_map, word, class, node_count)?);
+                let Some(&index) = kind_map.get(word.as_ref()) else {
+                    unknown = ControlFlow::Break(word);
+                    break;
+                };
+                if class != ElementClass::Element
+                    && (index < usize::from(node_count)) != (class == ElementClass::Node)
+                {
+                    return Err(PatternFault::Element);
+                }
+                let Ok(code) = u16::try_from(index) else {
+                    return Err(PatternFault::Range);
+                };
+                out.push(KindBits::from(code));
+            }
+            if let ControlFlow::Break(word) = unknown {
+                return Err(PatternFault::Kind(word.clone()));
             }
             out.sort_unstable();
             out.dedup();
@@ -274,5 +272,39 @@ impl TryFrom<(&ExpandedPattern, &ExpandedPattern, &KindVocabulary, Count)> for S
         let mut updated = parent.clone();
         updated.head = ExpandedHead::Resolved(remaining);
         Ok(Self(updated))
+    }
+}
+
+/// Exclude one `not exists contains_self` target from `parent` and append the absent descendant edge.
+pub(super) fn exclude_one_contains_self_target(
+    parent: &ExpandedPattern,
+    target: &ExpandedPattern,
+    through: &PatternPath,
+    vocabulary: &KindVocabulary,
+    node_count: Count,
+) -> Result<ExpandedPattern, PatternFault> {
+    let mut updated = SelfExcludedShape::try_from((parent, target, vocabulary, node_count))?.0;
+    updated.edges.push(ExpandedEdge {
+        axis: ExpandedAxis::Contains,
+        through: through.clone(),
+        seal: Quantifier::Absent,
+        key: EdgeKeySpec::Unkeyed,
+        target: target.clone(),
+    });
+    Ok(updated)
+}
+
+/// Construct one cloned `Quantifier::Absent` standard `ExpandedEdge`.
+pub(super) fn clone_absent_standard_edge(
+    axis: &ExpandedAxis,
+    edge: &PatternEdge,
+    target: &ExpandedPattern,
+) -> ExpandedEdge {
+    ExpandedEdge {
+        axis: axis.clone(),
+        through: edge.through.clone(),
+        seal: Quantifier::Absent,
+        key: edge.key.clone(),
+        target: target.clone(),
     }
 }

@@ -1,7 +1,27 @@
 //! Storage for a table row key.
 
 use super::constants::INLINE;
-use crate::table::types::CellWord;
+use crate::table::types::{CellWord, RowBuffer};
+
+/// Reusable ordering and output buffers for [`super::interface::RowKeyServicePort::first_rows`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct GroupingBuffers {
+    /// Reusable sorted row permutation.
+    pub order: RowBuffer,
+    /// Reusable first-occurrence winners in source order.
+    pub kept: RowBuffer,
+}
+
+impl GroupingBuffers {
+    /// Initialize empty grouping buffers.
+    #[must_use = "use the allocated buffer pair across grouping calls"]
+    pub const fn empty() -> Self {
+        Self {
+            order: RowBuffer::empty(),
+            kept: RowBuffer::empty(),
+        }
+    }
+}
 
 /// The number of occupied words in a four-word inline key.
 #[derive(Clone, Copy)]

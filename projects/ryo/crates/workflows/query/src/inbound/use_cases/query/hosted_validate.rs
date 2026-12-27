@@ -60,11 +60,16 @@ fn row_references_rejected(row: &CompareRow, rejected_paths: &BTreeSet<&str>) ->
     Flag::Lowered
 }
 
-/// Retain only rows of `table` that do not reference any syntax-rejected file path.
-fn retain_accepted_rows(table: &mut RelationTable, rejected_paths: &BTreeSet<&str>) {
-    table
-        .rows
-        .retain(|row| row_references_rejected(row, rejected_paths) == Flag::Lowered);
+/// Filters hosted relation tables in place to drop rows referencing rejected files.
+struct RejectedRowFilter<'a>(&'a BTreeSet<&'a str>);
+
+impl RejectedRowFilter<'_> {
+    /// Drop rows in `table` that reference any rejected file path.
+    fn retain_accepted(&self, table: &mut RelationTable) {
+        table
+            .rows
+            .retain(|row| row_references_rejected(row, self.0) == Flag::Lowered);
+    }
 }
 
 /// Exclude hosted rows belonging to syntax-rejected files under `RejectedFilePolicy::ExcludeFromComparison`.
@@ -75,32 +80,11 @@ pub(super) fn filter_hosted_for_rejected(
     if rejected_paths.is_empty() {
         return hosted_tables;
     }
+    let filter = RejectedRowFilter(rejected_paths);
     for table in &mut hosted_tables {
-        retain_accepted_rows(table, rejected_paths);
+        filter.retain_accepted(table);
     }
     hosted_tables
-}
-
-/// Validate that a `Span` cell references a known file in `request.files` with valid byte bounds.
-fn validate_span_bounds(
-    file: &str,
-    start: u32,
-    end: u32,
-    file_lengths: &BTreeMap<&str, usize>,
-) -> Result<(), MultiFileError> {
-    if file.trim().is_empty() || start > end {
-        return Err(MultiFileError::HostedSchemaMismatch);
-    }
-    let Some(&source_len) = file_lengths.get(file) else {
-        return Err(MultiFileError::HostedSchemaMismatch);
-    };
-    let Ok(end_usize) = usize::try_from(end) else {
-        return Err(MultiFileError::HostedSchemaMismatch);
-    };
-    if end_usize > source_len {
-        return Err(MultiFileError::HostedSchemaMismatch);
-    }
-    Ok(())
 }
 
 /// Validate one cell against an expected column's exact logical type, nullability, and span bounds.
@@ -135,67 +119,86 @@ fn validate_typed_cell(
             Ok(())
         }
         CompareCell::Span { file, start, end } => {
-            if expected.cell_type != CompareCellType::Span {
+            if expected.cell_type != CompareCellType::Span
+                || file.trim().is_empty()
+                || start.0 > end.0
+            {
                 return Err(MultiFileError::HostedSchemaMismatch);
             }
-            validate_span_bounds(file.as_ref(), start.0, end.0, file_lengths)
+            let Some(&source_len) = file_lengths.get(file.as_ref()) else {
+                return Err(MultiFileError::HostedSchemaMismatch);
+            };
+            let Ok(end_usize) = usize::try_from(end.0) else {
+                return Err(MultiFileError::HostedSchemaMismatch);
+            };
+            if end_usize > source_len {
+                return Err(MultiFileError::HostedSchemaMismatch);
+            }
+            Ok(())
         }
     }
 }
 
-/// Validate one hosted row's width and every cell against `expected_columns`.
-fn validate_hosted_row(
-    row: &CompareRow,
-    expected_columns: &[ExpectedHostedColumn],
-    file_lengths: &BTreeMap<&str, usize>,
-) -> Result<(), MultiFileError> {
-    if row.cells.len() != expected_columns.len() {
-        return Err(MultiFileError::InvalidHostedRelation);
-    }
-    for (cell, expected_col) in row.cells.iter().zip(expected_columns.iter()) {
-        validate_typed_cell(cell, expected_col, file_lengths)?;
-    }
-    Ok(())
+/// Stateful validator checking caller-hosted relation schemas, column uniqueness, and typed cells.
+struct HostedRelationsValidator<'a> {
+    /// Expected hosted relation schemas indexed by relation name.
+    expected_by_name: BTreeMap<&'a str, &'a ExpectedHostedSchema>,
+    /// Source byte length per unique file path for span-bounds validation.
+    file_lengths: BTreeMap<&'a str, usize>,
+    /// Column names seen within the current hosted table.
+    col_names: BTreeSet<&'a str>,
 }
 
-/// Validate one hosted relation table's columns and rows against `expected_by_name`.
-fn validate_hosted_table<'a>(
-    table: &'a RelationTable,
-    expected_by_name: &BTreeMap<&str, &ExpectedHostedSchema>,
-    file_lengths: &BTreeMap<&str, usize>,
-    col_names: &mut BTreeSet<&'a str>,
-) -> Result<(), MultiFileError> {
-    col_names.clear();
-    for col in &table.columns {
-        if col.trim().is_empty() || !col_names.insert(col.as_ref()) {
+impl<'a> HostedRelationsValidator<'a> {
+    /// Validate one hosted row's width and every cell against `expected_columns`.
+    fn validate_row(
+        &self,
+        row: &CompareRow,
+        expected_columns: &[ExpectedHostedColumn],
+    ) -> Result<(), MultiFileError> {
+        if row.cells.len() != expected_columns.len() {
             return Err(MultiFileError::InvalidHostedRelation);
         }
+        for (cell, expected_col) in row.cells.iter().zip(expected_columns.iter()) {
+            validate_typed_cell(cell, expected_col, &self.file_lengths)?;
+        }
+        Ok(())
     }
-    let Some(expected) = expected_by_name.get(table.name.as_ref()) else {
-        for row in &table.rows {
-            if row.cells.len() != table.columns.len() {
+
+    /// Validate one hosted relation table's columns and rows against `self.expected_by_name`.
+    fn validate_table(&mut self, table: &'a RelationTable) -> Result<(), MultiFileError> {
+        self.col_names = BTreeSet::new();
+        for col in &table.columns {
+            if col.trim().is_empty() || !self.col_names.insert(col.as_ref()) {
                 return Err(MultiFileError::InvalidHostedRelation);
             }
         }
-        return Err(MultiFileError::HostedSchemaMismatch);
-    };
-    if table.columns.len() != expected.columns.len() {
-        for row in &table.rows {
-            if row.cells.len() != table.columns.len() {
-                return Err(MultiFileError::InvalidHostedRelation);
+        let Some(expected) = self.expected_by_name.get(table.name.as_ref()) else {
+            for row in &table.rows {
+                if row.cells.len() != table.columns.len() {
+                    return Err(MultiFileError::InvalidHostedRelation);
+                }
             }
-        }
-        return Err(MultiFileError::HostedSchemaMismatch);
-    }
-    for (actual_col, expected_col) in table.columns.iter().zip(expected.columns.iter()) {
-        if actual_col.as_ref() != expected_col.name.as_ref() {
+            return Err(MultiFileError::HostedSchemaMismatch);
+        };
+        if table.columns.len() != expected.columns.len() {
+            for row in &table.rows {
+                if row.cells.len() != table.columns.len() {
+                    return Err(MultiFileError::InvalidHostedRelation);
+                }
+            }
             return Err(MultiFileError::HostedSchemaMismatch);
         }
+        for (actual_col, expected_col) in table.columns.iter().zip(expected.columns.iter()) {
+            if actual_col.as_ref() != expected_col.name.as_ref() {
+                return Err(MultiFileError::HostedSchemaMismatch);
+            }
+        }
+        for row in &table.rows {
+            self.validate_row(row, &expected.columns)?;
+        }
+        Ok(())
     }
-    for row in &table.rows {
-        validate_hosted_row(row, &expected.columns, file_lengths)?;
-    }
-    Ok(())
 }
 
 /// Validate unique file identities, extracted/hosted relation names, column names/order, cell types,
@@ -241,7 +244,11 @@ pub(super) fn validate_relations(
         }
     }
 
-    let mut col_names: BTreeSet<&str> = BTreeSet::new();
+    let mut validator = HostedRelationsValidator {
+        expected_by_name,
+        file_lengths,
+        col_names: BTreeSet::new(),
+    };
     for table in hosted_tables {
         let name = table.name.as_ref();
         if name.trim().is_empty() {
@@ -253,7 +260,7 @@ pub(super) fn validate_relations(
         if !seen.insert(name) {
             return Err(MultiFileError::DuplicateRelationName);
         }
-        validate_hosted_table(table, &expected_by_name, &file_lengths, &mut col_names)?;
+        validator.validate_table(table)?;
     }
     Ok(())
 }

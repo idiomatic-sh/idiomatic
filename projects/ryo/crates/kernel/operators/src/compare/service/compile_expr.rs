@@ -9,10 +9,13 @@ use rustc_hash::FxHashSet;
 use ryo_plan::compare_plan::service::regex_check::glob_to_regex_source;
 use ryo_plan::compare_plan::types::{CompareComparison, CompareExpr};
 use ryo_plan::pattern_plan::types::Comparison;
+use ryo_ryoql::query_tokens::types::WordText;
+use std::sync::Arc;
 
 /// Encode a fixed-arity string tuple into a deterministic length-prefixed byte key.
 pub(super) fn encode_str_tuple(items: &[&str]) -> Box<[u8]> {
-    let mut buf = Vec::new();
+    let total_len: usize = items.iter().map(|item| 5_usize + item.len()).sum();
+    let mut buf = Vec::with_capacity(total_len);
     for item in items {
         let len = u32::try_from(item.len()).unwrap_or(u32::MAX);
         buf.push(0x01_u8);
@@ -22,12 +25,46 @@ pub(super) fn encode_str_tuple(items: &[&str]) -> Box<[u8]> {
     buf.into_boxed_slice()
 }
 
+/// High-water capacity cap for `TupleKeyEncoder`'s reusable byte scratch buffer.
+const TUPLE_KEY_RETAIN_CAP: usize = 4_096_usize;
+
+/// Reusable byte scratch buffer encoding tuple-set entries with zero per-row heap allocations.
+struct TupleKeyEncoder {
+    /// Reusable encoded byte buffer cleared before each tuple.
+    buf: Vec<u8>,
+}
+
+impl TupleKeyEncoder {
+    /// Construct a fresh encoder with an initial scratch buffer.
+    fn new() -> Self {
+        Self {
+            buf: Vec::with_capacity(64_usize),
+        }
+    }
+
+    /// Encode one tuple of `WordText` items into `self.buf` and return a borrowed byte slice.
+    fn encode_words(&mut self, items: &[WordText]) -> &[u8] {
+        self.buf.clear();
+        if self.buf.capacity() > TUPLE_KEY_RETAIN_CAP {
+            self.buf.shrink_to(TUPLE_KEY_RETAIN_CAP);
+        }
+        for item in items {
+            let bytes = item.as_ref().as_bytes();
+            let len = u32::try_from(bytes.len()).unwrap_or(u32::MAX);
+            self.buf.push(0x01_u8);
+            self.buf.extend_from_slice(&len.to_le_bytes());
+            self.buf.extend_from_slice(bytes);
+        }
+        self.buf.as_slice()
+    }
+}
+
 /// Compile one capture regex pattern at pack compile time.
-fn compile_capture_regex(pattern: &str) -> Result<Box<CompiledTextRegex>, CompareCompileError> {
+fn compile_capture_regex(pattern: &str) -> Result<Arc<CompiledTextRegex>, CompareCompileError> {
     let compiled = CompiledTextRegex::new(pattern)
         .ok()
         .ok_or(CompareCompileError::InvalidRegex)?;
-    Ok(Box::new(compiled))
+    Ok(Arc::new(compiled))
 }
 
 /// Post-order stack frame for iterative `compile_expr` (zero call-stack recursion).
@@ -39,7 +76,7 @@ enum CompileExprFrame<'a> {
     /// Combine the top two expressions into `CompiledCompareExpr::Concat`.
     MakeConcat,
     /// Wrap the top expression in `CompiledCompareExpr::Capture`.
-    MakeCapture(Box<CompiledTextRegex>),
+    MakeCapture(Arc<CompiledTextRegex>),
     /// Wrap the top expression in `CompiledCompareExpr::Lower`.
     MakeLower,
     /// Wrap the top expression in `CompiledCompareExpr::StripPrefix`.
@@ -56,100 +93,122 @@ enum CompileExprFrame<'a> {
     MakeSubtract,
 }
 
-/// Apply one post-order constructor frame to the compiled expression stack `out`.
-fn reduce_compile_expr_frame(
-    frame: CompileExprFrame<'_>,
-    out: &mut Vec<CompiledCompareExpr>,
-) -> Result<(), CompareCompileError> {
-    match frame {
-        CompileExprFrame::Compile(_) => return Err(CompareCompileError::InvalidRegex),
-        CompileExprFrame::MakeTuple(count) => {
-            let base = out
-                .len()
-                .checked_sub(count)
-                .ok_or(CompareCompileError::InvalidRegex)?;
-            let items: Vec<CompiledCompareExpr> = out.drain(base..).collect();
-            out.push(CompiledCompareExpr::Tuple(items.into_boxed_slice()));
-        }
-        CompileExprFrame::MakeConcat => {
-            let (Some(rhs), Some(lhs)) = (out.pop(), out.pop()) else {
-                return Err(CompareCompileError::InvalidRegex);
-            };
-            out.push(CompiledCompareExpr::Concat(Box::new(lhs), Box::new(rhs)));
-        }
-        CompileExprFrame::MakeCapture(regex) => {
-            let Some(inner) = out.pop() else {
-                return Err(CompareCompileError::InvalidRegex);
-            };
-            out.push(CompiledCompareExpr::Capture(Box::new(inner), regex));
-        }
-        CompileExprFrame::MakeLower => {
-            let Some(inner) = out.pop() else {
-                return Err(CompareCompileError::InvalidRegex);
-            };
-            out.push(CompiledCompareExpr::Lower(Box::new(inner)));
-        }
-        CompileExprFrame::MakeStripPrefix(affix) => {
-            let Some(inner) = out.pop() else {
-                return Err(CompareCompileError::InvalidRegex);
-            };
-            out.push(CompiledCompareExpr::StripPrefix(
-                Box::new(inner),
-                Box::from(affix),
-            ));
-        }
-        CompileExprFrame::MakeStripSuffix(affix) => {
-            let Some(inner) = out.pop() else {
-                return Err(CompareCompileError::InvalidRegex);
-            };
-            out.push(CompiledCompareExpr::StripSuffix(
-                Box::new(inner),
-                Box::from(affix),
-            ));
-        }
-        CompileExprFrame::MakeCharLen => {
-            let Some(inner) = out.pop() else {
-                return Err(CompareCompileError::InvalidRegex);
-            };
-            out.push(CompiledCompareExpr::CharLen(Box::new(inner)));
-        }
-        CompileExprFrame::MakeNaturalKey => {
-            let Some(inner) = out.pop() else {
-                return Err(CompareCompileError::InvalidRegex);
-            };
-            out.push(CompiledCompareExpr::NaturalKey(Box::new(inner)));
-        }
-        CompileExprFrame::MakeAdd => {
-            let (Some(rhs), Some(lhs)) = (out.pop(), out.pop()) else {
-                return Err(CompareCompileError::InvalidRegex);
-            };
-            out.push(CompiledCompareExpr::Add(Box::new(lhs), Box::new(rhs)));
-        }
-        CompileExprFrame::MakeSubtract => {
-            let (Some(rhs), Some(lhs)) = (out.pop(), out.pop()) else {
-                return Err(CompareCompileError::InvalidRegex);
-            };
-            out.push(CompiledCompareExpr::Subtract(Box::new(lhs), Box::new(rhs)));
+/// Stack builder reducing post-order `CompileExprFrame`s into a `CompiledCompareExpr`.
+struct ExprStack {
+    /// Post-order compiled expression stack.
+    out: Vec<CompiledCompareExpr>,
+}
+
+impl ExprStack {
+    /// Construct an expression reduction stack with initial capacity.
+    fn new() -> Self {
+        Self {
+            out: Vec::with_capacity(4_usize),
         }
     }
-    Ok(())
+
+    /// Apply one post-order constructor frame to `self.out`.
+    fn reduce(&mut self, frame: CompileExprFrame<'_>) -> Result<(), CompareCompileError> {
+        match frame {
+            CompileExprFrame::Compile(_) => return Err(CompareCompileError::InvalidRegex),
+            CompileExprFrame::MakeTuple(count) => {
+                let base = self
+                    .out
+                    .len()
+                    .checked_sub(count)
+                    .ok_or(CompareCompileError::InvalidRegex)?;
+                let items = self.out.split_off(base);
+                self.out.push(CompiledCompareExpr::Tuple(items));
+            }
+            CompileExprFrame::MakeConcat => {
+                let (Some(rhs), Some(lhs)) = (self.out.pop(), self.out.pop()) else {
+                    return Err(CompareCompileError::InvalidRegex);
+                };
+                self.out
+                    .push(CompiledCompareExpr::Concat(Box::new(lhs), Box::new(rhs)));
+            }
+            CompileExprFrame::MakeCapture(regex) => {
+                let Some(inner) = self.out.pop() else {
+                    return Err(CompareCompileError::InvalidRegex);
+                };
+                self.out
+                    .push(CompiledCompareExpr::Capture(Box::new(inner), regex));
+            }
+            CompileExprFrame::MakeLower => {
+                let Some(inner) = self.out.pop() else {
+                    return Err(CompareCompileError::InvalidRegex);
+                };
+                self.out.push(CompiledCompareExpr::Lower(Box::new(inner)));
+            }
+            CompileExprFrame::MakeStripPrefix(affix) => {
+                let Some(inner) = self.out.pop() else {
+                    return Err(CompareCompileError::InvalidRegex);
+                };
+                self.out.push(CompiledCompareExpr::StripPrefix(
+                    Box::new(inner),
+                    Arc::from(affix),
+                ));
+            }
+            CompileExprFrame::MakeStripSuffix(affix) => {
+                let Some(inner) = self.out.pop() else {
+                    return Err(CompareCompileError::InvalidRegex);
+                };
+                self.out.push(CompiledCompareExpr::StripSuffix(
+                    Box::new(inner),
+                    Arc::from(affix),
+                ));
+            }
+            CompileExprFrame::MakeCharLen => {
+                let Some(inner) = self.out.pop() else {
+                    return Err(CompareCompileError::InvalidRegex);
+                };
+                self.out.push(CompiledCompareExpr::CharLen(Box::new(inner)));
+            }
+            CompileExprFrame::MakeNaturalKey => {
+                let Some(inner) = self.out.pop() else {
+                    return Err(CompareCompileError::InvalidRegex);
+                };
+                self.out
+                    .push(CompiledCompareExpr::NaturalKey(Box::new(inner)));
+            }
+            CompileExprFrame::MakeAdd => {
+                let (Some(rhs), Some(lhs)) = (self.out.pop(), self.out.pop()) else {
+                    return Err(CompareCompileError::InvalidRegex);
+                };
+                self.out
+                    .push(CompiledCompareExpr::Add(Box::new(lhs), Box::new(rhs)));
+            }
+            CompileExprFrame::MakeSubtract => {
+                let (Some(rhs), Some(lhs)) = (self.out.pop(), self.out.pop()) else {
+                    return Err(CompareCompileError::InvalidRegex);
+                };
+                self.out
+                    .push(CompiledCompareExpr::Subtract(Box::new(lhs), Box::new(rhs)));
+            }
+        }
+        Ok(())
+    }
 }
 
 /// Compile a `CompareExpr` into a `CompiledCompareExpr` with precompiled regexes (iterative).
 pub(super) fn compile_expr(expr: &CompareExpr) -> Result<CompiledCompareExpr, CompareCompileError> {
     let mut work = vec![CompileExprFrame::Compile(expr)];
-    let mut out: Vec<CompiledCompareExpr> = Vec::with_capacity(4);
+    let mut stack = ExprStack::new();
     while let Some(frame) = work.pop() {
         let CompileExprFrame::Compile(cur) = frame else {
-            reduce_compile_expr_frame(frame, &mut out)?;
+            stack.reduce(frame)?;
             continue;
         };
         match cur {
-            CompareExpr::Column(col_ref) => out.push(CompiledCompareExpr::Column(*col_ref)),
+            CompareExpr::Column(col_ref) => stack.out.push(CompiledCompareExpr::Column(*col_ref)),
             CompareExpr::Text(text) => {
-                out.push(CompiledCompareExpr::Text(Box::from(text.as_ref())));
+                stack
+                    .out
+                    .push(CompiledCompareExpr::Text(Arc::from(text.as_ref())));
             }
-            CompareExpr::Number(num) => out.push(CompiledCompareExpr::Number(i64::from(*num))),
+            CompareExpr::Number(num) => {
+                stack.out.push(CompiledCompareExpr::Number(i64::from(*num)));
+            }
             CompareExpr::Tuple(items) => {
                 work.push(CompileExprFrame::MakeTuple(items.len()));
                 work.extend(items.iter().rev().map(CompileExprFrame::Compile));
@@ -200,12 +259,12 @@ pub(super) fn compile_expr(expr: &CompareExpr) -> Result<CompiledCompareExpr, Co
             }
         }
     }
-    out.pop().ok_or(CompareCompileError::InvalidRegex)
+    stack.out.pop().ok_or(CompareCompileError::InvalidRegex)
 }
 
 /// Compile a non-empty glob alternation set into a single anchored `CompiledTextRegex`.
 fn compile_glob_set_regex(
-    globs: &[ryo_ryoql::query_tokens::types::WordText],
+    globs: &[WordText],
 ) -> Result<CompiledCompareMatcher, CompareCompileError> {
     let mut pattern_src = String::from("(?:");
     for (idx, glob) in globs.iter().enumerate() {
@@ -279,9 +338,9 @@ pub(super) fn compile_comparison(
             }
             CompareExpr::TupleSet(rows) => {
                 let mut set = FxHashSet::default();
+                let mut encoder = TupleKeyEncoder::new();
                 for row in rows {
-                    let refs: Vec<&str> = row.iter().map(AsRef::as_ref).collect();
-                    set.extend([encode_str_tuple(&refs)]);
+                    set.extend([Box::<[u8]>::from(encoder.encode_words(row))]);
                 }
                 CompiledCompareMatcher::TupleSet(Box::new(set))
             }

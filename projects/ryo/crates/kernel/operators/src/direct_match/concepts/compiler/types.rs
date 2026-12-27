@@ -54,14 +54,6 @@ pub(super) struct ByteBox(
     pub(super) Box<[u8]>,
 );
 
-/// Owned growable byte buffer wrapper used during regex/needle extraction.
-#[repr(transparent)]
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(super) struct ByteBuf(
-    /// Underlying byte vector.
-    pub(super) Vec<u8>,
-);
-
 /// Borrowed slice of boxed byte words.
 #[repr(transparent)]
 #[derive(Clone, Copy, Debug)]
@@ -76,14 +68,6 @@ pub(super) struct WordSlice<'a>(
 pub(super) struct FirstByteMask(
     /// Low (0..64) and high (64..128) ASCII bitmask words.
     pub(super) [u64; 2],
-);
-
-/// 256-bit byte acceptance mask stored as four 64-bit words.
-#[repr(transparent)]
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) struct FourWordMask(
-    /// Four 64-bit mask words covering bytes 0..256.
-    pub(super) [u64; 4],
 );
 
 /// Numeric key wrapping a syntax kind code or fast-gate score.
@@ -164,14 +148,6 @@ pub(super) struct PrimaryTier(
 pub(super) struct ClauseU16(
     /// Underlying 16-bit clause index.
     pub(super) u16,
-);
-
-/// Deduplication key holding a sorted list of 16-bit clause identifiers.
-#[repr(transparent)]
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
-pub(super) struct ClauseIdSet(
-    /// Underlying clause IDs.
-    pub(super) Vec<u16>,
 );
 
 /// Optional pack-wide suppression comment grammar specification.
@@ -634,14 +610,6 @@ pub(super) enum ParentTarget<'a> {
         /// Target shape of the parent edge.
         target: &'a CompiledShape,
     },
-}
-
-/// Optional borrowed reference to a compiled shape.
-pub(super) enum ShapeRef<'a> {
-    /// No shape was found.
-    Absent,
-    /// Borrowed compiled shape reference.
-    Found(&'a CompiledShape),
 }
 
 /// Optional field code selected for the next dispatch-trie split.

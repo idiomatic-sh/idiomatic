@@ -344,8 +344,13 @@ fn manifest_column_forms_read_the_supplied_model() {
     let mut elements = Elements::empty();
     let mut symbols = Symbols::empty();
     let writer = author_fixture::writer(Off);
-    let mut builder =
-        writer.table_builder(&mut elements, &mut symbols, ByteSlice::from(&b"fn"[..]));
+    let mut builder = writer.table_builder(
+        element_reads::types::TableStorage {
+            elements: &mut elements,
+            symbols: &mut symbols,
+        },
+        ByteSlice::from(&b"fn"[..]),
+    );
     writer.enter_node(&mut builder, KindBits::from(1_u16), Offset::from(0));
     writer.token(
         &mut builder,

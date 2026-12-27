@@ -23,6 +23,15 @@ impl<S: SymbolTableServicePort, I: Instruments> NamesService<S, I> {
     pub(super) const fn new(table: S, instruments: I) -> Self {
         Self { table, instruments }
     }
+
+    /// Appends the source byte range `start..end` into `engine`'s derived byte buffer.
+    fn push_bytes(engine: &mut SymbolsEngine, source: ByteSlice<'_>, start: Offset, end: Offset) {
+        let start_index = usize::try_from(u32::from(start)).unwrap_or(usize::MAX);
+        let end_index = usize::try_from(u32::from(end)).unwrap_or(usize::MAX);
+        if let Some(slice) = <&[u8]>::from(source).get(start_index..end_index) {
+            engine.derived.as_mut().extend_from_slice(slice);
+        }
+    }
 }
 impl<S: SymbolTableServicePort, I: Instruments> NamesServicePort for NamesService<S, I> {
     fn begin_name(&self, symbols: &Symbols) -> NameStart {
@@ -60,7 +69,7 @@ impl<S: SymbolTableServicePort, I: Instruments> NamesServicePort for NamesServic
         };
         let storage = engine.storage.get(at).copied();
         match storage {
-            Some(SymbolStorage::Source) => push_bytes(engine, source, start, end),
+            Some(SymbolStorage::Source) => Self::push_bytes(engine, source, start, end),
             Some(SymbolStorage::Derived) => {
                 let start_index = usize::try_from(u32::from(start)).unwrap_or(usize::MAX);
                 let end_index = usize::try_from(u32::from(end)).unwrap_or(usize::MAX);
@@ -74,7 +83,7 @@ impl<S: SymbolTableServicePort, I: Instruments> NamesServicePort for NamesServic
     }
 
     fn push_span(&self, symbols: &mut Symbols, source: ByteSlice<'_>, start: Offset, end: Offset) {
-        push_bytes(&mut symbols.0, source, start, end);
+        Self::push_bytes(&mut symbols.0, source, start, end);
     }
 
     fn push_text(&self, symbols: &mut Symbols, text: NameText<'_>) {
@@ -84,14 +93,4 @@ impl<S: SymbolTableServicePort, I: Instruments> NamesServicePort for NamesServic
             .0
             .extend_from_slice(<&str>::from(text).as_bytes());
     }
-}
-
-/// Appends the source byte range `start..end` into `engine`'s derived byte buffer.
-fn push_bytes(engine: &mut SymbolsEngine, source: ByteSlice<'_>, start: Offset, end: Offset) {
-    let start_index = usize::try_from(u32::from(start)).unwrap_or(usize::MAX);
-    let end_index = usize::try_from(u32::from(end)).unwrap_or(usize::MAX);
-    let slice = <&[u8]>::from(source)
-        .get(start_index..end_index)
-        .unwrap_or(&[]);
-    engine.derived.as_mut().extend_from_slice(slice);
 }

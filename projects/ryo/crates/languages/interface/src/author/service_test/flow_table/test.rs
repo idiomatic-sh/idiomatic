@@ -85,8 +85,10 @@ fn write_sample_graph(builder: &mut TableBuilder<'_>) -> [BlockNumber; 3] {
 fn blocks_are_numbered_from_zero_in_the_order_given() {
     let (mut elements, mut symbols) = (Elements::empty(), Symbols::empty());
     let mut builder = author_fixture::writer(Off).table_builder(
-        &mut elements,
-        &mut symbols,
+        crate::author::concepts::element_reads::types::TableStorage {
+            elements: &mut elements,
+            symbols: &mut symbols,
+        },
         ByteSlice::from(&b"x"[..]),
     );
     let numbers = write_sample_graph(&mut builder);
@@ -121,15 +123,19 @@ fn the_next_file_sees_none_of_the_last_files_graph() {
     let (mut elements, mut symbols) = (Elements::empty(), Symbols::empty());
     {
         let mut builder = author_fixture::writer(Off).table_builder(
-            &mut elements,
-            &mut symbols,
+            crate::author::concepts::element_reads::types::TableStorage {
+                elements: &mut elements,
+                symbols: &mut symbols,
+            },
             ByteSlice::from(&b"x"[..]),
         );
         let _first: [BlockNumber; 3] = write_sample_graph(&mut builder);
     }
     let mut next_builder = author_fixture::writer(Off).table_builder(
-        &mut elements,
-        &mut symbols,
+        crate::author::concepts::element_reads::types::TableStorage {
+            elements: &mut elements,
+            symbols: &mut symbols,
+        },
         ByteSlice::from(&b"y"[..]),
     );
     let number = fixtures::add_flow_block(

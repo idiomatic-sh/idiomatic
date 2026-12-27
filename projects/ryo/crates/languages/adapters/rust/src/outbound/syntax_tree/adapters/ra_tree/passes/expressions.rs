@@ -135,57 +135,172 @@ pub(in super::super) fn expression_pure(root: GreenView<'_>) -> Result<SyntaxVal
     Ok(SyntaxValue::Number(1_i64.into()))
 }
 
-/// Record entry into one green node while serializing `ExpressionKey`.
-fn enter_key_node(kind: SyntaxKind, state: &mut KeyState) {
-    state.macro_depth =
-        Count::from(usize::from(state.macro_depth) + usize::from(kind == SyntaxKind::TOKEN_TREE));
-    if !matches!(
-        kind,
-        SyntaxKind::LITERAL
-            | SyntaxKind::PAREN_EXPR
-            | SyntaxKind::PREFIX_EXPR
-            | SyntaxKind::BIN_EXPR
-    ) {
-        state.other_operands = Count::from(usize::from(state.other_operands) + 1);
+impl KeyState {
+    /// Record entry into one green node while serializing `ExpressionKey`.
+    fn enter_node(&mut self, kind: SyntaxKind) {
+        self.macro_depth = Count::from(
+            usize::from(self.macro_depth) + usize::from(kind == SyntaxKind::TOKEN_TREE),
+        );
+        if !matches!(
+            kind,
+            SyntaxKind::LITERAL
+                | SyntaxKind::PAREN_EXPR
+                | SyntaxKind::PREFIX_EXPR
+                | SyntaxKind::BIN_EXPR
+        ) {
+            self.other_operands = Count::from(usize::from(self.other_operands) + 1);
+        }
+        self.frames.push(KeyFrame {
+            kind,
+            first_literal: Count::from(self.literals.len()),
+            other_operands: self.other_operands,
+        });
+        if kind != SyntaxKind::PAREN_EXPR {
+            self.key.0.push('(');
+        }
     }
-    state.frames.push(KeyFrame {
-        kind,
-        first_literal: Count::from(state.literals.len()),
-        other_operands: state.other_operands,
-    });
-    if kind != SyntaxKind::PAREN_EXPR {
-        state.key.0.push('(');
-    }
-}
 
-/// Close the active green node frame and resolve inferred literal types when needed.
-fn exit_key_node(state: &mut KeyState) -> Result<(), FactMiss> {
-    let frame = state.frames.pop().ok_or(FactMiss::Syntax)?;
-    if matches!(frame.kind, SyntaxKind::LITERAL | SyntaxKind::BIN_EXPR)
-        && frame.other_operands == state.other_operands
-        && matches!(
-            state
-                .frames
-                .iter()
-                .rev()
-                .map(|ancestor| ancestor.kind)
-                .find(|ancestor| !matches!(
-                    ancestor,
+    /// Close the active green node frame and resolve inferred literal types when needed.
+    fn exit_node(&mut self) -> Result<(), FactMiss> {
+        let frame = self.frames.pop().ok_or(FactMiss::Syntax)?;
+        if matches!(frame.kind, SyntaxKind::LITERAL | SyntaxKind::BIN_EXPR)
+            && frame.other_operands == self.other_operands
+        {
+            let mut enclosing_cast_or_call = Flag::Lowered;
+            for ancestor in self.frames.iter().rev() {
+                if matches!(
+                    ancestor.kind,
                     SyntaxKind::PAREN_EXPR | SyntaxKind::PREFIX_EXPR
-                )),
-            Some(SyntaxKind::CAST_EXPR | SyntaxKind::ARG_LIST | SyntaxKind::METHOD_CALL_EXPR)
-        )
-        && let Some(numbers) = state.literals.get_mut(usize::from(frame.first_literal)..)
-    {
-        resolve_numbers(numbers);
+                ) {
+                    continue;
+                }
+                if matches!(
+                    ancestor.kind,
+                    SyntaxKind::CAST_EXPR | SyntaxKind::ARG_LIST | SyntaxKind::METHOD_CALL_EXPR
+                ) {
+                    enclosing_cast_or_call = Flag::Raised;
+                }
+                break;
+            }
+            if enclosing_cast_or_call == Flag::Raised
+                && let Some(numbers) = self.literals.get_mut(usize::from(frame.first_literal)..)
+            {
+                let mut single = Flag::Lowered;
+                let mut integer_suffix_idx = usize::MAX;
+                for (idx, number) in numbers.iter().enumerate() {
+                    match number {
+                        LiteralKey::Single(_) => single = Flag::Raised,
+                        LiteralKey::Integer(name)
+                            if integer_suffix_idx == usize::MAX && !name.is_empty() =>
+                        {
+                            integer_suffix_idx = idx;
+                        }
+                        LiteralKey::Integer(_)
+                        | LiteralKey::Double(_)
+                        | LiteralKey::Inferred(..) => {}
+                    }
+                }
+                let fallback_suffix: Box<str> = match numbers.get(integer_suffix_idx) {
+                    Some(LiteralKey::Integer(name)) => Box::from(name.as_ref()),
+                    _ => Box::from(I32_SUFFIX),
+                };
+                for number in numbers {
+                    match number {
+                        LiteralKey::Inferred(wide, narrow) => {
+                            *number = if single == Flag::Raised {
+                                LiteralKey::Single(*narrow)
+                            } else {
+                                LiteralKey::Double(*wide)
+                            };
+                        }
+                        LiteralKey::Integer(name) if name.is_empty() => {
+                            *name = Box::from(fallback_suffix.as_ref());
+                        }
+                        LiteralKey::Integer(_) | LiteralKey::Single(_) | LiteralKey::Double(_) => {}
+                    }
+                }
+            }
+        }
+        self.macro_depth = Count::from(
+            usize::from(self.macro_depth) - usize::from(frame.kind == SyntaxKind::TOKEN_TREE),
+        );
+        if frame.kind != SyntaxKind::PAREN_EXPR {
+            self.key.0.push(')');
+        }
+        Ok(())
     }
-    state.macro_depth = Count::from(
-        usize::from(state.macro_depth) - usize::from(frame.kind == SyntaxKind::TOKEN_TREE),
-    );
-    if frame.kind != SyntaxKind::PAREN_EXPR {
-        state.key.0.push(')');
+
+    /// Append one token to `self` and update numeric literal / cast state.
+    fn emit_token(&mut self, kind: SyntaxKind, text: LexemeText<'_>) -> Result<(), FactMiss> {
+        if kind.is_trivia()
+            || (matches!(kind, SyntaxKind::L_PAREN | SyntaxKind::R_PAREN)
+                && self
+                    .frames
+                    .last()
+                    .is_some_and(|frame| frame.kind == SyntaxKind::PAREN_EXPR))
+        {
+            return Ok(());
+        }
+        if matches!(kind, SyntaxKind::INT_NUMBER | SyntaxKind::FLOAT_NUMBER)
+            && usize::from(self.macro_depth) == 0
+        {
+            let literal_key = self.decode_numeric_key(text)?;
+            self.literals.push(literal_key);
+        } else {
+            let pending = self.cast_operand;
+            self.cast_operand = CastOperand::Absent;
+            if let CastOperand::At(first) = pending
+                && kind == SyntaxKind::IDENT
+                && matches!(text.0, I32_SUFFIX | U32_SUFFIX)
+                && let Some([LiteralKey::Integer(name)]) =
+                    self.literals.get_mut(usize::from(first)..)
+                && name.as_ref() == U32_SUFFIX
+            {
+                *name = Box::from(I32_SUFFIX);
+            }
+            if kind == SyntaxKind::AS_KW
+                && let Some(frame) = self.frames.last()
+                && frame.kind == SyntaxKind::CAST_EXPR
+                && frame.other_operands == self.other_operands
+            {
+                self.cast_operand = CastOperand::At(frame.first_literal);
+            }
+            self.key.0.push_str(text.0);
+        }
+        self.key.0.push('\0');
+        Ok(())
     }
-    Ok(())
+
+    /// Decode one numeric literal token into its expression-key representation.
+    fn decode_numeric_key(&mut self, text: LexemeText<'_>) -> Result<LiteralKey, FactMiss> {
+        let number = literals::decode_number(text)?;
+        match number.value {
+            NumberValue::Integer(value) => {
+                self.key.0.push_str(&value.0.to_string());
+                let suffix = match number.suffix {
+                    NumericSuffix::Absent => Box::default(),
+                    NumericSuffix::Present(name) => Box::from(<&str>::from(name)),
+                };
+                Ok(LiteralKey::Integer(suffix))
+            }
+            NumberValue::Float(bits) => {
+                self.key.0.push('#');
+                match number.suffix {
+                    NumericSuffix::Present(name) if <&str>::from(name) == F32_SUFFIX => {
+                        Ok(LiteralKey::Single(bits.into()))
+                    }
+                    NumericSuffix::Present(name) if <&str>::from(name) == F64_SUFFIX => {
+                        Ok(LiteralKey::Double(bits.into()))
+                    }
+                    NumericSuffix::Absent => Ok(LiteralKey::Inferred(
+                        bits.into(),
+                        literals::parse_float(text, LexemeText(F32_SUFFIX))?.into(),
+                    )),
+                    NumericSuffix::Present(_) => Err(FactMiss::Syntax),
+                }
+            }
+        }
+    }
 }
 
 /// Serialize `ExpressionKey` directly from `GreenView` without re-lexing or re-parsing.
@@ -203,21 +318,21 @@ pub(in super::super) fn expression_key(root: GreenView<'_>) -> Result<SyntaxValu
         cast_operand: CastOperand::Absent,
         other_operands: Count::from(0_usize),
     };
-    enter_key_node(root_kind, &mut state);
+    state.enter_node(root_kind);
     let mut work = vec![schemas::green_children(root)];
 
     while let Some(iter) = work.last_mut() {
         let Some(child) = iter.next() else {
             drop(work.pop());
-            exit_key_node(&mut state)?;
+            state.exit_node()?;
             continue;
         };
         match child {
             GreenChild::Node { green, .. } => {
-                enter_key_node(schemas::raw_kind(green.0.kind().0), &mut state);
+                state.enter_node(schemas::raw_kind(green.0.kind().0));
                 work.push(schemas::green_children(green));
             }
-            GreenChild::Token { kind, text, .. } => emit_key_token(kind, text, &mut state)?,
+            GreenChild::Token { kind, text, .. } => state.emit_token(kind, text)?,
         }
     }
     if !state.frames.is_empty() {
@@ -227,107 +342,4 @@ pub(in super::super) fn expression_key(root: GreenView<'_>) -> Result<SyntaxValu
         shape: state.key.0.into_boxed_str(),
         literals: state.literals.into_boxed_slice(),
     }))
-}
-
-/// Append one token to `state` and update numeric literal / cast state.
-fn emit_key_token(
-    kind: SyntaxKind,
-    text: LexemeText<'_>,
-    state: &mut KeyState,
-) -> Result<(), FactMiss> {
-    if kind.is_trivia()
-        || (matches!(kind, SyntaxKind::L_PAREN | SyntaxKind::R_PAREN)
-            && state
-                .frames
-                .last()
-                .is_some_and(|frame| frame.kind == SyntaxKind::PAREN_EXPR))
-    {
-        return Ok(());
-    }
-    if matches!(kind, SyntaxKind::INT_NUMBER | SyntaxKind::FLOAT_NUMBER)
-        && usize::from(state.macro_depth) == 0
-    {
-        state.literals.push(numeric_key(text, &mut state.key)?);
-    } else {
-        let pending = state.cast_operand;
-        state.cast_operand = CastOperand::Absent;
-        if let CastOperand::At(first) = pending
-            && kind == SyntaxKind::IDENT
-            && matches!(text.0, I32_SUFFIX | U32_SUFFIX)
-            && let Some([LiteralKey::Integer(name)]) = state.literals.get_mut(usize::from(first)..)
-            && name.as_ref() == U32_SUFFIX
-        {
-            *name = Box::from(I32_SUFFIX);
-        }
-        if kind == SyntaxKind::AS_KW
-            && let Some(frame) = state.frames.last()
-            && frame.kind == SyntaxKind::CAST_EXPR
-            && frame.other_operands == state.other_operands
-        {
-            state.cast_operand = CastOperand::At(frame.first_literal);
-        }
-        state.key.0.push_str(text.0);
-    }
-    state.key.0.push('\0');
-    Ok(())
-}
-
-/// Resolve numeric literal precisions inside a closed operand.
-fn resolve_numbers(numbers: &mut [LiteralKey]) {
-    let single = numbers
-        .iter()
-        .any(|number| matches!(number, LiteralKey::Single(_)));
-    let integer = numbers
-        .iter()
-        .find_map(|number| match number {
-            LiteralKey::Integer(name) => (!name.is_empty()).then_some(name.as_ref()),
-            LiteralKey::Single(_) | LiteralKey::Double(_) | LiteralKey::Inferred(..) => None,
-        })
-        .map(Box::<str>::from);
-    for number in numbers {
-        match number {
-            LiteralKey::Inferred(wide, narrow) => {
-                *number = if single {
-                    LiteralKey::Single(*narrow)
-                } else {
-                    LiteralKey::Double(*wide)
-                };
-            }
-            LiteralKey::Integer(name) if name.is_empty() => {
-                *name = Box::from(integer.as_deref().unwrap_or(I32_SUFFIX));
-            }
-            LiteralKey::Integer(_) | LiteralKey::Single(_) | LiteralKey::Double(_) => {}
-        }
-    }
-}
-
-/// Decode one numeric literal token into its expression-key representation.
-fn numeric_key(text: LexemeText<'_>, key: &mut ShapeBuffer) -> Result<LiteralKey, FactMiss> {
-    let number = literals::decode_number(text)?;
-    match number.value {
-        NumberValue::Integer(value) => {
-            key.0.push_str(&value.0.to_string());
-            let suffix = match number.suffix {
-                NumericSuffix::Absent => Box::default(),
-                NumericSuffix::Present(name) => Box::from(<&str>::from(name)),
-            };
-            Ok(LiteralKey::Integer(suffix))
-        }
-        NumberValue::Float(bits) => {
-            key.0.push('#');
-            match number.suffix {
-                NumericSuffix::Present(name) if <&str>::from(name) == F32_SUFFIX => {
-                    Ok(LiteralKey::Single(bits.into()))
-                }
-                NumericSuffix::Present(name) if <&str>::from(name) == F64_SUFFIX => {
-                    Ok(LiteralKey::Double(bits.into()))
-                }
-                NumericSuffix::Absent => Ok(LiteralKey::Inferred(
-                    bits.into(),
-                    literals::parse_float(text, LexemeText(F32_SUFFIX))?.into(),
-                )),
-                NumericSuffix::Present(_) => Err(FactMiss::Syntax),
-            }
-        }
-    }
 }

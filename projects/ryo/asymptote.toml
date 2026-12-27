@@ -619,10 +619,10 @@ timeout-seconds = 1800
 [[tools]]
 id = "e2e-bmf-ratchet"
 groups = ["pr", "pr-perf", "pr-perf-main", "benchmarks"]
-# Emit deterministic multi-language Asymptote BMF JSON (nodes_visited, anchor_dispatches, dispatches_per_1k_nodes, alloc_count, alloc_bytes).
+# Emit deterministic multi-language Asymptote BMF JSON (nodes_visited, anchor_dispatches, dispatches_per_1k_nodes, alloc_count, alloc_bytes, alloc_bytes_per_source_byte, allocs_per_kb).
 run = ["bash", "-c", "set -euo pipefail; cargo fetch --locked; cp Cargo.lock ../../tools/perf/e2e-gate/runner/Cargo.lock; cargo fetch --manifest-path ../../tools/perf/e2e-gate/runner/Cargo.toml; target_dir=\"${CARGO_TARGET_DIR:-../../target}\"; cargo build --release --offline --manifest-path ../../tools/perf/e2e-gate/runner/Cargo.toml --features jemalloc --target-dir \"$target_dir\" >&2; \"$target_dir/release/e2e-shootout\" bmf-ratchet"]
 output = "bmf"
-tolerance-percent = { anchor_dispatches = 2, dispatches_per_1k_nodes = 2, alloc_count = 3, alloc_bytes = 3 }
+tolerance-percent = { anchor_dispatches = 2, dispatches_per_1k_nodes = 2, alloc_count = 3, alloc_bytes = 3, alloc_bytes_per_source_byte = 3, allocs_per_kb = 3 }
 timeout-seconds = 1800
 [[tools]]
 id = "component-timings"

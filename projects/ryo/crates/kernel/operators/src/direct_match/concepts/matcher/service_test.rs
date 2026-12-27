@@ -2,7 +2,7 @@
 
 use super::factory;
 use super::interface::{MatcherServicePort, MatcherSessionServicePort as _};
-use super::types::{NodeStep, RootTokenCache};
+use super::types::{MatchTarget, NodeStep, RootTokenCache};
 use crate::direct_match::concepts::vm_ir::ops::{VmOp, VmProgram};
 use crate::direct_match::schema::internal::{CompiledPolicy, TokenRootPresence};
 use crate::direct_match::schema::{
@@ -235,12 +235,17 @@ where
         source: SourceBytes(b"abc"),
         line_starts: &mut line_starts,
         base_ancestors: &[],
+        base_anc_counts: &[],
         extra_ancestors: &mut extra_ancestors,
         line_tokens: &[],
         timing: MatcherTiming::Unobserved,
     };
+    let mut target = MatchTarget {
+        step: &mut step,
+        hits: &mut hits,
+    };
     session
-        .match_root(&mut step, ClauseId(0), root, facts, &clause, &mut hits)
+        .match_root(&mut target, ClauseId(0), root, facts, &clause)
         .expect("trivial emit clause should match");
     assert_eq!(hits.len(), 1);
     assert_eq!(hits[0].clause, ClauseId(0));

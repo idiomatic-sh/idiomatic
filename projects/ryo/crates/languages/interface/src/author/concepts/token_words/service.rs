@@ -1,8 +1,7 @@
 //! Intern a complete ordered batch on one worker.
 use super::interface::TokenWordsServicePort;
-use super::types::{TokenWordBuffer, TokenWordSpelling};
+use super::types::{TokenWordSink, TokenWordSpelling};
 use crate::author::concepts::symbol_table::interface::SymbolTableServicePort;
-use crate::author::concepts::symbol_table::types::Symbols;
 use crate::author::types::ByteSlice;
 use crate::connection::concepts::points::types::{LanguageCount, LanguagePoint};
 use instrumentation::{CountAmount, CountName, Instruments, MeasurementCount, PointName};
@@ -31,26 +30,28 @@ impl<S: SymbolTableServicePort + Clone, I: Instruments> TokenWordsServicePort
 
     fn collect_words<'s, 'out>(
         &self,
-        symbols: &mut Symbols,
+        sink: TokenWordSink<'_, 'out>,
         source: ByteSlice<'_>,
         spellings: impl ExactSizeIterator<Item = TokenWordSpelling<'s>>,
-        words: &'out mut TokenWordBuffer,
     ) -> &'out [Symbol] {
         let start = self
             .instruments
             .enter(PointName::from(LanguagePoint::TokenWords));
-        words.0.clear();
-        words.0.reserve(spellings.len());
+        sink.words.0.clear();
+        sink.words.0.reserve(spellings.len());
         for spelling in spellings {
-            words.0.push(match spelling {
+            sink.words.0.push(match spelling {
                 TokenWordSpelling::Omitted => Symbol::NO_SYMBOL,
-                TokenWordSpelling::Source(span) => self
-                    .table
-                    .intern_source(symbols, source, span.start, span.end),
-                TokenWordSpelling::Text(text) => self.table.intern_derived(symbols, source, text),
+                TokenWordSpelling::Source(span) => {
+                    self.table
+                        .intern_source(sink.symbols, source, span.start, span.end)
+                }
+                TokenWordSpelling::Text(text) => {
+                    self.table.intern_derived(sink.symbols, source, text)
+                }
             });
         }
-        let value = CountAmount::from(u64::try_from(words.0.len()).unwrap_or(u64::MAX));
+        let value = CountAmount::from(u64::try_from(sink.words.0.len()).unwrap_or(u64::MAX));
         self.instruments.leave(
             start,
             &[MeasurementCount {
@@ -58,6 +59,6 @@ impl<S: SymbolTableServicePort + Clone, I: Instruments> TokenWordsServicePort
                 value,
             }],
         );
-        &words.0
+        &sink.words.0
     }
 }

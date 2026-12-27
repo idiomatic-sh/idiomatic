@@ -235,7 +235,7 @@ pub(super) enum OccResolution {
 }
 
 /// Compact 4-byte per-occurrence qualified-name prefix tag (zero per-node heap alloc).
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub(super) struct QualPrefix(u32);
 
 impl QualPrefix {

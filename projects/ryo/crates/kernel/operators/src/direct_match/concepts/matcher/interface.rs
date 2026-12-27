@@ -1,7 +1,7 @@
 //! Contract for the zero-alloc flat register VM structural matcher.
 
-use super::types::{NodeStep, RootTokenCache, TokenRootAnchor};
-use crate::direct_match::schema::{ClauseId, CompiledClause, StructuralHit};
+use super::types::{MatchTarget, RootTokenCache, TokenRootAnchor};
+use crate::direct_match::schema::{ClauseId, CompiledClause};
 use instrumentation::Instruments;
 use ryo_language::connection::errors::WalkError;
 use ryo_language::walk::concepts::syntax_tree::interface::SyntaxTreeServicePort;
@@ -12,18 +12,17 @@ pub trait MatcherSessionServicePort<Node> {
     /// Reset per-node root token cache state before dispatching clauses on one visited AST node.
     fn begin_node(&mut self, node: Node, cache_root_tokens: RootTokenCache);
 
-    /// Match a root AST node against `clause.vm` and append surviving hits directly to `hits`.
+    /// Match a root AST node against `clause.vm` and append surviving hits directly to `target.hits`.
     ///
     /// # Errors
     /// Propagates tree or span invariant failures.
     fn match_root(
         &mut self,
-        step: &mut NodeStep<'_, Node>,
+        target: &mut MatchTarget<'_, '_, Node>,
         cid: ClauseId,
         node: Node,
         facts: NodeFacts,
         clause: &CompiledClause,
-        hits: &mut Vec<StructuralHit<Node>>,
     ) -> Result<(), WalkError>;
 
     /// Match a `Token` or `Element` root shape against one direct lexical token of `anchor.owner`.
@@ -32,11 +31,10 @@ pub trait MatcherSessionServicePort<Node> {
     /// Propagates tree or span invariant failures.
     fn match_token_root(
         &mut self,
-        step: &mut NodeStep<'_, Node>,
+        target: &mut MatchTarget<'_, '_, Node>,
         cid: ClauseId,
         anchor: TokenRootAnchor<Node>,
         clause: &CompiledClause,
-        hits: &mut Vec<StructuralHit<Node>>,
     ) -> Result<(), WalkError>;
 }
 

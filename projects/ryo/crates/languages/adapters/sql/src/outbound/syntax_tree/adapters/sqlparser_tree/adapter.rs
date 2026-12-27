@@ -458,7 +458,9 @@ where
         };
         let start = usize::try_from(range.start.0).unwrap_or(0_usize);
         let end = usize::try_from(range.end.0).unwrap_or(0_usize);
-        let slice = bucketed.tokens.get(start..end).unwrap_or_default();
+        let Some(slice) = bucketed.tokens.get(start..end) else {
+            return;
+        };
         tokens::filter_slice(slice, selection, out);
     }
 

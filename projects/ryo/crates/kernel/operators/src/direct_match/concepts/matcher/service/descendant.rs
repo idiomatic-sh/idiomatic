@@ -3,9 +3,9 @@
 use super::super::constants::UNRESOLVED_FI;
 use super::super::interface::MatcherServicePort;
 use super::super::types::{
-    AncDelta, AxisSession, AxisStep, Cand, DescCtx, DescWorkItem, MatchFlow, SlotLookup, VmRun,
+    AncDelta, AxisEval, AxisStep, Cand, DescCtx, DescWorkItem, MatchFlow, SlotLookup, VmRun,
 };
-use super::{MatcherSessionService, axes, cache, descendant_keyed, local, session};
+use super::{MatcherSessionService, cache, descendant_keyed, local};
 use crate::direct_match::concepts::vm_ir::ops::{DescAxisData, DescLowerBound, DescUpperBound};
 use crate::direct_match::concepts::vm_ir::schema::{DynNeedleTarget, NeedleSlot, SibKeyMode};
 use crate::direct_walk::schema::AncestorFrame;
@@ -32,316 +32,12 @@ enum DescBounds {
 /// Return `Flag::Raised` when `stops` is non-empty and contains `kind`.
 #[inline]
 pub(super) fn stops_contain(stops: &[KindBits], kind: KindBits) -> Flag {
-    if !stops.is_empty() && stops.contains(&kind) {
-        Flag::Raised
-    } else {
-        Flag::Lowered
-    }
-}
-
-/// Release `desc_stack` back to `stack_base` without freeing intra-file capacity.
-#[inline]
-pub(super) fn release_desc_stack<Node>(stack: &mut Vec<DescWorkItem<Node>>, stack_base: usize) {
-    stack.truncate(stack_base);
-}
-
-/// Push direct children of `node` onto `desc_stack` in reverse order for exact preorder traversal.
-#[inline]
-pub(super) fn push_children_reversed<Owner, T>(
-    session_svc: &mut MatcherSessionService<'_, Owner, T>,
-    node: T::Node,
-) where
-    Owner: MatcherServicePort,
-    T: SyntaxTreeServicePort,
-{
-    let node_base = session_svc.state.nodes_buf.len();
-    session_svc
-        .tree
-        .children(node, &mut session_svc.state.nodes_buf);
-    let node_end = session_svc.state.nodes_buf.len();
-    if let Some(children) = session_svc.state.nodes_buf.get(node_base..node_end) {
-        session_svc
-            .state
-            .desc_stack
-            .extend(children.iter().rev().copied().map(DescWorkItem::Visit));
-    }
-    session_svc.state.nodes_buf.truncate(node_base);
-}
-
-/// Evaluate direct lexical tokens of `owner_frame` during descendant DFS.
-fn desc_dfs_tokens<Owner, T>(
-    session_svc: &mut MatcherSessionService<'_, Owner, T>,
-    run: &mut VmRun<'_, '_, T::Node>,
-    owner_frame: AncestorFrame<T::Node>,
-    dctx: &DescCtx<'_>,
-    sess: &mut AxisSession,
-) -> Result<AxisStep, WalkError>
-where
-    Owner: MatcherServicePort,
-    T: SyntaxTreeServicePort,
-{
-    let tok_base = axes::load_toks(session_svc, run.step, owner_frame.node, dctx.selection).0;
-    let tok_end = session_svc.state.toks_buf.len();
-    let mut step_out = AxisStep::More;
-    for idx in tok_base..tok_end {
-        let Some(&tok) = session_svc.state.toks_buf.get(idx) else {
-            break;
-        };
-        if tok.span.end.0 < dctx.min_end_req || tok.span.start.0 > dctx.max_start_allowed {
-            continue;
-        }
-        if local::kind_filter_matches(dctx.kinds, tok.kind) == Flag::Lowered {
-            continue;
-        }
-        let res = session::step_cand(
-            session_svc,
-            run,
-            sess,
-            Cand::Token {
-                owner: owner_frame,
-                token: tok,
-                fi: Count(idx - tok_base),
-                pos: Count(idx - tok_base),
-            },
-        )?;
-        if res != AxisStep::More {
-            step_out = res;
-            break;
+    for &stop_kind in stops {
+        if stop_kind == kind {
+            return Flag::Raised;
         }
     }
-    session_svc.state.toks_buf.truncate(tok_base);
-    Ok(step_out)
-}
-
-/// Inspect one strict descendant node when matching `MatchElement::Node` only.
-#[inline]
-fn desc_visit_node_only<Owner, T>(
-    session_svc: &mut MatcherSessionService<'_, Owner, T>,
-    run: &mut VmRun<'_, '_, T::Node>,
-    child: T::Node,
-    dctx: &DescCtx<'_>,
-    sess: &mut AxisSession,
-) -> Result<AxisStep, WalkError>
-where
-    Owner: MatcherServicePort,
-    T: SyntaxTreeServicePort,
-{
-    let child_kind = session_svc.tree.node_kind(child);
-    if stops_contain(dctx.stops, child_kind) == Flag::Raised {
-        return Ok(AxisStep::More);
-    }
-    let child_leaf = session_svc.tree.is_leaf(child);
-    if child_leaf == Flag::Raised || dctx.skip_mask[child_kind] == Flag::Raised {
-        if local::kind_filter_matches(dctx.kinds, child_kind) == Flag::Raised {
-            let child_facts = session_svc.tree.node(child);
-            if child_facts.span.end.0 < dctx.min_end_req
-                || child_facts.span.start.0 > dctx.max_start_allowed
-            {
-                return Ok(AxisStep::More);
-            }
-            return session::step_cand(
-                session_svc,
-                run,
-                sess,
-                Cand::Node {
-                    node: child,
-                    facts: child_facts,
-                    fi: UNRESOLVED_FI,
-                },
-            );
-        }
-        return Ok(AxisStep::More);
-    }
-    let child_facts = session_svc.tree.node(child);
-    if child_facts.span.end.0 < dctx.min_end_req
-        || child_facts.span.start.0 > dctx.max_start_allowed
-    {
-        return Ok(AxisStep::More);
-    }
-    if local::kind_filter_matches(dctx.kinds, child_facts.kind) == Flag::Raised {
-        let res = session::step_cand(
-            session_svc,
-            run,
-            sess,
-            Cand::Node {
-                node: child,
-                facts: child_facts,
-                fi: UNRESOLVED_FI,
-            },
-        )?;
-        if res != AxisStep::More {
-            return Ok(res);
-        }
-    }
-    run.step.extra_ancestors.push(AncestorFrame {
-        node: child,
-        kind: child_facts.kind,
-    });
-    cache::anc_counts_add_kind(
-        &mut session_svc.state.anc_query_counts,
-        run.anc_count_queries,
-        child_facts.kind,
-    )?;
-    session_svc.state.desc_stack.push(DescWorkItem::Leave);
-    push_children_reversed(session_svc, child);
-    Ok(AxisStep::More)
-}
-
-/// Inspect one strict descendant node when matching tokens or mixed elements.
-#[inline]
-fn desc_visit_mixed<Owner, T>(
-    session_svc: &mut MatcherSessionService<'_, Owner, T>,
-    run: &mut VmRun<'_, '_, T::Node>,
-    child: T::Node,
-    dctx: &DescCtx<'_>,
-    sess: &mut AxisSession,
-) -> Result<AxisStep, WalkError>
-where
-    Owner: MatcherServicePort,
-    T: SyntaxTreeServicePort,
-{
-    let child_facts = session_svc.tree.node(child);
-    if child_facts.span.end.0 < dctx.min_end_req
-        || child_facts.span.start.0 > dctx.max_start_allowed
-    {
-        return Ok(AxisStep::More);
-    }
-    if stops_contain(dctx.stops, child_facts.kind) == Flag::Raised {
-        return Ok(AxisStep::More);
-    }
-    if dctx.element != MatchElement::Token
-        && local::kind_filter_matches(dctx.kinds, child_facts.kind) == Flag::Raised
-    {
-        let res = session::step_cand(
-            session_svc,
-            run,
-            sess,
-            Cand::Node {
-                node: child,
-                facts: child_facts,
-                fi: UNRESOLVED_FI,
-            },
-        )?;
-        if res != AxisStep::More {
-            return Ok(res);
-        }
-    }
-    let is_leaf = session_svc.tree.is_leaf(child);
-    let owner_frame = AncestorFrame {
-        node: child,
-        kind: child_facts.kind,
-    };
-    run.step.extra_ancestors.push(owner_frame);
-    cache::anc_counts_add_kind(
-        &mut session_svc.state.anc_query_counts,
-        run.anc_count_queries,
-        owner_frame.kind,
-    )?;
-    session_svc.state.desc_stack.push(DescWorkItem::Leave);
-    let tok_step = desc_dfs_tokens(session_svc, run, owner_frame, dctx, sess)?;
-    if tok_step != AxisStep::More {
-        return Ok(tok_step);
-    }
-    if is_leaf == Flag::Lowered {
-        push_children_reversed(session_svc, child);
-    }
-    Ok(AxisStep::More)
-}
-
-/// Drain the iterative preorder descendant worklist above `stack_base`.
-fn desc_dfs_loop<Owner, T>(
-    session_svc: &mut MatcherSessionService<'_, Owner, T>,
-    run: &mut VmRun<'_, '_, T::Node>,
-    stack_base: usize,
-    dctx: &DescCtx<'_>,
-    sess: &mut AxisSession,
-) -> Result<AxisStep, WalkError>
-where
-    Owner: MatcherServicePort,
-    T: SyntaxTreeServicePort,
-{
-    while session_svc.state.desc_stack.len() > stack_base
-        && let Some(item) = session_svc.state.desc_stack.pop()
-    {
-        match item {
-            DescWorkItem::Leave => {
-                if let Some(popped) = run.step.extra_ancestors.pop() {
-                    cache::anc_counts_sub_kind(
-                        &mut session_svc.state.anc_query_counts,
-                        run.anc_count_queries,
-                        popped.kind,
-                    );
-                }
-            }
-            DescWorkItem::Visit(child) => {
-                let res = if dctx.element == MatchElement::Node {
-                    desc_visit_node_only(session_svc, run, child, dctx, sess)?
-                } else {
-                    desc_visit_mixed(session_svc, run, child, dctx, sess)?
-                };
-                if res != AxisStep::More {
-                    return Ok(res);
-                }
-            }
-        }
-    }
-    Ok(AxisStep::More)
-}
-
-/// Iterative preorder depth-first descendant walk pruned by `skip_mask`, `stops`, and byte-offset bounds.
-fn desc_dfs<Owner, T>(
-    session_svc: &mut MatcherSessionService<'_, Owner, T>,
-    run: &mut VmRun<'_, '_, T::Node>,
-    root: T::Node,
-    facts: NodeFacts,
-    dctx: &DescCtx<'_>,
-    sess: &mut AxisSession,
-) -> Result<AxisStep, WalkError>
-where
-    Owner: MatcherServicePort,
-    T: SyntaxTreeServicePort,
-{
-    let is_leaf = session_svc.tree.is_leaf(root);
-    if dctx.element == MatchElement::Node && is_leaf == Flag::Raised {
-        return Ok(AxisStep::More);
-    }
-    let saved_extra_len = run.step.extra_ancestors.len();
-    let saved_counts_pos = cache::anc_counts_save(
-        &session_svc.state.anc_query_counts,
-        &mut session_svc.state.anc_query_save,
-    );
-    let stack_base = session_svc.state.desc_stack.len();
-    let owner_frame = AncestorFrame {
-        node: root,
-        kind: facts.kind,
-    };
-    run.step.extra_ancestors.push(owner_frame);
-    let res = (|| -> Result<AxisStep, WalkError> {
-        cache::anc_counts_add_kind(
-            &mut session_svc.state.anc_query_counts,
-            run.anc_count_queries,
-            owner_frame.kind,
-        )?;
-        if dctx.element != MatchElement::Node {
-            let tok_step = desc_dfs_tokens(session_svc, run, owner_frame, dctx, sess)?;
-            if tok_step != AxisStep::More {
-                return Ok(tok_step);
-            }
-        }
-        if is_leaf == Flag::Raised {
-            return Ok(AxisStep::More);
-        }
-        push_children_reversed(session_svc, root);
-        desc_dfs_loop(session_svc, run, stack_base, dctx, sess)
-    })();
-    run.step.extra_ancestors.truncate(saved_extra_len);
-    cache::anc_counts_restore(
-        &mut session_svc.state.anc_query_counts,
-        &mut session_svc.state.anc_query_save,
-        saved_counts_pos,
-    );
-    release_desc_stack(&mut session_svc.state.desc_stack, stack_base);
-    res
+    Flag::Lowered
 }
 
 /// Resolve lower/upper byte-offset pruning bounds from bound capture slots.
@@ -407,7 +103,7 @@ where
 }
 
 /// Evaluate static and dynamic needle pre-filters before entering descendant DFS.
-fn check_desc_needles<Owner, T>(
+pub(super) fn check_desc_needles<Owner, T>(
     session_svc: &MatcherSessionService<'_, Owner, T>,
     run: &VmRun<'_, '_, T::Node>,
     facts: NodeFacts,
@@ -474,125 +170,399 @@ where
     Ok(Flag::Raised)
 }
 
-/// Fast-path flat span-token scan when descendant traversal needs only leaf tokens without ancestors.
-fn exec_desc_flat_tokens<Owner, T>(
-    session_svc: &mut MatcherSessionService<'_, Owner, T>,
-    run: &mut VmRun<'_, '_, T::Node>,
-    node: T::Node,
-    facts: NodeFacts,
-    spec: &DescAxisData,
-    dctx: &DescCtx<'_>,
-    sess: &mut AxisSession,
-) -> Result<AxisStep, WalkError>
-where
-    Owner: MatcherServicePort,
-    T: SyntaxTreeServicePort,
-{
-    let tok_base = session_svc.state.toks_buf.len();
-    session_svc.tree.span_tokens(
-        node,
-        facts.span,
-        dctx.selection,
-        &mut session_svc.state.toks_buf,
-    );
-    let tok_end = session_svc.state.toks_buf.len();
-    let owner_frame = AncestorFrame {
-        node,
-        kind: facts.kind,
-    };
-    let mut step_out = AxisStep::More;
-    for idx in tok_base..tok_end {
-        let Some(&tok) = session_svc.state.toks_buf.get(idx) else {
-            break;
-        };
-        if tok.span.end.0 < dctx.min_end_req || tok.span.start.0 > dctx.max_start_allowed {
-            continue;
-        }
-        if local::kind_filter_matches(&spec.kinds, tok.kind) == Flag::Lowered {
-            continue;
-        }
-        step_out = session::step_cand(
-            session_svc,
-            run,
-            sess,
-            Cand::Token {
-                owner: owner_frame,
-                token: tok,
-                fi: Count(idx - tok_base),
-                pos: Count(idx - tok_base),
-            },
-        )?;
-        if step_out != AxisStep::More {
-            break;
-        }
-    }
-    session_svc.state.toks_buf.truncate(tok_base);
-    Ok(step_out)
+/// Borrowed execution stage for `descendant.rs`.
+pub(super) struct DescendantStage<'m, S> {
+    /// Borrowed matcher session service.
+    pub(super) svc: &'m mut S,
 }
 
-/// Execute a descendant (`contains`) axis step.
-pub(super) fn exec_desc_axis<Owner, T>(
-    session_svc: &mut MatcherSessionService<'_, Owner, T>,
-    run: &mut VmRun<'_, '_, T::Node>,
-    owner: Cand<T::Node>,
-    spec: &DescAxisData,
-    mut sess: AxisSession,
-) -> Result<MatchFlow, WalkError>
+impl<Owner, T> DescendantStage<'_, MatcherSessionService<'_, Owner, T>>
 where
     Owner: MatcherServicePort,
     T: SyntaxTreeServicePort,
 {
-    let Cand::Node { node, facts, .. } = owner else {
-        return session::finish_axis(session_svc, run, &sess, AxisStep::More);
-    };
-    let DescBounds::Window {
-        min_end_req,
-        max_start_allowed,
-    } = resolve_desc_bounds(session_svc, facts, spec)
-    else {
-        return session::finish_axis(session_svc, run, &sess, AxisStep::More);
-    };
-    if !matches!(spec.key_mode, SibKeyMode::Unkeyed) {
-        return descendant_keyed::exec_desc_keyed(
-            session_svc,
-            run,
-            descendant_keyed::DescKeyedEntry {
-                owner_node: node,
-                owner_facts: facts,
-                min_end_req,
-                max_start_allowed,
-            },
-            spec,
-            sess,
+    /// Push direct children of `node` onto `desc_stack` in reverse order for exact preorder traversal.
+    #[inline]
+    pub(super) fn push_children_reversed(&mut self, node: T::Node) {
+        let node_base = self.svc.state.nodes_buf.len();
+        self.svc.tree.children(node, &mut self.svc.state.nodes_buf);
+        let node_end = self.svc.state.nodes_buf.len();
+        if let Some(children) = self.svc.state.nodes_buf.get(node_base..node_end) {
+            self.svc
+                .state
+                .desc_stack
+                .extend(children.iter().rev().copied().map(DescWorkItem::Visit));
+        }
+        self.svc.state.truncate_nodes_buf(node_base);
+    }
+
+    /// Evaluate direct lexical tokens of `owner_frame` during descendant DFS.
+    fn desc_dfs_tokens(
+        &mut self,
+        axis: &mut AxisEval<'_, '_, '_, T::Node>,
+        owner_frame: AncestorFrame<T::Node>,
+        dctx: &DescCtx<'_>,
+    ) -> Result<AxisStep, WalkError> {
+        let tok_base = super::axes::AxesStage { svc: self.svc }
+            .load_toks(axis.run.step, owner_frame.node, dctx.selection)
+            .0;
+        let tok_end = self.svc.state.toks_buf.len();
+        let mut step_out = AxisStep::More;
+        for idx in tok_base..tok_end {
+            let Some(&tok) = self.svc.state.toks_buf.get(idx) else {
+                break;
+            };
+            if tok.span.end.0 < dctx.min_end_req || tok.span.start.0 > dctx.max_start_allowed {
+                continue;
+            }
+            if local::kind_filter_matches(dctx.kinds, tok.kind) == Flag::Lowered {
+                continue;
+            }
+            let res = super::session::SessionStage { svc: self.svc }.step_cand(
+                axis,
+                Cand::Token {
+                    owner: owner_frame,
+                    token: tok,
+                    fi: Count(idx - tok_base),
+                    pos: Count(idx - tok_base),
+                },
+            )?;
+            if res != AxisStep::More {
+                step_out = res;
+                break;
+            }
+        }
+        self.svc.state.truncate_toks_buf(tok_base);
+        Ok(step_out)
+    }
+
+    /// Inspect one strict descendant node when matching `MatchElement::Node` only.
+    #[inline]
+    fn desc_visit_node_only(
+        &mut self,
+        axis: &mut AxisEval<'_, '_, '_, T::Node>,
+        child: T::Node,
+        dctx: &DescCtx<'_>,
+    ) -> Result<AxisStep, WalkError> {
+        let child_kind = self.svc.tree.node_kind(child);
+        if stops_contain(dctx.stops, child_kind) == Flag::Raised {
+            return Ok(AxisStep::More);
+        }
+        let child_leaf = self.svc.tree.is_leaf(child);
+        if child_leaf == Flag::Raised || dctx.skip_mask[child_kind] == Flag::Raised {
+            if local::kind_filter_matches(dctx.kinds, child_kind) == Flag::Raised {
+                let child_facts = self.svc.tree.node(child);
+                if child_facts.span.end.0 < dctx.min_end_req
+                    || child_facts.span.start.0 > dctx.max_start_allowed
+                {
+                    return Ok(AxisStep::More);
+                }
+                return super::session::SessionStage { svc: self.svc }.step_cand(
+                    axis,
+                    Cand::Node {
+                        node: child,
+                        facts: child_facts,
+                        fi: UNRESOLVED_FI,
+                    },
+                );
+            }
+            return Ok(AxisStep::More);
+        }
+        let child_facts = self.svc.tree.node(child);
+        if child_facts.span.end.0 < dctx.min_end_req
+            || child_facts.span.start.0 > dctx.max_start_allowed
+        {
+            return Ok(AxisStep::More);
+        }
+        if local::kind_filter_matches(dctx.kinds, child_facts.kind) == Flag::Raised {
+            let res = super::session::SessionStage { svc: self.svc }.step_cand(
+                axis,
+                Cand::Node {
+                    node: child,
+                    facts: child_facts,
+                    fi: UNRESOLVED_FI,
+                },
+            )?;
+            if res != AxisStep::More {
+                return Ok(res);
+            }
+        }
+        axis.run.step.extra_ancestors.push(AncestorFrame {
+            node: child,
+            kind: child_facts.kind,
+        });
+        cache::anc_counts_add_kind(
+            &mut self.svc.state.anc_query_counts,
+            axis.run.anc_count_queries,
+            child_facts.kind,
+        )?;
+        self.svc.state.desc_stack.push(DescWorkItem::Leave);
+        self.push_children_reversed(child);
+        Ok(AxisStep::More)
+    }
+
+    /// Inspect one strict descendant node when matching tokens or mixed elements.
+    #[inline]
+    fn desc_visit_mixed(
+        &mut self,
+        axis: &mut AxisEval<'_, '_, '_, T::Node>,
+        child: T::Node,
+        dctx: &DescCtx<'_>,
+    ) -> Result<AxisStep, WalkError> {
+        let child_facts = self.svc.tree.node(child);
+        if child_facts.span.end.0 < dctx.min_end_req
+            || child_facts.span.start.0 > dctx.max_start_allowed
+        {
+            return Ok(AxisStep::More);
+        }
+        if stops_contain(dctx.stops, child_facts.kind) == Flag::Raised {
+            return Ok(AxisStep::More);
+        }
+        if dctx.element != MatchElement::Token
+            && local::kind_filter_matches(dctx.kinds, child_facts.kind) == Flag::Raised
+        {
+            let res = super::session::SessionStage { svc: self.svc }.step_cand(
+                axis,
+                Cand::Node {
+                    node: child,
+                    facts: child_facts,
+                    fi: UNRESOLVED_FI,
+                },
+            )?;
+            if res != AxisStep::More {
+                return Ok(res);
+            }
+        }
+        let is_leaf = self.svc.tree.is_leaf(child);
+        let owner_frame = AncestorFrame {
+            node: child,
+            kind: child_facts.kind,
+        };
+        axis.run.step.extra_ancestors.push(owner_frame);
+        cache::anc_counts_add_kind(
+            &mut self.svc.state.anc_query_counts,
+            axis.run.anc_count_queries,
+            owner_frame.kind,
+        )?;
+        self.svc.state.desc_stack.push(DescWorkItem::Leave);
+        let tok_base = super::axes::AxesStage { svc: self.svc }
+            .load_toks(axis.run.step, owner_frame.node, dctx.selection)
+            .0;
+        let tok_end = self.svc.state.toks_buf.len();
+        let mut tok_step = AxisStep::More;
+        for idx in tok_base..tok_end {
+            let Some(&tok) = self.svc.state.toks_buf.get(idx) else {
+                break;
+            };
+            if tok.span.end.0 < dctx.min_end_req || tok.span.start.0 > dctx.max_start_allowed {
+                continue;
+            }
+            if local::kind_filter_matches(dctx.kinds, tok.kind) == Flag::Lowered {
+                continue;
+            }
+            tok_step = super::session::SessionStage { svc: self.svc }.step_cand(
+                axis,
+                Cand::Token {
+                    owner: owner_frame,
+                    token: tok,
+                    fi: Count(idx - tok_base),
+                    pos: Count(idx - tok_base),
+                },
+            )?;
+            if tok_step != AxisStep::More {
+                break;
+            }
+        }
+        self.svc.state.truncate_toks_buf(tok_base);
+        if tok_step != AxisStep::More {
+            return Ok(tok_step);
+        }
+        if is_leaf == Flag::Lowered {
+            self.push_children_reversed(child);
+        }
+        Ok(AxisStep::More)
+    }
+
+    /// Iterative preorder depth-first descendant walk pruned by `skip_mask`, `stops`, and byte-offset bounds.
+    fn desc_dfs(
+        &mut self,
+        axis: &mut AxisEval<'_, '_, '_, T::Node>,
+        root: T::Node,
+        facts: NodeFacts,
+        dctx: &DescCtx<'_>,
+    ) -> Result<AxisStep, WalkError> {
+        let is_leaf = self.svc.tree.is_leaf(root);
+        if dctx.element == MatchElement::Node && is_leaf == Flag::Raised {
+            return Ok(AxisStep::More);
+        }
+        let saved_extra_len = axis.run.step.extra_ancestors.len();
+        let saved_counts_pos = self.svc.state.save_anc_counts();
+        let stack_base = self.svc.state.desc_stack.len();
+        let owner_frame = AncestorFrame {
+            node: root,
+            kind: facts.kind,
+        };
+        axis.run.step.extra_ancestors.push(owner_frame);
+        let res = (|| -> Result<AxisStep, WalkError> {
+            cache::anc_counts_add_kind(
+                &mut self.svc.state.anc_query_counts,
+                axis.run.anc_count_queries,
+                owner_frame.kind,
+            )?;
+            if dctx.element != MatchElement::Node {
+                let tok_step = self.desc_dfs_tokens(axis, owner_frame, dctx)?;
+                if tok_step != AxisStep::More {
+                    return Ok(tok_step);
+                }
+            }
+            if is_leaf == Flag::Raised {
+                return Ok(AxisStep::More);
+            }
+            self.push_children_reversed(root);
+            while self.svc.state.desc_stack.len() > stack_base
+                && let Some(item) = self.svc.state.desc_stack.pop()
+            {
+                match item {
+                    DescWorkItem::Leave => {
+                        if let Some(popped) = axis.run.step.extra_ancestors.pop() {
+                            cache::anc_counts_sub_kind(
+                                &mut self.svc.state.anc_query_counts,
+                                axis.run.anc_count_queries,
+                                popped.kind,
+                            )?;
+                        }
+                    }
+                    DescWorkItem::Visit(child) => {
+                        let step = if dctx.element == MatchElement::Node {
+                            self.desc_visit_node_only(axis, child, dctx)?
+                        } else {
+                            self.desc_visit_mixed(axis, child, dctx)?
+                        };
+                        if step != AxisStep::More {
+                            return Ok(step);
+                        }
+                    }
+                }
+            }
+            Ok(AxisStep::More)
+        })();
+        axis.run.step.extra_ancestors.truncate(saved_extra_len);
+        let restore_res = self.svc.state.restore_anc_counts(saved_counts_pos);
+        self.svc.state.truncate_desc_stack(stack_base);
+        let step = res?;
+        restore_res?;
+        Ok(step)
+    }
+
+    /// Fast-path flat span-token scan when descendant traversal needs only leaf tokens without ancestors.
+    fn exec_desc_flat_tokens(
+        &mut self,
+        axis: &mut AxisEval<'_, '_, '_, T::Node>,
+        node: T::Node,
+        facts: NodeFacts,
+        spec: &DescAxisData,
+        dctx: &DescCtx<'_>,
+    ) -> Result<AxisStep, WalkError> {
+        let tok_base = self.svc.state.toks_buf.len();
+        self.svc.tree.span_tokens(
+            node,
+            facts.span,
+            dctx.selection,
+            &mut self.svc.state.toks_buf,
         );
+        let tok_end = self.svc.state.toks_buf.len();
+        let owner_frame = AncestorFrame {
+            node,
+            kind: facts.kind,
+        };
+        let mut step_out = AxisStep::More;
+        for idx in tok_base..tok_end {
+            let Some(&tok) = self.svc.state.toks_buf.get(idx) else {
+                break;
+            };
+            if tok.span.end.0 < dctx.min_end_req || tok.span.start.0 > dctx.max_start_allowed {
+                continue;
+            }
+            if local::kind_filter_matches(&spec.kinds, tok.kind) == Flag::Lowered {
+                continue;
+            }
+            step_out = super::session::SessionStage { svc: self.svc }.step_cand(
+                axis,
+                Cand::Token {
+                    owner: owner_frame,
+                    token: tok,
+                    fi: Count(idx - tok_base),
+                    pos: Count(idx - tok_base),
+                },
+            )?;
+            if step_out != AxisStep::More {
+                break;
+            }
+        }
+        self.svc.state.truncate_toks_buf(tok_base);
+        Ok(step_out)
     }
-    if check_desc_needles(
-        session_svc,
-        run,
-        facts,
-        spec,
-        min_end_req,
-        max_start_allowed,
-    )? == Flag::Lowered
-    {
-        return session::finish_axis(session_svc, run, &sess, AxisStep::More);
+
+    /// Execute a descendant (`contains`) axis step.
+    pub(super) fn exec_desc_axis(
+        &mut self,
+        axis: &mut AxisEval<'_, '_, '_, T::Node>,
+        owner: Cand<T::Node>,
+        spec: &DescAxisData,
+    ) -> Result<MatchFlow, WalkError> {
+        let Cand::Node { node, facts, .. } = owner else {
+            return super::session::SessionStage { svc: self.svc }
+                .finish_axis(axis, AxisStep::More);
+        };
+        let DescBounds::Window {
+            min_end_req,
+            max_start_allowed,
+        } = resolve_desc_bounds(self.svc, facts, spec)
+        else {
+            return super::session::SessionStage { svc: self.svc }
+                .finish_axis(axis, AxisStep::More);
+        };
+        if !matches!(spec.key_mode, SibKeyMode::Unkeyed) {
+            return descendant_keyed::DescendantKeyedStage { svc: self.svc }.exec_desc_keyed(
+                axis,
+                descendant_keyed::DescKeyedEntry {
+                    owner_node: node,
+                    owner_facts: facts,
+                    min_end_req,
+                    max_start_allowed,
+                },
+                spec,
+            );
+        }
+        if check_desc_needles(
+            self.svc,
+            axis.run,
+            facts,
+            spec,
+            min_end_req,
+            max_start_allowed,
+        )? == Flag::Lowered
+        {
+            return super::session::SessionStage { svc: self.svc }
+                .finish_axis(axis, AxisStep::More);
+        }
+        let dctx = DescCtx {
+            element: spec.element,
+            kinds: &spec.kinds,
+            selection: TokenSelection::from(&spec.tok_scope),
+            stops: &spec.stops,
+            skip_mask: *spec.skip_mask,
+            min_end_req,
+            max_start_allowed,
+        };
+        if spec.flat_tokens == Flag::Raised {
+            let res = self.exec_desc_flat_tokens(axis, node, facts, spec, &dctx)?;
+            return super::session::SessionStage { svc: self.svc }.finish_axis(axis, res);
+        }
+        axis.sess.anc_delta = AncDelta::Pushed {
+            saved_extra_len: Count(axis.run.step.extra_ancestors.len()),
+        };
+        let res = self.desc_dfs(axis, node, facts, &dctx)?;
+        super::session::SessionStage { svc: self.svc }.finish_axis(axis, res)
     }
-    let dctx = DescCtx {
-        element: spec.element,
-        kinds: &spec.kinds,
-        selection: TokenSelection::from(&spec.tok_scope),
-        stops: &spec.stops,
-        skip_mask: *spec.skip_mask,
-        min_end_req,
-        max_start_allowed,
-    };
-    if spec.flat_tokens == Flag::Raised {
-        let res = exec_desc_flat_tokens(session_svc, run, node, facts, spec, &dctx, &mut sess)?;
-        return session::finish_axis(session_svc, run, &sess, res);
-    }
-    sess.anc_delta = AncDelta::Pushed {
-        saved_extra_len: Count(run.step.extra_ancestors.len()),
-    };
-    let res = desc_dfs(session_svc, run, node, facts, &dctx, &mut sess)?;
-    session::finish_axis(session_svc, run, &sess, res)
 }

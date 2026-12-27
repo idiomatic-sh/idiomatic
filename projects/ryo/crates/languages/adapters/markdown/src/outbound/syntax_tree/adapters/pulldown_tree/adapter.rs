@@ -532,7 +532,9 @@ impl<I: Instruments> SyntaxTreeServicePort for MdTreeService<'_, I> {
         };
         let start = usize::try_from(range.start.0).unwrap_or(0_usize);
         let end = usize::try_from(range.end.0).unwrap_or(0_usize);
-        let slice = lazy.tokens.get(start..end).unwrap_or_default();
+        let Some(slice) = lazy.tokens.get(start..end) else {
+            return;
+        };
         match selection {
             TokenSelection::All => out.extend_from_slice(slice),
             TokenSelection::SignificantOnly => {

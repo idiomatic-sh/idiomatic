@@ -9,7 +9,7 @@ use ryo_language::{ByteSpan, Offset};
 
 /// Lazily collect every raw comment in byte order across `root`.
 pub(in super::super) fn collect_comments(root: GreenView<'_>, bom: Offset) -> Box<[RawComment]> {
-    let mut comments = Vec::new();
+    let mut comments = Vec::with_capacity(8_usize);
     let mut stack = vec![schemas::green_children(root)];
     let mut cursor = u32::from(bom);
 

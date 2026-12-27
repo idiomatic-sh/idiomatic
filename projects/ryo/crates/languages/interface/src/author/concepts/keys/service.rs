@@ -44,15 +44,6 @@ const TRIGGER_KEY_WORDS: usize = 262_144;
 /// Retained flattened key-word capacity after shrinking an oversized index.
 const RETAIN_KEY_WORDS: usize = 8_192;
 
-/// Clears `vec` and shrinks it back to `retain` when its capacity exceeds `trigger`.
-#[inline]
-fn shrink_key_vec<T>(vec: &mut Vec<T>, trigger: Count, retain: Count) {
-    vec.clear();
-    if vec.capacity() > usize::from(trigger) {
-        vec.shrink_to(usize::from(retain));
-    }
-}
-
 impl<I: Instruments> KeysServicePort for KeysService<I> {
     fn clear_keys<Class, Word>(&self, index: &mut RetainedKeyIndex<Class, Word>) {
         self.instruments.measure_leaf(
@@ -62,23 +53,7 @@ impl<I: Instruments> KeysServicePort for KeysService<I> {
                 stringify!(KeysService.clear_keys)
             )
             .into(),
-            || {
-                let trigger_keys = Count::from(TRIGGER_KEYS);
-                let retain_keys = Count::from(RETAIN_KEYS);
-                shrink_key_vec(&mut index.classes, trigger_keys, retain_keys);
-                shrink_key_vec(
-                    &mut index.words,
-                    Count::from(TRIGGER_KEY_WORDS),
-                    Count::from(RETAIN_KEY_WORDS),
-                );
-                shrink_key_vec(&mut index.records, trigger_keys, retain_keys);
-                index.buckets.clear();
-                if index.buckets.capacity() > TRIGGER_KEYS {
-                    index.buckets.shrink_to(RETAIN_KEYS);
-                }
-                shrink_key_vec(&mut index.scratch, trigger_keys, retain_keys);
-                index.state = KeyState::Fresh;
-            },
+            || index.clear_and_shrink(),
         );
     }
 
@@ -114,7 +89,7 @@ impl<I: Instruments> KeysServicePort for KeysService<I> {
             };
         }
         let words = Count::from(index.scratch.len());
-        retain_distinct(index, at, digest, words)
+        index.retain_distinct(at, digest, words)
     }
 
     fn push_key_word<Class, Word>(
@@ -151,47 +126,73 @@ impl<I: Instruments> KeysServicePort for KeysService<I> {
     }
 }
 
-/// Reserve all three storage areas before publishing a new representative.
-fn retain_distinct<Class, Word>(
-    index: &mut RetainedKeyIndex<Class, Word>,
-    at: Position,
-    digest: KeyDigest,
-    words: Count,
-) -> InternedKey
-where
-    Word: Clone,
-{
-    if index
-        .words
-        .try_reserve(usize::from(words).max(index.scratch.len()))
-        .is_err()
-        || index.records.try_reserve(1_usize).is_err()
-        || index.buckets.try_reserve(1_usize).is_err()
-    {
-        index.state = KeyState::Partial;
-        index.scratch.clear();
-        return InternedKey::Refused;
-    }
-    let start = index.words.len();
-    index.words.extend_from_slice(&index.scratch);
-    index.scratch.clear();
-    let place = KeyRecordIndex(index.records.len());
-    let previous = index
-        .buckets
-        .insert(digest, place)
-        .map_or(KeyBucketLink::First, KeyBucketLink::Previous);
-    index.records.push(KeyRecord {
-        words: WordRange {
-            start: KeyWordIndex(start),
-            end: KeyWordIndex(index.words.len()),
-        },
-        representative: at,
-        previous,
-    });
-    InternedKey::Representative(at)
-}
-
 impl<Class, Word> RetainedKeyIndex<Class, Word> {
+    /// Clears all internal buffers and shrinks oversized capacities back to retained limits.
+    fn clear_and_shrink(&mut self) {
+        self.classes.clear();
+        if self.classes.capacity() > TRIGGER_KEYS {
+            self.classes.shrink_to(RETAIN_KEYS);
+        }
+        self.words.clear();
+        if self.words.capacity() > TRIGGER_KEY_WORDS {
+            self.words.shrink_to(RETAIN_KEY_WORDS);
+        }
+        self.records.clear();
+        if self.records.capacity() > TRIGGER_KEYS {
+            self.records.shrink_to(RETAIN_KEYS);
+        }
+        self.buckets.clear();
+        if self.buckets.capacity() > TRIGGER_KEYS {
+            self.buckets.shrink_to(RETAIN_KEYS);
+        }
+        self.scratch.clear();
+        if self.scratch.capacity() > TRIGGER_KEYS {
+            self.scratch.shrink_to(RETAIN_KEYS);
+        }
+        self.state = KeyState::Fresh;
+    }
+
+    /// Reserve all three storage areas before publishing a new representative.
+    fn retain_distinct(&mut self, at: Position, digest: KeyDigest, words: Count) -> InternedKey
+    where
+        Word: Clone,
+    {
+        if self
+            .words
+            .try_reserve(usize::from(words).max(self.scratch.len()))
+            .is_err()
+            || self.records.try_reserve(1_usize).is_err()
+            || self.buckets.try_reserve(1_usize).is_err()
+        {
+            self.state = KeyState::Partial;
+            self.scratch.clear();
+            if self.scratch.capacity() > TRIGGER_KEYS {
+                self.scratch.shrink_to(RETAIN_KEYS);
+            }
+            return InternedKey::Refused;
+        }
+        let start = self.words.len();
+        self.words.extend_from_slice(&self.scratch);
+        self.scratch.clear();
+        if self.scratch.capacity() > TRIGGER_KEYS {
+            self.scratch.shrink_to(RETAIN_KEYS);
+        }
+        let place = KeyRecordIndex(self.records.len());
+        let previous = self
+            .buckets
+            .insert(digest, place)
+            .map_or(KeyBucketLink::First, KeyBucketLink::Previous);
+        self.records.push(KeyRecord {
+            words: WordRange {
+                start: KeyWordIndex(start),
+                end: KeyWordIndex(self.words.len()),
+            },
+            representative: at,
+            previous,
+        });
+        InternedKey::Representative(at)
+    }
+
     /// Create an empty retained structural key index.
     #[must_use]
     pub fn empty() -> Self {
@@ -217,5 +218,5 @@ pub(super) fn reserve_for_test<Word>(
 where
     Word: Clone,
 {
-    retain_distinct(index, at, digest, words)
+    index.retain_distinct(at, digest, words)
 }

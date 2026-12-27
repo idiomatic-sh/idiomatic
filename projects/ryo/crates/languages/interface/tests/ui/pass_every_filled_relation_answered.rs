@@ -28,10 +28,10 @@ use ryo_language::project::concepts::provider::interface::ProviderServicePort as
 use ryo_language::project::concepts::provider::types::NoPerFileReader;
 use ryo_language::walk::concepts::walk_provider::types::EmptyScratchReader;
 
-use ryo_language::walk::concepts::walk_provider::interface::WalkProviderServicePort;
-use ryo_language::walk::concepts::walk_provider::interface::WalkServicePort;
 use ryo_language::Demand;
 use ryo_language::TextCarriage;
+use ryo_language::walk::concepts::walk_provider::interface::WalkProviderServicePort;
+use ryo_language::walk::concepts::walk_provider::interface::WalkServicePort;
 use ryo_relations::catalog::schema::{Function, FunctionRow};
 use ryo_relations::catalog::types::{Expansions, OptionalCapability, Relation};
 use ryo_relations::rows::interface::RowsServicePort as Rows;
@@ -101,10 +101,14 @@ impl Fillers for CompleteLanguage {
         };
         let mut bound = ryo_language::fills!(@bind &item,rows);
         match demand {
-            Demand::Columns(_) | Demand::Exists => {
-                FillDispatch::fill_all(&mut bound, file, words)
-            }
-            Demand::Key { .. } => FillDispatch::fill_for_key(&mut bound, file, words),
+            Demand::Columns(_) | Demand::Exists => FillDispatch::fill_all(
+                &mut bound,
+                ryo_language::connection::types::FillContext { file, words },
+            ),
+            Demand::Key { .. } => FillDispatch::fill_for_key(
+                &mut bound,
+                ryo_language::connection::types::FillContext { file, words },
+            ),
         }
     }
 

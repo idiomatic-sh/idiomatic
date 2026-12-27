@@ -232,7 +232,17 @@ fn attr_string_fact(attr: &Attribute, property: SyntaxProperty) -> Result<Syntax
         Ok(SyntaxValue::Number(i64::from(unquoted).into()))
     } else if property == SyntaxProperty::StringEscaped {
         let raw = attr.raw_value.as_deref().unwrap_or(decoded);
-        let inner = strip_attr_quotes(raw);
+        let inner =
+            if let Some(unquoted) = raw.strip_prefix('"').and_then(|val| val.strip_suffix('"')) {
+                unquoted
+            } else if let Some(unquoted) = raw
+                .strip_prefix('\'')
+                .and_then(|val| val.strip_suffix('\''))
+            {
+                unquoted
+            } else {
+                raw
+            };
         let escaped = inner.contains('&') && inner != decoded;
         Ok(SyntaxValue::Number(i64::from(escaped).into()))
     } else {
@@ -255,20 +265,6 @@ fn text_string_fact(text: &Text, property: SyntaxProperty) -> Result<SyntaxValue
     }
 }
 
-/// Strip matching surrounding ASCII quotes from a raw HTML attribute value.
-fn strip_attr_quotes(raw: &str) -> &str {
-    if let Some(inner) = raw.strip_prefix('"').and_then(|val| val.strip_suffix('"')) {
-        inner
-    } else if let Some(inner) = raw
-        .strip_prefix('\'')
-        .and_then(|val| val.strip_suffix('\''))
-    {
-        inner
-    } else {
-        raw
-    }
-}
-
 /// Slice `source` for `span` shifted by `bom`.
 fn slice_source(source: SourceText<'_>, bom: Offset, span: ByteSpan) -> &str {
     let shift = usize::try_from(u32::from(bom)).unwrap_or(0_usize);
@@ -278,7 +274,11 @@ fn slice_source(source: SourceText<'_>, bom: Offset, span: ByteSpan) -> &str {
     let end = usize::try_from(u32::from(span.end))
         .unwrap_or(0_usize)
         .saturating_sub(shift);
-    source.0.get(start..end).unwrap_or_default()
+    let mut result = "";
+    if let Some(slice) = source.0.get(start..end) {
+        result = slice;
+    }
+    result
 }
 
 /// Numeric literal facts on numeric HTML attribute values (e.g., `tabindex`, `colspan`, `width`).

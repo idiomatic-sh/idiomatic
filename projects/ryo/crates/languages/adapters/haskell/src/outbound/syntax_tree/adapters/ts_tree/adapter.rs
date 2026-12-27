@@ -7,8 +7,8 @@ pub(crate) use self::walk::TsPreorderWalkService;
 use super::passes::{bindings, facts, qualified, tokens};
 use super::schemas;
 use super::types::{
-    FactMiss, GrammarTables, HsBindings, HsNode, QualifiedText, RootNodeId, ScopeAction,
-    SourceText, SpanKey, TsParseView, TsTreeInput, TsTreeStorage,
+    AstChildSink, CommentScratch, FactMiss, GrammarTables, HsBindings, HsNode, QualifiedText,
+    RootNodeId, ScopeAction, SourceText, SpanKey, TsParseView, TsTreeInput, TsTreeStorage,
 };
 use crate::domain::labels::types::Field;
 use crate::domain::node::interface::NodeServicePort;
@@ -78,17 +78,15 @@ impl From<TreePoint> for PointName {
     }
 }
 
-/// Local read-only syntax-tree view factory bound to one Haskell session.
-trait SyntaxTreeViewServicePort<'a> {
+/// Local read-only syntax-tree view factory bound to one Haskell adapter.
+trait SyntaxTreeViewServicePort {
     /// Borrowed read-only syntax-tree view for one parsed Haskell file.
     type View<'ast>: SyntaxTreeServicePort
     where
-        'a: 'ast;
+        Self: 'ast;
 
     /// Construct a borrowed read-only syntax-tree view over one parsed Haskell tree.
-    fn view<'ast>(&self, parsed: TsParseView<'ast>) -> Self::View<'ast>
-    where
-        'a: 'ast;
+    fn view<'ast>(&'ast self, parsed: TsParseView<'ast>) -> Self::View<'ast>;
 }
 
 /// Zero-shadow-tree Haskell syntax-tree adapter backed by `tree-sitter-haskell`.
@@ -157,9 +155,8 @@ where
         Self: 'a;
 
     fn storage(&self) -> Self::Storage {
-        self.instruments.measure(TreePoint::Storage.into(), || {
-            schemas::new_storage(&self.language)
-        })
+        self.instruments
+            .measure(TreePoint::Storage.into(), schemas::new_storage)
     }
 
     fn capabilities(&self) -> ProviderCapabilities {
@@ -186,7 +183,7 @@ pub(super) struct TsTreeSessionService<'a, I, G, F, S, C> {
     storage: &'a mut TsTreeStorage,
 }
 
-impl<'a, I, G, F, S, C> SyntaxTreeViewServicePort<'a> for TsTreeSessionService<'a, I, G, F, S, C>
+impl<I, G, F, S> SyntaxTreeViewServicePort for SyntaxTreeTsTreeAdapter<I, G, F, S>
 where
     I: Instruments,
     G: NodeServicePort + Send + Sync + 'static,
@@ -196,21 +193,19 @@ where
     type View<'ast>
         = TsTreeReader<'ast, I, G, F, S>
     where
-        'a: 'ast;
+        Self: 'ast;
 
     #[inline]
-    fn view<'ast>(&self, parsed: TsParseView<'ast>) -> Self::View<'ast>
-    where
-        'a: 'ast,
-    {
+    fn view<'ast>(&'ast self, parsed: TsParseView<'ast>) -> Self::View<'ast> {
         Self::View::from(TsTreeInput {
             tree: parsed.tree,
             source: parsed.source,
             source_len: parsed.source_len,
-            tables: self.adapter.tables.as_ref(),
-            nodes: &self.adapter.nodes,
-            instruments: &self.adapter.instruments,
-            scope_factory: &self.adapter.scope_factory,
+            tables: self.tables.as_ref(),
+            nodes: &self.nodes,
+            instruments: &self.instruments,
+            scope_factory: &self.scope_factory,
+            comments: parsed.comments,
             scope_marker: PhantomData,
         })
     }
@@ -263,8 +258,10 @@ where
     cursor: OnceCell<RefCell<TreeCursor<'ast>>>,
     /// Lazy exact bitset of lexical token kinds present in `tree`.
     token_kinds: OnceCell<KindMask>,
-    /// Lazily materialized comments, haddock, and pragmas in byte order.
-    comments: OnceCell<Box<[RawComment]>>,
+    /// Borrowed worker-local mutable comments buffer consumed at most once on demand.
+    comments_scratch: RefCell<CommentScratch<'ast>>,
+    /// Lazily materialized comments, haddock, and pragmas frozen from worker storage in byte order.
+    comments: OnceCell<&'ast [RawComment]>,
     /// Lazily resolved import-aware qualified names keyed by `SpanKey`.
     qualified: OnceCell<FxHashMap<SpanKey, QualifiedText>>,
     /// Lazily built Haskell lexical scope and binding table with O(1) anchors.
@@ -287,6 +284,7 @@ where
             scope_factory: input.scope_factory,
             cursor: OnceCell::new(),
             token_kinds: OnceCell::new(),
+            comments_scratch: RefCell::new(CommentScratch::Available(input.comments)),
             comments: OnceCell::new(),
             qualified: OnceCell::new(),
             bindings: OnceCell::new(),
@@ -452,7 +450,11 @@ where
 
     fn children(&self, node: Self::Node, out: &mut Vec<Self::Node>) {
         let mut cursor = self.borrow_cursor();
-        schemas::push_ast_children(node, self.tables, &mut cursor, out);
+        let mut sink = AstChildSink {
+            cursor: &mut cursor,
+            out,
+        };
+        schemas::push_ast_children(node, self.tables, &mut sink);
     }
 
     fn field_children(&self, node: Self::Node, field: FieldCode, out: &mut Vec<Self::Node>) {
@@ -669,9 +671,16 @@ where
 
     fn comments(&self) -> &[RawComment] {
         self.comments.get_or_init(|| {
-            self.instruments.measure(TreePoint::Comments.into(), || {
-                schemas::collect_comments(self.tree, self.source)
-            })
+            let mut slot = self.comments_scratch.borrow_mut();
+            match core::mem::replace(&mut *slot, CommentScratch::Taken) {
+                CommentScratch::Available(buf) => {
+                    self.instruments.measure(TreePoint::Comments.into(), || {
+                        schemas::collect_comments_into(self.tree, self.source, buf);
+                    });
+                    schemas::freeze_comments(buf)
+                }
+                CommentScratch::Taken => &[],
+            }
         })
     }
 

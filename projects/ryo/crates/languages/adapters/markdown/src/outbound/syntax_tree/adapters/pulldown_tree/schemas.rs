@@ -347,9 +347,10 @@ pub(super) fn split_fence_open(source: MdSource<'_>, start: usize, end: usize) -
         pos += 1_usize;
     }
     let fence_start = pos;
-    let fence_byte = bytes.get(pos).copied().unwrap_or(b'`');
-    while pos < line_content_end && bytes.get(pos) == Some(&fence_byte) {
-        pos += 1_usize;
+    if let Some(&fence_byte) = bytes.get(pos) {
+        while pos < line_content_end && bytes.get(pos) == Some(&fence_byte) {
+            pos += 1_usize;
+        }
     }
     let fence_end = pos;
 

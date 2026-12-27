@@ -1,8 +1,9 @@
 //! Lower written scalar expressions, window series, and `where` comparisons.
 mod scalar;
+mod series;
 
 pub(crate) use self::scalar::BoundScalar;
-use self::scalar::BoundSeries;
+use self::series::BoundSeries;
 use crate::pattern_plan::constants as words;
 use crate::pattern_plan::schema::ScalarDomain;
 use crate::pattern_plan::types::{
@@ -39,7 +40,10 @@ impl From<(&mut Vec<WordText>, &BTreeMap<WordText, WordText>, &WordText)> for As
     fn from(
         (names, aliases, name): (&mut Vec<WordText>, &BTreeMap<WordText, WordText>, &WordText),
     ) -> Self {
-        let canonical = aliases.get(name).unwrap_or(name);
+        let canonical = match aliases.get(name) {
+            Some(target) => target,
+            None => name,
+        };
         if let Some(index) = names.iter().position(|other| other == canonical) {
             return Self(index.into());
         }

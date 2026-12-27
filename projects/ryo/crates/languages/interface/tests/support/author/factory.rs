@@ -164,8 +164,7 @@ fn authored_host<'a>(
     source: &'a [u8; 3],
 ) -> TableBuilder<'a> {
     let mut builder = author_fixture::writer(Off).table_builder(
-        elements,
-        symbols,
+        ryo_language::author::concepts::element_reads::types::TableStorage { elements, symbols },
         ByteSlice::from(source.as_slice()),
     );
     for kind in [1_u16, 2, 3] {
@@ -254,8 +253,10 @@ impl ReplayCase<RecordingKit> for ReopenReplay {
 
     fn run((elements, symbols, source, kit): &mut Self::Prepared) -> Self::Output<'_> {
         let mut writer = author_fixture::writer(kit.clone()).table_builder(
-            elements,
-            symbols,
+            ryo_language::author::concepts::element_reads::types::TableStorage {
+                elements,
+                symbols,
+            },
             ByteSlice::from(source.as_slice()),
         );
         author_fixture::writer(Off).token(

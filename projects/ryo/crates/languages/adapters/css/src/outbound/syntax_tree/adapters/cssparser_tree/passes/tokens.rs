@@ -23,10 +23,44 @@ struct TokenCollector<'a> {
     tokens: Vec<SyntaxToken>,
     /// Exact bitset of observed lexical token kinds across the stylesheet.
     token_kinds: KindMask,
+    /// Reusable stack of open block closing delimiters across interval scans.
+    open_blocks: Vec<Kind>,
     /// Borrowed UTF-8 stylesheet text after any leading BOM.
     source: CssSource<'a>,
     /// Leading BOM byte shift.
     bom: Offset,
+}
+
+/// Optional leading interval to tokenize after emitting a node's prefix tokens.
+enum PrefixInterval {
+    /// No additional prefix interval requires tokenization.
+    None,
+    /// Tokenize `[from, to)` with `field`.
+    Span {
+        /// Inclusive source start offset.
+        from: SourcePos,
+        /// Exclusive source end offset.
+        to: SourcePos,
+        /// Role field assigned to non-punctuation tokens in this prefix span.
+        field: FieldCode,
+    },
+}
+
+/// Active state of the single-loop child-gap tokenizer for one `CssNode`.
+enum GapScan<'a> {
+    /// Advance to the next child gap or final tail gap.
+    SeekNext,
+    /// Scanning tokens inside one disjoint gap slice.
+    Scanning {
+        /// Bounded parser over `slice[rel_shift..]`.
+        parser: Parser<'a>,
+        /// Full gap slice starting at `from`.
+        slice: &'a str,
+        /// Gap start offset inside `self.source`.
+        from: SourcePos,
+        /// Current offset inside `slice`.
+        rel_shift: usize,
+    },
 }
 
 impl TokenCollector<'_> {
@@ -57,12 +91,14 @@ impl TokenCollector<'_> {
         span: ByteSpan,
         significance: TokenSignificance,
     ) {
-        self.push_bits(syntax_types::kind_bits(kind), field, span, significance);
-    }
-
-    /// Construct the canonical `cssparser::Parser` for one bounded source slice.
-    fn make_parser(slice: &str) -> Parser<'_> {
-        Parser::new(slice)
+        let bits = syntax_types::kind_bits(kind);
+        self.token_kinds.extend([bits]);
+        self.tokens.push(SyntaxToken {
+            kind: bits,
+            field,
+            span,
+            significance,
+        });
     }
 
     /// Tokenize source interval `[from, to)` into the active node's contiguous token slice.
@@ -70,13 +106,18 @@ impl TokenCollector<'_> {
         if to <= from {
             return;
         }
-        let slice = self.source.0.get(from.0..to.0).unwrap_or_default();
+        let Some(slice) = self.source.0.get(from.0..to.0) else {
+            return;
+        };
         if slice.is_empty() {
             return;
         }
-        let mut open_blocks: Vec<Kind> = Vec::new();
+        self.open_blocks.clear();
+        if self.open_blocks.capacity() > 64_usize {
+            self.open_blocks.shrink_to(64_usize);
+        }
         let mut rel_shift = 0_usize;
-        let mut parser = Self::make_parser(slice);
+        let mut parser = schemas::make_parser(slice);
         loop {
             let local_start = schemas::parser_pos(&parser);
             let Ok(token) = parser.next_including_whitespace_and_comments().cloned() else {
@@ -86,25 +127,30 @@ impl TokenCollector<'_> {
             let abs_start = SourcePos(from.0 + rel_shift + local_start.0);
             let abs_end = SourcePos(from.0 + rel_shift + local_end.0);
             let kind = schemas::token_kind(&token);
-            if open_blocks.last() == Some(&kind)
-                && let Some(close_kind) = open_blocks.pop()
+            if self.open_blocks.last() == Some(&kind)
+                && let Some(close_kind) = self.open_blocks.pop()
             {
-                self.push(
-                    close_kind,
-                    FieldCode::NO_FIELD,
-                    ByteSpan {
+                let bits = syntax_types::kind_bits(close_kind);
+                self.token_kinds.extend([bits]);
+                self.tokens.push(SyntaxToken {
+                    kind: bits,
+                    field: FieldCode::NO_FIELD,
+                    span: ByteSpan {
                         start: schemas::file_offset(self.bom, abs_start),
                         end: schemas::file_offset(self.bom, abs_end),
                     },
-                    TokenSignificance::Significant,
-                );
+                    significance: TokenSignificance::Significant,
+                });
                 continue;
             }
             self.emit_token(&token, kind, abs_start, abs_end, field);
             if schemas::is_opening_kind(kind) == Flag::Raised {
-                open_blocks.push(schemas::closing_token_kind(kind));
+                self.open_blocks.push(schemas::closing_token_kind(kind));
                 rel_shift = rel_shift.saturating_add(local_end.0);
-                parser = Self::make_parser(slice.get(rel_shift..).unwrap_or_default());
+                let Some(rest) = slice.get(rel_shift..) else {
+                    break;
+                };
+                parser = schemas::make_parser(rest);
             }
         }
     }
@@ -135,73 +181,79 @@ impl TokenCollector<'_> {
         } else {
             field
         };
+        let bits = syntax_types::kind_bits(kind);
+        self.token_kinds.extend([bits]);
 
         match schemas::token_pieces(token) {
             TokenPieces::TwoDelims => {
                 let mid = SourcePos(abs_start.0 + 1);
-                self.push(
-                    kind,
-                    tok_field,
-                    ByteSpan {
+                self.tokens.push(SyntaxToken {
+                    kind: bits,
+                    field: tok_field,
+                    span: ByteSpan {
                         start: schemas::file_offset(self.bom, abs_start),
                         end: schemas::file_offset(self.bom, mid),
                     },
-                    sig,
-                );
-                self.push(
-                    kind,
-                    tok_field,
-                    ByteSpan {
+                    significance: sig,
+                });
+                self.tokens.push(SyntaxToken {
+                    kind: bits,
+                    field: tok_field,
+                    span: ByteSpan {
                         start: schemas::file_offset(self.bom, mid),
                         end: schemas::file_offset(self.bom, abs_end),
                     },
-                    sig,
-                );
+                    significance: sig,
+                });
             }
             TokenPieces::Whole => {
-                self.push(
-                    kind,
-                    tok_field,
-                    ByteSpan {
+                self.tokens.push(SyntaxToken {
+                    kind: bits,
+                    field: tok_field,
+                    span: ByteSpan {
                         start: schemas::file_offset(self.bom, abs_start),
                         end: schemas::file_offset(self.bom, abs_end),
                     },
-                    sig,
-                );
+                    significance: sig,
+                });
             }
         }
     }
 
-    /// Emit leading prefix tokens for `record` and return `(cursor_after_prefix, gap_field)`.
+    /// Emit leading prefix tokens for `record` and return `(prefix_interval, cursor_after_prefix, gap_field)`.
     fn emit_node_prefix(
         &mut self,
         record: &CssNodeRecord,
         node_start: SourcePos,
         node_end: SourcePos,
-    ) -> (SourcePos, FieldCode) {
+    ) -> (PrefixInterval, SourcePos, FieldCode) {
         let bom_shift = usize::try_from(u32::from(self.bom)).unwrap_or(0);
+        let default_field = match record.kind {
+            Node::Function | Node::Declaration => FieldCode::from(Role::Value),
+            Node::SimpleBlock
+            | Node::Block
+            | Node::AtRule
+            | Node::Stylesheet
+            | Node::QualifiedRule
+            | Node::Prelude => FieldCode::NO_FIELD,
+        };
         match record.kind {
             Node::Function => {
-                let slice = self
-                    .source
-                    .0
-                    .get(node_start.0..node_end.0)
-                    .unwrap_or_default();
-                let mut parser = Self::make_parser(slice);
-                if let Ok(token) = parser.next_including_whitespace_and_comments().cloned() {
-                    let open_end = SourcePos(node_start.0 + schemas::parser_pos(&parser).0);
-                    self.push(
-                        schemas::token_kind(&token),
-                        FieldCode::from(Role::Name),
-                        ByteSpan {
-                            start: schemas::file_offset(self.bom, node_start),
-                            end: schemas::file_offset(self.bom, open_end),
-                        },
-                        TokenSignificance::Significant,
-                    );
-                    (open_end, FieldCode::from(Role::Value))
-                } else {
-                    (node_start, FieldCode::from(Role::Value))
+                if let Some(slice) = self.source.0.get(node_start.0..node_end.0) {
+                    let mut parser = schemas::make_parser(slice);
+                    if let Ok(token) = parser.next_including_whitespace_and_comments().cloned() {
+                        let open_end = SourcePos(node_start.0 + schemas::parser_pos(&parser).0);
+                        self.push(
+                            schemas::token_kind(&token),
+                            FieldCode::from(Role::Name),
+                            ByteSpan {
+                                start: schemas::file_offset(self.bom, node_start),
+                                end: schemas::file_offset(self.bom, open_end),
+                            },
+                            TokenSignificance::Significant,
+                        );
+                        return (PrefixInterval::None, open_end, default_field);
+                    }
                 }
             }
             Node::SimpleBlock => {
@@ -217,9 +269,7 @@ impl TokenCollector<'_> {
                             .unwrap_or(0)
                             .saturating_sub(bom_shift),
                     );
-                    (after_open, FieldCode::NO_FIELD)
-                } else {
-                    (node_start, FieldCode::NO_FIELD)
+                    return (PrefixInterval::None, after_open, default_field);
                 }
             }
             Node::Block => {
@@ -234,9 +284,7 @@ impl TokenCollector<'_> {
                         },
                         TokenSignificance::Significant,
                     );
-                    (after_brace, FieldCode::NO_FIELD)
-                } else {
-                    (node_start, FieldCode::NO_FIELD)
+                    return (PrefixInterval::None, after_brace, default_field);
                 }
             }
             Node::Declaration => {
@@ -246,34 +294,40 @@ impl TokenCollector<'_> {
                             .unwrap_or(0)
                             .saturating_sub(bom_shift),
                     );
-                    self.tokenize_interval(node_start, val_start, FieldCode::from(Role::Name));
-                    (val_start, FieldCode::from(Role::Value))
-                } else {
-                    (node_start, FieldCode::from(Role::Value))
+                    return (
+                        PrefixInterval::Span {
+                            from: node_start,
+                            to: val_start,
+                            field: FieldCode::from(Role::Name),
+                        },
+                        val_start,
+                        default_field,
+                    );
                 }
             }
             Node::AtRule => {
-                let slice = self
-                    .source
-                    .0
-                    .get(node_start.0..node_end.0)
-                    .unwrap_or_default();
-                let mut parser = Self::make_parser(slice);
-                if parser.next_including_whitespace_and_comments().is_ok() {
-                    let kw_end = SourcePos(node_start.0 + schemas::parser_pos(&parser).0);
-                    self.tokenize_interval(node_start, kw_end, FieldCode::from(Role::Name));
-                    (kw_end, FieldCode::NO_FIELD)
-                } else {
-                    (node_start, FieldCode::NO_FIELD)
+                if let Some(slice) = self.source.0.get(node_start.0..node_end.0) {
+                    let mut parser = schemas::make_parser(slice);
+                    if parser.next_including_whitespace_and_comments().is_ok() {
+                        let kw_end = SourcePos(node_start.0 + schemas::parser_pos(&parser).0);
+                        return (
+                            PrefixInterval::Span {
+                                from: node_start,
+                                to: kw_end,
+                                field: FieldCode::from(Role::Name),
+                            },
+                            kw_end,
+                            default_field,
+                        );
+                    }
                 }
             }
-            Node::Stylesheet | Node::QualifiedRule | Node::Prelude => {
-                (node_start, FieldCode::NO_FIELD)
-            }
+            Node::Stylesheet | Node::QualifiedRule | Node::Prelude => {}
         }
+        (PrefixInterval::None, node_start, default_field)
     }
 
-    /// Tokenize all gaps between direct children of one node from `cursor` to `node_end`.
+    /// Tokenize all gaps between direct children of one node in a single flat loop.
     fn tokenize_child_gaps(
         &mut self,
         nodes: &[CssNodeRecord],
@@ -284,30 +338,160 @@ impl TokenCollector<'_> {
         bom_shift: usize,
     ) {
         let mut child_link = first_child;
-        while let NodeLink::Node(CssNode(child_id)) = child_link {
-            let Some(child_rec) = nodes.get(usize::try_from(child_id).unwrap_or(usize::MAX)) else {
-                break;
-            };
-            let child_start = SourcePos(
-                usize::try_from(u32::from(child_rec.span.start))
-                    .unwrap_or(0)
-                    .saturating_sub(bom_shift),
-            );
-            let child_end = SourcePos(
-                usize::try_from(u32::from(child_rec.span.end))
-                    .unwrap_or(0)
-                    .saturating_sub(bom_shift),
-            );
-            if child_start > cursor {
-                self.tokenize_interval(cursor, child_start, gap_field);
+        let mut tail_done = Flag::Lowered;
+        let mut scan = GapScan::SeekNext;
+        loop {
+            match &mut scan {
+                GapScan::SeekNext => {
+                    let next_bounds = if let NodeLink::Node(CssNode(child_id)) = child_link {
+                        let Some(child_rec) =
+                            nodes.get(usize::try_from(child_id).unwrap_or(usize::MAX))
+                        else {
+                            child_link = NodeLink::None;
+                            continue;
+                        };
+                        let child_start = SourcePos(
+                            usize::try_from(u32::from(child_rec.span.start))
+                                .unwrap_or(0)
+                                .saturating_sub(bom_shift),
+                        );
+                        let child_end = SourcePos(
+                            usize::try_from(u32::from(child_rec.span.end))
+                                .unwrap_or(0)
+                                .saturating_sub(bom_shift),
+                        );
+                        child_link = child_rec.next_sibling;
+                        let gap_from = cursor;
+                        if child_end > cursor {
+                            cursor = child_end;
+                        }
+                        (child_start > gap_from).then_some((gap_from, child_start))
+                    } else if tail_done == Flag::Lowered {
+                        tail_done = Flag::Raised;
+                        (node_end > cursor).then_some((cursor, node_end))
+                    } else {
+                        break;
+                    };
+                    if let Some((from, to)) = next_bounds
+                        && let Some(slice) = self.source.0.get(from.0..to.0)
+                        && !slice.is_empty()
+                    {
+                        self.open_blocks.clear();
+                        if self.open_blocks.capacity() > 64_usize {
+                            self.open_blocks.shrink_to(64_usize);
+                        }
+                        scan = GapScan::Scanning {
+                            parser: schemas::make_parser(slice),
+                            slice,
+                            from,
+                            rel_shift: 0_usize,
+                        };
+                    }
+                }
+                GapScan::Scanning {
+                    parser,
+                    slice,
+                    from,
+                    rel_shift,
+                } => {
+                    let local_start = schemas::parser_pos(parser);
+                    let Ok(token) = parser.next_including_whitespace_and_comments().cloned() else {
+                        scan = GapScan::SeekNext;
+                        continue;
+                    };
+                    let local_end = schemas::parser_pos(parser);
+                    let abs_start = SourcePos(from.0 + *rel_shift + local_start.0);
+                    let abs_end = SourcePos(from.0 + *rel_shift + local_end.0);
+                    let kind = schemas::token_kind(&token);
+                    if self.open_blocks.last() == Some(&kind)
+                        && let Some(close_kind) = self.open_blocks.pop()
+                    {
+                        let bits = syntax_types::kind_bits(close_kind);
+                        self.token_kinds.extend([bits]);
+                        self.tokens.push(SyntaxToken {
+                            kind: bits,
+                            field: FieldCode::NO_FIELD,
+                            span: ByteSpan {
+                                start: schemas::file_offset(self.bom, abs_start),
+                                end: schemas::file_offset(self.bom, abs_end),
+                            },
+                            significance: TokenSignificance::Significant,
+                        });
+                        continue;
+                    }
+                    self.emit_token(&token, kind, abs_start, abs_end, gap_field);
+                    if schemas::is_opening_kind(kind) == Flag::Raised {
+                        self.open_blocks.push(schemas::closing_token_kind(kind));
+                        *rel_shift = rel_shift.saturating_add(local_end.0);
+                        if let Some(rest) = slice.get(*rel_shift..) {
+                            *parser = schemas::make_parser(rest);
+                        } else {
+                            scan = GapScan::SeekNext;
+                        }
+                    }
+                }
             }
-            if child_end > cursor {
-                cursor = child_end;
-            }
-            child_link = child_rec.next_sibling;
         }
-        if node_end > cursor {
-            self.tokenize_interval(cursor, node_end, gap_field);
+    }
+
+    /// Tag the trailing `!important` keyword token on a `Declaration` slice with `Role::Important`.
+    fn mark_declaration_important(&mut self, range_start: usize) {
+        let Some(decl_tokens) = self.tokens.get_mut(range_start..) else {
+            return;
+        };
+        let mut last_sig_idx = None;
+        let mut prev_sig_idx = None;
+        for (idx, tok) in decl_tokens.iter().enumerate().rev() {
+            if tok.significance == TokenSignificance::Trivia {
+                continue;
+            }
+            if last_sig_idx.is_none() {
+                last_sig_idx = Some(idx);
+            } else {
+                prev_sig_idx = Some(idx);
+                break;
+            }
+        }
+        let (Some(kw_idx), Some(bang_idx)) = (last_sig_idx, prev_sig_idx) else {
+            return;
+        };
+        let (Some(&kw_tok), Some(&bang_tok)) = (decl_tokens.get(kw_idx), decl_tokens.get(bang_idx))
+        else {
+            return;
+        };
+        let ident_bits = syntax_types::kind_bits(Kind::Token(Lexeme::Ident));
+        let delim_bits = syntax_types::kind_bits(Kind::Token(Lexeme::Delim));
+        if kw_tok.kind != ident_bits || bang_tok.kind != delim_bits {
+            return;
+        }
+        let shift = usize::try_from(u32::from(self.bom)).unwrap_or(0);
+        let Some(bang_slice) = self.source.0.get(
+            usize::try_from(u32::from(bang_tok.span.start))
+                .unwrap_or(0)
+                .saturating_sub(shift)
+                ..usize::try_from(u32::from(bang_tok.span.end))
+                    .unwrap_or(0)
+                    .saturating_sub(shift),
+        ) else {
+            return;
+        };
+        let Some(kw_slice) = self.source.0.get(
+            usize::try_from(u32::from(kw_tok.span.start))
+                .unwrap_or(0)
+                .saturating_sub(shift)
+                ..usize::try_from(u32::from(kw_tok.span.end))
+                    .unwrap_or(0)
+                    .saturating_sub(shift),
+        ) else {
+            return;
+        };
+        if bang_slice == IMPORTANT_BANG && kw_slice.eq_ignore_ascii_case(IMPORTANT_KEYWORD) {
+            if let Some(slot) = decl_tokens.get_mut(kw_idx) {
+                slot.field = FieldCode::from(Role::Important);
+            }
+            if let Some(slot) = decl_tokens.get_mut(bang_idx) {
+                slot.field = FieldCode::NO_FIELD;
+            }
         }
     }
 }
@@ -319,8 +503,9 @@ pub(in super::super) fn collect_tokens(
     bom: Offset,
 ) -> LazyCssTokens {
     let mut collector = TokenCollector {
-        tokens: Vec::new(),
+        tokens: Vec::with_capacity(nodes.len().saturating_mul(2_usize)),
         token_kinds: KindMask::EMPTY,
+        open_blocks: Vec::with_capacity(8_usize),
         source,
         bom,
     };
@@ -354,7 +539,11 @@ pub(in super::super) fn collect_tokens(
                 .unwrap_or(0)
                 .saturating_sub(bom_shift),
         );
-        let (cursor, gap_field) = collector.emit_node_prefix(record, node_start, node_end);
+        let (prefix_interval, cursor, gap_field) =
+            collector.emit_node_prefix(record, node_start, node_end);
+        if let PrefixInterval::Span { from, to, field } = prefix_interval {
+            collector.tokenize_interval(from, to, field);
+        }
         collector.tokenize_child_gaps(
             nodes,
             record.first_child,
@@ -363,10 +552,8 @@ pub(in super::super) fn collect_tokens(
             gap_field,
             bom_shift,
         );
-        if record.kind == Node::Declaration
-            && let Some(decl_tokens) = collector.tokens.get_mut(range_start..)
-        {
-            mark_declaration_important(decl_tokens, source, bom);
+        if record.kind == Node::Declaration {
+            collector.mark_declaration_important(range_start);
         }
         ranges.push(TokenRange {
             start: TokenIndex(u32::try_from(range_start).unwrap_or(u32::MAX)),
@@ -378,65 +565,5 @@ pub(in super::super) fn collect_tokens(
         tokens: collector.tokens.into_boxed_slice(),
         ranges: ranges.into_boxed_slice(),
         token_kinds: collector.token_kinds,
-    }
-}
-
-/// Tag the trailing `!important` keyword token on a `Declaration` slice with `Role::Important`.
-fn mark_declaration_important(decl_tokens: &mut [SyntaxToken], source: CssSource<'_>, bom: Offset) {
-    let mut last_sig_idx = None;
-    let mut prev_sig_idx = None;
-    for (idx, tok) in decl_tokens.iter().enumerate().rev() {
-        if tok.significance == TokenSignificance::Trivia {
-            continue;
-        }
-        if last_sig_idx.is_none() {
-            last_sig_idx = Some(idx);
-        } else {
-            prev_sig_idx = Some(idx);
-            break;
-        }
-    }
-    let (Some(kw_idx), Some(bang_idx)) = (last_sig_idx, prev_sig_idx) else {
-        return;
-    };
-    let (Some(&kw_tok), Some(&bang_tok)) = (decl_tokens.get(kw_idx), decl_tokens.get(bang_idx))
-    else {
-        return;
-    };
-    let ident_bits = syntax_types::kind_bits(Kind::Token(Lexeme::Ident));
-    let delim_bits = syntax_types::kind_bits(Kind::Token(Lexeme::Delim));
-    if kw_tok.kind != ident_bits || bang_tok.kind != delim_bits {
-        return;
-    }
-    let shift = usize::try_from(u32::from(bom)).unwrap_or(0);
-    let bang_slice = source
-        .0
-        .get(
-            usize::try_from(u32::from(bang_tok.span.start))
-                .unwrap_or(0)
-                .saturating_sub(shift)
-                ..usize::try_from(u32::from(bang_tok.span.end))
-                    .unwrap_or(0)
-                    .saturating_sub(shift),
-        )
-        .unwrap_or_default();
-    let kw_slice = source
-        .0
-        .get(
-            usize::try_from(u32::from(kw_tok.span.start))
-                .unwrap_or(0)
-                .saturating_sub(shift)
-                ..usize::try_from(u32::from(kw_tok.span.end))
-                    .unwrap_or(0)
-                    .saturating_sub(shift),
-        )
-        .unwrap_or_default();
-    if bang_slice == IMPORTANT_BANG && kw_slice.eq_ignore_ascii_case(IMPORTANT_KEYWORD) {
-        if let Some(slot) = decl_tokens.get_mut(kw_idx) {
-            slot.field = FieldCode::from(Role::Important);
-        }
-        if let Some(slot) = decl_tokens.get_mut(bang_idx) {
-            slot.field = FieldCode::NO_FIELD;
-        }
     }
 }

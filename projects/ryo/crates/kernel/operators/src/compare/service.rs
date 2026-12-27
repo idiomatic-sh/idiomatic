@@ -9,14 +9,20 @@ use ryo_language::walk::concepts::syntax_tree_provider::interface::ProviderCapab
 use ryo_plan::compare_plan::types::{ComparePlan, ExtractPlan};
 
 mod compile;
+mod compile_clause;
 mod compile_expr;
 mod compile_extract;
+mod compile_extract_clause;
 mod compile_join;
 mod compile_liveness;
+mod compile_pred;
 mod eval;
+mod eval_ops;
 pub(super) mod exec;
 mod exec_budget;
+mod exec_clause;
 mod exec_index;
+mod exec_join;
 mod exec_pred;
 mod graph;
 

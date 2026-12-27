@@ -285,14 +285,12 @@ pub(super) fn ensure_line_starts<'a>(
 /// Test whether any compiled literal alternative in `alts` appears in `hay`.
 #[inline]
 fn any_needle_in(alts: &[CompiledNeedle], hay: SourceBytes<'_>) -> Flag {
-    if alts
-        .iter()
-        .any(|needle| needle_is_in(needle, hay) == Flag::Raised)
-    {
-        Flag::Raised
-    } else {
-        Flag::Lowered
+    for needle in alts {
+        if needle_is_in(needle, hay) == Flag::Raised {
+            return Flag::Raised;
+        }
     }
+    Flag::Lowered
 }
 
 /// Test whether every disjunctive needle group in `needles` matches `hay`.
@@ -365,29 +363,39 @@ pub(super) fn word_list_matches(words: &[Box<[u8]>], needle: &[u8]) -> Flag {
     }
 }
 
-/// Advances `rest` past the UTF-8 lowercase expansion of one scalar `ch` (at most 3 chars).
-#[inline]
-fn strip_char_lowercase_prefix(ch: char, rest: &mut &[u8], utf8_buf: &mut [u8; 4]) -> Flag {
-    for lc in ch.to_lowercase() {
-        let encoded = lc.encode_utf8(utf8_buf).as_bytes();
-        let Some(tail) = rest.strip_prefix(encoded) else {
-            return Flag::Lowered;
-        };
-        *rest = tail;
+/// Remaining lowercase-byte prefix cursor for allocation-free Unicode case-insensitive equality.
+struct LowerPrefixCursor<'a> {
+    /// Unmatched trailing bytes of the pre-lowercased target string.
+    rest: &'a [u8],
+}
+
+impl LowerPrefixCursor<'_> {
+    /// Advance `self.rest` past the UTF-8 lowercase expansion of one scalar `ch` (at most 3 chars).
+    #[inline]
+    fn strip_char(&mut self, ch: char) -> Flag {
+        let mut utf8_buf = [0_u8; 4];
+        for lc in ch.to_lowercase() {
+            let encoded = lc.encode_utf8(&mut utf8_buf).as_bytes();
+            let Some(tail) = self.rest.strip_prefix(encoded) else {
+                return Flag::Lowered;
+            };
+            self.rest = tail;
+        }
+        Flag::Raised
     }
-    Flag::Raised
 }
 
 /// Compare UTF-8 `text` case-insensitively (Unicode `to_lowercase`) against pre-lowercased bytes without allocating.
 fn str_eq_lower_bytes(text: &str, expected_lower: &[u8]) -> Flag {
-    let mut rest = expected_lower;
-    let mut utf8_buf = [0_u8; 4];
+    let mut cursor = LowerPrefixCursor {
+        rest: expected_lower,
+    };
     for ch in text.chars() {
-        if strip_char_lowercase_prefix(ch, &mut rest, &mut utf8_buf) == Flag::Lowered {
+        if cursor.strip_char(ch) == Flag::Lowered {
             return Flag::Lowered;
         }
     }
-    if rest.is_empty() {
+    if cursor.rest.is_empty() {
         Flag::Raised
     } else {
         Flag::Lowered

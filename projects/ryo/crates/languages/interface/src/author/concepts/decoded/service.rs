@@ -64,7 +64,7 @@ impl<I: Instruments> DecodedServicePort for DecodedService<I> {
                 // Retain the published replay point across the service rename.
                 stringify!(Binary64Writer.binary64_text)
             )),
-            || spell(bits, buffer),
+            || buffer.spell(bits),
         )
     }
 
@@ -113,34 +113,43 @@ impl<I: Instruments> DecodedServicePort for DecodedService<I> {
     }
 }
 
-/// Write the canonical decimal spelling directly into caller-owned storage.
-fn spell(bits: FloatBits, buffer: &mut FloatBuffer) -> NameText<'_> {
-    let value = f64::from_bits(u64::from(bits));
-    let storage: &mut FloatTextSlice = &mut buffer.0;
-    let mut written = {
-        let mut rest: &mut [u8] = storage;
-        if write!(rest, "{value}").is_err() {
-            0_usize
-        } else {
-            FLOAT_TEXT_CAPACITY.saturating_sub(rest.len())
-        }
-    };
-    let Some(spelling) = storage.get(..written) else {
-        return NameText::from("");
-    };
-    let needs_suffix = value.is_finite()
-        && !spelling
-            .iter()
-            .any(|byte| matches!(byte, b'.' | b'e' | b'E'));
-    if needs_suffix && let Some(tail) = storage.get_mut(written..) {
-        let mut rest = tail;
-        if rest.write_all(FLOAT_SUFFIX).is_ok() {
-            written = FLOAT_TEXT_CAPACITY.saturating_sub(rest.len());
-        }
+impl FloatBuffer {
+    /// Create a zeroed decimal float formatting scratch buffer.
+    #[inline]
+    #[must_use]
+    pub const fn empty() -> Self {
+        Self([0_u8; FLOAT_TEXT_CAPACITY])
     }
-    match storage.get(..written).map(std::str::from_utf8) {
-        Some(Ok(text)) => NameText::from(text),
-        Some(Err(_)) | None => NameText::from(""),
+
+    /// Write the canonical decimal spelling directly into caller-owned storage.
+    fn spell(&mut self, bits: FloatBits) -> NameText<'_> {
+        let value = f64::from_bits(u64::from(bits));
+        let storage: &mut FloatTextSlice = &mut self.0;
+        let mut written = {
+            let mut rest: &mut [u8] = storage;
+            if write!(rest, "{value}").is_err() {
+                0_usize
+            } else {
+                FLOAT_TEXT_CAPACITY.saturating_sub(rest.len())
+            }
+        };
+        let Some(spelling) = storage.get(..written) else {
+            return NameText::from("");
+        };
+        let needs_suffix = value.is_finite()
+            && !spelling
+                .iter()
+                .any(|byte| matches!(byte, b'.' | b'e' | b'E'));
+        if needs_suffix && let Some(tail) = storage.get_mut(written..) {
+            let mut rest = tail;
+            if rest.write_all(FLOAT_SUFFIX).is_ok() {
+                written = FLOAT_TEXT_CAPACITY.saturating_sub(rest.len());
+            }
+        }
+        match storage.get(..written).map(std::str::from_utf8) {
+            Some(Ok(text)) => NameText::from(text),
+            Some(Err(_)) | None => NameText::from(""),
+        }
     }
 }
 
@@ -291,13 +300,4 @@ fn prefixed_exact(written: NameText<'_>, bits: FloatBits) -> Flag {
         bit_index = bit_index.saturating_add(count);
     }
     Flag::Raised
-}
-
-impl FloatBuffer {
-    /// Create a zeroed decimal float formatting scratch buffer.
-    #[inline]
-    #[must_use]
-    pub const fn empty() -> Self {
-        Self([0_u8; FLOAT_TEXT_CAPACITY])
-    }
 }

@@ -2,7 +2,7 @@
 //! and loud `WalkError::Library` on missing `AncCountQuery` evidence.
 
 use super::super::super::super::interface::MatcherSessionServicePort as _;
-use super::super::super::super::types::{NodeStep, RootTokenCache};
+use super::super::super::super::types::{MatchTarget, NodeStep, RootTokenCache};
 use super::super::super::MatcherService;
 use super::{
     AllowAllPolicy, ChainNode, ChainTree, build_depth_chain_plan, build_depth_chain_tree,
@@ -191,19 +191,23 @@ fn r4_08_n_by_n_failing_combinations_keep_anc_pool_o_1_bounded() {
         source: SourceBytes(&src),
         line_starts: &mut line_starts,
         base_ancestors: &[],
+        base_anc_counts: &[],
         extra_ancestors: &mut extra_ancestors,
         line_tokens: &[],
         timing: MatcherTiming::Unobserved,
     };
     session.begin_node(0, RootTokenCache::Direct);
+    let mut target = MatchTarget {
+        step: &mut step,
+        hits: &mut hits,
+    };
     session
         .match_root(
-            &mut step,
+            &mut target,
             ClauseId(0),
             0,
             tree.node(0),
             &prog.body.clauses[0],
-            &mut hits,
         )
         .expect("match_root succeeds");
 
@@ -248,19 +252,23 @@ fn r4_08_depth_2000_ancestor_work_is_linear_and_missing_evidence_fails_loudly() 
         source: SourceBytes(&src),
         line_starts: &mut line_starts,
         base_ancestors: &[],
+        base_anc_counts: &[],
         extra_ancestors: &mut extra_ancestors,
         line_tokens: &[],
         timing: MatcherTiming::Unobserved,
     };
     session.begin_node(0, RootTokenCache::Direct);
+    let mut target = MatchTarget {
+        step: &mut step,
+        hits: &mut hits,
+    };
     session
         .match_root(
-            &mut step,
+            &mut target,
             ClauseId(0),
             0,
             tree.node(0),
             &prog.body.clauses[0],
-            &mut hits,
         )
         .expect("match_root succeeds");
 

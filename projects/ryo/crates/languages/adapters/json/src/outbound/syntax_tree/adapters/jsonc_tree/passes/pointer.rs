@@ -35,27 +35,22 @@ pub(in super::super) struct ParentTable {
     slots: Box<[ParentSlot]>,
 }
 
-/// Pop finished ancestors whose subtree ended at or before `current_idx`.
-#[inline]
-fn pop_finished_parents(current_idx: u32, stack: &mut Vec<OpenParent>) {
-    while let Some(&top) = stack.last() {
-        if top.subtree_end > current_idx {
-            break;
-        }
-        if stack.pop().is_none() {
-            break;
-        }
-    }
-}
-
 impl ParentTable {
     /// Build the dense parent and child-index table from flat preorder `nodes` in one linear O(N) pass.
     pub(in super::super) fn build(nodes: &[FlatJsonNode]) -> Self {
         let mut slots = Vec::with_capacity(nodes.len());
         let mut stack: Vec<OpenParent> = Vec::with_capacity(PARSE_STACK_INIT_CAP);
-        for (raw_idx, &flat) in nodes.iter().enumerate() {
+        let mut raw_idx = 0_usize;
+        while let Some(&flat) = nodes.get(raw_idx) {
             let idx = u32::try_from(raw_idx).unwrap_or(u32::MAX);
-            pop_finished_parents(idx, &mut stack);
+            if let Some(&top) = stack.last()
+                && top.subtree_end <= idx
+            {
+                if stack.pop().is_none() {
+                    break;
+                }
+                continue;
+            }
             let (parent, child_index) = if let Some(top) = stack.last_mut() {
                 let pos = top.child_count;
                 top.child_count = pos.saturating_add(1_u32);
@@ -74,6 +69,7 @@ impl ParentTable {
                     child_count: 0_u32,
                 });
             }
+            raw_idx = raw_idx.saturating_add(1_usize);
         }
         Self {
             slots: slots.into_boxed_slice(),
@@ -109,6 +105,104 @@ impl PointerScratch {
             output: String::new(),
         }
     }
+
+    /// Escape one reference token per RFC 6901 §3 (`~` -> `~0`, `/` -> `~1`) into `output`.
+    fn push_rfc6901_segment(output: &mut String, token: &str) {
+        output.push('/');
+        let mut needs_escape = false;
+        for &byte in token.as_bytes() {
+            if byte == b'~' || byte == b'/' {
+                needs_escape = true;
+                break;
+            }
+        }
+        if !needs_escape {
+            output.push_str(token);
+            return;
+        }
+        for ch in token.chars() {
+            match ch {
+                '~' => output.push_str("~0"),
+                '/' => output.push_str("~1"),
+                other => output.push(other),
+            }
+        }
+    }
+
+    /// Populate `self.output` with the RFC 6901 JSON Pointer for `node`.
+    fn fill_pointer(
+        &mut self,
+        nodes: &[FlatJsonNode],
+        parents: &ParentTable,
+        node: JsonNode,
+        source: SourceText<'_>,
+    ) -> PointerLookup<()> {
+        self.segments.clear();
+        if self.segments.capacity() > SCRATCH_RETAIN_SEGMENTS {
+            self.segments.shrink_to(SCRATCH_RETAIN_SEGMENTS);
+        }
+        self.output.clear();
+        if self.output.capacity() > SCRATCH_RETAIN_BYTES {
+            self.output.shrink_to(SCRATCH_RETAIN_BYTES);
+        }
+
+        let mut cur = node.0;
+        while cur != 0_u32 {
+            let Some(&slot) = parents.slots.get(schemas::u32_to_usize(cur)) else {
+                return PointerLookup::Absent;
+            };
+            let parent = slot.parent;
+            let Some(&parent_flat) = nodes.get(schemas::u32_to_usize(parent)) else {
+                return PointerLookup::Absent;
+            };
+            match parent_flat.kind {
+                FlatKind::JsonText => break,
+                FlatKind::Member => {}
+                FlatKind::Object => {
+                    self.segments
+                        .push(PointerSeg::Key(cur.saturating_add(1_u32)));
+                }
+                FlatKind::Array => {
+                    self.segments.push(PointerSeg::Index(slot.child_index));
+                }
+                FlatKind::String | FlatKind::Number | FlatKind::Boolean | FlatKind::Null => {
+                    return PointerLookup::Absent;
+                }
+            }
+            cur = parent;
+        }
+
+        for &seg in self.segments.iter().rev() {
+            match seg {
+                PointerSeg::Index(index) => {
+                    self.output.push('/');
+                    if write!(self.output, "{index}").is_err() {
+                        debug_assert!(false, "writing to String is infallible");
+                    }
+                }
+                PointerSeg::Key(key_idx) => {
+                    let Some(&key_flat) = nodes.get(schemas::u32_to_usize(key_idx)) else {
+                        continue;
+                    };
+                    let inner = facts::string_inner_slice(key_flat, source);
+                    match key_flat.escaped {
+                        EscapePresence::Plain => {
+                            Self::push_rfc6901_segment(&mut self.output, inner);
+                        }
+                        EscapePresence::Escaped => {
+                            self.key_buf.clear();
+                            if self.key_buf.capacity() > SCRATCH_RETAIN_BYTES {
+                                self.key_buf.shrink_to(SCRATCH_RETAIN_BYTES);
+                            }
+                            facts::decode_json_string_into(inner, &mut self.key_buf);
+                            Self::push_rfc6901_segment(&mut self.output, self.key_buf.as_str());
+                        }
+                    }
+                }
+            }
+        }
+        PointerLookup::Found(())
+    }
 }
 
 /// Outcome of resolving a single node's RFC 6901 JSON Pointer.
@@ -117,111 +211,6 @@ pub(in super::super) enum PointerLookup<T> {
     Found(T),
     /// Target node index does not exist in the flat node array.
     Absent,
-}
-
-/// Check whether `token` requires RFC 6901 `~` or `/` escaping.
-#[inline]
-fn needs_rfc6901_escape(token: &str) -> ryo_language::Flag {
-    if token.as_bytes().contains(&b'~') || token.as_bytes().contains(&b'/') {
-        ryo_language::Flag::Raised
-    } else {
-        ryo_language::Flag::Lowered
-    }
-}
-
-/// Escape one reference token per RFC 6901 §3 (`~` -> `~0`, `/` -> `~1`) into `out`.
-fn push_rfc6901_segment(out: &mut String, token: &str) {
-    out.push('/');
-    if needs_rfc6901_escape(token) == ryo_language::Flag::Lowered {
-        out.push_str(token);
-        return;
-    }
-    for ch in token.chars() {
-        match ch {
-            '~' => out.push_str("~0"),
-            '/' => out.push_str("~1"),
-            other => out.push(other),
-        }
-    }
-}
-
-/// Format one `PointerSeg` into `output` using `key_buf` only for escaped keys.
-fn append_segment(
-    seg: PointerSeg,
-    nodes: &[FlatJsonNode],
-    source: SourceText<'_>,
-    key_buf: &mut String,
-    output: &mut String,
-) {
-    match seg {
-        PointerSeg::Index(index) => {
-            output.push('/');
-            if write!(output, "{index}").is_err() {
-                debug_assert!(false, "writing to String is infallible");
-            }
-        }
-        PointerSeg::Key(key_idx) => {
-            let Some(&key_flat) = nodes.get(schemas::u32_to_usize(key_idx)) else {
-                return;
-            };
-            let inner = facts::string_inner_slice(key_flat, source);
-            match key_flat.escaped {
-                EscapePresence::Plain => push_rfc6901_segment(output, inner),
-                EscapePresence::Escaped => {
-                    key_buf.clear();
-                    facts::decode_json_string_into(inner, key_buf);
-                    push_rfc6901_segment(output, key_buf.as_str());
-                }
-            }
-        }
-    }
-}
-
-/// Populate `local.output` with the RFC 6901 JSON Pointer for `node`.
-fn fill_pointer(
-    nodes: &[FlatJsonNode],
-    parents: &ParentTable,
-    node: JsonNode,
-    source: SourceText<'_>,
-    local: &mut PointerScratch,
-) -> PointerLookup<()> {
-    let PointerScratch {
-        segments,
-        key_buf,
-        output,
-    } = local;
-    segments.clear();
-    output.clear();
-
-    let mut cur = node.0;
-    while cur != 0_u32 {
-        let Some(&slot) = parents.slots.get(schemas::u32_to_usize(cur)) else {
-            return PointerLookup::Absent;
-        };
-        let parent = slot.parent;
-        let Some(&parent_flat) = nodes.get(schemas::u32_to_usize(parent)) else {
-            return PointerLookup::Absent;
-        };
-        match parent_flat.kind {
-            FlatKind::JsonText => break,
-            FlatKind::Member => {}
-            FlatKind::Object => {
-                segments.push(PointerSeg::Key(cur.saturating_add(1_u32)));
-            }
-            FlatKind::Array => {
-                segments.push(PointerSeg::Index(slot.child_index));
-            }
-            FlatKind::String | FlatKind::Number | FlatKind::Boolean | FlatKind::Null => {
-                return PointerLookup::Absent;
-            }
-        }
-        cur = parent;
-    }
-
-    for &seg in segments.iter().rev() {
-        append_segment(seg, nodes, source, key_buf, output);
-    }
-    PointerLookup::Found(())
 }
 
 /// Cap reusable pointer scratch allocations and restore into `scratch` if larger than current slot.
@@ -265,7 +254,7 @@ pub(in super::super) fn with_pointer<R>(
         let mut slot = scratch.borrow_mut();
         core::mem::replace(&mut *slot, PointerScratch::empty())
     };
-    let outcome = match fill_pointer(nodes, parents, node, source, &mut local) {
+    let outcome = match local.fill_pointer(nodes, parents, node, source) {
         PointerLookup::Found(()) => PointerLookup::Found(inspect(local.output.as_str())),
         PointerLookup::Absent => PointerLookup::Absent,
     };

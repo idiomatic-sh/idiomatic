@@ -47,6 +47,10 @@ spec = "idiomatic.arch/rust-perf"
 include = ["."]
 
 [[specs]]
+spec = "idiomatic.arch/module-simplicity"
+include = ["."]
+
+[[specs]]
 spec = "idiomatic.ryo/workspace"
 include = ["."]
 

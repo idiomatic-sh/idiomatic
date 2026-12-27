@@ -1,7 +1,9 @@
 //! Iterative expression, comprehension, and parameter traversal helpers for `SemanticDriver`.
 
 mod params;
+mod queue;
 
+use self::queue::ExprQueue;
 use super::super::types::IdentSlice;
 use super::semantic_driver::SemanticDriver;
 use super::semantic_types::{
@@ -9,7 +11,7 @@ use super::semantic_types::{
     OccSite,
 };
 use ruff_python_ast::{
-    Arguments, Comprehension, Expr, ExprLambda, FStringPartRef, InterpolatedStringElement,
+    Arguments, Comprehension, Expr, ExprLambda, InterpolatedStringElement,
     NodeKind as RuffNodeKind, Parameters, PythonVersion,
 };
 use ruff_python_semantic::{BindingFlags, ScopeId, SemanticModelFlags};
@@ -100,349 +102,165 @@ enum ExprWork<'ast> {
     Interp(&'ast [InterpolatedStringElement]),
 }
 
-/// Queue call or class arguments onto `stack` in exact forward evaluation order.
-fn push_arguments<'ast>(args: &'ast Arguments, stack: &mut Vec<ExprWork<'ast>>) {
-    for kw in args.keywords.iter().rev() {
-        stack.push(ExprWork::Expr(&kw.value));
-    }
-    for arg in args.args.iter().rev() {
-        stack.push(ExprWork::Expr(arg));
-    }
+/// Cohesive iterative expression traversal pairing the active `SemanticDriver` with its worklist queue.
+struct ExprWalker<'ast, 'd, 's> {
+    /// Active semantic driver receiving bindings, references, and scope regions.
+    driver: &'d mut SemanticDriver<'ast, 's>,
+    /// Owned LIFO worklist queue.
+    queue: ExprQueue<'ast>,
 }
 
-/// Queue one trailing comprehension clause onto `stack` in forward evaluation order.
-fn push_comp_clause<'ast>(
-    gen_scope: ScopeId,
-    comp: &'ast Comprehension,
-    stack: &mut Vec<ExprWork<'ast>>,
-) {
-    stack.push(ExprWork::RecordRegion(comp.range(), gen_scope));
-    stack.push(ExprWork::Expr(&comp.iter));
-    stack.push(ExprWork::Target(&comp.target, TargetBindingKind::LoopVar));
-    for cond in &comp.ifs {
-        stack.push(ExprWork::Expr(cond));
-    }
-}
-
-/// Queue interpolated string elements onto `stack` in reverse LIFO order.
-fn push_interp_elements<'ast>(
-    elements: &'ast [InterpolatedStringElement],
-    stack: &mut Vec<ExprWork<'ast>>,
-) {
-    for elt in elements.iter().rev() {
-        if let InterpolatedStringElement::Interpolation(interp) = elt {
-            if let Some(spec) = &interp.format_spec {
-                stack.push(ExprWork::Interp(&spec.elements));
+impl<'ast> ExprWalker<'ast, '_, '_> {
+    /// Handle one popped `ExprWork::Expr` item.
+    fn step_expr(&mut self, expr: &'ast Expr) -> Result<(), ArenaHandleError> {
+        match expr {
+            Expr::Name(name) => {
+                let key = semantic_types::scoped_span(self.driver.origin, name.range());
+                params::visit_name_expr(self.driver, name, key)?;
             }
-            stack.push(ExprWork::Expr(&interp.expression));
-        }
-    }
-}
-
-/// Queue a comprehension's inner target, filters, trailing clauses, and elements after entering `gen_scope`.
-fn push_comp_body<'ast>(
-    gen_scope: ScopeId,
-    first: &'ast Comprehension,
-    rest: &'ast [Comprehension],
-    elts: CompElements<'ast>,
-    stack: &mut Vec<ExprWork<'ast>>,
-) {
-    stack.push(ExprWork::PopScope);
-    let base = stack.len();
-    stack.push(ExprWork::RecordRegion(first.target.range(), gen_scope));
-    stack.push(ExprWork::Target(&first.target, TargetBindingKind::LoopVar));
-    for cond in &first.ifs {
-        stack.push(ExprWork::RecordRegion(cond.range(), gen_scope));
-        stack.push(ExprWork::Expr(cond));
-    }
-    for comp in rest {
-        push_comp_clause(gen_scope, comp, stack);
-    }
-    match elts {
-        CompElements::Single(elt) => {
-            stack.push(ExprWork::RecordRegion(elt.range(), gen_scope));
-            stack.push(ExprWork::Expr(elt));
-        }
-        CompElements::DictKeyValue(key, value) => {
-            stack.push(ExprWork::RecordRegion(key.range(), gen_scope));
-            stack.push(ExprWork::RecordRegion(value.range(), gen_scope));
-            stack.push(ExprWork::Expr(key));
-            stack.push(ExprWork::Expr(value));
-        }
-        CompElements::DictValueOnly(value) => {
-            stack.push(ExprWork::RecordRegion(value.range(), gen_scope));
-            stack.push(ExprWork::Expr(value));
-        }
-    }
-    if let Some(added) = stack.get_mut(base..) {
-        added.reverse();
-    }
-}
-
-/// Queue child expressions of compound non-binding Python expressions onto `stack`.
-fn push_compound_expr<'ast>(expr: &'ast Expr, stack: &mut Vec<ExprWork<'ast>>) {
-    match expr {
-        Expr::BoolOp(op) => stack.extend(op.values.iter().rev().map(ExprWork::Expr)),
-        Expr::BinOp(op) => {
-            stack.push(ExprWork::Expr(&op.right));
-            stack.push(ExprWork::Expr(&op.left));
-        }
-        Expr::UnaryOp(op) => stack.push(ExprWork::Expr(&op.operand)),
-        Expr::If(cond) => {
-            stack.push(ExprWork::Expr(&cond.orelse));
-            stack.push(ExprWork::Expr(&cond.body));
-            stack.push(ExprWork::Expr(&cond.test));
-        }
-        Expr::Dict(dict) => {
-            for item in dict.items.iter().rev() {
-                stack.push(ExprWork::Expr(&item.value));
-                if let Some(key) = &item.key {
-                    stack.push(ExprWork::Expr(key));
+            Expr::Lambda(lam) => {
+                let enclosing_scope = self.driver.arena.scope_id;
+                self.queue
+                    .stack
+                    .push(ExprWork::FinishLambda(lam, enclosing_scope));
+                if let Some(params) = &lam.parameters {
+                    params::push_param_defaults_and_annotations(
+                        params,
+                        DeferredScopePolicy::Standard,
+                        enclosing_scope,
+                        enclosing_scope,
+                        &mut self.queue.stack,
+                    );
                 }
             }
+            Expr::ListComp(_)
+            | Expr::SetComp(_)
+            | Expr::DictComp(_)
+            | Expr::Generator(_)
+            | Expr::Named(_) => self.queue.push_scoped_expr(expr),
+            Expr::StringLiteral(lit) => params::handle_string_literal(self.driver, lit),
+            Expr::Attribute(_)
+            | Expr::BoolOp(_)
+            | Expr::BinOp(_)
+            | Expr::UnaryOp(_)
+            | Expr::If(_)
+            | Expr::Dict(_)
+            | Expr::Set(_)
+            | Expr::List(_)
+            | Expr::Tuple(_)
+            | Expr::Await(_)
+            | Expr::Yield(_)
+            | Expr::YieldFrom(_)
+            | Expr::Compare(_)
+            | Expr::Call(_)
+            | Expr::FString(_)
+            | Expr::TString(_)
+            | Expr::Subscript(_)
+            | Expr::Starred(_)
+            | Expr::Slice(_) => self.queue.push_compound_expr(expr),
+            Expr::BytesLiteral(_)
+            | Expr::NumberLiteral(_)
+            | Expr::BooleanLiteral(_)
+            | Expr::NoneLiteral(_)
+            | Expr::EllipsisLiteral(_)
+            | Expr::IpyEscapeCommand(_) => {}
         }
-        Expr::Set(set_expr) => stack.extend(set_expr.elts.iter().rev().map(ExprWork::Expr)),
-        Expr::List(list) => stack.extend(list.elts.iter().rev().map(ExprWork::Expr)),
-        Expr::Tuple(tup) => stack.extend(tup.elts.iter().rev().map(ExprWork::Expr)),
-        Expr::Await(await_expr) => stack.push(ExprWork::Expr(&await_expr.value)),
-        Expr::Yield(yield_expr) => {
-            if let Some(val) = &yield_expr.value {
-                stack.push(ExprWork::Expr(val));
-            }
-        }
-        Expr::YieldFrom(yield_from) => stack.push(ExprWork::Expr(&yield_from.value)),
-        Expr::Compare(cmp) => stack.extend(cmp.operands.iter().rev().map(ExprWork::Expr)),
-        Expr::Call(call) => {
-            push_arguments(&call.arguments, stack);
-            stack.push(ExprWork::Expr(&call.func));
-        }
-        Expr::FString(fstr) => {
-            let base = stack.len();
-            for part in &fstr.value {
-                if let FStringPartRef::FString(fs) = part {
-                    stack.push(ExprWork::Interp(&fs.elements));
-                }
-            }
-            if let Some(added) = stack.get_mut(base..) {
-                added.reverse();
-            }
-        }
-        Expr::TString(tstr) => {
-            let base = stack.len();
-            for ts in &tstr.value {
-                stack.push(ExprWork::Interp(&ts.elements));
-            }
-            if let Some(added) = stack.get_mut(base..) {
-                added.reverse();
-            }
-        }
-        Expr::Attribute(attr) => stack.push(ExprWork::Expr(&attr.value)),
-        Expr::Subscript(sub) => {
-            stack.push(ExprWork::Expr(&sub.slice));
-            stack.push(ExprWork::Expr(&sub.value));
-        }
-        Expr::Starred(starred) => stack.push(ExprWork::Expr(&starred.value)),
-        Expr::Slice(slice) => {
-            if let Some(step) = &slice.step {
-                stack.push(ExprWork::Expr(step));
-            }
-            if let Some(hi) = &slice.upper {
-                stack.push(ExprWork::Expr(hi));
-            }
-            if let Some(lo) = &slice.lower {
-                stack.push(ExprWork::Expr(lo));
-            }
-        }
-        Expr::Name(_)
-        | Expr::Lambda(_)
-        | Expr::ListComp(_)
-        | Expr::SetComp(_)
-        | Expr::DictComp(_)
-        | Expr::Generator(_)
-        | Expr::Named(_)
-        | Expr::StringLiteral(_)
-        | Expr::BytesLiteral(_)
-        | Expr::NumberLiteral(_)
-        | Expr::BooleanLiteral(_)
-        | Expr::NoneLiteral(_)
-        | Expr::EllipsisLiteral(_)
-        | Expr::IpyEscapeCommand(_) => {}
+        Ok(())
     }
-}
 
-/// Determine the `__class__` cell policy for a list/set/dict comprehension.
-fn comp_cell_policy(generators: &[Comprehension]) -> CompClassCellPolicy {
-    if generators.iter().any(|clause| clause.is_async) {
-        CompClassCellPolicy::AlwaysCell
-    } else {
-        CompClassCellPolicy::PrePep709Only
-    }
-}
-
-/// Queue a comprehension or walrus expression onto `stack`.
-fn push_scoped_expr<'ast>(expr: &'ast Expr, stack: &mut Vec<ExprWork<'ast>>) {
-    match expr {
-        Expr::ListComp(comp) => {
-            if let Some((first, rest)) = comp.generators.split_first() {
-                stack.push(ExprWork::EnterCompScope {
-                    range: comp.range(),
-                    cell_policy: comp_cell_policy(&comp.generators),
-                    first,
-                    rest,
-                    elts: CompElements::Single(&comp.elt),
-                });
-                stack.push(ExprWork::Expr(&first.iter));
+    /// Handle one popped `ExprWork::Target` item.
+    fn step_target(
+        &mut self,
+        target: &'ast Expr,
+        kind: TargetBindingKind,
+    ) -> Result<(), ArenaHandleError> {
+        match target {
+            Expr::Name(name) => {
+                let scope = self.driver.arena.scope_id;
+                self.driver.bind_in_scope(
+                    scope,
+                    IdentSlice(name.id.as_str()),
+                    name.range(),
+                    kind.into_binding_kind(),
+                    BindingFlags::empty(),
+                    OccSite {
+                        range: name.range(),
+                        kind: RuffNodeKind::ExprName,
+                    },
+                )?;
             }
-        }
-        Expr::SetComp(comp) => {
-            if let Some((first, rest)) = comp.generators.split_first() {
-                stack.push(ExprWork::EnterCompScope {
-                    range: comp.range(),
-                    cell_policy: comp_cell_policy(&comp.generators),
-                    first,
-                    rest,
-                    elts: CompElements::Single(&comp.elt),
-                });
-                stack.push(ExprWork::Expr(&first.iter));
+            Expr::Attribute(attr) => self.queue.stack.push(ExprWork::Expr(&attr.value)),
+            Expr::Subscript(sub) => {
+                self.queue.stack.push(ExprWork::Expr(&sub.slice));
+                self.queue.stack.push(ExprWork::Expr(&sub.value));
             }
-        }
-        Expr::DictComp(comp) => {
-            if let Some((first, rest)) = comp.generators.split_first() {
-                let elts = match &comp.key {
-                    Some(key_expr) => CompElements::DictKeyValue(key_expr, &comp.value),
-                    None => CompElements::DictValueOnly(&comp.value),
-                };
-                stack.push(ExprWork::EnterCompScope {
-                    range: comp.range(),
-                    cell_policy: comp_cell_policy(&comp.generators),
-                    first,
-                    rest,
-                    elts,
-                });
-                stack.push(ExprWork::Expr(&first.iter));
+            Expr::Tuple(tup) => {
+                self.queue
+                    .stack
+                    .extend(tup.elts.iter().rev().map(|elt| ExprWork::Target(elt, kind)));
             }
-        }
-        Expr::Generator(comp) => {
-            if let Some((first, rest)) = comp.generators.split_first() {
-                stack.push(ExprWork::EnterCompScope {
-                    range: comp.range(),
-                    cell_policy: CompClassCellPolicy::AlwaysCell,
-                    first,
-                    rest,
-                    elts: CompElements::Single(&comp.elt),
-                });
-                stack.push(ExprWork::Expr(&first.iter));
-            }
-        }
-        Expr::Named(named) => {
-            stack.push(ExprWork::BindNamedTarget(&named.target));
-            stack.push(ExprWork::Expr(&named.value));
-        }
-        Expr::Name(_)
-        | Expr::Attribute(_)
-        | Expr::Lambda(_)
-        | Expr::StringLiteral(_)
-        | Expr::BoolOp(_)
-        | Expr::BinOp(_)
-        | Expr::UnaryOp(_)
-        | Expr::If(_)
-        | Expr::Dict(_)
-        | Expr::Set(_)
-        | Expr::List(_)
-        | Expr::Tuple(_)
-        | Expr::Await(_)
-        | Expr::Yield(_)
-        | Expr::YieldFrom(_)
-        | Expr::Compare(_)
-        | Expr::Call(_)
-        | Expr::FString(_)
-        | Expr::TString(_)
-        | Expr::Subscript(_)
-        | Expr::Starred(_)
-        | Expr::Slice(_)
-        | Expr::BytesLiteral(_)
-        | Expr::NumberLiteral(_)
-        | Expr::BooleanLiteral(_)
-        | Expr::NoneLiteral(_)
-        | Expr::EllipsisLiteral(_)
-        | Expr::IpyEscapeCommand(_) => {}
-    }
-}
-
-/// Handle one popped `ExprWork::Expr` item.
-fn step_expr<'ast>(
-    driver: &mut SemanticDriver<'ast, '_>,
-    expr: &'ast Expr,
-    stack: &mut Vec<ExprWork<'ast>>,
-) -> Result<(), ArenaHandleError> {
-    match expr {
-        Expr::Name(name) => {
-            let key = semantic_types::scoped_span(driver.origin, name.range());
-            params::visit_name_expr(driver, name, key)?;
-        }
-        Expr::Lambda(lam) => {
-            let enclosing_scope = driver.arena.scope_id;
-            stack.push(ExprWork::FinishLambda(lam, enclosing_scope));
-            if let Some(params) = &lam.parameters {
-                params::push_param_defaults_and_annotations(
-                    params,
-                    DeferredScopePolicy::Standard,
-                    enclosing_scope,
-                    enclosing_scope,
-                    stack,
+            Expr::List(list) => {
+                self.queue.stack.extend(
+                    list.elts
+                        .iter()
+                        .rev()
+                        .map(|elt| ExprWork::Target(elt, kind)),
                 );
             }
+            Expr::Starred(starred) => {
+                self.queue
+                    .stack
+                    .push(ExprWork::Target(&starred.value, kind));
+            }
+            Expr::BoolOp(_)
+            | Expr::Named(_)
+            | Expr::BinOp(_)
+            | Expr::UnaryOp(_)
+            | Expr::Lambda(_)
+            | Expr::If(_)
+            | Expr::Dict(_)
+            | Expr::Set(_)
+            | Expr::ListComp(_)
+            | Expr::SetComp(_)
+            | Expr::DictComp(_)
+            | Expr::Generator(_)
+            | Expr::Await(_)
+            | Expr::Yield(_)
+            | Expr::YieldFrom(_)
+            | Expr::Compare(_)
+            | Expr::Call(_)
+            | Expr::FString(_)
+            | Expr::TString(_)
+            | Expr::StringLiteral(_)
+            | Expr::BytesLiteral(_)
+            | Expr::NumberLiteral(_)
+            | Expr::BooleanLiteral(_)
+            | Expr::NoneLiteral(_)
+            | Expr::EllipsisLiteral(_)
+            | Expr::Slice(_)
+            | Expr::IpyEscapeCommand(_) => self.queue.stack.push(ExprWork::Expr(target)),
         }
-        Expr::ListComp(_)
-        | Expr::SetComp(_)
-        | Expr::DictComp(_)
-        | Expr::Generator(_)
-        | Expr::Named(_) => push_scoped_expr(expr, stack),
-        Expr::StringLiteral(lit) => params::handle_string_literal(driver, lit),
-        Expr::Attribute(_)
-        | Expr::BoolOp(_)
-        | Expr::BinOp(_)
-        | Expr::UnaryOp(_)
-        | Expr::If(_)
-        | Expr::Dict(_)
-        | Expr::Set(_)
-        | Expr::List(_)
-        | Expr::Tuple(_)
-        | Expr::Await(_)
-        | Expr::Yield(_)
-        | Expr::YieldFrom(_)
-        | Expr::Compare(_)
-        | Expr::Call(_)
-        | Expr::FString(_)
-        | Expr::TString(_)
-        | Expr::Subscript(_)
-        | Expr::Starred(_)
-        | Expr::Slice(_) => push_compound_expr(expr, stack),
-        Expr::BytesLiteral(_)
-        | Expr::NumberLiteral(_)
-        | Expr::BooleanLiteral(_)
-        | Expr::NoneLiteral(_)
-        | Expr::EllipsisLiteral(_)
-        | Expr::IpyEscapeCommand(_) => {}
+        Ok(())
     }
-    Ok(())
-}
 
-/// Handle one popped `ExprWork::Target` item.
-fn step_target<'ast>(
-    driver: &mut SemanticDriver<'ast, '_>,
-    target: &'ast Expr,
-    kind: TargetBindingKind,
-    stack: &mut Vec<ExprWork<'ast>>,
-) -> Result<(), ArenaHandleError> {
-    match target {
-        Expr::Name(name) => {
-            let scope = driver.arena.scope_id;
-            driver.bind_in_scope(
-                scope,
+    /// Bind a walrus target (`Expr::Named`) in the nearest non-generator enclosing scope.
+    fn bind_named_target(&mut self, target: &'ast Expr) -> Result<(), ArenaHandleError> {
+        let mut target_scope = self.driver.arena.scope_id;
+        for sid in self.driver.arena.ancestor_ids(self.driver.arena.scope_id) {
+            if !matches!(
+                self.driver.arena.scope_kind(sid)?,
+                ArenaScopeKind::Generator | ArenaScopeKind::DunderClassCell
+            ) {
+                target_scope = sid;
+                break;
+            }
+        }
+        if let Expr::Name(name) = target {
+            self.driver.bind_in_scope(
+                target_scope,
                 IdentSlice(name.id.as_str()),
                 name.range(),
-                kind.into_binding_kind(),
+                ArenaBindingKind::NamedExprAssignment,
                 BindingFlags::empty(),
                 OccSite {
                     range: name.range(),
@@ -450,142 +268,68 @@ fn step_target<'ast>(
                 },
             )?;
         }
-        Expr::Attribute(attr) => stack.push(ExprWork::Expr(&attr.value)),
-        Expr::Subscript(sub) => {
-            stack.push(ExprWork::Expr(&sub.slice));
-            stack.push(ExprWork::Expr(&sub.value));
-        }
-        Expr::Tuple(tup) => {
-            stack.extend(tup.elts.iter().rev().map(|elt| ExprWork::Target(elt, kind)));
-        }
-        Expr::List(list) => {
-            stack.extend(
-                list.elts
-                    .iter()
-                    .rev()
-                    .map(|elt| ExprWork::Target(elt, kind)),
-            );
-        }
-        Expr::Starred(starred) => stack.push(ExprWork::Target(&starred.value, kind)),
-        Expr::BoolOp(_)
-        | Expr::Named(_)
-        | Expr::BinOp(_)
-        | Expr::UnaryOp(_)
-        | Expr::Lambda(_)
-        | Expr::If(_)
-        | Expr::Dict(_)
-        | Expr::Set(_)
-        | Expr::ListComp(_)
-        | Expr::SetComp(_)
-        | Expr::DictComp(_)
-        | Expr::Generator(_)
-        | Expr::Await(_)
-        | Expr::Yield(_)
-        | Expr::YieldFrom(_)
-        | Expr::Compare(_)
-        | Expr::Call(_)
-        | Expr::FString(_)
-        | Expr::TString(_)
-        | Expr::StringLiteral(_)
-        | Expr::BytesLiteral(_)
-        | Expr::NumberLiteral(_)
-        | Expr::BooleanLiteral(_)
-        | Expr::NoneLiteral(_)
-        | Expr::EllipsisLiteral(_)
-        | Expr::Slice(_)
-        | Expr::IpyEscapeCommand(_) => stack.push(ExprWork::Expr(target)),
+        Ok(())
     }
-    Ok(())
-}
 
-/// Bind a walrus target (`Expr::Named`) in the nearest non-generator enclosing scope.
-fn bind_named_target<'ast>(
-    driver: &mut SemanticDriver<'ast, '_>,
-    target: &'ast Expr,
-) -> Result<(), ArenaHandleError> {
-    let mut target_scope = driver.arena.scope_id;
-    for sid in driver.arena.ancestor_ids(driver.arena.scope_id) {
-        if !matches!(
-            driver.arena.scope_kind(sid)?,
-            ArenaScopeKind::Generator | ArenaScopeKind::DunderClassCell
-        ) {
-            target_scope = sid;
-            break;
-        }
-    }
-    if let Expr::Name(name) = target {
-        driver.bind_in_scope(
-            target_scope,
-            IdentSlice(name.id.as_str()),
-            name.range(),
-            ArenaBindingKind::NamedExprAssignment,
-            BindingFlags::empty(),
-            OccSite {
-                range: name.range(),
-                kind: RuffNodeKind::ExprName,
-            },
-        )?;
-    }
-    Ok(())
-}
-
-/// Drain an iterative [`ExprWork`] stack without any native-stack recursion.
-fn run_expr_worklist<'ast>(
-    driver: &mut SemanticDriver<'ast, '_>,
-    stack: &mut Vec<ExprWork<'ast>>,
-) -> Result<(), ArenaHandleError> {
-    while let Some(work) = stack.pop() {
-        match work {
-            ExprWork::Expr(expr) => step_expr(driver, expr, stack)?,
-            ExprWork::Target(target, kind) => step_target(driver, target, kind, stack)?,
-            ExprWork::Annotation(expr, policy) => {
-                if driver.arena.future_annotations_or_stub() == Flag::Raised
-                    && driver.arena.in_typing_only_annotation() == Flag::Lowered
-                {
-                    driver.deferred_exprs.push(DeferredExpr {
-                        expr,
-                        snapshot: driver.arena.snapshot(),
-                        origin: driver.origin,
-                        extra_flags: SemanticModelFlags::TYPING_ONLY_ANNOTATION,
-                        scope_policy: policy,
-                    });
-                } else {
-                    let prev = driver.string_ann_policy;
-                    driver.string_ann_policy = policy;
-                    stack.push(ExprWork::RestoreStringAnnPolicy(prev));
-                    stack.push(ExprWork::Expr(expr));
+    /// Drain the iterative [`ExprWork`] queue without any native-stack recursion.
+    fn run(&mut self) -> Result<(), ArenaHandleError> {
+        while let Some(work) = self.queue.stack.pop() {
+            match work {
+                ExprWork::Expr(expr) => self.step_expr(expr)?,
+                ExprWork::Target(target, kind) => self.step_target(target, kind)?,
+                ExprWork::Annotation(expr, policy) => {
+                    if self.driver.arena.future_annotations_or_stub() == Flag::Raised
+                        && self.driver.arena.in_typing_only_annotation() == Flag::Lowered
+                    {
+                        self.driver.deferred_exprs.push(DeferredExpr {
+                            expr,
+                            snapshot: self.driver.arena.snapshot(),
+                            origin: self.driver.origin,
+                            extra_flags: SemanticModelFlags::TYPING_ONLY_ANNOTATION,
+                            scope_policy: policy,
+                        });
+                    } else {
+                        let prev = self.driver.string_ann_policy;
+                        self.driver.string_ann_policy = policy;
+                        self.queue
+                            .stack
+                            .push(ExprWork::RestoreStringAnnPolicy(prev));
+                        self.queue.stack.push(ExprWork::Expr(expr));
+                    }
                 }
-            }
-            ExprWork::RestoreStringAnnPolicy(prev) => driver.string_ann_policy = prev,
-            ExprWork::RecordRegion(range, scope_id) => driver.record_scope_region(range, scope_id),
-            ExprWork::EnterCompScope {
-                range,
-                cell_policy,
-                first,
-                rest,
-                elts,
-            } => {
-                let eligible = cell_policy == CompClassCellPolicy::AlwaysCell
-                    || driver.arena.target_version < PythonVersion::PY312;
-                if eligible
-                    && params::needs_dunder_class_cell(driver, driver.arena.scope_id)?
-                        == Flag::Raised
-                {
-                    params::push_dunder_class_cell(driver, range)?;
-                    stack.push(ExprWork::PopScope);
+                ExprWork::RestoreStringAnnPolicy(prev) => self.driver.string_ann_policy = prev,
+                ExprWork::RecordRegion(range, scope_id) => {
+                    self.driver.record_scope_region(range, scope_id);
                 }
-                let gen_scope = driver.arena.push_scope(ArenaScopeKind::Generator);
-                push_comp_body(gen_scope, first, rest, elts, stack);
+                ExprWork::EnterCompScope {
+                    range,
+                    cell_policy,
+                    first,
+                    rest,
+                    elts,
+                } => {
+                    let eligible = cell_policy == CompClassCellPolicy::AlwaysCell
+                        || self.driver.arena.target_version < PythonVersion::PY312;
+                    if eligible
+                        && params::needs_dunder_class_cell(self.driver, self.driver.arena.scope_id)?
+                            == Flag::Raised
+                    {
+                        params::push_dunder_class_cell(self.driver, range)?;
+                        self.queue.stack.push(ExprWork::PopScope);
+                    }
+                    let gen_scope = self.driver.arena.push_scope(ArenaScopeKind::Generator);
+                    self.queue.push_comp_body(gen_scope, first, rest, elts);
+                }
+                ExprWork::PopScope => self.driver.arena.pop_scope()?,
+                ExprWork::FinishLambda(lam, enclosing_scope) => {
+                    params::finish_lambda(self.driver, lam, enclosing_scope)?;
+                }
+                ExprWork::BindNamedTarget(target) => self.bind_named_target(target)?,
+                ExprWork::Interp(elements) => self.queue.push_interp_elements(elements),
             }
-            ExprWork::PopScope => driver.arena.pop_scope()?,
-            ExprWork::FinishLambda(lam, enclosing_scope) => {
-                params::finish_lambda(driver, lam, enclosing_scope)?;
-            }
-            ExprWork::BindNamedTarget(target) => bind_named_target(driver, target)?,
-            ExprWork::Interp(elements) => push_interp_elements(elements, stack),
         }
+        Ok(())
     }
-    Ok(())
 }
 
 /// Iteratively visit an assignment/loop/with target expression.
@@ -608,8 +352,11 @@ pub(super) fn visit_target<'ast>(
             },
         );
     }
-    let mut stack = vec![ExprWork::Target(root, kind)];
-    run_expr_worklist(driver, &mut stack)
+    let mut walker = ExprWalker {
+        driver,
+        queue: ExprQueue::from_work(ExprWork::Target(root, kind)),
+    };
+    walker.run()
 }
 
 /// Visit parameter defaults (eager) and annotations (eager or deferred under PEP 563 / `.pyi`).
@@ -620,15 +367,23 @@ pub(super) fn visit_param_defaults_and_annotations<'ast>(
     enclosing_scope: ScopeId,
 ) -> Result<(), ArenaHandleError> {
     let header_scope = driver.arena.scope_id;
-    let mut stack = Vec::new();
+    let mut queue = ExprQueue::with_capacity(
+        params
+            .posonlyargs
+            .len()
+            .saturating_add(params.args.len())
+            .saturating_add(params.kwonlyargs.len())
+            .saturating_add(2),
+    );
     params::push_param_defaults_and_annotations(
         params,
         policy,
         header_scope,
         enclosing_scope,
-        &mut stack,
+        &mut queue.stack,
     );
-    run_expr_worklist(driver, &mut stack)
+    let mut walker = ExprWalker { driver, queue };
+    walker.run()
 }
 
 /// Iteratively visit a type annotation expression eagerly or defer under PEP 563 / `.pyi`.
@@ -637,8 +392,11 @@ pub(super) fn visit_annotation<'ast>(
     expr: &'ast Expr,
     policy: DeferredScopePolicy,
 ) -> Result<(), ArenaHandleError> {
-    let mut stack = vec![ExprWork::Annotation(expr, policy)];
-    run_expr_worklist(driver, &mut stack)
+    let mut walker = ExprWalker {
+        driver,
+        queue: ExprQueue::from_work(ExprWork::Annotation(expr, policy)),
+    };
+    walker.run()
 }
 
 /// Iteratively visit call or class arguments.
@@ -649,9 +407,10 @@ pub(super) fn visit_arguments<'ast>(
     if args.args.is_empty() && args.keywords.is_empty() {
         return Ok(());
     }
-    let mut stack = Vec::with_capacity(args.args.len() + args.keywords.len());
-    push_arguments(args, &mut stack);
-    run_expr_worklist(driver, &mut stack)
+    let mut queue = ExprQueue::with_capacity(args.args.len() + args.keywords.len());
+    queue.push_arguments(args);
+    let mut walker = ExprWalker { driver, queue };
+    walker.run()
 }
 
 /// Iteratively visit one Python expression with zero native-stack recursion.
@@ -699,8 +458,11 @@ pub(super) fn visit_expr<'ast>(
         | Expr::Tuple(_)
         | Expr::Slice(_)
         | Expr::Named(_) => {
-            let mut stack = vec![ExprWork::Expr(expr)];
-            run_expr_worklist(driver, &mut stack)
+            let mut walker = ExprWalker {
+                driver,
+                queue: ExprQueue::from_work(ExprWork::Expr(expr)),
+            };
+            walker.run()
         }
     }
 }

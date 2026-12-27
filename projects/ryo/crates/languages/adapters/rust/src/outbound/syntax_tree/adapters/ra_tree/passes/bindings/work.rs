@@ -2,7 +2,9 @@
 
 use super::super::super::schemas::{self, GreenChild};
 use super::super::super::types::{GreenView, RaBindingKind};
-use super::super::binding_syntax::{self as syn, AssignMode, FoundGreenSpan, GreenSpan};
+use super::super::binding_syntax::{
+    self as syn, AssignMode, FoundGreenSpan, FoundIdent, GreenSpan,
+};
 use ra_ap_syntax::SyntaxKind;
 use ryo_language::walk::concepts::lexical_scope::schema::LexicalScopeId;
 use ryo_language::walk::concepts::syntax_stream::schema::BindingAccess;
@@ -74,6 +76,22 @@ pub(super) enum Work<'ast> {
         pat: FoundGreenSpan<'ast>,
         /// Optional loop body block to visit inside the new scope.
         body: FoundGreenSpan<'ast>,
+    },
+    /// Hoist direct item declarations and `use` imports in a file, module, or block.
+    HoistContainer {
+        /// Container green node (`SOURCE_FILE`, `STMT_LIST`, or `ITEM_LIST`).
+        green: GreenView<'ast>,
+        /// Inclusive start byte offset of the container.
+        start: Offset,
+    },
+    /// Enqueue direct `USE_TREE` children of one `USE` item.
+    HoistUse(GreenSpan<'ast>),
+    /// Flatten one `USE_TREE` node and declare its imported local bindings.
+    HoistUseTree {
+        /// `USE_TREE` green node with its byte span.
+        tree: GreenSpan<'ast>,
+        /// Last segment inherited from any enclosing `USE_TREE`.
+        inherited: FoundIdent<'ast>,
     },
     /// Unwind lexical scope frames back to the saved enclosing scope.
     ExitScopeTo(LexicalScopeId),
@@ -289,4 +307,16 @@ pub(super) fn push_bin_expr<'ast>(node: GreenSpan<'ast>, stack: &mut Vec<Work<'a
         stack.push(Work::AssignTarget { target, access });
     }
     reverse_from(stack, base);
+}
+
+/// Enqueue direct `USE_TREE` children of one `USE` item in source order.
+pub(super) fn push_use_trees<'ast>(use_node: GreenSpan<'ast>, stack: &mut Vec<Work<'ast>>) {
+    push_children_with(use_node.green, use_node.span.start, stack, |ch, out| {
+        if schemas::raw_kind(ch.green.0.kind().0) == SyntaxKind::USE_TREE {
+            out.push(Work::HoistUseTree {
+                tree: ch,
+                inherited: FoundIdent::Absent,
+            });
+        }
+    });
 }

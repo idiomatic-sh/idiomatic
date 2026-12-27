@@ -92,7 +92,10 @@ impl<I: Instruments> LocateServicePort for LocateService<I> {
         let start = self.starts.offsets.get(line).map_or(0, |start| {
             usize::try_from(u32::from(*start)).unwrap_or(usize::MAX)
         });
-        let prefix = source.get(start..offset).unwrap_or_default();
+        let prefix = match source.get(start..offset) {
+            Some(slice) => slice,
+            None => &[],
+        };
         let column = if prefix.is_ascii() {
             prefix.len()
         } else {

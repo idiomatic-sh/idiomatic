@@ -17,19 +17,15 @@ use swc_html_parser::lexer::{Lexer, State};
 use swc_html_parser::parser::input::ParserInput as _;
 use swc_html_parser::parser::{PResult, Parser, ParserConfig};
 
-/// Construct a 1-based SWC `StringInput` covering `source`.
-fn make_input(source: SourceText<'_>) -> StringInput<'_> {
+/// Construct the single canonical HTML5 `Lexer` over `source`.
+fn make_lexer(source: SourceText<'_>) -> Lexer<'_, StringInput<'_>> {
     let len_u32 = u32::try_from(source.0.len()).unwrap_or(u32::MAX);
-    StringInput::new(
+    let input = StringInput::new(
         source.0,
         BytePos(1_u32),
         BytePos(len_u32.saturating_add(1_u32)),
-    )
-}
-
-/// Construct the single canonical HTML5 `Lexer` over `source`.
-fn make_lexer(source: SourceText<'_>) -> Lexer<'_, StringInput<'_>> {
-    Lexer::new(make_input(source))
+    );
+    Lexer::new(input)
 }
 
 /// Parse an HTML5 document with `swc_html_parser`.
@@ -47,32 +43,42 @@ pub(in super::super) fn parse_document(source: SourceText<'_>) -> (PResult<Docum
     (doc, errors)
 }
 
-/// Advance the lexer's rawtext/rcdata/script state after a non-self-closing start tag.
-#[inline]
-fn update_lexer_state<'a>(lexer: &mut Lexer<'a, StringInput<'a>>, token: &NativeToken) {
-    if let NativeToken::StartTag {
-        tag_name,
-        is_self_closing: false,
-        ..
-    } = token
-    {
-        match tag_name.as_ref() {
-            "title" | "textarea" => {
-                lexer.set_last_start_tag_name(tag_name);
-                lexer.set_input_state(State::Rcdata);
+/// Stateful HTML5 lexer wrapper that advances rawtext/rcdata/script states.
+struct HtmlLexer<'a>(Lexer<'a, StringInput<'a>>);
+
+impl<'a> HtmlLexer<'a> {
+    /// Construct the single canonical HTML5 `HtmlLexer` over `source`.
+    fn new(source: SourceText<'a>) -> Self {
+        Self(make_lexer(source))
+    }
+
+    /// Advance the lexer's rawtext/rcdata/script state after a non-self-closing start tag.
+    #[inline]
+    fn update_state(&mut self, token: &NativeToken) {
+        if let NativeToken::StartTag {
+            tag_name,
+            is_self_closing: false,
+            ..
+        } = token
+        {
+            match tag_name.as_ref() {
+                "title" | "textarea" => {
+                    self.0.set_last_start_tag_name(tag_name);
+                    self.0.set_input_state(State::Rcdata);
+                }
+                "style" | "xmp" | "iframe" | "noembed" | "noframes" | "noscript" => {
+                    self.0.set_last_start_tag_name(tag_name);
+                    self.0.set_input_state(State::Rawtext);
+                }
+                "script" => {
+                    self.0.set_last_start_tag_name(tag_name);
+                    self.0.set_input_state(State::ScriptData);
+                }
+                "plaintext" => {
+                    self.0.set_input_state(State::PlainText);
+                }
+                _ => {}
             }
-            "style" | "xmp" | "iframe" | "noembed" | "noframes" | "noscript" => {
-                lexer.set_last_start_tag_name(tag_name);
-                lexer.set_input_state(State::Rawtext);
-            }
-            "script" => {
-                lexer.set_last_start_tag_name(tag_name);
-                lexer.set_input_state(State::ScriptData);
-            }
-            "plaintext" => {
-                lexer.set_input_state(State::PlainText);
-            }
-            _ => {}
         }
     }
 }
@@ -82,8 +88,8 @@ pub(in super::super) fn scan_token_kinds(source: SourceText<'_>) -> KindMask {
     const ALL_PRESENT_BITS: u8 = 0b1_1111_u8;
     let mut mask = KindMask::EMPTY;
     let mut seen_bits = 0_u8;
-    let mut lexer = make_lexer(source);
-    while let Some(token) = lexer.next() {
+    let mut lexer = HtmlLexer::new(source);
+    while let Some(token) = lexer.0.next() {
         if let NativeTokenKind::Token(kind) = schemas::native_token_kind(&token.token)
             && !token.span.is_dummy()
         {
@@ -101,15 +107,15 @@ pub(in super::super) fn scan_token_kinds(source: SourceText<'_>) -> KindMask {
                 break;
             }
         }
-        update_lexer_state(&mut lexer, &token.token);
+        lexer.update_state(&token.token);
     }
     mask
 }
 
 /// Tokenize `source` with `swc_html_parser::lexer::Lexer` and record coalesced tokens into `tokens`.
 pub(in super::super) fn scan_tokens(source: SourceText<'_>, bom: Offset, tokens: &mut TokenBuffer) {
-    let mut lexer = make_lexer(source);
-    while let Some(token) = lexer.next() {
+    let mut lexer = HtmlLexer::new(source);
+    while let Some(token) = lexer.0.next() {
         if let NativeTokenKind::Token(kind) = schemas::native_token_kind(&token.token)
             && !token.span.is_dummy()
         {
@@ -145,7 +151,7 @@ pub(in super::super) fn scan_tokens(source: SourceText<'_>, bom: Offset, tokens:
                 tokens.push(kind, span, significance);
             }
         }
-        update_lexer_state(&mut lexer, &token.token);
+        lexer.update_state(&token.token);
     }
 }
 
@@ -158,15 +164,15 @@ fn has_non_html_ws(source: &str, bom: Offset, span: ByteSpan) -> Flag {
     let end = usize::try_from(u32::from(span.end))
         .unwrap_or(0_usize)
         .saturating_sub(shift);
-    if source.get(start..end).is_some_and(|slice| {
-        slice
-            .bytes()
-            .any(|byte| !matches!(byte, b'\t' | b'\n' | b'\x0c' | b'\r' | b' '))
-    }) {
-        Flag::Raised
-    } else {
-        Flag::Lowered
+    let Some(slice) = source.get(start..end) else {
+        return Flag::Lowered;
+    };
+    for &byte in slice.as_bytes() {
+        if !matches!(byte, b'\t' | b'\n' | b'\x0c' | b'\r' | b' ') {
+            return Flag::Raised;
+        }
     }
+    Flag::Lowered
 }
 
 /// Build the exact `KindMask` of lexical token kinds present in `tokens`.
@@ -177,6 +183,67 @@ pub(in super::super) fn collect_token_kinds(tokens: &TokenBuffer) -> KindMask {
         mask.extend([syntax_types::kind_bits(Kind::Token(kind))]);
     }
     mask
+}
+
+/// Stateful token emitter writing filtered tokens from a `TokenBuffer` into an output buffer.
+struct TokenEmitter<'a> {
+    /// Flat token buffer for the parsed document.
+    tokens: &'a TokenBuffer,
+    /// Selection filter controlling which tokens are emitted.
+    selection: TokenSelection,
+    /// Destination token sink.
+    out: &'a mut Vec<SyntaxToken>,
+}
+
+impl TokenEmitter<'_> {
+    /// Unpack one flat `SoA` token entry and push it into `self.out` when accepted by `self.selection`.
+    #[inline]
+    fn push_matching(&mut self, span: ByteSpan, packed: u8) {
+        let (tok_kind, significance) = TokenBuffer::unpack_meta(packed);
+        let kind = syntax_types::kind_bits(Kind::Token(tok_kind));
+        let include = match self.selection {
+            TokenSelection::All => Flag::Raised,
+            TokenSelection::SignificantOnly => {
+                if significance == TokenSignificance::Significant {
+                    Flag::Raised
+                } else {
+                    Flag::Lowered
+                }
+            }
+            TokenSelection::Only(mask) => mask[kind],
+        };
+        if include == Flag::Raised {
+            self.out.push(SyntaxToken {
+                kind,
+                field: FieldCode::NO_FIELD,
+                span,
+                significance,
+            });
+        }
+    }
+
+    /// Binary-search and append tokens completely contained within `gap` matching `self.selection`.
+    fn emit_in_gap(&mut self, gap: ByteSpan) {
+        let first_idx = self
+            .tokens
+            .spans
+            .partition_point(|span| span.end <= gap.start);
+        let (Some(spans), Some(metas)) = (
+            self.tokens.spans.get(first_idx..),
+            self.tokens.meta.get(first_idx..),
+        ) else {
+            return;
+        };
+        for (&span, &packed) in spans.iter().zip(metas) {
+            if span.start >= gap.end {
+                break;
+            }
+            if span.start < gap.start || span.end > gap.end {
+                continue;
+            }
+            self.push_matching(span, packed);
+        }
+    }
 }
 
 /// Collect direct lexical tokens owned by `node` (excluding tokens inside direct non-attribute children).
@@ -192,9 +259,13 @@ pub(in super::super) fn direct_tokens(
     if owner_span.start >= owner_span.end {
         return;
     }
-    let mut child_spans = Vec::new();
-    collect_owned_child_spans(node, bom, &mut child_spans);
+    let child_spans = collect_owned_child_spans(node, bom);
     let merged = merge_sorted_spans(child_spans);
+    let mut emitter = TokenEmitter {
+        tokens,
+        selection,
+        out,
+    };
 
     // Emit tokens only in the disjoint gaps not covered by any direct child production.
     let mut cursor = owner_span.start;
@@ -206,79 +277,46 @@ pub(in super::super) fn direct_tokens(
             break;
         }
         if hole.start > cursor {
-            emit_tokens_in_gap(
-                tokens,
-                ByteSpan {
-                    start: cursor,
-                    end: hole.start.min(owner_span.end),
-                },
-                selection,
-                out,
-            );
+            emitter.emit_in_gap(ByteSpan {
+                start: cursor,
+                end: hole.start.min(owner_span.end),
+            });
         }
         cursor = cursor.max(hole.end);
     }
     if cursor < owner_span.end {
-        emit_tokens_in_gap(
-            tokens,
-            ByteSpan {
-                start: cursor,
-                end: owner_span.end,
-            },
-            selection,
-            out,
-        );
+        emitter.emit_in_gap(ByteSpan {
+            start: cursor,
+            end: owner_span.end,
+        });
     }
 }
 
-/// Sort and coalesce overlapping or adjacent child spans into minimal disjoint intervals.
+/// Sort and coalesce overlapping or adjacent child spans in place into minimal disjoint intervals.
 fn merge_sorted_spans(mut spans: Vec<ByteSpan>) -> Vec<ByteSpan> {
     if spans.len() <= 1_usize {
         return spans;
     }
     spans.sort_unstable_by_key(|span| (span.start, span.end));
-    let mut merged: Vec<ByteSpan> = Vec::with_capacity(spans.len());
-    for span in spans {
-        if let Some(last) = merged.last_mut()
-            && span.start <= last.end
-        {
+    let mut write_idx = 0_usize;
+    for read_idx in 1_usize..spans.len() {
+        let Some(&span) = spans.get(read_idx) else {
+            break;
+        };
+        let Some(last) = spans.get_mut(write_idx) else {
+            break;
+        };
+        if span.start <= last.end {
             last.end = last.end.max(span.end);
         } else {
-            merged.push(span);
-        }
-    }
-    merged
-}
-
-/// Unpack one flat `SoA` token entry and push it into `out` when accepted by `selection`.
-#[inline]
-fn push_matching_token(
-    span: ByteSpan,
-    packed: u8,
-    selection: TokenSelection,
-    out: &mut Vec<SyntaxToken>,
-) {
-    let (tok_kind, significance) = TokenBuffer::unpack_meta(packed);
-    let kind = syntax_types::kind_bits(Kind::Token(tok_kind));
-    let include = match selection {
-        TokenSelection::All => Flag::Raised,
-        TokenSelection::SignificantOnly => {
-            if significance == TokenSignificance::Significant {
-                Flag::Raised
-            } else {
-                Flag::Lowered
+            write_idx += 1_usize;
+            if let Some(slot) = spans.get_mut(write_idx) {
+                *slot = span;
             }
         }
-        TokenSelection::Only(mask) => mask[kind],
-    };
-    if include == Flag::Raised {
-        out.push(SyntaxToken {
-            kind,
-            field: FieldCode::NO_FIELD,
-            span,
-            significance,
-        });
     }
+    spans.truncate(write_idx + 1_usize);
+    spans
 }
 
 /// Binary-search and append all tokens contained in `span` matching `selection` in `O(log T + k)`.
@@ -291,7 +329,12 @@ pub(in super::super) fn span_tokens(
     if span.start >= span.end {
         return;
     }
-    emit_tokens_in_gap(tokens, span, selection, out);
+    let mut emitter = TokenEmitter {
+        tokens,
+        selection,
+        out,
+    };
+    emitter.emit_in_gap(span);
 }
 
 /// Append all tokens in `tokens` matching `selection` in `O(T)` without walking the DOM.
@@ -300,34 +343,19 @@ pub(in super::super) fn file_tokens(
     selection: TokenSelection,
     out: &mut Vec<SyntaxToken>,
 ) {
+    let mut emitter = TokenEmitter {
+        tokens,
+        selection,
+        out,
+    };
     for (&span, &packed) in tokens.spans.iter().zip(&tokens.meta) {
-        push_matching_token(span, packed, selection, out);
-    }
-}
-
-/// Binary-search and append tokens completely contained within `gap` matching `selection`.
-fn emit_tokens_in_gap(
-    tokens: &TokenBuffer,
-    gap: ByteSpan,
-    selection: TokenSelection,
-    out: &mut Vec<SyntaxToken>,
-) {
-    let first_idx = tokens.spans.partition_point(|span| span.end <= gap.start);
-    let spans = tokens.spans.get(first_idx..).unwrap_or_default();
-    let metas = tokens.meta.get(first_idx..).unwrap_or_default();
-    for (&span, &packed) in spans.iter().zip(metas) {
-        if span.start >= gap.end {
-            break;
-        }
-        if span.start < gap.start || span.end > gap.end {
-            continue;
-        }
-        push_matching_token(span, packed, selection, out);
+        emitter.push_matching(span, packed);
     }
 }
 
 /// Collect spans of direct non-attribute child productions, recursing through implied zero-span nodes.
-fn collect_owned_child_spans(node: HtmlNode<'_>, bom: Offset, out: &mut Vec<ByteSpan>) {
+fn collect_owned_child_spans(node: HtmlNode<'_>, bom: Offset) -> Vec<ByteSpan> {
+    let mut out = Vec::with_capacity(8_usize);
     let mut pending: Vec<&Child> = match node.inner {
         HtmlInner::Document(doc) => doc.children.iter().collect(),
         HtmlInner::Element(elem) => {
@@ -346,7 +374,7 @@ fn collect_owned_child_spans(node: HtmlNode<'_>, bom: Offset, out: &mut Vec<Byte
         HtmlInner::DocumentType(_)
         | HtmlInner::Attribute(_)
         | HtmlInner::Text(_)
-        | HtmlInner::Comment(_) => return,
+        | HtmlInner::Comment(_) => return out,
     };
     while let Some(child) = pending.pop() {
         match child {
@@ -381,6 +409,7 @@ fn collect_owned_child_spans(node: HtmlNode<'_>, bom: Offset, out: &mut Vec<Byte
             }
         }
     }
+    out
 }
 
 /// Lazily collect all HTML comments from the parsed DOM in byte order.
@@ -389,7 +418,7 @@ pub(in super::super) fn collect_comments(
     source: SourceText<'_>,
     bom: Offset,
 ) -> Box<[RawComment]> {
-    let mut out = Vec::new();
+    let mut out = Vec::with_capacity(8_usize);
     let mut stack: Vec<&Child> = document.children.iter().rev().collect();
     while let Some(child) = stack.pop() {
         match child {
@@ -421,7 +450,10 @@ fn raw_comment(span: ByteSpan, source: SourceText<'_>, bom: Offset) -> RawCommen
     let end_local = usize::try_from(u32::from(span.end))
         .unwrap_or(0_usize)
         .saturating_sub(shift);
-    let raw = source.0.get(start_local..end_local).unwrap_or_default();
+    let mut raw = "";
+    if let Some(slice) = source.0.get(start_local..end_local) {
+        raw = slice;
+    }
     let prefix_len: u32 = if raw.starts_with("<!--") {
         4_u32
     } else if raw.starts_with("<!") {

@@ -10,6 +10,8 @@
 //! - `dispatches_per_1k_nodes`
 //! - `alloc_count`
 //! - `alloc_bytes`
+//! - `alloc_bytes_per_source_byte`
+//! - `allocs_per_kb`
 
 use crate::all_packs::{canonical_pack_dir, spec_for};
 use crate::{AllocTrackingGuard, PackLanguage, discover_rule_names, module_paths, structural};
@@ -90,11 +92,14 @@ pub(crate) struct RatchetMetrics {
     pub(crate) files_evaluated: usize,
     pub(crate) rules_compiled: usize,
     pub(crate) hits_emitted: usize,
+    pub(crate) source_bytes: u64,
     pub(crate) nodes_visited: u64,
     pub(crate) anchor_dispatches: u64,
     pub(crate) dispatches_per_1k_nodes: f64,
     pub(crate) alloc_count: u64,
     pub(crate) alloc_bytes: u64,
+    pub(crate) alloc_bytes_per_source_byte: f64,
+    pub(crate) allocs_per_kb: f64,
 }
 
 impl RatchetMetrics {
@@ -107,9 +112,21 @@ impl RatchetMetrics {
             },
         );
         measures.insert(
+            "alloc_bytes_per_source_byte",
+            BmfMeasure {
+                value: self.alloc_bytes_per_source_byte,
+            },
+        );
+        measures.insert(
             "alloc_count",
             BmfMeasure {
                 value: self.alloc_count as f64,
+            },
+        );
+        measures.insert(
+            "allocs_per_kb",
+            BmfMeasure {
+                value: self.allocs_per_kb,
             },
         );
         measures.insert(
@@ -539,16 +556,25 @@ where
         expect,
     )?;
     let dispatches_per_1k_nodes = ((anchor_dispatches as f64) * 1_000.0) / (nodes_visited as f64);
+    let source_bytes = u64::try_from(content.len()).unwrap_or(u64::MAX);
+    let alloc_count_u64 = u64::try_from(alloc_count).unwrap_or(u64::MAX);
+    let alloc_bytes_u64 = u64::try_from(alloc_bytes).unwrap_or(u64::MAX);
+    let denom_bytes = (source_bytes.max(1)) as f64;
+    let alloc_bytes_per_source_byte = (alloc_bytes_u64 as f64) / denom_bytes;
+    let allocs_per_kb = ((alloc_count_u64 as f64) * 1_024.0) / denom_bytes;
 
     Ok(RatchetMetrics {
         files_evaluated,
         rules_compiled,
         hits_emitted,
+        source_bytes,
         nodes_visited,
         anchor_dispatches,
         dispatches_per_1k_nodes,
-        alloc_count: u64::try_from(alloc_count).unwrap_or(u64::MAX),
-        alloc_bytes: u64::try_from(alloc_bytes).unwrap_or(u64::MAX),
+        alloc_count: alloc_count_u64,
+        alloc_bytes: alloc_bytes_u64,
+        alloc_bytes_per_source_byte,
+        allocs_per_kb,
     })
 }
 
@@ -602,6 +628,8 @@ mod tests {
                 "dispatches_per_1k_nodes",
                 "alloc_count",
                 "alloc_bytes",
+                "alloc_bytes_per_source_byte",
+                "allocs_per_kb",
             ] {
                 let v1 = m1
                     .get(expected_measure)

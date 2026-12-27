@@ -106,11 +106,13 @@ pub(in super::super) fn node_fact(
         | SyntaxProperty::StringEscaped => {
             Ok(string_fact(node, source, property).unwrap_or(SyntaxValue::Absent))
         }
+        SyntaxProperty::NumericOrder => {
+            Ok(numeric_order(node, source).unwrap_or(SyntaxValue::Absent))
+        }
         SyntaxProperty::NumericValue
         | SyntaxProperty::NumericFloat
         | SyntaxProperty::NumericRadix
-        | SyntaxProperty::NumericDigits
-        | SyntaxProperty::NumericOrder => {
+        | SyntaxProperty::NumericDigits => {
             Ok(numeric_fact(node, source, property).unwrap_or(SyntaxValue::Absent))
         }
         SyntaxProperty::ExpressionPure => {
@@ -422,18 +424,30 @@ fn string_fact(
             }
             "string" => {
                 let mut found = Flag::Lowered;
-                let mut cursor = node.walk();
-                if cursor.goto_first_child() {
+                if raw.as_bytes().contains(&b'\\') {
+                    let mut cursor = node.walk();
+                    let mut active = if cursor.goto_first_child() {
+                        Flag::Raised
+                    } else {
+                        Flag::Lowered
+                    };
+                    let mut bytes: &[u8] = &[];
                     loop {
-                        let child = cursor.node();
-                        if child.kind() == "string_content"
-                            && contains_backslash(schemas::node_text(child, source))
-                                == BackslashPresence::Present
-                        {
-                            found = Flag::Raised;
-                            break;
-                        }
-                        if !cursor.goto_next_sibling() {
+                        if let Some((&first, rest)) = bytes.split_first() {
+                            if first == b'\\' {
+                                found = Flag::Raised;
+                                break;
+                            }
+                            bytes = rest;
+                        } else if active == Flag::Raised {
+                            let child = cursor.node();
+                            if child.kind() == "string_content" {
+                                bytes = schemas::node_text(child, source).as_bytes();
+                            }
+                            if !cursor.goto_next_sibling() {
+                                active = Flag::Lowered;
+                            }
+                        } else {
                             break;
                         }
                     }
@@ -468,42 +482,47 @@ fn string_fact(
 
 /// Decode a static double-quoted `"..."` string node containing only `string_content` children.
 fn decode_double_quoted_node(node: TsNode<'_>, source: SourceText<'_>) -> Result<String, FactMiss> {
-    let mut combined = String::new();
+    let mut combined = String::with_capacity(node.end_byte().saturating_sub(node.start_byte()));
     let mut cursor = node.walk();
-    if !cursor.goto_first_child() {
-        return Ok(combined);
-    }
+    let mut active = if cursor.goto_first_child() {
+        Flag::Raised
+    } else {
+        Flag::Lowered
+    };
+    let mut chars = "".chars();
     loop {
-        let child = cursor.node();
-        if child.is_named() {
-            if child.kind() != "string_content" {
-                return Err(FactMiss::Inapplicable);
+        if let Some(ch) = chars.next() {
+            if ch == '\\' {
+                match chars.next() {
+                    Some('"') => combined.push('"'),
+                    Some('\\') | None => combined.push('\\'),
+                    Some('$') => combined.push('$'),
+                    Some('`') => combined.push('`'),
+                    Some('\n') => {}
+                    Some(other) => {
+                        combined.push('\\');
+                        combined.push(other);
+                    }
+                }
+            } else {
+                combined.push(ch);
             }
-            combined.push_str(&unescape_double_quoted(schemas::node_text(child, source)));
-        }
-        if !cursor.goto_next_sibling() {
+        } else if active == Flag::Raised {
+            let child = cursor.node();
+            if child.is_named() {
+                if child.kind() != "string_content" {
+                    return Err(FactMiss::Inapplicable);
+                }
+                chars = schemas::node_text(child, source).chars();
+            }
+            if !cursor.goto_next_sibling() {
+                active = Flag::Lowered;
+            }
+        } else {
             break;
         }
     }
     Ok(combined)
-}
-
-/// Whether a string content slice contains an escape backslash.
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum BackslashPresence {
-    /// Contains at least one `\` byte.
-    Present,
-    /// Contains no `\` byte.
-    Absent,
-}
-
-/// Check whether `text` contains a backslash byte.
-fn contains_backslash(text: &str) -> BackslashPresence {
-    if text.as_bytes().contains(&b'\\') {
-        BackslashPresence::Present
-    } else {
-        BackslashPresence::Absent
-    }
 }
 
 /// Sign of a parsed Bash integer literal or signed unary expression.
@@ -580,7 +599,7 @@ fn encode_int_order(magnitude: u128, sign: IntSign) -> Result<SyntaxValue, FactM
 /// Compute `SyntaxProperty::NumericOrder` on Bash numbers and unary signed expressions.
 fn numeric_order(mut node: TsNode<'_>, source: SourceText<'_>) -> Result<SyntaxValue, FactMiss> {
     let mut sign = IntSign::NonNegative;
-    loop {
+    let num_node = loop {
         match node.kind() {
             "unary_expression" => {
                 let op_text = node
@@ -606,21 +625,20 @@ fn numeric_order(mut node: TsNode<'_>, source: SourceText<'_>) -> Result<SyntaxV
                     return Err(FactMiss::Inapplicable);
                 }
             }
-            "number" => {
-                if node.named_child_count() > 0_usize {
-                    return Err(FactMiss::Inapplicable);
-                }
-                let (lit_sign, _, val) = parse_bash_int(schemas::node_text(node, source))?;
-                let combined_sign = if sign == lit_sign {
-                    IntSign::NonNegative
-                } else {
-                    IntSign::Negative
-                };
-                return encode_int_order(val, combined_sign);
-            }
+            "number" => break node,
             _ => return Err(FactMiss::Inapplicable),
         }
+    };
+    if num_node.named_child_count() > 0_usize {
+        return Err(FactMiss::Inapplicable);
     }
+    let (lit_sign, _, val) = parse_bash_int(schemas::node_text(num_node, source))?;
+    let combined_sign = if sign == lit_sign {
+        IntSign::NonNegative
+    } else {
+        IntSign::Negative
+    };
+    encode_int_order(val, combined_sign)
 }
 
 /// Numeric literal facts for Bash `number` nodes.
@@ -629,9 +647,6 @@ fn numeric_fact(
     source: SourceText<'_>,
     property: SyntaxProperty,
 ) -> Result<SyntaxValue, FactMiss> {
-    if property == SyntaxProperty::NumericOrder {
-        return numeric_order(node, source);
-    }
     if node.kind() != "number" || node.named_child_count() > 0_usize {
         return Err(FactMiss::Inapplicable);
     }
@@ -683,88 +698,82 @@ fn expression_pure(node: TsNode<'_>, tables: &GrammarTables) -> Result<SyntaxVal
 /// Iteratively test whether `root` performs no command execution or state mutation.
 fn subtree_is_pure(root: TsNode<'_>, tables: &GrammarTables) -> Flag {
     let op_id = schemas::ts_field_id_for(tables, Field::Operator);
-    let mut stack = vec![root];
-    while let Some(node) = stack.pop() {
-        match node.kind() {
-            "word"
-            | "raw_string"
-            | "ansi_c_string"
-            | "string_content"
-            | "variable_name"
-            | "special_variable_name"
-            | "test_operator"
-            | "regex"
-            | "extglob_pattern"
-            | "simple_expansion" => {}
-            "number"
-            | "string"
-            | "concatenation"
-            | "parenthesized_expression"
-            | "subscript"
-            | "ternary_expression" => push_pure_children(node, tables, &mut stack),
-            "expansion" => {
-                if let Some(op_node) = node.child_by_field_id(op_id)
-                    && matches!(op_node.kind(), "=" | ":=")
-                {
-                    return Flag::Lowered;
+    let mut cursor = root.walk();
+    let mut ascending = Flag::Lowered;
+    loop {
+        if ascending == Flag::Lowered {
+            let node = cursor.node();
+            let descend = if schemas::is_ast(tables, node.kind_id()) == Flag::Lowered {
+                Flag::Lowered
+            } else {
+                match node.kind() {
+                    "word"
+                    | "raw_string"
+                    | "ansi_c_string"
+                    | "string_content"
+                    | "variable_name"
+                    | "special_variable_name"
+                    | "test_operator"
+                    | "regex"
+                    | "extglob_pattern"
+                    | "simple_expansion" => Flag::Lowered,
+                    "number"
+                    | "string"
+                    | "concatenation"
+                    | "parenthesized_expression"
+                    | "subscript"
+                    | "ternary_expression" => Flag::Raised,
+                    "expansion" => {
+                        if let Some(op_node) = node.child_by_field_id(op_id)
+                            && matches!(op_node.kind(), "=" | ":=")
+                        {
+                            return Flag::Lowered;
+                        }
+                        Flag::Raised
+                    }
+                    "binary_expression" => {
+                        if let Some(op_node) = node.child_by_field_id(op_id)
+                            && matches!(
+                                op_node.kind(),
+                                "=" | "+="
+                                    | "-="
+                                    | "*="
+                                    | "/="
+                                    | "%="
+                                    | "<<="
+                                    | ">>="
+                                    | "&="
+                                    | "|="
+                                    | "^="
+                                    | "**="
+                            )
+                        {
+                            return Flag::Lowered;
+                        }
+                        Flag::Raised
+                    }
+                    "unary_expression" => {
+                        if let Some(op_node) = node.child_by_field_id(op_id)
+                            && matches!(op_node.kind(), "++" | "--")
+                        {
+                            return Flag::Lowered;
+                        }
+                        Flag::Raised
+                    }
+                    _ => return Flag::Lowered,
                 }
-                push_pure_children(node, tables, &mut stack);
+            };
+            if descend == Flag::Raised && cursor.goto_first_child() {
+                continue;
             }
-            "binary_expression" => {
-                if let Some(op_node) = node.child_by_field_id(op_id)
-                    && matches!(
-                        op_node.kind(),
-                        "=" | "+="
-                            | "-="
-                            | "*="
-                            | "/="
-                            | "%="
-                            | "<<="
-                            | ">>="
-                            | "&="
-                            | "|="
-                            | "^="
-                            | "**="
-                    )
-                {
-                    return Flag::Lowered;
-                }
-                push_pure_children(node, tables, &mut stack);
-            }
-            "unary_expression" => {
-                if let Some(op_node) = node.child_by_field_id(op_id)
-                    && matches!(op_node.kind(), "++" | "--")
-                {
-                    return Flag::Lowered;
-                }
-                push_pure_children(node, tables, &mut stack);
-            }
-            _ => return Flag::Lowered,
+        }
+        if cursor.goto_next_sibling() {
+            ascending = Flag::Lowered;
+        } else if cursor.goto_parent() {
+            ascending = Flag::Raised;
+        } else {
+            break;
         }
     }
     Flag::Raised
-}
-
-/// Push every AST child of `node` onto `stack` in reverse grammar order.
-fn push_pure_children<'ast>(
-    node: TsNode<'ast>,
-    tables: &GrammarTables,
-    stack: &mut Vec<TsNode<'ast>>,
-) {
-    let base = stack.len();
-    let mut cursor = node.walk();
-    if cursor.goto_first_child() {
-        loop {
-            let child = cursor.node();
-            if schemas::is_ast(tables, child.kind_id()) == Flag::Raised {
-                stack.push(child);
-            }
-            if !cursor.goto_next_sibling() {
-                break;
-            }
-        }
-    }
-    if let Some(pushed) = stack.get_mut(base..) {
-        pushed.reverse();
-    }
 }

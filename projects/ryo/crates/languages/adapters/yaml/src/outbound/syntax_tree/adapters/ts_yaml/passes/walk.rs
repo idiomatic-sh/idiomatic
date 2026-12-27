@@ -1,25 +1,28 @@
-//! Zero-allocation preorder `TreeCursor` traversal honoring `NodeInterest` and `enter_ancestor`.
+//! Linear-array preorder traversal over flat YAML AST nodes honoring `NodeInterest` and `enter_ancestor`.
 
 use super::super::adapter::TsYamlTreeService;
 use super::super::constants::WALK_STACK_INIT_CAP;
 use super::super::schemas;
-use super::super::types::{
-    CursorStep, FrameLeave, MappedNode, RootEntry, SiblingSeen, WalkFrame, WalkStep, YamlNode,
-};
-use crate::domain::syntax::types::{self as syntax_types, Kind};
+use super::super::types::YamlNode;
 use ryo_language::connection::errors::WalkError;
 use ryo_language::walk::concepts::syntax_tree::interface::{
-    PreorderVisitorServicePort, PreorderWalkServicePort, SyntaxTreeServicePort as _,
+    PreorderVisitorServicePort, PreorderWalkServicePort,
 };
-use ryo_language::walk::concepts::syntax_tree::schema::{
-    NodeFacts, NodeInterest, OperatorTag, SiblingEdges, WalkDecision,
-};
+use ryo_language::walk::concepts::syntax_tree::schema::{NodeInterest, WalkDecision};
 use ryo_language::{Flag, Instruments};
-use tree_sitter::TreeCursor;
 
-/// Bound zero-allocation preorder traversal session over `TsYamlTreeService` using `TreeCursor`.
+/// Active ancestor awaiting a balanced `visitor.leave` callback when preorder index reaches `end`.
+#[derive(Clone, Copy)]
+struct PendingLeave {
+    /// Exclusive preorder subtree end index at which this ancestor finishes.
+    end: usize,
+    /// Node handle passed to `visitor.leave`.
+    node: YamlNode,
+}
+
+/// Bound linear-array preorder traversal session pairing `TsYamlTreeService` with one engine visitor.
 pub(crate) struct TsYamlPreorderWalkService<'a, T, V> {
-    /// Borrowed `tree-sitter-yaml` syntax tree view.
+    /// Borrowed YAML syntax-tree view.
     tree: &'a T,
     /// Engine-owned preorder callback.
     visitor: &'a mut V,
@@ -31,186 +34,88 @@ impl<'a, T, V> From<(&'a T, &'a mut V)> for TsYamlPreorderWalkService<'a, T, V> 
     }
 }
 
-/// Advance `cursor` one raw step without touching visitor or stack state.
-fn advance_cursor(cursor: &mut TreeCursor<'_>, step: &mut WalkStep) -> CursorStep {
-    match *step {
-        WalkStep::Descend => {
-            if cursor.goto_first_child() {
-                CursorStep::AtNode
-            } else {
-                *step = WalkStep::Advance;
-                CursorStep::LeaveParent
+/// Cohesive iterative preorder walker holding the pending-leave ancestor stack.
+struct FlatWalker<'a, V> {
+    /// Engine-owned preorder callback.
+    visitor: &'a mut V,
+    /// Stack of open ancestors awaiting `visitor.leave`.
+    leaves: Vec<PendingLeave>,
+}
+
+impl<V: PreorderVisitorServicePort<YamlNode>> FlatWalker<'_, V> {
+    /// Pop and notify all finished ancestors whose subtree ended at or before `current_idx`.
+    #[inline]
+    fn flush_leaves(&mut self, current_idx: usize) {
+        while let Some(&top) = self.leaves.last() {
+            if top.end > current_idx {
+                break;
             }
-        }
-        WalkStep::Advance => {
-            if cursor.goto_next_sibling() {
-                CursorStep::AtNode
-            } else if cursor.goto_parent() {
-                CursorStep::LeaveParent
-            } else {
-                CursorStep::Done
+            if let Some(done) = self.leaves.pop() {
+                self.visitor.leave(done.node);
             }
         }
     }
 }
 
-impl<'tree, I, V> PreorderWalkServicePort
-    for TsYamlPreorderWalkService<'_, TsYamlTreeService<'tree, I>, V>
+impl<I, V> PreorderWalkServicePort for TsYamlPreorderWalkService<'_, TsYamlTreeService<'_, I>, V>
 where
     I: Instruments,
-    V: PreorderVisitorServicePort<YamlNode<'tree>>,
+    V: PreorderVisitorServicePort<YamlNode>,
 {
-    fn run(mut self) -> Result<(), WalkError> {
-        let root = self.tree.root();
-        let RootEntry::Descend(root_leave) = self.enter_root(root)? else {
-            return Ok(());
+    fn run(self) -> Result<(), WalkError> {
+        let nodes = self.tree.nodes();
+        let mut walker = FlatWalker {
+            visitor: self.visitor,
+            leaves: Vec::with_capacity(WALK_STACK_INIT_CAP),
         };
-
-        let mut cursor = root.inner.walk();
-        let mut stack = Vec::with_capacity(WALK_STACK_INIT_CAP);
-        stack.push(WalkFrame {
-            leave: root_leave,
-            seen_child: SiblingSeen::None,
-        });
-        let mut step = WalkStep::Descend;
-
-        loop {
-            match advance_cursor(&mut cursor, &mut step) {
-                CursorStep::AtNode => {}
-                CursorStep::LeaveParent => {
-                    if let Some(WalkFrame {
-                        leave: FrameLeave::Leave(leaving),
-                        ..
-                    }) = stack.pop()
-                    {
-                        self.visitor.leave(leaving);
+        let mut idx = 0_usize;
+        while let Some(&flat) = nodes.get(idx) {
+            walker.flush_leaves(idx);
+            let node = YamlNode(schemas::usize_to_u32(idx));
+            let kind = schemas::flat_kind_bits(flat.kind);
+            let leaf = schemas::flat_is_leaf(flat.kind);
+            let subtree_end = schemas::u32_to_usize(flat.subtree_end);
+            let next_idx = match walker.visitor.interest(kind) {
+                NodeInterest::SkipSubtree => subtree_end,
+                NodeInterest::DescendOnly => {
+                    if leaf == Flag::Lowered {
+                        idx.saturating_add(1_usize)
+                    } else {
+                        subtree_end
                     }
-                    if stack.is_empty() {
-                        return Ok(());
+                }
+                NodeInterest::AncestorsOnly if leaf == Flag::Raised => subtree_end,
+                NodeInterest::Visit if leaf == Flag::Raised => {
+                    walker.visitor.visit_leaf(node, self.tree.facts_of(flat))?;
+                    subtree_end
+                }
+                NodeInterest::AncestorsOnly => {
+                    if walker.visitor.enter_ancestor(node, kind)? == WalkDecision::Descend {
+                        walker.leaves.push(PendingLeave {
+                            end: subtree_end,
+                            node,
+                        });
+                        idx.saturating_add(1_usize)
+                    } else {
+                        subtree_end
                     }
-                    continue;
                 }
-                CursorStep::Done => return Ok(()),
-            }
-            step = self.visit_cursor_node(&cursor, &mut stack)?;
-        }
-    }
-}
-
-impl<'tree, I, V> TsYamlPreorderWalkService<'_, TsYamlTreeService<'tree, I>, V>
-where
-    I: Instruments,
-    V: PreorderVisitorServicePort<YamlNode<'tree>>,
-{
-    /// Dispatch the root node to `visitor` according to its `NodeInterest`.
-    #[inline]
-    fn enter_root(&mut self, root: YamlNode<'tree>) -> Result<RootEntry<'tree>, WalkError> {
-        let root_bits = self.tree.kind_bits_of(root.inner);
-        match self.visitor.interest(root_bits) {
-            NodeInterest::SkipSubtree => Ok(RootEntry::Skip),
-            NodeInterest::DescendOnly => Ok(RootEntry::Descend(FrameLeave::None)),
-            NodeInterest::AncestorsOnly => {
-                if self.visitor.enter_ancestor(root, root_bits)? == WalkDecision::Descend {
-                    Ok(RootEntry::Descend(FrameLeave::Leave(root)))
-                } else {
-                    Ok(RootEntry::Skip)
+                NodeInterest::Visit => {
+                    let node_facts = self.tree.facts_of(flat);
+                    if walker.visitor.enter(node, node_facts)? == WalkDecision::Descend {
+                        walker.leaves.push(PendingLeave {
+                            end: subtree_end,
+                            node,
+                        });
+                        idx.saturating_add(1_usize)
+                    } else {
+                        subtree_end
+                    }
                 }
-            }
-            NodeInterest::Visit => {
-                if self.visitor.enter(root, self.tree.facts_of(root))? == WalkDecision::Descend {
-                    Ok(RootEntry::Descend(FrameLeave::Leave(root)))
-                } else {
-                    Ok(RootEntry::Skip)
-                }
-            }
-        }
-    }
-
-    /// Process the current `TreeCursor` node and return the next traversal step.
-    #[inline]
-    fn visit_cursor_node(
-        &mut self,
-        cursor: &TreeCursor<'tree>,
-        stack: &mut Vec<WalkFrame<'tree>>,
-    ) -> Result<WalkStep, WalkError> {
-        let tables = self.tree.tables();
-        let ts_node = cursor.node();
-        let kind_idx = usize::from(ts_node.kind_id());
-        let Some(&MappedNode::Known(node_kind)) = tables.node_by_id.get(kind_idx) else {
-            return Ok(WalkStep::Advance);
-        };
-        let has_prev = if let Some(parent_frame) = stack.last_mut() {
-            let prev = parent_frame.seen_child;
-            parent_frame.seen_child = SiblingSeen::Seen;
-            prev
-        } else {
-            SiblingSeen::None
-        };
-        let bits = syntax_types::kind_bits(Kind::Node(node_kind));
-        let leaf = match tables.leaf_by_id.get(kind_idx) {
-            Some(&flag) => flag,
-            None => Flag::Lowered,
-        };
-        let interest = self.visitor.interest(bits);
-
-        if interest == NodeInterest::SkipSubtree
-            || (leaf == Flag::Raised
-                && matches!(
-                    interest,
-                    NodeInterest::DescendOnly | NodeInterest::AncestorsOnly
-                ))
-        {
-            return Ok(WalkStep::Advance);
-        }
-        if interest == NodeInterest::DescendOnly {
-            stack.push(WalkFrame {
-                leave: FrameLeave::None,
-                seen_child: SiblingSeen::None,
-            });
-            return Ok(WalkStep::Descend);
-        }
-
-        let field = schemas::cursor_field_code(cursor, tables);
-        let edges = match has_prev {
-            SiblingSeen::None => SiblingEdges::NoPrev,
-            SiblingSeen::Seen => SiblingEdges::Both,
-        };
-        let yaml_node = YamlNode {
-            inner: ts_node,
-            field,
-            edges,
-        };
-        if interest == NodeInterest::AncestorsOnly {
-            return if self.visitor.enter_ancestor(yaml_node, bits)? == WalkDecision::Descend {
-                stack.push(WalkFrame {
-                    leave: FrameLeave::Leave(yaml_node),
-                    seen_child: SiblingSeen::None,
-                });
-                Ok(WalkStep::Descend)
-            } else {
-                Ok(WalkStep::Advance)
             };
+            idx = next_idx;
         }
-        let Ok(span) = schemas::checked_child_span(ts_node, self.tree.bom()) else {
-            return Err(WalkError::Library);
-        };
-        let facts = NodeFacts {
-            kind: bits,
-            field,
-            tag: OperatorTag::Absent,
-            span,
-        };
-        if leaf == Flag::Raised {
-            self.visitor.visit_leaf(yaml_node, facts)?;
-            Ok(WalkStep::Advance)
-        } else if self.visitor.enter(yaml_node, facts)? == WalkDecision::Descend {
-            stack.push(WalkFrame {
-                leave: FrameLeave::Leave(yaml_node),
-                seen_child: SiblingSeen::None,
-            });
-            Ok(WalkStep::Descend)
-        } else {
-            Ok(WalkStep::Advance)
-        }
+        walker.flush_leaves(nodes.len());
+        Ok(())
     }
 }

@@ -1,5 +1,6 @@
 //! Leaf fast-gate and sibling-edge checks for `TrieDispatchService`.
 
+use super::TrieDispatchState;
 use super::lookup::ascii_mask_contains;
 use crate::direct_match::concepts::trie_dispatch::interface::TrieDispatchInput;
 use crate::direct_match::concepts::vm_ir::schema::{
@@ -63,40 +64,21 @@ const fn sib_allows(edges: SiblingEdges, gate_flags: GateFlags) -> Flag {
     Flag::Raised
 }
 
-/// Test whether a compiled literal needle appears in `hay`.
-#[inline]
-fn needle_is_in(needle: &CompiledNeedle, hay: SourceBytes<'_>) -> Flag {
-    let matched = match needle {
-        CompiledNeedle::Empty => true,
-        CompiledNeedle::Byte(byte) => memchr::memchr(*byte, hay.0).is_some(),
-        CompiledNeedle::NonAscii => !hay.0.is_ascii(),
-        CompiledNeedle::Finder(_, finder) => finder.is_match(hay.0) == Flag::Raised,
-    };
-    if matched { Flag::Raised } else { Flag::Lowered }
-}
-
 /// Test whether any compiled literal pattern in a disjunction appears in `hay`.
 #[inline]
 fn any_needle_matches(patterns: &[CompiledNeedle], hay: SourceBytes<'_>) -> Flag {
-    if patterns
-        .iter()
-        .any(|pattern| needle_is_in(pattern, hay) == Flag::Raised)
-    {
-        Flag::Raised
-    } else {
-        Flag::Lowered
-    }
-}
-
-/// Test whether every required needle disjunction is satisfied by `hay`.
-#[inline]
-fn needles_ok(needles: &[RequiredNeedle], hay: SourceBytes<'_>) -> Flag {
-    for RequiredNeedle::AnyOf(patterns) in needles {
-        if any_needle_matches(patterns, hay) == Flag::Lowered {
-            return Flag::Lowered;
+    for pattern in patterns {
+        let matched = match pattern {
+            CompiledNeedle::Empty => true,
+            CompiledNeedle::Byte(byte) => memchr::memchr(*byte, hay.0).is_some(),
+            CompiledNeedle::NonAscii => !hay.0.is_ascii(),
+            CompiledNeedle::Finder(_, finder) => finder.is_match(hay.0) == Flag::Raised,
+        };
+        if matched {
+            return Flag::Raised;
         }
     }
-    Flag::Raised
+    Flag::Lowered
 }
 
 /// Resolve and cache sibling edges for `root` only when `gate` requires sibling checks.
@@ -174,38 +156,40 @@ pub(super) fn check_leaf_gate<Node>(
     {
         return Flag::Lowered;
     }
-    if (gate.flags & FG_HAS_NEEDLES) != 0
-        && nlen <= MAX_INLINE_NEEDLE_SPAN
-        && needles_ok(&clause.root_needles, input.nbytes) == Flag::Lowered
-    {
-        return Flag::Lowered;
+    if (gate.flags & FG_HAS_NEEDLES) != 0 && nlen <= MAX_INLINE_NEEDLE_SPAN {
+        for RequiredNeedle::AnyOf(patterns) in &clause.root_needles {
+            if any_needle_matches(patterns, input.nbytes) == Flag::Lowered {
+                return Flag::Lowered;
+            }
+        }
     }
     Flag::Raised
 }
 
-/// Deduplicate and evaluate fast-gate predicates for a candidate leaf clause.
-#[inline]
-pub(super) fn admit_leaf_gate<Node>(
-    dispatched_gen: &mut [DedupGen],
-    gen_epoch: &mut DedupGen,
-    edges: SiblingEdges,
-    input: &TrieDispatchInput<'_, Node>,
-    cid: ClauseId,
-    gate: ClauseFastGate,
-    dedup_gen: DedupGen,
-) -> Flag {
-    if dedup_gen.0 != 0 {
-        if dedup_gen.0 < gen_epoch.0 {
-            dispatched_gen.fill(DedupGen(0));
+impl TrieDispatchState {
+    /// Deduplicate and evaluate fast-gate predicates for a candidate leaf clause.
+    #[inline]
+    pub(super) fn admit_leaf_gate<Node>(
+        &mut self,
+        edges: SiblingEdges,
+        input: &TrieDispatchInput<'_, Node>,
+        cid: ClauseId,
+        gate: ClauseFastGate,
+        dedup_gen: DedupGen,
+    ) -> Flag {
+        if dedup_gen.0 != 0 {
+            if dedup_gen.0 < self.gen_epoch.0 {
+                self.dispatched_gen.fill(DedupGen(0));
+            }
+            self.gen_epoch = dedup_gen;
+            let Some(slot) = self.dispatched_gen.get_mut(cid.0) else {
+                return Flag::Lowered;
+            };
+            if *slot == dedup_gen {
+                return Flag::Lowered;
+            }
+            *slot = dedup_gen;
         }
-        *gen_epoch = dedup_gen;
-        let Some(slot) = dispatched_gen.get_mut(cid.0) else {
-            return Flag::Lowered;
-        };
-        if *slot == dedup_gen {
-            return Flag::Lowered;
-        }
-        *slot = dedup_gen;
+        check_leaf_gate(edges, input, cid, gate)
     }
-    check_leaf_gate(edges, input, cid, gate)
 }

@@ -16,7 +16,7 @@ use ryo_language::{FieldCode, Flag, Offset};
 
 /// Build a singleton leaf `FieldChild::Single` guaranteed to have zero direct children.
 #[inline]
-fn single_leaf_node(
+pub(super) fn single_leaf_node(
     kind: AstKind<'_>,
     node: Node,
     field: FieldCode,
@@ -36,7 +36,7 @@ fn single_leaf_node(
 
 /// Build a singleton non-leaf `FieldChild::Single` that may own direct children.
 #[inline]
-fn single_branch_node(
+pub(super) fn single_branch_node(
     kind: AstKind<'_>,
     node: Node,
     field: FieldCode,
@@ -56,7 +56,7 @@ fn single_branch_node(
 
 /// Resolve a single `Expression` child without allocating.
 #[inline]
-fn expr_single_node<'ast>(
+pub(super) fn expr_single_node<'ast>(
     expr: &'ast Expression<'ast>,
     field: Field,
     len: Offset,
@@ -377,9 +377,6 @@ fn single_call_or_member_field(
 
 /// Fast singleton lookup for operator and expression nodes.
 fn single_expr_field(kind: AstKind<'_>, wanted: FieldCode, len: Offset) -> SingleLookup<'_> {
-    if let SingleLookup::Handled(result) = single_call_or_member_field(kind, wanted, len) {
-        return SingleLookup::Handled(result);
-    }
     if let AstKind::BinaryExpression(bin) = kind {
         SingleLookup::Handled(if wanted == FieldCode::from(Field::Left) {
             expr_single_node(&bin.left, Field::Left, len)
@@ -538,9 +535,6 @@ fn single_import_or_ts_field(
 
 /// Fast singleton lookup for declarations, classes, properties, and empty lists.
 fn single_decl_field(kind: AstKind<'_>, wanted: FieldCode, len: Offset) -> FieldChild<OxcNode<'_>> {
-    if let SingleLookup::Handled(result) = single_import_or_ts_field(kind, wanted, len) {
-        return result;
-    }
     if let AstKind::VariableDeclarator(decl) = kind {
         return if wanted == FieldCode::from(Field::Init) {
             match &decl.init {
@@ -638,10 +632,16 @@ pub(in super::super) fn single_field_child(
     let OxcKind::Native(kind) = node.kind else {
         return FieldChild::Multiple;
     };
+    if let SingleLookup::Handled(result) = single_call_or_member_field(kind, wanted, len) {
+        return result;
+    }
     if let SingleLookup::Handled(result) = single_expr_field(kind, wanted, len) {
         return result;
     }
     if let SingleLookup::Handled(result) = single_stmt_field(kind, wanted, len) {
+        return result;
+    }
+    if let SingleLookup::Handled(result) = single_import_or_ts_field(kind, wanted, len) {
         return result;
     }
     single_decl_field(kind, wanted, len)

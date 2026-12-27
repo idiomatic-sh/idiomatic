@@ -164,7 +164,7 @@ impl ProjectEngine for MockProject {
         fn per_file_support(&self) -> PerFileSupport { PerFileSupport::Unsupported }
         fn per_file_relations(&self) -> &'static [Relation] { &[] }
         fn file_entries(&self, _: &ProjectRequest<'_>, _: FileId, _: &Bytes, _: &mut ProjectEntries) {}
-        fn file_rows(&self, _: &ProjectRequest<'_>, _: FileId, _: &Bytes, _: &ObservedEntries, _: &mut Symbols, _: &mut ProjectFileRows) -> Result<Resolved, ProjectError> {
+        fn file_rows(&self, _: &ProjectRequest<'_>, _: FileId, _: &Bytes, _: &ObservedEntries, _: project_rows::types::ProjectOutput<'_>) -> Result<Resolved, ProjectError> {
             Err(ProjectError::Unsupported)
         }
         fn manifest_names(&self) -> &'static [ManifestName] { self.manifests }
@@ -173,7 +173,8 @@ impl ProjectEngine for MockProject {
             entries.0.extend(self.entries.iter().cloned());
             self.candidate_buffer.store(entries.0.as_ptr().addr(), Ordering::Relaxed);
         }
-        fn project(&self, request: &ProjectRequest<'_>, _: &mut Symbols, out: &mut ProjectFileRows) -> Result<Resolved, ProjectError> {
+        fn project(&self, request: &ProjectRequest<'_>, out: project_rows::types::ProjectOutput<'_>) -> Result<Resolved, ProjectError> {
+            let out = out.rows;
             if let Ok(mut log) = self.seen_notes.write() {
                 log.push(request.notes.iter().map(|note| <&[u8]>::from(*note).to_vec()).collect());
             }
@@ -266,7 +267,7 @@ compact_methods! {
         with_req(files, notes, |req| {
             let (mut symbols, mut writer) = (Symbols::empty(), CountingWriter::default());
             let mut rows = ProjectFileRows::empty();
-            let result = port.project(req, &mut symbols, &mut rows);
+            let result = port.project(req, project_rows::types::ProjectOutput { symbols: &mut symbols, rows: &mut rows });
             let _delivered=Delivery::from((&mut rows,&mut writer));
             (result, writer.workspace_rows, writer.partials)
         })
@@ -307,7 +308,7 @@ compact_methods! {
             let (mut symbols, mut writer) = (Symbols::empty(), CountingWriter::default());
             let mut rows = ProjectFileRows::empty();
             let answer = port
-                .project(req, &mut symbols, &mut rows)
+                .project(req, project_rows::types::ProjectOutput { symbols: &mut symbols, rows: &mut rows })
                 .expect("mixed refusal succeeds");
             let _delivered=Delivery::from((&mut rows,&mut writer));
             let want = vec![RefusedManifest { language: LanguageName::from("alpha".to_owned()), path: file_path("bad/pkg.cfg"), reason: tool_msg("syntax issue") }];
@@ -462,7 +463,13 @@ fn unrelated_wanted_relations_short_circuit_language_project_and_entries() {
     let (mut symbols, mut writer) = (Symbols::empty(), CountingWriter::default());
     let mut rows = ProjectFileRows::empty();
     let answer = port
-        .project(&req, &mut symbols, &mut rows)
+        .project(
+            &req,
+            project_rows::types::ProjectOutput {
+                symbols: &mut symbols,
+                rows: &mut rows,
+            },
+        )
         .expect("unrelated wanted relations must short-circuit before failing adapter");
     let _delivered = Delivery::from((&mut rows, &mut writer));
     assert_eq!(answer.refused.len(), 0_usize);
@@ -490,7 +497,13 @@ fn empty_demand_skips_the_same_project_that_answers_requested_entries_and_rows()
         let mut rows = ProjectFileRows::empty();
         assert_eq!(port.project_entries(&empty).0.len(), 0);
         let _skipped = port
-            .project(&empty, &mut symbols, &mut rows)
+            .project(
+                &empty,
+                project_rows::types::ProjectOutput {
+                    symbols: &mut symbols,
+                    rows: &mut rows,
+                },
+            )
             .expect("no demand");
         let _delivered = Delivery::from((&mut rows, &mut sink));
         assert_eq!(sink.workspace_rows, 0);
@@ -499,7 +512,13 @@ fn empty_demand_skips_the_same_project_that_answers_requested_entries_and_rows()
             vec![file_path("pkg.cfg")]
         );
         let _answered = port
-            .project(requested, &mut symbols, &mut rows)
+            .project(
+                requested,
+                project_rows::types::ProjectOutput {
+                    symbols: &mut symbols,
+                    rows: &mut rows,
+                },
+            )
             .expect("requested");
         let _next_delivery = Delivery::from((&mut rows, &mut sink));
         assert_eq!(sink.workspace_rows, 1);
@@ -535,15 +554,33 @@ fn validated_batches_append_in_order_and_a_failed_read_preserves_prior_rows() {
 
     with_req(&[], &[], |request| {
         let _answer = accepted
-            .project(request, &mut symbols, &mut rows)
+            .project(
+                request,
+                project_rows::types::ProjectOutput {
+                    symbols: &mut symbols,
+                    rows: &mut rows,
+                },
+            )
             .expect("valid batch");
         assert_eq!(rows, expected);
         let _error = rejected
-            .project(request, &mut symbols, &mut rows)
+            .project(
+                request,
+                project_rows::types::ProjectOutput {
+                    symbols: &mut symbols,
+                    rows: &mut rows,
+                },
+            )
             .expect_err("changed receipt");
         assert_eq!(rows, expected);
         let error = failing
-            .project(request, &mut symbols, &mut rows)
+            .project(
+                request,
+                project_rows::types::ProjectOutput {
+                    symbols: &mut symbols,
+                    rows: &mut rows,
+                },
+            )
             .expect_err("failed after writing a row and partial reports");
         assert!(matches!(error, LanguageError::Manifest { .. }));
         assert_eq!(rows, expected);

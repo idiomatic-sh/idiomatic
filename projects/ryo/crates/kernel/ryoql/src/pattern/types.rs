@@ -715,3 +715,15 @@ pub struct QueryProgram {
     /// Stage-2 multi-file / hosted-relation `compare` clauses.
     pub compare_clauses: Vec<WrittenCompareClause>,
 }
+
+impl Drop for WrittenValue {
+    fn drop(&mut self) {
+        lifecycle::drop_written_value(self);
+    }
+}
+
+impl Drop for WrittenComparePredicate {
+    fn drop(&mut self) {
+        lifecycle::drop_compare_predicate(self);
+    }
+}

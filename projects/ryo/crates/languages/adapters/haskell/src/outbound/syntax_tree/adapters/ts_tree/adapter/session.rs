@@ -29,7 +29,7 @@ where
         file: NameText<'_>,
         source: ByteSlice<'_>,
     ) -> Result<SyntaxAcceptance, WalkError> {
-        if file.0.as_bytes().contains(&0_u8) || self.storage.ready == Flag::Lowered {
+        if file.0.as_bytes().contains(&0_u8) {
             return Err(WalkError::Library);
         }
         match self.adapter.settings.edition() {
@@ -56,31 +56,37 @@ where
             Flag::Lowered
         };
         let kit = &self.adapter.instruments;
-        let parsed = kit.measure(TreePoint::Parse.into(), || {
-            self.storage.parser.parse(text.as_ref(), None)
-        });
+        let parsed = {
+            let parser = schemas::ensure_parser(self.storage, &self.adapter.language)?;
+            kit.measure(TreePoint::Parse.into(), || {
+                parser.parse(text.as_ref(), None)
+            })
+        };
         let Some(tree) = parsed else {
+            schemas::reset_storage(self.storage, bytes.len());
             return Err(WalkError::Library);
         };
-        let mut errors = Vec::new();
-        schemas::collect_syntax_errors(&tree, &mut errors);
-        for span in &errors {
+        schemas::collect_syntax_errors(&tree, &mut self.storage.diagnostics);
+        for span in &self.storage.diagnostics {
             self.consumer.syntax_diagnostic(*span);
         }
-        let accepted = if utf8_valid == Flag::Raised && errors.is_empty() {
-            SyntaxAcceptance::Accepted
-        } else {
-            SyntaxAcceptance::Rejected
-        };
-        if accepted == SyntaxAcceptance::Rejected {
+        if utf8_valid == Flag::Lowered || !self.storage.diagnostics.is_empty() {
+            drop(tree);
+            schemas::reset_storage(self.storage, bytes.len());
             return Ok(SyntaxAcceptance::Rejected);
         }
-        let view = self.view(TsParseView {
-            tree: &tree,
-            source: SourceText(text.as_ref()),
-            source_len,
-        });
-        C::Walk::from((&mut *self.consumer, &view)).run()?;
-        Ok(accepted)
+        let walk_result = {
+            let view = self.adapter.view(TsParseView {
+                tree: &tree,
+                source: SourceText(text.as_ref()),
+                source_len,
+                comments: &mut self.storage.comments,
+            });
+            C::Walk::from((&mut *self.consumer, &view)).run()
+        };
+        drop(tree);
+        schemas::reset_storage(self.storage, bytes.len());
+        walk_result?;
+        Ok(SyntaxAcceptance::Accepted)
     }
 }

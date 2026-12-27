@@ -321,6 +321,20 @@ struct QualChainParts<'ast> {
     attrs_overflow: Vec<&'ast str>,
 }
 
+impl<'ast> QualChainParts<'ast> {
+    /// Borrow the attribute segments in source order.
+    fn attrs(&self) -> &[&'ast str] {
+        if self.attrs_overflow.is_empty() {
+            match self.attrs_stack.get(..self.attrs_len) {
+                Some(slice) => slice,
+                None => &[],
+            }
+        } else {
+            &self.attrs_overflow
+        }
+    }
+}
+
 /// Outcome of decomposing an AST node into a loadable `QualChainParts`.
 enum ChainDecompose<'ast> {
     /// Node is not a loadable `ExprName` or `ExprAttribute` chain.
@@ -348,25 +362,30 @@ fn decompose_chain(ast: AnyNodeRef<'_>) -> ChainDecompose<'_> {
         }
         let mut stack = [""; 8];
         let mut len = 1_usize;
-        let mut overflow: Vec<&str> = Vec::new();
         if let Some(first) = stack.first_mut() {
             *first = attr.attr.as_str();
         }
         let mut cur: &Expr = attr.value.as_ref();
         while let Expr::Attribute(inner) = cur {
-            if overflow.is_empty()
-                && let Some(slot) = stack.get_mut(len)
-            {
+            if let Some(slot) = stack.get_mut(len) {
                 *slot = inner.attr.as_str();
                 len += 1;
+                cur = inner.value.as_ref();
             } else {
-                if overflow.is_empty() {
-                    overflow.extend_from_slice(stack.get(..len).unwrap_or_default());
-                }
-                overflow.push(inner.attr.as_str());
+                break;
             }
-            cur = inner.value.as_ref();
         }
+        let mut overflow: Vec<&str> = if matches!(cur, Expr::Attribute(_)) {
+            let mut vec = Vec::with_capacity(16);
+            vec.extend_from_slice(&stack);
+            while let Expr::Attribute(inner) = cur {
+                vec.push(inner.attr.as_str());
+                cur = inner.value.as_ref();
+            }
+            vec
+        } else {
+            Vec::new()
+        };
         let Expr::Name(head) = cur else {
             return ChainDecompose::Absent;
         };
@@ -426,7 +445,10 @@ fn emit_dotted_bytes<R>(
             }
             pos += bytes.len();
         }
-        return FactBytesLookup::Found(inspect(buf.get(..pos).unwrap_or_default()));
+        return match buf.get(..pos) {
+            Some(slice) => FactBytesLookup::Found(inspect(slice)),
+            None => FactBytesLookup::Absent,
+        };
     }
     let mut out = Vec::with_capacity(total);
     for (idx, part) in head_parts.iter().enumerate() {
@@ -466,11 +488,7 @@ pub(super) fn with_ast_qualified_bytes<R>(
         kind: RuffNodeKind::ExprName,
     };
     let prefix = lookup_prefix(head_key);
-    let attrs: &[&str] = if parts.attrs_overflow.is_empty() {
-        parts.attrs_stack.get(..parts.attrs_len).unwrap_or_default()
-    } else {
-        &parts.attrs_overflow
-    };
+    let attrs = parts.attrs();
     match prefix.decode() {
         QualPrefixKind::None => FactBytesLookup::Absent,
         QualPrefixKind::Import(idx) => {
@@ -535,11 +553,7 @@ pub(super) fn resolve_ast_qualified(
     if prefix == QualPrefix::NONE {
         return SyntaxValue::Absent;
     }
-    let attrs: &[&str] = if parts.attrs_overflow.is_empty() {
-        parts.attrs_stack.get(..parts.attrs_len).unwrap_or_default()
-    } else {
-        &parts.attrs_overflow
-    };
+    let attrs = parts.attrs();
     match format_chain_with_prefix(
         prefix,
         parts.head.id.as_str(),

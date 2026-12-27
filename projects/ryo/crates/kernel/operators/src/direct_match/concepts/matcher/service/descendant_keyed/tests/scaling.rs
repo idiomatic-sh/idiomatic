@@ -1,7 +1,7 @@
 //! R3.05 scaling proofs for `DescKeyCache` growth, pinned nested `CollectKeys`, and O(log N) binary search.
 
 use super::super::super::super::interface::MatcherSessionServicePort as _;
-use super::super::super::super::types::{NodeStep, RootTokenCache};
+use super::super::super::super::types::{MatchTarget, NodeStep, RootTokenCache};
 use super::super::super::MatcherService;
 use super::{ChainNode, ChainTree, default_test_caps, mk_facts};
 use crate::direct_match::concepts::compiler;
@@ -35,19 +35,23 @@ fn run_matcher_root(prog: &DirectProgram, tree: &ChainTree, src_len: usize) -> R
         source: SourceBytes(&src),
         line_starts: &mut line_starts,
         base_ancestors: &[],
+        base_anc_counts: &[],
         extra_ancestors: &mut extra_ancestors,
         line_tokens: &[],
         timing: MatcherTiming::Unobserved,
     };
     session.begin_node(0, RootTokenCache::Direct);
+    let mut target = MatchTarget {
+        step: &mut step,
+        hits: &mut hits,
+    };
     session
         .match_root(
-            &mut step,
+            &mut target,
             ClauseId(0),
             0,
             tree.node(0),
             &prog.body.clauses[0],
-            &mut hits,
         )
         .expect("match_root succeeds");
     RunMetrics {

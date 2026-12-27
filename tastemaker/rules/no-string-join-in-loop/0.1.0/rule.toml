@@ -1,0 +1,216 @@
+description = "Forbid `.join(...)` string concatenation calls inside loops or iterator combinator closures in production Rust."
+why = "Calling `.join(...)` on a slice or vector of strings inside a loop or iterator closure allocates a fresh heap `String` on every iteration and often rebuilds growing prefix/path strings in O(N²) total bytes. Represent structured paths with flat interned IDs, parent-linked index tables, or byte-span ranges, or join once outside the loop. Skips 0-argument `JoinHandle::join()`, `Path::join`/`PathBuf::join`, `Option`/`Result` `.map`/`.filter`, and `#[cfg(test)]`/`#[test]`/`#[bench]` scopes."
+
+query = '''
+let tree = project(from="syntax-tree", columns=["id", "kind", "text", "file", "span"]);
+let idents = select id, text, file, span from tree where kind = "ident";
+let name-edges = select parent, child from "syntax-child" where field = "name-ref";
+let ref-tokens = select e.parent as owner, r.child as token from name-edges as e join "syntax-child" as r on e.child = r.parent;
+let raw-named = select r.owner as owner, t.file as file, t.span as span, t.text as spelling from ref-tokens as r join idents as t on r.token = t.id;
+let named = replace(from=raw-named, text="spelling", pattern="^r#", replacement="", output="method");
+let method-calls = select id from tree where kind = "method-call-expr";
+let functions = select id from tree where kind = "fn";
+
+let bodies = select child as id from "syntax-child" where field = "loop-body";
+let whiles = select id from tree where kind = "while-expr";
+let loop-repeated = union(left=bodies, right=whiles);
+
+let all-method-calls = select n.owner as id, n.file as file, n.span as span, n.method as method from named as n join method-calls as m on n.owner = m.id;
+let always-comb = select id from all-method-calls where glob_any(method, "{retain,retain_mut,for_each,try_for_each,any,all,find,find_map,position,rposition,fold,try_fold,reduce,flat_map,filter_map,partition,take_while,skip_while,scan,inspect}");
+let maybe-comb = select id from all-method-calls where glob_any(method, "{filter,map}");
+let maybe-recvs = select m.id as id, e.child as recv from maybe-comb as m join "syntax-child" as e on m.id = e.parent where e.field = "receiver";
+let opt-res-methods = select id from all-method-calls where glob_any(method, "{get,get_mut,first,last,pop,next,ok,err,as_ref,as_deref,as_mut,strip_prefix,strip_suffix,parse,checked_add,checked_sub,checked_mul,checked_div,var,var_os,find,position,rposition,find_map,and_then,or_else,map_err}");
+let recv-opt-method = select r.id as id from maybe-recvs as r join opt-res-methods as o on r.recv = o.id;
+let paths = select e.parent as id, r.target as target from "reference" as r join "syntax-child" as e on r.occurrence = e.child where e.field = "path";
+let opt-params = select p.owner as fn, p.name as name from "parameter" as p join "annotates" as a on p.id = a.owner where matches(a.annotation, "(^|[^A-Za-z0-9_])(Option|Result)<");
+let let-stmts = select id from tree where kind = "let-stmt";
+let let-pats = select l.id as stmt, e.child as id from let-stmts as l join "syntax-child" as e on l.id = e.parent where e.field = "pat";
+let name-nodes = select id from tree where kind = "name";
+let let-name-nodes = axis(from=let-pats, relation="syntax-child", direction=descendant, domain=name-nodes);
+let let-tokens = select l.stmt as stmt, e.child as tok from let-name-nodes as l join "syntax-child" as e on l.related = e.parent;
+let let-bindings = select l.stmt as id, t.text as name from let-tokens as l join idents as t on l.tok = t.id;
+let let-fns = axis(from=let-bindings, relation="syntax-child", direction=nearest-ancestor, domain=functions);
+let let-opt-typed = select l.id as stmt from let-stmts as l join "annotates" as a on l.id = a.owner where matches(a.annotation, "(^|[^A-Za-z0-9_])(Option|Result)<");
+let opt-lets = select f.related as fn, f.name as name from let-fns as f join let-opt-typed as t on f.id = t.stmt;
+let opt-bindings = union(left=opt-params, right=opt-lets);
+let maybe-with-fn = axis(from=maybe-recvs, relation="syntax-child", direction=nearest-ancestor, domain=functions);
+let maybe-recv-names = select m.id as id, m.related as fn, p.target as name from maybe-with-fn as m join paths as p on m.recv = p.id;
+let recv-opt-ident = select m.id as id from maybe-recv-names as m join opt-bindings as b on m.fn = b.fn and m.name = b.name;
+let recv-opt = union(left=recv-opt-method, right=recv-opt-ident);
+let iter-maybe-comb = antijoin(left=maybe-comb, right=recv-opt, left-on=["id"], right-on=["id"]);
+let outer-combs = union(left=always-comb, right=iter-maybe-comb);
+
+let arg-lists = select parent as call, child as list from "syntax-child" where field = "arg-list";
+let outer-arg-lists = select c.id as call, l.list as list from outer-combs as c join arg-lists as l on c.id = l.call;
+let outer-args = select l.call as call, a.child as arg from outer-arg-lists as l join "syntax-child" as a on l.list = a.parent where a.field = "args";
+let closures = select id from tree where kind = "closure-expr";
+let iter-closures = select c.id as id from outer-args as a join closures as c on a.arg = c.id;
+
+let repeated = union(left=loop-repeated, right=iter-closures);
+let boundaries = union(left=repeated, right=functions);
+
+let join-calls-all = select id, file, span from all-method-calls where method = "join";
+let with-args = select l.call as id from arg-lists as l join "syntax-child" as a on l.list = a.parent where a.field = "args";
+let with-args-ids = project(from=with-args, columns=["id"]);
+let join-calls = select j.id as id, j.file as file, j.span as span from join-calls-all as j join with-args-ids as w on j.id = w.id;
+
+let join-recvs = select j.id as id, j.file as file, j.span as span, e.child as recv from join-calls as j join "syntax-child" as e on j.id = e.parent where e.field = "receiver";
+
+let path-params = select p.owner as fn, p.name as name from "parameter" as p join "annotates" as a on p.id = a.owner where glob_any(a.annotation, "{*Path*,*PathBuf*}");
+let let-path-typed = select l.id as stmt from let-stmts as l join "annotates" as a on l.id = a.owner where glob_any(a.annotation, "{*Path*,*PathBuf*}");
+let path-typed-lets = select f.related as fn, f.name as name from let-fns as f join let-path-typed as t on f.id = t.stmt;
+let let-inits = select l.id as stmt, e.child as id from let-stmts as l join "syntax-child" as e on l.id = e.parent where e.field = "initializer";
+let path-refs = select occurrence as id from "reference" where glob_any(target, "{Path::*,*::Path::*,PathBuf::*,*::PathBuf::*}");
+let init-path-refs = axis(from=let-inits, relation="syntax-child", direction=descendant, domain=path-refs);
+let path-init-lets = select f.related as fn, f.name as name from let-fns as f join init-path-refs as r on f.id = r.stmt;
+let path-locals-a = union(left=path-params, right=path-typed-lets);
+let path-bindings = union(left=path-locals-a, right=path-init-lets);
+
+let field-exprs = select id from tree where kind = "field-expr";
+let field-names = select n.owner as id, n.method as name from named as n join field-exprs as f on n.owner = f.id;
+let recv-ident-joins = select r.id as call, p.target as name from join-recvs as r join paths as p on r.recv = p.id;
+let recv-field-joins = select r.id as call, f.name as name from join-recvs as r join field-names as f on r.recv = f.id;
+let recv-named-joins = union(left=recv-ident-joins, right=recv-field-joins);
+
+let join-with-fn = axis(from=join-calls, relation="syntax-child", direction=nearest-ancestor, domain=functions);
+let join-call-names = select j.id as id, j.related as fn, n.name as name from join-with-fn as j join recv-named-joins as n on j.id = n.call;
+let path-local-joins = select j.id as id from join-call-names as j join path-bindings as b on j.fn = b.fn and j.name = b.name;
+
+let record-fields = select id, file from tree where kind = "record-field";
+let rf-name-nodes = select f.id as id, f.file as file, e.child as name-node from record-fields as f join "syntax-child" as e on f.id = e.parent where e.field = "name";
+let rf-name-tokens = select n.id as id, n.file as file, e.child as tok from rf-name-nodes as n join "syntax-child" as e on n.name-node = e.parent;
+let rf-named = select n.id as id, n.file as file, t.text as name from rf-name-tokens as n join idents as t on n.tok = t.id;
+let rf-tys = select f.id as field, e.child as id from record-fields as f join "syntax-child" as e on f.id = e.parent where e.field = "ty";
+let path-ty-refs = select occurrence as id from "reference" where glob_any(target, "{Path,*::Path,PathBuf,*::PathBuf}");
+let rf-path-refs = axis(from=rf-tys, relation="syntax-child", direction=descendant, domain=path-ty-refs);
+let path-field-ids = project(from=rf-path-refs, columns=["field"]);
+let non-path-fields = antijoin(left=rf-named, right=path-field-ids, left-on=["id"], right-on=["field"]);
+let same-file-path-fields = select n.file as file, n.name as name from rf-named as n join path-field-ids as r on n.id = r.field;
+let unambiguous-path-fields = antijoin(left=same-file-path-fields, right=non-path-fields, left-on=["name"], right-on=["name"]);
+let join-field-calls = select j.id as id, j.file as file, n.name as name from join-calls as j join recv-field-joins as n on j.id = n.call;
+let path-same-file-joins = select j.id as id from join-field-calls as j join same-file-path-fields as f on j.file = f.file and j.name = f.name;
+let path-cross-file-joins = select j.id as id from join-field-calls as j join unambiguous-path-fields as f on j.name = f.name;
+let path-field-joins = union(left=path-same-file-joins, right=path-cross-file-joins);
+
+let path-producing-methods = select id from all-method-calls where glob_any(method, "{parent,with_file_name,with_extension,as_path,to_path_buf,path,join}");
+let path-chain-joins = select r.id as id from join-recvs as r join path-producing-methods as p on r.recv = p.id;
+let path-ctor-exprs = select e.parent as id from path-refs as r join "syntax-child" as e on r.id = e.child where e.field = "path";
+let path-ctor-calls = select e.parent as id from path-ctor-exprs as p join "syntax-child" as e on p.id = e.child where e.field = "expr";
+let path-ctor-joins = select r.id as id from join-recvs as r join path-ctor-calls as p on r.recv = p.id;
+
+let path-ex-a = union(left=path-local-joins, right=path-field-joins);
+let path-ex-b = union(left=path-ex-a, right=path-chain-joins);
+let path-joins = union(left=path-ex-b, right=path-ctor-joins);
+
+let string-joins = antijoin(left=join-calls, right=path-joins, left-on=["id"], right-on=["id"]);
+let enclosing = axis(from=string-joins, relation="syntax-child", direction=nearest-ancestor, domain=boundaries);
+let in-repeated = select c.id as id, c.file as file, c.span as span from enclosing as c join repeated as r on c.related = r.id;
+
+let cfg-metas = select id from tree where kind = "cfg-meta";
+let attributes = select l.id as id, r.parent as attribute from cfg-metas as l join "syntax-child" as r on l.id = r.child;
+let metas = select l.id as id, r.parent as owner from attributes as l join "syntax-child" as r on l.attribute = r.child;
+let cfg-parts = select id, kind from tree where kind = "cfg-composite" or kind = "cfg-atom";
+let cfg-edges = select l.id as id, l.kind as kind, r.child as child from cfg-parts as l join "syntax-child" as r on l.id = r.parent;
+let cfg-terms = select l.id as id, l.kind as kind, r.text as word from cfg-edges as l join tree as r on l.child = r.id;
+let cfg-tests = select id from cfg-terms where kind = "cfg-atom" and word = "test";
+let cfg-not = select id from cfg-terms where kind = "cfg-composite" and word = "not";
+let cfg-any = select id from cfg-terms where kind = "cfg-composite" and word = "any";
+let cfg-args = select l.id as id, r.id as arg from cfg-edges as l join cfg-parts as r on l.child = r.id;
+let cfg-many = select l.id as id from cfg-args as l join cfg-args as r on l.id = r.id where l.arg != r.arg;
+let cfg-choice = select l.id as id from cfg-any as l join cfg-many as r on l.id = r.id;
+let cfg-optional = union(left=cfg-not, right=cfg-choice);
+let cfg-all = select id from cfg-terms where kind = "cfg-composite" and word = "all";
+let conjunctions = select a.arg as src, a.id as dst from cfg-args as a join cfg-all as c on a.id = c.id;
+let ancestors = closure(edges=conjunctions, source="src", destination="dst");
+let required-all = select a.dst as id from ancestors as a join cfg-tests as t on a.src = t.id;
+let required = union(left=cfg-tests, right=required-all);
+let branches = select a.id as id, a.arg as arg from cfg-args as a join cfg-choice as c on a.id = c.id;
+let optional-branches = antijoin(left=branches, right=required, left-on=["arg"], right-on=["id"]);
+let guaranteed = antijoin(left=cfg-choice, right=optional-branches, left-on=["id"], right-on=["id"]);
+let proofs = union(left=cfg-tests, right=guaranteed);
+let optional-tests = axis(from=cfg-optional, relation="syntax-child", direction=descendant, domain=proofs);
+let mandatory-tests = antijoin(left=proofs, right=optional-tests, left-on=["id"], right-on=["related"]);
+let cfg-roots = select id from metas;
+let cfg-gated = axis(from=cfg-roots, relation="syntax-child", direction=descendant, domain=mandatory-tests);
+let test-only = select l.owner as id from metas as l join cfg-gated as r on l.id = r.id;
+let test-paths = select id from "attribute-path" where glob_any(name, "{test,bench,*::test}");
+let test-meta = select e.parent as id from test-paths as p join "syntax-child" as e on p.id = e.child;
+let attrs = select e.parent as id from test-meta as m join "syntax-child" as e on m.id = e.child;
+let marked = select e.parent as id from attrs as a join "syntax-child" as e on a.id = e.child where e.field = "attrs";
+let tests = union(left=test-only, right=marked);
+let in-test = axis(from=in-repeated, relation="syntax-child", direction=nearest-ancestor, domain=tests);
+let found = antijoin(left=in-repeated, right=in-test, left-on=["id"], right-on=["id"]);
+emit found subject file key(span);
+'''
+
+[diagnostic]
+primary = "span"
+message = "Calling `.join(...)` inside a loop or iterator closure allocates per iteration and risks O(N²) string building"
+help = "Store interned `u32` IDs, parent-linked path slots, or `(start, len)` byte-span ranges instead of repeatedly joining strings inside loops, or materialize joined strings once outside the loop."
+
+[given]
+include = ["**/*.rs"]
+
+[[scenarios]]
+id = "string-join-in-loop-and-closure-rejected"
+scenario = "Calling `.join(...)` on string slices inside a `for` loop or `.map`/`.for_each`/`.filter_map` closure is flagged."
+given.files.'src/lib.rs' = '''
+pub fn build_paths(segments: &[&str]) -> Vec<String> {
+    let mut stack: Vec<&str> = Vec::new();
+    let mut out = Vec::new();
+    for &seg in segments {
+        stack.push(seg);
+        out.push(stack.join("::"));
+    }
+    out
+}
+
+pub fn format_rows(rows: &[&[&str]]) -> Vec<String> {
+    rows.iter().map(|cols| cols.join(",")).collect()
+}
+'''
+then.findings = [
+  { path = "src/lib.rs", line = 6 },
+  { path = "src/lib.rs", line = 12 },
+]
+
+[[scenarios]]
+id = "path-join-thread-join-and-outside-loop-pass"
+scenario = "`Path::join`, 0-arg `JoinHandle::join()`, `.join(...)` outside loops, and test scopes pass."
+given.files.'src/lib.rs' = '''
+use std::path::{Path, PathBuf};
+
+pub fn outside(parts: &[&str]) -> String {
+    parts.join("::")
+}
+
+pub fn resolve_files(root: &Path, names: &[&str]) -> Vec<PathBuf> {
+    let mut out = Vec::with_capacity(names.len());
+    for &name in names {
+        out.push(root.join(name));
+    }
+    out
+}
+
+pub fn await_all(handles: Vec<std::thread::JoinHandle<usize>>) -> usize {
+    let mut total = 0;
+    for handle in handles {
+        if let Ok(n) = handle.join() {
+            total += n;
+        }
+    }
+    total
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn test_join() {
+        let mut out = Vec::new();
+        for parts in [["a", "b"], ["c", "d"]] {
+            out.push(parts.join("/"));
+        }
+        assert_eq!(out.len(), 2);
+    }
+}
+'''

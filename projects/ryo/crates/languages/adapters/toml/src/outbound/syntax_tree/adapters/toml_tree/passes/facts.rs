@@ -351,12 +351,35 @@ fn expression_key(
     if matches!(node.kind, Node::Document | Node::Table | Node::ArrayTable) {
         return Err(FactMiss::Inapplicable);
     }
-    let mut buf = String::new();
-    write_canonical_node(arena, node_id, source, bom, &mut buf);
+    let mut writer = CanonicalWriter {
+        arena,
+        source,
+        bom,
+        out: String::with_capacity(32_usize),
+        key_arena: String::new(),
+        entries: Vec::new(),
+    };
+    writer.collect_and_sort_tables(node_id);
+    writer.write_node(node_id);
     Ok(SyntaxValue::Expression(ExpressionKey {
-        shape: buf.into_boxed_str(),
+        shape: writer.out.into_boxed_str(),
         literals: Vec::new().into_boxed_slice(),
     }))
+}
+
+/// One pending work item for pre-collecting inline-table pairs in a TOML subtree.
+enum ScanStep {
+    /// Inspect one value node for nested arrays or inline tables.
+    Value(TomlNodeId),
+    /// Walk array element siblings in source order.
+    ArraySeq(TomlNodeId),
+    /// Collect one pair belonging to `table_id` and continue through its siblings and value.
+    TablePair {
+        /// Owning inline-table node identifier.
+        table_id: u32,
+        /// Current pair node identifier.
+        pair_id: TomlNodeId,
+    },
 }
 
 /// One pending work item for iterative canonical TOML serialization.
@@ -365,153 +388,261 @@ enum CanonicalStep {
     Node(TomlNodeId),
     /// Emit a literal delimiter.
     Punct(&'static str),
+    /// Advance through array element siblings in forward source order.
+    ArrayNext(TomlNodeId),
+    /// Emit one pre-sorted inline-table pair at `idx` belonging to `table_id`.
+    InlineTableEmit {
+        /// Owning inline-table node identifier.
+        table_id: u32,
+        /// Index into the sorted `CanonicalWriter::entries` slice.
+        idx: usize,
+    },
 }
 
-/// Push canonical serialization steps for a TOML array onto `stack`.
-fn push_array_steps(arena: &TomlTreeArena, first_child: NodeLink, stack: &mut Vec<CanonicalStep>) {
-    let mut children = Vec::new();
-    let mut cursor = first_child;
-    while let NodeLink::Node(child_id) = cursor {
-        children.push(child_id);
-        cursor = arena
-            .nodes
-            .get(usize::try_from(child_id.0).unwrap_or(0_usize))
-            .map_or(NodeLink::Absent, |child| child.next_sibling);
-    }
-    stack.push(CanonicalStep::Punct("]"));
-    for (idx, child_id) in children.into_iter().enumerate().rev() {
-        stack.push(CanonicalStep::Node(child_id));
-        if idx > 0_usize {
-            stack.push(CanonicalStep::Punct(","));
-        }
-    }
-}
-
-/// Push canonical serialization steps for a TOML inline table (sorted by key) onto `stack`.
-fn push_inline_table_steps(
-    arena: &TomlTreeArena,
-    first_child: NodeLink,
-    stack: &mut Vec<CanonicalStep>,
-) {
-    let mut key_arena = String::new();
-    let mut entries: Vec<(usize, usize, TomlNodeId)> = Vec::new();
-    let mut cursor = first_child;
-    while let NodeLink::Node(pair_id) = cursor {
-        let Some(pair) = arena
-            .nodes
-            .get(usize::try_from(pair_id.0).unwrap_or(0_usize))
-        else {
-            break;
-        };
-        let key_start = key_arena.len();
-        if let NodeLink::Node(key_id) = pair.key_child {
-            schemas::format_key(arena, key_id, &mut key_arena);
-        }
-        entries.push((key_start, key_arena.len(), pair_id));
-        cursor = pair.next_sibling;
-    }
-    entries.sort_unstable_by(|lhs, rhs| {
-        let lhs_key = key_arena.get(lhs.0..lhs.1).unwrap_or_default();
-        let rhs_key = key_arena.get(rhs.0..rhs.1).unwrap_or_default();
-        lhs_key.cmp(rhs_key).then_with(|| lhs.2.0.cmp(&rhs.2.0))
-    });
-    stack.push(CanonicalStep::Punct("}"));
-    for (idx, (_, _, pair_id)) in entries.into_iter().enumerate().rev() {
-        stack.push(CanonicalStep::Node(pair_id));
-        if idx > 0_usize {
-            stack.push(CanonicalStep::Punct(","));
-        }
-    }
-}
-
-/// Serialize one AST subtree into a deterministic, whitespace-free canonical TOML key iteratively.
-fn write_canonical_node(
-    arena: &TomlTreeArena,
-    root_id: TomlNodeId,
-    source: SourceText<'_>,
+/// Reusable state for two-phase flat canonical TOML expression-key serialization.
+struct CanonicalWriter<'a> {
+    /// Borrowed TOML AST arena.
+    arena: &'a TomlTreeArena,
+    /// Borrowed TOML source text.
+    source: SourceText<'a>,
+    /// Leading BOM byte shift.
     bom: Offset,
-    out: &mut String,
-) {
-    let mut stack = vec![CanonicalStep::Node(root_id)];
-    while let Some(step) = stack.pop() {
-        match step {
-            CanonicalStep::Punct(text) => out.push_str(text),
-            CanonicalStep::Node(node_id) => {
-                let Some(node) = arena
-                    .nodes
-                    .get(usize::try_from(node_id.0).unwrap_or(0_usize))
-                else {
-                    continue;
-                };
-                match node.kind {
-                    Node::String | Node::KeySegment => {
-                        if let NodeDetail::String { decoded, .. } = node.detail {
-                            write_canonical_string(schemas::decoded_str(arena, decoded), out);
+    /// Accumulated canonical expression-key buffer.
+    out: String,
+    /// Scratch formatted-key arena holding inline-table pair keys for sorting.
+    key_arena: String,
+    /// Sorted `(table_id, key_start, key_end, pair_id)` entries for all inline tables in the subtree.
+    entries: Vec<(u32, usize, usize, TomlNodeId)>,
+}
+
+impl CanonicalWriter<'_> {
+    /// Emit one leaf TOML node or schedule container expansion steps onto `stack`.
+    fn expand_node(&mut self, node_id: TomlNodeId, stack: &mut Vec<CanonicalStep>) {
+        let Some(node) = self
+            .arena
+            .nodes
+            .get(usize::try_from(node_id.0).unwrap_or(0_usize))
+        else {
+            return;
+        };
+        match node.kind {
+            Node::String | Node::KeySegment => {
+                if let NodeDetail::String { decoded, .. } = node.detail {
+                    let text = schemas::decoded_str(self.arena, decoded);
+                    self.out.push('"');
+                    for ch in text.chars() {
+                        match ch {
+                            '"' => self.out.push_str("\\\""),
+                            '\\' => self.out.push_str("\\\\"),
+                            '\n' => self.out.push_str("\\n"),
+                            '\r' => self.out.push_str("\\r"),
+                            '\t' => self.out.push_str("\\t"),
+                            other => self.out.push(other),
                         }
                     }
-                    Node::Integer => {
-                        if let NodeDetail::Integer { value, .. } = node.detail {
-                            let res = write!(out, "i:{value}");
-                            debug_assert!(res.is_ok(), "writing to String is infallible");
+                    self.out.push('"');
+                }
+            }
+            Node::Integer => {
+                if let NodeDetail::Integer { value, .. } = node.detail {
+                    let res = write!(self.out, "i:{value}");
+                    debug_assert!(res.is_ok(), "writing to String is infallible");
+                }
+            }
+            Node::Float => {
+                self.out.push_str("f:");
+                self.out
+                    .push_str(schemas::raw_source_slice(self.source, node.span, self.bom));
+            }
+            Node::Boolean => match node.detail {
+                NodeDetail::Boolean(BoolValue::True) => self.out.push_str("b:true"),
+                NodeDetail::Boolean(BoolValue::False) => self.out.push_str("b:false"),
+                NodeDetail::None
+                | NodeDetail::String { .. }
+                | NodeDetail::Integer { .. }
+                | NodeDetail::Float
+                | NodeDetail::Datetime => {}
+            },
+            Node::Datetime => {
+                self.out.push_str("d:");
+                self.out
+                    .push_str(schemas::raw_source_slice(self.source, node.span, self.bom));
+            }
+            Node::Key => {
+                self.out.push_str("k:");
+                schemas::format_key(self.arena, node_id, &mut self.out);
+            }
+            Node::Pair => {
+                if let NodeLink::Node(key_id) = node.key_child {
+                    schemas::format_key(self.arena, key_id, &mut self.out);
+                }
+                self.out.push('=');
+                if let NodeLink::Node(val_id) = node.value_child {
+                    stack.push(CanonicalStep::Node(val_id));
+                }
+            }
+            Node::Array => {
+                self.out.push('[');
+                stack.push(CanonicalStep::Punct("]"));
+                if let NodeLink::Node(first_id) = node.first_child {
+                    stack.push(CanonicalStep::ArrayNext(first_id));
+                }
+            }
+            Node::InlineTable => {
+                self.out.push('{');
+                stack.push(CanonicalStep::Punct("}"));
+                let start = self.entries.partition_point(|entry| entry.0 < node_id.0);
+                if self
+                    .entries
+                    .get(start)
+                    .is_some_and(|entry| entry.0 == node_id.0)
+                {
+                    stack.push(CanonicalStep::InlineTableEmit {
+                        table_id: node_id.0,
+                        idx: start,
+                    });
+                }
+            }
+            Node::Document | Node::Table | Node::ArrayTable => {}
+        }
+    }
+
+    /// Pre-collect and canonically sort all inline-table pairs within `root_id`.
+    fn collect_and_sort_tables(&mut self, root_id: TomlNodeId) {
+        let mut scan = Vec::with_capacity(16_usize);
+        scan.push(ScanStep::Value(root_id));
+        while let Some(step) = scan.pop() {
+            match step {
+                ScanStep::Value(cur_id) => {
+                    let Some(node) = self
+                        .arena
+                        .nodes
+                        .get(usize::try_from(cur_id.0).unwrap_or(0_usize))
+                    else {
+                        continue;
+                    };
+                    match node.kind {
+                        Node::Pair => {
+                            if let NodeLink::Node(val_id) = node.value_child {
+                                scan.push(ScanStep::Value(val_id));
+                            }
+                        }
+                        Node::Array => {
+                            if let NodeLink::Node(first_id) = node.first_child {
+                                scan.push(ScanStep::ArraySeq(first_id));
+                            }
+                        }
+                        Node::InlineTable => {
+                            if let NodeLink::Node(first_id) = node.first_child {
+                                scan.push(ScanStep::TablePair {
+                                    table_id: cur_id.0,
+                                    pair_id: first_id,
+                                });
+                            }
+                        }
+                        Node::Document
+                        | Node::Table
+                        | Node::ArrayTable
+                        | Node::Key
+                        | Node::KeySegment
+                        | Node::String
+                        | Node::Integer
+                        | Node::Float
+                        | Node::Boolean
+                        | Node::Datetime => {}
+                    }
+                }
+                ScanStep::ArraySeq(elem_id) => {
+                    if let Some(elem) = self
+                        .arena
+                        .nodes
+                        .get(usize::try_from(elem_id.0).unwrap_or(0_usize))
+                        && let NodeLink::Node(next_id) = elem.next_sibling
+                    {
+                        scan.push(ScanStep::ArraySeq(next_id));
+                    }
+                    scan.push(ScanStep::Value(elem_id));
+                }
+                ScanStep::TablePair { table_id, pair_id } => {
+                    if let Some(pair) = self
+                        .arena
+                        .nodes
+                        .get(usize::try_from(pair_id.0).unwrap_or(0_usize))
+                    {
+                        let key_start = self.key_arena.len();
+                        if let NodeLink::Node(key_id) = pair.key_child {
+                            schemas::format_key(self.arena, key_id, &mut self.key_arena);
+                        }
+                        self.entries
+                            .push((table_id, key_start, self.key_arena.len(), pair_id));
+                        if let NodeLink::Node(next_id) = pair.next_sibling {
+                            scan.push(ScanStep::TablePair {
+                                table_id,
+                                pair_id: next_id,
+                            });
+                        }
+                        if let NodeLink::Node(val_id) = pair.value_child {
+                            scan.push(ScanStep::Value(val_id));
                         }
                     }
-                    Node::Float => {
-                        out.push_str("f:");
-                        out.push_str(schemas::raw_source_slice(source, node.span, bom));
-                    }
-                    Node::Boolean => match node.detail {
-                        NodeDetail::Boolean(BoolValue::True) => out.push_str("b:true"),
-                        NodeDetail::Boolean(BoolValue::False) => out.push_str("b:false"),
-                        NodeDetail::None
-                        | NodeDetail::String { .. }
-                        | NodeDetail::Integer { .. }
-                        | NodeDetail::Float
-                        | NodeDetail::Datetime => {}
-                    },
-                    Node::Datetime => {
-                        out.push_str("d:");
-                        out.push_str(schemas::raw_source_slice(source, node.span, bom));
-                    }
-                    Node::Key => {
-                        out.push_str("k:");
-                        schemas::format_key(arena, node_id, out);
-                    }
-                    Node::Pair => {
-                        if let NodeLink::Node(key_id) = node.key_child {
-                            schemas::format_key(arena, key_id, out);
-                        }
-                        out.push('=');
-                        if let NodeLink::Node(val_id) = node.value_child {
-                            stack.push(CanonicalStep::Node(val_id));
-                        }
-                    }
-                    Node::Array => {
-                        out.push('[');
-                        push_array_steps(arena, node.first_child, &mut stack);
-                    }
-                    Node::InlineTable => {
-                        out.push('{');
-                        push_inline_table_steps(arena, node.first_child, &mut stack);
-                    }
-                    Node::Document | Node::Table | Node::ArrayTable => {}
                 }
             }
         }
+        let keys = self.key_arena.as_str();
+        self.entries.sort_unstable_by(|lhs, rhs| {
+            let mut lhs_key = "";
+            if let Some(sub) = keys.get(lhs.1..lhs.2) {
+                lhs_key = sub;
+            }
+            let mut rhs_key = "";
+            if let Some(sub) = keys.get(rhs.1..rhs.2) {
+                rhs_key = sub;
+            }
+            lhs.0
+                .cmp(&rhs.0)
+                .then_with(|| lhs_key.cmp(rhs_key))
+                .then_with(|| lhs.3.0.cmp(&rhs.3.0))
+        });
     }
-}
 
-/// Append a quoted, escaped string into `out` so canonical keys never collide across types.
-fn write_canonical_string(text: &str, out: &mut String) {
-    out.push('"');
-    for ch in text.chars() {
-        match ch {
-            '"' => out.push_str("\\\""),
-            '\\' => out.push_str("\\\\"),
-            '\n' => out.push_str("\\n"),
-            '\r' => out.push_str("\\r"),
-            '\t' => out.push_str("\\t"),
-            other => out.push(other),
+    /// Serialize `root_id` canonically using pre-sorted inline-table entries.
+    fn write_node(&mut self, root_id: TomlNodeId) {
+        let mut stack = Vec::with_capacity(16_usize);
+        stack.push(CanonicalStep::Node(root_id));
+        while let Some(step) = stack.pop() {
+            match step {
+                CanonicalStep::Punct(text) => self.out.push_str(text),
+                CanonicalStep::ArrayNext(elem_id) => {
+                    if let Some(elem) = self
+                        .arena
+                        .nodes
+                        .get(usize::try_from(elem_id.0).unwrap_or(0_usize))
+                        && let NodeLink::Node(next_id) = elem.next_sibling
+                    {
+                        stack.push(CanonicalStep::ArrayNext(next_id));
+                        stack.push(CanonicalStep::Punct(","));
+                    }
+                    stack.push(CanonicalStep::Node(elem_id));
+                }
+                CanonicalStep::InlineTableEmit { table_id, idx } => {
+                    if let Some(&(_, _, _, pair_id)) = self.entries.get(idx) {
+                        let next_idx = idx.saturating_add(1_usize);
+                        if self
+                            .entries
+                            .get(next_idx)
+                            .is_some_and(|entry| entry.0 == table_id)
+                        {
+                            stack.push(CanonicalStep::InlineTableEmit {
+                                table_id,
+                                idx: next_idx,
+                            });
+                            stack.push(CanonicalStep::Punct(","));
+                        }
+                        stack.push(CanonicalStep::Node(pair_id));
+                    }
+                }
+                CanonicalStep::Node(node_id) => self.expand_node(node_id, &mut stack),
+            }
         }
     }
-    out.push('"');
 }

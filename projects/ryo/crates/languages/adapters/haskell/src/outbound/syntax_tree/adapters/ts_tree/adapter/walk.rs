@@ -1,7 +1,7 @@
 //! Preorder traversal session over `TsTreeReader` for Haskell.
 
 use super::super::schemas;
-use super::super::types::HsNode;
+use super::super::types::{AstChildSink, HsNode};
 use super::TsTreeReader;
 use crate::domain::node::interface::NodeServicePort;
 use ryo_language::connection::errors::WalkError;
@@ -90,12 +90,11 @@ where
                     };
                     if descend == Flag::Raised {
                         kids.clear();
-                        schemas::push_ast_children(
-                            node,
-                            self.tree.tables(),
-                            &mut cursor,
-                            &mut kids,
-                        );
+                        let mut sink = AstChildSink {
+                            cursor: &mut cursor,
+                            out: &mut kids,
+                        };
+                        schemas::push_ast_children(node, self.tree.tables(), &mut sink);
                         stack.extend(kids.iter().rev().copied().map(TsWalkFrame::Enter));
                     }
                 }

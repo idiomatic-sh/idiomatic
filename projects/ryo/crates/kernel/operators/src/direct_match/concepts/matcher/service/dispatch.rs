@@ -3,13 +3,11 @@
 use self::clock::{LocalOpClock, ProfiledLocalClock, QuietLocalClock};
 use super::super::constants::UNRESOLVED_FI;
 use super::super::interface::MatcherServicePort;
-use super::super::types::{
-    Cand, CollectKeysBase, JoinIdx, KeyNum, MatchFlow, NodeStep, RegIdx, SubLen, VmRun,
-};
-use super::{MatcherSessionService, cache, checks, local, session_end_sub};
+use super::super::types::{Cand, JoinIdx, KeyNum, MatchFlow, RegIdx, SubLen, VmRun};
+use super::{MatcherSessionService, checks, local};
 use crate::direct_match::concepts::vm_ir::ops::VmOp;
 use crate::direct_match::concepts::vm_ir::schema::{AncScope, AxisExec, InlineKinds};
-use crate::direct_match::schema::{ClauseId, CompiledClause, SourceBytes, StructuralHit};
+use crate::direct_match::schema::{SourceBytes, StructuralHit};
 use ryo_language::connection::errors::WalkError;
 use ryo_language::walk::concepts::syntax_tree::interface::SyntaxTreeServicePort;
 use ryo_language::walk::concepts::syntax_tree::schema::OperatorTag;
@@ -28,7 +26,7 @@ enum OpStep {
     Return(MatchFlow),
 }
 
-/// Bundled inline `VmOp::FieldNode` fields for `exec_field_node_fast`.
+/// Bundled inline `VmOp::FieldNode` fields for `exec_field_node`.
 #[derive(Clone, Copy)]
 struct FieldNodeOp {
     /// Source owner register.
@@ -47,7 +45,7 @@ struct FieldNodeOp {
     anc: AncScope,
 }
 
-/// Bundled inline `VmOp::ParentNode` fields for `exec_parent_node_fast`.
+/// Bundled inline `VmOp::ParentNode` fields for `exec_parent_node`.
 #[derive(Clone, Copy)]
 struct ParentNodeOp {
     /// Source candidate register.
@@ -64,376 +62,144 @@ struct ParentNodeOp {
     anc: AncScope,
 }
 
-/// Clear all per-invocation VM scratch stacks after an abnormal error exit.
-#[cold]
-#[inline(never)]
-fn clear_vm_scratch_on_err<Owner, T>(session_svc: &mut MatcherSessionService<'_, Owner, T>)
-where
-    Owner: MatcherServicePort,
-    T: SyntaxTreeServicePort,
-{
-    session_svc.state.slots.clear();
-    session_svc.state.cont_depth = Count(0);
-    session_svc.state.snap_slots.clear();
-    session_svc.state.snap_ends.clear();
-    session_svc.state.key_stack.clear();
-    session_svc.state.collect_keys_base = CollectKeysBase::Inactive;
-    session_svc.state.anc_save.clear();
-    session_svc.state.anc_pool.clear();
-    session_svc.state.anc_query_counts.clear();
-    session_svc.state.anc_query_save.clear();
+/// Borrowed execution stage for `dispatch.rs`.
+pub(super) struct DispatchStage<'m, S> {
+    /// Borrowed matcher session service.
+    pub(super) svc: &'m mut S,
 }
 
-/// Reset per-invocation VM state and execute `clause.vm` against `root_cand`.
-#[inline]
-pub(super) fn run_vm<Owner, T>(
-    session_svc: &mut MatcherSessionService<'_, Owner, T>,
-    step: &mut NodeStep<'_, T::Node>,
-    cid: ClauseId,
-    root_cand: Cand<T::Node>,
-    clause: &CompiledClause,
-    hits: &mut Vec<StructuralHit<T::Node>>,
-) -> Result<(), WalkError>
+impl<Owner, T> DispatchStage<'_, MatcherSessionService<'_, Owner, T>>
 where
     Owner: MatcherServicePort,
     T: SyntaxTreeServicePort,
 {
-    session_svc.state.set_reg(Count(0), root_cand);
-    if !session_svc.state.slots.is_empty() {
-        session_svc.state.slots.clear();
-    }
-    session_svc.state.cont_depth = Count(0);
-    debug_assert_eq!(
-        session_svc.state.snap_slots.len(),
-        0,
-        "snap_slots must be balanced across VM runs"
-    );
-    debug_assert_eq!(
-        session_svc.state.snap_ends.len(),
-        0,
-        "snap_ends must be balanced across VM runs"
-    );
-    debug_assert_eq!(
-        session_svc.state.key_stack.len(),
-        0,
-        "key_stack must be balanced across VM runs"
-    );
-    debug_assert_eq!(
-        session_svc.state.anc_save.len(),
-        0,
-        "anc_save must be balanced across VM runs"
-    );
-    debug_assert_eq!(
-        session_svc.state.anc_pool.len(),
-        0,
-        "anc_pool must be cleared after VM runs"
-    );
-    debug_assert_eq!(
-        session_svc.state.anc_query_save.len(),
-        0,
-        "anc_query_save must be balanced across VM runs"
-    );
-    if !clause.anc_count_queries.is_empty() {
-        cache::anc_counts_init(
-            &mut session_svc.state.anc_query_counts,
-            &clause.anc_count_queries,
-            step.base_ancestors,
-            step.extra_ancestors,
-        )?;
-    } else if !session_svc.state.anc_query_counts.is_empty() {
-        session_svc.state.anc_query_counts.clear();
-    } else {
-        // Query has no ancestor-count predicates and counter buffer is already empty.
-    }
-    let orig_base = step.base_ancestors;
-    let mut run = VmRun {
-        step,
-        orig_base,
-        prog: &clause.vm,
-        cid,
-        uses_index: clause.uses_index,
-        anc_count_queries: &clause.anc_count_queries,
-        hits,
-    };
-    let res = exec_ops(session_svc, &mut run, Count(0));
-    if !clause.anc_count_queries.is_empty() {
-        if !session_svc.state.anc_pool.is_empty() {
-            session_svc.state.anc_pool.clear();
+    /// Reset per-invocation VM state and execute `run.prog` against `root_cand`.
+    #[inline]
+    pub(super) fn run_vm(
+        &mut self,
+        run: &mut VmRun<'_, '_, T::Node>,
+        root_cand: Cand<T::Node>,
+    ) -> Result<(), WalkError> {
+        self.svc.state.set_reg(Count(0), root_cand);
+        if !self.svc.state.slots.is_empty() {
+            self.svc.state.truncate_slots(0);
         }
-        session_svc.state.anc_query_counts.clear();
-        session_svc.state.anc_query_save.clear();
-    }
-    match res {
-        Ok(MatchFlow::Continue | MatchFlow::Stop) => Ok(()),
-        Err(err) => {
-            clear_vm_scratch_on_err(session_svc);
-            Err(err)
+        self.svc.state.cont_depth = Count(0);
+        debug_assert_eq!(
+            self.svc.state.snap_slots.len(),
+            0,
+            "snap_slots must be balanced across VM runs"
+        );
+        debug_assert_eq!(
+            self.svc.state.snap_ends.len(),
+            0,
+            "snap_ends must be balanced across VM runs"
+        );
+        debug_assert_eq!(
+            self.svc.state.key_stack.len(),
+            0,
+            "key_stack must be balanced across VM runs"
+        );
+        debug_assert_eq!(
+            self.svc.state.anc_save.len(),
+            0,
+            "anc_save must be balanced across VM runs"
+        );
+        debug_assert_eq!(
+            self.svc.state.anc_pool.len(),
+            0,
+            "anc_pool must be cleared after VM runs"
+        );
+        debug_assert_eq!(
+            self.svc.state.anc_query_save.len(),
+            0,
+            "anc_query_save must be balanced across VM runs"
+        );
+        if !run.anc_count_queries.is_empty() {
+            self.svc.state.init_anc_counts_from_base(
+                run.anc_count_queries,
+                run.step.base_ancestors,
+                run.step.base_anc_counts,
+                run.step.extra_ancestors,
+            )?;
+        } else if !self.svc.state.anc_query_counts.is_empty() {
+            self.svc.state.clear_anc_run_buffers();
+        } else {
+            // Query has no ancestor-count predicates and counter buffer is already empty.
         }
-    }
-}
-
-/// Execute local fact-checking opcodes (`CheckFactNum`, `CheckFactBytes`, `CheckFact`).
-#[inline]
-fn exec_fact_check<C, Owner, T>(
-    session_svc: &MatcherSessionService<'_, Owner, T>,
-    run: &mut VmRun<'_, '_, T::Node>,
-    op: &VmOp,
-) -> Result<Flag, WalkError>
-where
-    C: LocalOpClock,
-    Owner: MatcherServicePort,
-    T: SyntaxTreeServicePort,
-{
-    let started = C::stamp(session_svc, run.step);
-    let ok = match op {
-        VmOp::CheckFactNum {
-            reg,
-            prop,
-            op: cmp,
-            expected,
-        } => {
-            let val = checks::read_fact(session_svc, session_svc.state.reg(RegIdx(*reg))?, *prop)?;
-            local::check_fact_num(&val, *cmp, KeyNum(*expected))
+        let res = self.exec_ops(run, Count(0));
+        if !run.anc_count_queries.is_empty() {
+            self.svc.state.clear_anc_run_buffers();
         }
-        VmOp::CheckFactBytes {
-            reg,
-            prop,
-            op: cmp,
-            expected,
-        } => {
-            let cand = session_svc.state.reg(RegIdx(*reg))?;
-            if let Cand::Node { node, .. } = cand
-                && local::is_borrowed_text_fact(*prop) == Flag::Raised
-            {
-                session_svc
-                    .tree
-                    .with_fact_bytes(node, *prop, |bytes| {
-                        local::apply_ord(*cmp, bytes.cmp(expected.as_ref()))
-                    })?
-                    .unwrap_or(Flag::Lowered)
-            } else {
-                let val = checks::read_fact(session_svc, cand, *prop)?;
-                local::check_fact_bytes(&val, *cmp, SourceBytes(expected.as_ref()))
+        match res {
+            Ok(MatchFlow::Continue | MatchFlow::Stop) => Ok(()),
+            Err(err) => {
+                self.svc.state.clear_vm_scratch_on_err();
+                Err(err)
             }
         }
-        VmOp::CheckFact { reg, test } => {
-            let cand = session_svc.state.reg(RegIdx(*reg))?;
-            if let Cand::Node { node, .. } = cand
-                && local::is_borrowed_text_fact(test.property) == Flag::Raised
-            {
-                session_svc
-                    .tree
-                    .with_fact_bytes(node, test.property, |bytes| {
-                        local::check_fact_test_bytes(bytes, test)
-                    })?
-                    .unwrap_or(Flag::Lowered)
-            } else {
-                let val = checks::read_fact(session_svc, cand, test.property)?;
-                local::check_fact_test(&val, test)
-            }
-        }
-        VmOp::CheckPrefix { .. }
-        | VmOp::ExcludePrefix { .. }
-        | VmOp::CheckFactOr { .. }
-        | VmOp::CheckFieldIndex { .. }
-        | VmOp::CheckTag { .. }
-        | VmOp::CheckOp { .. }
-        | VmOp::CheckSource { .. }
-        | VmOp::CheckLine { .. }
-        | VmOp::CheckRegex { .. }
-        | VmOp::CheckJoin { .. }
-        | VmOp::CheckTupleSet(_)
-        | VmOp::CaptureWhole { .. }
-        | VmOp::CapturePattern { .. }
-        | VmOp::FieldNode { .. }
-        | VmOp::FieldNodeMulti(_)
-        | VmOp::ParentNode { .. }
-        | VmOp::ParentNodeMulti(_)
-        | VmOp::NearestNode(_)
-        | VmOp::AncestorNode(_)
-        | VmOp::SemanticEdge(_)
-        | VmOp::ChildAxis(_)
-        | VmOp::DescendantAxis(_)
-        | VmOp::SiblingAxis(_)
-        | VmOp::EndSub
-        | VmOp::Emit => Flag::Lowered,
-    };
-    C::record(session_svc, started, run.step);
-    Ok(ok)
-}
-
-/// Emit a completed structural hit from the current slot bindings and ancestor count pool.
-#[inline]
-fn exec_emit<Owner, T>(
-    session_svc: &MatcherSessionService<'_, Owner, T>,
-    run: &mut VmRun<'_, '_, T::Node>,
-) -> Result<MatchFlow, WalkError>
-where
-    Owner: MatcherServicePort,
-    T: SyntaxTreeServicePort,
-{
-    let anc_counts = if session_svc.state.anc_pool.is_empty() {
-        Vec::new()
-    } else {
-        checks::collect_hit_anc_counts(&session_svc.state.slots, &session_svc.state.anc_pool)?
-    };
-    run.hits.push(StructuralHit {
-        clause: run.cid,
-        bindings: session_svc.state.slots.clone(),
-        anc_counts,
-    });
-    Ok(MatchFlow::Continue)
-}
-
-/// Bind a whole candidate from `reg` into capture `slot`, resolving field index and ancestor counts if needed.
-#[inline]
-fn exec_capture_whole<Owner, T>(
-    session_svc: &mut MatcherSessionService<'_, Owner, T>,
-    run: &VmRun<'_, '_, T::Node>,
-    reg: RegIdx,
-    slot: Count,
-) -> Result<Flag, WalkError>
-where
-    Owner: MatcherServicePort,
-    T: SyntaxTreeServicePort,
-{
-    let cand = session_svc.state.reg(reg)?;
-    let mut bound = local::make_bound_slot(slot, cand);
-    if run.uses_index == Flag::Raised && bound.field_index == UNRESOLVED_FI {
-        bound.field_index = checks::resolve_field_index(session_svc, run, cand);
     }
-    if !run.anc_count_queries.is_empty()
-        && checks::slot_needs_anc_count(run.anc_count_queries, slot) == Flag::Raised
+
+    /// Execute local fact-checking opcodes (`CheckFactNum`, `CheckFactBytes`, `CheckFact`).
+    #[inline]
+    fn exec_fact_check<C>(
+        &self,
+        run: &mut VmRun<'_, '_, T::Node>,
+        op: &VmOp,
+    ) -> Result<Flag, WalkError>
+    where
+        C: LocalOpClock,
     {
-        bound.anc_ref =
-            checks::capture_anc_kinds(session_svc, run.step, cand, slot, run.anc_count_queries)?;
-    }
-    session_svc.state.slots.push(bound);
-    Ok(Flag::Raised)
-}
-
-/// Execute local non-axis predicate and capture opcodes inline.
-#[inline]
-fn exec_local_op<C, Owner, T>(
-    session_svc: &mut MatcherSessionService<'_, Owner, T>,
-    run: &mut VmRun<'_, '_, T::Node>,
-    pc: usize,
-    op: &VmOp,
-) -> Result<OpStep, WalkError>
-where
-    C: LocalOpClock,
-    Owner: MatcherServicePort,
-    T: SyntaxTreeServicePort,
-{
-    let passed = match op {
-        VmOp::CheckPrefix { reg, prefix } => {
-            let bytes =
-                local::slice_of(run.step.source, session_svc.state.reg(RegIdx(*reg))?.span())?;
-            if bytes.0.starts_with(prefix.as_ref()) {
-                Flag::Raised
-            } else {
-                Flag::Lowered
+        let started = C::stamp(self.svc, run.step);
+        let ok = match op {
+            VmOp::CheckFactNum {
+                reg,
+                prop,
+                op: cmp,
+                expected,
+            } => {
+                let val = checks::read_fact(self.svc, self.svc.state.reg(RegIdx(*reg))?, *prop)?;
+                local::check_fact_num(&val, *cmp, KeyNum(*expected))
             }
-        }
-        VmOp::ExcludePrefix { reg, prefix } => {
-            let bytes =
-                local::slice_of(run.step.source, session_svc.state.reg(RegIdx(*reg))?.span())?;
-            if bytes.0.starts_with(prefix.as_ref()) {
-                Flag::Lowered
-            } else {
-                Flag::Raised
-            }
-        }
-        VmOp::CheckFactNum { .. } | VmOp::CheckFactBytes { .. } | VmOp::CheckFact { .. } => {
-            exec_fact_check::<C, _, _>(session_svc, run, op)?
-        }
-        VmOp::CheckFactOr { reg, tests } => {
-            checks::check_fact_or_cold(session_svc, run, RegIdx(*reg), tests)?
-        }
-        VmOp::CheckFieldIndex { reg, test } => {
-            let cand = session_svc.state.reg(RegIdx(*reg))?;
-            let field_idx = match cand {
-                Cand::Node { fi, .. } if fi == UNRESOLVED_FI => {
-                    checks::resolve_field_index(session_svc, run, cand)
+            VmOp::CheckFactBytes {
+                reg,
+                prop,
+                op: cmp,
+                expected,
+            } => {
+                let cand = self.svc.state.reg(RegIdx(*reg))?;
+                if let Cand::Node { node, .. } = cand
+                    && local::is_borrowed_text_fact(*prop) == Flag::Raised
+                {
+                    self.svc
+                        .tree
+                        .with_fact_bytes(node, *prop, |bytes| {
+                            local::apply_ord(*cmp, bytes.cmp(expected.as_ref()))
+                        })?
+                        .unwrap_or(Flag::Lowered)
+                } else {
+                    let val = checks::read_fact(self.svc, cand, *prop)?;
+                    local::check_fact_bytes(&val, *cmp, SourceBytes(expected.as_ref()))
                 }
-                Cand::Node { fi, .. } | Cand::Token { fi, .. } => fi,
-            };
-            local::apply_ord(test.operator, field_idx.0.cmp(&test.expected.0))
-        }
-        VmOp::CheckTag { reg, tags } => {
-            let tag = match session_svc.state.reg(RegIdx(*reg))? {
-                Cand::Node { facts, .. } => facts.tag,
-                Cand::Token { .. } => OperatorTag::Absent,
-            };
-            if matches!(tag, OperatorTag::Kind(tag_kind) if tags.contains(&tag_kind)) {
-                Flag::Raised
-            } else {
-                Flag::Lowered
             }
-        }
-        VmOp::CheckOp { reg, data } => checks::check_op_cold(session_svc, run, RegIdx(*reg), data)?,
-        VmOp::CheckSource { reg, data } => {
-            checks::check_source_cold(session_svc, run, RegIdx(*reg), data)?
-        }
-        VmOp::CheckLine {
-            reg,
-            line_head,
-            exact,
-        } => checks::check_line_cold(session_svc, run, RegIdx(*reg), *line_head, *exact)?,
-        VmOp::CheckRegex { reg, data } => {
-            checks::check_regex_cold(session_svc, run, RegIdx(*reg), data)?
-        }
-        VmOp::CheckJoin { self_reg, join_idx } => {
-            checks::check_join_cold(session_svc, run, RegIdx(*self_reg), JoinIdx(*join_idx))?
-        }
-        VmOp::CheckTupleSet(check) => checks::check_tuple_set(session_svc, run, check)?,
-        VmOp::CaptureWhole { reg, slot } => {
-            exec_capture_whole(session_svc, run, RegIdx(*reg), *slot)?
-        }
-        VmOp::CapturePattern { reg, slot, pattern } => {
-            let cand = session_svc.state.reg(RegIdx(*reg))?;
-            let flow = checks::exec_capture(session_svc, run, Count(pc), cand, *slot, pattern)?;
-            return Ok(OpStep::Return(flow));
-        }
-        VmOp::FieldNode { .. }
-        | VmOp::FieldNodeMulti(_)
-        | VmOp::ParentNode { .. }
-        | VmOp::ParentNodeMulti(_)
-        | VmOp::NearestNode(_)
-        | VmOp::AncestorNode(_)
-        | VmOp::SemanticEdge(_)
-        | VmOp::ChildAxis(_)
-        | VmOp::DescendantAxis(_)
-        | VmOp::SiblingAxis(_)
-        | VmOp::EndSub
-        | VmOp::Emit => Flag::Raised,
-    };
-    if passed == Flag::Lowered {
-        Ok(OpStep::Return(MatchFlow::Continue))
-    } else {
-        Ok(OpStep::Next)
-    }
-}
-
-/// Execute flat register VM opcodes starting at `start_pc` under static clock adapter `C`.
-fn exec_ops_with<C, Owner, T>(
-    session_svc: &mut MatcherSessionService<'_, Owner, T>,
-    run: &mut VmRun<'_, '_, T::Node>,
-    start_pc: Count,
-) -> Result<MatchFlow, WalkError>
-where
-    C: LocalOpClock,
-    Owner: MatcherServicePort,
-    T: SyntaxTreeServicePort,
-{
-    let mut pc = start_pc.0;
-    while let Some(op) = run.prog.ops.get(pc) {
-        let step = match op {
+            VmOp::CheckFact { reg, test } => {
+                let cand = self.svc.state.reg(RegIdx(*reg))?;
+                if let Cand::Node { node, .. } = cand
+                    && local::is_borrowed_text_fact(test.property) == Flag::Raised
+                {
+                    self.svc
+                        .tree
+                        .with_fact_bytes(node, test.property, |bytes| {
+                            local::check_fact_test_bytes(bytes, test)
+                        })?
+                        .unwrap_or(Flag::Lowered)
+                } else {
+                    let val = checks::read_fact(self.svc, cand, test.property)?;
+                    local::check_fact_test(&val, test)
+                }
+            }
             VmOp::CheckPrefix { .. }
             | VmOp::ExcludePrefix { .. }
-            | VmOp::CheckFactNum { .. }
-            | VmOp::CheckFactBytes { .. }
-            | VmOp::CheckFact { .. }
             | VmOp::CheckFactOr { .. }
             | VmOp::CheckFieldIndex { .. }
             | VmOp::CheckTag { .. }
@@ -444,101 +210,265 @@ where
             | VmOp::CheckJoin { .. }
             | VmOp::CheckTupleSet(_)
             | VmOp::CaptureWhole { .. }
-            | VmOp::CapturePattern { .. } => exec_local_op::<C, _, _>(session_svc, run, pc, op)?,
-            VmOp::FieldNode {
-                src,
-                dst,
-                field,
-                kinds,
-                sub_len,
-                exec,
-                anc,
-            } => axes::exec_field_node::<C, _, _>(
-                session_svc,
-                run,
-                pc,
-                FieldNodeOp {
-                    src: RegIdx(*src),
-                    dst: RegIdx(*dst),
-                    field: *field,
-                    kinds: *kinds,
-                    sub_len: SubLen(*sub_len),
-                    exec: *exec,
-                    anc: *anc,
-                },
-            )?,
-            VmOp::ParentNode {
-                src,
-                dst,
-                kinds,
-                sub_len,
-                exec,
-                anc,
-            } => axes::exec_parent_node::<C, _, _>(
-                session_svc,
-                run,
-                pc,
-                ParentNodeOp {
-                    src: RegIdx(*src),
-                    dst: RegIdx(*dst),
-                    kinds: *kinds,
-                    sub_len: SubLen(*sub_len),
-                    exec: *exec,
-                    anc: *anc,
-                },
-            )?,
-            VmOp::FieldNodeMulti(_)
+            | VmOp::CapturePattern { .. }
+            | VmOp::FieldNode { .. }
+            | VmOp::FieldNodeMulti(_)
+            | VmOp::ParentNode { .. }
             | VmOp::ParentNodeMulti(_)
             | VmOp::NearestNode(_)
             | VmOp::AncestorNode(_)
             | VmOp::SemanticEdge(_)
             | VmOp::ChildAxis(_)
             | VmOp::DescendantAxis(_)
-            | VmOp::SiblingAxis(_) => OpStep::Return(axes::exec_general_axis::<C, _, _>(
-                session_svc,
-                run,
-                pc,
-                op,
-            )?),
-            VmOp::EndSub => {
-                let depth = session_svc.state.cont_depth.0;
-                if let Some(prev) = depth.checked_sub(1)
-                    && session_svc
-                        .state
-                        .cont_end_pc
-                        .get(prev)
-                        .is_some_and(|end_pc| usize::from(end_pc.0) == pc)
-                {
-                    OpStep::Return(session_end_sub::exec_end_sub(session_svc, run)?)
-                } else {
-                    OpStep::Next
-                }
-            }
-            VmOp::Emit => OpStep::Return(exec_emit(session_svc, run)?),
+            | VmOp::SiblingAxis(_)
+            | VmOp::EndSub
+            | VmOp::Emit => Flag::Lowered,
         };
-        match step {
-            OpStep::Next => pc += 1,
-            OpStep::Jump(target_pc) => pc = target_pc,
-            OpStep::Return(flow) => return Ok(flow),
+        C::record(self.svc, started, run.step);
+        Ok(ok)
+    }
+
+    /// Emit a completed structural hit from the current slot bindings and ancestor count pool.
+    #[inline]
+    fn exec_emit(&self, run: &mut VmRun<'_, '_, T::Node>) -> Result<MatchFlow, WalkError> {
+        let anc_counts =
+            checks::collect_hit_anc_counts(&self.svc.state.slots, &self.svc.state.anc_pool)?;
+        run.hits.push(StructuralHit {
+            clause: run.cid,
+            bindings: self.svc.state.slots.clone(),
+            anc_counts,
+        });
+        Ok(MatchFlow::Continue)
+    }
+
+    /// Bind a whole candidate from `reg` into capture `slot`, resolving field index and ancestor counts if needed.
+    #[inline]
+    fn exec_capture_whole(
+        &mut self,
+        run: &VmRun<'_, '_, T::Node>,
+        reg: RegIdx,
+        slot: Count,
+    ) -> Result<Flag, WalkError> {
+        let cand = self.svc.state.reg(reg)?;
+        let mut bound = local::make_bound_slot(slot, cand);
+        if run.uses_index == Flag::Raised && bound.field_index == UNRESOLVED_FI {
+            bound.field_index =
+                checks::ChecksStage { svc: self.svc }.resolve_field_index(run, cand);
+        }
+        if !run.anc_count_queries.is_empty()
+            && checks::slot_needs_anc_count(run.anc_count_queries, slot) == Flag::Raised
+        {
+            bound.anc_ref = checks::ChecksStage { svc: self.svc }.capture_anc_kinds(
+                run.step,
+                cand,
+                slot,
+                run.anc_count_queries,
+            )?;
+        }
+        self.svc.state.slots.push(bound);
+        Ok(Flag::Raised)
+    }
+
+    /// Execute local non-axis predicate and capture opcodes inline.
+    #[inline]
+    fn exec_local_op<C>(
+        &mut self,
+        run: &mut VmRun<'_, '_, T::Node>,
+        pc: usize,
+        op: &VmOp,
+    ) -> Result<OpStep, WalkError>
+    where
+        C: LocalOpClock,
+    {
+        let passed =
+            match op {
+                VmOp::CheckPrefix { reg, prefix } => {
+                    let bytes =
+                        local::slice_of(run.step.source, self.svc.state.reg(RegIdx(*reg))?.span())?;
+                    if bytes.0.starts_with(prefix.as_ref()) {
+                        Flag::Raised
+                    } else {
+                        Flag::Lowered
+                    }
+                }
+                VmOp::ExcludePrefix { reg, prefix } => {
+                    let bytes =
+                        local::slice_of(run.step.source, self.svc.state.reg(RegIdx(*reg))?.span())?;
+                    if bytes.0.starts_with(prefix.as_ref()) {
+                        Flag::Lowered
+                    } else {
+                        Flag::Raised
+                    }
+                }
+                VmOp::CheckFactNum { .. }
+                | VmOp::CheckFactBytes { .. }
+                | VmOp::CheckFact { .. } => self.exec_fact_check::<C>(run, op)?,
+                VmOp::CheckFactOr { reg, tests } => checks::ChecksStage { svc: self.svc }
+                    .check_fact_or_cold(run, RegIdx(*reg), tests)?,
+                VmOp::CheckFieldIndex { reg, test } => {
+                    let cand = self.svc.state.reg(RegIdx(*reg))?;
+                    let field_idx = match cand {
+                        Cand::Node { fi, .. } if fi == UNRESOLVED_FI => {
+                            checks::ChecksStage { svc: self.svc }.resolve_field_index(run, cand)
+                        }
+                        Cand::Node { fi, .. } | Cand::Token { fi, .. } => fi,
+                    };
+                    local::apply_ord(test.operator, field_idx.0.cmp(&test.expected.0))
+                }
+                VmOp::CheckTag { reg, tags } => {
+                    let tag = match self.svc.state.reg(RegIdx(*reg))? {
+                        Cand::Node { facts, .. } => facts.tag,
+                        Cand::Token { .. } => OperatorTag::Absent,
+                    };
+                    if matches!(tag, OperatorTag::Kind(tag_kind) if tags.contains(&tag_kind)) {
+                        Flag::Raised
+                    } else {
+                        Flag::Lowered
+                    }
+                }
+                VmOp::CheckOp { reg, data } => {
+                    checks::ChecksStage { svc: self.svc }.check_op_cold(run, RegIdx(*reg), data)?
+                }
+                VmOp::CheckSource { reg, data } => checks::ChecksStage { svc: self.svc }
+                    .check_source_cold(run, RegIdx(*reg), data)?,
+                VmOp::CheckLine {
+                    reg,
+                    line_head,
+                    exact,
+                } => checks::ChecksStage { svc: self.svc }.check_line_cold(
+                    run,
+                    RegIdx(*reg),
+                    *line_head,
+                    *exact,
+                )?,
+                VmOp::CheckRegex { reg, data } => checks::ChecksStage { svc: self.svc }
+                    .check_regex_cold(run, RegIdx(*reg), data)?,
+                VmOp::CheckJoin { self_reg, join_idx } => checks::ChecksStage { svc: self.svc }
+                    .check_join_cold(run, RegIdx(*self_reg), JoinIdx(*join_idx))?,
+                VmOp::CheckTupleSet(check) => {
+                    checks::ChecksStage { svc: self.svc }.check_tuple_set(run, check)?
+                }
+                VmOp::CaptureWhole { reg, slot } => {
+                    self.exec_capture_whole(run, RegIdx(*reg), *slot)?
+                }
+                VmOp::CapturePattern { reg, slot, pattern } => {
+                    let cand = self.svc.state.reg(RegIdx(*reg))?;
+                    let flow = checks::ChecksStage { svc: self.svc }.exec_capture(
+                        run,
+                        Count(pc),
+                        cand,
+                        *slot,
+                        pattern,
+                    )?;
+                    return Ok(OpStep::Return(flow));
+                }
+                VmOp::FieldNode { .. }
+                | VmOp::FieldNodeMulti(_)
+                | VmOp::ParentNode { .. }
+                | VmOp::ParentNodeMulti(_)
+                | VmOp::NearestNode(_)
+                | VmOp::AncestorNode(_)
+                | VmOp::SemanticEdge(_)
+                | VmOp::ChildAxis(_)
+                | VmOp::DescendantAxis(_)
+                | VmOp::SiblingAxis(_)
+                | VmOp::EndSub
+                | VmOp::Emit => Flag::Raised,
+            };
+        if passed == Flag::Lowered {
+            Ok(OpStep::Return(MatchFlow::Continue))
+        } else {
+            Ok(OpStep::Next)
         }
     }
-    Ok(MatchFlow::Continue)
-}
 
-/// Execute flat register VM opcodes starting at `start_pc`.
-#[inline]
-pub(super) fn exec_ops<Owner, T>(
-    session_svc: &mut MatcherSessionService<'_, Owner, T>,
-    run: &mut VmRun<'_, '_, T::Node>,
-    start_pc: Count,
-) -> Result<MatchFlow, WalkError>
-where
-    Owner: MatcherServicePort,
-    T: SyntaxTreeServicePort,
-{
-    if local::timing_is_active(&run.step.timing) == Flag::Raised {
-        exec_ops_with::<ProfiledLocalClock, _, _>(session_svc, run, start_pc)
-    } else {
-        exec_ops_with::<QuietLocalClock, _, _>(session_svc, run, start_pc)
+    /// Execute flat register VM opcodes starting at `start_pc` under static clock adapter `C`.
+    pub(super) fn exec_ops_with<C>(
+        &mut self,
+        run: &mut VmRun<'_, '_, T::Node>,
+        start_pc: Count,
+    ) -> Result<MatchFlow, WalkError>
+    where
+        C: LocalOpClock,
+    {
+        let mut pc = start_pc.0;
+        let mut should_emit = Flag::Lowered;
+        while let Some(op) = run.prog.ops.get(pc) {
+            let step = match op {
+                VmOp::CheckPrefix { .. }
+                | VmOp::ExcludePrefix { .. }
+                | VmOp::CheckFactNum { .. }
+                | VmOp::CheckFactBytes { .. }
+                | VmOp::CheckFact { .. }
+                | VmOp::CheckFactOr { .. }
+                | VmOp::CheckFieldIndex { .. }
+                | VmOp::CheckTag { .. }
+                | VmOp::CheckOp { .. }
+                | VmOp::CheckSource { .. }
+                | VmOp::CheckLine { .. }
+                | VmOp::CheckRegex { .. }
+                | VmOp::CheckJoin { .. }
+                | VmOp::CheckTupleSet(_)
+                | VmOp::CaptureWhole { .. }
+                | VmOp::CapturePattern { .. } => self.exec_local_op::<C>(run, pc, op)?,
+                VmOp::FieldNode { .. }
+                | VmOp::ParentNode { .. }
+                | VmOp::FieldNodeMulti(_)
+                | VmOp::ParentNodeMulti(_)
+                | VmOp::NearestNode(_)
+                | VmOp::AncestorNode(_)
+                | VmOp::SemanticEdge(_)
+                | VmOp::ChildAxis(_)
+                | VmOp::DescendantAxis(_)
+                | VmOp::SiblingAxis(_) => {
+                    axes::DispatchAxesStage { svc: self.svc }.exec_vm_axis_op::<C>(run, pc, op)?
+                }
+                VmOp::EndSub => {
+                    let depth = self.svc.state.cont_depth.0;
+                    let closes_top = depth.checked_sub(1).is_some_and(|prev| {
+                        self.svc
+                            .state
+                            .cont_end_pc
+                            .get(prev)
+                            .is_some_and(|end_pc| usize::from(end_pc.0) == pc)
+                    });
+                    if closes_top {
+                        let flow = super::session_end_sub::SessionEndSubStage { svc: self.svc }
+                            .exec_end_sub(run)?;
+                        OpStep::Return(flow)
+                    } else {
+                        OpStep::Next
+                    }
+                }
+                VmOp::Emit => {
+                    should_emit = Flag::Raised;
+                    break;
+                }
+            };
+            match step {
+                OpStep::Next => pc += 1,
+                OpStep::Jump(target_pc) => pc = target_pc,
+                OpStep::Return(flow) => return Ok(flow),
+            }
+        }
+        if should_emit == Flag::Raised {
+            self.exec_emit(run)
+        } else {
+            Ok(MatchFlow::Continue)
+        }
+    }
+
+    /// Execute flat register VM opcodes starting at `start_pc`.
+    #[inline]
+    pub(super) fn exec_ops(
+        &mut self,
+        run: &mut VmRun<'_, '_, T::Node>,
+        start_pc: Count,
+    ) -> Result<MatchFlow, WalkError> {
+        if local::timing_is_active(&run.step.timing) == Flag::Raised {
+            self.exec_ops_with::<ProfiledLocalClock>(run, start_pc)
+        } else {
+            self.exec_ops_with::<QuietLocalClock>(run, start_pc)
+        }
     }
 }

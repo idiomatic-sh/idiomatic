@@ -2,10 +2,8 @@
 
 use super::super::constants::UNRESOLVED_FI;
 use super::super::interface::MatcherServicePort;
-use super::super::types::{
-    AncAxisQuery, AncDelta, AncMode, AxisSession, AxisStep, Cand, MatchFlow, VmRun,
-};
-use super::{MatcherSessionService, cache, local, session};
+use super::super::types::{AncAxisQuery, AncDelta, AncMode, AxisEval, AxisStep, Cand, MatchFlow};
+use super::{MatcherSessionService, cache, local};
 use crate::direct_match::concepts::vm_ir::schema::{AncScope, AxisExec};
 use crate::direct_match::schema::NodeIdentity;
 use crate::direct_walk::schema::AncestorFrame;
@@ -46,17 +44,12 @@ enum AncStepTarget<Node> {
 /// Return `Flag::Raised` when `stops` is non-empty and contains `kind`.
 #[inline]
 fn stops_contain(stops: &[KindBits], kind: KindBits) -> Flag {
-    if !stops.is_empty() && stops.contains(&kind) {
-        Flag::Raised
-    } else {
-        Flag::Lowered
+    for &stop_kind in stops {
+        if stop_kind == kind {
+            return Flag::Raised;
+        }
     }
-}
-
-/// Release `anc_chain_scratch` back to `scratch_base` without freeing intra-file capacity.
-#[inline]
-fn release_anc_chain_scratch<Node>(scratch: &mut Vec<(NodeIdentity, Node)>, scratch_base: usize) {
-    scratch.truncate(scratch_base);
+    Flag::Lowered
 }
 
 /// Resolve the `step_idx`-th enclosing ancestor frame and remaining stack lengths above it.
@@ -134,365 +127,316 @@ where
     }
 }
 
-/// Step one ancestor candidate while temporarily truncating and restoring the ancestor stack.
-fn step_anc_tracked<Owner, T>(
-    session_svc: &mut MatcherSessionService<'_, Owner, T>,
-    run: &mut VmRun<'_, '_, T::Node>,
-    target: AncFrameSlice<T::Node>,
-    anc_facts: NodeFacts,
-    sess: &mut AxisSession,
-) -> Result<AxisStep, WalkError>
+/// Borrowed execution stage for `axes_ancestors.rs`.
+pub(super) struct AxesAncestorsStage<'m, S> {
+    /// Borrowed matcher session service.
+    pub(super) svc: &'m mut S,
+}
+
+impl<Owner, T> AxesAncestorsStage<'_, MatcherSessionService<'_, Owner, T>>
 where
     Owner: MatcherServicePort,
     T: SyntaxTreeServicePort,
 {
-    let saved_base = run.step.base_ancestors;
-    let saved_counts_pos = cache::anc_counts_save(
-        &session_svc.state.anc_query_counts,
-        &mut session_svc.state.anc_query_save,
-    );
-    let tail_start = session_svc.state.anc_save.len();
-    let tail_len = run
-        .step
-        .extra_ancestors
-        .len()
-        .saturating_sub(target.next_extra_len);
-    if tail_len > 0 {
-        if let Some(tail) = run.step.extra_ancestors.get(target.next_extra_len..) {
-            session_svc.state.anc_save.extend_from_slice(tail);
-            cache::anc_counts_sub_slice(
-                &mut session_svc.state.anc_query_counts,
-                run.anc_count_queries,
-                tail,
+    /// Evaluate one kind-matched ancestor frame using pre-fetched `anc_facts` with optional stack tracking.
+    fn eval_anc_candidate_with_facts(
+        &mut self,
+        axis: &mut AxisEval<'_, '_, '_, T::Node>,
+        target: AncFrameSlice<T::Node>,
+        anc_facts: NodeFacts,
+        anc: AncScope,
+    ) -> Result<AxisStep, WalkError> {
+        if anc != AncScope::Track {
+            return super::session::SessionStage { svc: self.svc }.step_cand(
+                axis,
+                Cand::Node {
+                    node: target.frame.node,
+                    facts: anc_facts,
+                    fi: UNRESOLVED_FI,
+                },
             );
         }
-        run.step.extra_ancestors.truncate(target.next_extra_len);
-    }
-    if let Some(removed_base) = saved_base.get(target.next_base_len..) {
-        cache::anc_counts_sub_slice(
-            &mut session_svc.state.anc_query_counts,
-            run.anc_count_queries,
-            removed_base,
-        );
-    }
-    sess.anc_delta = AncDelta::Truncated {
-        saved_base_len: Count(saved_base.len()),
-        ne: Count(target.next_extra_len),
-        tail_start: Count(tail_start),
-        tail_len: Count(tail_len),
-    };
-    run.step.base_ancestors = saved_base
-        .get(..target.next_base_len)
-        .ok_or(WalkError::Library)?;
-    let step_out = session::step_cand(
-        session_svc,
-        run,
-        sess,
-        Cand::Node {
-            node: target.frame.node,
-            facts: anc_facts,
-            fi: UNRESOLVED_FI,
-        },
-    );
-    cache::anc_counts_restore(
-        &mut session_svc.state.anc_query_counts,
-        &mut session_svc.state.anc_query_save,
-        saved_counts_pos,
-    );
-    run.step.base_ancestors = saved_base;
-    if tail_len > 0 {
-        if let Some(restored) = session_svc
-            .state
-            .anc_save
-            .get(tail_start..tail_start + tail_len)
-        {
-            run.step.extra_ancestors.extend_from_slice(restored);
+        let saved_base = axis.run.step.base_ancestors;
+        let saved_counts_pos = self.svc.state.save_anc_counts();
+        let tail_start = self.svc.state.anc_save.len();
+        let tail_len = axis
+            .run
+            .step
+            .extra_ancestors
+            .len()
+            .saturating_sub(target.next_extra_len);
+        let mut prep_res: Result<(), WalkError> = Ok(());
+        if tail_len > 0 {
+            if let Some(tail) = axis.run.step.extra_ancestors.get(target.next_extra_len..) {
+                self.svc.state.anc_save.extend_from_slice(tail);
+                prep_res = cache::anc_counts_sub_slice(
+                    &mut self.svc.state.anc_query_counts,
+                    axis.run.anc_count_queries,
+                    tail,
+                );
+            }
+            axis.run
+                .step
+                .extra_ancestors
+                .truncate(target.next_extra_len);
         }
-        session_svc.state.anc_save.truncate(tail_start);
-    }
-    sess.anc_delta = AncDelta::Unchanged;
-    step_out
-}
-
-/// Evaluate one kind-matched ancestor frame using pre-fetched `anc_facts`.
-#[inline]
-fn eval_anc_candidate_with_facts<Owner, T>(
-    session_svc: &mut MatcherSessionService<'_, Owner, T>,
-    run: &mut VmRun<'_, '_, T::Node>,
-    target: AncFrameSlice<T::Node>,
-    anc_facts: NodeFacts,
-    anc: AncScope,
-    sess: &mut AxisSession,
-) -> Result<AxisStep, WalkError>
-where
-    Owner: MatcherServicePort,
-    T: SyntaxTreeServicePort,
-{
-    if anc == AncScope::Track {
-        step_anc_tracked(session_svc, run, target, anc_facts, sess)
-    } else {
-        session::step_cand(
-            session_svc,
-            run,
-            sess,
-            Cand::Node {
-                node: target.frame.node,
-                facts: anc_facts,
-                fi: UNRESOLVED_FI,
+        if prep_res.is_ok()
+            && let Some(removed_base) = saved_base.get(target.next_base_len..)
+        {
+            prep_res = cache::anc_counts_sub_slice(
+                &mut self.svc.state.anc_query_counts,
+                axis.run.anc_count_queries,
+                removed_base,
+            );
+        }
+        axis.sess.anc_delta = AncDelta::Truncated {
+            saved_base_len: Count(saved_base.len()),
+            ne: Count(target.next_extra_len),
+            tail_start: Count(tail_start),
+            tail_len: Count(tail_len),
+        };
+        let step_out = match prep_res {
+            Ok(()) => match saved_base.get(..target.next_base_len) {
+                Some(new_base) => {
+                    axis.run.step.base_ancestors = new_base;
+                    super::session::SessionStage { svc: self.svc }.step_cand(
+                        axis,
+                        Cand::Node {
+                            node: target.frame.node,
+                            facts: anc_facts,
+                            fi: UNRESOLVED_FI,
+                        },
+                    )
+                }
+                None => Err(WalkError::Library),
             },
-        )
-    }
-}
-
-/// Evaluate one kind-matched ancestor frame without probe memoization.
-fn eval_anc_candidate_uncached<Owner, T>(
-    session_svc: &mut MatcherSessionService<'_, Owner, T>,
-    run: &mut VmRun<'_, '_, T::Node>,
-    target: AncFrameSlice<T::Node>,
-    query: &AncAxisQuery<'_>,
-    sess: &mut AxisSession,
-) -> Result<AxisStep, WalkError>
-where
-    Owner: MatcherServicePort,
-    T: SyntaxTreeServicePort,
-{
-    let anc_facts = session_svc.tree.node(target.frame.node);
-    eval_anc_candidate_with_facts(session_svc, run, target, anc_facts, query.anc, sess)
-}
-
-/// Evaluate one kind-matched parent frame with probe memoization and stack tracking.
-fn eval_anc_candidate_memoized<Owner, T>(
-    session_svc: &mut MatcherSessionService<'_, Owner, T>,
-    run: &mut VmRun<'_, '_, T::Node>,
-    target: AncFrameSlice<T::Node>,
-    query: &AncAxisQuery<'_>,
-    sess: &mut AxisSession,
-) -> Result<AxisStep, WalkError>
-where
-    Owner: MatcherServicePort,
-    T: SyntaxTreeServicePort,
-{
-    let frame = target.frame;
-    let anc_facts = session_svc.tree.node(frame.node);
-    let memo_key = (
-        query.memo_id,
-        NodeIdentity {
-            start: anc_facts.span.start,
-            end: anc_facts.span.end,
-            kind: frame.kind,
-        },
-    );
-    let cached = session_svc
-        .state
-        .anc_probe_memo
-        .get(&memo_key)
-        .copied()
-        .filter(|&(node, _)| node == frame.node);
-    if let Some((_, matched)) = cached {
-        if matched == Flag::Raised {
-            sess.cand_count.0 += 1;
-            return Ok(if sess.exec() == AxisExec::ProbeAbsent {
-                AxisStep::Abort
-            } else {
-                AxisStep::Done
-            });
+            Err(err) => Err(err),
+        };
+        let restore_res = self.svc.state.restore_anc_counts(saved_counts_pos);
+        axis.run.step.base_ancestors = saved_base;
+        if tail_len > 0 {
+            if let Some(restored) = self
+                .svc
+                .state
+                .anc_save
+                .get(tail_start..tail_start + tail_len)
+            {
+                axis.run.step.extra_ancestors.extend_from_slice(restored);
+            }
+            self.svc.state.truncate_anc_save(tail_start);
         }
-        return Ok(AxisStep::More);
+        axis.sess.anc_delta = AncDelta::Unchanged;
+        let step = step_out?;
+        restore_res?;
+        Ok(step)
     }
-    let res = eval_anc_candidate_with_facts(session_svc, run, target, anc_facts, query.anc, sess)?;
-    let matched = if matches!(res, AxisStep::Done | AxisStep::Abort) {
-        Flag::Raised
-    } else {
-        Flag::Lowered
-    };
-    *session_svc
-        .state
-        .anc_probe_memo
-        .entry(memo_key)
-        .or_insert((frame.node, matched)) = (frame.node, matched);
-    Ok(res)
-}
 
-/// Walk upward for memoized `Ancestor` or `Nearest` probe, stopping at the first cached frame.
-fn walk_anc_chain_memoized<Owner, T>(
-    session_svc: &mut MatcherSessionService<'_, Owner, T>,
-    run: &mut VmRun<'_, '_, T::Node>,
-    token_owner: TokenOwnerFrame<T::Node>,
-    total: usize,
-    query: &AncAxisQuery<'_>,
-    sess: &mut AxisSession,
-) -> Result<(Flag, AxisStep), WalkError>
-where
-    Owner: MatcherServicePort,
-    T: SyntaxTreeServicePort,
-{
-    for step_idx in 0..total {
-        let AncStepTarget::Frame(target) = anc_frame_at(
-            token_owner,
-            run.step.extra_ancestors,
-            run.step.base_ancestors,
-            step_idx,
-        ) else {
-            break;
-        };
+    /// Evaluate one kind-matched parent frame with probe memoization and stack tracking.
+    fn eval_anc_candidate_memoized(
+        &mut self,
+        axis: &mut AxisEval<'_, '_, '_, T::Node>,
+        target: AncFrameSlice<T::Node>,
+        query: &AncAxisQuery<'_>,
+    ) -> Result<AxisStep, WalkError> {
         let frame = target.frame;
-        let anc_facts = session_svc.tree.node(frame.node);
-        let id = NodeIdentity {
-            start: anc_facts.span.start,
-            end: anc_facts.span.end,
-            kind: frame.kind,
-        };
-        let memo_key = (query.memo_id, id);
-        if let Some(&(_, matched)) = session_svc
+        let anc_facts = self.svc.tree.node(frame.node);
+        let memo_key = (
+            query.memo_id,
+            NodeIdentity {
+                start: anc_facts.span.start,
+                end: anc_facts.span.end,
+                kind: frame.kind,
+            },
+        );
+        let cached = self
+            .svc
             .state
-            .anc_chain_memo
+            .anc_probe_memo
             .get(&memo_key)
-            .filter(|&&(node, _)| node == frame.node)
-        {
-            let step_res = if matched == Flag::Raised {
-                sess.cand_count.0 += 1;
-                if sess.exec() == AxisExec::ProbeAbsent {
+            .copied()
+            .filter(|&(node, _)| node == frame.node);
+        if let Some((_, matched)) = cached {
+            if matched == Flag::Raised {
+                axis.sess.cand_count.0 += 1;
+                return Ok(if axis.sess.exec() == AxisExec::ProbeAbsent {
                     AxisStep::Abort
                 } else {
                     AxisStep::Done
-                }
-            } else {
-                AxisStep::More
-            };
-            return Ok((matched, step_res));
-        }
-        session_svc.state.anc_chain_scratch.push((id, frame.node));
-        if stops_contain(query.stops, frame.kind) == Flag::Raised {
-            return Ok((Flag::Lowered, AxisStep::More));
-        }
-        let kind_hit = local::kind_spec_matches(query.kinds, frame.kind);
-        if kind_hit == Flag::Raised {
-            let res = eval_anc_candidate_with_facts(
-                session_svc,
-                run,
-                target,
-                anc_facts,
-                query.anc,
-                sess,
-            )?;
-            if res != AxisStep::More {
-                return Ok((Flag::Raised, res));
+                });
             }
-            if query.mode == AncMode::Nearest {
-                return Ok((Flag::Lowered, AxisStep::More));
-            }
+            return Ok(AxisStep::More);
         }
-    }
-    Ok((Flag::Lowered, AxisStep::More))
-}
-
-/// Execute a memoized `Ancestor` or `Nearest` probe with O(D) amortized chain memoization.
-fn exec_anc_chain_memoized<Owner, T>(
-    session_svc: &mut MatcherSessionService<'_, Owner, T>,
-    run: &mut VmRun<'_, '_, T::Node>,
-    token_owner: TokenOwnerFrame<T::Node>,
-    total: usize,
-    query: &AncAxisQuery<'_>,
-    sess: &mut AxisSession,
-) -> Result<AxisStep, WalkError>
-where
-    Owner: MatcherServicePort,
-    T: SyntaxTreeServicePort,
-{
-    let scratch_base = session_svc.state.anc_chain_scratch.len();
-    let walk_res = walk_anc_chain_memoized(session_svc, run, token_owner, total, query, sess);
-    match walk_res {
-        Ok((chain_matched, step_res)) => {
-            let scratch_end = session_svc.state.anc_chain_scratch.len();
-            for idx in (scratch_base..scratch_end).rev() {
-                if let Some(&(id, node)) = session_svc.state.anc_chain_scratch.get(idx) {
-                    let memo_key = (query.memo_id, id);
-                    *session_svc
-                        .state
-                        .anc_chain_memo
-                        .entry(memo_key)
-                        .or_insert((node, chain_matched)) = (node, chain_matched);
-                }
-            }
-            release_anc_chain_scratch(&mut session_svc.state.anc_chain_scratch, scratch_base);
-            Ok(step_res)
-        }
-        Err(err) => {
-            release_anc_chain_scratch(&mut session_svc.state.anc_chain_scratch, scratch_base);
-            Err(err)
-        }
-    }
-}
-
-/// Execute `parent`, `nearest`, or `ancestor` axis traversal over the live ancestor stack.
-#[inline]
-pub(super) fn exec_anc_axis<Owner, T>(
-    session_svc: &mut MatcherSessionService<'_, Owner, T>,
-    run: &mut VmRun<'_, '_, T::Node>,
-    owner: Cand<T::Node>,
-    query: AncAxisQuery<'_>,
-    mut sess: AxisSession,
-) -> Result<MatchFlow, WalkError>
-where
-    Owner: MatcherServicePort,
-    T: SyntaxTreeServicePort,
-{
-    let extra_len = run.step.extra_ancestors.len();
-    let base_len = run.step.base_ancestors.len();
-    let token_owner = match owner {
-        Cand::Token {
-            owner: owner_frame, ..
-        } if run
-            .step
-            .extra_ancestors
-            .last()
-            .or_else(|| run.step.base_ancestors.last())
-            .is_none_or(|last| last.node != owner_frame.node) =>
-        {
-            TokenOwnerFrame::Present(owner_frame)
-        }
-        Cand::Node { .. } | Cand::Token { .. } => TokenOwnerFrame::None,
-    };
-    let extra_owner = usize::from(matches!(token_owner, TokenOwnerFrame::Present(_)));
-    let total = extra_owner + extra_len + base_len;
-    let memo_active = query.memo_id.0 != 0
-        && session_svc.state.key_stack.is_empty()
-        && matches!(sess.exec(), AxisExec::ProbeExists | AxisExec::ProbeAbsent);
-    if memo_active && matches!(query.mode, AncMode::Ancestor | AncMode::Nearest) {
-        let step_res =
-            exec_anc_chain_memoized(session_svc, run, token_owner, total, &query, &mut sess)?;
-        return session::finish_axis(session_svc, run, &sess, step_res);
-    }
-    let mut step_res = AxisStep::More;
-    for step_idx in 0..total {
-        let AncStepTarget::Frame(target) = anc_frame_at(
-            token_owner,
-            run.step.extra_ancestors,
-            run.step.base_ancestors,
-            step_idx,
-        ) else {
-            break;
+        let res = self.eval_anc_candidate_with_facts(axis, target, anc_facts, query.anc)?;
+        let matched = if matches!(res, AxisStep::Done | AxisStep::Abort) {
+            Flag::Raised
+        } else {
+            Flag::Lowered
         };
-        if stops_contain(query.stops, target.frame.kind) == Flag::Raised {
-            break;
+        *self
+            .svc
+            .state
+            .anc_probe_memo
+            .entry(memo_key)
+            .or_insert((frame.node, matched)) = (frame.node, matched);
+        Ok(res)
+    }
+
+    /// Execute a memoized `Ancestor` or `Nearest` probe with O(D) amortized chain memoization.
+    fn exec_anc_chain_memoized(
+        &mut self,
+        axis: &mut AxisEval<'_, '_, '_, T::Node>,
+        token_owner: TokenOwnerFrame<T::Node>,
+        total: usize,
+        query: &AncAxisQuery<'_>,
+    ) -> Result<AxisStep, WalkError> {
+        let scratch_base = self.svc.state.anc_chain_scratch.len();
+        let walk_res = (|| -> Result<(Flag, AxisStep), WalkError> {
+            for step_idx in 0..total {
+                let AncStepTarget::Frame(target) = anc_frame_at(
+                    token_owner,
+                    axis.run.step.extra_ancestors,
+                    axis.run.step.base_ancestors,
+                    step_idx,
+                ) else {
+                    break;
+                };
+                let frame = target.frame;
+                let anc_facts = self.svc.tree.node(frame.node);
+                let id = NodeIdentity {
+                    start: anc_facts.span.start,
+                    end: anc_facts.span.end,
+                    kind: frame.kind,
+                };
+                let memo_key = (query.memo_id, id);
+                if let Some(&(_, matched)) = self
+                    .svc
+                    .state
+                    .anc_chain_memo
+                    .get(&memo_key)
+                    .filter(|&&(node, _)| node == frame.node)
+                {
+                    let step_res = if matched == Flag::Raised {
+                        axis.sess.cand_count.0 += 1;
+                        if axis.sess.exec() == AxisExec::ProbeAbsent {
+                            AxisStep::Abort
+                        } else {
+                            AxisStep::Done
+                        }
+                    } else {
+                        AxisStep::More
+                    };
+                    return Ok((matched, step_res));
+                }
+                self.svc.state.anc_chain_scratch.push((id, frame.node));
+                if stops_contain(query.stops, frame.kind) == Flag::Raised {
+                    return Ok((Flag::Lowered, AxisStep::More));
+                }
+                if local::kind_spec_matches(query.kinds, frame.kind) == Flag::Raised {
+                    let res =
+                        self.eval_anc_candidate_with_facts(axis, target, anc_facts, query.anc)?;
+                    if res != AxisStep::More {
+                        return Ok((Flag::Raised, res));
+                    }
+                    if query.mode == AncMode::Nearest {
+                        return Ok((Flag::Lowered, AxisStep::More));
+                    }
+                }
+            }
+            Ok((Flag::Lowered, AxisStep::More))
+        })();
+        match walk_res {
+            Ok((chain_matched, step_res)) => {
+                let scratch_end = self.svc.state.anc_chain_scratch.len();
+                for idx in (scratch_base..scratch_end).rev() {
+                    if let Some(&(id, node)) = self.svc.state.anc_chain_scratch.get(idx) {
+                        let memo_key = (query.memo_id, id);
+                        *self
+                            .svc
+                            .state
+                            .anc_chain_memo
+                            .entry(memo_key)
+                            .or_insert((node, chain_matched)) = (node, chain_matched);
+                    }
+                }
+                self.svc.state.truncate_anc_chain_scratch(scratch_base);
+                Ok(step_res)
+            }
+            Err(err) => {
+                self.svc.state.truncate_anc_chain_scratch(scratch_base);
+                Err(err)
+            }
         }
-        let kind_hit = local::kind_spec_matches(query.kinds, target.frame.kind);
-        if kind_hit == Flag::Raised {
-            let res = if memo_active {
-                eval_anc_candidate_memoized(session_svc, run, target, &query, &mut sess)?
-            } else {
-                eval_anc_candidate_uncached(session_svc, run, target, &query, &mut sess)?
+    }
+
+    /// Execute `parent`, `nearest`, or `ancestor` axis traversal over the live ancestor stack.
+    #[inline]
+    pub(super) fn exec_anc_axis(
+        &mut self,
+        axis: &mut AxisEval<'_, '_, '_, T::Node>,
+        owner: Cand<T::Node>,
+        query: AncAxisQuery<'_>,
+    ) -> Result<MatchFlow, WalkError> {
+        let extra_len = axis.run.step.extra_ancestors.len();
+        let base_len = axis.run.step.base_ancestors.len();
+        let token_owner = match owner {
+            Cand::Token {
+                owner: owner_frame, ..
+            } if axis
+                .run
+                .step
+                .extra_ancestors
+                .last()
+                .or_else(|| axis.run.step.base_ancestors.last())
+                .is_none_or(|last| last.node != owner_frame.node) =>
+            {
+                TokenOwnerFrame::Present(owner_frame)
+            }
+            Cand::Node { .. } | Cand::Token { .. } => TokenOwnerFrame::None,
+        };
+        let extra_owner = usize::from(matches!(token_owner, TokenOwnerFrame::Present(_)));
+        let total = extra_owner + extra_len + base_len;
+        let memo_active = query.memo_id.0 != 0
+            && self.svc.state.key_stack.is_empty()
+            && matches!(
+                axis.sess.exec(),
+                AxisExec::ProbeExists | AxisExec::ProbeAbsent
+            );
+        if memo_active && matches!(query.mode, AncMode::Ancestor | AncMode::Nearest) {
+            let step_res = self.exec_anc_chain_memoized(axis, token_owner, total, &query)?;
+            return super::session::SessionStage { svc: self.svc }.finish_axis(axis, step_res);
+        }
+        let mut step_res = AxisStep::More;
+        for step_idx in 0..total {
+            let AncStepTarget::Frame(target) = anc_frame_at(
+                token_owner,
+                axis.run.step.extra_ancestors,
+                axis.run.step.base_ancestors,
+                step_idx,
+            ) else {
+                break;
             };
-            if res != AxisStep::More {
-                step_res = res;
+            if stops_contain(query.stops, target.frame.kind) == Flag::Raised {
+                break;
+            }
+            let kind_hit = local::kind_spec_matches(query.kinds, target.frame.kind);
+            if kind_hit == Flag::Raised {
+                let res = if memo_active {
+                    self.eval_anc_candidate_memoized(axis, target, &query)?
+                } else {
+                    let anc_facts = self.svc.tree.node(target.frame.node);
+                    self.eval_anc_candidate_with_facts(axis, target, anc_facts, query.anc)?
+                };
+                if res != AxisStep::More {
+                    step_res = res;
+                    break;
+                }
+            }
+            if query.mode == AncMode::Parent
+                || (query.mode == AncMode::Nearest && kind_hit == Flag::Raised)
+            {
                 break;
             }
         }
-        if query.mode == AncMode::Parent
-            || (query.mode == AncMode::Nearest && kind_hit == Flag::Raised)
-        {
-            break;
-        }
+        super::session::SessionStage { svc: self.svc }.finish_axis(axis, step_res)
     }
-    session::finish_axis(session_svc, run, &sess, step_res)
 }

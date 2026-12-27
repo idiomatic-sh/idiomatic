@@ -31,6 +31,19 @@ impl ClauseSet {
     }
 }
 
+/// Pack one sorted slice of clause IDs sharing a 64-clause word into `(word_idx, mask)`.
+fn pack_word_group(group: &[u16]) -> (u16, u64) {
+    let word_idx = match group.first() {
+        Some(&first) => first >> 6_u32,
+        None => 0,
+    };
+    let mut mask = 0_u64;
+    for &clause_id in group {
+        mask |= 1_u64 << (clause_id & 63_u16);
+    }
+    (word_idx, mask)
+}
+
 impl From<Vec<u16>> for ClauseSet {
     fn from(mut ids: Vec<u16>) -> Self {
         if ids.is_empty() {
@@ -38,28 +51,16 @@ impl From<Vec<u16>> for ClauseSet {
         }
         ids.sort_unstable();
         ids.dedup();
-        let mut words: Vec<(u16, u64)> = Vec::new();
-        for clause_id in ids {
-            let word_idx = clause_id >> 6_u32;
-            let bit = 1_u64 << (clause_id & 63_u16);
-            if let Some(last) = words.last_mut()
-                && last.0 == word_idx
-            {
-                last.1 |= bit;
-            } else {
-                words.push((word_idx, bit));
-            }
-        }
-        let Some(&(first_word, first_mask)) = words.first() else {
+        let mut chunks = ids
+            .chunk_by(|lhs, rhs| (lhs >> 6_u32) == (rhs >> 6_u32))
+            .map(pack_word_group);
+        let Some((word0, mask0)) = chunks.next() else {
             return Self::empty();
         };
-        let extra = match words.get(1..) {
-            Some(tail) if !tail.is_empty() => tail.to_vec().into_boxed_slice(),
-            Some(_) | None => Box::new([]),
-        };
+        let extra: Box<[(u16, u64)]> = chunks.collect();
         Self {
-            word0: first_word,
-            mask0: first_mask,
+            word0,
+            mask0,
             extra,
         }
     }
@@ -128,25 +129,42 @@ pub(crate) enum TextTrie {
     Hash(Box<TextHashData>),
 }
 
-/// Leading or trailing byte inspected while computing ASCII edge-byte masks.
+/// 128-bit ASCII edge-byte filter mask builder.
 #[derive(Clone, Copy, Debug)]
-enum EdgeByte {
-    /// Key was empty.
-    Empty,
-    /// Key had this leading or trailing byte.
-    Byte(u8),
+struct AsciiEdgeMask {
+    /// Bitmask of observed ASCII byte values (`0..128`).
+    bits: [u64; 2],
+    /// Raised while every recorded key had a non-empty ASCII edge byte.
+    all_ascii: Flag,
 }
 
-/// Set one ASCII byte bit in a 128-bit mask, returning `Flag::Lowered` for non-ASCII or empty inputs.
-fn record_ascii_edge_byte(mask: &mut [u64; 2], byte: EdgeByte) -> Flag {
-    if let EdgeByte::Byte(val) = byte
-        && val < 128_u8
-        && let Some(word) = mask.get_mut(usize::from(val >> 6_u32))
-    {
-        *word |= 1_u64 << (val & 63_u8);
-        Flag::Raised
-    } else {
-        Flag::Lowered
+impl AsciiEdgeMask {
+    /// Create an empty ASCII edge-byte mask builder.
+    const fn empty() -> Self {
+        Self {
+            bits: [0_u64; 2],
+            all_ascii: Flag::Raised,
+        }
+    }
+
+    /// Record one optional leading or trailing byte into the mask.
+    fn record(&mut self, byte: Option<&u8>) {
+        if let Some(&val) = byte
+            && val < 128_u8
+            && let Some(word) = self.bits.get_mut(usize::from(val >> 6_u32))
+        {
+            *word |= 1_u64 << (val & 63_u8);
+        } else {
+            self.all_ascii = Flag::Lowered;
+        }
+    }
+
+    /// Finalize the 128-bit mask, saturating to `[u64::MAX; 2]` if any key was empty or non-ASCII.
+    const fn finish(self) -> [u64; 2] {
+        match self.all_ascii {
+            Flag::Raised => self.bits,
+            Flag::Lowered => [u64::MAX; 2],
+        }
     }
 }
 
@@ -172,44 +190,34 @@ impl From<Vec<(Box<[u8]>, TrieId)>> for TextTrie {
             entries
                 .sort_unstable_by(|lhs, rhs| lhs.0.cmp(&rhs.0).then_with(|| lhs.1.0.cmp(&rhs.1.0)));
             let mut len_mask = 0_u64;
-            let mut first_byte = [0_u64; 2];
-            let mut all_ascii = Flag::Raised;
-            let mut compact = Vec::with_capacity(entries.len());
-            for (word, id) in entries {
-                let len = word.len();
-                len_mask |= 1_u64 << len;
-                if record_ascii_edge_byte(
-                    &mut first_byte,
-                    word.first()
-                        .copied()
-                        .map_or(EdgeByte::Empty, EdgeByte::Byte),
-                ) == Flag::Lowered
-                {
-                    all_ascii = Flag::Lowered;
-                }
-                compact.push(SmallTextEntry {
-                    first_byte: word.first().copied().unwrap_or(0),
-                    len: u16::try_from(len).unwrap_or(u16::MAX),
-                    id,
-                    word,
-                });
+            let mut first_byte = AsciiEdgeMask::empty();
+            for (word, _) in &entries {
+                len_mask |= 1_u64 << word.len();
+                first_byte.record(word.first());
             }
-            if all_ascii == Flag::Lowered {
-                first_byte = [u64::MAX; 2];
-            }
+            let compact: Box<[SmallTextEntry]> = entries
+                .into_iter()
+                .map(|(word, id)| {
+                    let len = word.len();
+                    SmallTextEntry {
+                        first_byte: word.first().copied().unwrap_or(0),
+                        len: u16::try_from(len).unwrap_or(u16::MAX),
+                        id,
+                        word,
+                    }
+                })
+                .collect();
             return Self::Small(Box::new(SmallTextData {
                 len_mask,
-                first_byte,
-                entries: compact.into_boxed_slice(),
+                first_byte: first_byte.finish(),
+                entries: compact,
             }));
         }
         let mut min_len = usize::MAX;
         let mut max_len = 0_usize;
         let mut len_mask = 0_u64;
-        let mut first_byte = [0_u64; 2];
-        let mut last_byte = [0_u64; 2];
-        let mut all_first_ascii = Flag::Raised;
-        let mut all_last_ascii = Flag::Raised;
+        let mut first_byte = AsciiEdgeMask::empty();
+        let mut last_byte = AsciiEdgeMask::empty();
         for (key, _) in &entries {
             let len = key.len();
             min_len = min_len.min(len);
@@ -217,34 +225,16 @@ impl From<Vec<(Box<[u8]>, TrieId)>> for TextTrie {
             if len < 64 {
                 len_mask |= 1_u64 << len;
             }
-            if record_ascii_edge_byte(
-                &mut first_byte,
-                key.first().copied().map_or(EdgeByte::Empty, EdgeByte::Byte),
-            ) == Flag::Lowered
-            {
-                all_first_ascii = Flag::Lowered;
-            }
-            if record_ascii_edge_byte(
-                &mut last_byte,
-                key.last().copied().map_or(EdgeByte::Empty, EdgeByte::Byte),
-            ) == Flag::Lowered
-            {
-                all_last_ascii = Flag::Lowered;
-            }
+            first_byte.record(key.first());
+            last_byte.record(key.last());
         }
         let raw: FxHashMap<Box<[u8]>, TrieId> = entries.into_iter().collect();
-        if all_first_ascii == Flag::Lowered {
-            first_byte = [u64::MAX; 2];
-        }
-        if all_last_ascii == Flag::Lowered {
-            last_byte = [u64::MAX; 2];
-        }
         Self::Hash(Box::new(TextHashData {
             min_len,
             max_len,
             len_mask,
-            first_byte,
-            last_byte,
+            first_byte: first_byte.finish(),
+            last_byte: last_byte.finish(),
             map: raw,
         }))
     }
@@ -285,19 +275,21 @@ impl From<Vec<(u16, TrieId)>> for KindLut {
                     .max()
                     .unwrap_or(0);
                 let mut kind_to_slot = vec![u16::MAX; table_len];
-                let mut slots = Vec::with_capacity(pairs.len());
-                for (kind_code, id) in pairs {
-                    if let Ok(slot) = u16::try_from(slots.len())
-                        && slot < u16::MAX
+                let mut next_slot = 0_u16;
+                for &(kind_code, _) in &pairs {
+                    if next_slot < u16::MAX
                         && let Some(cell) = kind_to_slot.get_mut(usize::from(kind_code))
                     {
-                        *cell = slot;
-                        slots.push(id);
+                        *cell = next_slot;
+                        next_slot += 1;
                     }
                 }
+                let count = usize::from(next_slot);
+                let slots: Box<[TrieId]> =
+                    pairs.into_iter().take(count).map(|(_, id)| id).collect();
                 Self::Table(Box::new(KindLutTable {
                     kind_to_slot: kind_to_slot.into_boxed_slice(),
-                    slots: slots.into_boxed_slice(),
+                    slots,
                 }))
             }
         }
@@ -434,14 +426,10 @@ struct ExactMapAcc {
     max_len: usize,
     /// Bitmask of observed byte lengths `< 64`.
     len_mask: u64,
-    /// 128-bit ASCII first-byte mask.
-    first_byte: [u64; 2],
-    /// 128-bit ASCII last-byte mask.
-    last_byte: [u64; 2],
-    /// Raised while every key has an ASCII leading byte.
-    all_first_ascii: Flag,
-    /// Raised while every key has an ASCII trailing byte.
-    all_last_ascii: Flag,
+    /// 128-bit ASCII first-byte mask builder.
+    first_byte: AsciiEdgeMask,
+    /// 128-bit ASCII last-byte mask builder.
+    last_byte: AsciiEdgeMask,
     /// Built exact byte-slice map.
     map: FxHashMap<Box<[u8]>, Box<[ClauseId]>>,
 }
@@ -453,10 +441,8 @@ impl ExactMapAcc {
             min_len: usize::MAX,
             max_len: 0,
             len_mask: 0,
-            first_byte: [0_u64; 2],
-            last_byte: [0_u64; 2],
-            all_first_ascii: Flag::Raised,
-            all_last_ascii: Flag::Raised,
+            first_byte: AsciiEdgeMask::empty(),
+            last_byte: AsciiEdgeMask::empty(),
             map: FxHashMap::with_capacity_and_hasher(cap, FxBuildHasher),
         }
     }
@@ -469,20 +455,8 @@ impl ExactMapAcc {
         if len < 64 {
             self.len_mask |= 1_u64 << len;
         }
-        if record_ascii_edge_byte(
-            &mut self.first_byte,
-            key.first().copied().map_or(EdgeByte::Empty, EdgeByte::Byte),
-        ) == Flag::Lowered
-        {
-            self.all_first_ascii = Flag::Lowered;
-        }
-        if record_ascii_edge_byte(
-            &mut self.last_byte,
-            key.last().copied().map_or(EdgeByte::Empty, EdgeByte::Byte),
-        ) == Flag::Lowered
-        {
-            self.all_last_ascii = Flag::Lowered;
-        }
+        self.first_byte.record(key.first());
+        self.last_byte.record(key.last());
         self.map.extend([(key, Box::<[ClauseId]>::from(cids))]);
     }
 }
@@ -528,18 +502,12 @@ impl ExactClauseMap {
             }
         }
         acc.record_group(cur_key, &cids);
-        if acc.all_first_ascii == Flag::Lowered {
-            acc.first_byte = [u64::MAX; 2];
-        }
-        if acc.all_last_ascii == Flag::Lowered {
-            acc.last_byte = [u64::MAX; 2];
-        }
         Self {
             min_len: acc.min_len,
             max_len: acc.max_len,
             len_mask: acc.len_mask,
-            first_byte: acc.first_byte,
-            last_byte: acc.last_byte,
+            first_byte: acc.first_byte.finish(),
+            last_byte: acc.last_byte.finish(),
             map: acc.map,
             unique_clauses: unique.into_boxed_slice(),
         }

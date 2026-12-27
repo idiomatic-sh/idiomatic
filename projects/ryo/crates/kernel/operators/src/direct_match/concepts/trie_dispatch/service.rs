@@ -5,7 +5,7 @@ mod gates;
 mod lookup;
 mod stack;
 
-use self::cursor::{DispatchCursor, run_cursor_loop};
+use self::cursor::DispatchCursor;
 use self::gates::SiblingEdgesCache;
 use self::lookup::{trie_is_empty, trie_is_live};
 use self::stack::TrieFrameStack;
@@ -146,8 +146,9 @@ impl<I: Instruments, T: SyntaxTreeServicePort> TrieDispatchSessionServicePort<T:
                     state,
                     field_buf,
                     stack,
+                    out,
                 };
-                run_cursor_loop(tree, active, &input, root_node, &mut cursor, out)
+                cursor.run(tree, active, &input, root_node)
             })
     }
 }

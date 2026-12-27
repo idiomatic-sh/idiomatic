@@ -70,26 +70,21 @@ enum BlockClose {
     Curly,
 }
 
-/// Byte bounds extracted from one top-level `cssparser` nested block.
-enum NestedBlockBounds {
-    /// Block interior occupies `open_end..inner_end`, closing at `after`.
-    Matched {
-        /// Exclusive end of the block interior before any closing delimiter.
-        inner_end: SourcePos,
-        /// Parser position immediately after the block and its closing delimiter.
-        after: SourcePos,
+/// Active cursor state for single-loop component walking across outer and nested blocks.
+enum ComponentCursor<'a> {
+    /// Reading directly from the caller's outer `cssparser::Parser`.
+    Outer,
+    /// Iteratively walking the interior slice of a top-level nested block.
+    Inner {
+        /// Bounded slice parser over `self.source[shift..slice_end]`.
+        parser: Parser<'a>,
+        /// Current slice base offset inside `self.source`.
+        shift: SourcePos,
+        /// Exclusive end offset of the top-level nested block interior.
+        slice_end: SourcePos,
+        /// Exclusive end offset immediately after the top-level nested block's closing delimiter.
+        close_after: SourcePos,
     },
-    /// `cssparser` rejected entering the nested block (e.g. nesting limit reached).
-    Rejected {
-        /// Parser position after the rejected nested block attempt.
-        after: SourcePos,
-    },
-}
-
-/// Construct one bounded `cssparser::Parser` over a source slice.
-#[inline]
-fn make_parser(slice: &str) -> Parser<'_> {
-    Parser::new(slice)
 }
 
 /// Map an opening CSS block token to its expected closing delimiter.
@@ -145,22 +140,6 @@ fn matches_top_close(token: &Token<'_>, stack: &[BlockClose]) -> ryo_language::F
     }
 }
 
-/// Advance `input` across one top-level nested block and return its interior and closing offsets.
-fn extract_nested_block_bounds(input: &mut Parser<'_>, open_end: SourcePos) -> NestedBlockBounds {
-    let mut inner_end = open_end;
-    let nested: Result<(), ParseError<()>> = input.parse_nested_block(|inner| {
-        while inner.next_including_whitespace_and_comments().is_ok() {}
-        inner_end = schemas::parser_pos(inner);
-        Ok(())
-    });
-    let after = schemas::parser_pos(input);
-    if nested.is_ok() {
-        NestedBlockBounds::Matched { inner_end, after }
-    } else {
-        NestedBlockBounds::Rejected { after }
-    }
-}
-
 impl ParseArena<'_> {
     /// Initialize the root `Stylesheet` record.
     pub(in super::super) fn prepare_root(&mut self, full_len: SourceLen) {
@@ -205,6 +184,14 @@ impl ParseArena<'_> {
     pub(in super::super) fn mark_cursor_closing(&mut self) {
         if let Some(rule) = self.storage.open_stack.last_mut() {
             rule.closing = OpenClosing::AtCursor;
+        }
+    }
+
+    /// Advance the high-water source cursor without tokenizing.
+    #[inline]
+    pub(in super::super) fn advance_cursor(&mut self, to: SourcePos) {
+        if to > self.cursor {
+            self.cursor = to;
         }
     }
 
@@ -364,9 +351,15 @@ impl ParseArena<'_> {
         schemas::at_rule_body(name)
     }
 
-    /// Default field assigned to component children of the open node.
-    fn default_child_field(&self) -> FieldCode {
-        match self.storage.open_stack.last().map(|frame| frame.kind) {
+    /// Open a `Function` or `SimpleBlock` component node at `start..end`.
+    fn open_component_block(
+        &mut self,
+        step: ComponentStep,
+        token: &Token<'_>,
+        start: SourcePos,
+        end: SourcePos,
+    ) {
+        let field = match self.storage.open_stack.last().map(|frame| frame.kind) {
             Some(Node::Declaration | Node::Function) => FieldCode::from(Role::Value),
             Some(
                 Node::Stylesheet
@@ -377,170 +370,168 @@ impl ParseArena<'_> {
                 | Node::SimpleBlock,
             )
             | None => FieldCode::NO_FIELD,
-        }
-    }
-
-    /// Advance the high-water source cursor without tokenizing.
-    #[inline]
-    pub(in super::super) fn advance_cursor(&mut self, to: SourcePos) {
-        if to > self.cursor {
-            self.cursor = to;
-        }
-    }
-
-    /// Open a `Function` component node at `start..end`.
-    fn open_function_node(&mut self, token: &Token<'_>, start: SourcePos, end: SourcePos) {
-        let fn_name = if let Token::Function(name) = token {
-            self.intern_name(CssSlice(name.as_ref()))
+        };
+        if step == ComponentStep::Function {
+            let fn_name = if let Token::Function(name) = token {
+                self.intern_name(CssSlice(name.as_ref()))
+            } else {
+                DecodedRange::Absent
+            };
+            self.open_node(
+                Node::Function,
+                field,
+                start,
+                NodeOperator::Absent,
+                fn_name,
+                OpenClosing::AtCursor,
+            );
         } else {
-            DecodedRange::Absent
-        };
-        let field = self.default_child_field();
-        self.open_node(
-            Node::Function,
-            field,
-            start,
-            NodeOperator::Absent,
-            fn_name,
-            OpenClosing::AtCursor,
-        );
+            let open_kind = schemas::token_kind(token);
+            let open_span = ByteSpan {
+                start: schemas::file_offset(self.bom, start),
+                end: schemas::file_offset(self.bom, end),
+            };
+            self.open_node(
+                Node::SimpleBlock,
+                field,
+                start,
+                NodeOperator::Present {
+                    kind: syntax_types::kind_bits(open_kind),
+                    field: FieldCode::NO_FIELD,
+                    span: open_span,
+                },
+                DecodedRange::Absent,
+                OpenClosing::AtCursor,
+            );
+        }
         self.advance_cursor(end);
     }
 
-    /// Open a `SimpleBlock` component node at `start..end`.
-    fn open_simple_block_node(&mut self, token: &Token<'_>, start: SourcePos, end: SourcePos) {
-        let open_kind = schemas::token_kind(token);
-        let open_span = ByteSpan {
-            start: schemas::file_offset(self.bom, start),
-            end: schemas::file_offset(self.bom, end),
-        };
-        let field = self.default_child_field();
-        self.open_node(
-            Node::SimpleBlock,
-            field,
-            start,
-            NodeOperator::Present {
-                kind: syntax_types::kind_bits(open_kind),
-                field: FieldCode::NO_FIELD,
-                span: open_span,
-            },
-            DecodedRange::Absent,
-            OpenClosing::AtCursor,
-        );
-        self.advance_cursor(end);
+    /// Close the active AST node at `end` and advance `content_end`.
+    #[inline]
+    fn close_and_mark(&mut self, end: SourcePos) {
+        self.close_node(end);
+        self.content_end = end;
+    }
+
+    /// Record a leaf component token (`Broken` or `Content`) and advance `content_end`.
+    #[inline]
+    fn record_component_token(&mut self, step: ComponentStep, start: SourcePos, end: SourcePos) {
+        if step == ComponentStep::Broken {
+            self.record_diagnostic(start, end);
+        }
+        self.content_end = end;
     }
 
     /// Walk component values inside a prelude, declaration value, function, or simple block.
     pub(in super::super) fn walk_components(&mut self, input: &mut Parser<'_>) {
+        let mut stack: Vec<BlockClose> = Vec::with_capacity(8_usize);
+        let mut cursor = ComponentCursor::Outer;
         loop {
-            let start = schemas::parser_pos(input);
-            let Ok(token) = input.next_including_whitespace_and_comments().cloned() else {
-                break;
-            };
-            let end = schemas::parser_pos(input);
-            match schemas::component_step(&token) {
-                ComponentStep::Trivia => {}
-                ComponentStep::Function => {
-                    self.open_function_node(&token, start, end);
-                    self.walk_top_nested_block(input, start, end);
+            match &mut cursor {
+                ComponentCursor::Outer => {
+                    let start = schemas::parser_pos(input);
+                    let Ok(token) = input.next_including_whitespace_and_comments().cloned() else {
+                        break;
+                    };
+                    let end = schemas::parser_pos(input);
+                    match schemas::component_step(&token) {
+                        ComponentStep::Trivia => {}
+                        step @ (ComponentStep::Function | ComponentStep::SimpleBlock) => {
+                            self.open_component_block(step, &token, start, end);
+                            let mut inner_end = end;
+                            let nested: Result<(), ParseError<()>> =
+                                input.parse_nested_block(|inner| {
+                                    let stepped = core::iter::from_fn(|| {
+                                        inner
+                                            .next_including_whitespace_and_comments()
+                                            .ok()
+                                            .map(|_| ())
+                                    })
+                                    .count();
+                                    if stepped > 0_usize {
+                                        inner_end = schemas::parser_pos(inner);
+                                    }
+                                    Ok(())
+                                });
+                            let after = schemas::parser_pos(input);
+                            if nested.is_ok()
+                                && let Some(slice) = self.source.0.get(end.0..inner_end.0)
+                            {
+                                stack.clear();
+                                cursor = ComponentCursor::Inner {
+                                    parser: schemas::make_parser(slice),
+                                    shift: end,
+                                    slice_end: inner_end,
+                                    close_after: after,
+                                };
+                            } else {
+                                if nested.is_err() {
+                                    self.record_diagnostic(start, after);
+                                }
+                                self.close_and_mark(after);
+                            }
+                        }
+                        step @ (ComponentStep::Broken | ComponentStep::Content) => {
+                            self.record_component_token(step, start, end);
+                        }
+                    }
                 }
-                ComponentStep::SimpleBlock => {
-                    self.open_simple_block_node(&token, start, end);
-                    self.walk_top_nested_block(input, start, end);
-                }
-                ComponentStep::Broken => {
-                    self.record_diagnostic(start, end);
-                    self.content_end = end;
-                }
-                ComponentStep::Content => {
-                    self.content_end = end;
+                ComponentCursor::Inner {
+                    parser,
+                    shift,
+                    slice_end,
+                    close_after,
+                } => {
+                    let local_start = schemas::parser_pos(parser);
+                    let Ok(token) = parser.next_including_whitespace_and_comments().cloned() else {
+                        if stack.pop().is_some() {
+                            self.close_node(*slice_end);
+                        } else {
+                            self.close_and_mark(*close_after);
+                            cursor = ComponentCursor::Outer;
+                        }
+                        continue;
+                    };
+                    let (abs_start, abs_end) = (
+                        SourcePos(shift.0 + local_start.0),
+                        SourcePos(shift.0 + schemas::parser_pos(parser).0),
+                    );
+                    if matches_top_close(&token, &stack) == ryo_language::Flag::Raised
+                        && stack.pop().is_some()
+                    {
+                        self.close_and_mark(abs_end);
+                        continue;
+                    }
+                    match schemas::component_step(&token) {
+                        ComponentStep::Trivia => {}
+                        step @ (ComponentStep::Function | ComponentStep::SimpleBlock) => {
+                            self.open_component_block(step, &token, abs_start, abs_end);
+                            stack.push(opening_block_close(&token));
+                            *shift = abs_end;
+                            *parser = schemas::make_parser(
+                                self.source
+                                    .0
+                                    .get(shift.0..slice_end.0)
+                                    .map_or("", |sub| sub),
+                            );
+                        }
+                        step @ (ComponentStep::Broken | ComponentStep::Content) => {
+                            self.record_component_token(step, abs_start, abs_end);
+                        }
+                    }
                 }
             }
         }
-    }
-
-    /// Consume one top-level nested block from `input` and walk its interior iteratively.
-    fn walk_top_nested_block(
-        &mut self,
-        input: &mut Parser<'_>,
-        start: SourcePos,
-        open_end: SourcePos,
-    ) {
-        match extract_nested_block_bounds(input, open_end) {
-            NestedBlockBounds::Rejected { after } => {
-                self.record_diagnostic(start, after);
-                self.close_node(after);
-                self.content_end = after;
-            }
-            NestedBlockBounds::Matched { inner_end, after } => {
-                self.walk_component_slice(open_end, inner_end, after);
-            }
-        }
-    }
-
-    /// Iteratively walk nested component values inside `self.source[open_end..slice_end]`.
-    fn walk_component_slice(
-        &mut self,
-        open_end: SourcePos,
-        slice_end: SourcePos,
-        close_after: SourcePos,
-    ) {
-        let mut stack: Vec<BlockClose> = Vec::new();
-        let mut shift = open_end;
-        let mut parser = make_parser(self.source.0.get(shift.0..slice_end.0).unwrap_or_default());
-        loop {
-            let local_start = schemas::parser_pos(&parser);
-            let Ok(token) = parser.next_including_whitespace_and_comments().cloned() else {
-                break;
-            };
-            let local_end = schemas::parser_pos(&parser);
-            let abs_start = SourcePos(shift.0 + local_start.0);
-            let abs_end = SourcePos(shift.0 + local_end.0);
-            if matches_top_close(&token, &stack) == ryo_language::Flag::Raised
-                && stack.pop().is_some()
-            {
-                self.close_node(abs_end);
-                self.content_end = abs_end;
-                continue;
-            }
-            match schemas::component_step(&token) {
-                ComponentStep::Trivia => {}
-                ComponentStep::Function => {
-                    self.open_function_node(&token, abs_start, abs_end);
-                    stack.push(BlockClose::Paren);
-                    shift = abs_end;
-                    parser =
-                        make_parser(self.source.0.get(shift.0..slice_end.0).unwrap_or_default());
-                }
-                ComponentStep::SimpleBlock => {
-                    self.open_simple_block_node(&token, abs_start, abs_end);
-                    stack.push(opening_block_close(&token));
-                    shift = abs_end;
-                    parser =
-                        make_parser(self.source.0.get(shift.0..slice_end.0).unwrap_or_default());
-                }
-                ComponentStep::Broken => {
-                    self.record_diagnostic(abs_start, abs_end);
-                    self.content_end = abs_end;
-                }
-                ComponentStep::Content => {
-                    self.content_end = abs_end;
-                }
-            }
-        }
-        while stack.pop().is_some() {
-            self.close_node(slice_end);
-            self.content_end = slice_end;
-        }
-        self.close_node(close_after);
-        self.content_end = close_after;
     }
 
     /// Locate the start of the `@keyword` token immediately preceding `at`.
     fn at_keyword_start(&self, at: SourcePos) -> SourcePos {
         let from = self.cursor.min(at);
-        let slice = self.source.0.get(from.0..at.0).unwrap_or_default();
-        let mut scan = make_parser(slice);
+        let Some(slice) = self.source.0.get(from.0..at.0) else {
+            return from;
+        };
+        let mut scan = schemas::make_parser(slice);
         let mut last_start = from;
         loop {
             let pos = SourcePos(from.0 + schemas::parser_pos(&scan).0);

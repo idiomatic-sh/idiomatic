@@ -2,6 +2,8 @@
 use instrumentation::Off;
 use ryo_language::author::types::SyntaxCompleteness;
 
+use ryo_language::Demand;
+use ryo_language::TextCarriage;
 use ryo_language::connection::concepts::fillers::interface::{
     FileNotes, FillersServicePort as Fillers, NamedFills,
 };
@@ -13,8 +15,6 @@ use ryo_language::connection::concepts::vocabulary::types::WalkVocabulary;
 use ryo_language::connection::types::{
     Coverage, FileCompleteness, Fill, FillCompleteness, FillExtent,
 };
-use ryo_language::Demand;
-use ryo_language::TextCarriage;
 use ryo_relations::catalog::schema::{TokenLink, TokenLinkColumn, TokenLinkRow};
 use ryo_relations::catalog::types::{Column, Relation};
 use ryo_relations::cells;
@@ -145,13 +145,23 @@ where
     );
 }
 
-fn selected() -> impl for<'f> KeyedFillBindingServicePort<Instruments = Off, Relation = TokenLink, File<'f> = KeyedFile> {
+fn selected() -> impl for<'f> KeyedFillBindingServicePort<
+    Instruments = Off,
+    Relation = TokenLink,
+    File<'f> = KeyedFile,
+> {
     Links { instruments: Off }
 }
 
 fn main() {
     let reader = selected();
-    assert_eq!(reader.key_columns(), &[Column::TokenLink(TokenLinkColumn::Source), Column::TokenLink(TokenLinkColumn::Target)]);
+    assert_eq!(
+        reader.key_columns(),
+        &[
+            Column::TokenLink(TokenLinkColumn::Source),
+            Column::TokenLink(TokenLinkColumn::Target)
+        ]
+    );
     let selector = ryo_language::walk::factory::new(Off);
     let mut file = KeyedFile {
         file: FileId::from(1_u32),
@@ -168,7 +178,13 @@ fn main() {
     let fill = {
         let mut bound = ryo_language::fills!(@bind_keyed &reader,&mut whole,&selector);
         check_keys(&bound);
-        KeyedFillDispatch::fill_all(&mut bound, &mut file, &mut words)
+        KeyedFillDispatch::fill_all(
+            &mut bound,
+            ryo_language::connection::types::FillContext {
+                file: &mut file,
+                words: &mut words,
+            },
+        )
     };
     assert_eq!(fill, Fill::Written(FillExtent::Asked));
     assert_eq!(whole.0.len(), 3_usize);
@@ -179,8 +195,10 @@ fn main() {
     ));
     let fill = KeyedFillDispatch::fill_by_key(
         &mut ryo_language::fills!(@bind_keyed &reader,&mut by_source,&selector),
-        &mut file,
-        &mut words,
+        ryo_language::connection::types::FillContext {
+            file: &mut file,
+            words: &mut words,
+        },
         ColumnNumber::from(0_u32),
         key,
     );

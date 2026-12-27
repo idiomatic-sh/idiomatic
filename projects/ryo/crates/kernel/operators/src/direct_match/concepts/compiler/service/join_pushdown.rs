@@ -96,83 +96,26 @@ fn collect_ranks(root: &CompiledShape) -> FxHashMap<Count, EdgeRank> {
 
 /// Looks up the evaluation rank for `slot`, defaulting to [`EdgeRank::Unranked`].
 fn rank_of(ranks: &FxHashMap<Count, EdgeRank>, slot: Count) -> EdgeRank {
-    ranks.get(&slot).copied().unwrap_or(EdgeRank::Unranked)
+    match ranks.get(&slot) {
+        Some(&rank) => rank,
+        None => EdgeRank::Unranked,
+    }
 }
 
-/// Appends `test` onto `shape.join_tests` if an identical join test is not already present.
-fn append_unique_join_test(shape: &mut CompiledShape, test: &CompiledJoinTest) {
-    if !shape.join_tests.iter().any(|existing| {
-        existing.other == test.other
+/// Returns [`Flag::Raised`] if `tests` already contains an identical join test.
+fn contains_join_test(tests: &[CompiledJoinTest], test: &CompiledJoinTest) -> Flag {
+    for existing in tests {
+        if existing.other == test.other
             && existing.other_prop == test.other_prop
             && existing.self_prop == test.self_prop
             && existing.operator == test.operator
             && existing.other_affix == test.other_affix
             && existing.self_affix == test.self_affix
-    }) {
-        let mut tests = shape.join_tests.to_vec();
-        tests.push(test.clone());
-        shape.join_tests = tests.into_boxed_slice();
-    }
-}
-
-/// Attaches a deduplicated join test onto the uniquely bound shape capturing `slot`.
-fn attach_join(shape: &mut CompiledShape, slot: Count, test: &CompiledJoinTest) -> Flag {
-    let mut stack = vec![shape];
-    while let Some(cur) = stack.pop() {
-        if classify::shape_binds_slot(cur, slot) == Flag::Raised {
-            append_unique_join_test(cur, test);
+        {
             return Flag::Raised;
         }
-        stack.extend(
-            cur.edges
-                .iter_mut()
-                .rev()
-                .filter(|edge| edge.seal == Seal::Exists && matches!(edge.key, EdgeKey::Unkeyed))
-                .map(|edge| &mut edge.target),
-        );
     }
     Flag::Lowered
-}
-
-/// Unpacks a `Text` or `Op` slot read with an affix transform.
-fn unpack_affix_read(inner: &MatchValue, affix: JoinAffix) -> JoinSide {
-    match inner {
-        MatchValue::Read(slot, prop @ (MatchProperty::Text | MatchProperty::Op)) => {
-            JoinSide::Side {
-                slot: *slot,
-                prop: *prop,
-                affix,
-            }
-        }
-        MatchValue::Path(_)
-        | MatchValue::Bytes(_)
-        | MatchValue::ByteSet(_)
-        | MatchValue::Tuple(_)
-        | MatchValue::TupleSet(_)
-        | MatchValue::Number(_)
-        | MatchValue::Read(..)
-        | MatchValue::Between(..)
-        | MatchValue::LeadingGap(_)
-        | MatchValue::TrailingGap(_)
-        | MatchValue::StripPrefix(..)
-        | MatchValue::StripSuffix(..)
-        | MatchValue::Concat(..)
-        | MatchValue::Lower(_)
-        | MatchValue::NaturalKey(_)
-        | MatchValue::CharLen(_)
-        | MatchValue::CountMatches(..)
-        | MatchValue::DistinctMatches(..)
-        | MatchValue::AncestorCount(..)
-        | MatchValue::ChildCount(..)
-        | MatchValue::Maximum(_)
-        | MatchValue::DistinctCount(_)
-        | MatchValue::FirstInFile(_)
-        | MatchValue::PrevInFile(_)
-        | MatchValue::PriorCountInFile(_)
-        | MatchValue::CountInFile(_)
-        | MatchValue::Add(..)
-        | MatchValue::Subtract(..) => JoinSide::Absent,
-    }
 }
 
 /// Unpacks a value expression into a slot-property read with an optional affix transform.
@@ -183,67 +126,58 @@ fn unpack_join_side(value: &MatchValue) -> JoinSide {
             prop: *prop,
             affix: JoinAffix::None,
         },
-        MatchValue::StripPrefix(inner, fix) => unpack_affix_read(
-            inner.as_ref(),
-            JoinAffix::StripPrefix(fix.as_ref().as_bytes().into()),
-        ),
-        MatchValue::StripSuffix(inner, fix) => unpack_affix_read(
-            inner.as_ref(),
-            JoinAffix::StripSuffix(fix.as_ref().as_bytes().into()),
-        ),
-        MatchValue::Add(lhs, rhs) => match (lhs.as_ref(), rhs.as_ref()) {
-            (
-                MatchValue::Read(
-                    slot,
-                    prop @ (MatchProperty::Start
-                    | MatchProperty::End
-                    | MatchProperty::FieldIndex
-                    | MatchProperty::Line
-                    | MatchProperty::EndLine
-                    | MatchProperty::Column),
-                ),
-                MatchValue::Number(delta),
-            )
-            | (
-                MatchValue::Number(delta),
-                MatchValue::Read(
-                    slot,
-                    prop @ (MatchProperty::Start
-                    | MatchProperty::End
-                    | MatchProperty::FieldIndex
-                    | MatchProperty::Line
-                    | MatchProperty::EndLine
-                    | MatchProperty::Column),
-                ),
-            ) => JoinSide::Side {
-                slot: *slot,
-                prop: *prop,
-                affix: JoinAffix::Add(i64::from(*delta)),
-            },
-            _ => JoinSide::Absent,
-        },
-        MatchValue::Subtract(lhs, rhs) => match (lhs.as_ref(), rhs.as_ref()) {
-            (
-                MatchValue::Read(
-                    slot,
-                    prop @ (MatchProperty::Start
-                    | MatchProperty::End
-                    | MatchProperty::FieldIndex
-                    | MatchProperty::Line
-                    | MatchProperty::EndLine
-                    | MatchProperty::Column),
-                ),
-                MatchValue::Number(delta),
-            ) => match i64::from(*delta).checked_neg() {
-                Some(neg) => JoinSide::Side {
+        MatchValue::StripPrefix(inner, fix) | MatchValue::StripSuffix(inner, fix) => {
+            if let MatchValue::Read(slot, prop @ (MatchProperty::Text | MatchProperty::Op)) =
+                inner.as_ref()
+            {
+                let raw = fix.as_ref().as_bytes().into();
+                let affix = if matches!(value, MatchValue::StripPrefix(..)) {
+                    JoinAffix::StripPrefix(raw)
+                } else {
+                    JoinAffix::StripSuffix(raw)
+                };
+                JoinSide::Side {
                     slot: *slot,
                     prop: *prop,
-                    affix: JoinAffix::Add(neg),
+                    affix,
+                }
+            } else {
+                JoinSide::Absent
+            }
+        }
+        MatchValue::Add(lhs, rhs) | MatchValue::Subtract(lhs, rhs) => {
+            let unpacked = match (value, lhs.as_ref(), rhs.as_ref()) {
+                (MatchValue::Add(..), MatchValue::Read(slot, prop), MatchValue::Number(delta))
+                | (MatchValue::Add(..), MatchValue::Number(delta), MatchValue::Read(slot, prop)) => {
+                    Some((*slot, *prop, i64::from(*delta)))
+                }
+                (
+                    MatchValue::Subtract(..),
+                    MatchValue::Read(slot, prop),
+                    MatchValue::Number(delta),
+                ) => i64::from(*delta)
+                    .checked_neg()
+                    .map(|neg| (*slot, *prop, neg)),
+                _ => None,
+            };
+            match unpacked {
+                Some((
+                    slot,
+                    prop @ (MatchProperty::Start
+                    | MatchProperty::End
+                    | MatchProperty::FieldIndex
+                    | MatchProperty::Line
+                    | MatchProperty::EndLine
+                    | MatchProperty::Column),
+                    delta,
+                )) => JoinSide::Side {
+                    slot,
+                    prop,
+                    affix: JoinAffix::Add(delta),
                 },
-                None => JoinSide::Absent,
-            },
-            _ => JoinSide::Absent,
-        },
+                _ => JoinSide::Absent,
+            }
+        }
         MatchValue::Path(_)
         | MatchValue::Bytes(_)
         | MatchValue::ByteSet(_)
@@ -319,142 +253,75 @@ fn orient_cross_slot_join(
     }
 }
 
-/// Attempts to push a single joinable condition onto the later-bound slot shape.
-fn try_push_join_condition(
-    root: &mut CompiledShape,
-    cond: &CompiledCondition,
-    ranks: &FxHashMap<Count, EdgeRank>,
-    col_slots: &BTreeSet<Count>,
-    eq_edges: &mut Vec<EqEdge>,
-) -> Flag {
-    let cmp = cond.condition.comparison;
-    if !matches!(
-        cmp,
-        Comparison::Equal
-            | Comparison::Unequal
-            | Comparison::Less
-            | Comparison::AtMost
-            | Comparison::Greater
-            | Comparison::AtLeast
-    ) {
-        return Flag::Lowered;
-    }
-    let (
-        JoinSide::Side {
-            slot: left_slot,
-            prop: left_prop,
-            affix: left_affix,
-        },
-        JoinSide::Side {
-            slot: right_slot,
-            prop: right_prop,
-            affix: right_affix,
-        },
-    ) = (
-        unpack_join_side(&cond.condition.left),
-        unpack_join_side(&cond.condition.right),
-    )
-    else {
-        return Flag::Lowered;
-    };
-    if is_joinable_prop(left_prop, cmp) != Flag::Raised
-        || is_joinable_prop(right_prop, cmp) != Flag::Raised
-        || is_blocked_by_col_slot(col_slots, left_slot, left_prop) == Flag::Raised
-        || is_blocked_by_col_slot(col_slots, right_slot, right_prop) == Flag::Raised
-    {
-        return Flag::Lowered;
-    }
-    let (EdgeRank::At(left_rank), EdgeRank::At(right_rank)) =
-        (rank_of(ranks, left_slot), rank_of(ranks, right_slot))
-    else {
-        return Flag::Lowered;
-    };
-    if left_slot == right_slot {
-        return attach_join(
-            root,
-            left_slot,
-            &CompiledJoinTest {
-                other: JoinTarget::SelfCand,
-                other_prop: right_prop,
-                other_affix: right_affix,
-                self_prop: left_prop,
-                self_affix: left_affix,
-                operator: cmp,
-            },
-        );
-    }
-    if cmp == Comparison::Equal
-        && matches!(left_affix, JoinAffix::None)
-        && matches!(right_affix, JoinAffix::None)
-    {
-        eq_edges.push(EqEdge {
-            left: SlotProp {
-                slot: left_slot,
-                prop: left_prop,
-            },
-            right: SlotProp {
-                slot: right_slot,
-                prop: right_prop,
-            },
-        });
-    }
-    let (target_slot, test) = orient_cross_slot_join(
-        (left_slot, left_rank, left_prop, left_affix),
-        (right_slot, right_rank, right_prop, right_affix),
-        cmp,
-    );
-    attach_join(root, target_slot, &test)
+/// Disjoint-set union table for transitive equality classes over ranked `(slot, property)` pairs.
+struct EqClassDsu {
+    /// Map from `(slot, property)` to its dense DSU index.
+    node_ids: FxHashMap<(Count, MatchProperty), usize>,
+    /// DSU parent links indexed by dense member ID.
+    parent: Vec<Count>,
+    /// Members tagged with their eventual representative root index.
+    members: Vec<(usize, GroupMember)>,
 }
 
-/// Pushes cross-slot join conditions and their transitive equality consequences onto `root`.
-pub(super) fn push_join_tests(
-    root: &mut CompiledShape,
-    conditions: &mut Vec<CompiledCondition>,
-    col_slots: &BTreeSet<Count>,
-) {
-    let ranks = collect_ranks(root);
-
-    let mut eq_edges: Vec<EqEdge> = Vec::new();
-    let mut keep = Vec::with_capacity(conditions.len());
-    for cond in conditions.drain(..) {
-        if try_push_join_condition(root, &cond, &ranks, col_slots, &mut eq_edges) == Flag::Lowered {
-            keep.push(cond);
+impl EqClassDsu {
+    /// Creates an empty DSU table.
+    fn new() -> Self {
+        Self {
+            node_ids: FxHashMap::default(),
+            parent: Vec::new(),
+            members: Vec::new(),
         }
     }
-    *conditions = keep;
-    push_transitive_equalities(root, &eq_edges, &ranks);
-}
 
-/// Disjoint-set union find with path halving.
-fn find_root(parents: &mut [Count], mut node: Count) -> Count {
-    while let Some(&parent) = parents.get(node.0) {
-        if parent == node {
-            break;
+    /// Interns `node` at `rank` and returns its dense DSU index.
+    fn intern(&mut self, node: SlotProp, rank: Count) -> usize {
+        let key = (node.slot, node.prop);
+        if let Some(&idx) = self.node_ids.get(&key) {
+            return idx;
         }
-        if let Some(&grandparent) = parents.get(parent.0)
-            && let Some(slot) = parents.get_mut(node.0)
+        let idx = self.members.len();
+        self.parent.push(Count(idx));
+        self.members.push((
+            idx,
+            GroupMember {
+                rank,
+                slot: node.slot,
+                prop: node.prop,
+            },
+        ));
+        self.node_ids.extend([(key, idx)]);
+        idx
+    }
+
+    /// Finds the representative root of `node` with path halving.
+    fn find_root(&mut self, mut node: Count) -> Count {
+        while let Some(&parent) = self.parent.get(node.0) {
+            if parent == node {
+                break;
+            }
+            if let Some(&grandparent) = self.parent.get(parent.0)
+                && let Some(slot) = self.parent.get_mut(node.0)
+            {
+                *slot = grandparent;
+            }
+            node = match self.parent.get(node.0) {
+                Some(&next) => next,
+                None => parent,
+            };
+        }
+        node
+    }
+
+    /// Merges the equivalence classes containing `idx_a` and `idx_b`.
+    fn union(&mut self, idx_a: usize, idx_b: usize) {
+        let root_a = self.find_root(Count(idx_a));
+        let root_b = self.find_root(Count(idx_b));
+        if root_a != root_b
+            && let Some(slot) = self.parent.get_mut(root_b.0)
         {
-            *slot = grandparent;
+            *slot = root_a;
         }
-        node = parents.get(node.0).copied().unwrap_or(parent);
     }
-    node
-}
-
-/// Interns `node` into `node_ids`/`nodes` and returns its dense index.
-fn intern_slot_prop(
-    node: SlotProp,
-    node_ids: &mut FxHashMap<(Count, MatchProperty), usize>,
-    nodes: &mut Vec<SlotProp>,
-) -> usize {
-    let key = (node.slot, node.prop);
-    if let Some(&idx) = node_ids.get(&key) {
-        return idx;
-    }
-    let idx = nodes.len();
-    nodes.push(node);
-    node_ids.extend([(key, idx)]);
-    idx
 }
 
 /// Active equivalence class tracked while sweeping rank-sorted DSU members.
@@ -471,81 +338,205 @@ enum ActiveEqGroup {
     },
 }
 
-/// Derives transitive equality joins linking each equivalence class to its earliest-bound slot.
-fn push_transitive_equalities(
-    root: &mut CompiledShape,
-    eq_edges: &[EqEdge],
-    ranks: &FxHashMap<Count, EdgeRank>,
-) {
-    let mut node_ids: FxHashMap<(Count, MatchProperty), usize> = FxHashMap::default();
-    let mut nodes: Vec<SlotProp> = Vec::new();
-    let mut indexed_edges: Vec<(usize, usize)> = Vec::with_capacity(eq_edges.len());
-    for &edge in eq_edges {
-        let idx_a = intern_slot_prop(edge.left, &mut node_ids, &mut nodes);
-        let idx_b = intern_slot_prop(edge.right, &mut node_ids, &mut nodes);
-        indexed_edges.push((idx_a, idx_b));
-    }
-    let mut parent: Vec<Count> = (0..nodes.len()).map(Count).collect();
-    for (idx_a, idx_b) in indexed_edges {
-        let root_a = find_root(&mut parent, Count(idx_a));
-        let root_b = find_root(&mut parent, Count(idx_b));
-        if root_a != root_b
-            && let Some(slot) = parent.get_mut(root_b.0)
-        {
-            *slot = root_a;
+/// Stateful pushdown driver attaching cross-slot and transitive equality joins onto a root shape.
+struct JoinPusher<'a> {
+    /// Root shape mutated with pushed join tests.
+    root: &'a mut CompiledShape,
+    /// Pre-order evaluation ranks of uniquely bound unkeyed `Exists` slots.
+    ranks: FxHashMap<Count, EdgeRank>,
+    /// Collection-expanded capture slots.
+    col_slots: &'a BTreeSet<Count>,
+    /// Recorded plain equality edges for transitive closure.
+    eq_edges: Vec<EqEdge>,
+}
+
+impl<'a> JoinPusher<'a> {
+    /// Creates a join pusher for `root` and `col_slots`.
+    fn new(root: &'a mut CompiledShape, col_slots: &'a BTreeSet<Count>) -> Self {
+        let ranks = collect_ranks(root);
+        Self {
+            root,
+            ranks,
+            col_slots,
+            eq_edges: Vec::new(),
         }
     }
-    let mut group_counts = vec![0_usize; nodes.len()];
-    let mut members: Vec<(usize, GroupMember)> = Vec::with_capacity(nodes.len());
-    for (member_idx, &node) in nodes.iter().enumerate() {
-        let root_idx = find_root(&mut parent, Count(member_idx)).0;
-        if let EdgeRank::At(rank) = rank_of(ranks, node.slot) {
+
+    /// Attaches a deduplicated join test onto the uniquely bound shape capturing `slot`.
+    fn attach_join(&mut self, slot: Count, test: CompiledJoinTest) -> Flag {
+        let mut stack = vec![&mut *self.root];
+        while let Some(cur) = stack.pop() {
+            if classify::shape_binds_slot(cur, slot) == Flag::Raised {
+                if contains_join_test(&cur.join_tests, &test) == Flag::Lowered {
+                    classify::push_boxed(&mut cur.join_tests, test);
+                }
+                return Flag::Raised;
+            }
+            stack.extend(
+                cur.edges
+                    .iter_mut()
+                    .rev()
+                    .filter(|edge| {
+                        edge.seal == Seal::Exists && matches!(edge.key, EdgeKey::Unkeyed)
+                    })
+                    .map(|edge| &mut edge.target),
+            );
+        }
+        Flag::Lowered
+    }
+
+    /// Attempts to push a single joinable condition onto the later-bound slot shape.
+    fn try_push_condition(&mut self, cond: &CompiledCondition) -> Flag {
+        let cmp = cond.condition.comparison;
+        if !matches!(
+            cmp,
+            Comparison::Equal
+                | Comparison::Unequal
+                | Comparison::Less
+                | Comparison::AtMost
+                | Comparison::Greater
+                | Comparison::AtLeast
+        ) {
+            return Flag::Lowered;
+        }
+        let (
+            JoinSide::Side {
+                slot: left_slot,
+                prop: left_prop,
+                affix: left_affix,
+            },
+            JoinSide::Side {
+                slot: right_slot,
+                prop: right_prop,
+                affix: right_affix,
+            },
+        ) = (
+            unpack_join_side(&cond.condition.left),
+            unpack_join_side(&cond.condition.right),
+        )
+        else {
+            return Flag::Lowered;
+        };
+        if is_joinable_prop(left_prop, cmp) != Flag::Raised
+            || is_joinable_prop(right_prop, cmp) != Flag::Raised
+            || is_blocked_by_col_slot(self.col_slots, left_slot, left_prop) == Flag::Raised
+            || is_blocked_by_col_slot(self.col_slots, right_slot, right_prop) == Flag::Raised
+        {
+            return Flag::Lowered;
+        }
+        let (EdgeRank::At(left_rank), EdgeRank::At(right_rank)) = (
+            rank_of(&self.ranks, left_slot),
+            rank_of(&self.ranks, right_slot),
+        ) else {
+            return Flag::Lowered;
+        };
+        if left_slot == right_slot {
+            return self.attach_join(
+                left_slot,
+                CompiledJoinTest {
+                    other: JoinTarget::SelfCand,
+                    other_prop: right_prop,
+                    other_affix: right_affix,
+                    self_prop: left_prop,
+                    self_affix: left_affix,
+                    operator: cmp,
+                },
+            );
+        }
+        if cmp == Comparison::Equal
+            && matches!(left_affix, JoinAffix::None)
+            && matches!(right_affix, JoinAffix::None)
+        {
+            self.eq_edges.push(EqEdge {
+                left: SlotProp {
+                    slot: left_slot,
+                    prop: left_prop,
+                },
+                right: SlotProp {
+                    slot: right_slot,
+                    prop: right_prop,
+                },
+            });
+        }
+        let (target_slot, test) = orient_cross_slot_join(
+            (left_slot, left_rank, left_prop, left_affix),
+            (right_slot, right_rank, right_prop, right_affix),
+            cmp,
+        );
+        self.attach_join(target_slot, test)
+    }
+
+    /// Derives transitive equality joins linking each equivalence class to its earliest-bound slot.
+    fn push_transitive_equalities(&mut self) {
+        let mut dsu = EqClassDsu::new();
+        for &edge in &self.eq_edges {
+            if let (EdgeRank::At(left_rank), EdgeRank::At(right_rank)) = (
+                rank_of(&self.ranks, edge.left.slot),
+                rank_of(&self.ranks, edge.right.slot),
+            ) {
+                let idx_a = dsu.intern(edge.left, left_rank);
+                let idx_b = dsu.intern(edge.right, right_rank);
+                dsu.union(idx_a, idx_b);
+            }
+        }
+        let member_len = dsu.members.len();
+        let mut group_counts = vec![0_usize; member_len];
+        for member_idx in 0..member_len {
+            let root_idx = dsu.find_root(Count(member_idx)).0;
+            if let Some(entry) = dsu.members.get_mut(member_idx) {
+                entry.0 = root_idx;
+            }
             if let Some(count) = group_counts.get_mut(root_idx) {
                 *count += 1;
             }
-            members.push((
-                root_idx,
-                GroupMember {
-                    rank,
-                    slot: node.slot,
-                    prop: node.prop,
-                },
-            ));
         }
-    }
-    members.sort_unstable_by_key(|&(root_idx, member)| (root_idx, member.rank));
-    let mut active = ActiveEqGroup::None;
-    for (root_idx, member) in members {
-        match active {
-            ActiveEqGroup::Active {
-                root: active_root,
-                earliest,
-            } if active_root == root_idx => {
-                if group_counts.get(root_idx).copied().unwrap_or(0) >= 3
-                    && member.slot != earliest.slot
-                {
-                    match attach_join(
-                        root,
-                        member.slot,
-                        &CompiledJoinTest {
-                            other: JoinTarget::Slot(earliest.slot),
-                            other_prop: earliest.prop,
-                            other_affix: JoinAffix::None,
-                            self_prop: member.prop,
-                            self_affix: JoinAffix::None,
-                            operator: Comparison::Equal,
-                        },
-                    ) {
-                        Flag::Raised | Flag::Lowered => {}
+        dsu.members
+            .sort_unstable_by_key(|&(root_idx, member)| (root_idx, member.rank));
+        let mut active = ActiveEqGroup::None;
+        for (root_idx, member) in dsu.members {
+            match active {
+                ActiveEqGroup::Active {
+                    root: active_root,
+                    earliest,
+                } if active_root == root_idx => {
+                    if let Some(&count) = group_counts.get(root_idx)
+                        && count >= 3
+                        && member.slot != earliest.slot
+                    {
+                        match self.attach_join(
+                            member.slot,
+                            CompiledJoinTest {
+                                other: JoinTarget::Slot(earliest.slot),
+                                other_prop: earliest.prop,
+                                other_affix: JoinAffix::None,
+                                self_prop: member.prop,
+                                self_affix: JoinAffix::None,
+                                operator: Comparison::Equal,
+                            },
+                        ) {
+                            Flag::Raised | Flag::Lowered => {}
+                        }
                     }
                 }
-            }
-            ActiveEqGroup::None | ActiveEqGroup::Active { .. } => {
-                active = ActiveEqGroup::Active {
-                    root: root_idx,
-                    earliest: member,
-                };
+                ActiveEqGroup::None | ActiveEqGroup::Active { .. } => {
+                    active = ActiveEqGroup::Active {
+                        root: root_idx,
+                        earliest: member,
+                    };
+                }
             }
         }
     }
+}
+
+/// Pushes cross-slot join conditions and their transitive equality consequences onto `root`.
+pub(super) fn push_join_tests(
+    root: &mut CompiledShape,
+    mut conditions: Vec<CompiledCondition>,
+    col_slots: &BTreeSet<Count>,
+) -> Vec<CompiledCondition> {
+    let mut pusher = JoinPusher::new(root, col_slots);
+    conditions.retain(|cond| pusher.try_push_condition(cond) == Flag::Lowered);
+    pusher.push_transitive_equalities();
+    conditions
 }

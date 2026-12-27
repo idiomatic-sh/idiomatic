@@ -8,16 +8,46 @@ use super::super::super::types::{
 use super::super::trie_select;
 use crate::direct_match::concepts::vm_ir::schema::{TRIE_EMPTY, TrieId};
 use crate::direct_match::concepts::vm_ir::trie::{KindLut, TrieNode};
+use ryo_language::walk::concepts::syntax_tree::schema::KindMask;
 use ryo_language::{FieldCode, Flag, KindBits};
 use ryo_plan::pattern_plan::types::{EdgePath, Seal};
 use ryo_relations::description::types::FieldMultiplicity;
+
+/// Reports whether two `KindMask` bitsets share no raised bits in O(1) time.
+fn kind_masks_disjoint(lhs: KindMask, rhs: KindMask) -> Flag {
+    let lhs_words = lhs.as_ref();
+    let rhs_words = rhs.as_ref();
+    let overlap = (lhs_words[0] & rhs_words[0])
+        | (lhs_words[1] & rhs_words[1])
+        | (lhs_words[2] & rhs_words[2])
+        | (lhs_words[3] & rhs_words[3])
+        | (lhs_words[4] & rhs_words[4])
+        | (lhs_words[5] & rhs_words[5])
+        | (lhs_words[6] & rhs_words[6])
+        | (lhs_words[7] & rhs_words[7])
+        | (lhs_words[8] & rhs_words[8])
+        | (lhs_words[9] & rhs_words[9])
+        | (lhs_words[10] & rhs_words[10])
+        | (lhs_words[11] & rhs_words[11])
+        | (lhs_words[12] & rhs_words[12])
+        | (lhs_words[13] & rhs_words[13])
+        | (lhs_words[14] & rhs_words[14])
+        | (lhs_words[15] & rhs_words[15]);
+    if overlap == 0 {
+        Flag::Raised
+    } else {
+        Flag::Lowered
+    }
+}
 
 /// Buckets produced by partitioning entries along a selected field edge.
 struct FieldPartition<'a> {
     /// Direct narrow-kind field entries indexed by child kind code.
     by_kind: Vec<Vec<Entry<'a>>>,
-    /// Through-wrapped field entries with a narrow allowed kind set.
-    through_narrow: Vec<(Entry<'a>, Vec<KindBits>)>,
+    /// Bitset of kind codes that have at least one direct entry in `by_kind`.
+    occupied_kinds: KindMask,
+    /// Through-wrapped field entries with a narrow allowed kind set and precomputed mask.
+    through_narrow: Vec<(Entry<'a>, Vec<KindBits>, KindMask)>,
     /// Direct wide-kind field entries.
     any_kind_entries: Vec<Entry<'a>>,
     /// Through-wrapped field entries whose kind set is wide or overlaps direct buckets.
@@ -74,6 +104,7 @@ fn partition_field_entries<'a>(
 ) -> FieldPartition<'a> {
     let mut part = FieldPartition {
         by_kind: vec![Vec::new(); ctx.max_kind.0],
+        occupied_kinds: KindMask::EMPTY,
         through_narrow: Vec::new(),
         any_kind_entries: Vec::new(),
         through_present: Vec::new(),
@@ -104,6 +135,7 @@ fn partition_field_entries<'a>(
                 ..entry
             };
             if narrow == Flag::Raised {
+                part.occupied_kinds.extend(target.kinds.iter().copied());
                 super::push_entry_for_kinds(&mut part.by_kind, &target.kinds, next);
             } else {
                 part.any_kind_entries.push(next);
@@ -130,7 +162,8 @@ fn partition_field_entries<'a>(
                 ctx.node_kinds,
             ) {
                 trie_select::fields::ThroughFieldKinds::Narrow(kinds) => {
-                    part.through_narrow.push((entry, kinds));
+                    let kind_mask: KindMask = kinds.iter().copied().collect();
+                    part.through_narrow.push((entry, kinds, kind_mask));
                 }
                 trie_select::fields::ThroughFieldKinds::Any => part.through_present.push(entry),
                 trie_select::fields::ThroughFieldKinds::Absent => part.wildcard.push(entry),
@@ -142,97 +175,87 @@ fn partition_field_entries<'a>(
     part
 }
 
-/// Reports whether every bucket in `by_kind` indexed by `kinds` is empty.
-fn all_kind_buckets_empty(by_kind: &[Vec<Entry<'_>>], kinds: &[KindBits]) -> Flag {
-    if kinds.iter().all(|kind| {
-        by_kind
-            .get(usize::from(u16::from(*kind)))
-            .is_some_and(Vec::is_empty)
-    }) {
-        Flag::Raised
-    } else {
-        Flag::Lowered
+impl<'a> FieldPartition<'a> {
+    /// Compiles the direct and through-wrapped kind buckets into a unified `KindLut`.
+    fn compile_kind_lut(
+        &mut self,
+        state: &mut TrieBuildState,
+        child_ctx: BuildCtx<'_>,
+        fb_ctx: BuildCtx<'_>,
+    ) -> KindLut {
+        let mut through_by_kind: Vec<Vec<Entry<'a>>> = vec![Vec::new(); child_ctx.max_kind.0];
+        let through_narrow = std::mem::take(&mut self.through_narrow);
+        for (entry, kinds, kind_mask) in through_narrow {
+            if child_ctx.in_multi_field == Flag::Raised {
+                self.wildcard.push(entry);
+                continue;
+            }
+            if kind_masks_disjoint(self.occupied_kinds, kind_mask) == Flag::Raised {
+                super::push_entry_for_kinds(&mut through_by_kind, &kinds, entry);
+            } else {
+                self.through_present.push(entry);
+            }
+        }
+        let by_kind = std::mem::take(&mut self.by_kind);
+        let mut pairs: Vec<(u16, TrieId)> =
+            Vec::with_capacity(by_kind.len().min(usize::from(u16::MAX)));
+        for (kind_idx, sub) in by_kind.into_iter().enumerate() {
+            if sub.is_empty() {
+                continue;
+            }
+            if pairs.len() < usize::from(u16::MAX)
+                && let Ok(ku) = u16::try_from(kind_idx)
+            {
+                pairs.push((ku, state.build_node(&sub, child_ctx)));
+            } else {
+                self.any_kind_entries.extend(sub);
+            }
+        }
+        for (kind_idx, sub) in through_by_kind.into_iter().enumerate() {
+            if sub.is_empty() {
+                continue;
+            }
+            if pairs.len() < usize::from(u16::MAX)
+                && let Ok(ku) = u16::try_from(kind_idx)
+            {
+                let next = state.build_node(&sub, fb_ctx);
+                if next != TRIE_EMPTY {
+                    let wrapped =
+                        state.alloc(TrieNode::ResetToRoot { next }, trie_select::live_set(&sub));
+                    pairs.push((ku, wrapped));
+                }
+            } else {
+                self.through_present.extend(sub);
+            }
+        }
+        KindLut::from(pairs)
     }
-}
 
-/// Compiles the direct and through-wrapped kind buckets into a unified `KindLut`.
-fn compile_field_kind_lut<'a>(
-    state: &mut TrieBuildState,
-    part: &mut FieldPartition<'a>,
-    child_ctx: BuildCtx<'_>,
-    fb_ctx: BuildCtx<'_>,
-) -> KindLut {
-    let mut through_by_kind: Vec<Vec<Entry<'a>>> = vec![Vec::new(); child_ctx.max_kind.0];
-    let through_narrow = std::mem::take(&mut part.through_narrow);
-    for (entry, kinds) in through_narrow {
-        if child_ctx.in_multi_field == Flag::Raised {
-            part.wildcard.push(entry);
-            continue;
-        }
-        if all_kind_buckets_empty(&part.by_kind, &kinds) == Flag::Raised {
-            super::push_entry_for_kinds(&mut through_by_kind, &kinds, entry);
-        } else {
-            part.through_present.push(entry);
-        }
-    }
-    let mut pairs: Vec<(u16, TrieId)> = Vec::new();
-    let by_kind = std::mem::take(&mut part.by_kind);
-    for (kind_idx, sub) in by_kind.into_iter().enumerate() {
-        if sub.is_empty() {
-            continue;
-        }
-        if pairs.len() < usize::from(u16::MAX)
-            && let Ok(ku) = u16::try_from(kind_idx)
+    /// Compile the `any_kind` branch of `TrieNode::Field`, routing through-wrapped entries to
+    /// `wildcard` when inside a multi-valued field or competing with direct `any_kind` entries.
+    fn build_any_kind(
+        &mut self,
+        state: &mut TrieBuildState,
+        child_ctx: BuildCtx<'_>,
+        fb_ctx: BuildCtx<'_>,
+    ) -> TrieId {
+        if !self.through_present.is_empty()
+            && self.any_kind_entries.is_empty()
+            && child_ctx.in_multi_field == Flag::Lowered
         {
-            pairs.push((ku, state.build_node(&sub, child_ctx)));
-        } else {
-            part.any_kind_entries.extend(sub);
-        }
-    }
-    for (kind_idx, sub) in through_by_kind.into_iter().enumerate() {
-        if sub.is_empty() {
-            continue;
-        }
-        if pairs.len() < usize::from(u16::MAX)
-            && let Ok(ku) = u16::try_from(kind_idx)
-        {
-            let next = state.build_node(&sub, fb_ctx);
-            if next != TRIE_EMPTY {
-                let wrapped =
-                    state.alloc(TrieNode::ResetToRoot { next }, trie_select::live_set(&sub));
-                pairs.push((ku, wrapped));
+            let next = state.build_node(&self.through_present, fb_ctx);
+            if next == TRIE_EMPTY {
+                TRIE_EMPTY
+            } else {
+                state.alloc(
+                    TrieNode::ResetToRoot { next },
+                    trie_select::live_set(&self.through_present),
+                )
             }
         } else {
-            part.through_present.extend(sub);
+            self.wildcard.append(&mut self.through_present);
+            state.build_node(&self.any_kind_entries, child_ctx)
         }
-    }
-    KindLut::from(pairs)
-}
-
-/// Compile the `any_kind` branch of `TrieNode::Field`, routing through-wrapped entries to
-/// `wildcard` when inside a multi-valued field or competing with direct `any_kind` entries.
-fn build_field_any_kind(
-    state: &mut TrieBuildState,
-    part: &mut FieldPartition<'_>,
-    child_ctx: BuildCtx<'_>,
-    fb_ctx: BuildCtx<'_>,
-) -> TrieId {
-    if !part.through_present.is_empty()
-        && part.any_kind_entries.is_empty()
-        && child_ctx.in_multi_field == Flag::Lowered
-    {
-        let next = state.build_node(&part.through_present, fb_ctx);
-        if next == TRIE_EMPTY {
-            TRIE_EMPTY
-        } else {
-            state.alloc(
-                TrieNode::ResetToRoot { next },
-                trie_select::live_set(&part.through_present),
-            )
-        }
-    } else {
-        part.wildcard.append(&mut part.through_present);
-        state.build_node(&part.any_kind_entries, child_ctx)
     }
 }
 
@@ -302,8 +325,8 @@ pub(in super::super) fn build_field_split(
         ..ctx
     };
 
-    let by_kind_lut = compile_field_kind_lut(state, &mut part, child_ctx, fb_ctx);
-    let any_kind = build_field_any_kind(state, &mut part, child_ctx, fb_ctx);
+    let by_kind_lut = part.compile_kind_lut(state, child_ctx, fb_ctx);
+    let any_kind = part.build_any_kind(state, child_ctx, fb_ctx);
     let absent = state.build_node(&part.absent_entries, fb_ctx);
     let multi_only = state.build_node(&part.multi_entries, fb_ctx);
     let wild_id = state.build_node(&part.wildcard, fb_ctx);

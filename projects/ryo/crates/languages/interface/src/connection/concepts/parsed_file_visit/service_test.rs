@@ -110,13 +110,12 @@ impl<T: TokenWordsServicePort> TokenWordsServicePort for Observe<'_, T> {
 
     fn collect_words<'s, 'out>(
         &self,
-        symbols: &mut Symbols,
+        sink: token_words::types::TokenWordSink<'_, 'out>,
         source: ByteSlice<'_>,
         spellings: impl ExactSizeIterator<Item = TokenWordSpelling<'s>>,
-        words: &'out mut TokenWordBuffer,
     ) -> &'out [Symbol] {
         self.0.set(self.0.get() + 1);
-        self.1.collect_words(symbols, source, spellings, words)
+        self.1.collect_words(sink, source, spellings)
     }
 }
 

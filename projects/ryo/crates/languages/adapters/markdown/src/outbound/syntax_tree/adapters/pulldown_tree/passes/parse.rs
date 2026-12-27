@@ -62,7 +62,30 @@ pub(in super::super) fn parse_document(
     let mut iter = Parser::new_ext(source.0, options).into_offset_iter();
 
     for (event, range) in iter.by_ref() {
-        builder.handle_event(event, SourcePos(range.start), SourcePos(range.end));
+        let start = SourcePos(range.start);
+        let end = SourcePos(range.end);
+        match event {
+            Event::Start(tag) => builder.handle_start(tag, start, end),
+            Event::End(tag_end) => builder.handle_end(tag_end),
+            Event::Text(text) => builder.handle_text(text.as_ref(), start, end),
+            Event::Code(code) => builder.handle_inline_code(code.as_ref(), start, end),
+            Event::Html(html) => {
+                if builder.verbatim != VerbatimMode::HtmlBlock {
+                    builder.handle_inline_html(html.as_ref(), start, end);
+                }
+            }
+            Event::InlineHtml(html) => builder.handle_inline_html(html.as_ref(), start, end),
+            Event::SoftBreak => builder.handle_leaf(Node::SoftBreak, start, end, " "),
+            Event::HardBreak => builder.handle_leaf(Node::HardBreak, start, end, "\n"),
+            Event::Rule => builder.handle_rule(start, end),
+            Event::FootnoteReference(label) => {
+                builder.handle_footnote_ref(label.as_ref(), start, end);
+            }
+            Event::TaskListMarker(_) => builder.handle_leaf(Node::TaskMarker, start, end, ""),
+            Event::InlineMath(text) | Event::DisplayMath(text) => {
+                builder.handle_text(text.as_ref(), start, end);
+            }
+        }
     }
 
     for (label, def) in iter.reference_definitions().iter() {
@@ -196,28 +219,6 @@ impl ArenaBuilder<'_> {
         for frame in self.storage.open_stack.iter_mut().rev() {
             if matches!(frame.kind, Node::Heading | Node::Link | Node::Image) {
                 frame.plain_text.push_str(piece);
-            }
-        }
-    }
-
-    /// Dispatch one `pulldown-cmark` event with its UTF-8 source byte range.
-    fn handle_event(&mut self, event: Event<'_>, start: SourcePos, end: SourcePos) {
-        match event {
-            Event::Start(tag) => self.handle_start(tag, start, end),
-            Event::End(tag_end) => self.handle_end(tag_end),
-            Event::Text(text) => self.handle_text(text.as_ref(), start, end),
-            Event::Code(code) => self.handle_inline_code(code.as_ref(), start, end),
-            Event::Html(html) => self.handle_block_html(html.as_ref(), start, end),
-            Event::InlineHtml(html) => self.handle_inline_html(html.as_ref(), start, end),
-            Event::SoftBreak => self.handle_leaf(Node::SoftBreak, start, end, " "),
-            Event::HardBreak => self.handle_leaf(Node::HardBreak, start, end, "\n"),
-            Event::Rule => self.handle_rule(start, end),
-            Event::FootnoteReference(label) => {
-                self.handle_footnote_ref(label.as_ref(), start, end);
-            }
-            Event::TaskListMarker(_) => self.handle_leaf(Node::TaskMarker, start, end, ""),
-            Event::InlineMath(text) | Event::DisplayMath(text) => {
-                self.handle_text(text.as_ref(), start, end);
             }
         }
     }
@@ -397,9 +398,20 @@ impl ArenaBuilder<'_> {
         let trim_end = SourcePos(schemas::trim_trailing_newlines(self.source, start.0, end.0));
         let span = schemas::file_span(self.bom, start, trim_end);
         let mut rec = empty_record(Node::HtmlBlock, FieldCode::NO_FIELD, span);
-        let raw = self.source.0.get(start.0..trim_end.0).unwrap_or_default();
-        if let HtmlTagMatch::Element(tag_name) = schemas::opening_html_tag_name(raw) {
-            rec.static_name = self.intern_ascii_lowercase(tag_name);
+        if let Some(raw) = self.source.0.get(start.0..trim_end.0)
+            && let HtmlTagMatch::Element(tag_name) = schemas::opening_html_tag_name(raw)
+        {
+            let start_usize = self.storage.text_buf.0.len();
+            let buf_start = schemas::checked_u32(start_usize);
+            self.storage.text_buf.0.push_str(tag_name);
+            if let Some(appended) = self.storage.text_buf.0.get_mut(start_usize..) {
+                appended.make_ascii_lowercase();
+            }
+            let buf_end = schemas::checked_u32(self.storage.text_buf.0.len());
+            rec.static_name = TextRange::Present {
+                start: TextBytePos(buf_start),
+                end: TextBytePos(buf_end),
+            };
         }
         let node = self.push_child(parent, rec);
         self.storage
@@ -414,7 +426,10 @@ impl ArenaBuilder<'_> {
         let trim_end = SourcePos(schemas::trim_trailing_newlines(self.source, start.0, end.0));
         let span = schemas::file_span(self.bom, start, trim_end);
         let mut rec = empty_record(Node::FrontMatter, FieldCode::NO_FIELD, span);
-        let raw = self.source.0.get(start.0..trim_end.0).unwrap_or_default();
+        let mut raw = "";
+        if let Some(slice) = self.source.0.get(start.0..trim_end.0) {
+            raw = slice;
+        }
         rec.static_name = self.intern(raw);
         let node = self.push_child(parent, rec);
         self.storage
@@ -436,7 +451,10 @@ impl ArenaBuilder<'_> {
         let trim_end = SourcePos(schemas::trim_trailing_newlines(self.source, start.0, end.0));
         let span = schemas::file_span(self.bom, start, trim_end);
         let mut rec = empty_record(kind, FieldCode::from(field), span);
-        let raw_line = self.source.0.get(start.0..trim_end.0).unwrap_or_default();
+        let mut raw_line = "";
+        if let Some(slice) = self.source.0.get(start.0..trim_end.0) {
+            raw_line = slice;
+        }
         rec.numeric_value = NumericFact::Value(schemas::count_table_row_cells(raw_line));
         let node = self.push_child(parent, rec);
         self.push_frame(node, kind);
@@ -559,14 +577,6 @@ impl ArenaBuilder<'_> {
         self.append_leaf(parent, rec);
     }
 
-    /// Handle `Event::Html` inside an `HtmlBlock`.
-    fn handle_block_html(&mut self, html: &str, start: SourcePos, end: SourcePos) {
-        if self.verbatim == VerbatimMode::HtmlBlock {
-            return;
-        }
-        self.handle_inline_html(html, start, end);
-    }
-
     /// Handle `Event::InlineHtml`.
     fn handle_inline_html(&mut self, html: &str, start: SourcePos, end: SourcePos) {
         let parent = self.current_parent();
@@ -582,12 +592,10 @@ impl ArenaBuilder<'_> {
     fn handle_rule(&mut self, start: SourcePos, end: SourcePos) {
         let trim_end = SourcePos(schemas::trim_trailing_newlines(self.source, start.0, end.0));
         let span = schemas::file_span(self.bom, start, trim_end);
-        let raw = self
-            .source
-            .0
-            .get(start.0..trim_end.0)
-            .unwrap_or_default()
-            .trim();
+        let mut raw = "";
+        if let Some(slice) = self.source.0.get(start.0..trim_end.0) {
+            raw = slice.trim();
+        }
         let mut rec = empty_record(Node::ThematicBreak, FieldCode::NO_FIELD, span);
         rec.static_name = self.intern(raw);
         self.append_leaf(self.current_parent(), rec);

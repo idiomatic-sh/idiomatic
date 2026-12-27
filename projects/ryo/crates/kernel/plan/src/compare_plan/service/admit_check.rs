@@ -41,8 +41,14 @@ fn check_tests_capabilities(
     capabilities: ProviderCapabilities,
 ) -> Result<(), ComparePlanError> {
     for test in tests {
-        if let StructuralTest::Fact { property, .. } = test {
-            check_property_support(*property, element, capabilities)?;
+        if let StructuralTest::Fact { property, .. } = test
+            && (capabilities.supported_properties.support(*property)
+                == PropertySupport::Unsupported
+                || (element == MatchElement::Token
+                    && capabilities.token_properties.support(*property)
+                        == PropertySupport::Unsupported))
+        {
+            return Err(ComparePlanError::UnsupportedProperty(*property));
         }
     }
     Ok(())
@@ -55,8 +61,11 @@ fn check_through_capabilities(
 ) -> Result<(), ComparePlanError> {
     if let EdgePath::ThroughAny(branches) = through {
         for test in branches.iter().flat_map(|branch| &branch.tests) {
-            if let StructuralTest::Fact { property, .. } = test {
-                check_property_support(*property, MatchElement::Node, capabilities)?;
+            if let StructuralTest::Fact { property, .. } = test
+                && capabilities.supported_properties.support(*property)
+                    == PropertySupport::Unsupported
+            {
+                return Err(ComparePlanError::UnsupportedProperty(*property));
             }
         }
     }
@@ -75,8 +84,8 @@ enum ShapeCapWork<'a> {
 fn check_shape_capabilities(
     shape: &StructuralMatch,
     capabilities: ProviderCapabilities,
-    slot_elements: &mut BTreeMap<usize, MatchElement>,
-) -> Result<(), ComparePlanError> {
+) -> Result<BTreeMap<usize, MatchElement>, ComparePlanError> {
+    let mut slot_elements = BTreeMap::new();
     let mut stack = vec![ShapeCapWork::Shape(shape)];
     while let Some(item) = stack.pop() {
         match item {
@@ -103,7 +112,7 @@ fn check_shape_capabilities(
             }
         }
     }
-    Ok(())
+    Ok(slot_elements)
 }
 
 /// Worklist item for iterative `MatchValue`/`Series` capability checking.
@@ -125,10 +134,10 @@ pub(in crate::compare_plan) fn check_value_capabilities(
         match item {
             CapWork::Value(cur) => match cur {
                 MatchValue::Read(slot, MatchProperty::Fact(prop)) => {
-                    let elem = slot_elements
-                        .get(&usize::from(*slot))
-                        .copied()
-                        .unwrap_or(MatchElement::Node);
+                    let elem = match slot_elements.get(&usize::from(*slot)) {
+                        Some(&found) => found,
+                        None => MatchElement::Node,
+                    };
                     check_property_support(*prop, elem, capabilities)?;
                 }
                 MatchValue::Tuple(items) => {
@@ -169,10 +178,10 @@ pub(in crate::compare_plan) fn check_value_capabilities(
             CapWork::Series(series) => match series {
                 Series::Start(_) => {}
                 Series::Column(slot, prop) => {
-                    let elem = slot_elements
-                        .get(&usize::from(*slot))
-                        .copied()
-                        .unwrap_or(MatchElement::Node);
+                    let elem = match slot_elements.get(&usize::from(*slot)) {
+                        Some(&found) => found,
+                        None => MatchElement::Node,
+                    };
                     check_property_support(*prop, elem, capabilities)?;
                 }
                 Series::Difference(lhs, rhs) | Series::PriorMax(lhs, rhs) => {
@@ -343,8 +352,7 @@ pub(in crate::compare_plan) fn validate_match_clause_admissibility(
     clause: &MatchClause,
     capabilities: ProviderCapabilities,
 ) -> Result<BTreeMap<usize, MatchElement>, ComparePlanError> {
-    let mut slot_elements = BTreeMap::new();
-    check_shape_capabilities(&clause.root, capabilities, &mut slot_elements)?;
+    let slot_elements = check_shape_capabilities(&clause.root, capabilities)?;
     for cond in clause.conditions.iter().chain(
         clause
             .or_groups

@@ -8,9 +8,7 @@ use crate::pattern::schema::{
     COMPOUND_PREDICATES, ConsumedMark, ConsumedOperator, InlineFactPolicy, Polarity,
     PolicyDecision, PropertyClass, Punctuation, TrimmedSpace,
 };
-use crate::pattern::types::{
-    InlineFactValue, NodeProperty, WrittenComparison, WrittenOrBranches, WrittenValue,
-};
+use crate::pattern::types::{InlineFactValue, NodeProperty, WrittenComparison, WrittenValue};
 use crate::query_tokens::interface::QueryTokensServicePort;
 use crate::query_tokens::schema::QueryCursor;
 use crate::query_tokens::types::{ByteOffset, GrammarFault, WordText};
@@ -137,6 +135,14 @@ where
     }
 }
 
+/// Matched affix keyword and polarity before parsing its RHS.
+enum MatchedAffix {
+    /// No affix keyword present.
+    None,
+    /// Matched keyword, direction, and polarity.
+    Hit(Terminal, AffixKind, Polarity),
+}
+
 /// Parsed `[not] starts_with` or `[not] ends_with` property predicate.
 struct ParsedAffixProperty(AffixMatch);
 
@@ -149,6 +155,7 @@ where
     fn try_from(
         (cursor, tokens, name): (&mut QueryCursor<'_>, &T, &str),
     ) -> Result<Self, Self::Error> {
+        let mut matched = MatchedAffix::None;
         for (kw, kind) in [
             (words::STARTS_WITH, AffixKind::Prefix),
             (words::ENDS_WITH, AffixKind::Suffix),
@@ -162,24 +169,22 @@ where
                 };
             if ConsumedKeyword::try_from((&mut affix_probe, tokens, kw)).is_ok() {
                 *cursor = affix_probe;
-                if let Ok(ConsumedParam(param)) = ConsumedParam::try_from((&mut *cursor, tokens)) {
-                    return Ok(Self(AffixMatch::Param {
-                        operator: BuiltOperator::from((kw, polarity)).0,
-                        param,
-                    }));
-                }
-                let ConsumedName(value) = ConsumedName::try_from((&mut *cursor, tokens))?;
-                return BuiltAffixProperty::try_from((
-                    name,
-                    kind,
-                    polarity,
-                    value,
-                    cursor.position,
-                ))
-                .map(|built| Self(AffixMatch::Parsed(built.0)));
+                matched = MatchedAffix::Hit(kw, kind, polarity);
+                break;
             }
         }
-        Ok(Self(AffixMatch::None))
+        let MatchedAffix::Hit(kw, kind, polarity) = matched else {
+            return Ok(Self(AffixMatch::None));
+        };
+        if let Ok(ConsumedParam(param)) = ConsumedParam::try_from((&mut *cursor, tokens)) {
+            return Ok(Self(AffixMatch::Param {
+                operator: BuiltOperator::from((kw, polarity)).0,
+                param,
+            }));
+        }
+        let ConsumedName(value) = ConsumedName::try_from((&mut *cursor, tokens))?;
+        BuiltAffixProperty::try_from((name, kind, polarity, value, cursor.position))
+            .map(|built| Self(AffixMatch::Parsed(built.0)))
     }
 }
 
@@ -321,92 +326,253 @@ where
     }
 }
 
-/// Parsed atomic scalar expression (parentheses, tuples, literals, properties, or calls).
-struct ParsedAtom(WrittenValue);
+/// Argument grammar for one function call expression on the iterative value stack.
+#[derive(Clone, Copy)]
+enum CallArgGrammar {
+    /// General nested `WrittenValue` arguments.
+    General,
+    /// Bare capture names lowered to `(binding, "text")` (`between`, `leading_gap`, `trailing_gap`).
+    BareText,
+    /// Bare capture names lowered to `(binding, "span")` (`span`).
+    BareSpan,
+    /// First argument is bare `(binding, "text")`, subsequent arguments are kind literals (`ancestor_count`, `child_count`).
+    KindMetric,
+}
 
-impl<T> TryFrom<(&mut QueryCursor<'_>, &T)> for ParsedAtom
+/// Pending enclosing construct on the iterative scalar expression parser stack.
+enum ValueFrame {
+    /// Inside `(` before deciding between a grouped value `(e)` and a tuple `(e1, e2, ...)`.
+    Paren,
+    /// Accumulating tuple elements in the shared `arg_pool` starting at `start`.
+    Tuple(usize),
+    /// Accumulating arguments of a function call `name(args...)` in `arg_pool` starting at `start`.
+    Call {
+        /// Function name.
+        name: WordText,
+        /// Start index in `arg_pool` for this call's arguments.
+        start: usize,
+        /// Special bare-binding argument grammar for this call.
+        grammar: CallArgGrammar,
+    },
+    /// Left-hand side of a `+` expression waiting for the next atom.
+    Add(WrittenValue),
+    /// Left-hand side of a `-` expression waiting for the next atom.
+    Subtract(WrittenValue),
+}
+
+/// Next step in the iterative scalar expression parser.
+enum ValueStep {
+    /// Parse the next atom or enter a grouped/tuple/call frame.
+    Enter,
+    /// Parse the next argument of the active `ValueFrame::Call` at stack top.
+    EnterCallArg,
+    /// Fold an atom into pending `+`/`-` operators or deliver a completed subexpression.
+    AfterAtom(WrittenValue),
+    /// Complete parsed scalar expression.
+    Done(WrittenValue),
+}
+
+/// Explicit-stack scalar expression parser (zero call-stack recursion).
+struct ValueParser<'a, 'i, T> {
+    /// Active byte cursor over the query text.
+    cursor: &'a mut QueryCursor<'i>,
+    /// Shared lexical token reader.
+    tokens: &'a T,
+    /// Pending parent frames.
+    stack: Vec<ValueFrame>,
+    /// Flat argument/tuple element pool indexed by frame start offsets.
+    arg_pool: Vec<WrittenValue>,
+}
+
+impl<T> ValueParser<'_, '_, T>
 where
-    T: for<'i> QueryTokensServicePort<'i, QueryCursor<'i>, GrammarFault>,
+    T: for<'s> QueryTokensServicePort<'s, QueryCursor<'s>, GrammarFault>,
 {
-    type Error = ByteOffset;
+    /// Parse one call argument using the active call frame's argument grammar.
+    fn enter_call_arg(&mut self) -> Result<ValueStep, ByteOffset> {
+        let Some(ValueFrame::Call { start, grammar, .. }) = self.stack.last() else {
+            return Err(self.cursor.position);
+        };
+        let arg_index = self.arg_pool.len().saturating_sub(*start);
+        match grammar {
+            CallArgGrammar::BareText => Ok(ValueStep::AfterAtom(WrittenValue::Property(
+                ConsumedName::try_from((&mut *self.cursor, self.tokens))?.0,
+                WordText::from(words::TEXT.0),
+            ))),
+            CallArgGrammar::BareSpan => Ok(ValueStep::AfterAtom(WrittenValue::Property(
+                ConsumedName::try_from((&mut *self.cursor, self.tokens))?.0,
+                WordText::from(words::SPAN.0),
+            ))),
+            CallArgGrammar::KindMetric if arg_index == 0 => {
+                Ok(ValueStep::AfterAtom(WrittenValue::Property(
+                    ConsumedName::try_from((&mut *self.cursor, self.tokens))?.0,
+                    WordText::from(words::TEXT.0),
+                )))
+            }
+            CallArgGrammar::KindMetric => Ok(ValueStep::AfterAtom(WrittenValue::Bytes(
+                ConsumedName::try_from((&mut *self.cursor, self.tokens))?.0,
+            ))),
+            CallArgGrammar::General => Ok(ValueStep::Enter),
+        }
+    }
 
-    fn try_from((cursor, tokens): (&mut QueryCursor<'_>, &T)) -> Result<Self, Self::Error> {
-        if ConsumedMark::try_from((&mut *cursor, Punctuation('('))).is_ok() {
-            let ParsedValue(first) = ParsedValue::try_from((&mut *cursor, tokens))?;
-            if ConsumedMark::try_from((&mut *cursor, Punctuation(','))).is_ok() {
-                let mut items = vec![first, ParsedValue::try_from((&mut *cursor, tokens))?.0];
-                while ConsumedMark::try_from((&mut *cursor, Punctuation(','))).is_ok() {
-                    if ConsumedMark::try_from((&mut *cursor, Punctuation(')'))).is_ok() {
-                        return Ok(Self(WrittenValue::Tuple(items)));
-                    }
-                    items.push(ParsedValue::try_from((&mut *cursor, tokens))?.0);
-                }
-                let ConsumedMark = ConsumedMark::try_from((cursor, Punctuation(')')))?;
-                return Ok(Self(WrittenValue::Tuple(items)));
-            }
-            let ConsumedMark = ConsumedMark::try_from((cursor, Punctuation(')')))?;
-            return Ok(Self(first));
+    /// Parse one atomic scalar expression or push a grouped/call frame.
+    fn enter(&mut self) -> Result<ValueStep, ByteOffset> {
+        if ConsumedMark::try_from((&mut *self.cursor, Punctuation('('))).is_ok() {
+            self.stack.push(ValueFrame::Paren);
+            return Ok(ValueStep::Enter);
         }
-        let rest = <&str>::from(TrimmedSpace::from(&mut *cursor).0);
-        if let Ok(ConsumedParam(param)) = ConsumedParam::try_from((&mut *cursor, tokens)) {
-            return Ok(Self(WrittenValue::Param(param)));
+        if let Ok(ConsumedParam(param)) = ConsumedParam::try_from((&mut *self.cursor, self.tokens))
+        {
+            return Ok(ValueStep::AfterAtom(WrittenValue::Param(param)));
         }
+        let rest = <&str>::from(TrimmedSpace::from(&mut *self.cursor).0);
         if rest.starts_with('"') {
-            return ConsumedName::try_from((cursor, tokens))
-                .map(|token| Self(WrittenValue::Bytes(token.0)));
-        }
-        let starts_num = rest.as_bytes().first().is_some_and(u8::is_ascii_digit)
-            || (rest.starts_with('-') && rest.as_bytes().get(1).is_some_and(u8::is_ascii_digit));
-        if starts_num {
-            return ConsumedNumber::try_from((cursor, tokens))
-                .map(|token| Self(WrittenValue::Number(token.0)));
-        }
-        let ConsumedName(name) = ConsumedName::try_from((&mut *cursor, tokens))?;
-        if ConsumedMark::try_from((&mut *cursor, Punctuation('('))).is_ok() {
-            let mut args = Vec::new();
-            let mut arg_index = 0_usize;
-            let bare_binding_call = name.as_ref() == words::BETWEEN.0
-                || name.as_ref() == words::LEADING_GAP.0
-                || name.as_ref() == words::TRAILING_GAP.0
-                || name.as_ref() == words::SPAN.0;
-            let kind_metric_call =
-                name.as_ref() == words::ANCESTOR_COUNT.0 || name.as_ref() == words::CHILD_COUNT.0;
-            let prop_name = if name.as_ref() == words::SPAN.0 {
-                words::SPAN.0
-            } else {
-                words::TEXT.0
-            };
-            loop {
-                let arg = if bare_binding_call || (kind_metric_call && arg_index == 0) {
-                    WrittenValue::Property(
-                        ConsumedName::try_from((&mut *cursor, tokens))?.0,
-                        WordText::from(prop_name),
-                    )
-                } else if kind_metric_call {
-                    WrittenValue::Bytes(ConsumedName::try_from((&mut *cursor, tokens))?.0)
-                } else {
-                    ParsedValue::try_from((&mut *cursor, tokens))?.0
-                };
-                args.push(arg);
-                arg_index += 1;
-                if ConsumedMark::try_from((&mut *cursor, Punctuation(','))).is_err() {
-                    break;
-                }
-            }
-            let ConsumedMark = ConsumedMark::try_from((cursor, Punctuation(')')))?;
-            return Ok(Self(WrittenValue::Call(name, args)));
-        }
-        if ConsumedMark::try_from((&mut *cursor, Punctuation('.'))).is_ok() {
-            return Ok(Self(WrittenValue::Property(
-                name,
-                ConsumedName::try_from((cursor, tokens))?.0,
+            return Ok(ValueStep::AfterAtom(WrittenValue::Bytes(
+                ConsumedName::try_from((&mut *self.cursor, self.tokens))?.0,
             )));
         }
-        Err(cursor.position)
+        if rest.as_bytes().first().is_some_and(u8::is_ascii_digit)
+            || (rest.starts_with('-') && rest.as_bytes().get(1).is_some_and(u8::is_ascii_digit))
+        {
+            return Ok(ValueStep::AfterAtom(WrittenValue::Number(
+                ConsumedNumber::try_from((&mut *self.cursor, self.tokens))?.0,
+            )));
+        }
+        let ConsumedName(name) = ConsumedName::try_from((&mut *self.cursor, self.tokens))?;
+        if ConsumedMark::try_from((&mut *self.cursor, Punctuation('('))).is_ok() {
+            let grammar = if name.as_ref() == words::SPAN.0 {
+                CallArgGrammar::BareSpan
+            } else if name.as_ref() == words::BETWEEN.0
+                || name.as_ref() == words::LEADING_GAP.0
+                || name.as_ref() == words::TRAILING_GAP.0
+            {
+                CallArgGrammar::BareText
+            } else if name.as_ref() == words::ANCESTOR_COUNT.0
+                || name.as_ref() == words::CHILD_COUNT.0
+            {
+                CallArgGrammar::KindMetric
+            } else {
+                CallArgGrammar::General
+            };
+            self.stack.push(ValueFrame::Call {
+                name,
+                start: self.arg_pool.len(),
+                grammar,
+            });
+            return Ok(ValueStep::EnterCallArg);
+        }
+        if ConsumedMark::try_from((&mut *self.cursor, Punctuation('.'))).is_ok() {
+            return Ok(ValueStep::AfterAtom(WrittenValue::Property(
+                name,
+                ConsumedName::try_from((&mut *self.cursor, self.tokens))?.0,
+            )));
+        }
+        Err(self.cursor.position)
+    }
+
+    /// Fold a completed atom into pending `+`/`-` or close an enclosing paren/tuple/call frame.
+    fn after_atom(&mut self, mut val: WrittenValue) -> Result<ValueStep, ByteOffset> {
+        if let Some(top) = self.stack.pop() {
+            match top {
+                ValueFrame::Add(lhs) => {
+                    val = WrittenValue::Add(Box::new(lhs), Box::new(val));
+                }
+                ValueFrame::Subtract(lhs) => {
+                    val = WrittenValue::Subtract(Box::new(lhs), Box::new(val));
+                }
+                other @ (ValueFrame::Paren | ValueFrame::Tuple(_) | ValueFrame::Call { .. }) => {
+                    self.stack.push(other);
+                }
+            }
+        }
+        let allow_arith = !matches!(
+            self.stack.last(),
+            Some(ValueFrame::Call {
+                grammar: CallArgGrammar::BareText
+                    | CallArgGrammar::BareSpan
+                    | CallArgGrammar::KindMetric,
+                ..
+            })
+        );
+        if allow_arith && ConsumedMark::try_from((&mut *self.cursor, Punctuation('+'))).is_ok() {
+            self.stack.push(ValueFrame::Add(val));
+            return Ok(ValueStep::Enter);
+        }
+        if allow_arith && ConsumedMark::try_from((&mut *self.cursor, Punctuation('-'))).is_ok() {
+            self.stack.push(ValueFrame::Subtract(val));
+            return Ok(ValueStep::Enter);
+        }
+        let Some(frame) = self.stack.pop() else {
+            return Ok(ValueStep::Done(val));
+        };
+        match frame {
+            ValueFrame::Paren => {
+                if ConsumedMark::try_from((&mut *self.cursor, Punctuation(','))).is_ok() {
+                    let start = self.arg_pool.len();
+                    self.arg_pool.push(val);
+                    self.stack.push(ValueFrame::Tuple(start));
+                    Ok(ValueStep::Enter)
+                } else {
+                    let ConsumedMark =
+                        ConsumedMark::try_from((&mut *self.cursor, Punctuation(')')))?;
+                    Ok(ValueStep::AfterAtom(val))
+                }
+            }
+            ValueFrame::Tuple(start) => {
+                self.arg_pool.push(val);
+                if ConsumedMark::try_from((&mut *self.cursor, Punctuation(','))).is_ok() {
+                    if ConsumedMark::try_from((&mut *self.cursor, Punctuation(')'))).is_ok() {
+                        Ok(ValueStep::AfterAtom(WrittenValue::Tuple(
+                            self.arg_pool.split_off(start),
+                        )))
+                    } else {
+                        self.stack.push(ValueFrame::Tuple(start));
+                        Ok(ValueStep::Enter)
+                    }
+                } else {
+                    let ConsumedMark =
+                        ConsumedMark::try_from((&mut *self.cursor, Punctuation(')')))?;
+                    Ok(ValueStep::AfterAtom(WrittenValue::Tuple(
+                        self.arg_pool.split_off(start),
+                    )))
+                }
+            }
+            ValueFrame::Call {
+                name,
+                start,
+                grammar,
+            } => {
+                self.arg_pool.push(val);
+                if ConsumedMark::try_from((&mut *self.cursor, Punctuation(','))).is_ok() {
+                    self.stack.push(ValueFrame::Call {
+                        name,
+                        start,
+                        grammar,
+                    });
+                    Ok(ValueStep::EnterCallArg)
+                } else {
+                    let ConsumedMark =
+                        ConsumedMark::try_from((&mut *self.cursor, Punctuation(')')))?;
+                    Ok(ValueStep::AfterAtom(WrittenValue::Call(
+                        name,
+                        self.arg_pool.split_off(start),
+                    )))
+                }
+            }
+            ValueFrame::Add(lhs) => Ok(ValueStep::AfterAtom(WrittenValue::Add(
+                Box::new(lhs),
+                Box::new(val),
+            ))),
+            ValueFrame::Subtract(lhs) => Ok(ValueStep::AfterAtom(WrittenValue::Subtract(
+                Box::new(lhs),
+                Box::new(val),
+            ))),
+        }
     }
 }
 
-/// Parsed additive scalar expression.
+/// Parsed additive scalar expression using an explicit heap stack (zero recursion).
 pub(in crate::pattern) struct ParsedValue(pub(in crate::pattern) WrittenValue);
 
 impl<T> TryFrom<(&mut QueryCursor<'_>, &T)> for ParsedValue
@@ -416,23 +582,30 @@ where
     type Error = ByteOffset;
 
     fn try_from((cursor, tokens): (&mut QueryCursor<'_>, &T)) -> Result<Self, Self::Error> {
-        let mut value = ParsedAtom::try_from((&mut *cursor, tokens))?.0;
+        let mut parser = ValueParser {
+            cursor,
+            tokens,
+            stack: Vec::with_capacity(8),
+            arg_pool: Vec::with_capacity(8),
+        };
+        let mut step = ValueStep::Enter;
         loop {
-            if ConsumedMark::try_from((&mut *cursor, Punctuation('+'))).is_ok() {
-                value = WrittenValue::Add(
-                    Box::new(value),
-                    Box::new(ParsedAtom::try_from((&mut *cursor, tokens))?.0),
-                );
-            } else if ConsumedMark::try_from((&mut *cursor, Punctuation('-'))).is_ok() {
-                value = WrittenValue::Subtract(
-                    Box::new(value),
-                    Box::new(ParsedAtom::try_from((&mut *cursor, tokens))?.0),
-                );
-            } else {
-                return Ok(Self(value));
-            }
+            step = match step {
+                ValueStep::EnterCallArg => parser.enter_call_arg()?,
+                ValueStep::Enter => parser.enter()?,
+                ValueStep::AfterAtom(val) => parser.after_atom(val)?,
+                ValueStep::Done(val) => return Ok(Self(val)),
+            };
         }
     }
+}
+
+/// Matched compound predicate keyword and polarity before parsing its RHS.
+enum MatchedCompound {
+    /// No compound predicate keyword matched.
+    None,
+    /// Matched keyword and polarity.
+    Hit(Terminal, Polarity),
 }
 
 /// Parsed `where` comparison over sibling captures.
@@ -470,6 +643,7 @@ where
                 right,
             }));
         }
+        let mut compound = MatchedCompound::None;
         for &kw in COMPOUND_PREDICATES {
             let mut kw_probe = *cursor;
             let polarity = if ConsumedKeyword::try_from((&mut kw_probe, tokens, words::NOT)).is_ok()
@@ -480,20 +654,24 @@ where
             };
             if ConsumedKeyword::try_from((&mut kw_probe, tokens, kw)).is_ok() {
                 *cursor = kw_probe;
-                let right = if kw.0 == words::GLOB.0
-                    && <&str>::from(TrimmedSpace::from(&mut *cursor).0).starts_with(['[', '@'])
-                {
-                    let ParsedWordSet(set) = ParsedWordSet::try_from((&mut *cursor, tokens))?;
-                    WrittenValue::ByteSet(set)
-                } else {
-                    ParsedValue::try_from((&mut *cursor, tokens))?.0
-                };
-                return Ok(Self(WrittenComparison {
-                    left,
-                    operator: BuiltOperator::from((kw, polarity)).0,
-                    right,
-                }));
+                compound = MatchedCompound::Hit(kw, polarity);
+                break;
             }
+        }
+        if let MatchedCompound::Hit(kw, polarity) = compound {
+            let right = if kw.0 == words::GLOB.0
+                && <&str>::from(TrimmedSpace::from(&mut *cursor).0).starts_with(['[', '@'])
+            {
+                let ParsedWordSet(set) = ParsedWordSet::try_from((&mut *cursor, tokens))?;
+                WrittenValue::ByteSet(set)
+            } else {
+                ParsedValue::try_from((&mut *cursor, tokens))?.0
+            };
+            return Ok(Self(WrittenComparison {
+                left,
+                operator: BuiltOperator::from((kw, polarity)).0,
+                right,
+            }));
         }
         let operator = ConsumedOperator::try_from((&mut *cursor, words::COMPARISONS))?.0;
         let right = if matches!(&left, WrittenValue::Property(_, key) if key.as_ref() == words::FLOW_PATH.0)
@@ -507,59 +685,5 @@ where
             operator: operator.to_owned().into(),
             right,
         }))
-    }
-}
-
-/// Parsed `and`-joined sequence of comparisons.
-struct ParsedConjunction(Vec<WrittenComparison>);
-
-impl<T> TryFrom<(&mut QueryCursor<'_>, &T)> for ParsedConjunction
-where
-    T: for<'i> QueryTokensServicePort<'i, QueryCursor<'i>, GrammarFault>,
-{
-    type Error = ByteOffset;
-
-    fn try_from((cursor, tokens): (&mut QueryCursor<'_>, &T)) -> Result<Self, Self::Error> {
-        let mut conj = vec![ParsedComparison::try_from((&mut *cursor, tokens))?.0];
-        while ConsumedKeyword::try_from((&mut *cursor, tokens, words::AND)).is_ok() {
-            conj.push(ParsedComparison::try_from((&mut *cursor, tokens))?.0);
-        }
-        Ok(Self(conj))
-    }
-}
-
-/// Parsed parenthesized disjunction `(branch1 or branch2)` where each branch is a conjunction.
-pub(in crate::pattern) struct ParsedOrGroup(pub(in crate::pattern) WrittenOrBranches);
-
-impl<T> TryFrom<(&mut QueryCursor<'_>, &T)> for ParsedOrGroup
-where
-    T: for<'i> QueryTokensServicePort<'i, QueryCursor<'i>, GrammarFault>,
-{
-    type Error = ByteOffset;
-
-    fn try_from((cursor, tokens): (&mut QueryCursor<'_>, &T)) -> Result<Self, Self::Error> {
-        let mut branches = Vec::new();
-        loop {
-            let mut probe = *cursor;
-            let branch = if ConsumedMark::try_from((&mut probe, Punctuation('('))).is_ok()
-                && let Ok(ParsedConjunction(conj)) =
-                    ParsedConjunction::try_from((&mut probe, tokens))
-                && ConsumedMark::try_from((&mut probe, Punctuation(')'))).is_ok()
-            {
-                *cursor = probe;
-                conj
-            } else {
-                ParsedConjunction::try_from((&mut *cursor, tokens))?.0
-            };
-            branches.push(branch);
-            if ConsumedKeyword::try_from((&mut *cursor, tokens, words::OR)).is_err() {
-                break;
-            }
-        }
-        let ConsumedMark = ConsumedMark::try_from((&mut *cursor, Punctuation(')')))?;
-        if branches.len() < 2 {
-            return Err(cursor.position);
-        }
-        Ok(Self(WrittenOrBranches(branches)))
     }
 }

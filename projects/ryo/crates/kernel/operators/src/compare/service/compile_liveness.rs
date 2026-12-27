@@ -2,248 +2,272 @@
 
 use super::super::schema::{
     CompiledCompareExpr, CompiledCompareMatcher, CompiledComparePred, CompiledCycleSpec,
-    CompiledEmitField, CompiledJoinKeyPair, CompiledJoinStep, CompiledSubquery, CycleId,
-    JoinStepMode, SubqueryId,
+    CompiledEmitField, CompiledJoinStep, CompiledSubquery, CycleId, JoinStepMode, SubqueryId,
 };
+use ryo_language::Flag;
 use ryo_plan::compare_plan::types::{CompareEmitAnchor, CompareExpr, ComparePredicate};
 use ryo_table::table::types::Count;
 use std::collections::BTreeSet;
 
-/// Collect all syntactic binding indices (`< limit`) referenced anywhere inside a `CompareExpr`.
-fn expr_bindings_bounded(expr: &CompareExpr, limit: usize, out: &mut BTreeSet<usize>) {
-    let mut stack = vec![expr];
-    while let Some(cur) = stack.pop() {
-        match cur {
-            CompareExpr::Column(col_ref) => {
-                let idx = usize::from(col_ref.binding);
-                if idx < limit {
-                    out.extend([idx]);
-                }
-            }
-            CompareExpr::Tuple(items) => stack.extend(items.iter()),
-            CompareExpr::Concat(lhs, rhs)
-            | CompareExpr::Add(lhs, rhs)
-            | CompareExpr::Subtract(lhs, rhs) => {
-                stack.push(rhs);
-                stack.push(lhs);
-            }
-            CompareExpr::Capture(inner, _)
-            | CompareExpr::Lower(inner)
-            | CompareExpr::StripPrefix(inner, _)
-            | CompareExpr::StripSuffix(inner, _)
-            | CompareExpr::CharLen(inner)
-            | CompareExpr::NaturalKey(inner) => stack.push(inner),
-            CompareExpr::Text(_)
-            | CompareExpr::Number(_)
-            | CompareExpr::TextSet(_)
-            | CompareExpr::NumberSet(_)
-            | CompareExpr::TupleSet(_) => {}
-        }
-    }
+/// Unified syntactic worklist item for `pred_bindings` (single pass, zero nested worklists).
+enum PlanBindingItem<'a> {
+    /// Predicate subtree to traverse.
+    Pred(&'a ComparePredicate),
+    /// Expression subtree to traverse.
+    Expr(&'a CompareExpr),
 }
 
 /// Collect all outer binding indices (`< limit`) referenced anywhere inside a `ComparePredicate`.
 pub(super) fn pred_bindings(pred: &ComparePredicate, limit: usize, out: &mut BTreeSet<usize>) {
-    let mut stack = vec![pred];
-    while let Some(cur) = stack.pop() {
-        match cur {
-            ComparePredicate::True => {}
-            ComparePredicate::And(lhs, rhs) | ComparePredicate::Or(lhs, rhs) => {
-                stack.push(rhs);
-                stack.push(lhs);
-            }
-            ComparePredicate::Compare(comp) => {
-                expr_bindings_bounded(&comp.left, limit, out);
-                expr_bindings_bounded(&comp.right, limit, out);
-            }
-            ComparePredicate::NotExists { predicate, .. }
-            | ComparePredicate::Exists { predicate, .. } => stack.push(predicate),
-            ComparePredicate::Count { predicate, rhs, .. } => {
-                stack.push(predicate);
-                expr_bindings_bounded(rhs, limit, out);
-            }
-            ComparePredicate::Cyclic {
-                from_expr, to_expr, ..
-            } => {
-                expr_bindings_bounded(from_expr, limit, out);
-                expr_bindings_bounded(to_expr, limit, out);
-            }
-        }
-    }
-}
-
-/// Collect all binding indices (`< limit`) referenced by a compiled expression (iterative).
-fn compiled_expr_bindings(expr: &CompiledCompareExpr, limit: usize, out: &mut BTreeSet<usize>) {
-    let mut stack = vec![expr];
-    while let Some(cur) = stack.pop() {
-        match cur {
-            CompiledCompareExpr::Column(col_ref) => {
-                let idx = usize::from(col_ref.binding);
-                if idx < limit {
-                    out.extend([idx]);
+    let mut stack = Vec::with_capacity(8_usize);
+    stack.push(PlanBindingItem::Pred(pred));
+    while let Some(item) = stack.pop() {
+        match item {
+            PlanBindingItem::Pred(cur) => match cur {
+                ComparePredicate::True => {}
+                ComparePredicate::And(lhs, rhs) | ComparePredicate::Or(lhs, rhs) => {
+                    stack.push(PlanBindingItem::Pred(rhs));
+                    stack.push(PlanBindingItem::Pred(lhs));
                 }
-            }
-            CompiledCompareExpr::Tuple(items) => stack.extend(items.iter()),
-            CompiledCompareExpr::Concat(lhs, rhs)
-            | CompiledCompareExpr::Add(lhs, rhs)
-            | CompiledCompareExpr::Subtract(lhs, rhs) => {
-                stack.push(rhs);
-                stack.push(lhs);
-            }
-            CompiledCompareExpr::Capture(inner, _)
-            | CompiledCompareExpr::Lower(inner)
-            | CompiledCompareExpr::StripPrefix(inner, _)
-            | CompiledCompareExpr::StripSuffix(inner, _)
-            | CompiledCompareExpr::CharLen(inner)
-            | CompiledCompareExpr::NaturalKey(inner) => stack.push(inner),
-            CompiledCompareExpr::Text(_) | CompiledCompareExpr::Number(_) => {}
+                ComparePredicate::Compare(comp) => {
+                    stack.push(PlanBindingItem::Expr(&comp.right));
+                    stack.push(PlanBindingItem::Expr(&comp.left));
+                }
+                ComparePredicate::NotExists { predicate, .. }
+                | ComparePredicate::Exists { predicate, .. } => {
+                    stack.push(PlanBindingItem::Pred(predicate));
+                }
+                ComparePredicate::Count { predicate, rhs, .. } => {
+                    stack.push(PlanBindingItem::Pred(predicate));
+                    stack.push(PlanBindingItem::Expr(rhs));
+                }
+                ComparePredicate::Cyclic {
+                    from_expr, to_expr, ..
+                } => {
+                    stack.push(PlanBindingItem::Expr(to_expr));
+                    stack.push(PlanBindingItem::Expr(from_expr));
+                }
+            },
+            PlanBindingItem::Expr(cur) => match cur {
+                CompareExpr::Column(col_ref) => {
+                    let idx = usize::from(col_ref.binding);
+                    if idx < limit {
+                        out.extend([idx]);
+                    }
+                }
+                CompareExpr::Tuple(items) => {
+                    stack.extend(items.iter().map(PlanBindingItem::Expr));
+                }
+                CompareExpr::Concat(lhs, rhs)
+                | CompareExpr::Add(lhs, rhs)
+                | CompareExpr::Subtract(lhs, rhs) => {
+                    stack.push(PlanBindingItem::Expr(rhs));
+                    stack.push(PlanBindingItem::Expr(lhs));
+                }
+                CompareExpr::Capture(inner, _)
+                | CompareExpr::Lower(inner)
+                | CompareExpr::StripPrefix(inner, _)
+                | CompareExpr::StripSuffix(inner, _)
+                | CompareExpr::CharLen(inner)
+                | CompareExpr::NaturalKey(inner) => stack.push(PlanBindingItem::Expr(inner)),
+                CompareExpr::Text(_)
+                | CompareExpr::Number(_)
+                | CompareExpr::TextSet(_)
+                | CompareExpr::NumberSet(_)
+                | CompareExpr::TupleSet(_) => {}
+            },
         }
     }
 }
 
-/// Worklist item unifying compiled predicate and compiled subquery liveness traversal.
+/// Latest pipeline position where a binding slot is referenced.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum LastUse {
+    /// Binding is never read by any join step or clause tail.
+    Never,
+    /// Binding is last read during join step `idx` and can be cleared right after it.
+    Step(usize),
+    /// Binding is read by the clause tail (emit anchor, emit fields, residuals, subqueries, cycles).
+    Tail,
+}
+
+/// Unified compiled worklist item covering predicates, expressions, and hoisted subqueries.
 enum CompiledLivenessItem<'a> {
     /// Compiled predicate node.
     Pred(&'a CompiledComparePred),
+    /// Compiled expression node.
+    Expr(&'a CompiledCompareExpr),
     /// Compiled hoisted subquery.
     Sub(&'a CompiledSubquery),
 }
 
-/// Collect all outer binding indices (`< limit`) referenced by `probe_expr` across `key_pairs`.
-fn collect_probe_key_bindings(
-    key_pairs: &[CompiledJoinKeyPair],
-    limit: usize,
-    out: &mut BTreeSet<usize>,
-) {
-    for pair in key_pairs {
-        compiled_expr_bindings(&pair.probe_expr, limit, out);
-    }
-}
-
-/// Drain `work` collecting all outer binding indices (`< limit`) into `out`.
-fn drain_compiled_liveness<'a>(
-    mut work: Vec<CompiledLivenessItem<'a>>,
-    limit: usize,
+/// Single-worklist backward liveness collector across compiled expressions, predicates, and subqueries.
+struct LivenessCollector<'a> {
+    /// All hoisted subqueries for the clause.
     subqueries: &'a [CompiledSubquery],
-    cycles: &[CompiledCycleSpec],
-    out: &mut BTreeSet<usize>,
-) {
-    while let Some(item) = work.pop() {
-        match item {
-            CompiledLivenessItem::Pred(pred) => match pred {
-                CompiledComparePred::True => {}
-                CompiledComparePred::And(lhs, rhs) | CompiledComparePred::Or(lhs, rhs) => {
-                    work.push(CompiledLivenessItem::Pred(rhs));
-                    work.push(CompiledLivenessItem::Pred(lhs));
+    /// All hoisted cycles for the clause.
+    cycles: &'a [CompiledCycleSpec],
+    /// Reusable unified traversal stack (zero per-step allocation).
+    work: Vec<CompiledLivenessItem<'a>>,
+    /// Latest reference position recorded per dense outer binding slot `0..binding_count`.
+    last_use: Vec<LastUse>,
+}
+
+impl<'a> LivenessCollector<'a> {
+    /// Seed liveness from the clause-tail anchor, emit fields, residuals, subqueries, and cycles.
+    fn new(refs: &DownstreamRefs<'a>) -> Self {
+        let mut collector = Self {
+            subqueries: refs.subqueries,
+            cycles: refs.cycles,
+            work: Vec::with_capacity(16_usize),
+            last_use: vec![LastUse::Never; refs.binding_count],
+        };
+        match refs.anchor {
+            CompareEmitAnchor::SpanColumn(col) | CompareEmitAnchor::FileColumn(col) => {
+                if let Some(slot) = collector.last_use.get_mut(usize::from(col.binding)) {
+                    *slot = LastUse::Tail;
                 }
-                CompiledComparePred::Compare(comp) => {
-                    compiled_expr_bindings(&comp.left, limit, out);
-                    if let CompiledCompareMatcher::Scalar(rhs) = &comp.matcher {
-                        compiled_expr_bindings(rhs, limit, out);
-                    }
-                }
-                CompiledComparePred::Subquery(id) => {
-                    if let Some(sub) = subqueries.get(id.0) {
-                        work.push(CompiledLivenessItem::Sub(sub));
-                    }
-                }
-                CompiledComparePred::Cycle(id) => {
-                    if let Some(spec) = cycles.get(id.0) {
-                        compiled_expr_bindings(&spec.from_expr, limit, out);
-                        compiled_expr_bindings(&spec.to_expr, limit, out);
-                    }
-                }
-            },
-            CompiledLivenessItem::Sub(spec) => match spec {
-                CompiledSubquery::Antijoin(anti) => {
-                    collect_probe_key_bindings(&anti.key_pairs, limit, out);
-                    work.extend(
-                        anti.inner_local_filters
-                            .iter()
-                            .chain(anti.residual.iter())
-                            .map(CompiledLivenessItem::Pred),
-                    );
-                }
-                CompiledSubquery::GroupCount(gc) => {
-                    compiled_expr_bindings(&gc.rhs, limit, out);
-                    collect_probe_key_bindings(&gc.key_pairs, limit, out);
-                    work.extend(
-                        gc.inner_local_filters
-                            .iter()
-                            .chain(gc.residual.iter())
-                            .map(CompiledLivenessItem::Pred),
-                    );
-                }
-            },
+            }
+        }
+        collector.work.extend(
+            refs.fields
+                .iter()
+                .map(|field| CompiledLivenessItem::Expr(&field.expr)),
+        );
+        collector
+            .work
+            .extend(refs.residuals.iter().map(CompiledLivenessItem::Pred));
+        for &sub_id in refs.top_subqueries {
+            if let Some(sub) = refs.subqueries.get(sub_id.0) {
+                collector.work.push(CompiledLivenessItem::Sub(sub));
+            }
+        }
+        for &cyc_id in refs.top_cycles {
+            if let Some(spec) = refs.cycles.get(cyc_id.0) {
+                collector
+                    .work
+                    .push(CompiledLivenessItem::Expr(&spec.from_expr));
+                collector
+                    .work
+                    .push(CompiledLivenessItem::Expr(&spec.to_expr));
+            }
+        }
+        collector.drain(LastUse::Tail);
+        collector
+    }
+
+    /// Report whether binding `idx` is live after the current step during backward traversal.
+    fn is_live(&self, idx: usize) -> Flag {
+        match self.last_use.get(idx) {
+            Some(LastUse::Never) | None => Flag::Lowered,
+            Some(LastUse::Step(_) | LastUse::Tail) => Flag::Raised,
         }
     }
-}
 
-/// Collect all outer binding indices (`< limit`) referenced by a compiled predicate tree.
-fn compiled_pred_bindings(
-    pred: &CompiledComparePred,
-    limit: usize,
-    subqueries: &[CompiledSubquery],
-    cycles: &[CompiledCycleSpec],
-    out: &mut BTreeSet<usize>,
-) {
-    drain_compiled_liveness(
-        vec![CompiledLivenessItem::Pred(pred)],
-        limit,
-        subqueries,
-        cycles,
-        out,
-    );
-}
-
-/// Collect all outer binding indices (`< limit`) referenced by a compiled subquery.
-fn compiled_subquery_bindings(
-    spec: &CompiledSubquery,
-    limit: usize,
-    subqueries: &[CompiledSubquery],
-    cycles: &[CompiledCycleSpec],
-    out: &mut BTreeSet<usize>,
-) {
-    drain_compiled_liveness(
-        vec![CompiledLivenessItem::Sub(spec)],
-        limit,
-        subqueries,
-        cycles,
-        out,
-    );
-}
-
-/// Collect bindings read by one join step's probe keys and filters into `live`.
-fn collect_step_live_bindings(
-    step: &CompiledJoinStep,
-    limit: usize,
-    subqueries: &[CompiledSubquery],
-    cycles: &[CompiledCycleSpec],
-    live: &mut BTreeSet<usize>,
-) {
-    for pair in &step.key_pairs {
-        compiled_expr_bindings(&pair.probe_expr, limit, live);
+    /// Queue all probe keys and filters of join step `step_idx` and mark first-seen bindings.
+    fn record_step(&mut self, step_idx: usize, step: &'a CompiledJoinStep) {
+        self.work.extend(
+            step.key_pairs
+                .iter()
+                .map(|pair| CompiledLivenessItem::Expr(&pair.probe_expr)),
+        );
+        self.work.extend(
+            step.post_step_filters
+                .iter()
+                .chain(step.right_local_filters.iter())
+                .map(CompiledLivenessItem::Pred),
+        );
+        self.drain(LastUse::Step(step_idx));
     }
-    for pred in &step.post_step_filters {
-        compiled_pred_bindings(pred, limit, subqueries, cycles, live);
-    }
-    for pred in &step.right_local_filters {
-        compiled_pred_bindings(pred, limit, subqueries, cycles, live);
-    }
-}
 
-/// Remove bindings in `active` that are no longer live in `after`, returning cleared slot indices.
-fn compute_step_clears(active: &mut BTreeSet<usize>, after: &BTreeSet<usize>) -> Box<[Count]> {
-    let mut to_clear = Vec::new();
-    active.retain(|&slot| {
-        if after.contains(&slot) {
-            true
-        } else {
-            to_clear.push(Count(slot));
-            false
+    /// Drain `self.work` in a single unified loop, marking any `LastUse::Never` binding with `tag`.
+    fn drain(&mut self, tag: LastUse) {
+        while let Some(item) = self.work.pop() {
+            match item {
+                CompiledLivenessItem::Expr(expr) => match expr {
+                    CompiledCompareExpr::Column(col_ref) => {
+                        if let Some(slot) = self.last_use.get_mut(usize::from(col_ref.binding))
+                            && *slot == LastUse::Never
+                        {
+                            *slot = tag;
+                        }
+                    }
+                    CompiledCompareExpr::Tuple(items) => {
+                        self.work
+                            .extend(items.iter().map(CompiledLivenessItem::Expr));
+                    }
+                    CompiledCompareExpr::Concat(lhs, rhs)
+                    | CompiledCompareExpr::Add(lhs, rhs)
+                    | CompiledCompareExpr::Subtract(lhs, rhs) => {
+                        self.work.push(CompiledLivenessItem::Expr(rhs));
+                        self.work.push(CompiledLivenessItem::Expr(lhs));
+                    }
+                    CompiledCompareExpr::Capture(inner, _)
+                    | CompiledCompareExpr::Lower(inner)
+                    | CompiledCompareExpr::StripPrefix(inner, _)
+                    | CompiledCompareExpr::StripSuffix(inner, _)
+                    | CompiledCompareExpr::CharLen(inner)
+                    | CompiledCompareExpr::NaturalKey(inner) => {
+                        self.work.push(CompiledLivenessItem::Expr(inner));
+                    }
+                    CompiledCompareExpr::Text(_) | CompiledCompareExpr::Number(_) => {}
+                },
+                CompiledLivenessItem::Pred(pred) => match pred {
+                    CompiledComparePred::True => {}
+                    CompiledComparePred::And(lhs, rhs) | CompiledComparePred::Or(lhs, rhs) => {
+                        self.work.push(CompiledLivenessItem::Pred(rhs));
+                        self.work.push(CompiledLivenessItem::Pred(lhs));
+                    }
+                    CompiledComparePred::Compare(comp) => {
+                        self.work.push(CompiledLivenessItem::Expr(&comp.left));
+                        if let CompiledCompareMatcher::Scalar(rhs) = &comp.matcher {
+                            self.work.push(CompiledLivenessItem::Expr(rhs));
+                        }
+                    }
+                    CompiledComparePred::Subquery(id) => {
+                        if let Some(sub) = self.subqueries.get(id.0) {
+                            self.work.push(CompiledLivenessItem::Sub(sub));
+                        }
+                    }
+                    CompiledComparePred::Cycle(id) => {
+                        if let Some(spec) = self.cycles.get(id.0) {
+                            self.work.push(CompiledLivenessItem::Expr(&spec.from_expr));
+                            self.work.push(CompiledLivenessItem::Expr(&spec.to_expr));
+                        }
+                    }
+                },
+                CompiledLivenessItem::Sub(spec) => match spec {
+                    CompiledSubquery::Antijoin(anti) => {
+                        self.work.extend(
+                            anti.key_pairs
+                                .iter()
+                                .map(|pair| CompiledLivenessItem::Expr(&pair.probe_expr)),
+                        );
+                        self.work.extend(
+                            anti.inner_local_filters
+                                .iter()
+                                .chain(anti.residual.iter())
+                                .map(CompiledLivenessItem::Pred),
+                        );
+                    }
+                    CompiledSubquery::GroupCount(gc) => {
+                        self.work.push(CompiledLivenessItem::Expr(&gc.rhs));
+                        self.work.extend(
+                            gc.key_pairs
+                                .iter()
+                                .map(|pair| CompiledLivenessItem::Expr(&pair.probe_expr)),
+                        );
+                        self.work.extend(
+                            gc.inner_local_filters
+                                .iter()
+                                .chain(gc.residual.iter())
+                                .map(CompiledLivenessItem::Pred),
+                        );
+                    }
+                },
+            }
         }
-    });
-    to_clear.into_boxed_slice()
+    }
 }
 
 /// Bundled clause-tail references read after the join pipeline completes.
@@ -270,52 +294,51 @@ pub(super) struct DownstreamRefs<'a> {
 
 /// Mark join steps whose right binding is never referenced downstream as `JoinStepMode::SemiJoin`.
 pub(super) fn assign_semi_join_modes(refs: &DownstreamRefs<'_>, steps: &mut [CompiledJoinStep]) {
-    let limit = refs.binding_count;
-    let mut live = BTreeSet::new();
-    match refs.anchor {
-        CompareEmitAnchor::SpanColumn(col) | CompareEmitAnchor::FileColumn(col) => {
-            live.extend([usize::from(col.binding)]);
+    if steps.is_empty() {
+        return;
+    }
+    let mut modes = vec![JoinStepMode::SemiJoin; steps.len()];
+    let mut materialized = vec![Flag::Lowered; refs.binding_count];
+    if let Some(slot) = materialized.get_mut(refs.seed_binding) {
+        *slot = Flag::Raised;
+    }
+    let last_use = {
+        let mut collector = LivenessCollector::new(refs);
+        for (idx, step) in steps.iter().enumerate().rev() {
+            let right = usize::from(step.right_binding);
+            let mode = if collector.is_live(right) == Flag::Raised {
+                if let Some(slot) = materialized.get_mut(right) {
+                    *slot = Flag::Raised;
+                }
+                JoinStepMode::InnerJoin
+            } else {
+                JoinStepMode::SemiJoin
+            };
+            if let Some(mode_slot) = modes.get_mut(idx) {
+                *mode_slot = mode;
+            }
+            collector.record_step(idx, step);
         }
-    }
-    for field in refs.fields {
-        compiled_expr_bindings(&field.expr, limit, &mut live);
-    }
-    for pred in refs.residuals {
-        compiled_pred_bindings(pred, limit, refs.subqueries, refs.cycles, &mut live);
-    }
-    for &sub_id in refs.top_subqueries {
-        if let Some(sub) = refs.subqueries.get(sub_id.0) {
-            compiled_subquery_bindings(sub, limit, refs.subqueries, refs.cycles, &mut live);
+        collector.last_use
+    };
+    let mut clear_buckets: Vec<Vec<Count>> = vec![Vec::new(); steps.len()];
+    for (binding, &is_mat) in materialized.iter().enumerate() {
+        if is_mat != Flag::Raised {
+            continue;
         }
-    }
-    for &cyc_id in refs.top_cycles {
-        if let Some(spec) = refs.cycles.get(cyc_id.0) {
-            compiled_expr_bindings(&spec.from_expr, limit, &mut live);
-            compiled_expr_bindings(&spec.to_expr, limit, &mut live);
-        }
-    }
-    let mut live_after: Vec<BTreeSet<usize>> = vec![BTreeSet::new(); steps.len()];
-    for (idx, step) in steps.iter_mut().enumerate().rev() {
-        let right = usize::from(step.right_binding);
-        if let Some(slot) = live_after.get_mut(idx) {
-            slot.clone_from(&live);
-        }
-        step.mode = if live.contains(&right) {
-            JoinStepMode::InnerJoin
-        } else {
-            JoinStepMode::SemiJoin
+        let target_step = match last_use.get(binding) {
+            Some(LastUse::Never) => Some(0_usize),
+            Some(LastUse::Step(step_idx)) => Some(*step_idx),
+            Some(LastUse::Tail) | None => None,
         };
-        collect_step_live_bindings(step, limit, refs.subqueries, refs.cycles, &mut live);
-    }
-    let empty_live = BTreeSet::new();
-    let mut active: BTreeSet<usize> = BTreeSet::new();
-    active.extend([refs.seed_binding]);
-    for (idx, step) in steps.iter_mut().enumerate() {
-        let right = usize::from(step.right_binding);
-        if step.mode == JoinStepMode::InnerJoin {
-            active.extend([right]);
+        if let Some(step_idx) = target_step
+            && let Some(bucket) = clear_buckets.get_mut(step_idx)
+        {
+            bucket.push(Count(binding));
         }
-        let after = live_after.get(idx).unwrap_or(&empty_live);
-        step.clear_after = compute_step_clears(&mut active, after);
+    }
+    for ((step, mode), clears) in steps.iter_mut().zip(modes).zip(clear_buckets) {
+        step.mode = mode;
+        step.clear_after = clears;
     }
 }

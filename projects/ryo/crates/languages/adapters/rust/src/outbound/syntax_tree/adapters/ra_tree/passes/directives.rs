@@ -8,6 +8,63 @@ use ryo_language::author::types::ByteSlice;
 use ryo_language::walk::concepts::syntax_stream::schema::ScopedAnnotation;
 use ryo_language::{ByteSpan, Flag};
 
+/// Stateful collector extracting lint-level directives from scoped attributes.
+struct DirectiveCollector<'a> {
+    /// Destination directive list.
+    result: &'a mut Vec<Directive>,
+    /// Reusable scratch buffer accumulating one directive path at a time.
+    path: String,
+}
+
+impl DirectiveCollector<'_> {
+    /// Interpret a single attribute, never the surrounding file.
+    fn extract(&mut self, text: LexemeText<'_>, span: ByteSpan) {
+        let root = SourceFile::parse(text.0, Edition::CURRENT).tree();
+        let Some(attr) = root.syntax().descendants().find_map(Attr::cast) else {
+            return;
+        };
+        let Some((name, args)) = attr.as_simple_call() else {
+            return;
+        };
+        let effect = if name == SILENT_LEVELS[0] || name == SILENT_LEVELS[1] {
+            Level::Silent
+        } else if name == WARN_LEVEL {
+            Level::Warn
+        } else if name == ERROR_LEVELS[0] || name == ERROR_LEVELS[1] {
+            Level::Error
+        } else {
+            return;
+        };
+        self.path.clear();
+        if self.path.capacity() > 256_usize {
+            self.path.shrink_to(256_usize);
+        }
+        for item in args.syntax().children_with_tokens() {
+            if item.kind().is_trivia() || item.kind() == SyntaxKind::L_PAREN {
+                continue;
+            }
+            if matches!(item.kind(), SyntaxKind::COMMA | SyntaxKind::R_PAREN) {
+                if !self.path.is_empty() {
+                    self.result.push(Directive {
+                        span,
+                        name: DirectiveName(std::mem::take(&mut self.path)),
+                        effect,
+                    });
+                }
+            } else if let Some(tok) = item.as_token()
+                && matches!(
+                    tok.kind(),
+                    SyntaxKind::IDENT | SyntaxKind::COLON | SyntaxKind::COLON2
+                )
+            {
+                self.path.push_str(tok.text());
+            } else {
+                break;
+            }
+        }
+    }
+}
+
 /// O(1) prefix check for attributes that may carry a lint-level directive.
 fn maybe_level_directive(text: LexemeText<'_>) -> Flag {
     let rest = text.0.trim_start();
@@ -46,6 +103,10 @@ pub(in super::super) fn directives(
     let Ok(input) = std::str::from_utf8(source.into()) else {
         return;
     };
+    let mut collector = DirectiveCollector {
+        result,
+        path: String::with_capacity(64_usize),
+    };
     for annotation in annotations {
         if let (Ok(start), Ok(end)) = (
             usize::try_from(u32::from(annotation.span.start)),
@@ -53,51 +114,7 @@ pub(in super::super) fn directives(
         ) && let Some(text) = input.get(start..end)
             && maybe_level_directive(LexemeText(text)) == Flag::Raised
         {
-            extract(LexemeText(text), annotation.owner, result);
-        }
-    }
-}
-
-/// Interpret a single attribute, never the surrounding file.
-fn extract(text: LexemeText<'_>, span: ByteSpan, result: &mut Vec<Directive>) {
-    let root = SourceFile::parse(text.0, Edition::CURRENT).tree();
-    let Some(attr) = root.syntax().descendants().find_map(Attr::cast) else {
-        return;
-    };
-    let Some((name, args)) = attr.as_simple_call() else {
-        return;
-    };
-    let effect = if SILENT_LEVELS.contains(&name.as_str()) {
-        Level::Silent
-    } else if name == WARN_LEVEL {
-        Level::Warn
-    } else if ERROR_LEVELS.contains(&name.as_str()) {
-        Level::Error
-    } else {
-        return;
-    };
-    let mut path = String::new();
-    for item in args.syntax().children_with_tokens() {
-        if item.kind().is_trivia() || item.kind() == SyntaxKind::L_PAREN {
-            continue;
-        }
-        if matches!(item.kind(), SyntaxKind::COMMA | SyntaxKind::R_PAREN) {
-            if !path.is_empty() {
-                result.push(Directive {
-                    span,
-                    name: DirectiveName(std::mem::take(&mut path)),
-                    effect,
-                });
-            }
-        } else if let Some(tok) = item.as_token()
-            && matches!(
-                tok.kind(),
-                SyntaxKind::IDENT | SyntaxKind::COLON | SyntaxKind::COLON2
-            )
-        {
-            path.push_str(tok.text());
-        } else {
-            break;
+            collector.extract(LexemeText(text), annotation.owner);
         }
     }
 }

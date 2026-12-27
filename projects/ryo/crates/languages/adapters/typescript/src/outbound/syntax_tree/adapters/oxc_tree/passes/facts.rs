@@ -11,7 +11,7 @@ use super::{
 };
 use crate::domain::fields::types::Field;
 use crate::domain::syntax::types::{self as syntax_types, DecodedDigits, Kind, WrittenDigits};
-use oxc_allocator::{Address, Allocator, GetAddress as _};
+use oxc_allocator::{Allocator, GetAddress as _};
 use oxc_ast::AstKind;
 use oxc_ast::ast::Program;
 use oxc_cfg::InstructionKind;
@@ -221,16 +221,23 @@ pub(in super::super) fn eval_expression_fact<'ast>(
     source_len: Offset,
     kind: AstKind<'ast>,
     property: SyntaxProperty,
-    pure_cache: &mut FxHashMap<Address, OxcExpressionEffect>,
-    scratch: &mut Vec<OxcNode<'ast>>,
+    buffers: &mut expressions::ExprEvalBuffers<'_, 'ast>,
 ) -> SyntaxValue {
     if property == SyntaxProperty::ExpressionPure {
-        scratch.clear();
-        let effect = expressions::expression_effect(kind, source_len, pure_cache, scratch);
+        buffers.scratch.clear();
+        let effect = expressions::expression_effect(kind, source_len, buffers);
         return SyntaxValue::Number(i64::from(effect == OxcExpressionEffect::Pure).into());
     }
-    scratch.clear();
-    expressions::expression_key_with(kind, source, source_len, scratch)
+    buffers.scratch.clear();
+    expressions::expression_key_with(kind, source, source_len, buffers.scratch)
+}
+
+/// Bundled mutable regex and target-location caches for scoping-backed pattern evaluation.
+pub(in super::super) struct PatternEvalCaches<'a, 'ast> {
+    /// Cached parsed regex patterns keyed by node address.
+    pub(in super::super) regex_cache: &'a mut FxHashMap<NodeKey, CachedPattern>,
+    /// Lazy target-location cache for symbol and initializer resolution.
+    pub(in super::super) locate_cache: &'a mut semantics_locate::LocateCache<'ast>,
 }
 
 /// Parse and cache one already-prepared regex `OxcPatternInput` without invoking `oxc_semantic`.
@@ -257,8 +264,7 @@ pub(in super::super) fn eval_scoping_pattern_fact<'ast>(
     ctx: PatternEvalCtx<'_, 'ast>,
     kind: AstKind<'ast>,
     property: SyntaxProperty,
-    regex_cache: &mut FxHashMap<NodeKey, CachedPattern>,
-    locate_cache: &mut semantics_locate::LocateCache<'ast>,
+    caches: &mut PatternEvalCaches<'_, 'ast>,
 ) -> SyntaxValue {
     let ScopingRef::Present(scopes) = ctx.scoping else {
         return SyntaxValue::Absent;
@@ -269,7 +275,7 @@ pub(in super::super) fn eval_scoping_pattern_fact<'ast>(
         source_len: ctx.source_len,
     };
     let Ok(resolved) =
-        semantics_locate::resolve_target_from_scoping(resolve_ctx, kind, locate_cache)
+        semantics_locate::resolve_target_from_scoping(resolve_ctx, kind, caches.locate_cache)
     else {
         return SyntaxValue::Absent;
     };
@@ -277,11 +283,18 @@ pub(in super::super) fn eval_scoping_pattern_fact<'ast>(
         resolve_ctx,
         ctx.source,
         resolved.target,
-        locate_cache,
+        caches.locate_cache,
     ) else {
         return SyntaxValue::Absent;
     };
-    cache_and_project_pattern(ctx.arena, ctx.source, kind, property, &input, regex_cache)
+    cache_and_project_pattern(
+        ctx.arena,
+        ctx.source,
+        kind,
+        property,
+        &input,
+        caches.regex_cache,
+    )
 }
 
 /// Classify `SyntaxProperty::NumericExact` input for decoder verification.

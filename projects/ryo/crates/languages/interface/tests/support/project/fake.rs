@@ -1,5 +1,4 @@
 //! Local `ProjectUseCase` doubles and `RowWriter` sink for `ryo_language` contract suites.
-use crate::subject::author::concepts::symbol_table::types::Symbols;
 use crate::subject::author::types::{
     Bytes, DependencyFingerprint, EntryObservation, FilePath, ManifestName, ObservedEntries,
     ObservedEntryState, PrimaryFileRole, ProjectDependency, ProjectDependencyState, ProjectEntries,
@@ -14,7 +13,6 @@ use crate::subject::project::concepts::provider::interface::ProviderServicePort 
 use core::marker::PhantomData;
 use ryo_language::connection::concepts::manifest::interface::ManifestServicePort;
 use ryo_language::connection::concepts::manifest::types::PerFileSupport;
-use ryo_language::connection::concepts::project_rows::types::ProjectFileRows;
 use ryo_language::project::concepts::project_entry::interface::{
     ManifestModel, ProjectEntrySource,
 };
@@ -167,11 +165,10 @@ impl PerFileProject for FixtureProject {
         file: FileId,
         _bytes: &Bytes,
         _observed: &ObservedEntries,
-        _symbols: &mut Symbols,
-        rows: &mut ProjectFileRows,
+        out: ryo_language::connection::concepts::project_rows::types::ProjectOutput<'_>,
     ) -> Result<Resolved, ProjectError> {
         Rows::<WorkspaceMemberRow>::write(
-            rows,
+            out.rows,
             WorkspaceMemberRow {
                 workspace: file,
                 package: FileId::from(self.package_base),

@@ -526,94 +526,81 @@ pub(super) enum ClauseOutputSpec {
     },
 }
 
-/// Push one output clause by moving ownership of the shared match head (zero clones).
-pub(super) fn push_owned_output_spec(
-    spec: ClauseOutputSpec,
-    root: WrittenPattern,
-    conditions: Vec<WrittenComparison>,
-    or_groups: Vec<WrittenOrBranches>,
-    match_clauses: &mut Vec<WrittenClause>,
-    extract_clauses: &mut Vec<WrittenExtractClause>,
-) {
-    match spec {
-        ClauseOutputSpec::Extract {
-            suppression,
-            relation,
-            columns,
-        } => extract_clauses.push(WrittenExtractClause {
-            root,
-            conditions,
-            or_groups,
-            suppression,
-            relation,
-            columns,
-        }),
-        ClauseOutputSpec::Match {
-            emit,
-            extent,
-            suppression,
-        } => match_clauses.push(WrittenClause {
-            root,
-            emit,
-            extent,
-            conditions,
-            or_groups,
-            suppression,
-        }),
-    }
+/// Shared Stage-1 `match` head moved into the final output spec and cloned only for fan-out.
+#[derive(Clone)]
+pub(super) struct MatchHead {
+    /// Structural root pattern.
+    pub(super) root: WrittenPattern,
+    /// Clause-level `where` conjunctions.
+    pub(super) conditions: Vec<WrittenComparison>,
+    /// Clause-level parenthesized `where (... or ...)` groups.
+    pub(super) or_groups: Vec<WrittenOrBranches>,
 }
 
-/// Push one extra output clause when a single `match` head fans out to multiple outputs.
-fn push_shared_output_spec(
-    spec: ClauseOutputSpec,
-    root: &WrittenPattern,
-    conditions: &[WrittenComparison],
-    or_groups: &[WrittenOrBranches],
-    match_clauses: &mut Vec<WrittenClause>,
-    extract_clauses: &mut Vec<WrittenExtractClause>,
-) {
-    push_owned_output_spec(
-        spec,
-        root.clone(),
-        conditions.to_vec(),
-        or_groups.to_vec(),
-        match_clauses,
-        extract_clauses,
-    );
+/// Co-accumulated Stage-1 `match` and `extract` clauses parsed for one RyoQL program.
+pub(super) struct ProgramClauses {
+    /// Stage-1 structural `match` clauses emitting or excluding spans.
+    pub(super) match_clauses: Vec<WrittenClause>,
+    /// Stage-1 structural `match` clauses extracting typed summary rows into named relations.
+    pub(super) extract_clauses: Vec<WrittenExtractClause>,
 }
 
-/// Expand all trailing output specs for one `match` head, moving ownership into the final spec.
-pub(super) fn emit_output_specs(
-    mut specs: Vec<ClauseOutputSpec>,
-    root: WrittenPattern,
-    conditions: Vec<WrittenComparison>,
-    or_groups: Vec<WrittenOrBranches>,
-    match_clauses: &mut Vec<WrittenClause>,
-    extract_clauses: &mut Vec<WrittenExtractClause>,
-    error_pos: ByteOffset,
-) -> Result<(), PatternError> {
-    let Some(last_spec) = specs.pop() else {
-        return Err(error_pos.into());
-    };
-    for spec in specs {
-        push_shared_output_spec(
-            spec,
-            &root,
-            &conditions,
-            &or_groups,
-            match_clauses,
-            extract_clauses,
-        );
+impl ProgramClauses {
+    /// Create empty clause collectors.
+    pub(super) const fn empty() -> Self {
+        Self {
+            match_clauses: Vec::new(),
+            extract_clauses: Vec::new(),
+        }
     }
-    push_owned_output_spec(
-        last_spec,
-        root,
-        conditions,
-        or_groups,
-        match_clauses,
-        extract_clauses,
-    );
-    Ok(())
+
+    /// Push one output clause by moving ownership of `head`.
+    fn push_owned_output(&mut self, spec: ClauseOutputSpec, head: MatchHead) {
+        match spec {
+            ClauseOutputSpec::Extract {
+                suppression,
+                relation,
+                columns,
+            } => self.extract_clauses.push(WrittenExtractClause {
+                root: head.root,
+                conditions: head.conditions,
+                or_groups: head.or_groups,
+                suppression,
+                relation,
+                columns,
+            }),
+            ClauseOutputSpec::Match {
+                emit,
+                extent,
+                suppression,
+            } => self.match_clauses.push(WrittenClause {
+                root: head.root,
+                emit,
+                extent,
+                conditions: head.conditions,
+                or_groups: head.or_groups,
+                suppression,
+            }),
+        }
+    }
+
+    /// Expand all trailing output specs for one `match` head, moving ownership into the final spec
+    /// with zero clones when `specs.len() == 1`.
+    pub(super) fn emit_output_specs(
+        &mut self,
+        specs: Vec<ClauseOutputSpec>,
+        head: MatchHead,
+        error_pos: ByteOffset,
+    ) -> Result<(), PatternError> {
+        let count = specs.len();
+        if count == 0 {
+            return Err(error_pos.into());
+        }
+        for (spec, owned_head) in specs.into_iter().zip(std::iter::repeat_n(head, count)) {
+            self.push_owned_output(spec, owned_head);
+        }
+        Ok(())
+    }
 }
 
 /// Outcome of probing an `emit` or `exclude` output keyword in a `match` clause.

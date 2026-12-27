@@ -5,14 +5,14 @@ mod work;
 
 use self::work::{
     PathArgParent, Work, green_child_nodes, push_assign_target, push_bin_expr, push_children_with,
-    push_for_expr, push_non_pat_then, push_path_generic_args, push_path_wrapper,
+    push_for_expr, push_non_pat_then, push_path_generic_args, push_path_wrapper, push_use_trees,
     push_visit_children, push_visit_skipping_name_ref, reverse_from,
 };
 use super::super::constants::{SELF_SEGMENT, WILDCARD_IDENT};
 use super::super::schemas;
 use super::super::types::{FrameIdent, GreenView, RaBindingKind, RaBindings, SynthScopeSeq};
 use super::binding_syntax::{
-    self as syn, DirectName, FoundGreenSpan, FoundIdent, GreenSpan, HoistedItem, PathHead,
+    self as syn, DirectName, FoundGreenSpan, FoundIdent, GreenSpan, HoistedItem, PathHead, PathSeg,
     UseRename,
 };
 use crate::domain::syntax::types::LexemeText;
@@ -29,7 +29,7 @@ use ryo_language::{ByteSpan, Flag, NameText, Offset};
 const RUST_NAMESPACE: NamespaceId = NamespaceId(0);
 
 /// Pure Rust intra-file lexical scope walker feeding the shared `LexicalScopeServicePort`.
-struct BindingWalker<S> {
+struct BindingWalker<'ast, S> {
     /// Shared arena-backed lexical scope service.
     scope: S,
     /// O(1) lookup from declaration anchor span to exact target `SyntaxKind`.
@@ -40,6 +40,8 @@ struct BindingWalker<S> {
     synth_scope: SynthScopeSeq,
     /// Parallel stack of names bound directly in each active scope frame.
     frame_names: Vec<FxHashSet<FrameIdent>>,
+    /// Reusable scratch buffer for `USE_TREE` path segments.
+    use_segs: Vec<PathSeg<'ast>>,
 }
 
 /// Collect pure-Rust intra-file lexical scopes, bindings, and declaration anchor kinds lazily.
@@ -63,67 +65,91 @@ where
         scope_spans,
         synth_scope: SynthScopeSeq(0_u32),
         frame_names: vec![FxHashSet::with_hasher(FxBuildHasher)],
+        use_segs: Vec::with_capacity(8_usize),
     };
-    walker.hoist_container(root, bom);
-    let mut stack = Vec::new();
+    let mut stack = Vec::with_capacity(64_usize);
     push_visit_children(root, bom, &mut stack);
-    walker.run_worklist(&mut stack);
+    stack.push(Work::HoistContainer {
+        green: root,
+        start: bom,
+    });
+    while let Some(work) = stack.pop() {
+        match work {
+            Work::Visit(node) => walker.step_visit(node, &mut stack),
+            Work::HoistContainer { green, start } => {
+                walker.step_hoist_container(green, start, &mut stack);
+            }
+            Work::HoistUse(use_node) => push_use_trees(use_node, &mut stack),
+            Work::HoistUseTree { tree, inherited } => {
+                walker.step_hoist_use_tree(tree, inherited, &mut stack);
+            }
+            Work::BindPat { pat, bind_kind } => walker.step_bind_pat(pat, bind_kind, &mut stack),
+            Work::FinishLetStmt { stmt_span, pat } => {
+                if walker.pat_shadows_current_frame(pat.green) == Flag::Raised {
+                    let saved = walker.enter_scope(stmt_span);
+                    debug_assert!(
+                        walker.scope.current_scope() != saved,
+                        "shadow frame must push new scope"
+                    );
+                }
+                stack.push(Work::BindPat {
+                    pat,
+                    bind_kind: RaBindingKind::Variable,
+                });
+            }
+            Work::GenericParamList(list) => {
+                push_children_with(list.green, list.span.start, &mut stack, |child, out| {
+                    out.push(Work::GenericParam(child));
+                });
+            }
+            Work::GenericParam(param) => walker.step_generic_param(param, &mut stack),
+            Work::ParamList(list) => {
+                push_children_with(list.green, list.span.start, &mut stack, |child, out| {
+                    out.push(Work::Param(child));
+                });
+            }
+            Work::Param(param) => walker.step_param(param, &mut stack),
+            Work::AssignTarget { target, access } => {
+                push_assign_target(target, access, &mut stack);
+            }
+            Work::RecordPath {
+                path,
+                use_span,
+                access,
+            } => walker.step_record_path(path, use_span, access, &mut stack),
+            Work::PathGenericArgs { node, parent } => {
+                push_path_generic_args(node.green, node.span.start, parent, &mut stack);
+            }
+            Work::EnterForScope { span, pat, body } => {
+                walker.step_enter_for_scope(span, pat, body, &mut stack);
+            }
+            Work::ExitScopeTo(saved) => {
+                if walker.scope.current_scope() != saved {
+                    let prev = walker.scope.current_scope();
+                    let restored = walker.scope.pop_scope();
+                    debug_assert!(
+                        restored != prev || prev.0 == 0_usize,
+                        "popped frame must restore parent"
+                    );
+                    drop(walker.frame_names.pop());
+                    stack.push(Work::ExitScopeTo(saved));
+                }
+            }
+        }
+    }
     RaBindings {
         scope: walker.scope,
         anchor_kinds: walker.anchor_kinds,
     }
 }
 
-impl<S> BindingWalker<S>
+impl<'ast, S> BindingWalker<'ast, S>
 where
     S: LexicalScopeServicePort,
 {
-    /// Drain the explicit heap worklist until all scopes, bindings, and references are collected.
-    fn run_worklist(&mut self, stack: &mut Vec<Work<'_>>) {
-        while let Some(work) = stack.pop() {
-            match work {
-                Work::Visit(node) => self.step_visit(node, stack),
-                Work::BindPat { pat, bind_kind } => self.step_bind_pat(pat, bind_kind, stack),
-                Work::FinishLetStmt { stmt_span, pat } => {
-                    if self.pat_shadows_current_frame(pat.green) == Flag::Raised {
-                        self.push_frame(stmt_span);
-                    }
-                    stack.push(Work::BindPat {
-                        pat,
-                        bind_kind: RaBindingKind::Variable,
-                    });
-                }
-                Work::GenericParamList(list) => {
-                    push_children_with(list.green, list.span.start, stack, |child, out| {
-                        out.push(Work::GenericParam(child));
-                    });
-                }
-                Work::GenericParam(param) => self.step_generic_param(param, stack),
-                Work::ParamList(list) => {
-                    push_children_with(list.green, list.span.start, stack, |child, out| {
-                        out.push(Work::Param(child));
-                    });
-                }
-                Work::Param(param) => self.step_param(param, stack),
-                Work::AssignTarget { target, access } => push_assign_target(target, access, stack),
-                Work::RecordPath {
-                    path,
-                    use_span,
-                    access,
-                } => self.step_record_path(path, use_span, access, stack),
-                Work::PathGenericArgs { node, parent } => {
-                    push_path_generic_args(node.green, node.span.start, parent, stack);
-                }
-                Work::EnterForScope { span, pat, body } => {
-                    self.step_enter_for_scope(span, pat, body, stack);
-                }
-                Work::ExitScopeTo(saved) => self.exit_scope_to(saved),
-            }
-        }
-    }
-
-    /// Push a new lexical scope frame anchored at `raw_span` (or a synthetic span on collision).
-    fn push_frame(&mut self, raw_span: ByteSpan) {
+    /// Push a lexical scope frame and return the enclosing scope id to restore later.
+    fn enter_scope(&mut self, raw_span: ByteSpan) -> LexicalScopeId {
+        let saved = self.scope.current_scope();
         let scope_span = if self.scope_spans.insert(raw_span) {
             raw_span
         } else {
@@ -133,30 +159,10 @@ where
                 end: Offset::from(u32::MAX),
             }
         };
-        let saved = self.scope.current_scope();
         let pushed = self.scope.push_scope(scope_span);
         debug_assert!(pushed != saved, "pushed scope must differ from parent");
         self.frame_names.push(FxHashSet::with_hasher(FxBuildHasher));
-    }
-
-    /// Push a lexical scope frame and return the enclosing scope id to restore later.
-    fn enter_scope(&mut self, raw_span: ByteSpan) -> LexicalScopeId {
-        let saved = self.scope.current_scope();
-        self.push_frame(raw_span);
         saved
-    }
-
-    /// Unwind lexical scope frames back to `saved`.
-    fn exit_scope_to(&mut self, saved: LexicalScopeId) {
-        while self.scope.current_scope() != saved {
-            let prev = self.scope.current_scope();
-            let restored = self.scope.pop_scope();
-            debug_assert!(
-                restored != prev || prev.0 == 0_usize,
-                "popped frame must restore parent"
-            );
-            drop(self.frame_names.pop());
-        }
     }
 
     /// Whether `pat` binds any identifier already declared directly in the active frame.
@@ -214,12 +220,18 @@ where
         }
     }
 
-    /// Hoist direct item declarations and `use` imports in a file, module, or block.
-    fn hoist_container(&mut self, container: GreenView<'_>, start: Offset) {
-        for child in syn::child_nodes(container, start) {
+    /// Hoist direct item declarations and enqueue `USE_TREE` imports in a file, module, or block.
+    fn step_hoist_container(
+        &mut self,
+        container: GreenView<'ast>,
+        start: Offset,
+        stack: &mut Vec<Work<'ast>>,
+    ) {
+        let base = stack.len();
+        for child in green_child_nodes(container, start) {
             let kind = schemas::raw_kind(child.green.0.kind().0);
             if kind == SyntaxKind::USE {
-                self.hoist_use_item(child.green, child.span.start);
+                stack.push(Work::HoistUse(child));
             } else if let HoistedItem::Named(bind_kind) = syn::hoisted_item_kind(kind)
                 && let DirectName::Present { name, span } =
                     syn::direct_name_info(child.green, child.span.start)
@@ -229,58 +241,60 @@ where
                 // Other container children do not hoist bindings.
             }
         }
+        reverse_from(stack, base);
     }
 
-    /// Hoist all named imports introduced by a `USE` item.
-    fn hoist_use_item(&mut self, use_node: GreenView<'_>, start: Offset) {
-        for child in syn::child_nodes(use_node, start) {
-            if schemas::raw_kind(child.green.0.kind().0) == SyntaxKind::USE_TREE {
-                self.hoist_use_tree(child, FoundIdent::Absent);
+    /// Process one `USE_TREE` work item, declaring leaf imports or pushing nested list trees.
+    fn step_hoist_use_tree(
+        &mut self,
+        tree: GreenSpan<'ast>,
+        inherited: FoundIdent<'ast>,
+        stack: &mut Vec<Work<'ast>>,
+    ) {
+        let info = syn::inspect_use_tree(tree, inherited, &mut self.use_segs);
+        if let FoundGreenSpan::Present(list) = info.list_node {
+            let base = stack.len();
+            for child in green_child_nodes(list.green, list.span.start) {
+                if schemas::raw_kind(child.green.0.kind().0) == SyntaxKind::USE_TREE {
+                    stack.push(Work::HoistUseTree {
+                        tree: child,
+                        inherited: info.last_seg,
+                    });
+                }
             }
+            reverse_from(stack, base);
+            return;
         }
-    }
-
-    /// Iteratively flatten one `USE_TREE` and declare each imported local binding.
-    fn hoist_use_tree(&mut self, tree: GreenSpan<'_>, parent_last: FoundIdent<'_>) {
-        let mut segs = Vec::new();
-        let mut stack = vec![(tree, parent_last)];
-        while let Some((cur, inherited)) = stack.pop() {
-            let info = syn::inspect_use_tree(cur, inherited, &mut segs);
-            if let FoundGreenSpan::Present(list) = info.list_node {
-                syn::push_use_tree_list(list, info.last_seg, &mut stack);
-                continue;
+        if info.is_star == Flag::Raised {
+            return;
+        }
+        match info.rename {
+            UseRename::Discard => {}
+            UseRename::Alias { name, span } => {
+                self.declare(
+                    span,
+                    tree.span,
+                    SyntaxKind::USE_TREE,
+                    name,
+                    RaBindingKind::Import,
+                );
             }
-            if info.is_star == Flag::Raised {
-                continue;
-            }
-            match info.rename {
-                UseRename::Discard => {}
-                UseRename::Alias { name, span } => {
+            UseRename::None => {
+                if let FoundIdent::Text(name) = info.last_seg {
                     self.declare(
-                        span,
-                        cur.span,
+                        info.last_span,
+                        tree.span,
                         SyntaxKind::USE_TREE,
                         name,
                         RaBindingKind::Import,
                     );
-                }
-                UseRename::None => {
-                    if let FoundIdent::Text(name) = info.last_seg {
-                        self.declare(
-                            info.last_span,
-                            cur.span,
-                            SyntaxKind::USE_TREE,
-                            name,
-                            RaBindingKind::Import,
-                        );
-                    }
                 }
             }
         }
     }
 
     /// Bind one pattern node and schedule any child patterns or embedded path references.
-    fn step_bind_pat<'ast>(
+    fn step_bind_pat(
         &mut self,
         pat: GreenSpan<'ast>,
         bind_kind: RaBindingKind,
@@ -326,7 +340,7 @@ where
     }
 
     /// Process one direct child of a `GENERIC_PARAM_LIST`.
-    fn step_generic_param<'ast>(&mut self, param: GreenSpan<'ast>, stack: &mut Vec<Work<'ast>>) {
+    fn step_generic_param(&mut self, param: GreenSpan<'ast>, stack: &mut Vec<Work<'ast>>) {
         let kind = schemas::raw_kind(param.green.0.kind().0);
         let bind_kind = if kind == SyntaxKind::TYPE_PARAM {
             RaBindingKind::Type
@@ -345,7 +359,7 @@ where
     }
 
     /// Process one direct child of a `PARAM_LIST`.
-    fn step_param<'ast>(&mut self, param: GreenSpan<'ast>, stack: &mut Vec<Work<'ast>>) {
+    fn step_param(&mut self, param: GreenSpan<'ast>, stack: &mut Vec<Work<'ast>>) {
         let kind = schemas::raw_kind(param.green.0.kind().0);
         if kind == SyntaxKind::SELF_PARAM {
             self.declare(
@@ -366,7 +380,7 @@ where
     }
 
     /// Record a lexical path reference and schedule any generic arguments inside `path`.
-    fn step_record_path<'ast>(
+    fn step_record_path(
         &mut self,
         path: GreenSpan<'ast>,
         use_span: ByteSpan,
@@ -384,7 +398,7 @@ where
     }
 
     /// Enter a `FOR_EXPR` scope after its iterable expression has been visited.
-    fn step_enter_for_scope<'ast>(
+    fn step_enter_for_scope(
         &mut self,
         span: ByteSpan,
         pat: FoundGreenSpan<'ast>,
@@ -404,10 +418,9 @@ where
         }
     }
 
-    /// Schedule an `IF_EXPR`, keeping `if let` bindings scoped strictly to condition and then-branch.
-    fn step_if_expr<'ast>(&mut self, node: GreenSpan<'ast>, stack: &mut Vec<Work<'ast>>) {
+    /// Push `IF_EXPR` children onto `stack`, popping `saved` immediately before any `else` branch.
+    fn push_if_children(node: GreenSpan<'ast>, saved: LexicalScopeId, stack: &mut Vec<Work<'ast>>) {
         let else_offset = syn::else_keyword_offset(node.green, node.span.start);
-        let saved = self.enter_scope(node.span);
         let base = stack.len();
         let mut popped = Flag::Lowered;
         for child in green_child_nodes(node.green, node.span.start) {
@@ -423,17 +436,53 @@ where
         reverse_from(stack, base);
     }
 
+    /// Push expression-level reference/field/record visits onto `stack`.
+    fn push_expr_visit(kind: SyntaxKind, node: GreenSpan<'ast>, stack: &mut Vec<Work<'ast>>) {
+        if kind == SyntaxKind::PATH_EXPR {
+            push_path_wrapper(node, BindingAccess::Read, stack);
+        } else if kind == SyntaxKind::PATH_TYPE {
+            push_path_wrapper(node, BindingAccess::Type, stack);
+        } else if kind == SyntaxKind::BIN_EXPR {
+            push_bin_expr(node, stack);
+        } else if matches!(kind, SyntaxKind::FIELD_EXPR | SyntaxKind::METHOD_CALL_EXPR) {
+            push_visit_skipping_name_ref(node.green, node.span.start, stack);
+        } else if kind == SyntaxKind::RECORD_EXPR_FIELD {
+            if syn::has_direct_colon(node.green) == Flag::Raised {
+                push_visit_skipping_name_ref(node.green, node.span.start, stack);
+            } else {
+                push_visit_children(node.green, node.span.start, stack);
+            }
+        } else if kind == SyntaxKind::RECORD_EXPR {
+            push_children_with(node.green, node.span.start, stack, |child, out| {
+                if schemas::raw_kind(child.green.0.kind().0) == SyntaxKind::PATH {
+                    out.push(Work::RecordPath {
+                        path: child,
+                        use_span: child.span,
+                        access: BindingAccess::Read,
+                    });
+                } else {
+                    out.push(Work::Visit(child));
+                }
+            });
+        } else {
+            push_visit_children(node.green, node.span.start, stack);
+        }
+    }
+
     /// Visit one Rust syntax node, populating scopes, bindings, and references via `stack`.
-    fn step_visit<'ast>(&mut self, node: GreenSpan<'ast>, stack: &mut Vec<Work<'ast>>) {
+    fn step_visit(&mut self, node: GreenSpan<'ast>, stack: &mut Vec<Work<'ast>>) {
         let kind = schemas::raw_kind(node.green.0.kind().0);
         if matches!(kind, SyntaxKind::USE | SyntaxKind::ATTR) {
             return;
         }
         if matches!(kind, SyntaxKind::STMT_LIST | SyntaxKind::ITEM_LIST) {
             let saved = self.enter_scope(node.span);
-            self.hoist_container(node.green, node.span.start);
             stack.push(Work::ExitScopeTo(saved));
             push_visit_children(node.green, node.span.start, stack);
+            stack.push(Work::HoistContainer {
+                green: node.green,
+                start: node.span.start,
+            });
             return;
         }
         if matches!(kind, SyntaxKind::FN | SyntaxKind::CLOSURE_EXPR) {
@@ -466,7 +515,8 @@ where
             return;
         }
         if kind == SyntaxKind::IF_EXPR {
-            self.step_if_expr(node, stack);
+            let saved = self.enter_scope(node.span);
+            Self::push_if_children(node, saved, stack);
             return;
         }
         if kind == SyntaxKind::WHILE_EXPR {
@@ -499,43 +549,7 @@ where
         {
             self.scope.record_node_scope(node.span);
         }
-        self.step_expr_or_item(node, kind, stack);
-    }
-
-    /// Schedule non-control-flow expressions, field/record accesses, and generic item declarations.
-    fn step_expr_or_item<'ast>(
-        &mut self,
-        node: GreenSpan<'ast>,
-        kind: SyntaxKind,
-        stack: &mut Vec<Work<'ast>>,
-    ) {
-        if kind == SyntaxKind::PATH_EXPR {
-            push_path_wrapper(node, BindingAccess::Read, stack);
-        } else if kind == SyntaxKind::PATH_TYPE {
-            push_path_wrapper(node, BindingAccess::Type, stack);
-        } else if kind == SyntaxKind::BIN_EXPR {
-            push_bin_expr(node, stack);
-        } else if matches!(kind, SyntaxKind::FIELD_EXPR | SyntaxKind::METHOD_CALL_EXPR) {
-            push_visit_skipping_name_ref(node.green, node.span.start, stack);
-        } else if kind == SyntaxKind::RECORD_EXPR_FIELD {
-            if syn::has_direct_colon(node.green) == Flag::Raised {
-                push_visit_skipping_name_ref(node.green, node.span.start, stack);
-            } else {
-                push_visit_children(node.green, node.span.start, stack);
-            }
-        } else if kind == SyntaxKind::RECORD_EXPR {
-            push_children_with(node.green, node.span.start, stack, |child, out| {
-                if schemas::raw_kind(child.green.0.kind().0) == SyntaxKind::PATH {
-                    out.push(Work::RecordPath {
-                        path: child,
-                        use_span: child.span,
-                        access: BindingAccess::Read,
-                    });
-                } else {
-                    out.push(Work::Visit(child));
-                }
-            });
-        } else if matches!(
+        if matches!(
             kind,
             SyntaxKind::STRUCT
                 | SyntaxKind::ENUM
@@ -553,7 +567,7 @@ where
                 }
             });
         } else {
-            push_visit_children(node.green, node.span.start, stack);
+            Self::push_expr_visit(kind, node, stack);
         }
     }
 }

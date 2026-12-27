@@ -8,7 +8,7 @@ use instrumentation::Instruments as _;
 use ryo_language::walk::concepts::syntax_tree::interface::SyntaxTreeServicePort;
 
 /// Static ZST clock adapter eliminating per-opcode timing branches from `exec_ops`.
-pub(super) trait LocalOpClock {
+pub(in super::super) trait LocalOpClock {
     /// Capture a start timestamp before executing a local or axis opcode.
     fn stamp<Owner, T>(
         session_svc: &MatcherSessionService<'_, Owner, T>,

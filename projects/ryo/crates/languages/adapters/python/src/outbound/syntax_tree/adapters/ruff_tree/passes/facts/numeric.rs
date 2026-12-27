@@ -31,36 +31,75 @@ impl NumericSign {
     }
 }
 
-/// Convert one 4-bit nibble (`0..=15`) into its lowercase ASCII hexadecimal character.
-fn hex_nibble(nibble: u8) -> char {
-    let digit = nibble & 0x0f;
-    if digit < 10 {
-        char::from(b'0' + digit)
-    } else {
-        char::from(b'a' + (digit - 10))
-    }
+/// Reusable builder for lexicographically sortable numeric order strings.
+struct OrderKeyBuf {
+    /// Encoded order key text.
+    out: String,
 }
 
-/// Append big-endian lowercase hexadecimal digits of `bytes` into `out`.
-fn push_hex_bytes<const N: usize>(out: &mut String, bytes: [u8; N]) {
-    for byte in bytes {
-        out.push(hex_nibble(byte >> 4));
-        out.push(hex_nibble(byte & 0x0f));
+impl OrderKeyBuf {
+    /// Allocate an empty order-key buffer with initial byte capacity.
+    fn with_capacity(capacity: usize) -> Self {
+        Self {
+            out: String::with_capacity(capacity),
+        }
+    }
+
+    /// Append a signed `u128` magnitude (`i0`/`i1` + 32 big-endian lowercase hex digits).
+    fn push_u128_order(&mut self, magnitude: u128, sign: NumericSign) {
+        let (tag, bits) = if sign == NumericSign::Negative && magnitude > 0_u128 {
+            ('0', !magnitude)
+        } else {
+            ('1', magnitude)
+        };
+        self.out.push('i');
+        self.out.push(tag);
+        for byte in bits.to_be_bytes() {
+            let hi = (byte >> 4_u8) & 0x0f_u8;
+            let lo = byte & 0x0f_u8;
+            self.out.push(if hi < 10_u8 {
+                char::from(b'0' + hi)
+            } else {
+                char::from(b'a' + (hi - 10_u8))
+            });
+            self.out.push(if lo < 10_u8 {
+                char::from(b'0' + lo)
+            } else {
+                char::from(b'a' + (lo - 10_u8))
+            });
+        }
+    }
+
+    /// Append a `'.'` separator followed by 16 big-endian lowercase hex digits for fractional bits.
+    fn push_frac_hex(&mut self, ord_frac: u64) {
+        self.out.push('.');
+        for byte in ord_frac.to_be_bytes() {
+            let hi = (byte >> 4_u8) & 0x0f_u8;
+            let lo = byte & 0x0f_u8;
+            self.out.push(if hi < 10_u8 {
+                char::from(b'0' + hi)
+            } else {
+                char::from(b'a' + (hi - 10_u8))
+            });
+            self.out.push(if lo < 10_u8 {
+                char::from(b'0' + lo)
+            } else {
+                char::from(b'a' + (lo - 10_u8))
+            });
+        }
+    }
+
+    /// Consume the builder into its encoded order key string.
+    fn into_string(self) -> String {
+        self.out
     }
 }
 
 /// Format a `u128` magnitude and sign into a lexicographically sortable integer order key string.
 fn format_u128_order(magnitude: u128, sign: NumericSign) -> String {
-    let (tag, bits) = if sign == NumericSign::Negative && magnitude > 0 {
-        ('0', !magnitude)
-    } else {
-        ('1', magnitude)
-    };
-    let mut out = String::with_capacity(34_usize);
-    out.push('i');
-    out.push(tag);
-    push_hex_bytes(&mut out, bits.to_be_bytes());
-    out
+    let mut buf = OrderKeyBuf::with_capacity(34_usize);
+    buf.push_u128_order(magnitude, sign);
+    buf.into_string()
 }
 
 /// Encode an unsigned arbitrary-precision decimal digit string (`>= 2^64`) with `sign`
@@ -98,61 +137,73 @@ fn encode_bigint_decimal_order(digits: &str, sign: NumericSign) -> Result<String
     }
 }
 
-/// Multiply a base-`10^9` unsigned big integer in place by `2^step` (`1 <= step <= 30`).
-fn mul_limbs_pow2(limbs: &mut [u32; MAX_FLOAT_DECIMAL_LIMBS], limb_len: &mut usize, step: u32) {
-    let mut carry = 0_u64;
-    for slot in limbs.iter_mut().take(*limb_len) {
-        let prod = (u64::from(*slot) << step) + carry;
-        *slot = u32::try_from(prod % DECIMAL_LIMB_BASE).unwrap_or(0_u32);
-        carry = prod / DECIMAL_LIMB_BASE;
-    }
-    while carry > 0_u64 {
-        if let Some(slot) = limbs.get_mut(*limb_len) {
-            *slot = u32::try_from(carry % DECIMAL_LIMB_BASE).unwrap_or(0_u32);
-            *limb_len += 1_usize;
-        }
-        carry /= DECIMAL_LIMB_BASE;
-    }
+/// Stack-allocated base-`10^9` unsigned big integer for expanding large binary64 floats.
+struct DecimalLimbs {
+    /// Little-endian base-`10^9` limbs.
+    limbs: [u32; MAX_FLOAT_DECIMAL_LIMBS],
+    /// Count of active limbs.
+    len: usize,
 }
 
-/// Expand a finite binary64 float with `2^64 <= |x| < inf` (`1087 <= exp_bits <= 2046`)
-/// into its exact unsigned decimal digit representation (`(2^52 + mantissa) * 2^(exp_bits - 1075)`).
-fn format_large_float_decimal(mantissa: u64, exp_bits: u64) -> String {
-    let sig = (1_u64 << 52_u32) | mantissa;
-    let shift = u32::try_from(exp_bits.saturating_sub(1075_u64)).unwrap_or(0_u32);
-    let mut limbs = [0_u32; MAX_FLOAT_DECIMAL_LIMBS];
-    let lo = u32::try_from(sig % DECIMAL_LIMB_BASE).unwrap_or(0_u32);
-    let hi = u32::try_from(sig / DECIMAL_LIMB_BASE).unwrap_or(0_u32);
-    limbs[0] = lo;
-    let mut limb_len = if hi > 0_u32 {
-        limbs[1] = hi;
-        2_usize
-    } else {
-        1_usize
-    };
-    let mut remaining = shift;
-    while remaining > 0_u32 {
-        let step = remaining.min(30_u32);
-        mul_limbs_pow2(&mut limbs, &mut limb_len, step);
-        remaining -= step;
+impl DecimalLimbs {
+    /// Initialize from a 53-bit IEEE-754 significand (`< 2^53 < 10^16 < (10^9)^2`).
+    fn from_sig(sig: u64) -> Self {
+        let mut limbs = [0_u32; MAX_FLOAT_DECIMAL_LIMBS];
+        let lo = u32::try_from(sig % DECIMAL_LIMB_BASE).unwrap_or(0_u32);
+        let hi = u32::try_from(sig / DECIMAL_LIMB_BASE).unwrap_or(0_u32);
+        limbs[0] = lo;
+        let len = if hi > 0_u32 {
+            limbs[1] = hi;
+            2_usize
+        } else {
+            1_usize
+        };
+        Self { limbs, len }
     }
-    let mut digits = String::with_capacity(limb_len * 9_usize);
-    if let Some(&top) = limbs.get(limb_len.saturating_sub(1_usize))
-        && let Err(err) = write!(digits, "{top}")
-    {
-        debug_assert!(!err.to_string().is_empty(), "String write never fails");
-    }
-    for &limb in limbs
-        .get(..limb_len.saturating_sub(1_usize))
-        .unwrap_or_default()
-        .iter()
-        .rev()
-    {
-        if let Err(err) = write!(digits, "{limb:09}") {
-            debug_assert!(!err.to_string().is_empty(), "String write never fails");
+
+    /// Multiply in place by `2^step` (`1 <= step <= 30`).
+    ///
+    /// Because `step <= 30`, the outgoing carry is strictly below `2^30 < 2 * 10^9`, so at most
+    /// two new base-`10^9` limbs are appended per call.
+    fn mul_pow2(&mut self, step: u32) {
+        let mut carry = 0_u64;
+        for slot in self.limbs.iter_mut().take(self.len) {
+            let prod = (u64::from(*slot) << step) + carry;
+            *slot = u32::try_from(prod % DECIMAL_LIMB_BASE).unwrap_or(0_u32);
+            carry = prod / DECIMAL_LIMB_BASE;
+        }
+        if carry > 0_u64 {
+            if let Some(slot) = self.limbs.get_mut(self.len) {
+                *slot = u32::try_from(carry % DECIMAL_LIMB_BASE).unwrap_or(0_u32);
+                self.len += 1_usize;
+            }
+            let top_carry = carry / DECIMAL_LIMB_BASE;
+            if top_carry > 0_u64
+                && let Some(slot) = self.limbs.get_mut(self.len)
+            {
+                *slot = u32::try_from(top_carry).unwrap_or(0_u32);
+                self.len += 1_usize;
+            }
         }
     }
-    digits
+
+    /// Format the active base-`10^9` limbs into canonical decimal digits with no leading zeros.
+    fn to_digits(&self) -> String {
+        let mut digits = String::with_capacity(self.len * 9_usize);
+        if let Some(active) = self.limbs.get(..self.len)
+            && let Some((&top, rest)) = active.split_last()
+        {
+            if let Err(err) = write!(digits, "{top}") {
+                debug_assert!(!err.to_string().is_empty(), "String write never fails");
+            }
+            for &limb in rest.iter().rev() {
+                if let Err(err) = write!(digits, "{limb:09}") {
+                    debug_assert!(!err.to_string().is_empty(), "String write never fails");
+                }
+            }
+        }
+        digits
+    }
 }
 
 /// Encode a non-NaN IEEE-754 `f64` with `sign` into the same unified total-order domain as integers.
@@ -172,7 +223,9 @@ fn encode_float_order(float_val: f64, sign: NumericSign) -> Result<String, FactM
     let exp_bits = (bits >> 52_u32) & 0x7ff_u64;
     let mantissa = bits & 0x000f_ffff_ffff_ffff_u64;
     if exp_bits == 0_u64 && mantissa == 0_u64 {
-        return Ok(format_u128_order(0_u128, NumericSign::Positive));
+        let mut buf = OrderKeyBuf::with_capacity(34_usize);
+        buf.push_u128_order(0_u128, NumericSign::Positive);
+        return Ok(buf.into_string());
     }
     if exp_bits == 0x7ff_u64 {
         return Ok(if is_neg {
@@ -182,7 +235,15 @@ fn encode_float_order(float_val: f64, sign: NumericSign) -> Result<String, FactM
         });
     }
     if exp_bits >= 1087_u64 {
-        let digits = format_large_float_decimal(mantissa, exp_bits);
+        let sig = (1_u64 << 52_u32) | mantissa;
+        let mut remaining = u32::try_from(exp_bits.saturating_sub(1075_u64)).unwrap_or(0_u32);
+        let mut decimal = DecimalLimbs::from_sig(sig);
+        while remaining > 0_u32 {
+            let step = remaining.min(30_u32);
+            decimal.mul_pow2(step);
+            remaining -= step;
+        }
+        let digits = decimal.to_digits();
         let eff_sign = if is_neg {
             NumericSign::Negative
         } else {
@@ -217,7 +278,9 @@ fn encode_float_order(float_val: f64, sign: NumericSign) -> Result<String, FactM
         } else {
             NumericSign::Positive
         };
-        return Ok(format_u128_order(u128::from(int_mag), eff_sign));
+        let mut buf = OrderKeyBuf::with_capacity(34_usize);
+        buf.push_u128_order(u128::from(int_mag), eff_sign);
+        return Ok(buf.into_string());
     }
     let (floor_mag, floor_sign, ord_frac) = if is_neg {
         (
@@ -228,16 +291,31 @@ fn encode_float_order(float_val: f64, sign: NumericSign) -> Result<String, FactM
     } else {
         (u128::from(int_mag), NumericSign::Positive, frac_bits)
     };
-    let mut out = String::with_capacity(51_usize);
-    out.push_str(&format_u128_order(floor_mag, floor_sign));
-    out.push('.');
-    push_hex_bytes(&mut out, ord_frac.to_be_bytes());
-    Ok(out)
+    let mut buf = OrderKeyBuf::with_capacity(51_usize);
+    buf.push_u128_order(floor_mag, floor_sign);
+    buf.push_frac_hex(ord_frac);
+    Ok(buf.into_string())
 }
 
-/// Encode a parsed Ruff `Number` with `sign` into a lexicographically sortable order key string.
-fn encode_numeric_order(number: &Number, sign: NumericSign) -> Result<String, FactMiss> {
-    match number {
+/// Lexicographically sortable numeric order key text for Python integer/float/boolean literals
+/// (with optional leading unary `+`/`-` signs).
+pub(super) fn numeric_order_text(mut node: AnyNodeRef<'_>) -> Result<String, FactMiss> {
+    let mut sign = NumericSign::Positive;
+    while let AnyNodeRef::ExprUnaryOp(unary) = node {
+        match unary.op {
+            UnaryOp::USub => sign = sign.negate(),
+            UnaryOp::UAdd => {}
+            UnaryOp::Invert | UnaryOp::Not => return Err(FactMiss::Inapplicable),
+        }
+        node = AnyNodeRef::from(unary.operand.as_ref());
+    }
+    if let AnyNodeRef::ExprBooleanLiteral(lit) = node {
+        return Ok(format_u128_order(u128::from(u8::from(lit.value)), sign));
+    }
+    let AnyNodeRef::ExprNumberLiteral(lit) = node else {
+        return Err(FactMiss::Inapplicable);
+    };
+    match &lit.value {
         Number::Int(int) => {
             if let Some(value) = int.as_u64() {
                 return Ok(format_u128_order(u128::from(value), sign));
@@ -270,28 +348,6 @@ fn encode_numeric_order(number: &Number, sign: NumericSign) -> Result<String, Fa
             encode_float_order(*float_val, sign)
         }
         Number::Complex { .. } => Err(FactMiss::Inapplicable),
-    }
-}
-
-/// Lexicographically sortable numeric order key text for Python integer/float/boolean literals
-/// (with optional leading unary `+`/`-` signs).
-pub(super) fn numeric_order_text(mut node: AnyNodeRef<'_>) -> Result<String, FactMiss> {
-    let mut sign = NumericSign::Positive;
-    loop {
-        if let AnyNodeRef::ExprUnaryOp(unary) = node {
-            match unary.op {
-                UnaryOp::USub => sign = sign.negate(),
-                UnaryOp::UAdd => {}
-                UnaryOp::Invert | UnaryOp::Not => return Err(FactMiss::Inapplicable),
-            }
-            node = AnyNodeRef::from(unary.operand.as_ref());
-        } else if let AnyNodeRef::ExprNumberLiteral(lit) = node {
-            return encode_numeric_order(&lit.value, sign);
-        } else if let AnyNodeRef::ExprBooleanLiteral(lit) = node {
-            return Ok(format_u128_order(u128::from(u8::from(lit.value)), sign));
-        } else {
-            return Err(FactMiss::Inapplicable);
-        }
     }
 }
 

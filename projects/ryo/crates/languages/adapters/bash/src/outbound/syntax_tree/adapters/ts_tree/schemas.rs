@@ -1,8 +1,9 @@
 //! Pure grammar-table builders, operator extraction, UTF-8 decoding, line continuations, and comment scanning.
 
+use super::constants::{COMMENTS_RETAIN_CAP, DIAGNOSTICS_RETAIN_CAP, PARSER_RETAIN_BYTES};
 use super::types::{
-    BashNode, GrammarTables, LeafToken, NamedMapping, OperatorLookup, RootNodeId, SourceText,
-    TsTreeStorage,
+    AstChildCursor, BashNode, GrammarTables, LeafToken, NamedMapping, OperatorLookup, ParserSlot,
+    RootNodeId, SourceText, TsTreeStorage,
 };
 use crate::domain::labels::types::Field;
 use crate::domain::nodes::types::Node;
@@ -10,12 +11,13 @@ use crate::domain::syntax::types::{self as syntax_types, Kind};
 use crate::domain::tokens::types::Token;
 use rustc_hash::FxHashMap;
 use ryo_language::author::types::ByteSlice;
+use ryo_language::connection::errors::WalkError;
 use ryo_language::walk::concepts::syntax_stream::schema::RawComment;
 use ryo_language::walk::concepts::syntax_tree::schema::{NodeOperator, OperatorTag, SiblingEdges};
 use ryo_language::{ByteSpan, FieldCode, Flag, KindBits, Offset};
 use std::borrow::Cow;
 use strum::IntoEnumIterator as _;
-use tree_sitter::{Language, Node as TsNode, Parser, Tree, TreeCursor};
+use tree_sitter::{Language, Node as TsNode, Parser, Tree};
 
 /// Raw `tree-sitter-bash` byte range schema converted into a `ByteSpan`.
 pub(super) struct TsRangeSpanSchema {
@@ -34,15 +36,50 @@ impl From<TsRangeSpanSchema> for ByteSpan {
     }
 }
 
-/// Construct worker-local parser storage configured with `language`.
-pub(super) fn new_storage(language: &Language) -> TsTreeStorage {
-    let mut parser = Parser::new();
-    let ready = if parser.set_language(language).is_ok() {
-        Flag::Raised
+/// Construct empty worker-local parser and scratch storage.
+pub(super) const fn new_storage() -> TsTreeStorage {
+    TsTreeStorage {
+        parser: ParserSlot::Uninitialized,
+        comments: Vec::new(),
+        diagnostics: Vec::new(),
+    }
+}
+
+/// Obtain or lazily initialize the reusable `tree-sitter-bash` parser inside worker storage.
+pub(super) fn ensure_parser<'s>(
+    storage: &'s mut TsTreeStorage,
+    language: &Language,
+) -> Result<&'s mut Parser, WalkError> {
+    if matches!(storage.parser, ParserSlot::Uninitialized) {
+        let mut parser = Parser::new();
+        if parser.set_language(language).is_err() {
+            return Err(WalkError::Library);
+        }
+        storage.parser = ParserSlot::Ready(parser);
+    }
+    match &mut storage.parser {
+        ParserSlot::Ready(parser) => Ok(parser),
+        ParserSlot::Uninitialized => Err(WalkError::Library),
+    }
+}
+
+/// Reset parser and bounded scratch buffers between files so worker memory stays capped.
+pub(super) fn reset_storage(storage: &mut TsTreeStorage, source_bytes: usize) {
+    if source_bytes > PARSER_RETAIN_BYTES {
+        storage.parser = ParserSlot::Uninitialized;
+    } else if let ParserSlot::Ready(parser) = &mut storage.parser {
+        parser.reset();
     } else {
-        Flag::Lowered
-    };
-    TsTreeStorage { parser, ready }
+        // Parser was not initialized.
+    }
+    storage.comments.clear();
+    if storage.comments.capacity() > COMMENTS_RETAIN_CAP {
+        storage.comments.shrink_to(COMMENTS_RETAIN_CAP);
+    }
+    storage.diagnostics.clear();
+    if storage.diagnostics.capacity() > DIAGNOSTICS_RETAIN_CAP {
+        storage.diagnostics.shrink_to(DIAGNOSTICS_RETAIN_CAP);
+    }
 }
 
 /// Lookup `KindBits` for a `tree-sitter` `kind_id` in O(1).
@@ -129,44 +166,46 @@ pub(super) fn to_offset(byte_pos: usize) -> Offset {
     Offset::from(u32::try_from(byte_pos).unwrap_or(u32::MAX))
 }
 
-/// Push direct AST children of `node` with exact O(1) `SiblingEdges` reusing `cursor`.
-#[inline]
-pub(super) fn push_ast_children<'ast>(
-    node: BashNode<'ast>,
-    tables: &GrammarTables,
-    cursor: &mut TreeCursor<'ast>,
-    out: &mut Vec<BashNode<'ast>>,
-) {
-    if is_leaf(tables, node.raw.kind_id()) == Flag::Raised {
-        return;
-    }
-    let start = out.len();
-    cursor.reset(node.raw);
-    if cursor.goto_first_child() {
-        loop {
-            let child = cursor.node();
-            if is_ast(tables, child.kind_id()) == Flag::Raised {
-                let field_code = cursor.field_id().map_or(FieldCode::NO_FIELD, |raw_id| {
-                    field_code(tables, raw_id.get())
-                });
-                out.push(BashNode {
-                    raw: child,
-                    field_code,
-                    edges: SiblingEdges::Both,
-                });
-            }
-            if !cursor.goto_next_sibling() {
-                break;
+impl<'ast> AstChildCursor<'ast> {
+    /// Push direct AST children of `node` with exact O(1) `SiblingEdges` reusing `self`.
+    #[inline]
+    pub(super) fn push_ast_children(
+        &mut self,
+        node: BashNode<'ast>,
+        tables: &GrammarTables,
+        out: &mut Vec<BashNode<'ast>>,
+    ) {
+        if is_leaf(tables, node.raw.kind_id()) == Flag::Raised {
+            return;
+        }
+        let start = out.len();
+        self.0.reset(node.raw);
+        if self.0.goto_first_child() {
+            loop {
+                let child = self.0.node();
+                if is_ast(tables, child.kind_id()) == Flag::Raised {
+                    let field_code = self.0.field_id().map_or(FieldCode::NO_FIELD, |raw_id| {
+                        field_code(tables, raw_id.get())
+                    });
+                    out.push(BashNode {
+                        raw: child,
+                        field_code,
+                        edges: SiblingEdges::Both,
+                    });
+                }
+                if !self.0.goto_next_sibling() {
+                    break;
+                }
             }
         }
-    }
-    if let Some(slice) = out.get_mut(start..) {
-        match slice {
-            [] => {}
-            [sole] => sole.edges = SiblingEdges::Neither,
-            [first, .., last] => {
-                first.edges = SiblingEdges::NoPrev;
-                last.edges = SiblingEdges::NoNext;
+        if let Some(slice) = out.get_mut(start..) {
+            match slice {
+                [] => {}
+                [sole] => sole.edges = SiblingEdges::Neither,
+                [first, .., last] => {
+                    first.edges = SiblingEdges::NoPrev;
+                    last.edges = SiblingEdges::NoNext;
+                }
             }
         }
     }
@@ -189,10 +228,10 @@ pub(super) fn node_span(raw: TsNode<'_>, root_id: RootNodeId, source_len: Offset
 
 /// Borrow the source slice spanned by `raw`.
 pub(super) fn node_text<'ast>(raw: TsNode<'_>, source: SourceText<'ast>) -> &'ast str {
-    source
-        .0
-        .get(raw.start_byte()..raw.end_byte())
-        .unwrap_or_default()
+    let Some(slice) = source.0.get(raw.start_byte()..raw.end_byte()) else {
+        return "";
+    };
+    slice
 }
 
 /// Map a `tree-sitter-bash` named symbol spelling to its `Node` variant or trivia `Token`.
@@ -607,72 +646,52 @@ pub(super) fn logical_line_end(source: SourceText<'_>, offset: Offset) -> Offset
     to_offset(pos)
 }
 
-/// Push all direct children of `node` onto `stack` in reverse order.
-fn push_all_children<'a>(node: TsNode<'a>, stack: &mut Vec<TsNode<'a>>) {
-    let mut cursor = node.walk();
-    if cursor.goto_first_child() {
-        let base = stack.len();
-        loop {
-            stack.push(cursor.node());
-            if !cursor.goto_next_sibling() {
-                break;
-            }
-        }
-        if let Some(pushed) = stack.get_mut(base..) {
-            pushed.reverse();
-        }
-    }
-}
-
-/// Push error-bearing direct children of `node` onto `stack` in reverse order.
-fn push_error_children<'a>(node: TsNode<'a>, stack: &mut Vec<TsNode<'a>>) {
-    let mut cursor = node.walk();
-    if cursor.goto_first_child() {
-        let base = stack.len();
-        loop {
-            let child = cursor.node();
-            if child.has_error() || child.is_error() || child.is_missing() {
-                stack.push(child);
-            }
-            if !cursor.goto_next_sibling() {
-                break;
-            }
-        }
-        if let Some(pushed) = stack.get_mut(base..) {
-            pushed.reverse();
-        }
-    }
-}
-
-/// Collect all `#` line comments (and leading shebang) in byte order with the leading `#` stripped.
-pub(super) fn collect_comments(tree: &Tree, source: SourceText<'_>) -> Box<[RawComment]> {
-    let mut out = Vec::new();
-    let mut stack = vec![tree.root_node()];
-    while let Some(node) = stack.pop() {
-        if node.kind() == "comment" {
-            let start = node.start_byte();
-            let end = node.end_byte();
-            let text = source.0.get(start..end).unwrap_or_default();
-            let body_start = if text.starts_with('#') {
-                start + 1_usize
+/// Collect all `# ...` Bash comments in byte order into `out` with leading `#` stripped from `body`.
+pub(super) fn collect_comments_into<'ast>(
+    tree: &Tree,
+    source: SourceText<'_>,
+    out: &'ast mut Vec<RawComment>,
+) -> &'ast [RawComment] {
+    out.clear();
+    let mut cursor = tree.root_node().walk();
+    let mut ascending = Flag::Lowered;
+    loop {
+        if ascending == Flag::Lowered {
+            let node = cursor.node();
+            if node.kind() == "comment" {
+                let start = node.start_byte();
+                let end = node.end_byte();
+                let text = node_text(node, source);
+                let body_start = if text.starts_with('#') {
+                    start + 1_usize
+                } else {
+                    start
+                };
+                out.push(RawComment {
+                    span: ByteSpan {
+                        start: to_offset(start),
+                        end: to_offset(end),
+                    },
+                    body: ByteSpan {
+                        start: to_offset(body_start),
+                        end: to_offset(end),
+                    },
+                });
+            } else if cursor.goto_first_child() {
+                continue;
             } else {
-                start
-            };
-            out.push(RawComment {
-                span: ByteSpan {
-                    start: to_offset(start),
-                    end: to_offset(end),
-                },
-                body: ByteSpan {
-                    start: to_offset(body_start),
-                    end: to_offset(end),
-                },
-            });
-            continue;
+                // Leaf non-comment node; ascend to next sibling or parent.
+            }
         }
-        push_all_children(node, &mut stack);
+        if cursor.goto_next_sibling() {
+            ascending = Flag::Lowered;
+        } else if cursor.goto_parent() {
+            ascending = Flag::Raised;
+        } else {
+            break;
+        }
     }
-    out.into_boxed_slice()
+    out.as_slice()
 }
 
 /// Collect syntax error spans from a `tree-sitter` tree when `root_node().has_error()`.
@@ -681,19 +700,29 @@ pub(super) fn collect_syntax_errors(tree: &Tree, out: &mut Vec<ByteSpan>) {
     if !root.has_error() {
         return;
     }
-    let mut stack = vec![root];
-    while let Some(node) = stack.pop() {
-        if node.is_error() || node.is_missing() {
-            out.push(ByteSpan {
-                start: to_offset(node.start_byte()),
-                end: to_offset(node.end_byte()),
-            });
-            continue;
+    let mut cursor = root.walk();
+    let mut ascending = Flag::Lowered;
+    loop {
+        if ascending == Flag::Lowered {
+            let node = cursor.node();
+            if node.is_error() || node.is_missing() {
+                out.push(ByteSpan {
+                    start: to_offset(node.start_byte()),
+                    end: to_offset(node.end_byte()),
+                });
+            } else if node.has_error() && cursor.goto_first_child() {
+                continue;
+            } else {
+                // Error-free or leaf node; ascend to next sibling or parent.
+            }
         }
-        if !node.has_error() {
-            continue;
+        if cursor.goto_next_sibling() {
+            ascending = Flag::Lowered;
+        } else if cursor.goto_parent() {
+            ascending = Flag::Raised;
+        } else {
+            break;
         }
-        push_error_children(node, &mut stack);
     }
 }
 

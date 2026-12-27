@@ -433,8 +433,10 @@ impl<
             FileId::from(0_u32),
             &Bytes::empty(),
             &observed,
-            &mut symbols,
-            &mut file_rows,
+            crate::connection::concepts::project_rows::types::ProjectOutput {
+                symbols: &mut symbols,
+                rows: &mut file_rows,
+            },
         );
         if expected_per_file == PerFileSupport::Unsupported {
             if !matches!(outcome, Err(ProjectError::Unsupported)) {
@@ -466,7 +468,13 @@ impl<
                 .linked
                 .as_ref()
                 .project
-                .project(&probe, &mut symbols, &mut rows)
+                .project(
+                    &probe,
+                    crate::connection::concepts::project_rows::types::ProjectOutput {
+                        symbols: &mut symbols,
+                        rows: &mut rows,
+                    },
+                )
                 .map_err(ProjectContractError::UnrelatedProjectFailed)?;
             if !resolved.refused.is_empty() {
                 return Err(ProjectContractError::UnrelatedProjectParsedManifest {
@@ -598,7 +606,7 @@ pub(super) fn refusal(error: Result<(), WalkError>) -> Result<(), NamingContract
     require_refusal(error)
 }
 
-impl<I, W, P, H: FnMut(HeapReading) -> HeapBytes> NumberedConsumerServicePort
+impl<I: Instruments, W, P, H: FnMut(HeapReading) -> HeapBytes> NumberedConsumerServicePort
     for ParseMemoryService<ProbeState<'_, I, W, P, H>>
 {
     type Session<'a, F>
@@ -614,57 +622,67 @@ impl<'a, S, F> From<(&'a mut S, &'a mut F)> for ParseMemoryService<ProbeDelivery
         }
     }
 }
-impl<I, W, P, H: FnMut(HeapReading) -> HeapBytes, F: FileFactsServicePort> ConsumeServicePort
+impl<I: Instruments, W, P, H: FnMut(HeapReading) -> HeapBytes, F: FileFactsServicePort>
+    ConsumeServicePort
     for ParseMemoryService<ProbeDelivery<'_, ParseMemoryService<ProbeState<'_, I, W, P, H>>, F>>
 {
     fn consume(self, file: NumberedFile<'_>, symbols: &mut Symbols) {
-        let live_symbols = hint::black_box(symbols);
-        debug_assert_eq!(
-            live_symbols.0.start.len(),
-            live_symbols.0.end.len(),
-            "symbol spans must remain balanced"
-        );
         let ProbeDelivery { probe, facts } = self.state;
         let state = &mut probe.state;
-        state.observed = ProbePublication::Published(ObservedWalk {
-            elements: FileSummary::from(hint::black_box(file.tree)).elements,
-            completeness: file.completeness,
-        });
-        match &state.reading {
-            Reading::Peak => {
-                state.fills = facts.fills_are_complete();
-                let tree = hint::black_box(file.tree);
+        state.instruments.clone().measure(
+            PointName::from(concat!(
+                module_path!(),
+                stringify!(::),
+                stringify!(ParseMemoryService.consume)
+            )),
+            || {
+                let live_symbols = hint::black_box(symbols);
                 debug_assert_eq!(
-                    FileSummary::from(tree).elements,
-                    FileSummary::from(file.tree).elements,
-                    "borrowed tree must stay live until peak heap sample"
+                    live_symbols.0.start.len(),
+                    live_symbols.0.end.len(),
+                    "symbol spans must remain balanced"
                 );
-                state.during = (state.heap)(HeapReading::Peak);
-            }
-            Reading::Seen => {
-                let notes = hint::black_box(file.notes);
-                let words = hint::black_box(file.words);
-                debug_assert_eq!(
-                    notes.as_ref().len(),
-                    file.notes.as_ref().len(),
-                    "borrowed notes must stay live during delivery"
-                );
-                debug_assert_eq!(
-                    words.as_ref().len(),
-                    file.words.as_ref().len(),
-                    "borrowed words must stay live during delivery"
-                );
-            }
-            Reading::Render(context) => {
-                state.outcome = ProbePublication::Published(facts.render(
-                    RenderRequest {
-                        node: Position::from(0_u32),
-                        context,
-                    },
-                    file.fact_words,
-                ));
-            }
-        }
+                state.observed = ProbePublication::Published(ObservedWalk {
+                    elements: FileSummary::from(hint::black_box(file.tree)).elements,
+                    completeness: file.completeness,
+                });
+                match &state.reading {
+                    Reading::Peak => {
+                        state.fills = facts.fills_are_complete();
+                        let tree = hint::black_box(file.tree);
+                        debug_assert_eq!(
+                            FileSummary::from(tree).elements,
+                            FileSummary::from(file.tree).elements,
+                            "borrowed tree must stay live until peak heap sample"
+                        );
+                        state.during = (state.heap)(HeapReading::Peak);
+                    }
+                    Reading::Seen => {
+                        let notes = hint::black_box(file.notes);
+                        let words = hint::black_box(file.words);
+                        debug_assert_eq!(
+                            notes.as_ref().len(),
+                            file.notes.as_ref().len(),
+                            "borrowed notes must stay live during delivery"
+                        );
+                        debug_assert_eq!(
+                            words.as_ref().len(),
+                            file.words.as_ref().len(),
+                            "borrowed words must stay live during delivery"
+                        );
+                    }
+                    Reading::Render(context) => {
+                        state.outcome = ProbePublication::Published(facts.render(
+                            RenderRequest {
+                                node: Position::from(0_u32),
+                                context,
+                            },
+                            file.fact_words,
+                        ));
+                    }
+                }
+            },
+        );
     }
 }
 

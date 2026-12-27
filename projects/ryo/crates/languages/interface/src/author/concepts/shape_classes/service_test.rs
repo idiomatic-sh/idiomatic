@@ -36,8 +36,10 @@ fn pos(index: u32) -> Position {
 fn table(write: impl FnOnce(&mut TableBuilder<'_>)) -> Elements {
     let (mut elements, mut symbols) = (Elements::empty(), Symbols::empty());
     let mut builder = author_fixture::writer(Off).table_builder(
-        &mut elements,
-        &mut symbols,
+        crate::author::concepts::element_reads::types::TableStorage {
+            elements: &mut elements,
+            symbols: &mut symbols,
+        },
         ByteSlice::from(&b"abcdefgh"[..]),
     );
     write(&mut builder);

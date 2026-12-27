@@ -65,6 +65,27 @@ struct BindingCollector<'ast> {
     extra_list_refs: Vec<&'ast str>,
 }
 
+/// Traversal stack wrapper for iterative DOM binding walks.
+struct WalkStack<'ast>(Vec<WalkStep<'ast>>);
+
+impl<'ast> WalkStack<'ast> {
+    /// Push child DOM nodes in reverse order onto the iterative traversal stack.
+    fn push_children(&mut self, children: &'ast [Child], parent: ElementParent) {
+        let total = children.len();
+        self.0.reserve(total);
+        for (index, child) in children.iter().enumerate().rev() {
+            self.0.push(WalkStep {
+                node: HtmlNode {
+                    inner: schemas::child_inner(child),
+                    field: FieldCode::NO_FIELD,
+                    edges: schemas::sibling_edges_at(index, total),
+                },
+                parent,
+            });
+        }
+    }
+}
+
 impl<'ast> BindingCollector<'ast> {
     /// Record one container node in `ancestors` and return its `ElementParent` slot.
     #[inline]
@@ -74,6 +95,60 @@ impl<'ast> BindingCollector<'ast> {
         };
         self.ancestors.push(AncestorEntry { node, parent });
         ElementParent::At(slot)
+    }
+
+    /// Record HTML5 `id` declarations and IDREF attributes on one element.
+    fn index_element_attributes(
+        &mut self,
+        elem: &'ast Element,
+        elem_node: HtmlNode<'ast>,
+        parent: ElementParent,
+    ) {
+        let tag = elem.tag_name.as_ref();
+        for attr in &elem.attributes {
+            if attr.namespace.is_some() {
+                continue;
+            }
+            let Some(value) = attr.value.as_deref() else {
+                continue;
+            };
+            if value.is_empty() {
+                continue;
+            }
+            let name = attr.name.as_ref();
+            let key = AttrKey {
+                span: attr.span,
+                name,
+                value,
+            };
+            if name == "id" {
+                let span = schemas::span_to_byte_span(attr.span, self.bom);
+                if let Some(&idx) = self.decl_slots.get(value)
+                    && let Some(entry) = self.decl_entries.get_mut(idx)
+                {
+                    entry.writes = entry.writes.saturating_add(1_i64);
+                } else {
+                    let idx = self.decl_entries.len();
+                    self.decl_entries.push(IdDeclEntry {
+                        element: elem_node,
+                        parent,
+                        decl_start: span.start,
+                        writes: 1_i64,
+                        reads: 0_i64,
+                    });
+                    let prev = self.decl_slots.insert(value, idx);
+                    debug_assert!(prev.is_none(), "new id must not overwrite existing slot");
+                }
+                self.pending_decls.push(PendingDecl { key });
+            } else if is_single_idref(tag, name) == SingleIdRef::Yes {
+                self.pending_refs.push(PendingRef { key });
+            } else if is_idref_list(tag, name) == IdRefList::Yes {
+                self.extra_list_refs
+                    .extend(value.split(HTML_WHITESPACE).filter(|tok| !tok.is_empty()));
+            } else {
+                // Non-ID attribute requires no symbol-table entry.
+            }
+        }
     }
 }
 
@@ -91,31 +166,25 @@ pub(in super::super) fn collect_id_bindings(
         pending_refs: Vec::new(),
         extra_list_refs: Vec::new(),
     };
-    walk_document_bindings(document, &mut state);
-    finalize_id_bindings(state)
-}
-
-/// Walk `document` iteratively to collect all `id` declarations and IDREF attributes.
-fn walk_document_bindings<'ast>(document: &'ast Document, state: &mut BindingCollector<'ast>) {
     let root = HtmlNode {
         inner: HtmlInner::Document(document),
         field: FieldCode::NO_FIELD,
         edges: SiblingEdges::Neither,
     };
-    let mut stack: Vec<WalkStep<'ast>> = Vec::with_capacity(64_usize);
-    stack.push(WalkStep {
+    let mut stack = WalkStack(Vec::with_capacity(64_usize));
+    stack.0.push(WalkStep {
         node: root,
         parent: ElementParent::Root,
     });
 
-    while let Some(step) = stack.pop() {
+    while let Some(step) = stack.0.pop() {
         match step.node.inner {
             HtmlInner::Document(doc) => {
                 let my_slot = state.push_ancestor(step.node, step.parent);
-                push_children(&doc.children, my_slot, &mut stack);
+                stack.push_children(&doc.children, my_slot);
             }
             HtmlInner::Element(elem) => {
-                index_element_attributes(elem, step.node, step.parent, state);
+                state.index_element_attributes(elem, step.node, step.parent);
                 let my_slot = state.push_ancestor(step.node, step.parent);
                 if let Some(frag) = elem.content.as_ref() {
                     let frag_edges = if elem.attributes.is_empty() && elem.children.is_empty() {
@@ -123,7 +192,7 @@ fn walk_document_bindings<'ast>(document: &'ast Document, state: &mut BindingCol
                     } else {
                         SiblingEdges::NoNext
                     };
-                    stack.push(WalkStep {
+                    stack.0.push(WalkStep {
                         node: HtmlNode {
                             inner: HtmlInner::DocumentFragment(frag),
                             field: FieldCode::from(Field::Content),
@@ -132,11 +201,11 @@ fn walk_document_bindings<'ast>(document: &'ast Document, state: &mut BindingCol
                         parent: my_slot,
                     });
                 }
-                push_children(&elem.children, my_slot, &mut stack);
+                stack.push_children(&elem.children, my_slot);
             }
             HtmlInner::DocumentFragment(frag) => {
                 let my_slot = state.push_ancestor(step.node, step.parent);
-                push_children(&frag.children, my_slot, &mut stack);
+                stack.push_children(&frag.children, my_slot);
             }
             HtmlInner::DocumentType(_)
             | HtmlInner::Attribute(_)
@@ -144,6 +213,7 @@ fn walk_document_bindings<'ast>(document: &'ast Document, state: &mut BindingCol
             | HtmlInner::Comment(_) => {}
         }
     }
+    finalize_id_bindings(state)
 }
 
 /// Resolve collected declarations and references into the final `IdBindingTable`.
@@ -227,80 +297,6 @@ fn finalize_id_bindings(mut state: BindingCollector<'_>) -> IdBindingTable<'_> {
         ancestors: state.ancestors.into_boxed_slice(),
         decls: decl_records.into_boxed_slice(),
         by_attr,
-    }
-}
-
-/// Push child DOM nodes in reverse order onto the iterative traversal stack.
-fn push_children<'ast>(
-    children: &'ast [Child],
-    parent: ElementParent,
-    stack: &mut Vec<WalkStep<'ast>>,
-) {
-    let total = children.len();
-    for (index, child) in children.iter().enumerate().rev() {
-        stack.push(WalkStep {
-            node: HtmlNode {
-                inner: schemas::child_inner(child),
-                field: FieldCode::NO_FIELD,
-                edges: schemas::sibling_edges_at(index, total),
-            },
-            parent,
-        });
-    }
-}
-
-/// Record HTML5 `id` declarations and IDREF attributes on one element.
-fn index_element_attributes<'ast>(
-    elem: &'ast Element,
-    elem_node: HtmlNode<'ast>,
-    parent: ElementParent,
-    state: &mut BindingCollector<'ast>,
-) {
-    let tag = elem.tag_name.as_ref();
-    for attr in &elem.attributes {
-        if attr.namespace.is_some() {
-            continue;
-        }
-        let Some(value) = attr.value.as_deref() else {
-            continue;
-        };
-        if value.is_empty() {
-            continue;
-        }
-        let name = attr.name.as_ref();
-        let key = AttrKey {
-            span: attr.span,
-            name,
-            value,
-        };
-        if name == "id" {
-            let span = schemas::span_to_byte_span(attr.span, state.bom);
-            if let Some(&idx) = state.decl_slots.get(value)
-                && let Some(entry) = state.decl_entries.get_mut(idx)
-            {
-                entry.writes = entry.writes.saturating_add(1_i64);
-            } else {
-                let idx = state.decl_entries.len();
-                state.decl_entries.push(IdDeclEntry {
-                    element: elem_node,
-                    parent,
-                    decl_start: span.start,
-                    writes: 1_i64,
-                    reads: 0_i64,
-                });
-                let prev = state.decl_slots.insert(value, idx);
-                debug_assert!(prev.is_none(), "new id must not overwrite existing slot");
-            }
-            state.pending_decls.push(PendingDecl { key });
-        } else if is_single_idref(tag, name) == SingleIdRef::Yes {
-            state.pending_refs.push(PendingRef { key });
-        } else if is_idref_list(tag, name) == IdRefList::Yes {
-            state
-                .extra_list_refs
-                .extend(value.split(HTML_WHITESPACE).filter(|tok| !tok.is_empty()));
-        } else {
-            // Non-ID attribute requires no symbol-table entry.
-        }
     }
 }
 

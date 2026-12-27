@@ -1,6 +1,7 @@
 //! Buffered rows and partial reports for per-file and whole-project reads.
 
 use super::schema::{ProjectRow, ProjectRun};
+use crate::author::concepts::symbol_table::types::Symbols;
 use crate::connection::types::FillerSentence;
 use ryo_relations::{catalog::types::Relation, cells::types::FileId, row_writer::types::Missing};
 
@@ -48,6 +49,15 @@ impl ProjectFileRows {
             entries: Vec::new(),
         }
     }
+}
+
+/// Co-mutated symbol table and project row batch passed to project readers.
+#[derive(Debug)]
+pub struct ProjectOutput<'a> {
+    /// Per-run symbol table for project spellings.
+    pub symbols: &'a mut Symbols,
+    /// Destination row batch receiving emitted project rows and partial reports.
+    pub rows: &'a mut ProjectFileRows,
 }
 
 /// A completed transfer from a drained batch to its typed destination.

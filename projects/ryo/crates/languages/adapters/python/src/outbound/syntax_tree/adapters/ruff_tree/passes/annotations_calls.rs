@@ -9,6 +9,117 @@ use super::super::types::{AnnotationOrigin, SourceText, StringAnnotations};
 use super::annotations::{self, NestingDepth, OuterSpan, TrailingName};
 use ruff_python_ast::{Expr, ExprCall};
 
+/// Stateful visitor recording forward-reference annotations extracted from typing helper calls.
+struct TypingCallVisitor<'a, 'src> {
+    /// Source buffer of the module being analyzed.
+    source: SourceText<'src>,
+    /// Output annotation table receiving parsed stringized annotations.
+    out: &'a mut StringAnnotations,
+}
+
+impl TypingCallVisitor<'_, '_> {
+    /// Extract stringized field type annotations from functional `NamedTuple(name, fields, **kw)`.
+    fn visit_named_tuple_call(&mut self, call: &ExprCall) {
+        let fields_arg = call.arguments.args.get(1).or_else(|| {
+            call.arguments
+                .keywords
+                .iter()
+                .find(|kw| {
+                    kw.arg
+                        .as_ref()
+                        .is_some_and(|name| name.as_str() == KW_FIELDS)
+                })
+                .map(|kw| &kw.value)
+        });
+        if let Some(fields_expr) = fields_arg {
+            let pairs: &[Expr] = if let Expr::List(list) = fields_expr {
+                &list.elts
+            } else if let Expr::Tuple(tup) = fields_expr {
+                &tup.elts
+            } else {
+                &[]
+            };
+            for pair in pairs {
+                let field_ty = if let Expr::Tuple(tup) = pair {
+                    tup.elts.get(1)
+                } else if let Expr::List(list) = pair {
+                    list.elts.get(1)
+                } else {
+                    None
+                };
+                if let Some(ty) = field_ty {
+                    annotations::visit_ann_expr(
+                        ty,
+                        self.source,
+                        AnnotationOrigin::Main,
+                        OuterSpan::Direct,
+                        NestingDepth(0),
+                        self.out,
+                    );
+                }
+            }
+        }
+        for kw in &call.arguments.keywords {
+            if kw
+                .arg
+                .as_ref()
+                .is_some_and(|name| name.as_str() != KW_FIELDS)
+            {
+                annotations::visit_ann_expr(
+                    &kw.value,
+                    self.source,
+                    AnnotationOrigin::Main,
+                    OuterSpan::Direct,
+                    NestingDepth(0),
+                    self.out,
+                );
+            }
+        }
+    }
+
+    /// Extract stringized field type annotations from functional `TypedDict(name, fields, **kw)`.
+    fn visit_typed_dict_call(&mut self, call: &ExprCall) {
+        let fields_arg = call.arguments.args.get(1).or_else(|| {
+            call.arguments
+                .keywords
+                .iter()
+                .find(|kw| {
+                    kw.arg
+                        .as_ref()
+                        .is_some_and(|name| name.as_str() == KW_FIELDS)
+                })
+                .map(|kw| &kw.value)
+        });
+        if let Some(Expr::Dict(dict)) = fields_arg {
+            for item in &dict.items {
+                annotations::visit_ann_expr(
+                    &item.value,
+                    self.source,
+                    AnnotationOrigin::Main,
+                    OuterSpan::Direct,
+                    NestingDepth(0),
+                    self.out,
+                );
+            }
+        }
+        for kw in &call.arguments.keywords {
+            if kw.arg.as_ref().is_some_and(|name| {
+                let key = name.as_str();
+                key != KW_FIELDS && key != KW_TOTAL && key != KW_CLOSED
+            }) {
+                annotations::visit_ann_expr(
+                    &kw.value,
+                    self.source,
+                    AnnotationOrigin::Main,
+                    OuterSpan::Direct,
+                    NestingDepth(0),
+                    self.out,
+                );
+            }
+        }
+    }
+}
+
 /// Inspect typing helper calls whose arguments carry PEP 484 forward-reference annotations.
 pub(super) fn visit_typing_call(
     call: &ExprCall,
@@ -85,111 +196,12 @@ pub(super) fn visit_typing_call(
             }
         }
     } else if callee.0 == TYPING_NAMED_TUPLE {
-        visit_named_tuple_call(call, source, out);
+        let mut visitor = TypingCallVisitor { source, out };
+        visitor.visit_named_tuple_call(call);
     } else if callee.0 == TYPING_TYPED_DICT {
-        visit_typed_dict_call(call, source, out);
+        let mut visitor = TypingCallVisitor { source, out };
+        visitor.visit_typed_dict_call(call);
     } else {
         // Non-typing helper calls do not carry forward-reference annotations.
-    }
-}
-
-/// Extract stringized field type annotations from functional `NamedTuple(name, fields, **kw)`.
-fn visit_named_tuple_call(call: &ExprCall, source: SourceText<'_>, out: &mut StringAnnotations) {
-    let fields_arg = call.arguments.args.get(1).or_else(|| {
-        call.arguments
-            .keywords
-            .iter()
-            .find(|kw| {
-                kw.arg
-                    .as_ref()
-                    .is_some_and(|name| name.as_str() == KW_FIELDS)
-            })
-            .map(|kw| &kw.value)
-    });
-    if let Some(fields_expr) = fields_arg {
-        let pairs: &[Expr] = if let Expr::List(list) = fields_expr {
-            &list.elts
-        } else if let Expr::Tuple(tup) = fields_expr {
-            &tup.elts
-        } else {
-            &[]
-        };
-        for pair in pairs {
-            let field_ty = if let Expr::Tuple(tup) = pair {
-                tup.elts.get(1)
-            } else if let Expr::List(list) = pair {
-                list.elts.get(1)
-            } else {
-                None
-            };
-            if let Some(ty) = field_ty {
-                annotations::visit_ann_expr(
-                    ty,
-                    source,
-                    AnnotationOrigin::Main,
-                    OuterSpan::Direct,
-                    NestingDepth(0),
-                    out,
-                );
-            }
-        }
-    }
-    for kw in &call.arguments.keywords {
-        if kw
-            .arg
-            .as_ref()
-            .is_some_and(|name| name.as_str() != KW_FIELDS)
-        {
-            annotations::visit_ann_expr(
-                &kw.value,
-                source,
-                AnnotationOrigin::Main,
-                OuterSpan::Direct,
-                NestingDepth(0),
-                out,
-            );
-        }
-    }
-}
-
-/// Extract stringized field type annotations from functional `TypedDict(name, fields, **kw)`.
-fn visit_typed_dict_call(call: &ExprCall, source: SourceText<'_>, out: &mut StringAnnotations) {
-    let fields_arg = call.arguments.args.get(1).or_else(|| {
-        call.arguments
-            .keywords
-            .iter()
-            .find(|kw| {
-                kw.arg
-                    .as_ref()
-                    .is_some_and(|name| name.as_str() == KW_FIELDS)
-            })
-            .map(|kw| &kw.value)
-    });
-    if let Some(Expr::Dict(dict)) = fields_arg {
-        for item in &dict.items {
-            annotations::visit_ann_expr(
-                &item.value,
-                source,
-                AnnotationOrigin::Main,
-                OuterSpan::Direct,
-                NestingDepth(0),
-                out,
-            );
-        }
-    }
-    for kw in &call.arguments.keywords {
-        if kw.arg.as_ref().is_some_and(|name| {
-            let key = name.as_str();
-            key != KW_FIELDS && key != KW_TOTAL && key != KW_CLOSED
-        }) {
-            annotations::visit_ann_expr(
-                &kw.value,
-                source,
-                AnnotationOrigin::Main,
-                OuterSpan::Direct,
-                NestingDepth(0),
-                out,
-            );
-        }
     }
 }

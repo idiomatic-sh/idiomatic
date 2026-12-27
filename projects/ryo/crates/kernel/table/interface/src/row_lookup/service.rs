@@ -66,12 +66,15 @@ impl<'a, I: Instruments, W: RowLookupServicePort + Borrow<I>> From<(&'a W, &'a m
 
 impl<I: Instruments> FilePostingsServicePort for RowLookupService<&I, &mut IndexSpare> {
     fn build(&mut self, keys: impl ExactSizeIterator<Item = IndexKey>) -> ColumnIndex {
-        let buffers = &mut *self.spare;
-        let input = prepare_keys(keys, buffers);
-        let PostingInput { buffer, input_rows } = input;
+        let mut spare = SparePool(self.spare);
+        let PostingInput { buffer, input_rows } = spare.prepare_keys(keys);
         let start = self.instruments.enter(TablePoint::BuildIndex.into());
-        let index = postings(&buffer, input_rows, buffers);
-        return_scratch(buffers, buffer);
+        let index = match choose_posting_plan(&buffer, input_rows) {
+            PostingPlan::Empty => empty_column_index(),
+            PostingPlan::Dense(layout) => spare.build_dense(&buffer, layout),
+            PostingPlan::Sparse => spare.build_sparse(&buffer),
+        };
+        spare.return_scratch(buffer);
         self.instruments.leave(
             start,
             &[
@@ -89,7 +92,7 @@ impl<I: Instruments> FilePostingsServicePort for RowLookupService<&I, &mut Index
     }
 
     fn give_back(&mut self, index: ColumnIndex) -> Count {
-        recycle(self.spare, index)
+        SparePool(self.spare).recycle(index)
     }
 }
 
@@ -100,11 +103,29 @@ impl<I: Instruments> RowLookupServicePort for RowLookupService<I> {
         Self: 'a;
 
     fn build(&mut self, keys: impl ExactSizeIterator<Item = IndexKey>) -> ColumnIndex {
-        RowLookupService {
-            instruments: &self.instruments,
-            spare: &mut self.spare,
-        }
-        .build(keys)
+        let mut spare = SparePool(&mut self.spare);
+        let PostingInput { buffer, input_rows } = spare.prepare_keys(keys);
+        let start = self.instruments.enter(TablePoint::BuildIndex.into());
+        let index = match choose_posting_plan(&buffer, input_rows) {
+            PostingPlan::Empty => empty_column_index(),
+            PostingPlan::Dense(layout) => spare.build_dense(&buffer, layout),
+            PostingPlan::Sparse => spare.build_sparse(&buffer),
+        };
+        spare.return_scratch(buffer);
+        self.instruments.leave(
+            start,
+            &[
+                MeasurementCount {
+                    name: IndexCounter::InputKeys.into(),
+                    value: u64::from(u32::from(input_rows)).into(),
+                },
+                MeasurementCount {
+                    name: IndexCounter::Postings.into(),
+                    value: u64::from(u32::from(posting_count(index.0.rows.len().into()))).into(),
+                },
+            ],
+        );
+        index
     }
     fn get<'a>(&self, index: &'a ColumnIndex, key: IndexKey) -> MatchedRows<'a> {
         let index = &index.0;
@@ -134,20 +155,19 @@ impl<I: Instruments> RowLookupServicePort for RowLookupService<I> {
             };
             u32::from(start)..u32::from(end)
         };
-        MatchedRows(
-            index
-                .rows
-                .get(
-                    usize::try_from(range.start).unwrap_or(usize::MAX)
-                        ..usize::try_from(range.end).unwrap_or(usize::MAX),
-                )
-                .unwrap_or_default(),
-        )
+        let matched = match index.rows.get(
+            usize::try_from(range.start).unwrap_or(usize::MAX)
+                ..usize::try_from(range.end).unwrap_or(usize::MAX),
+        ) {
+            Some(slice) => slice,
+            None => &[],
+        };
+        MatchedRows(matched)
     }
 
     /// Returns the index's storage to the worker's bounded spare.
     fn give_back(&mut self, index: ColumnIndex) -> Count {
-        recycle(&mut self.spare, index)
+        SparePool(&mut self.spare).recycle(index)
     }
 
     /// Returns a single word unchanged, or combines several words in column order.
@@ -165,15 +185,6 @@ impl<I: Instruments> RowLookupServicePort for RowLookupService<I> {
         let hash = combine(IndexKey::from(first.wrapping_mul(KEY_MULTIPLIER)), second);
         cells.fold(hash, combine)
     }
-}
-
-/// Retain only within the original allocation budget.
-fn recycle(spare: &mut IndexSpare, index: ColumnIndex) -> Count {
-    let index = index.0;
-    retain_buffer(spare, index.offsets);
-    retain_buffer(spare, index.rows);
-    retain_map(spare, index.spans);
-    spare.cells
 }
 
 /// Prepared keys with a validated posting count.
@@ -197,33 +208,6 @@ fn posting_count(rows: Count) -> Half {
     Half::from(count)
 }
 
-/// Collects keys in worker scratch before timing the postings construction.
-fn prepare_keys(
-    keys: impl ExactSizeIterator<Item = IndexKey>,
-    spare: &mut IndexSpare,
-) -> PostingInput {
-    let count = keys.len();
-    let input_rows = posting_count(count.into());
-    let scratch = &mut spare.keys;
-    if scratch.capacity() < count.max(1) {
-        // Collecting a fresh Vec::IntoIter can transfer its allocation directly.
-        *scratch = Vec::new();
-        *scratch = keys.collect();
-    } else {
-        scratch.clear();
-        scratch.extend(keys);
-    }
-    assert_eq!(
-        scratch.len(),
-        count,
-        "index iterator length did not match its keys"
-    );
-    PostingInput {
-        buffer: core::mem::take(scratch),
-        input_rows,
-    }
-}
-
 /// Layout parameters for a dense offset-based CSR postings index.
 #[derive(Clone, Copy)]
 struct DenseLayout {
@@ -235,17 +219,33 @@ struct DenseLayout {
     null_bucket: NullBucket,
 }
 
+/// Chosen postings layout for one input key slice.
+#[derive(Clone, Copy)]
+enum PostingPlan {
+    /// No input keys.
+    Empty,
+    /// Dense offset-based CSR postings.
+    Dense(DenseLayout),
+    /// Sparse hash-chained postings.
+    Sparse,
+}
+
+/// Build an empty postings index with zero allocations.
+fn empty_column_index() -> ColumnIndex {
+    ColumnIndex(PostingStorage {
+        base: IndexKey::from(0),
+        present_buckets: Count::from(0),
+        null_bucket: NullBucket::Absent,
+        offsets: Vec::new(),
+        spans: FxHashMap::default(),
+        rows: Vec::new(),
+    })
+}
+
 /// Selects the dense CSR or sparse hash postings representation for the input words.
-fn postings(keys: &[IndexKey], input_rows: Half, spare: &mut IndexSpare) -> ColumnIndex {
+fn choose_posting_plan(keys: &[IndexKey], input_rows: Half) -> PostingPlan {
     if keys.is_empty() {
-        return ColumnIndex(PostingStorage {
-            base: IndexKey::from(0),
-            present_buckets: Count::from(0),
-            null_bucket: NullBucket::Absent,
-            offsets: Vec::new(),
-            spans: FxHashMap::default(),
-            rows: Vec::new(),
-        });
+        return PostingPlan::Empty;
     }
     let mut lo = u64::MAX;
     let mut hi = 0_u64;
@@ -269,21 +269,17 @@ fn postings(keys: &[IndexKey], input_rows: Half, spare: &mut IndexSpare) -> Colu
         (lo, hi, false)
     };
     if min_present == u64::MAX {
-        return dense(
-            keys,
-            DenseLayout {
-                base: IndexKey::from(u64::MAX),
-                slots: Count::from(2_usize),
-                null_bucket: NullBucket::Absent,
-            },
-            spare,
-        );
+        return PostingPlan::Dense(DenseLayout {
+            base: IndexKey::from(u64::MAX),
+            slots: Count::from(2_usize),
+            null_bucket: NullBucket::Absent,
+        });
     }
     let key_count = u64::from(u32::from(input_rows));
     let offset_limit =
         (OFFSET_DENSE_FACTOR * key_count).clamp(OFFSET_DENSE_MIN, OFFSET_DENSE_MAX_SPAN);
     let Ok(delta) = u32::try_from(max_present - min_present) else {
-        return sparse(keys, spare);
+        return PostingPlan::Sparse;
     };
     let span = u64::from(delta);
     let qualifies = if has_null {
@@ -294,21 +290,17 @@ fn postings(keys: &[IndexKey], input_rows: Half, spare: &mut IndexSpare) -> Colu
     };
     let extra = if has_null { 3_u64 } else { 2_u64 };
     if qualifies && let Ok(slots) = usize::try_from(span + extra) {
-        dense(
-            keys,
-            DenseLayout {
-                base: IndexKey::from(min_present),
-                slots: Count::from(slots),
-                null_bucket: if has_null {
-                    NullBucket::Present
-                } else {
-                    NullBucket::Absent
-                },
+        PostingPlan::Dense(DenseLayout {
+            base: IndexKey::from(min_present),
+            slots: Count::from(slots),
+            null_bucket: if has_null {
+                NullBucket::Present
+            } else {
+                NullBucket::Absent
             },
-            spare,
-        )
+        })
     } else {
-        sparse(keys, spare)
+        PostingPlan::Sparse
     }
 }
 
@@ -320,65 +312,6 @@ where
     I: Iterator,
 {
     rows.zip(SOURCE_ORDINALS.map(RowNumber::from))
-}
-
-/// Prefix-sums counts by key, then scatters source ordinals in input order.
-fn dense(keys: &[IndexKey], layout: DenseLayout, spare: &mut IndexSpare) -> ColumnIndex {
-    let slot_count = usize::from(layout.slots);
-    let base = u64::from(layout.base);
-    let null_slot = slot_count.saturating_sub(2);
-    // Pop `rows` first and `offsets` second to match `give_back` LIFO retention order.
-    let mut rows = take_fitting_buffer(spare, Count::from(keys.len()));
-    let mut offsets = take_fitting_buffer(spare, layout.slots);
-    offsets.resize(slot_count, RowNumber::from(0));
-    // The layout checks the full non-null span before either buffer is borrowed.
-    // Unlike the original keys, these deltas fit a posting ordinal.
-    let bucket = |key: IndexKey| {
-        let raw = u64::from(key);
-        if layout.null_bucket == NullBucket::Present && raw == u64::MAX {
-            return null_slot;
-        }
-        let [first, second, third, fourth, ..] = (raw - base).to_le_bytes();
-        usize::from(Half::from(u32::from_le_bytes([
-            first, second, third, fourth,
-        ])))
-    };
-    for &key in keys {
-        if let Some(count) = offsets.get_mut(bucket(key) + 1) {
-            *count = RowNumber::from(u32::from(*count) + 1);
-        }
-    }
-    let mut total = 0_u32;
-    for count in &mut offsets {
-        total += u32::from(*count);
-        *count = RowNumber::from(total);
-    }
-    rows.resize(keys.len(), RowNumber::from(0));
-    let cursors = take_cursors(spare);
-    cursors.extend(offsets.iter().take(slot_count - 1).copied());
-    for (&key, ordinal) in numbered_rows(keys.iter()) {
-        if let Some(cursor) = cursors.get_mut(bucket(key)) {
-            if let Some(row) = rows.get_mut(usize::from(Half::from(u32::from(*cursor)))) {
-                *row = ordinal;
-            }
-            *cursor = RowNumber::from(u32::from(*cursor) + 1);
-        }
-    }
-    let present_buckets = Count::from(slot_count.saturating_sub(
-        if layout.null_bucket == NullBucket::Present {
-            2
-        } else {
-            1
-        },
-    ));
-    ColumnIndex(PostingStorage {
-        base: layout.base,
-        present_buckets,
-        null_bucket: layout.null_bucket,
-        offsets,
-        spans: FxHashMap::default(),
-        rows,
-    })
 }
 
 /// Estimates initial hash capacity for an oversized (`> SCRATCH_CAPACITY`) sparse index using a
@@ -419,161 +352,271 @@ fn estimate_large_sparse_reserve(keys: &[IndexKey]) -> Count {
     Count::from(reserve)
 }
 
-/// Chains source rows by key, then writes each posting in input order.
-fn sparse(keys: &[IndexKey], spare: &mut IndexSpare) -> ColumnIndex {
-    let mut spans = if keys.len() <= SCRATCH_CAPACITY {
-        take_map(spare, Count::from(keys.len()))
-    } else {
-        let mut map = FxHashMap::default();
-        map.reserve(usize::from(estimate_large_sparse_reserve(keys)));
-        map
-    };
-    let order = take_order(spare);
-    order.reserve_exact(keys.len());
-    for (&key, ordinal) in numbered_rows(keys.iter()) {
-        let ord = u32::from(ordinal);
-        let span = spans.entry(key).or_insert(PostingRange {
-            start: ord.into(),
-            length: 0.into(),
-        });
-        if u32::from(span.length) == 0 {
-            order.push(ordinal);
-            span.length = 1.into();
-        } else {
-            order.push(RowNumber::from(u32::from(span.start)));
-            span.start = ord.into();
-            span.length = (u32::from(span.length) + 1).into();
-        }
+/// Mutable view of a worker's [`IndexSpare`] buffer pool during one index operation.
+struct SparePool<'a>(&'a mut IndexSpare);
+
+impl SparePool<'_> {
+    /// Retain only within the original allocation budget.
+    fn recycle(&mut self, index: ColumnIndex) -> Count {
+        let index = index.0;
+        self.retain_buffer(index.offsets);
+        self.retain_buffer(index.rows);
+        self.retain_map(index.spans);
+        self.0.cells
     }
-    let mut rows = take_fitting_buffer(spare, Count::from(keys.len()));
-    rows.reserve_exact(keys.len().saturating_sub(rows.len()));
-    rows.resize(keys.len(), RowNumber::from(0));
-    let mut offset = 0_u32;
-    let mut unfilled = rows.as_mut_slice();
-    for ((key, &first_link), ordinal) in numbered_rows(keys.iter().zip(spare.order.iter())) {
-        // A key's first source row links to itself. Lay out its group exactly once.
-        if first_link != ordinal {
-            continue;
-        }
-        let Some(span) = spans.get_mut(key) else {
-            continue;
-        };
-        let length = u32::from(span.length);
-        let (posting, remaining) = unfilled.split_at_mut(usize::from(span.length));
-        unfilled = remaining;
-        let head = RowNumber::from(u32::from(span.start));
-        if length == 1 {
-            if let Some(only) = posting.first_mut() {
-                *only = head;
+
+    /// Collects keys in worker scratch before timing the postings construction.
+    fn prepare_keys(&mut self, keys: impl ExactSizeIterator<Item = IndexKey>) -> PostingInput {
+        let count = keys.len();
+        let input_rows = posting_count(count.into());
+        if self.0.keys.capacity() < count.max(1) {
+            // Collecting a fresh Vec::IntoIter can transfer its allocation directly.
+            self.0.keys = Vec::new();
+            self.0.keys = keys.collect();
+        } else {
+            self.0.keys.clear();
+            if self.0.keys.capacity() > SCRATCH_CAPACITY {
+                self.0.keys.shrink_to(SCRATCH_CAPACITY);
             }
+            self.0.keys.extend(keys);
+        }
+        assert_eq!(
+            self.0.keys.len(),
+            count,
+            "index iterator length did not match its keys"
+        );
+        PostingInput {
+            buffer: core::mem::take(&mut self.0.keys),
+            input_rows,
+        }
+    }
+
+    /// Prefix-sums counts by key, then scatters source ordinals in input order.
+    fn build_dense(&mut self, keys: &[IndexKey], layout: DenseLayout) -> ColumnIndex {
+        let slot_count = usize::from(layout.slots);
+        let base = u64::from(layout.base);
+        let null_slot = slot_count.saturating_sub(2);
+        // Pop `rows` first and `offsets` second to match `give_back` LIFO retention order.
+        let mut rows = self.take_fitting_buffer(Count::from(keys.len()));
+        let mut offsets = self.take_fitting_buffer(layout.slots);
+        offsets.resize(slot_count, RowNumber::from(0));
+        // The layout checks the full non-null span before either buffer is borrowed.
+        // Unlike the original keys, these deltas fit a posting ordinal.
+        let bucket = |key: IndexKey| {
+            let raw = u64::from(key);
+            if layout.null_bucket == NullBucket::Present && raw == u64::MAX {
+                return null_slot;
+            }
+            let [first, second, third, fourth, ..] = (raw - base).to_le_bytes();
+            usize::from(Half::from(u32::from_le_bytes([
+                first, second, third, fourth,
+            ])))
+        };
+        for &key in keys {
+            if let Some(count) = offsets.get_mut(bucket(key) + 1) {
+                *count = RowNumber::from(u32::from(*count) + 1);
+            }
+        }
+        let mut total = 0_u32;
+        for count in &mut offsets {
+            total += u32::from(*count);
+            *count = RowNumber::from(total);
+        }
+        rows.resize(keys.len(), RowNumber::from(0));
+        let cursors = self.take_cursors();
+        cursors.extend(offsets.iter().take(slot_count - 1).copied());
+        for (&key, ordinal) in numbered_rows(keys.iter()) {
+            if let Some(cursor) = cursors.get_mut(bucket(key)) {
+                if let Some(row) = rows.get_mut(usize::from(Half::from(u32::from(*cursor)))) {
+                    *row = ordinal;
+                }
+                *cursor = RowNumber::from(u32::from(*cursor) + 1);
+            }
+        }
+        let present_buckets = Count::from(slot_count.saturating_sub(
+            if layout.null_bucket == NullBucket::Present {
+                2
+            } else {
+                1
+            },
+        ));
+        ColumnIndex(PostingStorage {
+            base: layout.base,
+            present_buckets,
+            null_bucket: layout.null_bucket,
+            offsets,
+            spans: FxHashMap::default(),
+            rows,
+        })
+    }
+
+    /// Chains source rows by key, then writes each posting in input order.
+    fn build_sparse(&mut self, keys: &[IndexKey]) -> ColumnIndex {
+        let mut spans = if keys.len() <= SCRATCH_CAPACITY {
+            self.take_map(Count::from(keys.len()))
         } else {
-            write_posting_chain(posting, spare.order.as_slice(), head);
+            let mut map = FxHashMap::default();
+            map.reserve(usize::from(estimate_large_sparse_reserve(keys)));
+            map
+        };
+        let order = self.take_order();
+        order.reserve_exact(keys.len());
+        for (&key, ordinal) in numbered_rows(keys.iter()) {
+            let ord = u32::from(ordinal);
+            let span = spans.entry(key).or_insert(PostingRange {
+                start: ord.into(),
+                length: 0.into(),
+            });
+            if u32::from(span.length) == 0 {
+                order.push(ordinal);
+                span.length = 1.into();
+            } else {
+                order.push(RowNumber::from(u32::from(span.start)));
+                span.start = ord.into();
+                span.length = (u32::from(span.length) + 1).into();
+            }
         }
-        span.start = offset.into();
-        offset += length;
+        let mut rows = self.take_fitting_buffer(Count::from(keys.len()));
+        rows.reserve_exact(keys.len().saturating_sub(rows.len()));
+        rows.resize(keys.len(), RowNumber::from(0));
+        let mut offset = 0_u32;
+        let mut unfilled = rows.as_mut_slice();
+        for ((key, &first_link), ordinal) in numbered_rows(keys.iter().zip(self.0.order.iter())) {
+            // A key's first source row links to itself. Lay out its group exactly once.
+            if first_link != ordinal {
+                continue;
+            }
+            let Some(span) = spans.get_mut(key) else {
+                continue;
+            };
+            let length = u32::from(span.length);
+            let (posting, remaining) = unfilled.split_at_mut(usize::from(span.length));
+            unfilled = remaining;
+            let head = RowNumber::from(u32::from(span.start));
+            if length == 1 {
+                if let Some(only) = posting.first_mut() {
+                    *only = head;
+                }
+            } else {
+                Self::write_posting_chain(posting, self.0.order.as_slice(), head);
+            }
+            span.start = offset.into();
+            offset += length;
+        }
+        if self.0.order.capacity() > SCRATCH_CAPACITY {
+            self.0.order = Vec::new();
+        }
+        ColumnIndex(PostingStorage {
+            base: IndexKey::from(0),
+            present_buckets: Count::from(0),
+            null_bucket: NullBucket::Absent,
+            offsets: Vec::new(),
+            spans,
+            rows,
+        })
     }
-    if spare.order.capacity() > SCRATCH_CAPACITY {
-        spare.order = Vec::new();
-    }
-    ColumnIndex(PostingStorage {
-        base: IndexKey::from(0),
-        present_buckets: Count::from(0),
-        null_bucket: NullBucket::Absent,
-        offsets: Vec::new(),
-        spans,
-        rows,
-    })
-}
 
-/// Walk one sparse predecessor chain in reverse, writing source rows in input order.
-fn write_posting_chain(posting: &mut [RowNumber], order_slice: &[RowNumber], mut row: RowNumber) {
-    for output in posting.iter_mut().rev() {
-        *output = row;
-        if let Some(&previous) = order_slice.get(usize::from(Half::from(u32::from(row)))) {
-            row = previous;
+    /// Walk one sparse predecessor chain in reverse, writing source rows in input order.
+    fn write_posting_chain(
+        posting: &mut [RowNumber],
+        order_slice: &[RowNumber],
+        mut row: RowNumber,
+    ) {
+        for output in posting.iter_mut().rev() {
+            *output = row;
+            if let Some(&previous) = order_slice.get(usize::from(Half::from(u32::from(row)))) {
+                row = previous;
+            }
         }
     }
-}
 
-/// Reuses the scatter cursors for a dense build.
-fn take_cursors(spare: &mut IndexSpare) -> &mut Vec<RowNumber> {
-    spare.fill.clear();
-    &mut spare.fill
-}
-
-/// Reuses the per-row predecessor links for a sparse build.
-fn take_order(spare: &mut IndexSpare) -> &mut Vec<RowNumber> {
-    spare.order.clear();
-    &mut spare.order
-}
-
-/// Returns all fitting scratch together; a large build frees the entire scratch set.
-fn return_scratch(spare: &mut IndexSpare, keys: Vec<IndexKey>) {
-    if keys.capacity() <= SCRATCH_CAPACITY
-        && spare.order.capacity() <= SCRATCH_CAPACITY
-        && spare.fill.capacity() <= SCRATCH_CAPACITY
-    {
-        spare.keys = keys;
-    } else {
-        spare.keys = Vec::new();
-        spare.fill = Vec::new();
-        spare.order = Vec::new();
+    /// Reuses the scatter cursors for a dense build.
+    fn take_cursors(&mut self) -> &mut Vec<RowNumber> {
+        self.0.fill.clear();
+        if self.0.fill.capacity() > SCRATCH_CAPACITY {
+            self.0.fill.shrink_to(SCRATCH_CAPACITY);
+        }
+        &mut self.0.fill
     }
-}
 
-/// Takes a cleared sparse map, reserving up to the build limit for its input without evicting
-/// pooled small maps on oversized builds that `retain_map` would subsequently discard.
-fn take_map(spare: &mut IndexSpare, count: Count) -> FxHashMap<IndexKey, PostingRange> {
-    let need = usize::from(count);
-    let mut map = if need <= MAP_CAPACITY {
-        spare.maps.pop().unwrap_or_default()
-    } else {
-        FxHashMap::default()
-    };
-    map.reserve(need.min(SCRATCH_CAPACITY));
-    map
-}
-
-/// Withdraws a retained buffer whose capacity fits `needed` without vastly overshooting it,
-/// preferring a buffer that already has enough capacity to avoid reallocation while preventing
-/// tiny live tables from pinning oversized buffers retained by earlier large builds.
-fn take_fitting_buffer(spare: &mut IndexSpare, needed: Count) -> Vec<RowNumber> {
-    let need = usize::from(needed);
-    let max_cap = need.saturating_mul(4).max(REUSE_MIN_CAP);
-    let pos = spare
-        .buffers
-        .iter()
-        .rposition(|buf| buf.capacity() >= need && buf.capacity() <= max_cap)
-        .or_else(|| {
-            spare
-                .buffers
-                .iter()
-                .rposition(|buf| buf.capacity() <= max_cap)
-        });
-    if let Some(pos) = pos {
-        let buffer = spare.buffers.swap_remove(pos);
-        spare.cells = Count::from(usize::from(spare.cells) - buffer.capacity());
-        buffer
-    } else {
-        Vec::new()
+    /// Reuses the per-row predecessor links for a sparse build.
+    fn take_order(&mut self) -> &mut Vec<RowNumber> {
+        self.0.order.clear();
+        if self.0.order.capacity() > SCRATCH_CAPACITY {
+            self.0.order.shrink_to(SCRATCH_CAPACITY);
+        }
+        &mut self.0.order
     }
-}
 
-/// Returns a row or offset buffer if the worker has room to keep it.
-fn retain_buffer(spare: &mut IndexSpare, mut buffer: Vec<RowNumber>) {
-    let room = buffer.capacity();
-    if room > 0 && room <= IX_CELLS - usize::from(spare.cells) {
-        buffer.clear();
-        spare.cells = Count::from(usize::from(spare.cells) + room);
-        spare.buffers.push(buffer);
+    /// Returns all fitting scratch together; a large build frees the entire scratch set.
+    fn return_scratch(&mut self, keys: Vec<IndexKey>) {
+        if keys.capacity() <= SCRATCH_CAPACITY
+            && self.0.order.capacity() <= SCRATCH_CAPACITY
+            && self.0.fill.capacity() <= SCRATCH_CAPACITY
+        {
+            self.0.keys = keys;
+        } else {
+            self.0.keys = Vec::new();
+            self.0.fill = Vec::new();
+            self.0.order = Vec::new();
+        }
     }
-}
 
-/// Keeps a fitting sparse map for a subsequent index.
-fn retain_map(spare: &mut IndexSpare, mut map: FxHashMap<IndexKey, PostingRange>) {
-    if map.capacity() > 0 && map.capacity() <= MAP_CAPACITY && spare.maps.len() < MAP_COUNT {
-        map.clear();
-        spare.maps.push(map);
+    /// Takes a cleared sparse map, reserving up to the build limit for its input without evicting
+    /// pooled small maps on oversized builds that `retain_map` would subsequently discard.
+    fn take_map(&mut self, count: Count) -> FxHashMap<IndexKey, PostingRange> {
+        let need = usize::from(count);
+        let mut map = if need <= MAP_CAPACITY {
+            self.0.maps.pop().unwrap_or_default()
+        } else {
+            FxHashMap::default()
+        };
+        map.reserve(need.min(SCRATCH_CAPACITY));
+        map
+    }
+
+    /// Withdraws a retained buffer whose capacity fits `needed` without vastly overshooting it,
+    /// preferring a buffer that already has enough capacity to avoid reallocation while preventing
+    /// tiny live tables from pinning oversized buffers retained by earlier large builds.
+    fn take_fitting_buffer(&mut self, needed: Count) -> Vec<RowNumber> {
+        let need = usize::from(needed);
+        let max_cap = need.saturating_mul(4).max(REUSE_MIN_CAP);
+        let pos = self
+            .0
+            .buffers
+            .iter()
+            .rposition(|buf| buf.capacity() >= need && buf.capacity() <= max_cap)
+            .or_else(|| {
+                self.0
+                    .buffers
+                    .iter()
+                    .rposition(|buf| buf.capacity() <= max_cap)
+            });
+        if let Some(pos) = pos {
+            let buffer = self.0.buffers.swap_remove(pos);
+            self.0.cells = Count::from(usize::from(self.0.cells) - buffer.capacity());
+            buffer
+        } else {
+            Vec::new()
+        }
+    }
+
+    /// Returns a row or offset buffer if the worker has room to keep it.
+    fn retain_buffer(&mut self, mut buffer: Vec<RowNumber>) {
+        let room = buffer.capacity();
+        if room > 0 && room <= IX_CELLS - usize::from(self.0.cells) {
+            buffer.clear();
+            self.0.cells = Count::from(usize::from(self.0.cells) + room);
+            self.0.buffers.push(buffer);
+        }
+    }
+
+    /// Keeps a fitting sparse map for a subsequent index.
+    fn retain_map(&mut self, mut map: FxHashMap<IndexKey, PostingRange>) {
+        if map.capacity() > 0 && map.capacity() <= MAP_CAPACITY && self.0.maps.len() < MAP_COUNT {
+            map.clear();
+            self.0.maps.push(map);
+        }
     }
 }
 

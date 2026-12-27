@@ -200,28 +200,28 @@ fn deep_semantic_exprs_run_iteratively_on_512kib_thread_stack() {
             .spawn_scoped(scope, || {
                 let mut scratch = SemanticScratch::new();
                 let mut sem_add = PySemantic::new_empty();
-                PySemantic::build_into(
-                    parsed_add.syntax(),
-                    PySourceType::Python,
-                    PythonVersion::PY313,
-                    &empty_ann,
-                    &mut scratch,
-                    &mut sem_add,
-                )
-                .expect("4000-deep left-associated addition succeeds on 512 KiB stack");
+                sem_add
+                    .build_into(
+                        parsed_add.syntax(),
+                        PySourceType::Python,
+                        PythonVersion::PY313,
+                        &empty_ann,
+                        &mut scratch,
+                    )
+                    .expect("4000-deep left-associated addition succeeds on 512 KiB stack");
                 let x_reads: u32 = sem_add.symbols.iter().map(|sym| sym.value_reads.0).sum();
                 assert_eq!(x_reads, 1_u32);
 
                 let mut sem_attr = PySemantic::new_empty();
-                PySemantic::build_into(
-                    parsed_attr.syntax(),
-                    PySourceType::Python,
-                    PythonVersion::PY313,
-                    &empty_ann,
-                    &mut scratch,
-                    &mut sem_attr,
-                )
-                .expect("4000-deep attribute chain succeeds on 512 KiB stack");
+                sem_attr
+                    .build_into(
+                        parsed_attr.syntax(),
+                        PySourceType::Python,
+                        PythonVersion::PY313,
+                        &empty_ann,
+                        &mut scratch,
+                    )
+                    .expect("4000-deep attribute chain succeeds on 512 KiB stack");
                 let a_reads: u32 = sem_attr.symbols.iter().map(|sym| sym.value_reads.0).sum();
                 assert_eq!(a_reads, 1_u32);
             })
@@ -299,13 +299,12 @@ fn wide_from_imports_and_chained_assigns_store_linear_bytes() {
     let empty_ann = annotations::empty();
     let mut scratch = SemanticScratch::new();
     let mut sem = PySemantic::new_empty();
-    PySemantic::build_into(
+    sem.build_into(
         parsed.syntax(),
         PySourceType::Python,
         PythonVersion::PY313,
         &empty_ann,
         &mut scratch,
-        &mut sem,
     )
     .expect("wide from-import semantic build succeeds");
 
@@ -350,15 +349,15 @@ fn wide_from_imports_and_chained_assigns_store_linear_bytes() {
         ruff_python_parser::parse_unchecked(&assign_src, ParseOptions::from(Mode::Module));
     assert_eq!(parsed_assign.errors(), &[]);
     let mut sem_assign = PySemantic::new_empty();
-    PySemantic::build_into(
-        parsed_assign.syntax(),
-        PySourceType::Python,
-        PythonVersion::PY313,
-        &empty_ann,
-        &mut scratch,
-        &mut sem_assign,
-    )
-    .expect("chained assignment semantic build succeeds");
+    sem_assign
+        .build_into(
+            parsed_assign.syntax(),
+            PySourceType::Python,
+            PythonVersion::PY313,
+            &empty_ann,
+            &mut scratch,
+        )
+        .expect("chained assignment semantic build succeeds");
     let target_table =
         binding_target::build_lazy_targets(parsed_assign.syntax(), &empty_ann, &sem_assign);
     assert_eq!(target_table.texts.len(), 1_usize);

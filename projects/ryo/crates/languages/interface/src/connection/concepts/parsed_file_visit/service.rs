@@ -5,7 +5,7 @@ use core::fmt::{Debug, Formatter, Result as FmtResult};
 use super::interface::{ParsedFileVisitServicePort, ParsedVisitServicePort};
 use super::types::{NumberedVisitState, ParsedFile};
 use crate::author::concepts::token_words::interface::TokenWordsServicePort;
-use crate::author::concepts::token_words::types::TokenWordSpelling;
+use crate::author::concepts::token_words::types::{TokenWordSink, TokenWordSpelling};
 use crate::author::types::{ByteSlice, ValidatedSource};
 use crate::connection::concepts::facts::interface::{
     FactsServicePort, FileFactsServicePort as _, WorkerFactsServicePort as _,
@@ -84,29 +84,6 @@ pub(super) struct FileVisitReader<'a, 'b, S, W, L, T, C> {
     /// Policy for collecting token spellings.
     tokens: &'a T,
 }
-impl<'a, 'b, S, W, L, T, C> FileVisitReader<'a, 'b, S, W, L, T, C> {
-    /// Lend parser state, token storage and consumer to a visit.
-    pub(super) fn with(
-        owner: &'a S,
-        worker: &'a W,
-        fields: &'a FieldNames,
-        state: &'a mut NumberedVisitState<'b>,
-        consume: &'a mut C,
-        lookup: &'a L,
-        tokens: &'a T,
-    ) -> Self {
-        Self {
-            delivered: ModelDelivery::Waiting,
-            owner,
-            worker,
-            fields,
-            state,
-            consume,
-            lookup,
-            tokens,
-        }
-    }
-}
 impl<'a, 'b, S, W, L, T, C>
     From<(
         &'a S,
@@ -119,7 +96,7 @@ impl<'a, 'b, S, W, L, T, C>
     )> for FileVisitReader<'a, 'b, S, W, L, T, C>
 {
     fn from(
-        parts: (
+        (owner, worker, fields, state, consume, lookup, tokens): (
             &'a S,
             &'a W,
             &'a FieldNames,
@@ -129,8 +106,16 @@ impl<'a, 'b, S, W, L, T, C>
             &'a T,
         ),
     ) -> Self {
-        let (owner, worker, fields, state, consume, lookup, tokens) = parts;
-        Self::with(owner, worker, fields, state, consume, lookup, tokens)
+        Self {
+            delivered: ModelDelivery::Waiting,
+            owner,
+            worker,
+            fields,
+            state,
+            consume,
+            lookup,
+            tokens,
+        }
     }
 }
 impl<W, F: FactsServicePort<I>, I, C, T: TokenWordsServicePort, L> ParsedVisitServicePort<W>
@@ -184,8 +169,14 @@ where
                     element.span,
                 )
             });
-            self.tokens
-                .collect_words(self.state.symbols, source, spellings, self.state.words)
+            self.tokens.collect_words(
+                TokenWordSink {
+                    symbols: self.state.symbols,
+                    words: self.state.words,
+                },
+                source,
+                spellings,
+            )
         } else {
             self.state.words.0.clear();
             self.state.words.0.shrink_to(1024_usize);

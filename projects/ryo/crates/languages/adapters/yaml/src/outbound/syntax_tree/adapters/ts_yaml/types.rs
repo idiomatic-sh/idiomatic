@@ -1,163 +1,246 @@
-//! Nominal types for the zero-copy `ts_yaml` syntax-tree adapter.
+//! Nominal types for the flat-preorder `ts_yaml` syntax-tree adapter.
 
-use crate::domain::nodes::types::Node;
-use crate::domain::tokens::types::Token;
-use core::num::NonZeroU16;
-use ryo_language::walk::concepts::syntax_tree::schema::SiblingEdges;
-use ryo_language::{FieldCode, Flag, Offset, PointName};
-use std::sync::Arc;
-use tree_sitter::{Node as TsNode, Parser};
+use oxc_yaml_parser::Allocator;
+use ryo_language::walk::concepts::syntax_stream::schema::RawComment;
+use ryo_language::walk::concepts::syntax_tree::schema::{
+    KindMask, SiblingEdges, TokenSignificance,
+};
+use ryo_language::{ByteSpan, KindBits, Offset, PointName};
 
 /// Borrowed UTF-8 YAML source text (after optional BOM).
 #[derive(Clone, Copy, Debug)]
 pub(super) struct SourceText<'a>(pub(super) &'a str);
 
-/// Zero-copy `SyntaxTreeServicePort::Node` handle wrapping a `tree_sitter::Node`.
-#[derive(Clone, Copy)]
-pub(crate) struct YamlNode<'tree> {
-    /// Native `tree-sitter-yaml` node handle.
-    pub(crate) inner: TsNode<'tree>,
-    /// Incoming structural field code from the parent production.
-    pub(crate) field: FieldCode,
-    /// O(1) sibling boundary edges resolved at traversal or child-enumeration time.
-    pub(crate) edges: SiblingEdges,
-}
-
-impl PartialEq for YamlNode<'_> {
-    fn eq(&self, other: &Self) -> bool {
-        self.inner.id() == other.inner.id()
-    }
-}
-
-impl Eq for YamlNode<'_> {}
-
-/// Classification of a `tree-sitter-yaml` symbol ID as an AST production.
+/// Compact 1-byte YAML 1.2 AST production kind stored inside [`FlatYamlNode`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum MappedNode {
-    /// Concrete YAML AST production.
-    Known(Node),
-    /// Non-AST token, trivia, or hidden symbol.
-    NotNode,
+#[repr(u8)]
+pub(super) enum FlatKind {
+    /// Root YAML stream (`stream`).
+    Stream,
+    /// Single YAML document (`document`).
+    Document,
+    /// Block-style node wrapper carrying optional anchor/tag (`block-node`).
+    BlockValue,
+    /// Flow-style node wrapper carrying optional anchor/tag (`flow-node`).
+    FlowValue,
+    /// Block mapping (`block-mapping`).
+    BlockMapping,
+    /// Block mapping entry with `key` and `value` fields (`block-mapping-pair`).
+    BlockMappingPair,
+    /// Block sequence (`block-sequence`).
+    BlockSequence,
+    /// Block sequence entry (`block-sequence-item`).
+    BlockSequenceItem,
+    /// Literal (`|`) or folded (`>`) block scalar (`block-scalar`).
+    BlockScalar,
+    /// Flow mapping `{ ... }` (`flow-mapping`).
+    FlowMapping,
+    /// Flow mapping entry with `key` and `value` fields (`flow-pair`).
+    FlowPair,
+    /// Flow sequence `[ ... ]` (`flow-sequence`).
+    FlowSequence,
+    /// Unquoted plain scalar wrapper (`plain-scalar`).
+    PlainScalar,
+    /// Single-quoted scalar `'...'` (`single-quote-scalar`).
+    SingleQuoteScalar,
+    /// Double-quoted scalar `"..."` (`double-quote-scalar`).
+    DoubleQuoteScalar,
+    /// Boolean plain scalar (`boolean-scalar`).
+    BooleanScalar,
+    /// Floating-point plain scalar (`float-scalar`).
+    FloatScalar,
+    /// Integer plain scalar (`integer-scalar`).
+    IntegerScalar,
+    /// Null plain scalar (`null-scalar`).
+    NullScalar,
+    /// String plain scalar (`string-scalar`).
+    StringScalar,
+    /// Escape sequence inside a quoted scalar (`escape-sequence`).
+    EscapeSequence,
+    /// Alias reference `*name` (`alias`).
+    Alias,
+    /// Alias identifier (`alias-name`).
+    AliasName,
+    /// Anchor definition `&name` (`anchor`).
+    Anchor,
+    /// Anchor identifier (`anchor-name`).
+    AnchorName,
+    /// Explicit YAML tag `!tag` (`tag`).
+    Tag,
+    /// `%YAML` directive (`yaml-directive`).
+    YamlDirective,
+    /// Version argument of `%YAML` (`yaml-version`).
+    YamlVersion,
+    /// `%TAG` directive (`tag-directive`).
+    TagDirective,
+    /// Handle argument of `%TAG` (`tag-handle`).
+    TagHandle,
+    /// Prefix argument of `%TAG` (`tag-prefix`).
+    TagPrefix,
+    /// Reserved directive (`reserved-directive`).
+    ReservedDirective,
+    /// Reserved directive name (`directive-name`).
+    DirectiveName,
+    /// Reserved directive parameter (`directive-parameter`).
+    DirectiveParameter,
 }
 
-/// Optional `tree-sitter` field ID indexed by Ryo `FieldCode`.
+/// Compact 1-byte structural field role stored inside [`FlatYamlNode`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum MappedTsField {
-    /// No `tree-sitter` field maps to this code.
-    Absent,
-    /// `tree-sitter` field ID for direct child lookup.
-    Present(NonZeroU16),
+#[repr(u8)]
+pub(super) enum FlatField {
+    /// Unnamed positional child.
+    None,
+    /// Mapping pair key child (`block-mapping-pair.key`, `flow-pair.key`).
+    Key,
+    /// Mapping pair value child (`block-mapping-pair.value`, `flow-pair.value`).
+    Value,
 }
 
-/// Raw `tree-sitter-yaml` symbol ID for `#` comment nodes.
+/// Compact 1-byte auxiliary scalar/document metadata stored inside [`FlatYamlNode`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) struct CommentKindId(pub(super) u16);
-
-/// Precomputed O(1) lookup tables mapping `tree-sitter-yaml` symbols and fields to Ryo codes.
-#[derive(Debug)]
-pub(super) struct YamlGrammarTables {
-    /// Map `ts_kind_id -> MappedNode`.
-    pub(super) node_by_id: Box<[MappedNode]>,
-    /// Map `ts_kind_id -> Flag::Raised` when the production is a pure leaf AST node.
-    pub(super) leaf_by_id: Box<[Flag]>,
-    /// Map `ts_kind_id -> Token` for unnamed tokens and `comment`.
-    pub(super) token_by_id: Box<[Token]>,
-    /// Map `ts_field_id -> FieldCode`.
-    pub(super) field_by_ts_id: Box<[FieldCode]>,
-    /// Map `FieldCode -> MappedTsField`.
-    pub(super) ts_field_by_code: Box<[MappedTsField]>,
-    /// Raw `tree-sitter` symbol ID of `comment`.
-    pub(super) comment_kind_id: CommentKindId,
-    /// Raw `tree-sitter` field ID of `key`.
-    pub(super) key_field_id: u16,
-    /// Raw `tree-sitter` field ID of `value`.
-    pub(super) value_field_id: u16,
+#[repr(u8)]
+pub(super) enum NodeFlags {
+    /// No special decoding or marker flag.
+    Plain,
+    /// Quoted scalar contains escape sequences (`\` or `''`) needing on-demand decoding.
+    Escaped,
+    /// Plain scalar spans multiple lines and requires YAML 1.2 line folding.
+    Multiline,
+    /// Document contains an explicit `---` start marker.
+    DocHasStart,
+    /// Document contains an explicit `...` end marker.
+    DocHasEnd,
+    /// Document contains both `---` and `...` markers.
+    DocHasBoth,
 }
 
-/// Reusable worker-local `tree_sitter::Parser` slot.
-pub(crate) enum ParserSlot {
-    /// Parser has not been initialized yet on this worker.
+/// Compact 16-byte flat preorder YAML AST node stored in a single contiguous worker buffer.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct FlatYamlNode {
+    /// Post-BOM inclusive start byte offset in source text.
+    pub(super) start: u32,
+    /// Post-BOM exclusive end byte offset in source text.
+    pub(super) end: u32,
+    /// Exclusive preorder node index marking the end of this node's subtree.
+    pub(super) subtree_end: u32,
+    /// Concrete YAML AST production kind.
+    pub(super) kind: FlatKind,
+    /// Incoming structural field from the parent production.
+    pub(super) field: FlatField,
+    /// Precomputed O(1) sibling boundary edges within the parent container.
+    pub(super) edges: SiblingEdges,
+    /// Auxiliary scalar/document metadata.
+    pub(super) flags: NodeFlags,
+}
+
+/// Opaque 4-byte `SyntaxTreeServicePort::Node` handle indexing into the flat preorder node array.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct YamlNode(pub(crate) u32);
+
+/// Post-BOM byte range of a `#` comment preserved during parsing for lazy `comments()` and token scans.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct CommentSpan {
+    /// Post-BOM inclusive start byte offset (at `#`).
+    pub(super) start: u32,
+    /// Post-BOM exclusive end byte offset.
+    pub(super) end: u32,
+}
+
+/// Precomputed YAML 1.2 block-scalar header and content geometry indexed by flat node index.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct BlockScalarInfo {
+    /// Preorder index of the `FlatKind::BlockScalar` node.
+    pub(super) node_idx: u32,
+    /// Block scalar folding style (`|` literal vs `>` folded).
+    pub(super) style: BlockStyle,
+    /// Block scalar chomping indicator (`-` strip, default clip, `+` keep).
+    pub(super) chomp: BlockChomp,
+    /// Column the content lines are indented to (including any explicit `1..=9` indicator).
+    pub(super) content_indent: u32,
+    /// Post-BOM byte offset immediately after the header line break.
+    pub(super) content_start: u32,
+    /// Post-BOM byte offset immediately after the last non-empty content character.
+    pub(super) content_end: u32,
+}
+
+/// One lazily materialized YAML lexical token in post-BOM source byte order.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct ScannedYamlToken {
+    /// Post-BOM inclusive start byte offset.
+    pub(super) start: u32,
+    /// Post-BOM exclusive end byte offset.
+    pub(super) end: u32,
+    /// Vocabulary kind bits for this lexical token.
+    pub(super) kind: KindBits,
+    /// Whether this token is significant or comment/whitespace trivia.
+    pub(super) significance: TokenSignificance,
+}
+
+/// Lazily materialized lexical tokens and exact `KindMask` for one YAML file.
+pub(super) struct LazyYamlTokens {
+    /// All lexical tokens and comments in source byte order.
+    pub(super) tokens: Box<[ScannedYamlToken]>,
+    /// Exact bitset of lexical token kinds (including whitespace) present in the file.
+    pub(super) token_kinds: KindMask,
+}
+
+/// Reusable worker-local `oxc_yaml_parser::Allocator` slot.
+pub(crate) enum AllocatorSlot {
+    /// Arena has not been initialized yet on this worker.
     Uninitialized,
-    /// Configured `tree-sitter-yaml` parser ready for reuse.
-    Ready(Parser),
+    /// Reusable bump arena ready for the next YAML parse.
+    Ready(Allocator),
 }
 
-/// Per-worker reusable parser storage for `ts_yaml`.
+/// Reusable flat-AST output buffers populated during iterative lowering.
+pub(crate) struct FlatTreeBuffers {
+    /// Reusable flat preorder YAML AST node arena shrunk to a bounded cap between files.
+    pub(crate) nodes: Vec<FlatYamlNode>,
+    /// Reusable side-table of block scalar metadata sorted by `node_idx`.
+    pub(crate) block_scalars: Vec<BlockScalarInfo>,
+    /// Reusable post-BOM `#` comment spans captured during parsing.
+    pub(crate) comment_spans: Vec<CommentSpan>,
+}
+
+/// Per-worker reusable parser arena and bounded flat-AST storage for `ts_yaml`.
 pub(crate) struct TsYamlStorage {
-    /// Lazily initialized `tree-sitter-yaml` parser.
-    pub(crate) parser: ParserSlot,
+    /// Lazily initialized bump arena reused across files up to `ALLOCATOR_RETAIN_BYTES`.
+    pub(crate) allocator: AllocatorSlot,
+    /// Reusable flat preorder AST, block-scalar, and comment-span buffers.
+    pub(crate) flat: FlatTreeBuffers,
+    /// Reusable bounded raw comments buffer populated lazily on first `comments()` query.
+    pub(crate) comments: Vec<RawComment>,
+    /// Reusable bounded syntax-error span buffer used during parse validation.
+    pub(crate) diagnostics: Vec<ByteSpan>,
+}
+
+/// Borrowed worker-local mutable comments scratch slot consumed at most once per file.
+pub(super) enum CommentScratch<'ast> {
+    /// Reusable worker buffer available to populate on first `comments()` query.
+    Available(&'ast mut Vec<RawComment>),
+    /// Buffer has been populated and frozen into `TsYamlTreeService::comments`.
+    Taken,
 }
 
 /// Input bundle constructing a borrowed `TsYamlTreeService` for one parsed file.
-pub(super) struct TsYamlTreeInput<'tree, I> {
-    /// Root `stream` node handle.
-    pub(super) root: TsNode<'tree>,
+pub(super) struct TsYamlTreeInput<'ast, I> {
+    /// Flat preorder AST nodes for this file.
+    pub(super) nodes: &'ast [FlatYamlNode],
+    /// Precomputed block-scalar metadata sorted by `node_idx`.
+    pub(super) block_scalars: &'ast [BlockScalarInfo],
+    /// Post-BOM `#` comment spans captured during parsing.
+    pub(super) comment_spans: &'ast [CommentSpan],
     /// Validated UTF-8 source slice (after optional BOM).
-    pub(super) source: SourceText<'tree>,
+    pub(super) source: SourceText<'ast>,
     /// Optional leading BOM byte shift.
     pub(super) bom: Offset,
     /// Total source length in bytes (including BOM).
     pub(super) source_len: Offset,
-    /// Shared O(1) grammar lookup tables.
-    pub(super) tables: &'tree Arc<YamlGrammarTables>,
     /// Worker instrumentation kit.
-    pub(super) instruments: &'tree I,
-}
-
-/// Cursor walk step direction.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum WalkStep {
-    /// Attempt to descend into the current node's first child.
-    Descend,
-    /// Advance to the next sibling or unwind to the parent.
-    Advance,
-}
-
-/// Result of advancing a `TreeCursor` one step.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum CursorStep {
-    /// Cursor now rests on an unvisited child or sibling node.
-    AtNode,
-    /// Cursor finished a parent's children and returned to that parent.
-    LeaveParent,
-    /// Traversal has returned past the root and finished.
-    Done,
-}
-
-/// Whether an AST child production has already been seen under the active parent frame.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum SiblingSeen {
-    /// No AST child production has been visited under this parent yet.
-    None,
-    /// At least one AST child production has already been visited under this parent.
-    Seen,
-}
-
-/// Stack entry recording whether `visitor.leave` must fire when leaving a parent frame.
-#[derive(Clone, Copy)]
-pub(super) enum FrameLeave<'tree> {
-    /// Parent was traversed with `DescendOnly`; no `leave` callback needed.
-    None,
-    /// Parent received `enter` and requires a matching `leave`.
-    Leave(YamlNode<'tree>),
-}
-
-/// Parent traversal frame pairing balanced leave handling with preceding-sibling state.
-#[derive(Clone, Copy)]
-pub(super) struct WalkFrame<'tree> {
-    /// Balanced leave action fired when exiting this parent.
-    pub(super) leave: FrameLeave<'tree>,
-    /// Whether an AST child has already been visited under this parent.
-    pub(super) seen_child: SiblingSeen,
-}
-
-/// Outcome of entering the root production in `TsYamlPreorderWalkService::run`.
-#[derive(Clone, Copy)]
-pub(super) enum RootEntry<'tree> {
-    /// Traversal should stop immediately without descending into root children.
-    Skip,
-    /// Traversal should descend with the given root leave action pushed on the stack.
-    Descend(FrameLeave<'tree>),
+    pub(super) instruments: &'ast I,
+    /// Borrowed worker-local comments buffer populated lazily on demand.
+    pub(super) comments: &'ast mut Vec<RawComment>,
 }
 
 /// Exclusive measurement points owned by `ts_yaml`.
@@ -165,9 +248,9 @@ pub(super) enum RootEntry<'tree> {
 pub(super) enum TsYamlPoint {
     /// Allocate worker-local parser storage.
     Storage,
-    /// Parse one YAML file via `tree-sitter-yaml`.
+    /// Parse and lower one YAML file into the flat preorder node buffer.
     Parse,
-    /// Lazily collect `#` comments on demand.
+    /// Lazily materialize `#` comments on demand.
     Comments,
     /// Lazily compute RFC 6901 JSON Pointer paths on demand.
     Pointer,
@@ -197,6 +280,15 @@ pub(super) enum FactMiss {
     Inapplicable,
     /// Numeric value overflowed the target integer representation.
     Overflow,
+}
+
+/// Outcome of searching for a single child node index.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum ChildHit {
+    /// Found child at `(node_idx, kind)`.
+    Found(u32, FlatKind),
+    /// No matching child exists.
+    Absent,
 }
 
 /// Borrowed or heap-decoded UTF-8 text of a YAML scalar.
@@ -260,13 +352,4 @@ pub(super) enum BlockChomp {
     Clip,
     /// Keep all trailing line breaks (`+`).
     Keep,
-}
-
-/// Explicit or auto-detected block scalar indentation width.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum BlockIndent {
-    /// Auto-detect from first non-empty content line.
-    Auto,
-    /// Explicit indentation indicator (`1`..=`9`).
-    Explicit(usize),
 }

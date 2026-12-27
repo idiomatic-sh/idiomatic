@@ -120,7 +120,9 @@ pub(in super::super) fn push_selected_tokens(
     };
     let start = usize::try_from(range.start.0).unwrap_or(0);
     let end = usize::try_from(range.end.0).unwrap_or(0);
-    let slice = tokens.get(start..end).unwrap_or_default();
+    let Some(slice) = tokens.get(start..end) else {
+        return;
+    };
     match selection {
         TokenSelection::All => out.extend_from_slice(slice),
         TokenSelection::SignificantOnly => {

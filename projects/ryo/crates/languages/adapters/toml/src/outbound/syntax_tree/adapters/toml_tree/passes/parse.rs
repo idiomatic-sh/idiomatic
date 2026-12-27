@@ -40,7 +40,12 @@ impl ArenaBuilder<'_, '_> {
     /// Concrete `Node` kind of the innermost open container.
     #[inline]
     fn top_kind(&self) -> Node {
-        let id = self.current_parent();
+        let id = self
+            .storage
+            .open_stack
+            .last()
+            .copied()
+            .unwrap_or(TomlNodeId(0_u32));
         self.storage
             .arena
             .nodes
@@ -134,9 +139,21 @@ impl ArenaBuilder<'_, '_> {
                 .nodes
                 .get(usize::try_from(closed_id.0).unwrap_or(0_usize))
                 .map_or(Offset::from(0_u32), |node| node.span.end);
-            let parent = self.current_parent();
-            if parent != TomlNodeId(0_u32) {
-                self.extend_span_end(parent, closed_end);
+            let parent = self
+                .storage
+                .open_stack
+                .last()
+                .copied()
+                .unwrap_or(TomlNodeId(0_u32));
+            if parent != TomlNodeId(0_u32)
+                && let Some(node) = self
+                    .storage
+                    .arena
+                    .nodes
+                    .get_mut(usize::try_from(parent.0).unwrap_or(0_usize))
+                && closed_end > node.span.end
+            {
+                node.span.end = closed_end;
             }
         }
     }
@@ -151,27 +168,11 @@ impl ArenaBuilder<'_, '_> {
         }
     }
 
-    /// Close every open container back to `Document`.
-    fn close_to_document(&mut self) {
+    /// Open a standard `[table]` or `[[array-table]]` section under `Document`.
+    fn open_section(&mut self, kind: Node, span: Span) {
         while self.storage.open_stack.len() > 1_usize {
             self.pop_open();
         }
-    }
-
-    /// Close an enclosing `Pair` right after its value finishes.
-    fn finish_value(&mut self, value_end: Offset) {
-        let parent = self.current_parent();
-        if parent != TomlNodeId(0_u32) {
-            self.extend_span_end(parent, value_end);
-        }
-        if self.top_kind() == Node::Pair {
-            self.pop_open();
-        }
-    }
-
-    /// Open a standard `[table]` or `[[array-table]]` section under `Document`.
-    fn open_section(&mut self, kind: Node, span: Span) {
-        self.close_to_document();
         let table_id = self.append_node(
             TomlNodeId(0_u32),
             kind,
@@ -214,7 +215,12 @@ impl ArenaBuilder<'_, '_> {
     /// Close an `Array` or `InlineTable` value container.
     fn close_value_container(&mut self, kind: Node, span: Span) {
         if kind == Node::InlineTable {
-            self.close_entry();
+            if self.top_kind() == Node::Key {
+                self.pop_open();
+            }
+            if self.top_kind() == Node::Pair {
+                self.pop_open();
+            }
         }
         let end = schemas::to_offset(span.end(), self.bom);
         if self.top_kind() == kind {
@@ -222,50 +228,22 @@ impl ArenaBuilder<'_, '_> {
             self.extend_span_end(container_id, end);
             self.pop_open();
         }
-        self.finish_value(end);
-    }
-
-    /// Consume one `toml_parser::parser::Event`.
-    fn on_event(&mut self, event: Event) {
-        let span = event.span();
-        let form = event
-            .encoding()
-            .map_or(StringForm::Bare, schemas::read_encoding);
-        match event.kind() {
-            EventKind::StdTableOpen => self.open_section(Node::Table, span),
-            EventKind::ArrayTableOpen => self.open_section(Node::ArrayTable, span),
-            EventKind::StdTableClose | EventKind::ArrayTableClose => {
-                self.close_section_header(span);
-            }
-            EventKind::SimpleKey => self.on_simple_key(span, form),
-            EventKind::KeySep | EventKind::Whitespace => {}
-            EventKind::KeyValSep => {
-                if self.top_kind() == Node::Key {
-                    self.pop_open();
-                }
-            }
-            EventKind::Scalar => self.on_scalar(span, form),
-            EventKind::ArrayOpen => self.open_value_container(Node::Array, span),
-            EventKind::ArrayClose => self.close_value_container(Node::Array, span),
-            EventKind::InlineTableOpen => self.open_value_container(Node::InlineTable, span),
-            EventKind::InlineTableClose => self.close_value_container(Node::InlineTable, span),
-            EventKind::ValueSep | EventKind::Comment | EventKind::Newline => self.close_entry(),
-            EventKind::Error => {
-                self.storage
-                    .errors
-                    .push(schemas::span_to_bytes(span, self.bom));
-            }
+        let parent = self.current_parent();
+        if parent != TomlNodeId(0_u32) {
+            self.extend_span_end(parent, end);
+        }
+        if self.top_kind() == Node::Pair {
+            self.pop_open();
         }
     }
 
     /// Decode and append one key segment, opening `Pair`/`Key` nodes as needed.
     fn on_simple_key(&mut self, span: Span, form: StringForm) {
         let byte_span = schemas::span_to_bytes(span, self.bom);
-        let raw_slice = self
-            .source
-            .0
-            .get(span.start()..span.end())
-            .unwrap_or_default();
+        let mut raw_slice = "";
+        if let Some(sub) = self.source.0.get(span.start()..span.end()) {
+            raw_slice = sub;
+        }
         self.storage.decode_buf.clear();
         self.storage.decode_buf.shrink_to(1_024_usize);
         let raw = schemas::raw_from_form(raw_slice, form, span);
@@ -314,14 +292,19 @@ impl ArenaBuilder<'_, '_> {
         let byte_span = schemas::span_to_bytes(span, self.bom);
         if span.is_empty() {
             self.storage.errors.push(byte_span);
-            self.finish_value(byte_span.end);
+            let parent = self.current_parent();
+            if parent != TomlNodeId(0_u32) {
+                self.extend_span_end(parent, byte_span.end);
+            }
+            if self.top_kind() == Node::Pair {
+                self.pop_open();
+            }
             return;
         }
-        let raw_slice = self
-            .source
-            .0
-            .get(span.start()..span.end())
-            .unwrap_or_default();
+        let mut raw_slice = "";
+        if let Some(sub) = self.source.0.get(span.start()..span.end()) {
+            raw_slice = sub;
+        }
         self.storage.decode_buf.clear();
         self.storage.decode_buf.shrink_to(1_024_usize);
         let raw = schemas::raw_from_form(raw_slice, form, span);
@@ -341,7 +324,20 @@ impl ArenaBuilder<'_, '_> {
         };
 
         if form == StringForm::Bare {
-            self.append_unquoted_scalar(parent, field, byte_span, raw_slice, classified);
+            match classify_bare_scalar(classified, raw_slice, &self.storage.decode_buf) {
+                BareScalarOutcome::Emit {
+                    kind,
+                    detail,
+                    valid,
+                } => {
+                    if valid == ryo_language::Flag::Lowered {
+                        self.storage.errors.push(byte_span);
+                    }
+                    let node_id = self.append_node(parent, kind, field, byte_span, detail);
+                    debug_assert!(node_id.0 > 0_u32, "bare scalar node must not be root");
+                }
+                BareScalarOutcome::ErrorOnly => self.storage.errors.push(byte_span),
+            }
         } else {
             let decoded = self.intern_decode_buf();
             let node_id = self.append_node(
@@ -353,77 +349,92 @@ impl ArenaBuilder<'_, '_> {
             );
             debug_assert!(node_id.0 > 0_u32, "string node must not be root");
         }
-        self.finish_value(byte_span.end);
+        if parent != TomlNodeId(0_u32) {
+            self.extend_span_end(parent, byte_span.end);
+        }
+        if self.top_kind() == Node::Pair {
+            self.pop_open();
+        }
     }
+}
 
-    /// Append a decoded unquoted TOML scalar (boolean, integer, float, or datetime).
-    fn append_unquoted_scalar(
-        &mut self,
-        parent: TomlNodeId,
-        field: Field,
-        byte_span: ByteSpan,
-        raw_slice: &str,
-        classified: ScalarKind,
-    ) {
-        match classified {
-            ScalarKind::Boolean(val) => {
-                let detail = NodeDetail::Boolean(if val {
-                    BoolValue::True
-                } else {
-                    BoolValue::False
-                });
-                let node_id = self.append_node(parent, Node::Boolean, field, byte_span, detail);
-                debug_assert!(node_id.0 > 0_u32, "boolean node must not be root");
-            }
-            ScalarKind::Integer(radix) => {
-                let radix_kind = schemas::read_radix(radix);
-                if let Ok(value) = i64::from_str_radix(&self.storage.decode_buf, radix.value()) {
-                    let node_id = self.append_node(
-                        parent,
-                        Node::Integer,
-                        field,
-                        byte_span,
-                        NodeDetail::Integer {
-                            radix: radix_kind,
-                            value,
-                        },
-                    );
-                    debug_assert!(node_id.0 > 0_u32, "integer node must not be root");
-                } else {
-                    self.storage.errors.push(byte_span);
+/// Classification result for a bare TOML scalar token.
+enum BareScalarOutcome {
+    /// Emit a scalar node of `kind`/`detail`, recording a diagnostic when `valid == Flag::Lowered`.
+    Emit {
+        /// AST node kind (`Boolean`, `Integer`, `Float`, or `Datetime`).
+        kind: Node,
+        /// Decoded scalar metadata.
+        detail: NodeDetail,
+        /// Whether the bare scalar passed strict range/calendar validation.
+        valid: ryo_language::Flag,
+    },
+    /// Invalid bare scalar: record a diagnostic without emitting a node.
+    ErrorOnly,
+}
+
+/// Pure classifier for bare TOML scalars (`Boolean`, `Integer`, `Float`, `DateTime`).
+fn classify_bare_scalar(
+    classified: ScalarKind,
+    raw_slice: &str,
+    decode_buf: &str,
+) -> BareScalarOutcome {
+    match classified {
+        ScalarKind::Boolean(val) => BareScalarOutcome::Emit {
+            kind: Node::Boolean,
+            detail: NodeDetail::Boolean(if val {
+                BoolValue::True
+            } else {
+                BoolValue::False
+            }),
+            valid: ryo_language::Flag::Raised,
+        },
+        ScalarKind::Integer(radix) => {
+            let radix_kind = schemas::read_radix(radix);
+            if let Ok(value) = i64::from_str_radix(decode_buf, radix.value()) {
+                BareScalarOutcome::Emit {
+                    kind: Node::Integer,
+                    detail: NodeDetail::Integer {
+                        radix: radix_kind,
+                        value,
+                    },
+                    valid: ryo_language::Flag::Raised,
                 }
-            }
-            ScalarKind::Float => {
-                let mut cleaned = String::with_capacity(raw_slice.len());
-                for ch in raw_slice.chars() {
-                    if ch != '_' {
-                        cleaned.push(ch);
-                    }
-                }
-                if cleaned.parse::<f64>().is_err() {
-                    self.storage.errors.push(byte_span);
-                }
-                let node_id =
-                    self.append_node(parent, Node::Float, field, byte_span, NodeDetail::Float);
-                debug_assert!(node_id.0 > 0_u32, "float node must not be root");
-            }
-            ScalarKind::DateTime => {
-                if raw_slice.parse::<Datetime>().is_err() {
-                    self.storage.errors.push(byte_span);
-                }
-                let node_id = self.append_node(
-                    parent,
-                    Node::Datetime,
-                    field,
-                    byte_span,
-                    NodeDetail::Datetime,
-                );
-                debug_assert!(node_id.0 > 0_u32, "datetime node must not be root");
-            }
-            ScalarKind::String => {
-                self.storage.errors.push(byte_span);
+            } else {
+                BareScalarOutcome::ErrorOnly
             }
         }
+        ScalarKind::Float => {
+            let mut cleaned = String::with_capacity(raw_slice.len());
+            for ch in raw_slice.chars() {
+                if ch != '_' {
+                    cleaned.push(ch);
+                }
+            }
+            let valid = if cleaned.parse::<f64>().is_ok() {
+                ryo_language::Flag::Raised
+            } else {
+                ryo_language::Flag::Lowered
+            };
+            BareScalarOutcome::Emit {
+                kind: Node::Float,
+                detail: NodeDetail::Float,
+                valid,
+            }
+        }
+        ScalarKind::DateTime => {
+            let valid = if raw_slice.parse::<Datetime>().is_ok() {
+                ryo_language::Flag::Raised
+            } else {
+                ryo_language::Flag::Lowered
+            };
+            BareScalarOutcome::Emit {
+                kind: Node::Datetime,
+                detail: NodeDetail::Datetime,
+                valid,
+            }
+        }
+        ScalarKind::String => BareScalarOutcome::ErrorOnly,
     }
 }
 
@@ -467,13 +478,50 @@ pub(in super::super) fn parse_into_storage(
     };
     let mut parse_errors: Vec<ParseError> = Vec::new();
     {
-        let mut receive = |event: Event| builder.on_event(event);
+        let mut receive = |event: Event| {
+            let span = event.span();
+            let form = event
+                .encoding()
+                .map_or(StringForm::Bare, schemas::read_encoding);
+            match event.kind() {
+                EventKind::StdTableOpen => builder.open_section(Node::Table, span),
+                EventKind::ArrayTableOpen => builder.open_section(Node::ArrayTable, span),
+                EventKind::StdTableClose | EventKind::ArrayTableClose => {
+                    builder.close_section_header(span);
+                }
+                EventKind::SimpleKey => builder.on_simple_key(span, form),
+                EventKind::KeySep | EventKind::Whitespace => {}
+                EventKind::KeyValSep => {
+                    if builder.top_kind() == Node::Key {
+                        builder.pop_open();
+                    }
+                }
+                EventKind::Scalar => builder.on_scalar(span, form),
+                EventKind::ArrayOpen => builder.open_value_container(Node::Array, span),
+                EventKind::ArrayClose => builder.close_value_container(Node::Array, span),
+                EventKind::InlineTableOpen => builder.open_value_container(Node::InlineTable, span),
+                EventKind::InlineTableClose => {
+                    builder.close_value_container(Node::InlineTable, span);
+                }
+                EventKind::ValueSep | EventKind::Comment | EventKind::Newline => {
+                    builder.close_entry();
+                }
+                EventKind::Error => {
+                    builder
+                        .storage
+                        .errors
+                        .push(schemas::span_to_bytes(span, builder.bom));
+                }
+            }
+        };
         let mut guard = RecursionGuard::new(&mut receive, MAX_NESTING_DEPTH);
         parser::parse_document(&lexed, &mut guard, &mut |err: ParseError| {
             parse_errors.push(err);
         });
     }
-    builder.close_to_document();
+    while builder.storage.open_stack.len() > 1_usize {
+        builder.pop_open();
+    }
     for err in &parse_errors {
         let loc = err
             .unexpected()

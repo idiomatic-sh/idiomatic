@@ -1,7 +1,6 @@
 //! Sealed compiled executables binding compiled programs, language providers, and derived fingerprints.
 
 use super::errors::SealedCompileError;
-use super::multi_file::StageOneMode;
 use super::types::{CacheIdentityDomain, DescriptorSetting, ProgramFingerprint};
 use instrumentation::Instruments;
 use ryo_engine::execute::interface::ExecuteServicePort;
@@ -93,6 +92,42 @@ impl Sha256Hasher {
         self.inner.update(wide.to_le_bytes());
     }
 
+    /// Feed provider name, authoritative behavioral identity, vocabulary, and capability contract into `self`.
+    fn write_provider_contract(
+        &mut self,
+        adapter_id: &str,
+        provider_identity: &str,
+        vocab: &WalkVocabulary,
+        capabilities: ProviderCapabilities,
+    ) {
+        self.write_len_bytes(adapter_id.as_bytes());
+        self.write_len_bytes(provider_identity.as_bytes());
+        self.write_count(vocab.node_kinds.0);
+        self.write_count(vocab.roots.len());
+        for root in &vocab.roots {
+            self.write_len_bytes(root.0.as_bytes());
+        }
+        self.write_count(vocab.kinds.0.len());
+        for kind in &vocab.kinds.0 {
+            self.write_len_bytes(kind.0.as_bytes());
+        }
+        self.write_count(vocab.fields.0.len());
+        for field in &vocab.fields.0 {
+            self.write_len_bytes(field.0.as_bytes());
+        }
+        self.write_count(vocab.fixed.0.len());
+        for fixed in &vocab.fixed.0 {
+            self.write_len_bytes(fixed.0.as_bytes());
+        }
+        self.write_count(vocab.grammar.len());
+        for closure in &vocab.grammar {
+            closure.root.hash(self);
+            closure.children.hash(self);
+            closure.descendants.hash(self);
+        }
+        capabilities.hash(self);
+    }
+
     /// Finalize into a [`ProgramFingerprint`].
     fn finish_fingerprint(self) -> ProgramFingerprint {
         ProgramFingerprint::from_digest(self.inner.finalize().into())
@@ -107,42 +142,6 @@ impl Hasher for Sha256Hasher {
     fn write(&mut self, bytes: &[u8]) {
         self.write_len_bytes(bytes);
     }
-}
-
-/// Feed provider name, authoritative behavioral identity, vocabulary, and capability contract into `hasher`.
-fn hash_provider_contract(
-    hasher: &mut Sha256Hasher,
-    adapter_id: &str,
-    provider_identity: &str,
-    vocab: &WalkVocabulary,
-    capabilities: ProviderCapabilities,
-) {
-    hasher.write_len_bytes(adapter_id.as_bytes());
-    hasher.write_len_bytes(provider_identity.as_bytes());
-    hasher.write_count(vocab.node_kinds.0);
-    hasher.write_count(vocab.roots.len());
-    for root in &vocab.roots {
-        hasher.write_len_bytes(root.0.as_bytes());
-    }
-    hasher.write_count(vocab.kinds.0.len());
-    for kind in &vocab.kinds.0 {
-        hasher.write_len_bytes(kind.0.as_bytes());
-    }
-    hasher.write_count(vocab.fields.0.len());
-    for field in &vocab.fields.0 {
-        hasher.write_len_bytes(field.0.as_bytes());
-    }
-    hasher.write_count(vocab.fixed.0.len());
-    for fixed in &vocab.fixed.0 {
-        hasher.write_len_bytes(fixed.0.as_bytes());
-    }
-    hasher.write_count(vocab.grammar.len());
-    for closure in &vocab.grammar {
-        closure.root.hash(hasher);
-        closure.children.hash(hasher);
-        closure.descendants.hash(hasher);
-    }
-    capabilities.hash(hasher);
 }
 
 /// Whether `open_tree` executed during the current file step.
@@ -336,8 +335,7 @@ where
         let program = compiler.compile_with_capabilities(&vocab.grammar, capabilities, plans)?;
 
         let mut hasher = Sha256Hasher::new(STAGE_ONE_DOMAIN);
-        hash_provider_contract(
-            &mut hasher,
+        hasher.write_provider_contract(
             adapter_id,
             provider_identity.as_str(),
             &vocab,
@@ -393,12 +391,21 @@ where
     }
 }
 
+/// Compiled Stage-1 ordinary match program attached to a [`SealedMultiFileQuery`].
+#[derive(Clone, Debug)]
+pub(crate) enum CompiledStageOneMatch {
+    /// No ordinary Stage-1 match plan was supplied.
+    Absent,
+    /// Physically compiled ordinary Stage-1 match program.
+    Present(Box<DirectProgram>),
+}
+
 /// Sealed 2-stage multi-file executable retaining the compiled ordinary Stage-1 `DirectProgram`,
 /// Stage-1 `ExtractProgram`, Stage-2 `CompareProgram`, expected hosted schemas, and provider `P`.
 #[derive(Clone, Debug)]
 pub struct SealedMultiFileQuery<P> {
-    /// Physically compiled ordinary Stage-1 match program (never discarded).
-    match_program: DirectProgram,
+    /// Physically compiled ordinary Stage-1 match program when declared in the query plan.
+    stage_one_match: CompiledStageOneMatch,
     /// Zero-clause `DirectProgram` used to run canonical `execute_diagnosed` on screened files.
     empty_program: DirectProgram,
     /// Physically compiled Stage-1 summary extraction program (compiled with `provider.capabilities()`).
@@ -407,8 +414,6 @@ pub struct SealedMultiFileQuery<P> {
     compare: CompareProgram,
     /// Complete expected hosted relation schemas validated before Stage-2 execution.
     expected_hosted_schemas: Vec<ExpectedHostedSchema>,
-    /// Stage-1 mode (`MatchAndExtract` vs `ExtractOnly`).
-    stage_one_mode: StageOneMode,
     /// Native language syntax-tree and suppression-policy provider bound at compile time.
     provider: P,
     /// Internally derived SHA-256 fingerprint covering all stages, schemas, and provider contract.
@@ -444,16 +449,15 @@ where
             ryo_operators::direct_match::concepts::compiler::factory::new(instruments.clone());
         let empty_program =
             compiler.compile_with_capabilities(&vocab.grammar, capabilities, &[])?;
-        let (match_program, stage_one_mode) = match &query_plan.match_plan {
-            StageOneMatch::Absent => (empty_program.clone(), StageOneMode::ExtractOnly),
-            StageOneMatch::Present(plan) => (
-                compiler.compile_with_capabilities(
+        let stage_one_match = match &query_plan.match_plan {
+            StageOneMatch::Absent => CompiledStageOneMatch::Absent,
+            StageOneMatch::Present(plan) => {
+                CompiledStageOneMatch::Present(Box::new(compiler.compile_with_capabilities(
                     &vocab.grammar,
                     capabilities,
                     std::slice::from_ref(plan.as_ref()),
-                )?,
-                StageOneMode::MatchAndExtract,
-            ),
+                )?))
+            }
         };
         let compare_service = ryo_operators::compare::factory::new(instruments);
         let extract = compare_service.compile_extract_with_capabilities(
@@ -468,8 +472,7 @@ where
         };
 
         let mut hasher = Sha256Hasher::new(MULTI_FILE_DOMAIN);
-        hash_provider_contract(
-            &mut hasher,
+        hasher.write_provider_contract(
             adapter_id,
             provider_identity.as_str(),
             &vocab,
@@ -477,17 +480,20 @@ where
         );
         query_plan.hash(&mut hasher);
         expected_hosted_schemas.hash(&mut hasher);
-        hasher.write_count(match_program.profile.rules.0);
-        hasher.write_count(match_program.profile.clauses.0);
+        let (rule_count, clause_count) = match &stage_one_match {
+            CompiledStageOneMatch::Absent => (0_usize, 0_usize),
+            CompiledStageOneMatch::Present(prog) => (prog.profile.rules.0, prog.profile.clauses.0),
+        };
+        hasher.write_count(rule_count);
+        hasher.write_count(clause_count);
         let fingerprint = hasher.finish_fingerprint();
 
         Ok(Self {
-            match_program,
+            stage_one_match,
             empty_program,
             extract,
             compare,
             expected_hosted_schemas,
-            stage_one_mode,
             provider,
             fingerprint,
         })
@@ -517,21 +523,26 @@ where
         &self.expected_hosted_schemas
     }
 
-    /// Return whether ordinary Stage-1 matching runs alongside extraction.
+    /// Return the number of compiled ordinary Stage-1 match clauses retained in `stage_one_match`.
     #[must_use]
-    pub const fn stage_one_mode(&self) -> StageOneMode {
-        self.stage_one_mode
+    pub fn match_clause_count(&self) -> usize {
+        match &self.stage_one_match {
+            CompiledStageOneMatch::Absent => 0_usize,
+            CompiledStageOneMatch::Present(prog) => prog.profile.clauses.0,
+        }
     }
 
-    /// Return the number of compiled ordinary Stage-1 match clauses retained in `match_program`.
-    #[must_use]
-    pub const fn match_clause_count(&self) -> usize {
-        self.match_program.profile.clauses.0
+    /// Borrow the compiled Stage-1 ordinary match program state.
+    pub(crate) const fn stage_one_match(&self) -> &CompiledStageOneMatch {
+        &self.stage_one_match
     }
 
-    /// Borrow the compiled Stage-1 match program.
-    pub(crate) const fn match_program(&self) -> &DirectProgram {
-        &self.match_program
+    /// Borrow the `DirectProgram` bound to each worker engine (`empty_program` when extract-only).
+    pub(crate) fn worker_match_program(&self) -> &DirectProgram {
+        match &self.stage_one_match {
+            CompiledStageOneMatch::Absent => &self.empty_program,
+            CompiledStageOneMatch::Present(prog) => prog,
+        }
     }
 
     /// Borrow the zero-clause diagnostic validation program.

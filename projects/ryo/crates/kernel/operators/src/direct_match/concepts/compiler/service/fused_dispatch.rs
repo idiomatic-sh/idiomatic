@@ -201,10 +201,56 @@ impl<'a> BucketAccumulator<'a> {
         if self.kind_only.len() > MAX_KIND_ONLY_PER_BUCKET {
             return Err(DirectCompileError::UnindexableClause);
         }
-        let regex_chunks = build_fused_regex_chunks(self.indexed)?;
+        self.indexed.sort_unstable_by_key(|item| {
+            (
+                item.tier,
+                u8::from(item.needs_digit != Flag::Raised),
+                u8::from(item.ascii_non_ws != Flag::Raised),
+                item.cid,
+            )
+        });
+        let indexed_slice: &[AnalyzedPattern<'_>] = &self.indexed;
+        let est_chunks = (indexed_slice.len() / MAX_CHUNK_PATTERNS).saturating_add(1);
+        let mut chunks: Vec<FusedRegexChunk> = Vec::with_capacity(est_chunks);
+        let mut cur = ChunkBuilder::empty();
+        for item in indexed_slice {
+            if item.pat.len() > LARGE_PATTERN_BYTES {
+                chunks.push(finalize_chunk(
+                    &[item.pat.as_ref()],
+                    &[item.cid],
+                    ChunkMeta {
+                        tier: item.tier,
+                        ascii_non_ws: item.ascii_non_ws,
+                        needs_digit: item.needs_digit,
+                        folds: item.folds,
+                    },
+                    item.literals.iter().map(Box::as_ref),
+                )?);
+                continue;
+            }
+            if cur.must_flush_for(item) == Flag::Raised {
+                chunks.push(finalize_chunk(
+                    &cur.pats,
+                    &cur.cids,
+                    cur.meta(),
+                    cur.lits.iter().copied(),
+                )?);
+                cur.reset();
+            }
+            cur.push_item(item);
+        }
+        if !cur.pats.is_empty() {
+            chunks.push(finalize_chunk(
+                &cur.pats,
+                &cur.cids,
+                cur.meta(),
+                cur.lits.iter().copied(),
+            )?);
+            cur.reset();
+        }
         Ok(FusedBucket {
             exact,
-            regex_chunks,
+            regex_chunks: chunks.into_boxed_slice(),
             min_len,
             exclude_prefixes,
             exact_line,
@@ -217,11 +263,11 @@ impl<'a> BucketAccumulator<'a> {
 /// Active regex-chunk batching buffer used while partitioning analyzed patterns into chunks.
 struct ChunkBuilder<'a> {
     /// Patterns accumulated in the current chunk.
-    pats: Vec<Cow<'a, str>>,
+    pats: Vec<&'a str>,
     /// Parallel clause ordinals for each accumulated pattern.
     cids: Vec<ClauseId>,
     /// Union of required ASCII-CI screening literals for the current chunk.
-    lits: BTreeSet<Box<[u8]>>,
+    lits: BTreeSet<&'a [u8]>,
     /// Accumulated Unicode case-fold requirements for the current chunk.
     folds: UnicodeFoldFlags,
     /// Total source byte length of accumulated patterns.
@@ -238,8 +284,8 @@ impl<'a> ChunkBuilder<'a> {
     /// Creates an empty chunk builder with initial batch metadata.
     fn empty() -> Self {
         Self {
-            pats: Vec::new(),
-            cids: Vec::new(),
+            pats: Vec::with_capacity(MAX_CHUNK_PATTERNS),
+            cids: Vec::with_capacity(MAX_CHUNK_PATTERNS),
             lits: BTreeSet::new(),
             folds: UnicodeFoldFlags::lowered(),
             bytes: 0,
@@ -250,7 +296,7 @@ impl<'a> ChunkBuilder<'a> {
     }
 
     /// Reports whether `item` requires flushing the current batch before appending.
-    fn must_flush_for(&self, item: &AnalyzedPattern<'a>) -> Flag {
+    fn must_flush_for(&self, item: &AnalyzedPattern<'_>) -> Flag {
         let max_pats = if item.tier == ChunkTier::AsciiLitShort {
             MAX_SHORT_CHUNK_PATTERNS
         } else {
@@ -269,81 +315,39 @@ impl<'a> ChunkBuilder<'a> {
             Flag::Lowered
         }
     }
-}
 
-/// Flushes any accumulated patterns in `cur` into `chunks` and resets the bounded batch buffers.
-fn flush_chunk_builder(
-    cur: &mut ChunkBuilder<'_>,
-    chunks: &mut Vec<FusedRegexChunk>,
-) -> Result<(), DirectCompileError> {
-    if cur.pats.is_empty() {
-        return Ok(());
-    }
-    let refs: Vec<&str> = cur.pats.iter().map(Cow::as_ref).collect();
-    chunks.push(finalize_chunk(
-        &refs,
-        &cur.cids,
+    /// Returns the shared `ChunkMeta` for the currently accumulated batch.
+    const fn meta(&self) -> ChunkMeta {
         ChunkMeta {
-            tier: cur.tier,
-            ascii_non_ws: cur.ascii,
-            needs_digit: cur.digit,
-            folds: cur.folds,
-        },
-        cur.lits.iter().map(Box::as_ref),
-    )?);
-    cur.pats.clear();
-    cur.pats.shrink_to(MAX_CHUNK_PATTERNS);
-    cur.cids.clear();
-    cur.cids.shrink_to(MAX_CHUNK_PATTERNS);
-    cur.lits.clear();
-    cur.folds = UnicodeFoldFlags::lowered();
-    cur.bytes = 0;
-    Ok(())
-}
-
-/// Groups analyzed regex patterns by selectivity tier and compiles fused `RegexSet` chunks.
-fn build_fused_regex_chunks(
-    mut indexed: Vec<AnalyzedPattern<'_>>,
-) -> Result<Box<[FusedRegexChunk]>, DirectCompileError> {
-    indexed.sort_unstable_by_key(|item| {
-        (
-            item.tier,
-            u8::from(item.needs_digit != Flag::Raised),
-            u8::from(item.ascii_non_ws != Flag::Raised),
-            item.cid,
-        )
-    });
-    let mut chunks: Vec<FusedRegexChunk> = Vec::new();
-    let mut cur = ChunkBuilder::empty();
-    for item in indexed {
-        if item.pat.len() > LARGE_PATTERN_BYTES {
-            chunks.push(finalize_chunk(
-                &[item.pat.as_ref()],
-                &[item.cid],
-                ChunkMeta {
-                    tier: item.tier,
-                    ascii_non_ws: item.ascii_non_ws,
-                    needs_digit: item.needs_digit,
-                    folds: item.folds,
-                },
-                item.literals.iter().map(Box::as_ref),
-            )?);
-            continue;
+            tier: self.tier,
+            ascii_non_ws: self.ascii,
+            needs_digit: self.digit,
+            folds: self.folds,
         }
-        if cur.must_flush_for(&item) == Flag::Raised {
-            flush_chunk_builder(&mut cur, &mut chunks)?;
-        }
-        cur.tier = item.tier;
-        cur.ascii = item.ascii_non_ws;
-        cur.digit = item.needs_digit;
-        cur.bytes += item.pat.len();
-        cur.pats.push(item.pat);
-        cur.cids.push(item.cid);
-        cur.folds.merge(item.folds);
-        cur.lits.extend(item.literals);
     }
-    flush_chunk_builder(&mut cur, &mut chunks)?;
-    Ok(chunks.into_boxed_slice())
+
+    /// Appends one analyzed pattern into the current chunk batch.
+    fn push_item(&mut self, item: &'a AnalyzedPattern<'_>) {
+        self.tier = item.tier;
+        self.ascii = item.ascii_non_ws;
+        self.digit = item.needs_digit;
+        self.bytes += item.pat.len();
+        self.pats.push(item.pat.as_ref());
+        self.cids.push(item.cid);
+        self.folds.merge(item.folds);
+        self.lits.extend(item.literals.iter().map(Box::as_ref));
+    }
+
+    /// Clears all accumulated batch buffers while bounding retained capacity.
+    fn reset(&mut self) {
+        self.pats.clear();
+        self.pats.shrink_to(MAX_CHUNK_PATTERNS);
+        self.cids.clear();
+        self.cids.shrink_to(MAX_CHUNK_PATTERNS);
+        self.lits = BTreeSet::new();
+        self.folds = UnicodeFoldFlags::lowered();
+        self.bytes = 0;
+    }
 }
 
 /// Builds a zero-fallback `FusedBucket` indexing every clause natively (rejecting unindexable unkinded clauses).
@@ -361,10 +365,10 @@ pub(super) fn build_fused_bucket(
         let Some(clause) = clauses.get(cid.0) else {
             continue;
         };
-        let gate = fast_gates
-            .get(cid.0)
-            .copied()
-            .unwrap_or_else(ClauseFastGate::empty);
+        let gate = match fast_gates.get(cid.0) {
+            Some(&gate) => gate,
+            None => ClauseFastGate::empty(),
+        };
         let disc = extract_clause_discriminator(clause, gate);
         if acc.push_discriminator(cid, disc) == Flag::Lowered {
             match scope {
@@ -396,10 +400,10 @@ pub(super) fn build_line_dispatch(
         let Some(clause) = clauses.get(cid.0) else {
             continue;
         };
-        let gate = fast_gates
-            .get(cid.0)
-            .copied()
-            .unwrap_or_else(ClauseFastGate::empty);
+        let gate = match fast_gates.get(cid.0) {
+            Some(&gate) => gate,
+            None => ClauseFastGate::empty(),
+        };
         let disc = extract_clause_discriminator(clause, gate);
         if current.push_discriminator(cid, disc) == Flag::Raised {
             continue;

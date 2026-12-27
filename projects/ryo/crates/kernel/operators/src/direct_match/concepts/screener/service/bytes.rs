@@ -1,9 +1,13 @@
-//! SWAR byte, char-class, and regex-screen matchers for `ScreenerService`.
+//! SWAR byte, char-class, Aho-Corasick chunk, and regex-screen matchers for `ScreenerService`.
 
 use crate::direct_match::concepts::vm_ir::schema::CompiledRegex;
-use crate::direct_match::schema::internal::RegexScreenEntry;
+use crate::direct_match::concepts::vm_ir::search::MultiNeedleMatch;
+use crate::direct_match::schema::internal::{
+    CiLiteralChunk, LiteralChunk, RegexScreenEntry, ScreenId,
+};
 use crate::direct_match::schema::{BitWord, ByteVal, SourceBytes};
 use ryo_language::Flag;
+use std::cmp::Ordering;
 use std::str;
 
 /// Whether a source buffer is purely ASCII or contains at least one non-ASCII byte.
@@ -45,23 +49,81 @@ pub(super) fn has_non_ascii_bytes(src: SourceBytes<'_>) -> Flag {
     }
 }
 
-/// Exact byte width of a UTF-8 scalar determined from its leading byte.
-enum Utf8LeadWidth {
-    /// Byte is a continuation byte or an invalid UTF-8 lead byte.
-    Invalid,
-    /// Valid UTF-8 lead byte expecting this exact number of bytes (`1..=4`).
-    Bytes(usize),
+/// Scan one case-sensitive literal chunk using mandatory SIMD Teddy `find_first` + bounded O(N) overlapping tail scan.
+#[inline]
+pub(super) fn scan_literal_chunk(
+    chunk: &LiteralChunk,
+    src: SourceBytes<'_>,
+    present_bits: &mut [BitWord],
+) {
+    let MultiNeedleMatch::Found { pattern, resume_at } = chunk.ac.find_first(src.0) else {
+        return;
+    };
+    let mut seen = 0_u64;
+    let all = chunk.local_all;
+    if pattern < 64 {
+        seen |= 1_u64 << pattern;
+    }
+    if seen != all
+        && let Some(tail) = src.0.get(resume_at..)
+    {
+        for pat in chunk.ac.overlapping_patterns(tail) {
+            if pat < 64 {
+                seen |= 1_u64 << pat;
+                if seen == all {
+                    break;
+                }
+            }
+        }
+    }
+    record_seen_bits(seen, &chunk.ids, present_bits);
 }
 
-/// Compute the exact UTF-8 scalar byte width from its leading byte.
+/// Scan one ASCII case-insensitive chunk using `find_first` + bounded O(N) overlapping tail scan.
 #[inline]
-const fn utf8_lead_width(lead: u8) -> Utf8LeadWidth {
-    match lead {
-        0x00..=0x7F => Utf8LeadWidth::Bytes(1),
-        0xC2..=0xDF => Utf8LeadWidth::Bytes(2),
-        0xE0..=0xEF => Utf8LeadWidth::Bytes(3),
-        0xF0..=0xF4 => Utf8LeadWidth::Bytes(4),
-        _ => Utf8LeadWidth::Invalid,
+pub(super) fn scan_ci_chunk(
+    chunk: &CiLiteralChunk,
+    src: SourceBytes<'_>,
+    present_bits: &mut [BitWord],
+) {
+    let MultiNeedleMatch::Found { pattern, resume_at } =
+        chunk.ac.find_first(src.0, chunk.max_pat_len)
+    else {
+        return;
+    };
+    let mut seen = 0_u64;
+    let all = chunk.local_all;
+    if pattern < 64 {
+        seen |= 1_u64 << pattern;
+    }
+    if seen != all
+        && let Some(tail) = src.0.get(resume_at..)
+    {
+        for pat in chunk.ac.overlapping_patterns(tail) {
+            if pat < 64 {
+                seen |= 1_u64 << pat;
+                if seen == all {
+                    break;
+                }
+            }
+        }
+    }
+    record_seen_bits(seen, &chunk.ids, present_bits);
+}
+
+/// Mark every global `ScreenId` corresponding to a set bit in `seen` into `present_bits`.
+#[inline]
+pub(super) fn record_seen_bits(mut seen: u64, ids: &[ScreenId], present_bits: &mut [BitWord]) {
+    while seen != 0 {
+        let Ok(bit) = usize::try_from(seen.trailing_zeros()) else {
+            break;
+        };
+        seen &= seen - 1;
+        if let Some(&id) = ids.get(bit)
+            && let Some(word) = present_bits.get_mut(id.0 >> 6_u32)
+        {
+            word.0 |= 1_u64 << (id.0 & 63);
+        }
     }
 }
 
@@ -74,45 +136,6 @@ const fn swar_has_byte(word: BitWord, byte: ByteVal) -> Flag {
     } else {
         Flag::Lowered
     }
-}
-
-/// Test whether the leading UTF-8 codepoint of `tail` falls in `entry`'s Unicode ranges.
-#[inline]
-fn unicode_lead_matches(tail: SourceBytes<'_>, entry: &RegexScreenEntry) -> Flag {
-    let RegexScreenEntry::CharClass {
-        unicode_lead_mask,
-        unicode_ranges,
-        ..
-    } = entry
-    else {
-        return Flag::Lowered;
-    };
-    let Some(&byte) = tail.0.first() else {
-        return Flag::Lowered;
-    };
-    if byte < 0x80 {
-        return Flag::Lowered;
-    }
-    let idx = byte - 0x80;
-    if unicode_lead_mask
-        .get(usize::from(idx >> 6_u8))
-        .is_none_or(|&word| (word & (1_u64 << (idx & 63_u8))) == 0)
-    {
-        return Flag::Lowered;
-    }
-    let Utf8LeadWidth::Bytes(width) = utf8_lead_width(byte) else {
-        return Flag::Lowered;
-    };
-    let Some(window) = tail.0.get(..width) else {
-        return Flag::Lowered;
-    };
-    if let Ok(text) = str::from_utf8(window)
-        && let Some(ch) = text.chars().next()
-        && unicode_ranges.iter().any(|&(lo, hi)| ch >= lo && ch <= hi)
-    {
-        return Flag::Raised;
-    }
-    Flag::Lowered
 }
 
 /// Test whether any byte in `control_bytes` appears in `src`.
@@ -130,7 +153,7 @@ fn any_control_byte(control_bytes: &[u8], src: SourceBytes<'_>) -> Flag {
     if hit { Flag::Raised } else { Flag::Lowered }
 }
 
-/// Inspect only the non-ASCII lanes of an 8-byte SWAR chunk for Unicode range matches.
+/// Inspect only the non-ASCII lanes of an 8-byte SWAR chunk for sorted Unicode range matches.
 #[inline]
 fn chunk_has_unicode_lead(
     src: SourceBytes<'_>,
@@ -138,14 +161,58 @@ fn chunk_has_unicode_lead(
     mut high_bits: u64,
     entry: &RegexScreenEntry,
 ) -> Flag {
+    let RegexScreenEntry::CharClass {
+        unicode_lead_mask,
+        unicode_ranges,
+        ..
+    } = entry
+    else {
+        return Flag::Lowered;
+    };
     while high_bits != 0 {
         let Ok(bit) = usize::try_from(high_bits.trailing_zeros()) else {
             break;
         };
         let lane = bit >> 3_u32;
         high_bits &= !(0x80_u64 << (lane << 3_u32));
-        if let Some(tail) = src.0.get(base + lane..)
-            && unicode_lead_matches(SourceBytes(tail), entry) == Flag::Raised
+        let Some(tail) = src.0.get(base + lane..) else {
+            continue;
+        };
+        let Some(&byte) = tail.first() else {
+            continue;
+        };
+        if byte < 0x80 {
+            continue;
+        }
+        let idx = byte - 0x80;
+        if unicode_lead_mask
+            .get(usize::from(idx >> 6_u8))
+            .is_none_or(|&word| (word & (1_u64 << (idx & 63_u8))) == 0)
+        {
+            continue;
+        }
+        let width = match byte {
+            0xC2..=0xDF => 2_usize,
+            0xE0..=0xEF => 3_usize,
+            0xF0..=0xF4 => 4_usize,
+            _ => continue,
+        };
+        let Some(window) = tail.get(..width) else {
+            continue;
+        };
+        if let Ok(text) = str::from_utf8(window)
+            && let Some(ch) = text.chars().next()
+            && unicode_ranges
+                .binary_search_by(|&(lo, hi)| {
+                    if ch < lo {
+                        Ordering::Greater
+                    } else if ch > hi {
+                        Ordering::Less
+                    } else {
+                        Ordering::Equal
+                    }
+                })
+                .is_ok()
         {
             return Flag::Raised;
         }
@@ -199,15 +266,19 @@ fn char_class_matches(
         }
     }
     let rem_base = chunks.len() * 8;
+    let mut rem_high_bits = 0_u64;
     for (rem_idx, &byte) in rem.iter().enumerate() {
         if use_swar_ctrl && (byte == c0 || byte == c1) {
             return Flag::Raised;
         }
-        if let Some(tail) = src.0.get(rem_base + rem_idx..)
-            && unicode_lead_matches(SourceBytes(tail), entry) == Flag::Raised
-        {
-            return Flag::Raised;
+        if byte >= 0x80 {
+            rem_high_bits |= 0x80_u64 << (rem_idx << 3_u32);
         }
+    }
+    if rem_high_bits != 0
+        && chunk_has_unicode_lead(src, rem_base, rem_high_bits, entry) == Flag::Raised
+    {
+        return Flag::Raised;
     }
     Flag::Lowered
 }

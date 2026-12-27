@@ -2,14 +2,12 @@
 
 use super::super::interface::MatcherServicePort;
 use super::super::types::{
-    AxisSession, AxisStep, CachedDirectItem, Cand, CandFound, DirectItemsGranularity, MatchFlow,
-    VmRun,
+    AxisEval, AxisStep, CachedDirectItem, Cand, CandFound, DirectItemsGranularity, MatchFlow, VmRun,
 };
 pub(super) use super::sibling_items::{
     AllTokenItems, DirectItemLookup, NodesOnlyItems, SignificantTokenItems,
-    ensure_direct_items_exact, ensure_direct_items_for, fetch_direct_item,
 };
-use super::{MatcherSessionService, cache, keyed, local, session};
+use super::{MatcherSessionService, cache, local};
 use crate::direct_match::concepts::vm_ir::ops::SibAxisData;
 use crate::direct_match::concepts::vm_ir::schema::{AncScope, AxisExec, SibKeyMode};
 use crate::direct_walk::schema::AncestorFrame;
@@ -41,78 +39,19 @@ pub(super) enum OwnerItemPos {
     },
 }
 
-/// Evaluate `prev`/`next` sibling navigation over `line_tokens` for `MatchElement::Line`.
-fn exec_line_sibling<Owner, T>(
-    session_svc: &mut MatcherSessionService<'_, Owner, T>,
-    run: &mut VmRun<'_, '_, T::Node>,
-    owner: Cand<T::Node>,
-    nav: Navigation,
-    mut sess: AxisSession,
-) -> Result<MatchFlow, WalkError>
-where
-    Owner: MatcherServicePort,
-    T: SyntaxTreeServicePort,
-{
-    let target = match (owner, nav) {
-        (
-            Cand::Token {
-                owner: parent, pos, ..
-            },
-            Navigation::Prev,
-        ) => pos.0.checked_sub(1).and_then(|idx| {
-            run.step
-                .line_tokens
-                .get(idx)
-                .copied()
-                .map(|tok| Cand::Token {
-                    owner: parent,
-                    token: tok,
-                    fi: Count(idx),
-                    pos: Count(idx),
-                })
-        }),
-        (
-            Cand::Token {
-                owner: parent, pos, ..
-            },
-            Navigation::Next,
-        ) => {
-            let idx = pos.0 + 1;
-            run.step
-                .line_tokens
-                .get(idx)
-                .copied()
-                .map(|tok| Cand::Token {
-                    owner: parent,
-                    token: tok,
-                    fi: Count(idx),
-                    pos: Count(idx),
-                })
-        }
-        (
-            Cand::Node { .. } | Cand::Token { .. },
-            Navigation::Field(_)
-            | Navigation::Child
-            | Navigation::Descendant
-            | Navigation::Nearest
-            | Navigation::Parent
-            | Navigation::Ancestor
-            | Navigation::After
-            | Navigation::Before
-            | Navigation::Prev
-            | Navigation::Prior
-            | Navigation::Leading
-            | Navigation::Next
-            | Navigation::Declaration
-            | Navigation::Shadowed,
-        ) => None,
-    };
-    let step_res = if let Some(cand) = target {
-        session::step_cand(session_svc, run, &mut sess, cand)?
-    } else {
-        AxisStep::More
-    };
-    session::finish_axis(session_svc, run, &sess, step_res)
+/// Bundled sibling slice location for unkeyed sibling scan helpers.
+#[derive(Clone, Copy)]
+struct SiblingTarget<Node> {
+    /// Enclosing parent AST node frame.
+    parent: AncestorFrame<Node>,
+    /// Slot index in `DirectItemsCache`.
+    sidx: Count,
+    /// Zero-based position of `owner` inside the cached items slice.
+    pos: usize,
+    /// Total length of the cached items slice.
+    len: usize,
+    /// Exact cached direct-items granularity for index-preserving cache re-validation.
+    actual_granularity: DirectItemsGranularity,
 }
 
 /// Resolve the parent AST node owning a keyed-child list (`owner` itself).
@@ -211,51 +150,212 @@ where
     }
 }
 
-/// Bundled sibling slice location for unkeyed sibling scan helpers.
-#[derive(Clone, Copy)]
-struct SiblingTarget<Node> {
-    /// Enclosing parent AST node frame.
-    parent: AncestorFrame<Node>,
-    /// Slot index in `DirectItemsCache`.
-    sidx: Count,
-    /// Zero-based position of `owner` inside the cached items slice.
-    pos: usize,
-    /// Total length of the cached items slice.
-    len: usize,
-    /// Exact cached direct-items granularity for index-preserving cache re-validation.
-    actual_granularity: DirectItemsGranularity,
+/// Borrowed execution stage for `sibling.rs`.
+pub(super) struct SiblingStage<'m, S> {
+    /// Borrowed matcher session service.
+    pub(super) svc: &'m mut S,
 }
 
-/// Evaluate single-step `prev`, `next`, or `prior` sibling navigation.
-fn exec_adjacent_sibling<Owner, T>(
-    session_svc: &mut MatcherSessionService<'_, Owner, T>,
-    run: &mut VmRun<'_, '_, T::Node>,
-    target: SiblingTarget<T::Node>,
-    spec: &SibAxisData,
-    mut sess: AxisSession,
-) -> Result<MatchFlow, WalkError>
+impl<Owner, T> SiblingStage<'_, MatcherSessionService<'_, Owner, T>>
 where
     Owner: MatcherServicePort,
     T: SyntaxTreeServicePort,
 {
-    let one = session_svc
-        .state
-        .direct_items
-        .slots
-        .get(target.sidx.0)
-        .and_then(|slot| match spec.nav {
-            Navigation::Prev => {
-                let idx = target.pos.checked_sub(1)?;
-                slot.items.get(idx).copied()
-            }
-            Navigation::Next => slot.items.get(target.pos + 1).copied(),
-            Navigation::Prior => {
-                let prefix = slot.items.get(..target.pos)?;
-                prefix
-                    .iter()
-                    .rev()
-                    .find(|item| item.is_significant() == Flag::Raised)
+    /// Evaluate `prev`/`next` sibling navigation over `line_tokens` for `MatchElement::Line`.
+    fn exec_line_sibling(
+        &mut self,
+        axis: &mut AxisEval<'_, '_, '_, T::Node>,
+        owner: Cand<T::Node>,
+        nav: Navigation,
+    ) -> Result<MatchFlow, WalkError> {
+        let target = match (owner, nav) {
+            (
+                Cand::Token {
+                    owner: parent, pos, ..
+                },
+                Navigation::Prev,
+            ) => pos.0.checked_sub(1).and_then(|idx| {
+                axis.run
+                    .step
+                    .line_tokens
+                    .get(idx)
                     .copied()
+                    .map(|tok| Cand::Token {
+                        owner: parent,
+                        token: tok,
+                        fi: Count(idx),
+                        pos: Count(idx),
+                    })
+            }),
+            (
+                Cand::Token {
+                    owner: parent, pos, ..
+                },
+                Navigation::Next,
+            ) => {
+                let idx = pos.0 + 1;
+                axis.run
+                    .step
+                    .line_tokens
+                    .get(idx)
+                    .copied()
+                    .map(|tok| Cand::Token {
+                        owner: parent,
+                        token: tok,
+                        fi: Count(idx),
+                        pos: Count(idx),
+                    })
+            }
+            (
+                Cand::Node { .. } | Cand::Token { .. },
+                Navigation::Field(_)
+                | Navigation::Child
+                | Navigation::Descendant
+                | Navigation::Nearest
+                | Navigation::Parent
+                | Navigation::Ancestor
+                | Navigation::After
+                | Navigation::Before
+                | Navigation::Prev
+                | Navigation::Prior
+                | Navigation::Leading
+                | Navigation::Next
+                | Navigation::Declaration
+                | Navigation::Shadowed,
+            ) => None,
+        };
+        let step_res = if let Some(cand) = target {
+            super::session::SessionStage { svc: self.svc }.step_cand(axis, cand)?
+        } else {
+            AxisStep::More
+        };
+        super::session::SessionStage { svc: self.svc }.finish_axis(axis, step_res)
+    }
+
+    /// Evaluate single-step `prev`, `next`, or `prior` sibling navigation.
+    fn exec_adjacent_sibling(
+        &mut self,
+        axis: &mut AxisEval<'_, '_, '_, T::Node>,
+        target: SiblingTarget<T::Node>,
+        spec: &SibAxisData,
+    ) -> Result<MatchFlow, WalkError> {
+        let one = self
+            .svc
+            .state
+            .direct_items
+            .slots
+            .get(target.sidx.0)
+            .and_then(|slot| match spec.nav {
+                Navigation::Prev => {
+                    let idx = target.pos.checked_sub(1)?;
+                    slot.items.get(idx).copied()
+                }
+                Navigation::Next => slot.items.get(target.pos + 1).copied(),
+                Navigation::Prior => {
+                    let prefix = slot.items.get(..target.pos)?;
+                    prefix
+                        .iter()
+                        .rev()
+                        .find(|item| item.is_significant() == Flag::Raised)
+                        .copied()
+                }
+                Navigation::Field(_)
+                | Navigation::Child
+                | Navigation::Descendant
+                | Navigation::Nearest
+                | Navigation::Parent
+                | Navigation::Ancestor
+                | Navigation::After
+                | Navigation::Before
+                | Navigation::Leading
+                | Navigation::Declaration
+                | Navigation::Shadowed => None,
+            });
+        let res = if let Some(item) = one
+            && let CandFound::Found(cand) = item.into_cand(target.parent, spec.element)
+            && local::cand_matches_kind(cand, &spec.kinds) == Flag::Raised
+        {
+            super::session::SessionStage { svc: self.svc }.step_cand(axis, cand)?
+        } else {
+            AxisStep::More
+        };
+        super::session::SessionStage { svc: self.svc }.finish_axis(axis, res)
+    }
+
+    /// Evaluate reverse-order `CollectLast` scan for `after`/`before` siblings.
+    fn exec_collect_last_sibling(
+        &mut self,
+        axis: &mut AxisEval<'_, '_, '_, T::Node>,
+        target: SiblingTarget<T::Node>,
+        spec: &SibAxisData,
+    ) -> Result<MatchFlow, WalkError> {
+        let (lo, mut cursor) = match spec.nav {
+            Navigation::After => (0_usize, target.pos),
+            Navigation::Before => (target.pos + 1, target.len),
+            Navigation::Field(_)
+            | Navigation::Child
+            | Navigation::Descendant
+            | Navigation::Nearest
+            | Navigation::Parent
+            | Navigation::Ancestor
+            | Navigation::Prev
+            | Navigation::Prior
+            | Navigation::Leading
+            | Navigation::Next
+            | Navigation::Declaration
+            | Navigation::Shadowed => (0_usize, 0_usize),
+        };
+        let mut cur_sidx = target.sidx;
+        let mut step_res = AxisStep::More;
+        while cursor > lo {
+            cursor -= 1;
+            let (lookup, next_sidx) = super::sibling_items::SiblingItemsStage { svc: self.svc }
+                .fetch_direct_item(
+                    axis.run.step,
+                    target.parent.node,
+                    target.actual_granularity,
+                    cur_sidx,
+                    cursor,
+                );
+            cur_sidx = next_sidx;
+            let DirectItemLookup::Found(item) = lookup else {
+                break;
+            };
+            if let CandFound::Found(cand) = item.into_cand(target.parent, spec.element)
+                && local::cand_matches_kind(cand, &spec.kinds) == Flag::Raised
+            {
+                step_res = super::session::SessionStage { svc: self.svc }.step_cand(axis, cand)?;
+                if step_res != AxisStep::More || axis.sess.has_hit() == Flag::Raised {
+                    break;
+                }
+            }
+        }
+        super::session::SessionStage { svc: self.svc }.finish_axis(axis, step_res)
+    }
+
+    /// Evaluate range sibling scan (`after`, `before`, `leading`) directly over cached items (zero copy).
+    fn exec_range_sibling(
+        &mut self,
+        axis: &mut AxisEval<'_, '_, '_, T::Node>,
+        target: SiblingTarget<T::Node>,
+        spec: &SibAxisData,
+    ) -> Result<MatchFlow, WalkError> {
+        let (lo, hi) = match spec.nav {
+            Navigation::After => (0_usize, target.pos),
+            Navigation::Before => (target.pos + 1, target.len),
+            Navigation::Leading => {
+                let mut start = target.pos;
+                if let Some(slot) = self.svc.state.direct_items.slots.get(target.sidx.0) {
+                    while start > 0
+                        && slot
+                            .items
+                            .get(start - 1)
+                            .is_some_and(|item| item.is_significant() == Flag::Lowered)
+                    {
+                        start -= 1;
+                    }
+                }
+                (start, target.pos)
             }
             Navigation::Field(_)
             | Navigation::Child
@@ -263,253 +363,175 @@ where
             | Navigation::Nearest
             | Navigation::Parent
             | Navigation::Ancestor
-            | Navigation::After
-            | Navigation::Before
-            | Navigation::Leading
+            | Navigation::Prev
+            | Navigation::Prior
+            | Navigation::Next
             | Navigation::Declaration
-            | Navigation::Shadowed => None,
-        });
-    let res = if let Some(item) = one
-        && let CandFound::Found(cand) = item.into_cand(target.parent, spec.element)
-        && local::cand_matches_kind(cand, &spec.kinds) == Flag::Raised
-    {
-        session::step_cand(session_svc, run, &mut sess, cand)?
-    } else {
-        AxisStep::More
-    };
-    session::finish_axis(session_svc, run, &sess, res)
-}
-
-/// Evaluate reverse-order `CollectLast` scan for `after`/`before` siblings.
-fn exec_collect_last_sibling<Owner, T>(
-    session_svc: &mut MatcherSessionService<'_, Owner, T>,
-    run: &mut VmRun<'_, '_, T::Node>,
-    target: SiblingTarget<T::Node>,
-    spec: &SibAxisData,
-    mut sess: AxisSession,
-) -> Result<MatchFlow, WalkError>
-where
-    Owner: MatcherServicePort,
-    T: SyntaxTreeServicePort,
-{
-    let (lo, mut cursor) = match spec.nav {
-        Navigation::After => (0_usize, target.pos),
-        Navigation::Before => (target.pos + 1, target.len),
-        Navigation::Field(_)
-        | Navigation::Child
-        | Navigation::Descendant
-        | Navigation::Nearest
-        | Navigation::Parent
-        | Navigation::Ancestor
-        | Navigation::Prev
-        | Navigation::Prior
-        | Navigation::Leading
-        | Navigation::Next
-        | Navigation::Declaration
-        | Navigation::Shadowed => (0_usize, 0_usize),
-    };
-    let mut cur_sidx = target.sidx;
-    let mut step_res = AxisStep::More;
-    while cursor > lo {
-        cursor -= 1;
-        let DirectItemLookup::Found(item) = fetch_direct_item(
-            session_svc,
-            run.step,
-            target.parent.node,
-            target.actual_granularity,
-            &mut cur_sidx,
-            cursor,
-        ) else {
-            break;
+            | Navigation::Shadowed => (0_usize, 0_usize),
         };
-        if let CandFound::Found(cand) = item.into_cand(target.parent, spec.element)
-            && local::cand_matches_kind(cand, &spec.kinds) == Flag::Raised
-        {
-            step_res = session::step_cand(session_svc, run, &mut sess, cand)?;
-            if step_res != AxisStep::More || sess.has_hit() == Flag::Raised {
+        let mut cur_sidx = target.sidx;
+        let mut step_res = AxisStep::More;
+        for cursor in lo..hi {
+            let (lookup, next_sidx) = super::sibling_items::SiblingItemsStage { svc: self.svc }
+                .fetch_direct_item(
+                    axis.run.step,
+                    target.parent.node,
+                    target.actual_granularity,
+                    cur_sidx,
+                    cursor,
+                );
+            cur_sidx = next_sidx;
+            let DirectItemLookup::Found(item) = lookup else {
                 break;
-            }
-        }
-    }
-    session::finish_axis(session_svc, run, &sess, step_res)
-}
-
-/// Evaluate range sibling scan (`after`, `before`, `leading`) directly over cached items (zero copy).
-fn exec_range_sibling<Owner, T>(
-    session_svc: &mut MatcherSessionService<'_, Owner, T>,
-    run: &mut VmRun<'_, '_, T::Node>,
-    target: SiblingTarget<T::Node>,
-    spec: &SibAxisData,
-    mut sess: AxisSession,
-) -> Result<MatchFlow, WalkError>
-where
-    Owner: MatcherServicePort,
-    T: SyntaxTreeServicePort,
-{
-    let (lo, hi) = match spec.nav {
-        Navigation::After => (0_usize, target.pos),
-        Navigation::Before => (target.pos + 1, target.len),
-        Navigation::Leading => {
-            let mut start = target.pos;
-            if let Some(slot) = session_svc.state.direct_items.slots.get(target.sidx.0) {
-                while start > 0
-                    && slot
-                        .items
-                        .get(start - 1)
-                        .is_some_and(|item| item.is_significant() == Flag::Lowered)
-                {
-                    start -= 1;
+            };
+            if let CandFound::Found(cand) = item.into_cand(target.parent, spec.element)
+                && local::cand_matches_kind(cand, &spec.kinds) == Flag::Raised
+            {
+                step_res = super::session::SessionStage { svc: self.svc }.step_cand(axis, cand)?;
+                if step_res != AxisStep::More {
+                    break;
                 }
             }
-            (start, target.pos)
         }
-        Navigation::Field(_)
-        | Navigation::Child
-        | Navigation::Descendant
-        | Navigation::Nearest
-        | Navigation::Parent
-        | Navigation::Ancestor
-        | Navigation::Prev
-        | Navigation::Prior
-        | Navigation::Next
-        | Navigation::Declaration
-        | Navigation::Shadowed => (0_usize, 0_usize),
-    };
-    let mut cur_sidx = target.sidx;
-    let mut step_res = AxisStep::More;
-    for cursor in lo..hi {
-        let DirectItemLookup::Found(item) = fetch_direct_item(
-            session_svc,
-            run.step,
-            target.parent.node,
-            target.actual_granularity,
-            &mut cur_sidx,
-            cursor,
-        ) else {
-            break;
-        };
-        if let CandFound::Found(cand) = item.into_cand(target.parent, spec.element)
-            && local::cand_matches_kind(cand, &spec.kinds) == Flag::Raised
-        {
-            step_res = session::step_cand(session_svc, run, &mut sess, cand)?;
-            if step_res != AxisStep::More {
-                break;
-            }
-        }
+        super::session::SessionStage { svc: self.svc }.finish_axis(axis, step_res)
     }
-    session::finish_axis(session_svc, run, &sess, step_res)
-}
 
-/// Execute a sibling or keyed-child axis step.
-pub(super) fn exec_sibling_axis<Owner, T>(
-    session_svc: &mut MatcherSessionService<'_, Owner, T>,
-    run: &mut VmRun<'_, '_, T::Node>,
-    owner: Cand<T::Node>,
-    spec: &SibAxisData,
-    sess: AxisSession,
-) -> Result<MatchFlow, WalkError>
-where
-    Owner: MatcherServicePort,
-    T: SyntaxTreeServicePort,
-{
-    if spec.element == MatchElement::Line {
-        return exec_line_sibling(session_svc, run, owner, spec.nav, sess);
-    }
-    let is_child_nav = matches!(spec.nav, Navigation::Field(_) | Navigation::Child);
-    let ParentLookup::Found(parent) = (if is_child_nav {
-        resolve_child_nav_parent(owner)
-    } else {
-        resolve_sibling_owner_parent(run, owner)
-    }) else {
-        return session::finish_axis(session_svc, run, &sess, AxisStep::More);
-    };
-    let (sidx, fallback_granularity) = if is_child_nav {
-        (
-            ensure_direct_items_for::<NodesOnlyItems, _, _>(session_svc, run.step, parent.node),
-            DirectItemsGranularity::NodesOnly,
-        )
-    } else if matches!(
-        spec.nav,
-        Navigation::Prev | Navigation::Next | Navigation::Leading
-    ) || (spec.element != MatchElement::Node && spec.nav != Navigation::Prior)
-        || matches!(owner, Cand::Token { .. })
-    {
-        (
-            ensure_direct_items_for::<AllTokenItems, _, _>(session_svc, run.step, parent.node),
-            DirectItemsGranularity::AllTokens,
-        )
-    } else if spec.nav == Navigation::Prior {
-        (
-            ensure_direct_items_for::<SignificantTokenItems, _, _>(
-                session_svc,
-                run.step,
-                parent.node,
-            ),
-            DirectItemsGranularity::SignificantTokens,
-        )
-    } else {
-        (
-            ensure_direct_items_for::<NodesOnlyItems, _, _>(session_svc, run.step, parent.node),
-            DirectItemsGranularity::NodesOnly,
-        )
-    };
-    if is_child_nav {
+    /// Execute a keyed child/field axis while tracking `parent` as an ancestor when requested.
+    fn exec_keyed_child_nav(
+        &mut self,
+        axis: &mut AxisEval<'_, '_, '_, T::Node>,
+        parent: AncestorFrame<T::Node>,
+        sidx: Count,
+        spec: &SibAxisData,
+    ) -> Result<MatchFlow, WalkError> {
         if spec.anc == AncScope::Track {
-            run.step.extra_ancestors.push(parent);
+            axis.run.step.extra_ancestors.push(parent);
             cache::anc_counts_add_kind(
-                &mut session_svc.state.anc_query_counts,
-                run.anc_count_queries,
+                &mut self.svc.state.anc_query_counts,
+                axis.run.anc_count_queries,
                 parent.kind,
             )?;
         }
-        let res = keyed::eval_keyed(session_svc, run, parent, sidx, Count(0), spec, sess);
+        let res = super::keyed::KeyedStage { svc: self.svc }.eval_keyed(
+            axis,
+            parent,
+            sidx,
+            Count(0),
+            spec,
+        );
         if spec.anc == AncScope::Track {
-            let popped = run.step.extra_ancestors.pop();
+            let popped = axis.run.step.extra_ancestors.pop();
             debug_assert!(popped.is_some(), "tracked ancestor frame must be popped");
-            cache::anc_counts_sub_kind(
-                &mut session_svc.state.anc_query_counts,
-                run.anc_count_queries,
+            let sub_res = cache::anc_counts_sub_kind(
+                &mut self.svc.state.anc_query_counts,
+                axis.run.anc_count_queries,
                 parent.kind,
             );
+            let flow = res?;
+            sub_res?;
+            return Ok(flow);
         }
-        return res;
+        res
     }
-    let OwnerItemPos::Found { pos, len } = find_owner_item_pos(session_svc, sidx, owner) else {
-        return session::finish_axis(session_svc, run, &sess, AxisStep::More);
-    };
-    if (spec.nav == Navigation::After && pos == 0)
-        || (spec.nav == Navigation::Before && pos + 1 >= len)
-    {
-        return session::finish_axis(session_svc, run, &sess, AxisStep::More);
+
+    /// Execute a sibling or keyed-child axis step.
+    pub(super) fn exec_sibling_axis(
+        &mut self,
+        axis: &mut AxisEval<'_, '_, '_, T::Node>,
+        owner: Cand<T::Node>,
+        spec: &SibAxisData,
+    ) -> Result<MatchFlow, WalkError> {
+        if spec.element == MatchElement::Line {
+            return self.exec_line_sibling(axis, owner, spec.nav);
+        }
+        let is_child_nav = matches!(spec.nav, Navigation::Field(_) | Navigation::Child);
+        let ParentLookup::Found(parent) = (if is_child_nav {
+            resolve_child_nav_parent(owner)
+        } else {
+            resolve_sibling_owner_parent(axis.run, owner)
+        }) else {
+            return super::session::SessionStage { svc: self.svc }
+                .finish_axis(axis, AxisStep::More);
+        };
+        let (sidx, fallback_granularity) = if is_child_nav {
+            (
+                super::sibling_items::SiblingItemsStage { svc: self.svc }
+                    .ensure_direct_items_for::<NodesOnlyItems>(axis.run.step, parent.node),
+                DirectItemsGranularity::NodesOnly,
+            )
+        } else if matches!(
+            spec.nav,
+            Navigation::Prev | Navigation::Next | Navigation::Leading
+        ) || (spec.element != MatchElement::Node && spec.nav != Navigation::Prior)
+            || matches!(owner, Cand::Token { .. })
+        {
+            (
+                super::sibling_items::SiblingItemsStage { svc: self.svc }
+                    .ensure_direct_items_for::<AllTokenItems>(axis.run.step, parent.node),
+                DirectItemsGranularity::AllTokens,
+            )
+        } else if spec.nav == Navigation::Prior {
+            (
+                super::sibling_items::SiblingItemsStage { svc: self.svc }
+                    .ensure_direct_items_for::<SignificantTokenItems>(axis.run.step, parent.node),
+                DirectItemsGranularity::SignificantTokens,
+            )
+        } else {
+            (
+                super::sibling_items::SiblingItemsStage { svc: self.svc }
+                    .ensure_direct_items_for::<NodesOnlyItems>(axis.run.step, parent.node),
+                DirectItemsGranularity::NodesOnly,
+            )
+        };
+        if is_child_nav {
+            return self.exec_keyed_child_nav(axis, parent, sidx, spec);
+        }
+        let OwnerItemPos::Found { pos, len } = find_owner_item_pos(self.svc, sidx, owner) else {
+            return super::session::SessionStage { svc: self.svc }
+                .finish_axis(axis, AxisStep::More);
+        };
+        if (spec.nav == Navigation::After && pos == 0)
+            || (spec.nav == Navigation::Before && pos + 1 >= len)
+        {
+            return super::session::SessionStage { svc: self.svc }
+                .finish_axis(axis, AxisStep::More);
+        }
+        if matches!(spec.nav, Navigation::After | Navigation::Before)
+            && !matches!(spec.key_mode, SibKeyMode::Unkeyed)
+        {
+            return super::keyed::KeyedStage { svc: self.svc }.eval_keyed(
+                axis,
+                parent,
+                sidx,
+                Count(pos),
+                spec,
+            );
+        }
+        let actual_granularity = self
+            .svc
+            .state
+            .direct_items
+            .slots
+            .get(sidx.0)
+            .map_or(fallback_granularity, |slot| slot.granularity);
+        let target = SiblingTarget {
+            parent,
+            sidx,
+            pos,
+            len,
+            actual_granularity,
+        };
+        if matches!(
+            spec.nav,
+            Navigation::Prev | Navigation::Next | Navigation::Prior
+        ) {
+            return self.exec_adjacent_sibling(axis, target, spec);
+        }
+        if axis.sess.exec() == AxisExec::CollectLast
+            && matches!(spec.nav, Navigation::After | Navigation::Before)
+        {
+            return self.exec_collect_last_sibling(axis, target, spec);
+        }
+        self.exec_range_sibling(axis, target, spec)
     }
-    if matches!(spec.nav, Navigation::After | Navigation::Before)
-        && !matches!(spec.key_mode, SibKeyMode::Unkeyed)
-    {
-        return keyed::eval_keyed(session_svc, run, parent, sidx, Count(pos), spec, sess);
-    }
-    let actual_granularity = session_svc
-        .state
-        .direct_items
-        .slots
-        .get(sidx.0)
-        .map_or(fallback_granularity, |slot| slot.granularity);
-    let target = SiblingTarget {
-        parent,
-        sidx,
-        pos,
-        len,
-        actual_granularity,
-    };
-    if matches!(
-        spec.nav,
-        Navigation::Prev | Navigation::Next | Navigation::Prior
-    ) {
-        return exec_adjacent_sibling(session_svc, run, target, spec, sess);
-    }
-    if sess.exec() == AxisExec::CollectLast
-        && matches!(spec.nav, Navigation::After | Navigation::Before)
-    {
-        return exec_collect_last_sibling(session_svc, run, target, spec, sess);
-    }
-    exec_range_sibling(session_svc, run, target, spec, sess)
 }

@@ -13,6 +13,15 @@ pub(super) const BIN_LOWER: &str = "0b";
 /// Prefix for uppercase binary integer literals (`0B`).
 pub(super) const BIN_UPPER: &str = "0B";
 
+/// Source byte threshold above which the C-side `tree_sitter::Parser` is released on reset.
+pub(super) const PARSER_RETAIN_BYTES: usize = 256_usize * 1024_usize;
+
+/// Retained raw comments buffer capacity cap in worker-local `TsTreeStorage`.
+pub(super) const COMMENTS_RETAIN_CAP: usize = 256_usize;
+
+/// Retained syntax-error diagnostic buffer capacity cap in worker-local `TsTreeStorage`.
+pub(super) const DIAGNOSTICS_RETAIN_CAP: usize = 64_usize;
+
 /// Standard Haskell 2010 `Prelude` module name.
 pub(super) const PRELUDE_MODULE: &str = "Prelude";
 

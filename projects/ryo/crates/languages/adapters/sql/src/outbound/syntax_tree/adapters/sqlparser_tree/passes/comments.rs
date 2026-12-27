@@ -19,7 +19,7 @@ pub(in super::super) fn collect_comments(
     let line_kind = syntax_types::kind_bits(Kind::Extra(Extra::LineComment));
     let block_kind = syntax_types::kind_bits(Kind::Extra(Extra::BlockComment));
     let bom_usize = usize::try_from(u32::from(bom)).unwrap_or(0_usize);
-    let mut out = Vec::new();
+    let mut out = Vec::with_capacity(8_usize);
 
     for lex in lexemes {
         if lex.kind != line_kind && lex.kind != block_kind {
@@ -31,7 +31,9 @@ pub(in super::super) fn collect_comments(
         let end = usize::try_from(u32::from(lex.span.end))
             .unwrap_or(0_usize)
             .saturating_sub(bom_usize);
-        let raw = source.0.get(start..end).unwrap_or_default();
+        let Some(raw) = source.0.get(start..end) else {
+            continue;
+        };
 
         if lex.kind == line_kind {
             let trimmed_end = raw.trim_end_matches(['\r', '\n']).len();

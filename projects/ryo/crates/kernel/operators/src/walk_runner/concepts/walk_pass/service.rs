@@ -59,7 +59,11 @@ fn span_contains_any_rule_hit(
     let idx = rule_hits.partition_point(|&(hit_rule, span)| {
         hit_rule.0 < rule.0 || (hit_rule.0 == rule.0 && span.start < node_span.start)
     });
-    for &(hit_rule, span) in rule_hits.get(idx..).unwrap_or_default() {
+    let tail = match rule_hits.get(idx..) {
+        Some(slice) => slice,
+        None => &[],
+    };
+    for &(hit_rule, span) in tail {
         if hit_rule.0 != rule.0 || span.start > node_span.end {
             break;
         }
@@ -83,7 +87,11 @@ fn span_contains_any_tok(node_span: ByteSpan, tok_spans: &[ByteSpan]) -> Flag {
         return Flag::Lowered;
     }
     let idx = tok_spans.partition_point(|span| span.start < node_span.start);
-    for &span in tok_spans.get(idx..).unwrap_or_default() {
+    let tail = match tok_spans.get(idx..) {
+        Some(slice) => slice,
+        None => &[],
+    };
+    for &span in tail {
         if span.start > node_span.end {
             break;
         }
@@ -122,6 +130,8 @@ const LINE_STARTS_RETAIN_CAP: usize = 512;
 const HITS_RETAIN_CAP: usize = 64;
 /// Maximum retained capacity for the active preorder ancestor stack.
 const ANCESTORS_RETAIN_CAP: usize = 64;
+/// Maximum retained capacity for the incremental per-`KindBits` ancestor counter table.
+const ANC_KIND_COUNTS_RETAIN_CAP: usize = 512;
 /// Maximum retained capacity for collected spatial spans per pass.
 const SPATIAL_SPANS_RETAIN_CAP: usize = 256;
 /// Maximum retained capacity for active line-clause lists across files.
@@ -305,6 +315,10 @@ pub(super) struct WalkPassReader<'a, 'p, Owner, T: SyntaxTreeServicePort, MS, TD
     hits: Vec<StructuralHit<T::Node>>,
     /// Active ancestor stack along the current preorder path.
     ancestors: Vec<AncestorFrame<T::Node>>,
+    /// Incremental O(1) per-`KindBits` counts mirroring `ancestors` when any clause evaluates `ancestor_count`.
+    anc_kind_counts: Vec<u32>,
+    /// Raised when `anc_kind_counts` is actively maintained on ancestor push/pop.
+    track_anc_counts: Flag,
     /// Scratch ancestor buffer used by matcher semantic-edge lookups.
     extra_anc: Vec<AncestorFrame<T::Node>>,
     /// Scratch token-root hit buffer reused per node and for flat tokens.
@@ -321,50 +335,50 @@ pub(super) struct WalkPassReader<'a, 'p, Owner, T: SyntaxTreeServicePort, MS, TD
     spatial_spans: Vec<SpatialSpan>,
 }
 
-impl<'a, 'p, Owner, T: SyntaxTreeServicePort, MS, TDS> WalkPassReader<'a, 'p, Owner, T, MS, TDS> {
-    /// Construct a new walk-pass reader bound to a tree, matcher session, and trie session.
-    pub(super) fn with(
-        owner: &'p mut Owner,
-        tree: &'p T,
-        matcher: &'p mut MS,
-        trie_dispatch: &'p mut TDS,
-        input: WalkPassInput<'a, 'p>,
-    ) -> Self {
-        Self {
-            owner,
-            tree,
-            matcher,
-            trie_dispatch,
-            input,
-            phase: WalkPhase::Emit,
-            token_plan: TokenRootPlan {
-                check_tokens: Flag::Lowered,
-                selection: TokenSelection::Only(KindMask::EMPTY),
-                owner_kind_mask: KindMask::EMPTY,
-                all_owners_eligible: Flag::Lowered,
-                has_flat_tokens: Flag::Lowered,
-                flat_selection: TokenSelection::Only(KindMask::EMPTY),
-            },
-            needs_ancestors: Flag::Lowered,
-            exclude_span_pruned: Flag::Lowered,
-            hits: Vec::new(),
-            ancestors: Vec::new(),
-            extra_anc: Vec::new(),
-            token_hits: Vec::new(),
-            walk_depth: Count(0),
-            token_pruned_depth: Count(0),
-            active_spatial_mask: KindMask::EMPTY,
-            has_spatial: Flag::Lowered,
-            spatial_spans: Vec::new(),
-        }
-    }
-
+impl<Owner, T: SyntaxTreeServicePort, MS, TDS> WalkPassReader<'_, '_, Owner, T, MS, TDS> {
     /// Create a fresh per-node matcher timing clock matching the active profile mode.
     #[inline]
     fn new_clock(&self) -> PassClock {
         match self.input.profile {
             WalkProfile::Quiet => PassClock::Unobserved,
             WalkProfile::Profiled(_) => PassClock::Recorded(MatcherBreakdown::empty()),
+        }
+    }
+
+    /// Push one ancestor frame onto `self.ancestors` and update `anc_kind_counts` in O(1).
+    #[inline]
+    fn push_ancestor(&mut self, node: T::Node, kind: KindBits) -> Result<(), WalkError> {
+        self.ancestors.push(AncestorFrame { node, kind });
+        if self.track_anc_counts == Flag::Raised {
+            let kidx = usize::from(u16::from(kind));
+            if kidx >= self.anc_kind_counts.len() {
+                self.anc_kind_counts.resize(kidx + 1, 0);
+            }
+            let slot = self
+                .anc_kind_counts
+                .get_mut(kidx)
+                .ok_or(WalkError::Library)?;
+            *slot = slot.checked_add(1).ok_or(WalkError::Library)?;
+        }
+        Ok(())
+    }
+
+    /// Pop the top ancestor frame from `self.ancestors` and decrement `anc_kind_counts` in O(1).
+    #[inline]
+    fn pop_ancestor(&mut self, node: T::Node) {
+        let popped = self.ancestors.pop();
+        debug_assert!(
+            popped.is_some_and(|frame| frame.node == node),
+            "ancestor stack balanced on leave"
+        );
+        if self.track_anc_counts == Flag::Raised
+            && let Some(frame) = popped
+        {
+            let kidx = usize::from(u16::from(frame.kind));
+            if let Some(slot) = self.anc_kind_counts.get_mut(kidx) {
+                debug_assert!(*slot > 0, "anc_kind_counts balanced on leave");
+                *slot = slot.saturating_sub(1);
+            }
         }
     }
 }
@@ -387,7 +401,35 @@ impl<'a, 'p, Owner, T: SyntaxTreeServicePort, MS, TDS>
             WalkPassInput<'a, 'p>,
         ),
     ) -> Self {
-        Self::with(owner, tree, matcher, trie_dispatch, input)
+        Self {
+            owner,
+            tree,
+            matcher,
+            trie_dispatch,
+            input,
+            phase: WalkPhase::Emit,
+            token_plan: TokenRootPlan {
+                check_tokens: Flag::Lowered,
+                selection: TokenSelection::Only(KindMask::EMPTY),
+                owner_kind_mask: KindMask::EMPTY,
+                all_owners_eligible: Flag::Lowered,
+                has_flat_tokens: Flag::Lowered,
+                flat_selection: TokenSelection::Only(KindMask::EMPTY),
+            },
+            needs_ancestors: Flag::Lowered,
+            exclude_span_pruned: Flag::Lowered,
+            hits: Vec::new(),
+            ancestors: Vec::new(),
+            anc_kind_counts: Vec::new(),
+            track_anc_counts: Flag::Lowered,
+            extra_anc: Vec::new(),
+            token_hits: Vec::new(),
+            walk_depth: Count(0),
+            token_pruned_depth: Count(0),
+            active_spatial_mask: KindMask::EMPTY,
+            has_spatial: Flag::Lowered,
+            spatial_spans: Vec::new(),
+        }
     }
 }
 
@@ -452,6 +494,11 @@ impl<
         if self.ancestors.capacity() > ANCESTORS_RETAIN_CAP {
             self.ancestors.shrink_to(ANCESTORS_RETAIN_CAP);
         }
+        self.anc_kind_counts.clear();
+        if self.anc_kind_counts.capacity() > ANC_KIND_COUNTS_RETAIN_CAP {
+            self.anc_kind_counts.shrink_to(ANC_KIND_COUNTS_RETAIN_CAP);
+        }
+        self.track_anc_counts = self.input.program.body.has_anc_count_queries;
         self.extra_anc.clear();
         if self.extra_anc.capacity() > ANCESTORS_RETAIN_CAP {
             self.extra_anc.shrink_to(ANCESTORS_RETAIN_CAP);
@@ -625,10 +672,7 @@ impl<
                 self.token_pruned_depth = self.walk_depth;
             }
             if self.needs_ancestors == Flag::Raised {
-                self.ancestors.push(AncestorFrame {
-                    node,
-                    kind: facts.kind,
-                });
+                self.push_ancestor(node, facts.kind)?;
             }
             Ok(WalkDecision::Descend)
         } else {
@@ -643,8 +687,9 @@ impl<
             .instruments
             .enter(PointName::from(module_path!()));
         self.walk_depth.0 += 1;
-        self.ancestors.push(AncestorFrame { node, kind });
+        let res = self.push_ancestor(node, kind);
         self.owner.instruments.leave(start, &[]);
+        res?;
         Ok(WalkDecision::Descend)
     }
 
@@ -655,14 +700,7 @@ impl<
         }
         self.walk_depth.0 = self.walk_depth.0.saturating_sub(1);
         if self.needs_ancestors == Flag::Raised {
-            debug_assert!(
-                self.ancestors
-                    .last()
-                    .is_some_and(|frame| frame.node == node),
-                "ancestor stack balanced on leave"
-            );
-            self.ancestors
-                .truncate(self.ancestors.len().saturating_sub(1));
+            self.pop_ancestor(node);
         }
     }
 

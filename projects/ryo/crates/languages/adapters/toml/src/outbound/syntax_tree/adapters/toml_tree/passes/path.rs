@@ -138,6 +138,8 @@ struct PathBuilder {
     seg_buckets: FxHashMap<u64, SegmentId>,
     /// Deduplicated trie edges `(parent, segment) -> PathNodeIdx`.
     trie_children: FxHashMap<(ParentPath, PathSegment), PathNodeIdx>,
+    /// Next occurrence index per `[[array-table]]` header path slot.
+    array_table_counts: FxHashMap<ParentPath, usize>,
     /// Parent-linked canonical path nodes in creation order.
     nodes: Vec<PathNode>,
     /// Assigned path slot per `TomlNodeId`.
@@ -154,9 +156,22 @@ impl PathBuilder {
             seg_next: Vec::new(),
             seg_buckets: FxHashMap::with_hasher(FxBuildHasher),
             trie_children: FxHashMap::with_hasher(FxBuildHasher),
+            array_table_counts: FxHashMap::with_hasher(FxBuildHasher),
             nodes: Vec::new(),
             slot_by_id: vec![ParentPath::Root; node_count],
         }
+    }
+
+    /// Return the next zero-based occurrence index for an `[[array-table]]` header path slot.
+    fn next_array_table_index(&mut self, header: ParentPath) -> usize {
+        if let Some(entry) = self.array_table_counts.get_mut(&header) {
+            let index = *entry;
+            *entry = index.saturating_add(1_usize);
+            return index;
+        }
+        let prev = self.array_table_counts.insert(header, 1_usize);
+        debug_assert!(prev.is_none(), "header checked absent before insert");
+        0_usize
     }
 
     /// Intern `self.seg_scratch` into `self.segment_buf` with exact collision checking.
@@ -175,7 +190,11 @@ impl PathBuilder {
             {
                 return Ok(seg_id);
             }
-            cursor = self.seg_next.get(idx).copied().unwrap_or(BucketLink::End);
+            let mut next_cursor = BucketLink::End;
+            if let Some(&next) = self.seg_next.get(idx) {
+                next_cursor = next;
+            }
+            cursor = next_cursor;
         }
         let Ok(new_id) = u32::try_from(self.segments.len()) else {
             return Err(PathInvariantError);
@@ -229,11 +248,6 @@ impl PathBuilder {
         }
     }
 
-    /// Attach a zero-based array or `[[array-table]]` index under `parent`.
-    fn push_index_segment(&mut self, parent: ParentPath, index: usize) -> ParentPath {
-        self.child_path(parent, PathSegment::Index(index))
-    }
-
     /// Assign canonical path `slot` to `node_id`.
     fn assign(&mut self, node_id: TomlNodeId, slot: ParentPath) {
         if let Some(target) = self
@@ -242,6 +256,227 @@ impl PathBuilder {
         {
             *target = slot;
         }
+    }
+
+    /// Lower one top-level document child onto `stack`.
+    fn step_doc_child(
+        &mut self,
+        arena: &TomlTreeArena,
+        child_id: TomlNodeId,
+        stack: &mut Vec<PathWork>,
+    ) {
+        let Some(child) = arena
+            .nodes
+            .get(usize::try_from(child_id.0).unwrap_or(0_usize))
+        else {
+            return;
+        };
+        if let NodeLink::Node(next) = child.next_sibling {
+            stack.push(PathWork::DocChild(NodeLink::Node(next)));
+        }
+        match child.kind {
+            Node::Pair => stack.push(PathWork::Pair {
+                pair_id: child_id,
+                base_slot: ParentPath::Root,
+            }),
+            Node::Table => match child.key_child {
+                NodeLink::Node(key_id) => stack.push(PathWork::KeySegments {
+                    key_id,
+                    seg_cursor: first_child_of(arena, key_id),
+                    acc_slot: ParentPath::Root,
+                    owner: KeyOwner::Table {
+                        table_id: child_id,
+                        first_child: child.first_child,
+                    },
+                }),
+                NodeLink::Absent => {
+                    self.assign(child_id, ParentPath::Root);
+                    stack.push(PathWork::PairList {
+                        cursor: child.first_child,
+                        slot: ParentPath::Root,
+                    });
+                }
+            },
+            Node::ArrayTable => match child.key_child {
+                NodeLink::Node(key_id) => stack.push(PathWork::KeySegments {
+                    key_id,
+                    seg_cursor: first_child_of(arena, key_id),
+                    acc_slot: ParentPath::Root,
+                    owner: KeyOwner::ArrayTable {
+                        table_id: child_id,
+                        first_child: child.first_child,
+                    },
+                }),
+                NodeLink::Absent => {
+                    let index = self.next_array_table_index(ParentPath::Root);
+                    let indexed = self.child_path(ParentPath::Root, PathSegment::Index(index));
+                    self.assign(child_id, indexed);
+                    stack.push(PathWork::PairList {
+                        cursor: child.first_child,
+                        slot: indexed,
+                    });
+                }
+            },
+            Node::Document
+            | Node::Key
+            | Node::KeySegment
+            | Node::Array
+            | Node::InlineTable
+            | Node::String
+            | Node::Integer
+            | Node::Float
+            | Node::Boolean
+            | Node::Datetime => {}
+        }
+    }
+
+    /// Lower one `Pair` node under `base_slot` onto `stack`.
+    fn step_pair(
+        &mut self,
+        arena: &TomlTreeArena,
+        pair_id: TomlNodeId,
+        base_slot: ParentPath,
+        stack: &mut Vec<PathWork>,
+    ) {
+        let Some(pair) = arena
+            .nodes
+            .get(usize::try_from(pair_id.0).unwrap_or(0_usize))
+        else {
+            return;
+        };
+        match pair.key_child {
+            NodeLink::Node(key_id) => stack.push(PathWork::KeySegments {
+                key_id,
+                seg_cursor: first_child_of(arena, key_id),
+                acc_slot: base_slot,
+                owner: KeyOwner::Pair {
+                    pair_id,
+                    value_child: pair.value_child,
+                },
+            }),
+            NodeLink::Absent => {
+                self.assign(pair_id, base_slot);
+                if let NodeLink::Node(val_id) = pair.value_child {
+                    stack.push(PathWork::Value {
+                        node_id: val_id,
+                        slot: base_slot,
+                    });
+                }
+            }
+        }
+    }
+
+    /// Finalize a completed `Key` node and enqueue its owner's value or table entries onto `stack`.
+    fn step_key_done(
+        &mut self,
+        key_id: TomlNodeId,
+        acc_slot: ParentPath,
+        owner: KeyOwner,
+        stack: &mut Vec<PathWork>,
+    ) {
+        self.assign(key_id, acc_slot);
+        match owner {
+            KeyOwner::Pair {
+                pair_id,
+                value_child,
+            } => {
+                self.assign(pair_id, acc_slot);
+                if let NodeLink::Node(val_id) = value_child {
+                    stack.push(PathWork::Value {
+                        node_id: val_id,
+                        slot: acc_slot,
+                    });
+                }
+            }
+            KeyOwner::Table {
+                table_id,
+                first_child,
+            } => {
+                self.assign(table_id, acc_slot);
+                stack.push(PathWork::PairList {
+                    cursor: first_child,
+                    slot: acc_slot,
+                });
+            }
+            KeyOwner::ArrayTable {
+                table_id,
+                first_child,
+            } => {
+                let index = self.next_array_table_index(acc_slot);
+                let indexed = self.child_path(acc_slot, PathSegment::Index(index));
+                self.assign(table_id, indexed);
+                stack.push(PathWork::PairList {
+                    cursor: first_child,
+                    slot: indexed,
+                });
+            }
+        }
+    }
+
+    /// Assign `slot` to a value node and schedule any inline-table or array children onto `stack`.
+    fn step_value(
+        &mut self,
+        arena: &TomlTreeArena,
+        node_id: TomlNodeId,
+        slot: ParentPath,
+        stack: &mut Vec<PathWork>,
+    ) {
+        let Some(node) = arena
+            .nodes
+            .get(usize::try_from(node_id.0).unwrap_or(0_usize))
+        else {
+            return;
+        };
+        self.assign(node_id, slot);
+        match node.kind {
+            Node::InlineTable => stack.push(PathWork::PairList {
+                cursor: node.first_child,
+                slot,
+            }),
+            Node::Array => stack.push(PathWork::ArrayElem {
+                cursor: node.first_child,
+                array_slot: slot,
+                index: 0_usize,
+            }),
+            Node::Document
+            | Node::Table
+            | Node::ArrayTable
+            | Node::Pair
+            | Node::Key
+            | Node::KeySegment
+            | Node::String
+            | Node::Integer
+            | Node::Float
+            | Node::Boolean
+            | Node::Datetime => {}
+        }
+    }
+
+    /// Assign `slot` to one array element and enqueue its next sibling and value subtree onto `stack`.
+    fn step_array_elem(
+        &mut self,
+        arena: &TomlTreeArena,
+        elem_id: TomlNodeId,
+        array_slot: ParentPath,
+        index: usize,
+        stack: &mut Vec<PathWork>,
+    ) {
+        if let Some(elem) = arena
+            .nodes
+            .get(usize::try_from(elem_id.0).unwrap_or(0_usize))
+            && let NodeLink::Node(next) = elem.next_sibling
+        {
+            stack.push(PathWork::ArrayElem {
+                cursor: NodeLink::Node(next),
+                array_slot,
+                index: index.saturating_add(1_usize),
+            });
+        }
+        let elem_slot = self.child_path(array_slot, PathSegment::Index(index));
+        stack.push(PathWork::Value {
+            node_id: elem_id,
+            slot: elem_slot,
+        });
     }
 
     /// Freeze this builder into an immutable O(N + L) [`PathTable`].
@@ -346,124 +581,86 @@ impl PathTable {
     }
 }
 
-/// Assign canonical dotted paths to `key_id` and every `KeySegment` under it, returning the full slot.
-fn assign_key_paths(
-    arena: &TomlTreeArena,
-    key_id: TomlNodeId,
-    base_slot: ParentPath,
-    builder: &mut PathBuilder,
-) -> ParentPath {
-    let Some(key_node) = arena
+/// Owner continuation executed after all `KeySegment`s of a `Key` node are resolved.
+#[derive(Clone, Copy)]
+enum KeyOwner {
+    /// Key belongs to a `Pair` whose optional value subtree inherits the resolved path.
+    Pair {
+        /// Owning `Pair` node id.
+        pair_id: TomlNodeId,
+        /// Optional value child of the pair.
+        value_child: NodeLink,
+    },
+    /// Key belongs to a standard `[table]` whose entries inherit the resolved path.
+    Table {
+        /// Owning `Table` node id.
+        table_id: TomlNodeId,
+        /// First child of the table.
+        first_child: NodeLink,
+    },
+    /// Key belongs to an `[[array-table]]` whose entries inherit the indexed path.
+    ArrayTable {
+        /// Owning `ArrayTable` node id.
+        table_id: TomlNodeId,
+        /// First child of the array-table.
+        first_child: NodeLink,
+    },
+}
+
+/// Unified explicit worklist item for single-pass O(N + L) TOML path assignment.
+enum PathWork {
+    /// Walk document-level sibling chain (`Pair`, `Table`, `ArrayTable`).
+    DocChild(NodeLink),
+    /// Walk `Pair` entries inside a `[table]`, `[[array-table]]`, or `InlineTable`.
+    PairList {
+        /// Next entry sibling.
+        cursor: NodeLink,
+        /// Canonical path of the enclosing table.
+        slot: ParentPath,
+    },
+    /// Assign canonical path slot to a `Pair` node and enqueue its key segments and value.
+    Pair {
+        /// Owning `Pair` node id.
+        pair_id: TomlNodeId,
+        /// Enclosing table or root canonical path.
+        base_slot: ParentPath,
+    },
+    /// Walk `KeySegment` siblings of a `Key`, then finish `owner`.
+    KeySegments {
+        /// Owning `Key` node id.
+        key_id: TomlNodeId,
+        /// Next `KeySegment` sibling.
+        seg_cursor: NodeLink,
+        /// Accumulated canonical path slot so far.
+        acc_slot: ParentPath,
+        /// Owner continuation once all key segments finish.
+        owner: KeyOwner,
+    },
+    /// Assign canonical path slot to a value subtree (`InlineTable`, `Array`, or scalar).
+    Value {
+        /// Value AST node id.
+        node_id: TomlNodeId,
+        /// Canonical path slot assigned to this value.
+        slot: ParentPath,
+    },
+    /// Walk element siblings inside an `Array`.
+    ArrayElem {
+        /// Next array element sibling.
+        cursor: NodeLink,
+        /// Canonical path of the enclosing array.
+        array_slot: ParentPath,
+        /// Zero-based index of the current element.
+        index: usize,
+    },
+}
+
+/// Read the `first_child` link of `node_id` in `arena`.
+#[inline]
+fn first_child_of(arena: &TomlTreeArena, node_id: TomlNodeId) -> NodeLink {
+    arena
         .nodes
-        .get(usize::try_from(key_id.0).unwrap_or(0_usize))
-    else {
-        return base_slot;
-    };
-    let mut last_slot = base_slot;
-    let mut cursor = key_node.first_child;
-    while let NodeLink::Node(seg_id) = cursor {
-        let Some(seg) = arena
-            .nodes
-            .get(usize::try_from(seg_id.0).unwrap_or(0_usize))
-        else {
-            break;
-        };
-        if let NodeDetail::String { decoded, .. } = seg.detail {
-            let text = schemas::decoded_str(arena, decoded);
-            last_slot = builder.push_key_segment(last_slot, text);
-        }
-        builder.assign(seg_id, last_slot);
-        cursor = seg.next_sibling;
-    }
-    builder.assign(key_id, last_slot);
-    last_slot
-}
-
-/// Push pair children of an inline table onto `stack` and assign their canonical path slots.
-fn push_inline_table_paths(
-    arena: &TomlTreeArena,
-    first_child: NodeLink,
-    table_slot: ParentPath,
-    builder: &mut PathBuilder,
-    stack: &mut Vec<(TomlNodeId, ParentPath)>,
-) {
-    let mut cursor = first_child;
-    while let NodeLink::Node(pair_id) = cursor {
-        let Some(pair) = arena
-            .nodes
-            .get(usize::try_from(pair_id.0).unwrap_or(0_usize))
-        else {
-            break;
-        };
-        let pair_slot = match pair.key_child {
-            NodeLink::Node(key_id) => assign_key_paths(arena, key_id, table_slot, builder),
-            NodeLink::Absent => table_slot,
-        };
-        builder.assign(pair_id, pair_slot);
-        if let NodeLink::Node(child_val) = pair.value_child {
-            stack.push((child_val, pair_slot));
-        }
-        cursor = pair.next_sibling;
-    }
-}
-
-/// Push element children of an array onto `stack` with indexed canonical path slots.
-fn push_array_paths(
-    arena: &TomlTreeArena,
-    first_child: NodeLink,
-    array_slot: ParentPath,
-    builder: &mut PathBuilder,
-    stack: &mut Vec<(TomlNodeId, ParentPath)>,
-) {
-    let mut cursor = first_child;
-    let mut elem_index = 0_usize;
-    while let NodeLink::Node(elem_id) = cursor {
-        let elem_slot = builder.push_index_segment(array_slot, elem_index);
-        stack.push((elem_id, elem_slot));
-        elem_index = elem_index.saturating_add(1_usize);
-        cursor = arena
-            .nodes
-            .get(usize::try_from(elem_id.0).unwrap_or(0_usize))
-            .map_or(NodeLink::Absent, |child| child.next_sibling);
-    }
-}
-
-/// Assign canonical dotted paths to a value subtree (`Pair` value or `Array` element).
-fn assign_value_paths(
-    arena: &TomlTreeArena,
-    value_id: TomlNodeId,
-    path_slot: ParentPath,
-    builder: &mut PathBuilder,
-) {
-    let mut stack: Vec<(TomlNodeId, ParentPath)> = vec![(value_id, path_slot)];
-    while let Some((node_id, current_slot)) = stack.pop() {
-        let Some(node) = arena
-            .nodes
-            .get(usize::try_from(node_id.0).unwrap_or(0_usize))
-        else {
-            continue;
-        };
-        builder.assign(node_id, current_slot);
-        match node.kind {
-            Node::InlineTable => {
-                push_inline_table_paths(arena, node.first_child, current_slot, builder, &mut stack);
-            }
-            Node::Array => {
-                push_array_paths(arena, node.first_child, current_slot, builder, &mut stack);
-            }
-            Node::Document
-            | Node::Table
-            | Node::ArrayTable
-            | Node::Pair
-            | Node::Key
-            | Node::KeySegment
-            | Node::String
-            | Node::Integer
-            | Node::Float
-            | Node::Boolean
-            | Node::Datetime => {}
-        }
-    }
+        .get(usize::try_from(node_id.0).unwrap_or(0_usize))
+        .map_or(NodeLink::Absent, |node| node.first_child)
 }
 
 /// Build the complete canonical dotted `QualifiedName` table for `arena` in one linear O(N + L) pass.
@@ -472,104 +669,92 @@ pub(in super::super) fn collect_paths(arena: &TomlTreeArena) -> PathTable {
     let Some(root) = arena.nodes.first() else {
         return builder.finish();
     };
-    let mut array_table_counts: FxHashMap<ParentPath, usize> =
-        FxHashMap::with_hasher(FxBuildHasher);
-    let mut cursor = root.first_child;
-    while let NodeLink::Node(child_id) = cursor {
-        let Some(child) = arena
-            .nodes
-            .get(usize::try_from(child_id.0).unwrap_or(0_usize))
-        else {
-            break;
-        };
-        match child.kind {
-            Node::Pair => {
-                let pair_slot = match child.key_child {
-                    NodeLink::Node(key_id) => {
-                        assign_key_paths(arena, key_id, ParentPath::Root, &mut builder)
+    let mut stack: Vec<PathWork> = Vec::with_capacity(32_usize);
+    stack.push(PathWork::DocChild(root.first_child));
+    while let Some(work) = stack.pop() {
+        match work {
+            PathWork::DocChild(NodeLink::Absent)
+            | PathWork::PairList {
+                cursor: NodeLink::Absent,
+                ..
+            }
+            | PathWork::ArrayElem {
+                cursor: NodeLink::Absent,
+                ..
+            } => {}
+            PathWork::DocChild(NodeLink::Node(child_id)) => {
+                builder.step_doc_child(arena, child_id, &mut stack);
+            }
+            PathWork::PairList {
+                cursor: NodeLink::Node(entry_id),
+                slot,
+            } => {
+                if let Some(entry) = arena
+                    .nodes
+                    .get(usize::try_from(entry_id.0).unwrap_or(0_usize))
+                {
+                    if let NodeLink::Node(next) = entry.next_sibling {
+                        stack.push(PathWork::PairList {
+                            cursor: NodeLink::Node(next),
+                            slot,
+                        });
                     }
-                    NodeLink::Absent => ParentPath::Root,
-                };
-                builder.assign(child_id, pair_slot);
-                if let NodeLink::Node(val_id) = child.value_child {
-                    assign_value_paths(arena, val_id, pair_slot, &mut builder);
+                    if entry.kind == Node::Pair {
+                        stack.push(PathWork::Pair {
+                            pair_id: entry_id,
+                            base_slot: slot,
+                        });
+                    }
                 }
             }
-            Node::Table => {
-                let table_slot = match child.key_child {
-                    NodeLink::Node(key_id) => {
-                        assign_key_paths(arena, key_id, ParentPath::Root, &mut builder)
-                    }
-                    NodeLink::Absent => ParentPath::Root,
-                };
-                builder.assign(child_id, table_slot);
-                assign_table_entries(arena, child.first_child, table_slot, &mut builder);
+            PathWork::Pair { pair_id, base_slot } => {
+                builder.step_pair(arena, pair_id, base_slot, &mut stack);
             }
-            Node::ArrayTable => {
-                let raw_slot = match child.key_child {
-                    NodeLink::Node(key_id) => {
-                        assign_key_paths(arena, key_id, ParentPath::Root, &mut builder)
-                    }
-                    NodeLink::Absent => ParentPath::Root,
+            PathWork::KeySegments {
+                key_id,
+                seg_cursor: NodeLink::Node(seg_id),
+                mut acc_slot,
+                owner,
+            } => {
+                let Some(seg) = arena
+                    .nodes
+                    .get(usize::try_from(seg_id.0).unwrap_or(0_usize))
+                else {
+                    stack.push(PathWork::KeySegments {
+                        key_id,
+                        seg_cursor: NodeLink::Absent,
+                        acc_slot,
+                        owner,
+                    });
+                    continue;
                 };
-                let index = next_array_table_index(&mut array_table_counts, raw_slot);
-                let indexed_slot = builder.push_index_segment(raw_slot, index);
-                builder.assign(child_id, indexed_slot);
-                assign_table_entries(arena, child.first_child, indexed_slot, &mut builder);
+                if let NodeDetail::String { decoded, .. } = seg.detail {
+                    acc_slot =
+                        builder.push_key_segment(acc_slot, schemas::decoded_str(arena, decoded));
+                }
+                builder.assign(seg_id, acc_slot);
+                stack.push(PathWork::KeySegments {
+                    key_id,
+                    seg_cursor: seg.next_sibling,
+                    acc_slot,
+                    owner,
+                });
             }
-            Node::Document
-            | Node::Key
-            | Node::KeySegment
-            | Node::Array
-            | Node::InlineTable
-            | Node::String
-            | Node::Integer
-            | Node::Float
-            | Node::Boolean
-            | Node::Datetime => {}
+            PathWork::KeySegments {
+                key_id,
+                seg_cursor: NodeLink::Absent,
+                acc_slot,
+                owner,
+            } => builder.step_key_done(key_id, acc_slot, owner, &mut stack),
+            PathWork::Value { node_id, slot } => {
+                builder.step_value(arena, node_id, slot, &mut stack);
+            }
+            PathWork::ArrayElem {
+                cursor: NodeLink::Node(elem_id),
+                array_slot,
+                index,
+            } => builder.step_array_elem(arena, elem_id, array_slot, index, &mut stack),
         }
-        cursor = child.next_sibling;
     }
     builder.finish()
-}
-
-/// Return the next zero-based occurrence index for an `[[array-table]]` header path slot.
-fn next_array_table_index(counts: &mut FxHashMap<ParentPath, usize>, header: ParentPath) -> usize {
-    if let Some(entry) = counts.get_mut(&header) {
-        let index = *entry;
-        *entry = index.saturating_add(1_usize);
-        return index;
-    }
-    let prev = counts.insert(header, 1_usize);
-    debug_assert!(prev.is_none(), "header checked absent before insert");
-    0_usize
-}
-
-/// Assign canonical dotted paths to every `Pair` entry inside a `[table]` or `[[array-table]]`.
-fn assign_table_entries(
-    arena: &TomlTreeArena,
-    first_child: NodeLink,
-    table_slot: ParentPath,
-    builder: &mut PathBuilder,
-) {
-    let mut cursor = first_child;
-    while let NodeLink::Node(entry_id) = cursor {
-        let Some(entry) = arena
-            .nodes
-            .get(usize::try_from(entry_id.0).unwrap_or(0_usize))
-        else {
-            break;
-        };
-        if entry.kind == Node::Pair {
-            let pair_slot = match entry.key_child {
-                NodeLink::Node(key_id) => assign_key_paths(arena, key_id, table_slot, builder),
-                NodeLink::Absent => table_slot,
-            };
-            builder.assign(entry_id, pair_slot);
-            if let NodeLink::Node(val_id) = entry.value_child {
-                assign_value_paths(arena, val_id, pair_slot, builder);
-            }
-        }
-        cursor = entry.next_sibling;
-    }
 }

@@ -5,8 +5,8 @@ use super::super::super::constants::{
     USED_PARENT_ASCEND, WORD_MASK, WORD_SHIFT,
 };
 use super::super::super::types::{
-    ActiveFieldEdge, BuildCtx, ClauseIdSet, CompilerByte, EdgeRef, Entry, KindBucket, KindCodeKey,
-    ParentTarget, RarityScore, TrieAscent, TrieBuildState, TrieChoice, TrieDepth, TrieMask,
+    ActiveFieldEdge, BuildCtx, CompilerByte, EdgeRef, Entry, KindBucket, KindCodeKey, ParentTarget,
+    RarityScore, TrieAscent, TrieBuildState, TrieChoice, TrieDepth, TrieMask,
 };
 use super::super::{classify, gates, trie_select};
 use super::{compile_kind_lut, push_entry_for_kinds};
@@ -17,17 +17,6 @@ use rustc_hash::FxHashMap;
 use ryo_language::{Count, Flag};
 use ryo_plan::pattern_plan::types::{EdgePath, MatchElement, Navigation};
 use ryo_relations::description::types::MultiValuedFields;
-
-/// Builds a 256-bit presence bitmask of all bytes occurring in `bytes`.
-fn bytes_presence_mask(bytes: &[u8]) -> [u64; 4] {
-    let mut mask = [0_u64; 4];
-    for &byte in bytes {
-        if let Some(word) = mask.get_mut(usize::from(byte >> WORD_SHIFT)) {
-            *word |= 1_u64 << (byte & WORD_MASK);
-        }
-    }
-    mask
-}
 
 /// Computes the 256-bit mask of bytes present in every non-empty alternative of `alts`.
 fn needle_group_common_mask(alts: &[CompiledNeedle]) -> [u64; 4] {
@@ -40,7 +29,12 @@ fn needle_group_common_mask(alts: &[CompiledNeedle]) -> [u64; 4] {
         if bytes.is_empty() {
             return [0_u64; 4];
         }
-        let alt_mask = bytes_presence_mask(bytes);
+        let alt_mask = bytes.iter().fold([0_u64; 4], |mut mask, &byte| {
+            if let Some(word) = mask.get_mut(usize::from(byte >> WORD_SHIFT)) {
+                *word |= 1_u64 << (byte & WORD_MASK);
+            }
+            mask
+        });
         common[0] &= alt_mask[0];
         common[1] &= alt_mask[1];
         common[2] &= alt_mask[2];
@@ -65,21 +59,6 @@ fn shape_required_byte_mask(shape: &CompiledShape) -> [u64; 4] {
     required
 }
 
-/// Reports whether every needle alternative of some required needle on `shape` contains `byte`.
-fn shape_requires_byte(shape: &CompiledShape, byte: CompilerByte) -> Flag {
-    let mask = shape_required_byte_mask(shape);
-    let word_idx = usize::from(byte.0 >> WORD_SHIFT);
-    let bit_mask = 1_u64 << (byte.0 & WORD_MASK);
-    if mask
-        .get(word_idx)
-        .is_some_and(|&word| (word & bit_mask) != 0)
-    {
-        Flag::Raised
-    } else {
-        Flag::Lowered
-    }
-}
-
 /// Finds the narrowest direct positive `Child` edge on `shape`, if any.
 fn best_child_edge(shape: &CompiledShape, max_kind: Count) -> EdgeRef<'_> {
     match shape
@@ -99,33 +78,57 @@ fn best_child_edge(shape: &CompiledShape, max_kind: Count) -> EdgeRef<'_> {
     }
 }
 
-/// Pushes `entry` into `by_byte` for every set bit in one 64-bit word of a first-byte mask.
-fn push_entry_first_byte_word<'a>(
-    by_byte: &mut [Vec<Entry<'a>>],
-    base_byte: usize,
-    mut bits: u64,
-    entry: Entry<'a>,
-) {
-    while bits != 0 {
-        let Ok(bit) = usize::try_from(bits.trailing_zeros()) else {
-            break;
-        };
-        bits &= bits - 1;
-        if let Some(bucket) = by_byte.get_mut(base_byte | bit) {
-            bucket.push(entry);
+/// Accumulator distributing first-byte-restricted entries into ASCII and non-ASCII buckets.
+struct FirstByteBuckets<'a> {
+    /// Per-ASCII-byte entry buckets (`0..128`).
+    by_byte: Vec<Vec<Entry<'a>>>,
+    /// Entries whose first-byte constraint still allows non-ASCII or empty text.
+    non_ascii: Vec<Entry<'a>>,
+}
+
+impl<'a> FirstByteBuckets<'a> {
+    /// Pushes `entry` into every ASCII bucket selected by `bits` at `base_byte`.
+    fn push_word(&mut self, base_byte: usize, mut bits: u64, entry: Entry<'a>) {
+        while bits != 0 {
+            let Ok(bit) = usize::try_from(bits.trailing_zeros()) else {
+                break;
+            };
+            bits &= bits - 1;
+            if let Some(bucket) = self.by_byte.get_mut(base_byte | bit) {
+                bucket.push(entry);
+            }
+        }
+    }
+
+    /// Distributes one restricted entry across its ASCII bitmask words and optional non-ASCII bucket.
+    fn push_entry(&mut self, entry: Entry<'a>, info: gates::FirstByteInfo) {
+        self.push_word(0, info.mask.0[0], entry);
+        self.push_word(64, info.mask.0[1], entry);
+        if info.allows_non_ascii_or_empty == Flag::Raised {
+            self.non_ascii.push(entry);
         }
     }
 }
 
-/// Collects deduplicated clause IDs from `sub` (already sorted by `entry.cid.0`) into a `ClauseIdSet`.
-fn build_unique_sorted_cids(sub: &[Entry<'_>]) -> ClauseIdSet {
-    let mut key = Vec::with_capacity(sub.len());
-    for entry in sub {
-        if key.last() != Some(&entry.cid.0) {
-            key.push(entry.cid.0);
+/// Reusable scratch buffer for deduplicating sorted clause IDs without per-bucket allocation.
+struct CidKeyBuf {
+    /// Deduplicated sorted 16-bit clause IDs for the current byte bucket.
+    buf: Vec<u16>,
+}
+
+impl CidKeyBuf {
+    /// Populates `self.buf` with deduplicated clause IDs from `sub` (already sorted by `cid`).
+    fn fill_unique_sorted(&mut self, sub: &[Entry<'_>]) {
+        self.buf.clear();
+        if self.buf.capacity() > 128 {
+            self.buf.shrink_to(128);
+        }
+        for entry in sub {
+            if self.buf.last() != Some(&entry.cid.0) {
+                self.buf.push(entry.cid.0);
+            }
         }
     }
-    ClauseIdSet(key)
 }
 
 /// Attempts to build a 128-entry ASCII `FirstByte` lookup split node.
@@ -137,8 +140,9 @@ pub(in super::super) fn build_first_byte_split(
     if (ctx.used_mask.0 & USED_FIRST_BYTE) != 0 {
         return TrieChoice::Unbuilt;
     }
-    let mut restricted: Vec<(usize, Entry<'_>, gates::FirstByteInfo)> = Vec::new();
-    let mut wildcard = Vec::new();
+    let mut restricted: Vec<(usize, Entry<'_>, gates::FirstByteInfo)> =
+        Vec::with_capacity(entries.len());
+    let mut wildcard = Vec::with_capacity(entries.len());
     for (idx, &entry) in entries.iter().enumerate() {
         let info = gates::shape_first_byte_info(entry.shape);
         if info.mask.0 == [u64::MAX; 2] {
@@ -151,31 +155,32 @@ pub(in super::super) fn build_first_byte_split(
         return TrieChoice::Unbuilt;
     }
     restricted.sort_unstable_by_key(|(idx, entry, _)| (entry.cid.0, *idx));
-    let mut by_byte: Vec<Vec<Entry<'_>>> = vec![Vec::new(); usize::from(ASCII_LIMIT)];
-    let mut non_ascii_entries: Vec<Entry<'_>> = Vec::new();
+    let mut fb_buckets = FirstByteBuckets {
+        by_byte: vec![Vec::new(); usize::from(ASCII_LIMIT)],
+        non_ascii: Vec::with_capacity(restricted.len()),
+    };
     for &(_, entry, info) in &restricted {
-        push_entry_first_byte_word(&mut by_byte, 0, info.mask.0[0], entry);
-        push_entry_first_byte_word(&mut by_byte, 64, info.mask.0[1], entry);
-        if info.allows_non_ascii_or_empty == Flag::Raised {
-            non_ascii_entries.push(entry);
-        }
+        fb_buckets.push_entry(entry, info);
     }
     let mut lut = [u8::MAX; 128];
-    let mut key_to_slot: FxHashMap<ClauseIdSet, u8> = FxHashMap::default();
-    let mut bucket_entries: Vec<Vec<Entry<'_>>> = Vec::new();
-    for (byte, sub) in by_byte.into_iter().enumerate() {
+    let mut key_to_slot: FxHashMap<Box<[u16]>, u8> = FxHashMap::default();
+    let mut bucket_entries: Vec<Vec<Entry<'_>>> = Vec::with_capacity(usize::from(ASCII_LIMIT));
+    let mut cid_key = CidKeyBuf {
+        buf: Vec::with_capacity(restricted.len()),
+    };
+    for (byte, sub) in fb_buckets.by_byte.into_iter().enumerate() {
         if sub.is_empty() {
             continue;
         }
-        let id_set = build_unique_sorted_cids(&sub);
-        if let Some(&slot) = key_to_slot.get(&id_set) {
+        cid_key.fill_unique_sorted(&sub);
+        if let Some(&slot) = key_to_slot.get(cid_key.buf.as_slice()) {
             if let Some(cell) = lut.get_mut(byte) {
                 *cell = slot;
             }
         } else if let Ok(slot) = u8::try_from(bucket_entries.len())
             && slot < u8::MAX
         {
-            key_to_slot.extend([(id_set, slot)]);
+            key_to_slot.extend([(Box::<[u16]>::from(cid_key.buf.as_slice()), slot)]);
             if let Some(cell) = lut.get_mut(byte) {
                 *cell = slot;
             }
@@ -198,7 +203,7 @@ pub(in super::super) fn build_first_byte_split(
         .into_iter()
         .map(|sub| state.build_node(&sub, next_ctx))
         .collect();
-    let non_ascii = state.build_node(&non_ascii_entries, next_ctx);
+    let non_ascii = state.build_node(&fb_buckets.non_ascii, next_ctx);
     let wild_id = state.build_node(&wildcard, next_ctx);
     TrieChoice::Built(state.alloc(
         TrieNode::Split {
@@ -213,15 +218,20 @@ pub(in super::super) fn build_first_byte_split(
     ))
 }
 
-/// Increments `counts` for every set bit in one 64-bit word of a 256-bit byte mask.
-fn increment_word_counts(counts: &mut [u16; 256], base_byte: usize, mut bits: u64) {
-    while bits != 0 {
-        let Ok(bit) = usize::try_from(bits.trailing_zeros()) else {
-            break;
-        };
-        bits &= bits - 1;
-        if let Some(cnt) = counts.get_mut(base_byte | bit) {
-            *cnt = cnt.saturating_add(1);
+/// 256-entry frequency table tracking how many clauses require each byte value.
+struct ByteCounts([u16; 256]);
+
+impl ByteCounts {
+    /// Increments counts for every raised bit in one 64-bit word of a 256-bit byte mask.
+    fn add_word(&mut self, base_byte: usize, mut bits: u64) {
+        while bits != 0 {
+            let Ok(bit) = usize::try_from(bits.trailing_zeros()) else {
+                break;
+            };
+            bits &= bits - 1;
+            if let Some(cnt) = self.0.get_mut(base_byte | bit) {
+                *cnt = cnt.saturating_add(1);
+            }
         }
     }
 }
@@ -251,17 +261,17 @@ pub(in super::super) fn build_has_byte_split(
             *word |= 1_u64 << (byte & WORD_MASK);
         }
     }
-    let mut counts = [0_u16; 256];
+    let mut counts = ByteCounts([0_u16; 256]);
     for entry in entries {
         let required = shape_required_byte_mask(entry.shape);
-        increment_word_counts(&mut counts, 0, required[0] & !excluded_mask[0]);
-        increment_word_counts(&mut counts, 64, required[1] & !excluded_mask[1]);
-        increment_word_counts(&mut counts, 128, required[2] & !excluded_mask[2]);
-        increment_word_counts(&mut counts, 192, required[3] & !excluded_mask[3]);
+        counts.add_word(0, required[0] & !excluded_mask[0]);
+        counts.add_word(64, required[1] & !excluded_mask[1]);
+        counts.add_word(128, required[2] & !excluded_mask[2]);
+        counts.add_word(192, required[3] & !excluded_mask[3]);
     }
     let mut best_byte = 0_u8;
     let mut best_score = (0_u16, 0_u8);
-    for (idx, &cnt) in counts.iter().enumerate() {
+    for (idx, &cnt) in counts.0.iter().enumerate() {
         if usize::from(cnt) < min_group.0 {
             continue;
         }
@@ -277,10 +287,16 @@ pub(in super::super) fn build_has_byte_split(
     if best_byte == 0 {
         return TrieChoice::Unbuilt;
     }
-    let mut with_byte = Vec::new();
-    let mut wildcard = Vec::new();
+    let mut with_byte = Vec::with_capacity(entries.len());
+    let mut wildcard = Vec::with_capacity(entries.len());
+    let best_word_idx = usize::from(best_byte >> WORD_SHIFT);
+    let best_bit_mask = 1_u64 << (best_byte & WORD_MASK);
     for &entry in entries {
-        if shape_requires_byte(entry.shape, CompilerByte(best_byte)) == Flag::Raised {
+        let mask = shape_required_byte_mask(entry.shape);
+        if mask
+            .get(best_word_idx)
+            .is_some_and(|&word| (word & best_bit_mask) != 0)
+        {
             with_byte.push(entry);
         } else {
             wildcard.push(entry);
@@ -369,7 +385,7 @@ pub(in super::super) fn build_parent_ascend_split(
         return TrieChoice::Unbuilt;
     }
     let mut by_kind: Vec<Vec<Entry<'_>>> = vec![Vec::new(); ctx.max_kind.0];
-    let mut wildcard = Vec::new();
+    let mut wildcard = Vec::with_capacity(entries.len());
     for &entry in entries {
         if let ParentTarget::Found { kinds, target } =
             trie_select::parent_chain_target(entry.shape, best_steps, ctx.max_kind)
@@ -420,23 +436,20 @@ pub(in super::super) fn build_parent_ascend_split(
         root_used_mask: fb_mask,
         ..ctx
     };
-    let mut overflow = Vec::new();
-    let by_kind_lut = compile_kind_lut(state, buckets, par_ctx, &mut overflow);
-    for entry in overflow {
-        wildcard.push(Entry {
-            shape: entry.root,
-            active_field: ActiveFieldEdge::None,
-            ..entry
-        });
-    }
+    let compiled = compile_kind_lut(state, buckets, par_ctx);
+    wildcard.extend(compiled.overflow.into_iter().map(|entry| Entry {
+        shape: entry.root,
+        active_field: ActiveFieldEdge::None,
+        ..entry
+    }));
     let wild_id = state.build_node(&wildcard, fb_ctx);
-    if matches!(by_kind_lut, KindLut::Empty) {
+    if matches!(compiled.lut, KindLut::Empty) {
         TrieChoice::Built(wild_id)
     } else {
         TrieChoice::Built(state.alloc(
             TrieNode::Parent {
                 steps: best_steps,
-                by_kind: by_kind_lut,
+                by_kind: compiled.lut,
                 wildcard: wild_id,
             },
             trie_select::live_set(entries),
@@ -469,7 +482,7 @@ pub(in super::super) fn build_child_kind_split(
         return TrieChoice::Unbuilt;
     }
     let mut by_kind: Vec<Vec<Entry<'_>>> = vec![Vec::new(); ctx.max_kind.0];
-    let mut wildcard = Vec::new();
+    let mut wildcard = Vec::with_capacity(entries.len());
     for &entry in entries {
         if let EdgeRef::Found(ed) = best_child_edge(entry.shape, ctx.max_kind) {
             push_entry_for_kinds(&mut by_kind, &ed.target.kinds, entry);
@@ -492,14 +505,15 @@ pub(in super::super) fn build_child_kind_split(
             })
         })
         .collect();
-    let by_kind_lut = compile_kind_lut(state, buckets, next_ctx, &mut wildcard);
+    let compiled = compile_kind_lut(state, buckets, next_ctx);
+    wildcard.extend(compiled.overflow);
     let wild_id = state.build_node(&wildcard, next_ctx);
-    if matches!(by_kind_lut, KindLut::Empty) {
+    if matches!(compiled.lut, KindLut::Empty) {
         TrieChoice::Built(wild_id)
     } else {
         TrieChoice::Built(state.alloc(
             TrieNode::ChildKind {
-                by_kind: by_kind_lut,
+                by_kind: compiled.lut,
                 wildcard: wild_id,
             },
             trie_select::live_set(entries),

@@ -5,7 +5,7 @@ pub mod join_check;
 pub mod regex_check;
 
 use self::admit_check::validate_match_clause_admissibility;
-use self::regex_check::validate_match_clause_regexes;
+use self::regex_check::clause::validate_match_clause_regexes;
 use super::errors::ComparePlanError;
 use super::extract::{BorrowedParserReader, lower_extract_plan_with_capabilities};
 use super::interface::ComparePlanServicePort;
@@ -23,7 +23,7 @@ use ryo_relations::cells::types::Integer;
 use ryo_relations::description::types::{KindVocabulary, ProviderCapabilities};
 use ryo_ryoql::pattern::interface::PatternServicePort;
 use ryo_ryoql::pattern::types::{
-    ConstDefinition, ConstValue, ParamDefinition, ParamType, QueryProgram, WrittenClause,
+    ConstValue, ParamDefinition, ParamType, QueryProgram, WrittenClause,
 };
 use ryo_ryoql::query_tokens::types::{QueryView, WordText};
 use ryo_table::table::types::Count;
@@ -51,69 +51,78 @@ where
     }
 }
 
-/// Collect all relation names referenced anywhere inside a lowered `ComparePredicate`.
-fn collect_predicate_relations<'a>(
-    pred: &'a ComparePredicate,
-    seen: &mut BTreeSet<&'a str>,
-    out: &mut Vec<&'a WordText>,
-) {
-    let mut stack = vec![pred];
-    while let Some(cur) = stack.pop() {
-        match cur {
-            ComparePredicate::True | ComparePredicate::Compare(_) => {}
-            ComparePredicate::And(lhs, rhs) | ComparePredicate::Or(lhs, rhs) => {
-                stack.push(rhs);
-                stack.push(lhs);
-            }
-            ComparePredicate::NotExists {
-                relation,
-                predicate,
-            }
-            | ComparePredicate::Exists {
-                relation,
-                predicate,
-            }
-            | ComparePredicate::Count {
-                relation,
-                predicate,
-                ..
-            } => {
-                if seen.insert(relation.as_ref()) {
-                    out.push(relation);
+/// Deduplicated collector of relation names referenced across Stage-2 clauses.
+struct RelationCollector<'a> {
+    /// Already-recorded relation names.
+    seen: BTreeSet<&'a str>,
+    /// Ordered distinct relation references.
+    out: Vec<&'a WordText>,
+}
+
+impl<'a> RelationCollector<'a> {
+    /// Record all distinct relation names referenced inside one lowered `ComparePredicate`.
+    fn collect_predicate(&mut self, pred: &'a ComparePredicate) {
+        let mut stack = vec![pred];
+        while let Some(cur) = stack.pop() {
+            match cur {
+                ComparePredicate::True | ComparePredicate::Compare(_) => {}
+                ComparePredicate::And(lhs, rhs) | ComparePredicate::Or(lhs, rhs) => {
+                    stack.push(rhs);
+                    stack.push(lhs);
                 }
-                stack.push(predicate);
-            }
-            ComparePredicate::Cyclic { edge_relation, .. } => {
-                if seen.insert(edge_relation.as_ref()) {
-                    out.push(edge_relation);
+                ComparePredicate::NotExists {
+                    relation,
+                    predicate,
+                }
+                | ComparePredicate::Exists {
+                    relation,
+                    predicate,
+                }
+                | ComparePredicate::Count {
+                    relation,
+                    predicate,
+                    ..
+                } => {
+                    if self.seen.insert(relation.as_ref()) {
+                        self.out.push(relation);
+                    }
+                    stack.push(predicate);
+                }
+                ComparePredicate::Cyclic { edge_relation, .. } => {
+                    if self.seen.insert(edge_relation.as_ref()) {
+                        self.out.push(edge_relation);
+                    }
                 }
             }
         }
     }
+
+    /// Record all distinct relation names referenced by one lowered `CompareClause`.
+    fn collect_clause(&mut self, clause: &'a CompareClause) {
+        for binding in &clause.bindings {
+            if self.seen.insert(binding.relation.as_ref()) {
+                self.out.push(&binding.relation);
+            }
+        }
+        self.collect_predicate(&clause.predicate);
+    }
 }
 
-/// Collect all distinct relation names referenced by one lowered `CompareClause`.
-fn collect_clause_relations<'a>(
-    clause: &'a CompareClause,
-    seen: &mut BTreeSet<&'a str>,
-    out: &mut Vec<&'a WordText>,
-) {
-    for binding in &clause.bindings {
-        if seen.insert(binding.relation.as_ref()) {
-            out.push(&binding.relation);
+/// Check that a non-empty tuple constant table has uniform arity >= 2.
+fn tuple_table_uniform(rows: &[Vec<WordText>]) -> ControlFlow<()> {
+    let Some(first) = rows.first() else {
+        return ControlFlow::Break(());
+    };
+    let arity = first.len();
+    if arity < 2_usize {
+        return ControlFlow::Break(());
+    }
+    for row in rows {
+        if row.len() != arity {
+            return ControlFlow::Break(());
         }
     }
-    collect_predicate_relations(&clause.predicate, seen, out);
-}
-
-/// Collect all distinct relation names referenced across all Stage-2 `CompareClause`s.
-fn collect_referenced_relations(clauses: &[CompareClause]) -> Vec<WordText> {
-    let mut seen = BTreeSet::new();
-    let mut refs = Vec::new();
-    for clause in clauses {
-        collect_clause_relations(clause, &mut seen, &mut refs);
-    }
-    refs.into_iter().cloned().collect()
+    ControlFlow::Continue(())
 }
 
 /// Build one synthetic `(name, dummy_value)` parameter binding validated against `allowed`.
@@ -164,25 +173,6 @@ fn synthetic_validation_bindings(
     Ok(ParameterBindings(entries))
 }
 
-/// Validate one `const` declaration after parameter substitution.
-fn validate_const_definition(constant: &ConstDefinition) -> Result<(), ComparePlanError> {
-    let valid = match &constant.value {
-        ConstValue::Words(words) => !words.is_empty(),
-        ConstValue::Tuples(rows) => rows.first().is_some_and(|first| {
-            first.len() >= 2 && rows.iter().all(|row| row.len() == first.len())
-        }),
-        ConstValue::Param(name) => {
-            return Err(ComparePlanError::Pattern(PatternFault::Definition(
-                name.clone(),
-            )));
-        }
-    };
-    if !valid {
-        return Err(ComparePlanError::Pattern(PatternFault::Element));
-    }
-    Ok(())
-}
-
 /// Validate shared `pattern`, `step`, and `const` declarations uniformly for every query stage.
 fn validate_program_declarations(program: &QueryProgram) -> Result<(), ComparePlanError> {
     let mut declarations = FxHashSet::default();
@@ -204,8 +194,29 @@ fn validate_program_declarations(program: &QueryProgram) -> Result<(), ComparePl
             name.clone(),
         )));
     }
+    let mut unresolved_const = ControlFlow::Continue(());
     for constant in &program.consts {
-        validate_const_definition(constant)?;
+        match &constant.value {
+            ConstValue::Words(words) => {
+                if words.is_empty() {
+                    return Err(ComparePlanError::Pattern(PatternFault::Element));
+                }
+            }
+            ConstValue::Tuples(rows) => {
+                if tuple_table_uniform(rows).is_break() {
+                    return Err(ComparePlanError::Pattern(PatternFault::Element));
+                }
+            }
+            ConstValue::Param(name) => {
+                unresolved_const = ControlFlow::Break(name);
+                break;
+            }
+        }
+    }
+    if let ControlFlow::Break(name) = unresolved_const {
+        return Err(ComparePlanError::Pattern(PatternFault::Definition(
+            name.clone(),
+        )));
     }
     Ok(())
 }
@@ -237,7 +248,6 @@ fn lower_program(
     hosted_schemas: &[RelationSchema],
     capabilities: ProviderCapabilities,
 ) -> Result<QueryPlan, ComparePlanError> {
-    validate_program_declarations(substituted)?;
     let match_plan = if let Some((first, rest)) = substituted.match_clauses.split_first() {
         let defs = RuleDefs {
             patterns: substituted.patterns.as_slice(),
@@ -296,6 +306,7 @@ where
         self.instruments.measure(module_path!().into(), || {
             let parsed = self.parser.parse_program(source)?;
             let substituted = substitute_program(parsed, bindings)?;
+            validate_program_declarations(&substituted)?;
             lower_program(
                 &substituted,
                 vocabulary,
@@ -353,6 +364,7 @@ where
             let parsed = self.parser.parse_program(source)?;
             let bindings = synthetic_validation_bindings(&parsed.params, declared_params)?;
             let substituted = substitute_program(parsed, &bindings)?;
+            validate_program_declarations(&substituted)?;
             let plan = lower_program(
                 &substituted,
                 vocabulary,
@@ -370,7 +382,14 @@ where
                 .iter()
                 .map(|schema| schema.name.clone())
                 .collect();
-            let referenced_relations = collect_referenced_relations(&plan.compare_plan.clauses);
+            let mut collector = RelationCollector {
+                seen: BTreeSet::new(),
+                out: Vec::new(),
+            };
+            for clause in &plan.compare_plan.clauses {
+                collector.collect_clause(clause);
+            }
+            let referenced_relations = collector.out.into_iter().cloned().collect();
             Ok(ValidatedQuery {
                 params: substituted.params,
                 match_clauses,

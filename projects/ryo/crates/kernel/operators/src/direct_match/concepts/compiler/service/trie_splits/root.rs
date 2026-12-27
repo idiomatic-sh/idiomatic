@@ -22,7 +22,7 @@ pub(in super::super) fn build_tag_split(
         return TrieChoice::Unbuilt;
     }
     let mut by_tag: FxHashMap<KindCodeKey, Vec<Entry<'_>>> = FxHashMap::default();
-    let mut wildcard = Vec::new();
+    let mut wildcard = Vec::with_capacity(entries.len());
     for &entry in entries {
         if let [only_tag] = entry.shape.tags.as_ref() {
             let mut next = entry;
@@ -62,14 +62,15 @@ pub(in super::super) fn build_tag_split(
         },
         ..ctx
     };
-    let lut = compile_kind_lut(state, buckets, next_ctx, &mut wildcard);
+    let compiled = compile_kind_lut(state, buckets, next_ctx);
+    wildcard.extend(compiled.overflow);
     let wild_id = state.build_node(&wildcard, next_ctx);
-    let node_id = if matches!(lut, KindLut::Empty) {
+    let node_id = if matches!(compiled.lut, KindLut::Empty) {
         wild_id
     } else {
         state.alloc(
             TrieNode::Split {
-                key: SplitKey::Tag(lut),
+                key: SplitKey::Tag(compiled.lut),
                 wildcard: wild_id,
             },
             trie_select::live_set(entries),
@@ -96,7 +97,7 @@ pub(in super::super) fn build_parent_kind_split(
         return TrieChoice::Unbuilt;
     }
     let mut by_par: Vec<Vec<Entry<'_>>> = vec![Vec::new(); ctx.max_kind.0];
-    let mut wildcard = Vec::new();
+    let mut wildcard = Vec::with_capacity(entries.len());
     for &entry in entries {
         if let ParentKinds::Edge {
             edge_idx,
@@ -137,25 +138,23 @@ pub(in super::super) fn build_parent_kind_split(
             })
         })
         .collect();
-    let mut overflow = Vec::new();
-    let lut = compile_kind_lut(state, buckets, next_ctx, &mut overflow);
-    for entry in overflow {
-        let mut stripped = entry;
+    let compiled = compile_kind_lut(state, buckets, next_ctx);
+    wildcard.extend(compiled.overflow.into_iter().map(|mut stripped| {
         if let ParentKinds::Edge { edge_idx, .. } =
-            trie_select::direct_parent_kinds(entry.shape, ctx.max_kind)
+            trie_select::direct_parent_kinds(stripped.shape, ctx.max_kind)
             && edge_idx.0 < 64
         {
             stripped.proven_edges = ProvenEdges(stripped.proven_edges.0 & !(1_u64 << edge_idx.0));
         }
-        wildcard.push(stripped);
-    }
+        stripped
+    }));
     let wild_id = state.build_node(&wildcard, next_ctx);
-    let node_id = if matches!(lut, KindLut::Empty) {
+    let node_id = if matches!(compiled.lut, KindLut::Empty) {
         wild_id
     } else {
         state.alloc(
             TrieNode::Split {
-                key: SplitKey::ParentKind(lut),
+                key: SplitKey::ParentKind(compiled.lut),
                 wildcard: wild_id,
             },
             trie_select::live_set(entries),

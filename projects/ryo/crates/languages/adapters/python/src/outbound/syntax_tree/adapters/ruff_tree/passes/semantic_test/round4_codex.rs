@@ -219,6 +219,100 @@ fn strict_expression_key_and_sound_constant_key_cover_codex_round4() {
     }
 }
 
+/// R5.01 + R5.02: Complex exponentiation, negative float fractional exponentiation, IEEE-754
+/// infinity/zero `float_pow` edge cases, and bare >2048-bit & >4096-bit cross-radix integer literals.
+#[test]
+fn codex_round5_constant_key_complex_float_pow_and_huge_literals() {
+    // R5.02: Complex exponentiation, negative float fractional pow, IEEE-754 inf/zero float_pow.
+    for equal_case in [
+        b"d = {1j ** 2: 1, -1: 2}\n".as_slice(),
+        b"d = {1j ** 0: 1, 1: 2}\n".as_slice(),
+        b"d = {0j ** 0: 1, 1: 2}\n".as_slice(),
+        b"d = {0j ** 0j: 1, 1: 2}\n".as_slice(),
+        b"d = {0j ** 1: 1, 0: 2}\n".as_slice(),
+        b"d = {1j ** 4: 1, 1: 2}\n".as_slice(),
+        b"d = {1j ** -1: 1, -1j: 2}\n".as_slice(),
+        b"d = {1j ** 100: 1, 1: 2}\n".as_slice(),
+        b"d = {1j ** -100: 1, 1: 2}\n".as_slice(),
+        b"d = {(1 + 2j) ** 3: 1, -11 - 2j: 2}\n".as_slice(),
+        b"d = {(-1) ** 0.5: 1, 6.123233995736766e-17 + 1j: 2}\n".as_slice(),
+        b"d = {(-1.0) ** 0.5: 1, 6.123233995736766e-17 + 1j: 2}\n".as_slice(),
+        b"d = {(-1.0) ** 1e999: 1, 1: 2}\n".as_slice(),
+        b"d = {(-1.0) ** -1e999: 1, 1: 2}\n".as_slice(),
+        b"d = {1.0 ** 1e999: 1, 1: 2}\n".as_slice(),
+        b"d = {0.0 ** -1e999: 1, 1e999: 2}\n".as_slice(),
+        b"d = {(-0.0) ** -1e999: 1, 1e999: 2}\n".as_slice(),
+        b"d = {0.0 ** 1e999: 1, 0: 2}\n".as_slice(),
+        b"d = {0.0 ** 0.0: 1, 1: 2}\n".as_slice(),
+        b"d = {(-1e999) ** 0.5: 1, 1e999: 2}\n".as_slice(),
+        b"d = {(-1e999) ** -0.5: 1, 0: 2}\n".as_slice(),
+        b"d = {(-1e999) ** 1.0: 1, -1e999: 2}\n".as_slice(),
+        b"d = {(-1e999) ** 2.0: 1, 1e999: 2}\n".as_slice(),
+        b"d = {(-1e999) ** -1.0: 1, 0: 2}\n".as_slice(),
+        b"d = {2 ** 2048: 1, 1 << 2048: 2}\n".as_slice(),
+        b"d = {2 ** 4095: 1, 1 << 4095: 2}\n".as_slice(),
+        b"d = {(True,): 1, (1,): 2}\n".as_slice(),
+    ] {
+        assert_dict_keys_constant_equal(equal_case);
+    }
+
+    // R5.01 & R5.02: Non-constants, NaN, ZeroDivisionError, overflow -> Absent.
+    for absent_case in [
+        b"d = {(object(),): 1, (object(),): 2}\n".as_slice(),
+        b"d = {(float('nan'),): 1, (float('nan'),): 2}\n".as_slice(),
+        b"d = {((1e999 - 1e999),): 1, ((1e999 - 1e999),): 2}\n".as_slice(),
+        b"d = {1e999 - 1e999: 1, 1e999 - 1e999: 2}\n".as_slice(),
+        b"d = {0j ** -1: 1, 0j ** -1: 2}\n".as_slice(),
+        b"d = {0j ** 1j: 1, 0j ** 1j: 2}\n".as_slice(),
+        b"d = {0.0 ** -1.0: 1, 0.0 ** -1.0: 2}\n".as_slice(),
+        b"d = {2.0 ** 1024: 1, 2.0 ** 1024: 2}\n".as_slice(),
+        b"d = {(1e300 + 0j) ** 2: 1, (1e300 + 0j) ** 2: 2}\n".as_slice(),
+        b"d = {2 ** 4096: 1, 1 << 4096: 2}\n".as_slice(),
+    ] {
+        assert_dict_keys_constant_absent(absent_case);
+    }
+
+    // R5.02: Bare >2048-bit AND >4096-bit integer literals (hex, oct, bin, decimal, unary +/-).
+    let hex_2049 = format!("0x1{}", "0".repeat(512_usize));
+    let dec_2049 = concat!(
+        "32317006071311007300714876688669951960444102669715484032130345427524655138867890893197201",
+        "41152291346368871796092189801949411955915049092109508815238644828312063087736730099609175",
+        "01977503896521067960576383840675682767922186426197561618380943384761704705816458520363050",
+        "42887575891541065808607552399123930385521914333389668342420684974786564569494856176035326",
+        "32205807780565933102619270846031415025859286417711672594360371846185735759835115230164590",
+        "44036976132332872312271256847108202097251571017269313234696785425806566979350459972683529",
+        "98638215525166389437335543602135433229604645318478604952148193555853611059596230656"
+    );
+    let hex_2049_repeat = format!("d = {{{hex_2049}: 1, {hex_2049}: 2}}\n");
+    let hex_2049_vs_dec = format!("d = {{{hex_2049}: 1, {dec_2049}: 2}}\n");
+    let neg_2049_hex_vs_dec = format!("d = {{-{hex_2049}: 1, -{dec_2049}: 2}}\n");
+    assert_dict_keys_constant_equal(hex_2049_repeat.as_bytes());
+    assert_dict_keys_constant_equal(hex_2049_vs_dec.as_bytes());
+    assert_dict_keys_constant_equal(neg_2049_hex_vs_dec.as_bytes());
+
+    let hex_2049_vs_shift = format!("d = {{{hex_2049}: 1, 1 << 2048: 2}}\n");
+    assert_dict_keys_constant_equal(hex_2049_vs_shift.as_bytes());
+
+    // 10,001-bit bare literal (`1 << 10000`, far beyond the 4096-bit arithmetic bound):
+    // hex (`0x1` + 2500 zeros), binary (`0b1` + 10000 zeros), octal (`0o2` + 3333 zeros, since
+    // 10000 = 3 * 3333 + 1), and unary `-` / `+` all normalize to the exact same canonical key!
+    let hex_10k = format!("0x1{}", "0".repeat(2500_usize));
+    let bin_10k = format!("0b1{}", "0".repeat(10_000_usize));
+    let oct_10k = format!("0o2{}", "0".repeat(3333_usize));
+    let hex_vs_bin_10k = format!("d = {{{hex_10k}: 1, {bin_10k}: 2}}\n");
+    let hex_vs_oct_10k = format!("d = {{{hex_10k}: 1, {oct_10k}: 2}}\n");
+    let neg_hex_vs_bin_10k = format!("d = {{-{hex_10k}: 1, -{bin_10k}: 2}}\n");
+    let pos_hex_vs_bin_10k = format!("d = {{+{hex_10k}: 1, {bin_10k}: 2}}\n");
+    assert_dict_keys_constant_equal(hex_vs_bin_10k.as_bytes());
+    assert_dict_keys_constant_equal(hex_vs_oct_10k.as_bytes());
+    assert_dict_keys_constant_equal(neg_hex_vs_bin_10k.as_bytes());
+    assert_dict_keys_constant_equal(pos_hex_vs_bin_10k.as_bytes());
+
+    // Arithmetic on oversized (>4096-bit) bare literals cleanly respects bounded arithmetic domain.
+    let huge_arith = format!("d = {{{hex_10k} + 0: 1, {hex_10k} + 0: 2}}\n");
+    assert_dict_keys_constant_absent(huge_arith.as_bytes());
+}
+
 struct FullLifecycleConsumer {
     node_count: usize,
     sem_hits: usize,

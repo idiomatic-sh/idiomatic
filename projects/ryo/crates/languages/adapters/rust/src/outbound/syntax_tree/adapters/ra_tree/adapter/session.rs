@@ -42,9 +42,10 @@ where
             RepairedInput::Borrowed { full, bom } => (full.0, bom),
             RepairedInput::InStorage { bom } => (self.storage.repaired.0.as_str(), bom),
         };
-        let text = repaired_text
-            .get(usize::try_from(u32::from(bom)).unwrap_or(0)..)
-            .unwrap_or(repaired_text);
+        let mut text = repaired_text;
+        if let Some(sub) = repaired_text.get(usize::try_from(u32::from(bom)).unwrap_or(0)..) {
+            text = sub;
+        }
         let kit = &self.adapter.instruments;
         let lexed = kit.measure(RaTreePoint::Lex.into(), || {
             LexedStr::new(Edition::CURRENT, text)

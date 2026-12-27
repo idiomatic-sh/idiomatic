@@ -5,6 +5,15 @@ pub(super) const HEX_LOWER: &str = "0x";
 /// Hexadecimal uppercase literal prefix.
 pub(super) const HEX_UPPER: &str = "0X";
 
+/// Source byte threshold above which the C-side `tree_sitter::Parser` is released on reset.
+pub(super) const PARSER_RETAIN_BYTES: usize = 256_usize * 1024_usize;
+
+/// Retained raw comments buffer capacity cap in worker-local `TsTreeStorage`.
+pub(super) const COMMENTS_RETAIN_CAP: usize = 256_usize;
+
+/// Retained syntax-error diagnostic buffer capacity cap in worker-local `TsTreeStorage`.
+pub(super) const DIAGNOSTICS_RETAIN_CAP: usize = 64_usize;
+
 /// Standard POSIX and GNU Bash shell environment variables (GNU Bash Manual §5.2).
 pub(super) const BASH_BUILTIN_VARIABLES: &[&str] = &[
     "_",

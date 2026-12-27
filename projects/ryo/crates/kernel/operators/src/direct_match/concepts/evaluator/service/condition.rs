@@ -1,9 +1,10 @@
 //! Pure condition metadata queries and top-level scalar/condition evaluation entrypoints.
 
-use super::super::types::{EvalCtx, EvalReject, Scalar};
+use super::super::types::{EvalCtx, EvalReject, WinScalar};
 use super::condition_eval;
 use crate::direct_match::concepts::vm_ir::schema::CompiledRegex;
 use crate::direct_match::schema::CompiledCondition;
+use rustc_hash::FxHashSet;
 use ryo_language::{Count, Flag, SyntaxProperty};
 use ryo_plan::pattern_plan::types::{MatchProperty, MatchValue, Series};
 
@@ -128,20 +129,18 @@ pub(super) fn needs_line_index(expr: &MatchValue) -> Flag {
     Flag::Lowered
 }
 
-/// Append `slot` into `out` if not already present.
-#[inline]
-fn push_unique_slot(out: &mut Vec<Count>, slot: Count) {
-    if !out.contains(&slot) {
-        out.push(slot);
-    }
-}
-
 /// Collect unique capture slots whose `MatchProperty::Op` token span is read by `expr`.
 pub(super) fn collect_op_slots(expr: &MatchValue, out: &mut Vec<Count>) {
+    let mut seen: FxHashSet<Count> = FxHashSet::default();
+    seen.extend(out.iter().copied());
     let mut stack = vec![expr];
     while let Some(cur) = stack.pop() {
         match cur {
-            MatchValue::Read(slot, MatchProperty::Op) => push_unique_slot(out, *slot),
+            MatchValue::Read(slot, MatchProperty::Op) => {
+                if seen.insert(*slot) {
+                    out.push(*slot);
+                }
+            }
             MatchValue::Maximum(Series::Value(inner))
             | MatchValue::DistinctCount(Series::Value(inner))
             | MatchValue::StripPrefix(inner, _)
@@ -201,7 +200,7 @@ where
 pub(super) fn eval_cond_with_windows<N>(
     cond: &CompiledCondition,
     ctx: &EvalCtx<'_, N>,
-    win_vals: &[Result<Scalar<'static>, EvalReject>],
+    win_vals: &[Result<WinScalar, EvalReject>],
 ) -> Result<(), EvalReject>
 where
     N: Copy,
@@ -209,13 +208,13 @@ where
     condition_eval::eval_cond_with_windows(cond, ctx, win_vals)
 }
 
-/// Evaluate `expr` to an owned `Scalar<'static>` for stream and extraction consumers.
+/// Evaluate `expr` to a shared owned `WinScalar` for stream and extraction consumers.
 pub(super) fn eval_scalar_owned<N>(
     expr: &MatchValue,
     ctx: &EvalCtx<'_, N>,
     expr_regexes: &[CompiledRegex],
     rx_idx: &mut Count,
-) -> Result<Scalar<'static>, EvalReject>
+) -> Result<WinScalar, EvalReject>
 where
     N: Copy,
 {

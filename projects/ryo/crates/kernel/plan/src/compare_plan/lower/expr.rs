@@ -1,161 +1,17 @@
-//! Stage-2 expression environment, iterative expression lowering, and comparison validation.
+//! Iterative Stage-2 expression lowering and comparison validation.
 
 use super::super::errors::ComparePlanError;
 use super::super::service::regex_check::{
     validate_glob_pattern, validate_glob_set, validate_text_regex,
 };
-use super::super::types::{
-    CompareCellType, CompareColumnRef, CompareComparison, CompareExpr, RelationSchema,
+use super::super::types::{CompareComparison, CompareExpr};
+use super::env::{
+    CompareEnv, ExprDomain, expr_domain, finish_capture_expr, finish_strip_expr,
+    validate_all_text_items,
 };
 use crate::pattern_plan::types::Comparison;
-use ryo_ryoql::pattern::types::{
-    ConstDefinition, ConstValue, NumberSet, TupleWordSet, WordSet, WrittenComparison, WrittenValue,
-};
+use ryo_ryoql::pattern::types::{WrittenComparison, WrittenValue};
 use ryo_ryoql::query_tokens::types::WordText;
-use ryo_table::table::types::Count;
-use std::collections::BTreeMap;
-
-/// Static expression value domain in Stage-2 `compare` queries.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum ExprDomain {
-    /// Text or file path string.
-    TextLike,
-    /// Signed 64-bit integer.
-    Number,
-    /// File-qualified byte span.
-    Span,
-    /// Fixed-arity tuple of scalars.
-    Tuple(usize),
-}
-
-impl From<CompareCellType> for ExprDomain {
-    fn from(cell: CompareCellType) -> Self {
-        match cell {
-            CompareCellType::Text | CompareCellType::File => Self::TextLike,
-            CompareCellType::Number => Self::Number,
-            CompareCellType::Span => Self::Span,
-        }
-    }
-}
-
-/// Resolve the static domain of a lowered `CompareExpr`.
-pub(super) fn expr_domain(expr: &CompareExpr) -> ExprDomain {
-    match expr {
-        CompareExpr::Column(col_ref) => ExprDomain::from(col_ref.cell_type),
-        CompareExpr::Text(_)
-        | CompareExpr::TextSet(_)
-        | CompareExpr::Concat(..)
-        | CompareExpr::Capture(..)
-        | CompareExpr::Lower(_)
-        | CompareExpr::StripPrefix(..)
-        | CompareExpr::StripSuffix(..)
-        | CompareExpr::NaturalKey(_) => ExprDomain::TextLike,
-        CompareExpr::Number(_)
-        | CompareExpr::NumberSet(_)
-        | CompareExpr::CharLen(_)
-        | CompareExpr::Add(..)
-        | CompareExpr::Subtract(..) => ExprDomain::Number,
-        CompareExpr::Tuple(items) => ExprDomain::Tuple(items.len()),
-        CompareExpr::TupleSet(rows) => ExprDomain::Tuple(rows.first().map_or(0_usize, Vec::len)),
-    }
-}
-
-/// Active binding scope during Stage-2 lowering.
-pub(super) struct CompareEnv<'a> {
-    /// All known relations (hosted + Stage-1 extracted).
-    pub(super) schemas: &'a BTreeMap<&'a str, &'a RelationSchema>,
-    /// Declared `const` aliases available in the query.
-    pub(super) consts: &'a [ConstDefinition],
-    /// Ordered visible bindings (`alias -> (binding_index, schema)`).
-    pub(super) bindings: Vec<(WordText, &'a RelationSchema)>,
-}
-
-impl<'a> CompareEnv<'a> {
-    /// Look up a relation schema by name.
-    pub(super) fn relation(&self, name: &WordText) -> Result<&'a RelationSchema, ComparePlanError> {
-        self.schemas
-            .get(name.as_ref())
-            .copied()
-            .ok_or_else(|| ComparePlanError::UnknownRelation(name.clone()))
-    }
-
-    /// Resolve `alias.column` in the active binding scope.
-    pub(super) fn resolve_column(
-        &self,
-        alias: &WordText,
-        column: &WordText,
-    ) -> Result<CompareColumnRef, ComparePlanError> {
-        let Some((binding_idx, (_, schema))) = self
-            .bindings
-            .iter()
-            .enumerate()
-            .rev()
-            .find(|(_, (name, _))| name == alias)
-        else {
-            return Err(ComparePlanError::UnknownAlias(alias.clone()));
-        };
-        let Some((col_idx, col_schema)) = schema
-            .columns
-            .iter()
-            .enumerate()
-            .find(|(_, col)| col.name == *column)
-        else {
-            return Err(ComparePlanError::UnknownColumn(column.clone()));
-        };
-        Ok(CompareColumnRef {
-            binding: Count::from(binding_idx),
-            column: Count::from(col_idx),
-            cell_type: col_schema.cell_type,
-        })
-    }
-
-    /// Resolve a `WordSet` against `consts`.
-    fn resolve_word_set(&self, set: &WordSet) -> Result<Vec<WordText>, ComparePlanError> {
-        match set {
-            WordSet::Literal(items) => Ok(items.clone()),
-            WordSet::Const(name) => {
-                let def = self
-                    .consts
-                    .iter()
-                    .find(|item| item.name == *name)
-                    .ok_or_else(|| ComparePlanError::UnknownConst(name.clone()))?;
-                let ConstValue::Words(items) = &def.value else {
-                    return Err(ComparePlanError::InvalidExpression);
-                };
-                Ok(items.clone())
-            }
-            WordSet::Param(name) => Err(ComparePlanError::UndeclaredParam(name.clone())),
-        }
-    }
-
-    /// Resolve a `TupleWordSet` against `consts`.
-    fn resolve_tuple_set(
-        &self,
-        set: &TupleWordSet,
-    ) -> Result<Vec<Vec<WordText>>, ComparePlanError> {
-        let rows = match set {
-            TupleWordSet::Literal(items) => items,
-            TupleWordSet::Const(name) => {
-                let def = self
-                    .consts
-                    .iter()
-                    .find(|item| item.name == *name)
-                    .ok_or_else(|| ComparePlanError::UnknownConst(name.clone()))?;
-                let ConstValue::Tuples(items) = &def.value else {
-                    return Err(ComparePlanError::InvalidExpression);
-                };
-                items
-            }
-        };
-        let Some(first) = rows.first() else {
-            return Err(ComparePlanError::InvalidExpression);
-        };
-        if first.len() < 2 || rows.iter().any(|row| row.len() != first.len()) {
-            return Err(ComparePlanError::InvalidExpression);
-        }
-        Ok(rows.clone())
-    }
-}
 
 /// Unary text function kind lowered in Stage-2 scalar expressions.
 #[derive(Clone, Copy)]
@@ -170,11 +26,20 @@ enum UnaryTextOp {
 
 /// Affix side for `strip_prefix` / `strip_suffix`.
 #[derive(Clone, Copy)]
-enum StripSide {
+pub(super) enum StripSide {
     /// Strip prefix.
     Prefix,
     /// Strip suffix.
     Suffix,
+}
+
+/// Closed arithmetic operator kind.
+#[derive(Clone, Copy)]
+enum ArithmeticOp {
+    /// Addition.
+    Add,
+    /// Subtraction.
+    Subtract,
 }
 
 /// Worklist step for iterative post-order Stage-2 expression lowering.
@@ -197,188 +62,119 @@ enum LowerExprWork<'a> {
     BuildUnaryText(UnaryTextOp),
 }
 
-/// Lower a non-compound leaf `WrittenValue`.
-fn lower_expr_leaf(
-    value: &WrittenValue,
-    env: &CompareEnv<'_>,
-) -> Result<CompareExpr, ComparePlanError> {
-    match value {
-        WrittenValue::Property(alias, column) => {
-            Ok(CompareExpr::Column(env.resolve_column(alias, column)?))
+/// Iterative post-order lowerer for Stage-2 scalar expressions.
+struct ExprLowerer<'a> {
+    /// Explicit traversal work stack.
+    work: Vec<LowerExprWork<'a>>,
+    /// Evaluated post-order value stack.
+    values: Vec<CompareExpr>,
+}
+
+impl<'a> ExprLowerer<'a> {
+    /// Enqueue children for a Stage-2 scalar function call.
+    fn enqueue_call(
+        &mut self,
+        func: &str,
+        args: &'a [WrittenValue],
+    ) -> Result<(), ComparePlanError> {
+        match (func, args) {
+            ("concat", [_, rest @ ..]) if !rest.is_empty() => {
+                self.work.push(LowerExprWork::BuildConcat(args.len()));
+                self.work
+                    .extend(args.iter().rev().map(LowerExprWork::Visit));
+                Ok(())
+            }
+            ("capture", [source, WrittenValue::Bytes(pattern)]) => {
+                self.work.push(LowerExprWork::BuildCapture(pattern));
+                self.work.push(LowerExprWork::Visit(source));
+                Ok(())
+            }
+            ("strip_prefix", [source, WrittenValue::Bytes(affix)]) => {
+                self.work
+                    .push(LowerExprWork::BuildStrip(affix, StripSide::Prefix));
+                self.work.push(LowerExprWork::Visit(source));
+                Ok(())
+            }
+            ("strip_suffix", [source, WrittenValue::Bytes(affix)]) => {
+                self.work
+                    .push(LowerExprWork::BuildStrip(affix, StripSide::Suffix));
+                self.work.push(LowerExprWork::Visit(source));
+                Ok(())
+            }
+            ("lower", [source]) => {
+                self.work
+                    .push(LowerExprWork::BuildUnaryText(UnaryTextOp::Lower));
+                self.work.push(LowerExprWork::Visit(source));
+                Ok(())
+            }
+            ("len", [source]) => {
+                self.work
+                    .push(LowerExprWork::BuildUnaryText(UnaryTextOp::Len));
+                self.work.push(LowerExprWork::Visit(source));
+                Ok(())
+            }
+            ("natural_key", [source]) => {
+                self.work
+                    .push(LowerExprWork::BuildUnaryText(UnaryTextOp::NaturalKey));
+                self.work.push(LowerExprWork::Visit(source));
+                Ok(())
+            }
+            _ => Err(ComparePlanError::InvalidExpression),
         }
-        WrittenValue::Bytes(word) => Ok(CompareExpr::Text(word.clone())),
-        WrittenValue::Number(num) => Ok(CompareExpr::Number(*num)),
-        WrittenValue::ByteSet(set) => Ok(CompareExpr::TextSet(env.resolve_word_set(set)?)),
-        WrittenValue::NumberSet(NumberSet::Literal(items)) => {
-            Ok(CompareExpr::NumberSet(items.clone()))
-        }
-        WrittenValue::NumberSet(NumberSet::Param(name)) | WrittenValue::Param(name) => {
-            Err(ComparePlanError::UndeclaredParam(name.clone()))
-        }
-        WrittenValue::TupleSet(set) => Ok(CompareExpr::TupleSet(env.resolve_tuple_set(set)?)),
-        WrittenValue::Path(_)
-        | WrittenValue::Tuple(_)
-        | WrittenValue::Add(..)
-        | WrittenValue::Subtract(..)
-        | WrittenValue::Call(..) => Err(ComparePlanError::InvalidExpression),
     }
-}
 
-/// Enqueue children for a Stage-2 scalar function call (`concat`, `capture`, `lower`, `strip_prefix`, `strip_suffix`, `len`, `natural_key`).
-fn enqueue_call<'a>(
-    func: &str,
-    args: &'a [WrittenValue],
-    work: &mut Vec<LowerExprWork<'a>>,
-) -> Result<(), ComparePlanError> {
-    match (func, args) {
-        ("concat", [_, rest @ ..]) if !rest.is_empty() => {
-            work.push(LowerExprWork::BuildConcat(args.len()));
-            work.extend(args.iter().rev().map(LowerExprWork::Visit));
-            Ok(())
-        }
-        ("capture", [source, WrittenValue::Bytes(pattern)]) => {
-            work.push(LowerExprWork::BuildCapture(pattern));
-            work.push(LowerExprWork::Visit(source));
-            Ok(())
-        }
-        ("strip_prefix", [source, WrittenValue::Bytes(affix)]) => {
-            work.push(LowerExprWork::BuildStrip(affix, StripSide::Prefix));
-            work.push(LowerExprWork::Visit(source));
-            Ok(())
-        }
-        ("strip_suffix", [source, WrittenValue::Bytes(affix)]) => {
-            work.push(LowerExprWork::BuildStrip(affix, StripSide::Suffix));
-            work.push(LowerExprWork::Visit(source));
-            Ok(())
-        }
-        ("lower", [source]) => {
-            work.push(LowerExprWork::BuildUnaryText(UnaryTextOp::Lower));
-            work.push(LowerExprWork::Visit(source));
-            Ok(())
-        }
-        ("len", [source]) => {
-            work.push(LowerExprWork::BuildUnaryText(UnaryTextOp::Len));
-            work.push(LowerExprWork::Visit(source));
-            Ok(())
-        }
-        ("natural_key", [source]) => {
-            work.push(LowerExprWork::BuildUnaryText(UnaryTextOp::NaturalKey));
-            work.push(LowerExprWork::Visit(source));
-            Ok(())
-        }
-        _ => Err(ComparePlanError::InvalidExpression),
-    }
-}
-
-/// Pop the last `count` lowered expressions and push a `CompareExpr::Tuple`.
-fn finish_tuple(values: &mut Vec<CompareExpr>, count: usize) {
-    let start = values.len().saturating_sub(count);
-    let items = values.drain(start..).collect();
-    values.push(CompareExpr::Tuple(items));
-}
-
-/// Pop the top two numeric expressions and combine them as `Add` or `Subtract`.
-fn finish_arithmetic(
-    values: &mut Vec<CompareExpr>,
-    is_add: ArithmeticOp,
-) -> Result<(), ComparePlanError> {
-    let (Some(right), Some(left)) = (values.pop(), values.pop()) else {
-        return Err(ComparePlanError::InvalidExpression);
-    };
-    if expr_domain(&left) != ExprDomain::Number || expr_domain(&right) != ExprDomain::Number {
-        return Err(ComparePlanError::InvalidExpression);
-    }
-    let expr = match is_add {
-        ArithmeticOp::Add => CompareExpr::Add(Box::new(left), Box::new(right)),
-        ArithmeticOp::Subtract => CompareExpr::Subtract(Box::new(left), Box::new(right)),
-    };
-    values.push(expr);
-    Ok(())
-}
-
-/// Closed arithmetic operator kind.
-#[derive(Clone, Copy)]
-enum ArithmeticOp {
-    /// Addition.
-    Add,
-    /// Subtraction.
-    Subtract,
-}
-
-/// Left-fold the last `count` text-like expressions into a `CompareExpr::Concat` chain.
-fn finish_concat(values: &mut Vec<CompareExpr>, count: usize) -> Result<(), ComparePlanError> {
-    let start = values.len().saturating_sub(count);
-    let mut drained = values.drain(start..);
-    let Some(mut acc) = drained.next() else {
-        return Err(ComparePlanError::InvalidExpression);
-    };
-    if expr_domain(&acc) != ExprDomain::TextLike {
-        return Err(ComparePlanError::InvalidExpression);
-    }
-    for next in drained {
-        if expr_domain(&next) != ExprDomain::TextLike {
+    /// Pop the top two numeric expressions and combine them as `Add` or `Subtract`.
+    fn finish_arithmetic(&mut self, op: ArithmeticOp) -> Result<(), ComparePlanError> {
+        let (Some(right), Some(left)) = (self.values.pop(), self.values.pop()) else {
+            return Err(ComparePlanError::InvalidExpression);
+        };
+        if expr_domain(&left) != ExprDomain::Number || expr_domain(&right) != ExprDomain::Number {
             return Err(ComparePlanError::InvalidExpression);
         }
-        acc = CompareExpr::Concat(Box::new(acc), Box::new(next));
+        let expr = match op {
+            ArithmeticOp::Add => CompareExpr::Add(Box::new(left), Box::new(right)),
+            ArithmeticOp::Subtract => CompareExpr::Subtract(Box::new(left), Box::new(right)),
+        };
+        self.values.push(expr);
+        Ok(())
     }
-    values.push(acc);
-    Ok(())
-}
 
-/// Validate and wrap the top text-like expression in `CompareExpr::Capture`.
-fn finish_capture(
-    values: &mut Vec<CompareExpr>,
-    pattern: &WordText,
-) -> Result<(), ComparePlanError> {
-    let Some(input) = values.pop() else {
-        return Err(ComparePlanError::InvalidExpression);
-    };
-    if expr_domain(&input) != ExprDomain::TextLike {
-        return Err(ComparePlanError::InvalidExpression);
+    /// Left-fold the last `count` text-like expressions into a `CompareExpr::Concat` chain.
+    fn finish_concat(&mut self, count: usize) -> Result<(), ComparePlanError> {
+        let start = self.values.len().saturating_sub(count);
+        let mut drained = self.values.drain(start..);
+        let Some(mut acc) = drained.next() else {
+            return Err(ComparePlanError::InvalidExpression);
+        };
+        if expr_domain(&acc) != ExprDomain::TextLike {
+            return Err(ComparePlanError::InvalidExpression);
+        }
+        for next in drained {
+            if expr_domain(&next) != ExprDomain::TextLike {
+                return Err(ComparePlanError::InvalidExpression);
+            }
+            acc = CompareExpr::Concat(Box::new(acc), Box::new(next));
+        }
+        self.values.push(acc);
+        Ok(())
     }
-    validate_text_regex(pattern.as_ref())?;
-    values.push(CompareExpr::Capture(Box::new(input), pattern.clone()));
-    Ok(())
-}
 
-/// Wrap the top text-like expression in `StripPrefix` or `StripSuffix`.
-fn finish_strip(
-    values: &mut Vec<CompareExpr>,
-    affix: &WordText,
-    side: StripSide,
-) -> Result<(), ComparePlanError> {
-    let Some(input) = values.pop() else {
-        return Err(ComparePlanError::InvalidExpression);
-    };
-    if expr_domain(&input) != ExprDomain::TextLike {
-        return Err(ComparePlanError::InvalidExpression);
+    /// Wrap the top text-like expression in `Lower`, `CharLen`, or `NaturalKey`.
+    fn finish_unary_text(&mut self, op: UnaryTextOp) -> Result<(), ComparePlanError> {
+        let Some(input) = self.values.pop() else {
+            return Err(ComparePlanError::InvalidExpression);
+        };
+        if expr_domain(&input) != ExprDomain::TextLike {
+            return Err(ComparePlanError::InvalidExpression);
+        }
+        let expr = match op {
+            UnaryTextOp::Lower => CompareExpr::Lower(Box::new(input)),
+            UnaryTextOp::Len => CompareExpr::CharLen(Box::new(input)),
+            UnaryTextOp::NaturalKey => CompareExpr::NaturalKey(Box::new(input)),
+        };
+        self.values.push(expr);
+        Ok(())
     }
-    let expr = match side {
-        StripSide::Prefix => CompareExpr::StripPrefix(Box::new(input), affix.clone()),
-        StripSide::Suffix => CompareExpr::StripSuffix(Box::new(input), affix.clone()),
-    };
-    values.push(expr);
-    Ok(())
-}
-
-/// Wrap the top text-like expression in `Lower`, `CharLen`, or `NaturalKey`.
-fn finish_unary_text(
-    values: &mut Vec<CompareExpr>,
-    op: UnaryTextOp,
-) -> Result<(), ComparePlanError> {
-    let Some(input) = values.pop() else {
-        return Err(ComparePlanError::InvalidExpression);
-    };
-    if expr_domain(&input) != ExprDomain::TextLike {
-        return Err(ComparePlanError::InvalidExpression);
-    }
-    let expr = match op {
-        UnaryTextOp::Lower => CompareExpr::Lower(Box::new(input)),
-        UnaryTextOp::Len => CompareExpr::CharLen(Box::new(input)),
-        UnaryTextOp::NaturalKey => CompareExpr::NaturalKey(Box::new(input)),
-    };
-    values.push(expr);
-    Ok(())
 }
 
 /// Lower one Stage-2 scalar expression iteratively.
@@ -386,29 +182,35 @@ pub(super) fn lower_expr(
     value: &WrittenValue,
     env: &CompareEnv<'_>,
 ) -> Result<CompareExpr, ComparePlanError> {
-    let mut work = vec![LowerExprWork::Visit(value)];
-    let mut values = Vec::new();
-    while let Some(step) = work.pop() {
+    let mut work = Vec::with_capacity(8_usize);
+    work.push(LowerExprWork::Visit(value));
+    let mut lowerer = ExprLowerer {
+        work,
+        values: Vec::with_capacity(8_usize),
+    };
+    while let Some(step) = lowerer.work.pop() {
         match step {
             LowerExprWork::Visit(cur) => match cur {
                 WrittenValue::Tuple(items) => {
                     if items.len() < 2 {
                         return Err(ComparePlanError::InvalidExpression);
                     }
-                    work.push(LowerExprWork::BuildTuple(items.len()));
-                    work.extend(items.iter().rev().map(LowerExprWork::Visit));
+                    lowerer.work.push(LowerExprWork::BuildTuple(items.len()));
+                    lowerer
+                        .work
+                        .extend(items.iter().rev().map(LowerExprWork::Visit));
                 }
                 WrittenValue::Add(lhs, rhs) => {
-                    work.push(LowerExprWork::BuildAdd);
-                    work.push(LowerExprWork::Visit(rhs));
-                    work.push(LowerExprWork::Visit(lhs));
+                    lowerer.work.push(LowerExprWork::BuildAdd);
+                    lowerer.work.push(LowerExprWork::Visit(rhs));
+                    lowerer.work.push(LowerExprWork::Visit(lhs));
                 }
                 WrittenValue::Subtract(lhs, rhs) => {
-                    work.push(LowerExprWork::BuildSubtract);
-                    work.push(LowerExprWork::Visit(rhs));
-                    work.push(LowerExprWork::Visit(lhs));
+                    lowerer.work.push(LowerExprWork::BuildSubtract);
+                    lowerer.work.push(LowerExprWork::Visit(rhs));
+                    lowerer.work.push(LowerExprWork::Visit(lhs));
                 }
-                WrittenValue::Call(func, args) => enqueue_call(func.as_ref(), args, &mut work)?,
+                WrittenValue::Call(func, args) => lowerer.enqueue_call(func.as_ref(), args)?,
                 WrittenValue::Property(..)
                 | WrittenValue::Bytes(_)
                 | WrittenValue::Number(_)
@@ -416,18 +218,35 @@ pub(super) fn lower_expr(
                 | WrittenValue::NumberSet(_)
                 | WrittenValue::Param(_)
                 | WrittenValue::TupleSet(_)
-                | WrittenValue::Path(_) => values.push(lower_expr_leaf(cur, env)?),
+                | WrittenValue::Path(_) => lowerer.values.push(env.lower_expr_leaf(cur)?),
             },
-            LowerExprWork::BuildTuple(count) => finish_tuple(&mut values, count),
-            LowerExprWork::BuildAdd => finish_arithmetic(&mut values, ArithmeticOp::Add)?,
-            LowerExprWork::BuildSubtract => finish_arithmetic(&mut values, ArithmeticOp::Subtract)?,
-            LowerExprWork::BuildConcat(count) => finish_concat(&mut values, count)?,
-            LowerExprWork::BuildCapture(pattern) => finish_capture(&mut values, pattern)?,
-            LowerExprWork::BuildStrip(affix, side) => finish_strip(&mut values, affix, side)?,
-            LowerExprWork::BuildUnaryText(op) => finish_unary_text(&mut values, op)?,
+            LowerExprWork::BuildTuple(count) => {
+                let start = lowerer.values.len().saturating_sub(count);
+                let items = lowerer.values.drain(start..).collect();
+                lowerer.values.push(CompareExpr::Tuple(items));
+            }
+            LowerExprWork::BuildAdd => lowerer.finish_arithmetic(ArithmeticOp::Add)?,
+            LowerExprWork::BuildSubtract => lowerer.finish_arithmetic(ArithmeticOp::Subtract)?,
+            LowerExprWork::BuildConcat(count) => lowerer.finish_concat(count)?,
+            LowerExprWork::BuildCapture(pattern) => {
+                let Some(input) = lowerer.values.pop() else {
+                    return Err(ComparePlanError::InvalidExpression);
+                };
+                lowerer.values.push(finish_capture_expr(input, pattern)?);
+            }
+            LowerExprWork::BuildStrip(affix, side) => {
+                let Some(input) = lowerer.values.pop() else {
+                    return Err(ComparePlanError::InvalidExpression);
+                };
+                lowerer.values.push(finish_strip_expr(input, affix, side)?);
+            }
+            LowerExprWork::BuildUnaryText(op) => lowerer.finish_unary_text(op)?,
         }
     }
-    values.pop().ok_or(ComparePlanError::InvalidExpression)
+    lowerer
+        .values
+        .pop()
+        .ok_or(ComparePlanError::InvalidExpression)
 }
 
 /// Closed order classification for tuple comparisons.
@@ -439,47 +258,35 @@ enum TupleOrdering {
     Ordered,
 }
 
-/// Validate one zipped pair of tuple item slices and enqueue any nested tuple pairs.
-fn validate_tuple_pair_items<'a>(
-    l_items: &'a [CompareExpr],
-    r_items: &'a [CompareExpr],
+/// Cohesive stack validator checking element-wise tuple domain compatibility iteratively.
+struct TupleValidator<'a> {
+    /// Whether the comparison operator imposes ordering (`<`, `<=`, `>`, `>=`).
     ordering: TupleOrdering,
-    stack: &mut Vec<(&'a CompareExpr, &'a CompareExpr)>,
-) -> Result<(), ComparePlanError> {
-    for (l_item, r_item) in l_items.iter().zip(r_items) {
-        let l_dom = expr_domain(l_item);
-        let r_dom = expr_domain(r_item);
-        if l_dom != r_dom {
-            return Err(ComparePlanError::InvalidExpression);
-        }
-        if ordering == TupleOrdering::Ordered && l_dom == ExprDomain::Span {
-            return Err(ComparePlanError::InvalidExpression);
-        }
-        if matches!(l_dom, ExprDomain::Tuple(_)) {
-            stack.push((l_item, r_item));
-        }
-    }
-    Ok(())
+    /// Pending nested tuple pairs awaiting element-wise validation.
+    stack: Vec<(&'a CompareExpr, &'a CompareExpr)>,
 }
 
-/// Closed verdict for whether all tuple elements have `ExprDomain::TextLike`.
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum TextTupleCheck {
-    /// All elements are text-like.
-    AllText,
-    /// At least one element is not text-like.
-    HasNonText,
-}
-
-/// Check whether every element of `items` has `ExprDomain::TextLike`.
-fn check_all_text_like(items: &[CompareExpr]) -> TextTupleCheck {
-    if items
-        .iter()
-        .all(|item| expr_domain(item) == ExprDomain::TextLike)
-    {
-        TextTupleCheck::AllText
-    } else {
-        TextTupleCheck::HasNonText
+impl<'a> TupleValidator<'a> {
+    /// Validate one zipped pair of tuple slices and push nested tuple pairs onto `self.stack`.
+    fn validate_pair_items(
+        &mut self,
+        l_items: &'a [CompareExpr],
+        r_items: &'a [CompareExpr],
+    ) -> Result<(), ComparePlanError> {
+        for (l_item, r_item) in l_items.iter().zip(r_items) {
+            let l_dom = expr_domain(l_item);
+            let r_dom = expr_domain(r_item);
+            if l_dom != r_dom {
+                return Err(ComparePlanError::InvalidExpression);
+            }
+            if self.ordering == TupleOrdering::Ordered && l_dom == ExprDomain::Span {
+                return Err(ComparePlanError::InvalidExpression);
+            }
+            if matches!(l_dom, ExprDomain::Tuple(_)) {
+                self.stack.push((l_item, r_item));
+            }
+        }
+        Ok(())
     }
 }
 
@@ -497,21 +304,23 @@ fn validate_tuple_comparison(
     } else {
         TupleOrdering::Unordered
     };
-    let mut stack = vec![(left, right)];
-    while let Some((lhs, rhs)) = stack.pop() {
+    let mut validator = TupleValidator {
+        ordering,
+        stack: vec![(left, right)],
+    };
+    while let Some((lhs, rhs)) = validator.stack.pop() {
         match (lhs, rhs) {
             (CompareExpr::Tuple(l_items), CompareExpr::Tuple(r_items)) => {
                 if l_items.len() != r_items.len() {
                     return Err(ComparePlanError::InvalidExpression);
                 }
-                validate_tuple_pair_items(l_items, r_items, ordering, &mut stack)?;
+                validator.validate_pair_items(l_items, r_items)?;
             }
             (CompareExpr::Tuple(l_items), CompareExpr::TupleSet(_)) => {
-                if ordering == TupleOrdering::Ordered
-                    || check_all_text_like(l_items) == TextTupleCheck::HasNonText
-                {
+                if validator.ordering == TupleOrdering::Ordered {
                     return Err(ComparePlanError::InvalidExpression);
                 }
+                validate_all_text_items(l_items)?;
             }
             _ => return Err(ComparePlanError::InvalidExpression),
         }

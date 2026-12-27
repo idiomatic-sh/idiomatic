@@ -1,61 +1,18 @@
-//! Scalar expression evaluation, property reading, and comparison operators for `evaluator`.
+//! Scalar expression evaluation and comparison operators for `evaluator`.
 
 use super::super::types::{
-    AffixSide, ArithOp, EvalBytes, EvalCtx, EvalFloatKey, EvalInt, EvalReject, Scalar, TupleBuf,
+    AffixSide, ArithOp, EvalBytes, EvalCtx, EvalInt, EvalReject, Scalar, WinScalar,
 };
-use super::scalars;
+use super::{prop_eval, scalars};
 use crate::direct_match::concepts::vm_ir::schema::CompiledRegex;
-use crate::direct_match::schema::internal::{CompiledTupleSet, ConditionRegex, FactBytes};
-use crate::direct_match::schema::{BoundSlot, CompiledCondition, SourceBytes};
-use ryo_language::walk::concepts::syntax_stream::schema::{
-    Compatibility, ExpressionKey, FloatPrecision, SyntaxValue,
-};
-use ryo_language::{Count, Flag, NameText, Offset};
-use ryo_plan::pattern_plan::types::{Comparison, MatchProperty, MatchValue};
+use crate::direct_match::schema::internal::{CompiledTupleSet, ConditionRegex};
+use crate::direct_match::schema::{CompiledCondition, SourceBytes};
+use ryo_language::walk::concepts::syntax_stream::schema::{Compatibility, FloatPrecision};
+use ryo_language::{Count, Flag};
+use ryo_plan::pattern_plan::types::{Comparison, MatchValue};
 use std::borrow::Cow;
 use std::cmp::Ordering;
-
-/// Mutable traversal cursors threaded through scalar expression evaluation.
-struct EvalCursors<'a> {
-    /// Compiled inline regexes referenced by `CountMatches`/`DistinctMatches`.
-    expr_regexes: &'a [CompiledRegex],
-    /// Current index into `expr_regexes`.
-    rx_idx: Count,
-    /// Precomputed window aggregate values when evaluating a windowed condition.
-    win_vals: &'a [Result<Scalar<'static>, EvalReject>],
-    /// Current index into `win_vals`.
-    win_idx: Count,
-    /// Current index into `EvalCtx::child_counts`.
-    cc_idx: Count,
-}
-
-/// Convert a `usize` count into a signed 64-bit integer or reject as `Undefined`.
-#[inline]
-fn usize_to_i64(count: usize) -> Result<i64, EvalReject> {
-    let Ok(num) = i64::try_from(count) else {
-        return Err(EvalReject::Undefined);
-    };
-    Ok(num)
-}
-
-/// Slice `src` by `[start..end]`, rejecting out-of-bounds spans as `Undefined`.
-#[inline]
-fn slice_bytes(
-    src: SourceBytes<'_>,
-    start: Offset,
-    end: Offset,
-) -> Result<SourceBytes<'_>, EvalReject> {
-    let Ok(lo) = usize::try_from(start.0) else {
-        return Err(EvalReject::Undefined);
-    };
-    let Ok(hi) = usize::try_from(end.0) else {
-        return Err(EvalReject::Undefined);
-    };
-    src.0
-        .get(lo..hi)
-        .map(SourceBytes)
-        .ok_or(EvalReject::Undefined)
-}
+use std::rc::Rc;
 
 /// Apply an ordering comparison operator to a computed `Ordering`.
 #[inline]
@@ -81,169 +38,16 @@ const fn apply_ord(op: Comparison, ord: Ordering) -> Flag {
     if matched { Flag::Raised } else { Flag::Lowered }
 }
 
-/// Borrow the byte representation of a text-like `SyntaxValue`, if present.
-#[inline]
-fn syntax_value_bytes(val: &SyntaxValue) -> FactBytes<'_> {
-    match val {
-        SyntaxValue::BindingState(state) => FactBytes::Bytes(NameText::from(*state).0.as_bytes()),
-        SyntaxValue::BindingAccess(access) => {
-            FactBytes::Bytes(NameText::from(*access).0.as_bytes())
-        }
-        SyntaxValue::PatternStatus(status) => {
-            FactBytes::Bytes(NameText::from(*status).0.as_bytes())
-        }
-        SyntaxValue::Text(text) => FactBytes::Bytes(text.as_bytes()),
-        SyntaxValue::Absent
-        | SyntaxValue::Number(_)
-        | SyntaxValue::Expression(_)
-        | SyntaxValue::FloatOrder { .. }
-        | SyntaxValue::Items(_) => FactBytes::Absent,
-    }
-}
-
 /// Compare two `ExpressionKey`s, treating structurally compatible keys as equal.
 #[inline]
-fn compare_expr_keys(lhs: &ExpressionKey, rhs: &ExpressionKey) -> Ordering {
+fn compare_expr_keys(
+    lhs: &ryo_language::walk::concepts::syntax_stream::schema::ExpressionKey,
+    rhs: &ryo_language::walk::concepts::syntax_stream::schema::ExpressionKey,
+) -> Ordering {
     if Compatibility::from((lhs, rhs)) == Compatibility::Compatible {
         Ordering::Equal
     } else {
         lhs.cmp(rhs)
-    }
-}
-
-/// Count non-overlapping matches of `regex` in `haystack`.
-#[inline]
-fn regex_count_matches(regex: &CompiledRegex, haystack: SourceBytes<'_>) -> Count {
-    let total = match regex {
-        CompiledRegex::Full(data) => data.regex.find_slices(haystack.0).count(),
-        CompiledRegex::StartsWith(_)
-        | CompiledRegex::EndsWith(_)
-        | CompiledRegex::ExactOneOf(_)
-        | CompiledRegex::SingleByteClass(_)
-        | CompiledRegex::PrefixAsciiClass(_)
-        | CompiledRegex::AnyAsciiOrWords(_)
-        | CompiledRegex::StartsWithOneOf(_) => {
-            usize::from(scalars::regex_is_match(regex, haystack) == Flag::Raised)
-        }
-    };
-    Count(total)
-}
-
-/// Evaluate `cond` against `ctx` using precomputed scalar `win_vals`.
-pub(super) fn eval_cond_with_windows<N>(
-    cond: &CompiledCondition,
-    ctx: &EvalCtx<'_, N>,
-    win_vals: &[Result<Scalar<'static>, EvalReject>],
-) -> Result<(), EvalReject>
-where
-    N: Copy,
-{
-    let mut cursors = EvalCursors {
-        expr_regexes: &cond.expr_regexes,
-        rx_idx: Count(0),
-        win_vals,
-        win_idx: Count(0),
-        cc_idx: Count(0),
-    };
-    let lhs = eval_val(&cond.condition.left, ctx, &mut cursors)?;
-    let rhs = eval_val(&cond.condition.right, ctx, &mut cursors)?;
-    compare_scalars(cond, lhs, rhs)
-}
-
-/// Evaluate `expr` to an owned `Scalar<'static>` for stream and extraction consumers.
-pub(super) fn eval_scalar_owned<N>(
-    expr: &MatchValue,
-    ctx: &EvalCtx<'_, N>,
-    expr_regexes: &[CompiledRegex],
-    rx_idx: &mut Count,
-) -> Result<Scalar<'static>, EvalReject>
-where
-    N: Copy,
-{
-    let mut cursors = EvalCursors {
-        expr_regexes,
-        rx_idx: *rx_idx,
-        win_vals: &[],
-        win_idx: Count(0),
-        cc_idx: Count(0),
-    };
-    let result = eval_val(expr, ctx, &mut cursors);
-    *rx_idx = cursors.rx_idx;
-    match result? {
-        Scalar::Number(num) => Ok(Scalar::Number(num)),
-        Scalar::Bytes(bytes) => Ok(Scalar::Bytes(EvalBytes(Cow::Owned(bytes.0.into_owned())))),
-        Scalar::Expression(_) | Scalar::Float(..) => Err(EvalReject::Undefined),
-    }
-}
-
-/// Evaluate a file-level or slot-bound `MatchValue::Read` expression.
-fn eval_read_val<'a, N>(
-    slot: Count,
-    prop: MatchProperty,
-    ctx: &EvalCtx<'a, N>,
-) -> Result<Scalar<'a>, EvalReject>
-where
-    N: Copy,
-{
-    match prop {
-        MatchProperty::File => Ok(Scalar::Bytes(EvalBytes(Cow::Borrowed(
-            ctx.file.path.0.as_bytes(),
-        )))),
-        MatchProperty::FileExecutable => Ok(Scalar::Number(EvalInt(i64::from(
-            ctx.file.executable == Flag::Raised,
-        )))),
-        MatchProperty::FileModule => Ok(Scalar::Bytes(EvalBytes(Cow::Borrowed(
-            ctx.file.module.0.as_bytes(),
-        )))),
-        MatchProperty::FileReadable => Ok(Scalar::Number(EvalInt(i64::from(
-            ctx.file.readable == Flag::Raised,
-        )))),
-        MatchProperty::FileLines => {
-            let count = super::extent::logical_line_count_from_starts(ctx.source, ctx.line_starts);
-            Ok(Scalar::Number(EvalInt(usize_to_i64(count)?)))
-        }
-        MatchProperty::Text
-        | MatchProperty::Op
-        | MatchProperty::FieldIndex
-        | MatchProperty::Start
-        | MatchProperty::End
-        | MatchProperty::Line
-        | MatchProperty::EndLine
-        | MatchProperty::Column
-        | MatchProperty::Fact(_) => {
-            let bound = ctx
-                .bindings
-                .iter()
-                .find(|entry| entry.slot == slot)
-                .copied()
-                .ok_or(EvalReject::Undefined)?;
-            eval_prop(bound, prop, ctx)
-        }
-    }
-}
-
-/// Resolve a precomputed window or file-stream expression from `ctx` or `cursors.win_vals`.
-fn eval_window_val<'a, N>(
-    expr: &'a MatchValue,
-    ctx: &EvalCtx<'a, N>,
-    cursors: &mut EvalCursors<'a>,
-) -> Result<Scalar<'a>, EvalReject> {
-    cursors.rx_idx.0 += scalars::count_expr_regexes(expr).0;
-    cursors.cc_idx.0 += scalars::count_child_counts(expr).0;
-    if cursors.win_vals.is_empty() {
-        Ok(Scalar::Number(ctx.window?))
-    } else {
-        let idx = cursors.win_idx.0;
-        cursors.win_idx.0 += 1;
-        match cursors.win_vals.get(idx).ok_or(EvalReject::Undefined)? {
-            Ok(Scalar::Number(num)) => Ok(Scalar::Number(*num)),
-            Ok(Scalar::Bytes(bytes)) => {
-                Ok(Scalar::Bytes(EvalBytes(Cow::Borrowed(bytes.0.as_ref()))))
-            }
-            Ok(Scalar::Float(key, prec)) => Ok(Scalar::Float(*key, prec)),
-            Ok(Scalar::Expression(expr_key)) => Ok(Scalar::Expression(expr_key)),
-            Err(err) => Err(*err),
-        }
     }
 }
 
@@ -271,181 +75,6 @@ enum EvalFrame<'a> {
     Tuple(usize),
 }
 
-/// Evaluate a non-compound leaf or precomputed window `MatchValue` directly with zero allocation.
-fn eval_leaf_val<'a, N>(
-    expr: &'a MatchValue,
-    ctx: &EvalCtx<'a, N>,
-    cursors: &mut EvalCursors<'a>,
-) -> Result<Scalar<'a>, EvalReject>
-where
-    N: Copy,
-{
-    match expr {
-        MatchValue::Bytes(text) => Ok(Scalar::Bytes(EvalBytes(Cow::Borrowed(
-            text.as_ref().as_bytes(),
-        )))),
-        MatchValue::ByteSet(_) | MatchValue::TupleSet(_) => {
-            Ok(Scalar::Bytes(EvalBytes(Cow::Borrowed(&[]))))
-        }
-        MatchValue::Number(num) => Ok(Scalar::Number(EvalInt(i64::from(*num)))),
-        MatchValue::Read(slot, prop) => eval_read_val(*slot, *prop, ctx),
-        MatchValue::Between(left_slot, right_slot) => {
-            let left_bound = ctx
-                .bindings
-                .iter()
-                .find(|entry| entry.slot == *left_slot)
-                .ok_or(EvalReject::Undefined)?;
-            let right_bound = ctx
-                .bindings
-                .iter()
-                .find(|entry| entry.slot == *right_slot)
-                .ok_or(EvalReject::Undefined)?;
-            let sliced = slice_bytes(ctx.source, left_bound.end, right_bound.start)?;
-            Ok(Scalar::Bytes(EvalBytes(Cow::Borrowed(sliced.0))))
-        }
-        MatchValue::LeadingGap(slot) => {
-            let bound = ctx
-                .bindings
-                .iter()
-                .find(|entry| entry.slot == *slot)
-                .ok_or(EvalReject::Undefined)?;
-            scalars::leading_gap_scalar(ctx.source, bound.start)
-        }
-        MatchValue::TrailingGap(slot) => {
-            let bound = ctx
-                .bindings
-                .iter()
-                .find(|entry| entry.slot == *slot)
-                .ok_or(EvalReject::Undefined)?;
-            scalars::trailing_gap_scalar(ctx.source, bound.end)
-        }
-        MatchValue::AncestorCount(slot, kinds) => {
-            let query_idx = ctx
-                .anc_count_queries
-                .iter()
-                .position(|query| query.slot == *slot && query.kinds.as_ref() == kinds.as_slice())
-                .ok_or(EvalReject::LibraryFault)?;
-            let count = ctx
-                .anc_counts
-                .iter()
-                .find(|entry| entry.slot == *slot && usize::from(entry.query_idx) == query_idx)
-                .map(|entry| entry.count)
-                .ok_or(EvalReject::LibraryFault)?;
-            Ok(Scalar::Number(EvalInt(i64::from(count))))
-        }
-        MatchValue::ChildCount(..) => {
-            let idx = cursors.cc_idx.0;
-            cursors.cc_idx.0 += 1;
-            let count = ctx
-                .child_counts
-                .get(idx)
-                .copied()
-                .ok_or(EvalReject::Undefined)?;
-            Ok(Scalar::Number(count))
-        }
-        MatchValue::Maximum(_)
-        | MatchValue::DistinctCount(_)
-        | MatchValue::FirstInFile(_)
-        | MatchValue::PrevInFile(_)
-        | MatchValue::PriorCountInFile(_)
-        | MatchValue::CountInFile(_) => eval_window_val(expr, ctx, cursors),
-        MatchValue::Path(_)
-        | MatchValue::Tuple(_)
-        | MatchValue::Lower(_)
-        | MatchValue::NaturalKey(_)
-        | MatchValue::CharLen(_)
-        | MatchValue::CountMatches(..)
-        | MatchValue::DistinctMatches(..)
-        | MatchValue::StripPrefix(..)
-        | MatchValue::StripSuffix(..)
-        | MatchValue::Concat(..)
-        | MatchValue::Add(..)
-        | MatchValue::Subtract(..) => Err(EvalReject::Undefined),
-    }
-}
-
-/// Apply one post-order reduction frame against the iterative value stack `values`.
-fn apply_eval_frame<'a>(
-    frame: &EvalFrame<'a>,
-    expr_regexes: &[CompiledRegex],
-    values: &mut Vec<Scalar<'a>>,
-) -> Result<(), EvalReject> {
-    match *frame {
-        EvalFrame::Eval(_) => return Err(EvalReject::Undefined),
-        EvalFrame::Lower => {
-            let Some(Scalar::Bytes(bytes)) = values.pop() else {
-                return Err(EvalReject::Undefined);
-            };
-            values.push(scalars::lower_scalar(SourceBytes(bytes.0.as_ref())));
-        }
-        EvalFrame::NaturalKey => {
-            let Some(Scalar::Bytes(bytes)) = values.pop() else {
-                return Err(EvalReject::Undefined);
-            };
-            values.push(scalars::natural_key_scalar(SourceBytes(bytes.0.as_ref()))?);
-        }
-        EvalFrame::CharLen => {
-            let Some(Scalar::Bytes(bytes)) = values.pop() else {
-                return Err(EvalReject::Undefined);
-            };
-            values.push(scalars::char_len_scalar(SourceBytes(bytes.0.as_ref()))?);
-        }
-        EvalFrame::CountMatches(idx) => {
-            let Some(Scalar::Bytes(bytes)) = values.pop() else {
-                return Err(EvalReject::Undefined);
-            };
-            let compiled = expr_regexes.get(idx).ok_or(EvalReject::Undefined)?;
-            let count = regex_count_matches(compiled, SourceBytes(bytes.0.as_ref())).0;
-            values.push(Scalar::Number(EvalInt(usize_to_i64(count)?)));
-        }
-        EvalFrame::DistinctMatches(idx) => {
-            let Some(Scalar::Bytes(bytes)) = values.pop() else {
-                return Err(EvalReject::Undefined);
-            };
-            let compiled = expr_regexes.get(idx).ok_or(EvalReject::Undefined)?;
-            let count = scalars::regex_distinct_matches(compiled, SourceBytes(bytes.0.as_ref())).0;
-            values.push(Scalar::Number(EvalInt(usize_to_i64(count)?)));
-        }
-        EvalFrame::StripAffix(fix, side) => {
-            let Some(Scalar::Bytes(bytes)) = values.pop() else {
-                return Err(EvalReject::Undefined);
-            };
-            values.push(scalars::apply_affix_scalar(bytes, SourceBytes(fix), side)?);
-        }
-        EvalFrame::Concat => {
-            let (Some(Scalar::Bytes(right_bytes)), Some(Scalar::Bytes(left_bytes))) =
-                (values.pop(), values.pop())
-            else {
-                return Err(EvalReject::Undefined);
-            };
-            let mut joined = Vec::with_capacity(left_bytes.0.len() + right_bytes.0.len());
-            joined.extend_from_slice(left_bytes.0.as_ref());
-            joined.extend_from_slice(right_bytes.0.as_ref());
-            values.push(Scalar::Bytes(EvalBytes(Cow::Owned(joined))));
-        }
-        EvalFrame::Arith(op) => {
-            let (Some(Scalar::Number(right_num)), Some(Scalar::Number(left_num))) =
-                (values.pop(), values.pop())
-            else {
-                return Err(EvalReject::Undefined);
-            };
-            values.push(scalars::arith_scalar(left_num, right_num, op)?);
-        }
-        EvalFrame::Tuple(count) => {
-            let base = values
-                .len()
-                .checked_sub(count)
-                .ok_or(EvalReject::Undefined)?;
-            let mut buf = TupleBuf(Vec::with_capacity(count * 16));
-            for val in values.drain(base..) {
-                scalars::encode_tuple_element(val, &mut buf)?;
-            }
-            values.push(Scalar::Bytes(EvalBytes(Cow::Owned(buf.0))));
-        }
-    }
-    Ok(())
-}
-
 /// Return `Flag::Raised` when `expr` requires iterative post-order reduction.
 #[inline]
 const fn is_compound_val(expr: &MatchValue) -> Flag {
@@ -469,199 +98,323 @@ const fn is_compound_val(expr: &MatchValue) -> Flag {
     }
 }
 
-/// Evaluate one `MatchValue` expression into a `Scalar` (zero recursion).
-fn eval_val<'a, N>(
-    expr: &'a MatchValue,
-    ctx: &EvalCtx<'a, N>,
-    cursors: &mut EvalCursors<'a>,
-) -> Result<Scalar<'a>, EvalReject>
+/// Post-order scalar value stack for reducing compound `MatchValue` frames.
+struct EvalValueStack<'a> {
+    /// Compiled inline regexes referenced by `CountMatches`/`DistinctMatches`.
+    expr_regexes: &'a [CompiledRegex],
+    /// Evaluated operand stack.
+    values: Vec<Scalar<'a>>,
+}
+
+impl<'a> EvalValueStack<'a> {
+    /// Apply one post-order reduction frame against `self.values`.
+    fn apply_frame(&mut self, frame: &EvalFrame<'a>) -> Result<(), EvalReject> {
+        match *frame {
+            EvalFrame::Eval(_) => return Err(EvalReject::Undefined),
+            EvalFrame::Lower => {
+                let Some(Scalar::Bytes(bytes)) = self.values.pop() else {
+                    return Err(EvalReject::Undefined);
+                };
+                self.values
+                    .push(scalars::lower_scalar(SourceBytes(bytes.0.as_ref())));
+            }
+            EvalFrame::NaturalKey => {
+                let Some(Scalar::Bytes(bytes)) = self.values.pop() else {
+                    return Err(EvalReject::Undefined);
+                };
+                self.values
+                    .push(scalars::natural_key_scalar(SourceBytes(bytes.0.as_ref()))?);
+            }
+            EvalFrame::CharLen => {
+                let Some(Scalar::Bytes(bytes)) = self.values.pop() else {
+                    return Err(EvalReject::Undefined);
+                };
+                self.values
+                    .push(scalars::char_len_scalar(SourceBytes(bytes.0.as_ref()))?);
+            }
+            EvalFrame::CountMatches(idx) => {
+                let Some(Scalar::Bytes(bytes)) = self.values.pop() else {
+                    return Err(EvalReject::Undefined);
+                };
+                let compiled = self.expr_regexes.get(idx).ok_or(EvalReject::Undefined)?;
+                let count =
+                    prop_eval::regex_count_matches(compiled, SourceBytes(bytes.0.as_ref())).0;
+                self.values
+                    .push(Scalar::Number(EvalInt(prop_eval::usize_to_i64(count)?)));
+            }
+            EvalFrame::DistinctMatches(idx) => {
+                let Some(Scalar::Bytes(bytes)) = self.values.pop() else {
+                    return Err(EvalReject::Undefined);
+                };
+                let compiled = self.expr_regexes.get(idx).ok_or(EvalReject::Undefined)?;
+                let count =
+                    scalars::regex_distinct_matches(compiled, SourceBytes(bytes.0.as_ref())).0;
+                self.values
+                    .push(Scalar::Number(EvalInt(prop_eval::usize_to_i64(count)?)));
+            }
+            EvalFrame::StripAffix(fix, side) => {
+                let Some(Scalar::Bytes(bytes)) = self.values.pop() else {
+                    return Err(EvalReject::Undefined);
+                };
+                self.values
+                    .push(scalars::apply_affix_scalar(bytes, SourceBytes(fix), side)?);
+            }
+            EvalFrame::Concat => {
+                let (Some(Scalar::Bytes(right_bytes)), Some(Scalar::Bytes(left_bytes))) =
+                    (self.values.pop(), self.values.pop())
+                else {
+                    return Err(EvalReject::Undefined);
+                };
+                self.values
+                    .push(scalars::concat_bytes_scalar(&left_bytes, &right_bytes));
+            }
+            EvalFrame::Arith(op) => {
+                let (Some(Scalar::Number(right_num)), Some(Scalar::Number(left_num))) =
+                    (self.values.pop(), self.values.pop())
+                else {
+                    return Err(EvalReject::Undefined);
+                };
+                self.values
+                    .push(scalars::arith_scalar(left_num, right_num, op)?);
+            }
+            EvalFrame::Tuple(count) => {
+                let encoded = scalars::encode_tuple_scalar(&mut self.values, count)?;
+                self.values.push(encoded);
+            }
+        }
+        Ok(())
+    }
+}
+
+/// Stateful scalar expression evaluator owning cursor offsets over regexes, windows, and child counts.
+struct ScalarEvaluator<'a, N> {
+    /// Borrowed candidate row and file evaluation context.
+    ctx: &'a EvalCtx<'a, N>,
+    /// Compiled inline regexes referenced by `CountMatches`/`DistinctMatches`.
+    expr_regexes: &'a [CompiledRegex],
+    /// Current index into `expr_regexes`.
+    rx_idx: Count,
+    /// Precomputed window aggregate values when evaluating a windowed condition.
+    win_vals: &'a [Result<WinScalar, EvalReject>],
+    /// Current index into `win_vals`.
+    win_idx: Count,
+    /// Current index into `EvalCtx::child_counts`.
+    cc_idx: Count,
+}
+
+impl<'a, N> ScalarEvaluator<'a, N>
 where
     N: Copy,
 {
-    if is_compound_val(expr) == Flag::Lowered {
-        return eval_leaf_val(expr, ctx, cursors);
-    }
-    let mut frames = vec![EvalFrame::Eval(expr)];
-    let mut values: Vec<Scalar<'a>> = Vec::with_capacity(4);
-    while let Some(frame) = frames.pop() {
-        let EvalFrame::Eval(cur) = frame else {
-            apply_eval_frame(&frame, cursors.expr_regexes, &mut values)?;
-            continue;
-        };
-        match cur {
-            MatchValue::Lower(inner) => {
-                frames.push(EvalFrame::Lower);
-                frames.push(EvalFrame::Eval(inner));
+    /// Evaluate a non-compound leaf or precomputed window `MatchValue` directly with zero allocation.
+    fn eval_leaf(&mut self, expr: &'a MatchValue) -> Result<Scalar<'a>, EvalReject> {
+        match expr {
+            MatchValue::Bytes(text) => Ok(Scalar::Bytes(EvalBytes(Cow::Borrowed(
+                text.as_ref().as_bytes(),
+            )))),
+            MatchValue::ByteSet(_) | MatchValue::TupleSet(_) => {
+                Ok(Scalar::Bytes(EvalBytes(Cow::Borrowed(&[]))))
             }
-            MatchValue::NaturalKey(inner) => {
-                frames.push(EvalFrame::NaturalKey);
-                frames.push(EvalFrame::Eval(inner));
+            MatchValue::Number(num) => Ok(Scalar::Number(EvalInt(i64::from(*num)))),
+            MatchValue::Read(slot, prop) => prop_eval::eval_read_val(*slot, *prop, self.ctx),
+            MatchValue::Between(left_slot, right_slot) => {
+                prop_eval::eval_between(*left_slot, *right_slot, self.ctx)
             }
-            MatchValue::CharLen(inner) => {
-                frames.push(EvalFrame::CharLen);
-                frames.push(EvalFrame::Eval(inner));
+            MatchValue::LeadingGap(slot) => prop_eval::eval_leading_gap(*slot, self.ctx),
+            MatchValue::TrailingGap(slot) => prop_eval::eval_trailing_gap(*slot, self.ctx),
+            MatchValue::AncestorCount(slot, kinds) => {
+                prop_eval::eval_ancestor_count(*slot, kinds.as_slice(), self.ctx)
             }
-            MatchValue::CountMatches(inner, _) => {
-                let idx = cursors.rx_idx.0;
-                cursors.rx_idx.0 += 1;
-                frames.push(EvalFrame::CountMatches(idx));
-                frames.push(EvalFrame::Eval(inner));
+            MatchValue::ChildCount(..) => {
+                let idx = self.cc_idx.0;
+                self.cc_idx.0 += 1;
+                let count = self
+                    .ctx
+                    .child_counts
+                    .get(idx)
+                    .copied()
+                    .ok_or(EvalReject::Undefined)?;
+                Ok(Scalar::Number(count))
             }
-            MatchValue::DistinctMatches(inner, _) => {
-                let idx = cursors.rx_idx.0;
-                cursors.rx_idx.0 += 1;
-                frames.push(EvalFrame::DistinctMatches(idx));
-                frames.push(EvalFrame::Eval(inner));
-            }
-            MatchValue::StripPrefix(inner, fix) => {
-                frames.push(EvalFrame::StripAffix(
-                    fix.as_ref().as_bytes(),
-                    AffixSide::Prefix,
-                ));
-                frames.push(EvalFrame::Eval(inner));
-            }
-            MatchValue::StripSuffix(inner, fix) => {
-                frames.push(EvalFrame::StripAffix(
-                    fix.as_ref().as_bytes(),
-                    AffixSide::Suffix,
-                ));
-                frames.push(EvalFrame::Eval(inner));
-            }
-            MatchValue::Concat(lhs, rhs) => {
-                frames.push(EvalFrame::Concat);
-                frames.push(EvalFrame::Eval(rhs));
-                frames.push(EvalFrame::Eval(lhs));
-            }
-            MatchValue::Add(lhs, rhs) => {
-                frames.push(EvalFrame::Arith(ArithOp::Add));
-                frames.push(EvalFrame::Eval(rhs));
-                frames.push(EvalFrame::Eval(lhs));
-            }
-            MatchValue::Subtract(lhs, rhs) => {
-                frames.push(EvalFrame::Arith(ArithOp::Sub));
-                frames.push(EvalFrame::Eval(rhs));
-                frames.push(EvalFrame::Eval(lhs));
-            }
-            MatchValue::Tuple(items) => {
-                frames.push(EvalFrame::Tuple(items.len()));
-                frames.extend(items.iter().rev().map(EvalFrame::Eval));
-            }
-            MatchValue::Path(_)
-            | MatchValue::Bytes(_)
-            | MatchValue::ByteSet(_)
-            | MatchValue::TupleSet(_)
-            | MatchValue::Number(_)
-            | MatchValue::Read(..)
-            | MatchValue::Between(..)
-            | MatchValue::LeadingGap(_)
-            | MatchValue::TrailingGap(_)
-            | MatchValue::AncestorCount(..)
-            | MatchValue::ChildCount(..)
-            | MatchValue::Maximum(_)
+            MatchValue::Maximum(_)
             | MatchValue::DistinctCount(_)
             | MatchValue::FirstInFile(_)
             | MatchValue::PrevInFile(_)
             | MatchValue::PriorCountInFile(_)
-            | MatchValue::CountInFile(_) => values.push(eval_leaf_val(cur, ctx, cursors)?),
+            | MatchValue::CountInFile(_) => {
+                self.rx_idx.0 += scalars::count_expr_regexes(expr).0;
+                self.cc_idx.0 += scalars::count_child_counts(expr).0;
+                if self.win_vals.is_empty() {
+                    Ok(Scalar::Number(self.ctx.window?))
+                } else {
+                    let idx = self.win_idx.0;
+                    self.win_idx.0 += 1;
+                    match self.win_vals.get(idx).ok_or(EvalReject::Undefined)? {
+                        Ok(WinScalar::Number(num)) => Ok(Scalar::Number(*num)),
+                        Ok(WinScalar::Bytes(bytes)) => {
+                            Ok(Scalar::Bytes(EvalBytes(Cow::Borrowed(bytes.as_ref()))))
+                        }
+                        Err(err) => Err(*err),
+                    }
+                }
+            }
+            MatchValue::Path(_)
+            | MatchValue::Tuple(_)
+            | MatchValue::Lower(_)
+            | MatchValue::NaturalKey(_)
+            | MatchValue::CharLen(_)
+            | MatchValue::CountMatches(..)
+            | MatchValue::DistinctMatches(..)
+            | MatchValue::StripPrefix(..)
+            | MatchValue::StripSuffix(..)
+            | MatchValue::Concat(..)
+            | MatchValue::Add(..)
+            | MatchValue::Subtract(..) => Err(EvalReject::Undefined),
         }
     }
-    values.pop().ok_or(EvalReject::Undefined)
+
+    /// Evaluate one `MatchValue` expression into a `Scalar` (zero recursion).
+    fn eval_val(&mut self, expr: &'a MatchValue) -> Result<Scalar<'a>, EvalReject> {
+        if is_compound_val(expr) == Flag::Lowered {
+            return self.eval_leaf(expr);
+        }
+        let mut frames = vec![EvalFrame::Eval(expr)];
+        let mut stack = EvalValueStack {
+            expr_regexes: self.expr_regexes,
+            values: Vec::with_capacity(4),
+        };
+        while let Some(frame) = frames.pop() {
+            let EvalFrame::Eval(cur) = frame else {
+                stack.apply_frame(&frame)?;
+                continue;
+            };
+            match cur {
+                MatchValue::Lower(inner) => {
+                    frames.push(EvalFrame::Lower);
+                    frames.push(EvalFrame::Eval(inner));
+                }
+                MatchValue::NaturalKey(inner) => {
+                    frames.push(EvalFrame::NaturalKey);
+                    frames.push(EvalFrame::Eval(inner));
+                }
+                MatchValue::CharLen(inner) => {
+                    frames.push(EvalFrame::CharLen);
+                    frames.push(EvalFrame::Eval(inner));
+                }
+                MatchValue::CountMatches(inner, _) => {
+                    let idx = self.rx_idx.0;
+                    self.rx_idx.0 += 1;
+                    frames.push(EvalFrame::CountMatches(idx));
+                    frames.push(EvalFrame::Eval(inner));
+                }
+                MatchValue::DistinctMatches(inner, _) => {
+                    let idx = self.rx_idx.0;
+                    self.rx_idx.0 += 1;
+                    frames.push(EvalFrame::DistinctMatches(idx));
+                    frames.push(EvalFrame::Eval(inner));
+                }
+                MatchValue::StripPrefix(inner, fix) => {
+                    frames.push(EvalFrame::StripAffix(
+                        fix.as_ref().as_bytes(),
+                        AffixSide::Prefix,
+                    ));
+                    frames.push(EvalFrame::Eval(inner));
+                }
+                MatchValue::StripSuffix(inner, fix) => {
+                    frames.push(EvalFrame::StripAffix(
+                        fix.as_ref().as_bytes(),
+                        AffixSide::Suffix,
+                    ));
+                    frames.push(EvalFrame::Eval(inner));
+                }
+                MatchValue::Concat(lhs, rhs) => {
+                    frames.push(EvalFrame::Concat);
+                    frames.push(EvalFrame::Eval(rhs));
+                    frames.push(EvalFrame::Eval(lhs));
+                }
+                MatchValue::Add(lhs, rhs) => {
+                    frames.push(EvalFrame::Arith(ArithOp::Add));
+                    frames.push(EvalFrame::Eval(rhs));
+                    frames.push(EvalFrame::Eval(lhs));
+                }
+                MatchValue::Subtract(lhs, rhs) => {
+                    frames.push(EvalFrame::Arith(ArithOp::Sub));
+                    frames.push(EvalFrame::Eval(rhs));
+                    frames.push(EvalFrame::Eval(lhs));
+                }
+                MatchValue::Tuple(items) => {
+                    frames.push(EvalFrame::Tuple(items.len()));
+                    frames.extend(items.iter().rev().map(EvalFrame::Eval));
+                }
+                MatchValue::Path(_)
+                | MatchValue::Bytes(_)
+                | MatchValue::ByteSet(_)
+                | MatchValue::TupleSet(_)
+                | MatchValue::Number(_)
+                | MatchValue::Read(..)
+                | MatchValue::Between(..)
+                | MatchValue::LeadingGap(_)
+                | MatchValue::TrailingGap(_)
+                | MatchValue::AncestorCount(..)
+                | MatchValue::ChildCount(..)
+                | MatchValue::Maximum(_)
+                | MatchValue::DistinctCount(_)
+                | MatchValue::FirstInFile(_)
+                | MatchValue::PrevInFile(_)
+                | MatchValue::PriorCountInFile(_)
+                | MatchValue::CountInFile(_) => stack.values.push(self.eval_leaf(cur)?),
+            }
+        }
+        stack.values.pop().ok_or(EvalReject::Undefined)
+    }
 }
 
-/// Evaluate one slot-bound `MatchProperty` read against `bound` and `ctx`.
-fn eval_prop<'a, N>(
-    bound: BoundSlot<N>,
-    prop: MatchProperty,
-    ctx: &EvalCtx<'a, N>,
-) -> Result<Scalar<'a>, EvalReject>
+/// Evaluate `cond` against `ctx` using precomputed scalar `win_vals`.
+pub(super) fn eval_cond_with_windows<N>(
+    cond: &CompiledCondition,
+    ctx: &EvalCtx<'_, N>,
+    win_vals: &[Result<WinScalar, EvalReject>],
+) -> Result<(), EvalReject>
 where
     N: Copy,
 {
-    match prop {
-        MatchProperty::File => Ok(Scalar::Bytes(EvalBytes(Cow::Borrowed(
-            ctx.file.path.0.as_bytes(),
-        )))),
-        MatchProperty::FileExecutable => Ok(Scalar::Number(EvalInt(i64::from(
-            ctx.file.executable == Flag::Raised,
-        )))),
-        MatchProperty::FileModule => Ok(Scalar::Bytes(EvalBytes(Cow::Borrowed(
-            ctx.file.module.0.as_bytes(),
-        )))),
-        MatchProperty::FileReadable => Ok(Scalar::Number(EvalInt(i64::from(
-            ctx.file.readable == Flag::Raised,
-        )))),
-        MatchProperty::FileLines => {
-            let count = super::extent::logical_line_count_from_starts(ctx.source, ctx.line_starts);
-            Ok(Scalar::Number(EvalInt(usize_to_i64(count)?)))
-        }
-        MatchProperty::Text => {
-            let sliced = slice_bytes(ctx.source, bound.start, bound.end)?;
-            Ok(Scalar::Bytes(EvalBytes(Cow::Borrowed(sliced.0))))
-        }
-        MatchProperty::Op => {
-            let span = ctx
-                .ops
-                .iter()
-                .find(|entry| entry.slot == bound.slot)
-                .ok_or(EvalReject::Undefined)?
-                .span;
-            let sliced = slice_bytes(ctx.source, span.start, span.end)?;
-            Ok(Scalar::Bytes(EvalBytes(Cow::Borrowed(sliced.0))))
-        }
-        MatchProperty::FieldIndex => {
-            Ok(Scalar::Number(EvalInt(usize_to_i64(bound.field_index.0)?)))
-        }
-        MatchProperty::Start => Ok(Scalar::Number(EvalInt(i64::from(bound.start.0)))),
-        MatchProperty::End => Ok(Scalar::Number(EvalInt(i64::from(bound.end.0)))),
-        MatchProperty::Line | MatchProperty::EndLine | MatchProperty::Column => {
-            let pos = if prop == MatchProperty::EndLine {
-                bound.end.0.saturating_sub(1).max(bound.start.0)
-            } else {
-                bound.start.0
-            };
-            let Ok(off) = usize::try_from(pos) else {
-                return Err(EvalReject::Undefined);
-            };
-            if off > ctx.source.0.len() {
-                return Err(EvalReject::Undefined);
-            }
-            let line = ctx.line_starts.partition_point(|st| st.0 <= off);
-            let value = if prop == MatchProperty::Column {
-                off - ctx
-                    .line_starts
-                    .get(line.checked_sub(1).ok_or(EvalReject::Undefined)?)
-                    .ok_or(EvalReject::Undefined)?
-                    .0
-                    + 1
-            } else {
-                line
-            };
-            Ok(Scalar::Number(EvalInt(usize_to_i64(value)?)))
-        }
-        MatchProperty::Fact(fact_prop) => {
-            let val = &ctx
-                .facts
-                .iter()
-                .find(|fact| fact.slot == bound.slot && fact.prop == fact_prop)
-                .ok_or(EvalReject::Undefined)?
-                .val;
-            match val {
-                SyntaxValue::Number(num) => Ok(Scalar::Number(EvalInt(i64::from(*num)))),
-                SyntaxValue::FloatOrder { key, precision } => {
-                    Ok(Scalar::Float(EvalFloatKey(key.as_str()), precision))
-                }
-                SyntaxValue::Expression(expr_key) => Ok(Scalar::Expression(expr_key)),
-                SyntaxValue::Absent
-                | SyntaxValue::Text(_)
-                | SyntaxValue::PatternStatus(_)
-                | SyntaxValue::BindingState(_)
-                | SyntaxValue::BindingAccess(_)
-                | SyntaxValue::Items(_) => match syntax_value_bytes(val) {
-                    FactBytes::Bytes(bytes) => Ok(Scalar::Bytes(EvalBytes(Cow::Borrowed(bytes)))),
-                    FactBytes::Absent => Err(EvalReject::Undefined),
-                },
-            }
-        }
+    let mut evaluator = ScalarEvaluator {
+        ctx,
+        expr_regexes: &cond.expr_regexes,
+        rx_idx: Count(0),
+        win_vals,
+        win_idx: Count(0),
+        cc_idx: Count(0),
+    };
+    let lhs = evaluator.eval_val(&cond.condition.left)?;
+    let rhs = evaluator.eval_val(&cond.condition.right)?;
+    compare_scalars(cond, lhs, rhs)
+}
+
+/// Evaluate `expr` to a shared owned `WinScalar` for stream and extraction consumers.
+pub(super) fn eval_scalar_owned<N>(
+    expr: &MatchValue,
+    ctx: &EvalCtx<'_, N>,
+    expr_regexes: &[CompiledRegex],
+    rx_idx: &mut Count,
+) -> Result<WinScalar, EvalReject>
+where
+    N: Copy,
+{
+    let mut evaluator = ScalarEvaluator {
+        ctx,
+        expr_regexes,
+        rx_idx: *rx_idx,
+        win_vals: &[],
+        win_idx: Count(0),
+        cc_idx: Count(0),
+    };
+    let result = evaluator.eval_val(expr);
+    *rx_idx = evaluator.rx_idx;
+    match result? {
+        Scalar::Number(num) => Ok(WinScalar::Number(num)),
+        Scalar::Bytes(bytes) => Ok(WinScalar::Bytes(Rc::from(bytes.0.as_ref()))),
+        Scalar::Expression(_) | Scalar::Float(..) => Err(EvalReject::Undefined),
     }
 }
 

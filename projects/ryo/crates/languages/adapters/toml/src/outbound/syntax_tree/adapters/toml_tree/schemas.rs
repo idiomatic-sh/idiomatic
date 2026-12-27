@@ -145,7 +145,11 @@ pub(super) fn decoded_str(arena: &TomlTreeArena, slice: TextSlice) -> &str {
     let start = usize::try_from(slice.start).unwrap_or(0_usize);
     let len = usize::try_from(slice.len).unwrap_or(0_usize);
     let end = start.saturating_add(len);
-    arena.decoded_text.get(start..end).unwrap_or_default()
+    let mut text = "";
+    if let Some(sub) = arena.decoded_text.get(start..end) {
+        text = sub;
+    }
+    text
 }
 
 /// Retrieve raw UTF-8 text from `source` for an arena `span` shifted by `bom`.
@@ -158,15 +162,22 @@ pub(super) fn raw_source_slice(source: SourceText<'_>, span: ByteSpan, bom: Offs
     let end = usize::try_from(u32::from(span.end))
         .unwrap_or(0_usize)
         .saturating_sub(shift);
-    source.0.get(start..end).unwrap_or_default()
+    let mut text = "";
+    if let Some(sub) = source.0.get(start..end) {
+        text = sub;
+    }
+    text
 }
 
 /// Format one decoded key segment canonically: bare when safe, quoted when it contains `.` or special chars.
 pub(super) fn push_canonical_segment(segment: &str, out: &mut String) {
-    let is_safe_bare = !segment.is_empty()
-        && segment
-            .bytes()
-            .all(|byte| byte.is_ascii_alphanumeric() || byte == b'_' || byte == b'-');
+    let mut is_safe_bare = !segment.is_empty();
+    for &byte in segment.as_bytes() {
+        if !(byte.is_ascii_alphanumeric() || byte == b'_' || byte == b'-') {
+            is_safe_bare = false;
+            break;
+        }
+    }
     if is_safe_bare {
         out.push_str(segment);
         return;

@@ -9,7 +9,6 @@ use crate::connection as language_connection;
 use crate::connection::concepts::languages::interface::LanguagesServicePort as _;
 use crate::connection::concepts::languages::types::Languages;
 use crate::connection::concepts::manifest::types::{PerFileSupport, ProjectRequest, Resolved};
-use crate::connection::concepts::project_rows::types::ProjectFileRows;
 use crate::connection::concepts::source_words::types::SourceWords;
 use crate::connection::concepts::typed_reader::interface::{
     NumberedConsumerServicePort as NumberedConsumer, VisitServicePort,
@@ -165,8 +164,7 @@ impl ProjectEngine for StubProject {
         _file: FileId,
         _bytes: &Bytes,
         _observed: &ObservedEntries,
-        _symbols: &mut Symbols,
-        _rows: &mut ProjectFileRows,
+        _out: crate::connection::concepts::project_rows::types::ProjectOutput<'_>,
     ) -> Result<Resolved, ProjectError> {
         Err(ProjectError::Unsupported)
     }
@@ -179,8 +177,7 @@ impl ProjectEngine for StubProject {
     fn project(
         &self,
         _request: &ProjectRequest<'_>,
-        _symbols: &mut Symbols,
-        _out: &mut ProjectFileRows,
+        _out: crate::connection::concepts::project_rows::types::ProjectOutput<'_>,
     ) -> Result<Resolved, ProjectError> {
         Ok(Resolved::empty())
     }
@@ -273,12 +270,15 @@ fn shared_skip_directory() {
         Off,
     );
     let skipped = languages.skipped();
-    let owners = skipped.0.get(&SkippedDirectory::literal(b"vendor"));
+    let owners = skipped
+        .ranges
+        .get(&SkippedDirectory::literal(b"vendor"))
+        .map(|&(start, len)| &skipped.owners[start..start + len]);
     let expected_first = LanguageName::from("alpha".to_owned());
     let expected_second = LanguageName::from("beta".to_owned());
     assert_eq!(
         owners,
-        Some(&vec![&expected_first, &expected_second]),
+        Some([&expected_first, &expected_second].as_slice()),
         "shared skip directory preserves both owners in link order"
     );
 }

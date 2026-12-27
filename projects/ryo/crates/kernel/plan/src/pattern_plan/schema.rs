@@ -15,31 +15,6 @@ use ryo_ryoql::pattern::types::WrittenSuppression;
 use ryo_ryoql::query_tokens::types::WordText;
 use ryo_table::table::types::Count;
 
-/// All binding-seal capture slots bound anywhere inside a `StructuralMatch`.
-pub(super) struct BoundSlots(pub(super) Vec<Count>);
-
-impl From<&StructuralMatch> for BoundSlots {
-    fn from(shape: &StructuralMatch) -> Self {
-        let mut out = Vec::new();
-        let mut stack = vec![shape];
-        while let Some(current) = stack.pop() {
-            match current.capture {
-                CaptureMode::Project => out.push(Count(0)),
-                CaptureMode::Operand(index) => out.push(index),
-                CaptureMode::Local | CaptureMode::KeyOnly(_) => {}
-            }
-            stack.extend(
-                current
-                    .edges
-                    .iter()
-                    .filter(|edge| !matches!(edge.seal, Seal::Absent | Seal::Count(Count(0))))
-                    .map(|edge| &edge.target),
-            );
-        }
-        Self(out)
-    }
-}
-
 /// Whether a scalar expression reads `MatchProperty::FieldIndex` from a slot bound inside `target`.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum TargetFieldIndexUse {
@@ -49,17 +24,40 @@ enum TargetFieldIndexUse {
     Unused,
 }
 
-/// Inspect `val` iteratively for `MatchProperty::FieldIndex` reads on slots bound in `target`.
+/// Collect all capture slots bound inside `shape` or its non-`Absent` descendants in one pass.
+fn collect_bound_slots(shape: &StructuralMatch) -> FxHashSet<Count> {
+    let mut bound = FxHashSet::default();
+    let mut stack = vec![shape];
+    while let Some(current) = stack.pop() {
+        match current.capture {
+            CaptureMode::Project => {
+                bound.extend([Count(0)]);
+            }
+            CaptureMode::Operand(slot) | CaptureMode::KeyOnly(slot) => {
+                bound.extend([slot]);
+            }
+            CaptureMode::Local => {}
+        }
+        stack.extend(
+            current
+                .edges
+                .iter()
+                .filter(|edge| !matches!(edge.seal, Seal::Absent | Seal::Count(Count(0))))
+                .map(|edge| &edge.target),
+        );
+    }
+    bound
+}
+
+/// Inspect `val` iteratively for `MatchProperty::FieldIndex` reads on slots in `target_slots`.
 fn value_reads_target_field_index(
-    target: &StructuralMatch,
+    target_slots: &FxHashSet<Count>,
     val: &MatchValue,
 ) -> TargetFieldIndexUse {
     let mut stack = vec![val];
     while let Some(cur) = stack.pop() {
         match cur {
-            MatchValue::Read(slot, MatchProperty::FieldIndex)
-                if SlotPresence::from((target, *slot)) == SlotPresence::Bound =>
-            {
+            MatchValue::Read(slot, MatchProperty::FieldIndex) if target_slots.contains(slot) => {
                 return TargetFieldIndexUse::Reads;
             }
             MatchValue::Add(lhs, rhs)
@@ -115,19 +113,32 @@ impl From<(&StructuralEdge, &[MatchCondition], &FxHashSet<Count>)> for InferredE
             &FxHashSet<Count>,
         ),
     ) -> Self {
+        if edge.seal != Seal::Exists {
+            return Self(EdgeKey::Unkeyed);
+        }
         let is_descendant = edge.navigation == Navigation::Descendant;
+        let is_direct_child_or_field =
+            matches!(edge.navigation, Navigation::Field(_) | Navigation::Child)
+                && matches!(edge.through, EdgePath::Direct)
+                && edge.target.element == MatchElement::Node;
         let eligible_nav = matches!(edge.navigation, Navigation::After | Navigation::Before)
             || (is_descendant && edge.target.element == MatchElement::Node)
-            || (matches!(edge.navigation, Navigation::Field(_) | Navigation::Child)
-                && matches!(edge.through, EdgePath::Direct)
-                && edge.target.element == MatchElement::Node
-                && !conditions.iter().any(|cond| {
-                    value_reads_target_field_index(&edge.target, &cond.left)
+            || is_direct_child_or_field;
+        if !eligible_nav {
+            return Self(EdgeKey::Unkeyed);
+        }
+        let target_slot_set = collect_bound_slots(&edge.target);
+        if target_slot_set.is_empty() {
+            return Self(EdgeKey::Unkeyed);
+        }
+        if is_direct_child_or_field
+            && conditions.iter().any(|cond| {
+                value_reads_target_field_index(&target_slot_set, &cond.left)
+                    == TargetFieldIndexUse::Reads
+                    || value_reads_target_field_index(&target_slot_set, &cond.right)
                         == TargetFieldIndexUse::Reads
-                        || value_reads_target_field_index(&edge.target, &cond.right)
-                            == TargetFieldIndexUse::Reads
-                }));
-        if !eligible_nav || edge.seal != Seal::Exists {
+            })
+        {
             return Self(EdgeKey::Unkeyed);
         }
         let mut fallback_nested = EdgeKey::Unkeyed;
@@ -147,10 +158,16 @@ impl From<(&StructuralEdge, &[MatchCondition], &FxHashSet<Count>)> for InferredE
             {
                 continue;
             }
-            let left_in = SlotPresence::from((&edge.target, *left_slot)) == SlotPresence::Bound;
-            let right_in = SlotPresence::from((&edge.target, *right_slot)) == SlotPresence::Bound;
+            let left_in = match target_slot_set.get(left_slot) {
+                Some(_) => SlotPresence::Bound,
+                None => SlotPresence::Absent,
+            };
+            let right_in = match target_slot_set.get(right_slot) {
+                Some(_) => SlotPresence::Bound,
+                None => SlotPresence::Absent,
+            };
             if left_in != right_in {
-                let (sibling, owner) = if left_in {
+                let (sibling, owner) = if left_in == SlotPresence::Bound {
                     (*left_slot, *right_slot)
                 } else {
                     (*right_slot, *left_slot)

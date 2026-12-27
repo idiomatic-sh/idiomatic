@@ -1,6 +1,5 @@
 //! Repository-level `ProviderServicePort` contract implemented by language crates.
 
-use crate::author::concepts::symbol_table::types::Symbols;
 use crate::author::types::{
     Bytes, EntryObservation, ManifestName, ObservedEntries, PrimaryFileRole, ProjectEntries,
     SourcePath,
@@ -9,7 +8,7 @@ use crate::connection::concepts::manifest::interface::{ManifestReader, ManifestS
 use crate::connection::concepts::manifest::types::{
     PerFileSupport, ProjectRequest, Resolved, Support,
 };
-use crate::connection::concepts::project_rows::types::ProjectFileRows;
+use crate::connection::concepts::project_rows::types::ProjectOutput;
 use crate::connection::errors::ProjectError;
 use crate::project::concepts::project_entry::interface::ProjectEntrySource;
 use ryo_relations::{catalog::types::Relation, cells::types::FileId};
@@ -57,8 +56,7 @@ pub trait PerFileServicePort: Send + Sync {
         file: FileId,
         bytes: &Bytes,
         observed: &ObservedEntries,
-        symbols: &mut Symbols,
-        rows: &mut ProjectFileRows,
+        out: ProjectOutput<'_>,
     ) -> Result<Resolved, ProjectError>;
 }
 

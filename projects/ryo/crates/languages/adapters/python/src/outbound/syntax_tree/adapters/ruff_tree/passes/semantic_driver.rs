@@ -283,25 +283,16 @@ impl<'ast, 's> SemanticDriver<'ast, 's> {
         if self.invalidated_qual.is_empty() && self.invalidated_scope_qual.is_empty() {
             return Ok(Flag::Raised);
         }
-        if self
-            .invalidated_qual
-            .get(bid.index())
-            .copied()
-            .unwrap_or(Flag::Lowered)
-            == Flag::Raised
-        {
+        if matches!(self.invalidated_qual.get(bid.index()), Some(&Flag::Raised)) {
             return Ok(Flag::Lowered);
         }
         let target_opt = match self.arena.binding(bid)?.kind {
             ArenaBindingKind::Global(OptBinding::Some(target))
             | ArenaBindingKind::Nonlocal(target) => {
-                if self
-                    .invalidated_qual
-                    .get(target.index())
-                    .copied()
-                    .unwrap_or(Flag::Lowered)
-                    == Flag::Raised
-                {
+                if matches!(
+                    self.invalidated_qual.get(target.index()),
+                    Some(&Flag::Raised)
+                ) {
                     return Ok(Flag::Lowered);
                 }
                 OptBinding::Some(target)

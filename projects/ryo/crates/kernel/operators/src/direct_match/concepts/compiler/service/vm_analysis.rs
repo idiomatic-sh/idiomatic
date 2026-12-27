@@ -8,11 +8,11 @@ use crate::direct_match::concepts::vm_ir::schema::{
 };
 use crate::direct_match::errors::DirectCompileError;
 use crate::direct_match::schema::internal::{CompiledEdge, CompiledShape};
+use rustc_hash::FxHashSet;
 use ryo_language::{Count, Flag, SyntaxProperty};
 use ryo_plan::pattern_plan::types::{
     CaptureMode, Comparison, EdgeKey, MatchElement, MatchProperty, Navigation, Seal,
 };
-use std::collections::BTreeSet;
 
 /// Resolves the VM axis execution mode from a seal and capture-export capability.
 pub(super) fn resolve_axis_exec(
@@ -63,171 +63,281 @@ pub(super) fn token_scope_need(shape: &CompiledShape) -> TokenScopeNeed {
     }
 }
 
-/// Collect all capture slots bound anywhere inside `root` (including local bindings in `Absent` probes)
-/// so outer-slot dependency checks distinguish inner vs outer slots cleanly.
-fn collect_inner_bound_slots(root: &CompiledShape, out: &mut BTreeSet<Count>) {
-    let mut stack = vec![root];
-    while let Some(shape) = stack.pop() {
-        match shape.capture {
-            CaptureMode::Project => {
-                out.extend([Count(0)]);
-            }
-            CaptureMode::Operand(slot) | CaptureMode::KeyOnly(slot) => {
-                out.extend([slot]);
-            }
-            CaptureMode::Local => {}
-        }
-        stack.extend(shape.edges.iter().map(|edge| &edge.target));
+/// Flattened node record for single-pass O(V + E) cacheability analysis.
+struct CacheNode<'a> {
+    /// Borrowed shape at this tree node.
+    shape: &'a CompiledShape,
+    /// Capture slot bound directly on this node, if any.
+    bound_slot: Option<Count>,
+    /// Raised when this node lies beneath a bounded quantifier (`First`/`Last`/`Count`/`MoreThan`).
+    under_bounded: Flag,
+    /// Start index in `edges` for this node's outgoing edges.
+    edge_start: usize,
+    /// Exclusive end index in `edges` for this node's outgoing edges.
+    edge_end: usize,
+    /// Raised if this node or any positive-binding descendant binds the target `sibling` slot.
+    binds_sibling_pos: Flag,
+}
+
+/// Flattened edge record linking a parent `CacheNode` to its target `CacheNode`.
+struct CacheEdge {
+    /// Index of the parent node in `nodes`.
+    parent_node: usize,
+    /// Index of the target node in `nodes`.
+    target_node: usize,
+    /// Raised if the edge can positively bind captures (`bind_seal == Raised`).
+    binds_pos: Flag,
+    /// Raised if the edge is a non-binding cardinality probe (`Absent` or captureless `Count`/`MoreThan`).
+    is_probe_cardinality: Flag,
+    /// Owner slot referenced by `EdgeKey::Equal`, if any.
+    owner_slot: Option<Count>,
+}
+
+/// Returns the direct capture slot bound on `shape`, if any.
+const fn direct_bound_slot(shape: &CompiledShape) -> Option<Count> {
+    match shape.capture {
+        CaptureMode::Project => Some(Count(0)),
+        CaptureMode::Operand(slot) | CaptureMode::KeyOnly(slot) => Some(slot),
+        CaptureMode::Local => None,
     }
 }
 
-/// Returns `Flag::Raised` if `root` positively binds `wanted` anywhere in its subtree.
-fn shape_binds_slot(root: &CompiledShape, wanted: Count) -> Flag {
-    let mut stack = vec![root];
-    while let Some(shape) = stack.pop() {
-        let here = match shape.capture {
-            CaptureMode::Project => wanted == Count(0),
-            CaptureMode::Operand(slot) | CaptureMode::KeyOnly(slot) => slot == wanted,
-            CaptureMode::Local => false,
+/// Monotone fixed-point closure of skipped tree nodes and skipped producer slots.
+struct SkipClosure {
+    /// Per-node skip flag indexed by `CacheGraph::nodes`.
+    nodes: Vec<Flag>,
+    /// Capture slots bound inside skipped subtrees.
+    slots: FxHashSet<Count>,
+}
+
+/// Flattened tree arena and dependency index for O(V + E) cacheability analysis.
+struct CacheGraph<'a> {
+    /// Nodes collected in BFS preorder (parents always precede children).
+    nodes: Vec<CacheNode<'a>>,
+    /// Directed edges linking parent to child nodes.
+    edges: Vec<CacheEdge>,
+    /// All capture slots bound anywhere inside the target subtree.
+    inner: FxHashSet<Count>,
+    /// Flat `(owner_slot, edge_idx)` pairs sorted by `owner_slot` after BFS expansion.
+    owner_edges: Vec<(Count, usize)>,
+}
+
+impl<'a> CacheGraph<'a> {
+    /// Flattens `target` into a BFS arena and sorts `(owner, edge_idx)` waiter records.
+    fn from_root(target: &'a CompiledShape) -> Self {
+        let mut graph = Self {
+            nodes: Vec::with_capacity(8),
+            edges: Vec::with_capacity(8),
+            inner: FxHashSet::default(),
+            owner_edges: Vec::with_capacity(4),
         };
-        if here {
-            return Flag::Raised;
+        let root_slot = direct_bound_slot(target);
+        if let Some(slot) = root_slot {
+            graph.inner.extend([slot]);
         }
-        stack.extend(
-            shape
-                .edges
-                .iter()
-                .filter(|edge| classify::bind_seal(edge.seal) == Flag::Raised)
-                .map(|edge| &edge.target),
-        );
+        graph.nodes.push(CacheNode {
+            shape: target,
+            bound_slot: root_slot,
+            under_bounded: Flag::Lowered,
+            edge_start: 0,
+            edge_end: 0,
+            binds_sibling_pos: Flag::Lowered,
+        });
+        let mut cursor = 0_usize;
+        while cursor < graph.nodes.len() {
+            graph.expand_node(cursor);
+            cursor += 1;
+        }
+        graph.owner_edges.sort_unstable_by_key(|&(owner, _)| owner);
+        graph
     }
-    Flag::Lowered
-}
 
-/// Worklist item for checking nested outer-slot dependencies under bounded quantifiers.
-enum CacheScanItem<'a> {
-    /// Inspect edges and join tests on this shape with bounded-quantifier nesting flag.
-    Shape(&'a CompiledShape, Flag),
-    /// Inspect an outgoing edge and its target shape with parent bounded-quantifier nesting flag.
-    Edge(&'a CompiledEdge, Flag),
-    /// Inspect a single join test for outer-slot references under bounded quantifiers.
-    Join(&'a CompiledJoinTest, Flag),
-}
-
-/// Outcome of one transitive skipped-producer scan pass over a `KeyedNested` target.
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum CacheScanPass {
-    /// No uncacheable dependency observed in this pass.
-    Clean,
-    /// Found an outer or transitively skipped dependency inside a bounded quantifier or on `sibling`.
-    Uncacheable,
-}
-
-/// Run one pass of the transitive skipped-producer scan, collecting newly skipped slots into `skipped`.
-fn scan_uncacheable_pass<'a>(
-    root: &'a CompiledShape,
-    inner: &BTreeSet<Count>,
-    sibling: Count,
-    skipped: &mut BTreeSet<Count>,
-    stack: &mut Vec<CacheScanItem<'a>>,
-) -> CacheScanPass {
-    stack.clear();
-    stack.push(CacheScanItem::Shape(root, Flag::Lowered));
-    while let Some(item) = stack.pop() {
-        match item {
-            CacheScanItem::Shape(shape, under_bounded) => {
-                stack.extend(
-                    shape
-                        .edges
-                        .iter()
-                        .map(|edge| CacheScanItem::Edge(edge, under_bounded)),
-                );
-                stack.extend(
-                    shape
-                        .join_tests
-                        .iter()
-                        .map(|jt| CacheScanItem::Join(jt, under_bounded)),
-                );
+    /// Expands outgoing edges of `nodes[cursor]` into `self.nodes`, `self.edges`, and `self.owner_edges`.
+    fn expand_node(&mut self, cursor: usize) {
+        let Some(parent) = self.nodes.get(cursor) else {
+            return;
+        };
+        let shape = parent.shape;
+        let parent_bounded = parent.under_bounded;
+        let edge_start = self.edges.len();
+        let base_child = self.nodes.len();
+        self.nodes.reserve(shape.edges.len());
+        self.edges.reserve(shape.edges.len());
+        for (offset, edge) in shape.edges.iter().enumerate() {
+            let target_node = base_child + offset;
+            let is_probe_cardinality = if matches!(edge.seal, Seal::Absent)
+                || (matches!(edge.seal, Seal::Count(_) | Seal::MoreThan(_))
+                    && edge.target.has_captures == Flag::Lowered)
+            {
+                Flag::Raised
+            } else {
+                Flag::Lowered
+            };
+            let child_bounded = if parent_bounded == Flag::Raised
+                || (is_probe_cardinality == Flag::Lowered && edge.seal != Seal::Exists)
+            {
+                Flag::Raised
+            } else {
+                Flag::Lowered
+            };
+            let bound_slot = direct_bound_slot(&edge.target);
+            if let Some(slot) = bound_slot {
+                self.inner.extend([slot]);
             }
-            CacheScanItem::Edge(edge, under_bounded) => {
-                let is_probe_cardinality = matches!(edge.seal, Seal::Absent)
-                    || (matches!(edge.seal, Seal::Count(_) | Seal::MoreThan(_))
-                        && edge.target.has_captures == Flag::Lowered);
-                let owner_unavail = match edge.key {
-                    EdgeKey::Equal { owner, .. }
-                        if !inner.contains(&owner) || skipped.contains(&owner) =>
-                    {
-                        Flag::Raised
-                    }
-                    EdgeKey::Unkeyed | EdgeKey::Equal { .. } => Flag::Lowered,
-                };
-                if is_probe_cardinality {
-                    if shape_binds_slot(&edge.target, sibling) == Flag::Raised {
-                        return CacheScanPass::Uncacheable;
-                    }
-                    if under_bounded == Flag::Raised {
-                        if owner_unavail == Flag::Raised {
-                            return CacheScanPass::Uncacheable;
-                        }
-                        stack.push(CacheScanItem::Shape(&edge.target, Flag::Raised));
-                    } else {
-                        collect_inner_bound_slots(&edge.target, skipped);
-                    }
-                    continue;
+            let owner_slot = match edge.key {
+                EdgeKey::Equal { owner, .. } => {
+                    self.owner_edges.push((owner, self.edges.len()));
+                    Some(owner)
                 }
-                if owner_unavail == Flag::Raised {
-                    if under_bounded == Flag::Raised
-                        || shape_binds_slot(&edge.target, sibling) == Flag::Raised
-                    {
-                        return CacheScanPass::Uncacheable;
-                    }
-                    collect_inner_bound_slots(&edge.target, skipped);
-                    continue;
-                }
-                let child_bounded = if under_bounded == Flag::Raised || edge.seal != Seal::Exists {
-                    Flag::Raised
-                } else {
-                    Flag::Lowered
-                };
-                stack.push(CacheScanItem::Shape(&edge.target, child_bounded));
+                EdgeKey::Unkeyed => None,
+            };
+            self.edges.push(CacheEdge {
+                parent_node: cursor,
+                target_node,
+                binds_pos: classify::bind_seal(edge.seal),
+                is_probe_cardinality,
+                owner_slot,
+            });
+            self.nodes.push(CacheNode {
+                shape: &edge.target,
+                bound_slot,
+                under_bounded: child_bounded,
+                edge_start: 0,
+                edge_end: 0,
+                binds_sibling_pos: Flag::Lowered,
+            });
+        }
+        let edge_end = self.edges.len();
+        if let Some(node) = self.nodes.get_mut(cursor) {
+            node.edge_start = edge_start;
+            node.edge_end = edge_end;
+        }
+    }
+
+    /// Propagates bottom-up positive `sibling` slot bindings across all nodes.
+    fn propagate_sibling_binding(&mut self, sibling: Count) {
+        for node in &mut self.nodes {
+            if node.bound_slot == Some(sibling) {
+                node.binds_sibling_pos = Flag::Raised;
             }
-            CacheScanItem::Join(join_test, under_bounded) => {
-                if under_bounded == Flag::Raised
-                    && let JoinTarget::Slot(slot) = join_test.other
-                    && (!inner.contains(&slot) || skipped.contains(&slot))
-                {
-                    return CacheScanPass::Uncacheable;
-                }
+        }
+        for edge in self.edges.iter().rev() {
+            if edge.binds_pos == Flag::Raised
+                && self
+                    .nodes
+                    .get(edge.target_node)
+                    .is_some_and(|child| child.binds_sibling_pos == Flag::Raised)
+                && let Some(parent) = self.nodes.get_mut(edge.parent_node)
+            {
+                parent.binds_sibling_pos = Flag::Raised;
             }
         }
     }
-    CacheScanPass::Clean
-}
 
-/// Reports whether `root` has any outer-slot or transitively skipped-producer dependency that
-/// cannot be soundly skipped during `CollectKeys`.
-///
-/// Outside bounded quantifiers (`First`/`Last`/`CollectCount`/`CollectMoreThan`), outer-slot `CheckJoin`s,
-/// non-binding cardinality probes (`ProbeAbsent`/`ProbeCount`/`ProbeMoreThan`), and outer-keyed edges that do
-/// not bind `sibling` are skipped during `CollectKeys` to build an invariant superset index ONCE per owner.
-/// Any slot bound inside a skipped edge is unavailable during `CollectKeys`; this fixed-point closure rejects
-/// any bounded quantifier or `sibling`-binding edge that transitively depends on a skipped slot.
-fn target_has_uncacheable_outer_dep(
-    root: &CompiledShape,
-    inner: &BTreeSet<Count>,
-    sibling: Count,
-) -> Flag {
-    let mut skipped = BTreeSet::new();
-    let mut stack = Vec::new();
-    loop {
-        let prev_skipped = skipped.len();
-        if scan_uncacheable_pass(root, inner, sibling, &mut skipped, &mut stack)
-            == CacheScanPass::Uncacheable
-        {
-            return Flag::Raised;
+    /// Computes the monotone fixed-point closure of skipped nodes and skipped producer slots.
+    fn compute_skipped_closure(&self) -> SkipClosure {
+        let mut skipped_nodes = vec![Flag::Lowered; self.nodes.len()];
+        let mut skipped_slots: FxHashSet<Count> = FxHashSet::default();
+        let mut skip_queue: Vec<usize> = Vec::with_capacity(self.nodes.len());
+        for edge in &self.edges {
+            if self
+                .nodes
+                .get(edge.parent_node)
+                .is_some_and(|parent| parent.under_bounded == Flag::Lowered)
+                && (edge.is_probe_cardinality == Flag::Raised
+                    || edge
+                        .owner_slot
+                        .is_some_and(|owner| !self.inner.contains(&owner)))
+            {
+                skip_queue.push(edge.target_node);
+            }
         }
-        if skipped.len() == prev_skipped {
-            return Flag::Lowered;
+        while let Some(node_idx) = skip_queue.pop() {
+            if skipped_nodes.get(node_idx).copied() == Some(Flag::Raised) {
+                continue;
+            }
+            if let Some(flag) = skipped_nodes.get_mut(node_idx) {
+                *flag = Flag::Raised;
+            }
+            let Some(node) = self.nodes.get(node_idx) else {
+                continue;
+            };
+            if let Some(slot) = node.bound_slot
+                && skipped_slots.insert(slot)
+            {
+                let start = self.owner_edges.partition_point(|&(owner, _)| owner < slot);
+                let end = self
+                    .owner_edges
+                    .partition_point(|&(owner, _)| owner <= slot);
+                if let Some(waiters) = self.owner_edges.get(start..end) {
+                    skip_queue.extend(waiters.iter().filter_map(|&(_, edge_idx)| {
+                        let edge_rec = self.edges.get(edge_idx)?;
+                        let parent = self.nodes.get(edge_rec.parent_node)?;
+                        (parent.under_bounded == Flag::Lowered).then_some(edge_rec.target_node)
+                    }));
+                }
+            }
+            if let Some(child_edges) = self.edges.get(node.edge_start..node.edge_end) {
+                skip_queue.extend(child_edges.iter().map(|edge_rec| edge_rec.target_node));
+            }
+        }
+        SkipClosure {
+            nodes: skipped_nodes,
+            slots: skipped_slots,
+        }
+    }
+
+    /// Reports whether any active or frontier-skipped edge or bounded join violates cacheability.
+    fn is_cacheable_under(&self, skipped: &SkipClosure) -> Flag {
+        for edge in &self.edges {
+            if skipped.nodes.get(edge.parent_node).copied() == Some(Flag::Raised) {
+                continue;
+            }
+            let target_binds_sibling = self
+                .nodes
+                .get(edge.target_node)
+                .is_some_and(|child| child.binds_sibling_pos == Flag::Raised);
+            if skipped.nodes.get(edge.target_node).copied() == Some(Flag::Raised) {
+                if target_binds_sibling {
+                    return Flag::Lowered;
+                }
+                continue;
+            }
+            let parent_bounded = self
+                .nodes
+                .get(edge.parent_node)
+                .is_some_and(|parent| parent.under_bounded == Flag::Raised);
+            if edge.is_probe_cardinality == Flag::Raised && target_binds_sibling {
+                return Flag::Lowered;
+            }
+            if parent_bounded
+                && edge.owner_slot.is_some_and(|owner| {
+                    !self.inner.contains(&owner) || skipped.slots.contains(&owner)
+                })
+            {
+                return Flag::Lowered;
+            }
+        }
+        let has_uncacheable_join = self
+            .nodes
+            .iter()
+            .enumerate()
+            .filter(|&(idx, node)| {
+                skipped.nodes.get(idx).copied() != Some(Flag::Raised)
+                    && node.under_bounded == Flag::Raised
+            })
+            .flat_map(|(_, node)| node.shape.join_tests.iter())
+            .any(|join_test| {
+                matches!(
+                    join_test.other,
+                    JoinTarget::Slot(slot)
+                        if !self.inner.contains(&slot) || skipped.slots.contains(&slot)
+                )
+            });
+        if has_uncacheable_join {
+            Flag::Lowered
+        } else {
+            Flag::Raised
         }
     }
 }
@@ -237,14 +347,12 @@ fn target_has_uncacheable_outer_dep(
 /// Outer-slot joins on `target` itself (such as `d.start > a.start`) and along `Seal::Exists` paths,
 /// non-binding cardinality probes, and outer-keyed edges not binding `sibling` are skipped during
 /// `CollectKeys` and enforced verbatim at probe time, so they preserve O(1) index cacheability.
+/// Computes the exact skipped-producer fixed point in O(V + E) time over a flattened tree arena.
 pub(super) fn edge_target_is_cacheable(target: &CompiledShape, sibling: Count) -> Flag {
-    let mut inner = BTreeSet::new();
-    collect_inner_bound_slots(target, &mut inner);
-    if target_has_uncacheable_outer_dep(target, &inner, sibling) == Flag::Raised {
-        Flag::Lowered
-    } else {
-        Flag::Raised
-    }
+    let mut graph = CacheGraph::from_root(target);
+    graph.propagate_sibling_binding(sibling);
+    let skipped = graph.compute_skipped_closure();
+    graph.is_cacheable_under(&skipped)
 }
 
 /// Whether a dynamic text needle scan item sits on the target root or a nested descendant.
@@ -327,48 +435,61 @@ const fn max_anc_depth(lhs: DescAncDepth, rhs: DescAncDepth) -> DescAncDepth {
     }
 }
 
-/// Inspect one shape's outgoing edges to update required ancestor depth and enqueue children.
-fn push_desc_anc_edges<'a>(
-    edges: &'a [CompiledEdge],
-    upward_steps: u16,
-    downward_steps: u16,
-    need: &mut DescAncDepth,
-    stack: &mut Vec<(&'a CompiledShape, u16, u16)>,
-) -> DescAncDepth {
-    for edge in edges {
-        match edge.navigation {
-            Navigation::Nearest
-            | Navigation::Ancestor
-            | Navigation::Declaration
-            | Navigation::Shadowed => return DescAncDepth::Full,
-            Navigation::Parent => {
-                let next_up = upward_steps.saturating_add(1);
-                let depth_from_root = next_up.saturating_sub(downward_steps);
-                if depth_from_root > 0 {
-                    *need = max_anc_depth(*need, DescAncDepth::Bounded(depth_from_root));
+/// Stateful scanner computing the maximum ancestor-chain depth required for a descendant target.
+struct DescAncScanner<'a> {
+    /// Highest ancestor depth required so far.
+    need: DescAncDepth,
+    /// Worklist of `(shape, upward_steps, downward_steps)` tuples.
+    stack: Vec<(&'a CompiledShape, u16, u16)>,
+}
+
+impl<'a> DescAncScanner<'a> {
+    /// Inspect one shape's outgoing edges to update required ancestor depth and enqueue children.
+    fn push_edges(
+        &mut self,
+        edges: &'a [CompiledEdge],
+        upward_steps: u16,
+        downward_steps: u16,
+    ) -> DescAncDepth {
+        for edge in edges {
+            match edge.navigation {
+                Navigation::Nearest
+                | Navigation::Ancestor
+                | Navigation::Declaration
+                | Navigation::Shadowed => return DescAncDepth::Full,
+                Navigation::Parent => {
+                    let next_up = upward_steps.saturating_add(1);
+                    let depth_from_root = next_up.saturating_sub(downward_steps);
+                    if depth_from_root > 0 {
+                        self.need =
+                            max_anc_depth(self.need, DescAncDepth::Bounded(depth_from_root));
+                    }
+                    self.stack.push((&edge.target, next_up, downward_steps));
                 }
-                stack.push((&edge.target, next_up, downward_steps));
-            }
-            Navigation::After
-            | Navigation::Before
-            | Navigation::Prev
-            | Navigation::Prior
-            | Navigation::Next
-            | Navigation::Leading => {
-                let depth_from_root = upward_steps
-                    .saturating_add(1)
-                    .saturating_sub(downward_steps);
-                if depth_from_root > 0 {
-                    *need = max_anc_depth(*need, DescAncDepth::Bounded(depth_from_root));
+                Navigation::After
+                | Navigation::Before
+                | Navigation::Prev
+                | Navigation::Prior
+                | Navigation::Next
+                | Navigation::Leading => {
+                    let depth_from_root = upward_steps
+                        .saturating_add(1)
+                        .saturating_sub(downward_steps);
+                    if depth_from_root > 0 {
+                        self.need =
+                            max_anc_depth(self.need, DescAncDepth::Bounded(depth_from_root));
+                    }
+                    self.stack
+                        .push((&edge.target, upward_steps, downward_steps));
                 }
-                stack.push((&edge.target, upward_steps, downward_steps));
-            }
-            Navigation::Field(_) | Navigation::Child | Navigation::Descendant => {
-                stack.push((&edge.target, upward_steps, downward_steps.saturating_add(1)));
+                Navigation::Field(_) | Navigation::Child | Navigation::Descendant => {
+                    self.stack
+                        .push((&edge.target, upward_steps, downward_steps.saturating_add(1)));
+                }
             }
         }
+        self.need
     }
-    *need
 }
 
 /// Compute the exact ancestor-chain depth required in `extra_ancestors` for a keyed descendant target.
@@ -376,30 +497,25 @@ fn push_desc_anc_edges<'a>(
 /// `ancestor_count` queries are served in O(1) from precomputed `cand_anc_counts`, so a target using
 /// only `parent` + `ancestor_count` needs `Bounded(1)` instead of reconstructing the full O(D) chain.
 pub(super) fn desc_anc_depth(root: &CompiledShape) -> DescAncDepth {
-    let mut need = DescAncDepth::None;
-    let mut stack: Vec<(&CompiledShape, u16, u16)> = vec![(root, 0_u16, 0_u16)];
-    while let Some((shape, upward_steps, downward_steps)) = stack.pop() {
+    let mut scanner = DescAncScanner {
+        need: DescAncDepth::None,
+        stack: vec![(root, 0_u16, 0_u16)],
+    };
+    while let Some((shape, upward_steps, downward_steps)) = scanner.stack.pop() {
         let local_one = shape.uses_index == Flag::Raised || shape.element != MatchElement::Node;
         if local_one {
             let depth_from_root = upward_steps
                 .saturating_add(1)
                 .saturating_sub(downward_steps);
             if depth_from_root > 0 {
-                need = max_anc_depth(need, DescAncDepth::Bounded(depth_from_root));
+                scanner.need = max_anc_depth(scanner.need, DescAncDepth::Bounded(depth_from_root));
             }
         }
-        if push_desc_anc_edges(
-            &shape.edges,
-            upward_steps,
-            downward_steps,
-            &mut need,
-            &mut stack,
-        ) == DescAncDepth::Full
-        {
+        if scanner.push_edges(&shape.edges, upward_steps, downward_steps) == DescAncDepth::Full {
             return DescAncDepth::Full;
         }
     }
-    need
+    scanner.need
 }
 
 /// Extract compile-time span-order lower and upper bounds from `target.join_tests` for `desc_dfs` pruning.

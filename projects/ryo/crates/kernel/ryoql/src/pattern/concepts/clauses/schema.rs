@@ -76,43 +76,6 @@ where
     }
 }
 
-/// One `/`-delimited instruction selector with optional `[op]` guards and `#k` witness index.
-struct ParsedInstructionSelector(InstructionSelector);
-
-impl<T> TryFrom<(&mut QueryCursor<'_>, &T)> for ParsedInstructionSelector
-where
-    T: for<'i> QueryTokensServicePort<'i, QueryCursor<'i>, GrammarFault>,
-{
-    type Error = ByteOffset;
-
-    fn try_from((cursor, tokens): (&mut QueryCursor<'_>, &T)) -> Result<Self, Self::Error> {
-        let mut kinds = Vec::new();
-        let mut operators = BTreeMap::new();
-        loop {
-            kinds.push(ConsumedName::try_from((&mut *cursor, tokens))?.0);
-            if ConsumedMark::try_from((&mut *cursor, Punctuation('['))).is_ok() {
-                let ConsumedName(op) = ConsumedName::try_from((&mut *cursor, tokens))?;
-                drop(operators.insert((kinds.len() - 1).into(), op));
-                let ConsumedMark = ConsumedMark::try_from((&mut *cursor, Punctuation(']')))?;
-            }
-            if ConsumedMark::try_from((&mut *cursor, Punctuation('/'))).is_err() {
-                break;
-            }
-        }
-        let selection = if ConsumedMark::try_from((&mut *cursor, Punctuation('#'))).is_ok() {
-            let ConsumedNumber(num) = ConsumedNumber::try_from((&mut *cursor, tokens))?;
-            BuiltWitnessSelection::try_from((num, cursor.position))?.0
-        } else {
-            WitnessSelection::All
-        };
-        Ok(Self(InstructionSelector {
-            kinds,
-            operators,
-            selection,
-        }))
-    }
-}
-
 /// Parsed `flow_path` reachability predicate.
 pub(in crate::pattern) struct ParsedPath(pub(in crate::pattern) PathQuery);
 
@@ -140,9 +103,31 @@ where
         } else {
             let BuiltOccurrenceTest(test) =
                 BuiltOccurrenceTest::try_from((mode.as_ref(), cursor.position))?;
-            let mut selectors = Vec::new();
+            let mut selectors = Vec::with_capacity(2);
+            let mut kinds = Vec::with_capacity(4);
+            let mut operators = BTreeMap::new();
             loop {
-                selectors.push(ParsedInstructionSelector::try_from((&mut *cursor, tokens))?.0);
+                kinds.push(ConsumedName::try_from((&mut *cursor, tokens))?.0);
+                if ConsumedMark::try_from((&mut *cursor, Punctuation('['))).is_ok() {
+                    let ConsumedName(op) = ConsumedName::try_from((&mut *cursor, tokens))?;
+                    drop(operators.insert((kinds.len() - 1).into(), op));
+                    let ConsumedMark = ConsumedMark::try_from((&mut *cursor, Punctuation(']')))?;
+                }
+                if ConsumedMark::try_from((&mut *cursor, Punctuation('/'))).is_ok() {
+                    continue;
+                }
+                let selection = if ConsumedMark::try_from((&mut *cursor, Punctuation('#'))).is_ok()
+                {
+                    let ConsumedNumber(num) = ConsumedNumber::try_from((&mut *cursor, tokens))?;
+                    BuiltWitnessSelection::try_from((num, cursor.position))?.0
+                } else {
+                    WitnessSelection::All
+                };
+                selectors.push(InstructionSelector {
+                    kinds: std::mem::take(&mut kinds),
+                    operators: std::mem::take(&mut operators),
+                    selection,
+                });
                 if ConsumedMark::try_from((&mut *cursor, Punctuation(','))).is_err() {
                     break;
                 }
@@ -320,32 +305,6 @@ where
     }
 }
 
-/// One parenthesized string tuple row (`("a", "b", ...)`) with arity >= 2.
-struct ParsedTupleRow(Vec<WordText>);
-
-impl<T> TryFrom<(&mut QueryCursor<'_>, &T)> for ParsedTupleRow
-where
-    T: for<'i> QueryTokensServicePort<'i, QueryCursor<'i>, GrammarFault>,
-{
-    type Error = ByteOffset;
-
-    fn try_from((cursor, tokens): (&mut QueryCursor<'_>, &T)) -> Result<Self, Self::Error> {
-        let ConsumedMark = ConsumedMark::try_from((&mut *cursor, Punctuation('(')))?;
-        let first = ConsumedName::try_from((&mut *cursor, tokens))?.0;
-        let ConsumedMark = ConsumedMark::try_from((&mut *cursor, Punctuation(',')))?;
-        let second = ConsumedName::try_from((&mut *cursor, tokens))?.0;
-        let mut items = vec![first, second];
-        while ConsumedMark::try_from((&mut *cursor, Punctuation(','))).is_ok() {
-            if ConsumedMark::try_from((&mut *cursor, Punctuation(')'))).is_ok() {
-                return Ok(Self(items));
-            }
-            items.push(ConsumedName::try_from((&mut *cursor, tokens))?.0);
-        }
-        let ConsumedMark = ConsumedMark::try_from((&mut *cursor, Punctuation(')')))?;
-        Ok(Self(items))
-    }
-}
-
 /// Parsed `const` body: a 1D string list `["a", "b"]`, fixed-arity tuple table `[("a", "b")]`, or `$param`.
 pub(in crate::pattern) struct ParsedConstValue(pub(in crate::pattern) ConstValue);
 
@@ -365,22 +324,43 @@ where
         let ConsumedMark = ConsumedMark::try_from((&mut *cursor, Punctuation('[')))?;
         let rest = <&str>::from(TrimmedSpace::from(&mut *cursor).0);
         if rest.starts_with('(') {
-            let first = ParsedTupleRow::try_from((&mut *cursor, tokens))?.0;
-            let arity = first.len();
-            let mut rows = vec![first];
-            while ConsumedMark::try_from((&mut *cursor, Punctuation(','))).is_ok() {
+            let mut rows = Vec::with_capacity(4);
+            let mut current = Vec::with_capacity(2);
+            let mut expected_arity = 0_usize;
+            let mut row_start = cursor.position;
+            loop {
+                if current.is_empty() {
+                    row_start = cursor.position;
+                    let ConsumedMark = ConsumedMark::try_from((&mut *cursor, Punctuation('(')))?;
+                    current.push(ConsumedName::try_from((&mut *cursor, tokens))?.0);
+                    let ConsumedMark = ConsumedMark::try_from((&mut *cursor, Punctuation(',')))?;
+                    current.push(ConsumedName::try_from((&mut *cursor, tokens))?.0);
+                }
+                if ConsumedMark::try_from((&mut *cursor, Punctuation(','))).is_ok() {
+                    if ConsumedMark::try_from((&mut *cursor, Punctuation(')'))).is_err() {
+                        current.push(ConsumedName::try_from((&mut *cursor, tokens))?.0);
+                        continue;
+                    }
+                } else {
+                    let ConsumedMark = ConsumedMark::try_from((&mut *cursor, Punctuation(')')))?;
+                }
+                let row = std::mem::take(&mut current);
+                if expected_arity == 0 {
+                    expected_arity = row.len();
+                } else if row.len() != expected_arity {
+                    return Err(row_start);
+                } else {
+                    // Row matches established tuple arity.
+                }
+                rows.push(row);
+                if ConsumedMark::try_from((&mut *cursor, Punctuation(','))).is_err() {
+                    let ConsumedMark = ConsumedMark::try_from((&mut *cursor, Punctuation(']')))?;
+                    return Ok(Self(ConstValue::Tuples(rows)));
+                }
                 if ConsumedMark::try_from((&mut *cursor, Punctuation(']'))).is_ok() {
                     return Ok(Self(ConstValue::Tuples(rows)));
                 }
-                let row_pos = cursor.position;
-                let row = ParsedTupleRow::try_from((&mut *cursor, tokens))?.0;
-                if row.len() != arity {
-                    return Err(row_pos);
-                }
-                rows.push(row);
             }
-            let ConsumedMark = ConsumedMark::try_from((&mut *cursor, Punctuation(']')))?;
-            return Ok(Self(ConstValue::Tuples(rows)));
         }
         let mut items = vec![ConsumedName::try_from((&mut *cursor, tokens))?.0];
         while ConsumedMark::try_from((&mut *cursor, Punctuation(','))).is_ok() {

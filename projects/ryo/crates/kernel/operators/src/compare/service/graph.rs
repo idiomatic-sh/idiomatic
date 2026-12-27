@@ -138,8 +138,10 @@ impl TarjanState {
 
     /// Finalize a completed DFS vertex, popping a new SCC when `low == disc`.
     fn finish_node(&mut self, finished: usize) {
-        let fin_low = self.low.get(finished).copied().unwrap_or(0_u32);
-        let fin_disc = self.disc.get(finished).copied().unwrap_or(0_u32);
+        let (Some(&fin_low), Some(&fin_disc)) = (self.low.get(finished), self.disc.get(finished))
+        else {
+            return;
+        };
         if fin_low == fin_disc {
             let curr_scc = u32::try_from(self.scc_sizes.len()).unwrap_or(u32::MAX);
             let mut members = 0_u32;
@@ -157,13 +159,11 @@ impl TarjanState {
             }
             self.scc_sizes.push(members);
         }
-        if let Some(parent) = self.frames.last() {
-            let par_low = self.low.get(parent.node).copied().unwrap_or(u32::MAX);
-            if fin_low < par_low
-                && let Some(slot) = self.low.get_mut(parent.node)
-            {
-                *slot = fin_low;
-            }
+        if let Some(parent) = self.frames.last()
+            && let Some(slot) = self.low.get_mut(parent.node)
+            && fin_low < *slot
+        {
+            *slot = fin_low;
         }
     }
 }
@@ -193,13 +193,14 @@ impl SccIndex {
                 .copied();
             if let Some(nbr) = next_nbr {
                 frame.edge_pos += 1_usize;
-                let nbr_disc = state.disc.get(nbr).copied().unwrap_or(0_u32);
+                let Some(&nbr_disc) = state.disc.get(nbr) else {
+                    continue;
+                };
                 if nbr_disc == 0_u32 {
                     state.visit_node(nbr);
                 } else if state.on_stack.get(nbr).copied() == Some(Flag::Raised) {
-                    let curr_low = state.low.get(curr).copied().unwrap_or(u32::MAX);
-                    if nbr_disc < curr_low
-                        && let Some(slot) = state.low.get_mut(curr)
+                    if let Some(slot) = state.low.get_mut(curr)
+                        && nbr_disc < *slot
                     {
                         *slot = nbr_disc;
                     }
@@ -226,7 +227,7 @@ impl SccIndex {
         let mut state = TarjanState::new(node_count);
 
         for start in 0_usize..node_count {
-            if state.disc.get(start).copied().unwrap_or(0_u32) != 0_u32 {
+            if matches!(state.disc.get(start), Some(&disc) if disc != 0_u32) {
                 continue;
             }
             Self::run_tarjan_component(start, &graph.adj, &mut state);

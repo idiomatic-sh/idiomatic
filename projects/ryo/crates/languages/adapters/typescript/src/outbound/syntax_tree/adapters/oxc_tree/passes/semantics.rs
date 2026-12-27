@@ -176,11 +176,11 @@ pub(in super::super) fn scoping_binding_fact(
         ));
     }
     if property == SyntaxProperty::BindingReads {
-        let total = cached_access_count(&mut counts.reads, scopes, sym, AccessCountKind::Reads);
+        let total = counts.cached_access_count(scopes, sym, AccessCountKind::Reads);
         return Ok(SyntaxValue::Number(total.0.into()));
     }
     if property == SyntaxProperty::BindingWrites {
-        let total = cached_access_count(&mut counts.writes, scopes, sym, AccessCountKind::Writes);
+        let total = counts.cached_access_count(scopes, sym, AccessCountKind::Writes);
         return Ok(SyntaxValue::Number(total.0.into()));
     }
     Err(OxcFactMiss::Binding)
@@ -195,33 +195,39 @@ enum AccessCountKind {
     Writes,
 }
 
-/// Memoize and return a symbol's read or write access count in `slots`.
-fn cached_access_count(
-    slots: &mut Vec<AccessCount>,
-    scopes: &Scoping,
-    sym: SymbolId,
-    kind: AccessCountKind,
-) -> AccessCount {
-    let idx = sym.index();
-    if slots.is_empty() {
-        slots.resize(scopes.symbols_len(), AccessCount(-1));
-    }
-    let compute = || match kind {
-        AccessCountKind::Reads => scopes
-            .get_resolved_references(sym)
-            .map(|ref_item| i64::from(ref_item.is_read() || ref_item.is_type()))
-            .sum(),
-        AccessCountKind::Writes => scopes
-            .get_resolved_references(sym)
-            .map(|ref_item| i64::from(ref_item.is_write()))
-            .sum(),
-    };
-    if let Some(slot) = slots.get_mut(idx) {
-        if slot.0 < 0 {
-            slot.0 = compute();
+impl AccessCounts {
+    /// Memoize and return a symbol's read or write access count.
+    fn cached_access_count(
+        &mut self,
+        scopes: &Scoping,
+        sym: SymbolId,
+        kind: AccessCountKind,
+    ) -> AccessCount {
+        let slots = match kind {
+            AccessCountKind::Reads => &mut self.reads,
+            AccessCountKind::Writes => &mut self.writes,
+        };
+        let idx = sym.index();
+        if slots.is_empty() {
+            slots.resize(scopes.symbols_len(), AccessCount(-1));
         }
-        *slot
-    } else {
-        AccessCount(compute())
+        let compute = || match kind {
+            AccessCountKind::Reads => scopes
+                .get_resolved_references(sym)
+                .map(|ref_item| i64::from(ref_item.is_read() || ref_item.is_type()))
+                .sum(),
+            AccessCountKind::Writes => scopes
+                .get_resolved_references(sym)
+                .map(|ref_item| i64::from(ref_item.is_write()))
+                .sum(),
+        };
+        if let Some(slot) = slots.get_mut(idx) {
+            if slot.0 < 0 {
+                slot.0 = compute();
+            }
+            *slot
+        } else {
+            AccessCount(compute())
+        }
     }
 }

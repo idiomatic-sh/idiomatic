@@ -47,7 +47,13 @@ fn author_components_share_tree_symbols_and_names() {
     let source = ByteSlice::from(&b"ab"[..]);
     {
         let writer = author_fixture::writer(Off);
-        let mut builder = writer.table_builder(&mut elements, &mut symbols, source);
+        let mut builder = writer.table_builder(
+            crate::author::concepts::element_reads::types::TableStorage {
+                elements: &mut elements,
+                symbols: &mut symbols,
+            },
+            source,
+        );
 
         let gap = |_builder: &mut TableBuilder<'_>, _start: Offset, _end: Offset| {};
         let mut worker = crate::author::concepts::source_trees::factory::new(Off, writer, gap);
@@ -128,26 +134,17 @@ fn author_components_share_tree_symbols_and_names() {
         |_, _| ShapeStep::Built,
     )
     .prepare_shapes(&shapes, &elements, ShapeExtent::Table);
-    assert!(
-        matches!(prepared, PreparedShapes::Ready(_)),
-        "shapes prepares complete tree"
-    );
+    assert!(matches!(prepared, PreparedShapes::Ready(_)));
     crate::author::types_test::fixture_inputs::shapes(Off).clear_shapes(&mut shapes);
     assert_eq!(shapes, ShapeIndex::empty());
 
     let batch = ObservedEntries::from(Vec::new());
-    assert_eq!(
-        crate::author::concepts::project_context::factory::new(Off)
-            .state(&batch, &FilePath::from("a".to_owned())),
-        ObservedEntryState::Unknown,
-        "empty batch reports Unknown"
-    );
-    assert_eq!(
-        crate::author::concepts::targets::factory::new(Off)
-            .reach_of(WrittenTarget(NameText::from("docs/a.txt"))),
-        TargetReach::Inside,
-        "relative target reaches inside"
-    );
+    let state = crate::author::concepts::project_context::factory::new(Off)
+        .state(&batch, &FilePath::from("a".to_owned()));
+    assert_eq!(state, ObservedEntryState::Unknown);
+    let reach = crate::author::concepts::targets::factory::new(Off)
+        .reach_of(WrittenTarget(NameText::from("docs/a.txt")));
+    assert_eq!(reach, TargetReach::Inside);
 }
 
 #[test]

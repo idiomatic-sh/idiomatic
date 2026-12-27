@@ -1,8 +1,8 @@
 //! Relation filling through a typed catalog item.
 use crate::connection::concepts::fill_item::interface::FillItemServicePort as FillItem;
+use crate::connection::types::FillContext;
 use ryo_relations::catalog::types::CatalogMembership;
 use ryo_relations::catalog::types::Column;
-use ryo_symbols::intern::types::Dictionary;
 use ryo_table::table::types::CellWord;
 
 /// Collection-member item implemented by `fills!` when one or more key clauses are present.
@@ -14,11 +14,5 @@ where
     const KEYS: &'static [Column];
 
     /// Writes only the rows whose `column` equals `key`.
-    fn fill_key(
-        &mut self,
-        file: &mut Self::File<'_>,
-        words: &mut Dictionary,
-        column: Column,
-        key: CellWord,
-    );
+    fn fill_key(&mut self, context: FillContext<'_, Self::File<'_>>, column: Column, key: CellWord);
 }

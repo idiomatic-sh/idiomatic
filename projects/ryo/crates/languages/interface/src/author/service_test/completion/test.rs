@@ -111,8 +111,13 @@ fn completion_records_field_names_roles_and_notes() {
     let (mut elements, mut symbols) = (Elements::empty(), Symbols::empty());
     let source = ByteSlice::from(&b"ab"[..]);
     {
-        let mut builder =
-            author_fixture::writer(Off).table_builder(&mut elements, &mut symbols, source);
+        let mut builder = author_fixture::writer(Off).table_builder(
+            crate::author::concepts::element_reads::types::TableStorage {
+                elements: &mut elements,
+                symbols: &mut symbols,
+            },
+            source,
+        );
         author_fixture::writer(Off).enter_node(
             &mut builder,
             KindBits::from(1_u16),

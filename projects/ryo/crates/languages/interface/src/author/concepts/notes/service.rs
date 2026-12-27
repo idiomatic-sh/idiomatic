@@ -30,13 +30,10 @@ impl<I: Instruments> NotesServicePort for NotesService<I> {
 
     fn note_of(&self, symbols: &Symbols, name: Symbol) -> NameNote {
         let index = usize::try_from(u32::from(name)).unwrap_or(usize::MAX);
-        symbols
-            .0
-            .notes
-            .indexed
-            .get(index)
-            .copied()
-            .unwrap_or(NameNote::from(0_u32))
+        match symbols.0.notes.indexed.get(index) {
+            Some(&note) => note,
+            None => NameNote::from(0_u32),
+        }
     }
 
     fn note_word(&self, symbols: &mut Symbols, word: CellWord) {

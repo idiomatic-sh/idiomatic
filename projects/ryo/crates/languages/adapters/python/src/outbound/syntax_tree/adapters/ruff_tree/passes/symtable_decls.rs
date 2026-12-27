@@ -2,7 +2,7 @@
 
 use super::super::constants::{ANNOTATIONS_IMPORT, FUTURE_MODULE};
 use super::super::schemas;
-use ruff_python_ast::{Alias, ExceptHandler, Expr, Stmt, StmtGlobal, StmtNonlocal};
+use ruff_python_ast::{ExceptHandler, Expr, Stmt, StmtGlobal, StmtNonlocal};
 use ruff_text_size::{Ranged as _, TextRange};
 use rustc_hash::FxHashSet;
 use ryo_language::{ByteSpan, Flag, Offset};
@@ -29,13 +29,113 @@ pub(super) struct ScopeDecls<'a> {
     pub(super) annotated_targets: Vec<(Cow<'a, str>, TextRange)>,
 }
 
-impl ScopeDecls<'_> {
+impl<'a> ScopeDecls<'a> {
     /// Allocate an empty same-scope declaration collector.
     pub(super) const fn empty() -> Self {
         Self {
             global_occurrences: Vec::new(),
             nonlocal_occurrences: Vec::new(),
             annotated_targets: Vec::new(),
+        }
+    }
+
+    /// Record every identifier listed in one `StmtGlobal` statement.
+    fn record_global(&mut self, glob: &'a StmtGlobal) {
+        for name in &glob.names {
+            let norm = schemas::nfkc_ident(name.as_str());
+            self.global_occurrences.push((norm, name.range()));
+        }
+    }
+
+    /// Record every identifier listed in one `StmtNonlocal` statement (or emit a module-level diagnostic).
+    fn record_nonlocal(
+        &mut self,
+        nonloc: &'a StmtNonlocal,
+        block: BlockKind,
+        out: &mut Vec<ByteSpan>,
+    ) {
+        if block == BlockKind::Module {
+            out.push(span_of(nonloc.range()));
+            return;
+        }
+        for name in &nonloc.names {
+            let norm = schemas::nfkc_ident(name.as_str());
+            self.nonlocal_occurrences.push((norm, name.range()));
+        }
+    }
+
+    /// Iteratively collect same-scope `global`, `nonlocal`, and simple `AnnAssign` targets without crossing scopes.
+    pub(super) fn collect(&mut self, stmts: &'a [Stmt], block: BlockKind, out: &mut Vec<ByteSpan>) {
+        let mut stack: Vec<&'a Stmt> = Vec::with_capacity(stmts.len());
+        stack.extend(stmts.iter().rev());
+        while let Some(stmt) = stack.pop() {
+            match stmt {
+                Stmt::Global(glob) => self.record_global(glob),
+                Stmt::Nonlocal(nonloc) => self.record_nonlocal(nonloc, block, out),
+                Stmt::AnnAssign(ann) => {
+                    if ann.simple
+                        && let Expr::Name(target) = ann.target.as_ref()
+                    {
+                        let norm = schemas::nfkc_ident(target.id.as_str());
+                        self.annotated_targets.push((norm, target.range()));
+                    }
+                }
+                Stmt::If(stmt_if) => {
+                    stack.extend(
+                        stmt_if
+                            .elif_else_clauses
+                            .iter()
+                            .rev()
+                            .flat_map(|clause| clause.body.iter().rev()),
+                    );
+                    stack.extend(stmt_if.body.iter().rev());
+                }
+                Stmt::For(stmt_for) => {
+                    stack.extend(stmt_for.orelse.iter().rev());
+                    stack.extend(stmt_for.body.iter().rev());
+                }
+                Stmt::While(stmt_while) => {
+                    stack.extend(stmt_while.orelse.iter().rev());
+                    stack.extend(stmt_while.body.iter().rev());
+                }
+                Stmt::With(stmt_with) => {
+                    stack.extend(stmt_with.body.iter().rev());
+                }
+                Stmt::Try(stmt_try) => {
+                    stack.extend(stmt_try.finalbody.iter().rev());
+                    stack.extend(stmt_try.orelse.iter().rev());
+                    stack.extend(stmt_try.handlers.iter().rev().flat_map(|handler| {
+                        let ExceptHandler::ExceptHandler(except_handler) = handler;
+                        except_handler.body.iter().rev()
+                    }));
+                    stack.extend(stmt_try.body.iter().rev());
+                }
+                Stmt::Match(stmt_match) => {
+                    stack.extend(
+                        stmt_match
+                            .cases
+                            .iter()
+                            .rev()
+                            .flat_map(|case| case.body.iter().rev()),
+                    );
+                }
+                Stmt::FunctionDef(_)
+                | Stmt::ClassDef(_)
+                | Stmt::Return(_)
+                | Stmt::Delete(_)
+                | Stmt::Assign(_)
+                | Stmt::AugAssign(_)
+                | Stmt::TypeAlias(_)
+                | Stmt::Raise(_)
+                | Stmt::Assert(_)
+                | Stmt::Import(_)
+                | Stmt::ImportFrom(_)
+                | Stmt::Expr(_)
+                | Stmt::Pass(_)
+                | Stmt::Break(_)
+                | Stmt::Continue(_)
+                | Stmt::IpyEscapeCommand(_) => {}
+            }
         }
     }
 }
@@ -61,145 +161,30 @@ pub(super) fn span_of(range: TextRange) -> ByteSpan {
     }
 }
 
-/// Check whether a `from __future__ import ...` alias slice imports `annotations`.
-fn imports_future_annotations(names: &[Alias]) -> Flag {
-    if names
-        .iter()
-        .any(|alias| alias.name.as_str() == ANNOTATIONS_IMPORT)
-    {
-        Flag::Raised
-    } else {
-        Flag::Lowered
-    }
-}
-
 /// Determine whether a module body activates `from __future__ import annotations` per PEP 236/563.
 pub(super) fn module_has_future_annotations(body: &[Stmt]) -> Flag {
-    let mut iter = body.iter();
-    let mut next = iter.next();
-    if let Some(Stmt::Expr(expr_stmt)) = next
+    let mut stmt_idx = 0_usize;
+    if let Some(Stmt::Expr(expr_stmt)) = body.first()
         && matches!(expr_stmt.value.as_ref(), Expr::StringLiteral(_))
     {
-        next = iter.next();
+        stmt_idx = 1;
     }
-    while let Some(stmt) = next {
-        let Stmt::ImportFrom(imp) = stmt else {
-            break;
-        };
+    let mut alias_idx = 0_usize;
+    while let Some(Stmt::ImportFrom(imp)) = body.get(stmt_idx) {
         if imp.is_lazy || imp.level != 0 || imp.module.as_deref() != Some(FUTURE_MODULE) {
             break;
         }
-        if imports_future_annotations(&imp.names) == Flag::Raised {
-            return Flag::Raised;
+        if let Some(alias) = imp.names.get(alias_idx) {
+            if alias.name.as_str() == ANNOTATIONS_IMPORT {
+                return Flag::Raised;
+            }
+            alias_idx += 1;
+        } else {
+            stmt_idx += 1;
+            alias_idx = 0;
         }
-        next = iter.next();
     }
     Flag::Lowered
-}
-
-/// Record every identifier listed in one `StmtGlobal` statement.
-fn record_global_stmt<'a>(glob: &'a StmtGlobal, decls: &mut ScopeDecls<'a>) {
-    for name in &glob.names {
-        let norm = schemas::nfkc_ident(name.as_str());
-        decls.global_occurrences.push((norm, name.range()));
-    }
-}
-
-/// Record every identifier listed in one `StmtNonlocal` statement (or emit a module-level diagnostic).
-fn record_nonlocal_stmt<'a>(
-    nonloc: &'a StmtNonlocal,
-    block: BlockKind,
-    decls: &mut ScopeDecls<'a>,
-    out: &mut Vec<ByteSpan>,
-) {
-    if block == BlockKind::Module {
-        out.push(span_of(nonloc.range()));
-        return;
-    }
-    for name in &nonloc.names {
-        let norm = schemas::nfkc_ident(name.as_str());
-        decls.nonlocal_occurrences.push((norm, name.range()));
-    }
-}
-
-/// Iteratively collect same-scope `global`, `nonlocal`, and simple `AnnAssign` targets without crossing scopes.
-pub(super) fn collect_scope_decls<'a>(
-    stmts: &'a [Stmt],
-    block: BlockKind,
-    decls: &mut ScopeDecls<'a>,
-    out: &mut Vec<ByteSpan>,
-) {
-    let mut stack: Vec<&'a Stmt> = Vec::with_capacity(stmts.len());
-    stack.extend(stmts.iter().rev());
-    while let Some(stmt) = stack.pop() {
-        match stmt {
-            Stmt::Global(glob) => record_global_stmt(glob, decls),
-            Stmt::Nonlocal(nonloc) => record_nonlocal_stmt(nonloc, block, decls, out),
-            Stmt::AnnAssign(ann) => {
-                if ann.simple
-                    && let Expr::Name(target) = ann.target.as_ref()
-                {
-                    let norm = schemas::nfkc_ident(target.id.as_str());
-                    decls.annotated_targets.push((norm, target.range()));
-                }
-            }
-            Stmt::If(stmt_if) => {
-                stack.extend(
-                    stmt_if
-                        .elif_else_clauses
-                        .iter()
-                        .rev()
-                        .flat_map(|clause| clause.body.iter().rev()),
-                );
-                stack.extend(stmt_if.body.iter().rev());
-            }
-            Stmt::For(stmt_for) => {
-                stack.extend(stmt_for.orelse.iter().rev());
-                stack.extend(stmt_for.body.iter().rev());
-            }
-            Stmt::While(stmt_while) => {
-                stack.extend(stmt_while.orelse.iter().rev());
-                stack.extend(stmt_while.body.iter().rev());
-            }
-            Stmt::With(stmt_with) => {
-                stack.extend(stmt_with.body.iter().rev());
-            }
-            Stmt::Try(stmt_try) => {
-                stack.extend(stmt_try.finalbody.iter().rev());
-                stack.extend(stmt_try.orelse.iter().rev());
-                stack.extend(stmt_try.handlers.iter().rev().flat_map(|handler| {
-                    let ExceptHandler::ExceptHandler(except_handler) = handler;
-                    except_handler.body.iter().rev()
-                }));
-                stack.extend(stmt_try.body.iter().rev());
-            }
-            Stmt::Match(stmt_match) => {
-                stack.extend(
-                    stmt_match
-                        .cases
-                        .iter()
-                        .rev()
-                        .flat_map(|case| case.body.iter().rev()),
-                );
-            }
-            Stmt::FunctionDef(_)
-            | Stmt::ClassDef(_)
-            | Stmt::Return(_)
-            | Stmt::Delete(_)
-            | Stmt::Assign(_)
-            | Stmt::AugAssign(_)
-            | Stmt::TypeAlias(_)
-            | Stmt::Raise(_)
-            | Stmt::Assert(_)
-            | Stmt::Import(_)
-            | Stmt::ImportFrom(_)
-            | Stmt::Expr(_)
-            | Stmt::Pass(_)
-            | Stmt::Break(_)
-            | Stmt::Continue(_)
-            | Stmt::IpyEscapeCommand(_) => {}
-        }
-    }
 }
 
 /// Iteratively collect all NFKC-normalized identifier names bound by a comprehension target expression.

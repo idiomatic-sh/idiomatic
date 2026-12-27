@@ -34,30 +34,67 @@ pub(super) fn intersect_tags(tags: &mut Vec<KindBits>, tag_set: &[KindBits]) {
     tags.truncate(write);
 }
 
-/// Intersects `current` with a new set of allowed operator spellings.
-pub(super) fn intersect_op_filter(
-    current: OpSpellingFilter,
-    next: Box<[Box<[u8]>]>,
-) -> OpSpellingFilter {
-    match current {
-        OpSpellingFilter::Impossible => OpSpellingFilter::Impossible,
-        OpSpellingFilter::Any if next.is_empty() => OpSpellingFilter::Impossible,
-        OpSpellingFilter::Any => OpSpellingFilter::OneOf(next),
-        OpSpellingFilter::OneOf(prev) => {
-            let allowed = FxHashSet::from_iter(next.iter().map(Box::as_ref));
-            let mut kept = Vec::new();
-            for word in prev {
-                if allowed.contains(word.as_ref()) {
-                    kept.push(word);
+/// Stateful accumulator intersecting operator-spelling filters without redundant allocations.
+pub(super) struct OpFilterAcc {
+    /// Current intersected operator-spelling filter.
+    filter: OpSpellingFilter,
+}
+
+impl OpFilterAcc {
+    /// Creates an unrestricted operator-spelling accumulator.
+    pub(super) const fn new() -> Self {
+        Self {
+            filter: OpSpellingFilter::Any,
+        }
+    }
+
+    /// Intersects `self.filter` with a new set of allowed operator spellings.
+    pub(super) fn intersect(&mut self, next: Box<[Box<[u8]>]>) {
+        let prev = std::mem::replace(&mut self.filter, OpSpellingFilter::Any);
+        self.filter = match prev {
+            OpSpellingFilter::Impossible => OpSpellingFilter::Impossible,
+            OpSpellingFilter::Any if next.is_empty() => OpSpellingFilter::Impossible,
+            OpSpellingFilter::Any => OpSpellingFilter::OneOf(next),
+            OpSpellingFilter::OneOf(prev_words) => {
+                let allowed = FxHashSet::from_iter(next.iter().map(Box::as_ref));
+                let mut kept = Vec::with_capacity(prev_words.len());
+                for word in prev_words {
+                    if allowed.contains(word.as_ref()) {
+                        kept.push(word);
+                    }
+                }
+                if kept.is_empty() {
+                    OpSpellingFilter::Impossible
+                } else {
+                    OpSpellingFilter::OneOf(kept.into_boxed_slice())
                 }
             }
-            if kept.is_empty() {
-                OpSpellingFilter::Impossible
-            } else {
-                OpSpellingFilter::OneOf(kept.into_boxed_slice())
+        };
+    }
+
+    /// Consumes the accumulator and returns the finalized `OpSpellingFilter`.
+    pub(super) fn into_filter(self) -> OpSpellingFilter {
+        self.filter
+    }
+}
+
+/// Validates fact property support on a single wrapper branch's structural tests.
+pub(super) fn validate_wrapper_branch_tests(
+    tests: &[StructuralTest],
+    ctx: &mut ShapeCtx<'_>,
+) -> Result<(), DirectCompileError> {
+    for test in tests {
+        if let StructuralTest::Fact { property, .. } = test {
+            shape_validate::require_property_supported(
+                ctx.pack.capabilities.supported_properties,
+                *property,
+            )?;
+            if classify::is_flow(*property) == Flag::Raised {
+                ctx.needs_cfg = Flag::Raised;
             }
         }
     }
+    Ok(())
 }
 
 /// Compiles a structural fact test's right-hand constant or regex value.
@@ -88,14 +125,15 @@ pub(super) fn compile_fact_const(
 fn compile_wrapper_branch(
     branch: &WrapperBranch,
 ) -> Result<CompiledWrapperBranch, DirectCompileError> {
+    let cap = branch.tests.len();
     let mut tags = Vec::new();
-    let mut op_spellings = OpSpellingFilter::Any;
+    let mut op_spellings = OpFilterAcc::new();
     let mut exclude_op_spellings = Vec::new();
-    let mut source_one_of: Vec<Box<[Box<[u8]>]>> = Vec::new();
+    let mut source_one_of: Vec<Box<[Box<[u8]>]>> = Vec::with_capacity(cap);
     let mut exclude_source_one_of = Vec::new();
-    let mut fact_tests = Vec::new();
-    let mut matches = Vec::new();
-    let mut excludes = Vec::new();
+    let mut fact_tests = Vec::with_capacity(cap);
+    let mut matches = Vec::with_capacity(cap);
+    let mut excludes = Vec::with_capacity(cap);
     for test in &branch.tests {
         match test {
             StructuralTest::Tag(tag_set) => {
@@ -113,7 +151,7 @@ fn compile_wrapper_branch(
                     .iter()
                     .map(|word| word.as_ref().as_bytes().into())
                     .collect();
-                op_spellings = intersect_op_filter(op_spellings, next);
+                op_spellings.intersect(next);
             }
             StructuralTest::ExcludeOpSpelling(words) => {
                 exclude_op_spellings
@@ -170,7 +208,7 @@ fn compile_wrapper_branch(
         kind: branch.kind,
         field: branch.field,
         tags: tags.into_boxed_slice(),
-        op_spellings,
+        op_spellings: op_spellings.into_filter(),
         exclude_op_spellings: exclude_op_spellings.into_boxed_slice(),
         source_one_of: source_one_of.into_boxed_slice(),
         exclude_source_one_of: exclude_source_one_of.into_boxed_slice(),
@@ -178,6 +216,16 @@ fn compile_wrapper_branch(
         matches: matches.into_boxed_slice(),
         excludes: excludes.into_boxed_slice(),
     })
+}
+
+/// Copies an `EdgePath`, copying scalar variants inline and cloning wrapper payloads only when present.
+pub(super) fn copy_edge_path(through: &EdgePath) -> EdgePath {
+    match through {
+        EdgePath::Direct => EdgePath::Direct,
+        EdgePath::Through(wrapper) => EdgePath::Through(*wrapper),
+        EdgePath::Outside(stops) => EdgePath::Outside(stops.clone()),
+        EdgePath::ThroughAny(branches) => EdgePath::ThroughAny(branches.clone()),
+    }
 }
 
 /// Lowers an edge's wrapper-traversal `EdgePath` into a `CompiledChildThrough`.
@@ -188,13 +236,11 @@ pub(in super::super) fn compile_child_through(
         EdgePath::Direct | EdgePath::Outside(_) => Ok(CompiledChildThrough::Direct),
         EdgePath::Through(wrapper) => Ok(CompiledChildThrough::Through(*wrapper)),
         EdgePath::ThroughAny(branches) => {
-            let mut compiled = Vec::with_capacity(branches.len());
-            for branch in branches {
-                compiled.push(compile_wrapper_branch(branch)?);
-            }
-            Ok(CompiledChildThrough::ThroughAny(
-                compiled.into_boxed_slice(),
-            ))
+            let compiled: Box<[CompiledWrapperBranch]> = branches
+                .iter()
+                .map(compile_wrapper_branch)
+                .collect::<Result<Box<[_]>, _>>()?;
+            Ok(CompiledChildThrough::ThroughAny(compiled))
         }
     }
 }

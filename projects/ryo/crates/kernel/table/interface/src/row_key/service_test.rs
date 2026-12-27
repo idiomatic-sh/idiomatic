@@ -1,5 +1,5 @@
 use super::interface::RowKeyServicePort;
-use super::types::InlineKey;
+use super::types::{GroupingBuffers, InlineKey};
 use crate::table::schema::ColumnNumber;
 use crate::table::types::RowBuffer;
 use crate::table::types::{CellWord, RowNumber};
@@ -84,8 +84,10 @@ fn owned_and_borrowed_keys_match_the_raw_fx_hash() {
 fn grouping_keeps_the_first_equal_key_and_resets_both_buffers() {
     let recorder = Recorder::default();
     let grouping = super::factory::new(recorder.clone());
-    let mut order = RowBuffer(vec![RowNumber::from(99)]);
-    let mut kept = order.clone();
+    let mut buffers = GroupingBuffers {
+        order: RowBuffer(vec![RowNumber::from(99)]),
+        kept: RowBuffer(vec![RowNumber::from(99)]),
+    };
     let cell = |column: ColumnNumber, row: RowNumber| {
         let value = match (u32::from(column), u32::from(row)) {
             (0, 1) => 1_u64,
@@ -98,16 +100,16 @@ fn grouping_keeps_the_first_equal_key_and_resets_both_buffers() {
     let columns =
         (0_u32..2).map(|column| (0_u32..5).map(move |row| cell(column.into(), row.into())));
     assert_eq!(
-        grouping.first_rows(columns.clone(), 5.into(), &mut order, &mut kept),
+        grouping.first_rows(columns.clone(), 5.into(), &mut buffers),
         3.into()
     );
-    assert_eq!(kept.0, [0_u32, 1, 3].map(RowNumber::from));
+    assert_eq!(buffers.kept.0, [0_u32, 1, 3].map(RowNumber::from));
     assert_eq!(
-        grouping.first_rows(columns, 0.into(), &mut order, &mut kept),
+        grouping.first_rows(columns, 0.into(), &mut buffers),
         0.into()
     );
-    assert_eq!(kept.0, Vec::<RowNumber>::new());
-    assert_eq!(order.0, Vec::<RowNumber>::new());
+    assert_eq!(buffers.kept.0, Vec::<RowNumber>::new());
+    assert_eq!(buffers.order.0, Vec::<RowNumber>::new());
     let snapshot = recorder.snapshot().expect("closed spans");
     assert_eq!(
         snapshot.threads[&std::thread::current().id()].points["table.row_key.first_rows"].calls,
@@ -125,17 +127,16 @@ fn keys_beyond_the_inline_length_range_retain_the_entire_tail() {
 }
 
 fn check(service: &impl RowKeyServicePort) {
-    let mut order = RowBuffer::empty();
-    let mut kept = RowBuffer::empty();
+    let mut buffers = GroupingBuffers::empty();
     let columns = [[5, 2, 5], [1, 1, 1]]
         .into_iter()
         .map(|values| values.into_iter().map(CellWord::from));
     assert_eq!(
-        service.first_rows(columns, 3.into(), &mut order, &mut kept),
+        service.first_rows(columns, 3.into(), &mut buffers),
         2.into()
     );
-    assert_eq!(kept.0, [0, 1].map(RowNumber::from));
-    assert_eq!(order.0, [1, 0, 2].map(RowNumber::from));
+    assert_eq!(buffers.kept.0, [0, 1].map(RowNumber::from));
+    assert_eq!(buffers.order.0, [1, 0, 2].map(RowNumber::from));
 }
 
 #[test]

@@ -23,64 +23,142 @@ struct RuleProfileTrack {
     cfg: Flag,
 }
 
-/// Tallies local pushed predicates and regexes on a single `CompiledShape`.
-fn tally_shape_local(shape: &CompiledShape, profile: &mut PlanProfile, pushed: &mut Count) {
-    pushed.0 += shape.fact_tests.len()
-        + shape.fact_or_tests.len()
-        + shape.join_tests.len()
-        + shape.field_index_tests.len();
-    profile.regex_predicates.0 += shape.matches.len()
-        + shape.excludes.len()
-        + usize::from(matches!(shape.capture_pattern, CapturePattern::Group(_)));
+/// Stateful profile accumulator with a reusable edge traversal stack.
+struct ProfileBuilder<'a> {
+    /// Pack-level aggregate profile being populated.
+    prof: ProgramProfile,
+    /// Per-rule profile trackers indexed by rule ordinal.
+    rule_tracks: Vec<RuleProfileTrack>,
+    /// Clause-to-rule ownership table.
+    owners: Vec<ClauseOwner>,
+    /// Reusable edge-slice traversal stack.
+    edge_stack: Vec<&'a [CompiledEdge]>,
 }
 
-/// Tallies structural edge kind counters for a single `CompiledEdge`.
-fn tally_edge_stats(edge: &CompiledEdge, profile: &mut PlanProfile) {
-    if edge.target.element != MatchElement::Node {
-        profile.token_edges.0 += 1;
-    }
-    match edge.navigation {
-        Navigation::After | Navigation::Before => {
-            if matches!(edge.key, EdgeKey::Equal { .. }) {
-                profile.keyed_sibling_edges.0 += 1;
-            } else {
-                profile.unkeyed_sibling_edges.0 += 1;
+impl<'a> ProfileBuilder<'a> {
+    /// Iteratively tallies pushed predicates, regexes, and structural edge kinds for `root`.
+    fn tally_shape(&mut self, root: &'a CompiledShape, rule_idx: usize) {
+        let Some(track) = self.rule_tracks.get_mut(rule_idx) else {
+            return;
+        };
+        let profile = &mut track.profile;
+        self.prof.pushed_fact_predicates.0 += root.fact_tests.len()
+            + root.fact_or_tests.len()
+            + root.join_tests.len()
+            + root.field_index_tests.len();
+        profile.regex_predicates.0 += root.matches.len()
+            + root.excludes.len()
+            + usize::from(matches!(root.capture_pattern, CapturePattern::Group(_)));
+        self.edge_stack.clear();
+        if self.edge_stack.capacity() > 64 {
+            self.edge_stack.shrink_to(64);
+        }
+        if !root.edges.is_empty() {
+            self.edge_stack.push(&root.edges);
+        }
+        while let Some(edges) = self.edge_stack.pop() {
+            let Some((edge, rest)) = edges.split_first() else {
+                continue;
+            };
+            if !rest.is_empty() {
+                self.edge_stack.push(rest);
+            }
+            if edge.target.element != MatchElement::Node {
+                profile.token_edges.0 += 1;
+            }
+            match edge.navigation {
+                Navigation::After | Navigation::Before => {
+                    if matches!(edge.key, EdgeKey::Equal { .. }) {
+                        profile.keyed_sibling_edges.0 += 1;
+                    } else {
+                        profile.unkeyed_sibling_edges.0 += 1;
+                    }
+                }
+                Navigation::Descendant => profile.descendant_edges.0 += 1,
+                Navigation::Parent | Navigation::Nearest | Navigation::Ancestor => {
+                    profile.ancestor_edges.0 += 1;
+                }
+                Navigation::Field(_)
+                | Navigation::Child
+                | Navigation::Prev
+                | Navigation::Prior
+                | Navigation::Leading
+                | Navigation::Next
+                | Navigation::Declaration
+                | Navigation::Shadowed => {}
+            }
+            let target = &edge.target;
+            self.prof.pushed_fact_predicates.0 += target.fact_tests.len()
+                + target.fact_or_tests.len()
+                + target.join_tests.len()
+                + target.field_index_tests.len();
+            profile.regex_predicates.0 += target.matches.len()
+                + target.excludes.len()
+                + usize::from(matches!(target.capture_pattern, CapturePattern::Group(_)));
+            if !target.edges.is_empty() {
+                self.edge_stack.push(&target.edges);
             }
         }
-        Navigation::Descendant => profile.descendant_edges.0 += 1,
-        Navigation::Parent | Navigation::Nearest | Navigation::Ancestor => {
-            profile.ancestor_edges.0 += 1;
-        }
-        Navigation::Field(_)
-        | Navigation::Child
-        | Navigation::Prev
-        | Navigation::Prior
-        | Navigation::Leading
-        | Navigation::Next
-        | Navigation::Declaration
-        | Navigation::Shadowed => {}
     }
-}
 
-/// Iteratively tallies pushed predicates, regexes, and structural edge kinds for `root`.
-fn tally_shape(root: &CompiledShape, profile: &mut PlanProfile, pushed: &mut Count) {
-    tally_shape_local(root, profile, pushed);
-    let mut stack: Vec<&[CompiledEdge]> = Vec::new();
-    if !root.edges.is_empty() {
-        stack.push(&root.edges);
-    }
-    while let Some(edges) = stack.pop() {
-        let Some((edge, rest)) = edges.split_first() else {
-            continue;
+    /// Accumulates per-clause and per-rule profile counters for a single compiled draft clause.
+    fn accumulate_draft(&mut self, draft: &'a DraftClause) {
+        let clause = &draft.clause;
+        let rule_idx = clause.rule.0;
+        let Some(track) = self.rule_tracks.get_mut(rule_idx) else {
+            return;
         };
-        if !rest.is_empty() {
-            stack.push(rest);
+        self.owners.push(ClauseOwner {
+            rule: clause.rule,
+            clause_in_rule: clause.clause_in_rule,
+        });
+        if clause.literal_groups.is_empty()
+            && clause.regex_ids.is_empty()
+            && clause.file_guards.is_empty()
+            && clause.file_or_groups.is_empty()
+        {
+            self.prof.unscreened_clauses.0 += 1;
+            track.unscreened = Flag::Raised;
+        } else {
+            self.prof.screened_clauses.0 += 1;
         }
-        tally_edge_stats(edge, profile);
-        tally_shape_local(&edge.target, profile, pushed);
-        if !edge.target.edges.is_empty() {
-            stack.push(&edge.target.edges);
+        if draft.root.element != MatchElement::Node {
+            track.profile.token_root_clauses.0 += 1;
         }
+        if clause.needs_tokens == Flag::Raised {
+            self.prof.token_needing_clauses.0 += 1;
+        }
+        if clause.needs_cfg == Flag::Raised {
+            self.prof.cfg_needing_clauses.0 += 1;
+            track.cfg = Flag::Raised;
+        }
+        if clause.has_window == Flag::Raised {
+            self.prof.window_clauses.0 += 1;
+        }
+        track.profile.or_groups.0 += clause.file_or_groups.len() + clause.or_groups.len();
+        for cond in all_clause_conditions(clause) {
+            if !cond.reads.is_empty() {
+                self.prof.unpushed_fact_predicates.0 += 1;
+            }
+            if matches!(cond.regex, ConditionRegex::Pattern(_)) {
+                track.profile.regex_predicates.0 += 1;
+            }
+            if classify::has_win(&cond.condition.left) == Flag::Raised
+                || classify::has_win(&cond.condition.right) == Flag::Raised
+            {
+                track.profile.window_conditions.0 += 1;
+            }
+        }
+        for read in all_clause_conditions(clause).flat_map(|cond| cond.reads.iter()) {
+            if classify::is_flow(read.property) == Flag::Raised {
+                track.profile.flow_conditions.0 += 1;
+            } else if is_semantic_fact(read.property) == Flag::Raised {
+                track.profile.semantic_conditions.0 += 1;
+            } else {
+                // Non-flow, non-semantic fact reads are tracked by unpushed_fact_predicates.
+            }
+        }
+        self.tally_shape(&draft.root, rule_idx);
     }
 }
 
@@ -144,75 +222,6 @@ fn all_clause_conditions(clause: &CompiledClause) -> impl Iterator<Item = &Compi
     )
 }
 
-/// Accumulates per-clause and per-rule profile counters for a single compiled draft clause.
-fn accumulate_draft_profile(
-    draft: &DraftClause,
-    prof: &mut ProgramProfile,
-    rule_tracks: &mut [RuleProfileTrack],
-    owners: &mut Vec<ClauseOwner>,
-) {
-    let clause = &draft.clause;
-    let rule_idx = clause.rule.0;
-    let Some(track) = rule_tracks.get_mut(rule_idx) else {
-        return;
-    };
-    owners.push(ClauseOwner {
-        rule: clause.rule,
-        clause_in_rule: clause.clause_in_rule,
-    });
-    if clause.literal_groups.is_empty()
-        && clause.regex_ids.is_empty()
-        && clause.file_guards.is_empty()
-        && clause.file_or_groups.is_empty()
-    {
-        prof.unscreened_clauses.0 += 1;
-        track.unscreened = Flag::Raised;
-    } else {
-        prof.screened_clauses.0 += 1;
-    }
-    if draft.root.element != MatchElement::Node {
-        track.profile.token_root_clauses.0 += 1;
-    }
-    if clause.needs_tokens == Flag::Raised {
-        prof.token_needing_clauses.0 += 1;
-    }
-    if clause.needs_cfg == Flag::Raised {
-        prof.cfg_needing_clauses.0 += 1;
-        track.cfg = Flag::Raised;
-    }
-    if clause.has_window == Flag::Raised {
-        prof.window_clauses.0 += 1;
-    }
-    track.profile.or_groups.0 += clause.file_or_groups.len() + clause.or_groups.len();
-    tally_shape(
-        &draft.root,
-        &mut track.profile,
-        &mut prof.pushed_fact_predicates,
-    );
-    for cond in all_clause_conditions(clause) {
-        if !cond.reads.is_empty() {
-            prof.unpushed_fact_predicates.0 += 1;
-        }
-        if matches!(cond.regex, ConditionRegex::Pattern(_)) {
-            track.profile.regex_predicates.0 += 1;
-        }
-        if classify::has_win(&cond.condition.left) == Flag::Raised
-            || classify::has_win(&cond.condition.right) == Flag::Raised
-        {
-            track.profile.window_conditions.0 += 1;
-        }
-    }
-    for read in all_clause_conditions(clause).flat_map(|cond| cond.reads.iter()) {
-        if classify::is_flow(read.property) == Flag::Raised {
-            track.profile.flow_conditions.0 += 1;
-        } else if is_semantic_fact(read.property) == Flag::Raised {
-            track.profile.semantic_conditions.0 += 1;
-        } else {
-            // Non-flow, non-semantic fact reads are tracked by unpushed_fact_predicates.
-        }
-    }
-}
-
 /// Builds the static `ProgramProfile` (`EXPLAIN`) summary for a compiled pack.
 pub(super) fn build_profile(
     plans: &[MatchPlan],
@@ -232,14 +241,14 @@ pub(super) fn build_profile(
         .chain([any_tok.len()])
         .max()
         .unwrap_or(0);
-    let mut prof = ProgramProfile {
+    let init_prof = ProgramProfile {
         rules: Count(plans.len()),
         clauses: Count(drafts.len()),
         max_anchor_fanout: Count(max_fanout),
         high_fanout_kinds: build_high_fanout_kinds(by_kind),
         ..ProgramProfile::empty()
     };
-    let mut rule_tracks: Vec<RuleProfileTrack> = plans
+    let init_rule_tracks: Vec<RuleProfileTrack> = plans
         .iter()
         .map(|plan| RuleProfileTrack {
             profile: PlanProfile {
@@ -250,12 +259,23 @@ pub(super) fn build_profile(
             cfg: Flag::Lowered,
         })
         .collect();
-    let mut owners = Vec::with_capacity(drafts.len());
+    let mut builder = ProfileBuilder {
+        prof: init_prof,
+        rule_tracks: init_rule_tracks,
+        owners: Vec::with_capacity(drafts.len()),
+        edge_stack: Vec::with_capacity(16),
+    };
     for draft in drafts {
-        accumulate_draft_profile(draft, &mut prof, &mut rule_tracks, &mut owners);
+        builder.accumulate_draft(draft);
     }
-    let (mut unscr, mut tokr, mut unkey, mut descr, mut cfgr) =
-        (Vec::new(), Vec::new(), Vec::new(), Vec::new(), Vec::new());
+    let mut prof = builder.prof;
+    let rule_tracks = builder.rule_tracks;
+    let owners = builder.owners;
+    let mut unscr = Vec::with_capacity(rule_tracks.len());
+    let mut tokr = Vec::with_capacity(rule_tracks.len());
+    let mut unkey = Vec::with_capacity(rule_tracks.len());
+    let mut descr = Vec::with_capacity(rule_tracks.len());
+    let mut cfgr = Vec::with_capacity(rule_tracks.len());
     let mut rule_profiles = Vec::with_capacity(rule_tracks.len());
     for (rule_idx, track) in rule_tracks.into_iter().enumerate() {
         let rule_prof = track.profile;

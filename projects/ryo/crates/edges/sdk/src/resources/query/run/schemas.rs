@@ -2,7 +2,7 @@
 
 use super::errors::RunError;
 use super::multi_types::{
-    CompareFinding, CompareHitSpan, ComparisonCompleteness, HostedCell, HostedRow, HostedTable,
+    CompareFinding, CompareHitSpan, ComparisonCompleteness, HostedCell, HostedTable,
     MultiFileRunReport, MultiFileRunRequest, MultiFileStats, RejectedFilePolicy,
 };
 use super::types::{
@@ -178,32 +178,50 @@ fn from_core_cell(cell: CompareCell) -> HostedCell {
     }
 }
 
-/// Validate column names for one hosted table reusing `col_names`.
-fn validate_hosted_columns<'a>(
-    columns: &'a [String],
-    col_names: &mut BTreeSet<&'a str>,
-) -> Result<(), RunError> {
-    col_names.clear();
-    for col in columns {
-        if col.trim().is_empty() || !col_names.insert(col.as_str()) {
-            return Err(RunError::InvalidHostedRelation);
-        }
-    }
-    Ok(())
+/// Stateful validator checking unique relation names and unique non-blank column names.
+struct HostedTableValidator<'a> {
+    /// Relation names already seen across the request's hosted tables.
+    seen: BTreeSet<&'a str>,
+    /// Column names seen within the current hosted table.
+    col_names: BTreeSet<&'a str>,
 }
 
-/// Convert one SDK `HostedRow` into a core `CompareRow`, rejecting mismatched column widths.
-fn convert_hosted_row(row: HostedRow, col_len: usize) -> Result<CompareRow, RunError> {
-    if row.cells.len() != col_len {
-        return Err(RunError::InvalidHostedRelation);
+impl<'a> HostedTableValidator<'a> {
+    /// Construct an empty hosted-table validator.
+    const fn new() -> Self {
+        Self {
+            seen: BTreeSet::new(),
+            col_names: BTreeSet::new(),
+        }
     }
-    let mut cells = Vec::with_capacity(row.cells.len());
-    for cell in row.cells {
-        cells.push(to_core_cell(cell)?);
+
+    /// Validate that every column name in one hosted table is non-blank and unique.
+    fn validate_columns(&mut self, columns: &'a [String]) -> Result<(), RunError> {
+        self.col_names = BTreeSet::new();
+        for col in columns {
+            if col.trim().is_empty() || !self.col_names.insert(col.as_str()) {
+                return Err(RunError::InvalidHostedRelation);
+            }
+        }
+        Ok(())
     }
-    Ok(CompareRow {
-        cells: cells.into_boxed_slice(),
-    })
+
+    /// Validate all hosted table names and column declarations prior to cell conversion.
+    fn validate_all(&mut self, tables: &'a [HostedTable]) -> Result<(), RunError> {
+        for table in tables {
+            if table.name.trim().is_empty() {
+                return Err(RunError::InvalidHostedRelation);
+            }
+            if table.name == BUILTIN_FILES_RELATION {
+                return Err(RunError::ReservedRelationName);
+            }
+            if !self.seen.insert(table.name.as_str()) {
+                return Err(RunError::DuplicateRelationName);
+            }
+            self.validate_columns(&table.columns)?;
+        }
+        Ok(())
+    }
 }
 
 /// Convert one validated SDK `HostedTable` into a core `RelationTable`.
@@ -214,40 +232,26 @@ fn convert_hosted_table(table: HostedTable) -> Result<RelationTable, RunError> {
         .into_iter()
         .map(|col| Box::from(col.as_str()))
         .collect();
-    let mut rows = Vec::with_capacity(table.rows.len());
-    for row in table.rows {
-        rows.push(convert_hosted_row(row, col_len)?);
-    }
+    let rows: Vec<CompareRow> = table
+        .rows
+        .into_iter()
+        .map(|row| {
+            if row.cells.len() != col_len {
+                return Err(RunError::InvalidHostedRelation);
+            }
+            let cells: Box<[CompareCell]> = row
+                .cells
+                .into_iter()
+                .map(to_core_cell)
+                .collect::<Result<Box<[_]>, _>>()?;
+            Ok(CompareRow { cells })
+        })
+        .collect::<Result<Vec<_>, _>>()?;
     Ok(RelationTable {
         name: Box::from(table.name.as_str()),
         columns,
         rows,
     })
-}
-
-/// Validate and convert caller-supplied SDK hosted tables into core `RelationTable`s.
-fn convert_hosted_tables(tables: Vec<HostedTable>) -> Result<Vec<RelationTable>, RunError> {
-    let mut seen: BTreeSet<&str> = BTreeSet::new();
-    let mut col_names: BTreeSet<&str> = BTreeSet::new();
-    for table in &tables {
-        if table.name.trim().is_empty() {
-            return Err(RunError::InvalidHostedRelation);
-        }
-        if table.name == BUILTIN_FILES_RELATION {
-            return Err(RunError::ReservedRelationName);
-        }
-        if !seen.insert(table.name.as_str()) {
-            return Err(RunError::DuplicateRelationName);
-        }
-        validate_hosted_columns(&table.columns, &mut col_names)?;
-    }
-    drop(col_names);
-    drop(seen);
-    let mut out = Vec::with_capacity(tables.len());
-    for table in tables {
-        out.push(convert_hosted_table(table)?);
-    }
-    Ok(out)
 }
 
 /// Validate and convert an SDK `MultiFileRunRequest` into a core `MultiFileRequest`.
@@ -256,7 +260,12 @@ pub(super) fn read_multi_file(request: MultiFileRunRequest) -> Result<MultiFileR
         return Err(RunError::EmptyFiles);
     }
     let files = convert_source_files(request.files)?;
-    let hosted_tables = convert_hosted_tables(request.hosted_tables)?;
+    HostedTableValidator::new().validate_all(&request.hosted_tables)?;
+    let hosted_tables: Vec<RelationTable> = request
+        .hosted_tables
+        .into_iter()
+        .map(convert_hosted_table)
+        .collect::<Result<Vec<_>, _>>()?;
     Ok(MultiFileRequest {
         files,
         hosted_tables,

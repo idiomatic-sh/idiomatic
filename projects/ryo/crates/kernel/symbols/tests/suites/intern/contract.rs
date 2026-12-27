@@ -183,7 +183,16 @@ fn exercise(service: &impl InternServicePort) {
     }
     let input = [Ok(b"fresh"), Ok(b"fresh"), Err("stop"), Ok(b"later")];
     let mut ids = TextIds::empty();
-    assert_eq!(service.intern_all(&mut words, input, &mut ids), Err("stop"));
+    assert_eq!(
+        service.intern_all(
+            &mut ryo_symbols::intern::types::InternBatch {
+                words: &mut words,
+                ids: &mut ids,
+            },
+            input,
+        ),
+        Err("stop")
+    );
     assert_eq!(ids.0.as_slice(), [TextId::from(3), TextId::from(3)]);
     assert_eq!(
         service.find(&words, b"later".as_slice().into()),

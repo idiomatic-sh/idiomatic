@@ -221,3 +221,70 @@ fn r4_09_dotted_and_nested_namespaces_scale_linearly_and_check_reachability() {
         ]
     );
 }
+
+#[test]
+fn r5_10_ts_enum_member_initializers_checked_in_early_syntax() {
+    let adapter = super::super::factory::new(QuietKit, UnitDecoder);
+    let mut storage = adapter.storage();
+
+    for (file, src) in [
+        (
+            "enum_init_dup.ts",
+            "enum E { A = (() => { let x; let x; return 1; })() }\n",
+        ),
+        (
+            "export_enum_init_dup.ts",
+            "export enum E { A = (() => { let x; let x; return 1; })() }\n",
+        ),
+        (
+            "const_enum_init_dup.ts",
+            "const enum E { A = (() => { let x; let x; return 1; })() }\n",
+        ),
+        (
+            "enum_init_with.ts",
+            "enum E { A = (() => { with (o) {} return 1; })() }\n",
+        ),
+    ] {
+        assert_matches_oxc_semantic_early_errors(file, src, true);
+        let mut probe = RejectProbe::default();
+        let res = open_outbound(
+            &adapter,
+            &mut probe,
+            &mut storage,
+            NameText::from(file),
+            ByteSlice::from(src.as_bytes()),
+        );
+        assert_eq!(
+            res,
+            Err(WalkError::Rejected),
+            "expected early-syntax rejection for {file}"
+        );
+        assert_ne!(probe.spans.len(), 0, "expected diagnostic span for {file}");
+        assert_eq!(probe.walks, 0, "expected zero walks for {file}");
+    }
+}
+
+#[test]
+fn r5_10_ts_enum_member_initializers_checked_in_flow_reach() {
+    assert_eq!(
+        collect_call_reach(
+            "enum_init_reach.ts",
+            concat!(
+                "enum E { A = (() => { live(); return 1; dead(); })() }\n",
+                "export enum E2 { B = (() => { liveExport(); return 2; deadExport(); })() }\n",
+                "function outer() {\n",
+                "  return;\n",
+                "  enum E3 { C = (() => { liveInDead(); return 3; deadInDead(); })() }\n",
+                "}\n",
+            ),
+        ),
+        vec![
+            (String::from("live"), 1),
+            (String::from("dead"), 0),
+            (String::from("liveExport"), 1),
+            (String::from("deadExport"), 0),
+            (String::from("liveInDead"), 1),
+            (String::from("deadInDead"), 0),
+        ]
+    );
+}

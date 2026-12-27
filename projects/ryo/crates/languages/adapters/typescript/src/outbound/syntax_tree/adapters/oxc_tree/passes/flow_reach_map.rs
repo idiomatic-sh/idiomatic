@@ -55,44 +55,102 @@ const fn min_euler(left: EulerEntry, right: EulerEntry) -> EulerEntry {
     }
 }
 
-/// Push or overwrite the boundary segment at `start` in strictly increasing offset order.
-#[inline]
-fn push_segment(segments: &mut Vec<ReachSegment>, start: u32, region: RegionIdx) {
-    if let Some(last) = segments.last_mut()
-        && last.start == start
-    {
-        last.region = region;
-        return;
-    }
-    segments.push(ReachSegment { start, region });
+/// Sweep-line builder producing disjoint offset segments and a laminar Euler tour in one pass.
+struct LaminarSweep<'a> {
+    /// Sorted laminar dead/fresh-root regions whose `euler_pos` fields are populated in place.
+    regions: &'a mut [ReachRegion],
+    /// Stack of currently open region indices.
+    stack: Vec<u32>,
+    /// Output disjoint offset boundary segments.
+    segments: &'a mut Vec<ReachSegment>,
+    /// Output Euler tour sequence for bottom-up LCA construction.
+    euler: Vec<EulerEntry>,
 }
 
-/// Pop all active regions ending at or before `offset`, emitting segment boundaries and Euler exits.
-fn close_ended_regions(
-    regions: &[ReachRegion],
-    stack: &mut Vec<u32>,
-    segments: &mut Vec<ReachSegment>,
-    euler: &mut Vec<EulerEntry>,
-    offset: u32,
-) {
-    while let Some(&top) = stack.last() {
-        let top_idx = usize::try_from(top).unwrap_or(usize::MAX);
-        let Some(top_end) = regions.get(top_idx).map(|reg| reg.span.end) else {
-            break;
-        };
-        if top_end > offset {
-            break;
+impl LaminarSweep<'_> {
+    /// Push or overwrite the boundary segment at `start` in strictly increasing offset order.
+    #[inline]
+    fn push_segment(&mut self, start: u32, region: RegionIdx) {
+        if let Some(last) = self.segments.last_mut()
+            && last.start == start
+        {
+            last.region = region;
+            return;
         }
-        if stack.pop().is_none() {
-            break;
+        self.segments.push(ReachSegment { start, region });
+    }
+
+    /// Pop all active regions ending at or before `offset`, emitting segment boundaries and Euler exits.
+    fn close_ended_regions(&mut self, offset: u32) {
+        while let Some(&top) = self.stack.last() {
+            let top_idx = usize::try_from(top).unwrap_or(usize::MAX);
+            let Some(top_end) = self.regions.get(top_idx).map(|reg| reg.span.end) else {
+                break;
+            };
+            if top_end > offset {
+                break;
+            }
+            if self.stack.pop().is_none() {
+                break;
+            }
+            let next_region = self
+                .stack
+                .last()
+                .copied()
+                .map_or(RegionIdx::None, RegionIdx::At);
+            let next_depth = u32::try_from(self.stack.len()).unwrap_or(u32::MAX);
+            self.push_segment(top_end, next_region);
+            self.euler.push(EulerEntry {
+                depth: next_depth,
+                region: next_region,
+            });
         }
-        let next_region = stack.last().copied().map_or(RegionIdx::None, RegionIdx::At);
-        let next_depth = u32::try_from(stack.len()).unwrap_or(u32::MAX);
-        push_segment(segments, top_end, next_region);
-        euler.push(EulerEntry {
-            depth: next_depth,
-            region: next_region,
+    }
+
+    /// Run the single sweep across all sorted regions and return the completed Euler tour.
+    fn run(mut self) -> Vec<EulerEntry> {
+        self.euler.push(EulerEntry {
+            depth: 0,
+            region: RegionIdx::None,
         });
+        for idx in 0..self.regions.len() {
+            let Some(cur_span) = self.regions.get(idx).map(|reg| reg.span) else {
+                break;
+            };
+            self.close_ended_regions(cur_span.start);
+            if cur_span.start < cur_span.end
+                && let Ok(raw) = u32::try_from(idx)
+            {
+                let euler_pos = u32::try_from(self.euler.len()).unwrap_or(u32::MAX);
+                if let Some(slot) = self.regions.get_mut(idx) {
+                    slot.euler_pos = euler_pos;
+                }
+                self.push_segment(cur_span.start, RegionIdx::At(raw));
+                self.stack.push(raw);
+                let depth = u32::try_from(self.stack.len()).unwrap_or(u32::MAX);
+                self.euler.push(EulerEntry {
+                    depth,
+                    region: RegionIdx::At(raw),
+                });
+            }
+        }
+        while let Some(top) = self.stack.pop() {
+            let top_idx = usize::try_from(top).unwrap_or(usize::MAX);
+            if let Some(top_end) = self.regions.get(top_idx).map(|reg| reg.span.end) {
+                let next_region = self
+                    .stack
+                    .last()
+                    .copied()
+                    .map_or(RegionIdx::None, RegionIdx::At);
+                let next_depth = u32::try_from(self.stack.len()).unwrap_or(u32::MAX);
+                self.push_segment(top_end, next_region);
+                self.euler.push(EulerEntry {
+                    depth: next_depth,
+                    region: next_region,
+                });
+            }
+        }
+        self.euler
     }
 }
 
@@ -159,53 +217,15 @@ impl ReachabilityMap {
         });
         self.regions
             .dedup_by(|right, left| left.span == right.span && left.reachable == right.reachable);
-        let mut stack: Vec<u32> = Vec::new();
-        let mut euler: Vec<EulerEntry> =
-            Vec::with_capacity(self.regions.len().saturating_mul(2).saturating_add(1));
-        euler.push(EulerEntry {
-            depth: 0,
-            region: RegionIdx::None,
-        });
-        self.segments.reserve(self.regions.len().saturating_mul(2));
-        for idx in 0..self.regions.len() {
-            let Some(cur_span) = self.regions.get(idx).map(|reg| reg.span) else {
-                break;
-            };
-            close_ended_regions(
-                &self.regions,
-                &mut stack,
-                &mut self.segments,
-                &mut euler,
-                cur_span.start,
-            );
-            if cur_span.start < cur_span.end
-                && let Ok(raw) = u32::try_from(idx)
-            {
-                let euler_pos = u32::try_from(euler.len()).unwrap_or(u32::MAX);
-                if let Some(slot) = self.regions.get_mut(idx) {
-                    slot.euler_pos = euler_pos;
-                }
-                push_segment(&mut self.segments, cur_span.start, RegionIdx::At(raw));
-                stack.push(raw);
-                let depth = u32::try_from(stack.len()).unwrap_or(u32::MAX);
-                euler.push(EulerEntry {
-                    depth,
-                    region: RegionIdx::At(raw),
-                });
-            }
+        let region_count = self.regions.len();
+        self.segments.reserve(region_count.saturating_mul(2));
+        let euler = LaminarSweep {
+            regions: &mut self.regions,
+            stack: Vec::with_capacity(region_count.min(64)),
+            segments: &mut self.segments,
+            euler: Vec::with_capacity(region_count.saturating_mul(2).saturating_add(1)),
         }
-        while let Some(top) = stack.pop() {
-            let top_idx = usize::try_from(top).unwrap_or(usize::MAX);
-            if let Some(top_end) = self.regions.get(top_idx).map(|reg| reg.span.end) {
-                let next_region = stack.last().copied().map_or(RegionIdx::None, RegionIdx::At);
-                let next_depth = u32::try_from(stack.len()).unwrap_or(u32::MAX);
-                push_segment(&mut self.segments, top_end, next_region);
-                euler.push(EulerEntry {
-                    depth: next_depth,
-                    region: next_region,
-                });
-            }
-        }
+        .run();
         self.build_segtree(&euler);
     }
 

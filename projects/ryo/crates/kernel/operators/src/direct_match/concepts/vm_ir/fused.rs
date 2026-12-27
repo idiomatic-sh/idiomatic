@@ -47,7 +47,10 @@ impl MinLenIndex {
         }
         let cap = u16::try_from(byte_len).unwrap_or(u16::MAX);
         let end = self.entries.partition_point(|&(min_len, _)| min_len <= cap);
-        self.entries.get(..end).unwrap_or(&[])
+        match self.entries.get(..end) {
+            Some(slice) => slice,
+            None => &[],
+        }
     }
 
     /// Iterate over every clause ordinal stored in this index.
@@ -101,26 +104,53 @@ impl BuildNode {
     }
 }
 
-/// Insert one byte prefix path into the mutable prefix trie and attach `group_id` at the terminal node.
-fn insert_prefix_trie_path(build_nodes: &mut Vec<BuildNode>, prefix: &[u8], group_id: u32) {
-    let mut cur = 0_usize;
-    for &byte in prefix {
-        let next_idx =
-            if let Some(&existing) = build_nodes.get(cur).and_then(|node| node.edges.get(&byte)) {
+/// Mutable prefix-trie arena builder used only during `ExcludePrefixIndex::from_entries`.
+struct PrefixTrieBuilder {
+    /// Builder nodes allocated sequentially starting from root `0`.
+    nodes: Vec<BuildNode>,
+}
+
+impl PrefixTrieBuilder {
+    /// Create a builder initialized with an empty root node.
+    fn new() -> Self {
+        Self {
+            nodes: vec![BuildNode::empty()],
+        }
+    }
+
+    /// Insert one byte prefix path into the mutable prefix trie and attach `group_id` at the terminal node.
+    fn insert_path(&mut self, prefix: &[u8], group_id: u32) {
+        let mut cur = 0_usize;
+        for &byte in prefix {
+            let next_idx = if let Some(&existing) =
+                self.nodes.get(cur).and_then(|node| node.edges.get(&byte))
+            {
                 usize::try_from(existing).unwrap_or(0)
             } else {
-                let new_id = u32::try_from(build_nodes.len()).unwrap_or(u32::MAX);
-                let new_idx = build_nodes.len();
-                build_nodes.push(BuildNode::empty());
-                if let Some(node) = build_nodes.get_mut(cur) {
+                let new_id = u32::try_from(self.nodes.len()).unwrap_or(u32::MAX);
+                let new_idx = self.nodes.len();
+                self.nodes.push(BuildNode::empty());
+                if let Some(node) = self.nodes.get_mut(cur) {
                     node.edges.extend([(byte, new_id)]);
                 }
                 new_idx
             };
-        cur = next_idx;
+            cur = next_idx;
+        }
+        if let Some(node) = self.nodes.get_mut(cur) {
+            node.group = ExcludeGroupSlot::Group(group_id);
+        }
     }
-    if let Some(node) = build_nodes.get_mut(cur) {
-        node.group = ExcludeGroupSlot::Group(group_id);
+
+    /// Freeze the builder into compact immutable trie nodes.
+    fn finish(self) -> Box<[ExcludePrefixNode]> {
+        self.nodes
+            .into_iter()
+            .map(|node| ExcludePrefixNode {
+                edges: node.edges.into_iter().collect(),
+                group: node.group,
+            })
+            .collect()
     }
 }
 
@@ -140,7 +170,7 @@ impl ExcludePrefixIndex {
         }
         raw_entries.sort_unstable_by(|lhs, rhs| lhs.0.cmp(&rhs.0).then_with(|| lhs.1.cmp(&rhs.1)));
         raw_entries.dedup();
-        let mut build_nodes: Vec<BuildNode> = vec![BuildNode::empty()];
+        let mut builder = PrefixTrieBuilder::new();
         let mut flat_entries: Vec<(u32, ClauseId)> = Vec::with_capacity(raw_entries.len());
         let mut group_count = 0_u32;
         for group in raw_entries.chunk_by(|lhs, rhs| lhs.0 == rhs.0) {
@@ -149,18 +179,11 @@ impl ExcludePrefixIndex {
             };
             let group_id = group_count;
             group_count = group_count.saturating_add(1);
-            insert_prefix_trie_path(&mut build_nodes, prefix.as_ref(), group_id);
+            builder.insert_path(prefix.as_ref(), group_id);
             flat_entries.extend(group.iter().map(|&(_, cid)| (group_id, cid)));
         }
-        let nodes: Vec<ExcludePrefixNode> = build_nodes
-            .into_iter()
-            .map(|node| ExcludePrefixNode {
-                edges: node.edges.into_iter().collect(),
-                group: node.group,
-            })
-            .collect();
         Self {
-            nodes: nodes.into_boxed_slice(),
+            nodes: builder.finish(),
             entries: flat_entries.into_boxed_slice(),
         }
     }
@@ -186,7 +209,8 @@ impl ExcludePrefixIndex {
             return Ok(());
         }
         let mut matched_lo = 0_u64;
-        let mut matched_hi: Vec<u32> = Vec::new();
+        let hi_cap = self.nodes.len().saturating_sub(64).min(bytes.len());
+        let mut matched_hi: Vec<u32> = Vec::with_capacity(hi_cap);
         let mut cur = 0_usize;
         for &byte in bytes {
             let Some(node) = self.nodes.get(cur) else {
@@ -469,34 +493,42 @@ fn classify_slice_bytes(bytes: &[u8]) -> SliceByteClasses {
     }
 }
 
-/// Evaluate one `FusedRegexChunk` against `bytes` and invoke `visit` for every matching clause.
-#[inline]
-fn dispatch_one_chunk<E>(
-    chunk: &super::trie::FusedRegexChunk,
-    bytes: &[u8],
-    classes: SliceByteClasses,
-    visit: &mut impl FnMut(ClauseId) -> Result<(), E>,
-) -> Result<(), E> {
-    if chunk.needs_ascii_non_ws == Flag::Raised && classes.has_ascii_non_ws == Flag::Lowered {
-        return Ok(());
-    }
-    if chunk.needs_digit == Flag::Raised && classes.has_digit == Flag::Lowered {
-        return Ok(());
-    }
-    if let super::trie::ChunkPrefilter::AsciiCaseInsensitive(automaton) = &chunk.prefilter
-        && automaton.is_match(bytes) == Flag::Lowered
-    {
-        return Ok(());
-    }
-    let matches = chunk.set.matches(bytes);
-    if matches.matched_any() == Flag::Raised {
-        for pat_idx in matches.iter() {
-            if let Some(&cid) = chunk.clauses.get(pat_idx) {
-                visit(cid)?;
+/// Stateful visitor wrapper dispatching fused regex chunks via `&mut self`.
+struct ChunkVisitor<F>(F);
+
+impl<F, E> ChunkVisitor<F>
+where
+    F: FnMut(ClauseId) -> Result<(), E>,
+{
+    /// Evaluate one `FusedRegexChunk` against `bytes` and invoke the visitor for every matching clause.
+    #[inline]
+    fn dispatch_chunk(
+        &mut self,
+        chunk: &super::trie::FusedRegexChunk,
+        bytes: &[u8],
+        classes: SliceByteClasses,
+    ) -> Result<(), E> {
+        if chunk.needs_ascii_non_ws == Flag::Raised && classes.has_ascii_non_ws == Flag::Lowered {
+            return Ok(());
+        }
+        if chunk.needs_digit == Flag::Raised && classes.has_digit == Flag::Lowered {
+            return Ok(());
+        }
+        if let super::trie::ChunkPrefilter::AsciiCaseInsensitive(automaton) = &chunk.prefilter
+            && automaton.is_match(bytes) == Flag::Lowered
+        {
+            return Ok(());
+        }
+        let matches = chunk.set.matches(bytes);
+        if matches.matched_any() == Flag::Raised {
+            for pat_idx in matches.iter() {
+                if let Some(&cid) = chunk.clauses.get(pat_idx) {
+                    (self.0)(cid)?;
+                }
             }
         }
+        Ok(())
     }
-    Ok(())
 }
 
 /// Borrowed per-clause admission table passed to bounded chunk admission checks.
@@ -541,13 +573,14 @@ pub(crate) fn dispatch_fused_bucket<E>(
         visit(cid)?;
     }
     if !bucket.regex_chunks.is_empty() {
+        let mut visitor = ChunkVisitor(&mut visit);
         match live_chunks {
             LiveChunkList::Precomputed(idxs) => {
                 if !idxs.is_empty() {
                     let classes = classify_slice_bytes(bytes);
                     for &ci in idxs {
                         if let Some(chunk) = bucket.regex_chunks.get(ci) {
-                            dispatch_one_chunk(chunk, bytes, classes, &mut visit)?;
+                            visitor.dispatch_chunk(chunk, bytes, classes)?;
                         }
                     }
                 }
@@ -565,7 +598,7 @@ pub(crate) fn dispatch_fused_bucket<E>(
                                 computed
                             }
                         };
-                        dispatch_one_chunk(chunk, bytes, classes, &mut visit)?;
+                        visitor.dispatch_chunk(chunk, bytes, classes)?;
                     }
                 }
             }

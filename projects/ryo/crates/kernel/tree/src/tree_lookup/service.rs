@@ -164,14 +164,16 @@ where
             roots
         });
         let first = attached.partition_point(|child| child.host < at);
+        let trailing = match attached.get(first..) {
+            Some(slice) => slice,
+            None => &[],
+        };
         Element::from((columns, at))
             .children
             .iter()
             .copied()
             .chain(
-                attached
-                    .get(first..)
-                    .unwrap_or_default()
+                trailing
                     .iter()
                     .take_while(move |child| child.host == at)
                     .map(|child| child.root),

@@ -4,7 +4,6 @@ use super::super::super::types::{
     ChildCollector, FieldFilter, InterestFilter, InterestTable, OxcNode,
 };
 use super::super::{child_emit, facts};
-use super::visit_children_collector;
 use crate::domain::syntax::types::{self as syntax_types, Kind};
 use child_emit::NodeSink;
 use ryo_language::connection::errors::WalkError;
@@ -33,26 +32,29 @@ impl<'ast> NodeSink<'ast> for StackSink<'_, 'ast> {
     }
 }
 
-/// Push filtered direct children of `node` onto `stack` in reverse LIFO order.
-#[inline]
-fn push_node_children<'ast>(
-    node: OxcNode<'ast>,
-    len: Offset,
-    table: &InterestTable,
-    stack: &mut Vec<WalkFrame<'ast>>,
-) {
-    let base = stack.len();
-    let mut sink = StackSink(stack);
-    let mut sub = ChildCollector {
-        out: &mut sink,
-        interest: InterestFilter::Table(table),
-        wanted: FieldFilter::All,
-        parent_ctx: child_emit::parent_context_of(node),
-        sib_edges: SiblingEdges::Both,
-    };
-    visit_children_collector(node, len, &mut sub);
-    if let Some(pushed) = stack.get_mut(base..) {
-        pushed.reverse();
+/// Explicit LIFO traversal stack owning child push + reverse ordering.
+struct PreorderStack<'ast> {
+    /// Active enter/leave worklist frames.
+    frames: Vec<WalkFrame<'ast>>,
+}
+
+impl<'ast> PreorderStack<'ast> {
+    /// Push filtered direct children of `node` onto `self.frames` in reverse LIFO order.
+    #[inline]
+    fn push_node_children(&mut self, node: OxcNode<'ast>, len: Offset, table: &InterestTable) {
+        let base = self.frames.len();
+        let mut sink = StackSink(&mut self.frames);
+        let mut sub = ChildCollector {
+            out: &mut sink,
+            interest: InterestFilter::Table(table),
+            wanted: FieldFilter::All,
+            parent_ctx: child_emit::parent_context_of(node),
+            sib_edges: SiblingEdges::Both,
+        };
+        super::visit_children_collector(&mut sub, node, len);
+        if let Some(pushed) = self.frames.get_mut(base..) {
+            pushed.reverse();
+        }
     }
 }
 
@@ -66,28 +68,29 @@ pub(in super::super::super) fn walk_preorder<'ast, V>(
 where
     V: PreorderVisitorServicePort<OxcNode<'ast>>,
 {
-    let mut stack = Vec::with_capacity(WALK_STACK_INIT_CAP);
-    stack.push(WalkFrame::Enter(root));
-    while let Some(frame) = stack.pop() {
+    let mut stack = PreorderStack {
+        frames: Vec::with_capacity(WALK_STACK_INIT_CAP),
+    };
+    stack.frames.push(WalkFrame::Enter(root));
+    while let Some(frame) = stack.frames.pop() {
         match frame {
             WalkFrame::Leave(node) => visitor.leave(node),
             WalkFrame::Enter(node) => {
                 let bits = syntax_types::kind_bits(Kind::Node(node.node));
-                let interest = table
-                    .0
-                    .get(usize::from(u16::from(bits)))
-                    .copied()
-                    .unwrap_or(NodeInterest::Visit);
+                let interest = match table.0.get(usize::from(u16::from(bits))) {
+                    Some(&entry) => entry,
+                    None => NodeInterest::Visit,
+                };
                 match interest {
                     NodeInterest::DescendOnly => {
                         if node.leaf == Flag::Lowered {
-                            push_node_children(node, len, table, &mut stack);
+                            stack.push_node_children(node, len, table);
                         }
                     }
                     NodeInterest::AncestorsOnly if node.leaf == Flag::Lowered => {
                         if visitor.enter_ancestor(node, bits)? == WalkDecision::Descend {
-                            stack.push(WalkFrame::Leave(node));
-                            push_node_children(node, len, table, &mut stack);
+                            stack.frames.push(WalkFrame::Leave(node));
+                            stack.push_node_children(node, len, table);
                         }
                     }
                     NodeInterest::SkipSubtree | NodeInterest::AncestorsOnly => {}
@@ -97,8 +100,8 @@ where
                     NodeInterest::Visit => {
                         if visitor.enter(node, facts::node_facts_of(node))? == WalkDecision::Descend
                         {
-                            stack.push(WalkFrame::Leave(node));
-                            push_node_children(node, len, table, &mut stack);
+                            stack.frames.push(WalkFrame::Leave(node));
+                            stack.push_node_children(node, len, table);
                         }
                     }
                 }

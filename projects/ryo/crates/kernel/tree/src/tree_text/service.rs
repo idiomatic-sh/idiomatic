@@ -67,11 +67,10 @@ impl<'a> Iterator for DiagnosticRows<'a> {
             start: entry.key.span.start,
             end: entry.key.span.end,
             metadata: entry.key.metadata,
-            message: NameText::from(
-                <&str>::from(self.texts)
-                    .get(entry.text.clone())
-                    .unwrap_or_default(),
-            ),
+            message: match <&str>::from(self.texts).get(entry.text.clone()) {
+                Some(text) => NameText::from(text),
+                None => NameText::from(""),
+            },
         })
     }
     fn size_hint(&self) -> (usize, Option<usize>) {

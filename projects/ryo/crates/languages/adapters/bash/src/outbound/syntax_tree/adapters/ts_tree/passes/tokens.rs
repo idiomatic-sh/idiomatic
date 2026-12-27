@@ -22,24 +22,32 @@ fn accepts(selection: TokenSelection, kind: KindBits, significance: TokenSignifi
     }
 }
 
-/// Emit a whitespace trivia gap `start..end` when non-empty and selected.
-fn push_whitespace_gap(
-    start: usize,
-    end: usize,
+/// Stateful sink emitting direct lexical and whitespace-trivia tokens for one Bash node.
+struct TokenEmitter<'a> {
+    /// Vocabulary kind bits for whitespace trivia.
     ws_kind: KindBits,
+    /// Caller's token selection filter.
     selection: TokenSelection,
-    out: &mut Vec<SyntaxToken>,
-) {
-    if start < end && accepts(selection, ws_kind, TokenSignificance::Trivia) == Flag::Raised {
-        out.push(SyntaxToken {
-            kind: ws_kind,
-            field: FieldCode::NO_FIELD,
-            span: ByteSpan {
-                start: schemas::to_offset(start),
-                end: schemas::to_offset(end),
-            },
-            significance: TokenSignificance::Trivia,
-        });
+    /// Output token buffer.
+    out: &'a mut Vec<SyntaxToken>,
+}
+
+impl TokenEmitter<'_> {
+    /// Emit a whitespace trivia gap `start..end` when non-empty and selected.
+    fn push_whitespace_gap(&mut self, start: usize, end: usize) {
+        if start < end
+            && accepts(self.selection, self.ws_kind, TokenSignificance::Trivia) == Flag::Raised
+        {
+            self.out.push(SyntaxToken {
+                kind: self.ws_kind,
+                field: FieldCode::NO_FIELD,
+                span: ByteSpan {
+                    start: schemas::to_offset(start),
+                    end: schemas::to_offset(end),
+                },
+                significance: TokenSignificance::Trivia,
+            });
+        }
     }
 }
 
@@ -68,6 +76,11 @@ pub(in super::super) fn push_node_tokens(
         return;
     }
 
+    let mut emitter = TokenEmitter {
+        ws_kind,
+        selection,
+        out,
+    };
     let mut cursor = raw.walk();
     let mut prev_end = raw.start_byte();
     if cursor.goto_first_child() {
@@ -75,7 +88,7 @@ pub(in super::super) fn push_node_tokens(
             let child = cursor.node();
             let child_start = child.start_byte();
             let child_end = child.end_byte();
-            push_whitespace_gap(prev_end, child_start, ws_kind, selection, out);
+            emitter.push_whitespace_gap(prev_end, child_start);
             let kind_id = child.kind_id();
             if schemas::is_ast(tables, kind_id) == Flag::Lowered {
                 let tok_kind = schemas::kind_bits(tables, kind_id);
@@ -88,7 +101,7 @@ pub(in super::super) fn push_node_tokens(
                     let field = cursor.field_id().map_or(FieldCode::NO_FIELD, |raw_id| {
                         schemas::field_code(tables, raw_id.get())
                     });
-                    out.push(SyntaxToken {
+                    emitter.out.push(SyntaxToken {
                         kind: tok_kind,
                         field,
                         span: ByteSpan {
@@ -107,63 +120,58 @@ pub(in super::super) fn push_node_tokens(
             }
         }
     }
-    push_whitespace_gap(prev_end, raw.end_byte(), ws_kind, selection, out);
-}
-
-/// Scan direct children of `node`, recording lexical tokens/whitespace into `mask` and pushing AST children.
-fn scan_token_children<'a>(
-    node: TsNode<'a>,
-    tables: &GrammarTables,
-    ws_kind: KindBits,
-    mask: &mut KindMask,
-    stack: &mut Vec<TsNode<'a>>,
-) {
-    let mut cursor = node.walk();
-    let mut prev_end = node.start_byte();
-    if cursor.goto_first_child() {
-        loop {
-            let child = cursor.node();
-            let child_start = child.start_byte();
-            let child_end = child.end_byte();
-            if prev_end < child_start {
-                mask.extend([ws_kind]);
-            }
-            if schemas::is_ast(tables, child.kind_id()) == Flag::Lowered {
-                mask.extend([schemas::kind_bits(tables, child.kind_id())]);
-            } else {
-                stack.push(child);
-            }
-            if child_end > prev_end {
-                prev_end = child_end;
-            }
-            if !cursor.goto_next_sibling() {
-                break;
-            }
-        }
-    }
-    if prev_end < node.end_byte() {
-        mask.extend([ws_kind]);
-    }
+    emitter.push_whitespace_gap(prev_end, raw.end_byte());
 }
 
 /// Compute the exact set of lexical token kinds present anywhere in `tree`.
 pub(in super::super) fn collect_token_kinds(tree: &Tree, tables: &GrammarTables) -> KindMask {
     let mut mask = KindMask::EMPTY;
     let ws_kind = syntax_types::kind_bits(Kind::Extra(Extra::Whitespace));
-    let mut stack = vec![tree.root_node()];
-    while let Some(node) = stack.pop() {
-        let kind_id = node.kind_id();
-        if schemas::is_ast(tables, kind_id) == Flag::Lowered {
-            mask.extend([schemas::kind_bits(tables, kind_id)]);
-            continue;
-        }
-        if schemas::is_leaf(tables, kind_id) == Flag::Raised || node.child_count() == 0_usize {
-            if let LeafToken::Present(tok_kind) = schemas::leaf_token(tables, kind_id) {
-                mask.extend([tok_kind]);
+    let mut cursor = tree.root_node().walk();
+    let mut prev_ends = Vec::with_capacity(32_usize);
+    let mut ascending = Flag::Lowered;
+    loop {
+        if ascending == Flag::Lowered {
+            let node = cursor.node();
+            let start = node.start_byte();
+            let end = node.end_byte();
+            if let Some(prev_end) = prev_ends.last_mut() {
+                if *prev_end < start {
+                    mask.extend([ws_kind]);
+                }
+                if end > *prev_end {
+                    *prev_end = end;
+                }
             }
-            continue;
+            let kind_id = node.kind_id();
+            if schemas::is_ast(tables, kind_id) == Flag::Lowered {
+                mask.extend([schemas::kind_bits(tables, kind_id)]);
+                ascending = Flag::Raised;
+            } else if schemas::is_leaf(tables, kind_id) == Flag::Raised
+                || node.child_count() == 0_usize
+            {
+                if let LeafToken::Present(tok_kind) = schemas::leaf_token(tables, kind_id) {
+                    mask.extend([tok_kind]);
+                }
+                ascending = Flag::Raised;
+            } else if cursor.goto_first_child() {
+                prev_ends.push(start);
+                continue;
+            } else {
+                ascending = Flag::Raised;
+            }
         }
-        scan_token_children(node, tables, ws_kind, &mut mask, &mut stack);
+        if cursor.goto_next_sibling() {
+            ascending = Flag::Lowered;
+        } else if cursor.goto_parent() {
+            if let Some(last_end) = prev_ends.pop()
+                && last_end < cursor.node().end_byte()
+            {
+                mask.extend([ws_kind]);
+            }
+        } else {
+            break;
+        }
     }
     mask
 }

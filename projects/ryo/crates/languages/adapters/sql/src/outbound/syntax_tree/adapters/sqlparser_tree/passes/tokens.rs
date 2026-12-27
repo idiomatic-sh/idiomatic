@@ -2,44 +2,146 @@
 
 use super::super::schemas;
 use super::super::types::{
-    CoverSkip, LazySqlDirectTokens, NodeLink, SpanOrder, SqlLexeme, SqlNodeRecord, TokenIndex,
-    TokenRange,
+    LazySqlDirectTokens, NodeLink, SqlLexeme, SqlNodeRecord, TokenIndex, TokenRange,
 };
 use ryo_language::walk::concepts::syntax_tree::schema::{
     SyntaxToken, TokenSelection, TokenSignificance,
 };
 use ryo_language::{ByteSpan, FieldCode, Flag};
 
+/// Direct token bucketing cursor over `(nodes, lexemes)`.
+struct TokenBucketer<'a> {
+    /// Sorted lexical tokens across the source file.
+    lexemes: &'a [SqlLexeme],
+    /// Contiguous direct tokens accumulated across all nodes.
+    direct_tokens: Vec<SyntaxToken>,
+}
+
+impl TokenBucketer<'_> {
+    /// Scan lexemes inside `owner_span` starting at `first_idx`, skipping tokens covered by `child_spans`.
+    fn emit_direct_tokens(
+        &mut self,
+        owner_span: ByteSpan,
+        first_idx: usize,
+        child_spans: &[(u32, ByteSpan)],
+    ) {
+        let mut lex_idx = first_idx;
+        let mut child_idx = 0_usize;
+        while let Some(&lex) = self.lexemes.get(lex_idx) {
+            if lex.span.start >= owner_span.end {
+                break;
+            }
+            if lex.span.start < owner_span.start || lex.span.end > owner_span.end {
+                lex_idx = lex_idx.saturating_add(1_usize);
+                continue;
+            }
+            if child_spans
+                .get(child_idx)
+                .is_some_and(|&(_, child)| child.end <= lex.span.start)
+            {
+                child_idx = child_idx.saturating_add(1_usize);
+                continue;
+            }
+            if let Some(rest) = child_spans.get(child_idx..) {
+                let covering_prefix =
+                    rest.partition_point(|&(_, child)| child.start <= lex.span.start);
+                if let Some(&(_, furthest)) = covering_prefix
+                    .checked_sub(1_usize)
+                    .and_then(|idx| rest.get(idx))
+                    && lex.span.end <= furthest.end
+                {
+                    let skip = match self.lexemes.get(lex_idx..) {
+                        Some(tail) => tail.partition_point(|item| item.span.end <= furthest.end),
+                        None => 0_usize,
+                    };
+                    lex_idx = lex_idx.saturating_add(skip.max(1_usize));
+                    continue;
+                }
+            }
+            self.direct_tokens.push(SyntaxToken {
+                kind: lex.kind,
+                field: FieldCode::NO_FIELD,
+                span: lex.span,
+                significance: lex.significance,
+            });
+            lex_idx = lex_idx.saturating_add(1_usize);
+        }
+    }
+}
+
 /// Lazily group direct lexical tokens contiguously per `SqlNode` from `(nodes, lexemes)`.
 pub(in super::super) fn bucket_direct_tokens(
     nodes: &[SqlNodeRecord],
     lexemes: &[SqlLexeme],
 ) -> LazySqlDirectTokens {
-    let mut direct_tokens = Vec::with_capacity(lexemes.len());
-    let mut ranges = Vec::with_capacity(nodes.len());
-    let mut child_spans = Vec::new();
-    let mut lex_hint = 0_usize;
+    let mut all_child_spans: Vec<(u32, ByteSpan)> = Vec::with_capacity(nodes.len());
     for rec in nodes {
-        let tok_start = schemas::checked_u32(direct_tokens.len());
-        if rec.span.end > rec.span.start {
-            lex_hint = collect_node_direct_tokens(
-                rec.span,
-                rec.first_child,
-                lex_hint,
-                nodes,
-                lexemes,
-                &mut child_spans,
-                &mut direct_tokens,
-            );
+        if rec.span.end > rec.span.start
+            && let NodeLink::Node(parent_id) = rec.parent
+        {
+            all_child_spans.push((parent_id.0, rec.span));
         }
-        let tok_end = schemas::checked_u32(direct_tokens.len());
+    }
+    all_child_spans.sort_unstable_by(|left, right| {
+        left.0
+            .cmp(&right.0)
+            .then_with(|| left.1.start.cmp(&right.1.start))
+            .then_with(|| right.1.end.cmp(&left.1.end))
+    });
+    let mut write = 0_usize;
+    let mut prev_owner = u32::MAX;
+    let mut max_end = ryo_language::Offset::from(0_u32);
+    for read in 0..all_child_spans.len() {
+        let Some(&(owner, span)) = all_child_spans.get(read) else {
+            break;
+        };
+        if owner != prev_owner || span.end > max_end {
+            prev_owner = owner;
+            max_end = span.end;
+            if let Some(dst) = all_child_spans.get_mut(write) {
+                *dst = (owner, span);
+            }
+            write = write.saturating_add(1_usize);
+        }
+    }
+    all_child_spans.truncate(write);
+
+    let mut bucketer = TokenBucketer {
+        lexemes,
+        direct_tokens: Vec::with_capacity(lexemes.len()),
+    };
+    let mut ranges = Vec::with_capacity(nodes.len());
+    let mut lex_hint = 0_usize;
+    let mut span_cursor = 0_usize;
+    for (owner_idx, rec) in nodes.iter().enumerate() {
+        let owner_u32 = schemas::checked_u32(owner_idx);
+        let rest_spans = match all_child_spans.get(span_cursor..) {
+            Some(tail) => tail,
+            None => &[],
+        };
+        let span_end = span_cursor
+            .saturating_add(rest_spans.partition_point(|&(owner, _)| owner <= owner_u32));
+        let owner_children = match all_child_spans.get(span_cursor..span_end) {
+            Some(slice) => slice,
+            None => &[],
+        };
+        span_cursor = span_end;
+
+        let tok_start = schemas::checked_u32(bucketer.direct_tokens.len());
+        let owner_span = rec.span;
+        if owner_span.end > owner_span.start {
+            let first_idx = find_first_lexeme(bucketer.lexemes, lex_hint, owner_span.start);
+            bucketer.emit_direct_tokens(owner_span, first_idx, owner_children);
+            lex_hint = first_idx;
+        }
+        let tok_end = schemas::checked_u32(bucketer.direct_tokens.len());
         ranges.push(TokenRange {
             start: TokenIndex(tok_start),
             end: TokenIndex(tok_end),
         });
     }
     LazySqlDirectTokens {
-        tokens: direct_tokens.into_boxed_slice(),
+        tokens: bucketer.direct_tokens.into_boxed_slice(),
         ranges: ranges.into_boxed_slice(),
     }
 }
@@ -98,7 +200,10 @@ pub(in super::super) fn push_span_lexemes(
         return;
     }
     let first_idx = lexemes.partition_point(|lex| lex.span.end <= span.start);
-    for &lex in lexemes.get(first_idx..).unwrap_or_default() {
+    let Some(tail) = lexemes.get(first_idx..) else {
+        return;
+    };
+    for &lex in tail {
         if lex.span.start >= span.end {
             break;
         }
@@ -148,8 +253,10 @@ fn find_first_lexeme(lexemes: &[SqlLexeme], hint: usize, target: ryo_language::O
         if cursor < limit || cursor == lexemes.len() {
             return cursor;
         }
-        let rest = lexemes.get(cursor..).unwrap_or_default();
-        return cursor.saturating_add(rest.partition_point(|lex| lex.span.end <= target));
+        if let Some(rest) = lexemes.get(cursor..) {
+            return cursor.saturating_add(rest.partition_point(|lex| lex.span.end <= target));
+        }
+        return cursor;
     }
     if hint > 0_usize
         && lexemes
@@ -159,124 +266,4 @@ fn find_first_lexeme(lexemes: &[SqlLexeme], hint: usize, target: ryo_language::O
         return hint;
     }
     lexemes.partition_point(|lex| lex.span.end <= target)
-}
-
-/// Collect direct lexemes owned by one node in a single canonical loop, skipping direct child spans.
-fn collect_node_direct_tokens(
-    owner_span: ByteSpan,
-    first_child: NodeLink,
-    lex_hint: usize,
-    nodes: &[SqlNodeRecord],
-    lexemes: &[SqlLexeme],
-    child_spans: &mut Vec<ByteSpan>,
-    out: &mut Vec<SyntaxToken>,
-) -> usize {
-    let first_idx = find_first_lexeme(lexemes, lex_hint, owner_span.start);
-    child_spans.clear();
-    let mut cursor = first_child;
-    while let NodeLink::Node(child_id) = cursor {
-        let Some(child_rec) = nodes.get(usize::try_from(child_id.0).unwrap_or(usize::MAX)) else {
-            break;
-        };
-        if child_rec.span.end > child_rec.span.start {
-            child_spans.push(child_rec.span);
-        }
-        cursor = child_rec.next_sibling;
-    }
-    normalize_child_spans(child_spans);
-
-    let mut lex_idx = first_idx;
-    let mut child_idx = 0_usize;
-    while let Some(&lex) = lexemes.get(lex_idx) {
-        if lex.span.start >= owner_span.end {
-            break;
-        }
-        if lex.span.start < owner_span.start || lex.span.end > owner_span.end {
-            lex_idx = lex_idx.saturating_add(1_usize);
-            continue;
-        }
-        if let CoverSkip::Until(end) = advance_child_cover(child_spans, &mut child_idx, lex.span) {
-            let rest = lexemes.get(lex_idx..).unwrap_or_default();
-            let skip = rest.partition_point(|item| item.span.end <= end);
-            lex_idx = lex_idx.saturating_add(skip.max(1_usize));
-            continue;
-        }
-        out.push(SyntaxToken {
-            kind: lex.kind,
-            field: FieldCode::NO_FIELD,
-            span: lex.span,
-            significance: lex.significance,
-        });
-        lex_idx = lex_idx.saturating_add(1_usize);
-    }
-    first_idx
-}
-
-/// Advance `child_idx` past intervals ending before `lex_span` and report any covering child span.
-fn advance_child_cover(
-    child_spans: &[ByteSpan],
-    child_idx: &mut usize,
-    lex_span: ByteSpan,
-) -> CoverSkip {
-    while child_spans
-        .get(*child_idx)
-        .is_some_and(|child| child.end <= lex_span.start)
-    {
-        *child_idx = child_idx.saturating_add(1_usize);
-    }
-    let mut cover = CoverSkip::None;
-    let mut probe = *child_idx;
-    while let Some(&child) = child_spans.get(probe) {
-        if child.start > lex_span.start {
-            break;
-        }
-        if lex_span.end <= child.end {
-            cover = match cover {
-                CoverSkip::None => CoverSkip::Until(child.end),
-                CoverSkip::Until(prev) => CoverSkip::Until(prev.max(child.end)),
-            };
-        }
-        probe = probe.saturating_add(1_usize);
-    }
-    cover
-}
-
-/// Sort `spans` by `(start, Reverse(end))` when unordered, then remove strictly nested intervals.
-fn normalize_child_spans(spans: &mut Vec<ByteSpan>) {
-    if spans.len() <= 1_usize {
-        return;
-    }
-    let mut order = SpanOrder::Sorted;
-    for pair in spans.windows(2) {
-        if let [left, right] = pair
-            && (left.start > right.start || (left.start == right.start && left.end < right.end))
-        {
-            order = SpanOrder::Unsorted;
-            break;
-        }
-    }
-    if order == SpanOrder::Unsorted {
-        spans.sort_unstable_by(|left, right| {
-            left.start
-                .cmp(&right.start)
-                .then_with(|| right.end.cmp(&left.end))
-        });
-    }
-    let mut write = 1_usize;
-    let mut max_end = spans
-        .first()
-        .map_or(ryo_language::Offset::from(0_u32), |span| span.end);
-    for read in 1..spans.len() {
-        let Some(&span) = spans.get(read) else {
-            break;
-        };
-        if span.end > max_end {
-            max_end = span.end;
-            if let Some(dst) = spans.get_mut(write) {
-                *dst = span;
-            }
-            write = write.saturating_add(1_usize);
-        }
-    }
-    spans.truncate(write);
 }

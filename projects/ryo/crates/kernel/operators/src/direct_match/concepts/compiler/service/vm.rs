@@ -7,7 +7,8 @@ use super::super::constants::{
     PROVEN_QUALIFIED_NAME, PROVEN_STATIC_NAME, PROVEN_STRING_ESCAPED_ZERO, VM_INIT_CAP,
 };
 use super::super::types::{ExportCaps, ProvenEdges, ProvenFacts, VmBuilder, VmReg, VmRootStep};
-use super::{classify, vm_analysis, vm_edge};
+use super::vm_edge::{EmitEdgeCtx, VmEdgeEmitter};
+use super::{classify, vm_analysis};
 use crate::direct_match::concepts::vm_ir::ops::{
     OpCheckData, RegexCheckData, SourceCheckData, VmOp, VmProgram, VmTupleSetCheck,
 };
@@ -28,6 +29,8 @@ use std::mem;
 pub(super) struct EmitShapeCtx {
     /// Target register holding the matched node or token.
     pub(super) reg: VmReg,
+    /// Next free VM register index available for child axes.
+    pub(super) next_reg: VmReg,
     /// Whether this shape is the clause root or a nested edge target.
     pub(super) step: VmRootStep,
     /// Whether captures in this shape are exported or probed only.
@@ -114,20 +117,14 @@ const fn fact_proven_bit(prop: SyntaxProperty) -> ProvenFacts {
     })
 }
 
-/// Returns whether a fact test is already satisfied by trie-proven root bits.
+/// Returns whether a fact test's operator/value is trie-provable and its bit is uniquely proven.
 fn is_fact_proven(
-    all_facts: &[CompiledFactTest],
     fact_test: &CompiledFactTest,
-    proven_facts: ProvenFacts,
+    unique_proven: ProvenFacts,
+    bit: ProvenFacts,
 ) -> Flag {
-    let bit = fact_proven_bit(fact_test.property);
     let proven = bit.0 != 0
-        && (proven_facts.0 & bit.0) != 0
-        && all_facts
-            .iter()
-            .filter(|other| other.property == fact_test.property)
-            .count()
-            == 1
+        && (unique_proven.0 & bit.0) != 0
         && match (fact_test.operator, &fact_test.expected) {
             (Comparison::Equal, CompiledFactConst::Number(0)) => matches!(
                 fact_test.property,
@@ -151,23 +148,31 @@ fn is_fact_proven(
 }
 
 impl VmBuilder {
-    /// Emits local checks, capture instructions, and child edges for `shape`.
+    /// Emits local checks, capture instructions, and child edges for `shape`, returning updated `next_reg`.
     pub(super) fn emit_shape(
         &mut self,
         shape: &mut CompiledShape,
         ctx: EmitShapeCtx,
-        next_reg: &mut VmReg,
         proven: EmitProven,
-    ) -> Result<(), DirectCompileError> {
+    ) -> Result<VmReg, DirectCompileError> {
         if usize::from(ctx.reg.0) >= MAX_VM_REGS {
             return Err(DirectCompileError::InvalidCapture);
         }
-        self.emit_local_checks(shape, ctx.reg, ctx.step, proven.facts)?;
+        self.emit_local_checks(shape, ctx.reg, ctx.step);
+        self.emit_regex_checks(shape, ctx.reg, ctx.step);
+        let effective_proven_facts =
+            if ctx.step == VmRootStep::Root && shape.element == MatchElement::Node {
+                proven.facts
+            } else {
+                ProvenFacts(0)
+            };
+        self.emit_fact_and_join_checks(shape, ctx.reg, effective_proven_facts)?;
 
         let is_proven_edge = |idx: Count| {
             ctx.step == VmRootStep::Root && idx.0 < 64 && (proven.edges.0 & (1_u64 << idx.0)) != 0
         };
 
+        let mut next_reg = ctx.next_reg;
         let mut next_slots = ctx.slots_so_far;
         let bound_slot = if ctx.export_caps == ExportCaps::Export {
             match shape.capture {
@@ -197,14 +202,17 @@ impl VmBuilder {
             if is_proven_edge(Count(idx)) {
                 continue;
             }
-            vm_edge::emit_edge(
-                self,
+            let out = VmEdgeEmitter(self).emit_edge(
                 edge,
-                ctx.reg,
-                next_reg,
-                ctx.export_caps,
-                &mut next_slots,
+                EmitEdgeCtx {
+                    src: ctx.reg,
+                    next_reg,
+                    export_caps: ctx.export_caps,
+                    slots_so_far: next_slots,
+                },
             )?;
+            next_reg = out.next_reg;
+            next_slots = out.slots_so_far;
         }
 
         if matches!(bound_slot, SlotTarget::Slot(_)) || has_cap_pattern {
@@ -237,26 +245,23 @@ impl VmBuilder {
             if is_proven_edge(Count(idx)) {
                 continue;
             }
-            vm_edge::emit_edge(
-                self,
+            let out = VmEdgeEmitter(self).emit_edge(
                 edge,
-                ctx.reg,
-                next_reg,
-                ctx.export_caps,
-                &mut next_slots,
+                EmitEdgeCtx {
+                    src: ctx.reg,
+                    next_reg,
+                    export_caps: ctx.export_caps,
+                    slots_so_far: next_slots,
+                },
             )?;
+            next_reg = out.next_reg;
+            next_slots = out.slots_so_far;
         }
-        Ok(())
+        Ok(next_reg)
     }
 
-    /// Emits local field-index, tag, operator, source, line, and regex checks for `shape`.
-    fn emit_local_checks(
-        &mut self,
-        shape: &mut CompiledShape,
-        reg: VmReg,
-        step: VmRootStep,
-        proven_facts: ProvenFacts,
-    ) -> Result<(), DirectCompileError> {
+    /// Emits local field-index, tag, operator, source, and line checks for `shape`.
+    fn emit_local_checks(&mut self, shape: &mut CompiledShape, reg: VmReg, step: VmRootStep) {
         let reg_u8 = reg.0;
         let trie_proven = if step == VmRootStep::Root && shape.element == MatchElement::Node {
             Flag::Raised
@@ -324,20 +329,14 @@ impl VmBuilder {
                 exact: shape.line_exact,
             });
         }
-        self.emit_regex_checks(shape, reg, step);
-        let effective_proven_facts = if trie_proven == Flag::Raised {
-            proven_facts
-        } else {
-            ProvenFacts(0)
-        };
-        self.emit_fact_and_join_checks(shape, reg, effective_proven_facts)
     }
 
     /// Emits prefix fast-path checks and remaining regex checks for `shape`.
     fn emit_regex_checks(&mut self, shape: &mut CompiledShape, reg: VmReg, step: VmRootStep) {
         let reg_u8 = reg.0;
-        let mut rem_matches = Vec::new();
-        for re in mem::take(&mut shape.matches) {
+        let raw_matches = mem::take(&mut shape.matches);
+        let mut rem_matches = Vec::with_capacity(raw_matches.len());
+        for re in raw_matches {
             if let CompiledRegex::StartsWith(prefix) = re {
                 self.ops.push(VmOp::CheckPrefix {
                     reg: reg_u8,
@@ -347,8 +346,9 @@ impl VmBuilder {
                 rem_matches.push(re);
             }
         }
-        let mut rem_excludes = Vec::new();
-        for re in mem::take(&mut shape.excludes) {
+        let raw_excludes = mem::take(&mut shape.excludes);
+        let mut rem_excludes = Vec::with_capacity(raw_excludes.len());
+        for re in raw_excludes {
             if let CompiledRegex::StartsWith(prefix) = re {
                 self.ops.push(VmOp::ExcludePrefix {
                     reg: reg_u8,
@@ -384,22 +384,24 @@ impl VmBuilder {
     ) -> Result<(), DirectCompileError> {
         let reg_u8 = reg.0;
         let raw_facts = mem::take(&mut shape.fact_tests);
-        let mut pending_facts: Vec<(usize, CompiledFactTest)> = Vec::with_capacity(raw_facts.len());
-        let mut keep_flags: Vec<Flag> = Vec::with_capacity(raw_facts.len());
+        let mut seen_once = 0_u16;
+        let mut seen_multi = 0_u16;
         for ft in &raw_facts {
-            keep_flags.push(
-                if is_fact_proven(&raw_facts, ft, proven_facts) == Flag::Raised {
-                    Flag::Lowered
-                } else {
-                    Flag::Raised
-                },
-            );
-        }
-        for (idx, (ft, keep)) in raw_facts.into_iter().zip(keep_flags).enumerate() {
-            if keep == Flag::Raised {
-                pending_facts.push((idx, ft));
+            let bit = fact_proven_bit(ft.property).0;
+            if bit != 0 {
+                seen_multi |= seen_once & bit;
+                seen_once |= bit;
             }
         }
+        let unique_proven = ProvenFacts(proven_facts.0 & seen_once & !seen_multi);
+        let mut pending_facts: Vec<(usize, CompiledFactTest)> = raw_facts
+            .into_iter()
+            .enumerate()
+            .filter(|(_, ft)| {
+                let bit = fact_proven_bit(ft.property);
+                is_fact_proven(ft, unique_proven, bit) == Flag::Lowered
+            })
+            .collect();
         pending_facts
             .sort_unstable_by_key(|(idx, fact)| (vm_analysis::fact_cost_rank(fact.property), *idx));
         for (_, ft) in pending_facts {
@@ -465,14 +467,17 @@ pub(super) fn compile_vm(
         node_kinds: config.node_kinds,
         live_slots: config.live_slots,
     };
-    let mut next_reg = VmReg(1);
     let root_ctx = EmitShapeCtx {
         reg: VmReg(0),
+        next_reg: VmReg(1),
         step: VmRootStep::Root,
         export_caps: ExportCaps::Export,
         slots_so_far: Count(0),
     };
-    builder.emit_shape(root, root_ctx, &mut next_reg, config.proven)?;
+    let final_reg = builder.emit_shape(root, root_ctx, config.proven)?;
+    if usize::from(final_reg.0) > MAX_VM_REGS {
+        return Err(DirectCompileError::InvalidCapture);
+    }
     for tc in tuple_checks {
         builder.ops.push(VmOp::CheckTupleSet(Box::new(tc)));
     }

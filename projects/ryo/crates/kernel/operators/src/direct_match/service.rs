@@ -22,23 +22,33 @@ use std::ops::AddAssign;
 /// Maximum retained capacity of `last_diagnostics` across files on a worker.
 const LAST_DIAGNOSTICS_RETAIN_CAP: usize = 64;
 
-/// Merge per-counter `Count` vectors element-wise without nested loop constructs.
-fn merge_count_vec(dst: &mut Vec<Count>, src: &[Count]) {
-    if dst.len() < src.len() {
-        dst.resize(src.len(), Count(0));
-    }
-    for (dst_item, src_item) in dst.iter_mut().zip(src) {
-        dst_item.0 += src_item.0;
+/// Borrowed mutable `Count` counter vector supporting element-wise accumulation.
+struct CountVecMut<'a>(&'a mut Vec<Count>);
+
+impl CountVecMut<'_> {
+    /// Merge per-counter `Count` values element-wise.
+    fn add_assign_slice(&mut self, src: &[Count]) {
+        if self.0.len() < src.len() {
+            self.0.resize(src.len(), Count(0));
+        }
+        for (dst_item, src_item) in self.0.iter_mut().zip(src) {
+            dst_item.0 += src_item.0;
+        }
     }
 }
 
-/// Merge per-counter nanosecond vectors element-wise without nested loop constructs.
-fn merge_u64_vec(dst: &mut Vec<u64>, src: &[u64]) {
-    if dst.len() < src.len() {
-        dst.resize(src.len(), 0);
-    }
-    for (dst_item, src_item) in dst.iter_mut().zip(src) {
-        *dst_item += *src_item;
+/// Borrowed mutable `u64` nanosecond vector supporting element-wise accumulation.
+struct U64VecMut<'a>(&'a mut Vec<u64>);
+
+impl U64VecMut<'_> {
+    /// Merge per-counter nanosecond values element-wise.
+    fn add_assign_slice(&mut self, src: &[u64]) {
+        if self.0.len() < src.len() {
+            self.0.resize(src.len(), 0);
+        }
+        for (dst_item, src_item) in self.0.iter_mut().zip(src) {
+            *dst_item += *src_item;
+        }
     }
 }
 
@@ -54,11 +64,10 @@ struct CanonicalFileRequest<'a> {
     source: ByteSlice<'a>,
     /// Optional caller profiling sink.
     profile: WalkProfile<'a>,
-    /// Whether to parse even when all programs screen out in order to collect syntax diagnostics.
-    force_parse_diagnostics: Flag,
 }
 
 /// Pre-parse screening outcome for a single canonical file execution.
+#[derive(Clone, Copy)]
 struct FileAdmission {
     /// Whether ordinary matching was admitted.
     match_admitted: Flag,
@@ -73,21 +82,6 @@ enum MatchProgramSlot<'a> {
     None,
     /// Ordinary matching active against this compiled program.
     Active(&'a DirectProgram),
-}
-
-/// Record emitted per-file and per-rule hit counts into `profile`.
-fn record_emitted_profile(results: &[DirectHit], profile: &mut WalkProfile<'_>) {
-    if let WalkProfile::Profiled(prof) = profile {
-        for hit in results {
-            prof.emitted_hits.0 += 1;
-            if prof.per_rule_emitted.len() <= hit.rule.0 {
-                prof.per_rule_emitted.resize(hit.rule.0 + 1, Count(0));
-            }
-            if let Some(slot) = prof.per_rule_emitted.get_mut(hit.rule.0) {
-                slot.0 += 1;
-            }
-        }
-    }
 }
 
 /// Direct-pull execution service wiring a syntax-tree provider, walk runner, and instrumentation.
@@ -161,14 +155,9 @@ where
         }
     }
 
-    /// Execute ONE canonical pipeline for a file:
-    /// 1. Pre-parse screening and union parser demand computation.
-    /// 2. ONE provider `open_tree` session running ordinary matching (AST, tokens, file, line),
-    ///    optional extraction, exclusions, and diagnostic collection through the single canonical VM
-    ///    and evaluator.
-    /// 3. Honest preservation of `SyntaxAcceptance` and collected diagnostics (never fabricating
-    ///    `Accepted` on unparsed screened extraction files, never running an alternate raw executor).
-    fn run_canonical_file(
+    /// Execute ONE canonical pipeline for a file after screening, returning early if screened out
+    /// and no extraction program is active.
+    fn run_screened_canonical_file(
         &mut self,
         mut req: CanonicalFileRequest<'_>,
         rows_out: &mut Vec<ExtractedRow>,
@@ -191,7 +180,6 @@ where
         };
         if admission.match_admitted == Flag::Lowered
             && admission.extract_admitted == Flag::Lowered
-            && req.force_parse_diagnostics == Flag::Lowered
             && extract_active == Flag::Lowered
         {
             if let WalkProfile::Profiled(prof) = &mut req.profile {
@@ -204,6 +192,33 @@ where
                 diagnostics: Vec::new(),
             });
         }
+        self.open_and_run_canonical_file(req, src, admission, rows_out)
+    }
+
+    /// Execute ONE canonical pipeline unconditionally opening the native syntax tree for diagnostics.
+    fn run_diagnosed_canonical_file(
+        &mut self,
+        mut req: CanonicalFileRequest<'_>,
+        rows_out: &mut Vec<ExtractedRow>,
+    ) -> Result<FileExecutionOutcome, WalkError> {
+        if let WalkProfile::Profiled(prof) = &mut req.profile {
+            prof.files_seen.0 += 1;
+        }
+        let raw: &[u8] = req.source.into();
+        let src = SourceBytes(raw);
+        let admission = self.screen_canonical_file(req.match_prog, req.extract, req.file, src);
+        self.open_and_run_canonical_file(req, src, admission, rows_out)
+    }
+
+    /// Open ONE provider session running matching, optional extraction, exclusions, and diagnostics,
+    /// retaining only syntax-independent findings when `SyntaxAcceptance::Rejected`.
+    fn open_and_run_canonical_file(
+        &mut self,
+        mut req: CanonicalFileRequest<'_>,
+        src: SourceBytes<'_>,
+        admission: FileAdmission,
+        rows_out: &mut Vec<ExtractedRow>,
+    ) -> Result<FileExecutionOutcome, WalkError> {
         if let WalkProfile::Profiled(prof) = &mut req.profile {
             prof.files_parsed.0 += 1;
         }
@@ -246,21 +261,44 @@ where
             Ok(acc) => acc,
             Err(WalkError::Rejected) => SyntaxAcceptance::Rejected,
             Err(err) => {
-                self.reset_last_diagnostics();
+                self.last_diagnostics.clear();
+                if self.last_diagnostics.capacity() > LAST_DIAGNOSTICS_RETAIN_CAP {
+                    self.last_diagnostics.shrink_to(LAST_DIAGNOSTICS_RETAIN_CAP);
+                }
                 self.last_diagnostics.extend_from_slice(&diagnostics);
                 return Err(err);
             }
         };
         if acceptance == SyntaxAcceptance::Rejected {
             rows_out.truncate(before_rows);
-            hits.clear();
+            match req.match_prog {
+                MatchProgramSlot::Active(program) => {
+                    hits.retain(|hit| {
+                        program.body.is_rule_syntax_independent(hit.rule) == Flag::Raised
+                    });
+                }
+                MatchProgramSlot::None => hits.clear(),
+            }
         }
-        self.reset_last_diagnostics();
+        self.last_diagnostics.clear();
+        if self.last_diagnostics.capacity() > LAST_DIAGNOSTICS_RETAIN_CAP {
+            self.last_diagnostics.shrink_to(LAST_DIAGNOSTICS_RETAIN_CAP);
+        }
         self.last_diagnostics.extend_from_slice(&diagnostics);
         if acceptance == SyntaxAcceptance::Undetermined {
             return Err(WalkError::Library);
         }
-        record_emitted_profile(&hits, &mut req.profile);
+        if let WalkProfile::Profiled(prof) = &mut req.profile {
+            for hit in &hits {
+                prof.emitted_hits.0 += 1;
+                if prof.per_rule_emitted.len() <= hit.rule.0 {
+                    prof.per_rule_emitted.resize(hit.rule.0 + 1, Count(0));
+                }
+                if let Some(slot) = prof.per_rule_emitted.get_mut(hit.rule.0) {
+                    slot.0 += 1;
+                }
+            }
+        }
         Ok(FileExecutionOutcome {
             acceptance,
             hits,
@@ -306,14 +344,13 @@ impl<P: SyntaxTreeProviderServicePort, R: WalkRunnerServicePort, I: Instruments>
     ) -> Result<Vec<DirectHit>, WalkError> {
         let start = self.instruments.enter(PointName::from(module_path!()));
         let mut unused_rows = Vec::new();
-        let outcome = self.run_canonical_file(
+        let outcome = self.run_screened_canonical_file(
             CanonicalFileRequest {
                 match_prog: MatchProgramSlot::Active(program),
                 extract: ExtractPlan::None,
                 file,
                 source,
                 profile: WalkProfile::Quiet,
-                force_parse_diagnostics: Flag::Lowered,
             },
             &mut unused_rows,
         );
@@ -334,14 +371,13 @@ impl<P: SyntaxTreeProviderServicePort, R: WalkRunnerServicePort, I: Instruments>
         profile: &mut ExecutionProfile,
     ) -> Result<Vec<DirectHit>, WalkError> {
         let mut unused_rows = Vec::new();
-        let outcome = self.run_canonical_file(
+        let outcome = self.run_screened_canonical_file(
             CanonicalFileRequest {
                 match_prog: MatchProgramSlot::Active(program),
                 extract: ExtractPlan::None,
                 file,
                 source,
                 profile: WalkProfile::Profiled(profile),
-                force_parse_diagnostics: Flag::Lowered,
             },
             &mut unused_rows,
         )?;
@@ -360,14 +396,13 @@ impl<P: SyntaxTreeProviderServicePort, R: WalkRunnerServicePort, I: Instruments>
         diagnostics: &mut Vec<ByteSpan>,
     ) -> Result<Vec<DirectHit>, WalkError> {
         let mut unused_rows = Vec::new();
-        let outcome = self.run_canonical_file(
+        let outcome = self.run_diagnosed_canonical_file(
             CanonicalFileRequest {
                 match_prog: MatchProgramSlot::Active(program),
                 extract: ExtractPlan::None,
                 file,
                 source,
                 profile: WalkProfile::Quiet,
-                force_parse_diagnostics: Flag::Raised,
             },
             &mut unused_rows,
         )?;
@@ -389,14 +424,13 @@ impl<P: SyntaxTreeProviderServicePort, R: WalkRunnerServicePort, I: Instruments>
         if program.is_empty() == Flag::Raised {
             return Ok(());
         }
-        let outcome = self.run_canonical_file(
+        let outcome = self.run_screened_canonical_file(
             CanonicalFileRequest {
                 match_prog: MatchProgramSlot::None,
                 extract: ExtractPlan::Extract(program),
                 file,
                 source,
                 profile: WalkProfile::Quiet,
-                force_parse_diagnostics: Flag::Lowered,
             },
             out,
         )?;
@@ -420,14 +454,13 @@ impl<P: SyntaxTreeProviderServicePort, R: WalkRunnerServicePort, I: Instruments>
             ProfileSink::Quiet => WalkProfile::Quiet,
             ProfileSink::Profiled(prof) => WalkProfile::Profiled(prof),
         };
-        self.run_canonical_file(
+        self.run_screened_canonical_file(
             CanonicalFileRequest {
                 match_prog: MatchProgramSlot::Active(program),
                 extract,
                 file,
                 source,
                 profile: walk_profile,
-                force_parse_diagnostics: Flag::Lowered,
             },
             rows_out,
         )
@@ -455,17 +488,17 @@ impl AddAssign<&Self> for ExecutionProfile {
         self.walk.matcher.anc_ns += rhs.walk.matcher.anc_ns;
         self.walk.matcher.sib_ns += rhs.walk.matcher.sib_ns;
         self.walk.matcher.keyed_sib_ns += rhs.walk.matcher.keyed_sib_ns;
-        merge_count_vec(&mut self.per_rule_dispatches, &rhs.per_rule_dispatches);
-        merge_count_vec(&mut self.per_rule_hits, &rhs.per_rule_hits);
-        merge_count_vec(&mut self.per_rule_emitted, &rhs.per_rule_emitted);
-        merge_count_vec(&mut self.per_clause_dispatches, &rhs.per_clause_dispatches);
-        merge_count_vec(&mut self.per_clause_hits, &rhs.per_clause_hits);
-        merge_count_vec(&mut self.per_kind_nodes, &rhs.per_kind_nodes);
-        merge_count_vec(&mut self.per_kind_fast_gate, &rhs.per_kind_fast_gate);
-        merge_count_vec(&mut self.per_kind_dispatches, &rhs.per_kind_dispatches);
-        merge_u64_vec(&mut self.per_rule_ns, &rhs.per_rule_ns);
-        merge_u64_vec(&mut self.per_clause_ns, &rhs.per_clause_ns);
-        merge_u64_vec(&mut self.per_kind_gate_ns, &rhs.per_kind_gate_ns);
-        merge_u64_vec(&mut self.per_kind_match_ns, &rhs.per_kind_match_ns);
+        CountVecMut(&mut self.per_rule_dispatches).add_assign_slice(&rhs.per_rule_dispatches);
+        CountVecMut(&mut self.per_rule_hits).add_assign_slice(&rhs.per_rule_hits);
+        CountVecMut(&mut self.per_rule_emitted).add_assign_slice(&rhs.per_rule_emitted);
+        CountVecMut(&mut self.per_clause_dispatches).add_assign_slice(&rhs.per_clause_dispatches);
+        CountVecMut(&mut self.per_clause_hits).add_assign_slice(&rhs.per_clause_hits);
+        CountVecMut(&mut self.per_kind_nodes).add_assign_slice(&rhs.per_kind_nodes);
+        CountVecMut(&mut self.per_kind_fast_gate).add_assign_slice(&rhs.per_kind_fast_gate);
+        CountVecMut(&mut self.per_kind_dispatches).add_assign_slice(&rhs.per_kind_dispatches);
+        U64VecMut(&mut self.per_rule_ns).add_assign_slice(&rhs.per_rule_ns);
+        U64VecMut(&mut self.per_clause_ns).add_assign_slice(&rhs.per_clause_ns);
+        U64VecMut(&mut self.per_kind_gate_ns).add_assign_slice(&rhs.per_kind_gate_ns);
+        U64VecMut(&mut self.per_kind_match_ns).add_assign_slice(&rhs.per_kind_match_ns);
     }
 }

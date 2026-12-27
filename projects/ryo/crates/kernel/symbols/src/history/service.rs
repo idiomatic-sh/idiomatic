@@ -92,17 +92,66 @@ impl<I: Instruments> HistoryServicePort for HistoryService<I> {
                 .unwrap_or(TextLookup::Missing);
         }
         if let InheritedMembers::Inherited(edge) = &history.common {
-            let found = find_page(history, edge, text, hash, limit);
+            let found = match resolve_leaf(edge, hash, limit) {
+                ResolvedLeaf::Missing => TextLookup::Missing,
+                ResolvedLeaf::Bucket(page, ceiling) => {
+                    find_in_bucket(history, page, text, hash, ceiling)
+                }
+                ResolvedLeaf::Collision(ids, ceiling) => {
+                    find_in_collision(history, ids, text, ceiling)
+                }
+            };
             if matches!(found, TextLookup::Found(_)) {
                 return found;
             }
         }
-        find_page(history, &history.members, text, hash, limit)
+        match resolve_leaf(&history.members, hash, limit) {
+            ResolvedLeaf::Missing => TextLookup::Missing,
+            ResolvedLeaf::Bucket(page, ceiling) => {
+                find_in_bucket(history, page, text, hash, ceiling)
+            }
+            ResolvedLeaf::Collision(ids, ceiling) => find_in_collision(history, ids, text, ceiling),
+        }
     }
     fn publish_history(&self, part: HistoryPart<'_>) -> FragmentHistory {
         self.instruments
             .measure(DictionaryPoint::Publish.into(), || {
-                publish_history(part.prior, part.tail, part.line)
+                let prior = part.prior;
+                let tail = part.tail;
+                let line = part.line;
+                let mut next = prior.clone();
+                let family = if matches!(line, WriterLine::Continue) {
+                    match std::mem::replace(&mut next.family, ActiveFamily::Sealed) {
+                        ActiveFamily::Owned(existing) => existing,
+                        ActiveFamily::Sealed => WriterFamily::fresh(),
+                    }
+                } else {
+                    next.members.ceiling = next
+                        .members
+                        .ceiling
+                        .min(VisibleSlots(u64::from(u32::from(tail.first))));
+                    if matches!(next.common, InheritedMembers::None)
+                        && matches!(next.members.node, EdgeTarget::Node(_))
+                    {
+                        next.common = InheritedMembers::Inherited(std::mem::replace(
+                            &mut next.members,
+                            MembershipEdge::empty(),
+                        ));
+                    }
+                    WriterFamily::fresh()
+                };
+                // A different publisher can hand us a segment-only branch. Build its directory
+                // once and keep sharing all existing spelling blocks with the frozen parent.
+                if matches!(prior.coverage, HistoryCoverage::Segments) {
+                    let mut writer = HistoryWriter(&mut next);
+                    for older in HistoryParts::from(prior) {
+                        writer.index_segment(older.part, family);
+                    }
+                    next.coverage = HistoryCoverage::Indexed;
+                }
+                HistoryWriter(&mut next).index_segment(tail, family);
+                next.family = ActiveFamily::Owned(family);
+                retain_segment(prior, tail, next)
             })
     }
 }
@@ -117,64 +166,29 @@ fn indexed_hash(words: &SymbolSlots, slot: TextId) -> SpellingHash {
     words.first_hash
 }
 
-/// Add a formerly packed suffix to the membership and ID directories.
-fn publish_history(
-    prior: &FragmentHistory,
-    part: &Arc<SymbolSlots>,
-    line: WriterLine,
-) -> FragmentHistory {
-    let mut next = prior.clone();
-    let family = if matches!(line, WriterLine::Continue) {
-        match std::mem::replace(&mut next.family, ActiveFamily::Sealed) {
-            ActiveFamily::Owned(existing) => existing,
-            ActiveFamily::Sealed => WriterFamily::fresh(),
-        }
-    } else {
-        next.members.ceiling = next
-            .members
-            .ceiling
-            .min(VisibleSlots(u64::from(u32::from(part.first))));
-        if matches!(next.common, InheritedMembers::None)
-            && matches!(next.members.node, EdgeTarget::Node(_))
-        {
-            next.common = InheritedMembers::Inherited(std::mem::replace(
-                &mut next.members,
-                MembershipEdge::empty(),
-            ));
-        }
-        WriterFamily::fresh()
-    };
-    // A different publisher can hand us a segment-only branch. Build its directory
-    // once and keep sharing all existing spelling blocks with the frozen parent.
-    if matches!(prior.coverage, HistoryCoverage::Segments) {
-        for older in HistoryParts::from(prior) {
-            index_segment(&mut next, older.part, family);
-        }
-        next.coverage = HistoryCoverage::Indexed;
-    }
-    index_segment(&mut next, part, family);
-    next.family = ActiveFamily::Owned(family);
-    retain_segment(prior, part, next)
-}
+/// Mutable view over a [`FragmentHistory`] while indexing immutable segment slots.
+struct HistoryWriter<'a>(&'a mut FragmentHistory);
 
-/// Add the ordinary slots of one immutable block to this writer's pages.
-fn index_segment(next: &mut FragmentHistory, part: &SymbolSlots, family: WriterFamily) {
-    let mut insert = |slot: TextId| {
-        let entry = HashedSlot {
-            hash: indexed_hash(part, slot),
-            id: TextId::from(u32::from(part.first) + u32::from(slot)),
+impl HistoryWriter<'_> {
+    /// Add the ordinary slots of one immutable block to this writer's pages.
+    fn index_segment(&mut self, part: &SymbolSlots, family: WriterFamily) {
+        let mut insert = |slot: TextId| {
+            let entry = HashedSlot {
+                hash: indexed_hash(part, slot),
+                id: TextId::from(u32::from(part.first) + u32::from(slot)),
+            };
+            if let EdgeUpdate::Replaced(edge) =
+                add_to_page(&self.0.members, UNBOUNDED, HashShift(0), family, entry)
+            {
+                self.0.members = edge;
+            }
         };
-        if let EdgeUpdate::Replaced(edge) =
-            add_to_page(&next.members, UNBOUNDED, HashShift(0), family, entry)
-        {
-            next.members = edge;
+        match &part.ordinary {
+            OrdinaryIndex::Compact(index) => index
+                .iter()
+                .for_each(|entry| insert(TextId::from(u32::from(entry.slot.0)))),
+            OrdinaryIndex::Wide(index) => index.iter().for_each(|entry| insert(entry.slot)),
         }
-    };
-    match &part.ordinary {
-        OrdinaryIndex::Compact(index) => index
-            .iter()
-            .for_each(|entry| insert(TextId::from(u32::from(entry.slot.0)))),
-        OrdinaryIndex::Wide(index) => index.iter().for_each(|entry| insert(entry.slot)),
     }
 }
 
@@ -284,8 +298,27 @@ enum SegmentLookup<'a> {
     Missing,
 }
 
-/// Descend one balanced segment tree to locate the block containing `id`.
-fn find_in_tree(mut node: &SegmentTree, id: TextId) -> SegmentLookup<'_> {
+/// Locate the addressed segment without reading bytes from the spelling pool.
+fn segment_for(hist: &FragmentHistory, id: TextId) -> SegmentLookup<'_> {
+    let mut recent = &hist.pending;
+    while let PendingLink::Segment(segment) = recent {
+        if id >= segment.part.first {
+            return SegmentLookup::Found(&segment.part);
+        }
+        recent = &segment.older;
+    }
+    let mut forest = &hist.segments;
+    let mut target_tree: Option<&SegmentTree> = None;
+    while let SegmentForest::Tree(list) = forest {
+        if id >= list.tree.first {
+            target_tree = Some(list.tree.as_ref());
+            break;
+        }
+        forest = &list.next;
+    }
+    let Some(mut node) = target_tree else {
+        return SegmentLookup::Missing;
+    };
     while node.newest.first().is_some_and(|part| id < part.first) {
         let SegmentBranches::Merged(children) = &node.children else {
             return SegmentLookup::Missing;
@@ -303,35 +336,6 @@ fn find_in_tree(mut node: &SegmentTree, id: TextId) -> SegmentLookup<'_> {
     }
 }
 
-/// Locate the addressed segment without reading bytes from the spelling pool.
-fn segment_for(hist: &FragmentHistory, id: TextId) -> SegmentLookup<'_> {
-    let mut recent = &hist.pending;
-    while let PendingLink::Segment(segment) = recent {
-        if id >= segment.part.first {
-            return SegmentLookup::Found(&segment.part);
-        }
-        recent = &segment.older;
-    }
-    let mut forest = &hist.segments;
-    while let SegmentForest::Tree(list) = forest {
-        if id >= list.tree.first {
-            return find_in_tree(list.tree.as_ref(), id);
-        }
-        forest = &list.next;
-    }
-    SegmentLookup::Missing
-}
-/// Read the requested slot from its historical segment.
-fn historical_text(history: &FragmentHistory, id: TextId) -> TextBytes<'_> {
-    match segment_for(history, id) {
-        SegmentLookup::Missing => TextBytes::from(&[][..]),
-        SegmentLookup::Found(part) => {
-            let slot = TextId::from(u32::from(id) - u32::from(part.first));
-            TextBytes::from(&part.bytes[(&part.boundaries, slot)])
-        }
-    }
-}
-
 /// Walk one bucket chain in a leaf page looking for `text`.
 fn find_in_bucket(
     hist: &FragmentHistory,
@@ -343,6 +347,10 @@ fn find_in_bucket(
     let BucketSlot::Slot(head) = page_bucket(page, hash) else {
         return TextLookup::Missing;
     };
+    // A HashPage holds at most 16 entries (8 inline + 8 overflow). Collect full-hash
+    // candidates first so the bucket walk never invokes the segment-tree walk.
+    let mut candidates = [TextId::from(0); 16];
+    let mut candidate_count = 0_usize;
     let mut entry = head.load(Ordering::Acquire);
     while entry > 0 {
         let index = usize::from(entry) - 1;
@@ -356,12 +364,25 @@ fn find_in_bucket(
         };
         if u64::from(u32::from(word.id)) < ceiling.0
             && word.hash == hash
-            && historical_text(hist, word.id) == text
+            && let Some(slot) = candidates.get_mut(candidate_count)
         {
-            return TextLookup::Found(word.id);
+            *slot = word.id;
+            candidate_count += 1;
         }
         let BucketLink(previous) = word.older;
         entry = previous;
+    }
+    let matched_ids = match candidates.get(..candidate_count) {
+        Some(slice) => slice,
+        None => &[],
+    };
+    for &id in matched_ids {
+        if let SegmentLookup::Found(part) = segment_for(hist, id) {
+            let slot = TextId::from(u32::from(id) - u32::from(part.first));
+            if TextBytes::from(&part.bytes[(&part.boundaries, slot)]) == text {
+                return TextLookup::Found(id);
+            }
+        }
     }
     TextLookup::Missing
 }
@@ -373,41 +394,54 @@ fn find_in_collision(
     text: TextBytes<'_>,
     ceiling: VisibleSlots,
 ) -> TextLookup {
-    visible_ids(ids, ceiling)
-        .find(|entry| historical_text(hist, entry.record.id) == text)
-        .map_or(TextLookup::Missing, |entry| {
-            TextLookup::Found(entry.record.id)
-        })
+    for entry in visible_ids(ids, ceiling) {
+        let id = entry.record.id;
+        if let SegmentLookup::Found(part) = segment_for(hist, id) {
+            let slot = TextId::from(u32::from(id) - u32::from(part.first));
+            if TextBytes::from(&part.bytes[(&part.boundaries, slot)]) == text {
+                return TextLookup::Found(id);
+            }
+        }
+    }
+    TextLookup::Missing
 }
 
-/// Acquire the bucket head before following its immutable cells.
-fn find_page(
-    hist: &FragmentHistory,
+/// Leaf node reached by descending a radix membership directory.
+enum ResolvedLeaf<'a> {
+    /// No entry matches the hash prefix.
+    Missing,
+    /// Write-once bucket page with clamped visibility ceiling.
+    Bucket(&'a HashPage, VisibleSlots),
+    /// Exact-hash collision chain with clamped visibility ceiling.
+    Collision(&'a Arc<CollisionId>, VisibleSlots),
+}
+
+/// Descend radix branches until reaching a leaf bucket, collision chain, or empty slot.
+fn resolve_leaf(
     mut edge: &MembershipEdge,
-    text: TextBytes<'_>,
     hash: SpellingHash,
     mut ceiling: VisibleSlots,
-) -> TextLookup {
+) -> ResolvedLeaf<'_> {
     let mut shift = HashShift(0);
     loop {
         ceiling = ceiling.min(edge.ceiling);
         let EdgeTarget::Node(target) = &edge.node else {
-            return TextLookup::Missing;
+            return ResolvedLeaf::Missing;
         };
         match target.as_ref() {
-            PageNode::Bucket(page) => return find_in_bucket(hist, page, text, hash, ceiling),
+            PageNode::Bucket(page) => return ResolvedLeaf::Bucket(page, ceiling),
             PageNode::Branch(children) => {
                 let Some(child) = children.get(branch_digit(hash, shift).0) else {
-                    return TextLookup::Missing;
+                    return ResolvedLeaf::Missing;
                 };
                 edge = child;
                 shift.0 += 4;
             }
             PageNode::Collision { hash: stored, ids } => {
                 if *stored != hash {
-                    return TextLookup::Missing;
+                    return ResolvedLeaf::Missing;
                 }
-                return find_in_collision(hist, ids, text, ceiling);
+                return ResolvedLeaf::Collision(ids, ceiling);
             }
         }
     }
@@ -428,7 +462,13 @@ pub(super) fn insert_for_test(
 impl Index<TextId> for FragmentHistory {
     type Output = [u8];
     fn index(&self, index: TextId) -> &Self::Output {
-        historical_text(self, index).into()
+        match segment_for(self, index) {
+            SegmentLookup::Missing => &[],
+            SegmentLookup::Found(part) => {
+                let slot = TextId::from(u32::from(index) - u32::from(part.first));
+                &part.bytes[(&part.boundaries, slot)]
+            }
+        }
     }
 }
 

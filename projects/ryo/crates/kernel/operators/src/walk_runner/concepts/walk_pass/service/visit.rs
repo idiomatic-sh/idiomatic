@@ -1,51 +1,39 @@
 //! Monomorphized quiet vs profiled `visit_active` handler for `WalkPassReader`.
 
-use super::profile::{
-    bump_idx, clock_timing, merge_breakdown, record_dispatch, record_gate_ns, record_hits,
-    record_match_done,
-};
+mod observer;
+
+use self::observer::{ProfiledPassObserver, QuietPassObserver, WalkPassObserver};
 use super::{
-    PassClock, PassNodeSession, PassStamp, WalkPassReader, WalkPassService, slice_span,
+    PassClock, PassNodeSession, WalkPassReader, WalkPassService, slice_span,
     span_contains_any_rule_hit, trie_is_empty,
 };
 use crate::direct_match::concepts::matcher::interface::MatcherSessionServicePort;
-use crate::direct_match::concepts::matcher::types::{NodeStep, RootTokenCache, TokenRootAnchor};
+use crate::direct_match::concepts::matcher::types::{
+    MatchTarget, NodeStep, RootTokenCache, TokenRootAnchor,
+};
 use crate::direct_match::concepts::screener::constants::KF_CACHE_TOKS;
 use crate::direct_match::concepts::screener::interface::ScreenerServicePort;
 use crate::direct_match::concepts::token_roots::interface::{
-    TokenRootHit, TokenRootInput, TokenRootsServicePort, TokenRootsSessionServicePort as _,
+    TokenRootInput, TokenRootsServicePort, TokenRootsSessionServicePort as _,
 };
 use crate::direct_match::concepts::trie_dispatch::interface::{
     TrieDispatchInput, TrieDispatchSessionServicePort,
 };
 use crate::direct_match::concepts::vm_ir::schema::{TRIE_EMPTY, TrieId};
-use crate::direct_match::schema::{
-    ClauseId, DirectProgram, KindFlagBits, MatcherTiming, Nanos, SourceBytes,
-};
-use crate::walk_runner::types::{ActiveDispatch, WalkPhase, WalkProfile};
+use crate::direct_match::schema::{DirectProgram, KindFlagBits, SourceBytes};
+use crate::walk_runner::types::{ActiveDispatch, WalkPhase};
 use instrumentation::Instruments;
 use ryo_language::connection::errors::WalkError;
 use ryo_language::walk::concepts::syntax_tree::interface::SyntaxTreeServicePort;
 use ryo_language::walk::concepts::syntax_tree::schema::NodeFacts;
 use ryo_language::{Count, Flag};
+use std::marker::PhantomData;
+use std::mem;
 
-/// Compile-time specialization mode keeping quiet and profiled walks on one canonical codepath.
-trait VisitMode {
-    /// Raised only in the profiled specialization (constant-folded away on the quiet path).
-    const PROFILED: Flag;
-}
-
-/// Zero-overhead quiet visit mode specialization.
-struct QuietMode;
-impl VisitMode for QuietMode {
-    const PROFILED: Flag = Flag::Lowered;
-}
-
-/// Granular per-kind and per-clause profiled visit mode specialization.
-struct ProfiledMode;
-impl VisitMode for ProfiledMode {
-    const PROFILED: Flag = Flag::Raised;
-}
+/// Maximum retained capacity for reusable extra-ancestor scratch across nodes.
+const EXTRA_ANC_RETAIN_CAP: usize = 64;
+/// Maximum retained capacity for reusable candidate-clause scratch across nodes.
+const CANDIDATES_RETAIN_CAP: usize = 64;
 
 /// Bundled immutable node parameters for candidate clause matching.
 struct ActiveNodeCtx<Node> {
@@ -66,7 +54,267 @@ fn root_trie_id(program: &DirectProgram, phase: WalkPhase, kidx: Count) -> TrieI
         WalkPhase::Emit => &program.body.kind_tries,
         WalkPhase::Exclude => &program.body.exclude_kind_tries,
     };
-    kind_tries.get(kidx.0).copied().unwrap_or(TRIE_EMPTY)
+    match kind_tries.get(kidx.0) {
+        Some(&id) => id,
+        None => TRIE_EMPTY,
+    }
+}
+
+/// Co-mutated active-node visitor executing node-root and token-root matching under observer `O`.
+struct ActiveNodeVisitor<'a, 'p, 'r, O, Sc, Tr, I, T: SyntaxTreeServicePort, MS, TDS> {
+    /// Mutable borrow of the active walk-pass reader.
+    reader: &'r mut WalkPassReader<'a, 'p, WalkPassService<Sc, Tr, I>, T, MS, TDS>,
+    /// Immutable node metadata for this visit.
+    ctx: ActiveNodeCtx<T::Node>,
+    /// Source slice covering `ctx.facts.span`.
+    nbytes: SourceBytes<'a>,
+    /// Active per-node matcher timing clock.
+    matcher_clock: PassClock,
+    /// Phantom marker pinning the static `WalkPassObserver` type.
+    observer: PhantomData<O>,
+}
+
+impl<O, Sc, Tr, I, T, MS, TDS> ActiveNodeVisitor<'_, '_, '_, O, Sc, Tr, I, T, MS, TDS>
+where
+    O: WalkPassObserver,
+    Sc: ScreenerServicePort,
+    Tr: TokenRootsServicePort,
+    I: Instruments,
+    T: SyntaxTreeServicePort,
+    MS: MatcherSessionServicePort<T::Node>,
+    TDS: TrieDispatchSessionServicePort<T::Node>,
+{
+    /// Execute active AST and token-root matching for one visited node under observer `O`.
+    #[inline]
+    fn visit(
+        reader: &mut WalkPassReader<'_, '_, WalkPassService<Sc, Tr, I>, T, MS, TDS>,
+        node: T::Node,
+        facts: NodeFacts,
+        kidx: Count,
+        kf: KindFlagBits,
+        dispatch: ActiveDispatch,
+    ) -> Result<(), WalkError> {
+        let (started, matcher_clock) = O::on_visit_enter(reader, kidx);
+        let has_n = matches!(dispatch, ActiveDispatch::NodeOnly | ActiveDispatch::Both);
+        let chk_t = matches!(dispatch, ActiveDispatch::TokenOnly | ActiveDispatch::Both);
+        let trie_id = if has_n {
+            root_trie_id(reader.input.program, reader.phase, kidx)
+        } else {
+            TRIE_EMPTY
+        };
+        let run_n = trie_is_empty(trie_id) == Flag::Lowered;
+        let final_clock = if run_n || chk_t {
+            let nbytes = slice_span(reader.input.source, facts.span)?;
+            let mut visitor = ActiveNodeVisitor {
+                reader,
+                ctx: ActiveNodeCtx {
+                    node,
+                    facts,
+                    kidx,
+                    cache_mode: if (kf.0 & KF_CACHE_TOKS) != 0 {
+                        RootTokenCache::Cache
+                    } else {
+                        RootTokenCache::Direct
+                    },
+                },
+                nbytes,
+                matcher_clock,
+                observer: PhantomData::<O>,
+            };
+            if run_n {
+                visitor.visit_nodes(trie_id)?;
+            }
+            if chk_t {
+                visitor.visit_tokens()?;
+            }
+            visitor.matcher_clock
+        } else {
+            matcher_clock
+        };
+        O::on_visit_leave(reader, started, final_clock);
+        Ok(())
+    }
+
+    /// Execute trie dispatch and root matching for AST node-root clauses on a live `trie_id`.
+    #[inline]
+    fn visit_nodes(&mut self, trie_id: TrieId) -> Result<(), WalkError> {
+        let program = self.reader.input.program;
+        let source = self.reader.input.source;
+        let started = O::on_node_loop_start(self.reader);
+        let mut match_acc_ns = 0_u64;
+        {
+            let active = self.reader.owner.screener.active_view();
+            self.reader.trie_dispatch.dispatch(
+                active,
+                TrieDispatchInput {
+                    program,
+                    source,
+                    ancestors: &self.reader.ancestors,
+                    root: self.ctx.node,
+                    root_facts: self.ctx.facts,
+                    nbytes: self.nbytes,
+                    trie_id,
+                },
+                &mut self.reader.owner.candidates,
+            )?;
+        }
+        let total = self.reader.owner.candidates.len();
+        if total > 0 {
+            let mut session_state = PassNodeSession::Idle;
+            for idx in 0..total {
+                let Some(&cid) = self.reader.owner.candidates.get(idx) else {
+                    continue;
+                };
+                let Some(clause) = program.body.clauses.get(cid.0) else {
+                    continue;
+                };
+                if matches!(self.reader.phase, WalkPhase::Exclude)
+                    && clause.exclude_in_root == Flag::Raised
+                {
+                    let active = self.reader.owner.screener.active_view();
+                    if active.has_exclude_rule_hits == Flag::Raised
+                        && span_contains_any_rule_hit(
+                            self.ctx.facts.span,
+                            clause.rule,
+                            active.exclude_rule_hits,
+                        ) == Flag::Lowered
+                    {
+                        continue;
+                    }
+                }
+                if session_state == PassNodeSession::Idle {
+                    if !self.reader.extra_anc.is_empty() {
+                        self.reader.extra_anc.clear();
+                        if self.reader.extra_anc.capacity() > EXTRA_ANC_RETAIN_CAP {
+                            self.reader.extra_anc.shrink_to(EXTRA_ANC_RETAIN_CAP);
+                        }
+                    }
+                    self.reader
+                        .matcher
+                        .begin_node(self.ctx.node, self.ctx.cache_mode);
+                    session_state = PassNodeSession::Begun;
+                }
+                let (before_hits, clause_started) =
+                    O::on_clause_start(self.reader, self.ctx.kidx, clause.rule, cid);
+                let mut nstep = NodeStep {
+                    source,
+                    line_starts: &mut self.reader.owner.line_starts,
+                    base_ancestors: &self.reader.ancestors,
+                    base_anc_counts: &self.reader.anc_kind_counts,
+                    extra_ancestors: &mut self.reader.extra_anc,
+                    line_tokens: &[],
+                    timing: O::matcher_timing(&mut self.matcher_clock),
+                };
+                let mut target = MatchTarget {
+                    step: &mut nstep,
+                    hits: &mut self.reader.hits,
+                };
+                self.reader.matcher.match_root(
+                    &mut target,
+                    cid,
+                    self.ctx.node,
+                    self.ctx.facts,
+                    clause,
+                )?;
+                match_acc_ns += O::on_clause_end(
+                    self.reader,
+                    before_hits,
+                    clause_started,
+                    self.ctx.kidx,
+                    clause.rule,
+                    cid,
+                );
+            }
+            self.reader.owner.candidates.clear();
+            if self.reader.owner.candidates.capacity() > CANDIDATES_RETAIN_CAP {
+                self.reader
+                    .owner
+                    .candidates
+                    .shrink_to(CANDIDATES_RETAIN_CAP);
+            }
+        }
+        O::on_node_loop_end(self.reader, started, self.ctx.kidx, match_acc_ns);
+        Ok(())
+    }
+
+    /// Execute AST-owned token-root evaluation and matching on `self.ctx.node`.
+    #[inline]
+    fn visit_tokens(&mut self) -> Result<(), WalkError> {
+        let program = self.reader.input.program;
+        let source = self.reader.input.source;
+        let (started, mut tok_clock) = O::on_tokens_start(self.reader);
+        {
+            let active = self.reader.owner.screener.active_view();
+            let mut tr = Tr::Session::from((&mut self.reader.owner.token_roots, self.reader.tree));
+            tr.eval_node(
+                active,
+                TokenRootInput {
+                    program,
+                    source,
+                    line_starts: &mut self.reader.owner.line_starts,
+                    token_plan: self.reader.token_plan,
+                    node: self.ctx.node,
+                    facts: self.ctx.facts,
+                    ancestors: &self.reader.ancestors,
+                    nbytes: self.nbytes,
+                },
+                &mut self.reader.token_hits,
+            )?;
+        }
+        let total = self.reader.token_hits.len();
+        if total > 0 {
+            if !self.reader.extra_anc.is_empty() {
+                self.reader.extra_anc.clear();
+                if self.reader.extra_anc.capacity() > EXTRA_ANC_RETAIN_CAP {
+                    self.reader.extra_anc.shrink_to(EXTRA_ANC_RETAIN_CAP);
+                }
+            }
+            for idx in 0..total {
+                let Some(&hit) = self.reader.token_hits.get(idx) else {
+                    continue;
+                };
+                let Some(clause) = program.body.clauses.get(hit.cid.0) else {
+                    continue;
+                };
+                let (before_hits, hit_started) =
+                    O::on_token_hit_start(self.reader, self.ctx.kidx, clause.rule, hit.cid);
+                let mut nstep = NodeStep {
+                    source,
+                    line_starts: &mut self.reader.owner.line_starts,
+                    base_ancestors: &self.reader.ancestors,
+                    base_anc_counts: &self.reader.anc_kind_counts,
+                    extra_ancestors: &mut self.reader.extra_anc,
+                    line_tokens: &[],
+                    timing: O::matcher_timing(&mut tok_clock),
+                };
+                let mut target = MatchTarget {
+                    step: &mut nstep,
+                    hits: &mut self.reader.hits,
+                };
+                self.reader.matcher.match_token_root(
+                    &mut target,
+                    hit.cid,
+                    TokenRootAnchor {
+                        owner: hit.owner,
+                        token: hit.token,
+                        field_index: hit.field_index,
+                    },
+                    clause,
+                )?;
+                O::on_token_hit_end(
+                    self.reader,
+                    before_hits,
+                    hit_started,
+                    self.ctx.kidx,
+                    clause.rule,
+                    hit.cid,
+                );
+            }
+        }
+        let prev_clock = mem::replace(&mut self.matcher_clock, PassClock::Unobserved);
+        self.matcher_clock = O::on_tokens_end(self.reader, started, tok_clock, prev_clock);
+        Ok(())
+    }
 }
 
 /// Dispatch an active node on the unprofiled hot path.
@@ -87,7 +335,9 @@ where
     MS: MatcherSessionServicePort<T::Node>,
     TDS: TrieDispatchSessionServicePort<T::Node>,
 {
-    visit_active_mode::<QuietMode, _, _, _, _, _, _>(reader, node, facts, kidx, kf, dispatch)
+    ActiveNodeVisitor::<QuietPassObserver, _, _, _, _, _, _>::visit(
+        reader, node, facts, kidx, kf, dispatch,
+    )
 }
 
 /// Dispatch an active node with full per-kind and per-clause timing instrumentation.
@@ -109,393 +359,7 @@ where
     MS: MatcherSessionServicePort<T::Node>,
     TDS: TrieDispatchSessionServicePort<T::Node>,
 {
-    visit_active_mode::<ProfiledMode, _, _, _, _, _, _>(reader, node, facts, kidx, kf, dispatch)
-}
-
-/// Evaluate one candidate node-root clause `cid` against `ctx`.
-#[inline]
-fn eval_candidate_clause<M, Sc, Tr, I, T, MS, TDS>(
-    reader: &mut WalkPassReader<'_, '_, WalkPassService<Sc, Tr, I>, T, MS, TDS>,
-    ctx: &ActiveNodeCtx<T::Node>,
-    cid: ClauseId,
-    session_state: &mut PassNodeSession,
-    matcher_clock: &mut PassClock,
-    match_acc_ns: &mut u64,
-) -> Result<(), WalkError>
-where
-    M: VisitMode,
-    Sc: ScreenerServicePort,
-    Tr: TokenRootsServicePort,
-    I: Instruments,
-    T: SyntaxTreeServicePort,
-    MS: MatcherSessionServicePort<T::Node>,
-    TDS: TrieDispatchSessionServicePort<T::Node>,
-{
-    let program = reader.input.program;
-    let source = reader.input.source;
-    let Some(clause) = program.body.clauses.get(cid.0) else {
-        return Ok(());
-    };
-    if matches!(reader.phase, WalkPhase::Exclude) && clause.exclude_in_root == Flag::Raised {
-        let active = reader.owner.screener.active_view();
-        if active.has_exclude_rule_hits == Flag::Raised
-            && span_contains_any_rule_hit(ctx.facts.span, clause.rule, active.exclude_rule_hits)
-                == Flag::Lowered
-        {
-            return Ok(());
-        }
-    }
-    if *session_state == PassNodeSession::Idle {
-        if !reader.extra_anc.is_empty() {
-            reader.extra_anc.clear();
-        }
-        reader.matcher.begin_node(ctx.node, ctx.cache_mode);
-        *session_state = PassNodeSession::Begun;
-    }
-    if M::PROFILED == Flag::Raised
-        && let WalkProfile::Profiled(prof) = reader.input.profile
-    {
-        record_dispatch(prof, ctx.kidx, clause.rule, cid);
-    }
-    let before_hits = if M::PROFILED == Flag::Raised {
-        reader.hits.len()
-    } else {
-        0
-    };
-    let t_match = if M::PROFILED == Flag::Raised {
-        PassStamp::Recorded(Nanos(reader.owner.instruments.now_ns()))
-    } else {
-        PassStamp::Unobserved
-    };
-    let mut nstep = NodeStep {
-        source,
-        line_starts: &mut reader.owner.line_starts,
-        base_ancestors: &reader.ancestors,
-        extra_ancestors: &mut reader.extra_anc,
-        line_tokens: &[],
-        timing: if M::PROFILED == Flag::Raised {
-            clock_timing(matcher_clock)
-        } else {
-            MatcherTiming::Unobserved
-        },
-    };
-    reader.matcher.match_root(
-        &mut nstep,
-        cid,
-        ctx.node,
-        ctx.facts,
-        clause,
-        &mut reader.hits,
-    )?;
-    if M::PROFILED == Flag::Raised {
-        if let (PassStamp::Recorded(start), WalkProfile::Profiled(prof)) =
-            (t_match, &mut *reader.input.profile)
-        {
-            let dt = reader.owner.instruments.now_ns().saturating_sub(start.0);
-            *match_acc_ns += dt;
-            record_match_done(prof, Nanos(dt), ctx.kidx, clause.rule, cid);
-        }
-        let added = Count(reader.hits.len() - before_hits);
-        if let WalkProfile::Profiled(prof) = reader.input.profile {
-            record_hits(prof, clause.rule, cid, added);
-        }
-    }
-    Ok(())
-}
-
-/// Execute trie dispatch and root matching for AST node-root clauses on a live `trie_id`.
-#[inline]
-fn visit_active_nodes<M, Sc, Tr, I, T, MS, TDS>(
-    reader: &mut WalkPassReader<'_, '_, WalkPassService<Sc, Tr, I>, T, MS, TDS>,
-    ctx: &ActiveNodeCtx<T::Node>,
-    trie_id: TrieId,
-    nbytes: SourceBytes<'_>,
-    matcher_clock: &mut PassClock,
-) -> Result<(), WalkError>
-where
-    M: VisitMode,
-    Sc: ScreenerServicePort,
-    Tr: TokenRootsServicePort,
-    I: Instruments,
-    T: SyntaxTreeServicePort,
-    MS: MatcherSessionServicePort<T::Node>,
-    TDS: TrieDispatchSessionServicePort<T::Node>,
-{
-    let program = reader.input.program;
-    let source = reader.input.source;
-    let t_node_loop = if M::PROFILED == Flag::Raised {
-        reader.owner.stamp(reader.input.profile)
-    } else {
-        PassStamp::Unobserved
-    };
-    let mut match_acc_ns = 0_u64;
-    {
-        let active = reader.owner.screener.active_view();
-        reader.trie_dispatch.dispatch(
-            active,
-            TrieDispatchInput {
-                program,
-                source,
-                ancestors: &reader.ancestors,
-                root: ctx.node,
-                root_facts: ctx.facts,
-                nbytes,
-                trie_id,
-            },
-            &mut reader.owner.candidates,
-        )?;
-    }
-    let total = reader.owner.candidates.len();
-    if total > 0 {
-        let mut session_state = PassNodeSession::Idle;
-        for idx in 0..total {
-            let Some(&cid) = reader.owner.candidates.get(idx) else {
-                continue;
-            };
-            eval_candidate_clause::<M, _, _, _, _, _, _>(
-                reader,
-                ctx,
-                cid,
-                &mut session_state,
-                matcher_clock,
-                &mut match_acc_ns,
-            )?;
-        }
-        reader.owner.candidates.clear();
-    }
-    if M::PROFILED == Flag::Raised
-        && let (PassStamp::Recorded(start), WalkProfile::Profiled(prof)) =
-            (t_node_loop, &mut *reader.input.profile)
-    {
-        let tot = reader.owner.instruments.now_ns().saturating_sub(start.0);
-        record_gate_ns(prof, ctx.kidx, Nanos(tot.saturating_sub(match_acc_ns)));
-    }
-    Ok(())
-}
-
-/// Evaluate one AST-owned token-root hit against the matcher.
-#[inline]
-fn eval_token_root_hit<M, Sc, Tr, I, T, MS, TDS>(
-    reader: &mut WalkPassReader<'_, '_, WalkPassService<Sc, Tr, I>, T, MS, TDS>,
-    kidx: Count,
-    hit: TokenRootHit<T::Node>,
-    tok_clock: &mut PassClock,
-) -> Result<(), WalkError>
-where
-    M: VisitMode,
-    Sc: ScreenerServicePort,
-    Tr: TokenRootsServicePort,
-    I: Instruments,
-    T: SyntaxTreeServicePort,
-    MS: MatcherSessionServicePort<T::Node>,
-    TDS: TrieDispatchSessionServicePort<T::Node>,
-{
-    let program = reader.input.program;
-    let source = reader.input.source;
-    let Some(clause) = program.body.clauses.get(hit.cid.0) else {
-        return Ok(());
-    };
-    if M::PROFILED == Flag::Raised
-        && let WalkProfile::Profiled(prof) = reader.input.profile
-    {
-        record_dispatch(prof, kidx, clause.rule, hit.cid);
-    }
-    let before_hits = if M::PROFILED == Flag::Raised {
-        reader.hits.len()
-    } else {
-        0
-    };
-    let t_match = if M::PROFILED == Flag::Raised {
-        reader.owner.stamp(reader.input.profile)
-    } else {
-        PassStamp::Unobserved
-    };
-    let mut nstep = NodeStep {
-        source,
-        line_starts: &mut reader.owner.line_starts,
-        base_ancestors: &reader.ancestors,
-        extra_ancestors: &mut reader.extra_anc,
-        line_tokens: &[],
-        timing: if M::PROFILED == Flag::Raised {
-            clock_timing(tok_clock)
-        } else {
-            MatcherTiming::Unobserved
-        },
-    };
-    reader.matcher.match_token_root(
-        &mut nstep,
-        hit.cid,
-        TokenRootAnchor {
-            owner: hit.owner,
-            token: hit.token,
-            field_index: hit.field_index,
-        },
-        clause,
-        &mut reader.hits,
-    )?;
-    if M::PROFILED == Flag::Raised {
-        if let (PassStamp::Recorded(start), WalkProfile::Profiled(prof)) =
-            (t_match, &mut *reader.input.profile)
-        {
-            let dt = reader.owner.instruments.now_ns().saturating_sub(start.0);
-            record_match_done(prof, Nanos(dt), kidx, clause.rule, hit.cid);
-        }
-        let added = Count(reader.hits.len() - before_hits);
-        if let WalkProfile::Profiled(prof) = reader.input.profile {
-            record_hits(prof, clause.rule, hit.cid, added);
-        }
-    }
-    Ok(())
-}
-
-/// Execute AST-owned token-root evaluation and matching on `ctx.node`.
-#[inline]
-fn visit_active_tokens<M, Sc, Tr, I, T, MS, TDS>(
-    reader: &mut WalkPassReader<'_, '_, WalkPassService<Sc, Tr, I>, T, MS, TDS>,
-    ctx: &ActiveNodeCtx<T::Node>,
-    nbytes: SourceBytes<'_>,
-    matcher_clock: &mut PassClock,
-) -> Result<(), WalkError>
-where
-    M: VisitMode,
-    Sc: ScreenerServicePort,
-    Tr: TokenRootsServicePort,
-    I: Instruments,
-    T: SyntaxTreeServicePort,
-    MS: MatcherSessionServicePort<T::Node>,
-    TDS: TrieDispatchSessionServicePort<T::Node>,
-{
-    let program = reader.input.program;
-    let source = reader.input.source;
-    let mut tok_clock = if M::PROFILED == Flag::Raised {
-        reader.new_clock()
-    } else {
-        PassClock::Unobserved
-    };
-    let t_tok = if M::PROFILED == Flag::Raised {
-        reader.owner.stamp(reader.input.profile)
-    } else {
-        PassStamp::Unobserved
-    };
-    {
-        let active = reader.owner.screener.active_view();
-        let mut tr = Tr::Session::from((&mut reader.owner.token_roots, reader.tree));
-        tr.eval_node(
-            active,
-            TokenRootInput {
-                program,
-                source,
-                line_starts: &mut reader.owner.line_starts,
-                token_plan: reader.token_plan,
-                node: ctx.node,
-                facts: ctx.facts,
-                ancestors: &reader.ancestors,
-                nbytes,
-            },
-            &mut reader.token_hits,
-        )?;
-    }
-    let total = reader.token_hits.len();
-    if total > 0 {
-        if !reader.extra_anc.is_empty() {
-            reader.extra_anc.clear();
-        }
-        for idx in 0..total {
-            let Some(&hit) = reader.token_hits.get(idx) else {
-                continue;
-            };
-            eval_token_root_hit::<M, _, _, _, _, _, _>(reader, ctx.kidx, hit, &mut tok_clock)?;
-        }
-    }
-    if M::PROFILED == Flag::Raised {
-        if let (PassStamp::Recorded(start), WalkProfile::Profiled(prof)) =
-            (t_tok, &mut *reader.input.profile)
-        {
-            prof.walk.token_root_ns += reader.owner.instruments.now_ns().saturating_sub(start.0);
-        }
-        if let (PassClock::Recorded(dst), PassClock::Recorded(src)) = (matcher_clock, tok_clock) {
-            merge_breakdown(dst, src);
-        }
-    }
-    Ok(())
-}
-
-/// Monomorphized quiet/profiled entry point for active AST and token-root matching.
-#[inline]
-fn visit_active_mode<M, Sc, Tr, I, T, MS, TDS>(
-    reader: &mut WalkPassReader<'_, '_, WalkPassService<Sc, Tr, I>, T, MS, TDS>,
-    node: T::Node,
-    facts: NodeFacts,
-    kidx: Count,
-    kf: KindFlagBits,
-    dispatch: ActiveDispatch,
-) -> Result<(), WalkError>
-where
-    M: VisitMode,
-    Sc: ScreenerServicePort,
-    Tr: TokenRootsServicePort,
-    I: Instruments,
-    T: SyntaxTreeServicePort,
-    MS: MatcherSessionServicePort<T::Node>,
-    TDS: TrieDispatchSessionServicePort<T::Node>,
-{
-    let t_visit = if M::PROFILED == Flag::Raised {
-        reader.owner.stamp(reader.input.profile)
-    } else {
-        PassStamp::Unobserved
-    };
-    if M::PROFILED == Flag::Raised
-        && let WalkProfile::Profiled(prof) = reader.input.profile
-    {
-        prof.nodes_visited.0 += 1;
-        bump_idx(&mut prof.per_kind_nodes, kidx, Count(1));
-    }
-    let mut matcher_clock = if M::PROFILED == Flag::Raised {
-        reader.new_clock()
-    } else {
-        PassClock::Unobserved
-    };
-    let has_n = matches!(dispatch, ActiveDispatch::NodeOnly | ActiveDispatch::Both);
-    let chk_t = matches!(dispatch, ActiveDispatch::TokenOnly | ActiveDispatch::Both);
-    let trie_id = if has_n {
-        root_trie_id(reader.input.program, reader.phase, kidx)
-    } else {
-        TRIE_EMPTY
-    };
-    let run_n = trie_is_empty(trie_id) == Flag::Lowered;
-    if run_n || chk_t {
-        let nbytes = slice_span(reader.input.source, facts.span)?;
-        let ctx = ActiveNodeCtx {
-            node,
-            facts,
-            kidx,
-            cache_mode: if (kf.0 & KF_CACHE_TOKS) != 0 {
-                RootTokenCache::Cache
-            } else {
-                RootTokenCache::Direct
-            },
-        };
-        if run_n {
-            visit_active_nodes::<M, _, _, _, _, _, _>(
-                reader,
-                &ctx,
-                trie_id,
-                nbytes,
-                &mut matcher_clock,
-            )?;
-        }
-        if chk_t {
-            visit_active_tokens::<M, _, _, _, _, _, _>(reader, &ctx, nbytes, &mut matcher_clock)?;
-        }
-    }
-    if M::PROFILED == Flag::Raised
-        && let (PassStamp::Recorded(start), WalkProfile::Profiled(prof)) =
-            (t_visit, &mut *reader.input.profile)
-    {
-        prof.walk.visitor_ns += reader.owner.instruments.now_ns().saturating_sub(start.0);
-        if let PassClock::Recorded(bd) = matcher_clock {
-            merge_breakdown(&mut prof.walk.matcher, bd);
-        }
-    }
-    Ok(())
+    ActiveNodeVisitor::<ProfiledPassObserver, _, _, _, _, _, _>::visit(
+        reader, node, facts, kidx, kf, dispatch,
+    )
 }

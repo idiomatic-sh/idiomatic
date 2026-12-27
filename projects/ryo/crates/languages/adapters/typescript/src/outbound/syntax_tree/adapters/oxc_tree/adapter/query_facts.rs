@@ -120,7 +120,7 @@ where
     }
 
     /// Inspect `SyntaxProperty::QualifiedName` as `&str`, never holding a `RefCell` borrow across `inspect`.
-    fn eval_qualified_name_str<R>(
+    pub(super) fn eval_qualified_name_str<R>(
         &self,
         native: AstKind<'ast>,
         mut inspect: impl FnMut(&str) -> R,
@@ -206,13 +206,16 @@ where
         ) {
             let mut pure_cache = self.pure_cache.borrow_mut();
             let mut scratch = self.expr_scratch.borrow_mut();
+            let mut buffers = expressions::ExprEvalBuffers {
+                pure_cache: &mut pure_cache,
+                scratch: &mut scratch,
+            };
             return Ok(facts::eval_expression_fact(
                 self.source,
                 self.source_len,
                 native,
                 property,
-                &mut pure_cache,
-                &mut scratch,
+                &mut buffers,
             ));
         }
         if property == SyntaxProperty::QualifiedName {
@@ -330,6 +333,10 @@ where
         self.with_scoping(|scoping| {
             let mut regex_cache = self.regex_cache.borrow_mut();
             let mut locate_cache = self.locate_cache.borrow_mut();
+            let mut caches = facts::PatternEvalCaches {
+                regex_cache: &mut regex_cache,
+                locate_cache: &mut locate_cache,
+            };
             facts::eval_scoping_pattern_fact(
                 PatternEvalCtx {
                     arena: self.arena,
@@ -340,8 +347,7 @@ where
                 },
                 native,
                 property,
-                &mut regex_cache,
-                &mut locate_cache,
+                &mut caches,
             )
         })
     }

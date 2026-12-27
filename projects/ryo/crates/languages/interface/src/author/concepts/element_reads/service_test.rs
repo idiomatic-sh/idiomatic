@@ -31,8 +31,13 @@ fn a_node_with_a_token_is_two_positions_with_its_root() {
 fn check(subject: &impl ElementReadsServicePort) {
     let (mut elements, mut symbols) = (Elements::empty(), Symbols::empty());
     let source = ByteSlice::from(&b"fn"[..]);
-    let mut builder =
-        author_fixture::writer(Off).table_builder(&mut elements, &mut symbols, source);
+    let mut builder = author_fixture::writer(Off).table_builder(
+        crate::author::concepts::element_reads::types::TableStorage {
+            elements: &mut elements,
+            symbols: &mut symbols,
+        },
+        source,
+    );
     author_fixture::writer(Off).enter_node(
         &mut builder,
         KindBits::from(1_u16),
@@ -81,8 +86,10 @@ fn check(subject: &impl ElementReadsServicePort) {
 fn a_child_is_found_by_its_kind_and_a_node_holds_the_text_of_its_first_token() {
     let (mut elements, mut symbols) = (Elements::empty(), Symbols::empty());
     let mut builder = author_fixture::writer(Off).table_builder(
-        &mut elements,
-        &mut symbols,
+        crate::author::concepts::element_reads::types::TableStorage {
+            elements: &mut elements,
+            symbols: &mut symbols,
+        },
         ByteSlice::from(&b"fn"[..]),
     );
     author_fixture::writer(Off).enter_node(

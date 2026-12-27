@@ -209,6 +209,21 @@ pub(crate) fn resolve_pack_dir(cli: &Cli, language: PackLanguage) -> PathBuf {
     canonical_pack_dir(spec.language_dir, spec.linter_dir)
 }
 
+/// Directory containing optional `benchmark.toml` / `fragments/` for module resolution.
+/// When `--tastemaker-pack` points to a JSON request file, resolves to its parent directory
+/// rather than treating the JSON file itself as a directory.
+pub(crate) fn resolve_pack_module_dir(cli: &Cli, language: PackLanguage) -> PathBuf {
+    let resolved = resolve_pack_dir(cli, language);
+    if matches!(language, PackLanguage::Tastemaker) && resolved.is_file() {
+        resolved
+            .parent()
+            .map(Path::to_path_buf)
+            .unwrap_or_else(|| canonical_pack_dir("rust", "tastemaker"))
+    } else {
+        resolved
+    }
+}
+
 pub(crate) fn build_generic_request(
     cli: &Cli,
     language: PackLanguage,

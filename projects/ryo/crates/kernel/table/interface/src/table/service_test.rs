@@ -1,7 +1,7 @@
 use super::interface::TableServicePort;
 use super::types as table;
-use super::types::RowBuffer;
 use crate::row_key::interface::RowKeyServicePort as _;
+use crate::row_key::types::GroupingBuffers;
 use crate::row_lookup::interface::RowLookupServicePort as _;
 use crate::row_lookup::types::{IndexKey, IndexSpare};
 use crate::table::errors::TableError;
@@ -266,8 +266,7 @@ fn check(service: impl TableServicePort, second: impl TableServicePort) {
         service.row_key().first_rows(
             [[1, 1].map(CellWord::from).into_iter()].into_iter(),
             2.into(),
-            &mut RowBuffer::empty(),
-            &mut RowBuffer::empty()
+            &mut GroupingBuffers::empty()
         ),
         1.into()
     );
@@ -302,17 +301,16 @@ fn configured_children_keep_independent_recorders() {
         crate::row_lookup::factory::new(indexes.clone(), IndexSpare::empty()),
     );
     let input = [2, 7, 2];
-    let mut kept = RowBuffer::empty();
+    let mut buffers = GroupingBuffers::empty();
     assert_eq!(
         service.clone().row_key().first_rows(
             [input.map(CellWord::from).into_iter()].into_iter(),
             3.into(),
-            &mut RowBuffer::empty(),
-            &mut kept
+            &mut buffers
         ),
         2.into()
     );
-    assert_eq!(kept.0, [0, 1].map(table::RowNumber::from));
+    assert_eq!(buffers.kept.0, [0, 1].map(table::RowNumber::from));
     let mut lookup = service.row_lookup();
     let built = lookup.build(input.map(IndexKey::from).into_iter());
     assert_eq!(

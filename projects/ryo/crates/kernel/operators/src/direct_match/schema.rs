@@ -616,6 +616,21 @@ pub struct DirectProgramBody {
     pub(crate) regex_screen: RegexScreen,
     /// Pack-wide comment suppression/audit directive grammar.
     pub(crate) comment_grammar: CommentDirectiveGrammar,
+    /// Per-rule flag raised when all emit clauses are syntax-independent (file/line/lexical-only).
+    pub(crate) syntax_independent_rules: Box<[Flag]>,
+    /// Raised when at least one compiled clause evaluates `ancestor_count`.
+    pub(crate) has_anc_count_queries: Flag,
+}
+
+impl DirectProgramBody {
+    /// Return `Flag::Raised` iff `rule` consists solely of syntax-independent file/line/lexical clauses.
+    #[inline]
+    pub(crate) fn is_rule_syntax_independent(&self, rule: RuleOrdinal) -> Flag {
+        match self.syntax_independent_rules.get(rule.0) {
+            Some(&flag) => flag,
+            None => Flag::Lowered,
+        }
+    }
 }
 
 /// Immutable compiled direct-pull program shared across worker threads.

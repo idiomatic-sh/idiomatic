@@ -213,15 +213,6 @@ pub(super) enum FrameLeave<'ast> {
     Leave(RaNode<'ast>),
 }
 
-/// Numeric ordering domain tag (`integer` vs `float`).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum OrderDomain {
-    /// Signed integer ordering domain.
-    Integer,
-    /// IEEE-754 float ordering domain.
-    Float,
-}
-
 /// Field selection filter applied while scanning direct green-tree children.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum RaFieldFilter {

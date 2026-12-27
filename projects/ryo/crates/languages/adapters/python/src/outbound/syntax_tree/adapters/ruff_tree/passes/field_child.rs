@@ -120,9 +120,16 @@ fn check_slot<'ast>(
     ast: AnyNodeRef<'ast>,
     field: Field,
 ) -> SlotLookup<'ast> {
-    let hit = match_single(parent, wanted, ast, field);
-    if matches!(hit, FieldChild::Single(_)) {
-        SlotLookup::Resolved(hit)
+    let code = FieldCode::from(field);
+    if code == wanted {
+        SlotLookup::Resolved(FieldChild::Single(PyNode {
+            ast,
+            parent: ParentNode::Node(parent.ast),
+            field,
+            field_code: code,
+            strings: parent.strings,
+            origin: parent.origin,
+        }))
     } else {
         SlotLookup::Multi
     }
@@ -137,12 +144,20 @@ fn single_slice<'ast, T>(
     field: Field,
     to_ref: impl FnOnce(&'ast T) -> AnyNodeRef<'ast>,
 ) -> SlotLookup<'ast> {
-    if FieldCode::from(field) != wanted {
+    let code = FieldCode::from(field);
+    if code != wanted {
         return SlotLookup::Resolved(FieldChild::Absent);
     }
     match items {
         [] => SlotLookup::Resolved(FieldChild::Absent),
-        [only] => SlotLookup::Resolved(match_single(parent, wanted, to_ref(only), field)),
+        [only] => SlotLookup::Resolved(FieldChild::Single(PyNode {
+            ast: to_ref(only),
+            parent: ParentNode::Node(parent.ast),
+            field,
+            field_code: code,
+            strings: parent.strings,
+            origin: parent.origin,
+        })),
         _ => SlotLookup::Resolved(FieldChild::Multiple),
     }
 }
@@ -301,7 +316,7 @@ fn try_decl_and_param_slot<'ast>(parent: PyNode<'ast>, wanted: FieldCode) -> Slo
             )
         }
     } else {
-        try_def_and_import_slot(parent, wanted)
+        SlotLookup::Multi
     }
 }
 
@@ -446,7 +461,7 @@ fn try_stmt_and_header_slot<'ast>(parent: PyNode<'ast>, wanted: FieldCode) -> Sl
             None => SlotLookup::Resolved(FieldChild::Absent),
         }
     } else {
-        try_header_item_slot(parent, wanted)
+        SlotLookup::Multi
     }
 }
 
@@ -577,7 +592,7 @@ fn try_expr_slot<'ast>(parent: PyNode<'ast>, wanted: FieldCode) -> SlotLookup<'a
             SlotLookup::Multi
         }
     } else {
-        try_tail_expr_and_pattern_slot(parent, wanted)
+        SlotLookup::Multi
     }
 }
 
@@ -684,21 +699,6 @@ fn try_tail_expr_and_pattern_slot<'ast>(
     }
 }
 
-/// Dispatch singleton field lookup across grouped `AnyNodeRef` helpers.
-#[inline]
-fn try_single_slot(parent: PyNode<'_>, wanted: FieldCode) -> SlotLookup<'_> {
-    if let SlotLookup::Resolved(hit) = try_assign_and_container_slot(parent, wanted) {
-        return SlotLookup::Resolved(hit);
-    }
-    if let SlotLookup::Resolved(hit) = try_decl_and_param_slot(parent, wanted) {
-        return SlotLookup::Resolved(hit);
-    }
-    if let SlotLookup::Resolved(hit) = try_stmt_and_header_slot(parent, wanted) {
-        return SlotLookup::Resolved(hit);
-    }
-    try_expr_slot(parent, wanted)
-}
-
 /// Resolve a singleton direct child production occupying `wanted` without allocating buffers.
 #[inline]
 pub(in super::super) fn single_field_child(
@@ -708,7 +708,25 @@ pub(in super::super) fn single_field_child(
     if schemas::is_leaf(parent.ast) == Flag::Raised {
         return FieldChild::Absent;
     }
-    if let SlotLookup::Resolved(hit) = try_single_slot(parent, wanted) {
+    if let SlotLookup::Resolved(hit) = try_assign_and_container_slot(parent, wanted) {
+        return hit;
+    }
+    if let SlotLookup::Resolved(hit) = try_decl_and_param_slot(parent, wanted) {
+        return hit;
+    }
+    if let SlotLookup::Resolved(hit) = try_def_and_import_slot(parent, wanted) {
+        return hit;
+    }
+    if let SlotLookup::Resolved(hit) = try_stmt_and_header_slot(parent, wanted) {
+        return hit;
+    }
+    if let SlotLookup::Resolved(hit) = try_header_item_slot(parent, wanted) {
+        return hit;
+    }
+    if let SlotLookup::Resolved(hit) = try_expr_slot(parent, wanted) {
+        return hit;
+    }
+    if let SlotLookup::Resolved(hit) = try_tail_expr_and_pattern_slot(parent, wanted) {
         return hit;
     }
     let mut sink = SingleFieldSink {

@@ -36,29 +36,27 @@ impl<'a> From<(&'a FileColumns, Position)> for Element<'a> {
     #[inline]
     fn from((columns, at): (&'a FileColumns, Position)) -> Self {
         Self {
-            kind: columns
-                .kind
-                .get(slot(at))
-                .copied()
-                .unwrap_or(KindBits::ZERO),
-            parent: columns.topology.parent.get(slot(at)).copied().unwrap_or(at),
+            kind: match columns.kind.get(slot(at)) {
+                Some(&value) => value,
+                None => KindBits::ZERO,
+            },
+            parent: match columns.topology.parent.get(slot(at)) {
+                Some(&value) => value,
+                None => at,
+            },
             span: span_of_columns(columns, at),
-            field: columns
-                .field
-                .get(slot(at))
-                .copied()
-                .unwrap_or(FieldCode::NO_FIELD),
-            ordinal: columns
-                .ordinal
-                .get(slot(at))
-                .copied()
-                .unwrap_or_else(|| ChildOrdinal::from(0)),
-            subtree_end: columns
-                .topology
-                .subtree_end
-                .get(slot(at))
-                .copied()
-                .unwrap_or_else(|| Position::from(u32::from(at).saturating_add(1))),
+            field: match columns.field.get(slot(at)) {
+                Some(&value) => value,
+                None => FieldCode::NO_FIELD,
+            },
+            ordinal: match columns.ordinal.get(slot(at)) {
+                Some(&value) => value,
+                None => ChildOrdinal::from(0),
+            },
+            subtree_end: match columns.topology.subtree_end.get(slot(at)) {
+                Some(&value) => value,
+                None => Position::from(u32::from(at).saturating_add(1)),
+            },
             children: children_of_columns(columns, at),
         }
     }
@@ -91,17 +89,19 @@ impl Index<KindBits> for FileColumns {
         };
         let from = usize::try_from(start).unwrap_or(usize::MAX);
         let to = usize::try_from(end).unwrap_or(usize::MAX);
-        by_kind.positions.get(from..to).unwrap_or_default()
+        match by_kind.positions.get(from..to) {
+            Some(slice) => slice,
+            None => &[],
+        }
     }
 }
 
 impl Index<FieldCode> for FileColumns {
     type Output = [Position];
     fn index(&self, index: FieldCode) -> &Self::Output {
-        self.topology
-            .by_field
-            .get(usize::from(u16::from(index)))
-            .map(Vec::as_slice)
-            .unwrap_or_default()
+        match self.topology.by_field.get(usize::from(u16::from(index))) {
+            Some(bucket) => bucket.as_slice(),
+            None => &[],
+        }
     }
 }

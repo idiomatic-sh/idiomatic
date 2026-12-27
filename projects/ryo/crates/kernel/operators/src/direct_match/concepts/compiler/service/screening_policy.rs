@@ -1,15 +1,16 @@
 //! Regex screening, comment policy compilation, and directory-gate extraction.
 
 use super::super::types::{
-    CiAsciiWords, CommentSpec, CompilerStr, CompilerText, NeedleInterner, PackState,
-    RegexScreenSpec, ShapeCtx, WordSlice,
+    CiAsciiWords, CommentSpec, CompilerStr, CompilerText, PackState, RegexScreenSpec, ShapeCtx,
+    WordSlice,
 };
-use super::{regex_opt, screening};
+use super::regex_opt;
+use super::screening::{LiteralScreenSink, ShapeScreenSink};
 use crate::direct_match::concepts::vm_ir::schema::RequiredNeedle;
 use crate::direct_match::concepts::vm_ir::search::CompiledByteRegex;
 use crate::direct_match::errors::DirectCompileError;
 use crate::direct_match::schema::CompiledClause;
-use crate::direct_match::schema::internal::{CompiledPolicy, DirectoryGate, ScreenId};
+use crate::direct_match::schema::internal::{CompiledPolicy, DirectoryGate};
 use regex_syntax::Parser as HirParser;
 use regex_syntax::hir::literal::Extractor;
 use regex_syntax::hir::{Capture, Hir, HirKind, Look, Repetition};
@@ -28,66 +29,31 @@ enum DirPrefix {
     Unrestricted,
 }
 
-/// Interns a regex screen spec into `pack` and records its screen ID on the current clause.
-fn intern_regex_spec(spec: RegexScreenSpec, pack: &mut PackState, regex_ids: &mut Vec<ScreenId>) {
-    let id = pack
-        .regexes
-        .iter()
-        .position(|existing| *existing == spec)
-        .map_or_else(
-            || {
-                pack.regexes.push(spec);
-                ScreenId(pack.regexes.len() - 1)
-            },
-            ScreenId,
-        );
-    if !regex_ids.contains(&id) {
-        regex_ids.push(id);
-    }
-}
-
 /// Extracts literal screen needles from a positive regex pattern without compiling it.
-pub(super) fn screen_pos_regex(
-    pat: CompilerStr<'_>,
-    needles: &mut NeedleInterner,
-    groups: &mut Vec<Box<[ScreenId]>>,
-) {
+pub(super) fn screen_pos_regex(pat: CompilerStr<'_>, sink: &mut LiteralScreenSink<'_>) {
     let Ok(hir) = regex_syntax::parse(pat.0) else {
         return;
     };
-    intern_hir(&hir, needles, groups);
+    HirScreenInterner { sink }.intern_hir(&hir);
 }
 
 /// Extracts literal or case-insensitive ASCII screen needles from a positive raw-source regex.
-pub(super) fn screen_pos_regex_with_ci(
-    pat: CompilerStr<'_>,
-    needles: &mut NeedleInterner,
-    groups: &mut Vec<Box<[ScreenId]>>,
-    regexes: &mut Vec<RegexScreenSpec>,
-    regex_ids: &mut Vec<ScreenId>,
-) {
+pub(super) fn screen_pos_regex_with_ci(pat: CompilerStr<'_>, sink: &mut ShapeScreenSink<'_>) {
     let Ok(hir) = regex_syntax::parse(pat.0) else {
         return;
     };
-    let before = groups.len();
-    intern_hir(&hir, needles, groups);
-    if groups.len() == before
+    let before = sink.groups.len();
+    {
+        let mut literals = sink.literals();
+        HirScreenInterner {
+            sink: &mut literals,
+        }
+        .intern_hir(&hir);
+    }
+    if sink.groups.len() == before
         && let CiAsciiWords::Words(words) = regex_opt::extract_ci_ascii_words(&hir)
     {
-        let spec = RegexScreenSpec::CiAscii(words.into_boxed_slice());
-        let id = regexes
-            .iter()
-            .position(|existing| *existing == spec)
-            .map_or_else(
-                || {
-                    regexes.push(spec);
-                    ScreenId(regexes.len() - 1)
-                },
-                ScreenId,
-            );
-        if !regex_ids.contains(&id) {
-            regex_ids.push(id);
-        }
+        sink.intern_regex_spec(RegexScreenSpec::CiAscii(words.into_boxed_slice()));
     }
 }
 
@@ -99,77 +65,98 @@ enum ParsedHir {
     Unparsed,
 }
 
+/// Compiled positive regex paired with its extracted required byte needles.
+pub(super) struct CompiledPosRegex {
+    /// Compiled byte regex for runtime evaluation.
+    pub(super) regex: CompiledByteRegex,
+    /// Required byte needles extracted from the pattern HIR.
+    pub(super) needles: Vec<RequiredNeedle>,
+}
+
 /// Compiles `pat`, extracts required byte needles, and returns any parsed HIR.
 fn compile_and_extract_needles(
     pat: CompilerStr<'_>,
-    needles_out: &mut Vec<RequiredNeedle>,
-) -> Result<(CompiledByteRegex, ParsedHir), DirectCompileError> {
-    let Ok(re) = CompiledByteRegex::new(pat.0) else {
+) -> Result<(CompiledPosRegex, ParsedHir), DirectCompileError> {
+    let Ok(regex) = CompiledByteRegex::new(pat.0) else {
         return Err(DirectCompileError::InvalidRegex);
     };
+    let mut needles = Vec::new();
     let parsed = match regex_syntax::parse(pat.0) {
         Ok(hir) => {
-            regex_opt::extract_hir_needles(&hir, needles_out);
+            regex_opt::extract_hir_needles(&hir, &mut needles);
             ParsedHir::Parsed(hir)
         }
         Err(_) => ParsedHir::Unparsed,
     };
-    Ok((re, parsed))
+    Ok((CompiledPosRegex { regex, needles }, parsed))
 }
 
-/// Attempts to register literal or case-insensitive ASCII screens for `hir`.
-/// Returns [`Flag::Raised`] if a screen was registered.
-fn try_screen_hir_literals_or_ci(hir: &Hir, ctx: &mut ShapeCtx<'_>) -> Flag {
-    let before = ctx.literal_groups.len();
-    intern_hir(hir, &mut ctx.pack.needles, &mut ctx.literal_groups);
-    if ctx.literal_groups.len() > before {
-        return Flag::Raised;
+/// Stateful helper registering literal, CI, or regex screens into `ShapeCtx`.
+struct ShapeHirScreener<'a, 'b> {
+    /// Active shape lowering context.
+    ctx: &'a mut ShapeCtx<'b>,
+}
+
+impl ShapeHirScreener<'_, '_> {
+    /// Attempts to register literal or case-insensitive ASCII screens for `hir`.
+    /// Returns [`Flag::Raised`] if a screen was registered.
+    fn screen_literals_or_ci(&mut self, hir: &Hir) -> Flag {
+        let before = self.ctx.literal_groups.len();
+        {
+            let mut sink = LiteralScreenSink {
+                needles: &mut self.ctx.pack.needles,
+                groups: &mut self.ctx.literal_groups,
+            };
+            HirScreenInterner { sink: &mut sink }.intern_hir(hir);
+        }
+        if self.ctx.literal_groups.len() > before {
+            return Flag::Raised;
+        }
+        if let CiAsciiWords::Words(words) = regex_opt::extract_ci_ascii_words(hir) {
+            ShapeScreenSink {
+                needles: &mut self.ctx.pack.needles,
+                groups: &mut self.ctx.literal_groups,
+                regexes: &mut self.ctx.pack.regexes,
+                regex_ids: &mut self.ctx.regex_ids,
+            }
+            .intern_regex_spec(RegexScreenSpec::CiAscii(words.into_boxed_slice()));
+            return Flag::Raised;
+        }
+        Flag::Lowered
     }
-    if let CiAsciiWords::Words(words) = regex_opt::extract_ci_ascii_words(hir) {
-        intern_regex_spec(
-            RegexScreenSpec::CiAscii(words.into_boxed_slice()),
-            ctx.pack,
-            &mut ctx.regex_ids,
-        );
-        return Flag::Raised;
-    }
-    Flag::Lowered
 }
 
 /// Compiles a positive regex pattern on a non-positive branch without pre-parse screening.
 pub(super) fn compile_pos_regex_unscreened(
     pat: CompilerStr<'_>,
-    needles_out: &mut Vec<RequiredNeedle>,
-) -> Result<CompiledByteRegex, DirectCompileError> {
-    let (re, _) = compile_and_extract_needles(pat, needles_out)?;
-    Ok(re)
+) -> Result<CompiledPosRegex, DirectCompileError> {
+    let (compiled, _) = compile_and_extract_needles(pat)?;
+    Ok(compiled)
 }
 
 /// Compiles a positive regex pattern on a non-root positive branch and populates literal/CI screens.
 pub(super) fn compile_pos_regex_positive(
     pat: CompilerStr<'_>,
-    needles_out: &mut Vec<RequiredNeedle>,
     ctx: &mut ShapeCtx<'_>,
-) -> Result<CompiledByteRegex, DirectCompileError> {
-    let (re, parsed) = compile_and_extract_needles(pat, needles_out)?;
+) -> Result<CompiledPosRegex, DirectCompileError> {
+    let (compiled, parsed) = compile_and_extract_needles(pat)?;
     if let ParsedHir::Parsed(hir) = parsed {
-        match try_screen_hir_literals_or_ci(&hir, ctx) {
+        match (ShapeHirScreener { ctx }).screen_literals_or_ci(&hir) {
             Flag::Raised | Flag::Lowered => {}
         }
     }
-    Ok(re)
+    Ok(compiled)
 }
 
 /// Compiles a positive regex pattern on the clause root and populates literal, CI, and regex screens.
 pub(super) fn compile_pos_regex_root(
     pat: CompilerStr<'_>,
     element: MatchElement,
-    needles_out: &mut Vec<RequiredNeedle>,
     ctx: &mut ShapeCtx<'_>,
-) -> Result<CompiledByteRegex, DirectCompileError> {
-    let (re, parsed) = compile_and_extract_needles(pat, needles_out)?;
+) -> Result<CompiledPosRegex, DirectCompileError> {
+    let (compiled, parsed) = compile_and_extract_needles(pat)?;
     if let ParsedHir::Parsed(hir) = parsed
-        && try_screen_hir_literals_or_ci(&hir, ctx) == Flag::Lowered
+        && (ShapeHirScreener { ctx }).screen_literals_or_ci(&hir) == Flag::Lowered
     {
         let min_line = if element == MatchElement::Line {
             hir.properties()
@@ -178,28 +165,28 @@ pub(super) fn compile_pos_regex_root(
         } else {
             None
         };
+        let mut sink = ShapeScreenSink {
+            needles: &mut ctx.pack.needles,
+            groups: &mut ctx.literal_groups,
+            regexes: &mut ctx.pack.regexes,
+            regex_ids: &mut ctx.regex_ids,
+        };
         if let Some(min_len) = min_line {
-            intern_regex_spec(
-                RegexScreenSpec::MinLineLen(Count(min_len)),
-                ctx.pack,
-                &mut ctx.regex_ids,
-            );
+            sink.intern_regex_spec(RegexScreenSpec::MinLineLen(Count(min_len)));
         } else if let Ok(unanchored) = strip_anchors(hir)
             && unanchored
                 .properties()
                 .minimum_len()
                 .is_some_and(|min_len| min_len > 0)
         {
-            intern_regex_spec(
-                RegexScreenSpec::Pattern(CompilerText(unanchored.to_string().into_boxed_str())),
-                ctx.pack,
-                &mut ctx.regex_ids,
-            );
+            sink.intern_regex_spec(RegexScreenSpec::Pattern(CompilerText(
+                unanchored.to_string().into_boxed_str(),
+            )));
         } else {
             // Pattern cannot be safely lowered to a whole-file screen.
         }
     }
-    Ok(re)
+    Ok(compiled)
 }
 
 /// Worklist step for iterative anchor stripping over an HIR tree.
@@ -216,24 +203,10 @@ enum StripTask {
     BuildAlternation(usize),
 }
 
-/// Pops `count` HIR items from `results` and pushes their `Hir::concat`.
-fn finish_hir_concat(results: &mut Vec<Hir>, count: usize) {
-    let start = results.len().saturating_sub(count);
-    let items: Vec<Hir> = results.drain(start..).collect();
-    results.push(Hir::concat(items));
-}
-
-/// Pops `count` HIR items from `results` and pushes their `Hir::alternation`.
-fn finish_hir_alternation(results: &mut Vec<Hir>, count: usize) {
-    let start = results.len().saturating_sub(count);
-    let items: Vec<Hir> = results.drain(start..).collect();
-    results.push(Hir::alternation(items));
-}
-
 /// Removes line/start/end anchors from `hir`, rejecting non-anchor lookarounds.
 fn strip_anchors(hir: Hir) -> Result<Hir, DirectCompileError> {
     let mut tasks = vec![StripTask::Visit(hir)];
-    let mut results: Vec<Hir> = Vec::new();
+    let mut results: Vec<Hir> = Vec::with_capacity(8);
     while let Some(task) = tasks.pop() {
         match task {
             StripTask::Visit(node) => match node.into_kind() {
@@ -288,67 +261,78 @@ fn strip_anchors(hir: Hir) -> Result<Hir, DirectCompileError> {
                 *cap.sub = sub;
                 results.push(Hir::capture(cap));
             }
-            StripTask::BuildConcat(count) => finish_hir_concat(&mut results, count),
-            StripTask::BuildAlternation(count) => finish_hir_alternation(&mut results, count),
+            StripTask::BuildConcat(count) => {
+                let start = results.len().saturating_sub(count);
+                let items: Vec<Hir> = results.drain(start..).collect();
+                results.push(Hir::concat(items));
+            }
+            StripTask::BuildAlternation(count) => {
+                let start = results.len().saturating_sub(count);
+                let items: Vec<Hir> = results.drain(start..).collect();
+                results.push(Hir::alternation(items));
+            }
         }
     }
     results.pop().ok_or(DirectCompileError::InvalidRegex)
 }
 
-/// Attempts to extract prefix, suffix, or bounded alternation literals directly from `hir`.
-fn try_intern_hir_literals(
-    hir: &Hir,
-    needles: &mut NeedleInterner,
-    groups: &mut Vec<Box<[ScreenId]>>,
-) -> Flag {
-    let seq = Extractor::new().extract(hir);
-    if let Some(prefix) = seq.longest_common_prefix().filter(|pref| pref.len() >= 2) {
-        let ws: [Box<[u8]>; 1] = [prefix.into()];
-        let before = groups.len();
-        screening::screen_words(WordSlice(&ws), needles, groups);
-        if groups.len() > before {
-            return Flag::Raised;
-        }
-    }
-    if let Some(suffix) = seq.longest_common_suffix().filter(|suf| suf.len() >= 2) {
-        let ws: [Box<[u8]>; 1] = [suffix.into()];
-        let before = groups.len();
-        screening::screen_words(WordSlice(&ws), needles, groups);
-        if groups.len() > before {
-            return Flag::Raised;
-        }
-    }
-    if let Some(lits) = seq.literals()
-        && !lits.is_empty()
-        && lits.len() <= 8
-    {
-        let ws: Vec<Box<[u8]>> = lits.iter().map(|lit| lit.as_bytes().into()).collect();
-        let before = groups.len();
-        screening::screen_words(WordSlice(&ws), needles, groups);
-        if groups.len() > before {
-            return Flag::Raised;
-        }
-    }
-    Flag::Lowered
+/// Stateful driver extracting literal prefix, suffix, or alternation needles from HIR into a sink.
+struct HirScreenInterner<'a, 'b> {
+    /// Target literal screen sink.
+    sink: &'a mut LiteralScreenSink<'b>,
 }
 
-/// Extracts literal prefix, suffix, or alternation needles from `hir` into screen groups.
-fn intern_hir(hir: &Hir, needles: &mut NeedleInterner, groups: &mut Vec<Box<[ScreenId]>>) {
-    let mut stack = vec![hir];
-    while let Some(cur) = stack.pop() {
-        if try_intern_hir_literals(cur, needles, groups) == Flag::Raised {
-            continue;
-        }
-        match cur.kind() {
-            HirKind::Capture(cap) => stack.push(&cap.sub),
-            HirKind::Repetition(rep) if rep.min >= 1 => stack.push(&rep.sub),
-            HirKind::Concat(parts) => stack.extend(parts.iter().rev()),
-            HirKind::Empty
-            | HirKind::Literal(_)
-            | HirKind::Class(_)
-            | HirKind::Look(_)
-            | HirKind::Repetition(_)
-            | HirKind::Alternation(_) => {}
+impl HirScreenInterner<'_, '_> {
+    /// Extracts literal prefix, suffix, or alternation needles from `hir` into screen groups.
+    fn intern_hir(&mut self, hir: &Hir) {
+        let mut stack = vec![hir];
+        while let Some(cur) = stack.pop() {
+            let seq = Extractor::new().extract(cur);
+            let mut interned = false;
+            if let Some(prefix) = seq.longest_common_prefix().filter(|pref| pref.len() >= 2) {
+                let ws: [Box<[u8]>; 1] = [prefix.into()];
+                let before = self.sink.groups.len();
+                self.sink.screen_words(WordSlice(&ws));
+                if self.sink.groups.len() > before {
+                    interned = true;
+                }
+            }
+            if !interned
+                && let Some(suffix) = seq.longest_common_suffix().filter(|suf| suf.len() >= 2)
+            {
+                let ws: [Box<[u8]>; 1] = [suffix.into()];
+                let before = self.sink.groups.len();
+                self.sink.screen_words(WordSlice(&ws));
+                if self.sink.groups.len() > before {
+                    interned = true;
+                }
+            }
+            if !interned
+                && let Some(lits) = seq.literals()
+                && !lits.is_empty()
+                && lits.len() <= 8
+            {
+                let ws: Vec<Box<[u8]>> = lits.iter().map(|lit| lit.as_bytes().into()).collect();
+                let before = self.sink.groups.len();
+                self.sink.screen_words(WordSlice(&ws));
+                if self.sink.groups.len() > before {
+                    interned = true;
+                }
+            }
+            if interned {
+                continue;
+            }
+            match cur.kind() {
+                HirKind::Capture(cap) => stack.push(&cap.sub),
+                HirKind::Repetition(rep) if rep.min >= 1 => stack.push(&rep.sub),
+                HirKind::Concat(parts) => stack.extend(parts.iter().rev()),
+                HirKind::Empty
+                | HirKind::Literal(_)
+                | HirKind::Class(_)
+                | HirKind::Look(_)
+                | HirKind::Repetition(_)
+                | HirKind::Alternation(_) => {}
+            }
         }
     }
 }
@@ -399,71 +383,88 @@ pub(super) fn compile_policy(
     }
 }
 
-/// Builds a slash-terminated directory prefix from a literal path string.
-fn slash_dir_prefix(path: &str) -> DirPrefix {
-    match path.rsplit_once('/') {
-        Some((dir, _)) => {
-            let mut out = String::with_capacity(dir.len() + 1);
-            out.push_str(dir);
-            out.push('/');
-            DirPrefix::Prefix(out.into_boxed_str())
-        }
-        None => DirPrefix::Unrestricted,
-    }
+/// Borrowed slash-terminated directory prefix slice of `path` (zero allocation).
+fn slash_dir_slice(path: &str) -> Option<&str> {
+    let pos = path.rfind('/')?;
+    path.get(..=pos)
 }
 
-/// Extracts a leading anchored directory prefix from a file-path regex pattern.
-fn regex_dir_prefix(pat: &str, lit: &mut Vec<u8>) -> DirPrefix {
-    let Ok(parsed) = HirParser::new().parse(pat) else {
-        return DirPrefix::Unrestricted;
-    };
-    let HirKind::Concat(items) = parsed.into_kind() else {
-        return DirPrefix::Unrestricted;
-    };
-    if !matches!(
-        items.first().map(Hir::kind),
-        Some(HirKind::Look(Look::Start))
-    ) {
-        return DirPrefix::Unrestricted;
-    }
-    lit.clear();
-    for item in items.iter().skip(1) {
-        if let HirKind::Literal(bytes) = item.kind() {
-            lit.extend_from_slice(&bytes.0);
-        } else {
-            break;
-        }
-    }
-    match str::from_utf8(lit) {
-        Ok(prefix) => slash_dir_prefix(prefix),
-        Err(_) => DirPrefix::Unrestricted,
-    }
+/// Reusable scratch state extracting mandatory directory prefixes across clauses.
+struct DirPrefixExtractor {
+    /// Reusable byte buffer for leading anchored regex literals.
+    lit: Vec<u8>,
 }
 
-/// Extracts a required directory prefix from a clause's file guards, if one is proven.
-fn clause_dir_prefix(clause: &CompiledClause) -> DirPrefix {
-    let mut lit = Vec::new();
-    for guard in &clause.file_guards {
-        let MatchValue::Read(_, MatchProperty::File) = &guard.condition.left else {
-            continue;
-        };
-        let found = match (guard.condition.comparison, &guard.condition.right) {
-            (Comparison::Equal, MatchValue::Bytes(word)) => slash_dir_prefix(word.as_ref()),
-            (Comparison::Glob, MatchValue::Bytes(glob)) => {
-                let text = glob.as_ref();
-                let prefix = text.split(['*', '?', '{', '[']).next().unwrap_or(text);
-                slash_dir_prefix(prefix)
-            }
-            (Comparison::Matches, MatchValue::Bytes(pat)) => {
-                regex_dir_prefix(pat.as_ref(), &mut lit)
-            }
-            _ => DirPrefix::Unrestricted,
-        };
-        if let DirPrefix::Prefix(_) = found {
-            return found;
+impl DirPrefixExtractor {
+    /// Creates an extractor with a reusable literal scratch buffer.
+    fn new() -> Self {
+        Self {
+            lit: Vec::with_capacity(64),
         }
     }
-    DirPrefix::Unrestricted
+
+    /// Extracts a leading anchored directory prefix from a file-path regex pattern.
+    fn extract_regex(&mut self, pat: &str) -> DirPrefix {
+        const RETAIN_CAP: usize = 256;
+        let Ok(parsed) = HirParser::new().parse(pat) else {
+            return DirPrefix::Unrestricted;
+        };
+        let HirKind::Concat(items) = parsed.into_kind() else {
+            return DirPrefix::Unrestricted;
+        };
+        if !matches!(
+            items.first().map(Hir::kind),
+            Some(HirKind::Look(Look::Start))
+        ) {
+            return DirPrefix::Unrestricted;
+        }
+        self.lit.clear();
+        if self.lit.capacity() > RETAIN_CAP {
+            self.lit.shrink_to(RETAIN_CAP);
+        }
+        for item in items.iter().skip(1) {
+            if let HirKind::Literal(bytes) = item.kind() {
+                self.lit.extend_from_slice(&bytes.0);
+            } else {
+                break;
+            }
+        }
+        match str::from_utf8(&self.lit).ok().and_then(slash_dir_slice) {
+            Some(prefix) => DirPrefix::Prefix(prefix.into()),
+            None => DirPrefix::Unrestricted,
+        }
+    }
+
+    /// Extracts a required directory prefix from a clause's file guards, if one is proven.
+    fn extract_clause(&mut self, clause: &CompiledClause) -> DirPrefix {
+        for guard in &clause.file_guards {
+            let MatchValue::Read(_, MatchProperty::File) = &guard.condition.left else {
+                continue;
+            };
+            let found = match (guard.condition.comparison, &guard.condition.right) {
+                (Comparison::Equal, MatchValue::Bytes(word)) => {
+                    match slash_dir_slice(word.as_ref()) {
+                        Some(prefix) => DirPrefix::Prefix(prefix.into()),
+                        None => DirPrefix::Unrestricted,
+                    }
+                }
+                (Comparison::Glob, MatchValue::Bytes(glob)) => {
+                    let text = glob.as_ref();
+                    let prefix = text.split(['*', '?', '{', '[']).next().unwrap_or(text);
+                    match slash_dir_slice(prefix) {
+                        Some(dir) => DirPrefix::Prefix(dir.into()),
+                        None => DirPrefix::Unrestricted,
+                    }
+                }
+                (Comparison::Matches, MatchValue::Bytes(pat)) => self.extract_regex(pat.as_ref()),
+                _ => DirPrefix::Unrestricted,
+            };
+            if let DirPrefix::Prefix(_) = found {
+                return found;
+            }
+        }
+        DirPrefix::Unrestricted
+    }
 }
 
 /// Computes the pack-wide directory gate from all clauses' file-path guards.
@@ -472,9 +473,10 @@ pub(super) fn compute_dir_gate(clauses: &[CompiledClause]) -> DirectoryGate {
         return DirectoryGate::AllDirectories;
     }
     let mut seen: FxHashSet<Box<str>> = FxHashSet::default();
-    let mut prefixes: Vec<Box<str>> = Vec::new();
+    let mut prefixes: Vec<Box<str>> = Vec::with_capacity(clauses.len());
+    let mut extractor = DirPrefixExtractor::new();
     for clause in clauses {
-        let DirPrefix::Prefix(prefix) = clause_dir_prefix(clause) else {
+        let DirPrefix::Prefix(prefix) = extractor.extract_clause(clause) else {
             return DirectoryGate::AllDirectories;
         };
         if !seen.contains(&prefix) {

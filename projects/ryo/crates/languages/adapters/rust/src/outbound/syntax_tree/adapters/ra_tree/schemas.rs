@@ -476,6 +476,52 @@ pub(super) fn has_syntax_error(root: GreenView<'_>) -> Flag {
     Flag::Lowered
 }
 
+/// Identifier or keyword token extracted directly from a `NAME_REF` green node.
+#[derive(Clone, Copy)]
+pub(super) enum NameRefToken<'a> {
+    /// No identifier or keyword token found inside the `NAME_REF` node.
+    Absent,
+    /// Matched identifier or keyword token with its relative byte offset and length.
+    Found {
+        /// Token text slice borrowed from the green tree.
+        text: &'a str,
+        /// `ra_ap_syntax::SyntaxKind` of the matched token.
+        kind: SyntaxKind,
+        /// Byte offset from the start of the `NAME_REF` node.
+        offset: u32,
+        /// Byte length of the matched token.
+        len: u32,
+    },
+}
+
+/// Extract the direct identifier or path-keyword token inside one `NAME_REF` green node.
+pub(super) fn name_ref_token(node: GreenView<'_>) -> NameRefToken<'_> {
+    let mut offset = 0_u32;
+    for child in node.0.children() {
+        let len = u32::from(child.text_len());
+        if let NodeOrToken::Token(tok) = child {
+            let kind = raw_kind(tok.kind().0);
+            if matches!(
+                kind,
+                SyntaxKind::IDENT
+                    | SyntaxKind::SELF_KW
+                    | SyntaxKind::SELF_TYPE_KW
+                    | SyntaxKind::SUPER_KW
+                    | SyntaxKind::CRATE_KW
+            ) {
+                return NameRefToken::Found {
+                    text: tok.text(),
+                    kind,
+                    offset,
+                    len,
+                };
+            }
+        }
+        offset = offset.saturating_add(len);
+    }
+    NameRefToken::Absent
+}
+
 /// Convert a raw Rowan `SyntaxKind` tag back into `ra_ap_syntax::SyntaxKind`.
 #[inline]
 pub(super) fn raw_kind(raw: impl Into<u16>) -> SyntaxKind {

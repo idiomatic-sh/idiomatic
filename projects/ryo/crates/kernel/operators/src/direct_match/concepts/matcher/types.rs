@@ -1,5 +1,13 @@
 //! Passive data types and reusable per-file scratch buffers for the flat register VM matcher.
 
+mod desc_cache;
+
+pub(super) use self::desc_cache::{
+    BuildBucketLink, BuildMultiHead, BuildOpenFrame, CachedAncNode, CachedDescNode, DescBucketRef,
+    DescDfsStep, DescKeyCache, DescKeyIndex, EdgeShardList, NO_ANC_PARENT, NO_BY_START,
+    NO_OWNER_IDX, NO_STOP_REGION, OwnerInterval, PendingNestedCand, ShardRef, SnapEnd,
+    StopScopeKey,
+};
 use super::constants::{DIRECT_ITEMS_SLOTS, SIBLING_INDEX_SLOTS};
 use crate::direct_match::concepts::vm_ir::ops::VmProgram;
 use crate::direct_match::concepts::vm_ir::schema::{
@@ -48,12 +56,23 @@ pub struct NodeStep<'a, Node> {
     pub line_starts: &'a mut Vec<Count>,
     /// Ancestors borrowed from `direct_walk`.
     pub base_ancestors: &'a [AncestorFrame<Node>],
+    /// O(1) incremental per-`KindBits` counts mirroring `base_ancestors` (empty iff `base_ancestors` is empty).
+    pub base_anc_counts: &'a [u32],
     /// Extra ancestors pushed while descending.
     pub extra_ancestors: &'a mut Vec<AncestorFrame<Node>>,
     /// Source line tokens populated during `line` root evaluation (`prev`/`next` line axes).
     pub line_tokens: &'a [SyntaxToken],
     /// Granular per-concept matcher timing adapter (`Unobserved` has zero overhead).
     pub timing: MatcherTiming<'a>,
+}
+
+/// Co-mutated traversal step and structural-hit sink passed into one matcher invocation.
+#[derive(Debug)]
+pub struct MatchTarget<'a, 's, Node> {
+    /// Per-node borrowed traversal context slices.
+    pub step: &'a mut NodeStep<'s, Node>,
+    /// Output buffer collecting surviving structural hits.
+    pub hits: &'a mut Vec<StructuralHit<Node>>,
 }
 
 /// Transparent VM register index.
@@ -176,6 +195,22 @@ pub(super) enum AncMode {
     Nearest,
     /// Inspect every enclosing ancestor matching `kinds`.
     Ancestor,
+}
+
+/// Worklist item for iterative `through` wrapper unwrapping (zero per-call heap allocation).
+#[derive(Clone, Copy)]
+pub(super) enum ThroughWorkItem<Node> {
+    /// Push a wrapper node's ancestor frame right before visiting its children.
+    EnterAnc(AncestorFrame<Node>),
+    /// Visit one candidate node and enqueue matching `through` wrapper children.
+    Visit {
+        /// AST node handle.
+        node: Node,
+        /// Cached node facts.
+        facts: NodeFacts,
+    },
+    /// Pop the ancestor frame pushed when entering a `through` wrapper node.
+    LeaveAnc,
 }
 
 /// Worklist item for iterative preorder descendant DFS (zero recursion).
@@ -358,6 +393,8 @@ pub(super) enum EndFrame {
         idx: Count,
         /// Exact target slot index in `SiblingKeyCache::slots` or `DescKeyCache::slots`.
         kslot: Count,
+        /// Stop-region identifier for `KeyCacheTarget::Descendant` (`NO_STOP_REGION` otherwise).
+        stop_region: u32,
         /// Expected build generation verifying `kslot` was not overwritten.
         build_gen: u64,
     },
@@ -471,37 +508,6 @@ pub(super) struct SiblingKeyCache<Node> {
     pub(super) next_gen: u64,
 }
 
-/// Cache key identifying a `(owner_node, edge_id)` descendant hash index.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) struct DescIndexTag<Node> {
-    /// Subtree root AST node owning the descendant index.
-    pub(super) owner: RootNode<Node>,
-    /// Hashable structural identity `(start, end, kind)` of `owner` for O(1) lookup.
-    pub(super) owner_id: NodeIdentity,
-    /// Compiled edge identifier distinguishing stops, `skip_mask`, kinds, property, and ancestor scope.
-    pub(super) edge: EdgeId,
-}
-
-/// O(1) lookup entry in `DescKeyCache::slot_lookup` handling rare same-identity wrapper collisions.
-pub(super) enum DescLookupEntry {
-    /// Single cached slot index in `DescKeyCache::slots`.
-    One(usize),
-    /// Multiple distinct `Node` handles sharing the same `(NodeIdentity, EdgeId)`.
-    Many(Vec<usize>),
-}
-
-/// Sentinel parent index indicating the root of a relative ancestor chain in `DescKeyIndex::anc_pool`.
-pub(super) const NO_ANC_PARENT: u32 = u32::MAX;
-
-/// One node in the O(N) parent-linked relative ancestor tree stored in `DescKeyIndex::anc_pool`.
-#[derive(Clone, Copy)]
-pub(super) struct CachedAncNode<Node> {
-    /// Enclosing AST node frame at this depth.
-    pub(super) frame: AncestorFrame<Node>,
-    /// Parent entry index in `DescKeyIndex::anc_pool`, or `NO_ANC_PARENT` at the root.
-    pub(super) parent: u32,
-}
-
 /// Active `CollectKeys` index-building slot watermark (skipping outer-slot joins/filters).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum CollectKeysBase {
@@ -509,55 +515,6 @@ pub(super) enum CollectKeysBase {
     Inactive,
     /// Cacheable `CollectKeys` build whose inner slots start at `Count`.
     Active(Count),
-}
-
-/// One candidate descendant AST node stored in a `DescKeyIndex` with its parent-linked ancestor head.
-#[derive(Clone, Copy)]
-pub(super) struct CachedDescNode<Node> {
-    /// Matched descendant AST node handle.
-    pub(super) node: Node,
-    /// Cached descendant node facts (kind, field, span, operator tag).
-    pub(super) facts: NodeFacts,
-    /// Head index into `DescKeyIndex::anc_pool` (`NO_ANC_PARENT` when `AncScope::None`).
-    pub(super) anc_head: u32,
-}
-
-/// One slot in the non-evicting per-file descendant key hash cache.
-pub(super) struct DescKeyIndex<Node> {
-    /// Tag identifying which subtree owner and edge built this index.
-    pub(super) tag: DescIndexTag<Node>,
-    /// Preorder list of candidate descendant nodes indexed in this slot.
-    pub(super) cands: Vec<CachedDescNode<Node>>,
-    /// O(N) parent-linked pool of relative ancestor frames when `AncScope::Track`.
-    pub(super) anc_pool: Vec<CachedAncNode<Node>>,
-    /// Flat relative `AncCountQuery` counts per candidate (stride = `anc_count_queries.len()`).
-    pub(super) cand_anc_counts: Vec<u32>,
-    /// Hash buckets mapping `KeyHash` to candidate indices sorted ascending by `(span.start, cand_idx)`.
-    pub(super) buckets: FxHashMap<KeyHash, SiblingBucket>,
-    /// Deterministic insertion-ordered list of hash keys whose bucket holds multiple candidates.
-    pub(super) multi_bucket_keys: Vec<KeyHash>,
-    /// Monotonic build generation incremented whenever this slot is populated.
-    pub(super) build_gen: u64,
-    /// Active `build_desc_index` nesting depth pinning this slot.
-    pub(super) build_depth: u16,
-}
-
-/// Growable per-file descendant key hash index map owned by `MatcherState` (zero LRU eviction).
-pub(super) struct DescKeyCache<Node> {
-    /// Built descendant hash index slots retained for the duration of one file walk.
-    pub(super) slots: Vec<DescKeyIndex<Node>>,
-    /// O(1) lookup from `(owner_id, edge)` to slot index(es) in `slots`.
-    pub(super) slot_lookup: FxHashMap<(NodeIdentity, EdgeId), DescLookupEntry>,
-    /// Monotonic build generation counter assigned when any slot is populated.
-    pub(super) next_gen: u64,
-    /// Number of slots currently pinned (`build_depth > 0`).
-    pub(super) active_pinned: u16,
-    /// Peak simultaneously pinned slots observed during this per-file session.
-    pub(super) peak_pinned: u16,
-    /// Total candidate entries inspected during keyed descendant bucket probes in this session.
-    pub(super) probe_visits: u64,
-    /// Total `anc_pool` parent links traversed during keyed descendant ancestor restoration.
-    pub(super) anc_walk_steps: u64,
 }
 
 /// Cached root-token selection state for `MatcherState::root_tokens`.
@@ -605,8 +562,8 @@ pub(super) struct MatcherState<Node> {
     pub(super) cont_depth: Count,
     /// Flattened slot snapshots captured by `EndFrame::Collect`.
     pub(super) snap_slots: Vec<BoundSlot<Node>>,
-    /// End indices into `snap_slots` delimiting each captured snapshot.
-    pub(super) snap_ends: Vec<Count>,
+    /// End indices into `snap_slots` and pinned `anc_pool` watermarks delimiting each captured snapshot.
+    pub(super) snap_ends: Vec<SnapEnd>,
     /// Stack of active exact sibling key filters verified at `EndSub`.
     pub(super) key_stack: Vec<ActiveKeyFilter>,
     /// Active `CollectKeys` outer-slot skip watermark during cacheable key-index construction.
@@ -621,6 +578,8 @@ pub(super) struct MatcherState<Node> {
     pub(super) anc_query_counts: Vec<u32>,
     /// Stack of saved `anc_query_counts` snapshots across axis continuations and DFS walks.
     pub(super) anc_query_save: Vec<u32>,
+    /// Total per-kind counter reads performed during `run_vm` ancestor initialization (O(1) per root).
+    pub(super) anc_init_steps: u64,
     /// Memoization table for ancestor probe outcomes keyed by `(edge_id, node_identity)`.
     pub(super) anc_probe_memo: FxHashMap<(EdgeId, NodeIdentity), (Node, Flag)>,
     /// Memoization table for enclosing ancestor/nearest chain outcomes keyed by `(edge_id, node_identity)`.
@@ -629,6 +588,8 @@ pub(super) struct MatcherState<Node> {
     pub(super) anc_chain_scratch: Vec<(NodeIdentity, Node)>,
     /// Reusable bounded iterative DFS worklist stack for `descendant` traversal.
     pub(super) desc_stack: Vec<DescWorkItem<Node>>,
+    /// Reusable bounded iterative worklist stack for `through` wrapper unwrapping.
+    pub(super) through_work: Vec<ThroughWorkItem<Node>>,
     /// Negative memoization table for semantic edge probes.
     pub(super) sem_neg_memo: FxHashMap<(EdgeId, NodeIdentity), Node>,
     /// Reusable encoded tuple key scratch buffer for `CheckTupleSet`.
@@ -681,6 +642,14 @@ pub(super) struct AxisSession {
     pub(super) anc_delta: AncDelta,
     /// Raised when this axis pushed an `ActiveKeyFilter` onto `key_stack`.
     pub(super) key_pushed: Flag,
+}
+
+/// Combined mutable execution run and active axis session (eliminates multi-`&mut` threading).
+pub(super) struct AxisEval<'a, 'b, 'c, Node> {
+    /// Active VM execution run context.
+    pub(super) run: &'a mut VmRun<'b, 'c, Node>,
+    /// Active quantifier session state for the current axis.
+    pub(super) sess: AxisSession,
 }
 
 /// Borrowed descendant DFS configuration.

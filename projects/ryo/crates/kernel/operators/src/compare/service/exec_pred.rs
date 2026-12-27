@@ -1,11 +1,15 @@
 //! Iterative read-only predicate, cycle, and local-filter evaluation over prebuilt Stage-2 indexes.
 
 use super::super::errors::CompareExecError;
-use super::super::schema::{CompareRow, CompiledComparePred, CycleId};
+use super::super::schema::{
+    CompareCell, CompareHit, CompareRow, CompiledCompareClause, CompiledComparePred, CycleId,
+    HitSpan,
+};
 use super::eval::{BoundRow, EvalOutcome, eval_comparison, eval_expr};
 use super::exec_budget::JoinBudget;
 use super::exec_index::{ClauseIndexes, probe_subquery};
-use ryo_language::Flag;
+use ryo_language::{ByteSpan, Flag};
+use ryo_plan::compare_plan::types::CompareEmitAnchor;
 
 /// Probe one prebuilt SCC cycle check by `CycleId`.
 pub(super) fn eval_cycle(
@@ -22,8 +26,8 @@ pub(super) fn eval_cycle(
     let EvalOutcome::Value(to_val) = eval_expr(&spec.to_expr, rows)? else {
         return Ok(Flag::Lowered);
     };
-    let from_key = from_val.into_key_cell()?;
-    let to_key = to_val.into_key_cell()?;
+    let from_key = from_val.to_key_cell()?;
+    let to_key = to_val.to_key_cell()?;
     indexes.ctx.is_cyclic(
         spec.edge_relation,
         usize::from(spec.src_column),
@@ -129,4 +133,64 @@ pub(super) fn eval_pred(
         }
     }
     Ok(cur_val)
+}
+
+/// Project one surviving joined tuple into a `CompareHit` with strict anchor typing and explicit `Absent`.
+pub(super) fn project_hit(
+    clause: &CompiledCompareClause,
+    rows: &[BoundRow<'_>],
+) -> Result<CompareHit, CompareExecError> {
+    let (file, span) = match clause.anchor {
+        CompareEmitAnchor::SpanColumn(col_ref) => {
+            let Some(BoundRow::Row(row)) = rows.get(usize::from(col_ref.binding)) else {
+                return Err(CompareExecError::ColumnOutOfBounds);
+            };
+            let Some(cell) = row.cells.get(usize::from(col_ref.column)) else {
+                return Err(CompareExecError::ColumnOutOfBounds);
+            };
+            match cell {
+                CompareCell::Span { file, start, end } => (
+                    file.clone(),
+                    HitSpan::Range(ByteSpan {
+                        start: *start,
+                        end: *end,
+                    }),
+                ),
+                CompareCell::File(_)
+                | CompareCell::Text(_)
+                | CompareCell::Number(_)
+                | CompareCell::Absent => return Err(CompareExecError::InvalidAnchorCell),
+            }
+        }
+        CompareEmitAnchor::FileColumn(col_ref) => {
+            let Some(BoundRow::Row(row)) = rows.get(usize::from(col_ref.binding)) else {
+                return Err(CompareExecError::ColumnOutOfBounds);
+            };
+            let Some(cell) = row.cells.get(usize::from(col_ref.column)) else {
+                return Err(CompareExecError::ColumnOutOfBounds);
+            };
+            match cell {
+                CompareCell::File(file) | CompareCell::Text(file) => {
+                    (file.clone(), HitSpan::FileOnly)
+                }
+                CompareCell::Span { .. } | CompareCell::Number(_) | CompareCell::Absent => {
+                    return Err(CompareExecError::InvalidAnchorCell);
+                }
+            }
+        }
+    };
+    let mut cells = Vec::with_capacity(clause.fields.len());
+    for field in &clause.fields {
+        let cell = match eval_expr(&field.expr, rows)? {
+            EvalOutcome::Value(val) => val.to_compare_cell()?,
+            EvalOutcome::Absent => CompareCell::Absent,
+        };
+        cells.push((Box::from(field.name.as_ref()), cell));
+    }
+    Ok(CompareHit {
+        rule: clause.rule,
+        file,
+        span,
+        cells: cells.into_boxed_slice(),
+    })
 }

@@ -1,0 +1,231 @@
+description = "Require a companion `.shrink_to(..)` or `.shrink_to_fit()` on the same `self.<field>` receiver in the same function whenever calling `.retain(...)`, `.retain_mut(...)`, or full-reset `.truncate(0)` on a capacity-retaining `self.<field>` buffer."
+why = "Calling `.retain(...)`, `.retain_mut(...)`, or full-reset `.truncate(0)` on a struct-owned capacity-retaining buffer (`Vec`, `String`, `VecDeque`, `HashMap`, `FxHashMap`, `HashSet`, `FxHashSet`) reduces its length while retaining its peak capacity forever. A single oversized input processed by a long-lived worker or cache struct permanently pins high-water RSS across subsequent runs. Pair reusable buffer retention/full-reset truncation with an explicit capacity cap on the exact same receiver (`if self.buf.capacity() > RETAIN_CAP { self.buf.shrink_to(RETAIN_CAP); }`). Allows non-zero stack/arena watermark rewinds (`self.stack.truncate(base)`) so inner backtracking loops do not thrash reallocations. Skips `BTreeMap`/`BTreeSet` fields (which have no `.capacity()` or `.shrink_to*()` and free empty nodes automatically) and `#[cfg(test)]`/`#[test]`/`#[bench]` scopes."
+
+query = '''
+let tree = project(from="syntax-tree", columns=["id", "kind", "text", "file", "span"]);
+let idents = select id, text, file, span from tree where kind = "ident";
+let name-edges = select parent, child from "syntax-child" where field = "name-ref";
+let ref-tokens = select e.parent as owner, e.child as name-ref, r.child as token from name-edges as e join "syntax-child" as r on e.child = r.parent;
+let named = select r.owner as owner, t.file as file, t.span as span, t.text as method from ref-tokens as r join idents as t on r.token = t.id;
+let method-calls = select id from tree where kind = "method-call-expr";
+let functions = select id from tree where kind = "fn";
+
+let retain-names = select * from named where glob_any(method, "{retain,retain_mut}");
+let retain-calls = select n.owner as id, n.file as file, n.span as span, n.method as method from retain-names as n join method-calls as m on n.owner = m.id;
+let trunc-names = select * from named where method = "truncate";
+let trunc-calls = select n.owner as id, n.file as file, n.span as span, n.method as method from trunc-names as n join method-calls as m on n.owner = m.id;
+let arg-lists = select id from tree where kind = "arg-list";
+let trunc-children = select c.id as call_id, e.child as child from trunc-calls as c join "syntax-child" as e on c.id = e.parent;
+let trunc-arglists = select c.call_id as call_id, a.id as args from trunc-children as c join arg-lists as a on c.child = a.id;
+let lits = select id from tree where kind = "literal";
+let zero-toks = select id from tree where matches(text, "^0(_?usize)?$");
+let trunc-arg-children = select a.call_id as call_id, e.child as arg from trunc-arglists as a join "syntax-child" as e on a.args = e.parent;
+let trunc-lit-args = select a.call_id as call_id, l.id as lit from trunc-arg-children as a join lits as l on a.arg = l.id;
+let trunc-lit-children = select a.call_id as call_id, e.child as tok from trunc-lit-args as a join "syntax-child" as e on a.lit = e.parent;
+let trunc-zero-args = select a.call_id as id from trunc-lit-children as a join zero-toks as z on a.tok = z.id;
+let trunc-zero-calls = select c.id as id, c.file as file, c.span as span, c.method as method from trunc-calls as c join trunc-zero-args as z on c.id = z.id;
+let trim-calls = union(left=retain-calls, right=trunc-zero-calls);
+
+let paths = select e.parent as id, r.target as target from "reference" as r join "syntax-child" as e on r.occurrence = e.child where e.field = "path";
+let self-paths = select id from paths where target = "self";
+let field-exprs = select id from tree where kind = "field-expr";
+let field-bases = select f.id as src, e.child as dst from field-exprs as f join "syntax-child" as e on f.id = e.parent where e.field = "expr";
+let field-chain = closure(edges=field-bases, source="src", destination="dst");
+let any-self-field = select c.src as id from field-chain as c join self-paths as s on c.dst = s.id;
+let field-toks = select r.owner as id, t.text as fname from ref-tokens as r join tree as t on r.token = t.id where t.text != "";
+let field-parts = select b.src as id, b.dst as base, n.fname as fname from field-bases as b join field-toks as n on b.src = n.id;
+let sf1 = select f.id as id, concat("self.", f.fname) as recv_key from field-parts as f join self-paths as s on f.base = s.id;
+let sf2 = select f.id as id, concat(p.recv_key, concat(".", f.fname)) as recv_key from field-parts as f join sf1 as p on f.base = p.id;
+let sf3 = select f.id as id, concat(p.recv_key, concat(".", f.fname)) as recv_key from field-parts as f join sf2 as p on f.base = p.id;
+let sf4 = select f.id as id, concat(p.recv_key, concat(".", f.fname)) as recv_key from field-parts as f join sf3 as p on f.base = p.id;
+let sf5 = select f.id as id, concat(p.recv_key, concat(".", f.fname)) as recv_key from field-parts as f join sf4 as p on f.base = p.id;
+let sf6 = select f.id as id, concat(p.recv_key, concat(".", f.fname)) as recv_key from field-parts as f join sf5 as p on f.base = p.id;
+let sf7 = select f.id as id, concat(p.recv_key, concat(".", f.fname)) as recv_key from field-parts as f join sf6 as p on f.base = p.id;
+let sf8 = select f.id as id, concat(p.recv_key, concat(".", f.fname)) as recv_key from field-parts as f join sf7 as p on f.base = p.id;
+let sf12 = union(left=sf1, right=sf2);
+let sf34 = union(left=sf3, right=sf4);
+let sf56 = union(left=sf5, right=sf6);
+let sf78 = union(left=sf7, right=sf8);
+let sf14 = union(left=sf12, right=sf34);
+let sf58 = union(left=sf56, right=sf78);
+let self-field-keys = union(left=sf14, right=sf58);
+
+let trim-recvs = select c.id as id, c.file as file, c.span as span, c.method as method, e.child as recv from trim-calls as c join "syntax-child" as e on c.id = e.parent where e.field = "receiver";
+let any-self-trims-raw = select c.id as id, c.file as file, c.span as span, c.method as method, c.recv as recv from trim-recvs as c join any-self-field as f on c.recv = f.id;
+
+let record-fields = select id, file from tree where kind = "record-field";
+let rf-name-nodes = select f.id as id, f.file as file, e.child as name-node from record-fields as f join "syntax-child" as e on f.id = e.parent where e.field = "name";
+let rf-name-tokens = select n.id as id, n.file as file, e.child as tok from rf-name-nodes as n join "syntax-child" as e on n.name-node = e.parent;
+let rf-named = select n.id as id, n.file as file, t.text as fname from rf-name-tokens as n join idents as t on n.tok = t.id;
+let rf-tys = select f.id as field, e.child as ty from record-fields as f join "syntax-child" as e on f.id = e.parent where e.field = "ty";
+let path-types = select id from tree where kind = "path-type";
+let rf-direct-ptys = select r.field as field, p.id as pty from rf-tys as r join path-types as p on r.ty = p.id;
+let rf-pty-paths = select r.field as field, e.child as occ from rf-direct-ptys as r join "syntax-child" as e on r.pty = e.parent where e.field = "path";
+let refs = replace(from="reference", text="target", pattern="r#", replacement="", output="path");
+let btree-field-ids = select p.field as field from rf-pty-paths as p join refs as r on p.occ = r.occurrence where matches(r.path, "(^|::)(BTreeMap|BTreeSet)$");
+let same-file-btree-fields = select n.file as file, n.fname as fname from rf-named as n join btree-field-ids as b on n.id = b.field;
+let trim-recv-fnames = select c.id as id, c.file as file, t.fname as fname from any-self-trims-raw as c join field-toks as t on c.recv = t.id;
+let btree-trims = select c.id as id from trim-recv-fnames as c join same-file-btree-fields as b on c.file = b.file and c.fname = b.fname;
+let any-self-trims = antijoin(left=any-self-trims-raw, right=btree-trims, left-on=["id"], right-on=["id"]);
+let keyed-self-trims = select c.id as id, f.recv_key as recv_key from any-self-trims as c join self-field-keys as f on c.recv = f.id;
+let trim-fns = axis(from=keyed-self-trims, relation="syntax-child", direction=nearest-ancestor, domain=functions);
+
+let shrink-names = select * from named where glob_any(method, "{shrink_to,shrink_to_fit}");
+let shrink-calls = select n.owner as id from shrink-names as n join method-calls as m on n.owner = m.id;
+let shrink-recvs = select s.id as id, e.child as recv from shrink-calls as s join "syntax-child" as e on s.id = e.parent where e.field = "receiver";
+let self-shrinks = select s.id as id, f.recv_key as recv_key from shrink-recvs as s join self-field-keys as f on s.recv = f.id;
+let shrink-fns = axis(from=self-shrinks, relation="syntax-child", direction=nearest-ancestor, domain=functions);
+
+let stmt-lists = select id from tree where kind = "stmt-list";
+let block-stmts = select b.id as block, e.child as stmt, e.ordinal as pos from stmt-lists as b join "syntax-child" as e on b.id = e.parent;
+let stmt-nodes = select stmt as id from block-stmts;
+let trim-ids = project(from=trim-fns, columns=["id"]);
+let stmt-trim-desc = axis(from=stmt-nodes, relation="syntax-child", direction=descendant, domain=trim-ids);
+let trim-in-stmt-desc = select b.block as block, b.pos as pos, d.related as call_id from block-stmts as b join stmt-trim-desc as d on b.stmt = d.id;
+let trim-in-stmt-self = select b.block as block, b.pos as pos, c.id as call_id from block-stmts as b join trim-ids as c on b.stmt = c.id;
+let trim-positions = union(left=trim-in-stmt-desc, right=trim-in-stmt-self);
+
+let expr-stmts = select id from tree where kind = "expr-stmt";
+let expr-stmt-children = select s.id as stmt, e.child as expr from expr-stmts as s join "syntax-child" as e on s.id = e.parent;
+
+let shrink-in-expr-stmt = select c.stmt as stmt, s.id as call_id from expr-stmt-children as c join shrink-fns as s on c.expr = s.id;
+let uncond-shrink-stmt = select b.block as block, b.pos as pos, x.call_id as call_id from block-stmts as b join shrink-in-expr-stmt as x on b.stmt = x.stmt;
+let uncond-shrink-tail = select b.block as block, b.pos as pos, s.id as call_id from block-stmts as b join shrink-fns as s on b.stmt = s.id;
+let uncond-shrink-positions = union(left=uncond-shrink-stmt, right=uncond-shrink-tail);
+
+let cap-names = select * from named where method = "capacity";
+let cap-calls = select n.owner as id from cap-names as n join method-calls as m on n.owner = m.id;
+let cap-recvs = select c.id as id, e.child as recv from cap-calls as c join "syntax-child" as e on c.id = e.parent where e.field = "receiver";
+let self-caps = select c.id as id, f.recv_key as recv_key from cap-recvs as c join self-field-keys as f on c.recv = f.id;
+let self-cap-ids = project(from=self-caps, columns=["id"]);
+
+let if-exprs = select id from tree where kind = "if-expr";
+let if-conds = select i.id as if_id, e.child as cond from if-exprs as i join "syntax-child" as e on i.id = e.parent where e.field = "condition";
+let cond-nodes = select cond as id from if-conds;
+let cond-cap-desc = axis(from=cond-nodes, relation="syntax-child", direction=descendant, domain=self-cap-ids);
+let cond-cap-nested = select c.if_id as if_id, d.related as cap_id from if-conds as c join cond-cap-desc as d on c.cond = d.id;
+let cond-cap-self = select c.if_id as if_id, k.id as cap_id from if-conds as c join self-cap-ids as k on c.cond = k.id;
+let if-cap-calls = union(left=cond-cap-nested, right=cond-cap-self);
+let if-cap-keys = select i.if_id as if_id, c.recv_key as recv_key from if-cap-calls as i join self-caps as c on i.cap_id = c.id;
+
+let if-thens = select i.id as if_id, e.child as then_block from if-exprs as i join "syntax-child" as e on i.id = e.parent where e.field = "then-branch";
+let then-lists = select t.if_id as if_id, e.child as list from if-thens as t join "syntax-child" as e on t.then_block = e.parent;
+let then-list-shrinks = select t.if_id as if_id, u.call_id as call_id from then-lists as t join uncond-shrink-positions as u on t.list = u.block;
+let then-shrink-keys = select t.if_id as if_id, t.call_id as call_id, s.recv_key as recv_key from then-list-shrinks as t join shrink-fns as s on t.call_id = s.id;
+let guarded-if-shrinks = select t.if_id as if_id, t.call_id as call_id from then-shrink-keys as t join if-cap-keys as k on t.if_id = k.if_id and t.recv_key = k.recv_key;
+
+let if-in-expr-stmt = select c.stmt as stmt, i.if_id as if_id, i.call_id as call_id from expr-stmt-children as c join guarded-if-shrinks as i on c.expr = i.if_id;
+let guarded-shrink-stmt = select b.block as block, b.pos as pos, x.call_id as call_id from block-stmts as b join if-in-expr-stmt as x on b.stmt = x.stmt;
+let guarded-shrink-tail = select b.block as block, b.pos as pos, i.call_id as call_id from block-stmts as b join guarded-if-shrinks as i on b.stmt = i.if_id;
+let guarded-shrink-positions = union(left=guarded-shrink-stmt, right=guarded-shrink-tail);
+
+let shrink-positions = union(left=uncond-shrink-positions, right=guarded-shrink-positions);
+
+let positioned-trims = select c.id as trim_id, c.related as fn_id, c.recv_key as recv_key, p.block as block, p.pos as c_pos from trim-fns as c join trim-positions as p on c.id = p.call_id;
+let positioned-shrinks = select s.related as fn_id, s.recv_key as recv_key, p.block as block, p.pos as s_pos from shrink-fns as s join shrink-positions as p on s.id = p.call_id;
+let ordered-pairs = select c.trim_id as id from positioned-trims as c join positioned-shrinks as s on c.fn_id = s.fn_id and c.recv_key = s.recv_key and c.block = s.block where s.s_pos > c.c_pos;
+let bounded-trims = project(from=ordered-pairs, columns=["id"]);
+
+let unbounded-raw = antijoin(left=any-self-trims, right=bounded-trims, left-on=["id"], right-on=["id"]);
+let unbounded = select id, file, span, method from unbounded-raw;
+
+let cfg-metas = select id from tree where kind = "cfg-meta";
+let attributes = select l.id as id, r.parent as attribute from cfg-metas as l join "syntax-child" as r on l.id = r.child;
+let metas = select l.id as id, r.parent as owner from attributes as l join "syntax-child" as r on l.attribute = r.child;
+let cfg-parts = select id, kind from tree where kind = "cfg-composite" or kind = "cfg-atom";
+let cfg-edges = select l.id as id, l.kind as kind, r.child as child from cfg-parts as l join "syntax-child" as r on l.id = r.parent;
+let cfg-terms = select l.id as id, l.kind as kind, r.text as word from cfg-edges as l join tree as r on l.child = r.id;
+let cfg-tests = select id from cfg-terms where kind = "cfg-atom" and word = "test";
+let cfg-not = select id from cfg-terms where kind = "cfg-composite" and word = "not";
+let cfg-any = select id from cfg-terms where kind = "cfg-composite" and word = "any";
+let cfg-args = select l.id as id, r.id as arg from cfg-edges as l join cfg-parts as r on l.child = r.id;
+let cfg-many = select l.id as id from cfg-args as l join cfg-args as r on l.id = r.id where l.arg != r.arg;
+let cfg-choice = select l.id as id from cfg-any as l join cfg-many as r on l.id = r.id;
+let cfg-optional = union(left=cfg-not, right=cfg-choice);
+let cfg-all = select id from cfg-terms where kind = "cfg-composite" and word = "all";
+let conjunctions = select a.arg as src, a.id as dst from cfg-args as a join cfg-all as c on a.id = c.id;
+let ancestors = closure(edges=conjunctions, source="src", destination="dst");
+let required-all = select a.dst as id from ancestors as a join cfg-tests as t on a.src = t.id;
+let required = union(left=cfg-tests, right=required-all);
+let branches = select a.id as id, a.arg as arg from cfg-args as a join cfg-choice as c on a.id = c.id;
+let optional-branches = antijoin(left=branches, right=required, left-on=["arg"], right-on=["id"]);
+let guaranteed = antijoin(left=cfg-choice, right=optional-branches, left-on=["id"], right-on=["id"]);
+let proofs = union(left=cfg-tests, right=guaranteed);
+let optional-tests = axis(from=cfg-optional, relation="syntax-child", direction=descendant, domain=proofs);
+let mandatory-tests = antijoin(left=proofs, right=optional-tests, left-on=["id"], right-on=["related"]);
+let cfg-roots = select id from metas;
+let cfg-gated = axis(from=cfg-roots, relation="syntax-child", direction=descendant, domain=mandatory-tests);
+let test-only = select l.owner as id from metas as l join cfg-gated as r on l.id = r.id;
+let test-paths = select id from "attribute-path" where glob_any(name, "{test,bench,*::test}");
+let test-meta = select e.parent as id from test-paths as p join "syntax-child" as e on p.id = e.child;
+let attrs = select e.parent as id from test-meta as m join "syntax-child" as e on m.id = e.child;
+let marked = select e.parent as id from attrs as a join "syntax-child" as e on a.id = e.child where e.field = "attrs";
+let tests = union(left=test-only, right=marked);
+let in-test = axis(from=unbounded, relation="syntax-child", direction=nearest-ancestor, domain=tests);
+let found = antijoin(left=unbounded, right=in-test, left-on=["id"], right-on=["id"]);
+emit found subject file key(span);
+'''
+
+[diagnostic]
+primary = "span"
+message = "`.{method}(...)` on a reusable `self` buffer has no companion `.shrink_to(..)` or `.shrink_to_fit()` bound in this function"
+help = "Pair reusable buffer truncation/retention with an explicit high-water cap on the same receiver: `self.buf.{method}(...); if self.buf.capacity() > RETAIN_CAP { self.buf.shrink_to(RETAIN_CAP); }`."
+
+[given]
+include = ["**/*.rs"]
+
+[[scenarios]]
+id = "unbounded-self-truncate-and-retain-rejected"
+scenario = "Calling `self.buf.truncate(0)` or `self.items.retain(..)` without a companion `.shrink_to` / `.shrink_to_fit` is flagged."
+given.files.'src/lib.rs' = '''
+pub struct Worker {
+    buf: Vec<u8>,
+    items: Vec<u32>,
+}
+
+impl Worker {
+    pub fn trim(&mut self) {
+        self.buf.truncate(0);
+        self.items.retain(|&x| x > 0);
+    }
+}
+'''
+then.findings = [
+  { path = "src/lib.rs", line = 8 },
+  { path = "src/lib.rs", line = 9 },
+]
+
+[[scenarios]]
+id = "bounded-self-truncate-retain-and-local-pass"
+scenario = "Pairing `self.<field>.truncate(0)`/`.retain` with a capacity-guarded `.shrink_to` on the same receiver, non-zero stack watermark rewinds `self.stack.truncate(base)`, `BTreeMap::retain`, and local buffer trims pass."
+given.files.'src/lib.rs' = '''
+use std::collections::BTreeMap;
+
+const RETAIN_CAP: usize = 4096;
+
+pub struct Worker {
+    buf: Vec<u8>,
+    stack: Vec<u32>,
+    items: Vec<u32>,
+    entries: BTreeMap<u32, u32>,
+}
+
+impl Worker {
+    pub fn trim(&mut self, base: usize) {
+        self.buf.truncate(0);
+        if self.buf.capacity() > RETAIN_CAP {
+            self.buf.shrink_to(RETAIN_CAP);
+        }
+        self.stack.truncate(base);
+        self.items.retain(|&x| x > 0);
+        self.items.shrink_to_fit();
+        self.entries.retain(|&k, _| k > 0);
+    }
+}
+
+pub fn local_trim(mut xs: Vec<u32>) -> Vec<u32> {
+    xs.retain(|&x| x > 0);
+    xs.truncate(0);
+    xs
+}
+'''

@@ -38,14 +38,6 @@ pub(super) fn checked_span(span: ByteSpan, source_len: u32, label: &str) -> (u32
     (start, end)
 }
 
-/// Mix arbitrary bytes into a running 64-bit FNV-1a digest.
-fn mix_bytes(hash: &mut u64, bytes: &[u8]) {
-    for &byte in bytes {
-        *hash ^= u64::from(byte);
-        *hash = hash.wrapping_mul(FNV_PRIME);
-    }
-}
-
 /// Minimal consumer touching only `root()` and `node(root)` without querying tokens,
 /// comments, facts, or control-flow regions.
 pub(super) struct MinimalRootConsumer {
@@ -290,6 +282,14 @@ impl FullWalkConsumer {
             },
         }
     }
+
+    /// Mix arbitrary bytes into the running 64-bit FNV-1a digest.
+    fn mix_bytes(&mut self, bytes: &[u8]) {
+        for &byte in bytes {
+            self.facts_hash ^= u64::from(byte);
+            self.facts_hash = self.facts_hash.wrapping_mul(FNV_PRIME);
+        }
+    }
 }
 
 /// Bound walk session for [`FullWalkConsumer`].
@@ -354,12 +354,9 @@ impl<T: SyntaxTreeServicePort> FullVisitor<'_, T> {
                 );
             }
         }
-        mix_bytes(
-            &mut self.out.facts_hash,
-            &u16::from(facts.kind).to_le_bytes(),
-        );
-        mix_bytes(&mut self.out.facts_hash, &start.to_le_bytes());
-        mix_bytes(&mut self.out.facts_hash, &end.to_le_bytes());
+        self.out.mix_bytes(&u16::from(facts.kind).to_le_bytes());
+        self.out.mix_bytes(&start.to_le_bytes());
+        self.out.mix_bytes(&end.to_le_bytes());
         self.out.nodes = self.out.nodes.saturating_add(1_usize);
         self.tok_buf.clear();
         self.tok_buf.shrink_to(256_usize);
@@ -373,9 +370,9 @@ impl<T: SyntaxTreeServicePort> FullVisitor<'_, T> {
                 "has_token_kind({:?}) returned Lowered for emitted token at {t_start}..{t_end}",
                 tok.kind
             );
-            mix_bytes(&mut self.out.facts_hash, &u16::from(tok.kind).to_le_bytes());
-            mix_bytes(&mut self.out.facts_hash, &t_start.to_le_bytes());
-            mix_bytes(&mut self.out.facts_hash, &t_end.to_le_bytes());
+            self.out.mix_bytes(&u16::from(tok.kind).to_le_bytes());
+            self.out.mix_bytes(&t_start.to_le_bytes());
+            self.out.mix_bytes(&t_end.to_le_bytes());
         }
         self.out.tokens = self.out.tokens.saturating_add(self.tok_buf.len());
         if self.out.probe_static_name == StaticNameProbe::Check {
@@ -413,7 +410,7 @@ impl<T: SyntaxTreeServicePort> FullVisitor<'_, T> {
                 );
                 self.out.static_name_hits = self.out.static_name_hits.saturating_add(1_usize);
                 self.out.name_bytes = self.out.name_bytes.saturating_add(self.fact_buf.len());
-                mix_bytes(&mut self.out.facts_hash, self.fact_buf.as_slice());
+                self.out.mix_bytes(self.fact_buf.as_slice());
             }
             (FactBytesMatch::Found(()), other) => {
                 assert!(
@@ -502,10 +499,10 @@ impl<T: SyntaxTreeServicePort> TreeWalkServicePort for FullWalk<'_, T> {
                 "comment body {b_start}..{b_end} escaped comment span {c_start}..{c_end}"
             );
             prev_comment_start = c_start;
-            mix_bytes(&mut self.0.facts_hash, &c_start.to_le_bytes());
-            mix_bytes(&mut self.0.facts_hash, &c_end.to_le_bytes());
-            mix_bytes(&mut self.0.facts_hash, &b_start.to_le_bytes());
-            mix_bytes(&mut self.0.facts_hash, &b_end.to_le_bytes());
+            self.0.mix_bytes(&c_start.to_le_bytes());
+            self.0.mix_bytes(&c_end.to_le_bytes());
+            self.0.mix_bytes(&b_start.to_le_bytes());
+            self.0.mix_bytes(&b_end.to_le_bytes());
         }
         self.0.comments = comments.len();
         Ok(())

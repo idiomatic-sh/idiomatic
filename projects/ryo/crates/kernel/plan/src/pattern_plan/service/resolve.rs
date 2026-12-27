@@ -1,6 +1,6 @@
 //! Vocabulary, wrapper, spatial-filter, and slot-allocation resolution helpers for `pattern_plan`.
 
-use super::Resolution;
+use super::shape::Resolution;
 use crate::pattern_plan::concepts::conditions::schema::AssignedSlot;
 use crate::pattern_plan::concepts::expand::schema::{ExpandedHead, ExpandedPattern};
 use crate::pattern_plan::concepts::properties::schema::{AppliedProperties, PropertyEnv};
@@ -19,8 +19,29 @@ use ryo_ryoql::query_tokens::types::WordText;
 use ryo_table::table::types::Count;
 use ryo_tree::tree_read::types::{FieldCode, KindBits};
 use std::collections::BTreeMap;
-use std::fmt::Write as _;
 use std::ops::ControlFlow;
+
+/// Closed outcome of inserting a capture name into the visible join-target set.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum VisibleInsert {
+    /// Name was newly inserted and must be recorded on the undo trail.
+    Inserted,
+    /// Name was already present.
+    AlreadyPresent,
+}
+
+/// Insert `name` into `visible` if absent, returning whether an undo entry is needed.
+pub(super) fn insert_visible_word(
+    visible: &mut FxHashSet<WordText>,
+    name: &WordText,
+) -> VisibleInsert {
+    if visible.contains(name) {
+        VisibleInsert::AlreadyPresent
+    } else {
+        visible.extend([name.clone()]);
+        VisibleInsert::Inserted
+    }
+}
 
 /// Lower a written clause extent into indexed capture slots.
 pub(super) fn resolve_extent(
@@ -52,15 +73,21 @@ pub(super) fn resolve_extent(
     }
 }
 
-/// Pre-allocate dense capture slots for inline joins on one node.
-fn collect_node_join_slots(
-    node: &ExpandedPattern,
-    names: &mut Vec<WordText>,
-    aliases: &BTreeMap<WordText, WordText>,
-) {
-    for prop in &node.properties {
-        if let NodeProperty::Join { other, .. } = prop {
-            let AssignedSlot(_) = AssignedSlot::from((&mut *names, aliases, other));
+/// Cohesive collector pre-allocating dense capture slots for inline joins across a pattern tree.
+struct JoinSlotCollector<'a> {
+    /// Mutable dense capture slot table.
+    names: &'a mut Vec<WordText>,
+    /// Self-match alias map.
+    aliases: &'a BTreeMap<WordText, WordText>,
+}
+
+impl JoinSlotCollector<'_> {
+    /// Record any inline `NodeProperty::Join` slots on one node.
+    fn bind_node(&mut self, node: &ExpandedPattern) {
+        for prop in &node.properties {
+            if let NodeProperty::Join { other, .. } = prop {
+                let AssignedSlot(_) = AssignedSlot::from((&mut *self.names, self.aliases, other));
+            }
         }
     }
 }
@@ -71,14 +98,15 @@ pub(super) fn collect_join_slots(
     names: &mut Vec<WordText>,
     aliases: &BTreeMap<WordText, WordText>,
 ) {
-    collect_node_join_slots(tree, names, aliases);
+    let mut collector = JoinSlotCollector { names, aliases };
+    collector.bind_node(tree);
     if tree.edges.is_empty() {
         return;
     }
     let mut stack: Vec<&ExpandedPattern> =
         tree.edges.iter().rev().map(|edge| &edge.target).collect();
     while let Some(node) = stack.pop() {
-        collect_node_join_slots(node, names, aliases);
+        collector.bind_node(node);
         stack.extend(node.edges.iter().rev().map(|edge| &edge.target));
     }
 }
@@ -91,44 +119,12 @@ pub(super) fn count(value: Integer) -> Result<Count, PatternFault> {
     }
 }
 
-/// Resolve exact spelling without interning.
-fn resolve_kind(scope: &Resolution<'_>, word: &WordText) -> Result<KindBits, PatternFault> {
-    let index = scope
-        .vocabulary
-        .kinds
-        .iter()
-        .position(|item| item.as_ref() == word.as_ref())
-        .ok_or_else(|| PatternFault::Kind(word.clone()))?;
-    match u16::try_from(index) {
-        Ok(code) => Ok(KindBits::from(code)),
-        Err(..) => Err(PatternFault::Range),
-    }
-}
-
-/// Resolve a kind that must belong to the grammar `Node` partition.
-fn resolve_node_kind(scope: &Resolution<'_>, word: &WordText) -> Result<KindBits, PatternFault> {
-    let kind = resolve_kind(scope, word)?;
-    if usize::from(u16::from(kind)) >= usize::from(scope.node_count) {
-        return Err(PatternFault::Element);
-    }
-    Ok(kind)
-}
-
 /// Resolve only edge-role spellings.
 pub(super) fn resolve_field(
     scope: &Resolution<'_>,
     word: &WordText,
 ) -> Result<FieldCode, PatternFault> {
-    let index = scope
-        .vocabulary
-        .fields
-        .iter()
-        .position(|item| item.as_ref() == word.as_ref())
-        .ok_or_else(|| PatternFault::Field(word.clone()))?;
-    match u16::try_from(index) {
-        Ok(code) => Ok(FieldCode::from(code)),
-        Err(..) => Err(PatternFault::Range),
-    }
+    scope.lookup_field(word)
 }
 
 /// Resolve an independently reusable wrapper step (single, multi-branch, unfielded, or predicated).
@@ -147,8 +143,8 @@ pub(super) fn resolve_wrapper(
         && let WrittenWrapperField::Named(field) = &step.first_branch.field
     {
         return Ok(EdgePath::Through(Wrapper {
-            kind: resolve_node_kind(scope, &step.first_branch.kind)?,
-            field: resolve_field(scope, field)?,
+            kind: scope.lookup_node_kind(&step.first_branch.kind)?,
+            field: scope.lookup_field(field)?,
         }));
     }
     let empty_aliases = BTreeMap::new();
@@ -171,11 +167,9 @@ pub(super) fn resolve_wrapper(
         capture: CaptureMode::Local,
     };
     for branch in std::iter::once(&step.first_branch).chain(&step.alternatives) {
-        let kind = resolve_node_kind(scope, &branch.kind)?;
+        let kind = scope.lookup_node_kind(&branch.kind)?;
         let field = match &branch.field {
-            WrittenWrapperField::Named(word) => {
-                PlanWrapperField::Field(resolve_field(scope, word)?)
-            }
+            WrittenWrapperField::Named(word) => PlanWrapperField::Field(scope.lookup_field(word)?),
             WrittenWrapperField::Any => PlanWrapperField::Any,
         };
         guard_shape.kinds.clear();
@@ -193,26 +187,6 @@ pub(super) fn resolve_wrapper(
         });
     }
     Ok(EdgePath::ThroughAny(branches))
-}
-
-/// Allocate an internal key-only slot when an anonymous node participates in an explicit `by <prop>` key.
-pub(super) fn ensure_key_slot(scope: &mut Resolution<'_>, shape: &mut StructuralMatch) -> Count {
-    match shape.capture {
-        CaptureMode::Project => Count(0),
-        CaptureMode::Operand(index) | CaptureMode::KeyOnly(index) => index,
-        CaptureMode::Local => {
-            let index = Count::from(scope.names.len());
-            let mut label = String::with_capacity(24);
-            label.push_str("__key_slot_");
-            if write!(label, "{}", usize::from(index)).is_err() {
-                // Writing to an in-memory String is infallible.
-            }
-            let synthetic = WordText::from(label);
-            scope.names.push(synthetic);
-            shape.capture = CaptureMode::KeyOnly(index);
-            index
-        }
-    }
 }
 
 /// Identify the first escaping user capture inside a reduction.
@@ -254,7 +228,7 @@ pub(super) fn resolve_kinds(
     class: ElementClass,
     words: &[WordText],
 ) -> Result<Vec<KindBits>, PatternFault> {
-    let mut kinds = Vec::new();
+    let mut kinds = Vec::with_capacity(words.len());
     let mut wildcard = WildcardPresence::Absent;
     for word in words {
         if word.as_ref() == words::WILDCARD {
@@ -264,7 +238,7 @@ pub(super) fn resolve_kinds(
             wildcard = WildcardPresence::Present;
             continue;
         }
-        let kind = resolve_kind(scope, word)?;
+        let kind = scope.lookup_kind(word)?;
         if class != ElementClass::Element
             && (usize::from(u16::from(kind)) < usize::from(scope.node_count))
                 != (class == ElementClass::Node)
@@ -318,10 +292,10 @@ pub(super) fn resolve_line_spatial(
             if class != ElementClass::Line || words.is_empty() {
                 return Err(PatternFault::Element);
             }
-            let mut resolved = words
-                .iter()
-                .map(|word| resolve_node_kind(scope, word))
-                .collect::<Result<Vec<_>, _>>()?;
+            let mut resolved = Vec::with_capacity(words.len());
+            for word in words {
+                resolved.push(scope.lookup_node_kind(word)?);
+            }
             resolved.sort_unstable();
             resolved.dedup();
             Ok(if matches!(spatial, WrittenSpatialFilter::Outside(_)) {

@@ -117,7 +117,28 @@ let inst-fns = select related as id from inst-in-fn;
 let inst-in-impl = axis(from=inst-fns, relation="syntax-child", direction=nearest-ancestor, domain=port-service-impls);
 let direct-instrumented-impls = select related as id from inst-in-impl;
 
-let instrumented-types = select c.file as file, c.type_name as type_name from concrete-self-types as c join direct-instrumented-impls as d on c.impl_id = d.id;
+let paths = select id from tree where kind = "path";
+let path-segs = select id from tree where kind = "path-segment";
+let name-refs = select id from tree where kind = "name-ref";
+let generic-arg-lists = select id from tree where kind = "generic-arg-list";
+let self-pt-children = select p.impl_id as impl_id, p.file as file, e.child as child from port-self-pts as p join "syntax-child" as e on p.id = e.parent;
+let self-pt-paths = select c.impl_id as impl_id, c.file as file, p.id as path from self-pt-children as c join paths as p on c.child = p.id;
+let self-path-children = select p.impl_id as impl_id, p.file as file, e.child as child from self-pt-paths as p join "syntax-child" as e on p.path = e.parent;
+let self-outer-segs = select c.impl_id as impl_id, c.file as file, s.id as seg from self-path-children as c join path-segs as s on c.child = s.id;
+let self-seg-children = select s.impl_id as impl_id, s.file as file, e.child as child from self-outer-segs as s join "syntax-child" as e on s.seg = e.parent;
+let self-outer-refs = select c.impl_id as impl_id, c.file as file, n.id as name_ref from self-seg-children as c join name-refs as n on c.child = n.id;
+let self-ref-children = select n.impl_id as impl_id, n.file as file, e.child as child from self-outer-refs as n join "syntax-child" as e on n.name_ref = e.parent;
+let outer-self-types = select c.impl_id as impl_id, c.file as file, i.text as outer_name from self-ref-children as c join idents as i on c.child = i.id;
+let self-outer-gargs = select c.impl_id as impl_id, c.file as file, g.id as id from self-seg-children as c join generic-arg-lists as g on c.child = g.id;
+let self-garg-idents = axis(from=self-outer-gargs, relation="syntax-child", direction=descendant, domain=idents);
+let self-garg-rel = select g.impl_id as impl_id, g.file as file, r.related as ident_id from self-outer-gargs as g join self-garg-idents as r on g.id = r.id;
+let wrapped-type-names = select r.impl_id as impl_id, r.file as file, i.text as type_name from self-garg-rel as r join idents as i on r.ident_id = i.id;
+let local-wrapped-types = select w.impl_id as impl_id, w.file as file, w.type_name as type_name from wrapped-type-names as w join local-types as l on w.file = l.file and w.type_name = l.type_name;
+let service-wrapped-types = select impl_id, file, type_name from wrapped-type-names where ends_with(type_name, "Service");
+let concrete-wrapped-types = union(left=local-wrapped-types, right=service-wrapped-types);
+
+let direct-outer = select o.impl_id as impl_id, o.file as file, o.outer_name as outer_name from outer-self-types as o join direct-instrumented-impls as d on o.impl_id = d.id;
+let instrumented-types = select w.file as file, w.type_name as type_name from concrete-wrapped-types as w join direct-outer as d on w.impl_id = d.impl_id where w.type_name != d.outer_name;
 let session-instrumented-impls = select c.impl_id as id from concrete-self-types as c join instrumented-types as t on c.file = t.file and c.type_name = t.type_name;
 let instrumented-impls = union(left=direct-instrumented-impls, right=session-instrumented-impls);
 let uninstrumented-impls = antijoin(left=checked-impls, right=instrumented-impls, left-on=["id"], right-on=["id"]);
@@ -299,3 +320,21 @@ then.findings = [
   { path = "src/walk/service.rs" },
   { path = "src/other/service.rs" },
 ]
+
+[[scenarios]]
+id = "sibling-port-impl-on-same-struct-rejected"
+scenario = "Instrumenting `GoodServicePort` for `DualService` does not excuse an uninstrumented sibling `BadServicePort` for `DualService` in the same file."
+given.files."src/dual/service.rs" = '''
+pub struct DualService<I> { instruments: I }
+impl<I: Instruments> GoodServicePort for DualService<I> {
+    fn good(&mut self) {
+        self.instruments.measure("good".into(), || {
+            let _ = 1_usize;
+        });
+    }
+}
+impl<I: Instruments> BadServicePort for DualService<I> {
+    fn bad(&mut self) {}
+}
+'''
+then.findings = [{ path = "src/dual/service.rs" }]

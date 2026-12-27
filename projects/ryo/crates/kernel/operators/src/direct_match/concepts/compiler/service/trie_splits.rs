@@ -178,33 +178,37 @@ pub(super) fn push_entry_for_kinds<'a>(
     }
 }
 
-/// Inserts `entry` into `by_key` under every borrowed word slice in `words`.
-fn insert_entry_words<'a>(
-    by_key: &mut FxHashMap<&'a [u8], Vec<Entry<'a>>>,
-    words: &'a [Box<[u8]>],
-    entry: Entry<'a>,
-) {
-    for word in words {
-        by_key.entry(word.as_ref()).or_default().push(entry);
-    }
+/// Compiled `KindLut` paired with any excess entries spilled beyond `u16::MAX` buckets.
+pub(super) struct CompiledKindLut<'a> {
+    /// Compiled kind lookup table.
+    pub(super) lut: KindLut,
+    /// Overflow entries that could not fit in the `u16`-indexed table.
+    pub(super) overflow: Vec<Entry<'a>>,
 }
 
-/// Compiles up to `u16::MAX` kind buckets into a `KindLut`, spilling excess entries into `overflow`.
+/// Compiles up to `u16::MAX` kind buckets into a `KindLut`, returning excess entries as overflow.
 pub(super) fn compile_kind_lut<'a>(
     state: &mut TrieBuildState,
-    buckets: Vec<KindBucket<'a>>,
+    mut buckets: Vec<KindBucket<'a>>,
     sub_ctx: BuildCtx<'_>,
-    overflow: &mut Vec<Entry<'a>>,
-) -> KindLut {
-    let mut pairs = Vec::with_capacity(buckets.len());
-    for bucket in buckets {
-        if pairs.len() < usize::from(u16::MAX) {
-            pairs.push((bucket.key.0, state.build_node(&bucket.entries, sub_ctx)));
-        } else {
-            overflow.extend(bucket.entries);
-        }
+) -> CompiledKindLut<'a> {
+    let limit = usize::from(u16::MAX);
+    let overflow = if buckets.len() > limit {
+        buckets
+            .drain(limit..)
+            .flat_map(|bucket| bucket.entries)
+            .collect()
+    } else {
+        Vec::new()
+    };
+    let pairs: Vec<(u16, TrieId)> = buckets
+        .into_iter()
+        .map(|bucket| (bucket.key.0, state.build_node(&bucket.entries, sub_ctx)))
+        .collect();
+    CompiledKindLut {
+        lut: KindLut::from(pairs),
+        overflow,
     }
-    KindLut::from(pairs)
 }
 
 /// Attempts to build a text, op, or exact-fact `TextTrie` split for `kind`.
@@ -223,7 +227,7 @@ pub(super) fn build_text_split<'a>(
         return TrieChoice::Unbuilt;
     }
     let mut by_key: FxHashMap<&'a [u8], Vec<Entry<'a>>> = FxHashMap::default();
-    let mut wildcard = Vec::new();
+    let mut wildcard = Vec::with_capacity(entries.len());
     let fact_bit = split_proven_fact_bit(kind);
     for &entry in entries {
         if let TextSet::Set(words) = extract_split_set(kind, entry.shape) {
@@ -251,7 +255,10 @@ pub(super) fn build_text_split<'a>(
                 active_field,
                 ..entry
             };
-            insert_entry_words(&mut by_key, words.0, next);
+            words
+                .0
+                .iter()
+                .for_each(|word| by_key.entry(word.as_ref()).or_default().push(next));
         } else {
             wildcard.push(entry);
         }
@@ -304,8 +311,8 @@ pub(super) fn build_fact_zero_split(
     {
         return TrieChoice::Unbuilt;
     }
-    let mut matched = Vec::new();
-    let mut wildcard = Vec::new();
+    let mut matched = Vec::with_capacity(entries.len());
+    let mut wildcard = Vec::with_capacity(entries.len());
     for &entry in entries {
         if trie_select::has_fact_zero(entry.shape, spec.property) == Flag::Raised {
             let mut proven_facts = entry.proven_facts;
@@ -377,8 +384,8 @@ pub(super) fn build_has_semantic_edge_split(
     {
         return TrieChoice::Unbuilt;
     }
-    let mut matched = Vec::new();
-    let mut wildcard = Vec::new();
+    let mut matched = Vec::with_capacity(entries.len());
+    let mut wildcard = Vec::with_capacity(entries.len());
     for &entry in entries {
         if trie_select::has_positive_semantic_edge(entry.shape, edge) == Flag::Raised {
             matched.push(entry);
@@ -425,8 +432,8 @@ pub(super) fn build_fact_cmp_span_split(
     let Some((best_key, _)) = counts.into_iter().max_by_key(|&(_, count)| count) else {
         return TrieChoice::Unbuilt;
     };
-    let mut matched = Vec::new();
-    let mut wildcard = Vec::new();
+    let mut matched = Vec::with_capacity(entries.len());
+    let mut wildcard = Vec::with_capacity(entries.len());
     for &entry in entries {
         if let RootFactSpanCmp::Found(key) = entry.root_fact_cmp_span
             && broaden_span_cmp(key) == best_key

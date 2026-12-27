@@ -1,4 +1,4 @@
-//! Plain data types for the zero-copy `tree-sitter-go` syntax-tree adapter.
+//! Plain data types for the pure-Rust flat preorder Go syntax-tree adapter.
 
 use super::constants::{
     BINDING_KIND_CONST, BINDING_KIND_FUNCTION, BINDING_KIND_IMPORT, BINDING_KIND_PARAMETER,
@@ -7,21 +7,19 @@ use super::constants::{
 use crate::domain::nodes::types::Node;
 use crate::domain::tokens::types::Token;
 use core::cell::RefCell;
-use core::num::{NonZeroU16, NonZeroU32};
+use core::num::NonZeroU32;
 use rustc_hash::FxHashMap;
 use ryo_language::walk::concepts::syntax_stream::schema::{BindingAccess, RawComment};
-use ryo_language::walk::concepts::syntax_tree::schema::SiblingEdges;
-use ryo_language::{ByteSpan, FieldCode, Flag, Offset, PointName};
+use ryo_language::walk::concepts::syntax_tree::schema::{KindMask, SiblingEdges};
+use ryo_language::{ByteSpan, Flag, Offset, PointName};
 use std::borrow::Cow;
-use std::sync::Arc;
-use tree_sitter::{Node as TsNode, Parser};
 
-/// Disjoint measurement points owned by the `tree-sitter-go` adapter.
+/// Disjoint measurement points owned by the pure-Rust Go adapter.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum TsGoPoint {
     /// Per-worker parser storage allocation.
     Storage,
-    /// Source parsing with reusable `tree_sitter::Parser`.
+    /// Single-pass Go lexing and flat preorder parsing.
     Parse,
     /// Lazy raw comment table projection.
     Comments,
@@ -51,25 +49,248 @@ impl From<TsGoPoint> for PointName {
     }
 }
 
-/// Initialization state of the reusable worker-local `tree_sitter::Parser`.
-pub(crate) enum ParserSlot {
-    /// Parser has not been initialized yet.
-    Uninitialized,
-    /// Ready parser configured with `tree_sitter_go::LANGUAGE`.
-    Ready(Parser),
+/// Lexical token kind emitted by the pure-Rust Go 1.24 lexer.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(u8)]
+pub(crate) enum LexKind {
+    /// End of file sentinel.
+    Eof,
+    /// Synthetic semicolon produced by Go's automatic semicolon insertion (ASI).
+    AsiSemi,
+    /// Identifier (`foo`, `_`, `nil`, `true`, `false`, `iota`, etc.).
+    Ident,
+    /// Integer literal (`42`, `0xFF`, `0b1010`, `0o755`, `0755`).
+    IntLit,
+    /// Floating-point literal (`3.14`, `.5`, `1e-5`, `0x1p-2`).
+    FloatLit,
+    /// Imaginary literal (`1i`, `3.14i`, `0x1p2i`).
+    ImagLit,
+    /// Rune literal (`'a'`, `'\n'`, `'\u1234'`).
+    RuneLit,
+    /// Interpreted double-quoted string literal (`"..."`).
+    StringLit,
+    /// Raw backtick string literal (`` `...` ``).
+    RawStringLit,
+    /// `+`.
+    Add,
+    /// `-`.
+    Sub,
+    /// `*`.
+    Mul,
+    /// `/`.
+    Quo,
+    /// `%`.
+    Rem,
+    /// `&`.
+    And,
+    /// `|`.
+    Or,
+    /// `^`.
+    Xor,
+    /// `<<`.
+    Shl,
+    /// `>>`.
+    Shr,
+    /// `&^`.
+    AndNot,
+    /// `+=`.
+    AddAssign,
+    /// `-=`.
+    SubAssign,
+    /// `*=`.
+    MulAssign,
+    /// `/=`.
+    QuoAssign,
+    /// `%=`.
+    RemAssign,
+    /// `&=`.
+    AndAssign,
+    /// `|=`.
+    OrAssign,
+    /// `^=`.
+    XorAssign,
+    /// `<<=`.
+    ShlAssign,
+    /// `>>=`.
+    ShrAssign,
+    /// `&^=`.
+    AndNotAssign,
+    /// `&&`.
+    Land,
+    /// `||`.
+    Lor,
+    /// `<-`.
+    Arrow,
+    /// `++`.
+    Inc,
+    /// `--`.
+    Dec,
+    /// `==`.
+    Eql,
+    /// `<`.
+    Lss,
+    /// `>`.
+    Gtr,
+    /// `=`.
+    Assign,
+    /// `!`.
+    Not,
+    /// `!=`.
+    Neq,
+    /// `<=`.
+    Leq,
+    /// `>=`.
+    Geq,
+    /// `:=`.
+    Define,
+    /// `...`.
+    Ellipsis,
+    /// `(`.
+    Lparen,
+    /// `[`.
+    Lbrack,
+    /// `{`.
+    Lbrace,
+    /// `,`.
+    Comma,
+    /// `.`.
+    Period,
+    /// `)`.
+    Rparen,
+    /// `]`.
+    Rbrack,
+    /// `}`.
+    Rbrace,
+    /// Explicit `;`.
+    Semi,
+    /// `:`.
+    Colon,
+    /// `~`.
+    Tilde,
+    /// `break`.
+    KwBreak,
+    /// `case`.
+    KwCase,
+    /// `chan`.
+    KwChan,
+    /// `const`.
+    KwConst,
+    /// `continue`.
+    KwContinue,
+    /// `default`.
+    KwDefault,
+    /// `defer`.
+    KwDefer,
+    /// `else`.
+    KwElse,
+    /// `fallthrough`.
+    KwFallthrough,
+    /// `for`.
+    KwFor,
+    /// `func`.
+    KwFunc,
+    /// `go`.
+    KwGo,
+    /// `goto`.
+    KwGoto,
+    /// `if`.
+    KwIf,
+    /// `import`.
+    KwImport,
+    /// `interface`.
+    KwInterface,
+    /// `map`.
+    KwMap,
+    /// `package`.
+    KwPackage,
+    /// `range`.
+    KwRange,
+    /// `return`.
+    KwReturn,
+    /// `select`.
+    KwSelect,
+    /// `struct`.
+    KwStruct,
+    /// `switch`.
+    KwSwitch,
+    /// `type`.
+    KwType,
+    /// `var`.
+    KwVar,
 }
 
-/// Reusable worker-local parser and bounded analysis scratch retained across Go files.
+/// Compact 12-byte Go lexical token stored in the reusable worker token buffer.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct LexToken {
+    /// Post-BOM inclusive start byte offset.
+    pub(super) start: u32,
+    /// Post-BOM exclusive end byte offset.
+    pub(super) end: u32,
+    /// Lexical token kind.
+    pub(super) kind: LexKind,
+    /// Compact metadata bits (bit 0: interpreted string contains backslash escape).
+    pub(super) flags: u8,
+}
+
+/// Compact 20-byte draft AST node linked in O(1) during parsing before flattening to preorder.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct DraftNode {
+    /// Post-BOM inclusive start byte offset.
+    pub(super) start: u32,
+    /// Post-BOM exclusive end byte offset.
+    pub(super) end: u32,
+    /// Index of first child in `draft`, or `NONE_NODE`.
+    pub(super) first_child: u32,
+    /// Index of next sibling in `draft`, or `NONE_NODE`.
+    pub(super) next_sibling: u32,
+    /// Encoded `Node` discriminant (`0..Node::COUNT`).
+    pub(super) kind_raw: u8,
+    /// Encoded `Role` discriminant (`0..Role::COUNT`).
+    pub(super) field_raw: u8,
+    /// Encoded operator token (`0` = absent, `1 + token_repr` = `Token`).
+    pub(super) op_raw: u8,
+}
+
+/// Compact 20-byte flat preorder Go AST node stored contiguously in worker storage.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct FlatGoNode {
+    /// Post-BOM inclusive start byte offset in source text.
+    pub(super) start: u32,
+    /// Post-BOM exclusive end byte offset in source text.
+    pub(super) end: u32,
+    /// Exclusive preorder node index marking the end of this node's subtree.
+    pub(super) subtree_end: u32,
+    /// Preorder index of the parent node (`0` for root).
+    pub(super) parent: u32,
+    /// Encoded `Node` discriminant (`0..Node::COUNT`).
+    pub(super) kind_raw: u8,
+    /// Encoded `Role` discriminant (`0..Role::COUNT`).
+    pub(super) field_raw: u8,
+    /// Precomputed O(1) sibling boundary edges within the parent container.
+    pub(super) edges: SiblingEdges,
+    /// Encoded operator token (`0` = absent, `1 + token_repr` = `Token`).
+    pub(super) op_raw: u8,
+}
+
+/// Opaque 4-byte `SyntaxTreeServicePort::Node` handle indexing into `&[FlatGoNode]`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(crate) struct GoNode(pub(crate) u32);
+
+/// Reusable worker-local flat AST, token, draft, binding, and comment scratch retained across files.
 pub(crate) struct TsGoStorage {
-    /// Reusable `tree_sitter::Parser` reset (or dropped above threshold) after each file.
-    pub(crate) parser: ParserSlot,
+    /// Reusable flat preorder AST node arena shrunk to a bounded cap between files.
+    pub(crate) nodes: Vec<FlatGoNode>,
+    /// Reusable pre-lexed Go token buffer shrunk to a bounded cap between files.
+    pub(crate) tokens: Vec<LexToken>,
+    /// Reusable draft AST arena cleared and capped immediately after preorder flattening.
+    pub(crate) draft: Vec<DraftNode>,
     /// Reusable bounded Go lexical binding tables populated lazily on demand.
     pub(crate) bindings: GoBindingsBuf,
     /// Reusable bounded raw comments buffer populated lazily on demand.
     pub(crate) comments: Vec<RawComment>,
 }
 
-/// Borrowed UTF-8 Go source text aligned with `tree-sitter` byte offsets.
+/// Borrowed UTF-8 Go source text aligned with post-BOM byte offsets.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) struct SourceText<'a>(pub &'a str);
 
@@ -84,14 +305,6 @@ pub(super) struct ImportPath<'a>(pub Cow<'a, str>);
 /// Owned decoded Go string literal text.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct DecodedString(pub String);
-
-/// Numeric `tree-sitter` kind id.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) struct TsKindId(pub u16);
-
-/// Byte offset index into a UTF-8 Go source buffer.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
-pub(super) struct BytePos(pub usize);
 
 /// Number of hexadecimal digits to read in a Go escape sequence.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -117,105 +330,25 @@ pub(super) struct GoIntMagnitude(pub u128);
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) struct NumericBase(pub i64);
 
-/// Zero-copy handle into a live `tree_sitter::Tree`.
-#[derive(Clone, Copy, Debug)]
-pub(crate) struct GoNode<'tree> {
-    /// Underlying live `tree-sitter` node handle.
-    pub inner: TsNode<'tree>,
-    /// Incoming grammar field code resolved at traversal or lookup time.
-    pub field: FieldCode,
-    /// O(1) sibling boundary edges resolved at traversal or child-enumeration time.
-    pub edges: SiblingEdges,
-}
-
-impl PartialEq for GoNode<'_> {
-    fn eq(&self, other: &Self) -> bool {
-        self.inner.id() == other.inner.id()
-    }
-}
-
-impl Eq for GoNode<'_> {}
-
-/// Outcome of mapping a `tree-sitter` symbol id to a Go AST `Node`.
+/// Outcome of looking up one direct child node inside `&[FlatGoNode]`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum MappedNode {
-    /// Known concrete Go AST production.
-    Known(Node),
-    /// Not a concrete Go AST production (token, comment, or error).
-    NotNode,
-}
-
-/// Outcome of mapping a `tree-sitter` symbol id to a Go lexical `Token`.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum MappedToken {
-    /// Known Go lexical token or comment.
-    Known(Token),
-    /// Not a Go lexical token.
-    NotToken,
-}
-
-/// Outcome of mapping a Ryo `FieldCode` back to a `tree-sitter` field id.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum MappedTsField {
-    /// Present in `tree-sitter-go`.
-    Present(NonZeroU16),
-    /// Absent (`FieldCode::NO_FIELD` or unknown code).
+pub(super) enum NodeSlot {
+    /// Matching child node found at preorder index.
+    Present(GoNode),
+    /// No child occupies the requested position or field.
     Absent,
 }
 
-/// Outcome of looking up one direct child node by precomputed `tree-sitter` field id.
-#[derive(Clone, Copy, Debug)]
-pub(super) enum TsChild<'tree> {
-    /// Matching direct child node found.
-    Present(TsNode<'tree>),
-    /// No child occupies the requested field.
+/// Outcome of decoding a packed operator token byte on [`FlatGoNode`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum OpLookup {
+    /// Node carries the decoded operator token.
+    Present(Token),
+    /// Node carries no operator token.
     Absent,
 }
 
-/// Precomputed numeric `tree-sitter-go` field ids used across binding, qualified, and literal passes.
-#[derive(Clone, Copy, Debug)]
-pub(super) struct GoFieldIds {
-    /// Field `alias`.
-    pub alias: MappedTsField,
-    /// Field `body`.
-    pub body: MappedTsField,
-    /// Field `communication`.
-    pub communication: MappedTsField,
-    /// Field `field`.
-    pub field: MappedTsField,
-    /// Field `initializer`.
-    pub initializer: MappedTsField,
-    /// Field `key`.
-    pub key: MappedTsField,
-    /// Field `left`.
-    pub left: MappedTsField,
-    /// Field `name`.
-    pub name: MappedTsField,
-    /// Field `operand`.
-    pub operand: MappedTsField,
-    /// Field `operator`.
-    pub operator: MappedTsField,
-    /// Field `package`.
-    pub package: MappedTsField,
-    /// Field `parameters`.
-    pub parameters: MappedTsField,
-    /// Field `path`.
-    pub path: MappedTsField,
-    /// Field `receiver`.
-    pub receiver: MappedTsField,
-    /// Field `result`.
-    pub result: MappedTsField,
-    /// Field `right`.
-    pub right: MappedTsField,
-    /// Field `type`.
-    pub ty: MappedTsField,
-    /// Field `type_parameters`.
-    pub type_parameters: MappedTsField,
-    /// Field `value`.
-    pub value: MappedTsField,
-}
-
-/// Precomputed dispatch action for one `tree-sitter-go` kind id during the binding walk.
+/// Precomputed dispatch action for one Go `Node` kind during the binding walk.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum BindingNodeAction {
     /// Node carries no lexical bindings or references and can be skipped completely.
@@ -258,41 +391,14 @@ pub(super) enum BindingNodeAction {
     FieldDecl,
 }
 
-/// Precomputed O(1) lookup tables bridging `tree-sitter-go` numeric ids and Ryo vocabulary codes.
-#[derive(Debug)]
-pub(super) struct GoGrammarTables {
-    /// `ts_kind_id -> MappedNode`.
-    pub node_by_id: Box<[MappedNode]>,
-    /// `ts_kind_id -> MappedToken`.
-    pub token_by_id: Box<[MappedToken]>,
-    /// `ts_kind_id -> Flag::Raised` when the production is guaranteed leaf.
-    pub leaf_by_id: Box<[Flag]>,
-    /// `ts_kind_id -> BindingNodeAction` for O(1) jump-table dispatch in the binding pass.
-    pub binding_action_by_id: Box<[BindingNodeAction]>,
-    /// `ts_field_id -> FieldCode`.
-    pub field_by_ts_id: Box<[FieldCode]>,
-    /// `FieldCode.0 -> MappedTsField`.
-    pub ts_field_by_code: Box<[MappedTsField]>,
-    /// `FieldCode.0 -> Flag::Raised` when `tree-sitter-go` guarantees at most one child for this field.
-    pub single_field_by_code: Box<[Flag]>,
-    /// Numeric `tree-sitter` symbol id of `comment`.
-    pub comment_kind_id: TsKindId,
-    /// Numeric `tree-sitter` symbol id of `type_case`.
-    pub type_case_kind_id: TsKindId,
-    /// Numeric `tree-sitter` symbol id of `:=`.
-    pub define_kind_id: TsKindId,
-    /// Numeric `tree-sitter` symbol id of `=`.
-    pub assign_kind_id: TsKindId,
-    /// Numeric `tree-sitter` symbol id of `<-`.
-    pub arrow_kind_id: TsKindId,
-    /// Precomputed `tree-sitter` field ids for fast O(1) child lookups.
-    pub fields: GoFieldIds,
-}
-
 /// Per-file parse outputs passed to `SyntaxTreeViewServicePort::view`.
 pub(super) struct TsGoViewSpec<'ast> {
-    /// Root `source_file` node handle.
-    pub root: TsNode<'ast>,
+    /// Borrowed flat preorder AST nodes for this file.
+    pub nodes: &'ast [FlatGoNode],
+    /// Borrowed pre-lexed Go tokens for this file.
+    pub tokens: &'ast [LexToken],
+    /// Exact lexical token-kind bitset accumulated during lexing.
+    pub token_kinds: KindMask,
     /// Borrowed UTF-8 Go source text after optional BOM.
     pub source: SourceText<'ast>,
     /// Optional leading BOM byte shift.
@@ -305,14 +411,16 @@ pub(super) struct TsGoViewSpec<'ast> {
 
 /// Inputs bundled to construct a borrowed `TsGoTreeService`.
 pub(super) struct TsGoTreeInput<'ast, I> {
-    /// Root `source_file` node handle.
-    pub root: TsNode<'ast>,
+    /// Borrowed flat preorder AST nodes for this file.
+    pub nodes: &'ast [FlatGoNode],
+    /// Borrowed pre-lexed Go tokens for this file.
+    pub tokens: &'ast [LexToken],
+    /// Exact lexical token-kind bitset accumulated during lexing.
+    pub token_kinds: KindMask,
     /// Borrowed UTF-8 Go source text after optional BOM.
     pub source: SourceText<'ast>,
     /// Optional leading BOM byte shift.
     pub bom: Offset,
-    /// Shared O(1) grammar lookup tables.
-    pub tables: &'ast Arc<GoGrammarTables>,
     /// Exclusive worker instrumentation kit.
     pub instruments: &'ast I,
     /// Borrowed worker-local bindings scratch populated lazily on demand.
@@ -338,18 +446,16 @@ pub(super) enum QualifiedParts<'a> {
 /// Bundled node and file context for resolving one `SyntaxProperty::QualifiedName` query.
 #[derive(Clone, Copy)]
 pub(super) struct QualifiedQuery<'a> {
-    /// File root `source_file` node handle.
-    pub root: TsNode<'a>,
+    /// Flat preorder AST nodes for the file.
+    pub nodes: &'a [FlatGoNode],
     /// Queried `selector_expression` or `qualified_type` node handle.
-    pub node: TsNode<'a>,
+    pub node: GoNode,
     /// Local package identifier slice.
     pub pkg: IdentSlice<'a>,
     /// Member or type identifier slice.
     pub member: IdentSlice<'a>,
     /// Borrowed Go source text.
     pub source: SourceText<'a>,
-    /// Precomputed grammar lookup tables.
-    pub tables: &'a GoGrammarTables,
 }
 
 /// Cached earliest visibility byte offset per import-shadowing identifier inside one lexical scope node.
@@ -358,7 +464,7 @@ pub(super) enum ScopeShadows<'a> {
     /// No declaration in this scope shadows any imported package name.
     Clean,
     /// Map from shadowed local identifier -> earliest byte offset at which the binding becomes visible.
-    EarliestByName(FxHashMap<&'a str, usize>),
+    EarliestByName(FxHashMap<&'a str, u32>),
 }
 
 /// Lazily computed file-level imports paired with per-scope O(1) declaration visibility caches.
@@ -366,10 +472,8 @@ pub(super) enum ScopeShadows<'a> {
 pub(super) struct QualifiedState<'a> {
     /// File-level imported package local name -> canonical import path (excluding shadowed file decls).
     pub imports: FxHashMap<Cow<'a, str>, ImportPath<'a>>,
-    /// Per-scope visibility cache keyed by `TsNode::id()` (blocks, callables, grouped declarations).
-    pub scope_shadows: RefCell<FxHashMap<usize, ScopeShadows<'a>>>,
-    /// Reusable bounded ancestor-path scratch buffer for O(depth) top-down shadow checks.
-    pub ancestors_scratch: RefCell<Vec<TsNode<'a>>>,
+    /// Per-scope visibility cache keyed by preorder node index (`u32`).
+    pub scope_shadows: RefCell<FxHashMap<u32, ScopeShadows<'a>>>,
     /// Test-only counter of scanned scope declaration items proving O(N) single-pass indexing.
     #[cfg(test)]
     pub scanned_items: core::cell::Cell<usize>,
@@ -400,17 +504,13 @@ pub(crate) enum GoOccurrence {
     Unbound(BindingAccess),
 }
 
-/// Compact 40-byte `'static` symbol record stored in [`GoBindingsBuf::symbols`].
+/// Compact 28-byte `'static` symbol record stored in [`GoBindingsBuf::symbols`].
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct GoSymbol {
-    /// Exact `TsNode::id()` of the enclosing declaration anchor node.
-    pub anchor_id: usize,
+    /// Exact preorder index of the enclosing declaration anchor node.
+    pub anchor: GoNode,
     /// Primary declaration identifier span (BOM-shifted).
     pub primary: ByteSpan,
-    /// Raw post-BOM start byte of the enclosing declaration anchor node.
-    pub anchor_start: u32,
-    /// Raw post-BOM end byte of the enclosing declaration anchor node.
-    pub anchor_end: u32,
     /// Total read and type references resolved to this symbol.
     pub reads: u32,
     /// Total write and redeclaration references resolved to this symbol.
@@ -431,8 +531,8 @@ pub(crate) struct GoBindingsBuf {
     pub(crate) symbols: Vec<GoSymbol>,
     /// O(1) lookup from identifier `ByteSpan` to its compact 8-byte resolution and access.
     pub(crate) occurrences: FxHashMap<ByteSpan, GoOccurrence>,
-    /// O(1) lookup from scope-creating `TsNode::id()` to its dense lexical scope id.
-    pub(crate) scope_by_node: FxHashMap<usize, u32>,
+    /// O(1) lookup from scope-creating preorder node index (`u32`) to its dense lexical scope id.
+    pub(crate) scope_by_node: FxHashMap<u32, u32>,
     /// Sparse additional declaration spans `(sym_id, decl_span)` for redeclared symbols.
     pub(crate) extra_decls: Vec<(u32, ByteSpan)>,
     /// Reusable stack of active lexical scope ids during traversal.
@@ -511,58 +611,20 @@ pub(super) enum FactMiss {
     Overflow,
 }
 
-/// Whether an AST child production has already been seen under the active parent frame.
+/// Outcome of resolving a `Node` kind from a flat node.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum SiblingSeen {
-    /// No AST child production has been visited under this parent yet.
-    None,
-    /// At least one AST child production has already been visited under this parent.
-    Seen,
-}
-
-/// Balanced leave action tracked on the preorder traversal stack.
-#[derive(Clone, Copy, Debug)]
-pub(super) enum FrameLeave<'tree> {
-    /// No `enter` callback was emitted for this ancestor.
-    None,
-    /// Call `visitor.leave(node)` when leaving this ancestor.
-    Leave(GoNode<'tree>),
-}
-
-/// Parent traversal frame pairing balanced leave handling with preceding-sibling state.
-#[derive(Clone, Copy, Debug)]
-pub(super) struct WalkFrame<'tree> {
-    /// Balanced leave action fired when exiting this parent.
-    pub leave: FrameLeave<'tree>,
-    /// Whether an AST child has already been visited under this parent.
-    pub seen_child: SiblingSeen,
-}
-
-/// Cursor motion step for zero-allocation preorder traversal.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum WalkStep {
-    /// Current node was just pushed; descend into its first child.
-    Descend,
-    /// Current node is complete; advance to its next sibling or unwind to parent.
-    Advance,
-}
-
-/// Outcome of one raw `TreeCursor` step during preorder traversal.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum CursorStep {
-    /// Cursor moved to the next candidate node.
-    AtNode,
-    /// Cursor finished the current parent and must pop one ancestor frame.
-    LeaveParent,
-    /// Traversal reached the root end.
-    Done,
+pub(super) enum DecodedNodeKind {
+    /// Valid concrete Go AST production.
+    Known(Node),
+    /// Out-of-bounds or invalid raw tag.
+    Unknown,
 }
 
 /// Outcome of scanning a single-child field lookup.
 #[derive(Clone, Copy, Debug)]
-pub(super) enum SingleMatch<'tree> {
+pub(super) enum SingleMatch {
     /// No child matching the field has been seen yet.
     Absent,
     /// Exactly one child matching the field has been seen so far.
-    Single(GoNode<'tree>),
+    Single(GoNode),
 }

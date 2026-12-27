@@ -1,11 +1,11 @@
-//! Deterministic laziness and bounded-storage telemetry probe test for Go `ts_go`.
+//! Deterministic laziness and bounded-storage telemetry probe test for pure-Rust flat Go adapter.
 
 use super::constants::{
     BINDING_EXTRA_DECLS_RETAIN_CAP, BINDING_OCCURRENCES_RETAIN_CAP, BINDING_SCOPES_RETAIN_CAP,
-    BINDING_STACK_RETAIN_CAP, BINDING_SYMBOLS_RETAIN_CAP, COMMENTS_RETAIN_CAP,
+    BINDING_STACK_RETAIN_CAP, BINDING_SYMBOLS_RETAIN_CAP, COMMENTS_RETAIN_CAP, DRAFT_RETAIN_CAP,
+    NODES_RETAIN_CAP, TOKENS_RETAIN_CAP,
 };
-use super::schemas;
-use super::types::{GoOccurrence, GoSymbol, TsGoStorage};
+use super::types::{DraftNode, FlatGoNode, GoOccurrence, GoSymbol, LexToken, TsGoStorage};
 use crate::outbound::syntax_tree::interface::SyntaxTreeOutboundPort;
 use core::sync::atomic::{AtomicUsize, Ordering};
 use ryo_language::author::types::ByteSlice;
@@ -108,17 +108,35 @@ impl ProviderTelemetryProbe<TsGoStorage> for GoStorageProbe {
     fn sample(&self, storage: &TsGoStorage) -> StorageTelemetry {
         let bindings = &storage.bindings;
         let retained_bytes =
-            bindings
-                .symbols
+            storage
+                .nodes
                 .capacity()
-                .saturating_mul(size_of::<GoSymbol>())
+                .saturating_mul(size_of::<FlatGoNode>())
+                .saturating_add(
+                    storage
+                        .tokens
+                        .capacity()
+                        .saturating_mul(size_of::<LexToken>()),
+                )
+                .saturating_add(
+                    storage
+                        .draft
+                        .capacity()
+                        .saturating_mul(size_of::<DraftNode>()),
+                )
+                .saturating_add(
+                    bindings
+                        .symbols
+                        .capacity()
+                        .saturating_mul(size_of::<GoSymbol>()),
+                )
                 .saturating_add(bindings.occurrences.capacity().saturating_mul(size_of::<(
                     ByteSpan,
                     GoOccurrence,
                 )>(
                 )))
                 .saturating_add(bindings.scope_by_node.capacity().saturating_mul(size_of::<(
-                    usize,
+                    u32,
                     u32,
                 )>(
                 )))
@@ -159,15 +177,14 @@ impl ProviderTelemetryProbe<TsGoStorage> for GoStorageProbe {
 #[test]
 fn go_adapter_satisfies_probed_laziness_and_bounded_storage() {
     let lazy_calls = Arc::new(AtomicUsize::new(0_usize));
-    let tables = Arc::new(schemas::build_tables());
-    let adapter = super::adapter::SyntaxTreeTsGoAdapter::new(
-        LazyCountingKit(Arc::clone(&lazy_calls)),
-        tables,
-    );
+    let adapter =
+        super::adapter::SyntaxTreeTsGoAdapter::new(LazyCountingKit(Arc::clone(&lazy_calls)));
     let provider = GoAdapterProvider(adapter);
-    // Allow hashbrown's power-of-two bucket rounding (2x) on HashMap retain caps.
-    let cap_bytes = BINDING_SYMBOLS_RETAIN_CAP
-        .saturating_mul(size_of::<GoSymbol>())
+    let cap_bytes = NODES_RETAIN_CAP
+        .saturating_mul(size_of::<FlatGoNode>())
+        .saturating_add(TOKENS_RETAIN_CAP.saturating_mul(size_of::<LexToken>()))
+        .saturating_add(DRAFT_RETAIN_CAP.saturating_mul(size_of::<DraftNode>()))
+        .saturating_add(BINDING_SYMBOLS_RETAIN_CAP.saturating_mul(size_of::<GoSymbol>()))
         .saturating_add(
             BINDING_OCCURRENCES_RETAIN_CAP
                 .saturating_mul(2_usize)
@@ -176,7 +193,7 @@ fn go_adapter_satisfies_probed_laziness_and_bounded_storage() {
         .saturating_add(
             BINDING_SCOPES_RETAIN_CAP
                 .saturating_mul(2_usize)
-                .saturating_mul(size_of::<(usize, u32)>()),
+                .saturating_mul(size_of::<(u32, u32)>()),
         )
         .saturating_add(BINDING_EXTRA_DECLS_RETAIN_CAP.saturating_mul(size_of::<(u32, ByteSpan)>()))
         .saturating_add(BINDING_STACK_RETAIN_CAP.saturating_mul(size_of::<u32>()))

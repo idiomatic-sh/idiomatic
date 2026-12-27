@@ -71,19 +71,43 @@ impl<
 
     /// Maps each skipped directory name in sorted order to the linked languages that declare it.
     fn skipped(&self) -> LanguageSkippedDirectories<'_> {
-        let mut skipped: BTreeMap<SkippedDirectory, Vec<&LanguageName>> = BTreeMap::new();
-        for (directory, name) in self.languages.0.iter().flat_map(|language| {
+        let total_entries: usize = self
+            .languages
+            .0
+            .iter()
+            .map(|language| language.as_ref().walk.skips().len())
+            .sum();
+        let mut pairs: Vec<(SkippedDirectory, usize, &LanguageName)> =
+            Vec::with_capacity(total_entries);
+        for (order, language) in self.languages.0.iter().enumerate() {
             let name = &language.as_ref().identity.name;
-            language
-                .as_ref()
-                .walk
-                .skips()
-                .iter()
-                .map(move |&dir| (dir, name))
-        }) {
-            skipped.entry(directory).or_default().push(name);
+            pairs.extend(
+                language
+                    .as_ref()
+                    .walk
+                    .skips()
+                    .iter()
+                    .map(move |&dir| (dir, order, name)),
+            );
         }
-        LanguageSkippedDirectories(skipped)
+        pairs.sort_unstable_by(|left, right| {
+            left.0.cmp(&right.0).then_with(|| left.1.cmp(&right.1))
+        });
+        let mut ranges: BTreeMap<SkippedDirectory, (usize, usize)> = BTreeMap::new();
+        let owners: Vec<&LanguageName> = pairs
+            .into_iter()
+            .enumerate()
+            .map(|(pos, (dir, _, name))| {
+                if let Some((_, len)) = ranges.get_mut(&dir) {
+                    *len = len.saturating_add(1_usize);
+                } else {
+                    let previous = ranges.insert(dir, (pos, 1_usize));
+                    debug_assert!(previous.is_none(), "sorted skipped directory must be new");
+                }
+                name
+            })
+            .collect();
+        LanguageSkippedDirectories { ranges, owners }
     }
     fn collect(&self) -> KindVocabularies {
         let languages = &self.languages;

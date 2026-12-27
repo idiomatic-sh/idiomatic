@@ -3,55 +3,29 @@
 mod worker;
 
 use self::worker::{
-    MergedStageOneOutput, MultiWorkerAccum, MultiWorkerFailure, MultiWorkerOutput, ValidationOrigin,
+    CompareOnlyStage, ExtractOnlyStage, MatchAndExtractStage, MatchOnlyStage, MergedStageOneOutput,
+    MultiWorkerFailure, StageOneRunner,
 };
 use super::errors::QueryError;
 use super::hosted_validate::{
     build_accepted_files_table, filter_hosted_for_rejected, validate_relations,
 };
-use super::sealed::{
-    ObservedProvider, SealedMultiFileQuery, TreeOpenStatus, build_direct_match, build_worker_engine,
-};
+use super::sealed::{CompiledStageOneMatch, SealedMultiFileQuery};
 use super::types::{
-    ActiveProfileRecorder, DiagnosticStage, ExecutionWorkers, FileDiagnostic, FileFindings,
-    FileIndex, ProfileRecorder, ProfileRecording, QueryPoint, QuietProfileRecorder,
-    RecordedProfile, RejectedFile, SourceFile,
+    ActiveProfileRecorder, ExecutionWorkers, FileDiagnostic, FileFindings, ProfileRecorder,
+    ProfileRecording, QueryPoint, QuietProfileRecorder, RecordedProfile, RejectedFile, SourceFile,
 };
 use instrumentation::{CountAmount, CountName, Instruments, MeasurementCount, PointName};
-use ryo_engine::execute::interface::ExecuteServicePort;
-use ryo_engine::execute::types::FileInput;
-use ryo_language::author::types::ByteSlice;
-use ryo_language::connection::errors::WalkError;
+use ryo_language::Flag;
 use ryo_language::walk::concepts::policy::interface::PolicyServicePort;
 use ryo_language::walk::concepts::syntax_tree_provider::interface::SyntaxTreeProviderServicePort;
-use ryo_language::{ByteSpan, Flag, NameText, SyntaxAcceptance};
 use ryo_operators::compare::errors::CompareExecError;
 use ryo_operators::compare::interface::CompareServicePort;
 use ryo_operators::compare::schema::{CompareHit, ExtractedRow, RelationTable};
-use ryo_operators::direct_match::interface::DirectMatchServicePort;
-use ryo_operators::direct_match::schema::{ExtractPlan, FileContext};
-use std::cell::Cell;
 use std::collections::BTreeSet;
-use std::panic::{AssertUnwindSafe, catch_unwind};
-use std::rc::Rc;
-use std::sync::atomic::{AtomicUsize, Ordering};
-use std::thread;
 
-/// Files at or above this byte length are stolen individually so giant files never stall a chunk.
-const LARGE_FILE_BYTES: usize = 32_768;
-/// Chunk size stolen by a worker when processing small files.
-const SMALL_CHUNK_FILES: usize = 8;
 /// Reserved built-in relation name populated from the accepted input file list.
 pub(super) const BUILTIN_FILES_RELATION: &str = "files";
-
-/// Stage-1 work selection controlling whether ordinary rule matching runs alongside extraction.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum StageOneMode {
-    /// Run ordinary Stage-1 matching and, if non-empty, Stage-1 row extraction in one session.
-    MatchAndExtract,
-    /// Skip ordinary Stage-1 matching and run only Stage-1 row extraction.
-    ExtractOnly,
-}
 
 /// Explicit Stage-2 comparison policy when one or more Stage-1 files were syntax-rejected.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -219,344 +193,6 @@ where
         }
     }
 
-    /// Force canonical syntax validation once for a screened or compare-only file.
-    fn validate_file_syntax<E, V, R>(
-        &self,
-        accum: &mut MultiWorkerAccum<E, V, R>,
-        input: FileInput<'_>,
-        origin: ValidationOrigin,
-    ) -> Result<(SyntaxAcceptance, Vec<ByteSpan>), QueryError>
-    where
-        V: DirectMatchServicePort,
-        R: ProfileRecorder,
-    {
-        let mut diag_buf = Vec::new();
-        let diag_step = catch_unwind(AssertUnwindSafe(|| {
-            accum.validator.execute_diagnosed(
-                self.sealed.empty_program(),
-                FileContext::from(input.path),
-                input.source,
-                &mut diag_buf,
-            )
-        }));
-        let Ok(diag_res) = diag_step else {
-            return Err(QueryError::WorkerPanicked);
-        };
-        match origin {
-            ValidationOrigin::AfterScreen => R::record_after_screen_parse(&mut accum.profile),
-            ValidationOrigin::CompareOnly => R::record_compare_only_parse(&mut accum.profile),
-        }
-        match diag_res {
-            Ok(_) => Ok((SyntaxAcceptance::Accepted, diag_buf)),
-            Err(WalkError::Rejected) => Ok((SyntaxAcceptance::Rejected, diag_buf)),
-            Err(err) => Err(QueryError::Walk(err)),
-        }
-    }
-
-    /// Validate one file's syntax in compare-only mode so rejected files are excluded from Stage 2.
-    fn run_compare_only_file<E, V, R>(
-        &self,
-        accum: &mut MultiWorkerAccum<E, V, R>,
-        file_index: usize,
-        file: &SourceFile,
-        input: FileInput<'_>,
-    ) -> Result<(), QueryError>
-    where
-        V: DirectMatchServicePort,
-        R: ProfileRecorder,
-    {
-        if self.sealed.compare().clause_count().0 == 0_usize {
-            return Ok(());
-        }
-        let (acceptance, diagnostics) =
-            self.validate_file_syntax(accum, input, ValidationOrigin::CompareOnly)?;
-        match acceptance {
-            SyntaxAcceptance::Accepted => {
-                if !diagnostics.is_empty() {
-                    accum.diagnostics.push(FileDiagnostic {
-                        file_index: FileIndex(file_index),
-                        path: file.path.clone(),
-                        stage: DiagnosticStage::StageOne,
-                        spans: diagnostics,
-                    });
-                }
-                Ok(())
-            }
-            SyntaxAcceptance::Rejected => {
-                accum.stats.files_rejected = accum.stats.files_rejected.saturating_add(1_usize);
-                if !diagnostics.is_empty() {
-                    accum.diagnostics.push(FileDiagnostic {
-                        file_index: FileIndex(file_index),
-                        path: file.path.clone(),
-                        stage: DiagnosticStage::StageOne,
-                        spans: diagnostics.as_slice().to_vec(),
-                    });
-                }
-                accum.rejected_files.push(RejectedFile {
-                    file_index: FileIndex(file_index),
-                    path: file.path.clone(),
-                    diagnostics,
-                });
-                Ok(())
-            }
-            SyntaxAcceptance::Undetermined => Err(QueryError::Walk(WalkError::Library)),
-        }
-    }
-
-    /// Evaluate Stage-1 matching and/or extraction for one file in ONE provider session.
-    fn run_one_file<E, V, R>(
-        &self,
-        accum: &mut MultiWorkerAccum<E, V, R>,
-        file_index: usize,
-        file: &SourceFile,
-    ) -> Result<(), QueryError>
-    where
-        E: ExecuteServicePort,
-        V: DirectMatchServicePort,
-        R: ProfileRecorder,
-    {
-        let run_match = self.sealed.stage_one_mode() == StageOneMode::MatchAndExtract;
-        let has_extract = self.sealed.extract().is_empty() == Flag::Lowered;
-        let input = FileInput {
-            path: NameText::from(file.path.0.as_str()),
-            source: ByteSlice::from(file.source.0.as_slice()),
-        };
-        if !run_match && !has_extract {
-            return self.run_compare_only_file(accum, file_index, file, input);
-        }
-        let extract_plan = if has_extract {
-            ExtractPlan::Extract(self.sealed.extract())
-        } else {
-            ExtractPlan::None
-        };
-        accum.row_scratch.clear();
-        accum.opened.set(TreeOpenStatus::Unopened);
-        let step = catch_unwind(AssertUnwindSafe(|| {
-            let sink = R::sink(&mut accum.profile);
-            accum
-                .engine
-                .execute_and_extract(extract_plan, input, sink, &mut accum.row_scratch)
-        }));
-        let Ok(result) = step else {
-            return Err(QueryError::WorkerPanicked);
-        };
-        if run_match {
-            accum.stats.files_executed = accum.stats.files_executed.saturating_add(1_usize);
-        }
-        if has_extract {
-            accum.stats.files_extracted = accum.stats.files_extracted.saturating_add(1_usize);
-        }
-        match result {
-            Ok(mut outcome) => {
-                if accum.opened.get() == TreeOpenStatus::Unopened
-                    && self.sealed.compare().clause_count().0 > 0_usize
-                {
-                    let (acceptance, diagnostics) =
-                        self.validate_file_syntax(accum, input, ValidationOrigin::AfterScreen)?;
-                    outcome.acceptance = acceptance;
-                    outcome.diagnostics = diagnostics;
-                }
-                if !outcome.hits.is_empty() {
-                    accum.findings.push(FileFindings {
-                        file_index: FileIndex(file_index),
-                        hits: outcome.hits,
-                    });
-                }
-                match outcome.acceptance {
-                    SyntaxAcceptance::Accepted => {
-                        if !outcome.diagnostics.is_empty() {
-                            accum.diagnostics.push(FileDiagnostic {
-                                file_index: FileIndex(file_index),
-                                path: file.path.clone(),
-                                stage: DiagnosticStage::StageOne,
-                                spans: outcome.diagnostics,
-                            });
-                        }
-                        let row_count = accum.row_scratch.len();
-                        accum.stats.rows_extracted =
-                            accum.stats.rows_extracted.saturating_add(row_count);
-                        for (row_ord, row) in accum.row_scratch.drain(..).enumerate() {
-                            accum.extracted.push((FileIndex(file_index), row_ord, row));
-                        }
-                        Ok(())
-                    }
-                    SyntaxAcceptance::Rejected => {
-                        accum.row_scratch.clear();
-                        accum.stats.files_rejected =
-                            accum.stats.files_rejected.saturating_add(1_usize);
-                        if !outcome.diagnostics.is_empty() {
-                            accum.diagnostics.push(FileDiagnostic {
-                                file_index: FileIndex(file_index),
-                                path: file.path.clone(),
-                                stage: DiagnosticStage::StageOne,
-                                spans: outcome.diagnostics.as_slice().to_vec(),
-                            });
-                        }
-                        accum.rejected_files.push(RejectedFile {
-                            file_index: FileIndex(file_index),
-                            path: file.path.clone(),
-                            diagnostics: outcome.diagnostics,
-                        });
-                        Ok(())
-                    }
-                    SyntaxAcceptance::Undetermined => Err(QueryError::Walk(WalkError::Library)),
-                }
-            }
-            Err(WalkError::Rejected) => {
-                accum.row_scratch.clear();
-                accum.stats.files_rejected = accum.stats.files_rejected.saturating_add(1_usize);
-                accum.rejected_files.push(RejectedFile {
-                    file_index: FileIndex(file_index),
-                    path: file.path.clone(),
-                    diagnostics: Vec::new(),
-                });
-                Ok(())
-            }
-            Err(err) => Err(QueryError::Walk(err)),
-        }
-    }
-
-    /// Execute one stolen slice of file indices while tracking the earliest failure index.
-    fn run_chunk<E, V, R>(
-        &self,
-        accum: &mut MultiWorkerAccum<E, V, R>,
-        files: &[SourceFile],
-        slice: &[usize],
-        earliest_err: &AtomicUsize,
-    ) where
-        E: ExecuteServicePort,
-        V: DirectMatchServicePort,
-        R: ProfileRecorder,
-    {
-        for &file_index in slice {
-            if file_index >= earliest_err.load(Ordering::Relaxed) {
-                continue;
-            }
-            if let Some(file) = files.get(file_index)
-                && let Err(err) = self.run_one_file(accum, file_index, file)
-            {
-                if earliest_err.fetch_min(file_index, Ordering::Relaxed) > file_index {
-                    // Updated shared earliest failure watermark.
-                }
-                accum.failure.record_indexed(FileIndex(file_index), err);
-            }
-        }
-    }
-
-    /// Execute one worker's Stage-1 steal loop with deterministic earliest-failure tracking.
-    fn worker_loop<R>(
-        &self,
-        files: &[SourceFile],
-        order: &[usize],
-        cursor: &AtomicUsize,
-        earliest_err: &AtomicUsize,
-    ) -> MultiWorkerOutput<R>
-    where
-        R: ProfileRecorder,
-    {
-        let opened = Rc::new(Cell::new(TreeOpenStatus::Unopened));
-        let observed = ObservedProvider::new(self.sealed.provider(), Rc::clone(&opened));
-        let Ok(engine) = catch_unwind(AssertUnwindSafe(|| {
-            build_worker_engine(
-                self.sealed.match_program().clone(),
-                &observed,
-                self.instruments.clone(),
-            )
-        })) else {
-            return MultiWorkerOutput::panicked();
-        };
-        let Ok(validator) = catch_unwind(AssertUnwindSafe(|| {
-            build_direct_match(self.sealed.provider(), self.instruments.clone())
-        })) else {
-            return MultiWorkerOutput::panicked();
-        };
-        let Ok(profile) = R::new_worker_state(&engine) else {
-            return MultiWorkerOutput::panicked();
-        };
-        let mut accum = MultiWorkerAccum::<_, _, R> {
-            engine,
-            validator,
-            opened,
-            profile,
-            findings: Vec::new(),
-            rejected_files: Vec::new(),
-            diagnostics: Vec::new(),
-            extracted: Vec::new(),
-            row_scratch: Vec::new(),
-            stats: MultiFileExecutionStats::zero(),
-            failure: MultiWorkerFailure::None,
-        };
-        let total = order.len();
-        loop {
-            let start = cursor.load(Ordering::Relaxed);
-            let Some(&first_idx) = order.get(start) else {
-                break;
-            };
-            let first_len = files
-                .get(first_idx)
-                .map_or(0_usize, |file| file.source.0.len());
-            let step = if first_len >= LARGE_FILE_BYTES {
-                1_usize
-            } else {
-                SMALL_CHUNK_FILES
-            };
-            let lo = cursor.fetch_add(step, Ordering::Relaxed);
-            if lo >= total {
-                break;
-            }
-            let hi = (lo.saturating_add(step)).min(total);
-            if let Some(slice) = order.get(lo..hi) {
-                self.run_chunk(&mut accum, files, slice, earliest_err);
-            }
-        }
-        MultiWorkerOutput {
-            findings: accum.findings,
-            rejected_files: accum.rejected_files,
-            diagnostics: accum.diagnostics,
-            extracted: accum.extracted,
-            stats: accum.stats,
-            profile: accum.profile,
-            failure: accum.failure,
-        }
-    }
-
-    /// Spawn or run `worker_count` Stage-1 workers and join every handle unconditionally.
-    fn run_stage_one_workers<R>(
-        &self,
-        files: &[SourceFile],
-        order: &[usize],
-        worker_count: usize,
-    ) -> Vec<MultiWorkerOutput<R>>
-    where
-        R: ProfileRecorder,
-    {
-        let cursor = AtomicUsize::new(0_usize);
-        let earliest_err = AtomicUsize::new(usize::MAX);
-        if worker_count == 1_usize {
-            return vec![self.worker_loop::<R>(files, order, &cursor, &earliest_err)];
-        }
-        let cursor_ref = &cursor;
-        let earliest_ref = &earliest_err;
-        thread::scope(|scope| {
-            let mut handles = Vec::with_capacity(worker_count);
-            for _ in 0_usize..worker_count {
-                handles.push(
-                    scope.spawn(move || {
-                        self.worker_loop::<R>(files, order, cursor_ref, earliest_ref)
-                    }),
-                );
-            }
-            let mut collected = Vec::with_capacity(worker_count);
-            for handle in handles {
-                match handle.join() {
-                    Ok(output) => collected.push(output),
-                    Err(_) => collected.push(MultiWorkerOutput::panicked()),
-                }
-            }
-            collected
-        })
-    }
-
     /// Run Stage-1 workers under static profiling strategy `R` and merge outputs deterministically.
     fn collect_stage_one_with<R>(
         &self,
@@ -587,7 +223,19 @@ where
                 rhs_len.cmp(&lhs_len).then_with(|| lhs.cmp(&rhs))
             });
         }
-        let outputs = self.run_stage_one_workers::<R>(files, &order, worker_count);
+        let runner =
+            StageOneRunner::new(&self.sealed, &self.instruments, files, &order, worker_count);
+        let outputs = match (
+            self.sealed.stage_one_match(),
+            self.sealed.extract().is_empty(),
+        ) {
+            (CompiledStageOneMatch::Absent, Flag::Raised) => runner.run::<CompareOnlyStage, R>(),
+            (CompiledStageOneMatch::Absent, Flag::Lowered) => runner.run::<ExtractOnlyStage, R>(),
+            (CompiledStageOneMatch::Present(_), Flag::Raised) => runner.run::<MatchOnlyStage, R>(),
+            (CompiledStageOneMatch::Present(_), Flag::Lowered) => {
+                runner.run::<MatchAndExtractStage, R>()
+            }
+        };
         let mut merged_failure = MultiWorkerFailure::None;
         let mut findings = Vec::new();
         let mut rejected_files = Vec::new();
@@ -635,18 +283,6 @@ where
         })
     }
 
-    /// Dispatch once at the request boundary to a monomorphized static Stage-1 profiling strategy.
-    fn collect_stage_one(
-        &self,
-        files: &[SourceFile],
-        recording: ProfileRecording,
-    ) -> Result<MergedStageOneOutput, MultiFileError> {
-        match recording {
-            ProfileRecording::Off => self.collect_stage_one_with::<QuietProfileRecorder>(files),
-            ProfileRecording::On => self.collect_stage_one_with::<ActiveProfileRecorder>(files),
-        }
-    }
-
     /// Execute Stage 1 over `request.files` and Stage 2 over accepted extracted + built-in + hosted tables.
     fn execute_multi(&self, request: MultiFileRequest) -> Result<MultiFileReport, MultiFileError> {
         validate_relations(
@@ -655,7 +291,14 @@ where
             &request.hosted_tables,
             &request.files,
         )?;
-        let mut stage_one = self.collect_stage_one(&request.files, request.recording)?;
+        let mut stage_one = match request.recording {
+            ProfileRecording::Off => {
+                self.collect_stage_one_with::<QuietProfileRecorder>(&request.files)?
+            }
+            ProfileRecording::On => {
+                self.collect_stage_one_with::<ActiveProfileRecorder>(&request.files)?
+            }
+        };
         let completeness = if stage_one.rejected_files.is_empty() {
             ComparisonCompleteness::Complete
         } else {

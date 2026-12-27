@@ -1,0 +1,139 @@
+description = "Forbid functions or methods taking 2 or more non-`self` `&mut` parameters in production Rust."
+why = "Threading two or more mutable references (`fn step(state: &mut State, buf: &mut Vec<u8>, counts: &mut Counts)`) through helper functions turns a module into a parameter-threading trampoline where invariants are scattered across unrelated mutable arguments. Group co-mutated state into a cohesive struct and operate through `&mut self` methods instead. Excludes `&mut self` from the count and skips `#[cfg(test)]`/`#[test]`/`#[bench]` scopes."
+
+query = '''
+let tree = project(from="syntax-tree", columns=["id", "kind", "text", "file", "span"]);
+let idents = select id, text, file, span from tree where kind = "ident";
+
+let functions = select id from tree where kind = "fn";
+let fn-name-nodes = select f.id as fn, e.child as name-node from functions as f join "syntax-child" as e on f.id = e.parent where e.field = "name";
+let fn-name-tokens = select n.fn as fn, e.child as tok from fn-name-nodes as n join "syntax-child" as e on n.name-node = e.parent;
+let fn-named = select n.fn as id, t.text as name, t.file as file, t.span as span from fn-name-tokens as n join idents as t on n.tok = t.id;
+
+let param-lists = select id from tree where kind = "param-list";
+let fn-children = select f.id as fn_id, e.child as child from functions as f join "syntax-child" as e on f.id = e.parent;
+let fn-param-lists = select c.fn_id as fn_id, p.id as list from fn-children as c join param-lists as p on c.child = p.id;
+let params = select id from tree where kind = "param";
+let list-children = select l.fn_id as fn_id, e.child as child from fn-param-lists as l join "syntax-child" as e on l.list = e.parent;
+let fn-params = select c.fn_id as fn_id, p.id as param_id from list-children as c join params as p on c.child = p.id;
+
+let ref-types = select id from tree where kind = "ref-type";
+let mut-kws = select id from tree where kind = "mut-kw";
+let ref-children = select r.id as id, e.child as child from ref-types as r join "syntax-child" as e on r.id = e.parent;
+let mut-ref-types = select c.id as id from ref-children as c join mut-kws as m on c.child = m.id;
+let mut-ref-ids = project(from=mut-ref-types, columns=["id"]);
+
+let param-tys = select p.fn_id as fn_id, p.param_id as param_id, e.child as ty from fn-params as p join "syntax-child" as e on p.param_id = e.parent where e.field = "ty";
+let mut-params = select p.fn_id as fn_id, p.param_id as param_id from param-tys as p join mut-ref-ids as m on p.ty = m.id;
+let mut-counts = group-count(from=mut-params, keys=[fn_id], count=n);
+let multi-mut = select fn_id as id, n from mut-counts where n >= 2;
+
+let candidates = select f.id as id, f.name as name, f.file as file, f.span as span, m.n as count from fn-named as f join multi-mut as m on f.id = m.id;
+
+let cfg-metas = select id from tree where kind = "cfg-meta";
+let attributes = select l.id as id, r.parent as attribute from cfg-metas as l join "syntax-child" as r on l.id = r.child;
+let metas = select l.id as id, r.parent as owner from attributes as l join "syntax-child" as r on l.attribute = r.child;
+let cfg-parts = select id, kind from tree where kind = "cfg-composite" or kind = "cfg-atom";
+let cfg-edges = select l.id as id, l.kind as kind, r.child as child from cfg-parts as l join "syntax-child" as r on l.id = r.parent;
+let cfg-terms = select l.id as id, l.kind as kind, r.text as word from cfg-edges as l join tree as r on l.child = r.id;
+let cfg-tests = select id from cfg-terms where kind = "cfg-atom" and word = "test";
+let cfg-not = select id from cfg-terms where kind = "cfg-composite" and word = "not";
+let cfg-any = select id from cfg-terms where kind = "cfg-composite" and word = "any";
+let cfg-args = select l.id as id, r.id as arg from cfg-edges as l join cfg-parts as r on l.child = r.id;
+let cfg-many = select l.id as id from cfg-args as l join cfg-args as r on l.id = r.id where l.arg != r.arg;
+let cfg-choice = select l.id as id from cfg-any as l join cfg-many as r on l.id = r.id;
+let cfg-optional = union(left=cfg-not, right=cfg-choice);
+let cfg-all = select id from cfg-terms where kind = "cfg-composite" and word = "all";
+let conjunctions = select a.arg as src, a.id as dst from cfg-args as a join cfg-all as c on a.id = c.id;
+let ancestors = closure(edges=conjunctions, source="src", destination="dst");
+let required-all = select a.dst as id from ancestors as a join cfg-tests as t on a.src = t.id;
+let required = union(left=cfg-tests, right=required-all);
+let branches = select a.id as id, a.arg as arg from cfg-args as a join cfg-choice as c on a.id = c.id;
+let optional-branches = antijoin(left=branches, right=required, left-on=["arg"], right-on=["id"]);
+let guaranteed = antijoin(left=cfg-choice, right=optional-branches, left-on=["id"], right-on=["id"]);
+let proofs = union(left=cfg-tests, right=guaranteed);
+let optional-tests = axis(from=cfg-optional, relation="syntax-child", direction=descendant, domain=proofs);
+let mandatory-tests = antijoin(left=proofs, right=optional-tests, left-on=["id"], right-on=["related"]);
+let cfg-roots = select id from metas;
+let cfg-gated = axis(from=cfg-roots, relation="syntax-child", direction=descendant, domain=mandatory-tests);
+let test-only = select l.owner as id from metas as l join cfg-gated as r on l.id = r.id;
+let test-paths = select id from "attribute-path" where glob_any(name, "{test,bench,*::test}");
+let test-meta = select e.parent as id from test-paths as p join "syntax-child" as e on p.id = e.child;
+let attrs = select e.parent as id from test-meta as m join "syntax-child" as e on m.id = e.child;
+let marked = select e.parent as id from attrs as a join "syntax-child" as e on a.id = e.child where e.field = "attrs";
+let tests = union(left=test-only, right=marked);
+let in-test-raw = axis(from=candidates, relation="syntax-child", direction=nearest-ancestor, domain=tests);
+let in-test = select id from in-test-raw;
+let self-test = select c.id as id from candidates as c join tests as t on c.id = t.id;
+let excluded = union(left=in-test, right=self-test);
+let found = antijoin(left=candidates, right=excluded, left-on=["id"], right-on=["id"]);
+emit found subject file key(span);
+'''
+
+[diagnostic]
+primary = "span"
+message = "Function `{name}` takes {count} non-`self` `&mut` parameters"
+help = "Bundle the co-mutated state into a cohesive struct and convert `{name}` into an `&mut self` method (or return the computed delta instead of threading multiple `&mut` buffers)."
+
+[given]
+include = ["**/*.rs"]
+
+[[scenarios]]
+id = "two-or-more-mut-params-rejected"
+scenario = "Free functions and methods with 2 or more non-`self` `&mut` parameters are flagged."
+given.files.'src/lib.rs' = '''
+pub fn merge_into(a: &mut Vec<u32>, b: &mut Vec<u32>) {
+    a.push(1);
+    b.push(2);
+}
+
+pub struct Runner;
+impl Runner {
+    pub fn step(&mut self, left: &mut Vec<u32>, right: &mut Vec<u32>) {
+        left.push(1);
+        right.push(2);
+    }
+}
+'''
+then.findings = [
+  { path = "src/lib.rs", line = 1 },
+  { path = "src/lib.rs", line = 8 },
+]
+
+[[scenarios]]
+id = "single-mut-param-and-mut-self-pass"
+scenario = "Methods with `&mut self` plus at most one `&mut` parameter, functions with one `&mut` parameter, immutable borrows, and test helpers pass."
+given.files.'src/lib.rs' = '''
+pub struct Builder {
+    out: Vec<u32>,
+}
+
+impl Builder {
+    pub fn flush_into(&mut self, sink: &mut Vec<u32>) {
+        sink.extend(self.out.drain(..));
+    }
+
+    pub fn append(&mut self, items: &[u32]) {
+        self.out.extend_from_slice(items);
+    }
+}
+
+pub fn write_one(dst: &mut Vec<u32>, src: &[u32]) {
+    dst.extend_from_slice(src);
+}
+
+#[cfg(test)]
+mod tests {
+    fn helper(a: &mut Vec<u32>, b: &mut Vec<u32>) {
+        a.push(1);
+        b.push(2);
+    }
+
+    #[test]
+    fn runs() {
+        let (mut a, mut b) = (Vec::new(), Vec::new());
+        helper(&mut a, &mut b);
+        assert_eq!(a.len() + b.len(), 2);
+    }
+}
+'''

@@ -96,7 +96,7 @@ pub(super) fn node_expression_key(
         return Err(FactMiss::Inapplicable);
     }
     let slice = facts::span_slice(source, bom, record.span)?;
-    let mut shape = ShapeBuffer(String::with_capacity(slice.0.len()));
+    let mut normalizer = ShapeNormalizer(ShapeBuffer(String::with_capacity(slice.0.len())));
     let start_offset = if record.kind == Node::Declaration {
         let mut parser = make_parser(slice.0);
         let mut saw_colon = ColonSeen::No;
@@ -113,11 +113,12 @@ pub(super) fn node_expression_key(
     } else {
         SourcePos(0)
     };
-    append_normalized_tokens(slice, start_offset, &mut shape);
-    if record.kind == Node::Declaration {
-        strip_trailing_important(&mut shape);
-    }
-    let trimmed = shape.0.trim();
+    normalizer.append_normalized_tokens(slice, start_offset);
+    let trimmed = if record.kind == Node::Declaration {
+        strip_trailing_important(normalizer.0.0.trim())
+    } else {
+        normalizer.0.0.trim()
+    };
     if trimmed.is_empty() {
         return Err(FactMiss::Inapplicable);
     }
@@ -127,73 +128,87 @@ pub(super) fn node_expression_key(
     }))
 }
 
-/// Append comment-free, whitespace-normalized tokens from `slice[start_offset..]` into `out`.
-fn append_normalized_tokens(slice: CssSlice<'_>, start_offset: SourcePos, out: &mut ShapeBuffer) {
-    let mut stack: Vec<CloseDelim> = Vec::new();
-    let mut shift = start_offset;
-    let mut parser = make_parser(slice.0.get(shift.0..).unwrap_or_default());
-    let mut pending_space = PendingSpace::None;
-    loop {
-        let local_start = schemas::parser_pos(&parser);
-        let Ok(token) = parser.next_including_whitespace_and_comments().cloned() else {
-            break;
+/// Stateful accumulator building a normalized CSS expression-key shape buffer.
+struct ShapeNormalizer(ShapeBuffer);
+
+impl ShapeNormalizer {
+    /// Append comment-free, whitespace-normalized tokens from `slice[start_offset..]` into `self.0`.
+    fn append_normalized_tokens(&mut self, slice: CssSlice<'_>, start_offset: SourcePos) {
+        let mut stack: Vec<CloseDelim> = Vec::with_capacity(8_usize);
+        let mut shift = start_offset;
+        let Some(initial) = slice.0.get(shift.0..) else {
+            return;
         };
-        let local_end = schemas::parser_pos(&parser);
-        let abs_start = SourcePos(shift.0 + local_start.0);
-        let abs_end = SourcePos(shift.0 + local_end.0);
-        if matches!(token, Token::WhiteSpace(_) | Token::Comment(_)) {
-            if !out.0.is_empty() {
-                pending_space = PendingSpace::Emit;
+        let mut parser = make_parser(initial);
+        let mut pending_space = PendingSpace::None;
+        loop {
+            let local_start = schemas::parser_pos(&parser);
+            let Ok(token) = parser.next_including_whitespace_and_comments().cloned() else {
+                break;
+            };
+            let local_end = schemas::parser_pos(&parser);
+            let abs_start = SourcePos(shift.0 + local_start.0);
+            let abs_end = SourcePos(shift.0 + local_end.0);
+            if matches!(token, Token::WhiteSpace(_) | Token::Comment(_)) {
+                if !self.0.0.is_empty() {
+                    pending_space = PendingSpace::Emit;
+                }
+                continue;
             }
-            continue;
+            match classify_delimiter(&token) {
+                BlockDelimiter::Open(close_ch) => {
+                    if pending_space == PendingSpace::Emit {
+                        self.0.0.push(' ');
+                        pending_space = PendingSpace::None;
+                    }
+                    if let Some(tok_text) = slice.0.get(abs_start.0..abs_end.0) {
+                        self.0.0.push_str(tok_text);
+                    }
+                    stack.push(close_ch);
+                    shift = abs_end;
+                    let Some(rest) = slice.0.get(shift.0..) else {
+                        break;
+                    };
+                    parser = make_parser(rest);
+                }
+                BlockDelimiter::Close(close_ch) if stack.last() == Some(&close_ch) => {
+                    if let Some(popped) = stack.pop() {
+                        pending_space = PendingSpace::None;
+                        self.0.0.push(popped.0);
+                    }
+                }
+                BlockDelimiter::Close(_) | BlockDelimiter::Other => {
+                    if pending_space == PendingSpace::Emit {
+                        self.0.0.push(' ');
+                        pending_space = PendingSpace::None;
+                    }
+                    if let Some(tok_text) = slice.0.get(abs_start.0..abs_end.0) {
+                        self.0.0.push_str(tok_text);
+                    }
+                }
+            }
         }
-        match classify_delimiter(&token) {
-            BlockDelimiter::Open(close_ch) => {
-                if pending_space == PendingSpace::Emit {
-                    out.0.push(' ');
-                    pending_space = PendingSpace::None;
-                }
-                out.0
-                    .push_str(slice.0.get(abs_start.0..abs_end.0).unwrap_or_default());
-                stack.push(close_ch);
-                shift = abs_end;
-                parser = make_parser(slice.0.get(shift.0..).unwrap_or_default());
-            }
-            BlockDelimiter::Close(close_ch) if stack.last() == Some(&close_ch) => {
-                if let Some(popped) = stack.pop() {
-                    pending_space = PendingSpace::None;
-                    out.0.push(popped.0);
-                }
-            }
-            BlockDelimiter::Close(_) | BlockDelimiter::Other => {
-                if pending_space == PendingSpace::Emit {
-                    out.0.push(' ');
-                    pending_space = PendingSpace::None;
-                }
-                out.0
-                    .push_str(slice.0.get(abs_start.0..abs_end.0).unwrap_or_default());
-            }
+        while let Some(close_ch) = stack.pop() {
+            self.0.0.push(close_ch.0);
         }
-    }
-    while let Some(close_ch) = stack.pop() {
-        out.0.push(close_ch.0);
     }
 }
 
-/// Remove a trailing `!important` marker from a normalized declaration value key.
-fn strip_trailing_important(shape: &mut ShapeBuffer) {
-    let trimmed = shape.0.trim_end();
+/// Remove a trailing `!important` marker from a normalized declaration value key slice.
+fn strip_trailing_important(text: &str) -> &str {
+    let trimmed = text.trim_end();
     let lower_len = IMPORTANT_KEYWORD.len();
     if trimmed.len() >= lower_len {
         let split_at = trimmed.len() - lower_len;
         if let Some(tail) = trimmed.get(split_at..)
             && tail.eq_ignore_ascii_case(IMPORTANT_KEYWORD)
+            && let Some(prefix) = trimmed.get(..split_at)
         {
-            let before_kw = trimmed.get(..split_at).unwrap_or_default().trim_end();
+            let before_kw = prefix.trim_end();
             if let Some(without_bang) = before_kw.strip_suffix(IMPORTANT_BANG) {
-                let new_len = without_bang.trim_end().len();
-                shape.0.truncate(new_len);
+                return without_bang.trim_end();
             }
         }
     }
+    trimmed
 }

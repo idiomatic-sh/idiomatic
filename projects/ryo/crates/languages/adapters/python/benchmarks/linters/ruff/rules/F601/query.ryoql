@@ -7,7 +7,11 @@ emit k2 suppress comments("F601") from "python/ruff/noqa-directives";
 
 match dict {
     count(keys: _) > 1,
-    keys: k1: tuple | "joined-str",
-    keys: k2: tuple | "joined-str"
+    keys: k1: tuple | "joined-str" {
+        not exists contains call | "bin-op" | "unary-op" | lambda | "generator-exp" | "list-comp" | "set-comp" | "dict-comp" | list | set | dict | await | yield | "yield-from" | "named-expr" | attribute | subscript | "if-exp" | "bool-op" | compare | starred | slice | "template-str" | interpolation
+    },
+    keys: k2: tuple | "joined-str" {
+        not exists contains call | "bin-op" | "unary-op" | lambda | "generator-exp" | "list-comp" | "set-comp" | "dict-comp" | list | set | dict | await | yield | "yield-from" | "named-expr" | attribute | subscript | "if-exp" | "bool-op" | compare | starred | slice | "template-str" | interpolation
+    }
 } where k1.start < k2.start and k1.expression_key = k2.expression_key;
 emit k2 suppress comments("F601") from "python/ruff/noqa-directives";

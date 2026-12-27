@@ -25,7 +25,9 @@ use ryo_language::connection::concepts::manifest::types::{
 };
 use ryo_language::connection::concepts::manifest_item::interface::ManifestItemServicePort as _;
 use ryo_language::connection::concepts::project_rows::interface::ProjectRowsServicePort;
-use ryo_language::connection::concepts::project_rows::types::{Delivery, ProjectFileRows};
+use ryo_language::connection::concepts::project_rows::types::{
+    Delivery, ProjectFileRows, ProjectOutput,
+};
 use ryo_language::connection::concepts::{manifest, project_rows};
 use ryo_language::connection::errors::ProjectError;
 use ryo_language::connection::types::Coverage;
@@ -41,6 +43,11 @@ use ryo_replay::{
     ReplayError,
 };
 use std::hint;
+/// Bundles co-mutated symbol and row buffers for benchmark calls.
+fn project_out<'a>(symbols: &'a mut Symbols, rows: &'a mut ProjectFileRows) -> ProjectOutput<'a> {
+    ProjectOutput { symbols, rows }
+}
+
 /// Observed totals from one `ProjectReplay` run.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) struct ProjectObserved {
@@ -157,7 +164,10 @@ impl<I: Instruments, E: LinkedServicePort + 'static, F: FnOnce(BenchProject) -> 
         }
         let mut symbols = Symbols::empty();
         let mut rows = ProjectFileRows::empty();
-        let refused = match state.engine.project(&request, &mut symbols, &mut rows) {
+        let refused = match state
+            .engine
+            .project(&request, project_out(&mut symbols, &mut rows))
+        {
             Ok(resolved) => {
                 coverage_ok &=
                     resolved.observed_entries.as_slice() == request.observed_entries.as_ref();
@@ -186,8 +196,7 @@ impl<I: Instruments, E: LinkedServicePort + 'static, F: FnOnce(BenchProject) -> 
                 file_id,
                 &empty_bytes,
                 &observed_entries,
-                &mut symbols,
-                &mut rows,
+                project_out(&mut symbols, &mut rows),
             );
             coverage_ok &= outcome.is_ok_and(|receipt| {
                 receipt.observed_entries.as_slice() == observed_entries.as_ref()
@@ -300,7 +309,7 @@ pub(crate) fn resolve_manifests(bencher: Bencher<'_, '_>, count: u32) {
         engine.project_entries(&request, &mut entries);
         let mut symbols = Symbols::empty();
         let mut rows = ProjectFileRows::empty();
-        let _resolved = engine.project(&request, &mut symbols, &mut rows);
+        let _resolved = engine.project(&request, project_out(&mut symbols, &mut rows));
         let mut sink = ProjectRowCounter::default();
         let _delivered = Delivery::from((&mut rows, &mut sink));
         let mut file_sink = ProjectRowCounter::default();
@@ -311,8 +320,7 @@ pub(crate) fn resolve_manifests(bencher: Bencher<'_, '_>, count: u32) {
                 file_id,
                 &empty_bytes,
                 &observed_entries,
-                &mut symbols,
-                &mut rows,
+                project_out(&mut symbols, &mut rows),
             );
             let _file_delivery = Delivery::from((&mut rows, &mut file_sink));
         }
@@ -437,8 +445,7 @@ impl<E: LinkedServicePort + 'static, F: FnOnce(BenchProject) -> E> ReplayCase<Re
             FileId::from(1),
             &Bytes::empty(),
             request.observed_entries,
-            &mut state.symbols,
-            &mut state.rows,
+            project_out(&mut state.symbols, &mut state.rows),
         );
         (&state.rows, resolution)
     }
@@ -631,10 +638,10 @@ impl<
     }
     fn run((input, sink, symbols): &mut Self::Prepared) -> Self::Output<'_> {
         let mut rows = ProjectFileRows::empty();
-        let result =
-            input
-                .port
-                .project(&input.request.as_project(&input.notes), symbols, &mut rows);
+        let result = input.port.project(
+            &input.request.as_project(&input.notes),
+            project_out(symbols, &mut rows),
+        );
         let _delivered = Delivery::from((&mut rows, &mut *sink));
         (sink, result)
     }

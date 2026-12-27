@@ -51,23 +51,15 @@ pub(super) fn push_jsx_name<'ast, S>(
     }
 }
 
-/// Push a `JSXChild` child.
-fn push_jsx_child<'ast, S>(
-    out: &mut ChildCollector<'_, S>,
-    child: &'ast JSXChild<'ast>,
-    field: Field,
-    len: Offset,
-) where
-    S: NodeSink<'ast>,
-{
-    let kind = match child {
+/// Convert a `JSXChild` into its direct `AstKind`.
+fn jsx_child_kind<'ast>(child: &'ast JSXChild<'ast>) -> AstKind<'ast> {
+    match child {
         JSXChild::Text(item) => AstKind::JSXText(item),
         JSXChild::Element(item) => AstKind::JSXElement(item),
         JSXChild::Fragment(item) => AstKind::JSXFragment(item),
         JSXChild::ExpressionContainer(item) => AstKind::JSXExpressionContainer(item),
         JSXChild::Spread(item) => AstKind::JSXSpreadChild(item),
-    };
-    child_emit::push_native(out, kind, field, len);
+    }
 }
 
 /// Push `ESTree` children of shorthand destructuring `({ x } = obj)` or `({ x = 1 } = obj)`.
@@ -466,7 +458,7 @@ pub(super) fn push_jsx_element<'ast, S>(
         len,
     );
     for child in &elem.children {
-        push_jsx_child(out, child, Field::Children, len);
+        child_emit::push_native(out, jsx_child_kind(child), Field::Children, len);
     }
     if let Some(closing) = elem.closing_element.as_deref() {
         child_emit::push_native(
@@ -493,7 +485,7 @@ pub(super) fn push_jsx_fragment<'ast, S>(
         len,
     );
     for child in &frag.children {
-        push_jsx_child(out, child, Field::Children, len);
+        child_emit::push_native(out, jsx_child_kind(child), Field::Children, len);
     }
     child_emit::push_native(
         out,

@@ -30,35 +30,41 @@ pub(super) const fn parent_context_of(node: OxcNode<'_>) -> ParentContext {
     }
 }
 
-/// Apply parent-owned lexical context refinement inline to an emitted child.
+/// Compute the refined lexical context for an emitted child under `parent_ctx`.
 #[inline]
-fn apply_parent_context(parent_ctx: ParentContext, child: &mut OxcNode<'_>) {
+fn refined_child_context(
+    parent_ctx: ParentContext,
+    kind: OxcKind<'_>,
+    current: LexicalContext,
+) -> LexicalContext {
     match parent_ctx {
-        ParentContext::Normal => {}
+        ParentContext::Normal => current,
         ParentContext::JsxAttribute => {
-            if let OxcKind::Native(AstKind::StringLiteral(_)) = child.kind {
-                child.context = LexicalContext::JsxString;
+            if let OxcKind::Native(AstKind::StringLiteral(_)) = kind {
+                LexicalContext::JsxString
+            } else {
+                current
             }
         }
         ParentContext::TsImportType => {
-            if let OxcKind::Native(AstKind::ObjectExpression(_)) = child.kind {
-                child.context = LexicalContext::ImportOptions;
+            if let OxcKind::Native(AstKind::ObjectExpression(_)) = kind {
+                LexicalContext::ImportOptions
+            } else {
+                current
             }
         }
         ParentContext::ImportOptions => {
-            if let OxcKind::Native(AstKind::ObjectProperty(_)) = child.kind {
-                child.context = LexicalContext::ImportOptions;
-            } else if let OxcKind::Native(AstKind::IdentifierName(ident)) = child.kind
+            if let OxcKind::Native(AstKind::ObjectProperty(_)) = kind {
+                LexicalContext::ImportOptions
+            } else if let OxcKind::Native(AstKind::IdentifierName(ident)) = kind
                 && ident.name == IMPORT_OPTIONS_KEY
             {
-                child.context = LexicalContext::ImportOptions;
+                LexicalContext::ImportOptions
             } else {
-                // Other child kinds keep their default lexical context.
+                current
             }
         }
-        ParentContext::ForceAlias => {
-            child.context = LexicalContext::Alias;
-        }
+        ParentContext::ForceAlias => LexicalContext::Alias,
     }
 }
 
@@ -80,7 +86,7 @@ pub(super) const fn list_sib_edges(
 }
 
 /// Monomorphized zero-alloc child sink (vector collection or direct recursive preorder walk).
-pub(super) trait NodeSink<'ast> {
+pub(in super::super) trait NodeSink<'ast> {
     /// Accept one fully classified `ESTree` child node.
     fn accept(&mut self, node: OxcNode<'ast>);
 }
@@ -104,12 +110,15 @@ pub(super) fn wants<S>(collector: &ChildCollector<'_, S>, field: Field) -> Flag 
 
 /// Lookup engine `NodeInterest` for `node` under `collector.interest`.
 #[inline]
-fn interest_of<S>(collector: &ChildCollector<'_, S>, node: Node) -> NodeInterest {
+pub(super) fn interest_of<S>(collector: &ChildCollector<'_, S>, node: Node) -> NodeInterest {
     match collector.interest {
         InterestFilter::All => NodeInterest::Visit,
         InterestFilter::Table(table) => {
             let idx = usize::from(u16::from(syntax_types::kind_bits(Kind::Node(node))));
-            table.0.get(idx).copied().unwrap_or(NodeInterest::Visit)
+            match table.0.get(idx) {
+                Some(&entry) => entry,
+                None => NodeInterest::Visit,
+            }
         }
     }
 }
@@ -127,7 +136,7 @@ where
     };
     if accepted == Flag::Raised {
         if collector.parent_ctx != ParentContext::Normal {
-            apply_parent_context(collector.parent_ctx, &mut node);
+            node.context = refined_child_context(collector.parent_ctx, node.kind, node.context);
         }
         node.sib_edges = collector.sib_edges;
         collector.out.accept(node);
@@ -339,178 +348,139 @@ pub(super) fn source_order(left: Span, right: Span) -> Ordering {
         .then_with(|| right.end.cmp(&left.end))
 }
 
-/// Push a fast-path leaf expression node without running full `map_node_kind`/`operator_tag`.
-#[inline]
-fn push_fast_leaf<'ast, S>(
-    out: &mut ChildCollector<'_, S>,
-    kind: AstKind<'ast>,
-    node: Node,
-    field: FieldCode,
-    span: Span,
-) where
+impl<'ast, S> ChildCollector<'_, S>
+where
     S: NodeSink<'ast>,
 {
-    if out.wanted == FieldFilter::All && interest_of(out, node) != NodeInterest::Visit {
-        return;
+    /// Push a fast-path leaf expression node without running full `map_node_kind`/`operator_tag`.
+    #[inline]
+    fn push_fast_leaf(&mut self, kind: AstKind<'ast>, node: Node, field: FieldCode, span: Span) {
+        if self.wanted == FieldFilter::All && interest_of(self, node) != NodeInterest::Visit {
+            return;
+        }
+        push_item(
+            self,
+            OxcNode {
+                kind: OxcKind::Native(kind),
+                node,
+                field,
+                span: schemas::byte_span(span),
+                tag_raw: TagBits(u16::MAX),
+                context: LexicalContext::Normal,
+                leaf: Flag::Raised,
+                sib_edges: SiblingEdges::Both,
+            },
+        );
     }
-    push_item(
-        out,
-        OxcNode {
-            kind: OxcKind::Native(kind),
-            node,
-            field,
-            span: schemas::byte_span(span),
-            tag_raw: TagBits(u16::MAX),
-            context: LexicalContext::Normal,
-            leaf: Flag::Raised,
-            sib_edges: SiblingEdges::Both,
-        },
-    );
-}
 
-/// Push a fast-path branch expression node without running full `map_node_kind`/`operator_tag`.
-#[inline]
-fn push_fast_branch<'ast, S>(
-    out: &mut ChildCollector<'_, S>,
-    kind: AstKind<'ast>,
-    node: Node,
-    field: FieldCode,
-    span: Span,
-) where
-    S: NodeSink<'ast>,
-{
-    if out.wanted == FieldFilter::All && interest_of(out, node) == NodeInterest::SkipSubtree {
-        return;
+    /// Push a fast-path branch expression node without running full `map_node_kind`/`operator_tag`.
+    #[inline]
+    fn push_fast_branch(&mut self, kind: AstKind<'ast>, node: Node, field: FieldCode, span: Span) {
+        if self.wanted == FieldFilter::All && interest_of(self, node) == NodeInterest::SkipSubtree {
+            return;
+        }
+        push_item(
+            self,
+            OxcNode {
+                kind: OxcKind::Native(kind),
+                node,
+                field,
+                span: schemas::byte_span(span),
+                tag_raw: TagBits(u16::MAX),
+                context: LexicalContext::Normal,
+                leaf: Flag::Lowered,
+                sib_edges: SiblingEdges::Both,
+            },
+        );
     }
-    push_item(
-        out,
-        OxcNode {
-            kind: OxcKind::Native(kind),
-            node,
-            field,
-            span: schemas::byte_span(span),
-            tag_raw: TagBits(u16::MAX),
-            context: LexicalContext::Normal,
-            leaf: Flag::Lowered,
-            sib_edges: SiblingEdges::Both,
-        },
-    );
-}
 
-/// Emit one already-unwrapped expression that is not a `V8IntrinsicExpression`.
-#[inline]
-fn emit_direct_expr<'ast, S>(
-    out: &mut ChildCollector<'_, S>,
-    inner: &'ast Expression<'ast>,
-    field: Field,
-    len: Offset,
-) where
-    S: NodeSink<'ast>,
-{
-    let fc = FieldCode::from(field);
-    if let Expression::Identifier(id) = inner {
-        push_fast_leaf(
-            out,
-            AstKind::IdentifierReference(id),
-            Node::Identifier,
-            fc,
-            id.span,
-        );
-    } else if let Expression::StringLiteral(lit) = inner {
-        push_fast_leaf(
-            out,
-            AstKind::StringLiteral(lit),
-            Node::Literal,
-            fc,
-            lit.span,
-        );
-    } else if let Expression::NumericLiteral(lit) = inner {
-        push_fast_leaf(
-            out,
-            AstKind::NumericLiteral(lit),
-            Node::Literal,
-            fc,
-            lit.span,
-        );
-    } else if let Expression::BooleanLiteral(lit) = inner {
-        push_fast_leaf(
-            out,
-            AstKind::BooleanLiteral(lit),
-            Node::Literal,
-            fc,
-            lit.span,
-        );
-    } else if let Expression::NullLiteral(lit) = inner {
-        push_fast_leaf(out, AstKind::NullLiteral(lit), Node::Literal, fc, lit.span);
-    } else if let Expression::ThisExpression(this_expr) = inner {
-        push_fast_leaf(
-            out,
-            AstKind::ThisExpression(this_expr),
-            Node::ThisExpression,
-            fc,
-            this_expr.span,
-        );
-    } else if let Expression::StaticMemberExpression(member) = inner {
-        push_fast_branch(
-            out,
-            AstKind::StaticMemberExpression(member),
-            Node::MemberExpression,
-            fc,
-            member.span,
-        );
-    } else if let Expression::CallExpression(call) = inner {
-        push_fast_branch(
-            out,
-            AstKind::CallExpression(call),
-            Node::CallExpression,
-            fc,
-            call.span,
-        );
-    } else if let Expression::ObjectExpression(obj) = inner {
-        push_fast_branch(
-            out,
-            AstKind::ObjectExpression(obj),
-            Node::ObjectExpression,
-            fc,
-            obj.span,
-        );
-    } else if let Expression::ArrayExpression(arr) = inner {
-        push_fast_branch(
-            out,
-            AstKind::ArrayExpression(arr),
-            Node::ArrayExpression,
-            fc,
-            arr.span,
-        );
-    } else {
-        push_native(out, AstKind::from_expression(inner), field, len);
+    /// Emit one already-unwrapped expression that is not a `V8IntrinsicExpression`.
+    #[inline]
+    pub(super) fn emit_direct_expr(
+        &mut self,
+        inner: &'ast Expression<'ast>,
+        field: Field,
+        len: Offset,
+    ) {
+        let fc = FieldCode::from(field);
+        if let Expression::Identifier(id) = inner {
+            self.push_fast_leaf(
+                AstKind::IdentifierReference(id),
+                Node::Identifier,
+                fc,
+                id.span,
+            );
+        } else if let Expression::StringLiteral(lit) = inner {
+            self.push_fast_leaf(AstKind::StringLiteral(lit), Node::Literal, fc, lit.span);
+        } else if let Expression::NumericLiteral(lit) = inner {
+            self.push_fast_leaf(AstKind::NumericLiteral(lit), Node::Literal, fc, lit.span);
+        } else if let Expression::BooleanLiteral(lit) = inner {
+            self.push_fast_leaf(AstKind::BooleanLiteral(lit), Node::Literal, fc, lit.span);
+        } else if let Expression::NullLiteral(lit) = inner {
+            self.push_fast_leaf(AstKind::NullLiteral(lit), Node::Literal, fc, lit.span);
+        } else if let Expression::ThisExpression(this_expr) = inner {
+            self.push_fast_leaf(
+                AstKind::ThisExpression(this_expr),
+                Node::ThisExpression,
+                fc,
+                this_expr.span,
+            );
+        } else if let Expression::StaticMemberExpression(member) = inner {
+            self.push_fast_branch(
+                AstKind::StaticMemberExpression(member),
+                Node::MemberExpression,
+                fc,
+                member.span,
+            );
+        } else if let Expression::CallExpression(call) = inner {
+            self.push_fast_branch(
+                AstKind::CallExpression(call),
+                Node::CallExpression,
+                fc,
+                call.span,
+            );
+        } else if let Expression::ObjectExpression(obj) = inner {
+            self.push_fast_branch(
+                AstKind::ObjectExpression(obj),
+                Node::ObjectExpression,
+                fc,
+                obj.span,
+            );
+        } else if let Expression::ArrayExpression(arr) = inner {
+            self.push_fast_branch(
+                AstKind::ArrayExpression(arr),
+                Node::ArrayExpression,
+                fc,
+                arr.span,
+            );
+        } else {
+            push_native(self, AstKind::from_expression(inner), field, len);
+        }
     }
-}
 
-/// Iteratively emit a `V8IntrinsicExpression` and any nested intrinsics via an explicit stack.
-fn push_v8_intrinsic<'ast, S>(
-    out: &mut ChildCollector<'_, S>,
-    root: &'ast V8IntrinsicExpression<'ast>,
-    field: Field,
-    len: Offset,
-) where
-    S: NodeSink<'ast>,
-{
-    let mut stack: Vec<&'ast Argument<'ast>> = Vec::with_capacity(root.arguments.len());
-    push_native(out, AstKind::IdentifierName(&root.name), field, len);
-    stack.extend(root.arguments.iter().rev());
-    while let Some(arg) = stack.pop() {
-        match arg {
-            Argument::SpreadElement(spread) => {
-                push_native(out, AstKind::SpreadElement(spread), field, len);
-            }
-            match_expression!(Argument) => {
-                let inner = arg.to_expression().without_parentheses();
-                if let Expression::V8IntrinsicExpression(nested) = inner {
-                    push_native(out, AstKind::IdentifierName(&nested.name), field, len);
-                    stack.extend(nested.arguments.iter().rev());
-                } else {
-                    emit_direct_expr(out, inner, field, len);
+    /// Iteratively emit a `V8IntrinsicExpression` and any nested intrinsics via an explicit stack.
+    fn push_v8_intrinsic(
+        &mut self,
+        root: &'ast V8IntrinsicExpression<'ast>,
+        field: Field,
+        len: Offset,
+    ) {
+        let mut stack: Vec<&'ast Argument<'ast>> = Vec::with_capacity(root.arguments.len());
+        push_native(self, AstKind::IdentifierName(&root.name), field, len);
+        stack.extend(root.arguments.iter().rev());
+        while let Some(arg) = stack.pop() {
+            match arg {
+                Argument::SpreadElement(spread) => {
+                    push_native(self, AstKind::SpreadElement(spread), field, len);
+                }
+                match_expression!(Argument) => {
+                    let inner = arg.to_expression().without_parentheses();
+                    if let Expression::V8IntrinsicExpression(nested) = inner {
+                        push_native(self, AstKind::IdentifierName(&nested.name), field, len);
+                        stack.extend(nested.arguments.iter().rev());
+                    } else {
+                        self.emit_direct_expr(inner, field, len);
+                    }
                 }
             }
         }
@@ -532,9 +502,9 @@ pub(super) fn push_expr<'ast, S>(
     }
     let inner = expr.without_parentheses();
     if let Expression::V8IntrinsicExpression(intr) = inner {
-        push_v8_intrinsic(out, intr, field, len);
+        out.push_v8_intrinsic(intr, field, len);
     } else {
-        emit_direct_expr(out, inner, field, len);
+        out.emit_direct_expr(inner, field, len);
     }
 }
 
@@ -570,8 +540,7 @@ pub(super) fn push_prop_key<'ast, S>(
     let fc = FieldCode::from(field);
     match key {
         PropertyKey::StaticIdentifier(ident) => {
-            push_fast_leaf(
-                out,
+            out.push_fast_leaf(
                 AstKind::IdentifierName(ident),
                 Node::Identifier,
                 fc,
@@ -579,8 +548,7 @@ pub(super) fn push_prop_key<'ast, S>(
             );
         }
         PropertyKey::PrivateIdentifier(ident) => {
-            push_fast_leaf(
-                out,
+            out.push_fast_leaf(
                 AstKind::PrivateIdentifier(ident),
                 Node::PrivateIdentifier,
                 fc,

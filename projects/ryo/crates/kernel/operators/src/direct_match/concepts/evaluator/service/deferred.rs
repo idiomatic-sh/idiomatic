@@ -1,26 +1,16 @@
 //! Deferred file-stream and group-window drain helpers for `EvaluatorReader`.
 
 use super::super::types::{EvalSpanKey, FactRow, WinKey};
+use super::row_eval::{BoundLookup, RowWorkBufs};
 use super::window::GroupWinResult;
-use super::{extent, row_eval, window, window_eval, window_stream};
-use crate::direct_match::schema::{
-    ClauseId, CompiledClause, DirectProgram, FileContext, SourceBytes,
-};
+use super::{row_eval, window, window_eval, window_stream};
+use crate::direct_match::schema::{ClauseId, CompiledClause, DirectProgram};
 use ryo_language::Flag;
 use ryo_language::connection::errors::WalkError;
 use ryo_language::walk::concepts::syntax_tree::interface::SyntaxTreeServicePort;
 use ryo_plan::pattern_plan::types::MatchExtent;
 use ryo_table::table::types::Count;
-use std::collections::BTreeMap;
-
-/// Borrowed file metadata and source bytes threaded through window/stream drain helpers.
-#[derive(Clone, Copy)]
-pub(super) struct DrainSource<'a> {
-    /// File path and host attributes.
-    pub(super) file: FileContext<'a>,
-    /// Raw UTF-8 source bytes.
-    pub(super) source: SourceBytes<'a>,
-}
+use std::cmp::Reverse;
 
 /// Return the capture slot used as the window grouping key for `extent`.
 #[inline]
@@ -36,221 +26,261 @@ const fn extent_group_slot(extent: MatchExtent) -> Count {
     }
 }
 
-/// Insert `row` into its window group keyed by `clause.extent` when the key slot is bound.
-pub(super) fn push_window_group<N>(
-    clause: &CompiledClause,
-    clause_id: ClauseId,
+/// One buffered file-stream row tagged with its owning clause and insertion sequence.
+struct StreamEntry<N> {
+    /// Owning clause ordinal.
+    clause: ClauseId,
+    /// Monotonic insertion sequence preserving original order within a clause.
+    seq: usize,
+    /// Surviving row payload.
     row: FactRow<N>,
-    groups: &mut BTreeMap<WinKey, Vec<FactRow<N>>>,
-) where
+}
+
+/// One buffered group-window row tagged with its grouping key and insertion sequence.
+struct GroupEntry<N> {
+    /// Grouping key `(clause, anchor_id, anchor_span)`.
+    key: WinKey,
+    /// Monotonic insertion sequence preserving original order within a group.
+    seq: usize,
+    /// Surviving row payload.
+    row: FactRow<N>,
+}
+
+/// Flat deferred file-stream and group-window queues accumulated during one file evaluation pass.
+pub(super) struct DeferredQueue<N> {
+    /// Flat buffer of file-stream rows grouped by sorting on drain.
+    stream_entries: Vec<StreamEntry<N>>,
+    /// Flat buffer of group-window rows grouped by sorting on drain.
+    group_entries: Vec<GroupEntry<N>>,
+}
+
+impl<N> DeferredQueue<N>
+where
     N: Copy,
 {
-    let key_slot = extent_group_slot(clause.extent);
-    if let Some(bound) = row.bindings.iter().find(|entry| entry.slot == key_slot) {
-        groups
-            .entry(WinKey {
-                clause: clause_id,
-                id: bound.id,
-                span: EvalSpanKey {
-                    start: bound.start,
-                    end: bound.end,
+    /// Construct an empty flat deferred queue.
+    pub(super) const fn new() -> Self {
+        Self {
+            stream_entries: Vec::new(),
+            group_entries: Vec::new(),
+        }
+    }
+
+    /// Insert `row` into `self.group_entries` keyed by `clause.extent` when the key slot is bound.
+    fn push_window_group(&mut self, clause: &CompiledClause, clause_id: ClauseId, row: FactRow<N>) {
+        let key_slot = extent_group_slot(clause.extent);
+        if let BoundLookup::Found(bound) = row_eval::find_bound(&row.bindings, key_slot) {
+            let seq = self.group_entries.len();
+            self.group_entries.push(GroupEntry {
+                key: WinKey {
+                    clause: clause_id,
+                    id: bound.id,
+                    span: EvalSpanKey {
+                        start: bound.start,
+                        end: bound.end,
+                    },
                 },
-            })
-            .or_default()
-            .push(row);
-    }
-}
-
-/// Route expanded rows for `clause` into stream buffers, window groups, or `on_emit`.
-pub(super) fn route_expanded_rows<N, F>(
-    clause: &CompiledClause,
-    clause_id: ClauseId,
-    rows: &mut Vec<FactRow<N>>,
-    stream_clauses: &mut BTreeMap<ClauseId, Vec<FactRow<N>>>,
-    groups: &mut BTreeMap<WinKey, Vec<FactRow<N>>>,
-    mut on_emit: F,
-) -> Result<(), WalkError>
-where
-    N: Copy,
-    F: FnMut(FactRow<N>) -> Result<(), WalkError>,
-{
-    let is_stream = window::clause_has_file_stream(clause) == Flag::Raised;
-    for row in rows.drain(..) {
-        if is_stream {
-            stream_clauses.entry(clause_id).or_default().push(row);
-        } else if clause.has_window == Flag::Raised {
-            push_window_group(clause, clause_id, row, groups);
-        } else {
-            on_emit(row)?;
+                seq,
+                row,
+            });
         }
     }
-    Ok(())
-}
 
-/// Route surviving stream rows into `groups` (if windowed) or directly to `on_row`.
-fn dispatch_stream_kept<N, F>(
-    clause: &CompiledClause,
-    cid: ClauseId,
-    kept: Vec<FactRow<N>>,
-    groups: &mut BTreeMap<WinKey, Vec<FactRow<N>>>,
-    line_starts: &mut Vec<Count>,
-    on_row: &mut F,
-) -> Result<(), WalkError>
-where
-    N: Copy,
-    F: FnMut(&CompiledClause, ClauseId, FactRow<N>, &mut Vec<Count>) -> Result<(), WalkError>,
-{
-    let has_group = window::clause_has_group_win(clause) == Flag::Raised;
-    for row in kept {
-        if has_group {
-            push_window_group(clause, cid, row, groups);
-        } else {
-            on_row(clause, cid, row, line_starts)?;
+    /// Route expanded rows for `clause` into stream buffers, window groups, or `on_emit`.
+    pub(super) fn route_rows<F>(
+        &mut self,
+        clause: &CompiledClause,
+        clause_id: ClauseId,
+        rows: &mut Vec<FactRow<N>>,
+        mut on_emit: F,
+    ) -> Result<(), WalkError>
+    where
+        F: FnMut(FactRow<N>) -> Result<(), WalkError>,
+    {
+        let is_stream = window::clause_has_file_stream(clause) == Flag::Raised;
+        for row in rows.drain(..) {
+            if is_stream {
+                let seq = self.stream_entries.len();
+                self.stream_entries.push(StreamEntry {
+                    clause: clause_id,
+                    seq,
+                    row,
+                });
+            } else if clause.has_window == Flag::Raised {
+                self.push_window_group(clause, clause_id, row);
+            } else {
+                on_emit(row)?;
+            }
         }
+        Ok(())
     }
-    Ok(())
-}
 
-/// Evaluate buffered file-stream clauses, forwarding group-windowed rows to `groups` and survivors to `on_row`.
-fn drain_stream_clauses_with<T, F>(
-    tree: &T,
-    program: &DirectProgram,
-    stream_clauses: BTreeMap<ClauseId, Vec<FactRow<T::Node>>>,
-    groups: &mut BTreeMap<WinKey, Vec<FactRow<T::Node>>>,
-    input: DrainSource<'_>,
-    line_starts: &mut Vec<Count>,
-    on_row: &mut F,
-) -> Result<(), WalkError>
-where
-    T: SyntaxTreeServicePort,
-    F: FnMut(&CompiledClause, ClauseId, FactRow<T::Node>, &mut Vec<Count>) -> Result<(), WalkError>,
-{
-    for (cid, stream_rows) in stream_clauses {
-        let clause = program.body.clauses.get(cid.0).ok_or(WalkError::Library)?;
-        let kept = window_stream::filter_file_stream_rows(
+    /// Drain deferred file-stream clauses and window groups through one shared emission callback.
+    pub(super) fn drain_with<'a, T, F>(
+        self,
+        tree: &T,
+        program: &'a DirectProgram,
+        bufs: &mut RowWorkBufs<'a, N>,
+        on_row: F,
+    ) -> Result<(), WalkError>
+    where
+        T: SyntaxTreeServicePort<Node = N>,
+        F: FnMut(&CompiledClause, ClauseId, FactRow<N>, &[Count]) -> Result<(), WalkError>,
+    {
+        let mut drainer = DeferredDrainer {
             tree,
-            clause,
-            stream_rows,
-            input.file,
-            input.source,
-            line_starts,
-        )?;
-        dispatch_stream_kept(clause, cid, kept, groups, line_starts, on_row)?;
-    }
-    Ok(())
-}
-
-/// Compiled clause paired with its stable `ClauseId` for window-group emission.
-#[derive(Clone, Copy)]
-struct WindowClauseTarget<'a> {
-    /// Compiled clause definition.
-    clause: &'a CompiledClause,
-    /// Stable clause identifier in `program.body.clauses`.
-    clause_id: ClauseId,
-}
-
-/// Filter one window group's rows against `wins` and deliver survivors to `on_row`.
-fn emit_window_group_rows<T, F>(
-    tree: &T,
-    target: WindowClauseTarget<'_>,
-    group: Vec<FactRow<T::Node>>,
-    wins: &[GroupWinResult<'_>],
-    input: DrainSource<'_>,
-    line_starts: &mut Vec<Count>,
-    on_row: &mut F,
-) -> Result<(), WalkError>
-where
-    T: SyntaxTreeServicePort,
-    F: FnMut(&CompiledClause, ClauseId, FactRow<T::Node>, &mut Vec<Count>) -> Result<(), WalkError>,
-{
-    let need_lines = row_eval::wins_need_lines(wins) == Flag::Raised;
-    for row in group {
-        let starts = if need_lines {
-            extent::ensure_lines(input.source, line_starts)
-        } else {
-            &[][..]
-        };
-        if row_eval::eval_window_row(
-            tree,
-            wins,
-            &target.clause.anc_count_queries,
-            &row,
-            input.file,
-            input.source,
-            starts,
-        )? == Flag::Raised
-        {
-            on_row(target.clause, target.clause_id, row, line_starts)?;
-        }
-    }
-    Ok(())
-}
-
-/// Evaluate buffered group-windowed rows and deliver surviving rows to `on_row`.
-fn drain_window_groups_with<T, F>(
-    tree: &T,
-    program: &DirectProgram,
-    groups: BTreeMap<WinKey, Vec<FactRow<T::Node>>>,
-    input: DrainSource<'_>,
-    line_starts: &mut Vec<Count>,
-    on_row: &mut F,
-) -> Result<(), WalkError>
-where
-    T: SyntaxTreeServicePort,
-    F: FnMut(&CompiledClause, ClauseId, FactRow<T::Node>, &mut Vec<Count>) -> Result<(), WalkError>,
-{
-    for (group_key, group) in groups {
-        let clause = program
-            .body
-            .clauses
-            .get(group_key.clause.0)
-            .ok_or(WalkError::Library)?;
-        let wins = window_eval::compute_group_wins(
-            tree,
-            clause,
-            &group,
-            input.file,
-            input.source,
-            line_starts,
-        );
-        emit_window_group_rows(
-            tree,
-            WindowClauseTarget {
-                clause,
-                clause_id: group_key.clause,
-            },
-            group,
-            &wins,
-            input,
-            line_starts,
+            program,
+            group_entries: self.group_entries,
+            bufs,
             on_row,
-        )?;
+        };
+        drainer.drain_stream_clauses(self.stream_entries)?;
+        drainer.drain_window_groups()
     }
-    Ok(())
 }
 
-/// Drain deferred file-stream clauses and window groups through one shared emission callback.
-pub(super) fn drain_deferred_with<T, F>(
-    tree: &T,
-    program: &DirectProgram,
-    stream_clauses: BTreeMap<ClauseId, Vec<FactRow<T::Node>>>,
-    mut groups: BTreeMap<WinKey, Vec<FactRow<T::Node>>>,
-    input: DrainSource<'_>,
-    line_starts: &mut Vec<Count>,
-    mut emit: F,
-) -> Result<(), WalkError>
+/// Stateful drainer executing buffered stream clauses followed by buffered window groups.
+struct DeferredDrainer<'a, 'b, 't, T: SyntaxTreeServicePort, F> {
+    /// Live syntax tree.
+    tree: &'t T,
+    /// Compiled direct-match program.
+    program: &'a DirectProgram,
+    /// Flat buffer of group-windowed rows awaiting evaluation.
+    group_entries: Vec<GroupEntry<T::Node>>,
+    /// Shared per-file row evaluation buffers and lazy line index.
+    bufs: &'b mut RowWorkBufs<'a, T::Node>,
+    /// Emission callback invoked for each surviving deferred row.
+    on_row: F,
+}
+
+impl<'a, T, F> DeferredDrainer<'a, '_, '_, T, F>
 where
     T: SyntaxTreeServicePort,
-    F: FnMut(&CompiledClause, ClauseId, FactRow<T::Node>, &mut Vec<Count>) -> Result<(), WalkError>,
+    F: FnMut(&CompiledClause, ClauseId, FactRow<T::Node>, &[Count]) -> Result<(), WalkError>,
 {
-    drain_stream_clauses_with(
-        tree,
-        program,
-        stream_clauses,
-        &mut groups,
-        input,
-        line_starts,
-        &mut emit,
-    )?;
-    drain_window_groups_with(tree, program, groups, input, line_starts, &mut emit)
+    /// Route surviving stream rows into `self.group_entries` (if windowed) or directly to `self.on_row`.
+    fn dispatch_stream_kept(
+        &mut self,
+        clause: &CompiledClause,
+        cid: ClauseId,
+        kept: Vec<FactRow<T::Node>>,
+    ) -> Result<(), WalkError> {
+        let has_group = window::clause_has_group_win(clause) == Flag::Raised;
+        if !has_group {
+            self.bufs.populate_lines_for_extent(clause.extent);
+        }
+        let key_slot = extent_group_slot(clause.extent);
+        for row in kept {
+            if has_group {
+                if let BoundLookup::Found(bound) = row_eval::find_bound(&row.bindings, key_slot) {
+                    let seq = self.group_entries.len();
+                    self.group_entries.push(GroupEntry {
+                        key: WinKey {
+                            clause: cid,
+                            id: bound.id,
+                            span: EvalSpanKey {
+                                start: bound.start,
+                                end: bound.end,
+                            },
+                        },
+                        seq,
+                        row,
+                    });
+                }
+            } else {
+                (self.on_row)(clause, cid, row, &self.bufs.line_starts)?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Evaluate all buffered file-stream clauses in ascending `ClauseId` order using O(1) tail drains.
+    fn drain_stream_clauses(
+        &mut self,
+        mut stream_entries: Vec<StreamEntry<T::Node>>,
+    ) -> Result<(), WalkError> {
+        if stream_entries.is_empty() {
+            return Ok(());
+        }
+        stream_entries.sort_unstable_by_key(|entry| (Reverse(entry.clause), entry.seq));
+        while let Some(last) = stream_entries.last() {
+            let cid = last.clause;
+            let run_start = stream_entries.partition_point(|entry| entry.clause > cid);
+            let stream_rows: Vec<FactRow<T::Node>> = stream_entries
+                .drain(run_start..)
+                .map(|entry| entry.row)
+                .collect();
+            let clause = self
+                .program
+                .body
+                .clauses
+                .get(cid.0)
+                .ok_or(WalkError::Library)?;
+            let kept = window_stream::filter_file_stream_rows(
+                self.tree,
+                clause,
+                stream_rows,
+                self.bufs.file,
+                self.bufs.source,
+                &mut self.bufs.line_starts,
+            )?;
+            self.dispatch_stream_kept(clause, cid, kept)?;
+        }
+        Ok(())
+    }
+
+    /// Filter one window group's rows against `wins` and deliver survivors to `self.on_row`.
+    fn emit_window_group_rows(
+        &mut self,
+        clause: &'a CompiledClause,
+        clause_id: ClauseId,
+        group: Vec<FactRow<T::Node>>,
+        wins: &[GroupWinResult<'a>],
+    ) -> Result<(), WalkError> {
+        self.bufs.ensure_lines_for_wins(wins);
+        self.bufs.populate_lines_for_extent(clause.extent);
+        for row in group {
+            if self
+                .bufs
+                .eval_window_row(self.tree, wins, &clause.anc_count_queries, &row)?
+                == Flag::Raised
+            {
+                (self.on_row)(clause, clause_id, row, &self.bufs.line_starts)?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Evaluate all buffered group-windowed rows in ascending `WinKey` order using O(1) tail drains.
+    fn drain_window_groups(mut self) -> Result<(), WalkError> {
+        if self.group_entries.is_empty() {
+            return Ok(());
+        }
+        let mut group_entries = std::mem::take(&mut self.group_entries);
+        group_entries.sort_unstable_by_key(|entry| (Reverse(entry.key), entry.seq));
+        while let Some(last) = group_entries.last() {
+            let group_key = last.key;
+            let run_start = group_entries.partition_point(|entry| entry.key > group_key);
+            let group: Vec<FactRow<T::Node>> = group_entries
+                .drain(run_start..)
+                .map(|entry| entry.row)
+                .collect();
+            let clause = self
+                .program
+                .body
+                .clauses
+                .get(group_key.clause.0)
+                .ok_or(WalkError::Library)?;
+            let wins = window_eval::compute_group_wins(
+                self.tree,
+                clause,
+                &group,
+                self.bufs.file,
+                self.bufs.source,
+                &mut self.bufs.line_starts,
+            );
+            self.emit_window_group_rows(clause, group_key.clause, group, &wins)?;
+        }
+        Ok(())
+    }
 }

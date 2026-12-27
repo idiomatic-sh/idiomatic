@@ -11,6 +11,15 @@ use ryo_symbols::intern::types::Dictionary;
 use ryo_table::table::types::CellKind;
 use std::sync::Arc;
 
+/// Co-mutated provider file model and per-file dictionary passed to catalog relation fillers.
+#[derive(Debug)]
+pub struct FillContext<'a, File: ?Sized> {
+    /// Open provider file model borrowed for the visit.
+    pub file: &'a mut File,
+    /// Per-file dictionary layer for interning relation spellings.
+    pub words: &'a mut Dictionary,
+}
+
 /// Explanatory sentence attached to a partial fill report.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct FillerSentence(String);

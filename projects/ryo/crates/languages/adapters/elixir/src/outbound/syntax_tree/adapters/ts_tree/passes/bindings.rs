@@ -170,31 +170,58 @@ enum DescendStep {
     Done,
 }
 
-/// Descend `cursor` one level toward `target` using byte-indexed child lookup.
-fn descend_to_target(cursor: &mut TreeCursor<'_>, target: TsNode<'_>) -> DescendStep {
-    let target_start = target.start_byte();
-    let target_end = target.end_byte();
-    let target_id = target.id();
-    if cursor.goto_first_child_for_byte(target_start).is_none() {
-        return DescendStep::Done;
+/// Cursor-backed top-down descent from a tree root to a target node.
+struct TargetDescent<'ast> {
+    /// Active tree-sitter cursor positioned on the current ancestor.
+    cursor: TreeCursor<'ast>,
+    /// Target node identity.
+    target_id: usize,
+    /// Target node inclusive start byte offset.
+    target_start: usize,
+    /// Target node exclusive end byte offset.
+    target_end: usize,
+}
+
+impl<'ast> TargetDescent<'ast> {
+    /// Start a top-down descent from `root` toward `target`.
+    fn new(root: TsNode<'ast>, target: TsNode<'_>) -> Self {
+        Self {
+            cursor: root.walk(),
+            target_id: target.id(),
+            target_start: target.start_byte(),
+            target_end: target.end_byte(),
+        }
     }
-    loop {
-        let child = cursor.node();
-        if child.id() == target_id {
-            return DescendStep::ReachedTarget;
-        }
-        let contains = if target_start < target_end {
-            child.start_byte() <= target_start && child.end_byte() >= target_end
-        } else {
-            (child.start_byte() < target_start && child.end_byte() > target_start)
-                || (child.start_byte() == target_start && child.end_byte() >= target_start)
-        };
-        if contains {
-            return DescendStep::Descended;
-        }
-        if child.start_byte() > target_start || !cursor.goto_next_sibling() {
+
+    /// Descend one level toward `target` using byte-indexed child lookup.
+    fn step(&mut self) -> DescendStep {
+        let child_count = self.cursor.node().child_count();
+        let Some(start_idx) = self.cursor.goto_first_child_for_byte(self.target_start) else {
             return DescendStep::Done;
+        };
+        for idx in start_idx..child_count {
+            if idx > start_idx && !self.cursor.goto_next_sibling() {
+                break;
+            }
+            let child = self.cursor.node();
+            if child.id() == self.target_id {
+                return DescendStep::ReachedTarget;
+            }
+            let contains = if self.target_start < self.target_end {
+                child.start_byte() <= self.target_start && child.end_byte() >= self.target_end
+            } else {
+                (child.start_byte() < self.target_start && child.end_byte() > self.target_start)
+                    || (child.start_byte() == self.target_start
+                        && child.end_byte() >= self.target_start)
+            };
+            if contains {
+                return DescendStep::Descended;
+            }
+            if child.start_byte() > self.target_start {
+                return DescendStep::Done;
+            }
         }
+        DescendStep::Done
     }
 }
 
@@ -209,13 +236,16 @@ pub(in super::super) fn push_ancestors<'ast>(
         return;
     }
     let root_id = root.id();
-    let mut cursor = root.walk();
+    let mut descent = TargetDescent::new(root, target);
     loop {
-        let current = cursor.node();
+        let current = descent.cursor.node();
         if tables.is_ast(current.kind_id()) == Flag::Raised {
-            let field_code = cursor.field_id().map_or(FieldCode::NO_FIELD, |raw_id| {
-                tables.field_code(raw_id.get())
-            });
+            let field_code = descent
+                .cursor
+                .field_id()
+                .map_or(FieldCode::NO_FIELD, |raw_id| {
+                    tables.field_code(raw_id.get())
+                });
             let edges = if current.id() == root_id {
                 SiblingEdges::Neither
             } else {
@@ -227,7 +257,7 @@ pub(in super::super) fn push_ancestors<'ast>(
                 edges,
             });
         }
-        match descend_to_target(&mut cursor, target) {
+        match descent.step() {
             DescendStep::Descended => {}
             DescendStep::ReachedTarget | DescendStep::Done => break,
         }
@@ -243,14 +273,17 @@ pub(in super::super) fn resolve_field_code(
     if root.id() == target.id() {
         return FieldCode::NO_FIELD;
     }
-    let mut cursor = root.walk();
+    let mut descent = TargetDescent::new(root, target);
     loop {
-        match descend_to_target(&mut cursor, target) {
+        match descent.step() {
             DescendStep::Descended => {}
             DescendStep::ReachedTarget => {
-                return cursor.field_id().map_or(FieldCode::NO_FIELD, |raw_id| {
-                    tables.field_code(raw_id.get())
-                });
+                return descent
+                    .cursor
+                    .field_id()
+                    .map_or(FieldCode::NO_FIELD, |raw_id| {
+                        tables.field_code(raw_id.get())
+                    });
             }
             DescendStep::Done => return FieldCode::NO_FIELD,
         }

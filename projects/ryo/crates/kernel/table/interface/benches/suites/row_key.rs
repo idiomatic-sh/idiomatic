@@ -9,10 +9,9 @@ use ryo_replay::{
     ReplayCase, ReplayError,
 };
 use ryo_table::row_key::interface::RowKeyServicePort as _;
-use ryo_table::row_key::types::InlineKey;
+use ryo_table::row_key::types::{GroupingBuffers, InlineKey};
 use ryo_table::row_lookup::types::IndexSpare;
 use ryo_table::table::interface::TableServicePort as _;
-use ryo_table::table::types::RowBuffer;
 use ryo_table::table::types::{CellWord, RowNumber};
 use std::borrow::Borrow;
 use std::cell::Cell;
@@ -107,13 +106,7 @@ impl<I: Instruments> ReplayCase<I> for FromCellsReplay {
 pub(crate) struct FirstRowsReplay;
 impl ReplayCase<RecordingKit> for FirstRowsReplay {
     const OPERATION: OperationId = OperationId::new("table.row_key.first_rows");
-    type Prepared = (
-        ComponentKit,
-        usize,
-        Vec<Vec<CellWord>>,
-        RowBuffer,
-        RowBuffer,
-    );
+    type Prepared = (ComponentKit, usize, Vec<Vec<CellWord>>, GroupingBuffers);
     type Expected = Vec<u32>;
     type Output<'a> = (&'a [RowNumber], bool);
     fn prepare(
@@ -146,14 +139,13 @@ impl ReplayCase<RecordingKit> for FirstRowsReplay {
                 kit.at_point("table.row_key.first_rows"),
                 width,
                 data,
-                RowBuffer::empty(),
-                RowBuffer::empty(),
+                GroupingBuffers::empty(),
             ),
             expected,
         })
     }
     fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
-        let (grouping, width, keys, order, kept) = state;
+        let (grouping, width, keys, buffers) = state;
         let keys = keys.as_slice();
         let grouping = ryo_table::factory::new(
             Off,
@@ -171,8 +163,11 @@ impl ReplayCase<RecordingKit> for FirstRowsReplay {
                 })
             })
         });
-        let count = grouping.first_rows(columns, keys.len().into(), order, kept);
-        (&kept.0, valid.get() && usize::from(count) == kept.0.len())
+        let count = grouping.first_rows(columns, keys.len().into(), buffers);
+        (
+            &buffers.kept.0,
+            valid.get() && usize::from(count) == buffers.kept.0.len(),
+        )
     }
     fn verify<'a>(expected: &Self::Expected, actual: Self::Output<'a>, checks: &mut OracleChecks)
     where

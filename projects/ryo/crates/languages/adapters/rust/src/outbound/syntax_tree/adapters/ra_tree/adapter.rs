@@ -388,28 +388,6 @@ where
         })
     }
 
-    /// Locate the first direct child of `parent` whose byte span encloses `target_span`.
-    fn child_containing(
-        &self,
-        parent: RaNode<'ast>,
-        target_span: ByteSpan,
-        kids: &mut Vec<RaNode<'ast>>,
-    ) -> NodeLookup<RaNode<'ast>> {
-        kids.clear();
-        self.push_children_filtered(parent, RaFieldFilter::All, kids);
-        let idx =
-            kids.partition_point(|cand| traversal::node_end(*cand, self.bom) < target_span.end);
-        let Some(&child) = kids.get(idx) else {
-            return NodeLookup::Absent;
-        };
-        let span = traversal::node_span(child, self.bom);
-        if span.start <= target_span.start && target_span.end <= span.end {
-            NodeLookup::Found(child)
-        } else {
-            NodeLookup::Absent
-        }
-    }
-
     /// Locate a declaration anchor `RaNode` by `(target_span, target_kind)` in O(depth).
     fn locate_anchor(
         &self,
@@ -424,11 +402,19 @@ where
             {
                 return NodeLookup::Found(cur);
             }
-            let NodeLookup::Found(child) = self.child_containing(cur, target_span, &mut kids)
-            else {
+            kids.clear();
+            self.push_children_filtered(cur, RaFieldFilter::All, &mut kids);
+            let idx =
+                kids.partition_point(|cand| traversal::node_end(*cand, self.bom) < target_span.end);
+            let Some(&child) = kids.get(idx) else {
                 return NodeLookup::Absent;
             };
-            cur = child;
+            let span = traversal::node_span(child, self.bom);
+            if span.start <= target_span.start && target_span.end <= span.end {
+                cur = child;
+            } else {
+                return NodeLookup::Absent;
+            }
         }
     }
 
@@ -449,13 +435,22 @@ where
             {
                 return NodeLookup::Found(cur);
             }
-            let NodeLookup::Found(child) = self.child_containing(cur, target_span, &mut kids)
-            else {
+            kids.clear();
+            self.push_children_filtered(cur, RaFieldFilter::All, &mut kids);
+            let idx =
+                kids.partition_point(|cand| traversal::node_end(*cand, self.bom) < target_span.end);
+            let Some(&child) = kids.get(idx) else {
                 ancestors.truncate(base);
                 return NodeLookup::Absent;
             };
-            ancestors.push(cur);
-            cur = child;
+            let span = traversal::node_span(child, self.bom);
+            if span.start <= target_span.start && target_span.end <= span.end {
+                ancestors.push(cur);
+                cur = child;
+            } else {
+                ancestors.truncate(base);
+                return NodeLookup::Absent;
+            }
         }
     }
 }

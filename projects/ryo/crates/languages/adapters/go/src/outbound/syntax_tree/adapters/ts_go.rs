@@ -1,4 +1,4 @@
-//! Zero-copy Go `SyntaxTreeOutboundPort` adapter backed by `tree-sitter-go`.
+//! Zero-copy Go `SyntaxTreeOutboundPort` adapter backed by a pure-Rust flat preorder Go 1.24 parser.
 
 mod adapter;
 #[cfg(test)]

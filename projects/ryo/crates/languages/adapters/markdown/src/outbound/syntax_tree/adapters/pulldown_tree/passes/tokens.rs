@@ -192,7 +192,10 @@ impl TokenCollector<'_> {
 
     /// Emit delimiter and trivia tokens for one ATX or Setext heading.
     fn emit_heading_tokens(&mut self, node: MdNode, start: SourcePos, trim_end: SourcePos) {
-        let raw = self.source.0.get(start.0..trim_end.0).unwrap_or_default();
+        let mut raw = "";
+        if let Some(slice) = self.source.0.get(start.0..trim_end.0) {
+            raw = slice;
+        }
         if raw.trim_start_matches(' ').starts_with('#') {
             let parts = schemas::split_atx_heading(self.source, start.0, trim_end.0);
             let closing = if parts.close_end.0 > parts.close_start.0 {
@@ -299,7 +302,9 @@ impl TokenCollector<'_> {
         {
             line_start -= 1_usize;
         }
-        let line = self.source.0.get(line_start..trim_end).unwrap_or_default();
+        let Some(line) = self.source.0.get(line_start..trim_end) else {
+            return trim_end;
+        };
         let trimmed = line.trim();
         let is_close = trimmed.len() >= 3_usize
             && (trimmed.bytes().all(|byte| byte == b'`')
@@ -431,7 +436,9 @@ impl TokenCollector<'_> {
             );
             return;
         }
-        let raw = self.source.0.get(start.0..end.0).unwrap_or_default();
+        let Some(raw) = self.source.0.get(start.0..end.0) else {
+            return;
+        };
         if let Some(rel_open) = raw.find('[') {
             let bytes = raw.as_bytes();
             let mut depth = 0_usize;
@@ -504,7 +511,9 @@ impl TokenCollector<'_> {
         let bytes = spec.source.0.as_bytes();
         let end = spec.end.0.min(bytes.len());
         let start = spec.start.0.min(end);
-        let slice = bytes.get(start..end).unwrap_or_default();
+        let Some(slice) = bytes.get(start..end) else {
+            return;
+        };
         let mut line_start = start;
         for (offset, &byte) in slice.iter().enumerate() {
             if byte != b'\n' {
@@ -548,7 +557,9 @@ impl TokenCollector<'_> {
         let bytes = spec.source.0.as_bytes();
         let end = spec.end.0.min(bytes.len());
         let start = spec.start.0.min(end);
-        let slice = bytes.get(start..end).unwrap_or_default();
+        let Some(slice) = bytes.get(start..end) else {
+            return;
+        };
         let mut line_start = start;
         for (offset, &byte) in slice.iter().enumerate() {
             if byte != b'\n' {

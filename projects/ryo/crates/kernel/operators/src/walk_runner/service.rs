@@ -4,7 +4,6 @@ use super::concepts::walk_pass::interface::{WalkPassServicePort, WalkPassSession
 use super::concepts::walk_pass::types::WalkPassInput;
 use super::interface::WalkRunnerServicePort;
 use super::types::{ExtractTarget, MatchTarget, WalkPhase, WalkProfile, WalkRunInput};
-use crate::compare::schema::{ExtractProgram, ExtractedRow};
 use crate::direct_match::concepts::evaluator::interface::{
     EvaluatorServicePort, EvaluatorSessionServicePort as _,
 };
@@ -331,95 +330,30 @@ impl<
         pass.execute_pass(phase, token_plan)
     }
 
-    /// Evaluates emit hits with optional pre-/post-evaluation exclude passes and writes into `results`.
-    fn evaluate_and_publish(
-        &mut self,
-        program: &'a DirectProgram,
-        mut emit_hits: Vec<StructuralHit<T::Node>>,
-    ) -> Result<Vec<DirectHit>, WalkError> {
-        let source = self.input.source;
-        let has_audit_comments = !program.body.base_admit.exclude_deltas.is_empty()
-            && emit_hits.iter().any(|hit| {
+    /// Build synthetic probe hits for audit-comment pre-exclusion screening.
+    fn build_audit_probe(
+        program: &DirectProgram,
+        emit_hits: &[StructuralHit<T::Node>],
+    ) -> Vec<DirectHit> {
+        emit_hits
+            .iter()
+            .filter_map(|hit| {
                 program
                     .body
                     .clauses
                     .get(hit.clause.0)
-                    .is_some_and(|clause| matches!(clause.policy, CompiledPolicy::AuditComments(_)))
-            });
-        let audit_pre_exclude = if has_audit_comments {
-            let probe: Vec<DirectHit> = emit_hits
-                .iter()
-                .filter_map(|hit| {
-                    program
-                        .body
-                        .clauses
-                        .get(hit.clause.0)
-                        .map(|clause| DirectHit {
-                            rule: clause.rule,
-                            id: NodeIdentity {
-                                start: Offset(0),
-                                end: Offset(0),
-                                kind: KindBits(0),
-                            },
+                    .map(|clause| DirectHit {
+                        rule: clause.rule,
+                        id: NodeIdentity {
                             start: Offset(0),
                             end: Offset(0),
-                        })
-                })
-                .collect();
-            if self.owner.pass.mark_hit_rules(program, &probe) == Flag::Raised {
-                emit_hits.extend(self.run_exclude_pass(program)?);
-            }
-            Flag::Raised
-        } else {
-            Flag::Lowered
-        };
-        let mut published = {
-            let eval_session = E::Session::from((&self.owner.evaluator, self.tree));
-            eval_session.evaluate(program, self.input.file, source, emit_hits)?
-        };
-        if audit_pre_exclude == Flag::Lowered
-            && !published.is_empty()
-            && !program.body.base_admit.exclude_deltas.is_empty()
-            && self
-                .owner
-                .pass
-                .mark_hit_rules_with_spans(program, &published)
-                == Flag::Raised
-        {
-            let ex_hits = self.run_exclude_pass(program)?;
-            if !ex_hits.is_empty() {
-                let ex_eval = E::Session::from((&self.owner.evaluator, self.tree));
-                ex_eval.apply_exclusions(
-                    program,
-                    self.input.file,
-                    source,
-                    ex_hits,
-                    &mut published,
-                )?;
-            }
-        }
-        Ok(published)
-    }
-
-    /// Execute Stage-1 extraction over `self.tree` using the shared profile.
-    fn run_extract_on_tree(
-        &mut self,
-        extract_program: &'a ExtractProgram,
-        rows: &mut Vec<ExtractedRow>,
-    ) -> Result<(), WalkError> {
-        let emit_hits = self.run_emit_pass(&extract_program.direct, WalkPhase::Emit)?;
-        if emit_hits.is_empty() {
-            return Ok(());
-        }
-        let eval_session = E::Session::from((&self.owner.evaluator, self.tree));
-        eval_session.extract(
-            &extract_program.direct,
-            &extract_program.specs,
-            self.input.file,
-            self.input.source,
-            emit_hits,
-            rows,
-        )
+                            kind: KindBits(0),
+                        },
+                        start: Offset(0),
+                        end: Offset(0),
+                    })
+            })
+            .collect()
     }
 }
 
@@ -466,9 +400,46 @@ impl<
                 Flag::Raised
             };
             if should_run == Flag::Raised {
-                let emit_hits = self.run_emit_pass(prog, WalkPhase::Emit)?;
+                let mut emit_hits = self.run_emit_pass(prog, WalkPhase::Emit)?;
                 if !emit_hits.is_empty() {
-                    let published = self.evaluate_and_publish(prog, emit_hits)?;
+                    let source = self.input.source;
+                    let has_audit_comments = !prog.body.base_admit.exclude_deltas.is_empty()
+                        && emit_hits.iter().any(|hit| {
+                            prog.body.clauses.get(hit.clause.0).is_some_and(|clause| {
+                                matches!(clause.policy, CompiledPolicy::AuditComments(_))
+                            })
+                        });
+                    let audit_pre_exclude = if has_audit_comments {
+                        let probe = Self::build_audit_probe(prog, &emit_hits);
+                        if self.owner.pass.mark_hit_rules(prog, &probe) == Flag::Raised {
+                            emit_hits.extend(self.run_exclude_pass(prog)?);
+                        }
+                        Flag::Raised
+                    } else {
+                        Flag::Lowered
+                    };
+                    let mut published = {
+                        let eval_session = E::Session::from((&self.owner.evaluator, self.tree));
+                        eval_session.evaluate(prog, self.input.file, source, emit_hits)?
+                    };
+                    if audit_pre_exclude == Flag::Lowered
+                        && !published.is_empty()
+                        && !prog.body.base_admit.exclude_deltas.is_empty()
+                        && self.owner.pass.mark_hit_rules_with_spans(prog, &published)
+                            == Flag::Raised
+                    {
+                        let ex_hits = self.run_exclude_pass(prog)?;
+                        if !ex_hits.is_empty() {
+                            let ex_eval = E::Session::from((&self.owner.evaluator, self.tree));
+                            ex_eval.apply_exclusions(
+                                prog,
+                                self.input.file,
+                                source,
+                                ex_hits,
+                                &mut published,
+                            )?;
+                        }
+                    }
                     if let MatchTarget::Collect { results, .. } = &mut self.input.match_target {
                         **results = published;
                     }
@@ -486,10 +457,21 @@ impl<
                 Flag::Raised
             };
             if should_run == Flag::Raised {
-                let mut rows_tmp = Vec::new();
-                self.run_extract_on_tree(ext, &mut rows_tmp)?;
-                if let ExtractTarget::Collect { rows, .. } = &mut self.input.extract {
-                    rows.extend(rows_tmp);
+                let emit_hits = self.run_emit_pass(&ext.direct, WalkPhase::Emit)?;
+                if !emit_hits.is_empty() {
+                    let mut rows_tmp = Vec::new();
+                    let eval_session = E::Session::from((&self.owner.evaluator, self.tree));
+                    eval_session.extract(
+                        &ext.direct,
+                        &ext.specs,
+                        self.input.file,
+                        self.input.source,
+                        emit_hits,
+                        &mut rows_tmp,
+                    )?;
+                    if let ExtractTarget::Collect { rows, .. } = &mut self.input.extract {
+                        rows.extend(rows_tmp);
+                    }
                 }
             }
         }

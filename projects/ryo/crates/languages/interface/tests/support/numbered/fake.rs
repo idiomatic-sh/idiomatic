@@ -174,8 +174,14 @@ impl<I: Instruments, C: CellsServicePort + Send + Sync + 'static> Fillers for Ba
     ) -> Fill {
         let mut bound = ryo_language::fills!(@bind &self.links,rows);
         match demand {
-            Demand::Columns(_) | Demand::Exists => FillDispatch::fill_all(&mut bound, file, words),
-            Demand::Key { .. } => FillDispatch::fill_for_key(&mut bound, file, words),
+            Demand::Columns(_) | Demand::Exists => FillDispatch::fill_all(
+                &mut bound,
+                ryo_language::connection::types::FillContext { file, words },
+            ),
+            Demand::Key { .. } => FillDispatch::fill_for_key(
+                &mut bound,
+                ryo_language::connection::types::FillContext { file, words },
+            ),
         }
     }
 

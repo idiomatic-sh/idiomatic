@@ -115,70 +115,12 @@ enum EffectTask<'ast> {
     FinishComposite(Address),
 }
 
-/// Push a computed `PropertyKey` expression onto the iterative effect evaluation stack.
-fn push_property_key_effect<'ast>(key: &'ast PropertyKey<'ast>, stack: &mut Vec<EffectTask<'ast>>) {
-    if matches!(
-        key,
-        PropertyKey::StaticIdentifier(_) | PropertyKey::PrivateIdentifier(_)
-    ) {
-        return;
-    }
-    if let Some(expr) = key.as_expression() {
-        stack.push(EffectTask::Kind(AstKind::from_expression(
-            expr.without_parentheses(),
-        )));
-    }
-}
-
-/// Push one `ClassElement`'s effectful subexpressions onto the iterative stack in evaluation order.
-fn push_class_element_effect<'ast>(
-    elem: &'ast ClassElement<'ast>,
-    stack: &mut Vec<EffectTask<'ast>>,
-) {
-    match elem {
-        ClassElement::StaticBlock(block) => {
-            stack.push(EffectTask::Kind(AstKind::StaticBlock(block)));
-        }
-        ClassElement::MethodDefinition(method) => {
-            if method.computed {
-                push_property_key_effect(&method.key, stack);
-            }
-            if !method.decorators.is_empty() {
-                stack.push(EffectTask::Decorators(&method.decorators));
-            }
-        }
-        ClassElement::PropertyDefinition(prop) => {
-            if prop.r#static
-                && let Some(val) = &prop.value
-            {
-                stack.push(EffectTask::Kind(AstKind::from_expression(
-                    val.without_parentheses(),
-                )));
-            }
-            if prop.computed {
-                push_property_key_effect(&prop.key, stack);
-            }
-            if !prop.decorators.is_empty() {
-                stack.push(EffectTask::Decorators(&prop.decorators));
-            }
-        }
-        ClassElement::AccessorProperty(prop) => {
-            if prop.r#static
-                && let Some(val) = &prop.value
-            {
-                stack.push(EffectTask::Kind(AstKind::from_expression(
-                    val.without_parentheses(),
-                )));
-            }
-            if prop.computed {
-                push_property_key_effect(&prop.key, stack);
-            }
-            if !prop.decorators.is_empty() {
-                stack.push(EffectTask::Decorators(&prop.decorators));
-            }
-        }
-        ClassElement::TSIndexSignature(_) => {}
-    }
+/// Bundled mutable memoization cache and child scratch buffer for expression fact evaluation.
+pub(in super::super) struct ExprEvalBuffers<'a, 'ast> {
+    /// Memoized per-node expression effect verdicts.
+    pub(in super::super) pure_cache: &'a mut FxHashMap<Address, OxcExpressionEffect>,
+    /// Reusable child-enumeration scratch buffer.
+    pub(in super::super) scratch: &'a mut Vec<OxcNode<'ast>>,
 }
 
 /// Outcome of stepping one native `AstKind` inside `expression_effect`.
@@ -190,123 +132,200 @@ enum EffectStep {
     Observable,
 }
 
-/// Evaluate one native `AstKind` step, pushing composite children onto `stack`.
-fn step_effect_kind<'ast>(
-    kind: AstKind<'ast>,
+/// Cohesive iterative evaluator for `OxcExpressionEffect` over a live Oxc AST node.
+struct EffectEvaluator<'a, 'ast> {
+    /// Source byte length for child-enumeration span checks.
     len: Offset,
-    pure_cache: &FxHashMap<Address, OxcExpressionEffect>,
-    scratch: &mut Vec<OxcNode<'ast>>,
-    stack: &mut Vec<EffectTask<'ast>>,
-) -> EffectStep {
-    match classify_effect(kind) {
-        EffectClass::TerminalPure => return EffectStep::Continue,
-        EffectClass::TerminalObservable => return EffectStep::Observable,
-        EffectClass::Composite => {}
-    }
-    let addr = kind.address();
-    if let Some(&cached) = pure_cache.get(&addr) {
-        return if cached == OxcExpressionEffect::Observable {
-            EffectStep::Observable
-        } else {
-            EffectStep::Continue
-        };
-    }
-    stack.push(EffectTask::FinishComposite(addr));
-    if let AstKind::Class(class) = kind {
-        if !class.body.body.is_empty() {
-            stack.push(EffectTask::ClassElements(&class.body.body));
+    /// Memoized per-node expression effect verdicts.
+    pure_cache: &'a mut FxHashMap<Address, OxcExpressionEffect>,
+    /// Reusable child-enumeration scratch buffer.
+    scratch: &'a mut Vec<OxcNode<'ast>>,
+    /// Explicit iterative worklist stack.
+    stack: Vec<EffectTask<'ast>>,
+}
+
+impl<'ast> EffectEvaluator<'_, 'ast> {
+    /// Push a computed `PropertyKey` expression onto `self.stack`.
+    fn push_property_key_effect(&mut self, key: &'ast PropertyKey<'ast>) {
+        if matches!(
+            key,
+            PropertyKey::StaticIdentifier(_) | PropertyKey::PrivateIdentifier(_)
+        ) {
+            return;
         }
-        if let Some(super_class) = &class.super_class {
-            stack.push(EffectTask::Kind(AstKind::from_expression(
-                super_class.without_parentheses(),
+        if let Some(expr) = key.as_expression() {
+            self.stack.push(EffectTask::Kind(AstKind::from_expression(
+                expr.without_parentheses(),
             )));
         }
-        if !class.decorators.is_empty() {
-            stack.push(EffectTask::Decorators(&class.decorators));
-        }
-    } else if let AstKind::ParenthesizedExpression(paren) = kind {
-        let expr = paren.expression.without_parentheses();
-        stack.push(EffectTask::Kind(AstKind::from_expression(expr)));
-    } else {
-        let start = scratch.len();
-        children::push_children(wrap_ast_node(kind), len, scratch);
-        let end = scratch.len();
-        if start < end {
-            stack.push(EffectTask::ScratchRange {
-                start,
-                cursor: start,
-                end,
-            });
+    }
+
+    /// Push one `ClassElement`'s effectful subexpressions onto `self.stack` in evaluation order.
+    fn push_class_element_effect(&mut self, elem: &'ast ClassElement<'ast>) {
+        match elem {
+            ClassElement::StaticBlock(block) => {
+                self.stack
+                    .push(EffectTask::Kind(AstKind::StaticBlock(block)));
+            }
+            ClassElement::MethodDefinition(method) => {
+                if method.computed {
+                    self.push_property_key_effect(&method.key);
+                }
+                if !method.decorators.is_empty() {
+                    self.stack.push(EffectTask::Decorators(&method.decorators));
+                }
+            }
+            ClassElement::PropertyDefinition(prop) => {
+                if prop.r#static
+                    && let Some(val) = &prop.value
+                {
+                    self.stack.push(EffectTask::Kind(AstKind::from_expression(
+                        val.without_parentheses(),
+                    )));
+                }
+                if prop.computed {
+                    self.push_property_key_effect(&prop.key);
+                }
+                if !prop.decorators.is_empty() {
+                    self.stack.push(EffectTask::Decorators(&prop.decorators));
+                }
+            }
+            ClassElement::AccessorProperty(prop) => {
+                if prop.r#static
+                    && let Some(val) = &prop.value
+                {
+                    self.stack.push(EffectTask::Kind(AstKind::from_expression(
+                        val.without_parentheses(),
+                    )));
+                }
+                if prop.computed {
+                    self.push_property_key_effect(&prop.key);
+                }
+                if !prop.decorators.is_empty() {
+                    self.stack.push(EffectTask::Decorators(&prop.decorators));
+                }
+            }
+            ClassElement::TSIndexSignature(_) => {}
         }
     }
-    EffectStep::Continue
+
+    /// Evaluate one native `AstKind` step, pushing composite children onto `self.stack`.
+    fn step_effect_kind(&mut self, kind: AstKind<'ast>) -> EffectStep {
+        match classify_effect(kind) {
+            EffectClass::TerminalPure => return EffectStep::Continue,
+            EffectClass::TerminalObservable => return EffectStep::Observable,
+            EffectClass::Composite => {}
+        }
+        let addr = kind.address();
+        if let Some(&cached) = self.pure_cache.get(&addr) {
+            return if cached == OxcExpressionEffect::Observable {
+                EffectStep::Observable
+            } else {
+                EffectStep::Continue
+            };
+        }
+        self.stack.push(EffectTask::FinishComposite(addr));
+        if let AstKind::Class(class) = kind {
+            if !class.body.body.is_empty() {
+                self.stack.push(EffectTask::ClassElements(&class.body.body));
+            }
+            if let Some(super_class) = &class.super_class {
+                self.stack.push(EffectTask::Kind(AstKind::from_expression(
+                    super_class.without_parentheses(),
+                )));
+            }
+            if !class.decorators.is_empty() {
+                self.stack.push(EffectTask::Decorators(&class.decorators));
+            }
+        } else if let AstKind::ParenthesizedExpression(paren) = kind {
+            let expr = paren.expression.without_parentheses();
+            self.stack
+                .push(EffectTask::Kind(AstKind::from_expression(expr)));
+        } else {
+            let start = self.scratch.len();
+            children::push_children(wrap_ast_node(kind), self.len, self.scratch);
+            let end = self.scratch.len();
+            if start < end {
+                self.stack.push(EffectTask::ScratchRange {
+                    start,
+                    cursor: start,
+                    end,
+                });
+            }
+        }
+        EffectStep::Continue
+    }
 }
 
 /// Single canonical iterative memoized `OxcExpressionEffect` evaluator over a live Oxc AST node.
 pub(in super::super) fn expression_effect<'ast>(
     root_kind: AstKind<'ast>,
     len: Offset,
-    pure_cache: &mut FxHashMap<Address, OxcExpressionEffect>,
-    scratch: &mut Vec<OxcNode<'ast>>,
+    buffers: &mut ExprEvalBuffers<'_, 'ast>,
 ) -> OxcExpressionEffect {
     match classify_effect(root_kind) {
         EffectClass::TerminalPure => return OxcExpressionEffect::Pure,
         EffectClass::TerminalObservable => return OxcExpressionEffect::Observable,
         EffectClass::Composite => {}
     }
-    if let Some(&cached) = pure_cache.get(&root_kind.address()) {
+    if let Some(&cached) = buffers.pure_cache.get(&root_kind.address()) {
         return cached;
     }
-    let initial_scratch = scratch.len();
-    let mut stack = Vec::with_capacity(16);
-    stack.push(EffectTask::Kind(root_kind));
+    let initial_scratch = buffers.scratch.len();
+    let mut eval = EffectEvaluator {
+        len,
+        pure_cache: buffers.pure_cache,
+        scratch: buffers.scratch,
+        stack: Vec::with_capacity(16),
+    };
+    eval.stack.push(EffectTask::Kind(root_kind));
     let mut outcome = EffectStep::Continue;
-    while let Some(task) = stack.pop() {
+    while let Some(task) = eval.stack.pop() {
         match task {
             EffectTask::FinishComposite(addr) => {
-                pure_cache.extend([(addr, OxcExpressionEffect::Pure)]);
+                eval.pure_cache.extend([(addr, OxcExpressionEffect::Pure)]);
             }
             EffectTask::Decorators(decs) => {
                 if let Some((first, rest)) = decs.split_first() {
                     if !rest.is_empty() {
-                        stack.push(EffectTask::Decorators(rest));
+                        eval.stack.push(EffectTask::Decorators(rest));
                     }
-                    stack.push(EffectTask::Kind(AstKind::Decorator(first)));
+                    eval.stack.push(EffectTask::Kind(AstKind::Decorator(first)));
                 }
             }
             EffectTask::ClassElements(elems) => {
                 if let Some((first, rest)) = elems.split_first() {
                     if !rest.is_empty() {
-                        stack.push(EffectTask::ClassElements(rest));
+                        eval.stack.push(EffectTask::ClassElements(rest));
                     }
-                    push_class_element_effect(first, &mut stack);
+                    eval.push_class_element_effect(first);
                 }
             }
             EffectTask::ScratchRange { start, cursor, end } => {
                 if cursor < end {
-                    if let Some(&child) = scratch.get(cursor) {
-                        stack.push(EffectTask::ScratchRange {
+                    if let Some(&child) = eval.scratch.get(cursor) {
+                        eval.stack.push(EffectTask::ScratchRange {
                             start,
                             cursor: cursor + 1,
                             end,
                         });
-                        stack.push(EffectTask::Node(child));
+                        eval.stack.push(EffectTask::Node(child));
                     } else {
-                        scratch.truncate(start);
+                        eval.scratch.truncate(start);
                     }
                 } else {
-                    scratch.truncate(start);
+                    eval.scratch.truncate(start);
                 }
             }
             EffectTask::Node(node) => {
                 if let OxcKind::Native(native) = node.kind {
-                    stack.push(EffectTask::Kind(native));
+                    eval.stack.push(EffectTask::Kind(native));
                 } else {
-                    let start = scratch.len();
-                    children::push_children(node, len, scratch);
-                    let end = scratch.len();
+                    let start = eval.scratch.len();
+                    children::push_children(node, eval.len, eval.scratch);
+                    let end = eval.scratch.len();
                     if start < end {
-                        stack.push(EffectTask::ScratchRange {
+                        eval.stack.push(EffectTask::ScratchRange {
                             start,
                             cursor: start,
                             end,
@@ -315,9 +334,7 @@ pub(in super::super) fn expression_effect<'ast>(
                 }
             }
             EffectTask::Kind(kind) => {
-                if step_effect_kind(kind, len, pure_cache, scratch, &mut stack)
-                    == EffectStep::Observable
-                {
+                if eval.step_effect_kind(kind) == EffectStep::Observable {
                     outcome = EffectStep::Observable;
                     break;
                 }
@@ -325,10 +342,11 @@ pub(in super::super) fn expression_effect<'ast>(
         }
     }
     if outcome == EffectStep::Observable {
-        scratch.truncate(initial_scratch);
-        for task in stack {
+        eval.scratch.truncate(initial_scratch);
+        for task in eval.stack {
             if let EffectTask::FinishComposite(addr) = task {
-                pure_cache.extend([(addr, OxcExpressionEffect::Observable)]);
+                eval.pure_cache
+                    .extend([(addr, OxcExpressionEffect::Observable)]);
             }
         }
         return OxcExpressionEffect::Observable;

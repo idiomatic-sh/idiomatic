@@ -4,8 +4,8 @@ use super::passes::bindings::ScopeBuilderServicePort;
 use super::passes::{bindings, facts, qualified, tokens};
 use super::schemas;
 use super::types::{
-    ExBindings, ExFactMiss, ExGrammarTables, ExNode, ExQualifiedText, ExRootNodeId, ExSourceText,
-    ExSpanKey, ExTreeInput, ExTreeStorage,
+    CommentScratch, ExBindings, ExFactMiss, ExGrammarTables, ExNode, ExQualifiedText, ExRootNodeId,
+    ExSourceText, ExSpanKey, ExTreeInput, ExTreeStorage,
 };
 use crate::domain::labels::types::Field;
 use crate::domain::node::interface::NodeServicePort;
@@ -133,9 +133,8 @@ where
         Self: 'a;
 
     fn storage(&self) -> Self::Storage {
-        self.instruments.measure(ExTreePoint::Storage.into(), || {
-            ExTreeStorage::with_language(&self.language)
-        })
+        self.instruments
+            .measure(ExTreePoint::Storage.into(), schemas::new_storage)
     }
 
     fn capabilities(&self) -> ProviderCapabilities {
@@ -204,8 +203,10 @@ where
     cursor: OnceCell<RefCell<TreeCursor<'ast>>>,
     /// Lazy exact bitset of lexical token kinds present in `tree`.
     token_kinds: OnceCell<KindMask>,
-    /// Lazily materialized `#` comments in byte order.
-    comments: OnceCell<Box<[RawComment]>>,
+    /// Borrowed worker-local mutable comments buffer consumed at most once on demand.
+    comments_scratch: RefCell<CommentScratch<'ast>>,
+    /// Lazily materialized `#` comments frozen from worker storage in byte order.
+    comments: OnceCell<&'ast [RawComment]>,
     /// Lazily resolved alias-aware qualified names keyed by `ExSpanKey`.
     qualified: OnceCell<FxHashMap<ExSpanKey, ExQualifiedText>>,
     /// Lazily built Elixir lexical scope and binding table with O(1) anchors.
@@ -228,6 +229,7 @@ where
             scope_factory: input.scope_factory,
             cursor: OnceCell::new(),
             token_kinds: OnceCell::new(),
+            comments_scratch: RefCell::new(CommentScratch::Available(input.comments)),
             comments: OnceCell::new(),
             qualified: OnceCell::new(),
             bindings: OnceCell::new(),
@@ -346,7 +348,8 @@ where
                     };
                     if descend == Flag::Raised {
                         kids.clear();
-                        schemas::push_ast_children(node, self.tree.tables, &mut cursor, &mut kids);
+                        schemas::ExChildCollector::new(self.tree.tables, &mut cursor)
+                            .push_ast_children(node, &mut kids);
                         stack.extend(kids.iter().rev().copied().map(ExWalkFrame::Enter));
                     }
                 }
@@ -401,7 +404,7 @@ where
 
     fn children(&self, node: Self::Node, out: &mut Vec<Self::Node>) {
         let mut cursor = self.borrow_cursor();
-        schemas::push_ast_children(node, self.tables, &mut cursor, out);
+        schemas::ExChildCollector::new(self.tables, &mut cursor).push_ast_children(node, out);
     }
 
     fn field_children(&self, node: Self::Node, field: FieldCode, out: &mut Vec<Self::Node>) {
@@ -630,9 +633,16 @@ where
 
     fn comments(&self) -> &[RawComment] {
         self.comments.get_or_init(|| {
-            self.instruments.measure(ExTreePoint::Comments.into(), || {
-                schemas::collect_comments(self.tree, self.source)
-            })
+            let mut slot = self.comments_scratch.borrow_mut();
+            match core::mem::replace(&mut *slot, CommentScratch::Taken) {
+                CommentScratch::Available(buf) => {
+                    self.instruments.measure(ExTreePoint::Comments.into(), || {
+                        schemas::collect_comments_into(self.tree, self.source, buf);
+                    });
+                    schemas::freeze_comments(buf)
+                }
+                CommentScratch::Taken => &[],
+            }
         })
     }
 
@@ -710,20 +720,14 @@ where
         file: NameText<'_>,
         source: ByteSlice<'_>,
     ) -> Result<SyntaxAcceptance, WalkError> {
-        if file.0.as_bytes().contains(&0_u8) || self.storage.ready == Flag::Lowered {
+        if file.0.as_bytes().contains(&0_u8) {
             return Err(WalkError::Library);
         }
         let bytes = <&[u8]>::from(source);
-        let source_len = match u32::try_from(bytes.len()) {
-            Ok(len) => Offset::from(len),
-            Err(err) => {
-                debug_assert!(
-                    !err.to_string().is_empty(),
-                    "integer conversion error must carry a diagnostic"
-                );
-                return Err(WalkError::Library);
-            }
+        let Ok(len) = u32::try_from(bytes.len()) else {
+            return Err(WalkError::Library);
         };
+        let source_len = Offset::from(len);
         let text = schemas::readable(source);
         let utf8_valid = if matches!(text, Cow::Borrowed(_)) {
             Flag::Raised
@@ -731,35 +735,41 @@ where
             Flag::Lowered
         };
         let kit = &self.adapter.instruments;
-        let parsed = kit.measure(ExTreePoint::Parse.into(), || {
-            self.storage.parser.parse(text.as_ref(), None)
-        });
+        let parsed = {
+            let parser = schemas::ensure_parser(self.storage, &self.adapter.language)?;
+            kit.measure(ExTreePoint::Parse.into(), || {
+                parser.parse(text.as_ref(), None)
+            })
+        };
         let Some(tree) = parsed else {
+            schemas::reset_storage(self.storage, bytes.len());
             return Err(WalkError::Library);
         };
-        let mut errors = Vec::new();
-        schemas::collect_syntax_errors(&tree, &mut errors);
-        for span in &errors {
+        schemas::collect_syntax_errors(&tree, &mut self.storage.diagnostics);
+        for span in &self.storage.diagnostics {
             self.consumer.syntax_diagnostic(*span);
         }
-        let accepted = if utf8_valid == Flag::Raised && errors.is_empty() {
-            SyntaxAcceptance::Accepted
-        } else {
-            SyntaxAcceptance::Rejected
-        };
-        if accepted == SyntaxAcceptance::Rejected {
+        if utf8_valid == Flag::Lowered || !self.storage.diagnostics.is_empty() {
+            drop(tree);
+            schemas::reset_storage(self.storage, bytes.len());
             return Ok(SyntaxAcceptance::Rejected);
         }
-        let view = <Self as ExTreeSession<I, G, F>>::Tree::from(ExTreeInput {
-            tree: &tree,
-            source: ExSourceText(text.as_ref()),
-            source_len,
-            tables: self.adapter.tables.as_ref(),
-            nodes: &self.adapter.nodes,
-            instruments: kit,
-            scope_factory: &self.adapter.scope_factory,
-        });
-        C::Walk::from((&mut *self.consumer, &view)).run()?;
-        Ok(accepted)
+        let walk_result = {
+            let view = <Self as ExTreeSession<I, G, F>>::Tree::from(ExTreeInput {
+                tree: &tree,
+                source: ExSourceText(text.as_ref()),
+                source_len,
+                tables: self.adapter.tables.as_ref(),
+                nodes: &self.adapter.nodes,
+                instruments: kit,
+                scope_factory: &self.adapter.scope_factory,
+                comments: &mut self.storage.comments,
+            });
+            C::Walk::from((&mut *self.consumer, &view)).run()
+        };
+        drop(tree);
+        schemas::reset_storage(self.storage, bytes.len());
+        walk_result?;
+        Ok(SyntaxAcceptance::Accepted)
     }
 }

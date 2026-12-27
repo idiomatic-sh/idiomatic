@@ -589,7 +589,11 @@ fn split_numeric_parts(raw: CssSlice<'_>) -> NumericParts<'_> {
             pos = exp_pos;
         }
     }
-    let digits = CssSlice(raw.0.get(digits_start..pos).unwrap_or_default());
+    let mut digit_slice = "";
+    if let Some(slice) = raw.0.get(digits_start..pos) {
+        digit_slice = slice;
+    }
+    let digits = CssSlice(digit_slice);
     NumericParts {
         digits,
         has_float_syntax,

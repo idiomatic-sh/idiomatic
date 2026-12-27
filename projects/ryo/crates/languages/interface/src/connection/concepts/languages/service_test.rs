@@ -9,7 +9,6 @@ use crate::connection::concepts::language_port::factory as port_factory;
 use crate::connection::concepts::language_port::interface::LanguagePortServicePort as _;
 use crate::connection::concepts::languages::interface::LanguagesServicePort;
 use crate::connection::concepts::manifest::types::{PerFileSupport, ProjectRequest, Resolved};
-use crate::connection::concepts::project_rows::types::ProjectFileRows;
 use crate::connection::concepts::source_words::types::SourceWords;
 use crate::connection::concepts::typed_reader::interface::{
     NumberedConsumerServicePort as NumberedConsumer, VisitServicePort,
@@ -169,8 +168,7 @@ impl ProjectEngine for EmptyProject {
         _file: FileId,
         _bytes: &Bytes,
         _observed: &ObservedEntries,
-        _symbols: &mut Symbols,
-        _rows: &mut ProjectFileRows,
+        _out: project_rows::types::ProjectOutput<'_>,
     ) -> Result<Resolved, ProjectError> {
         Err(ProjectError::Unsupported)
     }
@@ -183,8 +181,7 @@ impl ProjectEngine for EmptyProject {
     fn project(
         &self,
         _request: &ProjectRequest<'_>,
-        _symbols: &mut Symbols,
-        _out: &mut ProjectFileRows,
+        _out: project_rows::types::ProjectOutput<'_>,
     ) -> Result<Resolved, ProjectError> {
         Ok(Resolved::empty())
     }
@@ -243,7 +240,7 @@ fn reads_and_skipped_over_linked_languages() {
     );
 
     let skipped = languages.skipped();
-    let keys: Vec<&'static str> = skipped.0.keys().copied().map(Into::into).collect();
+    let keys: Vec<&'static str> = skipped.ranges.keys().copied().map(Into::into).collect();
     assert_eq!(
         keys,
         vec!["build", "cache", "dist"],
@@ -251,9 +248,13 @@ fn reads_and_skipped_over_linked_languages() {
     );
     let name_first = LanguageName::from("first".to_owned());
     let name_second = LanguageName::from("second".to_owned());
+    let cache_owners = skipped
+        .ranges
+        .get(&SkippedDirectory::literal(b"cache"))
+        .map(|&(start, len)| &skipped.owners[start..start + len]);
     assert_eq!(
-        skipped.0.get(&SkippedDirectory::literal(b"cache")),
-        Some(&vec![&name_first, &name_second]),
+        cache_owners,
+        Some([&name_first, &name_second].as_slice()),
         "shared skipped directory lists both languages in link order"
     );
 

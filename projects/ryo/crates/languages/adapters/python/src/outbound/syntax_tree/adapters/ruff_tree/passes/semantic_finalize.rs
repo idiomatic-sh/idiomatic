@@ -1,14 +1,15 @@
 //! In-place finalization pass aggregating [`SemanticArena`] into compact reusable [`PySemantic`] tables.
 
+use super::super::constants::SEMANTIC_AUX_SOFT_CAP;
 use super::super::types::{AccessCount, DeclKind, IdentSlice, ScopeDepth, ScopeIdx, SymbolIdx};
 use super::semantic::{
     BindingTarget, FinalOcc, FinalResKind, LastOccCache, NO_BINDING_IDX, SymbolSummary,
 };
 use super::semantic_arena::SemanticArena;
 use super::semantic_types::{
-    self, ArenaBindingKind, ArenaHandleError, BindingIdx, BranchAlias, NO_REGION_PARENT,
-    OccResolution, OptBinding, QualPrefix, RecordedOcc, ScopeRegion, SemanticAnchor,
-    SemanticTarget,
+    self, ArenaBindingKind, ArenaHandleError, ArenaScopeKind, BindingIdx, BranchAlias,
+    NO_REGION_PARENT, OccResolution, OptBinding, QualPrefix, RecordedOcc, ScopeRegion,
+    SemanticAnchor, SemanticTarget,
 };
 use core::cell::Cell;
 use core::cmp::Reverse;
@@ -63,206 +64,6 @@ enum DeletionStatus {
     Deleted,
 }
 
-/// Classify a binding chain into declaration bindings, local deletion bindings, and deletion status.
-fn classify_binding_chain(
-    arena: &SemanticArena<'_, '_>,
-    sid: ScopeId,
-    chain: &[BindingId],
-    decl_bids: &mut Vec<BindingId>,
-    deletion_bid: &mut Vec<BindingId>,
-) -> Result<DeletionStatus, ArenaHandleError> {
-    decl_bids.clear();
-    deletion_bid.clear();
-    let mut status = DeletionStatus::Undeleted;
-    for &bid in chain {
-        let binding = arena.binding(bid)?;
-        if semantic_types::is_decl_binding(binding.kind) == Flag::Raised
-            && binding.is_global() == Flag::Lowered
-            && binding.is_nonlocal() == Flag::Lowered
-        {
-            decl_bids.push(bid);
-        } else if matches!(binding.kind, ArenaBindingKind::Deletion) {
-            status = DeletionStatus::Deleted;
-            if !sid.is_global() {
-                deletion_bid.push(bid);
-            }
-        } else {
-            // Proxy bindings are resolved in the proxy pass.
-        }
-    }
-    Ok(status)
-}
-
-/// Aggregate all binding chains owned by one lexical scope `sid` into `out` and `scratch.targets`.
-fn build_scope_symbols(
-    arena: &SemanticArena<'_, '_>,
-    scope_idx: u32,
-    sid: ScopeId,
-    scratch: &mut FinalizeScratch<'_>,
-    out: &mut FinalizeOut<'_>,
-) -> Result<(), ArenaHandleError> {
-    let scope_kind = arena.scope_kind(sid)?;
-    for (name, head_bid) in arena.scope_bindings(sid) {
-        debug_assert!(!name.is_empty(), "bound identifier must be non-empty");
-        scratch.chain.clear();
-        scratch.chain.extend(arena.shadowed_bindings(head_bid));
-        scratch.chain.reverse();
-        let deletion_status = classify_binding_chain(
-            arena,
-            sid,
-            scratch.chain,
-            scratch.decl_bids,
-            scratch.deletion_bid,
-        )?;
-        if scratch.decl_bids.is_empty() {
-            if let Some(&del_bid) = scratch.deletion_bid.first() {
-                push_deletion_symbol(
-                    arena,
-                    del_bid,
-                    ScopeIdx(scope_idx),
-                    scratch.targets,
-                    out.symbols,
-                )?;
-            }
-            continue;
-        }
-        push_decl_symbol(
-            arena,
-            DeclSymbolInput {
-                decl_bids: scratch.decl_bids,
-                scope_id: ScopeIdx(scope_idx),
-                scope_kind,
-                deletion_status,
-                site_reads: out.site_reads,
-                site_value_reads: out.site_value_reads,
-            },
-            scratch.targets,
-            out.symbols,
-            out.additional_decls,
-        )?;
-    }
-    Ok(())
-}
-
-/// Borrowed per-symbol metadata passed into [`push_decl_symbol`].
-#[derive(Clone, Copy)]
-struct DeclSymbolInput<'a> {
-    /// Concrete declaration bindings in source order.
-    decl_bids: &'a [BindingId],
-    /// Owning lexical scope ordinal.
-    scope_id: ScopeIdx,
-    /// Owning lexical scope kind.
-    scope_kind: semantic_types::ArenaScopeKind,
-    /// Whether any `del` binding occurred in the chain.
-    deletion_status: DeletionStatus,
-    /// Finalized all-reference site counts.
-    site_reads: &'a [AccessCount],
-    /// Finalized value-load site counts.
-    site_value_reads: &'a [AccessCount],
-}
-
-/// Finalize one non-empty declaration binding chain into a compact `SymbolSummary`.
-fn push_decl_symbol(
-    arena: &SemanticArena<'_, '_>,
-    input: DeclSymbolInput<'_>,
-    targets: &mut [BindingTarget],
-    symbols: &mut Vec<SymbolSummary>,
-    additional_decls: &mut Vec<ByteSpan>,
-) -> Result<(), ArenaHandleError> {
-    let DeclSymbolInput {
-        decl_bids,
-        scope_id,
-        scope_kind,
-        deletion_status,
-        site_reads,
-        site_value_reads,
-    } = input;
-    let Some(&first_bid) = decl_bids.first() else {
-        return Ok(());
-    };
-    let first = arena.binding(first_bid)?;
-    let sym_idx = SymbolIdx(u32::try_from(symbols.len()).unwrap_or(u32::MAX));
-    let add_start = u32::try_from(additional_decls.len()).unwrap_or(u32::MAX);
-    let mut total_reads = 0_u32;
-    let mut total_value_reads = 0_u32;
-    let mut total_writes = 0_u32;
-    for (pos, &bid) in decl_bids.iter().enumerate() {
-        let binding = arena.binding(bid)?;
-        let reads = site_reads
-            .get(bid.index())
-            .ok_or(ArenaHandleError::InvalidBinding(bid))?
-            .0;
-        let val_reads = site_value_reads
-            .get(bid.index())
-            .ok_or(ArenaHandleError::InvalidBinding(bid))?
-            .0;
-        total_reads = total_reads.saturating_add(reads);
-        total_value_reads = total_value_reads.saturating_add(val_reads);
-        if pos > 0 {
-            additional_decls.push(semantic_types::span_of(binding.range));
-            total_writes = total_writes.saturating_add(1);
-        }
-        total_writes = total_writes.saturating_add(binding.extra_writes);
-        let slot = targets
-            .get_mut(bid.index())
-            .ok_or(ArenaHandleError::InvalidBinding(bid))?;
-        *slot = BindingTarget::Symbol(sym_idx);
-    }
-    let add_len = u32::try_from(additional_decls.len())
-        .unwrap_or(u32::MAX)
-        .saturating_sub(add_start);
-    let undeleted = match deletion_status {
-        DeletionStatus::Deleted => Flag::Lowered,
-        DeletionStatus::Undeleted => Flag::Raised,
-    };
-    symbols.push(SymbolSummary {
-        primary: semantic_types::span_of(first.range),
-        primary_node: first.decl_node,
-        shadowed_node: SemanticAnchor::Absent,
-        additional_start: add_start,
-        additional_len: add_len,
-        kind: semantic_types::map_decl_kind(first, scope_kind),
-        scope_id,
-        reads: AccessCount(total_reads),
-        value_reads: AccessCount(total_value_reads),
-        writes: AccessCount(total_writes),
-        primary_bid: BindingIdx::from(first_bid),
-        undeleted,
-    });
-    Ok(())
-}
-
-/// Record a deletion-only local symbol placeholder when a scope deletes an unbound local name.
-fn push_deletion_symbol(
-    arena: &SemanticArena<'_, '_>,
-    del_bid: BindingId,
-    scope_id: ScopeIdx,
-    targets: &mut [BindingTarget],
-    symbols: &mut Vec<SymbolSummary>,
-) -> Result<(), ArenaHandleError> {
-    let sym_idx = SymbolIdx(u32::try_from(symbols.len()).unwrap_or(u32::MAX));
-    let del = arena.binding(del_bid)?;
-    let slot = targets
-        .get_mut(del_bid.index())
-        .ok_or(ArenaHandleError::InvalidBinding(del_bid))?;
-    *slot = BindingTarget::Symbol(sym_idx);
-    symbols.push(SymbolSummary {
-        primary: semantic_types::span_of(del.range),
-        primary_node: del.decl_node,
-        shadowed_node: SemanticAnchor::Absent,
-        additional_start: 0,
-        additional_len: 0,
-        kind: DeclKind::Variable,
-        scope_id,
-        reads: AccessCount(0),
-        value_reads: AccessCount(0),
-        writes: AccessCount(0),
-        primary_bid: BindingIdx::from(del_bid),
-        undeleted: Flag::Lowered,
-    });
-    Ok(())
-}
-
 /// Closed outcome of locating the first concrete `SymbolIdx` along a scope binding chain.
 #[derive(Clone, Copy)]
 enum SymbolHit {
@@ -290,213 +91,395 @@ fn first_symbol_in_chain(
     Ok(SymbolHit::Absent)
 }
 
-/// Populate `shadowed_node` on all symbols declared directly inside one scope `sid`.
-fn populate_scope_shadowed_nodes(
-    arena: &SemanticArena<'_, '_>,
-    sid: ScopeId,
-    targets: &[BindingTarget],
-    symbols: &mut [SymbolSummary],
-) -> Result<(), ArenaHandleError> {
-    for (name, head_bid) in arena.scope_bindings(sid) {
-        let SymbolHit::Found(sym_idx) = first_symbol_in_chain(arena, head_bid, targets)? else {
-            continue;
-        };
-        if let OptBinding::Some(outer_bid) =
-            semantic_types::find_shadowed_enclosing(arena, sid, IdentSlice(name))?
-        {
-            let outer_target = targets
-                .get(outer_bid.index())
-                .copied()
-                .ok_or(ArenaHandleError::InvalidBinding(outer_bid))?;
-            if let BindingTarget::Symbol(outer_sym) = outer_target
-                && outer_sym != sym_idx
-                && let Some(SemanticAnchor::Found(outer_node)) = symbols
-                    .get(usize::try_from(outer_sym.0).unwrap_or(usize::MAX))
-                    .map(|sym| sym.primary_node)
-                && let Some(inner_sym) =
-                    symbols.get_mut(usize::try_from(sym_idx.0).unwrap_or(usize::MAX))
+/// Cohesive finalization state bundling read-only arena inputs with co-mutated scratch and outputs.
+struct Finalizer<'a, 'out, 'sc, 'ast, 's> {
+    /// Completed flat scope and binding arena.
+    arena: &'a SemanticArena<'ast, 's>,
+    /// Proxy binding index -> target outer binding for `global`/`nonlocal` writes.
+    directive_targets: &'a FxHashMap<BindingIdx, BindingId>,
+    /// Reusable per-file scratch buffers.
+    scratch: FinalizeScratch<'sc>,
+    /// Reusable output tables owned by `PySemantic`.
+    out: &'a mut FinalizeOut<'out>,
+}
+
+impl Finalizer<'_, '_, '_, '_, '_> {
+    /// Classify `self.scratch.chain` into declaration bindings, local deletion bindings, and deletion status.
+    fn classify_binding_chain(&mut self, sid: ScopeId) -> Result<DeletionStatus, ArenaHandleError> {
+        self.scratch.decl_bids.clear();
+        if self.scratch.decl_bids.capacity() > SEMANTIC_AUX_SOFT_CAP {
+            self.scratch.decl_bids.shrink_to(SEMANTIC_AUX_SOFT_CAP);
+        }
+        self.scratch.deletion_bid.clear();
+        if self.scratch.deletion_bid.capacity() > SEMANTIC_AUX_SOFT_CAP {
+            self.scratch.deletion_bid.shrink_to(SEMANTIC_AUX_SOFT_CAP);
+        }
+        let mut status = DeletionStatus::Undeleted;
+        for &bid in self.scratch.chain.iter() {
+            let binding = self.arena.binding(bid)?;
+            if semantic_types::is_decl_binding(binding.kind) == Flag::Raised
+                && binding.is_global() == Flag::Lowered
+                && binding.is_nonlocal() == Flag::Lowered
             {
-                inner_sym.shadowed_node = SemanticAnchor::Found(outer_node);
+                self.scratch.decl_bids.push(bid);
+            } else if matches!(binding.kind, ArenaBindingKind::Deletion) {
+                status = DeletionStatus::Deleted;
+                if !sid.is_global() {
+                    self.scratch.deletion_bid.push(bid);
+                }
+            } else {
+                // Proxy bindings are resolved in the proxy pass.
             }
         }
+        Ok(status)
     }
-    Ok(())
-}
 
-/// Populate `shadowed_node` on all symbols declared directly inside inner scopes `1..N`.
-fn populate_shadowed_nodes(
-    arena: &SemanticArena<'_, '_>,
-    targets: &[BindingTarget],
-    symbols: &mut [SymbolSummary],
-) -> Result<(), ArenaHandleError> {
-    for scope_idx in 1..arena.scopes.len() {
-        let Ok(raw_sid) = u32::try_from(scope_idx) else {
-            break;
+    /// Finalize one non-empty declaration binding chain from `self.scratch.decl_bids` into a `SymbolSummary`.
+    fn push_decl_symbol(
+        &mut self,
+        scope_id: ScopeIdx,
+        scope_kind: ArenaScopeKind,
+        deletion_status: DeletionStatus,
+    ) -> Result<(), ArenaHandleError> {
+        let Some(&first_bid) = self.scratch.decl_bids.first() else {
+            return Ok(());
         };
-        populate_scope_shadowed_nodes(arena, ScopeId::from_u32(raw_sid), targets, symbols)?;
-    }
-    Ok(())
-}
-
-/// Mark direct non-symbol bindings (external globals, implicit cells, deletions, exception unbinds)
-/// before resolving `global`/`nonlocal` proxies so proxy targets are order-independent.
-fn mark_direct_non_symbol_targets(arena: &SemanticArena<'_, '_>, targets: &mut [BindingTarget]) {
-    for (idx, binding) in arena.bindings.iter().enumerate() {
-        let Some(slot) = targets.get_mut(idx) else {
-            continue;
-        };
-        if !matches!(*slot, BindingTarget::Unresolved) {
-            continue;
-        }
-        match binding.kind {
-            ArenaBindingKind::Global(OptBinding::None) => *slot = BindingTarget::ExternalGlobal,
-            ArenaBindingKind::DunderClassCell => *slot = BindingTarget::ImplicitBuiltin,
-            ArenaBindingKind::Deletion | ArenaBindingKind::UnboundException(_) => {
-                *slot = BindingTarget::DeletedUnbound;
+        let first = self.arena.binding(first_bid)?;
+        let sym_idx = SymbolIdx(u32::try_from(self.out.symbols.len()).unwrap_or(u32::MAX));
+        let add_start = u32::try_from(self.out.additional_decls.len()).unwrap_or(u32::MAX);
+        let mut total_reads = 0_u32;
+        let mut total_value_reads = 0_u32;
+        let mut total_writes = 0_u32;
+        for (pos, &bid) in self.scratch.decl_bids.iter().enumerate() {
+            let binding = self.arena.binding(bid)?;
+            let reads = self
+                .out
+                .site_reads
+                .get(bid.index())
+                .ok_or(ArenaHandleError::InvalidBinding(bid))?
+                .0;
+            let val_reads = self
+                .out
+                .site_value_reads
+                .get(bid.index())
+                .ok_or(ArenaHandleError::InvalidBinding(bid))?
+                .0;
+            total_reads = total_reads.saturating_add(reads);
+            total_value_reads = total_value_reads.saturating_add(val_reads);
+            if pos > 0 {
+                self.out
+                    .additional_decls
+                    .push(semantic_types::span_of(binding.range));
+                total_writes = total_writes.saturating_add(1);
             }
-            ArenaBindingKind::Global(OptBinding::Some(_))
-            | ArenaBindingKind::Nonlocal(_)
-            | ArenaBindingKind::Annotation
-            | ArenaBindingKind::Argument
-            | ArenaBindingKind::NamedExprAssignment
-            | ArenaBindingKind::Assignment
-            | ArenaBindingKind::TypeParam
-            | ArenaBindingKind::LoopVar
-            | ArenaBindingKind::WithItemVar
-            | ArenaBindingKind::ClassDefinition
-            | ArenaBindingKind::FunctionDefinition
-            | ArenaBindingKind::FutureImport
-            | ArenaBindingKind::Import
-            | ArenaBindingKind::FromImport
-            | ArenaBindingKind::SubmoduleImport
-            | ArenaBindingKind::BoundException => {}
+            total_writes = total_writes.saturating_add(binding.extra_writes);
+            let slot = self
+                .scratch
+                .targets
+                .get_mut(bid.index())
+                .ok_or(ArenaHandleError::InvalidBinding(bid))?;
+            *slot = BindingTarget::Symbol(sym_idx);
         }
+        let add_len = u32::try_from(self.out.additional_decls.len())
+            .unwrap_or(u32::MAX)
+            .saturating_sub(add_start);
+        let undeleted = match deletion_status {
+            DeletionStatus::Deleted => Flag::Lowered,
+            DeletionStatus::Undeleted => Flag::Raised,
+        };
+        self.out.symbols.push(SymbolSummary {
+            primary: semantic_types::span_of(first.range),
+            primary_node: first.decl_node,
+            shadowed_node: SemanticAnchor::Absent,
+            additional_start: add_start,
+            additional_len: add_len,
+            kind: semantic_types::map_decl_kind(first, scope_kind),
+            scope_id,
+            reads: AccessCount(total_reads),
+            value_reads: AccessCount(total_value_reads),
+            writes: AccessCount(total_writes),
+            primary_bid: BindingIdx::from(first_bid),
+            undeleted,
+        });
+        Ok(())
     }
-}
 
-/// Resolve `global`/`nonlocal` proxy bindings and propagate their read/write counts to target symbols.
-fn resolve_shadowed_and_proxies(
-    arena: &SemanticArena<'_, '_>,
-    site_reads: &[AccessCount],
-    site_value_reads: &[AccessCount],
-    directive_targets: &FxHashMap<BindingIdx, BindingId>,
-    targets: &mut [BindingTarget],
-    symbols: &mut [SymbolSummary],
-) -> Result<(), ArenaHandleError> {
-    populate_shadowed_nodes(arena, targets, symbols)?;
-    mark_direct_non_symbol_targets(arena, targets);
+    /// Record a deletion-only local symbol placeholder when a scope deletes an unbound local name.
+    fn push_deletion_symbol(
+        &mut self,
+        del_bid: BindingId,
+        scope_id: ScopeIdx,
+    ) -> Result<(), ArenaHandleError> {
+        let sym_idx = SymbolIdx(u32::try_from(self.out.symbols.len()).unwrap_or(u32::MAX));
+        let del = self.arena.binding(del_bid)?;
+        let slot = self
+            .scratch
+            .targets
+            .get_mut(del_bid.index())
+            .ok_or(ArenaHandleError::InvalidBinding(del_bid))?;
+        *slot = BindingTarget::Symbol(sym_idx);
+        self.out.symbols.push(SymbolSummary {
+            primary: semantic_types::span_of(del.range),
+            primary_node: del.decl_node,
+            shadowed_node: SemanticAnchor::Absent,
+            additional_start: 0,
+            additional_len: 0,
+            kind: DeclKind::Variable,
+            scope_id,
+            reads: AccessCount(0),
+            value_reads: AccessCount(0),
+            writes: AccessCount(0),
+            primary_bid: BindingIdx::from(del_bid),
+            undeleted: Flag::Lowered,
+        });
+        Ok(())
+    }
 
-    for (idx, binding) in arena.bindings.iter().enumerate() {
-        if !matches!(targets.get(idx).copied(), Some(BindingTarget::Unresolved)) {
-            continue;
+    /// Aggregate all binding chains owned by one lexical scope `sid` into `out` and `scratch.targets`.
+    fn build_scope_symbols(
+        &mut self,
+        scope_idx: u32,
+        sid: ScopeId,
+    ) -> Result<(), ArenaHandleError> {
+        let arena = self.arena;
+        let scope_kind = arena.scope_kind(sid)?;
+        for (name, head_bid) in arena.scope_bindings(sid) {
+            debug_assert!(!name.is_empty(), "bound identifier must be non-empty");
+            self.scratch.chain.clear();
+            if self.scratch.chain.capacity() > SEMANTIC_AUX_SOFT_CAP {
+                self.scratch.chain.shrink_to(SEMANTIC_AUX_SOFT_CAP);
+            }
+            self.scratch.chain.extend(arena.shadowed_bindings(head_bid));
+            self.scratch.chain.reverse();
+            let deletion_status = self.classify_binding_chain(sid)?;
+            if self.scratch.decl_bids.is_empty() {
+                if let Some(&del_bid) = self.scratch.deletion_bid.first() {
+                    self.push_deletion_symbol(del_bid, ScopeIdx(scope_idx))?;
+                }
+                continue;
+            }
+            self.push_decl_symbol(ScopeIdx(scope_idx), scope_kind, deletion_status)?;
         }
-        match binding.kind {
-            ArenaBindingKind::Global(OptBinding::Some(target))
-            | ArenaBindingKind::Nonlocal(target) => {
-                let resolved = targets
-                    .get(target.index())
+        Ok(())
+    }
+
+    /// Populate `shadowed_node` on all symbols declared directly inside one scope `sid`.
+    fn populate_scope_shadowed_nodes(&mut self, sid: ScopeId) -> Result<(), ArenaHandleError> {
+        let arena = self.arena;
+        for (name, head_bid) in arena.scope_bindings(sid) {
+            let SymbolHit::Found(sym_idx) =
+                first_symbol_in_chain(arena, head_bid, self.scratch.targets)?
+            else {
+                continue;
+            };
+            if let OptBinding::Some(outer_bid) =
+                semantic_types::find_shadowed_enclosing(arena, sid, IdentSlice(name))?
+            {
+                let outer_target = self
+                    .scratch
+                    .targets
+                    .get(outer_bid.index())
                     .copied()
-                    .ok_or(ArenaHandleError::InvalidBinding(target))?;
-                if let Some(slot) = targets.get_mut(idx) {
-                    *slot = resolved;
+                    .ok_or(ArenaHandleError::InvalidBinding(outer_bid))?;
+                if let BindingTarget::Symbol(outer_sym) = outer_target
+                    && outer_sym != sym_idx
+                    && let Some(SemanticAnchor::Found(outer_node)) = self
+                        .out
+                        .symbols
+                        .get(usize::try_from(outer_sym.0).unwrap_or(usize::MAX))
+                        .map(|sym| sym.primary_node)
+                    && let Some(inner_sym) = self
+                        .out
+                        .symbols
+                        .get_mut(usize::try_from(sym_idx.0).unwrap_or(usize::MAX))
+                {
+                    inner_sym.shadowed_node = SemanticAnchor::Found(outer_node);
                 }
             }
-            ArenaBindingKind::Global(OptBinding::None)
-            | ArenaBindingKind::DunderClassCell
-            | ArenaBindingKind::Deletion
-            | ArenaBindingKind::UnboundException(_) => {}
-            ArenaBindingKind::Annotation
-            | ArenaBindingKind::Argument
-            | ArenaBindingKind::NamedExprAssignment
-            | ArenaBindingKind::Assignment
-            | ArenaBindingKind::TypeParam
-            | ArenaBindingKind::LoopVar
-            | ArenaBindingKind::WithItemVar
-            | ArenaBindingKind::ClassDefinition
-            | ArenaBindingKind::FunctionDefinition
-            | ArenaBindingKind::FutureImport
-            | ArenaBindingKind::Import
-            | ArenaBindingKind::FromImport
-            | ArenaBindingKind::SubmoduleImport
-            | ArenaBindingKind::BoundException => {
-                let bidx = BindingIdx(u32::try_from(idx).unwrap_or(u32::MAX));
-                if let Some(&target) = directive_targets.get(&bidx) {
-                    let target_slot = targets
+        }
+        Ok(())
+    }
+
+    /// Mark direct non-symbol bindings (external globals, implicit cells, deletions, exception unbinds)
+    /// before resolving `global`/`nonlocal` proxies so proxy targets are order-independent.
+    fn mark_direct_non_symbol_targets(&mut self) {
+        let arena = self.arena;
+        for (idx, binding) in arena.bindings.iter().enumerate() {
+            let Some(slot) = self.scratch.targets.get_mut(idx) else {
+                continue;
+            };
+            if !matches!(*slot, BindingTarget::Unresolved) {
+                continue;
+            }
+            match binding.kind {
+                ArenaBindingKind::Global(OptBinding::None) => {
+                    *slot = BindingTarget::ExternalGlobal;
+                }
+                ArenaBindingKind::DunderClassCell => *slot = BindingTarget::ImplicitBuiltin,
+                ArenaBindingKind::Deletion | ArenaBindingKind::UnboundException(_) => {
+                    *slot = BindingTarget::DeletedUnbound;
+                }
+                ArenaBindingKind::Global(OptBinding::Some(_))
+                | ArenaBindingKind::Nonlocal(_)
+                | ArenaBindingKind::Annotation
+                | ArenaBindingKind::Argument
+                | ArenaBindingKind::NamedExprAssignment
+                | ArenaBindingKind::Assignment
+                | ArenaBindingKind::TypeParam
+                | ArenaBindingKind::LoopVar
+                | ArenaBindingKind::WithItemVar
+                | ArenaBindingKind::ClassDefinition
+                | ArenaBindingKind::FunctionDefinition
+                | ArenaBindingKind::FutureImport
+                | ArenaBindingKind::Import
+                | ArenaBindingKind::FromImport
+                | ArenaBindingKind::SubmoduleImport
+                | ArenaBindingKind::BoundException => {}
+            }
+        }
+    }
+
+    /// Resolve `global`/`nonlocal` proxy bindings and propagate their read/write counts to target symbols.
+    fn resolve_proxies(&mut self) -> Result<(), ArenaHandleError> {
+        let arena = self.arena;
+        for (idx, binding) in arena.bindings.iter().enumerate() {
+            if !matches!(
+                self.scratch.targets.get(idx).copied(),
+                Some(BindingTarget::Unresolved)
+            ) {
+                continue;
+            }
+            match binding.kind {
+                ArenaBindingKind::Global(OptBinding::Some(target))
+                | ArenaBindingKind::Nonlocal(target) => {
+                    let resolved = self
+                        .scratch
+                        .targets
                         .get(target.index())
                         .copied()
                         .ok_or(ArenaHandleError::InvalidBinding(target))?;
-                    if let Some(slot) = targets.get_mut(idx) {
-                        *slot = target_slot;
+                    if let Some(slot) = self.scratch.targets.get_mut(idx) {
+                        *slot = resolved;
                     }
+                }
+                ArenaBindingKind::Global(OptBinding::None)
+                | ArenaBindingKind::DunderClassCell
+                | ArenaBindingKind::Deletion
+                | ArenaBindingKind::UnboundException(_) => {}
+                ArenaBindingKind::Annotation
+                | ArenaBindingKind::Argument
+                | ArenaBindingKind::NamedExprAssignment
+                | ArenaBindingKind::Assignment
+                | ArenaBindingKind::TypeParam
+                | ArenaBindingKind::LoopVar
+                | ArenaBindingKind::WithItemVar
+                | ArenaBindingKind::ClassDefinition
+                | ArenaBindingKind::FunctionDefinition
+                | ArenaBindingKind::FutureImport
+                | ArenaBindingKind::Import
+                | ArenaBindingKind::FromImport
+                | ArenaBindingKind::SubmoduleImport
+                | ArenaBindingKind::BoundException => {
+                    let bidx = BindingIdx(u32::try_from(idx).unwrap_or(u32::MAX));
+                    if let Some(&target) = self.directive_targets.get(&bidx) {
+                        let target_slot = self
+                            .scratch
+                            .targets
+                            .get(target.index())
+                            .copied()
+                            .ok_or(ArenaHandleError::InvalidBinding(target))?;
+                        if let Some(slot) = self.scratch.targets.get_mut(idx) {
+                            *slot = target_slot;
+                        }
+                        if let BindingTarget::Symbol(symbol) = target_slot
+                            && let Some(sym) = self
+                                .out
+                                .symbols
+                                .get_mut(usize::try_from(symbol.0).unwrap_or(usize::MAX))
+                        {
+                            sym.writes.0 = sym.writes.0.saturating_add(1);
+                            let reads = self.out.site_reads.get(idx).map_or(0, |count| count.0);
+                            let val_reads = self
+                                .out
+                                .site_value_reads
+                                .get(idx)
+                                .map_or(0, |count| count.0);
+                            sym.reads.0 = sym.reads.0.saturating_add(reads);
+                            sym.value_reads.0 = sym.value_reads.0.saturating_add(val_reads);
+                        }
+                    }
+                }
+            }
+        }
+
+        for (idx, binding) in arena.bindings.iter().enumerate() {
+            if binding.extra_writes > 0 {
+                let bidx = BindingIdx(u32::try_from(idx).unwrap_or(u32::MAX));
+                if let Some(&target) = self.directive_targets.get(&bidx) {
+                    let target_slot = self
+                        .scratch
+                        .targets
+                        .get(target.index())
+                        .copied()
+                        .ok_or(ArenaHandleError::InvalidBinding(target))?;
                     if let BindingTarget::Symbol(symbol) = target_slot
-                        && let Some(sym) =
-                            symbols.get_mut(usize::try_from(symbol.0).unwrap_or(usize::MAX))
+                        && let Some(sym) = self
+                            .out
+                            .symbols
+                            .get_mut(usize::try_from(symbol.0).unwrap_or(usize::MAX))
                     {
-                        sym.writes.0 = sym.writes.0.saturating_add(1);
-                        let reads = site_reads.get(idx).map_or(0, |count| count.0);
-                        let val_reads = site_value_reads.get(idx).map_or(0, |count| count.0);
-                        sym.reads.0 = sym.reads.0.saturating_add(reads);
-                        sym.value_reads.0 = sym.value_reads.0.saturating_add(val_reads);
+                        sym.writes.0 = sym.writes.0.saturating_add(binding.extra_writes);
                     }
                 }
             }
         }
+        Ok(())
     }
 
-    for (idx, binding) in arena.bindings.iter().enumerate() {
-        if binding.extra_writes > 0 {
-            let bidx = BindingIdx(u32::try_from(idx).unwrap_or(u32::MAX));
-            if let Some(&target) = directive_targets.get(&bidx) {
-                let target_slot = targets
-                    .get(target.index())
-                    .copied()
-                    .ok_or(ArenaHandleError::InvalidBinding(target))?;
-                if let BindingTarget::Symbol(symbol) = target_slot
-                    && let Some(sym) =
-                        symbols.get_mut(usize::try_from(symbol.0).unwrap_or(usize::MAX))
-                {
-                    sym.writes.0 = sym.writes.0.saturating_add(binding.extra_writes);
-                }
+    /// Pop any regions from `self.scratch.region_stack` that do not enclose `cur`.
+    fn pop_closed_regions(&mut self, cur: ScopeRegion) {
+        while let Some(&top_idx) = self.scratch.region_stack.last() {
+            let top_pos = usize::try_from(top_idx).unwrap_or(usize::MAX);
+            let keep = self
+                .out
+                .scope_regions
+                .get(top_pos)
+                .is_some_and(|top| top.origin == cur.origin && top.end >= cur.end);
+            if keep {
+                break;
             }
+            let popped = self.scratch.region_stack.pop();
+            debug_assert!(popped.is_some(), "non-empty region stack popped");
         }
     }
-    Ok(())
-}
 
-/// Pop any regions from `stack` that do not enclose `cur`.
-fn pop_closed_regions(regions: &[ScopeRegion], cur: ScopeRegion, stack: &mut Vec<u32>) {
-    while let Some(&top_idx) = stack.last() {
-        let top_pos = usize::try_from(top_idx).unwrap_or(usize::MAX);
-        let keep = regions
-            .get(top_pos)
-            .is_some_and(|top| top.origin == cur.origin && top.end >= cur.end);
-        if keep {
-            break;
+    /// Sort `scope_regions` into preorder nesting order in O(S log S), then link each `parent` index in O(S).
+    fn finalize_scope_regions(&mut self) {
+        if self.out.scope_regions.is_empty() {
+            return;
         }
-        let popped = stack.pop();
-        debug_assert!(popped.is_some(), "non-empty region stack popped");
-    }
-}
-
-/// Sort `regions` into preorder nesting order in O(S log S), then link each region's `parent` index in O(S).
-fn finalize_scope_regions(regions: &mut [ScopeRegion], stack: &mut Vec<u32>) {
-    if regions.is_empty() {
-        return;
-    }
-    regions
-        .sort_unstable_by_key(|reg| (reg.origin.sort_key(), reg.start, Reverse(reg.end), reg.seq));
-    stack.clear();
-    for idx in 0..regions.len() {
-        let Some(&cur) = regions.get(idx) else {
-            break;
-        };
-        pop_closed_regions(regions, cur, stack);
-        let parent = stack.last().copied().unwrap_or(NO_REGION_PARENT);
-        if let Some(slot) = regions.get_mut(idx) {
-            slot.parent = parent;
+        self.out.scope_regions.sort_unstable_by_key(|reg| {
+            (reg.origin.sort_key(), reg.start, Reverse(reg.end), reg.seq)
+        });
+        self.scratch.region_stack.clear();
+        if self.scratch.region_stack.capacity() > SEMANTIC_AUX_SOFT_CAP {
+            self.scratch.region_stack.shrink_to(SEMANTIC_AUX_SOFT_CAP);
         }
-        if let Ok(raw_idx) = u32::try_from(idx) {
-            stack.push(raw_idx);
+        for idx in 0..self.out.scope_regions.len() {
+            let Some(&cur) = self.out.scope_regions.get(idx) else {
+                break;
+            };
+            self.pop_closed_regions(cur);
+            let parent = match self.scratch.region_stack.last() {
+                Some(&top) => top,
+                None => NO_REGION_PARENT,
+            };
+            if let Some(slot) = self.out.scope_regions.get_mut(idx) {
+                slot.parent = parent;
+            }
+            if let Ok(raw_idx) = u32::try_from(idx) {
+                self.scratch.region_stack.push(raw_idx);
+            }
         }
     }
 }
@@ -508,77 +491,94 @@ pub(super) fn finalize_into(
     directive_targets: &FxHashMap<BindingIdx, BindingId>,
     branch_aliases: &[BranchAlias],
     qual_head_bloom: [u64; 4],
-    mut scratch: FinalizeScratch<'_>,
+    scratch: FinalizeScratch<'_>,
     out: &mut FinalizeOut<'_>,
 ) -> Result<(), ArenaHandleError> {
     semantic_types::compute_scope_depths(arena, out.scope_depths)?;
-    finalize_scope_regions(out.scope_regions, scratch.region_stack);
+    let mut finalizer = Finalizer {
+        arena,
+        directive_targets,
+        scratch,
+        out,
+    };
+    finalizer.finalize_scope_regions();
 
     let binding_count = arena.bindings.len();
-    out.site_reads.clear();
-    out.site_reads.reserve(binding_count);
-    out.site_value_reads.clear();
-    out.site_value_reads.reserve(binding_count);
-    out.binding_nodes.clear();
-    out.binding_nodes.reserve(binding_count);
+    finalizer.out.site_reads.clear();
+    finalizer.out.site_reads.reserve(binding_count);
+    finalizer.out.site_value_reads.clear();
+    finalizer.out.site_value_reads.reserve(binding_count);
+    finalizer.out.binding_nodes.clear();
+    finalizer.out.binding_nodes.reserve(binding_count);
     for binding in arena.bindings.iter() {
-        out.site_reads.push(AccessCount(binding.all_reads));
-        out.site_value_reads.push(AccessCount(binding.value_reads));
-        out.binding_nodes.push(binding.decl_node);
+        finalizer
+            .out
+            .site_reads
+            .push(AccessCount(binding.all_reads));
+        finalizer
+            .out
+            .site_value_reads
+            .push(AccessCount(binding.value_reads));
+        finalizer.out.binding_nodes.push(binding.decl_node);
     }
     for &BranchAlias { older, newer } in branch_aliases.iter().rev() {
-        let add_all = out
+        let add_all = finalizer
+            .out
             .site_reads
             .get(newer.index())
             .ok_or(ArenaHandleError::InvalidBinding(newer))?
             .0;
-        let older_all = out
+        let older_all = finalizer
+            .out
             .site_reads
             .get_mut(older.index())
             .ok_or(ArenaHandleError::InvalidBinding(older))?;
         older_all.0 = older_all.0.saturating_add(add_all);
-        let add_val = out
+        let add_val = finalizer
+            .out
             .site_value_reads
             .get(newer.index())
             .ok_or(ArenaHandleError::InvalidBinding(newer))?
             .0;
-        let older_val = out
+        let older_val = finalizer
+            .out
             .site_value_reads
             .get_mut(older.index())
             .ok_or(ArenaHandleError::InvalidBinding(older))?;
         older_val.0 = older_val.0.saturating_add(add_val);
     }
 
-    scratch.targets.clear();
-    scratch
+    finalizer.scratch.targets.clear();
+    finalizer
+        .scratch
         .targets
         .resize(binding_count, BindingTarget::Unresolved);
-    out.symbols.clear();
-    out.additional_decls.clear();
+    finalizer.out.symbols.clear();
+    finalizer.out.additional_decls.clear();
     for scope_idx in 0..arena.scopes.len() {
         let Ok(raw_sid) = u32::try_from(scope_idx) else {
             break;
         };
         let sid = ScopeId::from_u32(raw_sid);
-        build_scope_symbols(arena, raw_sid, sid, &mut scratch, out)?;
+        finalizer.build_scope_symbols(raw_sid, sid)?;
     }
-    resolve_shadowed_and_proxies(
-        arena,
-        out.site_reads,
-        out.site_value_reads,
-        directive_targets,
-        scratch.targets,
-        out.symbols,
-    )?;
+    for scope_idx in 1..arena.scopes.len() {
+        let Ok(raw_sid) = u32::try_from(scope_idx) else {
+            break;
+        };
+        finalizer.populate_scope_shadowed_nodes(ScopeId::from_u32(raw_sid))?;
+    }
+    finalizer.mark_direct_non_symbol_targets();
+    finalizer.resolve_proxies()?;
 
-    out.occurrences_map.clear();
-    out.occurrences_map.reserve(raw_occurrences.len());
+    finalizer.out.occurrences_map.clear();
+    finalizer.out.occurrences_map.reserve(raw_occurrences.len());
     for &(key, rec) in raw_occurrences {
-        let final_occ = resolve_recorded_occ(rec, arena, scratch.targets)?;
-        out.occurrences_map.extend([(key, final_occ)]);
+        let final_occ = resolve_recorded_occ(rec, arena, finalizer.scratch.targets)?;
+        finalizer.out.occurrences_map.extend([(key, final_occ)]);
     }
-    *out.qual_head_bloom = qual_head_bloom;
-    out.last_occ.set(LastOccCache::Empty);
+    *finalizer.out.qual_head_bloom = qual_head_bloom;
+    finalizer.out.last_occ.set(LastOccCache::Empty);
     Ok(())
 }
 

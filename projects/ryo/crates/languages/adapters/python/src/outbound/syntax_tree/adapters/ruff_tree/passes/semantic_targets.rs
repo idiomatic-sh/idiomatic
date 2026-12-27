@@ -14,75 +14,74 @@ use ruff_text_size::Ranged as _;
 use ryo_language::Flag;
 use ryo_language::walk::concepts::syntax_stream::schema::BindingAccess;
 
-/// Resolve and record deletion of a single `ExprName` target.
-fn visit_delete_name<'ast>(
-    driver: &mut SemanticDriver<'ast, '_>,
-    name: &'ast ExprName,
-) -> Result<(), ArenaHandleError> {
-    let scope = driver.arena.scope_id;
-    let ident = IdentSlice(name.id.as_str());
-    let directive = driver.directive_in_scope(scope, ident)?;
-    let occ_res = match directive {
-        DirectiveLookup::Global(OptBinding::Some(id)) | DirectiveLookup::Nonlocal(id) => {
-            driver.arena.add_ref_del(id)?;
-            OccResolution::Binding(id)
-        }
-        DirectiveLookup::Global(OptBinding::None) => {
-            if driver.is_builtin(ident) == Flag::Raised {
-                OccResolution::Builtin
-            } else {
-                OccResolution::ExternalGlobal
+impl<'ast> SemanticDriver<'ast, '_> {
+    /// Resolve and record deletion of a single `ExprName` target.
+    fn visit_delete_name(&mut self, name: &'ast ExprName) -> Result<(), ArenaHandleError> {
+        let scope = self.arena.scope_id;
+        let ident = IdentSlice(name.id.as_str());
+        let directive = self.directive_in_scope(scope, ident)?;
+        let occ_res = match directive {
+            DirectiveLookup::Global(OptBinding::Some(id)) | DirectiveLookup::Nonlocal(id) => {
+                self.arena.add_ref_del(id)?;
+                OccResolution::Binding(id)
             }
-        }
-        DirectiveLookup::Local => {
-            let before = driver.arena.scope_get(scope, ident.0)?;
-            if let OptBinding::Some(id) = before {
-                driver.arena.add_ref_del(id)?;
-            }
-            match before {
-                OptBinding::Some(id) => {
-                    let kind = driver.arena.binding(id)?.kind;
-                    if matches!(
-                        kind,
-                        ArenaBindingKind::Deletion
-                            | ArenaBindingKind::UnboundException(OptBinding::None)
-                    ) {
-                        OccResolution::Unbound
-                    } else {
-                        OccResolution::Binding(id)
-                    }
-                }
-                OptBinding::None => {
-                    if driver.is_builtin(ident) == Flag::Raised {
-                        OccResolution::Builtin
-                    } else {
-                        OccResolution::Unbound
-                    }
+            DirectiveLookup::Global(OptBinding::None) => {
+                if self.is_builtin(ident) == Flag::Raised {
+                    OccResolution::Builtin
+                } else {
+                    OccResolution::ExternalGlobal
                 }
             }
-        }
-    };
-    let del_bid = driver.arena.push_binding(
-        name.range(),
-        ArenaBindingKind::Deletion,
-        BindingFlags::DELETED,
-        QualPrefix::NONE,
-        OptIdent::None,
-        OptIdent::None,
-    );
-    driver.add_to_scope(scope, ident, del_bid)?;
-    let occ_target = semantic_types::target(driver.origin, name.range(), RuffNodeKind::ExprName);
-    driver.set_binding_node(del_bid, occ_target)?;
-    driver.put_occ(
-        occ_target,
-        RecordedOcc {
-            resolution: occ_res,
-            access: BindingAccess::ReadWrite,
-            use_site_reads: Flag::Lowered,
-            qual_eligible: Flag::Lowered,
-        },
-    );
-    Ok(())
+            DirectiveLookup::Local => {
+                let before = self.arena.scope_get(scope, ident.0)?;
+                if let OptBinding::Some(id) = before {
+                    self.arena.add_ref_del(id)?;
+                }
+                match before {
+                    OptBinding::Some(id) => {
+                        let kind = self.arena.binding(id)?.kind;
+                        if matches!(
+                            kind,
+                            ArenaBindingKind::Deletion
+                                | ArenaBindingKind::UnboundException(OptBinding::None)
+                        ) {
+                            OccResolution::Unbound
+                        } else {
+                            OccResolution::Binding(id)
+                        }
+                    }
+                    OptBinding::None => {
+                        if self.is_builtin(ident) == Flag::Raised {
+                            OccResolution::Builtin
+                        } else {
+                            OccResolution::Unbound
+                        }
+                    }
+                }
+            }
+        };
+        let del_bid = self.arena.push_binding(
+            name.range(),
+            ArenaBindingKind::Deletion,
+            BindingFlags::DELETED,
+            QualPrefix::NONE,
+            OptIdent::None,
+            OptIdent::None,
+        );
+        self.add_to_scope(scope, ident, del_bid)?;
+        let occ_target = semantic_types::target(self.origin, name.range(), RuffNodeKind::ExprName);
+        self.set_binding_node(del_bid, occ_target)?;
+        self.put_occ(
+            occ_target,
+            RecordedOcc {
+                resolution: occ_res,
+                access: BindingAccess::ReadWrite,
+                use_site_reads: Flag::Lowered,
+                qual_eligible: Flag::Lowered,
+            },
+        );
+        Ok(())
+    }
 }
 
 /// Iteratively visit a `del` target expression.
@@ -91,12 +90,12 @@ pub(super) fn visit_delete_target<'ast>(
     root: &'ast Expr,
 ) -> Result<(), ArenaHandleError> {
     if let Expr::Name(name) = root {
-        return visit_delete_name(driver, name);
+        return driver.visit_delete_name(name);
     }
     let mut stack = vec![root];
     while let Some(target) = stack.pop() {
         match target {
-            Expr::Name(name) => visit_delete_name(driver, name)?,
+            Expr::Name(name) => driver.visit_delete_name(name)?,
             Expr::Attribute(attr) => semantic_expr::visit_expr(driver, &attr.value)?,
             Expr::Subscript(sub) => {
                 semantic_expr::visit_expr(driver, &sub.value)?;

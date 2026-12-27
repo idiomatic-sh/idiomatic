@@ -424,13 +424,12 @@ fn deep_nested_if_collect_globals_runs_iteratively_on_512kib_stack() {
 
                 let mut scratch = SemanticScratch::new();
                 let mut sem = PySemantic::new_empty();
-                PySemantic::build_into(
+                sem.build_into(
                     &module,
                     PySourceType::Python,
                     PythonVersion::PY313,
                     &empty_ann,
                     &mut scratch,
-                    &mut sem,
                 )
                 .expect("full semantic build succeeds on 4000-deep nested if on 512 KiB stack");
 
@@ -463,13 +462,12 @@ fn distinct_qualified_binding_targets_retain_linear_bytes_and_render_on_demand()
     let empty_ann = annotations::empty();
     let mut scratch = SemanticScratch::new();
     let mut sem = PySemantic::new_empty();
-    PySemantic::build_into(
+    sem.build_into(
         parsed.syntax(),
         PySourceType::Python,
         PythonVersion::PY313,
         &empty_ann,
         &mut scratch,
-        &mut sem,
     )
     .expect("semantic build succeeds");
 

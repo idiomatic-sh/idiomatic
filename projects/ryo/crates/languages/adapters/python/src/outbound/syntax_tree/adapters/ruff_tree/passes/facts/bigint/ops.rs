@@ -3,7 +3,7 @@
 use super::super::super::super::types::FactMiss;
 use super::{
     BigInt, BitOp, IntPowValue, IntSign, MAX_BITS, MAX_LIMBS, high_u32, low_u32, mag_bit,
-    mag_bit_len, mag_bits_from, make_f64, shl_mag, trim_limbs,
+    mag_bit_len, mag_bits_from, make_f64, shl_mag, trimmed_limbs,
 };
 use core::cmp::Ordering;
 use ryo_language::Flag;
@@ -22,8 +22,14 @@ fn add_mag(lhs: &[u32], rhs: &[u32], max_limbs: usize) -> Result<Vec<u32>, FactM
     let mut out = Vec::with_capacity(len.saturating_add(1_usize));
     let mut carry = 0_u64;
     for idx in 0_usize..len {
-        let lhs_limb = u64::from(lhs.get(idx).copied().unwrap_or(0_u32));
-        let rhs_limb = u64::from(rhs.get(idx).copied().unwrap_or(0_u32));
+        let lhs_limb = u64::from(match lhs.get(idx) {
+            Some(&val) => val,
+            None => 0_u32,
+        });
+        let rhs_limb = u64::from(match rhs.get(idx) {
+            Some(&val) => val,
+            None => 0_u32,
+        });
         let sum = lhs_limb + rhs_limb + carry;
         out.push(low_u32(sum));
         carry = u64::from(high_u32(sum));
@@ -31,7 +37,7 @@ fn add_mag(lhs: &[u32], rhs: &[u32], max_limbs: usize) -> Result<Vec<u32>, FactM
     if carry > 0_u64 {
         out.push(low_u32(carry));
     }
-    trim_limbs(&mut out);
+    let out = trimmed_limbs(out);
     if out.len() > max_limbs {
         return Err(FactMiss::Overflow);
     }
@@ -44,7 +50,10 @@ fn sub_mag(lhs: &[u32], rhs: &[u32]) -> Vec<u32> {
     let mut borrow = 0_u64;
     for (idx, &a_limb) in lhs.iter().enumerate() {
         let lhs_val = u64::from(a_limb);
-        let rhs_val = u64::from(rhs.get(idx).copied().unwrap_or(0_u32)) + borrow;
+        let rhs_val = u64::from(match rhs.get(idx) {
+            Some(&val) => val,
+            None => 0_u32,
+        }) + borrow;
         if lhs_val >= rhs_val {
             out.push(low_u32(lhs_val - rhs_val));
             borrow = 0_u64;
@@ -53,24 +62,31 @@ fn sub_mag(lhs: &[u32], rhs: &[u32]) -> Vec<u32> {
             borrow = 1_u64;
         }
     }
-    trim_limbs(&mut out);
-    out
+    trimmed_limbs(out)
 }
 
-/// Accumulate `factor * rhs` into `out[offset..]` (bounded by `MAX_LIMBS`).
-fn mul_add_limb(out: &mut [u32], offset: usize, factor: u64, rhs: &[u32]) {
-    let mut carry = 0_u64;
-    for (idx, &b_limb) in rhs.iter().enumerate() {
-        let slot = offset + idx;
-        let cur = u64::from(out.get(slot).copied().unwrap_or(0_u32));
-        let prod = factor * u64::from(b_limb) + cur + carry;
-        if let Some(dest) = out.get_mut(slot) {
-            *dest = low_u32(prod);
+/// Mutable output limb slice accumulator for schoolbook multiplication.
+struct MulSlice<'buf>(&'buf mut [u32]);
+
+impl MulSlice<'_> {
+    /// Accumulate `factor * rhs` into `self[offset..]` (bounded by `MAX_LIMBS`).
+    fn add_scaled(&mut self, offset: usize, factor: u64, rhs: &[u32]) {
+        let mut carry = 0_u64;
+        for (idx, &b_limb) in rhs.iter().enumerate() {
+            let slot = offset + idx;
+            let cur = u64::from(match self.0.get(slot) {
+                Some(&val) => val,
+                None => 0_u32,
+            });
+            let prod = factor * u64::from(b_limb) + cur + carry;
+            if let Some(dest) = self.0.get_mut(slot) {
+                *dest = low_u32(prod);
+            }
+            carry = u64::from(high_u32(prod));
         }
-        carry = u64::from(high_u32(prod));
-    }
-    if let Some(dest) = out.get_mut(offset + rhs.len()) {
-        *dest = low_u32(u64::from(*dest) + carry);
+        if let Some(dest) = self.0.get_mut(offset + rhs.len()) {
+            *dest = low_u32(u64::from(*dest) + carry);
+        }
     }
 }
 
@@ -84,10 +100,11 @@ fn mul_mag(lhs: &[u32], rhs: &[u32]) -> Result<Vec<u32>, FactMiss> {
         return Err(FactMiss::Overflow);
     }
     let mut out = vec![0_u32; lhs.len().saturating_add(rhs.len())];
+    let mut accum = MulSlice(&mut out);
     for (idx, &a_limb) in lhs.iter().enumerate() {
-        mul_add_limb(&mut out, idx, u64::from(a_limb), rhs);
+        accum.add_scaled(idx, u64::from(a_limb), rhs);
     }
-    trim_limbs(&mut out);
+    let out = trimmed_limbs(out);
     if out.len() > MAX_LIMBS {
         return Err(FactMiss::Overflow);
     }
@@ -106,16 +123,23 @@ fn shr_mag(limbs: &[u32], shift: u32) -> Vec<u32> {
     let bit_shift = shift & 31_u32;
     let mut out = Vec::with_capacity(limbs.len() - word_shift);
     if bit_shift == 0_u32 {
-        out.extend_from_slice(limbs.get(word_shift..).unwrap_or_default());
+        if let Some(tail) = limbs.get(word_shift..) {
+            out.extend_from_slice(tail);
+        }
     } else {
         for idx in word_shift..limbs.len() {
-            let lo = limbs.get(idx).copied().unwrap_or(0_u32) >> bit_shift;
-            let hi = limbs.get(idx + 1_usize).copied().unwrap_or(0_u32) << (32_u32 - bit_shift);
+            let lo = match limbs.get(idx) {
+                Some(&val) => val,
+                None => 0_u32,
+            } >> bit_shift;
+            let hi = match limbs.get(idx + 1_usize) {
+                Some(&val) => val,
+                None => 0_u32,
+            } << (32_u32 - bit_shift);
             out.push(lo | hi);
         }
     }
-    trim_limbs(&mut out);
-    out
+    trimmed_limbs(out)
 }
 
 /// Convert a magnitude with `<= 4` limbs into `u128`.
@@ -140,16 +164,47 @@ fn u128_to_mag(mut val: u128) -> Vec<u32> {
     out
 }
 
-/// Shift `rem` left by 1 bit and insert `bit` at bit 0 (bounded by `MAX_LIMBS`).
-fn shl1_insert_bit(rem: &mut Vec<u32>, bit: u32) {
-    let mut carry = bit;
-    for limb in rem.iter_mut() {
-        let next_carry = *limb >> 31_u32;
-        *limb = (*limb << 1_u32) | carry;
-        carry = next_carry;
+/// In-place remainder register for binary long division.
+struct RemAccum {
+    /// Little-endian normalized remainder limbs.
+    limbs: Vec<u32>,
+}
+
+impl RemAccum {
+    /// Shift the remainder left by 1 bit and insert `bit` at bit 0.
+    fn shl1_insert_bit(&mut self, bit: u32) {
+        let mut carry = bit;
+        for limb in &mut self.limbs {
+            let next_carry = *limb >> 31_u32;
+            *limb = (*limb << 1_u32) | carry;
+            carry = next_carry;
+        }
+        if carry != 0_u32 {
+            self.limbs.push(carry);
+        }
     }
-    if carry != 0_u32 {
-        rem.push(carry);
+
+    /// Subtract `rhs` from `self` in place assuming `self >= rhs`.
+    fn sub_in_place(&mut self, rhs: &[u32]) {
+        let mut borrow = 0_u64;
+        for (idx, slot) in self.limbs.iter_mut().enumerate() {
+            let lhs_val = u64::from(*slot);
+            let rhs_val = u64::from(match rhs.get(idx) {
+                Some(&val) => val,
+                None => 0_u32,
+            }) + borrow;
+            if lhs_val >= rhs_val {
+                *slot = low_u32(lhs_val - rhs_val);
+                borrow = 0_u64;
+            } else {
+                *slot = low_u32((1_u64 << 32_u32) + lhs_val - rhs_val);
+                borrow = 1_u64;
+            }
+        }
+        while self.limbs.last() == Some(&0_u32) {
+            let popped = self.limbs.pop();
+            debug_assert_eq!(popped, Some(0_u32), "trailing zero limb popped");
+        }
     }
 }
 
@@ -168,21 +223,21 @@ fn div_rem_mag(lhs: &[u32], rhs: &[u32]) -> (Vec<u32>, Vec<u32>) {
     let total_bits = mag_bit_len(lhs);
     let q_words = usize::try_from(total_bits.div_ceil(32_u32)).unwrap_or(0_usize);
     let mut quot = vec![0_u32; q_words];
-    let mut rem: Vec<u32> = Vec::with_capacity(rhs.len().saturating_add(1_usize));
+    let mut rem = RemAccum {
+        limbs: Vec::with_capacity(rhs.len().saturating_add(1_usize)),
+    };
     for bit_idx in (0_u32..total_bits).rev() {
         let bit = u32::try_from(mag_bit(lhs, bit_idx)).unwrap_or(0_u32);
-        shl1_insert_bit(&mut rem, bit);
-        if cmp_mag(&rem, rhs) != Ordering::Less {
-            rem = sub_mag(&rem, rhs);
+        rem.shl1_insert_bit(bit);
+        if cmp_mag(&rem.limbs, rhs) != Ordering::Less {
+            rem.sub_in_place(rhs);
             let word = usize::try_from(bit_idx >> 5_u32).unwrap_or(usize::MAX);
             if let Some(slot) = quot.get_mut(word) {
                 *slot |= 1_u32 << (bit_idx & 31_u32);
             }
         }
     }
-    trim_limbs(&mut quot);
-    trim_limbs(&mut rem);
-    (quot, rem)
+    (trimmed_limbs(quot), trimmed_limbs(rem.limbs))
 }
 
 /// Convert signed `BigInt` into two's-complement padded words of length `width` (`sign_ext` word).
@@ -198,7 +253,10 @@ fn to_twos_complement(val: &BigInt, width: usize) -> (Vec<u32>, u32) {
     }
     let mut carry = 1_u64;
     for (idx, dest) in words.iter_mut().enumerate() {
-        let inv = u64::from(!val.limbs.get(idx).copied().unwrap_or(0_u32));
+        let inv = u64::from(!match val.limbs.get(idx) {
+            Some(&limb) => limb,
+            None => 0_u32,
+        });
         let sum = inv + carry;
         *dest = low_u32(sum);
         carry = u64::from(high_u32(sum));
@@ -209,7 +267,7 @@ fn to_twos_complement(val: &BigInt, width: usize) -> (Vec<u32>, u32) {
 /// Convert two's-complement words plus `sign_word` (`0` or `u32::MAX`) back to a [`BigInt`].
 fn from_twos_complement(mut words: Vec<u32>, sign_word: u32) -> Result<BigInt, FactMiss> {
     if sign_word == 0_u32 {
-        trim_limbs(&mut words);
+        let words = trimmed_limbs(words);
         if words.len() > MAX_LIMBS {
             return Err(FactMiss::Overflow);
         }
@@ -227,7 +285,7 @@ fn from_twos_complement(mut words: Vec<u32>, sign_word: u32) -> Result<BigInt, F
     if carry > 0_u64 {
         words.push(low_u32(carry));
     }
-    trim_limbs(&mut words);
+    let words = trimmed_limbs(words);
     if words.len() > MAX_LIMBS {
         return Err(FactMiss::Overflow);
     }
@@ -249,14 +307,26 @@ pub(super) fn negate(val: BigInt) -> BigInt {
     }
 }
 
+/// Enforce the bounded arithmetic limb limit on an input operand before running arithmetic.
+#[inline]
+const fn check_arith_bounds(val: &BigInt) -> Result<(), FactMiss> {
+    if val.limbs.len() > MAX_LIMBS {
+        return Err(FactMiss::Overflow);
+    }
+    Ok(())
+}
+
 /// Bitwise inversion (`~val == -(val + 1)`).
 pub(super) fn bitnot(val: &BigInt) -> Result<BigInt, FactMiss> {
+    check_arith_bounds(val)?;
     let one = BigInt::from_u64(1_u64);
     Ok(negate(add(val, &one)?))
 }
 
 /// Exact integer addition (`lhs + rhs`).
 pub(super) fn add(lhs: &BigInt, rhs: &BigInt) -> Result<BigInt, FactMiss> {
+    check_arith_bounds(lhs)?;
+    check_arith_bounds(rhs)?;
     if lhs.sign == rhs.sign {
         let limbs = add_mag(&lhs.limbs, &rhs.limbs, MAX_LIMBS)?;
         return Ok(BigInt::from_parts(lhs.sign, limbs));
@@ -276,11 +346,15 @@ pub(super) fn add(lhs: &BigInt, rhs: &BigInt) -> Result<BigInt, FactMiss> {
 
 /// Exact integer subtraction (`lhs - rhs`).
 pub(super) fn sub(lhs: &BigInt, rhs: &BigInt) -> Result<BigInt, FactMiss> {
+    check_arith_bounds(lhs)?;
+    check_arith_bounds(rhs)?;
     add(lhs, &negate(rhs.clone()))
 }
 
 /// Exact integer multiplication (`lhs * rhs`).
 pub(super) fn mul(lhs: &BigInt, rhs: &BigInt) -> Result<BigInt, FactMiss> {
+    check_arith_bounds(lhs)?;
+    check_arith_bounds(rhs)?;
     let limbs = mul_mag(&lhs.limbs, &rhs.limbs)?;
     let sign = if lhs.sign == rhs.sign {
         IntSign::NonNegative
@@ -292,6 +366,8 @@ pub(super) fn mul(lhs: &BigInt, rhs: &BigInt) -> Result<BigInt, FactMiss> {
 
 /// Exact Python floor division (`lhs // rhs`).
 pub(super) fn floor_div(lhs: &BigInt, rhs: &BigInt) -> Result<BigInt, FactMiss> {
+    check_arith_bounds(lhs)?;
+    check_arith_bounds(rhs)?;
     if rhs.is_zero() == Flag::Raised {
         return Err(FactMiss::Inapplicable);
     }
@@ -311,6 +387,8 @@ pub(super) fn floor_div(lhs: &BigInt, rhs: &BigInt) -> Result<BigInt, FactMiss> 
 
 /// Exact Python floor modulo (`lhs % rhs`).
 pub(super) fn floor_mod(lhs: &BigInt, rhs: &BigInt) -> Result<BigInt, FactMiss> {
+    check_arith_bounds(lhs)?;
+    check_arith_bounds(rhs)?;
     if rhs.is_zero() == Flag::Raised {
         return Err(FactMiss::Inapplicable);
     }
@@ -328,6 +406,8 @@ pub(super) fn floor_mod(lhs: &BigInt, rhs: &BigInt) -> Result<BigInt, FactMiss> 
 
 /// Exact Python true division (`lhs / rhs`) matching `CPython` `long_true_divide`.
 pub(super) fn true_div_f64(lhs: &BigInt, rhs: &BigInt) -> Result<f64, FactMiss> {
+    check_arith_bounds(lhs)?;
+    check_arith_bounds(rhs)?;
     if rhs.is_zero() == Flag::Raised {
         return Err(FactMiss::Inapplicable);
     }
@@ -403,8 +483,121 @@ pub(super) fn true_div_f64(lhs: &BigInt, rhs: &BigInt) -> Result<f64, FactMiss> 
     Ok(make_f64(out_sign, exp_bits, mantissa))
 }
 
+/// Maximum buffer capacity required for intermediate bounded binary-squaring products.
+const POW_BUF_LIMBS: usize = MAX_LIMBS + 4_usize;
+
+/// Preallocated zero-allocation-in-loop workspace for bounded binary exponentiation.
+struct PowWorkspace {
+    /// Accumulated magnitude buffer (active prefix is `..acc_len`).
+    acc: Vec<u32>,
+    /// Active normalized limb count in `acc`.
+    acc_len: usize,
+    /// Repeatedly squared base magnitude buffer (active prefix is `..base_len`).
+    base: Vec<u32>,
+    /// Active normalized limb count in `base`.
+    base_len: usize,
+    /// Scratch product buffer swapped with `acc` or `base` after each multiplication.
+    scratch: Vec<u32>,
+}
+
+impl PowWorkspace {
+    /// Allocate fixed-size limb workspaces initialized to `acc = 1`, `base = |lhs|`.
+    fn new(lhs_limbs: &[u32]) -> Self {
+        let mut acc = vec![0_u32; POW_BUF_LIMBS];
+        if let Some(first) = acc.first_mut() {
+            *first = 1_u32;
+        }
+        let mut base = vec![0_u32; POW_BUF_LIMBS];
+        let base_len = lhs_limbs.len();
+        if let Some(dest) = base.get_mut(..base_len) {
+            dest.copy_from_slice(lhs_limbs);
+        }
+        Self {
+            acc,
+            acc_len: 1_usize,
+            base,
+            base_len,
+            scratch: vec![0_u32; POW_BUF_LIMBS],
+        }
+    }
+
+    /// Multiply `acc` by `base` in place using `self.scratch` without heap allocation.
+    fn mul_acc_by_base(&mut self) -> Result<(), FactMiss> {
+        let Some(lhs) = self.acc.get(..self.acc_len) else {
+            return Err(FactMiss::Overflow);
+        };
+        let Some(rhs) = self.base.get(..self.base_len) else {
+            return Err(FactMiss::Overflow);
+        };
+        if mag_bit_len(lhs).saturating_add(mag_bit_len(rhs)) > MAX_BITS.saturating_add(32_u32) {
+            return Err(FactMiss::Overflow);
+        }
+        let needed = lhs.len().saturating_add(rhs.len());
+        let Some(dst) = self.scratch.get_mut(..needed) else {
+            return Err(FactMiss::Overflow);
+        };
+        dst.fill(0_u32);
+        let mut accum = MulSlice(dst);
+        for (idx, &a_limb) in lhs.iter().enumerate() {
+            accum.add_scaled(idx, u64::from(a_limb), rhs);
+        }
+        let mut new_len = 0_usize;
+        for (idx, &limb) in self.scratch.iter().take(needed).enumerate() {
+            if limb != 0_u32 {
+                new_len = idx + 1_usize;
+            }
+        }
+        if new_len > MAX_LIMBS {
+            return Err(FactMiss::Overflow);
+        }
+        core::mem::swap(&mut self.acc, &mut self.scratch);
+        self.acc_len = new_len;
+        Ok(())
+    }
+
+    /// Square `base` in place using `self.scratch` without heap allocation.
+    fn square_base(&mut self) -> Result<(), FactMiss> {
+        let Some(src) = self.base.get(..self.base_len) else {
+            return Err(FactMiss::Overflow);
+        };
+        if mag_bit_len(src).saturating_mul(2_u32) > MAX_BITS.saturating_add(32_u32) {
+            return Err(FactMiss::Overflow);
+        }
+        let needed = src.len().saturating_mul(2_usize);
+        let Some(dst) = self.scratch.get_mut(..needed) else {
+            return Err(FactMiss::Overflow);
+        };
+        dst.fill(0_u32);
+        let mut accum = MulSlice(dst);
+        for (idx, &a_limb) in src.iter().enumerate() {
+            accum.add_scaled(idx, u64::from(a_limb), src);
+        }
+        let mut new_len = 0_usize;
+        for (idx, &limb) in self.scratch.iter().take(needed).enumerate() {
+            if limb != 0_u32 {
+                new_len = idx + 1_usize;
+            }
+        }
+        if new_len > MAX_LIMBS {
+            return Err(FactMiss::Overflow);
+        }
+        core::mem::swap(&mut self.base, &mut self.scratch);
+        self.base_len = new_len;
+        Ok(())
+    }
+
+    /// Consume the workspace into a normalized [`BigInt`] with `sign`.
+    fn into_bigint(mut self, sign: IntSign) -> BigInt {
+        self.acc.truncate(self.acc_len);
+        self.acc.shrink_to_fit();
+        BigInt::from_parts(sign, self.acc)
+    }
+}
+
 /// Bounded exact Python exponentiation (`lhs ** rhs`).
 pub(super) fn pow(lhs: &BigInt, rhs: &BigInt) -> Result<IntPowValue, FactMiss> {
+    check_arith_bounds(lhs)?;
+    check_arith_bounds(rhs)?;
     if rhs.is_zero() == Flag::Raised {
         return Ok(IntPowValue::Int(BigInt::from_u64(1_u64)));
     }
@@ -439,22 +632,28 @@ pub(super) fn pow(lhs: &BigInt, rhs: &BigInt) -> Result<IntPowValue, FactMiss> {
     if exp > MAX_BITS {
         return Err(FactMiss::Overflow);
     }
-    let mut base = lhs.clone();
-    let mut acc = BigInt::from_u64(1_u64);
+    let out_sign = if lhs.sign == IntSign::Negative && (exp & 1_u32) == 1_u32 {
+        IntSign::Negative
+    } else {
+        IntSign::NonNegative
+    };
+    let mut workspace = PowWorkspace::new(&lhs.limbs);
     while exp > 0_u32 {
         if (exp & 1_u32) == 1_u32 {
-            acc = mul(&acc, &base)?;
+            workspace.mul_acc_by_base()?;
         }
         exp >>= 1_u32;
         if exp > 0_u32 {
-            base = mul(&base, &base)?;
+            workspace.square_base()?;
         }
     }
-    Ok(IntPowValue::Int(acc))
+    Ok(IntPowValue::Int(workspace.into_bigint(out_sign)))
 }
 
 /// Bounded exact left shift (`lhs << rhs`).
 pub(super) fn shl(lhs: &BigInt, rhs: &BigInt) -> Result<BigInt, FactMiss> {
+    check_arith_bounds(lhs)?;
+    check_arith_bounds(rhs)?;
     if rhs.sign == IntSign::Negative {
         return Err(FactMiss::Inapplicable);
     }
@@ -471,6 +670,8 @@ pub(super) fn shl(lhs: &BigInt, rhs: &BigInt) -> Result<BigInt, FactMiss> {
 
 /// Exact Python arithmetic right shift (`lhs >> rhs`).
 pub(super) fn shr(lhs: &BigInt, rhs: &BigInt) -> Result<BigInt, FactMiss> {
+    check_arith_bounds(lhs)?;
+    check_arith_bounds(rhs)?;
     if rhs.sign == IntSign::Negative {
         return Err(FactMiss::Inapplicable);
     }
@@ -497,6 +698,8 @@ pub(super) fn shr(lhs: &BigInt, rhs: &BigInt) -> Result<BigInt, FactMiss> {
 
 /// Exact infinite two's-complement Python bitwise operation (`&`, `|`, `^`).
 pub(super) fn bitop(lhs: &BigInt, rhs: &BigInt, op: BitOp) -> Result<BigInt, FactMiss> {
+    check_arith_bounds(lhs)?;
+    check_arith_bounds(rhs)?;
     let width = lhs.limbs.len().max(rhs.limbs.len()).saturating_add(1_usize);
     let (a_words, a_sign) = to_twos_complement(lhs, width);
     let (b_words, b_sign) = to_twos_complement(rhs, width);

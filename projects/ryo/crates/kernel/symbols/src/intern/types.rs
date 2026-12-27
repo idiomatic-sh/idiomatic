@@ -64,6 +64,15 @@ pub struct DictionaryBytes(pub Vec<u8>);
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TextIds(pub Vec<TextId>);
 
+/// Co-mutated dictionary and output ID buffer for [`super::interface::InternServicePort::intern_all`].
+#[derive(Debug)]
+pub struct InternBatch<'a> {
+    /// Writable dictionary receiving newly interned spellings.
+    pub words: &'a mut Dictionary,
+    /// Output buffer receiving assigned text IDs in input order.
+    pub ids: &'a mut TextIds,
+}
+
 impl TextIds {
     /// Create an empty text ID buffer.
     #[must_use]

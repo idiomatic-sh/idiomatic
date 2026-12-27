@@ -26,6 +26,7 @@ mod screening_admit;
 mod screening_policy;
 mod shape;
 mod shape_validate;
+mod syntax_indep;
 mod trie;
 mod trie_select;
 mod trie_splits;

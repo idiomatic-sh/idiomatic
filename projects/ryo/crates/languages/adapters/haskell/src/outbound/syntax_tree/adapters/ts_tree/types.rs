@@ -6,9 +6,10 @@ use core::fmt::{Debug, Formatter, Result as FmtResult};
 use core::marker::PhantomData;
 use rustc_hash::FxHashMap;
 use ryo_language::walk::concepts::lexical_scope::schema::BuiltinStatus;
+use ryo_language::walk::concepts::syntax_stream::schema::RawComment;
 use ryo_language::walk::concepts::syntax_tree::schema::SiblingEdges;
 use ryo_language::{ByteSpan, FieldCode, Flag, KindBits, NameText, Offset};
-use tree_sitter::{Node as TsNode, Parser, Tree};
+use tree_sitter::{Node as TsNode, Parser, Tree, TreeCursor};
 
 /// O(1) root node identity avoiding `TsNode::parent()` C-FFI walks during span projection.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -83,20 +84,41 @@ pub(super) enum LeafToken {
     Present(KindBits),
 }
 
-/// Worker-local reusable parser storage retained across Haskell files.
+/// Reusable worker-local `tree_sitter::Parser` slot.
+pub(crate) enum ParserSlot {
+    /// Parser has not been initialized yet (or was released after an oversized file).
+    Uninitialized,
+    /// Configured `tree-sitter-haskell` parser ready for reuse.
+    Ready(Parser),
+}
+
+/// Worker-local reusable parser and bounded analysis scratch retained across Haskell files.
 pub(crate) struct TsTreeStorage {
-    /// Reusable `tree-sitter` parser configured for Haskell.
-    pub(crate) parser: Parser,
-    /// Whether `parser` successfully loaded `tree_sitter_haskell::LANGUAGE`.
-    pub(crate) ready: Flag,
+    /// Lazily initialized `tree-sitter` parser reset on reuse and dropped above `PARSER_RETAIN_BYTES`.
+    pub(crate) parser: ParserSlot,
+    /// Reusable bounded raw comments buffer populated lazily on demand.
+    pub(crate) comments: Vec<RawComment>,
+    /// Reusable bounded syntax-error span buffer used during parse validation.
+    pub(crate) diagnostics: Vec<ByteSpan>,
 }
 
 impl Debug for TsTreeStorage {
     fn fmt(&self, f: &mut Formatter<'_>) -> FmtResult {
+        let ready = matches!(self.parser, ParserSlot::Ready(_));
         f.debug_struct("TsTreeStorage")
-            .field("ready", &self.ready)
+            .field("ready", &ready)
+            .field("comments_cap", &self.comments.capacity())
+            .field("diagnostics_cap", &self.diagnostics.capacity())
             .finish_non_exhaustive()
     }
+}
+
+/// Borrowed worker-local mutable comments scratch slot consumed at most once per file.
+pub(super) enum CommentScratch<'ast> {
+    /// Reusable worker buffer available to populate on first `comments()` query.
+    Available(&'ast mut Vec<RawComment>),
+    /// Buffer has been populated and frozen into `TsTreeReader::comments`.
+    Taken,
 }
 
 /// Borrowed UTF-8 source text of the parsed Haskell file.
@@ -175,6 +197,8 @@ pub(super) struct TsParseView<'ast> {
     pub(super) source: SourceText<'ast>,
     /// Source byte length.
     pub(super) source_len: Offset,
+    /// Borrowed worker-local comments buffer populated lazily on demand.
+    pub(super) comments: &'ast mut Vec<RawComment>,
 }
 
 /// Input bundle for constructing a `TsTreeReader` via `From`.
@@ -193,6 +217,8 @@ pub(super) struct TsTreeInput<'ast, I, G, F, S> {
     pub(super) instruments: &'ast I,
     /// Shared lexical scope service factory closure.
     pub(super) scope_factory: &'ast F,
+    /// Borrowed worker-local comments buffer populated lazily on demand.
+    pub(super) comments: &'ast mut Vec<RawComment>,
     /// Marker tying the concrete `LexicalScopeServicePort` type.
     pub(super) scope_marker: PhantomData<fn() -> S>,
 }
@@ -230,3 +256,11 @@ pub(super) struct KeyBuffer(pub(super) String);
 /// Resolved qualified name text stored in the lazy per-file table.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct QualifiedText(pub(super) Box<str>);
+
+/// Borrowed cursor and output buffer for enumerating direct AST children with sibling edges.
+pub(super) struct AstChildSink<'a, 'ast> {
+    /// Reusable `tree-sitter` cursor reset to the parent node.
+    pub(super) cursor: &'a mut TreeCursor<'ast>,
+    /// Output buffer receiving direct AST children.
+    pub(super) out: &'a mut Vec<HsNode<'ast>>,
+}

@@ -54,8 +54,10 @@ impl Display for RefusingScalar {
 fn failed_scalar_formatter_preserves_old_property_and_retained_bytes() {
     let (mut elements, mut symbols) = (Elements::empty(), Symbols::empty());
     let mut builder = author_fixture::writer(Off).table_builder(
-        &mut elements,
-        &mut symbols,
+        crate::author::concepts::element_reads::types::TableStorage {
+            elements: &mut elements,
+            symbols: &mut symbols,
+        },
         ByteSlice::from(&b"x"[..]),
     );
     author_fixture::writer(Off).enter_node(
@@ -119,7 +121,13 @@ fn implied_nodes_keep_properties_without_claiming_bytes() {
 fn check(subject: &impl BuildersServicePort) {
     let (mut elements, mut symbols) = (Elements::empty(), Symbols::empty());
     let source = ByteSlice::from(&b"<p>&amp;"[..]);
-    let mut builder = subject.table_builder(&mut elements, &mut symbols, source);
+    let mut builder = subject.table_builder(
+        crate::author::concepts::element_reads::types::TableStorage {
+            elements: &mut elements,
+            symbols: &mut symbols,
+        },
+        source,
+    );
     subject.enter_node(&mut builder, KindBits::from(1_u16), Offset::from(0_u32));
     service::enter_implied_node(&mut builder, KindBits::from(2_u16));
     subject.node_property(
@@ -209,22 +217,30 @@ fn check(subject: &impl BuildersServicePort) {
 
 #[test]
 fn diagnostics_retain_metadata_and_reset_between_sources() {
+    use crate::author::concepts::element_reads::types::TableStorage;
     let (mut elements, mut symbols) = (Elements::empty(), Symbols::empty());
     let writer = author_fixture::writer(Off);
-    let mut builder = writer.table_builder(&mut elements, &mut symbols, ByteSlice::from(&b"x"[..]));
+    let mut builder = writer.table_builder(
+        TableStorage {
+            elements: &mut elements,
+            symbols: &mut symbols,
+        },
+        ByteSlice::from(&b"x"[..]),
+    );
     writer.diagnose(
         &mut builder,
         ReportText::from("old provider"),
         Offset::from(0_u32),
         Offset::from(1_u32),
     );
+    let sem_meta = DiagnosticMetadata {
+        phase: DiagnosticPhase::Validation,
+        impact: TreeImpact::Preserved,
+        code: DiagnosticCode::from("fixture.semantic"),
+    };
     service::diagnose_with_metadata(
         &mut builder,
-        DiagnosticMetadata {
-            phase: DiagnosticPhase::Validation,
-            impact: TreeImpact::Preserved,
-            code: DiagnosticCode::from("fixture.semantic"),
-        },
+        sem_meta,
         ReportText::from("complete tree"),
         Offset::from(0_u32),
         Offset::from(1_u32),
@@ -238,77 +254,65 @@ fn diagnostics_retain_metadata_and_reset_between_sources() {
             impact: TreeImpact::Incomplete,
             code: UNSPECIFIED_CODE,
         }),
-        "untyped diagnose uses conservative parse defaults"
     );
-    assert_eq!(
-        before.get(1).map(|entry| entry.metadata),
-        Some(DiagnosticMetadata {
-            phase: DiagnosticPhase::Validation,
-            impact: TreeImpact::Preserved,
-            code: DiagnosticCode::from("fixture.semantic"),
-        }),
-        "metadata diagnostic preserves explicit phase, impact, and code"
-    );
+    assert_eq!(before.get(1).map(|entry| entry.metadata), Some(sem_meta));
     assert_eq!(
         has_incomplete_syntax(&elements),
         SyntaxCompleteness::Incomplete,
-        "incomplete diagnostic marks syntax incomplete"
     );
 
     let (mut next_symbols, next_source) = (Symbols::empty(), ByteSlice::from(&b"valid"[..]));
-    let _next_builder =
-        author_fixture::writer(Off).table_builder(&mut elements, &mut next_symbols, next_source);
+    let _next_builder = author_fixture::writer(Off).table_builder(
+        TableStorage {
+            elements: &mut elements,
+            symbols: &mut next_symbols,
+        },
+        next_source,
+    );
     assert_eq!(
         has_incomplete_syntax(&elements),
-        SyntaxCompleteness::Complete,
-        "rebuilding table clears prior syntax incompleteness"
+        SyntaxCompleteness::Complete
     );
     assert_eq!(
         author_fixture::reads().diagnostic_count(&elements),
-        Count::from(0_usize),
-        "rebuilding table resets diagnostic count"
+        Count::from(0_usize)
     );
     assert!(
         author_fixture::reads()
             .diagnostics(&elements)
             .next()
-            .is_none(),
-        "rebuilding table clears diagnostics"
+            .is_none()
     );
 
-    let mut validation_builder =
-        author_fixture::writer(Off).table_builder(&mut elements, &mut next_symbols, next_source);
+    let mut validation_builder = author_fixture::writer(Off).table_builder(
+        TableStorage {
+            elements: &mut elements,
+            symbols: &mut next_symbols,
+        },
+        next_source,
+    );
+    let val_meta = DiagnosticMetadata {
+        phase: DiagnosticPhase::Validation,
+        impact: TreeImpact::Preserved,
+        code: DiagnosticCode::from("fixture.validation"),
+    };
     service::diagnose_with_metadata(
         &mut validation_builder,
-        DiagnosticMetadata {
-            phase: DiagnosticPhase::Validation,
-            impact: TreeImpact::Preserved,
-            code: DiagnosticCode::from("fixture.validation"),
-        },
+        val_meta,
         ReportText::from("still complete"),
         Offset::from(0_u32),
         Offset::from(5_u32),
     );
     assert_eq!(
         has_incomplete_syntax(&elements),
-        SyntaxCompleteness::Complete,
-        "preserved validation diagnostic keeps syntax complete"
+        SyntaxCompleteness::Complete
     );
     assert_eq!(
         author_fixture::reads().diagnostic_count(&elements),
-        Count::from(1_usize),
-        "one validation diagnostic is counted"
+        Count::from(1_usize)
     );
     let first = author_fixture::reads().diagnostics(&elements).next();
-    assert_eq!(
-        first.map(|entry| entry.metadata),
-        Some(DiagnosticMetadata {
-            phase: DiagnosticPhase::Validation,
-            impact: TreeImpact::Preserved,
-            code: DiagnosticCode::from("fixture.validation"),
-        }),
-        "validation diagnostic metadata matches"
-    );
+    assert_eq!(first.map(|entry| entry.metadata), Some(val_meta));
 }
 
 #[test]
@@ -318,13 +322,24 @@ fn reopening_a_dirty_table_keeps_only_the_new_source_and_its_first_symbol() {
     let source = ByteSlice::from(&b"new"[..]);
     let start = Offset::from(0_u32);
     let end = Offset::from(3_u32);
-    let mut dirty = author_fixture::writer(Off).table_builder(&mut elements, &mut symbols, old);
+    let mut dirty = author_fixture::writer(Off).table_builder(
+        crate::author::concepts::element_reads::types::TableStorage {
+            elements: &mut elements,
+            symbols: &mut symbols,
+        },
+        old,
+    );
     author_fixture::writer(Off).enter_node(&mut dirty, KindBits::from(2_u16), start);
     author_fixture::writer(Off).token(&mut dirty, KindBits::from(3_u16), start, end);
     author_fixture::writer(Off).diagnose(&mut dirty, ReportText::from("old error"), start, end);
     let kit = LeafLog::default();
-    let mut fresh =
-        author_fixture::writer(kit.clone()).table_builder(&mut elements, &mut symbols, source);
+    let mut fresh = author_fixture::writer(kit.clone()).table_builder(
+        crate::author::concepts::element_reads::types::TableStorage {
+            elements: &mut elements,
+            symbols: &mut symbols,
+        },
+        source,
+    );
     author_fixture::writer(Off).token(&mut fresh, KindBits::from(7_u16), start, end);
     assert_eq!(
         author_fixture::reads().positions(&elements).count(),
@@ -438,8 +453,10 @@ fn syntax_acceptance_is_separate_and_resets_conservatively() {
     let mut symbols = Symbols::empty();
     {
         let mut builder = author_fixture::writer(Off).table_builder(
-            &mut elements,
-            &mut symbols,
+            crate::author::concepts::element_reads::types::TableStorage {
+                elements: &mut elements,
+                symbols: &mut symbols,
+            },
             ByteSlice::from(&b"x"[..]),
         );
         set_syntax_acceptance(&mut builder, SyntaxAcceptance::Rejected);

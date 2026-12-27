@@ -1,7 +1,7 @@
 //! The `row_key` contract.
 
+use super::types::GroupingBuffers;
 use crate::table::types::CellWord;
-use crate::table::types::RowBuffer;
 use crate::table::types::RowCount;
 /// Select the first source row of each distinct key.
 pub trait RowKeyServicePort: Clone + Send + Sync {
@@ -13,7 +13,6 @@ pub trait RowKeyServicePort: Clone + Send + Sync {
         &self,
         columns: impl ExactSizeIterator<Item = impl Iterator<Item = CellWord> + Clone> + Clone,
         rows: RowCount,
-        order: &mut RowBuffer,
-        kept: &mut RowBuffer,
+        buffers: &mut GroupingBuffers,
     ) -> RowCount;
 }

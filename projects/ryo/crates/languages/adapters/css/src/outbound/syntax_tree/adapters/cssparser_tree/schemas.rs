@@ -94,6 +94,12 @@ pub(super) fn token_kind(token: &Token<'_>) -> Kind {
     Kind::from(TokenSchema(token))
 }
 
+/// Construct one bounded `cssparser::Parser` over a source slice.
+#[inline]
+pub(super) fn make_parser(slice: &str) -> Parser<'_> {
+    Parser::new(slice)
+}
+
 /// Convert a `cssparser::Token` into its lexical `TokenSignificance`.
 pub(super) fn token_significance(token: &Token<'_>) -> TokenSignificance {
     TokenSignificance::from(SignificanceSchema(token))

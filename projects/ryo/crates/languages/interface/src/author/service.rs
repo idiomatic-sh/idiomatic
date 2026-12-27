@@ -191,13 +191,21 @@ impl<'a> From<ByteSlice<'a>> for ValidatedSource<'a> {
             let text = chunk.valid();
             match index {
                 0 => prefix = text,
-                _ if !text.is_empty() => recovery.push(SourceRun { start, text }),
+                _ if !text.is_empty() => {
+                    if recovery.is_empty() {
+                        recovery.reserve(4_usize);
+                    }
+                    recovery.push(SourceRun { start, text });
+                }
                 _ => {}
             }
             // Each chunk before this one ended with exactly one diagnostic.
             // Materialize single-byte widths only before a wider sequence.
             let width = chunk.invalid().len();
             if width > 1 {
+                if widths.is_empty() {
+                    widths.reserve(index.saturating_add(1_usize));
+                }
                 widths.resize(index, InvalidWidth(1));
                 widths.push(InvalidWidth(if width == 2 { 2 } else { 3 }));
             }

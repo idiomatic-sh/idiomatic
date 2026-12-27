@@ -34,120 +34,102 @@ struct RefOrDeclare<'ast> {
     anchor: BashNode<'ast>,
 }
 
-/// Record a `RefOrDeclare` action into `scope`, preserving primary anchors.
-fn apply_ref_or_declare<'ast, S>(
-    scope: &mut S,
-    anchors: &mut FxHashMap<ByteSpan, BashNode<'ast>>,
-    req: &RefOrDeclare<'ast>,
-) where
+impl<'ast, S> BashBindings<'ast, S>
+where
     S: LexicalScopeServicePort,
 {
-    scope.record_node_scope(req.decl_span);
-    let probe = RefSpec {
-        namespace: NAMESPACE_VAR,
-        name: NameText::from(req.name),
-        span: req.decl_span,
-        access: BindingAccess::Declaration,
-        builtin: req.builtin,
-    };
-    if matches!(scope.record_ref(probe), SymbolResolution::Symbol(_)) {
-        match scope.record_ref(RefSpec {
+    /// Record a `RefOrDeclare` action into `self.scope`, preserving primary anchors.
+    fn apply_ref_or_declare(&mut self, req: &RefOrDeclare<'ast>) {
+        self.scope.record_node_scope(req.decl_span);
+        let probe = RefSpec {
             namespace: NAMESPACE_VAR,
             name: NameText::from(req.name),
             span: req.decl_span,
-            access: req.ref_access,
+            access: BindingAccess::Declaration,
             builtin: req.builtin,
-        }) {
-            SymbolResolution::Symbol(_) | SymbolResolution::Builtin | SymbolResolution::Unbound => {
+        };
+        if matches!(self.scope.record_ref(probe), SymbolResolution::Symbol(_)) {
+            match self.scope.record_ref(RefSpec {
+                namespace: NAMESPACE_VAR,
+                name: NameText::from(req.name),
+                span: req.decl_span,
+                access: req.ref_access,
+                builtin: req.builtin,
+            }) {
+                SymbolResolution::Symbol(_)
+                | SymbolResolution::Builtin
+                | SymbolResolution::Unbound => {}
             }
+        } else if let DeclOutcome::Primary(_) = self.scope.declare(DeclSpec {
+            namespace: NAMESPACE_VAR,
+            name: NameText::from(req.name),
+            kind: NameText::from(req.category),
+            decl_span: req.decl_span,
+            node_span: req.node_span,
+            placement: req.placement,
+        }) {
+            self.anchors.extend([(req.node_span, req.anchor)]);
+        } else {
+            // Redeclaration keeps the primary anchor.
         }
-    } else if let DeclOutcome::Primary(_) = scope.declare(DeclSpec {
-        namespace: NAMESPACE_VAR,
-        name: NameText::from(req.name),
-        kind: NameText::from(req.category),
-        decl_span: req.decl_span,
-        node_span: req.node_span,
-        placement: req.placement,
-    }) {
-        anchors.extend([(req.node_span, req.anchor)]);
-    } else {
-        // Redeclaration keeps the primary anchor.
     }
-}
 
-/// Apply one collected Bash scope action to `scope` and `anchors`.
-fn apply_scope_action<'ast, S>(
-    scope: &mut S,
-    anchors: &mut FxHashMap<ByteSpan, BashNode<'ast>>,
-    action: &ScopeAction<'ast>,
-) where
-    S: LexicalScopeServicePort,
-{
-    match *action {
-        ScopeAction::PushScope(span) => {
-            let prev = scope.current_scope();
-            let pushed = scope.push_scope(span);
-            debug_assert!(pushed != prev, "pushed scope must differ from parent");
-        }
-        ScopeAction::PopScope => {
-            let prev = scope.current_scope();
-            let restored = scope.pop_scope();
-            debug_assert!(
-                restored != prev || prev == LexicalScopeId(0_usize),
-                "popped scope must restore parent",
-            );
-        }
-        ScopeAction::RecordNodeScope(span) => scope.record_node_scope(span),
-        ScopeAction::Declare {
-            namespace,
-            name,
-            category,
-            decl_span,
-            node_span,
-            placement,
-            anchor,
-        } => {
-            let spec = DeclSpec {
+    /// Apply one collected Bash scope action to `self.scope` and `self.anchors`.
+    fn apply_action(&mut self, action: &ScopeAction<'ast>) {
+        match *action {
+            ScopeAction::PushScope(span) => {
+                let prev = self.scope.current_scope();
+                let pushed = self.scope.push_scope(span);
+                debug_assert!(pushed != prev, "pushed scope must differ from parent");
+            }
+            ScopeAction::PopScope => {
+                let prev = self.scope.current_scope();
+                let restored = self.scope.pop_scope();
+                debug_assert!(
+                    restored != prev || prev == LexicalScopeId(0_usize),
+                    "popped scope must restore parent",
+                );
+            }
+            ScopeAction::RecordNodeScope(span) => self.scope.record_node_scope(span),
+            ScopeAction::Declare {
                 namespace,
-                name: NameText::from(name),
-                kind: NameText::from(category),
+                name,
+                category,
                 decl_span,
                 node_span,
                 placement,
-            };
-            if let DeclOutcome::Primary(_) = scope.declare(spec) {
-                anchors.extend([(node_span, anchor)]);
+                anchor,
+            } => {
+                let spec = DeclSpec {
+                    namespace,
+                    name: NameText::from(name),
+                    kind: NameText::from(category),
+                    decl_span,
+                    node_span,
+                    placement,
+                };
+                if let DeclOutcome::Primary(_) = self.scope.declare(spec) {
+                    self.anchors.extend([(node_span, anchor)]);
+                }
             }
-        }
-        ScopeAction::RecordRef {
-            namespace,
-            name,
-            span,
-            access,
-            builtin,
-        } => match scope.record_ref(RefSpec {
-            namespace,
-            name: NameText::from(name),
-            span,
-            access,
-            builtin,
-        }) {
-            SymbolResolution::Symbol(_) | SymbolResolution::Builtin | SymbolResolution::Unbound => {
-            }
-        },
-        ScopeAction::RefOrDeclare {
-            name,
-            decl_span,
-            node_span,
-            ref_access,
-            category,
-            placement,
-            builtin,
-            anchor,
-        } => apply_ref_or_declare(
-            scope,
-            anchors,
-            &RefOrDeclare {
+            ScopeAction::RecordRef {
+                namespace,
+                name,
+                span,
+                access,
+                builtin,
+            } => match self.scope.record_ref(RefSpec {
+                namespace,
+                name: NameText::from(name),
+                span,
+                access,
+                builtin,
+            }) {
+                SymbolResolution::Symbol(_)
+                | SymbolResolution::Builtin
+                | SymbolResolution::Unbound => {}
+            },
+            ScopeAction::RefOrDeclare {
                 name,
                 decl_span,
                 node_span,
@@ -156,29 +138,38 @@ fn apply_scope_action<'ast, S>(
                 placement,
                 builtin,
                 anchor,
-            },
-        ),
-        ScopeAction::ArithReadIfUndeclared {
-            name,
-            span,
-            builtin,
-        } => {
-            let query = SemanticAnchorQuery {
+            } => self.apply_ref_or_declare(&RefOrDeclare {
+                name,
+                decl_span,
+                node_span,
+                ref_access,
+                category,
+                placement,
+                builtin,
+                anchor,
+            }),
+            ScopeAction::ArithReadIfUndeclared {
+                name,
                 span,
-                edge: SemanticEdge::Declaration,
-            };
-            if scope.semantic_anchor(query) == AnchorSpan::Absent {
-                scope.record_node_scope(span);
-                match scope.record_ref(RefSpec {
-                    namespace: NAMESPACE_VAR,
-                    name: NameText::from(name),
+                builtin,
+            } => {
+                let query = SemanticAnchorQuery {
                     span,
-                    access: BindingAccess::Read,
-                    builtin,
-                }) {
-                    SymbolResolution::Symbol(_)
-                    | SymbolResolution::Builtin
-                    | SymbolResolution::Unbound => {}
+                    edge: SemanticEdge::Declaration,
+                };
+                if self.scope.semantic_anchor(query) == AnchorSpan::Absent {
+                    self.scope.record_node_scope(span);
+                    match self.scope.record_ref(RefSpec {
+                        namespace: NAMESPACE_VAR,
+                        name: NameText::from(name),
+                        span,
+                        access: BindingAccess::Read,
+                        builtin,
+                    }) {
+                        SymbolResolution::Symbol(_)
+                        | SymbolResolution::Builtin
+                        | SymbolResolution::Unbound => {}
+                    }
                 }
             }
         }
@@ -197,18 +188,21 @@ where
             self.instruments.measure(TreePoint::Bindings.into(), || {
                 let root_span =
                     schemas::node_span(self.tree.root_node(), self.root_id, self.source_len);
-                let mut scope = (self.scope_factory)(self.instruments.clone(), root_span);
+                let scope = (self.scope_factory)(self.instruments.clone(), root_span);
                 let actions = bindings::collect_binding_actions(
                     self.tree,
                     self.source,
                     self.source_len,
                     self.tables,
                 );
-                let mut anchors = FxHashMap::with_hasher(FxBuildHasher);
+                let mut bindings = BashBindings {
+                    scope,
+                    anchors: FxHashMap::with_hasher(FxBuildHasher),
+                };
                 for action in &actions {
-                    apply_scope_action(&mut scope, &mut anchors, action);
+                    bindings.apply_action(action);
                 }
-                BashBindings { scope, anchors }
+                bindings
             })
         })
     }

@@ -186,7 +186,13 @@ fn project_refused_and_readable_manifests_across_languages() {
     let mut symbols = Symbols::empty();
     let mut rows = ProjectFileRows::empty();
     let answer = port
-        .project(&to_read, &mut symbols, &mut rows)
+        .project(
+            &to_read,
+            project_rows::types::ProjectOutput {
+                symbols: &mut symbols,
+                rows: &mut rows,
+            },
+        )
         .expect("project succeeds with one refused manifest and two readable manifests");
 
     let mut sink = ProjectRowSink::default();
@@ -214,17 +220,27 @@ fn project_rejects_conflicting_and_unlisted_receipts() {
     };
     let mut symbols = Symbols::empty();
     let mut rows = ProjectFileRows::empty();
-
+    let reg = || {
+        ryo_language::walk::concepts::registrar::factory::new(
+            crate::subject::author::concepts::token_words::factory::new(
+                author_fixture::table(),
+                Off,
+            ),
+            crate::fixture_trees::new(Off),
+            kit.clone(),
+        )
+    };
     let lang_a = crate::subject::link!(
         "a",
-        walk: FixtureWalk::factory(kit.clone(),crate::fixture_symbols::new(kit.clone())),
+        walk: FixtureWalk::factory(kit.clone(), crate::fixture_symbols::new(kit.clone())),
         project: FixtureProject::primary(ProjectMode::Unlisted(FilePath::from("a.toml".to_owned()))),
         dictionaries: crate::fixture_symbols::new(kit.clone()),
-        cells:crate::connection_factory::cells(),
-        catalog:crate::fixture_terms::catalog(kit.clone()),description:crate::numbering::description(kit.clone()),
+        cells: crate::connection_factory::cells(),
+        catalog: crate::fixture_terms::catalog(kit.clone()),
+        description: crate::numbering::description(kit.clone()),
         instruments: kit.clone(),
         route: crate::connection_factory::Choice::First,
-        register: &mut ryo_language::walk::concepts::registrar::factory::new(crate::subject::author::concepts::token_words::factory::new(author_fixture::table(),Off),crate::fixture_trees::new(Off),kit.clone()),
+        register: &mut reg(),
     )
     .expect("a links");
     let lang_b = crate::subject::link!(
@@ -232,11 +248,12 @@ fn project_rejects_conflicting_and_unlisted_receipts() {
         walk: SecondWalk::factory(kit.clone()),
         project: FixtureProject::secondary(ProjectMode::Unlisted(FilePath::from("b.toml".to_owned()))),
         dictionaries: crate::fixture_symbols::new(kit.clone()),
-        cells:crate::connection_factory::cells(),
-        catalog:crate::fixture_terms::catalog(kit.clone()),description:crate::numbering::description(kit.clone()),
+        cells: crate::connection_factory::cells(),
+        catalog: crate::fixture_terms::catalog(kit.clone()),
+        description: crate::numbering::description(kit.clone()),
         instruments: kit.clone(),
         route: crate::connection_factory::Choice::Second,
-        register: &mut ryo_language::walk::concepts::registrar::factory::new(crate::subject::author::concepts::token_words::factory::new(author_fixture::table(),Off),crate::fixture_trees::new(Off),kit.clone()),
+        register: &mut reg(),
     )
     .expect("b links");
     let conflict_port = language_port::factory::new(
@@ -248,26 +265,44 @@ fn project_rejects_conflicting_and_unlisted_receipts() {
         project_rows::factory::new(kit.clone()),
         kit.clone(),
     );
-    match conflict_port.project(&to_read, &mut symbols, &mut rows) {
-        Err(LanguageError::Manifest { reason }) => {
-            assert_eq!(
-                reason.as_ref(),
-                "two languages name different manifests the run does not list"
-            );
-        }
-        other => panic!("expected conflicting unlisted manifest error, got {other:?}"),
-    }
+    let conflict_out = project_rows::types::ProjectOutput {
+        symbols: &mut symbols,
+        rows: &mut rows,
+    };
+    assert!(
+        matches!(
+            conflict_port.project(&to_read, conflict_out),
+            Err(LanguageError::Manifest { reason }) if reason.as_ref() == "two languages name different manifests the run does not list"
+        ),
+        "expected conflicting unlisted manifest error"
+    );
     assert_eq!(rows, ProjectFileRows::empty());
+    assert_rejects_mutated_receipt(&kit, &to_read, &mut symbols, &mut rows);
+}
 
+fn assert_rejects_mutated_receipt(
+    kit: &PointLog,
+    to_read: &ProjectToRead<'_>,
+    symbols: &mut Symbols,
+    rows: &mut ProjectFileRows,
+) {
     let receipt_lang = crate::subject::link!(
         "tamper",
-        walk: FixtureWalk::factory(kit.clone(),crate::fixture_symbols::new(kit.clone())),
+        walk: FixtureWalk::factory(kit.clone(), crate::fixture_symbols::new(kit.clone())),
         project: FixtureProject::primary(ProjectMode::MutateReceipt),
         dictionaries: crate::fixture_symbols::new(kit.clone()),
-        cells:crate::connection_factory::cells(),
-        catalog:crate::fixture_terms::catalog(kit.clone()),description:crate::numbering::description(kit.clone()),
+        cells: crate::connection_factory::cells(),
+        catalog: crate::fixture_terms::catalog(kit.clone()),
+        description: crate::numbering::description(kit.clone()),
         instruments: kit.clone(),
-        register: &mut ryo_language::walk::concepts::registrar::factory::new(crate::subject::author::concepts::token_words::factory::new(author_fixture::table(),Off),crate::fixture_trees::new(Off),kit.clone()),
+        register: &mut ryo_language::walk::concepts::registrar::factory::new(
+            crate::subject::author::concepts::token_words::factory::new(
+                author_fixture::table(),
+                Off,
+            ),
+            crate::fixture_trees::new(Off),
+            kit.clone(),
+        ),
     )
     .expect("tamper links");
     let receipt_port = language_port::factory::new(
@@ -279,16 +314,15 @@ fn project_rejects_conflicting_and_unlisted_receipts() {
         project_rows::factory::new(kit.clone()),
         kit.clone(),
     );
-    match receipt_port.project(&to_read, &mut symbols, &mut rows) {
-        Err(LanguageError::Manifest { reason }) => {
-            assert_eq!(
-                reason.as_ref(),
-                "project observation receipt differs from the engine's batch"
-            );
-        }
-        other => panic!("expected observation receipt error, got {other:?}"),
-    }
-    assert_eq!(rows, ProjectFileRows::empty());
+    let receipt_out = project_rows::types::ProjectOutput { symbols, rows };
+    assert!(
+        matches!(
+            receipt_port.project(to_read, receipt_out),
+            Err(LanguageError::Manifest { reason }) if reason.as_ref() == "project observation receipt differs from the engine's batch"
+        ),
+        "expected observation receipt error"
+    );
+    assert_eq!(*rows, ProjectFileRows::empty());
 }
 
 #[test]
@@ -332,7 +366,13 @@ fn project_errors_discard_buffered_rows() {
         project_rows::factory::new(kit.clone()),
         kit,
     );
-    match err_port.project(&to_read, &mut symbols, &mut rows) {
+    match err_port.project(
+        &to_read,
+        project_rows::types::ProjectOutput {
+            symbols: &mut symbols,
+            rows: &mut rows,
+        },
+    ) {
         Err(LanguageError::Manifest { reason }) => {
             assert!(reason.as_ref().contains("forced manifest failure"));
         }

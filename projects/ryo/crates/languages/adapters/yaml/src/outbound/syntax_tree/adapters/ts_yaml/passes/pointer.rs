@@ -1,17 +1,18 @@
-//! Lazy O(N) parent-linked RFC 6901 JSON Pointer (`QualifiedName`) table for YAML 1.2 trees.
+//! Lazy O(N) parent-linked RFC 6901 JSON Pointer (`QualifiedName`) table over flat YAML nodes.
 
 use super::super::schemas;
-use super::super::types::{FactMiss, MappedNode, SourceText, YamlGrammarTables};
+use super::super::types::{
+    BlockScalarInfo, FactMiss, FlatField, FlatKind, FlatYamlNode, SourceText, YamlNode,
+};
 use super::facts;
-use crate::domain::nodes::types::Node;
 use core::cell::RefCell;
 use core::fmt::Write as _;
 use core::hash::{BuildHasher as _, Hasher as _};
 use rustc_hash::{FxBuildHasher, FxHashMap};
-use tree_sitter::{Node as TsNode, TreeCursor};
+use ryo_language::walk::concepts::syntax_tree::schema::FieldChild;
 
-/// Initial DFS stack capacity for pointer table construction.
-const DFS_STACK_INIT_CAP: usize = 64_usize;
+/// Initial ancestor stack capacity during linear preorder pointer table construction.
+const STACK_INIT_CAP: usize = 64_usize;
 
 /// Upper bound on scratch UTF-8 output buffer retained between pointer materializations.
 const SCRATCH_RETAIN_BYTES: usize = 4_096_usize;
@@ -58,14 +59,16 @@ struct PointerNode {
     depth: usize,
 }
 
-/// Explicit JSON Pointer eligibility state for one YAML AST node.
+/// Explicit JSON Pointer eligibility state for one flat YAML AST node.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum PointerEntry {
+    /// Node kind is excluded from RFC 6901 pointer projection.
+    Excluded,
     /// Document/stream root pointer (`""`).
     Root,
     /// Valid RFC 6901 pointer terminating at `nodes[idx]`.
     Valid(PointerNodeIdx),
-    /// Unrepresentable pointer (pair with nonscalar/missing/overflow key or any descendant).
+    /// Unrepresentable pointer (pair with nonscalar/missing key or any descendant).
     Unrepresentable,
 }
 
@@ -89,17 +92,20 @@ enum PointerProjection {
     Excluded,
 }
 
-/// Pending DFS frame for single-pass RFC 6901 pointer construction.
-struct WalkFrame<'tree> {
-    /// Live `tree-sitter-yaml` node handle.
-    node: TsNode<'tree>,
-    /// Mapped YAML AST kind of `node`.
-    kind: Node,
-    /// Inherited parent pointer eligibility state.
-    parent_entry: PointerEntry,
+/// Active ancestor frame tracked during the single linear preorder scan of [`PointerTable::build`].
+#[derive(Clone, Copy)]
+struct AncestorFrame {
+    /// Exclusive preorder end index of this ancestor's subtree.
+    subtree_end: u32,
+    /// Kind of this ancestor node.
+    kind: FlatKind,
+    /// Pointer entry assigned to this ancestor node.
+    entry: PointerEntry,
+    /// Zero-based sequence element counter when `kind` is `BlockSequence` or `FlowSequence`.
+    seq_index: usize,
 }
 
-/// Mutable builder state used during the single linear DFS pass of [`PointerTable::build`].
+/// Mutable builder state used during the single linear preorder pass of [`PointerTable::build`].
 struct PointerBuilder {
     /// Contiguous UTF-8 buffer storing interned escaped `"/<segment>"` slices.
     segment_buf: String,
@@ -109,6 +115,8 @@ struct PointerBuilder {
     intern: FxHashMap<u64, SegmentRange>,
     /// Parent-linked segment nodes in creation order.
     nodes: Vec<PointerNode>,
+    /// Active ancestor frames matching the linear preorder scan.
+    stack: Vec<AncestorFrame>,
 }
 
 /// Reusable scratch buffers for on-demand pointer materialization without per-call allocation.
@@ -129,65 +137,57 @@ impl PointerScratch {
     }
 }
 
-/// Lazily constructed O(N) parent-linked RFC 6901 JSON Pointer lookup table for one YAML file.
+/// Lazily constructed O(N) parent-linked RFC 6901 JSON Pointer lookup table indexed directly by `YamlNode`.
 pub(in super::super) struct PointerTable {
     /// Contiguous UTF-8 storage for all distinct interned escaped `"/<segment>"` slices.
     segment_buf: Box<str>,
     /// Parent-linked segment tree (`O(N)` nodes even for depth-N nested sequences).
     nodes: Box<[PointerNode]>,
-    /// Map from `tree_sitter::Node::id()` to its explicit pointer eligibility entry.
-    by_node_id: FxHashMap<usize, PointerEntry>,
+    /// Dense slice indexed by preorder `YamlNode(idx)` storing each node's pointer entry.
+    by_node: Box<[PointerEntry]>,
     /// Reusable per-file scratch buffers for on-demand pointer materialization.
     scratch: RefCell<PointerScratch>,
 }
 
 /// Classify whether `kind` participates in the RFC 6901 JSON Pointer projection.
-const fn pointer_projection(kind: Node) -> PointerProjection {
-    match kind {
-        Node::Anchor
-        | Node::AnchorName
-        | Node::Tag
-        | Node::YamlDirective
-        | Node::YamlVersion
-        | Node::TagDirective
-        | Node::TagHandle
-        | Node::TagPrefix
-        | Node::ReservedDirective
-        | Node::DirectiveName
-        | Node::DirectiveParameter
-        | Node::EscapeSequence
-        | Node::AliasName => PointerProjection::Excluded,
-        Node::Stream
-        | Node::Document
-        | Node::BlockValue
-        | Node::FlowValue
-        | Node::PlainScalar
-        | Node::BlockSequenceItem
-        | Node::BlockMapping
-        | Node::FlowMapping
-        | Node::BlockMappingPair
-        | Node::FlowPair
-        | Node::BlockSequence
-        | Node::FlowSequence
-        | Node::BlockScalar
-        | Node::SingleQuoteScalar
-        | Node::DoubleQuoteScalar
-        | Node::BooleanScalar
-        | Node::FloatScalar
-        | Node::IntegerScalar
-        | Node::NullScalar
-        | Node::StringScalar
-        | Node::TimestampScalar
-        | Node::Alias => PointerProjection::Included,
-    }
-}
-
-/// Compute a fast deterministic 64-bit hash of one escaped segment string.
 #[inline]
-fn hash_segment(text: &str) -> u64 {
-    let mut hasher = FxBuildHasher.build_hasher();
-    hasher.write(text.as_bytes());
-    hasher.finish()
+const fn pointer_projection(kind: FlatKind) -> PointerProjection {
+    match kind {
+        FlatKind::Anchor
+        | FlatKind::AnchorName
+        | FlatKind::Tag
+        | FlatKind::YamlDirective
+        | FlatKind::YamlVersion
+        | FlatKind::TagDirective
+        | FlatKind::TagHandle
+        | FlatKind::TagPrefix
+        | FlatKind::ReservedDirective
+        | FlatKind::DirectiveName
+        | FlatKind::DirectiveParameter
+        | FlatKind::EscapeSequence
+        | FlatKind::AliasName => PointerProjection::Excluded,
+        FlatKind::Stream
+        | FlatKind::Document
+        | FlatKind::BlockValue
+        | FlatKind::FlowValue
+        | FlatKind::PlainScalar
+        | FlatKind::BlockSequenceItem
+        | FlatKind::BlockMapping
+        | FlatKind::FlowMapping
+        | FlatKind::BlockMappingPair
+        | FlatKind::FlowPair
+        | FlatKind::BlockSequence
+        | FlatKind::FlowSequence
+        | FlatKind::BlockScalar
+        | FlatKind::SingleQuoteScalar
+        | FlatKind::DoubleQuoteScalar
+        | FlatKind::BooleanScalar
+        | FlatKind::FloatScalar
+        | FlatKind::IntegerScalar
+        | FlatKind::NullScalar
+        | FlatKind::StringScalar
+        | FlatKind::Alias => PointerProjection::Included,
+    }
 }
 
 impl PointerBuilder {
@@ -198,26 +198,21 @@ impl PointerBuilder {
             seg_scratch: String::new(),
             intern: FxHashMap::default(),
             nodes: Vec::new(),
+            stack: Vec::with_capacity(STACK_INIT_CAP),
         }
     }
 
-    /// Intern `self.seg_scratch` into `self.segment_buf` and return its [`SegmentRange`].
-    fn intern_scratch(&mut self) -> SegmentRange {
-        let candidate = self.seg_scratch.as_str();
-        let hash = hash_segment(candidate);
-        if let Some(&existing) = self.intern.get(&hash)
-            && self.segment_buf.get(existing.start..existing.end) == Some(candidate)
-        {
-            return existing;
+    /// Pop finished ancestor frames whose subtree ended at or before `current_idx`.
+    #[inline]
+    fn pop_finished(&mut self, current_idx: u32) {
+        while let Some(&top) = self.stack.last() {
+            if top.subtree_end > current_idx {
+                break;
+            }
+            if self.stack.pop().is_none() {
+                break;
+            }
         }
-        let start = self.segment_buf.len();
-        self.segment_buf.push_str(candidate);
-        let range = SegmentRange {
-            start,
-            end: self.segment_buf.len(),
-        };
-        self.intern.extend([(hash, range)]);
-        range
     }
 
     /// Append one child pointer node under `parent_entry` using the formatted `self.seg_scratch`.
@@ -226,6 +221,7 @@ impl PointerBuilder {
         parent_entry: PointerEntry,
     ) -> Result<PointerEntry, PointerInvariantError> {
         let (parent, parent_len, parent_depth) = match parent_entry {
+            PointerEntry::Excluded => return Ok(PointerEntry::Excluded),
             PointerEntry::Unrepresentable => return Ok(PointerEntry::Unrepresentable),
             PointerEntry::Root => (ParentPointer::Root, 0_usize, 0_usize),
             PointerEntry::Valid(idx) => {
@@ -239,7 +235,24 @@ impl PointerBuilder {
                 )
             }
         };
-        let segment = self.intern_scratch();
+        let candidate = self.seg_scratch.as_str();
+        let mut hasher = FxBuildHasher.build_hasher();
+        hasher.write(candidate.as_bytes());
+        let hash = hasher.finish();
+        let segment = if let Some(&existing) = self.intern.get(&hash)
+            && self.segment_buf.get(existing.start..existing.end) == Some(candidate)
+        {
+            existing
+        } else {
+            let start = self.segment_buf.len();
+            self.segment_buf.push_str(candidate);
+            let range = SegmentRange {
+                start,
+                end: self.segment_buf.len(),
+            };
+            self.intern.extend([(hash, range)]);
+            range
+        };
         let seg_len = segment.end.saturating_sub(segment.start);
         let Some(total_len) = parent_len.checked_add(seg_len) else {
             return Err(PointerInvariantError);
@@ -263,17 +276,16 @@ impl PointerBuilder {
         parent_entry: PointerEntry,
         token: &str,
     ) -> Result<PointerEntry, PointerInvariantError> {
-        if parent_entry == PointerEntry::Unrepresentable {
-            return Ok(PointerEntry::Unrepresentable);
+        if matches!(
+            parent_entry,
+            PointerEntry::Unrepresentable | PointerEntry::Excluded
+        ) {
+            return Ok(parent_entry);
         }
         self.seg_scratch.clear();
         self.seg_scratch.shrink_to(256_usize);
         self.seg_scratch.push('/');
-        if token
-            .as_bytes()
-            .iter()
-            .any(|&byte| byte == b'~' || byte == b'/')
-        {
+        if token.as_bytes().contains(&b'~') || token.as_bytes().contains(&b'/') {
             for ch in token.chars() {
                 match ch {
                     '~' => self.seg_scratch.push_str("~0"),
@@ -293,8 +305,11 @@ impl PointerBuilder {
         parent_entry: PointerEntry,
         index: usize,
     ) -> Result<PointerEntry, PointerInvariantError> {
-        if parent_entry == PointerEntry::Unrepresentable {
-            return Ok(PointerEntry::Unrepresentable);
+        if matches!(
+            parent_entry,
+            PointerEntry::Unrepresentable | PointerEntry::Excluded
+        ) {
+            return Ok(parent_entry);
         }
         self.seg_scratch.clear();
         self.seg_scratch.shrink_to(256_usize);
@@ -303,260 +318,87 @@ impl PointerBuilder {
         }
         self.push_child_segment(parent_entry)
     }
-}
 
-/// Push transparent wrapper children onto `stack` sharing `entry`.
-fn push_transparent_children<'tree>(
-    parent: TsNode<'tree>,
-    entry: PointerEntry,
-    tables: &YamlGrammarTables,
-    cursor: &mut TreeCursor<'tree>,
-    stack: &mut Vec<WalkFrame<'tree>>,
-) {
-    cursor.reset(parent);
-    if !cursor.goto_first_child() {
-        return;
-    }
-    loop {
-        let child = cursor.node();
-        if let MappedNode::Known(child_kind) = schemas::kind_of(child, tables)
-            && pointer_projection(child_kind) == PointerProjection::Included
-        {
-            stack.push(WalkFrame {
-                node: child,
-                kind: child_kind,
-                parent_entry: entry,
-            });
+    /// Compute the pointer entry for flat node `idx` given the active ancestor frame on `self.stack`.
+    fn resolve_node_entry(
+        &mut self,
+        idx: u32,
+        flat: FlatYamlNode,
+        nodes: &[FlatYamlNode],
+        block_scalars: &[BlockScalarInfo],
+        source: SourceText<'_>,
+    ) -> Result<PointerEntry, PointerInvariantError> {
+        if pointer_projection(flat.kind) == PointerProjection::Excluded {
+            return Ok(PointerEntry::Excluded);
         }
-        if !cursor.goto_next_sibling() {
-            break;
+        let Some(parent) = self.stack.last_mut() else {
+            return Ok(PointerEntry::Root);
+        };
+        if parent.entry == PointerEntry::Excluded {
+            return Ok(PointerEntry::Excluded);
         }
-    }
-}
-
-/// Push mapping pair children onto `stack` sharing `entry`.
-fn push_mapping_children<'tree>(
-    parent: TsNode<'tree>,
-    entry: PointerEntry,
-    tables: &YamlGrammarTables,
-    cursor: &mut TreeCursor<'tree>,
-    stack: &mut Vec<WalkFrame<'tree>>,
-) {
-    cursor.reset(parent);
-    if !cursor.goto_first_child() {
-        return;
-    }
-    loop {
-        let child = cursor.node();
-        if let MappedNode::Known(child_kind) = schemas::kind_of(child, tables)
-            && matches!(child_kind, Node::BlockMappingPair | Node::FlowPair)
-        {
-            stack.push(WalkFrame {
-                node: child,
-                kind: child_kind,
-                parent_entry: entry,
-            });
-        }
-        if !cursor.goto_next_sibling() {
-            break;
-        }
-    }
-}
-
-/// Push a mapping pair's `key` and `value` field children onto `stack` sharing `entry`.
-fn push_pair_children<'tree>(
-    pair: TsNode<'tree>,
-    entry: PointerEntry,
-    tables: &YamlGrammarTables,
-    stack: &mut Vec<WalkFrame<'tree>>,
-) {
-    let key_child = pair.child_by_field_id(tables.key_field_id);
-    let val_child = pair.child_by_field_id(tables.value_field_id);
-    if let Some(key_node) = key_child
-        && let MappedNode::Known(key_kind) = schemas::kind_of(key_node, tables)
-        && pointer_projection(key_kind) == PointerProjection::Included
-    {
-        stack.push(WalkFrame {
-            node: key_node,
-            kind: key_kind,
-            parent_entry: entry,
-        });
-    }
-    if let Some(val_node) = val_child
-        && key_child.is_none_or(|key_node| key_node.id() != val_node.id())
-        && let MappedNode::Known(val_kind) = schemas::kind_of(val_node, tables)
-        && pointer_projection(val_kind) == PointerProjection::Included
-    {
-        stack.push(WalkFrame {
-            node: val_node,
-            kind: val_kind,
-            parent_entry: entry,
-        });
-    }
-}
-
-/// Push sequence element children onto `stack` with zero-based indices excluding anchors and tags.
-fn push_sequence_children<'tree>(
-    sequence: TsNode<'tree>,
-    entry: PointerEntry,
-    tables: &YamlGrammarTables,
-    cursor: &mut TreeCursor<'tree>,
-    builder: &mut PointerBuilder,
-    stack: &mut Vec<WalkFrame<'tree>>,
-) -> Result<(), PointerInvariantError> {
-    cursor.reset(sequence);
-    if !cursor.goto_first_child() {
-        return Ok(());
-    }
-    let mut index = 0_usize;
-    loop {
-        let child = cursor.node();
-        if let MappedNode::Known(child_kind) = schemas::kind_of(child, tables)
-            && !matches!(child_kind, Node::Anchor | Node::Tag)
-        {
-            if pointer_projection(child_kind) == PointerProjection::Included {
-                let elem_entry = builder.push_index(entry, index)?;
-                stack.push(WalkFrame {
-                    node: child,
-                    kind: child_kind,
-                    parent_entry: elem_entry,
-                });
-            }
-            let Some(next_index) = index.checked_add(1_usize) else {
+        let inherited = if matches!(
+            parent.kind,
+            FlatKind::BlockSequence | FlatKind::FlowSequence
+        ) {
+            let elem_idx = parent.seq_index;
+            let Some(next_idx) = elem_idx.checked_add(1_usize) else {
                 return Err(PointerInvariantError);
             };
-            index = next_index;
-        }
-        if !cursor.goto_next_sibling() {
-            break;
-        }
-    }
-    Ok(())
-}
+            parent.seq_index = next_idx;
+            let parent_entry = parent.entry;
+            self.push_index(parent_entry, elem_idx)?
+        } else {
+            parent.entry
+        };
 
-/// Compute the pointer entry for `frame`, propagating unrepresentable keys through subtrees.
-fn frame_pointer_entry(
-    frame: &WalkFrame<'_>,
-    source: SourceText<'_>,
-    tables: &YamlGrammarTables,
-    builder: &mut PointerBuilder,
-) -> Result<PointerEntry, PointerInvariantError> {
-    if frame.parent_entry == PointerEntry::Unrepresentable {
-        return Ok(PointerEntry::Unrepresentable);
-    }
-    if !matches!(frame.kind, Node::BlockMappingPair | Node::FlowPair) {
-        return Ok(frame.parent_entry);
-    }
-    let Some(key_node) = frame.node.child_by_field_id(tables.key_field_id) else {
-        return Ok(PointerEntry::Unrepresentable);
-    };
-    let key_text = match facts::decode_scalar(key_node, source, tables) {
-        Ok(val) => val,
-        Err(FactMiss::Inapplicable | FactMiss::Overflow) => {
+        if inherited == PointerEntry::Unrepresentable {
             return Ok(PointerEntry::Unrepresentable);
         }
-    };
-    builder.push_key(frame.parent_entry, key_text.as_str())
+        if !matches!(flat.kind, FlatKind::BlockMappingPair | FlatKind::FlowPair) {
+            return Ok(inherited);
+        }
+        let FieldChild::Single(key_node) = schemas::pair_field_child(nodes, idx, FlatField::Key)
+        else {
+            return Ok(PointerEntry::Unrepresentable);
+        };
+        let key_text = match facts::decode_scalar(nodes, block_scalars, key_node.0, source) {
+            Ok(val) => val,
+            Err(FactMiss::Inapplicable | FactMiss::Overflow) => {
+                return Ok(PointerEntry::Unrepresentable);
+            }
+        };
+        self.push_key(inherited, key_text.as_str())
+    }
 }
 
 impl PointerTable {
-    /// Build the complete parent-linked RFC 6901 JSON Pointer table for `root` in one linear O(N) pass.
+    /// Build the complete parent-linked RFC 6901 JSON Pointer table for `nodes` in one linear O(N) pass.
     pub(in super::super) fn build(
-        root: TsNode<'_>,
+        nodes: &[FlatYamlNode],
+        block_scalars: &[BlockScalarInfo],
         source: SourceText<'_>,
-        tables: &YamlGrammarTables,
     ) -> Result<Self, PointerInvariantError> {
-        let mut by_node_id = FxHashMap::default();
-        let MappedNode::Known(root_kind) = schemas::kind_of(root, tables) else {
-            return Ok(Self {
-                segment_buf: Box::from(""),
-                nodes: Vec::new().into_boxed_slice(),
-                by_node_id,
-                scratch: RefCell::new(PointerScratch::empty()),
-            });
-        };
-        if pointer_projection(root_kind) == PointerProjection::Excluded {
-            return Ok(Self {
-                segment_buf: Box::from(""),
-                nodes: Vec::new().into_boxed_slice(),
-                by_node_id,
-                scratch: RefCell::new(PointerScratch::empty()),
-            });
-        }
-
         let mut builder = PointerBuilder::new();
-        let mut cursor = root.walk();
-        let mut stack = Vec::with_capacity(DFS_STACK_INIT_CAP);
-        stack.push(WalkFrame {
-            node: root,
-            kind: root_kind,
-            parent_entry: PointerEntry::Root,
-        });
-
-        while let Some(frame) = stack.pop() {
-            let cur_entry = frame_pointer_entry(&frame, source, tables, &mut builder)?;
-            by_node_id.extend([(frame.node.id(), cur_entry)]);
-            match frame.kind {
-                Node::Stream
-                | Node::Document
-                | Node::BlockValue
-                | Node::FlowValue
-                | Node::PlainScalar
-                | Node::BlockSequenceItem => {
-                    push_transparent_children(
-                        frame.node,
-                        cur_entry,
-                        tables,
-                        &mut cursor,
-                        &mut stack,
-                    );
-                }
-                Node::BlockMapping | Node::FlowMapping => {
-                    push_mapping_children(frame.node, cur_entry, tables, &mut cursor, &mut stack);
-                }
-                Node::BlockMappingPair | Node::FlowPair => {
-                    push_pair_children(frame.node, cur_entry, tables, &mut stack);
-                }
-                Node::BlockSequence | Node::FlowSequence => {
-                    push_sequence_children(
-                        frame.node,
-                        cur_entry,
-                        tables,
-                        &mut cursor,
-                        &mut builder,
-                        &mut stack,
-                    )?;
-                }
-                Node::BlockScalar
-                | Node::SingleQuoteScalar
-                | Node::DoubleQuoteScalar
-                | Node::BooleanScalar
-                | Node::FloatScalar
-                | Node::IntegerScalar
-                | Node::NullScalar
-                | Node::StringScalar
-                | Node::TimestampScalar
-                | Node::Alias
-                | Node::EscapeSequence
-                | Node::AliasName
-                | Node::Anchor
-                | Node::AnchorName
-                | Node::Tag
-                | Node::YamlDirective
-                | Node::YamlVersion
-                | Node::TagDirective
-                | Node::TagHandle
-                | Node::TagPrefix
-                | Node::ReservedDirective
-                | Node::DirectiveName
-                | Node::DirectiveParameter => {}
+        let mut by_node = Vec::with_capacity(nodes.len());
+        for (raw_idx, &flat) in nodes.iter().enumerate() {
+            let idx = schemas::usize_to_u32(raw_idx);
+            builder.pop_finished(idx);
+            let entry = builder.resolve_node_entry(idx, flat, nodes, block_scalars, source)?;
+            by_node.push(entry);
+            if flat.subtree_end > idx.saturating_add(1_u32) {
+                builder.stack.push(AncestorFrame {
+                    subtree_end: flat.subtree_end,
+                    kind: flat.kind,
+                    entry,
+                    seq_index: 0_usize,
+                });
             }
         }
-
         Ok(Self {
             segment_buf: builder.segment_buf.into_boxed_str(),
             nodes: builder.nodes.into_boxed_slice(),
-            by_node_id,
+            by_node: by_node.into_boxed_slice(),
             scratch: RefCell::new(PointerScratch::empty()),
         })
     }
@@ -622,13 +464,14 @@ impl PointerTable {
     #[inline]
     pub(in super::super) fn with_pointer<R>(
         &self,
-        node: TsNode<'_>,
+        node: YamlNode,
         inspect: impl FnOnce(&str) -> R,
     ) -> Result<PointerLookup<R>, PointerInvariantError> {
-        let Some(&entry) = self.by_node_id.get(&node.id()) else {
+        let Some(&entry) = self.by_node.get(schemas::u32_to_usize(node.0)) else {
             return Ok(PointerLookup::Absent);
         };
         let leaf_idx = match entry {
+            PointerEntry::Excluded => return Ok(PointerLookup::Absent),
             PointerEntry::Root => return Ok(PointerLookup::Found(inspect(""))),
             PointerEntry::Unrepresentable => return Ok(PointerLookup::Unrepresentable),
             PointerEntry::Valid(idx) => idx,

@@ -10,7 +10,7 @@ use rustc_hash::{FxBuildHasher, FxHashSet};
 use ryo_language::walk::concepts::lexical_scope::schema::{BuiltinStatus, NamespaceId};
 use ryo_language::walk::concepts::syntax_tree::schema::SiblingEdges;
 use ryo_language::{ByteSpan, FieldCode, Flag, Offset};
-use tree_sitter::{Node as TsNode, Tree, TreeCursor};
+use tree_sitter::{Node as TsNode, Tree};
 
 /// Single value namespace for Haskell lexical bindings.
 pub(in super::super) const HS_NAMESPACE: NamespaceId = NamespaceId(0);
@@ -20,8 +20,8 @@ pub(in super::super) const HS_NAMESPACE: NamespaceId = NamespaceId(0);
 enum PatternAnchor<'ast> {
     /// Use each bound variable node itself as its declaration anchor.
     SelfNode,
-    /// Use the enclosing declaration node (`bind` or `generator`) as the anchor.
-    Enclosing(TsNode<'ast>),
+    /// Use the enclosing declaration node (`bind` or `generator`) and its field code as the anchor.
+    Enclosing(TsNode<'ast>, FieldCode),
 }
 
 /// Explicit heap worklist item replacing mutual recursion in Haskell binding collection.
@@ -34,6 +34,8 @@ enum HsWork<'ast> {
     DeclarePattern {
         /// Current pattern node.
         node: TsNode<'ast>,
+        /// Incoming grammar field role of `node`.
+        field_code: FieldCode,
         /// Declaration anchor selection mode.
         anchor_mode: PatternAnchor<'ast>,
         /// Binding category applied to declared identifiers.
@@ -42,15 +44,13 @@ enum HsWork<'ast> {
     /// Schedule hoisting of all declarations inside a `declarations` or `local_binds` block.
     HoistDeclBlock(TsNode<'ast>),
     /// Hoist one `function` or `bind` declaration inside a declaration block.
-    HoistDecl(TsNode<'ast>),
+    HoistDecl(TsNode<'ast>, FieldCode),
     /// Leave the active lexical scope.
     PopScope,
 }
 
 /// Pure-data Haskell walker collecting ordered `ScopeAction`s for `LexicalScopeServicePort`.
 struct Builder<'ast, 'a> {
-    /// File root node for top-down field lookup without `TsNode::parent()`.
-    root: TsNode<'ast>,
     /// O(1) root node id for span clamping without `TsNode::parent()`.
     root_id: RootNodeId,
     /// Source text.
@@ -65,6 +65,8 @@ struct Builder<'ast, 'a> {
     scope_spans: FxHashSet<ByteSpan>,
     /// Counter for unique synthetic scope spans when two scope nodes share one byte span.
     synth_scope: u32,
+    /// Explicit LIFO traversal worklist.
+    stack: Vec<HsWork<'ast>>,
     /// Ordered pure-data scope and binding actions.
     actions: Vec<ScopeAction<'ast>>,
 }
@@ -81,7 +83,6 @@ pub(in super::super) fn collect_binding_actions<'ast>(
     let mut scope_spans = FxHashSet::with_hasher(FxBuildHasher);
     scope_spans.extend([schemas::node_span(root, root_id, source_len)]);
     let mut builder = Builder {
-        root,
         root_id,
         source,
         source_len,
@@ -89,50 +90,43 @@ pub(in super::super) fn collect_binding_actions<'ast>(
         prelude: PRELUDE_EXPORTS.iter().copied().collect(),
         scope_spans,
         synth_scope: 0_u32,
-        actions: Vec::new(),
+        stack: Vec::with_capacity(64_usize),
+        actions: Vec::with_capacity(64_usize),
     };
-    let mut stack = Vec::new();
-    push_visit_children(root, tables, &mut stack);
-    builder.run_worklist(&mut stack);
+    builder.push_visit_children(root);
+    while let Some(work) = builder.stack.pop() {
+        match work {
+            HsWork::Visit(node) => match node.kind() {
+                "function" => builder.step_function(node),
+                "lambda" => builder.step_lambda(node),
+                "alternative" => builder.step_alternative(node),
+                "let_in" => builder.step_let_in(node),
+                "do" | "rec" => builder.step_do(node),
+                "list_comprehension" => builder.step_comprehension(node),
+                "bind" => builder.step_bind(node),
+                _ => builder.step_visit_other(node),
+            },
+            HsWork::VisitChildren(node) => builder.push_visit_children(node),
+            HsWork::DeclarePattern {
+                node,
+                field_code,
+                anchor_mode,
+                category,
+            } => builder.step_declare_pattern(node, field_code, anchor_mode, category),
+            HsWork::HoistDeclBlock(block) => builder.push_hoist_decl_block(block),
+            HsWork::HoistDecl(decl, field_code) => builder.step_hoist_decl(decl, field_code),
+            HsWork::PopScope => builder.actions.push(ScopeAction::PopScope),
+        }
+    }
     builder.actions
 }
 
-/// Step result while descending a `TreeCursor` from `root` to `target`.
-enum DescendStep {
-    /// Moved to an ancestor child containing `target`.
-    Descended,
-    /// Reached `target` itself; stop before pushing `target`.
-    ReachedTarget,
-    /// Could not descend further.
-    Done,
-}
-
-/// Descend `cursor` one level toward `target` using byte-indexed child lookup.
-fn descend_to_target(cursor: &mut TreeCursor<'_>, target: TsNode<'_>) -> DescendStep {
-    let target_start = target.start_byte();
-    let target_end = target.end_byte();
-    let target_id = target.id();
-    if cursor.goto_first_child_for_byte(target_start).is_none() {
-        return DescendStep::Done;
-    }
-    loop {
-        let child = cursor.node();
-        if child.id() == target_id {
-            return DescendStep::ReachedTarget;
-        }
-        let contains = if target_start < target_end {
-            child.start_byte() <= target_start && child.end_byte() >= target_end
-        } else {
-            (child.start_byte() < target_start && child.end_byte() > target_start)
-                || (child.start_byte() == target_start && child.end_byte() >= target_start)
-        };
-        if contains {
-            return DescendStep::Descended;
-        }
-        if child.start_byte() > target_start || !cursor.goto_next_sibling() {
-            return DescendStep::Done;
-        }
-    }
+/// State of the single-loop top-down cursor descent in `push_ancestors`.
+enum DescentState {
+    /// Record the current ancestor node and descend to its first candidate child.
+    VisitAncestor,
+    /// Scan siblings at the current level to locate the child containing `target`.
+    ScanSiblings,
 }
 
 /// Append canonical AST ancestors of `target` in root-to-parent order into `ancestors`.
@@ -146,136 +140,127 @@ pub(in super::super) fn push_ancestors<'ast>(
         return;
     }
     let root_id = root.id();
+    let target_start = target.start_byte();
+    let target_end = target.end_byte();
+    let target_id = target.id();
     let mut cursor = root.walk();
+    let mut state = DescentState::VisitAncestor;
     loop {
-        let current = cursor.node();
-        if schemas::is_ast(tables, current.kind_id()) == Flag::Raised {
-            let field_code = cursor.field_id().map_or(FieldCode::NO_FIELD, |raw_id| {
-                schemas::field_code(tables, raw_id.get())
-            });
-            let edges = if current.id() == root_id {
-                SiblingEdges::Neither
-            } else {
-                SiblingEdges::Both
-            };
-            ancestors.push(HsNode {
-                raw: current,
-                field_code,
-                edges,
-            });
-        }
-        match descend_to_target(&mut cursor, target) {
-            DescendStep::Descended => {}
-            DescendStep::ReachedTarget | DescendStep::Done => break,
-        }
-    }
-}
-
-/// Reverse the slice pushed onto `stack` starting at `base` so LIFO pops preserve source order.
-fn reverse_from<T>(stack: &mut [T], base: usize) {
-    if let Some(added) = stack.get_mut(base..) {
-        added.reverse();
-    }
-}
-
-/// Push `HsWork::Visit` for AST child productions of `node` in grammar-order pop sequence.
-fn push_visit_children<'ast>(
-    node: TsNode<'ast>,
-    tables: &GrammarTables,
-    stack: &mut Vec<HsWork<'ast>>,
-) {
-    let mut cursor = node.walk();
-    let base = stack.len();
-    for child in node.named_children(&mut cursor) {
-        if schemas::is_ast(tables, child.kind_id()) == Flag::Raised {
-            stack.push(HsWork::Visit(child));
-        }
-    }
-    reverse_from(stack, base);
-}
-
-/// Push `HsWork::DeclarePattern` for AST child productions of `node` in grammar-order pop sequence.
-fn push_pattern_children<'ast>(
-    node: TsNode<'ast>,
-    tables: &GrammarTables,
-    anchor_mode: PatternAnchor<'ast>,
-    category: BindingCategory,
-    stack: &mut Vec<HsWork<'ast>>,
-) {
-    let mut cursor = node.walk();
-    let base = stack.len();
-    for child in node.named_children(&mut cursor) {
-        if schemas::is_ast(tables, child.kind_id()) == Flag::Raised {
-            stack.push(HsWork::DeclarePattern {
-                node: child,
-                anchor_mode,
-                category,
-            });
-        }
-    }
-    reverse_from(stack, base);
-}
-
-/// Push `HsWork::HoistDecl` for direct `function` and `bind` children of `block` in grammar order.
-fn push_hoist_decl_block<'ast>(block: TsNode<'ast>, stack: &mut Vec<HsWork<'ast>>) {
-    let mut cursor = block.walk();
-    let base = stack.len();
-    for decl in block.named_children(&mut cursor) {
-        if matches!(decl.kind(), "function" | "bind") {
-            stack.push(HsWork::HoistDecl(decl));
-        }
-    }
-    reverse_from(stack, base);
-}
-
-/// Whether `node` has a named child sharing its exact byte span.
-fn has_same_span_child(node: TsNode<'_>) -> Flag {
-    let start = node.start_byte();
-    let end = node.end_byte();
-    let mut cursor = node.walk();
-    for child in node.named_children(&mut cursor) {
-        if child.start_byte() == start && child.end_byte() == end {
-            return Flag::Raised;
-        }
-    }
-    Flag::Lowered
-}
-
-/// Resolve the incoming grammar `FieldCode` of `target` by top-down cursor descent from `root`.
-fn resolve_field_code(root: TsNode<'_>, target: TsNode<'_>, tables: &GrammarTables) -> FieldCode {
-    if root.id() == target.id() {
-        return FieldCode::NO_FIELD;
-    }
-    let mut cursor = root.walk();
-    loop {
-        match descend_to_target(&mut cursor, target) {
-            DescendStep::Descended => {}
-            DescendStep::ReachedTarget => {
-                return cursor.field_id().map_or(FieldCode::NO_FIELD, |raw_id| {
-                    schemas::field_code(tables, raw_id.get())
-                });
+        match state {
+            DescentState::VisitAncestor => {
+                let current = cursor.node();
+                if schemas::is_ast(tables, current.kind_id()) == Flag::Raised {
+                    let field_code = cursor.field_id().map_or(FieldCode::NO_FIELD, |raw_id| {
+                        schemas::field_code(tables, raw_id.get())
+                    });
+                    let edges = if current.id() == root_id {
+                        SiblingEdges::Neither
+                    } else {
+                        SiblingEdges::Both
+                    };
+                    ancestors.push(HsNode {
+                        raw: current,
+                        field_code,
+                        edges,
+                    });
+                }
+                if cursor.goto_first_child_for_byte(target_start).is_none() {
+                    break;
+                }
+                state = DescentState::ScanSiblings;
             }
-            DescendStep::Done => return FieldCode::NO_FIELD,
+            DescentState::ScanSiblings => {
+                let child = cursor.node();
+                if child.id() == target_id {
+                    break;
+                }
+                let contains = if target_start < target_end {
+                    child.start_byte() <= target_start && child.end_byte() >= target_end
+                } else {
+                    (child.start_byte() < target_start && child.end_byte() > target_start)
+                        || (child.start_byte() == target_start && child.end_byte() >= target_start)
+                };
+                if contains {
+                    state = DescentState::VisitAncestor;
+                } else if child.start_byte() > target_start || !cursor.goto_next_sibling() {
+                    break;
+                } else {
+                    // Stay in `ScanSiblings` at the next sibling.
+                }
+            }
         }
     }
 }
 
 impl<'ast> Builder<'ast, '_> {
-    /// Drain the explicit heap worklist until all Haskell scope actions are recorded.
-    fn run_worklist(&mut self, stack: &mut Vec<HsWork<'ast>>) {
-        while let Some(work) = stack.pop() {
-            match work {
-                HsWork::Visit(node) => self.step_visit(node, stack),
-                HsWork::VisitChildren(node) => push_visit_children(node, self.tables, stack),
-                HsWork::DeclarePattern {
-                    node,
-                    anchor_mode,
-                    category,
-                } => self.step_declare_pattern(node, anchor_mode, category, stack),
-                HsWork::HoistDeclBlock(block) => push_hoist_decl_block(block, stack),
-                HsWork::HoistDecl(decl) => self.step_hoist_decl(decl, stack),
-                HsWork::PopScope => self.pop_scope(),
+    /// Push `HsWork::Visit` for AST child productions of `node` in grammar-order pop sequence.
+    fn push_visit_children(&mut self, node: TsNode<'ast>) {
+        let mut cursor = node.walk();
+        let base = self.stack.len();
+        for child in node.named_children(&mut cursor) {
+            if schemas::is_ast(self.tables, child.kind_id()) == Flag::Raised {
+                self.stack.push(HsWork::Visit(child));
             }
+        }
+        if let Some(added) = self.stack.get_mut(base..) {
+            added.reverse();
+        }
+    }
+
+    /// Push `HsWork::DeclarePattern` for AST child productions of `node` in grammar-order pop sequence.
+    fn push_pattern_children(
+        &mut self,
+        node: TsNode<'ast>,
+        anchor_mode: PatternAnchor<'ast>,
+        category: BindingCategory,
+    ) {
+        let mut cursor = node.walk();
+        let base = self.stack.len();
+        if cursor.goto_first_child() {
+            for _ in 0_usize..node.child_count() {
+                let child = cursor.node();
+                if child.is_named() && schemas::is_ast(self.tables, child.kind_id()) == Flag::Raised
+                {
+                    let field_code = cursor.field_id().map_or(FieldCode::NO_FIELD, |raw_id| {
+                        schemas::field_code(self.tables, raw_id.get())
+                    });
+                    self.stack.push(HsWork::DeclarePattern {
+                        node: child,
+                        field_code,
+                        anchor_mode,
+                        category,
+                    });
+                }
+                if !cursor.goto_next_sibling() {
+                    break;
+                }
+            }
+        }
+        if let Some(added) = self.stack.get_mut(base..) {
+            added.reverse();
+        }
+    }
+
+    /// Push `HsWork::HoistDecl` for direct `function` and `bind` children of `block` in grammar order.
+    fn push_hoist_decl_block(&mut self, block: TsNode<'ast>) {
+        let mut cursor = block.walk();
+        let base = self.stack.len();
+        if cursor.goto_first_child() {
+            for _ in 0_usize..block.child_count() {
+                let decl = cursor.node();
+                if decl.is_named() && matches!(decl.kind(), "function" | "bind") {
+                    let field_code = cursor.field_id().map_or(FieldCode::NO_FIELD, |raw_id| {
+                        schemas::field_code(self.tables, raw_id.get())
+                    });
+                    self.stack.push(HsWork::HoistDecl(decl, field_code));
+                }
+                if !cursor.goto_next_sibling() {
+                    break;
+                }
+            }
+        }
+        if let Some(added) = self.stack.get_mut(base..) {
+            added.reverse();
         }
     }
 
@@ -294,16 +279,20 @@ impl<'ast> Builder<'ast, '_> {
         self.actions.push(ScopeAction::PushScope(scope_span));
     }
 
-    /// Leave the active lexical scope.
-    fn pop_scope(&mut self) {
-        self.actions.push(ScopeAction::PopScope);
-    }
-
     /// Record `node`'s owning scope when no same-span child or existing scope owns that span.
     fn record_scope(&mut self, node: TsNode<'ast>, span: ByteSpan) {
-        if has_same_span_child(node) == Flag::Lowered && !self.scope_spans.contains(&span) {
-            self.actions.push(ScopeAction::RecordNodeScope(span));
+        if self.scope_spans.contains(&span) {
+            return;
         }
+        let start = node.start_byte();
+        let end = node.end_byte();
+        let mut cursor = node.walk();
+        for child in node.named_children(&mut cursor) {
+            if child.start_byte() == start && child.end_byte() == end {
+                return;
+            }
+        }
+        self.actions.push(ScopeAction::RecordNodeScope(span));
     }
 
     /// Declare `name` in the current scope and register `anchor` for O(1) `semantic_edge`.
@@ -312,6 +301,7 @@ impl<'ast> Builder<'ast, '_> {
         name: &'ast str,
         decl_span: ByteSpan,
         anchor: TsNode<'ast>,
+        field_code: FieldCode,
         category: BindingCategory,
     ) {
         let node_span = schemas::node_span(anchor, self.root_id, self.source_len);
@@ -327,7 +317,7 @@ impl<'ast> Builder<'ast, '_> {
             node_span,
             anchor: HsNode {
                 raw: anchor,
-                field_code: resolve_field_code(self.root, anchor, self.tables),
+                field_code,
                 edges,
             },
         });
@@ -353,20 +343,22 @@ impl<'ast> Builder<'ast, '_> {
     fn step_declare_pattern(
         &mut self,
         node: TsNode<'ast>,
+        field_code: FieldCode,
         anchor_mode: PatternAnchor<'ast>,
         category: BindingCategory,
-        stack: &mut Vec<HsWork<'ast>>,
     ) {
         let kind = node.kind();
         if kind == "variable" {
             let name = schemas::node_text(node, self.source);
             if !name.is_empty() {
                 let span = schemas::node_span(node, self.root_id, self.source_len);
-                let anchor = match anchor_mode {
-                    PatternAnchor::SelfNode => node,
-                    PatternAnchor::Enclosing(enclosing) => enclosing,
+                let (anchor, anchor_field) = match anchor_mode {
+                    PatternAnchor::SelfNode => (node, field_code),
+                    PatternAnchor::Enclosing(enclosing, enclosing_field) => {
+                        (enclosing, enclosing_field)
+                    }
                 };
-                self.declare(name, span, anchor, category);
+                self.declare(name, span, anchor, anchor_field, category);
             }
             return;
         }
@@ -374,22 +366,23 @@ impl<'ast> Builder<'ast, '_> {
             let expr_id = schemas::ts_field_id_for(self.tables, Field::Expression);
             let pat_id = schemas::ts_field_id_for(self.tables, Field::Pattern);
             if let Some(inner_pat) = node.child_by_field_id(pat_id) {
-                stack.push(HsWork::DeclarePattern {
+                self.stack.push(HsWork::DeclarePattern {
                     node: inner_pat,
+                    field_code: FieldCode::from(Field::Pattern),
                     anchor_mode,
                     category,
                 });
             }
             if let Some(expr) = node.child_by_field_id(expr_id) {
-                stack.push(HsWork::Visit(expr));
+                self.stack.push(HsWork::Visit(expr));
             }
             return;
         }
-        push_pattern_children(node, self.tables, anchor_mode, category, stack);
+        self.push_pattern_children(node, anchor_mode, category);
     }
 
     /// Hoist one `function` or `bind` declaration inside a `declarations` or `local_binds` block.
-    fn step_hoist_decl(&mut self, decl: TsNode<'ast>, stack: &mut Vec<HsWork<'ast>>) {
+    fn step_hoist_decl(&mut self, decl: TsNode<'ast>, field_code: FieldCode) {
         let name_field = schemas::ts_field_id_for(self.tables, Field::Name);
         let pat_field = schemas::ts_field_id_for(self.tables, Field::Pattern);
         match decl.kind() {
@@ -398,7 +391,7 @@ impl<'ast> Builder<'ast, '_> {
                     let name = schemas::node_text(name_node, self.source);
                     if !name.is_empty() {
                         let span = schemas::node_span(name_node, self.root_id, self.source_len);
-                        self.declare(name, span, decl, BindingCategory::Function);
+                        self.declare(name, span, decl, field_code, BindingCategory::Function);
                     }
                 }
             }
@@ -407,12 +400,13 @@ impl<'ast> Builder<'ast, '_> {
                     let name = schemas::node_text(name_node, self.source);
                     if !name.is_empty() {
                         let span = schemas::node_span(name_node, self.root_id, self.source_len);
-                        self.declare(name, span, decl, BindingCategory::Variable);
+                        self.declare(name, span, decl, field_code, BindingCategory::Variable);
                     }
                 } else if let Some(pat_node) = decl.child_by_field_id(pat_field) {
-                    stack.push(HsWork::DeclarePattern {
+                    self.stack.push(HsWork::DeclarePattern {
                         node: pat_node,
-                        anchor_mode: PatternAnchor::Enclosing(decl),
+                        field_code: FieldCode::from(Field::Pattern),
+                        anchor_mode: PatternAnchor::Enclosing(decl, field_code),
                         category: BindingCategory::Variable,
                     });
                 } else {
@@ -423,39 +417,8 @@ impl<'ast> Builder<'ast, '_> {
         }
     }
 
-    /// Visit one Haskell syntax node in lexical scope order via `stack`.
-    fn step_visit(&mut self, node: TsNode<'ast>, stack: &mut Vec<HsWork<'ast>>) {
-        match node.kind() {
-            "function" => {
-                self.step_function(node, stack);
-                return;
-            }
-            "lambda" => {
-                self.step_lambda(node, stack);
-                return;
-            }
-            "alternative" => {
-                self.step_alternative(node, stack);
-                return;
-            }
-            "let_in" => {
-                self.step_let_in(node, stack);
-                return;
-            }
-            "do" | "rec" => {
-                self.step_do(node, stack);
-                return;
-            }
-            "list_comprehension" => {
-                self.step_comprehension(node, stack);
-                return;
-            }
-            "bind" => {
-                self.step_bind(node, stack);
-                return;
-            }
-            _ => {}
-        }
+    /// Visit a non-scope-introducing Haskell syntax node in lexical scope order.
+    fn step_visit_other(&mut self, node: TsNode<'ast>) {
         let span = schemas::node_span(node, self.root_id, self.source_len);
         self.record_scope(node, span);
 
@@ -464,33 +427,34 @@ impl<'ast> Builder<'ast, '_> {
             | "type_synomym" | "type_synonym" | "fixity" | "pragma" => {}
             "variable" => self.record_read(node),
             "declarations" => {
-                stack.push(HsWork::VisitChildren(node));
-                stack.push(HsWork::HoistDeclBlock(node));
+                self.stack.push(HsWork::VisitChildren(node));
+                self.stack.push(HsWork::HoistDeclBlock(node));
             }
-            _ => push_visit_children(node, self.tables, stack),
+            _ => self.push_visit_children(node),
         }
     }
 
     /// Schedule a `function` equation: introduce parameter scope + hoist `where` local binds.
-    fn step_function(&mut self, node: TsNode<'ast>, stack: &mut Vec<HsWork<'ast>>) {
+    fn step_function(&mut self, node: TsNode<'ast>) {
         let pats_id = schemas::ts_field_id_for(self.tables, Field::Patterns);
         let binds_id = schemas::ts_field_id_for(self.tables, Field::Binds);
         let match_id = schemas::ts_field_id_for(self.tables, Field::Match);
         let binds = node.child_by_field_id(binds_id);
         self.push_scope(node);
-        stack.push(HsWork::PopScope);
+        self.stack.push(HsWork::PopScope);
         if let Some(binds_node) = binds {
-            stack.push(HsWork::VisitChildren(binds_node));
+            self.stack.push(HsWork::VisitChildren(binds_node));
         }
         if let Some(rhs) = node.child_by_field_id(match_id) {
-            stack.push(HsWork::Visit(rhs));
+            self.stack.push(HsWork::Visit(rhs));
         }
         if let Some(binds_node) = binds {
-            stack.push(HsWork::HoistDeclBlock(binds_node));
+            self.stack.push(HsWork::HoistDeclBlock(binds_node));
         }
         if let Some(pats) = node.child_by_field_id(pats_id) {
-            stack.push(HsWork::DeclarePattern {
+            self.stack.push(HsWork::DeclarePattern {
                 node: pats,
+                field_code: FieldCode::from(Field::Patterns),
                 anchor_mode: PatternAnchor::SelfNode,
                 category: BindingCategory::Parameter,
             });
@@ -498,17 +462,18 @@ impl<'ast> Builder<'ast, '_> {
     }
 
     /// Schedule a `lambda` expression: introduce parameter scope, then visit body expression.
-    fn step_lambda(&mut self, node: TsNode<'ast>, stack: &mut Vec<HsWork<'ast>>) {
+    fn step_lambda(&mut self, node: TsNode<'ast>) {
         let pats_id = schemas::ts_field_id_for(self.tables, Field::Patterns);
         let expr_id = schemas::ts_field_id_for(self.tables, Field::Expression);
         self.push_scope(node);
-        stack.push(HsWork::PopScope);
+        self.stack.push(HsWork::PopScope);
         if let Some(expr) = node.child_by_field_id(expr_id) {
-            stack.push(HsWork::Visit(expr));
+            self.stack.push(HsWork::Visit(expr));
         }
         if let Some(pats) = node.child_by_field_id(pats_id) {
-            stack.push(HsWork::DeclarePattern {
+            self.stack.push(HsWork::DeclarePattern {
                 node: pats,
+                field_code: FieldCode::from(Field::Patterns),
                 anchor_mode: PatternAnchor::SelfNode,
                 category: BindingCategory::Parameter,
             });
@@ -516,33 +481,35 @@ impl<'ast> Builder<'ast, '_> {
     }
 
     /// Schedule a `case` / `\case` alternative: introduce pattern scope + `where` local binds.
-    fn step_alternative(&mut self, node: TsNode<'ast>, stack: &mut Vec<HsWork<'ast>>) {
+    fn step_alternative(&mut self, node: TsNode<'ast>) {
         let single_pat_id = schemas::ts_field_id_for(self.tables, Field::Pattern);
         let pat_list_id = schemas::ts_field_id_for(self.tables, Field::Patterns);
         let binds_id = schemas::ts_field_id_for(self.tables, Field::Binds);
         let match_id = schemas::ts_field_id_for(self.tables, Field::Match);
         let binds = node.child_by_field_id(binds_id);
         self.push_scope(node);
-        stack.push(HsWork::PopScope);
+        self.stack.push(HsWork::PopScope);
         if let Some(binds_node) = binds {
-            stack.push(HsWork::VisitChildren(binds_node));
+            self.stack.push(HsWork::VisitChildren(binds_node));
         }
         if let Some(rhs) = node.child_by_field_id(match_id) {
-            stack.push(HsWork::Visit(rhs));
+            self.stack.push(HsWork::Visit(rhs));
         }
         if let Some(binds_node) = binds {
-            stack.push(HsWork::HoistDeclBlock(binds_node));
+            self.stack.push(HsWork::HoistDeclBlock(binds_node));
         }
         if let Some(pats) = node.child_by_field_id(pat_list_id) {
-            stack.push(HsWork::DeclarePattern {
+            self.stack.push(HsWork::DeclarePattern {
                 node: pats,
+                field_code: FieldCode::from(Field::Patterns),
                 anchor_mode: PatternAnchor::SelfNode,
                 category: BindingCategory::Parameter,
             });
         }
         if let Some(pat) = node.child_by_field_id(single_pat_id) {
-            stack.push(HsWork::DeclarePattern {
+            self.stack.push(HsWork::DeclarePattern {
                 node: pat,
+                field_code: FieldCode::from(Field::Pattern),
                 anchor_mode: PatternAnchor::SelfNode,
                 category: BindingCategory::Parameter,
             });
@@ -550,123 +517,149 @@ impl<'ast> Builder<'ast, '_> {
     }
 
     /// Schedule a `let ... in ...` expression with mutually recursive `local_binds`.
-    fn step_let_in(&mut self, node: TsNode<'ast>, stack: &mut Vec<HsWork<'ast>>) {
+    fn step_let_in(&mut self, node: TsNode<'ast>) {
         let binds_id = schemas::ts_field_id_for(self.tables, Field::Binds);
         let expr_id = schemas::ts_field_id_for(self.tables, Field::Expression);
         self.push_scope(node);
-        stack.push(HsWork::PopScope);
+        self.stack.push(HsWork::PopScope);
         if let Some(expr) = node.child_by_field_id(expr_id) {
-            stack.push(HsWork::Visit(expr));
+            self.stack.push(HsWork::Visit(expr));
         }
         if let Some(binds) = node.child_by_field_id(binds_id) {
-            stack.push(HsWork::VisitChildren(binds));
-            stack.push(HsWork::HoistDeclBlock(binds));
+            self.stack.push(HsWork::VisitChildren(binds));
+            self.stack.push(HsWork::HoistDeclBlock(binds));
         }
     }
 
     /// Schedule a `do` or `rec` block sequentially so `x <- e` binds `x` for subsequent statements.
-    fn step_do(&mut self, node: TsNode<'ast>, stack: &mut Vec<HsWork<'ast>>) {
+    fn step_do(&mut self, node: TsNode<'ast>) {
         let pat_id = schemas::ts_field_id_for(self.tables, Field::Pattern);
         let expr_id = schemas::ts_field_id_for(self.tables, Field::Expression);
         let binds_id = schemas::ts_field_id_for(self.tables, Field::Binds);
         self.push_scope(node);
-        stack.push(HsWork::PopScope);
-        let base = stack.len();
+        self.stack.push(HsWork::PopScope);
+        let base = self.stack.len();
         let mut cursor = node.walk();
-        for stmt in node.named_children(&mut cursor) {
-            if schemas::is_ast(self.tables, stmt.kind_id()) != Flag::Raised {
-                continue;
-            }
-            match stmt.kind() {
-                "bind" => {
-                    if let Some(expr) = stmt.child_by_field_id(expr_id) {
-                        stack.push(HsWork::Visit(expr));
-                    }
-                    if let Some(pat) = stmt.child_by_field_id(pat_id) {
-                        stack.push(HsWork::DeclarePattern {
-                            node: pat,
-                            anchor_mode: PatternAnchor::Enclosing(stmt),
-                            category: BindingCategory::Generator,
-                        });
+        if cursor.goto_first_child() {
+            for _ in 0_usize..node.child_count() {
+                let stmt = cursor.node();
+                if stmt.is_named() && schemas::is_ast(self.tables, stmt.kind_id()) == Flag::Raised {
+                    match stmt.kind() {
+                        "bind" => {
+                            let stmt_field =
+                                cursor.field_id().map_or(FieldCode::NO_FIELD, |raw_id| {
+                                    schemas::field_code(self.tables, raw_id.get())
+                                });
+                            if let Some(expr) = stmt.child_by_field_id(expr_id) {
+                                self.stack.push(HsWork::Visit(expr));
+                            }
+                            if let Some(pat) = stmt.child_by_field_id(pat_id) {
+                                self.stack.push(HsWork::DeclarePattern {
+                                    node: pat,
+                                    field_code: FieldCode::from(Field::Pattern),
+                                    anchor_mode: PatternAnchor::Enclosing(stmt, stmt_field),
+                                    category: BindingCategory::Generator,
+                                });
+                            }
+                        }
+                        "let" => {
+                            if let Some(binds) = stmt.child_by_field_id(binds_id) {
+                                self.stack.push(HsWork::HoistDeclBlock(binds));
+                                self.stack.push(HsWork::VisitChildren(binds));
+                            }
+                        }
+                        _ => self.stack.push(HsWork::Visit(stmt)),
                     }
                 }
-                "let" => {
-                    if let Some(binds) = stmt.child_by_field_id(binds_id) {
-                        stack.push(HsWork::HoistDeclBlock(binds));
-                        stack.push(HsWork::VisitChildren(binds));
-                    }
+                if !cursor.goto_next_sibling() {
+                    break;
                 }
-                _ => stack.push(HsWork::Visit(stmt)),
             }
         }
-        reverse_from(stack, base);
+        if let Some(added) = self.stack.get_mut(base..) {
+            added.reverse();
+        }
     }
 
     /// Schedule a `list_comprehension`: qualifiers bind sequentially, then body expression.
-    fn step_comprehension(&mut self, node: TsNode<'ast>, stack: &mut Vec<HsWork<'ast>>) {
+    fn step_comprehension(&mut self, node: TsNode<'ast>) {
         let quals_id = schemas::ts_field_id_for(self.tables, Field::Qualifiers);
         let expr_id = schemas::ts_field_id_for(self.tables, Field::Expression);
         let pat_id = schemas::ts_field_id_for(self.tables, Field::Pattern);
         let binds_id = schemas::ts_field_id_for(self.tables, Field::Binds);
         self.push_scope(node);
-        stack.push(HsWork::PopScope);
+        self.stack.push(HsWork::PopScope);
         if let Some(expr) = node.child_by_field_id(expr_id) {
-            stack.push(HsWork::Visit(expr));
+            self.stack.push(HsWork::Visit(expr));
         }
         if let Some(quals) = node.child_by_field_id(quals_id) {
-            let base = stack.len();
+            let base = self.stack.len();
             let mut cursor = quals.walk();
-            for qual in quals.named_children(&mut cursor) {
-                if schemas::is_ast(self.tables, qual.kind_id()) != Flag::Raised {
-                    continue;
-                }
-                match qual.kind() {
-                    "generator" => {
-                        if let Some(expr) = qual.child_by_field_id(expr_id) {
-                            stack.push(HsWork::Visit(expr));
-                        }
-                        if let Some(pat) = qual.child_by_field_id(pat_id) {
-                            stack.push(HsWork::DeclarePattern {
-                                node: pat,
-                                anchor_mode: PatternAnchor::Enclosing(qual),
-                                category: BindingCategory::Generator,
-                            });
+            if cursor.goto_first_child() {
+                for _ in 0_usize..quals.child_count() {
+                    let qual = cursor.node();
+                    if qual.is_named()
+                        && schemas::is_ast(self.tables, qual.kind_id()) == Flag::Raised
+                    {
+                        match qual.kind() {
+                            "generator" => {
+                                let qual_field =
+                                    cursor.field_id().map_or(FieldCode::NO_FIELD, |raw_id| {
+                                        schemas::field_code(self.tables, raw_id.get())
+                                    });
+                                if let Some(expr) = qual.child_by_field_id(expr_id) {
+                                    self.stack.push(HsWork::Visit(expr));
+                                }
+                                if let Some(pat) = qual.child_by_field_id(pat_id) {
+                                    self.stack.push(HsWork::DeclarePattern {
+                                        node: pat,
+                                        field_code: FieldCode::from(Field::Pattern),
+                                        anchor_mode: PatternAnchor::Enclosing(qual, qual_field),
+                                        category: BindingCategory::Generator,
+                                    });
+                                }
+                            }
+                            "let" => {
+                                if let Some(binds) = qual.child_by_field_id(binds_id) {
+                                    self.stack.push(HsWork::HoistDeclBlock(binds));
+                                    self.stack.push(HsWork::VisitChildren(binds));
+                                }
+                            }
+                            _ => self.stack.push(HsWork::Visit(qual)),
                         }
                     }
-                    "let" => {
-                        if let Some(binds) = qual.child_by_field_id(binds_id) {
-                            stack.push(HsWork::HoistDeclBlock(binds));
-                            stack.push(HsWork::VisitChildren(binds));
-                        }
+                    if !cursor.goto_next_sibling() {
+                        break;
                     }
-                    _ => stack.push(HsWork::Visit(qual)),
                 }
             }
-            reverse_from(stack, base);
+            if let Some(added) = self.stack.get_mut(base..) {
+                added.reverse();
+            }
         }
     }
 
     /// Schedule a value `bind` declaration (`name = match where binds`).
-    fn step_bind(&mut self, node: TsNode<'ast>, stack: &mut Vec<HsWork<'ast>>) {
+    fn step_bind(&mut self, node: TsNode<'ast>) {
         let binds_id = schemas::ts_field_id_for(self.tables, Field::Binds);
         let match_id = schemas::ts_field_id_for(self.tables, Field::Match);
         let expr_id = schemas::ts_field_id_for(self.tables, Field::Expression);
         if let Some(binds) = node.child_by_field_id(binds_id) {
             self.push_scope(node);
-            stack.push(HsWork::PopScope);
-            stack.push(HsWork::VisitChildren(binds));
+            self.stack.push(HsWork::PopScope);
+            self.stack.push(HsWork::VisitChildren(binds));
             if let Some(rhs) = node.child_by_field_id(match_id) {
-                stack.push(HsWork::Visit(rhs));
+                self.stack.push(HsWork::Visit(rhs));
             }
-            stack.push(HsWork::HoistDeclBlock(binds));
+            self.stack.push(HsWork::HoistDeclBlock(binds));
         } else {
             let span = schemas::node_span(node, self.root_id, self.source_len);
             self.record_scope(node, span);
             if let Some(expr) = node.child_by_field_id(expr_id) {
-                stack.push(HsWork::Visit(expr));
+                self.stack.push(HsWork::Visit(expr));
             }
             if let Some(rhs) = node.child_by_field_id(match_id) {
-                stack.push(HsWork::Visit(rhs));
+                self.stack.push(HsWork::Visit(rhs));
             }
         }
     }

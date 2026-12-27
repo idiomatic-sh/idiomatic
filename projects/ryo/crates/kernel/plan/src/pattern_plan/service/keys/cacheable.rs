@@ -1,12 +1,20 @@
-//! Cacheability analysis for `KeyedNested` descendant edge key inference.
+//! Linear-time cacheability analysis for `KeyedNested` descendant edge key inference.
 
+mod build;
+mod dsu;
+mod taint;
+
+use self::build::{build_cache_scan_graph, link_condition_equality_slots, propagate_producer_refs};
+use self::taint::{NextSlot, TaintClosure};
 use super::super::super::types::{
-    CaptureMode, Comparison, EdgeKey, MatchCondition, MatchValue, Navigation, Seal, Series,
-    StructuralEdge, StructuralMatch, StructuralTest,
+    CaptureMode, Comparison, MatchCondition, MatchValue, Seal, Series, StructuralMatch,
+    StructuralTest,
 };
-use rustc_hash::{FxBuildHasher, FxHashSet};
+use rustc_hash::{FxHashMap, FxHashSet};
 use ryo_table::table::types::Count;
-use std::collections::{BTreeMap, BTreeSet};
+
+/// Sentinel index marking the end of an intrusive linked list in `producer_ref_nodes`.
+const REF_NONE: usize = usize::MAX;
 
 /// Whether a quantifier seal can export capture bindings.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -28,8 +36,8 @@ pub(super) const fn seal_binding(seal: Seal) -> SealBinding {
 }
 
 /// Whether a `KeyedNested` descendant target can build an outer-invariant cached hash index.
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub(super) enum TargetCacheability {
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum TargetCacheability {
     /// No outer-slot or transitively skipped-producer dependency inside a bounded quantifier.
     Cacheable,
     /// Bounded quantifier depends on an outer or transitively skipped slot; cannot cache across owners.
@@ -54,18 +62,22 @@ pub(super) enum SeenRef {
     Yes,
 }
 
-/// Traversal scope while scanning a `KeyedNested` descendant target for outer-slot dependencies.
+/// Capture slot bound directly on a `StructuralMatch` node.
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum QuantifierScope {
-    /// Strictly outside bounded quantifiers (`Exists` only); exports slots and skips non-binding probes.
-    Unbounded,
-    /// Inside a binding `First` or `Last` bounded quantifier; exports bounded slots, forbids outer deps.
-    BoundedPosition,
-    /// Inside a binding `Count` or `MoreThan` cardinality quantifier; exports bounded and cardinality slots.
-    BoundedCardinality,
-    /// Inside a non-binding probe (`Absent` or `Count(0)`) nested under a bounded quantifier;
-    /// exports no slots, but still forbids outer-slot dependencies anywhere in its subtree.
-    BoundedNonBinding,
+pub(super) enum ShapeSlot {
+    /// Shape does not bind a capture slot.
+    None,
+    /// Shape binds this capture slot ordinal.
+    Slot(Count),
+}
+
+/// Extract the capture slot bound directly on `shape`.
+pub(super) const fn shape_capture_slot(shape: &StructuralMatch) -> ShapeSlot {
+    match shape.capture {
+        CaptureMode::Project => ShapeSlot::Slot(Count(0)),
+        CaptureMode::Operand(slot) | CaptureMode::KeyOnly(slot) => ShapeSlot::Slot(slot),
+        CaptureMode::Local => ShapeSlot::None,
+    }
 }
 
 /// Summary of `KeyedNested` cacheability across a descendant target.
@@ -74,176 +86,56 @@ pub(super) struct TargetCacheSummary {
     pub(super) bounded_ok: TargetCacheability,
     /// Slots bound inside `Count` or `MoreThan` cardinality sub-edges (unsafe as `KeyedNested` siblings).
     pub(super) cardinality_slots: FxHashSet<Count>,
+    /// Number of shapes visited while building the cache scan graph.
+    pub(super) visits: usize,
 }
 
-/// Whether an edge's navigation axis supports `EdgeKey::Equal` inference (and thus `CollectKeys` skipping).
-const fn edge_is_keyable(edge: &StructuralEdge) -> SeenRef {
-    if matches!(edge.seal, Seal::Exists)
-        && matches!(
-            edge.navigation,
-            Navigation::Descendant
-                | Navigation::Field(_)
-                | Navigation::Child
-                | Navigation::After
-                | Navigation::Before
-        )
-    {
-        SeenRef::Yes
-    } else {
-        SeenRef::No
-    }
+/// Contiguous slice range inside `CacheScanGraph::slot_bind_data` for one inner capture slot.
+#[derive(Clone, Copy)]
+struct SliceSpan {
+    /// Start index into `slot_bind_data`.
+    start: usize,
+    /// Number of ascending preorder keyable edge IDs for this slot.
+    len: usize,
 }
 
-/// Advance the quantifier scope across `edge.seal`.
-const fn child_quantifier_scope(scope: QuantifierScope, seal: Seal) -> QuantifierScope {
-    match (scope, seal) {
-        (QuantifierScope::BoundedNonBinding, _) => QuantifierScope::BoundedNonBinding,
-        (QuantifierScope::BoundedCardinality, _) | (_, Seal::Count(_) | Seal::MoreThan(_)) => {
-            QuantifierScope::BoundedCardinality
-        }
-        (QuantifierScope::BoundedPosition, _) | (_, Seal::First | Seal::Last) => {
-            QuantifierScope::BoundedPosition
-        }
-        (QuantifierScope::Unbounded, Seal::Exists | Seal::Absent) => QuantifierScope::Unbounded,
-    }
+/// Intrusive linked-slab node recording one `(producer -> edge_node)` equality dependency.
+#[derive(Clone, Copy)]
+struct RefNode {
+    /// Keyable edge node ID whose subtree references the producer slot.
+    edge_node: usize,
+    /// Next node index in `CacheScanGraph::producer_ref_nodes`, or `REF_NONE`.
+    next: usize,
 }
 
-/// Capture slot bound directly on a `StructuralMatch` node.
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum ShapeSlot {
-    /// Shape does not bind a capture slot.
-    None,
-    /// Shape binds this capture slot ordinal.
-    Slot(Count),
+/// One node in the linear-size tree of `Unbounded` keyable inner edges inside `target`.
+///
+/// Node `0` is the synthetic root representing `target` itself; nodes `1..` are keyable inner edges
+/// numbered in exact DFS preorder so `[id, tout)` is the Euler-tour interval of that edge's subtree.
+struct KeyableEdgeNode {
+    /// Nearest enclosing `Unbounded` keyable edge (`0` for top-level keyable edges).
+    parent: usize,
+    /// Exclusive end of this edge's keyable-edge preorder interval `[id, tout)`.
+    tout: usize,
+    /// Direct child `Unbounded` keyable edges nested inside this edge.
+    children: Vec<usize>,
+    /// Capture slots bound directly inside this edge (not inside any child keyable edge).
+    direct_bound_slots: Vec<Count>,
 }
 
-/// Extract the capture slot bound directly on `shape`.
-const fn shape_capture_slot(shape: &StructuralMatch) -> ShapeSlot {
-    match shape.capture {
-        CaptureMode::Project => ShapeSlot::Slot(Count(0)),
-        CaptureMode::Operand(slot) | CaptureMode::KeyOnly(slot) => ShapeSlot::Slot(slot),
-        CaptureMode::Local => ShapeSlot::None,
-    }
-}
-
-/// Push targets of all binding edges in `edges` onto `stack`.
-fn push_binding_edge_targets<'a>(
-    edges: &'a [StructuralEdge],
-    stack: &mut Vec<&'a StructuralMatch>,
-) {
-    for edge in edges {
-        if seal_binding(edge.seal) == SealBinding::Binds {
-            stack.push(&edge.target);
+impl KeyableEdgeNode {
+    /// Construct an empty keyable edge node with parent `parent` and initial interval end `tout`.
+    const fn empty(parent: usize, tout: usize) -> Self {
+        Self {
+            parent,
+            tout,
+            children: Vec::new(),
+            direct_bound_slots: Vec::new(),
         }
     }
 }
 
-/// Collect all capture slots positively bound inside `root` into `out`.
-fn collect_subtree_bound_slots(root: &StructuralMatch, out: &mut BTreeSet<Count>) {
-    let mut stack = vec![root];
-    while let Some(shape) = stack.pop() {
-        if let ShapeSlot::Slot(slot) = shape_capture_slot(shape) {
-            out.extend([slot]);
-        }
-        push_binding_edge_targets(&shape.edges, &mut stack);
-    }
-}
-
-/// Collect equality-join referenced slots from `tests` into `out`.
-fn collect_shape_eq_join_refs(tests: &[StructuralTest], out: &mut Vec<Count>) {
-    for test in tests {
-        if let StructuralTest::Join {
-            other_slot,
-            comparison: Comparison::Equal,
-            ..
-        } = test
-        {
-            out.push(*other_slot);
-        }
-    }
-}
-
-/// Collect `EdgeKey::Equal` owners from `edges` into `out` and push binding targets onto `stack`.
-fn collect_child_edge_key_refs<'a>(
-    edges: &'a [StructuralEdge],
-    out: &mut Vec<Count>,
-    stack: &mut Vec<&'a StructuralMatch>,
-) {
-    for child in edges {
-        if let EdgeKey::Equal { owner, .. } = child.key {
-            out.push(owner);
-        }
-        if seal_binding(child.seal) == SealBinding::Binds {
-            stack.push(&child.target);
-        }
-    }
-}
-
-/// Collect all slots referenced by equality joins or existing `EdgeKey::Equal` inside `edge`'s subtree.
-fn collect_edge_key_refs(edge: &StructuralEdge, out: &mut Vec<Count>) {
-    if let EdgeKey::Equal { owner, .. } = edge.key {
-        out.push(owner);
-    }
-    let mut stack = vec![&edge.target];
-    while let Some(shape) = stack.pop() {
-        collect_shape_eq_join_refs(&shape.tests, out);
-        collect_child_edge_key_refs(&shape.edges, out, &mut stack);
-    }
-}
-
-/// Collect every capture slot referenced anywhere inside `cond` into `out`.
-fn collect_condition_slots<'a>(
-    cond: &'a MatchCondition,
-    vals: &mut Vec<&'a MatchValue>,
-    out: &mut Vec<Count>,
-) {
-    vals.clear();
-    out.clear();
-    vals.push(&cond.left);
-    vals.push(&cond.right);
-    while let Some(val) = vals.pop() {
-        match val {
-            MatchValue::Read(slot, _)
-            | MatchValue::LeadingGap(slot)
-            | MatchValue::TrailingGap(slot)
-            | MatchValue::AncestorCount(slot, _)
-            | MatchValue::ChildCount(slot, _) => out.push(*slot),
-            MatchValue::Between(lhs, rhs) => {
-                out.push(*lhs);
-                out.push(*rhs);
-            }
-            MatchValue::StripPrefix(inner, _)
-            | MatchValue::StripSuffix(inner, _)
-            | MatchValue::Lower(inner)
-            | MatchValue::NaturalKey(inner)
-            | MatchValue::CharLen(inner)
-            | MatchValue::CountMatches(inner, _)
-            | MatchValue::DistinctMatches(inner, _)
-            | MatchValue::FirstInFile(inner)
-            | MatchValue::PrevInFile(inner)
-            | MatchValue::PriorCountInFile(inner)
-            | MatchValue::CountInFile(inner)
-            | MatchValue::Maximum(Series::Value(inner))
-            | MatchValue::DistinctCount(Series::Value(inner)) => vals.push(inner),
-            MatchValue::Tuple(items) => vals.extend(items.iter()),
-            MatchValue::Concat(lhs, rhs)
-            | MatchValue::Add(lhs, rhs)
-            | MatchValue::Subtract(lhs, rhs) => {
-                vals.push(lhs);
-                vals.push(rhs);
-            }
-            MatchValue::Path(_)
-            | MatchValue::Bytes(_)
-            | MatchValue::ByteSet(_)
-            | MatchValue::TupleSet(_)
-            | MatchValue::Number(_)
-            | MatchValue::Maximum(_)
-            | MatchValue::DistinctCount(_) => {}
-        }
-    }
-}
-
-/// Collected graph of slots, bounded-scope references, and keyable inner edges within a target.
+/// Single-pass O(M) graph of slots, bounded references, and keyable inner edges within a target.
 struct CacheScanGraph {
     /// All positively bound slots inside `target`.
     inner_slots: FxHashSet<Count>,
@@ -253,323 +145,266 @@ struct CacheScanGraph {
     cardinality_slots: FxHashSet<Count>,
     /// All slots referenced by joins or edge keys inside any bounded quantifier scope.
     bounded_refs: Vec<Count>,
-    /// Bound slots produced by each keyable `Unbounded` edge inside `target`.
-    edge_bounds: Vec<BTreeSet<Count>>,
-    /// Map from producer slot `u` to keyable edge indices that can key on `u`.
-    slot_listeners: BTreeMap<Count, Vec<usize>>,
-    /// Map from inner slot `s` to keyable edge indices whose subtree binds `s`.
-    slot_to_edges: BTreeMap<Count, Vec<usize>>,
+    /// Preorder tree of `Unbounded` keyable edges (`edges[0]` is the synthetic root).
+    edges: Vec<KeyableEdgeNode>,
+    /// Flat CSR range metadata for keyable edge nodes directly binding each inner slot.
+    slot_bind_ranges: FxHashMap<Count, SliceSpan>,
+    /// Flat CSR array of ascending preorder keyable edge node IDs.
+    slot_bind_data: Vec<usize>,
+    /// Flat intrusive linked-list head index into `producer_ref_nodes` per producer slot.
+    producer_ref_heads: FxHashMap<Count, usize>,
+    /// Contiguous intrusive-list slab of `(edge_node, next)` producer references.
+    producer_ref_nodes: Vec<RefNode>,
+    /// Deterministic insertion order of distinct producer slots in `producer_ref_heads`.
+    producer_order: Vec<Count>,
 }
 
-/// Register one keyable `Unbounded` edge into `graph` for transitive skipped-producer propagation.
-fn register_keyable_edge(edge: &StructuralEdge, graph: &mut CacheScanGraph) {
-    let mut bound = BTreeSet::new();
-    collect_subtree_bound_slots(&edge.target, &mut bound);
-    if bound.is_empty() {
-        return;
+impl CacheScanGraph {
+    /// Record that `edge_node` (or one of its descendants) references `producer` in an equality.
+    fn push_producer_ref(&mut self, producer: Count, edge_node: usize) {
+        let next = if let Some(&head) = self.producer_ref_heads.get(&producer) {
+            head
+        } else {
+            self.producer_order.push(producer);
+            REF_NONE
+        };
+        let node_idx = self.producer_ref_nodes.len();
+        self.producer_ref_nodes.push(RefNode { edge_node, next });
+        self.producer_ref_heads.extend([(producer, node_idx)]);
     }
-    let edge_idx = graph.edge_bounds.len();
-    for &slot in &bound {
-        graph.slot_to_edges.entry(slot).or_default().push(edge_idx);
-    }
-    let mut refs = Vec::new();
-    collect_edge_key_refs(edge, &mut refs);
-    for producer in refs {
-        if !bound.contains(&producer) {
-            graph
-                .slot_listeners
-                .entry(producer)
-                .or_default()
-                .push(edge_idx);
+
+    /// Link every non-`consumer` producer in `slots` to all edge nodes in `span`.
+    fn link_consumer_span(&mut self, consumer: Count, span: SliceSpan, slots: &[Count]) {
+        let end = span.start.saturating_add(span.len);
+        for &producer in slots {
+            if producer != consumer {
+                self.push_span_refs(producer, span.start, end);
+            }
         }
     }
-    graph.edge_bounds.push(bound);
-}
 
-/// Push child edges of `shape` onto `stack`, recording bounded references and keyable inner edges.
-fn scan_shape_edges<'a>(
-    shape: &'a StructuralMatch,
-    scope: QuantifierScope,
-    graph: &mut CacheScanGraph,
-    stack: &mut Vec<(&'a StructuralMatch, QuantifierScope)>,
-) {
-    for edge in &shape.edges {
-        if seal_binding(edge.seal) == SealBinding::NonBinding {
-            if scope == QuantifierScope::Unbounded {
+    /// Push all edge nodes in `self.slot_bind_data[start..end]` as references of `producer`.
+    fn push_span_refs(&mut self, producer: Count, start: usize, end: usize) {
+        let mut pos = start;
+        while pos < end {
+            if let Some(&edge_node) = self.slot_bind_data.get(pos) {
+                self.push_producer_ref(producer, edge_node);
+            }
+            pos += 1_usize;
+        }
+    }
+
+    /// Borrow the ascending preorder slice of keyable edge nodes directly binding `slot`.
+    fn bind_edges_of(&self, slot: Count) -> &[usize] {
+        let Some(&span) = self.slot_bind_ranges.get(&slot) else {
+            return &[];
+        };
+        let end = span.start.saturating_add(span.len);
+        let Some(slice) = self.slot_bind_data.get(span.start..end) else {
+            return &[];
+        };
+        slice
+    }
+
+    /// Return `SeenRef::Yes` if keyable edge `edge_node` binds `slot` anywhere in its subtree in O(log B).
+    fn edge_binds_slot(&self, edge_node: usize, slot: Count) -> SeenRef {
+        let Some(node) = self.edges.get(edge_node) else {
+            return SeenRef::No;
+        };
+        let binds = self.bind_edges_of(slot);
+        if binds.is_empty() {
+            return SeenRef::No;
+        }
+        let pos = binds.partition_point(|&bind_edge| bind_edge < edge_node);
+        if binds
+            .get(pos)
+            .is_some_and(|&bind_edge| bind_edge < node.tout)
+        {
+            SeenRef::Yes
+        } else {
+            SeenRef::No
+        }
+    }
+
+    /// Link top-level equality `MatchCondition`s into `producer_ref_heads`/`producer_ref_nodes`.
+    fn register_condition_equality_deps(&mut self, conditions: &[MatchCondition]) {
+        let mut scratch = CondSlotScratch::new();
+        for cond in conditions {
+            if cond.comparison != Comparison::Equal {
                 continue;
             }
-            if let EdgeKey::Equal { owner, .. } = edge.key {
-                graph.bounded_refs.push(owner);
+            scratch.fill(cond);
+            link_condition_equality_slots(self, &scratch.slots);
+        }
+    }
+
+    /// Propagate outer/skipped-producer slots transitively in O((M + R) alpha(M)) via FIFO BFS + DSU.
+    fn compute_unavailable_slots(&self, owner_set: &FxHashSet<Count>) -> FxHashSet<Count> {
+        let mut closure = TaintClosure::new(owner_set, self);
+        while let NextSlot::Slot(slot) = closure.pop_slot() {
+            propagate_producer_refs(self, &mut closure, slot);
+            closure.drain_tainted_edges(self);
+        }
+        closure.into_unavail_set()
+    }
+}
+
+/// Reusable scratch buffers collecting every capture slot referenced inside a `MatchCondition`.
+struct CondSlotScratch<'a> {
+    /// Traversal stack of `MatchValue` references.
+    vals: Vec<&'a MatchValue>,
+    /// Collected capture slots for the active condition.
+    slots: Vec<Count>,
+}
+
+impl<'a> CondSlotScratch<'a> {
+    /// Create empty pre-sized scratch buffers.
+    fn new() -> Self {
+        Self {
+            vals: Vec::with_capacity(8_usize),
+            slots: Vec::with_capacity(8_usize),
+        }
+    }
+
+    /// Populate `self.slots` with every capture slot referenced inside `cond`.
+    fn fill(&mut self, cond: &'a MatchCondition) {
+        self.vals.clear();
+        self.vals.shrink_to(64_usize);
+        self.slots.clear();
+        self.slots.shrink_to(64_usize);
+        self.vals.push(&cond.left);
+        self.vals.push(&cond.right);
+        while let Some(val) = self.vals.pop() {
+            match val {
+                MatchValue::Read(slot, _)
+                | MatchValue::LeadingGap(slot)
+                | MatchValue::TrailingGap(slot)
+                | MatchValue::AncestorCount(slot, _)
+                | MatchValue::ChildCount(slot, _) => self.slots.push(*slot),
+                MatchValue::Between(lhs, rhs) => {
+                    self.slots.push(*lhs);
+                    self.slots.push(*rhs);
+                }
+                MatchValue::StripPrefix(inner, _)
+                | MatchValue::StripSuffix(inner, _)
+                | MatchValue::Lower(inner)
+                | MatchValue::NaturalKey(inner)
+                | MatchValue::CharLen(inner)
+                | MatchValue::CountMatches(inner, _)
+                | MatchValue::DistinctMatches(inner, _)
+                | MatchValue::FirstInFile(inner)
+                | MatchValue::PrevInFile(inner)
+                | MatchValue::PriorCountInFile(inner)
+                | MatchValue::CountInFile(inner)
+                | MatchValue::Maximum(Series::Value(inner))
+                | MatchValue::DistinctCount(Series::Value(inner)) => self.vals.push(inner),
+                MatchValue::Tuple(items) => self.vals.extend(items.iter()),
+                MatchValue::Concat(lhs, rhs)
+                | MatchValue::Add(lhs, rhs)
+                | MatchValue::Subtract(lhs, rhs) => {
+                    self.vals.push(lhs);
+                    self.vals.push(rhs);
+                }
+                MatchValue::Path(_)
+                | MatchValue::Bytes(_)
+                | MatchValue::ByteSet(_)
+                | MatchValue::TupleSet(_)
+                | MatchValue::Number(_)
+                | MatchValue::Maximum(_)
+                | MatchValue::DistinctCount(_) => {}
             }
-            stack.push((&edge.target, QuantifierScope::BoundedNonBinding));
-            continue;
         }
-        if scope == QuantifierScope::Unbounded && edge_is_keyable(edge) == SeenRef::Yes {
-            register_keyable_edge(edge, graph);
-        }
-        let next_scope = child_quantifier_scope(scope, edge.seal);
-        if next_scope != QuantifierScope::Unbounded
-            && let EdgeKey::Equal { owner, .. } = edge.key
-        {
-            graph.bounded_refs.push(owner);
-        }
-        stack.push((&edge.target, next_scope));
     }
-}
 
-/// Link top-level equality `MatchCondition`s into `graph.slot_listeners` so `where a.x = b.x`
-/// propagates skipped-producer taint to `b`'s enclosing keyable edge(s).
-fn register_condition_equality_deps(conditions: &[MatchCondition], graph: &mut CacheScanGraph) {
-    let mut vals = Vec::new();
-    let mut slots = Vec::new();
-    for cond in conditions {
-        if cond.comparison != Comparison::Equal {
-            continue;
+    /// Return `Uncacheable` if `cond` links both a bounded inner slot and an unavailable slot.
+    fn check_condition_links(
+        &mut self,
+        cond: &'a MatchCondition,
+        graph: &CacheScanGraph,
+        unavail_set: &FxHashSet<Count>,
+    ) -> TargetCacheability {
+        self.fill(cond);
+        let mut touches_bounded = SeenRef::No;
+        let mut touches_unavail = SeenRef::No;
+        for slot in &self.slots {
+            if graph.bounded_slots.contains(slot) {
+                touches_bounded = SeenRef::Yes;
+            }
+            if !graph.inner_slots.contains(slot) || unavail_set.contains(slot) {
+                touches_unavail = SeenRef::Yes;
+            }
+            if touches_bounded == SeenRef::Yes && touches_unavail == SeenRef::Yes {
+                return TargetCacheability::Uncacheable;
+            }
         }
-        collect_condition_slots(cond, &mut vals, &mut slots);
-        register_equality_pair_listeners(&slots, graph);
+        TargetCacheability::Cacheable
     }
-}
-
-/// Wire pairwise producer->edge listeners for every inner slot referenced in one equality condition.
-fn register_equality_pair_listeners(slots: &[Count], graph: &mut CacheScanGraph) {
-    let mut edge_ids = Vec::new();
-    for &consumer in slots {
-        edge_ids.clear();
-        if let Some(edges) = graph.slot_to_edges.get(&consumer) {
-            edge_ids.extend_from_slice(edges);
-        }
-        if !edge_ids.is_empty() {
-            wire_all_producers_to_edges(consumer, slots, &edge_ids, graph);
-        }
-    }
-}
-
-/// Register every distinct `producer` in `slots` against `edge_ids`.
-fn wire_all_producers_to_edges(
-    consumer: Count,
-    slots: &[Count],
-    edge_ids: &[usize],
-    graph: &mut CacheScanGraph,
-) {
-    for &producer in slots {
-        if producer != consumer {
-            wire_producer_to_edges(producer, edge_ids, graph);
-        }
-    }
-}
-
-/// Register `producer` as a listener for `edge_idx` unless `bound` binds `producer`.
-fn wire_producer_to_edge(
-    producer: Count,
-    edge_idx: usize,
-    bound: &BTreeSet<Count>,
-    slot_listeners: &mut BTreeMap<Count, Vec<usize>>,
-) {
-    if !bound.contains(&producer) {
-        slot_listeners.entry(producer).or_default().push(edge_idx);
-    }
-}
-
-/// Register `producer` as a listener for each keyable edge in `edge_ids` that does not bind `producer`.
-fn wire_producer_to_edges(producer: Count, edge_ids: &[usize], graph: &mut CacheScanGraph) {
-    for &edge_idx in edge_ids {
-        let Some(bound) = graph.edge_bounds.get(edge_idx) else {
-            continue;
-        };
-        wire_producer_to_edge(producer, edge_idx, bound, &mut graph.slot_listeners);
-    }
-}
-
-/// Propagate outer/skipped-producer slots transitively through all listening keyable edges via BFS.
-fn compute_unavailable_slots(
-    owner_set: &FxHashSet<Count>,
-    graph: &CacheScanGraph,
-) -> FxHashSet<Count> {
-    let mut unavail: FxHashSet<Count> = owner_set.iter().copied().collect();
-    let mut queue: Vec<Count> = owner_set.iter().copied().collect();
-    for &producer in graph.slot_listeners.keys() {
-        if !graph.inner_slots.contains(&producer) && unavail.insert(producer) {
-            queue.push(producer);
-        }
-    }
-    let mut visited_edges: FxHashSet<usize> = FxHashSet::with_hasher(FxBuildHasher);
-    while let Some(slot) = queue.pop() {
-        let Some(edge_ids) = graph.slot_listeners.get(&slot) else {
-            continue;
-        };
-        propagate_tainted_edges(
-            edge_ids,
-            &graph.edge_bounds,
-            &mut visited_edges,
-            &mut unavail,
-            &mut queue,
-        );
-    }
-    unavail
-}
-
-/// Mark every listening edge in `edge_ids` skipped and enqueue its newly tainted bound slots.
-fn propagate_tainted_edges(
-    edge_ids: &[usize],
-    edge_bounds: &[BTreeSet<Count>],
-    visited_edges: &mut FxHashSet<usize>,
-    unavail: &mut FxHashSet<Count>,
-    queue: &mut Vec<Count>,
-) {
-    for &edge_idx in edge_ids {
-        if !visited_edges.insert(edge_idx) {
-            continue;
-        }
-        if let Some(bound) = edge_bounds.get(edge_idx) {
-            enqueue_bound_slots(bound, unavail, queue);
-        }
-    }
-}
-
-/// Insert every slot in `bound` into `unavail` and `queue` if not yet seen.
-fn enqueue_bound_slots(
-    bound: &BTreeSet<Count>,
-    unavail: &mut FxHashSet<Count>,
-    queue: &mut Vec<Count>,
-) {
-    for &slot in bound {
-        if unavail.insert(slot) {
-            queue.push(slot);
-        }
-    }
-}
-
-/// Check whether `cond` references both a bounded inner slot and an unavailable (outer or skipped) slot.
-fn condition_links_bounded_and_unavail<'a>(
-    cond: &'a MatchCondition,
-    inner_slots: &FxHashSet<Count>,
-    bounded_slots: &FxHashSet<Count>,
-    unavail_slots: &FxHashSet<Count>,
-    vals: &mut Vec<&'a MatchValue>,
-    slots: &mut Vec<Count>,
-) -> TargetCacheability {
-    collect_condition_slots(cond, vals, slots);
-    let mut touches_bounded = SeenRef::No;
-    let mut touches_unavail = SeenRef::No;
-    for slot in slots.iter() {
-        if bounded_slots.contains(slot) {
-            touches_bounded = SeenRef::Yes;
-        }
-        if !inner_slots.contains(slot) || unavail_slots.contains(slot) {
-            touches_unavail = SeenRef::Yes;
-        }
-        if touches_bounded == SeenRef::Yes && touches_unavail == SeenRef::Yes {
-            return TargetCacheability::Uncacheable;
-        }
-    }
-    TargetCacheability::Cacheable
 }
 
 /// Return `Uncacheable` if any bounded-scope reference reads an outer or unavailable slot.
 fn check_bounded_refs_available(
     bounded_refs: &[Count],
     inner_slots: &FxHashSet<Count>,
-    unavail: &FxHashSet<Count>,
+    unavail_set: &FxHashSet<Count>,
 ) -> TargetCacheability {
     for slot in bounded_refs {
-        if !inner_slots.contains(slot) || unavail.contains(slot) {
+        if !inner_slots.contains(slot) || unavail_set.contains(slot) {
             return TargetCacheability::Uncacheable;
         }
     }
     TargetCacheability::Cacheable
 }
 
-/// Analyze whether `target` can safely build a cacheable `KeyedNested` descendant index.
+/// Analyze whether `target` can safely build a cacheable `KeyedNested` descendant index in O(M) time.
 pub(super) fn analyze_nested_desc_cacheability(
     target: &StructuralMatch,
     owner_set: &FxHashSet<Count>,
     conditions: &[MatchCondition],
 ) -> TargetCacheSummary {
-    let mut graph = CacheScanGraph {
-        inner_slots: FxHashSet::with_hasher(FxBuildHasher),
-        bounded_slots: FxHashSet::with_hasher(FxBuildHasher),
-        cardinality_slots: FxHashSet::with_hasher(FxBuildHasher),
-        bounded_refs: Vec::new(),
-        edge_bounds: Vec::new(),
-        slot_listeners: BTreeMap::new(),
-        slot_to_edges: BTreeMap::new(),
-    };
-    let mut stack = vec![(target, QuantifierScope::Unbounded)];
-    while let Some((shape, scope)) = stack.pop() {
-        if scope != QuantifierScope::BoundedNonBinding
-            && let ShapeSlot::Slot(slot) = shape_capture_slot(shape)
-        {
-            graph.inner_slots.extend([slot]);
-            if scope != QuantifierScope::Unbounded {
-                graph.bounded_slots.extend([slot]);
-            }
-            if scope == QuantifierScope::BoundedCardinality {
-                graph.cardinality_slots.extend([slot]);
-            }
-        }
-        if scope != QuantifierScope::Unbounded {
-            collect_shape_bounded_joins(shape, &mut graph.bounded_refs);
-        }
-        scan_shape_edges(shape, scope, &mut graph, &mut stack);
-    }
+    let (mut graph, visits) = build_cache_scan_graph(target);
     if graph.bounded_slots.is_empty() && graph.bounded_refs.is_empty() {
         return TargetCacheSummary {
             bounded_ok: TargetCacheability::Cacheable,
             cardinality_slots: graph.cardinality_slots,
+            visits,
         };
     }
-    register_condition_equality_deps(conditions, &mut graph);
-    let unavail = compute_unavailable_slots(owner_set, &graph);
-    if check_bounded_refs_available(&graph.bounded_refs, &graph.inner_slots, &unavail)
+    graph.register_condition_equality_deps(conditions);
+    let unavail_set = graph.compute_unavailable_slots(owner_set);
+    if check_bounded_refs_available(&graph.bounded_refs, &graph.inner_slots, &unavail_set)
         == TargetCacheability::Uncacheable
     {
         return TargetCacheSummary {
             bounded_ok: TargetCacheability::Uncacheable,
             cardinality_slots: graph.cardinality_slots,
+            visits,
         };
     }
-    let mut vals = Vec::new();
-    let mut slots = Vec::new();
+    let mut scratch = CondSlotScratch::new();
     for cond in conditions {
-        if condition_links_bounded_and_unavail(
-            cond,
-            &graph.inner_slots,
-            &graph.bounded_slots,
-            &unavail,
-            &mut vals,
-            &mut slots,
-        ) == TargetCacheability::Uncacheable
+        if scratch.check_condition_links(cond, &graph, &unavail_set)
+            == TargetCacheability::Uncacheable
         {
             return TargetCacheSummary {
                 bounded_ok: TargetCacheability::Uncacheable,
                 cardinality_slots: graph.cardinality_slots,
+                visits,
             };
         }
     }
     TargetCacheSummary {
         bounded_ok: TargetCacheability::Cacheable,
         cardinality_slots: graph.cardinality_slots,
-    }
-}
-
-/// Record all inline `StructuralTest::Join` target slots on `shape` into `out`.
-fn collect_shape_bounded_joins(shape: &StructuralMatch, out: &mut Vec<Count>) {
-    for test in &shape.tests {
-        if let StructuralTest::Join { other_slot, .. } = test {
-            out.push(*other_slot);
-        }
+        visits,
     }
 }
 
 /// Whether `sibling` resolves to `target`'s own whole root capture (making the key `KeyedRoot`).
 pub(super) fn classify_key_target(target: &StructuralMatch, sibling: Count) -> RootKeyTarget {
-    let has_capture_group = target
-        .tests
-        .iter()
-        .any(|test| matches!(test, StructuralTest::Capture(_)));
-    if has_capture_group {
-        return RootKeyTarget::Nested;
+    for test in &target.tests {
+        if matches!(test, StructuralTest::Capture(_)) {
+            return RootKeyTarget::Nested;
+        }
     }
     let is_root = match target.capture {
         CaptureMode::Project => sibling == Count(0),

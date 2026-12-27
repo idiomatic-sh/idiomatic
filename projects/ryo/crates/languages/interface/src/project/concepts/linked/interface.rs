@@ -1,12 +1,11 @@
 //! Linked `ProjectEngine` contract stored inside `LanguageConnection`.
 
-use crate::author::concepts::symbol_table::types::Symbols;
 use crate::author::types::{
     Bytes, ManifestName, ObservedEntries, PrimaryFileRole, ProjectEntries, SourcePath,
 };
 use crate::connection::concepts::manifest::types::{PerFileSupport, ProjectRequest, Resolved};
 use crate::connection::concepts::manifest_item::interface::ManifestRoute;
-use crate::connection::concepts::project_rows::types::ProjectFileRows;
+use crate::connection::concepts::project_rows::types::ProjectOutput;
 use crate::connection::errors::ProjectError;
 use crate::connection::types::Coverage;
 use crate::project::concepts::provider::interface::ProviderServicePort as ProjectUseCase;
@@ -43,8 +42,7 @@ pub trait LinkedServicePort: Send + Sync {
         file: FileId,
         bytes: &Bytes,
         observed: &ObservedEntries,
-        symbols: &mut Symbols,
-        rows: &mut ProjectFileRows,
+        out: ProjectOutput<'_>,
     ) -> Result<Resolved, ProjectError>;
 
     /// Manifest filenames recognized by this language.
@@ -64,8 +62,7 @@ pub trait LinkedServicePort: Send + Sync {
     fn project(
         &self,
         request: &ProjectRequest<'_>,
-        symbols: &mut Symbols,
-        out: &mut ProjectFileRows,
+        out: ProjectOutput<'_>,
     ) -> Result<Resolved, ProjectError>;
 
     /// Appends candidate entries needed for the whole project read.

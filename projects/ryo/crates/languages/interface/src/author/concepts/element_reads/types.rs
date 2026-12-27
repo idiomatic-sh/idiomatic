@@ -73,6 +73,15 @@ impl Elements {
     }
 }
 
+/// Co-mutated element and symbol tables cleared and populated by a `TableBuilder`.
+#[derive(Debug)]
+pub struct TableStorage<'a> {
+    /// Element table cleared and populated by the builder.
+    pub elements: &'a mut Elements,
+    /// Symbol table cleared and interned into by the builder.
+    pub symbols: &'a mut Symbols,
+}
+
 /// Write-only handle through which a syntax walk populates one file's `Elements` and `Symbols`.
 #[derive(Debug)]
 pub struct TableBuilder<'a>(pub(crate) BuilderEngine<'a>);

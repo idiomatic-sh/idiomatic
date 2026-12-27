@@ -484,9 +484,9 @@ impl PyInterestTable {
     /// Look up the precomputed `NodeInterest` for a Python `KindBits`.
     #[inline]
     pub(crate) fn get(&self, kind: KindBits) -> NodeInterest {
-        self.0
-            .get(usize::from(u16::from(kind)))
-            .copied()
-            .unwrap_or(NodeInterest::Visit)
+        match self.0.get(usize::from(u16::from(kind))) {
+            Some(&interest) => interest,
+            None => NodeInterest::Visit,
+        }
     }
 }

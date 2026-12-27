@@ -1,8 +1,11 @@
 //! Bounded exact arbitrary-precision signed integer core types, parsing, float conversion,
 //! and canonical formatting matching `CPython` semantics.
 //!
-//! Magnitude is stored in little-endian base-`2^32` limbs capped at [`MAX_LIMBS`] (`2048` bits),
-//! covering `f64::MAX` (`1024` bits) and large integer literals with zero `DoS` risk.
+//! Arithmetic results are bounded to [`MAX_LIMBS`] (`4096` bits) to guarantee O(1) memory and zero
+//! `DoS` risk while covering `f64::MAX` (`1024` bits) and powers up to `2**4095`. Bare integer
+//! literals exceeding [`MAX_LIMBS`] (and unary `+`/`-` on them) are normalized directly into their
+//! exact canonical little-endian magnitude in linear O(L) time for base-2/8/16 and chunked base-10
+//! up to [`MAX_DEC_LITERAL_DIGITS`].
 
 mod ops;
 
@@ -11,11 +14,17 @@ use core::fmt::Write as _;
 use ruff_python_ast::Int;
 use ryo_language::Flag;
 
-/// Maximum base-`2^32` limbs permitted in a [`BigInt`] (`64 * 32 = 2048` bits, ~616 decimal digits).
-const MAX_LIMBS: usize = 64_usize;
+/// Maximum base-`2^32` limbs permitted for arithmetic operations (`128 * 32 = 4096` bits).
+const MAX_LIMBS: usize = 128_usize;
 
 /// Maximum bit width corresponding to [`MAX_LIMBS`].
-const MAX_BITS: u32 = 2048_u32;
+const MAX_BITS: u32 = 4096_u32;
+
+/// Maximum significant decimal digits accepted for bare decimal integer literals (above `CPython`'s `4300`).
+const MAX_DEC_LITERAL_DIGITS: usize = 10_000_usize;
+
+/// Maximum bit position permitted for bare power-of-two (`0x`/`0o`/`0b`) integer literals (`1 MiB` bits).
+const MAX_LITERAL_BITS: usize = 1_048_576_usize;
 
 /// Base `10^9` used when converting a [`BigInt`] magnitude into decimal digits.
 const DEC_BASE: u64 = 1_000_000_000_u64;
@@ -81,12 +90,13 @@ const fn high_u32(val: u64) -> u32 {
     u32::from_le_bytes([b4, b5, b6, b7])
 }
 
-/// Remove trailing zero limbs in place.
-fn trim_limbs(limbs: &mut Vec<u32>) {
+/// Remove trailing zero limbs, returning the normalized vector.
+fn trimmed_limbs(mut limbs: Vec<u32>) -> Vec<u32> {
     while limbs.last() == Some(&0_u32) {
         let popped = limbs.pop();
         debug_assert_eq!(popped, Some(0_u32), "trailing zero limb popped");
     }
+    limbs
 }
 
 /// Bit length of a normalized little-endian magnitude (`0` for empty).
@@ -104,7 +114,10 @@ fn mag_bit_len(limbs: &[u32]) -> u32 {
 fn mag_bit(limbs: &[u32], bit_idx: u32) -> u64 {
     let limb_idx = usize::try_from(bit_idx >> 5_u32).unwrap_or(usize::MAX);
     let bit_off = bit_idx & 31_u32;
-    let limb = limbs.get(limb_idx).copied().unwrap_or(0_u32);
+    let limb = match limbs.get(limb_idx) {
+        Some(&val) => val,
+        None => 0_u32,
+    };
     u64::from((limb >> bit_off) & 1_u32)
 }
 
@@ -130,19 +143,18 @@ fn mag_any_low_bit(limbs: &[u32], bit_count: u32) -> Flag {
 fn mag_bits_from(limbs: &[u32], shift: u32) -> u64 {
     let base = usize::try_from(shift >> 5_u32).unwrap_or(usize::MAX);
     let off = shift & 31_u32;
-    let w0 = u64::from(limbs.get(base).copied().unwrap_or(0_u32));
-    let w1 = u64::from(
-        limbs
-            .get(base.saturating_add(1_usize))
-            .copied()
-            .unwrap_or(0_u32),
-    );
-    let w2 = u64::from(
-        limbs
-            .get(base.saturating_add(2_usize))
-            .copied()
-            .unwrap_or(0_u32),
-    );
+    let w0 = u64::from(match limbs.get(base) {
+        Some(&val) => val,
+        None => 0_u32,
+    });
+    let w1 = u64::from(match limbs.get(base.saturating_add(1_usize)) {
+        Some(&val) => val,
+        None => 0_u32,
+    });
+    let w2 = u64::from(match limbs.get(base.saturating_add(2_usize)) {
+        Some(&val) => val,
+        None => 0_u32,
+    });
     if off == 0_u32 {
         w0 | (w1 << 32_u32)
     } else {
@@ -183,7 +195,7 @@ fn shl_mag(limbs: &[u32], shift: u32, max_limbs: usize) -> Result<Vec<u32>, Fact
             *dest = carry;
         }
     }
-    trim_limbs(&mut out);
+    let out = trimmed_limbs(out);
     if out.len() > max_limbs {
         return Err(FactMiss::Overflow);
     }
@@ -199,33 +211,182 @@ fn make_f64(sign: IntSign, exp_bits: u64, mantissa: u64) -> f64 {
     f64::from_bits(sign_bit | (exp_bits << 52_u32) | mantissa)
 }
 
-/// Divide a bounded (`<= MAX_LIMBS`) unsigned magnitude in place by [`DEC_BASE`], returning the remainder.
-fn div_mod_dec_base(work: &mut Vec<u32>) -> u32 {
-    let mut rem = 0_u64;
-    for slot in work.iter_mut().rev() {
-        let cur = (rem << 32_u32) | u64::from(*slot);
-        *slot = low_u32(cur / DEC_BASE);
-        rem = cur % DEC_BASE;
-    }
-    trim_limbs(work);
-    low_u32(rem)
+/// Mutable little-endian base-`2^32` unsigned magnitude accumulator.
+struct MagAccum {
+    /// Little-endian limbs.
+    limbs: Vec<u32>,
 }
 
-/// Multiply an unsigned magnitude in place by `radix` and add `digit`, enforcing `MAX_LIMBS`.
-fn mul_add_digit(limbs: &mut Vec<u32>, radix: u64, digit: u64) -> Result<(), FactMiss> {
-    let mut carry = digit;
-    for slot in limbs.iter_mut() {
-        let prod = u64::from(*slot) * radix + carry;
-        *slot = low_u32(prod);
-        carry = u64::from(high_u32(prod));
+impl MagAccum {
+    /// Allocate an empty accumulator with initial limb capacity.
+    fn with_capacity(capacity: usize) -> Self {
+        Self {
+            limbs: Vec::with_capacity(capacity),
+        }
     }
-    if carry > 0_u64 {
-        if limbs.len() >= MAX_LIMBS {
+
+    /// Copy an existing normalized limb slice into a mutable accumulator.
+    fn from_slice(limbs: &[u32]) -> Self {
+        let mut copy = Vec::with_capacity(limbs.len());
+        copy.extend_from_slice(limbs);
+        Self { limbs: copy }
+    }
+
+    /// Divide a normalized magnitude in place by [`DEC_BASE`] (`10^9 < 2^32`), returning the remainder.
+    ///
+    /// Because `DEC_BASE < 2^32`, a single division step can reduce at most the top limb to zero.
+    fn div_mod_dec_base(&mut self) -> u32 {
+        let mut rem = 0_u64;
+        for slot in self.limbs.iter_mut().rev() {
+            let cur = (rem << 32_u32) | u64::from(*slot);
+            let [b0, b1, b2, b3, ..] = (cur / DEC_BASE).to_le_bytes();
+            *slot = u32::from_le_bytes([b0, b1, b2, b3]);
+            rem = cur % DEC_BASE;
+        }
+        if self.limbs.last() == Some(&0_u32) {
+            let popped = self.limbs.pop();
+            debug_assert_eq!(popped, Some(0_u32), "trailing zero limb popped");
+        }
+        let [b0, b1, b2, b3, ..] = rem.to_le_bytes();
+        u32::from_le_bytes([b0, b1, b2, b3])
+    }
+
+    /// Multiply in place by `radix` and add `digit`, enforcing `MAX_LIMBS`.
+    fn mul_add_digit(&mut self, radix: u64, digit: u64) -> Result<(), FactMiss> {
+        let mut carry = digit;
+        for slot in &mut self.limbs {
+            let prod = u64::from(*slot) * radix + carry;
+            let [b0, b1, b2, b3, b4, b5, b6, b7] = prod.to_le_bytes();
+            *slot = u32::from_le_bytes([b0, b1, b2, b3]);
+            carry = u64::from(u32::from_le_bytes([b4, b5, b6, b7]));
+        }
+        if carry > 0_u64 {
+            if self.limbs.len() >= MAX_LIMBS {
+                return Err(FactMiss::Overflow);
+            }
+            let [b0, b1, b2, b3, ..] = carry.to_le_bytes();
+            self.limbs.push(u32::from_le_bytes([b0, b1, b2, b3]));
+        }
+        Ok(())
+    }
+
+    /// Multiply in place by `factor <= 10^9` and add `addend < factor`.
+    fn mul_add_chunk(&mut self, factor: u64, addend: u64) {
+        let mut carry = addend;
+        for slot in &mut self.limbs {
+            let prod = u64::from(*slot) * factor + carry;
+            let [b0, b1, b2, b3, b4, b5, b6, b7] = prod.to_le_bytes();
+            *slot = u32::from_le_bytes([b0, b1, b2, b3]);
+            carry = u64::from(u32::from_le_bytes([b4, b5, b6, b7]));
+        }
+        if carry > 0_u64 {
+            let [b0, b1, b2, b3, ..] = carry.to_le_bytes();
+            self.limbs.push(u32::from_le_bytes([b0, b1, b2, b3]));
+        }
+    }
+
+    /// Trim trailing zero limbs and convert into a normalized [`BigInt`].
+    fn into_bigint(mut self, sign: IntSign) -> BigInt {
+        while self.limbs.last() == Some(&0_u32) {
+            let popped = self.limbs.pop();
+            debug_assert_eq!(popped, Some(0_u32), "trailing zero limb popped");
+        }
+        BigInt::from_parts(sign, self.limbs)
+    }
+}
+
+/// Parse an unsigned base-`2^bits_per_digit` (`0b`, `0o`, `0x`) integer literal in O(L) linear time.
+fn parse_pow2_literal(body: &str, bits_per_digit: u32) -> Result<BigInt, FactMiss> {
+    let radix = 1_u32 << bits_per_digit;
+    let step = usize::try_from(bits_per_digit).unwrap_or(4_usize);
+    let est_limbs = (body.len().saturating_mul(step) >> 5_usize)
+        .min(MAX_LITERAL_BITS >> 5_usize)
+        .saturating_add(1_usize);
+    let mut limbs = Vec::with_capacity(est_limbs);
+    let mut bit_pos = 0_usize;
+    let mut saw_digit = Flag::Lowered;
+    for &byte in body.as_bytes().iter().rev() {
+        if byte == b'_' {
+            continue;
+        }
+        let digit = parse_digit(byte, radix)?;
+        saw_digit = Flag::Raised;
+        if digit != 0_u64 {
+            if bit_pos >= MAX_LITERAL_BITS {
+                return Err(FactMiss::Overflow);
+            }
+            let word = bit_pos >> 5_usize;
+            let off = u32::try_from(bit_pos & 31_usize).unwrap_or(0_u32);
+            let shifted = digit << off;
+            let lo = low_u32(shifted);
+            let hi = high_u32(shifted);
+            let needed = if hi != 0_u32 {
+                word.saturating_add(2_usize)
+            } else {
+                word.saturating_add(1_usize)
+            };
+            if limbs.len() < needed {
+                limbs.resize(needed, 0_u32);
+            }
+            if let Some(slot) = limbs.get_mut(word) {
+                *slot |= lo;
+            }
+            if hi != 0_u32
+                && let Some(slot) = limbs.get_mut(word.saturating_add(1_usize))
+            {
+                *slot |= hi;
+            }
+        }
+        bit_pos = bit_pos.saturating_add(step);
+    }
+    if saw_digit == Flag::Lowered {
+        return Err(FactMiss::Inapplicable);
+    }
+    Ok(BigInt::from_parts(
+        IntSign::NonNegative,
+        trimmed_limbs(limbs),
+    ))
+}
+
+/// Parse an unsigned base-10 integer literal in 9-digit chunks up to [`MAX_DEC_LITERAL_DIGITS`].
+fn parse_decimal_literal(body: &str) -> Result<BigInt, FactMiss> {
+    let mut accum = MagAccum::with_capacity((body.len() / 9_usize).saturating_add(2_usize));
+    let mut saw_digit = Flag::Lowered;
+    let mut saw_nonzero = Flag::Lowered;
+    let mut sig_digits = 0_usize;
+    let mut chunk_val = 0_u64;
+    let mut chunk_mul = 1_u64;
+    for &byte in body.as_bytes() {
+        if byte == b'_' {
+            continue;
+        }
+        let digit = parse_digit(byte, 10_u32)?;
+        saw_digit = Flag::Raised;
+        if saw_nonzero == Flag::Lowered {
+            if digit == 0_u64 {
+                continue;
+            }
+            saw_nonzero = Flag::Raised;
+        }
+        sig_digits = sig_digits.saturating_add(1_usize);
+        if sig_digits > MAX_DEC_LITERAL_DIGITS {
             return Err(FactMiss::Overflow);
         }
-        limbs.push(low_u32(carry));
+        chunk_val = chunk_val * 10_u64 + digit;
+        chunk_mul *= 10_u64;
+        if chunk_mul == DEC_BASE {
+            accum.mul_add_chunk(chunk_mul, chunk_val);
+            chunk_val = 0_u64;
+            chunk_mul = 1_u64;
+        }
     }
-    Ok(())
+    if saw_digit == Flag::Lowered {
+        return Err(FactMiss::Inapplicable);
+    }
+    if chunk_mul > 1_u64 {
+        accum.mul_add_chunk(chunk_mul, chunk_val);
+    }
+    Ok(accum.into_bigint(IntSign::NonNegative))
 }
 
 /// Convert an ASCII digit in `radix` (`2`, `8`, `10`, `16`) into its numeric value.
@@ -277,13 +438,28 @@ impl BigInt {
         }
     }
 
-    /// Parse a Ruff integer literal (small `u64` or arbitrary-radix underscored big integer).
+    /// Parse a Ruff integer literal (small `u64` or arbitrary-radix underscored big integer,
+    /// normalizing bare literals beyond [`MAX_BITS`] directly to exact canonical limbs).
     pub(super) fn from_ruff_int(int: &Int) -> Result<Self, FactMiss> {
         if let Some(val) = int.as_u64() {
             return Ok(Self::from_u64(val));
         }
         let raw = int.to_string();
-        Self::parse_python_digits(&raw)
+        Self::parse_python_literal(&raw)
+    }
+
+    /// Parse an unsigned Python integer literal token without imposing the arithmetic [`MAX_LIMBS`] cap.
+    pub(super) fn parse_python_literal(raw: &str) -> Result<Self, FactMiss> {
+        if let Some(rest) = raw.strip_prefix("0x").or_else(|| raw.strip_prefix("0X")) {
+            return parse_pow2_literal(rest, 4_u32);
+        }
+        if let Some(rest) = raw.strip_prefix("0o").or_else(|| raw.strip_prefix("0O")) {
+            return parse_pow2_literal(rest, 3_u32);
+        }
+        if let Some(rest) = raw.strip_prefix("0b").or_else(|| raw.strip_prefix("0B")) {
+            return parse_pow2_literal(rest, 1_u32);
+        }
+        parse_decimal_literal(raw)
     }
 
     /// Parse an unsigned Python integer token (supporting `0x`/`0o`/`0b` prefixes and `_`).
@@ -298,21 +474,20 @@ impl BigInt {
             } else {
                 (10_u32, raw)
             };
-        let mut limbs = Vec::new();
+        let mut accum = MagAccum::with_capacity(4_usize);
         let mut saw_digit = Flag::Lowered;
         for &byte in body.as_bytes() {
             if byte == b'_' {
                 continue;
             }
             let digit = parse_digit(byte, radix)?;
-            mul_add_digit(&mut limbs, u64::from(radix), digit)?;
+            accum.mul_add_digit(u64::from(radix), digit)?;
             saw_digit = Flag::Raised;
         }
         if saw_digit == Flag::Lowered {
             return Err(FactMiss::Inapplicable);
         }
-        trim_limbs(&mut limbs);
-        Ok(Self::from_parts(IntSign::NonNegative, limbs))
+        Ok(accum.into_bigint(IntSign::NonNegative))
     }
 
     /// Classify an IEEE-754 `f64`, extracting an exact [`BigInt`] whenever it has no fractional part.
@@ -423,26 +598,20 @@ impl BigInt {
         if self.limbs.is_empty() {
             return String::from("0");
         }
-        let mut work = Vec::with_capacity(self.limbs.len());
-        work.extend_from_slice(&self.limbs);
-        let mut chunks: Vec<u32> = Vec::with_capacity(work.len() + 2_usize);
-        while !work.is_empty() {
-            chunks.push(div_mod_dec_base(&mut work));
+        let mut work = MagAccum::from_slice(&self.limbs);
+        let mut chunks = Vec::with_capacity(self.limbs.len().saturating_add(2_usize));
+        while !work.limbs.is_empty() {
+            chunks.push(work.div_mod_dec_base());
         }
         let mut out = String::with_capacity(chunks.len() * 9_usize);
-        if let Some(&top) = chunks.last()
-            && let Err(err) = write!(out, "{top}")
-        {
-            debug_assert!(!err.to_string().is_empty(), "String write never fails");
-        }
-        for &chunk in chunks
-            .get(..chunks.len().saturating_sub(1_usize))
-            .unwrap_or_default()
-            .iter()
-            .rev()
-        {
-            if let Err(err) = write!(out, "{chunk:09}") {
+        if let Some((&top, rest)) = chunks.split_last() {
+            if let Err(err) = write!(out, "{top}") {
                 debug_assert!(!err.to_string().is_empty(), "String write never fails");
+            }
+            for &chunk in rest.iter().rev() {
+                if let Err(err) = write!(out, "{chunk:09}") {
+                    debug_assert!(!err.to_string().is_empty(), "String write never fails");
+                }
             }
         }
         out
@@ -451,7 +620,7 @@ impl BigInt {
     /// Append the canonical constant-key integer representation (`"I:0"`, `"I:-1"`, `"I:10000000000000000"`).
     pub(super) fn write_constant_key(&self, out: &mut String) {
         out.push_str("I:");
-        let Some(&top) = self.limbs.last() else {
+        let Some((&top, rest)) = self.limbs.split_last() else {
             out.push('0');
             return;
         };
@@ -461,13 +630,7 @@ impl BigInt {
         if let Err(err) = write!(out, "{top:x}") {
             debug_assert!(!err.to_string().is_empty(), "String write never fails");
         }
-        for &limb in self
-            .limbs
-            .get(..self.limbs.len().saturating_sub(1_usize))
-            .unwrap_or_default()
-            .iter()
-            .rev()
-        {
+        for &limb in rest.iter().rev() {
             if let Err(err) = write!(out, "{limb:08x}") {
                 debug_assert!(!err.to_string().is_empty(), "String write never fails");
             }

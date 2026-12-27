@@ -197,11 +197,14 @@ fn validate_hit(
 ) -> Result<(), CacheError> {
     if hit.rule.0 >= domain.rule_count
         || (domain.kind_count > 0_usize && usize::from(u16::from(hit.id.kind)) >= domain.kind_count)
+        || u64::from(hit.start.0) > u64::from(hit.end.0)
+        || u64::from(hit.end.0) > source_len
+        || u64::from(hit.id.start.0) > u64::from(hit.id.end.0)
+        || u64::from(hit.id.end.0) > source_len
     {
         return Err(CacheError::Corrupt);
     }
-    validate_span(hit.start, hit.end, source_len)?;
-    validate_span(hit.id.start, hit.id.end, source_len)
+    Ok(())
 }
 
 /// Validate every hit and diagnostic inside one [`CachedOutcome`].
@@ -241,10 +244,9 @@ where
     {
         return Err(CacheError::Corrupt);
     }
-    let count = map_err(
-        usize::try_from(u64::from_le_bytes(reader.take_array::<8>()?)),
-        CacheError::LimitExceeded,
-    )?;
+    let Ok(count) = usize::try_from(u64::from_le_bytes(reader.take_array::<8>()?)) else {
+        return Err(CacheError::LimitExceeded);
+    };
     if count > limits.entries {
         return Err(CacheError::LimitExceeded);
     }
@@ -491,15 +493,20 @@ pub(super) fn write_table_atomic(
     Ok(())
 }
 
-/// Evict oldest entries from `entries` until `excess` drops to zero, returning remaining excess.
-fn pop_oldest(entries: &mut BTreeMap<CacheKey, CachedOutcome>, mut excess: usize) -> usize {
-    while excess > 0_usize && entries.pop_first().is_some() {
-        excess = excess.saturating_sub(1_usize);
-    }
-    excess
-}
-
 impl CacheTable {
+    /// Evict oldest entries from `entries` then `pending` until `excess` drops to zero.
+    fn evict_oldest(&mut self, mut excess: usize) -> Result<(), CacheError> {
+        while excess > 0_usize && self.entries.pop_first().is_some() {
+            excess = excess.saturating_sub(1_usize);
+        }
+        while excess > 0_usize && self.pending.pop_first().is_some() {
+            excess = excess.saturating_sub(1_usize);
+        }
+        if excess > 0_usize {
+            return Err(CacheError::LimitExceeded);
+        }
+        Ok(())
+    }
     /// Load any existing packed cache file for `fingerprint`, surfacing I/O or corruption errors.
     pub(super) fn load(
         config: &BatchCache,
@@ -584,10 +591,7 @@ impl CacheTable {
             .len()
             .saturating_add(self.pending.len())
             .saturating_add(fresh.len());
-        let rem = pop_oldest(&mut self.entries, total.saturating_sub(self.limits.entries));
-        if pop_oldest(&mut self.pending, rem) > 0_usize {
-            return Err(CacheError::LimitExceeded);
-        }
+        self.evict_oldest(total.saturating_sub(self.limits.entries))?;
         self.pending.append(&mut fresh);
         Ok(())
     }

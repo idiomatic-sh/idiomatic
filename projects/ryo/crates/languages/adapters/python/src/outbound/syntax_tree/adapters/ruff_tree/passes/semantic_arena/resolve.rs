@@ -10,69 +10,71 @@ use ruff_python_semantic::{BindingId, ScopeId};
 use ruff_text_size::Ranged as _;
 use ryo_language::Flag;
 
-/// Process one statement during iterative `global` collection, pushing compound children in
-/// reverse order onto `stack` while skipping nested `def`/`class` scope bodies.
-pub(super) fn step_collect_global_stmt<'ast>(
-    stmt: &'ast Stmt,
-    stack: &mut Vec<&'ast Stmt>,
-    out: &mut Vec<GlobalDecl<'ast>>,
-) {
-    match stmt {
-        Stmt::Global(glob) => {
-            for name in &glob.names {
-                out.push(GlobalDecl {
-                    name: name.as_str(),
-                    range: name.range(),
-                });
+impl<'ast> SemanticArena<'ast, '_> {
+    /// Process one statement during iterative `global` collection, pushing compound children in
+    /// reverse order onto `stack` while skipping nested `def`/`class` scope bodies.
+    pub(super) fn step_collect_global_stmt(
+        &mut self,
+        stmt: &'ast Stmt,
+        stack: &mut Vec<&'ast Stmt>,
+    ) {
+        match stmt {
+            Stmt::Global(glob) => {
+                for name in &glob.names {
+                    self.scope_globals.push(GlobalDecl {
+                        name: name.as_str(),
+                        range: name.range(),
+                    });
+                }
             }
-        }
-        Stmt::For(stmt_for) => {
-            stack.extend(stmt_for.orelse.iter().rev());
-            stack.extend(stmt_for.body.iter().rev());
-        }
-        Stmt::While(stmt_while) => {
-            stack.extend(stmt_while.orelse.iter().rev());
-            stack.extend(stmt_while.body.iter().rev());
-        }
-        Stmt::If(stmt_if) => {
-            for clause in stmt_if.elif_else_clauses.iter().rev() {
-                stack.extend(clause.body.iter().rev());
+            Stmt::For(stmt_for) => {
+                stack.extend(stmt_for.orelse.iter().rev());
+                stack.extend(stmt_for.body.iter().rev());
             }
-            stack.extend(stmt_if.body.iter().rev());
-        }
-        Stmt::With(stmt_with) => stack.extend(stmt_with.body.iter().rev()),
-        Stmt::Match(stmt_match) => {
-            for case in stmt_match.cases.iter().rev() {
-                stack.extend(case.body.iter().rev());
+            Stmt::While(stmt_while) => {
+                stack.extend(stmt_while.orelse.iter().rev());
+                stack.extend(stmt_while.body.iter().rev());
             }
-        }
-        Stmt::Try(stmt_try) => {
-            stack.extend(stmt_try.finalbody.iter().rev());
-            stack.extend(stmt_try.orelse.iter().rev());
-            for handler in stmt_try.handlers.iter().rev() {
-                let ExceptHandler::ExceptHandler(except_handler) = handler;
-                stack.extend(except_handler.body.iter().rev());
+            Stmt::If(stmt_if) => {
+                for clause in stmt_if.elif_else_clauses.iter().rev() {
+                    stack.extend(clause.body.iter().rev());
+                }
+                stack.extend(stmt_if.body.iter().rev());
             }
-            stack.extend(stmt_try.body.iter().rev());
+            Stmt::With(stmt_with) => stack.extend(stmt_with.body.iter().rev()),
+            Stmt::Match(stmt_match) => {
+                for case in stmt_match.cases.iter().rev() {
+                    stack.extend(case.body.iter().rev());
+                }
+            }
+            Stmt::Try(stmt_try) => {
+                stack.extend(stmt_try.finalbody.iter().rev());
+                stack.extend(stmt_try.orelse.iter().rev());
+                for handler in stmt_try.handlers.iter().rev() {
+                    let ExceptHandler::ExceptHandler(except_handler) = handler;
+                    stack.extend(except_handler.body.iter().rev());
+                }
+                stack.extend(stmt_try.body.iter().rev());
+            }
+            Stmt::FunctionDef(_)
+            | Stmt::ClassDef(_)
+            | Stmt::Import(_)
+            | Stmt::ImportFrom(_)
+            | Stmt::Assign(_)
+            | Stmt::AnnAssign(_)
+            | Stmt::AugAssign(_)
+            | Stmt::TypeAlias(_)
+            | Stmt::Delete(_)
+            | Stmt::Nonlocal(_)
+            | Stmt::Return(_)
+            | Stmt::Raise(_)
+            | Stmt::Assert(_)
+            | Stmt::Expr(_)
+            | Stmt::Pass(_)
+            | Stmt::Break(_)
+            | Stmt::Continue(_)
+            | Stmt::IpyEscapeCommand(_) => {}
         }
-        Stmt::FunctionDef(_)
-        | Stmt::ClassDef(_)
-        | Stmt::Import(_)
-        | Stmt::ImportFrom(_)
-        | Stmt::Assign(_)
-        | Stmt::AnnAssign(_)
-        | Stmt::AugAssign(_)
-        | Stmt::TypeAlias(_)
-        | Stmt::Delete(_)
-        | Stmt::Nonlocal(_)
-        | Stmt::Return(_)
-        | Stmt::Raise(_)
-        | Stmt::Assert(_)
-        | Stmt::Expr(_)
-        | Stmt::Pass(_)
-        | Stmt::Break(_)
-        | Stmt::Continue(_)
-        | Stmt::IpyEscapeCommand(_) => {}
     }
 }
 

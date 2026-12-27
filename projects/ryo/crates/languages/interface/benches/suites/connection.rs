@@ -460,19 +460,16 @@ impl<I: Instruments, D: Dictionaries<Instruments = I>, T: FileTrees, A: Diagnost
             kit.clone(),
         );
         let declarations_match = declarations && port.unknown_reasons().0.is_empty();
-        let linked = LanguagePortServicePort::connections(&port).len();
         assert_eq!(
-            linked, 1_usize,
-            "linked port exposes the registered connection"
+            (
+                LanguagePortServicePort::connections(&port).len(),
+                port.kind_vocabularies().0.len(),
+            ),
+            (1_usize, 1_usize),
+            "linked port exposes one connection and one vocabulary"
         );
         let linked_count = u64::try_from(port.linked().0.len()).unwrap_or(u64::MAX);
         assert_eq!(linked_count, 1_u64, "linked language list has one entry");
-        let vocabs = port.kind_vocabularies();
-        assert_eq!(
-            vocabs.0.len(),
-            1_usize,
-            "kind_vocabularies matches registered language count"
-        );
         let manifests: Vec<ManifestFile> = fixture
             .manifests
             .iter()
@@ -522,7 +519,13 @@ impl<I: Instruments, D: Dictionaries<Instruments = I>, T: FileTrees, A: Diagnost
         };
         let entries = port.project_entries(&to_read);
         assert_eq!(entries.0.len(), manifests.len(), "entries match manifests");
-        let answer = port.project(&to_read, symbols, row_sink);
+        let answer = port.project(
+            &to_read,
+            project_rows::types::ProjectOutput {
+                symbols,
+                rows: row_sink,
+            },
+        );
         assert!(
             matches!(answer, Ok(resolved) if resolved.refused.is_empty()),
             "linked port project resolves cleanly"

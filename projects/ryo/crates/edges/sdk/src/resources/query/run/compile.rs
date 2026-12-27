@@ -93,68 +93,81 @@ const fn to_core_nullability(nullability: HostedColumnNullability) -> ColumnNull
     }
 }
 
-/// Build and validate one hosted relation's column schemas reusing `col_names`.
-fn build_hosted_columns<'a>(
-    columns: &'a [HostedColumnSchema],
-    col_names: &mut BTreeSet<&'a str>,
-) -> Result<(Vec<RelationColumnSchema>, Box<[ExpectedHostedColumn]>), RunError> {
-    col_names.clear();
-    let mut planner_cols = Vec::with_capacity(columns.len());
-    let mut expected_cols = Vec::with_capacity(columns.len());
-    for col in columns {
-        if col.name.trim().is_empty() || !col_names.insert(col.name.as_str()) {
-            return Err(RunError::InvalidHostedRelation);
-        }
-        let cell_type = to_core_cell_type(col.cell_type);
-        planner_cols.push(RelationColumnSchema {
-            name: WordText::from(col.name.as_str()),
-            cell_type,
-        });
-        expected_cols.push(ExpectedHostedColumn {
-            name: Box::from(col.name.as_str()),
-            cell_type,
-            nullability: to_core_nullability(col.nullability),
-        });
-    }
-    Ok((planner_cols, expected_cols.into_boxed_slice()))
+/// Stateful validator and builder lowering SDK hosted schemas into planner and runtime contracts.
+struct HostedSchemaBuilder<'a> {
+    /// Relation names already claimed in this query spec.
+    seen_relations: BTreeSet<&'a str>,
+    /// Column names seen within the current relation schema.
+    col_names: BTreeSet<&'a str>,
 }
 
-/// Convert and validate SDK [`HostedRelationSchema`] definitions into planner and runtime contracts.
-fn build_hosted_schemas(
-    schemas: &[HostedRelationSchema],
-) -> Result<(Vec<RelationSchema>, Vec<ExpectedHostedSchema>), RunError> {
-    let mut seen: BTreeSet<&str> = BTreeSet::new();
-    let mut col_names: BTreeSet<&str> = BTreeSet::new();
-    let mut planner_out = Vec::with_capacity(schemas.len());
-    let mut expected_out = Vec::with_capacity(schemas.len());
-    for schema in schemas {
-        let name = schema.name.as_str();
-        if name.trim().is_empty() {
-            return Err(RunError::InvalidHostedRelation);
+impl<'a> HostedSchemaBuilder<'a> {
+    /// Construct an empty hosted schema builder.
+    const fn new() -> Self {
+        Self {
+            seen_relations: BTreeSet::new(),
+            col_names: BTreeSet::new(),
         }
-        if name == BUILTIN_FILES_RELATION {
-            return Err(RunError::ReservedRelationName);
-        }
-        if !seen.insert(name) {
-            return Err(RunError::DuplicateRelationName);
-        }
-        let (planner_cols, expected_cols) = build_hosted_columns(&schema.columns, &mut col_names)?;
-        planner_out.push(RelationSchema {
-            name: WordText::from(name),
-            columns: planner_cols,
-        });
-        expected_out.push(ExpectedHostedSchema {
-            name: Box::from(name),
-            columns: expected_cols,
-        });
     }
-    Ok((planner_out, expected_out))
-}
 
-/// Construct the blank-parameter validation error outside the parameter loop.
-#[cold]
-fn blank_param_error() -> RunError {
-    RunError::InvalidSpec(String::from("query parameter name must not be blank"))
+    /// Validate that every column name in one relation is non-blank and unique.
+    fn validate_columns(&mut self, columns: &'a [HostedColumnSchema]) -> Result<(), RunError> {
+        self.col_names = BTreeSet::new();
+        for col in columns {
+            if col.name.trim().is_empty() || !self.col_names.insert(col.name.as_str()) {
+                return Err(RunError::InvalidHostedRelation);
+            }
+        }
+        Ok(())
+    }
+
+    /// Convert and validate SDK [`HostedRelationSchema`] definitions into planner and runtime contracts.
+    fn build_all(
+        &mut self,
+        schemas: &'a [HostedRelationSchema],
+    ) -> Result<(Vec<RelationSchema>, Vec<ExpectedHostedSchema>), RunError> {
+        let mut planner_out = Vec::with_capacity(schemas.len());
+        let mut expected_out = Vec::with_capacity(schemas.len());
+        for schema in schemas {
+            let name = schema.name.as_str();
+            if name.trim().is_empty() {
+                return Err(RunError::InvalidHostedRelation);
+            }
+            if name == BUILTIN_FILES_RELATION {
+                return Err(RunError::ReservedRelationName);
+            }
+            if !self.seen_relations.insert(name) {
+                return Err(RunError::DuplicateRelationName);
+            }
+            self.validate_columns(&schema.columns)?;
+            let planner_cols: Vec<RelationColumnSchema> = schema
+                .columns
+                .iter()
+                .map(|col| RelationColumnSchema {
+                    name: WordText::from(col.name.as_str()),
+                    cell_type: to_core_cell_type(col.cell_type),
+                })
+                .collect();
+            let expected_cols: Box<[ExpectedHostedColumn]> = schema
+                .columns
+                .iter()
+                .map(|col| ExpectedHostedColumn {
+                    name: Box::from(col.name.as_str()),
+                    cell_type: to_core_cell_type(col.cell_type),
+                    nullability: to_core_nullability(col.nullability),
+                })
+                .collect();
+            planner_out.push(RelationSchema {
+                name: WordText::from(name),
+                columns: planner_cols,
+            });
+            expected_out.push(ExpectedHostedSchema {
+                name: Box::from(name),
+                columns: expected_cols,
+            });
+        }
+        Ok((planner_out, expected_out))
+    }
 }
 
 /// Build a diagnostic error message concatenating `prefix` and a backtick-quoted `name`.
@@ -166,18 +179,6 @@ fn tagged_message(prefix: &str, name: &str) -> String {
     msg.push_str(name);
     msg.push('`');
     msg
-}
-
-/// Construct the duplicate-parameter validation error outside the parameter loop.
-#[cold]
-fn duplicate_param_error(name: &str) -> RunError {
-    RunError::InvalidSpec(tagged_message("duplicate query parameter binding ", name))
-}
-
-/// Construct the blank-rule validation error outside the rule loop.
-#[cold]
-fn blank_rule_error() -> RunError {
-    RunError::InvalidSpec(String::from("rule name and source must not be blank"))
 }
 
 /// Format a [`PatternFault`] into a [`RunError::Compile`] outside the rule loop.
@@ -201,12 +202,24 @@ fn format_pattern_fault(err: &PatternFault) -> RunError {
     RunError::Compile(msg)
 }
 
+/// Deferred parameter validation failure materialized after exiting the binding loop.
+enum ParamBindFault<'a> {
+    /// Every parameter binding validated cleanly.
+    Clean,
+    /// A parameter binding declared a blank name.
+    Blank,
+    /// A parameter name was bound more than once.
+    Duplicate(&'a str),
+}
+
 /// Convert SDK parameter bindings into internal `ParameterBindings`.
 fn build_param_bindings(spec: &MultiFileQuerySpec) -> Result<ParameterBindings, RunError> {
     let mut bindings = ParameterBindings::empty();
+    let mut fault = ParamBindFault::Clean;
     for binding in &spec.params {
         if binding.name.trim().is_empty() {
-            return Err(blank_param_error());
+            fault = ParamBindFault::Blank;
+            break;
         }
         let val = match &binding.value {
             QueryParamValue::Text(text) => ParamValue::Text(WordText::from(text.as_str())),
@@ -226,10 +239,30 @@ fn build_param_bindings(spec: &MultiFileQuerySpec) -> Result<ParameterBindings, 
             .insert(WordText::from(binding.name.as_str()), val)
             .is_some()
         {
-            return Err(duplicate_param_error(binding.name.as_str()));
+            fault = ParamBindFault::Duplicate(binding.name.as_str());
+            break;
         }
     }
-    Ok(bindings)
+    match fault {
+        ParamBindFault::Clean => Ok(bindings),
+        ParamBindFault::Blank => Err(RunError::InvalidSpec(String::from(
+            "query parameter name must not be blank",
+        ))),
+        ParamBindFault::Duplicate(name) => Err(RunError::InvalidSpec(tagged_message(
+            "duplicate query parameter binding ",
+            name,
+        ))),
+    }
+}
+
+/// Deferred rule-lowering failure materialized after exiting the rule loop.
+enum RuleLowerFault {
+    /// Every rule lowered cleanly.
+    Clean,
+    /// A rule declared a blank name or source.
+    Blank,
+    /// Rule pattern lowering failed with a [`PatternFault`].
+    Pattern(PatternFault),
 }
 
 /// Build the built-in `files` relation schema (`path: File, lines: Number, bytes: Number`).
@@ -304,20 +337,36 @@ where
 
         let mut plans = Vec::with_capacity(spec.rules.len());
         let mut rule_names = Vec::with_capacity(spec.rules.len());
+        let mut fault = RuleLowerFault::Clean;
         for rule in &spec.rules {
             if rule.name.trim().is_empty() || rule.source.trim().is_empty() {
-                return Err(blank_rule_error());
+                fault = RuleLowerFault::Blank;
+                break;
             }
-            let plan = planner
-                .lower_with_capabilities(
-                    rule.source.as_str().into(),
-                    &vocab,
-                    node_count,
-                    capabilities,
-                )
-                .map_err(|err| format_pattern_fault(&err))?;
-            plans.push(plan);
-            rule_names.push(Box::from(rule.name.as_str()));
+            match planner.lower_with_capabilities(
+                rule.source.as_str().into(),
+                &vocab,
+                node_count,
+                capabilities,
+            ) {
+                Ok(plan) => {
+                    plans.push(plan);
+                    rule_names.push(Box::from(rule.name.as_str()));
+                }
+                Err(err) => {
+                    fault = RuleLowerFault::Pattern(err);
+                    break;
+                }
+            }
+        }
+        match fault {
+            RuleLowerFault::Clean => {}
+            RuleLowerFault::Blank => {
+                return Err(RunError::InvalidSpec(String::from(
+                    "rule name and source must not be blank",
+                )));
+            }
+            RuleLowerFault::Pattern(err) => return Err(format_pattern_fault(&err)),
         }
         let settings: Vec<DescriptorSetting> = spec
             .settings
@@ -424,7 +473,7 @@ where
         let (provider_name, raw_provider) = provider.into_parts();
         let (vocab, node_count) = vocabulary_from_walk(&provider_name, walk_vocab)?;
         let (mut planner_schemas, expected_hosted_schemas) =
-            build_hosted_schemas(&spec.hosted_schemas)?;
+            HostedSchemaBuilder::new().build_all(&spec.hosted_schemas)?;
         planner_schemas.push(builtin_files_schema());
         let bindings = build_param_bindings(spec)?;
 

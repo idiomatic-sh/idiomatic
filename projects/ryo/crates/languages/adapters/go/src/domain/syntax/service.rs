@@ -65,64 +65,57 @@ fn closure_row(root: Node, children: &[Node], descendants: &[Node]) -> GrammarCl
     }
 }
 
-/// Static production closures for Go import declarations and spec lists.
-fn push_import_closures(rows: &mut Vec<GrammarClosure>) {
-    let spec_children = [
-        Node::BlankIdentifier,
-        Node::Dot,
-        Node::InterpretedStringLiteral,
-        Node::PackageIdentifier,
-        Node::RawStringLiteral,
-    ];
-    let spec_desc = [
-        Node::BlankIdentifier,
-        Node::Dot,
-        Node::InterpretedStringLiteral,
-        Node::EscapeSequence,
-        Node::InterpretedStringLiteralContent,
-        Node::PackageIdentifier,
-        Node::RawStringLiteral,
-        Node::RawStringLiteralContent,
-    ];
-    let list_desc = [
-        Node::ImportSpec,
-        Node::BlankIdentifier,
-        Node::Dot,
-        Node::InterpretedStringLiteral,
-        Node::EscapeSequence,
-        Node::InterpretedStringLiteralContent,
-        Node::PackageIdentifier,
-        Node::RawStringLiteral,
-        Node::RawStringLiteralContent,
-    ];
-    let decl_desc = [
-        Node::ImportSpec,
-        Node::ImportSpecList,
-        Node::BlankIdentifier,
-        Node::Dot,
-        Node::InterpretedStringLiteral,
-        Node::EscapeSequence,
-        Node::InterpretedStringLiteralContent,
-        Node::PackageIdentifier,
-        Node::RawStringLiteral,
-        Node::RawStringLiteralContent,
-    ];
-    rows.push(closure_row(Node::ImportSpec, &spec_children, &spec_desc));
-    rows.push(closure_row(
-        Node::ImportSpecList,
-        &[Node::ImportSpec],
-        &list_desc,
-    ));
-    rows.push(closure_row(
-        Node::ImportDeclaration,
-        &[Node::ImportSpec, Node::ImportSpecList],
-        &decl_desc,
-    ));
-}
+/// Direct child node kinds of `ImportSpec`.
+const IMPORT_SPEC_CHILDREN: [Node; 5] = [
+    Node::BlankIdentifier,
+    Node::Dot,
+    Node::InterpretedStringLiteral,
+    Node::PackageIdentifier,
+    Node::RawStringLiteral,
+];
+
+/// Descendant node kinds of `ImportSpec`.
+const IMPORT_SPEC_DESC: [Node; 8] = [
+    Node::BlankIdentifier,
+    Node::Dot,
+    Node::InterpretedStringLiteral,
+    Node::EscapeSequence,
+    Node::InterpretedStringLiteralContent,
+    Node::PackageIdentifier,
+    Node::RawStringLiteral,
+    Node::RawStringLiteralContent,
+];
+
+/// Descendant node kinds of `ImportSpecList`.
+const IMPORT_LIST_DESC: [Node; 9] = [
+    Node::ImportSpec,
+    Node::BlankIdentifier,
+    Node::Dot,
+    Node::InterpretedStringLiteral,
+    Node::EscapeSequence,
+    Node::InterpretedStringLiteralContent,
+    Node::PackageIdentifier,
+    Node::RawStringLiteral,
+    Node::RawStringLiteralContent,
+];
+
+/// Descendant node kinds of `ImportDeclaration`.
+const IMPORT_DECL_DESC: [Node; 10] = [
+    Node::ImportSpec,
+    Node::ImportSpecList,
+    Node::BlankIdentifier,
+    Node::Dot,
+    Node::InterpretedStringLiteral,
+    Node::EscapeSequence,
+    Node::InterpretedStringLiteralContent,
+    Node::PackageIdentifier,
+    Node::RawStringLiteral,
+    Node::RawStringLiteralContent,
+];
 
 /// Static production closures derived directly from `tree-sitter-go 0.25.0`.
 fn grammar() -> Vec<GrammarClosure> {
-    let mut rows = Vec::new();
+    let mut rows = Vec::with_capacity(32_usize);
     for leaf in [
         Node::BlankIdentifier,
         Node::Dot,
@@ -168,7 +161,22 @@ fn grammar() -> Vec<GrammarClosure> {
         &[Node::RawStringLiteralContent],
         &[Node::RawStringLiteralContent],
     ));
-    push_import_closures(&mut rows);
+    rows.push(closure_row(
+        Node::ImportSpec,
+        &IMPORT_SPEC_CHILDREN,
+        &IMPORT_SPEC_DESC,
+    ));
+    rows.push(closure_row(
+        Node::ImportSpecList,
+        &[Node::ImportSpec],
+        &IMPORT_LIST_DESC,
+    ));
+    rows.push(closure_row(
+        Node::ImportDeclaration,
+        &[Node::ImportSpec, Node::ImportSpecList],
+        &IMPORT_DECL_DESC,
+    ));
+
     for branch in [
         Node::BreakStatement,
         Node::ContinueStatement,

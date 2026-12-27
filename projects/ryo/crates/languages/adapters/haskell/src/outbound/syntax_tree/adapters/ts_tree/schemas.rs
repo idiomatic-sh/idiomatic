@@ -1,8 +1,9 @@
 //! Pure grammar-table builders, lookup helpers, operator extraction, UTF-8 decoding, and comment scanning.
 
+use super::constants::{COMMENTS_RETAIN_CAP, DIAGNOSTICS_RETAIN_CAP, PARSER_RETAIN_BYTES};
 use super::types::{
-    GrammarTables, HsNode, LeafToken, NamedMapping, OperatorLookup, RootNodeId, SourceText,
-    TsTreeStorage,
+    AstChildSink, GrammarTables, HsNode, LeafToken, NamedMapping, OperatorLookup, ParserSlot,
+    RootNodeId, SourceText, TsTreeStorage,
 };
 use crate::domain::labels::types::Field;
 use crate::domain::nodes::types::Node;
@@ -10,12 +11,13 @@ use crate::domain::syntax::types::{self as syntax_types, Kind};
 use crate::domain::tokens::types::Token;
 use rustc_hash::FxHashMap;
 use ryo_language::author::types::ByteSlice;
+use ryo_language::connection::errors::WalkError;
 use ryo_language::walk::concepts::syntax_stream::schema::RawComment;
 use ryo_language::walk::concepts::syntax_tree::schema::{NodeOperator, OperatorTag, SiblingEdges};
 use ryo_language::{ByteSpan, FieldCode, Flag, KindBits, Offset};
 use std::borrow::Cow;
 use strum::IntoEnumIterator as _;
-use tree_sitter::{Language, Node as TsNode, Parser, Tree, TreeCursor};
+use tree_sitter::{Language, Node as TsNode, Parser, Tree};
 
 /// Wire-level byte range from `tree-sitter` converted into a core `ByteSpan`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -35,15 +37,56 @@ impl From<TsRangeSpanSchema> for ByteSpan {
     }
 }
 
-/// Construct worker-local storage with a pre-configured Haskell `Parser`.
-pub(super) fn new_storage(language: &Language) -> TsTreeStorage {
-    let mut parser = Parser::new();
-    let ready = if parser.set_language(language).is_ok() {
-        Flag::Raised
+/// Construct empty worker-local parser and scratch storage.
+pub(super) const fn new_storage() -> TsTreeStorage {
+    TsTreeStorage {
+        parser: ParserSlot::Uninitialized,
+        comments: Vec::new(),
+        diagnostics: Vec::new(),
+    }
+}
+
+/// Obtain or lazily initialize the reusable `tree-sitter-haskell` parser inside worker storage.
+pub(super) fn ensure_parser<'s>(
+    storage: &'s mut TsTreeStorage,
+    language: &Language,
+) -> Result<&'s mut Parser, WalkError> {
+    if matches!(storage.parser, ParserSlot::Uninitialized) {
+        let mut parser = Parser::new();
+        if parser.set_language(language).is_err() {
+            return Err(WalkError::Library);
+        }
+        storage.parser = ParserSlot::Ready(parser);
+    }
+    match &mut storage.parser {
+        ParserSlot::Ready(parser) => Ok(parser),
+        ParserSlot::Uninitialized => Err(WalkError::Library),
+    }
+}
+
+/// Reset parser and bounded scratch buffers between files so worker memory stays capped.
+pub(super) fn reset_storage(storage: &mut TsTreeStorage, source_bytes: usize) {
+    if source_bytes > PARSER_RETAIN_BYTES {
+        storage.parser = ParserSlot::Uninitialized;
+    } else if let ParserSlot::Ready(parser) = &mut storage.parser {
+        parser.reset();
     } else {
-        Flag::Lowered
-    };
-    TsTreeStorage { parser, ready }
+        // Parser was not initialized.
+    }
+    storage.comments.clear();
+    if storage.comments.capacity() > COMMENTS_RETAIN_CAP {
+        storage.comments.shrink_to(COMMENTS_RETAIN_CAP);
+    }
+    storage.diagnostics.clear();
+    if storage.diagnostics.capacity() > DIAGNOSTICS_RETAIN_CAP {
+        storage.diagnostics.shrink_to(DIAGNOSTICS_RETAIN_CAP);
+    }
+}
+
+/// Downgrade a populated worker-local comments buffer to an immutable `'ast` slice.
+#[inline]
+pub(super) fn freeze_comments(buf: &mut Vec<RawComment>) -> &[RawComment] {
+    buf.as_slice()
 }
 
 /// Lookup `KindBits` for a `tree-sitter` `kind_id` in O(1).
@@ -137,38 +180,40 @@ pub(super) fn node_span(raw: TsNode<'_>, root_id: RootNodeId, source_len: Offset
     })
 }
 
-/// Push direct AST children of `node` with exact O(1) `SiblingEdges` reusing `cursor`.
+/// Push direct AST children of `node` with exact O(1) `SiblingEdges` reusing `sink.cursor`.
 #[inline]
 pub(super) fn push_ast_children<'ast>(
     node: HsNode<'ast>,
     tables: &GrammarTables,
-    cursor: &mut TreeCursor<'ast>,
-    out: &mut Vec<HsNode<'ast>>,
+    sink: &mut AstChildSink<'_, 'ast>,
 ) {
     if is_leaf(tables, node.raw.kind_id()) == Flag::Raised {
         return;
     }
-    let start = out.len();
-    cursor.reset(node.raw);
-    if cursor.goto_first_child() {
+    let start = sink.out.len();
+    sink.cursor.reset(node.raw);
+    if sink.cursor.goto_first_child() {
         loop {
-            let child = cursor.node();
+            let child = sink.cursor.node();
             if is_ast(tables, child.kind_id()) == Flag::Raised {
-                let field_code = cursor.field_id().map_or(FieldCode::NO_FIELD, |raw_id| {
-                    field_code(tables, raw_id.get())
-                });
-                out.push(HsNode {
+                let field_code = sink
+                    .cursor
+                    .field_id()
+                    .map_or(FieldCode::NO_FIELD, |raw_id| {
+                        field_code(tables, raw_id.get())
+                    });
+                sink.out.push(HsNode {
                     raw: child,
                     field_code,
                     edges: SiblingEdges::Both,
                 });
             }
-            if !cursor.goto_next_sibling() {
+            if !sink.cursor.goto_next_sibling() {
                 break;
             }
         }
     }
-    if let Some(slice) = out.get_mut(start..) {
+    if let Some(slice) = sink.out.get_mut(start..) {
         match slice {
             [] => {}
             [sole] => sole.edges = SiblingEdges::Neither,
@@ -182,10 +227,10 @@ pub(super) fn push_ast_children<'ast>(
 
 /// Borrow the source slice spanned by `raw`.
 pub(super) fn node_text<'ast>(raw: TsNode<'_>, source: SourceText<'ast>) -> &'ast str {
-    source
-        .0
-        .get(raw.start_byte()..raw.end_byte())
-        .unwrap_or_default()
+    let Some(slice) = source.0.get(raw.start_byte()..raw.end_byte()) else {
+        return "";
+    };
+    slice
 }
 
 /// Map a `tree-sitter-haskell` named symbol spelling to its `Node` variant or trivia `Token`.
@@ -517,70 +562,50 @@ pub(super) fn node_operator(raw: TsNode<'_>, tables: &GrammarTables) -> NodeOper
 /// whose inner text begins with `#` and ends with `#`. Exposing their stripped body here
 /// lets rule packs declare pragma/comment suppression grammars declaratively without
 /// hardcoding any linter syntax in the adapter.
-pub(super) fn collect_comments(tree: &Tree, source: SourceText<'_>) -> Box<[RawComment]> {
-    let mut out = Vec::new();
-    let mut stack = vec![tree.root_node()];
-    while let Some(node) = stack.pop() {
-        let kind = node.kind();
-        if matches!(kind, "comment" | "haddock" | "pragma") {
-            let start = node.start_byte();
-            let end = node.end_byte();
-            let text = source.0.get(start..end).unwrap_or_default();
-            let (body_start, body_end) = if text.starts_with("--") {
-                (start + 2_usize, end)
-            } else if text.starts_with("{-") && text.ends_with("-}") && text.len() >= 4_usize {
-                (start + 2_usize, end - 2_usize)
-            } else {
-                (start, end)
-            };
-            out.push(RawComment {
-                span: ByteSpan::from(TsRangeSpanSchema { start, end }),
-                body: ByteSpan::from(TsRangeSpanSchema {
-                    start: body_start,
-                    end: body_end,
-                }),
-            });
+pub(super) fn collect_comments_into(
+    tree: &Tree,
+    source: SourceText<'_>,
+    out: &mut Vec<RawComment>,
+) {
+    out.clear();
+    let mut cursor = tree.root_node().walk();
+    let mut descending = Flag::Raised;
+    loop {
+        if descending == Flag::Raised {
+            let node = cursor.node();
+            if matches!(node.kind(), "comment" | "haddock" | "pragma") {
+                let start = node.start_byte();
+                let end = node.end_byte();
+                let text = node_text(node, source);
+                let (body_start, body_end) = if text.starts_with("--") {
+                    (start + 2_usize, end)
+                } else if text.starts_with("{-") && text.ends_with("-}") && text.len() >= 4_usize {
+                    (start + 2_usize, end - 2_usize)
+                } else {
+                    (start, end)
+                };
+                out.push(RawComment {
+                    span: ByteSpan::from(TsRangeSpanSchema { start, end }),
+                    body: ByteSpan::from(TsRangeSpanSchema {
+                        start: body_start,
+                        end: body_end,
+                    }),
+                });
+                descending = Flag::Lowered;
+                continue;
+            }
+            if cursor.goto_first_child() {
+                continue;
+            }
+        }
+        if cursor.goto_next_sibling() {
+            descending = Flag::Raised;
             continue;
         }
-        push_all_children(node, &mut stack);
-    }
-    out.into_boxed_slice()
-}
-
-/// Push all direct children of `node` onto `stack` in reverse order.
-fn push_all_children<'a>(node: TsNode<'a>, stack: &mut Vec<TsNode<'a>>) {
-    let mut cursor = node.walk();
-    if cursor.goto_first_child() {
-        let base = stack.len();
-        loop {
-            stack.push(cursor.node());
-            if !cursor.goto_next_sibling() {
-                break;
-            }
+        if !cursor.goto_parent() {
+            break;
         }
-        if let Some(pushed) = stack.get_mut(base..) {
-            pushed.reverse();
-        }
-    }
-}
-
-/// Push error-bearing direct children of `node` onto `stack` in reverse order.
-fn push_error_children<'a>(node: TsNode<'a>, stack: &mut Vec<TsNode<'a>>) {
-    let mut cursor = node.walk();
-    if cursor.goto_first_child() {
-        let base = stack.len();
-        loop {
-            let child = cursor.node();
-            if child.has_error() || child.is_error() || child.is_missing() {
-                stack.push(child);
-            }
-            if !cursor.goto_next_sibling() {
-                break;
-            }
-        }
-        if let Some(pushed) = stack.get_mut(base..) {
-            pushed.reverse();
-        }
+        descending = Flag::Lowered;
     }
 }
 
@@ -590,19 +615,31 @@ pub(super) fn collect_syntax_errors(tree: &Tree, out: &mut Vec<ByteSpan>) {
     if !root.has_error() {
         return;
     }
-    let mut stack = vec![root];
-    while let Some(node) = stack.pop() {
-        if node.is_error() || node.is_missing() {
-            out.push(ByteSpan::from(TsRangeSpanSchema {
-                start: node.start_byte(),
-                end: node.end_byte(),
-            }));
+    let mut cursor = root.walk();
+    let mut descending = Flag::Raised;
+    loop {
+        if descending == Flag::Raised {
+            let node = cursor.node();
+            if node.is_error() || node.is_missing() {
+                out.push(ByteSpan::from(TsRangeSpanSchema {
+                    start: node.start_byte(),
+                    end: node.end_byte(),
+                }));
+                descending = Flag::Lowered;
+                continue;
+            }
+            if node.has_error() && cursor.goto_first_child() {
+                continue;
+            }
+        }
+        if cursor.goto_next_sibling() {
+            descending = Flag::Raised;
             continue;
         }
-        if !node.has_error() {
-            continue;
+        if !cursor.goto_parent() {
+            break;
         }
-        push_error_children(node, &mut stack);
+        descending = Flag::Lowered;
     }
 }
 

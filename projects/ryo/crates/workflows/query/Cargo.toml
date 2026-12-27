@@ -24,6 +24,9 @@ ryo_relations = { package = "idiomatic-sh-ryo-relations", path = "../../kernel/r
 sha2.workspace = true
 thiserror.workspace = true
 
+[target.'cfg(target_arch = "aarch64")'.dependencies]
+sha2 = { workspace = true, features = ["asm"] }
+
 [dev-dependencies]
 cargo_metadata.workspace = true
 cucumber.workspace = true

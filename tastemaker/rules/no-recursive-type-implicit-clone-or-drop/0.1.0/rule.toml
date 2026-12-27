@@ -1,0 +1,171 @@
+description = "Forbid recursive `struct` or `enum` types (referencing themselves in owning fields such as `Box<SelfType>` or `Vec<SelfType>`) from deriving `Clone` or lacking an explicit `impl Drop` in the same file in production Rust."
+why = "Compiler-generated `#[derive(Clone)]` and implicit recursive `Drop` glue recurse once per nesting level on recursive structs/enums (`Box<Expr>`, `Vec<Node>`, `Option<Box<Self>>`), causing thread stack overflows on deeply nested inputs. Replace `#[derive(Clone)]` with an iterative `Clone` implementation (or flat arena indices) and provide an explicit iterative `impl Drop` using a heap worklist stack. Skips borrowed `&SelfType` fields and `#[cfg(test)]`/`#[test]`/`#[bench]` scopes."
+
+query = '''
+let tree = project(from="syntax-tree", columns=["id", "kind", "text", "file", "span"]);
+let idents = select id, text, file, span from tree where kind = "ident";
+let refs = replace(from="reference", text="target", pattern="r#", replacement="", output="path");
+
+let type-defs = select id, file from tree where kind = "struct" or kind = "enum";
+let td-name-nodes = select t.id as id, t.file as file, e.child as name-node from type-defs as t join "syntax-child" as e on t.id = e.parent where e.field = "name";
+let td-name-tokens = select n.id as id, n.file as file, e.child as tok from td-name-nodes as n join "syntax-child" as e on n.name-node = e.parent;
+let td-named = select n.id as id, n.file as file, t.text as name, t.span as span from td-name-tokens as n join idents as t on n.tok = t.id;
+
+let field-nodes = select id from tree where kind = "record-field" or kind = "tuple-field";
+let field-owners = axis(from=field-nodes, relation="syntax-child", direction=nearest-ancestor, domain=type-defs);
+let field-tys = select f.id as field_id, f.related as type_id, e.child as ty from field-owners as f join "syntax-child" as e on f.id = e.parent where e.field = "ty";
+
+let path-types = select id from tree where kind = "path-type";
+let pty-path-edges = select p.id as id, e.child as occ from path-types as p join "syntax-child" as e on p.id = e.parent where e.field = "path";
+let pty-paths = select p.id as id, r.path as ty_name from pty-path-edges as p join refs as r on p.occ = r.occurrence;
+
+let direct-field-ptys = select f.field_id as field_id, f.type_id as type_id, p.id as pty_id, p.ty_name as ty_name from field-tys as f join pty-paths as p on f.ty = p.id;
+let field-ty-roots = select field_id, type_id, ty as id from field-tys;
+let desc-field-ptys-raw = axis(from=field-ty-roots, relation="syntax-child", direction=descendant, domain=path-types);
+let desc-field-ptys = select d.field_id as field_id, d.type_id as type_id, p.id as pty_id, p.ty_name as ty_name from desc-field-ptys-raw as d join pty-paths as p on d.related = p.id;
+let all-field-ptys = union(left=direct-field-ptys, right=desc-field-ptys);
+
+let ref-types = select id from tree where kind = "ref-type";
+let ref-or-field = union(left=ref-types, right=field-nodes);
+let all-pty-nodes = select pty_id as id from all-field-ptys;
+let pty-anc = axis(from=all-pty-nodes, relation="syntax-child", direction=nearest-ancestor, domain=ref-or-field);
+let borrowed-ptys = select p.id as pty_id from pty-anc as p join ref-types as r on p.related = r.id;
+let owning-field-ptys = antijoin(left=all-field-ptys, right=borrowed-ptys, left-on=["pty_id"], right-on=["pty_id"]);
+
+let self-refs = select t.id as id, t.file as file, t.name as name, t.span as span from td-named as t join owning-field-ptys as p on t.id = p.type_id where p.ty_name = t.name or p.ty_name = "Self" or p.ty_name = concat("self::", t.name);
+let recursive-types = project(from=self-refs, columns=["id", "file", "name", "span"]);
+
+let derive-paths = select id from "attribute-path" where glob_any(name, "{derive,*::derive}");
+let derive-metas = select e.parent as id from derive-paths as p join "syntax-child" as e on p.id = e.child;
+let derive-attrs = select e.parent as attr_id, m.id as meta_id from derive-metas as m join "syntax-child" as e on m.id = e.child;
+let derive-owners = select e.parent as owner, a.meta_id as id from derive-attrs as a join "syntax-child" as e on a.attr_id = e.child where e.field = "attrs";
+let clone-idents = select id, file, span from idents where text = "Clone";
+let derive-clone-hits = axis(from=derive-owners, relation="syntax-child", direction=descendant, domain=clone-idents);
+let derive-clone-idents = select r.id as id, r.file as file, r.span as span, h.owner as owner from derive-clone-hits as h join clone-idents as r on h.related = r.id;
+let derived-clone-types = select r.id as id, r.file as file, r.span as span, t.name as name from derive-clone-idents as r join recursive-types as t on r.owner = t.id;
+let bad-derive-clone = extend(from=derived-clone-types, values={"reason": "derives `Clone` (compiler-generated recursive `clone()` can overflow the stack)"});
+
+let impls = select id, file from tree where kind = "impl";
+let impl-traits = select i.id as impl_id, i.file as file, e.child as tr from impls as i join "syntax-child" as e on i.id = e.parent where e.field = "trait";
+let impl-trait-paths = select t.impl_id as impl_id, t.file as file, e.child as occ from impl-traits as t join "syntax-child" as e on t.tr = e.parent where e.field = "path";
+let drop-impls = select p.impl_id as impl_id, p.file as file from impl-trait-paths as p join refs as r on p.occ = r.occurrence where glob_any(r.path, "{Drop,ops::Drop,core::ops::Drop,std::ops::Drop,::core::ops::Drop,::std::ops::Drop}");
+let drop-self-tys = select d.impl_id as impl_id, d.file as file, e.child as ty from drop-impls as d join "syntax-child" as e on d.impl_id = e.parent where e.field = "self-ty";
+let drop-self-ptys = select s.file as file, p.id as pty from drop-self-tys as s join path-types as p on s.ty = p.id;
+let drop-self-paths = select s.file as file, e.child as path from drop-self-ptys as s join "syntax-child" as e on s.pty = e.parent where e.field = "path";
+let drop-self-segs = select s.file as file, e.child as seg from drop-self-paths as s join "syntax-child" as e on s.path = e.parent where e.field = "segment";
+let drop-self-nrs = select s.file as file, e.child as nr from drop-self-segs as s join "syntax-child" as e on s.seg = e.parent where e.field = "name-ref";
+let drop-self-toks = select s.file as file, e.child as tok from drop-self-nrs as s join "syntax-child" as e on s.nr = e.parent;
+let drop-implemented = select s.file as file, t.text as name from drop-self-toks as s join idents as t on s.tok = t.id;
+
+let missing-drop-raw = antijoin(left=recursive-types, right=drop-implemented, left-on=["file", "name"], right-on=["file", "name"]);
+let bad-missing-drop = extend(from=missing-drop-raw, values={"reason": "lacks an explicit iterative `impl Drop` in this file (compiler-generated recursive drop can overflow the stack)"});
+
+let candidates = union(left=bad-derive-clone, right=bad-missing-drop);
+
+let cfg-metas = select id from tree where kind = "cfg-meta";
+let attributes = select l.id as id, r.parent as attribute from cfg-metas as l join "syntax-child" as r on l.id = r.child;
+let metas = select l.id as id, r.parent as owner from attributes as l join "syntax-child" as r on l.attribute = r.child;
+let cfg-parts = select id, kind from tree where kind = "cfg-composite" or kind = "cfg-atom";
+let cfg-edges = select l.id as id, l.kind as kind, r.child as child from cfg-parts as l join "syntax-child" as r on l.id = r.parent;
+let cfg-terms = select l.id as id, l.kind as kind, r.text as word from cfg-edges as l join tree as r on l.child = r.id;
+let cfg-tests = select id from cfg-terms where kind = "cfg-atom" and word = "test";
+let cfg-not = select id from cfg-terms where kind = "cfg-composite" and word = "not";
+let cfg-any = select id from cfg-terms where kind = "cfg-composite" and word = "any";
+let cfg-args = select l.id as id, r.id as arg from cfg-edges as l join cfg-parts as r on l.child = r.id;
+let cfg-many = select l.id as id from cfg-args as l join cfg-args as r on l.id = r.id where l.arg != r.arg;
+let cfg-choice = select l.id as id from cfg-any as l join cfg-many as r on l.id = r.id;
+let cfg-optional = union(left=cfg-not, right=cfg-choice);
+let cfg-all = select id from cfg-terms where kind = "cfg-composite" and word = "all";
+let conjunctions = select a.arg as src, a.id as dst from cfg-args as a join cfg-all as c on a.id = c.id;
+let ancestors = closure(edges=conjunctions, source="src", destination="dst");
+let required-all = select a.dst as id from ancestors as a join cfg-tests as t on a.src = t.id;
+let required = union(left=cfg-tests, right=required-all);
+let branches = select a.id as id, a.arg as arg from cfg-args as a join cfg-choice as c on a.id = c.id;
+let optional-branches = antijoin(left=branches, right=required, left-on=["arg"], right-on=["id"]);
+let guaranteed = antijoin(left=cfg-choice, right=optional-branches, left-on=["id"], right-on=["id"]);
+let proofs = union(left=cfg-tests, right=guaranteed);
+let optional-tests = axis(from=cfg-optional, relation="syntax-child", direction=descendant, domain=proofs);
+let mandatory-tests = antijoin(left=proofs, right=optional-tests, left-on=["id"], right-on=["related"]);
+let cfg-roots = select id from metas;
+let cfg-gated = axis(from=cfg-roots, relation="syntax-child", direction=descendant, domain=mandatory-tests);
+let test-only = select l.owner as id from metas as l join cfg-gated as r on l.id = r.id;
+let test-paths = select id from "attribute-path" where glob_any(name, "{test,bench,*::test}");
+let test-meta = select e.parent as id from test-paths as p join "syntax-child" as e on p.id = e.child;
+let attrs = select e.parent as id from test-meta as m join "syntax-child" as e on m.id = e.child;
+let marked = select e.parent as id from attrs as a join "syntax-child" as e on a.id = e.child where e.field = "attrs";
+let tests = union(left=test-only, right=marked);
+let in-test-raw = axis(from=candidates, relation="syntax-child", direction=nearest-ancestor, domain=tests);
+let in-test = select id from in-test-raw;
+let self-test = select c.id as id from candidates as c join tests as t on c.id = t.id;
+let excluded = union(left=in-test, right=self-test);
+let found = antijoin(left=candidates, right=excluded, left-on=["id"], right-on=["id"]);
+emit found subject file key(span);
+'''
+
+[diagnostic]
+primary = "span"
+message = "Recursive type `{name}` {reason}"
+help = "Flatten recursive trees into an index-addressed arena (`Vec<Node>` + `u32` IDs), or remove `#[derive(Clone)]` and implement `Clone` and `Drop` iteratively with an explicit `Vec` worklist stack."
+
+[given]
+include = ["**/*.rs"]
+
+[[scenarios]]
+id = "recursive-enum-and-struct-derive-clone-or-no-drop-rejected"
+scenario = "Recursive enums/structs deriving `Clone` or missing an explicit `impl Drop` are flagged."
+given.files.'src/lib.rs' = '''
+#[derive(Debug, Clone)]
+pub enum Expr {
+    Lit(i64),
+    Not(Box<Expr>),
+    Add(Box<Expr>, Box<Expr>),
+}
+
+pub struct TreeNode {
+    pub value: u32,
+    pub children: Vec<TreeNode>,
+}
+'''
+then.findings = [
+  { path = "src/lib.rs", line = 1 },
+  { path = "src/lib.rs", line = 2 },
+  { path = "src/lib.rs", line = 8 },
+]
+
+[[scenarios]]
+id = "explicit-drop-without-derive-clone-and-non-recursive-types-pass"
+scenario = "Recursive types with explicit `impl Drop` and no `#[derive(Clone)]`, arena-indexed types, borrowed self-refs, and test types pass."
+given.files.'src/lib.rs' = '''
+#[derive(Debug)]
+pub struct ListNode<T> {
+    pub val: T,
+    pub next: Option<Box<ListNode<T>>>,
+}
+
+impl<T> Drop for ListNode<T> {
+    fn drop(&mut self) {
+        let mut cur = self.next.take();
+        while let Some(mut node) = cur {
+            cur = node.next.take();
+        }
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct ArenaExpr {
+    pub kind: u8,
+    pub left: u32,
+    pub right: u32,
+}
+
+#[derive(Clone)]
+pub struct Borrowed<'a> {
+    pub parent: Option<&'a Borrowed<'a>>,
+}
+
+#[cfg(test)]
+mod tests {
+    #[derive(Clone)]
+    struct TestTree(Vec<TestTree>);
+}
+'''

@@ -348,7 +348,7 @@ pub(super) fn collect_anc_count_queries(
         .iter()
         .map(|entry| (entry.slot, &*entry.kinds))
         .collect();
-    let mut pending = Vec::new();
+    let mut pending = Vec::with_capacity(4);
     let mut stack = vec![value];
     while let Some(cur) = stack.pop() {
         match cur {
@@ -493,8 +493,11 @@ fn has_unique_exists_slot(root: &CompiledShape, slot: Count) -> Flag {
     }
 }
 
-/// Finds a mutable reference to the shape binding `slot` along pure `Exists` edges.
-fn find_exists_slot_mut(root: &mut CompiledShape, slot: Count) -> ShapeSlotMut<'_> {
+/// Returns a mutable reference to `slot`'s shape if it is bound exactly once along `Exists` edges.
+pub(super) fn unique_exists_slot_mut(root: &mut CompiledShape, slot: Count) -> ShapeSlotMut<'_> {
+    if has_unique_exists_slot(root, slot) != Flag::Raised {
+        return ShapeSlotMut::Absent;
+    }
     let mut stack = vec![root];
     while let Some(shape) = stack.pop() {
         if shape_binds_slot(shape, slot) == Flag::Raised {
@@ -510,15 +513,6 @@ fn find_exists_slot_mut(root: &mut CompiledShape, slot: Count) -> ShapeSlotMut<'
         );
     }
     ShapeSlotMut::Absent
-}
-
-/// Returns a mutable reference to `slot`'s shape if it is bound exactly once along `Exists` edges.
-pub(super) fn unique_exists_slot_mut(root: &mut CompiledShape, slot: Count) -> ShapeSlotMut<'_> {
-    if has_unique_exists_slot(root, slot) == Flag::Raised {
-        find_exists_slot_mut(root, slot)
-    } else {
-        ShapeSlotMut::Absent
-    }
 }
 
 /// Appends `item` onto a boxed slice in place.

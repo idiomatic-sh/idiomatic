@@ -2,15 +2,14 @@
 
 use super::schema::Shape;
 use super::types::{CellKind, CellWord, ColumnName, Count, ShapeColumn};
-use core::fmt;
-use fmt::{Debug, Formatter, Result as FmtResult};
+use core::fmt::{self, Debug, Formatter, Result as FmtResult};
 
 /// Refusals shared by table operations and worker handover. `Display` prints build 139's text, named per variant; the
 /// execute attaches the relation to fill faults before discarding the fill (packet.rs:236,239).
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
 pub enum TableError {
     /// The shape has no column of that name ([`crate::table::interface::TableServicePort::column_number`]): `no column {name} in {names:?}`.
-    #[error(fmt = no_such_column)]
+    #[error(fmt = TableError::format_no_such_column)]
     NoSuchColumn {
         /// The name asked.
         name: ColumnName,
@@ -29,7 +28,7 @@ pub enum TableError {
     #[error("unequal column lengths")]
     UnequalColumnLengths,
     /// Providers disagree before the prepared-step check; format both ordered name and kind lists.
-    #[error(fmt = differing_schemas)]
+    #[error(fmt = TableError::format_differing_schemas)]
     ProviderShapesDiffer {
         /// The first provider declaration, including an empty piece.
         existing: Shape,
@@ -66,47 +65,57 @@ pub enum TableError {
     },
 }
 
-/// Format absent columns using the caller's formatting flags.
-fn no_such_column(name: &ColumnName, shape: &Shape, output: &mut Formatter<'_>) -> FmtResult {
-    write!(output, "no column {} in ", name.as_ref())?;
-    names(shape, output)
-}
+impl TableError {
+    /// Format absent columns using the caller's formatting flags.
+    fn format_no_such_column(
+        name: &ColumnName,
+        shape: &Shape,
+        output: &mut Formatter<'_>,
+    ) -> FmtResult {
+        write!(output, "no column {} in ", name.as_ref())?;
+        Self::format_names(shape, output)
+    }
 
-/// Retain each provider's schema and the caller's formatting flags.
-fn differing_schemas(existing: &Shape, incoming: &Shape, output: &mut Formatter<'_>) -> FmtResult {
-    write!(
-        output,
-        "file frontier schema differs between providers: existing "
-    )?;
-    schema(existing, output)?;
-    write!(output, ", incoming ")?;
-    schema(incoming, output)
-}
+    /// Retain each provider's schema and the caller's formatting flags.
+    fn format_differing_schemas(
+        existing: &Shape,
+        incoming: &Shape,
+        output: &mut Formatter<'_>,
+    ) -> FmtResult {
+        write!(
+            output,
+            "file frontier schema differs between providers: existing "
+        )?;
+        Self::format_schema(existing, output)?;
+        write!(output, ", incoming ")?;
+        Self::format_schema(incoming, output)
+    }
 
-/// Write the ordered column names using the caller’s debug-list formatting.
-fn names(shape: &Shape, output: &mut Formatter<'_>) -> FmtResult {
-    let columns: &[ShapeColumn] = shape.as_ref();
-    output
-        .debug_list()
-        .entries(columns.iter().map(|column| column.name.as_ref()))
-        .finish()
-}
+    /// Write the ordered column names using the caller's debug-list formatting.
+    fn format_names(shape: &Shape, output: &mut Formatter<'_>) -> FmtResult {
+        let columns: &[ShapeColumn] = shape.as_ref();
+        output
+            .debug_list()
+            .entries(columns.iter().map(|column| column.name.as_ref()))
+            .finish()
+    }
 
-/// Writes the spellings used by the provider schema diagnostic.
-fn schema(shape: &Shape, output: &mut Formatter<'_>) -> FmtResult {
-    let columns: &[ShapeColumn] = shape.as_ref();
-    names(shape, output)?;
-    write!(output, " ")?;
-    output
-        .debug_list()
-        .entries(columns.iter().map(|column| {
-            fmt::from_fn(move |formatter| match column.kind {
-                CellKind::Symbol => write!(formatter, "Sym"),
-                CellKind::Number => write!(formatter, "Num"),
-                CellKind::Node | CellKind::File | CellKind::Span | CellKind::Flag => {
-                    Debug::fmt(&column.kind, formatter)
-                }
-            })
-        }))
-        .finish()
+    /// Writes the spellings used by the provider schema diagnostic.
+    fn format_schema(shape: &Shape, output: &mut Formatter<'_>) -> FmtResult {
+        let columns: &[ShapeColumn] = shape.as_ref();
+        Self::format_names(shape, output)?;
+        write!(output, " ")?;
+        output
+            .debug_list()
+            .entries(columns.iter().map(|column| {
+                fmt::from_fn(move |formatter| match column.kind {
+                    CellKind::Symbol => write!(formatter, "Sym"),
+                    CellKind::Number => write!(formatter, "Num"),
+                    CellKind::Node | CellKind::File | CellKind::Span | CellKind::Flag => {
+                        Debug::fmt(&column.kind, formatter)
+                    }
+                })
+            }))
+            .finish()
+    }
 }

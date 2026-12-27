@@ -9,23 +9,10 @@ use crate::lookup::types::{
 use std::sync::atomic::{AtomicU8, Ordering};
 use std::sync::{Arc, OnceLock};
 
-/// Allocate an empty write-once leaf for this continuation.
-fn new_page(writer: WriterFamily) -> HashPage {
-    HashPage {
-        writer,
-        words: std::array::from_fn(|_| OnceLock::new()),
-        overflow: OnceLock::new(),
-        buckets: std::array::from_fn(|_| AtomicU8::default()),
-        used: AtomicU8::default(),
-    }
-}
-
-/// Publish an unbounded edge over a newly owned page.
-fn bound_node(node: PageNode) -> MembershipEdge {
-    MembershipEdge {
-        ceiling: UNBOUNDED,
-        node: EdgeTarget::Node(Arc::new(node)),
-    }
+/// Reverse the sixteen 4-bit nibbles of a 64-bit hash so radix digit 0 is most significant.
+const fn reverse_nibbles(raw: u64) -> u64 {
+    let swapped = raw.swap_bytes();
+    ((swapped & 0x0f0f_0f0f_0f0f_0f0f) << 4) | ((swapped >> 4) & 0x0f0f_0f0f_0f0f_0f0f)
 }
 
 /// Select a branch by the next four bits of the spelling fingerprint.
@@ -84,7 +71,13 @@ fn filled_page(
     words: impl IntoIterator<Item = HashedSlot>,
     writer: WriterFamily,
 ) -> MembershipEdge {
-    let page = new_page(writer);
+    let page = HashPage {
+        writer,
+        words: std::array::from_fn(|_| OnceLock::new()),
+        overflow: OnceLock::new(),
+        buckets: std::array::from_fn(|_| AtomicU8::default()),
+        used: AtomicU8::default(),
+    };
     for entry in words {
         assert_eq!(
             put_cell(&page, entry),
@@ -92,100 +85,116 @@ fn filled_page(
             "fresh page has room"
         );
     }
-    bound_node(PageNode::Bucket(Box::new(page)))
-}
-
-/// Partition entries into sixteen nibble buckets at `shift`.
-fn partition_by_digit(words: Vec<HashedSlot>, shift: HashShift) -> Box<[Vec<HashedSlot>; 16]> {
-    let mut groups: Box<[Vec<HashedSlot>; 16]> = Box::new(std::array::from_fn(|_| Vec::new()));
-    for entry in words {
-        if let Some(group) = groups.get_mut(branch_digit(entry.hash, shift).0) {
-            group.push(entry);
-        }
+    MembershipEdge {
+        ceiling: UNBOUNDED,
+        node: EdgeTarget::Node(Arc::new(PageNode::Bucket(Box::new(page)))),
     }
-    groups
 }
 
-/// Next step when splitting one group of hashed entries.
-enum SplitStep {
-    /// Leaf or collision edge ready to attach.
-    Edge(MembershipEdge),
-    /// Mixed entries partitioned by the next nibble.
-    Branch(Box<[Vec<HashedSlot>; 16]>),
-}
-
-/// Classify a group as a leaf, collision chain, or further radix split.
-fn classify_group(words: Vec<HashedSlot>, shift: HashShift, writer: WriterFamily) -> SplitStep {
-    if words.len() <= 16 {
-        return SplitStep::Edge(filled_page(words, writer));
-    }
-    if let Some((first, rest)) = words.split_first()
-        && rest.iter().all(|entry| entry.hash == first.hash)
-    {
-        return SplitStep::Edge(collision_node(*first, rest));
-    }
-    SplitStep::Branch(partition_by_digit(words, shift))
-}
-
-/// Pending branch frame on the iterative split stack.
+/// Pending branch frame on the in-place iterative split stack.
 struct SplitFrame {
     /// Completed child edges for this branch level.
     children: Box<[MembershipEdge; 16]>,
-    /// Remaining nibble groups at this level.
-    groups: Box<[Vec<HashedSlot>; 16]>,
-    /// Next nibble index to process.
-    digit: usize,
+    /// Next entry offset within the sorted `words` buffer to assign.
+    cursor: usize,
+    /// Exclusive end offset of this branch's slice in `words`.
+    end: usize,
+    /// Nibble digit into which this frame's completed branch installs on its parent.
+    parent_digit: BranchDigit,
     /// Bit shift for this branch level.
     shift: HashShift,
 }
 
-/// Split mixed hashes by the next nibble and preserve full-hash collision chains.
-fn split_pages(words: Vec<HashedSlot>, shift: HashShift, writer: WriterFamily) -> MembershipEdge {
-    let groups = match classify_group(words, shift, writer) {
-        SplitStep::Edge(edge) => return edge,
-        SplitStep::Branch(groups) => groups,
-    };
-    let mut stack = vec![SplitFrame {
+/// Split mixed hashes by the next nibble and preserve full-hash collision chains without
+/// allocating per-level nibble vectors.
+fn split_pages(
+    mut words: Vec<HashedSlot>,
+    shift: HashShift,
+    writer: WriterFamily,
+) -> MembershipEdge {
+    if words.len() <= 16 {
+        return filled_page(words, writer);
+    }
+    words.sort_unstable_by_key(|entry| (reverse_nibbles(entry.hash.0), entry.id));
+    if let (Some(first), Some(last)) = (words.first(), words.last())
+        && first.hash == last.hash
+    {
+        return collision_node(
+            *first,
+            match words.get(1..) {
+                Some(rest) => rest,
+                None => &[],
+            },
+        );
+    }
+    let mut stack = Vec::with_capacity(16);
+    stack.push(SplitFrame {
         children: Box::new(std::array::from_fn(|_| MembershipEdge::empty())),
-        groups,
-        digit: 0,
+        cursor: 0,
+        end: words.len(),
+        parent_digit: BranchDigit(0),
         shift,
-    }];
+    });
     while let Some(frame) = stack.last_mut() {
-        let Some(slot) = frame.groups.get_mut(frame.digit) else {
+        if frame.cursor >= frame.end {
             let Some(done) = stack.pop() else {
                 break;
             };
-            let branch = bound_node(PageNode::Branch(done.children));
+            let branch = MembershipEdge {
+                ceiling: UNBOUNDED,
+                node: EdgeTarget::Node(Arc::new(PageNode::Branch(done.children))),
+            };
             let Some(parent) = stack.last_mut() else {
                 return branch;
             };
-            if let Some(child_slot) = parent.children.get_mut(parent.digit - 1) {
+            if let Some(child_slot) = parent.children.get_mut(done.parent_digit.0) {
                 *child_slot = branch;
             }
             continue;
-        };
-        let digit = frame.digit;
-        frame.digit += 1;
-        let group = std::mem::take(slot);
-        if group.is_empty() {
-            continue;
         }
-        let next_shift = HashShift(frame.shift.0 + 4);
-        match classify_group(group, next_shift, writer) {
-            SplitStep::Edge(edge) => {
-                if let Some(child_slot) = frame.children.get_mut(digit) {
-                    *child_slot = edge;
-                }
+        let start = frame.cursor;
+        let end = frame.end;
+        let cur_shift = frame.shift;
+        let Some(first_entry) = words.get(start) else {
+            break;
+        };
+        let digit = branch_digit(first_entry.hash, cur_shift);
+        let group_slice = match words.get(start..end) {
+            Some(slice) => slice,
+            None => &[],
+        };
+        let group_len =
+            group_slice.partition_point(|entry| branch_digit(entry.hash, cur_shift).0 == digit.0);
+        let group_end = start + group_len;
+        frame.cursor = group_end;
+        let sub = match words.get(start..group_end) {
+            Some(slice) => slice,
+            None => &[],
+        };
+        if sub.len() <= 16 {
+            let leaf = filled_page(sub.iter().copied(), writer);
+            if let Some(child_slot) = frame.children.get_mut(digit.0) {
+                *child_slot = leaf;
             }
-            SplitStep::Branch(subgroups) => {
-                stack.push(SplitFrame {
-                    children: Box::new(std::array::from_fn(|_| MembershipEdge::empty())),
-                    groups: subgroups,
-                    digit: 0,
-                    shift: next_shift,
-                });
+        } else if let (Some(first), Some(last)) = (sub.first(), sub.last())
+            && first.hash == last.hash
+        {
+            let rest = match sub.get(1..) {
+                Some(tail) => tail,
+                None => &[],
+            };
+            let node = collision_node(*first, rest);
+            if let Some(child_slot) = frame.children.get_mut(digit.0) {
+                *child_slot = node;
             }
+        } else {
+            stack.push(SplitFrame {
+                children: Box::new(std::array::from_fn(|_| MembershipEdge::empty())),
+                cursor: start,
+                end: group_end,
+                parent_digit: digit,
+                shift: HashShift(cur_shift.0 + 4),
+            });
         }
     }
     MembershipEdge::empty()
@@ -217,23 +226,30 @@ fn collect_bucket_entries(
     entries
 }
 
-/// Clone a branch, clamp inherited ceilings, and install `replacement` at `digit`.
+/// Copy a branch via shallow `Arc::clone`, clamp inherited ceilings, and install `replacement`.
 fn rebuild_branch(
     children: &[MembershipEdge; 16],
     ceiling: VisibleSlots,
     digit: BranchDigit,
     replacement: MembershipEdge,
 ) -> MembershipEdge {
-    let mut next = Box::new(children.clone());
-    if ceiling != UNBOUNDED {
-        for child in next.as_mut() {
-            child.ceiling = child.ceiling.min(ceiling);
-        }
-    }
+    let mut next = Box::new(std::array::from_fn(|idx| match children.get(idx) {
+        Some(child) => MembershipEdge {
+            ceiling: child.ceiling.min(ceiling),
+            node: match &child.node {
+                EdgeTarget::Empty => EdgeTarget::Empty,
+                EdgeTarget::Node(node) => EdgeTarget::Node(Arc::clone(node)),
+            },
+        },
+        None => MembershipEdge::empty(),
+    }));
     if let Some(slot_edge) = next.get_mut(digit.0) {
         *slot_edge = replacement;
     }
-    bound_node(PageNode::Branch(next))
+    MembershipEdge {
+        ceiling: UNBOUNDED,
+        node: EdgeTarget::Node(Arc::new(PageNode::Branch(next))),
+    }
 }
 
 /// Initialize a full-hash collision group from a page's original ordinary insertion order.
@@ -250,10 +266,13 @@ fn collision_node(first: HashedSlot, rest: &[HashedSlot]) -> MembershipEdge {
             older_limit: UNBOUNDED,
         })
     });
-    bound_node(PageNode::Collision {
-        hash: first.hash,
-        ids,
-    })
+    MembershipEdge {
+        ceiling: UNBOUNDED,
+        node: EdgeTarget::Node(Arc::new(PageNode::Collision {
+            hash: first.hash,
+            ids,
+        })),
+    }
 }
 
 /// Locate the newest ID visible to a fork. Existing records and spelling buffers stay shared.
@@ -293,7 +312,10 @@ fn extend_collision(
         },
         older_limit: visible.map_or(UNBOUNDED, |prior| prior.limit),
     });
-    bound_node(PageNode::Collision { hash, ids })
+    MembershipEdge {
+        ceiling: UNBOUNDED,
+        node: EdgeTarget::Node(Arc::new(PageNode::Collision { hash, ids })),
+    }
 }
 
 /// Split a full-hash collision node against a distinct hash without recursion.
@@ -312,11 +334,13 @@ fn branch_diverged_collision(
     else {
         return filled_page([entry], writer);
     };
-    let mut old = bound_node(PageNode::Collision {
-        hash,
-        ids: Arc::clone(older),
-    });
-    old.ceiling = limit;
+    let old = MembershipEdge {
+        ceiling: limit,
+        node: EdgeTarget::Node(Arc::new(PageNode::Collision {
+            hash,
+            ids: Arc::clone(older),
+        })),
+    };
     let mut shared = [BranchDigit(0); 16];
     let mut shared_len = 0_usize;
     let mut cur_shift = shift;
@@ -338,15 +362,39 @@ fn branch_diverged_collision(
     if let Some(slot) = leaf_children.get_mut(d_new.0) {
         *slot = filled_page([entry], writer);
     }
-    let mut current = bound_node(PageNode::Branch(Box::new(leaf_children)));
-    for &digit in shared.get(..shared_len).unwrap_or_default().iter().rev() {
+    let mut current = MembershipEdge {
+        ceiling: UNBOUNDED,
+        node: EdgeTarget::Node(Arc::new(PageNode::Branch(Box::new(leaf_children)))),
+    };
+    let prefix = match shared.get(..shared_len) {
+        Some(slice) => slice,
+        None => &[],
+    };
+    for &digit in prefix.iter().rev() {
         let mut children = std::array::from_fn(|_| MembershipEdge::empty());
         if let Some(slot) = children.get_mut(digit.0) {
             *slot = current;
         }
-        current = bound_node(PageNode::Branch(Box::new(children)));
+        current = MembershipEdge {
+            ceiling: UNBOUNDED,
+            node: EdgeTarget::Node(Arc::new(PageNode::Branch(Box::new(children)))),
+        };
     }
     current
+}
+
+/// Terminal leaf action discovered by descending a radix membership path.
+enum LeafAction<'a> {
+    /// Entry inserted in place or branch slot absent.
+    InPlace,
+    /// Reached an empty edge; allocate a new leaf bucket.
+    Empty,
+    /// Bucket full or shared; split visible entries with the incoming slot.
+    SplitBucket(&'a HashPage, VisibleSlots, HashShift),
+    /// Append to an existing same-hash collision chain.
+    ExtendCollision(SpellingHash, &'a Arc<CollisionId>, VisibleSlots),
+    /// Branch a full-hash collision node against a distinct incoming hash.
+    DivergeCollision(SpellingHash, &'a Arc<CollisionId>, VisibleSlots, HashShift),
 }
 
 /// Extend an owned leaf in place; a split or inherited edge returns its replacement.
@@ -357,14 +405,14 @@ pub(super) fn add_to_page(
     writer: WriterFamily,
     entry: HashedSlot,
 ) -> EdgeUpdate {
-    let mut path: Vec<(&[MembershipEdge; 16], VisibleSlots, BranchDigit)> = Vec::new();
+    let mut path: Vec<(&[MembershipEdge; 16], VisibleSlots, BranchDigit)> = Vec::with_capacity(16);
     let mut cur_edge = edge;
     let mut ceiling = inherited;
     let mut cur_shift = shift;
-    let mut replacement = loop {
+    let action = loop {
         ceiling = ceiling.min(cur_edge.ceiling);
         let EdgeTarget::Node(target) = &cur_edge.node else {
-            break filled_page([entry], writer);
+            break LeafAction::Empty;
         };
         match target.as_ref() {
             PageNode::Bucket(page) => {
@@ -372,15 +420,14 @@ pub(super) fn add_to_page(
                     && page.writer == writer
                     && put_cell(page, entry) == PageWrite::Stored
                 {
-                    return EdgeUpdate::InPlace;
+                    break LeafAction::InPlace;
                 }
-                let entries = collect_bucket_entries(page, ceiling, entry);
-                break split_pages(entries, cur_shift, writer);
+                break LeafAction::SplitBucket(page, ceiling, cur_shift);
             }
             PageNode::Branch(children) => {
                 let digit = branch_digit(entry.hash, cur_shift);
                 let Some(child_edge) = children.get(digit.0) else {
-                    return EdgeUpdate::InPlace;
+                    break LeafAction::InPlace;
                 };
                 path.push((children.as_ref(), ceiling, digit));
                 cur_edge = child_edge;
@@ -388,10 +435,24 @@ pub(super) fn add_to_page(
             }
             PageNode::Collision { hash, ids } => {
                 if *hash == entry.hash {
-                    break extend_collision(*hash, ids, ceiling, entry);
+                    break LeafAction::ExtendCollision(*hash, ids, ceiling);
                 }
-                break branch_diverged_collision(*hash, ids, ceiling, cur_shift, writer, entry);
+                break LeafAction::DivergeCollision(*hash, ids, ceiling, cur_shift);
             }
+        }
+    };
+    let mut replacement = match action {
+        LeafAction::InPlace => return EdgeUpdate::InPlace,
+        LeafAction::Empty => filled_page([entry], writer),
+        LeafAction::SplitBucket(page, leaf_ceiling, leaf_shift) => {
+            let entries = collect_bucket_entries(page, leaf_ceiling, entry);
+            split_pages(entries, leaf_shift, writer)
+        }
+        LeafAction::ExtendCollision(hash, ids, leaf_ceiling) => {
+            extend_collision(hash, ids, leaf_ceiling, entry)
+        }
+        LeafAction::DivergeCollision(hash, ids, leaf_ceiling, leaf_shift) => {
+            branch_diverged_collision(hash, ids, leaf_ceiling, leaf_shift, writer, entry)
         }
     };
     while let Some((children, level_ceiling, digit)) = path.pop() {

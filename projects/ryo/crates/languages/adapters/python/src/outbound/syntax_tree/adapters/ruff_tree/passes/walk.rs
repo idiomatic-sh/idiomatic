@@ -156,59 +156,76 @@ impl<'ast> StackSink<'_, 'ast> {
         }
     }
 
-    /// Fast-path leaf expression emission; returns `Flag::Raised` when handled.
+    /// Push direct AST children and any parsed PEP 484 annotation child in reverse LIFO order.
     #[inline]
-    fn try_emit_leaf_expr(
-        &mut self,
-        parent_ast: AnyNodeRef<'ast>,
-        child_strings: StringContext,
-        origin: AnnotationOrigin,
-        expr: &'ast Expr,
-        field: Field,
-    ) -> Flag {
-        let (ast, kind, range) = if let Expr::Name(node) = expr {
-            (
-                AnyNodeRef::ExprName(node),
-                syntax_types::kind_bits(Kind::Node(Node::Name)),
-                node.range,
+    fn push_node_children(&mut self, parent: PyNode<'ast>) {
+        let base = self.stack.len();
+        children::emit_children(parent, self);
+        if let AnyNodeRef::ExprStringLiteral(lit) = parent.ast
+            && let AnnotationLookup::Found(idx) = super::annotations::lookup(
+                self.annotations,
+                parent.origin,
+                SpanKey::from(lit.range()),
             )
-        } else if let Expr::NumberLiteral(node) = expr {
-            (
-                AnyNodeRef::ExprNumberLiteral(node),
-                syntax_types::kind_bits(Kind::Node(Node::Constant)),
-                node.range,
-            )
-        } else if let Expr::BooleanLiteral(node) = expr {
-            (
-                AnyNodeRef::ExprBooleanLiteral(node),
-                syntax_types::kind_bits(Kind::Node(Node::Constant)),
-                node.range,
-            )
-        } else if let Expr::NoneLiteral(node) = expr {
-            (
-                AnyNodeRef::ExprNoneLiteral(node),
-                syntax_types::kind_bits(Kind::Node(Node::Constant)),
-                node.range,
-            )
-        } else if let Expr::EllipsisLiteral(node) = expr {
-            (
-                AnyNodeRef::ExprEllipsisLiteral(node),
-                syntax_types::kind_bits(Kind::Node(Node::Constant)),
-                node.range,
-            )
-        } else {
-            return Flag::Lowered;
-        };
-        self.push_known_leaf(KnownChild {
-            parent_ast,
-            child_strings,
-            origin,
-            ast,
-            field,
-            kind,
-            range,
-        });
-        Flag::Raised
+            && let Some(entry) = self.annotations.entries.get(idx.0)
+        {
+            self.emit_expr(
+                parent.ast,
+                parent.strings,
+                AnnotationOrigin::SubAst(idx),
+                entry.parsed.expr(),
+                Field::Value,
+            );
+        }
+        if let Some(pushed) = self.stack.get_mut(base..) {
+            pushed.reverse();
+        }
+    }
+}
+
+/// Closed classification of fast-path terminal leaf expressions (zero bare `Option`).
+enum FastLeafExpr<'ast> {
+    /// Expression is not one of the fast-path leaf variants.
+    None,
+    /// Expression is a terminal leaf with pre-known AST ref, vocabulary kind, and span.
+    Known(AnyNodeRef<'ast>, KindBits, TextRange),
+}
+
+/// Classify high-frequency terminal leaf expressions without general schema dispatch.
+#[inline]
+fn classify_leaf_expr(expr: &Expr) -> FastLeafExpr<'_> {
+    if let Expr::Name(node) = expr {
+        FastLeafExpr::Known(
+            AnyNodeRef::ExprName(node),
+            syntax_types::kind_bits(Kind::Node(Node::Name)),
+            node.range,
+        )
+    } else if let Expr::NumberLiteral(node) = expr {
+        FastLeafExpr::Known(
+            AnyNodeRef::ExprNumberLiteral(node),
+            syntax_types::kind_bits(Kind::Node(Node::Constant)),
+            node.range,
+        )
+    } else if let Expr::BooleanLiteral(node) = expr {
+        FastLeafExpr::Known(
+            AnyNodeRef::ExprBooleanLiteral(node),
+            syntax_types::kind_bits(Kind::Node(Node::Constant)),
+            node.range,
+        )
+    } else if let Expr::NoneLiteral(node) = expr {
+        FastLeafExpr::Known(
+            AnyNodeRef::ExprNoneLiteral(node),
+            syntax_types::kind_bits(Kind::Node(Node::Constant)),
+            node.range,
+        )
+    } else if let Expr::EllipsisLiteral(node) = expr {
+        FastLeafExpr::Known(
+            AnyNodeRef::ExprEllipsisLiteral(node),
+            syntax_types::kind_bits(Kind::Node(Node::Constant)),
+            node.range,
+        )
+    } else {
+        FastLeafExpr::None
     }
 }
 
@@ -242,7 +259,16 @@ impl<'ast> ChildEmit<'ast> for StackSink<'_, 'ast> {
         expr: &'ast Expr,
         field: Field,
     ) {
-        if self.try_emit_leaf_expr(parent_ast, child_strings, origin, expr, field) == Flag::Raised {
+        if let FastLeafExpr::Known(ast, kind, range) = classify_leaf_expr(expr) {
+            self.push_known_leaf(KnownChild {
+                parent_ast,
+                child_strings,
+                origin,
+                ast,
+                field,
+                kind,
+                range,
+            });
             return;
         }
         let (ast, kind, range) = if let Expr::Attribute(node) = expr {
@@ -361,39 +387,6 @@ impl<'ast> ChildEmit<'ast> for StackSink<'_, 'ast> {
     }
 }
 
-/// Push direct AST children and any parsed PEP 484 annotation child in reverse LIFO order.
-#[inline]
-fn push_node_children<'ast>(
-    parent: PyNode<'ast>,
-    annotations: &'ast StringAnnotations,
-    table: &PyInterestTable,
-    stack: &mut Vec<WalkFrame<'ast>>,
-) {
-    let base = stack.len();
-    let mut sink = StackSink {
-        annotations,
-        table,
-        stack,
-    };
-    children::emit_children(parent, &mut sink);
-    if let AnyNodeRef::ExprStringLiteral(lit) = parent.ast
-        && let AnnotationLookup::Found(idx) =
-            super::annotations::lookup(annotations, parent.origin, SpanKey::from(lit.range()))
-        && let Some(entry) = annotations.entries.get(idx.0)
-    {
-        sink.emit_expr(
-            parent.ast,
-            parent.strings,
-            AnnotationOrigin::SubAst(idx),
-            entry.parsed.expr(),
-            Field::Value,
-        );
-    }
-    if let Some(pushed) = stack.get_mut(base..) {
-        pushed.reverse();
-    }
-}
-
 /// Explicit iterative preorder traversal over a live `ruff_python_ast` module.
 pub(in super::super) fn walk_preorder<'ast, V>(
     root: PyNode<'ast>,
@@ -433,23 +426,26 @@ where
         }
         NodeInterest::SkipSubtree => {}
     }
-    while let Some(frame) = stack.pop() {
+    let mut sink = StackSink {
+        annotations,
+        table,
+        stack: &mut stack,
+    };
+    while let Some(frame) = sink.stack.pop() {
         match frame {
             WalkFrame::Leave(node) => visitor.leave(node),
             WalkFrame::VisitLeaf { node, facts } => visitor.visit_leaf(node, facts)?,
-            WalkFrame::Descend(node) => {
-                push_node_children(node, annotations, table, &mut stack);
-            }
+            WalkFrame::Descend(node) => sink.push_node_children(node),
             WalkFrame::EnterAncestor { node, kind } => {
                 if visitor.enter_ancestor(node, kind)? == WalkDecision::Descend {
-                    stack.push(WalkFrame::Leave(node));
-                    push_node_children(node, annotations, table, &mut stack);
+                    sink.stack.push(WalkFrame::Leave(node));
+                    sink.push_node_children(node);
                 }
             }
             WalkFrame::EnterBranch { node, facts } => {
                 if visitor.enter(node, facts)? == WalkDecision::Descend {
-                    stack.push(WalkFrame::Leave(node));
-                    push_node_children(node, annotations, table, &mut stack);
+                    sink.stack.push(WalkFrame::Leave(node));
+                    sink.push_node_children(node);
                 }
             }
         }

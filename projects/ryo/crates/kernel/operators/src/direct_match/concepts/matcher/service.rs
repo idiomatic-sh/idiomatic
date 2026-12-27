@@ -3,10 +3,10 @@
 use super::constants::UNRESOLVED_FI;
 use super::interface::{MatcherServicePort, MatcherSessionServicePort};
 use super::types::{
-    Cand, MatcherState, NodeStep, RootNode, RootTokenCache, RootTokenState, TimeStamp,
-    TokenRootAnchor,
+    Cand, MatchTarget, MatcherState, NodeStep, RootNode, RootTokenCache, RootTokenState, TimeStamp,
+    TokenRootAnchor, VmRun,
 };
-use crate::direct_match::schema::{ClauseId, CompiledClause, MatcherTiming, Nanos, StructuralHit};
+use crate::direct_match::schema::{ClauseId, CompiledClause, MatcherTiming, Nanos};
 use instrumentation::{Instruments, PointName};
 use ryo_language::connection::errors::WalkError;
 use ryo_language::walk::concepts::syntax_tree::interface::SyntaxTreeServicePort;
@@ -15,10 +15,12 @@ use ryo_language::walk::concepts::syntax_tree::schema::NodeFacts;
 mod axes;
 mod axes_ancestors;
 mod axes_child;
+mod axes_child_through;
 mod cache;
 mod checks;
 mod descendant;
 mod descendant_keyed;
+mod descendant_keyed_index;
 mod dispatch;
 mod keyed;
 mod keyed_extract;
@@ -126,12 +128,11 @@ where
     #[inline]
     fn match_root(
         &mut self,
-        step: &mut NodeStep<'_, T::Node>,
+        target: &mut MatchTarget<'_, '_, T::Node>,
         cid: ClauseId,
         node: T::Node,
         facts: NodeFacts,
         clause: &CompiledClause,
-        hits: &mut Vec<StructuralHit<T::Node>>,
     ) -> Result<(), WalkError> {
         let instruments = self.instruments;
         instruments.measure_leaf(PointName::from(module_path!()), || {
@@ -140,18 +141,27 @@ where
                 facts,
                 fi: UNRESOLVED_FI,
             };
-            dispatch::run_vm(self, step, cid, root_cand, clause, hits)
+            let orig_base = target.step.base_ancestors;
+            let mut run = VmRun {
+                step: target.step,
+                orig_base,
+                prog: &clause.vm,
+                cid,
+                uses_index: clause.uses_index,
+                anc_count_queries: &clause.anc_count_queries,
+                hits: target.hits,
+            };
+            dispatch::DispatchStage { svc: self }.run_vm(&mut run, root_cand)
         })
     }
 
     #[inline]
     fn match_token_root(
         &mut self,
-        step: &mut NodeStep<'_, T::Node>,
+        target: &mut MatchTarget<'_, '_, T::Node>,
         cid: ClauseId,
         anchor: TokenRootAnchor<T::Node>,
         clause: &CompiledClause,
-        hits: &mut Vec<StructuralHit<T::Node>>,
     ) -> Result<(), WalkError> {
         let instruments = self.instruments;
         instruments.measure_leaf(PointName::from(module_path!()), || {
@@ -161,7 +171,17 @@ where
                 fi: anchor.field_index,
                 pos: anchor.field_index,
             };
-            dispatch::run_vm(self, step, cid, root_cand, clause, hits)
+            let orig_base = target.step.base_ancestors;
+            let mut run = VmRun {
+                step: target.step,
+                orig_base,
+                prog: &clause.vm,
+                cid,
+                uses_index: clause.uses_index,
+                anc_count_queries: &clause.anc_count_queries,
+                hits: target.hits,
+            };
+            dispatch::DispatchStage { svc: self }.run_vm(&mut run, root_cand)
         })
     }
 }

@@ -147,113 +147,132 @@ fn is_single_byte_group(grp: &[ScreenId], needles: &[ByteBox]) -> Flag {
 
 /// Returns [`Flag::Raised`] if `bucket` is non-empty and every clause in `bucket` has a literal screen.
 fn bucket_all_screened(bucket: &[ClauseId], drafts: &[DraftClause]) -> Flag {
-    if !bucket.is_empty()
-        && bucket.iter().all(|id| {
-            drafts
-                .get(id.0)
-                .is_some_and(|draft| !draft.clause.literal_groups.is_empty())
-        })
-    {
-        Flag::Raised
-    } else {
-        Flag::Lowered
+    if bucket.is_empty() {
+        return Flag::Lowered;
     }
+    for id in bucket {
+        let Some(draft) = drafts.get(id.0) else {
+            return Flag::Lowered;
+        };
+        if draft.clause.literal_groups.is_empty() {
+            return Flag::Lowered;
+        }
+    }
+    Flag::Raised
 }
 
-/// Prunes literal and regex pre-parse screens for a single draft clause under an unscreened pack.
-fn prune_single_draft_screens(
-    draft: &mut DraftClause,
-    text_coverage: TextIndexCoverage,
-    kind_coverage: KindScreenCoverage,
-    pack_needs: &UnscreenedPackNeeds,
-    needles: &[ByteBox],
-    regex_entries: &[RegexScreenEntry],
-) -> Flag {
-    let clause = &mut draft.clause;
-    let keeps_heavy_fact_screen = draft.root.element == MatchElement::Node
-        && draft
-            .root
-            .edges
-            .iter()
-            .flat_map(|edge| edge.target.fact_tests.iter())
-            .any(|ft| {
-                matches!(
-                    ft.property,
-                    SyntaxProperty::BindingTarget
-                        | SyntaxProperty::PatternStatus
-                        | SyntaxProperty::PatternIssue
-                        | SyntaxProperty::PatternClass
-                        | SyntaxProperty::PatternCharacter
-                        | SyntaxProperty::PatternReference
-                        | SyntaxProperty::PatternSequence
-                )
-            });
-    let mut recovered = Flag::Lowered;
-    if draft.root.element == MatchElement::Node
-        && text_coverage == TextIndexCoverage::Full
-        && kind_coverage == KindScreenCoverage::Partial
-        && !keeps_heavy_fact_screen
-        && (clause.needs_cfg == Flag::Lowered || pack_needs.cfg == Flag::Raised)
-        && (clause.needs_tokens == Flag::Lowered || pack_needs.tokens == Flag::Raised)
-    {
-        if has_selective_root_filter(&draft.root) == Flag::Lowered
-            && has_expensive_root_edge(&draft.root) == Flag::Raised
-            && !clause.literal_groups.is_empty()
-        {
-            let lazy_groups: Vec<Box<[ScreenId]>> = clause
-                .literal_groups
+/// Stateful pruner dropping redundant pre-parse screens for packs containing unscreened clauses.
+struct UnscreenedPackPruner<'a> {
+    /// Syntax kinds where every clause carries a literal screen.
+    screened_kinds: FxHashSet<KindBits>,
+    /// Pack-wide CFG and token needs forced by unscreened clauses.
+    pack_needs: UnscreenedPackNeeds,
+    /// Raw interned literal needles.
+    needles: &'a [ByteBox],
+    /// Compiled whole-file regex screen entries.
+    regex_entries: &'a [RegexScreenEntry],
+    /// Clause indices where lazy literal recovery was applied.
+    lazy_recovered: FxHashSet<usize>,
+}
+
+impl UnscreenedPackPruner<'_> {
+    /// Prunes literal and regex pre-parse screens for a single draft clause.
+    fn prune_draft(
+        &mut self,
+        idx: usize,
+        draft: &mut DraftClause,
+        text_coverage: TextIndexCoverage,
+    ) {
+        let kind_coverage = draft_kind_screen_coverage(&draft.root, &self.screened_kinds);
+        let clause = &mut draft.clause;
+        let keeps_heavy_fact_screen = draft.root.element == MatchElement::Node
+            && draft
+                .root
+                .edges
                 .iter()
-                .filter(|group| is_high_selectivity_lazy_group(group, needles) == Flag::Raised)
-                .cloned()
-                .collect();
-            if lazy_groups.is_empty() {
-                clause.literal_groups = Box::new([]);
+                .flat_map(|edge| edge.target.fact_tests.iter())
+                .any(|ft| {
+                    matches!(
+                        ft.property,
+                        SyntaxProperty::BindingTarget
+                            | SyntaxProperty::PatternStatus
+                            | SyntaxProperty::PatternIssue
+                            | SyntaxProperty::PatternClass
+                            | SyntaxProperty::PatternCharacter
+                            | SyntaxProperty::PatternReference
+                            | SyntaxProperty::PatternSequence
+                    )
+                });
+        if draft.root.element == MatchElement::Node
+            && text_coverage == TextIndexCoverage::Full
+            && kind_coverage == KindScreenCoverage::Partial
+            && !keeps_heavy_fact_screen
+            && (clause.needs_cfg == Flag::Lowered || self.pack_needs.cfg == Flag::Raised)
+            && (clause.needs_tokens == Flag::Lowered || self.pack_needs.tokens == Flag::Raised)
+        {
+            if has_selective_root_filter(&draft.root) == Flag::Lowered
+                && has_expensive_root_edge(&draft.root) == Flag::Raised
+                && !clause.literal_groups.is_empty()
+            {
+                let lazy_groups: Vec<Box<[ScreenId]>> = clause
+                    .literal_groups
+                    .iter()
+                    .filter(|group| {
+                        is_high_selectivity_lazy_group(group, self.needles) == Flag::Raised
+                    })
+                    .cloned()
+                    .collect();
+                if lazy_groups.is_empty() {
+                    clause.literal_groups = Box::new([]);
+                } else {
+                    clause.literal_groups = lazy_groups.into_boxed_slice();
+                    self.lazy_recovered.extend([idx]);
+                }
+            } else if !draft.root.edges.is_empty() && !clause.literal_groups.is_empty() {
+                let mut groups = mem::replace(&mut clause.literal_groups, Box::new([])).into_vec();
+                groups.retain(|grp| is_single_byte_group(grp, self.needles) == Flag::Raised);
+                clause.literal_groups = groups.into_boxed_slice();
             } else {
-                clause.literal_groups = lazy_groups.into_boxed_slice();
-                recovered = Flag::Raised;
+                clause.literal_groups = Box::new([]);
             }
-        } else if !draft.root.edges.is_empty() && !clause.literal_groups.is_empty() {
-            let mut groups = mem::replace(&mut clause.literal_groups, Box::new([])).into_vec();
-            groups.retain(|grp| is_single_byte_group(grp, needles) == Flag::Raised);
-            clause.literal_groups = groups.into_boxed_slice();
-        } else {
-            clause.literal_groups = Box::new([]);
         }
-    }
-    if !clause.regex_ids.is_empty()
-        && draft.root.element == MatchElement::Node
-        && (clause.needs_cfg == Flag::Lowered || pack_needs.cfg == Flag::Raised)
-        && (clause.needs_tokens == Flag::Lowered || pack_needs.tokens == Flag::Raised)
-    {
-        let tight_first_byte =
-            clause.first_byte[0].count_ones() + clause.first_byte[1].count_ones() <= 4;
-        if tight_first_byte
-            || text_coverage == TextIndexCoverage::Full
-            || !clause.literal_groups.is_empty()
+        if !clause.regex_ids.is_empty()
+            && draft.root.element == MatchElement::Node
+            && (clause.needs_cfg == Flag::Lowered || self.pack_needs.cfg == Flag::Raised)
+            && (clause.needs_tokens == Flag::Lowered || self.pack_needs.tokens == Flag::Raised)
         {
-            clause.regex_ids = Box::new([]);
-        } else {
-            let drop_ci = kind_coverage == KindScreenCoverage::Partial
-                && has_expensive_root_edge(&draft.root) == Flag::Lowered;
-            let drop_general = clause.needs_tokens == Flag::Lowered;
-            let kept: Vec<ScreenId> = clause
-                .regex_ids
-                .iter()
-                .copied()
-                .filter(|id| {
-                    (!drop_general
-                        || !matches!(regex_entries.get(id.0), Some(RegexScreenEntry::General(_))))
-                        && (!drop_ci
+            let tight_first_byte =
+                clause.first_byte[0].count_ones() + clause.first_byte[1].count_ones() <= 4;
+            if tight_first_byte
+                || text_coverage == TextIndexCoverage::Full
+                || !clause.literal_groups.is_empty()
+            {
+                clause.regex_ids = Box::new([]);
+            } else {
+                let drop_ci = kind_coverage == KindScreenCoverage::Partial
+                    && has_expensive_root_edge(&draft.root) == Flag::Lowered;
+                let drop_general = clause.needs_tokens == Flag::Lowered;
+                let kept: Vec<ScreenId> = clause
+                    .regex_ids
+                    .iter()
+                    .copied()
+                    .filter(|id| {
+                        (!drop_general
                             || !matches!(
-                                regex_entries.get(id.0),
-                                Some(RegexScreenEntry::CiAsciiEscape(_))
+                                self.regex_entries.get(id.0),
+                                Some(RegexScreenEntry::General(_))
                             ))
-                })
-                .collect();
-            clause.regex_ids = kept.into_boxed_slice();
+                            && (!drop_ci
+                                || !matches!(
+                                    self.regex_entries.get(id.0),
+                                    Some(RegexScreenEntry::CiAsciiEscape(_))
+                                ))
+                    })
+                    .collect();
+                clause.regex_ids = kept.into_boxed_slice();
+            }
         }
     }
-    recovered
 }
 
 /// Drops redundant pre-parse screens when unscreened clauses already force full parsing.
@@ -264,7 +283,6 @@ pub(super) fn prune_screens_for_unscreened_pack(
     needles: &[ByteBox],
     regex_entries: &[RegexScreenEntry],
 ) -> FxHashSet<usize> {
-    let mut lazy_recovered: FxHashSet<usize> = FxHashSet::default();
     let mut screened_kinds: FxHashSet<KindBits> = FxHashSet::default();
     for (kidx, bucket) in by_kind.iter().enumerate() {
         if bucket_all_screened(bucket, drafts) == Flag::Raised
@@ -297,9 +315,15 @@ pub(super) fn prune_screens_for_unscreened_pack(
     } else {
         Flag::Lowered
     };
-    let pack_needs = UnscreenedPackNeeds {
-        cfg: unscreened_needs_cfg,
-        tokens: unscreened_needs_tokens,
+    let mut pruner = UnscreenedPackPruner {
+        screened_kinds,
+        pack_needs: UnscreenedPackNeeds {
+            cfg: unscreened_needs_cfg,
+            tokens: unscreened_needs_tokens,
+        },
+        needles,
+        regex_entries,
+        lazy_recovered: FxHashSet::default(),
     };
     for (idx, (draft, &is_text)) in drafts
         .iter_mut()
@@ -310,42 +334,48 @@ pub(super) fn prune_screens_for_unscreened_pack(
             Flag::Raised => TextIndexCoverage::Full,
             Flag::Lowered => TextIndexCoverage::Partial,
         };
-        let kind_coverage = draft_kind_screen_coverage(&draft.root, &screened_kinds);
-        let recovered = prune_single_draft_screens(
-            draft,
-            text_coverage,
-            kind_coverage,
-            &pack_needs,
-            needles,
-            regex_entries,
-        );
-        if recovered == Flag::Raised {
-            lazy_recovered.extend([idx]);
-        }
+        pruner.prune_draft(idx, draft, text_coverage);
     }
-    lazy_recovered
+    pruner.lazy_recovered
 }
 
-/// Remaps case-insensitive screening word IDs in place, moving kept words out of `raw_ci_words`.
-fn remap_ci_word_ids(
-    ids: &mut [ScreenId],
-    raw_ci_words: &mut [ByteBox],
-    ci_remap: &mut [ScreenRemap],
-    kept_ci_words: &mut Vec<ByteBox>,
-) {
-    for id in ids.iter_mut() {
-        let Some(slot) = ci_remap.get_mut(id.0) else {
-            continue;
-        };
-        if let ScreenRemap::Mapped(mapped) = *slot {
-            *id = mapped;
-        } else if let Some(raw_word) = raw_ci_words.get_mut(id.0) {
-            let nid = ScreenId(kept_ci_words.len());
-            kept_ci_words.push(ByteBox(mem::take(&mut raw_word.0)));
-            *slot = ScreenRemap::Mapped(nid);
-            *id = nid;
-        } else {
-            // Out-of-range word ID cannot occur for valid interned entries.
+/// Stateful compactor remapping live case-insensitive screening word IDs into a dense table.
+struct CiWordCompactor {
+    /// Uncompacted case-insensitive words consumed as live IDs are remapped.
+    raw_ci_words: Vec<ByteBox>,
+    /// Remap table from raw CI word ordinal to compacted ordinal.
+    ci_remap: Vec<ScreenRemap>,
+    /// Compacted live case-insensitive words.
+    kept_ci_words: Vec<ByteBox>,
+}
+
+impl CiWordCompactor {
+    /// Creates a compactor owning `raw_ci_words`.
+    fn new(raw_ci_words: Vec<ByteBox>) -> Self {
+        let count = raw_ci_words.len();
+        Self {
+            raw_ci_words,
+            ci_remap: vec![ScreenRemap::Unmapped; count],
+            kept_ci_words: Vec::with_capacity(count),
+        }
+    }
+
+    /// Remaps case-insensitive screening word IDs in place, moving kept words out of `self.raw_ci_words`.
+    fn remap_ids(&mut self, ids: &mut [ScreenId]) {
+        for id in ids.iter_mut() {
+            let Some(slot) = self.ci_remap.get_mut(id.0) else {
+                continue;
+            };
+            if let ScreenRemap::Mapped(mapped) = *slot {
+                *id = mapped;
+            } else if let Some(raw_word) = self.raw_ci_words.get_mut(id.0) {
+                let nid = ScreenId(self.kept_ci_words.len());
+                self.kept_ci_words.push(ByteBox(mem::take(&mut raw_word.0)));
+                *slot = ScreenRemap::Mapped(nid);
+                *id = nid;
+            } else {
+                // Out-of-range word ID cannot occur for valid interned entries.
+            }
         }
     }
 }
@@ -353,7 +383,7 @@ fn remap_ci_word_ids(
 /// Compacts live case-insensitive words and builds the pack's `RegexScreen`.
 pub(super) fn build_regex_screen(
     mut regex_entries: Vec<RegexScreenEntry>,
-    mut raw_ci_words: Vec<ByteBox>,
+    raw_ci_words: Vec<ByteBox>,
     clauses: &[CompiledClause],
 ) -> Result<RegexScreen, DirectCompileError> {
     if regex_entries.is_empty() {
@@ -365,26 +395,25 @@ pub(super) fn build_regex_screen(
             *slot = Flag::Raised;
         }
     }
-    let mut kept_ci_words: Vec<ByteBox> = Vec::new();
-    let mut ci_remap: Vec<ScreenRemap> = vec![ScreenRemap::Unmapped; raw_ci_words.len()];
+    let mut compactor = CiWordCompactor::new(raw_ci_words);
     for (entry, &alive) in regex_entries.iter_mut().zip(&live_regex) {
         if alive == Flag::Lowered {
             *entry = RegexScreenEntry::Unused;
             continue;
         }
         if let RegexScreenEntry::CiAscii(ids) | RegexScreenEntry::CiAsciiEscape(ids) = entry {
-            remap_ci_word_ids(ids, &mut raw_ci_words, &mut ci_remap, &mut kept_ci_words);
+            compactor.remap_ids(ids);
         }
     }
     let screening::CiChunks {
         chunks: ci_chunks,
         word_chunk: ci_word_chunk,
-    } = screening::build_ci_chunks(&kept_ci_words)?;
+    } = screening::build_ci_chunks(&compactor.kept_ci_words)?;
     Ok(RegexScreen::Patterns {
         entries: regex_entries.into_boxed_slice(),
         ci_chunks,
         ci_word_chunk,
-        ci_word_count: Count(kept_ci_words.len()),
+        ci_word_count: Count(compactor.kept_ci_words.len()),
     })
 }
 
@@ -427,7 +456,7 @@ enum ActionWork<'a> {
 
 /// Iteratively proves via regex HIR analysis that EVERY accepting branch of `root` captures an action group.
 fn hir_always_captures_action(root: &Hir) -> Flag {
-    let mut stack: Vec<ActionCont<'_>> = Vec::new();
+    let mut stack: Vec<ActionCont<'_>> = Vec::with_capacity(8);
     let mut current = ActionWork::Eval(root);
     loop {
         match current {

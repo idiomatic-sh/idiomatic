@@ -100,48 +100,64 @@ pub(in super::super) fn match_import_symbol<'ast>(
     ImportSymbolMatch::Absent
 }
 
-/// Record all specifiers from one ES `ImportDeclaration` referencing shared `module`.
-fn collect_decl_specifiers<'ast>(
-    module: ModuleSpecId,
-    specs: &'ast [ImportDeclarationSpecifier<'ast>],
-    entries: &mut Vec<ImportTarget<'ast>>,
-    by_name: &mut FxHashMap<&'ast str, u32>,
-) {
-    for spec in specs {
-        let (local, export) = match spec {
-            ImportDeclarationSpecifier::ImportSpecifier(item) => (
-                &item.local,
-                ImportExportName::Named(item.imported.name().as_str()),
-            ),
-            ImportDeclarationSpecifier::ImportDefaultSpecifier(item) => {
-                (&item.local, ImportExportName::Default)
-            }
-            ImportDeclarationSpecifier::ImportNamespaceSpecifier(item) => {
-                (&item.local, ImportExportName::Namespace)
-            }
-        };
-        let Ok(idx) = u32::try_from(entries.len()) else {
-            continue;
-        };
-        let name = local.name.as_str();
-        let next = by_name
-            .insert(name, idx)
-            .map_or(ImportNext::End, ImportNext::Index);
-        entries.push(ImportTarget {
-            local,
-            module,
-            export,
-            next,
-        });
+/// Cohesive builder collecting top-level ES import specifiers into an `ImportTable`.
+struct ImportCollector<'ast> {
+    /// Interned unique module specifier strings.
+    modules: Vec<&'ast str>,
+    /// Lookup from module specifier string to its dense `ModuleSpecId`.
+    module_ids: FxHashMap<&'ast str, ModuleSpecId>,
+    /// Collected import binding entries.
+    entries: Vec<ImportTarget<'ast>>,
+    /// Head index in `entries` per local identifier name.
+    by_name: FxHashMap<&'ast str, u32>,
+}
+
+impl<'ast> ImportCollector<'ast> {
+    /// Record all specifiers from one ES `ImportDeclaration` referencing shared `module`.
+    fn collect_decl_specifiers(
+        &mut self,
+        module: ModuleSpecId,
+        specs: &'ast [ImportDeclarationSpecifier<'ast>],
+    ) {
+        for spec in specs {
+            let (local, export) = match spec {
+                ImportDeclarationSpecifier::ImportSpecifier(item) => (
+                    &item.local,
+                    ImportExportName::Named(item.imported.name().as_str()),
+                ),
+                ImportDeclarationSpecifier::ImportDefaultSpecifier(item) => {
+                    (&item.local, ImportExportName::Default)
+                }
+                ImportDeclarationSpecifier::ImportNamespaceSpecifier(item) => {
+                    (&item.local, ImportExportName::Namespace)
+                }
+            };
+            let Ok(idx) = u32::try_from(self.entries.len()) else {
+                continue;
+            };
+            let name = local.name.as_str();
+            let next = self
+                .by_name
+                .insert(name, idx)
+                .map_or(ImportNext::End, ImportNext::Index);
+            self.entries.push(ImportTarget {
+                local,
+                module,
+                export,
+                next,
+            });
+        }
     }
 }
 
 /// Collect ES import declarations into an O(K + L) shared-prefix `ImportTable` (pure AST, zero `oxc_semantic`).
 pub(in super::super) fn collect_imports<'ast>(program: &'ast Program<'ast>) -> ImportTable<'ast> {
-    let mut modules: Vec<&'ast str> = Vec::new();
-    let mut module_ids: FxHashMap<&'ast str, ModuleSpecId> = FxHashMap::default();
-    let mut entries: Vec<ImportTarget<'ast>> = Vec::new();
-    let mut by_name: FxHashMap<&'ast str, u32> = FxHashMap::default();
+    let mut collector = ImportCollector {
+        modules: Vec::with_capacity(8),
+        module_ids: FxHashMap::default(),
+        entries: Vec::with_capacity(8),
+        by_name: FxHashMap::default(),
+    };
     for stmt in &program.body {
         let Statement::ImportDeclaration(decl) = stmt else {
             continue;
@@ -153,23 +169,23 @@ pub(in super::super) fn collect_imports<'ast>(program: &'ast Program<'ast>) -> I
             continue;
         }
         let spec_str = decl.source.value.as_str();
-        let mod_id = if let Some(&existing) = module_ids.get(spec_str) {
+        let mod_id = if let Some(&existing) = collector.module_ids.get(spec_str) {
             existing
         } else {
-            let Ok(raw_id) = u32::try_from(modules.len()) else {
+            let Ok(raw_id) = u32::try_from(collector.modules.len()) else {
                 continue;
             };
             let id = ModuleSpecId(raw_id);
-            modules.push(spec_str);
-            module_ids.extend([(spec_str, id)]);
+            collector.modules.push(spec_str);
+            collector.module_ids.extend([(spec_str, id)]);
             id
         };
-        collect_decl_specifiers(mod_id, specs, &mut entries, &mut by_name);
+        collector.collect_decl_specifiers(mod_id, specs);
     }
     ImportTable {
-        modules,
-        entries,
-        by_name,
+        modules: collector.modules,
+        entries: collector.entries,
+        by_name: collector.by_name,
     }
 }
 

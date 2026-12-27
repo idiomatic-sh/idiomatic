@@ -137,7 +137,8 @@ fn encode_kinds(nodes: &[Node]) -> Vec<u16> {
 /// bounding which AST `Node` kinds can appear inside leaves, imports, and expressions.
 fn grammar() -> Vec<GrammarClosure> {
     let code = |node| u16::from(types::kind_bits(Kind::Node(node)));
-    let mut rows = Vec::new();
+    let all_nodes: Vec<Node> = Node::iter().collect();
+    let mut rows = Vec::with_capacity(all_nodes.len().saturating_add(Extra::iter().count()));
     let mut closed = |root, children: &[Node], descendants: &[Node]| {
         rows.push(GrammarClosure {
             root: code(root),
@@ -160,7 +161,6 @@ fn grammar() -> Vec<GrammarClosure> {
         closed(node, EXPR_NODES, EXPR_NODES);
     }
 
-    let all_nodes: Vec<Node> = Node::iter().collect();
     let mut covered_nodes = std::collections::BTreeSet::new();
     for row in &rows {
         covered_nodes.extend([row.root]);
@@ -175,12 +175,6 @@ fn grammar() -> Vec<GrammarClosure> {
             });
         }
     }
-    push_extra_closures(&all_nodes, &mut rows);
-    rows
-}
-
-/// Append static production closure bounds for AST-bearing `Extra` kinds.
-fn push_extra_closures(all_nodes: &[Node], rows: &mut Vec<GrammarClosure>) {
     let mut closed_extra = |extra: Extra, children: &[Node], descendants: &[Node]| {
         rows.push(GrammarClosure {
             root: u16::from(types::kind_bits(Kind::Extra(extra))),
@@ -211,6 +205,7 @@ fn push_extra_closures(all_nodes: &[Node], rows: &mut Vec<GrammarClosure>) {
         Extra::PatternArguments,
         Extra::PatternKeyword,
     ] {
-        closed_extra(extra, all_nodes, all_nodes);
+        closed_extra(extra, &all_nodes, &all_nodes);
     }
+    rows
 }

@@ -103,88 +103,111 @@ const fn is_jsonc_extra_ascii_ws(byte: u8) -> Flag {
     }
 }
 
-/// Advance past a `//` single-line comment until `\n`, `\r`, or EOF.
-fn skip_line_comment(bytes: &[u8], start: usize) -> usize {
-    let mut idx = start;
-    while let Some(&byte) = bytes.get(idx) {
-        if byte == b'\n' || byte == b'\r' {
-            break;
-        }
-        idx = idx.saturating_add(1_usize);
-    }
-    idx
+/// Active scanning state for single-loop whitespace and comment trivia skipping.
+enum TriviaScan {
+    /// Outside any comment.
+    Normal,
+    /// Inside a `// ...` single-line comment starting at `start`.
+    LineComment {
+        /// Opening byte offset of the `//` marker.
+        start: usize,
+    },
+    /// Inside a `/* ... */` block comment starting at `start`.
+    BlockComment {
+        /// Opening byte offset of the `/*` marker.
+        start: usize,
+    },
 }
 
-/// Advance past a `/* ... */` block comment or return an unterminated-comment span.
-fn skip_block_comment(bytes: &[u8], open_start: usize, bom: Offset) -> Result<usize, ByteSpan> {
-    let mut idx = open_start.saturating_add(2_usize);
-    while let Some(&byte) = bytes.get(idx) {
-        if byte == b'*' && bytes.get(idx.saturating_add(1_usize)) == Some(&b'/') {
-            return Ok(idx.saturating_add(2_usize));
-        }
-        idx = idx.saturating_add(1_usize);
-    }
-    Err(err_span(open_start, bytes.len(), bom))
-}
-
-/// Advance past any whitespace and (in JSONC) line or block comments.
+/// Advance past any whitespace and (in JSONC) line or block comments in one flat loop.
 pub(super) fn skip_trivia(cursor: &mut Cursor<'_>) -> TriviaStep {
+    let mut mode = TriviaScan::Normal;
     while let Some(&byte) = cursor.bytes.get(cursor.pos) {
-        if byte <= b' ' {
-            if is_rfc8259_ws(byte) == Flag::Raised
-                || (cursor.dialect == JsonDialect::Jsonc
-                    && is_jsonc_extra_ascii_ws(byte) == Flag::Raised)
-            {
-                cursor.pos = cursor.pos.saturating_add(1_usize);
-                continue;
-            }
-            break;
-        }
-        if byte == b'/' {
-            let next = cursor
-                .bytes
-                .get(cursor.pos.saturating_add(1_usize))
-                .copied();
-            if next == Some(b'/') {
-                let start = cursor.pos;
-                let after = skip_line_comment(cursor.bytes, start.saturating_add(2_usize));
-                if cursor.dialect == JsonDialect::Strict {
-                    return TriviaStep::Error(err_span(start, after, cursor.bom));
+        match mode {
+            TriviaScan::LineComment { start } => {
+                if byte == b'\n' || byte == b'\r' {
+                    if cursor.dialect == JsonDialect::Strict {
+                        return TriviaStep::Error(err_span(start, cursor.pos, cursor.bom));
+                    }
+                    mode = TriviaScan::Normal;
+                } else {
+                    cursor.pos = cursor.pos.saturating_add(1_usize);
                 }
-                cursor.pos = after;
-                continue;
             }
-            if next == Some(b'*') {
-                let start = cursor.pos;
-                match skip_block_comment(cursor.bytes, start, cursor.bom) {
-                    Ok(after) => {
-                        if cursor.dialect == JsonDialect::Strict {
-                            return TriviaStep::Error(err_span(start, after, cursor.bom));
-                        }
-                        cursor.pos = after;
+            TriviaScan::BlockComment { start } => {
+                if byte == b'*'
+                    && cursor.bytes.get(cursor.pos.saturating_add(1_usize)) == Some(&b'/')
+                {
+                    let after = cursor.pos.saturating_add(2_usize);
+                    if cursor.dialect == JsonDialect::Strict {
+                        return TriviaStep::Error(err_span(start, after, cursor.bom));
+                    }
+                    cursor.pos = after;
+                    mode = TriviaScan::Normal;
+                } else {
+                    cursor.pos = cursor.pos.saturating_add(1_usize);
+                }
+            }
+            TriviaScan::Normal => {
+                if byte <= b' ' {
+                    if is_rfc8259_ws(byte) == Flag::Raised
+                        || (cursor.dialect == JsonDialect::Jsonc
+                            && is_jsonc_extra_ascii_ws(byte) == Flag::Raised)
+                    {
+                        cursor.pos = cursor.pos.saturating_add(1_usize);
                         continue;
                     }
-                    Err(span) => return TriviaStep::Error(span),
+                    break;
                 }
+                if byte == b'/' {
+                    let next = cursor
+                        .bytes
+                        .get(cursor.pos.saturating_add(1_usize))
+                        .copied();
+                    if next == Some(b'/') {
+                        let start = cursor.pos;
+                        cursor.pos = start.saturating_add(2_usize);
+                        mode = TriviaScan::LineComment { start };
+                        continue;
+                    }
+                    if next == Some(b'*') {
+                        let start = cursor.pos;
+                        cursor.pos = start.saturating_add(2_usize);
+                        mode = TriviaScan::BlockComment { start };
+                        continue;
+                    }
+                    break;
+                }
+                if byte >= 0x80_u8 {
+                    if cursor.dialect == JsonDialect::Jsonc
+                        && let Some(ch) = cursor
+                            .text
+                            .get(cursor.pos..)
+                            .and_then(|tail| tail.chars().next())
+                        && ch.is_whitespace()
+                    {
+                        cursor.pos = cursor.pos.saturating_add(ch.len_utf8());
+                        continue;
+                    }
+                    break;
+                }
+                break;
             }
-            break;
         }
-        if byte >= 0x80_u8 {
-            if cursor.dialect == JsonDialect::Jsonc
-                && let Some(ch) = cursor
-                    .text
-                    .get(cursor.pos..)
-                    .and_then(|tail| tail.chars().next())
-                && ch.is_whitespace()
-            {
-                cursor.pos = cursor.pos.saturating_add(ch.len_utf8());
-                continue;
-            }
-            break;
-        }
-        break;
     }
-    TriviaStep::Ready
+    match mode {
+        TriviaScan::Normal => TriviaStep::Ready,
+        TriviaScan::LineComment { start } => {
+            if cursor.dialect == JsonDialect::Strict {
+                TriviaStep::Error(err_span(start, cursor.pos, cursor.bom))
+            } else {
+                TriviaStep::Ready
+            }
+        }
+        TriviaScan::BlockComment { start } => {
+            TriviaStep::Error(err_span(start, cursor.bytes.len(), cursor.bom))
+        }
+    }
 }
 
 /// Parse 4 ASCII hex digits starting at `pos`, returning their 16-bit numeric value.

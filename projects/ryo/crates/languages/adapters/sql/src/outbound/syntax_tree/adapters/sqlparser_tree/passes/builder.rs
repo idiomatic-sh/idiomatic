@@ -28,6 +28,8 @@ pub(super) struct LowerCtx<'a> {
     pub(super) storage: &'a mut SqlStorage,
     /// Exact bitset of AST production kinds allocated during lowering.
     pub(super) present_nodes: KindMask,
+    /// High-water byte offset of completed statements for anchoring keyword-only leaf statements.
+    pub(super) stmt_cursor: Offset,
 }
 
 impl LowerCtx<'_> {
@@ -171,7 +173,11 @@ impl LowerCtx<'_> {
         let high = usize::try_from(u32::from(span.end))
             .unwrap_or(0_usize)
             .saturating_sub(shift);
-        SqlSlice(self.source.0.get(low..high).unwrap_or_default())
+        let mut slice = "";
+        if let Some(sub) = self.source.0.get(low..high) {
+            slice = sub;
+        }
+        SqlSlice(slice)
     }
 
     /// Merge two byte spans, ignoring zero-length empty spans when the peer is non-empty.
@@ -204,16 +210,12 @@ impl LowerCtx<'_> {
             .storage
             .lexemes
             .partition_point(|lex| lex.span.end <= before);
+        let Some(prefix) = self.storage.lexemes.get(..idx) else {
+            return SpanLookup::Absent;
+        };
         let kw_kind = syntax_types::kind_bits(Kind::Token(SqlToken::Keyword));
         let mut seen = 0_usize;
-        for lex in self
-            .storage
-            .lexemes
-            .get(..idx)
-            .unwrap_or_default()
-            .iter()
-            .rev()
-        {
+        for lex in prefix.iter().rev() {
             if lex.significance == TokenSignificance::Trivia {
                 continue;
             }
@@ -234,14 +236,10 @@ impl LowerCtx<'_> {
             .storage
             .lexemes
             .partition_point(|lex| lex.span.end <= before);
-        for lex in self
-            .storage
-            .lexemes
-            .get(..idx)
-            .unwrap_or_default()
-            .iter()
-            .rev()
-        {
+        let Some(prefix) = self.storage.lexemes.get(..idx) else {
+            return SpanLookup::Absent;
+        };
+        for lex in prefix.iter().rev() {
             if lex.significance == TokenSignificance::Trivia {
                 continue;
             }
@@ -259,7 +257,10 @@ impl LowerCtx<'_> {
             .storage
             .lexemes
             .partition_point(|lex| lex.span.start < after);
-        for lex in self.storage.lexemes.get(idx..).unwrap_or_default() {
+        let Some(tail) = self.storage.lexemes.get(idx..) else {
+            return SpanLookup::Absent;
+        };
+        for lex in tail {
             if lex.significance == TokenSignificance::Trivia {
                 continue;
             }
@@ -282,7 +283,10 @@ impl LowerCtx<'_> {
             .storage
             .lexemes
             .partition_point(|lex| lex.span.start < after);
-        for &lex in self.storage.lexemes.get(idx..).unwrap_or_default() {
+        let Some(tail) = self.storage.lexemes.get(idx..) else {
+            return LexemeLookup::Absent;
+        };
+        for &lex in tail {
             if lex.span.start >= before {
                 break;
             }
@@ -346,7 +350,10 @@ impl LowerCtx<'_> {
             .storage
             .lexemes
             .partition_point(|lex| lex.span.start < after);
-        for lex in self.storage.lexemes.get(idx..).unwrap_or_default() {
+        let Some(tail) = self.storage.lexemes.get(idx..) else {
+            return SpanLookup::Absent;
+        };
+        for lex in tail {
             if lex.significance == TokenSignificance::Trivia {
                 continue;
             }
@@ -381,9 +388,12 @@ impl LowerCtx<'_> {
             .storage
             .lexemes
             .partition_point(|lex| lex.span.start < after);
+        let Some(tail) = self.storage.lexemes.get(idx..) else {
+            return SpanLookup::Absent;
+        };
         let mut depth = 0_usize;
         let mut seen = 0_usize;
-        for lex in self.storage.lexemes.get(idx..).unwrap_or_default() {
+        for lex in tail {
             if lex.significance == TokenSignificance::Trivia {
                 continue;
             }
@@ -403,6 +413,77 @@ impl LowerCtx<'_> {
             }
         }
         SpanLookup::Absent
+    }
+
+    /// Advance `stmt_cursor` monotonically to the end of a completed statement span.
+    pub(super) fn advance_stmt_cursor(&mut self, span: ByteSpan) {
+        if span.end > self.stmt_cursor {
+            self.stmt_cursor = span.end;
+        }
+    }
+
+    /// Anchor a statement node's leading prefix keyword or locate a keyword-only statement's span.
+    pub(super) fn finish_stmt_prefix(
+        &mut self,
+        node: SqlNode,
+        keyword: SqlLabel,
+        lookback: TokenLookback,
+    ) {
+        let mut span = self.node_span(node);
+        if span.end > span.start {
+            if let SpanLookup::Found(kw) = self.scan_prev_keyword(span.start, keyword, lookback) {
+                span = Self::union_spans(kw, span);
+                self.set_span(node, span);
+            }
+            self.advance_stmt_cursor(span);
+            return;
+        }
+        if let SpanLookup::Found(found) = self.find_next_stmt_span(keyword) {
+            self.set_span(node, found);
+            self.advance_stmt_cursor(found);
+        }
+    }
+
+    /// Locate a leaf statement's source span starting at `self.stmt_cursor` up to the next `;`.
+    fn find_next_stmt_span(&self, keyword: SqlLabel) -> SpanLookup {
+        let kw_kind = syntax_types::kind_bits(Kind::Token(SqlToken::Keyword));
+        let semi_kind = syntax_types::kind_bits(Kind::Token(SqlToken::SemiColon));
+        let idx = self
+            .storage
+            .lexemes
+            .partition_point(|lex| lex.span.start < self.stmt_cursor);
+        let Some(tail) = self.storage.lexemes.get(idx..) else {
+            return SpanLookup::Absent;
+        };
+        let mut start_idx = tail.len();
+        for (offset, lex) in tail.iter().enumerate() {
+            if lex.significance == TokenSignificance::Trivia || lex.kind == semi_kind {
+                continue;
+            }
+            if lex.kind == kw_kind && self.raw_text(lex.span).0.eq_ignore_ascii_case(keyword.0) {
+                start_idx = offset;
+                break;
+            }
+            if start_idx == tail.len() {
+                start_idx = offset;
+            }
+        }
+        let Some(first) = tail.get(start_idx) else {
+            return SpanLookup::Absent;
+        };
+        let mut span = first.span;
+        if let Some(after_first) = tail.get(start_idx.saturating_add(1_usize)..) {
+            for lex in after_first {
+                if lex.kind == semi_kind {
+                    break;
+                }
+                if lex.significance == TokenSignificance::Trivia {
+                    continue;
+                }
+                span = Self::union_spans(span, lex.span);
+            }
+        }
+        SpanLookup::Found(span)
     }
 
     /// Intern the simple tail name and optional full dotted qualified name of an `ObjectName`.

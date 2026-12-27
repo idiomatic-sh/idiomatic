@@ -1,6 +1,5 @@
 //! Contract for writing nodes, tokens, properties, and diagnostics into a `TableBuilder`.
-use crate::author::concepts::element_reads::types::{Elements, TableBuilder};
-use crate::author::concepts::symbol_table::types::Symbols;
+use crate::author::concepts::element_reads::types::{Elements, TableBuilder, TableStorage};
 use crate::author::types::ByteSlice;
 use ryo_relations::row_writer::types::ReportText;
 use ryo_table::table::types::{NameText, Offset};
@@ -57,11 +56,10 @@ pub trait BuildersServicePort {
     /// Clears `elements` and shrinks buffers that grew past their soft caps.
     fn clear_elements(&self, elements: &mut Elements);
 
-    /// Clears `elements` and `symbols` and opens a `TableBuilder` over `source`.
+    /// Clears `storage.elements` and `storage.symbols` and opens a `TableBuilder` over `source`.
     fn table_builder<'a>(
         &self,
-        elements: &'a mut Elements,
-        symbols: &'a mut Symbols,
+        storage: TableStorage<'a>,
         source: ByteSlice<'a>,
     ) -> TableBuilder<'a>;
 

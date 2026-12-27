@@ -10,14 +10,10 @@ use std::collections::BTreeMap;
 pub struct Languages<W, P>(pub Vec<LanguageConnection<W, P>>);
 
 /// Sorted directory skip index mapping each skipped directory to the languages that declare it.
-#[repr(transparent)]
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct LanguageSkippedDirectories<'a>(pub BTreeMap<SkippedDirectory, Vec<&'a LanguageName>>);
-
-impl<'a> From<BTreeMap<SkippedDirectory, Vec<&'a LanguageName>>>
-    for LanguageSkippedDirectories<'a>
-{
-    fn from(value: BTreeMap<SkippedDirectory, Vec<&'a LanguageName>>) -> Self {
-        Self(value)
-    }
+pub struct LanguageSkippedDirectories<'a> {
+    /// Sorted map from skipped directory to `(start, len)` span into `owners`.
+    pub ranges: BTreeMap<SkippedDirectory, (usize, usize)>,
+    /// Flat owner list in link order, grouped contiguously per skipped directory.
+    pub owners: Vec<&'a LanguageName>,
 }

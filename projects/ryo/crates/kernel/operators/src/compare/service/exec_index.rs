@@ -108,8 +108,10 @@ pub(super) enum BuiltAntijoin<'a> {
     Buckets {
         /// Inner relation table.
         table: &'a RelationTable,
-        /// Key -> `(bucket_id, deduplicated matching row indices in table.rows)`.
-        buckets: FxHashMap<JoinKey, (usize, Vec<usize>)>,
+        /// Composite join key -> dense bucket ID indexing `bucket_rows`.
+        key_to_bucket: FxHashMap<JoinKey, usize>,
+        /// Deduplicated matching row indices per bucket ID.
+        bucket_rows: Vec<Vec<usize>>,
     },
 }
 
@@ -129,8 +131,10 @@ pub(super) enum BuiltGroupCount<'a> {
     Buckets {
         /// Inner relation table.
         table: &'a RelationTable,
-        /// Key -> `(bucket_id, deduplicated (representative_row_idx, multiplicity) pairs)`.
-        buckets: FxHashMap<JoinKey, (usize, Vec<(usize, i64)>)>,
+        /// Composite join key -> dense bucket ID indexing `bucket_rows`.
+        key_to_bucket: FxHashMap<JoinKey, usize>,
+        /// Deduplicated `(representative_row_idx, multiplicity)` pairs per bucket ID.
+        bucket_rows: Vec<Vec<(usize, i64)>>,
     },
 }
 
@@ -156,243 +160,196 @@ pub(super) struct ClauseIndexes<'a, 'b> {
     pub(super) cycles: &'b [CompiledCycleSpec],
 }
 
-/// Build one hoisted `CompiledSubquery` ONCE using only already-built lower-ID indexes.
-pub(super) fn build_subquery<'a>(
-    spec: &CompiledSubquery,
-    ctx: &ExecCtx<'a>,
-    subquery_specs: &[CompiledSubquery],
-    prior_subqueries: &[BuiltSubquery<'a>],
-    cycles: &[CompiledCycleSpec],
-    budget: &mut JoinBudget,
-) -> Result<BuiltSubquery<'a>, CompareExecError> {
-    let view = ClauseIndexes {
-        ctx,
-        subquery_specs,
-        subqueries: prior_subqueries,
-        cycles,
-    };
-    match spec {
-        CompiledSubquery::Antijoin(anti) => Ok(BuiltSubquery::Antijoin(build_antijoin(
-            anti, &view, budget,
-        )?)),
-        CompiledSubquery::GroupCount(gc) => Ok(BuiltSubquery::GroupCount(build_group_count(
-            gc, &view, budget,
-        )?)),
+/// Copy `outer_rows[..inner_idx]` into a fresh slot vector with a trailing `BoundRow::Empty` slot.
+fn make_merged_slots<'a>(outer_rows: &[BoundRow<'a>], inner_idx: usize) -> Vec<BoundRow<'a>> {
+    let copy_len = outer_rows.len().min(inner_idx);
+    let mut merged = Vec::with_capacity(inner_idx + 1_usize);
+    if let Some(prefix) = outer_rows.get(..copy_len) {
+        merged.extend_from_slice(prefix);
     }
+    merged.resize(inner_idx + 1_usize, BoundRow::Empty);
+    merged
 }
 
-/// Per-key deduplicated bucket builder entry for `build_antijoin` (single hash lookup, zero key clones).
-struct AntijoinBucketBuild<'a> {
-    /// Dense bucket ID assigned on first insertion.
-    bucket_id: usize,
-    /// Deduplicated candidate row indices.
-    rows: Vec<usize>,
-    /// Row deduplication set for this key.
-    seen: FxHashSet<&'a CompareRow>,
+/// Stateful upfront builder constructing one `BuiltSubquery` from prior lower-ID indexes.
+struct SubqueryBuilder<'a, 'b> {
+    /// Read-only view of relation tables, SCC cache, and already-built subqueries.
+    indexes: ClauseIndexes<'a, 'b>,
+    /// Clause-wide probe budget updated during local-filter evaluation.
+    budget: &'b mut JoinBudget,
 }
 
-/// Record one surviving row into `raw_buckets` in a single hash lookup with zero key clones.
-fn record_antijoin_bucket<'a>(
-    raw_buckets: &mut FxHashMap<JoinKey, AntijoinBucketBuild<'a>>,
-    key: JoinKey,
-    row_idx: usize,
-    row: &'a CompareRow,
-) {
-    let next_id = raw_buckets.len();
-    let entry = raw_buckets
-        .entry(key)
-        .or_insert_with(|| AntijoinBucketBuild {
-            bucket_id: next_id,
-            rows: Vec::new(),
-            seen: FxHashSet::default(),
-        });
-    if entry.seen.insert(row) {
-        entry.rows.push(row_idx);
-    }
-}
-
-/// Per-key deduplicated bucket builder entry for `build_group_count` (single hash lookup, zero key clones).
-struct GroupBucketBuild<'a> {
-    /// Dense bucket ID assigned on first insertion.
-    bucket_id: usize,
-    /// Deduplicated `(representative_row_idx, multiplicity)` pairs.
-    rows: Vec<(usize, i64)>,
-    /// Row -> index inside `rows` map for multiplicity accumulation.
-    pos_map: FxHashMap<&'a CompareRow, usize>,
-}
-
-/// Record one surviving row into `raw_buckets` in a single hash lookup with zero key clones.
-fn record_group_bucket<'a>(
-    raw_buckets: &mut FxHashMap<JoinKey, GroupBucketBuild<'a>>,
-    key: JoinKey,
-    row_idx: usize,
-    row: &'a CompareRow,
-) {
-    let next_id = raw_buckets.len();
-    let entry = raw_buckets.entry(key).or_insert_with(|| GroupBucketBuild {
-        bucket_id: next_id,
-        rows: Vec::new(),
-        pos_map: FxHashMap::default(),
-    });
-    if let Some(&pos) = entry.pos_map.get(row) {
-        if let Some((_, mult)) = entry.rows.get_mut(pos) {
-            *mult = mult.saturating_add(1_i64);
-        }
-    } else {
-        let pos = entry.rows.len();
-        entry.rows.push((row_idx, 1_i64));
-        entry.pos_map.extend([(row, pos)]);
-    }
-}
-
-/// Build the O(M) hash index for a `CompiledAntijoin`.
-fn build_antijoin<'a>(
-    spec: &CompiledAntijoin,
-    indexes: &ClauseIndexes<'a, '_>,
-    budget: &mut JoinBudget,
-) -> Result<BuiltAntijoin<'a>, CompareExecError> {
-    let table = indexes.ctx.table(spec.relation)?;
-    let inner_idx = usize::from(spec.inner_binding);
-    if spec.correlated == Flag::Lowered {
-        for row in &table.rows {
-            if eval_local_filters(&spec.inner_local_filters, inner_idx, row, indexes, budget)?
-                == Flag::Raised
-            {
-                return Ok(BuiltAntijoin::Uncorrelated {
-                    any_row: Flag::Raised,
-                });
+impl<'a> SubqueryBuilder<'a, '_> {
+    /// Build the O(M) hash index for a `CompiledAntijoin`.
+    fn build_antijoin(
+        &mut self,
+        spec: &CompiledAntijoin,
+    ) -> Result<BuiltAntijoin<'a>, CompareExecError> {
+        let table = self.indexes.ctx.table(spec.relation)?;
+        let inner_idx = usize::from(spec.inner_binding);
+        if spec.correlated == Flag::Lowered {
+            for row in &table.rows {
+                if eval_local_filters(
+                    &spec.inner_local_filters,
+                    inner_idx,
+                    row,
+                    &self.indexes,
+                    self.budget,
+                )? == Flag::Raised
+                {
+                    return Ok(BuiltAntijoin::Uncorrelated {
+                        any_row: Flag::Raised,
+                    });
+                }
             }
+            return Ok(BuiltAntijoin::Uncorrelated {
+                any_row: Flag::Lowered,
+            });
         }
-        return Ok(BuiltAntijoin::Uncorrelated {
-            any_row: Flag::Lowered,
-        });
-    }
-    let mut slots = Vec::with_capacity(inner_idx + 1_usize);
-    for _ in 0_usize..=inner_idx {
-        slots.push(BoundRow::Empty);
-    }
-    if spec.residual.is_empty() {
-        let mut keys = FxHashSet::default();
-        for row in &table.rows {
+        let mut slots = vec![BoundRow::Empty; inner_idx + 1_usize];
+        if spec.residual.is_empty() {
+            let mut keys = FxHashSet::default();
+            for row in &table.rows {
+                if let Some(slot) = slots.get_mut(inner_idx) {
+                    *slot = BoundRow::Row(row);
+                }
+                if all_preds_hold(
+                    &spec.inner_local_filters,
+                    &slots,
+                    &self.indexes,
+                    self.budget,
+                )? == Flag::Lowered
+                {
+                    continue;
+                }
+                if let KeyOutcome::Ready(key) =
+                    eval_join_key(&spec.key_pairs, KeySide::Build, &slots)?
+                {
+                    keys.extend([key]);
+                }
+            }
+            return Ok(BuiltAntijoin::KeySet { keys });
+        }
+        let mut key_to_bucket: FxHashMap<JoinKey, usize> = FxHashMap::default();
+        let mut seen_pair: FxHashSet<(usize, &'a CompareRow)> = FxHashSet::default();
+        let mut matched: Vec<(usize, usize)> = Vec::with_capacity(table.rows.len());
+        for (row_idx, row) in table.rows.iter().enumerate() {
             if let Some(slot) = slots.get_mut(inner_idx) {
                 *slot = BoundRow::Row(row);
             }
-            if all_preds_hold(&spec.inner_local_filters, &slots, indexes, budget)? == Flag::Lowered
+            if all_preds_hold(
+                &spec.inner_local_filters,
+                &slots,
+                &self.indexes,
+                self.budget,
+            )? == Flag::Lowered
             {
                 continue;
             }
             if let KeyOutcome::Ready(key) = eval_join_key(&spec.key_pairs, KeySide::Build, &slots)?
             {
-                keys.extend([key]);
-            }
-        }
-        return Ok(BuiltAntijoin::KeySet { keys });
-    }
-    let mut raw_buckets: FxHashMap<JoinKey, AntijoinBucketBuild<'a>> = FxHashMap::default();
-    for (row_idx, row) in table.rows.iter().enumerate() {
-        if let Some(slot) = slots.get_mut(inner_idx) {
-            *slot = BoundRow::Row(row);
-        }
-        if all_preds_hold(&spec.inner_local_filters, &slots, indexes, budget)? == Flag::Lowered {
-            continue;
-        }
-        if let KeyOutcome::Ready(key) = eval_join_key(&spec.key_pairs, KeySide::Build, &slots)? {
-            record_antijoin_bucket(&mut raw_buckets, key, row_idx, row);
-        }
-    }
-    let buckets = raw_buckets
-        .into_iter()
-        .map(|(key, build)| (key, (build.bucket_id, build.rows)))
-        .collect();
-    Ok(BuiltAntijoin::Buckets { table, buckets })
-}
-
-/// Compute the global count for an uncorrelated `CompiledGroupCount`.
-fn build_uncorrelated_group_count<'a>(
-    spec: &CompiledGroupCount,
-    table: &'a RelationTable,
-    slots: &mut [BoundRow<'a>],
-    indexes: &ClauseIndexes<'a, '_>,
-    budget: &mut JoinBudget,
-) -> Result<i64, CompareExecError> {
-    let inner_idx = usize::from(spec.inner_binding);
-    match spec.distinct {
-        CompareDistinct::AllRows => {
-            let mut total = 0_i64;
-            for row in &table.rows {
-                if let Some(slot) = slots.get_mut(inner_idx) {
-                    *slot = BoundRow::Row(row);
-                }
-                if all_preds_hold(&spec.inner_local_filters, slots, indexes, budget)?
-                    == Flag::Raised
-                {
-                    total += 1_i64;
+                let next_id = key_to_bucket.len();
+                let bucket_id = *key_to_bucket.entry(key).or_insert(next_id);
+                if seen_pair.insert((bucket_id, row)) {
+                    matched.push((bucket_id, row_idx));
                 }
             }
-            Ok(total)
         }
-        CompareDistinct::Column(col) => {
-            let col_idx = usize::from(col);
-            let mut seen: FxHashSet<KeyCell> = FxHashSet::default();
-            for row in &table.rows {
-                if let Some(slot) = slots.get_mut(inner_idx) {
-                    *slot = BoundRow::Row(row);
-                }
-                if all_preds_hold(&spec.inner_local_filters, slots, indexes, budget)?
-                    == Flag::Lowered
-                {
-                    continue;
-                }
-                let Some(cell) = row.cells.get(col_idx) else {
-                    return Err(CompareExecError::ColumnOutOfBounds);
-                };
-                if let KeyCellOutcome::Cell(key_cell) = cell_to_key(cell) {
-                    seen.extend([key_cell]);
-                }
+        let mut bucket_rows: Vec<Vec<usize>> = vec![Vec::new(); key_to_bucket.len()];
+        for (bucket_id, row_idx) in matched {
+            if let Some(rows_vec) = bucket_rows.get_mut(bucket_id) {
+                rows_vec.push(row_idx);
             }
-            Ok(i64::try_from(seen.len()).unwrap_or(i64::MAX))
+        }
+        Ok(BuiltAntijoin::Buckets {
+            table,
+            key_to_bucket,
+            bucket_rows,
+        })
+    }
+
+    /// Compute the global count for an uncorrelated `CompiledGroupCount`.
+    fn build_uncorrelated_group_count(
+        &mut self,
+        spec: &CompiledGroupCount,
+        table: &'a RelationTable,
+    ) -> Result<i64, CompareExecError> {
+        let inner_idx = usize::from(spec.inner_binding);
+        let mut slots = vec![BoundRow::Empty; inner_idx + 1_usize];
+        match spec.distinct {
+            CompareDistinct::AllRows => {
+                let mut total = 0_i64;
+                for row in &table.rows {
+                    if let Some(slot) = slots.get_mut(inner_idx) {
+                        *slot = BoundRow::Row(row);
+                    }
+                    if all_preds_hold(
+                        &spec.inner_local_filters,
+                        &slots,
+                        &self.indexes,
+                        self.budget,
+                    )? == Flag::Raised
+                    {
+                        total += 1_i64;
+                    }
+                }
+                Ok(total)
+            }
+            CompareDistinct::Column(col) => {
+                let col_idx = usize::from(col);
+                let mut seen: FxHashSet<KeyCell> = FxHashSet::default();
+                for row in &table.rows {
+                    if let Some(slot) = slots.get_mut(inner_idx) {
+                        *slot = BoundRow::Row(row);
+                    }
+                    if all_preds_hold(
+                        &spec.inner_local_filters,
+                        &slots,
+                        &self.indexes,
+                        self.budget,
+                    )? == Flag::Lowered
+                    {
+                        continue;
+                    }
+                    let Some(cell) = row.cells.get(col_idx) else {
+                        return Err(CompareExecError::ColumnOutOfBounds);
+                    };
+                    if let KeyCellOutcome::Cell(key_cell) = cell_to_key(cell) {
+                        seen.extend([key_cell]);
+                    }
+                }
+                Ok(i64::try_from(seen.len()).unwrap_or(i64::MAX))
+            }
         }
     }
-}
 
-/// Build the single-pass O(M) hash-bucketed index for a `CompiledGroupCount`.
-fn build_group_count<'a>(
-    spec: &CompiledGroupCount,
-    indexes: &ClauseIndexes<'a, '_>,
-    budget: &mut JoinBudget,
-) -> Result<BuiltGroupCount<'a>, CompareExecError> {
-    let table = indexes.ctx.table(spec.relation)?;
-    let inner_idx = usize::from(spec.inner_binding);
-    let mut slots = Vec::with_capacity(inner_idx + 1_usize);
-    for _ in 0_usize..=inner_idx {
-        slots.push(BoundRow::Empty);
-    }
-
-    if spec.correlated == Flag::Lowered {
-        let count = build_uncorrelated_group_count(spec, table, &mut slots, indexes, budget)?;
-        return Ok(BuiltGroupCount::Uncorrelated { count });
-    }
-
-    if spec.residual.is_empty() {
-        let counts: FxHashMap<JoinKey, i64> = match spec.distinct {
+    /// Build direct `JoinKey -> count` totals when a `CompiledGroupCount` has no residual filters.
+    fn build_direct_group_counts(
+        &mut self,
+        spec: &CompiledGroupCount,
+        table: &'a RelationTable,
+        inner_idx: usize,
+        slots: &mut [BoundRow<'a>],
+    ) -> Result<FxHashMap<JoinKey, i64>, CompareExecError> {
+        match spec.distinct {
             CompareDistinct::AllRows => {
                 let mut counts: FxHashMap<JoinKey, i64> = FxHashMap::default();
                 for row in &table.rows {
                     if let Some(slot) = slots.get_mut(inner_idx) {
                         *slot = BoundRow::Row(row);
                     }
-                    if all_preds_hold(&spec.inner_local_filters, &slots, indexes, budget)?
+                    if all_preds_hold(&spec.inner_local_filters, slots, &self.indexes, self.budget)?
                         == Flag::Lowered
                     {
                         continue;
                     }
                     if let KeyOutcome::Ready(key) =
-                        eval_join_key(&spec.key_pairs, KeySide::Build, &slots)?
+                        eval_join_key(&spec.key_pairs, KeySide::Build, slots)?
                     {
                         *counts.entry(key).or_insert(0_i64) += 1_i64;
                     }
                 }
-                counts
+                Ok(counts)
             }
             CompareDistinct::Column(col) => {
                 let col_idx = usize::from(col);
@@ -402,7 +359,7 @@ fn build_group_count<'a>(
                     if let Some(slot) = slots.get_mut(inner_idx) {
                         *slot = BoundRow::Row(row);
                     }
-                    if all_preds_hold(&spec.inner_local_filters, &slots, indexes, budget)?
+                    if all_preds_hold(&spec.inner_local_filters, slots, &self.indexes, self.budget)?
                         == Flag::Lowered
                     {
                         continue;
@@ -412,37 +369,316 @@ fn build_group_count<'a>(
                     };
                     if let KeyCellOutcome::Cell(key_cell) = cell_to_key(cell)
                         && let KeyOutcome::Ready(key) =
-                            eval_join_key(&spec.key_pairs, KeySide::Build, &slots)?
+                            eval_join_key(&spec.key_pairs, KeySide::Build, slots)?
                     {
                         distinct_seen.entry(key).or_default().extend([key_cell]);
                     }
                 }
-                distinct_seen
+                Ok(distinct_seen
                     .into_iter()
                     .map(|(key, set)| (key, i64::try_from(set.len()).unwrap_or(i64::MAX)))
-                    .collect()
+                    .collect())
             }
-        };
-        return Ok(BuiltGroupCount::DirectCounts { counts });
+        }
     }
 
-    let mut raw_buckets: FxHashMap<JoinKey, GroupBucketBuild<'a>> = FxHashMap::default();
-    for (row_idx, row) in table.rows.iter().enumerate() {
-        if let Some(slot) = slots.get_mut(inner_idx) {
-            *slot = BoundRow::Row(row);
+    /// Build the single-pass O(M) hash-bucketed index for a `CompiledGroupCount`.
+    fn build_group_count(
+        &mut self,
+        spec: &CompiledGroupCount,
+    ) -> Result<BuiltGroupCount<'a>, CompareExecError> {
+        let table = self.indexes.ctx.table(spec.relation)?;
+        if spec.correlated == Flag::Lowered {
+            let count = self.build_uncorrelated_group_count(spec, table)?;
+            return Ok(BuiltGroupCount::Uncorrelated { count });
         }
-        if all_preds_hold(&spec.inner_local_filters, &slots, indexes, budget)? == Flag::Lowered {
-            continue;
+        let inner_idx = usize::from(spec.inner_binding);
+        let mut slots = vec![BoundRow::Empty; inner_idx + 1_usize];
+        if spec.residual.is_empty() {
+            let counts = self.build_direct_group_counts(spec, table, inner_idx, &mut slots)?;
+            return Ok(BuiltGroupCount::DirectCounts { counts });
         }
-        if let KeyOutcome::Ready(key) = eval_join_key(&spec.key_pairs, KeySide::Build, &slots)? {
-            record_group_bucket(&mut raw_buckets, key, row_idx, row);
+
+        let mut key_to_bucket: FxHashMap<JoinKey, usize> = FxHashMap::default();
+        let mut pair_pos: FxHashMap<(usize, &'a CompareRow), usize> = FxHashMap::default();
+        let mut entries: Vec<(usize, usize, i64)> = Vec::with_capacity(table.rows.len());
+        for (row_idx, row) in table.rows.iter().enumerate() {
+            if let Some(slot) = slots.get_mut(inner_idx) {
+                *slot = BoundRow::Row(row);
+            }
+            if all_preds_hold(
+                &spec.inner_local_filters,
+                &slots,
+                &self.indexes,
+                self.budget,
+            )? == Flag::Lowered
+            {
+                continue;
+            }
+            if let KeyOutcome::Ready(key) = eval_join_key(&spec.key_pairs, KeySide::Build, &slots)?
+            {
+                let next_id = key_to_bucket.len();
+                let bucket_id = *key_to_bucket.entry(key).or_insert(next_id);
+                if let Some(&pos) = pair_pos.get(&(bucket_id, row)) {
+                    if let Some((_, _, mult)) = entries.get_mut(pos) {
+                        *mult = mult.saturating_add(1_i64);
+                    }
+                } else {
+                    let pos = entries.len();
+                    entries.push((bucket_id, row_idx, 1_i64));
+                    pair_pos.extend([((bucket_id, row), pos)]);
+                }
+            }
+        }
+        let mut bucket_rows: Vec<Vec<(usize, i64)>> = vec![Vec::new(); key_to_bucket.len()];
+        for (bucket_id, row_idx, mult) in entries {
+            if let Some(rows_vec) = bucket_rows.get_mut(bucket_id) {
+                rows_vec.push((row_idx, mult));
+            }
+        }
+        Ok(BuiltGroupCount::Buckets {
+            table,
+            key_to_bucket,
+            bucket_rows,
+        })
+    }
+}
+
+/// Build one hoisted `CompiledSubquery` ONCE using only already-built lower-ID indexes.
+pub(super) fn build_subquery<'a>(
+    spec: &CompiledSubquery,
+    ctx: &ExecCtx<'a>,
+    subquery_specs: &[CompiledSubquery],
+    prior_subqueries: &[BuiltSubquery<'a>],
+    cycles: &[CompiledCycleSpec],
+    budget: &mut JoinBudget,
+) -> Result<BuiltSubquery<'a>, CompareExecError> {
+    let mut builder = SubqueryBuilder {
+        indexes: ClauseIndexes {
+            ctx,
+            subquery_specs,
+            subqueries: prior_subqueries,
+            cycles,
+        },
+        budget,
+    };
+    match spec {
+        CompiledSubquery::Antijoin(anti) => {
+            Ok(BuiltSubquery::Antijoin(builder.build_antijoin(anti)?))
+        }
+        CompiledSubquery::GroupCount(gc) => {
+            Ok(BuiltSubquery::GroupCount(builder.build_group_count(gc)?))
         }
     }
-    let buckets = raw_buckets
-        .into_iter()
-        .map(|(key, build)| (key, (build.bucket_id, build.rows)))
-        .collect();
-    Ok(BuiltGroupCount::Buckets { table, buckets })
+}
+
+/// Bundled bucket identity and slice for `SubqueryProber::count_bucket_matches`.
+#[derive(Clone, Copy)]
+struct GroupBucketProbe<'a> {
+    /// Owning hoisted subquery identifier.
+    id: SubqueryId,
+    /// Dense per-key bucket identifier inside `BuiltGroupCount::Buckets`.
+    bucket_id: usize,
+    /// Inner relation table referenced by candidate row indices.
+    table: &'a RelationTable,
+    /// Deduplicated `(row_idx, multiplicity)` candidates for the matched key.
+    candidates: &'a [(usize, i64)],
+}
+
+/// Stateful read-only prober for prebuilt hoisted subquery indexes.
+struct SubqueryProber<'a, 'b> {
+    /// Immutable view of all prebuilt clause indexes.
+    indexes: &'b ClauseIndexes<'a, 'b>,
+    /// Clause-wide probe budget.
+    budget: &'b mut JoinBudget,
+}
+
+impl SubqueryProber<'_, '_> {
+    /// Probe a prebuilt `BuiltAntijoin` against one outer row tuple.
+    fn probe_antijoin(
+        &mut self,
+        id: SubqueryId,
+        spec: &CompiledAntijoin,
+        built: &BuiltAntijoin<'_>,
+        outer_rows: &[BoundRow<'_>],
+    ) -> Result<Flag, CompareExecError> {
+        let found = match built {
+            BuiltAntijoin::Uncorrelated { any_row } => *any_row,
+            BuiltAntijoin::KeySet { keys } => {
+                self.budget.record_key_probe();
+                match eval_join_key(&spec.key_pairs, KeySide::Probe, outer_rows)? {
+                    KeyOutcome::Ready(key) if keys.contains(&key) => Flag::Raised,
+                    KeyOutcome::Ready(_) | KeyOutcome::Absent => Flag::Lowered,
+                }
+            }
+            BuiltAntijoin::Buckets {
+                table,
+                key_to_bucket,
+                bucket_rows,
+            } => match eval_join_key(&spec.key_pairs, KeySide::Probe, outer_rows)? {
+                KeyOutcome::Absent => Flag::Lowered,
+                KeyOutcome::Ready(key) => {
+                    if let Some(&bucket_id) = key_to_bucket.get(&key)
+                        && let Some(candidates) = bucket_rows.get(bucket_id)
+                    {
+                        let inner_idx = usize::from(spec.inner_binding);
+                        let mut merged = make_merged_slots(outer_rows, inner_idx);
+                        let multi_row = candidates.len() > 1_usize;
+                        let mut matched = Flag::Lowered;
+                        for &cand_idx in candidates {
+                            if multi_row {
+                                self.budget.record_probe()?;
+                                self.budget.charge_key_bucket(id, bucket_id)?;
+                            } else {
+                                self.budget.record_key_probe();
+                            }
+                            let Some(cand_row) = table.rows.get(cand_idx) else {
+                                continue;
+                            };
+                            if let Some(slot) = merged.get_mut(inner_idx) {
+                                *slot = BoundRow::Row(cand_row);
+                            }
+                            if all_preds_hold(&spec.residual, &merged, self.indexes, self.budget)?
+                                == Flag::Raised
+                            {
+                                matched = Flag::Raised;
+                                break;
+                            }
+                        }
+                        matched
+                    } else {
+                        Flag::Lowered
+                    }
+                }
+            },
+        };
+        Ok(match spec.polarity {
+            ExistencePolarity::Present => found,
+            ExistencePolarity::Absent => match found {
+                Flag::Raised => Flag::Lowered,
+                Flag::Lowered => Flag::Raised,
+            },
+        })
+    }
+
+    /// Count matching rows (or distinct values) inside one hash bucket after evaluating residual predicates.
+    fn count_bucket_matches(
+        &mut self,
+        probe: GroupBucketProbe<'_>,
+        spec: &CompiledGroupCount,
+        outer_rows: &[BoundRow<'_>],
+    ) -> Result<i64, CompareExecError> {
+        let inner_idx = usize::from(spec.inner_binding);
+        let mut merged = make_merged_slots(outer_rows, inner_idx);
+        let multi_row = probe.candidates.len() > 1_usize;
+        match spec.distinct {
+            CompareDistinct::AllRows => {
+                let mut total = 0_i64;
+                for &(cand_idx, multiplicity) in probe.candidates {
+                    if multi_row {
+                        self.budget.record_probe()?;
+                        self.budget.charge_key_bucket(probe.id, probe.bucket_id)?;
+                    } else {
+                        self.budget.record_key_probe();
+                    }
+                    let Some(cand_row) = probe.table.rows.get(cand_idx) else {
+                        continue;
+                    };
+                    if let Some(slot) = merged.get_mut(inner_idx) {
+                        *slot = BoundRow::Row(cand_row);
+                    }
+                    if all_preds_hold(&spec.residual, &merged, self.indexes, self.budget)?
+                        == Flag::Raised
+                    {
+                        total = total.saturating_add(multiplicity);
+                    }
+                }
+                Ok(total)
+            }
+            CompareDistinct::Column(col) => {
+                let col_idx = usize::from(col);
+                let mut seen: FxHashSet<KeyCell> = FxHashSet::default();
+                for &(cand_idx, _) in probe.candidates {
+                    if multi_row {
+                        self.budget.record_probe()?;
+                        self.budget.charge_key_bucket(probe.id, probe.bucket_id)?;
+                    } else {
+                        self.budget.record_key_probe();
+                    }
+                    let Some(cand_row) = probe.table.rows.get(cand_idx) else {
+                        continue;
+                    };
+                    if let Some(slot) = merged.get_mut(inner_idx) {
+                        *slot = BoundRow::Row(cand_row);
+                    }
+                    if all_preds_hold(&spec.residual, &merged, self.indexes, self.budget)?
+                        == Flag::Lowered
+                    {
+                        continue;
+                    }
+                    let Some(cell) = cand_row.cells.get(col_idx) else {
+                        return Err(CompareExecError::ColumnOutOfBounds);
+                    };
+                    if let KeyCellOutcome::Cell(key_cell) = cell_to_key(cell) {
+                        seen.extend([key_cell]);
+                    }
+                }
+                Ok(i64::try_from(seen.len()).unwrap_or(i64::MAX))
+            }
+        }
+    }
+
+    /// Probe a prebuilt `BuiltGroupCount` against one outer row tuple.
+    fn probe_group_count(
+        &mut self,
+        id: SubqueryId,
+        spec: &CompiledGroupCount,
+        built: &BuiltGroupCount<'_>,
+        outer_rows: &[BoundRow<'_>],
+    ) -> Result<Flag, CompareExecError> {
+        let EvalOutcome::Value(EvalValue::Num(rhs_num)) = eval_expr(&spec.rhs, outer_rows)? else {
+            return Ok(Flag::Lowered);
+        };
+        let actual = match built {
+            BuiltGroupCount::Uncorrelated { count } => *count,
+            BuiltGroupCount::DirectCounts { counts } => {
+                self.budget.record_key_probe();
+                match eval_join_key(&spec.key_pairs, KeySide::Probe, outer_rows)? {
+                    KeyOutcome::Ready(key) => match counts.get(&key) {
+                        Some(&count) => count,
+                        None => 0_i64,
+                    },
+                    KeyOutcome::Absent => 0_i64,
+                }
+            }
+            BuiltGroupCount::Buckets {
+                table,
+                key_to_bucket,
+                bucket_rows,
+            } => match eval_join_key(&spec.key_pairs, KeySide::Probe, outer_rows)? {
+                KeyOutcome::Absent => 0_i64,
+                KeyOutcome::Ready(key) => {
+                    if let Some(&bucket_id) = key_to_bucket.get(&key)
+                        && let Some(candidates) = bucket_rows.get(bucket_id)
+                    {
+                        self.count_bucket_matches(
+                            GroupBucketProbe {
+                                id,
+                                bucket_id,
+                                table,
+                                candidates,
+                            },
+                            spec,
+                            outer_rows,
+                        )?
+                    } else {
+                        0_i64
+                    }
+                }
+            },
+        };
+        Ok(apply_ordering(spec.comparison, actual.cmp(&rhs_num)))
+    }
 }
 
 /// Probe one prebuilt hoisted subquery index by `SubqueryId`.
@@ -458,210 +694,14 @@ pub(super) fn probe_subquery(
     ) else {
         return Err(CompareExecError::MissingSccIndex);
     };
+    let mut prober = SubqueryProber { indexes, budget };
     match (spec, built) {
         (CompiledSubquery::Antijoin(anti), BuiltSubquery::Antijoin(idx)) => {
-            probe_antijoin(id, anti, idx, outer_rows, indexes, budget)
+            prober.probe_antijoin(id, anti, idx, outer_rows)
         }
         (CompiledSubquery::GroupCount(gc), BuiltSubquery::GroupCount(idx)) => {
-            probe_group_count(id, gc, idx, outer_rows, indexes, budget)
+            prober.probe_group_count(id, gc, idx, outer_rows)
         }
         _ => Err(CompareExecError::MissingSccIndex),
-    }
-}
-
-/// Probe a prebuilt `BuiltAntijoin` against one outer row tuple.
-fn probe_antijoin(
-    id: SubqueryId,
-    spec: &CompiledAntijoin,
-    built: &BuiltAntijoin<'_>,
-    outer_rows: &[BoundRow<'_>],
-    indexes: &ClauseIndexes<'_, '_>,
-    budget: &mut JoinBudget,
-) -> Result<Flag, CompareExecError> {
-    let found = match built {
-        BuiltAntijoin::Uncorrelated { any_row } => *any_row,
-        BuiltAntijoin::KeySet { keys } => {
-            budget.record_key_probe();
-            match eval_join_key(&spec.key_pairs, KeySide::Probe, outer_rows)? {
-                KeyOutcome::Ready(key) if keys.contains(&key) => Flag::Raised,
-                KeyOutcome::Ready(_) | KeyOutcome::Absent => Flag::Lowered,
-            }
-        }
-        BuiltAntijoin::Buckets { table, buckets } => {
-            match eval_join_key(&spec.key_pairs, KeySide::Probe, outer_rows)? {
-                KeyOutcome::Absent => Flag::Lowered,
-                KeyOutcome::Ready(key) => {
-                    if let Some((bucket_id, candidates)) = buckets.get(&key) {
-                        let inner_idx = usize::from(spec.inner_binding);
-                        let mut merged = Vec::with_capacity(inner_idx + 1_usize);
-                        for idx in 0_usize..inner_idx {
-                            merged.push(outer_rows.get(idx).copied().unwrap_or(BoundRow::Empty));
-                        }
-                        merged.push(BoundRow::Empty);
-                        let multi_row = candidates.len() > 1_usize;
-                        let mut matched = Flag::Lowered;
-                        for &cand_idx in candidates {
-                            if multi_row {
-                                budget.record_probe()?;
-                                budget.charge_key_bucket(id, *bucket_id)?;
-                            } else {
-                                budget.record_key_probe();
-                            }
-                            let Some(cand_row) = table.rows.get(cand_idx) else {
-                                continue;
-                            };
-                            if let Some(slot) = merged.get_mut(inner_idx) {
-                                *slot = BoundRow::Row(cand_row);
-                            }
-                            if all_preds_hold(&spec.residual, &merged, indexes, budget)?
-                                == Flag::Raised
-                            {
-                                matched = Flag::Raised;
-                                break;
-                            }
-                        }
-                        matched
-                    } else {
-                        Flag::Lowered
-                    }
-                }
-            }
-        }
-    };
-    Ok(match spec.polarity {
-        ExistencePolarity::Present => found,
-        ExistencePolarity::Absent => match found {
-            Flag::Raised => Flag::Lowered,
-            Flag::Lowered => Flag::Raised,
-        },
-    })
-}
-
-/// Probe a prebuilt `BuiltGroupCount` against one outer row tuple.
-fn probe_group_count(
-    id: SubqueryId,
-    spec: &CompiledGroupCount,
-    built: &BuiltGroupCount<'_>,
-    outer_rows: &[BoundRow<'_>],
-    indexes: &ClauseIndexes<'_, '_>,
-    budget: &mut JoinBudget,
-) -> Result<Flag, CompareExecError> {
-    let EvalOutcome::Value(EvalValue::Num(rhs_num)) = eval_expr(&spec.rhs, outer_rows)? else {
-        return Ok(Flag::Lowered);
-    };
-    let actual = match built {
-        BuiltGroupCount::Uncorrelated { count } => *count,
-        BuiltGroupCount::DirectCounts { counts } => {
-            budget.record_key_probe();
-            match eval_join_key(&spec.key_pairs, KeySide::Probe, outer_rows)? {
-                KeyOutcome::Ready(key) => counts.get(&key).copied().unwrap_or(0_i64),
-                KeyOutcome::Absent => 0_i64,
-            }
-        }
-        BuiltGroupCount::Buckets { table, buckets } => {
-            match eval_join_key(&spec.key_pairs, KeySide::Probe, outer_rows)? {
-                KeyOutcome::Absent => 0_i64,
-                KeyOutcome::Ready(key) => {
-                    if let Some((bucket_id, candidates)) = buckets.get(&key) {
-                        count_bucket_matches(
-                            GroupBucketProbe {
-                                id,
-                                bucket_id: *bucket_id,
-                                table,
-                                candidates,
-                            },
-                            spec,
-                            outer_rows,
-                            indexes,
-                            budget,
-                        )?
-                    } else {
-                        0_i64
-                    }
-                }
-            }
-        }
-    };
-    Ok(apply_ordering(spec.comparison, actual.cmp(&rhs_num)))
-}
-
-/// Bundled bucket identity and slice for `count_bucket_matches`.
-#[derive(Clone, Copy)]
-struct GroupBucketProbe<'a> {
-    /// Owning hoisted subquery identifier.
-    id: SubqueryId,
-    /// Dense per-key bucket identifier inside `BuiltGroupCount::Buckets`.
-    bucket_id: usize,
-    /// Inner relation table referenced by candidate row indices.
-    table: &'a RelationTable,
-    /// Deduplicated `(row_idx, multiplicity)` candidates for the matched key.
-    candidates: &'a [(usize, i64)],
-}
-
-/// Count matching rows (or distinct values) inside one hash bucket after evaluating residual predicates.
-fn count_bucket_matches(
-    probe: GroupBucketProbe<'_>,
-    spec: &CompiledGroupCount,
-    outer_rows: &[BoundRow<'_>],
-    indexes: &ClauseIndexes<'_, '_>,
-    budget: &mut JoinBudget,
-) -> Result<i64, CompareExecError> {
-    let inner_idx = usize::from(spec.inner_binding);
-    let mut merged = Vec::with_capacity(inner_idx + 1_usize);
-    for idx in 0_usize..inner_idx {
-        merged.push(outer_rows.get(idx).copied().unwrap_or(BoundRow::Empty));
-    }
-    merged.push(BoundRow::Empty);
-    let multi_row = probe.candidates.len() > 1_usize;
-    match spec.distinct {
-        CompareDistinct::AllRows => {
-            let mut total = 0_i64;
-            for &(cand_idx, multiplicity) in probe.candidates {
-                if multi_row {
-                    budget.record_probe()?;
-                    budget.charge_key_bucket(probe.id, probe.bucket_id)?;
-                } else {
-                    budget.record_key_probe();
-                }
-                let Some(cand_row) = probe.table.rows.get(cand_idx) else {
-                    continue;
-                };
-                if let Some(slot) = merged.get_mut(inner_idx) {
-                    *slot = BoundRow::Row(cand_row);
-                }
-                if all_preds_hold(&spec.residual, &merged, indexes, budget)? == Flag::Raised {
-                    total = total.saturating_add(multiplicity);
-                }
-            }
-            Ok(total)
-        }
-        CompareDistinct::Column(col) => {
-            let col_idx = usize::from(col);
-            let mut seen: FxHashSet<KeyCell> = FxHashSet::default();
-            for &(cand_idx, _) in probe.candidates {
-                if multi_row {
-                    budget.record_probe()?;
-                    budget.charge_key_bucket(probe.id, probe.bucket_id)?;
-                } else {
-                    budget.record_key_probe();
-                }
-                let Some(cand_row) = probe.table.rows.get(cand_idx) else {
-                    continue;
-                };
-                if let Some(slot) = merged.get_mut(inner_idx) {
-                    *slot = BoundRow::Row(cand_row);
-                }
-                if all_preds_hold(&spec.residual, &merged, indexes, budget)? == Flag::Lowered {
-                    continue;
-                }
-                let Some(cell) = cand_row.cells.get(col_idx) else {
-                    return Err(CompareExecError::ColumnOutOfBounds);
-                };
-                if let KeyCellOutcome::Cell(key_cell) = cell_to_key(cell) {
-                    seen.extend([key_cell]);
-                }
-            }
-            Ok(i64::try_from(seen.len()).unwrap_or(i64::MAX))
-        }
     }
 }

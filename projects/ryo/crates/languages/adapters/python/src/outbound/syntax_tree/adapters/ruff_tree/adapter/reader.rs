@@ -222,13 +222,12 @@ impl<'ast, I> RuffTreeReader<'ast, I> {
         let built = self.instruments.measure(TreePoint::Semantic.into(), || {
             let mut sem = self.semantic.borrow_mut();
             let mut scratch = self.semantic_scratch.borrow_mut();
-            PySemantic::build_into(
+            sem.build_into(
                 self.parsed.syntax(),
                 self.source_type,
                 self.target_version,
                 self.annotations,
                 &mut scratch,
-                &mut sem,
             )
         });
         built?;
@@ -242,9 +241,11 @@ impl<'ast, I> RuffTreeReader<'ast, I> {
     where
         I: Instruments,
     {
-        let built = self.ensure_semantic();
-        let valid = matches!(built, Ok(()));
-        assert!(valid, "semantic arena handle invariant violated");
+        if self.semantic_built.get() == Flag::Lowered {
+            let built = self.build_semantic_cold();
+            let valid = matches!(built, Ok(()));
+            assert!(valid, "semantic arena handle invariant violated");
+        }
     }
 }
 
@@ -467,7 +468,11 @@ where
         let tok_slice = self.node_tokens(node);
         let out_start = out.len();
         let mut scratch = self.token_scratch.borrow_mut();
-        tokens::push_node_tokens(node, tok_slice, raw_span, selection, &mut scratch, out);
+        tokens::TokenEmitSink {
+            scratch: &mut scratch,
+            out,
+        }
+        .push_node_tokens(node, tok_slice, raw_span, selection);
         if let AnnotationOrigin::SubAst(idx) = node.origin {
             let comment_kind = syntax_types::kind_bits(Kind::Token(Token::Comment));
             let mut kept_idx = 0_usize;
@@ -521,15 +526,11 @@ where
         let tok_slice = self.node_tokens(node);
         let out_start = out.len();
         let mut scratch = self.token_scratch.borrow_mut();
-        tokens::push_span_tokens(
-            node,
-            tok_slice,
-            raw_span,
-            self.annotations,
-            selection,
-            &mut scratch,
+        tokens::TokenEmitSink {
+            scratch: &mut scratch,
             out,
-        );
+        }
+        .push_span_tokens(node, tok_slice, raw_span, self.annotations, selection);
         if let AnnotationOrigin::SubAst(idx) = node.origin {
             let comment_kind = syntax_types::kind_bits(Kind::Token(Token::Comment));
             let mut kept_idx = 0_usize;
@@ -687,13 +688,7 @@ where
             return NodeLookup::Absent;
         };
         let mut cache = self.locate_cache.borrow_mut();
-        locate::locate_node(
-            self.root(),
-            self.source_len,
-            self.annotations,
-            target,
-            &mut cache,
-        )
+        cache.locate_node(self.root(), self.source_len, self.annotations, target)
     }
 
     fn semantic_edge_with_ancestors(
@@ -711,13 +706,12 @@ where
             return NodeLookup::Absent;
         };
         let mut cache = self.locate_cache.borrow_mut();
-        locate::locate_node_with_ancestors(
+        cache.locate_node_with_ancestors(
             self.root(),
             self.source_len,
             self.annotations,
             target,
             ancestors,
-            &mut cache,
         )
     }
 

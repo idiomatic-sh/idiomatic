@@ -368,7 +368,13 @@ fn bench_author_build_and_index(bencher: Bencher<'_, '_>, count: u32) {
         let builders = author_fixture::writer(Off);
         let source = ByteSlice::from(source_buf.as_slice());
         {
-            let mut table = builders.table_builder(&mut elements, &mut symbols, source);
+            let mut table = builders.table_builder(
+                ryo_language::author::concepts::element_reads::types::TableStorage {
+                    elements: &mut elements,
+                    symbols: &mut symbols,
+                },
+                source,
+            );
             builders.enter_node(&mut table, KindBits::from(0_u16), Offset::from(0_u32));
             for &(start, end) in &spans {
                 builders.enter_node(&mut table, KindBits::from(1_u16), Offset::from(start));

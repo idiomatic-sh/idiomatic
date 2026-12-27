@@ -1,7 +1,7 @@
 //! Pure window-aggregate, file-preorder stream, and row-classification helpers for `evaluator`.
 
 use super::super::types::{
-    EvalInt, EvalReject, FactEntry, FactRow, PriorBest, Scalar, WindowValue,
+    EvalInt, EvalReject, FactEntry, FactRow, PriorBest, WinScalar, WindowValue,
 };
 use super::condition;
 use crate::direct_match::concepts::vm_ir::schema::CompiledRegex;
@@ -10,25 +10,11 @@ use crate::direct_match::schema::{
     BoundSlot, CompiledClause, CompiledCondition, CompiledOrGroup, FileContext, SourceBytes,
     StructuralHit,
 };
-use rustc_hash::FxHashMap;
 use ryo_language::walk::concepts::syntax_stream::schema::SyntaxValue;
 use ryo_language::{Count, Flag, Offset, SyntaxProperty};
 use ryo_plan::pattern_plan::types::{MatchValue, Series};
 use std::cmp::Ordering;
 use std::collections::BTreeSet;
-
-/// Owned byte key stored inside a `StreamKey`.
-#[derive(Clone, PartialEq, Eq, Hash)]
-pub(super) struct StreamBytes(Box<[u8]>);
-
-/// Hashable scalar key for file-stream counting and distinct aggregates.
-#[derive(Clone, PartialEq, Eq, Hash)]
-pub(super) enum StreamKey {
-    /// Integer key.
-    Number(EvalInt),
-    /// Byte-sequence key.
-    Bytes(StreamBytes),
-}
 
 /// Preorder sort key ordering rows by ascending start offset and descending end offset.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -48,7 +34,7 @@ pub(super) enum GroupWinResult<'a> {
         /// Condition owning these precomputed window values.
         cond: &'a CompiledCondition,
         /// Evaluated window values in traversal order.
-        values: Vec<Result<Scalar<'static>, EvalReject>>,
+        values: Box<[Result<WinScalar, EvalReject>]>,
     },
 }
 
@@ -57,7 +43,7 @@ pub(super) enum StreamSlotState<'a> {
     /// Value of the inner expression evaluated on the first row in file order.
     First {
         /// Cached first-row scalar result.
-        value: Result<Scalar<'static>, EvalReject>,
+        value: Result<WinScalar, EvalReject>,
     },
     /// Rolling previous-row value for `PrevInFile`.
     Prev {
@@ -68,7 +54,7 @@ pub(super) enum StreamSlotState<'a> {
         /// Starting regex cursor offset for `inner`.
         rx_offset: Count,
         /// Value observed on the previous row.
-        prev: Result<Scalar<'static>, EvalReject>,
+        prev: Result<WinScalar, EvalReject>,
     },
     /// Running count of prior occurrences per key for `PriorCountInFile`.
     PriorCount {
@@ -78,8 +64,6 @@ pub(super) enum StreamSlotState<'a> {
         expr_regexes: &'a [CompiledRegex],
         /// Starting regex cursor offset for `inner`.
         rx_offset: Count,
-        /// Counts observed strictly before the current row.
-        seen: FxHashMap<StreamKey, EvalInt>,
     },
     /// Precomputed total occurrences per key across the file for `CountInFile`.
     TotalCount {
@@ -89,8 +73,6 @@ pub(super) enum StreamSlotState<'a> {
         expr_regexes: &'a [CompiledRegex],
         /// Starting regex cursor offset for `inner`.
         rx_offset: Count,
-        /// Total counts across all surviving rows in the file.
-        totals: FxHashMap<StreamKey, EvalInt>,
     },
 }
 
@@ -283,52 +265,60 @@ pub(super) fn is_simple_clause(clause: &CompiledClause) -> Flag {
     }
 }
 
-/// Partition hits stably in O(N) so clauses requiring CFG flow queries execute before non-CFG clauses.
+/// Partition hits stably so clauses requiring CFG flow queries execute before non-CFG clauses.
 pub(super) fn sort_cfg_hits_first<N>(clauses: &[CompiledClause], hits: &mut Vec<StructuralHit<N>>) {
-    if !hits.iter().any(|hit| {
-        clauses
-            .get(hit.clause.0)
-            .is_some_and(|clause| clause.needs_cfg == Flag::Raised)
-    }) {
+    let cfg_count = hits
+        .iter()
+        .filter(|hit| {
+            clauses
+                .get(hit.clause.0)
+                .is_some_and(|clause| clause.needs_cfg == Flag::Raised)
+        })
+        .count();
+    if cfg_count == 0 || cfg_count == hits.len() {
         return;
     }
-    let mut cfg_hits = Vec::with_capacity(hits.len());
-    let mut non_cfg_hits = Vec::new();
-    for hit in hits.drain(..) {
-        if clauses
-            .get(hit.clause.0)
-            .is_some_and(|clause| clause.needs_cfg == Flag::Raised)
-        {
-            cfg_hits.push(hit);
-        } else {
-            non_cfg_hits.push(hit);
-        }
-    }
-    hits.extend(cfg_hits);
-    hits.extend(non_cfg_hits);
+    let mut indexed: Vec<(u8, usize, StructuralHit<N>)> = hits
+        .drain(..)
+        .enumerate()
+        .map(|(idx, hit)| {
+            let is_cfg = clauses
+                .get(hit.clause.0)
+                .is_some_and(|clause| clause.needs_cfg == Flag::Raised);
+            (u8::from(!is_cfg), idx, hit)
+        })
+        .collect();
+    indexed.sort_unstable_by_key(|&(rank, idx, _)| (rank, idx));
+    hits.extend(indexed.into_iter().map(|(_, _, hit)| hit));
 }
 
 /// Post-order evaluation step for iterative `eval_series` (zero recursion).
 enum SeriesStep<'a> {
-    /// Evaluate `series` and push its vector of values onto `vals`.
+    /// Evaluate `series` and push its vector of values onto `buf`.
     Eval(&'a Series),
-    /// Pop `(lhs, rhs)` from `vals` and push element-wise checked difference.
+    /// Pop `(lhs, rhs)` slices from `buf` and write element-wise checked difference in place.
     CombineDiff,
-    /// Pop `(values, keys)` from `vals` and push running prior maximum ordered by `keys`.
+    /// Pop `(values, keys)` slices from `buf` and write running prior maximum ordered by `keys`.
     CombinePriorMax,
 }
 
-/// Looks up the start byte offset of capture `slot` in one row's bounded binding list.
+/// Looks up the start byte offset of capture `slot` in one row's binding list (O(1) when dense).
 #[inline]
 fn find_bound_start<N>(bindings: &[BoundSlot<N>], slot: Count) -> Result<EvalInt, EvalReject>
 where
     N: Copy,
 {
-    let bound = bindings
-        .iter()
-        .find(|bound| bound.slot == slot)
-        .ok_or(EvalReject::Undefined)?;
-    Ok(EvalInt(i64::from(bound.start.0)))
+    if let Some(&bound) = bindings.get(slot.0)
+        && bound.slot == slot
+    {
+        return Ok(EvalInt(i64::from(bound.start.0)));
+    }
+    for &bound in bindings {
+        if bound.slot == slot {
+            return Ok(EvalInt(i64::from(bound.start.0)));
+        }
+    }
+    Err(EvalReject::Undefined)
 }
 
 /// Looks up one numeric fact `(slot, prop)` in one row's bounded fact list.
@@ -338,62 +328,134 @@ fn find_numeric_fact(
     slot: Count,
     prop: SyntaxProperty,
 ) -> Result<EvalInt, EvalReject> {
-    match facts
-        .iter()
-        .find(|fact| fact.slot == slot && fact.prop == prop)
+    for fact in facts {
+        if fact.slot == slot && fact.prop == prop {
+            return match fact.val.as_ref() {
+                SyntaxValue::Number(num) => Ok(EvalInt(i64::from(*num))),
+                SyntaxValue::Absent
+                | SyntaxValue::Text(_)
+                | SyntaxValue::Expression(_)
+                | SyntaxValue::FloatOrder { .. }
+                | SyntaxValue::PatternStatus(_)
+                | SyntaxValue::BindingState(_)
+                | SyntaxValue::BindingAccess(_)
+                | SyntaxValue::Items(_) => Err(EvalReject::Undefined),
+            };
+        }
+    }
+    Err(EvalReject::Undefined)
+}
+
+/// Flat reusable value stack for iterative post-order `Series` evaluation with zero per-step allocations.
+struct SeriesEvalStack {
+    /// Concatenated stack of `row_len`-sized value slices.
+    buf: Vec<EvalInt>,
+    /// Reusable ordered `(key, idx)` tree for `PriorMax` sweeps without per-step sorting.
+    ordered: BTreeSet<(EvalInt, usize)>,
+}
+
+impl SeriesEvalStack {
+    /// Append one leaf `Series::Start` or `Series::Column` slice directly onto `self.buf`.
+    fn push_leaf<N>(&mut self, series: &Series, rows: &[FactRow<N>]) -> Result<(), EvalReject>
+    where
+        N: Copy,
     {
-        Some(FactEntry {
-            val: SyntaxValue::Number(num),
-            ..
-        }) => Ok(EvalInt(i64::from(*num))),
-        _ => Err(EvalReject::Undefined),
-    }
-}
-
-/// Evaluate one leaf `Series::Start` or `Series::Column` directly across `rows`.
-fn eval_leaf_series<N>(series: &Series, rows: &[FactRow<N>]) -> Result<Vec<EvalInt>, EvalReject>
-where
-    N: Copy,
-{
-    let mut out = Vec::with_capacity(rows.len());
-    match series {
-        Series::Start(slot) => {
-            for row in rows {
-                out.push(find_bound_start(&row.bindings, *slot)?);
+        match series {
+            Series::Start(slot) => {
+                for row in rows {
+                    self.buf.push(find_bound_start(&row.bindings, *slot)?);
+                }
+                Ok(())
             }
-            Ok(out)
-        }
-        Series::Column(slot, prop) => {
-            for row in rows {
-                out.push(find_numeric_fact(&row.facts, *slot, *prop)?);
+            Series::Column(slot, prop) => {
+                for row in rows {
+                    self.buf.push(find_numeric_fact(&row.facts, *slot, *prop)?);
+                }
+                Ok(())
             }
-            Ok(out)
-        }
-        Series::Difference(..) | Series::PriorMax(..) | Series::Value(_) => {
-            Err(EvalReject::Undefined)
+            Series::Difference(..) | Series::PriorMax(..) | Series::Value(_) => {
+                Err(EvalReject::Undefined)
+            }
         }
     }
-}
 
-/// Compute element-wise running prior maximum of `out` ordered by `keys` (preserving original order on ties).
-fn apply_prior_max(mut out: Vec<EvalInt>, keys: Vec<EvalInt>) -> Vec<EvalInt> {
-    let mut ordered: Vec<_> = keys.into_iter().enumerate().zip(out.iter_mut()).collect();
-    ordered.sort_unstable_by_key(|&((idx, key), _)| (key, idx));
-    let mut best = PriorBest::Unset;
-    for (_, val) in ordered {
-        let cur = *val;
-        let prev = match best {
-            PriorBest::Unset => cur,
-            PriorBest::Max(max_val) => max_val,
-        };
-        *val = prev;
-        best = PriorBest::Max(if cur.cmp(&prev) == Ordering::Greater {
-            cur
-        } else {
-            prev
-        });
+    /// Replace the top two `row_len` slices `(lhs, rhs)` with their checked element-wise difference.
+    fn combine_diff(&mut self, row_len: usize) -> Result<(), EvalReject> {
+        const SERIES_BUF_RETAIN_CAP: usize = 256;
+        let two_slices = row_len.checked_mul(2).ok_or(EvalReject::Undefined)?;
+        let lhs_start = self
+            .buf
+            .len()
+            .checked_sub(two_slices)
+            .ok_or(EvalReject::Undefined)?;
+        let rhs_start = lhs_start + row_len;
+        for offset in 0..row_len {
+            let left_val = *self
+                .buf
+                .get(lhs_start + offset)
+                .ok_or(EvalReject::Undefined)?;
+            let right_val = *self
+                .buf
+                .get(rhs_start + offset)
+                .ok_or(EvalReject::Undefined)?;
+            let diff = left_val
+                .0
+                .checked_sub(right_val.0)
+                .map(EvalInt)
+                .ok_or(EvalReject::Undefined)?;
+            if let Some(slot) = self.buf.get_mut(lhs_start + offset) {
+                *slot = diff;
+            }
+        }
+        self.buf.truncate(rhs_start);
+        if self.buf.capacity() > SERIES_BUF_RETAIN_CAP {
+            self.buf
+                .shrink_to(SERIES_BUF_RETAIN_CAP.max(self.buf.len()));
+        }
+        Ok(())
     }
-    out
+
+    /// Replace the top two `row_len` slices `(values, keys)` with running prior maximum ordered by `keys`.
+    fn combine_prior_max(&mut self, row_len: usize) -> Result<(), EvalReject> {
+        const SERIES_BUF_RETAIN_CAP: usize = 256;
+        let two_slices = row_len.checked_mul(2).ok_or(EvalReject::Undefined)?;
+        let val_start = self
+            .buf
+            .len()
+            .checked_sub(two_slices)
+            .ok_or(EvalReject::Undefined)?;
+        let key_start = val_start + row_len;
+        self.ordered = BTreeSet::new();
+        if let Some(keys) = self.buf.get(key_start..key_start + row_len) {
+            for (idx, &key) in keys.iter().enumerate() {
+                self.ordered.extend([(key, idx)]);
+            }
+        }
+        let mut best = PriorBest::Unset;
+        if let Some(vals) = self.buf.get_mut(val_start..key_start) {
+            for &(_, idx) in &self.ordered {
+                if let Some(slot) = vals.get_mut(idx) {
+                    let cur = *slot;
+                    let prev = match best {
+                        PriorBest::Unset => cur,
+                        PriorBest::Max(max_val) => max_val,
+                    };
+                    *slot = prev;
+                    best = PriorBest::Max(if cur.cmp(&prev) == Ordering::Greater {
+                        cur
+                    } else {
+                        prev
+                    });
+                }
+            }
+        }
+        self.buf.truncate(key_start);
+        if self.buf.capacity() > SERIES_BUF_RETAIN_CAP {
+            self.buf
+                .shrink_to(SERIES_BUF_RETAIN_CAP.max(self.buf.len()));
+        }
+        Ok(())
+    }
 }
 
 /// Evaluate one classic integer window `Series` across a group of rows (iterative post-order stack).
@@ -404,12 +466,16 @@ pub(super) fn eval_series<N>(
 where
     N: Copy,
 {
+    let row_len = rows.len();
     let mut work = vec![SeriesStep::Eval(series)];
-    let mut vals: Vec<Vec<EvalInt>> = Vec::with_capacity(2);
+    let mut stack = SeriesEvalStack {
+        buf: Vec::with_capacity(row_len.saturating_mul(2)),
+        ordered: BTreeSet::new(),
+    };
     while let Some(step) = work.pop() {
         match step {
             SeriesStep::Eval(cur) => match cur {
-                Series::Start(_) | Series::Column(..) => vals.push(eval_leaf_series(cur, rows)?),
+                Series::Start(_) | Series::Column(..) => stack.push_leaf(cur, rows)?,
                 Series::Difference(lhs, rhs) => {
                     work.push(SeriesStep::CombineDiff);
                     work.push(SeriesStep::Eval(rhs));
@@ -422,32 +488,15 @@ where
                 }
                 Series::Value(_) => return Err(EvalReject::Undefined),
             },
-            SeriesStep::CombineDiff => {
-                let (Some(rhs), Some(lhs)) = (vals.pop(), vals.pop()) else {
-                    return Err(EvalReject::Undefined);
-                };
-                let diff: Result<Vec<EvalInt>, EvalReject> = lhs
-                    .into_iter()
-                    .zip(rhs)
-                    .map(|(left_val, right_val)| {
-                        left_val
-                            .0
-                            .checked_sub(right_val.0)
-                            .map(EvalInt)
-                            .ok_or(EvalReject::Undefined)
-                    })
-                    .collect();
-                vals.push(diff?);
-            }
-            SeriesStep::CombinePriorMax => {
-                let (Some(keys), Some(values)) = (vals.pop(), vals.pop()) else {
-                    return Err(EvalReject::Undefined);
-                };
-                vals.push(apply_prior_max(values, keys));
-            }
+            SeriesStep::CombineDiff => stack.combine_diff(row_len)?,
+            SeriesStep::CombinePriorMax => stack.combine_prior_max(row_len)?,
         }
     }
-    vals.pop().ok_or(EvalReject::Undefined)
+    if stack.buf.len() == row_len {
+        Ok(stack.buf)
+    } else {
+        Err(EvalReject::Undefined)
+    }
 }
 
 /// Evaluate one classic integer group-window expression across `rows` (iterative spine descent).
@@ -456,67 +505,54 @@ where
     N: Copy,
 {
     let mut cur = expr;
-    loop {
-        match cur {
-            MatchValue::Maximum(series) => {
-                return eval_series(series, rows)?
-                    .into_iter()
-                    .max()
-                    .ok_or(EvalReject::Undefined);
-            }
-            MatchValue::DistinctCount(series) => {
-                let count = eval_series(series, rows)?
-                    .into_iter()
-                    .collect::<BTreeSet<_>>()
-                    .len();
-                let Ok(num) = i64::try_from(count) else {
-                    return Err(EvalReject::Undefined);
-                };
-                return Ok(EvalInt(num));
-            }
-            MatchValue::Add(lhs, rhs) | MatchValue::Subtract(lhs, rhs) => {
-                cur = if condition::has_window_expr(lhs) == Flag::Raised {
-                    lhs
-                } else {
-                    rhs
-                };
-            }
-            MatchValue::Path(_)
-            | MatchValue::Bytes(_)
-            | MatchValue::ByteSet(_)
-            | MatchValue::Tuple(_)
-            | MatchValue::TupleSet(_)
-            | MatchValue::Number(_)
-            | MatchValue::Read(..)
-            | MatchValue::Between(..)
-            | MatchValue::LeadingGap(_)
-            | MatchValue::TrailingGap(_)
-            | MatchValue::StripPrefix(..)
-            | MatchValue::StripSuffix(..)
-            | MatchValue::Concat(..)
-            | MatchValue::Lower(_)
-            | MatchValue::NaturalKey(_)
-            | MatchValue::CharLen(_)
-            | MatchValue::CountMatches(..)
-            | MatchValue::DistinctMatches(..)
-            | MatchValue::AncestorCount(..)
-            | MatchValue::ChildCount(..)
-            | MatchValue::FirstInFile(_)
-            | MatchValue::PrevInFile(_)
-            | MatchValue::PriorCountInFile(_)
-            | MatchValue::CountInFile(_) => return Err(EvalReject::Undefined),
-        }
+    while let MatchValue::Add(lhs, rhs) | MatchValue::Subtract(lhs, rhs) = cur {
+        cur = if condition::has_window_expr(lhs) == Flag::Raised {
+            lhs
+        } else {
+            rhs
+        };
     }
-}
-
-/// Convert an owned scalar into a hashable `StreamKey`.
-pub(super) fn scalar_to_stream_key(val: Scalar<'static>) -> Result<StreamKey, EvalReject> {
-    match val {
-        Scalar::Number(num) => Ok(StreamKey::Number(num)),
-        Scalar::Bytes(bytes) => Ok(StreamKey::Bytes(StreamBytes(
-            bytes.0.into_owned().into_boxed_slice(),
-        ))),
-        Scalar::Expression(_) | Scalar::Float(..) => Err(EvalReject::Undefined),
+    match cur {
+        MatchValue::Maximum(series) => eval_series(series, rows)?
+            .into_iter()
+            .max()
+            .ok_or(EvalReject::Undefined),
+        MatchValue::DistinctCount(series) => {
+            let count = eval_series(series, rows)?
+                .into_iter()
+                .collect::<BTreeSet<_>>()
+                .len();
+            let Ok(num) = i64::try_from(count) else {
+                return Err(EvalReject::Undefined);
+            };
+            Ok(EvalInt(num))
+        }
+        MatchValue::Path(_)
+        | MatchValue::Bytes(_)
+        | MatchValue::ByteSet(_)
+        | MatchValue::Tuple(_)
+        | MatchValue::TupleSet(_)
+        | MatchValue::Number(_)
+        | MatchValue::Read(..)
+        | MatchValue::Between(..)
+        | MatchValue::LeadingGap(_)
+        | MatchValue::TrailingGap(_)
+        | MatchValue::StripPrefix(..)
+        | MatchValue::StripSuffix(..)
+        | MatchValue::Concat(..)
+        | MatchValue::Lower(_)
+        | MatchValue::NaturalKey(_)
+        | MatchValue::CharLen(_)
+        | MatchValue::CountMatches(..)
+        | MatchValue::DistinctMatches(..)
+        | MatchValue::AncestorCount(..)
+        | MatchValue::ChildCount(..)
+        | MatchValue::FirstInFile(_)
+        | MatchValue::PrevInFile(_)
+        | MatchValue::PriorCountInFile(_)
+        | MatchValue::CountInFile(_)
+        | MatchValue::Add(..)
+        | MatchValue::Subtract(..) => Err(EvalReject::Undefined),
     }
 }
 
@@ -536,54 +572,100 @@ fn series_uses_value(series: &Series) -> Flag {
     Flag::Lowered
 }
 
-/// Return whether `expr` can be evaluated by the classic integer window fast path (iterative).
+/// Worklist item tracking whether a subexpression lies on the top-level `Add`/`Subtract` spine.
+enum ClassicWinWalk<'a> {
+    /// Directly reachable along top-level `Add`/`Subtract` nodes.
+    OnSpine(&'a MatchValue),
+    /// Inside a non-additive wrapper where any group-window node disqualifies the classic fast path.
+    Disallowed(&'a MatchValue),
+}
+
+/// Return whether `expr` can be evaluated by the classic integer window fast path in one O(N) walk.
 pub(super) fn is_classic_int_window(expr: &MatchValue) -> Flag {
-    let mut cur = expr;
-    loop {
-        match cur {
-            MatchValue::Maximum(series) | MatchValue::DistinctCount(series) => {
-                return if series_uses_value(series) == Flag::Lowered {
-                    Flag::Raised
-                } else {
-                    Flag::Lowered
-                };
-            }
-            MatchValue::Add(lhs, rhs) | MatchValue::Subtract(lhs, rhs) => {
-                let left_win = has_group_window_expr(lhs) == Flag::Raised;
-                let right_win = has_group_window_expr(rhs) == Flag::Raised;
-                if left_win && !right_win {
-                    cur = lhs;
-                } else if right_win && !left_win {
-                    cur = rhs;
-                } else {
-                    return Flag::Lowered;
+    let mut stack = vec![ClassicWinWalk::OnSpine(expr)];
+    let mut found: Option<&Series> = None;
+    while let Some(item) = stack.pop() {
+        match item {
+            ClassicWinWalk::OnSpine(cur) => match cur {
+                MatchValue::Maximum(series) | MatchValue::DistinctCount(series) => {
+                    if found.is_some() {
+                        return Flag::Lowered;
+                    }
+                    found = Some(series);
                 }
-            }
-            MatchValue::Path(_)
-            | MatchValue::Bytes(_)
-            | MatchValue::ByteSet(_)
-            | MatchValue::Tuple(_)
-            | MatchValue::TupleSet(_)
-            | MatchValue::Number(_)
-            | MatchValue::Read(..)
-            | MatchValue::Between(..)
-            | MatchValue::LeadingGap(_)
-            | MatchValue::TrailingGap(_)
-            | MatchValue::StripPrefix(..)
-            | MatchValue::StripSuffix(..)
-            | MatchValue::Concat(..)
-            | MatchValue::Lower(_)
-            | MatchValue::NaturalKey(_)
-            | MatchValue::CharLen(_)
-            | MatchValue::CountMatches(..)
-            | MatchValue::DistinctMatches(..)
-            | MatchValue::AncestorCount(..)
-            | MatchValue::ChildCount(..)
-            | MatchValue::FirstInFile(_)
-            | MatchValue::PrevInFile(_)
-            | MatchValue::PriorCountInFile(_)
-            | MatchValue::CountInFile(_) => return Flag::Lowered,
+                MatchValue::Add(lhs, rhs) | MatchValue::Subtract(lhs, rhs) => {
+                    stack.push(ClassicWinWalk::OnSpine(rhs));
+                    stack.push(ClassicWinWalk::OnSpine(lhs));
+                }
+                MatchValue::StripPrefix(inner, _)
+                | MatchValue::StripSuffix(inner, _)
+                | MatchValue::Lower(inner)
+                | MatchValue::NaturalKey(inner)
+                | MatchValue::CharLen(inner)
+                | MatchValue::CountMatches(inner, _)
+                | MatchValue::DistinctMatches(inner, _)
+                | MatchValue::FirstInFile(inner)
+                | MatchValue::PrevInFile(inner)
+                | MatchValue::PriorCountInFile(inner)
+                | MatchValue::CountInFile(inner) => stack.push(ClassicWinWalk::Disallowed(inner)),
+                MatchValue::Tuple(items) => {
+                    stack.extend(items.iter().map(ClassicWinWalk::Disallowed));
+                }
+                MatchValue::Concat(lhs, rhs) => {
+                    stack.push(ClassicWinWalk::Disallowed(rhs));
+                    stack.push(ClassicWinWalk::Disallowed(lhs));
+                }
+                MatchValue::Path(_)
+                | MatchValue::Bytes(_)
+                | MatchValue::ByteSet(_)
+                | MatchValue::TupleSet(_)
+                | MatchValue::Number(_)
+                | MatchValue::Read(..)
+                | MatchValue::Between(..)
+                | MatchValue::LeadingGap(_)
+                | MatchValue::TrailingGap(_)
+                | MatchValue::AncestorCount(..)
+                | MatchValue::ChildCount(..) => {}
+            },
+            ClassicWinWalk::Disallowed(cur) => match cur {
+                MatchValue::Maximum(_) | MatchValue::DistinctCount(_) => return Flag::Lowered,
+                MatchValue::StripPrefix(inner, _)
+                | MatchValue::StripSuffix(inner, _)
+                | MatchValue::Lower(inner)
+                | MatchValue::NaturalKey(inner)
+                | MatchValue::CharLen(inner)
+                | MatchValue::CountMatches(inner, _)
+                | MatchValue::DistinctMatches(inner, _)
+                | MatchValue::FirstInFile(inner)
+                | MatchValue::PrevInFile(inner)
+                | MatchValue::PriorCountInFile(inner)
+                | MatchValue::CountInFile(inner) => stack.push(ClassicWinWalk::Disallowed(inner)),
+                MatchValue::Tuple(items) => {
+                    stack.extend(items.iter().map(ClassicWinWalk::Disallowed));
+                }
+                MatchValue::Concat(lhs, rhs)
+                | MatchValue::Add(lhs, rhs)
+                | MatchValue::Subtract(lhs, rhs) => {
+                    stack.push(ClassicWinWalk::Disallowed(rhs));
+                    stack.push(ClassicWinWalk::Disallowed(lhs));
+                }
+                MatchValue::Path(_)
+                | MatchValue::Bytes(_)
+                | MatchValue::ByteSet(_)
+                | MatchValue::TupleSet(_)
+                | MatchValue::Number(_)
+                | MatchValue::Read(..)
+                | MatchValue::Between(..)
+                | MatchValue::LeadingGap(_)
+                | MatchValue::TrailingGap(_)
+                | MatchValue::AncestorCount(..)
+                | MatchValue::ChildCount(..) => {}
+            },
         }
+    }
+    match found {
+        Some(series) if series_uses_value(series) == Flag::Lowered => Flag::Raised,
+        _ => Flag::Lowered,
     }
 }
 

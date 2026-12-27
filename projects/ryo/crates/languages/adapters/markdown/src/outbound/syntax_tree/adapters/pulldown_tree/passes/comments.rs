@@ -16,7 +16,10 @@ pub(in super::super) fn collect_comments(
     bom: Offset,
 ) -> Box<[RawComment]> {
     let bom_shift = usize::try_from(u32::from(bom)).unwrap_or(0_usize);
-    let mut out = Vec::new();
+    let mut scanner = CommentScanner {
+        bom,
+        out: Vec::with_capacity(8_usize),
+    };
     for rec in nodes {
         if !matches!(rec.kind, Node::HtmlBlock | Node::InlineHtml) {
             continue;
@@ -30,9 +33,9 @@ pub(in super::super) fn collect_comments(
         let Some(slice) = source.0.get(start..end) else {
             continue;
         };
-        scan_html_comments(slice, start, bom, &mut out);
+        scanner.scan_html_comments(slice, start);
     }
-    out.into_boxed_slice()
+    scanner.out.into_boxed_slice()
 }
 
 /// Scan state while locating non-overlapping HTML `<!-- ... -->` comments in one linear pass.
@@ -48,55 +51,77 @@ enum CommentScan {
     },
 }
 
-/// Scan `slice` (starting at `base` in `source`) for all non-overlapping `<!-- ... -->` comments.
-fn scan_html_comments(slice: &str, base: usize, bom: Offset, out: &mut Vec<RawComment>) {
-    let bytes = slice.as_bytes();
-    let open = HTML_COMMENT_OPEN.as_bytes();
-    let close = HTML_COMMENT_CLOSE.as_bytes();
-    let mut state = CommentScan::Outside;
-    let mut cursor = 0_usize;
-    while cursor < bytes.len() {
-        match state {
-            CommentScan::Outside => {
-                let end = cursor.saturating_add(open.len());
-                if bytes.get(cursor..end) == Some(open) {
-                    state = CommentScan::Inside {
-                        open_pos: cursor,
-                        inner_start: end,
-                    };
-                    cursor = end;
-                } else {
-                    cursor = cursor.saturating_add(1_usize);
+/// Stateful HTML comment scanner accumulating `RawComment` spans.
+struct CommentScanner {
+    /// Leading BOM byte shift.
+    bom: Offset,
+    /// Collected raw HTML comments in source order.
+    out: Vec<RawComment>,
+}
+
+impl CommentScanner {
+    /// Scan `slice` (starting at `base` in `source`) for all non-overlapping `<!-- ... -->` comments.
+    fn scan_html_comments(&mut self, slice: &str, base: usize) {
+        let bytes = slice.as_bytes();
+        let open = HTML_COMMENT_OPEN.as_bytes();
+        let close = HTML_COMMENT_CLOSE.as_bytes();
+        let mut state = CommentScan::Outside;
+        let mut cursor = 0_usize;
+        while cursor < bytes.len() {
+            match state {
+                CommentScan::Outside => {
+                    let end = cursor.saturating_add(open.len());
+                    if bytes.get(cursor..end) == Some(open) {
+                        state = CommentScan::Inside {
+                            open_pos: cursor,
+                            inner_start: end,
+                        };
+                        cursor = end;
+                    } else {
+                        cursor = cursor.saturating_add(1_usize);
+                    }
                 }
-            }
-            CommentScan::Inside {
-                open_pos,
-                inner_start,
-            } => {
-                let end = cursor.saturating_add(close.len());
-                if bytes.get(cursor..end) == Some(close) {
-                    let inner_end = cursor;
-                    let inner = slice.get(inner_start..inner_end).unwrap_or_default();
-                    let lead = inner.len().saturating_sub(inner.trim_start().len());
-                    let trail = inner.len().saturating_sub(inner.trim_end().len());
-                    let body_start = inner_start.saturating_add(lead).min(inner_end);
-                    let body_end = inner_end.saturating_sub(trail).max(body_start);
-                    let span = ByteSpan {
-                        start: schemas::file_offset(bom, SourcePos(base.saturating_add(open_pos))),
-                        end: schemas::file_offset(bom, SourcePos(base.saturating_add(end))),
-                    };
-                    let body = ByteSpan {
-                        start: schemas::file_offset(
-                            bom,
-                            SourcePos(base.saturating_add(body_start)),
-                        ),
-                        end: schemas::file_offset(bom, SourcePos(base.saturating_add(body_end))),
-                    };
-                    out.push(RawComment { span, body });
-                    state = CommentScan::Outside;
-                    cursor = end;
-                } else {
-                    cursor = cursor.saturating_add(1_usize);
+                CommentScan::Inside {
+                    open_pos,
+                    inner_start,
+                } => {
+                    let end = cursor.saturating_add(close.len());
+                    if bytes.get(cursor..end) == Some(close) {
+                        let inner_end = cursor;
+                        let mut inner = "";
+                        if let Some(sub) = slice.get(inner_start..inner_end) {
+                            inner = sub;
+                        }
+                        let lead = inner.len().saturating_sub(inner.trim_start().len());
+                        let trail = inner.len().saturating_sub(inner.trim_end().len());
+                        let body_start = inner_start.saturating_add(lead).min(inner_end);
+                        let body_end = inner_end.saturating_sub(trail).max(body_start);
+                        let span = ByteSpan {
+                            start: schemas::file_offset(
+                                self.bom,
+                                SourcePos(base.saturating_add(open_pos)),
+                            ),
+                            end: schemas::file_offset(
+                                self.bom,
+                                SourcePos(base.saturating_add(end)),
+                            ),
+                        };
+                        let body = ByteSpan {
+                            start: schemas::file_offset(
+                                self.bom,
+                                SourcePos(base.saturating_add(body_start)),
+                            ),
+                            end: schemas::file_offset(
+                                self.bom,
+                                SourcePos(base.saturating_add(body_end)),
+                            ),
+                        };
+                        self.out.push(RawComment { span, body });
+                        state = CommentScan::Outside;
+                        cursor = end;
+                    } else {
+                        cursor = cursor.saturating_add(1_usize);
+                    }
                 }
             }
         }

@@ -43,10 +43,12 @@ pub(super) fn verify_vocabulary() -> Result<(), ReplayError> {
     }
     let mut buffer = TokenWordBuffer::empty();
     let batch = token_words::factory::new(author_fixture::table(), Off).collect_words(
-        &mut vocabulary,
+        token_words::types::TokenWordSink {
+            symbols: &mut vocabulary,
+            words: &mut buffer,
+        },
         source,
         kinds.0.iter().copied().map(TokenWordSpelling::Text),
-        &mut buffer,
     );
     if batch != [Symbol::from(0_u32), Symbol::from(1_u32)] {
         return Err(ReplayError::new("token batch lost its spelling order"));

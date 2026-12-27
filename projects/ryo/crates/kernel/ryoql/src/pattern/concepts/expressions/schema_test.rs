@@ -1,5 +1,6 @@
 //! Proof of property, expression, comparison, and disjunction combinators in `pattern::concepts::expressions::schema`.
-use super::schema::{ParsedComparison, ParsedOrGroup, ParsedProperty};
+use super::schema::{ParsedComparison, ParsedProperty};
+use crate::pattern::concepts::compare::schema::ParsedOrGroup;
 use crate::pattern::schema::AllowInlineFacts;
 use crate::pattern::types::{NodeProperty, WrittenValue};
 use crate::query_tokens;

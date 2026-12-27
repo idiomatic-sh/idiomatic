@@ -383,46 +383,49 @@ pub(super) fn build_line_index(source: SqlSource<'_>, out: &mut LineIndex) {
         if byte == b'\n' {
             let line_end = idx.saturating_add(1_usize);
             match encoding {
-                LineBytes::Ascii => push_ascii_line(line_start, out),
-                LineBytes::Utf8 => push_utf8_line(source, line_start, line_end, out),
+                LineBytes::Ascii => out.push_ascii_line(line_start),
+                LineBytes::Utf8 => out.push_utf8_line(source, line_start, line_end),
             }
             line_start = line_end;
             encoding = LineBytes::Ascii;
         }
     }
     match encoding {
-        LineBytes::Ascii => push_ascii_line(line_start, out),
-        LineBytes::Utf8 => push_utf8_line(source, line_start, bytes.len(), out),
+        LineBytes::Ascii => out.push_ascii_line(line_start),
+        LineBytes::Utf8 => out.push_utf8_line(source, line_start, bytes.len()),
     }
 }
 
-/// Append one pure-ASCII line start entry without scanning char boundaries.
-fn push_ascii_line(line_start: usize, out: &mut LineIndex) {
-    out.lines.push(LineStart {
-        start: checked_u32(line_start),
-        chars: LineCharMap::Ascii,
-    });
-}
+impl LineIndex {
+    /// Append one pure-ASCII line start entry without scanning char boundaries.
+    fn push_ascii_line(&mut self, line_start: usize) {
+        self.lines.push(LineStart {
+            start: checked_u32(line_start),
+            chars: LineCharMap::Ascii,
+        });
+    }
 
-/// Append one non-ASCII line start entry and index its UTF-8 char byte offsets once.
-fn push_utf8_line(source: SqlSource<'_>, line_start: usize, line_end: usize, out: &mut LineIndex) {
-    let table_start = checked_u32(out.utf8_col_bytes.len());
-    let slice = source.0.get(line_start..line_end).unwrap_or_default();
-    for (byte_idx, _) in slice.char_indices() {
-        #[cfg(test)]
-        {
-            out.utf8_index_steps = out.utf8_index_steps.saturating_add(1_usize);
+    /// Append one non-ASCII line start entry and index its UTF-8 char byte offsets once.
+    fn push_utf8_line(&mut self, source: SqlSource<'_>, line_start: usize, line_end: usize) {
+        let table_start = checked_u32(self.utf8_col_bytes.len());
+        if let Some(slice) = source.0.get(line_start..line_end) {
+            for (byte_idx, _) in slice.char_indices() {
+                #[cfg(test)]
+                {
+                    self.utf8_index_steps = self.utf8_index_steps.saturating_add(1_usize);
+                }
+                self.utf8_col_bytes.push(checked_u32(byte_idx));
+            }
         }
-        out.utf8_col_bytes.push(checked_u32(byte_idx));
+        let table_end = checked_u32(self.utf8_col_bytes.len());
+        self.lines.push(LineStart {
+            start: checked_u32(line_start),
+            chars: LineCharMap::Utf8 {
+                start: table_start,
+                end: table_end,
+            },
+        });
     }
-    let table_end = checked_u32(out.utf8_col_bytes.len());
-    out.lines.push(LineStart {
-        start: checked_u32(line_start),
-        chars: LineCharMap::Utf8 {
-            start: table_start,
-            end: table_end,
-        },
-    });
 }
 
 /// Convert a 1-based `(line, column)` `sqlparser::tokenizer::Location` into a UTF-8 byte `Offset` in O(1).

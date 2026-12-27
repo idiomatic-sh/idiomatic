@@ -241,11 +241,17 @@ pub(crate) struct CompiledShape {
     pub(crate) needs_parent: Flag,
 }
 
-/// Detach child edge slices from `edges` onto `stack` so dropping `CompiledShape` is non-recursive.
-fn enqueue_child_edges(edges: &mut [CompiledEdge], stack: &mut Vec<Box<[CompiledEdge]>>) {
-    for edge in edges {
-        if !edge.target.edges.is_empty() {
-            stack.push(std::mem::replace(&mut edge.target.edges, Box::new([])));
+/// Explicit non-recursive drop stack for `CompiledShape`.
+struct ShapeDropStack(Vec<Box<[CompiledEdge]>>);
+
+impl ShapeDropStack {
+    /// Detach child edge slices from `edges` onto the stack so dropping `CompiledShape` is non-recursive.
+    fn push_children(&mut self, mut edges: Box<[CompiledEdge]>) {
+        for edge in &mut edges {
+            if !edge.target.edges.is_empty() {
+                self.0
+                    .push(std::mem::replace(&mut edge.target.edges, Box::new([])));
+            }
         }
     }
 }
@@ -255,10 +261,9 @@ impl Drop for CompiledShape {
         if self.edges.is_empty() {
             return;
         }
-        let mut stack: Vec<Box<[CompiledEdge]>> =
-            vec![std::mem::replace(&mut self.edges, Box::new([]))];
-        while let Some(mut edges) = stack.pop() {
-            enqueue_child_edges(&mut edges, &mut stack);
+        let mut stack = ShapeDropStack(vec![std::mem::replace(&mut self.edges, Box::new([]))]);
+        while let Some(edges) = stack.0.pop() {
+            stack.push_children(edges);
         }
     }
 }

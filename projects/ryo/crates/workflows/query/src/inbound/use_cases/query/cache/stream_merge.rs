@@ -82,129 +82,139 @@ fn index_existing_file(
     }))
 }
 
-/// Copy one raw encoded entry from `src` at `span` directly into `out` without allocating hit vecs.
-fn copy_raw_entry<W>(
-    src: &mut File,
-    span: RawEntrySpan,
-    copy_buf: &mut [u8; RAW_COPY_CHUNK_BYTES],
-    out: &mut HashingWriter<W>,
-) -> Result<(), CacheError>
+/// Streaming merger interleaving raw unchanged on-disk entries with newly encoded pending entries.
+struct StreamMerger<W> {
+    /// Open existing `.ryocache` source file positioned for raw entry reads.
+    src: File,
+    /// Fixed stack transfer buffer reused across raw entry copies.
+    copy_buf: [u8; RAW_COPY_CHUNK_BYTES],
+    /// Checksummed output writer enforcing the maximum serialized body byte cap.
+    out: HashingWriter<W>,
+}
+
+impl<W> StreamMerger<W>
 where
     W: Write,
 {
-    let pos = map_err(src.seek(SeekFrom::Start(span.offset)), CacheError::ReadIo)?;
-    if pos != span.offset {
-        return Err(CacheError::Corrupt);
-    }
-    let mut remaining = span.len;
-    while remaining > 0_usize {
-        let step = remaining.min(copy_buf.len());
-        let slice = copy_buf.get_mut(..step).ok_or(CacheError::Corrupt)?;
-        match src.read_exact(slice) {
-            Ok(()) => {}
-            Err(err) if err.kind() == ErrorKind::UnexpectedEof => return Err(CacheError::Corrupt),
-            Err(_) => return Err(CacheError::ReadIo),
+    /// Copy one raw encoded entry from `self.src` at `span` directly into `self.out`.
+    fn copy_raw_entry(&mut self, span: RawEntrySpan) -> Result<(), CacheError> {
+        let pos = map_err(
+            self.src.seek(SeekFrom::Start(span.offset)),
+            CacheError::ReadIo,
+        )?;
+        if pos != span.offset {
+            return Err(CacheError::Corrupt);
         }
-        out.write_all(slice)?;
-        remaining = remaining.saturating_sub(step);
-    }
-    Ok(())
-}
-
-/// Write a single pending `(CacheKey, CachedOutcome)` entry into `out`.
-fn write_pending_entry<W>(
-    key: &CacheKey,
-    outcome: &CachedOutcome,
-    out: &mut HashingWriter<W>,
-) -> Result<(), CacheError>
-where
-    W: Write,
-{
-    out.write_u32_len(key.path.len())?;
-    out.write_all(key.path.as_bytes())?;
-    out.write_all(&key.source_len.to_le_bytes())?;
-    out.write_all(&key.source_sha256)?;
-    out.write_outcome(outcome)
-}
-
-/// Stream-merge `pending` entries with any existing on-disk `.ryocache` entries into `sink`.
-fn stream_merged_entries<W>(
-    src: &mut File,
-    existing: BTreeMap<CacheKey, RawEntrySpan>,
-    pending: BTreeMap<CacheKey, CachedOutcome>,
-    fingerprint: ProgramFingerprint,
-    limits: CacheLimits,
-    sink: W,
-) -> Result<(), CacheError>
-where
-    W: Write,
-{
-    let total_entries = existing
-        .len()
-        .checked_add(pending.len())
-        .ok_or(CacheError::EncodingOverflow)?;
-    if total_entries > limits.entries {
-        return Err(CacheError::LimitExceeded);
-    }
-    let mut exact_bytes = CACHE_MAGIC.len() + 32_usize + 8_usize + CHECKSUM_BYTES;
-    for span in existing.values() {
-        exact_bytes = exact_bytes
-            .checked_add(span.len)
-            .ok_or(CacheError::EncodingOverflow)?;
-    }
-    for (key, outcome) in &pending {
-        let entry_bytes = encoded_entry_bytes(key, outcome, limits)?;
-        exact_bytes = exact_bytes
-            .checked_add(entry_bytes)
-            .ok_or(CacheError::EncodingOverflow)?;
-    }
-    if exact_bytes > limits.file_bytes {
-        return Err(CacheError::LimitExceeded);
-    }
-
-    let mut out = HashingWriter {
-        inner: sink,
-        hasher: Sha256::new(),
-        written: 0_usize,
-        max_body_bytes: limits.file_bytes.saturating_sub(CHECKSUM_BYTES),
-    };
-    out.write_all(CACHE_MAGIC)?;
-    out.write_all(fingerprint.as_bytes())?;
-    let count = map_err(u64::try_from(total_entries), CacheError::EncodingOverflow)?;
-    out.write_all(&count.to_le_bytes())?;
-
-    let mut copy_buf = [0_u8; RAW_COPY_CHUNK_BYTES];
-    let mut left = existing.into_iter().peekable();
-    let mut right = pending.into_iter().peekable();
-    loop {
-        match (left.peek(), right.peek()) {
-            (Some((lk, _)), Some((rk, _))) => match lk.cmp(rk) {
-                CmpOrdering::Less => {
-                    if let Some((_, span)) = left.next() {
-                        copy_raw_entry(src, span, &mut copy_buf, &mut out)?;
-                    }
+        let mut remaining = span.len;
+        let chunks = remaining.div_ceil(self.copy_buf.len());
+        for _ in 0_usize..chunks {
+            let step = remaining.min(self.copy_buf.len());
+            let slice = self.copy_buf.get_mut(..step).ok_or(CacheError::Corrupt)?;
+            match self.src.read_exact(slice) {
+                Ok(()) => {}
+                Err(err) if err.kind() == ErrorKind::UnexpectedEof => {
+                    return Err(CacheError::Corrupt);
                 }
-                CmpOrdering::Greater => {
-                    if let Some((key, outcome)) = right.next() {
-                        write_pending_entry(&key, &outcome, &mut out)?;
-                    }
-                }
-                CmpOrdering::Equal => return Err(CacheError::DuplicateKey),
+                Err(_) => return Err(CacheError::ReadIo),
+            }
+            self.out.write_all(slice)?;
+            remaining = remaining.saturating_sub(step);
+        }
+        Ok(())
+    }
+
+    /// Write a single pending `(CacheKey, CachedOutcome)` entry into `self.out`.
+    fn write_pending_entry(
+        &mut self,
+        key: &CacheKey,
+        outcome: &CachedOutcome,
+    ) -> Result<(), CacheError> {
+        self.out.write_u32_len(key.path.len())?;
+        self.out.write_all(key.path.as_bytes())?;
+        self.out.write_all(&key.source_len.to_le_bytes())?;
+        self.out.write_all(&key.source_sha256)?;
+        self.out.write_outcome(outcome)
+    }
+
+    /// Stream-merge `pending` entries with existing on-disk `.ryocache` entries into `sink`.
+    fn run(
+        src: File,
+        existing: BTreeMap<CacheKey, RawEntrySpan>,
+        pending: BTreeMap<CacheKey, CachedOutcome>,
+        fingerprint: ProgramFingerprint,
+        limits: CacheLimits,
+        sink: W,
+    ) -> Result<(), CacheError> {
+        let total_entries = existing
+            .len()
+            .checked_add(pending.len())
+            .ok_or(CacheError::EncodingOverflow)?;
+        if total_entries > limits.entries {
+            return Err(CacheError::LimitExceeded);
+        }
+        let mut exact_bytes = CACHE_MAGIC.len() + 32_usize + 8_usize + CHECKSUM_BYTES;
+        for span in existing.values() {
+            exact_bytes = exact_bytes
+                .checked_add(span.len)
+                .ok_or(CacheError::EncodingOverflow)?;
+        }
+        for (key, outcome) in &pending {
+            let entry_bytes = encoded_entry_bytes(key, outcome, limits)?;
+            exact_bytes = exact_bytes
+                .checked_add(entry_bytes)
+                .ok_or(CacheError::EncodingOverflow)?;
+        }
+        if exact_bytes > limits.file_bytes {
+            return Err(CacheError::LimitExceeded);
+        }
+
+        let mut merger = Self {
+            src,
+            copy_buf: [0_u8; RAW_COPY_CHUNK_BYTES],
+            out: HashingWriter {
+                inner: sink,
+                hasher: Sha256::new(),
+                written: 0_usize,
+                max_body_bytes: limits.file_bytes.saturating_sub(CHECKSUM_BYTES),
             },
-            (Some(_), None) => {
-                if let Some((_, span)) = left.next() {
-                    copy_raw_entry(src, span, &mut copy_buf, &mut out)?;
+        };
+        merger.out.write_all(CACHE_MAGIC)?;
+        merger.out.write_all(fingerprint.as_bytes())?;
+        let count = map_err(u64::try_from(total_entries), CacheError::EncodingOverflow)?;
+        merger.out.write_all(&count.to_le_bytes())?;
+
+        let mut left = existing.into_iter().peekable();
+        let mut right = pending.into_iter().peekable();
+        loop {
+            match (left.peek(), right.peek()) {
+                (Some((lk, _)), Some((rk, _))) => match lk.cmp(rk) {
+                    CmpOrdering::Less => {
+                        if let Some((_, span)) = left.next() {
+                            merger.copy_raw_entry(span)?;
+                        }
+                    }
+                    CmpOrdering::Greater => {
+                        if let Some((key, outcome)) = right.next() {
+                            merger.write_pending_entry(&key, &outcome)?;
+                        }
+                    }
+                    CmpOrdering::Equal => return Err(CacheError::DuplicateKey),
+                },
+                (Some(_), None) => {
+                    if let Some((_, span)) = left.next() {
+                        merger.copy_raw_entry(span)?;
+                    }
                 }
-            }
-            (None, Some(_)) => {
-                if let Some((key, outcome)) = right.next() {
-                    write_pending_entry(&key, &outcome, &mut out)?;
+                (None, Some(_)) => {
+                    if let Some((key, outcome)) = right.next() {
+                        merger.write_pending_entry(&key, &outcome)?;
+                    }
                 }
+                (None, None) => break,
             }
-            (None, None) => break,
         }
+        merger.out.finish()
     }
-    out.finish()
 }
 
 /// Whether an existing cache entry path is superseded by a newly inserted batch.
@@ -236,7 +246,7 @@ pub(super) fn flush_streaming_merge(
     limits: CacheLimits,
 ) -> Result<(), CacheError> {
     let Some(ExistingCacheIndex {
-        file: mut src_file,
+        file: src_file,
         entries: mut existing,
     }) = index_existing_file(file, fingerprint, domain, limits)?
     else {
@@ -278,18 +288,11 @@ pub(super) fn flush_streaming_merge(
         CacheError::WriteIo,
     )?;
     let buffered: BufWriter<File> = BufWriter::with_capacity(STREAM_BUFFER_BYTES, handle);
-    if let Err(err) = stream_merged_entries(
-        &mut src_file,
-        existing,
-        pending,
-        fingerprint,
-        limits,
-        buffered,
-    ) {
+    if let Err(err) = StreamMerger::run(src_file, existing, pending, fingerprint, limits, buffered)
+    {
         remove_file_quiet(&tmp);
         return Err(err);
     }
-    drop(src_file);
     if fs::rename(&tmp, file).is_err() {
         remove_file_quiet(&tmp);
         return Err(CacheError::WriteIo);

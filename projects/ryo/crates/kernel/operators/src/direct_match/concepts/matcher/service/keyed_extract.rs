@@ -5,8 +5,8 @@ use super::super::constants::{
 };
 use super::super::interface::MatcherServicePort;
 use super::super::types::{
-    DescKeyIndex, EdgeKeyOwned, FloatKeyText, HashedKey, KeyHash, KeyNum, MatchKeyProbe,
-    SiblingBucket, SiblingKeyIndex,
+    EdgeKeyOwned, FloatKeyText, HashedKey, KeyHash, KeyNum, MatchKeyProbe, SiblingBucket,
+    SiblingKeyIndex,
 };
 use super::{MatcherSessionService, checks, local};
 use crate::direct_match::schema::internal::DirectBoundNode;
@@ -73,46 +73,15 @@ fn hash_float_key(norm: &str) -> KeyHash {
     KeyHash(hasher.finish())
 }
 
-/// Insert one concrete hash into `index`.
-fn insert_one_hash<Node>(index: &mut SiblingKeyIndex<Node>, hash_val: KeyHash, cand_idx: Count) {
-    if let Some(entry) = index.buckets.get_mut(&hash_val) {
-        entry.push_dedup(cand_idx);
-        index.has_any_duplicate = Flag::Raised;
-    } else {
-        index
-            .buckets
-            .extend([(hash_val, SiblingBucket::One(cand_idx))]);
-    }
-}
-
-/// Insert one concrete hash into a `DescKeyIndex` bucket map, recording multi-entry bucket keys.
-fn insert_one_desc_hash<Node>(index: &mut DescKeyIndex<Node>, hash_val: KeyHash, cand_idx: Count) {
-    if let Some(entry) = index.buckets.get_mut(&hash_val) {
-        let was_one = matches!(entry, SiblingBucket::One(_));
-        entry.push_dedup(cand_idx);
-        if was_one && matches!(entry, SiblingBucket::Many(_)) {
-            index.multi_bucket_keys.push(hash_val);
-        }
-    } else {
-        index
-            .buckets
-            .extend([(hash_val, SiblingBucket::One(cand_idx))]);
-    }
-}
-
-/// Insert a hashed descendant key for candidate index `cand_idx` into `index`.
-pub(super) fn record_desc_key_hash<Node>(
-    index: &mut DescKeyIndex<Node>,
-    key_hash: HashedKey,
-    cand_idx: Count,
-) {
-    match key_hash {
-        HashedKey::One(hash_val) => insert_one_desc_hash(index, hash_val, cand_idx),
-        HashedKey::Two(first_hash, second_hash) => {
-            insert_one_desc_hash(index, first_hash, cand_idx);
-            if second_hash != first_hash {
-                insert_one_desc_hash(index, second_hash, cand_idx);
-            }
+impl<Node> SiblingKeyIndex<Node> {
+    /// Insert one concrete hash into this sibling index.
+    fn insert_one_hash(&mut self, hash_val: KeyHash, cand_idx: Count) {
+        if let Some(entry) = self.buckets.get_mut(&hash_val) {
+            entry.push_dedup(cand_idx);
+            self.has_any_duplicate = Flag::Raised;
+        } else {
+            self.buckets
+                .extend([(hash_val, SiblingBucket::One(cand_idx))]);
         }
     }
 }
@@ -124,11 +93,11 @@ pub(super) fn record_key_hash<Node>(
     cand_idx: Count,
 ) {
     match key_hash {
-        HashedKey::One(hash_val) => insert_one_hash(index, hash_val, cand_idx),
+        HashedKey::One(hash_val) => index.insert_one_hash(hash_val, cand_idx),
         HashedKey::Two(first_hash, second_hash) => {
-            insert_one_hash(index, first_hash, cand_idx);
+            index.insert_one_hash(first_hash, cand_idx);
             if second_hash != first_hash {
-                insert_one_hash(index, second_hash, cand_idx);
+                index.insert_one_hash(second_hash, cand_idx);
             }
         }
     }
@@ -246,23 +215,24 @@ where
     }
 }
 
-/// Hash a materialized syntax fact value into `hasher` for sibling key bucketing.
-fn hash_fact_value(val: &SyntaxValue, hasher: &mut FxHasher) -> MatchKeyProbe<HashedKey> {
+/// Hash a materialized syntax fact value for sibling key bucketing.
+fn hash_fact_value(val: &SyntaxValue) -> MatchKeyProbe<HashedKey> {
+    let mut hasher = FxHasher::default();
     match val {
         SyntaxValue::Number(num) => {
-            KEY_TAG_NUM.hash(hasher);
-            i64::from(*num).hash(hasher);
+            KEY_TAG_NUM.hash(&mut hasher);
+            i64::from(*num).hash(&mut hasher);
             MatchKeyProbe::Present(HashedKey::One(KeyHash(hasher.finish())))
         }
         SyntaxValue::Text(text) => {
-            KEY_TAG_TEXT.hash(hasher);
-            text.as_str().hash(hasher);
+            KEY_TAG_TEXT.hash(&mut hasher);
+            text.as_bytes().hash(&mut hasher);
             MatchKeyProbe::Present(HashedKey::One(KeyHash(hasher.finish())))
         }
         SyntaxValue::Expression(expr_key) => {
-            KEY_TAG_EXPR.hash(hasher);
-            expr_key.shape.as_ref().hash(hasher);
-            expr_key.literals.len().hash(hasher);
+            KEY_TAG_EXPR.hash(&mut hasher);
+            expr_key.shape.as_ref().hash(&mut hasher);
+            expr_key.literals.len().hash(&mut hasher);
             MatchKeyProbe::Present(HashedKey::One(KeyHash(hasher.finish())))
         }
         SyntaxValue::FloatOrder { key, precision } => {
@@ -361,8 +331,20 @@ where
             ))))
         }
         MatchProperty::Fact(fact_prop) => {
+            if local::is_borrowed_text_fact(fact_prop) == Flag::Raised
+                && let DirectBoundNode::Node(node) = slot.node
+            {
+                return match session.tree.with_fact_bytes(node, fact_prop, |bytes| {
+                    KEY_TAG_TEXT.hash(&mut hasher);
+                    bytes.hash(&mut hasher);
+                    HashedKey::One(KeyHash(hasher.finish()))
+                })? {
+                    FactBytesMatch::Found(key_hash) => Ok(MatchKeyProbe::Present(key_hash)),
+                    FactBytesMatch::Absent => Ok(MatchKeyProbe::Absent),
+                };
+            }
             let val = checks::read_bound_fact(session, slot.node, fact_prop)?;
-            Ok(hash_fact_value(&val, &mut hasher))
+            Ok(hash_fact_value(&val))
         }
         MatchProperty::File
         | MatchProperty::FileLines

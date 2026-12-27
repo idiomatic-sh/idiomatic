@@ -3,7 +3,7 @@
 mod query_facts;
 
 use super::passes::{
-    children, early_syntax, facts, flow, flow_reach_scan, semantics_locate, single_child, tokens,
+    children, early_syntax, facts, flow, flow_reach_scan, semantics_locate, single_child,
     walk::OxcPreorderWalkService,
 };
 use super::schemas;
@@ -402,13 +402,12 @@ where
 
     fn tokens(&self, node: Self::Node, selection: TokenSelection, out: &mut Vec<SyntaxToken>) {
         let mut scratch = self.token_scratch.borrow_mut();
-        tokens::push_node_tokens(
+        scratch.push_node_tokens(
             self.parsed,
             self.source,
             self.source_len,
             node,
             selection,
-            &mut scratch,
             out,
         );
     }
@@ -503,7 +502,7 @@ where
                 return NodeLookup::Absent;
             };
             let mut cache = self.locate_cache.borrow_mut();
-            semantics_locate::resolve_and_locate_edge(
+            cache.resolve_and_locate_edge(
                 scoping,
                 SemanticEdgeQuery {
                     root: self.root(),
@@ -513,7 +512,6 @@ where
                 },
                 native,
                 &mut ignored,
-                &mut cache,
             )
         })
     }
@@ -532,7 +530,7 @@ where
                 return NodeLookup::Absent;
             };
             let mut cache = self.locate_cache.borrow_mut();
-            semantics_locate::resolve_and_locate_edge(
+            cache.resolve_and_locate_edge(
                 scoping,
                 SemanticEdgeQuery {
                     root: self.root(),
@@ -542,7 +540,6 @@ where
                 },
                 native,
                 ancestors,
-                &mut cache,
             )
         })
     }

@@ -60,7 +60,11 @@ pub(in super::super) fn capabilities() -> ProviderCapabilities {
 pub(super) fn raw_slice(flat: FlatJsonNode, source: SourceText<'_>) -> &str {
     let start = schemas::u32_to_usize(flat.start);
     let end = schemas::u32_to_usize(flat.end);
-    source.0.get(start..end).unwrap_or_default()
+    let mut text = "";
+    if let Some(sub) = source.0.get(start..end) {
+        text = sub;
+    }
+    text
 }
 
 /// Borrowed raw content between quotes for a `FlatKind::String` node.
@@ -68,7 +72,11 @@ pub(super) fn raw_slice(flat: FlatJsonNode, source: SourceText<'_>) -> &str {
 pub(super) fn string_inner_slice(flat: FlatJsonNode, source: SourceText<'_>) -> &str {
     let start = schemas::u32_to_usize(flat.start).saturating_add(1_usize);
     let end = schemas::u32_to_usize(flat.end).saturating_sub(1_usize);
-    source.0.get(start..end).unwrap_or_default()
+    let mut text = "";
+    if let Some(sub) = source.0.get(start..end) {
+        text = sub;
+    }
+    text
 }
 
 /// Parse 4 ASCII hex digits starting at `pos` inside a validated JSON string body.
@@ -89,44 +97,28 @@ fn decode_hex4(bytes: &[u8], pos: usize) -> u32 {
     acc
 }
 
-/// Decode one validated escape sequence at `bytes[esc_pos] == b'\\'`, appending to `out`.
-fn decode_one_escape(bytes: &[u8], esc_pos: usize, out: &mut String) -> usize {
+/// Decoded character and next byte index produced by one JSON backslash escape sequence.
+enum DecodedEscape {
+    /// Emitted scalar value and the byte offset immediately after the escape.
+    Char(char, usize),
+    /// Malformed or truncated escape advancing directly to `next_pos`.
+    Skip(usize),
+}
+
+/// Decode one validated escape sequence at `bytes[esc_pos] == b'\\'`.
+fn decode_one_escape(bytes: &[u8], esc_pos: usize) -> DecodedEscape {
     let Some(&kind) = bytes.get(esc_pos.saturating_add(1_usize)) else {
-        return bytes.len();
+        return DecodedEscape::Skip(bytes.len());
     };
     match kind {
-        b'"' => {
-            out.push('"');
-            esc_pos.saturating_add(2_usize)
-        }
-        b'\\' => {
-            out.push('\\');
-            esc_pos.saturating_add(2_usize)
-        }
-        b'/' => {
-            out.push('/');
-            esc_pos.saturating_add(2_usize)
-        }
-        b'b' => {
-            out.push('\u{08}');
-            esc_pos.saturating_add(2_usize)
-        }
-        b'f' => {
-            out.push('\u{0C}');
-            esc_pos.saturating_add(2_usize)
-        }
-        b'n' => {
-            out.push('\n');
-            esc_pos.saturating_add(2_usize)
-        }
-        b'r' => {
-            out.push('\r');
-            esc_pos.saturating_add(2_usize)
-        }
-        b't' => {
-            out.push('\t');
-            esc_pos.saturating_add(2_usize)
-        }
+        b'"' => DecodedEscape::Char('"', esc_pos.saturating_add(2_usize)),
+        b'\\' => DecodedEscape::Char('\\', esc_pos.saturating_add(2_usize)),
+        b'/' => DecodedEscape::Char('/', esc_pos.saturating_add(2_usize)),
+        b'b' => DecodedEscape::Char('\u{08}', esc_pos.saturating_add(2_usize)),
+        b'f' => DecodedEscape::Char('\u{0C}', esc_pos.saturating_add(2_usize)),
+        b'n' => DecodedEscape::Char('\n', esc_pos.saturating_add(2_usize)),
+        b'r' => DecodedEscape::Char('\r', esc_pos.saturating_add(2_usize)),
+        b't' => DecodedEscape::Char('\t', esc_pos.saturating_add(2_usize)),
         b'u' => {
             let hex_pos = esc_pos.saturating_add(2_usize);
             let code = decode_hex4(bytes, hex_pos);
@@ -137,17 +129,18 @@ fn decode_one_escape(bytes: &[u8], esc_pos: usize, out: &mut String) -> usize {
                 let combined = 0x10000_u32
                     .saturating_add((code.saturating_sub(0xD800_u32)) << 10_u32)
                     .saturating_add(low.saturating_sub(0xDC00_u32));
-                if let Some(ch) = char::from_u32(combined) {
-                    out.push(ch);
-                }
-                return low_hex.saturating_add(4_usize);
+                let next_pos = low_hex.saturating_add(4_usize);
+                return match char::from_u32(combined) {
+                    Some(ch) => DecodedEscape::Char(ch, next_pos),
+                    None => DecodedEscape::Skip(next_pos),
+                };
             }
-            if let Some(ch) = char::from_u32(code) {
-                out.push(ch);
+            match char::from_u32(code) {
+                Some(ch) => DecodedEscape::Char(ch, after_first),
+                None => DecodedEscape::Skip(after_first),
             }
-            after_first
         }
-        _ => esc_pos.saturating_add(2_usize),
+        _ => DecodedEscape::Skip(esc_pos.saturating_add(2_usize)),
     }
 }
 
@@ -156,17 +149,23 @@ pub(super) fn decode_json_string_into(inner: &str, out: &mut String) {
     let bytes = inner.as_bytes();
     out.reserve(bytes.len());
     let mut chunk_start = 0_usize;
-    let mut idx = 0_usize;
-    while let Some(&byte) = bytes.get(idx) {
-        if byte == b'\\' {
-            if let Some(prefix) = inner.get(chunk_start..idx) {
-                out.push_str(prefix);
-            }
-            idx = decode_one_escape(bytes, idx, out);
-            chunk_start = idx;
+    let mut skip_until = 0_usize;
+    for (idx, &byte) in bytes.iter().enumerate() {
+        if idx < skip_until || byte != b'\\' {
             continue;
         }
-        idx = idx.saturating_add(1_usize);
+        if let Some(prefix) = inner.get(chunk_start..idx) {
+            out.push_str(prefix);
+        }
+        let next_pos = match decode_one_escape(bytes, idx) {
+            DecodedEscape::Char(ch, next) => {
+                out.push(ch);
+                next
+            }
+            DecodedEscape::Skip(next) => next,
+        };
+        chunk_start = next_pos;
+        skip_until = next_pos;
     }
     if let Some(tail) = inner.get(chunk_start..) {
         out.push_str(tail);
@@ -182,15 +181,6 @@ enum DecodedString<'a> {
 }
 
 impl DecodedString<'_> {
-    /// Borrow the decoded UTF-8 string slice.
-    #[inline]
-    fn as_str(&self) -> &str {
-        match self {
-            Self::Borrowed(text) => text,
-            Self::Owned(text) => text.as_str(),
-        }
-    }
-
     /// Convert into `SyntaxValue::Text`.
     #[inline]
     fn into_syntax_value(self) -> SyntaxValue {
@@ -534,165 +524,251 @@ fn expression_key(
     if flat.kind == FlatKind::JsonText {
         return Err(FactMiss::Inapplicable);
     }
-    let mut buf = String::new();
+    let mut writer = CanonicalWriter {
+        nodes,
+        source,
+        out: String::with_capacity(32_usize),
+        decode_scratch: String::new(),
+        key_arena: String::new(),
+        members: Vec::new(),
+    };
+    writer.prepare_sorted_members(node.0, flat.subtree_end);
+
+    let mut stack = Vec::with_capacity(16_usize);
     if flat.kind == FlatKind::Member {
-        let key_idx = node.0.saturating_add(1_u32);
-        let val_idx = node.0.saturating_add(2_u32);
-        if let Some(&key_flat) = nodes.get(schemas::u32_to_usize(key_idx)) {
-            let decoded = decode_string_node(key_flat, source);
-            write_canonical_string(decoded.as_str(), &mut buf);
-        }
-        buf.push(':');
-        write_canonical_value(nodes, val_idx, source, &mut buf);
+        stack.push(CanonicalStep::Node(node.0.saturating_add(2_u32)));
+        stack.push(CanonicalStep::KeyNode(node.0.saturating_add(1_u32)));
     } else {
-        write_canonical_value(nodes, node.0, source, &mut buf);
+        stack.push(CanonicalStep::Node(node.0));
+    }
+    while let Some(step) = stack.pop() {
+        match step {
+            CanonicalStep::Punct(text) => writer.out.push_str(text),
+            CanonicalStep::StringNode(str_idx) => {
+                if let Some(&str_flat) = writer.nodes.get(schemas::u32_to_usize(str_idx)) {
+                    writer.write_string_flat(str_flat);
+                }
+            }
+            CanonicalStep::KeyNode(key_idx) => {
+                if let Some(&key_flat) = writer.nodes.get(schemas::u32_to_usize(key_idx)) {
+                    writer.write_string_flat(key_flat);
+                }
+                writer.out.push(':');
+            }
+            CanonicalStep::ArrayNext { child, end } => {
+                if child < end
+                    && let Some(&child_flat) = writer.nodes.get(schemas::u32_to_usize(child))
+                {
+                    if child_flat.subtree_end < end {
+                        stack.push(CanonicalStep::ArrayNext {
+                            child: child_flat.subtree_end,
+                            end,
+                        });
+                        stack.push(CanonicalStep::Punct(","));
+                    }
+                    stack.push(CanonicalStep::Node(child));
+                }
+            }
+            CanonicalStep::ObjectEmit { obj_idx, idx } => {
+                if let Some(&(_, _, _, _, key_idx, val_idx)) = writer.members.get(idx) {
+                    let next_idx = idx.saturating_add(1_usize);
+                    if writer
+                        .members
+                        .get(next_idx)
+                        .is_some_and(|entry| entry.0 == obj_idx)
+                    {
+                        stack.push(CanonicalStep::ObjectEmit {
+                            obj_idx,
+                            idx: next_idx,
+                        });
+                        stack.push(CanonicalStep::Punct(","));
+                    }
+                    stack.push(CanonicalStep::Node(val_idx));
+                    stack.push(CanonicalStep::KeyNode(key_idx));
+                }
+            }
+            CanonicalStep::Node(node_idx) => writer.expand_node(node_idx, &mut stack),
+        }
     }
     Ok(SyntaxValue::Expression(ExpressionKey {
-        shape: buf.into_boxed_str(),
+        shape: writer.out.into_boxed_str(),
         literals: Vec::new().into_boxed_slice(),
     }))
 }
 
-/// One pending work item for iterative canonical JSON serialization.
-enum CanonicalStep<'a> {
+/// One pending work item for single-worklist canonical JSON serialization.
+enum CanonicalStep {
     /// Serialize the flat JSON node at this preorder index.
     Node(u32),
+    /// Emit a quoted canonical string for the `FlatKind::String` node at this index.
+    StringNode(u32),
     /// Emit a literal delimiter.
     Punct(&'static str),
-    /// Emit an escaped property key followed by `:`.
-    Key(DecodedString<'a>),
+    /// Emit the escaped property key for the `FlatKind::String` node at `key_idx` followed by `:`.
+    KeyNode(u32),
+    /// Advance through array element children in forward preorder order.
+    ArrayNext {
+        /// Preorder index of the next array element child.
+        child: u32,
+        /// Exclusive subtree end index of the enclosing array.
+        end: u32,
+    },
+    /// Emit one pre-sorted object member at `idx` belonging to `obj_idx`.
+    ObjectEmit {
+        /// Preorder index of the owning `FlatKind::Object` node.
+        obj_idx: u32,
+        /// Index into the sorted `CanonicalWriter::members` slice.
+        idx: usize,
+    },
 }
 
-/// Push canonical serialization steps for a JSON array onto `stack`.
-fn push_array_steps(
-    nodes: &[FlatJsonNode],
-    array_idx: u32,
-    subtree_end: u32,
-    stack: &mut Vec<CanonicalStep<'_>>,
-) {
-    let mut elems = Vec::new();
-    let mut child = array_idx.saturating_add(1_u32);
-    while child < subtree_end {
-        elems.push(child);
-        let Some(&child_flat) = nodes.get(schemas::u32_to_usize(child)) else {
-            break;
-        };
-        child = child_flat.subtree_end;
-    }
-    stack.push(CanonicalStep::Punct("]"));
-    for (idx, elem_idx) in elems.into_iter().enumerate().rev() {
-        stack.push(CanonicalStep::Node(elem_idx));
-        if idx > 0_usize {
-            stack.push(CanonicalStep::Punct(","));
-        }
-    }
-}
-
-/// Push canonical serialization steps for a JSON object (sorted by decoded key) onto `stack`.
-fn push_object_steps<'a>(
-    nodes: &[FlatJsonNode],
-    object_idx: u32,
-    subtree_end: u32,
+/// Reusable state for two-phase flat canonical JSON expression-key serialization.
+struct CanonicalWriter<'a> {
+    /// Borrowed flat preorder JSON nodes.
+    nodes: &'a [FlatJsonNode],
+    /// Borrowed JSON source text.
     source: SourceText<'a>,
-    stack: &mut Vec<CanonicalStep<'a>>,
-) {
-    let mut members: Vec<(DecodedString<'a>, u32, u32)> = Vec::new();
-    let mut member_idx = object_idx.saturating_add(1_u32);
-    while member_idx < subtree_end {
-        let Some(&member_flat) = nodes.get(schemas::u32_to_usize(member_idx)) else {
-            break;
-        };
-        let key_idx = member_idx.saturating_add(1_u32);
-        let val_idx = member_idx.saturating_add(2_u32);
-        if let Some(&key_flat) = nodes.get(schemas::u32_to_usize(key_idx)) {
-            members.push((
-                decode_string_node(key_flat, source),
-                member_flat.start,
-                val_idx,
-            ));
-        }
-        member_idx = member_flat.subtree_end;
-    }
-    members.sort_unstable_by(|lhs, rhs| {
-        lhs.0
-            .as_str()
-            .cmp(rhs.0.as_str())
-            .then_with(|| lhs.1.cmp(&rhs.1))
-    });
-    stack.push(CanonicalStep::Punct("}"));
-    for (idx, (key, _, val_idx)) in members.into_iter().enumerate().rev() {
-        stack.push(CanonicalStep::Node(val_idx));
-        stack.push(CanonicalStep::Key(key));
-        if idx > 0_usize {
-            stack.push(CanonicalStep::Punct(","));
-        }
-    }
+    /// Accumulated canonical JSON key output.
+    out: String,
+    /// Scratch buffer decoding one escaped string at a time.
+    decode_scratch: String,
+    /// Scratch arena holding decoded object member keys for sorting.
+    key_arena: String,
+    /// Sorted `(obj_idx, key_start, key_end, member_start, key_idx, val_idx)` entries.
+    members: Vec<(u32, usize, usize, u32, u32, u32)>,
 }
 
-/// Serialize the node at `root_idx` into a deterministic, whitespace-free canonical JSON key.
-fn write_canonical_value(
-    nodes: &[FlatJsonNode],
-    root_idx: u32,
-    source: SourceText<'_>,
-    out: &mut String,
-) {
-    let mut stack = vec![CanonicalStep::Node(root_idx)];
-    while let Some(step) = stack.pop() {
-        match step {
-            CanonicalStep::Punct(text) => out.push_str(text),
-            CanonicalStep::Key(name) => {
-                write_canonical_string(name.as_str(), out);
-                out.push(':');
+impl CanonicalWriter<'_> {
+    /// Pre-collect and canonically sort all object members within `[start, end)`.
+    fn prepare_sorted_members(&mut self, start: u32, end: u32) {
+        let mut open_objects: Vec<(u32, u32)> = Vec::with_capacity(8_usize);
+        let mut cur = start;
+        while cur < end {
+            if let Some(&(_, obj_end)) = open_objects.last()
+                && obj_end <= cur
+            {
+                if open_objects.pop().is_none() {
+                    break;
+                }
+                continue;
             }
-            CanonicalStep::Node(node_idx) => {
-                let Some(&flat) = nodes.get(schemas::u32_to_usize(node_idx)) else {
-                    continue;
-                };
-                match flat.kind {
-                    FlatKind::String => {
-                        let decoded = decode_string_node(flat, source);
-                        write_canonical_string(decoded.as_str(), out);
+            if let Some(&cur_flat) = self.nodes.get(schemas::u32_to_usize(cur)) {
+                if cur_flat.kind == FlatKind::Object {
+                    open_objects.push((cur, cur_flat.subtree_end));
+                } else if cur_flat.kind == FlatKind::Member
+                    && let Some(&(obj_idx, _)) = open_objects.last()
+                {
+                    let key_idx = cur.saturating_add(1_u32);
+                    if let Some(&key_flat) = self.nodes.get(schemas::u32_to_usize(key_idx)) {
+                        let key_start = self.key_arena.len();
+                        let inner = string_inner_slice(key_flat, self.source);
+                        match key_flat.escaped {
+                            EscapePresence::Plain => self.key_arena.push_str(inner),
+                            EscapePresence::Escaped => {
+                                decode_json_string_into(inner, &mut self.key_arena);
+                            }
+                        }
+                        self.members.push((
+                            obj_idx,
+                            key_start,
+                            self.key_arena.len(),
+                            cur_flat.start,
+                            key_idx,
+                            cur.saturating_add(2_u32),
+                        ));
                     }
-                    FlatKind::Number => {
-                        out.push_str("n:");
-                        out.push_str(raw_slice(flat, source));
-                    }
-                    FlatKind::Boolean => {
-                        let raw = raw_slice(flat, source);
-                        out.push_str(if raw.starts_with('t') {
-                            "b:true"
-                        } else {
-                            "b:false"
-                        });
-                    }
-                    FlatKind::Null => out.push_str("null"),
-                    FlatKind::Array => {
-                        out.push('[');
-                        push_array_steps(nodes, node_idx, flat.subtree_end, &mut stack);
-                    }
-                    FlatKind::Object => {
-                        out.push('{');
-                        push_object_steps(nodes, node_idx, flat.subtree_end, source, &mut stack);
-                    }
-                    FlatKind::JsonText | FlatKind::Member => {}
+                } else {
+                    // Other flat node kinds do not register object members.
                 }
             }
+            cur = cur.saturating_add(1_u32);
         }
+        let keys = self.key_arena.as_str();
+        self.members.sort_unstable_by(|lhs, rhs| {
+            let lhs_key = keys.get(lhs.1..lhs.2).map_or("", |sub| sub);
+            let rhs_key = keys.get(rhs.1..rhs.2).map_or("", |sub| sub);
+            lhs.0
+                .cmp(&rhs.0)
+                .then_with(|| lhs_key.cmp(rhs_key))
+                .then_with(|| lhs.3.cmp(&rhs.3))
+        });
     }
-}
 
-/// Append a quoted, escaped string into `out` so canonical keys never collide across types.
-fn write_canonical_string(text: &str, out: &mut String) {
-    out.push('"');
-    for ch in text.chars() {
-        match ch {
-            '"' => out.push_str("\\\""),
-            '\\' => out.push_str("\\\\"),
-            '\n' => out.push_str("\\n"),
-            '\r' => out.push_str("\\r"),
-            '\t' => out.push_str("\\t"),
-            other => out.push(other),
+    /// Append the canonical quoted representation of one `FlatKind::String` node into `self.out`.
+    fn write_string_flat(&mut self, flat: FlatJsonNode) {
+        let inner = string_inner_slice(flat, self.source);
+        let text = match flat.escaped {
+            EscapePresence::Plain => inner,
+            EscapePresence::Escaped => {
+                self.decode_scratch.clear();
+                if self.decode_scratch.capacity() > 512_usize {
+                    self.decode_scratch.shrink_to(512_usize);
+                }
+                decode_json_string_into(inner, &mut self.decode_scratch);
+                self.decode_scratch.as_str()
+            }
+        };
+        self.out.push('"');
+        for ch in text.chars() {
+            match ch {
+                '"' => self.out.push_str("\\\""),
+                '\\' => self.out.push_str("\\\\"),
+                '\n' => self.out.push_str("\\n"),
+                '\r' => self.out.push_str("\\r"),
+                '\t' => self.out.push_str("\\t"),
+                other => self.out.push(other),
+            }
+        }
+        self.out.push('"');
+    }
+
+    /// Emit a leaf value directly or push container expansion steps onto `stack`.
+    fn expand_node(&mut self, node_idx: u32, stack: &mut Vec<CanonicalStep>) {
+        let Some(&flat) = self.nodes.get(schemas::u32_to_usize(node_idx)) else {
+            return;
+        };
+        match flat.kind {
+            FlatKind::String => stack.push(CanonicalStep::StringNode(node_idx)),
+            FlatKind::Number => {
+                self.out.push_str("n:");
+                self.out.push_str(raw_slice(flat, self.source));
+            }
+            FlatKind::Boolean => {
+                let raw = raw_slice(flat, self.source);
+                self.out.push_str(if raw.starts_with('t') {
+                    "b:true"
+                } else {
+                    "b:false"
+                });
+            }
+            FlatKind::Null => self.out.push_str("null"),
+            FlatKind::Array => {
+                self.out.push('[');
+                stack.push(CanonicalStep::Punct("]"));
+                let first = node_idx.saturating_add(1_u32);
+                if first < flat.subtree_end {
+                    stack.push(CanonicalStep::ArrayNext {
+                        child: first,
+                        end: flat.subtree_end,
+                    });
+                }
+            }
+            FlatKind::Object => {
+                self.out.push('{');
+                stack.push(CanonicalStep::Punct("}"));
+                let start = self.members.partition_point(|entry| entry.0 < node_idx);
+                if self
+                    .members
+                    .get(start)
+                    .is_some_and(|entry| entry.0 == node_idx)
+                {
+                    stack.push(CanonicalStep::ObjectEmit {
+                        obj_idx: node_idx,
+                        idx: start,
+                    });
+                }
+            }
+            FlatKind::JsonText | FlatKind::Member => {}
         }
     }
-    out.push('"');
 }

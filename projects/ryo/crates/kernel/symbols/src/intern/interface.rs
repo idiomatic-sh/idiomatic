@@ -1,5 +1,5 @@
 //! Open, mutate and publish dictionaries.
-use super::types::{Dictionary, DictionaryRestoreFault, DictionarySnapshot, TextIds};
+use super::types::{Dictionary, DictionaryRestoreFault, DictionarySnapshot, InternBatch};
 use crate::lookup::interface::LookupServicePort;
 use crate::lookup::types::{FrozenDictionary, TextBytes, TextId};
 use instrumentation::Instruments as InstrumentationInstruments;
@@ -40,9 +40,8 @@ pub trait InternServicePort: LookupServicePort {
     /// Stop at the first failed input and return its error without reading further.
     fn intern_all<B, E>(
         &self,
-        words: &mut Dictionary,
+        batch: &mut InternBatch<'_>,
         input: impl IntoIterator<Item = Result<B, E>>,
-        ids: &mut TextIds,
     ) -> Result<(), E>
     where
         B: AsRef<[u8]>;

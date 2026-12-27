@@ -172,7 +172,10 @@ pub(crate) fn intern_all(bench: Bencher<'_, '_>, count: u32) {
             )
         })
         .bench_local_refs(|(dict, ids)| {
-            let Ok(()) = symbols.intern_all(dict, words.iter().map(Ok::<_, Infallible>), ids);
+            let Ok(()) = symbols.intern_all(
+                &mut ryo_symbols::intern::types::InternBatch { words: dict, ids },
+                words.iter().map(Ok::<_, Infallible>),
+            );
             let _ids = hint::black_box(ids);
         });
 }

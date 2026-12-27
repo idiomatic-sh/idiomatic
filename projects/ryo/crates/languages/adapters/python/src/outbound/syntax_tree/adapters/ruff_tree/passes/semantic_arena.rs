@@ -291,7 +291,7 @@ impl<'ast, 's> SemanticArena<'ast, 's> {
         let mut stack: Vec<&'ast Stmt> = Vec::with_capacity(body.len());
         stack.extend(body.iter().rev());
         while let Some(stmt) = stack.pop() {
-            resolve::step_collect_global_stmt(stmt, &mut stack, &mut self.scope_globals);
+            self.step_collect_global_stmt(stmt, &mut stack);
         }
         let end = self.scope_globals.len();
         let len = end.saturating_sub(start);
@@ -643,12 +643,18 @@ impl<'ast, 's> SemanticArena<'ast, 's> {
     /// Whether `name` is a version-appropriate Python builtin or magic global.
     #[inline]
     pub(super) fn is_builtin_name(&self, name: IdentSlice<'_>) -> Flag {
-        if builtins::is_python_builtin(
+        let minor = self.target_version.minor;
+        let is_magic_global = matches!(
             name.0,
-            self.target_version.minor,
-            self.source_type.is_ipynb(),
-        ) || builtins::python_magic_globals(self.target_version.minor)
-            .any(|builtin| builtin == name.0)
+            "WindowsError"
+                | "__annotations__"
+                | "__builtins__"
+                | "__warningregistry__"
+                | "__file__"
+        ) || (minor < 15 && name.0 == "__cached__")
+            || (minor >= 14 && name.0 == "__annotate__");
+        if is_magic_global
+            || builtins::is_python_builtin(name.0, minor, self.source_type.is_ipynb())
         {
             Flag::Raised
         } else {

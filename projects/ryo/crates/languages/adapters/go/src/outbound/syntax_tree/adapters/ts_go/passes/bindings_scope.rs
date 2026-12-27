@@ -1,4 +1,4 @@
-//! Compact flat Go binding table queries, scoped active-symbol table, anchor locator, and work helpers.
+//! Compact flat Go binding table queries, scoped active-symbol table, and O(depth) anchor lookup.
 
 use super::super::constants::{
     ADDITIONAL_DECL, BINDING_EXTRA_DECLS_RETAIN_CAP, BINDING_OCCURRENCES_RETAIN_CAP,
@@ -6,21 +6,21 @@ use super::super::constants::{
 };
 use super::super::schemas;
 use super::super::types::{
-    BindingNodeAction, GoBindingKind, GoBindingsBuf, GoGrammarTables, GoNode, GoOccurrence,
-    GoSymbol, IdentSlice, MappedNode, ShadowedSymbol, TsChild,
+    BindingNodeAction, DecodedNodeKind, FlatGoNode, GoBindingKind, GoBindingsBuf, GoNode,
+    GoOccurrence, GoSymbol, IdentSlice, NodeSlot, ShadowedSymbol,
 };
 use super::go_scope;
+use crate::domain::fields::types::Role;
 use crate::domain::nodes::types::Node;
-use core::num::{NonZeroU32, NonZeroUsize};
+use core::num::NonZeroU32;
 use rustc_hash::{FxBuildHasher, FxHashMap};
 use ryo_language::walk::concepts::lexical_scope::schema::BuiltinStatus;
 use ryo_language::walk::concepts::syntax_stream::schema::{
     BindingAccess, BindingState, SyntaxItem, SyntaxItemKey, SyntaxValue,
 };
-use ryo_language::walk::concepts::syntax_tree::schema::{SemanticEdge, SiblingEdges};
-use ryo_language::{ByteSpan, FieldCode, Flag, SyntaxProperty};
+use ryo_language::walk::concepts::syntax_tree::schema::{NodeLookup, SemanticEdge};
+use ryo_language::{ByteSpan, Flag, SyntaxProperty};
 use std::borrow::Cow;
-use tree_sitter::{Node as TsNode, TreeCursor};
 
 /// Initial active-symbol map capacity during a Go binding pass.
 const ACTIVE_MAP_INIT_CAP: usize = 32_usize;
@@ -28,43 +28,51 @@ const ACTIVE_MAP_INIT_CAP: usize = 32_usize;
 /// Initial undo-log capacity during a Go binding pass.
 const UNDO_LOG_INIT_CAP: usize = 32_usize;
 
-/// Compact 40-byte iterative worklist action replacing recursive AST calls in [`super::bindings`].
-pub(super) enum VisitAction<'tree> {
+/// Compact 12-byte iterative worklist action replacing recursive AST calls in [`super::bindings`].
+#[derive(Clone, Copy)]
+pub(super) enum VisitAction {
     /// Visit one AST node.
-    Visit(TsNode<'tree>),
-    /// Enqueue all binding-relevant named children of a container node in source order.
-    VisitChildren(TsNode<'tree>),
+    Visit(GoNode),
+    /// Enqueue all binding-relevant direct children of a container node in source order.
+    VisitChildren(GoNode),
     /// Pop the active nested lexical scope.
     ExitScope,
     /// Declare parameter bindings from a `parameter_list` into the active callable scope.
     DeclareParamList {
         /// Parameter list node.
-        list: TsNode<'tree>,
+        list: GoNode,
         /// Binding category (`Receiver`, `Parameter`, or `Result`).
         kind: GoBindingKind,
     },
     /// Bind LHS targets of a `short_var_declaration` (`:=`) after its RHS has been visited.
-    BindShortVarAnchor(TsNode<'tree>),
+    BindShortVarAnchor(GoNode),
     /// Visit LHS targets of an assignment statement after its RHS has been visited.
     AssignLhs {
         /// LHS expression list.
-        lhs: TsNode<'tree>,
+        lhs: GoNode,
+        /// Access kind (`Write` for `=`, `ReadWrite` for compound assignment).
+        access: BindingAccess,
+    },
+    /// Visit one assignment target expression (peeling parentheses iteratively on the worklist).
+    AssignTarget {
+        /// Target expression node.
+        target: GoNode,
         /// Access kind (`Write` for `=`, `ReadWrite` for compound assignment).
         access: BindingAccess,
     },
     /// Process LHS targets of a `range_clause` or `receive_statement` after its RHS.
-    RangeOrReceiveNode(TsNode<'tree>),
+    RangeOrReceiveNode(GoNode),
     /// Declare local `var_spec` or `const_spec` identifiers after visiting type and value.
     DeclareLocalValueSpec {
         /// Enclosing `var_spec` or `const_spec` node.
-        node: TsNode<'tree>,
+        node: GoNode,
         /// Binding category (`Var` or `Const`).
         kind: GoBindingKind,
     },
     /// Visit composite literal body whose keyed elements use expression keys (map/slice/array).
-    VisitExprKeyLiteralBody(TsNode<'tree>),
+    VisitExprKeyLiteralBody(GoNode),
     /// Visit composite literal body whose bare identifier keys are struct field labels.
-    VisitStructLiteralBody(TsNode<'tree>),
+    VisitStructLiteralBody(GoNode),
 }
 
 /// Active innermost binding tracked for one identifier spelling during traversal.
@@ -103,7 +111,7 @@ pub(super) enum ActiveLookup {
     Absent,
 }
 
-/// Flat O(1) scoped symbol map with an undo log replacing per-block hash maps and heap `Box<str>` keys.
+/// Flat O(1) scoped symbol map with an undo log replacing per-block hash maps.
 pub(super) struct ActiveScopeTable<'ast> {
     /// Currently visible identifier spelling -> innermost `(sym_id, scope_id)`.
     active: FxHashMap<Cow<'ast, str>, ActiveBinding>,
@@ -199,35 +207,6 @@ fn shadowed_from_index(sym_id: u32) -> ShadowedSymbol {
     }
 }
 
-/// Target symbol anchor coordinates resolved for a `SemanticEdge` query.
-#[derive(Clone, Copy)]
-pub(in super::super) enum SemanticAnchorTarget {
-    /// No semantic target exists for this occurrence and edge.
-    Absent,
-    /// Exact target node identity and raw post-BOM byte coordinates.
-    Found {
-        /// Exact `TsNode::id()` of the anchor node.
-        anchor_id: usize,
-        /// Raw post-BOM start byte of the anchor node.
-        anchor_start: u32,
-        /// Raw post-BOM end byte of the anchor node.
-        anchor_end: u32,
-    },
-}
-
-/// Result of locating an anchor `TsNode` by `(id, raw_start, raw_end)` from `root`.
-pub(in super::super) enum LocatedAnchor<'tree> {
-    /// Exact `TsNode` found alongside its incoming `FieldCode`.
-    Found {
-        /// Located live `tree-sitter` node handle.
-        node: TsNode<'tree>,
-        /// Incoming grammar field code at `node`.
-        field: FieldCode,
-    },
-    /// No node matching the anchor identity was found along the byte descent path.
-    Absent,
-}
-
 /// Construct an empty reusable [`GoBindingsBuf`] for worker-local storage.
 pub(in super::super) fn new_bindings_buf() -> GoBindingsBuf {
     GoBindingsBuf {
@@ -298,10 +277,7 @@ pub(in super::super) fn query_binding(
             }
         }
         GoOccurrence::Symbol { id, .. } => {
-            let Ok(idx) = usize::try_from(id) else {
-                return SyntaxValue::Absent;
-            };
-            let Some(sym) = buf.symbols.get(idx) else {
+            let Some(sym) = buf.symbols.get(schemas::u32_to_usize(id)) else {
                 return SyntaxValue::Absent;
             };
             query_symbol(buf, id, sym, property)
@@ -386,152 +362,51 @@ fn query_symbol(
     }
 }
 
-/// Resolve the target anchor identity and byte coordinates for `SemanticEdge::{Declaration, Shadowed}`.
+/// Resolve the exact target anchor `GoNode` in O(1) for `SemanticEdge::{Declaration, Shadowed}`.
 #[inline]
 pub(in super::super) fn semantic_target(
     buf: &GoBindingsBuf,
     span: ByteSpan,
     edge: SemanticEdge,
-) -> SemanticAnchorTarget {
+) -> NodeLookup<GoNode> {
     let Some(&GoOccurrence::Symbol { id, .. }) = buf.occurrences.get(&span) else {
-        return SemanticAnchorTarget::Absent;
+        return NodeLookup::Absent;
     };
-    let Ok(idx) = usize::try_from(id) else {
-        return SemanticAnchorTarget::Absent;
+    let Some(sym) = buf.symbols.get(schemas::u32_to_usize(id)) else {
+        return NodeLookup::Absent;
     };
-    let Some(sym) = buf.symbols.get(idx) else {
-        return SemanticAnchorTarget::Absent;
-    };
-    let target = match edge {
-        SemanticEdge::Declaration => sym,
+    match edge {
+        SemanticEdge::Declaration => NodeLookup::Found(sym.anchor),
         SemanticEdge::Shadowed => match sym.shadowed {
-            ShadowedSymbol::None => return SemanticAnchorTarget::Absent,
+            ShadowedSymbol::None => NodeLookup::Absent,
             ShadowedSymbol::Symbol(nz) => {
-                let Ok(outer_idx) = usize::try_from(nz.get().saturating_sub(1_u32)) else {
-                    return SemanticAnchorTarget::Absent;
-                };
-                let Some(outer) = buf.symbols.get(outer_idx) else {
-                    return SemanticAnchorTarget::Absent;
-                };
-                outer
+                let outer_idx = schemas::u32_to_usize(nz.get().saturating_sub(1_u32));
+                buf.symbols
+                    .get(outer_idx)
+                    .map_or(NodeLookup::Absent, |outer| NodeLookup::Found(outer.anchor))
             }
         },
-    };
-    SemanticAnchorTarget::Found {
-        anchor_id: target.anchor_id,
-        anchor_start: target.anchor_start,
-        anchor_end: target.anchor_end,
     }
 }
 
-/// Resolve the `FieldCode` at the current `TreeCursor` position in O(1).
-#[inline]
-fn cursor_field_code(cursor: &TreeCursor<'_>, tables: &GoGrammarTables) -> FieldCode {
-    cursor.field_id().map_or(FieldCode::NO_FIELD, |fid| {
-        tables
-            .field_by_ts_id
-            .get(NonZeroUsize::from(fid).get())
-            .copied()
-            .unwrap_or(FieldCode::NO_FIELD)
-    })
-}
-
-/// Locate anchor `TsNode` by `(anchor_id, anchor_start, anchor_end)` and push canonical ancestors.
-pub(in super::super) fn locate_anchor_with_ancestors<'tree>(
-    root: TsNode<'tree>,
-    anchor_id: usize,
-    anchor_start: u32,
-    anchor_end: u32,
-    tables: &GoGrammarTables,
-    cursor: &mut TreeCursor<'tree>,
-    ancestors: &mut Vec<GoNode<'tree>>,
-) -> LocatedAnchor<'tree> {
-    let root_id = root.id();
-    if root_id == anchor_id {
-        return LocatedAnchor::Found {
-            node: root,
-            field: FieldCode::NO_FIELD,
+/// Push canonical root-to-parent ancestors of `target` in O(depth) by following `FlatGoNode::parent`.
+pub(in super::super) fn push_ancestors(
+    nodes: &[FlatGoNode],
+    target: GoNode,
+    ancestors: &mut Vec<GoNode>,
+) {
+    let start = ancestors.len();
+    let mut curr = target;
+    while curr.0 != 0_u32 {
+        let Some(&flat) = nodes.get(schemas::u32_to_usize(curr.0)) else {
+            break;
         };
+        let parent = GoNode(flat.parent);
+        ancestors.push(parent);
+        curr = parent;
     }
-    let before = ancestors.len();
-    let target_start = usize::try_from(anchor_start).unwrap_or(0_usize);
-    let target_end = usize::try_from(anchor_end).unwrap_or(0_usize);
-    cursor.reset(root);
-    loop {
-        let curr = cursor.node();
-        if curr.start_byte() <= target_start && target_end <= curr.end_byte() {
-            let field = cursor_field_code(cursor, tables);
-            if curr.id() == anchor_id {
-                return LocatedAnchor::Found { node: curr, field };
-            }
-            if matches!(
-                tables.node_by_id.get(usize::from(curr.kind_id())),
-                Some(&MappedNode::Known(_))
-            ) {
-                let edges = if curr.id() == root_id {
-                    SiblingEdges::Neither
-                } else {
-                    SiblingEdges::Both
-                };
-                ancestors.push(GoNode {
-                    inner: curr,
-                    field,
-                    edges,
-                });
-            }
-            if cursor.goto_first_child_for_byte(target_start).is_none() {
-                ancestors.truncate(before);
-                return LocatedAnchor::Absent;
-            }
-        } else if curr.start_byte() <= target_start {
-            if !cursor.goto_next_sibling() {
-                ancestors.truncate(before);
-                return LocatedAnchor::Absent;
-            }
-        } else {
-            ancestors.truncate(before);
-            return LocatedAnchor::Absent;
-        }
-    }
-}
-
-/// Locate anchor `TsNode` and its incoming `FieldCode` by top-down cursor descent from `root`.
-pub(in super::super) fn locate_anchor_and_field<'tree>(
-    root: TsNode<'tree>,
-    anchor_id: usize,
-    anchor_start: u32,
-    anchor_end: u32,
-    tables: &GoGrammarTables,
-    cursor: &mut TreeCursor<'tree>,
-) -> LocatedAnchor<'tree> {
-    if root.id() == anchor_id {
-        return LocatedAnchor::Found {
-            node: root,
-            field: FieldCode::NO_FIELD,
-        };
-    }
-    let target_start = usize::try_from(anchor_start).unwrap_or(0_usize);
-    let target_end = usize::try_from(anchor_end).unwrap_or(0_usize);
-    cursor.reset(root);
-    loop {
-        let curr = cursor.node();
-        if curr.start_byte() <= target_start && target_end <= curr.end_byte() {
-            if curr.id() == anchor_id {
-                return LocatedAnchor::Found {
-                    node: curr,
-                    field: cursor_field_code(cursor, tables),
-                };
-            }
-            if cursor.goto_first_child_for_byte(target_start).is_none() {
-                return LocatedAnchor::Absent;
-            }
-        } else if curr.start_byte() <= target_start {
-            if !cursor.goto_next_sibling() {
-                return LocatedAnchor::Absent;
-            }
-        } else {
-            return LocatedAnchor::Absent;
-        }
+    if let Some(added) = ancestors.get_mut(start..) {
+        added.reverse();
     }
 }
 
@@ -550,11 +425,11 @@ pub(super) fn builtin_status(name: IdentSlice<'_>) -> BuiltinStatus {
 }
 
 /// Whether a composite literal type is syntactically known to be a map, slice, or array.
-pub(super) fn composite_has_expr_keys(lit: TsNode<'_>, tables: &GoGrammarTables) -> Flag {
-    let TsChild::Present(ty) = schemas::child_of(lit, tables.fields.ty) else {
+pub(super) fn composite_has_expr_keys(nodes: &[FlatGoNode], lit: GoNode) -> Flag {
+    let NodeSlot::Present(ty) = schemas::child_by_role(nodes, lit, Role::Type) else {
         return Flag::Raised;
     };
-    let Some(&MappedNode::Known(kind)) = tables.node_by_id.get(usize::from(ty.kind_id())) else {
+    let DecodedNodeKind::Known(kind) = go_scope::kind_of(nodes, ty) else {
         return Flag::Lowered;
     };
     if matches!(
@@ -567,31 +442,16 @@ pub(super) fn composite_has_expr_keys(lit: TsNode<'_>, tables: &GoGrammarTables)
     }
 }
 
-/// Enqueue every binding-relevant named child of `node` in source order onto `work`.
-pub(super) fn push_children<'tree>(
-    node: TsNode<'tree>,
-    tables: &GoGrammarTables,
-    cursor: &mut TreeCursor<'tree>,
-    work: &mut Vec<VisitAction<'tree>>,
-) {
+/// Enqueue every binding-relevant direct child of `node` in source order onto `work`.
+pub(super) fn push_children(nodes: &[FlatGoNode], node: GoNode, work: &mut Vec<VisitAction>) {
     let start = work.len();
-    cursor.reset(node);
-    if cursor.goto_first_child() {
-        loop {
-            let child = cursor.node();
-            if !matches!(
-                tables
-                    .binding_action_by_id
-                    .get(usize::from(child.kind_id())),
-                Some(&BindingNodeAction::Skip) | None
-            ) {
-                work.push(VisitAction::Visit(child));
-            }
-            if !cursor.goto_next_sibling() {
-                break;
-            }
+    go_scope::for_each_child(nodes, node, |child, cflat| {
+        if let DecodedNodeKind::Known(kind) = schemas::decode_node(cflat.kind_raw)
+            && schemas::binding_action_of(kind) != BindingNodeAction::Skip
+        {
+            work.push(VisitAction::Visit(child));
         }
-    }
+    });
     if work.len() > start.saturating_add(1_usize)
         && let Some(pushed) = work.get_mut(start..)
     {
@@ -600,33 +460,21 @@ pub(super) fn push_children<'tree>(
 }
 
 /// Enqueue only the type expressions of a `parameter_list` in source order onto `work`.
-pub(super) fn push_param_list_types<'tree>(
-    list: TsNode<'tree>,
-    tables: &GoGrammarTables,
-    cursor: &mut TreeCursor<'tree>,
-    work: &mut Vec<VisitAction<'tree>>,
+pub(super) fn push_param_list_types(
+    nodes: &[FlatGoNode],
+    list: GoNode,
+    work: &mut Vec<VisitAction>,
 ) {
     let start = work.len();
-    cursor.reset(list);
-    if cursor.goto_first_child() {
-        loop {
-            let child = cursor.node();
-            if child.is_named()
-                && matches!(
-                    go_scope::kind_of(child, tables),
-                    MappedNode::Known(
-                        Node::ParameterDeclaration | Node::VariadicParameterDeclaration
-                    )
-                )
-                && let TsChild::Present(ty) = schemas::child_of(child, tables.fields.ty)
-            {
-                work.push(VisitAction::Visit(ty));
-            }
-            if !cursor.goto_next_sibling() {
-                break;
-            }
+    go_scope::for_each_child(nodes, list, |child, cflat| {
+        if matches!(
+            schemas::decode_node(cflat.kind_raw),
+            DecodedNodeKind::Known(Node::ParameterDeclaration | Node::VariadicParameterDeclaration)
+        ) && let NodeSlot::Present(ty) = schemas::child_by_role(nodes, child, Role::Type)
+        {
+            work.push(VisitAction::Visit(ty));
         }
-    }
+    });
     if work.len() > start.saturating_add(1_usize)
         && let Some(pushed) = work.get_mut(start..)
     {
@@ -635,29 +483,20 @@ pub(super) fn push_param_list_types<'tree>(
 }
 
 /// Enqueue constraint types of a `type_parameter_list` in source order onto `work`.
-pub(super) fn push_type_param_constraints<'tree>(
-    list: TsNode<'tree>,
-    tables: &GoGrammarTables,
-    cursor: &mut TreeCursor<'tree>,
-    work: &mut Vec<VisitAction<'tree>>,
+pub(super) fn push_type_param_constraints(
+    nodes: &[FlatGoNode],
+    list: GoNode,
+    work: &mut Vec<VisitAction>,
 ) {
     let start = work.len();
-    cursor.reset(list);
-    if cursor.goto_first_child() {
-        loop {
-            let child = cursor.node();
-            if child.is_named()
-                && go_scope::kind_of(child, tables)
-                    == MappedNode::Known(Node::TypeParameterDeclaration)
-                && let TsChild::Present(ty) = schemas::child_of(child, tables.fields.ty)
-            {
-                work.push(VisitAction::Visit(ty));
-            }
-            if !cursor.goto_next_sibling() {
-                break;
-            }
+    go_scope::for_each_child(nodes, list, |child, cflat| {
+        if schemas::decode_node(cflat.kind_raw)
+            == DecodedNodeKind::Known(Node::TypeParameterDeclaration)
+            && let NodeSlot::Present(ty) = schemas::child_by_role(nodes, child, Role::Type)
+        {
+            work.push(VisitAction::Visit(ty));
         }
-    }
+    });
     if work.len() > start.saturating_add(1_usize)
         && let Some(pushed) = work.get_mut(start..)
     {
@@ -666,39 +505,28 @@ pub(super) fn push_type_param_constraints<'tree>(
 }
 
 /// Enqueue composite literal elements where keyed elements carry expression keys (map/slice/array).
-pub(super) fn push_expr_key_literal_body<'tree>(
-    body: TsNode<'tree>,
-    tables: &GoGrammarTables,
-    cursor: &mut TreeCursor<'tree>,
-    work: &mut Vec<VisitAction<'tree>>,
+pub(super) fn push_expr_key_literal_body(
+    nodes: &[FlatGoNode],
+    body: GoNode,
+    work: &mut Vec<VisitAction>,
 ) {
     let start = work.len();
-    cursor.reset(body);
-    if cursor.goto_first_child() {
-        loop {
-            let elem = cursor.node();
-            if elem.is_named() {
-                if go_scope::kind_of(elem, tables) == MappedNode::Known(Node::KeyedElement) {
-                    if let TsChild::Present(key) = schemas::child_of(elem, tables.fields.key) {
-                        work.push(VisitAction::Visit(key));
-                    }
-                    if let TsChild::Present(val) = schemas::child_of(elem, tables.fields.value) {
-                        work.push(VisitAction::Visit(val));
-                    }
-                } else if !matches!(
-                    tables.binding_action_by_id.get(usize::from(elem.kind_id())),
-                    Some(&BindingNodeAction::Skip) | None
-                ) {
-                    work.push(VisitAction::Visit(elem));
-                } else {
-                    // Skipped non-binding literal element.
+    go_scope::for_each_child(nodes, body, |elem, eflat| {
+        if let DecodedNodeKind::Known(kind) = schemas::decode_node(eflat.kind_raw) {
+            if kind == Node::KeyedElement {
+                if let NodeSlot::Present(key) = schemas::child_by_role(nodes, elem, Role::Key) {
+                    work.push(VisitAction::Visit(key));
                 }
-            }
-            if !cursor.goto_next_sibling() {
-                break;
+                if let NodeSlot::Present(val) = schemas::child_by_role(nodes, elem, Role::Value) {
+                    work.push(VisitAction::Visit(val));
+                }
+            } else if schemas::binding_action_of(kind) != BindingNodeAction::Skip {
+                work.push(VisitAction::Visit(elem));
+            } else {
+                // Skipped non-binding literal element.
             }
         }
-    }
+    });
     if work.len() > start.saturating_add(1_usize)
         && let Some(pushed) = work.get_mut(start..)
     {
@@ -706,59 +534,40 @@ pub(super) fn push_expr_key_literal_body<'tree>(
     }
 }
 
-/// Enqueue one composite literal element for a struct literal, skipping bare field labels.
-fn push_struct_literal_elem<'tree>(
-    elem: TsNode<'tree>,
-    tables: &GoGrammarTables,
-    work: &mut Vec<VisitAction<'tree>>,
-) {
-    if go_scope::kind_of(elem, tables) != MappedNode::Known(Node::KeyedElement) {
-        if !matches!(
-            tables.binding_action_by_id.get(usize::from(elem.kind_id())),
-            Some(&BindingNodeAction::Skip) | None
-        ) {
-            work.push(VisitAction::Visit(elem));
-        }
-        return;
-    }
-    if let TsChild::Present(key) = schemas::child_of(elem, tables.fields.key) {
-        let bare_field_label = go_scope::kind_of(key, tables)
-            == MappedNode::Known(Node::LiteralElement)
-            && matches!(
-                go_scope::first_non_comment_named_child(key, tables),
-                TsChild::Present(inner)
-                    if go_scope::kind_of(inner, tables) == MappedNode::Known(Node::Identifier)
-            );
-        if !bare_field_label {
-            work.push(VisitAction::Visit(key));
-        }
-    }
-    if let TsChild::Present(val) = schemas::child_of(elem, tables.fields.value) {
-        work.push(VisitAction::Visit(val));
-    }
-}
-
 /// Enqueue composite literal elements, skipping struct field labels in `S{Field: val}`.
-pub(super) fn push_struct_literal_body<'tree>(
-    body: TsNode<'tree>,
-    tables: &GoGrammarTables,
-    cursor: &mut TreeCursor<'tree>,
-    work: &mut Vec<VisitAction<'tree>>,
+pub(super) fn push_struct_literal_body(
+    nodes: &[FlatGoNode],
+    body: GoNode,
+    work: &mut Vec<VisitAction>,
 ) {
-    cursor.reset(body);
-    if !cursor.goto_first_child() {
-        return;
-    }
     let start = work.len();
-    loop {
-        let elem = cursor.node();
-        if elem.is_named() {
-            push_struct_literal_elem(elem, tables, work);
+    go_scope::for_each_child(nodes, body, |elem, eflat| {
+        let DecodedNodeKind::Known(kind) = schemas::decode_node(eflat.kind_raw) else {
+            return;
+        };
+        if kind != Node::KeyedElement {
+            if schemas::binding_action_of(kind) != BindingNodeAction::Skip {
+                work.push(VisitAction::Visit(elem));
+            }
+            return;
         }
-        if !cursor.goto_next_sibling() {
-            break;
+        if let NodeSlot::Present(key) = schemas::child_by_role(nodes, elem, Role::Key) {
+            let bare_field_label = go_scope::kind_of(nodes, key)
+                == DecodedNodeKind::Known(Node::LiteralElement)
+                && matches!(
+                    schemas::first_child(nodes, key),
+                    NodeSlot::Present(inner)
+                        if go_scope::kind_of(nodes, inner)
+                            == DecodedNodeKind::Known(Node::Identifier)
+                );
+            if !bare_field_label {
+                work.push(VisitAction::Visit(key));
+            }
         }
-    }
+        if let NodeSlot::Present(val) = schemas::child_by_role(nodes, elem, Role::Value) {
+            work.push(VisitAction::Visit(val));
+        }
+    });
     if work.len() > start.saturating_add(1_usize)
         && let Some(pushed) = work.get_mut(start..)
     {

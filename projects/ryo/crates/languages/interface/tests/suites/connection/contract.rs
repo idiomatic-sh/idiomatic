@@ -240,7 +240,16 @@ fn exercise_project_points<W, P>(
     proj.file_entries(&raw, fid, &notes_bytes, &mut entries);
     assert_eq!(entries.0.len(), 1_usize, "file_entries appended");
     let resolved = proj
-        .file_rows(&raw, fid, &notes_bytes, &obs, symbols, &mut rows)
+        .file_rows(
+            &raw,
+            fid,
+            &notes_bytes,
+            &obs,
+            project_rows::types::ProjectOutput {
+                symbols,
+                rows: &mut rows,
+            },
+        )
         .expect("file_rows resolves");
     assert!(resolved.refused.is_empty(), "file_rows had no refusals");
 
@@ -276,7 +285,15 @@ fn exercise_project_points<W, P>(
     assert!(!got_entries.0.is_empty(), "project_entries returned");
     let mut sink = ProjectRowSink::default();
     let mut batch = ProjectFileRows::empty();
-    let answer = port.project(&to_read, symbols, &mut batch).expect("ok");
+    let answer = port
+        .project(
+            &to_read,
+            project_rows::types::ProjectOutput {
+                symbols,
+                rows: &mut batch,
+            },
+        )
+        .expect("ok");
     let _delivered = Delivery::from((&mut batch, &mut sink));
     assert!(answer.refused.is_empty(), "no refusals");
     assert_eq!(sink.members().len(), 1_usize, "wrote one member row");
@@ -372,7 +389,10 @@ fn multi_language_linking_and_shared_skips() {
         (&FIXTURE_SKIP, vec![&alpha], "fixture skip"),
         (&SECOND_SKIP, vec![&beta], "second skip"),
     ] {
-        let got = skipped.0.get(dir).map(Vec::as_slice);
+        let got = skipped
+            .ranges
+            .get(dir)
+            .map(|&(start, len)| &skipped.owners[start..start + len]);
         assert_eq!(got, Some(expected.as_slice()), "{label}");
     }
 

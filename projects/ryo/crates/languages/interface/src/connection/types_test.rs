@@ -18,7 +18,6 @@ use crate::author::concepts::symbol_table::types::Symbols;
 use crate::author::types::{Bytes, ManifestName, PrimaryFileRole, ProjectEntries};
 use crate::connection as language_connection;
 use crate::connection::concepts::manifest::types::{PerFileSupport, ProjectRequest, Resolved};
-use crate::connection::concepts::project_rows::types::ProjectFileRows;
 use crate::connection::concepts::source_words::types::SourceWords;
 use crate::connection::concepts::typed_reader::interface::{
     NumberedConsumerServicePort as NumberedConsumer, VisitServicePort,
@@ -232,8 +231,7 @@ impl ProjectEngine for StubLinkedProject {
         _: FileId,
         _: &Bytes,
         _: &ObservedEntries,
-        _: &mut Symbols,
-        _: &mut ProjectFileRows,
+        _: crate::connection::concepts::project_rows::types::ProjectOutput<'_>,
     ) -> Result<Resolved, ProjectError> {
         Err(ProjectError::Unsupported)
     }
@@ -246,8 +244,7 @@ impl ProjectEngine for StubLinkedProject {
     fn project(
         &self,
         _: &ProjectRequest<'_>,
-        _: &mut Symbols,
-        _: &mut ProjectFileRows,
+        _: crate::connection::concepts::project_rows::types::ProjectOutput<'_>,
     ) -> Result<Resolved, ProjectError> {
         Ok(Resolved::empty())
     }

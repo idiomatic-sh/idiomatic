@@ -1,18 +1,193 @@
-//! Source line tokenization and O(S log S) AST spatial containment filtering for `line` roots.
+//! Source line tokenization, line fast-gating, and O(S log S) AST spatial containment filtering
+//! for `line` roots.
 //!
-//! Spans are partitioned and merged ONCE per `KindBits` (`O(S)` base storage). Whenever an active
-//! `SpatialSetId` is actually probed by a candidate line, its constituent per-kind sorted interval
-//! lists are k-way merged ONCE into a single sorted non-overlapping union and cached for the file,
-//! reducing every candidate line containment check (`Outside` or `Inside`) to a single `O(log S)`
-//! binary search regardless of alternating abutting span fragments.
+//! Spans are sorted once globally and stored in a flat contiguous CSR arena indexed by `KindBits`
+//! (`O(S)` storage, zero per-kind heap vectors). Whenever an active `SpatialSetId` is probed by a
+//! candidate line, its constituent per-kind sorted interval slices are k-way merged ONCE into a
+//! single sorted non-overlapping union and cached for the file, reducing every candidate line
+//! containment check (`Outside` or `Inside`) to a single `O(log S)` binary search.
 
 use super::super::types::{SpatialMask, SpatialSpan};
-use crate::direct_match::schema::internal::{ClauseSpatialRef, SpatialSetId};
+use super::ascii_mask_contains;
+use crate::direct_match::concepts::vm_ir::schema::{CompiledNeedle, RequiredNeedle};
+use crate::direct_match::schema::internal::{
+    ClauseSpatialRef, FG_HAS_FIRST_BYTE, FG_HAS_MAX_END, FG_HAS_NEEDLES, FG_NEEDLE_TWICE,
+    SpatialSetId,
+};
 use crate::direct_match::schema::{ClauseId, DirectProgram, SourceBytes};
 use ryo_language::walk::concepts::syntax_tree::schema::{KindMask, SyntaxToken, TokenSignificance};
 use ryo_language::{ByteSpan, Count, FieldCode, Flag, KindBits, Offset};
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, BinaryHeap};
+
+/// Test whether any compiled literal pattern in a disjunction appears in `hay`.
+#[inline]
+fn any_line_needle_in(patterns: &[CompiledNeedle], hay: &[u8]) -> Flag {
+    for pattern in patterns {
+        let hit = match pattern {
+            CompiledNeedle::Empty => true,
+            CompiledNeedle::Byte(byte) => memchr::memchr(*byte, hay).is_some(),
+            CompiledNeedle::NonAscii => !hay.is_ascii(),
+            CompiledNeedle::Finder(_, finder) => finder.is_match(hay) == Flag::Raised,
+        };
+        if hit {
+            return Flag::Raised;
+        }
+    }
+    Flag::Lowered
+}
+
+/// Evaluate a line-root clause's fast gate against one line's byte span and slice.
+#[inline]
+pub(super) fn line_passes_fast_gate(
+    program: &DirectProgram,
+    cid: ClauseId,
+    span: ByteSpan,
+    bytes: &[u8],
+) -> Flag {
+    let Some(&gate) = program.body.fast_gates.get(cid.0) else {
+        return Flag::Lowered;
+    };
+    if bytes.len() < usize::from(gate.min_len) {
+        return Flag::Lowered;
+    }
+    if (gate.flags & FG_HAS_MAX_END) != 0 && span.end.0 > gate.max_end {
+        return Flag::Lowered;
+    }
+    if gate.needle_a != 0 {
+        let found = if gate.needle_b != 0 {
+            memchr::memchr2(gate.needle_a, gate.needle_b, bytes).is_some()
+        } else if (gate.flags & FG_NEEDLE_TWICE) != 0 {
+            memchr::memchr(gate.needle_a, bytes).is_some_and(|pos| {
+                bytes
+                    .get(pos + 1..)
+                    .is_some_and(|rest| memchr::memchr(gate.needle_a, rest).is_some())
+            })
+        } else {
+            memchr::memchr(gate.needle_a, bytes).is_some()
+        };
+        if !found {
+            return Flag::Lowered;
+        }
+    }
+    let Some(clause) = program.body.clauses.get(cid.0) else {
+        return Flag::Lowered;
+    };
+    if (gate.flags & FG_HAS_FIRST_BYTE) != 0
+        && let Some(&byte) = bytes.first()
+        && byte < 128
+        && ascii_mask_contains(&clause.first_byte, byte) == Flag::Lowered
+    {
+        return Flag::Lowered;
+    }
+    if (gate.flags & FG_HAS_NEEDLES) != 0 {
+        for RequiredNeedle::AnyOf(patterns) in &clause.root_needles {
+            if any_line_needle_in(patterns, bytes) == Flag::Lowered {
+                return Flag::Lowered;
+            }
+        }
+    }
+    Flag::Raised
+}
+
+/// Flat contiguous range `(start, len)` indexing into `KindSpanCsr::spans`.
+#[derive(Clone, Copy)]
+struct SpanRange {
+    /// Inclusive start offset into `KindSpanCsr::spans`.
+    start: u32,
+    /// Number of merged spans for this kind.
+    len: u32,
+}
+
+/// Flat CSR storage of per-kind sorted, non-overlapping AST byte spans (`O(S)` contiguous memory).
+struct KindSpanCsr {
+    /// Map from present `KindBits` to its contiguous slice range inside `spans`.
+    ranges: BTreeMap<KindBits, SpanRange>,
+    /// Flat contiguous arena storing all merged per-kind spans back-to-back.
+    spans: Vec<ByteSpan>,
+}
+
+impl KindSpanCsr {
+    /// Sort and merge collected AST spatial spans ONCE globally into flat CSR storage.
+    fn from_collected(collected: &[SpatialSpan]) -> Self {
+        if collected.is_empty() {
+            return Self {
+                ranges: BTreeMap::new(),
+                spans: Vec::new(),
+            };
+        }
+        let mut sorted: Vec<(KindBits, ByteSpan)> = collected
+            .iter()
+            .map(|entry| (entry.kind, entry.span))
+            .collect();
+        sorted.sort_unstable_by_key(|&(kind, span)| (kind, span.start, span.end));
+        let mut ranges: BTreeMap<KindBits, SpanRange> = BTreeMap::new();
+        let mut spans: Vec<ByteSpan> = Vec::with_capacity(sorted.len());
+        let mut iter = sorted.into_iter();
+        if let Some((mut cur_kind, first_span)) = iter.next() {
+            let mut run_start = 0_usize;
+            spans.push(first_span);
+            for (kind, span) in iter {
+                if kind == cur_kind {
+                    if let Some(last) = spans.last_mut()
+                        && span.start <= last.end
+                    {
+                        if span.end > last.end {
+                            last.end = span.end;
+                        }
+                    } else {
+                        spans.push(span);
+                    }
+                } else {
+                    let run_len = spans.len().saturating_sub(run_start);
+                    ranges.extend([(
+                        cur_kind,
+                        SpanRange {
+                            start: u32::try_from(run_start).unwrap_or(u32::MAX),
+                            len: u32::try_from(run_len).unwrap_or(u32::MAX),
+                        },
+                    )]);
+                    cur_kind = kind;
+                    run_start = spans.len();
+                    spans.push(span);
+                }
+            }
+            let run_len = spans.len().saturating_sub(run_start);
+            ranges.extend([(
+                cur_kind,
+                SpanRange {
+                    start: u32::try_from(run_start).unwrap_or(u32::MAX),
+                    len: u32::try_from(run_len).unwrap_or(u32::MAX),
+                },
+            )]);
+        }
+        Self { ranges, spans }
+    }
+
+    /// Return whether `kind` has at least one span recorded in this CSR.
+    #[inline]
+    fn contains_kind(&self, kind: KindBits) -> Flag {
+        if self.ranges.contains_key(&kind) {
+            Flag::Raised
+        } else {
+            Flag::Lowered
+        }
+    }
+
+    /// Borrow the sorted non-overlapping span slice for `kind`.
+    #[inline]
+    fn spans_for(&self, kind: KindBits) -> &[ByteSpan] {
+        let Some(&range) = self.ranges.get(&kind) else {
+            return &[];
+        };
+        let lo = usize::try_from(range.start).unwrap_or(0);
+        let hi = lo.saturating_add(usize::try_from(range.len).unwrap_or(0));
+        match self.spans.get(lo..hi) {
+            Some(slice) => slice,
+            None => &[],
+        }
+    }
+}
 
 /// Closed lazy cache slot for one `SpatialSetId`'s active AST byte spans.
 enum CachedSpatialSet {
@@ -20,17 +195,17 @@ enum CachedSpatialSet {
     Unbuilt,
     /// None of the set's kinds appear in this file (zero allocation).
     Empty,
-    /// Exactly one kind from the set is present in this file; borrow `&by_kind[kind]` zero-copy.
+    /// Exactly one kind from the set is present in this file; borrow from `by_kind` zero-copy.
     SingleKind(KindBits),
     /// Two or more distinct kinds are present; index into deduplicated `merged_unions`.
     Merged(usize),
 }
 
-/// Per-file spatial containment cache combining per-kind merged spans with zero-copy single-kind
-/// projections and canonical-subset-deduplicated k-way merged interval unions.
+/// Per-file spatial containment cache combining flat CSR per-kind spans with zero-copy
+/// single-kind projections and canonical-subset-deduplicated k-way merged interval unions.
 pub(super) struct SpatialSetCache {
-    /// Per-kind sorted non-overlapping AST spans (`O(S)` total storage).
-    by_kind: BTreeMap<KindBits, Vec<ByteSpan>>,
+    /// Flat CSR per-kind sorted non-overlapping AST spans (`O(S)` contiguous storage).
+    by_kind: KindSpanCsr,
     /// Lazily resolved projections indexed by `SpatialSetId`.
     sets: Vec<CachedSpatialSet>,
     /// Canonical sorted present-kind subset (`len >= 2`) -> index into `merged_unions`.
@@ -109,60 +284,15 @@ pub(super) fn build_spatial_mask(
     SpatialMask { mask, active }
 }
 
-/// Sort and merge overlapping or abutting byte spans in place.
-fn sort_and_merge_spans(spans: &mut Vec<ByteSpan>) {
-    if spans.len() <= 1 {
-        return;
-    }
-    spans.sort_unstable_by_key(|span| (span.start, span.end));
-    let mut write = 0_usize;
-    for read in 1..spans.len() {
-        let Some(&next) = spans.get(read) else {
-            break;
-        };
-        if let Some(last) = spans.get_mut(write) {
-            if next.start <= last.end {
-                if next.end > last.end {
-                    last.end = next.end;
-                }
-            } else {
-                write += 1;
-                if let Some(dst) = spans.get_mut(write) {
-                    *dst = next;
-                }
-            }
-        }
-    }
-    spans.truncate(write + 1);
-}
-
-/// Partition and merge collected AST spatial spans ONCE per `KindBits` in `O(S log S)` time
-/// and `O(S)` total storage.
-fn build_merged_spatial_by_kind(collected: &[SpatialSpan]) -> BTreeMap<KindBits, Vec<ByteSpan>> {
-    if collected.is_empty() {
-        return BTreeMap::new();
-    }
-    let mut by_kind: BTreeMap<KindBits, Vec<ByteSpan>> = BTreeMap::new();
-    for entry in collected {
-        by_kind.entry(entry.kind).or_default().push(entry.span);
-    }
-    for spans in by_kind.values_mut() {
-        sort_and_merge_spans(spans);
-    }
-    by_kind
-}
-
 /// K-way merge pre-sorted non-overlapping per-kind interval lists for `>= 2` present kinds.
-fn kway_merge_kind_spans(
-    present_kinds: &[KindBits],
-    by_kind: &BTreeMap<KindBits, Vec<ByteSpan>>,
-) -> Vec<ByteSpan> {
+fn kway_merge_kind_spans(present_kinds: &[KindBits], by_kind: &KindSpanCsr) -> Vec<ByteSpan> {
     let mut lists: Vec<&[ByteSpan]> = Vec::with_capacity(present_kinds.len());
-    for kind in present_kinds {
-        if let Some(spans) = by_kind.get(kind)
-            && !spans.is_empty()
-        {
-            lists.push(spans.as_slice());
+    let mut total_spans = 0_usize;
+    for &kind in present_kinds {
+        let spans = by_kind.spans_for(kind);
+        if !spans.is_empty() {
+            total_spans = total_spans.saturating_add(spans.len());
+            lists.push(spans);
         }
     }
     let mut heap: BinaryHeap<Reverse<(Offset, Offset, usize, usize)>> =
@@ -172,7 +302,7 @@ fn kway_merge_kind_spans(
             heap.push(Reverse((first.start, first.end, list_idx, 0_usize)));
         }
     }
-    let mut merged: Vec<ByteSpan> = Vec::new();
+    let mut merged: Vec<ByteSpan> = Vec::with_capacity(total_spans);
     while let Some(Reverse((start, end, list_idx, elem_idx))) = heap.pop() {
         if let Some(last) = merged.last_mut()
             && start <= last.end
@@ -240,7 +370,7 @@ impl SpatialSetCache {
             sets.push(CachedSpatialSet::Unbuilt);
         }
         Self {
-            by_kind: build_merged_spatial_by_kind(collected),
+            by_kind: KindSpanCsr::from_collected(collected),
             sets,
             merged_index: BTreeMap::new(),
             merged_unions: Vec::new(),
@@ -255,13 +385,9 @@ impl SpatialSetCache {
         }
         let needs_build = matches!(self.sets.get(idx), Some(CachedSpatialSet::Unbuilt));
         if needs_build {
-            let mut present: Vec<KindBits> = Vec::new();
+            let mut present: Vec<KindBits> = Vec::with_capacity(kinds.len());
             for &kind in kinds {
-                if self
-                    .by_kind
-                    .get(&kind)
-                    .is_some_and(|spans| !spans.is_empty())
-                {
+                if self.by_kind.contains_kind(kind) == Flag::Raised {
                     present.push(kind);
                 }
             }
@@ -289,9 +415,7 @@ impl SpatialSetCache {
             }
         }
         match self.sets.get(idx) {
-            Some(CachedSpatialSet::SingleKind(kind)) => {
-                self.by_kind.get(kind).map_or(&[], Vec::as_slice)
-            }
+            Some(CachedSpatialSet::SingleKind(kind)) => self.by_kind.spans_for(*kind),
             Some(CachedSpatialSet::Merged(union_idx)) => self
                 .merged_unions
                 .get(*union_idx)

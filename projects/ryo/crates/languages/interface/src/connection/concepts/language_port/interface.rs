@@ -4,9 +4,8 @@ use crate::project::concepts::linked::interface::LinkedServicePort;
 
 use super::errors::LanguageError;
 use super::types::{ManifestReading, ProjectAnswer, ProjectToRead};
-use crate::author::concepts::symbol_table::types::Symbols;
 use crate::author::types::{FilePath, ProjectEntries};
-use crate::connection::concepts::project_rows::types::ProjectFileRows;
+use crate::connection::concepts::project_rows::types::ProjectOutput;
 use crate::connection::concepts::vocabulary::types::{LinkedNames, UnknownReasons};
 use crate::connection::types::LanguageConnection;
 use instrumentation::Instruments;
@@ -39,8 +38,7 @@ pub trait LanguagePortServicePort: Send + Sync {
     fn project(
         &self,
         project: &ProjectToRead<'_>,
-        symbols: &mut Symbols,
-        rows: &mut ProjectFileRows,
+        out: ProjectOutput<'_>,
     ) -> Result<ProjectAnswer, LanguageError>;
 
     /// Returns deduplicated candidate project entries requested by all linked languages.

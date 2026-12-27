@@ -295,22 +295,21 @@ impl PySemantic {
             .saturating_add(SEMANTIC_AUX_SOFT_CAP.saturating_mul(size_of::<ImportPrefixEntry>()))
     }
 
-    /// Populate `out` in place with unified semantic, binding, scope, and qualified-name tables.
+    /// Populate `self` in place with unified semantic, binding, scope, and qualified-name tables.
     pub(in super::super) fn build_into(
+        &mut self,
         module: &Mod,
         source_type: ruff_python_ast::PySourceType,
         target_version: PythonVersion,
         annotations: &StringAnnotations,
         scratch: &mut SemanticScratch,
-        out: &mut Self,
     ) -> Result<(), WalkError> {
         match semantic_visit::run_into(
             module,
             source_type,
             target_version,
             annotations,
-            scratch,
-            out,
+            semantic_visit::RunBuffers { scratch, out: self },
         ) {
             Ok(()) => Ok(()),
             Err(err) => {
@@ -644,10 +643,12 @@ impl PySemantic {
         if property == SyntaxProperty::BindingDeclaration {
             let add_start = usize::try_from(sym.additional_start).unwrap_or(0);
             let add_len = usize::try_from(sym.additional_len).unwrap_or(0);
-            let extras = self
+            let Some(extras) = self
                 .additional_decls
                 .get(add_start..add_start.saturating_add(add_len))
-                .unwrap_or_default();
+            else {
+                return SyntaxValue::Absent;
+            };
             let mut items = Vec::with_capacity(1 + extras.len());
             items.push(SyntaxItem {
                 span: sym.primary,

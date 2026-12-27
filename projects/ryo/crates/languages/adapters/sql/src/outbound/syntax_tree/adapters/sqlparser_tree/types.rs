@@ -231,24 +231,6 @@ pub(super) enum PrevSigKind {
     Kind(KindBits),
 }
 
-/// Skip target when a lexeme falls inside one or more direct child production spans.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum CoverSkip {
-    /// Lexeme is not covered by any direct child production span.
-    None,
-    /// Exclusive end byte offset of the furthest covering direct child production.
-    Until(Offset),
-}
-
-/// Whether a collected child-span sequence is already sorted by `(start, Reverse(end))`.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum SpanOrder {
-    /// Sequence is already ordered and requires no sort.
-    Sorted,
-    /// Sequence has at least one out-of-order pair and must be sorted.
-    Unsorted,
-}
-
 /// Exact per-file AST and lexical screening masks computed during parsing.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) struct ParseMasks {
@@ -409,19 +391,6 @@ pub(super) struct SqlBindings<S> {
     /// O(1) lookup from declaration anchor `ByteSpan` to its canonical `SqlNode`.
     pub anchors: FxHashMap<ByteSpan, SqlNode>,
 }
-
-/// Lookup result for a folded lowercase identifier on a node.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(super) enum NameLookup {
-    /// Node carries no non-empty name in this slot.
-    Absent,
-    /// Folded lowercase name.
-    Found(FoldedName),
-}
-
-/// Normalized lowercase SQL identifier key for case-insensitive lexical lookup.
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
-pub(super) struct FoldedName(pub String);
 
 /// Monotonic synthetic scope-span sequence counter preventing same-span collisions.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

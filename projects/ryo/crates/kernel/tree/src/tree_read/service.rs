@@ -54,50 +54,24 @@ fn children_of_columns(columns: &FileColumns, at: Position) -> &[Position] {
 
 /// Borrow the original source byte span of one element directly from tree columns.
 fn span_of_columns(columns: &FileColumns, at: Position) -> ByteSpan {
-    columns
-        .topology
-        .span
-        .get(slot(at))
-        .copied()
-        .unwrap_or(ByteSpan {
+    match columns.topology.span.get(slot(at)) {
+        Some(&span) => span,
+        None => ByteSpan {
             start: Offset::from(0),
             end: Offset::from(0),
-        })
-}
-
-/// Logical source text available while storing token spellings for a segment.
-#[derive(Clone, Copy)]
-enum EmbeddedSpelling<'a> {
-    /// Outer file segment; as-written tokens read directly from the file source.
-    OuterFile,
-    /// Embedded segment with its logical UTF-8 source text.
-    Logical(NameText<'a>),
-}
-
-/// Share decoded and embedded spelling storage between event and live tokens.
-fn store_spelling(
-    columns: &mut FileColumns,
-    embedded: EmbeddedSpelling<'_>,
-    key: Position,
-    token: TokenText<'_>,
-    span: ByteSpan,
-) {
-    let spelling = match (token, embedded) {
-        (TokenText::Decoded(text), _) => Some(<&str>::from(text)),
-        (TokenText::AsWritten, EmbeddedSpelling::Logical(source)) => {
-            let logical = <&str>::from(source);
-            let from = usize::try_from(u32::from(span.start)).unwrap_or(usize::MAX);
-            let to = usize::try_from(u32::from(span.end)).unwrap_or(usize::MAX);
-            // A split character gives an empty spelling. An absent range has no record.
-            (from <= to && to <= logical.len()).then(|| logical.get(from..to).unwrap_or_default())
-        }
-        (TokenText::AsWritten, EmbeddedSpelling::OuterFile) => None,
-    };
-    if let Some(value) = spelling {
-        let text = append_text(&mut columns.texts, value);
-        columns.decoded.pending.push(TextRecord { key, text });
+        },
     }
 }
+
+/// Whether token spellings come from the outer file or an embedded logical buffer.
+#[derive(Clone, Copy)]
+enum SpellingOrigin {
+    /// Outer file segment; as-written tokens read directly from the file source.
+    OuterFile,
+    /// Embedded segment backed by `self.logical`.
+    Embedded,
+}
+
 impl<I, N, T, P> TreeReadService<I, N, T, P> {
     /// A live parser must supply each requested suffix before leaving its segment.
     fn require_tokens(&self) {
@@ -107,6 +81,55 @@ impl<I, N, T, P> TreeReadService<I, N, T, P> {
             "materialize requested tokens before finishing or embedding"
         );
     }
+
+    /// Share decoded and embedded spelling storage between event and live tokens.
+    fn store_spelling(
+        &mut self,
+        origin: SpellingOrigin,
+        key: Position,
+        token: TokenText<'_>,
+        span: ByteSpan,
+    ) {
+        let range = match (token, origin) {
+            (TokenText::Decoded(text), _) => Some(self.append_text(<&str>::from(text))),
+            (TokenText::AsWritten, SpellingOrigin::Embedded) => {
+                let from = usize::try_from(u32::from(span.start)).unwrap_or(usize::MAX);
+                let to = usize::try_from(u32::from(span.end)).unwrap_or(usize::MAX);
+                // A split character gives an empty spelling. An absent range has no record.
+                (from <= to && to <= self.logical.len()).then(|| {
+                    let start = self.columns.texts.len();
+                    if let Some(slice) = self.logical.get(from..to) {
+                        self.columns.texts.push_str(slice);
+                    }
+                    start..self.columns.texts.len()
+                })
+            }
+            (TokenText::AsWritten, SpellingOrigin::OuterFile) => None,
+        };
+        if let Some(text) = range {
+            self.columns.decoded.pending.push(TextRecord { key, text });
+        }
+    }
+
+    /// Append one spelling to the file text arena and return its byte range.
+    fn append_text(&mut self, text: Spelling<'_>) -> Range<ByteIndex> {
+        let start = self.columns.texts.len();
+        self.columns.texts.push_str(text);
+        start..self.columns.texts.len()
+    }
+
+    /// Detach every derived result before lending the reusable postings to a worker.
+    fn retire_columns(&mut self) -> impl Iterator<Item = ColumnIndex> + use<I, N, T, P> {
+        drop(self.columns.topology.attached.take());
+        drop(self.columns.roots.take());
+        [
+            self.columns.topology.by_start.take(),
+            self.columns.topology.by_end.take(),
+        ]
+        .into_iter()
+        .flatten()
+    }
+
     /// Bind index storage to this tree and initialize empty staging buffers.
     pub(super) fn new(instruments: I, numbering: N, lookup: T, publication: P) -> Self
     where
@@ -124,17 +147,6 @@ impl<I, N, T, P> TreeReadService<I, N, T, P> {
             logical: String::new(),
         }
     }
-}
-/// Detach every derived result before lending the reusable postings to a worker.
-fn retire(columns: &mut FileColumns) -> impl Iterator<Item = ColumnIndex> + use<> {
-    drop(columns.topology.attached.take());
-    drop(columns.roots.take());
-    [
-        columns.topology.by_start.take(),
-        columns.topology.by_end.take(),
-    ]
-    .into_iter()
-    .flatten()
 }
 
 /// The parser records inferred positions in ascending order.
@@ -158,7 +170,7 @@ impl<I: Instruments, N: NumberingServicePort, T: TreeLookupServicePort, P: TreeW
     }
     fn clear(&mut self) {
         let oversized_tree = self.columns.kind.capacity() > SOFT_CAP_ELEMENTS;
-        for index in retire(&mut self.columns) {
+        for index in self.retire_columns() {
             if !oversized_tree {
                 self.lookup.recycle(index);
             }
@@ -175,7 +187,7 @@ impl<I: Instruments, N: NumberingServicePort, T: TreeLookupServicePort, P: TreeW
         self.numbering.trim(&mut self.columns);
     }
     fn writer(&mut self, kinds: Count) -> &mut Self {
-        for index in retire(&mut self.columns) {
+        for index in self.retire_columns() {
             self.lookup.recycle(index);
         }
         self.numbering.reset(&mut self.columns);
@@ -225,17 +237,17 @@ impl<I: Instruments, N: NumberingServicePort, T: TreeLookupServicePort, P: TreeW
                     && self.state != Completion::Classifying,
                 "close the segment and return any borrowed fields before projecting tokens"
             );
-            for index in retire(&mut self.columns) {
+            for index in self.retire_columns() {
                 self.lookup.recycle(index);
             }
-            let embedded = if self.numbering.embedded() == Presence::Present {
-                EmbeddedSpelling::Logical(NameText::from(self.logical.as_str()))
+            let origin = if self.numbering.embedded() == Presence::Present {
+                SpellingOrigin::Embedded
             } else {
-                EmbeddedSpelling::OuterFile
+                SpellingOrigin::OuterFile
             };
             for token in tokens {
                 let key = self.numbering.project(&self.columns, token);
-                store_spelling(&mut self.columns, embedded, key, token.text, token.span);
+                self.store_spelling(origin, key, token.text, token.span);
             }
             self.numbering.fill_tokens(&mut self.columns);
             self.state = Completion::Open;
@@ -307,15 +319,20 @@ impl<I: Instruments, N: NumberingServicePort, T: TreeLookupServicePort, P: TreeW
             self.columns.kind.len(),
             "one field per element"
         );
-        for index in retire(&mut self.columns) {
+        for index in self.retire_columns() {
             self.lookup.recycle(index);
         }
         for (index, field) in fields.0.iter().copied().enumerate() {
-            list(
-                &mut self.columns.topology.by_field,
-                usize::from(u16::from(field)),
-                position(index),
-            );
+            let code = usize::from(u16::from(field));
+            if self.columns.topology.by_field.len() <= code {
+                self.columns
+                    .topology
+                    .by_field
+                    .resize_with(code + 1, Vec::new);
+            }
+            if let Some(bucket) = self.columns.topology.by_field.get_mut(code) {
+                bucket.push(position(index));
+            }
         }
         self.columns.field = fields.0;
         self.state = Completion::Open;
@@ -477,14 +494,17 @@ pub(super) struct TreeReadService<I, N, T, P> {
     logical: LogicalSource,
 }
 
-impl<I, N, T: TreeLookupServicePort, P: TreeWriteServicePort> TreeReportsServicePort
+impl<I: Instruments, N, T: TreeLookupServicePort, P: TreeWriteServicePort> TreeReportsServicePort
     for TreeReadService<I, N, T, P>
 {
     fn decoded_of(&self, at: Position) -> TokenText<'_> {
         self.lookup.decoded_of(&self.columns, at)
     }
     fn property_of(&self, at: Position, property: PropertyId) -> PropertyText<'_> {
-        self.lookup.property_of(&self.columns, at, property)
+        self.instruments
+            .measure_leaf(FileTreePoint::Property.into(), || {
+                self.lookup.property_of(&self.columns, at, property)
+            })
     }
     fn diagnostics(&self) -> impl ExactSizeIterator<Item = Diagnostic<'_>> + '_ {
         DiagnosticRows::from(&self.columns)
@@ -500,36 +520,15 @@ impl<I, N, T: TreeLookupServicePort, P: TreeWriteServicePort> TreeReportsService
     }
 }
 
-/// Offset in a posting list.
-type Bucket = usize;
-/// Append an element to a grammar posting list, extending the vocabulary if necessary.
-fn list(buckets: &mut Vec<Vec<Position>>, code: Bucket, id: Position) {
-    if buckets.len() <= code {
-        buckets.resize_with(code + 1, Vec::new);
-    }
-    if let Some(bucket) = buckets.get_mut(code) {
-        bucket.push(id);
-    }
-}
-
-/// Owned buffer for one file’s decoded text.
-type TextArena = String;
 /// Byte offset within the arena.
 type ByteIndex = usize;
-
-/// Append one spelling to the file text arena and return its byte range.
-fn append_text(arena: &mut TextArena, text: Spelling<'_>) -> Range<ByteIndex> {
-    let start = arena.len();
-    arena.push_str(text);
-    start..arena.len()
-}
 
 impl<I: Instruments, N: NumberingServicePort, T: TreeLookupServicePort, P: TreeWriteServicePort>
     TreeEventsServicePort for TreeReadService<I, N, T, P>
 {
     fn enter_node(&mut self, kind: KindBits, field: FieldCode, start: Offset) {
         if self.state == Completion::Finished {
-            for index in retire(&mut self.columns) {
+            for index in self.retire_columns() {
                 self.lookup.recycle(index);
             }
             self.state = Completion::Open;
@@ -540,7 +539,7 @@ impl<I: Instruments, N: NumberingServicePort, T: TreeLookupServicePort, P: TreeW
         let id = position(self.columns.kind.len());
         let cursor = self.numbering.cursor();
         if self.state == Completion::Finished {
-            for index in retire(&mut self.columns) {
+            for index in self.retire_columns() {
                 self.lookup.recycle(index);
             }
             self.state = Completion::Open;
@@ -562,7 +561,7 @@ impl<I: Instruments, N: NumberingServicePort, T: TreeLookupServicePort, P: TreeW
     }
     fn leave_node(&mut self, end: Offset) {
         if self.state == Completion::Finished {
-            for index in retire(&mut self.columns) {
+            for index in self.retire_columns() {
                 self.lookup.recycle(index);
             }
             self.state = Completion::Open;
@@ -574,18 +573,12 @@ impl<I: Instruments, N: NumberingServicePort, T: TreeLookupServicePort, P: TreeW
             self.numbering
                 .stage(&mut self.columns, kind, field, start, end)
         {
-            let embedded = if self.numbering.embedded() == Presence::Present {
-                EmbeddedSpelling::Logical(NameText::from(self.logical.as_str()))
+            let origin = if self.numbering.embedded() == Presence::Present {
+                SpellingOrigin::Embedded
             } else {
-                EmbeddedSpelling::OuterFile
+                SpellingOrigin::OuterFile
             };
-            store_spelling(
-                &mut self.columns,
-                embedded,
-                key,
-                TokenText::AsWritten,
-                ByteSpan { start, end },
-            );
+            self.store_spelling(origin, key, TokenText::AsWritten, ByteSpan { start, end });
         }
     }
     fn decoded_token(
@@ -600,9 +593,8 @@ impl<I: Instruments, N: NumberingServicePort, T: TreeLookupServicePort, P: TreeW
             self.numbering
                 .stage(&mut self.columns, kind, field, start, end)
         {
-            store_spelling(
-                &mut self.columns,
-                EmbeddedSpelling::OuterFile,
+            self.store_spelling(
+                SpellingOrigin::OuterFile,
                 key,
                 TokenText::Decoded(text),
                 ByteSpan { start, end },
@@ -660,9 +652,8 @@ impl<I: Instruments, N: NumberingServicePort, T: TreeLookupServicePort, P: TreeW
         message: NameText<'_>,
         metadata: DiagnosticMetadata,
     ) {
-        let columns = &mut self.columns;
-        let text = append_text(&mut columns.texts, <&str>::from(message));
-        columns.diagnostics.push(TextRecord {
+        let text = self.append_text(<&str>::from(message));
+        self.columns.diagnostics.push(TextRecord {
             key: ReportRecord {
                 span: ByteSpan { start, end },
                 metadata,
@@ -675,24 +666,27 @@ impl<I: Instruments, N: NumberingServicePort, T: TreeLookupServicePort, P: TreeW
     }
     fn embed(&mut self, host: Position, text: EmbeddedText<'_>) -> EmbeddedRoot {
         self.require_tokens();
-        for index in retire(&mut self.columns) {
+        for index in self.retire_columns() {
             self.lookup.recycle(index);
         }
         debug_assert!(
             self.numbering.open_node() == ActiveNode::Closed,
             "an embedded segment starts after its host closes"
         );
-        let root = position(self.columns.kind.len());
-        if self.columns.demand == TokenDemand::NodesOnly {
-            self.defer_tokens();
-        }
-        self.numbering.begin_embedded(host, text.mapping, root);
         self.logical.clear();
         if self.logical.capacity() > SOFT_CAP_TEXT_BYTES {
             self.logical.shrink_to(SOFT_CAP_TEXT_BYTES);
         }
-        self.logical.push_str(<&str>::from(text.text));
-        EmbeddedRoot(root)
+        self.instruments
+            .measure_leaf(FileTreePoint::Present.into(), || {
+                let root = position(self.columns.kind.len());
+                if self.columns.demand == TokenDemand::NodesOnly {
+                    self.columns.tokens = TokenState::Deferred;
+                }
+                self.numbering.begin_embedded(host, text.mapping, root);
+                self.logical.push_str(<&str>::from(text.text));
+                EmbeddedRoot(root)
+            })
     }
 }
 

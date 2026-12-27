@@ -1,5 +1,7 @@
 //! Typed contracts for parameter bindings, Stage-1 `ExtractPlan`, Stage-2 `ComparePlan`, and `ValidatedQuery`.
 
+mod lifecycle;
+
 use crate::pattern_plan::types::{Comparison, MatchClause, MatchPlan, MatchValue};
 use ryo_relations::cells::types::Integer;
 use ryo_ryoql::pattern::types::ParamDefinition;
@@ -160,7 +162,7 @@ pub struct CompareColumnRef {
 }
 
 /// Lowered Stage-2 scalar expression.
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+#[derive(Debug, PartialEq, Eq, Hash)]
 pub enum CompareExpr {
     /// Read one column from a bound relation row.
     Column(CompareColumnRef),
@@ -217,7 +219,7 @@ pub enum CompareDistinct {
 }
 
 /// Lowered Stage-2 boolean predicate tree.
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+#[derive(Debug, PartialEq, Eq, Hash)]
 pub enum ComparePredicate {
     /// Always true (unfiltered `compare`, `not exists`, `exists`, or `count`).
     True,
@@ -361,4 +363,16 @@ pub struct ValidatedQuery {
     pub extracted_relations: Vec<WordText>,
     /// Relation names referenced by Stage-2 `compare` clauses.
     pub referenced_relations: Vec<WordText>,
+}
+
+impl Drop for CompareExpr {
+    fn drop(&mut self) {
+        lifecycle::drop_compare_expr(self);
+    }
+}
+
+impl Drop for ComparePredicate {
+    fn drop(&mut self) {
+        lifecycle::drop_compare_predicate(self);
+    }
 }

@@ -37,6 +37,250 @@ impl Staging {
             mode: Structure::Plain,
         }
     }
+    /// Stage event and live tokens in the same segment-local spelling order.
+    fn queue(&mut self, columns: &FileColumns, mut token: PendingToken) -> Position {
+        if self.pending.capacity() == 0 {
+            self.pending.reserve(64);
+        }
+        let key = position(self.pending.len());
+        token.span = map_span(self.segment, columns, token.span.start, token.span.end);
+        self.pending.push(token);
+        key
+    }
+
+    /// Reuse the closed child list as insertion cursors for the mixed child lists.
+    fn merge_children(&mut self, columns: &mut FileColumns) -> Result<(), MergeFault> {
+        let base = slot(self.segment_start);
+        let first = columns.kind.len();
+        let topology = &mut columns.topology;
+        let missing = Position::from(u32::MAX);
+        self.written.clear();
+        let ranges = topology
+            .child_range
+            .get_mut(base..first)
+            .ok_or(MergeFault)?;
+        let existing = ranges
+            .iter()
+            .map(|range| slot(range.end) - slot(range.start))
+            .sum::<usize>();
+        let start = topology
+            .children
+            .len()
+            .checked_sub(existing)
+            .ok_or(MergeFault)?;
+        for token in &self.pending {
+            let range = ranges
+                .get_mut(slot(token.parent) - base)
+                .ok_or(MergeFault)?;
+            range.end = position(slot(range.end) + 1);
+        }
+        let mut next = start;
+        self.written.reserve(ranges.len());
+        for range in ranges.iter_mut() {
+            let count = slot(range.end) - slot(range.start);
+            self.written.push(position(next));
+            *range = position(next)..position(next + count);
+            next += count;
+        }
+        topology.children.truncate(start);
+        topology.children.resize(next, missing);
+        for (index, token) in self.pending.iter().enumerate() {
+            let range = ranges.get(slot(token.parent) - base).ok_or(MergeFault)?;
+            let dest = topology
+                .children
+                .get_mut(slot(range.start)..slot(range.end))
+                .and_then(|slice| slice.get_mut(slot(Position::from(u32::from(token.ordinal)))))
+                .ok_or(MergeFault)?;
+            assert_eq!(*dest, missing, "duplicate token ordinal");
+            *dest = position(first + index);
+        }
+        for index in base + 1..first {
+            let parent = *topology.parent.get(index).ok_or(MergeFault)?;
+            if parent == position(index) {
+                continue;
+            }
+            let parent = slot(parent).checked_sub(base).ok_or(MergeFault)?;
+            let cursor = self.written.get_mut(parent).ok_or(MergeFault)?;
+            *cursor = advance_to_missing(&topology.children, *cursor, missing);
+            *topology.children.get_mut(slot(*cursor)).ok_or(MergeFault)? = position(index);
+            let range = ranges.get(parent).ok_or(MergeFault)?;
+            *columns.ordinal.get_mut(index).ok_or(MergeFault)? =
+                ChildOrdinal::from(u32::from(*cursor) - u32::from(range.start));
+            *cursor = position(slot(*cursor) + 1);
+        }
+        self.written.clear();
+        if self.written.capacity() > SOFT_CAP_ELEMENTS {
+            self.written.shrink_to(SOFT_CAP_ELEMENTS);
+        }
+        Ok(())
+    }
+
+    /// Append the canonical token suffix for either event or live projection.
+    fn append_tokens(&mut self, columns: &mut FileColumns) {
+        let first = columns.kind.len();
+        let topology = &mut columns.topology;
+        if !self.pending.is_empty() && topology.by_kind.state == PostingState::Ready {
+            invalidate_kind_postings(&mut topology.by_kind);
+        }
+        let after = first.saturating_add(self.pending.len());
+        if self.mode != Structure::Plain {
+            columns.sets.reserve(self.pending.len());
+            topology
+                .enclosing
+                .iter_mut()
+                .for_each(|ancestors| ancestors.reserve(self.pending.len()));
+        }
+        columns.kind.extend(self.pending.iter().map(|row| row.kind));
+        columns
+            .field
+            .extend(self.pending.iter().map(|row| row.field));
+        columns
+            .ordinal
+            .extend(self.pending.iter().map(|row| row.ordinal));
+        topology
+            .parent
+            .extend(self.pending.iter().map(|row| row.parent));
+        topology
+            .span
+            .extend(self.pending.iter().map(|row| row.span));
+        topology
+            .child_range
+            .resize(after, Position::from(0)..Position::from(0));
+        topology
+            .subtree_end
+            .extend((first..after).map(|index| position(index + 1)));
+        let segment = self.segment;
+        let mode = self.mode;
+        let mut decoded_index = 0_usize;
+        for (index, token) in self.pending.drain(..).enumerate() {
+            let decoded = if columns
+                .decoded
+                .pending
+                .get(decoded_index)
+                .is_some_and(|row| slot(row.key) == index)
+            {
+                decoded_index += 1;
+                Presence::Present
+            } else {
+                Presence::Absent
+            };
+            Self::record_span(segment, columns, token.kind, token.span, decoded);
+            let id = position(first + index);
+            let links = &mut columns.topology;
+            // Live projection already placed these IDs while merging mixed siblings.
+            if columns.tokens == TokenState::Materialized
+                && let Some(range) = links.child_range.get(slot(token.parent))
+                && let Some(place) = links.children.get_mut(
+                    slot(range.start)
+                        .saturating_add(slot(Position::from(u32::from(token.ordinal)))),
+                )
+            {
+                *place = id;
+            }
+            Self::record_element(mode, columns, id, token.parent, token.kind, token.field);
+        }
+        flush_decoded_tokens(columns, first);
+    }
+
+    /// Fold each final mapped range once, independently of when a reader asks for it.
+    fn record_span(
+        segment: Segment,
+        columns: &mut FileColumns,
+        kind: KindBits,
+        span: ByteSpan,
+        decoded: Presence,
+    ) {
+        columns.invalid = CachedSpanBits::Uncomputed;
+        let index = usize::from(u16::from(kind));
+        if columns.bounds.len() <= index {
+            columns.bounds.resize(index + 1, SpanBounds::empty());
+        }
+        let Some(bounds) = columns.bounds.get_mut(index) else {
+            return;
+        };
+        let end = u64::from(u32::from(span.end));
+        let text = if decoded == Presence::Present {
+            0
+        } else if span.start > span.end {
+            u64::MAX
+        } else {
+            end
+        };
+        let places = if span == ByteSpan::NO_SPAN {
+            0
+        } else {
+            end.max(u64::from(u32::from(span.start)))
+        };
+        bounds.whole_text = bounds.whole_text.max(text);
+        bounds.whole_places = bounds.whole_places.max(places);
+        if segment == Segment::File {
+            bounds.own_text = bounds.own_text.max(text);
+            bounds.own_places = bounds.own_places.max(places);
+        }
+    }
+
+    /// Record preorder and structural summaries.
+    fn record_element(
+        mode: Structure,
+        columns: &mut FileColumns,
+        id: Position,
+        parent: Position,
+        kind: KindBits,
+        field: FieldCode,
+    ) {
+        list(
+            &mut columns.topology.by_field,
+            usize::from(u16::from(field)),
+            id,
+        );
+        if mode == Structure::Plain {
+            return;
+        }
+        let root = if id == parent {
+            Rootedness::Root
+        } else {
+            Rootedness::Child
+        };
+        let parent_kind = match columns.kind.get(slot(parent)) {
+            Some(&value) => value,
+            None => KindBits::ZERO,
+        };
+        columns.sets.push(ElementSets {
+            child_kinds: KindSet::EMPTY,
+            child_fields: FieldSet::EMPTY,
+            parent_kind,
+            root,
+        });
+        if id != parent
+            && let Some(summary) = columns.sets.get_mut(slot(parent))
+        {
+            mark(&mut summary.child_kinds.0, u16::from(kind));
+            mark(&mut summary.child_fields.0, u16::from(field));
+        }
+        for (set, ancestors) in columns
+            .enclosing_sets
+            .iter()
+            .zip(&mut columns.topology.enclosing)
+        {
+            let code = u16::from(parent_kind);
+            let parent_matches = set
+                .0
+                .get(usize::from(code / 64))
+                .is_some_and(|word| u64::from(*word) & (1 << (code % 64)) != 0);
+            let absent = Position::from(u32::MAX);
+            let ancestor = if root == Rootedness::Root {
+                absent
+            } else if parent_matches {
+                parent
+            } else {
+                match ancestors.get(slot(parent)) {
+                    Some(&value) => value,
+                    None => absent,
+                }
+            };
+            ancestors.push(ancestor);
+        }
+    }
 }
 /// A worker-local measured column operation.
 pub(super) struct NumberingService<I> {
@@ -62,21 +306,6 @@ impl<I: Instruments> NumberingService<I> {
         }
     }
 }
-/// Stage event and live tokens in the same segment-local spelling order.
-fn queue(
-    pending: &mut Vec<PendingToken>,
-    segment: Segment,
-    columns: &FileColumns,
-    mut token: PendingToken,
-) -> Position {
-    if pending.capacity() == 0 {
-        pending.reserve(64);
-    }
-    let key = position(pending.len());
-    token.span = map_span(segment, columns, token.span.start, token.span.end);
-    pending.push(token);
-    key
-}
 /// Advance a monotonic parent child cursor past already-placed token slots.
 fn advance_to_missing(children: &[Position], mut cursor: Position, missing: Position) -> Position {
     while children.get(slot(cursor)).is_some_and(|id| *id != missing) {
@@ -85,136 +314,6 @@ fn advance_to_missing(children: &[Position], mut cursor: Position, missing: Posi
     cursor
 }
 
-/// Reuse the closed child list as insertion cursors for the mixed child lists.
-fn merge_children(
-    pending: &[PendingToken],
-    cursors: &mut Vec<Position>,
-    segment_start: Position,
-    columns: &mut FileColumns,
-) -> Result<(), MergeFault> {
-    let base = slot(segment_start);
-    let first = columns.kind.len();
-    let topology = &mut columns.topology;
-    let missing = Position::from(u32::MAX);
-    cursors.clear();
-    let ranges = topology
-        .child_range
-        .get_mut(base..first)
-        .ok_or(MergeFault)?;
-    let existing = ranges
-        .iter()
-        .map(|range| slot(range.end) - slot(range.start))
-        .sum::<usize>();
-    let start = topology
-        .children
-        .len()
-        .checked_sub(existing)
-        .ok_or(MergeFault)?;
-    for token in pending {
-        let range = ranges
-            .get_mut(slot(token.parent) - base)
-            .ok_or(MergeFault)?;
-        range.end = position(slot(range.end) + 1);
-    }
-    let mut next = start;
-    cursors.reserve(ranges.len());
-    for range in ranges.iter_mut() {
-        let count = slot(range.end) - slot(range.start);
-        cursors.push(position(next));
-        *range = position(next)..position(next + count);
-        next += count;
-    }
-    topology.children.truncate(start);
-    topology.children.resize(next, missing);
-    for (index, token) in pending.iter().enumerate() {
-        let range = ranges.get(slot(token.parent) - base).ok_or(MergeFault)?;
-        let dest = topology
-            .children
-            .get_mut(slot(range.start)..slot(range.end))
-            .and_then(|slice| slice.get_mut(slot(Position::from(u32::from(token.ordinal)))))
-            .ok_or(MergeFault)?;
-        assert_eq!(*dest, missing, "duplicate token ordinal");
-        *dest = position(first + index);
-    }
-    for index in base + 1..first {
-        let parent = *topology.parent.get(index).ok_or(MergeFault)?;
-        if parent == position(index) {
-            continue;
-        }
-        let parent = slot(parent).checked_sub(base).ok_or(MergeFault)?;
-        let cursor = cursors.get_mut(parent).ok_or(MergeFault)?;
-        *cursor = advance_to_missing(&topology.children, *cursor, missing);
-        *topology.children.get_mut(slot(*cursor)).ok_or(MergeFault)? = position(index);
-        let range = ranges.get(parent).ok_or(MergeFault)?;
-        *columns.ordinal.get_mut(index).ok_or(MergeFault)? =
-            ChildOrdinal::from(u32::from(*cursor) - u32::from(range.start));
-        *cursor = position(slot(*cursor) + 1);
-    }
-    cursors.clear();
-    Ok(())
-}
-/// Append the canonical token suffix for either event or live projection.
-fn append_tokens(
-    pending: &mut Vec<PendingToken>,
-    segment: Segment,
-    mode: Structure,
-    columns: &mut FileColumns,
-) {
-    let first = columns.kind.len();
-    let topology = &mut columns.topology;
-    if !pending.is_empty() && topology.by_kind.state == PostingState::Ready {
-        invalidate_kind_postings(&mut topology.by_kind);
-    }
-    let after = first.saturating_add(pending.len());
-    if mode != Structure::Plain {
-        columns.sets.reserve(pending.len());
-        topology
-            .enclosing
-            .iter_mut()
-            .for_each(|ancestors| ancestors.reserve(pending.len()));
-    }
-    columns.kind.extend(pending.iter().map(|row| row.kind));
-    columns.field.extend(pending.iter().map(|row| row.field));
-    columns
-        .ordinal
-        .extend(pending.iter().map(|row| row.ordinal));
-    topology.parent.extend(pending.iter().map(|row| row.parent));
-    topology.span.extend(pending.iter().map(|row| row.span));
-    topology
-        .child_range
-        .resize(after, Position::from(0)..Position::from(0));
-    topology
-        .subtree_end
-        .extend((first..after).map(|index| position(index + 1)));
-    let mut decoded_index = 0_usize;
-    for (index, token) in pending.drain(..).enumerate() {
-        let decoded = if columns
-            .decoded
-            .pending
-            .get(decoded_index)
-            .is_some_and(|row| slot(row.key) == index)
-        {
-            decoded_index += 1;
-            Presence::Present
-        } else {
-            Presence::Absent
-        };
-        record_span(segment, columns, token.kind, token.span, decoded);
-        let id = position(first + index);
-        let links = &mut columns.topology;
-        // Live projection already placed these IDs while merging mixed siblings.
-        if columns.tokens == TokenState::Materialized
-            && let Some(range) = links.child_range.get(slot(token.parent))
-            && let Some(place) = links.children.get_mut(
-                slot(range.start).saturating_add(slot(Position::from(u32::from(token.ordinal)))),
-            )
-        {
-            *place = id;
-        }
-        record_element(mode, columns, id, token.parent, token.kind, token.field);
-    }
-    flush_decoded_tokens(columns, first);
-}
 /// Map embedded coordinates into the outer file.
 fn map_span(segment: Segment, columns: &FileColumns, start: Offset, end: Offset) -> ByteSpan {
     match segment {
@@ -228,102 +327,6 @@ fn map_span(segment: Segment, columns: &FileColumns, start: Offset, end: Offset)
             }
         }
         Segment::Embedded(host, EmbeddedMapping::WholeHost) => Element::from((columns, host)).span,
-    }
-}
-/// Fold each final mapped range once, independently of when a reader asks for it.
-fn record_span(
-    segment: Segment,
-    columns: &mut FileColumns,
-    kind: KindBits,
-    span: ByteSpan,
-    decoded: Presence,
-) {
-    columns.invalid = CachedSpanBits::Uncomputed;
-    let index = usize::from(u16::from(kind));
-    if columns.bounds.len() <= index {
-        columns.bounds.resize(index + 1, SpanBounds::empty());
-    }
-    let Some(bounds) = columns.bounds.get_mut(index) else {
-        return;
-    };
-    let end = u64::from(u32::from(span.end));
-    let text = if decoded == Presence::Present {
-        0
-    } else if span.start > span.end {
-        u64::MAX
-    } else {
-        end
-    };
-    let places = if span == ByteSpan::NO_SPAN {
-        0
-    } else {
-        end.max(u64::from(u32::from(span.start)))
-    };
-    bounds.whole_text = bounds.whole_text.max(text);
-    bounds.whole_places = bounds.whole_places.max(places);
-    if segment == Segment::File {
-        bounds.own_text = bounds.own_text.max(text);
-        bounds.own_places = bounds.own_places.max(places);
-    }
-}
-/// Record preorder and structural summaries.
-fn record_element(
-    mode: Structure,
-    columns: &mut FileColumns,
-    id: Position,
-    parent: Position,
-    kind: KindBits,
-    field: FieldCode,
-) {
-    list(
-        &mut columns.topology.by_field,
-        usize::from(u16::from(field)),
-        id,
-    );
-    if mode == Structure::Plain {
-        return;
-    }
-    let root = if id == parent {
-        Rootedness::Root
-    } else {
-        Rootedness::Child
-    };
-    let parent_kind = columns
-        .kind
-        .get(slot(parent))
-        .copied()
-        .unwrap_or(KindBits::ZERO);
-    columns.sets.push(ElementSets {
-        child_kinds: KindSet::EMPTY,
-        child_fields: FieldSet::EMPTY,
-        parent_kind,
-        root,
-    });
-    if id != parent
-        && let Some(summary) = columns.sets.get_mut(slot(parent))
-    {
-        mark(&mut summary.child_kinds.0, u16::from(kind));
-        mark(&mut summary.child_fields.0, u16::from(field));
-    }
-    for (set, ancestors) in columns
-        .enclosing_sets
-        .iter()
-        .zip(&mut columns.topology.enclosing)
-    {
-        let code = u16::from(parent_kind);
-        let parent_matches = set
-            .0
-            .get(usize::from(code / 64))
-            .is_some_and(|word| u64::from(*word) & (1 << (code % 64)) != 0);
-        let absent = Position::from(u32::MAX);
-        let ancestor = if root == Rootedness::Root {
-            absent
-        } else if parent_matches {
-            parent
-        } else {
-            ancestors.get(slot(parent)).copied().unwrap_or(absent)
-        };
-        ancestors.push(ancestor);
     }
 }
 impl<I: Instruments> NumberingServicePort for NumberingService<I> {
@@ -382,7 +385,7 @@ impl<I: Instruments> NumberingServicePort for NumberingService<I> {
             .topology
             .subtree_end
             .push(position(columns.kind.len()));
-        record_element(self.staging.mode, columns, id, parent, kind, field);
+        Staging::record_element(self.staging.mode, columns, id, parent, kind, field);
         self.staging.open.push(OpenNode {
             position: id,
             next: ChildOrdinal::from(0),
@@ -431,7 +434,7 @@ impl<I: Instruments> NumberingServicePort for NumberingService<I> {
             span.end = byte_end.max(span.start);
         }
         if let (Some(&kind), Some(&span)) = (columns.kind.get(at), columns.topology.span.get(at)) {
-            record_span(self.staging.segment, columns, kind, span, Presence::Absent);
+            Staging::record_span(self.staging.segment, columns, kind, span, Presence::Absent);
         }
         self.staging.cursor = self.staging.cursor.max(end);
         if !self.staging.open.is_empty() {
@@ -442,12 +445,7 @@ impl<I: Instruments> NumberingServicePort for NumberingService<I> {
             columns.topology.nodes = Count::from(first);
         }
         if columns.tokens == TokenState::Materialized {
-            append_tokens(
-                &mut self.staging.pending,
-                self.staging.segment,
-                self.staging.mode,
-                columns,
-            );
+            self.staging.append_tokens(columns);
         }
         let segment_end = position(columns.kind.len());
         if let Segment::Embedded(host, _) = self.staging.segment {
@@ -478,22 +476,17 @@ impl<I: Instruments> NumberingServicePort for NumberingService<I> {
             ordinal: token.ordinal,
             span: token.span,
         };
-        queue(&mut state.pending, state.segment, columns, pending)
+        state.queue(columns, pending)
     }
     fn fill_tokens(&mut self, columns: &mut FileColumns) {
         let state = &mut self.staging;
         if !state.pending.is_empty() {
-            let merged = merge_children(
-                &state.pending,
-                &mut state.written,
-                state.segment_start,
-                columns,
-            );
+            let merged = state.merge_children(columns);
             assert!(
                 matches!(merged, Ok(())),
                 "invalid segment parent or token ordinal"
             );
-            append_tokens(&mut state.pending, state.segment, state.mode, columns);
+            state.append_tokens(columns);
         }
         let end = position(columns.kind.len());
         if let Segment::Embedded(..) = state.segment
@@ -531,7 +524,7 @@ impl<I: Instruments> NumberingServicePort for NumberingService<I> {
             ordinal,
             span: ByteSpan { start, end },
         };
-        StagedToken::Pending(queue(&mut state.pending, state.segment, columns, pending))
+        StagedToken::Pending(state.queue(columns, pending))
     }
     fn reset(&mut self, columns: &mut FileColumns) {
         reset_columns(columns);

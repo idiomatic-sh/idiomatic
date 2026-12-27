@@ -49,31 +49,26 @@ fn is_non_empty_byte_set(byte_set: &[Box<[u8]>]) -> Flag {
 
 /// Extracts the smallest exact byte-equality/set fact constraint for `prop` on `shape`.
 fn exact_fact_bytes_set(shape: &CompiledShape, prop: SyntaxProperty) -> TextSet<'_> {
-    let mut best = TextSet::Absent;
-    for ft in &shape.fact_tests {
-        if ft.property != prop {
-            continue;
-        }
-        let slice = match (ft.operator, &ft.expected) {
+    match shape
+        .fact_tests
+        .iter()
+        .filter(|ft| ft.property == prop)
+        .filter_map(|ft| match (ft.operator, &ft.expected) {
             (Comparison::Equal, CompiledFactConst::Bytes(bytes)) if !bytes.is_empty() => {
-                slice::from_ref(bytes)
+                Some(slice::from_ref(bytes))
             }
             (Comparison::In, CompiledFactConst::ByteSet(byte_set))
                 if is_non_empty_byte_set(byte_set) == Flag::Raised =>
             {
-                byte_set.as_ref()
+                Some(byte_set.as_ref())
             }
-            _ => continue,
-        };
-        let better = match best {
-            TextSet::Absent => true,
-            TextSet::Set(prev) => slice.len() < prev.0.len(),
-        };
-        if better {
-            best = TextSet::Set(WordSlice(slice));
-        }
+            _ => None,
+        })
+        .min_by_key(|slice| slice.len())
+    {
+        Some(slice) => TextSet::Set(WordSlice(slice)),
+        None => TextSet::Absent,
     }
-    best
 }
 
 /// Extracts the smallest exact `StaticName` fact set on `shape`.
@@ -243,24 +238,43 @@ pub(super) fn parent_chain_target(
     steps: u8,
     max_kind: Count,
 ) -> ParentTarget<'_> {
-    if steps == 0 || steps > 4 {
+    let first_hop = match steps {
+        1..=4 => direct_parent_target(shape, max_kind),
+        _ => return ParentTarget::Absent,
+    };
+    let ParentTarget::Found {
+        target: first_target,
+        ..
+    } = first_hop
+    else {
         return ParentTarget::Absent;
+    };
+    if steps == 1 {
+        return first_hop;
     }
-    let mut cur = shape;
-    let mut last_kinds: &[ryo_language::KindBits] = &[];
-    for _ in 0..steps {
-        match direct_parent_target(cur, max_kind) {
-            ParentTarget::Found { kinds, target } => {
-                last_kinds = kinds;
-                cur = target;
-            }
-            ParentTarget::Absent => return ParentTarget::Absent,
-        }
+    let second_hop = direct_parent_target(first_target, max_kind);
+    let ParentTarget::Found {
+        target: second_target,
+        ..
+    } = second_hop
+    else {
+        return ParentTarget::Absent;
+    };
+    if steps == 2 {
+        return second_hop;
     }
-    ParentTarget::Found {
-        kinds: last_kinds,
-        target: cur,
+    let third_hop = direct_parent_target(second_target, max_kind);
+    let ParentTarget::Found {
+        target: third_target,
+        ..
+    } = third_hop
+    else {
+        return ParentTarget::Absent;
+    };
+    if steps == 3 {
+        return third_hop;
     }
+    direct_parent_target(third_target, max_kind)
 }
 
 /// Reports whether a parent target shape exposes a selective O(1) text, fact, op, tag, first-byte, or single-valued field discriminator.
@@ -309,34 +323,36 @@ pub(super) fn shape_has_parent_discriminator(
 /// Extracts the narrow allowed kind slice, exact edge index, and full-proof eligibility
 /// of a direct positive `Parent` edge on `shape`.
 pub(super) fn direct_parent_kinds(shape: &CompiledShape, max_kind: Count) -> ParentKinds<'_> {
-    for (idx, edge) in shape.edges.iter().enumerate() {
-        if classify::pos_seal(edge.seal) == Flag::Raised
+    match shape.edges.iter().enumerate().find_map(|(idx, edge)| {
+        (classify::pos_seal(edge.seal) == Flag::Raised
             && edge.navigation == Navigation::Parent
             && matches!(edge.through, EdgePath::Direct)
             && matches!(
                 edge.target.element,
                 MatchElement::Node | MatchElement::Element
             )
-            && is_narrow_kind_set(&edge.target, max_kind) == Flag::Raised
-        {
-            let fully_proven = if idx < 64
-                && matches!(edge.seal, Seal::Exists | Seal::First | Seal::Last)
-                && edge.target.has_captures == Flag::Lowered
-                && classify::shape_has_no_local_tests(&edge.target) == Flag::Raised
-                && edge.target.edges.is_empty()
-            {
-                Flag::Raised
-            } else {
-                Flag::Lowered
-            };
-            return ParentKinds::Edge {
-                edge_idx: Count(idx),
-                kinds: edge.target.kinds.as_ref(),
-                fully_proven,
-            };
-        }
+            && is_narrow_kind_set(&edge.target, max_kind) == Flag::Raised)
+            .then(|| {
+                let fully_proven = if idx < 64
+                    && matches!(edge.seal, Seal::Exists | Seal::First | Seal::Last)
+                    && edge.target.has_captures == Flag::Lowered
+                    && classify::shape_has_no_local_tests(&edge.target) == Flag::Raised
+                    && edge.target.edges.is_empty()
+                {
+                    Flag::Raised
+                } else {
+                    Flag::Lowered
+                };
+                ParentKinds::Edge {
+                    edge_idx: Count(idx),
+                    kinds: edge.target.kinds.as_ref(),
+                    fully_proven,
+                }
+            })
+    }) {
+        Some(found) => found,
+        None => ParentKinds::Absent,
     }
-    ParentKinds::Absent
 }
 
 /// Reports whether `target` can only match syntax nodes (never raw tokens).

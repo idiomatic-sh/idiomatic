@@ -27,8 +27,10 @@ fn adopted_elements_are_marked_and_are_not_the_files_own() {
 fn check(subject: &impl ExpansionMarksServicePort) {
     let (mut elements, mut symbols) = (Elements::empty(), Symbols::empty());
     let mut builder = author_fixture::writer(Off).table_builder(
-        &mut elements,
-        &mut symbols,
+        crate::author::concepts::element_reads::types::TableStorage {
+            elements: &mut elements,
+            symbols: &mut symbols,
+        },
         ByteSlice::from(&b"fn"[..]),
     );
     author_fixture::writer(Off).enter_node(
@@ -102,8 +104,13 @@ fn check(subject: &impl ExpansionMarksServicePort) {
 fn embedded_text_and_physical_spans_are_independent() {
     let (mut elements, mut symbols) = (Elements::empty(), Symbols::empty());
     let source = ByteSlice::from(&b"\"\\x61\""[..]);
-    let mut builder =
-        author_fixture::writer(Off).table_builder(&mut elements, &mut symbols, source);
+    let mut builder = author_fixture::writer(Off).table_builder(
+        crate::author::concepts::element_reads::types::TableStorage {
+            elements: &mut elements,
+            symbols: &mut symbols,
+        },
+        source,
+    );
     author_fixture::writer(Off).enter_node(
         &mut builder,
         KindBits::from(1_u16),

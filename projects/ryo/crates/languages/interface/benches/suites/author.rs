@@ -311,7 +311,13 @@ fn build_lossless_scratch(
     );
     let end_offset = Offset::from(u32::try_from(source_len).unwrap_or(u32::MAX));
     let mid_offset = Offset::from(u32::from(end_offset).min(1_u32));
-    let mut tb = builders.table_builder(scratch_elements, scratch_symbols, source);
+    let mut tb = builders.table_builder(
+        ryo_language::author::concepts::element_reads::types::TableStorage {
+            elements: scratch_elements,
+            symbols: scratch_symbols,
+        },
+        source,
+    );
 
     {
         let mut lossless = trees_svc.lossless(&mut tb, Offset::from(0_u32));
@@ -699,8 +705,13 @@ impl FixtureFile {
         let file = self;
         let builders = author_fixture::writer(Off);
         builders.clear_elements(elements);
-        let mut table =
-            builders.table_builder(elements, symbols, ByteSlice::from(file.source.as_slice()));
+        let mut table = builders.table_builder(
+            ryo_language::author::concepts::element_reads::types::TableStorage {
+                elements,
+                symbols,
+            },
+            ByteSlice::from(file.source.as_slice()),
+        );
         for event in &file.events {
             match event {
                 FixtureEvent::EnterNode { kind, start } => {

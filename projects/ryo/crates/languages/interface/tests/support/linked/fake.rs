@@ -4,7 +4,6 @@ use crate::connection_fake::ConnFactory;
 use crate::language_capture::FixtureManifest;
 use core::marker::PhantomData;
 use instrumentation::Off;
-use ryo_language::author::concepts::symbol_table::types::Symbols;
 use ryo_language::author::types::{
     Bytes, EntryObservation, FilePath, ManifestName, ObservedEntries, PrimaryFileRole,
     ProjectEntries, SourcePath, ToolMessage,
@@ -17,7 +16,6 @@ use ryo_language::connection::concepts::manifest::interface::{
 use ryo_language::connection::concepts::manifest::types::{
     PerFileSupport, ProjectRequest, Refused, Resolved, Support,
 };
-use ryo_language::connection::concepts::project_rows::types::ProjectFileRows;
 use ryo_language::connection::concepts::{language_port, languages, project_rows, vocabulary};
 use ryo_language::connection::errors::ProjectError;
 use ryo_language::project::concepts::project_entry::interface::{
@@ -152,15 +150,14 @@ impl PerFileProject for BenchProject {
         file: FileId,
         _bytes: &Bytes,
         _observed: &ObservedEntries,
-        _symbols: &mut Symbols,
-        rows: &mut ProjectFileRows,
+        out: project_rows::types::ProjectOutput<'_>,
     ) -> Result<Resolved, ProjectError> {
         let index = usize::try_from(u32::from(file)).unwrap_or(usize::MAX);
         if let Some(manifest) = self.manifests.get(index) {
             let ws_id = FileId::from(manifest.workspace_file);
             for &member in &manifest.member_files {
                 Rows::<WorkspaceMemberRow>::write(
-                    rows,
+                    out.rows,
                     WorkspaceMemberRow {
                         workspace: ws_id,
                         package: FileId::from(member),

@@ -1,16 +1,17 @@
-//! Zero-copy `SyntaxTreeServicePort` and `PreorderWalkServicePort` over `tree-sitter-yaml`.
+//! Flat-preorder `SyntaxTreeServicePort` and `PreorderWalkServicePort` over `oxc-yaml-parser`.
 
-use super::constants::{BOM, PARSER_RETAIN_BYTES};
-use super::passes::{facts, pointer, tokens, walk::TsYamlPreorderWalkService};
+use super::constants::BOM;
+use super::passes::{facts, lower, pointer, tokens, walk::TsYamlPreorderWalkService};
 use super::schemas;
 use super::types::{
-    FactMiss, MappedNode, MappedTsField, ParserSlot, SourceText, TsYamlPoint, TsYamlStorage,
-    TsYamlTreeInput, YamlGrammarTables, YamlNode,
+    BlockScalarInfo, CommentScratch, CommentSpan, FactMiss, FlatField, FlatKind, FlatYamlNode,
+    LazyYamlTokens, SourceText, TsYamlPoint, TsYamlStorage, TsYamlTreeInput, YamlNode,
 };
-use crate::domain::extras::types::Extra;
-use crate::domain::syntax::types::{self as syntax_types, Kind, YamlFileRecognition};
+use crate::domain::fields::types::Field;
+use crate::domain::syntax::types::YamlFileRecognition;
 use crate::outbound::syntax_tree::interface::SyntaxTreeOutboundPort;
-use core::cell::{OnceCell, RefCell, RefMut};
+use core::cell::{OnceCell, RefCell};
+use oxc_yaml_parser::Parser;
 use ryo_language::author::types::ByteSlice;
 use ryo_language::connection::errors::WalkError;
 use ryo_language::walk::concepts::syntax_stream::schema::{FlowRegion, RawComment, SyntaxValue};
@@ -18,16 +19,12 @@ use ryo_language::walk::concepts::syntax_tree::interface::{
     PreorderVisitorServicePort, SyntaxTreeServicePort,
 };
 use ryo_language::walk::concepts::syntax_tree::schema::{
-    AbsentNodeMask, AnnotationKind, FactBytesMatch, FieldChild, KindMask, NodeFacts, NodeLookup,
+    AbsentNodeMask, AnnotationKind, FactBytesMatch, FieldChild, NodeFacts, NodeLookup,
     NodeOperator, OperatorTag, SemanticEdge, SiblingEdges, SyntaxToken, TokenKindMasks,
     TokenSelection,
 };
-use ryo_language::walk::concepts::syntax_tree::service::{
-    collect_file_tokens, collect_span_tokens,
-};
 use ryo_language::walk::concepts::syntax_tree_provider::interface::{
-    MultiValuedFields, ProviderCapabilities, RawNameNormalization, StringDecodedSource,
-    SyntaxPropertyMask, SyntaxTreeSessionServicePort,
+    ProviderCapabilities, SyntaxTreeSessionServicePort,
 };
 use ryo_language::walk::concepts::tree_consumer::interface::{
     TreeConsumerServicePort, TreeWalkServicePort as _,
@@ -36,44 +33,32 @@ use ryo_language::{
     ByteSpan, FieldCode, Flag, Instruments, KindBits, NameText, Offset, SyntaxAcceptance,
     SyntaxProperty,
 };
-use std::sync::Arc;
-use tree_sitter::{Node as TsNode, Parser, TreeCursor};
 
-/// Local read-only syntax-tree view factory bound to one YAML session.
-trait SyntaxTreeViewServicePort<'a> {
+/// Local read-only syntax-tree view factory bound to one YAML adapter.
+trait SyntaxTreeViewServicePort {
     /// Borrowed read-only syntax tree implementation for one parsed YAML file.
-    type View<'tree>: SyntaxTreeServicePort
+    type View<'ast>: SyntaxTreeServicePort
     where
-        'a: 'tree;
+        Self: 'ast;
 
-    /// Construct a borrowed read-only syntax-tree view over `root`.
-    fn view<'tree>(
-        &self,
-        root: TsNode<'tree>,
-        source: SourceText<'tree>,
-        bom: Offset,
-        source_len: Offset,
-    ) -> Self::View<'tree>
-    where
-        'a: 'tree;
+    /// Construct a borrowed read-only syntax-tree view over lowered flat nodes.
+    fn view<'ast>(&'ast self, input: TsYamlTreeInput<'ast, Self::Kit>) -> Self::View<'ast>;
+
+    /// Worker instrumentation type carried by this adapter.
+    type Kit: Instruments;
 }
 
-/// Zero-shadow-tree YAML syntax-tree outbound adapter.
+/// Flat-preorder YAML 1.2 syntax-tree outbound adapter.
 #[derive(Clone, Debug)]
 pub(super) struct SyntaxTreeTsYamlAdapter<I> {
     /// Exclusive measurement kit supplied by the composition root.
     instruments: I,
-    /// Shared O(1) grammar lookup tables built once at adapter construction.
-    tables: Arc<YamlGrammarTables>,
 }
 
 impl<I: Instruments> SyntaxTreeTsYamlAdapter<I> {
-    /// Bind worker instruments and shared lookup tables once at adapter construction.
-    pub(super) const fn new(instruments: I, tables: Arc<YamlGrammarTables>) -> Self {
-        Self {
-            instruments,
-            tables,
-        }
+    /// Bind worker instruments once at adapter construction.
+    pub(super) const fn new(instruments: I) -> Self {
+        Self { instruments }
     }
 }
 
@@ -82,48 +67,11 @@ impl<I: Instruments> SyntaxTreeOutboundPort for SyntaxTreeTsYamlAdapter<I> {
 
     fn storage(&self) -> Self::Storage {
         self.instruments
-            .measure(TsYamlPoint::Storage.into(), || TsYamlStorage {
-                parser: ParserSlot::Uninitialized,
-            })
+            .measure(TsYamlPoint::Storage.into(), schemas::new_storage)
     }
 
     fn capabilities(&self) -> ProviderCapabilities {
-        let supported_properties = SyntaxPropertyMask::ALL
-            .without(SyntaxProperty::NumericSuffix)
-            .without(SyntaxProperty::NumericExact)
-            .without(SyntaxProperty::RangeStart)
-            .without(SyntaxProperty::RangeEnd)
-            .without(SyntaxProperty::DecorationTarget)
-            .without(SyntaxProperty::DecorationArguments)
-            .without(SyntaxProperty::DecorationItem)
-            .without(SyntaxProperty::BindingId)
-            .without(SyntaxProperty::BindingKind)
-            .without(SyntaxProperty::BindingState)
-            .without(SyntaxProperty::BindingAccess)
-            .without(SyntaxProperty::BindingReads)
-            .without(SyntaxProperty::BindingWrites)
-            .without(SyntaxProperty::BindingDepth)
-            .without(SyntaxProperty::BindingValueReads)
-            .without(SyntaxProperty::BindingDeclaration)
-            .without(SyntaxProperty::BindingTarget)
-            .without(SyntaxProperty::ScopeId)
-            .without(SyntaxProperty::FlowReachable)
-            .without(SyntaxProperty::FlowImplicitReturn)
-            .without(SyntaxProperty::FlowPath)
-            .without(SyntaxProperty::PatternStatus)
-            .without(SyntaxProperty::PatternFlags)
-            .without(SyntaxProperty::PatternCharacter)
-            .without(SyntaxProperty::PatternClass)
-            .without(SyntaxProperty::PatternSequence)
-            .without(SyntaxProperty::PatternIssue)
-            .without(SyntaxProperty::PatternReference);
-        ProviderCapabilities {
-            supported_properties,
-            token_properties: [SyntaxProperty::StaticName].into_iter().collect(),
-            static_name_raw_bytes: RawNameNormalization::VerbatimOrBackslashEscaped,
-            string_decoded_source: StringDecodedSource::LocalSpan,
-            multi_valued_fields: MultiValuedFields::EMPTY,
-        }
+        facts::capabilities()
     }
 
     fn provider_identity(&self) -> String {
@@ -136,44 +84,26 @@ impl<I: Instruments> SyntaxTreeOutboundPort for SyntaxTreeTsYamlAdapter<I> {
         Self: 'a;
 }
 
-/// Per-file session borrowing the adapter, engine consumer, and reusable `tree_sitter::Parser`.
+/// Per-file session borrowing the adapter, engine consumer, and reusable flat-node storage.
 pub(super) struct TsYamlSessionService<'a, I, C> {
-    /// Owning adapter carrying instruments and lookup tables.
+    /// Owning adapter carrying instruments.
     adapter: &'a SyntaxTreeTsYamlAdapter<I>,
-    /// Downstream engine consumer walking the borrowed live tree.
+    /// Downstream engine consumer walking the borrowed flat tree.
     consumer: &'a mut C,
-    /// Reusable worker-local parser storage.
+    /// Reusable worker-local parser arena and flat node buffers.
     storage: &'a mut TsYamlStorage,
 }
 
-impl<'a, I, C> SyntaxTreeViewServicePort<'a> for TsYamlSessionService<'a, I, C>
-where
-    I: Instruments,
-{
-    type View<'tree>
-        = TsYamlTreeService<'tree, I>
+impl<I: Instruments> SyntaxTreeViewServicePort for SyntaxTreeTsYamlAdapter<I> {
+    type Kit = I;
+    type View<'ast>
+        = TsYamlTreeService<'ast, I>
     where
-        'a: 'tree;
+        Self: 'ast;
 
     #[inline]
-    fn view<'tree>(
-        &self,
-        root: TsNode<'tree>,
-        source: SourceText<'tree>,
-        bom: Offset,
-        source_len: Offset,
-    ) -> Self::View<'tree>
-    where
-        'a: 'tree,
-    {
-        Self::View::from(TsYamlTreeInput {
-            root,
-            source,
-            bom,
-            source_len,
-            tables: &self.adapter.tables,
-            instruments: &self.adapter.instruments,
-        })
+    fn view<'ast>(&'ast self, input: TsYamlTreeInput<'ast, I>) -> Self::View<'ast> {
+        Self::View::from(input)
     }
 }
 
@@ -199,33 +129,32 @@ impl<'a, I, C>
     }
 }
 
-/// Obtain or initialize the reusable `tree-sitter-yaml` parser inside worker storage.
-fn ensure_parser(storage: &mut TsYamlStorage) -> Result<&mut Parser, WalkError> {
-    if matches!(storage.parser, ParserSlot::Uninitialized) {
-        let mut parser = Parser::new();
-        if let Err(err) = parser.set_language(&schemas::yaml_language()) {
-            debug_assert!(
-                !err.to_string().is_empty(),
-                "language error must carry details"
-            );
-            return Err(WalkError::Library);
-        }
-        storage.parser = ParserSlot::Ready(parser);
-    }
-    match &mut storage.parser {
-        ParserSlot::Ready(parser) => Ok(parser),
-        ParserSlot::Uninitialized => Err(WalkError::Library),
-    }
-}
-
-/// Reset parser state between files, releasing large C parser buffers after oversized files.
-fn reset_storage(storage: &mut TsYamlStorage, source_bytes: usize) {
-    if source_bytes > PARSER_RETAIN_BYTES {
-        storage.parser = ParserSlot::Uninitialized;
-        return;
-    }
-    if let ParserSlot::Ready(parser) = &mut storage.parser {
-        parser.reset();
+impl<I, C> TsYamlSessionService<'_, I, C>
+where
+    I: Instruments,
+    C: TreeConsumerServicePort,
+{
+    /// Parse `body_text` with `oxc_yaml_parser` and iteratively lower into `self.storage`.
+    fn parse_and_lower(
+        &mut self,
+        body_text: &str,
+        bom: Offset,
+    ) -> Result<(), Result<ByteSpan, WalkError>> {
+        let outcome = {
+            let allocator = schemas::ensure_allocator(&mut self.storage.allocator).map_err(Err)?;
+            match Parser::new(allocator, body_text).parse() {
+                Ok(root) => {
+                    lower::lower_root_into(body_text, &root, &mut self.storage.flat);
+                    Ok(())
+                }
+                Err(err) => Err(Ok(ByteSpan {
+                    start: schemas::u32_to_offset(err.span.start, bom),
+                    end: schemas::u32_to_offset(err.span.end, bom),
+                })),
+            }
+        };
+        schemas::reset_allocator(&mut self.storage.allocator);
+        outcome
     }
 }
 
@@ -253,80 +182,89 @@ where
         };
         let bom = Offset::from(bom_len);
 
-        let parsed = {
-            let parser = ensure_parser(self.storage)?;
-            self.adapter
-                .instruments
-                .measure(TsYamlPoint::Parse.into(), || parser.parse(body_text, None))
-        };
-        let Some(tree) = parsed else {
-            reset_storage(self.storage, body_text.len());
-            return Err(WalkError::Library);
-        };
-        let root = tree.root_node();
-        if root.has_error() {
-            let mut spans = Vec::new();
-            let err_result = schemas::collect_parse_errors(root, bom, &mut spans);
-            if let Err(err) = err_result {
-                drop(tree);
-                reset_storage(self.storage, body_text.len());
-                return Err(err);
+        schemas::reset_storage(self.storage);
+        let parse_res = self
+            .adapter
+            .instruments
+            .measure(TsYamlPoint::Parse.into(), || {
+                self.parse_and_lower(body_text, bom)
+            });
+        if let Err(err_res) = parse_res {
+            let err_span = match err_res {
+                Ok(span) => span,
+                Err(err) => {
+                    schemas::reset_storage(self.storage);
+                    return Err(err);
+                }
+            };
+            self.storage.diagnostics.push(err_span);
+            for span in &self.storage.diagnostics {
+                self.consumer.syntax_diagnostic(*span);
             }
-            for span in spans {
-                self.consumer.syntax_diagnostic(span);
-            }
-            drop(tree);
-            reset_storage(self.storage, body_text.len());
+            schemas::reset_storage(self.storage);
             return Err(WalkError::Rejected);
         }
 
-        let view = self.view(root, SourceText(body_text), bom, source_len);
-        let walk_result = C::Walk::from((&mut *self.consumer, &view)).run();
-        drop(view);
-        drop(tree);
-        reset_storage(self.storage, body_text.len());
+        let walk_result = {
+            let input = TsYamlTreeInput {
+                nodes: &self.storage.flat.nodes,
+                block_scalars: &self.storage.flat.block_scalars,
+                comment_spans: &self.storage.flat.comment_spans,
+                source: SourceText(body_text),
+                bom,
+                source_len,
+                instruments: &self.adapter.instruments,
+                comments: &mut self.storage.comments,
+            };
+            let view = self.adapter.view(input);
+            C::Walk::from((&mut *self.consumer, &view)).run()
+        };
+        schemas::reset_storage(self.storage);
         walk_result?;
         Ok(SyntaxAcceptance::Accepted)
     }
 }
 
-/// Read-only zero-copy `SyntaxTreeServicePort` view over one live `tree_sitter::Tree`.
-pub(super) struct TsYamlTreeService<'tree, I> {
-    /// Root `stream` node handle.
-    root: TsNode<'tree>,
+/// Read-only zero-copy `SyntaxTreeServicePort` view over one flat preorder YAML AST slice.
+pub(super) struct TsYamlTreeService<'ast, I> {
+    /// Borrowed flat preorder AST nodes for this file.
+    nodes: &'ast [FlatYamlNode],
+    /// Precomputed block-scalar metadata sorted by `node_idx`.
+    block_scalars: &'ast [BlockScalarInfo],
+    /// Post-BOM `#` comment spans captured during parsing.
+    comment_spans: &'ast [CommentSpan],
     /// Borrowed UTF-8 YAML source text (after optional BOM).
-    source: SourceText<'tree>,
+    source: SourceText<'ast>,
     /// Optional leading BOM byte shift.
     bom: Offset,
     /// Full source length in bytes (including BOM).
     source_len: Offset,
-    /// Shared O(1) `tree-sitter-yaml` lookup tables.
-    tables: &'tree Arc<YamlGrammarTables>,
     /// Exclusive worker instrumentation kit.
-    instruments: &'tree I,
-    /// Lazily initialized reusable per-file `TreeCursor` avoiding per-call C-heap allocations.
-    cursor: OnceCell<RefCell<TreeCursor<'tree>>>,
-    /// Lazily computed exact bitset of lexical token kinds.
-    token_kinds: OnceCell<KindMask>,
-    /// Lazily materialized `#` comments in byte order.
-    comments: OnceCell<Box<[RawComment]>>,
+    instruments: &'ast I,
+    /// Lazily materialized lexical tokens and exact `KindMask`.
+    lazy_tokens: OnceCell<LazyYamlTokens>,
+    /// Borrowed worker-local mutable comments buffer consumed at most once on demand.
+    comments_scratch: RefCell<CommentScratch<'ast>>,
+    /// Lazily materialized `#` comments frozen from worker storage in byte order.
+    comments: OnceCell<&'ast [RawComment]>,
     /// Lazily precomputed O(N) parent-linked RFC 6901 JSON Pointer table.
     pointers: OnceCell<Result<pointer::PointerTable, pointer::PointerInvariantError>>,
     /// Reusable per-file scratch buffer for decoding escaped or block YAML scalar facts.
     fact_scratch: RefCell<String>,
 }
 
-impl<'tree, I> From<TsYamlTreeInput<'tree, I>> for TsYamlTreeService<'tree, I> {
-    fn from(input: TsYamlTreeInput<'tree, I>) -> Self {
+impl<'ast, I> From<TsYamlTreeInput<'ast, I>> for TsYamlTreeService<'ast, I> {
+    fn from(input: TsYamlTreeInput<'ast, I>) -> Self {
         Self {
-            root: input.root,
+            nodes: input.nodes,
+            block_scalars: input.block_scalars,
+            comment_spans: input.comment_spans,
             source: input.source,
             bom: input.bom,
             source_len: input.source_len,
-            tables: input.tables,
             instruments: input.instruments,
-            cursor: OnceCell::new(),
-            token_kinds: OnceCell::new(),
+            lazy_tokens: OnceCell::new(),
+            comments_scratch: RefCell::new(CommentScratch::Available(input.comments)),
             comments: OnceCell::new(),
             pointers: OnceCell::new(),
             fact_scratch: RefCell::new(String::new()),
@@ -334,25 +272,29 @@ impl<'tree, I> From<TsYamlTreeInput<'tree, I>> for TsYamlTreeService<'tree, I> {
     }
 }
 
-impl<'tree, I: Instruments> TsYamlTreeService<'tree, I> {
-    /// Borrow the shared `tree-sitter-yaml` grammar lookup tables.
+impl<'ast, I: Instruments> TsYamlTreeService<'ast, I> {
+    /// Borrow the flat preorder YAML AST node slice.
     #[inline]
-    pub(super) fn tables(&self) -> &'tree YamlGrammarTables {
-        self.tables
+    pub(super) const fn nodes(&self) -> &'ast [FlatYamlNode] {
+        self.nodes
     }
 
-    /// Leading BOM byte shift for this YAML file.
+    /// Build `NodeFacts` for an already-fetched `FlatYamlNode`.
     #[inline]
-    pub(super) const fn bom(&self) -> Offset {
-        self.bom
+    pub(super) fn facts_of(&self, flat: FlatYamlNode) -> NodeFacts {
+        NodeFacts {
+            kind: schemas::flat_kind_bits(flat.kind),
+            field: schemas::flat_field_code(flat.field),
+            tag: OperatorTag::Absent,
+            span: schemas::flat_node_span(flat, self.bom, self.source_len),
+        }
     }
 
-    /// Borrow the lazily initialized reusable per-file `TreeCursor`.
+    /// Lazily materialize lexical tokens and their `KindMask` at most once per file.
     #[inline]
-    fn borrow_cursor(&self) -> RefMut<'_, TreeCursor<'tree>> {
-        self.cursor
-            .get_or_init(|| RefCell::new(self.root.walk()))
-            .borrow_mut()
+    fn ensure_tokens(&self) -> &LazyYamlTokens {
+        self.lazy_tokens
+            .get_or_init(|| tokens::scan_tokens(self.nodes, self.comment_spans, self.source))
     }
 
     /// Obtain or lazily build the O(N) parent-linked RFC 6901 JSON Pointer table once per file.
@@ -360,7 +302,7 @@ impl<'tree, I: Instruments> TsYamlTreeService<'tree, I> {
     fn pointer_table(&self) -> Result<&pointer::PointerTable, WalkError> {
         let built = self.pointers.get_or_init(|| {
             self.instruments.measure(TsYamlPoint::Pointer.into(), || {
-                pointer::PointerTable::build(self.root, self.source, self.tables)
+                pointer::PointerTable::build(self.nodes, self.block_scalars, self.source)
             })
         });
         match built {
@@ -368,30 +310,10 @@ impl<'tree, I: Instruments> TsYamlTreeService<'tree, I> {
             Err(pointer::PointerInvariantError) => Err(WalkError::Library),
         }
     }
-
-    /// Map a `tree_sitter::Node` to its Ryo `KindBits` in O(1).
-    #[inline]
-    pub(super) fn kind_bits_of(&self, node: TsNode<'tree>) -> KindBits {
-        match self.tables.node_by_id.get(usize::from(node.kind_id())) {
-            Some(&MappedNode::Known(kind)) => syntax_types::kind_bits(Kind::Node(kind)),
-            Some(&MappedNode::NotNode) | None => syntax_types::kind_bits(Kind::Extra(Extra::Error)),
-        }
-    }
-
-    /// Build `NodeFacts` for `yaml_node`.
-    #[inline]
-    pub(super) fn facts_of(&self, yaml_node: YamlNode<'tree>) -> NodeFacts {
-        NodeFacts {
-            kind: self.kind_bits_of(yaml_node.inner),
-            field: yaml_node.field,
-            tag: OperatorTag::Absent,
-            span: schemas::node_span(yaml_node.inner, self.root, self.bom, self.source_len),
-        }
-    }
 }
 
-impl<'tree, I: Instruments> SyntaxTreeServicePort for TsYamlTreeService<'tree, I> {
-    type Node = YamlNode<'tree>;
+impl<I: Instruments> SyntaxTreeServicePort for TsYamlTreeService<'_, I> {
+    type Node = YamlNode;
     type Preorder<'a, V: PreorderVisitorServicePort<Self::Node> + 'a>
         = TsYamlPreorderWalkService<'a, Self, V>
     where
@@ -399,38 +321,47 @@ impl<'tree, I: Instruments> SyntaxTreeServicePort for TsYamlTreeService<'tree, I
 
     #[inline]
     fn root(&self) -> Self::Node {
-        YamlNode {
-            inner: self.root,
-            field: FieldCode::NO_FIELD,
-            edges: SiblingEdges::Neither,
-        }
+        YamlNode(0_u32)
     }
 
     #[inline]
     fn node(&self, node: Self::Node) -> NodeFacts {
-        self.facts_of(node)
+        match self.nodes.get(schemas::u32_to_usize(node.0)) {
+            Some(&flat) => self.facts_of(flat),
+            None => NodeFacts {
+                kind: schemas::flat_kind_bits(FlatKind::Stream),
+                field: FieldCode::NO_FIELD,
+                tag: OperatorTag::Absent,
+                span: ByteSpan {
+                    start: Offset::from(0_u32),
+                    end: Offset::from(0_u32),
+                },
+            },
+        }
     }
 
     #[inline]
     fn node_kind(&self, node: Self::Node) -> KindBits {
-        self.kind_bits_of(node.inner)
+        match self.nodes.get(schemas::u32_to_usize(node.0)) {
+            Some(flat) => schemas::flat_kind_bits(flat.kind),
+            None => schemas::flat_kind_bits(FlatKind::Stream),
+        }
     }
 
     #[inline]
     fn is_leaf(&self, node: Self::Node) -> Flag {
-        match self
-            .tables
-            .leaf_by_id
-            .get(usize::from(node.inner.kind_id()))
-        {
-            Some(&flag) => flag,
-            None => Flag::Lowered,
+        match self.nodes.get(schemas::u32_to_usize(node.0)) {
+            Some(flat) => schemas::flat_is_leaf(flat.kind),
+            None => Flag::Raised,
         }
     }
 
     #[inline]
     fn sibling_edges(&self, node: Self::Node) -> SiblingEdges {
-        node.edges
+        match self.nodes.get(schemas::u32_to_usize(node.0)) {
+            Some(flat) => flat.edges,
+            None => SiblingEdges::Neither,
+        }
     }
 
     #[inline]
@@ -440,35 +371,16 @@ impl<'tree, I: Instruments> SyntaxTreeServicePort for TsYamlTreeService<'tree, I
     }
 
     fn children(&self, node: Self::Node, out: &mut Vec<Self::Node>) {
-        let start = out.len();
-        let mut cursor = self.borrow_cursor();
-        cursor.reset(node.inner);
-        if !cursor.goto_first_child() {
+        let Some(&flat) = self.nodes.get(schemas::u32_to_usize(node.0)) else {
             return;
-        }
-        loop {
-            let child = cursor.node();
-            if matches!(schemas::kind_of(child, self.tables), MappedNode::Known(_)) {
-                let field = schemas::cursor_field_code(&cursor, self.tables);
-                out.push(YamlNode {
-                    inner: child,
-                    field,
-                    edges: SiblingEdges::Both,
-                });
-            }
-            if !cursor.goto_next_sibling() {
+        };
+        let mut child = node.0.saturating_add(1_u32);
+        while child < flat.subtree_end {
+            out.push(YamlNode(child));
+            let Some(&child_flat) = self.nodes.get(schemas::u32_to_usize(child)) else {
                 break;
-            }
-        }
-        if let Some(slice) = out.get_mut(start..) {
-            match slice {
-                [] => {}
-                [sole] => sole.edges = SiblingEdges::Neither,
-                [first, .., last] => {
-                    first.edges = SiblingEdges::NoPrev;
-                    last.edges = SiblingEdges::NoNext;
-                }
-            }
+            };
+            child = child_flat.subtree_end;
         }
     }
 
@@ -478,34 +390,27 @@ impl<'tree, I: Instruments> SyntaxTreeServicePort for TsYamlTreeService<'tree, I
         }
     }
 
+    #[inline]
     fn field_child(&self, node: Self::Node, field: FieldCode) -> FieldChild<Self::Node> {
-        let Some(&MappedTsField::Present(ts_field_id)) =
-            self.tables.ts_field_by_code.get(usize::from(field.0))
-        else {
-            return FieldChild::Absent;
-        };
-        let Some(child) = node.inner.child_by_field_id(ts_field_id.get()) else {
-            return FieldChild::Absent;
-        };
-        if matches!(schemas::kind_of(child, self.tables), MappedNode::Known(_)) {
-            FieldChild::Single(YamlNode {
-                inner: child,
-                field,
-                edges: SiblingEdges::Both,
-            })
+        let target = if field == FieldCode::from(Field::Key) {
+            FlatField::Key
+        } else if field == FieldCode::from(Field::Value) {
+            FlatField::Value
         } else {
-            FieldChild::Absent
-        }
+            return FieldChild::Absent;
+        };
+        schemas::pair_field_child(self.nodes, node.0, target)
     }
 
     fn tokens(&self, node: Self::Node, selection: TokenSelection, out: &mut Vec<SyntaxToken>) {
-        let mut cursor = self.borrow_cursor();
+        let lazy = self.ensure_tokens();
         tokens::direct_tokens(
-            node.inner,
+            self.nodes,
+            node,
+            &lazy.tokens,
             self.bom,
-            self.tables,
+            self.source_len,
             selection,
-            &mut cursor,
             out,
         );
     }
@@ -522,16 +427,17 @@ impl<'tree, I: Instruments> SyntaxTreeServicePort for TsYamlTreeService<'tree, I
             | SyntaxProperty::NumericFloat
             | SyntaxProperty::NumericOrder
             | SyntaxProperty::ExpressionKey
-            | SyntaxProperty::ExpressionPure => {
-                Ok(
-                    facts::node_local_fact(node.inner, self.source, self.tables, property)
-                        .unwrap_or(SyntaxValue::Absent),
-                )
-            }
+            | SyntaxProperty::ExpressionPure => Ok(facts::node_local_fact(
+                self.nodes,
+                self.block_scalars,
+                node,
+                self.source,
+                property,
+            )
+            .unwrap_or(SyntaxValue::Absent)),
             SyntaxProperty::QualifiedName => {
                 let table = self.pointer_table()?;
-                let Ok(lookup) =
-                    table.with_pointer(node.inner, |ptr| SyntaxValue::Text(ptr.into()))
+                let Ok(lookup) = table.with_pointer(node, |ptr| SyntaxValue::Text(ptr.into()))
                 else {
                     return Err(WalkError::Library);
                 };
@@ -583,25 +489,27 @@ impl<'tree, I: Instruments> SyntaxTreeServicePort for TsYamlTreeService<'tree, I
     ) -> Result<FactBytesMatch<R>, WalkError> {
         if property == SyntaxProperty::StaticName {
             return Ok(facts::with_static_name_bytes(
-                node.inner,
+                self.nodes,
+                self.block_scalars,
+                node,
                 self.source,
-                self.tables,
                 &self.fact_scratch,
                 inspect,
             ));
         }
         if property == SyntaxProperty::StringDecoded {
             return Ok(facts::with_string_decoded_bytes(
-                node.inner,
+                self.nodes,
+                self.block_scalars,
+                node,
                 self.source,
-                self.tables,
                 &self.fact_scratch,
                 inspect,
             ));
         }
         if property == SyntaxProperty::NumericDigits {
             return Ok(
-                match facts::numeric_digits_str(node.inner, self.source, self.tables) {
+                match facts::numeric_digits_str(self.nodes, node, self.source) {
                     Ok(text) => FactBytesMatch::Found(inspect(text.as_bytes())),
                     Err(FactMiss::Inapplicable | FactMiss::Overflow) => FactBytesMatch::Absent,
                 },
@@ -609,7 +517,7 @@ impl<'tree, I: Instruments> SyntaxTreeServicePort for TsYamlTreeService<'tree, I
         }
         if property == SyntaxProperty::QualifiedName {
             let table = self.pointer_table()?;
-            let Ok(lookup) = table.with_pointer(node.inner, |ptr| inspect(ptr.as_bytes())) else {
+            let Ok(lookup) = table.with_pointer(node, |ptr| inspect(ptr.as_bytes())) else {
                 return Err(WalkError::Library);
             };
             return Ok(match lookup {
@@ -632,23 +540,18 @@ impl<'tree, I: Instruments> SyntaxTreeServicePort for TsYamlTreeService<'tree, I
         token: SyntaxToken,
         property: SyntaxProperty,
     ) -> Result<SyntaxValue, WalkError> {
-        let owner_span = schemas::node_span(owner.inner, self.root, self.bom, self.source_len);
+        let owner_span = schemas::node_span(self.nodes, owner, self.bom, self.source_len);
         if token.span.start < owner_span.start || token.span.end > owner_span.end {
             return Ok(SyntaxValue::Absent);
         }
         if property == SyntaxProperty::StaticName {
-            let shift = usize::try_from(u32::from(self.bom)).unwrap_or(0_usize);
-            let start = usize::try_from(u32::from(token.span.start))
-                .unwrap_or(0_usize)
-                .saturating_sub(shift);
-            let end = usize::try_from(u32::from(token.span.end))
-                .unwrap_or(0_usize)
-                .saturating_sub(shift);
-            Ok(self
-                .source
-                .0
-                .get(start..end)
-                .map_or(SyntaxValue::Absent, |text| SyntaxValue::Text(text.into())))
+            let shift = schemas::u32_to_usize(u32::from(self.bom));
+            let start = schemas::u32_to_usize(u32::from(token.span.start)).saturating_sub(shift);
+            let end = schemas::u32_to_usize(u32::from(token.span.end)).saturating_sub(shift);
+            Ok(match self.source.0.get(start..end) {
+                Some(text) => SyntaxValue::Text(text.into()),
+                None => SyntaxValue::Absent,
+            })
         } else {
             Err(WalkError::Unsupported)
         }
@@ -660,24 +563,28 @@ impl<'tree, I: Instruments> SyntaxTreeServicePort for TsYamlTreeService<'tree, I
 
     #[inline]
     fn has_token_kind(&self, kind: KindBits) -> Flag {
-        let mask = self
-            .token_kinds
-            .get_or_init(|| tokens::collect_token_kinds(self.root, self.source, self.tables));
-        mask[kind]
+        self.ensure_tokens().token_kinds[kind]
     }
 
     fn span_tokens(
         &self,
         node: Self::Node,
-        _: ByteSpan,
+        span: ByteSpan,
         selection: TokenSelection,
         out: &mut Vec<SyntaxToken>,
     ) {
-        collect_span_tokens(self, node, selection, out);
+        let lazy = self.ensure_tokens();
+        let target = if span.start < span.end {
+            span
+        } else {
+            schemas::node_span(self.nodes, node, self.bom, self.source_len)
+        };
+        tokens::span_tokens(&lazy.tokens, target, self.bom, selection, out);
     }
 
     fn file_tokens(&self, selection: TokenSelection, out: &mut Vec<SyntaxToken>) {
-        collect_file_tokens(self, selection, out);
+        let lazy = self.ensure_tokens();
+        tokens::file_tokens(&lazy.tokens, self.bom, selection, out);
     }
 
     fn absent_node_mask(&self) -> AbsentNodeMask {
@@ -690,9 +597,21 @@ impl<'tree, I: Instruments> SyntaxTreeServicePort for TsYamlTreeService<'tree, I
 
     fn comments(&self) -> &[RawComment] {
         self.comments.get_or_init(|| {
-            self.instruments.measure(TsYamlPoint::Comments.into(), || {
-                tokens::collect_comments(self.root, self.source, self.bom, self.tables)
-            })
+            let mut slot = self.comments_scratch.borrow_mut();
+            match core::mem::replace(&mut *slot, CommentScratch::Taken) {
+                CommentScratch::Available(buf) => {
+                    self.instruments.measure(TsYamlPoint::Comments.into(), || {
+                        tokens::collect_comments_into(
+                            self.comment_spans,
+                            self.source,
+                            self.bom,
+                            buf,
+                        );
+                    });
+                    schemas::freeze_comments(buf)
+                }
+                CommentScratch::Taken => &[],
+            }
         })
     }
 

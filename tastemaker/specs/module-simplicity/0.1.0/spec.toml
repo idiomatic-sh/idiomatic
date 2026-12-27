@@ -1,0 +1,103 @@
+description = "General Rust module simplicity rules forbidding deep intra-file private helper chains (> 2 hops), `&mut` parameters on private free leaf helpers, and parameter-threading functions taking 2 or more non-`self` `&mut` parameters in production code."
+why = "Flat, cohesive modules keep control flow and state ownership legible and easy to optimize. Deep private helper call chains (`A -> B -> C -> D`) hide complexity across trampoline layers; private free helpers taking `&mut` scatter side effects outside owning types; and functions threading 2 or more non-`self` `&mut` references indicate missing cohesive structs. Bundling these 3 structural simplicity rules enforces a clean two-tier (`orchestrator -> pure leaf`) architecture across production Rust while excluding tests, benches, and fixtures."
+closed = false
+
+variables.non-production = [
+  "**/*_test.rs",
+  "**/*_test/**",
+  "**/test.rs",
+  "**/tests.rs",
+  "**/tests/**",
+  "**/cases.rs",
+  "**/benches/**",
+  "**/benchmarks/provider/**",
+  "**/fixtures/**",
+  "**/fixtures.rs",
+  "**/acceptance.rs",
+]
+
+rules = [
+  { rule = "idiomatic.arch/max-private-call-depth@0.1.0", include = ["**/*.rs"], exclude = [{ variable = "non-production" }], description = "Forbid intra-file private helper call chains deeper than 2 hops (`A -> B -> C -> D`)." },
+  { rule = "idiomatic.arch/no-mut-ref-in-leaf-helpers@0.1.0", include = ["**/*.rs"], exclude = [{ variable = "non-production" }], description = "Forbid private top-level free functions outside `impl`/`trait` blocks from taking `&mut` parameters." },
+  { rule = "idiomatic.arch/no-multi-mut-params@0.1.0", include = ["**/*.rs"], exclude = [{ variable = "non-production" }], description = "Forbid functions or methods taking 2 or more non-`self` `&mut` parameters." },
+]
+
+[given]
+at = "."
+files.'Cargo.toml' = '''
+[package]
+name = "demo"
+version = "0.1.0"
+edition = "2024"
+'''
+
+[[scenarios]]
+id = "flat-cohesive-module-and-excluded-tests-pass"
+scenario = "Flat two-tier modules (`orchestrator -> pure leaf`), `&mut self` methods with at most one `&mut` parameter, and excluded test files pass."
+given.files.'src/lib.rs' = '''
+pub struct Accumulator {
+    items: Vec<u32>,
+}
+
+impl Accumulator {
+    pub fn record(&mut self, values: &[u32]) -> usize {
+        for &v in values {
+            self.items.push(transform(v));
+        }
+        self.items.len()
+    }
+
+    pub fn flush_into(&mut self, sink: &mut Vec<u32>) {
+        sink.extend(self.items.drain(..));
+    }
+}
+
+fn transform(v: u32) -> u32 {
+    normalize(v) + 1
+}
+
+fn normalize(v: u32) -> u32 {
+    v.saturating_mul(2)
+}
+'''
+given.files.'src/lib_test.rs' = '''
+fn a(x: &mut Vec<u32>, y: &mut Vec<u32>) { b(x, y); }
+fn b(x: &mut Vec<u32>, y: &mut Vec<u32>) { c(x, y); }
+fn c(x: &mut Vec<u32>, y: &mut Vec<u32>) { d(x, y); }
+fn d(x: &mut Vec<u32>, y: &mut Vec<u32>) { x.push(1); y.push(2); }
+'''
+
+[[scenarios]]
+id = "module-simplicity-violations-flagged"
+scenario = "Three-hop private helper chains, private free helpers taking `&mut`, and functions taking 2+ non-`self` `&mut` parameters are caught."
+given.files.'src/trampoline.rs' = '''
+pub fn entry(x: u32) -> u32 {
+    tier1(x)
+}
+
+fn tier1(x: u32) -> u32 {
+    tier2(x + 1)
+}
+
+fn tier2(x: u32) -> u32 {
+    tier3(x + 2)
+}
+
+fn tier3(x: u32) -> u32 {
+    x * 2
+}
+
+fn mutate_leaf(out: &mut Vec<u32>, v: u32) {
+    out.push(v);
+}
+
+pub fn thread_two(a: &mut Vec<u32>, b: &mut Vec<u32>) {
+    mutate_leaf(a, 1);
+    mutate_leaf(b, 2);
+}
+'''
+then.findings = [
+  { rule = "idiomatic.arch/max-private-call-depth", path = "src/trampoline.rs", line = 10 },
+  { rule = "idiomatic.arch/no-mut-ref-in-leaf-helpers", path = "src/trampoline.rs", line = 17 },
+  { rule = "idiomatic.arch/no-multi-mut-params", path = "src/trampoline.rs", line = 21 },
+]

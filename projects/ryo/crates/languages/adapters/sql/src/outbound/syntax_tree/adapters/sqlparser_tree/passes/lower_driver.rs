@@ -1,6 +1,6 @@
 //! Single shared iterative worklist driver unifying all SQL AST lowering modules.
 
-use super::super::types::{LowerError, SqlNode};
+use super::super::types::{LowerError, SqlLabel, SqlNode, TokenLookback};
 use super::builder::LowerCtx;
 use super::lower;
 use super::lower_expr::{self, ExprStep};
@@ -21,6 +21,15 @@ pub(super) enum LowerStep<'a> {
         /// Pre-allocated parent node receiving the lowered child.
         parent: SqlNode,
     },
+    /// Anchor a statement node's leading prefix keyword or keyword-only span after its children lower.
+    FinishStmtPrefix {
+        /// Pre-allocated statement node receiving its anchored span.
+        node: SqlNode,
+        /// Leading SQL keyword expected at the statement start.
+        keyword: SqlLabel,
+        /// Maximum significant tokens to look back from the first child span.
+        lookback: TokenLookback,
+    },
     /// Push a pre-allocated node onto `results` once all scheduled children have been attached.
     EmitNode(SqlNode),
     /// Lower one top-level SQL `Statement` and push its resulting `SqlNode` onto `results`.
@@ -33,6 +42,14 @@ pub(super) enum LowerStep<'a> {
     From(FromStep<'a>),
     /// Execute one SQL expression, function call, `CASE`, `CAST`, or window step.
     Expr(ExprStep<'a>),
+}
+
+/// Cohesive lowering cursor pairing the arena builder context and iterative worklist driver.
+pub(super) struct Lowerer<'a, 'ctx, 'src> {
+    /// Mutable lowering context owning the SQL tree arena and source.
+    pub(super) ctx: &'ctx mut LowerCtx<'src>,
+    /// Shared iterative worklist and value stack.
+    pub(super) driver: &'ctx mut LowerDriver<'a>,
 }
 
 /// Explicit iterative worklist and value stack driving all SQL lowering with zero native recursion.
@@ -88,29 +105,50 @@ impl<'a> LowerDriver<'a> {
             .ok_or(LowerError::EmptyValueStack)
     }
 
+    /// Truncate the value stack to `base` and release excess capacity above a bounded watermark.
+    #[inline]
+    pub(super) fn truncate_results(&mut self, base: usize) {
+        self.results.truncate(base);
+        if self.results.capacity() > 256_usize && self.results.len() <= 64_usize {
+            self.results.shrink_to(256_usize);
+        }
+    }
+
     /// Execute all pending steps on `self.stack` iteratively until empty.
     ///
     /// # Errors
     /// Returns [`LowerError`] immediately on any value-stack underflow or broken invariant.
     pub(super) fn run(&mut self, ctx: &mut LowerCtx<'_>) -> Result<(), LowerError> {
-        while let Some(step) = self.stack.pop() {
+        let mut lowerer = Lowerer { ctx, driver: self };
+        while let Some(step) = lowerer.driver.stack.pop() {
             match step {
                 LowerStep::AttachAndUnion { parent } => {
-                    let child = self.pop_node()?;
-                    let span = LowerCtx::union_spans(ctx.node_span(parent), ctx.node_span(child));
-                    ctx.set_span(parent, span);
-                    ctx.attach_child(parent, child);
+                    let child = lowerer.driver.pop_node()?;
+                    let span = LowerCtx::union_spans(
+                        lowerer.ctx.node_span(parent),
+                        lowerer.ctx.node_span(child),
+                    );
+                    lowerer.ctx.set_span(parent, span);
+                    lowerer.ctx.attach_child(parent, child);
                 }
                 LowerStep::AttachOnly { parent } => {
-                    let child = self.pop_node()?;
-                    ctx.attach_child(parent, child);
+                    let child = lowerer.driver.pop_node()?;
+                    lowerer
+                        .ctx
+                        .advance_stmt_cursor(lowerer.ctx.node_span(child));
+                    lowerer.ctx.attach_child(parent, child);
                 }
-                LowerStep::EmitNode(node) => self.push_node(node),
-                LowerStep::EnterStatement(stmt) => lower::enter_statement(ctx, self, stmt),
-                LowerStep::Query(qstep) => lower_query::step_query(ctx, self, qstep)?,
-                LowerStep::Clause(cstep) => lower_query_clauses::step_clause(ctx, self, cstep)?,
-                LowerStep::From(fstep) => lower_from::step_from(ctx, self, fstep)?,
-                LowerStep::Expr(estep) => lower_expr::step_expr(ctx, self, estep)?,
+                LowerStep::FinishStmtPrefix {
+                    node,
+                    keyword,
+                    lookback,
+                } => lowerer.ctx.finish_stmt_prefix(node, keyword, lookback),
+                LowerStep::EmitNode(node) => lowerer.driver.push_node(node),
+                LowerStep::EnterStatement(stmt) => lower::enter_statement(&mut lowerer, stmt),
+                LowerStep::Query(qstep) => lower_query::step_query(&mut lowerer, qstep)?,
+                LowerStep::Clause(cstep) => lower_query_clauses::step_clause(&mut lowerer, cstep)?,
+                LowerStep::From(fstep) => lower_from::step_from(&mut lowerer, fstep)?,
+                LowerStep::Expr(estep) => lower_expr::step_expr(&mut lowerer, estep)?,
             }
         }
         Ok(())
@@ -139,6 +177,7 @@ mod tests {
             bom: Offset::from(0_u32),
             storage: &mut storage,
             present_nodes: KindMask::EMPTY,
+            stmt_cursor: Offset::from(0_u32),
         };
 
         let mut expr_driver = LowerDriver::new();

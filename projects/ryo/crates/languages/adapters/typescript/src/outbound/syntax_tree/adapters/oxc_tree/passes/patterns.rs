@@ -40,138 +40,148 @@ enum RegexWalk<'a> {
     Chars(&'a [Character]),
 }
 
-/// Emit one regex `Term` and schedule its child subtrees on `stack`.
-fn push_regex_term<'a>(
-    term: &'a Term<'a>,
-    out: &mut Vec<RegExpAstKind<'a>>,
-    stack: &mut Vec<RegexWalk<'a>>,
-) {
-    match term {
-        Term::BoundaryAssertion(it) => out.push(RegExpAstKind::BoundaryAssertion(it)),
-        Term::LookAroundAssertion(it) => {
-            out.push(RegExpAstKind::LookAroundAssertion(it));
-            stack.push(RegexWalk::Disjunction(&it.body));
-        }
-        Term::Quantifier(it) => {
-            out.push(RegExpAstKind::Quantifier(it));
-            stack.push(RegexWalk::Term(&it.body));
-        }
-        Term::Character(it) => out.push(RegExpAstKind::Character(it)),
-        Term::Dot(it) => out.push(RegExpAstKind::Dot(it)),
-        Term::CharacterClassEscape(it) => out.push(RegExpAstKind::CharacterClassEscape(it)),
-        Term::UnicodePropertyEscape(it) => out.push(RegExpAstKind::UnicodePropertyEscape(it)),
-        Term::CharacterClass(it) => {
-            out.push(RegExpAstKind::CharacterClass(it));
-            if !it.body.is_empty() {
-                stack.push(RegexWalk::ClassContents(&it.body));
-            }
-        }
-        Term::CapturingGroup(it) => {
-            out.push(RegExpAstKind::CapturingGroup(it));
-            stack.push(RegexWalk::Disjunction(&it.body));
-        }
-        Term::IgnoreGroup(it) => {
-            out.push(RegExpAstKind::IgnoreGroup(it));
-            stack.push(RegexWalk::Disjunction(&it.body));
-        }
-        Term::IndexedReference(it) => out.push(RegExpAstKind::IndexedReference(it)),
-        Term::NamedReference(it) => out.push(RegExpAstKind::NamedReference(it)),
-    }
+/// Iterative preorder regular-expression AST node collector.
+struct RegexNodeCollector<'a> {
+    /// Flattened preorder regex AST nodes.
+    out: Vec<RegExpAstKind<'a>>,
+    /// Explicit iterative traversal stack.
+    stack: Vec<RegexWalk<'a>>,
 }
 
-/// Emit one regex `CharacterClassContents` entry and schedule nested entries on `stack`.
-fn push_regex_class_entry<'a>(
-    entry: &'a CharacterClassContents<'a>,
-    out: &mut Vec<RegExpAstKind<'a>>,
-    stack: &mut Vec<RegexWalk<'a>>,
-) {
-    match entry {
-        CharacterClassContents::CharacterClassRange(it) => {
-            out.push(RegExpAstKind::CharacterClassRange(it));
-            out.push(RegExpAstKind::Character(&it.min));
-            out.push(RegExpAstKind::Character(&it.max));
-        }
-        CharacterClassContents::CharacterClassEscape(it) => {
-            out.push(RegExpAstKind::CharacterClassEscape(it));
-        }
-        CharacterClassContents::UnicodePropertyEscape(it) => {
-            out.push(RegExpAstKind::UnicodePropertyEscape(it));
-        }
-        CharacterClassContents::Character(it) => out.push(RegExpAstKind::Character(it)),
-        CharacterClassContents::NestedCharacterClass(it) => {
-            out.push(RegExpAstKind::CharacterClass(it));
-            if !it.body.is_empty() {
-                stack.push(RegexWalk::ClassContents(&it.body));
+impl<'a> RegexNodeCollector<'a> {
+    /// Emit one regex `Term` and schedule its child subtrees on `self.stack`.
+    fn push_regex_term(&mut self, term: &'a Term<'a>) {
+        match term {
+            Term::BoundaryAssertion(it) => self.out.push(RegExpAstKind::BoundaryAssertion(it)),
+            Term::LookAroundAssertion(it) => {
+                self.out.push(RegExpAstKind::LookAroundAssertion(it));
+                self.stack.push(RegexWalk::Disjunction(&it.body));
             }
+            Term::Quantifier(it) => {
+                self.out.push(RegExpAstKind::Quantifier(it));
+                self.stack.push(RegexWalk::Term(&it.body));
+            }
+            Term::Character(it) => self.out.push(RegExpAstKind::Character(it)),
+            Term::Dot(it) => self.out.push(RegExpAstKind::Dot(it)),
+            Term::CharacterClassEscape(it) => {
+                self.out.push(RegExpAstKind::CharacterClassEscape(it));
+            }
+            Term::UnicodePropertyEscape(it) => {
+                self.out.push(RegExpAstKind::UnicodePropertyEscape(it));
+            }
+            Term::CharacterClass(it) => {
+                self.out.push(RegExpAstKind::CharacterClass(it));
+                if !it.body.is_empty() {
+                    self.stack.push(RegexWalk::ClassContents(&it.body));
+                }
+            }
+            Term::CapturingGroup(it) => {
+                self.out.push(RegExpAstKind::CapturingGroup(it));
+                self.stack.push(RegexWalk::Disjunction(&it.body));
+            }
+            Term::IgnoreGroup(it) => {
+                self.out.push(RegExpAstKind::IgnoreGroup(it));
+                self.stack.push(RegexWalk::Disjunction(&it.body));
+            }
+            Term::IndexedReference(it) => self.out.push(RegExpAstKind::IndexedReference(it)),
+            Term::NamedReference(it) => self.out.push(RegExpAstKind::NamedReference(it)),
         }
-        CharacterClassContents::ClassStringDisjunction(it) => {
-            if !it.body.is_empty() {
-                stack.push(RegexWalk::ClassStrings(&it.body));
+    }
+
+    /// Emit one regex `CharacterClassContents` entry and schedule nested entries on `self.stack`.
+    fn push_regex_class_entry(&mut self, entry: &'a CharacterClassContents<'a>) {
+        match entry {
+            CharacterClassContents::CharacterClassRange(it) => {
+                self.out.push(RegExpAstKind::CharacterClassRange(it));
+                self.out.push(RegExpAstKind::Character(&it.min));
+                self.out.push(RegExpAstKind::Character(&it.max));
+            }
+            CharacterClassContents::CharacterClassEscape(it) => {
+                self.out.push(RegExpAstKind::CharacterClassEscape(it));
+            }
+            CharacterClassContents::UnicodePropertyEscape(it) => {
+                self.out.push(RegExpAstKind::UnicodePropertyEscape(it));
+            }
+            CharacterClassContents::Character(it) => self.out.push(RegExpAstKind::Character(it)),
+            CharacterClassContents::NestedCharacterClass(it) => {
+                self.out.push(RegExpAstKind::CharacterClass(it));
+                if !it.body.is_empty() {
+                    self.stack.push(RegexWalk::ClassContents(&it.body));
+                }
+            }
+            CharacterClassContents::ClassStringDisjunction(it) => {
+                if !it.body.is_empty() {
+                    self.stack.push(RegexWalk::ClassStrings(&it.body));
+                }
             }
         }
     }
-}
 
-/// Collect all parsed regular-expression AST nodes iteratively in preorder.
-fn collect_pattern_nodes<'a>(pattern: &'a Pattern<'a>, out: &mut Vec<RegExpAstKind<'a>>) {
-    out.push(RegExpAstKind::Pattern(pattern));
-    let mut stack = Vec::with_capacity(16);
-    stack.push(RegexWalk::Disjunction(&pattern.body));
-    while let Some(task) = stack.pop() {
-        match task {
-            RegexWalk::Disjunction(disj) => {
-                out.push(RegExpAstKind::Disjunction(disj));
-                if !disj.body.is_empty() {
-                    stack.push(RegexWalk::Alternatives(&disj.body));
-                }
-            }
-            RegexWalk::Alternatives(alts) => {
-                if let Some((first, rest)) = alts.split_first() {
-                    if !rest.is_empty() {
-                        stack.push(RegexWalk::Alternatives(rest));
-                    }
-                    out.push(RegExpAstKind::Alternative(first));
-                    if !first.body.is_empty() {
-                        stack.push(RegexWalk::Terms(&first.body));
+    /// Collect all parsed regular-expression AST nodes iteratively in preorder.
+    pub(super) fn collect(pattern: &'a Pattern<'a>) -> Vec<RegExpAstKind<'a>> {
+        let mut collector = Self {
+            out: Vec::with_capacity(16),
+            stack: Vec::with_capacity(16),
+        };
+        collector.out.push(RegExpAstKind::Pattern(pattern));
+        collector.stack.push(RegexWalk::Disjunction(&pattern.body));
+        while let Some(task) = collector.stack.pop() {
+            match task {
+                RegexWalk::Disjunction(disj) => {
+                    collector.out.push(RegExpAstKind::Disjunction(disj));
+                    if !disj.body.is_empty() {
+                        collector.stack.push(RegexWalk::Alternatives(&disj.body));
                     }
                 }
-            }
-            RegexWalk::Terms(terms) => {
-                if let Some((first, rest)) = terms.split_first() {
-                    if !rest.is_empty() {
-                        stack.push(RegexWalk::Terms(rest));
-                    }
-                    stack.push(RegexWalk::Term(first));
-                }
-            }
-            RegexWalk::Term(term) => push_regex_term(term, out, &mut stack),
-            RegexWalk::ClassContents(entries) => {
-                if let Some((first, rest)) = entries.split_first() {
-                    if !rest.is_empty() {
-                        stack.push(RegexWalk::ClassContents(rest));
-                    }
-                    push_regex_class_entry(first, out, &mut stack);
-                }
-            }
-            RegexWalk::ClassStrings(items) => {
-                if let Some((first, rest)) = items.split_first() {
-                    if !rest.is_empty() {
-                        stack.push(RegexWalk::ClassStrings(rest));
-                    }
-                    if !first.body.is_empty() {
-                        stack.push(RegexWalk::Chars(&first.body));
+                RegexWalk::Alternatives(alts) => {
+                    if let Some((first, rest)) = alts.split_first() {
+                        if !rest.is_empty() {
+                            collector.stack.push(RegexWalk::Alternatives(rest));
+                        }
+                        collector.out.push(RegExpAstKind::Alternative(first));
+                        if !first.body.is_empty() {
+                            collector.stack.push(RegexWalk::Terms(&first.body));
+                        }
                     }
                 }
-            }
-            RegexWalk::Chars(chars) => {
-                if let Some((first, rest)) = chars.split_first() {
-                    out.push(RegExpAstKind::Character(first));
-                    if !rest.is_empty() {
-                        stack.push(RegexWalk::Chars(rest));
+                RegexWalk::Terms(terms) => {
+                    if let Some((first, rest)) = terms.split_first() {
+                        if !rest.is_empty() {
+                            collector.stack.push(RegexWalk::Terms(rest));
+                        }
+                        collector.stack.push(RegexWalk::Term(first));
+                    }
+                }
+                RegexWalk::Term(term) => collector.push_regex_term(term),
+                RegexWalk::ClassContents(entries) => {
+                    if let Some((first, rest)) = entries.split_first() {
+                        if !rest.is_empty() {
+                            collector.stack.push(RegexWalk::ClassContents(rest));
+                        }
+                        collector.push_regex_class_entry(first);
+                    }
+                }
+                RegexWalk::ClassStrings(items) => {
+                    if let Some((first, rest)) = items.split_first() {
+                        if !rest.is_empty() {
+                            collector.stack.push(RegexWalk::ClassStrings(rest));
+                        }
+                        if !first.body.is_empty() {
+                            collector.stack.push(RegexWalk::Chars(&first.body));
+                        }
+                    }
+                }
+                RegexWalk::Chars(chars) => {
+                    if let Some((first, rest)) = chars.split_first() {
+                        collector.out.push(RegExpAstKind::Character(first));
+                        if !rest.is_empty() {
+                            collector.stack.push(RegexWalk::Chars(rest));
+                        }
                     }
                 }
             }
         }
+        collector.out
     }
 }
 
@@ -271,7 +281,7 @@ pub(in super::super) fn parse_pattern(
     let mut issues = Vec::new();
     let status = match &parsed {
         Ok(pattern) => {
-            collect_pattern_nodes(pattern, &mut leaves);
+            leaves = RegexNodeCollector::collect(pattern);
             PatternStatus::Valid
         }
         Err(error) => {
@@ -309,7 +319,7 @@ pub(in super::super) fn parse_pattern(
             sequences: Vec::new(),
         }
     } else {
-        collect_pattern_items(source, owner, &leaves)
+        PatternItems::collect(source, owner, &leaves)
     };
     CachedPattern {
         body_kind: input.body_kind,
@@ -360,133 +370,184 @@ enum PendingRef {
     },
 }
 
-/// Resolve deferred positional and named backreferences in a single flat pass preserving order.
-fn resolve_pending_refs(
-    owner: Span,
-    nodes: &[RegExpAstKind<'_>],
-    named_chain: &[NamedGroupNode],
-    pending_refs: &[PendingRef],
-    references: &mut Vec<CachedItem<PatternReference>>,
-) {
-    let mut ref_idx = 0_usize;
-    let mut chain_cur = usize::MAX;
-    while let Some(item) = pending_refs.get(ref_idx) {
-        match *item {
-            PendingRef::Single { group, reference } => {
-                references.push(rel_item(
-                    owner,
-                    reference,
-                    ref_relation(nodes, group, reference),
-                ));
-                ref_idx += 1;
-            }
-            PendingRef::Chain { head, reference } => {
-                let cur = if chain_cur == usize::MAX {
-                    head
-                } else {
-                    chain_cur
-                };
-                if let Some(&entry) = named_chain.get(cur) {
-                    references.push(rel_item(
+impl PatternItems {
+    /// Resolve deferred positional and named backreferences in a single flat pass preserving order.
+    fn resolve_pending_refs(
+        &mut self,
+        owner: Span,
+        nodes: &[RegExpAstKind<'_>],
+        named_chain: &[NamedGroupNode],
+        pending_refs: &[PendingRef],
+    ) {
+        let mut ref_idx = 0_usize;
+        let mut chain_cur = usize::MAX;
+        while let Some(item) = pending_refs.get(ref_idx) {
+            match *item {
+                PendingRef::Single { group, reference } => {
+                    self.references.push(rel_item(
                         owner,
                         reference,
-                        ref_relation(nodes, entry.span, reference),
+                        ref_relation(nodes, group, reference),
                     ));
-                    if entry.next == usize::MAX {
-                        chain_cur = usize::MAX;
-                        ref_idx += 1;
-                    } else {
-                        chain_cur = entry.next;
-                    }
-                } else {
-                    chain_cur = usize::MAX;
                     ref_idx += 1;
                 }
-            }
-        }
-    }
-}
-
-/// Collect regex character, class, backreference, and sequence items from parsed nodes.
-fn collect_pattern_items(
-    source: SourceText<'_>,
-    owner: Span,
-    nodes: &[RegExpAstKind<'_>],
-) -> PatternItems {
-    let mut characters = Vec::new();
-    let mut classes = Vec::new();
-    let mut references = Vec::new();
-    let mut sequences = Vec::new();
-    let mut group_spans: Vec<Span> = Vec::new();
-    let mut named_heads: FxHashMap<&str, NamedGroupChain> = FxHashMap::default();
-    let mut named_chain: Vec<NamedGroupNode> = Vec::new();
-    for node in nodes {
-        if let RegExpAstKind::CapturingGroup(group) = node {
-            group_spans.push(group.span);
-            if let Some(label) = group.name.as_deref() {
-                let entry_idx = named_chain.len();
-                named_chain.push(NamedGroupNode {
-                    span: group.span,
-                    next: usize::MAX,
-                });
-                if let Some(chain) = named_heads.get_mut(label) {
-                    if let Some(prev) = named_chain.get_mut(chain.tail) {
-                        prev.next = entry_idx;
+                PendingRef::Chain { head, reference } => {
+                    let cur = if chain_cur == usize::MAX {
+                        head
+                    } else {
+                        chain_cur
+                    };
+                    if let Some(&entry) = named_chain.get(cur) {
+                        self.references.push(rel_item(
+                            owner,
+                            reference,
+                            ref_relation(nodes, entry.span, reference),
+                        ));
+                        if entry.next == usize::MAX {
+                            chain_cur = usize::MAX;
+                            ref_idx += 1;
+                        } else {
+                            chain_cur = entry.next;
+                        }
+                    } else {
+                        chain_cur = usize::MAX;
+                        ref_idx += 1;
                     }
-                    chain.tail = entry_idx;
-                } else {
-                    named_heads.extend([(
-                        label,
-                        NamedGroupChain {
-                            head: entry_idx,
-                            tail: entry_idx,
-                        },
-                    )]);
                 }
             }
         }
     }
-    let mut pending_refs: Vec<PendingRef> = Vec::new();
-    for node in nodes {
-        if let RegExpAstKind::Character(ch) = node {
-            characters.push(rel_item(owner, ch.span, char_key(ch, source)));
-        } else if let RegExpAstKind::CharacterClass(cls) = node {
-            let class_kind = if cls.negative {
-                PatternClass::Negated
-            } else if cls.body.is_empty() {
-                PatternClass::Empty
-            } else {
-                PatternClass::Populated
+
+    /// Classify contiguous multi-codepoint sequences inside a regex character class.
+    fn collect_sequences(&mut self, body: &[CharacterClassContents<'_>], owner: Span) {
+        let is_mark = |ch: &Character| {
+            char::from_u32(ch.value)
+                .is_some_and(|ch_val| ch_val.general_category_group() == GeneralCategoryGroup::Mark)
+        };
+        let mut prev = PrevChar::None;
+        let mut prefix = PrefixStart::None;
+        for part in body {
+            let CharacterClassContents::Character(next) = part else {
+                prev = PrevChar::None;
+                prefix = PrefixStart::None;
+                continue;
             };
-            classes.push(rel_item(owner, cls.span, class_kind));
-            collect_sequences(&cls.body, owner, &mut sequences);
-        } else if let RegExpAstKind::IndexedReference(ref_node) = node {
-            if let Ok(one_based) = usize::try_from(ref_node.index)
-                && let Some(idx) = one_based.checked_sub(1)
-                && let Some(&group_span) = group_spans.get(idx)
-            {
-                pending_refs.push(PendingRef::Single {
-                    group: group_span,
-                    reference: ref_node.span,
-                });
+            if let PrevChar::Char(left) = prev {
+                let cat = match (left.value, next.value) {
+                    (0xd800..=0xdbff, 0xdc00..=0xdfff) => {
+                        SeqMatch::Matched(PatternSequence::SurrogatePair)
+                    }
+                    (0x1f1e6..=0x1f1ff, 0x1f1e6..=0x1f1ff) => {
+                        SeqMatch::Matched(PatternSequence::RegionalIndicator)
+                    }
+                    (_, 0x1f3fb..=0x1f3ff) => SeqMatch::Matched(PatternSequence::EmojiModifier),
+                    _ if !is_mark(left) && is_mark(next) => {
+                        SeqMatch::Matched(PatternSequence::CombiningMark)
+                    }
+                    _ => SeqMatch::None,
+                };
+                if let SeqMatch::Matched(seq) = cat {
+                    self.sequences.push(rel_item(
+                        owner,
+                        Span::new(left.span.start, next.span.end),
+                        seq,
+                    ));
+                }
+                if left.value == 0x200d
+                    && let PrefixStart::At(start) = prefix
+                {
+                    self.sequences.push(rel_item(
+                        owner,
+                        Span::new(start, next.span.end),
+                        PatternSequence::JoinedCluster,
+                    ));
+                }
+                prefix = PrefixStart::At(left.span.start);
             }
-        } else if let RegExpAstKind::NamedReference(ref_node) = node {
-            if let Some(chain) = named_heads.get(ref_node.name.as_str()) {
-                pending_refs.push(PendingRef::Chain {
-                    head: chain.head,
-                    reference: ref_node.span,
-                });
-            }
-        } else {
-            // Other regex AST nodes do not emit character/class/reference items.
+            prev = PrevChar::Char(next);
         }
     }
-    resolve_pending_refs(owner, nodes, &named_chain, &pending_refs, &mut references);
-    PatternItems {
-        characters,
-        classes,
-        references,
-        sequences,
+
+    /// Collect regex character, class, backreference, and sequence items from parsed nodes.
+    pub(super) fn collect(
+        source: SourceText<'_>,
+        owner: Span,
+        nodes: &[RegExpAstKind<'_>],
+    ) -> Self {
+        let mut items = Self {
+            characters: Vec::with_capacity(nodes.len()),
+            classes: Vec::with_capacity(4),
+            references: Vec::with_capacity(4),
+            sequences: Vec::with_capacity(4),
+        };
+        let mut group_spans: Vec<Span> = Vec::with_capacity(4);
+        let mut named_heads: FxHashMap<&str, NamedGroupChain> = FxHashMap::default();
+        let mut named_chain: Vec<NamedGroupNode> = Vec::with_capacity(4);
+        for node in nodes {
+            if let RegExpAstKind::CapturingGroup(group) = node {
+                group_spans.push(group.span);
+                if let Some(label) = group.name.as_deref() {
+                    let entry_idx = named_chain.len();
+                    named_chain.push(NamedGroupNode {
+                        span: group.span,
+                        next: usize::MAX,
+                    });
+                    if let Some(chain) = named_heads.get_mut(label) {
+                        if let Some(prev) = named_chain.get_mut(chain.tail) {
+                            prev.next = entry_idx;
+                        }
+                        chain.tail = entry_idx;
+                    } else {
+                        named_heads.extend([(
+                            label,
+                            NamedGroupChain {
+                                head: entry_idx,
+                                tail: entry_idx,
+                            },
+                        )]);
+                    }
+                }
+            }
+        }
+        let mut pending_refs: Vec<PendingRef> = Vec::with_capacity(4);
+        for node in nodes {
+            if let RegExpAstKind::Character(ch) = node {
+                items
+                    .characters
+                    .push(rel_item(owner, ch.span, char_key(ch, source)));
+            } else if let RegExpAstKind::CharacterClass(cls) = node {
+                let class_kind = if cls.negative {
+                    PatternClass::Negated
+                } else if cls.body.is_empty() {
+                    PatternClass::Empty
+                } else {
+                    PatternClass::Populated
+                };
+                items.classes.push(rel_item(owner, cls.span, class_kind));
+                items.collect_sequences(&cls.body, owner);
+            } else if let RegExpAstKind::IndexedReference(ref_node) = node {
+                if let Ok(one_based) = usize::try_from(ref_node.index)
+                    && let Some(idx) = one_based.checked_sub(1)
+                    && let Some(&group_span) = group_spans.get(idx)
+                {
+                    pending_refs.push(PendingRef::Single {
+                        group: group_span,
+                        reference: ref_node.span,
+                    });
+                }
+            } else if let RegExpAstKind::NamedReference(ref_node) = node {
+                if let Some(chain) = named_heads.get(ref_node.name.as_str()) {
+                    pending_refs.push(PendingRef::Chain {
+                        head: chain.head,
+                        reference: ref_node.span,
+                    });
+                }
+            } else {
+                // Other regex AST nodes do not emit character/class/reference items.
+            }
+        }
+        items.resolve_pending_refs(owner, nodes, &named_chain, &pending_refs);
+        items
     }
 }
 
@@ -536,60 +597,6 @@ enum SeqMatch {
     None,
     /// Pair forms a tracked multi-codepoint sequence.
     Matched(PatternSequence),
-}
-
-/// Classify contiguous multi-codepoint sequences inside a regex character class.
-fn collect_sequences(
-    body: &[CharacterClassContents<'_>],
-    owner: Span,
-    out: &mut Vec<CachedItem<PatternSequence>>,
-) {
-    let is_mark = |ch: &Character| {
-        char::from_u32(ch.value)
-            .is_some_and(|ch_val| ch_val.general_category_group() == GeneralCategoryGroup::Mark)
-    };
-    let mut prev = PrevChar::None;
-    let mut prefix = PrefixStart::None;
-    for part in body {
-        let CharacterClassContents::Character(next) = part else {
-            prev = PrevChar::None;
-            prefix = PrefixStart::None;
-            continue;
-        };
-        if let PrevChar::Char(left) = prev {
-            let cat = match (left.value, next.value) {
-                (0xd800..=0xdbff, 0xdc00..=0xdfff) => {
-                    SeqMatch::Matched(PatternSequence::SurrogatePair)
-                }
-                (0x1f1e6..=0x1f1ff, 0x1f1e6..=0x1f1ff) => {
-                    SeqMatch::Matched(PatternSequence::RegionalIndicator)
-                }
-                (_, 0x1f3fb..=0x1f3ff) => SeqMatch::Matched(PatternSequence::EmojiModifier),
-                _ if !is_mark(left) && is_mark(next) => {
-                    SeqMatch::Matched(PatternSequence::CombiningMark)
-                }
-                _ => SeqMatch::None,
-            };
-            if let SeqMatch::Matched(seq) = cat {
-                out.push(rel_item(
-                    owner,
-                    Span::new(left.span.start, next.span.end),
-                    seq,
-                ));
-            }
-            if left.value == 0x200d
-                && let PrefixStart::At(start) = prefix
-            {
-                out.push(rel_item(
-                    owner,
-                    Span::new(start, next.span.end),
-                    PatternSequence::JoinedCluster,
-                ));
-            }
-            prefix = PrefixStart::At(left.span.start);
-        }
-        prev = PrevChar::Char(next);
-    }
 }
 
 /// Determine backreference relation (nested, disjunctive, negated, backward, forward, preceding).

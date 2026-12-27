@@ -13,7 +13,6 @@ use ryo_language::walk::concepts::lexical_scope::schema::{
     BuiltinStatus, DeclPlacement, NamespaceId,
 };
 use ryo_language::walk::concepts::syntax_stream::schema::BindingAccess;
-use ryo_language::walk::concepts::syntax_tree::schema::SiblingEdges;
 use ryo_language::{ByteSpan, Flag, Offset};
 use tree_sitter::{Node as TsNode, Tree};
 
@@ -131,20 +130,6 @@ impl<'ast> Builder<'ast, '_> {
         }
     }
 
-    /// Build a canonical `BashNode` anchor for `anchor`.
-    fn make_anchor(&self, anchor: TsNode<'ast>) -> BashNode<'ast> {
-        let edges = if anchor.id() == self.root_id.0 {
-            SiblingEdges::Neither
-        } else {
-            SiblingEdges::Both
-        };
-        BashNode {
-            raw: anchor,
-            field_code: bindings_cursor::resolve_field_code(self.root, anchor, self.tables),
-            edges,
-        }
-    }
-
     /// Declare or update a variable binding and record its declaration occurrence.
     fn declare_var(
         &mut self,
@@ -163,7 +148,7 @@ impl<'ast> Builder<'ast, '_> {
             decl_span,
             node_span,
             placement,
-            anchor: self.make_anchor(anchor),
+            anchor: bindings_cursor::make_anchor(self.root, self.root_id, anchor, self.tables),
         });
     }
 
@@ -179,7 +164,7 @@ impl<'ast> Builder<'ast, '_> {
             decl_span,
             node_span,
             placement: DeclPlacement::CurrentScope,
-            anchor: self.make_anchor(anchor),
+            anchor: bindings_cursor::make_anchor(self.root, self.root_id, anchor, self.tables),
         });
     }
 
@@ -197,6 +182,34 @@ impl<'ast> Builder<'ast, '_> {
         });
     }
 
+    /// Push named AST children of `node` onto `stack` in reverse grammar order.
+    fn push_ast_children(&self, node: TsNode<'ast>, stack: &mut Vec<TsNode<'ast>>) {
+        let mut cursor = node.walk();
+        let base = stack.len();
+        for child in node.named_children(&mut cursor) {
+            if schemas::is_ast(self.tables, child.kind_id()) == Flag::Raised {
+                stack.push(child);
+            }
+        }
+        if let Some(pushed) = stack.get_mut(base..) {
+            pushed.reverse();
+        }
+    }
+
+    /// Push named AST children of `node` as `VisitStep::Visit` items in reverse grammar order.
+    fn push_visit_children(&self, node: TsNode<'ast>, stack: &mut Vec<VisitStep<'ast>>) {
+        let mut cursor = node.walk();
+        let base = stack.len();
+        for child in node.named_children(&mut cursor) {
+            if schemas::is_ast(self.tables, child.kind_id()) == Flag::Raised {
+                stack.push(VisitStep::Visit(child));
+            }
+        }
+        if let Some(pushed) = stack.get_mut(base..) {
+            pushed.reverse();
+        }
+    }
+
     /// Hoist all top-level and nested function definitions so forward calls resolve cleanly.
     fn hoist_functions(&mut self, root: TsNode<'ast>) {
         let name_id = schemas::ts_field_id_for(self.tables, Field::Name);
@@ -211,17 +224,66 @@ impl<'ast> Builder<'ast, '_> {
                     self.declare_func(name, span, node);
                 }
             }
-            push_ast_children(node, self.tables, &mut stack);
+            self.push_ast_children(node, &mut stack);
         }
     }
 
     /// Iteratively visit all AST descendants of `root` in Bash execution/lexical order.
     fn run_visit(&mut self, root: TsNode<'ast>) {
-        let mut stack = Vec::new();
-        push_visit_children(root, self.tables, &mut stack);
+        let mut stack = Vec::with_capacity(64_usize);
+        self.push_visit_children(root, &mut stack);
         while let Some(step) = stack.pop() {
             match step {
-                VisitStep::Visit(node) => self.step_visit(node, &mut stack),
+                VisitStep::Visit(node) => {
+                    if node.kind() == "function_definition" {
+                        let body_id = schemas::ts_field_id_for(self.tables, Field::Body);
+                        self.push_scope(node);
+                        stack.push(VisitStep::PopScope);
+                        if let Some(body) = node.child_by_field_id(body_id) {
+                            stack.push(VisitStep::Visit(body));
+                        }
+                        continue;
+                    }
+                    let span = schemas::node_span(node, self.root_id, self.source_len);
+                    self.record_scope(node, span);
+
+                    match node.kind() {
+                        "declaration_command" => self.enqueue_declaration(node, &mut stack),
+                        "variable_assignment" => self.enqueue_assignment(
+                            node,
+                            BindingCategory::Variable,
+                            DeclPlacement::RootOrEnclosing,
+                            &mut stack,
+                        ),
+                        "for_statement" => self.enqueue_for(node, &mut stack),
+                        "simple_expansion" => self.step_simple_expansion(node, &mut stack),
+                        "expansion" => self.enqueue_expansion(node, &mut stack),
+                        "arithmetic_expansion" | "c_style_for_statement" => {
+                            stack.push(VisitStep::EnterArith(node));
+                        }
+                        "test_command" => {
+                            let is_arith =
+                                node.child(0_u32).is_some_and(|first| first.kind() == "((");
+                            if is_arith {
+                                stack.push(VisitStep::EnterArith(node));
+                            } else {
+                                self.push_visit_children(node, &mut stack);
+                            }
+                        }
+                        "command" => self.step_command(node, &mut stack),
+                        "variable_name" => {
+                            if self.in_arithmetic == Flag::Raised {
+                                let name = schemas::node_text(node, self.source);
+                                self.actions.push(ScopeAction::ArithReadIfUndeclared {
+                                    name,
+                                    span,
+                                    builtin: self.builtin_status(name),
+                                });
+                            }
+                        }
+                        _ => self.push_visit_children(node, &mut stack),
+                    }
+                }
                 VisitStep::PopScope => self.pop_scope(),
                 VisitStep::RestoreArith(saved) => self.in_arithmetic = saved,
                 VisitStep::EnterArith(node) => {
@@ -262,57 +324,6 @@ impl<'ast> Builder<'ast, '_> {
         }
     }
 
-    /// Process one `VisitStep::Visit` node and enqueue its child work onto `stack`.
-    fn step_visit(&mut self, node: TsNode<'ast>, stack: &mut Vec<VisitStep<'ast>>) {
-        if node.kind() == "function_definition" {
-            let body_id = schemas::ts_field_id_for(self.tables, Field::Body);
-            self.push_scope(node);
-            stack.push(VisitStep::PopScope);
-            if let Some(body) = node.child_by_field_id(body_id) {
-                stack.push(VisitStep::Visit(body));
-            }
-            return;
-        }
-        let span = schemas::node_span(node, self.root_id, self.source_len);
-        self.record_scope(node, span);
-
-        match node.kind() {
-            "declaration_command" => self.enqueue_declaration(node, stack),
-            "variable_assignment" => self.enqueue_assignment(
-                node,
-                BindingCategory::Variable,
-                DeclPlacement::RootOrEnclosing,
-                stack,
-            ),
-            "for_statement" => self.enqueue_for(node, stack),
-            "simple_expansion" => self.step_simple_expansion(node, stack),
-            "expansion" => self.enqueue_expansion(node, stack),
-            "arithmetic_expansion" | "c_style_for_statement" => {
-                stack.push(VisitStep::EnterArith(node));
-            }
-            "test_command" => {
-                let is_arith = node.child(0_u32).is_some_and(|first| first.kind() == "((");
-                if is_arith {
-                    stack.push(VisitStep::EnterArith(node));
-                } else {
-                    push_visit_children(node, self.tables, stack);
-                }
-            }
-            "command" => self.step_command(node, stack),
-            "variable_name" => {
-                if self.in_arithmetic == Flag::Raised {
-                    let name = schemas::node_text(node, self.source);
-                    self.actions.push(ScopeAction::ArithReadIfUndeclared {
-                        name,
-                        span,
-                        builtin: self.builtin_status(name),
-                    });
-                }
-            }
-            _ => push_visit_children(node, self.tables, stack),
-        }
-    }
-
     /// Record a bare `variable_name` argument of a `declaration_command`.
     fn record_decl_var_name(
         &mut self,
@@ -336,7 +347,12 @@ impl<'ast> Builder<'ast, '_> {
                 category,
                 placement,
                 builtin: self.builtin_status(name),
-                anchor: self.make_anchor(decl_node),
+                anchor: bindings_cursor::make_anchor(
+                    self.root,
+                    self.root_id,
+                    decl_node,
+                    self.tables,
+                ),
             });
         } else {
             self.declare_var(name, span, decl_node, category, placement);
@@ -352,7 +368,7 @@ impl<'ast> Builder<'ast, '_> {
             if child.kind() == "word" {
                 let word = schemas::node_text(child, self.source);
                 if word.starts_with('-') {
-                    scan_decl_flag_word(word, &mut flags);
+                    flags.scan_word(word);
                 }
             }
         }
@@ -477,7 +493,7 @@ impl<'ast> Builder<'ast, '_> {
     fn step_simple_expansion(&mut self, node: TsNode<'ast>, stack: &mut Vec<VisitStep<'ast>>) {
         if let Some(inner) = node.named_child(0_u32) {
             if inner.kind() == "variable_name" {
-                self.record_var_ref(inner, BindingAccess::Read);
+                stack.push(VisitStep::RecordVarRead(inner));
             } else if inner.kind() == "special_variable_name" {
                 let span = schemas::node_span(node, self.root_id, self.source_len);
                 self.actions.push(ScopeAction::RecordRef {
@@ -488,7 +504,7 @@ impl<'ast> Builder<'ast, '_> {
                     builtin: BuiltinStatus::Builtin,
                 });
             } else {
-                push_visit_children(node, self.tables, stack);
+                self.push_visit_children(node, stack);
             }
         }
     }
@@ -555,7 +571,7 @@ impl<'ast> Builder<'ast, '_> {
             category: BindingCategory::Variable,
             placement: DeclPlacement::RootOrEnclosing,
             builtin: self.builtin_status(name),
-            anchor: self.make_anchor(node),
+            anchor: bindings_cursor::make_anchor(self.root, self.root_id, node, self.tables),
         });
     }
 
@@ -587,7 +603,7 @@ impl<'ast> Builder<'ast, '_> {
                 stack.push(VisitStep::ArithVisit(rhs));
             }
         } else {
-            push_visit_children(node, self.tables, stack);
+            self.push_visit_children(node, stack);
         }
     }
 
@@ -611,7 +627,7 @@ impl<'ast> Builder<'ast, '_> {
                 });
             }
         }
-        push_visit_children(node, self.tables, stack);
+        self.push_visit_children(node, stack);
     }
 }
 
@@ -634,53 +650,17 @@ impl DeclFlags {
             readonly: Flag::Lowered,
         }
     }
-}
 
-/// Scan one option word (e.g. `-gx`) in a single byte pass to populate `flags`.
-fn scan_decl_flag_word(word: &str, flags: &mut DeclFlags) {
-    for &byte in word.as_bytes() {
-        match byte {
-            b'g' => flags.global = Flag::Raised,
-            b'x' => flags.export = Flag::Raised,
-            b'r' => flags.readonly = Flag::Raised,
-            _ => {}
+    /// Scan one option word (e.g. `-gx`) in a single byte pass to populate `self`.
+    fn scan_word(&mut self, word: &str) {
+        for &byte in word.as_bytes() {
+            match byte {
+                b'g' => self.global = Flag::Raised,
+                b'x' => self.export = Flag::Raised,
+                b'r' => self.readonly = Flag::Raised,
+                _ => {}
+            }
         }
-    }
-}
-
-/// Push named AST children of `node` onto `stack` in reverse grammar order.
-fn push_ast_children<'ast>(
-    node: TsNode<'ast>,
-    tables: &GrammarTables,
-    stack: &mut Vec<TsNode<'ast>>,
-) {
-    let mut cursor = node.walk();
-    let base = stack.len();
-    for child in node.named_children(&mut cursor) {
-        if schemas::is_ast(tables, child.kind_id()) == Flag::Raised {
-            stack.push(child);
-        }
-    }
-    if let Some(pushed) = stack.get_mut(base..) {
-        pushed.reverse();
-    }
-}
-
-/// Push named AST children of `node` as `VisitStep::Visit` items in reverse grammar order.
-fn push_visit_children<'ast>(
-    node: TsNode<'ast>,
-    tables: &GrammarTables,
-    stack: &mut Vec<VisitStep<'ast>>,
-) {
-    let mut cursor = node.walk();
-    let base = stack.len();
-    for child in node.named_children(&mut cursor) {
-        if schemas::is_ast(tables, child.kind_id()) == Flag::Raised {
-            stack.push(VisitStep::Visit(child));
-        }
-    }
-    if let Some(pushed) = stack.get_mut(base..) {
-        pushed.reverse();
     }
 }
 

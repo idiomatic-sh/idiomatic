@@ -1,0 +1,212 @@
+description = "Forbid intra-file private helper call chains deeper than 2 hops (`A -> B -> C -> D` where `B`, `C`, `D` are private functions in the same file) in production Rust."
+why = "Deeply chained private helpers inside a single file scatter control flow across three or more trampoline layers (`entry -> helper_1 -> helper_2 -> helper_3`), hiding loops, allocations, and state transitions behind indirection. Keep modules flat and two-tiered (`orchestrator -> leaf helper`) or extract cohesive sub-responsibilities onto dedicated types with clear public/crate-visible methods. Skips `#[cfg(test)]`/`#[test]`/`#[bench]` scopes and direct self-recursive edges."
+
+query = '''
+let tree = project(from="syntax-tree", columns=["id", "kind", "text", "file", "span"]);
+let idents = select id, text, file, span from tree where kind = "ident";
+
+let cfg-metas = select id from tree where kind = "cfg-meta";
+let attributes = select l.id as id, r.parent as attribute from cfg-metas as l join "syntax-child" as r on l.id = r.child;
+let metas = select l.id as id, r.parent as owner from attributes as l join "syntax-child" as r on l.attribute = r.child;
+let cfg-parts = select id, kind from tree where kind = "cfg-composite" or kind = "cfg-atom";
+let cfg-edges = select l.id as id, l.kind as kind, r.child as child from cfg-parts as l join "syntax-child" as r on l.id = r.parent;
+let cfg-terms = select l.id as id, l.kind as kind, r.text as word from cfg-edges as l join tree as r on l.child = r.id;
+let cfg-tests = select id from cfg-terms where kind = "cfg-atom" and word = "test";
+let cfg-not = select id from cfg-terms where kind = "cfg-composite" and word = "not";
+let cfg-any = select id from cfg-terms where kind = "cfg-composite" and word = "any";
+let cfg-args = select l.id as id, r.id as arg from cfg-edges as l join cfg-parts as r on l.child = r.id;
+let cfg-many = select l.id as id from cfg-args as l join cfg-args as r on l.id = r.id where l.arg != r.arg;
+let cfg-choice = select l.id as id from cfg-any as l join cfg-many as r on l.id = r.id;
+let cfg-optional = union(left=cfg-not, right=cfg-choice);
+let cfg-all = select id from cfg-terms where kind = "cfg-composite" and word = "all";
+let conjunctions = select a.arg as src, a.id as dst from cfg-args as a join cfg-all as c on a.id = c.id;
+let ancestors = closure(edges=conjunctions, source="src", destination="dst");
+let required-all = select a.dst as id from ancestors as a join cfg-tests as t on a.src = t.id;
+let required = union(left=cfg-tests, right=required-all);
+let branches = select a.id as id, a.arg as arg from cfg-args as a join cfg-choice as c on a.id = c.id;
+let optional-branches = antijoin(left=branches, right=required, left-on=["arg"], right-on=["id"]);
+let guaranteed = antijoin(left=cfg-choice, right=optional-branches, left-on=["id"], right-on=["id"]);
+let proofs = union(left=cfg-tests, right=guaranteed);
+let optional-tests = axis(from=cfg-optional, relation="syntax-child", direction=descendant, domain=proofs);
+let mandatory-tests = antijoin(left=proofs, right=optional-tests, left-on=["id"], right-on=["related"]);
+let cfg-roots = select id from metas;
+let cfg-gated = axis(from=cfg-roots, relation="syntax-child", direction=descendant, domain=mandatory-tests);
+let test-only = select l.owner as id from metas as l join cfg-gated as r on l.id = r.id;
+let test-paths = select id from "attribute-path" where glob_any(name, "{test,bench,*::test}");
+let test-meta = select e.parent as id from test-paths as p join "syntax-child" as e on p.id = e.child;
+let attrs = select e.parent as id from test-meta as m join "syntax-child" as e on m.id = e.child;
+let marked = select e.parent as id from attrs as a join "syntax-child" as e on a.id = e.child where e.field = "attrs";
+let tests = union(left=test-only, right=marked);
+
+let all-fns = select id from tree where kind = "fn";
+let fns-in-test-raw = axis(from=all-fns, relation="syntax-child", direction=nearest-ancestor, domain=tests);
+let fns-in-test = select id from fns-in-test-raw;
+let fns-self-test = select f.id as id from all-fns as f join tests as t on f.id = t.id;
+let test-fns = union(left=fns-in-test, right=fns-self-test);
+let functions = antijoin(left=all-fns, right=test-fns, left-on=["id"], right-on=["id"]);
+
+let fn-name-nodes = select f.id as fn, e.child as name-node from functions as f join "syntax-child" as e on f.id = e.parent where e.field = "name";
+let fn-name-tokens = select n.fn as fn, e.child as tok from fn-name-nodes as n join "syntax-child" as e on n.name-node = e.parent;
+let fn-named = select n.fn as id, t.text as name from fn-name-tokens as n join idents as t on n.tok = t.id;
+
+let vis-nodes = select id from tree where kind = "visibility";
+let vis-fns = select e.parent as id from vis-nodes as v join "syntax-child" as e on v.id = e.child;
+let traits = select id from tree where kind = "trait";
+let impls = select id from tree where kind = "impl";
+let for-kws = select id from tree where kind = "for-kw";
+let trait-impls = select e.parent as id from for-kws as k join "syntax-child" as e on k.id = e.child;
+let trait-containers = union(left=traits, right=trait-impls);
+let fns-in-trait-raw = axis(from=functions, relation="syntax-child", direction=nearest-ancestor, domain=trait-containers);
+let fns-in-trait = select id from fns-in-trait-raw;
+let non-private-a = union(left=vis-fns, right=fns-in-trait);
+let priv-fn-ids = antijoin(left=functions, right=non-private-a, left-on=["id"], right-on=["id"]);
+let priv-fns = select f.id as id, f.name as name from fn-named as f join priv-fn-ids as p on f.id = p.id;
+
+let mod-scopes = select id from tree where kind = "source-file" or kind = "module";
+let fn-in-mod = axis(from=fn-named, relation="syntax-child", direction=nearest-ancestor, domain=mod-scopes);
+let fn-mods = select id, name, related as mod_id from fn-in-mod;
+
+let impl-in-mod = axis(from=impls, relation="syntax-child", direction=nearest-ancestor, domain=mod-scopes);
+let impl-self-tys = select i.id as impl_id, i.related as mod_id, e.child as ty from impl-in-mod as i join "syntax-child" as e on i.id = e.parent where e.field = "self-ty";
+let path-types = select id from tree where kind = "path-type";
+let impl-self-ptys = select s.impl_id as impl_id, s.mod_id as mod_id, p.id as pty from impl-self-tys as s join path-types as p on s.ty = p.id;
+let impl-self-paths = select s.impl_id as impl_id, s.mod_id as mod_id, e.child as path from impl-self-ptys as s join "syntax-child" as e on s.pty = e.parent where e.field = "path";
+let impl-self-segs = select s.impl_id as impl_id, s.mod_id as mod_id, e.child as seg from impl-self-paths as s join "syntax-child" as e on s.path = e.parent where e.field = "segment";
+let impl-self-nrs = select s.impl_id as impl_id, s.mod_id as mod_id, e.child as nr from impl-self-segs as s join "syntax-child" as e on s.seg = e.parent where e.field = "name-ref";
+let impl-self-toks = select s.impl_id as impl_id, s.mod_id as mod_id, e.child as tok from impl-self-nrs as s join "syntax-child" as e on s.nr = e.parent;
+let impl-types = select s.impl_id as impl_id, s.mod_id as mod_id, t.text as ty_name from impl-self-toks as s join idents as t on s.tok = t.id;
+
+let fn-in-impl = axis(from=fn-named, relation="syntax-child", direction=nearest-ancestor, domain=impls);
+let impl-fns = select f.id as id, f.name as name, i.mod_id as mod_id, i.ty_name as ty_name from fn-in-impl as f join impl-types as i on f.related = i.impl_id;
+let priv-impl-fns = select f.id as id, f.name as name, f.mod_id as mod_id, f.ty_name as ty_name from impl-fns as f join priv-fn-ids as p on f.id = p.id;
+
+let containers = select id from tree where glob_any(kind, "{impl,trait,fn}");
+let self-methods = select owner as id from "parameter" where kind = "receiver";
+let non-self-priv = antijoin(left=priv-fns, right=self-methods, left-on=["id"], right-on=["id"]);
+let nested-priv = axis(from=non-self-priv, relation="syntax-child", direction=nearest-ancestor, domain=containers);
+let top-priv-free = antijoin(left=non-self-priv, right=nested-priv, left-on=["id"], right-on=["id"]);
+let priv-free-in-mod = axis(from=top-priv-free, relation="syntax-child", direction=nearest-ancestor, domain=mod-scopes);
+let priv-free-fns = select id, name, related as mod_id from priv-free-in-mod;
+
+let name-edges = select parent, child from "syntax-child" where field = "name-ref";
+let ref-tokens = select e.parent as owner, r.child as token from name-edges as e join "syntax-child" as r on e.child = r.parent;
+let method-named = select r.owner as owner, t.file as file, t.span as span, t.text as name from ref-tokens as r join idents as t on r.token = t.id;
+let method-calls = select id from tree where kind = "method-call-expr";
+let all-method-calls = select n.owner as id, n.file as file, n.span as span, n.name as name from method-named as n join method-calls as m on n.owner = m.id;
+
+let paths = select e.parent as id, r.target as target from "reference" as r join "syntax-child" as e on r.occurrence = e.child where e.field = "path";
+let self-paths = select id from paths where target = "self";
+let method-recvs = select c.id as id, c.file as file, c.span as span, c.name as name, e.child as recv from all-method-calls as c join "syntax-child" as e on c.id = e.parent where e.field = "receiver";
+let self-method-calls = select m.id as id, m.file as file, m.span as span, m.name as name from method-recvs as m join self-paths as s on m.recv = s.id;
+let self-method-enclosing = axis(from=self-method-calls, relation="syntax-child", direction=nearest-ancestor, domain=functions);
+
+let method-calls-typed = select c.id as call_id, c.file as file, c.span as span, c.name as callee_name, c.related as src, caller.mod_id as mod_id, caller.ty_name as ty_name from self-method-enclosing as c join impl-fns as caller on c.related = caller.id;
+let method-edges = select m.call_id as id, m.file as file, m.span as span, callee.name as callee, m.src as src, callee.id as dst from method-calls-typed as m join priv-impl-fns as callee on m.mod_id = callee.mod_id and m.ty_name = callee.ty_name and m.callee_name = callee.name where m.src != callee.id;
+
+let refs = replace(from="reference", text="target", pattern="r#", replacement="", output="path");
+let call-exprs = select id from tree where kind = "call-expr";
+let callee-exprs = select c.id as call, e.child as expr from call-exprs as c join "syntax-child" as e on c.id = e.parent where e.field = "expr";
+let callee-paths = select c.call as id, e.child as occ from callee-exprs as c join "syntax-child" as e on c.expr = e.parent where e.field = "path";
+let direct-calls = select c.id as id, r.path as target, r.file as file, r.span as span from callee-paths as c join refs as r on c.occ = r.occurrence;
+let direct-enclosing = axis(from=direct-calls, relation="syntax-child", direction=nearest-ancestor, domain=functions);
+
+let assoc-calls-typed = select c.id as call_id, c.file as file, c.span as span, c.target as target, c.related as src, caller.mod_id as mod_id, caller.ty_name as ty_name from direct-enclosing as c join impl-fns as caller on c.related = caller.id;
+let self-assoc-edges = select a.call_id as id, a.file as file, a.span as span, callee.name as callee, a.src as src, callee.id as dst from assoc-calls-typed as a join priv-impl-fns as callee on a.mod_id = callee.mod_id and a.ty_name = callee.ty_name where a.target = concat("Self::", callee.name) and a.src != callee.id;
+
+let mod-calls = select c.id as call_id, c.file as file, c.span as span, c.target as target, c.related as src, caller.mod_id as mod_id from direct-enclosing as c join fn-mods as caller on c.related = caller.id;
+let type-assoc-edges = select a.call_id as id, a.file as file, a.span as span, callee.name as callee, a.src as src, callee.id as dst from mod-calls as a join priv-impl-fns as callee on a.mod_id = callee.mod_id where a.target = concat(callee.ty_name, concat("::", callee.name)) and a.src != callee.id;
+let free-edges = select a.call_id as id, a.file as file, a.span as span, callee.name as callee, a.src as src, callee.id as dst from mod-calls as a join priv-free-fns as callee on a.mod_id = callee.mod_id where (a.target = callee.name or a.target = concat("self::", callee.name)) and a.src != callee.id;
+
+let edges-a = union(left=method-edges, right=self-assoc-edges);
+let edges-b = union(left=edges-a, right=type-assoc-edges);
+let all-edges = union(left=edges-b, right=free-edges);
+let edge-pairs = project(from=all-edges, columns=["src", "dst"]);
+
+let two-hop = select e1.src as p1, e1.dst as p2, e2.dst as p3 from edge-pairs as e1 join edge-pairs as e2 on e1.dst = e2.src where e1.src != e2.dst;
+let three-hop-raw = select t.p1 as p1, t.p2 as p2, t.p3 as p3, e3.id as id, e3.file as file, e3.span as span, e3.callee as callee, e3.dst as p4 from two-hop as t join all-edges as e3 on t.p3 = e3.src where e3.dst != t.p1 and e3.dst != t.p2;
+let deep-calls = project(from=three-hop-raw, columns=["id", "file", "span", "callee"]);
+
+let in-test = axis(from=deep-calls, relation="syntax-child", direction=nearest-ancestor, domain=tests);
+let found = antijoin(left=deep-calls, right=in-test, left-on=["id"], right-on=["id"]);
+emit found subject file key(span);
+'''
+
+[diagnostic]
+primary = "span"
+message = "Private helper call to `{callee}` exceeds maximum intra-file call depth of 2"
+help = "Flatten the module into two tiers (`orchestrator -> leaf helper`) by inlining thin pass-through trampolines or extracting cohesive sub-responsibilities onto a dedicated type."
+
+[given]
+include = ["**/*.rs"]
+
+[[scenarios]]
+id = "three-hop-private-chain-rejected"
+scenario = "Calling through 3 private helper hops (`pub -> b -> c -> d` or `self.b -> self.c -> self.d`) is flagged at the 3rd hop."
+given.files.'src/lib.rs' = '''
+pub fn entry(x: u32) -> u32 {
+    step_b(x)
+}
+fn step_b(x: u32) -> u32 {
+    step_c(x + 1)
+}
+fn step_c(x: u32) -> u32 {
+    step_d(x + 2)
+}
+fn step_d(x: u32) -> u32 {
+    x * 2
+}
+
+pub struct Engine;
+impl Engine {
+    pub fn run(&self, x: u32) -> u32 {
+        self.layer_1(x)
+    }
+    fn layer_1(&self, x: u32) -> u32 {
+        self.layer_2(x)
+    }
+    fn layer_2(&self, x: u32) -> u32 {
+        self.layer_3(x)
+    }
+    fn layer_3(&self, x: u32) -> u32 {
+        x + 1
+    }
+}
+'''
+then.findings = [
+  { path = "src/lib.rs", line = 8 },
+  { path = "src/lib.rs", line = 23 },
+]
+
+[[scenarios]]
+id = "two-hop-flat-module-and-tests-pass"
+scenario = "Two-tier (`entry -> mid -> leaf`) chains, `pub(crate)` boundaries, and test-scoped chains pass."
+given.files.'src/lib.rs' = '''
+pub fn entry(x: u32) -> u32 {
+    mid(x)
+}
+fn mid(x: u32) -> u32 {
+    leaf(x + 1)
+}
+fn leaf(x: u32) -> u32 {
+    x * 2
+}
+
+pub fn other_entry(x: u32) -> u32 {
+    shared_stage(x)
+}
+pub(crate) fn shared_stage(x: u32) -> u32 {
+    mid(x)
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn deep_test_helper() {
+        fn a(x: u32) -> u32 { b(x) }
+        fn b(x: u32) -> u32 { c(x) }
+        fn c(x: u32) -> u32 { d(x) }
+        fn d(x: u32) -> u32 { x }
+        assert_eq!(a(1), 1);
+    }
+}
+'''

@@ -18,100 +18,121 @@ use toml_parser::lexer::TokenKind;
 use toml_parser::parser::{self, Event, EventKind, RecursionGuard};
 use toml_parser::{ParseError, Source};
 
-/// Classify one `toml_parser` event into its `(Kind, TokenSignificance)` pair.
-fn classify_event(
-    event: Event,
-    source: SourceText<'_>,
-    decode_buf: &mut String,
-) -> (Kind, TokenSignificance) {
-    let span = event.span();
-    let form = event
-        .encoding()
-        .map_or(StringForm::Bare, schemas::read_encoding);
-    match event.kind() {
-        EventKind::StdTableOpen => (
-            Kind::Token(Token::StdTableOpen),
-            TokenSignificance::Significant,
-        ),
-        EventKind::ArrayTableOpen => (
-            Kind::Token(Token::ArrayTableOpen),
-            TokenSignificance::Significant,
-        ),
-        EventKind::StdTableClose => (
-            Kind::Token(Token::StdTableClose),
-            TokenSignificance::Significant,
-        ),
-        EventKind::ArrayTableClose => (
-            Kind::Token(Token::ArrayTableClose),
-            TokenSignificance::Significant,
-        ),
-        EventKind::KeySep => (Kind::Token(Token::Dot), TokenSignificance::Significant),
-        EventKind::KeyValSep => (Kind::Token(Token::Equals), TokenSignificance::Significant),
-        EventKind::Scalar if form == StringForm::Bare => {
-            let raw_slice = source.0.get(span.start()..span.end()).unwrap_or_default();
-            decode_buf.clear();
-            let raw = schemas::raw_from_form(raw_slice, form, span);
-            let classified = raw.decode_scalar(decode_buf, &mut |_: ParseError| {});
-            let tok = match classified {
-                ScalarKind::Boolean(_) => Token::BooleanLit,
-                ScalarKind::Integer(_) => Token::IntegerLit,
-                ScalarKind::Float => Token::FloatLit,
-                ScalarKind::DateTime => Token::DatetimeLit,
-                ScalarKind::String => Token::ErrorLex,
-            };
-            (Kind::Token(tok), TokenSignificance::Significant)
-        }
-        EventKind::SimpleKey | EventKind::Scalar => (
-            Kind::Token(schemas::string_token(form)),
-            TokenSignificance::Significant,
-        ),
-        EventKind::ArrayOpen => (
-            Kind::Token(Token::ArrayOpen),
-            TokenSignificance::Significant,
-        ),
-        EventKind::ArrayClose => (
-            Kind::Token(Token::ArrayClose),
-            TokenSignificance::Significant,
-        ),
-        EventKind::InlineTableOpen => (
-            Kind::Token(Token::InlineTableOpen),
-            TokenSignificance::Significant,
-        ),
-        EventKind::InlineTableClose => (
-            Kind::Token(Token::InlineTableClose),
-            TokenSignificance::Significant,
-        ),
-        EventKind::ValueSep => (Kind::Token(Token::Comma), TokenSignificance::Significant),
-        EventKind::Comment => (Kind::Token(Token::Comment), TokenSignificance::Trivia),
-        EventKind::Newline => (Kind::Token(Token::Newline), TokenSignificance::Trivia),
-        EventKind::Whitespace => (Kind::Extra(Extra::Ws), TokenSignificance::Trivia),
-        EventKind::Error => (Kind::Token(Token::ErrorLex), TokenSignificance::Significant),
+/// Stateful event classifier collecting ordered TOML lexical tokens.
+struct TokenScanner<'a> {
+    /// Validated UTF-8 TOML source text.
+    source: SourceText<'a>,
+    /// Leading BOM byte shift.
+    bom: Offset,
+    /// Reusable scalar decoding scratch buffer.
+    decode_buf: String,
+    /// Collected lexical tokens in source order.
+    tokens: Vec<StoredToken>,
+    /// Bitset of observed token kinds.
+    token_kinds: KindMask,
+}
+
+impl TokenScanner<'_> {
+    /// Classify and record one `toml_parser` event.
+    fn on_event(&mut self, event: Event) {
+        let span = event.span();
+        let form = event
+            .encoding()
+            .map_or(StringForm::Bare, schemas::read_encoding);
+        let (kind, significance) = match event.kind() {
+            EventKind::StdTableOpen => (
+                Kind::Token(Token::StdTableOpen),
+                TokenSignificance::Significant,
+            ),
+            EventKind::ArrayTableOpen => (
+                Kind::Token(Token::ArrayTableOpen),
+                TokenSignificance::Significant,
+            ),
+            EventKind::StdTableClose => (
+                Kind::Token(Token::StdTableClose),
+                TokenSignificance::Significant,
+            ),
+            EventKind::ArrayTableClose => (
+                Kind::Token(Token::ArrayTableClose),
+                TokenSignificance::Significant,
+            ),
+            EventKind::KeySep => (Kind::Token(Token::Dot), TokenSignificance::Significant),
+            EventKind::KeyValSep => (Kind::Token(Token::Equals), TokenSignificance::Significant),
+            EventKind::Scalar if form == StringForm::Bare => {
+                let mut raw_slice = "";
+                if let Some(sub) = self.source.0.get(span.start()..span.end()) {
+                    raw_slice = sub;
+                }
+                self.decode_buf.clear();
+                if self.decode_buf.capacity() > 256_usize {
+                    self.decode_buf.shrink_to(256_usize);
+                }
+                let raw = schemas::raw_from_form(raw_slice, form, span);
+                let classified = raw.decode_scalar(&mut self.decode_buf, &mut |_: ParseError| {});
+                let tok = match classified {
+                    ScalarKind::Boolean(_) => Token::BooleanLit,
+                    ScalarKind::Integer(_) => Token::IntegerLit,
+                    ScalarKind::Float => Token::FloatLit,
+                    ScalarKind::DateTime => Token::DatetimeLit,
+                    ScalarKind::String => Token::ErrorLex,
+                };
+                (Kind::Token(tok), TokenSignificance::Significant)
+            }
+            EventKind::SimpleKey | EventKind::Scalar => (
+                Kind::Token(schemas::string_token(form)),
+                TokenSignificance::Significant,
+            ),
+            EventKind::ArrayOpen => (
+                Kind::Token(Token::ArrayOpen),
+                TokenSignificance::Significant,
+            ),
+            EventKind::ArrayClose => (
+                Kind::Token(Token::ArrayClose),
+                TokenSignificance::Significant,
+            ),
+            EventKind::InlineTableOpen => (
+                Kind::Token(Token::InlineTableOpen),
+                TokenSignificance::Significant,
+            ),
+            EventKind::InlineTableClose => (
+                Kind::Token(Token::InlineTableClose),
+                TokenSignificance::Significant,
+            ),
+            EventKind::ValueSep => (Kind::Token(Token::Comma), TokenSignificance::Significant),
+            EventKind::Comment => (Kind::Token(Token::Comment), TokenSignificance::Trivia),
+            EventKind::Newline => (Kind::Token(Token::Newline), TokenSignificance::Trivia),
+            EventKind::Whitespace => (Kind::Extra(Extra::Ws), TokenSignificance::Trivia),
+            EventKind::Error => (Kind::Token(Token::ErrorLex), TokenSignificance::Significant),
+        };
+        let bits = syntax_types::kind_bits(kind);
+        self.token_kinds.extend([bits]);
+        self.tokens.push(StoredToken {
+            kind: bits,
+            span: schemas::span_to_bytes(span, self.bom),
+            significance,
+        });
     }
 }
 
 /// Lazily collect ordered lexical tokens and their exact `KindMask` on first token query.
 pub(in super::super) fn collect_tokens(source: SourceText<'_>, bom: Offset) -> LazyTomlTokens {
-    let mut tokens = Vec::new();
-    let mut token_kinds = KindMask::EMPTY;
-    let mut decode_buf = String::new();
     let parser_src = Source::new(source.0);
     let lexed = parser_src.lex().into_vec();
-    let mut receive = |event: Event| {
-        let span = event.span();
-        let (kind, significance) = classify_event(event, source, &mut decode_buf);
-        let bits = syntax_types::kind_bits(kind);
-        token_kinds.extend([bits]);
-        tokens.push(StoredToken {
-            kind: bits,
-            span: schemas::span_to_bytes(span, bom),
-            significance,
-        });
+    let mut scanner = TokenScanner {
+        source,
+        bom,
+        decode_buf: String::new(),
+        tokens: Vec::with_capacity(lexed.len()),
+        token_kinds: KindMask::EMPTY,
     };
-    let mut guard = RecursionGuard::new(&mut receive, MAX_NESTING_DEPTH);
-    parser::parse_document(&lexed, &mut guard, &mut |_: ParseError| {});
+    {
+        let mut receive = |event: Event| scanner.on_event(event);
+        let mut guard = RecursionGuard::new(&mut receive, MAX_NESTING_DEPTH);
+        parser::parse_document(&lexed, &mut guard, &mut |_: ParseError| {});
+    }
     LazyTomlTokens {
-        tokens: tokens.into_boxed_slice(),
-        token_kinds,
+        tokens: scanner.tokens.into_boxed_slice(),
+        token_kinds: scanner.token_kinds,
     }
 }
 
@@ -130,7 +151,7 @@ pub(in super::super) fn direct_tokens(
         return;
     };
     let owner_span = node.span;
-    let mut child_spans: Vec<ByteSpan> = Vec::new();
+    let mut child_spans: Vec<ByteSpan> = Vec::with_capacity(8_usize);
     let mut cursor = node.first_child;
     while let NodeLink::Node(child_id) = cursor {
         if let Some(child) = arena
@@ -144,7 +165,10 @@ pub(in super::super) fn direct_tokens(
         }
     }
     let first_idx = stored_tokens.partition_point(|tok| tok.span.end <= owner_span.start);
-    for tok in stored_tokens.get(first_idx..).unwrap_or_default() {
+    let Some(tail) = stored_tokens.get(first_idx..) else {
+        return;
+    };
+    for tok in tail {
         if tok.span.start >= owner_span.end {
             break;
         }
@@ -189,7 +213,7 @@ fn is_inside_any(span: ByteSpan, children: &[ByteSpan]) -> Flag {
 
 /// Lazily scan TOML `#` line comments in byte order using `toml_parser::Source::lex`.
 pub(in super::super) fn collect_comments(source: SourceText<'_>, bom: Offset) -> Box<[RawComment]> {
-    let mut out = Vec::new();
+    let mut out = Vec::with_capacity(8_usize);
     let parser_src = Source::new(source.0);
     for token in parser_src.lex() {
         if token.kind() == TokenKind::Comment {

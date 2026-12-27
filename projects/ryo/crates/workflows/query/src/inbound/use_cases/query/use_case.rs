@@ -16,68 +16,86 @@ use ryo_language::{NameText, SyntaxAcceptance};
 use ryo_operators::direct_match::schema::{ExtractPlan, FileExecutionOutcome};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
-/// Record one accepted or rejected file execution outcome without redundant path or diagnostic clones.
-fn record_file_outcome(
-    index: FileIndex,
-    path: BatchPath,
-    outcome: FileExecutionOutcome,
-    files: &mut Vec<FileFindings>,
-    rejected_files: &mut Vec<RejectedFile>,
-    diagnostics: &mut Vec<FileDiagnostic>,
-    stats: &mut BatchExecutionStats,
-) -> Result<(), QueryError> {
-    if !outcome.hits.is_empty() {
-        files.push(FileFindings {
-            file_index: index,
-            hits: outcome.hits,
-        });
-    }
-    match outcome.acceptance {
-        SyntaxAcceptance::Accepted => {
-            if !outcome.diagnostics.is_empty() {
-                diagnostics.push(FileDiagnostic {
-                    file_index: index,
-                    path,
-                    stage: DiagnosticStage::StageOne,
-                    spans: outcome.diagnostics,
-                });
-            }
-            Ok(())
-        }
-        SyntaxAcceptance::Rejected => {
-            stats.files_rejected = stats.files_rejected.saturating_add(1_usize);
-            if !outcome.diagnostics.is_empty() {
-                diagnostics.push(FileDiagnostic {
-                    file_index: index,
-                    path: path.clone(),
-                    stage: DiagnosticStage::StageOne,
-                    spans: outcome.diagnostics.clone(),
-                });
-            }
-            rejected_files.push(RejectedFile {
-                file_index: index,
-                path,
-                diagnostics: outcome.diagnostics,
-            });
-            Ok(())
-        }
-        SyntaxAcceptance::Undetermined => Err(QueryError::Walk(WalkError::Library)),
-    }
+/// Co-mutated sequential batch output buffers and counters accumulated across input files.
+struct BatchAccumulator {
+    /// Emitted findings per file with at least one match.
+    files: Vec<FileFindings>,
+    /// Files rejected by the language parser.
+    rejected_files: Vec<RejectedFile>,
+    /// Diagnostics emitted during Stage-1 parsing.
+    diagnostics: Vec<FileDiagnostic>,
+    /// Batch execution and rejection counters.
+    stats: BatchExecutionStats,
 }
 
-/// Record a syntax rejection returned directly as `Err(WalkError::Rejected)`.
-fn record_walk_rejection(
-    index: FileIndex,
-    path: BatchPath,
-    rejected_files: &mut Vec<RejectedFile>,
-    stats: &mut BatchExecutionStats,
-) {
-    stats.files_rejected = stats.files_rejected.saturating_add(1_usize);
-    rejected_files.push(RejectedFile {
-        file_index: index,
-        path,
-        diagnostics: Vec::new(),
-    });
+impl BatchAccumulator {
+    /// Create an empty batch accumulator.
+    const fn new() -> Self {
+        Self {
+            files: Vec::new(),
+            rejected_files: Vec::new(),
+            diagnostics: Vec::new(),
+            stats: BatchExecutionStats::zero(),
+        }
+    }
+
+    /// Record one accepted or rejected file execution outcome without redundant path or diagnostic clones.
+    fn record_file_outcome(
+        &mut self,
+        index: FileIndex,
+        path: BatchPath,
+        outcome: FileExecutionOutcome,
+    ) -> Result<(), QueryError> {
+        if !outcome.hits.is_empty() {
+            self.files.push(FileFindings {
+                file_index: index,
+                hits: outcome.hits,
+            });
+        }
+        match outcome.acceptance {
+            SyntaxAcceptance::Accepted => {
+                if !outcome.diagnostics.is_empty() {
+                    self.diagnostics.push(FileDiagnostic {
+                        file_index: index,
+                        path,
+                        stage: DiagnosticStage::StageOne,
+                        spans: outcome.diagnostics,
+                    });
+                }
+                Ok(())
+            }
+            SyntaxAcceptance::Rejected => {
+                self.stats.files_rejected = self.stats.files_rejected.saturating_add(1_usize);
+                if !outcome.diagnostics.is_empty() {
+                    let mut spans = Vec::with_capacity(outcome.diagnostics.len());
+                    spans.extend_from_slice(&outcome.diagnostics);
+                    self.diagnostics.push(FileDiagnostic {
+                        file_index: index,
+                        path: path.clone(),
+                        stage: DiagnosticStage::StageOne,
+                        spans,
+                    });
+                }
+                self.rejected_files.push(RejectedFile {
+                    file_index: index,
+                    path,
+                    diagnostics: outcome.diagnostics,
+                });
+                Ok(())
+            }
+            SyntaxAcceptance::Undetermined => Err(QueryError::Walk(WalkError::Library)),
+        }
+    }
+
+    /// Record a syntax rejection returned directly as `Err(WalkError::Rejected)`.
+    fn record_walk_rejection(&mut self, index: FileIndex, path: BatchPath) {
+        self.stats.files_rejected = self.stats.files_rejected.saturating_add(1_usize);
+        self.rejected_files.push(RejectedFile {
+            file_index: index,
+            path,
+            diagnostics: Vec::new(),
+        });
+    }
 }
 
 /// Orchestrate sequential quiet or profiled batch execution over an injected `ExecuteServicePort`.
@@ -106,10 +124,7 @@ impl<E: ExecuteServicePort, I: Instruments> QueryUseCaseImpl<E, I> {
     where
         R: ProfileRecorder,
     {
-        let mut files = Vec::new();
-        let mut rejected_files = Vec::new();
-        let mut diagnostics = Vec::new();
-        let mut stats = BatchExecutionStats::zero();
+        let mut acc = BatchAccumulator::new();
         let mut unused_rows = Vec::new();
         let mut profile = R::new_worker_state(&self.engine)?;
 
@@ -127,44 +142,20 @@ impl<E: ExecuteServicePort, I: Instruments> QueryUseCaseImpl<E, I> {
             let Ok(eval_result) = eval_step else {
                 return Err(QueryError::WorkerPanicked);
             };
-            stats.files_executed = stats.files_executed.saturating_add(1_usize);
+            acc.stats.files_executed = acc.stats.files_executed.saturating_add(1_usize);
             match eval_result {
-                Ok(outcome) => record_file_outcome(
-                    FileIndex(index),
-                    file.path,
-                    outcome,
-                    &mut files,
-                    &mut rejected_files,
-                    &mut diagnostics,
-                    &mut stats,
-                )?,
-                Err(WalkError::Rejected) => record_walk_rejection(
-                    FileIndex(index),
-                    file.path,
-                    &mut rejected_files,
-                    &mut stats,
-                ),
+                Ok(outcome) => acc.record_file_outcome(FileIndex(index), file.path, outcome)?,
+                Err(WalkError::Rejected) => acc.record_walk_rejection(FileIndex(index), file.path),
                 Err(err) => return Err(QueryError::Walk(err)),
             }
         }
         Ok(QueryReport {
-            files,
-            rejected_files,
-            diagnostics,
-            stats,
+            files: acc.files,
+            rejected_files: acc.rejected_files,
+            diagnostics: acc.diagnostics,
+            stats: acc.stats,
             profile: R::finish([profile]),
         })
-    }
-
-    /// Dispatch once at the request boundary to a monomorphized static profiling strategy.
-    fn execute_batch(&mut self, request: QueryRequest) -> Result<QueryReport, QueryError> {
-        if request.files.is_empty() {
-            return Err(QueryError::EmptyFiles);
-        }
-        match request.recording {
-            ProfileRecording::Off => self.execute_batch_with::<QuietProfileRecorder>(request.files),
-            ProfileRecording::On => self.execute_batch_with::<ActiveProfileRecorder>(request.files),
-        }
     }
 }
 
@@ -172,7 +163,18 @@ impl<E: ExecuteServicePort, I: Instruments> QueryUseCase for QueryUseCaseImpl<E,
     fn query(&mut self, request: QueryRequest) -> Result<QueryReport, QueryError> {
         let start = self.instruments.enter(PointName::from(QueryPoint::Run));
         let rows_in = u64::try_from(request.files.len()).unwrap_or(u64::MAX);
-        let verdict = self.execute_batch(request);
+        let verdict = if request.files.is_empty() {
+            Err(QueryError::EmptyFiles)
+        } else {
+            match request.recording {
+                ProfileRecording::Off => {
+                    self.execute_batch_with::<QuietProfileRecorder>(request.files)
+                }
+                ProfileRecording::On => {
+                    self.execute_batch_with::<ActiveProfileRecorder>(request.files)
+                }
+            }
+        };
         let rows_out = match &verdict {
             Ok(report) => u64::try_from(report.files.len()).unwrap_or(u64::MAX),
             Err(_) => 0_u64,

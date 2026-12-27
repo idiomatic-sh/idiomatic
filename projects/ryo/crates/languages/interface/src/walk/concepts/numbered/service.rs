@@ -103,7 +103,17 @@ impl<'a, T> FirstModel<'a, T> {
     }
 }
 
-impl<C: NumberedConsumer> NumberedConsumer for VisitReader<'_, Count, C> {
+/// Single-delivery gate counting file publications and recording delivery under worker instruments.
+struct PublicationGate<'a, I, C> {
+    /// Publication count incremented on each parser callback.
+    publications: &'a mut Count,
+    /// Downstream numbered consumer receiving the first publication.
+    consumer: &'a mut C,
+    /// Worker instrumentation kit recording delivery.
+    instruments: &'a I,
+}
+
+impl<I: Instruments, C: NumberedConsumer> NumberedConsumer for PublicationGate<'_, I, C> {
     type Session<'a, F>
         = VisitReader<'a, Self, F>
     where
@@ -111,14 +121,24 @@ impl<C: NumberedConsumer> NumberedConsumer for VisitReader<'_, Count, C> {
         F: FileFactsServicePort + 'a;
 }
 
-impl<C: NumberedConsumer, F: FileFactsServicePort> ConsumeServicePort
-    for VisitReader<'_, VisitReader<'_, Count, C>, F>
+impl<I: Instruments, C: NumberedConsumer, F: FileFactsServicePort> ConsumeServicePort
+    for VisitReader<'_, PublicationGate<'_, I, C>, F>
 {
     fn consume(self, file: NumberedFile<'_>, symbols: &mut Symbols) {
-        let calls = &mut *self.primary.primary;
+        let calls = &mut *self.primary.publications;
         *calls = Count::from(usize::from(*calls).saturating_add(1_usize));
         if usize::from(*calls) == 1 {
-            C::Session::from((&mut *self.primary.secondary, self.secondary)).consume(file, symbols);
+            self.primary.instruments.measure(
+                PointName::from(concat!(
+                    module_path!(),
+                    stringify!(::),
+                    stringify!(PublicationGate.consume)
+                )),
+                || {
+                    C::Session::from((&mut *self.primary.consumer, self.secondary))
+                        .consume(file, symbols);
+                },
+            );
         }
     }
 }
@@ -265,15 +285,9 @@ pub(super) struct VisitReader<'a, A, B> {
     secondary: &'a mut B,
 }
 
-impl<'a, A, B> VisitReader<'a, A, B> {
-    /// Pair the primary and secondary participants for this scope.
-    pub(super) fn with(primary: &'a mut A, secondary: &'a mut B) -> Self {
-        Self { primary, secondary }
-    }
-}
 impl<'a, A, B> From<(&'a mut A, &'a mut B)> for VisitReader<'a, A, B> {
     fn from((primary, secondary): (&'a mut A, &'a mut B)) -> Self {
-        Self::with(primary, secondary)
+        Self { primary, secondary }
     }
 }
 impl<W, I, D, S: TokenWordsServicePort + Send + Sync + 'static, Trees, E, A, B>
@@ -559,9 +573,10 @@ where
                     elements: CountAmount::from(0_u64),
                 };
                 let mut calls = Count::from(0_usize);
-                let mut gate = VisitReader {
-                    primary: &mut publications,
-                    secondary: &mut *consumer,
+                let mut gate = PublicationGate {
+                    publications: &mut publications,
+                    consumer: &mut *consumer,
+                    instruments,
                 };
                 let outcome = {
                     let receiver = FirstModel::with(
@@ -588,7 +603,7 @@ where
             };
 
             scratch.reset_after_file();
-            shrink_reader_buffers(&mut reader.words, &mut reader.notes);
+            reader.shrink_buffers();
             reader.dictionaries.clear(&mut reader.fact_words);
             reader.dictionaries.clear(&mut reader.named_words);
 
@@ -608,7 +623,7 @@ where
                 if let WorkerState::Ready { scratch, .. } = &mut reader.worker {
                     scratch.reset_after_file();
                 }
-                shrink_reader_buffers(&mut reader.words, &mut reader.notes);
+                reader.shrink_buffers();
                 instruments.leave(walk_start, &[]);
                 std::panic::resume_unwind(payload)
             }
@@ -641,19 +656,6 @@ where
         C: NumberedConsumer + 'a;
 }
 
-/// Clears per-visit reader buffers and shrinks oversized allocations back to soft caps.
-fn shrink_reader_buffers(words: &mut TokenWordBuffer, notes: &mut Bytes) {
-    words.0.clear();
-    if words.0.capacity() > TRIGGER_WORDS {
-        words.0.shrink_to(RETAIN_WORDS);
-    }
-    let notes_vec = notes.as_mut();
-    notes_vec.clear();
-    if notes_vec.capacity() > TRIGGER_NOTES_BYTES {
-        notes_vec.shrink_to(RETAIN_NOTES_BYTES);
-    }
-}
-
 /// Retention policy for syntax storage between files.
 enum TreeLifetime {
     /// Clear syntax after every file.
@@ -668,6 +670,18 @@ where
     Trees: TreesServicePort,
     E: ParsedFileVisitServicePort<I> + 'static,
 {
+    /// Clears per-visit reader buffers and shrinks oversized allocations back to soft caps.
+    fn shrink_buffers(&mut self) {
+        self.words.0.clear();
+        if self.words.0.capacity() > TRIGGER_WORDS {
+            self.words.0.shrink_to(RETAIN_WORDS);
+        }
+        let notes_vec = self.notes.as_mut();
+        notes_vec.clear();
+        if notes_vec.capacity() > TRIGGER_NOTES_BYTES {
+            notes_vec.shrink_to(RETAIN_NOTES_BYTES);
+        }
+    }
     /// The engine can omit tokens only if no token uses an unspelled node code.
     fn check_token_kinds(&self) {
         debug_assert!(

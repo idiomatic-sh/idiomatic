@@ -153,15 +153,17 @@ impl<'a, I, C>
     }
 }
 
-/// Clear and cap reusable worker storage buffers after completing or rejecting a file.
-fn reset_storage(storage: &mut JsonTreeStorage) {
-    storage.nodes.clear();
-    if storage.nodes.capacity() > RETAIN_NODE_CAP {
-        storage.nodes.shrink_to(RETAIN_NODE_CAP);
-    }
-    storage.errors.clear();
-    if storage.errors.capacity() > RETAIN_ERROR_CAP {
-        storage.errors.shrink_to(RETAIN_ERROR_CAP);
+impl<I, C> JsonTreeSessionService<'_, I, C> {
+    /// Clear and cap reusable worker storage buffers after completing or rejecting a file.
+    fn reset_storage(&mut self) {
+        self.storage.nodes.clear();
+        if self.storage.nodes.capacity() > RETAIN_NODE_CAP {
+            self.storage.nodes.shrink_to(RETAIN_NODE_CAP);
+        }
+        self.storage.errors.clear();
+        if self.storage.errors.capacity() > RETAIN_ERROR_CAP {
+            self.storage.errors.shrink_to(RETAIN_ERROR_CAP);
+        }
     }
 }
 
@@ -192,7 +194,7 @@ where
             u32::try_from(full_text.len().saturating_sub(body_text.len())).unwrap_or(u32::MAX);
         let bom = Offset::from(bom_len);
 
-        reset_storage(self.storage);
+        self.reset_storage();
         let parse_res = self
             .adapter
             .instruments
@@ -201,7 +203,7 @@ where
             });
         if let Err(err_span) = parse_res {
             self.consumer.syntax_diagnostic(err_span);
-            reset_storage(self.storage);
+            self.reset_storage();
             return Err(WalkError::Rejected);
         }
 
@@ -209,7 +211,7 @@ where
             let view = self.view(&self.storage.nodes, SourceText(body_text), bom, source_len);
             C::Walk::from((&mut *self.consumer, &view)).run()
         };
-        reset_storage(self.storage);
+        self.reset_storage();
         walk_result?;
         Ok(SyntaxAcceptance::Accepted)
     }
@@ -292,22 +294,6 @@ struct PendingLeave {
     node: JsonNode,
 }
 
-/// Pop and notify all finished ancestors whose subtree ended at or before `current_idx`.
-#[inline]
-fn flush_leaves<V>(current_idx: usize, leaves: &mut Vec<PendingLeave>, visitor: &mut V)
-where
-    V: PreorderVisitorServicePort<JsonNode>,
-{
-    while let Some(&top) = leaves.last() {
-        if top.end > current_idx {
-            break;
-        }
-        if let Some(done) = leaves.pop() {
-            visitor.leave(done.node);
-        }
-    }
-}
-
 /// Bound linear-array preorder traversal session pairing `JsonTreeReader` with one engine visitor.
 pub(crate) struct JsonPreorderWalkService<'a, T, V> {
     /// Borrowed JSON syntax-tree view.
@@ -332,7 +318,14 @@ where
         let mut leaves: Vec<PendingLeave> = Vec::with_capacity(WALK_STACK_INIT_CAP);
         let mut idx = 0_usize;
         while let Some(&flat) = nodes.get(idx) {
-            flush_leaves(idx, &mut leaves, self.visitor);
+            if let Some(&top) = leaves.last()
+                && top.end <= idx
+            {
+                if let Some(done) = leaves.pop() {
+                    self.visitor.leave(done.node);
+                }
+                continue;
+            }
             let node = JsonNode(u32::try_from(idx).unwrap_or(u32::MAX));
             let kind = schemas::flat_kind_bits(flat.kind);
             let leaf = schemas::flat_is_leaf(flat.kind);
@@ -377,7 +370,9 @@ where
             };
             idx = next_idx;
         }
-        flush_leaves(nodes.len(), &mut leaves, self.visitor);
+        while let Some(done) = leaves.pop() {
+            self.visitor.leave(done.node);
+        }
         Ok(())
     }
 }

@@ -95,13 +95,26 @@ pub(super) enum BindingLookup {
     Found(BindingRecord),
 }
 
-/// Active non-var lexical binding stack entry for O(1) `var`-hoisting conflict checks.
+/// Link to a shadowed lexical binding of the same name in an enclosing non-var block.
 #[derive(Clone, Copy)]
-struct ActiveLexEntry {
+enum ActiveLexPrev {
+    /// No shadowed lexical binding exists for this name.
+    None,
+    /// Index into `RedeclTracker::active_lex_nodes` of the shadowed outer binding.
+    Node(u32),
+}
+
+/// Active non-var lexical binding node stored in a flat intrusive slab for O(1) `var` checks.
+#[derive(Clone, Copy)]
+struct ActiveLexNode<'a> {
+    /// Identifier name for restoring `active_lex_top` on scope exit.
+    name: &'a str,
     /// Scope stack depth at which this lexical binding was declared.
     depth: u32,
     /// First declaration span reported when a nested `var` collides with this binding.
     span: Span,
+    /// Previous active lexical node for `name`, if any.
+    prev: ActiveLexPrev,
 }
 
 /// Latest `var` hoisting record per `(var_scope_id, name)` for O(1) block-lexical conflict checks.
@@ -125,16 +138,18 @@ pub(super) struct RedeclTracker<'a> {
     var_scopes: Vec<usize>,
     /// Active bindings keyed by `(scope_enter_seq, identifier_name)`.
     bindings: FxHashMap<(u32, &'a str), BindingRecord>,
-    /// Stack of open non-var lexical bindings per name for O(1) `{ let x; { var x; } }` checks.
-    active_lex: FxHashMap<&'a str, Vec<ActiveLexEntry>>,
+    /// Index of the innermost active lexical binding per name in `active_lex_nodes`.
+    active_lex_top: FxHashMap<&'a str, u32>,
+    /// Flat intrusive stack of open non-var lexical bindings (also serves as the scope undo trail).
+    active_lex_nodes: Vec<ActiveLexNode<'a>>,
     /// Max preorder `enter_seq` per `(var_scope_id, name)` for O(1) `{ { var x; } let x; }` checks.
     hoisted_vars: FxHashMap<(u32, &'a str), HoistedVarRecord>,
     /// Undo trail of `(scope_enter_seq, name)` keys inserted inside non-root scopes.
     cleanup: Vec<(u32, &'a str)>,
-    /// Undo trail of names pushed onto `active_lex` per non-var scope.
-    lex_cleanup: Vec<&'a str>,
     /// Undo trail of `(var_scope_id, name)` keys inserted into `hoisted_vars` in non-root var scopes.
     hoisted_cleanup: Vec<(u32, &'a str)>,
+    /// Memoized `TSModuleDeclaration` value-instantiation cache keyed by arena address (O(N) total).
+    pub(super) module_instantiated: super::early_syntax_redecl_bind::ModuleInstCache,
 }
 
 impl<'a> RedeclTracker<'a> {
@@ -175,11 +190,12 @@ impl<'a> RedeclTracker<'a> {
             scopes,
             var_scopes,
             bindings: FxHashMap::with_hasher(FxBuildHasher),
-            active_lex: FxHashMap::with_hasher(FxBuildHasher),
+            active_lex_top: FxHashMap::with_hasher(FxBuildHasher),
+            active_lex_nodes: Vec::new(),
             hoisted_vars: FxHashMap::with_hasher(FxBuildHasher),
             cleanup: Vec::new(),
-            lex_cleanup: Vec::new(),
             hoisted_cleanup: Vec::new(),
+            module_instantiated: super::early_syntax_redecl_bind::ModuleInstCache::empty(),
         }
     }
 
@@ -205,7 +221,7 @@ impl<'a> RedeclTracker<'a> {
             kind,
             strict,
             cleanup_start: self.cleanup.len(),
-            lex_cleanup_start: self.lex_cleanup.len(),
+            lex_cleanup_start: self.active_lex_nodes.len(),
             hoisted_cleanup_start: self.hoisted_cleanup.len(),
         });
         Ok(())
@@ -218,16 +234,17 @@ impl<'a> RedeclTracker<'a> {
             return Err(WalkError::Library);
         }
         let frame = self.scopes.pop().ok_or(WalkError::Library)?;
-        for name in self.lex_cleanup.drain(frame.lex_cleanup_start..) {
-            if let Some(stack) = self.active_lex.get_mut(name)
-                && stack.pop().is_some()
-                && stack.is_empty()
-            {
-                drop(self.active_lex.remove(name));
+        for node in self.active_lex_nodes.drain(frame.lex_cleanup_start..).rev() {
+            match node.prev {
+                ActiveLexPrev::Node(prev_idx) => {
+                    self.active_lex_top.extend([(node.name, prev_idx)]);
+                }
+                ActiveLexPrev::None => if self.active_lex_top.remove(node.name).is_some() {},
             }
         }
-        if self.lex_cleanup.is_empty() && self.lex_cleanup.capacity() > CLEANUP_RETAIN_CAP {
-            self.lex_cleanup.shrink_to(CLEANUP_RETAIN_CAP);
+        if self.active_lex_nodes.is_empty() && self.active_lex_nodes.capacity() > CLEANUP_RETAIN_CAP
+        {
+            self.active_lex_nodes.shrink_to(CLEANUP_RETAIN_CAP);
         }
         if frame.kind.is_var() == Flag::Raised {
             let popped_var = self.var_scopes.pop().ok_or(WalkError::Library)?;
@@ -305,13 +322,26 @@ impl<'a> RedeclTracker<'a> {
         }
         if scope.kind.is_var() == Flag::Lowered && self.blocks_nested_var(includes) == Flag::Raised
         {
-            let stack = self.active_lex.entry(name).or_default();
-            if stack.last().is_none_or(|top| top.depth != scope.depth) {
-                stack.push(ActiveLexEntry {
+            let existing_top = self.active_lex_top.get(name).copied();
+            let already_in_scope = existing_top.is_some_and(|idx| {
+                usize::try_from(idx).is_ok_and(|slot| {
+                    self.active_lex_nodes
+                        .get(slot)
+                        .is_some_and(|node| node.depth == scope.depth)
+                })
+            });
+            if !already_in_scope && let Ok(new_idx) = u32::try_from(self.active_lex_nodes.len()) {
+                let prev = match existing_top {
+                    Some(prev_idx) => ActiveLexPrev::Node(prev_idx),
+                    None => ActiveLexPrev::None,
+                };
+                self.active_lex_nodes.push(ActiveLexNode {
+                    name,
                     depth: scope.depth,
                     span,
+                    prev,
                 });
-                self.lex_cleanup.push(name);
+                self.active_lex_top.extend([(name, new_idx)]);
             }
         }
     }
@@ -345,7 +375,7 @@ impl<'a> RedeclTracker<'a> {
         excludes: SymbolFlags,
         out: &mut Vec<ByteSpan>,
     ) -> Result<(), WalkError> {
-        if excludes.contains(SymbolFlags::FunctionScopedVariable) {
+        if excludes.intersects(SymbolFlags::FunctionScopedVariable) {
             self.check_hoisted_var_conflict(scope, name, out)?;
         }
         if let Some(&prev) = self.bindings.get(&(scope.enter_seq, name))
@@ -368,7 +398,7 @@ impl<'a> RedeclTracker<'a> {
             && !self.source_type.is_typescript()
             && scope.kind == ScopeKind::TopModule
             && let Some(&prev) = self.bindings.get(&(scope.enter_seq, name))
-            && prev.flags.contains(SymbolFlags::Import)
+            && prev.flags.intersects(SymbolFlags::Import)
         {
             out.push(schemas::byte_span(prev.span));
         }
@@ -388,7 +418,9 @@ impl<'a> RedeclTracker<'a> {
         let is_module = self.source_type.is_module();
         let excludes = SymbolFlags::FunctionScopedVariableExcludes;
         let name = ident.name.as_str();
-        if let Some(top) = self.active_lex.get(name).and_then(|stack| stack.last())
+        if let Some(&top_idx) = self.active_lex_top.get(name)
+            && let Ok(slot) = usize::try_from(top_idx)
+            && let Some(top) = self.active_lex_nodes.get(slot)
             && usize::try_from(top.depth).is_ok_and(|depth| depth > target_idx)
         {
             out.push(schemas::byte_span(top.span));
@@ -595,7 +627,7 @@ impl<'a> RedeclTracker<'a> {
         self.check_js_module_import_conflict(scope, name, out);
         if !self.source_type.is_typescript()
             && let Some(&prev) = self.bindings.get(&(scope.enter_seq, name))
-            && prev.flags.contains(SymbolFlags::Function)
+            && prev.flags.intersects(SymbolFlags::Function)
         {
             out.push(schemas::byte_span(prev.span));
         }

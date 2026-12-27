@@ -4,7 +4,7 @@ use super::super::constants::{BASES, DECIMAL, F32_SUFFIX, F64_SUFFIX, INTEGER_SU
 use super::super::schemas;
 use super::super::types::{
     DecimalEnd, DecodedNumber, DigitsEnd, FactMiss, GreenView, IntegerValue, Notation, NumberValue,
-    NumericForm, NumericSuffix, OrderDomain, OrderKey, Radix, SignedValue, Signedness,
+    NumericForm, NumericSuffix, OrderKey, Radix, SignedValue, Signedness,
 };
 use crate::domain::syntax::types::LexemeText;
 use ra_ap_syntax::ast::{Expr, Literal, LiteralKind, Pat, RangeItem as _, RangeOp, UnaryOp};
@@ -102,9 +102,10 @@ pub(super) fn parse_float(
 fn decimal_end(text: LexemeText<'_>) -> DecimalEnd {
     let bytes = text.0.as_bytes();
     let digits_from = |from| {
-        from + bytes
-            .get(from..)
-            .unwrap_or_default()
+        let Some(rest) = bytes.get(from..) else {
+            return from;
+        };
+        from + rest
             .iter()
             .take_while(|byte| byte.is_ascii_digit() || **byte == b'_')
             .count()
@@ -195,10 +196,10 @@ pub(in super::super) fn token_fact(
 fn split_int_parts(text: &str) -> Result<(&str, &str), FactMiss> {
     let (radix, rest) =
         if let Some((base, base_radix)) = BASES.iter().find(|(base, _)| text.starts_with(base)) {
-            (
-                Radix(*base_radix),
-                text.get(base.len()..).unwrap_or_default(),
-            )
+            let Some(tail) = text.get(base.len()..) else {
+                return Err(FactMiss::Syntax);
+            };
+            (Radix(*base_radix), tail)
         } else if text.starts_with("0X") || text.starts_with("0O") || text.starts_with("0B") {
             return Err(FactMiss::Syntax);
         } else {
@@ -312,13 +313,10 @@ pub(in super::super) fn with_literal_fact_bytes<R>(
                         .as_bytes()
                         .get(after_r.len() - hashes..)
                         .is_some_and(|tail| tail.iter().all(|&byte| byte == b'#'))
+                    && let Some(inner) = after_r.get(hashes + 1..after_r.len() - hashes - 1)
+                    && !inner.contains('\r')
                 {
-                    let inner = after_r
-                        .get(hashes + 1..after_r.len() - hashes - 1)
-                        .unwrap_or_default();
-                    if !inner.contains('\r') {
-                        return FactBytesMatch::Found(inspect(inner.as_bytes()));
-                    }
+                    return FactBytesMatch::Found(inspect(inner.as_bytes()));
                 }
             }
             if let Some(inner) = text
@@ -407,12 +405,27 @@ fn pat_signed_integer(mut pat: Pat) -> Result<SignedValue, FactMiss> {
         return Err(FactMiss::Inapplicable);
     };
     let literal = lit_pat.literal().ok_or(FactMiss::Syntax)?;
-    let sign = if lit_pat.minus_token().is_some() {
-        Signedness::Negative
-    } else {
-        Signedness::Positive
+    let LiteralKind::IntNumber(number) = literal.kind() else {
+        return Err(FactMiss::Inapplicable);
     };
-    signed_literal(&literal, sign)
+    if matches!(number.suffix(), Some(F32_SUFFIX | F64_SUFFIX)) {
+        return Err(FactMiss::Inapplicable);
+    }
+    let Ok(val) = number.value() else {
+        return Err(FactMiss::Inapplicable);
+    };
+    let Ok(magnitude) = i128::try_from(val) else {
+        return Err(FactMiss::Overflow);
+    };
+    let signed = if lit_pat.minus_token().is_some() {
+        -magnitude
+    } else {
+        magnitude
+    };
+    let Ok(narrow) = i64::try_from(signed) else {
+        return Err(FactMiss::Overflow);
+    };
+    Ok(SignedValue(narrow))
 }
 
 /// Extract `RangeStart` / `RangeEnd` / `NumericValue` from a Rust pattern.
@@ -526,33 +539,29 @@ fn number_parts(
     })
 }
 
-/// Convert one 4-bit nibble (`0..=15`) into its lowercase ASCII hexadecimal character.
-fn hex_nibble(nibble: u8) -> char {
-    let digit = nibble & 0x0f;
-    if digit < 10 {
-        char::from(b'0' + digit)
-    } else {
-        char::from(b'a' + (digit - 10))
-    }
-}
-
-/// Format one domain-tagged 128-bit magnitude ordering key.
-fn format_order_key(domain: OrderDomain, sign: Signedness, magnitude: IntegerValue) -> OrderKey {
-    let prefix = match domain {
-        OrderDomain::Integer => 'i',
-        OrderDomain::Float => 'f',
-    };
+/// Format one 128-bit signed integer magnitude ordering key.
+fn format_int_order_key(sign: Signedness, magnitude: IntegerValue) -> OrderKey {
     let (tag, bits) = if sign == Signedness::Negative && magnitude.0 > 0 {
         ('0', !magnitude.0)
     } else {
         ('1', magnitude.0)
     };
     let mut out = String::with_capacity(34_usize);
-    out.push(prefix);
+    out.push('i');
     out.push(tag);
     for byte in bits.to_be_bytes() {
-        out.push(hex_nibble(byte >> 4));
-        out.push(hex_nibble(byte & 0x0f));
+        let hi = byte >> 4_u8;
+        let lo = byte & 0x0f;
+        out.push(if hi < 10 {
+            char::from(b'0' + hi)
+        } else {
+            char::from(b'a' + (hi - 10))
+        });
+        out.push(if lo < 10 {
+            char::from(b'0' + lo)
+        } else {
+            char::from(b'a' + (lo - 10))
+        });
     }
     OrderKey(out)
 }
@@ -574,40 +583,36 @@ fn format_float_order(
     let Ok(value) = parsed else {
         return Err(FactMiss::Inapplicable);
     };
-    Ok(format_order_key(
-        OrderDomain::Float,
-        sign,
-        IntegerValue(u128::from(value.to_bits())),
-    ))
-}
-
-/// Build a `SyntaxValue::FloatOrder` for a float literal text and suffix.
-fn float_order_value(
-    text: LexemeText<'_>,
-    sign: Signedness,
-    suffix: NumericSuffix<'_>,
-) -> Result<SyntaxValue, FactMiss> {
-    let key = format_float_order(text, sign, suffix)?.0;
-    let precision = match suffix {
-        NumericSuffix::Absent => FloatPrecision::Inferred(
-            format_float_order(
-                text,
-                sign,
-                NumericSuffix::Present(NameText::from(F32_SUFFIX)),
-            )?
-            .0,
-        ),
-        NumericSuffix::Present(name) if <&str>::from(name) == F32_SUFFIX => FloatPrecision::Single,
-        NumericSuffix::Present(name) if <&str>::from(name) == F64_SUFFIX => FloatPrecision::Double,
-        NumericSuffix::Present(_) => return Err(FactMiss::Inapplicable),
+    let bits_val = u128::from(value.to_bits());
+    let (tag, bits) = if sign == Signedness::Negative && bits_val > 0 {
+        ('0', !bits_val)
+    } else {
+        ('1', bits_val)
     };
-    Ok(SyntaxValue::FloatOrder { key, precision })
+    let mut out = String::with_capacity(34_usize);
+    out.push('f');
+    out.push(tag);
+    for byte in bits.to_be_bytes() {
+        let hi = byte >> 4_u8;
+        let lo = byte & 0x0f;
+        out.push(if hi < 10 {
+            char::from(b'0' + hi)
+        } else {
+            char::from(b'a' + (hi - 10))
+        });
+        out.push(if lo < 10 {
+            char::from(b'0' + lo)
+        } else {
+            char::from(b'a' + (lo - 10))
+        });
+    }
+    Ok(OrderKey(out))
 }
 
 /// Compute lexical ordering key for signed integer or float expressions.
 fn numeric_order(mut expr: Expr) -> Result<SyntaxValue, FactMiss> {
     let mut sign = Signedness::Positive;
-    loop {
+    let literal = loop {
         if let Expr::ParenExpr(group) = expr {
             expr = group.expr().ok_or(FactMiss::Syntax)?;
         } else if let Expr::PrefixExpr(prefix) = expr {
@@ -619,39 +624,76 @@ fn numeric_order(mut expr: Expr) -> Result<SyntaxValue, FactMiss> {
                 Signedness::Negative => Signedness::Positive,
             };
             expr = prefix.expr().ok_or(FactMiss::Syntax)?;
-        } else if let Expr::Literal(literal) = expr {
-            return match literal.kind() {
-                LiteralKind::IntNumber(n)
-                    if matches!(n.suffix(), Some(F32_SUFFIX | F64_SUFFIX)) =>
-                {
-                    let suffix = n.suffix().map_or(NumericSuffix::Absent, |text| {
-                        NumericSuffix::Present(text.into())
-                    });
-                    float_order_value(LexemeText(&n.value_string()), sign, suffix)
-                }
-                LiteralKind::FloatNumber(n) => {
-                    let suffix = n.suffix().map_or(NumericSuffix::Absent, |text| {
-                        NumericSuffix::Present(text.into())
-                    });
-                    float_order_value(LexemeText(&n.value_string()), sign, suffix)
-                }
-                LiteralKind::IntNumber(n) => {
-                    let Ok(value) = n.value() else {
-                        return Err(FactMiss::Inapplicable);
-                    };
-                    let key = format_order_key(OrderDomain::Integer, sign, IntegerValue(value));
-                    Ok(SyntaxValue::Text(key.0.into()))
-                }
-                LiteralKind::Bool(_)
-                | LiteralKind::Byte(_)
-                | LiteralKind::Char(_)
-                | LiteralKind::ByteString(_)
-                | LiteralKind::CString(_)
-                | LiteralKind::String(_) => Err(FactMiss::Inapplicable),
-            };
+        } else if let Expr::Literal(lit) = expr {
+            break lit;
         } else {
             return Err(FactMiss::Inapplicable);
         }
+    };
+    match literal.kind() {
+        LiteralKind::IntNumber(n) if matches!(n.suffix(), Some(F32_SUFFIX | F64_SUFFIX)) => {
+            let suffix = n.suffix().map_or(NumericSuffix::Absent, |text| {
+                NumericSuffix::Present(text.into())
+            });
+            let value_str = n.value_string();
+            let key = format_float_order(LexemeText(&value_str), sign, suffix)?.0;
+            let precision = match suffix {
+                NumericSuffix::Absent => FloatPrecision::Inferred(
+                    format_float_order(
+                        LexemeText(&value_str),
+                        sign,
+                        NumericSuffix::Present(NameText::from(F32_SUFFIX)),
+                    )?
+                    .0,
+                ),
+                NumericSuffix::Present(name) if <&str>::from(name) == F32_SUFFIX => {
+                    FloatPrecision::Single
+                }
+                NumericSuffix::Present(name) if <&str>::from(name) == F64_SUFFIX => {
+                    FloatPrecision::Double
+                }
+                NumericSuffix::Present(_) => return Err(FactMiss::Inapplicable),
+            };
+            Ok(SyntaxValue::FloatOrder { key, precision })
+        }
+        LiteralKind::FloatNumber(n) => {
+            let suffix = n.suffix().map_or(NumericSuffix::Absent, |text| {
+                NumericSuffix::Present(text.into())
+            });
+            let value_str = n.value_string();
+            let key = format_float_order(LexemeText(&value_str), sign, suffix)?.0;
+            let precision = match suffix {
+                NumericSuffix::Absent => FloatPrecision::Inferred(
+                    format_float_order(
+                        LexemeText(&value_str),
+                        sign,
+                        NumericSuffix::Present(NameText::from(F32_SUFFIX)),
+                    )?
+                    .0,
+                ),
+                NumericSuffix::Present(name) if <&str>::from(name) == F32_SUFFIX => {
+                    FloatPrecision::Single
+                }
+                NumericSuffix::Present(name) if <&str>::from(name) == F64_SUFFIX => {
+                    FloatPrecision::Double
+                }
+                NumericSuffix::Present(_) => return Err(FactMiss::Inapplicable),
+            };
+            Ok(SyntaxValue::FloatOrder { key, precision })
+        }
+        LiteralKind::IntNumber(n) => {
+            let Ok(value) = n.value() else {
+                return Err(FactMiss::Inapplicable);
+            };
+            let key = format_int_order_key(sign, IntegerValue(value));
+            Ok(SyntaxValue::Text(key.0.into()))
+        }
+        LiteralKind::Bool(_)
+        | LiteralKind::Byte(_)
+        | LiteralKind::Char(_)
+        | LiteralKind::ByteString(_)
+        | LiteralKind::CString(_)
+        | LiteralKind::String(_) => Err(FactMiss::Inapplicable),
     }
 }
 

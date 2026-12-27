@@ -29,52 +29,71 @@ fn has_column_fact_reads(conditions: &[CompiledCondition], or_groups: &[Compiled
     if has_col { Flag::Raised } else { Flag::Lowered }
 }
 
-/// Parses inline VM tuple-check column descriptors from `items` into `cols`.
-fn parse_tuple_cols(items: &[MatchValue], cols: &mut Vec<VmTupleCol>) -> Flag {
-    cols.clear();
-    if items.is_empty() {
-        return Flag::Lowered;
+/// Reusable parser building inline VM tuple-check column descriptors.
+struct TupleColParser {
+    /// Reusable column descriptor scratch buffer.
+    cols: Vec<VmTupleCol>,
+}
+
+impl TupleColParser {
+    /// Creates an empty parser.
+    fn new() -> Self {
+        Self {
+            cols: Vec::with_capacity(8),
+        }
     }
-    for item in items {
-        let (slot, prop, lower) = if let MatchValue::Read(read_slot, read_prop) = item {
-            (*read_slot, *read_prop, Flag::Lowered)
-        } else if let MatchValue::Lower(inner) = item {
-            let MatchValue::Read(read_slot, read_prop) = inner.as_ref() else {
-                return Flag::Lowered;
-            };
-            (*read_slot, *read_prop, Flag::Raised)
-        } else {
-            return Flag::Lowered;
-        };
-        let prop_ok = match prop {
-            MatchProperty::Text => true,
-            MatchProperty::Fact(fp) => {
-                classify::is_col(fp) == Flag::Lowered
-                    && !matches!(fp, SyntaxProperty::FlowPath | SyntaxProperty::ExpressionKey)
-            }
-            MatchProperty::File
-            | MatchProperty::FileLines
-            | MatchProperty::FileExecutable
-            | MatchProperty::FileModule
-            | MatchProperty::FileReadable
-            | MatchProperty::Op
-            | MatchProperty::FieldIndex
-            | MatchProperty::Start
-            | MatchProperty::End
-            | MatchProperty::Line
-            | MatchProperty::EndLine
-            | MatchProperty::Column => false,
-        };
-        if !prop_ok {
+
+    /// Parses inline VM tuple-check column descriptors from `items` into `self.cols`.
+    fn parse(&mut self, items: &[MatchValue]) -> Flag {
+        const RETAIN_CAP: usize = 32;
+        self.cols.clear();
+        if self.cols.capacity() > RETAIN_CAP {
+            self.cols.shrink_to(RETAIN_CAP);
+        }
+        if items.is_empty() {
             return Flag::Lowered;
         }
-        cols.push(VmTupleCol {
-            slot,
-            property: prop,
-            lower,
-        });
+        for item in items {
+            let (slot, prop, lower) = if let MatchValue::Read(read_slot, read_prop) = item {
+                (*read_slot, *read_prop, Flag::Lowered)
+            } else if let MatchValue::Lower(inner) = item {
+                let MatchValue::Read(read_slot, read_prop) = inner.as_ref() else {
+                    return Flag::Lowered;
+                };
+                (*read_slot, *read_prop, Flag::Raised)
+            } else {
+                return Flag::Lowered;
+            };
+            let prop_ok = match prop {
+                MatchProperty::Text => true,
+                MatchProperty::Fact(fp) => {
+                    classify::is_col(fp) == Flag::Lowered
+                        && !matches!(fp, SyntaxProperty::FlowPath | SyntaxProperty::ExpressionKey)
+                }
+                MatchProperty::File
+                | MatchProperty::FileLines
+                | MatchProperty::FileExecutable
+                | MatchProperty::FileModule
+                | MatchProperty::FileReadable
+                | MatchProperty::Op
+                | MatchProperty::FieldIndex
+                | MatchProperty::Start
+                | MatchProperty::End
+                | MatchProperty::Line
+                | MatchProperty::EndLine
+                | MatchProperty::Column => false,
+            };
+            if !prop_ok {
+                return Flag::Lowered;
+            }
+            self.cols.push(VmTupleCol {
+                slot,
+                property: prop,
+                lower,
+            });
+        }
+        Flag::Raised
     }
-    Flag::Raised
 }
 
 /// Extracts eligible indexed tuple-set `In`/`NotIn` conditions from `clause` into inline VM checks.
@@ -86,8 +105,8 @@ pub(super) fn extract_vm_tuple_checks(clause: &mut CompiledClause) -> Vec<VmTupl
     }
     let old = mem::take(&mut clause.conditions);
     let mut kept = Vec::with_capacity(old.len());
-    let mut checks = Vec::new();
-    let mut cols: Vec<VmTupleCol> = Vec::new();
+    let mut checks = Vec::with_capacity(old.len());
+    let mut parser = TupleColParser::new();
     for cond in Vec::from(old) {
         let can_push = matches!(
             cond.condition.comparison,
@@ -95,11 +114,11 @@ pub(super) fn extract_vm_tuple_checks(clause: &mut CompiledClause) -> Vec<VmTupl
         ) && matches!(cond.tuple_set, CompiledTupleSet::Indexed(_));
         if can_push
             && let MatchValue::Tuple(items) = &cond.condition.left
-            && parse_tuple_cols(items, &mut cols) == Flag::Raised
+            && parser.parse(items) == Flag::Raised
             && let CompiledTupleSet::Indexed(set) = cond.tuple_set
         {
             checks.push(VmTupleSetCheck {
-                cols: Box::<[VmTupleCol]>::from(cols.as_slice()),
+                cols: Box::<[VmTupleCol]>::from(parser.cols.as_slice()),
                 negated: if cond.condition.comparison == Comparison::NotIn {
                     Flag::Raised
                 } else {
@@ -123,103 +142,121 @@ enum ValueOrSeries<'a> {
     Series(&'a Series),
 }
 
-/// Iteratively collects every capture slot referenced by `root` using reusable `stack`.
-fn collect_value_slots<'a>(
-    root: &'a MatchValue,
-    stack: &mut Vec<ValueOrSeries<'a>>,
-    out: &mut BTreeSet<Count>,
-) {
-    stack.clear();
-    stack.push(ValueOrSeries::Value(root));
-    while let Some(item) = stack.pop() {
-        match item {
-            ValueOrSeries::Series(series) => match series {
-                Series::Start(slot) | Series::Column(slot, _) => out.extend([*slot]),
-                Series::Difference(lhs, rhs) | Series::PriorMax(lhs, rhs) => {
-                    stack.push(ValueOrSeries::Series(lhs));
-                    stack.push(ValueOrSeries::Series(rhs));
-                }
-                Series::Value(inner) => stack.push(ValueOrSeries::Value(inner)),
-            },
-            ValueOrSeries::Value(val) => match val {
-                MatchValue::Read(slot, _)
-                | MatchValue::LeadingGap(slot)
-                | MatchValue::TrailingGap(slot)
-                | MatchValue::AncestorCount(slot, _)
-                | MatchValue::ChildCount(slot, _) => {
-                    out.extend([*slot]);
-                }
-                MatchValue::Between(lhs, rhs) => {
-                    out.extend([*lhs, *rhs]);
-                }
-                MatchValue::Maximum(series) | MatchValue::DistinctCount(series) => {
-                    stack.push(ValueOrSeries::Series(series));
-                }
-                MatchValue::StripPrefix(inner, _)
-                | MatchValue::StripSuffix(inner, _)
-                | MatchValue::Lower(inner)
-                | MatchValue::NaturalKey(inner)
-                | MatchValue::CharLen(inner)
-                | MatchValue::CountMatches(inner, _)
-                | MatchValue::DistinctMatches(inner, _)
-                | MatchValue::FirstInFile(inner)
-                | MatchValue::PrevInFile(inner)
-                | MatchValue::PriorCountInFile(inner)
-                | MatchValue::CountInFile(inner) => {
-                    stack.push(ValueOrSeries::Value(inner));
-                }
-                MatchValue::Tuple(items) => {
-                    stack.extend(items.iter().map(ValueOrSeries::Value));
-                }
-                MatchValue::Concat(lhs, rhs)
-                | MatchValue::Add(lhs, rhs)
-                | MatchValue::Subtract(lhs, rhs) => {
-                    stack.push(ValueOrSeries::Value(lhs));
-                    stack.push(ValueOrSeries::Value(rhs));
-                }
-                MatchValue::Path(_)
-                | MatchValue::Bytes(_)
-                | MatchValue::ByteSet(_)
-                | MatchValue::TupleSet(_)
-                | MatchValue::Number(_) => {}
-            },
-        }
-    }
+/// Stateful collector gathering all live exported capture slots for a clause.
+struct LiveSlotCollector<'a> {
+    /// Reusable DFS stack over `MatchValue`/`Series` trees.
+    stack: Vec<ValueOrSeries<'a>>,
+    /// Accumulated live capture slot ordinals.
+    live: BTreeSet<Count>,
 }
 
-/// Iteratively collects all user-declared capture slots bound inside `root` (for window row multiplicity).
-fn collect_all_bound_slots(root: &CompiledShape, out: &mut BTreeSet<Count>) {
-    let mut stack = vec![root];
-    while let Some(shape) = stack.pop() {
-        match shape.capture {
-            CaptureMode::Project => out.extend([Count(0)]),
-            CaptureMode::Operand(slot) => out.extend([slot]),
-            CaptureMode::Local | CaptureMode::KeyOnly(_) => {}
+impl<'a> LiveSlotCollector<'a> {
+    /// Creates a collector seeded with `live`.
+    fn new(live: BTreeSet<Count>) -> Self {
+        Self {
+            stack: Vec::with_capacity(8),
+            live,
         }
-        stack.extend(shape.edges.iter().map(|edge| &edge.target));
     }
-}
 
-/// Collects local join-operand and keyed-edge owner slots attached directly to `shape`.
-fn collect_shape_local_external_refs(shape: &CompiledShape, out: &mut BTreeSet<Count>) {
-    for jt in &shape.join_tests {
-        if let JoinTarget::Slot(slot) = jt.other {
-            out.extend([slot]);
+    /// Iteratively collects every capture slot referenced by `root`.
+    fn collect_value(&mut self, root: &'a MatchValue) {
+        const RETAIN_CAP: usize = 64;
+        self.stack.clear();
+        if self.stack.capacity() > RETAIN_CAP {
+            self.stack.shrink_to(RETAIN_CAP);
+        }
+        self.stack.push(ValueOrSeries::Value(root));
+        while let Some(item) = self.stack.pop() {
+            match item {
+                ValueOrSeries::Series(series) => match series {
+                    Series::Start(slot) | Series::Column(slot, _) => self.live.extend([*slot]),
+                    Series::Difference(lhs, rhs) | Series::PriorMax(lhs, rhs) => {
+                        self.stack.push(ValueOrSeries::Series(lhs));
+                        self.stack.push(ValueOrSeries::Series(rhs));
+                    }
+                    Series::Value(inner) => self.stack.push(ValueOrSeries::Value(inner)),
+                },
+                ValueOrSeries::Value(val) => match val {
+                    MatchValue::Read(slot, _)
+                    | MatchValue::LeadingGap(slot)
+                    | MatchValue::TrailingGap(slot)
+                    | MatchValue::AncestorCount(slot, _)
+                    | MatchValue::ChildCount(slot, _) => {
+                        self.live.extend([*slot]);
+                    }
+                    MatchValue::Between(lhs, rhs) => {
+                        self.live.extend([*lhs, *rhs]);
+                    }
+                    MatchValue::Maximum(series) | MatchValue::DistinctCount(series) => {
+                        self.stack.push(ValueOrSeries::Series(series));
+                    }
+                    MatchValue::StripPrefix(inner, _)
+                    | MatchValue::StripSuffix(inner, _)
+                    | MatchValue::Lower(inner)
+                    | MatchValue::NaturalKey(inner)
+                    | MatchValue::CharLen(inner)
+                    | MatchValue::CountMatches(inner, _)
+                    | MatchValue::DistinctMatches(inner, _)
+                    | MatchValue::FirstInFile(inner)
+                    | MatchValue::PrevInFile(inner)
+                    | MatchValue::PriorCountInFile(inner)
+                    | MatchValue::CountInFile(inner) => {
+                        self.stack.push(ValueOrSeries::Value(inner));
+                    }
+                    MatchValue::Tuple(items) => {
+                        self.stack.extend(items.iter().map(ValueOrSeries::Value));
+                    }
+                    MatchValue::Concat(lhs, rhs)
+                    | MatchValue::Add(lhs, rhs)
+                    | MatchValue::Subtract(lhs, rhs) => {
+                        self.stack.push(ValueOrSeries::Value(lhs));
+                        self.stack.push(ValueOrSeries::Value(rhs));
+                    }
+                    MatchValue::Path(_)
+                    | MatchValue::Bytes(_)
+                    | MatchValue::ByteSet(_)
+                    | MatchValue::TupleSet(_)
+                    | MatchValue::Number(_) => {}
+                },
+            }
         }
     }
-    for edge in &shape.edges {
-        if let EdgeKey::Equal { owner, .. } = edge.key {
-            out.extend([owner]);
-        }
-    }
-}
 
-/// Iteratively collects every slot referenced as a cross-edge join operand or keyed edge owner.
-fn collect_shape_external_slot_refs(root: &CompiledShape, out: &mut BTreeSet<Count>) {
-    let mut stack = vec![root];
-    while let Some(shape) = stack.pop() {
-        collect_shape_local_external_refs(shape, out);
-        stack.extend(shape.edges.iter().map(|edge| &edge.target));
+    /// Iteratively collects all user-declared capture slots bound inside `root` (for window row multiplicity).
+    fn collect_all_bound(&mut self, root: &CompiledShape) {
+        let mut stack = vec![root];
+        while let Some(shape) = stack.pop() {
+            match shape.capture {
+                CaptureMode::Project => self.live.extend([Count(0)]),
+                CaptureMode::Operand(slot) => self.live.extend([slot]),
+                CaptureMode::Local | CaptureMode::KeyOnly(_) => {}
+            }
+            stack.extend(shape.edges.iter().map(|edge| &edge.target));
+        }
+    }
+
+    /// Collects local join-operand and keyed-edge owner slots attached directly to `shape`.
+    fn collect_shape_local_refs(&mut self, shape: &CompiledShape) {
+        for jt in &shape.join_tests {
+            if let JoinTarget::Slot(slot) = jt.other {
+                self.live.extend([slot]);
+            }
+        }
+        for edge in &shape.edges {
+            if let EdgeKey::Equal { owner, .. } = edge.key {
+                self.live.extend([owner]);
+            }
+        }
+    }
+
+    /// Iteratively collects every slot referenced as a cross-edge join operand or keyed edge owner.
+    fn collect_shape_external_refs(&mut self, root: &CompiledShape) {
+        let mut stack = vec![root];
+        while let Some(shape) = stack.pop() {
+            self.collect_shape_local_refs(shape);
+            stack.extend(shape.edges.iter().map(|edge| &edge.target));
+        }
     }
 }
 
@@ -256,72 +293,92 @@ pub(super) fn compute_live_export_slots(
         }
         MatchExtent::Single | MatchExtent::First | MatchExtent::Line => {}
     }
-    let mut stack = Vec::new();
+    let mut collector = LiveSlotCollector::new(live);
     for cond in clause.conditions.iter().chain(
         clause
             .or_groups
             .iter()
             .flat_map(|group| group.0.iter().flat_map(|branch| branch.iter())),
     ) {
-        live.extend(cond.reads.iter().map(|read| read.slot));
-        collect_value_slots(&cond.condition.left, &mut stack, &mut live);
-        collect_value_slots(&cond.condition.right, &mut stack, &mut live);
+        collector
+            .live
+            .extend(cond.reads.iter().map(|read| read.slot));
+        collector.collect_value(&cond.condition.left);
+        collector.collect_value(&cond.condition.right);
     }
-    collect_shape_external_slot_refs(root, &mut live);
+    collector.collect_shape_external_refs(root);
     if clause.has_window == Flag::Raised {
-        collect_all_bound_slots(root, &mut live);
+        collector.collect_all_bound(root);
     }
-    live
+    collector.live
 }
 
-/// Iteratively records capture slots whose owning node must be retained for property evaluation.
-fn collect_owner_dep_val<'a>(
-    root: &'a MatchValue,
-    stack: &mut Vec<&'a MatchValue>,
-    mask: &mut u64,
-) {
-    stack.clear();
-    stack.push(root);
-    while let Some(val) = stack.pop() {
-        match val {
-            MatchValue::Read(slot, MatchProperty::Op | MatchProperty::FieldIndex)
-            | MatchValue::AncestorCount(slot, _)
-            | MatchValue::ChildCount(slot, _) => {
-                if slot.0 < 64 {
-                    *mask |= 1_u64 << slot.0;
+/// Stateful collector computing the bitmask of slots whose owning node must be retained.
+struct OwnerDepCollector<'a> {
+    /// Reusable DFS stack over `MatchValue` expression trees.
+    stack: Vec<&'a MatchValue>,
+    /// Bitmask of owner-dependent slot indices `< 64`.
+    mask: u64,
+}
+
+impl<'a> OwnerDepCollector<'a> {
+    /// Creates a collector seeded with `mask`.
+    fn new(mask: u64) -> Self {
+        Self {
+            stack: Vec::with_capacity(8),
+            mask,
+        }
+    }
+
+    /// Iteratively records capture slots whose owning node must be retained for property evaluation.
+    fn collect_value(&mut self, root: &'a MatchValue) {
+        const RETAIN_CAP: usize = 64;
+        self.stack.clear();
+        if self.stack.capacity() > RETAIN_CAP {
+            self.stack.shrink_to(RETAIN_CAP);
+        }
+        self.stack.push(root);
+        while let Some(val) = self.stack.pop() {
+            match val {
+                MatchValue::Read(slot, MatchProperty::Op | MatchProperty::FieldIndex)
+                | MatchValue::AncestorCount(slot, _)
+                | MatchValue::ChildCount(slot, _) => {
+                    if slot.0 < 64 {
+                        self.mask |= 1_u64 << slot.0;
+                    }
                 }
+                MatchValue::StripPrefix(inner, _)
+                | MatchValue::StripSuffix(inner, _)
+                | MatchValue::Lower(inner)
+                | MatchValue::NaturalKey(inner)
+                | MatchValue::CharLen(inner)
+                | MatchValue::CountMatches(inner, _)
+                | MatchValue::DistinctMatches(inner, _)
+                | MatchValue::FirstInFile(inner)
+                | MatchValue::PrevInFile(inner)
+                | MatchValue::PriorCountInFile(inner)
+                | MatchValue::CountInFile(inner) => self.stack.push(inner),
+                MatchValue::Tuple(items) => {
+                    self.stack.extend(items.iter());
+                }
+                MatchValue::Concat(lhs, rhs)
+                | MatchValue::Add(lhs, rhs)
+                | MatchValue::Subtract(lhs, rhs) => {
+                    self.stack.push(lhs);
+                    self.stack.push(rhs);
+                }
+                MatchValue::Path(_)
+                | MatchValue::Bytes(_)
+                | MatchValue::ByteSet(_)
+                | MatchValue::TupleSet(_)
+                | MatchValue::Number(_)
+                | MatchValue::Read(..)
+                | MatchValue::Between(..)
+                | MatchValue::LeadingGap(_)
+                | MatchValue::TrailingGap(_)
+                | MatchValue::Maximum(_)
+                | MatchValue::DistinctCount(_) => {}
             }
-            MatchValue::StripPrefix(inner, _)
-            | MatchValue::StripSuffix(inner, _)
-            | MatchValue::Lower(inner)
-            | MatchValue::NaturalKey(inner)
-            | MatchValue::CharLen(inner)
-            | MatchValue::CountMatches(inner, _)
-            | MatchValue::DistinctMatches(inner, _)
-            | MatchValue::FirstInFile(inner)
-            | MatchValue::PrevInFile(inner)
-            | MatchValue::PriorCountInFile(inner)
-            | MatchValue::CountInFile(inner) => stack.push(inner),
-            MatchValue::Tuple(items) => {
-                stack.extend(items.iter());
-            }
-            MatchValue::Concat(lhs, rhs)
-            | MatchValue::Add(lhs, rhs)
-            | MatchValue::Subtract(lhs, rhs) => {
-                stack.push(lhs);
-                stack.push(rhs);
-            }
-            MatchValue::Path(_)
-            | MatchValue::Bytes(_)
-            | MatchValue::ByteSet(_)
-            | MatchValue::TupleSet(_)
-            | MatchValue::Number(_)
-            | MatchValue::Read(..)
-            | MatchValue::Between(..)
-            | MatchValue::LeadingGap(_)
-            | MatchValue::TrailingGap(_)
-            | MatchValue::Maximum(_)
-            | MatchValue::DistinctCount(_) => {}
         }
     }
 }
@@ -332,7 +389,6 @@ pub(super) fn compute_owner_dep_slots(
     or_groups: &[CompiledOrGroup],
 ) -> u64 {
     let mut mask = 0_u64;
-    let mut stack = Vec::new();
     for read in conditions
         .iter()
         .chain(
@@ -346,15 +402,16 @@ pub(super) fn compute_owner_dep_slots(
             mask |= 1_u64 << read.slot.0;
         }
     }
+    let mut collector = OwnerDepCollector::new(mask);
     for cond in conditions.iter().chain(
         or_groups
             .iter()
             .flat_map(|group| group.0.iter().flat_map(|branch| branch.iter())),
     ) {
-        collect_owner_dep_val(&cond.condition.left, &mut stack, &mut mask);
-        collect_owner_dep_val(&cond.condition.right, &mut stack, &mut mask);
+        collector.collect_value(&cond.condition.left);
+        collector.collect_value(&cond.condition.right);
     }
-    mask
+    collector.mask
 }
 
 /// Computes the deterministic pack ordering key for a draft clause.
