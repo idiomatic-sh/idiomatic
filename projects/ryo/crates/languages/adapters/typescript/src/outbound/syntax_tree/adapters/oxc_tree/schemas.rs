@@ -4,7 +4,7 @@ use super::constants::{
     COMMONJS_EXTENSION, JSX_EXTENSION, MODULE_EXTENSION, PLAIN_EXTENSION,
     SCRIPT_COMMONJS_EXTENSION, SCRIPT_EXTENSION, SCRIPT_JSX_EXTENSION, SCRIPT_MODULE_EXTENSION,
 };
-use super::types::{LexicalContext, NodeForm, OxcKind, OxcNode, TagBits};
+use super::types::{DeferredFacts, LexicalContext, NodeForm, OxcKind, OxcNode, TagBits};
 use crate::domain::fields::types::Field;
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::types::{
@@ -112,6 +112,7 @@ pub(super) fn root_node<'ast>(program: &'ast Program<'ast>, length: Offset) -> O
         context: LexicalContext::Normal,
         leaf: Flag::Lowered,
         sib_edges: SiblingEdges::Neither,
+        facts_state: DeferredFacts::Materialized,
     }
 }
 

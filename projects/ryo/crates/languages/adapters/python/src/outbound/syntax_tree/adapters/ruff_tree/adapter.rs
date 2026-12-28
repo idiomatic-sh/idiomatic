@@ -276,23 +276,12 @@ where
             C::LexicalWalk::from((&mut *self.consumer, &lexical_file)).run()?;
             return Ok(SyntaxAcceptance::Rejected);
         }
-        let (source_type, string_annotations) = if file.0.ends_with(STUB_EXTENSION) {
-            (
-                ruff_python_ast::PySourceType::Stub,
-                annotations::collect_stub_annotations(
-                    parsed_ref.syntax(),
-                    SourceText(text.as_ref()),
-                ),
-            )
-        } else {
-            (
-                ruff_python_ast::PySourceType::Python,
-                annotations::collect_module_annotations(
-                    parsed_ref.syntax(),
-                    SourceText(text.as_ref()),
-                ),
-            )
-        };
+        let (source_type, string_annotations) = collect_file_annotations(
+            file,
+            parsed_ref.tokens(),
+            parsed_ref.syntax(),
+            SourceText(text.as_ref()),
+        );
         let tree = self.adapter.view(RuffViewSpec {
             parsed: parsed_ref,
             annotations: &string_annotations,
@@ -305,5 +294,39 @@ where
         });
         C::Walk::from((&mut *self.consumer, &tree)).run()?;
         Ok(SyntaxAcceptance::Accepted)
+    }
+}
+
+/// Resolve Python source dialect and collect PEP 484 stringized annotations only when string tokens exist.
+fn collect_file_annotations(
+    file: NameText<'_>,
+    tokens: &[ruff_python_ast::token::Token],
+    module: &ruff_python_ast::Mod,
+    source: SourceText<'_>,
+) -> (
+    ruff_python_ast::PySourceType,
+    super::types::StringAnnotations,
+) {
+    let has_string = tokens
+        .iter()
+        .any(|tok| tok.kind() == ruff_python_ast::token::TokenKind::String);
+    if file.0.ends_with(STUB_EXTENSION) {
+        (
+            ruff_python_ast::PySourceType::Stub,
+            if has_string {
+                annotations::collect_stub_annotations(module, source)
+            } else {
+                annotations::empty()
+            },
+        )
+    } else {
+        (
+            ruff_python_ast::PySourceType::Python,
+            if has_string {
+                annotations::collect_module_annotations(module, source)
+            } else {
+                annotations::empty()
+            },
+        )
     }
 }

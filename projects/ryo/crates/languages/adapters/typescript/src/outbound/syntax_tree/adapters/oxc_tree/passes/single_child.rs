@@ -1,7 +1,7 @@
 //! Zero-allocation singleton child lookup for the hottest `ESTree` parent-field pairs.
 
 use super::super::schemas;
-use super::super::types::{LexicalContext, OptionalNode, OxcKind, OxcNode, TagBits};
+use super::super::types::{DeferredFacts, LexicalContext, OptionalNode, OxcKind, OxcNode, TagBits};
 use super::child_emit;
 use crate::domain::fields::types::Field;
 use crate::domain::nodes::types::Node;
@@ -31,6 +31,7 @@ pub(super) fn single_leaf_node(
         context: LexicalContext::Normal,
         leaf: Flag::Raised,
         sib_edges: SiblingEdges::Both,
+        facts_state: DeferredFacts::Materialized,
     })
 }
 
@@ -51,6 +52,7 @@ pub(super) fn single_branch_node(
         context: LexicalContext::Normal,
         leaf: Flag::Lowered,
         sib_edges: SiblingEdges::Both,
+        facts_state: DeferredFacts::Materialized,
     })
 }
 

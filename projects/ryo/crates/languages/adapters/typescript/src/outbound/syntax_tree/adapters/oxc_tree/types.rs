@@ -19,7 +19,7 @@ use ryo_language::walk::concepts::syntax_stream::schema::{
     BindingAccess, CharacterEscape, FlowEdge, FlowRegion, PatternClass, PatternReference,
     PatternSequence, PatternStatus,
 };
-use ryo_language::walk::concepts::syntax_tree::schema::{NodeInterest, SiblingEdges};
+use ryo_language::walk::concepts::syntax_tree::schema::{KindMask, NodeInterest, SiblingEdges};
 use ryo_language::{ByteSpan, Count, FieldCode, Flag, Offset, PointName};
 use strum::EnumCount as _;
 
@@ -232,6 +232,15 @@ impl PartialEq for OxcKind<'_> {
 
 impl Eq for OxcKind<'_> {}
 
+/// Whether `OxcNode::span` and `OxcNode::tag_raw` are materialized or deferred on demand.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum DeferredFacts {
+    /// `span` and `tag_raw` are already populated on this handle.
+    Materialized,
+    /// `span` and `tag_raw` were deferred for `AncestorsOnly`/`DescendOnly` traversal.
+    Deferred,
+}
+
 /// Copyable zero-shadow-tree node handle handed to `DirectWalkService`.
 #[derive(Clone, Copy)]
 pub(super) struct OxcNode<'ast> {
@@ -251,18 +260,21 @@ pub(super) struct OxcNode<'ast> {
     pub leaf: Flag,
     /// Sibling boundary edges within its parent's direct child list (hint, excluded from equality).
     pub sib_edges: SiblingEdges,
+    /// Whether `span` and `tag_raw` are materialized or deferred on demand.
+    pub facts_state: DeferredFacts,
 }
 
 impl PartialEq for OxcNode<'_> {
     #[inline]
     fn eq(&self, other: &Self) -> bool {
-        self.span == other.span
-            && self.node == other.node
+        self.node == other.node
             && self.field == other.field
-            && self.tag_raw == other.tag_raw
             && self.context == other.context
             && self.leaf == other.leaf
             && self.kind == other.kind
+            && (self.facts_state == DeferredFacts::Deferred
+                || other.facts_state == DeferredFacts::Deferred
+                || (self.span == other.span && self.tag_raw == other.tag_raw))
     }
 }
 
@@ -278,6 +290,8 @@ pub(super) struct OxcTreeInput<'ast, I, D> {
     pub source: SourceText<'ast>,
     /// Source byte length.
     pub source_len: Offset,
+    /// Sound absent-node bitmask fused into `early_syntax::collect`.
+    pub absent_nodes: KindMask,
     /// Disjoint recorder.
     pub instruments: &'ast I,
     /// Numeric literal exactness decoder.
@@ -753,6 +767,8 @@ pub(super) struct OxcViewSpec<'ast> {
     pub source: SourceText<'ast>,
     /// Source byte length.
     pub source_len: Offset,
+    /// Sound absent-node bitmask fused into `early_syntax::collect`.
+    pub absent_nodes: KindMask,
     /// Worker-local reusable non-`'ast` scratch buffers lent for this file walk.
     pub scratch: &'ast mut OxcTreeScratch,
 }

@@ -45,7 +45,7 @@ impl<'ast> PreorderVisitorServicePort<PyNode<'ast>> for TraceVisitor {
     }
 
     fn leave(&mut self, node: PyNode<'ast>) {
-        let kind = syntax_types::kind_bits(schemas::node_kind(node.ast, node.strings));
+        let kind = schemas::node_kind_bits(node.ast, node.strings);
         self.events.push(WalkEvent::Leave(kind));
     }
 
@@ -72,7 +72,7 @@ fn reference_preorder(
         match step {
             Step::Leave(kind) => events.push(WalkEvent::Leave(kind)),
             Step::Enter(node) => {
-                let kind = syntax_types::kind_bits(schemas::node_kind(node.ast, node.strings));
+                let kind = schemas::node_kind_bits(node.ast, node.strings);
                 let interest = table.get(kind);
                 if interest == NodeInterest::SkipSubtree {
                     continue;
@@ -194,4 +194,295 @@ fn deep_attribute_chain_walks_iteratively_on_512kib_thread_stack() {
         assert_eq!(actual_all, expected_all);
         assert_eq!(actual_mixed, expected_mixed);
     });
+}
+
+struct FailOnLeafVisitor {
+    leaves_seen: usize,
+    fail_at: usize,
+}
+
+impl<'ast> PreorderVisitorServicePort<PyNode<'ast>> for FailOnLeafVisitor {
+    fn interest(&self, _: KindBits) -> NodeInterest {
+        NodeInterest::Visit
+    }
+    fn enter(&mut self, _: PyNode<'ast>, _: NodeFacts) -> Result<WalkDecision, WalkError> {
+        Ok(WalkDecision::Descend)
+    }
+    fn enter_ancestor(&mut self, _: PyNode<'ast>, _: KindBits) -> Result<WalkDecision, WalkError> {
+        Ok(WalkDecision::Descend)
+    }
+    fn leave(&mut self, _: PyNode<'ast>) {}
+    fn visit_leaf(&mut self, _: PyNode<'ast>, _: NodeFacts) -> Result<(), WalkError> {
+        self.leaves_seen += 1;
+        if self.leaves_seen == self.fail_at {
+            Err(WalkError::Library)
+        } else {
+            Ok(())
+        }
+    }
+}
+
+#[test]
+fn leading_leaf_inline_dispatch_preserves_preorder_and_propagates_error() {
+    let source = concat!(
+        "def f(a, b):\n",
+        "    x = a + g(1, h(2), 3)\n",
+        "    return [x, f(a, b), y, z]\n",
+    );
+    let parsed = ruff_python_parser::parse_unchecked(source, ParseOptions::from(Mode::Module));
+    assert_eq!(parsed.errors(), &[]);
+    let source_len = Offset::from(u32::try_from(source.len()).expect("len fits u32"));
+    let empty_ann = annotations::empty();
+    let root_ast = match parsed.syntax() {
+        Mod::Module(module) => AnyNodeRef::ModModule(module),
+        Mod::Expression(expr) => AnyNodeRef::ModExpression(expr),
+    };
+    let root = PyNode {
+        ast: root_ast,
+        parent: ParentNode::Root,
+        field: Field::None,
+        field_code: FieldCode::from(Field::None),
+        strings: StringContext::Formatted,
+        origin: AnnotationOrigin::Main,
+    };
+
+    let all_visit = PyInterestTable::from_fn(|_| NodeInterest::Visit);
+    let expected = reference_preorder(root, source_len, &all_visit);
+    let mut actual = TraceVisitor { events: Vec::new() };
+    walk::walk_preorder(root, source_len, &empty_ann, &all_visit, &mut actual)
+        .expect("preorder walk succeeds");
+    assert_eq!(actual.events, expected);
+
+    // Also verify deferred Call range under DescendOnly / AncestorsOnly / SkipSubtree.
+    let call_kind = syntax_types::kind_bits(Kind::Node(Node::Call));
+    for call_interest in [
+        NodeInterest::DescendOnly,
+        NodeInterest::AncestorsOnly,
+        NodeInterest::SkipSubtree,
+    ] {
+        let table = PyInterestTable::from_fn(|bits| {
+            if bits == call_kind {
+                call_interest
+            } else {
+                NodeInterest::Visit
+            }
+        });
+        let expected_call = reference_preorder(root, source_len, &table);
+        let mut actual_call = TraceVisitor { events: Vec::new() };
+        walk::walk_preorder(root, source_len, &empty_ann, &table, &mut actual_call)
+            .expect("call-interest walk succeeds");
+        assert_eq!(actual_call.events, expected_call);
+    }
+
+    let mut failing = FailOnLeafVisitor {
+        leaves_seen: 0,
+        fail_at: 1,
+    };
+    let res = walk::walk_preorder(root, source_len, &empty_ann, &all_visit, &mut failing);
+    assert_eq!(res, Err(WalkError::Library));
+    assert_eq!(
+        failing.leaves_seen, 1,
+        "must stop immediately after inline leaf error"
+    );
+}
+
+#[derive(Clone, Default)]
+struct TestPointSpy(std::sync::Arc<std::sync::Mutex<Vec<String>>>);
+
+impl ryo_language::Instruments for TestPointSpy {
+    type Start = ();
+    fn enter(&self, point: ryo_language::PointName) -> Self::Start {
+        self.0
+            .lock()
+            .expect("spy lock")
+            .push(<&str>::from(point).to_owned());
+    }
+    fn leave(&self, (): Self::Start, _: &[ryo_language::MeasurementCount]) {}
+    fn outcome(&self, _: ryo_language::PointName, _: ryo_language::OutcomeName) {}
+}
+
+struct QualCollector {
+    names: Vec<(String, Option<String>)>,
+    ann_child_count: usize,
+    file_token_count: usize,
+}
+
+struct QualWalk<'a, T>(&'a mut QualCollector, &'a T);
+
+impl<'a, T> From<(&'a mut QualCollector, &'a T)> for QualWalk<'a, T> {
+    fn from((consumer, tree): (&'a mut QualCollector, &'a T)) -> Self {
+        Self(consumer, tree)
+    }
+}
+
+impl ryo_language::walk::concepts::tree_consumer::interface::TreeConsumerServicePort
+    for QualCollector
+{
+    fn finish_unreported(&mut self) {}
+    fn syntax_diagnostic(&mut self, _: ByteSpan) {}
+    type Walk<
+        'a,
+        T: ryo_language::walk::concepts::syntax_tree::interface::SyntaxTreeServicePort + 'a,
+    >
+        = QualWalk<'a, T>
+    where
+        Self: 'a;
+    type LexicalWalk<
+        'a,
+        L: ryo_language::walk::concepts::syntax_tree::interface::LexicalFileServicePort + 'a,
+    >
+        = crate::outbound::syntax_tree::fixtures::contract::NoopLexicalWalk
+    where
+        Self: 'a;
+}
+
+impl<T: ryo_language::walk::concepts::syntax_tree::interface::SyntaxTreeServicePort>
+    ryo_language::walk::concepts::tree_consumer::interface::TreeWalkServicePort
+    for QualWalk<'_, T>
+{
+    fn run(&mut self) -> Result<(), WalkError> {
+        use ryo_language::SyntaxProperty;
+        use ryo_language::walk::concepts::syntax_stream::schema::SyntaxValue;
+        use ryo_language::walk::concepts::syntax_tree::schema::{FactBytesMatch, TokenSelection};
+
+        let mut ftoks = Vec::new();
+        self.1.file_tokens(TokenSelection::All, &mut ftoks);
+        self.0.file_token_count = ftoks.len();
+        let mut stack = vec![self.1.root()];
+        let mut kids = Vec::new();
+        let name_kind = syntax_types::kind_bits(Kind::Node(Node::Name));
+        let attr_kind = syntax_types::kind_bits(Kind::Node(Node::Attribute));
+        let const_kind = syntax_types::kind_bits(Kind::Node(Node::Constant));
+        while let Some(node) = stack.pop() {
+            let info = self.1.node(node);
+            kids.clear();
+            self.1.children(node, &mut kids);
+            if info.kind == const_kind && kids.len() >= 2 {
+                self.0.ann_child_count += 1;
+            }
+            if info.kind == name_kind || info.kind == attr_kind {
+                let owned = match self.1.fact(node, SyntaxProperty::QualifiedName)? {
+                    SyntaxValue::Text(text) => Some(text.into_string()),
+                    SyntaxValue::Absent
+                    | SyntaxValue::Number(_)
+                    | SyntaxValue::PatternStatus(_)
+                    | SyntaxValue::BindingState(_)
+                    | SyntaxValue::BindingAccess(_)
+                    | SyntaxValue::Expression(_)
+                    | SyntaxValue::FloatOrder { .. }
+                    | SyntaxValue::Items(_) => None,
+                };
+                let borrowed =
+                    match self
+                        .1
+                        .with_fact_bytes(node, SyntaxProperty::QualifiedName, |bytes| {
+                            std::str::from_utf8(bytes).expect("utf8").to_owned()
+                        })? {
+                        FactBytesMatch::Found(text) => Some(text),
+                        FactBytesMatch::Absent => None,
+                    };
+                assert_eq!(owned, borrowed);
+                self.0.names.push((format!("{:?}", info.span), owned));
+            }
+            for child in kids.iter().rev().copied() {
+                stack.push(child);
+            }
+        }
+        Ok(())
+    }
+}
+
+fn open_py<P, C>(
+    adapter: &P,
+    consumer: &mut C,
+    storage: &mut P::Storage,
+    file: &str,
+    source: &[u8],
+) -> Result<ryo_language::SyntaxAcceptance, WalkError>
+where
+    P: crate::outbound::syntax_tree::interface::SyntaxTreeOutboundPort,
+    C: ryo_language::walk::concepts::tree_consumer::interface::TreeConsumerServicePort,
+{
+    use ryo_language::walk::concepts::syntax_tree_provider::interface::SyntaxTreeSessionServicePort as _;
+    let mut session = P::Session::from((adapter, consumer, storage));
+    session.open_tree(
+        ryo_language::NameText::from(file),
+        ryo_language::author::types::ByteSlice::from(source),
+    )
+}
+
+#[test]
+fn string_free_annotation_skip_and_zero_import_qualified_name_dormancy() {
+    use super::super::factory;
+    use crate::outbound::syntax_tree::interface::SyntaxTreeOutboundPort as _;
+    use crate::settings::Settings;
+    use ryo_language::SyntaxAcceptance;
+
+    let spy = TestPointSpy::default();
+    let nodes = crate::domain::node::factory::new(spy.clone());
+    let adapter = factory::new(Settings::latest(), spy.clone(), nodes);
+    let mut storage = adapter.storage();
+
+    // 1. Zero-import file with non-builtins, comments containing quotes, and f-string.
+    let mut col = QualCollector {
+        names: Vec::new(),
+        ann_child_count: 0,
+        file_token_count: 0,
+    };
+    let src_no_import = b"# don't parse me\ndef f(x):\n    y = f\"{x}\"\n    return x.bar + y\n";
+    assert_eq!(
+        open_py(&adapter, &mut col, &mut storage, "plain.py", src_no_import),
+        Ok(SyntaxAcceptance::Accepted)
+    );
+    assert!(col.file_token_count > 0);
+    assert_eq!(col.ann_child_count, 0);
+    assert!(col.names.iter().all(|(_, qual)| qual.is_none()));
+    assert!(
+        !spy.0
+            .lock()
+            .expect("spy lock")
+            .iter()
+            .any(|point| point.contains(".semantic")),
+        "zero-import non-builtin QualifiedName must not trigger Semantic"
+    );
+
+    // 2. Zero-import file WITH builtins and class __module__/__qualname__.
+    let mut col_bi = QualCollector {
+        names: Vec::new(),
+        ann_child_count: 0,
+        file_token_count: 0,
+    };
+    let src_bi = b"class C:\n    m = __module__\n    q = __qualname__\n    n = len([1])\n";
+    assert_eq!(
+        open_py(&adapter, &mut col_bi, &mut storage, "builtins.py", src_bi),
+        Ok(SyntaxAcceptance::Accepted)
+    );
+    let found_quals: Vec<&str> = col_bi
+        .names
+        .iter()
+        .filter_map(|(_, qual)| qual.as_deref())
+        .collect();
+    assert!(found_quals.contains(&"builtins.__module__"));
+    assert!(found_quals.contains(&"builtins.__qualname__"));
+    assert!(found_quals.contains(&"builtins.len"));
+
+    // 3. Stringized annotations with `from __future__ import annotations`.
+    let mut col_ann = QualCollector {
+        names: Vec::new(),
+        ann_child_count: 0,
+        file_token_count: 0,
+    };
+    let src_ann = b"from __future__ import annotations\nimport os\ndef f(x: \"os.PathLike\") -> \"int\":\n    return 1\n";
+    assert_eq!(
+        open_py(&adapter, &mut col_ann, &mut storage, "ann.py", src_ann),
+        Ok(SyntaxAcceptance::Accepted)
+    );
+    assert_eq!(col_ann.ann_child_count, 2);
+    let ann_quals: Vec<&str> = col_ann
+        .names
+        .iter()
+        .filter_map(|(_, qual)| qual.as_deref())
+        .collect();
+    assert!(ann_quals.contains(&"os.PathLike"));
+    assert!(ann_quals.contains(&"builtins.int"));
 }

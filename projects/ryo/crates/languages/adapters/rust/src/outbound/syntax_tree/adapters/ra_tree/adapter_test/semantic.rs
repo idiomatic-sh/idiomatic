@@ -455,3 +455,155 @@ fn with_fact_bytes_matches_fact_across_rust_properties() {
     assert!(consumer.checked > 100);
     assert!(consumer.text_hits >= 15);
 }
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum AncEvent {
+    EnterAncestor(ryo_language::KindBits),
+    Enter(ryo_language::KindBits),
+    Leaf(ryo_language::KindBits),
+    Leave,
+}
+
+struct AncestorsOnlyConsumer {
+    visit_kind: ryo_language::KindBits,
+    ancestor_kinds: Vec<ryo_language::KindBits>,
+    events: Vec<AncEvent>,
+}
+
+struct AncestorsOnlyWalk<'a, T>(&'a mut AncestorsOnlyConsumer, &'a T);
+
+impl<'a, T> From<(&'a mut AncestorsOnlyConsumer, &'a T)> for AncestorsOnlyWalk<'a, T> {
+    fn from((consumer, tree): (&'a mut AncestorsOnlyConsumer, &'a T)) -> Self {
+        Self(consumer, tree)
+    }
+}
+
+struct AncVisitor<'a, Node> {
+    visit_kind: ryo_language::KindBits,
+    ancestor_kinds: &'a [ryo_language::KindBits],
+    open: Vec<Node>,
+    events: &'a mut Vec<AncEvent>,
+}
+
+impl<Node: Copy + Eq>
+    ryo_language::walk::concepts::syntax_tree::interface::PreorderVisitorServicePort<Node>
+    for AncVisitor<'_, Node>
+{
+    fn interest(
+        &self,
+        kind: ryo_language::KindBits,
+    ) -> ryo_language::walk::concepts::syntax_tree::schema::NodeInterest {
+        use ryo_language::walk::concepts::syntax_tree::schema::NodeInterest;
+        if kind == self.visit_kind {
+            NodeInterest::Visit
+        } else if self.ancestor_kinds.contains(&kind) {
+            NodeInterest::AncestorsOnly
+        } else {
+            NodeInterest::DescendOnly
+        }
+    }
+
+    fn enter(
+        &mut self,
+        node: Node,
+        facts: ryo_language::walk::concepts::syntax_tree::schema::NodeFacts,
+    ) -> Result<ryo_language::walk::concepts::syntax_tree::schema::WalkDecision, WalkError> {
+        self.open.push(node);
+        self.events.push(AncEvent::Enter(facts.kind));
+        Ok(ryo_language::walk::concepts::syntax_tree::schema::WalkDecision::Descend)
+    }
+
+    fn enter_ancestor(
+        &mut self,
+        node: Node,
+        kind: ryo_language::KindBits,
+    ) -> Result<ryo_language::walk::concepts::syntax_tree::schema::WalkDecision, WalkError> {
+        self.open.push(node);
+        self.events.push(AncEvent::EnterAncestor(kind));
+        Ok(ryo_language::walk::concepts::syntax_tree::schema::WalkDecision::Descend)
+    }
+
+    fn leave(&mut self, node: Node) {
+        let popped = self.open.pop();
+        assert!(
+            popped == Some(node),
+            "leave must match exact entered handle"
+        );
+        self.events.push(AncEvent::Leave);
+    }
+
+    fn visit_leaf(
+        &mut self,
+        _: Node,
+        facts: ryo_language::walk::concepts::syntax_tree::schema::NodeFacts,
+    ) -> Result<(), WalkError> {
+        self.events.push(AncEvent::Leaf(facts.kind));
+        Ok(())
+    }
+}
+
+impl TreeConsumerServicePort for AncestorsOnlyConsumer {
+    fn finish_unreported(&mut self) {}
+    fn syntax_diagnostic(&mut self, _: ByteSpan) {}
+    type Walk<'a, T: SyntaxTreeServicePort + 'a>
+        = AncestorsOnlyWalk<'a, T>
+    where
+        Self: 'a;
+    type LexicalWalk<'a, L: LexicalFileServicePort + 'a>
+        = NoopLexicalWalk
+    where
+        Self: 'a;
+}
+
+impl<T: SyntaxTreeServicePort> TreeWalkServicePort for AncestorsOnlyWalk<'_, T> {
+    fn run(&mut self) -> Result<(), WalkError> {
+        use ryo_language::walk::concepts::syntax_tree::interface::PreorderWalkServicePort as _;
+        let mut visitor = AncVisitor {
+            visit_kind: self.0.visit_kind,
+            ancestor_kinds: &self.0.ancestor_kinds,
+            open: Vec::new(),
+            events: &mut self.0.events,
+        };
+        T::Preorder::from((self.1, &mut visitor)).run()?;
+        assert!(visitor.open.is_empty(), "all entered ancestors must leave");
+        Ok(())
+    }
+}
+
+#[test]
+fn ancestors_only_routes_to_enter_ancestor_with_exact_leave_pairing() {
+    let root_kind = syntax_types::kind_bits(Kind::Node(Node::SourceFile));
+    let fn_kind = syntax_types::kind_bits(Kind::Node(Node::Fn));
+    let bin_kind = syntax_types::kind_bits(Kind::Node(Node::BinExpr));
+    let lit_kind = syntax_types::kind_bits(Kind::Node(Node::Literal));
+    let adapter = make_adapter(QuietKit);
+    let mut storage = adapter.storage();
+    let mut consumer = AncestorsOnlyConsumer {
+        visit_kind: lit_kind,
+        ancestor_kinds: vec![root_kind, fn_kind, bin_kind],
+        events: Vec::new(),
+    };
+    assert_eq!(
+        open(
+            &adapter,
+            &mut consumer,
+            &mut storage,
+            "anc.rs",
+            b"fn f() { let _ = 1 + 2; }\n",
+        ),
+        Ok(SyntaxAcceptance::Accepted)
+    );
+    assert_eq!(
+        consumer.events,
+        vec![
+            AncEvent::EnterAncestor(root_kind),
+            AncEvent::EnterAncestor(fn_kind),
+            AncEvent::EnterAncestor(bin_kind),
+            AncEvent::Leaf(lit_kind),
+            AncEvent::Leaf(lit_kind),
+            AncEvent::Leave,
+            AncEvent::Leave,
+            AncEvent::Leave,
+        ]
+    );
+}

@@ -12,9 +12,10 @@ use super::passes::{
 };
 use super::schemas;
 use super::types::{
-    AccessCounts, CachedPattern, ImportTable, LazyScoping, LazySemantic, NativeLookup, NodeIdx,
-    NodeKey, OxcExpressionEffect, OxcNode, OxcTreeInput, OxcTreePoint, OxcTreeScratch,
-    OxcTreeStorage, OxcViewSpec, ScopingRef, SemanticEdgeQuery, SourceText, TokenScratch,
+    AccessCounts, CachedPattern, DeferredFacts, ImportTable, LazyScoping, LazySemantic,
+    NativeLookup, NodeIdx, NodeKey, OxcExpressionEffect, OxcNode, OxcTreeInput, OxcTreePoint,
+    OxcTreeScratch, OxcTreeStorage, OxcViewSpec, ScopingRef, SemanticEdgeQuery, SourceText,
+    TokenScratch,
 };
 use crate::domain::syntax::types::{Dialect, Kind};
 use crate::outbound::syntax_tree::interface::SyntaxTreeOutboundPort;
@@ -222,6 +223,7 @@ where
             arena: spec.arena,
             source: spec.source,
             source_len: spec.source_len,
+            absent_nodes: spec.absent_nodes,
             instruments: &self.instruments,
             decoder: &self.decoder,
             scratch: spec.scratch,
@@ -270,7 +272,7 @@ where
                 return Err(WalkError::Rejected);
             }
             let mut early_spans = Vec::new();
-            early_syntax::collect(&parsed.program, &mut early_spans)?;
+            let absent_nodes = early_syntax::collect(&parsed.program, &mut early_spans)?;
             if !early_spans.is_empty() {
                 for span in early_spans {
                     self.consumer.syntax_diagnostic(span);
@@ -283,6 +285,7 @@ where
                 arena: &self.storage.allocator,
                 source: SourceText(text),
                 source_len,
+                absent_nodes,
                 scratch: &mut self.storage.scratch,
             });
             C::Walk::from((&mut *self.consumer, &tree)).run()?;
@@ -308,6 +311,8 @@ pub(super) struct OxcTreeReader<'ast, I, D> {
     source: SourceText<'ast>,
     /// Source byte length.
     source_len: Offset,
+    /// Sound absent-node bitmask fused into `early_syntax::collect`.
+    absent_nodes: KindMask,
     /// Disjoint recorder.
     instruments: &'ast I,
     /// Numeric literal exactness decoder.
@@ -355,6 +360,7 @@ impl<'ast, I, D> From<OxcTreeInput<'ast, I, D>> for OxcTreeReader<'ast, I, D> {
             arena: input.arena,
             source: input.source,
             source_len: input.source_len,
+            absent_nodes: input.absent_nodes,
             instruments: input.instruments,
             decoder: input.decoder,
             comments: OnceCell::new(),
@@ -408,7 +414,7 @@ where
 
     #[inline]
     fn node(&self, node: Self::Node) -> NodeFacts {
-        facts::node_facts_of(node)
+        facts::node_facts_of_resolved(node, self.source_len)
     }
 
     #[inline]
@@ -489,7 +495,11 @@ where
         single_child::single_field_child(node, field, self.source_len)
     }
 
-    fn tokens(&self, node: Self::Node, selection: TokenSelection, out: &mut Vec<SyntaxToken>) {
+    fn tokens(&self, mut node: Self::Node, selection: TokenSelection, out: &mut Vec<SyntaxToken>) {
+        if node.facts_state == DeferredFacts::Deferred {
+            node.span = facts::resolve_node_span(node, self.source_len);
+            node.facts_state = DeferredFacts::Materialized;
+        }
         let mut scratch = self.token_scratch.borrow_mut();
         scratch.push_node_tokens(
             self.parsed,
@@ -515,7 +525,7 @@ where
         if facts::property_supported(property) == Flag::Lowered {
             return Err(WalkError::Unsupported);
         }
-        if owner.span == token.span {
+        if facts::resolve_node_span(owner, self.source_len) == token.span {
             return self.query_fact(owner, property);
         }
         Ok(SyntaxValue::Absent)
@@ -541,7 +551,7 @@ where
 
     #[inline]
     fn absent_node_mask(&self) -> AbsentNodeMask {
-        AbsentNodeMask::Unsupported
+        AbsentNodeMask::Supported(self.absent_nodes)
     }
 
     #[inline]

@@ -16,7 +16,6 @@ use super::super::types::{
 use super::TreePoint;
 use crate::domain::labels::types::Field;
 use crate::domain::node::interface::NodeServicePort;
-use crate::domain::syntax::types as syntax_types;
 use core::cell::{Cell, OnceCell, RefCell};
 use ruff_python_ast::{AnyNodeRef, Mod, PythonVersion};
 use ruff_python_parser::Parsed;
@@ -135,9 +134,8 @@ where
 
     #[inline]
     fn node(&self, node: Self::Node) -> NodeFacts {
-        let kind = schemas::node_kind(node.ast, node.strings);
         NodeFacts {
-            kind: syntax_types::kind_bits(kind),
+            kind: schemas::node_kind_bits(node.ast, node.strings),
             field: node.field_code,
             tag: schemas::operator_tag(node.ast),
             span: self.node_span(node),
@@ -146,7 +144,7 @@ where
 
     #[inline]
     fn node_kind(&self, node: Self::Node) -> KindBits {
-        syntax_types::kind_bits(schemas::node_kind(node.ast, node.strings))
+        schemas::node_kind_bits(node.ast, node.strings)
     }
 
     #[inline]
@@ -180,10 +178,7 @@ where
             );
         }
         if property == SyntaxProperty::QualifiedName {
-            if !matches!(
-                node.ast,
-                AnyNodeRef::ExprName(_) | AnyNodeRef::ExprAttribute(_)
-            ) {
+            if self.can_have_qualified_name(node.ast) == Flag::Lowered {
                 return Ok(FactBytesMatch::Absent);
             }
             self.ensure_semantic()?;
@@ -331,10 +326,7 @@ where
 
     fn fact(&self, node: Self::Node, property: SyntaxProperty) -> Result<SyntaxValue, WalkError> {
         if property == SyntaxProperty::QualifiedName {
-            if !matches!(
-                node.ast,
-                AnyNodeRef::ExprName(_) | AnyNodeRef::ExprAttribute(_)
-            ) {
+            if self.can_have_qualified_name(node.ast) == Flag::Lowered {
                 return Ok(SyntaxValue::Absent);
             }
             self.ensure_semantic()?;

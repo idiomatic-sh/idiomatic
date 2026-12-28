@@ -44,7 +44,6 @@ pub(crate) struct RaNode<'ast> {
 impl PartialEq for RaNode<'_> {
     fn eq(&self, other: &Self) -> bool {
         self.start == other.start
-            && self.field == other.field
             && self.ordinal == other.ordinal
             && self.position == other.position
             && self.green.0.kind() == other.green.0.kind()

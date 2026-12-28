@@ -2,8 +2,6 @@
 
 use super::constants::{PYPROJECT_NAME, PYPROJECT_SUFFIX, STUB_EXTENSION, UNREADABLE_BYTE};
 use super::types::{ManifestDiagnostic, ManifestFileKind, SourceText, StringContext};
-use crate::domain::extras::types::Extra;
-use crate::domain::nodes::types::Node;
 use crate::domain::syntax::types::{self as syntax_types, Kind};
 use crate::domain::tokens::types::Token;
 use crate::settings::{PythonTargetVersion, Settings};
@@ -17,7 +15,7 @@ use ruff_text_size::Ranged as _;
 use ryo_language::author::types::ByteSlice;
 use ryo_language::walk::concepts::syntax_stream::schema::RawComment;
 use ryo_language::walk::concepts::syntax_tree::schema::{NodeOperator, OperatorTag};
-use ryo_language::{ByteSpan, FieldCode, Flag, NameText, Offset};
+use ryo_language::{ByteSpan, FieldCode, Flag, KindBits, NameText, Offset};
 use serde::Deserialize as _;
 use std::borrow::Cow;
 use toml::de::{DeTable, Deserializer, Error as DeError};
@@ -112,270 +110,47 @@ pub(super) fn readable(source: ByteSlice<'_>) -> Cow<'_, str> {
     Cow::Owned(repaired)
 }
 
-/// Map a Ruff AST node into Ryo's Python `Kind` vocabulary, preserving async statement forms.
-#[inline]
-pub(super) fn node_kind(node: AnyNodeRef<'_>, strings: StringContext) -> Kind {
-    if let AnyNodeRef::StmtFunctionDef(stmt) = node
-        && stmt.is_async
-    {
-        return Kind::Node(Node::AsyncFunctionDef);
-    }
-    if let AnyNodeRef::StmtFor(stmt) = node
-        && stmt.is_async
-    {
-        return Kind::Node(Node::AsyncFor);
-    }
-    if let AnyNodeRef::StmtWith(stmt) = node
-        && stmt.is_async
-    {
-        return Kind::Node(Node::AsyncWith);
-    }
-    map_ruff_node(node.kind(), strings)
-}
-
-/// Exhaustively map `ruff_python_ast::NodeKind` into Ryo's Python `Kind` vocabulary.
-#[inline]
-pub(super) const fn map_ruff_node(kind: RuffNode, strings: StringContext) -> Kind {
-    match kind {
-        RuffNode::ModModule => Kind::Node(Node::Module),
-        RuffNode::ModExpression => Kind::Node(Node::Expression),
-        RuffNode::StmtFunctionDef => Kind::Node(Node::FunctionDef),
-        RuffNode::StmtClassDef => Kind::Node(Node::ClassDef),
-        RuffNode::StmtReturn => Kind::Node(Node::Return),
-        RuffNode::StmtDelete => Kind::Node(Node::Delete),
-        RuffNode::StmtTypeAlias => Kind::Node(Node::TypeAlias),
-        RuffNode::StmtAssign => Kind::Node(Node::Assign),
-        RuffNode::StmtAugAssign => Kind::Node(Node::AugAssign),
-        RuffNode::StmtAnnAssign => Kind::Node(Node::AnnAssign),
-        RuffNode::StmtFor => Kind::Node(Node::For),
-        RuffNode::StmtWhile => Kind::Node(Node::While),
-        RuffNode::StmtIf => Kind::Node(Node::If),
-        RuffNode::StmtWith => Kind::Node(Node::With),
-        RuffNode::StmtMatch => Kind::Node(Node::Match),
-        RuffNode::StmtRaise => Kind::Node(Node::Raise),
-        RuffNode::StmtTry => Kind::Node(Node::Try),
-        RuffNode::StmtAssert => Kind::Node(Node::Assert),
-        RuffNode::StmtImport => Kind::Node(Node::Import),
-        RuffNode::StmtImportFrom => Kind::Node(Node::ImportFrom),
-        RuffNode::StmtGlobal => Kind::Node(Node::Global),
-        RuffNode::StmtNonlocal => Kind::Node(Node::Nonlocal),
-        RuffNode::StmtExpr => Kind::Node(Node::Expr),
-        RuffNode::StmtPass => Kind::Node(Node::Pass),
-        RuffNode::StmtBreak => Kind::Node(Node::Break),
-        RuffNode::StmtContinue => Kind::Node(Node::Continue),
-        RuffNode::StmtIpyEscapeCommand | RuffNode::ExprIpyEscapeCommand => {
-            Kind::Extra(Extra::IpyEscapeCommand)
-        }
-        RuffNode::ExceptHandlerExceptHandler => Kind::Node(Node::ExceptHandler),
-        RuffNode::PatternMatchValue => Kind::Node(Node::MatchValue),
-        RuffNode::PatternMatchSingleton => Kind::Node(Node::MatchSingleton),
-        RuffNode::PatternMatchSequence => Kind::Node(Node::MatchSequence),
-        RuffNode::PatternMatchMapping => Kind::Node(Node::MatchMapping),
-        RuffNode::PatternMatchClass => Kind::Node(Node::MatchClass),
-        RuffNode::PatternMatchStar => Kind::Node(Node::MatchStar),
-        RuffNode::PatternMatchAs => Kind::Node(Node::MatchAs),
-        RuffNode::PatternMatchOr => Kind::Node(Node::MatchOr),
-        RuffNode::TypeParamTypeVar => Kind::Node(Node::TypeVar),
-        RuffNode::TypeParamTypeVarTuple => Kind::Node(Node::TypeVarTuple),
-        RuffNode::TypeParamParamSpec => Kind::Node(Node::ParamSpec),
-        RuffNode::PatternArguments => Kind::Extra(Extra::PatternArguments),
-        RuffNode::PatternKeyword => Kind::Extra(Extra::PatternKeyword),
-        RuffNode::Comprehension => Kind::Node(Node::Comprehension),
-        RuffNode::Arguments => Kind::Extra(Extra::CallArguments),
-        RuffNode::Parameters => Kind::Node(Node::Arguments),
-        RuffNode::Parameter => Kind::Node(Node::Arg),
-        RuffNode::ParameterWithDefault => Kind::Extra(Extra::ParameterWithDefault),
-        RuffNode::Keyword => Kind::Node(Node::Keyword),
-        RuffNode::Alias => Kind::Node(Node::Alias),
-        RuffNode::WithItem => Kind::Node(Node::Withitem),
-        RuffNode::MatchCase => Kind::Node(Node::MatchCase),
-        RuffNode::Decorator => Kind::Extra(Extra::Decorator),
-        RuffNode::ElifElseClause => Kind::Extra(Extra::ElifElseClause),
-        RuffNode::TypeParams => Kind::Extra(Extra::TypeParams),
-        RuffNode::FString => Kind::Extra(Extra::FStringPart),
-        RuffNode::TString => Kind::Extra(Extra::TStringPart),
-        RuffNode::StringLiteral => Kind::Extra(Extra::StringPart),
-        RuffNode::BytesLiteral => Kind::Extra(Extra::BytesPart),
-        RuffNode::Identifier => Kind::Extra(Extra::Identifier),
-        RuffNode::ExprBoolOp
-        | RuffNode::ExprNamed
-        | RuffNode::ExprBinOp
-        | RuffNode::ExprUnaryOp
-        | RuffNode::ExprLambda
-        | RuffNode::ExprIf
-        | RuffNode::ExprDict
-        | RuffNode::ExprSet
-        | RuffNode::ExprListComp
-        | RuffNode::ExprSetComp
-        | RuffNode::ExprDictComp
-        | RuffNode::ExprGenerator
-        | RuffNode::ExprAwait
-        | RuffNode::ExprYield
-        | RuffNode::ExprYieldFrom
-        | RuffNode::ExprCompare
-        | RuffNode::ExprCall
-        | RuffNode::ExprFString
-        | RuffNode::ExprTString
-        | RuffNode::ExprStringLiteral
-        | RuffNode::ExprBytesLiteral
-        | RuffNode::ExprNumberLiteral
-        | RuffNode::ExprBooleanLiteral
-        | RuffNode::ExprNoneLiteral
-        | RuffNode::ExprEllipsisLiteral
-        | RuffNode::ExprAttribute
-        | RuffNode::ExprSubscript
-        | RuffNode::ExprStarred
-        | RuffNode::ExprName
-        | RuffNode::ExprList
-        | RuffNode::ExprTuple
-        | RuffNode::ExprSlice
-        | RuffNode::InterpolatedElement
-        | RuffNode::InterpolatedStringLiteralElement
-        | RuffNode::InterpolatedStringFormatSpec => map_ruff_expr_node(kind, strings),
-    }
-}
-
-/// Map expression `ruff_python_ast::NodeKind` variants into Ryo's Python `Kind` vocabulary.
-#[inline]
-const fn map_ruff_expr_node(kind: RuffNode, strings: StringContext) -> Kind {
-    match kind {
-        RuffNode::ExprBoolOp => Kind::Node(Node::BoolOp),
-        RuffNode::ExprNamed => Kind::Node(Node::NamedExpr),
-        RuffNode::ExprBinOp => Kind::Node(Node::BinOp),
-        RuffNode::ExprUnaryOp => Kind::Node(Node::UnaryOp),
-        RuffNode::ExprLambda => Kind::Node(Node::Lambda),
-        RuffNode::ExprIf => Kind::Node(Node::IfExp),
-        RuffNode::ExprDict => Kind::Node(Node::Dict),
-        RuffNode::ExprSet => Kind::Node(Node::Set),
-        RuffNode::ExprListComp => Kind::Node(Node::ListComp),
-        RuffNode::ExprSetComp => Kind::Node(Node::SetComp),
-        RuffNode::ExprDictComp => Kind::Node(Node::DictComp),
-        RuffNode::ExprGenerator => Kind::Node(Node::GeneratorExp),
-        RuffNode::ExprAwait => Kind::Node(Node::Await),
-        RuffNode::ExprYield => Kind::Node(Node::Yield),
-        RuffNode::ExprYieldFrom => Kind::Node(Node::YieldFrom),
-        RuffNode::ExprCompare => Kind::Node(Node::Compare),
-        RuffNode::ExprCall => Kind::Node(Node::Call),
-        RuffNode::ExprFString | RuffNode::InterpolatedStringFormatSpec => {
-            Kind::Node(Node::JoinedStr)
-        }
-        RuffNode::ExprTString => Kind::Node(Node::TemplateStr),
-        RuffNode::ExprStringLiteral
-        | RuffNode::ExprBytesLiteral
-        | RuffNode::ExprNumberLiteral
-        | RuffNode::ExprBooleanLiteral
-        | RuffNode::ExprNoneLiteral
-        | RuffNode::ExprEllipsisLiteral
-        | RuffNode::InterpolatedStringLiteralElement => Kind::Node(Node::Constant),
-        RuffNode::InterpolatedElement => match strings {
-            StringContext::Template => Kind::Node(Node::Interpolation),
-            StringContext::Formatted => Kind::Node(Node::FormattedValue),
-        },
-        RuffNode::ExprAttribute => Kind::Node(Node::Attribute),
-        RuffNode::ExprSubscript => Kind::Node(Node::Subscript),
-        RuffNode::ExprStarred => Kind::Node(Node::Starred),
-        RuffNode::ExprName => Kind::Node(Node::Name),
-        RuffNode::ExprList => Kind::Node(Node::List),
-        RuffNode::ExprTuple => Kind::Node(Node::Tuple),
-        RuffNode::ExprSlice => Kind::Node(Node::Slice),
-        RuffNode::ModModule
-        | RuffNode::ModExpression
-        | RuffNode::StmtFunctionDef
-        | RuffNode::StmtClassDef
-        | RuffNode::StmtReturn
-        | RuffNode::StmtDelete
-        | RuffNode::StmtTypeAlias
-        | RuffNode::StmtAssign
-        | RuffNode::StmtAugAssign
-        | RuffNode::StmtAnnAssign
-        | RuffNode::StmtFor
-        | RuffNode::StmtWhile
-        | RuffNode::StmtIf
-        | RuffNode::StmtWith
-        | RuffNode::StmtMatch
-        | RuffNode::StmtRaise
-        | RuffNode::StmtTry
-        | RuffNode::StmtAssert
-        | RuffNode::StmtImport
-        | RuffNode::StmtImportFrom
-        | RuffNode::StmtGlobal
-        | RuffNode::StmtNonlocal
-        | RuffNode::StmtExpr
-        | RuffNode::StmtPass
-        | RuffNode::StmtBreak
-        | RuffNode::StmtContinue
-        | RuffNode::StmtIpyEscapeCommand
-        | RuffNode::ExprIpyEscapeCommand
-        | RuffNode::ExceptHandlerExceptHandler
-        | RuffNode::PatternMatchValue
-        | RuffNode::PatternMatchSingleton
-        | RuffNode::PatternMatchSequence
-        | RuffNode::PatternMatchMapping
-        | RuffNode::PatternMatchClass
-        | RuffNode::PatternMatchStar
-        | RuffNode::PatternMatchAs
-        | RuffNode::PatternMatchOr
-        | RuffNode::TypeParamTypeVar
-        | RuffNode::TypeParamTypeVarTuple
-        | RuffNode::TypeParamParamSpec
-        | RuffNode::PatternArguments
-        | RuffNode::PatternKeyword
-        | RuffNode::Comprehension
-        | RuffNode::Arguments
-        | RuffNode::Parameters
-        | RuffNode::Parameter
-        | RuffNode::ParameterWithDefault
-        | RuffNode::Keyword
-        | RuffNode::Alias
-        | RuffNode::WithItem
-        | RuffNode::MatchCase
-        | RuffNode::Decorator
-        | RuffNode::ElifElseClause
-        | RuffNode::TypeParams
-        | RuffNode::FString
-        | RuffNode::TString
-        | RuffNode::StringLiteral
-        | RuffNode::BytesLiteral
-        | RuffNode::Identifier => Kind::Node(Node::Module),
-    }
-}
-
+mod node_map;
 mod token_map;
 
+pub(super) use node_map::{map_ruff_node, node_kind_bits};
 pub(super) use token_map::{token_kind, token_kind_bits};
 
 /// Extract O(1) operator tag directly from operator-bearing Python AST nodes.
+#[inline]
 pub(super) fn operator_tag(node: AnyNodeRef<'_>) -> OperatorTag {
-    let token = if let AnyNodeRef::ExprBinOp(expr) = node {
-        binary_operator_token(expr.op)
+    let bits = if let AnyNodeRef::ExprBinOp(expr) = node {
+        binary_operator_bits(expr.op)
     } else if let AnyNodeRef::StmtAugAssign(stmt) = node {
-        aug_operator_token(stmt.op)
+        aug_operator_bits(stmt.op)
     } else if let AnyNodeRef::ExprUnaryOp(expr) = node {
         match expr.op {
-            UnaryOp::Invert => Token::Tilde,
-            UnaryOp::Not => Token::Name,
-            UnaryOp::UAdd => Token::Plus,
-            UnaryOp::USub => Token::Minus,
+            UnaryOp::Invert => const { syntax_types::kind_bits(Kind::Token(Token::Tilde)) },
+            UnaryOp::Not => const { syntax_types::kind_bits(Kind::Token(Token::Name)) },
+            UnaryOp::UAdd => const { syntax_types::kind_bits(Kind::Token(Token::Plus)) },
+            UnaryOp::USub => const { syntax_types::kind_bits(Kind::Token(Token::Minus)) },
         }
     } else if let AnyNodeRef::ExprBoolOp(expr) = node {
         match expr.op {
-            BoolOp::And | BoolOp::Or => Token::Name,
+            BoolOp::And | BoolOp::Or => const { syntax_types::kind_bits(Kind::Token(Token::Name)) },
         }
     } else if let AnyNodeRef::ExprCompare(expr) = node {
         match expr.ops.first().copied() {
-            Some(CmpOp::Eq) => Token::Eqequal,
-            Some(CmpOp::NotEq) => Token::Notequal,
-            Some(CmpOp::Lt) => Token::Less,
-            Some(CmpOp::LtE) => Token::Lessequal,
-            Some(CmpOp::Gt) => Token::Greater,
-            Some(CmpOp::GtE) => Token::Greaterequal,
-            Some(CmpOp::Is | CmpOp::IsNot | CmpOp::In | CmpOp::NotIn) => Token::Name,
+            Some(CmpOp::Eq) => const { syntax_types::kind_bits(Kind::Token(Token::Eqequal)) },
+            Some(CmpOp::NotEq) => const { syntax_types::kind_bits(Kind::Token(Token::Notequal)) },
+            Some(CmpOp::Lt) => const { syntax_types::kind_bits(Kind::Token(Token::Less)) },
+            Some(CmpOp::LtE) => const { syntax_types::kind_bits(Kind::Token(Token::Lessequal)) },
+            Some(CmpOp::Gt) => const { syntax_types::kind_bits(Kind::Token(Token::Greater)) },
+            Some(CmpOp::GtE) => const { syntax_types::kind_bits(Kind::Token(Token::Greaterequal)) },
+            Some(CmpOp::Is | CmpOp::IsNot | CmpOp::In | CmpOp::NotIn) => {
+                const { syntax_types::kind_bits(Kind::Token(Token::Name)) }
+            }
             None => return OperatorTag::Absent,
         }
     } else {
         return OperatorTag::Absent;
     };
-    OperatorTag::Kind(syntax_types::kind_bits(Kind::Token(token)))
+    OperatorTag::Kind(bits)
 }
 
 /// Extract direct operator token metadata in O(log N) directly from native Ruff AST + token slice.
@@ -434,41 +209,45 @@ pub(super) fn node_operator(node: AnyNodeRef<'_>, tokens: &[RuffToken]) -> NodeO
     NodeOperator::Absent
 }
 
-/// Map a Python binary operator enum onto its token kind.
-const fn binary_operator_token(op: Operator) -> Token {
+/// Map a Python binary operator enum directly onto its compile-time `KindBits`.
+#[inline]
+const fn binary_operator_bits(op: Operator) -> KindBits {
     match op {
-        Operator::Add => Token::Plus,
-        Operator::Sub => Token::Minus,
-        Operator::Mult => Token::Star,
-        Operator::MatMult => Token::At,
-        Operator::Div => Token::Slash,
-        Operator::Mod => Token::Percent,
-        Operator::Pow => Token::Doublestar,
-        Operator::LShift => Token::Leftshift,
-        Operator::RShift => Token::Rightshift,
-        Operator::BitOr => Token::Vbar,
-        Operator::BitXor => Token::Circumflex,
-        Operator::BitAnd => Token::Amper,
-        Operator::FloorDiv => Token::Doubleslash,
+        Operator::Add => const { syntax_types::kind_bits(Kind::Token(Token::Plus)) },
+        Operator::Sub => const { syntax_types::kind_bits(Kind::Token(Token::Minus)) },
+        Operator::Mult => const { syntax_types::kind_bits(Kind::Token(Token::Star)) },
+        Operator::MatMult => const { syntax_types::kind_bits(Kind::Token(Token::At)) },
+        Operator::Div => const { syntax_types::kind_bits(Kind::Token(Token::Slash)) },
+        Operator::Mod => const { syntax_types::kind_bits(Kind::Token(Token::Percent)) },
+        Operator::Pow => const { syntax_types::kind_bits(Kind::Token(Token::Doublestar)) },
+        Operator::LShift => const { syntax_types::kind_bits(Kind::Token(Token::Leftshift)) },
+        Operator::RShift => const { syntax_types::kind_bits(Kind::Token(Token::Rightshift)) },
+        Operator::BitOr => const { syntax_types::kind_bits(Kind::Token(Token::Vbar)) },
+        Operator::BitXor => const { syntax_types::kind_bits(Kind::Token(Token::Circumflex)) },
+        Operator::BitAnd => const { syntax_types::kind_bits(Kind::Token(Token::Amper)) },
+        Operator::FloorDiv => const { syntax_types::kind_bits(Kind::Token(Token::Doubleslash)) },
     }
 }
 
-/// Map a Python augmented-assignment operator enum onto its token kind.
-const fn aug_operator_token(op: Operator) -> Token {
+/// Map a Python augmented-assignment operator enum directly onto its compile-time `KindBits`.
+#[inline]
+const fn aug_operator_bits(op: Operator) -> KindBits {
     match op {
-        Operator::Add => Token::Plusequal,
-        Operator::Sub => Token::Minequal,
-        Operator::Mult => Token::Starequal,
-        Operator::MatMult => Token::Atequal,
-        Operator::Div => Token::Slashequal,
-        Operator::Mod => Token::Percentequal,
-        Operator::Pow => Token::Doublestarequal,
-        Operator::LShift => Token::Leftshiftequal,
-        Operator::RShift => Token::Rightshiftequal,
-        Operator::BitOr => Token::Vbarequal,
-        Operator::BitXor => Token::Circumflexequal,
-        Operator::BitAnd => Token::Amperequal,
-        Operator::FloorDiv => Token::Doubleslashequal,
+        Operator::Add => const { syntax_types::kind_bits(Kind::Token(Token::Plusequal)) },
+        Operator::Sub => const { syntax_types::kind_bits(Kind::Token(Token::Minequal)) },
+        Operator::Mult => const { syntax_types::kind_bits(Kind::Token(Token::Starequal)) },
+        Operator::MatMult => const { syntax_types::kind_bits(Kind::Token(Token::Atequal)) },
+        Operator::Div => const { syntax_types::kind_bits(Kind::Token(Token::Slashequal)) },
+        Operator::Mod => const { syntax_types::kind_bits(Kind::Token(Token::Percentequal)) },
+        Operator::Pow => const { syntax_types::kind_bits(Kind::Token(Token::Doublestarequal)) },
+        Operator::LShift => const { syntax_types::kind_bits(Kind::Token(Token::Leftshiftequal)) },
+        Operator::RShift => const { syntax_types::kind_bits(Kind::Token(Token::Rightshiftequal)) },
+        Operator::BitOr => const { syntax_types::kind_bits(Kind::Token(Token::Vbarequal)) },
+        Operator::BitXor => const { syntax_types::kind_bits(Kind::Token(Token::Circumflexequal)) },
+        Operator::BitAnd => const { syntax_types::kind_bits(Kind::Token(Token::Amperequal)) },
+        Operator::FloorDiv => {
+            const { syntax_types::kind_bits(Kind::Token(Token::Doubleslashequal)) }
+        }
     }
 }
 

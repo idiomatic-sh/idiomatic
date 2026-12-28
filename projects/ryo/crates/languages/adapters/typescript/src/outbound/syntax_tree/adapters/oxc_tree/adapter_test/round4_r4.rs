@@ -288,3 +288,402 @@ fn r5_10_ts_enum_member_initializers_checked_in_flow_reach() {
         ]
     );
 }
+
+struct AbsentMaskCheckConsumer {
+    emitted: std::collections::BTreeSet<u16>,
+    absent: ryo_language::walk::concepts::syntax_tree::schema::KindMask,
+}
+
+struct AbsentMaskCheckWalk<'a, T>(&'a mut AbsentMaskCheckConsumer, &'a T);
+
+impl<'a, T> From<(&'a mut AbsentMaskCheckConsumer, &'a T)> for AbsentMaskCheckWalk<'a, T> {
+    fn from((consumer, tree): (&'a mut AbsentMaskCheckConsumer, &'a T)) -> Self {
+        Self(consumer, tree)
+    }
+}
+
+struct CollectKindsVisitor<'a>(&'a mut std::collections::BTreeSet<u16>);
+
+impl<N: Copy + Eq>
+    ryo_language::walk::concepts::syntax_tree::interface::PreorderVisitorServicePort<N>
+    for CollectKindsVisitor<'_>
+{
+    fn interest(
+        &self,
+        _: ryo_language::KindBits,
+    ) -> ryo_language::walk::concepts::syntax_tree::schema::NodeInterest {
+        ryo_language::walk::concepts::syntax_tree::schema::NodeInterest::Visit
+    }
+    fn enter(
+        &mut self,
+        _: N,
+        facts: ryo_language::walk::concepts::syntax_tree::schema::NodeFacts,
+    ) -> Result<ryo_language::walk::concepts::syntax_tree::schema::WalkDecision, WalkError> {
+        self.0.extend([u16::from(facts.kind)]);
+        Ok(ryo_language::walk::concepts::syntax_tree::schema::WalkDecision::Descend)
+    }
+    fn enter_ancestor(
+        &mut self,
+        _: N,
+        kind: ryo_language::KindBits,
+    ) -> Result<ryo_language::walk::concepts::syntax_tree::schema::WalkDecision, WalkError> {
+        self.0.extend([u16::from(kind)]);
+        Ok(ryo_language::walk::concepts::syntax_tree::schema::WalkDecision::Descend)
+    }
+    fn leave(&mut self, _: N) {}
+    fn visit_leaf(
+        &mut self,
+        _: N,
+        facts: ryo_language::walk::concepts::syntax_tree::schema::NodeFacts,
+    ) -> Result<(), WalkError> {
+        self.0.extend([u16::from(facts.kind)]);
+        Ok(())
+    }
+}
+
+struct Round4NoopLex;
+
+impl<'a, C, L> From<(&'a mut C, &'a L)> for Round4NoopLex {
+    fn from(_: (&'a mut C, &'a L)) -> Self {
+        Self
+    }
+}
+
+impl ryo_language::walk::concepts::tree_consumer::interface::TreeWalkServicePort for Round4NoopLex {
+    fn run(&mut self) -> Result<(), WalkError> {
+        Ok(())
+    }
+}
+
+impl ryo_language::walk::concepts::tree_consumer::interface::TreeConsumerServicePort
+    for AbsentMaskCheckConsumer
+{
+    fn finish_unreported(&mut self) {}
+    fn syntax_diagnostic(&mut self, _: ryo_language::ByteSpan) {}
+    type Walk<
+        'a,
+        T: ryo_language::walk::concepts::syntax_tree::interface::SyntaxTreeServicePort + 'a,
+    >
+        = AbsentMaskCheckWalk<'a, T>
+    where
+        Self: 'a;
+    type LexicalWalk<
+        'a,
+        L: ryo_language::walk::concepts::syntax_tree::interface::LexicalFileServicePort + 'a,
+    >
+        = Round4NoopLex
+    where
+        Self: 'a;
+}
+
+impl<T: ryo_language::walk::concepts::syntax_tree::interface::SyntaxTreeServicePort>
+    ryo_language::walk::concepts::tree_consumer::interface::TreeWalkServicePort
+    for AbsentMaskCheckWalk<'_, T>
+{
+    fn run(&mut self) -> Result<(), WalkError> {
+        use ryo_language::walk::concepts::syntax_tree::interface::PreorderWalkServicePort as _;
+        use ryo_language::walk::concepts::syntax_tree::schema::AbsentNodeMask;
+        let AbsentNodeMask::Supported(mask) = self.1.absent_node_mask() else {
+            panic!("oxc_tree must advertise AbsentNodeMask::Supported");
+        };
+        self.0.absent = mask;
+        let mut visitor = CollectKindsVisitor(&mut self.0.emitted);
+        T::Preorder::from((self.1, &mut visitor)).run()
+    }
+}
+
+const ABSENT_MASK_FIXTURES: &[(&str, &str)] = &[
+    ("empty.js", ""),
+    ("directive_only.js", "\"use strict\";\n"),
+    (
+        "plain.js",
+        concat!(
+            "function add(a, b = 1, ...rest) { return a + b + rest.length; }\n",
+            "const arrow = x => x * 2;\n",
+            "const arr = [1, ...[2, 3], , 4];\n",
+            "const obj = { a, b: 2, [add(1, 2)]: 3, ...arr };\n",
+            "let p, q;\n",
+            "({ p, q = 5, [\"k\"]: [r = 6, ...s] } = obj);\n",
+            "outer: for (let i = 0; i < 3; i++) { if (i === 1) continue outer; break outer; }\n",
+            "for (const k in obj) {}\n",
+            "for (const v of arr) {}\n",
+            "while (false) { debugger; ; }\n",
+            "do {} while (false);\n",
+            "switch (p) { case 1: break; default: break; }\n",
+            "try { throw new Error(`hi ${p}`); } catch (e) {} finally {}\n",
+            "const f = async function* g() { yield await tag`a${1}b`; return new.target; };\n",
+            "class C extends Base {\n",
+            "  #priv = 1;\n",
+            "  accessor acc = 2;\n",
+            "  static { this.x = #priv in this; }\n",
+            "  m() { return super.m()?.x ?? (1, 2 ? 3 : 4); }\n",
+            "}\n",
+            "const re = /abc/g; const bi = 10n; const n = null; const t = true;\n",
+            "with (obj) { p = 1; }\n",
+        ),
+    ),
+    (
+        "module.mjs",
+        concat!(
+            "import def, { a as b, \"str\" as c } from \"m\" with { type: \"json\" };\n",
+            "import * as ns from \"m2\";\n",
+            "export { b, c as \"d\" } from \"m\" with { type: \"json\" };\n",
+            "export * as all from \"m3\";\n",
+            "export default class {}\n",
+            "const meta = import.meta;\n",
+            "const dyn = import(\"./x\", { with: { type: \"json\" } });\n",
+        ),
+    ),
+    (
+        "jsx_all.tsx",
+        concat!(
+            "export function View() {\n",
+            "  return (\n",
+            "    <>\n",
+            "      <Foo<string> a=\"s\" b={1} ns:attr={true} {...props}>\n",
+            "        hello <A.B.C /><this.Item /><ns:tag />{/* c */}{...items}\n",
+            "      </Foo>\n",
+            "    </>\n",
+            "  );\n",
+            "}\n",
+        ),
+    ),
+    (
+        "ts_rich.ts",
+        concat!(
+            "declare function declFn(this: unknown, a: number): void;\n",
+            "import eq2 = Ns.Inner;\n",
+            "namespace A.B { \"use strict\"; export const x: number = 1; }\n",
+            "enum E { A = 1, \"B\" = 2, [`C`] = 3 }\n",
+            "interface Base<T extends number = 1> extends Other.Parent<T> {\n",
+            "  [k: string]: any;\n",
+            "  readonly prop?: [label: string, opt?: number, ...rest: boolean[]];\n",
+            "  readonly unlabeled?: [string, number?, ...boolean[]];\n",
+            "  method<U>(this: U, { x }: { x: 1 }): this is U;\n",
+            "  (a: bigint): never;\n",
+            "  new (a: symbol): object;\n",
+            "}\n",
+            "interface Adv extends Base<1> { [compute()]: string; }\n",
+            "type Mapped<T> = {\n",
+            "  [K in keyof T as `p_${string & K}`]: K extends infer U\n",
+            "    ? import(\"m\", { with: { type: \"json\" } }).Pkg.Item<U>\n",
+            "    : typeof globalThis & (null | undefined | void | unknown | -1 | `lit`);\n",
+            "};\n",
+            "type Fn = <T>(a: T) => T;\n",
+            "type Ctor = new (a: string) => unknown;\n",
+            "@dec class Impl<T> extends Base<T> implements I<T> {\n",
+            "  [idx: string]: unknown;\n",
+            "  constructor(@pdec public readonly x: number = 1, ...rest: string[]) {}\n",
+            "  @mdec m(): void {\n",
+            "    const v = (x as number) satisfies number;\n",
+            "    const w = (<number>v)!;\n",
+            "    const inst = fn<string>;\n",
+            "  }\n",
+            "}\n",
+        ),
+    ),
+    (
+        "ts_ambient.d.ts",
+        concat!(
+            "declare global { interface Window { ok: boolean; } }\n",
+            "export default interface DefIface { a: string; }\n",
+            "export as namespace GlobalNs;\n",
+        ),
+    ),
+    (
+        "export_assign.ts",
+        "import eq = require(\"mod\"); export = eq;\n",
+    ),
+];
+
+#[test]
+fn absent_node_mask_never_has_false_absent_across_diverse_ts_tsx_js_jsx_fixtures() {
+    use crate::domain::nodes::types::Node;
+    use crate::domain::syntax::types::{self as syntax_types, Kind};
+    use ryo_language::walk::concepts::syntax_tree::schema::KindMask;
+    use ryo_language::{Flag, KindBits, SyntaxAcceptance};
+    use std::collections::BTreeSet;
+    use strum::IntoEnumIterator as _;
+
+    let adapter = super::super::factory::new(QuietKit, UnitDecoder);
+    let mut storage = adapter.storage();
+    for &(file, src) in ABSENT_MASK_FIXTURES {
+        let mut consumer = AbsentMaskCheckConsumer {
+            emitted: BTreeSet::new(),
+            absent: KindMask::EMPTY,
+        };
+        let status = open_outbound(
+            &adapter,
+            &mut consumer,
+            &mut storage,
+            NameText::from(file),
+            ByteSlice::from(src.as_bytes()),
+        );
+        assert_eq!(status, Ok(SyntaxAcceptance::Accepted), "fixture {file}");
+        for &emitted_code in &consumer.emitted {
+            assert_eq!(
+                consumer.absent[KindBits(emitted_code)],
+                Flag::Lowered,
+                "FALSE ABSENT in {file}: kind code {emitted_code} was emitted by walk_preorder!"
+            );
+        }
+        if file == "plain.js" {
+            for node in Node::iter() {
+                let name: &str = node.into();
+                if name.starts_with("ts-") {
+                    let bits = syntax_types::kind_bits(Kind::Node(node));
+                    assert_eq!(
+                        consumer.absent[bits],
+                        Flag::Raised,
+                        "plain.js must mark {node:?} as absent"
+                    );
+                }
+            }
+        }
+    }
+}
+
+struct DeferredAncConsumer {
+    verified_bin_ancestors: usize,
+    leaves_seen: usize,
+}
+
+struct DeferredAncWalk<'a, T>(&'a mut DeferredAncConsumer, &'a T);
+
+impl<'a, T> From<(&'a mut DeferredAncConsumer, &'a T)> for DeferredAncWalk<'a, T> {
+    fn from((consumer, tree): (&'a mut DeferredAncConsumer, &'a T)) -> Self {
+        Self(consumer, tree)
+    }
+}
+
+impl ryo_language::walk::concepts::tree_consumer::interface::TreeConsumerServicePort
+    for DeferredAncConsumer
+{
+    fn finish_unreported(&mut self) {}
+    fn syntax_diagnostic(&mut self, _: ryo_language::ByteSpan) {}
+    type Walk<
+        'a,
+        T: ryo_language::walk::concepts::syntax_tree::interface::SyntaxTreeServicePort + 'a,
+    >
+        = DeferredAncWalk<'a, T>
+    where
+        Self: 'a;
+    type LexicalWalk<
+        'a,
+        L: ryo_language::walk::concepts::syntax_tree::interface::LexicalFileServicePort + 'a,
+    >
+        = Round4NoopLex
+    where
+        Self: 'a;
+}
+
+struct DeferredAncVisitor<
+    'a,
+    T: ryo_language::walk::concepts::syntax_tree::interface::SyntaxTreeServicePort,
+> {
+    tree: &'a T,
+    bin_kind: ryo_language::KindBits,
+    lit_kind: ryo_language::KindBits,
+    out: &'a mut DeferredAncConsumer,
+}
+
+impl<T: ryo_language::walk::concepts::syntax_tree::interface::SyntaxTreeServicePort>
+    ryo_language::walk::concepts::syntax_tree::interface::PreorderVisitorServicePort<T::Node>
+    for DeferredAncVisitor<'_, T>
+{
+    fn interest(
+        &self,
+        kind: ryo_language::KindBits,
+    ) -> ryo_language::walk::concepts::syntax_tree::schema::NodeInterest {
+        use ryo_language::walk::concepts::syntax_tree::schema::NodeInterest;
+        if kind == self.bin_kind {
+            NodeInterest::AncestorsOnly
+        } else if kind == self.lit_kind {
+            NodeInterest::Visit
+        } else {
+            NodeInterest::DescendOnly
+        }
+    }
+    fn enter(
+        &mut self,
+        _: T::Node,
+        _: ryo_language::walk::concepts::syntax_tree::schema::NodeFacts,
+    ) -> Result<ryo_language::walk::concepts::syntax_tree::schema::WalkDecision, WalkError> {
+        Ok(ryo_language::walk::concepts::syntax_tree::schema::WalkDecision::Descend)
+    }
+    fn enter_ancestor(
+        &mut self,
+        node: T::Node,
+        kind: ryo_language::KindBits,
+    ) -> Result<ryo_language::walk::concepts::syntax_tree::schema::WalkDecision, WalkError> {
+        use ryo_language::walk::concepts::syntax_tree::schema::{
+            OperatorTag, TokenSelection, WalkDecision,
+        };
+        assert_eq!(kind, self.bin_kind);
+        let facts = self.tree.node(node);
+        assert!(
+            facts.span.end > facts.span.start,
+            "deferred ancestor span must resolve"
+        );
+        assert_ne!(
+            facts.tag,
+            OperatorTag::Absent,
+            "deferred binary operator tag must resolve"
+        );
+        let mut toks = Vec::new();
+        self.tree.tokens(node, TokenSelection::All, &mut toks);
+        assert!(!toks.is_empty(), "deferred ancestor tokens must resolve");
+        self.out.verified_bin_ancestors += 1;
+        Ok(WalkDecision::Descend)
+    }
+    fn leave(&mut self, _: T::Node) {}
+    fn visit_leaf(
+        &mut self,
+        _: T::Node,
+        _: ryo_language::walk::concepts::syntax_tree::schema::NodeFacts,
+    ) -> Result<(), WalkError> {
+        self.out.leaves_seen += 1;
+        Ok(())
+    }
+}
+
+impl<T: ryo_language::walk::concepts::syntax_tree::interface::SyntaxTreeServicePort>
+    ryo_language::walk::concepts::tree_consumer::interface::TreeWalkServicePort
+    for DeferredAncWalk<'_, T>
+{
+    fn run(&mut self) -> Result<(), WalkError> {
+        use crate::domain::nodes::types::Node;
+        use crate::domain::syntax::types::{self as syntax_types, Kind};
+        use ryo_language::walk::concepts::syntax_tree::interface::PreorderWalkServicePort as _;
+        let mut visitor = DeferredAncVisitor {
+            tree: self.1,
+            bin_kind: syntax_types::kind_bits(Kind::Node(Node::BinaryExpression)),
+            lit_kind: syntax_types::kind_bits(Kind::Node(Node::Literal)),
+            out: self.0,
+        };
+        T::Preorder::from((self.1, &mut visitor)).run()
+    }
+}
+
+#[test]
+fn deferred_ancestors_only_resolves_facts_and_inline_leaf_propagates_error() {
+    use ryo_language::SyntaxAcceptance;
+    let adapter = super::super::factory::new(QuietKit, UnitDecoder);
+    let mut storage = adapter.storage();
+    let mut consumer = DeferredAncConsumer {
+        verified_bin_ancestors: 0,
+        leaves_seen: 0,
+    };
+    assert_eq!(
+        open_outbound(
+            &adapter,
+            &mut consumer,
+            &mut storage,
+            NameText::from("anc.ts"),
+            ByteSlice::from(b"const x = 1 + 2;\n".as_slice()),
+        ),
+        Ok(SyntaxAcceptance::Accepted)
+    );
+    assert_eq!(consumer.verified_bin_ancestors, 1);
+    assert_eq!(consumer.leaves_seen, 2);
+}

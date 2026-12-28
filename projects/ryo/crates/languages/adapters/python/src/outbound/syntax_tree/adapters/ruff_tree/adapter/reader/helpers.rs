@@ -2,7 +2,9 @@
 
 use super::super::super::constants::{TARGET_RENDER_BUF_SOFT_CAP, TEXT_SCRATCH_SOFT_CAP};
 use super::super::super::passes::semantic::OccSummary;
-use super::super::super::passes::{annotations, binding_target, facts, token_masks, walk};
+use super::super::super::passes::{
+    annotations, binding_target, facts, semantic_arena, semantic_qual, token_masks, walk,
+};
 use super::super::super::types::{
     AnnotationLookup, AnnotationOrigin, AnnotationSource, FactBytesLookup, PackedOrigin,
     ParentNode, PyInterestTable, PyNode, ScopedSpan, SourceText, SpanKey, TokenKindMasks,
@@ -10,6 +12,7 @@ use super::super::super::types::{
 use super::super::TreePoint;
 use super::RuffTreeReader;
 use crate::domain::labels::types::Field;
+use crate::domain::nodes::types::Node;
 use crate::domain::syntax::types::{self as syntax_types, Kind};
 use crate::domain::tokens::types::Token;
 use ruff_python_ast::AnyNodeRef;
@@ -120,6 +123,33 @@ impl<'ast, I> RuffTreeReader<'ast, I> {
                 self.annotations,
             )
         })
+    }
+
+    /// Whether `ast` can possibly resolve to a non-empty `SyntaxProperty::QualifiedName` in this file.
+    ///
+    /// Returns `Flag::Lowered` without building `PySemantic` when `ast` is not a `Load`-context
+    /// `ExprName`/`ExprAttribute` chain, or when the file has zero `import` tokens and the chain
+    /// root is neither a version-appropriate builtin/magic global nor a class dunder (`__module__`/`__qualname__`).
+    #[inline]
+    pub(super) fn can_have_qualified_name(&self, ast: AnyNodeRef<'_>) -> Flag {
+        let semantic_qual::LoadHead::Name(head) = semantic_qual::load_chain_head(ast) else {
+            return Flag::Lowered;
+        };
+        if self.semantic_built.get() == Flag::Raised {
+            return Flag::Raised;
+        }
+        let import_bits = const { syntax_types::kind_bits(Kind::Node(Node::Import)) };
+        if self.masks().absent_nodes[import_bits] == Flag::Lowered {
+            return Flag::Raised;
+        }
+        if matches!(head.0, "__module__" | "__qualname__")
+            || semantic_arena::is_builtin_name(head, self.target_version, self.source_type)
+                == Flag::Raised
+        {
+            Flag::Raised
+        } else {
+            Flag::Lowered
+        }
     }
 
     /// Ensure the reusable `PySemantic` tables are populated for this file.

@@ -561,54 +561,86 @@ impl TokenEmitSink<'_> {
     }
 }
 
-/// Explicit state-machine phase for single-loop logical line-end resolution.
-enum LineEndState {
-    /// Advance `line_end` to the next `\n`, `\r`, or EOF.
-    FindLineEnd {
-        /// Current physical line-end cursor.
-        line_end: usize,
-    },
-    /// Scan tokens across multiline strings, f-strings, and t-strings spanning `line_end`.
-    ExtendStrings {
-        /// Unextended physical line end.
-        line_end: usize,
-        /// Furthest byte offset reached by spanning string tokens.
-        extended: usize,
-        /// Nesting depth of open f-strings.
-        fdepth: usize,
-        /// Nesting depth of open t-strings.
-        tdepth: usize,
-        /// Token cursor during this scan.
-        scan: usize,
-    },
-    /// Step backward across trailing horizontal whitespace (` `, `\t`, `\x0c`) before `\`.
-    TrimWs {
-        /// Physical line end before trailing whitespace.
-        line_end: usize,
-        /// Current reverse trim cursor.
-        trim: usize,
-    },
-    /// Advance `tok_idx` past every token ending at or before `pos`.
-    AdvanceTokens,
-}
-
 /// Update multiline-string logical-line bounds for one token during [`logical_line_end`].
+#[inline]
 fn step_string_token(tok: &RuffToken, ext: usize, fd: usize, td: usize) -> (usize, usize, usize) {
     let te = tok.end().to_usize();
     let kind = tok.kind();
     if kind == TokenKind::FStringStart {
-        (ext, fd + 1, td)
+        (ext, fd + 1_usize, td)
     } else if kind == TokenKind::FStringEnd {
-        (ext.max(te), fd.saturating_sub(1), td)
+        (ext.max(te), fd.saturating_sub(1_usize), td)
     } else if kind == TokenKind::TStringStart {
-        (ext, fd, td + 1)
+        (ext, fd, td + 1_usize)
     } else if kind == TokenKind::TStringEnd {
-        (ext.max(te), fd, td.saturating_sub(1))
-    } else if kind == TokenKind::String || fd > 0 || td > 0 {
+        (ext, fd, td.saturating_sub(1_usize))
+    } else if kind == TokenKind::String || fd > 0_usize || td > 0_usize {
         (ext.max(te), fd, td)
     } else {
         (ext, fd, td)
     }
+}
+
+/// Closed outcome of checking whether the token at `line_end` extends past the physical line.
+enum LineEndProbe {
+    /// Physical `line_end` has no spanning multiline string, f-string, or t-string.
+    Physical,
+    /// A single multiline `String` token extends directly to this byte offset.
+    DirectExtend(usize),
+    /// A quote-bearing line or spanning interpolated string requires scanning tokens from `pos`.
+    ScanFromPos,
+}
+
+/// Inspect the first token ending after `line_end` in O(log T) to classify multiline-string extension.
+#[inline]
+fn probe_line_end_tokens(
+    tokens: &[RuffToken],
+    bytes: &[u8],
+    pos: usize,
+    line_end: usize,
+    end_idx: usize,
+) -> LineEndProbe {
+    let Some(tok) = tokens.get(end_idx) else {
+        return LineEndProbe::Physical;
+    };
+    let kind = tok.kind();
+    let start = tok.start().to_usize();
+    if kind == TokenKind::Newline && start == line_end {
+        LineEndProbe::Physical
+    } else if kind == TokenKind::String && start <= line_end {
+        let before = bytes.get(pos..start).unwrap_or(&[]);
+        if before.iter().any(|&byte| byte == b'\'' || byte == b'"') {
+            LineEndProbe::ScanFromPos
+        } else {
+            LineEndProbe::DirectExtend(tok.end().to_usize())
+        }
+    } else if (kind == TokenKind::NonLogicalNewline && start == line_end) || start > line_end {
+        let line_bytes = bytes.get(pos..line_end).unwrap_or(&[]);
+        if line_bytes.iter().any(|&byte| byte == b'\'' || byte == b'"') {
+            LineEndProbe::ScanFromPos
+        } else {
+            LineEndProbe::Physical
+        }
+    } else {
+        LineEndProbe::ScanFromPos
+    }
+}
+
+/// Scan forward across `tokens` starting at `scan` to compute multiline string/f-string/t-string
+/// extension past `line_end`.
+#[inline]
+fn scan_string_extension(tokens: &[RuffToken], mut scan: usize, line_end: usize) -> usize {
+    let mut extended = line_end;
+    let mut fdepth = 0_usize;
+    let mut tdepth = 0_usize;
+    while let Some(tok) = tokens.get(scan) {
+        if tok.start().to_usize() > extended && fdepth == 0_usize && tdepth == 0_usize {
+            break;
+        }
+        (extended, fdepth, tdepth) = step_string_token(tok, extended, fdepth, tdepth);
+        scan += 1_usize;
+    }
+    extended
 }
 
 /// Resolve the physical end offset of the Python logical line containing `offset`
@@ -621,97 +653,56 @@ pub(in super::super) fn logical_line_end(
     let bytes = source.0.as_bytes();
     let len = bytes.len();
     let mut pos = usize::try_from(u32::from(offset)).unwrap_or(len).min(len);
-    let mut tok_idx = tokens.partition_point(|tok| tok.end().to_usize() <= pos);
-    let mut state = LineEndState::FindLineEnd { line_end: pos };
+    if pos >= len {
+        return Offset::from(u32::try_from(len).unwrap_or(u32::MAX));
+    }
     loop {
-        match state {
-            LineEndState::FindLineEnd { line_end } => {
-                if bytes
-                    .get(line_end)
-                    .is_some_and(|&byte| byte != b'\n' && byte != b'\r')
-                {
-                    state = LineEndState::FindLineEnd {
-                        line_end: line_end + 1,
-                    };
-                } else {
-                    state = LineEndState::ExtendStrings {
-                        line_end,
-                        extended: line_end,
-                        fdepth: 0,
-                        tdepth: 0,
-                        scan: tok_idx,
-                    };
-                }
+        let line_end = match bytes.get(pos..) {
+            Some(rest) => match rest.iter().position(|&byte| byte == b'\n' || byte == b'\r') {
+                Some(rel) => pos + rel,
+                None => len,
+            },
+            None => len,
+        };
+        let end_idx = tokens.partition_point(|tok| tok.end().to_usize() <= line_end);
+        match probe_line_end_tokens(tokens, bytes, pos, line_end, end_idx) {
+            LineEndProbe::Physical => {}
+            LineEndProbe::DirectExtend(extended) => {
+                pos = extended;
+                continue;
             }
-            LineEndState::ExtendStrings {
-                line_end,
-                extended,
-                fdepth,
-                tdepth,
-                scan,
-            } => {
-                if let Some(tok) = tokens.get(scan)
-                    && !(tok.start().to_usize() > extended && fdepth == 0 && tdepth == 0)
-                {
-                    let (extended, fdepth, tdepth) =
-                        step_string_token(tok, extended, fdepth, tdepth);
-                    state = LineEndState::ExtendStrings {
-                        line_end,
-                        extended,
-                        fdepth,
-                        tdepth,
-                        scan: scan + 1,
-                    };
-                } else if extended > line_end {
-                    tok_idx = scan;
+            LineEndProbe::ScanFromPos => {
+                let prefix = tokens.get(..end_idx).unwrap_or(tokens);
+                let start_idx = prefix.partition_point(|tok| tok.end().to_usize() <= pos);
+                let extended = scan_string_extension(tokens, start_idx, line_end);
+                if extended > line_end {
                     pos = extended;
-                    state = LineEndState::FindLineEnd { line_end: pos };
-                } else {
-                    state = LineEndState::TrimWs {
-                        line_end,
-                        trim: line_end,
-                    };
-                }
-            }
-            LineEndState::TrimWs { line_end, trim } => {
-                if trim > pos
-                    && bytes
-                        .get(trim - 1)
-                        .is_some_and(|byte| matches!(byte, b' ' | b'\t' | b'\x0c'))
-                {
-                    state = LineEndState::TrimWs {
-                        line_end,
-                        trim: trim - 1,
-                    };
-                } else {
-                    if trim > pos && bytes.get(trim - 1) == Some(&b'\\') && line_end < len {
-                        let next = if bytes.get(line_end) == Some(&b'\r')
-                            && bytes.get(line_end + 1) == Some(&b'\n')
-                        {
-                            line_end + 2
-                        } else {
-                            line_end + 1
-                        };
-                        if next > pos && next <= len {
-                            pos = next;
-                            state = LineEndState::AdvanceTokens;
-                            continue;
-                        }
-                    }
-                    return Offset::from(u32::try_from(line_end).unwrap_or(u32::MAX));
-                }
-            }
-            LineEndState::AdvanceTokens => {
-                if tokens
-                    .get(tok_idx)
-                    .is_some_and(|tok| tok.end().to_usize() <= pos)
-                {
-                    tok_idx += 1;
-                } else {
-                    state = LineEndState::FindLineEnd { line_end: pos };
+                    continue;
                 }
             }
         }
+        let mut trim = line_end;
+        while trim > pos
+            && bytes
+                .get(trim - 1_usize)
+                .is_some_and(|byte| matches!(byte, b' ' | b'\t' | b'\x0c'))
+        {
+            trim -= 1_usize;
+        }
+        if trim > pos && bytes.get(trim - 1_usize) == Some(&b'\\') && line_end < len {
+            let next = if bytes.get(line_end) == Some(&b'\r')
+                && bytes.get(line_end + 1_usize) == Some(&b'\n')
+            {
+                line_end + 2_usize
+            } else {
+                line_end + 1_usize
+            };
+            if next > pos && next <= len {
+                pos = next;
+                continue;
+            }
+        }
+        return Offset::from(u32::try_from(line_end).unwrap_or(u32::MAX));
     }
 }
 
@@ -725,6 +716,32 @@ pub(in super::super) fn push_file_tokens(
 ) {
     let end = u32::from(source_len);
     let mut emitter = TokenEmitter::new(selection, out);
+    if annotations.main_roots.is_empty() {
+        if emitter.wants_ws == Flag::Raised {
+            let mut cur = 0_u32;
+            for tok in parsed_tokens {
+                let start = tok.start().to_u32();
+                let tok_end = tok.end().to_u32();
+                emitter.push_gap_if_selected(Offset::from(cur), Offset::from(start));
+                emitter.emit_token_if_selected(
+                    tok.kind(),
+                    Offset::from(start),
+                    Offset::from(tok_end),
+                );
+                cur = cur.max(tok_end);
+            }
+            emitter.push_gap_if_selected(Offset::from(cur), Offset::from(end));
+        } else {
+            for tok in parsed_tokens {
+                emitter.emit_token_if_selected(
+                    tok.kind(),
+                    Offset::from(tok.start().to_u32()),
+                    Offset::from(tok.end().to_u32()),
+                );
+            }
+        }
+        return;
+    }
     let root = AnnEmitFrame {
         origin: EmitOrigin::MainFile,
         tokens: FrameTokens::Ruff(parsed_tokens),
@@ -739,3 +756,7 @@ pub(in super::super) fn push_file_tokens(
     };
     emitter.emit_frames(root, annotations);
 }
+
+#[cfg(test)]
+#[path = "tokens_test.rs"]
+mod tests;

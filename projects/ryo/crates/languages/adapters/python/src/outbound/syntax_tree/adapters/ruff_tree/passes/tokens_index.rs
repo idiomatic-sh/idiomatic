@@ -31,17 +31,10 @@ struct ChildSpanSink<'a> {
     sorted: Flag,
 }
 
-impl<'ast> ChildEmit<'ast> for ChildSpanSink<'_> {
+impl ChildSpanSink<'_> {
+    /// Record one direct child `TextRange` when non-empty and track monotonicity.
     #[inline]
-    fn emit(
-        &mut self,
-        _: AnyNodeRef<'ast>,
-        _: StringContext,
-        _: AnnotationOrigin,
-        ast: AnyNodeRef<'ast>,
-        _: Field,
-    ) {
-        let range = ast.range();
+    fn push_range(&mut self, range: ruff_text_size::TextRange) {
         let lo = range.start().to_u32();
         let hi = range.end().to_u32();
         if lo < hi {
@@ -55,41 +48,78 @@ impl<'ast> ChildEmit<'ast> for ChildSpanSink<'_> {
             });
         }
     }
+}
+
+impl<'ast> ChildEmit<'ast> for ChildSpanSink<'_> {
+    #[inline]
+    fn emit(
+        &mut self,
+        _: AnyNodeRef<'ast>,
+        _: StringContext,
+        _: AnnotationOrigin,
+        ast: AnyNodeRef<'ast>,
+        _: Field,
+    ) {
+        self.push_range(ast.range());
+    }
 
     #[inline]
     fn emit_ident(
         &mut self,
-        parent_ast: AnyNodeRef<'ast>,
-        child_strings: StringContext,
-        origin: AnnotationOrigin,
+        _: AnyNodeRef<'ast>,
+        _: StringContext,
+        _: AnnotationOrigin,
         ident: &'ast Identifier,
-        field: Field,
+        _: Field,
     ) {
-        self.emit(
-            parent_ast,
-            child_strings,
-            origin,
-            AnyNodeRef::Identifier(ident),
-            field,
-        );
+        self.push_range(ident.range);
     }
 
     #[inline]
     fn emit_expr(
         &mut self,
-        parent_ast: AnyNodeRef<'ast>,
-        child_strings: StringContext,
-        origin: AnnotationOrigin,
+        _: AnyNodeRef<'ast>,
+        _: StringContext,
+        _: AnnotationOrigin,
         expr: &'ast Expr,
-        field: Field,
+        _: Field,
     ) {
-        self.emit(
-            parent_ast,
-            child_strings,
-            origin,
-            AnyNodeRef::from(expr),
-            field,
-        );
+        let range = match expr {
+            Expr::Name(node) => node.range,
+            Expr::Attribute(node) => node.range,
+            Expr::Subscript(node) => node.range,
+            Expr::StringLiteral(node) => node.range,
+            Expr::NumberLiteral(node) => node.range,
+            Expr::BooleanLiteral(node) => node.range,
+            Expr::NoneLiteral(node) => node.range,
+            Expr::BinOp(node) => node.range,
+            Expr::Compare(node) => node.range,
+            Expr::Tuple(node) => node.range,
+            Expr::List(node) => node.range,
+            Expr::Dict(node) => node.range,
+            Expr::UnaryOp(node) => node.range,
+            Expr::BoolOp(node) => node.range,
+            Expr::Call(node) => node.range(),
+            other @ (Expr::Named(_)
+            | Expr::Lambda(_)
+            | Expr::If(_)
+            | Expr::Set(_)
+            | Expr::ListComp(_)
+            | Expr::SetComp(_)
+            | Expr::DictComp(_)
+            | Expr::Generator(_)
+            | Expr::Await(_)
+            | Expr::Yield(_)
+            | Expr::YieldFrom(_)
+            | Expr::FString(_)
+            | Expr::TString(_)
+            | Expr::BytesLiteral(_)
+            | Expr::EllipsisLiteral(_)
+            | Expr::Starred(_)
+            | Expr::Slice(_)
+            | Expr::IpyEscapeCommand(_)) => other.range(),
+        };
+        self.push_range(range);
     }
 }
 

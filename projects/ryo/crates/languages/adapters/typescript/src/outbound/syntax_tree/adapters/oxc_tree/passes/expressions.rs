@@ -7,7 +7,8 @@ pub(in super::super) use super::expressions_key::{
 use super::super::constants::{LITERAL_FALSE, LITERAL_NULL, LITERAL_TRUE};
 use super::super::schemas;
 use super::super::types::{
-    LexicalContext, NodeForm, OxcExpressionEffect, OxcKind, OxcNode, SourceText, TagBits,
+    DeferredFacts, LexicalContext, NodeForm, OxcExpressionEffect, OxcKind, OxcNode, SourceText,
+    TagBits,
 };
 use super::children;
 use crate::domain::fields::types::Field;
@@ -38,6 +39,7 @@ pub(super) fn wrap_ast_node(kind: AstKind<'_>) -> OxcNode<'_> {
         context: LexicalContext::Normal,
         leaf: Flag::Lowered,
         sib_edges: SiblingEdges::Both,
+        facts_state: DeferredFacts::Materialized,
     }
 }
 

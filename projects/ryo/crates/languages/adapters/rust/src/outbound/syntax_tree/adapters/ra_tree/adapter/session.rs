@@ -51,7 +51,7 @@ where
             LexedStr::new(Edition::CURRENT, text)
         });
         if let traversal::NestingCheck::ExceededAt(span) =
-            traversal::check_delimiter_nesting(&lexed, bom)
+            traversal::check_delimiter_nesting(LexemeText(text), &lexed, bom)
         {
             self.consumer.syntax_diagnostic(span);
             traversal::reset_storage(self.storage);

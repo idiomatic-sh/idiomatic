@@ -294,7 +294,12 @@ pub(super) fn assert_matches_oxc_semantic_early_errors(
         "expected parser acceptance for {file}"
     );
     let mut pure_spans = Vec::new();
-    early_syntax::collect(&parsed.program, &mut pure_spans).expect("early syntax check succeeds");
+    let absent = early_syntax::collect(&parsed.program, &mut pure_spans)
+        .expect("early syntax check succeeds");
+    assert_eq!(
+        absent[syntax_types::kind_bits(Kind::Node(Node::Program))],
+        ryo_language::Flag::Lowered
+    );
     let sem_errors = SemanticBuilder::new()
         .with_check_syntax_error(true)
         .build(&parsed.program)

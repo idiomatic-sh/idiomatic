@@ -2,7 +2,7 @@
 
 use super::super::passes::traversal::{self, WalkFrameMeta};
 use super::super::schemas::{self, GreenChild};
-use super::super::types::{FrameLeave, RaNode};
+use super::super::types::{FrameLeave, NodePosition, RaNode};
 use super::SyntaxTreeRaTreeService;
 use crate::domain::fields::interface::FieldsServicePort;
 use crate::domain::syntax::types as syntax_types;
@@ -12,7 +12,7 @@ use ryo_language::walk::concepts::syntax_tree::interface::{
     PreorderVisitorServicePort, PreorderWalkServicePort, SyntaxTreeServicePort as _,
 };
 use ryo_language::walk::concepts::syntax_tree::schema::{NodeInterest, WalkDecision};
-use ryo_language::{ByteSpan, Count, Flag, Instruments};
+use ryo_language::{ByteSpan, Count, FieldCode, Flag, Instruments};
 
 /// Bound preorder traversal session pairing a `SyntaxTreeRaTreeService` with one engine visitor.
 pub(crate) struct RaPreorderWalkService<'a, T, V> {
@@ -41,10 +41,17 @@ where
         let root = self.tree.root();
         let raw_root = schemas::raw_kind(root.green.0.kind().0);
         let root_kind = schemas::kind_of(raw_root);
-        let root_leave = match self.visitor.interest(syntax_types::kind_bits(root_kind)) {
+        let root_kind_bits = syntax_types::kind_bits(root_kind);
+        let root_leave = match self.visitor.interest(root_kind_bits) {
             NodeInterest::SkipSubtree => return Ok(()),
             NodeInterest::DescendOnly => FrameLeave::None,
-            NodeInterest::AncestorsOnly | NodeInterest::Visit => {
+            NodeInterest::AncestorsOnly => {
+                if self.visitor.enter_ancestor(root, root_kind_bits)? != WalkDecision::Descend {
+                    return Ok(());
+                }
+                FrameLeave::Leave(root)
+            }
+            NodeInterest::Visit => {
                 if self.visitor.enter(root, self.tree.node(root))? != WalkDecision::Descend {
                     return Ok(());
                 }
@@ -90,6 +97,20 @@ where
             }
             let next_leave = if interest == NodeInterest::DescendOnly {
                 FrameLeave::None
+            } else if interest == NodeInterest::AncestorsOnly {
+                let node = RaNode {
+                    green: input.green,
+                    start: input.span.start,
+                    field: FieldCode::NO_FIELD,
+                    ordinal: input.ordinal,
+                    position: NodePosition::Child,
+                    sib_edges: input.sib_edges,
+                };
+                if self.visitor.enter_ancestor(node, input.kind_bits)? == WalkDecision::Descend {
+                    FrameLeave::Leave(node)
+                } else {
+                    continue;
+                }
             } else {
                 let visit = self.tree.build_child_visit(input);
                 if leaf == Flag::Raised {

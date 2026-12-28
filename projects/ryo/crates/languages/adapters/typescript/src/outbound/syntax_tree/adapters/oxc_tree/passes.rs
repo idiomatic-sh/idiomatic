@@ -5,6 +5,7 @@ pub(super) mod child_stmt;
 pub(super) mod children;
 pub(super) mod early_syntax;
 pub(super) mod early_syntax_expr;
+pub(super) mod early_syntax_nodes;
 pub(super) mod early_syntax_redecl;
 pub(super) mod early_syntax_redecl_bind;
 pub(super) mod expressions;

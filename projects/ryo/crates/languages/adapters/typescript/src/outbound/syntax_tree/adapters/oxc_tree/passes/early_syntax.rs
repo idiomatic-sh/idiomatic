@@ -5,16 +5,19 @@
 //! zero `Scoping`, `SymbolTable`, `AstNodes`, or `ControlFlowGraph` construction.
 
 use super::early_syntax_expr::EarlySyntaxExpr;
+use super::early_syntax_nodes::PresentNodes;
 use super::early_syntax_redecl::{self, RedeclTracker, ScopeKind, ScriptStrictness};
 use super::early_syntax_redecl_bind::RedeclBinder;
+use crate::domain::nodes::types::Node;
 use oxc_ast::ast::{
-    ArrowFunctionExpression, AssignmentTarget, BindingPattern, CatchClause, Class, ClassElement,
-    Declaration, ExportDefaultDeclarationKind, Expression, ForStatementInit, ForStatementLeft,
-    Function, JSXElement, JSXFragment, Program, Statement, SwitchCase, TSEnumDeclaration,
-    TSEnumMemberName, TSModuleDeclaration, TSModuleDeclarationBody, VariableDeclaration,
+    ArrowFunctionExpression, AssignmentTarget, BindingPattern, CatchClause, Class, Declaration,
+    ExportDefaultDeclarationKind, Expression, ForStatementInit, ForStatementLeft, Function,
+    JSXElement, JSXFragment, Program, Statement, SwitchCase, TSEnumDeclaration, TSEnumMemberName,
+    TSModuleDeclaration, TSModuleDeclarationBody, TSModuleDeclarationName, VariableDeclaration,
 };
 use oxc_span::SourceType;
 use ryo_language::connection::errors::WalkError;
+use ryo_language::walk::concepts::syntax_tree::schema::KindMask;
 use ryo_language::{ByteSpan, Flag, Offset};
 
 /// Explicit stack frame for iterative early-syntax traversal (stack-safe on arbitrary nesting).
@@ -66,6 +69,8 @@ pub(super) struct EarlySyntaxChecker<'a, 'out> {
     redecl: RedeclTracker<'a>,
     /// Active iterative traversal worklist.
     pub(super) stack: Vec<VisitTask<'a>>,
+    /// Present `ESTree` node kinds accumulated during early-syntax traversal.
+    pub(super) present: PresentNodes,
     /// Output diagnostic byte spans.
     pub(super) out: &'out mut Vec<ByteSpan>,
 }
@@ -87,7 +92,12 @@ impl<'a> EarlySyntaxChecker<'a, '_> {
     /// Push declarator binding-pattern expressions and initializers for `var_decl`.
     pub(super) fn push_var_decl_exprs(&mut self, var_decl: &'a VariableDeclaration<'a>) {
         let strict = self.strict;
+        self.present.mark(Node::VariableDeclaration);
         for decl in var_decl.declarations.iter().rev() {
+            self.present.mark(Node::VariableDeclarator);
+            if let Some(ty) = decl.type_annotation.as_deref() {
+                self.present.mark_type_annotation(ty);
+            }
             if let Some(init) = &decl.init {
                 self.stack.push(VisitTask::Expr(init, strict));
             }
@@ -107,11 +117,13 @@ impl<'a> EarlySyntaxChecker<'a, '_> {
         } else if let ExportDefaultDeclarationKind::ClassDeclaration(class) = kind {
             self.redecl.bind_class_decl(class, self.out)?;
             self.stack.push(VisitTask::Class(class));
+        } else if let ExportDefaultDeclarationKind::TSInterfaceDeclaration(iface) = kind {
+            self.present.mark_ts_interface(iface);
         } else if let Some(expr) = kind.as_expression() {
             self.stack
                 .push(VisitTask::Expr(expr, ScriptStrictness::Strict));
         } else {
-            // Type-only default exports carry no executable statements or class bodies.
+            // Exhausted `ExportDefaultDeclarationKind` variants.
         }
         Ok(())
     }
@@ -120,12 +132,15 @@ impl<'a> EarlySyntaxChecker<'a, '_> {
     fn push_control_stmt(&mut self, stmt: &'a Statement<'a>) -> Result<(), WalkError> {
         let strict = self.strict;
         if let Statement::WhileStatement(whl) = stmt {
+            self.present.mark(Node::WhileStatement);
             self.stack.push(VisitTask::Stmt(&whl.body, strict));
             self.stack.push(VisitTask::Expr(&whl.test, strict));
         } else if let Statement::DoWhileStatement(dowhl) = stmt {
+            self.present.mark(Node::DoWhileStatement);
             self.stack.push(VisitTask::Expr(&dowhl.test, strict));
             self.stack.push(VisitTask::Stmt(&dowhl.body, strict));
         } else if let Statement::ForStatement(for_stmt) = stmt {
+            self.present.mark(Node::ForStatement);
             self.redecl.enter_scope(ScopeKind::Block, strict)?;
             self.stack.push(VisitTask::PopScope);
             self.stack.push(VisitTask::Stmt(&for_stmt.body, strict));
@@ -146,6 +161,7 @@ impl<'a> EarlySyntaxChecker<'a, '_> {
                 }
             }
         } else if let Statement::ForInStatement(for_in) = stmt {
+            self.present.mark(Node::ForInStatement);
             self.redecl.enter_scope(ScopeKind::Block, strict)?;
             self.stack.push(VisitTask::PopScope);
             self.stack.push(VisitTask::Stmt(&for_in.body, strict));
@@ -159,6 +175,7 @@ impl<'a> EarlySyntaxChecker<'a, '_> {
                 // Exhausted `ForStatementLeft` forms.
             }
         } else if let Statement::ForOfStatement(for_of) = stmt {
+            self.present.mark(Node::ForOfStatement);
             self.redecl.enter_scope(ScopeKind::Block, strict)?;
             self.stack.push(VisitTask::PopScope);
             self.stack.push(VisitTask::Stmt(&for_of.body, strict));
@@ -172,13 +189,20 @@ impl<'a> EarlySyntaxChecker<'a, '_> {
                 // Exhausted `ForStatementLeft` forms.
             }
         } else if let Statement::SwitchStatement(sw) = stmt {
+            self.present.mark(Node::SwitchStatement);
+            if !sw.cases.is_empty() {
+                self.present.mark(Node::SwitchCase);
+            }
             self.stack.push(VisitTask::SwitchCases(&sw.cases, strict));
             self.stack.push(VisitTask::Expr(&sw.discriminant, strict));
         } else if let Statement::TryStatement(try_stmt) = stmt {
+            self.present.mark(Node::TryStatement);
+            self.present.mark(Node::BlockStatement);
             if let Some(fin) = &try_stmt.finalizer {
                 self.stack.push(VisitTask::Block(&fin.body, strict));
             }
             if let Some(handler) = &try_stmt.handler {
+                self.present.mark(Node::CatchClause);
                 self.stack.push(VisitTask::Catch(handler, strict));
             }
             self.stack
@@ -206,6 +230,7 @@ impl<'a> EarlySyntaxChecker<'a, '_> {
         let strict = self.strict;
         match stmt {
             Statement::WithStatement(with_stmt) => {
+                self.present.mark(Node::WithStatement);
                 if strict == ScriptStrictness::Strict || self.source_type.is_typescript() {
                     self.out.push(ByteSpan {
                         start: Offset::from(with_stmt.span.start),
@@ -216,22 +241,27 @@ impl<'a> EarlySyntaxChecker<'a, '_> {
                 self.stack.push(VisitTask::Expr(&with_stmt.object, strict));
             }
             Statement::BlockStatement(block) => {
+                self.present.mark(Node::BlockStatement);
                 self.stack.push(VisitTask::Block(&block.body, strict));
             }
             Statement::ExpressionStatement(expr_stmt) => {
+                self.present.mark(Node::ExpressionStatement);
                 self.stack
                     .push(VisitTask::Expr(&expr_stmt.expression, strict));
             }
             Statement::ReturnStatement(ret) => {
+                self.present.mark(Node::ReturnStatement);
                 if let Some(arg) = &ret.argument {
                     self.stack.push(VisitTask::Expr(arg, strict));
                 }
             }
             Statement::ThrowStatement(throw_stmt) => {
+                self.present.mark(Node::ThrowStatement);
                 self.stack
                     .push(VisitTask::Expr(&throw_stmt.argument, strict));
             }
             Statement::IfStatement(if_stmt) => {
+                self.present.mark(Node::IfStatement);
                 if let Some(alt) = &if_stmt.alternate {
                     self.push_if_branch(alt)?;
                 }
@@ -246,6 +276,8 @@ impl<'a> EarlySyntaxChecker<'a, '_> {
             | Statement::SwitchStatement(_)
             | Statement::TryStatement(_) => self.push_control_stmt(stmt)?,
             Statement::LabeledStatement(labeled) => {
+                self.present.mark(Node::LabeledStatement);
+                self.present.mark(Node::Identifier);
                 self.stack.push(VisitTask::Stmt(&labeled.body, strict));
             }
             Statement::FunctionDeclaration(func) => {
@@ -261,9 +293,11 @@ impl<'a> EarlySyntaxChecker<'a, '_> {
                 self.push_var_decl_exprs(var_decl);
             }
             Statement::ExportDefaultDeclaration(exp) => {
+                self.present.mark(Node::ExportDefaultDeclaration);
                 self.push_export_default(&exp.declaration)?;
             }
             Statement::ExportNamedDeclaration(exp) => {
+                self.present.mark_export_named(exp);
                 if let Some(decl) = &exp.declaration {
                     self.stack
                         .push(VisitTask::Decl(decl, ScriptStrictness::Strict));
@@ -277,6 +311,7 @@ impl<'a> EarlySyntaxChecker<'a, '_> {
             | Statement::TSModuleDeclaration(_)
             | Statement::TSGlobalDeclaration(_) => self.visit_ts_or_import_stmt(stmt)?,
             Statement::TSExportAssignment(exp) => {
+                self.present.mark(Node::TSExportAssignment);
                 self.stack.push(VisitTask::Expr(&exp.expression, strict));
             }
             Statement::BreakStatement(_)
@@ -284,29 +319,94 @@ impl<'a> EarlySyntaxChecker<'a, '_> {
             | Statement::DebuggerStatement(_)
             | Statement::EmptyStatement(_)
             | Statement::ExportAllDeclaration(_)
-            | Statement::TSNamespaceExportDeclaration(_) => {}
+            | Statement::TSNamespaceExportDeclaration(_) => self.mark_leaf_stmt(stmt),
         }
         Ok(())
+    }
+
+    /// Mark leaf/terminal statements that push no child tasks.
+    fn mark_leaf_stmt(&mut self, stmt: &Statement<'_>) {
+        match stmt {
+            Statement::BreakStatement(brk) => {
+                self.present.mark(Node::BreakStatement);
+                if brk.label.is_some() {
+                    self.present.mark(Node::Identifier);
+                }
+            }
+            Statement::ContinueStatement(cont) => {
+                self.present.mark(Node::ContinueStatement);
+                if cont.label.is_some() {
+                    self.present.mark(Node::Identifier);
+                }
+            }
+            Statement::DebuggerStatement(_) => self.present.mark(Node::DebuggerStatement),
+            Statement::EmptyStatement(_) => self.present.mark(Node::EmptyStatement),
+            Statement::ExportAllDeclaration(exp) => self.present.mark_export_all(exp),
+            Statement::TSNamespaceExportDeclaration(_) => {
+                self.present.mark(Node::TSNamespaceExportDeclaration);
+                self.present.mark(Node::Identifier);
+            }
+            Statement::BlockStatement(_)
+            | Statement::DoWhileStatement(_)
+            | Statement::ExpressionStatement(_)
+            | Statement::ForInStatement(_)
+            | Statement::ForOfStatement(_)
+            | Statement::ForStatement(_)
+            | Statement::IfStatement(_)
+            | Statement::LabeledStatement(_)
+            | Statement::ReturnStatement(_)
+            | Statement::SwitchStatement(_)
+            | Statement::ThrowStatement(_)
+            | Statement::TryStatement(_)
+            | Statement::WhileStatement(_)
+            | Statement::WithStatement(_)
+            | Statement::VariableDeclaration(_)
+            | Statement::FunctionDeclaration(_)
+            | Statement::ClassDeclaration(_)
+            | Statement::TSTypeAliasDeclaration(_)
+            | Statement::TSInterfaceDeclaration(_)
+            | Statement::TSEnumDeclaration(_)
+            | Statement::TSModuleDeclaration(_)
+            | Statement::TSGlobalDeclaration(_)
+            | Statement::TSImportEqualsDeclaration(_)
+            | Statement::ImportDeclaration(_)
+            | Statement::ExportDefaultDeclaration(_)
+            | Statement::ExportNamedDeclaration(_)
+            | Statement::TSExportAssignment(_) => {}
+        }
     }
 
     /// Bind and traverse import or TypeScript-specific declaration statements.
     fn visit_ts_or_import_stmt(&mut self, stmt: &'a Statement<'a>) -> Result<(), WalkError> {
         let strict = self.strict;
         if let Statement::ImportDeclaration(imp) = stmt {
+            self.present.mark_import_decl(imp);
             RedeclBinder(&mut self.redecl).bind_import_decl(imp, self.out)?;
         } else if let Statement::TSImportEqualsDeclaration(imp) = stmt {
+            self.present.mark_ts_import_equals(imp);
             RedeclBinder(&mut self.redecl).bind_ts_import_equals(imp, self.out)?;
         } else if let Statement::TSTypeAliasDeclaration(alias) = stmt {
+            self.present.mark_ts_type_alias(alias);
             RedeclBinder(&mut self.redecl).bind_ts_type_alias(alias, self.out)?;
         } else if let Statement::TSInterfaceDeclaration(iface) = stmt {
+            self.present.mark_ts_interface(iface);
             RedeclBinder(&mut self.redecl).bind_ts_interface(iface, self.out)?;
         } else if let Statement::TSEnumDeclaration(en) = stmt {
+            self.present.mark_ts_enum(en);
             RedeclBinder(&mut self.redecl).bind_ts_enum(en, self.out)?;
             self.push_ts_enum_exprs(en, strict);
         } else if let Statement::TSModuleDeclaration(module_decl) = stmt {
+            self.mark_ts_module_header(module_decl);
             RedeclBinder(&mut self.redecl).bind_ts_module(module_decl, self.out)?;
             self.stack.push(VisitTask::TsModule(module_decl, strict));
         } else if let Statement::TSGlobalDeclaration(global_decl) = stmt {
+            self.present.mark(Node::TSModuleDeclaration);
+            self.present.mark(Node::Identifier);
+            self.present.mark(Node::TSModuleBlock);
+            if !global_decl.body.directives.is_empty() {
+                self.present.mark(Node::ExpressionStatement);
+                self.present.mark(Node::Literal);
+            }
             self.redecl.enter_scope(ScopeKind::TsModule, strict)?;
             self.stack.push(VisitTask::PopScope);
             self.stack
@@ -315,6 +415,16 @@ impl<'a> EarlySyntaxChecker<'a, '_> {
             // Unreachable for callers passing only TS/import declaration statements.
         }
         Ok(())
+    }
+
+    /// Mark the header kinds (`TSModuleDeclaration` + id) of a `TSModuleDeclaration`.
+    #[inline]
+    fn mark_ts_module_header(&mut self, module_decl: &TSModuleDeclaration<'_>) {
+        self.present.mark(Node::TSModuleDeclaration);
+        match &module_decl.id {
+            TSModuleDeclarationName::Identifier(_) => self.present.mark(Node::Identifier),
+            TSModuleDeclarationName::StringLiteral(_) => self.present.mark(Node::Literal),
+        }
     }
 
     /// Push executable member expressions of a `TSEnumDeclaration` onto `self.stack` in reverse source order.
@@ -354,55 +464,12 @@ impl<'a> EarlySyntaxChecker<'a, '_> {
 
     /// Push child items of a `Class` and check its body for duplicate class elements.
     fn visit_class(&mut self, class: &'a Class<'a>) -> Result<(), WalkError> {
-        EarlySyntaxExpr(self).check_class_body(&class.body);
+        self.present.mark_class_header(class);
+        super::early_syntax_expr::ClassBodyHelper(self).check_class_body(&class.body);
         self.redecl
             .enter_scope(ScopeKind::Block, ScriptStrictness::Strict)?;
         self.stack.push(VisitTask::PopScope);
-        for elem in class.body.body.iter().rev() {
-            match elem {
-                ClassElement::MethodDefinition(method) => {
-                    self.stack
-                        .push(VisitTask::Function(&method.value, ScriptStrictness::Strict));
-                    if method.computed
-                        && let Some(key_expr) = method.key.as_expression()
-                    {
-                        self.stack
-                            .push(VisitTask::Expr(key_expr, ScriptStrictness::Strict));
-                    }
-                    self.push_decorators(&method.decorators, ScriptStrictness::Strict);
-                }
-                ClassElement::PropertyDefinition(prop) => {
-                    if let Some(val) = &prop.value {
-                        self.stack
-                            .push(VisitTask::Expr(val, ScriptStrictness::Strict));
-                    }
-                    if prop.computed
-                        && let Some(key_expr) = prop.key.as_expression()
-                    {
-                        self.stack
-                            .push(VisitTask::Expr(key_expr, ScriptStrictness::Strict));
-                    }
-                    self.push_decorators(&prop.decorators, ScriptStrictness::Strict);
-                }
-                ClassElement::AccessorProperty(prop) => {
-                    if let Some(val) = &prop.value {
-                        self.stack
-                            .push(VisitTask::Expr(val, ScriptStrictness::Strict));
-                    }
-                    if prop.computed
-                        && let Some(key_expr) = prop.key.as_expression()
-                    {
-                        self.stack
-                            .push(VisitTask::Expr(key_expr, ScriptStrictness::Strict));
-                    }
-                    self.push_decorators(&prop.decorators, ScriptStrictness::Strict);
-                }
-                ClassElement::StaticBlock(block) => {
-                    self.stack.push(VisitTask::StaticBlock(&block.body));
-                }
-                ClassElement::TSIndexSignature(_) => {}
-            }
-        }
+        super::early_syntax_expr::ClassBodyHelper(self).push_class_elements(&class.body);
         if let Some(super_class) = &class.super_class {
             self.stack
                 .push(VisitTask::Expr(super_class, ScriptStrictness::Strict));
@@ -428,26 +495,38 @@ impl<'a> EarlySyntaxChecker<'a, '_> {
                 self.push_var_decl_exprs(var_decl);
             }
             Declaration::TSModuleDeclaration(module_decl) => {
+                self.mark_ts_module_header(module_decl);
                 RedeclBinder(&mut self.redecl).bind_ts_module(module_decl, self.out)?;
                 self.stack.push(VisitTask::TsModule(module_decl, strict));
             }
             Declaration::TSGlobalDeclaration(global_decl) => {
+                self.present.mark(Node::TSModuleDeclaration);
+                self.present.mark(Node::Identifier);
+                self.present.mark(Node::TSModuleBlock);
+                if !global_decl.body.directives.is_empty() {
+                    self.present.mark(Node::ExpressionStatement);
+                    self.present.mark(Node::Literal);
+                }
                 self.redecl.enter_scope(ScopeKind::TsModule, strict)?;
                 self.stack.push(VisitTask::PopScope);
                 self.stack
                     .push(VisitTask::Stmts(&global_decl.body.body, strict));
             }
             Declaration::TSTypeAliasDeclaration(alias) => {
+                self.present.mark_ts_type_alias(alias);
                 RedeclBinder(&mut self.redecl).bind_ts_type_alias(alias, self.out)?;
             }
             Declaration::TSInterfaceDeclaration(iface) => {
+                self.present.mark_ts_interface(iface);
                 RedeclBinder(&mut self.redecl).bind_ts_interface(iface, self.out)?;
             }
             Declaration::TSEnumDeclaration(en) => {
+                self.present.mark_ts_enum(en);
                 RedeclBinder(&mut self.redecl).bind_ts_enum(en, self.out)?;
                 self.push_ts_enum_exprs(en, strict);
             }
             Declaration::TSImportEqualsDeclaration(imp) => {
+                self.present.mark_ts_import_equals(imp);
                 RedeclBinder(&mut self.redecl).bind_ts_import_equals(imp, self.out)?;
             }
         }
@@ -482,8 +561,10 @@ impl<'a> EarlySyntaxChecker<'a, '_> {
         strict: ScriptStrictness,
     ) -> Result<(), WalkError> {
         if func.is_typescript_syntax() {
+            self.present.mark_function_header(func, Flag::Raised);
             return early_syntax_redecl::check_signature_params(&func.params, self.out);
         }
+        self.present.mark_function_header(func, Flag::Lowered);
         let inner_strict = if strict == ScriptStrictness::Strict
             || func
                 .body
@@ -511,6 +592,7 @@ impl<'a> EarlySyntaxChecker<'a, '_> {
         arrow: &'a ArrowFunctionExpression<'a>,
         strict: ScriptStrictness,
     ) -> Result<(), WalkError> {
+        self.present.mark_arrow_header(arrow);
         let inner_strict = if strict == ScriptStrictness::Strict
             || has_use_strict(&arrow.body.directives) == Flag::Raised
         {
@@ -521,8 +603,12 @@ impl<'a> EarlySyntaxChecker<'a, '_> {
         self.redecl.enter_scope(ScopeKind::Function, inner_strict)?;
         self.stack.push(VisitTask::PopScope);
         RedeclBinder(&mut self.redecl).bind_formal_params(&arrow.params, inner_strict, self.out)?;
-        self.stack
-            .push(VisitTask::Stmts(&arrow.body.statements, inner_strict));
+        if let Some(expr) = arrow.get_expression() {
+            self.stack.push(VisitTask::Expr(expr, inner_strict));
+        } else {
+            self.stack
+                .push(VisitTask::Stmts(&arrow.body.statements, inner_strict));
+        }
         self.push_param_exprs(&arrow.params, inner_strict);
         Ok(())
     }
@@ -563,6 +649,9 @@ impl<'a> EarlySyntaxChecker<'a, '_> {
                 self.stack
                     .push(VisitTask::Stmts(&handler.body.body, strict));
                 if let Some(param) = &handler.param {
+                    if let Some(ty) = param.type_annotation.as_deref() {
+                        self.present.mark_type_annotation(ty);
+                    }
                     RedeclBinder(&mut self.redecl).bind_catch_param(param, self.out)?;
                     self.stack
                         .push(VisitTask::BindingPat(&param.pattern, strict));
@@ -599,6 +688,9 @@ impl<'a> EarlySyntaxChecker<'a, '_> {
                 EarlySyntaxExpr(self).visit_jsx_element(elem);
             }
             VisitTask::JsxFragment(frag, strict) => {
+                self.present.mark(Node::JSXFragment);
+                self.present.mark(Node::JSXOpeningFragment);
+                self.present.mark(Node::JSXClosingFragment);
                 self.strict = strict;
                 EarlySyntaxExpr(self).push_jsx_children(&frag.children);
             }
@@ -617,6 +709,11 @@ impl<'a> EarlySyntaxChecker<'a, '_> {
         };
         match body {
             TSModuleDeclarationBody::TSModuleBlock(block) => {
+                self.present.mark(Node::TSModuleBlock);
+                if !block.directives.is_empty() {
+                    self.present.mark(Node::ExpressionStatement);
+                    self.present.mark(Node::Literal);
+                }
                 let inner_strict = if strict == ScriptStrictness::Strict
                     || has_use_strict(&block.directives) == Flag::Raised
                 {
@@ -629,6 +726,7 @@ impl<'a> EarlySyntaxChecker<'a, '_> {
                 self.stack.push(VisitTask::Stmts(&block.body, inner_strict));
             }
             TSModuleDeclarationBody::TSModuleDeclaration(inner) => {
+                self.mark_ts_module_header(inner);
                 self.redecl.enter_scope(ScopeKind::TsModule, strict)?;
                 self.stack.push(VisitTask::PopScope);
                 RedeclBinder(&mut self.redecl).bind_ts_module(inner, self.out)?;
@@ -639,14 +737,20 @@ impl<'a> EarlySyntaxChecker<'a, '_> {
     }
 }
 
-/// Collect pure-AST early syntax diagnostics into `out` without building `oxc_semantic`.
+/// Collect pure-AST early syntax diagnostics into `out` and return the sound absent-node `KindMask`.
 pub(in super::super) fn collect(
     program: &Program<'_>,
     out: &mut Vec<ByteSpan>,
-) -> Result<(), WalkError> {
+) -> Result<KindMask, WalkError> {
     out.clear();
+    let mut present = PresentNodes::empty();
+    present.mark(Node::Program);
+    if !program.directives.is_empty() {
+        present.mark(Node::ExpressionStatement);
+        present.mark(Node::Literal);
+    }
     if program.body.is_empty() {
-        return Ok(());
+        return Ok(present.into_absent_mask());
     }
     let root_strict =
         if program.source_type.is_module() || has_use_strict(&program.directives) == Flag::Raised {
@@ -659,6 +763,7 @@ pub(in super::super) fn collect(
         strict: root_strict,
         redecl: RedeclTracker::new(program.source_type, root_strict),
         stack: Vec::with_capacity(32),
+        present,
         out,
     };
     checker
@@ -667,5 +772,5 @@ pub(in super::super) fn collect(
     while let Some(task) = checker.stack.pop() {
         checker.step_task(task)?;
     }
-    Ok(())
+    Ok(checker.present.into_absent_mask())
 }

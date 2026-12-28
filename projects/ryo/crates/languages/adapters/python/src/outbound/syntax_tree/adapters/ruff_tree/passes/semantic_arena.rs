@@ -108,6 +108,26 @@ pub(super) struct SemanticArena<'ast, 's> {
     import_intern: FxHashMap<(OptModulePrefix, &'ast str), u32>,
 }
 
+/// Whether `name` is a version-appropriate Python builtin or magic global.
+#[inline]
+pub(in super::super) fn is_builtin_name(
+    name: IdentSlice<'_>,
+    target_version: PythonVersion,
+    source_type: PySourceType,
+) -> Flag {
+    let minor = target_version.minor;
+    let is_magic_global = matches!(
+        name.0,
+        "WindowsError" | "__annotations__" | "__builtins__" | "__warningregistry__" | "__file__"
+    ) || (minor < 15 && name.0 == "__cached__")
+        || (minor >= 14 && name.0 == "__annotate__");
+    if is_magic_global || builtins::is_python_builtin(name.0, minor, source_type.is_ipynb()) {
+        Flag::Raised
+    } else {
+        Flag::Lowered
+    }
+}
+
 impl<'ast, 's> SemanticArena<'ast, 's> {
     /// Initialize a fresh `SemanticArena` backed by reusable worker-local buffers.
     pub(super) fn new(
@@ -643,23 +663,7 @@ impl<'ast, 's> SemanticArena<'ast, 's> {
     /// Whether `name` is a version-appropriate Python builtin or magic global.
     #[inline]
     pub(super) fn is_builtin_name(&self, name: IdentSlice<'_>) -> Flag {
-        let minor = self.target_version.minor;
-        let is_magic_global = matches!(
-            name.0,
-            "WindowsError"
-                | "__annotations__"
-                | "__builtins__"
-                | "__warningregistry__"
-                | "__file__"
-        ) || (minor < 15 && name.0 == "__cached__")
-            || (minor >= 14 && name.0 == "__annotate__");
-        if is_magic_global
-            || builtins::is_python_builtin(name.0, minor, self.source_type.is_ipynb())
-        {
-            Flag::Raised
-        } else {
-            Flag::Lowered
-        }
+        is_builtin_name(name, self.target_version, self.source_type)
     }
 
     /// Whether deferred annotations are active (PEP 563 `from __future__ import annotations` or `.pyi`).

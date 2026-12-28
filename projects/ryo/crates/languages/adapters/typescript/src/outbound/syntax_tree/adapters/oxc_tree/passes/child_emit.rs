@@ -3,8 +3,8 @@
 use super::super::constants::{IMPORT_META, IMPORT_OPTIONS_KEY, NEW_TARGET};
 use super::super::schemas;
 use super::super::types::{
-    ChildCollector, FieldFilter, InterestFilter, LexicalContext, ListIndex, ListLen, MetaKind,
-    NodeForm, OptionalNode, OxcKind, OxcNode, ParentContext, PrevSibling, TagBits,
+    ChildCollector, DeferredFacts, FieldFilter, InterestFilter, LexicalContext, ListIndex, ListLen,
+    MetaKind, NodeForm, OptionalNode, OxcKind, OxcNode, ParentContext, PrevSibling, TagBits,
 };
 use crate::domain::fields::types::Field;
 use crate::domain::nodes::types::Node;
@@ -85,10 +85,16 @@ pub(super) const fn list_sib_edges(
     }
 }
 
-/// Monomorphized zero-alloc child sink (vector collection or direct recursive preorder walk).
+/// Monomorphized zero-alloc child sink (vector collection or direct iterative preorder walk).
 pub(in super::super) trait NodeSink<'ast> {
     /// Accept one fully classified `ESTree` child node.
     fn accept(&mut self, node: OxcNode<'ast>);
+
+    /// Accept one `ESTree` child node paired with its pre-evaluated `NodeInterest`.
+    #[inline]
+    fn accept_classified(&mut self, node: OxcNode<'ast>, _: NodeInterest) {
+        self.accept(node);
+    }
 }
 
 impl<'ast> NodeSink<'ast> for Vec<OxcNode<'ast>> {
@@ -123,10 +129,13 @@ pub(super) fn interest_of<S>(collector: &ChildCollector<'_, S>, node: Node) -> N
     }
 }
 
-/// Push one `OxcNode` into `collector` if it passes the field filter.
+/// Push one `OxcNode` with pre-evaluated `NodeInterest` into `collector` if it passes the field filter.
 #[inline]
-pub(super) fn push_item<'ast, S>(collector: &mut ChildCollector<'_, S>, mut node: OxcNode<'ast>)
-where
+fn push_item_classified<'ast, S>(
+    collector: &mut ChildCollector<'_, S>,
+    mut node: OxcNode<'ast>,
+    interest: NodeInterest,
+) where
     S: NodeSink<'ast>,
 {
     let accepted = match collector.wanted {
@@ -139,8 +148,28 @@ where
             node.context = refined_child_context(collector.parent_ctx, node.kind, node.context);
         }
         node.sib_edges = collector.sib_edges;
-        collector.out.accept(node);
+        collector.out.accept_classified(node, interest);
     }
+}
+
+/// Push one `OxcNode` into `collector` if it passes the field and interest filters.
+#[inline]
+pub(super) fn push_item<'ast, S>(collector: &mut ChildCollector<'_, S>, node: OxcNode<'ast>)
+where
+    S: NodeSink<'ast>,
+{
+    let interest = if collector.wanted == FieldFilter::All {
+        let interest = interest_of(collector, node.node);
+        if interest == NodeInterest::SkipSubtree
+            || (node.leaf == Flag::Raised && interest != NodeInterest::Visit)
+        {
+            return;
+        }
+        interest
+    } else {
+        NodeInterest::Visit
+    };
+    push_item_classified(collector, node, interest);
 }
 
 /// Whether a native `AstKind` is guaranteed to have zero direct child productions.
@@ -212,6 +241,7 @@ pub(super) fn make_native(kind: AstKind<'_>, field: Field, len: Offset) -> Optio
         context: LexicalContext::Normal,
         leaf: is_native_leaf(kind),
         sib_edges: SiblingEdges::Both,
+        facts_state: DeferredFacts::Materialized,
     })
 }
 
@@ -232,28 +262,19 @@ pub(super) fn push_native<'ast, S>(
         return;
     };
     let leaf = is_native_leaf(kind);
-    let mut descend_only = Flag::Lowered;
-    if out.wanted == FieldFilter::All {
+    let interest = if out.wanted == FieldFilter::All {
         let interest = interest_of(out, node);
         if interest == NodeInterest::SkipSubtree
             || (leaf == Flag::Raised && interest != NodeInterest::Visit)
         {
             return;
         }
-        if interest == NodeInterest::DescendOnly {
-            descend_only = Flag::Raised;
-        }
-    }
-    let oxc_kind = OxcKind::Native(kind);
-    let (span, tag_raw) = if descend_only == Flag::Raised {
-        (
-            ByteSpan {
-                start: Offset::from(0_u32),
-                end: Offset::from(0_u32),
-            },
-            TagBits(u16::MAX),
-        )
+        interest
     } else {
+        NodeInterest::Visit
+    };
+    let oxc_kind = OxcKind::Native(kind);
+    let (span, tag_raw, facts_state) = if interest == NodeInterest::Visit {
         let mut raw = kind.span();
         if let AstKind::TemplateElement(elem) = kind {
             raw.start = raw.start.saturating_sub(1);
@@ -263,9 +284,22 @@ pub(super) fn push_native<'ast, S>(
             OperatorTag::Absent => TagBits(u16::MAX),
             OperatorTag::Kind(bits) => TagBits(u16::from(bits)),
         };
-        (schemas::byte_span(raw), tag_raw)
+        (
+            schemas::byte_span(raw),
+            tag_raw,
+            DeferredFacts::Materialized,
+        )
+    } else {
+        (
+            ByteSpan {
+                start: Offset::from(0_u32),
+                end: Offset::from(0_u32),
+            },
+            TagBits(u16::MAX),
+            DeferredFacts::Deferred,
+        )
     };
-    push_item(
+    push_item_classified(
         out,
         OxcNode {
             kind: oxc_kind,
@@ -276,7 +310,9 @@ pub(super) fn push_native<'ast, S>(
             context: LexicalContext::Normal,
             leaf,
             sib_edges: SiblingEdges::Both,
+            facts_state,
         },
+        interest,
     );
 }
 
@@ -300,6 +336,7 @@ pub(super) fn push_jsx_ident<'ast, S>(
             context: LexicalContext::JsxName,
             leaf: is_native_leaf(kind),
             sib_edges: SiblingEdges::Both,
+            facts_state: DeferredFacts::Materialized,
         },
     );
 }
@@ -321,6 +358,7 @@ where
             context: LexicalContext::Normal,
             leaf: Flag::Raised,
             sib_edges: SiblingEdges::Both,
+            facts_state: DeferredFacts::Materialized,
         },
     );
 }
@@ -358,7 +396,7 @@ where
         if self.wanted == FieldFilter::All && interest_of(self, node) != NodeInterest::Visit {
             return;
         }
-        push_item(
+        push_item_classified(
             self,
             OxcNode {
                 kind: OxcKind::Native(kind),
@@ -369,17 +407,25 @@ where
                 context: LexicalContext::Normal,
                 leaf: Flag::Raised,
                 sib_edges: SiblingEdges::Both,
+                facts_state: DeferredFacts::Materialized,
             },
+            NodeInterest::Visit,
         );
     }
 
     /// Push a fast-path branch expression node without running full `map_node_kind`/`operator_tag`.
     #[inline]
     fn push_fast_branch(&mut self, kind: AstKind<'ast>, node: Node, field: FieldCode, span: Span) {
-        if self.wanted == FieldFilter::All && interest_of(self, node) == NodeInterest::SkipSubtree {
-            return;
-        }
-        push_item(
+        let interest = if self.wanted == FieldFilter::All {
+            let interest = interest_of(self, node);
+            if interest == NodeInterest::SkipSubtree {
+                return;
+            }
+            interest
+        } else {
+            NodeInterest::Visit
+        };
+        push_item_classified(
             self,
             OxcNode {
                 kind: OxcKind::Native(kind),
@@ -390,7 +436,9 @@ where
                 context: LexicalContext::Normal,
                 leaf: Flag::Lowered,
                 sib_edges: SiblingEdges::Both,
+                facts_state: DeferredFacts::Materialized,
             },
+            interest,
         );
     }
 

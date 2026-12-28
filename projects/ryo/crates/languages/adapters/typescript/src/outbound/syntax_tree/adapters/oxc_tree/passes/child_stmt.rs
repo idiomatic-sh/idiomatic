@@ -2,8 +2,8 @@
 
 use super::super::schemas;
 use super::super::types::{
-    ChildCollector, DecoratorPlacement, LexicalContext, ListIndex, ListLen, NodeForm, OptionalKind,
-    OxcKind, OxcNode, PrevSibling, TagBits,
+    ChildCollector, DecoratorPlacement, DeferredFacts, LexicalContext, ListIndex, ListLen,
+    NodeForm, OptionalKind, OxcKind, OxcNode, PrevSibling, TagBits,
 };
 use super::child_emit::{self, NodeSink};
 use crate::domain::fields::types::Field;
@@ -161,6 +161,7 @@ pub(super) fn push_binding<'ast, S>(
             context: LexicalContext::Normal,
             leaf,
             sib_edges: SiblingEdges::Both,
+            facts_state: DeferredFacts::Materialized,
         },
     );
 }
@@ -187,6 +188,7 @@ pub(super) fn push_param_inner<'ast, S>(
                 context: LexicalContext::Normal,
                 leaf: Flag::Lowered,
                 sib_edges: SiblingEdges::Both,
+                facts_state: DeferredFacts::Materialized,
             },
         );
         return;
@@ -238,6 +240,7 @@ pub(super) fn push_params<'ast, S>(
                     context: LexicalContext::Normal,
                     leaf: Flag::Lowered,
                     sib_edges: SiblingEdges::Both,
+                    facts_state: DeferredFacts::Materialized,
                 },
             );
         } else {

@@ -2,8 +2,8 @@
 
 use super::super::schemas;
 use super::super::types::{
-    ChildCollector, LexicalContext, ListIndex, ListLen, OptionalKind, OxcKind, OxcNode,
-    ParentContext, PrevSibling, TagBits,
+    ChildCollector, DeferredFacts, LexicalContext, ListIndex, ListLen, OptionalKind, OxcKind,
+    OxcNode, ParentContext, PrevSibling, TagBits,
 };
 use super::child_emit::NodeSink;
 use super::{child_emit, child_stmt};
@@ -81,6 +81,7 @@ pub(super) fn push_assign_ident_prop<'ast, S>(
             context: LexicalContext::Alias,
             leaf: Flag::Raised,
             sib_edges: SiblingEdges::Both,
+            facts_state: DeferredFacts::Materialized,
         },
     );
     if prop.init.is_some() {
@@ -95,6 +96,7 @@ pub(super) fn push_assign_ident_prop<'ast, S>(
                 context: LexicalContext::Normal,
                 leaf: Flag::Lowered,
                 sib_edges: SiblingEdges::Both,
+                facts_state: DeferredFacts::Materialized,
             },
         );
     } else {

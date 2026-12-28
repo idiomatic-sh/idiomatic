@@ -653,7 +653,25 @@ pub(in super::super) enum NestingCheck {
 }
 
 /// Check lexed delimiter nesting depth in `O(T)` before calling recursive-descent `ra_ap_parser`.
-pub(in super::super) fn check_delimiter_nesting(lexed: &LexedStr<'_>, bom: Offset) -> NestingCheck {
+pub(in super::super) fn check_delimiter_nesting(
+    source: LexemeText<'_>,
+    lexed: &LexedStr<'_>,
+    bom: Offset,
+) -> NestingCheck {
+    if lexed.len() <= MAX_DELIMITER_NESTING_DEPTH {
+        return NestingCheck::Safe;
+    }
+    let bytes = source.0.as_bytes();
+    if bytes.len() <= MAX_DELIMITER_NESTING_DEPTH {
+        return NestingCheck::Safe;
+    }
+    let mut open_count = 0_usize;
+    for &byte in bytes {
+        open_count += usize::from(byte == b'(' || byte == b'{' || byte == b'[');
+    }
+    if open_count <= MAX_DELIMITER_NESTING_DEPTH {
+        return NestingCheck::Safe;
+    }
     let mut depth = 0_usize;
     let bom_bytes = u32::from(bom);
     for idx in 0_usize..lexed.len() {

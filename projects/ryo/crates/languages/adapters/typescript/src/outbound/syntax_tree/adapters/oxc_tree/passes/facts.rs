@@ -5,8 +5,9 @@ mod nesting;
 pub(in super::super) use self::nesting::{NestingCheck, check_delimiter_nesting};
 
 use super::super::constants::{ALLOCATOR_RETAIN_BYTES, ESCAPE_MARKER};
+use super::super::schemas;
 use super::super::types::{
-    AccessCounts, CachedPattern, InlineDigest, LazySemantic, NativeLookup, NodeKey,
+    AccessCounts, CachedPattern, DeferredFacts, InlineDigest, LazySemantic, NativeLookup, NodeKey,
     NumericExactSpec, OxcExpressionEffect, OxcFactMiss, OxcKind, OxcNode, PatternEvalCtx,
     ResolveCtx, ScopingRef, SourceText,
 };
@@ -113,7 +114,7 @@ pub(in super::super) fn reset_arena(arena: &mut Allocator) {
     }
 }
 
-/// Project `NodeFacts` from an `OxcNode` handle.
+/// Project `NodeFacts` from an already-materialized `OxcNode` handle.
 #[inline]
 pub(in super::super) fn node_facts_of(node: OxcNode<'_>) -> NodeFacts {
     NodeFacts {
@@ -125,6 +126,38 @@ pub(in super::super) fn node_facts_of(node: OxcNode<'_>) -> NodeFacts {
             OperatorTag::Kind(KindBits(node.tag_raw.0))
         },
         span: node.span,
+    }
+}
+
+/// Resolve the exact `ByteSpan` of `node`, materializing deferred spans on demand.
+#[inline]
+pub(in super::super) fn resolve_node_span(node: OxcNode<'_>, source_len: Offset) -> ByteSpan {
+    if node.facts_state == DeferredFacts::Materialized {
+        return node.span;
+    }
+    if let OxcKind::Native(kind) = node.kind {
+        let mut raw = kind.span();
+        if let AstKind::TemplateElement(elem) = kind {
+            raw.start = raw.start.saturating_sub(1);
+            raw.end = (raw.end + if elem.tail { 1 } else { 2 }).min(u32::from(source_len));
+        }
+        schemas::byte_span(raw)
+    } else {
+        node.span
+    }
+}
+
+/// Project `NodeFacts` from any `OxcNode` handle, resolving deferred span/tag on demand.
+#[inline]
+pub(in super::super) fn node_facts_of_resolved(node: OxcNode<'_>, source_len: Offset) -> NodeFacts {
+    if node.facts_state == DeferredFacts::Materialized {
+        return node_facts_of(node);
+    }
+    NodeFacts {
+        kind: syntax_types::kind_bits(Kind::Node(node.node)),
+        field: node.field,
+        tag: schemas::operator_tag(node.node, node.kind),
+        span: resolve_node_span(node, source_len),
     }
 }
 
@@ -472,14 +505,33 @@ pub(in super::super) fn collect_parse_diagnostics(
     }
 }
 
+/// Whether `oxc_semantic::SemanticBuilder` will allocate `AstNodes`.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum NodePrealloc {
+    /// `with_build_nodes(false)`: preallocate zero `AstNodes` entries.
+    SkipNodes,
+    /// `with_build_nodes(true)`: preallocate estimated `AstNodes` entries.
+    BuildNodes,
+}
+
 /// Estimate `oxc_semantic::Stats` from source byte size to skip `Stats::count`'s extra AST pass.
-fn estimated_stats(program: &Program<'_>, source_bytes: Offset) -> Stats {
+fn estimated_stats(program: &Program<'_>, source_bytes: Offset, nodes_mode: NodePrealloc) -> Stats {
     if program.body.is_empty() && program.directives.is_empty() {
-        Stats::new(4, 1, 1, 1)
+        let nodes = if nodes_mode == NodePrealloc::BuildNodes {
+            4_u32
+        } else {
+            0_u32
+        };
+        Stats::new(nodes, 1, 1, 1)
     } else {
         let bytes = u32::from(source_bytes);
+        let nodes = if nodes_mode == NodePrealloc::BuildNodes {
+            (bytes / 18).max(16)
+        } else {
+            0_u32
+        };
         Stats::new(
-            (bytes / 18).max(16),
+            nodes,
             (bytes / 240).max(4),
             (bytes / 140).max(8),
             (bytes / 48).max(8),
@@ -496,7 +548,11 @@ pub(in super::super) fn build_scoping_semantic<'ast>(
         .with_check_syntax_error(false)
         .with_build_nodes(false)
         .with_cfg(false)
-        .with_stats(estimated_stats(program, source_bytes))
+        .with_stats(estimated_stats(
+            program,
+            source_bytes,
+            NodePrealloc::SkipNodes,
+        ))
         .build(program)
         .semantic
 }
@@ -521,7 +577,9 @@ pub(in super::super) fn build_semantic<'ast>(
 ) -> Semantic<'ast> {
     let stats = match prev {
         ScopingStats::Recorded(recorded) => recorded,
-        ScopingStats::Unmeasured => estimated_stats(program, source_bytes),
+        ScopingStats::Unmeasured => {
+            estimated_stats(program, source_bytes, NodePrealloc::BuildNodes)
+        }
     };
     SemanticBuilder::new()
         .with_check_syntax_error(false)

@@ -2,7 +2,7 @@
 
 use super::super::constants::BUILTIN_MODULE;
 use super::super::types::{
-    AnnotationOrigin, FactBytesLookup, PackedOrigin, QualifiedText, ScopedSpan, SpanKey,
+    AnnotationOrigin, FactBytesLookup, IdentSlice, PackedOrigin, QualifiedText, ScopedSpan, SpanKey,
 };
 use super::semantic_types::{
     ImportPrefixEntry, QualMatch, QualPrefix, QualPrefixKind, SemanticTarget,
@@ -332,6 +332,44 @@ impl<'ast> QualChainParts<'ast> {
         } else {
             &self.attrs_overflow
         }
+    }
+}
+
+/// Root identifier of a `Load`-context `ExprName` or `ExprAttribute` chain.
+#[derive(Clone, Copy)]
+pub(in super::super) enum LoadHead<'ast> {
+    /// Node is not a `Load`-context identifier or dotted attribute chain rooted at a `Load` name.
+    Absent,
+    /// Root identifier slice at the base of the `Load` chain.
+    Name(IdentSlice<'ast>),
+}
+
+/// Extract the root `ExprName` identifier of a `Load`-context name/attribute chain in O(depth) with zero allocation.
+#[inline]
+pub(in super::super) fn load_chain_head(ast: AnyNodeRef<'_>) -> LoadHead<'_> {
+    if let AnyNodeRef::ExprName(name) = ast {
+        return if matches!(name.ctx, ExprContext::Load) {
+            LoadHead::Name(IdentSlice(name.id.as_str()))
+        } else {
+            LoadHead::Absent
+        };
+    }
+    let AnyNodeRef::ExprAttribute(attr) = ast else {
+        return LoadHead::Absent;
+    };
+    if !matches!(attr.ctx, ExprContext::Load) {
+        return LoadHead::Absent;
+    }
+    let mut cur: &Expr = attr.value.as_ref();
+    while let Expr::Attribute(inner) = cur {
+        cur = inner.value.as_ref();
+    }
+    if let Expr::Name(head) = cur
+        && matches!(head.ctx, ExprContext::Load)
+    {
+        LoadHead::Name(IdentSlice(head.id.as_str()))
+    } else {
+        LoadHead::Absent
     }
 }
 
