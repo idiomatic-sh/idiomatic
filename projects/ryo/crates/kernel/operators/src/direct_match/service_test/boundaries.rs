@@ -10,13 +10,17 @@ use super::super::concepts::screener::interface::{
 };
 use super::super::concepts::screener::types::ActiveScreenView;
 use super::super::concepts::trie_dispatch::interface::{
-    TrieDispatchInput, TrieDispatchServicePort, TrieDispatchSessionServicePort as _,
+    TrieDispatchInput, TrieDispatchOutput, TrieDispatchServicePort,
+    TrieDispatchSessionServicePort as _,
 };
 use super::super::concepts::vm_ir::ops::{DescLowerBound, DescUpperBound, VmOp};
 use super::super::concepts::vm_ir::schema::TrieId;
-use super::super::concepts::vm_ir::trie::{ClauseSet, KindLut, SplitKey, TextTrie, TrieNode};
+use super::super::concepts::vm_ir::trie::{
+    ClauseSet, KindLut, MultiLeafData, SplitKey, TextTrie, TrieNode,
+};
 use super::super::concepts::{compiler, evaluator, flow_reachability, screener, trie_dispatch};
 use super::super::interface::DirectMatchServicePort as _;
+use super::super::schema::hit_slab::HitSlab;
 use super::super::schema::internal::ScreenedClauseDelta;
 use super::super::schema::{
     BitWord, ClauseId, DirectProgram, FileContext, ScreenMode, SourceBytes,
@@ -341,7 +345,17 @@ where
     D: TrieDispatchServicePort,
 {
     let mut session = D::Session::from((dispatcher, scratch, tree));
-    session.dispatch(active, input, out)
+    let mut resumes = Vec::new();
+    let mut hits = HitSlab::new();
+    session.dispatch(
+        active,
+        input,
+        TrieDispatchOutput {
+            candidates: out,
+            resumes: &mut resumes,
+            hits: &mut hits,
+        },
+    )
 }
 
 fn build_large_delta_program() -> Result<DirectProgram, DirectTestError> {
@@ -371,9 +385,9 @@ fn build_large_delta_program() -> Result<DirectProgram, DirectTestError> {
     assert_eq!(program.body.base_admit.screened_deltas.len(), 2);
 
     let total_nodes = 65_540_usize;
-    let mut arena = vec![TrieNode::Leaf(ClauseSet::empty()); total_nodes];
-    arena[65_535] = TrieNode::Leaf(ClauseSet::from(vec![0_u16]));
-    arena[65_536] = TrieNode::Leaf(ClauseSet::from(vec![1_u16]));
+    let mut arena = vec![TrieNode::Leaf(MultiLeafData::plain(ClauseSet::empty())); total_nodes];
+    arena[65_535] = TrieNode::Leaf(MultiLeafData::plain(ClauseSet::from(vec![0_u16])));
+    arena[65_536] = TrieNode::Leaf(MultiLeafData::plain(ClauseSet::from(vec![1_u16])));
     program.body.trie_arena = arena.into_boxed_slice();
     program.body.base_admit.trie_live =
         vec![BitWord(0); total_nodes.div_ceil(64)].into_boxed_slice();

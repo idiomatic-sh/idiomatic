@@ -178,6 +178,7 @@ pub(super) fn compile_pos_regex_root(
                 .properties()
                 .minimum_len()
                 .is_some_and(|min_len| min_len > 0)
+            && regex_opt::hir_has_fast_whole_file_screen(&unanchored) == Flag::Raised
         {
             sink.intern_regex_spec(RegexScreenSpec::Pattern(CompilerText(
                 unanchored.to_string().into_boxed_str(),

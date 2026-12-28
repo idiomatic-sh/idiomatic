@@ -489,6 +489,60 @@ fn try_unicode_char_class_screen(cu: &ClassUnicode) -> CharClassScreen {
     CharClassScreen::Fallback
 }
 
+/// Return `Flag::Raised` if `hir` qualifies for a fast whole-file pre-parse `RegexScreen`.
+///
+/// Specialized SIMD/byte-mask screens (`AnyByte`, `CharClass`, `NonPrintable`) always qualify.
+/// General unanchored regex screens only qualify when `hir::literal::Extractor` extracts a small,
+/// selective prefix literal set (or rare punctuation byte), preventing full-file NFA scans on
+/// literal-free numeric or whitespace patterns.
+pub(super) fn hir_has_fast_whole_file_screen(hir: &Hir) -> Flag {
+    let (_, any_len) = try_small_ascii_bytes(hir);
+    if any_len > 0 {
+        return Flag::Raised;
+    }
+    if let UnicodeClass::Found(cu) = unwrap_char_class(hir)
+        && matches!(try_unicode_char_class_screen(cu), CharClassScreen::Entry(_))
+    {
+        return Flag::Raised;
+    }
+    let mut collector = FirstByteCollector::empty();
+    if collector.collect(hir) == Flag::Raised {
+        let common_low: u64 =
+            (1_u64 << b'\t') | (1_u64 << b'\n') | (1_u64 << b'\r') | (!0_u64 << 32);
+        if (collector.mask[0] & common_low) == 0 && collector.mask[1] == 0 {
+            return Flag::Raised;
+        }
+    }
+    let seq = Extractor::new().extract(hir);
+    if seq
+        .longest_common_prefix()
+        .is_some_and(|pref| pref.len() >= 2)
+    {
+        return Flag::Raised;
+    }
+    if let Some(lits) = seq.literals()
+        && !lits.is_empty()
+    {
+        let len = lits.len();
+        if len <= 8 && lits.iter().all(|lit| lit.as_bytes().len() >= 2) {
+            return Flag::Raised;
+        }
+        if len <= 16 && lits.iter().all(|lit| lit.as_bytes().len() >= 3) {
+            return Flag::Raised;
+        }
+        if len <= 4
+            && lits.iter().all(|lit| {
+                lit.as_bytes()
+                    .iter()
+                    .any(|&byte| matches!(byte, b'\\' | b'$' | b'@' | b'~' | b'^' | b'`' | b'|'))
+            })
+        {
+            return Flag::Raised;
+        }
+    }
+    Flag::Lowered
+}
+
 /// Compiles a `RegexScreenSpec` into a specialized whole-file `RegexScreenEntry`.
 pub(super) fn compile_regex_screen_entry(
     spec: &RegexScreenSpec,

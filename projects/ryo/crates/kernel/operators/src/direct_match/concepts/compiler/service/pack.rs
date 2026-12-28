@@ -7,11 +7,11 @@ mod slots;
 use super::super::types::local::{PruneOutcome, PruneStats};
 use super::super::types::{
     BuiltTries, ByteBox, CommentSpec, DraftClause, NeedleInterner, PackState, ProvenEdges,
-    ProvenFacts,
+    ProvenFacts, VmOpMap,
 };
 use super::clause::semantic::{BindingRootMatch, classify_binding_root};
 use super::{
-    clause, fused_dispatch, gates, gates_fast_gate, profile, regex_opt, screening,
+    clause, dag_patch, fused_dispatch, gates, gates_fast_gate, profile, regex_opt, screening,
     screening_policy, trie, vm,
 };
 use crate::direct_match::concepts::vm_ir::schema::{ClauseFastGate, EdgeId};
@@ -179,62 +179,63 @@ impl KindBuckets {
     }
 }
 
-/// Lowers every draft clause's root shape into a bytecode `VmProgram`.
+/// Lowers every draft clause's root shape into a bytecode `VmProgram` and compile-time `VmOpMap`.
 fn lower_clauses_to_vm(
     drafts: Vec<DraftClause>,
     built: &BuiltTries,
     node_kind_mask: KindMask,
     extra_exported: &[Box<[Count]>],
-) -> Result<Vec<CompiledClause>, DirectCompileError> {
-    drafts
-        .into_iter()
-        .enumerate()
-        .map(|(idx, mut draft)| {
-            let node_only_entry = matches!(draft.clause.token_root, TokenRootPresence::NodeOnly);
-            let facts = if node_only_entry {
-                match built.proven_facts.get(idx) {
-                    Some(&proven) => proven,
-                    None => ProvenFacts(0),
-                }
-            } else {
-                ProvenFacts(0)
-            };
-            let edges = if node_only_entry {
-                match built.proven_edges.get(idx) {
-                    Some(&proven) => proven,
-                    None => ProvenEdges(0),
-                }
-            } else {
-                ProvenEdges(0)
-            };
-            let track_anc_all = if draft.clause.anc_count_queries.is_empty() {
-                Flag::Lowered
-            } else {
-                Flag::Raised
-            };
-            let owner_dep_slots =
-                slots::compute_owner_dep_slots(&draft.clause.conditions, &draft.clause.or_groups);
-            let extra = extra_exported
-                .get(draft.clause.rule.0)
-                .map_or(&[][..], Box::as_ref);
-            let live_slots = slots::compute_live_export_slots(&draft.clause, &draft.root, extra);
-            let tuple_checks = slots::extract_vm_tuple_checks(&mut draft.clause);
-            draft.clause.vm = vm::compile_vm(
-                &mut draft.root,
-                vm::VmCompileConfig {
-                    proven: vm::EmitProven { facts, edges },
-                    track_anc_all,
-                    owner_dep_slots,
-                    node_kinds: node_kind_mask,
-                    live_slots,
-                },
-                tuple_checks,
-            )?;
-            draft.clause.root_needles =
-                std::mem::replace(&mut draft.root.required_needles, Box::new([]));
-            Ok(draft.clause)
-        })
-        .collect()
+) -> Result<(Vec<CompiledClause>, Vec<VmOpMap>), DirectCompileError> {
+    let mut clauses = Vec::with_capacity(drafts.len());
+    let mut op_maps = Vec::with_capacity(drafts.len());
+    for (idx, mut draft) in drafts.into_iter().enumerate() {
+        let node_only_entry = matches!(draft.clause.token_root, TokenRootPresence::NodeOnly);
+        let facts = if node_only_entry {
+            match built.proven_facts.get(idx) {
+                Some(&proven) => proven,
+                None => ProvenFacts(0),
+            }
+        } else {
+            ProvenFacts(0)
+        };
+        let edges = if node_only_entry {
+            match built.proven_edges.get(idx) {
+                Some(&proven) => proven,
+                None => ProvenEdges(0),
+            }
+        } else {
+            ProvenEdges(0)
+        };
+        let track_anc_all = if draft.clause.anc_count_queries.is_empty() {
+            Flag::Lowered
+        } else {
+            Flag::Raised
+        };
+        let owner_dep_slots =
+            slots::compute_owner_dep_slots(&draft.clause.conditions, &draft.clause.or_groups);
+        let extra = extra_exported
+            .get(draft.clause.rule.0)
+            .map_or(&[][..], Box::as_ref);
+        let live_slots = slots::compute_live_export_slots(&draft.clause, &draft.root, extra);
+        let tuple_checks = slots::extract_vm_tuple_checks(&mut draft.clause);
+        let (vm_prog, op_map) = vm::compile_vm(
+            &mut draft.root,
+            vm::VmCompileConfig {
+                proven: vm::EmitProven { facts, edges },
+                track_anc_all,
+                owner_dep_slots,
+                node_kinds: node_kind_mask,
+                live_slots,
+            },
+            tuple_checks,
+        )?;
+        draft.clause.vm = vm_prog;
+        draft.clause.root_needles =
+            std::mem::replace(&mut draft.root.required_needles, Box::new([]));
+        clauses.push(draft.clause);
+        op_maps.push(op_map);
+    }
+    Ok((clauses, op_maps))
 }
 
 /// Flat token-root bucket partitioner indexed by syntax kind.
@@ -672,18 +673,21 @@ pub(crate) fn compile_pack_with_exports(
     );
     let fast_gates = FastGatePatcher { built: &mut built }.build_and_patch(&drafts);
     let prep = compiler.prepare_regex_and_prune(&mut drafts, &buckets, &built)?;
-    let mut clauses = lower_clauses_to_vm(drafts, &built, node_kind_mask, extra_exported)?;
+    let (mut clauses, op_maps) =
+        lower_clauses_to_vm(drafts, &built, node_kind_mask, extra_exported)?;
+    let dag_tables = dag_patch::patch_dag_leaves(&mut built, &clauses, &fast_gates, &op_maps);
     let screens = compiler.build_screens(prep, &mut clauses)?;
     prog_profile.screen_summary = screens.screen_summary;
-    let body = finalize::finalize_program_body(
-        plans.len(),
+    let body = finalize::finalize_program_body(finalize::FinalizeInputs {
+        rule_count: plans.len(),
         max_kind,
         clauses,
         fast_gates,
         buckets,
         built,
+        dag_tables,
         screens,
-    )?;
+    })?;
     Ok(DirectProgram {
         body,
         profile: prog_profile,

@@ -22,7 +22,7 @@ use std::collections::{BTreeMap, BTreeSet};
 /// Compiler-local intermediate types used by clause, shape, edge, and pushdown passes.
 pub(super) mod local;
 
-pub(super) use self::local::TrieAscent;
+pub(super) use self::local::{DagPathNode, LeafPathRecord, NO_DAG_PATH, TrieAscent, VmOpMap};
 
 /// Boxed UTF-8 text wrapper used for compiler screening and comment directives.
 #[repr(transparent)]
@@ -508,6 +508,10 @@ pub(super) struct BuiltTries {
     pub(super) proven_facts: Box<[ProvenFacts]>,
     /// Per-clause proven root edge bitset.
     pub(super) proven_edges: Box<[ProvenEdges]>,
+    /// Immutable parent-linked compile-time DAG provenance arena.
+    pub(super) path_pool: Vec<DagPathNode>,
+    /// Per-leaf `(cid, path_head)` records for post-VM `DirectLeaf` and `ResumeLeaf` patching.
+    pub(super) leaf_paths: Vec<LeafPathRecord>,
 }
 
 /// Active clause entry threaded through recursive dispatch-trie construction.
@@ -529,6 +533,12 @@ pub(super) struct Entry<'a> {
     pub(super) active_field: ActiveFieldEdge,
     /// Root fact-vs-span comparison key, if any.
     pub(super) root_fact_cmp_span: RootFactSpanCmp,
+    /// Head index in `TrieBuildState::path_pool` (`NO_DAG_PATH` at root).
+    pub(super) path_head: u32,
+    /// Active `DagTrail` index corresponding to `shape` (`0` = root).
+    pub(super) cur_trail_idx: u8,
+    /// Exact `CompiledEdge::id` that led to `shape` (`EdgeId(0)` = clause root).
+    pub(super) cur_edge_id: EdgeId,
 }
 
 /// Immutable split-history context passed down during trie construction.
@@ -536,6 +546,8 @@ pub(super) struct Entry<'a> {
 pub(super) struct BuildCtx<'a> {
     /// Current trie depth.
     pub(super) depth: TrieDepth,
+    /// Current runtime `DagTrail` length (`1` at root, incremented on `Field`/`Parent`).
+    pub(super) trail_len: u8,
     /// Split dimensions already used at the current shape level.
     pub(super) used_mask: TrieMask,
     /// Split dimensions already used at the root shape level.
@@ -576,6 +588,10 @@ pub(super) struct TrieBuildState {
     pub(super) proven_facts: Vec<ProvenFacts>,
     /// Per-clause intersection of proven root edges across all leaves.
     pub(super) proven_edges: Vec<ProvenEdges>,
+    /// Parent-linked DAG path provenance arena.
+    pub(super) path_pool: Vec<DagPathNode>,
+    /// Recorded leaf `(cid, path_head)` entries for post-VM DAG patching.
+    pub(super) leaf_paths: Vec<LeafPathRecord>,
     /// Raised when the trie arena exceeds `u32::MAX - 1` representable nodes.
     pub(super) overflow: Flag,
 }
@@ -710,6 +726,10 @@ pub(super) struct VmBuilder {
     pub(super) node_kinds: KindMask,
     /// Capture slots read outside their binding edge (project anchor, conditions, joins, extract columns).
     pub(super) live_slots: BTreeSet<Count>,
+    /// Compile-time `(op_pc, edge_id)` map for `FieldNode` / `FieldNodeMulti` opcodes.
+    pub(super) field_op_edges: Vec<(u16, EdgeId)>,
+    /// Compile-time `(op_pc, shape_edge_id)` map for local predicate opcodes.
+    pub(super) local_op_shapes: Vec<(u16, EdgeId)>,
 }
 
 /// Distinguishes root-level VM emission from nested edge target emission.

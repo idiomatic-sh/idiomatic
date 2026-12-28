@@ -1,5 +1,6 @@
 //! Passive data types and reusable per-worker screening scratch.
 
+use crate::direct_match::concepts::vm_ir::schema::TrieId;
 use crate::direct_match::schema::{
     BitWord, ClauseId, DescendBits, KindFlagBits, KindTokCount, RuleOrdinal,
 };
@@ -130,6 +131,8 @@ pub struct ActiveScreenView<'a> {
     pub has_exclude_rule_hits: Flag,
     /// Per-kind bitmask (`KF_DESCEND | KF_ACTIVE | KF_CACHE_TOKS`).
     pub kind_flags: &'a [KindFlagBits],
+    /// Per-kind collapsed effective root `TrieId` after skipping dead leading splits.
+    pub effective_kind_trie: &'a [TrieId],
     /// Packed per-`TrieNode` liveness bitset for the current file (64 nodes per word).
     pub trie_live: &'a [BitWord],
     /// File-level semantic summary observed during `prepare_tables` (or `Unsupported`).
@@ -311,13 +314,15 @@ pub(super) struct ScreenWorkerScratch {
     pub(super) precheck_line_starts: Vec<Count>,
     /// Per-kind bitmask table (`KF_DESCEND | KF_ACTIVE | KF_CACHE_TOKS`).
     pub(super) kind_flags: Vec<KindFlagBits>,
+    /// Per-kind collapsed effective root `TrieId` table for the active pass.
+    pub(super) effective_kind_trie: Vec<TrieId>,
     /// Per-kind token-root clause count scratch for `KF_CACHE_TOKS` computation.
     pub(super) kind_tok_scratch: Vec<KindTokCount>,
     /// Packed per-`TrieNode` liveness bitset for the current file.
     pub(super) trie_live: Vec<BitWord>,
-    /// Non-zero `BaseAdmitState::program_id` currently cached in `trie_live`/`kind_flags` (`0` = invalid).
+    /// Non-zero `BaseAdmitState::program_id` currently cached in `trie_live`/`kind_flags`/`effective_kind_trie` (`0` = invalid).
     pub(super) cached_tables_program: u64,
-    /// Cached active masked delta words (`admitted_bits[w] & base.screened_delta_bits[w]`) for table reuse.
+    /// Cached masked screened-delta words (`admitted_bits[w] & screened_delta_bits[w]`) for table reuse.
     pub(super) cached_delta_words: Vec<u64>,
     /// Cached extra descend bits beyond `base.descend_bits` for table reuse.
     pub(super) cached_extra_descend: DescendBits,
@@ -388,6 +393,7 @@ impl ScreenerScratch {
             precheck_live_any_chunks: Vec::new(),
             precheck_line_starts: Vec::new(),
             kind_flags: Vec::new(),
+            effective_kind_trie: Vec::new(),
             kind_tok_scratch: Vec::new(),
             trie_live: Vec::new(),
             cached_tables_program: 0,

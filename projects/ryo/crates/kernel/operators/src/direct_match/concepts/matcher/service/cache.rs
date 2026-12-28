@@ -1,8 +1,7 @@
 //! Pure state, cache, and candidate helpers on `matcher::types` work data.
 
 use super::super::constants::{
-    FIELD_COUNTS_RETAIN_CAP, MEMO_MAX_ENTRIES, MEMO_RETAIN_CAP, SCRATCH_RETAIN_CAP,
-    SIBLING_BUCKETS_RETAIN_CAP,
+    MEMO_MAX_ENTRIES, MEMO_RETAIN_CAP, SCRATCH_RETAIN_CAP, SIBLING_BUCKETS_RETAIN_CAP,
 };
 use super::super::types::{
     BoundSlotsBuf, CachedDirectItem, Cand, CandFound, CollectKeysBase, DirectItemsCache,
@@ -91,6 +90,7 @@ where
                 items: Vec::new(),
             }),
             lru_tick: 0,
+            spare: Vec::new(),
         },
         regs: array::from_fn(|_| RegSlot::Unset),
         slots: BoundSlotsBuf::new(),
@@ -116,6 +116,18 @@ where
         sem_neg_memo,
         tuple_buf: mem::take(&mut scratch.tuple_buf),
     }
+}
+
+/// Clear an ephemeral per-file vector without shrinking mid-file (bounded once on session drop).
+#[inline]
+fn clear_warm_vec<T>(buf: &mut Vec<T>) {
+    buf.clear();
+}
+
+/// Clear an ephemeral per-file hash map without shrinking mid-file (bounded once on session drop).
+#[inline]
+fn clear_warm_map<K, V>(map: &mut FxHashMap<K, V>) {
+    map.clear();
 }
 
 /// Construct an unset `SiblingIndexTag` sentinel.
@@ -314,31 +326,22 @@ where
         }
     }
 
-    /// Clear `tuple_buf` while capping peak retained capacity.
+    /// Clear `tuple_buf` in-file without per-node shrinking (capped once at end-of-file).
     #[inline]
     pub(super) fn clear_tuple_buf(&mut self) {
-        self.tuple_buf.clear();
-        if self.tuple_buf.capacity() > SCRATCH_RETAIN_CAP {
-            self.tuple_buf.shrink_to(SCRATCH_RETAIN_CAP);
-        }
+        clear_warm_vec(&mut self.tuple_buf);
     }
 
-    /// Clear `field_counts` while capping peak retained capacity.
+    /// Clear `field_counts` in-file without per-node shrinking (capped once at end-of-file).
     #[inline]
     pub(super) fn clear_field_counts(&mut self) {
-        self.field_counts.clear();
-        if self.field_counts.capacity() > FIELD_COUNTS_RETAIN_CAP {
-            self.field_counts.shrink_to(FIELD_COUNTS_RETAIN_CAP);
-        }
+        clear_warm_map(&mut self.field_counts);
     }
 
-    /// Clear `root_tokens` while capping peak retained capacity.
+    /// Clear `root_tokens` in-file without per-node shrinking (capped once at end-of-file).
     #[inline]
     pub(super) fn clear_root_tokens(&mut self) {
-        self.root_tokens.clear();
-        if self.root_tokens.capacity() > SCRATCH_RETAIN_CAP {
-            self.root_tokens.shrink_to(SCRATCH_RETAIN_CAP);
-        }
+        clear_warm_vec(&mut self.root_tokens);
     }
 
     /// Save a snapshot of `anc_query_counts` onto `anc_query_save` in O(Q).
@@ -384,10 +387,7 @@ where
         base_counts: &[u32],
         extra: &[AncestorFrame<Node>],
     ) -> Result<(), WalkError> {
-        self.anc_query_counts.clear();
-        if self.anc_query_counts.capacity() > SCRATCH_RETAIN_CAP {
-            self.anc_query_counts.shrink_to(SCRATCH_RETAIN_CAP);
-        }
+        clear_warm_vec(&mut self.anc_query_counts);
         if queries.is_empty() {
             return Ok(());
         }
@@ -407,26 +407,17 @@ where
         Ok(())
     }
 
-    /// Clear `anc_query_counts`, `anc_query_save`, and `anc_pool` after a VM invocation.
+    /// Clear `anc_query_counts`, `anc_query_save`, and `anc_pool` in-file (capped once at end-of-file).
     #[inline]
     pub(super) fn clear_anc_run_buffers(&mut self) {
         if !self.anc_pool.is_empty() {
-            self.anc_pool.clear();
-            if self.anc_pool.capacity() > SCRATCH_RETAIN_CAP {
-                self.anc_pool.shrink_to(SCRATCH_RETAIN_CAP);
-            }
+            clear_warm_vec(&mut self.anc_pool);
         }
         if !self.anc_query_counts.is_empty() {
-            self.anc_query_counts.clear();
-            if self.anc_query_counts.capacity() > SCRATCH_RETAIN_CAP {
-                self.anc_query_counts.shrink_to(SCRATCH_RETAIN_CAP);
-            }
+            clear_warm_vec(&mut self.anc_query_counts);
         }
         if !self.anc_query_save.is_empty() {
-            self.anc_query_save.clear();
-            if self.anc_query_save.capacity() > SCRATCH_RETAIN_CAP {
-                self.anc_query_save.shrink_to(SCRATCH_RETAIN_CAP);
-            }
+            clear_warm_vec(&mut self.anc_query_save);
         }
     }
 

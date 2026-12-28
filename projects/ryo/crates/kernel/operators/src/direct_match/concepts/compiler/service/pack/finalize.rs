@@ -4,6 +4,7 @@ use super::{
     KindBuckets, PackScreens, build_flat_token_dispatch, build_kind_clause_sets,
     build_node_token_dispatch, slots,
 };
+use crate::direct_match::concepts::compiler::service::dag_patch::PatchedDagTables;
 use crate::direct_match::concepts::compiler::service::{
     fused_dispatch, screening_admit, syntax_indep,
 };
@@ -26,16 +27,40 @@ fn collect_token_root_clauses(clauses: &[CompiledClause]) -> Box<[ClauseId]> {
         .collect()
 }
 
+/// Bundled inputs required to assemble the final `DirectProgramBody`.
+pub(super) struct FinalizeInputs {
+    /// Total number of compiled rules.
+    pub(super) rule_count: usize,
+    /// Maximum AST kind code across the pack.
+    pub(super) max_kind: Count,
+    /// Lowered per-clause bytecode and screening metadata.
+    pub(super) clauses: Vec<CompiledClause>,
+    /// Pre-matcher compact fast gates indexed by `ClauseId`.
+    pub(super) fast_gates: Box<[ClauseFastGate]>,
+    /// Partitioned kind and token dispatch buckets.
+    pub(super) buckets: KindBuckets,
+    /// Compiled `DispatchTrie` arena and liveness masks.
+    pub(super) built: BuiltTries,
+    /// Patched direct-emit plans, resume specs, and multi-leaf overrides.
+    pub(super) dag_tables: PatchedDagTables,
+    /// Compiled pack-wide literal, regex, and comment screens.
+    pub(super) screens: PackScreens,
+}
+
 /// Assemble the final `DirectProgramBody` from lowered clauses, built tries, and screens.
 pub(super) fn finalize_program_body(
-    rule_count: usize,
-    max_kind: Count,
-    mut clauses: Vec<CompiledClause>,
-    fast_gates: Box<[ClauseFastGate]>,
-    buckets: KindBuckets,
-    built: BuiltTries,
-    screens: PackScreens,
+    inputs: FinalizeInputs,
 ) -> Result<DirectProgramBody, DirectCompileError> {
+    let FinalizeInputs {
+        rule_count,
+        max_kind,
+        mut clauses,
+        fast_gates,
+        buckets,
+        built,
+        dag_tables,
+        screens,
+    } = inputs;
     let kind_sets = build_kind_clause_sets(&buckets.emit_by_kind, &clauses);
     let AdmitTables {
         file_guard_groups,
@@ -87,6 +112,9 @@ pub(super) fn finalize_program_body(
         clauses: clauses.into_boxed_slice(),
         fast_gates,
         trie_arena: built.arena.into_boxed_slice(),
+        direct_plans: dag_tables.direct_plans,
+        resume_specs: dag_tables.resume_specs,
+        leaf_overrides: dag_tables.leaf_overrides,
         kind_tries: built.kind_tries,
         exclude_kind_tries: built.exclude_kind_tries,
         rule_exclude_clauses: buckets

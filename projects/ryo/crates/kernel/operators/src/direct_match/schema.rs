@@ -24,7 +24,9 @@ use self::internal::{
 };
 use super::concepts::vm_ir::ops::VmProgram;
 use super::concepts::vm_ir::schema::{ClauseFastGate, CompiledRegex, RequiredNeedle, TrieId};
-use super::concepts::vm_ir::trie::{FusedBucket, TrieNode};
+use super::concepts::vm_ir::trie::{
+    DagResumeSpec, DirectPlan, FusedBucket, LeafOverride, TrieNode,
+};
 use crate::walk_runner::types::WalkRunnerScratch;
 use ryo_language::walk::concepts::syntax_tree::schema::{KindMask, SemanticSummaryMask};
 use ryo_language::{ByteSpan, Flag, KindBits, NameText, Offset, SyntaxAcceptance};
@@ -369,6 +371,12 @@ pub struct DirectProgramBody {
     pub(crate) fast_gates: Box<[ClauseFastGate]>,
     /// Contiguous arena of fused `DispatchTrie` nodes.
     pub(crate) trie_arena: Box<[TrieNode]>,
+    /// Deduplicated direct-emit slot-binding plans referenced by `TrieNode::DirectLeaf` and `Leaf`.
+    pub(crate) direct_plans: Box<[DirectPlan]>,
+    /// Deduplicated prefix-handoff specs referenced by `TrieNode::ResumeLeaf` and `Leaf`.
+    pub(crate) resume_specs: Box<[DagResumeSpec]>,
+    /// Flat arena of sorted `(cid, LeafOverride)` slices referenced by `TrieNode::Leaf`.
+    pub(crate) leaf_overrides: Box<[(u16, LeafOverride)]>,
     /// Root `TrieId` for emit clauses indexed by AST kind code.
     pub(crate) kind_tries: Box<[TrieId]>,
     /// Root `TrieId` for exclude clauses indexed by AST kind code.

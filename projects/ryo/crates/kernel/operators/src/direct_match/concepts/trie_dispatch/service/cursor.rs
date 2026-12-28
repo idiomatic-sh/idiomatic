@@ -1,6 +1,9 @@
-//! Explicit-stack cursor traversal for multi-branch and non-root `DispatchTrie` steps.
+//! Explicit-stack register-carrying cursor traversal for fused `DispatchTrie` execution.
+
+mod field;
 
 use super::TrieDispatchState;
+use super::dag_emit::{DagEmitMut, DagTrail, LeafEmitReq, emit_direct_hit, emit_resume_hit};
 use super::gates::{
     SiblingEdgesCache, SingleLeafSpec, admit_leaf_gate, gate_is_trivial, resolve_sib_edges,
 };
@@ -8,19 +11,21 @@ use super::lookup::{
     kind_lut_all_dead, kind_lut_get, live_or_empty, lookup_split, split_branches_all_dead,
     trie_is_empty, trie_is_live,
 };
-use super::stack::{PoppedFrame, TrieFrame, TrieFrameStack};
+use super::stack::{PoppedFrame, TrailPush, TrieFrame, TrieFrameStack};
 use crate::direct_match::concepts::screener::types::ActiveScreenView;
-use crate::direct_match::concepts::trie_dispatch::interface::TrieDispatchInput;
+use crate::direct_match::concepts::trie_dispatch::interface::{
+    TrieDispatchInput, TrieDispatchOutput,
+};
 use crate::direct_match::concepts::vm_ir::schema::{TRIE_EMPTY, TrieId};
-use crate::direct_match::concepts::vm_ir::trie::{ClauseSet, KindLut, SplitKey, TrieNode};
+use crate::direct_match::concepts::vm_ir::trie::eval::is_terminal_leaf;
+use crate::direct_match::concepts::vm_ir::trie::{
+    DirectLeafData, KindLut, LeafOverrideLookup, MultiLeafData, ResumeLeafData, SplitKey, TrieNode,
+};
 use crate::direct_match::schema::{BitWord, ClauseId, DedupGen};
 use ryo_language::connection::errors::WalkError;
 use ryo_language::walk::concepts::syntax_tree::interface::SyntaxTreeServicePort;
-use ryo_language::walk::concepts::syntax_tree::schema::{FieldChild, KindMask, NodeFacts};
+use ryo_language::walk::concepts::syntax_tree::schema::{KindMask, NodeFacts};
 use ryo_language::{FieldCode, Flag};
-
-/// Maximum retained capacity of `DispatchCursor::field_buf` across AST nodes.
-const FIELD_BUF_RETAIN_CAP: usize = 1_024;
 
 /// Zero-overhead iterator over set bit positions (`0..64`) of a single `u64` word.
 struct SetBits(u64);
@@ -39,16 +44,6 @@ impl Iterator for SetBits {
     }
 }
 
-/// Report whether `id` points to a terminal leaf node (`SingleLeaf` or `Leaf`) that ignores `cursor.cur`.
-#[inline]
-fn is_terminal_leaf(arena: &[TrieNode], id: TrieId) -> Flag {
-    let leaf = usize::try_from(id.0)
-        .ok()
-        .and_then(|idx| arena.get(idx))
-        .is_some_and(|node| matches!(node, TrieNode::SingleLeaf { .. } | TrieNode::Leaf(_)));
-    if leaf { Flag::Raised } else { Flag::Lowered }
-}
-
 /// Fields unpacked from `TrieNode::Field`.
 pub(super) struct FieldBranch<'a> {
     /// Syntax field queried on `cursor.cur`.
@@ -63,34 +58,40 @@ pub(super) struct FieldBranch<'a> {
     multi_only: TrieId,
     /// Unconditional wildcard branch.
     wildcard: TrieId,
+    /// Raised iff a descendant `DirectLeaf`/`ResumeLeaf`/`Leaf` captures or resumes on this field.
+    stream_children: Flag,
 }
 
-/// Mutable traversal cursor threaded through per-node trie dispatch steps.
-pub(super) struct DispatchCursor<'a, Node> {
+/// Mutable register-carrying traversal cursor threaded through per-node trie dispatch steps.
+pub(super) struct DispatchCursor<'a, 'out, Node> {
     /// Current syntax node under inspection.
     pub(super) cur: Node,
     /// Cached node facts for `cur`.
     pub(super) cur_facts: NodeFacts,
     /// Current trie node identifier.
     pub(super) cur_id: TrieId,
-    /// Current deduplication generation.
+    /// Current deduplication generation for non-capturing clauses.
     pub(super) dedup_gen: DedupGen,
+    /// Current deduplication generation for capturing/streaming clauses.
+    pub(super) non_cap_dedup_gen: DedupGen,
+    /// Inline full-depth register trail recording nodes bound along the active DAG path.
+    pub(super) trail: DagTrail<Node>,
     /// Lazily resolved sibling-edge cache for the root node.
     pub(super) sib_edges: SiblingEdgesCache,
     /// Reusable deduplication state from `TrieDispatchService`.
     pub(super) state: &'a mut TrieDispatchState,
-    /// Reusable child buffer.
+    /// Reusable child buffer (kept warm across nodes within one file; zero per-node `shrink_to`).
     pub(super) field_buf: &'a mut Vec<Node>,
     /// Explicit inline-first branch stack.
     pub(super) stack: &'a mut TrieFrameStack<Node>,
-    /// Output clause buffer populated for the current visited root node.
-    pub(super) out: &'a mut Vec<ClauseId>,
+    /// Output sinks (`candidates`, `resumes`, `hits`) for the current visited root node.
+    pub(super) out: TrieDispatchOutput<'out, Node>,
 }
 
-impl<Node: Copy> DispatchCursor<'_, Node> {
+impl<Node: Copy> DispatchCursor<'_, '_, Node> {
     /// Allocate or reuse a non-zero deduplication generation for branching trie traversal.
     #[inline]
-    fn advance_gen(&mut self, dedup_gen: DedupGen) -> DedupGen {
+    pub(super) fn advance_gen(&mut self, dedup_gen: DedupGen) -> DedupGen {
         if dedup_gen.0 != 0 {
             return dedup_gen;
         }
@@ -105,52 +106,117 @@ impl<Node: Copy> DispatchCursor<'_, Node> {
 
     /// Push a branch onto `self.stack` when `id` is non-empty and live in `trie_live`.
     #[inline]
-    fn push_if_live(&mut self, trie_live: &[BitWord], id: TrieId) {
+    pub(super) fn push_if_live(&mut self, trie_live: &[BitWord], id: TrieId) {
         if trie_is_empty(id) == Flag::Lowered && trie_is_live(trie_live, id) == Flag::Raised {
             self.stack.push(TrieFrame {
                 cur: self.cur,
                 cur_facts: self.cur_facts,
                 id,
                 dedup_gen: self.dedup_gen,
+                non_cap_dedup_gen: self.non_cap_dedup_gen,
+                trail_len: self.trail.len(),
+                trail_push: TrailPush::None,
             });
         }
     }
 
-    /// Emit all admitted clauses from one bitset word of a trie leaf.
+    /// Emit all admitted clauses from one bitset word of a multi-clause trie leaf.
     #[inline]
     fn emit_leaf_word<T>(
         &mut self,
         tree: &T,
         active: ActiveScreenView<'_>,
         input: &TrieDispatchInput<'_, Node>,
+        leaf: &MultiLeafData,
         word_idx: u16,
         mask: u64,
-    ) where
+    ) -> Result<(), WalkError>
+    where
         T: SyntaxTreeServicePort<Node = Node>,
     {
         let Some(&admitted) = active.admitted_bits.get(usize::from(word_idx)) else {
-            return;
+            return Ok(());
         };
         let live = mask & admitted.0;
         for bit in SetBits(live) {
-            let clause_id = ClauseId((usize::from(word_idx) << 6_u32) | bit);
-            let Some(&gate) = input.program.body.fast_gates.get(clause_id.0) else {
+            let cid_usize = (usize::from(word_idx) << 6_u32) | bit;
+            let clause_id = ClauseId(cid_usize);
+            let Some(&gate) = input.program.body.fast_gates.get(cid_usize) else {
                 continue;
             };
-            if self.dedup_gen.0 == 0 && gate_is_trivial(gate) == Flag::Raised {
-                self.out.push(clause_id);
-            } else {
-                let edges = resolve_sib_edges(tree, input.root, &mut self.sib_edges, gate);
-                if admit_leaf_gate(self.state, edges, input, clause_id, gate, self.dedup_gen)
-                    == Flag::Raised
-                {
-                    self.out.push(clause_id);
+            let override_mode = match u16::try_from(cid_usize) {
+                Ok(cid_u16) => {
+                    leaf.lookup_override(input.program.body.leaf_overrides.as_ref(), cid_u16)
+                }
+                Err(_) => LeafOverrideLookup::Matcher,
+            };
+            match override_mode {
+                LeafOverrideLookup::Direct(plan_id) => {
+                    let mut emit_ctx = DagEmitMut {
+                        state: self.state,
+                        sib_edges: &mut self.sib_edges,
+                        trail: &mut self.trail,
+                        out: &mut self.out,
+                    };
+                    emit_direct_hit(
+                        tree,
+                        active,
+                        input,
+                        &mut emit_ctx,
+                        LeafEmitReq {
+                            clause_id,
+                            gate,
+                            table_id: plan_id,
+                            dedup_gen: self.dedup_gen,
+                            non_cap_dedup_gen: self.non_cap_dedup_gen,
+                        },
+                    )?;
+                }
+                LeafOverrideLookup::Resume(spec_id) => {
+                    let mut emit_ctx = DagEmitMut {
+                        state: self.state,
+                        sib_edges: &mut self.sib_edges,
+                        trail: &mut self.trail,
+                        out: &mut self.out,
+                    };
+                    emit_resume_hit(
+                        tree,
+                        active,
+                        input,
+                        &mut emit_ctx,
+                        LeafEmitReq {
+                            clause_id,
+                            gate,
+                            table_id: spec_id,
+                            dedup_gen: self.dedup_gen,
+                            non_cap_dedup_gen: self.non_cap_dedup_gen,
+                        },
+                    )?;
+                }
+                LeafOverrideLookup::Matcher => {
+                    if self.dedup_gen.0 == 0 && gate_is_trivial(gate) == Flag::Raised {
+                        self.out.candidates.push(clause_id);
+                    } else {
+                        let edges = resolve_sib_edges(tree, input.root, &mut self.sib_edges, gate);
+                        if admit_leaf_gate(
+                            self.state,
+                            edges,
+                            input,
+                            clause_id,
+                            gate,
+                            self.dedup_gen,
+                        ) == Flag::Raised
+                        {
+                            self.out.candidates.push(clause_id);
+                        }
+                    }
                 }
             }
         }
+        Ok(())
     }
 
-    /// Evaluate a `TrieNode::SingleLeaf` node and emit its clause if admitted.
+    /// Evaluate a `TrieNode::SingleLeaf` node and emit its clause to `candidates` if admitted.
     #[inline]
     fn step_single_leaf<T>(
         &mut self,
@@ -168,7 +234,7 @@ impl<Node: Copy> DispatchCursor<'_, Node> {
         {
             let clause_id = ClauseId(usize::from(spec.cid));
             if self.dedup_gen.0 == 0 && gate_is_trivial(spec.gate) == Flag::Raised {
-                self.out.push(clause_id);
+                self.out.candidates.push(clause_id);
             } else {
                 let edges = resolve_sib_edges(tree, input.root, &mut self.sib_edges, spec.gate);
                 if admit_leaf_gate(
@@ -180,11 +246,93 @@ impl<Node: Copy> DispatchCursor<'_, Node> {
                     self.dedup_gen,
                 ) == Flag::Raised
                 {
-                    self.out.push(clause_id);
+                    self.out.candidates.push(clause_id);
                 }
             }
         }
         self.cur_id = TRIE_EMPTY;
+    }
+
+    /// Evaluate a `TrieNode::DirectLeaf` node, pushing directly into `HitSlab` with zero `matcher` call.
+    #[inline]
+    fn step_direct_leaf<T>(
+        &mut self,
+        tree: &T,
+        active: ActiveScreenView<'_>,
+        input: &TrieDispatchInput<'_, Node>,
+        data: &DirectLeafData,
+    ) -> Result<(), WalkError>
+    where
+        T: SyntaxTreeServicePort<Node = Node>,
+    {
+        if active
+            .admitted_bits
+            .get(usize::from(data.word))
+            .is_some_and(|admitted| (admitted.0 & data.bit) != 0)
+        {
+            let mut emit_ctx = DagEmitMut {
+                state: self.state,
+                sib_edges: &mut self.sib_edges,
+                trail: &mut self.trail,
+                out: &mut self.out,
+            };
+            emit_direct_hit(
+                tree,
+                active,
+                input,
+                &mut emit_ctx,
+                LeafEmitReq {
+                    clause_id: ClauseId(usize::from(data.cid)),
+                    gate: data.gate,
+                    table_id: data.plan_id,
+                    dedup_gen: self.dedup_gen,
+                    non_cap_dedup_gen: self.non_cap_dedup_gen,
+                },
+            )?;
+        }
+        self.cur_id = TRIE_EMPTY;
+        Ok(())
+    }
+
+    /// Evaluate a `TrieNode::ResumeLeaf` node, emitting a pre-seeded `DagResumeHit` for `matcher`.
+    #[inline]
+    fn step_resume_leaf<T>(
+        &mut self,
+        tree: &T,
+        active: ActiveScreenView<'_>,
+        input: &TrieDispatchInput<'_, Node>,
+        data: &ResumeLeafData,
+    ) -> Result<(), WalkError>
+    where
+        T: SyntaxTreeServicePort<Node = Node>,
+    {
+        if active
+            .admitted_bits
+            .get(usize::from(data.word))
+            .is_some_and(|admitted| (admitted.0 & data.bit) != 0)
+        {
+            let mut emit_ctx = DagEmitMut {
+                state: self.state,
+                sib_edges: &mut self.sib_edges,
+                trail: &mut self.trail,
+                out: &mut self.out,
+            };
+            emit_resume_hit(
+                tree,
+                active,
+                input,
+                &mut emit_ctx,
+                LeafEmitReq {
+                    clause_id: ClauseId(usize::from(data.cid)),
+                    gate: data.gate,
+                    table_id: data.spec_id,
+                    dedup_gen: self.dedup_gen,
+                    non_cap_dedup_gen: self.non_cap_dedup_gen,
+                },
+            )?;
+        }
+        self.cur_id = TRIE_EMPTY;
+        Ok(())
     }
 
     /// Evaluate a multi-clause `TrieNode::Leaf` node.
@@ -194,232 +342,24 @@ impl<Node: Copy> DispatchCursor<'_, Node> {
         tree: &T,
         active: ActiveScreenView<'_>,
         input: &TrieDispatchInput<'_, Node>,
-        leaf: &ClauseSet,
-    ) where
+        leaf: &MultiLeafData,
+    ) -> Result<(), WalkError>
+    where
         T: SyntaxTreeServicePort<Node = Node>,
     {
-        self.emit_leaf_word(tree, active, input, leaf.word0, leaf.mask0);
-        for &(word_idx, mask) in &leaf.extra {
-            self.emit_leaf_word(tree, active, input, word_idx, mask);
+        self.emit_leaf_word(
+            tree,
+            active,
+            input,
+            leaf,
+            leaf.clauses.word0,
+            leaf.clauses.mask0,
+        )?;
+        for &(word_idx, mask) in &leaf.clauses.extra {
+            self.emit_leaf_word(tree, active, input, leaf, word_idx, mask)?;
         }
         self.cur_id = TRIE_EMPTY;
-    }
-
-    /// Advance cursor for an absent field, avoiding stack push/pop when `absent` is dead.
-    #[inline]
-    fn step_absent_field(&mut self, trie_live: &[BitWord], absent: TrieId, wildcard: TrieId) {
-        let absent_live = live_or_empty(trie_live, absent);
-        if trie_is_empty(absent_live) == Flag::Lowered {
-            self.push_if_live(trie_live, wildcard);
-            self.cur_id = absent_live;
-        } else {
-            self.cur_id = live_or_empty(trie_live, wildcard);
-        }
-    }
-
-    /// Descend into a single resolved field child node, queuing `wildcard` and `any_kind` only when needed.
-    #[inline]
-    fn step_single_field_child<T>(
-        &mut self,
-        tree: &T,
-        arena: &[TrieNode],
-        trie_live: &[BitWord],
-        child: Node,
-        branch: &FieldBranch<'_>,
-    ) where
-        T: SyntaxTreeServicePort<Node = Node>,
-    {
-        let child_kind = tree.node_kind(child);
-        let sub_live = live_or_empty(trie_live, kind_lut_get(branch.by_kind, child_kind));
-        let any_live = live_or_empty(trie_live, branch.any_kind);
-        let has_sub = trie_is_empty(sub_live) == Flag::Lowered;
-        let has_any = trie_is_empty(any_live) == Flag::Lowered;
-        if has_sub || has_any {
-            self.push_if_live(trie_live, branch.wildcard);
-            let sub_needs_child = has_sub && is_terminal_leaf(arena, sub_live) == Flag::Lowered;
-            let any_needs_child = has_any && is_terminal_leaf(arena, any_live) == Flag::Lowered;
-            if sub_needs_child || any_needs_child {
-                let child_facts = tree.node(child);
-                self.cur = child;
-                self.cur_facts = child_facts;
-            }
-            if has_sub {
-                if has_any {
-                    self.stack.push(TrieFrame {
-                        cur: self.cur,
-                        cur_facts: self.cur_facts,
-                        id: any_live,
-                        dedup_gen: self.dedup_gen,
-                    });
-                }
-                self.cur_id = sub_live;
-            } else {
-                self.cur_id = any_live;
-            }
-        } else {
-            self.cur_id = live_or_empty(trie_live, branch.wildcard);
-        }
-    }
-
-    /// Push live child branches for a multi-valued field, deduplicating pure terminal leaf branches.
-    #[inline]
-    fn step_multi_field_children<T>(
-        &mut self,
-        tree: &T,
-        arena: &[TrieNode],
-        trie_live: &[BitWord],
-        branch: &FieldBranch<'_>,
-        base: usize,
-        end: usize,
-    ) where
-        T: SyntaxTreeServicePort<Node = Node>,
-    {
-        self.push_if_live(trie_live, branch.wildcard);
-        self.push_if_live(trie_live, branch.multi_only);
-        let any_live = live_or_empty(trie_live, branch.any_kind);
-        let has_any = trie_is_empty(any_live) == Flag::Lowered;
-        let any_is_leaf = if has_any {
-            is_terminal_leaf(arena, any_live)
-        } else {
-            Flag::Lowered
-        };
-        let any_per_child = if has_any && any_is_leaf == Flag::Lowered {
-            Flag::Raised
-        } else {
-            Flag::Lowered
-        };
-        let has_by_kind = if matches!(branch.by_kind, KindLut::Empty) {
-            Flag::Lowered
-        } else {
-            Flag::Raised
-        };
-        if has_any || has_by_kind == Flag::Raised {
-            let cur_gen = self.advance_gen(self.dedup_gen);
-            if has_any && any_is_leaf == Flag::Raised {
-                self.stack.push(TrieFrame {
-                    cur: self.cur,
-                    cur_facts: self.cur_facts,
-                    id: any_live,
-                    dedup_gen: cur_gen,
-                });
-            }
-            if (has_by_kind == Flag::Raised || any_per_child == Flag::Raised)
-                && let Some(children) = self.field_buf.get(base..end)
-            {
-                let mut seen_leaf_kinds = KindMask::EMPTY;
-                for &child in children.iter().rev() {
-                    let (sub_live, sub_is_leaf) = if has_by_kind == Flag::Raised {
-                        let child_kind = tree.node_kind(child);
-                        if seen_leaf_kinds[child_kind] == Flag::Raised {
-                            (TRIE_EMPTY, Flag::Lowered)
-                        } else {
-                            let cand =
-                                live_or_empty(trie_live, kind_lut_get(branch.by_kind, child_kind));
-                            if trie_is_empty(cand) == Flag::Raised {
-                                seen_leaf_kinds.extend([child_kind]);
-                                (TRIE_EMPTY, Flag::Lowered)
-                            } else if is_terminal_leaf(arena, cand) == Flag::Raised {
-                                seen_leaf_kinds.extend([child_kind]);
-                                (cand, Flag::Raised)
-                            } else {
-                                (cand, Flag::Lowered)
-                            }
-                        }
-                    } else {
-                        (TRIE_EMPTY, Flag::Lowered)
-                    };
-                    let has_sub = trie_is_empty(sub_live) == Flag::Lowered;
-                    if !has_sub && any_per_child == Flag::Lowered {
-                        continue;
-                    }
-                    let (frame_cur, frame_facts) = if any_per_child == Flag::Raised
-                        || (has_sub && sub_is_leaf == Flag::Lowered)
-                    {
-                        (child, tree.node(child))
-                    } else {
-                        (self.cur, self.cur_facts)
-                    };
-                    if any_per_child == Flag::Raised {
-                        self.stack.push(TrieFrame {
-                            cur: frame_cur,
-                            cur_facts: frame_facts,
-                            id: any_live,
-                            dedup_gen: cur_gen,
-                        });
-                    }
-                    if has_sub {
-                        self.stack.push(TrieFrame {
-                            cur: frame_cur,
-                            cur_facts: frame_facts,
-                            id: sub_live,
-                            dedup_gen: cur_gen,
-                        });
-                    }
-                }
-            }
-        }
-        self.field_buf.truncate(base);
-        let retain_cap = FIELD_BUF_RETAIN_CAP.max(base);
-        if self.field_buf.capacity() > retain_cap {
-            self.field_buf.shrink_to(retain_cap);
-        }
-        self.cur_id = TRIE_EMPTY;
-    }
-
-    /// Evaluate a `TrieNode::Field` dispatch node across absent, single, and multi-valued fields.
-    #[inline]
-    pub(super) fn step_field_node<T>(
-        &mut self,
-        tree: &T,
-        arena: &[TrieNode],
-        active: ActiveScreenView<'_>,
-        branch: &FieldBranch<'_>,
-    ) where
-        T: SyntaxTreeServicePort<Node = Node>,
-    {
-        let trie_live = active.trie_live;
-        if kind_lut_all_dead(active, branch.by_kind) == Flag::Raised
-            && trie_is_empty(live_or_empty(trie_live, branch.any_kind)) == Flag::Raised
-            && trie_is_empty(live_or_empty(trie_live, branch.absent)) == Flag::Raised
-            && trie_is_empty(live_or_empty(trie_live, branch.multi_only)) == Flag::Raised
-        {
-            self.cur_id = live_or_empty(trie_live, branch.wildcard);
-            return;
-        }
-        match tree.field_child(self.cur, branch.field) {
-            FieldChild::Absent => self.step_absent_field(trie_live, branch.absent, branch.wildcard),
-            FieldChild::Single(child) => {
-                self.step_single_field_child(tree, arena, trie_live, child, branch);
-            }
-            FieldChild::Multiple => {
-                let base = self.field_buf.len();
-                tree.field_children(self.cur, branch.field, self.field_buf);
-                let end = self.field_buf.len();
-                let count = end - base;
-                if count == 0 {
-                    self.field_buf.truncate(base);
-                    let retain_cap = FIELD_BUF_RETAIN_CAP.max(base);
-                    if self.field_buf.capacity() > retain_cap {
-                        self.field_buf.shrink_to(retain_cap);
-                    }
-                    self.step_absent_field(trie_live, branch.absent, branch.wildcard);
-                } else if count == 1 {
-                    let single = self.field_buf.get(base).copied();
-                    self.field_buf.truncate(base);
-                    let retain_cap = FIELD_BUF_RETAIN_CAP.max(base);
-                    if self.field_buf.capacity() > retain_cap {
-                        self.field_buf.shrink_to(retain_cap);
-                    }
-                    if let Some(child) = single {
-                        self.step_single_field_child(tree, arena, trie_live, child, branch);
-                    } else {
-                        self.cur_id = live_or_empty(trie_live, branch.wildcard);
-                    }
-                } else {
-                    self.step_multi_field_children(tree, arena, trie_live, branch, base, end);
-                }
-            }
-        }
+        Ok(())
     }
 
     /// Evaluate a `TrieNode::Split` dispatch node, skipping dead constrained branches without tree queries.
@@ -458,7 +398,7 @@ impl<Node: Copy> DispatchCursor<'_, Node> {
         Ok(())
     }
 
-    /// Evaluate a `TrieNode::Parent` dispatch node.
+    /// Evaluate a `TrieNode::Parent` dispatch node, binding the ascended parent onto `self.trail`.
     #[inline]
     fn step_parent_node<T>(
         &mut self,
@@ -484,8 +424,12 @@ impl<Node: Copy> DispatchCursor<'_, Node> {
             if trie_is_empty(sub_live) == Flag::Lowered {
                 self.push_if_live(trie_live, wildcard);
                 if is_terminal_leaf(&input.program.body.trie_arena, sub_live) == Flag::Lowered {
+                    let par_facts = tree.node(par.node);
                     self.cur = par.node;
-                    self.cur_facts = tree.node(par.node);
+                    self.cur_facts = par_facts;
+                    self.trail.push_full(par.node, par_facts);
+                } else {
+                    self.trail.push_node_only(par.node);
                 }
                 self.cur_id = sub_live;
                 return;
@@ -516,6 +460,7 @@ impl<Node: Copy> DispatchCursor<'_, Node> {
         let mut pushed_any = Flag::Lowered;
         if base < end {
             let mut cur_gen = self.dedup_gen;
+            let mut cur_non_cap_gen = self.non_cap_dedup_gen;
             let mut seen_kinds = KindMask::EMPTY;
             for idx in (base..end).rev() {
                 let Some(&child) = self.field_buf.get(idx) else {
@@ -531,6 +476,7 @@ impl<Node: Copy> DispatchCursor<'_, Node> {
                     if pushed_any == Flag::Lowered {
                         self.push_if_live(trie_live, wildcard);
                         cur_gen = self.advance_gen(cur_gen);
+                        cur_non_cap_gen = self.advance_gen(cur_non_cap_gen);
                         pushed_any = Flag::Raised;
                     }
                     self.stack.push(TrieFrame {
@@ -538,15 +484,14 @@ impl<Node: Copy> DispatchCursor<'_, Node> {
                         cur_facts: self.cur_facts,
                         id: sub_live,
                         dedup_gen: cur_gen,
+                        non_cap_dedup_gen: cur_non_cap_gen,
+                        trail_len: self.trail.len(),
+                        trail_push: TrailPush::None,
                     });
                 }
             }
         }
         self.field_buf.truncate(base);
-        let retain_cap = FIELD_BUF_RETAIN_CAP.max(base);
-        if self.field_buf.capacity() > retain_cap {
-            self.field_buf.shrink_to(retain_cap);
-        }
         self.cur_id = if pushed_any == Flag::Lowered {
             live_or_empty(trie_live, wildcard)
         } else {
@@ -555,10 +500,6 @@ impl<Node: Copy> DispatchCursor<'_, Node> {
     }
 
     /// Drive the single canonical explicit-stack cursor loop starting from a verified-live `first_node`.
-    ///
-    /// Straight-line single-branch steps stay in local cursor variables without touching `self.stack`;
-    /// pending sibling branches are pushed only when branching. Invalid or out-of-bounds `TrieId` arena
-    /// indices fail loudly with `WalkError::Library`.
     #[inline]
     pub(super) fn run<T>(
         &mut self,
@@ -593,7 +534,13 @@ impl<Node: Copy> DispatchCursor<'_, Node> {
                         gate: *gate,
                     },
                 ),
-                TrieNode::Leaf(leaf) => self.step_leaf(tree, active, input, leaf),
+                TrieNode::DirectLeaf(data) => {
+                    self.step_direct_leaf(tree, active, input, data)?;
+                }
+                TrieNode::ResumeLeaf(data) => {
+                    self.step_resume_leaf(tree, active, input, data)?;
+                }
+                TrieNode::Leaf(leaf) => self.step_leaf(tree, active, input, leaf)?,
                 TrieNode::ResetToRoot { next } => {
                     self.cur = input.root;
                     self.cur_facts = input.root_facts;
@@ -606,7 +553,9 @@ impl<Node: Copy> DispatchCursor<'_, Node> {
                     absent,
                     multi_only,
                     wildcard,
-                } => self.step_field_node(
+                    stream_children,
+                } => field::step_field_node(
+                    self,
                     tree,
                     arena,
                     active,
@@ -617,6 +566,7 @@ impl<Node: Copy> DispatchCursor<'_, Node> {
                         absent: *absent,
                         multi_only: *multi_only,
                         wildcard: *wildcard,
+                        stream_children: *stream_children,
                     },
                 ),
                 TrieNode::Parent {
@@ -638,6 +588,13 @@ impl<Node: Copy> DispatchCursor<'_, Node> {
                 self.cur_facts = frame.cur_facts;
                 self.cur_id = frame.id;
                 self.dedup_gen = frame.dedup_gen;
+                self.non_cap_dedup_gen = frame.non_cap_dedup_gen;
+                self.trail.truncate(frame.trail_len);
+                match frame.trail_push {
+                    TrailPush::None => {}
+                    TrailPush::PushFull => self.trail.push_full(frame.cur, frame.cur_facts),
+                    TrailPush::PushNodeOnly => self.trail.push_node_only(frame.cur),
+                }
             }
             let Ok(node_idx) = usize::try_from(self.cur_id.0) else {
                 self.stack.reset();

@@ -72,8 +72,10 @@ pub(super) const PROVEN_FLOW_REACHABLE_ZERO: u16 = 1 << 11;
 /// Proven-fact bit indicating zero flow implicit return was already checked by the trie.
 pub(super) const PROVEN_FLOW_IMPLICIT_RETURN_ZERO: u16 = 1 << 12;
 
-/// Maximum nested field depth considered for trie splitting.
-pub(super) const MAX_FIELD_DEPTH: u8 = 3;
+/// Compile-time arena node budget bounding deep field-chain fusion in large rule packs.
+pub(super) const MAX_TRIE_ARENA_NODES: usize = 65_536;
+/// Maximum `HasByte` split nesting depth inside a dispatch trie.
+pub(super) const MAX_HAS_BYTE_DEPTH: u8 = 4;
 /// Minimum kind fanout above which a clause is treated as wildcard-kinded.
 pub(super) const WILDCARD_KIND_THRESHOLD: usize = 32;
 

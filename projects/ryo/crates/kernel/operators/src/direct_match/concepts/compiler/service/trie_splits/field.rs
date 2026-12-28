@@ -1,13 +1,16 @@
 //! Field-descent `DispatchTrie` split builder (`TrieNode::Field`).
 
-use super::super::super::constants::MAX_FIELD_DEPTH;
+use super::super::super::constants::MAX_TRIE_ARENA_NODES;
+use super::super::super::types::local::DagStepKind;
 use super::super::super::types::{
-    AbsentFieldEdge, ActiveFieldEdge, BuildCtx, ChildSingleTest, Entry, FieldPick, FieldTargetEdge,
-    ProvenEdges, TrieAscent, TrieBuildState, TrieChoice, TrieDepth, TrieMask,
+    AbsentFieldEdge, ActiveFieldEdge, BuildCtx, ChildSingleTest, DagPathNode, Entry, FieldPick,
+    FieldTargetEdge, NO_DAG_PATH, ProvenEdges, TrieAscent, TrieBuildState, TrieChoice, TrieDepth,
+    TrieMask,
 };
 use super::super::trie_select;
-use crate::direct_match::concepts::vm_ir::schema::{TRIE_EMPTY, TrieId};
+use crate::direct_match::concepts::vm_ir::schema::{EdgeId, TRIE_EMPTY, TrieId};
 use crate::direct_match::concepts::vm_ir::trie::{ClauseSet, KindLut, TrieNode};
+use crate::direct_match::schema::internal::MAX_VM_REGS;
 use ryo_language::walk::concepts::syntax_tree::schema::KindMask;
 use ryo_language::{FieldCode, Flag, KindBits};
 use ryo_plan::pattern_plan::types::{EdgePath, Seal};
@@ -98,8 +101,10 @@ fn root_field_provenance(
 
 /// Partitions `entries` across direct, through-wrapped, absent, multi, and wildcard buckets.
 fn partition_field_entries<'a>(
+    state: &mut TrieBuildState,
     entries: &[Entry<'a>],
     field: FieldCode,
+    field_node_id: TrieId,
     ctx: BuildCtx<'_>,
 ) -> FieldPartition<'a> {
     let mut part = FieldPartition {
@@ -128,10 +133,33 @@ fn partition_field_entries<'a>(
         {
             let narrow = trie_select::is_narrow_kind_set(target, ctx.max_kind);
             let (proven_edges, active_field) = root_field_provenance(entry, edge_idx, ctx);
+            let edge_id = entry
+                .shape
+                .edges
+                .get(edge_idx.0)
+                .map_or(EdgeId(0), |ed| ed.id);
+            let path_head = if edge_id == EdgeId(0) {
+                NO_DAG_PATH
+            } else {
+                state.push_path(DagPathNode {
+                    parent: entry.path_head,
+                    trail_idx: ctx.trail_len,
+                    src_trail_idx: entry.cur_trail_idx,
+                    kind: DagStepKind::FieldEdge {
+                        field,
+                        edge_id,
+                        narrow_kind_checked: narrow,
+                        trie_node_idx: field_node_id.0,
+                    },
+                })
+            };
             let next = Entry {
                 shape: target,
                 proven_edges,
                 active_field,
+                path_head,
+                cur_trail_idx: ctx.trail_len,
+                cur_edge_id: edge_id,
                 ..entry
             };
             if narrow == Flag::Raised {
@@ -181,7 +209,7 @@ impl<'a> FieldPartition<'a> {
         &mut self,
         state: &mut TrieBuildState,
         child_ctx: BuildCtx<'_>,
-        fb_ctx: BuildCtx<'_>,
+        through_ctx: BuildCtx<'_>,
     ) -> KindLut {
         let mut through_by_kind: Vec<Vec<Entry<'a>>> = vec![Vec::new(); child_ctx.max_kind.0];
         let through_narrow = std::mem::take(&mut self.through_narrow);
@@ -212,7 +240,11 @@ impl<'a> FieldPartition<'a> {
                 }
                 pairs.push((ku, state.build_node(&sub, child_ctx)));
             } else {
-                self.any_kind_entries.extend(sub);
+                self.any_kind_entries
+                    .extend(sub.into_iter().map(|entry| Entry {
+                        path_head: NO_DAG_PATH,
+                        ..entry
+                    }));
             }
         }
         for (kind_idx, sub) in through_by_kind.into_iter().enumerate() {
@@ -222,7 +254,7 @@ impl<'a> FieldPartition<'a> {
             if pairs.len() < usize::from(u16::MAX)
                 && let Ok(ku) = u16::try_from(kind_idx)
             {
-                let next = state.build_node(&sub, fb_ctx);
+                let next = state.build_node(&sub, through_ctx);
                 if next != TRIE_EMPTY {
                     for entry in &sub {
                         branch_cids.push(entry.cid.0);
@@ -244,13 +276,13 @@ impl<'a> FieldPartition<'a> {
         &mut self,
         state: &mut TrieBuildState,
         child_ctx: BuildCtx<'_>,
-        fb_ctx: BuildCtx<'_>,
+        through_ctx: BuildCtx<'_>,
     ) -> TrieId {
         if !self.through_present.is_empty()
             && self.any_kind_entries.is_empty()
             && child_ctx.in_multi_field == Flag::Lowered
         {
-            let next = state.build_node(&self.through_present, fb_ctx);
+            let next = state.build_node(&self.through_present, through_ctx);
             if next == TRIE_EMPTY {
                 TRIE_EMPTY
             } else {
@@ -272,7 +304,7 @@ pub(in super::super) fn build_field_split(
     entries: &[Entry<'_>],
     ctx: BuildCtx<'_>,
 ) -> TrieChoice {
-    if ctx.depth.0 >= MAX_FIELD_DEPTH {
+    if state.arena.len() >= MAX_TRIE_ARENA_NODES || usize::from(ctx.trail_len) >= MAX_VM_REGS {
         return TrieChoice::Unbuilt;
     }
     let FieldPick::Field(field) = trie_select::fields::pick_best_field(
@@ -290,7 +322,11 @@ pub(in super::super) fn build_field_split(
     {
         return TrieChoice::Unbuilt;
     }
-    let mut part = partition_field_entries(entries, field, ctx);
+    let field_node_id = state.alloc_placeholder(trie_select::live_set(entries));
+    if field_node_id == TRIE_EMPTY {
+        return TrieChoice::Unbuilt;
+    }
+    let mut part = partition_field_entries(state, entries, field, field_node_id, ctx);
 
     let mut next_root_used = ctx.root_used_fields.to_vec();
     if ctx.depth.0 == 0 {
@@ -303,8 +339,10 @@ pub(in super::super) fn build_field_split(
     } else {
         Flag::Lowered
     };
+    let next_trail_len = ctx.trail_len.saturating_add(1);
     let child_ctx = BuildCtx {
-        depth: TrieDepth(ctx.depth.0 + 1),
+        depth: TrieDepth(ctx.depth.0.saturating_add(1)),
+        trail_len: next_trail_len,
         used_mask: TrieMask(0),
         root_used_mask: if ctx.depth.0 == 0 {
             ctx.used_mask
@@ -332,9 +370,13 @@ pub(in super::super) fn build_field_split(
         },
         ..ctx
     };
+    let through_ctx = BuildCtx {
+        trail_len: next_trail_len,
+        ..fb_ctx
+    };
 
-    let by_kind_lut = part.compile_kind_lut(state, child_ctx, fb_ctx);
-    let any_kind = part.build_any_kind(state, child_ctx, fb_ctx);
+    let by_kind_lut = part.compile_kind_lut(state, child_ctx, through_ctx);
+    let any_kind = part.build_any_kind(state, child_ctx, through_ctx);
     let absent = state.build_node(&part.absent_entries, fb_ctx);
     let multi_only = state.build_node(&part.multi_entries, fb_ctx);
     let wild_id = state.build_node(&part.wildcard, fb_ctx);
@@ -343,7 +385,8 @@ pub(in super::super) fn build_field_split(
         || absent != TRIE_EMPTY
         || multi_only != TRIE_EMPTY
     {
-        TrieChoice::Built(state.alloc(
+        state.set_node(
+            field_node_id,
             TrieNode::Field {
                 field,
                 by_kind: by_kind_lut,
@@ -351,10 +394,12 @@ pub(in super::super) fn build_field_split(
                 absent,
                 multi_only,
                 wildcard: wild_id,
+                stream_children: Flag::Lowered,
             },
-            trie_select::live_set(entries),
-        ))
+        );
+        TrieChoice::Built(field_node_id)
     } else {
+        state.set_node(field_node_id, TrieNode::ResetToRoot { next: wild_id });
         TrieChoice::Built(wild_id)
     }
 }

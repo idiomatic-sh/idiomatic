@@ -1,5 +1,14 @@
 //! Fused `DispatchTrie` nodes, kind/text lookup tables, and flat fused regex buckets.
 
+pub(crate) mod dag;
+pub(crate) mod eval;
+
+pub(crate) use self::dag::{
+    DIRECT_PLAN_ROOT_SLOT0, DagRegBind, DagResumeSpec, DagSlotBind, DirectLeafData, DirectPlan,
+    DirectSlotBind, LeafOverride, LeafOverrideLookup, MAX_DAG_RESUME_NODES, MultiLeafData,
+    ResumeLeafData,
+};
+
 use super::fused::{ExactLineMap, ExcludePrefixIndex, MinLenIndex, OwnerKindMap};
 use super::schema::{ClauseFastGate, TrieId};
 use super::search::{CompiledAsciiCiMultiNeedle, CompiledByteRegex, CompiledByteRegexSet};
@@ -661,7 +670,7 @@ impl FusedBucket {
 /// One node stored contiguously inside `DirectProgram::trie_arena` (zero `Box<GuardedTrie>` hops).
 #[derive(Clone, Debug)]
 pub(crate) enum TrieNode {
-    /// Fast-path leaf containing exactly one clause and its inline fast gate.
+    /// Fast-path leaf containing exactly one clause that still runs `matcher::match_root`.
     SingleLeaf {
         /// Zero-based clause ordinal.
         cid: u16,
@@ -672,8 +681,12 @@ pub(crate) enum TrieNode {
         /// Inline fast-gate pre-check.
         gate: ClauseFastGate,
     },
-    /// Leaf activating a packed bitset of candidate clauses.
-    Leaf(ClauseSet),
+    /// 100% DAG-proven single-clause leaf emitting straight into `HitSlab` (zero `matcher` call).
+    DirectLeaf(DirectLeafData),
+    /// Prefix-proven single-clause leaf handing off pre-seeded registers to `matcher` at `resume_pc`.
+    ResumeLeaf(ResumeLeafData),
+    /// Leaf activating a packed bitset of candidate clauses with optional direct/resume overrides.
+    Leaf(MultiLeafData),
     /// Same-node predicate branch with wildcard subtree.
     Split {
         /// Discriminator tested on the active node.
@@ -695,6 +708,8 @@ pub(crate) enum TrieNode {
         multi_only: TrieId,
         /// Unconditional wildcard trie node.
         wildcard: TrieId,
+        /// Raised iff a descendant `DirectLeaf`/`ResumeLeaf`/`Leaf` captures or resumes on this field.
+        stream_children: Flag,
     },
     /// Unfielded direct-child kind presence transition.
     ChildKind {

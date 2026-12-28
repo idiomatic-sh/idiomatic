@@ -26,6 +26,7 @@ mod round6;
 mod screening;
 mod semantic_binding_root;
 mod streaming_flush;
+mod tier3_fast_gate_and_root_cache;
 mod wave_b;
 mod wave_c_aggregates;
 mod wave_c_spatial;

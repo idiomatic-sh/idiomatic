@@ -331,10 +331,10 @@ fn line_regex_plan(pattern: &str) -> MatchPlan {
 fn general_regex_chunks_batch_and_match_independently_across_files() {
     let comp = compiler::factory::new(Off);
     let plans = vec![
-        line_regex_plan(r"[a-z]{2}\d{2}[a-z]{2}"),
-        line_regex_plan(r"\d{3}:\d{3}"),
-        line_regex_plan("[A-Z]{2}_[0-9]{2}"),
-        line_regex_plan("[a-f]{4}-[0-9]{2}"),
+        line_regex_plan(r"ab\d{2}[a-z]{2}"),
+        line_regex_plan(r"cd\d{3}:\d{3}"),
+        line_regex_plan("xy[A-Z]{2}:[0-9]{2}"),
+        line_regex_plan("ef[a-f]{2}:[0-9]{2}"),
     ];
     let prog = comp
         .compile_with_capabilities(&[], test_caps(), &plans)
@@ -371,7 +371,7 @@ fn general_regex_chunks_batch_and_match_independently_across_files() {
             &mut scratch,
             &prog,
             "b.py".into(),
-            SourceBytes(b"x = ab42cd\ny = cafe-99\n"),
+            SourceBytes(b"x = ab42cd\ny = efae:99\n"),
         ),
         Flag::Raised
     );
@@ -385,12 +385,34 @@ fn general_regex_chunks_batch_and_match_independently_across_files() {
             &mut scratch,
             &prog,
             "c.py".into(),
-            SourceBytes(b"123:456 and XY_07"),
+            SourceBytes(b"cd123:456 and xyAB:07"),
         ),
         Flag::Raised
     );
     assert_eq!(
         screener.active_view(&scratch).admitted,
         &[Flag::Lowered, Flag::Raised, Flag::Raised, Flag::Lowered]
+    );
+}
+
+#[test]
+fn literal_free_unanchored_regex_patterns_skip_whole_file_general_nfa_screen() {
+    let comp = compiler::factory::new(Off);
+    let plans = vec![
+        line_regex_plan(r"^(?:[-+]?\.[0-9]+|[-+]?[0-9]+\.[0-9]+)$"),
+        line_regex_plan("^0o?[0-7]+$"),
+        line_regex_plan(r"[^\r\n]+\r?\n(?:\r?\n){2,}(\r?\n)"),
+        line_regex_plan(r"[a-z]{2}\d{2}[a-z]{2}"),
+    ];
+    let prog = comp
+        .compile_with_capabilities(&[], test_caps(), &plans)
+        .expect("compile literal-free regex plans");
+    assert!(
+        !matches!(
+            &prog.body.regex_screen,
+            RegexScreen::Patterns { entries, .. }
+                if entries.iter().any(|entry| matches!(entry, RegexScreenEntry::General(_)))
+        ),
+        "literal-free unanchored regex patterns must never emit slow whole-file General NFA screens"
     );
 }

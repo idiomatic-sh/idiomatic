@@ -467,6 +467,8 @@ pub(super) struct DirectItemsCache<Node> {
     pub(super) slots: [DirectItemsSlot<Node>; DIRECT_ITEMS_SLOTS],
     /// Monotonic LRU access counter.
     pub(super) lru_tick: u64,
+    /// Warm spare vector swapped into a slot during `build_sibling_index` to avoid dropping buffers.
+    pub(super) spare: Vec<CachedDirectItem<Node>>,
 }
 
 /// Active `CollectKeys` index-building slot watermark (skipping outer-slot joins/filters).

@@ -1,6 +1,6 @@
 //! Zero-per-bucket-allocation flat CSR sibling key hash cache types and sealing logic.
 
-use super::super::constants::{SCRATCH_RETAIN_CAP, SIBLING_INDEX_SLOTS};
+use super::super::constants::SIBLING_INDEX_SLOTS;
 use super::{DirectItemsGranularity, KeyHash, RootNode};
 use crate::direct_match::concepts::vm_ir::schema::EdgeId;
 use rustc_hash::FxHashMap;
@@ -211,17 +211,11 @@ impl<Node> SiblingKeyCache<Node> {
         Ok(())
     }
 
-    /// Rewind re-entrant build scratch buffers back to `(base_heads, base_links)` with bounded retention.
+    /// Rewind re-entrant build scratch buffers back to `(base_heads, base_links)` without mid-file shrinking.
     #[inline]
     pub(in super::super) fn rewind_build_scratch(&mut self, base_heads: usize, base_links: usize) {
         self.build_heads.truncate(base_heads);
-        if base_heads == 0 && self.build_heads.capacity() > SCRATCH_RETAIN_CAP {
-            self.build_heads.shrink_to(SCRATCH_RETAIN_CAP);
-        }
         self.build_links.truncate(base_links);
-        if base_links == 0 && self.build_links.capacity() > SCRATCH_RETAIN_CAP {
-            self.build_links.shrink_to(SCRATCH_RETAIN_CAP);
-        }
     }
 
     /// Materialize all multi-entry (3+) buckets recorded since `(base_heads, base_links)` into flat CSR storage.

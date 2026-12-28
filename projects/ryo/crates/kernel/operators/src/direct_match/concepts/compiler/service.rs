@@ -11,6 +11,7 @@ use ryo_relations::description::types::ProviderCapabilities;
 mod classify;
 mod clause;
 mod conditions;
+mod dag_patch;
 mod edge_order;
 mod fused_dispatch;
 mod gates;

@@ -1,7 +1,8 @@
 //! Contract for the zero-alloc flat register VM structural matcher.
 
 use super::types::{MatchTarget, MatcherScratch, RootTokenCache, TokenRootAnchor};
-use crate::direct_match::schema::{ClauseId, CompiledClause, MatcherObserver};
+use crate::direct_match::concepts::trie_dispatch::interface::DagResumeHit;
+use crate::direct_match::schema::{ClauseId, CompiledClause, DirectProgram, MatcherObserver};
 use instrumentation::Instruments;
 use ryo_language::connection::errors::WalkError;
 use ryo_language::walk::concepts::syntax_tree::interface::SyntaxTreeServicePort;
@@ -26,6 +27,20 @@ pub trait MatcherSessionServicePort<Node, O: MatcherObserver> {
         cid: ClauseId,
         node: Node,
         facts: NodeFacts,
+        clause: &CompiledClause,
+    ) -> Result<(), WalkError>;
+
+    /// Resume matching a root AST node at a DAG-proven `resume_pc` using pre-seeded prefix nodes.
+    ///
+    /// # Errors
+    /// Propagates tree or span invariant failures.
+    fn match_root_resume(
+        &mut self,
+        target: &mut MatchTarget<'_, '_, Node>,
+        program: &DirectProgram,
+        resume: &DagResumeHit<Node>,
+        root: Node,
+        root_facts: NodeFacts,
         clause: &CompiledClause,
     ) -> Result<(), WalkError>;
 

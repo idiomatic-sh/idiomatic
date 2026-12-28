@@ -10,9 +10,10 @@ use super::super::constants::{
     USED_BINDING_STATE, USED_BINDING_TARGET, USED_FACT_CMP_SPAN, USED_OP, USED_QUALIFIED_NAME,
     USED_STATIC_NAME, USED_TEXT,
 };
+use super::super::types::local::DagStepKind;
 use super::super::types::{
-    ActiveFieldEdge, BuildCtx, Entry, FactSpanCmpKey, KindBucket, PendingChildSplit, ProvenFacts,
-    RootFactSpanCmp, SplitKind, TextSet, TrieBuildState, TrieChoice, TrieMask,
+    ActiveFieldEdge, BuildCtx, DagPathNode, Entry, FactSpanCmpKey, KindBucket, PendingChildSplit,
+    ProvenFacts, RootFactSpanCmp, SplitKind, TextSet, TrieBuildState, TrieChoice, TrieMask,
 };
 use super::trie_select;
 use crate::direct_match::concepts::vm_ir::schema::{TRIE_EMPTY, TrieId};
@@ -51,6 +52,20 @@ const fn split_proven_fact_bit(kind: SplitKind) -> ProvenFacts {
         SplitKind::BindingKind => ProvenFacts(PROVEN_BINDING_KIND),
         SplitKind::BindingTarget => ProvenFacts(PROVEN_BINDING_TARGET),
         SplitKind::Text | SplitKind::Op => ProvenFacts(0),
+    }
+}
+
+/// Maps a `SplitKind` to its corresponding `PendingChildSplit` provenance tag.
+const fn split_kind_to_pending(kind: SplitKind) -> PendingChildSplit {
+    match kind {
+        SplitKind::Text => PendingChildSplit::Text,
+        SplitKind::Op => PendingChildSplit::Op,
+        SplitKind::StaticName => PendingChildSplit::StaticName,
+        SplitKind::QualifiedName => PendingChildSplit::QualifiedName,
+        SplitKind::BindingState => PendingChildSplit::BindingState,
+        SplitKind::BindingAccess => PendingChildSplit::BindingAccess,
+        SplitKind::BindingKind => PendingChildSplit::BindingKind,
+        SplitKind::BindingTarget => PendingChildSplit::BindingTarget,
     }
 }
 
@@ -252,11 +267,21 @@ pub(super) fn build_text_split<'a>(
             } else {
                 // Nested splits beyond depth 1, mixed-domain roots, or non-matching pending splits leave provenance intact.
             }
+            let path_head = state.push_path(DagPathNode {
+                parent: entry.path_head,
+                trail_idx: entry.cur_trail_idx,
+                src_trail_idx: entry.cur_trail_idx,
+                kind: DagStepKind::LocalSplit {
+                    shape_edge_id: entry.cur_edge_id,
+                    split: split_kind_to_pending(kind),
+                },
+            });
             let next = Entry {
                 text_or_op: Flag::Raised,
                 proven_facts,
                 proven_edges,
                 active_field,
+                path_head,
                 ..entry
             };
             words
@@ -282,12 +307,29 @@ pub(super) fn build_text_split<'a>(
         .map(|(word, sub)| (Box::<[u8]>::from(word), state.build_node(&sub, next_ctx)))
         .collect();
     let wild_id = state.build_node(&wildcard, next_ctx);
-    let key = match kind {
+    let key = build_text_split_key(kind, ctx.binding_target_source, entries_vec, branch_cids);
+    TrieChoice::Built(state.alloc(
+        TrieNode::Split {
+            key,
+            wildcard: wild_id,
+        },
+        trie_select::live_set(entries),
+    ))
+}
+
+/// Assemble the typed `SplitKey` for a compiled text/fact split.
+fn build_text_split_key(
+    kind: SplitKind,
+    binding_target_source: ryo_relations::description::types::BindingTargetSource,
+    entries_vec: Vec<(Box<[u8]>, TrieId)>,
+    branch_cids: Vec<u16>,
+) -> SplitKey {
+    match kind {
         SplitKind::BindingState => build_binding_state_key(entries_vec),
         SplitKind::BindingAccess => build_binding_access_key(entries_vec),
         SplitKind::BindingTarget => {
             let trie = TextTrie::from_entries(entries_vec, ClauseSet::from(branch_cids));
-            match ctx.binding_target_source {
+            match binding_target_source {
                 ryo_relations::description::types::BindingTargetSource::Verbatim => {
                     SplitKey::BindingTargetText(trie)
                 }
@@ -304,14 +346,7 @@ pub(super) fn build_text_split<'a>(
             kind,
             TextTrie::from_entries(entries_vec, ClauseSet::from(branch_cids)),
         ),
-    };
-    TrieChoice::Built(state.alloc(
-        TrieNode::Split {
-            key,
-            wildcard: wild_id,
-        },
-        trie_select::live_set(entries),
-    ))
+    }
 }
 
 /// Attempts to build a binary `FactZero` split for `spec`.
@@ -352,10 +387,20 @@ pub(super) fn build_fact_zero_split(
             } else {
                 // Depth > 1, mixed-domain roots, or non-matching pending split does not discharge provenance.
             }
+            let path_head = state.push_path(DagPathNode {
+                parent: entry.path_head,
+                trail_idx: entry.cur_trail_idx,
+                src_trail_idx: entry.cur_trail_idx,
+                kind: DagStepKind::LocalSplit {
+                    shape_edge_id: entry.cur_edge_id,
+                    split: spec.pending,
+                },
+            });
             matched.push(Entry {
                 proven_facts,
                 proven_edges,
                 active_field,
+                path_head,
                 ..entry
             });
         } else {

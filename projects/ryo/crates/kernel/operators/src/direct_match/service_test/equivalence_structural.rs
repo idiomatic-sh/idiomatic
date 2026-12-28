@@ -282,6 +282,8 @@ fn program_max_kind_lut_slots(trie_arena: &[TrieNode]) -> usize {
                 ..
             } => Some(table.slots.len()),
             TrieNode::SingleLeaf { .. }
+            | TrieNode::DirectLeaf(_)
+            | TrieNode::ResumeLeaf(_)
             | TrieNode::Leaf(_)
             | TrieNode::Split { .. }
             | TrieNode::Field { .. }

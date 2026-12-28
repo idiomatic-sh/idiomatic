@@ -1,6 +1,5 @@
 //! Canonical O(1) hash-indexed keyed sibling executor (`eval_keyed`).
 
-use super::super::constants::{SCRATCH_RETAIN_CAP, SIBLING_BUCKETS_RETAIN_CAP};
 use super::super::interface::MatcherServicePort;
 use super::super::types::{
     AxisEval, AxisStep, CachedDirectItem, CandFound, CollectKeysBase, DirectItemsGranularity,
@@ -311,19 +310,18 @@ where
         })
     }
 
-    /// Initialize `sibling_index.slots[target.kslot]` and extract direct items for building.
+    /// Initialize `sibling_index.slots[target.kslot]` and detach direct items using warm `spare` recycling.
     fn begin_sibling_index_build(
         &mut self,
         target: IndexBuildTarget<T::Node>,
         plan: &KeyedPlan<T::Node>,
     ) -> (Vec<CachedDirectItem<T::Node>>, u64) {
-        let items = match self.svc.state.direct_items.slots.get_mut(target.sidx.0) {
-            Some(slot) => {
-                slot.owner = RootNode::Unset;
-                mem::take(&mut slot.items)
-            }
-            None => Vec::new(),
-        };
+        let mut items = mem::take(&mut self.svc.state.direct_items.spare);
+        items.clear();
+        if let Some(slot) = self.svc.state.direct_items.slots.get_mut(target.sidx.0) {
+            slot.owner = RootNode::Unset;
+            mem::swap(&mut items, &mut slot.items);
+        }
         self.svc.state.sibling_index.next_gen =
             self.svc.state.sibling_index.next_gen.wrapping_add(1);
         let build_gen = self.svc.state.sibling_index.next_gen;
@@ -334,13 +332,7 @@ where
                 cache::empty_sibling_tag()
             };
             idx_slot.buckets.clear();
-            if idx_slot.buckets.capacity() > SIBLING_BUCKETS_RETAIN_CAP {
-                idx_slot.buckets.shrink_to(SIBLING_BUCKETS_RETAIN_CAP);
-            }
             idx_slot.bucket_entries.clear();
-            if idx_slot.bucket_entries.capacity() > SCRATCH_RETAIN_CAP {
-                idx_slot.bucket_entries.shrink_to(SCRATCH_RETAIN_CAP);
-            }
             idx_slot.has_any_duplicate = if plan.is_child_nav == Flag::Lowered
                 && plan.key_is_root == Flag::Raised
                 && plan.cacheable == Flag::Raised
@@ -412,7 +404,7 @@ where
         spec: &SibAxisData,
         plan: &KeyedPlan<T::Node>,
     ) -> Result<u64, WalkError> {
-        let (items, build_gen) = self.begin_sibling_index_build(target, plan);
+        let (mut items, build_gen) = self.begin_sibling_index_build(target, plan);
         let base_heads = self.svc.state.sibling_index.build_heads.len();
         let base_links = self.svc.state.sibling_index.build_links.len();
         let full_cache = plan.is_child_nav == Flag::Lowered
@@ -502,7 +494,11 @@ where
             slot.owner = RootNode::Bound(plan.parent.node);
             slot.granularity = plan.saved_granularity;
             slot.sorted_by_start = plan.saved_sorted;
-            slot.items = items;
+            mem::swap(&mut slot.items, &mut items);
+        }
+        items.clear();
+        if items.capacity() > self.svc.state.direct_items.spare.capacity() {
+            self.svc.state.direct_items.spare = items;
         }
         build_res?;
         seal_res?;

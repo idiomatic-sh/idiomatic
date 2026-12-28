@@ -1,20 +1,23 @@
 //! Structural and byte-level `DispatchTrie` split builders (`FirstByte`, `HasByte`, `Parent`, `ChildKind`).
 
 use super::super::super::constants::{
-    ASCII_LIMIT, MAX_FIELD_DEPTH, USED_CHILD_KIND, USED_FIRST_BYTE, USED_PARENT,
-    USED_PARENT_ASCEND, WORD_MASK, WORD_SHIFT,
+    ASCII_LIMIT, MAX_HAS_BYTE_DEPTH, MAX_TRIE_ARENA_NODES, USED_CHILD_KIND, USED_FIRST_BYTE,
+    USED_PARENT, USED_PARENT_ASCEND, WORD_MASK, WORD_SHIFT,
 };
+use super::super::super::types::local::DagStepKind;
 use super::super::super::types::{
-    ActiveFieldEdge, BuildCtx, CompilerByte, EdgeRef, Entry, KindBucket, KindCodeKey, ParentTarget,
-    RarityScore, TrieAscent, TrieBuildState, TrieChoice, TrieDepth, TrieMask,
+    ActiveFieldEdge, BuildCtx, CompilerByte, DagPathNode, EdgeRef, Entry, KindBucket, KindCodeKey,
+    ParentTarget, RarityScore, TrieAscent, TrieBuildState, TrieChoice, TrieDepth, TrieMask,
 };
 use super::super::{classify, gates, trie_select};
 use super::{compile_kind_lut, push_entry_for_kinds};
-use crate::direct_match::concepts::vm_ir::schema::{CompiledNeedle, RequiredNeedle, TrieId};
+use crate::direct_match::concepts::vm_ir::schema::{
+    CompiledNeedle, EdgeId, RequiredNeedle, TrieId,
+};
 use crate::direct_match::concepts::vm_ir::trie::{
     ClauseSet, FirstByteSplit, KindLut, SplitKey, TrieNode,
 };
-use crate::direct_match::schema::internal::CompiledShape;
+use crate::direct_match::schema::internal::{CompiledShape, MAX_VM_REGS};
 use rustc_hash::FxHashMap;
 use ryo_language::{Count, Flag};
 use ryo_plan::pattern_plan::types::{EdgePath, MatchElement, Navigation};
@@ -253,7 +256,8 @@ pub(in super::super) fn build_has_byte_split(
     min_group: Count,
     min_rarity: RarityScore,
 ) -> TrieChoice {
-    if ctx.depth.0 > MAX_FIELD_DEPTH || entries.len() < min_group.0 || ctx.used_bytes.len() >= 3 {
+    if ctx.depth.0 > MAX_HAS_BYTE_DEPTH || entries.len() < min_group.0 || ctx.used_bytes.len() >= 3
+    {
         return TrieChoice::Unbuilt;
     }
     let mut excluded_mask = [0_u64; 4];
@@ -386,7 +390,11 @@ pub(in super::super) fn build_parent_ascend_split(
     entries: &[Entry<'_>],
     ctx: BuildCtx<'_>,
 ) -> TrieChoice {
-    if ctx.depth.0 != 0 || (ctx.used_mask.0 & USED_PARENT_ASCEND) != 0 {
+    if ctx.depth.0 != 0
+        || (ctx.used_mask.0 & USED_PARENT_ASCEND) != 0
+        || state.arena.len() >= MAX_TRIE_ARENA_NODES
+        || usize::from(ctx.trail_len) >= MAX_VM_REGS
+    {
         return TrieChoice::Unbuilt;
     }
     let best_steps = best_parent_ascend_steps(entries, ctx.max_kind, ctx.multi_valued_fields);
@@ -408,6 +416,8 @@ pub(in super::super) fn build_parent_ascend_split(
             let next = Entry {
                 shape: target,
                 active_field: ActiveFieldEdge::None,
+                cur_trail_idx: ctx.trail_len,
+                cur_edge_id: EdgeId(0),
                 ..entry
             };
             push_entry_for_kinds(&mut by_kind, kinds, next);
@@ -428,6 +438,7 @@ pub(in super::super) fn build_parent_ascend_split(
         .collect();
     let par_ctx = BuildCtx {
         depth: TrieDepth(ctx.depth.0 + 1),
+        trail_len: ctx.trail_len.saturating_add(1),
         used_mask: TrieMask(USED_PARENT | USED_PARENT_ASCEND),
         root_used_mask: TrieMask(ctx.used_mask.0 | USED_PARENT_ASCEND),
         used_fields: &[],
@@ -450,6 +461,8 @@ pub(in super::super) fn build_parent_ascend_split(
     wildcard.extend(compiled.overflow.into_iter().map(|entry| Entry {
         shape: entry.root,
         active_field: ActiveFieldEdge::None,
+        cur_trail_idx: 0,
+        cur_edge_id: EdgeId(0),
         ..entry
     }));
     let wild_id = state.build_node(&wildcard, fb_ctx);
@@ -495,7 +508,14 @@ pub(in super::super) fn build_child_kind_split(
     let mut wildcard = Vec::with_capacity(entries.len());
     for &entry in entries {
         if let EdgeRef::Found(ed) = best_child_edge(entry.shape, ctx.max_kind) {
-            push_entry_for_kinds(&mut by_kind, &ed.target.kinds, entry);
+            let path_head = state.push_path(DagPathNode {
+                parent: entry.path_head,
+                trail_idx: entry.cur_trail_idx,
+                src_trail_idx: entry.cur_trail_idx,
+                kind: DagStepKind::ChildKindBarrier,
+            });
+            let next = Entry { path_head, ..entry };
+            push_entry_for_kinds(&mut by_kind, &ed.target.kinds, next);
         } else {
             wildcard.push(entry);
         }

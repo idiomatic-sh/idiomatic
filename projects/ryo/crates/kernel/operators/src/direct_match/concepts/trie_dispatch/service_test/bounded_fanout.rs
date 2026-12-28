@@ -2,13 +2,15 @@
 
 use super::super::factory;
 use super::super::interface::{
-    TrieDispatchInput, TrieDispatchServicePort, TrieDispatchSessionServicePort as _,
+    TrieDispatchInput, TrieDispatchOutput, TrieDispatchServicePort,
+    TrieDispatchSessionServicePort as _,
 };
 use super::{active_view, empty_program_with_arena};
 use crate::direct_match::concepts::vm_ir::schema::{ClauseFastGate, TRIE_EMPTY, TrieId};
 use crate::direct_match::concepts::vm_ir::trie::{
-    ClauseSet, KindLut, SplitKey, TextTrie, TrieNode,
+    ClauseSet, KindLut, MultiLeafData, SplitKey, TextTrie, TrieNode,
 };
+use crate::direct_match::schema::hit_slab::HitSlab;
 use crate::direct_match::schema::{BitWord, ClauseId, SourceBytes};
 use instrumentation::Off;
 use ryo_language::connection::errors::WalkError;
@@ -262,6 +264,8 @@ where
     svc.reset_file(&mut scratch, Count(8));
     let mut session = D::Session::from((svc, &mut scratch, tree));
     let mut out = Vec::new();
+    let mut resumes = Vec::new();
+    let mut hits = HitSlab::new();
     session
         .dispatch(
             view,
@@ -274,7 +278,11 @@ where
                 nbytes: SourceBytes(src),
                 trie_id: root_trie,
             },
-            &mut out,
+            TrieDispatchOutput {
+                candidates: &mut out,
+                resumes: &mut resumes,
+                hits: &mut hits,
+            },
         )
         .expect("dispatch succeeds");
     out.sort_unstable();
@@ -350,7 +358,7 @@ fn multi_valued_field_short_circuits_terminal_leaf_branches() {
             bit: 1_u64,
             gate: trivial,
         },
-        TrieNode::Leaf(ClauseSet::from(vec![1_u16, 2_u16])),
+        TrieNode::Leaf(MultiLeafData::plain(ClauseSet::from(vec![1_u16, 2_u16]))),
         TrieNode::Field {
             field: FieldCode(1),
             by_kind: KindLut::from(vec![(10_u16, TrieId(0)), (20_u16, TrieId(1))]),
@@ -358,6 +366,7 @@ fn multi_valued_field_short_circuits_terminal_leaf_branches() {
             absent: TRIE_EMPTY,
             multi_only: TRIE_EMPTY,
             wildcard: TRIE_EMPTY,
+            stream_children: Flag::Lowered,
         },
     ];
     let prog_leaf = empty_program_with_arena(arena_by_kind_leaf, vec![trivial; 4]);
@@ -371,7 +380,7 @@ fn multi_valued_field_short_circuits_terminal_leaf_branches() {
 
     // 2. Terminal leaf `any_kind` branch with empty `by_kind`: pushed once, zero child inspection.
     let arena_any_leaf = vec![
-        TrieNode::Leaf(ClauseSet::from(vec![3_u16, 4_u16])),
+        TrieNode::Leaf(MultiLeafData::plain(ClauseSet::from(vec![3_u16, 4_u16]))),
         TrieNode::Field {
             field: FieldCode(1),
             by_kind: KindLut::Empty,
@@ -379,6 +388,7 @@ fn multi_valued_field_short_circuits_terminal_leaf_branches() {
             absent: TRIE_EMPTY,
             multi_only: TRIE_EMPTY,
             wildcard: TRIE_EMPTY,
+            stream_children: Flag::Lowered,
         },
     ];
     let prog_any_leaf = empty_program_with_arena(arena_any_leaf, vec![trivial; 6]);
@@ -415,6 +425,7 @@ fn multi_valued_field_preserves_non_leaf_child_inspection() {
             absent: TRIE_EMPTY,
             multi_only: TRIE_EMPTY,
             wildcard: TRIE_EMPTY,
+            stream_children: Flag::Lowered,
         },
     ];
     let prog_non_leaf_by_kind = empty_program_with_arena(arena_non_leaf_by_kind, vec![trivial; 4]);
@@ -447,6 +458,7 @@ fn multi_valued_field_preserves_non_leaf_child_inspection() {
             absent: TRIE_EMPTY,
             multi_only: TRIE_EMPTY,
             wildcard: TRIE_EMPTY,
+            stream_children: Flag::Lowered,
         },
     ];
     let prog_non_leaf_any = empty_program_with_arena(arena_non_leaf_any, vec![trivial; 4]);

@@ -6,6 +6,7 @@ use crate::direct_match::concepts::trie_dispatch::interface::TrieDispatchInput;
 use crate::direct_match::concepts::vm_ir::schema::{
     ClauseFastGate, CompiledNeedle, RequiredNeedle,
 };
+pub(super) use crate::direct_match::concepts::vm_ir::trie::eval::gate_is_trivial;
 use crate::direct_match::schema::internal::{
     FG_HAS_FIRST_BYTE, FG_HAS_MAX_END, FG_HAS_NEEDLES, FG_NEEDLE_TWICE, FG_NEEDS_NEXT,
     FG_NEEDS_PREV,
@@ -36,16 +37,6 @@ pub(super) struct SingleLeafSpec {
     pub(super) bit: u64,
     /// Precomputed fast gate for `cid`.
     pub(super) gate: ClauseFastGate,
-}
-
-/// Report whether `gate` imposes zero fast-gate checks on a candidate leaf clause.
-#[inline]
-pub(super) const fn gate_is_trivial(gate: ClauseFastGate) -> Flag {
-    if gate.flags == 0 && gate.min_len == 0 && gate.needle_a == 0 {
-        Flag::Raised
-    } else {
-        Flag::Lowered
-    }
 }
 
 /// Test whether available sibling edges satisfy a clause's prev/next sibling requirements.

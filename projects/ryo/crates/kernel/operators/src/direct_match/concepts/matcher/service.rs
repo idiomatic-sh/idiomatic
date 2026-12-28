@@ -6,8 +6,15 @@ use super::types::{
     Cand, MatchTarget, MatcherScratch, MatcherState, MatcherWorkerScratch, RootNode,
     RootTokenCache, RootTokenState, TokenRootAnchor, VmRun,
 };
-use crate::direct_match::schema::{ClauseId, CompiledClause, MatcherObserver};
+use crate::direct_match::concepts::trie_dispatch::interface::DagResumeHit;
+use crate::direct_match::concepts::vm_ir::trie::MAX_DAG_RESUME_NODES;
+use crate::direct_match::schema::internal::{AncKindsRef, DirectBoundNode};
+use crate::direct_match::schema::{
+    BoundSlot, ClauseId, CompiledClause, DirectProgram, MatcherObserver, NodeIdentity,
+};
+use crate::direct_walk::schema::AncestorFrame;
 use instrumentation::{Instruments, PointName};
+use ryo_language::Count;
 use ryo_language::connection::errors::WalkError;
 use ryo_language::walk::concepts::syntax_tree::interface::SyntaxTreeServicePort;
 use ryo_language::walk::concepts::syntax_tree::schema::NodeFacts;
@@ -189,6 +196,101 @@ where
                 hits: target.hits,
             };
             dispatch::DispatchStage { svc: self }.run_vm(&mut run, root_cand)
+        })
+    }
+
+    #[inline]
+    fn match_root_resume(
+        &mut self,
+        target: &mut MatchTarget<'_, '_, T::Node>,
+        program: &DirectProgram,
+        resume: &DagResumeHit<T::Node>,
+        root: T::Node,
+        root_facts: NodeFacts,
+        clause: &CompiledClause,
+    ) -> Result<(), WalkError> {
+        let instruments = self.instruments;
+        instruments.measure_leaf(PointName::from(module_path!()), || {
+            let Some(spec) = program.body.resume_specs.get(usize::from(resume.spec_id)) else {
+                return Err(WalkError::Library);
+            };
+            let count = usize::from(resume.node_len);
+            if count > MAX_DAG_RESUME_NODES {
+                return Err(WalkError::Library);
+            }
+            let mut facts_buf = [root_facts; MAX_DAG_RESUME_NODES];
+            for idx in 0..count {
+                if let (Some(&node), Some(dst)) = (resume.nodes.get(idx), facts_buf.get_mut(idx)) {
+                    *dst = if node == root {
+                        root_facts
+                    } else {
+                        self.tree.node(node)
+                    };
+                }
+            }
+            self.state.truncate_slots(0);
+            for bind in &spec.regs {
+                let nidx = usize::from(bind.node_idx);
+                let (Some(&node), Some(&facts)) = (resume.nodes.get(nidx), facts_buf.get(nidx))
+                else {
+                    return Err(WalkError::Library);
+                };
+                self.state.set_reg(
+                    Count(usize::from(bind.reg)),
+                    Cand::Node {
+                        node,
+                        facts,
+                        fi: UNRESOLVED_FI,
+                    },
+                );
+            }
+            for bind in &spec.slots {
+                let nidx = usize::from(bind.node_idx);
+                let (Some(&node), Some(&facts)) = (resume.nodes.get(nidx), facts_buf.get(nidx))
+                else {
+                    return Err(WalkError::Library);
+                };
+                self.state.slots.push(BoundSlot {
+                    slot: Count(usize::from(bind.slot)),
+                    id: NodeIdentity {
+                        start: facts.span.start,
+                        end: facts.span.end,
+                        kind: facts.kind,
+                    },
+                    start: facts.span.start,
+                    end: facts.span.end,
+                    field_index: UNRESOLVED_FI,
+                    node: DirectBoundNode::Node(node),
+                    anc_ref: AncKindsRef::None,
+                });
+            }
+            let saved_extra = target.step.extra_ancestors.len();
+            for &anc_idx in &spec.extra_anc_nodes {
+                let nidx = usize::from(anc_idx);
+                let (Some(&node), Some(&facts)) = (resume.nodes.get(nidx), facts_buf.get(nidx))
+                else {
+                    target.step.extra_ancestors.truncate(saved_extra);
+                    return Err(WalkError::Library);
+                };
+                target.step.extra_ancestors.push(AncestorFrame {
+                    node,
+                    kind: facts.kind,
+                });
+            }
+            let orig_base = target.step.base_ancestors;
+            let mut run = VmRun {
+                step: target.step,
+                orig_base,
+                prog: &clause.vm,
+                cid: resume.cid,
+                uses_index: clause.uses_index,
+                anc_count_queries: &clause.anc_count_queries,
+                hits: target.hits,
+            };
+            let res = dispatch::DispatchStage { svc: self }
+                .run_vm_at(&mut run, Count(usize::from(spec.resume_pc)));
+            run.step.extra_ancestors.truncate(saved_extra);
+            res
         })
     }
 

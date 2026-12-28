@@ -224,10 +224,10 @@ fn screen_summary_reports_exact_all_screened_lanes_and_regex_chunks() -> Result<
             Vec::new(),
             CaptureMode::Project,
         )),
-        // General whole-file regex screen on a Token root (no high-value fixed literal prefix).
+        // General whole-file regex screen on a Token root (short prefix literal not in high-value literal lane).
         simple_plan(token_shape(
             vec![KindBits(50)],
-            vec![StructuralTest::Matches(WordText::from("[a-z]{2}[0-9]{3}"))],
+            vec![StructuralTest::Matches(WordText::from("ab[0-9]{3}"))],
             CaptureMode::Project,
         )),
         // Case-insensitive ASCII word alternation on a Token root -> CI chunk.

@@ -138,6 +138,40 @@ where
         }
     }
 
+    /// Execute `run.prog` starting at pre-seeded `start_pc` (with registers and slots already populated).
+    #[inline]
+    pub(super) fn run_vm_at(
+        &mut self,
+        run: &mut VmRun<'_, '_, T::Node>,
+        start_pc: Count,
+    ) -> Result<(), WalkError> {
+        self.svc.state.cont_depth = Count(0);
+        if !run.anc_count_queries.is_empty() {
+            self.svc.state.init_anc_counts_from_base(
+                run.anc_count_queries,
+                run.step.base_ancestors,
+                run.step.base_anc_counts,
+                run.step.extra_ancestors,
+            )?;
+        } else if !self.svc.state.anc_query_counts.is_empty() {
+            self.svc.state.clear_anc_run_buffers();
+        } else {
+            // Query has no ancestor-count predicates and counter buffer is already empty.
+        }
+        let res = self.exec_ops(run, start_pc);
+        if !run.anc_count_queries.is_empty() {
+            self.svc.state.clear_anc_run_buffers();
+        }
+        self.svc.state.truncate_slots(0);
+        match res {
+            Ok(MatchFlow::Continue | MatchFlow::Stop) => Ok(()),
+            Err(err) => {
+                self.svc.state.clear_vm_scratch_on_err();
+                Err(err)
+            }
+        }
+    }
+
     /// Execute local fact-checking opcodes (`CheckFactNum`, `CheckFactBytes`, `CheckFact`).
     #[inline]
     fn exec_fact_check(&mut self, op: &VmOp) -> Result<Flag, WalkError> {

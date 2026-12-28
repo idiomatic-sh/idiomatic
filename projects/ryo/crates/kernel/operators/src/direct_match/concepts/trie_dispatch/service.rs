@@ -1,19 +1,22 @@
 //! Stateless profiled `TrieDispatchServicePort` implementation.
 
 mod cursor;
+mod dag_emit;
 mod gates;
 mod lookup;
 mod stack;
 
 use self::cursor::DispatchCursor;
+use self::dag_emit::DagTrail;
 use self::gates::SiblingEdgesCache;
 use self::lookup::{trie_is_empty, trie_is_live};
 use self::stack::TrieFrameStack;
 use super::interface::{
-    TrieDispatchInput, TrieDispatchScratch, TrieDispatchServicePort, TrieDispatchSessionServicePort,
+    TrieDispatchInput, TrieDispatchOutput, TrieDispatchScratch, TrieDispatchServicePort,
+    TrieDispatchSessionServicePort,
 };
 use crate::direct_match::concepts::screener::types::ActiveScreenView;
-use crate::direct_match::schema::{ClauseId, DedupGen};
+use crate::direct_match::schema::DedupGen;
 use instrumentation::{Instruments, PointName};
 use ryo_language::connection::errors::WalkError;
 use ryo_language::walk::concepts::syntax_tree::interface::SyntaxTreeServicePort;
@@ -66,7 +69,7 @@ pub(super) struct TrieDispatchReader<'a, Owner, T: SyntaxTreeServicePort> {
     scratch: &'a mut TrieDispatchScratch,
     /// Borrow of the live native syntax tree.
     tree: &'a T,
-    /// Reusable buffer for field children and node children queries.
+    /// Reusable buffer for field children and node children queries (kept warm per file).
     field_buf: Vec<T::Node>,
     /// Explicit inline-first stack of deferred trie branches (zero heap allocation in common cases).
     stack: TrieFrameStack<T::Node>,
@@ -107,7 +110,7 @@ impl<I: Instruments, T: SyntaxTreeServicePort> TrieDispatchSessionServicePort<T:
         &mut self,
         active: ActiveScreenView<'_>,
         input: TrieDispatchInput<'_, T::Node>,
-        out: &mut Vec<ClauseId>,
+        out: TrieDispatchOutput<'_, T::Node>,
     ) -> Result<(), WalkError> {
         let state = &mut *self.scratch;
         let tree = self.tree;
@@ -116,8 +119,11 @@ impl<I: Instruments, T: SyntaxTreeServicePort> TrieDispatchSessionServicePort<T:
         self.owner
             .instruments
             .measure_leaf(PointName::from(module_path!()), || {
-                if !out.is_empty() {
-                    out.clear();
+                if !out.candidates.is_empty() {
+                    out.candidates.clear();
+                }
+                if !out.resumes.is_empty() {
+                    out.resumes.clear();
                 }
                 if trie_is_empty(input.trie_id) == Flag::Raised {
                     return Ok(());
@@ -136,6 +142,8 @@ impl<I: Instruments, T: SyntaxTreeServicePort> TrieDispatchSessionServicePort<T:
                     cur_facts: input.root_facts,
                     cur_id: input.trie_id,
                     dedup_gen: DedupGen(0),
+                    non_cap_dedup_gen: DedupGen(0),
+                    trail: DagTrail::new_root(input.root, input.root_facts),
                     sib_edges: SiblingEdgesCache::Unchecked,
                     state,
                     field_buf,

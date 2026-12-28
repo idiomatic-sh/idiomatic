@@ -181,6 +181,7 @@ impl<E: EvaluatorServicePort, I: Instruments> ScreenerServicePort for ScreenerSe
             exclude_rule_hits: &scratch.0.exclude_rule_hits,
             has_exclude_rule_hits: scratch.0.has_exclude_rule_hits,
             kind_flags: &scratch.0.kind_flags,
+            effective_kind_trie: &scratch.0.effective_kind_trie,
             trie_live: &scratch.0.trie_live,
             last_semantic_summary: scratch.0.last_semantic_summary,
             has_any_active_clauses: scratch.0.has_any_active_clauses,

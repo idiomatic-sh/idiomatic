@@ -6,15 +6,17 @@ mod multi_branch;
 
 use super::factory;
 use super::interface::{
-    TrieDispatchInput, TrieDispatchServicePort, TrieDispatchSessionServicePort as _,
+    TrieDispatchInput, TrieDispatchOutput, TrieDispatchServicePort,
+    TrieDispatchSessionServicePort as _,
 };
 use crate::direct_match::concepts::compiler;
 use crate::direct_match::concepts::compiler::interface::CompilerServicePort as _;
 use crate::direct_match::concepts::screener::types::ActiveScreenView;
 use crate::direct_match::concepts::vm_ir::schema::{ClauseFastGate, TRIE_EMPTY, TrieId};
 use crate::direct_match::concepts::vm_ir::trie::{
-    ClauseSet, KindLut, SplitKey, TextTrie, TrieNode,
+    ClauseSet, KindLut, MultiLeafData, SplitKey, TextTrie, TrieNode,
 };
+use crate::direct_match::schema::hit_slab::HitSlab;
 use crate::direct_match::schema::{BitWord, ClauseId, DirectProgram, SourceBytes};
 use crate::direct_walk::schema::AncestorFrame;
 use instrumentation::Off;
@@ -237,6 +239,7 @@ pub(super) fn active_view<'a>(
         exclude_rule_hits: &[],
         has_exclude_rule_hits: Flag::Lowered,
         kind_flags: &[],
+        effective_kind_trie: &[],
         trie_live,
         last_semantic_summary: FileSemanticSummary::Unsupported,
         has_any_active_clauses: Flag::Raised,
@@ -258,6 +261,8 @@ where
     let mut scratch = svc.new_scratch();
     svc.reset_file(&mut scratch, Count(8));
     let mut session = D::Session::from((svc, &mut scratch, fixture.tree));
+    let mut resumes = Vec::new();
+    let mut hits = HitSlab::new();
     session
         .dispatch(
             fixture.active,
@@ -270,7 +275,11 @@ where
                 nbytes: SourceBytes(fixture.source),
                 trie_id,
             },
-            out,
+            TrieDispatchOutput {
+                candidates: out,
+                resumes: &mut resumes,
+                hits: &mut hits,
+            },
         )
         .expect("dispatch succeeds");
 }
@@ -318,7 +327,7 @@ fn fast_path_test_program() -> (TinyTree, DirectProgram) {
             bit: 1_u64,
             gate: trivial,
         },
-        TrieNode::Leaf(ClauseSet::from(vec![1_u16, 2_u16])),
+        TrieNode::Leaf(MultiLeafData::plain(ClauseSet::from(vec![1_u16, 2_u16]))),
         TrieNode::Split {
             key: SplitKey::Text(TextTrie::from(vec![(
                 b"ping".to_vec().into_boxed_slice(),
@@ -345,6 +354,7 @@ fn fast_path_test_program() -> (TinyTree, DirectProgram) {
             absent: TRIE_EMPTY,
             multi_only: TRIE_EMPTY,
             wildcard: TrieId(0),
+            stream_children: Flag::Lowered,
         },
     ];
     let program = empty_program_with_arena(arena, vec![trivial; 4]);
@@ -434,6 +444,8 @@ where
     let mut scratch = svc.new_scratch();
     svc.reset_file(&mut scratch, Count(8));
     let mut session = D::Session::from((svc, &mut scratch, fixture.tree));
+    let mut resumes = Vec::new();
+    let mut hits = HitSlab::new();
     session.dispatch(
         fixture.active,
         TrieDispatchInput {
@@ -445,7 +457,11 @@ where
             nbytes: SourceBytes(fixture.source),
             trie_id,
         },
-        out,
+        TrieDispatchOutput {
+            candidates: out,
+            resumes: &mut resumes,
+            hits: &mut hits,
+        },
     )
 }
 

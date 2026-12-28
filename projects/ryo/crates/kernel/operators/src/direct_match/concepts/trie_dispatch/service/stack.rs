@@ -7,8 +7,19 @@ use ryo_language::walk::concepts::syntax_tree::schema::NodeFacts;
 /// Inline capacity of `TrieFrameStack` before spilling to heap overflow.
 const INLINE_STACK_CAP: usize = 8;
 
-/// Maximum retained overflow capacity of `TrieFrameStack` after clearing.
+/// Maximum retained overflow capacity of `TrieFrameStack` after resetting.
 const OVERFLOW_STACK_RETAIN_CAP: usize = 32;
+
+/// How a popped `TrieFrame` updates `DispatchCursor::trail`.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum TrailPush {
+    /// Rewind `trail.len` to `frame.trail_len` without pushing a new entry.
+    None,
+    /// Rewind to `frame.trail_len` and push `(frame.cur, frame.cur_facts)` as a full entry.
+    PushFull,
+    /// Rewind to `frame.trail_len` and push `frame.cur` with lazy facts resolution.
+    PushNodeOnly,
+}
 
 /// Deferred trie branch frame stored on the explicit traversal stack.
 #[derive(Clone, Copy)]
@@ -19,8 +30,14 @@ pub(super) struct TrieFrame<Node> {
     pub(super) cur_facts: NodeFacts,
     /// Target trie node identifier.
     pub(super) id: TrieId,
-    /// Deduplication generation inherited by this branch.
+    /// Deduplication generation for non-capturing clauses inherited by this branch.
     pub(super) dedup_gen: DedupGen,
+    /// Deduplication generation for capturing/streaming clauses inherited by this branch.
+    pub(super) non_cap_dedup_gen: DedupGen,
+    /// `DagTrail` watermark to restore when popping this frame.
+    pub(super) trail_len: u8,
+    /// Optional push applied to `DagTrail` immediately after rewinding to `trail_len`.
+    pub(super) trail_push: TrailPush,
 }
 
 /// Closed inline stack slot avoiding `Option` and `unsafe`.

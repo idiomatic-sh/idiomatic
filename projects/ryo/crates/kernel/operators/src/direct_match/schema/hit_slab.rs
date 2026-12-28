@@ -1,9 +1,10 @@
 //! Flat contiguous per-pass arena for structurally matched candidates (`HitSlab`).
 
-use super::internal::{AncKindsRef, SlotAncCount};
-use super::{BoundSlot, ClauseId};
-use ryo_language::Flag;
+use super::internal::{AncKindsRef, DirectBoundNode, SlotAncCount};
+use super::{BoundSlot, ClauseId, NodeIdentity};
 use ryo_language::connection::errors::WalkError;
+use ryo_language::walk::concepts::syntax_tree::schema::NodeFacts;
+use ryo_language::{Count, Flag};
 
 /// Compact 16-byte header for one structurally matched candidate stored inside [`HitSlab`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -173,6 +174,83 @@ impl<Node> HitSlab<Node> {
             .checked_add(usize::from(header.anc_len))
             .ok_or(WalkError::Library)?;
         self.anc_counts.get(lo..hi).ok_or(WalkError::Library)
+    }
+
+    /// Append one single-root structural hit directly from DAG dispatch with zero `VmRun` or `anc_pool` work.
+    #[inline]
+    pub(crate) fn push_single_root(
+        &mut self,
+        clause: ClauseId,
+        slot: Count,
+        node: Node,
+        facts: NodeFacts,
+    ) -> Result<(), WalkError>
+    where
+        Node: Copy,
+    {
+        let Ok(bindings_start) = u32::try_from(self.bindings.len()) else {
+            return Err(WalkError::Library);
+        };
+        let Ok(anc_start) = u32::try_from(self.anc_counts.len()) else {
+            return Err(WalkError::Library);
+        };
+        if self.bindings.capacity() == 0 {
+            self.bindings.reserve(16);
+        }
+        self.bindings.push(BoundSlot {
+            slot,
+            id: NodeIdentity {
+                start: facts.span.start,
+                end: facts.span.end,
+                kind: facts.kind,
+            },
+            start: facts.span.start,
+            end: facts.span.end,
+            field_index: Count(usize::MAX),
+            node: DirectBoundNode::Node(node),
+            anc_ref: AncKindsRef::None,
+        });
+        self.headers.push(HitHeader {
+            clause,
+            bindings_start,
+            bindings_len: 1,
+            anc_start,
+            anc_len: 0,
+        });
+        Ok(())
+    }
+
+    /// Append one DAG-direct hit with pre-built `slots` and zero `anc_counts` entries.
+    #[inline]
+    pub(crate) fn push_direct_slots(
+        &mut self,
+        clause: ClauseId,
+        slots: &[BoundSlot<Node>],
+    ) -> Result<(), WalkError>
+    where
+        Node: Copy,
+    {
+        let Ok(bindings_start) = u32::try_from(self.bindings.len()) else {
+            return Err(WalkError::Library);
+        };
+        let Ok(bindings_len) = u16::try_from(slots.len()) else {
+            return Err(WalkError::Library);
+        };
+        let Ok(anc_start) = u32::try_from(self.anc_counts.len()) else {
+            return Err(WalkError::Library);
+        };
+        if self.bindings.capacity() == 0 && !slots.is_empty() {
+            self.bindings.reserve(slots.len().max(16));
+        }
+        self.bindings.extend_from_slice(slots);
+        self.headers.push(HitHeader {
+            clause,
+            bindings_start,
+            bindings_len,
+            anc_start,
+            anc_len: 0,
+        });
+        Ok(())
     }
 
     /// Append one structural hit directly from VM `slots` and flat `anc_pool` with zero per-hit heap allocations.

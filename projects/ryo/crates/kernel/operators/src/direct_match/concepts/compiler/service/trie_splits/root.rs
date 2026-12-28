@@ -1,12 +1,14 @@
 //! Root-level `DispatchTrie` split builders (`Tag`, `ParentKind`, and `ResetToRoot`).
 
 use super::super::super::constants::{USED_FIRST_BYTE, USED_OP, USED_PARENT, USED_TAG, USED_TEXT};
+use super::super::super::types::local::DagStepKind;
 use super::super::super::types::{
-    ActiveFieldEdge, BuildCtx, Entry, FieldPick, KindBucket, KindCodeKey, ParentKinds,
+    ActiveFieldEdge, BuildCtx, DagPathNode, Entry, FieldPick, KindBucket, KindCodeKey, ParentKinds,
     PendingChildSplit, ProvenEdges, TrieAscent, TrieBuildState, TrieChoice, TrieDepth, TrieMask,
 };
 use super::super::trie_select;
 use super::{compile_kind_lut, push_entry_for_kinds};
+use crate::direct_match::concepts::vm_ir::schema::EdgeId;
 use crate::direct_match::concepts::vm_ir::trie::{KindLut, SplitKey, TrieNode};
 use rustc_hash::FxHashMap;
 use ryo_language::Flag;
@@ -36,6 +38,15 @@ pub(in super::super) fn build_tag_split(
                 next.proven_edges.0 |= 1_u64 << edge_idx.0;
                 next.active_field = ActiveFieldEdge::None;
             }
+            next.path_head = state.push_path(DagPathNode {
+                parent: entry.path_head,
+                trail_idx: entry.cur_trail_idx,
+                src_trail_idx: entry.cur_trail_idx,
+                kind: DagStepKind::LocalSplit {
+                    shape_edge_id: entry.cur_edge_id,
+                    split: PendingChildSplit::Tag,
+                },
+            });
             by_tag
                 .entry(KindCodeKey(u16::from(*only_tag)))
                 .or_default()
@@ -177,6 +188,8 @@ pub(in super::super) fn build_reset_to_root(
         .map(|&entry| Entry {
             shape: entry.root,
             active_field: ActiveFieldEdge::None,
+            cur_trail_idx: 0,
+            cur_edge_id: EdgeId(0),
             ..entry
         })
         .collect();
@@ -205,6 +218,7 @@ pub(in super::super) fn build_reset_to_root(
     }
     let next_ctx = BuildCtx {
         depth: TrieDepth(0),
+        trail_len: ctx.trail_len,
         used_mask: reset_mask,
         root_used_mask: reset_mask,
         used_fields: ctx.root_used_fields,

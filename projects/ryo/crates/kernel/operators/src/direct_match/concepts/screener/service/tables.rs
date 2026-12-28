@@ -1,7 +1,9 @@
 //! Per-file trie-liveness and kind-flag table preparation for `ScreenerService`.
 
+mod effective_trie;
 mod screens;
 
+use self::effective_trie::rebuild_effective_kind_trie;
 use self::screens::{
     TreeKindMasks, apply_lexical_token_screens, apply_node_tree_screens,
     apply_semantic_summary_screens, apply_token_tree_screens, clause_passes_tree_kinds,
@@ -15,6 +17,7 @@ use crate::direct_match::concepts::screener::interface::ScreenerTableSessionServ
 use crate::direct_match::concepts::screener::types::{
     ExcludePlan, LexicalRootPlan, ScreenWorkerScratch, TokenRootPlan,
 };
+use crate::direct_match::concepts::vm_ir::schema::TRIE_EMPTY;
 use crate::direct_match::schema::internal::{
     BaseAdmitState, SC_DESCEND_UNKNOWN, SC_HAS_TOKEN_ROOT, SC_NEEDS_ANCESTORS, ScreenedClauseDelta,
     TokenRootPresence,
@@ -157,7 +160,7 @@ impl TableMerger<'_> {
         }
     }
 
-    /// Check whether `trie_live` and `kind_flags` from the previous file are an exact cache hit.
+    /// Check whether `trie_live`, `kind_flags`, and `effective_kind_trie` from the previous file are an exact cache hit.
     #[inline]
     fn emit_tables_cache_hit(&self, extra_descend: &DescendBits) -> Flag {
         if self.scratch.cached_tables_program != self.base.program_id
@@ -186,8 +189,8 @@ impl TableMerger<'_> {
         Flag::Raised
     }
 
-    /// Rebuild `trie_live` and `kind_flags` from `self.base` + active screened deltas and update cache key.
-    fn rebuild_emit_tables(&mut self, extra_descend: &DescendBits) {
+    /// Rebuild `trie_live`, `kind_flags`, and `effective_kind_trie` from `self.base` + active deltas and update cache key.
+    fn rebuild_emit_tables(&mut self, extra_descend: &DescendBits, program: &DirectProgram) {
         let trie_cap = TABLE_RETAIN_FLOOR.max(self.base.trie_live.len());
         self.scratch.trie_live.clear();
         if self.scratch.trie_live.capacity() > trie_cap.saturating_mul(2) {
@@ -231,6 +234,11 @@ impl TableMerger<'_> {
             }
         }
         self.merge_extra_descend_flags(extra_descend);
+        rebuild_effective_kind_trie(
+            self.scratch,
+            &program.body.trie_arena,
+            &program.body.kind_tries,
+        );
         self.scratch.cached_extra_descend = *extra_descend;
         self.scratch.cached_descend_unknown = self.scratch.descend_unknown;
         self.scratch.cached_tables_program = self.base.program_id;
@@ -451,6 +459,7 @@ impl<E: EvaluatorServicePort, I: Instruments, T: SyntaxTreeServicePort>
             scratch.cached_tables_program = 0;
             scratch.trie_live.fill(BitWord(0));
             scratch.kind_flags.fill(KindFlagBits(0));
+            scratch.effective_kind_trie.fill(TRIE_EMPTY);
             scratch.active_token_roots.clear();
             scratch.active_flat_token_roots.clear();
             scratch.active_tok_spans.clear();
@@ -470,7 +479,7 @@ impl<E: EvaluatorServicePort, I: Instruments, T: SyntaxTreeServicePort>
         let extra_descend = compute_extra_descend(&scratch.file_descend, &base.descend_bits);
         let mut merger = TableMerger { scratch, base };
         if merger.emit_tables_cache_hit(&extra_descend) == Flag::Lowered {
-            merger.rebuild_emit_tables(&extra_descend);
+            merger.rebuild_emit_tables(&extra_descend, program);
         }
         self.owner.instruments.leave(started, &[]);
         token_plan
@@ -525,6 +534,11 @@ impl<E: EvaluatorServicePort, I: Instruments, T: SyntaxTreeServicePort>
             }
         }
         merger.merge_all_descend_flags();
+        rebuild_effective_kind_trie(
+            scratch,
+            &program.body.trie_arena,
+            &program.body.exclude_kind_tries,
+        );
         let exclude_token_masks = if tree_masks.has_token_mask == Flag::Raised {
             TokenKindMasks::supported(tree_masks.present_tokens, tree_masks.adjacent_tokens)
         } else {

@@ -7,6 +7,7 @@
 
 use super::super::super::concepts::compiler;
 use super::super::super::concepts::compiler::interface::CompilerServicePort as _;
+use super::super::super::concepts::vm_ir::trie::TrieNode;
 use super::super::super::interface::DirectMatchServicePort as _;
 use super::super::super::schema::{
     DirectHit, DirectProgram, FileContext, NodeIdentity, RuleOrdinal, ScreenMode,
@@ -15,7 +16,7 @@ use super::super::harness::{self, DirectTestError, FixtureProvider, QuietKit};
 use super::corpus::{self, K_BLOCK, K_CALL, K_IDENT, K_LIT, K_WRAP, SyntheticCase};
 use super::plans;
 use ryo_language::author::types::ByteSlice;
-use ryo_language::{Flag, KindBits, SyntaxProperty};
+use ryo_language::{FieldCode, Flag, KindBits, SyntaxProperty};
 use ryo_plan::pattern_plan::types::{
     CaptureMode, Comparison, MatchCondition, MatchExtent, MatchPlan, MatchProperty, MatchValue,
     Navigation, Seal,
@@ -495,6 +496,161 @@ fn differential_against_independent_reference_oracle() -> Result<(), DirectTestE
     assert!(
         started.elapsed().as_millis() < 2000,
         "differential_against_independent_reference_oracle exceeded 2s budget"
+    );
+    Ok(())
+}
+
+fn build_dag_differential_plans() -> Vec<MatchPlan> {
+    let mut dag_plans = plans::comprehensive_pack();
+    dag_plans.push(plans::plan(
+        plans::node(
+            vec![KindBits(K_BLOCK)],
+            Vec::new(),
+            vec![plans::edge(
+                Navigation::Field(FieldCode(1)),
+                Seal::Exists,
+                plans::node(
+                    vec![KindBits(K_CALL)],
+                    Vec::new(),
+                    vec![plans::edge(
+                        Navigation::Field(FieldCode(1)),
+                        Seal::Exists,
+                        plans::node(
+                            vec![KindBits(K_IDENT)],
+                            Vec::new(),
+                            Vec::new(),
+                            CaptureMode::Project,
+                        ),
+                    )],
+                    CaptureMode::Local,
+                ),
+            )],
+            CaptureMode::Local,
+        ),
+        Vec::new(),
+        MatchExtent::Single,
+    ));
+    dag_plans.push(plans::plan(
+        plans::node(
+            vec![KindBits(K_CALL)],
+            Vec::new(),
+            vec![plans::edge(
+                Navigation::Field(FieldCode(1)),
+                Seal::Exists,
+                plans::node(
+                    vec![KindBits(K_IDENT)],
+                    Vec::new(),
+                    Vec::new(),
+                    CaptureMode::Project,
+                ),
+            )],
+            CaptureMode::Local,
+        ),
+        Vec::new(),
+        MatchExtent::Single,
+    ));
+    dag_plans.push(plans::plan(
+        plans::node(
+            vec![KindBits(K_BLOCK)],
+            Vec::new(),
+            vec![plans::edge(
+                Navigation::Field(FieldCode(1)),
+                Seal::Exists,
+                plans::node(
+                    vec![KindBits(K_CALL)],
+                    Vec::new(),
+                    vec![plans::edge(
+                        Navigation::Descendant,
+                        Seal::Exists,
+                        plans::node(
+                            vec![KindBits(K_IDENT)],
+                            Vec::new(),
+                            Vec::new(),
+                            CaptureMode::Project,
+                        ),
+                    )],
+                    CaptureMode::Local,
+                ),
+            )],
+            CaptureMode::Local,
+        ),
+        Vec::new(),
+        MatchExtent::Single,
+    ));
+    dag_plans
+}
+
+fn demote_dag_to_plain_matcher(prog: &DirectProgram) -> DirectProgram {
+    let mut plain = prog.clone();
+    for node in &mut plain.body.trie_arena {
+        match node {
+            TrieNode::DirectLeaf(data) => {
+                *node = TrieNode::SingleLeaf {
+                    cid: data.cid,
+                    word: data.word,
+                    bit: data.bit,
+                    gate: data.gate,
+                };
+            }
+            TrieNode::ResumeLeaf(data) => {
+                *node = TrieNode::SingleLeaf {
+                    cid: data.cid,
+                    word: data.word,
+                    bit: data.bit,
+                    gate: data.gate,
+                };
+            }
+            TrieNode::Leaf(multi) => {
+                multi.overrides_start = 0;
+                multi.overrides_len = 0;
+            }
+            TrieNode::Field {
+                stream_children, ..
+            } => {
+                *stream_children = Flag::Lowered;
+            }
+            TrieNode::SingleLeaf { .. }
+            | TrieNode::Split { .. }
+            | TrieNode::ChildKind { .. }
+            | TrieNode::Parent { .. }
+            | TrieNode::ResetToRoot { .. } => {}
+        }
+    }
+    plain
+}
+
+#[test]
+fn differential_fused_decision_dag_direct_and_resume_vs_plain_matcher()
+-> Result<(), DirectTestError> {
+    let started = Instant::now();
+    let corpus_cases = corpus::build_adversarial_corpus();
+    let grammar = corpus::synthetic_grammar();
+    let dag_plans = build_dag_differential_plans();
+
+    let compiler_svc = compiler::factory::new(QuietKit);
+    let prog_dag = compiler_svc.compile_with_capabilities(&grammar, verbatim_caps(), &dag_plans)?;
+    let has_direct = prog_dag.body.trie_arena.iter().any(|node| {
+        matches!(node, TrieNode::DirectLeaf(_))
+            || matches!(node, TrieNode::Leaf(multi) if multi.overrides_len > 0)
+    });
+    assert!(
+        has_direct,
+        "compiled pack must emit DirectLeaf/Direct overrides"
+    );
+    assert!(
+        !prog_dag.body.resume_specs.is_empty(),
+        "compiled pack must emit ResumeLeaf/Resume specs"
+    );
+
+    let prog_plain = demote_dag_to_plain_matcher(&prog_dag);
+    let summary = assert_programs_equivalent(&prog_dag, &prog_plain, &corpus_cases)?;
+    assert!(
+        summary.total_hits.0 > 0,
+        "fused decision-DAG differential test must verify non-zero hits"
+    );
+    assert!(
+        started.elapsed().as_millis() < 2000,
+        "differential_fused_decision_dag_direct_and_resume_vs_plain_matcher exceeded 2s budget"
     );
     Ok(())
 }

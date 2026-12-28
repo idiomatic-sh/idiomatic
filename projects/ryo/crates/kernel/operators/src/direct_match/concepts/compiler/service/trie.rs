@@ -9,13 +9,13 @@ use super::super::constants::{
     WORD_MASK, WORD_SHIFT,
 };
 use super::super::types::{
-    ActiveFieldEdge, BuildCtx, BuiltTries, ClauseU16, DraftClause, Entry, PendingChildSplit,
-    ProvenEdges, ProvenFacts, RarityScore, SplitKind, TrieAscent, TrieBuildState, TrieChoice,
-    TrieDepth, TrieMask,
+    ActiveFieldEdge, BuildCtx, BuiltTries, ClauseU16, DagPathNode, DraftClause, Entry,
+    LeafPathRecord, NO_DAG_PATH, PendingChildSplit, ProvenEdges, ProvenFacts, RarityScore,
+    SplitKind, TrieAscent, TrieBuildState, TrieChoice, TrieDepth, TrieMask,
 };
 use super::trie_splits;
-use crate::direct_match::concepts::vm_ir::schema::{ClauseFastGate, TRIE_EMPTY, TrieId};
-use crate::direct_match::concepts::vm_ir::trie::{ClauseSet, TrieNode};
+use crate::direct_match::concepts::vm_ir::schema::{ClauseFastGate, EdgeId, TRIE_EMPTY, TrieId};
+use crate::direct_match::concepts::vm_ir::trie::{ClauseSet, MultiLeafData, TrieNode};
 use crate::direct_match::errors::DirectCompileError;
 use crate::direct_match::schema::ClauseId;
 use ryo_language::walk::concepts::syntax_tree::schema::{KindMask, SemanticEdge};
@@ -41,6 +41,8 @@ pub(super) fn build_all_tries(
         seen_leaf: vec![Flag::Lowered; clause_count],
         proven_facts: vec![ProvenFacts(0); clause_count],
         proven_edges: vec![ProvenEdges(0); clause_count],
+        path_pool: Vec::with_capacity(ARENA_INIT_CAP),
+        leaf_paths: Vec::with_capacity(ARENA_INIT_CAP),
         overflow: Flag::Lowered,
     };
     let make_entries = |ids: &[ClauseId]| -> Result<Vec<Entry<'_>>, DirectCompileError> {
@@ -63,12 +65,16 @@ pub(super) fn build_all_tries(
                 proven_edges: ProvenEdges(0),
                 active_field: ActiveFieldEdge::None,
                 root_fact_cmp_span: draft.root_fact_cmp_span,
+                path_head: NO_DAG_PATH,
+                cur_trail_idx: 0,
+                cur_edge_id: EdgeId(0),
             });
         }
         Ok(out)
     };
     let root_ctx = BuildCtx {
         depth: TrieDepth(0),
+        trail_len: 1,
         used_mask: TrieMask(0),
         root_used_mask: TrieMask(0),
         used_fields: &[],
@@ -114,6 +120,8 @@ pub(super) fn build_all_tries(
         fully_text_indexed,
         proven_facts: state.proven_facts.into_boxed_slice(),
         proven_edges: state.proven_edges.into_boxed_slice(),
+        path_pool: state.path_pool,
+        leaf_paths: state.leaf_paths,
     })
 }
 
@@ -203,15 +211,43 @@ impl TrieBuildState {
         TrieId(id)
     }
 
+    /// Reserves an arena slot with a placeholder before building child subtrees.
+    pub(super) fn alloc_placeholder(&mut self, live: ClauseSet) -> TrieId {
+        self.alloc(TrieNode::ResetToRoot { next: TRIE_EMPTY }, live)
+    }
+
+    /// Overwrites a previously reserved arena slot with its finalized `TrieNode`.
+    pub(super) fn set_node(&mut self, id: TrieId, node: TrieNode) {
+        if let Ok(idx) = usize::try_from(id.0)
+            && let Some(slot) = self.arena.get_mut(idx)
+        {
+            *slot = node;
+        }
+    }
+
+    /// Appends one immutable `DagPathNode` to `self.path_pool` and returns its index.
+    pub(super) fn push_path(&mut self, node: DagPathNode) -> u32 {
+        let Ok(idx) = u32::try_from(self.path_pool.len()) else {
+            return NO_DAG_PATH;
+        };
+        if idx == NO_DAG_PATH {
+            return NO_DAG_PATH;
+        }
+        self.path_pool.push(node);
+        idx
+    }
+
     /// Records provenance flags for every entry reaching a leaf and allocates the leaf node.
     pub(super) fn record_leaf(&mut self, entries: &[Entry<'_>]) -> TrieId {
         if entries.is_empty() {
             return TRIE_EMPTY;
         }
         let mut ids = Vec::with_capacity(entries.len());
+        let mut leaf_entries: Vec<(u16, u32)> = Vec::with_capacity(entries.len());
         for &entry in entries {
             let idx = usize::from(entry.cid.0);
             ids.push(entry.cid.0);
+            leaf_entries.push((entry.cid.0, entry.path_head));
             let text_target = if entry.text_or_op == Flag::Raised {
                 &mut self.fully_text_indexed
             } else {
@@ -241,7 +277,9 @@ impl TrieBuildState {
         }
         ids.sort_unstable();
         ids.dedup();
-        if let [cid] = ids.as_slice() {
+        leaf_entries.sort_unstable_by_key(|&(cid, _)| cid);
+        leaf_entries.dedup_by_key(|item| item.0);
+        let leaf_id = if let [cid] = ids.as_slice() {
             let word = *cid >> WORD_SHIFT;
             let bit = 1_u64 << (*cid & u16::from(WORD_MASK));
             let live = ClauseSet {
@@ -249,7 +287,7 @@ impl TrieBuildState {
                 mask0: bit,
                 extra: Box::new([]),
             };
-            return self.alloc(
+            self.alloc(
                 TrieNode::SingleLeaf {
                     cid: *cid,
                     word,
@@ -257,10 +295,18 @@ impl TrieBuildState {
                     gate: ClauseFastGate::empty(),
                 },
                 live,
-            );
+            )
+        } else {
+            let set = ClauseSet::from(ids);
+            self.alloc(TrieNode::Leaf(MultiLeafData::plain(set.clone())), set)
+        };
+        if leaf_id != TRIE_EMPTY {
+            self.leaf_paths.push(LeafPathRecord {
+                leaf_id,
+                entries: leaf_entries.into_boxed_slice(),
+            });
         }
-        let set = ClauseSet::from(ids);
-        self.alloc(TrieNode::Leaf(set.clone()), set)
+        leaf_id
     }
 
     /// Compiles a dispatch trie node for `entries` under context `ctx`.

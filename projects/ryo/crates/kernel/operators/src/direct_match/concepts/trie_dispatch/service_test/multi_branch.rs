@@ -2,13 +2,15 @@
 
 use super::super::factory;
 use super::super::interface::{
-    TrieDispatchInput, TrieDispatchServicePort, TrieDispatchSessionServicePort as _,
+    TrieDispatchInput, TrieDispatchOutput, TrieDispatchServicePort,
+    TrieDispatchSessionServicePort as _,
 };
 use super::active_view;
 use crate::direct_match::concepts::compiler;
 use crate::direct_match::concepts::compiler::interface::CompilerServicePort as _;
 use crate::direct_match::concepts::screener::types::ActiveScreenView;
 use crate::direct_match::concepts::vm_ir::schema::{TRIE_EMPTY, TrieId};
+use crate::direct_match::schema::hit_slab::HitSlab;
 use crate::direct_match::schema::{BitWord, ClauseId, DirectProgram, SourceBytes};
 use crate::direct_walk::schema::AncestorFrame;
 use instrumentation::Off;
@@ -43,6 +45,8 @@ where
     let mut scratch = svc.new_scratch();
     svc.reset_file(&mut scratch, Count(8));
     let mut session = D::Session::from((svc, &mut scratch, req.tree));
+    let mut resumes = Vec::new();
+    let mut hits = HitSlab::new();
     session
         .dispatch(
             req.view,
@@ -55,9 +59,15 @@ where
                 nbytes: SourceBytes(req.src),
                 trie_id: req.root_trie,
             },
-            out,
+            TrieDispatchOutput {
+                candidates: out,
+                resumes: &mut resumes,
+                hits: &mut hits,
+            },
         )
         .expect("dispatch succeeds");
+    out.extend(resumes.iter().map(|res| res.cid));
+    out.extend(hits.headers().iter().map(|hdr| hdr.clause));
     out.sort_unstable();
 }
 
@@ -594,6 +604,8 @@ fn binding_target_text_split_uses_with_fact_bytes_and_skips_fact_alloc() {
             (&svc, &mut scratch, &target_tree),
         );
     let mut out = Vec::new();
+    let mut resumes = Vec::new();
+    let mut hits = HitSlab::new();
     let admitted = [BitWord(1_u64)];
     let live = [BitWord(0b11_u64)];
     session
@@ -608,7 +620,11 @@ fn binding_target_text_split_uses_with_fact_bytes_and_skips_fact_alloc() {
                 nbytes: SourceBytes(b"eval"),
                 trie_id: TrieId(1),
             },
-            &mut out,
+            TrieDispatchOutput {
+                candidates: &mut out,
+                resumes: &mut resumes,
+                hits: &mut hits,
+            },
         )
         .expect("dispatch succeeds");
     assert_eq!(out, vec![ClauseId(0)]);

@@ -1,13 +1,14 @@
 //! Dead-branch pruning tests for `TrieDispatchService` (`FactZero`, `HasSemanticEdge`, `BindingTarget`).
 
 use super::super::interface::{
-    TrieDispatchInput, TrieDispatchScratch, TrieDispatchServicePort,
+    TrieDispatchInput, TrieDispatchOutput, TrieDispatchScratch, TrieDispatchServicePort,
     TrieDispatchSessionServicePort as _,
 };
 use super::super::service::TrieDispatchService;
 use super::{active_view, fast_path_test_program};
 use crate::direct_match::concepts::vm_ir::schema::{ClauseFastGate, TrieId};
 use crate::direct_match::concepts::vm_ir::trie::{ClauseSet, SplitKey, TextTrie, TrieNode};
+use crate::direct_match::schema::hit_slab::HitSlab;
 use crate::direct_match::schema::{BitWord, ClauseId, SourceBytes};
 use instrumentation::Off;
 use ryo_language::connection::errors::WalkError;
@@ -208,21 +209,22 @@ fn dead_fact_zero_and_has_semantic_edge_splits_never_query_tree() {
         disp.reset_file(sc, Count(4));
         let mut session =
             <TrieDispatchService<Off> as TrieDispatchServicePort>::Session::from((disp, sc, &tree));
-        session
-            .dispatch(
-                view,
-                TrieDispatchInput {
-                    program: &program,
-                    source: SourceBytes(b"ping"),
-                    ancestors: &[],
-                    root: 0,
-                    root_facts: tree.fact,
-                    nbytes: SourceBytes(b"ping"),
-                    trie_id,
-                },
-                hits_out,
-            )
-            .expect("dispatch succeeds");
+        let (mut resumes, mut hits) = (Vec::new(), HitSlab::new());
+        let input = TrieDispatchInput {
+            program: &program,
+            source: SourceBytes(b"ping"),
+            ancestors: &[],
+            root: 0,
+            root_facts: tree.fact,
+            nbytes: SourceBytes(b"ping"),
+            trie_id,
+        };
+        let out_sinks = TrieDispatchOutput {
+            candidates: hits_out,
+            resumes: &mut resumes,
+            hits: &mut hits,
+        };
+        session.dispatch(view, input, out_sinks).expect("dispatch");
     };
 
     run(&svc, &mut scratch, dead_view, TrieId(2), &mut out);
@@ -308,6 +310,8 @@ fn dead_binding_target_hash_split_skips_fact_query() {
         &mut scratch,
         &tree,
     ));
+    let mut resumes = Vec::new();
+    let mut hits = HitSlab::new();
     session
         .dispatch(
             dead_view,
@@ -320,7 +324,11 @@ fn dead_binding_target_hash_split_skips_fact_query() {
                 nbytes: SourceBytes(b"alpha"),
                 trie_id: TrieId(2),
             },
-            &mut out,
+            TrieDispatchOutput {
+                candidates: &mut out,
+                resumes: &mut resumes,
+                hits: &mut hits,
+            },
         )
         .expect("dispatch succeeds");
     assert_eq!(out, vec![ClauseId(1)]);

@@ -17,8 +17,9 @@ use crate::direct_match::concepts::screener::interface::{
 };
 use crate::direct_match::concepts::screener::types::{ExcludePlan, TokenRootPlan};
 use crate::direct_match::concepts::token_roots::interface::TokenRootsServicePort;
-use crate::direct_match::concepts::trie_dispatch::interface::TrieDispatchSessionServicePort;
-use crate::direct_match::concepts::vm_ir::schema::{TRIE_EMPTY, TrieId};
+use crate::direct_match::concepts::trie_dispatch::interface::{
+    DagResumeHit, TrieDispatchSessionServicePort,
+};
 use crate::direct_match::schema::hit_slab::HitSlab;
 use crate::direct_match::schema::{
     ClauseId, DirectHit, DirectProgram, ExecutionObserver, FileContext, FileScreenFlags,
@@ -64,16 +65,6 @@ pub(super) fn slice_span(
     src.0.get(lo..hi).map(SourceBytes).ok_or(WalkError::Library)
 }
 
-/// Test whether a trie node identifier is the empty sentinel.
-#[inline]
-pub(super) const fn trie_is_empty(id: TrieId) -> Flag {
-    if id.0 == TRIE_EMPTY.0 {
-        Flag::Raised
-    } else {
-        Flag::Lowered
-    }
-}
-
 /// Maximum retained capacity for reusable line-start offsets across files.
 pub(super) const LINE_STARTS_RETAIN_CAP: usize = 8_192;
 /// Maximum retained capacity for the active preorder ancestor stack.
@@ -92,6 +83,10 @@ const LINE_LIVE_CHUNKS_RETAIN_CAP: usize = 64;
 const TOKEN_HITS_RETAIN_CAP: usize = 8_192;
 /// Maximum retained capacity for reusable lexical token buffers across files.
 const LEXICAL_TOKENS_RETAIN_CAP: usize = 16_384;
+/// Maximum retained capacity for reusable candidate-clause buffers across passes.
+const CANDIDATES_RETAIN_CAP: usize = 64;
+/// Maximum retained capacity for reusable DAG-resume buffers across passes.
+const DAG_RESUMES_RETAIN_CAP: usize = 64;
 
 /// Whether a `leave` callback observed an ancestor-stack or depth invariant violation.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -165,6 +160,10 @@ pub(super) fn reset_pass_scratch(scratch: &mut WalkPassScratch) {
     scratch.lexical_tokens.clear();
     if scratch.lexical_tokens.capacity() > LEXICAL_TOKENS_RETAIN_CAP {
         scratch.lexical_tokens.shrink_to(LEXICAL_TOKENS_RETAIN_CAP);
+    }
+    scratch.candidates.clear();
+    if scratch.candidates.capacity() > CANDIDATES_RETAIN_CAP {
+        scratch.candidates.shrink_to(CANDIDATES_RETAIN_CAP);
     }
 }
 
@@ -346,6 +345,8 @@ pub(super) struct WalkPassReader<'a, 'p, Owner, T: SyntaxTreeServicePort, O, MS,
     track_anc_counts: Flag,
     /// Scratch ancestor buffer used by matcher semantic-edge lookups.
     pub(super) extra_anc: Vec<AncestorFrame<T::Node>>,
+    /// Reusable per-node buffer of prefix-proven DAG resume handoffs.
+    pub(super) dag_resumes: Vec<DagResumeHit<T::Node>>,
     /// Scratch node buffer populated by `tree.binding_nodes` during indexed binding-root dispatch.
     pub(super) binding_nodes: Vec<T::Node>,
     /// Current preorder nesting depth.
@@ -445,6 +446,7 @@ impl<'a, 'p, Owner, T: SyntaxTreeServicePort, O, MS, TDS>
             ancestors: Vec::new(),
             track_anc_counts: Flag::Lowered,
             extra_anc: Vec::new(),
+            dag_resumes: Vec::new(),
             binding_nodes: Vec::new(),
             walk_depth: Count(0),
             token_pruned_depth: Count(0),
@@ -533,6 +535,10 @@ impl<
         self.extra_anc.clear();
         if self.extra_anc.capacity() > ANCESTORS_RETAIN_CAP {
             self.extra_anc.shrink_to(ANCESTORS_RETAIN_CAP);
+        }
+        self.dag_resumes.clear();
+        if self.dag_resumes.capacity() > DAG_RESUMES_RETAIN_CAP {
+            self.dag_resumes.shrink_to(DAG_RESUMES_RETAIN_CAP);
         }
         self.binding_nodes.clear();
         self.walk_depth = Count(0);

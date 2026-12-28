@@ -6,15 +6,17 @@ use super::super::constants::{
     PROVEN_FLOW_IMPLICIT_RETURN_ZERO, PROVEN_FLOW_REACHABLE_ZERO, PROVEN_NUMERIC_EXACT_ZERO,
     PROVEN_QUALIFIED_NAME, PROVEN_STATIC_NAME, PROVEN_STRING_ESCAPED_ZERO, VM_INIT_CAP,
 };
-use super::super::types::{ExportCaps, ProvenEdges, ProvenFacts, VmBuilder, VmReg, VmRootStep};
+use super::super::types::{
+    ExportCaps, ProvenEdges, ProvenFacts, VmBuilder, VmOpMap, VmReg, VmRootStep,
+};
 use super::vm_edge::{EmitEdgeCtx, VmEdgeEmitter};
 use super::{classify, vm_analysis};
 use crate::direct_match::concepts::vm_ir::ops::{
     OpCheckData, RegexCheckData, SourceCheckData, VmOp, VmProgram, VmTupleSetCheck,
 };
 use crate::direct_match::concepts::vm_ir::schema::{
-    AncScope, CapturePattern, CompiledFactConst, CompiledFactTest, CompiledRegex, LineExact,
-    OpSpellingFilter, SlotTarget,
+    AncScope, CapturePattern, CompiledFactConst, CompiledFactTest, CompiledRegex, EdgeId,
+    LineExact, OpSpellingFilter, SlotTarget,
 };
 use crate::direct_match::errors::DirectCompileError;
 use crate::direct_match::schema::internal::{CompiledShape, MAX_VM_REGS, MAX_VM_SLOTS};
@@ -37,6 +39,8 @@ pub(super) struct EmitShapeCtx {
     pub(super) export_caps: ExportCaps,
     /// Number of capture slots allocated before entering this shape.
     pub(super) slots_so_far: Count,
+    /// Exact `CompiledEdge::id` owning this shape (`EdgeId(0)` for clause root).
+    pub(super) shape_edge_id: EdgeId,
 }
 
 /// Trie-proven predicates that the root VM program may omit.
@@ -158,7 +162,7 @@ impl VmBuilder {
         if usize::from(ctx.reg.0) >= MAX_VM_REGS {
             return Err(DirectCompileError::InvalidCapture);
         }
-        self.emit_local_checks(shape, ctx.reg, ctx.step);
+        self.emit_local_checks(shape, ctx.reg, ctx.step, ctx.shape_edge_id);
         self.emit_regex_checks(shape, ctx.reg, ctx.step);
         let effective_proven_facts =
             if ctx.step == VmRootStep::Root && shape.element == MatchElement::Node {
@@ -166,7 +170,7 @@ impl VmBuilder {
             } else {
                 ProvenFacts(0)
             };
-        self.emit_fact_and_join_checks(shape, ctx.reg, effective_proven_facts)?;
+        self.emit_fact_and_join_checks(shape, ctx.reg, effective_proven_facts, ctx.shape_edge_id)?;
 
         let is_proven_edge = |idx: Count| {
             ctx.step == VmRootStep::Root && idx.0 < 64 && (proven.edges.0 & (1_u64 << idx.0)) != 0
@@ -260,8 +264,21 @@ impl VmBuilder {
         Ok(next_reg)
     }
 
+    /// Records `(op_pc, shape_edge_id)` for a local predicate op eligible for DAG prefix elision.
+    fn record_local_shape(&mut self, shape_edge_id: EdgeId) {
+        if let Ok(pc_u16) = u16::try_from(self.ops.len()) {
+            self.local_op_shapes.push((pc_u16, shape_edge_id));
+        }
+    }
+
     /// Emits local field-index, tag, operator, source, and line checks for `shape`.
-    fn emit_local_checks(&mut self, shape: &mut CompiledShape, reg: VmReg, step: VmRootStep) {
+    fn emit_local_checks(
+        &mut self,
+        shape: &mut CompiledShape,
+        reg: VmReg,
+        step: VmRootStep,
+        shape_edge_id: EdgeId,
+    ) {
         let reg_u8 = reg.0;
         let trie_proven = if step == VmRootStep::Root && shape.element == MatchElement::Node {
             Flag::Raised
@@ -285,6 +302,7 @@ impl VmBuilder {
             self.ops.push(VmOp::CheckFieldIndex { reg: reg_u8, test });
         }
         if !strip_tag && !shape.tags.is_empty() {
+            self.record_local_shape(shape_edge_id);
             self.ops.push(VmOp::CheckTag {
                 reg: reg_u8,
                 tags: mem::take(&mut shape.tags),
@@ -296,6 +314,7 @@ impl VmBuilder {
             mem::replace(&mut shape.op_spellings, OpSpellingFilter::Any)
         };
         if !matches!(op_allow, OpSpellingFilter::Any) || !shape.exclude_op_spellings.is_empty() {
+            self.record_local_shape(shape_edge_id);
             self.ops.push(VmOp::CheckOp {
                 reg: reg_u8,
                 data: Box::new(OpCheckData {
@@ -310,6 +329,7 @@ impl VmBuilder {
             mem::take(&mut shape.source_one_of)
         };
         if !src_allow.is_empty() || !shape.exclude_source_one_of.is_empty() {
+            self.record_local_shape(shape_edge_id);
             self.ops.push(VmOp::CheckSource {
                 reg: reg_u8,
                 data: Box::new(SourceCheckData {
@@ -381,6 +401,7 @@ impl VmBuilder {
         shape: &mut CompiledShape,
         reg: VmReg,
         proven_facts: ProvenFacts,
+        shape_edge_id: EdgeId,
     ) -> Result<(), DirectCompileError> {
         let reg_u8 = reg.0;
         let raw_facts = mem::take(&mut shape.fact_tests);
@@ -405,6 +426,7 @@ impl VmBuilder {
         pending_facts
             .sort_unstable_by_key(|(idx, fact)| (vm_analysis::fact_cost_rank(fact.property), *idx));
         for (_, ft) in pending_facts {
+            self.record_local_shape(shape_edge_id);
             match ft.expected {
                 CompiledFactConst::Number(expected) => self.ops.push(VmOp::CheckFactNum {
                     reg: reg_u8,
@@ -451,12 +473,12 @@ impl VmBuilder {
     }
 }
 
-/// Compiles a root `CompiledShape` and trailing tuple-set checks into a `VmProgram`.
+/// Compiles a root `CompiledShape` and trailing tuple-set checks into a `VmProgram` + compile-time `VmOpMap`.
 pub(super) fn compile_vm(
     root: &mut CompiledShape,
     config: VmCompileConfig,
     tuple_checks: Vec<VmTupleSetCheck>,
-) -> Result<VmProgram, DirectCompileError> {
+) -> Result<(VmProgram, VmOpMap), DirectCompileError> {
     let mut builder = VmBuilder {
         ops: Vec::with_capacity(VM_INIT_CAP),
         joins: Vec::new(),
@@ -466,6 +488,8 @@ pub(super) fn compile_vm(
         owner_dep_slots: config.owner_dep_slots,
         node_kinds: config.node_kinds,
         live_slots: config.live_slots,
+        field_op_edges: Vec::new(),
+        local_op_shapes: Vec::new(),
     };
     let root_ctx = EmitShapeCtx {
         reg: VmReg(0),
@@ -473,6 +497,7 @@ pub(super) fn compile_vm(
         step: VmRootStep::Root,
         export_caps: ExportCaps::Export,
         slots_so_far: Count(0),
+        shape_edge_id: EdgeId(0),
     };
     let final_reg = builder.emit_shape(root, root_ctx, config.proven)?;
     if usize::from(final_reg.0) > MAX_VM_REGS {
@@ -485,9 +510,15 @@ pub(super) fn compile_vm(
     if builder.ops.len() > usize::from(u16::MAX) {
         return Err(DirectCompileError::VmCapacityExceeded);
     }
-    Ok(VmProgram {
-        ops: builder.ops.into_boxed_slice(),
-        joins: builder.joins.into_boxed_slice(),
-        needles: builder.needles.into_boxed_slice(),
-    })
+    Ok((
+        VmProgram {
+            ops: builder.ops.into_boxed_slice(),
+            joins: builder.joins.into_boxed_slice(),
+            needles: builder.needles.into_boxed_slice(),
+        },
+        VmOpMap {
+            field_edges: builder.field_op_edges.into_boxed_slice(),
+            local_shapes: builder.local_op_shapes.into_boxed_slice(),
+        },
+    ))
 }
