@@ -1,7 +1,7 @@
 //! Pure local register predicate helpers, inline fact checks, and capture builders.
 
 use super::super::constants::{ASCII_LIMIT, WORD_MASK, WORD_SHIFT};
-use super::super::types::{Cand, KeyNum};
+use super::super::types::{Cand, FactInput, KeyNum};
 use crate::direct_match::concepts::vm_ir::schema::{
     CompiledFactConst, CompiledFactTest, CompiledNeedle, CompiledRegex, InlineKinds, JoinAffix,
     KIND_WILDCARD, KindFilter, KindSpec, RequiredNeedle,
@@ -436,7 +436,9 @@ pub(super) fn check_fact_test_bytes(actual: &[u8], test: &CompiledFactTest) -> F
             return apply_ord(test.operator, actual.cmp(expected.as_ref()));
         }
         CompiledFactConst::ByteSet(set) => {
-            set.iter().any(|entry| entry.as_ref() == actual) == (test.operator == Comparison::In)
+            set.binary_search_by(|entry| entry.as_ref().cmp(actual))
+                .is_ok()
+                == (test.operator == Comparison::In)
         }
         CompiledFactConst::BytesCi(expected) => {
             (bytes_eq_ascii_lower(actual, expected.as_ref()) == Flag::Raised)
@@ -463,8 +465,12 @@ pub(super) fn check_fact_test_bytes(actual: &[u8], test: &CompiledFactTest) -> F
     if matched { Flag::Raised } else { Flag::Lowered }
 }
 
-/// Evaluate a compiled fact predicate against a materialized `SyntaxValue`.
-pub(crate) fn check_fact_test(val: &SyntaxValue, test: &CompiledFactTest) -> Flag {
+/// Evaluate the same predicate on a borrowed property or a typed provider value.
+pub(crate) fn check_fact_test(input: FactInput<'_>, test: &CompiledFactTest) -> Flag {
+    let val = match input {
+        FactInput::Bytes(bytes) => return check_fact_test_bytes(bytes.0, test),
+        FactInput::Value(value) => value,
+    };
     match &test.expected {
         CompiledFactConst::Number(expected) => {
             check_fact_num(val, test.operator, KeyNum(*expected))

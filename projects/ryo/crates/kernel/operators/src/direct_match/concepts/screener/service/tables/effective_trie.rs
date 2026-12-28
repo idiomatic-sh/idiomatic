@@ -63,6 +63,7 @@ fn collapse_kind_root(trie_live: &[BitWord], arena: &[TrieNode], root_id: TrieId
             | TrieNode::Leaf(_)
             | TrieNode::Split { .. }
             | TrieNode::Field { .. }
+            | TrieNode::NameTests { .. }
             | TrieNode::ChildKind { .. }
             | TrieNode::Parent { .. } => {
                 return cur;

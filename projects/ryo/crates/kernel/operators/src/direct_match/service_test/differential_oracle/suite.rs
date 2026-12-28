@@ -614,6 +614,7 @@ fn demote_dag_to_plain_matcher(prog: &DirectProgram) -> DirectProgram {
             | TrieNode::Split { .. }
             | TrieNode::ChildKind { .. }
             | TrieNode::Parent { .. }
+            | TrieNode::NameTests { .. }
             | TrieNode::ResetToRoot { .. } => {}
         }
     }
@@ -738,13 +739,8 @@ fn name_branches_preserve_overlaps_absence_and_conjunctions() -> Result<(), Dire
 #[test]
 fn repeated_source_alternatives_do_not_multiply_name_hits() -> Result<(), DirectTestError> {
     let compiler = compiler::factory::new(QuietKit);
-    let compile = |words| {
-        let root = plans::node(
-            vec![KindBits(K_IDENT)],
-            vec![StructuralTest::SourceOneOf(words)],
-            Vec::new(),
-            CaptureMode::Project,
-        );
+    let compile = |kinds, tests| {
+        let root = plans::node(kinds, tests, Vec::new(), CaptureMode::Project);
         let predicate = MatchCondition {
             left: MatchValue::Read(Count(0), MatchProperty::Fact(SyntaxProperty::StaticName)),
             comparison: Comparison::StartsWith,
@@ -763,8 +759,23 @@ fn repeated_source_alternatives_do_not_multiply_name_hits() -> Result<(), Direct
         compiler.compile_with_capabilities(&corpus::synthetic_grammar(), normalized_caps(), &[plan])
     };
     let word = WordText::from("alpha_fn");
-    let once = compile(vec![word.clone()])?;
-    let twice = compile(vec![word.clone(), word])?;
+    let ident = KindBits(K_IDENT);
+    let once = compile(
+        vec![ident],
+        vec![StructuralTest::SourceOneOf(vec![word.clone()])],
+    )?;
+    let twice = compile(
+        vec![ident],
+        vec![StructuralTest::SourceOneOf(vec![word.clone(), word])],
+    )?;
+    let single_kind = compile(vec![ident], Vec::new())?;
+    let duplicate_kind = compile(vec![ident, ident], Vec::new())?;
+    let by_kind = assert_programs_equivalent(
+        &single_kind,
+        &duplicate_kind,
+        &corpus::build_adversarial_corpus(),
+    )?;
+    assert!(by_kind.total_hits.0 > 0);
     let result = assert_programs_equivalent(&once, &twice, &corpus::build_adversarial_corpus())?;
     assert!(result.total_hits.0 > 0);
     Ok(())

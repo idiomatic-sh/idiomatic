@@ -1,6 +1,7 @@
 //! Anchored case-insensitive ASCII word extraction for regex fact pushdown.
 
 use super::super::super::types::local::FactConstMatch;
+use super::super::super::types::local::WordList;
 use super::super::{classify, regex_opt};
 use crate::direct_match::concepts::vm_ir::schema::{CompiledFactConst, CompiledRegex};
 use crate::direct_match::schema::CompiledCondition;
@@ -317,7 +318,7 @@ pub(super) fn extract_regex_fact_const(
                 slot,
                 property: prop,
                 operator: Comparison::In,
-                expected: CompiledFactConst::ByteSet(words.clone()),
+                expected: classify::fact_set(WordList(words.clone())),
             };
         }
     }
@@ -351,6 +352,6 @@ pub(super) fn extract_regex_fact_const(
         slot,
         property: prop,
         operator: cmp,
-        expected: CompiledFactConst::Regex(re.clone()),
+        expected: CompiledFactConst::Regex(re.clone().into()),
     }
 }

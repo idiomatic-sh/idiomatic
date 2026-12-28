@@ -555,6 +555,7 @@ fn apply_leaf_overrides(
         | TrieNode::ResumeLeaf(_)
         | TrieNode::Split { .. }
         | TrieNode::Field { .. }
+        | TrieNode::NameTests { .. }
         | TrieNode::ChildKind { .. }
         | TrieNode::Parent { .. }
         | TrieNode::ResetToRoot { .. } => {}

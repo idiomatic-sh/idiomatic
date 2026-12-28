@@ -1,6 +1,7 @@
 //! Wrapper-branch lowering and tag-set intersection helpers for structural shapes.
 
 use super::super::super::constants::KIND_MASK_BITS;
+use super::super::super::types::local::WordList;
 use super::super::super::types::{CompilerStr, ShapeCtx};
 use super::super::{classify, regex_opt, shape_validate};
 use crate::direct_match::concepts::vm_ir::ops::{CompiledChildThrough, CompiledWrapperBranch};
@@ -16,6 +17,7 @@ use ryo_plan::pattern_plan::types::{
     CaptureMode, Comparison, EdgeKey, EdgePath, MatchElement, Navigation, StructuralFactValue,
     StructuralMatch, StructuralTest, WrapperBranch,
 };
+use std::sync::Arc;
 
 /// Intersects `tags` in place with `tag_set` using an O(N) hash set lookup.
 pub(super) fn intersect_tags(tags: &mut Vec<KindBits>, tag_set: &[KindBits]) {
@@ -104,7 +106,7 @@ pub(super) fn compile_fact_const(
 ) -> Result<CompiledFactConst, DirectCompileError> {
     match (comparison, value) {
         (Comparison::Matches | Comparison::Excludes, StructuralFactValue::Bytes(word)) => {
-            Ok(CompiledFactConst::Regex(Box::new(
+            Ok(CompiledFactConst::Regex(Arc::new(
                 regex_opt::compile_compiled_regex(CompilerStr(word.as_ref()))?,
             )))
         }
@@ -112,12 +114,12 @@ pub(super) fn compile_fact_const(
         (_, StructuralFactValue::Bytes(word)) => {
             Ok(CompiledFactConst::Bytes(word.as_ref().as_bytes().into()))
         }
-        (_, StructuralFactValue::ByteSet(words)) => Ok(CompiledFactConst::ByteSet(
+        (_, StructuralFactValue::ByteSet(words)) => Ok(classify::fact_set(WordList(
             words
                 .iter()
                 .map(|word| word.as_ref().as_bytes().into())
                 .collect(),
-        )),
+        ))),
     }
 }
 

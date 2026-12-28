@@ -2,6 +2,7 @@
 
 use super::{LexCand, LexicalVm, StepVerdict, apply_line_affix, u32_to_usize, usize_to_u32};
 use crate::direct_match::concepts::matcher::local_eval;
+use crate::direct_match::concepts::matcher::types::FactInput;
 use crate::direct_match::concepts::matcher::types::KeyNum;
 use crate::direct_match::concepts::vm_ir::ops::{RegexCheckData, SourceCheckData, VmTupleSetCheck};
 use crate::direct_match::concepts::vm_ir::schema::{
@@ -142,11 +143,13 @@ where
         return Ok(StepVerdict::Reject);
     };
     let val = lexical.token_fact(token, test.property)?;
-    Ok(if local_eval::check_fact_test(&val, test) == Flag::Raised {
-        StepVerdict::Next
-    } else {
-        StepVerdict::Reject
-    })
+    Ok(
+        if local_eval::check_fact_test(FactInput::Value(&val), test) == Flag::Raised {
+            StepVerdict::Next
+        } else {
+            StepVerdict::Reject
+        },
+    )
 }
 
 /// Evaluate `VmOp::CheckFactOr` on `cand`.
@@ -163,7 +166,7 @@ where
     };
     for test in tests {
         let val = lexical.token_fact(token, test.property)?;
-        if local_eval::check_fact_test(&val, test) == Flag::Raised {
+        if local_eval::check_fact_test(FactInput::Value(&val), test) == Flag::Raised {
             return Ok(StepVerdict::Next);
         }
     }

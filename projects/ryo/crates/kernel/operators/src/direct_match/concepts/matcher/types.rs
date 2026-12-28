@@ -29,7 +29,9 @@ use crate::direct_match::schema::{BoundSlot, ClauseId, NodeIdentity, SourceBytes
 use crate::direct_walk::schema::AncestorFrame;
 use compact_str::CompactString;
 use rustc_hash::FxHashMap;
-use ryo_language::walk::concepts::syntax_stream::schema::{ExpressionKey, FloatPrecision};
+use ryo_language::walk::concepts::syntax_stream::schema::{
+    ExpressionKey, FloatPrecision, SyntaxValue,
+};
 use ryo_language::walk::concepts::syntax_tree::schema::{
     KindMask, NodeFacts, SyntaxToken, TokenSelection,
 };
@@ -678,4 +680,12 @@ pub(super) enum JoinValFound<'a> {
     Absent,
     /// Property yielded a comparable join value.
     Found(JoinVal<'a>),
+}
+
+/// A borrowed provider fact supplied to a compiled fact test.
+pub(crate) enum FactInput<'a> {
+    /// Direct view of a present byte-valued property.
+    Bytes(SourceBytes<'a>),
+    /// Typed value, including absence and multi-valued properties.
+    Value(&'a SyntaxValue),
 }

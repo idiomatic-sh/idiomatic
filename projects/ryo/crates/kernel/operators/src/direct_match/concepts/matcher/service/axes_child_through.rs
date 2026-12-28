@@ -2,6 +2,7 @@
 
 use super::super::types::{AxisEval, AxisStep, Cand, ThroughWorkItem, VmRun};
 use super::{MatcherCore, cache, local};
+use crate::direct_match::concepts::matcher::types::FactInput;
 use crate::direct_match::concepts::vm_ir::ops::{CompiledChildThrough, CompiledWrapperBranch};
 use crate::direct_match::concepts::vm_ir::schema::{AncScope, KindFilter, OpSpellingFilter};
 use crate::direct_walk::schema::AncestorFrame;
@@ -124,7 +125,7 @@ where
                 .unwrap_or(Flag::Lowered)
         } else {
             let val = session_svc.tree.fact(node, test.property)?;
-            local::check_fact_test(&val, test)
+            local::check_fact_test(FactInput::Value(&val), test)
         };
         if passed == Flag::Lowered {
             return Ok(Flag::Lowered);

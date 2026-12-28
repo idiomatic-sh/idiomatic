@@ -351,12 +351,13 @@ pub(super) fn local_op_is_proven(
             (*reg, pending, FactUniqueGuard::Single(*prop))
         }
         VmOp::CheckFact { reg, test }
-            if test.operator == Comparison::In
-                && matches!(
-                    &test.expected,
-                    CompiledFactConst::ByteSet(set)
-                        if !set.is_empty() && set.len() <= 64 && set.iter().all(|word| !word.is_empty())
-                ) =>
+            if super::super::trie_select::name_predicate(test) == Flag::Raised
+                || test.operator == Comparison::In
+                    && matches!(
+                        &test.expected,
+                        CompiledFactConst::ByteSet(set)
+                            if !set.is_empty() && set.len() <= 64 && set.iter().all(|word| !word.is_empty())
+                    ) =>
         {
             let PendingSplitLookup::Found(pending) = fact_exact_pending(test.property) else {
                 return Flag::Lowered;

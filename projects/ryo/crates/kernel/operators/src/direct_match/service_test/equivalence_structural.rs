@@ -289,6 +289,7 @@ fn program_max_kind_lut_slots(trie_arena: &[TrieNode]) -> usize {
             | TrieNode::Field { .. }
             | TrieNode::ChildKind { .. }
             | TrieNode::Parent { .. }
+            | TrieNode::NameTests { .. }
             | TrieNode::ResetToRoot { .. } => None,
         })
         .max()

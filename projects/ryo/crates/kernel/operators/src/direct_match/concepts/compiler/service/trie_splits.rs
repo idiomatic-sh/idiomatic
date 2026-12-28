@@ -18,10 +18,10 @@ use super::super::types::{
 use super::trie_select;
 use crate::direct_match::concepts::vm_ir::schema::{TRIE_EMPTY, TrieId};
 use crate::direct_match::concepts::vm_ir::trie::{
-    ClauseSet, KindLut, SplitKey, TextTrie, TrieNode,
+    ClauseSet, KindLut, NameBranch, SplitKey, TextTrie, TrieNode,
 };
 use crate::direct_match::schema::internal::CompiledShape;
-use rustc_hash::FxHashMap;
+use rustc_hash::{FxBuildHasher, FxHashMap};
 use ryo_language::walk::concepts::syntax_stream::schema::{
     BindingAccess, BindingState, ParsedEnum,
 };
@@ -228,6 +228,52 @@ pub(super) fn compile_kind_lut<'a>(
     }
 }
 
+impl TrieBuildState {
+    /// Record the exact property, register and edge proved on this branch.
+    fn prove_text_entry<'a>(
+        &mut self,
+        entry: Entry<'a>,
+        ctx: BuildCtx<'_>,
+        kind: SplitKind,
+    ) -> Entry<'a> {
+        let fact_bit = split_proven_fact_bit(kind);
+        let mut proven_facts = entry.proven_facts;
+        let mut proven_edges = entry.proven_edges;
+        let mut active_field = entry.active_field;
+        let node_only_root =
+            trie_select::is_node_only_target(entry.root, ctx.node_kinds) == Flag::Raised;
+        if ctx.depth.0 == 0 && node_only_root {
+            proven_facts.0 |= fact_bit.0;
+        } else if ctx.depth.0 == 1
+            && node_only_root
+            && let ActiveFieldEdge::Pending { edge_idx, split } = entry.active_field
+            && split_matches_pending(kind, split) == Flag::Raised
+        {
+            proven_edges.0 |= 1_u64 << edge_idx.0;
+            active_field = ActiveFieldEdge::None;
+        } else {
+            // Nested splits beyond depth 1, mixed-domain roots, or non-matching pending splits leave provenance intact.
+        }
+        let path_head = self.push_path(DagPathNode {
+            parent: entry.path_head,
+            trail_idx: entry.cur_trail_idx,
+            src_trail_idx: entry.cur_trail_idx,
+            kind: DagStepKind::LocalSplit {
+                shape_edge_id: entry.cur_edge_id,
+                split: split_kind_to_pending(kind),
+            },
+        });
+        Entry {
+            text_or_op: Flag::Raised,
+            proven_facts,
+            proven_edges,
+            active_field,
+            path_head,
+            ..entry
+        }
+    }
+}
+
 /// Attempts to build a text, op, or exact-fact `TextTrie` split for `kind`.
 pub(super) fn build_text_split<'a>(
     state: &mut TrieBuildState,
@@ -235,63 +281,21 @@ pub(super) fn build_text_split<'a>(
     ctx: BuildCtx<'_>,
     kind: SplitKind,
 ) -> TrieChoice {
+    // Only a single-valued path proves a name once per binding. In a multi-valued
+    // field, the enclosing existential owns witness selection and cardinality.
+    let split_names = matches!(kind, SplitKind::StaticName) && ctx.in_multi_field == Flag::Lowered;
     let used_bit = split_used_bit(kind);
     if (ctx.used_mask.0 & used_bit.0) != 0
-        || !entries
-            .iter()
-            .any(|entry| matches!(extract_split_set(kind, entry.shape), TextSet::Set(_)))
+        || !entries.iter().any(|entry| {
+            matches!(extract_split_set(kind, entry.shape), TextSet::Set(_))
+                || split_names && trie_select::name_tests(entry.shape).next().is_some()
+        })
     {
         return TrieChoice::Unbuilt;
     }
     let mut by_key: FxHashMap<&'a [u8], Vec<Entry<'a>>> = FxHashMap::default();
     let mut wildcard = Vec::with_capacity(entries.len());
     let mut branch_cids = Vec::with_capacity(entries.len());
-    let fact_bit = split_proven_fact_bit(kind);
-    for &entry in entries {
-        if let TextSet::Set(words) = extract_split_set(kind, entry.shape) {
-            branch_cids.push(entry.cid.0);
-            let mut proven_facts = entry.proven_facts;
-            let mut proven_edges = entry.proven_edges;
-            let mut active_field = entry.active_field;
-            let node_only_root =
-                trie_select::is_node_only_target(entry.root, ctx.node_kinds) == Flag::Raised;
-            if ctx.depth.0 == 0 && node_only_root {
-                proven_facts.0 |= fact_bit.0;
-            } else if ctx.depth.0 == 1
-                && node_only_root
-                && let ActiveFieldEdge::Pending { edge_idx, split } = entry.active_field
-                && split_matches_pending(kind, split) == Flag::Raised
-            {
-                proven_edges.0 |= 1_u64 << edge_idx.0;
-                active_field = ActiveFieldEdge::None;
-            } else {
-                // Nested splits beyond depth 1, mixed-domain roots, or non-matching pending splits leave provenance intact.
-            }
-            let path_head = state.push_path(DagPathNode {
-                parent: entry.path_head,
-                trail_idx: entry.cur_trail_idx,
-                src_trail_idx: entry.cur_trail_idx,
-                kind: DagStepKind::LocalSplit {
-                    shape_edge_id: entry.cur_edge_id,
-                    split: split_kind_to_pending(kind),
-                },
-            });
-            let next = Entry {
-                text_or_op: Flag::Raised,
-                proven_facts,
-                proven_edges,
-                active_field,
-                path_head,
-                ..entry
-            };
-            words
-                .0
-                .iter()
-                .for_each(|word| by_key.entry(word.as_ref()).or_default().push(next));
-        } else {
-            wildcard.push(entry);
-        }
-    }
     let next_mask = TrieMask(ctx.used_mask.0 | used_bit.0);
     let next_ctx = BuildCtx {
         used_mask: next_mask,
@@ -302,11 +306,65 @@ pub(super) fn build_text_split<'a>(
         },
         ..ctx
     };
+    let name_capacity = if split_names { entries.len() } else { 0 };
+    let mut branches = Vec::with_capacity(name_capacity);
+    let mut rest = Vec::with_capacity(name_capacity);
+
+    for &entry in entries {
+        if let TextSet::Set(words) = extract_split_set(kind, entry.shape) {
+            branch_cids.push(entry.cid.0);
+            let next = state.prove_text_entry(entry, ctx, kind);
+            words.0.iter().for_each(|word| {
+                // All alternatives for this clause are inserted together. A repeated
+                // spelling must reach its continuation just once, even before aggregate evaluation.
+                let bucket = by_key.entry(word.as_ref()).or_default();
+                if bucket.last().is_none_or(|last| last.cid != next.cid) {
+                    bucket.push(next);
+                }
+            });
+        } else if split_names
+            && let Some(pattern) = trie_select::name_tests(entry.shape).next().cloned()
+        {
+            let entry = state.prove_text_entry(entry, ctx, kind);
+            let next = state.build_node(&[entry], next_ctx);
+            branches.push(NameBranch { pattern, next });
+            rest.push(entry.cid.0);
+        } else {
+            wildcard.push(entry);
+            if split_names {
+                rest.push(entry.cid.0);
+            }
+        }
+    }
+    // A spelling selects an ordered set of clauses and their proof paths. Build
+    // each distinct continuation once, even when several finite domains intersect.
+    let mut continuations = FxHashMap::with_capacity_and_hasher(by_key.len(), FxBuildHasher);
     let entries_vec: Vec<_> = by_key
         .into_iter()
-        .map(|(word, sub)| (Box::<[u8]>::from(word), state.build_node(&sub, next_ctx)))
+        .map(|(word, sub)| {
+            let paths: Vec<_> = sub
+                .iter()
+                .map(|item| (item.cid.0, item.path_head))
+                .collect();
+            let next = continuations
+                .entry(paths)
+                .or_insert_with(|| state.build_node(&sub, next_ctx));
+            (Box::<[u8]>::from(word), *next)
+        })
         .collect();
-    let wild_id = state.build_node(&wildcard, next_ctx);
+    let mut wild_id = state.build_node(&wildcard, next_ctx);
+    if !branches.is_empty() {
+        wild_id = state.alloc(
+            TrieNode::NameTests {
+                branches: branches.into_boxed_slice(),
+                wildcard: wild_id,
+            },
+            ClauseSet::from(rest),
+        );
+    }
+    if entries_vec.is_empty() {
+        return TrieChoice::Built(wild_id);
+    }
     let key = build_text_split_key(kind, ctx.binding_target_source, entries_vec, branch_cids);
     TrieChoice::Built(state.alloc(
         TrieNode::Split {
