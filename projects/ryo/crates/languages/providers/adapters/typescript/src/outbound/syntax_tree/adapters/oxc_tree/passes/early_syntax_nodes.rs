@@ -152,10 +152,9 @@ const TS_TYPE_REACHABLE_NODES: &[Node] = &[
     Node::AssignmentExpression,
 ];
 
-/// Build the compile-time 256-bit conservative presence mask for unwalked TS type/signature subtrees.
-const fn ts_type_present_words() -> [u64; 4] {
+/// Build a dense kind mask at compile time.
+const fn node_words(mut rem: &[Node]) -> [u64; 4] {
     let mut words = [0_u64; 4];
-    let mut rem = TS_TYPE_REACHABLE_NODES;
     while let [head, tail @ ..] = rem {
         let code = syntax_types::kind_bits(Kind::Node(*head)).0;
         let bit = 1_u64 << (code & 63_u16);
@@ -170,8 +169,37 @@ const fn ts_type_present_words() -> [u64; 4] {
     words
 }
 
-/// Precomputed conservative mask merged once per non-empty TS/TSX file instead of walking `TSType`/`TSSignature`.
-const TS_TYPE_PRESENT_WORDS: [u64; 4] = ts_type_present_words();
+/// Kinds reachable through a type or signature omitted from the early syntax walk.
+const TS_TYPE_PRESENT_WORDS: [u64; 4] = node_words(TS_TYPE_REACHABLE_NODES);
+
+/// These productions have no type slots of their own. The early syntax walk visits
+/// their nested expressions and statements, so any type owner below them contributes
+/// a separate bit. Unknown kinds conservatively retain the full type mask.
+const TYPE_FREE_WORDS: [u64; 4] = node_words(&[
+    Node::Program,
+    Node::BlockStatement,
+    Node::EmptyStatement,
+    Node::ExpressionStatement,
+    Node::DebuggerStatement,
+    Node::IfStatement,
+    Node::ThrowStatement,
+    Node::ReturnStatement,
+    Node::Literal,
+    Node::Identifier,
+    Node::ThisExpression,
+    Node::ArrayExpression,
+    Node::ObjectExpression,
+    Node::Property,
+    Node::SpreadElement,
+    Node::UnaryExpression,
+    Node::BinaryExpression,
+    Node::LogicalExpression,
+    Node::ConditionalExpression,
+    Node::SequenceExpression,
+    Node::MemberExpression,
+    Node::TemplateLiteral,
+    Node::TemplateElement,
+]);
 
 /// Iterator yielding every raised `KindBits` from a 256-bit `[u64; 4]` bitset.
 struct BitWordsIter {
@@ -214,9 +242,17 @@ impl PresentNodes {
         Self { words: [0_u64; 4] }
     }
 
-    /// Conservatively pre-seed all TS type, signature, and type-parameter kinds in O(1).
+    /// Include unvisited type subtrees only if the walk saw a potential owner.
     #[inline]
-    pub(super) fn mark_ts_type_kinds(&mut self) {
+    pub(super) fn mark_unvisited_types(&mut self) {
+        if self
+            .words
+            .iter()
+            .zip(TYPE_FREE_WORDS)
+            .all(|(seen, free)| seen & !free == 0)
+        {
+            return;
+        }
         self.words[0] |= TS_TYPE_PRESENT_WORDS[0];
         self.words[1] |= TS_TYPE_PRESENT_WORDS[1];
         self.words[2] |= TS_TYPE_PRESENT_WORDS[2];

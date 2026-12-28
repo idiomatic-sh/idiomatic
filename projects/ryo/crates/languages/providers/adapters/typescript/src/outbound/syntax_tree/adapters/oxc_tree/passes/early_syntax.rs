@@ -753,9 +753,6 @@ pub(in super::super) fn collect(
     if program.body.is_empty() {
         return Ok(present.into_absent_mask());
     }
-    if program.source_type.is_typescript() {
-        present.mark_ts_type_kinds();
-    }
     let root_strict =
         if program.source_type.is_module() || has_use_strict(&program.directives) == Flag::Raised {
             ScriptStrictness::Strict
@@ -775,6 +772,9 @@ pub(in super::super) fn collect(
         .push(VisitTask::Stmts(&program.body, root_strict));
     while let Some(task) = checker.stack.pop() {
         checker.step_task(task)?;
+    }
+    if program.source_type.is_typescript() {
+        checker.present.mark_unvisited_types();
     }
     Ok(checker.present.into_absent_mask())
 }

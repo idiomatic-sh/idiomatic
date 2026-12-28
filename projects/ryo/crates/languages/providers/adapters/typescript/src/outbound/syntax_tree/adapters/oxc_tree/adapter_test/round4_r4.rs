@@ -399,6 +399,11 @@ impl<T: ryo_language::walk::concepts::syntax_tree::interface::SyntaxTreeServiceP
 }
 
 const ABSENT_MASK_FIXTURES: &[(&str, &str)] = &[
+    ("constants.ts", "{ [1 + 2, false, null]; }"),
+    ("generic.ts", "f<{ key: T }>();"),
+    ("cast.ts", "[1 as T];"),
+    ("annotated.ts", "let x: T;"),
+    ("component.tsx", "<C<T> />;"),
     ("empty.js", ""),
     ("directive_only.js", "\"use strict\";\n"),
     (
@@ -532,6 +537,16 @@ fn absent_node_mask_never_has_false_absent_across_diverse_ts_tsx_js_jsx_fixtures
                 Flag::Lowered,
                 "FALSE ABSENT in {file}: kind code {emitted_code} was emitted by walk_preorder!"
             );
+        }
+        if file == "constants.ts" {
+            for node in [
+                Node::Identifier,
+                Node::CallExpression,
+                Node::TSTypeReference,
+            ] {
+                let bits = syntax_types::kind_bits(Kind::Node(node));
+                assert_eq!(consumer.absent[bits], Flag::Raised, "{file}: {node:?}");
+            }
         }
         if file == "plain.js" {
             for node in Node::iter() {
