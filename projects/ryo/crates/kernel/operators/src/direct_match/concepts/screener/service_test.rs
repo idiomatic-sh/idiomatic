@@ -416,3 +416,136 @@ fn literal_free_unanchored_regex_patterns_skip_whole_file_general_nfa_screen() {
         "literal-free unanchored regex patterns must never emit slow whole-file General NFA screens"
     );
 }
+
+#[test]
+fn general_regex_hoists_required_literals_into_tiered_teddy_and_byte_profile() {
+    use crate::direct_match::schema::internal::{ByteProfilePredicate, LiteralLane};
+
+    let comp = compiler::factory::new(Off);
+    let plans = vec![
+        // 2-byte prefix literal `"ab"` hoisted into short-tier Teddy chunk.
+        line_regex_plan(r"ab\d{2}[a-z]{2}"),
+        // Rare 1-byte ASCII literal `b'$'` hoisted into FileByteProfile lane.
+        line_regex_plan(r"\$[0-9]{3}"),
+        // Long 4+ byte literal placed into separate long-tier Teddy chunk.
+        source_literal_plan("long_anchor_word".to_owned()),
+    ];
+    let prog = comp
+        .compile_with_capabilities(&[], test_caps(), &plans)
+        .expect("compile hoisted regex + tiered literal pack");
+
+    assert!(
+        matches!(
+            &prog.body.literal_screen,
+            LiteralScreen::Automaton { chunks, lanes, .. }
+                if chunks.len() == 2
+                    && lanes.contains(&LiteralLane::ByteProfile(ByteProfilePredicate::Byte(b'$')))
+        ),
+        "expected 2 length-tiered Teddy chunks (long + short) and 1 ByteProfile lane for `$`"
+    );
+    assert_eq!(
+        prog.profile.screen_summary.literal_finders,
+        ryo_table::table::types::Count(0)
+    );
+
+    let eval = evaluator::factory::new(flow_reachability::factory::new(Off), Off);
+    let screener = factory::new(eval, Off);
+    let mut scratch = screener.new_scratch();
+
+    assert_eq!(
+        screener.screen_file(
+            &mut scratch,
+            &prog,
+            "a.rs".into(),
+            SourceBytes(b"plain text")
+        ),
+        Flag::Lowered
+    );
+    assert_eq!(
+        screener.screen_file(
+            &mut scratch,
+            &prog,
+            "b.rs".into(),
+            SourceBytes(b"price is $420")
+        ),
+        Flag::Raised
+    );
+    assert_eq!(
+        screener.screen_file(
+            &mut scratch,
+            &prog,
+            "c.rs".into(),
+            SourceBytes(b"price is $xx")
+        ),
+        Flag::Lowered
+    );
+    assert_eq!(
+        screener.screen_file(&mut scratch, &prog, "d.rs".into(), SourceBytes(b"ab99zz")),
+        Flag::Raised
+    );
+}
+
+#[test]
+fn byte_profile_stops_at_first_block_on_early_hit_and_stays_lazy_when_unused() {
+    use super::service::byte_profile_scanned_up_to_for_test;
+
+    let comp = compiler::factory::new(Off);
+    let eval = evaluator::factory::new(flow_reachability::factory::new(Off), Off);
+    let screener = factory::new(eval, Off);
+    let mut scratch = screener.new_scratch();
+
+    // 1. Pack with only >=4-byte Teddy literal leaves FileByteProfile completely untouched (0 bytes).
+    let teddy_prog = comp
+        .compile_with_capabilities(
+            &[],
+            test_caps(),
+            &[source_literal_plan("long_needle".to_owned())],
+        )
+        .expect("compile teddy-only plan");
+    let big_plain = vec![b'a'; 64 * 1024];
+    assert_eq!(
+        screener.screen_file(
+            &mut scratch,
+            &teddy_prog,
+            "big.json".into(),
+            SourceBytes(&big_plain)
+        ),
+        Flag::Lowered
+    );
+    assert_eq!(byte_profile_scanned_up_to_for_test(&scratch), 0);
+
+    // 2. Pack with AsciiMask (`[\$]`) stops after scanning only the first 4 KiB block when `$` is at offset 40.
+    let mask_prog = comp
+        .compile_with_capabilities(&[], test_caps(), &[line_regex_plan(r"[\$]")])
+        .expect("compile ascii-mask plan");
+    let mut big_early_hit = vec![b'a'; 64 * 1024];
+    big_early_hit[40] = b'$';
+    assert_eq!(
+        screener.screen_file(
+            &mut scratch,
+            &mask_prog,
+            "big.json".into(),
+            SourceBytes(&big_early_hit)
+        ),
+        Flag::Raised
+    );
+    assert_eq!(byte_profile_scanned_up_to_for_test(&scratch), 4096);
+
+    // 3. Pack with MinLineLen tracks line lengths in the same SWAR sweep and stops as soon as threshold is hit.
+    let min_line_prog = comp
+        .compile_with_capabilities(&[], test_caps(), &[line_regex_plan(".{40}")])
+        .expect("compile min-line-len plan");
+    assert_eq!(min_line_prog.body.has_min_line_len, Flag::Raised);
+    let mut big_long_line = vec![b'a'; 64 * 1024];
+    big_long_line[50] = b'\n';
+    assert_eq!(
+        screener.screen_file(
+            &mut scratch,
+            &min_line_prog,
+            "big.py".into(),
+            SourceBytes(&big_long_line)
+        ),
+        Flag::Raised
+    );
+    assert_eq!(byte_profile_scanned_up_to_for_test(&scratch), 4096);
+}

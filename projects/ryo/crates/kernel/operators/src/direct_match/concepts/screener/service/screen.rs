@@ -1,15 +1,13 @@
 //! Per-file guard, literal, regex, and admission merge screening stages for `ScreenerService`.
 
-use super::bytes::{self, SourceAsciiClass};
+use super::bytes;
 use crate::direct_match::concepts::evaluator::interface::EvaluatorServicePort;
 use crate::direct_match::concepts::screener::types::{
-    ChunkScanState, CtrlMaskCache, LitChunkState, MaxLineLenCache, ScreenWorkerScratch, Verdict,
+    ChunkScanState, LitChunkState, ScreenWorkerScratch, Verdict,
 };
-use crate::direct_match::concepts::vm_ir::search::{
-    CompiledByteFinder, MULTI_NEEDLE_SUB_WIDTH, MultiNeedleMatch,
-};
+use crate::direct_match::concepts::vm_ir::search::{MULTI_NEEDLE_SUB_WIDTH, MultiNeedleMatch};
 use crate::direct_match::schema::internal::{
-    ChunkSlot, CiLiteralChunk, LiteralChunk, LiteralLane, LiteralScreen, NonAsciiScreen,
+    ByteProfilePredicate, ChunkSlot, CiLiteralChunk, LiteralChunk, LiteralLane, LiteralScreen,
     RegexScreen, RegexScreenEntry, SC_DESCEND_UNKNOWN, SC_HAS_TOKEN_ROOT, SC_NEEDS_ANCESTORS,
     SC_NEEDS_CFG, SC_NEEDS_TOKENS, ScreenId,
 };
@@ -18,14 +16,10 @@ use ryo_language::Flag;
 
 /// Borrowed slices of `LiteralScreen::Automaton` for lazy per-group evaluation.
 struct LiteralTables<'a> {
-    /// Multi-needle SIMD chunks scanned lazily at most once per file.
+    /// Length-tiered multi-needle SIMD Teddy chunks scanned lazily at most once per file.
     chunks: &'a [LiteralChunk],
-    /// Single-needle `memmem` finders scanned lazily at most once per file.
-    finders: &'a [(CompiledByteFinder, ScreenId)],
-    /// Dense per-`ScreenId` execution lane dispatch table.
+    /// Dense per-`ScreenId` execution lane dispatch table (`Chunk` or `ByteProfile`).
     lanes: &'a [LiteralLane],
-    /// Optional non-ASCII screen bit identifier.
-    non_ascii: NonAsciiScreen,
 }
 
 /// Borrowed tables of `RegexScreen::Patterns` for lazy per-clause evaluation.
@@ -47,80 +41,7 @@ struct ScreenRunner<'a> {
 }
 
 impl ScreenRunner<'_> {
-    /// Resolve and cache whether `self.src` contains non-ASCII bytes.
-    #[inline]
-    fn cached_has_non_ascii(&mut self) -> Flag {
-        match self.scratch.non_ascii_verdict {
-            Verdict::Matched => Flag::Raised,
-            Verdict::Missed => Flag::Lowered,
-            Verdict::Pending => {
-                let flag = bytes::has_non_ascii_bytes(self.src);
-                self.scratch.non_ascii_verdict = if flag == Flag::Raised {
-                    Verdict::Matched
-                } else {
-                    Verdict::Missed
-                };
-                flag
-            }
-        }
-    }
-
-    /// Resolve and cache both rare control-byte mask (`0x00..0x20` minus `\t`/`\n`/`\r`) and non-ASCII class.
-    #[inline]
-    fn cached_rare_ctrl_and_ascii(&mut self) -> (u32, SourceAsciiClass) {
-        let mask = match self.scratch.rare_ctrl_mask {
-            CtrlMaskCache::Ready(mask) => mask,
-            CtrlMaskCache::Pending => {
-                let (scanned_mask, non_ascii) = bytes::scan_rare_ctrl_and_non_ascii(self.src);
-                self.scratch.rare_ctrl_mask = CtrlMaskCache::Ready(scanned_mask);
-                self.scratch.non_ascii_verdict = if non_ascii == Flag::Raised {
-                    Verdict::Matched
-                } else {
-                    Verdict::Missed
-                };
-                scanned_mask
-            }
-        };
-        let ascii_class = if self.cached_has_non_ascii() == Flag::Raised {
-            SourceAsciiClass::HasNonAscii
-        } else {
-            SourceAsciiClass::AsciiOnly
-        };
-        (mask, ascii_class)
-    }
-
-    /// Resolve and cache the maximum single-line byte length in `self.src`.
-    #[inline]
-    fn cached_max_line_len(&mut self) -> usize {
-        match self.scratch.max_line_len {
-            MaxLineLenCache::Ready(len) => len,
-            MaxLineLenCache::Pending => {
-                let len = bytes::max_line_len(self.src);
-                self.scratch.max_line_len = MaxLineLenCache::Ready(len);
-                len
-            }
-        }
-    }
-
-    /// Resolve and cache whether `self.src` contains a backslash byte.
-    #[inline]
-    fn cached_has_backslash(&mut self) -> Flag {
-        match self.scratch.backslash_verdict {
-            Verdict::Matched => Flag::Raised,
-            Verdict::Missed => Flag::Lowered,
-            Verdict::Pending => {
-                if memchr::memchr(b'\\', self.src.0).is_some() {
-                    self.scratch.backslash_verdict = Verdict::Matched;
-                    Flag::Raised
-                } else {
-                    self.scratch.backslash_verdict = Verdict::Missed;
-                    Flag::Lowered
-                }
-            }
-        }
-    }
-
-    /// Evaluate cached `present_bits` and fast single-byte/non-ASCII lanes for one literal disjunction group.
+    /// Evaluate cached `present_bits` and combined `FileByteProfile` lanes for one literal disjunction group.
     #[inline]
     fn lit_group_fast_lanes(&mut self, group_ids: &[u32], tables: &LiteralTables<'_>) -> Flag {
         for &raw_id in group_ids {
@@ -134,53 +55,32 @@ impl ScreenRunner<'_> {
                 return Flag::Raised;
             }
         }
+        let mut ascii_mask = 0_u128;
+        let mut high_mask = 0_u128;
         for &raw_id in group_ids {
             let Ok(id) = usize::try_from(raw_id) else {
                 continue;
             };
-            match tables.lanes.get(id).copied() {
-                Some(LiteralLane::SingleByte { byte, slot }) => {
-                    let sidx = usize::from(slot);
-                    let Some(&verdict) = self.scratch.single_byte_cache.get(sidx) else {
-                        continue;
-                    };
-                    match verdict {
-                        Verdict::Matched => return Flag::Raised,
-                        Verdict::Missed => {}
-                        Verdict::Pending => {
-                            let hit = if byte == b'\\' {
-                                self.cached_has_backslash() == Flag::Raised
-                            } else {
-                                memchr::memchr(byte, self.src.0).is_some()
-                            };
-                            if let Some(cell) = self.scratch.single_byte_cache.get_mut(sidx) {
-                                *cell = if hit {
-                                    Verdict::Matched
-                                } else {
-                                    Verdict::Missed
-                                };
-                            }
-                            if hit {
-                                if let Some(word) = self.scratch.present_bits.get_mut(id >> 6_u32) {
-                                    word.0 |= 1_u64 << (id & 63);
-                                }
-                                return Flag::Raised;
-                            }
-                        }
+            if let Some(LiteralLane::ByteProfile(pred)) = tables.lanes.get(id).copied() {
+                match pred {
+                    ByteProfilePredicate::Byte(byte) if byte < 128 => {
+                        ascii_mask |= 1_u128 << byte;
+                    }
+                    ByteProfilePredicate::Byte(byte) => {
+                        high_mask |= 1_u128 << (byte - 128);
+                    }
+                    ByteProfilePredicate::NonAscii => {
+                        high_mask = u128::MAX;
                     }
                 }
-                Some(LiteralLane::NonAscii) => {
-                    if let NonAsciiScreen::At(na_id) = tables.non_ascii
-                        && self.cached_has_non_ascii() == Flag::Raised
-                    {
-                        if let Some(word) = self.scratch.present_bits.get_mut(na_id.0 >> 6_u32) {
-                            word.0 |= 1_u64 << (na_id.0 & 63);
-                        }
-                        return Flag::Raised;
-                    }
-                }
-                Some(LiteralLane::Chunk { .. } | LiteralLane::Finder(_)) | None => {}
             }
+        }
+        if ascii_mask != 0 || high_mask != 0 {
+            return bytes::ByteProfileScanner {
+                profile: &mut self.scratch.byte_profile,
+                src: self.src,
+            }
+            .has_any_mask(ascii_mask, high_mask);
         }
         Flag::Lowered
     }
@@ -303,52 +203,18 @@ impl ScreenRunner<'_> {
         hit
     }
 
-    /// Evaluate lazy 2-level SIMD chunks and single-needle finders for one literal disjunction group.
+    /// Evaluate lazy 2-level SIMD Teddy chunks for one literal disjunction group.
     #[inline]
     fn lit_group_slow_lanes(&mut self, group_ids: &[u32], tables: &LiteralTables<'_>) -> Flag {
         for &raw_id in group_ids {
             let Ok(id) = usize::try_from(raw_id) else {
                 continue;
             };
-            match tables.lanes.get(id).copied() {
-                Some(LiteralLane::Chunk { chunk, local }) => {
-                    if self.check_chunk_literal(id, usize::from(chunk), usize::from(local), tables)
-                        == Flag::Raised
-                    {
-                        return Flag::Raised;
-                    }
-                }
-                Some(LiteralLane::Finder(slot)) => {
-                    let Ok(finder_idx) = usize::try_from(slot) else {
-                        continue;
-                    };
-                    let Some(&verdict) = self.scratch.finder_cache.get(finder_idx) else {
-                        continue;
-                    };
-                    match verdict {
-                        Verdict::Matched => return Flag::Raised,
-                        Verdict::Missed => {}
-                        Verdict::Pending => {
-                            let hit = tables.finders.get(finder_idx).is_some_and(|(finder, _)| {
-                                finder.is_match(self.src.0) == Flag::Raised
-                            });
-                            if let Some(cell) = self.scratch.finder_cache.get_mut(finder_idx) {
-                                *cell = if hit {
-                                    Verdict::Matched
-                                } else {
-                                    Verdict::Missed
-                                };
-                            }
-                            if hit {
-                                if let Some(word) = self.scratch.present_bits.get_mut(id >> 6_u32) {
-                                    word.0 |= 1_u64 << (id & 63);
-                                }
-                                return Flag::Raised;
-                            }
-                        }
-                    }
-                }
-                Some(LiteralLane::SingleByte { .. } | LiteralLane::NonAscii) | None => {}
+            if let Some(LiteralLane::Chunk { chunk, local }) = tables.lanes.get(id).copied()
+                && self.check_chunk_literal(id, usize::from(chunk), usize::from(local), tables)
+                    == Flag::Raised
+            {
+                return Flag::Raised;
             }
         }
         Flag::Lowered
@@ -439,24 +305,17 @@ impl ScreenRunner<'_> {
                         == Flag::Raised
                 }
                 Some(RegexScreenEntry::CiAsciiEscape(ci_ids)) => {
-                    self.cached_has_backslash() == Flag::Raised
-                        || self.cached_has_non_ascii() == Flag::Raised
+                    bytes::ByteProfileScanner {
+                        profile: &mut self.scratch.byte_profile,
+                        src: self.src,
+                    }
+                    .has_any_mask(1_u128 << b'\\', u128::MAX)
+                        == Flag::Raised
                         || self.ci_ids_match(ci_ids, tables.ci_chunks, tables.ci_word_chunk)
                             == Flag::Raised
                 }
-                Some(RegexScreenEntry::MinLineLen(min_len)) => {
-                    self.cached_max_line_len() >= min_len.0
-                }
-                Some(
-                    re_entry @ (RegexScreenEntry::CharClass { .. }
-                    | RegexScreenEntry::NonPrintable { .. }),
-                ) => {
-                    let (rare_ctrl_mask, ascii_class) = self.cached_rare_ctrl_and_ascii();
-                    bytes::regex_screen_matches(re_entry, self.src, rare_ctrl_mask, ascii_class)
-                        == Flag::Raised
-                }
                 Some(re_entry) => {
-                    bytes::regex_screen_matches(re_entry, self.src, 0, SourceAsciiClass::AsciiOnly)
+                    bytes::regex_screen_matches(re_entry, self.src, &mut self.scratch.byte_profile)
                         == Flag::Raised
                 }
                 None => false,
@@ -525,22 +384,14 @@ pub(super) fn run_literal_screen(
     program: &DirectProgram,
     src: SourceBytes<'_>,
 ) -> Flag {
-    scratch.non_ascii_verdict = Verdict::Pending;
-    scratch.rare_ctrl_mask = CtrlMaskCache::Pending;
-    scratch.max_line_len = MaxLineLenCache::Pending;
-    scratch.backslash_verdict = Verdict::Pending;
+    bytes::reset_byte_profile(&mut scratch.byte_profile, program.body.has_min_line_len);
     let mut tables = LiteralTables {
         chunks: &[],
-        finders: &[],
         lanes: &[],
-        non_ascii: NonAsciiScreen::Absent,
     };
     if let LiteralScreen::Automaton {
         chunks,
-        single_bytes,
-        finders,
         lanes,
-        non_ascii,
         pattern_count,
         sub_chunk_count,
     } = &program.body.literal_screen
@@ -558,18 +409,7 @@ pub(super) fn run_literal_screen(
         scratch
             .lit_sub_state
             .resize(sub_chunk_count.0, LitChunkState::Unscanned);
-        scratch.single_byte_cache.clear();
-        scratch
-            .single_byte_cache
-            .resize(single_bytes.len(), Verdict::Pending);
-        scratch.finder_cache.clear();
-        scratch.finder_cache.resize(finders.len(), Verdict::Pending);
-        tables = LiteralTables {
-            chunks,
-            finders,
-            lanes,
-            non_ascii: *non_ascii,
-        };
+        tables = LiteralTables { chunks, lanes };
     }
     let base = &program.body.base_admit;
     let mut runner = ScreenRunner { scratch, src };

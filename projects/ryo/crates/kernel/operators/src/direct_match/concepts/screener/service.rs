@@ -71,10 +71,19 @@ impl ScreenWorkerScratch {
     }
 }
 
-/// Expose SWAR rare-control and non-ASCII scanner for unit tests.
+/// Expose unified SWAR `FileByteProfile` scanner for unit tests.
 #[cfg(test)]
-pub(super) fn scan_rare_ctrl_for_test(src: SourceBytes<'_>) -> (u32, Flag) {
-    bytes::scan_rare_ctrl_and_non_ascii(src)
+pub(super) fn scan_byte_profile_for_test(
+    src: SourceBytes<'_>,
+    track_line_len: Flag,
+) -> (u32, Flag, usize) {
+    bytes::scan_full_byte_profile_for_test(src, track_line_len)
+}
+
+/// Inspect how many bytes `FileByteProfile` scanned during the most recent `screen_file` call (unit tests only).
+#[cfg(test)]
+pub(super) const fn byte_profile_scanned_up_to_for_test(scratch: &ScreenerScratch) -> usize {
+    scratch.0.byte_profile.scanned_up_to
 }
 
 /// Reset Phase-1 hit tracking buffers in `scratch` while capping retained capacities.

@@ -500,6 +500,7 @@ impl PackCompiler {
                 &buckets.by_kind,
                 built,
                 &self.st.needles.items,
+                self.st.capabilities.escape_introducers,
                 &regex_entries,
             ),
             PackScreening::AllScreened => PruneOutcome {

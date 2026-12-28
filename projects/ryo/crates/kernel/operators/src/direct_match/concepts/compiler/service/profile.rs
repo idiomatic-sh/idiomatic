@@ -9,7 +9,8 @@ use super::super::types::local::{
 use super::classify;
 use crate::direct_match::concepts::vm_ir::schema::{CapturePattern, OpSpellingFilter};
 use crate::direct_match::schema::internal::{
-    CompiledEdge, CompiledShape, ConditionRegex, LiteralScreen, RegexScreen,
+    ByteProfilePredicate, CompiledEdge, CompiledShape, ConditionRegex, LiteralLane, LiteralScreen,
+    RegexScreen,
 };
 use crate::direct_match::schema::{
     ClauseId, ClauseOwner, CompiledClause, CompiledCondition, FirstStepSignature, KindFanout,
@@ -380,13 +381,18 @@ pub(super) fn build_screen_summary(
     let (literal_lanes, literal_chunks, literal_single_bytes, literal_finders) =
         match literal_screen {
             LiteralScreen::Disabled => (0_usize, 0_usize, 0_usize, 0_usize),
-            LiteralScreen::Automaton {
-                chunks,
-                single_bytes,
-                finders,
-                lanes,
-                ..
-            } => (lanes.len(), chunks.len(), single_bytes.len(), finders.len()),
+            LiteralScreen::Automaton { chunks, lanes, .. } => {
+                let single_bytes = lanes
+                    .iter()
+                    .filter(|lane| {
+                        matches!(
+                            lane,
+                            LiteralLane::ByteProfile(ByteProfilePredicate::Byte(_))
+                        )
+                    })
+                    .count();
+                (lanes.len(), chunks.len(), single_bytes, 0_usize)
+            }
         };
     let (general_regex_chunks, general_regex_patterns, ci_regex_chunks) = match regex_screen {
         RegexScreen::Disabled => (0_usize, 0_usize, 0_usize),

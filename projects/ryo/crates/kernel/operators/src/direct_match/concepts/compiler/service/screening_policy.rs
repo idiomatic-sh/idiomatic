@@ -178,11 +178,21 @@ pub(super) fn compile_pos_regex_root(
                 .properties()
                 .minimum_len()
                 .is_some_and(|min_len| min_len > 0)
-            && regex_opt::hir_has_fast_whole_file_screen(&unanchored) == Flag::Raised
         {
-            sink.intern_regex_spec(RegexScreenSpec::Pattern(CompilerText(
-                unanchored.to_string().into_boxed_str(),
-            )));
+            match regex_opt::classify_whole_file_screen(&unanchored) {
+                regex_opt::WholeFileRegexScreen::Skip => {}
+                regex_opt::WholeFileRegexScreen::Specialized => {
+                    sink.intern_regex_spec(RegexScreenSpec::Pattern(CompilerText(
+                        unanchored.to_string().into_boxed_str(),
+                    )));
+                }
+                regex_opt::WholeFileRegexScreen::GeneralWithLiterals(words) => {
+                    sink.literals().push_group(WordSlice(&words));
+                    sink.intern_regex_spec(RegexScreenSpec::Pattern(CompilerText(
+                        unanchored.to_string().into_boxed_str(),
+                    )));
+                }
+            }
         } else {
             // Pattern cannot be safely lowered to a whole-file screen.
         }

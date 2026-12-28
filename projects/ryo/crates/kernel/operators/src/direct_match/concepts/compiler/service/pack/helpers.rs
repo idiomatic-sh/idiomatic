@@ -21,6 +21,7 @@ use regex_syntax::hir::{Hir, HirKind};
 use rustc_hash::FxHashSet;
 use ryo_language::{Flag, KindBits, SyntaxProperty};
 use ryo_plan::pattern_plan::types::{Comparison, EdgePath, MatchElement, Navigation};
+use ryo_relations::description::types::EscapeIntroducers;
 use ryo_table::table::types::Count;
 use std::mem;
 
@@ -158,6 +159,8 @@ struct UnscreenedPackPruner<'a> {
     pack_needs: UnscreenedPackNeeds,
     /// Raw interned literal needles.
     needles: &'a [ByteBox],
+    /// Provider escape introducers for unscreened-pack literal selectivity checks.
+    introducers: EscapeIntroducers,
     /// Whole-file regex screen entries.
     regex_entries: &'a [RegexScreenEntry],
     /// Clause indices where lazy literal recovery was applied.
@@ -236,10 +239,11 @@ impl UnscreenedPackPruner<'_> {
         let before_re = clause.regex_ids.len();
         let tight_first_byte =
             clause.first_byte[0].count_ones() + clause.first_byte[1].count_ones() <= 4;
-        if tight_first_byte
-            || text_coverage == TextIndexCoverage::Full
-            || !clause.literal_groups.is_empty()
-        {
+        let has_strong_literal = clause.literal_groups.iter().any(|group| {
+            screening::is_group_allowed_unscreened(group, self.needles, self.introducers)
+                == Flag::Raised
+        });
+        if tight_first_byte || text_coverage == TextIndexCoverage::Full || has_strong_literal {
             clause.regex_ids = Box::new([]);
         } else {
             let drop_ci = kind_coverage == KindScreenCoverage::Partial
@@ -323,6 +327,7 @@ pub(super) fn prune_screens_for_unscreened_pack(
     by_kind: &[Vec<ClauseId>],
     built: &BuiltTries,
     needles: &[ByteBox],
+    introducers: EscapeIntroducers,
     regex_entries: &[RegexScreenEntry],
 ) -> PruneOutcome {
     let mut screened_kinds: FxHashSet<KindBits> = FxHashSet::default();
@@ -364,6 +369,7 @@ pub(super) fn prune_screens_for_unscreened_pack(
             tokens: unscreened_needs_tokens,
         },
         needles,
+        introducers,
         regex_entries,
         lazy_recovered: FxHashSet::default(),
         stats: profile::empty_prune_stats(),

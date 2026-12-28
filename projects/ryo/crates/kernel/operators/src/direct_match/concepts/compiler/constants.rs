@@ -96,8 +96,10 @@ pub(super) const WORD_SHIFT: u8 = 6;
 pub(super) const WORD_MASK: u8 = 63;
 /// Number of bits per `u64` mask word.
 pub(super) const WORD_BITS: usize = 64;
-/// Chunk size used when batching screening literals.
+/// Chunk size used when batching `>= 4`-byte screening literals.
 pub(super) const CHUNK_SIZE: usize = 32;
+/// Chunk size used when batching `2..=3`-byte short screening literals (keeps 2-byte Teddy bucket collisions low).
+pub(super) const SHORT_CHUNK_SIZE: usize = 16;
 /// Maximum number of required byte needles retained per shape.
 pub(super) const MAX_NEEDLES: usize = 3;
 /// Maximum number of literal screening groups retained per clause.

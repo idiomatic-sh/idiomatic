@@ -29,10 +29,12 @@ pub(super) fn extract_ci_ascii_words(hir: &Hir) -> CiAsciiWords {
     ci_words::extract_ci_ascii_words(hir)
 }
 
-/// Tests whether an unanchored HIR qualifies for a fast whole-file pre-parse `RegexScreen`.
+pub(super) use self::screen::WholeFileRegexScreen;
+
+/// Classifies an unanchored HIR for whole-file pre-parse `RegexScreen` eligibility and literal hoisting.
 #[inline]
-pub(super) fn hir_has_fast_whole_file_screen(hir: &Hir) -> Flag {
-    screen::hir_has_fast_whole_file_screen(hir)
+pub(super) fn classify_whole_file_screen(hir: &Hir) -> WholeFileRegexScreen {
+    screen::classify_whole_file_screen(hir)
 }
 
 /// Compiles a `RegexScreenSpec` into a specialized whole-file `RegexScreenEntry`.

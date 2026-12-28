@@ -49,22 +49,40 @@ pub(super) enum Verdict {
     Missed,
 }
 
-/// Cached per-file 32-bit rare ASCII control-byte presence mask (`0x00..0x20` excluding `\t`/`\n`/`\r`).
+/// Lazy chunked incremental 8-byte SWAR byte-presence and line-length profile for one source file.
+///
+/// Advances in fixed 4 KiB blocks on demand, stopping at the first block satisfying a query while
+/// recording all ASCII bytes (`0..128`), high bytes (`128..256`), and (when enabled) maximum line
+/// length so every byte in `src` is scanned at most once across all byte-profile screens combined.
 #[derive(Clone, Copy, PartialEq, Eq)]
-pub(super) enum CtrlMaskCache {
-    /// Rare control bytes have not been scanned for the current file.
-    Pending,
-    /// Exact bitmask of rare control bytes observed in the current file.
-    Ready(u32),
+pub(super) struct FileByteProfile {
+    /// Bitmask of observed ASCII bytes (`0..128`) within `0..scanned_up_to`.
+    pub(super) present_ascii: u128,
+    /// Bitmask of observed high bytes (`128..256`, shifted by `-128`) within `0..scanned_up_to`.
+    pub(super) present_high: u128,
+    /// Byte offset up to which the current file has been scanned.
+    pub(super) scanned_up_to: usize,
+    /// Running byte length of the current unfinished line ending at `scanned_up_to`.
+    pub(super) cur_line_len: usize,
+    /// Maximum single-line byte length observed within `0..scanned_up_to`.
+    pub(super) max_line_len: usize,
+    /// Raised when the active program has at least one live `MinLineLen` screen.
+    pub(super) track_line_len: Flag,
 }
 
-/// Cached per-file maximum single-line byte length for `RegexScreenEntry::MinLineLen`.
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub(super) enum MaxLineLenCache {
-    /// Line lengths have not been scanned for the current file.
-    Pending,
-    /// Exact maximum byte length of any line in the current file.
-    Ready(usize),
+impl FileByteProfile {
+    /// Construct an empty unscanned byte profile.
+    #[inline]
+    pub(super) const fn empty() -> Self {
+        Self {
+            present_ascii: 0,
+            present_high: 0,
+            scanned_up_to: 0,
+            cur_line_len: 0,
+            max_line_len: 0,
+            track_line_len: Flag::Lowered,
+        }
+    }
 }
 
 /// Token-root scan plan computed per file after parsing.
@@ -244,24 +262,14 @@ pub(super) struct ScreenWorkerScratch {
     pub(super) lit_chunk_state: Vec<LitChunkState>,
     /// Per-8-needle sub-chunk SIMD Teddy state for hit literal chunks.
     pub(super) lit_sub_state: Vec<LitChunkState>,
-    /// Lazy evaluation cache for individual single-byte literal screens.
-    pub(super) single_byte_cache: Vec<Verdict>,
     /// Bitset of case-insensitive screen words present in the current file.
     pub(super) ci_present_bits: Vec<BitWord>,
     /// Per-chunk scan completion state for case-insensitive screening.
     pub(super) ci_chunk_scanned: Vec<ChunkScanState>,
-    /// Lazy evaluation cache for individual compiled byte finders.
-    pub(super) finder_cache: Vec<Verdict>,
     /// Lazy evaluation cache for regex screen entries.
     pub(super) regex_cache: Vec<Verdict>,
-    /// Shared per-file cached verdict of `has_non_ascii_bytes` across literal and regex screens.
-    pub(super) non_ascii_verdict: Verdict,
-    /// Shared per-file cached rare ASCII control-byte bitmask (`0x00..0x20` minus `\t`/`\n`/`\r`).
-    pub(super) rare_ctrl_mask: CtrlMaskCache,
-    /// Shared per-file cached maximum single-line byte length across `MinLineLen` screens.
-    pub(super) max_line_len: MaxLineLenCache,
-    /// Shared per-file cached verdict of `memchr(b'\\', src)` across literal and regex screens.
-    pub(super) backslash_verdict: Verdict,
+    /// Unified lazy chunked 8-byte SWAR byte-presence and line-length profile for the current file.
+    pub(super) byte_profile: FileByteProfile,
     /// Union of syntax kinds that require subtree descent in the current file.
     pub(super) file_descend: DescendBits,
     /// Raised when an active clause requires descending into unknown kinds.
@@ -358,15 +366,10 @@ impl ScreenerScratch {
             checked_bits: Vec::new(),
             lit_chunk_state: Vec::new(),
             lit_sub_state: Vec::new(),
-            single_byte_cache: Vec::new(),
             ci_present_bits: Vec::new(),
             ci_chunk_scanned: Vec::new(),
-            finder_cache: Vec::new(),
             regex_cache: Vec::new(),
-            non_ascii_verdict: Verdict::Pending,
-            rare_ctrl_mask: CtrlMaskCache::Pending,
-            max_line_len: MaxLineLenCache::Pending,
-            backslash_verdict: Verdict::Pending,
+            byte_profile: FileByteProfile::empty(),
             file_descend: DescendBits::empty(),
             descend_unknown: Flag::Lowered,
             has_token_roots: Flag::Lowered,

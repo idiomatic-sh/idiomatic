@@ -417,6 +417,8 @@ pub struct DirectProgramBody {
     pub(crate) literal_screen: LiteralScreen,
     /// Pack-wide pre-parse regex screening table.
     pub(crate) regex_screen: RegexScreen,
+    /// Raised when `regex_screen` contains at least one live `MinLineLen` entry so `FileByteProfile` tracks line lengths.
+    pub(crate) has_min_line_len: Flag,
     /// Pack-wide comment suppression/audit directive grammar.
     pub(crate) comment_grammar: CommentDirectiveGrammar,
     /// Per-rule flag raised when all emit clauses are syntax-independent (file/line/lexical-only).

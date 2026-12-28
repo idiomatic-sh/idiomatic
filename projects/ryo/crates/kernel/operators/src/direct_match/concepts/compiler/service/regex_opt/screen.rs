@@ -268,92 +268,98 @@ impl FirstByteCollector {
     }
 }
 
-/// Inline accumulator holding up to 3 ASCII bytes for fast `AnyByte` screening.
-struct SmallAsciiBytes {
-    /// Collected ASCII bytes.
-    bytes: [u8; 3],
-    /// Number of populated entries in `bytes` (`0..=3`).
+/// Result of lowering a `<= 3`-byte pure-ASCII class into a 128-bit `FileByteProfile` mask.
+enum SmallAsciiMask {
+    /// Pattern is not a `1..=3`-byte pure-ASCII literal or class.
+    Absent,
+    /// Exact 128-bit ASCII byte membership mask.
+    Mask([u64; 2]),
+}
+
+/// Inline accumulator collecting up to 3 ASCII bytes into a 128-bit mask for `FileByteProfile`.
+struct SmallAsciiMaskBuilder {
+    /// 128-bit ASCII byte membership mask.
+    mask: TwoWordMask,
+    /// Number of populated ASCII byte values (`0..=3`).
     count: usize,
 }
 
-impl SmallAsciiBytes {
-    /// Creates an empty small ASCII byte accumulator.
+impl SmallAsciiMaskBuilder {
+    /// Creates an empty small ASCII mask accumulator.
     const fn empty() -> Self {
         Self {
-            bytes: [0_u8; 3],
+            mask: TwoWordMask::empty(),
             count: 0,
         }
     }
 
-    /// Appends up to 3 ASCII bytes from `lo..=hi`, returning `Flag::Lowered` on overflow or non-ASCII.
+    /// Adds up to 3 ASCII bytes from `lo..=hi`, returning `Flag::Lowered` on overflow or non-ASCII.
     fn push_range(&mut self, lo: u8, hi: u8) -> Flag {
         if hi >= ASCII_LIMIT || hi < lo {
             return Flag::Lowered;
         }
         let span = usize::from(hi - lo) + 1;
-        if self.count + span > self.bytes.len() {
+        if self.count + span > 3 {
             return Flag::Lowered;
         }
-        if let Some(slot) = self.bytes.get_mut(self.count) {
-            *slot = lo;
-        }
-        if span >= 2
-            && let Some(slot) = self.bytes.get_mut(self.count + 1)
-        {
-            *slot = lo + 1;
-        }
-        if span == 3
-            && let Some(slot) = self.bytes.get_mut(self.count + 2)
-        {
-            *slot = lo + 2;
-        }
+        self.mask.set_range(lo, hi);
         self.count += span;
         Flag::Raised
     }
 }
 
-/// Attempts to lower a single-byte or `<= 3`-byte ASCII class into a fixed inline byte array.
-fn try_small_ascii_bytes(hir: &Hir) -> ([u8; 3], u8) {
+/// Attempts to lower a single-byte or `<= 3`-byte ASCII class into a 128-bit `FileByteProfile` mask.
+fn try_small_ascii_mask(hir: &Hir) -> SmallAsciiMask {
     let inner = unwrap_cap(hir);
     match inner.kind() {
         HirKind::Literal(lit) => {
             if let [byte] = lit.0.as_ref()
-                && *byte < 0x80
+                && *byte < ASCII_LIMIT
             {
-                ([*byte, 0, 0], 1)
+                let mut mask = TwoWordMask::empty();
+                mask.set_range(*byte, *byte);
+                SmallAsciiMask::Mask(mask.0)
             } else {
-                ([0; 3], 0)
+                SmallAsciiMask::Absent
             }
         }
         HirKind::Class(Class::Bytes(cb)) => {
-            let mut acc = SmallAsciiBytes::empty();
+            let mut acc = SmallAsciiMaskBuilder::empty();
             for range in cb.ranges() {
                 if acc.push_range(range.start(), range.end()) == Flag::Lowered {
-                    return ([0; 3], 0);
+                    return SmallAsciiMask::Absent;
                 }
             }
-            (acc.bytes, u8::try_from(acc.count).unwrap_or(0))
+            if acc.count > 0 {
+                SmallAsciiMask::Mask(acc.mask.0)
+            } else {
+                SmallAsciiMask::Absent
+            }
         }
         HirKind::Class(Class::Unicode(cu)) => {
-            let mut acc = SmallAsciiBytes::empty();
+            let mut acc = SmallAsciiMaskBuilder::empty();
             for range in cu.ranges() {
                 if range.end() > '\x7f' {
-                    return ([0; 3], 0);
+                    return SmallAsciiMask::Absent;
                 }
                 let lo = u8::try_from(u32::from(range.start())).unwrap_or(0);
                 let hi = u8::try_from(u32::from(range.end())).unwrap_or(0);
                 if acc.push_range(lo, hi) == Flag::Lowered {
-                    return ([0; 3], 0);
+                    return SmallAsciiMask::Absent;
                 }
             }
-            (acc.bytes, u8::try_from(acc.count).unwrap_or(0))
+            if acc.count > 0 {
+                SmallAsciiMask::Mask(acc.mask.0)
+            } else {
+                SmallAsciiMask::Absent
+            }
         }
         HirKind::Empty
         | HirKind::Look(_)
         | HirKind::Repetition(_)
         | HirKind::Capture(_)
         | HirKind::Concat(_)
-        | HirKind::Alternation(_) => ([0; 3], 0),
+        | HirKind::Alternation(_) => SmallAsciiMask::Absent,
     }
 }
 
@@ -489,46 +495,88 @@ fn try_unicode_char_class_screen(cu: &ClassUnicode) -> CharClassScreen {
     CharClassScreen::Fallback
 }
 
-/// Return `Flag::Raised` if `hir` qualifies for a fast whole-file pre-parse `RegexScreen`.
+/// Classification of an unanchored root HIR for whole-file pre-parse screening.
+pub(in super::super) enum WholeFileRegexScreen {
+    /// Pattern cannot use a fast whole-file pre-parse screen.
+    Skip,
+    /// Pattern lowers to a specialized non-NFA screen (`AsciiMask`, `CharClass`, or `NonPrintable`).
+    Specialized,
+    /// Pattern lowers to `RegexScreenEntry::General`, paired with its proven required literal group
+    /// hoisted into `LiteralScreen` (`>= 2`-byte Teddy needles or rare 1-byte ASCII bytes).
+    GeneralWithLiterals(Box<[Box<[u8]>]>),
+}
+
+/// Deduplicates a small list of literal byte slices in deterministic encounter order.
+fn collect_unique_literals(lits: &[Literal]) -> Box<[Box<[u8]>]> {
+    let mut out: Vec<Box<[u8]>> = Vec::with_capacity(lits.len());
+    for lit in lits {
+        let raw = lit.as_bytes();
+        if !out.iter().any(|existing| existing.as_ref() == raw) {
+            out.push(Box::from(raw));
+        }
+    }
+    out.into_boxed_slice()
+}
+
+/// Extracts one deduplicated rare ASCII punctuation byte per literal for `FileByteProfile` hoisting.
+fn collect_rare_ascii_bytes(lits: &[Literal]) -> Box<[Box<[u8]>]> {
+    let mut out: Vec<Box<[u8]>> = Vec::with_capacity(lits.len());
+    for lit in lits {
+        if let Some(&rare) = lit
+            .as_bytes()
+            .iter()
+            .find(|&&byte| matches!(byte, b'\\' | b'$' | b'@' | b'~' | b'^' | b'`' | b'|'))
+            && !out.iter().any(|existing| existing.as_ref() == [rare])
+        {
+            out.push(Box::new([rare]));
+        }
+    }
+    out.into_boxed_slice()
+}
+
+/// Classify `hir` for whole-file pre-parse `RegexScreen` eligibility and hoist required literals
+/// for any `General` regex into the unified literal / `FileByteProfile` screen.
 ///
-/// Specialized SIMD/byte-mask screens (`AnyByte`, `CharClass`, `NonPrintable`) always qualify.
+/// Specialized byte-profile screens (`AsciiMask`, `CharClass`, `NonPrintable`) always qualify.
 /// General unanchored regex screens only qualify when `hir::literal::Extractor` extracts a small,
-/// selective prefix literal set (or rare punctuation byte), preventing full-file NFA scans on
-/// literal-free numeric or whitespace patterns.
-pub(super) fn hir_has_fast_whole_file_screen(hir: &Hir) -> Flag {
-    let (_, any_len) = try_small_ascii_bytes(hir);
-    if any_len > 0 {
-        return Flag::Raised;
+/// selective prefix literal set (or rare ASCII punctuation byte), which is simultaneously hoisted
+/// into `LiteralScreen` so `run_literal_screen` skips the `General` NFA scan on non-matching files.
+pub(super) fn classify_whole_file_screen(hir: &Hir) -> WholeFileRegexScreen {
+    if matches!(try_small_ascii_mask(hir), SmallAsciiMask::Mask(_)) {
+        return WholeFileRegexScreen::Specialized;
     }
     if let UnicodeClass::Found(cu) = unwrap_char_class(hir)
         && matches!(try_unicode_char_class_screen(cu), CharClassScreen::Entry(_))
     {
-        return Flag::Raised;
+        return WholeFileRegexScreen::Specialized;
     }
     let mut collector = FirstByteCollector::empty();
     if collector.collect(hir) == Flag::Raised {
         let common_low: u64 =
             (1_u64 << b'\t') | (1_u64 << b'\n') | (1_u64 << b'\r') | (!0_u64 << 32);
         if (collector.mask[0] & common_low) == 0 && collector.mask[1] == 0 {
-            return Flag::Raised;
+            return WholeFileRegexScreen::Specialized;
         }
     }
     let seq = Extractor::new().extract(hir);
-    if seq
-        .longest_common_prefix()
-        .is_some_and(|pref| pref.len() >= 2)
-    {
-        return Flag::Raised;
+    if let Some(pref) = seq.longest_common_prefix() {
+        if pref.len() >= 2 {
+            return WholeFileRegexScreen::GeneralWithLiterals(Box::new([Box::from(pref)]));
+        }
+        if let [rare] = pref
+            && matches!(rare, b'\\' | b'$' | b'@' | b'~' | b'^' | b'`' | b'|')
+        {
+            return WholeFileRegexScreen::GeneralWithLiterals(Box::new([Box::new([*rare])]));
+        }
     }
     if let Some(lits) = seq.literals()
         && !lits.is_empty()
     {
         let len = lits.len();
-        if len <= 8 && lits.iter().all(|lit| lit.as_bytes().len() >= 2) {
-            return Flag::Raised;
-        }
-        if len <= 16 && lits.iter().all(|lit| lit.as_bytes().len() >= 3) {
-            return Flag::Raised;
+        if (len <= 8 && lits.iter().all(|lit| lit.as_bytes().len() >= 2))
+            || (len <= 16 && lits.iter().all(|lit| lit.as_bytes().len() >= 3))
+        {
+            return WholeFileRegexScreen::GeneralWithLiterals(collect_unique_literals(lits));
         }
         if len <= 4
             && lits.iter().all(|lit| {
@@ -537,10 +585,17 @@ pub(super) fn hir_has_fast_whole_file_screen(hir: &Hir) -> Flag {
                     .any(|&byte| matches!(byte, b'\\' | b'$' | b'@' | b'~' | b'^' | b'`' | b'|'))
             })
         {
-            return Flag::Raised;
+            let words = if lits.iter().all(|lit| lit.as_bytes().len() >= 2) {
+                collect_unique_literals(lits)
+            } else {
+                collect_rare_ascii_bytes(lits)
+            };
+            if !words.is_empty() {
+                return WholeFileRegexScreen::GeneralWithLiterals(words);
+            }
         }
     }
-    Flag::Lowered
+    WholeFileRegexScreen::Skip
 }
 
 /// Compiles a `RegexScreenSpec` into a specialized whole-file `RegexScreenEntry`.
@@ -568,12 +623,8 @@ pub(super) fn compile_regex_screen_entry(
     let Ok(hir) = regex_syntax::parse(pat) else {
         return Ok(RegexScreenEntry::General(regex));
     };
-    let (any_bytes, any_len) = try_small_ascii_bytes(&hir);
-    if any_len > 0 {
-        return Ok(RegexScreenEntry::AnyByte {
-            bytes: any_bytes,
-            len: any_len,
-        });
+    if let SmallAsciiMask::Mask(mask) = try_small_ascii_mask(&hir) {
+        return Ok(RegexScreenEntry::AsciiMask(mask));
     }
     if let UnicodeClass::Found(cu) = unwrap_char_class(&hir)
         && let CharClassScreen::Entry(entry) = try_unicode_char_class_screen(cu)

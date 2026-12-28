@@ -295,10 +295,8 @@ pub(super) struct RequiredKindCollector {
     pub(super) adj_tok: RequiredAdjacentToken,
 }
 
-/// Stateful visitor recording required non-root syntax kinds without per-node linear scans.
+/// Stateful visitor recording required node and token syntax kinds without per-node linear scans.
 struct ReqKindVisitor<'a, 'b> {
-    /// Bitmask of root syntax kinds excluded from non-root requirements.
-    root_kind_mask: KindMask,
     /// Grammar node-only kind mask.
     node_kinds: KindMask,
     /// Deduplication set for multi-kind required node disjunctions.
@@ -310,38 +308,51 @@ struct ReqKindVisitor<'a, 'b> {
 }
 
 impl<'a> ReqKindVisitor<'a, '_> {
+    /// Records required AST node kinds from a node-only shape (root or non-root).
+    ///
+    /// Token-root, file-root, line-root, and mixed-element shapes that may match tokens
+    /// are excluded so `AbsentNodeMask` (which only tracks AST node productions) never
+    /// prunes a lexical or token-matching clause.
+    fn record_node_shape(&mut self, shape: &'a CompiledShape) {
+        if shape.kinds.is_empty() || shape.kinds.len() > 3 {
+            return;
+        }
+        if !matches!(shape.element, MatchElement::Node | MatchElement::Element)
+            || trie_select::is_node_only_target(shape, self.node_kinds) != Flag::Raised
+        {
+            return;
+        }
+        match shape.kinds.as_ref() {
+            [k0] => {
+                self.out.node_mask.extend([*k0]);
+                self.out.node_mask_any = Flag::Raised;
+            }
+            [k0, k1]
+                if self.out.node_mask[*k0] == Flag::Lowered
+                    && self.out.node_mask[*k1] == Flag::Lowered
+                    && self.seen_nodes.insert(shape.kinds.as_ref()) =>
+            {
+                self.out.nodes.push(Box::from([*k0, *k1]));
+            }
+            [k0, k1, k2]
+                if self.out.node_mask[*k0] == Flag::Lowered
+                    && self.out.node_mask[*k1] == Flag::Lowered
+                    && self.out.node_mask[*k2] == Flag::Lowered
+                    && self.seen_nodes.insert(shape.kinds.as_ref()) =>
+            {
+                self.out.nodes.push(Box::from([*k0, *k1, *k2]));
+            }
+            _ => {}
+        }
+    }
+
     /// Records required node/token kinds from a single non-root shape.
     fn record_shape(&mut self, shape: &'a CompiledShape, parent_adj_tok: Option<KindBits>) {
         if shape.kinds.is_empty() || shape.kinds.len() > 3 {
             return;
         }
-        let node_only = trie_select::is_node_only_target(shape, self.node_kinds) == Flag::Raised;
         match shape.element {
-            MatchElement::Node | MatchElement::Element if node_only => match shape.kinds.as_ref() {
-                [k0] => {
-                    if self.root_kind_mask[*k0] == Flag::Lowered {
-                        self.out.node_mask.extend([*k0]);
-                        self.out.node_mask_any = Flag::Raised;
-                    }
-                }
-                [k0, k1] => {
-                    if self.root_kind_mask[*k0] == Flag::Lowered
-                        && self.root_kind_mask[*k1] == Flag::Lowered
-                        && self.seen_nodes.insert(shape.kinds.as_ref())
-                    {
-                        self.out.nodes.push(Box::from([*k0, *k1]));
-                    }
-                }
-                [k0, k1, k2]
-                    if self.root_kind_mask[*k0] == Flag::Lowered
-                        && self.root_kind_mask[*k1] == Flag::Lowered
-                        && self.root_kind_mask[*k2] == Flag::Lowered
-                        && self.seen_nodes.insert(shape.kinds.as_ref()) =>
-                {
-                    self.out.nodes.push(Box::from([*k0, *k1, *k2]));
-                }
-                _ => {}
-            },
+            MatchElement::Node | MatchElement::Element => self.record_node_shape(shape),
             MatchElement::Token => match shape.kinds.as_ref() {
                 [k0] => {
                     self.out.token_mask.extend([*k0]);
@@ -359,30 +370,24 @@ impl<'a> ReqKindVisitor<'a, '_> {
                 }
                 _ => {}
             },
-            MatchElement::Node
-            | MatchElement::Element
-            | MatchElement::File
-            | MatchElement::Line => {}
+            MatchElement::File | MatchElement::Line => {}
         }
     }
 }
 
-/// Collects syntax kinds required by positive edges below the clause root.
+/// Collects syntax kinds required by the clause root (AST node kinds only) and positive edges.
 pub(super) fn collect_required_kinds(
     root: &CompiledShape,
-    root_kinds: &[KindBits],
     node_kinds: KindMask,
     out: &mut RequiredKindCollector,
 ) {
-    let mut root_kind_mask = KindMask::EMPTY;
-    root_kind_mask.extend(root_kinds.iter().copied());
     let mut visitor = ReqKindVisitor {
-        root_kind_mask,
         node_kinds,
         seen_nodes: FxHashSet::default(),
         seen_tokens: FxHashSet::default(),
         out,
     };
+    visitor.record_node_shape(root);
     let mut stack: Vec<(&CompiledShape, Option<KindBits>)> = root
         .edges
         .iter()
@@ -414,6 +419,13 @@ pub(super) fn collect_required_kinds(
                     (&edge.target, next_adj)
                 }),
         );
+    }
+    if visitor.out.node_mask_any == Flag::Raised && !visitor.out.nodes.is_empty() {
+        let single_mask = visitor.out.node_mask;
+        visitor
+            .out
+            .nodes
+            .retain(|group| group.iter().all(|&kind| single_mask[kind] == Flag::Lowered));
     }
 }
 

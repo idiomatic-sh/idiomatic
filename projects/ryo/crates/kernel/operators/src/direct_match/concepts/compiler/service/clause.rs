@@ -528,7 +528,7 @@ impl DraftAssembly<'_> {
             tokens: Vec::new(),
             adj_tok: RequiredAdjacentToken::Any,
         };
-        collect_required_kinds(&root, &root.kinds, node_kinds, &mut req_kinds);
+        collect_required_kinds(&root, node_kinds, &mut req_kinds);
 
         Ok(DraftClause {
             clause: CompiledClause {

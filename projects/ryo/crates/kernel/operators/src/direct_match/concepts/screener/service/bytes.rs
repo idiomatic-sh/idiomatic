@@ -1,5 +1,6 @@
-//! SWAR byte, char-class, Aho-Corasick chunk, and regex-screen matchers for `ScreenerService`.
+//! Unified chunked 8-byte SWAR `FileByteProfile`, char-class, Aho-Corasick chunk, and regex matchers.
 
+use crate::direct_match::concepts::screener::types::FileByteProfile;
 use crate::direct_match::concepts::vm_ir::schema::CompiledRegex;
 use crate::direct_match::concepts::vm_ir::search::MultiNeedleMatch;
 use crate::direct_match::schema::internal::{CiLiteralChunk, RegexScreenEntry, ScreenId};
@@ -8,13 +9,36 @@ use ryo_language::Flag;
 use std::cmp::Ordering;
 use std::str;
 
-/// Whether a source buffer is purely ASCII or contains at least one non-ASCII byte.
+/// Chunk size (4 KiB) for incremental on-demand `FileByteProfile` SWAR scans.
+const PROFILE_BLOCK_BYTES: usize = 4096;
+
+/// Control bytes (`\t`, `\n`, `\r`) excluded from rare control-byte masks.
+const COMMON_CTRL_MASK: u32 = (1_u32 << b'\t') | (1_u32 << b'\n') | (1_u32 << b'\r');
+
+/// Outcome of advancing a `FileByteProfile` by one 4 KiB SWAR block.
 #[derive(Clone, Copy, PartialEq, Eq)]
-pub(super) enum SourceAsciiClass {
-    /// Every byte in the source buffer is `< 0x80`.
-    AsciiOnly,
-    /// At least one byte in the source buffer is `>= 0x80`.
-    HasNonAscii,
+enum BlockAdvance {
+    /// Another block was scanned and merged into the profile.
+    Scanned,
+    /// The entire source buffer has already been scanned.
+    Exhausted,
+}
+
+/// Outcome of pre-checking a `RegexScreenEntry::CharClass` against `FileByteProfile`.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum CharClassProfileHit {
+    /// A matching ASCII control byte was already observed (guaranteed match).
+    ControlByte,
+    /// No control byte matched, but a matching UTF-8 lead byte exists (verify Unicode scalar ranges).
+    MayHaveUnicode,
+    /// Neither a matching control byte nor any matching UTF-8 lead byte exists in the file.
+    Absent,
+}
+
+/// Convert a two-word `[u64; 2]` 128-bit mask into a `u128`.
+#[inline]
+pub(super) fn u128_from_pair(pair: [u64; 2]) -> u128 {
+    u128::from(pair[0]) | (u128::from(pair[1]) << 64_u32)
 }
 
 /// Test whether an ASCII byte is present in a 128-bit ASCII bitset.
@@ -31,20 +55,246 @@ pub(super) fn ascii_mask_contains(mask: &[u64; 2], byte: u8) -> Flag {
     Flag::Lowered
 }
 
-/// Test whether `src` contains any non-ASCII byte (`>= 0x80`) using 8-byte SWAR loads.
-pub(super) fn has_non_ascii_bytes(src: SourceBytes<'_>) -> Flag {
-    let (chunks, rem) = src.0.as_chunks::<8>();
-    for &chunk in chunks {
-        let word = u64::from_le_bytes(chunk);
-        if (word & 0x8080_8080_8080_8080) != 0 {
-            return Flag::Raised;
+/// Carry-free 8-byte SWAR zero-byte lane detector returning `0x80` in every zero lane and `0x00` elsewhere.
+#[inline]
+const fn swar_zero_lanes(word: u64) -> u64 {
+    let low7 = word & 0x7F7F_7F7F_7F7F_7F7F;
+    !((low7 + 0x7F7F_7F7F_7F7F_7F7F) | word | 0x7F7F_7F7F_7F7F_7F7F)
+}
+
+/// Reset `profile` for a new file, opting into newline tracking only when `track_line_len` is raised.
+#[inline]
+pub(super) const fn reset_byte_profile(profile: &mut FileByteProfile, track_line_len: Flag) {
+    profile.present_ascii = 0;
+    profile.present_high = 0;
+    profile.scanned_up_to = 0;
+    profile.cur_line_len = 0;
+    profile.max_line_len = 0;
+    profile.track_line_len = track_line_len;
+}
+
+/// Cohesive lazy 4 KiB SWAR scanner advancing a `FileByteProfile` on demand over `src`.
+pub(super) struct ByteProfileScanner<'a> {
+    /// Mutable per-file byte profile cursor and bitmasks.
+    pub(super) profile: &'a mut FileByteProfile,
+    /// Borrowed source bytes for the file currently being screened.
+    pub(super) src: SourceBytes<'a>,
+}
+
+impl ByteProfileScanner<'_> {
+    /// Scan one block in an 8-byte SWAR sweep recording exact ASCII (`0..128`) and high (`128..256`) byte presence.
+    fn scan_block_basic(&mut self, block: &[u8]) {
+        let mut ascii = self.profile.present_ascii;
+        let mut high_bytes = self.profile.present_high;
+        let (chunks, rem) = block.as_chunks::<8>();
+        for &chunk in chunks {
+            let word = u64::from_le_bytes(chunk);
+            if (word & 0x8080_8080_8080_8080) == 0 {
+                ascii |= (1_u128 << chunk[0])
+                    | (1_u128 << chunk[1])
+                    | (1_u128 << chunk[2])
+                    | (1_u128 << chunk[3])
+                    | (1_u128 << chunk[4])
+                    | (1_u128 << chunk[5])
+                    | (1_u128 << chunk[6])
+                    | (1_u128 << chunk[7]);
+            } else {
+                for byte in chunk {
+                    if byte < 128 {
+                        ascii |= 1_u128 << byte;
+                    } else {
+                        high_bytes |= 1_u128 << (byte - 128);
+                    }
+                }
+            }
+        }
+        for &byte in rem {
+            if byte < 128 {
+                ascii |= 1_u128 << byte;
+            } else {
+                high_bytes |= 1_u128 << (byte - 128);
+            }
+        }
+        self.profile.present_ascii = ascii;
+        self.profile.present_high = high_bytes;
+    }
+
+    /// Scan one block in an 8-byte SWAR sweep recording byte presence and tracking maximum line length.
+    fn scan_block_with_line_len(&mut self, block: &[u8]) {
+        let mut ascii = self.profile.present_ascii;
+        let mut high_bytes = self.profile.present_high;
+        let mut cur_line = self.profile.cur_line_len;
+        let mut max_line = self.profile.max_line_len;
+        let (chunks, rem) = block.as_chunks::<8>();
+        for &chunk in chunks {
+            let word = u64::from_le_bytes(chunk);
+            if (word & 0x8080_8080_8080_8080) == 0 {
+                ascii |= (1_u128 << chunk[0])
+                    | (1_u128 << chunk[1])
+                    | (1_u128 << chunk[2])
+                    | (1_u128 << chunk[3])
+                    | (1_u128 << chunk[4])
+                    | (1_u128 << chunk[5])
+                    | (1_u128 << chunk[6])
+                    | (1_u128 << chunk[7]);
+            } else {
+                for byte in chunk {
+                    if byte < 128 {
+                        ascii |= 1_u128 << byte;
+                    } else {
+                        high_bytes |= 1_u128 << (byte - 128);
+                    }
+                }
+            }
+            if swar_zero_lanes(word ^ 0x0A0A_0A0A_0A0A_0A0A) == 0 {
+                cur_line += 8;
+            } else {
+                for byte in chunk {
+                    if byte == b'\n' {
+                        if cur_line > max_line {
+                            max_line = cur_line;
+                        }
+                        cur_line = 0;
+                    } else {
+                        cur_line += 1;
+                    }
+                }
+            }
+        }
+        for &byte in rem {
+            if byte < 128 {
+                ascii |= 1_u128 << byte;
+            } else {
+                high_bytes |= 1_u128 << (byte - 128);
+            }
+            if byte == b'\n' {
+                if cur_line > max_line {
+                    max_line = cur_line;
+                }
+                cur_line = 0;
+            } else {
+                cur_line += 1;
+            }
+        }
+        self.profile.present_ascii = ascii;
+        self.profile.present_high = high_bytes;
+        self.profile.cur_line_len = cur_line;
+        self.profile.max_line_len = max_line.max(cur_line);
+    }
+
+    /// Advance the profile cursor by at most one 4 KiB SWAR block.
+    #[inline]
+    fn advance_block(&mut self) -> BlockAdvance {
+        let start = self.profile.scanned_up_to;
+        if start >= self.src.0.len() {
+            return BlockAdvance::Exhausted;
+        }
+        let end = start
+            .saturating_add(PROFILE_BLOCK_BYTES)
+            .min(self.src.0.len());
+        let Some(block) = self.src.0.get(start..end) else {
+            return BlockAdvance::Exhausted;
+        };
+        if self.profile.track_line_len == Flag::Raised {
+            self.scan_block_with_line_len(block);
+        } else {
+            self.scan_block_basic(block);
+        }
+        self.profile.scanned_up_to = end;
+        BlockAdvance::Scanned
+    }
+
+    /// Test whether any byte in `ascii_mask` (`0..128`) or `high_mask` (`128..256`) occurs in `self.src`,
+    /// stopping at the end of the first 4 KiB block where a matching bit becomes set.
+    #[inline]
+    pub(super) fn has_any_mask(&mut self, ascii_mask: u128, high_mask: u128) -> Flag {
+        if ascii_mask == 0 && high_mask == 0 {
+            return Flag::Lowered;
+        }
+        loop {
+            if (self.profile.present_ascii & ascii_mask) != 0
+                || (self.profile.present_high & high_mask) != 0
+            {
+                return Flag::Raised;
+            }
+            if self.advance_block() == BlockAdvance::Exhausted {
+                return Flag::Lowered;
+            }
         }
     }
-    if rem.iter().any(|&byte| byte >= 0x80) {
+
+    /// Test whether `self.src` contains a single line of at least `min_len` bytes, stopping as soon as
+    /// `max_line_len >= min_len`.
+    #[inline]
+    pub(super) fn has_line_at_least(&mut self, min_len: usize) -> Flag {
+        loop {
+            if self.profile.max_line_len >= min_len {
+                return Flag::Raised;
+            }
+            if self.advance_block() == BlockAdvance::Exhausted {
+                return Flag::Lowered;
+            }
+        }
+    }
+
+    /// Pre-check a `RegexScreenEntry::CharClass` against observed control bytes and UTF-8 lead bytes.
+    #[inline]
+    pub(super) fn check_char_class(
+        &mut self,
+        control_mask: u32,
+        unicode_lead_mask: [u64; 2],
+    ) -> CharClassProfileHit {
+        let ctrl_bits = u128::from(control_mask & !COMMON_CTRL_MASK);
+        let lead_bits = u128_from_pair(unicode_lead_mask);
+        if ctrl_bits == 0 {
+            if lead_bits == 0 {
+                return CharClassProfileHit::Absent;
+            }
+            loop {
+                if (self.profile.present_high & lead_bits) != 0 {
+                    return CharClassProfileHit::MayHaveUnicode;
+                }
+                if self.advance_block() == BlockAdvance::Exhausted {
+                    return CharClassProfileHit::Absent;
+                }
+            }
+        }
+        loop {
+            if (self.profile.present_ascii & ctrl_bits) != 0 {
+                return CharClassProfileHit::ControlByte;
+            }
+            if self.advance_block() == BlockAdvance::Exhausted {
+                return if lead_bits != 0 && (self.profile.present_high & lead_bits) != 0 {
+                    CharClassProfileHit::MayHaveUnicode
+                } else {
+                    CharClassProfileHit::Absent
+                };
+            }
+        }
+    }
+}
+
+/// Scan `src` completely and return `(rare_ctrl_mask, has_non_ascii, max_line_len)` (unit tests only).
+#[cfg(test)]
+pub(super) fn scan_full_byte_profile_for_test(
+    src: SourceBytes<'_>,
+    track_line_len: Flag,
+) -> (u32, Flag, usize) {
+    let mut profile = FileByteProfile::empty();
+    reset_byte_profile(&mut profile, track_line_len);
+    let mut scanner = ByteProfileScanner {
+        profile: &mut profile,
+        src,
+    };
+    while scanner.advance_block() == BlockAdvance::Scanned {}
+    let low32 = u32::try_from(profile.present_ascii & u128::from(u32::MAX)).unwrap_or(0);
+    let rare_ctrl = low32 & !COMMON_CTRL_MASK;
+    let non_ascii = if profile.present_high != 0 {
         Flag::Raised
     } else {
         Flag::Lowered
-    }
+    };
+    (rare_ctrl, non_ascii, profile.max_line_len)
 }
 
 /// Scan one ASCII case-insensitive chunk using `find_first` + bounded O(N) overlapping tail scan.
@@ -95,87 +345,15 @@ pub(super) fn record_seen_bits(mut seen: u64, ids: &[ScreenId], present_bits: &m
     }
 }
 
-/// Carry-free 8-byte SWAR zero-byte lane detector returning `0x80` in every zero lane and `0x00` elsewhere.
-#[inline]
-const fn swar_zero_lanes(word: u64) -> u64 {
-    let low7 = word & 0x7F7F_7F7F_7F7F_7F7F;
-    !((low7 + 0x7F7F_7F7F_7F7F_7F7F) | word | 0x7F7F_7F7F_7F7F_7F7F)
-}
-
-/// Compute the 32-bit rare control-byte bitmask for all lanes flagged in `rare_lanes` within `chunk`.
-#[inline]
-fn rare_ctrl_mask_for_chunk(chunk: [u8; 8], mut rare_lanes: u64) -> u32 {
-    let mut mask = 0_u32;
-    while rare_lanes != 0 {
-        let Ok(bit) = usize::try_from(rare_lanes.trailing_zeros()) else {
-            break;
-        };
-        let lane = bit >> 3_u32;
-        rare_lanes &= !(0x80_u64 << (lane << 3_u32));
-        if let Some(&byte) = chunk.get(lane)
-            && byte < 32
-        {
-            mask |= 1_u32 << byte;
-        }
-    }
-    mask
-}
-
-/// Single-pass 8-byte SWAR scan returning `(rare_ctrl_mask, has_non_ascii)` for `src`.
-///
-/// `rare_ctrl_mask` has bit `b` set iff byte `b` (`0x00..0x20`, excluding `\t`, `\n`, `\r`)
-/// occurs anywhere in `src`. `has_non_ascii` is `Flag::Raised` iff any byte `>= 0x80` occurs.
-pub(super) fn scan_rare_ctrl_and_non_ascii(src: SourceBytes<'_>) -> (u32, Flag) {
-    let mut ctrl_mask = 0_u32;
-    let mut saw_non_ascii = 0_u64;
-    let (chunks, rem) = src.0.as_chunks::<8>();
-    for &chunk in chunks {
-        let word = u64::from_le_bytes(chunk);
-        saw_non_ascii |= word & 0x8080_8080_8080_8080;
-        let lt20 = swar_zero_lanes(word & 0xE0E0_E0E0_E0E0_E0E0);
-        if lt20 != 0 {
-            let is_common = swar_zero_lanes(word ^ 0x0A0A_0A0A_0A0A_0A0A)
-                | swar_zero_lanes(word ^ 0x0909_0909_0909_0909)
-                | swar_zero_lanes(word ^ 0x0D0D_0D0D_0D0D_0D0D);
-            let rare_lanes = lt20 & !is_common;
-            if rare_lanes != 0 {
-                ctrl_mask |= rare_ctrl_mask_for_chunk(chunk, rare_lanes);
-            }
-        }
-    }
-    for &byte in rem {
-        if byte >= 0x80 {
-            saw_non_ascii = 1;
-        } else if byte < 32 && !matches!(byte, b'\t' | b'\n' | b'\r') {
-            ctrl_mask |= 1_u32 << byte;
-        } else {
-            // Printable ASCII or common whitespace byte.
-        }
-    }
-    let non_ascii = if saw_non_ascii != 0 {
-        Flag::Raised
-    } else {
-        Flag::Lowered
-    };
-    (ctrl_mask, non_ascii)
-}
-
 /// Inspect only the non-ASCII lanes of an 8-byte SWAR chunk for sorted Unicode range matches.
 #[inline]
 fn chunk_has_unicode_lead(
     src: SourceBytes<'_>,
     base: usize,
     mut high_bits: u64,
-    entry: &RegexScreenEntry,
+    unicode_lead_mask: &[u64; 2],
+    unicode_ranges: &[(char, char)],
 ) -> Flag {
-    let RegexScreenEntry::CharClass {
-        unicode_lead_mask,
-        unicode_ranges,
-        ..
-    } = entry
-    else {
-        return Flag::Lowered;
-    };
     while high_bits != 0 {
         let Ok(bit) = usize::try_from(high_bits.trailing_zeros()) else {
             break;
@@ -227,25 +405,13 @@ fn chunk_has_unicode_lead(
     Flag::Lowered
 }
 
-/// Evaluate a `RegexScreenEntry::CharClass` against `src` using cached control-byte mask + SWAR Unicode scan.
-fn char_class_matches(
-    entry: &RegexScreenEntry,
+/// Evaluate Unicode scalar ranges of `RegexScreenEntry::CharClass` after `FileByteProfile` confirms a matching lead byte.
+fn scan_unicode_char_class(
     src: SourceBytes<'_>,
-    rare_ctrl_mask: u32,
-    ascii_class: SourceAsciiClass,
+    unicode_lead_mask: &[u64; 2],
+    unicode_ranges: &[(char, char)],
 ) -> Flag {
-    let RegexScreenEntry::CharClass {
-        control_mask,
-        unicode_ranges,
-        ..
-    } = entry
-    else {
-        return Flag::Lowered;
-    };
-    if (rare_ctrl_mask & *control_mask) != 0 {
-        return Flag::Raised;
-    }
-    if unicode_ranges.is_empty() || ascii_class != SourceAsciiClass::HasNonAscii {
+    if unicode_ranges.is_empty() {
         return Flag::Lowered;
     }
     let (chunks, rem) = src.0.as_chunks::<8>();
@@ -253,7 +419,13 @@ fn char_class_matches(
         let word = u64::from_le_bytes(chunk);
         let high_bits = word & 0x8080_8080_8080_8080;
         if high_bits != 0
-            && chunk_has_unicode_lead(src, chunk_idx * 8, high_bits, entry) == Flag::Raised
+            && chunk_has_unicode_lead(
+                src,
+                chunk_idx * 8,
+                high_bits,
+                unicode_lead_mask,
+                unicode_ranges,
+            ) == Flag::Raised
         {
             return Flag::Raised;
         }
@@ -266,72 +438,62 @@ fn char_class_matches(
         }
     }
     if rem_high_bits != 0
-        && chunk_has_unicode_lead(src, rem_base, rem_high_bits, entry) == Flag::Raised
+        && chunk_has_unicode_lead(
+            src,
+            rem_base,
+            rem_high_bits,
+            unicode_lead_mask,
+            unicode_ranges,
+        ) == Flag::Raised
     {
         return Flag::Raised;
     }
     Flag::Lowered
 }
 
-/// Compute the maximum byte length of any newline-delimited line in `src` in a single `memchr` pass.
-pub(super) fn max_line_len(src: SourceBytes<'_>) -> usize {
-    let mut max_len = 0_usize;
-    let mut start = 0_usize;
-    for pos in memchr::memchr_iter(b'\n', src.0) {
-        let len = pos - start;
-        if len > max_len {
-            max_len = len;
-        }
-        start = pos + 1;
-    }
-    let tail = src.0.len() - start;
-    max_len.max(tail)
-}
-
-/// Evaluate a non-CI regex screen entry against `src`.
+/// Evaluate a non-CI regex screen entry against `src` using the shared lazy `FileByteProfile`.
 pub(super) fn regex_screen_matches(
     entry: &RegexScreenEntry,
     src: SourceBytes<'_>,
-    rare_ctrl_mask: u32,
-    ascii_class: SourceAsciiClass,
+    profile: &mut FileByteProfile,
 ) -> Flag {
-    let matched = match entry {
-        RegexScreenEntry::General(regex) => regex.is_match(src.0) == Flag::Raised,
+    let mut scanner = ByteProfileScanner { profile, src };
+    match entry {
+        RegexScreenEntry::General(regex) => regex.is_match(src.0),
         RegexScreenEntry::Unused
         | RegexScreenEntry::CiAscii(_)
-        | RegexScreenEntry::CiAsciiEscape(_)
-        | RegexScreenEntry::MinLineLen(_) => false,
-        RegexScreenEntry::AnyByte { bytes, len } => match *len {
-            1 => bytes
-                .first()
-                .is_some_and(|&b0| memchr::memchr(b0, src.0).is_some()),
-            2 => bytes
-                .first()
-                .zip(bytes.get(1))
-                .is_some_and(|(&b0, &b1)| memchr::memchr2(b0, b1, src.0).is_some()),
-            3 => bytes
-                .first()
-                .zip(bytes.get(1))
-                .zip(bytes.get(2))
-                .is_some_and(|((&b0, &b1), &b2)| memchr::memchr3(b0, b1, b2, src.0).is_some()),
-            _ => false,
+        | RegexScreenEntry::CiAsciiEscape(_) => Flag::Lowered,
+        RegexScreenEntry::AsciiMask(mask) => scanner.has_any_mask(u128_from_pair(*mask), 0),
+        RegexScreenEntry::MinLineLen(min_len) => scanner.has_line_at_least(min_len.0),
+        RegexScreenEntry::CharClass {
+            control_mask,
+            unicode_lead_mask,
+            unicode_ranges,
+        } => match scanner.check_char_class(*control_mask, *unicode_lead_mask) {
+            CharClassProfileHit::ControlByte => Flag::Raised,
+            CharClassProfileHit::MayHaveUnicode => {
+                scan_unicode_char_class(src, unicode_lead_mask, unicode_ranges)
+            }
+            CharClassProfileHit::Absent => Flag::Lowered,
         },
-        RegexScreenEntry::CharClass { .. } => {
-            return char_class_matches(entry, src, rare_ctrl_mask, ascii_class);
-        }
         RegexScreenEntry::NonPrintable {
             control_mask,
             needs_non_ascii,
             regex,
-            ..
         } => {
-            let may_hit = (*needs_non_ascii == Flag::Raised
-                && ascii_class == SourceAsciiClass::HasNonAscii)
-                || (rare_ctrl_mask & *control_mask) != 0;
-            may_hit && regex.is_match(src.0) == Flag::Raised
+            let ctrl_bits = u128::from(*control_mask & !COMMON_CTRL_MASK);
+            let high_mask = if *needs_non_ascii == Flag::Raised {
+                u128::MAX
+            } else {
+                0
+            };
+            if scanner.has_any_mask(ctrl_bits, high_mask) == Flag::Raised {
+                regex.is_match(src.0)
+            } else {
+                Flag::Lowered
+            }
         }
-    };
-    if matched { Flag::Raised } else { Flag::Lowered }
+    }
 }
 
 /// Evaluate a compiled token regex against `hay`.

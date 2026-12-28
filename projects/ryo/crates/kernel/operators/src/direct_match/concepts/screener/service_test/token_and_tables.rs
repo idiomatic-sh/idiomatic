@@ -3,7 +3,7 @@
 use super::super::constants::KF_ACTIVE;
 use super::super::factory;
 use super::super::interface::{ScreenerServicePort, ScreenerTableSessionServicePort as _};
-use super::super::service::{ScreenerService, scan_rare_ctrl_for_test};
+use super::super::service::{ScreenerService, scan_byte_profile_for_test};
 use super::super::types::{ScreenerScratch, TokenRootPlan};
 use super::test_caps;
 use crate::direct_match::concepts::compiler;
@@ -22,12 +22,13 @@ use ryo_language::walk::concepts::syntax_tree::schema::{
     NodeFacts, NodeLookup, NodeOperator, OperatorTag, ScopedDirective, SemanticEdge, SiblingEdges,
     SyntaxToken, TokenKindMasks, TokenSelection, TokenSignificance,
 };
-use ryo_language::{ByteSpan, FieldCode, Flag, KindBits, Offset, SyntaxProperty};
+use ryo_language::{ByteSpan, FieldCode, Flag, GrammarClosure, KindBits, Offset, SyntaxProperty};
 use ryo_plan::pattern_plan::types::{
     CaptureMode, EdgeKey, EdgePath, EmissionPolicy, LineSpatialFilter, MatchClause, MatchElement,
     MatchExtent, MatchPlan, Navigation, Seal, StructuralEdge, StructuralMatch, StructuralTest,
 };
 use ryo_ryoql::query_tokens::types::WordText;
+use std::cell::Cell;
 
 struct StubPreorder<'a, V>(&'a TokenStreamTree, &'a mut V);
 
@@ -50,6 +51,8 @@ where
 struct TokenStreamTree {
     tokens: Vec<SyntaxToken>,
     masks: TokenKindMasks,
+    absent_nodes: AbsentNodeMask,
+    semantic_summary_calls: Cell<usize>,
 }
 
 impl TokenStreamTree {
@@ -79,7 +82,14 @@ impl TokenStreamTree {
         Self {
             tokens,
             masks: TokenKindMasks::supported(present, adjacent),
+            absent_nodes: AbsentNodeMask::Unsupported,
+            semantic_summary_calls: Cell::new(0),
         }
+    }
+
+    fn with_absent_nodes(mut self, absent: KindMask) -> Self {
+        self.absent_nodes = AbsentNodeMask::Supported(absent);
+        self
     }
 }
 
@@ -133,7 +143,7 @@ impl SyntaxTreeServicePort for TokenStreamTree {
     }
 
     fn absent_node_mask(&self) -> AbsentNodeMask {
-        AbsentNodeMask::Unsupported
+        self.absent_nodes
     }
 
     fn token_kind_masks(&self) -> TokenKindMasks {
@@ -218,6 +228,8 @@ impl SyntaxTreeServicePort for TokenStreamTree {
     fn scoped_directives(&self, _out: &mut Vec<ScopedDirective>) {}
 
     fn semantic_summary(&self) -> FileSemanticSummary {
+        self.semantic_summary_calls
+            .set(self.semantic_summary_calls.get() + 1);
         FileSemanticSummary::Unsupported
     }
 
@@ -342,30 +354,242 @@ fn adjacent_token_root_precheck_prunes_non_adjacent_tokens_from_active_spans() {
 }
 
 #[test]
-fn swar_ctrl_scan_handles_all_bytes_without_borrow() {
-    for byte in 0_u8..=u8::MAX {
-        for pad in 0_usize..8_usize {
-            let mut buf = vec![b'a'; pad];
-            buf.push(byte);
-            buf.extend_from_slice(b"\n\t\rxyz");
-            let (mask, non_ascii) = scan_rare_ctrl_for_test(SourceBytes(&buf));
-            let expected_non_ascii = if byte >= 0x80 {
-                Flag::Raised
-            } else {
-                Flag::Lowered
-            };
-            let expected_mask = if byte < 32 && !matches!(byte, b'\t' | b'\n' | b'\r') {
-                1_u32 << byte
-            } else {
-                0_u32
-            };
-            assert_eq!(non_ascii, expected_non_ascii, "byte={byte:#x} pad={pad}");
-            assert_eq!(mask, expected_mask, "byte={byte:#x} pad={pad}");
+fn swar_byte_profile_handles_all_bytes_and_line_lengths_across_blocks() {
+    for track_line_len in [Flag::Lowered, Flag::Raised] {
+        for byte in 0_u8..=u8::MAX {
+            for pad in 0_usize..8_usize {
+                let mut buf = vec![b'a'; pad];
+                buf.push(byte);
+                buf.extend_from_slice(b"\n\t\rxyz");
+                let (mask, non_ascii, max_len) =
+                    scan_byte_profile_for_test(SourceBytes(&buf), track_line_len);
+                let expected_non_ascii = if byte >= 0x80 {
+                    Flag::Raised
+                } else {
+                    Flag::Lowered
+                };
+                let expected_mask = if byte < 32 && !matches!(byte, b'\t' | b'\n' | b'\r') {
+                    1_u32 << byte
+                } else {
+                    0_u32
+                };
+                assert_eq!(non_ascii, expected_non_ascii, "byte={byte:#x} pad={pad}");
+                assert_eq!(mask, expected_mask, "byte={byte:#x} pad={pad}");
+                if track_line_len == Flag::Raised {
+                    let expected_len = if byte == b'\n' {
+                        pad.max(5)
+                    } else {
+                        (pad + 1).max(5)
+                    };
+                    assert_eq!(max_len, expected_len, "byte={byte:#x} pad={pad}");
+                }
+            }
         }
     }
-    let (borrow_mask, borrow_na) = scan_rare_ctrl_for_test(SourceBytes(b"\n\x0b\n\n\n\n\n\n"));
+    let (borrow_mask, borrow_na, _) =
+        scan_byte_profile_for_test(SourceBytes(b"\n\x0b\n\n\n\n\n\n"), Flag::Lowered);
     assert_eq!(borrow_mask, 1_u32 << 0x0b_u32);
     assert_eq!(borrow_na, Flag::Lowered);
+
+    // Multi-block line length tracking across 4 KiB boundaries.
+    let mut multi = vec![b'x'; 4095];
+    multi.push(b'\n');
+    multi.extend(std::iter::repeat_n(b'y', 5000));
+    multi.push(b'\n');
+    multi.extend(std::iter::repeat_n(b'z', 100));
+    let (_, _, max_len) = scan_byte_profile_for_test(SourceBytes(&multi), Flag::Raised);
+    assert_eq!(max_len, 5000);
+
+    // Trailing line without newline spanning two 4 KiB blocks.
+    let mut no_nl = vec![b'a'; 100];
+    no_nl.push(b'\n');
+    no_nl.extend(std::iter::repeat_n(b'b', 6000));
+    let (_, _, tail_max) = scan_byte_profile_for_test(SourceBytes(&no_nl), Flag::Raised);
+    assert_eq!(tail_max, 6000);
+}
+
+fn simple_root_plan(
+    element: MatchElement,
+    kinds: Vec<KindBits>,
+    tests: Vec<StructuralTest>,
+) -> MatchPlan {
+    MatchPlan {
+        first: MatchClause {
+            root: StructuralMatch {
+                line_spatial: LineSpatialFilter::Any,
+                element,
+                kinds,
+                tests,
+                edges: Vec::new(),
+                capture: CaptureMode::Project,
+            },
+            extent: MatchExtent::Single,
+            conditions: Vec::new(),
+            or_groups: Vec::new(),
+            suppression: EmissionPolicy::Unconditional,
+        },
+        alternatives: Vec::new(),
+    }
+}
+
+fn sample_ast_grammar() -> [GrammarClosure; 3] {
+    [
+        GrammarClosure {
+            root: 1,
+            children: Vec::new(),
+            descendants: Vec::new(),
+        },
+        GrammarClosure {
+            root: 2,
+            children: Vec::new(),
+            descendants: Vec::new(),
+        },
+        GrammarClosure {
+            root: 3,
+            children: Vec::new(),
+            descendants: Vec::new(),
+        },
+    ]
+}
+
+#[test]
+fn absent_root_ast_kind_prunes_node_and_binding_root_clauses_before_semantic_summary() {
+    let comp = compiler::factory::new(Off);
+    let grammar = sample_ast_grammar();
+    let mut caps = test_caps();
+    caps.binding_root_axis = ryo_relations::description::types::BindingRootSupport::Supported;
+
+    let binding_root_plan = simple_root_plan(
+        MatchElement::Node,
+        vec![KindBits(1)],
+        vec![StructuralTest::Fact {
+            property: SyntaxProperty::BindingReads,
+            comparison: ryo_plan::pattern_plan::types::Comparison::Equal,
+            value: ryo_plan::pattern_plan::types::StructuralFactValue::Number(0.into()),
+        }],
+    );
+    let multi_root_plan = simple_root_plan(
+        MatchElement::Node,
+        vec![KindBits(2), KindBits(3)],
+        Vec::new(),
+    );
+    let ast_only_prog = comp
+        .compile_with_capabilities(&grammar, caps, &[binding_root_plan, multi_root_plan])
+        .expect("compile AST-only pack");
+    assert_eq!(ast_only_prog.body.binding_root_clauses.len(), 1);
+
+    let eval = evaluator::factory::new(flow_reachability::factory::new(Off), Off);
+    let screener = ScreenerService::new(eval, Off);
+    let mut scratch = screener.new_scratch();
+
+    let mut all_ast_absent = KindMask::EMPTY;
+    all_ast_absent.extend([KindBits(1), KindBits(2), KindBits(3), KindBits(10)]);
+    let tree_absent = TokenStreamTree::from_source(b"(a)", KindBits(10), KindBits(11))
+        .with_absent_nodes(all_ast_absent);
+    assert_eq!(
+        screener.screen_file(
+            &mut scratch,
+            &ast_only_prog,
+            "x.ts".into(),
+            SourceBytes(b"(a)")
+        ),
+        Flag::Raised
+    );
+    let _plan_all = prepare_for_tree(
+        &screener,
+        &mut scratch,
+        &tree_absent,
+        &ast_only_prog,
+        SourceBytes(b"(a)"),
+    );
+    let view = screener.active_view(&scratch);
+    assert_eq!(view.has_any_active_clauses, Flag::Lowered);
+    assert_eq!(view.admitted, &[Flag::Lowered, Flag::Lowered]);
+    assert_eq!(
+        tree_absent.semantic_summary_calls.get(),
+        0,
+        "apply_node_tree_screens must kill absent-root binding_root_clauses before semantic_summary()"
+    );
+
+    let mut partial_absent = KindMask::EMPTY;
+    partial_absent.extend([KindBits(1), KindBits(2)]);
+    let tree_partial = TokenStreamTree::from_source(b"(a)", KindBits(10), KindBits(11))
+        .with_absent_nodes(partial_absent);
+    assert_eq!(
+        screener.screen_file(
+            &mut scratch,
+            &ast_only_prog,
+            "x.ts".into(),
+            SourceBytes(b"(a)")
+        ),
+        Flag::Raised
+    );
+    let _plan_partial = prepare_for_tree(
+        &screener,
+        &mut scratch,
+        &tree_partial,
+        &ast_only_prog,
+        SourceBytes(b"(a)"),
+    );
+    let partial_view = screener.active_view(&scratch);
+    assert_eq!(partial_view.has_any_active_clauses, Flag::Raised);
+    let active_rules: Vec<usize> = ast_only_prog
+        .body
+        .clauses
+        .iter()
+        .enumerate()
+        .filter_map(|(idx, cl)| (partial_view.admitted[idx] == Flag::Raised).then_some(cl.rule.0))
+        .collect();
+    assert_eq!(active_rules, vec![1]);
+}
+
+#[test]
+fn absent_node_mask_never_prunes_token_mixed_element_or_file_clauses() {
+    let comp = compiler::factory::new(Off);
+    let grammar = sample_ast_grammar();
+    let mut caps = test_caps();
+    caps.binding_root_axis = ryo_relations::description::types::BindingRootSupport::Supported;
+
+    let safe_prog = comp
+        .compile_with_capabilities(
+            &grammar,
+            caps,
+            &[
+                simple_root_plan(MatchElement::Token, vec![KindBits(10)], Vec::new()),
+                simple_root_plan(
+                    MatchElement::Element,
+                    vec![KindBits(2), KindBits(10)],
+                    Vec::new(),
+                ),
+                simple_root_plan(MatchElement::File, Vec::new(), Vec::new()),
+            ],
+        )
+        .expect("compile token/mixed/file pack");
+
+    let eval = evaluator::factory::new(flow_reachability::factory::new(Off), Off);
+    let screener = ScreenerService::new(eval, Off);
+    let mut scratch = screener.new_scratch();
+    let mut all_absent = KindMask::EMPTY;
+    all_absent.extend([KindBits(1), KindBits(2), KindBits(3), KindBits(10)]);
+    let tree_absent = TokenStreamTree::from_source(b"(a)", KindBits(10), KindBits(11))
+        .with_absent_nodes(all_absent);
+    assert_eq!(
+        screener.screen_file(&mut scratch, &safe_prog, "x.ts".into(), SourceBytes(b"(a)")),
+        Flag::Raised
+    );
+    let _plan_safe = prepare_for_tree(
+        &screener,
+        &mut scratch,
+        &tree_absent,
+        &safe_prog,
+        SourceBytes(b"(a)"),
+    );
+    let safe_view = screener.active_view(&scratch);
+    assert_eq!(safe_view.has_any_active_clauses, Flag::Raised);
+    assert_eq!(
+        safe_view.admitted,
+        &[Flag::Raised, Flag::Raised, Flag::Raised]
+    );
 }
 
 #[test]

@@ -217,14 +217,15 @@ fn screen_summary_reports_exact_all_screened_lanes_and_regex_chunks() -> Result<
             Vec::new(),
             CaptureMode::Project,
         )),
-        // Short high-value literal (len <= 3 with '_') -> secondary single-needle finder lane.
+        // Short high-value literal (len 2..=3 with '_') -> dedicated short-tier SIMD Teddy chunk.
         simple_plan(node_shape(
             vec![KindBits(11)],
             vec![StructuralTest::Source(WordText::from("a_"))],
             Vec::new(),
             CaptureMode::Project,
         )),
-        // General whole-file regex screen on a Token root (short prefix literal not in high-value literal lane).
+        // General whole-file regex screen on a Token root -> hoists `"ab"` into the short-tier Teddy chunk
+        // while keeping the General regex verifier.
         simple_plan(token_shape(
             vec![KindBits(50)],
             vec![StructuralTest::Matches(WordText::from("ab[0-9]{3}"))],
@@ -245,10 +246,10 @@ fn screen_summary_reports_exact_all_screened_lanes_and_regex_chunks() -> Result<
 
     assert_eq!(summary.screened_clauses, Count(5));
     assert_eq!(summary.unscreened_clauses, Count(0));
-    assert_eq!(summary.literal_lanes, Count(3));
-    assert_eq!(summary.literal_chunks, Count(1));
+    assert_eq!(summary.literal_lanes, Count(4));
+    assert_eq!(summary.literal_chunks, Count(2));
     assert_eq!(summary.literal_single_bytes, Count(0));
-    assert_eq!(summary.literal_finders, Count(1));
+    assert_eq!(summary.literal_finders, Count(0));
     assert_eq!(summary.general_regex_chunks, Count(0));
     assert_eq!(summary.general_regex_patterns, Count(1));
     assert_eq!(summary.ci_regex_chunks, Count(1));

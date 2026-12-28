@@ -6,7 +6,7 @@ use super::super::concepts::vm_ir::schema::{
     EdgeId, KeyOrderGuard, LineExact, OpSpellingFilter, RequiredNeedle,
 };
 use super::super::concepts::vm_ir::search::{
-    CompiledAsciiCiMultiNeedle, CompiledByteFinder, CompiledByteRegex, CompiledMultiNeedle,
+    CompiledAsciiCiMultiNeedle, CompiledByteRegex, CompiledMultiNeedle,
 };
 use super::{BitWord, ClauseId, DescendBits, KindFlagBits, KindTokCount, RequiredAdjacentToken};
 use rustc_hash::FxHashSet;
@@ -521,36 +521,27 @@ pub(crate) struct CiLiteralChunk {
     pub(crate) ids: Box<[ScreenId]>,
 }
 
+/// Byte-profile predicate evaluated in O(1) against the lazy chunked SWAR `FileByteProfile`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum ByteProfilePredicate {
+    /// Exact presence of a single byte (`0..=255`) in the file.
+    Byte(u8),
+    /// Presence of any non-ASCII byte (`>= 0x80`) in the file.
+    NonAscii,
+}
+
 /// Execution lane assigned to one interned literal `ScreenId` for lazy on-demand screening.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum LiteralLane {
-    /// Multi-needle 2-level SIMD chunk at `chunks[chunk]` and local pattern ordinal `local`.
+    /// Multi-needle 2-level SIMD Teddy chunk at `chunks[chunk]` and local pattern ordinal `local`.
     Chunk {
         /// Zero-based index into `LiteralScreen::Automaton::chunks`.
         chunk: u16,
         /// Zero-based local pattern ordinal within `chunks[chunk]`.
         local: u8,
     },
-    /// Single byte checked lazily via `memchr` and cached at `single_byte_cache[slot]`.
-    SingleByte {
-        /// Target byte value.
-        byte: u8,
-        /// Zero-based slot index into `single_byte_cache`.
-        slot: u16,
-    },
-    /// Lazy single-needle `memmem` finder at `finders[slot]`.
-    Finder(u32),
-    /// Non-ASCII byte presence check shared with regex screening.
-    NonAscii,
-}
-
-/// Optional `ScreenId` assigned to the synthetic non-ASCII byte presence check.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum NonAsciiScreen {
-    /// No clause screens on non-ASCII bytes.
-    Absent,
-    /// Non-ASCII presence sets this `ScreenId`.
-    At(ScreenId),
+    /// Unified lazy chunked SWAR `FileByteProfile` check (zero `memchr` calls, zero per-byte caches).
+    ByteProfile(ByteProfilePredicate),
 }
 
 /// Compiled pack-wide pre-parse literal screening table.
@@ -558,18 +549,12 @@ pub(crate) enum NonAsciiScreen {
 pub(crate) enum LiteralScreen {
     /// Pack has no literal screens.
     Disabled,
-    /// Active multi-chunk SIMD literal screen with lazy single-byte, chunk, and finder lanes.
+    /// Active length-tiered SIMD Teddy literal screen paired with unified `FileByteProfile` lanes.
     Automaton {
-        /// Lazy multi-needle SIMD chunks scanned at most once per file on demand.
+        /// Lazy length-tiered multi-needle SIMD Teddy chunks scanned at most once per file on demand.
         chunks: Box<[LiteralChunk]>,
-        /// Single-byte patterns checked lazily via `memchr`.
-        single_bytes: Box<[(u8, ScreenId)]>,
-        /// Lazy single-needle finders evaluated on demand.
-        finders: Box<[(CompiledByteFinder, ScreenId)]>,
-        /// Dense per-`ScreenId` execution lane dispatch table.
+        /// Dense per-`ScreenId` execution lane dispatch table (`Chunk` or `ByteProfile`).
         lanes: Box<[LiteralLane]>,
-        /// Optional non-ASCII screen bit.
-        non_ascii: NonAsciiScreen,
         /// Total number of distinct literal screen bits.
         pattern_count: Count,
         /// Total number of 8-needle sub-chunk slots across all `chunks`.
@@ -588,13 +573,8 @@ pub(crate) enum RegexScreenEntry {
     CiAscii(Box<[ScreenId]>),
     /// Case-insensitive ASCII word alternation that also passes on non-ASCII/backslash escapes.
     CiAsciiEscape(Box<[ScreenId]>),
-    /// Up to 3 single ASCII bytes checked with `memchr`/`memchr2`/`memchr3`.
-    AnyByte {
-        /// Byte values (valid in `0..len`).
-        bytes: [u8; 3],
-        /// Number of valid entries in `bytes` (`1..=3`).
-        len: u8,
-    },
+    /// 128-bit ASCII byte membership mask checked in O(1) via `FileByteProfile`.
+    AsciiMask([u64; 2]),
     /// Minimum single-line byte length requirement.
     MinLineLen(Count),
     /// Specialized control-byte + Unicode scalar range character-class matcher.

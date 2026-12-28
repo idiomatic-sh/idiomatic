@@ -11,7 +11,7 @@ use crate::direct_match::concepts::compiler::service::{
 use crate::direct_match::concepts::compiler::types::{AdmitTables, BuiltTries};
 use crate::direct_match::concepts::vm_ir::schema::ClauseFastGate;
 use crate::direct_match::errors::DirectCompileError;
-use crate::direct_match::schema::internal::TokenRootPresence;
+use crate::direct_match::schema::internal::{RegexScreen, RegexScreenEntry, TokenRootPresence};
 use crate::direct_match::schema::{ClauseId, CompiledClause, DirectProgramBody};
 use ryo_language::Flag;
 use ryo_table::table::types::Count;
@@ -45,6 +45,23 @@ pub(super) struct FinalizeInputs {
     pub(super) dag_tables: PatchedDagTables,
     /// Compiled pack-wide literal, regex, and comment screens.
     pub(super) screens: PackScreens,
+}
+
+/// Reports whether `regex_screen` contains at least one live `MinLineLen` entry.
+fn regex_screen_has_min_line_len(regex_screen: &RegexScreen) -> Flag {
+    match regex_screen {
+        RegexScreen::Disabled => Flag::Lowered,
+        RegexScreen::Patterns { entries, .. } => {
+            if entries
+                .iter()
+                .any(|entry| matches!(entry, RegexScreenEntry::MinLineLen(_)))
+            {
+                Flag::Raised
+            } else {
+                Flag::Lowered
+            }
+        }
+    }
 }
 
 /// Assemble the final `DirectProgramBody` from lowered clauses, built tries, and screens.
@@ -108,6 +125,7 @@ pub(super) fn finalize_program_body(
     } else {
         Flag::Lowered
     };
+    let has_min_line_len = regex_screen_has_min_line_len(&screens.regex_screen);
     Ok(DirectProgramBody {
         clauses: clauses.into_boxed_slice(),
         fast_gates,
@@ -139,6 +157,7 @@ pub(super) fn finalize_program_body(
         directory_gate: screens.directory_gate,
         literal_screen: screens.literal_screen,
         regex_screen: screens.regex_screen,
+        has_min_line_len,
         comment_grammar: screens.comment_grammar,
         syntax_independent_rules,
         has_anc_count_queries,
