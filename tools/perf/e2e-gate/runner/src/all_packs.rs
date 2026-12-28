@@ -845,7 +845,7 @@ mod tests {
             PackLanguage::Yaml,
             ExpectationKind::RuleSpan,
             21,
-            50,
+            52,
         );
         let hits = run_smoke(program, "sample.yaml", b"a: 1\na: 2\n");
         assert!(!hits.is_empty(), "yamllint must detect duplicate keys");

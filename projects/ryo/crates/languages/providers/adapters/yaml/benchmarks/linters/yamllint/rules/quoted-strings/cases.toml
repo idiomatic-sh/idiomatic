@@ -9,3 +9,28 @@ expected = [
 name = "accepts_quoted_string_values_and_non_string_scalars"
 files = { "a.yaml" = "a: \"ok\"\nb: 'fine'\nc: 42\nd: false\ne: {{template_key}}\n" }
 expected = []
+
+[[cases]]
+name = "keeps_values_inside_complex_keys_but_skips_direct_and_implicit_mapping_keys"
+files = { "keys.yaml" = "name: plain\nlist: [left, right]\nmap: {a: foo, b, c: baz}\n? [k1, k2]\n: explicit\n? {nested: text}\n: linked\nalias: &x anchored\nlink: *x\ntagged: !!str explicit\n---\nroot\n" }
+expected = [
+  { rule = "quoted-strings", file = "keys.yaml", start = 6, end = 11 },
+  { rule = "quoted-strings", file = "keys.yaml", start = 19, end = 23 },
+  { rule = "quoted-strings", file = "keys.yaml", start = 25, end = 30 },
+  { rule = "quoted-strings", file = "keys.yaml", start = 41, end = 44 },
+  { rule = "quoted-strings", file = "keys.yaml", start = 52, end = 55 },
+  { rule = "quoted-strings", file = "keys.yaml", start = 60, end = 62 },
+  { rule = "quoted-strings", file = "keys.yaml", start = 64, end = 66 },
+  { rule = "quoted-strings", file = "keys.yaml", start = 70, end = 78 },
+  { rule = "quoted-strings", file = "keys.yaml", start = 90, end = 94 },
+  { rule = "quoted-strings", file = "keys.yaml", start = 98, end = 104 },
+  { rule = "quoted-strings", file = "keys.yaml", start = 115, end = 123 },
+  { rule = "quoted-strings", file = "keys.yaml", start = 160, end = 164 },
+]
+
+[[cases]]
+name = "respects_next_line_and_inline_quoted_strings_suppression"
+files = { "a.yaml" = "# yamllint disable-line rule:quoted-strings\na: hidden\nb: quiet  # yamllint disable-line rule:quoted-strings\nc: visible\n" }
+expected = [
+  { rule = "quoted-strings", file = "a.yaml", start = 111, end = 118 },
+]
