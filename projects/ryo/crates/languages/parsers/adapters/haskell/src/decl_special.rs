@@ -377,30 +377,30 @@ impl HsDeclSpecialStep for HsParserState<'_> {
         }
 
         if self.cur().kind == HaskellLexKind::KwNewtype {
-            let strat = self.bump();
+            let strategy = self.bump();
             let snode = self.alloc(
                 HaskellNodeKind::DerivingStrategy,
                 HaskellField::Strategy,
-                strat.start_u32(),
-                strat.end_u32(),
+                strategy.start_u32(),
+                strategy.end_u32(),
             )?;
             self.attach(decl, snode, HaskellField::Strategy)?;
         } else if self.is_contextual("stock")? == HaskellFlag::Yes {
-            let strat = self.bump_as_contextual(HaskellLexKind::KwStock)?;
+            let strategy = self.bump_as_contextual(HaskellLexKind::KwStock)?;
             let snode = self.alloc(
                 HaskellNodeKind::DerivingStrategy,
                 HaskellField::Strategy,
-                strat.start_u32(),
-                strat.end_u32(),
+                strategy.start_u32(),
+                strategy.end_u32(),
             )?;
             self.attach(decl, snode, HaskellField::Strategy)?;
         } else if self.is_contextual("anyclass")? == HaskellFlag::Yes {
-            let strat = self.bump_as_contextual(HaskellLexKind::KwAnyclass)?;
+            let strategy = self.bump_as_contextual(HaskellLexKind::KwAnyclass)?;
             let snode = self.alloc(
                 HaskellNodeKind::DerivingStrategy,
                 HaskellField::Strategy,
-                strat.start_u32(),
-                strat.end_u32(),
+                strategy.start_u32(),
+                strategy.end_u32(),
             )?;
             self.attach(decl, snode, HaskellField::Strategy)?;
         } else {

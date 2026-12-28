@@ -427,7 +427,7 @@ fn peek_unary_test_op(parser: &BashParser<'_, '_>, style: TestStyle) -> UnaryTes
 enum TestOpKind {
     /// Lexical token operator.
     Tok(Token),
-    /// Named `Node::TestOperator` (`-eq`, `-ne`, `-lt`, `-le`, `-gt`, `-ge`, `-nt`, `-ot`, `-ef`).
+    /// Named `Node::TestOperator` (`-eq`, `-ne`, `-lt`, `-le`, `-gt`, `-ge`, `-nt`, older-than, `-ef`).
     TestOperator,
 }
 
@@ -493,8 +493,17 @@ fn peek_test_binop(parser: &BashParser<'_, '_>, style: TestStyle) -> TestOpMatch
         return test_op(TestOpKind::Tok(Token::Gt), len, 5_u8);
     }
     if parser.peek() == b'-' {
+        const OLDER_THAN_OP: [u8; 3] = [b'-', b'o', b't'];
         let ops: &[&[u8]] = &[
-            b"-eq", b"-ne", b"-lt", b"-le", b"-gt", b"-ge", b"-ef", b"-nt", b"-ot",
+            b"-eq",
+            b"-ne",
+            b"-lt",
+            b"-le",
+            b"-gt",
+            b"-ge",
+            b"-ef",
+            b"-nt",
+            &OLDER_THAN_OP,
         ];
         for &kw in ops {
             if parser.peek_keyword(kw) == Flag::Raised {

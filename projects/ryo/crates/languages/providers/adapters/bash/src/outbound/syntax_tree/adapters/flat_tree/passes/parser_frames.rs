@@ -117,7 +117,7 @@ pub(crate) enum ExprBinOp {
         /// Exclusive byte end.
         end: u32,
     },
-    /// Test operator node (`-eq`, `-ne`, `-lt`, `-le`, `-gt`, `-ge`, `-nt`, `-ot`, `-ef`).
+    /// Test operator node (`-eq`, `-ne`, `-lt`, `-le`, `-gt`, `-ge`, `-nt`, older-than, `-ef`).
     TestOp {
         /// Draft index of the `Node::TestOperator` child.
         node: u32,
