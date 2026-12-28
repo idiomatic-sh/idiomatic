@@ -11,7 +11,7 @@ use super::scheduler::{InFlightByteBudget, ScheduledWorkload, WorkerClaim, Worke
 use super::sealed::SealedQuery;
 use super::types::{
     BatchExecutionStats, CacheDisposition, CacheIdentityDomain, FileDelivery, FileIndex,
-    LoadedSourceFile, ProfileRecorder, StreamFileEntry,
+    LoadedSourceFile, ProfileRecorder, ReplayPart, StreamFileEntry,
 };
 use instrumentation::{Instruments, point_literal};
 use ryo_language::author::types::ByteSlice;
@@ -243,7 +243,7 @@ where
         S: QuerySinkPort,
     {
         self.stats.files_from_cache = self.stats.files_from_cache.saturating_add(1_usize);
-        R::record_cache_replay(&mut self.profile, &streamed.tail_hits);
+        R::record_cache_replay(&mut self.profile, ReplayPart::Tail(&streamed.tail_hits));
         if streamed.acceptance == SyntaxAcceptance::Rejected {
             self.stats.files_rejected = self.stats.files_rejected.saturating_add(1_usize);
         }
@@ -422,7 +422,7 @@ where
                     .budget
                     .acquire(estimated_decode_bytes.min(STREAM_REPLAY_BUDGET_CAP_BYTES));
                 let lookup = ctx.cache_table.stream_get(&key, &mut |chunk| {
-                    R::record_cache_replay(&mut self.profile, chunk);
+                    R::record_cache_replay(&mut self.profile, ReplayPart::Chunk(chunk));
                     ctx.sink.on_file_chunk(file_index, chunk)
                 })?;
                 let delivery_res = match lookup {

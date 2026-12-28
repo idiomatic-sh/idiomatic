@@ -294,6 +294,14 @@ pub(crate) struct FileProfileDelta {
     pub(crate) structural_hits: usize,
 }
 
+/// A file can deliver zero or more intermediate chunks and always has one final tail.
+pub(crate) enum ReplayPart<'a> {
+    /// Intermediate hits from a streamed cache entry.
+    Chunk(&'a [DirectHit]),
+    /// Final hits, possibly empty, completing the replay of one file.
+    Tail(&'a [DirectHit]),
+}
+
 /// Static ZST profiling strategy eliminating runtime mode-flag branching inside batch loops.
 pub(crate) trait ProfileRecorder {
     /// Worker-local profile accumulator (`QuietProfileState` for quiet runs, `Box<ExecutionProfile>` when active).
@@ -317,8 +325,8 @@ pub(crate) trait ProfileRecorder {
     /// Whether per-file wall-clock timing should be captured.
     fn measures_per_file_wall() -> Flag;
 
-    /// Account for one file satisfied directly from the packed warm cache.
-    fn record_cache_replay(state: &mut Self::State, hits: &[DirectHit]);
+    /// Count every replayed hit and each completed file once.
+    fn record_cache_replay(state: &mut Self::State, part: ReplayPart<'_>);
 
     /// Account for one post-screen syntax validation parse in multi-file comparison mode.
     fn record_after_screen_parse(state: &mut Self::State);
@@ -380,7 +388,7 @@ impl ProfileRecorder for QuietProfileRecorder {
     }
 
     #[inline]
-    fn record_cache_replay(_: &mut Self::State, _: &[DirectHit]) {}
+    fn record_cache_replay(_: &mut Self::State, _: ReplayPart<'_>) {}
 
     #[inline]
     fn record_after_screen_parse(_: &mut Self::State) {}
@@ -442,8 +450,14 @@ impl ProfileRecorder for ActiveProfileRecorder {
         Flag::Raised
     }
 
-    fn record_cache_replay(state: &mut Self::State, hits: &[DirectHit]) {
-        state.files_seen.0 = state.files_seen.0.saturating_add(1_usize);
+    fn record_cache_replay(state: &mut Self::State, part: ReplayPart<'_>) {
+        let hits = match part {
+            ReplayPart::Chunk(hits) => hits,
+            ReplayPart::Tail(hits) => {
+                state.files_seen.0 = state.files_seen.0.saturating_add(1_usize);
+                hits
+            }
+        };
         for hit in hits {
             state.emitted_hits.0 = state.emitted_hits.0.saturating_add(1_usize);
             if state.per_rule_emitted.len() <= hit.rule.0 {

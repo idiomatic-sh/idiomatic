@@ -10,13 +10,13 @@ use super::errors::{CacheError, QueryError};
 use super::fixtures::{self, MockSyntaxProvider};
 use super::interface::{FileLoaderPort, QuerySinkPort, StreamingQueryUseCase as _};
 use super::types::{
-    BatchBytes, BatchCache, BatchPath, CacheDisposition, CacheLoadOutcome, ExecutionWorkers,
-    FileContextMeta, FileDelivery, FileIndex, LoadedSourceFile, ProfileRecording, StreamFileEntry,
-    StreamQueryRequest,
+    ActiveProfileRecorder, BatchBytes, BatchCache, BatchPath, CacheDisposition, CacheLoadOutcome,
+    ExecutionWorkers, FileContextMeta, FileDelivery, FileIndex, LoadedSourceFile,
+    ProfileRecorder as _, ProfileRecording, ReplayPart, StreamFileEntry, StreamQueryRequest,
 };
 use instrumentation::Off;
 use ryo_language::{ByteSpan, Flag, KindBits, Offset, SyntaxAcceptance};
-use ryo_operators::direct_match::schema::{DirectHit, NodeIdentity, RuleOrdinal};
+use ryo_operators::direct_match::schema::{DirectHit, ExecutionProfile, NodeIdentity, RuleOrdinal};
 use std::collections::BTreeMap;
 use std::fs;
 use std::sync::{Arc, Mutex};
@@ -482,11 +482,13 @@ fn streamed_hits_spill_and_chunked_pread_replay_match_bit_for_bit() {
 
     // Reopen warm cache and stream-replay in bounded chunks (`<= 16,384` hits/chunk).
     let warm_table = CacheTable::load(&config, fingerprint, domain).expect("warm load");
+    let mut profile = Box::new(ExecutionProfile::empty());
     let mut chunks_seen = 0_usize;
     let mut max_chunk_len = 0_usize;
     let mut replayed = Vec::new();
     let lookup = warm_table
         .stream_get(&key, &mut |chunk| {
+            ActiveProfileRecorder::record_cache_replay(&mut profile, ReplayPart::Chunk(chunk));
             chunks_seen += 1;
             max_chunk_len = max_chunk_len.max(chunk.len());
             replayed.extend_from_slice(chunk);
@@ -506,6 +508,10 @@ fn streamed_hits_spill_and_chunked_pread_replay_match_bit_for_bit() {
     );
     assert_eq!(streamed.acceptance, SyntaxAcceptance::Accepted);
     assert_eq!(streamed.diagnostics, expected_diags);
+    ActiveProfileRecorder::record_cache_replay(&mut profile, ReplayPart::Tail(&streamed.tail_hits));
+    assert_eq!(profile.files_seen.0, 1);
+    assert_eq!(profile.emitted_hits.0, TOTAL_HITS);
+    assert_eq!(profile.per_rule_emitted[0].0, TOTAL_HITS);
     replayed.extend(streamed.tail_hits);
     assert_eq!(replayed, expected_hits);
 }
