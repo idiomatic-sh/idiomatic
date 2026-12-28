@@ -19,13 +19,14 @@ use ryo_language::author::types::ByteSlice;
 use ryo_language::{FieldCode, Flag, KindBits, SyntaxProperty};
 use ryo_plan::pattern_plan::types::{
     CaptureMode, Comparison, MatchCondition, MatchExtent, MatchPlan, MatchProperty, MatchValue,
-    Navigation, Seal,
+    Navigation, Seal, StructuralTest,
 };
 use ryo_relations::description::types::{
     BindingRootSupport, BindingTargetSource, DirectiveSupport, EscapeIntroducers,
     MultiValuedFields, ProviderCapabilities, RawNameNormalization, StringDecodedSource,
     SyntaxPropertyMask,
 };
+use ryo_ryoql::query_tokens::types::WordText;
 use ryo_table::table::types::Count;
 use std::time::Instant;
 
@@ -652,5 +653,119 @@ fn differential_fused_decision_dag_direct_and_resume_vs_plain_matcher()
         started.elapsed().as_millis() < 2000,
         "differential_fused_decision_dag_direct_and_resume_vs_plain_matcher exceeded 2s budget"
     );
+    Ok(())
+}
+
+/// Verify overlapping name branches against the actual provider names, including
+/// absent names and a conjunction where one proved test cannot discharge both.
+#[test]
+fn name_branches_preserve_overlaps_absence_and_conjunctions() -> Result<(), DirectTestError> {
+    let condition = |comparison, right| MatchCondition {
+        left: MatchValue::Read(Count(0), MatchProperty::Fact(SyntaxProperty::StaticName)),
+        comparison,
+        right,
+    };
+    let starts = || {
+        condition(
+            Comparison::StartsWith,
+            MatchValue::Bytes(WordText::from("a")),
+        )
+    };
+    let outside = || {
+        condition(
+            Comparison::NotIn,
+            MatchValue::ByteSet(vec![WordText::from("alpha_fn"), WordText::from("beta_fn")]),
+        )
+    };
+    let cases = [
+        vec![starts()],
+        vec![outside()],
+        vec![starts(), outside()],
+        vec![condition(
+            Comparison::NotEndsWith,
+            MatchValue::Bytes(WordText::from("_key")),
+        )],
+        vec![],
+    ];
+    let pack = cases.map(|conditions| {
+        plans::plan(
+            plans::node(
+                vec![KindBits(K_IDENT), KindBits(K_BLOCK)],
+                Vec::new(),
+                Vec::new(),
+                CaptureMode::Project,
+            ),
+            conditions,
+            MatchExtent::Single,
+        )
+    });
+    let program = compiler::factory::new(QuietKit).compile_with_capabilities(
+        &corpus::synthetic_grammar(),
+        normalized_caps(),
+        &pack,
+    )?;
+    for case in corpus::build_adversarial_corpus() {
+        let tree = ReferenceTree::new(&case.provider);
+        let mut expected = Vec::new();
+        for (idx, node) in case.provider.nodes.iter().enumerate() {
+            if !matches!(node.facts.kind, KindBits(K_IDENT | K_BLOCK)) {
+                continue;
+            }
+            expected.push(tree.hit_for(4, idx));
+            if let Some(name) = &node.fact_name {
+                let name = name.as_str();
+                let outside_set = !matches!(name, "alpha_fn" | "beta_fn");
+                if name.starts_with('a') {
+                    expected.push(tree.hit_for(0, idx));
+                    if outside_set {
+                        expected.push(tree.hit_for(2, idx));
+                    }
+                }
+                if outside_set {
+                    expected.push(tree.hit_for(1, idx));
+                }
+                if !name.ends_with("_key") {
+                    expected.push(tree.hit_for(3, idx));
+                }
+            }
+        }
+        expected.sort_unstable();
+        assert_eq!(execute_sorted(&program, &case)?, expected, "{}", case.name);
+    }
+    Ok(())
+}
+
+#[test]
+fn repeated_source_alternatives_do_not_multiply_name_hits() -> Result<(), DirectTestError> {
+    let compiler = compiler::factory::new(QuietKit);
+    let compile = |words| {
+        let root = plans::node(
+            vec![KindBits(K_IDENT)],
+            vec![StructuralTest::SourceOneOf(words)],
+            Vec::new(),
+            CaptureMode::Project,
+        );
+        let predicate = MatchCondition {
+            left: MatchValue::Read(Count(0), MatchProperty::Fact(SyntaxProperty::StaticName)),
+            comparison: Comparison::StartsWith,
+            right: MatchValue::Bytes(WordText::from("a")),
+        };
+        // Aggregate before final deduplication so a second visit is observable.
+        let once = MatchCondition {
+            left: MatchValue::CountInFile(Box::new(MatchValue::Read(
+                Count(0),
+                MatchProperty::Start,
+            ))),
+            comparison: Comparison::Equal,
+            right: MatchValue::Number(1_i64.into()),
+        };
+        let plan = plans::plan(root, vec![predicate, once], MatchExtent::Single);
+        compiler.compile_with_capabilities(&corpus::synthetic_grammar(), normalized_caps(), &[plan])
+    };
+    let word = WordText::from("alpha_fn");
+    let once = compile(vec![word.clone()])?;
+    let twice = compile(vec![word.clone(), word])?;
+    let result = assert_programs_equivalent(&once, &twice, &corpus::build_adversarial_corpus())?;
+    assert!(result.total_hits.0 > 0);
     Ok(())
 }

@@ -490,3 +490,44 @@ fn static_name_non_verbatim_bytes_never_emit_unsound_screens_or_needles()
     }
     Ok(())
 }
+
+/// Multiple witnesses to a local existential must never multiply an outer capture.
+#[test]
+fn a_name_probe_below_a_captured_field_keeps_existential_cardinality()
+-> Result<(), DirectCompileError> {
+    let probe = FieldCode(1);
+    let child = FieldCode(2);
+    let witness = node(
+        3,
+        vec![StructuralTest::Fact {
+            property: SyntaxProperty::StaticName,
+            comparison: Comparison::NotIn,
+            value: StructuralFactValue::ByteSet(vec![WordText::from("skip")]),
+        }],
+        Vec::new(),
+        CaptureMode::Local,
+    );
+    let captured = node(
+        2,
+        Vec::new(),
+        vec![direct_edge(Navigation::Field(probe), Seal::Exists, witness)],
+        CaptureMode::Operand(Count(1)),
+    );
+    let root = node(
+        1,
+        Vec::new(),
+        vec![direct_edge(
+            Navigation::Field(child),
+            Seal::Exists,
+            captured,
+        )],
+        CaptureMode::Project,
+    );
+    let mut rule = plan(root, Vec::new());
+    rule.first.extent = MatchExtent::Span(Count(1));
+    let program =
+        factory::new(Off).compile_with_capabilities(&[], verbatim_caps(&[probe]), &[rule])?;
+    assert!(!program.body.trie_arena.iter().any(|node|
+        matches!(node, TrieNode::Field { field, stream_children: Flag::Raised, .. } if *field == probe)));
+    Ok(())
+}
