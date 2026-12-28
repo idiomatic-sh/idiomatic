@@ -2,7 +2,7 @@
 
 use super::super::factory;
 use super::super::interface::CompilerServicePort as _;
-use crate::direct_match::concepts::vm_ir::trie::{SplitKey, TrieNode};
+use crate::direct_match::concepts::vm_ir::trie::TrieNode;
 use crate::direct_match::errors::DirectCompileError;
 use crate::direct_match::schema::internal::RegexScreen;
 use instrumentation::Off;
@@ -529,59 +529,5 @@ fn a_name_probe_below_a_captured_field_keeps_existential_cardinality()
         factory::new(Off).compile_with_capabilities(&[], verbatim_caps(&[probe]), &[rule])?;
     assert!(!program.body.trie_arena.iter().any(|node|
         matches!(node, TrieNode::Field { field, stream_children: Flag::Raised, .. } if *field == probe)));
-    Ok(())
-}
-
-/// A set of equivalent spellings must not multiply the suffix of a decision path.
-#[test]
-fn duplicate_heavy_name_domains_share_their_continuation() -> Result<(), DirectCompileError> {
-    let mut words: Vec<_> = (0..63).map(|i| WordText::from(format!("k{i}"))).collect();
-    words.push(WordText::from("k0"));
-    let tests = [SyntaxProperty::StaticName, SyntaxProperty::QualifiedName].map(|property| {
-        StructuralTest::Fact {
-            property,
-            comparison: Comparison::In,
-            value: StructuralFactValue::ByteSet(words.clone()),
-        }
-    });
-    let root = node(1, tests.into(), Vec::new(), CaptureMode::Project);
-    let program = factory::new(Off).compile_with_capabilities(
-        &[],
-        normalized_caps(),
-        &[plan(root, Vec::new())],
-    )?;
-    let size = program.body.trie_arena.len();
-    assert!(
-        (3..=6).contains(&size),
-        "expected two splits and one shared leaf, got {size} nodes"
-    );
-    Ok(())
-}
-
-/// A multi-item property cannot be reduced to a scalar lookup by removing
-/// duplicate entries from a domain above the planner's exact-split limit.
-#[test]
-fn repeated_large_binding_domains_keep_multi_item_evaluation() -> Result<(), DirectCompileError> {
-    let rules = ["a", "b"].map(|word| {
-        let test = StructuralTest::Fact {
-            property: SyntaxProperty::BindingTarget,
-            comparison: Comparison::In,
-            value: StructuralFactValue::ByteSet(vec![WordText::from(word); 65]),
-        };
-        plan(
-            node(1, vec![test], Vec::new(), CaptureMode::Project),
-            Vec::new(),
-        )
-    });
-    let program = factory::new(Off).compile_with_capabilities(&[], normalized_caps(), &rules)?;
-    assert!(!program.body.trie_arena.iter().any(|op| {
-        matches!(
-            op,
-            TrieNode::Split {
-                key: SplitKey::BindingTarget(_),
-                ..
-            }
-        )
-    }));
     Ok(())
 }

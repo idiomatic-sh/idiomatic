@@ -310,7 +310,7 @@ impl FactNeedleSink<'_> {
             {
                 self.scratch.alts.clear();
                 self.scratch.alts.shrink_to(MAX_FACT_SCRATCH);
-                for bytes in byte_set.iter() {
+                for bytes in byte_set {
                     if is_case_invariant_static(bytes) == Flag::Lowered {
                         return;
                     }

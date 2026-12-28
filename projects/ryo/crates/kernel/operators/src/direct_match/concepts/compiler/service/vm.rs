@@ -130,7 +130,6 @@ fn is_fact_proven(
     let proven = bit.0 != 0
         && (unique_proven.0 & bit.0) != 0
         && match (fact_test.operator, &fact_test.expected) {
-            _ if super::trie_select::name_predicate(fact_test) == Flag::Raised => true,
             (Comparison::Equal, CompiledFactConst::Number(0)) => matches!(
                 fact_test.property,
                 SyntaxProperty::BindingReads

@@ -10,7 +10,7 @@ pub(crate) use self::dag::{
 };
 
 use super::fused::{ExactLineMap, ExcludePrefixIndex, MinLenIndex, OwnerKindMap};
-use super::schema::{ClauseFastGate, CompiledFactTest, TrieId};
+use super::schema::{ClauseFastGate, TrieId};
 use super::search::{CompiledAsciiCiMultiNeedle, CompiledByteRegex, CompiledByteRegexSet};
 use crate::direct_match::schema::ClauseId;
 use rustc_hash::{FxBuildHasher, FxHashMap};
@@ -667,25 +667,9 @@ impl FusedBucket {
     }
 }
 
-/// One independently live predicate over the current node's borrowed name.
-#[derive(Clone, Debug)]
-pub(crate) struct NameBranch {
-    /// The complete fact test represented by this branch.
-    pub(crate) pattern: CompiledFactTest,
-    /// Continuation when the predicate holds.
-    pub(crate) next: TrieId,
-}
-
 /// One node stored contiguously inside `DirectProgram::trie_arena` (zero `Box<GuardedTrie>` hops).
 #[derive(Clone, Debug)]
 pub(crate) enum TrieNode {
-    /// Name predicates can overlap, so every matching continuation is taken.
-    NameTests {
-        /// Ordered, non-exclusive name predicates.
-        branches: Box<[NameBranch]>,
-        /// Continuation for clauses without a name predicate.
-        wildcard: TrieId,
-    },
     /// Fast-path leaf containing exactly one clause that still runs `matcher::match_root`.
     SingleLeaf {
         /// Zero-based clause ordinal.

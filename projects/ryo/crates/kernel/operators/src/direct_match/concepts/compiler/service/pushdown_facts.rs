@@ -7,7 +7,7 @@ use self::ci_words::{
     byte_set_is_ascii_no_upper, extract_lower_fact_const, extract_regex_fact_const,
     is_ascii_no_upper,
 };
-use super::super::types::local::{FactConstMatch, FieldIndexCmp, ShapeSlotMut, WordList};
+use super::super::types::local::{FactConstMatch, FieldIndexCmp, ShapeSlotMut};
 use super::classify;
 use crate::direct_match::concepts::vm_ir::schema::{
     CapturePattern, CompiledFactConst, CompiledFactTest, CompiledFieldIndexTest, CompiledRegex,
@@ -244,7 +244,7 @@ impl<'a, 'b> OrUnionPusher<'a, 'b> {
                         CompiledFactTest {
                             property: fact_prop,
                             operator: Comparison::In,
-                            expected: classify::fact_set(WordList(boxed)),
+                            expected: CompiledFactConst::ByteSet(boxed),
                         },
                     );
                 }
@@ -520,7 +520,7 @@ fn extract_affix_fact_const(
         slot,
         property: prop,
         operator,
-        expected: CompiledFactConst::Regex(compiled.into()),
+        expected: CompiledFactConst::Regex(Box::new(compiled)),
     }
 }
 
@@ -653,11 +653,10 @@ impl FactConstExtractor {
                 slot: *slot,
                 property: *prop,
                 operator: cmp,
-                expected: classify::fact_set(WordList(
+                expected: CompiledFactConst::ByteSet(Box::from_iter(
                     byte_set
                         .iter()
-                        .map(|bytes| bytes.as_ref().as_bytes().into())
-                        .collect(),
+                        .map(|bytes| bytes.as_ref().as_bytes().into()),
                 )),
             },
             (

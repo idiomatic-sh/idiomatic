@@ -655,13 +655,9 @@ impl<'a, 'b, 's> ShapeCompiler<'a, 'b, 's> {
         }
         let flags = compute_shape_edge_flags(shape, &self.edges_scratch, self.ctx);
         let edges: Box<[CompiledEdge]> = Box::from_iter(self.edges_scratch.drain(..));
-        // Direct plan callers and the RyoQL resolver must agree on set semantics.
-        let mut kinds = shape.kinds.clone();
-        kinds.sort_unstable();
-        kinds.dedup();
         Ok(CompiledShape {
             element: shape.element,
-            kinds: kinds.into_boxed_slice(),
+            kinds: Box::from(shape.kinds.as_slice()),
             kind_mask: frame.kind_mask,
             tags: frame.acc.tags.into_boxed_slice(),
             op_spellings: frame.acc.op_spellings.into_filter(),

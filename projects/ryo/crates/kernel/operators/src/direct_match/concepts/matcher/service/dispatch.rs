@@ -3,7 +3,6 @@
 use super::super::constants::UNRESOLVED_FI;
 use super::super::types::{Cand, JoinIdx, KeyNum, MatchFlow, RegIdx, SubLen, VmRun};
 use super::{MatcherCore, checks, local};
-use crate::direct_match::concepts::matcher::types::FactInput;
 use crate::direct_match::concepts::vm_ir::ops::VmOp;
 use crate::direct_match::concepts::vm_ir::schema::{AncScope, AxisExec, InlineKinds};
 use crate::direct_match::schema::SourceBytes;
@@ -216,7 +215,7 @@ where
                         .unwrap_or(Flag::Lowered)
                 } else {
                     let val = checks::read_fact(self.svc, cand, test.property)?;
-                    local::check_fact_test(FactInput::Value(&val), test)
+                    local::check_fact_test(&val, test)
                 }
             }
             VmOp::CheckPrefix { .. }

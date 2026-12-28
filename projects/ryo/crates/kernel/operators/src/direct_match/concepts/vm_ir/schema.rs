@@ -6,7 +6,6 @@ use ryo_language::{FieldCode, Flag, KindBits, SyntaxProperty};
 use ryo_plan::pattern_plan::types::{Comparison, MatchProperty};
 use ryo_table::table::types::Count;
 use std::slice;
-use std::sync::Arc;
 
 /// Sentinel in `InlineKinds` meaning no kind constraint on this slot.
 pub(crate) const KIND_WILDCARD: u16 = u16::MAX;
@@ -197,14 +196,14 @@ pub(crate) enum CompiledFactConst {
     Number(i64),
     /// Exact UTF-8 byte constant.
     Bytes(Box<[u8]>),
-    /// Shared, sorted UTF-8 byte set (`in` / `not in`).
-    ByteSet(Arc<[Box<[u8]>]>),
+    /// Exact UTF-8 byte set (`in` / `not in`).
+    ByteSet(Box<[Box<[u8]>]>),
     /// Lowercased ASCII byte constant for `lower(fact) = "..."`.
     BytesCi(Box<[u8]>),
     /// Lowercased ASCII byte set for `lower(fact) in [...]`.
     ByteSetCi(Box<[Box<[u8]>]>),
     /// Compiled regex for `fact matches "..."` / `fact excludes "..."`.
-    Regex(Arc<CompiledRegex>),
+    Regex(Box<CompiledRegex>),
 }
 
 /// Single-slot provider fact predicate pushed into structural matching.

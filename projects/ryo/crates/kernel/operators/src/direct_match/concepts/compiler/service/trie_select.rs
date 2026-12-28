@@ -7,9 +7,7 @@ use super::super::constants::{
 };
 use super::super::types::{Entry, ParentKinds, ParentTarget, TextSet, TrieMask, WordSlice};
 use super::{classify, gates};
-use crate::direct_match::concepts::vm_ir::schema::{
-    CompiledFactConst, CompiledFactTest, OpSpellingFilter,
-};
+use crate::direct_match::concepts::vm_ir::schema::{CompiledFactConst, OpSpellingFilter};
 use crate::direct_match::concepts::vm_ir::trie::ClauseSet;
 use crate::direct_match::schema::internal::CompiledShape;
 use ryo_language::walk::concepts::syntax_tree::schema::{KindMask, SemanticEdge};
@@ -71,31 +69,6 @@ fn exact_fact_bytes_set(shape: &CompiledShape, prop: SyntaxProperty) -> TextSet<
         Some(slice) => TextSet::Set(WordSlice(slice)),
         None => TextSet::Absent,
     }
-}
-
-/// Static-name tests whose truth cannot be represented by one exact lookup.
-pub(super) fn name_predicate(test: &CompiledFactTest) -> Flag {
-    if test.property == SyntaxProperty::StaticName
-        && matches!(
-            (test.operator, &test.expected),
-            (
-                Comparison::Matches | Comparison::Excludes,
-                CompiledFactConst::Regex(_)
-            ) | (Comparison::NotIn, CompiledFactConst::ByteSet(_))
-        )
-    {
-        Flag::Raised
-    } else {
-        Flag::Lowered
-    }
-}
-
-/// Select a single name discriminator. Other constraints stay on the same path.
-pub(super) fn name_tests(shape: &CompiledShape) -> impl Iterator<Item = &CompiledFactTest> {
-    shape
-        .fact_tests
-        .iter()
-        .filter(|test| name_predicate(test) == Flag::Raised)
 }
 
 /// Extracts the smallest exact `StaticName` fact set on `shape`.

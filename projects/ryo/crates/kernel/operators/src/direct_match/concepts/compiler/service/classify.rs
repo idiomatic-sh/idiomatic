@@ -1,11 +1,10 @@
 //! Leaf pure predicates, seal classifiers, needle deduplication, and value traversal classify.
 
 use super::super::constants::MAX_NEEDLES;
-use super::super::types::local::WordList;
 use super::super::types::local::{NeedleScore, ShapeSlotMut};
 use super::super::types::{ByteSliceRef, CompilerByte, RarityScore};
 use crate::direct_match::concepts::vm_ir::schema::{
-    AncScope, CompiledFactConst, KeyOrigin, LineExact, OpSpellingFilter, RequiredNeedle, SibKeyMode,
+    AncScope, KeyOrigin, LineExact, OpSpellingFilter, RequiredNeedle, SibKeyMode,
 };
 use crate::direct_match::schema::internal::{CompiledEdge, CompiledShape};
 use rustc_hash::FxHashSet;
@@ -16,14 +15,6 @@ use ryo_plan::pattern_plan::types::{
 };
 use ryo_table::table::types::Count;
 use std::mem;
-
-/// Sort the shared membership index once. Keep the original arity because the
-/// planner uses it to decide whether a domain is eligible for exact dispatch.
-pub(super) fn fact_set(words: WordList) -> CompiledFactConst {
-    let mut keys = words.0.into_vec();
-    keys.sort_unstable();
-    CompiledFactConst::ByteSet(keys.into())
-}
 
 /// Returns [`Flag::Raised`] if `seal` requires at least one matching target.
 pub(super) const fn pos_seal(seal: Seal) -> Flag {

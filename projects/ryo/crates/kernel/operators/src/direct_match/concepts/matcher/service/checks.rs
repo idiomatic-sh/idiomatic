@@ -6,7 +6,6 @@ use super::super::types::{
     SlotLookup, VmRun,
 };
 use super::{MatcherCore, local, sibling};
-use crate::direct_match::concepts::matcher::types::FactInput;
 use crate::direct_match::concepts::vm_ir::ops::{
     OpCheckData, RegexCheckData, SourceCheckData, VmTupleSetCheck,
 };
@@ -248,7 +247,7 @@ where
                     .unwrap_or(Flag::Lowered)
             } else {
                 let val = read_fact(self.svc, cand, test.property)?;
-                local::check_fact_test(FactInput::Value(&val), test)
+                local::check_fact_test(&val, test)
             };
             if matched == Flag::Raised {
                 any = Flag::Raised;
