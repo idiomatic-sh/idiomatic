@@ -4426,10 +4426,24 @@ pub(crate) mod structural {
 
     #[derive(Default)]
     struct SinkState {
-        chunks: Vec<FileHitChunk>,
+        chunks: Vec<(usize, FileHitChunk)>,
         source_bytes: u64,
         refused_files: Vec<String>,
         file_stats: Vec<(String, f64, usize, usize, usize)>,
+    }
+
+    impl SinkState {
+        /// Each file streams its chunks in order, even when workers interleave files.
+        fn record_chunk(&mut self, chunk: FileHitChunk) {
+            self.chunks.push((self.chunks.len(), chunk));
+        }
+
+        /// Preserve publication order within each file when grouping worker output.
+        fn ordered_chunks(&mut self) -> Vec<FileHitChunk> {
+            let mut chunks = std::mem::take(&mut self.chunks);
+            chunks.sort_unstable_by_key(|(ordinal, (file, _))| (*file, *ordinal));
+            chunks.into_iter().map(|(_, chunk)| chunk).collect()
+        }
     }
 
     struct Sha256SpillSink {
@@ -4496,7 +4510,7 @@ pub(crate) mod structural {
                 .map_err(|_| self.record_error(String::from("file index exceeds u32::MAX")))?;
             if let Some(item) = self.spill_or_buffer_hits(file_idx_u32, hits)? {
                 let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
-                state.chunks.push(item);
+                state.record_chunk(item);
             }
             Ok(())
         }
@@ -4520,7 +4534,7 @@ pub(crate) mod structural {
                 ));
             }
             if let Some(item) = chunk {
-                state.chunks.push(item);
+                state.record_chunk(item);
             }
             Ok(())
         }
@@ -4711,15 +4725,17 @@ pub(crate) mod structural {
             .unread
             .into_inner()
             .unwrap_or_else(PoisonError::into_inner);
-        let SinkState {
-            chunks: mut all_chunks,
-            source_bytes,
-            mut refused_files,
-            file_stats: mut all_file_stats,
-        } = sink
+        let mut state = sink
             .state
             .into_inner()
             .unwrap_or_else(PoisonError::into_inner);
+        let all_chunks = state.ordered_chunks();
+        let SinkState {
+            source_bytes,
+            mut refused_files,
+            file_stats: mut all_file_stats,
+            ..
+        } = state;
 
         let mut seen_indices = vec![false; paths.len()];
         let mut processed_paths = Vec::with_capacity(paths.len());
@@ -4761,7 +4777,6 @@ pub(crate) mod structural {
         processed_paths.sort_unstable();
         live_paths.sort_unstable();
         replayed_paths.sort_unstable();
-        all_chunks.sort_unstable_by_key(|(idx, _)| *idx);
         refused_files.sort();
         refused_files.dedup();
 
@@ -5069,6 +5084,29 @@ pub(crate) mod structural {
         use ryo_language::SyntaxProperty;
         use ryo_language::walk::concepts::syntax_stream::schema::SyntaxValue;
         use ryo_sdk::query::{DiagnosticSpan, MatchHit};
+
+        #[test]
+        fn file_order_preserves_each_workers_stream_across_chunk_boundaries() {
+            let mut state = SinkState::default();
+            for start in 0..64 {
+                for file in [2, 0, 3, 1] {
+                    state.record_chunk((file, ChunkHits::Owned(vec![(0, start, start + 1)])));
+                }
+            }
+            let mut ordered = state.ordered_chunks().into_iter();
+            for file in 0..4 {
+                for start in 0..64 {
+                    let Some((index, ChunkHits::Owned(rows))) = ordered.next() else {
+                        panic!("missing file {file} chunk {start}");
+                    };
+                    assert_eq!(
+                        (index, rows.as_slice()),
+                        (file, [(0, start, start + 1)].as_slice())
+                    );
+                }
+            }
+            assert!(ordered.next().is_none());
+        }
 
         struct SingleFileLoader<'a> {
             bytes: &'a [u8],
