@@ -161,7 +161,8 @@ where
     }
 
     fn provider_identity(&self) -> String {
-        String::from("typescript:oxc_tree")
+        // Older masks omitted nodes below computed keys in type syntax.
+        String::from("typescript:oxc_tree:v2")
     }
 
     fn dialect(&self, file: NameText<'_>) -> Result<Dialect, WalkError> {

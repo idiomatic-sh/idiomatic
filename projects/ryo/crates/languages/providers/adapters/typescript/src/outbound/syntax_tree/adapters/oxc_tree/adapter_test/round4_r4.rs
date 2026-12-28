@@ -532,6 +532,11 @@ fn absent_node_mask_never_has_false_absent_across_diverse_ts_tsx_js_jsx_fixtures
     use strum::IntoEnumIterator as _;
 
     let adapter = super::super::factory::new(QuietKit, UnitDecoder);
+    assert_ne!(
+        adapter.provider_identity(),
+        "typescript:oxc_tree",
+        "the old cache may report computed-key subtrees as absent"
+    );
     let mut storage = adapter.storage();
     for &(file, src) in ABSENT_MASK_FIXTURES {
         let mut consumer = AbsentMaskCheckConsumer {

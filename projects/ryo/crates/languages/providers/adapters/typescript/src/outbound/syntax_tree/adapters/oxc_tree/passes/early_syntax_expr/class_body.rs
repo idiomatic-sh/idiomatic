@@ -259,7 +259,7 @@ impl<'a> ClassBodyHelper<'_, 'a, '_> {
                     self.0.stack.push(VisitTask::StaticBlock(&block.body));
                 }
                 ClassElement::TSIndexSignature(sig) => {
-                    self.0.present.mark_subtree(AstKind::TSIndexSignature(sig))
+                    self.0.present.mark_subtree(AstKind::TSIndexSignature(sig));
                 }
             }
         }
