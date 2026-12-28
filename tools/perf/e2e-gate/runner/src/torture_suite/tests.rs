@@ -1,17 +1,32 @@
 //! Exercise the generated inputs and safety thresholds.
 use super::fixtures::gen_ts_wide_obj;
 use super::scaling::{generate_high_hit_python_corpus, generate_mixed_parallel_python_corpus};
+use std::collections::BTreeSet;
 
 use super::*;
 
 #[test]
-fn generates_all_38_synthetic_and_8_linearity_pairs() -> Result<(), String> {
+fn every_canonical_pack_has_a_stress_case_and_a_fourfold_pair() {
+    let stress: BTreeSet<_> = SYNTH_CASES.iter().map(|case| case.mode).collect();
+    let paired: BTreeSet<_> = LINEARITY_SPECS.iter().map(|spec| spec.mode).collect();
+    let expected: BTreeSet<_> = crate::pack_hygiene::canonical_modes().collect();
+    assert_eq!(stress, expected);
+    assert_eq!(paired, expected);
+    let shapes: BTreeSet<_> = LINEARITY_SPECS.iter().map(|spec| spec.shape).collect();
+    assert_eq!(shapes.len(), LINEARITY_SPECS.len());
+    for spec in LINEARITY_SPECS {
+        assert_eq!(spec.n_large, 4 * spec.n_small, "{}", spec.shape);
+    }
+}
+
+#[test]
+fn generates_every_torture_file_and_linearity_pair() -> Result<(), String> {
     let dir = tempfile::tempdir().map_err(|error| error.to_string())?;
     generate_synthetic_torture_fixtures(dir.path(), 0.01)?;
 
-    assert_eq!(SYNTH_CASES.len(), 38);
+    assert_eq!(SYNTH_CASES.len(), 41);
     assert_eq!(REAL_CASES.len(), 16);
-    assert_eq!(LINEARITY_SPECS.len(), 8);
+    assert_eq!(LINEARITY_SPECS.len(), 19);
 
     for case in &SYNTH_CASES {
         let p = dir.path().join(case.rel_file);

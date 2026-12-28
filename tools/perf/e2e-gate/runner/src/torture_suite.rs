@@ -1,11 +1,8 @@
 //! Pure-Rust Adversarial Torture Suite & N-vs-4N Linearity Gate (`e2e-shootout torture`).
 //!
-//! Replaces `generate_torture_fixtures.py` and `run_torture_suite.sh` with a single
-//! zero-Python, zero-Bash Rust implementation that generates all 38 synthetic adversarial
-//! shapes across all 14 languages plus all 8 empirical `(N, 4N)` linearity pairs in a
-//! temporary directory, executes each case in an isolated child process (`current_exe()`)
-//! with strict timeout enforcement and per-case `getrusage` Peak RSS measurement, and
-//! optionally runs the Engine-Edge Stress Gate (Part 3) in the same invocation.
+//! Run real and synthetic inputs in isolated processes with a timeout and peak
+//! RSS measurement. Compare N and 4N for each pack on the same generated shape.
+//! The optional engine edge gate adds targeted stress and replay checks.
 
 mod cases;
 mod fixtures;
@@ -344,7 +341,7 @@ pub(crate) fn run_torture_suite(args: &[String]) -> Result<(), String> {
     let timeout = Duration::from_secs(cli.timeout_secs);
     let mut gate_flags: Vec<String> = Vec::new();
 
-    // Build Part 1 case list: 16 real-world monsters (unless --skip-real) + 38 synthetic shapes.
+    // Each pack runs separately, including packs that share a generated file.
     let mut cases: Vec<(&'static str, &'static str, PathBuf, &'static str)> = Vec::new();
     if !cli.skip_real {
         for c in &REAL_CASES {

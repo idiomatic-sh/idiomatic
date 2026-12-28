@@ -147,6 +147,86 @@ fn gen_css_wide_decls(n: usize) -> String {
     out
 }
 
+fn gen_md_links(n: usize) -> String {
+    let mut s = String::with_capacity(n * 36 + 16);
+    s.push_str("# Entities\n\n");
+    for i in 0..n {
+        let _ = writeln!(&mut s, "- [item {i}](&#95;dest_{i})");
+    }
+    s
+}
+
+fn gen_vale_prose(n: usize) -> String {
+    let para = "This engineering document describes deterministic static analysis pipelines, incremental cache verification, and zero-copy abstract syntax tree traversal across fourteen programming languages without quadratic blowups or fallback paths.\n\n";
+    let mut s = String::with_capacity(n * para.len() + 16);
+    s.push_str("# Title\n\n");
+    for _ in 0..n {
+        s.push_str(para);
+    }
+    s
+}
+
+fn gen_rust_match(n: usize) -> String {
+    let mut s = String::with_capacity(n * 40 + 64);
+    s.push_str("pub fn big(x: i32) -> i32 {\n    match x {\n");
+    for i in 0..n {
+        let _ = writeln!(&mut s, "        {i} => x.wrapping_add({i}),");
+    }
+    s.push_str("        _ => 0,\n    }\n}\n");
+    s
+}
+
+fn gen_sql_queries(n: usize) -> String {
+    let mut s = String::with_capacity(n * 56);
+    for i in 0..n {
+        let _ = writeln!(
+            &mut s,
+            "SELECT id, name FROM users_{} WHERE status = {i};",
+            i % 32
+        );
+    }
+    s
+}
+
+fn gen_toml_sections(n: usize) -> String {
+    let mut s = String::with_capacity(n * 56);
+    for i in 0..n {
+        let _ = writeln!(
+            &mut s,
+            "[section_{i}]\nkey_{i} = \"val_{i}\"\ncount = {i}\n"
+        );
+    }
+    s
+}
+
+fn gen_bash_commands(n: usize) -> String {
+    let mut s = String::with_capacity(n * 48 + 48);
+    s.push_str("#!/usr/bin/env bash\nset -euo pipefail\n");
+    for i in 0..n {
+        let _ = writeln!(&mut s, "var_{i}=\"hello_{i}\"\necho \"${{var_{i}}}\"");
+    }
+    s
+}
+
+fn gen_elixir_defs(n: usize) -> String {
+    let mut s = String::with_capacity(n * 36 + 32);
+    s.push_str("defmodule BigMod do\n");
+    for i in 0..n {
+        let _ = writeln!(&mut s, "  def fn_{i}(x), do: x + {i}");
+    }
+    s.push_str("end\n");
+    s
+}
+
+fn gen_haskell_defs(n: usize) -> String {
+    let mut s = String::with_capacity(n * 44 + 32);
+    s.push_str("module BigMod where\n\n");
+    for i in 0..n {
+        let _ = writeln!(&mut s, "fn{i} :: Int -> Int\nfn{i} x = x + {i}");
+    }
+    s
+}
+
 /// Specification for one `(N, 4N)` empirical linearity shape.
 #[derive(Clone, Copy)]
 pub(crate) struct LinearitySpec {
@@ -158,7 +238,7 @@ pub(crate) struct LinearitySpec {
     generator: fn(usize) -> String,
 }
 
-pub(crate) const LINEARITY_SPECS: [LinearitySpec; 8] = [
+pub(crate) const LINEARITY_SPECS: [LinearitySpec; 19] = [
     LinearitySpec {
         shape: "py_tuple_dict",
         mode: "python",
@@ -223,10 +303,97 @@ pub(crate) const LINEARITY_SPECS: [LinearitySpec; 8] = [
         n_large: 16000,
         generator: gen_css_wide_decls,
     },
+    LinearitySpec {
+        shape: "md_links",
+        mode: "markdown",
+        ext: "md",
+        n_small: 2500,
+        n_large: 10000,
+        generator: gen_md_links,
+    },
+    LinearitySpec {
+        shape: "vale_prose",
+        mode: "vale",
+        ext: "md",
+        n_small: 2000,
+        n_large: 8000,
+        generator: gen_vale_prose,
+    },
+    LinearitySpec {
+        shape: "rust_match",
+        mode: "rust",
+        ext: "rs",
+        n_small: 3750,
+        n_large: 15000,
+        generator: gen_rust_match,
+    },
+    LinearitySpec {
+        shape: "sql_queries",
+        mode: "sql",
+        ext: "sql",
+        n_small: 1250,
+        n_large: 5000,
+        generator: gen_sql_queries,
+    },
+    LinearitySpec {
+        shape: "toml_sections",
+        mode: "toml",
+        ext: "toml",
+        n_small: 875,
+        n_large: 3500,
+        generator: gen_toml_sections,
+    },
+    LinearitySpec {
+        shape: "bash_commands",
+        mode: "bash",
+        ext: "sh",
+        n_small: 1250,
+        n_large: 5000,
+        generator: gen_bash_commands,
+    },
+    LinearitySpec {
+        shape: "elixir_defs",
+        mode: "elixir",
+        ext: "ex",
+        n_small: 1250,
+        n_large: 5000,
+        generator: gen_elixir_defs,
+    },
+    LinearitySpec {
+        shape: "haskell_defs",
+        mode: "haskell",
+        ext: "hs",
+        n_small: 1250,
+        n_large: 5000,
+        generator: gen_haskell_defs,
+    },
+    LinearitySpec {
+        shape: "tm_match",
+        mode: "tastemaker",
+        ext: "rs",
+        n_small: 3750,
+        n_large: 15000,
+        generator: gen_rust_match,
+    },
+    LinearitySpec {
+        shape: "json_members",
+        mode: "json",
+        ext: "json",
+        n_small: 5000,
+        n_large: 20000,
+        generator: gen_json_wide_members,
+    },
+    LinearitySpec {
+        shape: "yaml_schemas",
+        mode: "yaml",
+        ext: "yaml",
+        n_small: 1000,
+        n_large: 4000,
+        generator: gen_yaml_wide_schemas,
+    },
 ];
 
-/// Generate all 38 synthetic adversarial torture fixtures across all 14 languages
-/// plus all 8 `(N, 4N)` empirical linearity pairs inside `out`.
+/// Generate the adversarial files and all pack-specific scaling pairs inside `out`.
 pub(crate) fn generate_synthetic_torture_fixtures(out: &Path, scale: f64) -> Result<(), String> {
     if !scale.is_finite() || scale <= 0.0 {
         return Err(format!("--scale must be positive and finite (got {scale})"));
@@ -498,71 +665,40 @@ pub(crate) fn generate_synthetic_torture_fixtures(out: &Path, scale: f64) -> Res
     }
 
     // --- Markdown / Vale ---
-    {
-        let n = scaled(8_000, scale);
-        let para = "This engineering document describes deterministic static analysis pipelines, incremental cache verification, and zero-copy abstract syntax tree traversal across fourteen programming languages without quadratic blowups or fallback paths.\n\n";
-        let mut s = String::with_capacity(n * para.len() + 16);
-        s.push_str("# Title\n\n");
-        for _ in 0..n {
-            s.push_str(para);
-        }
-        write_fixture(out, "md/prose_2mb_vale.md", &s)?;
-    }
-    {
-        let n = scaled(10_000, scale);
-        let mut s = String::with_capacity(n * 36 + 16);
-        s.push_str("# Entities\n\n");
-        for i in 0..n {
-            let _ = writeln!(&mut s, "- [item {i}](&#95;dest_{i})");
-        }
-        write_fixture(out, "md/entities_links_10k.md", &s)?;
-    }
+    write_fixture(
+        out,
+        "md/prose_2mb_vale.md",
+        &gen_vale_prose(scaled(8_000, scale)),
+    )?;
+    write_fixture(
+        out,
+        "md/entities_links_10k.md",
+        &gen_md_links(scaled(10_000, scale)),
+    )?;
 
     // --- Rust ---
-    {
-        let n = scaled(15_000, scale);
-        let mut s = String::with_capacity(n * 40 + 64);
-        s.push_str("pub fn big(x: i32) -> i32 {\n    match x {\n");
-        for i in 0..n {
-            let _ = writeln!(&mut s, "        {i} => x.wrapping_add({i}),");
-        }
-        s.push_str("        _ => 0,\n    }\n}\n");
-        write_fixture(out, "rust/wide_15k_match.rs", &s)?;
-    }
+    write_fixture(
+        out,
+        "rust/wide_15k_match.rs",
+        &gen_rust_match(scaled(15_000, scale)),
+    )?;
 
     // --- Remaining 5 languages (SQL, TOML, Bash, Elixir, Haskell) ---
-    {
-        let n = scaled(5_000, scale);
-        let mut s = String::with_capacity(n * 56);
-        for i in 0..n {
-            let _ = writeln!(
-                &mut s,
-                "SELECT id, name FROM users_{} WHERE status = {i};",
-                i % 32
-            );
-        }
-        write_fixture(out, "sql/wide_5k_queries.sql", &s)?;
-    }
-    {
-        let n = scaled(3_500, scale);
-        let mut s = String::with_capacity(n * 56);
-        for i in 0..n {
-            let _ = writeln!(
-                &mut s,
-                "[section_{i}]\nkey_{i} = \"val_{i}\"\ncount = {i}\n"
-            );
-        }
-        write_fixture(out, "toml/wide_10k_keys.toml", &s)?;
-    }
-    {
-        let n = scaled(5_000, scale);
-        let mut s = String::with_capacity(n * 48 + 48);
-        s.push_str("#!/usr/bin/env bash\nset -euo pipefail\n");
-        for i in 0..n {
-            let _ = writeln!(&mut s, "var_{i}=\"hello_{i}\"\necho \"${{var_{i}}}\"");
-        }
-        write_fixture(out, "bash/wide_10k_cmds.sh", &s)?;
-    }
+    write_fixture(
+        out,
+        "sql/wide_5k_queries.sql",
+        &gen_sql_queries(scaled(5_000, scale)),
+    )?;
+    write_fixture(
+        out,
+        "toml/wide_10k_keys.toml",
+        &gen_toml_sections(scaled(3_500, scale)),
+    )?;
+    write_fixture(
+        out,
+        "bash/wide_10k_cmds.sh",
+        &gen_bash_commands(scaled(5_000, scale)),
+    )?;
     {
         let depth = 250_usize;
         let mut s = String::with_capacity(depth * 20 + 64);
@@ -576,16 +712,11 @@ pub(crate) fn generate_synthetic_torture_fixtures(out: &Path, scale: f64) -> Res
         }
         write_fixture(out, "bash/deep_250_nest.sh", &s)?;
     }
-    {
-        let n = scaled(5_000, scale);
-        let mut s = String::with_capacity(n * 36 + 32);
-        s.push_str("defmodule BigMod do\n");
-        for i in 0..n {
-            let _ = writeln!(&mut s, "  def fn_{i}(x), do: x + {i}");
-        }
-        s.push_str("end\n");
-        write_fixture(out, "elixir/wide_5k_defs.ex", &s)?;
-    }
+    write_fixture(
+        out,
+        "elixir/wide_5k_defs.ex",
+        &gen_elixir_defs(scaled(5_000, scale)),
+    )?;
     {
         let depth = 250_usize;
         let mut s = String::with_capacity(depth * 14 + 64);
@@ -600,15 +731,11 @@ pub(crate) fn generate_synthetic_torture_fixtures(out: &Path, scale: f64) -> Res
         s.push_str("  end\nend\n");
         write_fixture(out, "elixir/deep_250_nest.ex", &s)?;
     }
-    {
-        let n = scaled(5_000, scale);
-        let mut s = String::with_capacity(n * 44 + 32);
-        s.push_str("module BigMod where\n\n");
-        for i in 0..n {
-            let _ = writeln!(&mut s, "fn{i} :: Int -> Int\nfn{i} x = x + {i}");
-        }
-        write_fixture(out, "haskell/wide_5k_defs.hs", &s)?;
-    }
+    write_fixture(
+        out,
+        "haskell/wide_5k_defs.hs",
+        &gen_haskell_defs(scaled(5_000, scale)),
+    )?;
     {
         let depth = 250_usize;
         let mut s = String::with_capacity(depth * 24 + 64);

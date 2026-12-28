@@ -111,7 +111,7 @@ pub(super) const REAL_CASES: [RealCaseSpec; 16] = [
     },
 ];
 
-pub(super) const SYNTH_CASES: [SynthCaseSpec; 38] = [
+pub(super) const SYNTH_CASES: [SynthCaseSpec; 41] = [
     SynthCaseSpec {
         label: "synth/json-wide-50k",
         mode: "json-vacuum",
@@ -301,5 +301,20 @@ pub(super) const SYNTH_CASES: [SynthCaseSpec; 38] = [
         label: "synth/haskell-deep-250",
         mode: "haskell",
         rel_file: "haskell/deep_250_nest.hs",
+    },
+    SynthCaseSpec {
+        label: "synth/json-eslint-wide-50k",
+        mode: "json",
+        rel_file: "json/wide_50k_members.json",
+    },
+    SynthCaseSpec {
+        label: "synth/yaml-lint-wide-5k",
+        mode: "yaml",
+        rel_file: "yaml/wide_5k_schemas.yaml",
+    },
+    SynthCaseSpec {
+        label: "synth/tastemaker-wide-15k-match",
+        mode: "tastemaker",
+        rel_file: "rust/wide_15k_match.rs",
     },
 ];

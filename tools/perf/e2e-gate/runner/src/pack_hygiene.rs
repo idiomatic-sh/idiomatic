@@ -25,6 +25,11 @@ struct CanonicalPack {
     smoke_content: &'static str,
 }
 
+#[cfg(test)]
+pub(crate) fn canonical_modes() -> impl Iterator<Item = &'static str> {
+    CANONICAL_PACKS.iter().map(|pack| pack.mode)
+}
+
 const CANONICAL_PACKS: [CanonicalPack; 18] = [
     CanonicalPack {
         lang_dir: "bash",
