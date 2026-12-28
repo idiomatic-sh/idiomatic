@@ -5128,10 +5128,12 @@ pub(crate) mod structural {
             }
         }
 
+        type SingleFileResult = (SyntaxAcceptance, Vec<MatchHit>, Vec<DiagnosticSpan>);
+
         #[derive(Default)]
         struct SingleFileSink {
             chunks: Mutex<Vec<MatchHit>>,
-            result: Mutex<Option<(SyntaxAcceptance, Vec<MatchHit>, Vec<DiagnosticSpan>)>>,
+            result: Mutex<Option<SingleFileResult>>,
         }
 
         impl QuerySinkPort for SingleFileSink {
@@ -5163,7 +5165,7 @@ pub(crate) mod structural {
             path: &str,
             bytes: &[u8],
             meta: FileContextMeta,
-        ) -> Result<(SyntaxAcceptance, Vec<MatchHit>, Vec<DiagnosticSpan>), RunError> {
+        ) -> Result<SingleFileResult, RunError> {
             let loader = SingleFileLoader { bytes, meta };
             let sink = SingleFileSink::default();
             let _report = runner.run_stream(
