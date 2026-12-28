@@ -21,6 +21,9 @@ pub const RETAIN_NODE_CAP: usize = 65_536_usize;
 /// Maximum sparse non-plain node-flag entries retained on worker storage between files.
 pub const RETAIN_NODE_FLAG_CAP: usize = 256_usize;
 
+/// Maximum dense 1-bit-per-node flag words retained on worker storage between files (8 KiB).
+pub const RETAIN_NODE_FLAG_BITS_CAP: usize = RETAIN_NODE_CAP / 64_usize;
+
 /// Maximum block-scalar metadata entries retained on worker storage between files.
 pub const RETAIN_BLOCK_SCALAR_CAP: usize = 256_usize;
 

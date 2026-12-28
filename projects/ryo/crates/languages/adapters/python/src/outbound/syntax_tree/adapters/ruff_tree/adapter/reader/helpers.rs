@@ -5,6 +5,7 @@ use super::super::super::passes::semantic::OccSummary;
 use super::super::super::passes::{
     annotations, binding_target, facts, semantic_arena, semantic_qual, token_masks, walk,
 };
+use super::super::super::schemas;
 use super::super::super::types::{
     AnnotationLookup, AnnotationOrigin, AnnotationSource, FactBytesLookup, PackedOrigin,
     ParentNode, PyInterestTable, PyNode, ScopedSpan, SourceText, SpanKey, TokenKindMasks,
@@ -101,9 +102,11 @@ impl<'ast, I> RuffTreeReader<'ast, I> {
                 annotations::lookup(self.annotations, node.origin, SpanKey::from(lit.range()))
             && let Some(entry) = self.annotations.entries.get(idx.0)
         {
+            let ast = AnyNodeRef::from(entry.parsed.expr());
             out.push(PyNode {
-                ast: AnyNodeRef::from(entry.parsed.expr()),
+                ast,
                 parent: ParentNode::Node(node.ast),
+                kind: schemas::node_kind_bits(ast, node.strings),
                 field: Field::Value,
                 field_code: FieldCode::from(Field::Value),
                 strings: node.strings,

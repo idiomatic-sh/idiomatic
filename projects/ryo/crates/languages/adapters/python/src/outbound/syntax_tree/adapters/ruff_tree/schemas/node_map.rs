@@ -4,10 +4,73 @@ use super::super::types::StringContext;
 use crate::domain::extras::types::Extra;
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::types::{self as syntax_types, Kind};
-use ruff_python_ast::{AnyNodeRef, NodeKind as RuffNode};
-use ryo_language::KindBits;
+use ruff_python_ast::{AnyNodeRef, NodeKind as RuffNode, Stmt};
+use ryo_language::{Flag, KindBits};
 
-/// Expands exhaustive single-table O(1) `map_ruff_node_bits` and `map_ruff_node` functions.
+/// Fast classification of a Python `Stmt` into its `KindBits` and leaf-ness (without `operator_tag`).
+#[derive(Clone, Copy)]
+pub(in super::super) enum StmtKindInfo {
+    /// Statement has `OperatorTag::Absent` with precomputed `KindBits` and leaf flag.
+    NoTag(KindBits, Flag),
+    /// Statement carries an operator tag (`Stmt::AugAssign`) and needs general dispatch.
+    WithTag,
+}
+
+/// Build a non-leaf `StmtKindInfo` for a statement `Node`.
+#[inline]
+const fn stmt_branch(node: Node) -> StmtKindInfo {
+    StmtKindInfo::NoTag(syntax_types::kind_bits(Kind::Node(node)), Flag::Lowered)
+}
+
+/// Build a leaf `StmtKindInfo` for a statement `Node`.
+#[inline]
+const fn stmt_leaf(node: Node) -> StmtKindInfo {
+    StmtKindInfo::NoTag(syntax_types::kind_bits(Kind::Node(node)), Flag::Raised)
+}
+
+/// Classify a Python `Stmt` directly without going through `AnyNodeRef::kind()`.
+#[inline]
+pub(in super::super) const fn stmt_kind_info(stmt: &Stmt) -> StmtKindInfo {
+    match stmt {
+        Stmt::AugAssign(_) => StmtKindInfo::WithTag,
+        Stmt::Assign(_) => const { stmt_branch(Node::Assign) },
+        Stmt::Expr(_) => const { stmt_branch(Node::Expr) },
+        Stmt::If(_) => const { stmt_branch(Node::If) },
+        Stmt::Return(_) => const { stmt_branch(Node::Return) },
+        Stmt::FunctionDef(node) if node.is_async => const { stmt_branch(Node::AsyncFunctionDef) },
+        Stmt::FunctionDef(_) => const { stmt_branch(Node::FunctionDef) },
+        Stmt::For(node) if node.is_async => const { stmt_branch(Node::AsyncFor) },
+        Stmt::For(_) => const { stmt_branch(Node::For) },
+        Stmt::AnnAssign(_) => const { stmt_branch(Node::AnnAssign) },
+        Stmt::With(node) if node.is_async => const { stmt_branch(Node::AsyncWith) },
+        Stmt::With(_) => const { stmt_branch(Node::With) },
+        Stmt::ImportFrom(_) => const { stmt_branch(Node::ImportFrom) },
+        Stmt::Import(_) => const { stmt_branch(Node::Import) },
+        Stmt::ClassDef(_) => const { stmt_branch(Node::ClassDef) },
+        Stmt::Assert(_) => const { stmt_branch(Node::Assert) },
+        Stmt::Raise(_) => const { stmt_branch(Node::Raise) },
+        Stmt::Try(_) => const { stmt_branch(Node::Try) },
+        Stmt::While(_) => const { stmt_branch(Node::While) },
+        Stmt::Delete(_) => const { stmt_branch(Node::Delete) },
+        Stmt::TypeAlias(_) => const { stmt_branch(Node::TypeAlias) },
+        Stmt::Match(_) => const { stmt_branch(Node::Match) },
+        Stmt::Global(_) => const { stmt_branch(Node::Global) },
+        Stmt::Nonlocal(_) => const { stmt_branch(Node::Nonlocal) },
+        Stmt::Pass(_) => const { stmt_leaf(Node::Pass) },
+        Stmt::Break(_) => const { stmt_leaf(Node::Break) },
+        Stmt::Continue(_) => const { stmt_leaf(Node::Continue) },
+        Stmt::IpyEscapeCommand(_) => {
+            const {
+                StmtKindInfo::NoTag(
+                    syntax_types::kind_bits(Kind::Extra(Extra::IpyEscapeCommand)),
+                    Flag::Raised,
+                )
+            }
+        }
+    }
+}
+
+/// Expands exhaustive single-table O(1) `base_any_node_kind_bits` and `map_ruff_node` functions.
 macro_rules! node_kind_map {
     (
         nodes { $( $nd_src:ident => $nd_dst:ident, )* }
@@ -15,29 +78,24 @@ macro_rules! node_kind_map {
         extras { $( $ex_src:ident => $ex_dst:ident, )* }
         extra_groups { $( [ $( $eg_src:ident ),+ $(,)? ] => $eg_dst:ident, )* }
     ) => {
-        /// Exhaustively map `ruff_python_ast::NodeKind` directly to compile-time `KindBits`.
+        /// Pure constant-table mapping from `AnyNodeRef` discriminant directly to `KindBits` (no `node.kind()` indirection).
         #[inline]
-        const fn map_ruff_node_bits(kind: RuffNode, strings: StringContext) -> KindBits {
-            match kind {
-                $( RuffNode::$nd_src => const {
+        const fn base_any_node_kind_bits(node: AnyNodeRef<'_>) -> KindBits {
+            match node {
+                $( AnyNodeRef::$nd_src(_) => const {
                     syntax_types::kind_bits(Kind::Node(Node::$nd_dst))
                 }, )*
-                $( $( RuffNode::$ng_src )|+ => const {
+                $( $( AnyNodeRef::$ng_src(_) )|+ => const {
                     syntax_types::kind_bits(Kind::Node(Node::$ng_dst))
                 }, )*
-                $( RuffNode::$ex_src => const {
+                $( AnyNodeRef::$ex_src(_) => const {
                     syntax_types::kind_bits(Kind::Extra(Extra::$ex_dst))
                 }, )*
-                $( $( RuffNode::$eg_src )|+ => const {
+                $( $( AnyNodeRef::$eg_src(_) )|+ => const {
                     syntax_types::kind_bits(Kind::Extra(Extra::$eg_dst))
                 }, )*
-                RuffNode::InterpolatedElement => match strings {
-                    StringContext::Template => {
-                        const { syntax_types::kind_bits(Kind::Node(Node::Interpolation)) }
-                    }
-                    StringContext::Formatted => {
-                        const { syntax_types::kind_bits(Kind::Node(Node::FormattedValue)) }
-                    }
+                AnyNodeRef::InterpolatedElement(_) => const {
+                    syntax_types::kind_bits(Kind::Node(Node::FormattedValue))
                 },
             }
         }
@@ -163,7 +221,7 @@ node_kind_map! {
     }
 }
 
-/// Map a Ruff AST node directly to compile-time `KindBits`, preserving async statement forms.
+/// Map a Ruff AST node directly to compile-time `KindBits`, preserving async and template-string forms.
 #[inline]
 pub(in super::super) fn node_kind_bits(node: AnyNodeRef<'_>, strings: StringContext) -> KindBits {
     if let AnyNodeRef::StmtFunctionDef(stmt) = node
@@ -181,5 +239,8 @@ pub(in super::super) fn node_kind_bits(node: AnyNodeRef<'_>, strings: StringCont
     {
         return const { syntax_types::kind_bits(Kind::Node(Node::AsyncWith)) };
     }
-    map_ruff_node_bits(node.kind(), strings)
+    if matches!(node, AnyNodeRef::InterpolatedElement(_)) && strings == StringContext::Template {
+        return const { syntax_types::kind_bits(Kind::Node(Node::Interpolation)) };
+    }
+    base_any_node_kind_bits(node)
 }

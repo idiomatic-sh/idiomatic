@@ -1,13 +1,13 @@
 //! Worker-local storage management, bounded retention caps, and auxiliary YAML invariant checks.
 
 use crate::constants::{
-    RETAIN_BLOCK_SCALAR_CAP, RETAIN_COMMENT_CAP, RETAIN_NODE_CAP, RETAIN_NODE_FLAG_CAP,
-    RETAIN_PARSE_FRAME_CAP, RETAIN_SCAN_STACK_CAP, RETAIN_SCAN_TOKEN_CAP,
+    RETAIN_BLOCK_SCALAR_CAP, RETAIN_COMMENT_CAP, RETAIN_NODE_CAP, RETAIN_NODE_FLAG_BITS_CAP,
+    RETAIN_NODE_FLAG_CAP, RETAIN_PARSE_FRAME_CAP, RETAIN_SCAN_STACK_CAP, RETAIN_SCAN_TOKEN_CAP,
 };
 use crate::types::{
     YamlBlockScalarHeader, YamlBlockScalarInfo, YamlCommentSpan, YamlField, YamlFlowState,
-    YamlIndentEntry, YamlNodeFlagEntry, YamlNodeFlags, YamlNodeKind, YamlOptionalNode,
-    YamlParseFrame, YamlParseSummary, YamlParsedView, YamlParser, YamlScanToken,
+    YamlIndentEntry, YamlNodeFlagEntry, YamlNodeFlagState, YamlNodeFlags, YamlNodeKind,
+    YamlOptionalNode, YamlParseFrame, YamlParseSummary, YamlParsedView, YamlParser, YamlScanToken,
     YamlScannerBuffers, YamlSession, YamlSimpleKey, YamlStorage, YamlTokenPresence,
 };
 use ryo_parser::{
@@ -17,6 +17,34 @@ use ryo_parser::{
     validate_monotonic_spans,
 };
 use std::collections::VecDeque;
+
+/// O(1) check whether `index` has any non-`Plain` auxiliary flag bit raised in `bits`.
+#[must_use = "returns whether this preorder index carries a non-Plain YAML node flag"]
+#[inline]
+pub fn has_node_flag(bits: &[u64], index: NodeIndex) -> YamlNodeFlagState {
+    let Ok(idx) = node_index_to_usize(index) else {
+        return YamlNodeFlagState::Plain;
+    };
+    match bits.get(idx >> 6_u32) {
+        Some(&word) if (word & (1_u64 << (idx & 63_usize))) != 0_u64 => YamlNodeFlagState::Flagged,
+        Some(_) | None => YamlNodeFlagState::Plain,
+    }
+}
+
+/// Raise the dense auxiliary flag bit for `index` inside `bits`, extending on demand.
+#[inline]
+pub(crate) fn set_node_flag_bit(bits: &mut Vec<u64>, index: NodeIndex) -> Result<(), ParseError> {
+    let idx = node_index_to_usize(index)?;
+    let word_idx = idx >> 6_u32;
+    let needed = word_idx.saturating_add(1_usize);
+    if bits.len() < needed {
+        bits.resize(needed, 0_u64);
+    }
+    if let Some(word) = bits.get_mut(word_idx) {
+        *word |= 1_u64 << (idx & 63_usize);
+    }
+    Ok(())
+}
 
 /// Look up auxiliary [`YamlNodeFlags`] for `index` in a sorted sparse `entries` slice (`Plain` when omitted).
 #[must_use = "returns the auxiliary YAML node flags for this preorder index"]
@@ -52,6 +80,7 @@ impl YamlStorage {
             parse_frames: Vec::new(),
             builder: FlatTreeBuilder::empty(),
             node_flags: Vec::new(),
+            node_flag_bits: Vec::new(),
             block_scalars: Vec::new(),
             present_tokens: YamlTokenPresence::EMPTY,
         }
@@ -64,6 +93,7 @@ impl YamlStorage {
         YamlParsedView {
             tree: self.tree(),
             node_flags: self.node_flags(),
+            node_flag_bits: self.node_flag_bits(),
             block_scalars: self.block_scalars(),
             comment_spans: self.comment_spans(),
             present_tokens: self.present_tokens,
@@ -82,6 +112,13 @@ impl YamlStorage {
     #[inline]
     pub fn node_flags(&self) -> &[YamlNodeFlagEntry] {
         self.node_flags.as_slice()
+    }
+
+    /// Borrow the dense 1-bit-per-node auxiliary flag bitset slice.
+    #[must_use = "returns the dense 1-bit-per-node YAML auxiliary flag bitset"]
+    #[inline]
+    pub fn node_flag_bits(&self) -> &[u64] {
+        self.node_flag_bits.as_slice()
     }
 
     /// Return the exact bitset of YAML 1.2 lexical tokens observed during the most recent parse.
@@ -206,6 +243,11 @@ impl YamlStorage {
                     .saturating_mul(size_of::<YamlNodeFlagEntry>()),
             )
             .saturating_add(
+                self.node_flag_bits
+                    .capacity()
+                    .saturating_mul(size_of::<u64>()),
+            )
+            .saturating_add(
                 self.block_scalars
                     .capacity()
                     .saturating_mul(size_of::<YamlBlockScalarInfo>()),
@@ -233,6 +275,7 @@ impl YamlStorage {
                 RETAIN_PARSE_FRAME_CAP.saturating_mul(size_of::<(NodeIndex, SiblingLink)>()),
             )
             .saturating_add(RETAIN_NODE_FLAG_CAP.saturating_mul(size_of::<YamlNodeFlagEntry>()))
+            .saturating_add(RETAIN_NODE_FLAG_BITS_CAP.saturating_mul(size_of::<u64>()))
             .saturating_add(
                 RETAIN_BLOCK_SCALAR_CAP.saturating_mul(size_of::<YamlBlockScalarInfo>()),
             );
@@ -244,6 +287,7 @@ impl YamlStorage {
     pub fn retained_elements_cap() -> BufferCapacity {
         let raw = RETAIN_NODE_CAP
             .saturating_add(RETAIN_NODE_FLAG_CAP)
+            .saturating_add(RETAIN_NODE_FLAG_BITS_CAP)
             .saturating_add(RETAIN_BLOCK_SCALAR_CAP)
             .saturating_add(RETAIN_BLOCK_SCALAR_CAP)
             .saturating_add(RETAIN_SCAN_TOKEN_CAP)
@@ -259,6 +303,7 @@ impl ParserStorageServicePort for YamlStorage {
     fn retained_capacity(&self) -> BufferCapacity {
         let total = usize::from(self.builder.retained_capacity())
             .saturating_add(self.node_flags.capacity())
+            .saturating_add(self.node_flag_bits.capacity())
             .saturating_add(self.block_scalars.capacity())
             .saturating_add(self.parse_frames.capacity())
             .saturating_add(self.scanner.tokens.capacity())
@@ -281,6 +326,10 @@ impl ParserStorageServicePort for YamlStorage {
         if self.node_flags.capacity() > RETAIN_NODE_FLAG_CAP {
             self.node_flags.shrink_to(RETAIN_NODE_FLAG_CAP);
         }
+        self.node_flag_bits.clear();
+        if self.node_flag_bits.capacity() > RETAIN_NODE_FLAG_BITS_CAP {
+            self.node_flag_bits.shrink_to(RETAIN_NODE_FLAG_BITS_CAP);
+        }
         self.block_scalars.clear();
         if self.block_scalars.capacity() > RETAIN_BLOCK_SCALAR_CAP {
             self.block_scalars.shrink_to(RETAIN_BLOCK_SCALAR_CAP);
@@ -300,7 +349,11 @@ pub(crate) fn validate_yaml_extra(
 ) -> Result<(), ParseError> {
     let raw = source.as_ref();
     let nodes = storage.builder.nodes();
-    validate_node_flags(nodes, storage.node_flags.as_slice())?;
+    validate_node_flags(
+        nodes,
+        storage.node_flags.as_slice(),
+        storage.node_flag_bits.as_slice(),
+    )?;
     validate_block_scalars(nodes, storage.block_scalars.as_slice(), raw)?;
     validate_monotonic_spans(
         storage
@@ -313,12 +366,14 @@ pub(crate) fn validate_yaml_extra(
     .map_err(ParseError::from)
 }
 
-/// Validate strictly sorted sparse auxiliary `node_flags` entries against `nodes` bounds.
+/// Validate strictly sorted sparse auxiliary `node_flags` entries and exact parity with `node_flag_bits`.
 fn validate_node_flags(
     nodes: &[FlatNode<YamlNodeKind, YamlField>],
     node_flags: &[YamlNodeFlagEntry],
+    node_flag_bits: &[u64],
 ) -> Result<(), ParseError> {
     let mut prev_node = YamlOptionalNode::Absent;
+    let mut non_plain_count = 0_usize;
     for &entry in node_flags {
         if let YamlOptionalNode::At(prev) = prev_node
             && entry.node_index <= prev
@@ -339,7 +394,32 @@ fn validate_node_flags(
                 },
             ));
         }
+        let expected_bit = if entry.flags == YamlNodeFlags::Plain {
+            YamlNodeFlagState::Plain
+        } else {
+            non_plain_count = non_plain_count.saturating_add(1_usize);
+            YamlNodeFlagState::Flagged
+        };
+        if has_node_flag(node_flag_bits, entry.node_index) != expected_bit {
+            return Err(ParseError::InvalidTree(
+                TreeInvariantError::NodeOutOfBounds {
+                    index: u32::from(entry.node_index),
+                    len: nodes.len(),
+                },
+            ));
+        }
         prev_node = YamlOptionalNode::At(entry.node_index);
+    }
+    let set_bits = node_flag_bits.iter().fold(0_usize, |acc, &word| {
+        acc.saturating_add(usize::try_from(word.count_ones()).unwrap_or(usize::MAX))
+    });
+    if set_bits != non_plain_count {
+        return Err(ParseError::InvalidTree(
+            TreeInvariantError::NodeOutOfBounds {
+                index: u32::try_from(set_bits).unwrap_or(u32::MAX),
+                len: nodes.len(),
+            },
+        ));
     }
     Ok(())
 }

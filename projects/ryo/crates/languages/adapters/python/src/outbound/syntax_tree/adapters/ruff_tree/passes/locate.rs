@@ -318,9 +318,11 @@ impl<'ast> Locator<'_, '_, 'ast> {
             return NodeLookup::Absent;
         };
         self.sink.push(lit_node);
+        let ast = AnyNodeRef::from(entry.parsed.expr());
         NodeLookup::Found(PyNode {
-            ast: AnyNodeRef::from(entry.parsed.expr()),
+            ast,
             parent: ParentNode::Node(lit_node.ast),
+            kind: super::super::schemas::node_kind_bits(ast, lit_node.strings),
             field: Field::Value,
             field_code: FieldCode::from(Field::Value),
             strings: lit_node.strings,

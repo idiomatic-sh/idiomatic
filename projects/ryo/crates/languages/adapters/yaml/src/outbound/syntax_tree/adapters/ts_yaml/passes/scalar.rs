@@ -3,7 +3,6 @@
 use super::super::schemas;
 use super::super::types::{EscapedCodePoint, FactMiss, FlatYamlNode, HexDigits, SourceText};
 use core::str::Chars;
-use ryo_language::Flag;
 use ryo_parser_yaml::{YamlBlockChomp, YamlBlockScalarInfo, YamlBlockStyle};
 
 /// Previous non-empty content line category while folding a YAML 1.2 `>` block scalar.
@@ -437,14 +436,67 @@ pub(super) fn decode_block_scalar(
     Ok(out)
 }
 
-/// Return `Flag::Raised` when `text` contains a line break requiring YAML 1.2 flow scalar folding.
+/// Trim leading and trailing ASCII YAML whitespace (` `, `\t`, `\r`, `\n`) in O(1) when already trimmed.
 #[inline]
-pub(super) fn contains_line_break(text: &str) -> Flag {
-    if text.as_bytes().contains(&b'\n') || text.as_bytes().contains(&b'\r') {
-        Flag::Raised
-    } else {
-        Flag::Lowered
+pub(super) fn trim_ascii_yaml_ws(bytes: &[u8]) -> &[u8] {
+    let (Some(&first), Some(&last)) = (bytes.first(), bytes.last()) else {
+        return bytes;
+    };
+    if first > b' ' && last > b' ' {
+        return bytes;
     }
+    let mut start = 0_usize;
+    let mut end = bytes.len();
+    while start < end
+        && bytes
+            .get(start)
+            .is_some_and(|&byte| matches!(byte, b' ' | b'\t' | b'\r' | b'\n'))
+    {
+        start = start.saturating_add(1_usize);
+    }
+    while end > start
+        && bytes
+            .get(end.saturating_sub(1_usize))
+            .is_some_and(|&byte| matches!(byte, b' ' | b'\t' | b'\r' | b'\n'))
+    {
+        end = end.saturating_sub(1_usize);
+    }
+    let Some(slice) = bytes.get(start..end) else {
+        return b"";
+    };
+    slice
+}
+
+/// Trim leading and trailing ASCII YAML whitespace (` `, `\t`, `\r`, `\n`) from valid UTF-8 `&str`.
+#[inline]
+pub(super) fn trim_ascii_yaml_ws_str(text: &str) -> &str {
+    let bytes = text.as_bytes();
+    let (Some(&first), Some(&last)) = (bytes.first(), bytes.last()) else {
+        return text;
+    };
+    if first > b' ' && last > b' ' {
+        return text;
+    }
+    let mut start = 0_usize;
+    let mut end = bytes.len();
+    while start < end
+        && bytes
+            .get(start)
+            .is_some_and(|&byte| matches!(byte, b' ' | b'\t' | b'\r' | b'\n'))
+    {
+        start = start.saturating_add(1_usize);
+    }
+    while end > start
+        && bytes
+            .get(end.saturating_sub(1_usize))
+            .is_some_and(|&byte| matches!(byte, b' ' | b'\t' | b'\r' | b'\n'))
+    {
+        end = end.saturating_sub(1_usize);
+    }
+    let Some(slice) = text.get(start..end) else {
+        return "";
+    };
+    slice
 }
 
 /// Stateful folder accumulating YAML 1.2 multiline plain scalar lines directly into `out`.
@@ -482,7 +534,7 @@ impl PlainFolder<'_> {
 
 /// Fold a YAML 1.2 multiline plain scalar directly into `out` in one linear pass.
 pub(super) fn fold_plain_scalar_into(raw: &str, out: &mut String) {
-    let trimmed = raw.trim_matches([' ', '\t', '\r', '\n']);
+    let trimmed = trim_ascii_yaml_ws_str(raw);
     out.reserve(trimmed.len());
     let bytes = trimmed.as_bytes();
     let mut line_start = 0_usize;

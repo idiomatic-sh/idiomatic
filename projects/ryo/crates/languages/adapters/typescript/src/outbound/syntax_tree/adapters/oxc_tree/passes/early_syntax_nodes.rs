@@ -1,20 +1,15 @@
 //! Sound per-file present-node bitmask fused into `early_syntax::collect` for `AbsentNodeMask`.
 
-mod ts_types;
-
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::types::{self as syntax_types, Kind};
 use oxc_ast::ast::{
-    ArrowFunctionExpression, BindingPattern, Class, ClassType, ExportAllDeclaration,
-    ExportNamedDeclaration, Expression, FormalParameters, Function, FunctionType,
-    ImportDeclaration, ImportDeclarationSpecifier, JSXElementName, JSXMemberExpressionObject,
-    ModuleExportName, PropertyKey, TSClassImplements, TSEnumDeclaration, TSEnumMemberName,
-    TSImportEqualsDeclaration, TSIndexSignature, TSInterfaceDeclaration, TSModuleReference,
-    TSSignature, TSType, TSTypeAliasDeclaration, TSTypeAnnotation, TSTypeName,
-    TSTypeParameterDeclaration, TSTypeParameterInstantiation, WithClause,
+    ArrowFunctionExpression, Class, ClassType, ExportAllDeclaration, ExportNamedDeclaration,
+    Function, FunctionType, ImportDeclaration, ImportDeclarationSpecifier, JSXElementName,
+    JSXMemberExpressionObject, ModuleExportName, PropertyKey, TSEnumDeclaration, TSEnumMemberName,
+    TSImportEqualsDeclaration, TSModuleReference, WithClause,
 };
+use ryo_language::KindBits;
 use ryo_language::walk::concepts::syntax_tree::schema::KindMask;
-use ryo_language::{Flag, KindBits};
 use strum::EnumCount as _;
 
 /// Compile-time guarantee that all TypeScript `Node` kind codes fit inside four 64-bit words.
@@ -60,7 +55,123 @@ const fn all_node_words() -> [u64; 4] {
 }
 
 /// Dense 256-bit mask of all `Node` kind codes (`0..Node::COUNT`).
-pub(super) const ALL_NODE_WORDS: [u64; 4] = all_node_words();
+const ALL_NODE_WORDS: [u64; 4] = all_node_words();
+
+/// All `Node` kinds reachable inside unwalked TypeScript type annotations, signatures,
+/// type parameters, interface bodies, and ambient parameter lists.
+const TS_TYPE_REACHABLE_NODES: &[Node] = &[
+    // TypeScript type, signature, type-parameter, and modifier-keyword nodes.
+    Node::TSAbstractAccessorProperty,
+    Node::TSAbstractKeyword,
+    Node::TSAbstractMethodDefinition,
+    Node::TSAbstractPropertyDefinition,
+    Node::TSAnyKeyword,
+    Node::TSArrayType,
+    Node::TSAsyncKeyword,
+    Node::TSBigIntKeyword,
+    Node::TSBooleanKeyword,
+    Node::TSCallSignatureDeclaration,
+    Node::TSClassImplements,
+    Node::TSConditionalType,
+    Node::TSConstructorType,
+    Node::TSConstructSignatureDeclaration,
+    Node::TSDeclareKeyword,
+    Node::TSExportKeyword,
+    Node::TSFunctionType,
+    Node::TSImportType,
+    Node::TSIndexedAccessType,
+    Node::TSIndexSignature,
+    Node::TSInferType,
+    Node::TSInterfaceBody,
+    Node::TSInterfaceHeritage,
+    Node::TSIntersectionType,
+    Node::TSIntrinsicKeyword,
+    Node::TSLiteralType,
+    Node::TSMappedType,
+    Node::TSMethodSignature,
+    Node::TSNamedTupleMember,
+    Node::TSNeverKeyword,
+    Node::TSNullKeyword,
+    Node::TSNumberKeyword,
+    Node::TSObjectKeyword,
+    Node::TSOptionalType,
+    Node::TSParameterProperty,
+    Node::TSPrivateKeyword,
+    Node::TSPropertySignature,
+    Node::TSProtectedKeyword,
+    Node::TSPublicKeyword,
+    Node::TSQualifiedName,
+    Node::TSReadonlyKeyword,
+    Node::TSRestType,
+    Node::TSStaticKeyword,
+    Node::TSStringKeyword,
+    Node::TSSymbolKeyword,
+    Node::TSTemplateLiteralType,
+    Node::TSThisType,
+    Node::TSTupleType,
+    Node::TSTypeAnnotation,
+    Node::TSTypeLiteral,
+    Node::TSTypeOperator,
+    Node::TSTypeParameter,
+    Node::TSTypeParameterDeclaration,
+    Node::TSTypeParameterInstantiation,
+    Node::TSTypePredicate,
+    Node::TSTypeQuery,
+    Node::TSTypeReference,
+    Node::TSUndefinedKeyword,
+    Node::TSUnionType,
+    Node::TSUnknownKeyword,
+    Node::TSVoidKeyword,
+    // Non-TS syntax nodes that can appear inside TS types, signatures, parameters, or computed keys.
+    Node::Identifier,
+    Node::PrivateIdentifier,
+    Node::ThisExpression,
+    Node::Literal,
+    Node::TemplateLiteral,
+    Node::TemplateElement,
+    Node::UnaryExpression,
+    Node::MemberExpression,
+    Node::ObjectExpression,
+    Node::Property,
+    Node::SpreadElement,
+    Node::ObjectPattern,
+    Node::ArrayPattern,
+    Node::AssignmentPattern,
+    Node::RestElement,
+    Node::Decorator,
+    Node::CallExpression,
+    Node::BinaryExpression,
+    Node::LogicalExpression,
+    Node::ConditionalExpression,
+    Node::ArrayExpression,
+    Node::NewExpression,
+    Node::ChainExpression,
+    Node::TaggedTemplateExpression,
+    Node::SequenceExpression,
+    Node::UpdateExpression,
+    Node::AssignmentExpression,
+];
+
+/// Build the compile-time 256-bit conservative presence mask for unwalked TS type/signature subtrees.
+const fn ts_type_present_words() -> [u64; 4] {
+    let mut words = [0_u64; 4];
+    let mut rem = TS_TYPE_REACHABLE_NODES;
+    while let [head, tail @ ..] = rem {
+        let code = syntax_types::kind_bits(Kind::Node(*head)).0;
+        let bit = 1_u64 << (code & 63_u16);
+        match code >> 6_u16 {
+            0_u16 => words[0] |= bit,
+            1_u16 => words[1] |= bit,
+            2_u16 => words[2] |= bit,
+            _ => words[3] |= bit,
+        }
+        rem = tail;
+    }
+    words
+}
+
+/// Precomputed conservative mask merged once per non-empty TS/TSX file instead of walking `TSType`/`TSSignature`.
+const TS_TYPE_PRESENT_WORDS: [u64; 4] = ts_type_present_words();
 
 /// Iterator yielding every raised `KindBits` from a 256-bit `[u64; 4]` bitset.
 struct BitWordsIter {
@@ -88,18 +199,6 @@ impl Iterator for BitWordsIter {
     }
 }
 
-/// Iterative worklist task for marking TypeScript type and signature subtrees without recursion.
-pub(super) enum TsMarkTask<'a> {
-    /// Mark one `TSType` subtree.
-    Type(&'a TSType<'a>),
-    /// Mark one `TSSignature` subtree.
-    Sig(&'a TSSignature<'a>),
-    /// Mark one `FormalParameters` subtree inside a TS signature or ambient function.
-    Params(&'a FormalParameters<'a>),
-    /// Mark one `BindingPattern` subtree inside a TS signature or ambient function.
-    Binding(&'a BindingPattern<'a>),
-}
-
 /// Bitset accumulating every `ESTree` `Node` kind present in one parsed Oxc program.
 pub(in super::super) struct PresentNodes {
     /// Dense 256-bit presence mask indexed by `KindBits(Kind::Node(node))`.
@@ -115,6 +214,15 @@ impl PresentNodes {
         Self { words: [0_u64; 4] }
     }
 
+    /// Conservatively pre-seed all TS type, signature, and type-parameter kinds in O(1).
+    #[inline]
+    pub(super) fn mark_ts_type_kinds(&mut self) {
+        self.words[0] |= TS_TYPE_PRESENT_WORDS[0];
+        self.words[1] |= TS_TYPE_PRESENT_WORDS[1];
+        self.words[2] |= TS_TYPE_PRESENT_WORDS[2];
+        self.words[3] |= TS_TYPE_PRESENT_WORDS[3];
+    }
+
     /// Record one `Node` kind as present in O(1) (single shift + OR).
     #[inline]
     pub(super) fn mark(&mut self, node: Node) {
@@ -122,12 +230,6 @@ impl PresentNodes {
         if let Some(word) = self.words.get_mut(idx >> 6_u32) {
             *word |= 1_u64 << (idx & 63_usize);
         }
-    }
-
-    /// Mark every `Node` kind potentially present when an opaque arbitrary expression appears inside a TS type.
-    #[inline]
-    pub(super) fn mark_all_nodes(&mut self) {
-        self.words = ALL_NODE_WORDS;
     }
 
     /// Complement `self.words` against `ALL_NODE_WORDS` to produce the exact `AbsentNodeMask` bitset.
@@ -244,10 +346,8 @@ impl PresentNodes {
                 | PropertyKey::RegExpLiteral(_)
         ) {
             self.mark(Node::Literal);
-        } else if let Some(expr) = key.as_expression() {
-            self.mark_simple_expr_or_all(expr);
         } else {
-            // Exhausted `PropertyKey` variants.
+            self.words = ALL_NODE_WORDS;
         }
     }
 
@@ -283,7 +383,8 @@ impl PresentNodes {
         }
     }
 
-    /// Mark class header, decorators, type parameters, super type arguments, and `implements`.
+    /// Mark class header and decorator kinds without walking TypeScript type/implements subtrees.
+    #[inline]
     pub(super) fn mark_class_header(&mut self, class: &Class<'_>) {
         self.mark(match class.r#type {
             ClassType::ClassDeclaration => Node::ClassDeclaration,
@@ -296,23 +397,11 @@ impl PresentNodes {
         if !class.decorators.is_empty() {
             self.mark(Node::Decorator);
         }
-        if let Some(params) = class.type_parameters.as_deref() {
-            self.mark_type_params(params);
-        }
-        if let Some(args) = class.super_type_arguments.as_deref() {
-            self.mark_type_args(args);
-        }
-        for imp in &class.implements {
-            self.mark_class_implements(imp);
-        }
     }
 
-    /// Mark function header, type parameters, `this` param, formal params, return type, and body.
-    pub(super) fn mark_function_header(
-        &mut self,
-        func: &Function<'_>,
-        include_binding_patterns: Flag,
-    ) {
+    /// Mark function header and body wrapper kinds without walking TypeScript type annotations.
+    #[inline]
+    pub(super) fn mark_function_header(&mut self, func: &Function<'_>) {
         self.mark(match func.r#type {
             FunctionType::FunctionDeclaration => Node::FunctionDeclaration,
             FunctionType::FunctionExpression => Node::FunctionExpression,
@@ -321,19 +410,6 @@ impl PresentNodes {
         });
         if func.id.is_some() {
             self.mark(Node::Identifier);
-        }
-        if let Some(params) = func.type_parameters.as_deref() {
-            self.mark_type_params(params);
-        }
-        if let Some(this_p) = func.this_param.as_deref() {
-            self.mark(Node::Identifier);
-            if let Some(ty) = this_p.type_annotation.as_deref() {
-                self.mark_type_annotation(ty);
-            }
-        }
-        self.mark_formal_params(&func.params, include_binding_patterns);
-        if let Some(ret) = func.return_type.as_deref() {
-            self.mark_type_annotation(ret);
         }
         if let Some(body) = &func.body {
             self.mark(Node::BlockStatement);
@@ -344,16 +420,10 @@ impl PresentNodes {
         }
     }
 
-    /// Mark arrow function header, type parameters, formal params, return type, and block body.
+    /// Mark arrow function header and block body kinds without walking TypeScript type annotations.
+    #[inline]
     pub(super) fn mark_arrow_header(&mut self, arrow: &ArrowFunctionExpression<'_>) {
         self.mark(Node::ArrowFunctionExpression);
-        if let Some(params) = arrow.type_parameters.as_deref() {
-            self.mark_type_params(params);
-        }
-        self.mark_formal_params(&arrow.params, Flag::Lowered);
-        if let Some(ret) = arrow.return_type.as_deref() {
-            self.mark_type_annotation(ret);
-        }
         if arrow.get_expression().is_none() {
             self.mark(Node::BlockStatement);
             if !arrow.body.directives.is_empty() {
@@ -400,183 +470,5 @@ impl PresentNodes {
                 }
             }
         }
-    }
-
-    /// Mark a simple identifier/member/literal expression directly, else conservatively mark all nodes.
-    pub(super) fn mark_simple_expr_or_all(&mut self, expr: &Expression<'_>) {
-        let mut cur = expr.without_parentheses();
-        loop {
-            if matches!(cur, Expression::Identifier(_)) {
-                self.mark(Node::Identifier);
-                return;
-            } else if matches!(cur, Expression::ThisExpression(_)) {
-                self.mark(Node::ThisExpression);
-                return;
-            } else if matches!(
-                cur,
-                Expression::StringLiteral(_)
-                    | Expression::NumericLiteral(_)
-                    | Expression::BooleanLiteral(_)
-                    | Expression::NullLiteral(_)
-                    | Expression::BigIntLiteral(_)
-                    | Expression::RegExpLiteral(_)
-            ) {
-                self.mark(Node::Literal);
-                return;
-            } else if let Expression::StaticMemberExpression(mem) = cur {
-                self.mark(Node::MemberExpression);
-                self.mark(Node::Identifier);
-                cur = mem.object.without_parentheses();
-            } else {
-                self.mark_all_nodes();
-                return;
-            }
-        }
-    }
-
-    /// Mark a `TSTypeName` chain iteratively.
-    pub(super) fn mark_ts_name(&mut self, mut name: &TSTypeName<'_>) {
-        loop {
-            match name {
-                TSTypeName::IdentifierReference(_) => {
-                    self.mark(Node::Identifier);
-                    return;
-                }
-                TSTypeName::ThisExpression(_) => {
-                    self.mark(Node::ThisExpression);
-                    return;
-                }
-                TSTypeName::QualifiedName(qname) => {
-                    self.mark(Node::TSQualifiedName);
-                    self.mark(Node::Identifier);
-                    name = &qname.left;
-                }
-            }
-        }
-    }
-
-    /// Mark a `TSTypeAnnotation` wrapper and its inner `TSType`.
-    pub(super) fn mark_type_annotation(&mut self, ann: &TSTypeAnnotation<'_>) {
-        self.mark(Node::TSTypeAnnotation);
-        self.mark_ts_type(&ann.type_annotation);
-    }
-
-    /// Mark a `TSTypeParameterDeclaration` and all constraints/defaults iteratively.
-    pub(super) fn mark_type_params(&mut self, decl: &TSTypeParameterDeclaration<'_>) {
-        self.mark(Node::TSTypeParameterDeclaration);
-        let mut stack = Vec::new();
-        ts_types::TsTypeMarker(self).push_type_params_into(decl, &mut stack);
-        ts_types::TsTypeMarker(self).drain_ts_stack(&mut stack);
-    }
-
-    /// Mark a `TSTypeParameterInstantiation` and all type arguments iteratively.
-    pub(super) fn mark_type_args(&mut self, args: &TSTypeParameterInstantiation<'_>) {
-        self.mark(Node::TSTypeParameterInstantiation);
-        let mut stack = Vec::with_capacity(args.params.len());
-        stack.extend(args.params.iter().map(TsMarkTask::Type));
-        ts_types::TsTypeMarker(self).drain_ts_stack(&mut stack);
-    }
-
-    /// Mark a `TSClassImplements` entry iteratively.
-    pub(super) fn mark_class_implements(&mut self, imp: &TSClassImplements<'_>) {
-        self.mark(Node::TSClassImplements);
-        self.mark_ts_name(&imp.expression);
-        if let Some(args) = imp.type_arguments.as_deref() {
-            self.mark_type_args(args);
-        }
-    }
-
-    /// Mark a `TSIndexSignature` iteratively.
-    pub(super) fn mark_ts_index_sig(&mut self, sig: &TSIndexSignature<'_>) {
-        self.mark(Node::TSIndexSignature);
-        let mut stack = Vec::new();
-        for param in &sig.parameters {
-            self.mark(Node::Identifier);
-            self.mark(Node::TSTypeAnnotation);
-            stack.push(TsMarkTask::Type(&param.type_annotation.type_annotation));
-        }
-        self.mark(Node::TSTypeAnnotation);
-        stack.push(TsMarkTask::Type(&sig.type_annotation.type_annotation));
-        ts_types::TsTypeMarker(self).drain_ts_stack(&mut stack);
-    }
-
-    /// Mark a `TSTypeAliasDeclaration` iteratively.
-    pub(super) fn mark_ts_type_alias(&mut self, alias: &TSTypeAliasDeclaration<'_>) {
-        self.mark(Node::TSTypeAliasDeclaration);
-        self.mark(Node::Identifier);
-        let mut stack = Vec::new();
-        if let Some(params) = alias.type_parameters.as_deref() {
-            ts_types::TsTypeMarker(self).push_type_params_into(params, &mut stack);
-        }
-        stack.push(TsMarkTask::Type(&alias.type_annotation));
-        ts_types::TsTypeMarker(self).drain_ts_stack(&mut stack);
-    }
-
-    /// Mark a `TSInterfaceDeclaration` iteratively.
-    pub(super) fn mark_ts_interface(&mut self, iface: &TSInterfaceDeclaration<'_>) {
-        self.mark(Node::TSInterfaceDeclaration);
-        self.mark(Node::Identifier);
-        self.mark(Node::TSInterfaceBody);
-        let mut stack = Vec::new();
-        if let Some(params) = iface.type_parameters.as_deref() {
-            ts_types::TsTypeMarker(self).push_type_params_into(params, &mut stack);
-        }
-        for ext in &iface.extends {
-            self.mark(Node::TSInterfaceHeritage);
-            self.mark_simple_expr_or_all(&ext.expression);
-            if let Some(args) = ext.type_arguments.as_deref() {
-                self.mark(Node::TSTypeParameterInstantiation);
-                stack.extend(args.params.iter().map(TsMarkTask::Type));
-            }
-        }
-        stack.extend(iface.body.body.iter().map(TsMarkTask::Sig));
-        ts_types::TsTypeMarker(self).drain_ts_stack(&mut stack);
-    }
-
-    /// Mark formal parameter wrappers, types, decorators, and (for signatures) binding patterns.
-    pub(super) fn mark_formal_params(
-        &mut self,
-        params: &FormalParameters<'_>,
-        include_binding_patterns: Flag,
-    ) {
-        let mut stack = Vec::new();
-        for param in &params.items {
-            if param.accessibility.is_some() || param.readonly || param.r#override {
-                self.mark(Node::TSParameterProperty);
-            }
-            if param.initializer.is_some() {
-                self.mark(Node::AssignmentPattern);
-            }
-            if !param.decorators.is_empty() {
-                self.mark(Node::Decorator);
-            }
-            if let Some(ty) = param.type_annotation.as_deref() {
-                self.mark(Node::TSTypeAnnotation);
-                stack.push(TsMarkTask::Type(&ty.type_annotation));
-            }
-            if include_binding_patterns == Flag::Raised {
-                stack.push(TsMarkTask::Binding(&param.pattern));
-            }
-        }
-        if let Some(rest) = &params.rest {
-            self.mark(Node::RestElement);
-            if !rest.decorators.is_empty() {
-                self.mark(Node::Decorator);
-            }
-            if let Some(ty) = rest.type_annotation.as_deref() {
-                self.mark(Node::TSTypeAnnotation);
-                stack.push(TsMarkTask::Type(&ty.type_annotation));
-            }
-            if include_binding_patterns == Flag::Raised {
-                stack.push(TsMarkTask::Binding(&rest.rest.argument));
-            }
-        }
-        ts_types::TsTypeMarker(self).drain_ts_stack(&mut stack);
-    }
-
-    /// Mark one `TSType` subtree iteratively.
-    pub(super) fn mark_ts_type(&mut self, ty: &TSType<'_>) {
-        let mut stack = vec![TsMarkTask::Type(ty)];
-        ts_types::TsTypeMarker(self).drain_ts_stack(&mut stack);
     }
 }

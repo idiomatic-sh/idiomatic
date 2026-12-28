@@ -16,6 +16,8 @@ use super::super::types::{
 use super::TreePoint;
 use crate::domain::labels::types::Field;
 use crate::domain::node::interface::NodeServicePort;
+use crate::domain::nodes::types::Node;
+use crate::domain::syntax::types::{self as syntax_types, Kind};
 use core::cell::{Cell, OnceCell, RefCell};
 use ruff_python_ast::{AnyNodeRef, Mod, PythonVersion};
 use ruff_python_parser::Parsed;
@@ -118,13 +120,20 @@ where
         Self: 'a;
 
     fn root(&self) -> Self::Node {
-        let root_ast = match self.parsed.syntax() {
-            Mod::Module(module) => AnyNodeRef::ModModule(module),
-            Mod::Expression(expr) => AnyNodeRef::ModExpression(expr),
+        let (root_ast, kind) = match self.parsed.syntax() {
+            Mod::Module(module) => (
+                AnyNodeRef::ModModule(module),
+                const { syntax_types::kind_bits(Kind::Node(Node::Module)) },
+            ),
+            Mod::Expression(expr) => (
+                AnyNodeRef::ModExpression(expr),
+                const { syntax_types::kind_bits(Kind::Node(Node::Expression)) },
+            ),
         };
         PyNode {
             ast: root_ast,
             parent: ParentNode::Root,
+            kind,
             field: Field::None,
             field_code: self.root_field_code,
             strings: StringContext::Formatted,
@@ -135,7 +144,7 @@ where
     #[inline]
     fn node(&self, node: Self::Node) -> NodeFacts {
         NodeFacts {
-            kind: schemas::node_kind_bits(node.ast, node.strings),
+            kind: node.kind,
             field: node.field_code,
             tag: schemas::operator_tag(node.ast),
             span: self.node_span(node),
@@ -144,7 +153,7 @@ where
 
     #[inline]
     fn node_kind(&self, node: Self::Node) -> KindBits {
-        schemas::node_kind_bits(node.ast, node.strings)
+        node.kind
     }
 
     #[inline]

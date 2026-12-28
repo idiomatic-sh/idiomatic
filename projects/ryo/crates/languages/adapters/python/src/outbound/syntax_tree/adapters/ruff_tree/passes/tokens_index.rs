@@ -2,7 +2,9 @@
 
 use super::super::constants::TOKEN_CSR_SOFT_CAP;
 use super::super::schemas;
-use super::super::types::{AnnotationOrigin, MaskedTokenSpan, PyNode, StringContext, TokenScratch};
+use super::super::types::{
+    AnnotationOrigin, KnownEmit, MaskedTokenSpan, PyNode, StringContext, TokenScratch,
+};
 use super::children;
 use super::children_expr::ChildEmit;
 use crate::domain::labels::types::Field;
@@ -61,6 +63,11 @@ impl<'ast> ChildEmit<'ast> for ChildSpanSink<'_> {
         _: Field,
     ) {
         self.push_range(ast.range());
+    }
+
+    #[inline]
+    fn emit_known(&mut self, child: KnownEmit<'ast>) {
+        self.push_range(child.ast.range());
     }
 
     #[inline]

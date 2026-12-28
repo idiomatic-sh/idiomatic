@@ -2,8 +2,8 @@
 
 use super::super::schemas;
 use super::super::types::{
-    AnnotationLookup, AnnotationOrigin, AnnotationSource, ParentNode, PyInterestTable, PyNode,
-    SpanKey, StringAnnotations, StringContext,
+    AnnotationLookup, AnnotationOrigin, AnnotationSource, KnownEmit, ParentNode, PyInterestTable,
+    PyNode, SpanKey, StringAnnotations, StringContext,
 };
 use super::children;
 use super::children_expr::ChildEmit;
@@ -143,6 +143,7 @@ where
         let node = PyNode {
             ast: child.ast,
             parent: ParentNode::Node(child.parent_ast),
+            kind: child.kind,
             field: child.field,
             field_code,
             strings: child.child_strings,
@@ -171,6 +172,7 @@ where
         let node = PyNode {
             ast: child.ast,
             parent: ParentNode::Node(child.parent_ast),
+            kind: child.kind,
             field: child.field,
             field_code,
             strings: child.child_strings,
@@ -214,6 +216,7 @@ where
         let py_node = PyNode {
             ast: AnyNodeRef::ExprCall(node),
             parent: ParentNode::Node(parent_ast),
+            kind,
             field,
             field_code,
             strings: child_strings,
@@ -326,6 +329,56 @@ impl<'ast, V> ChildEmit<'ast> for StackSink<'_, 'ast, V>
 where
     V: PreorderVisitorServicePort<PyNode<'ast>>,
 {
+    #[inline]
+    fn emit_known(&mut self, child: KnownEmit<'ast>) {
+        if matches!(self.status, WalkStatus::Err(_)) {
+            return;
+        }
+        let interest = self.table.get(child.kind);
+        if interest == NodeInterest::SkipSubtree {
+            return;
+        }
+        if child.leaf == Flag::Raised && interest != NodeInterest::Visit {
+            return;
+        }
+        let field_code = FieldCode::from(child.field);
+        let node = PyNode {
+            ast: child.ast,
+            parent: ParentNode::Node(child.parent_ast),
+            kind: child.kind,
+            field: child.field,
+            field_code,
+            strings: child.child_strings,
+            origin: child.origin,
+        };
+        match interest {
+            NodeInterest::DescendOnly => self.stack.push(WalkFrame::Descend(node)),
+            NodeInterest::AncestorsOnly => self.stack.push(WalkFrame::EnterAncestor {
+                node,
+                kind: child.kind,
+            }),
+            NodeInterest::Visit if child.leaf == Flag::Raised => {
+                let facts = NodeFacts {
+                    kind: child.kind,
+                    field: field_code,
+                    tag: OperatorTag::Absent,
+                    span: self.child_span(child.origin, child.ast.range()),
+                };
+                self.dispatch_leaf(node, facts);
+            }
+            NodeInterest::Visit => {
+                let facts = NodeFacts {
+                    kind: child.kind,
+                    field: field_code,
+                    tag: OperatorTag::Absent,
+                    span: self.child_span(child.origin, child.ast.range()),
+                };
+                self.stack.push(WalkFrame::EnterBranch { node, facts });
+            }
+            NodeInterest::SkipSubtree => {}
+        }
+    }
+
     #[inline]
     fn emit_ident(
         &mut self,
@@ -456,6 +509,7 @@ where
         let node = PyNode {
             ast,
             parent: ParentNode::Node(parent_ast),
+            kind,
             field,
             field_code,
             strings: child_strings,
@@ -499,7 +553,7 @@ pub(in super::super) fn walk_preorder<'ast, V>(
 where
     V: PreorderVisitorServicePort<PyNode<'ast>>,
 {
-    let rk = schemas::node_kind_bits(root.ast, root.strings);
+    let rk = root.kind;
     let rint = active_table.get(rk);
     if rint == NodeInterest::SkipSubtree {
         return Ok(());

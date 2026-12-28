@@ -191,6 +191,7 @@ where
             let input = TsYamlTreeInput {
                 nodes: parsed.tree.as_slice(),
                 node_flags: parsed.node_flags,
+                node_flag_bits: parsed.node_flag_bits,
                 block_scalars: parsed.block_scalars,
                 comment_spans: parsed.comment_spans,
                 present_tokens: parsed.present_tokens,
@@ -213,6 +214,8 @@ pub(super) struct TsYamlTreeService<'ast, I> {
     nodes: &'ast [FlatYamlNode],
     /// Sparse sorted per-node scalar/document auxiliary flags (`Plain` omitted).
     node_flags: &'ast [YamlNodeFlagEntry],
+    /// Dense 1-bit-per-node auxiliary flag bitset for O(1) scalar decode gating.
+    node_flag_bits: &'ast [u64],
     /// Precomputed block-scalar metadata sorted by `node_index`.
     block_scalars: &'ast [YamlBlockScalarInfo],
     /// Sorted `#` comment spans captured during scanning.
@@ -242,6 +245,7 @@ impl<'ast, I> From<TsYamlTreeInput<'ast, I>> for TsYamlTreeService<'ast, I> {
         Self {
             nodes: input.nodes,
             node_flags: input.node_flags,
+            node_flag_bits: input.node_flag_bits,
             block_scalars: input.block_scalars,
             comment_spans: input.comment_spans,
             present_tokens: input.present_tokens,
@@ -294,7 +298,7 @@ impl<'ast, I: Instruments> TsYamlTreeService<'ast, I> {
             self.instruments.measure(TsYamlPoint::Pointer.into(), || {
                 pointer::PointerTable::build(
                     self.nodes,
-                    self.node_flags,
+                    self.node_flag_bits,
                     self.block_scalars,
                     self.source,
                 )
@@ -395,7 +399,7 @@ impl<I: Instruments> SyntaxTreeServicePort for TsYamlTreeService<'_, I> {
             | SyntaxProperty::ExpressionKey
             | SyntaxProperty::ExpressionPure => match facts::node_local_fact(
                 self.nodes,
-                self.node_flags,
+                self.node_flag_bits,
                 self.block_scalars,
                 node,
                 self.source,
@@ -461,7 +465,7 @@ impl<I: Instruments> SyntaxTreeServicePort for TsYamlTreeService<'_, I> {
         if property == SyntaxProperty::StaticName {
             return facts::with_static_name_bytes(
                 self.nodes,
-                self.node_flags,
+                self.node_flag_bits,
                 self.block_scalars,
                 node,
                 self.source,
@@ -472,7 +476,7 @@ impl<I: Instruments> SyntaxTreeServicePort for TsYamlTreeService<'_, I> {
         if property == SyntaxProperty::StringDecoded {
             return facts::with_string_decoded_bytes(
                 self.nodes,
-                self.node_flags,
+                self.node_flag_bits,
                 self.block_scalars,
                 node,
                 self.source,
@@ -490,7 +494,7 @@ impl<I: Instruments> SyntaxTreeServicePort for TsYamlTreeService<'_, I> {
         if property == SyntaxProperty::ExpressionKey {
             return match expr_key::with_expression_key_bytes(
                 self.nodes,
-                self.node_flags,
+                self.node_flag_bits,
                 self.block_scalars,
                 node.0,
                 self.source,

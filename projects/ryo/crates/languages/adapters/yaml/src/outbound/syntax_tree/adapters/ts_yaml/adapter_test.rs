@@ -472,7 +472,7 @@ fn complex_yaml_keys_are_unrepresentable_and_never_alias_empty_string_key() {
     let parsed_view = flat_storage.parser.view();
     let table = PointerTable::build(
         parsed_view.tree.as_slice(),
-        parsed_view.node_flags,
+        parsed_view.node_flag_bits,
         parsed_view.block_scalars,
         SourceText(yaml),
     )
@@ -516,7 +516,7 @@ fn pointer_table_scales_linearly_for_deep_sequences_wide_maps_escapes_and_reuse(
     let deep_view = deep_storage.parser.view();
     let deep_table = PointerTable::build(
         deep_view.tree.as_slice(),
-        deep_view.node_flags,
+        deep_view.node_flag_bits,
         deep_view.block_scalars,
         SourceText(&deep_yaml),
     )
@@ -546,7 +546,7 @@ fn pointer_table_scales_linearly_for_deep_sequences_wide_maps_escapes_and_reuse(
     let wide_view = wide_storage.parser.view();
     let wide_table = PointerTable::build(
         wide_view.tree.as_slice(),
-        wide_view.node_flags,
+        wide_view.node_flag_bits,
         wide_view.block_scalars,
         SourceText(&wide_yaml),
     )

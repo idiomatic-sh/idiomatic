@@ -158,6 +158,8 @@ pub(crate) struct PyNode<'ast> {
     pub(crate) ast: AnyNodeRef<'ast>,
     /// Enclosing parent node for context-dependent field roles (`Arguments`, `ParameterWithDefault`).
     pub(crate) parent: ParentNode<'ast>,
+    /// Pre-mapped vocabulary `KindBits` packed into the struct's existing alignment padding.
+    pub(crate) kind: KindBits,
     /// Incoming ASDL field under `parent`.
     pub(crate) field: Field,
     /// Pre-encoded vocabulary field code.
@@ -166,6 +168,47 @@ pub(crate) struct PyNode<'ast> {
     pub(crate) strings: StringContext,
     /// Owning main module or parsed PEP 484 stringized annotation sub-AST.
     pub(crate) origin: AnnotationOrigin,
+}
+
+/// Compile-time guarantee that caching `kind: KindBits` on `PyNode` adds zero struct bytes.
+const _: () = assert!(
+    size_of::<PyNode<'_>>() == 56_usize,
+    "PyNode must remain 56 bytes with kind packed into padding"
+);
+
+/// Bundled compile-time-known child descriptor avoiding dynamic `node_kind_bits`/`is_leaf` dispatch.
+#[derive(Clone, Copy)]
+pub(crate) struct KnownEmit<'ast> {
+    /// Direct enclosing AST parent.
+    pub(crate) parent_ast: AnyNodeRef<'ast>,
+    /// Inherited string interpolation context.
+    pub(crate) child_strings: StringContext,
+    /// Owning main module or parsed PEP 484 stringized annotation.
+    pub(crate) origin: AnnotationOrigin,
+    /// Child AST reference.
+    pub(crate) ast: AnyNodeRef<'ast>,
+    /// Incoming ASDL field role under `parent_ast`.
+    pub(crate) field: Field,
+    /// Compile-time known vocabulary `KindBits`.
+    pub(crate) kind: KindBits,
+    /// Whether this child is guaranteed to be a terminal leaf.
+    pub(crate) leaf: ryo_language::Flag,
+}
+
+impl<'ast> KnownEmit<'ast> {
+    /// Materialize a `PyNode` directly from this pre-classified child descriptor.
+    #[inline]
+    pub(crate) fn into_py_node(self) -> PyNode<'ast> {
+        PyNode {
+            ast: self.ast,
+            parent: ParentNode::Node(self.parent_ast),
+            kind: self.kind,
+            field: self.field,
+            field_code: FieldCode::from(self.field),
+            strings: self.child_strings,
+            origin: self.origin,
+        }
+    }
 }
 
 impl PartialEq for PyNode<'_> {

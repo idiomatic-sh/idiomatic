@@ -8,7 +8,7 @@ use core::fmt::Write as _;
 use core::hash::{BuildHasher as _, Hasher as _};
 use rustc_hash::{FxBuildHasher, FxHashMap};
 use ryo_language::walk::concepts::syntax_tree::schema::FieldChild;
-use ryo_parser_yaml::{YamlBlockScalarInfo, YamlField, YamlNodeFlagEntry, YamlNodeKind};
+use ryo_parser_yaml::{YamlBlockScalarInfo, YamlField, YamlNodeKind};
 
 /// Initial ancestor stack capacity during linear preorder pointer table construction.
 const STACK_INIT_CAP: usize = 64_usize;
@@ -396,7 +396,7 @@ impl PointerBuilder {
         idx: u32,
         flat: FlatYamlNode,
         nodes: &[FlatYamlNode],
-        node_flags: &[YamlNodeFlagEntry],
+        node_flag_bits: &[u64],
         block_scalars: &[YamlBlockScalarInfo],
         source: SourceText<'_>,
     ) -> Result<PointerEntry, PointerInvariantError> {
@@ -438,7 +438,7 @@ impl PointerBuilder {
             return Ok(PointerEntry::Unrepresentable);
         };
         let key_text =
-            match facts::decode_scalar(nodes, node_flags, block_scalars, key_node.0, source) {
+            match facts::decode_scalar(nodes, node_flag_bits, block_scalars, key_node.0, source) {
                 Ok(val) => val,
                 Err(FactMiss::Inapplicable | FactMiss::Overflow) => {
                     return Ok(PointerEntry::Unrepresentable);
@@ -453,7 +453,7 @@ impl PointerTable {
     /// Build the complete parent-linked RFC 6901 JSON Pointer table for `nodes` in one linear O(N) pass.
     pub(in super::super) fn build(
         nodes: &[FlatYamlNode],
-        node_flags: &[YamlNodeFlagEntry],
+        node_flag_bits: &[u64],
         block_scalars: &[YamlBlockScalarInfo],
         source: SourceText<'_>,
     ) -> Result<Self, PointerInvariantError> {
@@ -464,8 +464,14 @@ impl PointerTable {
                 return Err(PointerInvariantError);
             };
             builder.pop_finished(idx);
-            let entry =
-                builder.resolve_node_entry(idx, flat, nodes, node_flags, block_scalars, source)?;
+            let entry = builder.resolve_node_entry(
+                idx,
+                flat,
+                nodes,
+                node_flag_bits,
+                block_scalars,
+                source,
+            )?;
             by_node.push(CompactPointerEntry::encode(entry));
             let subtree_end = u32::from(flat.subtree_end());
             if subtree_end > idx.saturating_add(1_u32) {

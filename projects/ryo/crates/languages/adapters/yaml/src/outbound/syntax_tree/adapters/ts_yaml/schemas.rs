@@ -174,6 +174,16 @@ pub(super) fn require_node(nodes: &[FlatYamlNode], node: YamlNode) -> FlatYamlNo
     std::process::abort()
 }
 
+/// O(1) check whether `node_idx` carries any non-`Plain` auxiliary flag bit.
+#[inline]
+pub(super) fn node_has_flag(bits: &[u64], node_idx: u32) -> Flag {
+    let idx = u32_to_usize(node_idx);
+    match bits.get(idx >> 6_u32) {
+        Some(&word) if (word & (1_u64 << (idx & 63_usize))) != 0_u64 => Flag::Raised,
+        Some(_) | None => Flag::Lowered,
+    }
+}
+
 /// Look up auxiliary `YamlNodeFlags` for `node_idx` in the sparse sorted side-table (`Plain` when omitted).
 #[inline]
 pub(super) fn node_flags_at(flags: &[YamlNodeFlagEntry], node_idx: u32) -> YamlNodeFlags {
@@ -201,6 +211,17 @@ pub(super) fn flat_text(flat: FlatYamlNode, source: SourceText<'_>) -> Result<&s
     let start = u32_to_usize(u32::from(flat.start()));
     let end = u32_to_usize(u32::from(flat.end()));
     match source.0.get(start..end) {
+        Some(slice) => Ok(slice),
+        None => Err(SpanError),
+    }
+}
+
+/// Borrow the raw UTF-8 byte slice spanned by `flat` without re-checking UTF-8 char boundaries.
+#[inline]
+pub(super) fn flat_bytes(flat: FlatYamlNode, source: SourceText<'_>) -> Result<&[u8], SpanError> {
+    let start = u32_to_usize(u32::from(flat.start()));
+    let end = u32_to_usize(u32::from(flat.end()));
+    match source.0.as_bytes().get(start..end) {
         Some(slice) => Ok(slice),
         None => Err(SpanError),
     }

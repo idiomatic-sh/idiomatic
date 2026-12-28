@@ -389,10 +389,12 @@ pub(crate) fn emit_scalar(
                     node_index: wrap_handle.index(),
                     flags,
                 });
+                parser.mark_node_flag_bit(wrap_handle.index())?;
                 parser.node_flags.push(YamlNodeFlagEntry {
                     node_index: leaf_idx,
                     flags,
                 });
+                parser.mark_node_flag_bit(leaf_idx)?;
             }
             let closed = parser.builder.close_node(wrap_handle, tok.end)?;
             debug_assert_eq!(
@@ -469,6 +471,7 @@ pub(crate) fn emit_quoted_scalar(
             node_index: scalar_handle.index(),
             flags,
         });
+        parser.mark_node_flag_bit(scalar_handle.index())?;
     }
     Ok(())
 }

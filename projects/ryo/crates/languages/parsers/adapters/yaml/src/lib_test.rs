@@ -2,8 +2,8 @@
 
 use crate::{
     RETAIN_COMMENT_CAP, RETAIN_NODE_CAP, RETAIN_PARSE_FRAME_CAP, YamlBlockChomp, YamlBlockStyle,
-    YamlField, YamlLexToken, YamlNodeFlagEntry, YamlNodeFlags, YamlNodeKind, YamlParser,
-    YamlSession, YamlStorage, YamlTokenState, lookup_node_flag,
+    YamlField, YamlLexToken, YamlNodeFlagEntry, YamlNodeFlagState, YamlNodeFlags, YamlNodeKind,
+    YamlParser, YamlSession, YamlStorage, YamlTokenState, has_node_flag, lookup_node_flag,
 };
 use ryo_parser::{
     FlatNode, FlatPreorderWalk, FlatVisitorServicePort, LeafClass, NodeIndex, ParseError,
@@ -353,4 +353,152 @@ fn oversized_comment_stream_shrinks_back_to_bounded_cap() {
     }
     storage.reset_storage();
     assert!(storage.retained_bytes() <= YamlStorage::retained_bytes_cap());
+}
+
+fn assert_scalar_flag_parity(kind: YamlNodeKind, raw: &str, flags: YamlNodeFlags) -> usize {
+    match kind {
+        YamlNodeKind::PlainScalar | YamlNodeKind::StringScalar => {
+            let has_break = raw.as_bytes().contains(&b'\n') || raw.as_bytes().contains(&b'\r');
+            let expected = if has_break {
+                YamlNodeFlags::Multiline
+            } else {
+                YamlNodeFlags::Plain
+            };
+            assert_eq!(flags, expected, "plain scalar flag mismatch for {raw:?}");
+            1_usize
+        }
+        YamlNodeKind::BooleanScalar
+        | YamlNodeKind::NullScalar
+        | YamlNodeKind::IntegerScalar
+        | YamlNodeKind::FloatScalar => {
+            assert!(
+                !raw.as_bytes().contains(&b'\n') && !raw.as_bytes().contains(&b'\r'),
+                "typed scalar must never contain line breaks: {raw:?}"
+            );
+            assert_eq!(flags, YamlNodeFlags::Plain);
+            1_usize
+        }
+        YamlNodeKind::DoubleQuoteScalar => {
+            let body = raw
+                .strip_prefix('"')
+                .and_then(|rest| rest.strip_suffix('"'))
+                .expect("double quotes");
+            let has_break = body.as_bytes().contains(&b'\n') || body.as_bytes().contains(&b'\r');
+            let has_esc = body.as_bytes().contains(&b'\\');
+            let expected = match (has_esc, has_break) {
+                (true, true) => YamlNodeFlags::EscapedAndMultiline,
+                (true, false) => YamlNodeFlags::Escaped,
+                (false, true) => YamlNodeFlags::Multiline,
+                (false, false) => YamlNodeFlags::Plain,
+            };
+            assert_eq!(flags, expected, "double-quoted flag mismatch for {raw:?}");
+            1_usize
+        }
+        YamlNodeKind::SingleQuoteScalar => {
+            let body = raw
+                .strip_prefix('\'')
+                .and_then(|rest| rest.strip_suffix('\''))
+                .expect("single quotes");
+            let has_break = body.as_bytes().contains(&b'\n') || body.as_bytes().contains(&b'\r');
+            let has_esc = body.as_bytes().contains(&b'\'');
+            let expected = match (has_esc, has_break) {
+                (true, true) => YamlNodeFlags::EscapedAndMultiline,
+                (true, false) => YamlNodeFlags::Escaped,
+                (false, true) => YamlNodeFlags::Multiline,
+                (false, false) => YamlNodeFlags::Plain,
+            };
+            assert_eq!(flags, expected, "single-quoted flag mismatch for {raw:?}");
+            1_usize
+        }
+        YamlNodeKind::Stream
+        | YamlNodeKind::Document
+        | YamlNodeKind::BlockValue
+        | YamlNodeKind::FlowValue
+        | YamlNodeKind::BlockMapping
+        | YamlNodeKind::BlockMappingPair
+        | YamlNodeKind::BlockSequence
+        | YamlNodeKind::BlockSequenceItem
+        | YamlNodeKind::BlockScalar
+        | YamlNodeKind::FlowMapping
+        | YamlNodeKind::FlowPair
+        | YamlNodeKind::FlowSequence
+        | YamlNodeKind::EscapeSequence
+        | YamlNodeKind::Alias
+        | YamlNodeKind::AliasName
+        | YamlNodeKind::Anchor
+        | YamlNodeKind::AnchorName
+        | YamlNodeKind::Tag
+        | YamlNodeKind::YamlDirective
+        | YamlNodeKind::YamlVersion
+        | YamlNodeKind::TagDirective
+        | YamlNodeKind::TagHandle
+        | YamlNodeKind::TagPrefix
+        | YamlNodeKind::ReservedDirective
+        | YamlNodeKind::DirectiveName
+        | YamlNodeKind::DirectiveParameter => 0_usize,
+    }
+}
+
+#[test]
+fn scalar_flags_and_flag_bits_match_raw_breaks_and_escapes_exhaustively() {
+    let yaml = concat!(
+        "---\n",
+        "single_plain: hello world\n",
+        "multi_plain_lf: line1\n  line2\n",
+        "multi_plain_cr: line1\r  line2\r",
+        "multi_plain_crlf: line1\r\n  line2\r\n",
+        "flow_plain: [one, two\n  three, four\r  five, six\r\n  seven]\n",
+        "typed_bool: true\n",
+        "typed_null: null\n",
+        "typed_int: 42\n",
+        "typed_float: 3.14\n",
+        "dq_empty: \"\"\n",
+        "dq_plain: \"simple ascii and café\"\n",
+        "dq_esc: \"tab\\tnewline\\nuni\\u0041\"\n",
+        "dq_lf: \"first\n  second\"\n",
+        "dq_cr: \"first\r  second\"\n",
+        "dq_crlf: \"first\r\n  second\"\n",
+        "dq_esc_lf: \"a\\nb\n  c\"\n",
+        "dq_cont_lf: \"a\\\n  b\"\n",
+        "dq_cont_cr: \"a\\\r  b\"\n",
+        "dq_cont_crlf: \"a\\\r\n  b\"\n",
+        "sq_empty: ''\n",
+        "sq_plain: 'simple single quoted'\n",
+        "sq_esc: 'it''s ok'\n",
+        "sq_lf: 'line1\n  line2'\n",
+        "sq_cr: 'line1\r  line2'\n",
+        "sq_crlf: 'line1\r\n  line2'\n",
+        "sq_esc_lf: 'it''s\n  multiline'\n",
+        "blk_lit: |\n  literal\n  line\n",
+        "...\n",
+    );
+    let parser = YamlParser;
+    let mut storage = parser.storage();
+    {
+        let mut session = YamlSession::from((&parser, &mut storage));
+        let _parsed = session
+            .parse(ParserSource::from(yaml))
+            .expect("exhaustive scalar fixture must parse");
+    }
+    let view = storage.view();
+    let mut checked_scalars = 0_usize;
+    for (raw_idx, &flat) in view.tree.as_slice().iter().enumerate() {
+        let idx = NodeIndex::try_from(u32::try_from(raw_idx).expect("u32")).expect("node idx");
+        let flags = lookup_node_flag(view.node_flags, idx);
+        let bit = has_node_flag(view.node_flag_bits, idx);
+        let expected_bit = if flags == YamlNodeFlags::Plain {
+            YamlNodeFlagState::Plain
+        } else {
+            YamlNodeFlagState::Flagged
+        };
+        assert_eq!(bit, expected_bit, "flag bit mismatch at node {raw_idx}");
+        let lo = offset_to_usize(flat.start()).expect("start");
+        let hi = offset_to_usize(flat.end()).expect("end");
+        let raw = yaml.get(lo..hi).expect("valid utf8 slice");
+        checked_scalars += assert_scalar_flag_parity(flat.kind(), raw, flags);
+    }
+    assert!(
+        checked_scalars >= 50_usize,
+        "expected exhaustive scalar coverage, got {checked_scalars}"
+    );
 }

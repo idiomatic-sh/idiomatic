@@ -1,7 +1,7 @@
 //! Zero-alloc singleton field-child lookup for `ruff_tree`.
 
 use super::super::schemas;
-use super::super::types::{AnnotationOrigin, ParentNode, PyNode, StringContext};
+use super::super::types::{AnnotationOrigin, KnownEmit, ParentNode, PyNode, StringContext};
 use super::children;
 use super::children_expr::ChildEmit;
 use crate::domain::labels::types::Field;
@@ -35,11 +35,23 @@ impl<'ast> ChildEmit<'ast> for SingleFieldSink<'ast> {
             FieldChild::Absent => FieldChild::Single(PyNode {
                 ast,
                 parent: ParentNode::Node(parent_ast),
+                kind: schemas::node_kind_bits(ast, child_strings),
                 field,
                 field_code,
                 strings: child_strings,
                 origin,
             }),
+            FieldChild::Single(_) | FieldChild::Multiple => FieldChild::Multiple,
+        };
+    }
+
+    #[inline]
+    fn emit_known(&mut self, child: KnownEmit<'ast>) {
+        if FieldCode::from(child.field) != self.wanted {
+            return;
+        }
+        self.found = match self.found {
+            FieldChild::Absent => FieldChild::Single(child.into_py_node()),
             FieldChild::Single(_) | FieldChild::Multiple => FieldChild::Multiple,
         };
     }
@@ -102,6 +114,7 @@ fn match_single<'ast>(
         FieldChild::Single(PyNode {
             ast,
             parent: ParentNode::Node(parent.ast),
+            kind: schemas::node_kind_bits(ast, parent.strings),
             field,
             field_code: code,
             strings: parent.strings,
@@ -125,6 +138,7 @@ fn check_slot<'ast>(
         SlotLookup::Resolved(FieldChild::Single(PyNode {
             ast,
             parent: ParentNode::Node(parent.ast),
+            kind: schemas::node_kind_bits(ast, parent.strings),
             field,
             field_code: code,
             strings: parent.strings,
@@ -150,14 +164,18 @@ fn single_slice<'ast, T>(
     }
     match items {
         [] => SlotLookup::Resolved(FieldChild::Absent),
-        [only] => SlotLookup::Resolved(FieldChild::Single(PyNode {
-            ast: to_ref(only),
-            parent: ParentNode::Node(parent.ast),
-            field,
-            field_code: code,
-            strings: parent.strings,
-            origin: parent.origin,
-        })),
+        [only] => {
+            let ast = to_ref(only);
+            SlotLookup::Resolved(FieldChild::Single(PyNode {
+                ast,
+                parent: ParentNode::Node(parent.ast),
+                kind: schemas::node_kind_bits(ast, parent.strings),
+                field,
+                field_code: code,
+                strings: parent.strings,
+                origin: parent.origin,
+            }))
+        }
         _ => SlotLookup::Resolved(FieldChild::Multiple),
     }
 }

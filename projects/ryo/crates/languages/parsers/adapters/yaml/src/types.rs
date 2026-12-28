@@ -150,6 +150,15 @@ pub struct YamlNodeFlagEntry {
     pub flags: YamlNodeFlags,
 }
 
+/// Closed O(1) presence outcome for dense per-node auxiliary flags (zero bare `bool`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum YamlNodeFlagState {
+    /// Node carries `YamlNodeFlags::Plain` (single-line unescaped scalar or unmarked document).
+    Plain,
+    /// Node carries a non-`Plain` auxiliary flag (multiline/escaped scalar or marked document).
+    Flagged,
+}
+
 /// Pure YAML 1.2 lexical token kinds tracked in [`YamlTokenPresence`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[repr(u8)]
@@ -318,6 +327,8 @@ pub struct YamlParsedView<'a> {
     pub tree: FlatTree<'a, YamlNodeKind, YamlField>,
     /// Sparse sorted auxiliary flags side-table (`Plain` omitted).
     pub node_flags: &'a [YamlNodeFlagEntry],
+    /// Dense 1-bit-per-node auxiliary flag bitset (bit `i` raised iff `node_flags[i] != Plain`).
+    pub node_flag_bits: &'a [u64],
     /// Sorted block-scalar header and content geometry side-table.
     pub block_scalars: &'a [YamlBlockScalarInfo],
     /// Sorted `#` comment spans captured during scanning.
@@ -357,6 +368,8 @@ pub struct YamlStorage {
     pub(crate) builder: FlatTreeBuilder<YamlNodeKind, YamlField>,
     /// Sparse sorted per-node scalar/document auxiliary flags (`Plain` omitted).
     pub(crate) node_flags: Vec<YamlNodeFlagEntry>,
+    /// Dense 1-bit-per-node bitset marking every node whose flag differs from `YamlNodeFlags::Plain`.
+    pub(crate) node_flag_bits: Vec<u64>,
     /// Sorted side-table of block-scalar metadata.
     pub(crate) block_scalars: Vec<YamlBlockScalarInfo>,
     /// Exact bitset of YAML 1.2 lexical tokens observed during the most recent parse.

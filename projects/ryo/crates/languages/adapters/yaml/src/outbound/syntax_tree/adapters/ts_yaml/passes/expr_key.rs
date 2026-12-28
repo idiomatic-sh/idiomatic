@@ -7,7 +7,7 @@ use core::cell::RefCell;
 use core::fmt::Write as _;
 use ryo_language::walk::concepts::syntax_stream::schema::{ExpressionKey, SyntaxValue};
 use ryo_language::walk::concepts::syntax_tree::schema::{FactBytesMatch, FieldChild};
-use ryo_parser_yaml::{YamlBlockScalarInfo, YamlField, YamlNodeFlagEntry, YamlNodeKind};
+use ryo_parser_yaml::{YamlBlockScalarInfo, YamlField, YamlNodeKind};
 use scalar_schema::{CanonicalMapEntry, CanonicalScratch};
 
 /// Upper bound on retained canonical output scratch bytes between `expression_key` calls.
@@ -53,7 +53,7 @@ impl ExprKeyScratch {
 /// Zero-alloc `with_fact_bytes` path for YAML `SyntaxProperty::ExpressionKey` using reusable scratch.
 pub(in super::super) fn with_expression_key_bytes<R>(
     nodes: &[FlatYamlNode],
-    node_flags: &[YamlNodeFlagEntry],
+    node_flag_bits: &[u64],
     block_scalars: &[YamlBlockScalarInfo],
     node_idx: u32,
     source: SourceText<'_>,
@@ -68,7 +68,7 @@ pub(in super::super) fn with_expression_key_bytes<R>(
     let result = {
         let mut writer = CanonicalWriter {
             nodes,
-            node_flags,
+            node_flag_bits,
             block_scalars,
             source,
             scratch: &mut local.canonical,
@@ -95,7 +95,7 @@ pub(in super::super) fn with_expression_key_bytes<R>(
 /// Position-independent canonical YAML value key for `ExpressionKey` comparison.
 pub(super) fn expression_key(
     nodes: &[FlatYamlNode],
-    node_flags: &[YamlNodeFlagEntry],
+    node_flag_bits: &[u64],
     block_scalars: &[YamlBlockScalarInfo],
     node_idx: u32,
     source: SourceText<'_>,
@@ -109,7 +109,7 @@ pub(super) fn expression_key(
     let result = {
         let mut writer = CanonicalWriter {
             nodes,
-            node_flags,
+            node_flag_bits,
             block_scalars,
             source,
             scratch: &mut local.canonical,
@@ -195,8 +195,8 @@ enum CanonicalStep {
 struct CanonicalWriter<'a, 'buf> {
     /// Flat preorder AST node slice.
     nodes: &'a [FlatYamlNode],
-    /// Sparse sorted per-node scalar/document auxiliary flags.
-    node_flags: &'a [YamlNodeFlagEntry],
+    /// Dense 1-bit-per-node auxiliary flag bitset for O(1) scalar decode gating.
+    node_flag_bits: &'a [u64],
     /// Precomputed block-scalar side table.
     block_scalars: &'a [YamlBlockScalarInfo],
     /// UTF-8 YAML source text.
@@ -219,7 +219,7 @@ impl CanonicalWriter<'_, '_> {
             | YamlNodeKind::StringScalar => {
                 let decoded = facts::decode_scalar(
                     self.nodes,
-                    self.node_flags,
+                    self.node_flag_bits,
                     self.block_scalars,
                     node_idx,
                     self.source,
@@ -321,7 +321,7 @@ impl CanonicalWriter<'_, '_> {
                 ChildHit::Absent => {
                     let decoded = facts::decode_scalar(
                         self.nodes,
-                        self.node_flags,
+                        self.node_flag_bits,
                         self.block_scalars,
                         node_idx,
                         self.source,

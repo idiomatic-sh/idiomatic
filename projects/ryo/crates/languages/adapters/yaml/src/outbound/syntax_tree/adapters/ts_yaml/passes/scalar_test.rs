@@ -60,7 +60,7 @@ fn single_line_plain_scalar_borrows_without_allocating() {
         .expect("plain scalar node");
     let decoded = facts::decode_scalar(
         parsed.tree.as_slice(),
-        parsed.node_flags,
+        parsed.node_flag_bits,
         parsed.block_scalars,
         idx,
         SourceText(yaml),

@@ -205,9 +205,6 @@ impl<'a> ClassBodyHelper<'_, 'a, '_> {
                 }
                 ClassElement::PropertyDefinition(prop) => {
                     self.0.present.mark(Node::PropertyDefinition);
-                    if let Some(ty) = prop.type_annotation.as_deref() {
-                        self.0.present.mark_type_annotation(ty);
-                    }
                     if let Some(val) = &prop.value {
                         self.0
                             .stack
@@ -230,9 +227,6 @@ impl<'a> ClassBodyHelper<'_, 'a, '_> {
                 }
                 ClassElement::AccessorProperty(prop) => {
                     self.0.present.mark(Node::AccessorProperty);
-                    if let Some(ty) = prop.type_annotation.as_deref() {
-                        self.0.present.mark_type_annotation(ty);
-                    }
                     if let Some(val) = &prop.value {
                         self.0
                             .stack
@@ -257,7 +251,7 @@ impl<'a> ClassBodyHelper<'_, 'a, '_> {
                     self.0.present.mark(Node::StaticBlock);
                     self.0.stack.push(VisitTask::StaticBlock(&block.body));
                 }
-                ClassElement::TSIndexSignature(sig) => self.0.present.mark_ts_index_sig(sig),
+                ClassElement::TSIndexSignature(_) => {}
             }
         }
     }

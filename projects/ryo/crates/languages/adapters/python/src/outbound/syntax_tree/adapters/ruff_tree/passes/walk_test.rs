@@ -150,6 +150,7 @@ fn deep_attribute_chain_walks_iteratively_on_512kib_thread_stack() {
     let root = PyNode {
         ast: root_ast,
         parent: ParentNode::Root,
+        kind: schemas::node_kind_bits(root_ast, StringContext::Formatted),
         field: Field::None,
         field_code: FieldCode::from(Field::None),
         strings: StringContext::Formatted,
@@ -261,6 +262,7 @@ fn leading_leaf_inline_dispatch_preserves_preorder_and_propagates_error() {
     let root = PyNode {
         ast: root_ast,
         parent: ParentNode::Root,
+        kind: schemas::node_kind_bits(root_ast, StringContext::Formatted),
         field: Field::None,
         field_code: FieldCode::from(Field::None),
         strings: StringContext::Formatted,
@@ -619,6 +621,7 @@ fn descend_structural_only_prunes_cold_subtree_and_restores_active_table() {
     let root = PyNode {
         ast: AnyNodeRef::ModModule(module),
         parent: ParentNode::Root,
+        kind: const { syntax_types::kind_bits(Kind::Node(Node::Module)) },
         field: Field::None,
         field_code: FieldCode::from(Field::None),
         strings: StringContext::Formatted,

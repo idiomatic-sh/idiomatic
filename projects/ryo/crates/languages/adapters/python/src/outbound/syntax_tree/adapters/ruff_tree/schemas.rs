@@ -113,7 +113,7 @@ pub(super) fn readable(source: ByteSlice<'_>) -> Cow<'_, str> {
 mod node_map;
 mod token_map;
 
-pub(super) use node_map::{map_ruff_node, node_kind_bits};
+pub(super) use node_map::{StmtKindInfo, map_ruff_node, node_kind_bits, stmt_kind_info};
 pub(super) use token_map::{token_kind, token_kind_bits};
 
 /// Extract O(1) operator tag directly from operator-bearing Python AST nodes.

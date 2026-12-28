@@ -40,6 +40,8 @@ pub(crate) struct YamlFlatParser<'src, 'buf> {
     pub(crate) builder: &'buf mut FlatTreeBuilder<YamlNodeKind, YamlField>,
     /// Sparse sorted per-node scalar/document auxiliary flags buffer (`Plain` omitted).
     pub(crate) node_flags: &'buf mut Vec<YamlNodeFlagEntry>,
+    /// Dense 1-bit-per-node auxiliary flag bitset (`Plain` clear, non-`Plain` set).
+    pub(crate) node_flag_bits: &'buf mut Vec<u64>,
     /// Target sorted block-scalar metadata buffer.
     pub(crate) block_scalars: &'buf mut Vec<YamlBlockScalarInfo>,
     /// Exact bitset of lexical tokens observed during parsing.
@@ -98,6 +100,12 @@ impl YamlFlatParser<'_, '_> {
     #[inline]
     pub(crate) fn mark_token(&mut self, token: YamlLexToken) {
         self.present_tokens.mark(token);
+    }
+
+    /// Record a non-`Plain` auxiliary flag bit for `index` in the dense O(1) bitset.
+    #[inline]
+    pub(crate) fn mark_node_flag_bit(&mut self, index: NodeIndex) -> Result<(), ParseError> {
+        crate::storage::set_node_flag_bit(self.node_flag_bits, index)
     }
 
     /// Execute one iterative [`YamlParseFrame`] step on the explicit continuation stack.
@@ -528,6 +536,7 @@ pub(crate) fn parse_yaml_into(source: &str, storage: &mut YamlStorage) -> Result
         frames: &mut storage.parse_frames,
         builder: &mut storage.builder,
         node_flags: &mut storage.node_flags,
+        node_flag_bits: &mut storage.node_flag_bits,
         block_scalars: &mut storage.block_scalars,
         present_tokens: &mut storage.present_tokens,
     };

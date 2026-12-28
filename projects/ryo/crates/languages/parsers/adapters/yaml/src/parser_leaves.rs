@@ -131,6 +131,7 @@ pub(crate) fn finish_document(
         if let Some(slot) = parser.node_flags.get_mut(flag_slot) {
             slot.flags = flags;
         }
+        parser.mark_node_flag_bit(doc_handle.index())?;
     } else if flag_slot.saturating_add(1_usize) == parser.node_flags.len() {
         parser.node_flags.truncate(flag_slot);
     } else {

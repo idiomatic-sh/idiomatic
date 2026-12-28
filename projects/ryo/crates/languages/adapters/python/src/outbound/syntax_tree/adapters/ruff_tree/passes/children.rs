@@ -1,11 +1,14 @@
 //! Direct child enumeration for `ruff_tree` statements, declarations, and parameters.
 
 use super::super::schemas;
-use super::super::types::{AnnotationOrigin, ParentNode, PyNode, StringContext};
+use super::super::types::{AnnotationOrigin, KnownEmit, ParentNode, PyNode, StringContext};
 use super::children_expr::{self, AllSink, ChildEmit, FilteredSink};
+use crate::domain::extras::types::Extra;
 use crate::domain::labels::types::Field;
+use crate::domain::nodes::types::Node;
+use crate::domain::syntax::types::{self as syntax_types, Kind};
 use ruff_python_ast::{AnyNodeRef, ArgOrKeyword, NodeKind as RuffNode, Stmt};
-use ryo_language::{FieldCode, Flag};
+use ryo_language::{FieldCode, Flag, KindBits};
 
 /// Append direct child productions of `parent` in exact source order with ASDL field roles.
 pub(in super::super) fn push_children<'ast>(parent: PyNode<'ast>, out: &mut Vec<PyNode<'ast>>) {
@@ -44,9 +47,46 @@ where
         field: Field,
     ) {
         for stmt in stmts {
-            self.sink
-                .emit(parent_ast, strings, origin, AnyNodeRef::from(stmt), field);
+            match schemas::stmt_kind_info(stmt) {
+                schemas::StmtKindInfo::NoTag(kind, leaf) => {
+                    self.sink.emit_known(KnownEmit {
+                        parent_ast,
+                        child_strings: strings,
+                        origin,
+                        ast: AnyNodeRef::from(stmt),
+                        field,
+                        kind,
+                        leaf,
+                    });
+                }
+                schemas::StmtKindInfo::WithTag => {
+                    self.sink
+                        .emit(parent_ast, strings, origin, AnyNodeRef::from(stmt), field);
+                }
+            }
         }
+    }
+
+    /// Emit one compile-time-known branch child (`OperatorTag::Absent`).
+    #[inline]
+    fn emit_branch(
+        &mut self,
+        parent_ast: AnyNodeRef<'ast>,
+        strings: StringContext,
+        origin: AnnotationOrigin,
+        ast: AnyNodeRef<'ast>,
+        field: Field,
+        kind: KindBits,
+    ) {
+        self.sink.emit_known(KnownEmit {
+            parent_ast,
+            child_strings: strings,
+            origin,
+            ast,
+            field,
+            kind,
+            leaf: Flag::Lowered,
+        });
     }
 
     /// Emit direct children for module, function, and class declarations.
@@ -69,31 +109,34 @@ where
             );
         } else if let AnyNodeRef::StmtFunctionDef(func) = parent_ast {
             for dec in &func.decorator_list {
-                self.sink.emit(
+                self.emit_branch(
                     parent_ast,
                     strings,
                     origin,
                     AnyNodeRef::Decorator(dec),
                     Field::DecoratorList,
+                    const { syntax_types::kind_bits(Kind::Extra(Extra::Decorator)) },
                 );
             }
             self.sink
                 .emit_ident(parent_ast, strings, origin, &func.name, Field::Name);
             if let Some(tp) = &func.type_params {
-                self.sink.emit(
+                self.emit_branch(
                     parent_ast,
                     strings,
                     origin,
                     AnyNodeRef::TypeParams(tp.as_ref()),
                     Field::TypeParams,
+                    const { syntax_types::kind_bits(Kind::Extra(Extra::TypeParams)) },
                 );
             }
-            self.sink.emit(
+            self.emit_branch(
                 parent_ast,
                 strings,
                 origin,
                 AnyNodeRef::Parameters(func.parameters.as_ref()),
                 Field::Args,
+                const { syntax_types::kind_bits(Kind::Node(Node::Arguments)) },
             );
             if let Some(ret) = &func.returns {
                 self.sink
@@ -254,12 +297,13 @@ where
                 .emit_expr(parent_ast, strings, origin, stmt.test.as_ref(), Field::Test);
             self.emit_stmts(parent_ast, strings, origin, &stmt.body, Field::Body);
             for clause in &stmt.elif_else_clauses {
-                self.sink.emit(
+                self.emit_branch(
                     parent_ast,
                     strings,
                     origin,
                     AnyNodeRef::ElifElseClause(clause),
                     Field::Orelse,
+                    const { syntax_types::kind_bits(Kind::Extra(Extra::ElifElseClause)) },
                 );
             }
         } else if let AnyNodeRef::ElifElseClause(clause) = parent_ast {
@@ -542,48 +586,53 @@ where
             return Flag::Lowered;
         };
         for param in &params.posonlyargs {
-            self.sink.emit(
+            self.emit_branch(
                 parent_ast,
                 strings,
                 origin,
                 AnyNodeRef::ParameterWithDefault(param),
                 Field::Posonlyargs,
+                const { syntax_types::kind_bits(Kind::Extra(Extra::ParameterWithDefault)) },
             );
         }
         for param in &params.args {
-            self.sink.emit(
+            self.emit_branch(
                 parent_ast,
                 strings,
                 origin,
                 AnyNodeRef::ParameterWithDefault(param),
                 Field::Args,
+                const { syntax_types::kind_bits(Kind::Extra(Extra::ParameterWithDefault)) },
             );
         }
         if let Some(vararg) = &params.vararg {
-            self.sink.emit(
+            self.emit_branch(
                 parent_ast,
                 strings,
                 origin,
                 AnyNodeRef::Parameter(vararg.as_ref()),
                 Field::Vararg,
+                const { syntax_types::kind_bits(Kind::Node(Node::Arg)) },
             );
         }
         for param in &params.kwonlyargs {
-            self.sink.emit(
+            self.emit_branch(
                 parent_ast,
                 strings,
                 origin,
                 AnyNodeRef::ParameterWithDefault(param),
                 Field::Kwonlyargs,
+                const { syntax_types::kind_bits(Kind::Extra(Extra::ParameterWithDefault)) },
             );
         }
         if let Some(kwarg) = &params.kwarg {
-            self.sink.emit(
+            self.emit_branch(
                 parent_ast,
                 strings,
                 origin,
                 AnyNodeRef::Parameter(kwarg.as_ref()),
                 Field::Kwarg,
+                const { syntax_types::kind_bits(Kind::Node(Node::Arg)) },
             );
         }
         Flag::Raised
@@ -598,12 +647,13 @@ where
     ) -> Flag {
         let parent_ast = parent.ast;
         if let AnyNodeRef::ParameterWithDefault(param) = parent_ast {
-            self.sink.emit(
+            self.emit_branch(
                 parent_ast,
                 strings,
                 origin,
                 AnyNodeRef::Parameter(&param.parameter),
                 parent.field,
+                const { syntax_types::kind_bits(Kind::Node(Node::Arg)) },
             );
             let defaults = if parent.field == Field::Kwonlyargs {
                 Field::KwDefaults
@@ -635,12 +685,13 @@ where
                             .emit_expr(parent_ast, strings, origin, expr, positional);
                     }
                     ArgOrKeyword::Keyword(kw) => {
-                        self.sink.emit(
+                        self.emit_branch(
                             parent_ast,
                             strings,
                             origin,
                             AnyNodeRef::Keyword(kw),
                             Field::Keywords,
+                            const { syntax_types::kind_bits(Kind::Node(Node::Keyword)) },
                         );
                     }
                 }

@@ -1,7 +1,10 @@
 //! Zero-alloc direct child enumeration for Python expressions, strings, and patterns.
 
-use super::super::types::{AnnotationOrigin, ParentNode, PyNode, StringContext};
+use super::super::schemas;
+use super::super::types::{AnnotationOrigin, KnownEmit, ParentNode, PyNode, StringContext};
+use crate::domain::extras::types::Extra;
 use crate::domain::labels::types::Field;
+use crate::domain::syntax::types::{self as syntax_types, Kind};
 use ruff_python_ast::{AnyNodeRef, Expr, FStringPartRef, Identifier, PatternOrKeyword};
 use ruff_text_size::Ranged as _;
 use ryo_language::{FieldCode, Flag};
@@ -17,6 +20,9 @@ pub(super) trait ChildEmit<'ast> {
         ast: AnyNodeRef<'ast>,
         field: Field,
     );
+
+    /// Emit one child whose `KindBits` and leaf-ness are compile-time known (`OperatorTag::Absent`).
+    fn emit_known(&mut self, child: KnownEmit<'ast>);
 
     /// Emit one `Identifier` child with compile-time known leaf/kind/tag metadata.
     fn emit_ident(
@@ -55,11 +61,17 @@ impl<'ast> ChildEmit<'ast> for AllSink<'_, 'ast> {
         self.0.push(PyNode {
             ast,
             parent: ParentNode::Node(parent_ast),
+            kind: schemas::node_kind_bits(ast, child_strings),
             field,
             field_code: FieldCode::from(field),
             strings: child_strings,
             origin,
         });
+    }
+
+    #[inline]
+    fn emit_known(&mut self, child: KnownEmit<'ast>) {
+        self.0.push(child.into_py_node());
     }
 
     #[inline]
@@ -122,11 +134,19 @@ impl<'ast> ChildEmit<'ast> for FilteredSink<'_, 'ast> {
             self.out.push(PyNode {
                 ast,
                 parent: ParentNode::Node(parent_ast),
+                kind: schemas::node_kind_bits(ast, child_strings),
                 field,
                 field_code,
                 strings: child_strings,
                 origin,
             });
+        }
+    }
+
+    #[inline]
+    fn emit_known(&mut self, child: KnownEmit<'ast>) {
+        if FieldCode::from(child.field) == self.wanted {
+            self.out.push(child.into_py_node());
         }
     }
 
@@ -177,6 +197,22 @@ impl<'ast, S> ExprChildEmitter<'_, S>
 where
     S: ChildEmit<'ast>,
 {
+    /// Emit a single `Expr` element slice under `field`.
+    #[inline]
+    fn emit_expr_slice(
+        &mut self,
+        parent_ast: AnyNodeRef<'ast>,
+        strings: StringContext,
+        origin: AnnotationOrigin,
+        items: &'ast [Expr],
+        field: Field,
+    ) {
+        for item in items {
+            self.sink
+                .emit_expr(parent_ast, strings, origin, item, field);
+        }
+    }
+
     /// Emit direct children for operator, container, and conditional expressions.
     fn emit_core_expr_children(
         &mut self,
@@ -185,10 +221,7 @@ where
         origin: AnnotationOrigin,
     ) -> Flag {
         if let AnyNodeRef::ExprBoolOp(expr) = parent_ast {
-            for val in &expr.values {
-                self.sink
-                    .emit_expr(parent_ast, strings, origin, val, Field::Values);
-            }
+            self.emit_expr_slice(parent_ast, strings, origin, &expr.values, Field::Values);
         } else if let AnyNodeRef::ExprNamed(expr) = parent_ast {
             self.sink.emit_expr(
                 parent_ast,
@@ -256,20 +289,11 @@ where
                     .emit_expr(parent_ast, strings, origin, &item.value, Field::Values);
             }
         } else if let AnyNodeRef::ExprSet(expr) = parent_ast {
-            for elt in &expr.elts {
-                self.sink
-                    .emit_expr(parent_ast, strings, origin, elt, Field::Elts);
-            }
+            self.emit_expr_slice(parent_ast, strings, origin, &expr.elts, Field::Elts);
         } else if let AnyNodeRef::ExprList(expr) = parent_ast {
-            for elt in &expr.elts {
-                self.sink
-                    .emit_expr(parent_ast, strings, origin, elt, Field::Elts);
-            }
+            self.emit_expr_slice(parent_ast, strings, origin, &expr.elts, Field::Elts);
         } else if let AnyNodeRef::ExprTuple(expr) = parent_ast {
-            for elt in &expr.elts {
-                self.sink
-                    .emit_expr(parent_ast, strings, origin, elt, Field::Elts);
-            }
+            self.emit_expr_slice(parent_ast, strings, origin, &expr.elts, Field::Elts);
         } else {
             return Flag::Lowered;
         }
@@ -398,13 +422,15 @@ where
         } else if let AnyNodeRef::ExprCall(expr) = parent_ast {
             self.sink
                 .emit_expr(parent_ast, strings, origin, expr.func.as_ref(), Field::Func);
-            self.sink.emit(
+            self.sink.emit_known(KnownEmit {
                 parent_ast,
-                strings,
+                child_strings: strings,
                 origin,
-                AnyNodeRef::Arguments(&expr.arguments),
-                Field::None,
-            );
+                ast: AnyNodeRef::Arguments(&expr.arguments),
+                field: Field::None,
+                kind: const { syntax_types::kind_bits(Kind::Extra(Extra::CallArguments)) },
+                leaf: Flag::Lowered,
+            });
         } else if let AnyNodeRef::ExprAttribute(expr) = parent_ast {
             self.sink.emit_expr(
                 parent_ast,
@@ -465,24 +491,36 @@ where
         origin: AnnotationOrigin,
     ) -> Flag {
         if let AnyNodeRef::ExprStringLiteral(expr) = parent_ast {
+            let kind = const { syntax_types::kind_bits(Kind::Extra(Extra::StringPart)) };
             for part in &expr.value {
-                self.sink.emit(
+                let ast = AnyNodeRef::StringLiteral(part);
+                let leaf = Flag::Raised;
+                let (child_strings, field) = (strings, Field::Value);
+                self.sink.emit_known(KnownEmit {
                     parent_ast,
-                    strings,
+                    child_strings,
                     origin,
-                    AnyNodeRef::StringLiteral(part),
-                    Field::Value,
-                );
+                    ast,
+                    field,
+                    kind,
+                    leaf,
+                });
             }
         } else if let AnyNodeRef::ExprBytesLiteral(expr) = parent_ast {
+            let kind = const { syntax_types::kind_bits(Kind::Extra(Extra::BytesPart)) };
             for part in &expr.value {
-                self.sink.emit(
+                let ast = AnyNodeRef::BytesLiteral(part);
+                let leaf = Flag::Raised;
+                let (child_strings, field) = (strings, Field::Value);
+                self.sink.emit_known(KnownEmit {
                     parent_ast,
-                    strings,
+                    child_strings,
                     origin,
-                    AnyNodeRef::BytesLiteral(part),
-                    Field::Value,
-                );
+                    ast,
+                    field,
+                    kind,
+                    leaf,
+                });
             }
         } else if let AnyNodeRef::ExprFString(expr) = parent_ast {
             for part in &expr.value {

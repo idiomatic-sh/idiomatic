@@ -18,9 +18,7 @@ use ryo_language::walk::concepts::syntax_tree_provider::interface::{
     SyntaxPropertyMask,
 };
 use ryo_language::{Flag, SyntaxProperty};
-use ryo_parser_yaml::{
-    YamlBlockScalarInfo, YamlField, YamlNodeFlagEntry, YamlNodeFlags, YamlNodeKind,
-};
+use ryo_parser_yaml::{YamlBlockScalarInfo, YamlField, YamlNodeKind};
 
 /// Immutable capability contract for the flat-preorder YAML 1.2 adapter.
 pub(in super::super) fn capabilities() -> ProviderCapabilities {
@@ -70,7 +68,7 @@ pub(in super::super) fn capabilities() -> ProviderCapabilities {
 /// Resolve node-local YAML syntax facts directly from a flat `YamlNode`.
 pub(in super::super) fn node_local_fact(
     nodes: &[FlatYamlNode],
-    node_flags: &[YamlNodeFlagEntry],
+    node_flag_bits: &[u64],
     block_scalars: &[YamlBlockScalarInfo],
     node: YamlNode,
     source: SourceText<'_>,
@@ -78,12 +76,19 @@ pub(in super::super) fn node_local_fact(
     expr_scratch: &RefCell<expr_key::ExprKeyScratch>,
 ) -> Result<SyntaxValue, FactMiss> {
     if property == SyntaxProperty::StaticName {
-        static_name(nodes, node_flags, block_scalars, node.0, source)
+        static_name(nodes, node_flag_bits, block_scalars, node.0, source)
     } else if matches!(
         property,
         SyntaxProperty::StringDecoded | SyntaxProperty::StringRaw | SyntaxProperty::StringEscaped
     ) {
-        string_fact(nodes, node_flags, block_scalars, node.0, source, property)
+        string_fact(
+            nodes,
+            node_flag_bits,
+            block_scalars,
+            node.0,
+            source,
+            property,
+        )
     } else if matches!(
         property,
         SyntaxProperty::NumericValue
@@ -96,7 +101,7 @@ pub(in super::super) fn node_local_fact(
     } else if property == SyntaxProperty::ExpressionKey {
         expr_key::expression_key(
             nodes,
-            node_flags,
+            node_flag_bits,
             block_scalars,
             node.0,
             source,
@@ -135,24 +140,11 @@ pub(super) fn unwrap_value_node(
     Ok((idx, flat))
 }
 
-/// Whether a quoted scalar requires decoding (escapes or multiline flow line folding).
-#[inline]
-const fn quoted_needs_decode(flags: YamlNodeFlags) -> Flag {
-    if matches!(
-        flags,
-        YamlNodeFlags::Escaped | YamlNodeFlags::Multiline | YamlNodeFlags::EscapedAndMultiline
-    ) {
-        Flag::Raised
-    } else {
-        Flag::Lowered
-    }
-}
-
 /// Borrow or decode a YAML scalar node (including through `block-node` / `flow-node` / `plain-scalar` wrappers).
 #[inline]
 pub(super) fn decode_scalar<'a>(
     nodes: &[FlatYamlNode],
-    node_flags: &[YamlNodeFlagEntry],
+    node_flag_bits: &[u64],
     block_scalars: &[YamlBlockScalarInfo],
     mut idx: u32,
     source: SourceText<'a>,
@@ -174,21 +166,23 @@ pub(super) fn decode_scalar<'a>(
         idx = child_idx;
         flat = child_flat;
     }
-    let flags = schemas::node_flags_at(node_flags, idx);
     if matches!(
         flat.kind(),
-        YamlNodeKind::PlainScalar
-            | YamlNodeKind::StringScalar
-            | YamlNodeKind::BooleanScalar
+        YamlNodeKind::BooleanScalar
             | YamlNodeKind::NullScalar
             | YamlNodeKind::IntegerScalar
             | YamlNodeKind::FloatScalar
     ) {
         let raw = schemas::flat_text(flat, source).map_err(|SpanError| FactMiss::Invariant)?;
-        let trimmed = raw.trim_matches([' ', '\t', '\r', '\n']);
-        return if flags == YamlNodeFlags::Multiline
-            || scalar::contains_line_break(trimmed) == Flag::Raised
-        {
+        return Ok(ScalarText::Borrowed(scalar::trim_ascii_yaml_ws_str(raw)));
+    }
+    if matches!(
+        flat.kind(),
+        YamlNodeKind::PlainScalar | YamlNodeKind::StringScalar
+    ) {
+        let raw = schemas::flat_text(flat, source).map_err(|SpanError| FactMiss::Invariant)?;
+        let trimmed = scalar::trim_ascii_yaml_ws_str(raw);
+        return if schemas::node_has_flag(node_flag_bits, idx) == Flag::Raised {
             Ok(ScalarText::Owned(scalar::fold_plain_scalar(trimmed)))
         } else {
             Ok(ScalarText::Borrowed(trimmed))
@@ -200,9 +194,7 @@ pub(super) fn decode_scalar<'a>(
             .strip_prefix('"')
             .and_then(|rest| rest.strip_suffix('"'))
             .ok_or(FactMiss::Inapplicable)?;
-        return if quoted_needs_decode(flags) == Flag::Raised
-            || scalar::contains_line_break(body) == Flag::Raised
-        {
+        return if schemas::node_has_flag(node_flag_bits, idx) == Flag::Raised {
             scalar::decode_double_quoted(body).map(ScalarText::Owned)
         } else {
             Ok(ScalarText::Borrowed(body))
@@ -214,9 +206,7 @@ pub(super) fn decode_scalar<'a>(
             .strip_prefix('\'')
             .and_then(|rest| rest.strip_suffix('\''))
             .ok_or(FactMiss::Inapplicable)?;
-        return if quoted_needs_decode(flags) == Flag::Raised
-            || scalar::contains_line_break(body) == Flag::Raised
-        {
+        return if schemas::node_has_flag(node_flag_bits, idx) == Flag::Raised {
             Ok(ScalarText::Owned(scalar::decode_single_quoted(body)))
         } else {
             Ok(ScalarText::Borrowed(body))
@@ -258,11 +248,59 @@ fn with_scratch_bytes<R>(
     outcome
 }
 
+/// Inspect a YAML double- or single-quoted scalar node's decoded UTF-8 bytes.
+#[inline]
+fn inspect_quoted_scalar_bytes<R>(
+    flat: FlatYamlNode,
+    idx: u32,
+    node_flag_bits: &[u64],
+    source: SourceText<'_>,
+    scratch: &RefCell<String>,
+    mut inspect: impl FnMut(&[u8]) -> R,
+) -> Result<FactBytesMatch<R>, WalkError> {
+    let is_double = flat.kind() == YamlNodeKind::DoubleQuoteScalar;
+    let quote_bytes: &[u8] = if is_double { b"\"" } else { b"'" };
+    if schemas::node_has_flag(node_flag_bits, idx) == Flag::Lowered {
+        let Ok(raw) = schemas::flat_bytes(flat, source) else {
+            return Err(WalkError::Library);
+        };
+        let Some(body) = raw
+            .strip_prefix(quote_bytes)
+            .and_then(|rest| rest.strip_suffix(quote_bytes))
+        else {
+            return Ok(FactBytesMatch::Absent);
+        };
+        return Ok(FactBytesMatch::Found(inspect(body)));
+    }
+    let Ok(raw) = schemas::flat_text(flat, source) else {
+        return Err(WalkError::Library);
+    };
+    let quote_char = if is_double { '"' } else { '\'' };
+    let Some(body) = raw
+        .strip_prefix(quote_char)
+        .and_then(|rest| rest.strip_suffix(quote_char))
+    else {
+        return Ok(FactBytesMatch::Absent);
+    };
+    with_scratch_bytes(
+        scratch,
+        |buf| {
+            if is_double {
+                scalar::decode_double_quoted_into(body, buf)
+            } else {
+                scalar::decode_single_quoted_into(body, buf);
+                Ok(())
+            }
+        },
+        inspect,
+    )
+}
+
 /// Inspect a YAML scalar node's decoded UTF-8 bytes without holding a `RefCell` borrow across `inspect`.
 #[inline]
 fn inspect_scalar_bytes<R>(
     nodes: &[FlatYamlNode],
-    node_flags: &[YamlNodeFlagEntry],
+    node_flag_bits: &[u64],
     block_scalars: &[YamlBlockScalarInfo],
     mut idx: u32,
     source: SourceText<'_>,
@@ -286,25 +324,36 @@ fn inspect_scalar_bytes<R>(
         idx = child_idx;
         flat = child_flat;
     }
-    let flags = schemas::node_flags_at(node_flags, idx);
     if matches!(
         flat.kind(),
-        YamlNodeKind::PlainScalar
-            | YamlNodeKind::StringScalar
-            | YamlNodeKind::BooleanScalar
+        YamlNodeKind::BooleanScalar
             | YamlNodeKind::NullScalar
             | YamlNodeKind::IntegerScalar
             | YamlNodeKind::FloatScalar
     ) {
+        let Ok(raw) = schemas::flat_bytes(flat, source) else {
+            return Err(WalkError::Library);
+        };
+        return Ok(FactBytesMatch::Found(inspect(scalar::trim_ascii_yaml_ws(
+            raw,
+        ))));
+    }
+    if matches!(
+        flat.kind(),
+        YamlNodeKind::PlainScalar | YamlNodeKind::StringScalar
+    ) {
+        if schemas::node_has_flag(node_flag_bits, idx) == Flag::Lowered {
+            let Ok(raw) = schemas::flat_bytes(flat, source) else {
+                return Err(WalkError::Library);
+            };
+            return Ok(FactBytesMatch::Found(inspect(scalar::trim_ascii_yaml_ws(
+                raw,
+            ))));
+        }
         let Ok(raw) = schemas::flat_text(flat, source) else {
             return Err(WalkError::Library);
         };
-        let trimmed = raw.trim_matches([' ', '\t', '\r', '\n']);
-        if flags != YamlNodeFlags::Multiline
-            && scalar::contains_line_break(trimmed) == Flag::Lowered
-        {
-            return Ok(FactBytesMatch::Found(inspect(trimmed.as_bytes())));
-        }
+        let trimmed = scalar::trim_ascii_yaml_ws_str(raw);
         return with_scratch_bytes(
             scratch,
             |buf| {
@@ -314,50 +363,11 @@ fn inspect_scalar_bytes<R>(
             inspect,
         );
     }
-    if flat.kind() == YamlNodeKind::DoubleQuoteScalar {
-        let Ok(raw) = schemas::flat_text(flat, source) else {
-            return Err(WalkError::Library);
-        };
-        let Some(body) = raw
-            .strip_prefix('"')
-            .and_then(|rest| rest.strip_suffix('"'))
-        else {
-            return Ok(FactBytesMatch::Absent);
-        };
-        if quoted_needs_decode(flags) == Flag::Lowered
-            && scalar::contains_line_break(body) == Flag::Lowered
-        {
-            return Ok(FactBytesMatch::Found(inspect(body.as_bytes())));
-        }
-        return with_scratch_bytes(
-            scratch,
-            |buf| scalar::decode_double_quoted_into(body, buf),
-            inspect,
-        );
-    }
-    if flat.kind() == YamlNodeKind::SingleQuoteScalar {
-        let Ok(raw) = schemas::flat_text(flat, source) else {
-            return Err(WalkError::Library);
-        };
-        let Some(body) = raw
-            .strip_prefix('\'')
-            .and_then(|rest| rest.strip_suffix('\''))
-        else {
-            return Ok(FactBytesMatch::Absent);
-        };
-        if quoted_needs_decode(flags) == Flag::Lowered
-            && scalar::contains_line_break(body) == Flag::Lowered
-        {
-            return Ok(FactBytesMatch::Found(inspect(body.as_bytes())));
-        }
-        return with_scratch_bytes(
-            scratch,
-            |buf| {
-                scalar::decode_single_quoted_into(body, buf);
-                Ok(())
-            },
-            inspect,
-        );
+    if matches!(
+        flat.kind(),
+        YamlNodeKind::DoubleQuoteScalar | YamlNodeKind::SingleQuoteScalar
+    ) {
+        return inspect_quoted_scalar_bytes(flat, idx, node_flag_bits, source, scratch, inspect);
     }
     if flat.kind() == YamlNodeKind::BlockScalar {
         return with_scratch_bytes(
@@ -373,7 +383,7 @@ fn inspect_scalar_bytes<R>(
 #[inline]
 pub(in super::super) fn with_static_name_bytes<R>(
     nodes: &[FlatYamlNode],
-    node_flags: &[YamlNodeFlagEntry],
+    node_flag_bits: &[u64],
     block_scalars: &[YamlBlockScalarInfo],
     node: YamlNode,
     source: SourceText<'_>,
@@ -393,7 +403,7 @@ pub(in super::super) fn with_static_name_bytes<R>(
         };
         return inspect_scalar_bytes(
             nodes,
-            node_flags,
+            node_flag_bits,
             block_scalars,
             key_node.0,
             source,
@@ -409,18 +419,18 @@ pub(in super::super) fn with_static_name_bytes<R>(
             | YamlNodeKind::AliasName
             | YamlNodeKind::Tag
     ) {
-        let Ok(raw) = schemas::flat_text(flat, source) else {
+        let Ok(raw) = schemas::flat_bytes(flat, source) else {
             return Err(WalkError::Library);
         };
         let stripped = raw
-            .strip_prefix('&')
-            .or_else(|| raw.strip_prefix('*'))
+            .strip_prefix(b"&")
+            .or_else(|| raw.strip_prefix(b"*"))
             .unwrap_or(raw);
-        return Ok(FactBytesMatch::Found(inspect(stripped.as_bytes())));
+        return Ok(FactBytesMatch::Found(inspect(stripped)));
     }
     inspect_scalar_bytes(
         nodes,
-        node_flags,
+        node_flag_bits,
         block_scalars,
         node.0,
         source,
@@ -433,7 +443,7 @@ pub(in super::super) fn with_static_name_bytes<R>(
 #[inline]
 pub(in super::super) fn with_string_decoded_bytes<R>(
     nodes: &[FlatYamlNode],
-    node_flags: &[YamlNodeFlagEntry],
+    node_flag_bits: &[u64],
     block_scalars: &[YamlBlockScalarInfo],
     node: YamlNode,
     source: SourceText<'_>,
@@ -457,7 +467,7 @@ pub(in super::super) fn with_string_decoded_bytes<R>(
     }
     inspect_scalar_bytes(
         nodes,
-        node_flags,
+        node_flag_bits,
         block_scalars,
         inner_idx,
         source,
@@ -469,7 +479,7 @@ pub(in super::super) fn with_string_decoded_bytes<R>(
 /// Static spelling of a YAML mapping pair key, scalar, anchor, alias, or tag.
 fn static_name(
     nodes: &[FlatYamlNode],
-    node_flags: &[YamlNodeFlagEntry],
+    node_flag_bits: &[u64],
     block_scalars: &[YamlBlockScalarInfo],
     node_idx: u32,
     source: SourceText<'_>,
@@ -486,7 +496,7 @@ fn static_name(
         else {
             return Err(FactMiss::Inapplicable);
         };
-        return decode_scalar(nodes, node_flags, block_scalars, key_node.0, source)
+        return decode_scalar(nodes, node_flag_bits, block_scalars, key_node.0, source)
             .map(ScalarText::into_syntax_value);
     }
     if matches!(
@@ -504,7 +514,7 @@ fn static_name(
             .unwrap_or(raw);
         return Ok(SyntaxValue::Text(stripped.into()));
     }
-    decode_scalar(nodes, node_flags, block_scalars, node_idx, source)
+    decode_scalar(nodes, node_flag_bits, block_scalars, node_idx, source)
         .map(ScalarText::into_syntax_value)
 }
 
@@ -523,13 +533,13 @@ pub(in super::super) fn numeric_digits_str<'a>(
         return Err(FactMiss::Inapplicable);
     }
     let raw = schemas::flat_text(inner_flat, source).map_err(|SpanError| FactMiss::Invariant)?;
-    Ok(raw.trim())
+    Ok(scalar::trim_ascii_yaml_ws_str(raw))
 }
 
 /// Decoded, raw, or escaped facts for YAML scalar strings.
 fn string_fact(
     nodes: &[FlatYamlNode],
-    node_flags: &[YamlNodeFlagEntry],
+    node_flag_bits: &[u64],
     block_scalars: &[YamlBlockScalarInfo],
     node_idx: u32,
     source: SourceText<'_>,
@@ -557,7 +567,7 @@ fn string_fact(
         ) && u32::from(inner_flat.subtree_end()) > inner_idx.saturating_add(1_u32);
         return Ok(SyntaxValue::Number(i64::from(has_escape).into()));
     }
-    decode_scalar(nodes, node_flags, block_scalars, inner_idx, source)
+    decode_scalar(nodes, node_flag_bits, block_scalars, inner_idx, source)
         .map(ScalarText::into_syntax_value)
 }
 

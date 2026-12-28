@@ -95,9 +95,6 @@ impl<'a> EarlySyntaxChecker<'a, '_> {
         self.present.mark(Node::VariableDeclaration);
         for decl in var_decl.declarations.iter().rev() {
             self.present.mark(Node::VariableDeclarator);
-            if let Some(ty) = decl.type_annotation.as_deref() {
-                self.present.mark_type_annotation(ty);
-            }
             if let Some(init) = &decl.init {
                 self.stack.push(VisitTask::Expr(init, strict));
             }
@@ -117,8 +114,8 @@ impl<'a> EarlySyntaxChecker<'a, '_> {
         } else if let ExportDefaultDeclarationKind::ClassDeclaration(class) = kind {
             self.redecl.bind_class_decl(class, self.out)?;
             self.stack.push(VisitTask::Class(class));
-        } else if let ExportDefaultDeclarationKind::TSInterfaceDeclaration(iface) = kind {
-            self.present.mark_ts_interface(iface);
+        } else if let ExportDefaultDeclarationKind::TSInterfaceDeclaration(_) = kind {
+            self.present.mark(Node::TSInterfaceDeclaration);
         } else if let Some(expr) = kind.as_expression() {
             self.stack
                 .push(VisitTask::Expr(expr, ScriptStrictness::Strict));
@@ -386,10 +383,10 @@ impl<'a> EarlySyntaxChecker<'a, '_> {
             self.present.mark_ts_import_equals(imp);
             RedeclBinder(&mut self.redecl).bind_ts_import_equals(imp, self.out)?;
         } else if let Statement::TSTypeAliasDeclaration(alias) = stmt {
-            self.present.mark_ts_type_alias(alias);
+            self.present.mark(Node::TSTypeAliasDeclaration);
             RedeclBinder(&mut self.redecl).bind_ts_type_alias(alias, self.out)?;
         } else if let Statement::TSInterfaceDeclaration(iface) = stmt {
-            self.present.mark_ts_interface(iface);
+            self.present.mark(Node::TSInterfaceDeclaration);
             RedeclBinder(&mut self.redecl).bind_ts_interface(iface, self.out)?;
         } else if let Statement::TSEnumDeclaration(en) = stmt {
             self.present.mark_ts_enum(en);
@@ -513,11 +510,11 @@ impl<'a> EarlySyntaxChecker<'a, '_> {
                     .push(VisitTask::Stmts(&global_decl.body.body, strict));
             }
             Declaration::TSTypeAliasDeclaration(alias) => {
-                self.present.mark_ts_type_alias(alias);
+                self.present.mark(Node::TSTypeAliasDeclaration);
                 RedeclBinder(&mut self.redecl).bind_ts_type_alias(alias, self.out)?;
             }
             Declaration::TSInterfaceDeclaration(iface) => {
-                self.present.mark_ts_interface(iface);
+                self.present.mark(Node::TSInterfaceDeclaration);
                 RedeclBinder(&mut self.redecl).bind_ts_interface(iface, self.out)?;
             }
             Declaration::TSEnumDeclaration(en) => {
@@ -540,13 +537,21 @@ impl<'a> EarlySyntaxChecker<'a, '_> {
         strict: ScriptStrictness,
     ) {
         if let Some(rest) = &params.rest {
+            self.present.mark(Node::RestElement);
+            if !rest.decorators.is_empty() {
+                self.present.mark(Node::Decorator);
+            }
             self.stack
                 .push(VisitTask::BindingPat(&rest.rest.argument, strict));
             self.push_decorators(&rest.decorators, strict);
         }
         for param in params.items.iter().rev() {
             if let Some(init) = &param.initializer {
+                self.present.mark(Node::AssignmentPattern);
                 self.stack.push(VisitTask::Expr(init, strict));
+            }
+            if !param.decorators.is_empty() {
+                self.present.mark(Node::Decorator);
             }
             self.stack
                 .push(VisitTask::BindingPat(&param.pattern, strict));
@@ -560,11 +565,10 @@ impl<'a> EarlySyntaxChecker<'a, '_> {
         func: &'a Function<'a>,
         strict: ScriptStrictness,
     ) -> Result<(), WalkError> {
+        self.present.mark_function_header(func);
         if func.is_typescript_syntax() {
-            self.present.mark_function_header(func, Flag::Raised);
             return early_syntax_redecl::check_signature_params(&func.params, self.out);
         }
-        self.present.mark_function_header(func, Flag::Lowered);
         let inner_strict = if strict == ScriptStrictness::Strict
             || func
                 .body
@@ -649,9 +653,6 @@ impl<'a> EarlySyntaxChecker<'a, '_> {
                 self.stack
                     .push(VisitTask::Stmts(&handler.body.body, strict));
                 if let Some(param) = &handler.param {
-                    if let Some(ty) = param.type_annotation.as_deref() {
-                        self.present.mark_type_annotation(ty);
-                    }
                     RedeclBinder(&mut self.redecl).bind_catch_param(param, self.out)?;
                     self.stack
                         .push(VisitTask::BindingPat(&param.pattern, strict));
@@ -751,6 +752,9 @@ pub(in super::super) fn collect(
     }
     if program.body.is_empty() {
         return Ok(present.into_absent_mask());
+    }
+    if program.source_type.is_typescript() {
+        present.mark_ts_type_kinds();
     }
     let root_strict =
         if program.source_type.is_module() || has_use_strict(&program.directives) == Flag::Raised {

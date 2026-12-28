@@ -56,6 +56,8 @@ pub(super) struct TsYamlTreeInput<'ast, I> {
     pub(super) nodes: &'ast [FlatYamlNode],
     /// Sparse sorted per-node scalar/document auxiliary flags (`Plain` omitted).
     pub(super) node_flags: &'ast [YamlNodeFlagEntry],
+    /// Dense 1-bit-per-node auxiliary flag bitset for O(1) scalar decode gating.
+    pub(super) node_flag_bits: &'ast [u64],
     /// Precomputed block-scalar metadata sorted by `node_index`.
     pub(super) block_scalars: &'ast [YamlBlockScalarInfo],
     /// Sorted `#` comment spans captured during scanning.
