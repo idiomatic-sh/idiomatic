@@ -1,12 +1,11 @@
 //! Hot opcode dispatch loop (`exec_ops`) for the flat register VM matcher.
 
 use super::super::constants::UNRESOLVED_FI;
-use super::super::types::{Cand, JoinIdx, KeyNum, MatchFlow, RegIdx, SubLen, VmRun};
+use super::super::types::{Cand, JoinIdx, MatchFlow, RegIdx, SubLen, VmRun};
 use super::checks::ChecksStage;
 use super::{MatcherCore, checks, local};
 use crate::direct_match::concepts::vm_ir::ops::VmOp;
 use crate::direct_match::concepts::vm_ir::schema::{AncScope, AxisExec, InlineKinds};
-use crate::direct_match::schema::SourceBytes;
 use ryo_language::connection::errors::WalkError;
 use ryo_language::walk::concepts::syntax_tree::interface::SyntaxTreeServicePort;
 use ryo_language::walk::concepts::syntax_tree::schema::OperatorTag;
@@ -146,80 +145,6 @@ where
         }
     }
 
-    /// Execute local fact-checking opcodes (`CheckFactNum`, `CheckFactBytes`, `CheckFact`).
-    #[inline]
-    fn exec_fact_check(&mut self, op: &VmOp) -> Result<Flag, WalkError> {
-        let ok = match op {
-            VmOp::CheckFactNum {
-                reg,
-                prop,
-                op: cmp,
-                expected,
-            } => {
-                let val = checks::read_fact(self.svc, self.svc.state.reg(RegIdx(*reg))?, *prop)?;
-                local::check_fact_num(&val, *cmp, KeyNum(*expected))
-            }
-            VmOp::CheckFactBytes {
-                reg,
-                prop,
-                op: cmp,
-                expected,
-            } => {
-                let cand = self.svc.state.reg(RegIdx(*reg))?;
-                if let Cand::Node { node, .. } = cand
-                    && local::is_borrowed_text_fact(*prop) == Flag::Raised
-                {
-                    self.svc
-                        .tree
-                        .with_fact_bytes(node, *prop, |bytes| {
-                            local::apply_ord(*cmp, bytes.cmp(expected.as_ref()))
-                        })?
-                        .unwrap_or(Flag::Lowered)
-                } else {
-                    let val = checks::read_fact(self.svc, cand, *prop)?;
-                    local::check_fact_bytes(&val, *cmp, SourceBytes(expected.as_ref()))
-                }
-            }
-            VmOp::CheckFact { reg, test } => {
-                let cand = self.svc.state.reg(RegIdx(*reg))?;
-                if let Cand::Node { node, .. } = cand
-                    && local::is_borrowed_text_fact(test.property) == Flag::Raised
-                {
-                    ChecksStage { svc: self.svc }.test_borrowed(node, test)?
-                } else {
-                    let val = checks::read_fact(self.svc, cand, test.property)?;
-                    local::check_fact_test(&val, test)
-                }
-            }
-            VmOp::CheckPrefix { .. }
-            | VmOp::ExcludePrefix { .. }
-            | VmOp::CheckFactOr { .. }
-            | VmOp::CheckFieldIndex { .. }
-            | VmOp::CheckTag { .. }
-            | VmOp::CheckOp { .. }
-            | VmOp::CheckSource { .. }
-            | VmOp::CheckLine { .. }
-            | VmOp::CheckRegex { .. }
-            | VmOp::CheckJoin { .. }
-            | VmOp::CheckTupleSet(_)
-            | VmOp::CaptureWhole { .. }
-            | VmOp::CapturePattern { .. }
-            | VmOp::FieldNode { .. }
-            | VmOp::FieldNodeMulti(_)
-            | VmOp::ParentNode { .. }
-            | VmOp::ParentNodeMulti(_)
-            | VmOp::NearestNode(_)
-            | VmOp::AncestorNode(_)
-            | VmOp::SemanticEdge(_)
-            | VmOp::ChildAxis(_)
-            | VmOp::DescendantAxis(_)
-            | VmOp::SiblingAxis(_)
-            | VmOp::EndSub
-            | VmOp::Emit => Flag::Lowered,
-        };
-        Ok(ok)
-    }
-
     /// Emit a completed structural hit directly into the flat `HitSlab` (zero per-hit heap allocations).
     #[inline]
     fn exec_emit(&self, run: &mut VmRun<'_, '_, T::Node>) -> Result<MatchFlow, WalkError> {
@@ -292,8 +217,16 @@ where
             VmOp::ExcludePrefix { reg, prefix } => {
                 self.exec_prefix(run, *reg, prefix, Flag::Lowered)?
             }
-            VmOp::CheckFactNum { .. } | VmOp::CheckFactBytes { .. } | VmOp::CheckFact { .. } => {
-                self.exec_fact_check(op)?
+            VmOp::CheckFact { reg, test } => {
+                let cand = self.svc.state.reg(RegIdx(*reg))?;
+                if let Cand::Node { node, .. } = cand
+                    && local::borrows_fact(test) == Flag::Raised
+                {
+                    ChecksStage { svc: self.svc }.test_borrowed(node, test)?
+                } else {
+                    let val = checks::read_fact(self.svc, cand, test.property)?;
+                    local::check_fact_test(&val, test)
+                }
             }
             VmOp::CheckFactOr { reg, tests } => {
                 ChecksStage { svc: self.svc }.check_fact_or_cold(RegIdx(*reg), tests)?
@@ -390,8 +323,6 @@ where
             let step = match op {
                 VmOp::CheckPrefix { .. }
                 | VmOp::ExcludePrefix { .. }
-                | VmOp::CheckFactNum { .. }
-                | VmOp::CheckFactBytes { .. }
                 | VmOp::CheckFact { .. }
                 | VmOp::CheckFactOr { .. }
                 | VmOp::CheckFieldIndex { .. }

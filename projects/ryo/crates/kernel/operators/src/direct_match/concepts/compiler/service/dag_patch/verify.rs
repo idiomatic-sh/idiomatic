@@ -118,16 +118,6 @@ fn count_fact_ops_for_reg_prop(ops: &[VmOp], reg: u8, prop: SyntaxProperty) -> u
     let mut count = 0_usize;
     for op in ops {
         let hit = match op {
-            VmOp::CheckFactNum {
-                reg: op_reg,
-                prop: op_prop,
-                ..
-            }
-            | VmOp::CheckFactBytes {
-                reg: op_reg,
-                prop: op_prop,
-                ..
-            } => *op_reg == reg && *op_prop == prop,
             VmOp::CheckFact { reg: op_reg, test } => *op_reg == reg && test.property == prop,
             VmOp::FieldNode { .. }
             | VmOp::FieldNodeMulti(_)
@@ -328,27 +318,23 @@ pub(super) fn local_op_is_proven(
         {
             (*reg, PendingChildSplit::Text, FactUniqueGuard::None)
         }
-        VmOp::CheckFactNum {
-            reg,
-            prop,
-            op: Comparison::Equal,
-            expected: 0,
-        } => {
-            let PendingSplitLookup::Found(pending) = fact_zero_pending(*prop) else {
+        VmOp::CheckFact { reg, test }
+            if test.operator == Comparison::Equal
+                && matches!(test.expected, CompiledFactConst::Number(0)) =>
+        {
+            let PendingSplitLookup::Found(pending) = fact_zero_pending(test.property) else {
                 return Flag::Lowered;
             };
-            (*reg, pending, FactUniqueGuard::Single(*prop))
+            (*reg, pending, FactUniqueGuard::Single(test.property))
         }
-        VmOp::CheckFactBytes {
-            reg,
-            prop,
-            op: Comparison::Equal,
-            expected,
-        } if !expected.is_empty() => {
-            let PendingSplitLookup::Found(pending) = fact_exact_pending(*prop) else {
+        VmOp::CheckFact { reg, test }
+            if test.operator == Comparison::Equal
+                && matches!(&test.expected, CompiledFactConst::Bytes(expected) if !expected.is_empty()) =>
+        {
+            let PendingSplitLookup::Found(pending) = fact_exact_pending(test.property) else {
                 return Flag::Lowered;
             };
-            (*reg, pending, FactUniqueGuard::Single(*prop))
+            (*reg, pending, FactUniqueGuard::Single(test.property))
         }
         VmOp::CheckFact { reg, test }
             if test.operator == Comparison::In
@@ -366,8 +352,6 @@ pub(super) fn local_op_is_proven(
         VmOp::CheckTag { .. }
         | VmOp::CheckOp { .. }
         | VmOp::CheckSource { .. }
-        | VmOp::CheckFactNum { .. }
-        | VmOp::CheckFactBytes { .. }
         | VmOp::CheckFact { .. }
         | VmOp::FieldNode { .. }
         | VmOp::FieldNodeMulti(_)
@@ -422,8 +406,6 @@ pub(super) fn collect_live_in_regs(ops: &[VmOp]) -> u32 {
         match op {
             VmOp::CheckPrefix { reg, .. }
             | VmOp::ExcludePrefix { reg, .. }
-            | VmOp::CheckFactNum { reg, .. }
-            | VmOp::CheckFactBytes { reg, .. }
             | VmOp::CheckFact { reg, .. }
             | VmOp::CheckFactOr { reg, .. }
             | VmOp::CheckFieldIndex { reg, .. }
@@ -526,8 +508,6 @@ pub(super) fn unpack_field_op(op: &VmOp) -> FieldOpMatch {
         | VmOp::CapturePattern { .. }
         | VmOp::CheckPrefix { .. }
         | VmOp::ExcludePrefix { .. }
-        | VmOp::CheckFactNum { .. }
-        | VmOp::CheckFactBytes { .. }
         | VmOp::CheckFact { .. }
         | VmOp::CheckFactOr { .. }
         | VmOp::CheckFieldIndex { .. }

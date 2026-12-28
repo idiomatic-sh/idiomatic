@@ -112,8 +112,6 @@ fn collect_keys_general_skip<Node>(
         }
         VmOp::CheckPrefix { .. }
         | VmOp::ExcludePrefix { .. }
-        | VmOp::CheckFactNum { .. }
-        | VmOp::CheckFactBytes { .. }
         | VmOp::CheckFact { .. }
         | VmOp::CheckFactOr { .. }
         | VmOp::CheckFieldIndex { .. }
@@ -273,8 +271,6 @@ where
             | VmOp::CapturePattern { .. }
             | VmOp::CheckPrefix { .. }
             | VmOp::ExcludePrefix { .. }
-            | VmOp::CheckFactNum { .. }
-            | VmOp::CheckFactBytes { .. }
             | VmOp::CheckFact { .. }
             | VmOp::CheckFactOr { .. }
             | VmOp::CheckFieldIndex { .. }
@@ -499,8 +495,6 @@ where
             }
             VmOp::CheckPrefix { .. }
             | VmOp::ExcludePrefix { .. }
-            | VmOp::CheckFactNum { .. }
-            | VmOp::CheckFactBytes { .. }
             | VmOp::CheckFact { .. }
             | VmOp::CheckFactOr { .. }
             | VmOp::CheckFieldIndex { .. }
@@ -620,8 +614,6 @@ where
             VmOp::SiblingAxis(data) => self.exec_sibling_axis_op(run, pc, data),
             VmOp::CheckPrefix { .. }
             | VmOp::ExcludePrefix { .. }
-            | VmOp::CheckFactNum { .. }
-            | VmOp::CheckFactBytes { .. }
             | VmOp::CheckFact { .. }
             | VmOp::CheckFactOr { .. }
             | VmOp::CheckFieldIndex { .. }

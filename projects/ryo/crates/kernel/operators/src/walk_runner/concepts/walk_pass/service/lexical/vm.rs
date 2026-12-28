@@ -564,24 +564,6 @@ impl<'a, 'b, L: LexicalFileServicePort> LexicalVm<'a, 'b, L> {
             VmOp::CheckRegex { reg, data } => {
                 checks::eval_check_regex(self.source, self.reg(*reg)?.span(), data)
             }
-            VmOp::CheckFactNum {
-                reg,
-                prop,
-                op: cmp,
-                expected,
-            } => checks::eval_check_fact_num(self.lexical, self.reg(*reg)?, *prop, *cmp, *expected),
-            VmOp::CheckFactBytes {
-                reg,
-                prop,
-                op: cmp,
-                expected,
-            } => checks::eval_check_fact_bytes(
-                self.lexical,
-                self.reg(*reg)?,
-                *prop,
-                *cmp,
-                expected.as_ref(),
-            ),
             VmOp::CheckFact { reg, test } => {
                 checks::eval_check_fact(self.lexical, self.reg(*reg)?, test)
             }
@@ -678,8 +660,6 @@ impl<'a, 'b, L: LexicalFileServicePort> LexicalVm<'a, 'b, L> {
                 | VmOp::CheckSource { .. }
                 | VmOp::CheckLine { .. }
                 | VmOp::CheckRegex { .. }
-                | VmOp::CheckFactNum { .. }
-                | VmOp::CheckFactBytes { .. }
                 | VmOp::CheckFact { .. }
                 | VmOp::CheckFactOr { .. }
                 | VmOp::CheckJoin { .. }

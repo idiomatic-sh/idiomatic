@@ -8,9 +8,9 @@ use super::schema::{
 };
 use rustc_hash::FxHashSet;
 use ryo_language::walk::concepts::syntax_tree::schema::{KindMask, SemanticEdge};
-use ryo_language::{FieldCode, Flag, KindBits, SyntaxProperty};
+use ryo_language::{FieldCode, Flag, KindBits};
 use ryo_plan::pattern_plan::types::{
-    Comparison, MatchElement, MatchProperty, Navigation, Wrapper, WrapperField,
+    MatchElement, MatchProperty, Navigation, Wrapper, WrapperField,
 };
 use ryo_table::table::types::Count;
 
@@ -344,29 +344,7 @@ pub(crate) enum VmOp {
         /// Forbidden byte prefix.
         prefix: Box<[u8]>,
     },
-    /// Inline numeric provider fact comparison.
-    CheckFactNum {
-        /// Register holding the candidate.
-        reg: u8,
-        /// Provider fact property to read.
-        prop: SyntaxProperty,
-        /// Comparison operator.
-        op: Comparison,
-        /// Constant signed integer to compare against.
-        expected: i64,
-    },
-    /// Inline byte-slice provider fact comparison.
-    CheckFactBytes {
-        /// Register holding the candidate.
-        reg: u8,
-        /// Provider fact property to read.
-        prop: SyntaxProperty,
-        /// Comparison operator.
-        op: Comparison,
-        /// Constant UTF-8 bytes to compare against.
-        expected: Box<[u8]>,
-    },
-    /// General boxed provider fact comparison (sets, case-folded, regex).
+    /// Single provider fact comparison. The constant type determines how the value is tested.
     CheckFact {
         /// Register holding the candidate.
         reg: u8,

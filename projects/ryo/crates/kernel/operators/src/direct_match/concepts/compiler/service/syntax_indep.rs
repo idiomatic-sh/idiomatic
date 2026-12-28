@@ -101,8 +101,6 @@ impl<'a> SyntaxIndepChecker<'a> {
                 && matches!(
                     op,
                     VmOp::CheckFact { .. }
-                        | VmOp::CheckFactNum { .. }
-                        | VmOp::CheckFactBytes { .. }
                         | VmOp::CheckFactOr { .. }
                         | VmOp::CheckJoin { .. }
                         | VmOp::CheckTupleSet { .. }

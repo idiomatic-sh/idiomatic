@@ -427,29 +427,10 @@ impl VmBuilder {
             .sort_unstable_by_key(|(idx, fact)| (vm_analysis::fact_cost_rank(fact.property), *idx));
         for (_, ft) in pending_facts {
             self.record_local_shape(shape_edge_id);
-            match ft.expected {
-                CompiledFactConst::Number(expected) => self.ops.push(VmOp::CheckFactNum {
-                    reg: reg_u8,
-                    prop: ft.property,
-                    op: ft.operator,
-                    expected,
-                }),
-                CompiledFactConst::Bytes(expected) => self.ops.push(VmOp::CheckFactBytes {
-                    reg: reg_u8,
-                    prop: ft.property,
-                    op: ft.operator,
-                    expected,
-                }),
-                CompiledFactConst::ByteSet(_)
-                | CompiledFactConst::BytesCi(_)
-                | CompiledFactConst::ByteSetCi(_)
-                | CompiledFactConst::Regex(_) => {
-                    self.ops.push(VmOp::CheckFact {
-                        reg: reg_u8,
-                        test: Box::new(ft),
-                    });
-                }
-            }
+            self.ops.push(VmOp::CheckFact {
+                reg: reg_u8,
+                test: Box::new(ft),
+            });
         }
         for group in mem::take(&mut shape.fact_or_tests) {
             self.ops.push(VmOp::CheckFactOr {

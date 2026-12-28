@@ -21,7 +21,7 @@ use ryo_language::walk::concepts::syntax_tree_provider::interface::SyntaxTreePro
 use ryo_language::{Count, FieldCode, Flag, KindBits, SyntaxProperty};
 use ryo_plan::pattern_plan::types::{
     CaptureMode, Comparison, MatchCondition, MatchElement, MatchProperty, MatchValue, Navigation,
-    Seal, StructuralTest,
+    Seal, StructuralFactValue, StructuralTest,
 };
 use ryo_ryoql::query_tokens::types::WordText;
 
@@ -539,5 +539,90 @@ fn field_predicate_reads_each_name_once_and_only_resumes_survivors() -> Result<(
         .map(|hit| (hit.start.0, hit.end.0))
         .collect();
     assert_eq!(spans, [(4, 6)]);
+    Ok(())
+}
+
+#[test]
+fn child_probes_count_names_without_materializing_candidates() -> Result<(), DirectTestError> {
+    for (seal, reads, expected) in [
+        (Seal::Exists, 3, 1),
+        (Seal::Absent, 3, 0),
+        (Seal::Count(Count(1)), 4, 0),
+        (Seal::Count(Count(2)), 5, 1),
+        (Seal::MoreThan(Count(1)), 4, 1),
+    ] {
+        let child = super::shape(
+            vec![KindBits(11)],
+            vec![StructuralTest::Fact {
+                property: SyntaxProperty::StaticName,
+                comparison: Comparison::Equal,
+                value: StructuralFactValue::Bytes(WordText::from("a")),
+            }],
+            vec![],
+            CaptureMode::Local,
+        );
+        let query = super::plan(super::shape(
+            vec![KindBits(10)],
+            vec![],
+            vec![super::edge(Navigation::Child, seal, child)],
+            CaptureMode::Project,
+        ));
+        let mut nodes = vec![
+            super::node(1, 0, 0, 6, OperatorTag::Absent, vec![1]),
+            super::node(10, 0, 0, 6, OperatorTag::Absent, vec![2, 3, 4, 5, 6, 7]),
+        ];
+        for (start, kind, name) in [
+            (0, 12, Some("a")),
+            (1, 11, Some("b")),
+            (2, 11, None),
+            (3, 11, Some("a")),
+            (4, 11, Some("a")),
+            (5, 11, Some("c")),
+        ] {
+            nodes.push(CountingNode {
+                name,
+                ..super::node(kind, 1, start, start + 1, OperatorTag::Absent, vec![])
+            });
+        }
+        let provider = CountingProvider::new(nodes);
+        let program = compiler::factory::new(QuietKit).compile_with_capabilities(
+            &[],
+            provider.capabilities(),
+            &[query],
+        )?;
+        let exec = harness::make_exec(&provider);
+        let mut scratch = exec.new_scratch();
+        let mut run = || {
+            exec.execute(
+                &mut scratch,
+                &program,
+                FileContext::from("rows"),
+                ByteSlice::from(b"ab aac".as_slice()),
+                ScreenMode::Screened,
+            )
+        };
+        // Any read on the wrong kind or after the stopping point must fail.
+        provider.nodes[2].fail_read.set(Flag::Raised);
+        if let Some(unreachable) = provider.nodes.get(3 + reads) {
+            unreachable.fail_read.set(Flag::Raised);
+        }
+        provider.nodes[5].fail_read.set(Flag::Raised);
+        assert!(matches!(run(), Err(WalkError::Unsupported)));
+        provider.nodes[5].fail_read.set(Flag::Lowered);
+        for entry in &provider.nodes {
+            entry.reads.set(0);
+            entry.materialized.set(0);
+        }
+        let outcome = run()?;
+        assert_eq!(outcome.hits.len(), expected, "{seal:?}");
+        let work: Vec<_> = provider.nodes[2..]
+            .iter()
+            .map(|entry| (entry.reads.get(), entry.materialized.get()))
+            .collect();
+        let want: Vec<_> = (0_usize..6)
+            .map(|idx| (usize::from(idx > 0 && idx <= reads), 1))
+            .collect();
+        assert_eq!(work, want, "{seal:?}");
+    }
     Ok(())
 }

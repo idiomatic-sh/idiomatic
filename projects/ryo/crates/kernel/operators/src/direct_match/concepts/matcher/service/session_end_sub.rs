@@ -10,7 +10,7 @@ use ryo_language::walk::concepts::syntax_tree::interface::SyntaxTreeServicePort;
 use ryo_language::{Count, Flag};
 
 /// Verify any exact sibling key filter anchored at continuation depth `top`.
-fn verify_active_key_filter<T>(
+pub(super) fn verify_active_key_filter<T>(
     session: &MatcherCore<'_, T>,
     run: &VmRun<'_, '_, T::Node>,
     top: usize,

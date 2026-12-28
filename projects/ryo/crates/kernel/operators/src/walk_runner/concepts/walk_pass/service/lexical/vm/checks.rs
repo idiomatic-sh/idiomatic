@@ -2,7 +2,6 @@
 
 use super::{LexCand, LexicalVm, StepVerdict, apply_line_affix, u32_to_usize, usize_to_u32};
 use crate::direct_match::concepts::matcher::local_eval;
-use crate::direct_match::concepts::matcher::types::KeyNum;
 use crate::direct_match::concepts::vm_ir::ops::{RegexCheckData, SourceCheckData, VmTupleSetCheck};
 use crate::direct_match::concepts::vm_ir::schema::{
     AncScope, CompiledFactTest, CompiledJoinTest, JoinTarget, LineExact,
@@ -11,8 +10,8 @@ use crate::direct_match::schema::SourceBytes;
 use crate::walk_runner::concepts::walk_pass::service::slice_span;
 use ryo_language::connection::errors::WalkError;
 use ryo_language::walk::concepts::syntax_tree::interface::LexicalFileServicePort;
-use ryo_language::{ByteSpan, Flag, SyntaxProperty};
-use ryo_plan::pattern_plan::types::{Comparison, MatchProperty};
+use ryo_language::{ByteSpan, Flag};
+use ryo_plan::pattern_plan::types::MatchProperty;
 
 /// Read raw text bytes from a lexical span for join / tuple-set checks.
 pub(super) fn read_prop_bytes(
@@ -79,54 +78,6 @@ pub(super) fn eval_check_regex(
         }
     }
     Ok(StepVerdict::Next)
-}
-
-/// Evaluate `VmOp::CheckFactNum` on `cand`.
-pub(super) fn eval_check_fact_num<L>(
-    lexical: &L,
-    cand: LexCand,
-    prop: SyntaxProperty,
-    cmp: Comparison,
-    expected: i64,
-) -> Result<StepVerdict, WalkError>
-where
-    L: LexicalFileServicePort,
-{
-    let LexCand::Token { token, .. } = cand else {
-        return Ok(StepVerdict::Reject);
-    };
-    let val = lexical.token_fact(token, prop)?;
-    Ok(
-        if local_eval::check_fact_num(&val, cmp, KeyNum(expected)) == Flag::Raised {
-            StepVerdict::Next
-        } else {
-            StepVerdict::Reject
-        },
-    )
-}
-
-/// Evaluate `VmOp::CheckFactBytes` on `cand`.
-pub(super) fn eval_check_fact_bytes<L>(
-    lexical: &L,
-    cand: LexCand,
-    prop: SyntaxProperty,
-    cmp: Comparison,
-    expected: &[u8],
-) -> Result<StepVerdict, WalkError>
-where
-    L: LexicalFileServicePort,
-{
-    let LexCand::Token { token, .. } = cand else {
-        return Ok(StepVerdict::Reject);
-    };
-    let val = lexical.token_fact(token, prop)?;
-    Ok(
-        if local_eval::check_fact_bytes(&val, cmp, SourceBytes(expected)) == Flag::Raised {
-            StepVerdict::Next
-        } else {
-            StepVerdict::Reject
-        },
-    )
 }
 
 /// Evaluate `VmOp::CheckFact` on `cand`.

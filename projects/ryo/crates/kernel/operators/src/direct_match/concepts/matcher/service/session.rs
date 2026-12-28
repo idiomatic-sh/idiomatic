@@ -12,6 +12,34 @@ use ryo_language::walk::concepts::syntax_tree::interface::SyntaxTreeServicePort;
 use ryo_language::{Count, Flag};
 
 impl AxisSession {
+    /// Apply a single witnessed match to the probe quantifier.
+    #[inline]
+    pub(super) fn record_probe_hit(&mut self) -> AxisStep {
+        self.cand_count.0 += 1;
+        match self.exec {
+            AxisExec::ProbeAbsent => return AxisStep::Abort,
+            AxisExec::ProbeExists => return AxisStep::Done,
+            AxisExec::ProbeCount(limit)
+                if count_exceeds(self.cand_count.0, limit) == Flag::Raised =>
+            {
+                return AxisStep::Abort;
+            }
+            AxisExec::ProbeMoreThan(limit)
+                if count_exceeds(self.cand_count.0, limit) == Flag::Raised =>
+            {
+                return AxisStep::Done;
+            }
+            AxisExec::ProbeCount(_)
+            | AxisExec::ProbeMoreThan(_)
+            | AxisExec::StreamExists
+            | AxisExec::StreamFirst
+            | AxisExec::CollectLast
+            | AxisExec::CollectCount(_)
+            | AxisExec::CollectMoreThan(_) => {}
+        }
+        AxisStep::More
+    }
+
     /// Return the quantifier execution mode for this axis session.
     #[inline]
     pub(super) const fn exec(&self) -> AxisExec {
@@ -115,28 +143,7 @@ where
             self.svc.state.conts.get(depth),
             Some(EndFrame::Probe { hit: Flag::Raised })
         ) {
-            axis.sess.cand_count.0 += 1;
-            match axis.sess.exec {
-                AxisExec::ProbeAbsent => return Ok(AxisStep::Abort),
-                AxisExec::ProbeExists => return Ok(AxisStep::Done),
-                AxisExec::ProbeCount(limit)
-                    if count_exceeds(axis.sess.cand_count.0, limit) == Flag::Raised =>
-                {
-                    return Ok(AxisStep::Abort);
-                }
-                AxisExec::ProbeMoreThan(limit)
-                    if count_exceeds(axis.sess.cand_count.0, limit) == Flag::Raised =>
-                {
-                    return Ok(AxisStep::Done);
-                }
-                AxisExec::ProbeCount(_)
-                | AxisExec::ProbeMoreThan(_)
-                | AxisExec::StreamExists
-                | AxisExec::StreamFirst
-                | AxisExec::CollectLast
-                | AxisExec::CollectCount(_)
-                | AxisExec::CollectMoreThan(_) => {}
-            }
+            return Ok(axis.sess.record_probe_hit());
         }
         Ok(AxisStep::More)
     }

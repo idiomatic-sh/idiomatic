@@ -275,8 +275,6 @@ impl PrefixScan {
             VmOp::CheckTag { .. }
             | VmOp::CheckOp { .. }
             | VmOp::CheckSource { .. }
-            | VmOp::CheckFactNum { .. }
-            | VmOp::CheckFactBytes { .. }
             | VmOp::CheckFact { .. } => {
                 if local_op_is_proven(ops, op_map, steps, &self.reg_to_trail, self.pc, op)
                     == Flag::Raised

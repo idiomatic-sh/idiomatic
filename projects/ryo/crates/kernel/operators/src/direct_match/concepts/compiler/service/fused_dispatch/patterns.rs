@@ -275,8 +275,6 @@ impl<'a> RootDiscriminators<'a> {
                 | VmOp::CapturePattern { .. }
                 | VmOp::CheckPrefix { .. }
                 | VmOp::ExcludePrefix { .. }
-                | VmOp::CheckFactNum { .. }
-                | VmOp::CheckFactBytes { .. }
                 | VmOp::CheckFact { .. }
                 | VmOp::CheckFactOr { .. }
                 | VmOp::CheckFieldIndex { .. }

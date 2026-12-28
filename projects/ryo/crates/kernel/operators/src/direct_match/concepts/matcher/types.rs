@@ -21,7 +21,7 @@ pub(super) use self::worker_scratch::MatcherWorkerScratch;
 use super::constants::DIRECT_ITEMS_SLOTS;
 use crate::direct_match::concepts::vm_ir::ops::VmProgram;
 use crate::direct_match::concepts::vm_ir::schema::{
-    AncScope, AxisExec, EdgeId, KindFilter, KindSpec,
+    AncScope, AxisExec, CompiledFactTest, EdgeId, KindFilter, KindSpec,
 };
 use crate::direct_match::schema::hit_slab::HitSlab;
 use crate::direct_match::schema::internal::{AncCountQuery, MAX_VM_REGS, SlotAncCount};
@@ -171,6 +171,16 @@ pub(super) enum MatchFlow {
     Continue,
     /// Stop exploring the current sub-block early.
     Stop,
+}
+
+/// Work remaining after the child kind has matched.
+pub(super) enum ChildMatch<'a> {
+    /// The node is needed by a binding, nested navigation, or capture.
+    Bind,
+    /// Kind alone proves the child predicate.
+    Kind,
+    /// The entire predicate consumes one borrowed fact from this child.
+    Fact(&'a CompiledFactTest),
 }
 
 /// Step outcome returned by `AxisSession` candidate evaluation.

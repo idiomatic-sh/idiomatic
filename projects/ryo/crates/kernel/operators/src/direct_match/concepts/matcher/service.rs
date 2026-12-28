@@ -221,7 +221,7 @@ where
                 svc: &mut self.core,
             };
             while let Some(VmOp::CheckFact { reg, test }) = clause.vm.ops.get(pc)
-                && local::is_borrowed_text_fact(test.property) == Flag::Raised
+                && local::borrows_fact(test) == Flag::Raised
             {
                 let Ok(idx) = spec.regs.binary_search_by_key(reg, |bind| bind.reg) else {
                     return Err(WalkError::Library);

@@ -99,7 +99,7 @@ fn quantifier_32bit_boundary_accepts_u32_max_and_rejects_overflow() -> Result<()
 #[test]
 fn real_compiler_rejects_vm_program_exceeding_u16_max_operations() {
     let compiler = compiler::factory::new(QuietKit);
-    // Exact boundary: 1 `CaptureWhole` + N `CheckFactNum` + 1 `Emit` = N + 2 ops.
+    // Exact boundary: 1 `CaptureWhole` + N `CheckFact` + 1 `Emit` = N + 2 ops.
     // 65_533 tests -> 65_535 ops (<= u16::MAX, accepted);
     // 65_534 tests -> 65_536 ops (> u16::MAX, rejected with `VmCapacityExceeded`).
     let make_fact_plan = |count: usize| {

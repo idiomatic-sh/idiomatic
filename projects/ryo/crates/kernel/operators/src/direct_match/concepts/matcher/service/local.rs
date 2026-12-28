@@ -38,6 +38,16 @@ pub(super) const fn is_borrowed_text_fact(prop: SyntaxProperty) -> Flag {
     }
 }
 
+/// Borrow only textual comparisons. Numeric predicates require typed ordering.
+#[inline]
+pub(super) const fn borrows_fact(test: &CompiledFactTest) -> Flag {
+    if matches!(test.expected, CompiledFactConst::Number(_)) {
+        Flag::Lowered
+    } else {
+        is_borrowed_text_fact(test.property)
+    }
+}
+
 /// Test whether an ASCII byte bit is set in a 2-word 128-bit ASCII bitmap.
 #[inline]
 const fn ascii_mask_has(mask: &[u64; 2], byte: u8) -> Flag {
