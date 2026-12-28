@@ -184,6 +184,22 @@ impl<T> ChecksStage<'_, MatcherCore<'_, T>>
 where
     T: SyntaxTreeServicePort,
 {
+    /// A borrowed fact reads the provider node alone. Missing values fail every comparison.
+    #[inline]
+    pub(super) fn test_borrowed(
+        &self,
+        node: T::Node,
+        test: &CompiledFactTest,
+    ) -> Result<Flag, WalkError> {
+        Ok(self
+            .svc
+            .tree
+            .with_fact_bytes(node, test.property, |bytes| {
+                local::check_fact_test_bytes(bytes, test)
+            })?
+            .unwrap_or(Flag::Lowered))
+    }
+
     /// Lazily resolve the zero-based field ordinal of `cand` within its enclosing parent.
     #[inline(never)]
     pub(super) fn resolve_field_index(
@@ -237,14 +253,9 @@ where
         let mut any = Flag::Lowered;
         for test in tests {
             let matched = if let Cand::Node { node, .. } = cand
-                && local::is_borrowed_fact_test(test) == Flag::Raised
+                && local::is_borrowed_text_fact(test.property) == Flag::Raised
             {
-                self.svc
-                    .tree
-                    .with_fact_bytes(node, test.property, |bytes| {
-                        local::check_fact_test_bytes(bytes, test)
-                    })?
-                    .unwrap_or(Flag::Lowered)
+                self.test_borrowed(node, test)?
             } else {
                 let val = read_fact(self.svc, cand, test.property)?;
                 local::check_fact_test(&val, test)

@@ -57,6 +57,10 @@ struct CountingNode {
     facts: NodeFacts,
     children: Vec<usize>,
     fact_number: Option<i64>,
+    name: Option<&'static str>,
+    reads: Cell<usize>,
+    materialized: Cell<usize>,
+    fail_read: Cell<Flag>,
     has_shadowed: Flag,
 }
 
@@ -67,6 +71,7 @@ struct CountingProvider {
     field_children_calls: Cell<usize>,
     children_calls: Cell<usize>,
     fact_calls: Cell<usize>,
+    capabilities: ProviderCapabilities,
     sem_edge_calls: Cell<usize>,
 }
 
@@ -79,6 +84,7 @@ impl CountingProvider {
             field_children_calls: Cell::new(0),
             children_calls: Cell::new(0),
             fact_calls: Cell::new(0),
+            capabilities: test_caps(),
             sem_edge_calls: Cell::new(0),
         }
     }
@@ -111,7 +117,9 @@ impl SyntaxTreeServicePort for CountingTree<'_> {
         }
     }
     fn node(&self, node: Self::Node) -> NodeFacts {
-        self.0.nodes[node].facts
+        let entry = &self.0.nodes[node];
+        entry.materialized.set(entry.materialized.get() + 1);
+        entry.facts
     }
     fn node_kind(&self, node: Self::Node) -> KindBits {
         self.0.nodes[node].facts.kind
@@ -174,10 +182,20 @@ impl SyntaxTreeServicePort for CountingTree<'_> {
     }
     fn with_fact_bytes<R>(
         &self,
-        _node: Self::Node,
-        _property: SyntaxProperty,
-        _inspect: impl FnMut(&[u8]) -> R,
+        node: Self::Node,
+        property: SyntaxProperty,
+        mut inspect: impl FnMut(&[u8]) -> R,
     ) -> Result<FactBytesMatch<R>, WalkError> {
+        let entry = &self.0.nodes[node];
+        if property == SyntaxProperty::StaticName {
+            entry.reads.set(entry.reads.get() + 1);
+            if entry.fail_read.get() == Flag::Raised {
+                return Err(WalkError::Unsupported);
+            }
+            if let Some(name) = entry.name {
+                return Ok(FactBytesMatch::Found(inspect(name.as_bytes())));
+            }
+        }
         Ok(FactBytesMatch::Absent)
     }
     fn token_fact(
@@ -271,7 +289,7 @@ impl SyntaxTreeProviderServicePort for CountingProvider {
         WalkVocabulary::empty()
     }
     fn capabilities(&self) -> ProviderCapabilities {
-        test_caps()
+        self.capabilities
     }
 }
 
@@ -308,6 +326,10 @@ fn node(
         },
         children,
         fact_number: None,
+        name: None,
+        reads: Cell::new(0),
+        materialized: Cell::new(0),
+        fail_read: Cell::new(Flag::Lowered),
         has_shadowed: Flag::Lowered,
     }
 }

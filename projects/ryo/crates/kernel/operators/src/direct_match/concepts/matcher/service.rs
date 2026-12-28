@@ -1,5 +1,6 @@
 //! Zero-alloc flat register bytecode matcher session and entrypoints.
 
+use self::checks::ChecksStage;
 use super::constants::UNRESOLVED_FI;
 use super::interface::{MatcherServicePort, MatcherSessionServicePort};
 use super::types::{
@@ -7,17 +8,15 @@ use super::types::{
     RootTokenCache, RootTokenState, TokenRootAnchor, VmRun,
 };
 use crate::direct_match::concepts::decision_dag::interface::DagResumeHit;
+use crate::direct_match::concepts::vm_ir::ops::VmOp;
 use crate::direct_match::concepts::vm_ir::trie::MAX_DAG_RESUME_NODES;
-use crate::direct_match::schema::internal::{AncKindsRef, DirectBoundNode};
-use crate::direct_match::schema::{
-    BoundSlot, ClauseId, CompiledClause, DirectProgram, NodeIdentity,
-};
+use crate::direct_match::schema::{ClauseId, CompiledClause, DirectProgram};
 use crate::direct_walk::schema::AncestorFrame;
 use instrumentation::{Instruments, PointName};
-use ryo_language::Count;
 use ryo_language::connection::errors::WalkError;
 use ryo_language::walk::concepts::syntax_tree::interface::SyntaxTreeServicePort;
 use ryo_language::walk::concepts::syntax_tree::schema::NodeFacts;
+use ryo_language::{Count, Flag};
 
 mod axes;
 mod axes_ancestors;
@@ -214,24 +213,39 @@ where
                 return Err(WalkError::Library);
             };
             let count = usize::from(resume.node_len);
-            if count > MAX_DAG_RESUME_NODES {
-                return Err(WalkError::Library);
+            let nodes = resume.nodes.get(..count).ok_or(WalkError::Library)?;
+            // Consume the leading borrowed instructions in program order. Registers,
+            // captures, and ancestors are only needed by the remaining instructions.
+            let mut pc = usize::from(spec.resume_pc);
+            let checks = ChecksStage {
+                svc: &mut self.core,
+            };
+            while let Some(VmOp::CheckFact { reg, test }) = clause.vm.ops.get(pc)
+                && local::is_borrowed_text_fact(test.property) == Flag::Raised
+            {
+                let Ok(idx) = spec.regs.binary_search_by_key(reg, |bind| bind.reg) else {
+                    return Err(WalkError::Library);
+                };
+                let node = spec
+                    .regs
+                    .get(idx)
+                    .and_then(|bind| nodes.get(usize::from(bind.node_idx)))
+                    .ok_or(WalkError::Library)?;
+                if checks.test_borrowed(*node, test)? == Flag::Lowered {
+                    return Ok(());
+                }
+                pc += 1;
             }
             let mut facts_buf = [root_facts; MAX_DAG_RESUME_NODES];
-            for idx in 0..count {
-                if let (Some(&node), Some(dst)) = (resume.nodes.get(idx), facts_buf.get_mut(idx)) {
-                    *dst = if node == root {
-                        root_facts
-                    } else {
-                        self.core.tree.node(node)
-                    };
+            for (&node, dst) in nodes.iter().zip(&mut facts_buf) {
+                if node != root {
+                    *dst = self.core.tree.node(node);
                 }
             }
             self.core.state.truncate_slots(0);
             for bind in &spec.regs {
                 let nidx = usize::from(bind.node_idx);
-                let (Some(&node), Some(&facts)) = (resume.nodes.get(nidx), facts_buf.get(nidx))
-                else {
+                let (Some(&node), Some(&facts)) = (nodes.get(nidx), facts_buf.get(nidx)) else {
                     return Err(WalkError::Library);
                 };
                 self.core.state.set_reg(
@@ -245,29 +259,22 @@ where
             }
             for bind in &spec.slots {
                 let nidx = usize::from(bind.node_idx);
-                let (Some(&node), Some(&facts)) = (resume.nodes.get(nidx), facts_buf.get(nidx))
-                else {
+                let (Some(&node), Some(&facts)) = (nodes.get(nidx), facts_buf.get(nidx)) else {
                     return Err(WalkError::Library);
                 };
-                self.core.state.slots.push(BoundSlot {
-                    slot: Count(usize::from(bind.slot)),
-                    id: NodeIdentity {
-                        start: facts.span.start,
-                        end: facts.span.end,
-                        kind: facts.kind,
+                self.core.state.slots.push(local::make_bound_slot(
+                    Count(usize::from(bind.slot)),
+                    Cand::Node {
+                        node,
+                        facts,
+                        fi: UNRESOLVED_FI,
                     },
-                    start: facts.span.start,
-                    end: facts.span.end,
-                    field_index: UNRESOLVED_FI,
-                    node: DirectBoundNode::Node(node),
-                    anc_ref: AncKindsRef::None,
-                });
+                ));
             }
             let saved_extra = target.step.extra_ancestors.len();
             for &anc_idx in &spec.extra_anc_nodes {
                 let nidx = usize::from(anc_idx);
-                let (Some(&node), Some(&facts)) = (resume.nodes.get(nidx), facts_buf.get(nidx))
-                else {
+                let (Some(&node), Some(&facts)) = (nodes.get(nidx), facts_buf.get(nidx)) else {
                     target.step.extra_ancestors.truncate(saved_extra);
                     return Err(WalkError::Library);
                 };
@@ -289,7 +296,7 @@ where
             let res = dispatch::DispatchStage {
                 svc: &mut self.core,
             }
-            .run_vm_at(&mut run, Count(usize::from(spec.resume_pc)));
+            .run_vm_at(&mut run, Count(pc));
             run.step.extra_ancestors.truncate(saved_extra);
             res
         })

@@ -38,22 +38,6 @@ pub(super) const fn is_borrowed_text_fact(prop: SyntaxProperty) -> Flag {
     }
 }
 
-/// Return `Flag::Raised` when `(prop, op, expected)` can be evaluated directly via zero-alloc `with_fact_bytes`.
-#[inline]
-pub(super) const fn is_borrowed_bytes_cmp(
-    prop: SyntaxProperty,
-    _op: Comparison,
-    _expected: &[u8],
-) -> Flag {
-    is_borrowed_text_fact(prop)
-}
-
-/// Return `Flag::Raised` when `test` can be evaluated directly via zero-alloc `with_fact_bytes`.
-#[inline]
-pub(super) const fn is_borrowed_fact_test(test: &CompiledFactTest) -> Flag {
-    is_borrowed_text_fact(test.property)
-}
-
 /// Test whether an ASCII byte bit is set in a 2-word 128-bit ASCII bitmap.
 #[inline]
 const fn ascii_mask_has(mask: &[u64; 2], byte: u8) -> Flag {
