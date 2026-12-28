@@ -35,8 +35,8 @@ let provided-adapters-here = capture(from=declared, path="file", pattern="langua
 let provided-adapters-below = capture(from=declared, path="file", pattern="{*root}/languages/providers/adapters/{provider}/{*rest}", captures=["root", "provider", "rest"]);
 let provided-direct-here = capture(from=declared, path="file", pattern="languages/{provider}/{*rest}", captures=["provider", "rest"]);
 let provided-direct-below = capture(from=declared, path="file", pattern="{*root}/languages/{provider}/{*rest}", captures=["root", "provider", "rest"]);
-let provided-legacy-here = select * from provided-direct-here where provider != "adapters" and provider != "interface";
-let provided-legacy-below = select * from provided-direct-below where provider != "adapters" and provider != "interface";
+let provided-legacy-here = select * from provided-direct-here where provider != "adapters" and provider != "interface" and provider != "providers" and provider != "parsers";
+let provided-legacy-below = select * from provided-direct-below where provider != "adapters" and provider != "interface" and provider != "providers" and provider != "parsers";
 let p1 = project(from=provided-adapters-here, columns=["type", "workspace", "name", "provider"]);
 let p2 = project(from=provided-adapters-below, columns=["type", "workspace", "name", "provider"]);
 let p3 = project(from=provided-legacy-here, columns=["type", "workspace", "name", "provider"]);
