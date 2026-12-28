@@ -498,7 +498,16 @@ where
         source: SourceBytes<'_>,
         hits: &mut HitSlab<T::Node>,
     ) -> Result<Vec<DirectHit>, WalkError> {
-        self.begin_evaluate(program, file, source).finish(hits)
+        let mut streamed = Vec::new();
+        let tail = self
+            .begin_evaluate(program, file, source)
+            .finish(hits, &mut streamed)?;
+        if streamed.is_empty() {
+            Ok(tail)
+        } else {
+            streamed.extend(tail);
+            Ok(streamed)
+        }
     }
 
     fn apply_exclusions(

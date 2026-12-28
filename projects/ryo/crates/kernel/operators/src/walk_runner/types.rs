@@ -49,15 +49,18 @@ impl WalkRunnerScratch {
 
 /// Static selection for ordinary Stage-1 matching during one provider session.
 #[derive(Debug)]
-pub enum MatchTarget<'a> {
+pub enum MatchTarget<'a, H> {
     /// No ordinary Stage-1 matching requested (extraction-only session).
     None,
-    /// Execute `program` and write surviving findings into `results`.
+    /// Execute `program`, streaming bounded finalized hit chunks into `stream_sink` and writing
+    /// remaining tail / buffered findings into `results`.
     Collect {
         /// Compiled ordinary match program.
         program: &'a DirectProgram,
-        /// Output buffer receiving final deduplicated tree-pass hits.
+        /// Output buffer receiving remaining tail / buffered deduplicated hits.
         results: &'a mut Vec<DirectHit>,
+        /// Streaming sink receiving bounded mid-walk finalized `DirectHit` chunks.
+        stream_sink: &'a mut H,
     },
 }
 
@@ -77,9 +80,9 @@ pub enum ExtractTarget<'a> {
 
 /// Per-file execution inputs borrowed for one canonical `open_tree` session.
 #[derive(Debug)]
-pub struct WalkRunInput<'a, O> {
+pub struct WalkRunInput<'a, O, H> {
     /// Ordinary matching target (if active for this file).
-    pub match_target: MatchTarget<'a>,
+    pub match_target: MatchTarget<'a, H>,
     /// Stage-1 extraction target (if active for this file).
     pub extract: ExtractTarget<'a>,
     /// Relative path and metadata of the file being walked.

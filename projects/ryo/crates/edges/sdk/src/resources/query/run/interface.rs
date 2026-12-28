@@ -3,7 +3,7 @@
 use super::errors::RunError;
 use super::multi_types::{CorpusFileMeta, MultiFileRunReport, MultiFileRunRequest};
 use super::stream_types::{FileDelivery, LoadedSourceFile, StreamRunReport, StreamRunRequest};
-use super::types::{BatchPath, FileIndex, RunReport, RunRequest};
+use super::types::{BatchPath, FileIndex, MatchHit, RunReport, RunRequest};
 
 /// On-demand per-file loader invoked by streaming workers inside the engine's in-flight byte budget.
 pub trait FileLoaderPort: Send + Sync {
@@ -14,9 +14,15 @@ pub trait FileLoaderPort: Send + Sync {
     fn load_file(&self, index: FileIndex, path: &BatchPath) -> Result<LoadedSourceFile, RunError>;
 }
 
-/// Thread-safe per-file streaming findings sink receiving each completed file immediately.
+/// Thread-safe per-file streaming findings sink receiving bounded mid-file chunks and completed files.
 pub trait QuerySinkPort: Send + Sync {
-    /// Consume one completed file's acceptance, hits, diagnostics, and per-file counters.
+    /// Consume one bounded mid-file chunk of finalized hits for `file_index` before file completion.
+    ///
+    /// # Errors
+    /// Return [`RunError::SinkFailed`] to abort batch execution cleanly.
+    fn on_file_chunk(&self, file_index: FileIndex, hits: &[MatchHit]) -> Result<(), RunError>;
+
+    /// Consume one completed file's acceptance, remaining tail hits, diagnostics, and per-file counters.
     ///
     /// # Errors
     /// Return [`RunError::SinkFailed`] to abort batch execution cleanly.

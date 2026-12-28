@@ -5,6 +5,7 @@ use super::types::{
     BatchPath, FileDelivery, FileIndex, LoadedSourceFile, QueryReport, QueryRequest,
     StreamQueryReport, StreamQueryRequest,
 };
+use ryo_operators::direct_match::schema::DirectHit;
 
 /// On-demand per-file loader invoked by workers strictly inside `InFlightByteBudget`.
 pub trait FileLoaderPort: Send + Sync {
@@ -16,9 +17,15 @@ pub trait FileLoaderPort: Send + Sync {
     -> Result<LoadedSourceFile, QueryError>;
 }
 
-/// Thread-safe per-file streaming sink receiving each completed file's outcome immediately.
+/// Thread-safe per-file streaming sink receiving bounded mid-file hit chunks and completed files.
 pub trait QuerySinkPort: Send + Sync {
-    /// Consume one completed file's acceptance, hits, diagnostics, and per-file counters.
+    /// Consume one bounded mid-file chunk of finalized hits for `file_index` before file completion.
+    ///
+    /// # Errors
+    /// Return [`QueryError::SinkFailed`] to abort the batch cleanly.
+    fn on_file_chunk(&self, file_index: FileIndex, hits: &[DirectHit]) -> Result<(), QueryError>;
+
+    /// Consume one completed file's acceptance, remaining tail hits, diagnostics, and per-file counters.
     ///
     /// # Errors
     /// Return [`QueryError::SinkFailed`] to abort the batch cleanly.

@@ -3,6 +3,7 @@
 
 mod codec;
 mod disk;
+mod stream;
 mod stream_merge;
 
 use self::codec::{HashingReader, HashingWriter, encoded_entry_bytes_from_counts};
@@ -12,11 +13,15 @@ pub(super) use self::codec::{decode_table, encode_table};
 use self::disk::PENDING_SPILL_THRESHOLD;
 pub(super) use self::disk::PendingCacheRecorder;
 use self::disk::{DiskEntryRef, PendingOutcome, PendingSpillFile, RandomAccessFile, SpillFileSlot};
+pub(super) use self::stream::{
+    StreamCacheLookup, StreamedCacheHit, StreamedHitsSpill, record_streamed_outcome,
+    recorder_spill_params,
+};
 use self::stream_merge::SpillSource;
 use super::cache_lock::CacheLockGuard;
-use super::errors::CacheError;
+use super::errors::{CacheError, QueryError};
 use super::types::{BatchCache, CacheIdentityDomain, CacheLoadOutcome, ProgramFingerprint};
-use ryo_language::{ByteSpan, Flag, Offset};
+use ryo_language::{ByteSpan, Flag, Offset, SyntaxAcceptance};
 use ryo_operators::direct_match::schema::DirectHit;
 use sha2::{Digest as _, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
@@ -125,7 +130,8 @@ impl CachedOutcome {
     }
 }
 
-/// Result of probing the warm cache for one file key (decoded lazily on exact match).
+/// Result of probing the warm cache for one file key (decoded lazily on exact match; tests only).
+#[cfg(test)]
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) enum CacheLookup {
     /// Exact key hit with on-demand decoded Stage-1 outcome.
@@ -501,7 +507,8 @@ impl CacheTable {
         }
     }
 
-    /// Look up `key`, decoding ONLY the exact matched entry on demand via positional `pread`.
+    /// Look up `key`, decoding ONLY the exact matched entry on demand via positional `pread` (tests only).
+    #[cfg(test)]
     pub(super) fn get(&self, key: &CacheKey) -> Result<CacheLookup, CacheError> {
         if let Some(pending) = self.pending.get(key) {
             return match pending {
@@ -536,6 +543,72 @@ impl CacheTable {
                 .decode_outcome(file, key.source_len, self.domain, self.limits)
                 .map(CacheLookup::Hit),
             DiskBacking::Absent => Err(CacheError::ReadIo),
+        }
+    }
+
+    /// Look up `key`, streaming mega-hit on-disk entries in bounded `<= 16,384`-hit chunks into
+    /// `on_chunk` without materializing full hit vectors in RAM.
+    pub(super) fn stream_get(
+        &self,
+        key: &CacheKey,
+        on_chunk: &mut impl FnMut(&[DirectHit]) -> Result<(), QueryError>,
+    ) -> Result<StreamCacheLookup, QueryError> {
+        if let Some(pending) = self.pending.get(key) {
+            let outcome = match pending {
+                PendingOutcome::InMemory(outcome) => outcome.clone(),
+                PendingOutcome::Spilled(spilled) => match &self.pending_spill {
+                    PendingSpillState::Active(spill) => spill
+                        .decode_outcome(*spilled, key.source_len, self.domain, self.limits)
+                        .map_err(QueryError::Cache)?,
+                    PendingSpillState::Inactive => {
+                        return Err(QueryError::Cache(CacheError::Corrupt));
+                    }
+                },
+            };
+            let (acceptance, hits, diagnostics) = match outcome {
+                CachedOutcome::Accepted { hits, diagnostics } => (
+                    SyntaxAcceptance::Accepted,
+                    hits.to_vec(),
+                    diagnostics.to_vec(),
+                ),
+                CachedOutcome::Rejected { hits, diagnostics } => (
+                    SyntaxAcceptance::Rejected,
+                    hits.to_vec(),
+                    diagnostics.to_vec(),
+                ),
+            };
+            return Ok(StreamCacheLookup::Hit(StreamedCacheHit {
+                acceptance,
+                tail_hits: hits,
+                diagnostics,
+            }));
+        }
+        let Some(&entry_ref) = self.disk_index.get(key) else {
+            return Ok(StreamCacheLookup::Miss);
+        };
+        if entry_ref.hit_count == 0_u32 && entry_ref.diag_count == 0_u32 {
+            let acceptance = match entry_ref.tag {
+                TAG_REJECTED => SyntaxAcceptance::Rejected,
+                TAG_ACCEPTED => SyntaxAcceptance::Accepted,
+                _ => return Err(QueryError::Cache(CacheError::Corrupt)),
+            };
+            return Ok(StreamCacheLookup::Hit(StreamedCacheHit {
+                acceptance,
+                tail_hits: Vec::new(),
+                diagnostics: Vec::new(),
+            }));
+        }
+        match &self.disk_file {
+            DiskBacking::Open(file) => stream::stream_entry_outcome(
+                entry_ref,
+                file,
+                key.source_len,
+                self.domain,
+                self.limits,
+                on_chunk,
+            )
+            .map(StreamCacheLookup::Hit),
+            DiskBacking::Absent => Err(QueryError::Cache(CacheError::ReadIo)),
         }
     }
 

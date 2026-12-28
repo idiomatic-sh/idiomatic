@@ -205,11 +205,10 @@ fn passes_exclude_in_root<Node>(
     span_contains_any_rule_hit(input.root_facts.span, clause.rule, active.exclude_rule_hits)
 }
 
-/// Emit one 100% DAG-proven direct hit straight into `ctx.out.hits` without touching `matcher`.
-#[inline]
-pub(super) fn emit_direct_hit<T>(
+/// Emit one multi-slot DAG-proven direct hit into `ctx.out.hits` (outlined to keep `cursor::run` stack small).
+#[inline(never)]
+fn emit_direct_plan<T>(
     tree: &T,
-    active: ActiveScreenView<'_>,
     input: &TrieDispatchInput<'_, T::Node>,
     ctx: &mut DagEmitMut<'_, '_, T::Node>,
     req: LeafEmitReq,
@@ -217,31 +216,6 @@ pub(super) fn emit_direct_hit<T>(
 where
     T: SyntaxTreeServicePort,
 {
-    if passes_exclude_in_root(active, input, req.clause_id) == Flag::Lowered {
-        return Ok(());
-    }
-    if req.table_id == DIRECT_PLAN_ROOT_SLOT0 {
-        let admitted = if req.dedup_gen.0 == 0 && gate_is_trivial(req.gate) == Flag::Raised {
-            Flag::Raised
-        } else {
-            let edges = resolve_sib_edges(tree, input.root, ctx.sib_edges, req.gate);
-            admit_leaf_gate(
-                ctx.state,
-                edges,
-                input,
-                req.clause_id,
-                req.gate,
-                req.dedup_gen,
-            )
-        };
-        if admitted == Flag::Raised {
-            ctx.state.direct_leaf_emits += 1;
-            ctx.out
-                .hits
-                .push_single_root(req.clause_id, Count(0), input.root, input.root_facts)?;
-        }
-        return Ok(());
-    }
     let Some(plan) = input
         .program
         .body
@@ -302,8 +276,48 @@ where
     ctx.out.hits.push_direct_slots(req.clause_id, slice)
 }
 
-/// Emit one prefix-proven `DagResumeHit` into `ctx.out.resumes` for handoff to `matcher` at `resume_pc`.
+/// Emit one 100% DAG-proven direct hit straight into `ctx.out.hits` without touching `matcher`.
 #[inline]
+pub(super) fn emit_direct_hit<T>(
+    tree: &T,
+    active: ActiveScreenView<'_>,
+    input: &TrieDispatchInput<'_, T::Node>,
+    ctx: &mut DagEmitMut<'_, '_, T::Node>,
+    req: LeafEmitReq,
+) -> Result<(), WalkError>
+where
+    T: SyntaxTreeServicePort,
+{
+    if passes_exclude_in_root(active, input, req.clause_id) == Flag::Lowered {
+        return Ok(());
+    }
+    if req.table_id == DIRECT_PLAN_ROOT_SLOT0 {
+        let admitted = if req.dedup_gen.0 == 0 && gate_is_trivial(req.gate) == Flag::Raised {
+            Flag::Raised
+        } else {
+            let edges = resolve_sib_edges(tree, input.root, ctx.sib_edges, req.gate);
+            admit_leaf_gate(
+                ctx.state,
+                edges,
+                input,
+                req.clause_id,
+                req.gate,
+                req.dedup_gen,
+            )
+        };
+        if admitted == Flag::Raised {
+            ctx.state.direct_leaf_emits += 1;
+            ctx.out
+                .hits
+                .push_single_root(req.clause_id, Count(0), input.root, input.root_facts)?;
+        }
+        return Ok(());
+    }
+    emit_direct_plan(tree, input, ctx, req)
+}
+
+/// Emit one prefix-proven `DagResumeHit` into `ctx.out.resumes` for handoff to `matcher` at `resume_pc`.
+#[inline(never)]
 pub(super) fn emit_resume_hit<T>(
     tree: &T,
     active: ActiveScreenView<'_>,

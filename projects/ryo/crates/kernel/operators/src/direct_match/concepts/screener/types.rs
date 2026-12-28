@@ -49,25 +49,43 @@ pub(super) enum Verdict {
     Missed,
 }
 
-/// Lazy chunked incremental 8-byte SWAR byte-presence and line-length profile for one source file.
+/// Cached non-ASCII (`>= 0x80`) byte presence resolved lazily via 8-byte SWAR.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum NonAsciiState {
+    /// Non-ASCII presence has not been checked yet for this file.
+    Unchecked,
+    /// At least one byte `>= 0x80` exists in this file.
+    Present,
+    /// File is pure 7-bit ASCII (`0x00..=0x7F`).
+    Absent,
+}
+
+/// Lazy SIMD/SWAR per-file byte-presence and line-length cache.
 ///
-/// Advances in fixed 4 KiB blocks on demand, stopping at the first block satisfying a query while
-/// recording all ASCII bytes (`0..128`), high bytes (`128..256`), and (when enabled) maximum line
-/// length so every byte in `src` is scanned at most once across all byte-profile screens combined.
+/// Dispatches each byte predicate directly to its 20–25 GB/s SIMD (`memchr`/`memchr2`/`memchr3`)
+/// or carry-free 8-byte SWAR primitive and caches resolved verdicts across all screens in one file.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) struct FileByteProfile {
-    /// Bitmask of observed ASCII bytes (`0..128`) within `0..scanned_up_to`.
-    pub(super) present_ascii: u128,
-    /// Bitmask of observed high bytes (`128..256`, shifted by `-128`) within `0..scanned_up_to`.
+    /// Bitmask of ASCII bytes (`0..128`) already resolved via SIMD `memchr`.
+    pub(super) ascii_checked: u128,
+    /// Bitmask of resolved ASCII bytes (`0..128`) confirmed present in `src`.
+    pub(super) ascii_present: u128,
+    /// Cached presence of any non-ASCII byte (`>= 0x80`).
+    pub(super) non_ascii: NonAsciiState,
+    /// Raised once rare ASCII control bytes and `present_high` have been scanned via SWAR.
+    pub(super) ctrl_high_scanned: Flag,
+    /// Bitmask of observed rare ASCII control bytes (`0..32` excluding `\t`/`\n`/`\r`).
+    pub(super) rare_ctrl_mask: u32,
+    /// Bitmask of observed high bytes (`128..256`, shifted by `-128`).
     pub(super) present_high: u128,
-    /// Byte offset up to which the current file has been scanned.
-    pub(super) scanned_up_to: usize,
-    /// Running byte length of the current unfinished line ending at `scanned_up_to`.
-    pub(super) cur_line_len: usize,
-    /// Maximum single-line byte length observed within `0..scanned_up_to`.
+    /// Byte offset up to which `MinLineLen` `memchr_iter(b'\n')` has scanned.
+    pub(super) line_len_cursor: usize,
+    /// Maximum single-line byte length observed within `0..line_len_cursor`.
     pub(super) max_line_len: usize,
-    /// Raised when the active program has at least one live `MinLineLen` screen.
-    pub(super) track_line_len: Flag,
+    /// Raised once `MinLineLen` scanning has reached EOF.
+    pub(super) line_len_exhausted: Flag,
+    /// Highest byte offset inspected on this file by byte-profile scans.
+    pub(super) scanned_up_to: usize,
 }
 
 impl FileByteProfile {
@@ -75,12 +93,16 @@ impl FileByteProfile {
     #[inline]
     pub(super) const fn empty() -> Self {
         Self {
-            present_ascii: 0,
+            ascii_checked: 0,
+            ascii_present: 0,
+            non_ascii: NonAsciiState::Unchecked,
+            ctrl_high_scanned: Flag::Lowered,
+            rare_ctrl_mask: 0,
             present_high: 0,
-            scanned_up_to: 0,
-            cur_line_len: 0,
+            line_len_cursor: 0,
             max_line_len: 0,
-            track_line_len: Flag::Lowered,
+            line_len_exhausted: Flag::Lowered,
+            scanned_up_to: 0,
         }
     }
 }

@@ -1,7 +1,8 @@
 //! Worker-local streaming execution and lazy `pread` cache replay on the shared scheduler.
 
 use super::cache::{
-    self, CacheKey, CacheLookup, CacheProbe, CacheTable, CachedOutcome, PendingRecorderTarget,
+    self, CacheKey, CacheLimits, CacheProbe, CacheTable, CachedOutcome, PendingRecorderTarget,
+    StreamCacheLookup, StreamedCacheHit, StreamedHitsSpill,
 };
 use super::constants::ENGINE_EXECUTE_AND_EXTRACT_POINT;
 use super::errors::{CacheError, QueryError};
@@ -9,8 +10,8 @@ use super::interface::{FileLoaderPort, QuerySinkPort};
 use super::scheduler::{InFlightByteBudget, ScheduledWorkload, WorkerClaim, WorkerFailure};
 use super::sealed::SealedQuery;
 use super::types::{
-    BatchExecutionStats, CacheDisposition, FileDelivery, FileIndex, LoadedSourceFile,
-    ProfileRecorder, StreamFileEntry,
+    BatchExecutionStats, CacheDisposition, CacheIdentityDomain, FileDelivery, FileIndex,
+    LoadedSourceFile, ProfileRecorder, StreamFileEntry,
 };
 use instrumentation::{Instruments, point_literal};
 use ryo_language::author::types::ByteSlice;
@@ -19,13 +20,17 @@ use ryo_language::walk::concepts::syntax_tree_provider::interface::SyntaxTreePro
 use ryo_language::{ByteSpan, Flag, NameText, SyntaxAcceptance};
 use ryo_operators::direct_match::interface::DirectMatchServicePort;
 use ryo_operators::direct_match::schema::{
-    DirectHit, DirectProgram, ExecutionOptions, ExtractPlan, FileContext, FileExecutionOutcome,
-    ScreenMode,
+    DirectHit, DirectHitSink, DirectProgram, ExecutionOptions, ExtractPlan, FileContext,
+    FileExecutionOutcome, ScreenMode, StreamExecutionRequest,
 };
 use std::marker::PhantomData;
 use std::panic::{AssertUnwindSafe, catch_unwind};
+use std::path::Path;
 use std::sync::Arc;
 use std::time::Instant;
+
+/// Upper cap (1 MiB) on decode budget reservation for streaming warm-cache replay.
+const STREAM_REPLAY_BUDGET_CAP_BYTES: u64 = 1024 * 1024;
 
 /// Local summary output accumulated by one worker thread before deterministic join.
 pub(super) struct WorkerOutput<R: ProfileRecorder> {
@@ -62,21 +67,110 @@ enum CacheKeyState {
     Miss(CacheKey),
 }
 
-/// Unpack a [`CachedOutcome`] into owned `(acceptance, hits, diagnostics)` for streaming delivery.
-fn unpack_cached_outcome(
-    outcome: CachedOutcome,
-) -> (SyntaxAcceptance, Vec<DirectHit>, Vec<ByteSpan>) {
-    match outcome {
-        CachedOutcome::Accepted { hits, diagnostics } => (
-            SyntaxAcceptance::Accepted,
-            hits.to_vec(),
-            diagnostics.to_vec(),
-        ),
-        CachedOutcome::Rejected { hits, diagnostics } => (
-            SyntaxAcceptance::Rejected,
-            hits.to_vec(),
-            diagnostics.to_vec(),
-        ),
+/// Optional per-file temporary hit-spill state active only on mega-hit files when caching is on.
+enum LiveCacheSpill<'a> {
+    /// Warm caching is disabled for this batch.
+    Disabled,
+    /// Warm caching is active, but no mid-walk chunk has flushed yet (zero syscalls for normal files).
+    Lazy {
+        /// Cache directory for lazy temp-spill creation.
+        dir: &'a Path,
+        /// Validated hit-identity domain.
+        domain: CacheIdentityDomain,
+        /// Exact source byte length of the active file.
+        source_len: u64,
+        /// Configured cache retention limits.
+        limits: CacheLimits,
+    },
+    /// One or more mid-walk chunks spilled to disk for this mega-hit file.
+    Active {
+        /// Open per-file hit-spill writer.
+        spill: StreamedHitsSpill,
+        /// Validated hit-identity domain.
+        domain: CacheIdentityDomain,
+        /// Exact source byte length of the active file.
+        source_len: u64,
+        /// Configured cache retention limits.
+        limits: CacheLimits,
+    },
+}
+
+/// First error captured by [`WorkerHitSink`] while streaming mid-walk chunks.
+enum WorkerSinkError {
+    /// All streamed chunks succeeded.
+    None,
+    /// Downstream sink or cache spill failed with this exact `QueryError`.
+    Failed(QueryError),
+}
+
+/// Zero-copy mid-walk `DirectHitSink` forwarding bounded chunks straight to `QuerySinkPort`
+/// and (when caching is enabled) lazily spilling mega-hit chunks directly to disk.
+struct WorkerHitSink<'a, S> {
+    /// Zero-based index of the active file.
+    file_index: FileIndex,
+    /// Downstream thread-safe streaming sink.
+    sink: &'a S,
+    /// Optional lazy disk spill for warm-cache recording on mega-hit files.
+    cache_spill: LiveCacheSpill<'a>,
+    /// Preserved exact `QueryError` if `on_file_chunk` or cache spilling fails.
+    error: WorkerSinkError,
+}
+
+impl<S> DirectHitSink for WorkerHitSink<'_, S>
+where
+    S: QuerySinkPort,
+{
+    fn on_hits(&mut self, hits: &[DirectHit]) -> Result<(), WalkError> {
+        if hits.is_empty() {
+            return Ok(());
+        }
+        if let Err(err) = self.sink.on_file_chunk(self.file_index, hits) {
+            self.error = WorkerSinkError::Failed(err);
+            return Err(WalkError::Library);
+        }
+        match &mut self.cache_spill {
+            LiveCacheSpill::Disabled => Ok(()),
+            LiveCacheSpill::Lazy {
+                dir,
+                domain,
+                source_len,
+                limits,
+            } => {
+                let mut spill = match StreamedHitsSpill::create(dir) {
+                    Ok(spill) => spill,
+                    Err(err) => {
+                        self.error = WorkerSinkError::Failed(QueryError::Cache(err));
+                        return Err(WalkError::Library);
+                    }
+                };
+                if let Err(err) = spill.append_hits(hits, *domain, *source_len, *limits) {
+                    self.error = WorkerSinkError::Failed(QueryError::Cache(err));
+                    return Err(WalkError::Library);
+                }
+                let domain_val = *domain;
+                let source_len_val = *source_len;
+                let limits_val = *limits;
+                self.cache_spill = LiveCacheSpill::Active {
+                    spill,
+                    domain: domain_val,
+                    source_len: source_len_val,
+                    limits: limits_val,
+                };
+                Ok(())
+            }
+            LiveCacheSpill::Active {
+                spill,
+                domain,
+                source_len,
+                limits,
+            } => {
+                if let Err(err) = spill.append_hits(hits, *domain, *source_len, *limits) {
+                    self.error = WorkerSinkError::Failed(QueryError::Cache(err));
+                    return Err(WalkError::Library);
+                }
+                Ok(())
+            }
+        }
     }
 }
 
@@ -136,30 +230,29 @@ where
     I: Instruments,
     R: ProfileRecorder,
 {
-    /// Deliver a lazy-decoded warm-cache outcome directly to `sink` without holding it in worker RAM.
+    /// Deliver a lazy-decoded warm-cache outcome directly to `sink` without holding mega-hit vectors in RAM.
     fn replay_cached<S>(
         &mut self,
         file_index: FileIndex,
         entry: &StreamFileEntry,
         source_bytes: u64,
-        outcome: CachedOutcome,
+        streamed: StreamedCacheHit,
         sink: &S,
     ) -> Result<(), QueryError>
     where
         S: QuerySinkPort,
     {
         self.stats.files_from_cache = self.stats.files_from_cache.saturating_add(1_usize);
-        let (acceptance, hits, diagnostics) = unpack_cached_outcome(outcome);
-        R::record_cache_replay(&mut self.profile, &hits);
-        if acceptance == SyntaxAcceptance::Rejected {
+        R::record_cache_replay(&mut self.profile, &streamed.tail_hits);
+        if streamed.acceptance == SyntaxAcceptance::Rejected {
             self.stats.files_rejected = self.stats.files_rejected.saturating_add(1_usize);
         }
         sink.on_file(FileDelivery {
             file_index,
             path: entry.path.clone(),
-            acceptance,
-            hits,
-            diagnostics,
+            acceptance: streamed.acceptance,
+            hits: streamed.tail_hits,
+            diagnostics: streamed.diagnostics,
             cache_disposition: CacheDisposition::Replayed,
             source_bytes,
             wall_ns: 0_u64,
@@ -171,12 +264,16 @@ where
         Ok(())
     }
 
-    /// Execute one live file on `self.direct_match` and return its normalized outcome + profile deltas.
-    fn eval_live_file(
+    /// Execute one live file on `self.direct_match` streaming mid-walk finalized chunks into `hit_sink`.
+    fn eval_live_file<H>(
         &mut self,
         path: &str,
         loaded: &LoadedSourceFile,
-    ) -> Result<LiveEvalOutcome, QueryError> {
+        hit_sink: &mut H,
+    ) -> Result<LiveEvalOutcome, QueryError>
+    where
+        H: DirectHitSink,
+    {
         let file_ctx = FileContext {
             path: NameText::from(path),
             executable: loaded.meta.executable,
@@ -190,16 +287,19 @@ where
             let prof_sink = R::sink(&mut self.profile);
             self.instruments
                 .measure(point_literal(ENGINE_EXECUTE_AND_EXTRACT_POINT), || {
-                    self.direct_match.execute_and_extract(
+                    self.direct_match.execute_and_extract_streaming(
                         &mut self.scratch,
-                        self.program,
-                        ExtractPlan::None,
-                        file_ctx,
-                        ByteSlice::from(loaded.source.0.as_slice()),
-                        ExecutionOptions {
-                            mode: self.screen_mode,
-                            profile: prof_sink,
+                        StreamExecutionRequest {
+                            program: self.program,
+                            extract: ExtractPlan::None,
+                            file: file_ctx,
+                            source: ByteSlice::from(loaded.source.0.as_slice()),
+                            options: ExecutionOptions {
+                                mode: self.screen_mode,
+                                profile: prof_sink,
+                            },
                         },
+                        hit_sink,
                     )
                 })
         }));
@@ -244,12 +344,34 @@ where
     fn record_cache_update(
         key_state: CacheKeyState,
         recorder: &PendingRecorderTarget,
+        cache_spill: LiveCacheSpill<'_>,
         outcome: &FileExecutionOutcome,
     ) -> Result<(), QueryError> {
         let (CacheKeyState::Miss(key), PendingRecorderTarget::Active(rec)) = (key_state, recorder)
         else {
             return Ok(());
         };
+        if let LiveCacheSpill::Active {
+            mut spill,
+            domain,
+            source_len,
+            limits,
+        } = cache_spill
+        {
+            if !outcome.hits.is_empty() {
+                spill
+                    .append_hits(&outcome.hits, domain, source_len, limits)
+                    .map_err(QueryError::Cache)?;
+            }
+            return cache::record_streamed_outcome(
+                rec,
+                key,
+                outcome.acceptance,
+                spill,
+                &outcome.diagnostics,
+            )
+            .map_err(QueryError::Cache);
+        }
         let cached_hits: Arc<[DirectHit]> = Arc::from(outcome.hits.as_slice());
         let cached_diags: Arc<[ByteSpan]> = Arc::from(outcome.diagnostics.as_slice());
         let cached = match outcome.acceptance {
@@ -296,13 +418,18 @@ where
             {
                 drop(loaded);
                 drop(permit);
-                let decode_permit = ctx.budget.acquire(estimated_decode_bytes);
-                let lookup = ctx.cache_table.get(&key)?;
+                let decode_permit = ctx
+                    .budget
+                    .acquire(estimated_decode_bytes.min(STREAM_REPLAY_BUDGET_CAP_BYTES));
+                let lookup = ctx.cache_table.stream_get(&key, &mut |chunk| {
+                    R::record_cache_replay(&mut self.profile, chunk);
+                    ctx.sink.on_file_chunk(file_index, chunk)
+                })?;
                 let delivery_res = match lookup {
-                    CacheLookup::Hit(outcome) => {
-                        self.replay_cached(file_index, entry, source_bytes, outcome, ctx.sink)
+                    StreamCacheLookup::Hit(streamed) => {
+                        self.replay_cached(file_index, entry, source_bytes, streamed, ctx.sink)
                     }
-                    CacheLookup::Miss => Err(QueryError::Cache(CacheError::ReadIo)),
+                    StreamCacheLookup::Miss => Err(QueryError::Cache(CacheError::ReadIo)),
                 };
                 drop(decode_permit);
                 return delivery_res;
@@ -312,8 +439,35 @@ where
             CacheKeyState::Disabled
         };
 
-        let eval_res = self.eval_live_file(entry.path.0.as_str(), &loaded);
+        let cache_spill = match (&key_state, ctx.recorder) {
+            (CacheKeyState::Miss(_), PendingRecorderTarget::Active(rec)) => {
+                let (dir, domain, limits) = cache::recorder_spill_params(rec);
+                LiveCacheSpill::Lazy {
+                    dir,
+                    domain,
+                    source_len: source_bytes,
+                    limits,
+                }
+            }
+            _ => LiveCacheSpill::Disabled,
+        };
+        let mut worker_sink = WorkerHitSink {
+            file_index,
+            sink: ctx.sink,
+            cache_spill,
+            error: WorkerSinkError::None,
+        };
+        let eval_res = self.eval_live_file(entry.path.0.as_str(), &loaded, &mut worker_sink);
         drop(loaded);
+        let WorkerHitSink {
+            cache_spill: done_spill,
+            error: sink_error,
+            ..
+        } = worker_sink;
+        if let WorkerSinkError::Failed(err) = sink_error {
+            drop(permit);
+            return Err(err);
+        }
         let live = match eval_res {
             Ok(live) => live,
             Err(err) => {
@@ -325,7 +479,9 @@ where
             self.stats.files_rejected = self.stats.files_rejected.saturating_add(1_usize);
             self.stats.files_rejected_live = self.stats.files_rejected_live.saturating_add(1_usize);
         }
-        if let Err(err) = Self::record_cache_update(key_state, ctx.recorder, &live.outcome) {
+        if let Err(err) =
+            Self::record_cache_update(key_state, ctx.recorder, done_spill, &live.outcome)
+        {
             drop(permit);
             return Err(err);
         }

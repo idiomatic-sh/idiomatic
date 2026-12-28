@@ -23,6 +23,9 @@ pub trait ExecutionObserver {
     /// Record final deduplicated emitted findings for one file.
     fn on_emitted_hits(&mut self, hits: &[DirectHit]);
 
+    /// Record aggregated emitted finding count for one rule (after streaming chunk flushes).
+    fn on_emitted_rule_count(&mut self, rule: RuleOrdinal, count: Count);
+
     /// Capture a start timestamp using `now_ns`.
     fn stamp(&self, now_ns: impl FnOnce() -> u64) -> Self::Stamp;
 
@@ -107,6 +110,9 @@ impl ExecutionObserver for QuietObserver {
 
     #[inline]
     fn on_emitted_hits(&mut self, _hits: &[DirectHit]) {}
+
+    #[inline]
+    fn on_emitted_rule_count(&mut self, _rule: RuleOrdinal, _count: Count) {}
 
     #[inline]
     fn stamp(&self, _now_ns: impl FnOnce() -> u64) {}
@@ -266,6 +272,20 @@ impl ExecutionObserver for ProfiledObserver<'_> {
             if let Some(slot) = self.0.per_rule_emitted.get_mut(hit.rule.0) {
                 slot.0 += 1;
             }
+        }
+    }
+
+    #[inline]
+    fn on_emitted_rule_count(&mut self, rule: RuleOrdinal, count: Count) {
+        if count.0 == 0 {
+            return;
+        }
+        self.0.emitted_hits.0 += count.0;
+        if self.0.per_rule_emitted.len() <= rule.0 {
+            self.0.per_rule_emitted.resize(rule.0 + 1, Count(0));
+        }
+        if let Some(slot) = self.0.per_rule_emitted.get_mut(rule.0) {
+            slot.0 += count.0;
         }
     }
 

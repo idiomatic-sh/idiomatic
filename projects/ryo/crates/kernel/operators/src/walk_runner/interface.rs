@@ -2,7 +2,7 @@
 
 use super::types::{WalkRunInput, WalkRunnerScratch};
 use crate::direct_match::schema::{
-    DirectProgram, ExecutionObserver, FileContext, FileScreenFlags, SourceBytes,
+    DirectHitSink, DirectProgram, ExecutionObserver, FileContext, FileScreenFlags, SourceBytes,
 };
 use ryo_language::Flag;
 use ryo_language::walk::concepts::syntax_tree::interface::SyntaxTreeServicePort;
@@ -13,20 +13,20 @@ use ryo_language::walk::concepts::tree_consumer::interface::{
 /// Stateless walk runner composing pass execution, matcher, trie dispatch, and evaluator.
 pub trait WalkRunnerServicePort {
     /// Single-file `TreeConsumerServicePort` borrowing `&'a Self`, `&'a mut WalkRunnerScratch`,
-    /// and `WalkRunInput<'a, O>`.
-    type Consumer<'a, O: ExecutionObserver + 'a>: TreeConsumerServicePort
-        + From<(&'a Self, &'a mut WalkRunnerScratch, WalkRunInput<'a, O>)>
+    /// and `WalkRunInput<'a, O, H>`.
+    type Consumer<'a, O: ExecutionObserver + 'a, H: DirectHitSink + 'a>: TreeConsumerServicePort
+        + From<(&'a Self, &'a mut WalkRunnerScratch, WalkRunInput<'a, O, H>)>
     where
         Self: 'a;
 
     /// Single-file `TreeWalkServicePort` borrowing `&'a Self`, `&'a mut WalkRunnerScratch`,
-    /// one live tree, and `WalkRunInput<'a, O>`.
-    type Walk<'a, T: SyntaxTreeServicePort + 'a, O: ExecutionObserver + 'a>: TreeWalkServicePort
+    /// one live tree, and `WalkRunInput<'a, O, H>`.
+    type Walk<'a, T: SyntaxTreeServicePort + 'a, O: ExecutionObserver + 'a, H: DirectHitSink + 'a>: TreeWalkServicePort
         + From<(
             &'a Self,
             &'a mut WalkRunnerScratch,
             &'a T,
-            WalkRunInput<'a, O>,
+            WalkRunInput<'a, O, H>,
         )>
     where
         Self: 'a;

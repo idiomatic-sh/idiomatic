@@ -1,8 +1,8 @@
 //! Stateless direct-pull execution contract for `direct_match`.
 
 use super::schema::{
-    DirectProgram, ExecutionOptions, ExecutionProfile, ExtractPlan, FileContext,
-    FileExecutionOutcome, ScreenMode,
+    DirectHitSink, DirectProgram, ExecutionOptions, ExecutionProfile, ExtractPlan, FileContext,
+    FileExecutionOutcome, ScreenMode, StreamExecutionRequest,
 };
 use crate::compare::schema::{ExtractProgram, ExtractedRow};
 use crate::direct_walk::schema::WalkAction;
@@ -86,4 +86,20 @@ pub trait DirectMatchServicePort {
         source: ByteSlice<'_>,
         options: ExecutionOptions<'_>,
     ) -> Result<FileExecutionOutcome, WalkError>;
+
+    /// Execute ordinary matching and optional Stage-1 extraction in ONE provider session,
+    /// streaming bounded deduplicated mid-walk hit chunks directly into `hit_sink` and returning
+    /// remaining tail / buffered findings on `FileExecutionOutcome::hits`.
+    ///
+    /// # Errors
+    /// Propagates encoding, parser, evaluator, or sink failures; syntax rejection is preserved
+    /// honestly on `FileExecutionOutcome::acceptance`.
+    fn execute_and_extract_streaming<H>(
+        &self,
+        scratch: &mut Self::Scratch,
+        request: StreamExecutionRequest<'_>,
+        hit_sink: &mut H,
+    ) -> Result<FileExecutionOutcome, WalkError>
+    where
+        H: DirectHitSink;
 }

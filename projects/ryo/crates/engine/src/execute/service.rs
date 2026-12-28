@@ -10,8 +10,8 @@ use ryo_language::connection::errors::WalkError;
 use ryo_operators::compare::schema::{ExtractProgram, ExtractedRow};
 use ryo_operators::direct_match::interface::DirectMatchServicePort;
 use ryo_operators::direct_match::schema::{
-    DirectProgram, ExecutionOptions, ExecutionProfile, ExtractPlan, FileContext,
-    FileExecutionOutcome, ProfileSink, ScreenMode,
+    DirectHitSink, DirectProgram, ExecutionOptions, ExecutionProfile, ExtractPlan, FileContext,
+    FileExecutionOutcome, ProfileSink, ScreenMode, StreamExecutionRequest,
 };
 
 impl From<ExecutePoint> for PointName {
@@ -133,6 +133,36 @@ impl<M: DirectMatchServicePort, I: Instruments> ExecuteServicePort for ExecuteSe
                         mode: ScreenMode::Screened,
                         profile,
                     },
+                )
+            })
+    }
+
+    fn execute_and_extract_streaming<H>(
+        &self,
+        scratch: &mut Self::Scratch,
+        extract: ExtractPlan<'_>,
+        file: FileInput<'_>,
+        profile: ProfileSink<'_>,
+        hit_sink: &mut H,
+    ) -> Result<FileExecutionOutcome, WalkError>
+    where
+        H: DirectHitSink,
+    {
+        self.instruments
+            .measure(PointName::from(ExecutePoint::ExecuteAndExtract), || {
+                self.direct_match.execute_and_extract_streaming(
+                    scratch,
+                    StreamExecutionRequest {
+                        program: &self.program,
+                        extract,
+                        file: FileContext::from(file.path),
+                        source: file.source,
+                        options: ExecutionOptions {
+                            mode: ScreenMode::Screened,
+                            profile,
+                        },
+                    },
+                    hit_sink,
                 )
             })
     }

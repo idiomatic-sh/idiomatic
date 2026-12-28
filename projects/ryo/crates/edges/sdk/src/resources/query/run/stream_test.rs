@@ -15,7 +15,7 @@ use super::stream_types::{
 };
 use super::test_provider::DemoProvider;
 use super::types::{
-    BatchBytes, BatchCache, BatchPath, BoundProvider, FileIndex, MultiFileRunConfig,
+    BatchBytes, BatchCache, BatchPath, BoundProvider, FileIndex, MatchHit, MultiFileRunConfig,
     ProfileRecording, ProviderName, QueryPackSpec, RuleSource, RunConfig, SourceFile,
 };
 use instrumentation::Off;
@@ -39,6 +39,10 @@ impl FileLoaderPort for SliceLoader {
 struct RecordingSink(Mutex<Vec<FileDelivery>>);
 
 impl QuerySinkPort for RecordingSink {
+    fn on_file_chunk(&self, _file_index: FileIndex, _hits: &[MatchHit]) -> Result<(), RunError> {
+        Ok(())
+    }
+
     fn on_file(&self, delivery: FileDelivery) -> Result<(), RunError> {
         self.0.lock().expect("lock").push(delivery);
         Ok(())

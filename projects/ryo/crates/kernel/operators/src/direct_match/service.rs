@@ -3,9 +3,10 @@
 use super::interface::DirectMatchServicePort;
 use super::schema::internal::DirectoryGate;
 use super::schema::{
-    DirectMatchScratch, DirectProgram, ExecutionObserver, ExecutionOptions, ExecutionProfile,
-    ExtractPlan, FileContext, FileExecutionOutcome, ProfileSink, ProfiledObserver, QuietObserver,
-    ScreenMode, SourceBytes,
+    DirectHit, DirectHitSink, DirectMatchScratch, DirectProgram, ExecutionObserver,
+    ExecutionOptions, ExecutionProfile, ExtractPlan, FileContext, FileExecutionOutcome,
+    ProfileSink, ProfiledObserver, QuietObserver, RuleOrdinal, ScreenMode, SourceBytes,
+    StreamExecutionRequest,
 };
 use crate::compare::schema::{ExtractProgram, ExtractedRow};
 use crate::direct_walk::schema::WalkAction;
@@ -82,6 +83,45 @@ enum MatchProgramSlot<'a> {
     Active(&'a DirectProgram),
 }
 
+/// Zero-sized no-op hit sink used for extraction-only runs (`MatchProgramSlot::None`).
+struct NoopHitSink;
+
+impl DirectHitSink for NoopHitSink {
+    #[inline]
+    fn on_hits(&mut self, _hits: &[DirectHit]) -> Result<(), WalkError> {
+        Ok(())
+    }
+}
+
+/// Thin forwarding sink tracking per-rule emitted counts only when profiling is enabled.
+struct CountingHitSink<'a, H> {
+    /// Downstream caller hit sink receiving bounded finalized chunks.
+    inner: &'a mut H,
+    /// Raised iff profiling counters must be accumulated for streamed chunks.
+    profiled: Flag,
+    /// Per-rule emitted counts across streamed chunks (empty when `profiled == Flag::Lowered`).
+    rule_counts: Vec<Count>,
+}
+
+impl<H> DirectHitSink for CountingHitSink<'_, H>
+where
+    H: DirectHitSink,
+{
+    fn on_hits(&mut self, hits: &[DirectHit]) -> Result<(), WalkError> {
+        if self.profiled == Flag::Raised {
+            for hit in hits {
+                if self.rule_counts.len() <= hit.rule.0 {
+                    self.rule_counts.resize(hit.rule.0 + 1, Count(0));
+                }
+                if let Some(slot) = self.rule_counts.get_mut(hit.rule.0) {
+                    slot.0 += 1;
+                }
+            }
+        }
+        self.inner.on_hits(hits)
+    }
+}
+
 /// Stateless direct-pull execution service wiring a syntax-tree provider, walk runner, and instrumentation.
 pub(super) struct DirectMatchService<'a, P: SyntaxTreeProviderServicePort, R, I> {
     /// Syntax-tree provider opening native trees for admitted files.
@@ -141,15 +181,18 @@ where
         }
     }
 
-    /// Execute ONE canonical pipeline for a file under monomorphized zero-cost `observer: &mut O`.
-    fn run_canonical_file<O>(
+    /// Execute ONE canonical pipeline for a file under monomorphized zero-cost `observer: &mut O`,
+    /// streaming bounded finalized hit chunks into `hit_sink`.
+    fn run_canonical_file<O, H>(
         &self,
         scratch: &mut DirectMatchScratch<P::Storage>,
         req: CanonicalFileRequest<'_>,
         observer: &mut O,
+        hit_sink: &mut H,
     ) -> Result<FileExecutionOutcome, WalkError>
     where
         O: ExecutionObserver,
+        H: DirectHitSink,
     {
         observer.on_file_seen();
         let raw: &[u8] = req.source.into();
@@ -183,21 +226,53 @@ where
                 diagnostics: Vec::new(),
             });
         }
-        self.open_and_run_canonical_file(scratch, req, src, admission, observer)
+        self.open_and_run_canonical_file(scratch, req, src, admission, observer, hit_sink)
+    }
+
+    /// Execute ONE canonical pipeline collecting all streamed chunks plus tail into `outcome.hits`.
+    fn run_canonical_collecting<O>(
+        &self,
+        scratch: &mut DirectMatchScratch<P::Storage>,
+        req: CanonicalFileRequest<'_>,
+        observer: &mut O,
+    ) -> Result<FileExecutionOutcome, WalkError>
+    where
+        O: ExecutionObserver,
+    {
+        let match_prog = req.match_prog;
+        let mut streamed_hits = Vec::new();
+        let mut outcome = self.run_canonical_file(scratch, req, observer, &mut streamed_hits)?;
+        if !streamed_hits.is_empty() {
+            if outcome.acceptance == SyntaxAcceptance::Rejected {
+                match match_prog {
+                    MatchProgramSlot::Active(program) => {
+                        streamed_hits.retain(|hit| {
+                            program.body.is_rule_syntax_independent(hit.rule) == Flag::Raised
+                        });
+                    }
+                    MatchProgramSlot::None => streamed_hits.clear(),
+                }
+            }
+            streamed_hits.extend(outcome.hits);
+            outcome.hits = streamed_hits;
+        }
+        Ok(outcome)
     }
 
     /// Open ONE provider session running matching, optional extraction, exclusions, and diagnostics,
     /// retaining only syntax-independent findings when `SyntaxAcceptance::Rejected`.
-    fn open_and_run_canonical_file<O>(
+    fn open_and_run_canonical_file<O, H>(
         &self,
         scratch: &mut DirectMatchScratch<P::Storage>,
         mut req: CanonicalFileRequest<'_>,
         src: SourceBytes<'_>,
         admission: FileAdmission,
         observer: &mut O,
+        hit_sink: &mut H,
     ) -> Result<FileExecutionOutcome, WalkError>
     where
         O: ExecutionObserver,
+        H: DirectHitSink,
     {
         observer.on_file_parsed();
         let before_rows = match &req.extract {
@@ -206,11 +281,17 @@ where
         };
         let mut hits = Vec::new();
         let mut diagnostics = Vec::new();
+        let mut counting_sink = CountingHitSink {
+            inner: hit_sink,
+            profiled: O::PROFILED,
+            rule_counts: Vec::new(),
+        };
         let open_result = {
             let match_target = match (req.match_prog, admission.match_admitted) {
                 (MatchProgramSlot::Active(program), Flag::Raised) => MatchTarget::Collect {
                     program,
                     results: &mut hits,
+                    stream_sink: &mut counting_sink,
                 },
                 _ => MatchTarget::None,
             };
@@ -255,6 +336,22 @@ where
         }
         if acceptance == SyntaxAcceptance::Undetermined {
             return Err(WalkError::Library);
+        }
+        if O::PROFILED == Flag::Raised {
+            for (rule_idx, &count) in counting_sink.rule_counts.iter().enumerate() {
+                if count.0 > 0 {
+                    let keep = acceptance != SyntaxAcceptance::Rejected
+                        || matches!(
+                            req.match_prog,
+                            MatchProgramSlot::Active(program)
+                                if program.body.is_rule_syntax_independent(RuleOrdinal(rule_idx))
+                                    == Flag::Raised
+                        );
+                    if keep {
+                        observer.on_emitted_rule_count(RuleOrdinal(rule_idx), count);
+                    }
+                }
+            }
         }
         observer.on_emitted_hits(&hits);
         Ok(FileExecutionOutcome {
@@ -310,7 +407,7 @@ impl<P: SyntaxTreeProviderServicePort, R: WalkRunnerServicePort, I: Instruments>
     ) -> Result<FileExecutionOutcome, WalkError> {
         let start = self.instruments.enter(PointName::from(module_path!()));
         let mut observer = QuietObserver;
-        let outcome = self.run_canonical_file(
+        let outcome = self.run_canonical_collecting(
             scratch,
             CanonicalFileRequest {
                 match_prog: MatchProgramSlot::Active(program),
@@ -334,7 +431,7 @@ impl<P: SyntaxTreeProviderServicePort, R: WalkRunnerServicePort, I: Instruments>
         profile: &mut ExecutionProfile,
     ) -> Result<FileExecutionOutcome, WalkError> {
         let mut observer = ProfiledObserver(profile);
-        self.run_canonical_file(
+        self.run_canonical_collecting(
             scratch,
             CanonicalFileRequest {
                 match_prog: MatchProgramSlot::Active(program),
@@ -359,6 +456,7 @@ impl<P: SyntaxTreeProviderServicePort, R: WalkRunnerServicePort, I: Instruments>
             return Ok(());
         }
         let mut observer = QuietObserver;
+        let mut noop = NoopHitSink;
         let outcome = self.run_canonical_file(
             scratch,
             CanonicalFileRequest {
@@ -369,6 +467,7 @@ impl<P: SyntaxTreeProviderServicePort, R: WalkRunnerServicePort, I: Instruments>
                 mode: ScreenMode::Screened,
             },
             &mut observer,
+            &mut noop,
         )?;
         match outcome.acceptance {
             SyntaxAcceptance::Accepted => Ok(()),
@@ -396,11 +495,39 @@ impl<P: SyntaxTreeProviderServicePort, R: WalkRunnerServicePort, I: Instruments>
         match options.profile {
             ProfileSink::Quiet => {
                 let mut observer = QuietObserver;
-                self.run_canonical_file(scratch, req, &mut observer)
+                self.run_canonical_collecting(scratch, req, &mut observer)
             }
             ProfileSink::Profiled(prof) => {
                 let mut observer = ProfiledObserver(prof);
-                self.run_canonical_file(scratch, req, &mut observer)
+                self.run_canonical_collecting(scratch, req, &mut observer)
+            }
+        }
+    }
+
+    fn execute_and_extract_streaming<H>(
+        &self,
+        scratch: &mut Self::Scratch,
+        request: StreamExecutionRequest<'_>,
+        hit_sink: &mut H,
+    ) -> Result<FileExecutionOutcome, WalkError>
+    where
+        H: DirectHitSink,
+    {
+        let req = CanonicalFileRequest {
+            match_prog: MatchProgramSlot::Active(request.program),
+            extract: request.extract,
+            file: request.file,
+            source: request.source,
+            mode: request.options.mode,
+        };
+        match request.options.profile {
+            ProfileSink::Quiet => {
+                let mut observer = QuietObserver;
+                self.run_canonical_file(scratch, req, &mut observer, hit_sink)
+            }
+            ProfileSink::Profiled(prof) => {
+                let mut observer = ProfiledObserver(prof);
+                self.run_canonical_file(scratch, req, &mut observer, hit_sink)
             }
         }
     }

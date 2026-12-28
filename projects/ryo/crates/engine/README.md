@@ -20,8 +20,8 @@ use ryo_operators::compare::schema::{ExtractProgram, ExtractedRow};
 use ryo_operators::direct_match::concepts::compiler::interface::CompilerServicePort as _;
 use ryo_operators::direct_match::interface::DirectMatchServicePort;
 use ryo_operators::direct_match::schema::{
-    DirectProgram, ExecutionOptions, ExecutionProfile, ExtractPlan, FileContext,
-    FileExecutionOutcome, ScreenMode,
+    DirectHitSink, DirectProgram, ExecutionOptions, ExecutionProfile, ExtractPlan, FileContext,
+    FileExecutionOutcome, ScreenMode, StreamExecutionRequest,
 };
 use ryo_operators::direct_walk::schema::WalkAction;
 
@@ -90,6 +90,22 @@ impl DirectMatchServicePort for EmptyMatcher {
         _source: ByteSlice<'_>,
         _options: ExecutionOptions<'_>,
     ) -> Result<FileExecutionOutcome, WalkError> {
+        Ok(FileExecutionOutcome {
+            acceptance: SyntaxAcceptance::Accepted,
+            hits: Vec::new(),
+            diagnostics: Vec::new(),
+        })
+    }
+
+    fn execute_and_extract_streaming<H>(
+        &self,
+        _scratch: &mut Self::Scratch,
+        _request: StreamExecutionRequest<'_>,
+        _hit_sink: &mut H,
+    ) -> Result<FileExecutionOutcome, WalkError>
+    where
+        H: DirectHitSink,
+    {
         Ok(FileExecutionOutcome {
             acceptance: SyntaxAcceptance::Accepted,
             hits: Vec::new(),

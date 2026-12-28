@@ -2,8 +2,9 @@
 //! and streaming sink tests migrated into the canonical `ryo-query` workflow crate.
 
 use super::cache::{
-    self, CacheLimits, CacheLookup, CacheProbe, CacheTable, CachedOutcome, encode_table,
-    file_key_with_meta,
+    self, CacheLimits, CacheLookup, CacheProbe, CacheTable, CachedOutcome, PendingRecorderTarget,
+    StreamCacheLookup, StreamedHitsSpill, encode_table, file_key_with_meta,
+    record_streamed_outcome, recorder_spill_params,
 };
 use super::errors::{CacheError, QueryError};
 use super::fixtures::{self, MockSyntaxProvider};
@@ -333,6 +334,10 @@ impl FileLoaderPort for MapLoader {
 struct CaptureSink(Mutex<Vec<FileDelivery>>);
 
 impl QuerySinkPort for CaptureSink {
+    fn on_file_chunk(&self, _file_index: FileIndex, _hits: &[DirectHit]) -> Result<(), QueryError> {
+        Ok(())
+    }
+
     fn on_file(&self, delivery: FileDelivery) -> Result<(), QueryError> {
         self.0.lock().expect("lock").push(delivery);
         Ok(())
@@ -423,4 +428,84 @@ fn streaming_query_delivers_live_and_replayed_files_with_disjoint_index_tracking
         CacheDisposition::Replayed
     );
     assert_eq!(warm_deliveries[1].acceptance, SyntaxAcceptance::Rejected);
+}
+
+#[test]
+fn streamed_hits_spill_and_chunked_pread_replay_match_bit_for_bit() {
+    use super::types::{CacheIdentityDomain, ProgramFingerprint};
+
+    const TOTAL_HITS: usize = 25_000;
+    let temp = tempfile::tempdir().expect("tempdir");
+    let config = BatchCache::Directory(temp.path().to_path_buf());
+    let fingerprint = ProgramFingerprint::from_digest([0x5A_u8; 32]);
+    let domain = CacheIdentityDomain {
+        rule_count: 4_usize,
+        kind_count: 8_usize,
+    };
+
+    let source = vec![b'x'; TOTAL_HITS + 4];
+    let key = file_key_with_meta("mega.yaml", &source, &FileContextMeta::standard()).expect("key");
+    let expected_hits: Vec<DirectHit> = (0..TOTAL_HITS)
+        .map(|idx| {
+            let start = u32::try_from(idx).expect("u32");
+            sample_hit(start, start + 1)
+        })
+        .collect();
+    let expected_diags = vec![ByteSpan {
+        start: Offset::from(10_u32),
+        end: Offset::from(20_u32),
+    }];
+
+    // Stage 25,000 hits via StreamedHitsSpill in bounded chunks and flush atomically.
+    let mut cold_table = CacheTable::load(&config, fingerprint, domain).expect("cold load");
+    let recorder = cold_table.new_recorder();
+    let PendingRecorderTarget::Active(rec) = &recorder else {
+        panic!("expected active cache recorder");
+    };
+    let (dir, rec_domain, rec_limits) = recorder_spill_params(rec);
+    let mut spill = StreamedHitsSpill::create(dir).expect("create spill");
+    for chunk in expected_hits.chunks(4_096) {
+        spill
+            .append_hits(chunk, rec_domain, key.source_len, rec_limits)
+            .expect("append chunk");
+    }
+    record_streamed_outcome(
+        rec,
+        key.clone(),
+        SyntaxAcceptance::Accepted,
+        spill,
+        &expected_diags,
+    )
+    .expect("record streamed");
+    cold_table.absorb_recorded(recorder).expect("absorb");
+    cold_table.flush(fingerprint).expect("flush");
+
+    // Reopen warm cache and stream-replay in bounded chunks (`<= 16,384` hits/chunk).
+    let warm_table = CacheTable::load(&config, fingerprint, domain).expect("warm load");
+    let mut chunks_seen = 0_usize;
+    let mut max_chunk_len = 0_usize;
+    let mut replayed = Vec::new();
+    let lookup = warm_table
+        .stream_get(&key, &mut |chunk| {
+            chunks_seen += 1;
+            max_chunk_len = max_chunk_len.max(chunk.len());
+            replayed.extend_from_slice(chunk);
+            Ok(())
+        })
+        .expect("stream_get");
+    let StreamCacheLookup::Hit(streamed) = lookup else {
+        panic!("expected warm cache hit");
+    };
+    assert!(
+        chunks_seen >= 1,
+        "25,000 cached hits must stream at least 1 mid-file chunk, saw {chunks_seen}"
+    );
+    assert!(
+        max_chunk_len <= 16_384,
+        "streamed warm replay chunk must be <= 16,384 hits, saw {max_chunk_len}"
+    );
+    assert_eq!(streamed.acceptance, SyntaxAcceptance::Accepted);
+    assert_eq!(streamed.diagnostics, expected_diags);
+    replayed.extend(streamed.tail_hits);
+    assert_eq!(replayed, expected_hits);
 }

@@ -1826,29 +1826,54 @@ fn summarize_batch(native: NativeBatch, meta: &PassMeta<'_>) -> Result<PassSumma
                         active_by_rule[rule_rank[next_rule as usize] as usize].push(c_idx);
                     }
                 } else {
-                    // K-way merge across multiple runs sharing the exact same `file_rank`.
-                    let group = &run_ids[group_start..group_end];
-                    loop {
-                        let mut best: Option<(usize, HitTuple)> = None;
-                        for &c_idx in group {
-                            if let Some(hit) = cursors[c_idx].peek()
-                                && rule_rank[hit.0 as usize] as usize == r_rank
-                            {
-                                let replace = match best {
-                                    None => true,
-                                    Some((_, best_hit)) => {
-                                        cmp_file_hit(&hit, &best_hit) == std::cmp::Ordering::Less
-                                    }
-                                };
-                                if replace {
-                                    best = Some((c_idx, hit));
-                                }
-                            }
+                    // O(N log K) min-heap k-way merge across multiple runs sharing the same `file_rank`.
+                    #[derive(Copy, Clone, Eq, PartialEq)]
+                    struct HeapHit {
+                        start: u32,
+                        end: u32,
+                        cursor_idx: usize,
+                    }
+                    impl Ord for HeapHit {
+                        fn cmp(&self, other: &Self) -> std::cmp::Ordering {
+                            cmp_u32_json_decimal(other.start, self.start, true)
+                                .then_with(|| cmp_u32_json_decimal(other.end, self.end, false))
+                                .then_with(|| other.cursor_idx.cmp(&self.cursor_idx))
                         }
-                        let Some((best_idx, (_, start, end))) = best else {
-                            break;
-                        };
-                        let _ = cursors[best_idx].advance()?;
+                    }
+                    impl PartialOrd for HeapHit {
+                        fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
+                            Some(self.cmp(other))
+                        }
+                    }
+                    let group = &run_ids[group_start..group_end];
+                    let mut heap = std::collections::BinaryHeap::with_capacity(group.len());
+                    for &c_idx in group {
+                        if let Some((rule_idx, start, end)) = cursors[c_idx].peek()
+                            && rule_rank[rule_idx as usize] as usize == r_rank
+                        {
+                            heap.push(HeapHit {
+                                start,
+                                end,
+                                cursor_idx: c_idx,
+                            });
+                        }
+                    }
+                    while let Some(HeapHit {
+                        start,
+                        end,
+                        cursor_idx,
+                    }) = heap.pop()
+                    {
+                        let _ = cursors[cursor_idx].advance()?;
+                        if let Some((next_rule, next_start, next_end)) = cursors[cursor_idx].peek()
+                            && rule_rank[next_rule as usize] as usize == r_rank
+                        {
+                            heap.push(HeapHit {
+                                start: next_start,
+                                end: next_end,
+                                cursor_idx,
+                            });
+                        }
                         let span = (start, end);
                         if prev_span != Some(span) {
                             prev_span = Some(span);
@@ -4408,40 +4433,60 @@ pub(crate) mod structural {
             }
             RunError::SinkFailed
         }
+
+        fn spill_or_buffer_hits(
+            &self,
+            file_idx_u32: u32,
+            hits: &[ryo_sdk::query::MatchHit],
+        ) -> Result<Option<FileHitChunk>, RunError> {
+            if hits.is_empty() {
+                return Ok(None);
+            }
+            let mut compact: Vec<HitTuple> = Vec::with_capacity(hits.len());
+            for hit in hits {
+                let rule_idx = u32::try_from(hit.rule.0)
+                    .map_err(|_| self.record_error(String::from("rule index exceeds u32::MAX")))?;
+                compact.push((rule_idx, hit.start.0, hit.end.0));
+            }
+            let prev_buf = self
+                .buffered_hits
+                .fetch_add(compact.len(), Ordering::Relaxed);
+            if prev_buf.saturating_add(compact.len()) > HIT_RAM_SPILL_THRESHOLD {
+                let store = self
+                    .spill_store
+                    .get_or_init(spill::HitSpillStore::new)
+                    .as_ref()
+                    .map_err(|err| self.record_error(err.clone()))?;
+                let slice = store
+                    .append_hits(&compact)
+                    .map_err(|err| self.record_error(err))?;
+                drop(compact);
+                Ok(Some((file_idx_u32, ChunkHits::Disk(slice))))
+            } else {
+                Ok(Some((file_idx_u32, ChunkHits::Owned(compact))))
+            }
+        }
     }
 
     impl QuerySinkPort for Sha256SpillSink {
+        fn on_file_chunk(
+            &self,
+            file_index: FileIndex,
+            hits: &[ryo_sdk::query::MatchHit],
+        ) -> Result<(), RunError> {
+            let file_idx_u32 = u32::try_from(file_index.0)
+                .map_err(|_| self.record_error(String::from("file index exceeds u32::MAX")))?;
+            if let Some(item) = self.spill_or_buffer_hits(file_idx_u32, hits)? {
+                let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+                state.chunks.push(item);
+            }
+            Ok(())
+        }
+
         fn on_file(&self, delivery: FileDelivery) -> Result<(), RunError> {
             let file_idx_u32 = u32::try_from(delivery.file_index.0)
                 .map_err(|_| self.record_error(String::from("file index exceeds u32::MAX")))?;
-            let chunk = if delivery.hits.is_empty() {
-                None
-            } else {
-                let mut compact: Vec<HitTuple> = Vec::with_capacity(delivery.hits.len());
-                for hit in delivery.hits {
-                    let rule_idx = u32::try_from(hit.rule.0).map_err(|_| {
-                        self.record_error(String::from("rule index exceeds u32::MAX"))
-                    })?;
-                    compact.push((rule_idx, hit.start.0, hit.end.0));
-                }
-                let prev_buf = self
-                    .buffered_hits
-                    .fetch_add(compact.len(), Ordering::Relaxed);
-                if prev_buf.saturating_add(compact.len()) > HIT_RAM_SPILL_THRESHOLD {
-                    let store = self
-                        .spill_store
-                        .get_or_init(spill::HitSpillStore::new)
-                        .as_ref()
-                        .map_err(|err| self.record_error(err.clone()))?;
-                    let slice = store
-                        .append_hits(&compact)
-                        .map_err(|err| self.record_error(err))?;
-                    drop(compact);
-                    Some((file_idx_u32, ChunkHits::Disk(slice)))
-                } else {
-                    Some((file_idx_u32, ChunkHits::Owned(compact)))
-                }
-            };
+            let chunk = self.spill_or_buffer_hits(file_idx_u32, &delivery.hits)?;
             let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
             state.source_bytes = state.source_bytes.saturating_add(delivery.source_bytes);
             if delivery.acceptance == SyntaxAcceptance::Rejected {
@@ -5027,13 +5072,30 @@ pub(crate) mod structural {
 
         #[derive(Default)]
         struct SingleFileSink {
+            chunks: Mutex<Vec<MatchHit>>,
             result: Mutex<Option<(SyntaxAcceptance, Vec<MatchHit>, Vec<DiagnosticSpan>)>>,
         }
 
         impl QuerySinkPort for SingleFileSink {
+            fn on_file_chunk(
+                &self,
+                _file_index: FileIndex,
+                hits: &[MatchHit],
+            ) -> Result<(), RunError> {
+                self.chunks
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .extend_from_slice(hits);
+                Ok(())
+            }
+
             fn on_file(&self, delivery: FileDelivery) -> Result<(), RunError> {
+                let mut all_hits = std::mem::take(
+                    &mut *self.chunks.lock().unwrap_or_else(PoisonError::into_inner),
+                );
+                all_hits.extend(delivery.hits);
                 *self.result.lock().unwrap_or_else(PoisonError::into_inner) =
-                    Some((delivery.acceptance, delivery.hits, delivery.diagnostics));
+                    Some((delivery.acceptance, all_hits, delivery.diagnostics));
                 Ok(())
             }
         }
@@ -5759,7 +5821,7 @@ pub(crate) mod structural {
             let mut runner = ryo_sdk::factory::new(
                 compiled,
                 RunConfig::single_worker()
-                    .with_screen_mode(ScreenMode::Diagnosed)
+                    .with_screen_mode(ryo_sdk::query::ScreenMode::Diagnosed)
                     .with_instruments(kit),
             );
             let mut total = 0;
@@ -5918,7 +5980,7 @@ pub(crate) mod structural {
                 ryo_sdk::factory::new(
                     compiled,
                     RunConfig::single_worker()
-                        .with_screen_mode(ScreenMode::Diagnosed)
+                        .with_screen_mode(ryo_sdk::query::ScreenMode::Diagnosed)
                         .with_instruments(kit.clone()),
                 )
             };

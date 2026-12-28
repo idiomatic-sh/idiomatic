@@ -182,7 +182,7 @@ fn push_multi_field_child<T>(
 }
 
 /// Push live child branches for a multi-valued field, streaming every child when `stream_children` is raised.
-#[inline]
+#[inline(never)]
 fn step_multi_field_children<T>(
     cursor: &mut DispatchCursor<'_, '_, T::Node>,
     tree: &T,

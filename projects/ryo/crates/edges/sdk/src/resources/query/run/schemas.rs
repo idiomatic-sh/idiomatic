@@ -303,7 +303,7 @@ pub(super) fn to_core_loaded(loaded: LoadedSourceFile) -> CoreLoadedSourceFile {
 }
 
 /// Convert a core `DirectHit` into an SDK-owned `MatchHit`.
-const fn from_core_hit(hit: DirectHit) -> MatchHit {
+pub(super) const fn from_core_hit(hit: DirectHit) -> MatchHit {
     MatchHit {
         rule: RuleIndex(hit.rule.0),
         id: HitIdentity {

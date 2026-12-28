@@ -8,7 +8,8 @@ use super::interface::{
 use super::multi_types::{CorpusFileMeta, MultiFileRunReport, MultiFileRunRequest};
 use super::schemas;
 use super::stream_types::{StreamRunReport, StreamRunRequest};
-use super::types::{BatchPath, FileIndex, RunReport, RunRequest};
+use super::types::{BatchPath, FileIndex, MatchHit, RunReport, RunRequest};
+use ryo_operators::direct_match::schema::DirectHit;
 use ryo_query::inbound::use_cases::query::errors::QueryError;
 use ryo_query::inbound::use_cases::query::interface::{
     FileLoaderPort as CoreFileLoaderPort, QuerySinkPort as CoreQuerySinkPort, QueryUseCase,
@@ -47,6 +48,18 @@ impl<S> CoreQuerySinkPort for SinkBridge<'_, S>
 where
     S: QuerySinkPort,
 {
+    fn on_file_chunk(
+        &self,
+        file_index: CoreFileIndex,
+        hits: &[DirectHit],
+    ) -> Result<(), QueryError> {
+        let sdk_hits: Vec<MatchHit> = hits.iter().copied().map(schemas::from_core_hit).collect();
+        match self.0.on_file_chunk(FileIndex(file_index.0), &sdk_hits) {
+            Ok(()) => Ok(()),
+            Err(_) => Err(QueryError::SinkFailed),
+        }
+    }
+
     fn on_file(&self, delivery: CoreFileDelivery) -> Result<(), QueryError> {
         let sdk_delivery = schemas::from_core_delivery(delivery);
         match self.0.on_file(sdk_delivery) {

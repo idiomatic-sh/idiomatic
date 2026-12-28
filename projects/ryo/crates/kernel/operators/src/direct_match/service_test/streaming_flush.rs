@@ -10,8 +10,9 @@ use super::super::concepts::{
 use super::super::interface::DirectMatchServicePort as _;
 use super::super::schema::hit_slab::HitSlab;
 use super::super::schema::{
-    DirectHit, DirectProgram, FileContext, NodeIdentity, QuietObserver, RuleOrdinal, ScreenMode,
-    SourceBytes,
+    DirectHit, DirectHitSink, DirectProgram, ExecutionOptions, ExecutionProfile, ExtractPlan,
+    FileContext, NodeIdentity, ProfileSink, QuietObserver, RuleOrdinal, ScreenMode, SourceBytes,
+    StreamExecutionRequest,
 };
 use super::harness::{
     DirectTestError, FixtureNode, FixtureProvider, FixtureTree, QuietKit, make_exec, span,
@@ -617,6 +618,106 @@ fn streaming_20k_audit_comments_with_exclusions_exact_across_chunks() -> Result<
         audit_hits,
         vec![unused_dir_span],
         "excluded governed hit in chunk 2 must NOT mark disable-next-line directive as used"
+    );
+    Ok(())
+}
+
+/// Chunk-recording `DirectHitSink` verifying bounded streaming flushes on mega-hit files.
+struct ChunkRecordingSink {
+    chunks_seen: usize,
+    max_chunk_len: usize,
+    hits: Vec<DirectHit>,
+}
+
+impl DirectHitSink for ChunkRecordingSink {
+    fn on_hits(
+        &mut self,
+        hits: &[DirectHit],
+    ) -> Result<(), ryo_language::connection::errors::WalkError> {
+        self.chunks_seen += 1;
+        self.max_chunk_len = self.max_chunk_len.max(hits.len());
+        self.hits.extend_from_slice(hits);
+        Ok(())
+    }
+}
+
+#[test]
+fn streaming_direct_hit_sink_flushes_bounded_deduped_chunks_with_exact_profile()
+-> Result<(), DirectTestError> {
+    const TOTAL_ITEMS: usize = 50_000;
+    let (source, provider, _) = build_50k_ast_fixture(TOTAL_ITEMS);
+    let plans = build_50k_ast_plans();
+    let program = compiler::factory::new(QuietKit).compile_with_capabilities(
+        &[],
+        provider.capabilities(),
+        &plans,
+    )?;
+    assert_eq!(
+        program.body.is_rule_chunk_streamable(RuleOrdinal(0)),
+        Flag::Lowered,
+        "rule 0 has an exclude clause and must buffer until Phase-2 exclude"
+    );
+    assert_eq!(
+        program.body.is_rule_chunk_streamable(RuleOrdinal(1)),
+        Flag::Raised,
+        "rule 1 has duplicate root-anchored clauses with no excludes and must stream in bounded chunks"
+    );
+    assert_eq!(
+        program.body.is_rule_chunk_streamable(RuleOrdinal(2)),
+        Flag::Lowered,
+        "rule 2 has a file-stream window condition and must buffer until finish"
+    );
+
+    let exec = make_exec(&provider);
+    let mut scratch = exec.new_scratch();
+    let mut reference = exec
+        .execute(
+            &mut scratch,
+            &program,
+            FileContext::from("mega.rs"),
+            ByteSlice::from(source.as_slice()),
+            ScreenMode::Screened,
+        )?
+        .hits;
+    reference.sort_unstable();
+
+    let mut sink = ChunkRecordingSink {
+        chunks_seen: 0,
+        max_chunk_len: 0,
+        hits: Vec::new(),
+    };
+    let mut profile = ExecutionProfile::from(&program);
+    let outcome = exec.execute_and_extract_streaming(
+        &mut scratch,
+        StreamExecutionRequest {
+            program: &program,
+            extract: ExtractPlan::None,
+            file: FileContext::from("mega.rs"),
+            source: ByteSlice::from(source.as_slice()),
+            options: ExecutionOptions {
+                mode: ScreenMode::Screened,
+                profile: ProfileSink::Profiled(&mut profile),
+            },
+        },
+        &mut sink,
+    )?;
+    assert!(
+        sink.chunks_seen >= 3,
+        "50k streamable rule-1 hits must flush >= 3 bounded chunks, saw {}",
+        sink.chunks_seen
+    );
+    assert!(
+        sink.max_chunk_len <= 32_768,
+        "streamed DirectHit chunk must stay bounded <= 32_768, saw {}",
+        sink.max_chunk_len
+    );
+    let mut streamed = sink.hits;
+    streamed.extend(outcome.hits);
+    assert_eq!(profile.emitted_hits.0, streamed.len());
+    streamed.sort_unstable();
+    assert_eq!(
+        streamed, reference,
+        "streaming DirectHitSink output must match non-streaming reference bit-for-bit"
     );
     Ok(())
 }

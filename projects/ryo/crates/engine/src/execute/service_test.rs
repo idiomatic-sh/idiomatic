@@ -16,8 +16,9 @@ use ryo_operators::compare::schema::{ExtractProgram, ExtractedRow};
 use ryo_operators::direct_match::concepts::compiler::interface::CompilerServicePort as _;
 use ryo_operators::direct_match::interface::DirectMatchServicePort;
 use ryo_operators::direct_match::schema::{
-    DirectHit, DirectProgram, ExecutionOptions, ExecutionProfile, ExtractPlan, FileContext,
-    FileExecutionOutcome, NodeIdentity, ProfileSink, RuleOrdinal, ScreenMode,
+    DirectHit, DirectHitSink, DirectProgram, ExecutionOptions, ExecutionProfile, ExtractPlan,
+    FileContext, FileExecutionOutcome, NodeIdentity, ProfileSink, RuleOrdinal, ScreenMode,
+    StreamExecutionRequest,
 };
 use ryo_operators::direct_walk::schema::WalkAction;
 use std::thread;
@@ -130,6 +131,25 @@ impl DirectMatchServicePort for StubDirectMatch {
             hits: vec![self.hit],
             diagnostics: Vec::new(),
         })
+    }
+
+    fn execute_and_extract_streaming<H>(
+        &self,
+        scratch: &mut Self::Scratch,
+        request: StreamExecutionRequest<'_>,
+        _hit_sink: &mut H,
+    ) -> Result<FileExecutionOutcome, WalkError>
+    where
+        H: DirectHitSink,
+    {
+        self.execute_and_extract(
+            scratch,
+            request.program,
+            request.extract,
+            request.file,
+            request.source,
+            request.options,
+        )
     }
 }
 

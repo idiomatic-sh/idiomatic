@@ -514,7 +514,7 @@ fn byte_profile_stops_at_first_block_on_early_hit_and_stays_lazy_when_unused() {
     );
     assert_eq!(byte_profile_scanned_up_to_for_test(&scratch), 0);
 
-    // 2. Pack with AsciiMask (`[\$]`) stops after scanning only the first 4 KiB block when `$` is at offset 40.
+    // 2. Pack with AsciiMask (`[\$]`) stops immediately at offset 41 via SIMD `memchr`.
     let mask_prog = comp
         .compile_with_capabilities(&[], test_caps(), &[line_regex_plan(r"[\$]")])
         .expect("compile ascii-mask plan");
@@ -529,13 +529,12 @@ fn byte_profile_stops_at_first_block_on_early_hit_and_stays_lazy_when_unused() {
         ),
         Flag::Raised
     );
-    assert_eq!(byte_profile_scanned_up_to_for_test(&scratch), 4096);
+    assert_eq!(byte_profile_scanned_up_to_for_test(&scratch), 41);
 
-    // 3. Pack with MinLineLen tracks line lengths in the same SWAR sweep and stops as soon as threshold is hit.
+    // 3. Pack with MinLineLen stops immediately via SIMD `memchr` as soon as threshold is reached.
     let min_line_prog = comp
         .compile_with_capabilities(&[], test_caps(), &[line_regex_plan(".{40}")])
         .expect("compile min-line-len plan");
-    assert_eq!(min_line_prog.body.has_min_line_len, Flag::Raised);
     let mut big_long_line = vec![b'a'; 64 * 1024];
     big_long_line[50] = b'\n';
     assert_eq!(
@@ -547,5 +546,5 @@ fn byte_profile_stops_at_first_block_on_early_hit_and_stays_lazy_when_unused() {
         ),
         Flag::Raised
     );
-    assert_eq!(byte_profile_scanned_up_to_for_test(&scratch), 4096);
+    assert_eq!(byte_profile_scanned_up_to_for_test(&scratch), 40);
 }

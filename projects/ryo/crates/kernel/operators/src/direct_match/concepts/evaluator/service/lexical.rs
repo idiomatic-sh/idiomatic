@@ -2,15 +2,17 @@
 //! for rejected files (zero AST nodes, zero fake `SyntaxTreeServicePort`).
 
 use super::super::interface::LexicalEvalStreamServicePort;
-use super::super::types::{DirectFactEntry, EvalCtx, EvalReject, FactView, OutState, RecordAction};
+use super::super::types::{
+    DirectFactEntry, EvalCtx, EvalReject, FactView, OutState, PublishedHit, RecordAction,
+};
 use super::extent::LexicalLineSource;
 use super::row_eval::{BoundLookup, find_bound};
 use super::{EvaluatorPoint, condition, directives, extent};
 use crate::direct_match::schema::hit_slab::HitSlab;
-use crate::direct_match::schema::internal::DirectBoundNode;
+use crate::direct_match::schema::internal::{CommentDirectiveGrammar, DirectBoundNode};
 use crate::direct_match::schema::{
-    BoundSlot, CompiledClause, CompiledCondition, DirectHit, DirectProgram, FileContext,
-    LexicalNoNode, SourceBytes,
+    BoundSlot, CompiledClause, CompiledCondition, DirectHit, DirectHitSink, DirectProgram,
+    FileContext, LexicalNoNode, SourceBytes,
 };
 use instrumentation::Instruments;
 use ryo_language::Flag;
@@ -18,6 +20,12 @@ use ryo_language::connection::errors::WalkError;
 use ryo_language::walk::concepts::syntax_stream::schema::SyntaxValue;
 use ryo_language::walk::concepts::syntax_tree::interface::LexicalFileServicePort;
 use ryo_table::table::types::Count;
+
+/// Finalized lexical hit count threshold triggering a bounded deduplicated flush to `DirectHitSink`.
+const LEXICAL_DIRECT_HIT_FLUSH_THRESHOLD: usize = 16_384;
+
+/// Maximum retained capacity for lexical streaming hit buffers between chunks.
+const LEXICAL_DIRECT_HIT_RETAIN_CAP: usize = 32_768;
 
 /// Streaming lexical-only evaluator for rejected files exposing `LexicalFileServicePort`.
 pub(in super::super) struct LexicalEvalStream<'s, I, L> {
@@ -35,6 +43,12 @@ pub(in super::super) struct LexicalEvalStream<'s, I, L> {
     saw_any_hits: Flag,
     /// Accumulated evaluation output (published + comment-governed).
     out: OutState<LexicalNoNode>,
+    /// Leading prefix length of `out.published` already partitioned as non-streamable.
+    buffered_prefix_len: usize,
+    /// Reusable staging buffer used only when flushing `>= LEXICAL_DIRECT_HIT_FLUSH_THRESHOLD` hits.
+    streamable: Vec<PublishedHit<LexicalNoNode>>,
+    /// Reusable bounded flush buffer projecting deduplicated `streamable` hits into `DirectHit`s.
+    flush_buf: Vec<DirectHit>,
     /// Lazily populated physical line-start offsets.
     line_starts: Vec<Count>,
     /// Reusable per-hit materialized token facts.
@@ -64,6 +78,9 @@ where
             source,
             saw_any_hits: Flag::Lowered,
             out: extent::empty_out(),
+            buffered_prefix_len: 0,
+            streamable: Vec::new(),
+            flush_buf: Vec::new(),
             line_starts: Vec::new(),
             direct_facts: Vec::new(),
             cond_scratch: condition::CondEvalScratch::new(),
@@ -165,8 +182,76 @@ where
         Ok(Flag::Raised)
     }
 
-    /// Evaluate one chunk of lexical structural hits into `self.out`.
-    fn eval_chunk_inner(&mut self, hits: &HitSlab<LexicalNoNode>) -> Result<(), WalkError> {
+    /// Partition and flush finalized streamable lexical hits once at least
+    /// `LEXICAL_DIRECT_HIT_FLUSH_THRESHOLD` newly finalized hits have accumulated.
+    fn maybe_flush_streamable<S>(&mut self, sink: &mut S) -> Result<(), WalkError>
+    where
+        S: DirectHitSink,
+    {
+        if matches!(
+            self.program.body.comment_grammar,
+            CommentDirectiveGrammar::Unused
+        ) && !self.out.governed.is_empty()
+        {
+            self.out
+                .published
+                .extend(self.out.governed.drain(..).map(|gov| gov.published));
+            if self.out.governed.capacity() > LEXICAL_DIRECT_HIT_RETAIN_CAP {
+                self.out.governed.shrink_to(LEXICAL_DIRECT_HIT_RETAIN_CAP);
+            }
+        }
+        let total = self.out.published.len();
+        if total.saturating_sub(self.buffered_prefix_len) < LEXICAL_DIRECT_HIT_FLUSH_THRESHOLD {
+            return Ok(());
+        }
+        let mut write = self.buffered_prefix_len;
+        for read in self.buffered_prefix_len..total {
+            let Some(&pub_hit) = self.out.published.get(read) else {
+                break;
+            };
+            if self.program.body.is_rule_chunk_streamable(pub_hit.hit.rule) == Flag::Raised {
+                self.streamable.push(pub_hit);
+            } else {
+                if write != read
+                    && let Some(dst) = self.out.published.get_mut(write)
+                {
+                    *dst = pub_hit;
+                }
+                write += 1;
+            }
+        }
+        self.out.published.truncate(write);
+        self.buffered_prefix_len = write;
+        if !self.streamable.is_empty() {
+            directives::dedup_published_in_place(&mut self.streamable);
+            self.flush_buf.clear();
+            self.flush_buf.reserve(self.streamable.len());
+            self.flush_buf
+                .extend(self.streamable.iter().map(|pub_hit| pub_hit.hit));
+            if !self.flush_buf.is_empty() {
+                sink.on_hits(&self.flush_buf)?;
+            }
+            self.streamable.clear();
+            if self.streamable.capacity() > LEXICAL_DIRECT_HIT_RETAIN_CAP {
+                self.streamable.shrink_to(LEXICAL_DIRECT_HIT_RETAIN_CAP);
+            }
+            self.flush_buf.clear();
+            if self.flush_buf.capacity() > LEXICAL_DIRECT_HIT_RETAIN_CAP {
+                self.flush_buf.shrink_to(LEXICAL_DIRECT_HIT_RETAIN_CAP);
+            }
+        }
+        Ok(())
+    }
+
+    /// Evaluate one chunk of lexical structural hits into `self.out`, streaming mega-hit chunks.
+    fn eval_chunk_inner<S>(
+        &mut self,
+        hits: &HitSlab<LexicalNoNode>,
+        sink: &mut S,
+    ) -> Result<(), WalkError>
+    where
+        S: DirectHitSink,
+    {
         if hits.is_empty() == Flag::Raised {
             return Ok(());
         }
@@ -196,7 +281,7 @@ where
                 }
             }
         }
-        Ok(())
+        self.maybe_flush_streamable(sink)
     }
 }
 
@@ -205,13 +290,20 @@ where
     I: Instruments,
     L: LexicalFileServicePort,
 {
-    fn push_chunk(&mut self, hits: &mut HitSlab<LexicalNoNode>) -> Result<(), WalkError> {
+    fn push_chunk<S>(
+        &mut self,
+        hits: &mut HitSlab<LexicalNoNode>,
+        sink: &mut S,
+    ) -> Result<(), WalkError>
+    where
+        S: DirectHitSink,
+    {
         if hits.is_empty() == Flag::Raised {
             return Ok(());
         }
         self.instruments
             .measure(EvaluatorPoint::Evaluate.into(), || {
-                self.eval_chunk_inner(hits)
+                self.eval_chunk_inner(hits, sink)
             })
     }
 
@@ -223,14 +315,18 @@ where
         }
     }
 
-    fn finish(
+    fn finish<S>(
         mut self,
         final_hits: &mut HitSlab<LexicalNoNode>,
-    ) -> Result<Vec<DirectHit>, WalkError> {
+        sink: &mut S,
+    ) -> Result<Vec<DirectHit>, WalkError>
+    where
+        S: DirectHitSink,
+    {
         self.instruments
             .measure(EvaluatorPoint::Evaluate.into(), || {
                 if final_hits.is_empty() == Flag::Lowered {
-                    self.eval_chunk_inner(final_hits)?;
+                    self.eval_chunk_inner(final_hits, sink)?;
                 }
                 final_hits.release_bindings();
                 let comments = if self.out.governed.is_empty() && self.out.audits.is_empty() {

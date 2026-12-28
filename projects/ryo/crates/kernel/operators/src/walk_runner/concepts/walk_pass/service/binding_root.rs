@@ -121,8 +121,8 @@ where
             .on_token_hit_end(started, kidx, clause.rule, br.cid, added, || {
                 reader.owner.instruments.now_ns()
             });
-        maybe_flush_slab(&mut reader.hits, on_chunk)?;
     }
+    maybe_flush_slab(&mut reader.hits, on_chunk)?;
     Ok(())
 }
 

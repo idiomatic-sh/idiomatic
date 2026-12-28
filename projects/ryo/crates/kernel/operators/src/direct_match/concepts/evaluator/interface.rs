@@ -3,8 +3,8 @@
 use crate::compare::schema::{CompiledExtractSpec, ExtractedRow};
 use crate::direct_match::schema::hit_slab::HitSlab;
 use crate::direct_match::schema::{
-    CompiledCondition, CompiledOrGroup, DirectHit, DirectProgram, FileContext, LexicalNoNode,
-    SourceBytes,
+    CompiledCondition, CompiledOrGroup, DirectHit, DirectHitSink, DirectProgram, FileContext,
+    LexicalNoNode, SourceBytes,
 };
 use ryo_language::Flag;
 use ryo_language::connection::errors::WalkError;
@@ -14,11 +14,14 @@ use ryo_language::walk::concepts::syntax_tree::interface::{
 
 /// Incremental per-file streaming evaluator consuming bounded `HitSlab` chunks directly during walk passes.
 pub trait EvalStreamServicePort<Node> {
-    /// Evaluate one bounded chunk of Phase-1 structural hits before the caller clears `hits`.
+    /// Evaluate one bounded chunk of Phase-1 structural hits before the caller clears `hits`,
+    /// flushing finalized streamable hit batches directly into `sink`.
     ///
     /// # Errors
-    /// Propagates tree fact, flow-graph, or span errors.
-    fn push_chunk(&mut self, hits: &mut HitSlab<Node>) -> Result<(), WalkError>;
+    /// Propagates tree fact, flow-graph, sink, or span errors.
+    fn push_chunk<S>(&mut self, hits: &mut HitSlab<Node>, sink: &mut S) -> Result<(), WalkError>
+    where
+        S: DirectHitSink;
 
     /// Report whether any `AuditComments` clause hit was observed in pushed chunks or `final_hits`.
     fn has_audit_hits(&self, final_hits: &HitSlab<Node>) -> Flag;
@@ -35,11 +38,18 @@ pub trait EvalStreamServicePort<Node> {
     /// Report whether zero structural hits were observed across all pushed chunks and `final_hits`.
     fn is_empty_with(&self, final_hits: &HitSlab<Node>) -> Flag;
 
-    /// Evaluate any remaining hits in `final_hits`, drain deferred windows/streams, and emit deduplicated hits.
+    /// Evaluate any remaining hits in `final_hits`, drain deferred windows/streams, flush full
+    /// streamable batches into `sink`, and return remaining tail and buffered hits.
     ///
     /// # Errors
-    /// Propagates tree fact, flow-graph, or span errors.
-    fn finish(self, final_hits: &mut HitSlab<Node>) -> Result<Vec<DirectHit>, WalkError>;
+    /// Propagates tree fact, flow-graph, sink, or span errors.
+    fn finish<S>(
+        self,
+        final_hits: &mut HitSlab<Node>,
+        sink: &mut S,
+    ) -> Result<Vec<DirectHit>, WalkError>
+    where
+        S: DirectHitSink;
 }
 
 /// Incremental per-file streaming exclusion evaluator filtering `published` against bounded Phase-2 chunks.
@@ -162,20 +172,34 @@ pub trait EvaluatorSessionServicePort<Node> {
 
 /// Incremental per-file streaming evaluator for lexical-only rejected-file hits (`LexicalNoNode`).
 pub trait LexicalEvalStreamServicePort {
-    /// Evaluate one bounded chunk of lexical structural hits before the caller clears `hits`.
+    /// Evaluate one bounded chunk of lexical structural hits before the caller clears `hits`,
+    /// flushing finalized streamable hit batches directly into `sink`.
     ///
     /// # Errors
-    /// Propagates lexical token-fact or span errors.
-    fn push_chunk(&mut self, hits: &mut HitSlab<LexicalNoNode>) -> Result<(), WalkError>;
+    /// Propagates lexical token-fact, sink, or span errors.
+    fn push_chunk<S>(
+        &mut self,
+        hits: &mut HitSlab<LexicalNoNode>,
+        sink: &mut S,
+    ) -> Result<(), WalkError>
+    where
+        S: DirectHitSink;
 
     /// Report whether zero lexical structural hits were observed across all chunks and `final_hits`.
     fn is_empty_with(&self, final_hits: &HitSlab<LexicalNoNode>) -> Flag;
 
-    /// Evaluate any remaining hits in `final_hits`, apply comment directives, and emit deduplicated hits.
+    /// Evaluate any remaining hits in `final_hits`, apply comment directives, flush full
+    /// streamable batches into `sink`, and return remaining tail hits.
     ///
     /// # Errors
-    /// Propagates lexical token-fact, directive, or span errors.
-    fn finish(self, final_hits: &mut HitSlab<LexicalNoNode>) -> Result<Vec<DirectHit>, WalkError>;
+    /// Propagates lexical token-fact, directive, sink, or span errors.
+    fn finish<S>(
+        self,
+        final_hits: &mut HitSlab<LexicalNoNode>,
+        sink: &mut S,
+    ) -> Result<Vec<DirectHit>, WalkError>
+    where
+        S: DirectHitSink;
 }
 
 /// Evaluate pre-parse file gates and construct per-file post-structural evaluation sessions.

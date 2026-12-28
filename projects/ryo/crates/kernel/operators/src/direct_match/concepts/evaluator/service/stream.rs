@@ -2,7 +2,7 @@
 //! bounding `HitSlab` and `OutState::governed` memory across mega-hit files.
 
 use super::super::interface::EvalStreamServicePort;
-use super::super::types::{DirectiveMarks, DirectiveTarget, OutState};
+use super::super::types::{DirectiveMarks, DirectiveTarget, OutState, PublishedHit};
 use super::deferred::DeferredQueue;
 use super::extent::TreeLineSource;
 use super::row_eval::RowWorkBufs;
@@ -13,7 +13,8 @@ use crate::direct_match::concepts::flow_reachability::interface::FlowReachabilit
 use crate::direct_match::schema::hit_slab::{HitHeader, HitSlab};
 use crate::direct_match::schema::internal::{CommentDirectiveGrammar, CompiledPolicy};
 use crate::direct_match::schema::{
-    CompiledClause, DirectHit, DirectProgram, FileContext, NodeIdentity, RuleOrdinal, SourceBytes,
+    CompiledClause, DirectHit, DirectHitSink, DirectProgram, FileContext, NodeIdentity,
+    RuleOrdinal, SourceBytes,
 };
 use instrumentation::Instruments;
 use rustc_hash::FxHashMap;
@@ -27,6 +28,12 @@ const COMPACT_PUBLISHED_MIN: usize = 65_536;
 
 /// Maximum retained capacity of `OutState::governed` between non-audit streaming chunks.
 const GOVERNED_CHUNK_RETAIN_CAP: usize = 16_384;
+
+/// Finalized streamable-hit count threshold triggering an immediate deduplicated flush to `DirectHitSink`.
+const DIRECT_HIT_FLUSH_THRESHOLD: usize = 16_384;
+
+/// Maximum retained capacity for streaming `DirectHit` staging and flush buffers between chunks.
+const DIRECT_HIT_RETAIN_CAP: usize = 32_768;
 
 /// Estimate upfront `published` and `governed` capacities for condition-free simple hits.
 fn estimate_simple_caps(clauses: &[CompiledClause], headers: &[HitHeader]) -> (usize, usize) {
@@ -234,6 +241,12 @@ where
     seen_rules: Vec<Flag>,
     /// Accumulated evaluation output across all pushed chunks.
     out: OutState<T::Node>,
+    /// Leading prefix length of `out.published` already partitioned as non-streamable.
+    buffered_prefix_len: usize,
+    /// Reusable staging buffer used only when flushing `>= DIRECT_HIT_FLUSH_THRESHOLD` streamable hits.
+    streamable: Vec<PublishedHit<T::Node>>,
+    /// Reusable bounded flush buffer projecting deduplicated `streamable` hits into `DirectHit`s.
+    flush_buf: Vec<DirectHit>,
     /// Deferred file-stream and group-window rows accumulated across all pushed chunks.
     deferred: DeferredQueue<T::Node>,
     /// Reusable per-file row evaluation buffers and lazy line index.
@@ -282,6 +295,9 @@ where
             saw_audit_hit: Flag::Lowered,
             seen_rules: Vec::new(),
             out: extent::empty_out(),
+            buffered_prefix_len: 0,
+            streamable: Vec::new(),
+            flush_buf: Vec::new(),
             deferred: DeferredQueue::new(),
             bufs: RowWorkBufs::new(file, source),
             directive_filter: LazyDirectiveFilter::new(),
@@ -356,6 +372,7 @@ where
     fn maybe_compact_published(&mut self) {
         if self.out.published.len() >= self.next_compact_at {
             directives::dedup_published_in_place(&mut self.out.published);
+            self.buffered_prefix_len = self.buffered_prefix_len.min(self.out.published.len());
             self.next_compact_at = self
                 .out
                 .published
@@ -365,8 +382,68 @@ where
         }
     }
 
-    /// Evaluate one chunk of Phase-1 hits into `self.out` and `self.deferred`.
-    fn eval_chunk_inner(&mut self, hits: &mut HitSlab<T::Node>) -> Result<(), WalkError> {
+    /// Partition and flush finalized chunk-streamable hits out of `out.published[buffered_prefix_len..]`
+    /// once at least `DIRECT_HIT_FLUSH_THRESHOLD` newly finalized hits have accumulated.
+    fn maybe_flush_streamable<S>(&mut self, sink: &mut S) -> Result<(), WalkError>
+    where
+        S: DirectHitSink,
+    {
+        let total = self.out.published.len();
+        if total.saturating_sub(self.buffered_prefix_len) < DIRECT_HIT_FLUSH_THRESHOLD {
+            return Ok(());
+        }
+        let mut write = self.buffered_prefix_len;
+        for read in self.buffered_prefix_len..total {
+            let Some(&pub_hit) = self.out.published.get(read) else {
+                break;
+            };
+            if self.program.body.is_rule_chunk_streamable(pub_hit.hit.rule) == Flag::Raised {
+                self.streamable.push(pub_hit);
+            } else {
+                if write != read
+                    && let Some(dst) = self.out.published.get_mut(write)
+                {
+                    *dst = pub_hit;
+                }
+                write += 1;
+            }
+        }
+        self.out.published.truncate(write);
+        self.buffered_prefix_len = write;
+        if self.out.published.is_empty() && self.out.published.capacity() > DIRECT_HIT_RETAIN_CAP {
+            self.out.published.shrink_to(DIRECT_HIT_RETAIN_CAP);
+        }
+        if !self.streamable.is_empty() {
+            directives::dedup_published_in_place(&mut self.streamable);
+            self.flush_buf.clear();
+            self.flush_buf.reserve(self.streamable.len());
+            self.flush_buf
+                .extend(self.streamable.iter().map(|pub_hit| pub_hit.hit));
+            if !self.flush_buf.is_empty() {
+                sink.on_hits(&self.flush_buf)?;
+            }
+            self.streamable.clear();
+            if self.streamable.capacity() > DIRECT_HIT_RETAIN_CAP {
+                self.streamable.shrink_to(DIRECT_HIT_RETAIN_CAP);
+            }
+            self.flush_buf.clear();
+            if self.flush_buf.capacity() > DIRECT_HIT_RETAIN_CAP {
+                self.flush_buf.shrink_to(DIRECT_HIT_RETAIN_CAP);
+            }
+        }
+        Ok(())
+    }
+
+    /// Evaluate one chunk of Phase-1 hits into `self.out` and `self.deferred`, streaming
+    /// finalized mega-hit batches directly into `sink`.
+    fn eval_chunk_inner<S>(
+        &mut self,
+        hits: &mut HitSlab<T::Node>,
+        sink: &mut S,
+    ) -> Result<(), WalkError>
+    where
+        S: DirectHitSink,
+    {
         if hits.is_empty() == Flag::Raised {
             return Ok(());
         }
@@ -376,7 +453,9 @@ where
             let (pub_cap, gov_cap) =
                 estimate_simple_caps(&self.program.body.clauses, hits.headers());
             if self.has_audit_clauses == Flag::Lowered {
-                self.out.published.reserve(pub_cap.saturating_add(gov_cap));
+                self.out
+                    .published
+                    .reserve(pub_cap.saturating_add(gov_cap).min(DIRECT_HIT_RETAIN_CAP));
             } else {
                 self.out.published.reserve(pub_cap);
                 self.out.governed.reserve(gov_cap);
@@ -432,6 +511,7 @@ where
                 })?;
         }
         self.drain_governed_chunk()?;
+        self.maybe_flush_streamable(sink)?;
         self.maybe_compact_published();
         Ok(())
     }
@@ -472,7 +552,10 @@ where
     I: Instruments,
     T: SyntaxTreeServicePort,
 {
-    fn push_chunk(&mut self, hits: &mut HitSlab<T::Node>) -> Result<(), WalkError> {
+    fn push_chunk<S>(&mut self, hits: &mut HitSlab<T::Node>, sink: &mut S) -> Result<(), WalkError>
+    where
+        S: DirectHitSink,
+    {
         if hits.is_empty() == Flag::Raised {
             return Ok(());
         }
@@ -480,7 +563,7 @@ where
             .owner
             .instruments
             .measure(EvaluatorPoint::Evaluate.into(), || {
-                self.eval_chunk_inner(hits)
+                self.eval_chunk_inner(hits, sink)
             })
     }
 
@@ -543,13 +626,20 @@ where
         }
     }
 
-    fn finish(mut self, final_hits: &mut HitSlab<T::Node>) -> Result<Vec<DirectHit>, WalkError> {
+    fn finish<S>(
+        mut self,
+        final_hits: &mut HitSlab<T::Node>,
+        sink: &mut S,
+    ) -> Result<Vec<DirectHit>, WalkError>
+    where
+        S: DirectHitSink,
+    {
         self.reader
             .owner
             .instruments
             .measure(EvaluatorPoint::Evaluate.into(), || {
                 if final_hits.is_empty() == Flag::Lowered {
-                    self.eval_chunk_inner(final_hits)?;
+                    self.eval_chunk_inner(final_hits, sink)?;
                 }
                 final_hits.release_bindings();
                 let reader = self.reader;
@@ -565,6 +655,7 @@ where
                 )?;
                 self.deferred = DeferredQueue::new();
                 self.drain_governed_chunk()?;
+                self.maybe_flush_streamable(sink)?;
                 let comments = if self.out.governed.is_empty() && self.out.audits.is_empty() {
                     &[][..]
                 } else {

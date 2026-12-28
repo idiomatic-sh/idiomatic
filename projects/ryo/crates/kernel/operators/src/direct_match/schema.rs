@@ -25,6 +25,7 @@ use super::concepts::vm_ir::trie::{
     DagResumeSpec, DirectPlan, FusedBucket, LeafOverride, TrieNode,
 };
 use crate::walk_runner::types::WalkRunnerScratch;
+use ryo_language::connection::errors::WalkError;
 use ryo_language::walk::concepts::syntax_tree::schema::{KindMask, SemanticSummaryMask};
 use ryo_language::{ByteSpan, Flag, KindBits, NameText, Offset, SyntaxAcceptance};
 use ryo_plan::pattern_plan::types::{LineSpatialFilter, MatchCondition, MatchExtent};
@@ -71,6 +72,21 @@ pub struct ExecutionOptions<'a> {
     pub mode: ScreenMode,
     /// Quiet or active profiling sink.
     pub profile: ProfileSink<'a>,
+}
+
+/// Bundled per-file inputs for streaming `DirectMatchServicePort::execute_and_extract_streaming`.
+#[derive(Debug)]
+pub struct StreamExecutionRequest<'a> {
+    /// Compiled ordinary match program.
+    pub program: &'a DirectProgram,
+    /// Optional Stage-1 extraction program and output row buffer.
+    pub extract: ExtractPlan<'a>,
+    /// File path and host metadata.
+    pub file: FileContext<'a>,
+    /// Raw UTF-8 source bytes.
+    pub source: ryo_language::author::types::ByteSlice<'a>,
+    /// Screening policy and profiling sink.
+    pub options: ExecutionOptions<'a>,
 }
 
 /// Complete canonical per-file execution outcome preserving honest syntax acceptance,
@@ -222,6 +238,23 @@ pub struct DirectHit {
     pub start: Offset,
     /// Exclusive UTF-8 end byte offset of the finding span.
     pub end: Offset,
+}
+
+/// Zero-copy streaming sink receiving bounded deduplicated `DirectHit` chunks during evaluation.
+pub trait DirectHitSink {
+    /// Consume one non-empty deduplicated chunk of finalized `DirectHit`s.
+    ///
+    /// # Errors
+    /// Propagates sink or walk errors to abort execution immediately.
+    fn on_hits(&mut self, hits: &[DirectHit]) -> Result<(), WalkError>;
+}
+
+impl DirectHitSink for Vec<DirectHit> {
+    #[inline]
+    fn on_hits(&mut self, hits: &[DirectHit]) -> Result<(), WalkError> {
+        self.extend_from_slice(hits);
+        Ok(())
+    }
 }
 
 /// Bitset of AST kind codes whose subtrees may contain active clause roots.
@@ -414,12 +447,12 @@ pub struct DirectProgramBody {
     pub(crate) literal_screen: LiteralScreen,
     /// Pack-wide pre-parse regex screening table.
     pub(crate) regex_screen: RegexScreen,
-    /// Raised when `regex_screen` contains at least one live `MinLineLen` entry so `FileByteProfile` tracks line lengths.
-    pub(crate) has_min_line_len: Flag,
     /// Pack-wide comment suppression/audit directive grammar.
     pub(crate) comment_grammar: CommentDirectiveGrammar,
     /// Per-rule flag raised when all emit clauses are syntax-independent (file/line/lexical-only).
     pub(crate) syntax_independent_rules: Box<[Flag]>,
+    /// Per-rule flag raised when finalized hits can stream out in bounded chunks with inline dedup.
+    pub(crate) rule_chunk_streamable: Box<[Flag]>,
     /// Raised when at least one compiled clause evaluates `ancestor_count`.
     pub(crate) has_anc_count_queries: Flag,
 }
@@ -429,6 +462,16 @@ impl DirectProgramBody {
     #[inline]
     pub(crate) fn is_rule_syntax_independent(&self, rule: RuleOrdinal) -> Flag {
         match self.syntax_independent_rules.get(rule.0) {
+            Some(&flag) => flag,
+            None => Flag::Lowered,
+        }
+    }
+
+    /// Return `Flag::Raised` iff finalized hits of `rule` are guaranteed chunk-local for dedup
+    /// and free of exclusions, `MatchExtent::First`, windows, and audit interactions.
+    #[inline]
+    pub(crate) fn is_rule_chunk_streamable(&self, rule: RuleOrdinal) -> Flag {
+        match self.rule_chunk_streamable.get(rule.0) {
             Some(&flag) => flag,
             None => Flag::Lowered,
         }

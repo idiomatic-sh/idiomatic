@@ -210,7 +210,14 @@ where
             .on_token_hit_end(t_match, kidx, clause.rule, hit.cid, added, || {
                 reader.owner.instruments.now_ns()
             });
-        maybe_flush_slab(&mut reader.hits, on_chunk)?;
+        let same_next_token = reader
+            .scratch
+            .token_hits
+            .get(idx + 1)
+            .is_some_and(|next| next.token.span == hit.token.span);
+        if !same_next_token {
+            maybe_flush_slab(&mut reader.hits, on_chunk)?;
+        }
     }
     reader
         .input
@@ -313,16 +320,14 @@ struct LineBucketDispatch<'a, Node> {
 }
 
 /// Co-mutated line-clause runner owning the per-file spatial cache and borrowing `WalkPassReader`.
-struct LineClauseRunner<'a, 'p, 'r, 'f, Sc, Tr, I, T: SyntaxTreeServicePort, O, MS, TDS, F> {
+struct LineClauseRunner<'a, 'p, 'r, Sc, Tr, I, T: SyntaxTreeServicePort, O, MS, TDS> {
     /// Mutable borrow of the active walk-pass reader.
     reader: &'r mut WalkPassReader<'a, 'p, WalkPassService<Sc, Tr, I>, T, O, MS, TDS>,
     /// Per-file spatial containment cache for `Outside` / `Inside` line predicates.
     spatial_cache: SpatialSetCache,
-    /// Streaming chunk callback invoked whenever `reader.hits` reaches `HIT_SLAB_FLUSH_THRESHOLD`.
-    on_chunk: &'f mut F,
 }
 
-impl<Sc, Tr, I, T, O, MS, TDS, F> LineClauseRunner<'_, '_, '_, '_, Sc, Tr, I, T, O, MS, TDS, F>
+impl<Sc, Tr, I, T, O, MS, TDS> LineClauseRunner<'_, '_, '_, Sc, Tr, I, T, O, MS, TDS>
 where
     Sc: ScreenerServicePort,
     Tr: TokenRootsServicePort,
@@ -331,7 +336,6 @@ where
     O: ExecutionObserver,
     MS: MatcherSessionServicePort<T::Node>,
     TDS: TrieDispatchSessionServicePort<T::Node>,
-    F: FnMut(&mut HitSlab<T::Node>) -> Result<(), WalkError>,
 {
     /// Dispatch one line fused bucket (`current`, `prev`, or `next`) against `req.probe_bytes`
     /// and run every matching admitted line clause against `req.target_idx`.
@@ -344,7 +348,6 @@ where
         let target_bytes = slice_span(source, target_tok.span)?;
         let reader = &mut *self.reader;
         let spatial_cache = &mut self.spatial_cache;
-        let on_chunk = &mut *self.on_chunk;
         dispatch_fused_bucket(
             req.bucket,
             LiveChunkList::Precomputed(req.live_chunks),
@@ -411,8 +414,7 @@ where
                         field_index: Count(req.target_idx),
                     },
                     clause,
-                )?;
-                maybe_flush_slab(&mut reader.hits, on_chunk)
+                )
             },
         )
     }
@@ -429,8 +431,8 @@ struct LiveLineChunks<'a> {
 }
 
 /// Dispatch current, previous, and next line buckets for one file line.
-fn dispatch_one_line<Sc, Tr, I, T, O, MS, TDS, F>(
-    runner: &mut LineClauseRunner<'_, '_, '_, '_, Sc, Tr, I, T, O, MS, TDS, F>,
+fn dispatch_one_line<Sc, Tr, I, T, O, MS, TDS>(
+    runner: &mut LineClauseRunner<'_, '_, '_, Sc, Tr, I, T, O, MS, TDS>,
     line_idx: usize,
     tok: SyntaxToken,
     owner: AncestorFrame<T::Node>,
@@ -445,7 +447,6 @@ where
     O: ExecutionObserver,
     MS: MatcherSessionServicePort<T::Node>,
     TDS: TrieDispatchSessionServicePort<T::Node>,
-    F: FnMut(&mut HitSlab<T::Node>) -> Result<(), WalkError>,
 {
     let program = runner.reader.input.program;
     let source = runner.reader.input.source;
@@ -541,7 +542,6 @@ where
     let mut runner = LineClauseRunner {
         reader,
         spatial_cache,
-        on_chunk,
     };
     let mut outcome: Result<(), WalkError> = Ok(());
     for (line_idx, &tok) in line_tokens.iter().enumerate() {
@@ -551,11 +551,14 @@ where
             outcome = Err(err);
             break;
         }
+        if let Err(err) = maybe_flush_slab(&mut runner.reader.hits, on_chunk) {
+            outcome = Err(err);
+            break;
+        }
     }
     let LineClauseRunner {
         reader: done_reader,
         spatial_cache: done_cache,
-        ..
     } = runner;
     done_reader.scratch.spatial_cache = done_cache;
     done_reader.scratch.line_tokens = line_tokens;

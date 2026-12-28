@@ -384,7 +384,7 @@ pub(super) fn run_literal_screen(
     program: &DirectProgram,
     src: SourceBytes<'_>,
 ) -> Flag {
-    bytes::reset_byte_profile(&mut scratch.byte_profile, program.body.has_min_line_len);
+    bytes::reset_byte_profile(&mut scratch.byte_profile);
     let mut tables = LiteralTables {
         chunks: &[],
         lanes: &[],

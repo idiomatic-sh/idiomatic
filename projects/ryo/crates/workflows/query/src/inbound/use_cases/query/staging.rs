@@ -7,6 +7,8 @@ use super::types::{
     FileFindings, FileIndex, LoadedSourceFile, RejectedFile, SourceFile, StreamFileEntry,
 };
 use ryo_language::SyntaxAcceptance;
+use ryo_operators::direct_match::schema::DirectHit;
+use std::collections::BTreeMap;
 use std::sync::{Mutex, PoisonError};
 
 /// Stealable in-memory source slot releasing raw bytes immediately once claimed by a worker.
@@ -54,6 +56,8 @@ impl FileLoaderPort for InMemoryFileLoader {
 
 /// Synchronized output collections accumulated for non-streaming `QueryUseCase::query`.
 struct CollectedOutput {
+    /// Partial mid-file hit chunks staged before a mega-hit file completes.
+    partial_hits: BTreeMap<FileIndex, Vec<DirectHit>>,
     /// Non-empty per-file findings.
     findings: Vec<FileFindings>,
     /// Parser-rejected files.
@@ -73,6 +77,7 @@ impl CollectingSink {
     pub(super) const fn new() -> Self {
         Self {
             state: Mutex::new(CollectedOutput {
+                partial_hits: BTreeMap::new(),
                 findings: Vec::new(),
                 rejected_files: Vec::new(),
                 diagnostics: Vec::new(),
@@ -96,12 +101,32 @@ impl CollectingSink {
 }
 
 impl QuerySinkPort for CollectingSink {
+    fn on_file_chunk(&self, file_index: FileIndex, hits: &[DirectHit]) -> Result<(), QueryError> {
+        if hits.is_empty() {
+            return Ok(());
+        }
+        let mut guard = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+        guard
+            .partial_hits
+            .entry(file_index)
+            .or_default()
+            .extend_from_slice(hits);
+        Ok(())
+    }
+
     fn on_file(&self, delivery: FileDelivery) -> Result<(), QueryError> {
         let mut guard = self.state.lock().unwrap_or_else(PoisonError::into_inner);
-        if !delivery.hits.is_empty() {
+        let hits = match guard.partial_hits.remove(&delivery.file_index) {
+            Some(mut prior) => {
+                prior.extend(delivery.hits);
+                prior
+            }
+            None => delivery.hits,
+        };
+        if !hits.is_empty() {
             guard.findings.push(FileFindings {
                 file_index: delivery.file_index,
-                hits: delivery.hits,
+                hits,
             });
         }
         match delivery.acceptance {

@@ -4,7 +4,7 @@ use super::types::FileInput;
 use ryo_language::connection::errors::WalkError;
 use ryo_operators::compare::schema::{ExtractProgram, ExtractedRow};
 use ryo_operators::direct_match::schema::{
-    ExecutionProfile, ExtractPlan, FileExecutionOutcome, ProfileSink,
+    DirectHitSink, ExecutionProfile, ExtractPlan, FileExecutionOutcome, ProfileSink,
 };
 
 /// Execute a bound structural `DirectProgram` over individual files with caller-owned scratch.
@@ -67,4 +67,21 @@ pub trait ExecuteServicePort {
         file: FileInput<'_>,
         profile: ProfileSink<'_>,
     ) -> Result<FileExecutionOutcome, WalkError>;
+
+    /// Execute ordinary matching and optional Stage-1 extraction in ONE provider session,
+    /// streaming bounded deduplicated mid-walk hit chunks directly into `hit_sink`.
+    ///
+    /// # Errors
+    /// Propagates encoding, parser, evaluator, or sink failures; syntax rejection is reported
+    /// honestly on `FileExecutionOutcome::acceptance`.
+    fn execute_and_extract_streaming<H>(
+        &self,
+        scratch: &mut Self::Scratch,
+        extract: ExtractPlan<'_>,
+        file: FileInput<'_>,
+        profile: ProfileSink<'_>,
+        hit_sink: &mut H,
+    ) -> Result<FileExecutionOutcome, WalkError>
+    where
+        H: DirectHitSink;
 }

@@ -23,7 +23,7 @@ use std::sync::atomic::Ordering;
 /// Number of fixed-width `DirectHit` records transferred per stack-buffered `pread` / spill chunk.
 pub(super) const HIT_CHUNK_COUNT: usize = 512;
 /// Number of fixed-width diagnostic `ByteSpan` records transferred per stack-buffered chunk.
-const DIAG_CHUNK_COUNT: usize = 512;
+pub(super) const DIAG_CHUNK_COUNT: usize = 512;
 /// Pending hit count threshold above which newly recorded cache updates spill to disk.
 pub(super) const PENDING_SPILL_THRESHOLD: usize = 2_000_000;
 
@@ -164,21 +164,21 @@ impl OutcomeChunkDecoder {
 }
 
 /// Reusable fixed-size stack encoder for 22-byte `DirectHit` records.
-struct HitChunkEncoder {
+pub(super) struct HitChunkEncoder {
     /// Fixed-size stack serialization buffer.
     buf: [u8; HIT_BYTES * HIT_CHUNK_COUNT],
 }
 
 impl HitChunkEncoder {
     /// Construct a zeroed hit encoder buffer.
-    const fn new() -> Self {
+    pub(super) const fn new() -> Self {
         Self {
             buf: [0_u8; HIT_BYTES * HIT_CHUNK_COUNT],
         }
     }
 
     /// Encode `chunk` into `self.buf` and return the written byte slice.
-    fn encode(&mut self, chunk: &[DirectHit]) -> Result<&[u8], CacheError> {
+    pub(super) fn encode(&mut self, chunk: &[DirectHit]) -> Result<&[u8], CacheError> {
         let (slots, _) = self.buf.as_chunks_mut::<HIT_BYTES>();
         for (slot, hit) in slots.iter_mut().zip(chunk.iter()) {
             let rule_bytes =
@@ -222,21 +222,21 @@ impl HitChunkEncoder {
 }
 
 /// Reusable fixed-size stack encoder for 8-byte `ByteSpan` diagnostic records.
-struct DiagChunkEncoder {
+pub(super) struct DiagChunkEncoder {
     /// Fixed-size stack serialization buffer.
     buf: [u8; DIAG_BYTES * DIAG_CHUNK_COUNT],
 }
 
 impl DiagChunkEncoder {
     /// Construct a zeroed diagnostic encoder buffer.
-    const fn new() -> Self {
+    pub(super) const fn new() -> Self {
         Self {
             buf: [0_u8; DIAG_BYTES * DIAG_CHUNK_COUNT],
         }
     }
 
     /// Encode `chunk` into `self.buf` and return the written byte slice.
-    fn encode(&mut self, chunk: &[ByteSpan]) -> Result<&[u8], CacheError> {
+    pub(super) fn encode(&mut self, chunk: &[ByteSpan]) -> Result<&[u8], CacheError> {
         let (slots, _) = self.buf.as_chunks_mut::<DIAG_BYTES>();
         for (slot, diag) in slots.iter_mut().zip(chunk.iter()) {
             let st = u32::from(diag.start).to_le_bytes();
@@ -363,11 +363,11 @@ impl PendingOutcome {
 /// off the heap until atomic merge-flush completes.
 pub(super) struct PendingSpillFile {
     /// Open write handle positioned at `written_bytes`.
-    writer: File,
+    pub(super) writer: File,
     /// Random-access reader sharing the same underlying inode.
     reader: RandomAccessFile,
     /// Total bytes written to the spill file so far.
-    written_bytes: u64,
+    pub(super) written_bytes: u64,
     /// Temporary path removed on drop on platforms that cannot unlink an open file.
     #[cfg(not(unix))]
     path: PathBuf,
@@ -537,26 +537,26 @@ pub(super) enum SpillFileSlot {
 }
 
 /// Synchronized state owned by [`PendingCacheRecorder`] for live per-file cache update staging.
-struct PendingRecorderState {
+pub(super) struct PendingRecorderState {
     /// Staged pending updates collected from workers as each file completes.
-    entries: Vec<(super::CacheKey, PendingOutcome)>,
+    pub(super) entries: Vec<(super::CacheKey, PendingOutcome)>,
     /// Total hits currently retained in memory across `entries`.
-    hits_in_ram: usize,
+    pub(super) hits_in_ram: usize,
     /// Lazy spill file created only once `hits_in_ram` exceeds `PENDING_SPILL_THRESHOLD`.
-    spill: SpillFileSlot,
+    pub(super) spill: SpillFileSlot,
 }
 
 /// Thread-safe per-file cache-update recorder allowing parallel workers to stage or spill
 /// newly computed outcomes immediately on file completion without holding mega-hit vectors in RAM.
 pub(in super::super) struct PendingCacheRecorder {
     /// Backing cache directory for lazy spill file creation.
-    dir: PathBuf,
+    pub(super) dir: PathBuf,
     /// Validated hit-identity domain `(rule_count, kind_count)`.
-    domain: CacheIdentityDomain,
+    pub(super) domain: CacheIdentityDomain,
     /// Enforced entry/path/hit bounds.
-    limits: CacheLimits,
+    pub(super) limits: CacheLimits,
     /// Guarded staging list and lazy spill file.
-    state: std::sync::Mutex<PendingRecorderState>,
+    pub(super) state: std::sync::Mutex<PendingRecorderState>,
 }
 
 impl PendingCacheRecorder {

@@ -11,7 +11,7 @@ use crate::direct_match::concepts::compiler::service::{
 use crate::direct_match::concepts::compiler::types::{AdmitTables, BuiltTries};
 use crate::direct_match::concepts::vm_ir::schema::ClauseFastGate;
 use crate::direct_match::errors::DirectCompileError;
-use crate::direct_match::schema::internal::{RegexScreen, RegexScreenEntry, TokenRootPresence};
+use crate::direct_match::schema::internal::TokenRootPresence;
 use crate::direct_match::schema::{ClauseId, CompiledClause, DirectProgramBody};
 use ryo_language::Flag;
 use ryo_table::table::types::Count;
@@ -47,20 +47,42 @@ pub(super) struct FinalizeInputs {
     pub(super) screens: PackScreens,
 }
 
-/// Reports whether `regex_screen` contains at least one live `MinLineLen` entry.
-fn regex_screen_has_min_line_len(regex_screen: &RegexScreen) -> Flag {
-    match regex_screen {
-        RegexScreen::Disabled => Flag::Lowered,
-        RegexScreen::Patterns { entries, .. } => {
-            if entries
-                .iter()
-                .any(|entry| matches!(entry, RegexScreenEntry::MinLineLen(_)))
-            {
-                Flag::Raised
-            } else {
-                Flag::Lowered
-            }
-        }
+/// Precomputed per-rule syntax-independence and chunk-streaming metadata tables.
+struct RuleClassification {
+    /// Per-rule syntax-independence flags for rejected files.
+    syntax_independent: Box<[Flag]>,
+    /// Per-rule chunk-streaming eligibility flags.
+    chunk_streamable: Box<[Flag]>,
+}
+
+/// Compute per-rule syntax-independence and chunk-streaming flags for the compiled pack.
+fn classify_rules(
+    rule_count: usize,
+    clauses: &[CompiledClause],
+    buckets: &KindBuckets,
+    line_buckets: &fused_dispatch::LineDispatchBuckets,
+) -> RuleClassification {
+    let syntax_independent = syntax_indep::compute_syntax_independent_rules(
+        rule_count,
+        clauses,
+        &buckets.file_clauses,
+        &buckets.line_clauses,
+        &buckets.rule_exclude_clauses,
+    );
+    let chunk_streamable =
+        syntax_indep::compute_chunk_streamable_rules(&syntax_indep::ChunkStreamInputs {
+            rule_count,
+            clauses,
+            binding_root_clauses: &buckets.binding_root_clauses,
+            file_clauses: &buckets.file_clauses,
+            line_dispatch: &line_buckets.current,
+            line_prev_dispatch: &line_buckets.prev,
+            line_next_dispatch: &line_buckets.next,
+            rule_exclude_clauses: &buckets.rule_exclude_clauses,
+        });
+    RuleClassification {
+        syntax_independent,
+        chunk_streamable,
     }
 }
 
@@ -113,19 +135,17 @@ pub(super) fn finalize_program_body(
         build_flat_token_dispatch(&clauses, &fast_gates, max_kind)?;
     let line_buckets =
         fused_dispatch::build_line_dispatch(&clauses, &fast_gates, &buckets.line_clauses)?;
-    let syntax_independent_rules = syntax_indep::compute_syntax_independent_rules(
-        rule_count,
-        &clauses,
-        &buckets.file_clauses,
-        &buckets.line_clauses,
-        &buckets.rule_exclude_clauses,
-    );
+    let rule_class = classify_rules(rule_count, &clauses, &buckets, &line_buckets);
     let has_anc_count_queries = if clauses.iter().any(|cl| !cl.anc_count_queries.is_empty()) {
         Flag::Raised
     } else {
         Flag::Lowered
     };
-    let has_min_line_len = regex_screen_has_min_line_len(&screens.regex_screen);
+    let rule_exclude_clauses = buckets
+        .rule_exclude_clauses
+        .into_iter()
+        .map(Vec::into_boxed_slice)
+        .collect();
     Ok(DirectProgramBody {
         clauses: clauses.into_boxed_slice(),
         fast_gates,
@@ -135,11 +155,7 @@ pub(super) fn finalize_program_body(
         leaf_overrides: dag_tables.leaf_overrides,
         kind_tries: built.kind_tries,
         exclude_kind_tries: built.exclude_kind_tries,
-        rule_exclude_clauses: buckets
-            .rule_exclude_clauses
-            .into_iter()
-            .map(Vec::into_boxed_slice)
-            .collect(),
+        rule_exclude_clauses,
         binding_root_clauses: buckets.binding_root_clauses.into_boxed_slice(),
         any_semantic_summary,
         node_token_dispatch,
@@ -157,9 +173,9 @@ pub(super) fn finalize_program_body(
         directory_gate: screens.directory_gate,
         literal_screen: screens.literal_screen,
         regex_screen: screens.regex_screen,
-        has_min_line_len,
         comment_grammar: screens.comment_grammar,
-        syntax_independent_rules,
+        syntax_independent_rules: rule_class.syntax_independent,
+        rule_chunk_streamable: rule_class.chunk_streamable,
         has_anc_count_queries,
     })
 }

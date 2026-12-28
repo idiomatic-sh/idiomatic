@@ -120,24 +120,20 @@ impl<Node: Copy> DispatchCursor<'_, '_, Node> {
         }
     }
 
-    /// Emit all admitted clauses from one bitset word of a multi-clause trie leaf.
-    #[inline]
-    fn emit_leaf_word<T>(
+    /// Emit all admitted clauses from one bitset word of a multi-clause leaf carrying direct/resume overrides.
+    #[inline(never)]
+    fn emit_leaf_word_with_overrides<T>(
         &mut self,
         tree: &T,
         active: ActiveScreenView<'_>,
         input: &TrieDispatchInput<'_, Node>,
         leaf: &MultiLeafData,
         word_idx: u16,
-        mask: u64,
+        live: u64,
     ) -> Result<(), WalkError>
     where
         T: SyntaxTreeServicePort<Node = Node>,
     {
-        let Some(&admitted) = active.admitted_bits.get(usize::from(word_idx)) else {
-            return Ok(());
-        };
-        let live = mask & admitted.0;
         for bit in SetBits(live) {
             let cid_usize = (usize::from(word_idx) << 6_u32) | bit;
             let clause_id = ClauseId(cid_usize);
@@ -210,6 +206,50 @@ impl<Node: Copy> DispatchCursor<'_, '_, Node> {
                             self.out.candidates.push(clause_id);
                         }
                     }
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// Emit all admitted clauses from one bitset word of a multi-clause trie leaf.
+    #[inline]
+    fn emit_leaf_word<T>(
+        &mut self,
+        tree: &T,
+        active: ActiveScreenView<'_>,
+        input: &TrieDispatchInput<'_, Node>,
+        leaf: &MultiLeafData,
+        word_idx: u16,
+        mask: u64,
+    ) -> Result<(), WalkError>
+    where
+        T: SyntaxTreeServicePort<Node = Node>,
+    {
+        let Some(&admitted) = active.admitted_bits.get(usize::from(word_idx)) else {
+            return Ok(());
+        };
+        let live = mask & admitted.0;
+        if live == 0 {
+            return Ok(());
+        }
+        if leaf.overrides_len != 0 {
+            return self.emit_leaf_word_with_overrides(tree, active, input, leaf, word_idx, live);
+        }
+        for bit in SetBits(live) {
+            let cid_usize = (usize::from(word_idx) << 6_u32) | bit;
+            let clause_id = ClauseId(cid_usize);
+            let Some(&gate) = input.program.body.fast_gates.get(cid_usize) else {
+                continue;
+            };
+            if self.dedup_gen.0 == 0 && gate_is_trivial(gate) == Flag::Raised {
+                self.out.candidates.push(clause_id);
+            } else {
+                let edges = resolve_sib_edges(tree, input.root, &mut self.sib_edges, gate);
+                if admit_leaf_gate(self.state, edges, input, clause_id, gate, self.dedup_gen)
+                    == Flag::Raised
+                {
+                    self.out.candidates.push(clause_id);
                 }
             }
         }
@@ -399,7 +439,7 @@ impl<Node: Copy> DispatchCursor<'_, '_, Node> {
     }
 
     /// Evaluate a `TrieNode::Parent` dispatch node, binding the ascended parent onto `self.trail`.
-    #[inline]
+    #[inline(never)]
     fn step_parent_node<T>(
         &mut self,
         tree: &T,
@@ -439,7 +479,7 @@ impl<Node: Copy> DispatchCursor<'_, '_, Node> {
     }
 
     /// Evaluate a `TrieNode::ChildKind` dispatch node.
-    #[inline]
+    #[inline(never)]
     fn step_child_kind_node<T>(
         &mut self,
         tree: &T,
