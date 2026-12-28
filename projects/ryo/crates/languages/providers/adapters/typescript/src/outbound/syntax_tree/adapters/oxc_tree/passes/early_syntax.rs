@@ -9,6 +9,7 @@ use super::early_syntax_nodes::PresentNodes;
 use super::early_syntax_redecl::{self, RedeclTracker, ScopeKind, ScriptStrictness};
 use super::early_syntax_redecl_bind::RedeclBinder;
 use crate::domain::nodes::types::Node;
+use oxc_ast::AstKind;
 use oxc_ast::ast::{
     ArrowFunctionExpression, AssignmentTarget, BindingPattern, CatchClause, Class, Declaration,
     ExportDefaultDeclarationKind, Expression, ForStatementInit, ForStatementLeft, Function,
@@ -70,7 +71,7 @@ pub(super) struct EarlySyntaxChecker<'a, 'out> {
     /// Active iterative traversal worklist.
     pub(super) stack: Vec<VisitTask<'a>>,
     /// Present `ESTree` node kinds accumulated during early-syntax traversal.
-    pub(super) present: PresentNodes,
+    pub(super) present: PresentNodes<'a>,
     /// Output diagnostic byte spans.
     pub(super) out: &'out mut Vec<ByteSpan>,
 }
@@ -95,6 +96,9 @@ impl<'a> EarlySyntaxChecker<'a, '_> {
         self.present.mark(Node::VariableDeclaration);
         for decl in var_decl.declarations.iter().rev() {
             self.present.mark(Node::VariableDeclarator);
+            if let Some(item) = decl.type_annotation.as_deref() {
+                self.present.mark_subtree(AstKind::TSTypeAnnotation(item));
+            }
             if let Some(init) = &decl.init {
                 self.stack.push(VisitTask::Expr(init, strict));
             }
@@ -114,8 +118,9 @@ impl<'a> EarlySyntaxChecker<'a, '_> {
         } else if let ExportDefaultDeclarationKind::ClassDeclaration(class) = kind {
             self.redecl.bind_class_decl(class, self.out)?;
             self.stack.push(VisitTask::Class(class));
-        } else if let ExportDefaultDeclarationKind::TSInterfaceDeclaration(_) = kind {
-            self.present.mark(Node::TSInterfaceDeclaration);
+        } else if let ExportDefaultDeclarationKind::TSInterfaceDeclaration(iface) = kind {
+            self.present
+                .mark_subtree(AstKind::TSInterfaceDeclaration(iface));
         } else if let Some(expr) = kind.as_expression() {
             self.stack
                 .push(VisitTask::Expr(expr, ScriptStrictness::Strict));
@@ -383,10 +388,12 @@ impl<'a> EarlySyntaxChecker<'a, '_> {
             self.present.mark_ts_import_equals(imp);
             RedeclBinder(&mut self.redecl).bind_ts_import_equals(imp, self.out)?;
         } else if let Statement::TSTypeAliasDeclaration(alias) = stmt {
-            self.present.mark(Node::TSTypeAliasDeclaration);
+            self.present
+                .mark_subtree(AstKind::TSTypeAliasDeclaration(alias));
             RedeclBinder(&mut self.redecl).bind_ts_type_alias(alias, self.out)?;
         } else if let Statement::TSInterfaceDeclaration(iface) = stmt {
-            self.present.mark(Node::TSInterfaceDeclaration);
+            self.present
+                .mark_subtree(AstKind::TSInterfaceDeclaration(iface));
             RedeclBinder(&mut self.redecl).bind_ts_interface(iface, self.out)?;
         } else if let Statement::TSEnumDeclaration(en) = stmt {
             self.present.mark_ts_enum(en);
@@ -510,11 +517,13 @@ impl<'a> EarlySyntaxChecker<'a, '_> {
                     .push(VisitTask::Stmts(&global_decl.body.body, strict));
             }
             Declaration::TSTypeAliasDeclaration(alias) => {
-                self.present.mark(Node::TSTypeAliasDeclaration);
+                self.present
+                    .mark_subtree(AstKind::TSTypeAliasDeclaration(alias));
                 RedeclBinder(&mut self.redecl).bind_ts_type_alias(alias, self.out)?;
             }
             Declaration::TSInterfaceDeclaration(iface) => {
-                self.present.mark(Node::TSInterfaceDeclaration);
+                self.present
+                    .mark_subtree(AstKind::TSInterfaceDeclaration(iface));
                 RedeclBinder(&mut self.redecl).bind_ts_interface(iface, self.out)?;
             }
             Declaration::TSEnumDeclaration(en) => {
@@ -537,6 +546,9 @@ impl<'a> EarlySyntaxChecker<'a, '_> {
         strict: ScriptStrictness,
     ) {
         if let Some(rest) = &params.rest {
+            if let Some(item) = rest.type_annotation.as_deref() {
+                self.present.mark_subtree(AstKind::TSTypeAnnotation(item));
+            }
             self.present.mark(Node::RestElement);
             if !rest.decorators.is_empty() {
                 self.present.mark(Node::Decorator);
@@ -546,6 +558,12 @@ impl<'a> EarlySyntaxChecker<'a, '_> {
             self.push_decorators(&rest.decorators, strict);
         }
         for param in params.items.iter().rev() {
+            if super::child_stmt::parameter_property(param) == Flag::Raised {
+                self.present.mark(Node::TSParameterProperty);
+            }
+            if let Some(item) = param.type_annotation.as_deref() {
+                self.present.mark_subtree(AstKind::TSTypeAnnotation(item));
+            }
             if let Some(init) = &param.initializer {
                 self.present.mark(Node::AssignmentPattern);
                 self.stack.push(VisitTask::Expr(init, strict));
@@ -565,10 +583,11 @@ impl<'a> EarlySyntaxChecker<'a, '_> {
         func: &'a Function<'a>,
         strict: ScriptStrictness,
     ) -> Result<(), WalkError> {
-        self.present.mark_function_header(func);
         if func.is_typescript_syntax() {
+            self.present.mark_subtree(AstKind::Function(func));
             return early_syntax_redecl::check_signature_params(&func.params, self.out);
         }
+        self.present.mark_function_header(func);
         let inner_strict = if strict == ScriptStrictness::Strict
             || func
                 .body
@@ -653,6 +672,9 @@ impl<'a> EarlySyntaxChecker<'a, '_> {
                 self.stack
                     .push(VisitTask::Stmts(&handler.body.body, strict));
                 if let Some(param) = &handler.param {
+                    if let Some(item) = param.type_annotation.as_deref() {
+                        self.present.mark_subtree(AstKind::TSTypeAnnotation(item));
+                    }
                     RedeclBinder(&mut self.redecl).bind_catch_param(param, self.out)?;
                     self.stack
                         .push(VisitTask::BindingPat(&param.pattern, strict));
@@ -744,7 +766,7 @@ pub(in super::super) fn collect(
     out: &mut Vec<ByteSpan>,
 ) -> Result<KindMask, WalkError> {
     out.clear();
-    let mut present = PresentNodes::empty();
+    let mut present = PresentNodes::empty(Offset::from(program.span.end));
     present.mark(Node::Program);
     if !program.directives.is_empty() {
         present.mark(Node::ExpressionStatement);
@@ -772,9 +794,6 @@ pub(in super::super) fn collect(
         .push(VisitTask::Stmts(&program.body, root_strict));
     while let Some(task) = checker.stack.pop() {
         checker.step_task(task)?;
-    }
-    if program.source_type.is_typescript() {
-        checker.present.mark_unvisited_types();
     }
     Ok(checker.present.into_absent_mask())
 }

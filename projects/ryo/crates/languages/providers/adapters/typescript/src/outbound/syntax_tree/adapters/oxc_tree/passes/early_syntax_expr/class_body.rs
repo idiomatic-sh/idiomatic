@@ -4,6 +4,7 @@ use super::super::super::schemas;
 use super::super::early_syntax::{EarlySyntaxChecker, VisitTask};
 use super::super::early_syntax_redecl::ScriptStrictness;
 use crate::domain::nodes::types::Node;
+use oxc_ast::AstKind;
 use oxc_ast::ast::{ClassBody, ClassElement, MethodDefinitionKind};
 use oxc_span::{GetSpan as _, Span};
 use rustc_hash::{FxBuildHasher, FxHashMap};
@@ -204,6 +205,9 @@ impl<'a> ClassBodyHelper<'_, 'a, '_> {
                         .push_decorators(&method.decorators, ScriptStrictness::Strict);
                 }
                 ClassElement::PropertyDefinition(prop) => {
+                    if let Some(item) = prop.type_annotation.as_deref() {
+                        self.0.present.mark_subtree(AstKind::TSTypeAnnotation(item));
+                    }
                     self.0.present.mark(Node::PropertyDefinition);
                     if let Some(val) = &prop.value {
                         self.0
@@ -226,6 +230,9 @@ impl<'a> ClassBodyHelper<'_, 'a, '_> {
                         .push_decorators(&prop.decorators, ScriptStrictness::Strict);
                 }
                 ClassElement::AccessorProperty(prop) => {
+                    if let Some(item) = prop.type_annotation.as_deref() {
+                        self.0.present.mark_subtree(AstKind::TSTypeAnnotation(item));
+                    }
                     self.0.present.mark(Node::AccessorProperty);
                     if let Some(val) = &prop.value {
                         self.0
@@ -251,7 +258,9 @@ impl<'a> ClassBodyHelper<'_, 'a, '_> {
                     self.0.present.mark(Node::StaticBlock);
                     self.0.stack.push(VisitTask::StaticBlock(&block.body));
                 }
-                ClassElement::TSIndexSignature(_) => {}
+                ClassElement::TSIndexSignature(sig) => {
+                    self.0.present.mark_subtree(AstKind::TSIndexSignature(sig))
+                }
             }
         }
     }

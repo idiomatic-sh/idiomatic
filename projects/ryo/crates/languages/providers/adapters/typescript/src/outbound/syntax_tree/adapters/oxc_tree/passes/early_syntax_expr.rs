@@ -14,7 +14,7 @@ use oxc_ast::ast::{
     MemberExpression, ObjectPropertyKind, SimpleAssignmentTarget,
 };
 use oxc_ast::{
-    match_assignment_target_pattern, match_expression, match_member_expression,
+    AstKind, match_assignment_target_pattern, match_expression, match_member_expression,
     match_simple_assignment_target,
 };
 
@@ -43,6 +43,11 @@ impl<'a> EarlySyntaxExpr<'_, 'a, '_> {
         match chain {
             ChainElement::CallExpression(call) => {
                 self.0.present.mark(Node::CallExpression);
+                if let Some(item) = call.type_arguments.as_deref() {
+                    self.0
+                        .present
+                        .mark_subtree(AstKind::TSTypeParameterInstantiation(item));
+                }
                 self.push_arguments(&call.arguments);
                 self.0.stack.push(VisitTask::Expr(&call.callee, strict));
             }
@@ -143,6 +148,11 @@ impl<'a> EarlySyntaxExpr<'_, 'a, '_> {
             );
         } else if let Expression::TaggedTemplateExpression(tagged) = expr {
             self.0.present.mark(Node::TaggedTemplateExpression);
+            if let Some(item) = tagged.type_arguments.as_deref() {
+                self.0
+                    .present
+                    .mark_subtree(AstKind::TSTypeParameterInstantiation(item));
+            }
             self.0.present.mark(Node::TemplateLiteral);
             if !tagged.quasi.quasis.is_empty() {
                 self.0.present.mark(Node::TemplateElement);
@@ -202,6 +212,11 @@ impl<'a> EarlySyntaxExpr<'_, 'a, '_> {
         self.0.present.mark(Node::JSXElement);
         self.0.present.mark(Node::JSXOpeningElement);
         self.0.present.mark_jsx_name(&elem.opening_element.name);
+        if let Some(item) = elem.opening_element.type_arguments.as_deref() {
+            self.0
+                .present
+                .mark_subtree(AstKind::TSTypeParameterInstantiation(item));
+        }
         if let Some(closing) = elem.closing_element.as_deref() {
             self.0.present.mark(Node::JSXClosingElement);
             self.0.present.mark_jsx_name(&closing.name);
@@ -249,18 +264,24 @@ impl<'a> EarlySyntaxExpr<'_, 'a, '_> {
         let strict = self.0.strict;
         let inner = if let Expression::TSAsExpression(cast) = expr {
             self.0.present.mark(Node::TSAsExpression);
+            self.0.present.mark_type(&cast.type_annotation);
             &cast.expression
         } else if let Expression::TSSatisfiesExpression(cast) = expr {
             self.0.present.mark(Node::TSSatisfiesExpression);
+            self.0.present.mark_type(&cast.type_annotation);
             &cast.expression
         } else if let Expression::TSTypeAssertion(cast) = expr {
             self.0.present.mark(Node::TSTypeAssertion);
+            self.0.present.mark_type(&cast.type_annotation);
             &cast.expression
         } else if let Expression::TSNonNullExpression(non_null) = expr {
             self.0.present.mark(Node::TSNonNullExpression);
             &non_null.expression
         } else if let Expression::TSInstantiationExpression(inst) = expr {
             self.0.present.mark(Node::TSInstantiationExpression);
+            self.0
+                .present
+                .mark_subtree(AstKind::TSTypeParameterInstantiation(&inst.type_arguments));
             &inst.expression
         } else {
             return;
@@ -273,10 +294,20 @@ impl<'a> EarlySyntaxExpr<'_, 'a, '_> {
         let strict = self.0.strict;
         if let Expression::CallExpression(call) = expr {
             self.0.present.mark(Node::CallExpression);
+            if let Some(item) = call.type_arguments.as_deref() {
+                self.0
+                    .present
+                    .mark_subtree(AstKind::TSTypeParameterInstantiation(item));
+            }
             self.push_arguments(&call.arguments);
             self.0.stack.push(VisitTask::Expr(&call.callee, strict));
         } else if let Expression::NewExpression(call) = expr {
             self.0.present.mark(Node::NewExpression);
+            if let Some(item) = call.type_arguments.as_deref() {
+                self.0
+                    .present
+                    .mark_subtree(AstKind::TSTypeParameterInstantiation(item));
+            }
             self.push_arguments(&call.arguments);
             self.0.stack.push(VisitTask::Expr(&call.callee, strict));
         } else if let Expression::ImportExpression(imp) = expr {
@@ -528,10 +559,12 @@ impl<'a> EarlySyntaxExpr<'_, 'a, '_> {
             }
             SimpleAssignmentTarget::TSAsExpression(cast) => {
                 self.0.present.mark(Node::TSAsExpression);
+                self.0.present.mark_type(&cast.type_annotation);
                 self.0.stack.push(VisitTask::Expr(&cast.expression, strict));
             }
             SimpleAssignmentTarget::TSSatisfiesExpression(cast) => {
                 self.0.present.mark(Node::TSSatisfiesExpression);
+                self.0.present.mark_type(&cast.type_annotation);
                 self.0.stack.push(VisitTask::Expr(&cast.expression, strict));
             }
             SimpleAssignmentTarget::TSNonNullExpression(non_null) => {
@@ -542,6 +575,7 @@ impl<'a> EarlySyntaxExpr<'_, 'a, '_> {
             }
             SimpleAssignmentTarget::TSTypeAssertion(cast) => {
                 self.0.present.mark(Node::TSTypeAssertion);
+                self.0.present.mark_type(&cast.type_annotation);
                 self.0.stack.push(VisitTask::Expr(&cast.expression, strict));
             }
             match_member_expression!(SimpleAssignmentTarget) => {

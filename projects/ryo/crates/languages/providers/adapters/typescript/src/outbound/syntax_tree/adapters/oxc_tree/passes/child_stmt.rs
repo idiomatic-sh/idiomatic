@@ -216,6 +216,15 @@ pub(super) fn push_param_inner<'ast, S>(
     );
 }
 
+/// TypeScript parameter properties introduce an additional wrapper node.
+pub(super) fn parameter_property(param: &FormalParameter<'_>) -> Flag {
+    if param.accessibility.is_some() || param.readonly || param.r#override {
+        Flag::Raised
+    } else {
+        Flag::Lowered
+    }
+}
+
 /// Push formal parameters and rest parameter in `ESTree` shape.
 pub(super) fn push_params<'ast, S>(
     out: &mut ChildCollector<'_, S>,
@@ -228,7 +237,7 @@ pub(super) fn push_params<'ast, S>(
         return;
     }
     for param in &params.items {
-        if param.accessibility.is_some() || param.readonly || param.r#override {
+        if parameter_property(param) == Flag::Raised {
             child_emit::push_item(
                 out,
                 OxcNode {

@@ -401,7 +401,16 @@ impl<T: ryo_language::walk::concepts::syntax_tree::interface::SyntaxTreeServiceP
 const ABSENT_MASK_FIXTURES: &[(&str, &str)] = &[
     ("constants.ts", "{ [1 + 2, false, null]; }"),
     ("generic.ts", "f<{ key: T }>();"),
+    ("typed-array.ts", "const xs: number[] = [1];"),
     ("cast.ts", "[1 as T];"),
+    (
+        "computed-arrow.ts",
+        "type K = { [(() => 'x')() as 'x']: number };",
+    ),
+    (
+        "computed-body.ts",
+        "type X = { [(function () { return 'k' })()]: string };",
+    ),
     ("computed-key.ts", "type K = { ['x' as const]: number };"),
     ("annotated.ts", "let x: T;"),
     ("component.tsx", "<C<T> />;"),
@@ -543,6 +552,10 @@ fn absent_node_mask_never_has_false_absent_across_diverse_ts_tsx_js_jsx_fixtures
                 Flag::Lowered,
                 "FALSE ABSENT in {file}: kind code {emitted_code} was emitted by walk_preorder!"
             );
+        }
+        if matches!(file, "computed-arrow.ts" | "typed-array.ts") {
+            let bits = syntax_types::kind_bits(Kind::Node(Node::DebuggerStatement));
+            assert_eq!(consumer.absent[bits], Flag::Raised, "{file}: debugger");
         }
         if file == "constants.ts" {
             for node in [

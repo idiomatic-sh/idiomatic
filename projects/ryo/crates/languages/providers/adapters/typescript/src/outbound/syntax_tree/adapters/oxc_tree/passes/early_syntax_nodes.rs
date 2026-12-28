@@ -1,7 +1,14 @@
 //! Sound per-file present-node bitmask fused into `early_syntax::collect` for `AbsentNodeMask`.
 
+use super::super::types::{
+    ChildCollector, FieldFilter, InterestFilter, OptionalNode, OxcNode, ParentContext,
+};
+use super::{child_emit, children, ts_type_children};
+use crate::domain::fields::types::Field;
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::types::{self as syntax_types, Kind};
+use oxc_ast::AstKind;
+use oxc_ast::ast::TSType;
 use oxc_ast::ast::{
     ArrowFunctionExpression, Class, ClassType, ExportAllDeclaration, ExportNamedDeclaration,
     Function, FunctionType, ImportDeclaration, ImportDeclarationSpecifier, JSXElementName,
@@ -9,7 +16,9 @@ use oxc_ast::ast::{
     TSImportEqualsDeclaration, TSModuleReference, WithClause,
 };
 use ryo_language::KindBits;
+use ryo_language::Offset;
 use ryo_language::walk::concepts::syntax_tree::schema::KindMask;
+use ryo_language::walk::concepts::syntax_tree::schema::SiblingEdges;
 use strum::EnumCount as _;
 
 /// Compile-time guarantee that all TypeScript `Node` kind codes fit inside four 64-bit words.
@@ -57,156 +66,6 @@ const fn all_node_words() -> [u64; 4] {
 /// Dense 256-bit mask of all `Node` kind codes (`0..Node::COUNT`).
 const ALL_NODE_WORDS: [u64; 4] = all_node_words();
 
-/// All `Node` kinds reachable inside unwalked TypeScript type annotations, signatures,
-/// type parameters, interface bodies, and ambient parameter lists.
-const TS_TYPE_REACHABLE_NODES: &[Node] = &[
-    // TypeScript type, signature, type-parameter, and modifier-keyword nodes.
-    Node::TSAbstractAccessorProperty,
-    Node::TSAbstractKeyword,
-    Node::TSAbstractMethodDefinition,
-    Node::TSAbstractPropertyDefinition,
-    Node::TSAnyKeyword,
-    Node::TSArrayType,
-    Node::TSAsyncKeyword,
-    Node::TSBigIntKeyword,
-    Node::TSBooleanKeyword,
-    Node::TSCallSignatureDeclaration,
-    Node::TSClassImplements,
-    Node::TSConditionalType,
-    Node::TSConstructorType,
-    Node::TSConstructSignatureDeclaration,
-    Node::TSDeclareKeyword,
-    Node::TSExportKeyword,
-    Node::TSFunctionType,
-    Node::TSImportType,
-    Node::TSIndexedAccessType,
-    Node::TSIndexSignature,
-    Node::TSInferType,
-    Node::TSInterfaceBody,
-    Node::TSInterfaceHeritage,
-    Node::TSIntersectionType,
-    Node::TSIntrinsicKeyword,
-    Node::TSLiteralType,
-    Node::TSMappedType,
-    Node::TSMethodSignature,
-    Node::TSNamedTupleMember,
-    Node::TSNeverKeyword,
-    Node::TSNullKeyword,
-    Node::TSNumberKeyword,
-    Node::TSObjectKeyword,
-    Node::TSOptionalType,
-    Node::TSParameterProperty,
-    Node::TSPrivateKeyword,
-    Node::TSPropertySignature,
-    Node::TSProtectedKeyword,
-    Node::TSPublicKeyword,
-    Node::TSQualifiedName,
-    Node::TSReadonlyKeyword,
-    Node::TSRestType,
-    Node::TSStaticKeyword,
-    Node::TSStringKeyword,
-    Node::TSSymbolKeyword,
-    Node::TSTemplateLiteralType,
-    Node::TSThisType,
-    Node::TSTupleType,
-    Node::TSTypeAnnotation,
-    Node::TSTypeLiteral,
-    Node::TSTypeOperator,
-    Node::TSTypeParameter,
-    Node::TSTypeParameterDeclaration,
-    Node::TSTypeParameterInstantiation,
-    Node::TSTypePredicate,
-    Node::TSTypeQuery,
-    Node::TSTypeReference,
-    Node::TSUndefinedKeyword,
-    Node::TSUnionType,
-    Node::TSUnknownKeyword,
-    Node::TSVoidKeyword,
-    // Computed signature keys emit the same type wrappers as ordinary expressions.
-    Node::TSAsExpression,
-    Node::TSInstantiationExpression,
-    Node::TSNonNullExpression,
-    Node::TSSatisfiesExpression,
-    Node::TSTypeAssertion,
-    // Non-TS syntax nodes that can appear inside TS types, signatures, parameters, or computed keys.
-    Node::Identifier,
-    Node::PrivateIdentifier,
-    Node::ThisExpression,
-    Node::Literal,
-    Node::TemplateLiteral,
-    Node::TemplateElement,
-    Node::UnaryExpression,
-    Node::MemberExpression,
-    Node::ObjectExpression,
-    Node::Property,
-    Node::SpreadElement,
-    Node::ObjectPattern,
-    Node::ArrayPattern,
-    Node::AssignmentPattern,
-    Node::RestElement,
-    Node::Decorator,
-    Node::CallExpression,
-    Node::BinaryExpression,
-    Node::LogicalExpression,
-    Node::ConditionalExpression,
-    Node::ArrayExpression,
-    Node::NewExpression,
-    Node::ChainExpression,
-    Node::TaggedTemplateExpression,
-    Node::SequenceExpression,
-    Node::UpdateExpression,
-    Node::AssignmentExpression,
-];
-
-/// Build a dense kind mask at compile time.
-const fn node_words(mut rem: &[Node]) -> [u64; 4] {
-    let mut words = [0_u64; 4];
-    while let [head, tail @ ..] = rem {
-        let code = syntax_types::kind_bits(Kind::Node(*head)).0;
-        let bit = 1_u64 << (code & 63_u16);
-        match code >> 6_u16 {
-            0_u16 => words[0] |= bit,
-            1_u16 => words[1] |= bit,
-            2_u16 => words[2] |= bit,
-            _ => words[3] |= bit,
-        }
-        rem = tail;
-    }
-    words
-}
-
-/// Kinds reachable through a type or signature omitted from the early syntax walk.
-const TS_TYPE_PRESENT_WORDS: [u64; 4] = node_words(TS_TYPE_REACHABLE_NODES);
-
-/// These productions have no type slots of their own. The early syntax walk visits
-/// their nested expressions and statements, so any type owner below them contributes
-/// a separate bit. Unknown kinds conservatively retain the full type mask.
-const TYPE_FREE_WORDS: [u64; 4] = node_words(&[
-    Node::Program,
-    Node::BlockStatement,
-    Node::EmptyStatement,
-    Node::ExpressionStatement,
-    Node::DebuggerStatement,
-    Node::IfStatement,
-    Node::ThrowStatement,
-    Node::ReturnStatement,
-    Node::Literal,
-    Node::Identifier,
-    Node::ThisExpression,
-    Node::ArrayExpression,
-    Node::ObjectExpression,
-    Node::Property,
-    Node::SpreadElement,
-    Node::UnaryExpression,
-    Node::BinaryExpression,
-    Node::LogicalExpression,
-    Node::ConditionalExpression,
-    Node::SequenceExpression,
-    Node::MemberExpression,
-    Node::TemplateLiteral,
-    Node::TemplateElement,
-]);
-
 /// Iterator yielding every raised `KindBits` from a 256-bit `[u64; 4]` bitset.
 struct BitWordsIter {
     /// Remaining 64-bit bitset words.
@@ -234,35 +93,58 @@ impl Iterator for BitWordsIter {
 }
 
 /// Bitset accumulating every `ESTree` `Node` kind present in one parsed Oxc program.
-pub(in super::super) struct PresentNodes {
+pub(in super::super) struct PresentNodes<'a> {
+    /// Reusable iterative worklist for subtrees omitted by the early-error walk.
+    pending: Vec<OxcNode<'a>>,
+    /// Source bound used by the provider's child emitter.
+    length: Offset,
     /// Dense 256-bit presence mask indexed by `KindBits(Kind::Node(node))`.
     words: [u64; 4],
 }
 
-impl PresentNodes {
+impl<'a> PresentNodes<'a> {
     /// Create an empty present-node bitset.
     #[inline]
-    pub(super) const fn empty() -> Self {
+    pub(super) const fn empty(length: Offset) -> Self {
         let () = TS_NODE_WORDS_FIT;
         let () = TS_NODE_PREFIX_CHECK;
-        Self { words: [0_u64; 4] }
+        Self {
+            words: [0_u64; 4],
+            length,
+            pending: Vec::new(),
+        }
     }
 
-    /// Include unvisited type subtrees only if the walk saw a potential owner.
-    #[inline]
-    pub(super) fn mark_unvisited_types(&mut self) {
-        if self
-            .words
-            .iter()
-            .zip(TYPE_FREE_WORDS)
-            .all(|(seen, free)| seen & !free == 0)
+    /// Record a syntax subtree skipped by early-error checking using the same
+    /// children as the provider's full preorder, including computed signature keys.
+    pub(super) fn mark_subtree(&mut self, kind: AstKind<'a>) {
+        if let OptionalNode::Present(root) =
+            child_emit::make_native(kind, Field::TypeAnnotation, self.length)
         {
-            return;
+            self.pending.push(root);
+            self.drain_subtree();
         }
-        self.words[0] |= TS_TYPE_PRESENT_WORDS[0];
-        self.words[1] |= TS_TYPE_PRESENT_WORDS[1];
-        self.words[2] |= TS_TYPE_PRESENT_WORDS[2];
-        self.words[3] |= TS_TYPE_PRESENT_WORDS[3];
+    }
+
+    /// Emit a type operand of a cast, including any transparent wrappers.
+    pub(super) fn mark_type(&mut self, ty: &'a TSType<'a>) {
+        let mut collector = ChildCollector {
+            out: &mut self.pending,
+            interest: InterestFilter::All,
+            wanted: FieldFilter::All,
+            parent_ctx: ParentContext::Normal,
+            sib_edges: SiblingEdges::Both,
+        };
+        ts_type_children::push_ts_type(&mut collector, ty, Field::TypeAnnotation, self.length);
+        self.drain_subtree();
+    }
+
+    /// Visit each omitted node once without a recursive type walk.
+    fn drain_subtree(&mut self) {
+        while let Some(node) = self.pending.pop() {
+            self.mark(node.node);
+            children::push_children(node, self.length, &mut self.pending);
+        }
     }
 
     /// Record one `Node` kind as present in O(1) (single shift + OR).
@@ -425,9 +307,19 @@ impl PresentNodes {
         }
     }
 
-    /// Mark class header and decorator kinds without walking TypeScript type/implements subtrees.
+    /// Mark class header and decorator kinds and visit type parameters and implemented interfaces.
     #[inline]
-    pub(super) fn mark_class_header(&mut self, class: &Class<'_>) {
+    pub(super) fn mark_class_header(&mut self, class: &'a Class<'a>) {
+        if let Some(item) = class.type_parameters.as_deref() {
+            self.mark_subtree(AstKind::TSTypeParameterDeclaration(item));
+        }
+        if let Some(item) = class.super_type_arguments.as_deref() {
+            self.mark_subtree(AstKind::TSTypeParameterInstantiation(item));
+        }
+        for item in &class.implements {
+            self.mark_subtree(AstKind::TSClassImplements(item));
+        }
+
         self.mark(match class.r#type {
             ClassType::ClassDeclaration => Node::ClassDeclaration,
             ClassType::ClassExpression => Node::ClassExpression,
@@ -441,9 +333,19 @@ impl PresentNodes {
         }
     }
 
-    /// Mark function header and body wrapper kinds without walking TypeScript type annotations.
+    /// Mark function header and body wrapper kinds along with their type annotations.
     #[inline]
-    pub(super) fn mark_function_header(&mut self, func: &Function<'_>) {
+    pub(super) fn mark_function_header(&mut self, func: &'a Function<'a>) {
+        if let Some(item) = func.type_parameters.as_deref() {
+            self.mark_subtree(AstKind::TSTypeParameterDeclaration(item));
+        }
+        if let Some(item) = func.return_type.as_deref() {
+            self.mark_subtree(AstKind::TSTypeAnnotation(item));
+        }
+        if let Some(item) = func.this_param.as_deref() {
+            self.mark_subtree(AstKind::TSThisParameter(item));
+        }
+
         self.mark(match func.r#type {
             FunctionType::FunctionDeclaration => Node::FunctionDeclaration,
             FunctionType::FunctionExpression => Node::FunctionExpression,
@@ -462,9 +364,16 @@ impl PresentNodes {
         }
     }
 
-    /// Mark arrow function header and block body kinds without walking TypeScript type annotations.
+    /// Mark arrow function header and block body kinds along with their type annotations.
     #[inline]
-    pub(super) fn mark_arrow_header(&mut self, arrow: &ArrowFunctionExpression<'_>) {
+    pub(super) fn mark_arrow_header(&mut self, arrow: &'a ArrowFunctionExpression<'a>) {
+        if let Some(item) = arrow.type_parameters.as_deref() {
+            self.mark_subtree(AstKind::TSTypeParameterDeclaration(item));
+        }
+        if let Some(item) = arrow.return_type.as_deref() {
+            self.mark_subtree(AstKind::TSTypeAnnotation(item));
+        }
+
         self.mark(Node::ArrowFunctionExpression);
         if arrow.get_expression().is_none() {
             self.mark(Node::BlockStatement);
