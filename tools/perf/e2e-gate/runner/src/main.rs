@@ -4643,6 +4643,8 @@ pub(crate) mod structural {
         };
         let config = RunConfig::single_worker()
             .with_workers(exec_workers)
+            // Refusal counts cover every selected file, including files with no admitted rules.
+            .with_screen_mode(ryo_sdk::query::ScreenMode::Diagnosed)
             .with_cache(cache)
             .with_instruments(kit);
         let runner = ryo_sdk::factory::new(compiled, config);
