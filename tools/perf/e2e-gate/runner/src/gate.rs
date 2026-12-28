@@ -3252,12 +3252,13 @@ pub fn run_gate(args: Vec<String>) -> Result<(), String> {
         Some(ref path) => path.clone(),
         None => env::current_exe().map_err(|error| error.to_string())?,
     };
-    let py_pack =
-        repo_root.join("projects/ryo/crates/languages/providers/adapters/python/benchmarks/linters/ruff");
-    let rs_pack =
-        repo_root.join("projects/ryo/crates/languages/providers/adapters/rust/benchmarks/linters/clippy");
-    let ts_pack = repo_root
-        .join("projects/ryo/crates/languages/providers/adapters/typescript/benchmarks/linters/oxlint");
+    let py_pack = repo_root
+        .join("projects/ryo/crates/languages/providers/adapters/python/benchmarks/linters/ruff");
+    let rs_pack = repo_root
+        .join("projects/ryo/crates/languages/providers/adapters/rust/benchmarks/linters/clippy");
+    let ts_pack = repo_root.join(
+        "projects/ryo/crates/languages/providers/adapters/typescript/benchmarks/linters/oxlint",
+    );
     if !py_pack.is_dir() || !rs_pack.is_dir() || !ts_pack.is_dir() {
         return Err(format!(
             "linter packs missing ({}, {}, {})",
@@ -3593,8 +3594,9 @@ mod tests {
     #[test]
     fn archived_selection_and_observers_cannot_shrink_workload() {
         let repo_root = locate_repo_root().expect("repo root");
-        let pack =
-            repo_root.join("projects/ryo/crates/languages/providers/adapters/python/benchmarks/linters/ruff");
+        let pack = repo_root.join(
+            "projects/ryo/crates/languages/providers/adapters/python/benchmarks/linters/ruff",
+        );
         let tmp = tempfile::tempdir().expect("tempdir");
         let archive = tmp.path().join("original.json");
         let original = serde_json::json!({
@@ -4529,9 +4531,9 @@ mod tests {
         fs::write(repo_dir.join("clean.py"), "import os\nx = 1\n").unwrap();
         fs::write(repo_dir.join("broken.py"), "def broken(:\n").unwrap();
 
-        let pack_root = locate_repo_root()
-            .unwrap()
-            .join("projects/ryo/crates/languages/providers/adapters/python/benchmarks/linters/ruff");
+        let pack_root = locate_repo_root().unwrap().join(
+            "projects/ryo/crates/languages/providers/adapters/python/benchmarks/linters/ruff",
+        );
         let req_path = tmp.path().join("request.json");
         fs::write(
             &req_path,

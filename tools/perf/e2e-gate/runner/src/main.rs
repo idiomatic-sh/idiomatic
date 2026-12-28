@@ -3380,9 +3380,9 @@ mod tests {
         fs::create_dir_all(&repo_dir).expect("mkdir repo");
         let list_path = tmp.path().join("files.list");
         fs::write(&list_path, "missing_input.py\n").expect("write files.list");
-        let pack_root = gate::locate_repo_root()
-            .expect("repo root")
-            .join("projects/ryo/crates/languages/providers/adapters/python/benchmarks/linters/ruff");
+        let pack_root = gate::locate_repo_root().expect("repo root").join(
+            "projects/ryo/crates/languages/providers/adapters/python/benchmarks/linters/ruff",
+        );
         let args = vec![
             String::from("--mode"),
             String::from("python"),

@@ -62,6 +62,7 @@ workflows = "0.2.4"
 [packages."idiomatic.arch".templates]
 agent-instructions = "0.1.0"
 asymptote-workspace = "0.6.1"
+benchmark-role = "0.1.0"
 cargo-config = "0.3.0"
 cargo-lock = "0.1.0"
 contributor-skill = "0.1.0"
