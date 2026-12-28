@@ -122,6 +122,12 @@ const TS_TYPE_REACHABLE_NODES: &[Node] = &[
     Node::TSUnionType,
     Node::TSUnknownKeyword,
     Node::TSVoidKeyword,
+    // Computed signature keys emit the same type wrappers as ordinary expressions.
+    Node::TSAsExpression,
+    Node::TSInstantiationExpression,
+    Node::TSNonNullExpression,
+    Node::TSSatisfiesExpression,
+    Node::TSTypeAssertion,
     // Non-TS syntax nodes that can appear inside TS types, signatures, parameters, or computed keys.
     Node::Identifier,
     Node::PrivateIdentifier,

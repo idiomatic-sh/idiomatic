@@ -402,8 +402,14 @@ const ABSENT_MASK_FIXTURES: &[(&str, &str)] = &[
     ("constants.ts", "{ [1 + 2, false, null]; }"),
     ("generic.ts", "f<{ key: T }>();"),
     ("cast.ts", "[1 as T];"),
+    ("computed-key.ts", "type K = { ['x' as const]: number };"),
     ("annotated.ts", "let x: T;"),
     ("component.tsx", "<C<T> />;"),
+    (
+        "computed-method.ts",
+        "interface I { [k! satisfies T](): void }",
+    ),
+    ("nested-key.ts", "type T = { a: { [<K>(f<K>)]: string } };"),
     ("empty.js", ""),
     ("directive_only.js", "\"use strict\";\n"),
     (
