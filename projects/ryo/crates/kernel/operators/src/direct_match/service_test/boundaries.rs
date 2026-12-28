@@ -1,24 +1,23 @@
 //! Codex Round 1 boundary tests:
 //! 1. 255 vs 256 kind buckets in `KindLut` and end-to-end trie dispatch at kinds 254, 255, 256, 300.
 //! 2. 65,535 vs 65,536-byte keys in `TextTrie` and end-to-end node/token spans.
-//! 3. 65,535 vs 65,536 trie activation entries in `ScreenedClauseDelta`, `delta_trie_nodes`, `trie_live`, and `TrieDispatch`.
+//! 3. 65,535 vs 65,536 trie activation entries in `ScreenedClauseDelta`, `delta_trie_nodes`, `trie_live`, and `DecisionDag`.
 //! 4. Absolute VM positions > 65,536 bytes (`Offset`, `line_starts`, `CheckLine`, `CapturePattern`, `DescLowerBound`/`DescUpperBound`).
 
 use super::super::concepts::compiler::interface::CompilerServicePort as _;
+use super::super::concepts::decision_dag::interface::{
+    DecisionDagInput, DecisionDagOutput, DecisionDagServicePort, DecisionDagSessionServicePort as _,
+};
 use super::super::concepts::screener::interface::{
     ScreenerServicePort, ScreenerTableSessionServicePort as _,
 };
 use super::super::concepts::screener::types::ActiveScreenView;
-use super::super::concepts::trie_dispatch::interface::{
-    TrieDispatchInput, TrieDispatchOutput, TrieDispatchServicePort,
-    TrieDispatchSessionServicePort as _,
-};
 use super::super::concepts::vm_ir::ops::{DescLowerBound, DescUpperBound, VmOp};
 use super::super::concepts::vm_ir::schema::TrieId;
 use super::super::concepts::vm_ir::trie::{
     ClauseSet, KindLut, MultiLeafData, SplitKey, TextTrie, TrieNode,
 };
-use super::super::concepts::{compiler, evaluator, flow_reachability, screener, trie_dispatch};
+use super::super::concepts::{compiler, decision_dag, evaluator, flow_reachability, screener};
 use super::super::interface::DirectMatchServicePort as _;
 use super::super::schema::hit_slab::HitSlab;
 use super::super::schema::internal::ScreenedClauseDelta;
@@ -102,7 +101,7 @@ fn build_parent_kind_plans(leaf_kind: u16, max_parent_kind: u16) -> Vec<MatchPla
 }
 
 #[test]
-fn kind_lut_255_vs_256_buckets_and_trie_dispatch_across_boundary() -> Result<(), DirectTestError> {
+fn kind_lut_255_vs_256_buckets_and_decision_dag_across_boundary() -> Result<(), DirectTestError> {
     let pairs_255: Vec<(u16, TrieId)> = (0_u16..255_u16)
         .map(|kind| (kind, TrieId(u32::from(kind) + 100)))
         .collect();
@@ -335,14 +334,14 @@ fn prepare_screener_tables<S>(
 
 fn dispatch_trie_node<D>(
     dispatcher: &D,
-    scratch: &mut trie_dispatch::interface::TrieDispatchScratch,
+    scratch: &mut decision_dag::interface::DecisionDagScratch,
     tree: &FixtureTree<'_>,
     active: ActiveScreenView<'_>,
-    input: TrieDispatchInput<'_, usize>,
+    input: DecisionDagInput<'_, usize>,
     out: &mut Vec<ClauseId>,
 ) -> Result<(), WalkError>
 where
-    D: TrieDispatchServicePort,
+    D: DecisionDagServicePort,
 {
     let mut session = D::Session::from((dispatcher, scratch, tree));
     let mut resumes = Vec::new();
@@ -350,7 +349,7 @@ where
     session.dispatch(
         active,
         input,
-        TrieDispatchOutput {
+        DecisionDagOutput {
             candidates: out,
             resumes: &mut resumes,
             hits: &mut hits,
@@ -424,7 +423,7 @@ fn build_large_delta_program() -> Result<DirectProgram, DirectTestError> {
 }
 
 #[test]
-fn screener_and_trie_dispatch_handle_65535_vs_65536_trie_activation_entries()
+fn screener_and_decision_dag_handle_65535_vs_65536_trie_activation_entries()
 -> Result<(), DirectTestError> {
     let program = build_large_delta_program()?;
     let provider = FixtureProvider {
@@ -445,7 +444,7 @@ fn screener_and_trie_dispatch_handle_65535_vs_65536_trie_activation_entries()
     let eval = evaluator::factory::new(flow_reachability::factory::new(QuietKit), QuietKit);
     let scr = screener::factory::new(eval, QuietKit);
     let mut scr_scratch = scr.new_scratch();
-    let dispatcher = trie_dispatch::factory::new(QuietKit);
+    let dispatcher = decision_dag::factory::new(QuietKit);
     let mut td_scratch = dispatcher.new_scratch();
     let root_facts = provider.nodes[1].facts;
 
@@ -476,7 +475,7 @@ fn screener_and_trie_dispatch_handle_65535_vs_65536_trie_activation_entries()
         &mut td_scratch,
         &tree,
         view_a,
-        TrieDispatchInput {
+        DecisionDagInput {
             program: &program,
             source: SourceBytes(b"ALPHA"),
             ancestors: &[],
@@ -516,7 +515,7 @@ fn screener_and_trie_dispatch_handle_65535_vs_65536_trie_activation_entries()
         &mut td_scratch,
         &tree,
         view_b,
-        TrieDispatchInput {
+        DecisionDagInput {
             program: &program,
             source: SourceBytes(b"OMEGA"),
             ancestors: &[],

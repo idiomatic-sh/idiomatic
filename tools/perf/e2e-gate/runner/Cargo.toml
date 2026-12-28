@@ -10,20 +10,20 @@ resolver = "3"
 [dependencies]
 exclusive = { package = "idiomatic-instrumentation-exclusive", path = "../../instrumentation/adapters/exclusive" }
 ryo_sdk = { package = "idiomatic-sh-ryo-sdk", path = "../../../../projects/ryo/crates/edges/sdk" }
-ryo_bash = { package = "idiomatic-sh-ryo-bash", path = "../../../../projects/ryo/crates/languages/adapters/bash" }
-ryo_css = { package = "idiomatic-sh-ryo-css", path = "../../../../projects/ryo/crates/languages/adapters/css" }
-ryo_elixir = { package = "idiomatic-sh-ryo-elixir", path = "../../../../projects/ryo/crates/languages/adapters/elixir" }
-ryo_go = { package = "idiomatic-sh-ryo-go", path = "../../../../projects/ryo/crates/languages/adapters/go" }
-ryo_haskell = { package = "idiomatic-sh-ryo-haskell", path = "../../../../projects/ryo/crates/languages/adapters/haskell" }
-ryo_html = { package = "idiomatic-sh-ryo-html", path = "../../../../projects/ryo/crates/languages/adapters/html" }
-ryo_json = { package = "idiomatic-sh-ryo-json", path = "../../../../projects/ryo/crates/languages/adapters/json" }
-ryo_markdown = { package = "idiomatic-sh-ryo-markdown", path = "../../../../projects/ryo/crates/languages/adapters/markdown" }
-ryo_python = { package = "idiomatic-sh-ryo-python", path = "../../../../projects/ryo/crates/languages/adapters/python" }
-ryo_rust = { package = "idiomatic-sh-ryo-rust", path = "../../../../projects/ryo/crates/languages/adapters/rust" }
-ryo_sql = { package = "idiomatic-sh-ryo-sql", path = "../../../../projects/ryo/crates/languages/adapters/sql" }
-ryo_toml = { package = "idiomatic-sh-ryo-toml", path = "../../../../projects/ryo/crates/languages/adapters/toml" }
-ryo_typescript = { package = "idiomatic-sh-ryo-typescript", path = "../../../../projects/ryo/crates/languages/adapters/typescript" }
-ryo_yaml = { package = "idiomatic-sh-ryo-yaml", path = "../../../../projects/ryo/crates/languages/adapters/yaml" }
+ryo_bash = { package = "idiomatic-sh-ryo-bash", path = "../../../../projects/ryo/crates/languages/providers/adapters/bash" }
+ryo_css = { package = "idiomatic-sh-ryo-css", path = "../../../../projects/ryo/crates/languages/providers/adapters/css" }
+ryo_elixir = { package = "idiomatic-sh-ryo-elixir", path = "../../../../projects/ryo/crates/languages/providers/adapters/elixir" }
+ryo_go = { package = "idiomatic-sh-ryo-go", path = "../../../../projects/ryo/crates/languages/providers/adapters/go" }
+ryo_haskell = { package = "idiomatic-sh-ryo-haskell", path = "../../../../projects/ryo/crates/languages/providers/adapters/haskell" }
+ryo_html = { package = "idiomatic-sh-ryo-html", path = "../../../../projects/ryo/crates/languages/providers/adapters/html" }
+ryo_json = { package = "idiomatic-sh-ryo-json", path = "../../../../projects/ryo/crates/languages/providers/adapters/json" }
+ryo_markdown = { package = "idiomatic-sh-ryo-markdown", path = "../../../../projects/ryo/crates/languages/providers/adapters/markdown" }
+ryo_python = { package = "idiomatic-sh-ryo-python", path = "../../../../projects/ryo/crates/languages/providers/adapters/python" }
+ryo_rust = { package = "idiomatic-sh-ryo-rust", path = "../../../../projects/ryo/crates/languages/providers/adapters/rust" }
+ryo_sql = { package = "idiomatic-sh-ryo-sql", path = "../../../../projects/ryo/crates/languages/providers/adapters/sql" }
+ryo_toml = { package = "idiomatic-sh-ryo-toml", path = "../../../../projects/ryo/crates/languages/providers/adapters/toml" }
+ryo_typescript = { package = "idiomatic-sh-ryo-typescript", path = "../../../../projects/ryo/crates/languages/providers/adapters/typescript" }
+ryo_yaml = { package = "idiomatic-sh-ryo-yaml", path = "../../../../projects/ryo/crates/languages/providers/adapters/yaml" }
 instrumentation = { package = "idiomatic-instrumentation", path = "../../instrumentation/interface" }
 tikv-jemallocator = { version = "=0.6.1", default-features = false, features = ["background_threads_runtime_support", "unprefixed_malloc_on_supported_platforms"], optional = true }
 serde = { version = "1", features = ["derive"] }

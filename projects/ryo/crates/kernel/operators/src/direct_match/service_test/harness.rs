@@ -2,7 +2,7 @@
 
 use super::super::concepts::compiler::interface::CompilerServicePort as _;
 use super::super::concepts::{
-    compiler, evaluator, flow_reachability, matcher, screener, token_roots, trie_dispatch,
+    compiler, decision_dag, evaluator, flow_reachability, matcher, screener, token_roots,
 };
 use super::super::errors::DirectCompileError;
 use super::super::interface::DirectMatchServicePort;
@@ -59,7 +59,7 @@ where
     let runner = walk_runner::factory::new(
         pass,
         matcher::factory::new(QuietKit),
-        trie_dispatch::factory::new(QuietKit),
+        decision_dag::factory::new(QuietKit),
         eval,
         QuietKit,
     );

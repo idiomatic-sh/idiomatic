@@ -7,7 +7,7 @@ use super::interface::{WalkPassServicePort, WalkPassSessionServicePort as _};
 use super::types::WalkPassInput;
 use crate::direct_match::concepts::compiler::interface::CompilerServicePort as _;
 use crate::direct_match::concepts::{
-    compiler, evaluator, flow_reachability, matcher, screener, token_roots, trie_dispatch,
+    compiler, decision_dag, evaluator, flow_reachability, matcher, screener, token_roots,
 };
 use crate::direct_match::schema::{FileContext, QuietObserver, SourceBytes};
 use crate::walk_runner::types::WalkPhase;
@@ -241,7 +241,7 @@ fn drive_faulty_pass<P, M, Td>(
 where
     P: WalkPassServicePort,
     M: matcher::interface::MatcherServicePort,
-    Td: trie_dispatch::interface::TrieDispatchServicePort,
+    Td: decision_dag::interface::DecisionDagServicePort,
 {
     let mut matcher_scratch = matcher_svc.new_scratch();
     let mut matcher_sess = M::Session::from((matcher_svc, &mut matcher_scratch, tree));
@@ -338,7 +338,7 @@ fn run_faulty_walk(mode: FaultyWalkMode) -> Result<(), WalkError> {
     );
     let tree = FaultyTree { mode };
     let matcher_svc = matcher::factory::new(Off);
-    let trie_svc = trie_dispatch::factory::new(Off);
+    let trie_svc = decision_dag::factory::new(Off);
     drive_faulty_pass(
         &pass_svc,
         &mut pass_scratch,

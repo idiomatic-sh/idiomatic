@@ -6,6 +6,10 @@ mod tier3b_fast_gates;
 
 use super::super::concepts::compiler;
 use super::super::concepts::compiler::interface::CompilerServicePort as _;
+use super::super::concepts::decision_dag;
+use super::super::concepts::decision_dag::interface::{
+    DecisionDagInput, DecisionDagOutput, DecisionDagServicePort, DecisionDagSessionServicePort as _,
+};
 use super::super::concepts::evaluator;
 use super::super::concepts::flow_reachability;
 use super::super::concepts::screener;
@@ -14,11 +18,6 @@ use super::super::concepts::screener::interface::{
     ScreenerServicePort, ScreenerTableSessionServicePort as _,
 };
 use super::super::concepts::screener::types::ScreenerScratch;
-use super::super::concepts::trie_dispatch;
-use super::super::concepts::trie_dispatch::interface::{
-    TrieDispatchInput, TrieDispatchOutput, TrieDispatchServicePort,
-    TrieDispatchSessionServicePort as _,
-};
 use super::super::concepts::vm_ir::schema::TRIE_EMPTY;
 use super::super::concepts::vm_ir::trie::TrieNode;
 use super::super::interface::DirectMatchServicePort as _;
@@ -363,7 +362,7 @@ fn dispatch_single_root<S, D>(
 ) -> Result<(usize, usize, usize, u64, u64), WalkError>
 where
     S: ScreenerServicePort,
-    D: TrieDispatchServicePort,
+    D: DecisionDagServicePort,
 {
     let view = sc.active_view(sc_scratch);
     let root_facts = tree.node(root_idx);
@@ -384,7 +383,7 @@ where
         let mut session = D::Session::from((dispatcher, &mut td_scratch, tree));
         session.dispatch(
             view,
-            TrieDispatchInput {
+            DecisionDagInput {
                 program,
                 source: SourceBytes(src),
                 ancestors: &[],
@@ -393,7 +392,7 @@ where
                 nbytes: SourceBytes(&src[lo..hi]),
                 trie_id,
             },
-            TrieDispatchOutput {
+            DecisionDagOutput {
                 candidates: &mut cands,
                 resumes: &mut resumes,
                 hits: &mut hits,
@@ -632,7 +631,7 @@ fn root_only_and_single_child_captured_clauses_compile_to_direct_leaf_with_zero_
     );
     let tree = CountingTree(&provider);
     prepare_tables_for(&sc, &mut sc_scratch, &tree, &program, SourceBytes(src));
-    let dispatcher = trie_dispatch::factory::new(QuietKit);
+    let dispatcher = decision_dag::factory::new(QuietKit);
 
     let (c1, r1, h1, dl1, _) =
         dispatch_single_root(&sc, &sc_scratch, &dispatcher, &tree, &program, 1, src)?;

@@ -6,7 +6,7 @@ use super::types::{
     Cand, MatchTarget, MatcherScratch, MatcherState, MatcherWorkerScratch, RootNode,
     RootTokenCache, RootTokenState, TokenRootAnchor, VmRun,
 };
-use crate::direct_match::concepts::trie_dispatch::interface::DagResumeHit;
+use crate::direct_match::concepts::decision_dag::interface::DagResumeHit;
 use crate::direct_match::concepts::vm_ir::trie::MAX_DAG_RESUME_NODES;
 use crate::direct_match::schema::internal::{AncKindsRef, DirectBoundNode};
 use crate::direct_match::schema::{

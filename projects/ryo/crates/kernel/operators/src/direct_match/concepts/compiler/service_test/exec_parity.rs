@@ -3,7 +3,7 @@
 use super::member_key_plan;
 use crate::direct_match::concepts::compiler::interface::CompilerServicePort as _;
 use crate::direct_match::concepts::{
-    compiler, evaluator, flow_reachability, matcher, screener, token_roots, trie_dispatch,
+    compiler, decision_dag, evaluator, flow_reachability, matcher, screener, token_roots,
 };
 use crate::direct_match::errors::DirectCompileError;
 use crate::direct_match::interface::DirectMatchServicePort as _;
@@ -328,7 +328,7 @@ fn run_plans(
     let runner = walk_runner::factory::new(
         pass,
         matcher::factory::new(Off),
-        trie_dispatch::factory::new(Off),
+        decision_dag::factory::new(Off),
         eval,
         Off,
     );

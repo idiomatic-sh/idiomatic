@@ -18,27 +18,27 @@ members = [
   "crates/engine",
   "crates/workflows/*",
   "crates/edges/sdk",
-  "crates/languages/interface",
-  "crates/languages/adapters/*",
-  "crates/languages/adapters/*/src",
+  "crates/languages/providers/interface",
+  "crates/languages/providers/adapters/*",
+  "crates/languages/providers/adapters/*/src",
 ]
 dependencies = [
   { package = "idiomatic.arch", path = "../../tastemaker" },
   { package = "idiomatic.ryo", path = "tastemaker" },
   { package = "idiomatic.ryo.kernel", path = "crates/kernel/tastemaker" },
   { package = "idiomatic.ryo.engine", path = "crates/engine/tastemaker" },
-  { package = "idiomatic.ryo.language", path = "crates/languages/interface/tastemaker" },
+  { package = "idiomatic.ryo.language", path = "crates/languages/providers/interface/tastemaker" },
 ]
 # Parser fixtures include deliberately malformed source and manifests.
 rules-exclude = [
-  "crates/languages/adapters/*/tests/fixtures/relations/*/input.*",
-  "crates/languages/adapters/*/tests/fixtures/suite/**",
-  "crates/languages/adapters/*/tests/fixtures/corpus/**",
-  "crates/languages/adapters/*/tests/fixtures/spelled/**",
-  "crates/languages/adapters/*/tests/fixtures/standard/**",
-  "crates/languages/adapters/*/tests/fixtures/manifests/packages/**",
-  "crates/languages/adapters/go/tests/fixtures/manifests/workspace/skip/**",
-  "crates/languages/adapters/*/tests/fixtures/manifests/invalid-*/**",
+  "crates/languages/providers/adapters/*/tests/fixtures/relations/*/input.*",
+  "crates/languages/providers/adapters/*/tests/fixtures/suite/**",
+  "crates/languages/providers/adapters/*/tests/fixtures/corpus/**",
+  "crates/languages/providers/adapters/*/tests/fixtures/spelled/**",
+  "crates/languages/providers/adapters/*/tests/fixtures/standard/**",
+  "crates/languages/providers/adapters/*/tests/fixtures/manifests/packages/**",
+  "crates/languages/providers/adapters/go/tests/fixtures/manifests/workspace/skip/**",
+  "crates/languages/providers/adapters/*/tests/fixtures/manifests/invalid-*/**",
 ]
 
 [[specs]]
@@ -63,11 +63,11 @@ include = ["crates"]
 
 [[specs]]
 spec = "idiomatic.ryo.language/language-contract"
-include = ["crates/languages/interface"]
+include = ["crates/languages/providers/interface"]
 
 [[specs]]
 spec = "idiomatic.ryo.language/language-crate"
-include = ["crates/languages/adapters/{lang}"]
+include = ["crates/languages/providers/adapters/{lang}"]
 
 [[specs]]
 spec = "idiomatic.ryo.language/linked-providers"

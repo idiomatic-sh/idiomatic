@@ -5,7 +5,7 @@
 use super::super::concepts::compiler;
 use super::super::concepts::compiler::interface::CompilerServicePort as _;
 use super::super::concepts::{
-    evaluator, flow_reachability, matcher, screener, token_roots, trie_dispatch,
+    decision_dag, evaluator, flow_reachability, matcher, screener, token_roots,
 };
 use super::super::interface::DirectMatchServicePort as _;
 use super::super::schema::hit_slab::HitSlab;
@@ -67,7 +67,7 @@ fn measure_pass_slab<P, M, Td>(
 where
     P: WalkPassServicePort,
     M: matcher::interface::MatcherServicePort,
-    Td: trie_dispatch::interface::TrieDispatchServicePort,
+    Td: decision_dag::interface::DecisionDagServicePort,
 {
     let mut pass_scratch = pass_svc.new_scratch();
     let mut matcher_scratch = matcher_svc.new_scratch();
@@ -271,7 +271,7 @@ fn run_slab_probe(
         QuietKit,
     );
     let matcher_svc = matcher::factory::new(QuietKit);
-    let trie_svc = trie_dispatch::factory::new(QuietKit);
+    let trie_svc = decision_dag::factory::new(QuietKit);
     let tree = FixtureTree(provider);
     measure_pass_slab(&pass_svc, &matcher_svc, &trie_svc, program, &tree, source)
 }

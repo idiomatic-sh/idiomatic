@@ -17,10 +17,10 @@ use ryo_language::walk::concepts::tree_consumer::interface::{
 };
 use ryo_language::{ByteSpan, Flag, NameText};
 use ryo_operators::direct_match::concepts::compiler::interface::CompilerServicePort;
+use ryo_operators::direct_match::concepts::decision_dag::interface::DecisionDagServicePort;
 use ryo_operators::direct_match::concepts::matcher::interface::MatcherServicePort;
-use ryo_operators::direct_match::concepts::trie_dispatch::interface::TrieDispatchServicePort;
 use ryo_operators::direct_match::concepts::{
-    compiler, evaluator, flow_reachability, matcher, screener, token_roots, trie_dispatch,
+    compiler, decision_dag, evaluator, flow_reachability, matcher, screener, token_roots,
 };
 use ryo_operators::direct_match::interface::DirectMatchServicePort;
 use ryo_operators::direct_match::schema::{
@@ -37,7 +37,7 @@ use ryo_replay::{
 };
 
 /// Tree consumer probing `PreorderVisitorServicePort::interest` and `visit_leaf` on `walk_pass`.
-struct PassProbe<'a, P: WalkPassServicePort, M: MatcherServicePort, Td: TrieDispatchServicePort> {
+struct PassProbe<'a, P: WalkPassServicePort, M: MatcherServicePort, Td: DecisionDagServicePort> {
     /// Walk pass service under test.
     pass: &'a P,
     /// Walk pass scratch paired with `pass`.
@@ -45,7 +45,7 @@ struct PassProbe<'a, P: WalkPassServicePort, M: MatcherServicePort, Td: TrieDisp
     /// Matcher service paired with `pass`.
     matcher: &'a M,
     /// Trie dispatch service paired with `pass`.
-    trie_dispatch: &'a Td,
+    decision_dag: &'a Td,
     /// Compiled program under test.
     program: &'a DirectProgram,
     /// Borrowed source bytes for the walk.
@@ -60,7 +60,7 @@ struct PassProbeWalk<
     'p,
     P: WalkPassServicePort,
     M: MatcherServicePort,
-    Td: TrieDispatchServicePort,
+    Td: DecisionDagServicePort,
     T,
 > {
     /// Outer probe state.
@@ -69,7 +69,7 @@ struct PassProbeWalk<
     tree: &'a T,
 }
 
-impl<'a, 'p, P: WalkPassServicePort, M: MatcherServicePort, Td: TrieDispatchServicePort, T>
+impl<'a, 'p, P: WalkPassServicePort, M: MatcherServicePort, Td: DecisionDagServicePort, T>
     From<(&'a mut PassProbe<'p, P, M, Td>, &'a T)> for PassProbeWalk<'a, 'p, P, M, Td, T>
 {
     fn from((probe, tree): (&'a mut PassProbe<'p, P, M, Td>, &'a T)) -> Self {
@@ -80,7 +80,7 @@ impl<'a, 'p, P: WalkPassServicePort, M: MatcherServicePort, Td: TrieDispatchServ
 /// No-op lexical walk for `PassProbe`.
 struct PassProbeLexicalWalk;
 
-impl<'a, 'p, P: WalkPassServicePort, M: MatcherServicePort, Td: TrieDispatchServicePort, L>
+impl<'a, 'p, P: WalkPassServicePort, M: MatcherServicePort, Td: DecisionDagServicePort, L>
     From<(&'a mut PassProbe<'p, P, M, Td>, &'a L)> for PassProbeLexicalWalk
 {
     fn from(_: (&'a mut PassProbe<'p, P, M, Td>, &'a L)) -> Self {
@@ -94,7 +94,7 @@ impl TreeWalkServicePort for PassProbeLexicalWalk {
     }
 }
 
-impl<'p, P: WalkPassServicePort, M: MatcherServicePort, Td: TrieDispatchServicePort>
+impl<'p, P: WalkPassServicePort, M: MatcherServicePort, Td: DecisionDagServicePort>
     TreeConsumerServicePort for PassProbe<'p, P, M, Td>
 {
     fn finish_unreported(&mut self) {}
@@ -115,14 +115,14 @@ impl<P, M, Td, T> TreeWalkServicePort for PassProbeWalk<'_, '_, P, M, Td, T>
 where
     P: WalkPassServicePort,
     M: MatcherServicePort,
-    Td: TrieDispatchServicePort,
+    Td: DecisionDagServicePort,
     T: SyntaxTreeServicePort,
 {
     fn run(&mut self) -> Result<(), WalkError> {
         let mut m_scratch = self.probe.matcher.new_scratch();
         let mut m_sess = M::Session::from((self.probe.matcher, &mut m_scratch, self.tree));
-        let mut td_scratch = self.probe.trie_dispatch.new_scratch();
-        let mut td_sess = Td::Session::from((self.probe.trie_dispatch, &mut td_scratch, self.tree));
+        let mut td_scratch = self.probe.decision_dag.new_scratch();
+        let mut td_sess = Td::Session::from((self.probe.decision_dag, &mut td_scratch, self.tree));
         let mut observer = QuietObserver;
         let input = WalkPassInput {
             program: self.probe.program,
@@ -183,12 +183,12 @@ pub(crate) fn verify_surface() -> Result<(), ReplayError> {
 
     let probe_provider = FixtureProvider::for_source(source.as_bytes());
     let probe_matcher = matcher::factory::new(Off);
-    let probe_td = trie_dispatch::factory::new(Off);
+    let probe_td = decision_dag::factory::new(Off);
     let mut probe = PassProbe {
         pass: &pass,
         pass_scratch: &mut pass_scratch,
         matcher: &probe_matcher,
-        trie_dispatch: &probe_td,
+        decision_dag: &probe_td,
         program: &program,
         source: SourceBytes::from(source.as_bytes()),
         observed_interest: NodeInterest::SkipSubtree,
@@ -214,7 +214,7 @@ pub(crate) fn verify_surface() -> Result<(), ReplayError> {
     let runner = walk_runner::factory::new(
         pass,
         matcher::factory::new(Off),
-        trie_dispatch::factory::new(Off),
+        decision_dag::factory::new(Off),
         eval,
         Off,
     );
@@ -254,7 +254,7 @@ fn run_walk_runner_with_kits(
     let runner = walk_runner::factory::new(
         pass,
         matcher::factory::new(Off),
-        trie_dispatch::factory::new(Off),
+        decision_dag::factory::new(Off),
         eval,
         runner_kit,
     );

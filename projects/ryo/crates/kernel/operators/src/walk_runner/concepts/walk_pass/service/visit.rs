@@ -2,6 +2,9 @@
 
 use super::lines::span_contains_any_rule_hit;
 use super::{WalkPassReader, WalkPassService, slice_span};
+use crate::direct_match::concepts::decision_dag::interface::{
+    DagResumeHit, DecisionDagInput, DecisionDagOutput, DecisionDagSessionServicePort,
+};
 use crate::direct_match::concepts::matcher::interface::MatcherSessionServicePort;
 use crate::direct_match::concepts::matcher::types::{
     MatchTarget, NodeStep, RootTokenCache, TokenRootAnchor,
@@ -10,9 +13,6 @@ use crate::direct_match::concepts::screener::constants::KF_CACHE_TOKS;
 use crate::direct_match::concepts::screener::interface::ScreenerServicePort;
 use crate::direct_match::concepts::token_roots::interface::{
     TokenRootInput, TokenRootsServicePort, TokenRootsSessionServicePort as _,
-};
-use crate::direct_match::concepts::trie_dispatch::interface::{
-    DagResumeHit, TrieDispatchInput, TrieDispatchOutput, TrieDispatchSessionServicePort,
 };
 use crate::direct_match::concepts::vm_ir::schema::{TRIE_EMPTY, TrieId};
 use crate::direct_match::concepts::vm_ir::trie::eval::trie_is_empty;
@@ -72,7 +72,7 @@ where
     T: SyntaxTreeServicePort,
     O: ExecutionObserver,
     MS: MatcherSessionServicePort<T::Node>,
-    TDS: TrieDispatchSessionServicePort<T::Node>,
+    TDS: DecisionDagSessionServicePort<T::Node>,
 {
     /// Lazily validate and slice `ctx.facts.span` out of `source` at most once per active node.
     #[inline]
@@ -248,7 +248,7 @@ where
                 .owner
                 .screener
                 .active_view(&self.reader.scratch.screener);
-            let input = TrieDispatchInput {
+            let input = DecisionDagInput {
                 program,
                 source,
                 ancestors: &self.reader.ancestors,
@@ -257,10 +257,10 @@ where
                 nbytes,
                 trie_id,
             };
-            self.reader.trie_dispatch.dispatch(
+            self.reader.decision_dag.dispatch(
                 active,
                 input,
-                TrieDispatchOutput {
+                DecisionDagOutput {
                     candidates: &mut self.reader.scratch.candidates,
                     resumes: &mut self.reader.dag_resumes,
                     hits: &mut self.reader.hits,
@@ -440,7 +440,7 @@ where
     T: SyntaxTreeServicePort,
     O: ExecutionObserver,
     MS: MatcherSessionServicePort<T::Node>,
-    TDS: TrieDispatchSessionServicePort<T::Node>,
+    TDS: DecisionDagSessionServicePort<T::Node>,
 {
     let started = reader
         .input

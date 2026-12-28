@@ -8,7 +8,7 @@ use ryo_language::walk::concepts::syntax_tree_provider::interface::SyntaxTreePro
 use ryo_operators::direct_match::concepts::compiler::interface::CompilerServicePort as _;
 use ryo_operators::direct_match::concepts::flow_reachability::interface::FlowReachabilityServicePort as _;
 use ryo_operators::direct_match::concepts::{
-    compiler, evaluator, flow_reachability, matcher, screener, token_roots, trie_dispatch,
+    compiler, decision_dag, evaluator, flow_reachability, matcher, screener, token_roots,
 };
 use ryo_operators::direct_match::interface::DirectMatchServicePort as _;
 use ryo_operators::direct_match::schema::{FileContext, ScreenMode};
@@ -37,7 +37,7 @@ fn direct_match_executes_node_and_token_clauses_end_to_end() {
     let runner = walk_runner::factory::new(
         pass,
         matcher::factory::new(Off),
-        trie_dispatch::factory::new(Off),
+        decision_dag::factory::new(Off),
         eval,
         Off,
     );

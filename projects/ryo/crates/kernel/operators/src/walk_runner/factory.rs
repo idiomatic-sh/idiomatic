@@ -3,9 +3,9 @@
 use super::concepts::walk_pass::interface::WalkPassServicePort;
 use super::interface::WalkRunnerServicePort;
 use super::service::WalkRunnerService;
+use crate::direct_match::concepts::decision_dag::interface::DecisionDagServicePort;
 use crate::direct_match::concepts::evaluator::interface::EvaluatorServicePort;
 use crate::direct_match::concepts::matcher::interface::MatcherServicePort;
-use crate::direct_match::concepts::trie_dispatch::interface::TrieDispatchServicePort;
 use instrumentation::Instruments;
 
 /// Construct a profiled `WalkRunnerServicePort` from edge-selected collaborator ports.
@@ -13,16 +13,16 @@ use instrumentation::Instruments;
 pub fn new<P, M, Td, E, I>(
     pass: P,
     matcher: M,
-    trie_dispatch: Td,
+    decision_dag: Td,
     evaluator: E,
     instruments: I,
 ) -> impl WalkRunnerServicePort
 where
     P: WalkPassServicePort,
     M: MatcherServicePort,
-    Td: TrieDispatchServicePort,
+    Td: DecisionDagServicePort,
     E: EvaluatorServicePort,
     I: Instruments,
 {
-    WalkRunnerService::new(pass, matcher, trie_dispatch, evaluator, instruments)
+    WalkRunnerService::new(pass, matcher, decision_dag, evaluator, instruments)
 }

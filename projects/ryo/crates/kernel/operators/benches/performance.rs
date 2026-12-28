@@ -5,8 +5,8 @@ use std::io;
 use std::io::{Error, Result as IoResult};
 use std::path::Path;
 use suites::direct_match::{
-    CompilerReplay, DirectMatchReplay, EvaluatorReplay, FlowReachabilityReplay, MatcherReplay,
-    ScreenerReplay, TokenRootsReplay, TrieDispatchReplay,
+    CompilerReplay, DecisionDagReplay, DirectMatchReplay, EvaluatorReplay, FlowReachabilityReplay,
+    MatcherReplay, ScreenerReplay, TokenRootsReplay,
 };
 use suites::walk_runner::{WalkPassReplay, WalkRunnerReplay};
 
@@ -28,7 +28,7 @@ fn replay() -> Result<(), ReplayError> {
     suite.run::<DirectMatchReplay>(Capture::manifest(&direct_match_dir))?;
     suite.run::<CompilerReplay>(Capture::manifest(&direct_match_dir))?;
     suite.run::<ScreenerReplay>(Capture::manifest(&direct_match_dir))?;
-    suite.run::<TrieDispatchReplay>(Capture::manifest(&direct_match_dir))?;
+    suite.run::<DecisionDagReplay>(Capture::manifest(&direct_match_dir))?;
     suite.run::<TokenRootsReplay>(Capture::manifest(&direct_match_dir))?;
     suite.run::<MatcherReplay>(Capture::manifest(&direct_match_dir))?;
     suite.run::<EvaluatorReplay>(Capture::manifest(&direct_match_dir))?;

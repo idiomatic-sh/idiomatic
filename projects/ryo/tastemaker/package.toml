@@ -4,5 +4,5 @@ dependencies = [
   { package = "idiomatic.arch", path = "../../../tastemaker" },
   { package = "idiomatic.ryo.kernel", path = "../crates/kernel/tastemaker" },
   { package = "idiomatic.ryo.engine", path = "../crates/engine/tastemaker" },
-  { package = "idiomatic.ryo.language", path = "../crates/languages/interface/tastemaker" },
+  { package = "idiomatic.ryo.language", path = "../crates/languages/providers/interface/tastemaker" },
 ]

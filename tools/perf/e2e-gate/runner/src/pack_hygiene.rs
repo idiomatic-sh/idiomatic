@@ -1564,7 +1564,7 @@ pub(crate) fn run_pack_hygiene(args: &[String]) -> Result<(), String> {
         ));
     } else {
         let repo_root = locate_repo_root()?;
-        let adapters_dir = repo_root.join("projects/ryo/crates/languages/adapters");
+        let adapters_dir = repo_root.join("projects/ryo/crates/languages/providers/adapters");
         for pack in &CANONICAL_PACKS {
             if let Some(ref filter) = cli.mode
                 && filter != pack.mode
@@ -1903,7 +1903,7 @@ mod tests {
     #[test]
     fn canonical_packs_respect_pinned_hygiene_ratchet_ceilings() {
         let repo_root = locate_repo_root().expect("locate repo root");
-        let adapters_dir = repo_root.join("projects/ryo/crates/languages/adapters");
+        let adapters_dir = repo_root.join("projects/ryo/crates/languages/providers/adapters");
         let mut reports = Vec::with_capacity(CANONICAL_PACKS.len());
         for pack in &CANONICAL_PACKS {
             let pdir = adapters_dir

@@ -3253,11 +3253,11 @@ pub fn run_gate(args: Vec<String>) -> Result<(), String> {
         None => env::current_exe().map_err(|error| error.to_string())?,
     };
     let py_pack =
-        repo_root.join("projects/ryo/crates/languages/adapters/python/benchmarks/linters/ruff");
+        repo_root.join("projects/ryo/crates/languages/providers/adapters/python/benchmarks/linters/ruff");
     let rs_pack =
-        repo_root.join("projects/ryo/crates/languages/adapters/rust/benchmarks/linters/clippy");
+        repo_root.join("projects/ryo/crates/languages/providers/adapters/rust/benchmarks/linters/clippy");
     let ts_pack = repo_root
-        .join("projects/ryo/crates/languages/adapters/typescript/benchmarks/linters/oxlint");
+        .join("projects/ryo/crates/languages/providers/adapters/typescript/benchmarks/linters/oxlint");
     if !py_pack.is_dir() || !rs_pack.is_dir() || !ts_pack.is_dir() {
         return Err(format!(
             "linter packs missing ({}, {}, {})",
@@ -3594,7 +3594,7 @@ mod tests {
     fn archived_selection_and_observers_cannot_shrink_workload() {
         let repo_root = locate_repo_root().expect("repo root");
         let pack =
-            repo_root.join("projects/ryo/crates/languages/adapters/python/benchmarks/linters/ruff");
+            repo_root.join("projects/ryo/crates/languages/providers/adapters/python/benchmarks/linters/ruff");
         let tmp = tempfile::tempdir().expect("tempdir");
         let archive = tmp.path().join("original.json");
         let original = serde_json::json!({
@@ -4531,7 +4531,7 @@ mod tests {
 
         let pack_root = locate_repo_root()
             .unwrap()
-            .join("projects/ryo/crates/languages/adapters/python/benchmarks/linters/ruff");
+            .join("projects/ryo/crates/languages/providers/adapters/python/benchmarks/linters/ruff");
         let req_path = tmp.path().join("request.json");
         fs::write(
             &req_path,

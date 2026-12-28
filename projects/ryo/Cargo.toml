@@ -7,7 +7,7 @@ members = [
   "crates/kernel/relations",
   "crates/kernel/ryoql",
   "crates/kernel/table/interface",
-  "crates/languages/interface",
+  "crates/languages/providers/interface",
   "crates/languages/parsers/interface",
   "crates/languages/parsers/adapters/elixir",
   "crates/languages/parsers/adapters/go",
@@ -15,20 +15,20 @@ members = [
   "crates/languages/parsers/adapters/json",
   "crates/languages/parsers/adapters/yaml",
   "crates/workflows/query",
-  "crates/languages/adapters/bash",
-  "crates/languages/adapters/css",
-  "crates/languages/adapters/elixir",
-  "crates/languages/adapters/go",
-  "crates/languages/adapters/haskell",
-  "crates/languages/adapters/html",
-  "crates/languages/adapters/json",
-  "crates/languages/adapters/markdown",
-  "crates/languages/adapters/python",
-  "crates/languages/adapters/rust",
-  "crates/languages/adapters/sql",
-  "crates/languages/adapters/toml",
-  "crates/languages/adapters/typescript",
-  "crates/languages/adapters/yaml",
+  "crates/languages/providers/adapters/bash",
+  "crates/languages/providers/adapters/css",
+  "crates/languages/providers/adapters/elixir",
+  "crates/languages/providers/adapters/go",
+  "crates/languages/providers/adapters/haskell",
+  "crates/languages/providers/adapters/html",
+  "crates/languages/providers/adapters/json",
+  "crates/languages/providers/adapters/markdown",
+  "crates/languages/providers/adapters/python",
+  "crates/languages/providers/adapters/rust",
+  "crates/languages/providers/adapters/sql",
+  "crates/languages/providers/adapters/toml",
+  "crates/languages/providers/adapters/typescript",
+  "crates/languages/providers/adapters/yaml",
   "../../tools/perf/instrumentation/adapters/exclusive",
   "../../tools/perf/runners/profiler",
   "../../tools/perf/runners/replay",
@@ -40,7 +40,7 @@ resolver = "3"
 nightly = "nightly-2026-08-01"
 
 [workspace.package]
-version = "0.4.0"
+version = "0.5.0"
 edition = "2024"
 rust-version = "1.97"
 license = "MIT"

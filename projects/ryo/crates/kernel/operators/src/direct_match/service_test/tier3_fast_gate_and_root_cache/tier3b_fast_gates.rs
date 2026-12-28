@@ -8,11 +8,11 @@ use super::{
 };
 use crate::direct_match::concepts::compiler;
 use crate::direct_match::concepts::compiler::interface::CompilerServicePort as _;
+use crate::direct_match::concepts::decision_dag;
 use crate::direct_match::concepts::evaluator;
 use crate::direct_match::concepts::flow_reachability;
 use crate::direct_match::concepts::screener;
 use crate::direct_match::concepts::screener::interface::ScreenerServicePort as _;
-use crate::direct_match::concepts::trie_dispatch;
 use crate::direct_match::concepts::vm_ir::trie::{LeafOverride, TrieNode};
 use crate::direct_match::interface::DirectMatchServicePort as _;
 use crate::direct_match::schema::{FileContext, ScreenMode, SourceBytes};
@@ -128,7 +128,7 @@ fn six_level_nested_field_chain_streams_multi_children_via_direct_leaf()
     );
     let tree = CountingTree(&provider);
     prepare_tables_for(&sc, &mut sc_scratch, &tree, &program, SourceBytes(src));
-    let dispatcher = trie_dispatch::factory::new(QuietKit);
+    let dispatcher = decision_dag::factory::new(QuietKit);
     let (cands, resumes, hits, dl_emits, _) =
         dispatch_single_root(&sc, &sc_scratch, &dispatcher, &tree, &program, 1, src)?;
     assert_eq!((cands, resumes, hits, dl_emits), (0, 0, 2, 2));
@@ -223,7 +223,7 @@ fn deep_prefix_with_descendant_tail_promotes_to_resume_leaf_and_matches_identica
     );
     let tree = CountingTree(&provider);
     prepare_tables_for(&sc, &mut sc_scratch, &tree, &program, SourceBytes(src));
-    let dispatcher = trie_dispatch::factory::new(QuietKit);
+    let dispatcher = decision_dag::factory::new(QuietKit);
     let (cands, resumes, hits, _, rl_emits) =
         dispatch_single_root(&sc, &sc_scratch, &dispatcher, &tree, &program, 1, src)?;
     assert_eq!((cands, resumes, hits, rl_emits), (0, 1, 0, 1));

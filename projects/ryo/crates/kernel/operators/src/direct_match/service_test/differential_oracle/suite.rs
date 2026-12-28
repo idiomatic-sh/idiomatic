@@ -222,7 +222,7 @@ fn differential_screened_vs_unscreened() -> Result<(), DirectTestError> {
 }
 
 #[test]
-fn differential_grammar_pruned_and_trie_dispatched_vs_isolated() -> Result<(), DirectTestError> {
+fn differential_grammar_pruned_and_decision_daged_vs_isolated() -> Result<(), DirectTestError> {
     let started = Instant::now();
     let corpus_cases = corpus::build_adversarial_corpus();
     let grammar = corpus::synthetic_grammar();
@@ -268,7 +268,7 @@ fn differential_grammar_pruned_and_trie_dispatched_vs_isolated() -> Result<(), D
     }
     assert!(
         started.elapsed().as_millis() < 2000,
-        "differential_grammar_pruned_and_trie_dispatched_vs_isolated exceeded 2s budget"
+        "differential_grammar_pruned_and_decision_daged_vs_isolated exceeded 2s budget"
     );
     Ok(())
 }

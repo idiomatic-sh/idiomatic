@@ -19,7 +19,6 @@ cache-names-once = "0.1.0"
 case-expectation = "0.1.0"
 case-vocabulary = "0.2.0"
 cases-not-empty = "0.1.0"
-catalog-lists-every-item = "0.1.0"
 catch-all-names = "0.1.0"
 client-at-adapter = "0.3.1"
 closed-test-targets = "0.1.1"
@@ -27,7 +26,6 @@ closed-vocabulary-mapping = "0.1.0"
 collection-contract-test = "0.2.3"
 collection-directory = "0.1.0"
 collection-members = ["0.2.0", "0.3.0"]
-compiler-ui = "0.2.1"
 component-construction-at-root = "0.2.5"
 component-factory-shape = "0.1.2"
 component-module = "0.1.0"
@@ -267,7 +265,6 @@ adapter = "0.5.14"
 application-service = "0.2.17"
 collection = "0.1.12"
 collection-contracts = "0.3.3"
-compile-fail-suite = "0.1.1"
 component-evidence = "0.1.20"
 component-factory = "0.1.5"
 concept = ["0.2.17", "0.3.19"]
@@ -311,7 +308,6 @@ clippy-config = "0.3.0"
 collection = "0.1.1"
 collection-member = "0.1.2"
 collections = "0.1.0"
-compile-fail = "0.2.1"
 component-constructor = "0.1.3"
 concept-module = "0.1.2"
 concepts-module = "0.1.1"
@@ -335,9 +331,6 @@ subconcept-module = "0.1.2"
 tastemaker-lock = "0.1.0"
 test-group-module = "0.2.0"
 types = "0.1.0"
-ui-case = "0.1.0"
-ui-pass = "0.1.0"
-ui-stderr = "0.1.0"
 unchecked = "0.1.0"
 unit-test = ["0.1.0", "0.1.1"]
 value = "0.1.0"
@@ -365,7 +358,6 @@ dependencies = ["idiomatic.arch"]
 
 [packages."idiomatic.ryo.kernel".rules]
 plan-port-exposes-explain = "0.1.0"
-registered-relation-trait = "0.1.2"
 relation-columns-by-name = "0.1.0"
 
 [packages."idiomatic.ryo.kernel".specs]
@@ -374,7 +366,7 @@ relation-catalog = "0.1.5"
 relations-crate = "0.1.1"
 
 [packages."idiomatic.ryo.language"]
-path = "crates/languages/interface/tastemaker"
+path = "crates/languages/providers/interface/tastemaker"
 dependencies = ["idiomatic.arch"]
 
 [packages."idiomatic.ryo.language".rules]

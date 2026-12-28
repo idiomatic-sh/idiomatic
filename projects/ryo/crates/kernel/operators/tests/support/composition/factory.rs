@@ -404,7 +404,7 @@ impl SyntaxTreeProviderServicePort for FixtureProvider {
     }
 }
 
-/// Build a 2-plan pack exercising both node-root (`trie_dispatch`, `fast_gate`, `matcher`) and token-root (`token_roots`) execution.
+/// Build a 2-plan pack exercising both node-root (`decision_dag`, `fast_gate`, `matcher`) and token-root (`token_roots`) execution.
 pub(crate) fn build_sample_pack(target: &str) -> (Vec<GrammarClosure>, Vec<MatchPlan>) {
     let node_plan = MatchPlan {
         first: MatchClause {

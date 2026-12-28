@@ -16,8 +16,8 @@ name = "ryo_ryoql"
 
 [dependencies]
 instrumentation = { package = "idiomatic-instrumentation", path = "../../../../../tools/perf/instrumentation/interface", version = "0.1.0" }
-ryo_table = { package = "idiomatic-sh-ryo-table", path = "../table/interface", version = "0.4.0" }
-ryo_relations = { package = "idiomatic-sh-ryo-relations", path = "../relations", version = "0.4.0" }
+ryo_table = { package = "idiomatic-sh-ryo-table", path = "../table/interface", version = "0.5.0" }
+ryo_relations = { package = "idiomatic-sh-ryo-relations", path = "../relations", version = "0.5.0" }
 
 [dev-dependencies]
 dhat.workspace = true

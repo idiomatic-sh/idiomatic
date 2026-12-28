@@ -10,7 +10,7 @@ use ryo_operators::direct_match::concepts::evaluator::interface::EvaluatorServic
 use ryo_operators::direct_match::concepts::flow_reachability::interface::FlowReachabilityServicePort;
 use ryo_operators::direct_match::concepts::screener::interface::ScreenerServicePort;
 use ryo_operators::direct_match::concepts::{
-    compiler, evaluator, flow_reachability, matcher, screener, token_roots, trie_dispatch,
+    compiler, decision_dag, evaluator, flow_reachability, matcher, screener, token_roots,
 };
 use ryo_operators::direct_match::interface::DirectMatchServicePort;
 use ryo_operators::direct_match::schema::{
@@ -134,7 +134,7 @@ pub(crate) fn verify_surface() -> Result<(), ReplayError> {
     let runner = walk_runner::factory::new(
         pass,
         matcher::factory::new(Off),
-        trie_dispatch::factory::new(Off),
+        decision_dag::factory::new(Off),
         eval,
         Off,
     );
@@ -178,7 +178,7 @@ struct DirectKits<D, S, T, K, M, E> {
     direct: D,
     /// Instrumentation kit for `screener`.
     screener: S,
-    /// Instrumentation kit for `trie_dispatch`.
+    /// Instrumentation kit for `decision_dag`.
     trie: T,
     /// Instrumentation kit for `token_roots`.
     token: K,
@@ -213,7 +213,7 @@ where
     let runner = walk_runner::factory::new(
         pass,
         matcher::factory::new(kits.matcher),
-        trie_dispatch::factory::new(kits.trie),
+        decision_dag::factory::new(kits.trie),
         eval,
         Off,
     );
@@ -346,11 +346,11 @@ impl ReplayCase<RecordingKit> for ScreenerReplay {
     }
 }
 
-/// Replay for `src/direct_match/concepts/trie_dispatch/service.rs`.
-pub(crate) struct TrieDispatchReplay;
+/// Replay for `src/direct_match/concepts/decision_dag/service.rs`.
+pub(crate) struct DecisionDagReplay;
 
-impl ReplayCase<RecordingKit> for TrieDispatchReplay {
-    const OPERATION: OperationId = OperationId::new("operators.direct_match.trie_dispatch");
+impl ReplayCase<RecordingKit> for DecisionDagReplay {
+    const OPERATION: OperationId = OperationId::new("operators.direct_match.decision_dag");
     type Prepared = CompiledFixture;
     type Expected = usize;
     type Output<'a> = Result<usize, ReplayError>;

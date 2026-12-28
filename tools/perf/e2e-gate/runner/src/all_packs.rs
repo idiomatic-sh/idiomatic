@@ -171,7 +171,7 @@ pub(crate) fn parse_single_pack_mode(mode: &str) -> Option<PackLanguage> {
 
 pub(crate) fn canonical_pack_dir(language_dir: &str, linter_dir: &str) -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../../../projects/ryo/crates/languages/adapters")
+        .join("../../../../projects/ryo/crates/languages/providers/adapters")
         .join(language_dir)
         .join("benchmarks/linters")
         .join(linter_dir)

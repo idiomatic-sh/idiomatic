@@ -29,7 +29,7 @@ emit found subject "file" key("file", "target", "package", "kind");
 
 [params.allowed-local-paths]
 type = "set<string>"
-description = "Glob patterns of resolved workspace-relative target manifest paths that governed tool crates are permitted to depend on locally (for example `**/crates/edges/sdk/Cargo.toml`, `**/crates/languages/adapters/*/Cargo.toml`, and `tools/**/Cargo.toml`)."
+description = "Glob patterns of resolved workspace-relative target manifest paths that governed tool crates are permitted to depend on locally (for example `**/crates/edges/sdk/Cargo.toml`, `**/crates/languages/providers/adapters/*/Cargo.toml`, and `tools/**/Cargo.toml`)."
 
 [params.forbidden-packages]
 type = "set<string>"
@@ -42,13 +42,13 @@ help = "Route tool and benchmark execution through the public SDK crate (`crates
 
 [given]
 include = ["tools/**/Cargo.toml"]
-params = { allowed-local-paths = ["**/crates/edges/sdk/Cargo.toml", "**/crates/languages/adapters/*/Cargo.toml", "crates/edges/sdk/Cargo.toml", "crates/languages/adapters/*/Cargo.toml", "tools/**/Cargo.toml"], forbidden-packages = ["oxc_*", "oxc-*", "ruff_*", "ruff-*", "ra_ap_*", "tree-sitter*", "tree_sitter*", "demo-kernel-*"] }
+params = { allowed-local-paths = ["**/crates/edges/sdk/Cargo.toml", "**/crates/languages/providers/adapters/*/Cargo.toml", "crates/edges/sdk/Cargo.toml", "crates/languages/providers/adapters/*/Cargo.toml", "tools/**/Cargo.toml"], forbidden-packages = ["oxc_*", "oxc-*", "ruff_*", "ruff-*", "ra_ap_*", "tree-sitter*", "tree_sitter*", "demo-kernel-*"] }
 files.'Cargo.toml' = '''
 [workspace]
 resolver = "3"
 members = [
   "crates/edges/sdk",
-  "crates/languages/adapters/rust",
+  "crates/languages/providers/adapters/rust",
   "crates/engine",
   "crates/kernel/operators",
   "crates/kernel/plan",
@@ -64,13 +64,13 @@ version = "0.1.0"
 edition = "2024"
 '''
 files.'crates/edges/sdk/src/lib.rs' = ''
-files.'crates/languages/adapters/rust/Cargo.toml' = '''
+files.'crates/languages/providers/adapters/rust/Cargo.toml' = '''
 [package]
 name = "demo-rust"
 version = "0.1.0"
 edition = "2024"
 '''
-files.'crates/languages/adapters/rust/src/lib.rs' = ''
+files.'crates/languages/providers/adapters/rust/src/lib.rs' = ''
 files.'crates/engine/Cargo.toml' = '''
 [package]
 name = "demo-engine"
@@ -117,7 +117,7 @@ fixtures = []
 
 [dependencies]
 demo_sdk = { package = "demo-sdk", path = "../../../crates/edges/sdk" }
-demo_rust = { package = "demo-rust", path = "../../../crates/languages/adapters/rust" }
+demo_rust = { package = "demo-rust", path = "../../../crates/languages/providers/adapters/rust" }
 demo_instrumentation = { package = "demo-instrumentation", path = "../instrumentation/interface" }
 serde = "1"
 
@@ -128,7 +128,7 @@ files.'tools/perf/runner/src/lib.rs' = ''
 
 [[scenarios]]
 id = "allowed-sdk-adapters-and-tools-pass"
-scenario = "A tool crate depending only on crates/edges/sdk, crates/languages/adapters/*, tools/perf/instrumentation/*, ordinary registry crates, and itself passes."
+scenario = "A tool crate depending only on crates/edges/sdk, crates/languages/providers/adapters/*, tools/perf/instrumentation/*, ordinary registry crates, and itself passes."
 
 [[scenarios]]
 id = "standalone-nested-workspace-sdk-only-passes"
@@ -140,13 +140,13 @@ version = "0.1.0"
 edition = "2024"
 '''
 given.files.'projects/demo/crates/edges/sdk/src/lib.rs' = ''
-given.files.'projects/demo/crates/languages/adapters/rust/Cargo.toml' = '''
+given.files.'projects/demo/crates/languages/providers/adapters/rust/Cargo.toml' = '''
 [package]
 name = "proj-rust"
 version = "0.1.0"
 edition = "2024"
 '''
-given.files.'projects/demo/crates/languages/adapters/rust/src/lib.rs' = ''
+given.files.'projects/demo/crates/languages/providers/adapters/rust/src/lib.rs' = ''
 given.files.'tools/perf/e2e/runner/Cargo.toml' = '''
 [package]
 name = "standalone-runner"
@@ -158,7 +158,7 @@ resolver = "3"
 
 [dependencies]
 proj_sdk = { package = "proj-sdk", path = "../../../../projects/demo/crates/edges/sdk" }
-proj_rust = { package = "proj-rust", path = "../../../../projects/demo/crates/languages/adapters/rust" }
+proj_rust = { package = "proj-rust", path = "../../../../projects/demo/crates/languages/providers/adapters/rust" }
 demo_instrumentation = { package = "demo-instrumentation", path = "../../instrumentation/interface" }
 serde = "1"
 '''

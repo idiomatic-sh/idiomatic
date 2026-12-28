@@ -4,11 +4,11 @@ use super::lines::span_contains_any_tok;
 use super::{
     TokenSpanMatch, WalkBalanceState, WalkPassReader, WalkPassService, classify_dispatch, visit,
 };
+use crate::direct_match::concepts::decision_dag::interface::DecisionDagSessionServicePort;
 use crate::direct_match::concepts::matcher::interface::MatcherSessionServicePort;
 use crate::direct_match::concepts::screener::constants::{KF_ACTIVE, KF_DESCEND};
 use crate::direct_match::concepts::screener::interface::ScreenerServicePort;
 use crate::direct_match::concepts::token_roots::interface::TokenRootsServicePort;
-use crate::direct_match::concepts::trie_dispatch::interface::TrieDispatchSessionServicePort;
 use crate::direct_match::schema::ExecutionObserver;
 use crate::walk_runner::concepts::walk_pass::types::SpatialSpan;
 use instrumentation::{Instruments, PointName};
@@ -26,7 +26,7 @@ impl<
     T: SyntaxTreeServicePort,
     O: ExecutionObserver,
     MS: MatcherSessionServicePort<T::Node>,
-    TDS: TrieDispatchSessionServicePort<T::Node>,
+    TDS: DecisionDagSessionServicePort<T::Node>,
 > PreorderVisitorServicePort<T::Node>
     for WalkPassReader<'_, '_, WalkPassService<Sc, Tr, I>, T, O, MS, TDS>
 {

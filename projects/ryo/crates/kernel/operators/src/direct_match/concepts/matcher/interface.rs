@@ -1,7 +1,7 @@
 //! Contract for the zero-alloc flat register VM structural matcher.
 
 use super::types::{MatchTarget, MatcherScratch, RootTokenCache, TokenRootAnchor};
-use crate::direct_match::concepts::trie_dispatch::interface::DagResumeHit;
+use crate::direct_match::concepts::decision_dag::interface::DagResumeHit;
 use crate::direct_match::schema::{ClauseId, CompiledClause, DirectProgram};
 use instrumentation::Instruments;
 use ryo_language::connection::errors::WalkError;

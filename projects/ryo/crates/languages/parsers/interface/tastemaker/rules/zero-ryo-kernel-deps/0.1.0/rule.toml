@@ -16,7 +16,7 @@ emit rows subject "file" key("file", "dep");
 [diagnostic]
 primary = "file"
 message = "standalone parser crate depends on Ryo internal crate `{dep}`"
-help = "Depend only on `idiomatic-sh-ryo-parser` (`ryo_parser`). Keep Ryo kernel, engine, and language-provider wiring inside `crates/languages/adapters/<lang>`."
+help = "Depend only on `idiomatic-sh-ryo-parser` (`ryo_parser`). Keep Ryo kernel, engine, and language-provider wiring inside `crates/languages/providers/adapters/<lang>`."
 
 [given]
 include = ["**/Cargo.toml"]

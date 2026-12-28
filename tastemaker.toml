@@ -100,7 +100,7 @@ description = "Every tool and benchmark crate must go through the public SDK (`c
 [rules.params]
 allowed-local-paths = [
   "projects/*/crates/edges/sdk/Cargo.toml",
-  "projects/*/crates/languages/adapters/*/Cargo.toml",
+  "projects/*/crates/languages/providers/adapters/*/Cargo.toml",
   "tools/**/Cargo.toml",
 ]
 forbidden-packages = [

@@ -1052,7 +1052,7 @@ def test_product_scoped_pr_selection() -> None:
     ryo_engine = changed("projects/ryo/crates/engine/src/lib.rs")
     assert [c.crate for c in ryo_engine.crates] == ["engine", "query", "sdk"]
     # SDK callers choose their providers.
-    ryo_css = changed("projects/ryo/crates/languages/adapters/css/src/lib.rs")
+    ryo_css = changed("projects/ryo/crates/languages/providers/adapters/css/src/lib.rs")
     assert [c.crate for c in ryo_css.crates] == ["css"]
     gate = changes_composition.build_changes()
     assert gate.workspace_rows(ryo_css)[0]["packages"] == "idiomatic-sh-ryo-css"

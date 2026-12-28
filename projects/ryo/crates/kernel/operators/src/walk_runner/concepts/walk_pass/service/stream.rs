@@ -1,10 +1,10 @@
 //! Bounded streaming `HitSlab` flush helpers and preorder visitor wrapper for `walk_pass`.
 
 use super::{WalkPassReader, WalkPassService};
+use crate::direct_match::concepts::decision_dag::interface::DecisionDagSessionServicePort;
 use crate::direct_match::concepts::matcher::interface::MatcherSessionServicePort;
 use crate::direct_match::concepts::screener::interface::ScreenerServicePort;
 use crate::direct_match::concepts::token_roots::interface::TokenRootsServicePort;
-use crate::direct_match::concepts::trie_dispatch::interface::TrieDispatchSessionServicePort;
 use crate::direct_match::schema::ExecutionObserver;
 use crate::direct_match::schema::hit_slab::HitSlab;
 use instrumentation::Instruments;
@@ -77,7 +77,7 @@ where
     T: SyntaxTreeServicePort,
     O: ExecutionObserver,
     MS: MatcherSessionServicePort<T::Node>,
-    TDS: TrieDispatchSessionServicePort<T::Node>,
+    TDS: DecisionDagSessionServicePort<T::Node>,
     F: FnMut(&mut HitSlab<T::Node>) -> Result<(), WalkError>,
 {
     #[inline]

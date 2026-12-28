@@ -10,7 +10,7 @@ use super::super::schema::CompareCell;
 use super::{MiniProvider, sample_vocab, text};
 use crate::direct_match::concepts::evaluator::interface::EvaluatorSessionServicePort as _;
 use crate::direct_match::concepts::{
-    evaluator, flow_reachability, matcher, screener, token_roots, trie_dispatch,
+    decision_dag, evaluator, flow_reachability, matcher, screener, token_roots,
 };
 use crate::direct_match::interface::DirectMatchServicePort as _;
 use crate::direct_match::schema::hit_slab::HitSlab;
@@ -141,7 +141,7 @@ fn run_extract(
     let runner = walk_runner::factory::new(
         pass,
         matcher::factory::new(Off),
-        trie_dispatch::factory::new(Off),
+        decision_dag::factory::new(Off),
         eval,
         Off,
     );

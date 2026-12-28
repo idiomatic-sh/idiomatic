@@ -20,7 +20,7 @@ def _ryo_like_graph(tmp_path: Path) -> Workspace:
     operators = "crates/kernel/operators"
     plan = "crates/kernel/plan"
     programs = "crates/kernel/programs"
-    language = "crates/languages/interface"
+    language = "crates/languages/providers/interface"
     engine = "crates/engine"
     query = "crates/workflows/query"
     validate = "crates/workflows/validate"
@@ -30,8 +30,8 @@ def _ryo_like_graph(tmp_path: Path) -> Workspace:
     member("ryo-plan", plan, operators)
     member("ryo-programs", programs, plan)
     member("ryo-language", language, table)
-    member("ryo-python", "crates/languages/adapters/python", language)
-    member("ryo-rust", "crates/languages/adapters/rust", language)
+    member("ryo-python", "crates/languages/providers/adapters/python", language)
+    member("ryo-rust", "crates/languages/providers/adapters/rust", language)
     member("ryo-engine", engine, programs, language)
     member("ryo-query", query, engine)
     member("ryo-validate", validate, plan)
@@ -79,7 +79,7 @@ def test_fixture_file_edit_inside_language_adapter_selects_adapter_and_rdeps(tmp
     selection = service.select_targets(
         graph,
         tmp_path,
-        ["projects/ryo/crates/languages/adapters/python/tests/fixtures/suite/sample.py"],
+        ["projects/ryo/crates/languages/providers/adapters/python/tests/fixtures/suite/sample.py"],
     )
     assert selection.mode == "packages"
     assert selection.direct == ("ryo-python",)

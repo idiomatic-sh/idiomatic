@@ -12,7 +12,7 @@ use ryo_language::{ByteSpan, Count, FieldCode, Offset};
 use ryo_operators::direct_match::concepts::compiler::interface::CompilerServicePort as _;
 use ryo_operators::direct_match::concepts::flow_reachability::interface::FlowReachabilityServicePort as _;
 use ryo_operators::direct_match::concepts::{
-    compiler, evaluator, flow_reachability, matcher, screener, token_roots, trie_dispatch,
+    compiler, decision_dag, evaluator, flow_reachability, matcher, screener, token_roots,
 };
 use ryo_operators::direct_match::interface::DirectMatchServicePort as _;
 use ryo_operators::direct_match::schema::{FileContext, ScreenMode};
@@ -44,7 +44,7 @@ fn measure_direct_match() {
     let runner = walk_runner::factory::new(
         pass,
         matcher::factory::new(Off),
-        trie_dispatch::factory::new(Off),
+        decision_dag::factory::new(Off),
         eval,
         Off,
     );
@@ -151,7 +151,7 @@ fn measure_direct_match_200_hits() {
     let runner = walk_runner::factory::new(
         pass,
         matcher::factory::new(Off),
-        trie_dispatch::factory::new(Off),
+        decision_dag::factory::new(Off),
         eval,
         Off,
     );
@@ -218,7 +218,7 @@ fn assert_steady_state_budget(
     let runner = walk_runner::factory::new(
         pass,
         matcher::factory::new(Off),
-        trie_dispatch::factory::new(Off),
+        decision_dag::factory::new(Off),
         eval,
         Off,
     );

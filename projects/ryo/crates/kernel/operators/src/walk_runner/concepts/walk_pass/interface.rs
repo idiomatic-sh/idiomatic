@@ -1,9 +1,9 @@
 //! Stateless service port for per-pass preorder tree traversal, binding-root dispatch, and lexical walks.
 
 use super::types::{WalkPassInput, WalkPassScratch};
+use crate::direct_match::concepts::decision_dag::interface::DecisionDagSessionServicePort;
 use crate::direct_match::concepts::matcher::interface::MatcherSessionServicePort;
 use crate::direct_match::concepts::screener::types::{ExcludePlan, TokenRootPlan};
-use crate::direct_match::concepts::trie_dispatch::interface::TrieDispatchSessionServicePort;
 use crate::direct_match::schema::hit_slab::HitSlab;
 use crate::direct_match::schema::{
     DirectHit, DirectProgram, ExecutionObserver, FileContext, FileScreenFlags, KindFlagBits,
@@ -65,7 +65,7 @@ pub trait WalkPassServicePort {
         T: SyntaxTreeServicePort + 'p,
         O: ExecutionObserver + 'p,
         MS: MatcherSessionServicePort<T::Node> + 'p,
-        TDS: TrieDispatchSessionServicePort<T::Node> + 'p,
+        TDS: DecisionDagSessionServicePort<T::Node> + 'p,
     >: WalkPassSessionServicePort<T::Node>
         + From<(
             &'p Self,

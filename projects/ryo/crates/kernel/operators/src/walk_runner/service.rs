@@ -4,6 +4,9 @@ use super::concepts::walk_pass::interface::{WalkPassServicePort, WalkPassSession
 use super::concepts::walk_pass::types::{WalkPassInput, WalkPassScratch};
 use super::interface::WalkRunnerServicePort;
 use super::types::{ExtractTarget, MatchTarget, WalkPhase, WalkRunInput, WalkRunnerScratch};
+use crate::direct_match::concepts::decision_dag::interface::{
+    DecisionDagScratch, DecisionDagServicePort,
+};
 use crate::direct_match::concepts::evaluator::interface::{
     EvalStreamServicePort as _, EvaluatorServicePort, EvaluatorSessionServicePort as _,
     ExcludeStreamServicePort as _, ExtractStreamServicePort as _,
@@ -13,9 +16,6 @@ use crate::direct_match::concepts::matcher::interface::{
     MatcherServicePort, MatcherSessionServicePort,
 };
 use crate::direct_match::concepts::screener::types::ExcludePlan;
-use crate::direct_match::concepts::trie_dispatch::interface::{
-    TrieDispatchScratch, TrieDispatchServicePort,
-};
 use crate::direct_match::schema::hit_slab::HitSlab;
 use crate::direct_match::schema::{
     DirectHitSink, DirectProgram, ExecutionObserver, FileContext, FileScreenFlags, LexicalNoNode,
@@ -80,7 +80,7 @@ pub(super) struct WalkRunnerService<P, M, Td, E, I> {
     /// Stateless structural VM matcher service.
     matcher: M,
     /// Stateless contiguous-arena trie dispatcher.
-    trie_dispatch: Td,
+    decision_dag: Td,
     /// Stateless post-structural condition and policy evaluator.
     evaluator: E,
     /// Performance instrumentation recorder.
@@ -91,7 +91,7 @@ impl<P, M, Td, E, I> WalkRunnerService<P, M, Td, E, I>
 where
     P: WalkPassServicePort,
     M: MatcherServicePort,
-    Td: TrieDispatchServicePort,
+    Td: DecisionDagServicePort,
     E: EvaluatorServicePort,
     I: Instruments,
 {
@@ -99,14 +99,14 @@ where
     pub(super) const fn new(
         pass: P,
         matcher: M,
-        trie_dispatch: Td,
+        decision_dag: Td,
         evaluator: E,
         instruments: I,
     ) -> Self {
         Self {
             pass,
             matcher,
-            trie_dispatch,
+            decision_dag,
             evaluator,
             instruments,
         }
@@ -117,7 +117,7 @@ impl<P, M, Td, E, I> WalkRunnerServicePort for WalkRunnerService<P, M, Td, E, I>
 where
     P: WalkPassServicePort,
     M: MatcherServicePort,
-    Td: TrieDispatchServicePort,
+    Td: DecisionDagServicePort,
     E: EvaluatorServicePort,
     I: Instruments,
 {
@@ -135,7 +135,7 @@ where
         WalkRunnerScratch::new(
             self.pass.new_scratch(),
             self.matcher.new_scratch(),
-            self.trie_dispatch.new_scratch(),
+            self.decision_dag.new_scratch(),
         )
     }
 
@@ -184,7 +184,7 @@ impl<'a, Owner, O, H> From<(&'a Owner, &'a mut WalkRunnerScratch, WalkRunInput<'
 impl<
     P: WalkPassServicePort,
     M: MatcherServicePort,
-    Td: TrieDispatchServicePort,
+    Td: DecisionDagServicePort,
     E: EvaluatorServicePort,
     I: Instruments,
     O: ExecutionObserver,
@@ -230,7 +230,7 @@ impl<'s, Consumer, T> From<(&'s mut Consumer, &'s T)> for WalkRunnerWalkReader<'
 impl<
     P: WalkPassServicePort,
     M: MatcherServicePort,
-    Td: TrieDispatchServicePort,
+    Td: DecisionDagServicePort,
     E: EvaluatorServicePort,
     I: Instruments,
     O: ExecutionObserver,
@@ -298,7 +298,7 @@ impl<'s, Consumer, L> From<(&'s mut Consumer, &'s L)> for WalkRunnerLexicalReade
 impl<
     P: WalkPassServicePort,
     M: MatcherServicePort,
-    Td: TrieDispatchServicePort,
+    Td: DecisionDagServicePort,
     E: EvaluatorServicePort,
     I: Instruments,
     O: ExecutionObserver,
@@ -413,9 +413,9 @@ struct PassDeps<'a, P, Td, MS, T> {
     /// Reusable per-worker walk-pass scratch.
     pass_scratch: &'a mut WalkPassScratch,
     /// Stateless contiguous-arena trie dispatcher.
-    trie_dispatch: &'a Td,
+    decision_dag: &'a Td,
     /// Reusable per-worker trie-dispatch scratch.
-    trie_scratch: &'a mut TrieDispatchScratch,
+    trie_scratch: &'a mut DecisionDagScratch,
     /// Live per-tree structural matcher session reused across emit, exclude, and extract passes.
     matcher: &'a mut MS,
 }
@@ -423,7 +423,7 @@ struct PassDeps<'a, P, Td, MS, T> {
 impl<P, Td, MS, T> PassDeps<'_, P, Td, MS, T>
 where
     P: WalkPassServicePort,
-    Td: TrieDispatchServicePort,
+    Td: DecisionDagServicePort,
     T: SyntaxTreeServicePort,
 {
     /// Execute a targeted Phase-2 exclude walk for `input.program`, streaming bounded chunks into `on_chunk`.
@@ -439,10 +439,10 @@ where
         F: FnMut(&mut HitSlab<T::Node>) -> Result<(), WalkError>,
     {
         let program = input.program;
-        self.trie_dispatch
+        self.decision_dag
             .reset_file(self.trie_scratch, Count(program.body.clauses.len()));
         let mut ex_trie =
-            Td::Session::from((self.trie_dispatch, &mut *self.trie_scratch, self.tree));
+            Td::Session::from((self.decision_dag, &mut *self.trie_scratch, self.tree));
         let mut ex_pass = P::Session::from((
             self.pass,
             &mut *self.pass_scratch,
@@ -473,16 +473,16 @@ where
         F: FnMut(&mut HitSlab<T::Node>) -> Result<(), WalkError>,
     {
         let program = input.program;
-        self.trie_dispatch
+        self.decision_dag
             .reset_file(self.trie_scratch, Count(program.body.clauses.len()));
-        let mut trie_dispatch =
-            Td::Session::from((self.trie_dispatch, &mut *self.trie_scratch, self.tree));
+        let mut decision_dag =
+            Td::Session::from((self.decision_dag, &mut *self.trie_scratch, self.tree));
         let mut pass = P::Session::from((
             self.pass,
             &mut *self.pass_scratch,
             self.tree,
             &mut *self.matcher,
-            &mut trie_dispatch,
+            &mut decision_dag,
             input,
         ));
         let token_plan = pass.prepare_emit(program);
@@ -493,7 +493,7 @@ where
 impl<
     P: WalkPassServicePort,
     M: MatcherServicePort,
-    Td: TrieDispatchServicePort,
+    Td: DecisionDagServicePort,
     E: EvaluatorServicePort,
     I: Instruments,
     O: ExecutionObserver,
@@ -515,7 +515,7 @@ impl<
 impl<
     P: WalkPassServicePort,
     M: MatcherServicePort,
-    Td: TrieDispatchServicePort,
+    Td: DecisionDagServicePort,
     E: EvaluatorServicePort,
     I: Instruments,
     O: ExecutionObserver,
@@ -691,7 +691,7 @@ impl<
                 tree: self.tree,
                 pass: &self.owner.pass,
                 pass_scratch: &mut self.scratch.pass,
-                trie_dispatch: &self.owner.trie_dispatch,
+                decision_dag: &self.owner.decision_dag,
                 trie_scratch: &mut self.scratch.trie,
                 matcher: &mut matcher,
             };

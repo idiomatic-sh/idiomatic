@@ -5,7 +5,7 @@ use super::super::interface::CompareServicePort as _;
 use super::super::schema::CompareCell;
 use super::{MiniProvider, file_cell, plan_compare, rel_schema, row, sample_vocab, table, text};
 use crate::direct_match::concepts::{
-    evaluator, flow_reachability, matcher, screener, token_roots, trie_dispatch,
+    decision_dag, evaluator, flow_reachability, matcher, screener, token_roots,
 };
 use crate::direct_match::interface::DirectMatchServicePort as _;
 use crate::direct_match::schema::FileContext;
@@ -240,7 +240,7 @@ fn end_to_end_stage_one_extract_rows_feeds_stage_two_compare() {
         let runner = walk_runner::factory::new(
             pass,
             matcher::factory::new(Off),
-            trie_dispatch::factory::new(Off),
+            decision_dag::factory::new(Off),
             eval,
             Off,
         );

@@ -2,8 +2,8 @@
 
 use super::concepts::walk_pass::types::WalkPassScratch;
 use crate::compare::schema::{ExtractProgram, ExtractedRow};
+use crate::direct_match::concepts::decision_dag::interface::DecisionDagScratch;
 use crate::direct_match::concepts::matcher::types::MatcherScratch;
-use crate::direct_match::concepts::trie_dispatch::interface::TrieDispatchScratch;
 use crate::direct_match::schema::hit_slab::HitHeader;
 use crate::direct_match::schema::internal::SlotAncCount;
 use crate::direct_match::schema::{DirectHit, DirectProgram, FileContext, SourceBytes};
@@ -16,7 +16,7 @@ pub struct WalkRunnerScratch {
     /// Reusable structural VM matcher scratch buffers.
     pub(super) matcher: MatcherScratch,
     /// Reusable trie-dispatch deduplication scratch buffers.
-    pub(super) trie: TrieDispatchScratch,
+    pub(super) trie: DecisionDagScratch,
     /// Recycled `HitSlab::headers` buffer persisted across files on this worker.
     pub(super) hit_headers: Vec<HitHeader>,
     /// Recycled `HitSlab::anc_counts` buffer persisted across files on this worker.
@@ -35,7 +35,7 @@ impl WalkRunnerScratch {
     pub const fn new(
         pass: WalkPassScratch,
         matcher: MatcherScratch,
-        trie: TrieDispatchScratch,
+        trie: DecisionDagScratch,
     ) -> Self {
         Self {
             pass,

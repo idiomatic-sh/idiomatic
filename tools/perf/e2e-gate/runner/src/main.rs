@@ -3382,7 +3382,7 @@ mod tests {
         fs::write(&list_path, "missing_input.py\n").expect("write files.list");
         let pack_root = gate::locate_repo_root()
             .expect("repo root")
-            .join("projects/ryo/crates/languages/adapters/python/benchmarks/linters/ruff");
+            .join("projects/ryo/crates/languages/providers/adapters/python/benchmarks/linters/ruff");
         let args = vec![
             String::from("--mode"),
             String::from("python"),
@@ -5789,7 +5789,7 @@ pub(crate) mod structural {
             let kit = ExclusiveProfiler::default();
             let (worker, language) = register_python(kit.clone(), PythonTargetVersion::Py310);
             let pack = Path::new(env!("CARGO_MANIFEST_DIR")).join(
-                "../../../../projects/ryo/crates/languages/adapters/python/benchmarks/linters/ruff",
+                "../../../../projects/ryo/crates/languages/providers/adapters/python/benchmarks/linters/ruff",
             );
             let mut modules = Vec::new();
             for (key, rel) in module_paths(&pack, None, Some("python/ruff")).unwrap() {
@@ -5949,7 +5949,7 @@ pub(crate) mod structural {
         fn ruff_pack_cases() {
             let kit = ExclusiveProfiler::default();
             let pack = Path::new(env!("CARGO_MANIFEST_DIR")).join(
-                "../../../../projects/ryo/crates/languages/adapters/python/benchmarks/linters/ruff",
+                "../../../../projects/ryo/crates/languages/providers/adapters/python/benchmarks/linters/ruff",
             );
             let mut modules = Vec::new();
             for (key, rel) in module_paths(&pack, None, Some("python/ruff")).unwrap() {
@@ -6197,7 +6197,7 @@ pub(crate) mod structural {
             linter: &str,
         ) -> TestPack<impl StreamRunEntryServicePort> {
             let pack = Path::new(env!("CARGO_MANIFEST_DIR"))
-                .join("../../../../projects/ryo/crates/languages/adapters")
+                .join("../../../../projects/ryo/crates/languages/providers/adapters")
                 .join(language)
                 .join("benchmarks/linters")
                 .join(linter);
@@ -6897,7 +6897,7 @@ pub(crate) mod structural {
         fn typescript_cli_streams_only_listed_files_and_keeps_refusals_local() {
             let root = tempfile::tempdir().unwrap();
             let pack = Path::new(env!("CARGO_MANIFEST_DIR"))
-                .join("../../../../projects/ryo/crates/languages/adapters/typescript/benchmarks/linters/oxlint");
+                .join("../../../../projects/ryo/crates/languages/providers/adapters/typescript/benchmarks/linters/oxlint");
             fs::write(root.path().join("bad.ts"), "let a: = 1;").unwrap();
             fs::write(root.path().join("good.ts"), "debugger; z = z;").unwrap();
             fs::write(root.path().join("other.ts"), "debugger;").unwrap();
@@ -6989,7 +6989,7 @@ pub(crate) mod structural {
         fn syntax_refusals_are_file_local_in_native_and_mixed_passes() {
             let root = tempfile::tempdir().unwrap();
             let adapters = Path::new(env!("CARGO_MANIFEST_DIR"))
-                .join("../../../../projects/ryo/crates/languages/adapters");
+                .join("../../../../projects/ryo/crates/languages/providers/adapters");
             fs::write(root.path().join("a.rs"), "fn broken(").unwrap();
             fs::write(root.path().join("b.rs"), "fn f(){x=x;}").unwrap();
             fs::write(root.path().join("c.py"), "x = 1\n").unwrap();
@@ -7068,7 +7068,7 @@ pub(crate) mod structural {
             let root = tempfile::tempdir().unwrap();
             let cache_dir = root.path().join("cache");
             let pack = Path::new(env!("CARGO_MANIFEST_DIR")).join(
-                "../../../../projects/ryo/crates/languages/adapters/python/benchmarks/linters/ruff",
+                "../../../../projects/ryo/crates/languages/providers/adapters/python/benchmarks/linters/ruff",
             );
             let script = root.path().join("script.py");
             fs::write(&script, "#!/usr/bin/env python3\nx = 1\n").unwrap();

@@ -15,7 +15,7 @@ categories = ["parsing", "development-tools"]
 name = "ryo_parser_elixir"
 
 [dependencies]
-ryo_parser = { package = "idiomatic-sh-ryo-parser", version = "0.4.0", path = "../../interface" }
+ryo_parser = { package = "idiomatic-sh-ryo-parser", version = "0.5.0", path = "../../interface" }
 
 [lints]
 workspace = true

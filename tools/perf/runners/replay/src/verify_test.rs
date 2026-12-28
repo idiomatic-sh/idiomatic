@@ -640,7 +640,7 @@ fn operator_identities_recognizes_all_twelve_dotted_workspace_operations() {
         "operators.direct_match.matcher".to_owned(),
         "operators.direct_match.screener".to_owned(),
         "operators.direct_match.token_roots".to_owned(),
-        "operators.direct_match.trie_dispatch".to_owned(),
+        "operators.direct_match.decision_dag".to_owned(),
         "operators.direct_walk".to_owned(),
         "operators.direct_walk.file_walker".to_owned(),
         "operators.walk_runner".to_owned(),

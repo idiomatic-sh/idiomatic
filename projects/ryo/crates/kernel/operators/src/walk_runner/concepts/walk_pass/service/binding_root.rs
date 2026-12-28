@@ -3,11 +3,11 @@
 use super::super::types::PassNodeSession;
 use super::stream::maybe_flush_slab;
 use super::{WalkPassReader, WalkPassService, ascii_mask_contains, slice_span};
+use crate::direct_match::concepts::decision_dag::interface::DecisionDagSessionServicePort;
 use crate::direct_match::concepts::matcher::interface::MatcherSessionServicePort;
 use crate::direct_match::concepts::matcher::types::{MatchTarget, NodeStep, RootTokenCache};
 use crate::direct_match::concepts::screener::interface::ScreenerServicePort;
 use crate::direct_match::concepts::token_roots::interface::TokenRootsServicePort;
-use crate::direct_match::concepts::trie_dispatch::interface::TrieDispatchSessionServicePort;
 use crate::direct_match::schema::ExecutionObserver;
 use crate::direct_match::schema::binding_root::filter_summary_bit;
 use crate::direct_match::schema::hit_slab::HitSlab;
@@ -46,7 +46,7 @@ where
     T: SyntaxTreeServicePort,
     O: ExecutionObserver,
     MS: MatcherSessionServicePort<T::Node>,
-    TDS: TrieDispatchSessionServicePort<T::Node>,
+    TDS: DecisionDagSessionServicePort<T::Node>,
     F: FnMut(&mut HitSlab<T::Node>) -> Result<(), WalkError>,
 {
     let program = reader.input.program;
@@ -139,7 +139,7 @@ where
     T: SyntaxTreeServicePort,
     O: ExecutionObserver,
     MS: MatcherSessionServicePort<T::Node>,
-    TDS: TrieDispatchSessionServicePort<T::Node>,
+    TDS: DecisionDagSessionServicePort<T::Node>,
     F: FnMut(&mut HitSlab<T::Node>) -> Result<(), WalkError>,
 {
     let binding_clauses = &reader.input.program.body.binding_root_clauses;

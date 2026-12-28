@@ -6,7 +6,7 @@ use super::super::interface::{WalkPassServicePort, WalkPassSessionServicePort as
 use super::super::types::{WalkPassInput, WalkPassScratch};
 use crate::direct_match::concepts::compiler::interface::CompilerServicePort as _;
 use crate::direct_match::concepts::{
-    compiler, evaluator, flow_reachability, matcher, screener, token_roots, trie_dispatch,
+    compiler, decision_dag, evaluator, flow_reachability, matcher, screener, token_roots,
 };
 use crate::direct_match::schema::hit_slab::HitSlab;
 use crate::direct_match::schema::{DirectProgram, FileContext, QuietObserver, SourceBytes};
@@ -261,7 +261,7 @@ fn drive_token_prune<P, M, Td>(
 where
     P: WalkPassServicePort,
     M: matcher::interface::MatcherServicePort,
-    Td: trie_dispatch::interface::TrieDispatchServicePort,
+    Td: decision_dag::interface::DecisionDagServicePort,
 {
     let mut matcher_scratch = matcher_svc.new_scratch();
     let mut matcher_sess = M::Session::from((matcher_svc, &mut matcher_scratch, tree));
@@ -497,7 +497,7 @@ fn token_pruned_subtree_returns_descend_structural_only_and_prunes_via_structura
         Flag::Raised
     );
     let matcher_svc = matcher::factory::new(Off);
-    let trie_svc = trie_dispatch::factory::new(Off);
+    let trie_svc = decision_dag::factory::new(Off);
     let hit_count = drive_token_prune(
         &pass_svc,
         &mut pass_scratch,

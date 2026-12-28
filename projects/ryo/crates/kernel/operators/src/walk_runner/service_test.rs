@@ -5,12 +5,12 @@ use super::factory;
 use super::interface::WalkRunnerServicePort;
 use crate::direct_match::concepts::compiler::factory as compiler_factory;
 use crate::direct_match::concepts::compiler::interface::CompilerServicePort as _;
+use crate::direct_match::concepts::decision_dag::factory as decision_dag_factory;
 use crate::direct_match::concepts::evaluator::factory as evaluator_factory;
 use crate::direct_match::concepts::flow_reachability::factory as flow_factory;
 use crate::direct_match::concepts::matcher::factory as matcher_factory;
 use crate::direct_match::concepts::screener::factory as screener_factory;
 use crate::direct_match::concepts::token_roots::factory as token_roots_factory;
-use crate::direct_match::concepts::trie_dispatch::factory as trie_dispatch_factory;
 use crate::direct_match::schema::{FileContext, SourceBytes};
 use instrumentation::Off;
 use ryo_language::Flag;
@@ -65,7 +65,7 @@ fn walk_runner_screens_empty_program_without_demands() {
     let runner = factory::new(
         pass,
         matcher_factory::new(Off),
-        trie_dispatch_factory::new(Off),
+        decision_dag_factory::new(Off),
         eval,
         Off,
     );

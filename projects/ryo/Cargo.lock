@@ -1170,7 +1170,7 @@ dependencies = [
 
 [[package]]
 name = "idiomatic-sh-ryo-bash"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "idiomatic-sh-ryo-language",
  "rustc-hash 2.1.3",
@@ -1179,7 +1179,7 @@ dependencies = [
 
 [[package]]
 name = "idiomatic-sh-ryo-css"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "cssparser",
  "idiomatic-sh-ryo-language",
@@ -1188,7 +1188,7 @@ dependencies = [
 
 [[package]]
 name = "idiomatic-sh-ryo-elixir"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "idiomatic-sh-ryo-language",
  "idiomatic-sh-ryo-parser",
@@ -1199,7 +1199,7 @@ dependencies = [
 
 [[package]]
 name = "idiomatic-sh-ryo-engine"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "dhat",
  "idiomatic-instrumentation",
@@ -1210,7 +1210,7 @@ dependencies = [
 
 [[package]]
 name = "idiomatic-sh-ryo-go"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "idiomatic-sh-ryo-language",
  "idiomatic-sh-ryo-parser",
@@ -1221,7 +1221,7 @@ dependencies = [
 
 [[package]]
 name = "idiomatic-sh-ryo-haskell"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "idiomatic-sh-ryo-language",
  "idiomatic-sh-ryo-parser",
@@ -1232,7 +1232,7 @@ dependencies = [
 
 [[package]]
 name = "idiomatic-sh-ryo-html"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "idiomatic-sh-ryo-language",
  "rustc-hash 2.1.3",
@@ -1245,7 +1245,7 @@ dependencies = [
 
 [[package]]
 name = "idiomatic-sh-ryo-json"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "idiomatic-sh-ryo-language",
  "idiomatic-sh-ryo-parser",
@@ -1256,7 +1256,7 @@ dependencies = [
 
 [[package]]
 name = "idiomatic-sh-ryo-language"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "compact_str",
  "idiomatic-instrumentation",
@@ -1269,7 +1269,7 @@ dependencies = [
 
 [[package]]
 name = "idiomatic-sh-ryo-markdown"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "idiomatic-sh-ryo-language",
  "pulldown-cmark",
@@ -1279,7 +1279,7 @@ dependencies = [
 
 [[package]]
 name = "idiomatic-sh-ryo-operators"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "aho-corasick",
  "compact_str",
@@ -1301,46 +1301,46 @@ dependencies = [
 
 [[package]]
 name = "idiomatic-sh-ryo-parser"
-version = "0.4.0"
+version = "0.5.0"
 
 [[package]]
 name = "idiomatic-sh-ryo-parser-elixir"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "idiomatic-sh-ryo-parser",
 ]
 
 [[package]]
 name = "idiomatic-sh-ryo-parser-go"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "idiomatic-sh-ryo-parser",
 ]
 
 [[package]]
 name = "idiomatic-sh-ryo-parser-haskell"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "idiomatic-sh-ryo-parser",
 ]
 
 [[package]]
 name = "idiomatic-sh-ryo-parser-json"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "idiomatic-sh-ryo-parser",
 ]
 
 [[package]]
 name = "idiomatic-sh-ryo-parser-yaml"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "idiomatic-sh-ryo-parser",
 ]
 
 [[package]]
 name = "idiomatic-sh-ryo-plan"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "dhat",
  "divan",
@@ -1357,7 +1357,7 @@ dependencies = [
 
 [[package]]
 name = "idiomatic-sh-ryo-profiler"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "idiomatic-instrumentation",
  "idiomatic-instrumentation-exclusive",
@@ -1367,7 +1367,7 @@ dependencies = [
 
 [[package]]
 name = "idiomatic-sh-ryo-python"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "compact_str",
  "idiomatic-sh-ryo-language",
@@ -1386,7 +1386,7 @@ dependencies = [
 
 [[package]]
 name = "idiomatic-sh-ryo-query"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "cargo_metadata",
  "cucumber",
@@ -1406,7 +1406,7 @@ dependencies = [
 
 [[package]]
 name = "idiomatic-sh-ryo-relations"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "idiomatic-sh-ryo-table",
  "strum",
@@ -1414,7 +1414,7 @@ dependencies = [
 
 [[package]]
 name = "idiomatic-sh-ryo-replay"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "cpu-time",
  "divan",
@@ -1428,7 +1428,7 @@ dependencies = [
 
 [[package]]
 name = "idiomatic-sh-ryo-rust"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "idiomatic-sh-ryo-language",
  "ra_ap_parser",
@@ -1441,7 +1441,7 @@ dependencies = [
 
 [[package]]
 name = "idiomatic-sh-ryo-ryoql"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "dhat",
  "divan",
@@ -1453,7 +1453,7 @@ dependencies = [
 
 [[package]]
 name = "idiomatic-sh-ryo-sdk"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "idiomatic-instrumentation",
  "idiomatic-sh-ryo-language",
@@ -1472,7 +1472,7 @@ dependencies = [
 
 [[package]]
 name = "idiomatic-sh-ryo-sql"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "idiomatic-sh-ryo-language",
  "rustc-hash 2.1.3",
@@ -1482,11 +1482,11 @@ dependencies = [
 
 [[package]]
 name = "idiomatic-sh-ryo-table"
-version = "0.4.0"
+version = "0.5.0"
 
 [[package]]
 name = "idiomatic-sh-ryo-toml"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "idiomatic-sh-ryo-language",
  "rustc-hash 2.1.3",
@@ -1497,7 +1497,7 @@ dependencies = [
 
 [[package]]
 name = "idiomatic-sh-ryo-typescript"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "idiomatic-sh-ryo-language",
  "oxc_allocator",
@@ -1516,7 +1516,7 @@ dependencies = [
 
 [[package]]
 name = "idiomatic-sh-ryo-yaml"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "idiomatic-sh-ryo-language",
  "idiomatic-sh-ryo-parser",

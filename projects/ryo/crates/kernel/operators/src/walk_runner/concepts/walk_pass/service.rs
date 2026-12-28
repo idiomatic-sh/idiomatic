@@ -10,6 +10,9 @@ mod visit;
 
 use super::interface::{WalkPassServicePort, WalkPassSessionServicePort};
 use super::types::{WalkPassInput, WalkPassScratch};
+use crate::direct_match::concepts::decision_dag::interface::{
+    DagResumeHit, DecisionDagSessionServicePort,
+};
 use crate::direct_match::concepts::matcher::interface::MatcherSessionServicePort;
 use crate::direct_match::concepts::screener::constants::{KF_ACTIVE, KF_DESCEND};
 use crate::direct_match::concepts::screener::interface::{
@@ -17,9 +20,6 @@ use crate::direct_match::concepts::screener::interface::{
 };
 use crate::direct_match::concepts::screener::types::{ExcludePlan, TokenRootPlan};
 use crate::direct_match::concepts::token_roots::interface::TokenRootsServicePort;
-use crate::direct_match::concepts::trie_dispatch::interface::{
-    DagResumeHit, TrieDispatchSessionServicePort,
-};
 use crate::direct_match::schema::hit_slab::HitSlab;
 use crate::direct_match::schema::{
     ClauseId, DirectHit, DirectProgram, ExecutionObserver, FileContext, FileScreenFlags,
@@ -248,7 +248,7 @@ where
         T: SyntaxTreeServicePort + 'p,
         O: ExecutionObserver + 'p,
         MS: MatcherSessionServicePort<T::Node> + 'p,
-        TDS: TrieDispatchSessionServicePort<T::Node> + 'p,
+        TDS: DecisionDagSessionServicePort<T::Node> + 'p,
     >
         = WalkPassReader<'a, 'p, Self, T, O, MS, TDS>
     where
@@ -326,7 +326,7 @@ pub(super) struct WalkPassReader<'a, 'p, Owner, T: SyntaxTreeServicePort, O, MS,
     /// Active structural matcher session for `tree`.
     pub(super) matcher: &'p mut MS,
     /// Active trie dispatch session for `tree`.
-    pub(super) trie_dispatch: &'p mut TDS,
+    pub(super) decision_dag: &'p mut TDS,
     /// Per-pass program, source, and zero-cost observer inputs.
     pub(super) input: WalkPassInput<'a, 'p, O>,
     /// Current walk phase (emit or exclude).
@@ -415,7 +415,7 @@ impl<'a, 'p, Owner, T: SyntaxTreeServicePort, O, MS, TDS>
     )> for WalkPassReader<'a, 'p, Owner, T, O, MS, TDS>
 {
     fn from(
-        (owner, scratch, tree, matcher, trie_dispatch, input): (
+        (owner, scratch, tree, matcher, decision_dag, input): (
             &'p Owner,
             &'p mut WalkPassScratch,
             &'p T,
@@ -429,7 +429,7 @@ impl<'a, 'p, Owner, T: SyntaxTreeServicePort, O, MS, TDS>
             scratch,
             tree,
             matcher,
-            trie_dispatch,
+            decision_dag,
             input,
             phase: WalkPhase::Emit,
             token_plan: TokenRootPlan {
@@ -464,7 +464,7 @@ impl<
     T: SyntaxTreeServicePort,
     O: ExecutionObserver,
     MS: MatcherSessionServicePort<T::Node>,
-    TDS: TrieDispatchSessionServicePort<T::Node>,
+    TDS: DecisionDagSessionServicePort<T::Node>,
 > WalkPassSessionServicePort<T::Node>
     for WalkPassReader<'_, '_, WalkPassService<Sc, Tr, I>, T, O, MS, TDS>
 {

@@ -4,6 +4,7 @@ use super::super::types::SpatialMask;
 use super::lines::{SpatialSetCache, line_passes_fast_gate};
 use super::stream::maybe_flush_slab;
 use super::{WalkPassReader, WalkPassService, lines, slice_span};
+use crate::direct_match::concepts::decision_dag::interface::DecisionDagSessionServicePort;
 use crate::direct_match::concepts::matcher::interface::MatcherSessionServicePort;
 use crate::direct_match::concepts::matcher::types::{
     MatchTarget, NodeStep, RootTokenCache, TokenRootAnchor,
@@ -13,7 +14,6 @@ use crate::direct_match::concepts::screener::types::TokenRootPlan;
 use crate::direct_match::concepts::token_roots::interface::{
     FlatTokenInput, TokenRootsServicePort, TokenRootsSessionServicePort as _,
 };
-use crate::direct_match::concepts::trie_dispatch::interface::TrieDispatchSessionServicePort;
 use crate::direct_match::concepts::vm_ir::fused::{
     LineNumberQuery, LiveChunkList, OwnerKindQuery, dispatch_fused_bucket,
 };
@@ -40,7 +40,7 @@ where
     T: SyntaxTreeServicePort,
     O: ExecutionObserver,
     MS: MatcherSessionServicePort<T::Node>,
-    TDS: TrieDispatchSessionServicePort<T::Node>,
+    TDS: DecisionDagSessionServicePort<T::Node>,
 {
     let program = reader.input.program;
     if program.body.line_dispatch.is_empty() == Flag::Lowered
@@ -94,7 +94,7 @@ where
     T: SyntaxTreeServicePort,
     O: ExecutionObserver,
     MS: MatcherSessionServicePort<T::Node>,
-    TDS: TrieDispatchSessionServicePort<T::Node>,
+    TDS: DecisionDagSessionServicePort<T::Node>,
     F: FnMut(&mut HitSlab<T::Node>) -> Result<(), WalkError>,
 {
     let program = reader.input.program;
@@ -133,7 +133,7 @@ where
     T: SyntaxTreeServicePort,
     O: ExecutionObserver,
     MS: MatcherSessionServicePort<T::Node>,
-    TDS: TrieDispatchSessionServicePort<T::Node>,
+    TDS: DecisionDagSessionServicePort<T::Node>,
     F: FnMut(&mut HitSlab<T::Node>) -> Result<(), WalkError>,
 {
     let program = reader.input.program;
@@ -240,7 +240,7 @@ where
     T: SyntaxTreeServicePort,
     O: ExecutionObserver,
     MS: MatcherSessionServicePort<T::Node>,
-    TDS: TrieDispatchSessionServicePort<T::Node>,
+    TDS: DecisionDagSessionServicePort<T::Node>,
     F: FnMut(&mut HitSlab<T::Node>) -> Result<(), WalkError>,
 {
     let program = reader.input.program;
@@ -335,7 +335,7 @@ where
     T: SyntaxTreeServicePort,
     O: ExecutionObserver,
     MS: MatcherSessionServicePort<T::Node>,
-    TDS: TrieDispatchSessionServicePort<T::Node>,
+    TDS: DecisionDagSessionServicePort<T::Node>,
 {
     /// Dispatch one line fused bucket (`current`, `prev`, or `next`) against `req.probe_bytes`
     /// and run every matching admitted line clause against `req.target_idx`.
@@ -446,7 +446,7 @@ where
     T: SyntaxTreeServicePort,
     O: ExecutionObserver,
     MS: MatcherSessionServicePort<T::Node>,
-    TDS: TrieDispatchSessionServicePort<T::Node>,
+    TDS: DecisionDagSessionServicePort<T::Node>,
 {
     let program = runner.reader.input.program;
     let source = runner.reader.input.source;
@@ -502,7 +502,7 @@ where
     T: SyntaxTreeServicePort,
     O: ExecutionObserver,
     MS: MatcherSessionServicePort<T::Node>,
-    TDS: TrieDispatchSessionServicePort<T::Node>,
+    TDS: DecisionDagSessionServicePort<T::Node>,
     F: FnMut(&mut HitSlab<T::Node>) -> Result<(), WalkError>,
 {
     let program = reader.input.program;

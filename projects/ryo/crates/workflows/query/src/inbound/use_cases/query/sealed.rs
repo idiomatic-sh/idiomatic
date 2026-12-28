@@ -249,7 +249,7 @@ where
     let runner = ryo_operators::walk_runner::factory::new(
         pass,
         ryo_operators::direct_match::concepts::matcher::factory::new(instruments.clone()),
-        ryo_operators::direct_match::concepts::trie_dispatch::factory::new(instruments.clone()),
+        ryo_operators::direct_match::concepts::decision_dag::factory::new(instruments.clone()),
         eval,
         instruments.clone(),
     );
