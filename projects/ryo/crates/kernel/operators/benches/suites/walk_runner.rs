@@ -24,7 +24,7 @@ use ryo_operators::direct_match::concepts::{
 };
 use ryo_operators::direct_match::interface::DirectMatchServicePort;
 use ryo_operators::direct_match::schema::{
-    DirectProgram, FileContext, QuietMatcherObserver, QuietObserver, ScreenMode, SourceBytes,
+    DirectProgram, FileContext, QuietObserver, ScreenMode, SourceBytes,
 };
 use ryo_operators::walk_runner;
 use ryo_operators::walk_runner::concepts::walk_pass::interface::{
@@ -120,12 +120,7 @@ where
 {
     fn run(&mut self) -> Result<(), WalkError> {
         let mut m_scratch = self.probe.matcher.new_scratch();
-        let mut m_sess = M::Session::from((
-            self.probe.matcher,
-            &mut m_scratch,
-            self.tree,
-            QuietMatcherObserver,
-        ));
+        let mut m_sess = M::Session::from((self.probe.matcher, &mut m_scratch, self.tree));
         let mut td_scratch = self.probe.trie_dispatch.new_scratch();
         let mut td_sess = Td::Session::from((self.probe.trie_dispatch, &mut td_scratch, self.tree));
         let mut observer = QuietObserver;

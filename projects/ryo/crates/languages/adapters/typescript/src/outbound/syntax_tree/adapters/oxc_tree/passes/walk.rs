@@ -36,18 +36,25 @@ where
     V: PreorderVisitorServicePort<OxcNode<'ast>>,
 {
     fn run(self) -> Result<(), WalkError> {
-        let mut interests = [NodeInterest::Visit; Node::COUNT];
+        let mut active_interests = [NodeInterest::Visit; Node::COUNT];
+        let mut structural_interests = [NodeInterest::Visit; Node::COUNT];
         for node_kind in Node::iter() {
             let bits = syntax_types::kind_bits(Kind::Node(node_kind));
-            if let Some(slot) = interests.get_mut(usize::from(u16::from(bits))) {
+            let idx = usize::from(u16::from(bits));
+            if let Some(slot) = active_interests.get_mut(idx) {
                 *slot = self.visitor.interest(bits);
             }
+            if let Some(slot) = structural_interests.get_mut(idx) {
+                *slot = self.visitor.structural_interest(bits);
+            }
         }
-        let table = InterestTable(interests);
+        let active_table = InterestTable(active_interests);
+        let structural_table = InterestTable(structural_interests);
         children::walk_preorder(
             self.tree.root(),
             self.tree.source_len(),
-            &table,
+            &active_table,
+            &structural_table,
             self.visitor,
         )
     }

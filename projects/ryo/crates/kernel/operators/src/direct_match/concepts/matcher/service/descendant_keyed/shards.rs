@@ -1,7 +1,8 @@
 //! Structural shard lookup, geometric upward escalation, and superseded-slot reclamation for `DescKeyCache`.
 
 use super::super::super::types::{
-    DescKeyCache, DescKeyIndex, EdgeShardList, NO_OWNER_IDX, OwnerKey, RootNode, StopScopeKey,
+    DescKeyCache, DescKeyIndex, EdgeShardList, FirstShardEntry, NO_OWNER_IDX, OwnerKey, RootNode,
+    StopScopeKey,
 };
 use super::super::descendant_keyed_index::{
     AllocatedShard, ShardHit, ShardLookup, desc_index_from_recycled, empty_desc_index,
@@ -118,10 +119,7 @@ where
     let mut steps = 0_u64;
     if list.last_hit_entry != NO_OWNER_IDX {
         steps = steps.saturating_add(1);
-        let idx = usize::try_from(list.last_hit_entry)
-            .ok()
-            .ok_or(WalkError::Library)?;
-        let entry = list.entries.get(idx).copied().ok_or(WalkError::Library)?;
+        let entry = list.entry_at(list.last_hit_entry)?;
         if entry.active == Flag::Raised {
             if entry.root_depth == total_u32 && entry.root_node == owner_node {
                 return Ok((ShardMatch::Root(list.last_hit_entry), steps));
@@ -149,28 +147,47 @@ where
     if let EntryFound::At(entry_idx) = self_found {
         return Ok((ShardMatch::Root(entry_idx), steps));
     }
-    if list
-        .depth_counts
-        .first_key_value()
-        .is_some_and(|(&min_d, _)| min_d < total_u32)
-    {
-        for (&depth_u32, _) in list.depth_counts.range(..total_u32) {
-            let depth_usize = usize::try_from(depth_u32).ok().ok_or(WalkError::Library)?;
-            let AncAt::Frame(anc) = ancestor_at(base_ancestors, extra_ancestors, depth_usize)
-            else {
-                continue;
-            };
-            let anc_facts = tree.node(anc.node);
-            let anc_key = OwnerKey {
-                start: anc_facts.span.start,
-                end: anc_facts.span.end,
-                kind: anc.kind,
-                depth: depth_u32,
-            };
-            let (anc_found, anc_steps) = list.find_active_entry(anc_key, anc.node)?;
-            steps = steps.saturating_add(anc_steps);
-            if let EntryFound::At(entry_idx) = anc_found {
-                return Ok((ShardMatch::Ancestor(entry_idx), steps));
+    match list.first {
+        FirstShardEntry::Empty => {}
+        FirstShardEntry::Inline { entry, .. } => {
+            if entry.active == Flag::Raised && entry.root_depth < total_u32 {
+                steps = steps.saturating_add(1);
+                let depth_usize = usize::try_from(entry.root_depth)
+                    .ok()
+                    .ok_or(WalkError::Library)?;
+                if let AncAt::Frame(anc) = ancestor_at(base_ancestors, extra_ancestors, depth_usize)
+                    && anc.node == entry.root_node
+                {
+                    return Ok((ShardMatch::Ancestor(0), steps));
+                }
+            }
+        }
+        FirstShardEntry::Spilled => {
+            if list
+                .depth_counts
+                .first_key_value()
+                .is_some_and(|(&min_d, _)| min_d < total_u32)
+            {
+                for (&depth_u32, _) in list.depth_counts.range(..total_u32) {
+                    let depth_usize = usize::try_from(depth_u32).ok().ok_or(WalkError::Library)?;
+                    let AncAt::Frame(anc) =
+                        ancestor_at(base_ancestors, extra_ancestors, depth_usize)
+                    else {
+                        continue;
+                    };
+                    let anc_facts = tree.node(anc.node);
+                    let anc_key = OwnerKey {
+                        start: anc_facts.span.start,
+                        end: anc_facts.span.end,
+                        kind: anc.kind,
+                        depth: depth_u32,
+                    };
+                    let (anc_found, anc_steps) = list.find_active_entry(anc_key, anc.node)?;
+                    steps = steps.saturating_add(anc_steps);
+                    if let EntryFound::At(entry_idx) = anc_found {
+                        return Ok((ShardMatch::Ancestor(entry_idx), steps));
+                    }
+                }
             }
         }
     }
@@ -226,8 +243,7 @@ impl<Node> ShardDirectory<'_, Node> {
                 .get_mut(edge_idx)
                 .ok_or(WalkError::Library)?;
             list.last_hit_entry = entry_idx;
-            let idx = usize::try_from(entry_idx).ok().ok_or(WalkError::Library)?;
-            let slot_u32 = list.entries.get(idx).ok_or(WalkError::Library)?.slot_idx;
+            let slot_u32 = list.entry_at(entry_idx)?.slot_idx;
             usize::try_from(slot_u32).ok().ok_or(WalkError::Library)?
         };
         let idx_slot = self.cache.slots.get(dslot).ok_or(WalkError::Library)?;
@@ -309,10 +325,7 @@ impl<Node> ShardDirectory<'_, Node> {
         if list.last_built_entry == NO_OWNER_IDX {
             return (0_usize, 0_u8);
         }
-        let Ok(prev_idx) = usize::try_from(list.last_built_entry) else {
-            return (0_usize, 0_u8);
-        };
-        let Some(prev) = list.entries.get(prev_idx).copied() else {
+        let Ok(prev) = list.entry_at(list.last_built_entry) else {
             return (0_usize, 0_u8);
         };
         if prev.active == Flag::Lowered {
@@ -363,6 +376,7 @@ impl<Node> ShardDirectory<'_, Node> {
             let idx = self.cache.edge_lists.len();
             let list = match self.cache.recycled_edge_lists.pop() {
                 Some(recycled) => EdgeShardList {
+                    first: FirstShardEntry::Empty,
                     entries: Vec::new(),
                     root_to_entry: recycled.root_to_entry,
                     depth_counts: recycled.depth_counts,
@@ -476,10 +490,7 @@ impl<Node> EdgeShardReclaimer<'_, Node> {
                 .edge_lists
                 .get(self.edge_idx)
                 .ok_or(WalkError::Library)?;
-            let idx = usize::try_from(old_entry_idx)
-                .ok()
-                .ok_or(WalkError::Library)?;
-            let slot_u32 = list.entries.get(idx).ok_or(WalkError::Library)?.slot_idx;
+            let slot_u32 = list.entry_at(old_entry_idx)?.slot_idx;
             usize::try_from(slot_u32).ok().ok_or(WalkError::Library)?
         };
         if old_slot == cur_dslot {

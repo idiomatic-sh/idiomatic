@@ -8,7 +8,7 @@ use super::super::super::MatcherService;
 use super::{ChainNode, ChainTree, default_test_caps, mk_facts};
 use crate::direct_match::concepts::compiler;
 use crate::direct_match::concepts::compiler::interface::CompilerServicePort as _;
-use crate::direct_match::schema::{ClauseId, DirectProgram, QuietMatcherObserver, SourceBytes};
+use crate::direct_match::schema::{ClauseId, DirectProgram, SourceBytes};
 use instrumentation::Off;
 use ryo_language::walk::concepts::syntax_tree::interface::SyntaxTreeServicePort as _;
 use ryo_language::{Count, KindBits, SyntaxProperty};
@@ -29,12 +29,8 @@ struct RunMetrics {
 fn run_matcher_root(prog: &DirectProgram, tree: &ChainTree, src_len: usize) -> RunMetrics {
     let matcher = MatcherService::new(Off);
     let mut scratch = matcher.new_scratch();
-    let mut session = super::super::super::MatcherSessionService::from((
-        &matcher,
-        &mut scratch,
-        tree,
-        QuietMatcherObserver,
-    ));
+    let mut session =
+        super::super::super::MatcherSessionService::from((&matcher, &mut scratch, tree));
     let mut line_starts = Vec::new();
     let mut extra_ancestors = Vec::new();
     let mut hits = crate::direct_match::schema::hit_slab::HitSlab::new();
@@ -63,10 +59,10 @@ fn run_matcher_root(prog: &DirectProgram, tree: &ChainTree, src_len: usize) -> R
         .expect("match_root succeeds");
     RunMetrics {
         hits: hits.len(),
-        builds: session.state.desc_index.next_gen,
-        peak_pinned: session.state.desc_index.peak_pinned,
-        slots_len: session.state.desc_index.slots.len(),
-        probe_visits: session.state.desc_index.probe_visits,
+        builds: session.core.state.desc_index.next_gen,
+        peak_pinned: session.core.state.desc_index.peak_pinned,
+        slots_len: session.core.state.desc_index.slots.len(),
+        probe_visits: session.core.state.desc_index.probe_visits,
     }
 }
 

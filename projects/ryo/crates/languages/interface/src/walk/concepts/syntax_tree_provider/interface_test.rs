@@ -65,7 +65,7 @@ impl<V: PreorderVisitorServicePort<usize>> PreorderWalkServicePort
                 NodeInterest::DescendOnly => true,
                 NodeInterest::AncestorsOnly if self.0.is_leaf(node) == Flag::Raised => false,
                 NodeInterest::AncestorsOnly | NodeInterest::Visit => {
-                    let ok = self.1.enter(node, facts)? == WalkDecision::Descend;
+                    let ok = self.1.enter(node, facts)? != WalkDecision::SkipSubtree;
                     if ok {
                         stack.push((node, true));
                     }
@@ -555,6 +555,10 @@ impl PreorderVisitorServicePort<usize> for PreorderRecorder {
         }
     }
 
+    fn structural_interest(&self, kind: KindBits) -> NodeInterest {
+        self.interest(kind)
+    }
+
     fn enter(&mut self, _node: usize, facts: NodeFacts) -> Result<WalkDecision, WalkError> {
         self.entered.push(facts.kind);
         Ok(WalkDecision::Descend)
@@ -569,7 +573,7 @@ impl PreorderVisitorServicePort<usize> for PreorderRecorder {
     }
 
     fn visit_leaf(&mut self, node: usize, facts: NodeFacts) -> Result<(), WalkError> {
-        if self.enter(node, facts)? == WalkDecision::Descend {
+        if self.enter(node, facts)? != WalkDecision::SkipSubtree {
             self.leave(node);
         }
         Ok(())

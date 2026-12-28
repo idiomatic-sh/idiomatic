@@ -17,7 +17,7 @@ use crate::direct_match::concepts::evaluator;
 use crate::direct_match::concepts::evaluator::interface::{
     EvaluatorServicePort, EvaluatorSessionServicePort as _,
 };
-use crate::direct_match::schema::{ClauseId, FileContext, QuietMatcherObserver, SourceBytes};
+use crate::direct_match::schema::{ClauseId, FileContext, SourceBytes};
 use compact_str::CompactString;
 use instrumentation::Off;
 use ryo_language::connection::errors::WalkError;
@@ -370,12 +370,7 @@ fn r2_05_depth_2000_chain_anc_pool_is_linear_with_exact_parent_semantics() {
     let tree = build_depth_chain_tree(K_MODULE, K_ALIAS, K_BLOCK, K_DELETE, K_NAME, DEPTH);
     let matcher = MatcherService::new(Off);
     let mut scratch = matcher.new_scratch();
-    let mut session = super::super::MatcherSessionService::from((
-        &matcher,
-        &mut scratch,
-        &tree,
-        QuietMatcherObserver,
-    ));
+    let mut session = super::super::MatcherSessionService::from((&matcher, &mut scratch, &tree));
     let mut line_starts = Vec::new();
     let mut extra_ancestors = Vec::new();
     let mut hits = crate::direct_match::schema::hit_slab::HitSlab::new();
@@ -403,12 +398,12 @@ fn r2_05_depth_2000_chain_anc_pool_is_linear_with_exact_parent_semantics() {
         )
         .expect("match_root succeeds");
 
-    let idx_pool_len = session.state.desc_index.slots[0].anc_pool.len();
+    let idx_pool_len = session.core.state.desc_index.slots[0].anc_pool.len();
     assert!(
         idx_pool_len <= 2_500,
         "R2.05: index anc_pool must be O(D) parent-linked (<= 2,500), got {idx_pool_len}"
     );
-    let session_anc_peak = session.state.anc_pool_peak;
+    let session_anc_peak = session.core.state.anc_pool_peak;
     assert!(
         session_anc_peak <= 2_500,
         "R3.06: session anc_pool peak must be O(D) (<= 2,500, NOT Theta(D^2)), got {session_anc_peak}"

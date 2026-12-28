@@ -257,6 +257,8 @@ pub(super) enum FrameLeave {
     None,
     /// Call `visitor.leave(node)` when leaving this ancestor.
     Leave(MdNode),
+    /// Restore `DescendStructuralOnly` depth and call `visitor.leave(node)` when leaving this ancestor.
+    LeaveStructural(MdNode),
 }
 
 /// Explicit traversal stack frame for zero-allocation preorder walk over `MdNodeRecord`s.

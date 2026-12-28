@@ -179,7 +179,7 @@ where
                 NodeInterest::DescendOnly => leaf == Flag::Lowered,
                 NodeInterest::AncestorsOnly if leaf == Flag::Raised => false,
                 NodeInterest::AncestorsOnly => {
-                    let ok = self.1.enter_ancestor(node_idx, kind)? == WalkDecision::Descend;
+                    let ok = self.1.enter_ancestor(node_idx, kind)? != WalkDecision::SkipSubtree;
                     if ok {
                         stack.push((node_idx, true));
                     }
@@ -192,7 +192,7 @@ where
                 }
                 NodeInterest::Visit => {
                     let facts = self.0.node(node_idx);
-                    let ok = self.1.enter(node_idx, facts)? == WalkDecision::Descend;
+                    let ok = self.1.enter(node_idx, facts)? != WalkDecision::SkipSubtree;
                     if ok && leaf == Flag::Lowered {
                         stack.push((node_idx, true));
                     }

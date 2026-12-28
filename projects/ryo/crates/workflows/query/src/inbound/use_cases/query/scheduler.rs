@@ -141,20 +141,26 @@ fn resolve_worker_count(workers: ExecutionWorkers, file_count: usize) -> usize {
     }
 }
 
+/// Sort `(estimated_bytes, file_index)` pairs descending by bytes, breaking ties ascending by index.
+///
+/// Kept non-generic so `core::slice::sort` is instantiated once instead of once per workload type.
+fn sort_schedule_keyed(keyed: &mut [(u64, usize)]) {
+    keyed.sort_unstable_by(|lhs, rhs| rhs.0.cmp(&lhs.0).then_with(|| lhs.1.cmp(&rhs.1)));
+}
+
 /// Build the LPT-ordered file index schedule (identity order for single-worker runs).
 fn build_schedule_order<W>(workload: &W, file_count: usize, worker_count: usize) -> Vec<usize>
 where
     W: ScheduledWorkload,
 {
-    let mut order: Vec<usize> = (0_usize..file_count).collect();
-    if worker_count > 1_usize {
-        order.sort_unstable_by(|&lhs, &rhs| {
-            let lhs_len = workload.estimated_bytes(lhs);
-            let rhs_len = workload.estimated_bytes(rhs);
-            rhs_len.cmp(&lhs_len).then_with(|| lhs.cmp(&rhs))
-        });
+    if worker_count <= 1_usize {
+        return (0_usize..file_count).collect();
     }
-    order
+    let mut keyed: Vec<(u64, usize)> = (0_usize..file_count)
+        .map(|idx| (workload.estimated_bytes(idx), idx))
+        .collect();
+    sort_schedule_keyed(&mut keyed);
+    keyed.into_iter().map(|(_, idx)| idx).collect()
 }
 
 /// Execute `workload` across `workers` with LPT work stealing and the canonical 96 MiB byte budget.

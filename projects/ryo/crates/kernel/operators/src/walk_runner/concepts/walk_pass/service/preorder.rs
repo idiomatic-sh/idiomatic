@@ -25,15 +25,22 @@ impl<
     I: Instruments,
     T: SyntaxTreeServicePort,
     O: ExecutionObserver,
-    MS: MatcherSessionServicePort<T::Node, O::MatcherObs>,
+    MS: MatcherSessionServicePort<T::Node>,
     TDS: TrieDispatchSessionServicePort<T::Node>,
 > PreorderVisitorServicePort<T::Node>
     for WalkPassReader<'_, '_, WalkPassService<Sc, Tr, I>, T, O, MS, TDS>
 {
     #[inline]
     fn interest(&self, kind: KindBits) -> NodeInterest {
+        if self.token_plan.check_tokens == Flag::Raised && self.token_pruned_depth.0 == 0 {
+            return NodeInterest::Visit;
+        }
+        self.structural_interest(kind)
+    }
+
+    #[inline]
+    fn structural_interest(&self, kind: KindBits) -> NodeInterest {
         if O::PROFILED == Flag::Raised
-            || (self.token_plan.check_tokens == Flag::Raised && self.token_pruned_depth.0 == 0)
             || (self.has_spatial == Flag::Raised && self.active_spatial_mask[kind] == Flag::Raised)
         {
             return NodeInterest::Visit;
@@ -121,7 +128,11 @@ impl<
             if self.needs_ancestors == Flag::Raised {
                 self.push_ancestor(node, facts.kind)?;
             }
-            Ok(WalkDecision::Descend)
+            if pruned_here == Flag::Raised {
+                Ok(WalkDecision::DescendStructuralOnly)
+            } else {
+                Ok(WalkDecision::Descend)
+            }
         } else {
             Ok(WalkDecision::SkipSubtree)
         }

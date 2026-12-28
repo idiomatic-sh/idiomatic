@@ -64,7 +64,7 @@ pub trait WalkPassServicePort {
         'p,
         T: SyntaxTreeServicePort + 'p,
         O: ExecutionObserver + 'p,
-        MS: MatcherSessionServicePort<T::Node, O::MatcherObs> + 'p,
+        MS: MatcherSessionServicePort<T::Node> + 'p,
         TDS: TrieDispatchSessionServicePort<T::Node> + 'p,
     >: WalkPassSessionServicePort<T::Node>
         + From<(

@@ -1,17 +1,15 @@
 //! Canonical O(1) subtree-sharded `skip_mask`-pruned keyed descendant (`contains`) executor.
 
 use super::super::constants::UNRESOLVED_FI;
-use super::super::interface::MatcherServicePort;
 use super::super::types::{
     AxisEval, AxisStep, BuildOpenFrame, Cand, CandMatSpec, CollectKeysBase, DescDfsStep, EndFrame,
     KeyCacheTarget, MatchFlow, MatchKeyProbe, NO_ANC_PARENT, NO_OWNER_IDX, NO_STOP_REGION,
     PendingNestedCand, RootNode, StopScopeKey,
 };
 use super::descendant_keyed_index::{BuildScratchMarks, ShardLookup};
-use super::{MatcherSessionService, cache, descendant, keyed_extract, local};
+use super::{MatcherCore, cache, descendant, keyed_extract, local};
 use crate::direct_match::concepts::vm_ir::ops::DescAxisData;
 use crate::direct_match::concepts::vm_ir::schema::{AncScope, DescAncDepth};
-use crate::direct_match::schema::MatcherObserver;
 use crate::direct_walk::schema::AncestorFrame;
 use ryo_language::connection::errors::WalkError;
 use ryo_language::walk::concepts::syntax_tree::interface::SyntaxTreeServicePort;
@@ -103,11 +101,9 @@ pub(super) struct DescendantKeyedStage<'m, S> {
     pub(super) svc: &'m mut S,
 }
 
-impl<Owner, T, O> DescendantKeyedStage<'_, MatcherSessionService<'_, Owner, T, O>>
+impl<T> DescendantKeyedStage<'_, MatcherCore<'_, T>>
 where
-    Owner: MatcherServicePort,
     T: SyntaxTreeServicePort,
-    O: MatcherObserver,
 {
     /// Extract key hash(es) for one matching descendant candidate node and record them in `cfg.mat.dslot`.
     fn index_desc_candidate(

@@ -289,6 +289,8 @@ enum TomlWalkFrame {
     Enter(TomlNodeId),
     /// Leave `TomlNodeId` after all descendants finish.
     Leave(TomlNodeId),
+    /// Restore `DescendStructuralOnly` depth and leave `TomlNodeId` after all descendants finish.
+    LeaveStructural(TomlNodeId),
 }
 
 /// Bound preorder traversal session pairing `TomlTreeReader` with one engine visitor.
@@ -313,10 +315,15 @@ where
     fn run(self) -> Result<(), WalkError> {
         let mut stack = Vec::with_capacity(WALK_STACK_INIT_CAP);
         let mut kids = Vec::with_capacity(16_usize);
+        let mut structural_only_depth = 0_usize;
         stack.push(TomlWalkFrame::Enter(self.tree.root()));
         while let Some(frame) = stack.pop() {
             match frame {
                 TomlWalkFrame::Leave(node_id) => self.visitor.leave(node_id),
+                TomlWalkFrame::LeaveStructural(node_id) => {
+                    structural_only_depth = structural_only_depth.saturating_sub(1_usize);
+                    self.visitor.leave(node_id);
+                }
                 TomlWalkFrame::Enter(node_id) => {
                     let Some(ast_node) = self
                         .tree
@@ -328,7 +335,12 @@ where
                     };
                     let kind = syntax_types::kind_bits(Kind::Node(ast_node.kind));
                     let leaf = schemas::is_leaf_kind(ast_node.kind);
-                    let descend = match self.visitor.interest(kind) {
+                    let interest = if structural_only_depth > 0_usize {
+                        self.visitor.structural_interest(kind)
+                    } else {
+                        self.visitor.interest(kind)
+                    };
+                    let descend = match interest {
                         NodeInterest::SkipSubtree => Flag::Lowered,
                         NodeInterest::DescendOnly => {
                             if leaf == Flag::Lowered {
@@ -344,11 +356,18 @@ where
                         }
                         NodeInterest::AncestorsOnly | NodeInterest::Visit => {
                             let node_facts = self.tree.node(node_id);
-                            if self.visitor.enter(node_id, node_facts)? == WalkDecision::Descend {
-                                stack.push(TomlWalkFrame::Leave(node_id));
-                                Flag::Raised
-                            } else {
-                                Flag::Lowered
+                            match self.visitor.enter(node_id, node_facts)? {
+                                WalkDecision::Descend => {
+                                    stack.push(TomlWalkFrame::Leave(node_id));
+                                    Flag::Raised
+                                }
+                                WalkDecision::DescendStructuralOnly => {
+                                    structural_only_depth =
+                                        structural_only_depth.saturating_add(1_usize);
+                                    stack.push(TomlWalkFrame::LeaveStructural(node_id));
+                                    Flag::Raised
+                                }
+                                WalkDecision::SkipSubtree => Flag::Lowered,
                             }
                         }
                     };

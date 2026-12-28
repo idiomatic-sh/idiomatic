@@ -1,16 +1,14 @@
 //! Unkeyed sibling axis navigation (`after`, `before`, `prev`, `prior`, `next`, `leading`).
 
-use super::super::interface::MatcherServicePort;
 use super::super::types::{
     AxisEval, AxisStep, CachedDirectItem, Cand, CandFound, DirectItemsGranularity, MatchFlow, VmRun,
 };
 pub(super) use super::sibling_items::{
     AllTokenItems, DirectItemLookup, NodesOnlyItems, SignificantTokenItems,
 };
-use super::{MatcherSessionService, cache, local};
+use super::{MatcherCore, cache, local};
 use crate::direct_match::concepts::vm_ir::ops::SibAxisData;
 use crate::direct_match::concepts::vm_ir::schema::{AncScope, AxisExec, SibKeyMode};
-use crate::direct_match::schema::MatcherObserver;
 use crate::direct_walk::schema::AncestorFrame;
 use ryo_language::connection::errors::WalkError;
 use ryo_language::walk::concepts::syntax_tree::interface::SyntaxTreeServicePort;
@@ -95,15 +93,13 @@ where
 }
 
 /// Locate `owner` inside the cached direct-items slot `sidx`.
-pub(super) fn find_owner_item_pos<Owner, T, O>(
-    session_svc: &MatcherSessionService<'_, Owner, T, O>,
+pub(super) fn find_owner_item_pos<T>(
+    session_svc: &MatcherCore<'_, T>,
     sidx: Count,
     owner: Cand<T::Node>,
 ) -> OwnerItemPos
 where
-    Owner: MatcherServicePort,
     T: SyntaxTreeServicePort,
-    O: MatcherObserver,
 {
     let Some(slot) = session_svc.state.direct_items.slots.get(sidx.0) else {
         return OwnerItemPos::Absent;
@@ -158,11 +154,9 @@ pub(super) struct SiblingStage<'m, S> {
     pub(super) svc: &'m mut S,
 }
 
-impl<Owner, T, O> SiblingStage<'_, MatcherSessionService<'_, Owner, T, O>>
+impl<T> SiblingStage<'_, MatcherCore<'_, T>>
 where
-    Owner: MatcherServicePort,
     T: SyntaxTreeServicePort,
-    O: MatcherObserver,
 {
     /// Evaluate `prev`/`next` sibling navigation over `line_tokens` for `MatchElement::Line`.
     fn exec_line_sibling(

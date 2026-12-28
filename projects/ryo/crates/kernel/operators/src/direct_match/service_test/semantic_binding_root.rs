@@ -97,7 +97,8 @@ impl<V: PreorderVisitorServicePort<usize>> SemWalk<'_, '_, V> {
             }
             NodeInterest::AncestorsOnly => {
                 if !node.children.is_empty()
-                    && self.visitor.enter_ancestor(id, node.facts.kind)? == WalkDecision::Descend
+                    && self.visitor.enter_ancestor(id, node.facts.kind)?
+                        != WalkDecision::SkipSubtree
                 {
                     for &child in &node.children {
                         self.walk_node(child)?;
@@ -108,7 +109,7 @@ impl<V: PreorderVisitorServicePort<usize>> SemWalk<'_, '_, V> {
             NodeInterest::Visit => {
                 if node.children.is_empty() {
                     self.visitor.visit_leaf(id, node.facts)?;
-                } else if self.visitor.enter(id, node.facts)? == WalkDecision::Descend {
+                } else if self.visitor.enter(id, node.facts)? != WalkDecision::SkipSubtree {
                     for &child in &node.children {
                         self.walk_node(child)?;
                     }

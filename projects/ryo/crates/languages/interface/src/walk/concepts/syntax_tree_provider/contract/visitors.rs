@@ -153,6 +153,10 @@ where
         NodeInterest::Visit
     }
 
+    fn structural_interest(&self, _: KindBits) -> NodeInterest {
+        NodeInterest::Visit
+    }
+
     fn enter(&mut self, node: Node, facts: NodeFacts) -> Result<WalkDecision, WalkError> {
         assert!(facts.span.end >= facts.span.start, "node span inverted");
         if self.out.enters == 0_usize && node == self.expected_root {
@@ -236,6 +240,10 @@ where
     Node: Copy + Eq,
 {
     fn interest(&self, _: KindBits) -> NodeInterest {
+        NodeInterest::SkipSubtree
+    }
+
+    fn structural_interest(&self, _: KindBits) -> NodeInterest {
         NodeInterest::SkipSubtree
     }
 
@@ -468,6 +476,10 @@ impl<T: SyntaxTreeServicePort> FullVisitor<'_, T> {
 
 impl<T: SyntaxTreeServicePort> PreorderVisitorServicePort<T::Node> for FullVisitor<'_, T> {
     fn interest(&self, _: KindBits) -> NodeInterest {
+        NodeInterest::Visit
+    }
+
+    fn structural_interest(&self, _: KindBits) -> NodeInterest {
         NodeInterest::Visit
     }
 

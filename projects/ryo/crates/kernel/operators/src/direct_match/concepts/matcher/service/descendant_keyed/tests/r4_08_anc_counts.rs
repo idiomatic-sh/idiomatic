@@ -14,7 +14,7 @@ use crate::direct_match::concepts::compiler;
 use crate::direct_match::concepts::compiler::interface::CompilerServicePort as _;
 use crate::direct_match::concepts::evaluator;
 use crate::direct_match::concepts::evaluator::interface::EvaluatorSessionServicePort as _;
-use crate::direct_match::schema::{ClauseId, FileContext, QuietMatcherObserver, SourceBytes};
+use crate::direct_match::schema::{ClauseId, FileContext, SourceBytes};
 use instrumentation::Off;
 use ryo_language::connection::errors::WalkError;
 use ryo_language::walk::concepts::syntax_tree::interface::SyntaxTreeServicePort as _;
@@ -185,12 +185,8 @@ fn r4_08_n_by_n_failing_combinations_keep_anc_pool_o_1_bounded() {
     let tree = build_failing_combo_tree(K_MODULE, K_ALIAS, K_BLOCK, K_NAME, PAIR_COUNT);
     let matcher = MatcherService::new(Off);
     let mut scratch = matcher.new_scratch();
-    let mut session = super::super::super::MatcherSessionService::from((
-        &matcher,
-        &mut scratch,
-        &tree,
-        QuietMatcherObserver,
-    ));
+    let mut session =
+        super::super::super::MatcherSessionService::from((&matcher, &mut scratch, &tree));
     let mut line_starts = Vec::new();
     let mut extra_ancestors = Vec::new();
     let mut hits = crate::direct_match::schema::hit_slab::HitSlab::new();
@@ -223,12 +219,12 @@ fn r4_08_n_by_n_failing_combinations_keep_anc_pool_o_1_bounded() {
         "missing K_REJECT must reject all 10,000 alias*name combinations"
     );
     assert!(
-        session.state.anc_pool_peak <= 16,
+        session.core.state.anc_pool_peak <= 16,
         "R4.08: N*N failing combinations must keep anc_pool_peak O(1) (<= 16, NOT 10,000!), got {}",
-        session.state.anc_pool_peak
+        session.core.state.anc_pool_peak
     );
     assert_eq!(
-        session.state.anc_pool.len(),
+        session.core.state.anc_pool.len(),
         0,
         "anc_pool must be completely empty after run_vm"
     );
@@ -251,12 +247,8 @@ fn r4_08_depth_2000_ancestor_work_is_linear_and_missing_evidence_fails_loudly() 
     let tree = build_depth_chain_tree(K_MODULE, K_ALIAS, K_BLOCK, K_DELETE, K_NAME, DEPTH);
     let matcher = MatcherService::new(Off);
     let mut scratch = matcher.new_scratch();
-    let mut session = super::super::super::MatcherSessionService::from((
-        &matcher,
-        &mut scratch,
-        &tree,
-        QuietMatcherObserver,
-    ));
+    let mut session =
+        super::super::super::MatcherSessionService::from((&matcher, &mut scratch, &tree));
     let mut line_starts = Vec::new();
     let mut extra_ancestors = Vec::new();
     let mut hits = crate::direct_match::schema::hit_slab::HitSlab::new();
@@ -287,14 +279,14 @@ fn r4_08_depth_2000_ancestor_work_is_linear_and_missing_evidence_fails_loudly() 
     // R4.08: With O(1) incremental `cand_anc_counts` and `DescAncDepth::Bounded(1)` for `parent delete`,
     // total `anc_pool` parent links walked across ALL 2,000 depths must be <= 2,500 (O(D), NOT 2,000,000 = Theta(D^2)!)
     assert!(
-        session.state.desc_index.anc_walk_steps <= 2_500,
+        session.core.state.desc_index.anc_walk_steps <= 2_500,
         "R4.08: depth-2,000 ancestor walk steps must be O(D) (<= 2,500, NOT Theta(D^2)), got {}",
-        session.state.desc_index.anc_walk_steps
+        session.core.state.desc_index.anc_walk_steps
     );
     assert!(
-        session.state.anc_pool_peak <= 16,
+        session.core.state.anc_pool_peak <= 16,
         "R4.08: streaming emit must unwind anc_pool after each candidate (<= 16), got {}",
-        session.state.anc_pool_peak
+        session.core.state.anc_pool_peak
     );
     assert_eq!(hits.len(), DEPTH / 2);
 

@@ -1,14 +1,12 @@
 //! Geometric upward shard escalation for reverse-order (nearest-first) ancestor discovery (R6.10).
 
-use super::super::super::interface::MatcherServicePort;
 use super::super::super::types::{AxisEval, CandMatSpec, HashedKey, RootNode, StopScopeKey};
 use super::super::descendant_keyed_index::ShardLookup;
-use super::super::{MatcherSessionService, cache, descendant};
+use super::super::{MatcherCore, cache, descendant};
 use super::{BuildIndexReq, DescendantKeyedStage, euler, shards};
 use crate::direct_match::concepts::vm_ir::ops::DescAxisData;
 use crate::direct_match::concepts::vm_ir::schema::{AxisExec, SibKeyMode};
 use crate::direct_match::schema::BoundSlot;
-use crate::direct_match::schema::MatcherObserver;
 use crate::direct_walk::schema::AncestorFrame;
 use ryo_language::connection::errors::WalkError;
 use ryo_language::walk::concepts::syntax_tree::interface::SyntaxTreeServicePort;
@@ -100,16 +98,14 @@ pub(super) enum DescPlanInit<Node> {
 }
 
 /// Decode `spec.key_mode` and resolve the bound probe-side owner slot.
-pub(super) fn decode_desc_plan<Owner, T, O>(
-    session_svc: &MatcherSessionService<'_, Owner, T, O>,
+pub(super) fn decode_desc_plan<T>(
+    session_svc: &MatcherCore<'_, T>,
     entry: DescKeyedEntry<T::Node>,
     spec: &DescAxisData,
     exec: AxisExec,
 ) -> Result<DescPlanInit<T::Node>, WalkError>
 where
-    Owner: MatcherServicePort,
     T: SyntaxTreeServicePort,
-    O: MatcherObserver,
 {
     let (sibling, owner_slot, property, key_is_root) = match spec.key_mode {
         SibKeyMode::KeyedRoot {
@@ -202,14 +198,12 @@ struct TrimmedAncestors<'a, Node> {
 }
 
 /// Scoped geometric upward shard escalator operating on `svc`.
-pub(super) struct ShardEscalator<'a, 'b, Owner, T, O>
+pub(super) struct ShardEscalator<'a, 'b, T>
 where
-    Owner: MatcherServicePort,
     T: SyntaxTreeServicePort,
-    O: MatcherObserver,
 {
-    /// Borrowed matcher session service.
-    pub(super) svc: &'a mut MatcherSessionService<'b, Owner, T, O>,
+    /// Borrowed core matcher session.
+    pub(super) svc: &'a mut MatcherCore<'b, T>,
     /// Stop-scope partition for this shard.
     pub(super) scope: StopScopeKey,
     /// Validated upward jump count (`> 0`).
@@ -218,11 +212,9 @@ where
     pub(super) expansion_exp: u8,
 }
 
-impl<Owner, T, O> ShardEscalator<'_, '_, Owner, T, O>
+impl<T> ShardEscalator<'_, '_, T>
 where
-    Owner: MatcherServicePort,
     T: SyntaxTreeServicePort,
-    O: MatcherObserver,
 {
     /// Trim `base_ancestors`, `extra_ancestors`, and `anc_query_counts` down to `target_depth`.
     fn trim_ancestors<'anc>(

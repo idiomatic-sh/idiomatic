@@ -164,6 +164,10 @@ impl<T: SyntaxTreeServicePort> PreorderVisitorServicePort<T::Node>
         NodeInterest::Visit
     }
 
+    fn structural_interest(&self, _: KindBits) -> NodeInterest {
+        NodeInterest::Visit
+    }
+
     fn enter(&mut self, node: T::Node, facts: NodeFacts) -> Result<WalkDecision, WalkError> {
         self.verify_node(node, facts)?;
         Ok(WalkDecision::Descend)
@@ -292,6 +296,10 @@ where
     Node: Copy + Eq,
 {
     fn interest(&self, _: KindBits) -> NodeInterest {
+        NodeInterest::Visit
+    }
+
+    fn structural_interest(&self, _: KindBits) -> NodeInterest {
         NodeInterest::Visit
     }
 

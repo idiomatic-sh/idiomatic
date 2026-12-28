@@ -180,6 +180,21 @@ pub(super) fn count_lines(bytes: &[u8]) -> u64 {
     count_logical_lines(bytes)
 }
 
+/// Sort Stage-1 merged findings, rejections, diagnostics, and extracted rows deterministically.
+///
+/// Kept non-generic so `core::slice::sort` is instantiated once instead of once per `(P, C, I, R)`.
+fn sort_stage_one_outputs(
+    findings: &mut [FileFindings],
+    rejected_files: &mut [RejectedFile],
+    diagnostics: &mut [FileDiagnostic],
+    extracted: &mut [(super::types::FileIndex, usize, ExtractedRow)],
+) {
+    findings.sort_unstable_by_key(|entry| entry.file_index);
+    rejected_files.sort_unstable_by_key(|entry| entry.file_index);
+    diagnostics.sort_unstable_by_key(|entry| entry.file_index);
+    extracted.sort_unstable_by_key(|(idx, row_ord, _)| (*idx, *row_ord));
+}
+
 /// 2-stage parallel multi-file query orchestrator bound strictly to a [`SealedMultiFileQuery`].
 pub(super) struct MultiFileQueryUseCaseImpl<P, C, I> {
     /// Sealed 2-stage executable owning match, extract, compare programs, schemas, and provider.
@@ -301,10 +316,12 @@ where
                 return Err(MultiFileError::Query(error));
             }
         }
-        findings.sort_unstable_by_key(|entry| entry.file_index);
-        rejected_files.sort_unstable_by_key(|entry| entry.file_index);
-        diagnostics.sort_unstable_by_key(|entry| entry.file_index);
-        extracted.sort_unstable_by_key(|(idx, row_ord, _)| (*idx, *row_ord));
+        sort_stage_one_outputs(
+            &mut findings,
+            &mut rejected_files,
+            &mut diagnostics,
+            &mut extracted,
+        );
         Ok(MergedStageOneOutput {
             findings,
             rejected_files,

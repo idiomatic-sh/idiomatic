@@ -72,6 +72,10 @@ where
         NodeInterest::Visit
     }
 
+    fn structural_interest(&self, _: KindBits) -> NodeInterest {
+        NodeInterest::Visit
+    }
+
     fn enter(&mut self, node: T::Node, _: NodeFacts) -> Result<WalkDecision, WalkError> {
         self.visited += 1_usize;
         if let Ok(SyntaxValue::Text(qname)) = self.tree.fact(node, SyntaxProperty::QualifiedName) {

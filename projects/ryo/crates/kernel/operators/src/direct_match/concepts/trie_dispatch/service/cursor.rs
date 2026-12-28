@@ -74,8 +74,8 @@ pub(super) struct DispatchCursor<'a, 'out, Node> {
     pub(super) dedup_gen: DedupGen,
     /// Current deduplication generation for capturing/streaming clauses.
     pub(super) non_cap_dedup_gen: DedupGen,
-    /// Inline full-depth register trail recording nodes bound along the active DAG path.
-    pub(super) trail: DagTrail<Node>,
+    /// Persistent inline full-depth register trail borrowed from `TrieDispatchReader`.
+    pub(super) trail: &'a mut DagTrail<Node>,
     /// Lazily resolved sibling-edge cache for the root node.
     pub(super) sib_edges: SiblingEdgesCache,
     /// Reusable deduplication state from `TrieDispatchService`.
@@ -155,7 +155,7 @@ impl<Node: Copy> DispatchCursor<'_, '_, Node> {
                     let mut emit_ctx = DagEmitMut {
                         state: self.state,
                         sib_edges: &mut self.sib_edges,
-                        trail: &mut self.trail,
+                        trail: self.trail,
                         out: &mut self.out,
                     };
                     emit_direct_hit(
@@ -176,7 +176,7 @@ impl<Node: Copy> DispatchCursor<'_, '_, Node> {
                     let mut emit_ctx = DagEmitMut {
                         state: self.state,
                         sib_edges: &mut self.sib_edges,
-                        trail: &mut self.trail,
+                        trail: self.trail,
                         out: &mut self.out,
                     };
                     emit_resume_hit(
@@ -273,7 +273,7 @@ impl<Node: Copy> DispatchCursor<'_, '_, Node> {
             let mut emit_ctx = DagEmitMut {
                 state: self.state,
                 sib_edges: &mut self.sib_edges,
-                trail: &mut self.trail,
+                trail: self.trail,
                 out: &mut self.out,
             };
             emit_direct_hit(
@@ -314,7 +314,7 @@ impl<Node: Copy> DispatchCursor<'_, '_, Node> {
             let mut emit_ctx = DagEmitMut {
                 state: self.state,
                 sib_edges: &mut self.sib_edges,
-                trail: &mut self.trail,
+                trail: self.trail,
                 out: &mut self.out,
             };
             emit_resume_hit(

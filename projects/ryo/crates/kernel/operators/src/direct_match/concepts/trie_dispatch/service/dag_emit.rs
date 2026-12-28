@@ -42,15 +42,25 @@ pub(super) struct DagTrail<Node> {
 }
 
 impl<Node: Copy> DagTrail<Node> {
-    /// Initialize a trail with `root` (`root_facts`) at index `0`.
+    /// Construct an empty persistent trail initialized once per file.
     #[inline]
-    pub(super) const fn new_root(root: Node, root_facts: NodeFacts) -> Self {
-        let mut slots = [DagTrailSlot::Empty; MAX_VM_REGS];
-        slots[0] = DagTrailSlot::Full {
-            node: root,
-            facts: root_facts,
-        };
-        Self { slots, len: 1 }
+    pub(super) const fn empty() -> Self {
+        Self {
+            slots: [DagTrailSlot::Empty; MAX_VM_REGS],
+            len: 0,
+        }
+    }
+
+    /// Reset the trail in place to `[Full { node: root, facts: root_facts }]` (touches only slot 0).
+    #[inline]
+    pub(super) fn reset_root(&mut self, root: Node, root_facts: NodeFacts) {
+        if let Some(slot) = self.slots.first_mut() {
+            *slot = DagTrailSlot::Full {
+                node: root,
+                facts: root_facts,
+            };
+        }
+        self.len = 1;
     }
 
     /// Return the current trail length.

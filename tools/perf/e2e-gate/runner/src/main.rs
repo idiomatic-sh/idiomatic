@@ -4167,7 +4167,7 @@ pub(crate) mod structural {
         BatchBytes, BatchCache, BatchPath, BoundProvider, CacheDisposition, CacheLoadOutcome,
         CompiledQuery, DetailedRecordedProfile, ExecutionWorkers, FileContextMeta, FileDelivery,
         FileIndex, FileLoaderPort, LoadedSourceFile, ProfileRecording, ProviderName, QueryModule,
-        QueryPackSpec, QuerySetting, QuerySinkPort, RuleSource, RunConfig, RunError, ScreenMode,
+        QueryPackSpec, QuerySetting, QuerySinkPort, RuleSource, RunConfig, RunError,
         StreamFileEntry, StreamRunEntryServicePort, StreamRunRequest,
     };
 

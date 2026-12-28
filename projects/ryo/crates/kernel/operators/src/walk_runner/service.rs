@@ -417,7 +417,7 @@ where
     ) -> Result<(), WalkError>
     where
         O: ExecutionObserver,
-        MS: MatcherSessionServicePort<T::Node, O::MatcherObs>,
+        MS: MatcherSessionServicePort<T::Node>,
         F: FnMut(&mut HitSlab<T::Node>) -> Result<(), WalkError>,
     {
         let program = input.program;
@@ -451,7 +451,7 @@ where
     ) -> Result<(), WalkError>
     where
         O: ExecutionObserver,
-        MS: MatcherSessionServicePort<T::Node, O::MatcherObs>,
+        MS: MatcherSessionServicePort<T::Node>,
         F: FnMut(&mut HitSlab<T::Node>) -> Result<(), WalkError>,
     {
         let program = input.program;
@@ -506,7 +506,7 @@ impl<
     /// Execute the match target (emit, optional exclude, and streaming evaluation) reusing `deps.matcher`.
     fn run_match_target(
         evaluator: &E,
-        deps: &mut PassDeps<'_, P, Td, M::Session<'_, T, O::MatcherObs>, T>,
+        deps: &mut PassDeps<'_, P, Td, M::Session<'_, T>, T>,
         input: &mut WalkRunInput<'_, O>,
         both: Flag,
         hit_slab: &mut HitSlab<T::Node>,
@@ -607,7 +607,7 @@ impl<
     /// Execute the optional extraction target, resetting per-program matcher caches when needed.
     fn run_extract_target(
         evaluator: &E,
-        deps: &mut PassDeps<'_, P, Td, M::Session<'_, T, O::MatcherObs>, T>,
+        deps: &mut PassDeps<'_, P, Td, M::Session<'_, T>, T>,
         input: &mut WalkRunInput<'_, O>,
         both: Flag,
         did_match: Flag,
@@ -660,13 +660,8 @@ impl<
             mem::take(&mut self.scratch.hit_anc_counts),
         );
         let outcome = (|| -> Result<(), WalkError> {
-            let matcher_obs = self.input.observer.new_matcher_obs();
-            let mut matcher = M::Session::from((
-                &self.owner.matcher,
-                &mut self.scratch.matcher,
-                self.tree,
-                matcher_obs,
-            ));
+            let mut matcher =
+                M::Session::from((&self.owner.matcher, &mut self.scratch.matcher, self.tree));
             let mut deps = PassDeps {
                 tree: self.tree,
                 pass: &self.owner.pass,

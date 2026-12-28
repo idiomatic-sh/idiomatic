@@ -138,13 +138,32 @@ pub(in super::super) struct ShardEntry<Node> {
     pub(in super::super) active: Flag,
 }
 
+/// Inline storage for the first registered shard entry (zero heap allocations in the common
+/// single-shard `(EdgeId, StopScopeKey)` case).
+#[derive(Clone, Copy)]
+pub(in super::super) enum FirstShardEntry<Node> {
+    /// No shard has been registered in this list yet.
+    Empty,
+    /// Exactly one shard is registered and stored inline at logical entry index `0`.
+    Inline {
+        /// Structural key of entry `0`.
+        key: OwnerKey,
+        /// Descriptor of entry `0`.
+        entry: ShardEntry<Node>,
+    },
+    /// Two or more shards have been registered; all entries live in `entries`, `root_to_entry`, and `depth_counts`.
+    Spilled,
+}
+
 /// Structural O(1) shard registry belonging to one `(EdgeId, StopScopeKey)`.
 pub(in super::super) struct EdgeShardList<Node> {
-    /// Flat slab of registered shard entries (active and deactivated).
+    /// Inline storage for the first shard entry before spilling to heap-backed collections.
+    pub(in super::super) first: FirstShardEntry<Node>,
+    /// Flat slab of registered shard entries once spilled (`>= 2` entries).
     pub(in super::super) entries: Vec<ShardEntry<Node>>,
-    /// O(1) lookup from shard root `OwnerKey` to head index in `entries`.
+    /// O(1) lookup from shard root `OwnerKey` to head index in `entries` (populated once spilled).
     pub(in super::super) root_to_entry: FxHashMap<OwnerKey, u32>,
-    /// Active shard counts keyed by `root_depth` for O(1) shallower-depth existence checks.
+    /// Active shard counts keyed by `root_depth` for O(1) shallower-depth checks (populated once spilled).
     pub(in super::super) depth_counts: BTreeMap<u32, u32>,
     /// Most recently hit or registered active entry index (`NO_OWNER_IDX` if none).
     pub(in super::super) last_hit_entry: u32,

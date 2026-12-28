@@ -115,6 +115,10 @@ where
         NodeInterest::Visit
     }
 
+    fn structural_interest(&self, _: KindBits) -> NodeInterest {
+        NodeInterest::Visit
+    }
+
     fn enter(&mut self, node: T::Node, _: NodeFacts) -> Result<WalkDecision, WalkError> {
         self.inspect(node);
         Ok(WalkDecision::Descend)
@@ -312,6 +316,10 @@ where
     T: SyntaxTreeServicePort,
 {
     fn interest(&self, _: KindBits) -> NodeInterest {
+        NodeInterest::Visit
+    }
+
+    fn structural_interest(&self, _: KindBits) -> NodeInterest {
         NodeInterest::Visit
     }
 

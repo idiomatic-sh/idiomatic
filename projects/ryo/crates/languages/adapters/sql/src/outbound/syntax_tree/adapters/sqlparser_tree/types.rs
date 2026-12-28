@@ -325,6 +325,8 @@ pub(super) enum FrameLeave {
     None,
     /// Call `visitor.leave(node)` when leaving this ancestor.
     Leave(SqlNode),
+    /// Restore `DescendStructuralOnly` depth and call `visitor.leave(node)` when leaving this ancestor.
+    LeaveStructural(SqlNode),
 }
 
 /// Explicit traversal stack frame for zero-allocation preorder walk over `SqlNodeRecord`s.

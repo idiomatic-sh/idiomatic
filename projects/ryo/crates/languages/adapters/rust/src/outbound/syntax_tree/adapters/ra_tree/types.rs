@@ -212,6 +212,8 @@ pub(super) enum FrameLeave<'ast> {
     None,
     /// Entered frame: emit `leave(node)` when children complete.
     Leave(RaNode<'ast>),
+    /// Entered frame that activated a `DescendStructuralOnly` scope: restore depth and emit `leave(node)`.
+    LeaveStructural(RaNode<'ast>),
 }
 
 /// Field selection filter applied while scanning direct green-tree children.

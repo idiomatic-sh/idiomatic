@@ -1,144 +1,7 @@
 //! Zero-cost compile-time observer traits eliminating runtime profiling branches on hot paths.
 
-use super::{ClauseId, DirectHit, ExecutionProfile, MatcherBreakdown, Nanos, RuleOrdinal};
+use super::{ClauseId, DirectHit, ExecutionProfile, Nanos, RuleOrdinal};
 use ryo_language::{Count, Flag};
-
-/// Zero-cost monomorphized observer for granular matcher sub-operation timing.
-pub trait MatcherObserver {
-    /// Whether timing instrumentation is enabled at compile time.
-    const ACTIVE: Flag;
-
-    /// Monotonic timestamp token (`()` for quiet ZST, `Nanos` for profiled).
-    type Stamp: Copy;
-
-    /// Construct a fresh zeroed matcher observer.
-    fn empty() -> Self;
-
-    /// Capture a start timestamp using `now_ns` (no-op for quiet ZST).
-    fn stamp(&self, now_ns: impl FnOnce() -> u64) -> Self::Stamp;
-
-    /// Record elapsed local-predicate nanoseconds.
-    fn record_local(&mut self, start: Self::Stamp, now_ns: impl FnOnce() -> u64);
-
-    /// Record elapsed child/field-axis nanoseconds.
-    fn record_child(&mut self, start: Self::Stamp, now_ns: impl FnOnce() -> u64);
-
-    /// Record elapsed descendant-axis nanoseconds.
-    fn record_desc(&mut self, start: Self::Stamp, now_ns: impl FnOnce() -> u64);
-
-    /// Record elapsed ancestor-axis nanoseconds.
-    fn record_anc(&mut self, start: Self::Stamp, now_ns: impl FnOnce() -> u64);
-
-    /// Record elapsed unkeyed sibling-axis nanoseconds.
-    fn record_sib(&mut self, start: Self::Stamp, now_ns: impl FnOnce() -> u64);
-
-    /// Record elapsed keyed sibling-axis nanoseconds.
-    fn record_keyed_sib(&mut self, start: Self::Stamp, now_ns: impl FnOnce() -> u64);
-}
-
-/// Zero-sized quiet matcher observer whose hooks compile to empty no-ops.
-#[derive(Clone, Copy, Debug)]
-pub struct QuietMatcherObserver;
-
-impl MatcherObserver for QuietMatcherObserver {
-    const ACTIVE: Flag = Flag::Lowered;
-    type Stamp = ();
-
-    #[inline]
-    fn empty() -> Self {
-        Self
-    }
-
-    #[inline]
-    fn stamp(&self, _now_ns: impl FnOnce() -> u64) {}
-
-    #[inline]
-    fn record_local(&mut self, _start: (), _now_ns: impl FnOnce() -> u64) {}
-
-    #[inline]
-    fn record_child(&mut self, _start: (), _now_ns: impl FnOnce() -> u64) {}
-
-    #[inline]
-    fn record_desc(&mut self, _start: (), _now_ns: impl FnOnce() -> u64) {}
-
-    #[inline]
-    fn record_anc(&mut self, _start: (), _now_ns: impl FnOnce() -> u64) {}
-
-    #[inline]
-    fn record_sib(&mut self, _start: (), _now_ns: impl FnOnce() -> u64) {}
-
-    #[inline]
-    fn record_keyed_sib(&mut self, _start: (), _now_ns: impl FnOnce() -> u64) {}
-}
-
-/// Owned per-node matcher breakdown observer used on the profiled path.
-#[derive(Clone, Copy, Debug)]
-pub struct OwnedMatcherObserver(pub MatcherBreakdown);
-
-impl OwnedMatcherObserver {
-    /// Construct an empty matcher breakdown observer.
-    #[inline]
-    #[must_use]
-    pub const fn zero() -> Self {
-        Self(MatcherBreakdown::empty())
-    }
-
-    /// Merge `other`'s accumulated nanosecond timings into `self`.
-    #[inline]
-    pub const fn merge(&mut self, other: Self) {
-        self.0.local_ns += other.0.local_ns;
-        self.0.child_ns += other.0.child_ns;
-        self.0.desc_ns += other.0.desc_ns;
-        self.0.anc_ns += other.0.anc_ns;
-        self.0.sib_ns += other.0.sib_ns;
-        self.0.keyed_sib_ns += other.0.keyed_sib_ns;
-    }
-}
-
-impl MatcherObserver for OwnedMatcherObserver {
-    const ACTIVE: Flag = Flag::Raised;
-    type Stamp = Nanos;
-
-    #[inline]
-    fn empty() -> Self {
-        Self::zero()
-    }
-
-    #[inline]
-    fn stamp(&self, now_ns: impl FnOnce() -> u64) -> Nanos {
-        Nanos(now_ns())
-    }
-
-    #[inline]
-    fn record_local(&mut self, start: Nanos, now_ns: impl FnOnce() -> u64) {
-        self.0.local_ns += now_ns().saturating_sub(start.0);
-    }
-
-    #[inline]
-    fn record_child(&mut self, start: Nanos, now_ns: impl FnOnce() -> u64) {
-        self.0.child_ns += now_ns().saturating_sub(start.0);
-    }
-
-    #[inline]
-    fn record_desc(&mut self, start: Nanos, now_ns: impl FnOnce() -> u64) {
-        self.0.desc_ns += now_ns().saturating_sub(start.0);
-    }
-
-    #[inline]
-    fn record_anc(&mut self, start: Nanos, now_ns: impl FnOnce() -> u64) {
-        self.0.anc_ns += now_ns().saturating_sub(start.0);
-    }
-
-    #[inline]
-    fn record_sib(&mut self, start: Nanos, now_ns: impl FnOnce() -> u64) {
-        self.0.sib_ns += now_ns().saturating_sub(start.0);
-    }
-
-    #[inline]
-    fn record_keyed_sib(&mut self, start: Nanos, now_ns: impl FnOnce() -> u64) {
-        self.0.keyed_sib_ns += now_ns().saturating_sub(start.0);
-    }
-}
 
 /// Zero-cost monomorphized observer for per-file walk, trie, and matcher profiling.
 pub trait ExecutionObserver {
@@ -147,9 +10,6 @@ pub trait ExecutionObserver {
 
     /// Monotonic timestamp token (`()` for quiet ZST, `Nanos` for profiled).
     type Stamp: Copy;
-
-    /// Per-node matcher observer type (`QuietMatcherObserver` vs `OwnedMatcherObserver`).
-    type MatcherObs: MatcherObserver;
 
     /// Record that one file entered the canonical execution pipeline.
     fn on_file_seen(&mut self);
@@ -166,9 +26,6 @@ pub trait ExecutionObserver {
     /// Capture a start timestamp using `now_ns`.
     fn stamp(&self, now_ns: impl FnOnce() -> u64) -> Self::Stamp;
 
-    /// Construct a fresh per-node matcher observer.
-    fn new_matcher_obs(&self) -> Self::MatcherObs;
-
     /// Record total wall time spent inside one walk pass.
     fn on_total_walk_end(&mut self, start: Self::Stamp, now_ns: impl FnOnce() -> u64);
 
@@ -177,9 +34,6 @@ pub trait ExecutionObserver {
 
     /// Record exit from an active AST node visit, flushing visitor time.
     fn on_visit_leave(&mut self, start: Self::Stamp, now_ns: impl FnOnce() -> u64);
-
-    /// Merge accumulated per-pass matcher sub-operation timings into this execution observer.
-    fn merge_matcher_obs(&mut self, obs: Self::MatcherObs);
 
     /// Record trie and fast-gate overhead after finishing candidate clauses on one node.
     fn on_node_loop_end(
@@ -241,7 +95,6 @@ pub struct QuietObserver;
 impl ExecutionObserver for QuietObserver {
     const PROFILED: Flag = Flag::Lowered;
     type Stamp = ();
-    type MatcherObs = QuietMatcherObserver;
 
     #[inline]
     fn on_file_seen(&mut self) {}
@@ -259,11 +112,6 @@ impl ExecutionObserver for QuietObserver {
     fn stamp(&self, _now_ns: impl FnOnce() -> u64) {}
 
     #[inline]
-    fn new_matcher_obs(&self) -> QuietMatcherObserver {
-        QuietMatcherObserver
-    }
-
-    #[inline]
     fn on_total_walk_end(&mut self, _start: (), _now_ns: impl FnOnce() -> u64) {}
 
     #[inline]
@@ -271,9 +119,6 @@ impl ExecutionObserver for QuietObserver {
 
     #[inline]
     fn on_visit_leave(&mut self, _start: (), _now_ns: impl FnOnce() -> u64) {}
-
-    #[inline]
-    fn merge_matcher_obs(&mut self, _obs: QuietMatcherObserver) {}
 
     #[inline]
     fn on_node_loop_end(
@@ -345,17 +190,6 @@ fn bump_idx(vec: &mut Vec<Count>, idx: Count, delta: Count) {
     }
 }
 
-/// Merge per-axis matcher breakdown timings from `src` into `dst`.
-#[inline]
-const fn merge_breakdown(dst: &mut MatcherBreakdown, src: MatcherBreakdown) {
-    dst.local_ns += src.local_ns;
-    dst.child_ns += src.child_ns;
-    dst.desc_ns += src.desc_ns;
-    dst.anc_ns += src.anc_ns;
-    dst.sib_ns += src.sib_ns;
-    dst.keyed_sib_ns += src.keyed_sib_ns;
-}
-
 /// Accumulate nanosecond match duration into per-kind, per-rule, and per-clause profile buckets.
 #[inline]
 fn record_match_done(
@@ -406,7 +240,6 @@ pub struct ProfiledObserver<'a>(pub &'a mut ExecutionProfile);
 impl ExecutionObserver for ProfiledObserver<'_> {
     const PROFILED: Flag = Flag::Raised;
     type Stamp = Nanos;
-    type MatcherObs = OwnedMatcherObserver;
 
     #[inline]
     fn on_file_seen(&mut self) {
@@ -442,11 +275,6 @@ impl ExecutionObserver for ProfiledObserver<'_> {
     }
 
     #[inline]
-    fn new_matcher_obs(&self) -> OwnedMatcherObserver {
-        OwnedMatcherObserver::empty()
-    }
-
-    #[inline]
     fn on_total_walk_end(&mut self, start: Nanos, now_ns: impl FnOnce() -> u64) {
         self.0.walk.total_walk_ns += now_ns().saturating_sub(start.0);
     }
@@ -462,11 +290,6 @@ impl ExecutionObserver for ProfiledObserver<'_> {
     #[inline]
     fn on_visit_leave(&mut self, start: Nanos, now_ns: impl FnOnce() -> u64) {
         self.0.walk.visitor_ns += now_ns().saturating_sub(start.0);
-    }
-
-    #[inline]
-    fn merge_matcher_obs(&mut self, obs: OwnedMatcherObserver) {
-        merge_breakdown(&mut self.0.walk.matcher, obs.0);
     }
 
     #[inline]

@@ -443,12 +443,15 @@ where
     V: PreorderVisitorServicePort<PyNode<'ast>>,
 {
     fn run(self) -> Result<(), WalkError> {
-        let table = PyInterestTable::from_fn(|kind_bits| self.visitor.interest(kind_bits));
+        let active_table = PyInterestTable::from_fn(|kind_bits| self.visitor.interest(kind_bits));
+        let structural_table =
+            PyInterestTable::from_fn(|kind_bits| self.visitor.structural_interest(kind_bits));
         walk::walk_preorder(
             self.tree.root(),
             self.tree.source_len,
             self.tree.annotations,
-            &table,
+            &active_table,
+            &structural_table,
             self.visitor,
         )
     }

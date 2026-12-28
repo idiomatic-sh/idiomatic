@@ -247,7 +247,7 @@ where
         'p,
         T: SyntaxTreeServicePort + 'p,
         O: ExecutionObserver + 'p,
-        MS: MatcherSessionServicePort<T::Node, O::MatcherObs> + 'p,
+        MS: MatcherSessionServicePort<T::Node> + 'p,
         TDS: TrieDispatchSessionServicePort<T::Node> + 'p,
     >
         = WalkPassReader<'a, 'p, Self, T, O, MS, TDS>
@@ -463,7 +463,7 @@ impl<
     I: Instruments,
     T: SyntaxTreeServicePort,
     O: ExecutionObserver,
-    MS: MatcherSessionServicePort<T::Node, O::MatcherObs>,
+    MS: MatcherSessionServicePort<T::Node>,
     TDS: TrieDispatchSessionServicePort<T::Node>,
 > WalkPassSessionServicePort<T::Node>
     for WalkPassReader<'_, '_, WalkPassService<Sc, Tr, I>, T, O, MS, TDS>
@@ -605,9 +605,6 @@ impl<
             }
         };
         mem::swap(&mut self.hits, hits);
-        self.input
-            .observer
-            .merge_matcher_obs(self.matcher.take_observer());
         if outcome.is_ok() {
             self.input
                 .observer

@@ -13,13 +13,29 @@ use super::interface::ScreenerServicePort;
 use super::types::{ActiveScreenView, LexicalRootPlan, ScreenWorkerScratch, ScreenerScratch};
 use crate::direct_match::concepts::evaluator::interface::EvaluatorServicePort;
 use crate::direct_match::schema::{
-    ClauseId, DirectHit, DirectProgram, FileContext, FileScreenFlags, SourceBytes,
+    ClauseId, DirectHit, DirectProgram, FileContext, FileScreenFlags, RuleOrdinal, SourceBytes,
 };
 use instrumentation::{Instruments, PointName};
 use ryo_language::walk::concepts::syntax_tree::interface::{
     LexicalFileServicePort, SyntaxTreeServicePort,
 };
 use ryo_language::{ByteSpan, Flag};
+
+/// Sort and deduplicate byte spans ascending by `(start, end)`.
+///
+/// Kept non-generic so `core::slice::sort` is instantiated once across all `Instruments` kits.
+pub(super) fn sort_dedup_spans(spans: &mut Vec<ByteSpan>) {
+    spans.sort_unstable_by_key(|span| (span.start.0, span.end.0));
+    spans.dedup();
+}
+
+/// Sort and deduplicate `(RuleOrdinal, ByteSpan)` pairs ascending by `(rule, start, end)`.
+///
+/// Kept non-generic so `core::slice::sort` is instantiated once across all `Instruments` kits.
+fn sort_dedup_rule_spans(hits: &mut Vec<(RuleOrdinal, ByteSpan)>) {
+    hits.sort_unstable_by_key(|(rule, span)| (rule.0, span.start.0, span.end.0));
+    hits.dedup();
+}
 
 /// Maximum retained capacity for per-rule hit tracking buffers across files.
 const HIT_RULES_RETAIN_CAP: usize = 512;
@@ -259,16 +275,8 @@ impl<E: EvaluatorServicePort, I: Instruments> ScreenerServicePort for ScreenerSe
             }
         }
         if !scratch.0.exclude_hit_spans.is_empty() {
-            scratch
-                .0
-                .exclude_hit_spans
-                .sort_unstable_by_key(|span| (span.start.0, span.end.0));
-            scratch.0.exclude_hit_spans.dedup();
-            scratch
-                .0
-                .exclude_rule_hits
-                .sort_unstable_by_key(|(rule, span)| (rule.0, span.start.0, span.end.0));
-            scratch.0.exclude_rule_hits.dedup();
+            sort_dedup_spans(&mut scratch.0.exclude_hit_spans);
+            sort_dedup_rule_spans(&mut scratch.0.exclude_rule_hits);
         }
         need_exclude
     }

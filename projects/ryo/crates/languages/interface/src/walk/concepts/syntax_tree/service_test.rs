@@ -41,6 +41,10 @@ where
         (self.interest_of)(kind)
     }
 
+    fn structural_interest(&self, kind: KindBits) -> NodeInterest {
+        (self.interest_of)(kind)
+    }
+
     fn enter(&mut self, node: usize, facts: NodeFacts) -> Result<WalkDecision, WalkError> {
         if node == self.fail_on_node {
             return Err(WalkError::Rejected);

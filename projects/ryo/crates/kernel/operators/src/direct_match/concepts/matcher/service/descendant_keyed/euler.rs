@@ -1,8 +1,8 @@
 //! Structural shard/owner lookup helpers and flat CSR + Merge-Sort Tree bucket sealing for `descendant_keyed.rs`.
 
 use super::super::super::types::{
-    DescBucketRef, DescKeyCache, DescKeyIndex, EdgeShardList, NO_MST_OFFSET, NO_OWNER_IDX,
-    OwnerInterval, OwnerKey, RootNode, ShardEntry,
+    DescBucketRef, DescKeyCache, DescKeyIndex, EdgeShardList, FirstShardEntry, NO_MST_OFFSET,
+    NO_OWNER_IDX, OwnerInterval, OwnerKey, RootNode, ShardEntry,
 };
 use crate::direct_walk::schema::AncestorFrame;
 use rustc_hash::FxHashMap;
@@ -100,6 +100,9 @@ where
         depth: owner_depth,
     };
     let mut steps = 1_u64;
+    if idx_slot.owners.len() <= 1 {
+        return Ok((OwnerLookup::Absent, steps));
+    }
     let Some(&head) = idx_slot.owner_lookup.get(&key) else {
         return Ok((OwnerLookup::Absent, steps));
     };
@@ -124,12 +127,35 @@ impl<Node> EdgeShardList<Node> {
     /// Construct an empty structural shard registry for one `(EdgeId, StopScopeKey)`.
     pub(in super::super) fn empty() -> Self {
         Self {
+            first: FirstShardEntry::Empty,
             entries: Vec::new(),
             root_to_entry: FxHashMap::default(),
             depth_counts: BTreeMap::new(),
             last_hit_entry: NO_OWNER_IDX,
             last_built_entry: NO_OWNER_IDX,
             active_count: 0,
+        }
+    }
+
+    /// Read the registered shard entry at logical index `entry_idx` in O(1).
+    #[inline]
+    pub(in super::super) fn entry_at(&self, entry_idx: u32) -> Result<ShardEntry<Node>, WalkError>
+    where
+        Node: Copy,
+    {
+        match self.first {
+            FirstShardEntry::Empty => Err(WalkError::Library),
+            FirstShardEntry::Inline { entry, .. } => {
+                if entry_idx == 0 {
+                    Ok(entry)
+                } else {
+                    Err(WalkError::Library)
+                }
+            }
+            FirstShardEntry::Spilled => {
+                let idx = usize::try_from(entry_idx).ok().ok_or(WalkError::Library)?;
+                self.entries.get(idx).copied().ok_or(WalkError::Library)
+            }
         }
     }
 
@@ -143,6 +169,20 @@ impl<Node> EdgeShardList<Node> {
         Node: Copy + PartialEq,
     {
         let mut steps = 1_u64;
+        match self.first {
+            FirstShardEntry::Empty => return Ok((EntryFound::Absent, steps)),
+            FirstShardEntry::Inline {
+                key: first_key,
+                entry,
+            } => {
+                if entry.active == Flag::Raised && first_key == key && entry.root_node == root_node
+                {
+                    return Ok((EntryFound::At(0), steps));
+                }
+                return Ok((EntryFound::Absent, steps));
+            }
+            FirstShardEntry::Spilled => {}
+        }
         let Some(&head) = self.root_to_entry.get(&key) else {
             return Ok((EntryFound::Absent, steps));
         };
@@ -159,7 +199,7 @@ impl<Node> EdgeShardList<Node> {
         Ok((EntryFound::Absent, steps))
     }
 
-    /// Register a new active shard entry in O(1) amortized (zero shifting or full retention passes).
+    /// Register a new active shard entry in O(1) amortized (zero heap alloc for the first entry).
     pub(in super::super) fn register_entry(
         &mut self,
         key: OwnerKey,
@@ -172,6 +212,41 @@ impl<Node> EdgeShardList<Node> {
     where
         Node: Copy,
     {
+        match self.first {
+            FirstShardEntry::Empty => {
+                self.first = FirstShardEntry::Inline {
+                    key,
+                    entry: ShardEntry {
+                        root_node,
+                        root_span,
+                        root_depth: key.depth,
+                        parent_node,
+                        slot_idx,
+                        expansion_exp,
+                        next_same_key: NO_OWNER_IDX,
+                        active: Flag::Raised,
+                    },
+                };
+                self.active_count = 1;
+                self.last_hit_entry = 0;
+                self.last_built_entry = 0;
+                return Ok(0);
+            }
+            FirstShardEntry::Inline {
+                key: first_key,
+                entry: first_entry,
+            } => {
+                self.entries.clear();
+                self.entries.push(first_entry);
+                self.root_to_entry.extend([(first_key, 0_u32)]);
+                if first_entry.active == Flag::Raised {
+                    let depth_slot = self.depth_counts.entry(first_key.depth).or_insert(0);
+                    *depth_slot = depth_slot.checked_add(1).ok_or(WalkError::Library)?;
+                }
+                self.first = FirstShardEntry::Spilled;
+            }
+            FirstShardEntry::Spilled => {}
+        }
         let entry_idx = u32::try_from(self.entries.len())
             .ok()
             .ok_or(WalkError::Library)?;
@@ -203,6 +278,25 @@ impl<Node> EdgeShardList<Node> {
 
     /// Deactivate a superseded shard entry in O(1), updating depth counts and cached entry pointers.
     pub(in super::super) fn deactivate_entry(&mut self, entry_idx: u32) -> Result<u32, WalkError> {
+        match &mut self.first {
+            FirstShardEntry::Empty => return Err(WalkError::Library),
+            FirstShardEntry::Inline { entry, .. } => {
+                if entry_idx != 0 || entry.active == Flag::Lowered {
+                    return Err(WalkError::Library);
+                }
+                entry.active = Flag::Lowered;
+                let slot_idx = entry.slot_idx;
+                self.active_count = self.active_count.checked_sub(1).ok_or(WalkError::Library)?;
+                if self.last_hit_entry == 0 {
+                    self.last_hit_entry = NO_OWNER_IDX;
+                }
+                if self.last_built_entry == 0 {
+                    self.last_built_entry = NO_OWNER_IDX;
+                }
+                return Ok(slot_idx);
+            }
+            FirstShardEntry::Spilled => {}
+        }
         let idx = usize::try_from(entry_idx).ok().ok_or(WalkError::Library)?;
         let entry = self.entries.get_mut(idx).ok_or(WalkError::Library)?;
         if entry.active == Flag::Lowered {

@@ -86,6 +86,10 @@ impl<N: Copy + Eq> PreorderVisitorServicePort<N> for BalanceVisitor {
         }
     }
 
+    fn structural_interest(&self, kind: KindBits) -> NodeInterest {
+        <Self as PreorderVisitorServicePort<N>>::interest(self, kind)
+    }
+
     fn enter(&mut self, _node: N, _facts: NodeFacts) -> Result<WalkDecision, WalkError> {
         self.enters += 1;
         Ok(WalkDecision::Descend)

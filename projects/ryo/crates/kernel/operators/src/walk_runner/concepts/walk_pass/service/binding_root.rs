@@ -45,7 +45,7 @@ where
     I: Instruments,
     T: SyntaxTreeServicePort,
     O: ExecutionObserver,
-    MS: MatcherSessionServicePort<T::Node, O::MatcherObs>,
+    MS: MatcherSessionServicePort<T::Node>,
     TDS: TrieDispatchSessionServicePort<T::Node>,
     F: FnMut(&mut HitSlab<T::Node>) -> Result<(), WalkError>,
 {
@@ -138,7 +138,7 @@ where
     I: Instruments,
     T: SyntaxTreeServicePort,
     O: ExecutionObserver,
-    MS: MatcherSessionServicePort<T::Node, O::MatcherObs>,
+    MS: MatcherSessionServicePort<T::Node>,
     TDS: TrieDispatchSessionServicePort<T::Node>,
     F: FnMut(&mut HitSlab<T::Node>) -> Result<(), WalkError>,
 {

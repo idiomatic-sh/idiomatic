@@ -15,6 +15,8 @@ struct PendingLeave<Node> {
     end: usize,
     /// Node handle passed to `visitor.leave`.
     node: Node,
+    /// Raised when entering this node activated a `DescendStructuralOnly` scope.
+    structural_only: Flag,
 }
 
 /// Walk a flat preorder node array iteratively with zero recursion, honoring engine-owned
@@ -38,12 +40,16 @@ where
     V: PreorderVisitorServicePort<Node>,
 {
     let mut leaves: Vec<PendingLeave<Node>> = Vec::with_capacity(WALK_STACK_INIT_CAP);
+    let mut structural_only_depth = 0_usize;
     let mut idx = 0_usize;
     while idx < node_count || !leaves.is_empty() {
         if let Some(&top) = leaves.last()
             && top.end <= idx
         {
             if let Some(done) = leaves.pop() {
+                if done.structural_only == Flag::Raised {
+                    structural_only_depth = structural_only_depth.saturating_sub(1_usize);
+                }
                 visitor.leave(done.node);
             }
             continue;
@@ -54,7 +60,12 @@ where
         let kind = kind_bits(idx);
         let leaf = is_leaf(idx);
         let end = subtree_end(idx).clamp(idx.saturating_add(1_usize), node_count);
-        let next_idx = match visitor.interest(kind) {
+        let interest = if structural_only_depth > 0_usize {
+            visitor.structural_interest(kind)
+        } else {
+            visitor.interest(kind)
+        };
+        let next_idx = match interest {
             NodeInterest::SkipSubtree => end,
             NodeInterest::DescendOnly => {
                 if leaf == Flag::Lowered {
@@ -72,21 +83,49 @@ where
             }
             NodeInterest::AncestorsOnly => {
                 let node = node_handle(idx)?;
-                if visitor.enter_ancestor(node, kind)? == WalkDecision::Descend {
-                    leaves.push(PendingLeave { end, node });
-                    idx.saturating_add(1_usize)
-                } else {
-                    end
+                match visitor.enter_ancestor(node, kind)? {
+                    WalkDecision::Descend => {
+                        leaves.push(PendingLeave {
+                            end,
+                            node,
+                            structural_only: Flag::Lowered,
+                        });
+                        idx.saturating_add(1_usize)
+                    }
+                    WalkDecision::DescendStructuralOnly => {
+                        structural_only_depth = structural_only_depth.saturating_add(1_usize);
+                        leaves.push(PendingLeave {
+                            end,
+                            node,
+                            structural_only: Flag::Raised,
+                        });
+                        idx.saturating_add(1_usize)
+                    }
+                    WalkDecision::SkipSubtree => end,
                 }
             }
             NodeInterest::Visit => {
                 let node = node_handle(idx)?;
                 let facts = node_facts(idx, node);
-                if visitor.enter(node, facts)? == WalkDecision::Descend {
-                    leaves.push(PendingLeave { end, node });
-                    idx.saturating_add(1_usize)
-                } else {
-                    end
+                match visitor.enter(node, facts)? {
+                    WalkDecision::Descend => {
+                        leaves.push(PendingLeave {
+                            end,
+                            node,
+                            structural_only: Flag::Lowered,
+                        });
+                        idx.saturating_add(1_usize)
+                    }
+                    WalkDecision::DescendStructuralOnly => {
+                        structural_only_depth = structural_only_depth.saturating_add(1_usize);
+                        leaves.push(PendingLeave {
+                            end,
+                            node,
+                            structural_only: Flag::Raised,
+                        });
+                        idx.saturating_add(1_usize)
+                    }
+                    WalkDecision::SkipSubtree => end,
                 }
             }
         };

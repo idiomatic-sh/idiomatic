@@ -553,10 +553,7 @@ impl TokenPlanBuilder<'_> {
                 )
             });
             if !strictly_sorted {
-                self.scratch
-                    .active_tok_spans
-                    .sort_unstable_by_key(|span| (span.start.0, span.end.0));
-                self.scratch.active_tok_spans.dedup();
+                super::sort_dedup_spans(&mut self.scratch.active_tok_spans);
             }
             self.scratch.has_exact_tok_spans = Flag::Raised;
         }

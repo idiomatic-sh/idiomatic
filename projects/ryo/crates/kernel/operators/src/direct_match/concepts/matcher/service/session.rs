@@ -1,13 +1,11 @@
 //! Unified `Seal` quantifier state machine (`AxisSession`).
 
-use super::super::interface::MatcherServicePort;
 use super::super::types::{
     AncDelta, AxisEval, AxisSession, AxisStep, Cand, CollectKeysBase, EndFrame, MatchFlow, PcPos,
     RegIdx, SnapEnd, SubLen,
 };
-use super::MatcherSessionService;
+use super::MatcherCore;
 use crate::direct_match::concepts::vm_ir::schema::AxisExec;
-use crate::direct_match::schema::MatcherObserver;
 use crate::direct_match::schema::internal::AncKindsRef;
 use ryo_language::connection::errors::WalkError;
 use ryo_language::walk::concepts::syntax_tree::interface::SyntaxTreeServicePort;
@@ -57,11 +55,9 @@ pub(super) struct SessionStage<'m, S> {
     pub(super) svc: &'m mut S,
 }
 
-impl<Owner, T, O> SessionStage<'_, MatcherSessionService<'_, Owner, T, O>>
+impl<T> SessionStage<'_, MatcherCore<'_, T>>
 where
-    Owner: MatcherServicePort,
     T: SyntaxTreeServicePort,
-    O: MatcherObserver,
 {
     /// Initialize a new `AxisSession` frame at instruction `pc`.
     #[inline]

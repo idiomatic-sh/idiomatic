@@ -76,13 +76,18 @@ where
     I: Instruments,
     T: SyntaxTreeServicePort,
     O: ExecutionObserver,
-    MS: MatcherSessionServicePort<T::Node, O::MatcherObs>,
+    MS: MatcherSessionServicePort<T::Node>,
     TDS: TrieDispatchSessionServicePort<T::Node>,
     F: FnMut(&mut HitSlab<T::Node>) -> Result<(), WalkError>,
 {
     #[inline]
     fn interest(&self, kind: KindBits) -> NodeInterest {
         self.reader.interest(kind)
+    }
+
+    #[inline]
+    fn structural_interest(&self, kind: KindBits) -> NodeInterest {
+        self.reader.structural_interest(kind)
     }
 
     #[inline]

@@ -44,6 +44,45 @@ impl<'a, T, V> From<(&'a T, &'a mut V)> for SqlPreorderWalkService<'a, T, V> {
     }
 }
 
+/// Apply an `enter` / `enter_ancestor` `WalkDecision`, pushing a leave frame when descending.
+#[inline]
+fn apply_sql_decision<V>(
+    decision: WalkDecision,
+    node: SqlNode,
+    first_child: NodeLink,
+    next_sibling: NodeLink,
+    stack: &mut Vec<WalkFrame>,
+    structural_only_depth: &mut usize,
+    visitor: &mut V,
+) -> NodeLink
+where
+    V: PreorderVisitorServicePort<SqlNode>,
+{
+    let leave = match decision {
+        WalkDecision::SkipSubtree => return next_sibling,
+        WalkDecision::Descend => {
+            if first_child == NodeLink::None {
+                visitor.leave(node);
+                return next_sibling;
+            }
+            FrameLeave::Leave(node)
+        }
+        WalkDecision::DescendStructuralOnly => {
+            if first_child == NodeLink::None {
+                visitor.leave(node);
+                return next_sibling;
+            }
+            *structural_only_depth = structural_only_depth.saturating_add(1_usize);
+            FrameLeave::LeaveStructural(node)
+        }
+    };
+    stack.push(WalkFrame {
+        next: next_sibling,
+        leave,
+    });
+    first_child
+}
+
 impl<I, F, S, V> PreorderWalkServicePort
     for SqlPreorderWalkService<'_, SqlTreeService<'_, I, F, S>, V>
 where
@@ -57,6 +96,7 @@ where
             return Ok(());
         }
         let mut stack: Vec<WalkFrame> = Vec::with_capacity(WALK_STACK_INIT_CAP);
+        let mut structural_only_depth = 0_usize;
         let mut current = NodeLink::Node(self.tree.root());
         loop {
             match current {
@@ -69,69 +109,66 @@ where
                     let leaf = schemas::node_is_leaf(rec.kind);
                     let next_sibling = rec.next_sibling;
                     let first_child = rec.first_child;
-                    match self.visitor.interest(kind) {
-                        NodeInterest::SkipSubtree => {
-                            current = next_sibling;
-                        }
+                    let interest = if structural_only_depth > 0_usize {
+                        self.visitor.structural_interest(kind)
+                    } else {
+                        self.visitor.interest(kind)
+                    };
+                    current = match interest {
+                        NodeInterest::SkipSubtree => next_sibling,
                         NodeInterest::DescendOnly => {
                             if leaf == Flag::Lowered && first_child != NodeLink::None {
                                 stack.push(WalkFrame {
                                     next: next_sibling,
                                     leave: FrameLeave::None,
                                 });
-                                current = first_child;
+                                first_child
                             } else {
-                                current = next_sibling;
+                                next_sibling
                             }
                         }
-                        NodeInterest::AncestorsOnly if leaf == Flag::Raised => {
-                            current = next_sibling;
-                        }
+                        NodeInterest::AncestorsOnly if leaf == Flag::Raised => next_sibling,
                         NodeInterest::Visit if leaf == Flag::Raised => {
                             self.visitor.visit_leaf(node, record_facts(rec))?;
-                            current = next_sibling;
+                            next_sibling
                         }
                         NodeInterest::AncestorsOnly => {
-                            if self.visitor.enter_ancestor(node, kind)? == WalkDecision::Descend {
-                                if first_child == NodeLink::None {
-                                    self.visitor.leave(node);
-                                    current = next_sibling;
-                                } else {
-                                    stack.push(WalkFrame {
-                                        next: next_sibling,
-                                        leave: FrameLeave::Leave(node),
-                                    });
-                                    current = first_child;
-                                }
-                            } else {
-                                current = next_sibling;
-                            }
+                            let decision = self.visitor.enter_ancestor(node, kind)?;
+                            apply_sql_decision(
+                                decision,
+                                node,
+                                first_child,
+                                next_sibling,
+                                &mut stack,
+                                &mut structural_only_depth,
+                                self.visitor,
+                            )
                         }
                         NodeInterest::Visit => {
-                            if self.visitor.enter(node, record_facts(rec))? == WalkDecision::Descend
-                            {
-                                if first_child == NodeLink::None {
-                                    self.visitor.leave(node);
-                                    current = next_sibling;
-                                } else {
-                                    stack.push(WalkFrame {
-                                        next: next_sibling,
-                                        leave: FrameLeave::Leave(node),
-                                    });
-                                    current = first_child;
-                                }
-                            } else {
-                                current = next_sibling;
-                            }
+                            let decision = self.visitor.enter(node, record_facts(rec))?;
+                            apply_sql_decision(
+                                decision,
+                                node,
+                                first_child,
+                                next_sibling,
+                                &mut stack,
+                                &mut structural_only_depth,
+                                self.visitor,
+                            )
                         }
-                    }
+                    };
                 }
                 NodeLink::None => {
                     let Some(frame) = stack.pop() else {
                         break;
                     };
-                    if let FrameLeave::Leave(done) = frame.leave {
-                        self.visitor.leave(done);
+                    match frame.leave {
+                        FrameLeave::None => {}
+                        FrameLeave::Leave(done) => self.visitor.leave(done),
+                        FrameLeave::LeaveStructural(done) => {
+                            structural_only_depth = structural_only_depth.saturating_sub(1_usize);
+                            self.visitor.leave(done);
+                        }
                     }
                     current = frame.next;
                 }

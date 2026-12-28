@@ -10,7 +10,7 @@ use crate::direct_match::concepts::trie_dispatch::interface::DagResumeHit;
 use crate::direct_match::concepts::vm_ir::trie::MAX_DAG_RESUME_NODES;
 use crate::direct_match::schema::internal::{AncKindsRef, DirectBoundNode};
 use crate::direct_match::schema::{
-    BoundSlot, ClauseId, CompiledClause, DirectProgram, MatcherObserver, NodeIdentity,
+    BoundSlot, ClauseId, CompiledClause, DirectProgram, NodeIdentity,
 };
 use crate::direct_walk::schema::AncestorFrame;
 use instrumentation::{Instruments, PointName};
@@ -18,7 +18,6 @@ use ryo_language::Count;
 use ryo_language::connection::errors::WalkError;
 use ryo_language::walk::concepts::syntax_tree::interface::SyntaxTreeServicePort;
 use ryo_language::walk::concepts::syntax_tree::schema::NodeFacts;
-use std::mem;
 
 mod axes;
 mod axes_ancestors;
@@ -61,8 +60,8 @@ where
 {
     type Kit = I;
 
-    type Session<'a, T: SyntaxTreeServicePort + 'a, O: MatcherObserver>
-        = MatcherSessionService<'a, Self, T, O>
+    type Session<'a, T: SyntaxTreeServicePort + 'a>
+        = MatcherSessionService<'a, Self, T>
     where
         Self: 'a;
 
@@ -77,96 +76,93 @@ where
     }
 }
 
-/// Per-file bound matcher session borrowing the instrumentation kit, worker scratch home, and one live syntax tree.
-pub(super) struct MatcherSessionService<'a, Owner, T, O>
+/// Non-instrumented, observer-free core matcher state parameterized ONLY by `T`.
+///
+/// All VM opcode dispatch, axis traversal, keyed sibling/descendant indices, and local checks
+/// operate on `MatcherCore<'_, T>` so the matcher body is monomorphized once per syntax tree `T`
+/// rather than multiplied across `Instruments` kits or execution observers.
+pub(super) struct MatcherCore<'a, T>
 where
-    Owner: MatcherServicePort,
     T: SyntaxTreeServicePort,
-    O: MatcherObserver,
 {
-    /// Instrumentation kit for timing and leaf measurement.
-    pub(super) instruments: &'a Owner::Kit,
-    /// Worker-local scratch storage reclaimed on drop so lifetime-free buffers persist across files.
-    scratch_home: &'a mut MatcherWorkerScratch,
     /// Borrowed syntax tree for structural navigation and fact queries.
     pub(super) tree: &'a T,
     /// Reusable per-file VM scratch buffers and caches.
     pub(super) state: MatcherState<T::Node>,
-    /// Monomorphized zero-cost per-session timing observer (`QuietMatcherObserver` ZST on hot path).
-    pub(super) observer: O,
 }
 
-impl<'a, Owner, T, O> MatcherSessionService<'a, Owner, T, O>
+/// Per-file bound matcher session borrowing the instrumentation kit, worker scratch home, and one live syntax tree.
+pub(super) struct MatcherSessionService<'a, Owner, T>
 where
     Owner: MatcherServicePort,
     T: SyntaxTreeServicePort,
-    O: MatcherObserver,
+{
+    /// Instrumentation kit for coarse leaf measurement at the session boundary.
+    instruments: &'a Owner::Kit,
+    /// Worker-local scratch storage reclaimed on drop so lifetime-free buffers persist across files.
+    scratch_home: &'a mut MatcherWorkerScratch,
+    /// Non-instrumented core matcher state parameterized ONLY by `T`.
+    pub(super) core: MatcherCore<'a, T>,
+}
+
+impl<'a, Owner, T> MatcherSessionService<'a, Owner, T>
+where
+    Owner: MatcherServicePort,
+    T: SyntaxTreeServicePort,
 {
     /// Construct a per-file matcher session borrowing `instruments`, `scratch_home`, and `tree`.
     pub(super) fn new(
         instruments: &'a Owner::Kit,
         scratch_home: &'a mut MatcherWorkerScratch,
         tree: &'a T,
-        observer: O,
     ) -> Self {
         let state = cache::take_state(scratch_home);
         Self {
             instruments,
             scratch_home,
-            tree,
-            state,
-            observer,
+            core: MatcherCore { tree, state },
         }
-    }
-
-    /// Capture a monotonic nanosecond timestamp via the monomorphized observer.
-    #[inline]
-    pub(super) fn stamp(&self) -> O::Stamp {
-        self.observer.stamp(|| self.instruments.now_ns())
     }
 }
 
-impl<Owner, T, O> Drop for MatcherSessionService<'_, Owner, T, O>
+impl<Owner, T> Drop for MatcherSessionService<'_, Owner, T>
 where
     Owner: MatcherServicePort,
     T: SyntaxTreeServicePort,
-    O: MatcherObserver,
 {
     fn drop(&mut self) {
-        self.scratch_home.reclaim_from(&mut self.state);
+        self.scratch_home.reclaim_from(&mut self.core.state);
     }
 }
 
-impl<'a, I, T, O> From<(&'a MatcherService<I>, &'a mut MatcherScratch, &'a T, O)>
-    for MatcherSessionService<'a, MatcherService<I>, T, O>
+impl<'a, I, T> From<(&'a MatcherService<I>, &'a mut MatcherScratch, &'a T)>
+    for MatcherSessionService<'a, MatcherService<I>, T>
 where
     I: Instruments,
     T: SyntaxTreeServicePort,
-    O: MatcherObserver,
 {
     fn from(
-        (owner, scratch, tree, observer): (&'a MatcherService<I>, &'a mut MatcherScratch, &'a T, O),
+        (owner, scratch, tree): (&'a MatcherService<I>, &'a mut MatcherScratch, &'a T),
     ) -> Self {
-        Self::new(&owner.instruments, &mut scratch.0, tree, observer)
+        Self::new(&owner.instruments, &mut scratch.0, tree)
     }
 }
 
-impl<Owner, T, O> MatcherSessionServicePort<T::Node, O> for MatcherSessionService<'_, Owner, T, O>
+impl<Owner, T> MatcherSessionServicePort<T::Node> for MatcherSessionService<'_, Owner, T>
 where
     Owner: MatcherServicePort,
     T: SyntaxTreeServicePort,
-    O: MatcherObserver,
 {
     #[inline]
     fn reset_for_program(&mut self) {
-        self.state.reset_for_program();
+        self.core.state.reset_for_program();
     }
 
     #[inline]
     fn begin_node(&mut self, node: T::Node, cache_root_tokens: RootTokenCache) {
-        self.state.root_node = RootNode::Bound(node);
-        self.state.root_tokens_state = RootTokenState::Empty;
-        self.state.cache_root_tokens = cache_root_tokens;
+        self.core.state.root_node = RootNode::Bound(node);
+        self.core.state.root_tokens_state = RootTokenState::Empty;
+        self.core.state.cache_root_tokens = cache_root_tokens;
     }
 
     #[inline]
@@ -195,7 +191,10 @@ where
                 anc_count_queries: &clause.anc_count_queries,
                 hits: target.hits,
             };
-            dispatch::DispatchStage { svc: self }.run_vm(&mut run, root_cand)
+            dispatch::DispatchStage {
+                svc: &mut self.core,
+            }
+            .run_vm(&mut run, root_cand)
         })
     }
 
@@ -224,18 +223,18 @@ where
                     *dst = if node == root {
                         root_facts
                     } else {
-                        self.tree.node(node)
+                        self.core.tree.node(node)
                     };
                 }
             }
-            self.state.truncate_slots(0);
+            self.core.state.truncate_slots(0);
             for bind in &spec.regs {
                 let nidx = usize::from(bind.node_idx);
                 let (Some(&node), Some(&facts)) = (resume.nodes.get(nidx), facts_buf.get(nidx))
                 else {
                     return Err(WalkError::Library);
                 };
-                self.state.set_reg(
+                self.core.state.set_reg(
                     Count(usize::from(bind.reg)),
                     Cand::Node {
                         node,
@@ -250,7 +249,7 @@ where
                 else {
                     return Err(WalkError::Library);
                 };
-                self.state.slots.push(BoundSlot {
+                self.core.state.slots.push(BoundSlot {
                     slot: Count(usize::from(bind.slot)),
                     id: NodeIdentity {
                         start: facts.span.start,
@@ -287,8 +286,10 @@ where
                 anc_count_queries: &clause.anc_count_queries,
                 hits: target.hits,
             };
-            let res = dispatch::DispatchStage { svc: self }
-                .run_vm_at(&mut run, Count(usize::from(spec.resume_pc)));
+            let res = dispatch::DispatchStage {
+                svc: &mut self.core,
+            }
+            .run_vm_at(&mut run, Count(usize::from(spec.resume_pc)));
             run.step.extra_ancestors.truncate(saved_extra);
             res
         })
@@ -320,12 +321,10 @@ where
                 anc_count_queries: &clause.anc_count_queries,
                 hits: target.hits,
             };
-            dispatch::DispatchStage { svc: self }.run_vm(&mut run, root_cand)
+            dispatch::DispatchStage {
+                svc: &mut self.core,
+            }
+            .run_vm(&mut run, root_cand)
         })
-    }
-
-    #[inline]
-    fn take_observer(&mut self) -> O {
-        mem::replace(&mut self.observer, O::empty())
     }
 }

@@ -50,6 +50,8 @@ enum WalkFrame<'ast> {
     Descend(PyNode<'ast>),
     /// Post-order notification closing an entered non-leaf node.
     Leave(PyNode<'ast>),
+    /// Post-order notification closing a `DescendStructuralOnly` non-leaf node.
+    LeaveStructural(PyNode<'ast>),
 }
 
 /// Bundled child descriptor with compile-time known vocabulary `KindBits` and `TextRange`.
@@ -490,14 +492,15 @@ pub(in super::super) fn walk_preorder<'ast, V>(
     root: PyNode<'ast>,
     source_len: Offset,
     annotations: &'ast StringAnnotations,
-    table: &PyInterestTable,
+    active_table: &PyInterestTable,
+    structural_table: &PyInterestTable,
     visitor: &mut V,
 ) -> Result<(), WalkError>
 where
     V: PreorderVisitorServicePort<PyNode<'ast>>,
 {
     let rk = schemas::node_kind_bits(root.ast, root.strings);
-    let rint = table.get(rk);
+    let rint = active_table.get(rk);
     if rint == NodeInterest::SkipSubtree {
         return Ok(());
     }
@@ -524,9 +527,10 @@ where
         }
         NodeInterest::SkipSubtree => {}
     }
+    let mut structural_only_depth = 0_usize;
     let mut sink = StackSink {
         annotations,
-        table,
+        table: active_table,
         stack: &mut stack,
         visitor,
         children_base: 0_usize,
@@ -535,20 +539,43 @@ where
     while let Some(frame) = sink.stack.pop() {
         match frame {
             WalkFrame::Leave(node) => sink.visitor.leave(node),
+            WalkFrame::LeaveStructural(node) => {
+                structural_only_depth = structural_only_depth.saturating_sub(1_usize);
+                if structural_only_depth == 0_usize {
+                    sink.table = active_table;
+                }
+                sink.visitor.leave(node);
+            }
             WalkFrame::VisitLeaf { node, facts } => sink.visitor.visit_leaf(node, facts)?,
             WalkFrame::Descend(node) => sink.push_node_children(node)?,
             WalkFrame::EnterAncestor { node, kind } => {
-                if sink.visitor.enter_ancestor(node, kind)? == WalkDecision::Descend {
+                match sink.visitor.enter_ancestor(node, kind)? {
+                    WalkDecision::Descend => {
+                        sink.stack.push(WalkFrame::Leave(node));
+                        sink.push_node_children(node)?;
+                    }
+                    WalkDecision::DescendStructuralOnly => {
+                        structural_only_depth = structural_only_depth.saturating_add(1_usize);
+                        sink.table = structural_table;
+                        sink.stack.push(WalkFrame::LeaveStructural(node));
+                        sink.push_node_children(node)?;
+                    }
+                    WalkDecision::SkipSubtree => {}
+                }
+            }
+            WalkFrame::EnterBranch { node, facts } => match sink.visitor.enter(node, facts)? {
+                WalkDecision::Descend => {
                     sink.stack.push(WalkFrame::Leave(node));
                     sink.push_node_children(node)?;
                 }
-            }
-            WalkFrame::EnterBranch { node, facts } => {
-                if sink.visitor.enter(node, facts)? == WalkDecision::Descend {
-                    sink.stack.push(WalkFrame::Leave(node));
+                WalkDecision::DescendStructuralOnly => {
+                    structural_only_depth = structural_only_depth.saturating_add(1_usize);
+                    sink.table = structural_table;
+                    sink.stack.push(WalkFrame::LeaveStructural(node));
                     sink.push_node_children(node)?;
                 }
-            }
+                WalkDecision::SkipSubtree => {}
+            },
         }
     }
     Ok(())

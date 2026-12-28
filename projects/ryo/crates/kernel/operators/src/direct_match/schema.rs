@@ -6,10 +6,7 @@ pub(crate) mod internal;
 pub mod observer;
 pub mod profile;
 
-pub use self::observer::{
-    ExecutionObserver, MatcherObserver, OwnedMatcherObserver, ProfiledObserver,
-    QuietMatcherObserver, QuietObserver,
-};
+pub use self::observer::{ExecutionObserver, ProfiledObserver, QuietObserver};
 pub use self::profile::{
     ClauseOwner, ExecutionProfile, FirstStepSignature, KindFanout, MatcherBreakdown,
     ProgramProfile, ScreenSummary, SharedPrefixGroup, TargetKindSummary, WalkBreakdown,

@@ -14,7 +14,7 @@ use crate::direct_match::concepts::compiler;
 use crate::direct_match::concepts::compiler::interface::CompilerServicePort as _;
 use crate::direct_match::concepts::evaluator;
 use crate::direct_match::concepts::evaluator::interface::EvaluatorSessionServicePort as _;
-use crate::direct_match::schema::{ClauseId, FileContext, QuietMatcherObserver, SourceBytes};
+use crate::direct_match::schema::{ClauseId, FileContext, SourceBytes};
 use crate::direct_walk::schema::AncestorFrame;
 use instrumentation::Off;
 use ryo_language::walk::concepts::syntax_tree::interface::SyntaxTreeServicePort as _;
@@ -153,12 +153,8 @@ fn eval_exact_hits(
         .expect("compile diff plan");
     let matcher = MatcherService::new(Off);
     let mut scratch = matcher.new_scratch();
-    let mut session = super::super::super::MatcherSessionService::from((
-        &matcher,
-        &mut scratch,
-        tree,
-        QuietMatcherObserver,
-    ));
+    let mut session =
+        super::super::super::MatcherSessionService::from((&matcher, &mut scratch, tree));
     let mut line_starts = Vec::new();
     let mut extra_ancestors = Vec::new();
     let mut hits = crate::direct_match::schema::hit_slab::HitSlab::new();

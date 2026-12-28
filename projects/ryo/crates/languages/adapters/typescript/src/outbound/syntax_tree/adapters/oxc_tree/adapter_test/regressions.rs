@@ -520,6 +520,13 @@ impl<'ast>
         ryo_language::walk::concepts::syntax_tree::schema::NodeInterest::Visit
     }
 
+    fn structural_interest(
+        &self,
+        _kind: ryo_language::KindBits,
+    ) -> ryo_language::walk::concepts::syntax_tree::schema::NodeInterest {
+        ryo_language::walk::concepts::syntax_tree::schema::NodeInterest::Visit
+    }
+
     fn enter(
         &mut self,
         _node: super::super::types::OxcNode<'ast>,
@@ -686,7 +693,7 @@ fn deep_member_chain_walks_iteratively_on_512kib_thread_stack() {
                 assert!(!thread_parsed.panicked && thread_parsed.diagnostics.is_empty());
                 let thread_root = schemas::root_node(&thread_parsed.program, len);
                 let mut visitor = DeepTraceVisitor { events: Vec::new() };
-                children::walk_preorder(thread_root, len, &table, &mut visitor)
+                children::walk_preorder(thread_root, len, &table, &table, &mut visitor)
                     .expect("iterative deep walk succeeds without stack overflow");
                 visitor.events
             })

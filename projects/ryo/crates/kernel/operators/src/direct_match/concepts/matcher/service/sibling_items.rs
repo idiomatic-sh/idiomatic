@@ -1,9 +1,7 @@
 //! Direct-children/tokens LRU cache loaders and exact-granularity fetch helpers.
 
-use super::super::interface::MatcherServicePort;
 use super::super::types::{CachedDirectItem, DirectItemsGranularity, NodeStep, RootNode};
-use super::MatcherSessionService;
-use crate::direct_match::schema::MatcherObserver;
+use super::MatcherCore;
 use ryo_language::walk::concepts::syntax_tree::interface::SyntaxTreeServicePort;
 use ryo_language::walk::concepts::syntax_tree::schema::TokenSelection;
 use ryo_language::{Count, Flag};
@@ -32,15 +30,13 @@ pub(super) trait DirectItemsLoader {
     const GRANULARITY: DirectItemsGranularity;
 
     /// Populate `session_svc.state.direct_items.slots[evict].items` with direct children/tokens.
-    fn populate<Owner, T, O>(
-        session_svc: &mut MatcherSessionService<'_, Owner, T, O>,
+    fn populate<T>(
+        session_svc: &mut MatcherCore<'_, T>,
         step: &NodeStep<'_, T::Node>,
         parent_node: T::Node,
         evict: usize,
     ) where
-        Owner: MatcherServicePort,
-        T: SyntaxTreeServicePort,
-        O: MatcherObserver;
+        T: SyntaxTreeServicePort;
 }
 
 /// Collect direct AST child nodes only.
@@ -49,15 +45,13 @@ pub(super) struct NodesOnlyItems;
 impl DirectItemsLoader for NodesOnlyItems {
     const GRANULARITY: DirectItemsGranularity = DirectItemsGranularity::NodesOnly;
 
-    fn populate<Owner, T, O>(
-        session_svc: &mut MatcherSessionService<'_, Owner, T, O>,
+    fn populate<T>(
+        session_svc: &mut MatcherCore<'_, T>,
         _: &NodeStep<'_, T::Node>,
         parent_node: T::Node,
         evict: usize,
     ) where
-        Owner: MatcherServicePort,
         T: SyntaxTreeServicePort,
-        O: MatcherObserver,
     {
         let node_base = session_svc.state.nodes_buf.len();
         session_svc
@@ -96,15 +90,13 @@ pub(super) struct SignificantTokenItems;
 impl DirectItemsLoader for SignificantTokenItems {
     const GRANULARITY: DirectItemsGranularity = DirectItemsGranularity::SignificantTokens;
 
-    fn populate<Owner, T, O>(
-        session_svc: &mut MatcherSessionService<'_, Owner, T, O>,
+    fn populate<T>(
+        session_svc: &mut MatcherCore<'_, T>,
         step: &NodeStep<'_, T::Node>,
         parent_node: T::Node,
         evict: usize,
     ) where
-        Owner: MatcherServicePort,
         T: SyntaxTreeServicePort,
-        O: MatcherObserver,
     {
         super::axes::AxesStage { svc: session_svc }.collect_direct_into_slot(
             step,
@@ -121,15 +113,13 @@ pub(super) struct AllTokenItems;
 impl DirectItemsLoader for AllTokenItems {
     const GRANULARITY: DirectItemsGranularity = DirectItemsGranularity::AllTokens;
 
-    fn populate<Owner, T, O>(
-        session_svc: &mut MatcherSessionService<'_, Owner, T, O>,
+    fn populate<T>(
+        session_svc: &mut MatcherCore<'_, T>,
         step: &NodeStep<'_, T::Node>,
         parent_node: T::Node,
         evict: usize,
     ) where
-        Owner: MatcherServicePort,
         T: SyntaxTreeServicePort,
-        O: MatcherObserver,
     {
         super::axes::AxesStage { svc: session_svc }.collect_direct_into_slot(
             step,
@@ -146,11 +136,9 @@ pub(super) struct SiblingItemsStage<'m, S> {
     pub(super) svc: &'m mut S,
 }
 
-impl<Owner, T, O> SiblingItemsStage<'_, MatcherSessionService<'_, Owner, T, O>>
+impl<T> SiblingItemsStage<'_, MatcherCore<'_, T>>
 where
-    Owner: MatcherServicePort,
     T: SyntaxTreeServicePort,
-    O: MatcherObserver,
 {
     /// Ensure the direct-items LRU cache holds `parent_node` under `policy` via static loader `L`.
     fn ensure_direct_items_loaded<L>(

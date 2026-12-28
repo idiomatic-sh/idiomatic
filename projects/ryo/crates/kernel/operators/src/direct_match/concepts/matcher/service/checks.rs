@@ -1,12 +1,11 @@
 //! Out-of-line cold check and sub-span capture handlers kept off `exec_ops`'s hot L1i loop.
 
 use super::super::constants::UNRESOLVED_FI;
-use super::super::interface::MatcherServicePort;
 use super::super::types::{
     CachedDirectItem, Cand, CandMeta, CollectKeysBase, JoinIdx, MatchFlow, NodeStep, RegIdx,
     SlotLookup, VmRun,
 };
-use super::{MatcherSessionService, local, sibling};
+use super::{MatcherCore, local, sibling};
 use crate::direct_match::concepts::vm_ir::ops::{
     OpCheckData, RegexCheckData, SourceCheckData, VmTupleSetCheck,
 };
@@ -17,8 +16,7 @@ use crate::direct_match::concepts::vm_ir::search::MatchedByteGroup;
 use crate::direct_match::schema::internal::{
     AncCountQuery, AncKindsRef, DirectBoundNode, SlotAncCount,
 };
-use crate::direct_match::schema::{BoundSlot, MatcherObserver, NodeIdentity};
-use instrumentation::Instruments as _;
+use crate::direct_match::schema::{BoundSlot, NodeIdentity};
 use ryo_language::connection::errors::WalkError;
 use ryo_language::walk::concepts::syntax_stream::schema::SyntaxValue;
 use ryo_language::walk::concepts::syntax_tree::interface::SyntaxTreeServicePort;
@@ -124,15 +122,13 @@ impl TupleColCodec for LowerTupleCol {
 
 /// Read syntax fact `prop` from a previously bound capture node or token.
 #[inline]
-pub(super) fn read_bound_fact<Owner, T, O>(
-    session: &MatcherSessionService<'_, Owner, T, O>,
+pub(super) fn read_bound_fact<T>(
+    session: &MatcherCore<'_, T>,
     node: DirectBoundNode<T::Node>,
     prop: SyntaxProperty,
 ) -> Result<SyntaxValue, WalkError>
 where
-    Owner: MatcherServicePort,
     T: SyntaxTreeServicePort,
-    O: MatcherObserver,
 {
     match node {
         DirectBoundNode::Node(ast_node) => session.tree.fact(ast_node, prop),
@@ -143,35 +139,18 @@ where
 
 /// Read syntax fact `prop` from a live VM register candidate.
 #[inline]
-pub(super) fn read_fact<Owner, T, O>(
-    session: &MatcherSessionService<'_, Owner, T, O>,
+pub(super) fn read_fact<T>(
+    session: &MatcherCore<'_, T>,
     cand: Cand<T::Node>,
     prop: SyntaxProperty,
 ) -> Result<SyntaxValue, WalkError>
 where
-    Owner: MatcherServicePort,
     T: SyntaxTreeServicePort,
-    O: MatcherObserver,
 {
     match cand {
         Cand::Node { node, .. } => session.tree.fact(node, prop),
         Cand::Token { owner, token, .. } => session.tree.token_fact(owner.node, token, prop),
     }
-}
-
-/// Accumulate elapsed local-predicate nanoseconds via the monomorphized observer.
-#[inline]
-pub(super) fn record_local_ns<Owner, T, O>(
-    session: &mut MatcherSessionService<'_, Owner, T, O>,
-    started: O::Stamp,
-) where
-    Owner: MatcherServicePort,
-    T: SyntaxTreeServicePort,
-    O: MatcherObserver,
-{
-    session
-        .observer
-        .record_local(started, || session.instruments.now_ns());
 }
 
 /// Return `Flag::Raised` when `queries` contains at least one `ancestor_count` query for `slot`.
@@ -201,11 +180,9 @@ pub(super) struct ChecksStage<'m, S> {
     pub(super) svc: &'m mut S,
 }
 
-impl<Owner, T, O> ChecksStage<'_, MatcherSessionService<'_, Owner, T, O>>
+impl<T> ChecksStage<'_, MatcherCore<'_, T>>
 where
-    Owner: MatcherServicePort,
     T: SyntaxTreeServicePort,
-    O: MatcherObserver,
 {
     /// Lazily resolve the zero-based field ordinal of `cand` within its enclosing parent.
     #[inline(never)]
@@ -256,7 +233,6 @@ where
         reg: RegIdx,
         tests: &[CompiledFactTest],
     ) -> Result<Flag, WalkError> {
-        let started = self.svc.stamp();
         let cand = self.svc.state.reg(reg)?;
         let mut any = Flag::Lowered;
         for test in tests {
@@ -278,7 +254,6 @@ where
                 break;
             }
         }
-        record_local_ns(self.svc, started);
         Ok(any)
     }
 
@@ -627,7 +602,6 @@ where
         run: &mut VmRun<'_, '_, T::Node>,
         check: &VmTupleSetCheck,
     ) -> Result<Flag, WalkError> {
-        let started = self.svc.stamp();
         if let CollectKeysBase::Active(base) = self.svc.state.collect_keys_base {
             let Some(inner) = self.svc.state.slots.get(base.0..) else {
                 return Err(WalkError::Library);
@@ -697,7 +671,6 @@ where
                 Flag::Lowered
             }
         };
-        record_local_ns(self.svc, started);
         Ok(ok)
     }
 }

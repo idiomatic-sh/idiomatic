@@ -7,10 +7,10 @@ mod worker_scratch;
 
 pub(super) use self::desc_cache::{
     BuildBucketLink, BuildMultiHead, BuildOpenFrame, CachedAncNode, CachedDescNode, CandMatSpec,
-    DescBucketRef, DescDfsStep, DescKeyCache, DescKeyIndex, EdgeShardList, NO_ANC_PARENT,
-    NO_MST_OFFSET, NO_OWNER_IDX, NO_STOP_REGION, OwnerInterval, OwnerKey, PendingNestedCand,
-    RecycledDescSlot, RecycledEdgeList, ShardEntry, SnapEnd, StopNodeEntry, StopNodeId,
-    StopPathCache, StopScopeKey,
+    DescBucketRef, DescDfsStep, DescKeyCache, DescKeyIndex, EdgeShardList, FirstShardEntry,
+    NO_ANC_PARENT, NO_MST_OFFSET, NO_OWNER_IDX, NO_STOP_REGION, OwnerInterval, OwnerKey,
+    PendingNestedCand, RecycledDescSlot, RecycledEdgeList, ShardEntry, SnapEnd, StopNodeEntry,
+    StopNodeId, StopPathCache, StopScopeKey,
 };
 pub(super) use self::sib_cache::{
     SibBuildHead, SibBuildLink, SiblingBucket, SiblingIndexTag, SiblingKeyCache, SiblingKeyIndex,

@@ -156,7 +156,7 @@ impl<'a, T> StackRewind<'a, T> {
 impl<Node> DescKeyCache<Node> {
     /// Reset all per-program descendant shards and lookup tables while retaining warm slot capacities.
     pub(super) fn reset_for_program(&mut self) {
-        const RECYCLE_CAP: usize = 16;
+        const RECYCLE_CAP: usize = 32;
         self.free_slots.clear();
         for (idx, slot) in self.slots.iter_mut().enumerate() {
             release_desc_index_payload(slot);
@@ -167,6 +167,9 @@ impl<Node> DescKeyCache<Node> {
         for mut list in self.edge_lists.drain(..) {
             if self.recycled_edge_lists.len() >= RECYCLE_CAP {
                 break;
+            }
+            if list.root_to_entry.capacity() == 0 && list.depth_counts.is_empty() {
+                continue;
             }
             list.root_to_entry.clear();
             if list.root_to_entry.capacity() > SCRATCH_RETAIN_CAP {
@@ -366,15 +369,21 @@ impl<Node> DescKeyCache<Node> {
             if owner_idx == NO_OWNER_IDX {
                 return Err(WalkError::Library);
             }
-            let key = OwnerKey {
-                start: frame.start,
-                end: frame.end,
-                kind: frame.kind,
-                depth: frame.depth,
-            };
-            let prev_head = match idx_slot.owner_lookup.get(&key) {
-                Some(&head) => head,
-                None => NO_OWNER_IDX,
+            let prev_head = if owner_idx > 0 {
+                let key = OwnerKey {
+                    start: frame.start,
+                    end: frame.end,
+                    kind: frame.kind,
+                    depth: frame.depth,
+                };
+                let head = match idx_slot.owner_lookup.get(&key) {
+                    Some(&existing) => existing,
+                    None => NO_OWNER_IDX,
+                };
+                idx_slot.owner_lookup.extend([(key, owner_idx)]);
+                head
+            } else {
+                NO_OWNER_IDX
             };
             idx_slot.owners.push(OwnerInterval {
                 node: frame.node,
@@ -385,7 +394,6 @@ impl<Node> DescKeyCache<Node> {
                 stop_region: frame.child_stop,
                 abs_off,
             });
-            idx_slot.owner_lookup.extend([(key, owner_idx)]);
             frame.owner_idx = owner_idx;
         }
         Ok(())

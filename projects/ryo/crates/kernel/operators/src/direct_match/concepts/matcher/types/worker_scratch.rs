@@ -18,7 +18,7 @@ use std::array;
 use std::mem;
 
 /// Maximum number of recycled lifetime-free descendant shard slots retained per worker.
-const DESC_RECYCLE_SLOTS_CAP: usize = 4;
+const DESC_RECYCLE_SLOTS_CAP: usize = 32;
 
 /// Worker-local lifetime-free reusable buffers persisted across files by `MatcherService`.
 pub(in super::super) struct MatcherWorkerScratch {
@@ -270,6 +270,9 @@ impl MatcherWorkerScratch {
         for mut list in desc_index.edge_lists.drain(..) {
             if self.desc_recycled_edge_lists.len() >= DESC_RECYCLE_SLOTS_CAP {
                 break;
+            }
+            if list.root_to_entry.capacity() == 0 && list.depth_counts.is_empty() {
+                continue;
             }
             list.root_to_entry.clear();
             if list.root_to_entry.capacity() > DESC_MAP_RETAIN_CAP {

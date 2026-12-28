@@ -513,6 +513,16 @@ where
     }
 }
 
+/// Sort indexed fact rows by preorder key, breaking ties by original index.
+///
+/// Parameterized only by `N` (not `T`) to avoid duplicate `core::slice::sort` instantiations.
+fn sort_indexed_fact_rows<N>(indexed: &mut [(usize, FactRow<N>)])
+where
+    N: Copy,
+{
+    indexed.sort_unstable_by_key(|(idx, row)| (window::row_preorder_key(row), *idx));
+}
+
 /// Sort `rows` in file preorder and filter them in place through all file-stream conditions and `or` groups.
 pub(super) fn filter_file_stream_rows<'a, T>(
     tree: &T,
@@ -531,7 +541,7 @@ where
     }
     if !rows.is_sorted_by_key(window::row_preorder_key) {
         let mut indexed: Vec<(usize, FactRow<T::Node>)> = rows.into_iter().enumerate().collect();
-        indexed.sort_unstable_by_key(|(idx, row)| (window::row_preorder_key(row), *idx));
+        sort_indexed_fact_rows(&mut indexed);
         rows = indexed.into_iter().map(|(_, row)| row).collect();
     }
     let need_lines = clause.conditions.iter().any(|cond| {

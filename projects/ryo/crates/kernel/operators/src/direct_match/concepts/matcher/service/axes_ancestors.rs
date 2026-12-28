@@ -1,11 +1,9 @@
 //! Ancestor axis adapter (`parent`, `nearest`, `ancestor`) unified over static `KindSpec`.
 
 use super::super::constants::UNRESOLVED_FI;
-use super::super::interface::MatcherServicePort;
 use super::super::types::{AncAxisQuery, AncDelta, AncMode, AxisEval, AxisStep, Cand, MatchFlow};
-use super::{MatcherSessionService, cache, local};
+use super::{MatcherCore, cache, local};
 use crate::direct_match::concepts::vm_ir::schema::{AncScope, AxisExec};
-use crate::direct_match::schema::MatcherObserver;
 use crate::direct_match::schema::NodeIdentity;
 use crate::direct_walk::schema::AncestorFrame;
 use ryo_language::connection::errors::WalkError;
@@ -134,11 +132,9 @@ pub(super) struct AxesAncestorsStage<'m, S> {
     pub(super) svc: &'m mut S,
 }
 
-impl<Owner, T, O> AxesAncestorsStage<'_, MatcherSessionService<'_, Owner, T, O>>
+impl<T> AxesAncestorsStage<'_, MatcherCore<'_, T>>
 where
-    Owner: MatcherServicePort,
     T: SyntaxTreeServicePort,
-    O: MatcherObserver,
 {
     /// Evaluate one kind-matched ancestor frame using pre-fetched `anc_facts` with optional stack tracking.
     fn eval_anc_candidate_with_facts(

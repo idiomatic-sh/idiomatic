@@ -1,19 +1,17 @@
 //! Hot opcode dispatch loop (`exec_ops`) for the flat register VM matcher.
 
 use super::super::constants::UNRESOLVED_FI;
-use super::super::interface::MatcherServicePort;
 use super::super::types::{Cand, JoinIdx, KeyNum, MatchFlow, RegIdx, SubLen, VmRun};
-use super::{MatcherSessionService, checks, local};
+use super::{MatcherCore, checks, local};
 use crate::direct_match::concepts::vm_ir::ops::VmOp;
 use crate::direct_match::concepts::vm_ir::schema::{AncScope, AxisExec, InlineKinds};
-use crate::direct_match::schema::{MatcherObserver, SourceBytes};
+use crate::direct_match::schema::SourceBytes;
 use ryo_language::connection::errors::WalkError;
 use ryo_language::walk::concepts::syntax_tree::interface::SyntaxTreeServicePort;
 use ryo_language::walk::concepts::syntax_tree::schema::OperatorTag;
 use ryo_language::{Count, FieldCode, Flag};
 
 mod axes;
-mod clock;
 
 /// Dispatch transition returned by inline opcode helpers back to `exec_ops`.
 enum OpStep {
@@ -67,11 +65,9 @@ pub(super) struct DispatchStage<'m, S> {
     pub(super) svc: &'m mut S,
 }
 
-impl<Owner, T, O> DispatchStage<'_, MatcherSessionService<'_, Owner, T, O>>
+impl<T> DispatchStage<'_, MatcherCore<'_, T>>
 where
-    Owner: MatcherServicePort,
     T: SyntaxTreeServicePort,
-    O: MatcherObserver,
 {
     /// Reset per-invocation VM state and execute `run.prog` against `root_cand`.
     #[inline]
@@ -175,7 +171,6 @@ where
     /// Execute local fact-checking opcodes (`CheckFactNum`, `CheckFactBytes`, `CheckFact`).
     #[inline]
     fn exec_fact_check(&mut self, op: &VmOp) -> Result<Flag, WalkError> {
-        let started = clock::stamp(self.svc);
         let ok = match op {
             VmOp::CheckFactNum {
                 reg,
@@ -249,7 +244,6 @@ where
             | VmOp::EndSub
             | VmOp::Emit => Flag::Lowered,
         };
-        clock::record(self.svc, started);
         Ok(ok)
     }
 

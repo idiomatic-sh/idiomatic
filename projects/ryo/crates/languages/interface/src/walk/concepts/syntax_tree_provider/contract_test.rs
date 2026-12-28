@@ -42,7 +42,7 @@ impl<V: PreorderVisitorServicePort<usize>> PreorderWalkServicePort for LineWalk<
     fn run(self) -> Result<(), WalkError> {
         let root_facts = self.0.node(0);
         if self.1.interest(root_facts.kind) == NodeInterest::Visit
-            && self.1.enter(0, root_facts)? == WalkDecision::Descend
+            && self.1.enter(0, root_facts)? != WalkDecision::SkipSubtree
         {
             for idx in 1..=self.0.lines.len() {
                 self.1.visit_leaf(idx, self.0.node(idx))?;
@@ -365,7 +365,9 @@ impl<V: PreorderVisitorServicePort<usize>> PreorderWalkServicePort for FaultyWal
             || matches!(self.0.fault, FaultKind::IgnoredInterestSkip);
         if interested {
             let decision = self.1.enter(0, root_facts)?;
-            if decision == WalkDecision::Descend || matches!(self.0.fault, FaultKind::IgnoredSkip) {
+            if decision != WalkDecision::SkipSubtree
+                || matches!(self.0.fault, FaultKind::IgnoredSkip)
+            {
                 match self.0.fault {
                     FaultKind::NonMonotonicSpans => {
                         for idx in (1..=self.0.lines.len()).rev() {

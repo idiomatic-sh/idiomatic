@@ -3,13 +3,12 @@
 use super::super::constants::{
     KEY_TAG_BYTES, KEY_TAG_EXPR, KEY_TAG_FLOAT, KEY_TAG_NUM, KEY_TAG_TEXT,
 };
-use super::super::interface::MatcherServicePort;
 use super::super::types::{
     EdgeKeyOwned, FloatKeyText, HashedKey, KeyHash, KeyNum, MatchKeyProbe, SiblingKeyCache,
 };
-use super::{MatcherSessionService, checks, local};
+use super::{MatcherCore, checks, local};
 use crate::direct_match::schema::internal::DirectBoundNode;
-use crate::direct_match::schema::{BoundSlot, MatcherObserver, SourceBytes};
+use crate::direct_match::schema::{BoundSlot, SourceBytes};
 use rustc_hash::FxHasher;
 use ryo_language::connection::errors::WalkError;
 use ryo_language::walk::concepts::syntax_stream::schema::{
@@ -147,17 +146,15 @@ pub(super) fn exact_key_matches(
 
 /// Zero-allocation exact key verification on a bound slot against `wanted` during `EndSub`.
 #[inline]
-pub(super) fn slot_matches_key<Owner, T, O>(
-    session: &MatcherSessionService<'_, Owner, T, O>,
+pub(super) fn slot_matches_key<T>(
+    session: &MatcherCore<'_, T>,
     src: SourceBytes<'_>,
     slot: BoundSlot<T::Node>,
     prop: MatchProperty,
     wanted: &EdgeKeyOwned,
 ) -> Result<Flag, WalkError>
 where
-    Owner: MatcherServicePort,
     T: SyntaxTreeServicePort,
-    O: MatcherObserver,
 {
     match (prop, wanted) {
         (MatchProperty::Text, EdgeKeyOwned::SourceSpan(wanted_span)) => {
@@ -255,16 +252,14 @@ fn hash_fact_value(val: &SyntaxValue) -> MatchKeyProbe<HashedKey> {
 }
 
 /// Compute the 64-bit sibling join key hash for `prop` on bound capture `slot`.
-pub(super) fn eval_key_hash<Owner, T, O>(
-    session: &MatcherSessionService<'_, Owner, T, O>,
+pub(super) fn eval_key_hash<T>(
+    session: &MatcherCore<'_, T>,
     src: SourceBytes<'_>,
     slot: BoundSlot<T::Node>,
     prop: MatchProperty,
 ) -> Result<MatchKeyProbe<HashedKey>, WalkError>
 where
-    Owner: MatcherServicePort,
     T: SyntaxTreeServicePort,
-    O: MatcherObserver,
 {
     let mut hasher = FxHasher::default();
     match prop {
@@ -354,16 +349,14 @@ fn validate_span(src: SourceBytes<'_>, span: ByteSpan) -> Result<(), WalkError> 
 }
 
 /// Extract the owned exact sibling join key for `prop` on bound capture `slot`.
-pub(super) fn eval_key<Owner, T, O>(
-    session: &MatcherSessionService<'_, Owner, T, O>,
+pub(super) fn eval_key<T>(
+    session: &MatcherCore<'_, T>,
     src: SourceBytes<'_>,
     slot: BoundSlot<T::Node>,
     prop: MatchProperty,
 ) -> Result<MatchKeyProbe<EdgeKeyOwned>, WalkError>
 where
-    Owner: MatcherServicePort,
     T: SyntaxTreeServicePort,
-    O: MatcherObserver,
 {
     match prop {
         MatchProperty::Text => {

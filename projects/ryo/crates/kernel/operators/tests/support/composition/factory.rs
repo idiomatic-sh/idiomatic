@@ -138,7 +138,7 @@ impl<V: PreorderVisitorServicePort<usize>> PreorderWalkServicePort
                     false
                 }
                 NodeInterest::AncestorsOnly | NodeInterest::Visit => {
-                    let ok = self.1.enter(node, facts)? == WalkDecision::Descend;
+                    let ok = self.1.enter(node, facts)? != WalkDecision::SkipSubtree;
                     if ok && leaf == Flag::Lowered {
                         stack.push((node, true));
                     }

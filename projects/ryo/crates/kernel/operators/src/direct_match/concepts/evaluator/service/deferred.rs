@@ -153,6 +153,20 @@ struct DeferredDrainer<'a, 'b, 't, T: SyntaxTreeServicePort, F> {
     on_row: F,
 }
 
+/// Sort buffered file-stream entries descending by `clause`, breaking ties ascending by `seq`.
+///
+/// Parameterized only by `N` (not `T` or closure `F`) to avoid duplicate `core::slice::sort` codegen.
+fn sort_stream_entries<N>(entries: &mut [StreamEntry<N>]) {
+    entries.sort_unstable_by_key(|entry| (Reverse(entry.clause), entry.seq));
+}
+
+/// Sort buffered group-windowed entries descending by `key`, breaking ties ascending by `seq`.
+///
+/// Parameterized only by `N` (not `T` or closure `F`) to avoid duplicate `core::slice::sort` codegen.
+fn sort_group_entries<N>(entries: &mut [GroupEntry<N>]) {
+    entries.sort_unstable_by_key(|entry| (Reverse(entry.key), entry.seq));
+}
+
 impl<'a, T, F> DeferredDrainer<'a, '_, '_, T, F>
 where
     T: SyntaxTreeServicePort,
@@ -202,7 +216,7 @@ where
         if stream_entries.is_empty() {
             return Ok(());
         }
-        stream_entries.sort_unstable_by_key(|entry| (Reverse(entry.clause), entry.seq));
+        sort_stream_entries(&mut stream_entries);
         while let Some(last) = stream_entries.last() {
             let cid = last.clause;
             let run_start = stream_entries.partition_point(|entry| entry.clause > cid);
@@ -258,7 +272,7 @@ where
             return Ok(());
         }
         let mut group_entries = std::mem::take(&mut self.group_entries);
-        group_entries.sort_unstable_by_key(|entry| (Reverse(entry.key), entry.seq));
+        sort_group_entries(&mut group_entries);
         while let Some(last) = group_entries.last() {
             let group_key = last.key;
             let run_start = group_entries.partition_point(|entry| entry.key > group_key);

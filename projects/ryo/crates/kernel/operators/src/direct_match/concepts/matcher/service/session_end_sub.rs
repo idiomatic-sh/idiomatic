@@ -1,26 +1,22 @@
 //! `EndSub` continuation handler for sealed VM sub-blocks.
 
-use super::super::interface::MatcherServicePort;
 use super::super::types::{
     AncDelta, CollectKeysBase, EndFrame, KeyCacheTarget, MatchFlow, MatchKeyProbe, SlotLookup,
     SnapEnd, VmRun,
 };
-use super::{MatcherSessionService, keyed_extract};
-use crate::direct_match::schema::MatcherObserver;
+use super::{MatcherCore, keyed_extract};
 use ryo_language::connection::errors::WalkError;
 use ryo_language::walk::concepts::syntax_tree::interface::SyntaxTreeServicePort;
 use ryo_language::{Count, Flag};
 
 /// Verify any exact sibling key filter anchored at continuation depth `top`.
-fn verify_active_key_filter<Owner, T, O>(
-    session: &MatcherSessionService<'_, Owner, T, O>,
+fn verify_active_key_filter<T>(
+    session: &MatcherCore<'_, T>,
     run: &VmRun<'_, '_, T::Node>,
     top: usize,
 ) -> Result<Flag, WalkError>
 where
-    Owner: MatcherServicePort,
     T: SyntaxTreeServicePort,
-    O: MatcherObserver,
 {
     let Some(filter) = session
         .state
@@ -49,11 +45,9 @@ pub(super) struct SessionEndSubStage<'m, S> {
     pub(super) svc: &'m mut S,
 }
 
-impl<Owner, T, O> SessionEndSubStage<'_, MatcherSessionService<'_, Owner, T, O>>
+impl<T> SessionEndSubStage<'_, MatcherCore<'_, T>>
 where
-    Owner: MatcherServicePort,
     T: SyntaxTreeServicePort,
-    O: MatcherObserver,
 {
     /// Execute `cont_pc` under the owner's ancestor stack restored from `anc_delta`.
     fn run_stream_with_anc_delta(

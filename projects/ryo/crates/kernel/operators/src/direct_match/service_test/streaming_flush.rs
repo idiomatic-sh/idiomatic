@@ -10,8 +10,8 @@ use super::super::concepts::{
 use super::super::interface::DirectMatchServicePort as _;
 use super::super::schema::hit_slab::HitSlab;
 use super::super::schema::{
-    DirectHit, DirectProgram, FileContext, NodeIdentity, QuietMatcherObserver, QuietObserver,
-    RuleOrdinal, ScreenMode, SourceBytes,
+    DirectHit, DirectProgram, FileContext, NodeIdentity, QuietObserver, RuleOrdinal, ScreenMode,
+    SourceBytes,
 };
 use super::harness::{
     DirectTestError, FixtureNode, FixtureProvider, FixtureTree, QuietKit, make_exec, span,
@@ -81,12 +81,7 @@ where
         Flag::Raised
     );
     trie_svc.reset_file(&mut trie_scratch, Count(program.body.clauses.len()));
-    let mut matcher_sess = M::Session::from((
-        matcher_svc,
-        &mut matcher_scratch,
-        tree,
-        QuietMatcherObserver,
-    ));
+    let mut matcher_sess = M::Session::from((matcher_svc, &mut matcher_scratch, tree));
     let mut trie_sess = Td::Session::from((trie_svc, &mut trie_scratch, tree));
     let mut observer = QuietObserver;
     let mut sess = P::Session::from((

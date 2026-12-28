@@ -39,6 +39,8 @@ enum WalkFrame<'ast> {
     Descend(OxcNode<'ast>),
     /// Post-order notification closing an entered non-leaf `OxcNode`.
     Leave(OxcNode<'ast>),
+    /// Post-order notification closing a `DescendStructuralOnly` non-leaf `OxcNode`.
+    LeaveStructural(OxcNode<'ast>),
 }
 
 /// Child sink pushing pre-classified direct children onto the explicit stack and inline-dispatching leading leaves.
@@ -136,14 +138,15 @@ where
 pub(in super::super::super) fn walk_preorder<'ast, V>(
     root: OxcNode<'ast>,
     len: Offset,
-    table: &InterestTable,
+    active_table: &InterestTable,
+    structural_table: &InterestTable,
     visitor: &mut V,
 ) -> Result<(), WalkError>
 where
     V: PreorderVisitorServicePort<OxcNode<'ast>>,
 {
     let root_bits = syntax_types::kind_bits(Kind::Node(root.node));
-    let root_interest = match table.0.get(usize::from(u16::from(root_bits))) {
+    let root_interest = match active_table.0.get(usize::from(u16::from(root_bits))) {
         Some(&entry) => entry,
         None => NodeInterest::Visit,
     };
@@ -160,23 +163,48 @@ where
         NodeInterest::Visit => frames.push(WalkFrame::EnterBranch(root)),
         NodeInterest::SkipSubtree => {}
     }
+    let mut structural_only_depth = 0_usize;
+    let mut cur_table = active_table;
     while let Some(frame) = frames.pop() {
         match frame {
             WalkFrame::Leave(node) => visitor.leave(node),
+            WalkFrame::LeaveStructural(node) => {
+                structural_only_depth = structural_only_depth.saturating_sub(1_usize);
+                if structural_only_depth == 0_usize {
+                    cur_table = active_table;
+                }
+                visitor.leave(node);
+            }
             WalkFrame::VisitLeaf(node) => visitor.visit_leaf(node, facts::node_facts_of(node))?,
             WalkFrame::Descend(node) => {
-                push_node_children(&mut frames, visitor, node, len, table)?;
+                push_node_children(&mut frames, visitor, node, len, cur_table)?;
             }
-            WalkFrame::EnterAncestor { node, kind } => {
-                if visitor.enter_ancestor(node, kind)? == WalkDecision::Descend {
+            WalkFrame::EnterAncestor { node, kind } => match visitor.enter_ancestor(node, kind)? {
+                WalkDecision::Descend => {
                     frames.push(WalkFrame::Leave(node));
-                    push_node_children(&mut frames, visitor, node, len, table)?;
+                    push_node_children(&mut frames, visitor, node, len, cur_table)?;
                 }
-            }
+                WalkDecision::DescendStructuralOnly => {
+                    structural_only_depth = structural_only_depth.saturating_add(1_usize);
+                    cur_table = structural_table;
+                    frames.push(WalkFrame::LeaveStructural(node));
+                    push_node_children(&mut frames, visitor, node, len, cur_table)?;
+                }
+                WalkDecision::SkipSubtree => {}
+            },
             WalkFrame::EnterBranch(node) => {
-                if visitor.enter(node, facts::node_facts_of(node))? == WalkDecision::Descend {
-                    frames.push(WalkFrame::Leave(node));
-                    push_node_children(&mut frames, visitor, node, len, table)?;
+                match visitor.enter(node, facts::node_facts_of(node))? {
+                    WalkDecision::Descend => {
+                        frames.push(WalkFrame::Leave(node));
+                        push_node_children(&mut frames, visitor, node, len, cur_table)?;
+                    }
+                    WalkDecision::DescendStructuralOnly => {
+                        structural_only_depth = structural_only_depth.saturating_add(1_usize);
+                        cur_table = structural_table;
+                        frames.push(WalkFrame::LeaveStructural(node));
+                        push_node_children(&mut frames, visitor, node, len, cur_table)?;
+                    }
+                    WalkDecision::SkipSubtree => {}
                 }
             }
         }

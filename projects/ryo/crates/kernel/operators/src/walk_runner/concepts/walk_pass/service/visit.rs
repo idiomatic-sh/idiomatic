@@ -71,7 +71,7 @@ where
     I: Instruments,
     T: SyntaxTreeServicePort,
     O: ExecutionObserver,
-    MS: MatcherSessionServicePort<T::Node, O::MatcherObs>,
+    MS: MatcherSessionServicePort<T::Node>,
     TDS: TrieDispatchSessionServicePort<T::Node>,
 {
     /// Lazily validate and slice `ctx.facts.span` out of `source` at most once per active node.
@@ -439,7 +439,7 @@ where
     I: Instruments,
     T: SyntaxTreeServicePort,
     O: ExecutionObserver,
-    MS: MatcherSessionServicePort<T::Node, O::MatcherObs>,
+    MS: MatcherSessionServicePort<T::Node>,
     TDS: TrieDispatchSessionServicePort<T::Node>,
 {
     let started = reader

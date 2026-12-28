@@ -14,7 +14,7 @@ use crate::direct_match::concepts::compiler::interface::CompilerServicePort as _
 use crate::direct_match::concepts::evaluator;
 use crate::direct_match::concepts::evaluator::interface::EvaluatorSessionServicePort as _;
 use crate::direct_match::schema::internal::AncCountQuery;
-use crate::direct_match::schema::{ClauseId, FileContext, QuietMatcherObserver, SourceBytes};
+use crate::direct_match::schema::{ClauseId, FileContext, SourceBytes};
 use crate::direct_walk::schema::AncestorFrame;
 use instrumentation::Off;
 use ryo_language::connection::errors::WalkError;
@@ -303,12 +303,8 @@ fn r6_13_collect_last_2000_replacements_keep_anc_pool_peak_o1() {
         .expect("compile R6.13 replacement plan");
     let matcher = MatcherService::new(Off);
     let mut scratch = matcher.new_scratch();
-    let mut session = super::super::super::MatcherSessionService::from((
-        &matcher,
-        &mut scratch,
-        &tree,
-        QuietMatcherObserver,
-    ));
+    let mut session =
+        super::super::super::MatcherSessionService::from((&matcher, &mut scratch, &tree));
     let mut line_starts = Vec::new();
     let mut extra_ancestors = Vec::new();
     let mut hits = crate::direct_match::schema::hit_slab::HitSlab::new();
@@ -336,9 +332,9 @@ fn r6_13_collect_last_2000_replacements_keep_anc_pool_peak_o1() {
         )
         .expect("match_root succeeds");
     assert!(
-        session.state.anc_pool_peak <= 4,
+        session.core.state.anc_pool_peak <= 4,
         "R6.13: CollectLast replacement must reclaim discarded anc_pool evidence immediately (peak <= 4, got {})",
-        session.state.anc_pool_peak
+        session.core.state.anc_pool_peak
     );
     let eval_svc = evaluator::factory::new(
         crate::direct_match::concepts::flow_reachability::factory::new(Off),
@@ -564,12 +560,8 @@ fn r5_08_repeated_root_depth_2000_ancestor_init_is_linear() {
     let tree = ChainTree { nodes };
     let matcher = MatcherService::new(Off);
     let mut scratch = matcher.new_scratch();
-    let mut session = super::super::super::MatcherSessionService::from((
-        &matcher,
-        &mut scratch,
-        &tree,
-        QuietMatcherObserver,
-    ));
+    let mut session =
+        super::super::super::MatcherSessionService::from((&matcher, &mut scratch, &tree));
     let mut line_starts = Vec::new();
     let mut extra_ancestors = Vec::new();
     let mut hits = crate::direct_match::schema::hit_slab::HitSlab::new();
@@ -608,7 +600,7 @@ fn r5_08_repeated_root_depth_2000_ancestor_init_is_linear() {
     }
 
     assert_eq!(
-        session.state.anc_init_steps,
+        session.core.state.anc_init_steps,
         u64::try_from(DEPTH).unwrap_or(0),
         "R5.08: repeated-root depth-2,000 ancestor init must be O(D) (= {DEPTH}), NOT Theta(D^2)"
     );

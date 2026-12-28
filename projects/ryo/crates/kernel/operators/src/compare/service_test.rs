@@ -491,7 +491,7 @@ impl<V: PreorderVisitorServicePort<usize>> PreorderWalkServicePort
                 }
                 NodeInterest::AncestorsOnly if is_leaf => {}
                 NodeInterest::Visit | NodeInterest::AncestorsOnly => {
-                    if self.1.enter(node, *facts)? == WalkDecision::Descend && !is_leaf {
+                    if self.1.enter(node, *facts)? != WalkDecision::SkipSubtree && !is_leaf {
                         stack.push((node, true));
                         for &child in children.iter().rev() {
                             stack.push((child, false));

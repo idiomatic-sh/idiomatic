@@ -306,6 +306,31 @@ impl<'a, T, V> From<(&'a T, &'a mut V)> for MdPreorderWalkService<'a, T, V> {
     }
 }
 
+/// Closed action after invoking `enter` or `enter_ancestor` on a markdown node.
+enum MdEnterAction {
+    /// Descend into the node's children and apply `FrameLeave` on exit.
+    Descend(FrameLeave),
+    /// Skip all descendants of this node.
+    Skip,
+}
+
+/// Convert `WalkDecision` into a closed `MdEnterAction`, updating `structural_only_depth`.
+#[inline]
+fn md_decision_leave(
+    decision: WalkDecision,
+    node: MdNode,
+    structural_only_depth: &mut usize,
+) -> MdEnterAction {
+    match decision {
+        WalkDecision::Descend => MdEnterAction::Descend(FrameLeave::Leave(node)),
+        WalkDecision::DescendStructuralOnly => {
+            *structural_only_depth = structural_only_depth.saturating_add(1_usize);
+            MdEnterAction::Descend(FrameLeave::LeaveStructural(node))
+        }
+        WalkDecision::SkipSubtree => MdEnterAction::Skip,
+    }
+}
+
 impl<I, V> PreorderWalkServicePort for MdPreorderWalkService<'_, MdTreeService<'_, I>, V>
 where
     I: Instruments,
@@ -317,14 +342,18 @@ where
             return Ok(());
         };
         let root_bits = syntax_types::kind_bits(Kind::Node(root_rec.kind));
+        let mut structural_only_depth = 0_usize;
         let root_leave = match self.visitor.interest(root_bits) {
             NodeInterest::SkipSubtree => return Ok(()),
             NodeInterest::DescendOnly => FrameLeave::None,
             NodeInterest::AncestorsOnly | NodeInterest::Visit => {
-                if self.visitor.enter(root, record_facts(root_rec))? != WalkDecision::Descend {
+                let decision = self.visitor.enter(root, record_facts(root_rec))?;
+                let MdEnterAction::Descend(leave) =
+                    md_decision_leave(decision, root, &mut structural_only_depth)
+                else {
                     return Ok(());
-                }
-                FrameLeave::Leave(root)
+                };
+                leave
             }
         };
 
@@ -337,10 +366,16 @@ where
         while let Some(top) = stack.last_mut() {
             let current = match top.next {
                 NodeLink::None => {
-                    if let Some(frame) = stack.pop()
-                        && let FrameLeave::Leave(leaving) = frame.leave
-                    {
-                        self.visitor.leave(leaving);
+                    if let Some(frame) = stack.pop() {
+                        match frame.leave {
+                            FrameLeave::None => {}
+                            FrameLeave::Leave(leaving) => self.visitor.leave(leaving),
+                            FrameLeave::LeaveStructural(leaving) => {
+                                structural_only_depth =
+                                    structural_only_depth.saturating_sub(1_usize);
+                                self.visitor.leave(leaving);
+                            }
+                        }
                     }
                     continue;
                 }
@@ -358,7 +393,11 @@ where
             } else {
                 Flag::Lowered
             };
-            let interest = self.visitor.interest(bits);
+            let interest = if structural_only_depth > 0_usize {
+                self.visitor.structural_interest(bits)
+            } else {
+                self.visitor.interest(bits)
+            };
 
             if interest == NodeInterest::SkipSubtree
                 || (is_leaf == Flag::Raised
@@ -369,34 +408,34 @@ where
             {
                 continue;
             }
-            if interest == NodeInterest::DescendOnly {
-                stack.push(WalkFrame {
-                    next: rec.first_child,
-                    leave: FrameLeave::None,
-                });
-                continue;
-            }
-
-            if interest == NodeInterest::AncestorsOnly {
-                if self.visitor.enter_ancestor(current, bits)? == WalkDecision::Descend {
-                    stack.push(WalkFrame {
-                        next: rec.first_child,
-                        leave: FrameLeave::Leave(current),
-                    });
-                }
-                continue;
-            }
-            let node_facts = record_facts(rec);
-            if is_leaf == Flag::Raised {
-                self.visitor.visit_leaf(current, node_facts)?;
-            } else if self.visitor.enter(current, node_facts)? == WalkDecision::Descend {
-                stack.push(WalkFrame {
-                    next: rec.first_child,
-                    leave: FrameLeave::Leave(current),
-                });
+            let next_leave = if interest == NodeInterest::DescendOnly {
+                FrameLeave::None
+            } else if interest == NodeInterest::AncestorsOnly {
+                let decision = self.visitor.enter_ancestor(current, bits)?;
+                let MdEnterAction::Descend(leave) =
+                    md_decision_leave(decision, current, &mut structural_only_depth)
+                else {
+                    continue;
+                };
+                leave
             } else {
-                // Visitor requested SkipSubtree; sibling iteration continues on current parent frame.
-            }
+                let node_facts = record_facts(rec);
+                if is_leaf == Flag::Raised {
+                    self.visitor.visit_leaf(current, node_facts)?;
+                    continue;
+                }
+                let decision = self.visitor.enter(current, node_facts)?;
+                let MdEnterAction::Descend(leave) =
+                    md_decision_leave(decision, current, &mut structural_only_depth)
+                else {
+                    continue;
+                };
+                leave
+            };
+            stack.push(WalkFrame {
+                next: rec.first_child,
+                leave: next_leave,
+            });
         }
         Ok(())
     }

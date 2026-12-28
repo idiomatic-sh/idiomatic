@@ -314,6 +314,12 @@ impl<N: Copy + Eq>
     ) -> ryo_language::walk::concepts::syntax_tree::schema::NodeInterest {
         ryo_language::walk::concepts::syntax_tree::schema::NodeInterest::Visit
     }
+    fn structural_interest(
+        &self,
+        _: ryo_language::KindBits,
+    ) -> ryo_language::walk::concepts::syntax_tree::schema::NodeInterest {
+        ryo_language::walk::concepts::syntax_tree::schema::NodeInterest::Visit
+    }
     fn enter(
         &mut self,
         _: N,
@@ -603,6 +609,12 @@ impl<T: ryo_language::walk::concepts::syntax_tree::interface::SyntaxTreeServiceP
         } else {
             NodeInterest::DescendOnly
         }
+    }
+    fn structural_interest(
+        &self,
+        kind: ryo_language::KindBits,
+    ) -> ryo_language::walk::concepts::syntax_tree::schema::NodeInterest {
+        self.interest(kind)
     }
     fn enter(
         &mut self,

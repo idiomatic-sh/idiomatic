@@ -73,6 +73,8 @@ pub(super) struct TrieDispatchReader<'a, Owner, T: SyntaxTreeServicePort> {
     field_buf: Vec<T::Node>,
     /// Explicit inline-first stack of deferred trie branches (zero heap allocation in common cases).
     stack: TrieFrameStack<T::Node>,
+    /// Persistent inline register trail reset in O(1) per node (avoids per-node array-wide memset).
+    trail: DagTrail<T::Node>,
 }
 
 impl<'a, Owner, T: SyntaxTreeServicePort> TrieDispatchReader<'a, Owner, T> {
@@ -89,6 +91,7 @@ impl<'a, Owner, T: SyntaxTreeServicePort> TrieDispatchReader<'a, Owner, T> {
             tree,
             field_buf: Vec::new(),
             stack: TrieFrameStack::empty(),
+            trail: DagTrail::empty(),
         }
     }
 }
@@ -116,6 +119,7 @@ impl<I: Instruments, T: SyntaxTreeServicePort> TrieDispatchSessionServicePort<T:
         let tree = self.tree;
         let field_buf = &mut self.field_buf;
         let stack = &mut self.stack;
+        let trail = &mut self.trail;
         self.owner
             .instruments
             .measure_leaf(PointName::from(module_path!()), || {
@@ -137,13 +141,14 @@ impl<I: Instruments, T: SyntaxTreeServicePort> TrieDispatchSessionServicePort<T:
                 if trie_is_live(active.trie_live, input.trie_id) == Flag::Lowered {
                     return Ok(());
                 }
+                trail.reset_root(input.root, input.root_facts);
                 let mut cursor = DispatchCursor {
                     cur: input.root,
                     cur_facts: input.root_facts,
                     cur_id: input.trie_id,
                     dedup_gen: DedupGen(0),
                     non_cap_dedup_gen: DedupGen(0),
-                    trail: DagTrail::new_root(input.root, input.root_facts),
+                    trail,
                     sib_edges: SiblingEdgesCache::Unchecked,
                     state,
                     field_buf,

@@ -5,16 +5,14 @@ mod cursor;
 use self::cursor::PeekDescIdx;
 pub(super) use self::cursor::{DescBucketOrder, ForwardDescScan, ReverseDescScan};
 use super::super::super::constants::UNRESOLVED_FI;
-use super::super::super::interface::MatcherServicePort;
 use super::super::super::types::{
     ActiveKeyFilter, AncDelta, AxisEval, AxisStep, CachedDescNode, Cand, MatchFlow, MatchKeyProbe,
     NO_ANC_PARENT,
 };
-use super::super::{MatcherSessionService, cache, keyed_extract};
+use super::super::{MatcherCore, cache, keyed_extract};
 use super::{DescKeyedPlan, DescProbeState};
 use crate::direct_match::concepts::vm_ir::ops::DescAxisData;
 use crate::direct_match::concepts::vm_ir::schema::{AncScope, DescAncDepth};
-use crate::direct_match::schema::MatcherObserver;
 use crate::direct_walk::schema::AncestorFrame;
 use ryo_language::connection::errors::WalkError;
 use ryo_language::walk::concepts::syntax_tree::interface::SyntaxTreeServicePort;
@@ -26,11 +24,9 @@ pub(super) struct DescProbeStage<'m, S> {
     pub(super) svc: &'m mut S,
 }
 
-impl<Owner, T, O> DescProbeStage<'_, MatcherSessionService<'_, Owner, T, O>>
+impl<T> DescProbeStage<'_, MatcherCore<'_, T>>
 where
-    Owner: MatcherServicePort,
     T: SyntaxTreeServicePort,
-    O: MatcherObserver,
 {
     /// Reconstruct up to `anc_depth` parent-linked ancestor frames from `owner_enter` (inclusive)
     /// down to `parent(cand_node)` into `axis.run.step.extra_ancestors`.
@@ -226,7 +222,7 @@ where
                 return Err(WalkError::Library);
             }
             let (popped, work_steps) =
-                cursor.pop_next::<Ord, _, _, _>(self.svc, probe.dslot, probe.owner_region)?;
+                cursor.pop_next::<Ord, _>(self.svc, probe.dslot, probe.owner_region)?;
             self.svc.state.desc_index.probe_work_steps = self
                 .svc
                 .state

@@ -1,5 +1,7 @@
 //! Unit proof for `WalkPassServicePort`.
 
+mod token_pruning;
+
 use super::factory;
 use super::interface::{WalkPassServicePort, WalkPassSessionServicePort as _};
 use super::types::WalkPassInput;
@@ -7,7 +9,7 @@ use crate::direct_match::concepts::compiler::interface::CompilerServicePort as _
 use crate::direct_match::concepts::{
     compiler, evaluator, flow_reachability, matcher, screener, token_roots, trie_dispatch,
 };
-use crate::direct_match::schema::{FileContext, QuietMatcherObserver, QuietObserver, SourceBytes};
+use crate::direct_match::schema::{FileContext, QuietObserver, SourceBytes};
 use crate::walk_runner::types::WalkPhase;
 use instrumentation::Off;
 use ryo_language::connection::errors::WalkError;
@@ -242,12 +244,7 @@ where
     Td: trie_dispatch::interface::TrieDispatchServicePort,
 {
     let mut matcher_scratch = matcher_svc.new_scratch();
-    let mut matcher_sess = M::Session::from((
-        matcher_svc,
-        &mut matcher_scratch,
-        tree,
-        QuietMatcherObserver,
-    ));
+    let mut matcher_sess = M::Session::from((matcher_svc, &mut matcher_scratch, tree));
     let mut trie_scratch = trie_svc.new_scratch();
     let mut trie_sess = Td::Session::from((trie_svc, &mut trie_scratch, tree));
     let mut observer = QuietObserver;

@@ -7,7 +7,7 @@ use crate::direct_match::concepts::vm_ir::ops::{VmOp, VmProgram};
 use crate::direct_match::schema::hit_slab::HitSlab;
 use crate::direct_match::schema::internal::{CompiledPolicy, TokenRootPresence};
 use crate::direct_match::schema::{
-    ClauseId, CompiledClause, DescendBits, QuietMatcherObserver, RuleOrdinal, SourceBytes,
+    ClauseId, CompiledClause, DescendBits, RuleOrdinal, SourceBytes,
 };
 use instrumentation::{Instruments as _, Off};
 use ryo_language::connection::errors::WalkError;
@@ -191,7 +191,7 @@ where
 {
     let tree = EmptyTree;
     let mut scratch = subject.new_scratch();
-    let mut session = M::Session::from((subject, &mut scratch, &tree, QuietMatcherObserver));
+    let mut session = M::Session::from((subject, &mut scratch, &tree));
     let root = tree.root();
     let facts = tree.node(root);
     session.begin_node(root, RootTokenCache::Direct);
@@ -324,14 +324,10 @@ fn matcher_worker_scratch_reuses_buffers_and_hitslab_avoids_per_hit_reallocs() {
     let mut line_starts = Vec::new();
     let mut extra_ancestors = Vec::new();
     {
-        let mut session = super::service::MatcherSessionService::from((
-            &service,
-            &mut scratch,
-            &tree,
-            QuietMatcherObserver,
-        ));
-        session.state.anc_pool.reserve(64);
-        session.state.tuple_buf.reserve(64);
+        let mut session =
+            super::service::MatcherSessionService::from((&service, &mut scratch, &tree));
+        session.core.state.anc_pool.reserve(64);
+        session.core.state.tuple_buf.reserve(64);
         session.begin_node(root, RootTokenCache::Direct);
         let mut step = NodeStep {
             source: SourceBytes(b"abc"),
@@ -359,18 +355,14 @@ fn matcher_worker_scratch_reuses_buffers_and_hitslab_avoids_per_hit_reallocs() {
     let bind_cap_before = hits.bindings.capacity();
     hits.clear_bounded(2_048, 4_096, 2_048);
     {
-        let mut session = super::service::MatcherSessionService::from((
-            &service,
-            &mut scratch,
-            &tree,
-            QuietMatcherObserver,
-        ));
+        let mut session =
+            super::service::MatcherSessionService::from((&service, &mut scratch, &tree));
         assert!(
-            session.state.anc_pool.capacity() >= 64,
+            session.core.state.anc_pool.capacity() >= 64,
             "MatcherWorkerScratch must reuse anc_pool across sessions"
         );
         assert!(
-            session.state.tuple_buf.capacity() >= 64,
+            session.core.state.tuple_buf.capacity() >= 64,
             "MatcherWorkerScratch must reuse tuple_buf across sessions"
         );
         session.begin_node(root, RootTokenCache::Direct);
@@ -418,15 +410,12 @@ fn memo_eviction_and_worker_map_retain_caps_stay_bounded() {
     let mut scratch = service.new_scratch();
     let tree = EmptyTree;
     {
-        let mut session = super::service::MatcherSessionService::from((
-            &service,
-            &mut scratch,
-            &tree,
-            QuietMatcherObserver,
-        ));
+        let mut session =
+            super::service::MatcherSessionService::from((&service, &mut scratch, &tree));
         for idx in 0..80_000_u32 {
-            session.state.maybe_evict_memos();
+            session.core.state.maybe_evict_memos();
             let slot = session
+                .core
                 .state
                 .intern_memo_node(idx)
                 .expect("intern memo node");
@@ -436,39 +425,41 @@ fn memo_eviction_and_worker_map_retain_caps_stay_bounded() {
                 kind: KindBits(1),
             };
             session
+                .core
                 .state
                 .anc_probe_memo
                 .extend([((EdgeId(1), id), (slot, Flag::Raised))]);
-            assert!(session.state.anc_probe_memo.len() <= MEMO_MAX_ENTRIES);
-            assert!(session.state.memo_nodes.len() <= MEMO_MAX_ENTRIES);
+            assert!(session.core.state.anc_probe_memo.len() <= MEMO_MAX_ENTRIES);
+            assert!(session.core.state.memo_nodes.len() <= MEMO_MAX_ENTRIES);
         }
         for idx in 0..2_048_u64 {
-            session.state.sibling_index.slots[0]
+            session.core.state.sibling_index.slots[0]
                 .buckets
                 .extend([(KeyHash(idx), SiblingBucket::One(Count(0)))]);
         }
         for idx in 0..128_u16 {
-            session.state.field_counts.extend([(FieldCode(idx), 1)]);
+            session
+                .core
+                .state
+                .field_counts
+                .extend([(FieldCode(idx), 1)]);
         }
     }
     // Re-opening a session after a mega-file must inherit tightly capped hash maps (avoiding 64 KB clears).
-    let next_session = super::service::MatcherSessionService::from((
-        &service,
-        &mut scratch,
-        &tree,
-        QuietMatcherObserver,
-    ));
+    let next_session = super::service::MatcherSessionService::from((&service, &mut scratch, &tree));
     assert!(
-        next_session.state.sibling_index.slots[0].buckets.capacity()
+        next_session.core.state.sibling_index.slots[0]
+            .buckets
+            .capacity()
             <= SIBLING_BUCKETS_RETAIN_CAP * 2,
         "sibling_buckets must shrink after giant object literal"
     );
     assert!(
-        next_session.state.field_counts.capacity() <= FIELD_COUNTS_RETAIN_CAP * 2,
+        next_session.core.state.field_counts.capacity() <= FIELD_COUNTS_RETAIN_CAP * 2,
         "field_counts must shrink after wide node"
     );
     assert!(
-        next_session.state.anc_probe_memo.capacity() <= MEMO_RETAIN_CAP * 2,
+        next_session.core.state.anc_probe_memo.capacity() <= MEMO_RETAIN_CAP * 2,
         "anc_probe_memo must shrink between files"
     );
 }

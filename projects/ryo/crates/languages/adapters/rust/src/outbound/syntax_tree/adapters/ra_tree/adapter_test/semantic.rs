@@ -503,6 +503,15 @@ impl<Node: Copy + Eq>
         }
     }
 
+    fn structural_interest(
+        &self,
+        kind: ryo_language::KindBits,
+    ) -> ryo_language::walk::concepts::syntax_tree::schema::NodeInterest {
+        <Self as ryo_language::walk::concepts::syntax_tree::interface::PreorderVisitorServicePort<
+            Node,
+        >>::interest(self, kind)
+    }
+
     fn enter(
         &mut self,
         node: Node,
