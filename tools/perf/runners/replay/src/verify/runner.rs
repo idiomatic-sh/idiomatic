@@ -1136,8 +1136,8 @@ pub(crate) const DEFAULT_CALLGRIND_CASES: [(&str, &str, &str); 10] = [
     ),
     (
         "idiomatic-sh-ryo-operators",
-        "operators.direct_walk.file_walker",
-        "operators/direct_walk.file_walker",
+        "operators.walk_runner.walk_pass",
+        "operators/walk_runner.walk_pass",
     ),
     ("idiomatic-sh-ryo-query", "query", "query/query"),
 ];

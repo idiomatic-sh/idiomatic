@@ -608,12 +608,11 @@ sha256 = "abc"
 }
 
 #[test]
-fn operator_identities_recognizes_all_twelve_dotted_workspace_operations() {
+fn operator_identities_recognizes_all_ten_dotted_workspace_operations() {
     let fixtures_root = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../../../../projects/ryo/crates/kernel/operators/tests/fixtures");
     let manifests = [
         fixtures_root.join("direct_match/projection/case.toml"),
-        fixtures_root.join("direct_walk/preorder/case.toml"),
         fixtures_root.join("walk_runner/screen_and_walk/case.toml"),
     ];
     let mut found = BTreeSet::new();
@@ -641,8 +640,6 @@ fn operator_identities_recognizes_all_twelve_dotted_workspace_operations() {
         "operators.direct_match.screener".to_owned(),
         "operators.direct_match.token_roots".to_owned(),
         "operators.direct_match.decision_dag".to_owned(),
-        "operators.direct_walk".to_owned(),
-        "operators.direct_walk.file_walker".to_owned(),
         "operators.walk_runner".to_owned(),
         "operators.walk_runner.walk_pass".to_owned(),
     ]);
