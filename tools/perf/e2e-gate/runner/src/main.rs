@@ -881,7 +881,7 @@ pub(crate) fn sha256_sorted_paths<'a>(paths: impl IntoIterator<Item = &'a str>) 
 /// file (~4.2 MiB of 12-byte `(rule, start, end)` tuples) so 31M+ hit corpora never spike RSS.
 const HIT_RAM_SPILL_THRESHOLD: usize = 350_000;
 
-/// Per-file buffered read chunk size during streaming k-way merge (1,024 hits = 12 KiB/file).
+/// Maximum read size for one sorted run in the streaming merge (12 KiB).
 const STREAM_MERGE_BUF_HITS: usize = 1_024;
 
 /// The digest covers exactly the bytes of the optional JSONL dump, including each LF.
@@ -1293,7 +1293,7 @@ impl ChunkHits {
 
 pub(crate) type FileHitChunk = (u32, ChunkHits);
 
-/// Fixed-memory (~12 KiB) streaming cursor over one per-file sorted `DiskHitSlice` run.
+/// Streaming cursor holding at most one chunk of a sorted run.
 struct SpillRunCursor {
     file_rank: u32,
     slice: spill::DiskHitSlice,
@@ -1306,9 +1306,9 @@ impl SpillRunCursor {
     fn open(file_rank: u32, slice: spill::DiskHitSlice) -> Result<Self, String> {
         let mut cursor = Self {
             file_rank,
+            buf: Vec::with_capacity(slice.len().min(STREAM_MERGE_BUF_HITS)),
             slice,
             next_disk_idx: 0,
-            buf: Vec::with_capacity(STREAM_MERGE_BUF_HITS),
             buf_pos: 0,
         };
         cursor.refill()?;
@@ -1689,7 +1689,7 @@ fn summarize_batch(native: NativeBatch, meta: &PassMeta<'_>) -> Result<PassSumma
     // Bounded-RAM streaming external merge path for high-hit corpora (e.g. 31M+ hits on
     // github-rest-api) and disk-backed warm-cache slices: processes ONE file at a time into
     // `sha256_unsorted`, sorts that file in-place, spills sorted runs to a temporary binary file,
-    // and streams Pass 2 using O(num_files * 12 KiB) RAM instead of holding all hits in RAM!
+    // and buffers only the first chunk of each run for the k-way merge in Pass 2.
     if has_disk_chunks || total_hits > HIT_RAM_SPILL_THRESHOLD {
         let sorted_spill = spill::HitSpillStore::new()?;
         let mut publication = FindingStream::new(meta.dump_unsorted_jsonl)?;
@@ -3235,6 +3235,24 @@ mod tests {
             summary.sha256_dedup,
             format!("{:x}", Sha256::digest(&ref_dedup_bytes))
         );
+    }
+
+    #[test]
+    fn spill_cursor_buffers_only_available_rows_and_refills_in_order() -> Result<(), String> {
+        let store = spill::HitSpillStore::new()?;
+        for count in [1, STREAM_MERGE_BUF_HITS, STREAM_MERGE_BUF_HITS + 1] {
+            let rows: Vec<HitTuple> = (0..u32::try_from(count).map_err(|e| e.to_string())?)
+                .map(|i| (0, i, i + 1))
+                .collect();
+            let mut cursor = SpillRunCursor::open(0, store.append_hits(&rows)?)?;
+            assert_eq!(cursor.buf.capacity(), count.min(STREAM_MERGE_BUF_HITS));
+            for row in rows {
+                assert_eq!(cursor.advance()?, Some(row));
+            }
+            assert_eq!(cursor.peek(), None);
+            assert_eq!(cursor.buf.capacity(), 0);
+        }
+        Ok(())
     }
 
     #[test]
