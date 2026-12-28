@@ -31,13 +31,12 @@ sha256 = "53c234e5e8472b6ac51c1ae1cab3fe06fad053beb8ebfd8977b010655bfdd3c3"
 "operators.direct_match.screener" = 1
 "operators.direct_match.decision_dag" = 1
 "operators.direct_match.token_roots" = 2
-"operators.direct_match.matcher" = 2
+"operators.direct_match.matcher" = 1
 "operators.direct_match.evaluator" = 1
 "operators.direct_match.flow_reachability" = 1
 
 [batch_clocks]
 "operators.direct_match.token_roots" = "ryo_operators::direct_match::concepts::token_roots::service"
-"operators.direct_match.matcher" = "ryo_operators::direct_match::concepts::matcher::service"
 
 [expected_outputs]
 "operators.direct_match" = ["hit-count"]
@@ -52,7 +51,7 @@ sha256 = "53c234e5e8472b6ac51c1ae1cab3fe06fad053beb8ebfd8977b010655bfdd3c3"
 [[points]]
 operation = "operators.direct_match"
 point = "ryo_operators::direct_match::service"
-calls = 1
+calls = 2
 counts = {}
 
 [[points]]
@@ -100,7 +99,13 @@ counts = {}
 [[points]]
 operation = "operators.direct_match.matcher"
 point = "ryo_operators::direct_match::concepts::matcher::service"
-calls = 2
+calls = 1
+counts = {}
+
+[[points]]
+operation = "operators.direct_match.evaluator"
+point = "ryo_operators::direct_match::concepts::evaluator::service.begin"
+calls = 1
 counts = {}
 
 [[points]]

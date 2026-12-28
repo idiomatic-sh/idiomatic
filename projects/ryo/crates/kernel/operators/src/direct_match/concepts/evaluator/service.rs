@@ -54,6 +54,8 @@ mod window_stream;
 
 /// Granular evaluator measurement points.
 enum EvaluatorPoint {
+    /// Per-file evaluator stream construction and initial scratch allocations.
+    Begin,
     /// Post-structural condition, window, extent, and policy evaluation.
     Evaluate,
     /// Post-structural Phase-2 exclusion evaluation on surviving emit hits.
@@ -63,6 +65,7 @@ enum EvaluatorPoint {
 impl From<EvaluatorPoint> for PointName {
     fn from(point: EvaluatorPoint) -> Self {
         match point {
+            EvaluatorPoint::Begin => super::constants::POINT_BEGIN.into(),
             EvaluatorPoint::Evaluate => module_path!().into(),
             EvaluatorPoint::EvaluateExclusions => POINT_EXCLUSIONS.into(),
         }
@@ -469,7 +472,11 @@ where
         file: FileContext<'s>,
         source: SourceBytes<'s>,
     ) -> Self::EvalStream<'s> {
-        EvalStream::new(self, program, file, source)
+        self.owner
+            .instruments
+            .measure(EvaluatorPoint::Begin.into(), || {
+                EvalStream::new(self, program, file, source)
+            })
     }
 
     fn begin_exclusions<'s>(

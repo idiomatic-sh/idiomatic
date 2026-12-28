@@ -29,12 +29,18 @@ sha256 = "53c234e5e8472b6ac51c1ae1cab3fe06fad053beb8ebfd8977b010655bfdd3c3"
 
 [[points]]
 operation = "operators.walk_runner"
-point = "ryo_operators::walk_runner::service"
+point = "walk_runner.screen_file"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "operators.walk_runner"
+point = "walk_runner.walk_reader"
 calls = 1
 counts = {}
 
 [[points]]
 operation = "operators.walk_runner.walk_pass"
 point = "ryo_operators::walk_runner::concepts::walk_pass::service"
-calls = 1
+calls = 2
 counts = {}

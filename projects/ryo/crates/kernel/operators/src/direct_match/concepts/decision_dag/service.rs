@@ -50,7 +50,7 @@ impl<I: Instruments> DecisionDagServicePort for DecisionDagService<I> {
 
     fn reset_file(&self, scratch: &mut DecisionDagScratch, clause_count: Count) {
         self.instruments
-            .measure_leaf(PointName::from(module_path!()), || {
+            .measure_leaf(PointName::from(super::constants::POINT_RESET_FILE), || {
                 scratch.node_gen = DedupGen(0);
                 if scratch.dispatched_gen.len() < clause_count.0 {
                     scratch.dispatched_gen.resize(clause_count.0, DedupGen(0));

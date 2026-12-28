@@ -369,7 +369,9 @@ impl ReplayCase<RecordingKit> for DecisionDagReplay {
             DirectKits {
                 direct: Off,
                 screener: Off,
-                trie: state.kit.clone(),
+                trie: state
+                    .kit
+                    .at_point("ryo_operators::direct_match::concepts::decision_dag::service"),
                 token: Off,
                 matcher: Off,
                 eval: Off,
@@ -453,7 +455,7 @@ impl ReplayCase<RecordingKit> for MatcherReplay {
                 token: Off,
                 matcher: state
                     .kit
-                    .at_batch_point("ryo_operators::direct_match::concepts::matcher::service"),
+                    .at_point("ryo_operators::direct_match::concepts::matcher::service"),
                 eval: Off,
             },
         )
