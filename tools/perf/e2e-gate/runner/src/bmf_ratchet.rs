@@ -836,6 +836,8 @@ mod tests {
                 compiled,
                 RunConfig::single_worker().with_instruments(profiler.clone()),
             );
+            // Align stage totals with the same read-through-publication window as the allocator.
+            assert!(profiler.reset().is_ok());
             let (_, before_bytes) = exclusive::thread_alloc_totals();
             let read_buf = fs::read(&path).expect("read");
             let report = runner

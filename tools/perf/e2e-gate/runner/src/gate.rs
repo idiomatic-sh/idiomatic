@@ -4202,11 +4202,15 @@ mod tests {
             }
             let is_warm = args.iter().any(|a| a == "--cache-dir")
                 && !args.iter().any(|a| a == "--dump-unsorted-jsonl");
+            let mut summary = child_summary_for_pass(streams.next().unwrap(), is_warm);
+            if args.windows(2).any(|pair| pair == ["--workers", "1"]) {
+                summary["effective_workers"] = 1.into();
+            }
             Ok(ChildRun {
                 rc: 0,
                 proc_wall_s: 0.0,
                 stderr: String::new(),
-                stdout: child_summary_for_pass(streams.next().unwrap(), is_warm).to_string(),
+                stdout: summary.to_string(),
             })
         };
         evaluate_target("test", &cfg, &run, child).expect("keep target rows")
