@@ -1,12 +1,12 @@
 //! Canonical O(1) hash-indexed keyed sibling executor (`eval_keyed`).
 
 use super::super::types::{
-    AxisEval, AxisStep, CachedDirectItem, CandFound, CollectKeysBase, DirectItemsGranularity,
-    DirectItemsSlot, EndFrame, HashedKey, KeyCacheTarget, MatchFlow, MatchKeyProbe, NO_STOP_REGION,
-    RootNode, SiblingIndexTag, SlotLookup, SlotSelect,
+    AxisEval, AxisStep, CachedDirectItem, CandFound, CollectKeysBase, DirectItemsSlot, EndFrame,
+    HashedKey, KeyCacheTarget, MatchFlow, MatchKeyProbe, NO_STOP_REGION, RootNode, SiblingIndexTag,
+    SlotLookup, SlotSelect,
 };
 use super::{MatcherCore, cache, keyed_extract, local};
-use crate::direct_match::concepts::vm_ir::ops::SibAxisData;
+use crate::direct_match::concepts::vm_ir::ops::{DirectItemsGranularity, SibAxisData};
 use crate::direct_match::concepts::vm_ir::schema::{AncScope, AxisExec, KeyOrderGuard, SibKeyMode};
 use crate::direct_match::schema::BoundSlot;
 use crate::direct_match::schema::internal::DirectBoundNode;
@@ -15,7 +15,6 @@ use ryo_language::connection::errors::WalkError;
 use ryo_language::walk::concepts::syntax_tree::interface::SyntaxTreeServicePort;
 use ryo_language::{Count, Flag};
 use ryo_plan::pattern_plan::types::{MatchProperty, Navigation};
-use std::mem;
 
 mod probe;
 
@@ -25,6 +24,8 @@ pub(super) struct KeyedPlan<Node> {
     pub(super) parent: AncestorFrame<Node>,
     /// Slot index in `DirectItemsCache`.
     pub(super) sidx: Count,
+    /// Parent width used to price a full index rebuild.
+    pub(super) width: Count,
     /// Owner position in the parent direct-items list.
     pub(super) opos: Count,
     /// Saved direct-items granularity for restoration after indexing.
@@ -98,7 +99,7 @@ where
     {
         return Flag::Lowered;
     }
-    let Some(&item) = dir_slot.items.get(plan.opos.0) else {
+    let Some(&item) = dir_slot.active.items.get(plan.opos.0) else {
         return Flag::Lowered;
     };
     let CandFound::Found(cand) = item.into_cand(plan.parent, spec.element) else {
@@ -206,7 +207,7 @@ where
     let Some(dir_slot) = session_svc.state.direct_items.slots.get(sidx.0) else {
         return Ok(PlanInit::Empty);
     };
-    let n_items = dir_slot.items.len();
+    let n_items = dir_slot.active.items.len();
     if n_items == 0
         || (is_child_nav == Flag::Raised
             && key_is_root == Flag::Raised
@@ -222,8 +223,9 @@ where
         parent,
         sidx,
         opos,
-        saved_granularity: dir_slot.granularity,
-        saved_sorted: dir_slot.sorted_by_start,
+        width: Count(n_items),
+        saved_granularity: dir_slot.active.granularity,
+        saved_sorted: dir_slot.active.sorted_by_start,
         sibling,
         owner_bound,
         property,
@@ -254,68 +256,36 @@ where
         tag: &SiblingIndexTag<T::Node>,
         plan: &KeyedPlan<T::Node>,
     ) -> Flag {
+        let index = &mut self.svc.state.sibling_index;
         if plan.owner_is_indexed_self == Flag::Raised
-            && let Some(hit_idx) = self
-                .svc
-                .state
-                .sibling_index
+            && let Some((idx, slot)) = index
                 .slots
-                .iter()
-                .position(|slot| slot.build_depth == 0 && &slot.tag == tag)
-            && self
-                .svc
-                .state
-                .sibling_index
-                .slots
-                .get(hit_idx)
-                .is_some_and(|slot| slot.has_any_duplicate == Flag::Lowered)
+                .iter_mut()
+                .enumerate()
+                .find(|(_, slot)| slot.build_depth == 0 && &slot.tag == tag)
+            && slot.has_any_duplicate == Flag::Lowered
         {
-            self.svc.state.sibling_index.lru_tick =
-                self.svc.state.sibling_index.lru_tick.wrapping_add(1);
-            let tick = self.svc.state.sibling_index.lru_tick;
-            if let Some(slot) = self.svc.state.sibling_index.slots.get_mut(hit_idx) {
-                slot.last_used = tick;
-            }
+            slot.credit = index.order.touch(idx, plan.width);
             return Flag::Raised;
         }
         Flag::Lowered
     }
 
-    /// Select an unpinned LRU slot in `SiblingKeyCache` for a cacheable sibling index.
-    fn select_cached_sibling_slot(
-        &mut self,
-        tag: &SiblingIndexTag<T::Node>,
-    ) -> Result<SlotSelect, WalkError> {
-        self.svc.state.sibling_index.select(tag)
-    }
-
-    /// Select an unpinned LRU slot in `SiblingKeyCache` for an ephemeral sibling index.
-    fn select_ephemeral_sibling_slot(&mut self) -> Result<SlotSelect, WalkError> {
-        self.svc.state.sibling_index.lru_tick =
-            self.svc.state.sibling_index.lru_tick.wrapping_add(1);
-        let tick = self.svc.state.sibling_index.lru_tick;
-        let idx = self.svc.state.sibling_index.lru_slot()?;
-        if let Some(slot) = self.svc.state.sibling_index.slots.get_mut(idx.0) {
-            slot.last_used = tick;
-        }
+    /// Ephemeral projections occupy a slot only while building or probing.
+    fn select_ephemeral_sibling_slot(&mut self, width: Count) -> Result<SlotSelect, WalkError> {
         Ok(SlotSelect {
-            idx,
+            idx: self.svc.state.sibling_index.evict(width)?,
             hit: Flag::Lowered,
         })
     }
 
-    /// Initialize `sibling_index.slots[target.kslot]` and detach direct items using warm `spare` recycling.
+    /// Initialize `sibling_index.slots[target.kslot]` and detach direct items while preserving every view.
     fn begin_sibling_index_build(
         &mut self,
         target: IndexBuildTarget<T::Node>,
         plan: &KeyedPlan<T::Node>,
-    ) -> (Vec<CachedDirectItem<T::Node>>, u64) {
-        let mut items = mem::take(&mut self.svc.state.direct_items.spare);
-        items.clear();
-        if let Some(slot) = self.svc.state.direct_items.slots.get_mut(target.sidx.0) {
-            slot.owner = RootNode::Unset;
-            mem::swap(&mut items, &mut slot.items);
-        }
+    ) -> (DirectItemsSlot<T::Node>, u64) {
+        let group = self.svc.state.direct_items.detach(target.sidx);
         self.svc.state.sibling_index.next_gen =
             self.svc.state.sibling_index.next_gen.wrapping_add(1);
         let build_gen = self.svc.state.sibling_index.next_gen;
@@ -338,7 +308,7 @@ where
             idx_slot.build_gen = build_gen;
             idx_slot.build_depth = idx_slot.build_depth.saturating_add(1);
         }
-        (items, build_gen)
+        (group, build_gen)
     }
 
     /// Run one nested `CollectKeys` sub-block for sibling candidate `cand` at index `idx`.
@@ -398,7 +368,8 @@ where
         spec: &SibAxisData,
         plan: &KeyedPlan<T::Node>,
     ) -> Result<u64, WalkError> {
-        let (mut items, build_gen) = self.begin_sibling_index_build(target, plan);
+        let (group, build_gen) = self.begin_sibling_index_build(target, plan);
+        let items = &group.active.items;
         let base_heads = self.svc.state.sibling_index.build_heads.len();
         let base_links = self.svc.state.sibling_index.build_links.len();
         let full_cache = plan.is_child_nav == Flag::Lowered
@@ -484,16 +455,7 @@ where
         if let Some(idx_slot) = self.svc.state.sibling_index.slots.get_mut(target.kslot) {
             idx_slot.build_depth = idx_slot.build_depth.saturating_sub(1);
         }
-        if let Some(slot) = self.svc.state.direct_items.slots.get_mut(target.sidx.0) {
-            slot.owner = RootNode::Bound(plan.parent.node);
-            slot.granularity = plan.saved_granularity;
-            slot.sorted_by_start = plan.saved_sorted;
-            mem::swap(&mut slot.items, &mut items);
-        }
-        items.clear();
-        if items.capacity() > self.svc.state.direct_items.spare.capacity() {
-            self.svc.state.direct_items.spare = items;
-        }
+        self.svc.state.direct_items.restore(target.sidx, group);
         build_res?;
         seal_res?;
         Ok(build_gen)
@@ -515,9 +477,9 @@ where
         let next_sidx = super::sibling_items::SiblingItemsStage { svc: self.svc }
             .ensure_direct_items_exact(axis.run.step, plan.parent.node, plan.saved_granularity);
         let sel_res = if plan.cacheable == Flag::Raised {
-            self.select_cached_sibling_slot(&tag)
+            self.svc.state.sibling_index.select(&tag, plan.width)
         } else {
-            self.select_ephemeral_sibling_slot()
+            self.select_ephemeral_sibling_slot(plan.width)
         };
         let sel = match sel_res {
             Ok(selected) => selected,
@@ -590,9 +552,9 @@ where
                 .finish_axis(axis, AxisStep::More);
         };
         let sel = if plan.cacheable == Flag::Raised {
-            self.select_cached_sibling_slot(&tag)?
+            self.svc.state.sibling_index.select(&tag, plan.width)?
         } else {
-            self.select_ephemeral_sibling_slot()?
+            self.select_ephemeral_sibling_slot(plan.width)?
         };
         let expected_gen = if plan.cacheable == Flag::Lowered || sel.hit == Flag::Lowered {
             self.build_sibling_index(

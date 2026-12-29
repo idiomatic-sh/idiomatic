@@ -375,29 +375,7 @@ fn build_keyed_sibling_tree(count: usize) -> (CountingProvider, Vec<u8>) {
 #[test]
 fn keyed_sibling_join_is_linear() -> Result<(), DirectTestError> {
     let compiler = compiler::factory::new(QuietKit);
-    let sib_plan = plan(
-        match_node(
-            2_u16,
-            Vec::new(),
-            vec![keyed_edge(
-                Navigation::After,
-                Seal::Exists,
-                EdgeKey::Equal {
-                    sibling: Count(1_usize),
-                    owner: Count(0_usize),
-                    property: MatchProperty::Fact(SyntaxProperty::StaticName),
-                },
-                match_node(
-                    2_u16,
-                    Vec::new(),
-                    Vec::new(),
-                    CaptureMode::Operand(Count(1_usize)),
-                ),
-            )],
-            CaptureMode::Project,
-        ),
-        Vec::new(),
-    );
+    let sib_plan = tree::keyed_sibling_plan();
     let prog = compiler.compile_with_capabilities(&[], super::harness::test_caps(), &[sib_plan])?;
 
     let (prov_100, src_100) = build_keyed_sibling_tree(100_usize);

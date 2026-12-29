@@ -5,11 +5,15 @@ use ryo_language::Count;
 /// Sentinel `field_index` denoting an unresolved node ordinal awaiting lazy lookup.
 pub(super) const UNRESOLVED_FI: Count = Count(usize::MAX);
 
-/// Number of LRU slots in `DirectItemsCache`.
-pub(super) const DIRECT_ITEMS_SLOTS: usize = 8;
+/// Eight recent lists plus two slots for costly enclosing lists.
+pub(super) const SIBLING_INDEX_SLOTS: usize = 10;
 
-/// Number of LRU slots in `SiblingKeyCache`.
-pub(super) const SIBLING_INDEX_SLOTS: usize = 8;
+/// Both projections use the same bounded replacement order.
+pub(super) const DIRECT_ITEMS_SLOTS: usize = SIBLING_INDEX_SLOTS;
+
+/// Evict among the oldest three. The seven newest and the incoming
+/// request retain the eight-entry LRU working set.
+pub(super) const COLD_SLOTS: usize = 3;
 
 /// Hash domain tag for byte-slice sibling keys.
 pub(super) const KEY_TAG_BYTES: u8 = 0;

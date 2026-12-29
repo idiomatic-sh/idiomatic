@@ -216,50 +216,6 @@ pub(super) const fn resolve_sib_key(
     }
 }
 
-/// Returns [`Flag::Raised`] if `value` reads `MatchProperty::FieldIndex`.
-pub(super) fn val_uses_field_index(value: &MatchValue) -> Flag {
-    let mut stack = vec![value];
-    while let Some(cur) = stack.pop() {
-        match cur {
-            MatchValue::Read(_, MatchProperty::FieldIndex) => return Flag::Raised,
-            MatchValue::Maximum(Series::Value(inner))
-            | MatchValue::DistinctCount(Series::Value(inner))
-            | MatchValue::StripPrefix(inner, _)
-            | MatchValue::StripSuffix(inner, _)
-            | MatchValue::Lower(inner)
-            | MatchValue::NaturalKey(inner)
-            | MatchValue::CharLen(inner)
-            | MatchValue::CountMatches(inner, _)
-            | MatchValue::DistinctMatches(inner, _)
-            | MatchValue::FirstInFile(inner)
-            | MatchValue::PrevInFile(inner)
-            | MatchValue::PriorCountInFile(inner)
-            | MatchValue::CountInFile(inner) => stack.push(inner),
-            MatchValue::Tuple(items) => stack.extend(items.iter()),
-            MatchValue::Concat(lhs, rhs)
-            | MatchValue::Add(lhs, rhs)
-            | MatchValue::Subtract(lhs, rhs) => {
-                stack.push(lhs);
-                stack.push(rhs);
-            }
-            MatchValue::Path(_)
-            | MatchValue::Bytes(_)
-            | MatchValue::ByteSet(_)
-            | MatchValue::TupleSet(_)
-            | MatchValue::Number(_)
-            | MatchValue::Read(..)
-            | MatchValue::Between(..)
-            | MatchValue::LeadingGap(_)
-            | MatchValue::TrailingGap(_)
-            | MatchValue::AncestorCount(..)
-            | MatchValue::ChildCount(..)
-            | MatchValue::Maximum(_)
-            | MatchValue::DistinctCount(_) => {}
-        }
-    }
-    Flag::Lowered
-}
-
 /// Returns [`Flag::Raised`] if `value` depends solely on constants and file-level metadata.
 fn val_is_file_only(value: &MatchValue) -> Flag {
     let mut stack = vec![value];

@@ -13,13 +13,13 @@ pub(super) use self::desc_cache::{
     StopNodeId, StopPathCache, StopScopeKey,
 };
 pub(super) use self::sib_cache::{
-    SibBuildHead, SibBuildLink, SiblingBucket, SiblingIndexTag, SiblingKeyCache, SiblingKeyIndex,
-    SlotSelect,
+    PrefixCandidate, PrefixIndex, PrefixScan, PrefixStack, SibBuildHead, SibBuildLink,
+    SiblingBucket, SiblingIndexTag, SiblingKeyCache, SiblingKeyIndex, SlotOrder, SlotSelect,
 };
 pub(super) use self::slots_buf::BoundSlotsBuf;
 pub(super) use self::worker_scratch::MatcherWorkerScratch;
 use super::constants::DIRECT_ITEMS_SLOTS;
-use crate::direct_match::concepts::vm_ir::ops::VmProgram;
+use crate::direct_match::concepts::vm_ir::ops::{DirectItemsGranularity, VmProgram};
 use crate::direct_match::concepts::vm_ir::schema::{
     AncScope, AxisExec, CompiledFactTest, EdgeId, KindFilter, KindSpec,
 };
@@ -283,9 +283,9 @@ pub(super) enum Cand<Node> {
         owner: AncestorFrame<Node>,
         /// Lexical token metadata and byte span.
         token: SyntaxToken,
-        /// Zero-based field ordinal within filtered items.
+        /// Field ordinal, or `UNRESOLVED_FI` in the significant token view.
         fi: Count,
-        /// Zero-based token position within the owner's token list.
+        /// Token rank in the direct list or, until resolved, the significant list.
         pos: Count,
     },
 }
@@ -443,42 +443,73 @@ pub(super) enum CachedDirectItem<Node> {
         token: SyntaxToken,
         /// Zero-based token ordinal.
         idx: Count,
+        /// End of the latest non-trivia item, as a direct-list index.
+        significant_end: Count,
     },
 }
 
-/// Token granularity cached inside a `DirectItemsSlot`.
+/// Full-list address of a significant lexical token.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum DirectItemsGranularity {
-    /// Only direct AST child nodes are cached.
-    NodesOnly,
-    /// Direct AST child nodes interleaved with significant tokens.
-    SignificantTokens,
-    /// Direct AST child nodes interleaved with all tokens including trivia.
-    AllTokens,
+pub(super) struct TokenLocation {
+    /// Offset among children and tokens in source order.
+    pub(super) position: Count,
+    /// Offset among all direct lexical tokens.
+    pub(super) ordinal: Count,
 }
 
-/// One slot in the direct-items LRU cache.
+/// Half-open interval in the file's contiguous token locations.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct SignificantOrdinalRange {
+    /// First projected token for this owner.
+    pub(super) start: Count,
+    /// First token beyond this owner.
+    pub(super) end: Count,
+}
+
+/// File-local dense correspondence between direct token views.
+pub(super) struct TokenRanks<Node> {
+    /// One range per referenced owner, independent of the path reaching it.
+    pub(super) owners: FxHashMap<Node, SignificantOrdinalRange>,
+    /// Contiguous addresses by significant ordinal, shared across all owners.
+    pub(super) locations: Vec<TokenLocation>,
+}
+
+/// One slot in the direct-items cache.
 pub(super) struct DirectItemsSlot<Node> {
     /// Parent AST node whose direct children/tokens populate `items`.
     pub(super) owner: RootNode<Node>,
-    /// Token granularity cached in `items`.
+    /// Replacement credit shared by the exact views.
+    pub(super) credit: Count,
+    /// Cost of materializing this parent, across the ordinal spaces.
+    pub(super) cost: Count,
+    /// Contents in the requested ordinal space.
+    pub(super) active: DirectList<Node>,
+    /// Inactive ordinal spaces, populated only on demand.
+    pub(super) alternates: [DirectList<Node>; 2],
+}
+
+/// One exact ordinal space of an owning direct list.
+pub(super) struct DirectList<Node> {
+    /// The ordinal space of these items.
     pub(super) granularity: DirectItemsGranularity,
-    /// Raised when `items` are monotonically non-decreasing by start offset.
+    /// Raised once this list is populated, including an empty list.
+    pub(super) loaded: Flag,
+    /// Raised when index order follows source start offsets.
     pub(super) sorted_by_start: Flag,
-    /// Monotonic LRU tick of the most recent access.
-    pub(super) last_used: u64,
     /// Cached direct child nodes and tokens.
     pub(super) items: Vec<CachedDirectItem<Node>>,
 }
 
-/// Direct-items LRU cache owned by `MatcherState`.
+/// Direct-items bounded cache owned by `MatcherState`.
 pub(super) struct DirectItemsCache<Node> {
-    /// Fixed-size array of LRU cache slots.
+    /// One projection per referenced syntax owner in this file.
+    pub(super) ranks: TokenRanks<Node>,
+    /// Fixed-size array of bounded cache slots.
     pub(super) slots: [DirectItemsSlot<Node>; DIRECT_ITEMS_SLOTS],
-    /// Monotonic LRU access counter.
-    pub(super) lru_tick: u64,
-    /// Warm spare vector swapped into a slot during `build_sibling_index` to avoid dropping buffers.
-    pub(super) spare: Vec<CachedDirectItem<Node>>,
+    /// Recency and replacement apply to owners, independent of token requests.
+    pub(super) order: SlotOrder,
+    /// One recyclable set of direct views per nested index build.
+    pub(super) spares: Vec<DirectItemsSlot<Node>>,
 }
 
 /// Active `CollectKeys` index-building slot watermark (skipping outer-slot joins/filters).
@@ -501,6 +532,8 @@ pub(super) enum RootTokenState {
 
 /// Reusable per-file VM state owned by `MatcherSessionService` (zero per-node allocations).
 pub(super) struct MatcherState<Node> {
+    /// Ordered self-joins over the active root path.
+    pub(super) prefixes: PrefixStack<Node>,
     /// Currently visited root AST node for root-token caching.
     pub(super) root_node: RootNode<Node>,
     /// Cached direct tokens of `root_node`.
@@ -509,9 +542,9 @@ pub(super) struct MatcherState<Node> {
     pub(super) root_tokens_state: RootTokenState,
     /// Whether root-token caching is enabled for the current node.
     pub(super) cache_root_tokens: RootTokenCache,
-    /// LRU cache of keyed sibling hash indices.
+    /// bounded cache of keyed sibling hash indices.
     pub(super) sibling_index: SiblingKeyCache<Node>,
-    /// LRU cache of keyed descendant hash indices.
+    /// bounded cache of keyed descendant hash indices.
     pub(super) desc_index: DescKeyCache<Node>,
     /// Reusable scratch buffer for child/field AST node lists.
     pub(super) nodes_buf: Vec<Node>,
@@ -521,7 +554,7 @@ pub(super) struct MatcherState<Node> {
     pub(super) sib_scratch: Vec<CachedDirectItem<Node>>,
     /// Reusable per-field child ordinal counter used while populating direct-items slots.
     pub(super) field_counts: FxHashMap<FieldCode, usize>,
-    /// LRU cache of direct child/token lists.
+    /// bounded cache of direct child/token lists.
     pub(super) direct_items: DirectItemsCache<Node>,
     /// Flat inline register file holding active VM candidates (zero heap allocation).
     pub(super) regs: [RegSlot<Node>; MAX_VM_REGS],
@@ -581,8 +614,8 @@ pub(super) struct VmRun<'a, 'b, Node> {
     pub(super) prog: &'a VmProgram,
     /// Clause identifier attached to emitted hits.
     pub(super) cid: ClauseId,
-    /// Raised when any downstream predicate reads captured field indices.
-    pub(super) uses_index: Flag,
+    /// Sorted capture slots with an observable field ordinal.
+    pub(super) indexed_slots: &'a [Count],
     /// Deduplicated `ancestor_count(slot, kinds)` specifications for this clause.
     pub(super) anc_count_queries: &'a [AncCountQuery],
     /// Output flat slab accumulating surviving structural hits.

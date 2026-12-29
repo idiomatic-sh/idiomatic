@@ -360,6 +360,8 @@ pub struct CompiledClause {
     pub(crate) has_window: Flag,
     /// Raised when any shape inspects `field_index`.
     pub(crate) uses_index: Flag,
+    /// Sorted capture slots with an observable field ordinal.
+    pub(crate) indexed_slots: Box<[Count]>,
     /// 128-bit ASCII first-byte mask on the root anchor.
     pub(crate) first_byte: [u64; 2],
     /// Raised when matching the root anchor reads child/descendant tokens.

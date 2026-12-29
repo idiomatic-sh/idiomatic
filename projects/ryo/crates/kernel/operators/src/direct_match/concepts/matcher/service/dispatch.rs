@@ -163,8 +163,8 @@ where
     ) -> Result<Flag, WalkError> {
         let cand = self.svc.state.reg(reg)?;
         let mut bound = local::make_bound_slot(slot, cand);
-        if run.uses_index == Flag::Raised && bound.field_index == UNRESOLVED_FI {
-            bound.field_index = ChecksStage { svc: self.svc }.resolve_field_index(run, cand);
+        if bound.field_index == UNRESOLVED_FI && run.indexed_slots.binary_search(&slot).is_ok() {
+            bound.field_index = ChecksStage { svc: self.svc }.resolve_field_index(run, cand)?;
         }
         if !run.anc_count_queries.is_empty()
             && checks::slot_needs_anc_count(run.anc_count_queries, slot) == Flag::Raised
@@ -234,8 +234,8 @@ where
             VmOp::CheckFieldIndex { reg, test } => {
                 let cand = self.svc.state.reg(RegIdx(*reg))?;
                 let field_idx = match cand {
-                    Cand::Node { fi, .. } if fi == UNRESOLVED_FI => {
-                        ChecksStage { svc: self.svc }.resolve_field_index(run, cand)
+                    Cand::Node { fi, .. } | Cand::Token { fi, .. } if fi == UNRESOLVED_FI => {
+                        ChecksStage { svc: self.svc }.resolve_field_index(run, cand)?
                     }
                     Cand::Node { fi, .. } | Cand::Token { fi, .. } => fi,
                 };

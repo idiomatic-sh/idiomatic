@@ -24,12 +24,12 @@ use ryo_language::walk::concepts::tree_consumer::interface::{
     TreeConsumerServicePort, TreeWalkServicePort as _,
 };
 use ryo_language::{
-    ByteSpan, FieldCode, Flag, KindBits, NameText, Offset, SyntaxAcceptance, SyntaxProperty,
+    ByteSpan, Count, FieldCode, Flag, KindBits, NameText, Offset, SyntaxAcceptance, SyntaxProperty,
 };
 use ryo_plan::pattern_plan::types::{
     CaptureMode, EdgeKey, EdgePath, EmissionPolicy, LineSpatialFilter, MatchClause, MatchCondition,
-    MatchElement, MatchExtent, MatchPlan, Navigation, Seal, StructuralEdge, StructuralMatch,
-    StructuralTest,
+    MatchElement, MatchExtent, MatchPlan, MatchProperty, Navigation, Seal, StructuralEdge,
+    StructuralMatch, StructuralTest,
 };
 use ryo_relations::description::types::{MultiValuedFields, SyntaxPropertyMask};
 use std::cell::Cell;
@@ -54,8 +54,12 @@ pub(super) struct TreeOpCounts {
     pub(super) fact_calls: usize,
     /// Number of `with_fact_bytes()` calls.
     pub(super) with_fact_bytes_calls: usize,
+    /// Bytes exposed to inspection, including repeated decoding of the same value.
+    pub(super) fact_bytes: usize,
     /// Number of `tokens()` calls.
     pub(super) tokens_calls: usize,
+    /// Tokens returned by all provider calls after applying the selection.
+    pub(super) tokens_returned: usize,
 }
 
 impl TreeOpCounts {
@@ -96,7 +100,10 @@ pub(super) struct CountingCounters {
     field_children_calls: Cell<usize>,
     fact_calls: Cell<usize>,
     with_fact_bytes_calls: Cell<usize>,
+    fact_bytes: Cell<usize>,
     tokens_calls: Cell<usize>,
+    /// Number of selected direct lexical tokens.
+    tokens_returned: Cell<usize>,
 }
 
 impl CountingCounters {
@@ -111,7 +118,9 @@ impl CountingCounters {
             field_children_calls: self.field_children_calls.get(),
             fact_calls: self.fact_calls.get(),
             with_fact_bytes_calls: self.with_fact_bytes_calls.get(),
+            fact_bytes: self.fact_bytes.get(),
             tokens_calls: self.tokens_calls.get(),
+            tokens_returned: self.tokens_returned.get(),
         }
     }
 
@@ -125,7 +134,9 @@ impl CountingCounters {
         self.field_children_calls.set(0_usize);
         self.fact_calls.set(0_usize);
         self.with_fact_bytes_calls.set(0_usize);
+        self.fact_bytes.set(0);
         self.tokens_calls.set(0_usize);
+        self.tokens_returned.set(0_usize);
     }
 }
 
@@ -256,6 +267,8 @@ impl SyntaxTreeServicePort for CountingSyntaxTree<'_> {
             SyntaxProperty::StaticName | SyntaxProperty::QualifiedName
         ) && let Some(name) = self.0.nodes[node].fact_name.as_deref()
         {
+            let bytes = &self.0.counters.fact_bytes;
+            bytes.set(bytes.get() + name.len());
             return Ok(FactBytesMatch::Found(inspect(name.as_bytes())));
         }
         Ok(FactBytesMatch::Absent)
@@ -331,6 +344,10 @@ impl SyntaxTreeServicePort for CountingSyntaxTree<'_> {
                 TokenSelection::Only(mask) => mask[tok.kind] == Flag::Raised,
             };
             if keep {
+                self.0
+                    .counters
+                    .tokens_returned
+                    .set(self.0.counters.tokens_returned.get() + 1);
                 out.push(tok);
             }
         }
@@ -631,4 +648,31 @@ impl SplitMix64 {
         let modulus = u64::try_from(bound).unwrap_or(1_u64);
         usize::try_from(self.next_u64() % modulus).unwrap_or(0_usize)
     }
+}
+
+/// Indexed equality over the static names of prior siblings.
+pub(super) fn keyed_sibling_plan() -> MatchPlan {
+    plan(
+        match_node(
+            2_u16,
+            Vec::new(),
+            vec![keyed_edge(
+                Navigation::After,
+                Seal::Exists,
+                EdgeKey::Equal {
+                    sibling: Count(1_usize),
+                    owner: Count(0_usize),
+                    property: MatchProperty::Fact(SyntaxProperty::StaticName),
+                },
+                match_node(
+                    2_u16,
+                    Vec::new(),
+                    Vec::new(),
+                    CaptureMode::Operand(Count(1_usize)),
+                ),
+            )],
+            CaptureMode::Project,
+        ),
+        Vec::new(),
+    )
 }

@@ -7,10 +7,10 @@ use super::super::types::{
 };
 use super::{MatcherCore, local, sibling};
 use crate::direct_match::concepts::vm_ir::ops::{
-    OpCheckData, RegexCheckData, SourceCheckData, VmTupleSetCheck,
+    DirectItemsGranularity, OpCheckData, RegexCheckData, SourceCheckData, VmTupleSetCheck,
 };
 use crate::direct_match::concepts::vm_ir::schema::{
-    AncScope, CapturePattern, CompiledFactTest, LineExact, OpSpellingFilter, SlotTarget,
+    AncScope, CapturePattern, CompiledFactTest, JoinTarget, LineExact, OpSpellingFilter, SlotTarget,
 };
 use crate::direct_match::concepts::vm_ir::search::MatchedByteGroup;
 use crate::direct_match::schema::internal::{
@@ -206,40 +206,49 @@ where
         &mut self,
         run: &VmRun<'_, '_, T::Node>,
         cand: Cand<T::Node>,
-    ) -> Count {
-        match cand {
-            Cand::Token { fi, .. } => fi,
-            Cand::Node { fi, .. } if fi != UNRESOLVED_FI => fi,
+    ) -> Result<Count, WalkError> {
+        let parent = match cand {
+            Cand::Token { fi, .. } | Cand::Node { fi, .. } if fi != UNRESOLVED_FI => return Ok(fi),
+            Cand::Token { owner, pos, .. } => {
+                let location = super::sibling_items::SiblingItemsStage { svc: self.svc }
+                    .token_location(run, owner.node, pos)?;
+                return Ok(location.ordinal);
+            }
             Cand::Node { .. } => {
                 let Some(parent) = run
                     .step
                     .extra_ancestors
                     .last()
                     .or_else(|| run.step.base_ancestors.last())
-                    .copied()
                 else {
-                    return Count(0);
+                    return Ok(Count(0));
                 };
-                let sidx =
-                    super::sibling_items::SiblingItemsStage { svc: self.svc }
-                        .ensure_direct_items_for::<sibling::NodesOnlyItems>(run.step, parent.node);
-                match sibling::find_owner_item_pos(self.svc, sidx, cand) {
-                    sibling::OwnerItemPos::Found { pos, .. } => match self
-                        .svc
-                        .state
-                        .direct_items
-                        .slots
-                        .get(sidx.0)
-                        .and_then(|slot| slot.items.get(pos))
-                        .copied()
-                    {
-                        Some(CachedDirectItem::Node { idx, .. }) => idx,
-                        Some(CachedDirectItem::Token { .. }) | None => Count(0),
-                    },
-                    sibling::OwnerItemPos::Absent => Count(0),
-                }
+                parent.node
             }
-        }
+        };
+        let sidx = super::sibling_items::SiblingItemsStage { svc: self.svc }
+            .ensure_direct_items_exact(run.step, parent, DirectItemsGranularity::NodesOnly);
+        let sibling::OwnerItemPos::Found { pos, .. } =
+            sibling::find_owner_item_pos(self.svc, sidx, cand)
+        else {
+            return Ok(Count(0));
+        };
+        Ok(
+            match self
+                .svc
+                .state
+                .direct_items
+                .slots
+                .get(sidx.0)
+                .and_then(|slot| slot.active.items.get(pos))
+                .copied()
+            {
+                Some(CachedDirectItem::Node { idx, .. } | CachedDirectItem::Token { idx, .. }) => {
+                    idx
+                }
+                None => Count(0),
+            },
+        )
     }
 
     /// Evaluate a disjunctive list of fact tests on register `reg` (out-of-line cold path).
@@ -400,8 +409,7 @@ where
             .get(usize::from(join_idx.0))
             .ok_or(WalkError::Library)?;
         if let CollectKeysBase::Active(base) = self.svc.state.collect_keys_base
-            && let crate::direct_match::concepts::vm_ir::schema::JoinTarget::Slot(other_slot) =
-                join_test.other
+            && let JoinTarget::Slot(other_slot) = join_test.other
             && !self
                 .svc
                 .state
@@ -411,7 +419,19 @@ where
         {
             return Ok(Flag::Raised);
         }
-        let cand = self.svc.state.reg(self_reg)?;
+        let mut cand = self.svc.state.reg(self_reg)?;
+        if (join_test.self_prop == MatchProperty::FieldIndex
+            || (matches!(join_test.other, JoinTarget::SelfCand)
+                && join_test.other_prop == MatchProperty::FieldIndex))
+            && let Cand::Token {
+                fi: UNRESOLVED_FI, ..
+            } = cand
+        {
+            let ordinal = self.resolve_field_index(run, cand)?;
+            if let Cand::Token { fi, .. } = &mut cand {
+                *fi = ordinal;
+            }
+        }
         super::local_join::LocalJoinStage { svc: self.svc }.check_join(run, cand, join_test)
     }
 
@@ -524,7 +544,7 @@ where
                 flow_res
             }
             CapturePattern::Group(regex) => {
-                let meta = cand_meta(cand);
+                let mut meta = cand_meta(cand);
                 for matched in
                     regex.primary_captures_iter(local::slice_of(run.step.source, meta.span)?.0)
                 {
@@ -542,6 +562,10 @@ where
                     let Ok(end_off) = u32::try_from(group_end) else {
                         return Err(WalkError::Library);
                     };
+                    if meta.fi == UNRESOLVED_FI && run.indexed_slots.binary_search(&slot_id).is_ok()
+                    {
+                        meta.fi = self.resolve_field_index(run, cand)?;
+                    }
                     self.svc.state.slots.push(BoundSlot {
                         slot: slot_id,
                         id: meta.id,

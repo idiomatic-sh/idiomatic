@@ -43,6 +43,21 @@ pub(super) struct EmitShapeCtx {
     pub(super) shape_edge_id: EdgeId,
 }
 
+/// Resolve the capture slot in the context of this shape and its parent.
+fn bound_slot(ctx: EmitShapeCtx, shape: &CompiledShape) -> SlotTarget {
+    if ctx.export_caps == ExportCaps::Export {
+        match shape.capture {
+            CaptureMode::Project => SlotTarget::Slot(Count(0)),
+            CaptureMode::Operand(slot_idx) | CaptureMode::KeyOnly(slot_idx) => {
+                SlotTarget::Slot(slot_idx)
+            }
+            CaptureMode::Local => SlotTarget::Absent,
+        }
+    } else {
+        SlotTarget::Absent
+    }
+}
+
 /// Trie-proven predicates that the root VM program may omit.
 #[derive(Clone, Copy)]
 pub(super) struct EmitProven {
@@ -178,17 +193,7 @@ impl VmBuilder {
 
         let mut next_reg = ctx.next_reg;
         let mut next_slots = ctx.slots_so_far;
-        let bound_slot = if ctx.export_caps == ExportCaps::Export {
-            match shape.capture {
-                CaptureMode::Project => SlotTarget::Slot(Count(0)),
-                CaptureMode::Operand(slot_idx) | CaptureMode::KeyOnly(slot_idx) => {
-                    SlotTarget::Slot(slot_idx)
-                }
-                CaptureMode::Local => SlotTarget::Absent,
-            }
-        } else {
-            SlotTarget::Absent
-        };
+        let bound_slot = bound_slot(ctx, shape);
         let has_cap_pattern = !matches!(shape.capture_pattern, CapturePattern::Whole);
         let first_cap_dep = shape
             .edges
@@ -209,6 +214,7 @@ impl VmBuilder {
             let out = VmEdgeEmitter(self).emit_edge(
                 edge,
                 EmitEdgeCtx {
+                    anchor: SlotTarget::Absent,
                     src: ctx.reg,
                     next_reg,
                     export_caps: ctx.export_caps,
@@ -252,6 +258,14 @@ impl VmBuilder {
             let out = VmEdgeEmitter(self).emit_edge(
                 edge,
                 EmitEdgeCtx {
+                    anchor: if has_cap_pattern
+                        || shape.element != MatchElement::Node
+                        || ctx.step != VmRootStep::Root
+                    {
+                        SlotTarget::Absent
+                    } else {
+                        bound_slot
+                    },
                     src: ctx.reg,
                     next_reg,
                     export_caps: ctx.export_caps,

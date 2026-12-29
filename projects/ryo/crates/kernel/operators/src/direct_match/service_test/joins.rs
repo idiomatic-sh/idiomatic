@@ -6,7 +6,7 @@ use super::super::interface::DirectMatchServicePort as _;
 use super::super::schema::{FileContext, ScreenMode};
 use super::harness::{
     DirectTestError, FixtureNode, FixtureProvider, QuietKit, make_exec, make_leaf_node, make_node,
-    run_fixture_plans, span,
+    span,
 };
 use ryo_language::author::types::ByteSlice;
 use ryo_language::walk::concepts::syntax_tree::schema::{
@@ -16,7 +16,7 @@ use ryo_language::{ByteSpan, FieldCode, KindBits, Offset, SyntaxAcceptance, Synt
 use ryo_plan::pattern_plan::types::{
     CaptureMode, Comparison, EdgeKey, EdgePath, EmissionPolicy, LineSpatialFilter, MatchClause,
     MatchCondition, MatchElement, MatchExtent, MatchPlan, MatchProperty, MatchValue, Navigation,
-    Seal, Series, StructuralEdge, StructuralMatch, Wrapper,
+    Seal, Series, StructuralEdge, StructuralMatch, StructuralTest, Wrapper,
 };
 use ryo_table::table::types::Count;
 use std::cell::Cell;
@@ -136,7 +136,7 @@ fn equi_join_preserves_first_seal_structural_witness_selection() -> Result<(), D
         },
         alternatives: vec![],
     };
-    let hits = run_fixture_plans(&provider, &[], &[plan], "src/first.ts", source)?;
+    let hits = super::harness::run_fixture_plans(&provider, &[], &[plan], "src/first.ts", source)?;
     assert_eq!(hits.len(), 0);
     Ok(())
 }
@@ -240,7 +240,8 @@ fn equi_join_preserves_prefix_major_window_order() -> Result<(), DirectTestError
         },
         alternatives: vec![],
     };
-    let hits = run_fixture_plans(&provider, &[], &[window_plan], "src/win.ts", source)?;
+    let hits =
+        super::harness::run_fixture_plans(&provider, &[], &[window_plan], "src/win.ts", source)?;
     assert_eq!(hits.len(), 1);
     assert_eq!((hits[0].start.0, hits[0].end.0), (0, 10));
     Ok(())
@@ -286,7 +287,8 @@ fn equi_join_keeps_facts_dormant_when_structural_edge_rejects() -> Result<(), Di
         },
         alternatives: vec![],
     };
-    let rejected = run_fixture_plans(&provider, &[], &[dormant_plan], "src/dorm.ts", source)?;
+    let rejected =
+        super::harness::run_fixture_plans(&provider, &[], &[dormant_plan], "src/dorm.ts", source)?;
     assert_eq!(rejected.len(), 0);
     assert_eq!(provider.fact_calls.get(), 0);
     Ok(())
@@ -370,6 +372,119 @@ fn keyed_last_after_selects_nearest_matching_prior_sibling() -> Result<(), Direc
     Ok(())
 }
 
+pub(super) fn ordered_sibling_plan(comparison: Comparison, seal: Seal) -> MatchPlan {
+    MatchPlan {
+        first: MatchClause {
+            root: StructuralMatch {
+                line_spatial: LineSpatialFilter::Any,
+                element: MatchElement::Node,
+                kinds: vec![KindBits(2)],
+                tests: vec![],
+                edges: vec![StructuralEdge {
+                    navigation: Navigation::After,
+                    through: EdgePath::Direct,
+                    seal,
+                    key: EdgeKey::Unkeyed,
+                    target: StructuralMatch {
+                        line_spatial: LineSpatialFilter::Any,
+                        element: MatchElement::Node,
+                        kinds: vec![KindBits(2)],
+                        tests: vec![StructuralTest::Join {
+                            other_slot: Count(0),
+                            other_prop: MatchProperty::Fact(SyntaxProperty::StaticName),
+                            self_prop: MatchProperty::Fact(SyntaxProperty::StaticName),
+                            comparison,
+                        }],
+                        edges: vec![],
+                        capture: CaptureMode::Local,
+                    },
+                }],
+                capture: CaptureMode::Project,
+            },
+            extent: MatchExtent::Single,
+            conditions: vec![],
+            or_groups: vec![],
+            suppression: EmissionPolicy::Unconditional,
+        },
+        alternatives: vec![],
+    }
+}
+
+#[test]
+fn prior_extrema_skip_provider_reads_when_the_comparison_slot_is_a_token()
+-> Result<(), DirectTestError> {
+    let mut provider = keyed_last_after_fixture();
+    provider.nodes = vec![
+        make_node(1, 0, 0, 3, vec![1]),
+        make_leaf_node(2, 1, 0, 1, "a"),
+    ];
+    provider.tokens = vec![(
+        0,
+        SyntaxToken {
+            kind: KindBits(9),
+            field: FieldCode(0),
+            span: span(2, 3),
+            significance: TokenSignificance::Significant,
+        },
+    )];
+    for (seal, count) in [(Seal::Exists, 0), (Seal::Absent, 1)] {
+        let mut plan = ordered_sibling_plan(Comparison::Greater, seal);
+        plan.first.root.element = MatchElement::Token;
+        plan.first.root.kinds = vec![KindBits(9)];
+        let hits = super::harness::run_fixture_plans(&provider, &[], &[plan], "token.txt", b"a ,")?;
+        assert_eq!(hits.len(), count);
+        assert_eq!(provider.fact_calls.get(), 0);
+    }
+    Ok(())
+}
+
+#[test]
+fn prior_extrema_preserve_missing_keys_kinds_and_equal_values() -> Result<(), DirectTestError> {
+    let mut provider = keyed_last_after_fixture();
+    provider.nodes = vec![
+        make_node(1, 0, 0, 8, (1..=8).collect()),
+        make_node(2, 1, 0, 1, vec![]),
+        make_leaf_node(3, 1, 1, 2, "z"),
+        make_leaf_node(2, 1, 2, 3, "b"),
+        make_leaf_node(2, 1, 3, 4, "b"),
+        make_leaf_node(2, 1, 4, 5, "a"),
+        make_node(2, 1, 5, 6, vec![]),
+        make_leaf_node(2, 1, 6, 7, "b"),
+        make_leaf_node(2, 1, 7, 8, "c"),
+    ];
+    for (op, seal, expected) in [
+        (Comparison::Greater, Seal::Exists, vec![4]),
+        (Comparison::AtLeast, Seal::Exists, vec![3, 4, 6]),
+        (Comparison::Less, Seal::Exists, vec![6, 7]),
+        (Comparison::AtMost, Seal::Exists, vec![3, 6, 7]),
+        (Comparison::Greater, Seal::Absent, vec![0, 2, 3, 5, 6, 7]),
+        (Comparison::Less, Seal::Absent, vec![0, 2, 3, 4, 5]),
+    ] {
+        let plan = ordered_sibling_plan(op, seal);
+        let hits =
+            super::harness::run_fixture_plans(&provider, &[], &[plan], "order.txt", b"_zbba_bc")?;
+        let starts: Vec<_> = hits.iter().map(|hit| hit.start.0).collect();
+        assert_eq!(starts, expected, "{op:?} {seal:?}");
+    }
+    Ok(())
+}
+
+#[test]
+fn prior_extrema_read_sorted_siblings_a_linear_number_of_times() -> Result<(), DirectTestError> {
+    let mut provider = keyed_last_after_fixture();
+    provider.nodes = vec![make_node(1, 0, 0, 2048, (1..=2048).collect())];
+    provider
+        .nodes
+        .extend((0..2048).map(|i| make_leaf_node(2, 1, i, i + 1, &format!("k{i:04}"))));
+    let source = vec![b'x'; 2048];
+    let plan = ordered_sibling_plan(Comparison::Greater, Seal::Exists);
+    let hits = super::harness::run_fixture_plans(&provider, &[], &[plan], "order.txt", &source)?;
+    assert_eq!(hits.len(), 0);
+    let reads = provider.fact_calls.get();
+    assert!((2048..=6 * 2048).contains(&reads), "fact reads: {reads}");
+    Ok(())
+}
+
 #[test]
 fn through_wrapper_pushes_extra_ancestors_for_not_exists_ancestor() {
     let src = b"wrapped direct";
@@ -439,8 +554,8 @@ fn through_wrapper_pushes_extra_ancestors_for_not_exists_ancestor() {
         alternatives: Vec::new(),
     };
 
-    let hits =
-        run_fixture_plans(&provider, &[], &[rule], "t.py", src).expect("execute through anc");
+    let hits = super::harness::run_fixture_plans(&provider, &[], &[rule], "t.py", src)
+        .expect("execute through anc");
     let got: Vec<(u32, u32)> = hits.iter().map(|hit| (hit.start.0, hit.end.0)).collect();
     assert_eq!(
         got,
@@ -509,8 +624,8 @@ fn element_child_edge_matches_token_even_when_multiple_clauses_build_trie() {
     };
 
     let rules = vec![make_rule(), make_rule(), make_rule(), make_rule()];
-    let hits =
-        run_fixture_plans(&provider, &[], &rules, "t.rs", src).expect("execute element child");
+    let hits = super::harness::run_fixture_plans(&provider, &[], &rules, "t.rs", src)
+        .expect("execute element child");
     let rule0_hits: Vec<(u32, u32)> = hits
         .iter()
         .filter(|hit| hit.rule.0 == 0)

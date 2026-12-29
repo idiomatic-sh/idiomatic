@@ -31,6 +31,26 @@ fn gen_json_wide_members(n: usize) -> String {
     out
 }
 
+// Fixed-width keys prevent the lexical inversion at key10 after key9.
+// A probe looking for an earlier, greater key must exhaust each prefix.
+fn gen_yaml_sorted_mapping(n: usize) -> String {
+    sorted_mapping(n, "0")
+}
+
+// Each adjacent key visits more inner parents than the sibling index has slots.
+fn gen_yaml_sorted_nested(n: usize) -> String {
+    sorted_mapping(n, &format!("[{}]", ["{a: 1, b: 2}"; 10].join(", ")))
+}
+
+fn sorted_mapping(n: usize, value: &str) -> String {
+    let mut out = String::with_capacity(n * (value.len() + 16));
+    let width = n.to_string().len();
+    for i in 0..n {
+        let _ = writeln!(&mut out, "key{i:0width$}: {value}");
+    }
+    out
+}
+
 fn gen_yaml_wide_schemas(n: usize) -> String {
     let mut out = String::with_capacity(n * 64 + 128);
     out.push_str(
@@ -235,10 +255,10 @@ pub(crate) struct LinearitySpec {
     pub(crate) ext: &'static str,
     pub(crate) n_small: usize,
     pub(crate) n_large: usize,
-    generator: fn(usize) -> String,
+    pub(super) generator: fn(usize) -> String,
 }
 
-pub(crate) const LINEARITY_SPECS: [LinearitySpec; 19] = [
+pub(crate) const LINEARITY_SPECS: [LinearitySpec; 21] = [
     LinearitySpec {
         shape: "py_tuple_dict",
         mode: "python",
@@ -382,6 +402,22 @@ pub(crate) const LINEARITY_SPECS: [LinearitySpec; 19] = [
         n_small: 5000,
         n_large: 20000,
         generator: gen_json_wide_members,
+    },
+    LinearitySpec {
+        shape: "yaml_sorted_mapping",
+        mode: "yaml",
+        ext: "yaml",
+        n_small: 4000,
+        n_large: 16000,
+        generator: gen_yaml_sorted_mapping,
+    },
+    LinearitySpec {
+        shape: "yaml_sorted_nested",
+        mode: "yaml",
+        ext: "yaml",
+        n_small: 1000,
+        n_large: 4000,
+        generator: gen_yaml_sorted_nested,
     },
     LinearitySpec {
         shape: "yaml_schemas",

@@ -1,20 +1,20 @@
 //! Pure state, cache, and candidate helpers on `matcher::types` work data.
 
 use super::super::constants::{
-    MEMO_MAX_ENTRIES, MEMO_RETAIN_CAP, SCRATCH_RETAIN_CAP, SIBLING_BUCKETS_RETAIN_CAP,
+    COLD_SLOTS, MEMO_MAX_ENTRIES, MEMO_RETAIN_CAP, SCRATCH_RETAIN_CAP, SIBLING_BUCKETS_RETAIN_CAP,
 };
 use super::super::types::{
     BoundSlotsBuf, CachedDirectItem, Cand, CandFound, CollectKeysBase, DirectItemsCache,
-    DirectItemsGranularity, DirectItemsSlot, EndFrame, MatcherState, MatcherWorkerScratch, PcPos,
-    RegIdx, RegSlot, RootNode, RootTokenCache, RootTokenState, SiblingIndexTag, SiblingKeyCache,
-    SiblingKeyIndex, SlotLookup, SlotSelect, SnapEnd,
+    DirectItemsSlot, EndFrame, MatcherState, MatcherWorkerScratch, PcPos, PrefixStack, RegIdx,
+    RegSlot, RootNode, RootTokenCache, RootTokenState, SiblingIndexTag, SiblingKeyCache,
+    SiblingKeyIndex, SlotLookup, SlotOrder, SlotSelect, SnapEnd, TokenRanks,
 };
+use crate::direct_match::concepts::vm_ir::ops::DirectItemsGranularity;
 use crate::direct_match::concepts::vm_ir::schema::EdgeId;
-use crate::direct_match::schema::internal::{AncCountQuery, MAX_VM_REGS};
+use crate::direct_match::schema::internal::{AncCountQuery, DirectBoundNode, MAX_VM_REGS};
 use crate::direct_walk::schema::AncestorFrame;
 use rustc_hash::{FxBuildHasher, FxHashMap};
 use ryo_language::connection::errors::WalkError;
-use ryo_language::walk::concepts::syntax_tree::schema::{SyntaxToken, TokenSignificance};
 use ryo_language::{ByteSpan, Count, Flag, KindBits, Offset};
 use ryo_plan::pattern_plan::types::MatchElement;
 use std::array;
@@ -50,7 +50,7 @@ where
             buckets,
             bucket_entries,
             has_any_duplicate: Flag::Raised,
-            last_used: 0,
+            credit: Count(0),
             build_gen: 0,
             build_depth: 0,
         }
@@ -65,6 +65,7 @@ where
     mem::swap(&mut sem_neg_memo, &mut scratch.sem_neg_memo);
     let desc_index = scratch.take_desc_index();
     MatcherState {
+        prefixes: PrefixStack::new(),
         root_node: RootNode::Unset,
         root_tokens: mem::take(&mut scratch.root_tokens),
         root_tokens_state: RootTokenState::Empty,
@@ -73,7 +74,7 @@ where
             slots: sibling_slots,
             build_links: mem::take(&mut scratch.sibling_build_links),
             build_heads: mem::take(&mut scratch.sibling_build_heads),
-            lru_tick: 0,
+            order: SlotOrder::new(),
             next_gen: 0,
         },
         desc_index,
@@ -82,15 +83,13 @@ where
         sib_scratch: Vec::new(),
         field_counts,
         direct_items: DirectItemsCache {
-            slots: array::from_fn(|_| DirectItemsSlot {
-                owner: RootNode::Unset,
-                granularity: DirectItemsGranularity::NodesOnly,
-                sorted_by_start: Flag::Lowered,
-                last_used: 0,
-                items: Vec::new(),
-            }),
-            lru_tick: 0,
-            spare: Vec::new(),
+            ranks: TokenRanks {
+                owners: FxHashMap::with_hasher(FxBuildHasher),
+                locations: Vec::new(),
+            },
+            slots: array::from_fn(|_| DirectItemsSlot::new()),
+            order: SlotOrder::new(),
+            spares: Vec::new(),
         },
         regs: array::from_fn(|_| RegSlot::Unset),
         slots: BoundSlotsBuf::new(),
@@ -180,6 +179,17 @@ where
         match self.slots.iter().find(|bound| bound.slot == want).copied() {
             Some(bound) => SlotLookup::Found(bound),
             None => SlotLookup::Absent,
+        }
+    }
+
+    /// Resolve an outer operand before asking the provider for either side of a byte join.
+    pub(super) fn join_node(&self, slot: Count) -> RootNode<Node> {
+        match self.find_slot(slot) {
+            SlotLookup::Found(bound) => match bound.node {
+                DirectBoundNode::Node(node) => RootNode::Bound(node),
+                DirectBoundNode::Token { .. } | DirectBoundNode::Leaf => RootNode::Unset,
+            },
+            SlotLookup::Absent => RootNode::Unset,
         }
     }
 
@@ -453,6 +463,7 @@ where
         self.root_node = RootNode::Unset;
         self.root_tokens_state = RootTokenState::Empty;
         self.clear_root_tokens();
+        self.prefixes = PrefixStack::new();
         for slot in &mut self.sibling_index.slots {
             slot.tag = empty_sibling_tag();
             slot.buckets.clear();
@@ -464,12 +475,12 @@ where
                 slot.bucket_entries.shrink_to(SCRATCH_RETAIN_CAP);
             }
             slot.has_any_duplicate = Flag::Raised;
-            slot.last_used = 0;
+            slot.credit = Count(0);
             slot.build_gen = 0;
             slot.build_depth = 0;
         }
         self.sibling_index.rewind_build_scratch(0, 0);
-        self.sibling_index.lru_tick = 0;
+        self.sibling_index.order = SlotOrder::new();
         self.sibling_index.next_gen = 0;
         self.desc_index.reset_for_program();
         self.anc_probe_memo.clear();
@@ -513,26 +524,6 @@ where
         }
     }
 
-    /// Return `Flag::Raised` if this item is an AST node or a significant (non-trivia) token.
-    #[inline]
-    pub(super) const fn is_significant(&self) -> Flag {
-        if matches!(
-            self,
-            Self::Node { .. }
-                | Self::Token {
-                    token: SyntaxToken {
-                        significance: TokenSignificance::Significant,
-                        ..
-                    },
-                    ..
-                }
-        ) {
-            Flag::Raised
-        } else {
-            Flag::Lowered
-        }
-    }
-
     /// Project this cached direct child item into a VM candidate matching `element`.
     #[inline]
     pub(super) const fn into_cand(
@@ -548,7 +539,7 @@ where
                     fi: idx,
                 })
             }
-            Self::Token { token, idx } if !matches!(element, MatchElement::Node) => {
+            Self::Token { token, idx, .. } if !matches!(element, MatchElement::Node) => {
                 CandFound::Found(Cand::Token {
                     owner: parent,
                     token,
@@ -561,75 +552,53 @@ where
     }
 }
 
-impl DirectItemsGranularity {
-    /// Return `Flag::Raised` when a cache slot populated with `self` satisfies `needed`.
-    #[inline]
-    pub(super) const fn satisfies(self, needed: Self) -> Flag {
-        let ok = matches!(
-            (self, needed),
-            (
-                Self::AllTokens,
-                Self::NodesOnly | Self::SignificantTokens | Self::AllTokens
-            ) | (
-                Self::SignificantTokens,
-                Self::NodesOnly | Self::SignificantTokens
-            ) | (Self::NodesOnly, Self::NodesOnly)
-        );
-        if ok { Flag::Raised } else { Flag::Lowered }
-    }
-}
-
 impl<Node> SiblingKeyCache<Node>
 where
     Node: PartialEq,
 {
-    /// Return the index of the least-recently-used unpinned sibling key cache slot.
-    #[inline]
-    pub(super) fn lru_slot(&self) -> Result<Count, WalkError> {
-        let mut found = Flag::Lowered;
-        let mut best_idx = 0_usize;
-        let mut best_tick = u64::MAX;
-        for (idx, slot) in self.slots.iter().enumerate() {
-            if slot.build_depth != 0 {
-                continue;
-            }
-            if found == Flag::Lowered || slot.last_used < best_tick {
-                found = Flag::Raised;
-                best_tick = slot.last_used;
-                best_idx = idx;
-            }
-        }
-        if found == Flag::Raised {
-            Ok(Count(best_idx))
-        } else {
-            Err(WalkError::Library)
-        }
+    /// Reserve an unpinned slot for a new sibling index.
+    pub(super) fn evict(&mut self, width: Count) -> Result<Count, WalkError> {
+        let idx = self
+            .order
+            .recent
+            .iter()
+            .rev()
+            .copied()
+            .filter(|&idx| {
+                self.slots
+                    .get(idx)
+                    .is_some_and(|slot| slot.build_depth == 0)
+            })
+            .take(COLD_SLOTS)
+            .min_by_key(|&idx| self.slots.get(idx).map(|slot| slot.credit))
+            .ok_or(WalkError::Library)?;
+        let slot = self.slots.get_mut(idx).ok_or(WalkError::Library)?;
+        self.order.floor = self.order.floor.max(slot.credit);
+        slot.credit = self.order.touch(idx, width);
+        Ok(Count(idx))
     }
 
-    /// Select the matching unpinned slot for `tag` or evict the LRU unpinned slot, updating timestamps.
+    /// Renew a matching index or reserve an unpinned slot for its construction.
     #[inline]
-    pub(super) fn select(&mut self, tag: &SiblingIndexTag<Node>) -> Result<SlotSelect, WalkError> {
-        self.lru_tick = self.lru_tick.wrapping_add(1);
-        let tick = self.lru_tick;
-        if let Some(idx) = self
+    pub(super) fn select(
+        &mut self,
+        tag: &SiblingIndexTag<Node>,
+        width: Count,
+    ) -> Result<SlotSelect, WalkError> {
+        if let Some((idx, slot)) = self
             .slots
-            .iter()
-            .position(|slot| slot.build_depth == 0 && &slot.tag == tag)
+            .iter_mut()
+            .enumerate()
+            .find(|(_, slot)| slot.build_depth == 0 && &slot.tag == tag)
         {
-            if let Some(slot) = self.slots.get_mut(idx) {
-                slot.last_used = tick;
-            }
+            slot.credit = self.order.touch(idx, width);
             return Ok(SlotSelect {
                 idx: Count(idx),
                 hit: Flag::Raised,
             });
         }
-        let idx = self.lru_slot()?.0;
-        if let Some(slot) = self.slots.get_mut(idx) {
-            slot.last_used = tick;
-        }
         Ok(SlotSelect {
-            idx: Count(idx),
+            idx: self.evict(width)?,
             hit: Flag::Lowered,
         })
     }

@@ -20,13 +20,32 @@ fn every_canonical_pack_has_a_stress_case_and_a_fourfold_pair() {
 }
 
 #[test]
+fn sorted_mapping_keys_increase_across_decimal_boundaries() {
+    for name in ["yaml_sorted_mapping", "yaml_sorted_nested"] {
+        let spec = LINEARITY_SPECS
+            .iter()
+            .find(|spec| spec.shape == name)
+            .expect("sorted-key pair");
+        let input = (spec.generator)(spec.n_large);
+        let keys = input
+            .lines()
+            .filter_map(|line| line.split_once(": ").map(|(key, _)| key));
+        assert_eq!(keys.clone().count(), spec.n_large);
+        assert!(keys.is_sorted_by(|a, b| a < b));
+        if name == "yaml_sorted_nested" {
+            assert_eq!(input.matches("{a: 1, b: 2}").count(), spec.n_large * 10);
+        }
+    }
+}
+
+#[test]
 fn generates_every_torture_file_and_linearity_pair() -> Result<(), String> {
     let dir = tempfile::tempdir().map_err(|error| error.to_string())?;
     generate_synthetic_torture_fixtures(dir.path(), 0.01)?;
 
     assert_eq!(SYNTH_CASES.len(), 41);
     assert_eq!(REAL_CASES.len(), 16);
-    assert_eq!(LINEARITY_SPECS.len(), 19);
+    assert_eq!(LINEARITY_SPECS.len(), 21);
 
     for case in &SYNTH_CASES {
         let p = dir.path().join(case.rel_file);

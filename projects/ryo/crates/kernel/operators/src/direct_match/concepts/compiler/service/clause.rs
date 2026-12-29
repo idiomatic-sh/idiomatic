@@ -6,8 +6,9 @@ mod meta;
 pub(super) mod semantic;
 
 use self::meta::{
-    RequiredKindCollector, TokenRootInputs, build_token_root_presence, collect_key_only_slots,
-    collect_required_kinds, compute_exclude_in_root, mark_keyed_order_guards,
+    RequiredKindCollector, SlotReads, TokenRootInputs, build_token_root_presence,
+    collect_extent_and_cond_slots, collect_required_kinds, compute_exclude_in_root,
+    mark_keyed_order_guards,
 };
 use super::super::types::local::OrGroupSplit;
 use super::super::types::{
@@ -27,16 +28,81 @@ use crate::direct_match::schema::{
     CompiledClause, CompiledCondition, CompiledOrGroup, DescendBits, RequiredAdjacentToken,
     RuleOrdinal,
 };
-use rustc_hash::FxHashMap;
+use rustc_hash::{FxBuildHasher, FxHashMap, FxHashSet};
 use ryo_language::walk::concepts::syntax_tree::schema::KindMask;
 use ryo_language::{Flag, SyntaxProperty};
 use ryo_plan::pattern_plan::types::{
     CaptureMode, Comparison, EdgeKey, MatchClause, MatchProperty, MatchValue, Navigation,
-    StructuralEdge, StructuralMatch, StructuralTest,
+    StructuralMatch, StructuralTest,
 };
 use ryo_relations::description::types::PropertySupport;
 use ryo_table::table::types::Count;
 use std::collections::{BTreeMap, BTreeSet};
+
+/// Bindings used for keying and positional comparisons in the clause.
+struct ClauseSlots {
+    /// Sibling bindings referenced only by their own equality key.
+    key_only: FxHashSet<Count>,
+    /// Bindings read through the field index property.
+    indexed: FxHashSet<Count>,
+    /// The clause also needs indices for local, non-capturing operands.
+    uses_index: Flag,
+}
+
+/// Collect all positional consumers while checking which sibling keys
+/// are referenced elsewhere. One indexed slot must not widen unrelated lists.
+fn collect_clause_slots(clause: &MatchClause) -> ClauseSlots {
+    let SlotReads {
+        mut external,
+        mut indexed,
+    } = collect_extent_and_cond_slots(clause);
+    let mut key_only = FxHashSet::with_hasher(FxBuildHasher);
+    let mut uses_index = Flag::Lowered;
+    let mut stack = vec![&clause.root];
+    while let Some(shape) = stack.pop() {
+        shape.tests.iter().for_each(|test| {
+            if let StructuralTest::Join {
+                other_slot,
+                other_prop,
+                self_prop,
+                ..
+            } = test
+            {
+                external.extend([*other_slot]);
+                if *self_prop == MatchProperty::FieldIndex {
+                    uses_index = Flag::Raised;
+                }
+                if *other_prop == MatchProperty::FieldIndex {
+                    indexed.extend([*other_slot]);
+                }
+            }
+        });
+        shape.edges.iter().for_each(|edge| {
+            if let EdgeKey::Equal {
+                owner,
+                sibling,
+                property,
+            } = edge.key
+            {
+                key_only.extend([sibling]);
+                external.extend([owner]);
+                if property == MatchProperty::FieldIndex {
+                    indexed.extend([owner, sibling]);
+                }
+            }
+            stack.push(&edge.target);
+        });
+    }
+    let key_only = &key_only - &external;
+    if !indexed.is_empty() {
+        uses_index = Flag::Raised;
+    }
+    ClauseSlots {
+        key_only,
+        indexed,
+        uses_index,
+    }
+}
 
 /// Pre-scanned clause flags derived from all conditions, OR-groups, and structural edges prior to shape lowering.
 struct ClausePreScan {
@@ -44,70 +110,15 @@ struct ClausePreScan {
     has_window: Flag,
     /// Whether any condition, join test, or structural edge key reads `MatchProperty::FieldIndex`.
     uses_index: Flag,
+    /// Sorted capture slots with an observable field ordinal.
+    indexed_slots: Box<[Count]>,
     /// Deduplicated `(slot, kinds)` queries referenced by `MatchValue::AncestorCount`.
     anc_count_queries: Vec<crate::direct_match::schema::internal::AncCountQuery>,
 }
 
-/// Returns [`Flag::Raised`] if any test in `tests` reads `MatchProperty::FieldIndex`.
-fn tests_use_field_index(tests: &[StructuralTest]) -> Flag {
-    for test in tests {
-        if let StructuralTest::Join {
-            other_prop,
-            self_prop,
-            ..
-        } = test
-            && (*other_prop == MatchProperty::FieldIndex || *self_prop == MatchProperty::FieldIndex)
-        {
-            return Flag::Raised;
-        }
-    }
-    Flag::Lowered
-}
-
-/// Iterative scanner checking whether any structural join test or edge key reads `FieldIndex`.
-struct FieldIndexScanner<'a> {
-    /// DFS worklist of structural shapes.
-    stack: Vec<&'a StructuralMatch>,
-}
-
-impl<'a> FieldIndexScanner<'a> {
-    /// Pushes child targets onto `self.stack`, returning [`Flag::Raised`] if any edge key uses `FieldIndex`.
-    fn push_edges(&mut self, edges: &'a [StructuralEdge]) -> Flag {
-        for edge in edges {
-            if matches!(
-                edge.key,
-                EdgeKey::Equal {
-                    property: MatchProperty::FieldIndex,
-                    ..
-                }
-            ) {
-                return Flag::Raised;
-            }
-            self.stack.push(&edge.target);
-        }
-        Flag::Lowered
-    }
-}
-
-/// Scans a `StructuralMatch` tree for any `MatchProperty::FieldIndex` demand
-/// on structural join tests or keyed sibling/child edges.
-fn shape_uses_field_index(shape: &StructuralMatch) -> Flag {
-    let mut scanner = FieldIndexScanner { stack: vec![shape] };
-    while let Some(cur) = scanner.stack.pop() {
-        if tests_use_field_index(&cur.tests) == Flag::Raised {
-            return Flag::Raised;
-        }
-        if scanner.push_edges(&cur.edges) == Flag::Raised {
-            return Flag::Raised;
-        }
-    }
-    Flag::Lowered
-}
-
 /// Scans all conditions and OR-groups in `clause` for window, field-index, and ancestor-count use.
-fn scan_clause_flags(clause: &MatchClause) -> ClausePreScan {
+fn scan_clause_flags(clause: &MatchClause, slots: &ClauseSlots) -> ClausePreScan {
     let mut has_window = Flag::Lowered;
-    let mut uses_index = Flag::Lowered;
     let mut anc_count_queries = Vec::new();
     for cond in clause.conditions.iter().chain(
         clause
@@ -120,17 +131,15 @@ fn scan_clause_flags(clause: &MatchClause) -> ClausePreScan {
         {
             has_window = Flag::Raised;
         }
-        if classify::val_uses_field_index(&cond.left) == Flag::Raised
-            || classify::val_uses_field_index(&cond.right) == Flag::Raised
-        {
-            uses_index = Flag::Raised;
-        }
         classify::collect_anc_count_queries(&cond.left, &mut anc_count_queries);
         classify::collect_anc_count_queries(&cond.right, &mut anc_count_queries);
     }
+    let mut indexed_slots: Vec<Count> = slots.indexed.iter().copied().collect();
+    indexed_slots.sort_unstable();
     ClausePreScan {
+        indexed_slots: indexed_slots.into_boxed_slice(),
         has_window,
-        uses_index,
+        uses_index: slots.uses_index,
         anc_count_queries,
     }
 }
@@ -552,6 +561,7 @@ impl DraftAssembly<'_> {
                 needs_cfg: self.needs_cfg,
                 has_window: self.pre.has_window,
                 uses_index: self.pre.uses_index,
+                indexed_slots: self.pre.indexed_slots,
                 first_byte: derived.first_byte.0,
                 root_needs_tokens: derived.root_needs_tokens,
                 reuses_root_tokens: self.reuses_root_tokens,
@@ -584,10 +594,8 @@ pub(super) fn compile_clause(
     node_kinds: KindMask,
     max_kind: Count,
 ) -> Result<(DraftClause, Count), DirectCompileError> {
-    let mut pre = scan_clause_flags(clause);
-    if shape_uses_field_index(&clause.root) == Flag::Raised {
-        pre.uses_index = Flag::Raised;
-    }
+    let slots = collect_clause_slots(clause);
+    let pre = scan_clause_flags(clause, &slots);
     let needs_anc_capture = if pre.anc_count_queries.is_empty() {
         Flag::Lowered
     } else {
@@ -595,7 +603,6 @@ pub(super) fn compile_clause(
     };
     let mut slot_domains = BTreeMap::new();
     shape_validate::collect_slot_domains(&clause.root, node_kinds, &mut slot_domains);
-    let key_only_slots = collect_key_only_slots(clause);
     let mut ctx = ShapeCtx {
         pack,
         node_kinds,
@@ -608,7 +615,7 @@ pub(super) fn compile_clause(
         uses_index: pre.uses_index,
         has_window: pre.has_window,
         needs_anc_capture,
-        key_only_slots,
+        key_only_slots: slots.key_only,
     };
     let mut root = shape::compile_root_shape(&clause.root, &mut ctx)?;
     let next_max_kind = ctx.max_kind;

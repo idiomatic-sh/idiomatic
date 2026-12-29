@@ -4,19 +4,22 @@ use super::super::types::{ExportCaps, TokenScopeNeed, VmBuilder, VmReg, VmRootSt
 use super::vm::{EmitProven, EmitShapeCtx};
 use super::{classify, shape, trie_select, vm_analysis};
 use crate::direct_match::concepts::vm_ir::ops::{
-    ChildAxisData, DescAxisData, NodeAxisData, SemanticEdgeData, SibAxisData, VmOp,
+    ChildAxisData, DescAxisData, NodeAxisData, OrderedProbe, SemanticEdgeData, SibAxisData,
+    SiblingRange, VmOp,
 };
 use crate::direct_match::concepts::vm_ir::schema::{
-    AncScope, AxisExec, CapturePattern, DynNeedleTarget, EdgeId, FieldScope, InlineKindsMatch,
-    KeyOrigin, KindFilter, NeedleSlot, SibPosFilter, SlotTarget, TokScope,
+    AncScope, AxisExec, CapturePattern, CompiledJoinTest, DynNeedleTarget, EdgeId, FieldScope,
+    InlineKindsMatch, JoinAffix, JoinTarget, KeyOrigin, KindFilter, NeedleSlot, SibKeyMode,
+    SibPosFilter, SlotTarget, TokScope,
 };
 use crate::direct_match::errors::DirectCompileError;
 use crate::direct_match::schema::internal::{CompiledEdge, CompiledShape, MAX_VM_REGS};
 use ryo_language::walk::concepts::syntax_tree::schema::{SemanticEdge, TokenSelection};
-use ryo_language::{Count, FieldCode, Flag, KindBits};
+use ryo_language::{Count, FieldCode, Flag, KindBits, SyntaxProperty};
 use ryo_plan::pattern_plan::types::{
-    CaptureMode, EdgeKey, EdgePath, MatchElement, MatchProperty, Navigation, Seal,
+    CaptureMode, Comparison, EdgeKey, EdgePath, MatchElement, MatchProperty, Navigation, Seal,
 };
+use std::cmp::Ordering;
 use std::collections::BTreeSet;
 
 /// Returns `Flag::Raised` if `shape` positively binds at least one slot in `live_slots`.
@@ -45,6 +48,8 @@ fn shape_binds_live_slot(root: &CompiledShape, live_slots: &BTreeSet<Count>) -> 
 /// Context passed to [`VmBuilder::emit_edge`] for one outgoing navigation edge.
 #[derive(Clone, Copy)]
 pub(super) struct EmitEdgeCtx {
+    /// Whole-node root binding available on entry, if any.
+    pub(super) anchor: SlotTarget,
     /// Source register holding the parent node or token.
     pub(super) src: VmReg,
     /// Next free VM register index available for this edge.
@@ -130,6 +135,56 @@ fn ancestor_memo_id(edge: &CompiledEdge, exec: AxisExec) -> EdgeId {
     }
 }
 
+/// Only a pure, non-exporting ordered join can discard all but the prior extreme.
+/// A root axis cannot execute inside a nested key projection that suppresses outer joins.
+fn sibling_range(ops: &[VmOp], joins: &[CompiledJoinTest], anchor: SlotTarget) -> SiblingRange {
+    let [
+        VmOp::SiblingAxis(axis),
+        VmOp::CheckJoin { self_reg, join_idx },
+        VmOp::EndSub,
+    ] = ops
+    else {
+        return SiblingRange::All;
+    };
+    if axis.src != 0
+        || axis.dst != *self_reg
+        || axis.nav != Navigation::After
+        || axis.element != MatchElement::Node
+        || !matches!(axis.exec, AxisExec::ProbeExists | AxisExec::ProbeAbsent)
+        || !matches!(axis.key_mode, SibKeyMode::Unkeyed)
+    {
+        return SiblingRange::All;
+    }
+    let Some(CompiledJoinTest {
+        self_prop: MatchProperty::Fact(SyntaxProperty::StaticName),
+        self_affix: JoinAffix::None,
+        other: JoinTarget::Slot(slot),
+        other_prop: MatchProperty::Fact(SyntaxProperty::StaticName),
+        other_affix: JoinAffix::None,
+        operator,
+    }) = joins.get(usize::from(*join_idx))
+    else {
+        return SiblingRange::All;
+    };
+    // A correlated outer binding could make many probes compare the same
+    // arbitrarily large value. This is a self-join on the local name only.
+    if anchor != SlotTarget::Slot(*slot) {
+        return SiblingRange::All;
+    }
+    let improves = if matches!(operator, Comparison::Greater | Comparison::AtLeast) {
+        Ordering::Greater
+    } else if matches!(operator, Comparison::Less | Comparison::AtMost) {
+        Ordering::Less
+    } else {
+        return SiblingRange::All;
+    };
+    SiblingRange::PriorExtreme(OrderedProbe {
+        improves,
+        other: *slot,
+        operator: *operator,
+    })
+}
+
 /// Builds a `VmOp::SiblingAxis` instruction for keyed child/field or sibling axes.
 fn build_sibling_op(edge: &CompiledEdge, spec: EdgeEmitSpec, anc: AncScope) -> VmOp {
     let target = &edge.target;
@@ -154,6 +209,7 @@ fn build_sibling_op(edge: &CompiledEdge, spec: EdgeEmitSpec, anc: AncScope) -> V
         element: target.element,
         kinds: spec.kinds,
         key_mode: classify::resolve_sib_key(edge.key, origin, cache_scope),
+        range: SiblingRange::All,
         order_guard: edge.order_guard,
         exec: spec.exec,
         anc,
@@ -312,7 +368,7 @@ impl VmEdgeEmitter<'_> {
         let target = &edge.target;
         let stops = spec.stops;
         let key_mode = match edge.key {
-            EdgeKey::Unkeyed => crate::direct_match::concepts::vm_ir::schema::SibKeyMode::Unkeyed,
+            EdgeKey::Unkeyed => SibKeyMode::Unkeyed,
             EdgeKey::Equal { sibling, .. } => {
                 let origin = spec.key_origin;
                 if origin == KeyOrigin::Nested
@@ -323,10 +379,7 @@ impl VmEdgeEmitter<'_> {
                 classify::resolve_sib_key(edge.key, origin, AncScope::Track)
             }
         };
-        let is_keyed = !matches!(
-            key_mode,
-            crate::direct_match::concepts::vm_ir::schema::SibKeyMode::Unkeyed
-        );
+        let is_keyed = !matches!(key_mode, SibKeyMode::Unkeyed);
         let needles_idx = if is_keyed || target.required_needles.is_empty() {
             NeedleSlot::Absent
         } else {
@@ -483,7 +536,25 @@ impl VmEdgeEmitter<'_> {
     }
 
     /// Patches the sub-program length of the axis instruction emitted at `op_idx`.
-    fn patch_sub_len(&mut self, op_idx: usize) -> Result<(), DirectCompileError> {
+    fn patch_sub_len(
+        &mut self,
+        op_idx: usize,
+        anchor: SlotTarget,
+    ) -> Result<(), DirectCompileError> {
+        let range = sibling_range(
+            self.0
+                .ops
+                .get(op_idx..)
+                .ok_or(DirectCompileError::InvalidCapture)?,
+            &self.0.joins,
+            anchor,
+        );
+        if matches!(range, SiblingRange::PriorExtreme(_)) {
+            // The entire subprogram is this one join, just emitted at the tail.
+            self.0.ops.truncate(op_idx + 1);
+            self.0.ops.push(VmOp::EndSub);
+            self.0.joins.truncate(self.0.joins.len().saturating_sub(1));
+        }
         let sub_len = u16::try_from(self.0.ops.len().saturating_sub(op_idx))
             .ok()
             .ok_or(DirectCompileError::InvalidCapture)?;
@@ -506,7 +577,10 @@ impl VmEdgeEmitter<'_> {
             VmOp::SemanticEdge(data) => data.sub_len = sub_len,
             VmOp::ChildAxis(data) => data.sub_len = sub_len,
             VmOp::DescendantAxis(data) => data.sub_len = sub_len,
-            VmOp::SiblingAxis(data) => data.sub_len = sub_len,
+            VmOp::SiblingAxis(data) => {
+                data.sub_len = sub_len;
+                data.range = range;
+            }
             VmOp::CaptureWhole { .. }
             | VmOp::CapturePattern { .. }
             | VmOp::CheckPrefix { .. }
@@ -609,7 +683,7 @@ impl VmEdgeEmitter<'_> {
             }
         };
         self.0.ops.push(VmOp::EndSub);
-        self.patch_sub_len(op_idx)?;
+        self.patch_sub_len(op_idx, ctx.anchor)?;
         Ok(out)
     }
 }

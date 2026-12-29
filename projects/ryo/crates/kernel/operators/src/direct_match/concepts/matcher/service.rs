@@ -186,7 +186,7 @@ where
                 orig_base,
                 prog: &clause.vm,
                 cid,
-                uses_index: clause.uses_index,
+                indexed_slots: &clause.indexed_slots,
                 anc_count_queries: &clause.anc_count_queries,
                 hits: target.hits,
             };
@@ -289,7 +289,7 @@ where
                 orig_base,
                 prog: &clause.vm,
                 cid: resume.cid,
-                uses_index: clause.uses_index,
+                indexed_slots: &clause.indexed_slots,
                 anc_count_queries: &clause.anc_count_queries,
                 hits: target.hits,
             };
@@ -324,7 +324,7 @@ where
                 orig_base,
                 prog: &clause.vm,
                 cid,
-                uses_index: clause.uses_index,
+                indexed_slots: &clause.indexed_slots,
                 anc_count_queries: &clause.anc_count_queries,
                 hits: target.hits,
             };

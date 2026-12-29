@@ -1,6 +1,8 @@
 //! Pushed join-test evaluation comparing a register candidate against an already-bound slot.
 
-use super::super::types::{Cand, FloatKeyText, JoinVal, JoinValFound, KeyNum, NodeStep, VmRun};
+use super::super::types::{
+    Cand, FloatKeyText, JoinVal, JoinValFound, KeyNum, NodeStep, RootNode, VmRun,
+};
 use super::{MatcherCore, checks, local};
 use crate::direct_match::concepts::vm_ir::schema::{CompiledJoinTest, JoinAffix, JoinTarget};
 use crate::direct_match::schema::internal::DirectBoundNode;
@@ -187,14 +189,6 @@ impl<Node> NodeStep<'_, Node> {
     }
 }
 
-/// Outcome of resolving `JoinTarget` to an AST node handle.
-enum ResolvedOtherNode<Node> {
-    /// Target slot is unbound or bound to a non-node item.
-    Absent,
-    /// Target resolved to a live AST node handle.
-    Node(Node),
-}
-
 /// Borrowed execution stage for `local_join.rs`.
 pub(super) struct LocalJoinStage<'m, S> {
     /// Borrowed matcher session service.
@@ -306,34 +300,13 @@ where
 
     /// Resolve the AST node handle of `other`.
     #[inline]
-    fn resolve_other_node(
-        &self,
-        cand: Cand<T::Node>,
-        other: JoinTarget,
-    ) -> ResolvedOtherNode<T::Node> {
+    fn resolve_other_node(&self, cand: Cand<T::Node>, other: JoinTarget) -> RootNode<T::Node> {
         match other {
             JoinTarget::SelfCand => match cand {
-                Cand::Node { node, .. } => ResolvedOtherNode::Node(node),
-                Cand::Token { .. } => ResolvedOtherNode::Absent,
+                Cand::Node { node, .. } => RootNode::Bound(node),
+                Cand::Token { .. } => RootNode::Unset,
             },
-            JoinTarget::Slot(other_slot) => {
-                let Some(bound) = self
-                    .svc
-                    .state
-                    .slots
-                    .iter()
-                    .find(|entry| entry.slot == other_slot)
-                    .copied()
-                else {
-                    return ResolvedOtherNode::Absent;
-                };
-                match bound.node {
-                    DirectBoundNode::Node(node) => ResolvedOtherNode::Node(node),
-                    DirectBoundNode::Token { .. } | DirectBoundNode::Leaf => {
-                        ResolvedOtherNode::Absent
-                    }
-                }
-            }
+            JoinTarget::Slot(other_slot) => self.svc.state.join_node(other_slot),
         }
     }
 
@@ -447,8 +420,7 @@ where
             && local::is_borrowed_text_fact(lhs_prop) == Flag::Raised
             && local::is_borrowed_text_fact(rhs_prop) == Flag::Raised
         {
-            let ResolvedOtherNode::Node(rhs_node) = self.resolve_other_node(cand, join_test.other)
-            else {
+            let RootNode::Bound(rhs_node) = self.resolve_other_node(cand, join_test.other) else {
                 return Ok(Flag::Lowered);
             };
             return self
@@ -467,8 +439,7 @@ where
             (join_test.self_prop, join_test.other_prop)
             && local::is_borrowed_text_fact(rhs_prop) == Flag::Raised
         {
-            let ResolvedOtherNode::Node(rhs_node) = self.resolve_other_node(cand, join_test.other)
-            else {
+            let RootNode::Bound(rhs_node) = self.resolve_other_node(cand, join_test.other) else {
                 return Ok(Flag::Lowered);
             };
             return self.check_text_vs_borrowed_fact(run, cand, rhs_node, rhs_prop, join_test);

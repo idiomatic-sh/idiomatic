@@ -5,7 +5,7 @@ use super::super::types::{
     RootTokenCache, RootTokenState,
 };
 use super::{MatcherCore, cache, local};
-use crate::direct_match::concepts::vm_ir::ops::SemanticEdgeData;
+use crate::direct_match::concepts::vm_ir::ops::{DirectItemsGranularity, SemanticEdgeData};
 use crate::direct_match::concepts::vm_ir::schema::{AncScope, EdgeId, KindSpec};
 use crate::direct_match::schema::NodeIdentity;
 use crate::direct_walk::schema::AncestorFrame;
@@ -101,71 +101,62 @@ where
         Count(base)
     }
 
-    /// Merge direct child AST nodes and lexical tokens of `owner` into `direct_items.slots[evict].items`.
+    /// Merge direct child AST nodes and lexical tokens of `owner` into `direct_items.slots[evict].active.items`.
     pub(super) fn collect_direct_into_slot(
         &mut self,
         step: &NodeStep<'_, T::Node>,
         owner: T::Node,
-        selection: TokenSelection,
         evict: usize,
     ) {
         let node_base = self.svc.state.nodes_buf.len();
         self.svc.tree.children(owner, &mut self.svc.state.nodes_buf);
-        let tok_base = self.load_toks(step, owner, selection).0;
-        let (node_len, tok_len) = (
-            self.svc.state.nodes_buf.len() - node_base,
-            self.svc.state.toks_buf.len() - tok_base,
-        );
+        let view = self
+            .svc
+            .state
+            .direct_items
+            .slots
+            .get(evict)
+            .map(|slot| slot.active.granularity);
+        let tok_base = match view {
+            Some(DirectItemsGranularity::AllTokens) => {
+                self.load_toks(step, owner, TokenSelection::All).0
+            }
+            Some(DirectItemsGranularity::SignificantTokens) => {
+                self.load_toks(step, owner, TokenSelection::SignificantOnly)
+                    .0
+            }
+            Some(DirectItemsGranularity::NodesOnly) | None => self.svc.state.toks_buf.len(),
+        };
         self.svc.state.clear_field_counts();
-        if let Some(slot) = self.svc.state.direct_items.slots.get_mut(evict) {
-            slot.items.clear();
-            slot.items.reserve(node_len + tok_len);
-            let (mut node_idx, mut tok_idx) = (0_usize, 0_usize);
-            while node_idx < node_len || tok_idx < tok_len {
-                let next_node = self.svc.state.nodes_buf.get(node_base + node_idx).copied();
-                let next_tok = self.svc.state.toks_buf.get(tok_base + tok_idx).copied();
-                match (next_node, next_tok) {
-                    (Some(ast_node), Some(tok)) => {
-                        let facts = self.svc.tree.node(ast_node);
-                        if facts.span.start <= tok.span.start {
-                            let entry = self.svc.state.field_counts.entry(facts.field).or_insert(0);
-                            let field_idx = Count(*entry);
-                            *entry += 1;
-                            slot.items.push(CachedDirectItem::Node {
-                                node: ast_node,
-                                facts,
-                                idx: field_idx,
-                            });
-                            node_idx += 1;
-                        } else {
-                            slot.items.push(CachedDirectItem::Token {
-                                token: tok,
-                                idx: Count(tok_idx),
-                            });
-                            tok_idx += 1;
-                        }
-                    }
-                    (Some(ast_node), None) => {
-                        let facts = self.svc.tree.node(ast_node);
-                        let entry = self.svc.state.field_counts.entry(facts.field).or_insert(0);
-                        let field_idx = Count(*entry);
-                        *entry += 1;
-                        slot.items.push(CachedDirectItem::Node {
-                            node: ast_node,
-                            facts,
-                            idx: field_idx,
-                        });
-                        node_idx += 1;
-                    }
-                    (None, Some(tok)) => {
-                        slot.items.push(CachedDirectItem::Token {
-                            token: tok,
-                            idx: Count(tok_idx),
-                        });
-                        tok_idx += 1;
-                    }
-                    (None, None) => break,
+        if let Some(slot) = self.svc.state.direct_items.slots.get_mut(evict)
+            && let Some(nodes) = self.svc.state.nodes_buf.get(node_base..)
+            && let Some(tokens) = self.svc.state.toks_buf.get(tok_base..)
+        {
+            let items = &mut slot.active.items;
+            items.reserve(nodes.len() + tokens.len());
+            let mut remaining = tokens.iter().copied().enumerate().peekable();
+            // Keep one fact tuple at the head of the node stream. Long runs
+            // of intervening tokens never demand another read of that node.
+            let mut children = nodes.iter().map(|&node| (node, self.svc.tree.node(node)));
+            let mut pending = children.next();
+            while let Some((node, facts)) = pending {
+                if let Some((idx, token)) =
+                    remaining.next_if(|(_, tok)| tok.span.start < facts.span.start)
+                {
+                    items.push(CachedDirectItem::token_after(items, token, Count(idx)));
+                    continue;
                 }
+                let entry = self.svc.state.field_counts.entry(facts.field).or_insert(0);
+                items.push(CachedDirectItem::Node {
+                    node,
+                    facts,
+                    idx: Count(*entry),
+                });
+                *entry += 1;
+                pending = children.next();
+            }
+            for (idx, token) in remaining {
+                items.push(CachedDirectItem::token_after(items, token, Count(idx)));
             }
         }
         self.svc.state.truncate_nodes_buf(node_base);

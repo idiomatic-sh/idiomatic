@@ -10,9 +10,10 @@ use rustc_hash::FxHashSet;
 use ryo_language::walk::concepts::syntax_tree::schema::{KindMask, SemanticEdge};
 use ryo_language::{FieldCode, Flag, KindBits};
 use ryo_plan::pattern_plan::types::{
-    MatchElement, MatchProperty, Navigation, Wrapper, WrapperField,
+    Comparison, MatchElement, MatchProperty, Navigation, Wrapper, WrapperField,
 };
 use ryo_table::table::types::Count;
+use std::cmp::Ordering;
 
 /// Boxed payload for `VmOp::CheckOp`.
 #[derive(Clone, Debug)]
@@ -219,6 +220,37 @@ pub(crate) struct DescAxisData {
     pub(crate) anc_depth: DescAncDepth,
 }
 
+/// Exact ordinal space selected by a sibling operation.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum DirectItemsGranularity {
+    /// Only direct AST child nodes are cached.
+    NodesOnly,
+    /// Significant predecessors before projecting any token ordinals.
+    SignificantTokens,
+    /// Direct AST child nodes interleaved with all tokens including trivia.
+    AllTokens,
+}
+
+/// Candidate set for a non-binding range predicate.
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum SiblingRange {
+    /// Each sibling may independently satisfy the subprogram.
+    All,
+    /// Only a new prefix extremum can turn a failed ordered comparison into a match.
+    PriorExtreme(OrderedProbe),
+}
+
+/// A sibling name ordered against the name of its own root.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct OrderedProbe {
+    /// Ordering that replaces the current witness.
+    pub(crate) improves: Ordering,
+    /// Capture binding on the right side of the comparison.
+    pub(crate) other: Count,
+    /// Original comparison, including strictness.
+    pub(crate) operator: Comparison,
+}
+
 /// Boxed payload for `VmOp::SiblingAxis`.
 #[derive(Clone, Debug)]
 pub(crate) struct SibAxisData {
@@ -238,6 +270,8 @@ pub(crate) struct SibAxisData {
     pub(crate) kinds: KindFilter,
     /// Unkeyed vs hash-keyed sibling lookup mode.
     pub(crate) key_mode: SibKeyMode,
+    /// Range reduction proved by the complete sibling subprogram.
+    pub(crate) range: SiblingRange,
     /// Optional monotonic offset guard for keyed sibling self-joins.
     pub(crate) order_guard: KeyOrderGuard,
     /// Quantifier execution strategy for this edge.

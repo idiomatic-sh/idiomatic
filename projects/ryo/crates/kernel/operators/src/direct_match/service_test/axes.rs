@@ -5,7 +5,7 @@ use super::super::concepts::compiler::interface::CompilerServicePort as _;
 use super::super::interface::DirectMatchServicePort as _;
 use super::super::schema::{FileContext, ScreenMode};
 use super::harness::{
-    DirectTestError, FixtureNode, FixtureProvider, QuietKit, make_exec, run_fixture_plans, span,
+    self, DirectTestError, FixtureNode, FixtureProvider, QuietKit, make_exec, span,
     sparse_grammar_fixture,
 };
 use ryo_language::author::types::ByteSlice;
@@ -18,8 +18,9 @@ use ryo_language::{
 use ryo_plan::pattern_plan::types::{
     CaptureMode, Comparison, EdgeKey, EdgePath, EmissionPolicy, LineSpatialFilter, MatchClause,
     MatchCondition, MatchElement, MatchExtent, MatchPlan, MatchProperty, MatchValue, Navigation,
-    Seal, Series, StructuralEdge, StructuralMatch,
+    Seal, Series, StructuralEdge, StructuralMatch, StructuralTest,
 };
+use ryo_ryoql::query_tokens::types::WordText;
 use ryo_table::table::types::Count;
 use std::cell::Cell;
 
@@ -133,7 +134,7 @@ fn axes_seals_and_extents() {
 
     let compiler = compiler::factory::new(QuietKit);
     let program = compiler
-        .compile_with_capabilities(&[], super::harness::test_caps(), &[plan_axes])
+        .compile_with_capabilities(&[], harness::test_caps(), &[plan_axes])
         .expect("compile");
     let exec = make_exec(&provider);
     let mut scratch = exec.new_scratch();
@@ -184,7 +185,7 @@ fn windows_and_dedup() {
 
     let compiler = compiler::factory::new(QuietKit);
     let program = compiler
-        .compile_with_capabilities(&[], super::harness::test_caps(), &[plan_window])
+        .compile_with_capabilities(&[], harness::test_caps(), &[plan_window])
         .expect("compile");
     let exec = make_exec(&provider);
     let mut scratch = exec.new_scratch();
@@ -356,17 +357,14 @@ fn child_parent_child_reentrancy_preserved() -> Result<(), DirectTestError> {
         },
         alternatives: vec![],
     };
-    let hits = run_fixture_plans(&provider, &[], &[reentrant_plan], "src/c.ts", source)?;
+    let hits = harness::run_fixture_plans(&provider, &[], &[reentrant_plan], "src/c.ts", source)?;
     assert_eq!(hits.len(), 1);
     assert_eq!((hits[0].rule.0, hits[0].start.0, hits[0].end.0), (0, 0, 5));
     Ok(())
 }
 
-#[test]
-fn child_token_field_index_preserves_unfiltered_ordinal() -> Result<(), DirectTestError> {
-    let source = b"x + y";
-    let provider = reentrancy_fixture();
-    let index_plan = MatchPlan {
+fn token_index_plan() -> MatchPlan {
+    MatchPlan {
         first: MatchClause {
             root: StructuralMatch {
                 line_spatial: LineSpatialFilter::Any,
@@ -399,8 +397,15 @@ fn child_token_field_index_preserves_unfiltered_ordinal() -> Result<(), DirectTe
             suppression: EmissionPolicy::Unconditional,
         },
         alternatives: vec![],
-    };
-    let hits = run_fixture_plans(&provider, &[], &[index_plan], "src/c.ts", source)?;
+    }
+}
+
+#[test]
+fn child_token_field_index_preserves_unfiltered_ordinal() -> Result<(), DirectTestError> {
+    let source = b"x + y";
+    let provider = reentrancy_fixture();
+    let index_plan = token_index_plan();
+    let hits = harness::run_fixture_plans(&provider, &[], &[index_plan], "src/c.ts", source)?;
     assert_eq!(hits.len(), 1);
     assert_eq!((hits[0].rule.0, hits[0].start.0, hits[0].end.0), (0, 2, 3));
     Ok(())
@@ -431,7 +436,7 @@ fn token_root_field_index_preserves_unfiltered_ordinal() -> Result<(), DirectTes
         },
         alternatives: vec![],
     };
-    let hits = run_fixture_plans(
+    let hits = harness::run_fixture_plans(
         &provider,
         &[],
         &[token_root_index_plan],
@@ -483,7 +488,8 @@ fn sparse_grammar_descendant_never_skips_undeclared_intermediate_kind()
         },
         alternatives: vec![],
     };
-    let hits = run_fixture_plans(&provider, &sparse_grammar, &[plan], "src/sparse.ts", source)?;
+    let hits =
+        harness::run_fixture_plans(&provider, &sparse_grammar, &[plan], "src/sparse.ts", source)?;
     assert_eq!(hits.len(), 1);
     assert_eq!((hits[0].start.0, hits[0].end.0), (1, 2));
     Ok(())
@@ -594,8 +600,122 @@ fn identical_zero_width_sibling_tokens_keep_distinct_prev_and_next() -> Result<(
         },
         alternatives: vec![],
     };
-    let hits = run_fixture_plans(&provider, &[], &[plan], "src/zw.py", source)?;
+    let hits = harness::run_fixture_plans(&provider, &[], &[plan], "src/zw.py", source)?;
     assert_eq!(hits.len(), 1);
     assert_eq!((hits[0].start.0, hits[0].end.0), (1, 1));
+    Ok(())
+}
+
+#[test]
+fn prior_extrema_token_index_is_independent_of_warm_granularity() -> Result<(), DirectTestError> {
+    let mut token = token_index_plan();
+    token.first.root.kinds = vec![KindBits(3)];
+    token.first.root.edges[0].navigation = Navigation::Prior;
+    let cold = harness::run_fixture_plans(
+        &reentrancy_fixture(),
+        &[],
+        std::slice::from_ref(&token),
+        "ordinal.txt",
+        b"x + y",
+    )?;
+    assert_eq!(cold.len(), 1);
+    assert_eq!((cold[0].start.0, cold[0].end.0), (2, 3));
+    let mut plans = Vec::new();
+    for nav in [Navigation::Prior, Navigation::Prev] {
+        let mut warm = token.clone();
+        warm.first.root.kinds = vec![KindBits(2)];
+        let edge = &mut warm.first.root.edges[0];
+        edge.navigation = nav;
+        edge.target.element = MatchElement::Node;
+        edge.target.kinds = vec![KindBits(2)];
+        warm.first.conditions.clear();
+        plans.push(warm);
+    }
+    plans.push(token);
+    let hits =
+        harness::run_fixture_plans(&reentrancy_fixture(), &[], &plans, "ordinal.txt", b"x + y")?;
+    assert_eq!(hits.len(), 1);
+    assert_eq!((hits[0].rule.0, hits[0].start.0, hits[0].end.0), (2, 2, 3));
+    Ok(())
+}
+
+#[test]
+fn prior_extrema_trivia_owner_keeps_its_significant_predecessor() -> Result<(), DirectTestError> {
+    let mut plan = token_index_plan();
+    plan.first.root.capture = CaptureMode::Project;
+    plan.first.conditions[0].right = MatchValue::Number(0_i64.into());
+    let mut prior = plan.first.root.edges[0].clone();
+    prior.target.capture = CaptureMode::Local;
+    prior.navigation = Navigation::Prior;
+    let space = &mut plan.first.root.edges[0].target;
+    space.capture = CaptureMode::Local;
+    space.kinds = vec![KindBits(60)];
+    space.edges.push(prior);
+    let hits =
+        harness::run_fixture_plans(&reentrancy_fixture(), &[], &[plan], "ordinal.txt", b"x + y")?;
+    assert_eq!(hits.len(), 1);
+    assert_eq!((hits[0].start.0, hits[0].end.0), (0, 5));
+    Ok(())
+}
+
+#[test]
+fn prior_extrema_index_resolves_identical_zero_width_tokens_from_the_node()
+-> Result<(), DirectTestError> {
+    let mut provider = reentrancy_fixture();
+    provider.tokens[1].1.span.end = Offset(2);
+    provider.tokens.insert(2, provider.tokens[1]);
+    let mut plan = token_index_plan();
+    plan.first.root.kinds = vec![KindBits(3)];
+    plan.first.conditions[0].right = MatchValue::Number(2_i64.into());
+    let edge = &mut plan.first.root.edges[0];
+    edge.navigation = Navigation::Prior;
+    let mut prior = edge.clone();
+    prior.target.capture = CaptureMode::Local;
+    edge.target.edges.push(prior);
+    let mut only_identity = plan.clone();
+    only_identity.first.conditions.clear();
+    let projected =
+        harness::run_fixture_plans(&provider, &[], &[only_identity], "identity.txt", b"x   y")?;
+    assert_eq!(projected.len(), 1);
+    let hits = harness::run_fixture_plans(&provider, &[], &[plan], "ordinal.txt", b"x   y")?;
+    assert_eq!(hits.len(), 1);
+    assert_eq!((hits[0].start.0, hits[0].end.0), (2, 2));
+    Ok(())
+}
+
+#[test]
+fn prior_extrema_token_group_and_join_read_the_unfiltered_index() -> Result<(), DirectTestError> {
+    let mut group = token_index_plan();
+    group.first.root.kinds = vec![KindBits(3)];
+    let edge = &mut group.first.root.edges[0];
+    edge.navigation = Navigation::Prior;
+    edge.target
+        .tests
+        .push(StructuralTest::Capture(WordText::from("([+])")));
+
+    let mut joined = group.clone();
+    joined.first.conditions.clear();
+    joined.first.root.capture = CaptureMode::Project;
+    let witness = &mut joined.first.root.edges[0].target;
+    witness.capture = CaptureMode::Local;
+    witness.tests = vec![StructuralTest::Join {
+        other_slot: Count(0),
+        other_prop: MatchProperty::FieldIndex,
+        self_prop: MatchProperty::FieldIndex,
+        comparison: Comparison::Greater,
+    }];
+    let hits = harness::run_fixture_plans(
+        &reentrancy_fixture(),
+        &[],
+        &[group, joined],
+        "ordinal.txt",
+        b"x + y",
+    )?;
+    let mut spans = hits
+        .iter()
+        .map(|hit| (hit.rule.0, hit.start.0, hit.end.0))
+        .collect::<Vec<_>>();
+    spans.sort_unstable();
+    assert_eq!(spans, vec![(0, 2, 3), (1, 4, 5)]);
     Ok(())
 }

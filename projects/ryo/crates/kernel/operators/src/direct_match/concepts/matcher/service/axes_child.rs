@@ -5,8 +5,10 @@ use super::super::types::{
 };
 use super::axes_child_through::{AxesChildThroughStage, ChildNodeItem, ThroughCtx};
 use super::checks::ChecksStage;
-use super::{MatcherCore, cache, local, sibling};
-use crate::direct_match::concepts::vm_ir::ops::{ChildAxisData, CompiledChildThrough, VmOp};
+use super::{MatcherCore, cache, local};
+use crate::direct_match::concepts::vm_ir::ops::{
+    ChildAxisData, CompiledChildThrough, DirectItemsGranularity, VmOp,
+};
 use crate::direct_match::concepts::vm_ir::schema::{AncScope, AxisExec, FieldScope, SibPosFilter};
 use crate::direct_walk::schema::AncestorFrame;
 use ryo_language::connection::errors::WalkError;
@@ -99,10 +101,17 @@ where
         spec: &ChildAxisData,
     ) -> Result<AxisStep, WalkError> {
         let sidx = super::sibling_items::SiblingItemsStage { svc: self.svc }
-            .ensure_direct_items_for::<sibling::AllTokenItems>(axis.run.step, owner_frame.node);
+            .ensure_direct_items_exact(
+                axis.run.step,
+                owner_frame.node,
+                DirectItemsGranularity::AllTokens,
+            );
         let base = self.svc.state.sib_scratch.len();
         if let Some(slot) = self.svc.state.direct_items.slots.get(sidx.0) {
-            self.svc.state.sib_scratch.extend_from_slice(&slot.items);
+            self.svc
+                .state
+                .sib_scratch
+                .extend_from_slice(&slot.active.items);
         }
         let end = self.svc.state.sib_scratch.len();
         let mut field_pos = 0_usize;
@@ -132,9 +141,9 @@ where
                         break;
                     }
                 }
-                CachedDirectItem::Token { token, idx: pos }
-                    if field_allows(spec.field, token.field) == Flag::Raised =>
-                {
+                CachedDirectItem::Token {
+                    token, idx: pos, ..
+                } if field_allows(spec.field, token.field) == Flag::Raised => {
                     let field_idx = Count(field_pos);
                     field_pos += 1;
                     if local::kind_filter_matches(&spec.kinds, token.kind) == Flag::Raised {

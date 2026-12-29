@@ -1,19 +1,13 @@
-//! Direct-children/tokens LRU cache loaders and exact-granularity fetch helpers.
+//! Direct-children/tokens `GreedyDual` cache loaders and exact-granularity fetch helpers.
 
-use super::super::types::{CachedDirectItem, DirectItemsGranularity, NodeStep, RootNode};
+use super::super::constants::COLD_SLOTS;
+use super::super::types::{CachedDirectItem, NodeStep, RootNode, TokenLocation, VmRun};
 use super::MatcherCore;
+use crate::direct_match::concepts::vm_ir::ops::DirectItemsGranularity;
+use ryo_language::connection::errors::WalkError;
 use ryo_language::walk::concepts::syntax_tree::interface::SyntaxTreeServicePort;
-use ryo_language::walk::concepts::syntax_tree::schema::TokenSelection;
 use ryo_language::{Count, Flag};
-
-/// Cache granularity matching policy for `ensure_direct_items_loaded`.
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum DirectItemsMatch {
-    /// Accept any cached slot whose granularity satisfies `L::GRANULARITY`.
-    Satisfies,
-    /// Require exact granularity equality so precomputed direct-item indices remain identical.
-    Exact,
-}
+use std::mem;
 
 /// Outcome of fetching one direct item from `DirectItemsCache` with cache re-validation.
 #[derive(Clone, Copy)]
@@ -22,112 +16,6 @@ pub(super) enum DirectItemLookup<Node> {
     Absent,
     /// Cached direct child item at the requested index.
     Found(CachedDirectItem<Node>),
-}
-
-/// Static ZST adapter selecting which direct child/token items to collect into a cache slot.
-pub(super) trait DirectItemsLoader {
-    /// Cached granularity recorded on the populated `DirectItemsSlot`.
-    const GRANULARITY: DirectItemsGranularity;
-
-    /// Populate `session_svc.state.direct_items.slots[evict].items` with direct children/tokens.
-    fn populate<T>(
-        session_svc: &mut MatcherCore<'_, T>,
-        step: &NodeStep<'_, T::Node>,
-        parent_node: T::Node,
-        evict: usize,
-    ) where
-        T: SyntaxTreeServicePort;
-}
-
-/// Collect direct AST child nodes only.
-pub(super) struct NodesOnlyItems;
-
-impl DirectItemsLoader for NodesOnlyItems {
-    const GRANULARITY: DirectItemsGranularity = DirectItemsGranularity::NodesOnly;
-
-    fn populate<T>(
-        session_svc: &mut MatcherCore<'_, T>,
-        _: &NodeStep<'_, T::Node>,
-        parent_node: T::Node,
-        evict: usize,
-    ) where
-        T: SyntaxTreeServicePort,
-    {
-        let node_base = session_svc.state.nodes_buf.len();
-        session_svc
-            .tree
-            .children(parent_node, &mut session_svc.state.nodes_buf);
-        let count = session_svc.state.nodes_buf.len().saturating_sub(node_base);
-        session_svc.state.clear_field_counts();
-        if let Some(slot) = session_svc.state.direct_items.slots.get_mut(evict) {
-            slot.items.clear();
-            slot.items.reserve(count);
-            if let Some(children) = session_svc.state.nodes_buf.get(node_base..) {
-                for &child in children {
-                    let facts = session_svc.tree.node(child);
-                    let entry = session_svc
-                        .state
-                        .field_counts
-                        .entry(facts.field)
-                        .or_insert(0);
-                    let field_idx = Count(*entry);
-                    *entry += 1;
-                    slot.items.push(CachedDirectItem::Node {
-                        node: child,
-                        facts,
-                        idx: field_idx,
-                    });
-                }
-            }
-        }
-        session_svc.state.truncate_nodes_buf(node_base);
-    }
-}
-
-/// Collect direct AST child nodes merged with significant (non-trivia) tokens.
-pub(super) struct SignificantTokenItems;
-
-impl DirectItemsLoader for SignificantTokenItems {
-    const GRANULARITY: DirectItemsGranularity = DirectItemsGranularity::SignificantTokens;
-
-    fn populate<T>(
-        session_svc: &mut MatcherCore<'_, T>,
-        step: &NodeStep<'_, T::Node>,
-        parent_node: T::Node,
-        evict: usize,
-    ) where
-        T: SyntaxTreeServicePort,
-    {
-        super::axes::AxesStage { svc: session_svc }.collect_direct_into_slot(
-            step,
-            parent_node,
-            TokenSelection::SignificantOnly,
-            evict,
-        );
-    }
-}
-
-/// Collect direct AST child nodes merged with all tokens including trivia.
-pub(super) struct AllTokenItems;
-
-impl DirectItemsLoader for AllTokenItems {
-    const GRANULARITY: DirectItemsGranularity = DirectItemsGranularity::AllTokens;
-
-    fn populate<T>(
-        session_svc: &mut MatcherCore<'_, T>,
-        step: &NodeStep<'_, T::Node>,
-        parent_node: T::Node,
-        evict: usize,
-    ) where
-        T: SyntaxTreeServicePort,
-    {
-        super::axes::AxesStage { svc: session_svc }.collect_direct_into_slot(
-            step,
-            parent_node,
-            TokenSelection::All,
-            evict,
-        );
-    }
 }
 
 /// Borrowed execution stage for `sibling_items.rs`.
@@ -140,103 +28,85 @@ impl<T> SiblingItemsStage<'_, MatcherCore<'_, T>>
 where
     T: SyntaxTreeServicePort,
 {
-    /// Ensure the direct-items LRU cache holds `parent_node` under `policy` via static loader `L`.
-    fn ensure_direct_items_loaded<L>(
-        &mut self,
-        step: &NodeStep<'_, T::Node>,
-        parent_node: T::Node,
-        policy: DirectItemsMatch,
-    ) -> Count
-    where
-        L: DirectItemsLoader,
-    {
-        self.svc.state.direct_items.lru_tick = self.svc.state.direct_items.lru_tick.wrapping_add(1);
-        let tick = self.svc.state.direct_items.lru_tick;
-        if let Some(idx) = self.svc.state.direct_items.slots.iter().position(|slot| {
-            slot.owner == RootNode::Bound(parent_node)
-                && match policy {
-                    DirectItemsMatch::Satisfies => {
-                        slot.granularity.satisfies(L::GRANULARITY) == Flag::Raised
-                    }
-                    DirectItemsMatch::Exact => slot.granularity == L::GRANULARITY,
-                }
-        }) {
-            if let Some(slot) = self.svc.state.direct_items.slots.get_mut(idx) {
-                slot.last_used = tick;
-            }
-            return Count(idx);
-        }
-        let evict = self
-            .svc
-            .state
-            .direct_items
-            .slots
-            .iter()
-            .position(|slot| slot.owner == RootNode::Bound(parent_node))
-            .unwrap_or_else(|| {
-                let mut best_idx = 0_usize;
-                let mut best_tick = u64::MAX;
-                for (idx, slot) in self.svc.state.direct_items.slots.iter().enumerate() {
-                    if slot.last_used < best_tick {
-                        best_tick = slot.last_used;
-                        best_idx = idx;
-                    }
-                }
-                best_idx
-            });
-        if let Some(slot) = self.svc.state.direct_items.slots.get_mut(evict) {
-            slot.owner = RootNode::Unset;
-        }
-        L::populate(self.svc, step, parent_node, evict);
-        if let Some(slot) = self.svc.state.direct_items.slots.get_mut(evict) {
-            let sorted = slot.items.windows(2).all(
-                |pair| matches!(pair, [left, right] if left.start_offset() <= right.start_offset()),
-            );
-            slot.owner = RootNode::Bound(parent_node);
-            slot.granularity = L::GRANULARITY;
-            slot.sorted_by_start = if sorted { Flag::Raised } else { Flag::Lowered };
-            slot.last_used = tick;
-        }
-        Count(evict)
-    }
-
-    /// Ensure the direct-items LRU cache holds `parent_node` at least at loader `L`'s granularity.
-    pub(super) fn ensure_direct_items_for<L>(
-        &mut self,
-        step: &NodeStep<'_, T::Node>,
-        parent_node: T::Node,
-    ) -> Count
-    where
-        L: DirectItemsLoader,
-    {
-        self.ensure_direct_items_loaded::<L>(step, parent_node, DirectItemsMatch::Satisfies)
-    }
-
-    /// Ensure the direct-items LRU cache holds `parent_node` at exact `granularity` (index-preserving).
+    /// Resolve an exact list. Token-heavy parents cannot change the work or
+    /// the ordinals of an AST-only traversal, even while an outer probe is suspended.
     pub(super) fn ensure_direct_items_exact(
         &mut self,
         step: &NodeStep<'_, T::Node>,
         parent_node: T::Node,
         granularity: DirectItemsGranularity,
     ) -> Count {
-        match granularity {
-            DirectItemsGranularity::NodesOnly => self.ensure_direct_items_loaded::<NodesOnlyItems>(
-                step,
-                parent_node,
-                DirectItemsMatch::Exact,
-            ),
-            DirectItemsGranularity::SignificantTokens => self
-                .ensure_direct_items_loaded::<SignificantTokenItems>(
-                    step,
-                    parent_node,
-                    DirectItemsMatch::Exact,
-                ),
-            DirectItemsGranularity::AllTokens => self.ensure_direct_items_loaded::<AllTokenItems>(
-                step,
-                parent_node,
-                DirectItemsMatch::Exact,
-            ),
+        let cache = &mut self.svc.state.direct_items;
+        let idx = cache
+            .slots
+            .iter()
+            .position(|slot| slot.owner == RootNode::Bound(parent_node))
+            .unwrap_or_else(|| {
+                cache
+                    .order
+                    .recent
+                    .iter()
+                    .rev()
+                    .take(COLD_SLOTS)
+                    .copied()
+                    .min_by_key(|&pos| cache.slots.get(pos).map(|slot| slot.credit))
+                    .unwrap_or(0)
+            });
+        if let Some(slot) = cache.slots.get_mut(idx) {
+            if slot.owner != RootNode::Bound(parent_node) {
+                cache.order.floor = cache.order.floor.max(slot.credit);
+                for view in std::iter::once(&mut slot.active).chain(&mut slot.alternates) {
+                    view.items.clear();
+                    view.loaded = Flag::Lowered;
+                }
+                slot.owner = RootNode::Bound(parent_node);
+                slot.cost = Count(0);
+            }
+            if slot.active.granularity != granularity
+                && let Some(view) = slot
+                    .alternates
+                    .iter_mut()
+                    .find(|view| view.granularity == granularity)
+            {
+                mem::swap(&mut slot.active, view);
+            }
+            if slot.active.loaded == Flag::Raised {
+                slot.credit = cache.order.touch(idx, slot.cost);
+                return Count(idx);
+            }
         }
+        super::axes::AxesStage { svc: self.svc }.collect_direct_into_slot(step, parent_node, idx);
+        let filled = &mut self.svc.state.direct_items;
+        if let Some(slot) = filled.slots.get_mut(idx) {
+            slot.active.loaded = Flag::Raised;
+            let sorted = slot.active.items.windows(2).all(
+                |pair| matches!(pair,[left,right] if left.start_offset()<=right.start_offset()),
+            );
+            slot.active.sorted_by_start = if sorted { Flag::Raised } else { Flag::Lowered };
+            slot.cost.0 = slot.cost.0.saturating_add(slot.active.items.len());
+            slot.credit = filled.order.touch(idx, slot.cost);
+        }
+        Count(idx)
+    }
+
+    /// The same owner may be reached at unrelated virtual depths. Key by
+    /// the provider handle so all routes share the same ordinal projection.
+    pub(super) fn token_location(
+        &mut self,
+        run: &VmRun<'_, '_, T::Node>,
+        parent: T::Node,
+        rank: Count,
+    ) -> Result<TokenLocation, WalkError> {
+        let ranks = &self.svc.state.direct_items.ranks;
+        if let Some(&bounds) = ranks.owners.get(&parent) {
+            return ranks.at(bounds, rank);
+        }
+        let idx =
+            self.ensure_direct_items_exact(run.step, parent, DirectItemsGranularity::AllTokens);
+        let lists = &mut self.svc.state.direct_items;
+        let slot = lists.slots.get(idx.0).ok_or(WalkError::Library)?;
+        let bounds = lists.ranks.project(parent, &slot.active.items);
+        lists.ranks.at(bounds, rank)
     }
 
     /// Fetch `items[cursor]` for `(parent_node, exact_granularity)` in O(1), returning `(item, valid_sidx)`.
@@ -256,7 +126,8 @@ where
             .slots
             .get(cur_sidx.0)
             .is_none_or(|slot| {
-                slot.owner != RootNode::Bound(parent_node) || slot.granularity != exact_granularity
+                slot.owner != RootNode::Bound(parent_node)
+                    || slot.active.granularity != exact_granularity
             });
         let valid_sidx = if stale {
             self.ensure_direct_items_exact(step, parent_node, exact_granularity)
@@ -269,7 +140,7 @@ where
             .direct_items
             .slots
             .get(valid_sidx.0)
-            .and_then(|slot| slot.items.get(cursor))
+            .and_then(|slot| slot.active.items.get(cursor))
             .copied()
         {
             Some(item) => DirectItemLookup::Found(item),

@@ -6,13 +6,13 @@ use crate::direct_match::schema::internal::{
     AdjacentSameKind, CompiledEdge, CompiledPolicy, CompiledShape, TokenRootMeta, TokenRootPresence,
 };
 use crate::direct_match::schema::{CompiledCondition, CompiledOrGroup, RequiredAdjacentToken};
-use rustc_hash::{FxHashMap, FxHashSet};
+use rustc_hash::{FxBuildHasher, FxHashMap, FxHashSet};
 use ryo_language::walk::concepts::syntax_tree::schema::KindMask;
 use ryo_language::{Flag, KindBits, SyntaxProperty};
 use ryo_plan::pattern_plan::types::{
     CaptureMode, Comparison, EdgeKey, EdgePath, EmissionPolicy, MatchClause, MatchElement,
     MatchExtent, MatchProperty, MatchValue, Navigation, PolicyRequest, PolicyScope, Series,
-    SpanBound, StructuralTest,
+    SpanBound,
 };
 use ryo_table::table::types::Count;
 
@@ -24,21 +24,30 @@ enum SlotWorkItem<'a> {
     Series(&'a Series),
 }
 
+/// Slots read by the extent, suppression policy, and conditions.
+pub(super) struct SlotReads {
+    /// Referenced captures, including captures used only as span bounds.
+    pub(super) external: FxHashSet<Count>,
+    /// Captures with a field index read.
+    pub(super) indexed: FxHashSet<Count>,
+}
+
 /// Collects all capture slots referenced by extent, suppression policy, and condition expressions.
-fn collect_extent_and_cond_slots(clause: &MatchClause) -> FxHashMap<Count, Flag> {
-    let mut external = FxHashMap::default();
-    external.extend([(Count(0), Flag::Raised)]);
-    let add_bound = |bound: SpanBound, map: &mut FxHashMap<Count, Flag>| match bound {
+pub(super) fn collect_extent_and_cond_slots(clause: &MatchClause) -> SlotReads {
+    let mut external = FxHashSet::with_hasher(FxBuildHasher);
+    let mut indexed = FxHashSet::with_hasher(FxBuildHasher);
+    external.extend([Count(0)]);
+    let add_bound = |bound: SpanBound, map: &mut FxHashSet<Count>| match bound {
         SpanBound::Start(slot)
         | SpanBound::End(slot)
         | SpanBound::LineStart(slot)
-        | SpanBound::NextLine(slot) => map.extend([(slot, Flag::Raised)]),
+        | SpanBound::NextLine(slot) => map.extend([slot]),
     };
     match clause.extent {
         MatchExtent::Span(slot)
         | MatchExtent::Exclude(slot)
         | MatchExtent::ExcludeSpan(slot)
-        | MatchExtent::Keyed(slot) => external.extend([(slot, Flag::Raised)]),
+        | MatchExtent::Keyed(slot) => external.extend([slot]),
         MatchExtent::Bounds(lhs, rhs) => {
             add_bound(lhs, &mut external);
             add_bound(rhs, &mut external);
@@ -50,7 +59,7 @@ fn collect_extent_and_cond_slots(clause: &MatchClause) -> FxHashMap<Count, Flag>
         ..
     }) = &clause.suppression
     {
-        external.extend([(*slot, Flag::Raised)]);
+        external.extend([*slot]);
     }
     let mut value_stack = Vec::with_capacity(8);
     for cond in clause.conditions.iter().chain(
@@ -66,7 +75,7 @@ fn collect_extent_and_cond_slots(clause: &MatchClause) -> FxHashMap<Count, Flag>
         match item {
             SlotWorkItem::Series(series) => match series {
                 Series::Start(slot) | Series::Column(slot, _) => {
-                    external.extend([(*slot, Flag::Raised)]);
+                    external.extend([*slot]);
                 }
                 Series::Difference(lhs, rhs) | Series::PriorMax(lhs, rhs) => {
                     value_stack.push(SlotWorkItem::Series(lhs));
@@ -75,13 +84,17 @@ fn collect_extent_and_cond_slots(clause: &MatchClause) -> FxHashMap<Count, Flag>
                 Series::Value(inner) => value_stack.push(SlotWorkItem::Value(inner)),
             },
             SlotWorkItem::Value(cur) => match cur {
+                MatchValue::Read(slot, MatchProperty::FieldIndex) => {
+                    indexed.extend([*slot]);
+                    external.extend([*slot]);
+                }
                 MatchValue::Read(slot, _)
                 | MatchValue::LeadingGap(slot)
                 | MatchValue::TrailingGap(slot)
                 | MatchValue::AncestorCount(slot, _)
-                | MatchValue::ChildCount(slot, _) => external.extend([(*slot, Flag::Raised)]),
+                | MatchValue::ChildCount(slot, _) => external.extend([*slot]),
                 MatchValue::Between(lhs, rhs) => {
-                    external.extend([(*lhs, Flag::Raised), (*rhs, Flag::Raised)]);
+                    external.extend([*lhs, *rhs]);
                 }
                 MatchValue::Maximum(series) | MatchValue::DistinctCount(series) => {
                     value_stack.push(SlotWorkItem::Series(series));
@@ -114,34 +127,7 @@ fn collect_extent_and_cond_slots(clause: &MatchClause) -> FxHashMap<Count, Flag>
             },
         }
     }
-    external
-}
-
-/// Collect `EdgeKey::Equal.sibling` slots that are never referenced outside their own key edge.
-pub(super) fn collect_key_only_slots(clause: &MatchClause) -> FxHashSet<Count> {
-    let mut external = collect_extent_and_cond_slots(clause);
-    let mut key_siblings = FxHashSet::default();
-    let mut shape_stack = vec![&clause.root];
-    while let Some(cur) = shape_stack.pop() {
-        external.extend(cur.tests.iter().filter_map(|test| {
-            if let StructuralTest::Join { other_slot, .. } = test {
-                Some((*other_slot, Flag::Raised))
-            } else {
-                None
-            }
-        }));
-        key_siblings.extend(cur.edges.iter().filter_map(|edge| match edge.key {
-            EdgeKey::Equal { sibling, .. } => Some(sibling),
-            EdgeKey::Unkeyed => None,
-        }));
-        external.extend(cur.edges.iter().filter_map(|edge| match edge.key {
-            EdgeKey::Equal { owner, .. } => Some((owner, Flag::Raised)),
-            EdgeKey::Unkeyed => None,
-        }));
-        shape_stack.extend(cur.edges.iter().map(|edge| &edge.target));
-    }
-    key_siblings.retain(|slot| !external.contains_key(slot));
-    key_siblings
+    SlotReads { external, indexed }
 }
 
 /// Returns [`Flag::Raised`] if `val` requires parent/owner syntax context at runtime.

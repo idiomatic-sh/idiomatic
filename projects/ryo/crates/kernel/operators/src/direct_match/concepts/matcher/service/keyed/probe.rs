@@ -90,6 +90,7 @@ where
             {
                 let lo = idxs.partition_point(|cand_idx| {
                     dir_slot
+                        .active
                         .items
                         .get(cand_idx.0)
                         .is_some_and(|item| item.start_offset() <= plan.owner_bound.start)
