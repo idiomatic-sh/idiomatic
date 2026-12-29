@@ -1,0 +1,69 @@
+description = "Keep ordered sibling existence probes within the prefix fold supported by the plan."
+why = "Comparing each node with all later siblings can visit every pair. A prior static-name comparison uses the running minimum or maximum. Additional tests on the witness or a forward range invalidate that proof."
+
+query = '''
+let lines = select file, line, span from "filesystem.line" where glob_any(file, "**/*.ryoql");
+let first = group-min(from=lines, keys=[file], order=line);
+let last = group-max(from=lines, keys=[file], order=line);
+let limits = select a.file as file, a.span as head, z.span as tail from first as a join last as z on a.file = z.file;
+let sources = span-between(from=limits, start=head, end=tail, output=body);
+let checks = source-matches(from=sources, span=body, pattern="\bexists\s+(?:before\s+[^,{};]+|(?:before|after)\s+[^,{};]+\{[^;]*?\})\s+where\s+[\w-]+\.static_name\s*(?:<=?|>=?)\s*[\w-]+\.static_name\b", output=span);
+emit checks subject file key(span);
+'''
+
+[diagnostic]
+primary = "span"
+message = "This ordered name comparison cannot use the prior-sibling prefix fold."
+help = "Use a simple prior comparison if it preserves the reported node. Otherwise provide a bounded plan and a fourfold scaling test."
+
+[[scenarios]]
+id = "later-names"
+scenario = "An increasing sequence has no smaller later member. Each search would reach the end."
+given.include = ["**/*.ryoql"]
+given.files."rules/finding/query.ryoql" = '''
+match p: member { exists before next: member where next.static_name < p.static_name };
+emit p;
+'''
+then.findings = [{ path = "rules/finding/query.ryoql", line = 1 }]
+
+[[scenarios]]
+id = "later-filtered-names"
+scenario = "Filtering the later member still requires a forward scan."
+given.include = ["**/*.ryoql"]
+given.files."rules/finding/query.ryoql" = '''
+match p: member {
+    exists before next: member { has string } where next.static_name < p.static_name
+};
+emit p;
+'''
+then.findings = [{ path = "rules/finding/query.ryoql", line = 2 }]
+
+[[scenarios]]
+id = "filtered-witness"
+scenario = "A conditional witness requires more than a running extreme."
+given.include = ["**/*.ryoql"]
+given.files."rules/finding/query.ryoql" = '''
+match p: member {
+    exists after prev: member { has string } where prev.static_name >= p.static_name
+};
+emit p;
+'''
+then.findings = [{ path = "rules/finding/query.ryoql", line = 2 }]
+
+[[scenarios]]
+id = "running-maximum"
+scenario = "The prior maximum suffices for this ordered probe."
+given.include = ["**/*.ryoql"]
+given.files."rules/finding/query.ryoql" = '''
+match p: member { exists after prev: member where prev.static_name > p.static_name };
+emit p;
+'''
+
+[[scenarios]]
+id = "equality"
+scenario = "An equality lookup is keyed by name."
+given.include = ["**/*.ryoql"]
+given.files."rules/finding/query.ryoql" = '''
+match p: member { exists before next: member where next.static_name = p.static_name };
+emit p;
+'''

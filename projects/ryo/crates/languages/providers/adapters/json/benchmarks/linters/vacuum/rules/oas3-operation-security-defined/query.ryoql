@@ -16,7 +16,7 @@ match "json-text" {
             value: object {
                 has ss: member {
                     value: object {
-                        has def: member where def.static_name = m.static_name
+                        contains outside(object) def: member { parent object } where def.static_name = m.static_name
                     }
                 } where ss.static_name = "securitySchemes"
             }
@@ -53,7 +53,7 @@ match "json-text" {
             value: object {
                 has ss: member {
                     value: object {
-                        has def: member where def.static_name = m.static_name
+                        contains outside(object) def: member { parent object } where def.static_name = m.static_name
                     }
                 } where ss.static_name = "securitySchemes"
             }

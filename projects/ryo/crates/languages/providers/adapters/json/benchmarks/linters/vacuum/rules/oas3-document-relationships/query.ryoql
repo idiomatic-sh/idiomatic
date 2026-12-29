@@ -67,35 +67,36 @@ match "json-text" {
 };
 emit dv;
 
-match links: member {
-    value: object {
-        has member {
+match "json-text" {
+    has object {
+        exists has oa: member where oa.static_name = "openapi",
+        contains links: member {
             value: object {
-                has lm: member {
-                    value: lv: string where lv.static_name != ""
-                } where lm.static_name = "operationId"
+                has member {
+                    value: object {
+                        has lm: member {
+                            value: lv: string where lv.static_name != ""
+                        } where lm.static_name = "operationId"
+                    }
+                }
             }
-        }
-    },
-    exists ancestor "json-text" {
-        has object {
-            exists has oa: member where oa.static_name = "openapi",
-            not exists has pm: member {
-                value: object {
-                    has path_item: member {
-                        value: object {
-                            has op_m: member {
-                                value: object {
-                                    has oid: member {
-                                        value: ov: string where ov.static_name = lv.static_name
-                                    } where oid.static_name = "operationId"
-                                }
+        } where links.static_name = "links",
+        not exists has pm: member {
+            value: object {
+                contains outside(object) path_item: member {
+                    parent object,
+                    value: object {
+                        has op_m: member {
+                            value: object {
+                                has oid: member {
+                                    value: ov: string where ov.static_name = lv.static_name
+                                } where oid.static_name = "operationId"
                             }
                         }
                     }
                 }
-            } where pm.static_name = "paths"
-        }
+            }
+        } where pm.static_name = "paths"
     }
-} where links.static_name = "links";
+};
 emit lv;

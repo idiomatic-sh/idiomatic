@@ -22,7 +22,8 @@ match "json-text" {
         } where paths.static_name = "paths",
         not exists has gt: member {
             value: array {
-                has object {
+                contains outside(array) object {
+                    parent array,
                     has nm: member {
                         value: g: string where g.static_name = t.static_name
                     } where nm.static_name = "name"

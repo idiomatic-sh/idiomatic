@@ -14,7 +14,7 @@ match "json-text" {
         } where sec.static_name = "security",
         not exists has sd: member {
             value: object {
-                has def: member where def.static_name = m.static_name
+                contains outside(object) def: member { parent object } where def.static_name = m.static_name
             }
         } where sd.static_name = "securityDefinitions"
     }
@@ -47,7 +47,7 @@ match "json-text" {
         } where paths.static_name = "paths",
         not exists has sd: member {
             value: object {
-                has def: member where def.static_name = m.static_name
+                contains outside(object) def: member { parent object } where def.static_name = m.static_name
             }
         } where sd.static_name = "securityDefinitions"
     }

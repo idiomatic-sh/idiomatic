@@ -39,13 +39,50 @@ fn sorted_mapping_keys_increase_across_decimal_boundaries() {
 }
 
 #[test]
+fn reference_pairs_require_the_exact_missing_keys() {
+    for name in [
+        "json_reference_lookups",
+        "yaml_reference_lookups",
+        "json_swagger_security",
+        "yaml_swagger_security",
+    ] {
+        let spec = LINEARITY_SPECS
+            .iter()
+            .find(|spec| spec.shape == name)
+            .expect("lookup pair");
+        for n in [spec.n_small, spec.n_large] {
+            let input = (spec.generator)(n);
+            assert!(spec.expected_references(n).is_some());
+            assert_eq!(input.matches("missing").count(), n * spec.references.len());
+            assert!(
+                fixtures::verify_references(&input, std::io::empty(), spec.references, n).is_err()
+            );
+        }
+    }
+    let refset = &fixtures::REFERENCES[1..];
+    let keys = "missingTag0 missingOp0 missingAuth0";
+    let correct = r#"{"rule":"operation-tag-defined","start":0,"end":11}
+{"rule":"oas3-document-relationships","start":12,"end":22}
+{"rule":"oas3-operation-security-defined","start":23,"end":35}"#;
+    assert!(fixtures::verify_references(keys, correct.as_bytes(), refset, 1).is_ok());
+    assert!(
+        fixtures::verify_references(keys, correct.replace("22", "21").as_bytes(), refset, 1)
+            .is_err()
+    );
+    assert!(
+        fixtures::verify_references(keys, format!("{correct}\n{correct}").as_bytes(), refset, 1)
+            .is_err()
+    );
+}
+
+#[test]
 fn generates_every_torture_file_and_linearity_pair() -> Result<(), String> {
     let dir = tempfile::tempdir().map_err(|error| error.to_string())?;
     generate_synthetic_torture_fixtures(dir.path(), 0.01)?;
 
     assert_eq!(SYNTH_CASES.len(), 41);
     assert_eq!(REAL_CASES.len(), 16);
-    assert_eq!(LINEARITY_SPECS.len(), 21);
+    assert_eq!(LINEARITY_SPECS.len(), 25);
 
     for case in &SYNTH_CASES {
         let p = dir.path().join(case.rel_file);

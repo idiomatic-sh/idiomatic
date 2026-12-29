@@ -279,10 +279,11 @@ fn run_single_file_case(
     rel_file: &str,
     list_file: &Path,
     timeout: Duration,
+    expected_references: Option<(&fixtures::LinearitySpec, usize)>,
 ) -> Result<Result<TortureChildMetrics, String>, String> {
     fs::write(list_file, format!("{rel_file}\n"))
         .map_err(|err| format!("failed to write {}: {err}", list_file.display()))?;
-    let args = vec![
+    let mut args = vec![
         String::from("--mode"),
         mode.to_owned(),
         String::from("--repo-root"),
@@ -293,11 +294,28 @@ fn run_single_file_case(
         String::from("1"),
         String::from("--profile-stages"),
     ];
+    let dump = list_file.with_extension("jsonl");
+    if expected_references.is_some() {
+        args.push(String::from("--dump-jsonl"));
+        args.push(dump.display().to_string());
+    }
     match run_child_with_timeout(binary, &args, timeout)? {
         ChildOutcome::TimedOut => Ok(Err(String::from("TIMEOUT"))),
         ChildOutcome::Finished { rc, stdout, .. } => {
             if rc != 0 {
                 return Ok(Err(format!("ERR:{rc}")));
+            }
+            if let Some((spec, n)) = expected_references {
+                let input = (spec.generator)(n);
+                let output = fs::File::open(dump).map_err(|e| e.to_string())?;
+                if let Err(error) = fixtures::verify_references(
+                    &input,
+                    std::io::BufReader::new(output),
+                    spec.references,
+                    n,
+                ) {
+                    return Ok(Err(error));
+                }
             }
             match parse_child_metrics(&stdout) {
                 Ok(metrics) => Ok(Ok(metrics)),
@@ -376,7 +394,7 @@ pub(crate) fn run_torture_suite(args: &[String]) -> Result<(), String> {
         let sz_mb = meta.len() as f64 / 1_048_576.0;
         let list_file = tmp_dir.path().join(format!("case_{idx}.list"));
 
-        match run_single_file_case(&binary, mode, repo, rel, &list_file, timeout)? {
+        match run_single_file_case(&binary, mode, repo, rel, &list_file, timeout, None)? {
             Err(tag) if tag == "TIMEOUT" => {
                 println!(
                     "| {label} | {mode} | {sz_mb:.2} | — | **TIMEOUT >{}s** | — | — | — | — | — | — | — | — | — | — | — | — | — |",
@@ -493,10 +511,24 @@ pub(crate) fn run_torture_suite(args: &[String]) -> Result<(), String> {
             let list_1x = tmp_dir.path().join(format!("lin_{}_1x.list", spec.shape));
             let list_4x = tmp_dir.path().join(format!("lin_{}_4x.list", spec.shape));
 
-            let r1 =
-                run_single_file_case(&binary, spec.mode, &synth_dir, &rel_1x, &list_1x, timeout)?;
-            let r4 =
-                run_single_file_case(&binary, spec.mode, &synth_dir, &rel_4x, &list_4x, timeout)?;
+            let r1 = run_single_file_case(
+                &binary,
+                spec.mode,
+                &synth_dir,
+                &rel_1x,
+                &list_1x,
+                timeout,
+                spec.expected_references(n_small),
+            )?;
+            let r4 = run_single_file_case(
+                &binary,
+                spec.mode,
+                &synth_dir,
+                &rel_4x,
+                &list_4x,
+                timeout,
+                spec.expected_references(n_large),
+            )?;
 
             match (r1, r4) {
                 (Ok(m1), Ok(m4)) => {

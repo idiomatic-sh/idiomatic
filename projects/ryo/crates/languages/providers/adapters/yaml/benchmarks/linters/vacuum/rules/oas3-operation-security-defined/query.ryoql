@@ -48,7 +48,7 @@ match sec_list: @pair {
                     has ss: @pair {
                         value: "block-node" | "flow-node" {
                             has @mapping {
-                                has def_p: @pair where def_p.static_name = sec_p.static_name
+                                contains outside("block-mapping" | "flow-mapping") def_p: @pair { parent @mapping } where def_p.static_name = sec_p.static_name
                             }
                         }
                     } where ss.static_name = "securitySchemes"
@@ -82,7 +82,7 @@ match sec_list: @pair {
                     has ss: @pair {
                         value: "block-node" | "flow-node" {
                             has @mapping {
-                                has def_p: @pair where def_p.static_name = sec_p.static_name
+                                contains outside("block-mapping" | "flow-mapping") def_p: @pair { parent @mapping } where def_p.static_name = sec_p.static_name
                             }
                         }
                     } where ss.static_name = "securitySchemes"
@@ -114,7 +114,7 @@ match sec_list: @pair {
                     has ss: @pair {
                         value: "block-node" | "flow-node" {
                             has @mapping {
-                                has def_p: @pair where def_p.static_name = sec_p.static_name
+                                contains outside("block-mapping" | "flow-mapping") def_p: @pair { parent @mapping } where def_p.static_name = sec_p.static_name
                             }
                         }
                     } where ss.static_name = "securitySchemes"
@@ -146,7 +146,7 @@ match sec_list: @pair {
                     has ss: @pair {
                         value: "block-node" | "flow-node" {
                             has @mapping {
-                                has def_p: @pair where def_p.static_name = sec_p.static_name
+                                contains outside("block-mapping" | "flow-mapping") def_p: @pair { parent @mapping } where def_p.static_name = sec_p.static_name
                             }
                         }
                     } where ss.static_name = "securitySchemes"

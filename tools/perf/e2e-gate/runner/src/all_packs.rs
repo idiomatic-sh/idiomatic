@@ -859,7 +859,7 @@ mod tests {
             PackLanguage::YamlVacuum,
             ExpectationKind::RuleSpan,
             55,
-            160,
+            163,
         );
         let sample = b"openapi: '3.0.3'\ninfo:\n  title: Demo\n  version: '1.0'\npaths: {}\n";
         let hits = run_smoke(program, "openapi.yaml", sample);
@@ -883,7 +883,7 @@ mod tests {
             PackLanguage::JsonVacuum,
             ExpectationKind::RuleSpan,
             43,
-            127,
+            128,
         );
         let sample =
             br#"{"openapi": "3.0.3", "info": {"title": "Demo", "version": "1.0"}, "paths": {}}"#;

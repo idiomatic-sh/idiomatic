@@ -45,7 +45,7 @@ match sec_list: @pair {
         not exists has sd: @pair {
             value: "block-node" | "flow-node" {
                 has @mapping {
-                    has def_p: @pair where def_p.static_name = sec_p.static_name
+                    contains outside("block-mapping" | "flow-mapping") def_p: @pair { parent @mapping } where def_p.static_name = sec_p.static_name
                 }
             }
         } where sd.static_name = "securityDefinitions"
@@ -73,7 +73,7 @@ match sec_list: @pair {
         not exists has sd: @pair {
             value: "block-node" | "flow-node" {
                 has @mapping {
-                    has def_p: @pair where def_p.static_name = sec_p.static_name
+                    contains outside("block-mapping" | "flow-mapping") def_p: @pair { parent @mapping } where def_p.static_name = sec_p.static_name
                 }
             }
         } where sd.static_name = "securityDefinitions"
@@ -99,7 +99,7 @@ match sec_list: @pair {
         not exists has sd: @pair {
             value: "block-node" | "flow-node" {
                 has @mapping {
-                    has def_p: @pair where def_p.static_name = sec_p.static_name
+                    contains outside("block-mapping" | "flow-mapping") def_p: @pair { parent @mapping } where def_p.static_name = sec_p.static_name
                 }
             }
         } where sd.static_name = "securityDefinitions"
@@ -125,7 +125,7 @@ match sec_list: @pair {
         not exists has sd: @pair {
             value: "block-node" | "flow-node" {
                 has @mapping {
-                    has def_p: @pair where def_p.static_name = sec_p.static_name
+                    contains outside("block-mapping" | "flow-mapping") def_p: @pair { parent @mapping } where def_p.static_name = sec_p.static_name
                 }
             }
         } where sd.static_name = "securityDefinitions"

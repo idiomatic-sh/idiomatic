@@ -16,3 +16,11 @@ expected = [
 name = "accepts_defined_operation_tag"
 files = { "api.json" = "{\"openapi\":\"3.0.3\",\"info\":{\"title\":\"T\",\"version\":\"1.0\",\"description\":\"D\"},\"tags\":[{\"name\":\"pets\"}],\"paths\":{\"/items\":{\"get\":{\"operationId\":\"list\",\"tags\":[\"pets\"],\"responses\":{\"200\":{\"description\":\"ok\"}}}}}}" }
 expected = []
+
+[[cases]]
+name = "nested_names_do_not_declare_global_tags"
+files = { "api.json" = "{\"openapi\":\"3.0.1\",\"tags\":[{\"name\":\"pets\"},{\"extra\":{\"name\":\"dogs\"}},[{\"name\":\"birds\"}]],\"paths\":{\"/pets\":{\"get\":{\"tags\":[\"pets\",\"dogs\",\"birds\"]}}}}" }
+expected = [
+  { rule = "operation-tag-defined", file = "api.json", start = 129, end = 135 },
+  { rule = "operation-tag-defined", file = "api.json", start = 136, end = 143 },
+]

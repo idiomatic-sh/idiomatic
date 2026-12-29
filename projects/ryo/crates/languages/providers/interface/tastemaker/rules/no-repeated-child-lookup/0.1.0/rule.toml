@@ -1,0 +1,176 @@
+description = "Avoid nested child lookups inside collection exclusions."
+why = "A scan for each requested key can multiply two growing collections. This source check recognizes collection and ancestor probes with a nested property comparison. Confirm the cost by growing both sides in the scaling suite."
+
+query = '''
+let lines = select file, line, span from "filesystem.line" where glob_any(file, "**/*.ryoql");
+let first = group-min(from=lines, keys=[file], order=line);
+let last = group-max(from=lines, keys=[file], order=line);
+let limits = select a.file as file, a.span as head, z.span as tail from first as a join last as z on a.file = z.file;
+let sources = span-between(from=limits, start=head, end=tail, output=body);
+let scopes = source-matches(from=sources, span=body, pattern="\bmatch\s+[^;]+", output=clause);
+let scans = source-matches(from=scopes, span=clause, pattern="(?:\b(?:array|block-sequence|flow-sequence)\b[^{};]*\{\s*has\b|\b(?:contains|ancestor)\s+)[^;]*?\bnot\s+exists\s+has\b", output=outer);
+let searches = source-matches(from=scans, span=clause, pattern="\bnot\s+exists\s+has\s+[^{};,]+\{\s*(?:(?:(?:[\w-]+\s*:|has\s+)\s*[^{};,]+\{|(?:parent|(?:exists\s+)?has)\s+[^{};,]+,)\s*)+\bhas\s+[^{};,]+(?:\{\s*parent\s+[^,{};]+\}\s*|\{\s*(?:[\w-]+\s*:\s*[^{};,]+)?)?\bwhere\s+[\w-]+\.[\w-]+\s*=\s*[\w-]+\.[\w-]+", output=span);
+emit searches subject file key(span);
+'''
+
+[diagnostic]
+primary = "span"
+message = "A nested child search may rescan the collection for each outer binding."
+help = "Use a keyed lookup with an explicit collection boundary. Check present, missing and nested keys as both collections grow."
+
+[[scenarios]]
+id = "correlated-child-search"
+scenario = "Each requested item searches all declared objects for a matching value."
+given.include = ["**/*.ryoql"]
+given.files."rules/finding/query.ryoql" = '''
+match object {
+    has member { value: array { has t: string } },
+    not exists has tags: member {
+        value: array {
+            has object {
+                has name: member { value: g: string where g.static_name = t.static_name }
+            }
+        }
+    } where tags.static_name = "tags"
+};
+emit t;
+'''
+then.findings = [{ path = "rules/finding/query.ryoql", line = 3 }]
+
+[[scenarios]]
+id = "extra-existence-test"
+scenario = "A redundant member test still leaves a repeated lookup."
+given.include = ["**/*.ryoql"]
+given.files."rules/finding/query.ryoql" = '''
+match object {
+    has member { value: array { has t: string } },
+    not exists has tags: member {
+        value: array {
+            has object { exists has member,
+                has name: member { value: g: string where g.static_name = t.static_name }
+            }
+        }
+    } where tags.static_name = "tags"
+};
+emit t;
+'''
+then.findings = [{ path = "rules/finding/query.ryoql", line = 3 }]
+
+[[scenarios]]
+id = "member-with-parent"
+scenario = "Checking the immediate parent does not bound a scan."
+given.include = ["**/*.ryoql"]
+given.files."rules/finding/query.ryoql" = '''
+match object {
+    has member { value: array { has t: string } },
+    not exists has sd: member { value: object { has def: member { parent object } where def.static_name = t.static_name } }
+};
+emit t;
+'''
+then.findings = [{ path = "rules/finding/query.ryoql", line = 3 }]
+
+[[scenarios]]
+id = "other-child"
+scenario = "A different child check does not bound the lookup."
+given.include = ["**/*.ryoql"]
+given.files."rules/finding/query.ryoql" = '''
+match object {
+    has member { value: array { has t: string } },
+    not exists has tags: member {
+        value: array {
+            has object { has member,
+                has name: member { value: g: string where g.static_name = t.static_name }
+            }
+        }
+    } where tags.static_name = "tags"
+};
+emit t;
+'''
+then.findings = [{ path = "rules/finding/query.ryoql", line = 3 }]
+
+[[scenarios]]
+id = "direct-item-key"
+scenario = "A comparison can be made on the item itself."
+given.include = ["**/*.ryoql"]
+given.files."rules/finding/query.ryoql" = '''
+match object {
+    has member { value: array { has t: string } },
+    not exists has tags: member { value: array { has g: string where g.static_name = t.static_name } }
+};
+emit t;
+'''
+then.findings = [{ path = "rules/finding/query.ryoql", line = 3 }]
+
+[[scenarios]]
+id = "nested-block-sequence"
+scenario = "An extra parent condition does not bound the collection."
+given.include = ["**/*.ryoql"]
+given.files."rules/finding/query.ryoql" = '''
+match @mapping {
+    has @pair { value: "block-node" { has "block-sequence" { has "block-sequence-item" { has tv: "flow-node" } } } },
+    not exists has gt: @pair {
+        value: "block-node" { has "block-sequence" { has "block-sequence-item" {
+            parent "block-sequence",
+            has @node { has @mapping {
+                has np: @pair { value: nv: @node where nv.string_decoded = tv.string_decoded }
+            } }
+        } } }
+    }
+};
+emit tv;
+'''
+then.findings = [{ path = "rules/finding/query.ryoql", line = 3 }]
+
+[[scenarios]]
+id = "bounded-keyed-lookup"
+scenario = "A scoped keyed descendant lookup retains the root collection boundary."
+given.include = ["**/*.ryoql"]
+given.files."rules/finding/query.ryoql" = '''
+match object {
+    has member { value: array { has t: string } },
+    not exists has tags: member {
+        value: array {
+            contains outside(array) object { parent array,
+                has name: member { value: g: string where g.static_name = t.static_name }
+            }
+        }
+    } where tags.static_name = "tags"
+};
+emit t;
+'''
+
+[[scenarios]]
+id = "single-lookup"
+scenario = "One title is checked against the declarations."
+given.include = ["**/*.ryoql"]
+given.files."rules/finding/query.ryoql" = '''
+match object {
+    has info: member { value: object { has title: member { value: t: string } where title.static_name = "title" } } where info.static_name = "info",
+    not exists has tags: member {
+        value: array {
+            has object {
+                has name: member { value: g: string where g.static_name = t.static_name }
+            }
+        }
+    } where tags.static_name = "tags"
+};
+emit t;
+'''
+
+[[scenarios]]
+id = "literal-condition"
+scenario = "A fixed condition does not depend on an outer binding."
+given.include = ["**/*.ryoql"]
+given.files."rules/finding/query.ryoql" = '''
+match object {
+    has member { value: array { has t: string } },
+    not exists has tags: member {
+        value: array {
+            has object {
+                has name: member { value: g: string where g.static_name = "fixed" }
+            }
+        }
+    } where tags.static_name = "tags"
+};
+emit t;
+'''

@@ -51,6 +51,181 @@ fn sorted_mapping(n: usize, value: &str) -> String {
     out
 }
 
+// Grow declarations, hits and misses together. Repeated scans of one side
+// stay invisible when the other side has a fixed size.
+fn gen_json_reference_lookups(n: usize) -> String {
+    let mut out = String::from(r#"{"openapi":"3.0.3","tags":["#);
+    for i in 0..n {
+        if i != 0 {
+            out.push(',');
+        }
+        let _ = write!(&mut out, r#"{{"name":"known{i}"}}"#);
+    }
+    out.push_str(r#"],"paths":{"#);
+    for i in 0..n {
+        if i != 0 {
+            out.push(',');
+        }
+        let _ = write!(
+            &mut out,
+            r#""/p{i}":{{"get":{{"operationId":"op{i}","tags":["known{i}","missingTag{i}"],"security":[{{"auth{i}":[],"missingLocal{i}":[]}}]}}}}"#
+        );
+    }
+    out.push_str(r#"},"components":{"links":{"#);
+    for i in 0..n {
+        if i != 0 {
+            out.push(',');
+        }
+        let _ = write!(
+            &mut out,
+            r#""valid{i}":{{"operationId":"op{i}"}},"other{i}":{{"operationId":"missingOp{i}"}}"#
+        );
+    }
+    out.push_str(r#"},"securitySchemes":{"#);
+    for i in 0..n {
+        if i != 0 {
+            out.push(',');
+        }
+        let _ = write!(&mut out, r#""auth{i}":{{"type":"http","scheme":"basic"}}"#);
+    }
+    out.push_str(r#"}},"security":["#);
+    for i in 0..n {
+        if i != 0 {
+            out.push(',');
+        }
+        let _ = write!(&mut out, r#"{{"auth{i}":[],"missingAuth{i}":[]}}"#);
+    }
+    out.push_str("]}");
+    out
+}
+
+fn gen_yaml_reference_lookups(n: usize) -> String {
+    let mut out = String::from("openapi: 3.0.3\ntags:\n");
+    for i in 0..n {
+        let _ = writeln!(&mut out, "  - name: known{i}");
+    }
+    out.push_str("paths:\n");
+    for i in 0..n {
+        let _ = writeln!(
+            &mut out,
+            "  /p{i}:\n    get:\n      operationId: op{i}\n      tags: [known{i}, missingTag{i}]\n      security: [{{auth{i}: [], missingLocal{i}: []}}]"
+        );
+    }
+    out.push_str("components:\n  links:\n");
+    for i in 0..n {
+        let _ = writeln!(
+            &mut out,
+            "    valid{i}: {{operationId: op{i}}}\n    other{i}: {{operationId: missingOp{i}}}"
+        );
+    }
+    out.push_str("  securitySchemes:\n");
+    for i in 0..n {
+        let _ = writeln!(&mut out, "    auth{i}: {{type: http, scheme: basic}}");
+    }
+    out.push_str("security:\n");
+    for i in 0..n {
+        let _ = writeln!(&mut out, "  - {{auth{i}: [], missingAuth{i}: []}}");
+    }
+    out
+}
+
+fn gen_json_swagger_lookups(n: usize) -> String {
+    let mut defs = String::new();
+    let mut local = String::new();
+    let mut global = String::new();
+    for i in 0..n {
+        let sep = if i == 0 { "" } else { "," };
+        let _ = write!(&mut defs, r#"{sep}"auth{i}":{{"type":"basic"}}"#);
+        let _ = write!(&mut local, r#"{sep}{{"auth{i}":[],"missingLocal{i}":[]}}"#);
+        let _ = write!(&mut global, r#"{sep}{{"auth{i}":[],"missingAuth{i}":[]}}"#);
+    }
+    format!(
+        r#"{{"swagger":"2.0","securityDefinitions":{{{defs}}},"security":[{global}],"paths":{{"/p":{{"get":{{"security":[{local}]}}}}}}}}"#
+    )
+}
+
+fn gen_yaml_swagger_lookups(n: usize) -> String {
+    let mut out = String::from("swagger: '2.0'\nsecurityDefinitions:\n");
+    for i in 0..n {
+        let _ = writeln!(&mut out, "  auth{i}: {{type: basic}}");
+    }
+    out.push_str("security: [");
+    for i in 0..n {
+        if i != 0 {
+            out.push(',');
+        }
+        let _ = write!(&mut out, "{{auth{i}: [], missingAuth{i}: []}}");
+    }
+    out.push_str("]\npaths:\n  /p:\n    get:\n      security:\n");
+    for i in 0..n {
+        let _ = writeln!(&mut out, "        - {{auth{i}: [], missingLocal{i}: []}}");
+    }
+    out
+}
+
+const SWAGGER: [(&str, &str); 2] = [
+    ("oas2-operation-security-defined", "missingAuth"),
+    ("oas2-operation-security-defined", "missingLocal"),
+];
+
+pub(super) const REFERENCES: [(&str, &str); 4] = [
+    ("oas3-operation-security-defined", "missingLocal"),
+    ("operation-tag-defined", "missingTag"),
+    ("oas3-document-relationships", "missingOp"),
+    ("oas3-operation-security-defined", "missingAuth"),
+];
+
+/// Verify every missing key by rule and exact byte range, including JSON
+/// quotes. Extra findings for resolved names and duplicates also fail.
+pub(super) fn verify_references(
+    input: &str,
+    dump: impl std::io::BufRead,
+    references: &[(&str, &str)],
+    n: usize,
+) -> Result<(), String> {
+    #[derive(serde::Deserialize)]
+    struct Finding<'a> {
+        rule: &'a str,
+        start: usize,
+        end: usize,
+    }
+    let quoted = usize::from(input.starts_with('{'));
+    let mut expected = references
+        .iter()
+        .flat_map(|&(rule, key)| {
+            input.match_indices(key).map(move |(offset, _)| {
+                let digits = input[offset + key.len()..]
+                    .bytes()
+                    .take_while(u8::is_ascii_digit)
+                    .count();
+                (rule, offset - quoted, offset + key.len() + digits + quoted)
+            })
+        })
+        .collect::<std::collections::BTreeSet<_>>();
+    if expected.len() != n * references.len() {
+        return Err(format!(
+            "invalid reference fixture, found {} missing keys for n={n}",
+            expected.len()
+        ));
+    }
+    for line in dump.lines() {
+        let line = line.map_err(|error| error.to_string())?;
+        let hit: Finding<'_> = serde_json::from_str(&line).map_err(|e| e.to_string())?;
+        if let Some(&(name, _)) = references.iter().find(|&&(name, _)| name == hit.rule)
+            && !expected.remove(&(name, hit.start, hit.end))
+        {
+            return Err(format!("unexpected reference finding: {line}"));
+        }
+    }
+    if let Some(missing) = expected.first() {
+        return Err(format!(
+            "missing reference finding {missing:?} ({} total missing)",
+            expected.len()
+        ));
+    }
+    Ok(())
+}
+
 fn gen_yaml_wide_schemas(n: usize) -> String {
     let mut out = String::with_capacity(n * 64 + 128);
     out.push_str(
@@ -256,9 +431,16 @@ pub(crate) struct LinearitySpec {
     pub(crate) n_small: usize,
     pub(crate) n_large: usize,
     pub(super) generator: fn(usize) -> String,
+    pub(super) references: &'static [(&'static str, &'static str)],
 }
 
-pub(crate) const LINEARITY_SPECS: [LinearitySpec; 21] = [
+impl LinearitySpec {
+    pub(super) fn expected_references(&self, n: usize) -> Option<(&Self, usize)> {
+        (!self.references.is_empty()).then_some((self, n))
+    }
+}
+
+pub(crate) const LINEARITY_SPECS: [LinearitySpec; 25] = [
     LinearitySpec {
         shape: "py_tuple_dict",
         mode: "python",
@@ -266,6 +448,7 @@ pub(crate) const LINEARITY_SPECS: [LinearitySpec; 21] = [
         n_small: 2000,
         n_large: 8000,
         generator: gen_py_tuple_dict,
+        references: &[],
     },
     LinearitySpec {
         shape: "py_wide_dict",
@@ -274,6 +457,7 @@ pub(crate) const LINEARITY_SPECS: [LinearitySpec; 21] = [
         n_small: 2500,
         n_large: 10000,
         generator: gen_py_wide_dict,
+        references: &[],
     },
     LinearitySpec {
         shape: "ts_wide_obj",
@@ -282,6 +466,7 @@ pub(crate) const LINEARITY_SPECS: [LinearitySpec; 21] = [
         n_small: 3000,
         n_large: 12000,
         generator: gen_ts_wide_obj,
+        references: &[],
     },
     LinearitySpec {
         shape: "go_wide_var",
@@ -290,6 +475,7 @@ pub(crate) const LINEARITY_SPECS: [LinearitySpec; 21] = [
         n_small: 2000,
         n_large: 8000,
         generator: gen_go_wide_var,
+        references: &[],
     },
     LinearitySpec {
         shape: "yaml_wide_schemas",
@@ -298,6 +484,7 @@ pub(crate) const LINEARITY_SPECS: [LinearitySpec; 21] = [
         n_small: 1000,
         n_large: 4000,
         generator: gen_yaml_wide_schemas,
+        references: &[],
     },
     LinearitySpec {
         shape: "json_wide_members",
@@ -306,6 +493,7 @@ pub(crate) const LINEARITY_SPECS: [LinearitySpec; 21] = [
         n_small: 5000,
         n_large: 20000,
         generator: gen_json_wide_members,
+        references: &[],
     },
     LinearitySpec {
         shape: "html_wide_elements",
@@ -314,6 +502,7 @@ pub(crate) const LINEARITY_SPECS: [LinearitySpec; 21] = [
         n_small: 5000,
         n_large: 20000,
         generator: gen_html_wide_elements,
+        references: &[],
     },
     LinearitySpec {
         shape: "css_wide_decls",
@@ -322,6 +511,7 @@ pub(crate) const LINEARITY_SPECS: [LinearitySpec; 21] = [
         n_small: 4000,
         n_large: 16000,
         generator: gen_css_wide_decls,
+        references: &[],
     },
     LinearitySpec {
         shape: "md_links",
@@ -330,6 +520,7 @@ pub(crate) const LINEARITY_SPECS: [LinearitySpec; 21] = [
         n_small: 2500,
         n_large: 10000,
         generator: gen_md_links,
+        references: &[],
     },
     LinearitySpec {
         shape: "vale_prose",
@@ -338,6 +529,7 @@ pub(crate) const LINEARITY_SPECS: [LinearitySpec; 21] = [
         n_small: 2000,
         n_large: 8000,
         generator: gen_vale_prose,
+        references: &[],
     },
     LinearitySpec {
         shape: "rust_match",
@@ -346,6 +538,7 @@ pub(crate) const LINEARITY_SPECS: [LinearitySpec; 21] = [
         n_small: 3750,
         n_large: 15000,
         generator: gen_rust_match,
+        references: &[],
     },
     LinearitySpec {
         shape: "sql_queries",
@@ -354,6 +547,7 @@ pub(crate) const LINEARITY_SPECS: [LinearitySpec; 21] = [
         n_small: 1250,
         n_large: 5000,
         generator: gen_sql_queries,
+        references: &[],
     },
     LinearitySpec {
         shape: "toml_sections",
@@ -362,6 +556,7 @@ pub(crate) const LINEARITY_SPECS: [LinearitySpec; 21] = [
         n_small: 875,
         n_large: 3500,
         generator: gen_toml_sections,
+        references: &[],
     },
     LinearitySpec {
         shape: "bash_commands",
@@ -370,6 +565,7 @@ pub(crate) const LINEARITY_SPECS: [LinearitySpec; 21] = [
         n_small: 1250,
         n_large: 5000,
         generator: gen_bash_commands,
+        references: &[],
     },
     LinearitySpec {
         shape: "elixir_defs",
@@ -378,6 +574,7 @@ pub(crate) const LINEARITY_SPECS: [LinearitySpec; 21] = [
         n_small: 1250,
         n_large: 5000,
         generator: gen_elixir_defs,
+        references: &[],
     },
     LinearitySpec {
         shape: "haskell_defs",
@@ -386,6 +583,7 @@ pub(crate) const LINEARITY_SPECS: [LinearitySpec; 21] = [
         n_small: 1250,
         n_large: 5000,
         generator: gen_haskell_defs,
+        references: &[],
     },
     LinearitySpec {
         shape: "tm_match",
@@ -394,6 +592,7 @@ pub(crate) const LINEARITY_SPECS: [LinearitySpec; 21] = [
         n_small: 3750,
         n_large: 15000,
         generator: gen_rust_match,
+        references: &[],
     },
     LinearitySpec {
         shape: "json_members",
@@ -402,6 +601,43 @@ pub(crate) const LINEARITY_SPECS: [LinearitySpec; 21] = [
         n_small: 5000,
         n_large: 20000,
         generator: gen_json_wide_members,
+        references: &[],
+    },
+    LinearitySpec {
+        shape: "json_reference_lookups",
+        mode: "json-vacuum",
+        ext: "json",
+        n_small: 1024,
+        n_large: 4096,
+        generator: gen_json_reference_lookups,
+        references: &REFERENCES,
+    },
+    LinearitySpec {
+        shape: "yaml_reference_lookups",
+        mode: "yaml-vacuum",
+        ext: "yaml",
+        n_small: 1024,
+        n_large: 4096,
+        generator: gen_yaml_reference_lookups,
+        references: &REFERENCES,
+    },
+    LinearitySpec {
+        shape: "json_swagger_security",
+        mode: "json-vacuum",
+        ext: "json",
+        n_small: 1024,
+        n_large: 4096,
+        generator: gen_json_swagger_lookups,
+        references: &SWAGGER,
+    },
+    LinearitySpec {
+        shape: "yaml_swagger_security",
+        mode: "yaml-vacuum",
+        ext: "yaml",
+        n_small: 1024,
+        n_large: 4096,
+        generator: gen_yaml_swagger_lookups,
+        references: &SWAGGER,
     },
     LinearitySpec {
         shape: "yaml_sorted_mapping",
@@ -410,6 +646,7 @@ pub(crate) const LINEARITY_SPECS: [LinearitySpec; 21] = [
         n_small: 4000,
         n_large: 16000,
         generator: gen_yaml_sorted_mapping,
+        references: &[],
     },
     LinearitySpec {
         shape: "yaml_sorted_nested",
@@ -418,6 +655,7 @@ pub(crate) const LINEARITY_SPECS: [LinearitySpec; 21] = [
         n_small: 1000,
         n_large: 4000,
         generator: gen_yaml_sorted_nested,
+        references: &[],
     },
     LinearitySpec {
         shape: "yaml_schemas",
@@ -426,6 +664,7 @@ pub(crate) const LINEARITY_SPECS: [LinearitySpec; 21] = [
         n_small: 1000,
         n_large: 4000,
         generator: gen_yaml_wide_schemas,
+        references: &[],
     },
 ];
 
