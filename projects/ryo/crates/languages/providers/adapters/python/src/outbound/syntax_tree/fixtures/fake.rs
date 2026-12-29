@@ -52,7 +52,7 @@ struct FakeTree {
 }
 
 /// Node handle in `FakeTree`.
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
 enum FakeNode {
     /// Synthetic `Module` root.
     Root,

@@ -2,6 +2,7 @@
 
 use crate::domain::syntax::types::LexemeText;
 use core::borrow::Borrow;
+use core::hash::{Hash, Hasher};
 use core::ops::Deref;
 use ra_ap_syntax::{GreenNode, SyntaxKind};
 use rustc_hash::FxHashMap;
@@ -52,6 +53,17 @@ impl PartialEq for RaNode<'_> {
 }
 
 impl Eq for RaNode<'_> {}
+impl Hash for RaNode<'_> {
+    fn hash<H>(&self, state: &mut H)
+    where
+        H: Hasher,
+    {
+        self.start.hash(state);
+        self.ordinal.hash(state);
+        self.green.0.kind().hash(state);
+        self.green.0.text_len().hash(state);
+    }
+}
 
 /// Domain byte-span key indexing lazily resolved qualified names.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]

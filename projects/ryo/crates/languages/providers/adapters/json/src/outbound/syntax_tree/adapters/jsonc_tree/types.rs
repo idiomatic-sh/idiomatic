@@ -10,7 +10,7 @@ use ryo_parser_json::{JsonField, JsonNodeKind, JsonParserStorage};
 pub(super) struct SourceText<'a>(pub(super) &'a str);
 
 /// Opaque 4-byte `SyntaxTreeServicePort::Node` handle indexing into the flat preorder node array.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(crate) struct JsonNode(pub(crate) u32);
 
 /// Reusable worker-local scratch storage for flat JSON walks.

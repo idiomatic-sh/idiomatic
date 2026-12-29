@@ -2,6 +2,7 @@
 
 use super::constants::RETAIN_TOKEN_CAP;
 use crate::domain::tokens::types::Token;
+use core::hash::{Hash, Hasher};
 use rustc_hash::FxHashMap;
 use ryo_language::walk::concepts::syntax_stream::schema::{BindingAccess, BindingState};
 use ryo_language::walk::concepts::syntax_tree::schema::{SiblingEdges, TokenSignificance};
@@ -122,9 +123,26 @@ impl PartialEq for HtmlInner<'_> {
 }
 
 impl Eq for HtmlInner<'_> {}
+impl Hash for HtmlInner<'_> {
+    fn hash<H>(&self, state: &mut H)
+    where
+        H: Hasher,
+    {
+        core::mem::discriminant(self).hash(state);
+        match self {
+            Self::Document(_) => {}
+            Self::DocumentType(node) => node.span.hash(state),
+            Self::Element(node) => node.span.hash(state),
+            Self::Attribute(node) => node.span.hash(state),
+            Self::Text(node) => node.span.hash(state),
+            Self::Comment(node) => node.span.hash(state),
+            Self::DocumentFragment(node) => node.span.hash(state),
+        }
+    }
+}
 
 /// Opaque zero-copy `SyntaxTreeServicePort::Node` handle for HTML5 DOM trees.
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
 pub(crate) struct HtmlNode<'ast> {
     /// Borrowed reference into the live `swc_html_ast::Document`.
     pub(crate) inner: HtmlInner<'ast>,

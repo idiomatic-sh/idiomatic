@@ -8,6 +8,7 @@ use super::schema::{
 use crate::connection::errors::WalkError;
 use crate::walk::concepts::syntax_stream::schema::{FlowRegion, RawComment, SyntaxValue};
 use crate::{ByteSpan, FieldCode, Flag, KindBits, Offset, SyntaxProperty};
+use core::hash::Hash;
 
 /// Engine-supplied zero-copy preorder callback honored by `SyntaxTreeServicePort::Preorder`.
 ///
@@ -62,7 +63,7 @@ pub trait PreorderWalkServicePort {
 /// zero ancestor stacks, zero pruning policy, and zero telemetry orchestration.
 pub trait SyntaxTreeServicePort {
     /// Opaque zero-copy handle into the live native syntax tree.
-    type Node: Copy + Eq;
+    type Node: Copy + Eq + Hash;
 
     /// Bound preorder traversal session pairing this tree with one engine-owned visitor.
     type Preorder<'a, V: PreorderVisitorServicePort<Self::Node> + 'a>: PreorderWalkServicePort

@@ -2,6 +2,7 @@
 
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::types::Kind;
+use core::hash::{Hash, Hasher};
 use oxc_allocator::{Address, Allocator, GetAddress as _};
 use oxc_ast::ast::{
     AssignmentTargetPropertyIdentifier, CatchParameter, FormalParameter, FormalParameterRest,
@@ -279,6 +280,29 @@ impl PartialEq for OxcNode<'_> {
 }
 
 impl Eq for OxcNode<'_> {}
+impl Hash for OxcNode<'_> {
+    fn hash<H>(&self, state: &mut H)
+    where
+        H: Hasher,
+    {
+        // Span and tag can be deferred. Only the underlying syntax identity
+        // and field remain invariant when materializing an existing handle.
+        self.field.hash(state);
+        core::mem::discriminant(&self.kind).hash(state);
+        match self.kind {
+            OxcKind::Native(node) => node.address().hash(state),
+            OxcKind::ParameterProperty(node)
+            | OxcKind::ParameterDefault(node)
+            | OxcKind::AnnotatedParam(node)
+            | OxcKind::AnnotatedParamBare(node) => node.span.hash(state),
+            OxcKind::AssignTargetDefault(node) => node.span.hash(state),
+            OxcKind::AnnotatedRest(node) => node.span.hash(state),
+            OxcKind::AnnotatedCatch(node) => node.span.hash(state),
+            OxcKind::AnnotatedVarDecl(node) => node.span.hash(state),
+            OxcKind::SyntheticIdentifier(span) => span.hash(state),
+        }
+    }
+}
 
 /// Borrowed inputs used to construct a live read-only `OxcTreeReader`.
 pub(super) struct OxcTreeInput<'ast, I, D> {

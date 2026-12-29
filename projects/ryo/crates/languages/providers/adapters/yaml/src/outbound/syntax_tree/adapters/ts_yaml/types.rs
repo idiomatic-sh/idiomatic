@@ -29,7 +29,7 @@ pub(crate) enum OptionalIdx {
 pub(super) struct SpanError;
 
 /// Opaque 4-byte `SyntaxTreeServicePort::Node` handle indexing into the flat preorder node array.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(crate) struct YamlNode(pub(crate) u32);
 
 /// Per-worker reusable `ryo_parser_yaml` storage plus bounded comment and diagnostic scratch for `ts_yaml`.

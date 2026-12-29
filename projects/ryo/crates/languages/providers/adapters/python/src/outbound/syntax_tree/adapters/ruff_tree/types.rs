@@ -12,6 +12,7 @@ use super::passes::semantic::PySemantic;
 use super::passes::semantic_types::SemanticScratch;
 use crate::domain::labels::types::Field;
 use compact_str::CompactString;
+use core::hash::{Hash, Hasher};
 use ruff_python_ast::{AnyNodeRef, Mod, ModExpression, PythonVersion};
 use ruff_python_parser::Parsed;
 use ruff_text_size::{Ranged as _, TextRange};
@@ -222,6 +223,15 @@ impl PartialEq for PyNode<'_> {
 }
 
 impl Eq for PyNode<'_> {}
+impl Hash for PyNode<'_> {
+    fn hash<H>(&self, state: &mut H)
+    where
+        H: Hasher,
+    {
+        self.ast.kind().hash(state);
+        self.ast.range().hash(state);
+    }
+}
 
 /// Validated or byte-length-preserving repaired UTF-8 source text for one file.
 #[derive(Clone, Copy, Debug)]
