@@ -1,3 +1,3 @@
 //! Concrete parser adapters implementing `SyntaxTreeOutboundPort`.
 
-pub(crate) mod swc_html_tree;
+pub(crate) mod html5gum_tree;

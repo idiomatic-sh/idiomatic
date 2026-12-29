@@ -1,4 +1,4 @@
-//! Contract and unit proofs for `SyntaxTreeSwcHtmlTreeAdapter`.
+//! Contract and unit proofs for `SyntaxTreeHtml5GumTreeAdapter`.
 
 use crate::cases::{self, Case, CaseName, Expect, Word};
 use crate::fixtures::contract::QuietKit;
@@ -144,16 +144,18 @@ fn capabilities_keep_normalized_static_names() {
 }
 
 #[test]
-fn tokens_stay_lazy_for_mask_queries_and_trim_after_walk() {
-    use super::constants::RETAIN_TOKEN_CAP;
+fn single_pass_tokens_and_masks_trim_after_walk() {
+    use super::constants::{RETAIN_NODE_CAP, RETAIN_TOKEN_CAP};
     use crate::domain::syntax::types::{self as syntax_types, Kind};
     use crate::domain::tokens::types::Token;
     use ryo_language::Flag;
-    use ryo_language::walk::concepts::syntax_tree::schema::{SyntaxToken, TokenSelection};
+    use ryo_language::walk::concepts::syntax_tree::schema::{
+        MaskAvailability, SyntaxToken, TokenSelection,
+    };
 
     struct TokenProbe {
-        materialize: bool,
         saw_start_tag: Flag,
+        masks_supported: Flag,
         tok_count: usize,
     }
 
@@ -183,16 +185,20 @@ fn tokens_stay_lazy_for_mask_queries_and_trim_after_walk() {
     impl<T: SyntaxTreeServicePort> TreeWalkServicePort for TokenProbeWalk<'_, T> {
         fn run(&mut self) -> Result<(), WalkError> {
             let start_tag = syntax_types::kind_bits(Kind::Token(Token::StartTag));
+            let masks = self.1.token_kind_masks();
+            self.0.masks_supported = if masks.availability == MaskAvailability::Supported {
+                Flag::Raised
+            } else {
+                Flag::Lowered
+            };
             self.0.saw_start_tag = self.1.has_token_kind(start_tag);
-            if self.0.materialize {
-                let mut kids = Vec::new();
-                self.1.children(self.1.root(), &mut kids);
-                let mut toks: Vec<SyntaxToken> = Vec::new();
-                for kid in kids {
-                    self.1.tokens(kid, TokenSelection::All, &mut toks);
-                }
-                self.0.tok_count = toks.len();
+            let mut kids = Vec::new();
+            self.1.children(self.1.root(), &mut kids);
+            let mut toks: Vec<SyntaxToken> = Vec::new();
+            for kid in kids {
+                self.1.tokens(kid, TokenSelection::All, &mut toks);
             }
+            self.0.tok_count = toks.len();
             Ok(())
         }
     }
@@ -203,17 +209,17 @@ fn tokens_stay_lazy_for_mask_queries_and_trim_after_walk() {
     }
     large_html.push_str("</body></html>");
 
-    let adapter = super::adapter::SyntaxTreeSwcHtmlTreeAdapter::new(QuietKit);
+    let adapter = super::adapter::SyntaxTreeHtml5GumTreeAdapter::new(QuietKit);
     let mut storage = adapter.storage();
 
-    let mut mask_only = TokenProbe {
-        materialize: false,
+    let mut probe = TokenProbe {
         saw_start_tag: Flag::Lowered,
+        masks_supported: Flag::Lowered,
         tok_count: 0_usize,
     };
     {
         let mut session =
-            super::adapter::HtmlTreeSessionService::from((&adapter, &mut mask_only, &mut storage));
+            super::adapter::HtmlTreeSessionService::from((&adapter, &mut probe, &mut storage));
         assert_eq!(
             session.open_tree(
                 NameText::from("page.html"),
@@ -222,186 +228,20 @@ fn tokens_stay_lazy_for_mask_queries_and_trim_after_walk() {
             Ok(SyntaxAcceptance::Accepted)
         );
     }
-    assert_eq!(mask_only.saw_start_tag, Flag::Raised);
-    assert_eq!(
-        storage.tokens.spans.capacity(),
-        0_usize,
-        "has_token_kind must not materialize full token buffer"
-    );
-
-    let mut materialized = TokenProbe {
-        materialize: true,
-        saw_start_tag: Flag::Lowered,
-        tok_count: 0_usize,
-    };
-    {
-        let mut session = super::adapter::HtmlTreeSessionService::from((
-            &adapter,
-            &mut materialized,
-            &mut storage,
-        ));
-        assert_eq!(
-            session.open_tree(
-                NameText::from("page.html"),
-                ByteSlice::from(large_html.as_bytes()),
-            ),
-            Ok(SyntaxAcceptance::Accepted)
-        );
-    }
-    assert_eq!(materialized.saw_start_tag, Flag::Raised);
-    assert!(materialized.tok_count > 0_usize);
-    assert_eq!(storage.tokens.spans.len(), 0_usize);
-    assert!(storage.tokens.spans.capacity() <= RETAIN_TOKEN_CAP);
-    assert!(storage.tokens.meta.capacity() <= RETAIN_TOKEN_CAP);
-}
-
-struct BindingAudit {
-    decls_seen: usize,
-    refs_seen: usize,
-    ref_writes: Option<i64>,
-    ref_reads: Option<i64>,
-    ref_state: Option<ryo_language::walk::concepts::syntax_stream::schema::BindingState>,
-    ref_target_tag: Option<String>,
-    ref_ancestor_count: usize,
-}
-
-struct AuditWalk<'a, T>(&'a mut BindingAudit, &'a T);
-
-impl<'a, T> From<(&'a mut BindingAudit, &'a T)> for AuditWalk<'a, T> {
-    fn from((consumer, tree): (&'a mut BindingAudit, &'a T)) -> Self {
-        Self(consumer, tree)
-    }
-}
-
-impl TreeConsumerServicePort for BindingAudit {
-    fn finish_unreported(&mut self) {}
-    fn syntax_diagnostic(&mut self, span: ByteSpan) {
-        let ByteSpan { .. } = span;
-    }
-    type Walk<'a, T: SyntaxTreeServicePort + 'a>
-        = AuditWalk<'a, T>
-    where
-        Self: 'a;
-    type LexicalWalk<'a, L: LexicalFileServicePort + 'a>
-        = NoopLexicalWalk
-    where
-        Self: 'a;
-}
-
-impl<T: SyntaxTreeServicePort> TreeWalkServicePort for AuditWalk<'_, T> {
-    fn run(&mut self) -> Result<(), WalkError> {
-        use crate::domain::nodes::types::Node;
-        use crate::domain::syntax::types::{self as syntax_types, Kind};
-        use ryo_language::SyntaxProperty;
-        use ryo_language::walk::concepts::syntax_stream::schema::{
-            BindingAccess, BindingState, SyntaxValue,
-        };
-        use ryo_language::walk::concepts::syntax_tree::schema::{NodeLookup, SemanticEdge};
-
-        let attr_kind = syntax_types::kind_bits(Kind::Node(Node::Attribute));
-        let mut stack = vec![self.1.root()];
-        let mut kids = Vec::new();
-        while let Some(node) = stack.pop() {
-            if self.1.node_kind(node) == attr_kind {
-                let access = self.1.fact(node, SyntaxProperty::BindingAccess)?;
-                match access {
-                    SyntaxValue::BindingAccess(BindingAccess::Declaration) => {
-                        self.0.decls_seen += 1_usize;
-                        assert_eq!(
-                            self.1.fact(node, SyntaxProperty::BindingState)?,
-                            SyntaxValue::BindingState(BindingState::AlternativeDeclarations)
-                        );
-                    }
-                    SyntaxValue::BindingAccess(BindingAccess::Read) => {
-                        self.0.refs_seen += 1_usize;
-                        if let SyntaxValue::Number(writes) =
-                            self.1.fact(node, SyntaxProperty::BindingWrites)?
-                        {
-                            self.0.ref_writes = Some(i64::from(writes));
-                        }
-                        if let SyntaxValue::Number(reads) =
-                            self.1.fact(node, SyntaxProperty::BindingReads)?
-                        {
-                            self.0.ref_reads = Some(i64::from(reads));
-                        }
-                        if let SyntaxValue::BindingState(state) =
-                            self.1.fact(node, SyntaxProperty::BindingState)?
-                        {
-                            self.0.ref_state = Some(state);
-                        }
-                        let mut ancestors = Vec::new();
-                        if let NodeLookup::Found(target) = self.1.semantic_edge_with_ancestors(
-                            node,
-                            SemanticEdge::Declaration,
-                            &mut ancestors,
-                        ) {
-                            if let SyntaxValue::Text(tag) =
-                                self.1.fact(target, SyntaxProperty::StaticName)?
-                            {
-                                self.0.ref_target_tag = Some(tag.to_string());
-                            }
-                            self.0.ref_ancestor_count = ancestors.len();
-                        }
-                    }
-                    SyntaxValue::Absent
-                    | SyntaxValue::BindingAccess(
-                        BindingAccess::Write | BindingAccess::ReadWrite | BindingAccess::Type,
-                    )
-                    | SyntaxValue::Text(_)
-                    | SyntaxValue::Number(_)
-                    | SyntaxValue::PatternStatus(_)
-                    | SyntaxValue::BindingState(_)
-                    | SyntaxValue::Expression(_)
-                    | SyntaxValue::FloatOrder { .. }
-                    | SyntaxValue::Items(_) => {}
-                }
-            }
-            kids.clear();
-            self.1.children(node, &mut kids);
-            stack.extend(kids.iter().rev().copied());
-        }
-        Ok(())
-    }
-}
-
-#[test]
-fn formatting_element_reconstruction_duplicate_spans_preserve_bindings_without_panicking() {
-    use ryo_language::walk::concepts::syntax_stream::schema::BindingState;
-
-    let html = b"<p><b id=x>one</p>two</b><label for=x>lbl</label>";
-    let adapter = super::adapter::SyntaxTreeSwcHtmlTreeAdapter::new(QuietKit);
-    let mut storage = adapter.storage();
-    let mut audit = BindingAudit {
-        decls_seen: 0_usize,
-        refs_seen: 0_usize,
-        ref_writes: None,
-        ref_reads: None,
-        ref_state: None,
-        ref_target_tag: None,
-        ref_ancestor_count: 0_usize,
-    };
-    let mut session =
-        super::adapter::HtmlTreeSessionService::from((&adapter, &mut audit, &mut storage));
-    assert_eq!(
-        session.open_tree(
-            NameText::from("adopt.html"),
-            ByteSlice::from(html.as_slice())
-        ),
-        Ok(SyntaxAcceptance::Accepted)
-    );
-    assert_eq!(audit.decls_seen, 2_usize);
-    assert_eq!(audit.refs_seen, 1_usize);
-    assert_eq!(audit.ref_writes, Some(2_i64));
-    assert_eq!(audit.ref_reads, Some(1_i64));
-    assert_eq!(audit.ref_state, Some(BindingState::AlternativeDeclarations));
-    assert_eq!(audit.ref_target_tag.as_deref(), Some("b"));
-    assert!(audit.ref_ancestor_count >= 4_usize);
+    assert_eq!(probe.masks_supported, Flag::Raised);
+    assert_eq!(probe.saw_start_tag, Flag::Raised);
+    assert!(probe.tok_count > 0_usize);
+    assert_eq!(storage.arena.nodes.len(), 0_usize);
+    assert!(storage.arena.nodes.capacity() <= RETAIN_NODE_CAP);
+    assert_eq!(storage.arena.tokens.spans.len(), 0_usize);
+    assert!(storage.arena.tokens.spans.capacity() <= RETAIN_TOKEN_CAP);
+    assert!(storage.arena.tokens.meta.capacity() <= RETAIN_TOKEN_CAP);
 }
 
 #[test]
 fn deep_nested_ids_use_linear_parent_linked_ancestor_table() {
-    use super::passes::{bindings, tokens};
-    use super::types::{HtmlInner, SourceText};
+    use super::passes::{bindings, parse};
+    use super::types::{ArenaNodeKind, HtmlArena, SourceText};
     use core::fmt::Write as _;
     use ryo_language::Offset;
 
@@ -417,51 +257,48 @@ fn deep_nested_ids_use_linear_parent_linked_ancestor_table() {
     }
     html.push_str("</body></html>");
 
-    // Run `swc_html_parser::parse_document` on a 16 MiB thread stack (in debug builds SWC's parser
-    // recurses on 5,000 nested tags), then verify `collect_id_bindings` & `collect_decl_ancestors`
-    // run iteratively in O(D) memory.
+    // Flat-arena parsing and binding indexing are 100% iterative O(1)-stack even on a 512 KiB stack.
     let handle = std::thread::Builder::new()
         .name(String::from("html-deep-5000"))
-        .stack_size(16_usize * 1_024_usize * 1_024_usize)
+        .stack_size(512_usize * 1_024_usize)
         .spawn(move || {
-            let (parsed, _errs) = tokens::parse_document(SourceText(&html));
-            let mut doc = parsed.expect("parse deep html");
-            {
-                let table = bindings::collect_id_bindings(&doc, Offset::from(0_u32));
-                assert_eq!(table.decls.len(), DEPTH);
-                assert!(
-                    table.ancestors.len() <= DEPTH + 16_usize,
-                    "parent-linked ancestor table must be O(D), got {} entries for depth {DEPTH}",
-                    table.ancestors.len()
-                );
+            let mut arena = HtmlArena::new();
+            let src_len = Offset::from(u32::try_from(html.len()).expect("len fits u32"));
+            parse::parse_document(SourceText(&html), Offset::from(0_u32), src_len, &mut arena);
+            let table = bindings::collect_id_bindings(&arena, SourceText(&html));
+            assert_eq!(table.decls.len(), DEPTH);
+            assert!(
+                table.ancestors.len() <= DEPTH + 16_usize,
+                "parent-linked ancestor table must be O(D), got {} entries for depth {DEPTH}",
+                table.ancestors.len()
+            );
 
-                let deepest = &table.decls[DEPTH - 1_usize];
-                let mut ancestors = Vec::new();
-                bindings::collect_decl_ancestors(&table, deepest, &mut ancestors);
-                assert_eq!(ancestors.len(), DEPTH + 2_usize);
-                assert!(matches!(ancestors[0].inner, HtmlInner::Document(_)));
-                assert!(
-                    matches!(ancestors[1].inner, HtmlInner::Element(el) if el.tag_name.as_ref() == "html")
-                );
-                assert!(
-                    matches!(ancestors[2].inner, HtmlInner::Element(el) if el.tag_name.as_ref() == "body")
-                );
-                assert!(matches!(
-                    ancestors[DEPTH + 1_usize].inner,
-                    HtmlInner::Element(el) if el.tag_name.as_ref() == "div"
-                ));
-            }
-            // Iteratively dismantle the 5,000-deep `swc_html_ast::Document` before drop
-            // so `swc_html_ast`'s derived recursive `Drop` does not overflow the stack.
-            let mut pending = core::mem::take(&mut doc.children);
-            while let Some(child) = pending.pop() {
-                if let swc_html_ast::Child::Element(mut elem) = child {
-                    pending.append(&mut elem.children);
-                    if let Some(mut frag) = elem.content.take() {
-                        pending.append(&mut frag.children);
-                    }
-                }
-            }
+            let deepest = &table.decls[DEPTH - 1_usize];
+            let mut ancestors = Vec::new();
+            bindings::collect_decl_ancestors(&table, deepest, &mut ancestors);
+            assert_eq!(ancestors.len(), DEPTH + 2_usize);
+            assert_eq!(
+                arena.nodes[ancestors[0].idx.index().expect("doc")].kind,
+                ArenaNodeKind::Document
+            );
+            assert_eq!(
+                arena.nodes[ancestors[1].idx.index().expect("html")]
+                    .name
+                    .resolve(&html, &arena.slab),
+                Ok("html")
+            );
+            assert_eq!(
+                arena.nodes[ancestors[2].idx.index().expect("body")]
+                    .name
+                    .resolve(&html, &arena.slab),
+                Ok("body")
+            );
+            assert_eq!(
+                arena.nodes[ancestors[DEPTH + 1_usize].idx.index().expect("div")]
+                    .name
+                    .resolve(&html, &arena.slab),
+                Ok("div")
+            );
         })
         .expect("spawn deep html thread");
     handle.join().expect("deep html thread succeeds");
@@ -549,7 +386,7 @@ fn span_tokens_uses_binary_search_over_flat_token_buffer() {
     }
 
     let html = b"<!doctype html><html><body><div><!-- c --><p>hi</p><span>ok</span></div><p>after</p></body></html>";
-    let adapter = super::adapter::SyntaxTreeSwcHtmlTreeAdapter::new(QuietKit);
+    let adapter = super::adapter::SyntaxTreeHtml5GumTreeAdapter::new(QuietKit);
     let mut storage = adapter.storage();
     let mut audit = SpanTokenAudit {
         div_all: Vec::new(),

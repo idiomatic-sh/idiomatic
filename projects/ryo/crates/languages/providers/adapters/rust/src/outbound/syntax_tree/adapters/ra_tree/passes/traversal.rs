@@ -641,8 +641,22 @@ pub(in super::super) fn prepare_source<'a>(
     }
 }
 
-/// Maximum delimiter nesting depth safe for `ra_ap_parser` on a 2 MiB thread stack in debug builds.
-const MAX_DELIMITER_NESTING_DEPTH: usize = 192_usize;
+/// Maximum weighted delimiter nesting cost safe for `ra_ap_parser` on a 2 MiB thread stack.
+///
+/// Unoptimized debug frames consume ~10x more stack per delimiter than optimized builds, and
+/// block `{` frames consume ~1.8x more stack than `(`/`[` frames.
+#[cfg(debug_assertions)]
+const MAX_DELIMITER_NESTING_COST: usize = 192_usize;
+
+/// Maximum weighted delimiter nesting cost safe for `ra_ap_parser` on a 2 MiB thread stack.
+///
+/// In optimized builds, `ra_ap_parser` handles >2,100 nested `(`/`[` and >1,050 nested `{`
+/// (weighted cost 2 per `{`) within 2 MiB of stack space.
+#[cfg(not(debug_assertions))]
+const MAX_DELIMITER_NESTING_COST: usize = 2_100_usize;
+
+/// Stack-cost weight of an opening brace `{` relative to `(`/`[`.
+const BRACE_NESTING_WEIGHT: usize = 2_usize;
 
 /// Outcome of checking lexed delimiter nesting depth before invoking recursive-descent `ra_ap_parser`.
 pub(in super::super) enum NestingCheck {
@@ -652,36 +666,42 @@ pub(in super::super) enum NestingCheck {
     ExceededAt(ByteSpan),
 }
 
-/// Check lexed delimiter nesting depth in `O(T)` before calling recursive-descent `ra_ap_parser`.
+/// Check weighted lexed delimiter nesting cost in `O(T)` before calling recursive-descent `ra_ap_parser`.
 pub(in super::super) fn check_delimiter_nesting(
     source: LexemeText<'_>,
     lexed: &LexedStr<'_>,
     bom: Offset,
 ) -> NestingCheck {
-    if lexed.len() <= MAX_DELIMITER_NESTING_DEPTH {
+    if lexed.len().saturating_mul(BRACE_NESTING_WEIGHT) <= MAX_DELIMITER_NESTING_COST {
         return NestingCheck::Safe;
     }
     let bytes = source.0.as_bytes();
-    if bytes.len() <= MAX_DELIMITER_NESTING_DEPTH {
+    if bytes.len().saturating_mul(BRACE_NESTING_WEIGHT) <= MAX_DELIMITER_NESTING_COST {
         return NestingCheck::Safe;
     }
-    let mut open_count = 0_usize;
+    let mut max_possible_cost = 0_usize;
     for &byte in bytes {
-        open_count += usize::from(byte == b'(' || byte == b'{' || byte == b'[');
+        max_possible_cost += if byte == b'{' {
+            BRACE_NESTING_WEIGHT
+        } else {
+            usize::from(byte == b'(' || byte == b'[')
+        };
     }
-    if open_count <= MAX_DELIMITER_NESTING_DEPTH {
+    if max_possible_cost <= MAX_DELIMITER_NESTING_COST {
         return NestingCheck::Safe;
     }
-    let mut depth = 0_usize;
+    let mut cost = 0_usize;
     let bom_bytes = u32::from(bom);
     for idx in 0_usize..lexed.len() {
         let kind = lexed.kind(idx);
-        if matches!(
-            kind,
-            SyntaxKind::L_PAREN | SyntaxKind::L_CURLY | SyntaxKind::L_BRACK
-        ) {
-            depth = depth.saturating_add(1_usize);
-            if depth > MAX_DELIMITER_NESTING_DEPTH {
+        let delta = if kind == SyntaxKind::L_CURLY {
+            BRACE_NESTING_WEIGHT
+        } else {
+            usize::from(matches!(kind, SyntaxKind::L_PAREN | SyntaxKind::L_BRACK))
+        };
+        if delta > 0_usize {
+            cost = cost.saturating_add(delta);
+            if cost > MAX_DELIMITER_NESTING_COST {
                 let start = u32::try_from(lexed.text_start(idx))
                     .unwrap_or(u32::MAX)
                     .saturating_add(bom_bytes);
@@ -691,13 +711,13 @@ pub(in super::super) fn check_delimiter_nesting(
                     end: Offset::from(end),
                 });
             }
-        } else if matches!(
-            kind,
-            SyntaxKind::R_PAREN | SyntaxKind::R_CURLY | SyntaxKind::R_BRACK
-        ) {
-            depth = depth.saturating_sub(1_usize);
         } else {
-            // Non-delimiter token.
+            let close_delta = if kind == SyntaxKind::R_CURLY {
+                BRACE_NESTING_WEIGHT
+            } else {
+                usize::from(matches!(kind, SyntaxKind::R_PAREN | SyntaxKind::R_BRACK))
+            };
+            cost = cost.saturating_sub(close_delta);
         }
     }
     NestingCheck::Safe

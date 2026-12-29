@@ -12,6 +12,6 @@ where
     let fields = crate::domain::fields::factory::new(instruments.clone());
     let syntax = crate::domain::syntax::factory::new(instruments.clone(), fields);
     let tree =
-        crate::outbound::syntax_tree::adapters::swc_html_tree::factory::new(instruments.clone());
+        crate::outbound::syntax_tree::adapters::html5gum_tree::factory::new(instruments.clone());
     crate::inbound::use_cases::walk::factory::new(instruments, tree, syntax)
 }

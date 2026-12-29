@@ -1,34 +1,36 @@
-//! Zero-copy `SyntaxTreeServicePort` and `PreorderWalkServicePort` over `swc_html_parser`.
+//! Flat-arena `SyntaxTreeServicePort` and `PreorderWalkServicePort` over `html5gum`.
 
 mod session;
+mod walk;
 
-use super::constants::{ATOM_GC_THRESHOLD_BYTES, BOM, CHILD_VEC_INIT_CAP, WALK_STACK_INIT_CAP};
-use super::passes::{bindings, facts, tokens};
+use self::walk::HtmlPreorderWalkService;
+
+use super::constants::{BOM, CHILD_VEC_INIT_CAP, WALK_STACK_INIT_CAP};
+use super::passes::{bindings, facts, parse, tokens};
 use super::schemas;
 use super::types::{
-    FactMiss, HtmlInner, HtmlNode, HtmlParseView, HtmlPoint, HtmlTreeInput, HtmlTreeStorage,
-    IdBindingTable, SourceText, TokenBuffer,
+    ArenaNodeKind, FactMiss, HtmlArena, HtmlNode, HtmlParseView, HtmlPoint, HtmlTreeInput,
+    HtmlTreeStorage, IdBindingTable, NodeIdx, SourceText,
 };
 use crate::domain::fields::types::Field;
 use crate::domain::syntax::types::{self as syntax_types, HtmlDialect, Kind};
 use crate::outbound::syntax_tree::interface::SyntaxTreeOutboundPort;
-use core::cell::{Cell, OnceCell, RefCell};
+use core::cell::{OnceCell, RefCell};
 use ryo_language::connection::errors::WalkError;
 use ryo_language::walk::concepts::syntax_stream::schema::{
     BindingState, FlowRegion, RawComment, SyntaxValue,
 };
 use ryo_language::walk::concepts::syntax_tree::interface::{
-    PreorderVisitorServicePort, PreorderWalkServicePort, SyntaxTreeServicePort,
+    PreorderVisitorServicePort, SyntaxTreeServicePort,
 };
 use ryo_language::walk::concepts::syntax_tree::schema::{
-    AbsentNodeMask, BindingNodeFilter, FactBytesMatch, FieldChild, FileSemanticSummary, KindMask,
-    NodeFacts, NodeInterest, NodeLookup, NodeOperator, OperatorTag, ScopedDirective, SemanticEdge,
-    SiblingEdges, SyntaxToken, TokenKindMasks, TokenSelection, WalkDecision,
+    AbsentNodeMask, BindingNodeFilter, FactBytesMatch, FieldChild, FileSemanticSummary, NodeFacts,
+    NodeLookup, NodeOperator, OperatorTag, ScopedDirective, SemanticEdge, SiblingEdges,
+    SyntaxToken, TokenKindMasks, TokenSelection,
 };
 use ryo_language::walk::concepts::syntax_tree_provider::interface::ProviderCapabilities;
 use ryo_language::walk::concepts::tree_consumer::interface::TreeConsumerServicePort;
 use ryo_language::{ByteSpan, FieldCode, Flag, Instruments, KindBits, Offset, SyntaxProperty};
-use swc_html_ast::Document;
 
 /// Local read-only syntax-tree view factory bound to one HTML5 session.
 trait SyntaxTreeViewServicePort<'a> {
@@ -45,30 +47,27 @@ trait SyntaxTreeViewServicePort<'a> {
         Self: 'ast;
 }
 
-/// Zero-shadow-tree HTML5 syntax-tree outbound adapter.
+/// Flat-arena HTML5 syntax-tree outbound adapter backed by `html5gum`.
 #[derive(Clone, Debug)]
-pub(super) struct SyntaxTreeSwcHtmlTreeAdapter<I> {
+pub(super) struct SyntaxTreeHtml5GumTreeAdapter<I> {
     /// Exclusive measurement kit supplied by the composition root.
     instruments: I,
 }
 
-impl<I: Instruments> SyntaxTreeSwcHtmlTreeAdapter<I> {
+impl<I: Instruments> SyntaxTreeHtml5GumTreeAdapter<I> {
     /// Bind worker instruments once at adapter construction.
     pub(super) const fn new(instruments: I) -> Self {
         Self { instruments }
     }
 }
 
-impl<I: Instruments> SyntaxTreeOutboundPort for SyntaxTreeSwcHtmlTreeAdapter<I> {
+impl<I: Instruments> SyntaxTreeOutboundPort for SyntaxTreeHtml5GumTreeAdapter<I> {
     type Storage = HtmlTreeStorage;
 
     fn storage(&self) -> Self::Storage {
         self.instruments
             .measure(HtmlPoint::Storage.into(), || HtmlTreeStorage {
-                tokens: TokenBuffer {
-                    spans: Vec::new(),
-                    meta: Vec::new(),
-                },
+                arena: HtmlArena::new(),
             })
     }
 
@@ -77,7 +76,7 @@ impl<I: Instruments> SyntaxTreeOutboundPort for SyntaxTreeSwcHtmlTreeAdapter<I> 
     }
 
     fn provider_identity(&self) -> String {
-        String::from("html:swc_html_tree")
+        String::from("html:html5gum_tree")
     }
 
     type Session<'a, C: TreeConsumerServicePort + 'a>
@@ -89,14 +88,14 @@ impl<I: Instruments> SyntaxTreeOutboundPort for SyntaxTreeSwcHtmlTreeAdapter<I> 
 /// Per-file session borrowing the adapter, engine consumer, and reusable storage.
 pub(super) struct HtmlTreeSessionService<'a, I, C> {
     /// Owning adapter carrying instruments.
-    adapter: &'a SyntaxTreeSwcHtmlTreeAdapter<I>,
-    /// Downstream engine consumer walking the borrowed live tree.
+    adapter: &'a SyntaxTreeHtml5GumTreeAdapter<I>,
+    /// Downstream engine consumer walking the borrowed flat arena.
     consumer: &'a mut C,
-    /// Reusable worker-local scratch storage.
+    /// Reusable worker-local flat-arena storage.
     storage: &'a mut HtmlTreeStorage,
 }
 
-impl<'a, I> SyntaxTreeViewServicePort<'a> for SyntaxTreeSwcHtmlTreeAdapter<I>
+impl<'a, I> SyntaxTreeViewServicePort<'a> for SyntaxTreeHtml5GumTreeAdapter<I>
 where
     I: Instruments,
 {
@@ -113,9 +112,7 @@ where
         Self: 'ast,
     {
         Self::View::from(HtmlTreeInput {
-            document: parsed.document,
-            tokens: parsed.tokens,
-            diagnostics: parsed.diagnostics,
+            arena: parsed.arena,
             source: parsed.source,
             bom: parsed.bom,
             source_len: parsed.source_len,
@@ -126,14 +123,14 @@ where
 
 impl<'a, I, C>
     From<(
-        &'a SyntaxTreeSwcHtmlTreeAdapter<I>,
+        &'a SyntaxTreeHtml5GumTreeAdapter<I>,
         &'a mut C,
         &'a mut HtmlTreeStorage,
     )> for HtmlTreeSessionService<'a, I, C>
 {
     fn from(
         (adapter, consumer, storage): (
-            &'a SyntaxTreeSwcHtmlTreeAdapter<I>,
+            &'a SyntaxTreeHtml5GumTreeAdapter<I>,
             &'a mut C,
             &'a mut HtmlTreeStorage,
         ),
@@ -146,168 +143,83 @@ impl<'a, I, C>
     }
 }
 
-/// Read-only zero-copy `SyntaxTreeServicePort` view over one live `swc_html_ast::Document`.
+/// Reusable scratch buffers for `direct_tokens` gap projection.
+struct DirectTokenScratch {
+    /// Collected child spans to subtract from the owner span.
+    child_spans: Vec<ByteSpan>,
+    /// Iterative worklist for recursing through zero-span implied wrappers.
+    pending: Vec<NodeIdx>,
+}
+
+/// Read-only flat-arena `SyntaxTreeServicePort` view over one parsed [`HtmlArena`].
 pub(super) struct HtmlTreeReader<'ast, I> {
-    /// Borrowed `swc_html_ast::Document` for this file.
-    document: &'ast Document,
-    /// Worker-local compact token buffer populated lazily on first `tokens(...)` demand.
-    tokens: RefCell<&'ast mut TokenBuffer>,
-    /// Whether `tokens` has already been materialized for this file.
-    tokens_ready: Cell<Flag>,
-    /// Recoverable HTML5 parse error spans.
-    diagnostics: &'ast [ByteSpan],
+    /// Borrowed flat-arena HTML5 document for this file.
+    arena: &'ast HtmlArena,
     /// Borrowed UTF-8 source text (after optional BOM).
     source: SourceText<'ast>,
     /// Optional leading BOM byte shift.
     bom: Offset,
     /// Full source length in bytes (including BOM).
     source_len: Offset,
-    /// Lazily computed exact bitset of lexical token kinds present in the document.
-    token_kinds: OnceCell<KindMask>,
     /// Worker instrumentation kit.
     instruments: &'ast I,
     /// Lazily materialized HTML comments in byte order.
     comments: OnceCell<Box<[RawComment]>>,
     /// Lazily materialized document-scoped HTML5 `id` binding table.
-    bindings: OnceCell<IdBindingTable<'ast>>,
+    bindings: OnceCell<IdBindingTable>,
     /// Reusable per-file scratch buffer for canonical `ExpressionKey` formatting.
     expr_key_scratch: RefCell<String>,
+    /// Reusable per-file scratch buffers for `direct_tokens`.
+    direct_tok_scratch: RefCell<DirectTokenScratch>,
 }
 
 impl<'ast, I> From<HtmlTreeInput<'ast, I>> for HtmlTreeReader<'ast, I> {
     fn from(input: HtmlTreeInput<'ast, I>) -> Self {
         Self {
-            document: input.document,
-            tokens: RefCell::new(input.tokens),
-            tokens_ready: Cell::new(Flag::Lowered),
-            diagnostics: input.diagnostics,
+            arena: input.arena,
             source: input.source,
             bom: input.bom,
             source_len: input.source_len,
-            token_kinds: OnceCell::new(),
             instruments: input.instruments,
             comments: OnceCell::new(),
             bindings: OnceCell::new(),
             expr_key_scratch: RefCell::new(String::new()),
+            direct_tok_scratch: RefCell::new(DirectTokenScratch {
+                child_spans: Vec::new(),
+                pending: Vec::new(),
+            }),
         }
     }
 }
 
-impl<'ast, I: Instruments> HtmlTreeReader<'ast, I> {
-    /// Lazily materialize lexical tokens into worker-local storage on first `tokens(...)` call.
-    fn ensure_tokens(&self) {
-        if self.tokens_ready.get() == Flag::Raised {
-            return;
-        }
-        let mut buf = self.tokens.borrow_mut();
-        tokens::scan_tokens(self.source, self.bom, &mut buf);
-        self.tokens_ready.set(Flag::Raised);
-    }
-
+impl<I: Instruments> HtmlTreeReader<'_, I> {
     /// Lazily initialize the HTML5 document-scoped `id` binding table on first demand.
-    fn id_bindings(&self) -> &IdBindingTable<'ast> {
+    fn id_bindings(&self) -> &IdBindingTable {
         self.bindings.get_or_init(|| {
             self.instruments.measure(HtmlPoint::Bindings.into(), || {
-                bindings::collect_id_bindings(self.document, self.bom)
+                bindings::collect_id_bindings(self.arena, self.source)
             })
         })
     }
-}
 
-/// Preorder traversal frame for `HtmlPreorderWalkService`.
-enum HtmlWalkFrame<'ast> {
-    /// Enter or visit `HtmlNode`.
-    Enter(HtmlNode<'ast>),
-    /// Leave `HtmlNode` after all descendants finish.
-    Leave(HtmlNode<'ast>),
-    /// Restore `DescendStructuralOnly` depth and leave `HtmlNode` after all descendants finish.
-    LeaveStructural(HtmlNode<'ast>),
-}
-
-/// Bound preorder traversal session pairing `HtmlTreeReader` with one engine visitor.
-pub(crate) struct HtmlPreorderWalkService<'a, T, V> {
-    /// Borrowed HTML5 syntax-tree view.
-    tree: &'a T,
-    /// Engine-owned preorder callback.
-    visitor: &'a mut V,
-}
-
-impl<'a, T, V> From<(&'a T, &'a mut V)> for HtmlPreorderWalkService<'a, T, V> {
-    fn from((tree, visitor): (&'a T, &'a mut V)) -> Self {
-        Self { tree, visitor }
-    }
-}
-
-impl<'ast, I, V> PreorderWalkServicePort for HtmlPreorderWalkService<'_, HtmlTreeReader<'ast, I>, V>
-where
-    I: Instruments,
-    V: PreorderVisitorServicePort<HtmlNode<'ast>>,
-{
-    fn run(self) -> Result<(), WalkError> {
-        let mut stack = Vec::with_capacity(WALK_STACK_INIT_CAP);
-        let mut kids = Vec::with_capacity(CHILD_VEC_INIT_CAP);
-        let mut structural_only_depth = 0_usize;
-        stack.push(HtmlWalkFrame::Enter(self.tree.root()));
-        while let Some(frame) = stack.pop() {
-            match frame {
-                HtmlWalkFrame::Leave(node) => self.visitor.leave(node),
-                HtmlWalkFrame::LeaveStructural(node) => {
-                    structural_only_depth = structural_only_depth.saturating_sub(1_usize);
-                    self.visitor.leave(node);
-                }
-                HtmlWalkFrame::Enter(node) => {
-                    let kind = syntax_types::kind_bits(Kind::Node(schemas::node_kind(node)));
-                    let leaf = schemas::is_leaf(node);
-                    let interest = if structural_only_depth > 0_usize {
-                        self.visitor.structural_interest(kind)
-                    } else {
-                        self.visitor.interest(kind)
-                    };
-                    let descend = match interest {
-                        NodeInterest::SkipSubtree => Flag::Lowered,
-                        NodeInterest::DescendOnly => {
-                            if leaf == Flag::Lowered {
-                                Flag::Raised
-                            } else {
-                                Flag::Lowered
-                            }
-                        }
-                        NodeInterest::AncestorsOnly if leaf == Flag::Raised => Flag::Lowered,
-                        NodeInterest::Visit if leaf == Flag::Raised => {
-                            self.visitor.visit_leaf(node, self.tree.node(node))?;
-                            Flag::Lowered
-                        }
-                        NodeInterest::AncestorsOnly | NodeInterest::Visit => {
-                            let node_facts = self.tree.node(node);
-                            match self.visitor.enter(node, node_facts)? {
-                                WalkDecision::Descend => {
-                                    stack.push(HtmlWalkFrame::Leave(node));
-                                    Flag::Raised
-                                }
-                                WalkDecision::DescendStructuralOnly => {
-                                    structural_only_depth =
-                                        structural_only_depth.saturating_add(1_usize);
-                                    stack.push(HtmlWalkFrame::LeaveStructural(node));
-                                    Flag::Raised
-                                }
-                                WalkDecision::SkipSubtree => Flag::Lowered,
-                            }
-                        }
-                    };
-                    if descend == Flag::Raised {
-                        kids.clear();
-                        self.tree.children(node, &mut kids);
-                        stack.extend(kids.iter().rev().copied().map(HtmlWalkFrame::Enter));
-                    }
-                }
-            }
+    /// Count total children (attributes, nodes, template fragment) of `node` in O(k).
+    #[inline]
+    fn count_children(&self, first_child: NodeIdx) -> usize {
+        let mut count = 0_usize;
+        let mut cur = first_child;
+        while let Ok(idx) = cur.index() {
+            let Some(child) = self.arena.nodes.get(idx) else {
+                break;
+            };
+            count += 1_usize;
+            cur = child.next_sibling;
         }
-        Ok(())
+        count
     }
 }
 
-impl<'ast, I: Instruments> SyntaxTreeServicePort for HtmlTreeReader<'ast, I> {
-    type Node = HtmlNode<'ast>;
+impl<I: Instruments> SyntaxTreeServicePort for HtmlTreeReader<'_, I> {
+    type Node = HtmlNode;
     type Preorder<'a, V: PreorderVisitorServicePort<Self::Node> + 'a>
         = HtmlPreorderWalkService<'a, Self, V>
     where
@@ -316,7 +228,7 @@ impl<'ast, I: Instruments> SyntaxTreeServicePort for HtmlTreeReader<'ast, I> {
     #[inline]
     fn root(&self) -> Self::Node {
         HtmlNode {
-            inner: HtmlInner::Document(self.document),
+            idx: NodeIdx(0_u32),
             field: FieldCode::NO_FIELD,
             edges: SiblingEdges::Neither,
         }
@@ -324,17 +236,31 @@ impl<'ast, I: Instruments> SyntaxTreeServicePort for HtmlTreeReader<'ast, I> {
 
     #[inline]
     fn node(&self, node: Self::Node) -> NodeFacts {
+        let Ok(entry) = facts::resolve_node(self.arena, node) else {
+            return NodeFacts {
+                kind: syntax_types::kind_bits(Kind::Node(
+                    crate::domain::nodes::types::Node::Document,
+                )),
+                field: node.field,
+                tag: OperatorTag::Absent,
+                span: ByteSpan {
+                    start: Offset::from(0_u32),
+                    end: Offset::from(0_u32),
+                },
+            };
+        };
         NodeFacts {
-            kind: syntax_types::kind_bits(Kind::Node(schemas::node_kind(node))),
+            kind: syntax_types::kind_bits(Kind::Node(schemas::node_kind(entry.kind))),
             field: node.field,
             tag: OperatorTag::Absent,
-            span: schemas::node_span(node, self.bom, self.source_len),
+            span: schemas::node_span(entry, self.source_len),
         }
     }
 
     #[inline]
     fn is_leaf(&self, node: Self::Node) -> Flag {
-        schemas::is_leaf(node)
+        facts::resolve_node(self.arena, node)
+            .map_or(Flag::Raised, |entry| schemas::is_leaf(entry.kind))
     }
 
     #[inline]
@@ -349,91 +275,78 @@ impl<'ast, I: Instruments> SyntaxTreeServicePort for HtmlTreeReader<'ast, I> {
     }
 
     fn children(&self, node: Self::Node, out: &mut Vec<Self::Node>) {
-        match node.inner {
-            HtmlInner::Document(doc) => {
-                let total = doc.children.len();
-                out.reserve(total);
-                for (index, child) in doc.children.iter().enumerate() {
-                    out.push(HtmlNode {
-                        inner: schemas::child_inner(child),
-                        field: FieldCode::NO_FIELD,
-                        edges: schemas::sibling_edges_at(index, total),
-                    });
-                }
-            }
-            HtmlInner::Element(elem) => {
-                let attr_count = elem.attributes.len();
-                let child_count = elem.children.len();
-                let content_count = usize::from(elem.content.is_some());
-                let total = attr_count + child_count + content_count;
-                out.reserve(total);
-                let attr_field = FieldCode::from(Field::Attribute);
-                for (index, attr) in elem.attributes.iter().enumerate() {
-                    out.push(HtmlNode {
-                        inner: HtmlInner::Attribute(attr),
-                        field: attr_field,
-                        edges: schemas::sibling_edges_at(index, total),
-                    });
-                }
-                for (index, child) in elem.children.iter().enumerate() {
-                    out.push(HtmlNode {
-                        inner: schemas::child_inner(child),
-                        field: FieldCode::NO_FIELD,
-                        edges: schemas::sibling_edges_at(attr_count + index, total),
-                    });
-                }
-                if let Some(frag) = elem.content.as_ref() {
-                    out.push(HtmlNode {
-                        inner: HtmlInner::DocumentFragment(frag),
-                        field: FieldCode::from(Field::Content),
-                        edges: schemas::sibling_edges_at(attr_count + child_count, total),
-                    });
-                }
-            }
-            HtmlInner::DocumentFragment(frag) => {
-                let total = frag.children.len();
-                out.reserve(total);
-                for (index, child) in frag.children.iter().enumerate() {
-                    out.push(HtmlNode {
-                        inner: schemas::child_inner(child),
-                        field: FieldCode::NO_FIELD,
-                        edges: schemas::sibling_edges_at(index, total),
-                    });
-                }
-            }
-            HtmlInner::DocumentType(_)
-            | HtmlInner::Attribute(_)
-            | HtmlInner::Text(_)
-            | HtmlInner::Comment(_) => {}
+        let Ok(entry) = facts::resolve_node(self.arena, node) else {
+            return;
+        };
+        if entry.first_child == NodeIdx::NONE {
+            return;
+        }
+        let total = self.count_children(entry.first_child);
+        out.reserve(total);
+        let attr_field = FieldCode::from(Field::Attribute);
+        let content_field = FieldCode::from(Field::Content);
+        let mut index = 0_usize;
+        let mut cur = entry.first_child;
+        while let Ok(idx) = cur.index() {
+            let Some(child) = self.arena.nodes.get(idx) else {
+                break;
+            };
+            let field = match child.kind {
+                ArenaNodeKind::Attribute => attr_field,
+                ArenaNodeKind::DocumentFragment => content_field,
+                ArenaNodeKind::Document
+                | ArenaNodeKind::DocumentType
+                | ArenaNodeKind::Element
+                | ArenaNodeKind::Text
+                | ArenaNodeKind::Comment => FieldCode::NO_FIELD,
+            };
+            out.push(HtmlNode {
+                idx: cur,
+                field,
+                edges: schemas::sibling_edges_at(index, total),
+            });
+            index += 1_usize;
+            cur = child.next_sibling;
         }
     }
 
     fn field_children(&self, node: Self::Node, field: FieldCode, out: &mut Vec<Self::Node>) {
-        let HtmlInner::Element(elem) = node.inner else {
+        let Ok(entry) = facts::resolve_node(self.arena, node) else {
             return;
         };
+        if entry.kind != ArenaNodeKind::Element || entry.first_child == NodeIdx::NONE {
+            return;
+        }
         let attr_field = FieldCode::from(Field::Attribute);
         let content_field = FieldCode::from(Field::Content);
-        let attr_count = elem.attributes.len();
-        let child_count = elem.children.len();
-        let content_count = usize::from(elem.content.is_some());
-        let total = attr_count + child_count + content_count;
+        let total = self.count_children(entry.first_child);
         if field == attr_field {
-            out.reserve(attr_count);
-            for (index, attr) in elem.attributes.iter().enumerate() {
+            let mut index = 0_usize;
+            let mut cur = entry.first_child;
+            while let Ok(idx) = cur.index() {
+                let Some(child) = self.arena.nodes.get(idx) else {
+                    break;
+                };
+                if child.kind != ArenaNodeKind::Attribute {
+                    break;
+                }
                 out.push(HtmlNode {
-                    inner: HtmlInner::Attribute(attr),
+                    idx: cur,
                     field: attr_field,
                     edges: schemas::sibling_edges_at(index, total),
                 });
+                index += 1_usize;
+                cur = child.next_sibling;
             }
         } else if field == content_field
-            && let Some(frag) = elem.content.as_ref()
+            && let Ok(last_i) = entry.last_child.index()
+            && let Some(last_node) = self.arena.nodes.get(last_i)
+            && last_node.kind == ArenaNodeKind::DocumentFragment
         {
             out.push(HtmlNode {
-                inner: HtmlInner::DocumentFragment(frag),
+                idx: entry.last_child,
                 field: content_field,
-                edges: schemas::sibling_edges_at(attr_count + child_count, total),
+                edges: schemas::sibling_edges_at(total.saturating_sub(1_usize), total),
             });
         } else {
             // Unrecognized field code yields no children.
@@ -441,25 +354,33 @@ impl<'ast, I: Instruments> SyntaxTreeServicePort for HtmlTreeReader<'ast, I> {
     }
 
     fn field_child(&self, node: Self::Node, field: FieldCode) -> FieldChild<Self::Node> {
-        let HtmlInner::Element(elem) = node.inner else {
+        let Ok(entry) = facts::resolve_node(self.arena, node) else {
             return FieldChild::Absent;
         };
+        if entry.kind != ArenaNodeKind::Element || entry.first_child == NodeIdx::NONE {
+            return FieldChild::Absent;
+        }
         let attr_field = FieldCode::from(Field::Attribute);
         let content_field = FieldCode::from(Field::Content);
         if field == attr_field {
-            if elem.attributes.is_empty() {
-                FieldChild::Absent
-            } else {
+            if let Ok(first_i) = entry.first_child.index()
+                && let Some(first_node) = self.arena.nodes.get(first_i)
+                && first_node.kind == ArenaNodeKind::Attribute
+            {
                 FieldChild::Multiple
+            } else {
+                FieldChild::Absent
             }
-        } else if field == content_field {
-            elem.content.as_ref().map_or(FieldChild::Absent, |frag| {
-                let total = elem.attributes.len() + elem.children.len() + 1_usize;
-                FieldChild::Single(HtmlNode {
-                    inner: HtmlInner::DocumentFragment(frag),
-                    field: content_field,
-                    edges: schemas::sibling_edges_at(total.saturating_sub(1_usize), total),
-                })
+        } else if field == content_field
+            && let Ok(last_i) = entry.last_child.index()
+            && let Some(last_node) = self.arena.nodes.get(last_i)
+            && last_node.kind == ArenaNodeKind::DocumentFragment
+        {
+            let total = self.count_children(entry.first_child);
+            FieldChild::Single(HtmlNode {
+                idx: entry.last_child,
+                field: content_field,
+                edges: schemas::sibling_edges_at(total.saturating_sub(1_usize), total),
             })
         } else {
             FieldChild::Absent
@@ -467,9 +388,20 @@ impl<'ast, I: Instruments> SyntaxTreeServicePort for HtmlTreeReader<'ast, I> {
     }
 
     fn tokens(&self, node: Self::Node, selection: TokenSelection, out: &mut Vec<SyntaxToken>) {
-        self.ensure_tokens();
-        let buf = self.tokens.borrow();
-        tokens::direct_tokens(node, &buf, self.bom, self.source_len, selection, out);
+        let mut scratch = self.direct_tok_scratch.borrow_mut();
+        let DirectTokenScratch {
+            child_spans,
+            pending,
+        } = &mut *scratch;
+        tokens::direct_tokens(
+            self.arena,
+            node,
+            self.source_len,
+            selection,
+            out,
+            child_spans,
+            pending,
+        );
     }
 
     fn fact(&self, node: Self::Node, property: SyntaxProperty) -> Result<SyntaxValue, WalkError> {
@@ -486,7 +418,7 @@ impl<'ast, I: Instruments> SyntaxTreeServicePort for HtmlTreeReader<'ast, I> {
             | SyntaxProperty::NumericOrder
             | SyntaxProperty::ExpressionKey => {
                 Ok(
-                    facts::node_local_fact(node, self.source, self.bom, property)
+                    facts::node_local_fact(self.arena, node, self.source, self.bom, property)
                         .unwrap_or(SyntaxValue::Absent),
                 )
             }
@@ -495,11 +427,14 @@ impl<'ast, I: Instruments> SyntaxTreeServicePort for HtmlTreeReader<'ast, I> {
             | SyntaxProperty::BindingAccess
             | SyntaxProperty::BindingReads
             | SyntaxProperty::BindingWrites => {
-                let HtmlInner::Attribute(attr) = node.inner else {
+                let Ok(entry) = facts::resolve_node(self.arena, node) else {
                     return Ok(SyntaxValue::Absent);
                 };
+                if entry.kind != ArenaNodeKind::Attribute {
+                    return Ok(SyntaxValue::Absent);
+                }
                 let table = self.id_bindings();
-                let Ok(info) = bindings::lookup_attr(table, attr) else {
+                let Ok(info) = bindings::lookup_attr(table, node.idx) else {
                     return Ok(SyntaxValue::Absent);
                 };
                 if property == SyntaxProperty::BindingAccess {
@@ -567,14 +502,16 @@ impl<'ast, I: Instruments> SyntaxTreeServicePort for HtmlTreeReader<'ast, I> {
         mut inspect: impl FnMut(&[u8]) -> R,
     ) -> Result<FactBytesMatch<R>, WalkError> {
         if property == SyntaxProperty::StaticName {
-            return Ok(match facts::static_name_str(node) {
-                Ok(text) => FactBytesMatch::Found(inspect(text.as_bytes())),
-                Err(FactMiss::Inapplicable | FactMiss::Overflow) => FactBytesMatch::Absent,
-            });
+            return Ok(
+                match facts::static_name_str(self.arena, node, self.source) {
+                    Ok(text) => FactBytesMatch::Found(inspect(text.as_bytes())),
+                    Err(FactMiss::Inapplicable | FactMiss::Overflow) => FactBytesMatch::Absent,
+                },
+            );
         }
         if property == SyntaxProperty::StringDecoded {
             return Ok(
-                match facts::string_decoded_str(node, self.source, self.bom) {
+                match facts::string_decoded_str(self.arena, node, self.source, self.bom) {
                     Ok(text) => FactBytesMatch::Found(inspect(text.as_bytes())),
                     Err(FactMiss::Inapplicable | FactMiss::Overflow) => FactBytesMatch::Absent,
                 },
@@ -582,7 +519,9 @@ impl<'ast, I: Instruments> SyntaxTreeServicePort for HtmlTreeReader<'ast, I> {
         }
         if property == SyntaxProperty::ExpressionKey {
             return Ok(facts::with_expression_key_bytes(
+                self.arena,
                 node,
+                self.source,
                 &self.expr_key_scratch,
                 inspect,
             ));
@@ -600,23 +539,20 @@ impl<'ast, I: Instruments> SyntaxTreeServicePort for HtmlTreeReader<'ast, I> {
         token: SyntaxToken,
         property: SyntaxProperty,
     ) -> Result<SyntaxValue, WalkError> {
-        let owner_span = schemas::node_span(owner, self.bom, self.source_len);
+        let Ok(entry) = facts::resolve_node(self.arena, owner) else {
+            return Ok(SyntaxValue::Absent);
+        };
+        let owner_span = schemas::node_span(entry, self.source_len);
         if token.span.start < owner_span.start || token.span.end > owner_span.end {
             return Ok(SyntaxValue::Absent);
         }
         if property == SyntaxProperty::StaticName {
-            let shift = usize::try_from(u32::from(self.bom)).unwrap_or(0_usize);
-            let start = usize::try_from(u32::from(token.span.start))
-                .unwrap_or(0_usize)
-                .saturating_sub(shift);
-            let end = usize::try_from(u32::from(token.span.end))
-                .unwrap_or(0_usize)
-                .saturating_sub(shift);
-            Ok(self
-                .source
-                .0
-                .get(start..end)
-                .map_or(SyntaxValue::Absent, |text| SyntaxValue::Text(text.into())))
+            let text = facts::slice_source(self.source, self.bom, token.span);
+            if text.is_empty() && token.span.start < token.span.end {
+                Ok(SyntaxValue::Absent)
+            } else {
+                Ok(SyntaxValue::Text(text.into()))
+            }
         } else {
             Err(WalkError::Unsupported)
         }
@@ -624,20 +560,12 @@ impl<'ast, I: Instruments> SyntaxTreeServicePort for HtmlTreeReader<'ast, I> {
 
     fn semantic_diagnostics(&self, out: &mut Vec<ByteSpan>) {
         out.clear();
-        out.extend_from_slice(self.diagnostics);
+        out.extend_from_slice(&self.arena.diagnostics);
     }
 
     #[inline]
     fn has_token_kind(&self, kind: KindBits) -> Flag {
-        let mask = self.token_kinds.get_or_init(|| {
-            if self.tokens_ready.get() == Flag::Raised {
-                let buf = self.tokens.borrow();
-                tokens::collect_token_kinds(&buf)
-            } else {
-                tokens::scan_token_kinds(self.source)
-            }
-        });
-        mask[kind]
+        self.arena.token_masks.present[kind]
     }
 
     fn node_kind(&self, node: Self::Node) -> KindBits {
@@ -651,20 +579,18 @@ impl<'ast, I: Instruments> SyntaxTreeServicePort for HtmlTreeReader<'ast, I> {
         selection: TokenSelection,
         out: &mut Vec<SyntaxToken>,
     ) {
-        self.ensure_tokens();
-        let buf = self.tokens.borrow();
         let target = if span.start < span.end {
             span
+        } else if let Ok(entry) = facts::resolve_node(self.arena, node) {
+            schemas::node_span(entry, self.source_len)
         } else {
-            schemas::node_span(node, self.bom, self.source_len)
+            return;
         };
-        tokens::span_tokens(&buf, target, selection, out);
+        tokens::span_tokens(&self.arena.tokens, target, selection, out);
     }
 
     fn file_tokens(&self, selection: TokenSelection, out: &mut Vec<SyntaxToken>) {
-        self.ensure_tokens();
-        let buf = self.tokens.borrow();
-        tokens::file_tokens(&buf, selection, out);
+        tokens::file_tokens(&self.arena.tokens, selection, out);
     }
 
     fn absent_node_mask(&self) -> AbsentNodeMask {
@@ -672,13 +598,13 @@ impl<'ast, I: Instruments> SyntaxTreeServicePort for HtmlTreeReader<'ast, I> {
     }
 
     fn token_kind_masks(&self) -> TokenKindMasks {
-        TokenKindMasks::UNSUPPORTED
+        self.arena.token_masks
     }
 
     fn comments(&self) -> &[RawComment] {
         self.comments.get_or_init(|| {
             self.instruments.measure(HtmlPoint::Comments.into(), || {
-                tokens::collect_comments(self.document, self.source, self.bom)
+                tokens::collect_comments(self.arena, self.source, self.bom)
             })
         })
     }
@@ -699,8 +625,17 @@ impl<'ast, I: Instruments> SyntaxTreeServicePort for HtmlTreeReader<'ast, I> {
     }
 
     #[inline]
-    fn binding_nodes(&self, _filter: BindingNodeFilter, out: &mut Vec<Self::Node>) {
-        out.clear();
+    fn binding_nodes(&self, filter: BindingNodeFilter, out: &mut Vec<Self::Node>) {
+        match filter {
+            BindingNodeFilter::ZeroRead
+            | BindingNodeFilter::ZeroValueRead
+            | BindingNodeFilter::SingleRead
+            | BindingNodeFilter::Unbound
+            | BindingNodeFilter::AlternativeDeclarations
+            | BindingNodeFilter::Shadowed
+            | BindingNodeFilter::WriteWithoutRead
+            | BindingNodeFilter::AllBindings => out.clear(),
+        }
     }
 
     fn flow_region(&self, entry: Self::Node) -> Result<FlowRegion, WalkError> {
@@ -712,11 +647,14 @@ impl<'ast, I: Instruments> SyntaxTreeServicePort for HtmlTreeReader<'ast, I> {
         let SemanticEdge::Declaration = edge else {
             return NodeLookup::Absent;
         };
-        let HtmlInner::Attribute(attr) = node.inner else {
+        let Ok(entry) = facts::resolve_node(self.arena, node) else {
             return NodeLookup::Absent;
         };
+        if entry.kind != ArenaNodeKind::Attribute {
+            return NodeLookup::Absent;
+        }
         let table = self.id_bindings();
-        match bindings::lookup_attr(table, attr)
+        match bindings::lookup_attr(table, node.idx)
             .and_then(|info| bindings::lookup_decl(table, info.decl))
         {
             Ok(decl) => NodeLookup::Found(decl.element),
@@ -733,11 +671,14 @@ impl<'ast, I: Instruments> SyntaxTreeServicePort for HtmlTreeReader<'ast, I> {
         let SemanticEdge::Declaration = edge else {
             return NodeLookup::Absent;
         };
-        let HtmlInner::Attribute(attr) = node.inner else {
+        let Ok(entry) = facts::resolve_node(self.arena, node) else {
             return NodeLookup::Absent;
         };
+        if entry.kind != ArenaNodeKind::Attribute {
+            return NodeLookup::Absent;
+        }
         let table = self.id_bindings();
-        match bindings::lookup_attr(table, attr)
+        match bindings::lookup_attr(table, node.idx)
             .and_then(|info| bindings::lookup_decl(table, info.decl))
         {
             Ok(decl) => {

@@ -1,22 +1,22 @@
-//! Lazy document-scoped WHATWG HTML5 `id` declaration and IDREF reference index.
+//! Lazy document-scoped WHATWG HTML5 `id` declaration and IDREF reference index over [`HtmlArena`].
 
 use super::super::constants::HTML_WHITESPACE;
 use super::super::schemas;
 use super::super::types::{
-    AncestorEntry, AttrBinding, AttrKey, DeclSlot, ElementParent, FactMiss, HtmlInner, HtmlNode,
-    IdBindingTable, IdDeclRecord,
+    AncestorEntry, ArenaNodeKind, AttrBinding, DeclSlot, ElementParent, FactMiss, HtmlArena,
+    HtmlNode, IdBindingTable, IdDeclRecord, NODE_FLAG_FOREIGN_NS, NODE_FLAG_HAS_VALUE, NodeIdx,
+    SourceText,
 };
 use crate::domain::fields::types::Field;
 use rustc_hash::{FxBuildHasher, FxHashMap};
 use ryo_language::walk::concepts::syntax_stream::schema::{BindingAccess, BindingState};
 use ryo_language::walk::concepts::syntax_tree::schema::SiblingEdges;
 use ryo_language::{FieldCode, Offset};
-use swc_html_ast::{Attribute, Child, Document, Element};
 
 /// Recorded declaration bucket for one distinct non-empty HTML `id` value.
-struct IdDeclEntry<'ast> {
+struct IdDeclEntry {
     /// First declared element carrying this `id`.
-    element: HtmlNode<'ast>,
+    element: HtmlNode,
     /// Parent link into `BindingCollector::ancestors` for O(1) per-declaration storage.
     parent: ElementParent,
     /// Start byte offset of the first `id` attribute declaration.
@@ -28,68 +28,103 @@ struct IdDeclEntry<'ast> {
 }
 
 /// Recorded single-IDREF reference site awaiting final resolution against `IdDeclEntry`.
-struct PendingRef<'ast> {
-    /// Attribute lookup key carrying `(span, name, value)`.
-    key: AttrKey<'ast>,
+struct PendingRef<'a> {
+    /// Dense attribute node index.
+    attr_idx: NodeIdx,
+    /// Referenced non-empty `id` value.
+    value: &'a str,
 }
 
 /// Recorded `id` declaration site awaiting final write/read count population.
-struct PendingDecl<'ast> {
-    /// Attribute lookup key carrying `(span, name, value)`.
-    key: AttrKey<'ast>,
+struct PendingDecl<'a> {
+    /// Dense attribute node index.
+    attr_idx: NodeIdx,
+    /// Declared non-empty `id` value.
+    value: &'a str,
 }
 
 /// Iterative DOM traversal frame pairing a visited node with its parent slot.
-struct WalkStep<'ast> {
+struct WalkStep {
     /// Current DOM node.
-    node: HtmlNode<'ast>,
+    node: HtmlNode,
     /// Parent slot inside `BindingCollector::ancestors`.
     parent: ElementParent,
 }
 
 /// Accumulator holding intermediate declarations and references during one DOM walk.
-struct BindingCollector<'ast> {
-    /// Optional leading UTF-8 BOM byte shift.
-    bom: Offset,
+struct BindingCollector<'a> {
     /// Parent-linked container nodes (`O(N)` memory even on deep nesting).
-    ancestors: Vec<AncestorEntry<'ast>>,
+    ancestors: Vec<AncestorEntry>,
     /// Declarations in deterministic document order.
-    decl_entries: Vec<IdDeclEntry<'ast>>,
+    decl_entries: Vec<IdDeclEntry>,
     /// Index into `decl_entries` keyed by non-empty HTML `id` value.
-    decl_slots: FxHashMap<&'ast str, usize>,
+    decl_slots: FxHashMap<&'a str, usize>,
     /// All declaring `id` attributes awaiting final read/write counts.
-    pending_decls: Vec<PendingDecl<'ast>>,
+    pending_decls: Vec<PendingDecl<'a>>,
     /// All single-IDREF attributes awaiting resolution.
-    pending_refs: Vec<PendingRef<'ast>>,
+    pending_refs: Vec<PendingRef<'a>>,
     /// All whitespace-separated IDREF tokens contributing read counts.
-    extra_list_refs: Vec<&'ast str>,
+    extra_list_refs: Vec<&'a str>,
 }
 
-/// Traversal stack wrapper for iterative DOM binding walks.
-struct WalkStack<'ast>(Vec<WalkStep<'ast>>);
-
-impl<'ast> WalkStack<'ast> {
-    /// Push child DOM nodes in reverse order onto the iterative traversal stack.
-    fn push_children(&mut self, children: &'ast [Child], parent: ElementParent) {
-        let total = children.len();
-        self.0.reserve(total);
-        for (index, child) in children.iter().enumerate().rev() {
-            self.0.push(WalkStep {
-                node: HtmlNode {
-                    inner: schemas::child_inner(child),
-                    field: FieldCode::NO_FIELD,
-                    edges: schemas::sibling_edges_at(index, total),
-                },
-                parent,
+/// Push non-attribute child nodes of `container_idx` in reverse order onto `stack`.
+fn push_non_attr_children(
+    arena: &HtmlArena,
+    container_idx: NodeIdx,
+    parent_slot: ElementParent,
+    stack: &mut Vec<WalkStep>,
+    scratch: &mut Vec<HtmlNode>,
+) {
+    scratch.clear();
+    let Ok(c_idx) = container_idx.index() else {
+        return;
+    };
+    let Some(container) = arena.nodes.get(c_idx) else {
+        return;
+    };
+    let mut count = 0_usize;
+    let mut cur = container.first_child;
+    while let Ok(idx) = cur.index() {
+        let Some(child) = arena.nodes.get(idx) else {
+            break;
+        };
+        count += 1_usize;
+        cur = child.next_sibling;
+    }
+    let mut pos = 0_usize;
+    let mut walk = container.first_child;
+    while let Ok(idx) = walk.index() {
+        let Some(child) = arena.nodes.get(idx) else {
+            break;
+        };
+        if child.kind != ArenaNodeKind::Attribute {
+            let field = if child.kind == ArenaNodeKind::DocumentFragment {
+                FieldCode::from(Field::Content)
+            } else {
+                FieldCode::NO_FIELD
+            };
+            scratch.push(HtmlNode {
+                idx: walk,
+                field,
+                edges: schemas::sibling_edges_at(pos, count),
             });
         }
+        pos += 1_usize;
+        walk = child.next_sibling;
+    }
+    stack.reserve(scratch.len());
+    for &node in scratch.iter().rev() {
+        stack.push(WalkStep {
+            node,
+            parent: parent_slot,
+        });
     }
 }
 
-impl<'ast> BindingCollector<'ast> {
+impl<'a> BindingCollector<'a> {
     /// Record one container node in `ancestors` and return its `ElementParent` slot.
     #[inline]
-    fn push_ancestor(&mut self, node: HtmlNode<'ast>, parent: ElementParent) -> ElementParent {
+    fn push_ancestor(&mut self, node: HtmlNode, parent: ElementParent) -> ElementParent {
         let Ok(slot) = u32::try_from(self.ancestors.len()) else {
             return parent;
         };
@@ -100,65 +135,76 @@ impl<'ast> BindingCollector<'ast> {
     /// Record HTML5 `id` declarations and IDREF attributes on one element.
     fn index_element_attributes(
         &mut self,
-        elem: &'ast Element,
-        elem_node: HtmlNode<'ast>,
+        arena: &'a HtmlArena,
+        source: SourceText<'a>,
+        elem_node: HtmlNode,
         parent: ElementParent,
     ) {
-        let tag = elem.tag_name.as_ref();
-        for attr in &elem.attributes {
-            if attr.namespace.is_some() {
-                continue;
-            }
-            let Some(value) = attr.value.as_deref() else {
-                continue;
+        let Ok(e_idx) = elem_node.idx.index() else {
+            return;
+        };
+        let Some(elem) = arena.nodes.get(e_idx) else {
+            return;
+        };
+        let tag = elem.name.resolve(source.0, &arena.slab).unwrap_or_default();
+        let mut cur = elem.first_child;
+        while let Ok(idx) = cur.index() {
+            let Some(attr) = arena.nodes.get(idx) else {
+                break;
             };
-            if value.is_empty() {
-                continue;
+            if attr.kind != ArenaNodeKind::Attribute {
+                break;
             }
-            let name = attr.name.as_ref();
-            let key = AttrKey {
-                span: attr.span,
-                name,
-                value,
-            };
-            if name == "id" {
-                let span = schemas::span_to_byte_span(attr.span, self.bom);
-                if let Some(&idx) = self.decl_slots.get(value)
-                    && let Some(entry) = self.decl_entries.get_mut(idx)
-                {
-                    entry.writes = entry.writes.saturating_add(1_i64);
-                } else {
-                    let idx = self.decl_entries.len();
-                    self.decl_entries.push(IdDeclEntry {
-                        element: elem_node,
-                        parent,
-                        decl_start: span.start,
-                        writes: 1_i64,
-                        reads: 0_i64,
+            if (attr.flags & NODE_FLAG_FOREIGN_NS) == 0_u8
+                && (attr.flags & NODE_FLAG_HAS_VALUE) != 0_u8
+                && let Ok(value) = attr.value.resolve(source.0, &arena.slab)
+                && !value.is_empty()
+                && let Ok(name) = attr.name.resolve(source.0, &arena.slab)
+            {
+                if name == "id" {
+                    if let Some(&slot_idx) = self.decl_slots.get(value)
+                        && let Some(entry) = self.decl_entries.get_mut(slot_idx)
+                    {
+                        entry.writes = entry.writes.saturating_add(1_i64);
+                    } else {
+                        let slot_idx = self.decl_entries.len();
+                        self.decl_entries.push(IdDeclEntry {
+                            element: elem_node,
+                            parent,
+                            decl_start: attr.span.start,
+                            writes: 1_i64,
+                            reads: 0_i64,
+                        });
+                        let prev = self.decl_slots.insert(value, slot_idx);
+                        debug_assert!(prev.is_none(), "new id must not overwrite existing slot");
+                    }
+                    self.pending_decls.push(PendingDecl {
+                        attr_idx: cur,
+                        value,
                     });
-                    let prev = self.decl_slots.insert(value, idx);
-                    debug_assert!(prev.is_none(), "new id must not overwrite existing slot");
+                } else if is_single_idref(tag, name) == SingleIdRef::Yes {
+                    self.pending_refs.push(PendingRef {
+                        attr_idx: cur,
+                        value,
+                    });
+                } else if is_idref_list(tag, name) == IdRefList::Yes {
+                    self.extra_list_refs
+                        .extend(value.split(HTML_WHITESPACE).filter(|tok| !tok.is_empty()));
+                } else {
+                    // Non-ID attribute requires no symbol-table entry.
                 }
-                self.pending_decls.push(PendingDecl { key });
-            } else if is_single_idref(tag, name) == SingleIdRef::Yes {
-                self.pending_refs.push(PendingRef { key });
-            } else if is_idref_list(tag, name) == IdRefList::Yes {
-                self.extra_list_refs
-                    .extend(value.split(HTML_WHITESPACE).filter(|tok| !tok.is_empty()));
-            } else {
-                // Non-ID attribute requires no symbol-table entry.
             }
+            cur = attr.next_sibling;
         }
     }
 }
 
-/// Lazily build the document-scoped HTML5 `id` symbol table for `document`.
+/// Lazily build the document-scoped HTML5 `id` symbol table for `arena`.
 pub(in super::super) fn collect_id_bindings(
-    document: &Document,
-    bom: Offset,
-) -> IdBindingTable<'_> {
+    arena: &HtmlArena,
+    source: SourceText<'_>,
+) -> IdBindingTable {
     let mut state = BindingCollector {
-        bom,
         ancestors: Vec::with_capacity(64_usize),
         decl_entries: Vec::new(),
         decl_slots: FxHashMap::with_hasher(FxBuildHasher),
@@ -167,59 +213,59 @@ pub(in super::super) fn collect_id_bindings(
         extra_list_refs: Vec::new(),
     };
     let root = HtmlNode {
-        inner: HtmlInner::Document(document),
+        idx: NodeIdx(0_u32),
         field: FieldCode::NO_FIELD,
         edges: SiblingEdges::Neither,
     };
-    let mut stack = WalkStack(Vec::with_capacity(64_usize));
-    stack.0.push(WalkStep {
+    let mut stack = Vec::with_capacity(64_usize);
+    let mut child_scratch = Vec::with_capacity(16_usize);
+    stack.push(WalkStep {
         node: root,
         parent: ElementParent::Root,
     });
 
-    while let Some(step) = stack.0.pop() {
-        match step.node.inner {
-            HtmlInner::Document(doc) => {
+    while let Some(step) = stack.pop() {
+        let Ok(n_idx) = step.node.idx.index() else {
+            continue;
+        };
+        let Some(entry) = arena.nodes.get(n_idx) else {
+            continue;
+        };
+        match entry.kind {
+            ArenaNodeKind::Document | ArenaNodeKind::DocumentFragment => {
                 let my_slot = state.push_ancestor(step.node, step.parent);
-                stack.push_children(&doc.children, my_slot);
+                push_non_attr_children(
+                    arena,
+                    step.node.idx,
+                    my_slot,
+                    &mut stack,
+                    &mut child_scratch,
+                );
             }
-            HtmlInner::Element(elem) => {
-                state.index_element_attributes(elem, step.node, step.parent);
+            ArenaNodeKind::Element => {
+                state.index_element_attributes(arena, source, step.node, step.parent);
                 let my_slot = state.push_ancestor(step.node, step.parent);
-                if let Some(frag) = elem.content.as_ref() {
-                    let frag_edges = if elem.attributes.is_empty() && elem.children.is_empty() {
-                        SiblingEdges::Neither
-                    } else {
-                        SiblingEdges::NoNext
-                    };
-                    stack.0.push(WalkStep {
-                        node: HtmlNode {
-                            inner: HtmlInner::DocumentFragment(frag),
-                            field: FieldCode::from(Field::Content),
-                            edges: frag_edges,
-                        },
-                        parent: my_slot,
-                    });
-                }
-                stack.push_children(&elem.children, my_slot);
+                push_non_attr_children(
+                    arena,
+                    step.node.idx,
+                    my_slot,
+                    &mut stack,
+                    &mut child_scratch,
+                );
             }
-            HtmlInner::DocumentFragment(frag) => {
-                let my_slot = state.push_ancestor(step.node, step.parent);
-                stack.push_children(&frag.children, my_slot);
-            }
-            HtmlInner::DocumentType(_)
-            | HtmlInner::Attribute(_)
-            | HtmlInner::Text(_)
-            | HtmlInner::Comment(_) => {}
+            ArenaNodeKind::DocumentType
+            | ArenaNodeKind::Attribute
+            | ArenaNodeKind::Text
+            | ArenaNodeKind::Comment => {}
         }
     }
     finalize_id_bindings(state)
 }
 
-/// Resolve collected declarations and references into the final `IdBindingTable`.
-fn finalize_id_bindings(mut state: BindingCollector<'_>) -> IdBindingTable<'_> {
+/// Resolve collected declarations and references into the final [`IdBindingTable`].
+fn finalize_id_bindings(mut state: BindingCollector<'_>) -> IdBindingTable {
     for item in &state.pending_refs {
-        if let Some(&idx) = state.decl_slots.get(item.key.value)
+        if let Some(&idx) = state.decl_slots.get(item.value)
             && let Some(entry) = state.decl_entries.get_mut(idx)
         {
             entry.reads = entry.reads.saturating_add(1_i64);
@@ -233,7 +279,7 @@ fn finalize_id_bindings(mut state: BindingCollector<'_>) -> IdBindingTable<'_> {
         }
     }
 
-    let decl_records: Vec<IdDeclRecord<'_>> = state
+    let decl_records: Vec<IdDeclRecord> = state
         .decl_entries
         .into_iter()
         .map(|entry| {
@@ -258,9 +304,9 @@ fn finalize_id_bindings(mut state: BindingCollector<'_>) -> IdBindingTable<'_> {
         FxBuildHasher,
     );
     for decl in state.pending_decls {
-        if let Some(&idx) = state.decl_slots.get(decl.key.value)
+        if let Some(&idx) = state.decl_slots.get(decl.value)
             && let Ok(slot_idx) = u32::try_from(idx)
-            && let std::collections::hash_map::Entry::Vacant(slot) = by_attr.entry(decl.key)
+            && let std::collections::hash_map::Entry::Vacant(slot) = by_attr.entry(decl.attr_idx)
         {
             let inserted = slot.insert(AttrBinding {
                 access: BindingAccess::Declaration,
@@ -274,10 +320,10 @@ fn finalize_id_bindings(mut state: BindingCollector<'_>) -> IdBindingTable<'_> {
         }
     }
     for reference in state.pending_refs {
-        if let std::collections::hash_map::Entry::Vacant(slot) = by_attr.entry(reference.key) {
+        if let std::collections::hash_map::Entry::Vacant(slot) = by_attr.entry(reference.attr_idx) {
             let decl = state
                 .decl_slots
-                .get(reference.key.value)
+                .get(reference.value)
                 .copied()
                 .and_then(|idx| u32::try_from(idx).ok())
                 .map_or(DeclSlot::Unbound, DeclSlot::At);
@@ -360,37 +406,25 @@ fn is_idref_list(tag: &str, attr_name: &str) -> IdRefList {
     }
 }
 
-/// Lookup an attribute's `(span, name, value)` key in `IdBindingTable`.
+/// Lookup an attribute's [`NodeIdx`] in [`IdBindingTable`].
 #[inline]
-pub(in super::super) fn lookup_attr<'ast>(
-    table: &IdBindingTable<'ast>,
-    attr: &'ast Attribute,
+pub(in super::super) fn lookup_attr(
+    table: &IdBindingTable,
+    attr_idx: NodeIdx,
 ) -> Result<AttrBinding, FactMiss> {
-    if attr.namespace.is_some() {
-        return Err(FactMiss::Inapplicable);
-    }
-    let value = attr.value.as_deref().ok_or(FactMiss::Inapplicable)?;
-    if value.is_empty() {
-        return Err(FactMiss::Inapplicable);
-    }
-    let key = AttrKey {
-        span: attr.span,
-        name: attr.name.as_ref(),
-        value,
-    };
     table
         .by_attr
-        .get(&key)
+        .get(&attr_idx)
         .copied()
         .ok_or(FactMiss::Inapplicable)
 }
 
 /// Resolve a `DeclSlot` into its deduplicated `IdDeclRecord` inside `IdBindingTable`.
 #[inline]
-pub(in super::super) fn lookup_decl<'a, 'ast>(
-    table: &'a IdBindingTable<'ast>,
+pub(in super::super) fn lookup_decl(
+    table: &IdBindingTable,
     slot: DeclSlot,
-) -> Result<&'a IdDeclRecord<'ast>, FactMiss> {
+) -> Result<&IdDeclRecord, FactMiss> {
     match slot {
         DeclSlot::Unbound => Err(FactMiss::Inapplicable),
         DeclSlot::At(idx) => usize::try_from(idx)
@@ -401,10 +435,10 @@ pub(in super::super) fn lookup_decl<'a, 'ast>(
 }
 
 /// Materialize the root-to-parent ancestor chain for `decl` on demand into `out`.
-pub(in super::super) fn collect_decl_ancestors<'ast>(
-    table: &IdBindingTable<'ast>,
-    decl: &IdDeclRecord<'ast>,
-    out: &mut Vec<HtmlNode<'ast>>,
+pub(in super::super) fn collect_decl_ancestors(
+    table: &IdBindingTable,
+    decl: &IdDeclRecord,
+    out: &mut Vec<HtmlNode>,
 ) {
     let start = out.len();
     let mut cursor = decl.parent;

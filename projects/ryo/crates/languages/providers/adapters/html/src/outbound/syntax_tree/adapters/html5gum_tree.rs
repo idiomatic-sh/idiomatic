@@ -1,4 +1,4 @@
-//! Zero-copy `SyntaxTreeServicePort` adapter backed by `swc_html_parser`.
+//! Flat-arena `SyntaxTreeServicePort` adapter backed by `html5gum`.
 
 mod adapter;
 mod constants;

@@ -2,7 +2,10 @@
 
 use super::super::constants::{DECIMAL_RADIX, HTML_WHITESPACE};
 use super::super::schemas;
-use super::super::types::{FactMiss, HtmlInner, HtmlNode, HtmlNumberForm, SourceText};
+use super::super::types::{
+    ArenaNode, ArenaNodeKind, FactMiss, HtmlArena, HtmlNode, HtmlNumberForm, NODE_FLAG_ESCAPED,
+    NODE_FLAG_HAS_VALUE, NODE_FLAG_QUOTED, SourceText,
+};
 use crate::domain::fields::types::Field;
 use core::cell::RefCell;
 use ryo_language::walk::concepts::syntax_stream::schema::{
@@ -15,12 +18,11 @@ use ryo_language::walk::concepts::syntax_tree_provider::interface::{
     SyntaxPropertyMask,
 };
 use ryo_language::{ByteSpan, FieldCode, Flag, Offset, SyntaxProperty};
-use swc_html_ast::{Attribute, Text};
 
 /// Maximum retained capacity for the per-file `ExpressionKey` scratch buffer.
 const EXPR_KEY_SCRATCH_CAP: usize = 4_096_usize;
 
-/// Immutable capability contract for the HTML5 `swc_html_parser` adapter.
+/// Immutable capability contract for the HTML5 `html5gum_tree` adapter.
 pub(in super::super) fn capabilities() -> ProviderCapabilities {
     let supported_properties = SyntaxPropertyMask::ALL
         .without(SyntaxProperty::ExpressionPure)
@@ -63,25 +65,36 @@ pub(in super::super) fn capabilities() -> ProviderCapabilities {
     }
 }
 
+/// Resolve an [`HtmlNode`] to its borrowed [`ArenaNode`].
+#[inline]
+pub(in super::super) fn resolve_node(
+    arena: &HtmlArena,
+    node: HtmlNode,
+) -> Result<&ArenaNode, FactMiss> {
+    let idx = node.idx.index()?;
+    arena.nodes.get(idx).ok_or(FactMiss::Inapplicable)
+}
+
 /// Resolve node-local HTML5 syntax facts directly from an `HtmlNode`.
 pub(in super::super) fn node_local_fact(
-    node: HtmlNode<'_>,
+    arena: &HtmlArena,
+    node: HtmlNode,
     source: SourceText<'_>,
     bom: Offset,
     property: SyntaxProperty,
 ) -> Result<SyntaxValue, FactMiss> {
     match property {
-        SyntaxProperty::StaticName => static_name(node),
-        SyntaxProperty::QualifiedName => qualified_name(node),
+        SyntaxProperty::StaticName => static_name(arena, node, source),
+        SyntaxProperty::QualifiedName => qualified_name(arena, node, source),
         SyntaxProperty::StringDecoded
         | SyntaxProperty::StringRaw
-        | SyntaxProperty::StringEscaped => string_fact(node, source, bom, property),
+        | SyntaxProperty::StringEscaped => string_fact(arena, node, source, bom, property),
         SyntaxProperty::NumericValue
         | SyntaxProperty::NumericRadix
         | SyntaxProperty::NumericDigits
         | SyntaxProperty::NumericFloat
-        | SyntaxProperty::NumericOrder => numeric_fact(node, property),
-        SyntaxProperty::ExpressionKey => expression_key(node),
+        | SyntaxProperty::NumericOrder => numeric_fact(arena, node, source, property),
+        SyntaxProperty::ExpressionKey => expression_key(arena, node, source),
         SyntaxProperty::ExpressionPure
         | SyntaxProperty::NumericSuffix
         | SyntaxProperty::NumericExact
@@ -117,13 +130,29 @@ pub(in super::super) fn node_local_fact(
 
 /// Borrow canonical HTML5 `StaticName` UTF-8 bytes without heap allocation.
 #[inline]
-pub(in super::super) fn static_name_str(node: HtmlNode<'_>) -> Result<&str, FactMiss> {
-    match node.inner {
-        HtmlInner::Document(doc) => Ok(doc.mode.as_str()),
-        HtmlInner::DocumentType(doctype) => Ok(doctype.name.as_deref().unwrap_or_default()),
-        HtmlInner::Element(elem) => Ok(elem.tag_name.as_ref()),
-        HtmlInner::Attribute(attr) => Ok(attr.name.as_ref()),
-        HtmlInner::Text(_) | HtmlInner::Comment(_) | HtmlInner::DocumentFragment(_) => {
+pub(in super::super) fn static_name_str<'a>(
+    arena: &'a HtmlArena,
+    node: HtmlNode,
+    source: SourceText<'a>,
+) -> Result<&'a str, FactMiss> {
+    let entry = resolve_node(arena, node)?;
+    match entry.kind {
+        ArenaNodeKind::Document => Ok(arena.mode.as_str()),
+        ArenaNodeKind::DocumentType => Ok(entry
+            .name
+            .resolve(source.0, &arena.slab)
+            .unwrap_or_default()),
+        ArenaNodeKind::Element => entry.name.resolve(source.0, &arena.slab),
+        ArenaNodeKind::Attribute => {
+            let full = entry.name.resolve(source.0, &arena.slab)?;
+            if entry.prefix_len > 0_u8 {
+                let offset = usize::from(entry.prefix_len).saturating_add(1_usize);
+                Ok(full.get(offset..).unwrap_or(full))
+            } else {
+                Ok(full)
+            }
+        }
+        ArenaNodeKind::Text | ArenaNodeKind::Comment | ArenaNodeKind::DocumentFragment => {
             Err(FactMiss::Inapplicable)
         }
     }
@@ -132,79 +161,84 @@ pub(in super::super) fn static_name_str(node: HtmlNode<'_>) -> Result<&str, Fact
 /// Borrow `StringDecoded` UTF-8 bytes for HTML attributes, text, comments, and doctypes without allocation.
 #[inline]
 pub(in super::super) fn string_decoded_str<'a>(
-    node: HtmlNode<'a>,
+    arena: &'a HtmlArena,
+    node: HtmlNode,
     source: SourceText<'a>,
     bom: Offset,
 ) -> Result<&'a str, FactMiss> {
-    match node.inner {
-        HtmlInner::Attribute(attr) => attr.value.as_deref().ok_or(FactMiss::Inapplicable),
-        HtmlInner::Text(text) => Ok(text.data.as_ref()),
-        HtmlInner::Comment(comment) => Ok(comment.data.as_ref()),
-        HtmlInner::DocumentType(doctype) => {
-            if let Some(raw) = doctype.raw.as_deref() {
-                Ok(raw)
-            } else {
-                let span = schemas::span_to_byte_span(doctype.span, bom);
-                Ok(slice_source(source, bom, span))
+    let entry = resolve_node(arena, node)?;
+    match entry.kind {
+        ArenaNodeKind::Attribute => {
+            if (entry.flags & NODE_FLAG_HAS_VALUE) == 0_u8 {
+                return Err(FactMiss::Inapplicable);
             }
+            entry.value.resolve(source.0, &arena.slab)
         }
-        HtmlInner::Document(_) | HtmlInner::Element(_) | HtmlInner::DocumentFragment(_) => {
+        ArenaNodeKind::Text | ArenaNodeKind::Comment => entry.value.resolve(source.0, &arena.slab),
+        ArenaNodeKind::DocumentType => Ok(slice_source(source, bom, entry.span)),
+        ArenaNodeKind::Document | ArenaNodeKind::Element | ArenaNodeKind::DocumentFragment => {
             Err(FactMiss::Inapplicable)
         }
     }
 }
 
 /// Canonical HTML5 local name or document mode.
-fn static_name(node: HtmlNode<'_>) -> Result<SyntaxValue, FactMiss> {
-    static_name_str(node).map(|text| SyntaxValue::Text(text.into()))
+fn static_name(
+    arena: &HtmlArena,
+    node: HtmlNode,
+    source: SourceText<'_>,
+) -> Result<SyntaxValue, FactMiss> {
+    static_name_str(arena, node, source).map(|text| SyntaxValue::Text(text.into()))
 }
 
 /// Namespace-qualified HTML/SVG/MathML element name, prefixed attribute name, or doctype public ID.
-fn qualified_name(node: HtmlNode<'_>) -> Result<SyntaxValue, FactMiss> {
-    match node.inner {
-        HtmlInner::Element(elem) => {
-            let ns = schemas::namespace_short(elem.namespace);
-            let mut full = String::with_capacity(ns.len() + 1_usize + elem.tag_name.len());
+fn qualified_name(
+    arena: &HtmlArena,
+    node: HtmlNode,
+    source: SourceText<'_>,
+) -> Result<SyntaxValue, FactMiss> {
+    let entry = resolve_node(arena, node)?;
+    match entry.kind {
+        ArenaNodeKind::Element => {
+            let tag = entry.name.resolve(source.0, &arena.slab)?;
+            let ns = schemas::namespace_short(entry.ns);
+            let mut full = String::with_capacity(ns.len() + 1_usize + tag.len());
             full.push_str(ns);
             full.push(':');
-            full.push_str(elem.tag_name.as_ref());
+            full.push_str(tag);
             Ok(SyntaxValue::Text(full.into()))
         }
-        HtmlInner::Attribute(attr) => match attr.prefix.as_deref() {
-            Some(prefix) if !prefix.is_empty() => {
-                let mut full = String::with_capacity(prefix.len() + 1_usize + attr.name.len());
-                full.push_str(prefix);
-                full.push(':');
-                full.push_str(attr.name.as_ref());
-                Ok(SyntaxValue::Text(full.into()))
-            }
-            Some(_) | None => Ok(SyntaxValue::Text(attr.name.as_ref().into())),
-        },
-        HtmlInner::DocumentType(doctype) => doctype
-            .public_id
-            .as_deref()
-            .map(|public_id| SyntaxValue::Text(public_id.into()))
-            .ok_or(FactMiss::Inapplicable),
-        HtmlInner::Document(_)
-        | HtmlInner::Text(_)
-        | HtmlInner::Comment(_)
-        | HtmlInner::DocumentFragment(_) => Err(FactMiss::Inapplicable),
+        ArenaNodeKind::Attribute => {
+            let full = entry.name.resolve(source.0, &arena.slab)?;
+            Ok(SyntaxValue::Text(full.into()))
+        }
+        ArenaNodeKind::DocumentType => entry
+            .value
+            .resolve(source.0, &arena.slab)
+            .map(|public_id| SyntaxValue::Text(public_id.into())),
+        ArenaNodeKind::Document
+        | ArenaNodeKind::Text
+        | ArenaNodeKind::Comment
+        | ArenaNodeKind::DocumentFragment => Err(FactMiss::Inapplicable),
     }
 }
 
 /// Decoded, raw-quote, and entity-escape string facts for HTML attributes, text, comments, and doctypes.
 fn string_fact(
-    node: HtmlNode<'_>,
+    arena: &HtmlArena,
+    node: HtmlNode,
     source: SourceText<'_>,
     bom: Offset,
     property: SyntaxProperty,
 ) -> Result<SyntaxValue, FactMiss> {
-    match node.inner {
-        HtmlInner::Attribute(attr) => attr_string_fact(attr, property),
-        HtmlInner::Text(text) => text_string_fact(text, property),
-        HtmlInner::Comment(comment) => {
+    let entry = resolve_node(arena, node)?;
+    match entry.kind {
+        ArenaNodeKind::Attribute => attr_string_fact(arena, entry, source, property),
+        ArenaNodeKind::Text => text_string_fact(arena, entry, source, property),
+        ArenaNodeKind::Comment => {
             if property == SyntaxProperty::StringDecoded {
-                Ok(SyntaxValue::Text(comment.data.as_ref().into()))
+                let data = entry.value.resolve(source.0, &arena.slab)?;
+                Ok(SyntaxValue::Text(data.into()))
             } else if property == SyntaxProperty::StringRaw
                 || property == SyntaxProperty::StringEscaped
             {
@@ -213,49 +247,39 @@ fn string_fact(
                 Err(FactMiss::Inapplicable)
             }
         }
-        HtmlInner::DocumentType(doctype) => {
+        ArenaNodeKind::DocumentType => {
             if property == SyntaxProperty::StringDecoded {
-                if let Some(raw) = doctype.raw.as_deref() {
-                    Ok(SyntaxValue::Text(raw.into()))
-                } else {
-                    let span = schemas::span_to_byte_span(doctype.span, bom);
-                    Ok(SyntaxValue::Text(slice_source(source, bom, span).into()))
-                }
+                Ok(SyntaxValue::Text(
+                    slice_source(source, bom, entry.span).into(),
+                ))
             } else {
                 Err(FactMiss::Inapplicable)
             }
         }
-        HtmlInner::Document(_) | HtmlInner::Element(_) | HtmlInner::DocumentFragment(_) => {
+        ArenaNodeKind::Document | ArenaNodeKind::Element | ArenaNodeKind::DocumentFragment => {
             Err(FactMiss::Inapplicable)
         }
     }
 }
 
 /// String facts on an HTML attribute value (`Absent` when boolean attribute has no value).
-fn attr_string_fact(attr: &Attribute, property: SyntaxProperty) -> Result<SyntaxValue, FactMiss> {
-    let Some(decoded) = attr.value.as_deref() else {
+fn attr_string_fact(
+    arena: &HtmlArena,
+    entry: &ArenaNode,
+    source: SourceText<'_>,
+    property: SyntaxProperty,
+) -> Result<SyntaxValue, FactMiss> {
+    if (entry.flags & NODE_FLAG_HAS_VALUE) == 0_u8 {
         return Err(FactMiss::Inapplicable);
-    };
+    }
     if property == SyntaxProperty::StringDecoded {
+        let decoded = entry.value.resolve(source.0, &arena.slab)?;
         Ok(SyntaxValue::Text(decoded.into()))
     } else if property == SyntaxProperty::StringRaw {
-        let raw = attr.raw_value.as_deref().unwrap_or(decoded);
-        let unquoted = !(raw.starts_with('"') || raw.starts_with('\''));
+        let unquoted = (entry.flags & NODE_FLAG_QUOTED) == 0_u8;
         Ok(SyntaxValue::Number(i64::from(unquoted).into()))
     } else if property == SyntaxProperty::StringEscaped {
-        let raw = attr.raw_value.as_deref().unwrap_or(decoded);
-        let inner =
-            if let Some(unquoted) = raw.strip_prefix('"').and_then(|val| val.strip_suffix('"')) {
-                unquoted
-            } else if let Some(unquoted) = raw
-                .strip_prefix('\'')
-                .and_then(|val| val.strip_suffix('\''))
-            {
-                unquoted
-            } else {
-                raw
-            };
-        let escaped = inner.contains('&') && inner != decoded;
+        let escaped = (entry.flags & NODE_FLAG_ESCAPED) != 0_u8;
         Ok(SyntaxValue::Number(i64::from(escaped).into()))
     } else {
         Err(FactMiss::Inapplicable)
@@ -263,14 +287,19 @@ fn attr_string_fact(attr: &Attribute, property: SyntaxProperty) -> Result<Syntax
 }
 
 /// String facts on an HTML text node.
-fn text_string_fact(text: &Text, property: SyntaxProperty) -> Result<SyntaxValue, FactMiss> {
+fn text_string_fact(
+    arena: &HtmlArena,
+    entry: &ArenaNode,
+    source: SourceText<'_>,
+    property: SyntaxProperty,
+) -> Result<SyntaxValue, FactMiss> {
     if property == SyntaxProperty::StringDecoded {
-        Ok(SyntaxValue::Text(text.data.as_ref().into()))
+        let decoded = entry.value.resolve(source.0, &arena.slab)?;
+        Ok(SyntaxValue::Text(decoded.into()))
     } else if property == SyntaxProperty::StringRaw {
         Ok(SyntaxValue::Number(1_i64.into()))
     } else if property == SyntaxProperty::StringEscaped {
-        let raw = text.raw.as_deref().unwrap_or(text.data.as_ref());
-        let escaped = raw.contains('&') && raw != text.data.as_ref();
+        let escaped = (entry.flags & NODE_FLAG_ESCAPED) != 0_u8;
         Ok(SyntaxValue::Number(i64::from(escaped).into()))
     } else {
         Err(FactMiss::Inapplicable)
@@ -278,7 +307,7 @@ fn text_string_fact(text: &Text, property: SyntaxProperty) -> Result<SyntaxValue
 }
 
 /// Slice `source` for `span` shifted by `bom`.
-fn slice_source(source: SourceText<'_>, bom: Offset, span: ByteSpan) -> &str {
+pub(in super::super) fn slice_source(source: SourceText<'_>, bom: Offset, span: ByteSpan) -> &str {
     let shift = usize::try_from(u32::from(bom)).unwrap_or(0_usize);
     let start = usize::try_from(u32::from(span.start))
         .unwrap_or(0_usize)
@@ -286,21 +315,21 @@ fn slice_source(source: SourceText<'_>, bom: Offset, span: ByteSpan) -> &str {
     let end = usize::try_from(u32::from(span.end))
         .unwrap_or(0_usize)
         .saturating_sub(shift);
-    let mut result = "";
-    if let Some(slice) = source.0.get(start..end) {
-        result = slice;
-    }
-    result
+    source.0.get(start..end).unwrap_or_default()
 }
 
 /// Numeric literal facts on numeric HTML attribute values (e.g., `tabindex`, `colspan`, `width`).
-fn numeric_fact(node: HtmlNode<'_>, property: SyntaxProperty) -> Result<SyntaxValue, FactMiss> {
-    let HtmlInner::Attribute(attr) = node.inner else {
+fn numeric_fact(
+    arena: &HtmlArena,
+    node: HtmlNode,
+    source: SourceText<'_>,
+    property: SyntaxProperty,
+) -> Result<SyntaxValue, FactMiss> {
+    let entry = resolve_node(arena, node)?;
+    if entry.kind != ArenaNodeKind::Attribute || (entry.flags & NODE_FLAG_HAS_VALUE) == 0_u8 {
         return Err(FactMiss::Inapplicable);
-    };
-    let Some(raw) = attr.value.as_deref() else {
-        return Err(FactMiss::Inapplicable);
-    };
+    }
+    let raw = entry.value.resolve(source.0, &arena.slab)?;
     let trimmed = raw.trim_matches(HTML_WHITESPACE);
     if trimmed.is_empty() {
         return Err(FactMiss::Inapplicable);
@@ -370,7 +399,9 @@ fn numeric_order_key(trimmed: &str, form: HtmlNumberForm) -> Result<SyntaxValue,
 
 /// Zero-alloc `with_fact_bytes` path for `SyntaxProperty::ExpressionKey` using a reusable scratch buffer.
 pub(in super::super) fn with_expression_key_bytes<R>(
-    node: HtmlNode<'_>,
+    arena: &HtmlArena,
+    node: HtmlNode,
+    source: SourceText<'_>,
     scratch: &RefCell<String>,
     mut inspect: impl FnMut(&[u8]) -> R,
 ) -> FactBytesMatch<R> {
@@ -379,7 +410,7 @@ pub(in super::super) fn with_expression_key_bytes<R>(
         core::mem::take(&mut *slot)
     };
     buf.clear();
-    let outcome = match write_expression_key(node, &mut buf) {
+    let outcome = match write_expression_key(arena, node, source, &mut buf) {
         Ok(()) => FactBytesMatch::Found(inspect(buf.as_bytes())),
         Err(_) => FactBytesMatch::Absent,
     };
@@ -395,23 +426,34 @@ pub(in super::super) fn with_expression_key_bytes<R>(
 }
 
 /// Format the canonical expression key for an HTML attribute or text node into `shape`.
-fn write_expression_key(node: HtmlNode<'_>, shape: &mut String) -> Result<(), FactMiss> {
-    match node.inner {
-        HtmlInner::Attribute(attr) => {
-            shape.reserve(
-                attr.name.len() + 1_usize + attr.value.as_deref().map_or(0_usize, str::len),
-            );
-            shape.push_str(attr.name.as_ref());
-            if let Some(val) = attr.value.as_deref() {
+fn write_expression_key(
+    arena: &HtmlArena,
+    node: HtmlNode,
+    source: SourceText<'_>,
+    shape: &mut String,
+) -> Result<(), FactMiss> {
+    let entry = resolve_node(arena, node)?;
+    match entry.kind {
+        ArenaNodeKind::Attribute => {
+            let local = static_name_str(arena, node, source)?;
+            let val = if (entry.flags & NODE_FLAG_HAS_VALUE) != 0_u8 {
+                entry.value.resolve(source.0, &arena.slab).ok()
+            } else {
+                None
+            };
+            shape.reserve(local.len() + 1_usize + val.map_or(0_usize, str::len));
+            shape.push_str(local);
+            if let Some(val_text) = val {
                 shape.push('=');
-                shape.push_str(val);
+                shape.push_str(val_text);
             }
             Ok(())
         }
-        HtmlInner::Text(text) => {
-            shape.reserve(text.data.len());
+        ArenaNodeKind::Text => {
+            let data = entry.value.resolve(source.0, &arena.slab)?;
+            shape.reserve(data.len());
             let mut first = Flag::Raised;
-            for word in text.data.split(HTML_WHITESPACE).filter(|w| !w.is_empty()) {
+            for word in data.split(HTML_WHITESPACE).filter(|w| !w.is_empty()) {
                 if first == Flag::Lowered {
                     shape.push(' ');
                 }
@@ -420,18 +462,22 @@ fn write_expression_key(node: HtmlNode<'_>, shape: &mut String) -> Result<(), Fa
             }
             Ok(())
         }
-        HtmlInner::Document(_)
-        | HtmlInner::DocumentType(_)
-        | HtmlInner::Element(_)
-        | HtmlInner::Comment(_)
-        | HtmlInner::DocumentFragment(_) => Err(FactMiss::Inapplicable),
+        ArenaNodeKind::Document
+        | ArenaNodeKind::DocumentType
+        | ArenaNodeKind::Element
+        | ArenaNodeKind::Comment
+        | ArenaNodeKind::DocumentFragment => Err(FactMiss::Inapplicable),
     }
 }
 
 /// Position-independent canonical expression key for HTML attributes and text nodes.
-fn expression_key(node: HtmlNode<'_>) -> Result<SyntaxValue, FactMiss> {
+fn expression_key(
+    arena: &HtmlArena,
+    node: HtmlNode,
+    source: SourceText<'_>,
+) -> Result<SyntaxValue, FactMiss> {
     let mut shape = String::new();
-    write_expression_key(node, &mut shape)?;
+    write_expression_key(arena, node, source, &mut shape)?;
     Ok(SyntaxValue::Expression(ExpressionKey {
         shape: shape.into_boxed_str(),
         literals: Vec::new().into_boxed_slice(),

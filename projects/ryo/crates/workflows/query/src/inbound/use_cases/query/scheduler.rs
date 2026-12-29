@@ -12,6 +12,8 @@ use std::thread;
 const LARGE_FILE_BYTES: u64 = 32_768;
 /// Chunk size stolen by a worker when processing small files.
 const SMALL_CHUNK_FILES: usize = 8;
+/// Explicit 8 MiB stack size for worker threads, matching Linux's standard main-thread stack.
+const WORKER_STACK_BYTES: usize = 8_usize * 1_024_usize * 1_024_usize;
 
 /// Earliest fatal failure recorded by one worker thread.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -190,14 +192,19 @@ where
     let claim_ref = &claim;
     thread::scope(|scope| {
         let mut handles = Vec::with_capacity(worker_count);
-        handles.extend(
-            core::iter::repeat_with(|| scope.spawn(move || workload.run_worker(claim_ref)))
-                .take(worker_count),
-        );
+        for _ in 0_usize..worker_count {
+            let spawned = thread::Builder::new()
+                .stack_size(WORKER_STACK_BYTES)
+                .spawn_scoped(scope, move || workload.run_worker(claim_ref));
+            handles.push(spawned);
+        }
         handles
             .into_iter()
-            .map(|handle| match handle.join() {
-                Ok(output) => output,
+            .map(|spawned| match spawned {
+                Ok(handle) => match handle.join() {
+                    Ok(output) => output,
+                    Err(_) => W::panicked_worker(),
+                },
                 Err(_) => W::panicked_worker(),
             })
             .collect()

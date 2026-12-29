@@ -1,7 +1,7 @@
-//! Deterministic laziness and bounded-storage telemetry probe test for HTML `swc_html_tree`.
+//! Deterministic laziness and bounded-storage telemetry probe test for HTML `html5gum_tree`.
 
-use super::constants::RETAIN_TOKEN_CAP;
-use super::types::HtmlTreeStorage;
+use super::constants::{RETAIN_DIAG_CAP, RETAIN_NODE_CAP, RETAIN_SLAB_BYTES, RETAIN_TOKEN_CAP};
+use super::types::{ArenaNode, HtmlTreeStorage};
 use crate::outbound::syntax_tree::interface::SyntaxTreeOutboundPort;
 use core::sync::atomic::{AtomicUsize, Ordering};
 use ryo_language::author::types::ByteSlice;
@@ -103,11 +103,27 @@ struct HtmlStorageProbe {
 impl ProviderTelemetryProbe<HtmlTreeStorage> for HtmlStorageProbe {
     fn sample(&self, storage: &HtmlTreeStorage) -> StorageTelemetry {
         let retained_bytes = storage
-            .tokens
-            .spans
+            .arena
+            .nodes
             .capacity()
-            .saturating_mul(size_of::<ByteSpan>())
-            .saturating_add(storage.tokens.meta.capacity());
+            .saturating_mul(size_of::<ArenaNode>())
+            .saturating_add(storage.arena.slab.capacity())
+            .saturating_add(
+                storage
+                    .arena
+                    .diagnostics
+                    .capacity()
+                    .saturating_mul(size_of::<ByteSpan>()),
+            )
+            .saturating_add(
+                storage
+                    .arena
+                    .tokens
+                    .spans
+                    .capacity()
+                    .saturating_mul(size_of::<ByteSpan>()),
+            )
+            .saturating_add(storage.arena.tokens.meta.capacity());
         StorageTelemetry {
             retained_bytes,
             lazy_pass_calls: self.lazy_calls.load(Ordering::Relaxed),
@@ -122,11 +138,15 @@ impl ProviderTelemetryProbe<HtmlTreeStorage> for HtmlStorageProbe {
 #[test]
 fn html_adapter_satisfies_probed_laziness_and_bounded_storage() {
     let lazy_calls = Arc::new(AtomicUsize::new(0_usize));
-    let adapter =
-        super::adapter::SyntaxTreeSwcHtmlTreeAdapter::new(LazyCountingKit(Arc::clone(&lazy_calls)));
+    let adapter = super::adapter::SyntaxTreeHtml5GumTreeAdapter::new(LazyCountingKit(Arc::clone(
+        &lazy_calls,
+    )));
     let provider = HtmlAdapterProvider(adapter);
-    let cap_bytes = RETAIN_TOKEN_CAP
-        .saturating_mul(size_of::<ByteSpan>())
+    let cap_bytes = RETAIN_NODE_CAP
+        .saturating_mul(size_of::<ArenaNode>())
+        .saturating_add(RETAIN_SLAB_BYTES)
+        .saturating_add(RETAIN_DIAG_CAP.saturating_mul(size_of::<ByteSpan>()))
+        .saturating_add(RETAIN_TOKEN_CAP.saturating_mul(size_of::<ByteSpan>()))
         .saturating_add(RETAIN_TOKEN_CAP);
     let probe = HtmlStorageProbe {
         lazy_calls,
