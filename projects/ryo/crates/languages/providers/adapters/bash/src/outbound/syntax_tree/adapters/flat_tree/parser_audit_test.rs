@@ -360,6 +360,34 @@ fn np07_unquoted_heredoc_parses_expansions_and_quoted_heredoc_stays_literal() {
     let mut chained_exps = Vec::new();
     find_all(&chained, Node::SimpleExpansion, &mut chained_exps);
     assert_eq!(chained_exps.len(), 1_usize);
+
+    let src = "cat <<OUT <<'LITERAL' <<NEXT\n$(cat <<INNER\n$inside\nINNER\n)\nOUT\n$literal\nLITERAL\n$next\nNEXT\ncat <<LAST\n$last\nLAST\n";
+    let root = parse_latest(src);
+    let mut queued_bodies = Vec::new();
+    find_all(&root, Node::HeredocBody, &mut queued_bodies);
+    let parts = |nodes: &[&NodeSnap]| {
+        nodes
+            .iter()
+            .map(|n| {
+                let start = usize::try_from(n.span.start.0).expect("start");
+                let end = usize::try_from(n.span.end.0).expect("end");
+                src.get(start..end).expect("body")
+            })
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        parts(&queued_bodies),
+        [
+            "$(cat <<INNER\n$inside\nINNER\n)\n",
+            "$inside\n",
+            "$literal\n",
+            "$next\n",
+            "$last\n"
+        ]
+    );
+    let mut refs = Vec::new();
+    find_all(&root, Node::SimpleExpansion, &mut refs);
+    assert_eq!(parts(&refs), ["$inside", "$next", "$last"]);
 }
 
 #[test]

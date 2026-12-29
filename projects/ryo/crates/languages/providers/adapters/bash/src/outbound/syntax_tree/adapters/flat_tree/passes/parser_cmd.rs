@@ -15,7 +15,7 @@ use crate::domain::labels::types::Field;
 use crate::domain::nodes::types::Node;
 use crate::domain::tokens::types::Token;
 use crate::settings::BashVersion;
-use ryo_language::Flag;
+use ryo_language::{Count, Flag};
 
 /// Dispatch statement, list, pipeline, simple-command, assignment, array, and redirection frames.
 pub(super) fn step_cmd(
@@ -100,7 +100,9 @@ pub(super) fn step_cmd(
             }
             Ok(())
         }
-        CmdFrame::FlushHeredocs => parser_redir::step_flush_heredocs(parser),
+        CmdFrame::FlushHeredocs => {
+            parser_redir::step_flush_heredocs(parser, Count(parser.heredoc_floor))
+        }
         CmdFrame::ArrayLoop { arr_node } => parser_assign::step_array_loop(parser, arr_node),
         CmdFrame::ArrayAfterElem { arr_node } => {
             let elem = parser.pop_value()?;

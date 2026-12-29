@@ -11,7 +11,7 @@ use crate::domain::labels::types::Field;
 use crate::domain::nodes::types::Node;
 use crate::domain::tokens::types::Token;
 use crate::settings::BashVersion;
-use ryo_language::Flag;
+use ryo_language::{Count, Flag};
 
 /// Test whether `parser` sits on a redirection operator (optional leading fd digits + `<`/`>`/`&>`).
 pub(super) fn is_redirect_start(parser: &BashParser<'_, '_>) -> Flag {
@@ -383,10 +383,14 @@ fn locate_heredoc_bounds(
     })
 }
 
-/// Iteratively flush queued here-documents from `parser.heredoc_floor` in FIFO order.
-pub(super) fn step_flush_heredocs(parser: &mut BashParser<'_, '_>) -> Result<(), ParseFailure> {
-    while parser.has_pending_heredocs() == Flag::Raised {
-        let heredoc = parser.heredocs.remove(parser.heredoc_floor);
+/// Flush a FIFO batch, resuming after expansions without shifting its tail.
+/// Nested bodies append their own entries after the suspended batch.
+pub(super) fn step_flush_heredocs(
+    parser: &mut BashParser<'_, '_>,
+    mut next: Count,
+) -> Result<(), ParseFailure> {
+    while let Some(&heredoc) = parser.heredocs.get(next.0) {
+        next.0 += 1;
         let bounds = locate_heredoc_bounds(parser, heredoc)?;
         let body_node = parser.alloc_node(Node::HeredocBody, bounds.body_start, bounds.body_end)?;
         parser.append_child(heredoc.redir_node, body_node, Field::None)?;
@@ -432,6 +436,7 @@ pub(super) fn step_flush_heredocs(parser: &mut BashParser<'_, '_>) -> Result<(),
                     resume_pos: bounds.resume_pos,
                     saved_bytes_len,
                     saved_heredoc_floor,
+                    next_heredoc: next,
                 },
             )));
         parser
@@ -442,6 +447,7 @@ pub(super) fn step_flush_heredocs(parser: &mut BashParser<'_, '_>) -> Result<(),
             }));
         return Ok(());
     }
+    parser.heredocs.truncate(parser.heredoc_floor);
     Ok(())
 }
 
@@ -554,8 +560,5 @@ pub(super) fn step_finish_heredoc_body(
         parser.set_end(state.redir_node, schemas::to_offset(state.resume_pos).0)?;
     }
     parser.pos = state.resume_pos;
-    if parser.has_pending_heredocs() == Flag::Raised {
-        parser.frames.push(ParseFrame::Cmd(CmdFrame::FlushHeredocs));
-    }
-    Ok(())
+    step_flush_heredocs(parser, state.next_heredoc)
 }

@@ -2,7 +2,7 @@
 
 use crate::domain::labels::types::Field;
 use crate::domain::tokens::types::Token;
-use ryo_language::Flag;
+use ryo_language::{Count, Flag};
 
 /// Stop delimiter terminating a statement list.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -497,6 +497,8 @@ pub(crate) struct HeredocFinishState {
     pub(crate) saved_bytes_len: usize,
     /// Saved outer `parser.heredoc_floor` before entering nested heredoc body.
     pub(crate) saved_heredoc_floor: usize,
+    /// First pending redirect after this body in the outer queue.
+    pub(crate) next_heredoc: Count,
 }
 
 /// Word, string, expansion, and command/process substitution frames.

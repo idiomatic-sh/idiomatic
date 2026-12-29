@@ -492,24 +492,19 @@ fn peek_test_binop(parser: &BashParser<'_, '_>, style: TestStyle) -> TestOpMatch
         };
         return test_op(TestOpKind::Tok(Token::Gt), len, 5_u8);
     }
-    if parser.peek() == b'-' {
-        const OLDER_THAN_OP: [u8; 3] = [b'-', b'o', b't'];
-        let ops: &[&[u8]] = &[
-            b"-eq",
-            b"-ne",
-            b"-lt",
-            b"-le",
-            b"-gt",
-            b"-ge",
-            b"-ef",
-            b"-nt",
-            &OLDER_THAN_OP,
-        ];
-        for &kw in ops {
-            if parser.peek_keyword(kw) == Flag::Raised {
-                return test_op(TestOpKind::TestOperator, kw.len(), 5_u8);
-            }
-        }
+    if let Some(kw) = parser
+        .bytes
+        .get(parser.pos..)
+        .and_then(|tail| tail.first_chunk::<3>())
+        && matches!(
+            kw,
+            [b'-', b'e', b'q' | b'f']
+                | [b'-', b'l' | b'g' | b'n', b'e' | b't']
+                | [b'-', b'o', b't']
+        )
+        && parser.peek_keyword(kw) == Flag::Raised
+    {
+        return test_op(TestOpKind::TestOperator, kw.len(), 5_u8);
     }
     TestOpMatch::None
 }
