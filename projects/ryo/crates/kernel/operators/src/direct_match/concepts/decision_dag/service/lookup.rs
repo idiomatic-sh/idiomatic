@@ -121,7 +121,9 @@ where
         | SplitKey::HasByte { .. }
         | SplitKey::FactZero { .. }
         | SplitKey::FactCmpSpan { .. }
-        | SplitKey::HasSemanticEdge { .. } => TRIE_EMPTY,
+        | SplitKey::HasSemanticEdge { .. }
+        | SplitKey::NotInText { .. }
+        | SplitKey::NotInStaticName { .. } => TRIE_EMPTY,
     })
 }
 
@@ -222,7 +224,106 @@ where
         | SplitKey::Op(_)
         | SplitKey::ParentKind(_)
         | SplitKey::HasByte { .. }
-        | SplitKey::HasSemanticEdge { .. } => TRIE_EMPTY,
+        | SplitKey::HasSemanticEdge { .. }
+        | SplitKey::NotInText { .. }
+        | SplitKey::NotInStaticName { .. } => TRIE_EMPTY,
+    })
+}
+
+/// Report whether evaluating `key` requires materialized `NodeFacts` (`tree.node(cur)`).
+#[inline]
+pub(super) const fn split_needs_facts(key: &SplitKey) -> Flag {
+    let needs = matches!(
+        key,
+        SplitKey::Tag(_)
+            | SplitKey::Text(_)
+            | SplitKey::NotInText { .. }
+            | SplitKey::FirstByte(_)
+            | SplitKey::HasByte { .. }
+            | SplitKey::FactCmpSpan { .. }
+    );
+    if needs { Flag::Raised } else { Flag::Lowered }
+}
+
+/// Evaluate a fact-free `SplitKey` against `cur` without calling `tree.node(cur)`.
+#[inline]
+pub(super) fn lookup_split_node_only<T>(
+    tree: &T,
+    input: &DecisionDagInput<'_, T::Node>,
+    key: &SplitKey,
+    cur: T::Node,
+) -> Result<TrieId, WalkError>
+where
+    T: SyntaxTreeServicePort,
+{
+    Ok(match key {
+        SplitKey::StaticName(branches) => tree
+            .with_fact_bytes(cur, SyntaxProperty::StaticName, |bytes| {
+                text_trie_get(branches, SourceBytes(bytes))
+            })?
+            .unwrap_or(TRIE_EMPTY),
+        SplitKey::NotInStaticName { excluded, next } => tree
+            .with_fact_bytes(cur, SyntaxProperty::StaticName, |bytes| {
+                if trie_is_empty(text_trie_get(excluded, SourceBytes(bytes))) == Flag::Raised {
+                    *next
+                } else {
+                    TRIE_EMPTY
+                }
+            })?
+            .unwrap_or(TRIE_EMPTY),
+        SplitKey::QualifiedName(branches) => tree
+            .with_fact_bytes(cur, SyntaxProperty::QualifiedName, |bytes| {
+                text_trie_get(branches, SourceBytes(bytes))
+            })?
+            .unwrap_or(TRIE_EMPTY),
+        SplitKey::BindingKind(branches) => tree
+            .with_fact_bytes(cur, SyntaxProperty::BindingKind, |bytes| {
+                text_trie_get(branches, SourceBytes(bytes))
+            })?
+            .unwrap_or(TRIE_EMPTY),
+        SplitKey::BindingTargetText(branches) => tree
+            .with_fact_bytes(cur, SyntaxProperty::BindingTarget, |bytes| {
+                text_trie_get(branches, SourceBytes(bytes))
+            })?
+            .unwrap_or(TRIE_EMPTY),
+        SplitKey::Op(branches) => match tree.operator(cur) {
+            NodeOperator::Present { span, .. } => {
+                text_trie_get(branches, slice_span(input.source, span)?)
+            }
+            NodeOperator::Absent => TRIE_EMPTY,
+        },
+        SplitKey::ParentKind(lut) => input
+            .ancestors
+            .last()
+            .map_or(TRIE_EMPTY, |par| kind_lut_get(lut, par.kind)),
+        SplitKey::HasSemanticEdge { edge, next } => {
+            if tree.has_semantic_edge(cur, *edge) == Flag::Raised {
+                *next
+            } else {
+                TRIE_EMPTY
+            }
+        }
+        SplitKey::FactZero { property, next } => match tree.fact(cur, *property)? {
+            SyntaxValue::Number(num) if i64::from(num) == 0 => *next,
+            SyntaxValue::Number(_)
+            | SyntaxValue::Absent
+            | SyntaxValue::Text(_)
+            | SyntaxValue::PatternStatus(_)
+            | SyntaxValue::BindingState(_)
+            | SyntaxValue::BindingAccess(_)
+            | SyntaxValue::Expression(_)
+            | SyntaxValue::FloatOrder { .. }
+            | SyntaxValue::Items(_) => TRIE_EMPTY,
+        },
+        SplitKey::BindingState(_) | SplitKey::BindingAccess(_) | SplitKey::BindingTarget(_) => {
+            lookup_split_binding(tree, key, cur)?
+        }
+        SplitKey::Tag(_)
+        | SplitKey::Text(_)
+        | SplitKey::NotInText { .. }
+        | SplitKey::FirstByte(_)
+        | SplitKey::HasByte { .. }
+        | SplitKey::FactCmpSpan { .. } => TRIE_EMPTY,
     })
 }
 
@@ -300,6 +401,27 @@ where
                 TRIE_EMPTY
             }
         }
+        SplitKey::NotInText { excluded, next } => {
+            let bytes = if cur_facts.span == input.root_facts.span {
+                input.nbytes
+            } else {
+                slice_span(input.source, cur_facts.span)?
+            };
+            if trie_is_empty(text_trie_get(excluded, bytes)) == Flag::Raised {
+                *next
+            } else {
+                TRIE_EMPTY
+            }
+        }
+        SplitKey::NotInStaticName { excluded, next } => tree
+            .with_fact_bytes(cur, SyntaxProperty::StaticName, |bytes| {
+                if trie_is_empty(text_trie_get(excluded, SourceBytes(bytes))) == Flag::Raised {
+                    *next
+                } else {
+                    TRIE_EMPTY
+                }
+            })?
+            .unwrap_or(TRIE_EMPTY),
         SplitKey::BindingState(_) | SplitKey::BindingAccess(_) | SplitKey::BindingTarget(_) => {
             lookup_split_binding(tree, key, cur)?
         }

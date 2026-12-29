@@ -94,7 +94,8 @@ fn escape_introducers_derive_exact_string_decoded_sentinels() -> Result<(), Dire
         escape_introducers: EscapeIntroducers::None,
         ..normalized_caps()
     };
-    let no_esc_prog = compiler.compile_with_capabilities(&[], no_esc_caps, &[eval_plan])?;
+    let no_esc_prog =
+        compiler.compile_with_capabilities(&[], no_esc_caps, std::slice::from_ref(&eval_plan))?;
     assert!(
         matches!(
             &no_esc_prog.body.literal_screen,
@@ -104,6 +105,39 @@ fn escape_introducers_derive_exact_string_decoded_sentinels() -> Result<(), Dire
                     && !lanes.contains(&LiteralLane::ByteProfile(ByteProfilePredicate::Byte(b'&')))
         ),
         "EscapeIntroducers::None must emit zero escape sentinels"
+    );
+
+    // 4. EscapeIntroducers::UnicodeEscapeOnly emits multi-byte `"eval("` + `"\\u"` (NOT bare `\\`).
+    let json_caps = ProviderCapabilities {
+        escape_introducers: EscapeIntroducers::UnicodeEscapeOnly,
+        ..normalized_caps()
+    };
+    let json_prog =
+        compiler.compile_with_capabilities(&[], json_caps, std::slice::from_ref(&eval_plan))?;
+    assert!(
+        matches!(
+            &json_prog.body.literal_screen,
+            LiteralScreen::Automaton { lanes, chunks, .. }
+                if !lanes.contains(&LiteralLane::ByteProfile(ByteProfilePredicate::Byte(b'\\')))
+                    && !chunks.is_empty()
+        ),
+        "EscapeIntroducers::UnicodeEscapeOnly must screen via multi-byte literal + `\\u`, not bare `\\`"
+    );
+
+    // 5. EscapeIntroducers::HexUnicodeOrLineJoin emits multi-byte literal + typed prefixes (NOT bare `\\`).
+    let yaml_caps = ProviderCapabilities {
+        escape_introducers: EscapeIntroducers::HexUnicodeOrLineJoin,
+        ..normalized_caps()
+    };
+    let yaml_prog = compiler.compile_with_capabilities(&[], yaml_caps, &[eval_plan])?;
+    assert!(
+        matches!(
+            &yaml_prog.body.literal_screen,
+            LiteralScreen::Automaton { lanes, chunks, .. }
+                if !lanes.contains(&LiteralLane::ByteProfile(ByteProfilePredicate::Byte(b'\\')))
+                    && !chunks.is_empty()
+        ),
+        "EscapeIntroducers::HexUnicodeOrLineJoin must screen via multi-byte literal + typed prefixes, not bare `\\`"
     );
     Ok(())
 }

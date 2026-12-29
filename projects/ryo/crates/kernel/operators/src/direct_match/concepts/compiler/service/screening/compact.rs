@@ -21,6 +21,20 @@ use ryo_table::table::types::Count;
 const fn is_escape_sentinel(word: &[u8], introducers: EscapeIntroducers) -> Flag {
     match introducers {
         EscapeIntroducers::None => Flag::Lowered,
+        EscapeIntroducers::UnicodeEscapeOnly => {
+            if matches!(word, b"\\u") {
+                Flag::Raised
+            } else {
+                Flag::Lowered
+            }
+        }
+        EscapeIntroducers::HexUnicodeOrLineJoin => {
+            if matches!(word, b"\\x" | b"\\u" | b"\\U" | b"\\\n" | b"\\\r") {
+                Flag::Raised
+            } else {
+                Flag::Lowered
+            }
+        }
         EscapeIntroducers::Backslash | EscapeIntroducers::DoubledQuote => {
             if matches!(word, b"\\") {
                 Flag::Raised

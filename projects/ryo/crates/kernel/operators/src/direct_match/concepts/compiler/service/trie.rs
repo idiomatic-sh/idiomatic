@@ -323,6 +323,11 @@ impl TrieBuildState {
             }
         }
         if let TrieChoice::Built(id) =
+            trie_splits::build_not_in_split(self, entries, ctx, Flag::Lowered)
+        {
+            return id;
+        }
+        if let TrieChoice::Built(id) =
             trie_splits::root::build_parent_kind_split(self, entries, ctx)
         {
             return id;
@@ -334,6 +339,11 @@ impl TrieBuildState {
         }
         if let TrieChoice::Built(id) =
             trie_splits::build_text_split(self, entries, ctx, SplitKind::StaticName)
+        {
+            return id;
+        }
+        if let TrieChoice::Built(id) =
+            trie_splits::build_not_in_split(self, entries, ctx, Flag::Raised)
         {
             return id;
         }

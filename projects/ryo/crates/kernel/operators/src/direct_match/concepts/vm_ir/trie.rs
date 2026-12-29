@@ -411,6 +411,20 @@ pub(crate) enum SplitKey {
         /// Target child trie node when the edge is present.
         next: TrieId,
     },
+    /// Guard requiring the node's exact source text to be absent from `excluded`.
+    NotInText {
+        /// Excluded exact byte slices (any hit rejects this branch).
+        excluded: TextTrie,
+        /// Target child trie node when source text is not excluded.
+        next: TrieId,
+    },
+    /// Guard requiring the node's `StaticName` fact to be present and absent from `excluded`.
+    NotInStaticName {
+        /// Excluded exact byte slices (any hit rejects this branch).
+        excluded: TextTrie,
+        /// Target child trie node when `StaticName` is present and not excluded.
+        next: TrieId,
+    },
 }
 
 /// SIMD pre-check run before a `FusedRegexChunk`'s `CompiledByteRegexSet`.

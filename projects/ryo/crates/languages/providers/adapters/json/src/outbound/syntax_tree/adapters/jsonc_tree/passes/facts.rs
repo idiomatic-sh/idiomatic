@@ -56,7 +56,7 @@ pub(in super::super) fn capabilities() -> ProviderCapabilities {
         static_name_raw_bytes: RawNameNormalization::VerbatimOrBackslashEscaped,
         string_decoded_source: StringDecodedSource::LocalSpan,
         multi_valued_fields: MultiValuedFields::EMPTY,
-        escape_introducers: EscapeIntroducers::Backslash,
+        escape_introducers: EscapeIntroducers::UnicodeEscapeOnly,
         binding_target_source: BindingTargetSource::Verbatim,
         scoped_directives: DirectiveSupport::Unsupported,
         binding_root_axis: BindingRootSupport::Unsupported,

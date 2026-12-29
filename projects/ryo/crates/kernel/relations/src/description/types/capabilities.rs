@@ -220,12 +220,18 @@ impl FromIterator<FieldCode> for MultiValuedFields {
     }
 }
 
-/// Sound escape introducer byte classes for `SyntaxProperty::StringDecoded` pre-parse screening.
+/// Sound escape introducer classes for `SyntaxProperty::StringDecoded` pre-parse screening.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum EscapeIntroducers {
     /// Decoded strings cannot introduce alternate spellings via escape bytes.
     None,
-    /// Backslash (`\`) may introduce escape sequences inside string literals.
+    /// Only `\u` escapes can encode arbitrary printable ASCII bytes outside `"/\`,
+    /// and no escape sequence joins substrings across line breaks.
+    UnicodeEscapeOnly,
+    /// Only `\x`, `\u`, `\U` can encode arbitrary printable ASCII bytes outside `'"/\ `,
+    /// and `\` followed by `\n` or `\r` may join split substrings across line breaks.
+    HexUnicodeOrLineJoin,
+    /// Backslash (`\`) may introduce arbitrary escape sequences inside string literals.
     Backslash,
     /// Backslash (`\`) or ampersand (`&`) may introduce escape sequences or character references.
     BackslashAndAmpersand,

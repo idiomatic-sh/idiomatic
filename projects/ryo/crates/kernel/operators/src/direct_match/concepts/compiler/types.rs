@@ -443,6 +443,10 @@ pub(super) enum PendingChildSplit {
     FlowReachableZero,
     /// Zero flow-implicit-return fact test on the field target.
     FlowImplicitReturnZero,
+    /// Negated exact source-text set test (`not in` / `!=`).
+    NotInText,
+    /// Negated exact static-name set test (`not in` / `!=`).
+    NotInStaticName,
 }
 
 /// Tracks a field edge currently opened in the dispatch trie awaiting discharge.

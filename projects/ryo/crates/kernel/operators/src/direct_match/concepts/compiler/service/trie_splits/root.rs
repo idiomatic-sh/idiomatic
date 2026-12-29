@@ -1,6 +1,9 @@
 //! Root-level `DispatchTrie` split builders (`Tag`, `ParentKind`, and `ResetToRoot`).
 
-use super::super::super::constants::{USED_FIRST_BYTE, USED_OP, USED_PARENT, USED_TAG, USED_TEXT};
+use super::super::super::constants::{
+    USED_FIRST_BYTE, USED_NOT_IN_STATIC_NAME, USED_NOT_IN_TEXT, USED_OP, USED_PARENT, USED_TAG,
+    USED_TEXT,
+};
 use super::super::super::types::local::DagStepKind;
 use super::super::super::types::{
     ActiveFieldEdge, BuildCtx, DagPathNode, Entry, FieldPick, KindBucket, KindCodeKey, ParentKinds,
@@ -194,7 +197,14 @@ pub(in super::super) fn build_reset_to_root(
         })
         .collect();
     let reset_mask = TrieMask(
-        ctx.root_used_mask.0 | USED_TAG | USED_TEXT | USED_OP | USED_PARENT | USED_FIRST_BYTE,
+        ctx.root_used_mask.0
+            | USED_TAG
+            | USED_TEXT
+            | USED_OP
+            | USED_PARENT
+            | USED_FIRST_BYTE
+            | USED_NOT_IN_TEXT
+            | USED_NOT_IN_STATIC_NAME,
     );
     let has_field = matches!(
         trie_select::fields::pick_best_field(

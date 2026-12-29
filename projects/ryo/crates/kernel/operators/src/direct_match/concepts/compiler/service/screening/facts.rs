@@ -294,6 +294,101 @@ struct RareDecodedCollector {
     rares: Vec<u8>,
 }
 
+/// Returns [`Flag::Raised`] if `bytes` is a safe multi-byte printable ASCII literal whose bytes
+/// cannot be produced by single-character escapes (`\n`, `\"`, `\/`, `\\`, `''`, or folded space).
+fn is_safe_decoded_multi_word(bytes: &[u8]) -> Flag {
+    if bytes.len() < 3 {
+        return Flag::Lowered;
+    }
+    for &byte in bytes {
+        if !(0x21..=0x7E).contains(&byte) || matches!(byte, b'"' | b'\'' | b'\\' | b'/') {
+            return Flag::Lowered;
+        }
+    }
+    Flag::Raised
+}
+
+/// Appends capability-derived multi-byte escape sentinels for `UnicodeEscapeOnly` / `HexUnicodeOrLineJoin`.
+fn push_typed_decoded_sentinels(introducers: EscapeIntroducers, words: &mut Vec<Box<[u8]>>) {
+    match introducers {
+        EscapeIntroducers::UnicodeEscapeOnly => {
+            words.push(Box::new(*b"\\u"));
+        }
+        EscapeIntroducers::HexUnicodeOrLineJoin => {
+            words.push(Box::new(*b"\\x"));
+            words.push(Box::new(*b"\\u"));
+            words.push(Box::new(*b"\\U"));
+            words.push(Box::new(*b"\\\n"));
+            words.push(Box::new(*b"\\\r"));
+        }
+        EscapeIntroducers::None
+        | EscapeIntroducers::Backslash
+        | EscapeIntroducers::BackslashAndAmpersand
+        | EscapeIntroducers::DoubledQuote => {}
+    }
+}
+
+/// Emits a full multi-byte decoded-string screen group under typed escape grammars when every
+/// alternative is a safe printable ASCII literal, returning [`Flag::Raised`] if emitted.
+fn try_push_typed_decoded_words(
+    slices: &[&[u8]],
+    introducers: EscapeIntroducers,
+    sink: &mut LiteralScreenSink<'_>,
+) -> Flag {
+    if !matches!(
+        introducers,
+        EscapeIntroducers::UnicodeEscapeOnly | EscapeIntroducers::HexUnicodeOrLineJoin
+    ) || slices.is_empty()
+        || slices.len() > 4
+    {
+        return Flag::Lowered;
+    }
+    if slices
+        .iter()
+        .any(|word| is_safe_decoded_multi_word(word) == Flag::Lowered)
+    {
+        return Flag::Lowered;
+    }
+    let mut words: Vec<Box<[u8]>> = Vec::with_capacity(slices.len() + 5);
+    for &word in slices {
+        words.push(Box::from(word));
+    }
+    push_typed_decoded_sentinels(introducers, &mut words);
+    sink.push_group(WordSlice(&words));
+    Flag::Raised
+}
+
+/// Emits a full multi-byte decoded-string screen group from one HIR disjunction under typed escape grammars.
+fn try_push_typed_decoded_alts(
+    alts: &[CompiledNeedle],
+    introducers: EscapeIntroducers,
+    sink: &mut LiteralScreenSink<'_>,
+) -> Flag {
+    if !matches!(
+        introducers,
+        EscapeIntroducers::UnicodeEscapeOnly | EscapeIntroducers::HexUnicodeOrLineJoin
+    ) || alts.is_empty()
+        || alts.len() > 4
+    {
+        return Flag::Lowered;
+    }
+    let mut slices: Vec<&[u8]> = Vec::with_capacity(alts.len());
+    for alt in alts {
+        match alt {
+            CompiledNeedle::Finder(bytes, _)
+                if is_safe_decoded_multi_word(bytes) == Flag::Raised =>
+            {
+                slices.push(bytes.as_ref());
+            }
+            CompiledNeedle::Finder(_, _)
+            | CompiledNeedle::Byte(_)
+            | CompiledNeedle::Empty
+            | CompiledNeedle::NonAscii => return Flag::Lowered,
+        }
+    }
+    try_push_typed_decoded_words(&slices, introducers, sink)
+}
+
 impl RareDecodedCollector {
     /// Creates an empty collector sized for up to 4 decoded byte alternatives.
     fn new() -> Self {
@@ -368,12 +463,20 @@ impl RareDecodedCollector {
         {
             return;
         }
-        let mut words: Vec<Box<[u8]>> = Vec::with_capacity(self.rares.len() + 2);
+        let mut words: Vec<Box<[u8]>> = Vec::with_capacity(self.rares.len() + 3);
         for &byte in &self.rares {
             words.push(Box::new([byte]));
         }
         match introducers {
             EscapeIntroducers::None => {}
+            EscapeIntroducers::UnicodeEscapeOnly => {
+                words.push(Box::new(*b"\\u"));
+            }
+            EscapeIntroducers::HexUnicodeOrLineJoin => {
+                words.push(Box::new(*b"\\x"));
+                words.push(Box::new(*b"\\u"));
+                words.push(Box::new(*b"\\U"));
+            }
             EscapeIntroducers::Backslash | EscapeIntroducers::DoubledQuote => {
                 words.push(BACKSLASH_BYTES.into());
             }
@@ -386,7 +489,7 @@ impl RareDecodedCollector {
     }
 }
 
-/// Extracts sound single-rare-byte file-level screen groups from a `StringDecoded` fact test.
+/// Extracts sound file-level screen groups from a `StringDecoded` fact test.
 ///
 /// Callers MUST invoke this ONLY when `string_decoded_source == StringDecodedSource::LocalSpan`.
 /// Escape sentinels are derived purely from `introducers`.
@@ -398,32 +501,47 @@ pub(super) fn screen_string_decoded_fact(
     let mut collector = RareDecodedCollector::new();
     match (ft.operator, &ft.expected) {
         (Comparison::Equal, CompiledFactConst::Bytes(bytes)) => {
-            let rare = pick_rare_decoded_byte(bytes);
-            if rare.0 != 0 {
-                collector.record_unique(rare.0);
-                collector.push_into(introducers, sink);
-            }
-        }
-        (Comparison::In, CompiledFactConst::ByteSet(byte_set)) => {
-            if collector.collect_set(byte_set) == Flag::Raised {
-                collector.push_into(introducers, sink);
-            }
-        }
-        (Comparison::Matches, CompiledFactConst::Regex(re)) => match &**re {
-            CompiledRegex::StartsWith(prefix) | CompiledRegex::EndsWith(prefix) => {
-                let rare = pick_rare_decoded_byte(prefix);
+            if try_push_typed_decoded_words(&[bytes.as_ref()], introducers, sink) == Flag::Lowered {
+                let rare = pick_rare_decoded_byte(bytes);
                 if rare.0 != 0 {
                     collector.record_unique(rare.0);
                     collector.push_into(introducers, sink);
                 }
             }
+        }
+        (Comparison::In, CompiledFactConst::ByteSet(byte_set)) => {
+            let refs: Vec<&[u8]> = byte_set.iter().map(Box::as_ref).collect();
+            if try_push_typed_decoded_words(&refs, introducers, sink) == Flag::Lowered
+                && collector.collect_set(byte_set) == Flag::Raised
+            {
+                collector.push_into(introducers, sink);
+            }
+        }
+        (Comparison::Matches, CompiledFactConst::Regex(re)) => match &**re {
+            CompiledRegex::StartsWith(prefix) | CompiledRegex::EndsWith(prefix) => {
+                if try_push_typed_decoded_words(&[prefix.as_ref()], introducers, sink)
+                    == Flag::Lowered
+                {
+                    let rare = pick_rare_decoded_byte(prefix);
+                    if rare.0 != 0 {
+                        collector.record_unique(rare.0);
+                        collector.push_into(introducers, sink);
+                    }
+                }
+            }
             CompiledRegex::ExactOneOf(alts) => {
-                if collector.collect_set(alts) == Flag::Raised {
+                let refs: Vec<&[u8]> = alts.iter().map(Box::as_ref).collect();
+                if try_push_typed_decoded_words(&refs, introducers, sink) == Flag::Lowered
+                    && collector.collect_set(alts) == Flag::Raised
+                {
                     collector.push_into(introducers, sink);
                 }
             }
             CompiledRegex::AnyAsciiOrWords(data) if data.mask == [0, 0] => {
-                if collector.collect_set(&data.words) == Flag::Raised {
+                let refs: Vec<&[u8]> = data.words.iter().map(Box::as_ref).collect();
+                if try_push_typed_decoded_words(&refs, introducers, sink) == Flag::Lowered
+                    && collector.collect_set(&data.words) == Flag::Raised
+                {
                     collector.push_into(introducers, sink);
                 }
             }
@@ -435,7 +553,9 @@ pub(super) fn screen_string_decoded_fact(
                         if alts.is_empty() || alts.len() > 4 {
                             continue;
                         }
-                        if collector.collect_alts(alts) == Flag::Raised {
+                        if try_push_typed_decoded_alts(alts, introducers, sink) == Flag::Lowered
+                            && collector.collect_alts(alts) == Flag::Raised
+                        {
                             collector.push_into(introducers, sink);
                         }
                     }

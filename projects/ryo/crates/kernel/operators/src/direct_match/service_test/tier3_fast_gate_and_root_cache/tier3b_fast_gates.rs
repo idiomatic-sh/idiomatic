@@ -507,7 +507,10 @@ fn field_predicate_reads_each_name_once_and_only_resumes_survivors() -> Result<(
         &[query],
     )?;
     let src = b"abc okxyz";
-    assert_eq!(program.body.resume_specs.len(), 1);
+    assert!(
+        program.body.resume_specs.is_empty() && !program.body.direct_plans.is_empty(),
+        "merged NotInStaticName on a captured field should promote straight to DirectLeaf"
+    );
     let exec = harness::make_exec(&provider);
     let mut scratch = exec.new_scratch();
     let mut run = || {
@@ -527,12 +530,13 @@ fn field_predicate_reads_each_name_once_and_only_resumes_survivors() -> Result<(
         entry.materialized.set(0);
     }
     let outcome = run()?;
-    // The preorder walk visits all four. Only "ok" needs matcher metadata.
+    // The preorder walk visits all four; fused NotInStaticName reads each child's name exactly once
+    // and only materializes the surviving "ok" node for DirectLeaf emission.
     let work: Vec<_> = provider.nodes[2..]
         .iter()
         .map(|entry| (entry.reads.get(), entry.materialized.get()))
         .collect();
-    assert_eq!(work, [(1, 1), (1, 1), (2, 2), (2, 1)]);
+    assert_eq!(work, [(1, 1), (1, 1), (1, 2), (1, 1)]);
     let spans: Vec<_> = outcome
         .hits
         .iter()

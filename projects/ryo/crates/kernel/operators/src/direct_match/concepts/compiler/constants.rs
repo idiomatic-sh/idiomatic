@@ -44,6 +44,10 @@ pub(super) const USED_EXPRESSION_PURE_ZERO: u32 = 1 << 19;
 pub(super) const USED_FLOW_REACHABLE_ZERO: u32 = 1 << 20;
 /// Trie split bit for zero flow-implicit-return fact tests.
 pub(super) const USED_FLOW_IMPLICIT_RETURN_ZERO: u32 = 1 << 21;
+/// Trie split bit for negated exact source-text membership tests.
+pub(super) const USED_NOT_IN_TEXT: u32 = 1 << 22;
+/// Trie split bit for negated exact static-name membership tests.
+pub(super) const USED_NOT_IN_STATIC_NAME: u32 = 1 << 23;
 
 /// Proven-fact bit indicating static name was already checked by the trie.
 pub(super) const PROVEN_STATIC_NAME: u16 = 1 << 0;

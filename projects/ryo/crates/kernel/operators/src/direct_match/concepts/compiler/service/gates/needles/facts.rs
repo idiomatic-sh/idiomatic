@@ -65,10 +65,18 @@ fn is_case_invariant_affix(bytes: &[u8]) -> Flag {
     has_delim
 }
 
-/// Appends capability-derived escape sentinel needles for `StringDecoded` screening.
+/// Appends capability-derived single-byte escape sentinel needles for `StringDecoded` screening.
 fn push_escape_sentinels(introducers: EscapeIntroducers, out: &mut Vec<CompiledNeedle>) {
     match introducers {
         EscapeIntroducers::None => {}
+        EscapeIntroducers::UnicodeEscapeOnly => {
+            out.push(CompiledNeedle::from(Box::<[u8]>::from(*b"\\u")));
+        }
+        EscapeIntroducers::HexUnicodeOrLineJoin => {
+            out.push(CompiledNeedle::from(Box::<[u8]>::from(*b"\\x")));
+            out.push(CompiledNeedle::from(Box::<[u8]>::from(*b"\\u")));
+            out.push(CompiledNeedle::from(Box::<[u8]>::from(*b"\\U")));
+        }
         EscapeIntroducers::Backslash | EscapeIntroducers::DoubledQuote => {
             out.push(CompiledNeedle::Byte(b'\\'));
         }
@@ -87,7 +95,10 @@ fn pick_decoded_rare_byte(bytes: &[u8], introducers: EscapeIntroducers) -> Compi
     for &byte in bytes {
         let excluded_escape = match introducers {
             EscapeIntroducers::None => false,
-            EscapeIntroducers::Backslash | EscapeIntroducers::DoubledQuote => byte == b'\\',
+            EscapeIntroducers::UnicodeEscapeOnly
+            | EscapeIntroducers::HexUnicodeOrLineJoin
+            | EscapeIntroducers::Backslash
+            | EscapeIntroducers::DoubledQuote => byte == b'\\',
             EscapeIntroducers::BackslashAndAmpersand => matches!(byte, b'\\' | b'&'),
         };
         if byte < ASCII_LIMIT

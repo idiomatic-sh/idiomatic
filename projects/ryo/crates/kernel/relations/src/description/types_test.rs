@@ -122,6 +122,8 @@ fn syntax_property_surface_is_frozen() {
 #[test]
 fn capability_enum_domains_are_closed() {
     let (EscapeIntroducers::None
+    | EscapeIntroducers::UnicodeEscapeOnly
+    | EscapeIntroducers::HexUnicodeOrLineJoin
     | EscapeIntroducers::Backslash
     | EscapeIntroducers::BackslashAndAmpersand
     | EscapeIntroducers::DoubledQuote) = EscapeIntroducers::None;
@@ -132,6 +134,10 @@ fn capability_enum_domains_are_closed() {
     let (BindingRootSupport::Unsupported | BindingRootSupport::Supported) =
         BindingRootSupport::Unsupported;
     assert_ne!(EscapeIntroducers::None, EscapeIntroducers::Backslash);
+    assert_ne!(
+        EscapeIntroducers::UnicodeEscapeOnly,
+        EscapeIntroducers::HexUnicodeOrLineJoin
+    );
     assert_ne!(
         EscapeIntroducers::BackslashAndAmpersand,
         EscapeIntroducers::DoubledQuote

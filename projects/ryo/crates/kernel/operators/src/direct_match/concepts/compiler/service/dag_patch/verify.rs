@@ -4,8 +4,8 @@ use super::super::super::types::local::{DagStepKind, VmOpMap};
 use super::super::super::types::{DagPathNode, NO_DAG_PATH, PendingChildSplit};
 use crate::direct_match::concepts::vm_ir::ops::VmOp;
 use crate::direct_match::concepts::vm_ir::schema::{
-    AncScope, AxisExec, CompiledFactConst, EdgeId, InlineKinds, KIND_WILDCARD, KindFilter,
-    OpSpellingFilter,
+    AncScope, AxisExec, CompiledFactConst, CompiledFactTest, EdgeId, InlineKinds, KIND_WILDCARD,
+    KindFilter, OpSpellingFilter,
 };
 use crate::direct_match::concepts::vm_ir::trie::MAX_DAG_RESUME_NODES;
 use crate::direct_match::schema::internal::MAX_VM_REGS;
@@ -286,6 +286,66 @@ fn path_has_local_split(
     if hit { Flag::Raised } else { Flag::Lowered }
 }
 
+/// Outcome of classifying a `VmOp::CheckFact` predicate against DAG local-split kinds.
+#[derive(Clone, Copy)]
+enum FactSplitMatch {
+    /// Fact test is not discharged by a DAG local split.
+    Absent,
+    /// Fact test is discharged by `split` under `guard`.
+    Matched(PendingChildSplit, FactUniqueGuard),
+}
+
+/// Classify a `CompiledFactTest` into a DAG-provable local split, if any.
+fn classify_check_fact_split(test: &CompiledFactTest) -> FactSplitMatch {
+    if test.property == SyntaxProperty::StaticName
+        && matches!(
+            (test.operator, &test.expected),
+            (Comparison::NotIn, CompiledFactConst::ByteSet(set)) if !set.is_empty()
+        )
+    {
+        return FactSplitMatch::Matched(PendingChildSplit::NotInStaticName, FactUniqueGuard::None);
+    }
+    if test.property == SyntaxProperty::StaticName
+        && test.operator == Comparison::Unequal
+        && matches!(&test.expected, CompiledFactConst::Bytes(_))
+    {
+        return FactSplitMatch::Matched(PendingChildSplit::NotInStaticName, FactUniqueGuard::None);
+    }
+    if test.operator == Comparison::Equal && matches!(test.expected, CompiledFactConst::Number(0)) {
+        return match fact_zero_pending(test.property) {
+            PendingSplitLookup::Found(pending) => {
+                FactSplitMatch::Matched(pending, FactUniqueGuard::Single(test.property))
+            }
+            PendingSplitLookup::Absent => FactSplitMatch::Absent,
+        };
+    }
+    if test.operator == Comparison::Equal
+        && matches!(&test.expected, CompiledFactConst::Bytes(expected) if !expected.is_empty())
+    {
+        return match fact_exact_pending(test.property) {
+            PendingSplitLookup::Found(pending) => {
+                FactSplitMatch::Matched(pending, FactUniqueGuard::Single(test.property))
+            }
+            PendingSplitLookup::Absent => FactSplitMatch::Absent,
+        };
+    }
+    if test.operator == Comparison::In
+        && matches!(
+            &test.expected,
+            CompiledFactConst::ByteSet(set)
+                if !set.is_empty() && set.len() <= 64 && set.iter().all(|word| !word.is_empty())
+        )
+    {
+        return match fact_exact_pending(test.property) {
+            PendingSplitLookup::Found(pending) => {
+                FactSplitMatch::Matched(pending, FactUniqueGuard::Single(test.property))
+            }
+            PendingSplitLookup::Absent => FactSplitMatch::Absent,
+        };
+    }
+    FactSplitMatch::Absent
+}
+
 /// Test whether a local predicate `op` at `pc` is already proved by `steps`.
 pub(super) fn local_op_is_proven(
     ops: &[VmOp],
@@ -318,41 +378,16 @@ pub(super) fn local_op_is_proven(
         {
             (*reg, PendingChildSplit::Text, FactUniqueGuard::None)
         }
-        VmOp::CheckFact { reg, test }
-            if test.operator == Comparison::Equal
-                && matches!(test.expected, CompiledFactConst::Number(0)) =>
-        {
-            let PendingSplitLookup::Found(pending) = fact_zero_pending(test.property) else {
-                return Flag::Lowered;
-            };
-            (*reg, pending, FactUniqueGuard::Single(test.property))
+        VmOp::CheckSource { reg, data } if data.allow.is_empty() && !data.exclude.is_empty() => {
+            (*reg, PendingChildSplit::NotInText, FactUniqueGuard::None)
         }
-        VmOp::CheckFact { reg, test }
-            if test.operator == Comparison::Equal
-                && matches!(&test.expected, CompiledFactConst::Bytes(expected) if !expected.is_empty()) =>
-        {
-            let PendingSplitLookup::Found(pending) = fact_exact_pending(test.property) else {
-                return Flag::Lowered;
-            };
-            (*reg, pending, FactUniqueGuard::Single(test.property))
-        }
-        VmOp::CheckFact { reg, test }
-            if test.operator == Comparison::In
-                && matches!(
-                    &test.expected,
-                    CompiledFactConst::ByteSet(set)
-                        if !set.is_empty() && set.len() <= 64 && set.iter().all(|word| !word.is_empty())
-                ) =>
-        {
-            let PendingSplitLookup::Found(pending) = fact_exact_pending(test.property) else {
-                return Flag::Lowered;
-            };
-            (*reg, pending, FactUniqueGuard::Single(test.property))
-        }
+        VmOp::CheckFact { reg, test } => match classify_check_fact_split(test) {
+            FactSplitMatch::Matched(pending, guard) => (*reg, pending, guard),
+            FactSplitMatch::Absent => return Flag::Lowered,
+        },
         VmOp::CheckTag { .. }
         | VmOp::CheckOp { .. }
         | VmOp::CheckSource { .. }
-        | VmOp::CheckFact { .. }
         | VmOp::FieldNode { .. }
         | VmOp::FieldNodeMulti(_)
         | VmOp::ParentNode { .. }

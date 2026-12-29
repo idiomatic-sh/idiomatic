@@ -178,11 +178,12 @@ impl PrefixScan {
         if !matches!(ops.get(end_pc), Some(VmOp::EndSub)) {
             return PrefixStep::Stop;
         }
+        if fv.exec == AxisExec::ProbeExists && self.has_stream_exists == Flag::Raised {
+            return PrefixStep::Stop;
+        }
         let needs_close_for_anc =
             fv.anc == AncScope::Track && rest_only_end_or_emit(ops, end_pc + 1) == Flag::Lowered;
-        let needs_close_for_probe =
-            fv.exec == AxisExec::ProbeExists && self.has_stream_exists == Flag::Raised;
-        if needs_close_for_anc || needs_close_for_probe {
+        if needs_close_for_anc {
             self.rollback_stack.push(PrefixCheckpoint {
                 pc: self.pc,
                 reg_to_trail: self.reg_to_trail,

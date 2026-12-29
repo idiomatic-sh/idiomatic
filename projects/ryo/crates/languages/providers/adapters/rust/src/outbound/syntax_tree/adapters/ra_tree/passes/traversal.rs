@@ -274,7 +274,7 @@ pub(in super::super) fn capabilities(fields: &impl FieldsServicePort) -> Provide
         static_name_raw_bytes: RawNameNormalization::VerbatimOrBackslashEscaped,
         string_decoded_source: StringDecodedSource::LocalSpan,
         multi_valued_fields,
-        escape_introducers: EscapeIntroducers::Backslash,
+        escape_introducers: EscapeIntroducers::HexUnicodeOrLineJoin,
         binding_target_source: BindingTargetSource::Verbatim,
         scoped_directives: DirectiveSupport::ScopedAttributes,
         binding_root_axis: BindingRootSupport::Supported,

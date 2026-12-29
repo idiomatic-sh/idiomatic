@@ -7,8 +7,8 @@ pub(super) mod structural;
 use super::super::constants::{
     PROVEN_BINDING_ACCESS, PROVEN_BINDING_KIND, PROVEN_BINDING_STATE, PROVEN_BINDING_TARGET,
     PROVEN_QUALIFIED_NAME, PROVEN_STATIC_NAME, USED_BINDING_ACCESS, USED_BINDING_KIND,
-    USED_BINDING_STATE, USED_BINDING_TARGET, USED_FACT_CMP_SPAN, USED_OP, USED_QUALIFIED_NAME,
-    USED_STATIC_NAME, USED_TEXT,
+    USED_BINDING_STATE, USED_BINDING_TARGET, USED_FACT_CMP_SPAN, USED_NOT_IN_STATIC_NAME,
+    USED_NOT_IN_TEXT, USED_OP, USED_QUALIFIED_NAME, USED_STATIC_NAME, USED_TEXT,
 };
 use super::super::types::local::DagStepKind;
 use super::super::types::{
@@ -16,7 +16,7 @@ use super::super::types::{
     ProvenFacts, RootFactSpanCmp, SplitKind, TextSet, TrieBuildState, TrieChoice, TrieMask,
 };
 use super::trie_select;
-use crate::direct_match::concepts::vm_ir::schema::{TRIE_EMPTY, TrieId};
+use crate::direct_match::concepts::vm_ir::schema::{CompiledFactConst, TRIE_EMPTY, TrieId};
 use crate::direct_match::concepts::vm_ir::trie::{
     ClauseSet, KindLut, SplitKey, TextTrie, TrieNode,
 };
@@ -521,6 +521,134 @@ pub(super) fn build_fact_cmp_span_split(
                 bound: best_key.bound,
                 next,
             },
+            wildcard: wild_id,
+        },
+        trie_select::live_set(entries),
+    ))
+}
+
+/// Extract the union of all excluded byte words for `StaticName` (`not in` / `!=`) on `shape`.
+fn extract_not_in_static_name(shape: &CompiledShape) -> Vec<&[u8]> {
+    let mut words: Vec<&[u8]> = Vec::new();
+    for test in &shape.fact_tests {
+        if test.property != SyntaxProperty::StaticName {
+            continue;
+        }
+        match (test.operator, &test.expected) {
+            (Comparison::NotIn, CompiledFactConst::ByteSet(set)) if !set.is_empty() => {
+                words.extend(set.iter().map(Box::as_ref));
+            }
+            (Comparison::Unequal, CompiledFactConst::Bytes(word)) => {
+                words.push(word.as_ref());
+            }
+            _ => {}
+        }
+    }
+    words.sort_unstable();
+    words.dedup();
+    words
+}
+
+/// Extract a canonical sorted excluded byte-word slice for source `Text` (`not in` / `!=`).
+fn extract_not_in_text(shape: &CompiledShape) -> Vec<&[u8]> {
+    if shape.exclude_source_one_of.is_empty() {
+        return Vec::new();
+    }
+    let mut words: Vec<&[u8]> = shape
+        .exclude_source_one_of
+        .iter()
+        .map(Box::as_ref)
+        .collect();
+    words.sort_unstable();
+    words.dedup();
+    words
+}
+
+/// Build a `TextTrie` used solely for set-membership exclusion checks (values are dummy `TrieId(0)`).
+fn build_excluded_text_trie(words: &[&[u8]]) -> TextTrie {
+    let entries: Vec<(Box<[u8]>, TrieId)> = words
+        .iter()
+        .map(|&word| (Box::<[u8]>::from(word), TrieId(0)))
+        .collect();
+    TextTrie::from_entries(entries, ClauseSet::empty())
+}
+
+/// Dispatch helper extracting canonical excluded byte slices for `NotInText` or `NotInStaticName`.
+fn extract_not_in_words(shape: &CompiledShape, static_name: Flag) -> Vec<&[u8]> {
+    match static_name {
+        Flag::Raised => extract_not_in_static_name(shape),
+        Flag::Lowered => extract_not_in_text(shape),
+    }
+}
+
+/// Attempts to build a binary `NotInText` or `NotInStaticName` split on the most common excluded set.
+pub(super) fn build_not_in_split(
+    state: &mut TrieBuildState,
+    entries: &[Entry<'_>],
+    ctx: BuildCtx<'_>,
+    static_name: Flag,
+) -> TrieChoice {
+    let (used_bit, pending_split) = match static_name {
+        Flag::Raised => (USED_NOT_IN_STATIC_NAME, PendingChildSplit::NotInStaticName),
+        Flag::Lowered => (USED_NOT_IN_TEXT, PendingChildSplit::NotInText),
+    };
+    if (ctx.used_mask.0 & used_bit) != 0 {
+        return TrieChoice::Unbuilt;
+    }
+    let mut counts: FxHashMap<Vec<&[u8]>, usize> = FxHashMap::default();
+    for entry in entries {
+        let words = extract_not_in_words(entry.shape, static_name);
+        if !words.is_empty() {
+            *counts.entry(words).or_insert(0) += 1;
+        }
+    }
+    let Some((best_words, _)) =
+        counts
+            .into_iter()
+            .max_by(|(lhs_words, lhs_cnt), (rhs_words, rhs_cnt)| {
+                lhs_cnt.cmp(rhs_cnt).then_with(|| rhs_words.cmp(lhs_words))
+            })
+    else {
+        return TrieChoice::Unbuilt;
+    };
+    let mut matched = Vec::with_capacity(entries.len());
+    let mut wildcard = Vec::with_capacity(entries.len());
+    for &entry in entries {
+        if extract_not_in_words(entry.shape, static_name) == best_words {
+            let path_head = state.push_path(DagPathNode {
+                parent: entry.path_head,
+                trail_idx: entry.cur_trail_idx,
+                src_trail_idx: entry.cur_trail_idx,
+                kind: DagStepKind::LocalSplit {
+                    shape_edge_id: entry.cur_edge_id,
+                    split: pending_split,
+                },
+            });
+            matched.push(Entry { path_head, ..entry });
+        } else {
+            wildcard.push(entry);
+        }
+    }
+    let next_mask = TrieMask(ctx.used_mask.0 | used_bit);
+    let next_ctx = BuildCtx {
+        used_mask: next_mask,
+        root_used_mask: if ctx.depth.0 == 0 {
+            next_mask
+        } else {
+            ctx.root_used_mask
+        },
+        ..ctx
+    };
+    let excluded = build_excluded_text_trie(&best_words);
+    let next = state.build_node(&matched, next_ctx);
+    let wild_id = state.build_node(&wildcard, next_ctx);
+    let key = match static_name {
+        Flag::Raised => SplitKey::NotInStaticName { excluded, next },
+        Flag::Lowered => SplitKey::NotInText { excluded, next },
+    };
+    TrieChoice::Built(state.alloc(
+        TrieNode::Split {
+            key,
             wildcard: wild_id,
         },
         trie_select::live_set(entries),

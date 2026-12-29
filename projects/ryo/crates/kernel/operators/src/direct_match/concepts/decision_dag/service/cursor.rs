@@ -9,8 +9,8 @@ use super::gates::{
     SiblingEdgesCache, SingleLeafSpec, admit_leaf_gate, gate_is_trivial, resolve_sib_edges,
 };
 use super::lookup::{
-    kind_lut_all_dead, kind_lut_get, live_or_empty, lookup_split, split_branches_all_dead,
-    trie_is_empty, trie_is_live,
+    kind_lut_all_dead, kind_lut_get, live_or_empty, lookup_split, lookup_split_node_only,
+    split_branches_all_dead, split_needs_facts, trie_is_empty, trie_is_live,
 };
 use super::stack::{PoppedFrame, TrieFrameStack};
 use crate::direct_match::concepts::decision_dag::interface::{DecisionDagInput, DecisionDagOutput};
@@ -414,8 +414,13 @@ impl<Node: Copy> DispatchCursor<'_, '_, Node> {
             self.cur_id = live_or_empty(trie_live, wildcard);
             return Ok(());
         }
-        let (current, facts) = self.trail.full_at(tree, self.register)?;
-        let sub = lookup_split(tree, input, key, current, facts)?;
+        let sub = if split_needs_facts(key) == Flag::Raised {
+            let (current, facts) = self.trail.full_at(tree, self.register)?;
+            lookup_split(tree, input, key, current, facts)?
+        } else {
+            let current = self.trail.node_at(self.register)?;
+            lookup_split_node_only(tree, input, key, current)?
+        };
         if trie_is_empty(sub) == Flag::Lowered && trie_is_live(trie_live, sub) == Flag::Raised {
             if trie_is_empty(wildcard) == Flag::Lowered {
                 self.push_if_live(trie_live, wildcard);
