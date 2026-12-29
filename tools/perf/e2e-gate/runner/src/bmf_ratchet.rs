@@ -74,7 +74,7 @@ const JSON_VACUUM_EXPECTATION: WorkloadExpectation = WorkloadExpectation {
     expected_dedup_hits: 302,
     expected_sha256_dedup: "70dff0cdd0ed7406a196c38407338f1ff4fb72f2f6d95009bda725b83dc7d7dc",
     min_nodes_visited: 2_400,
-    min_anchor_dispatches: 400,
+    min_anchor_dispatches: 150,
 };
 
 const YAML_VACUUM_EXPECTATION: WorkloadExpectation = WorkloadExpectation {
@@ -83,7 +83,7 @@ const YAML_VACUUM_EXPECTATION: WorkloadExpectation = WorkloadExpectation {
     expected_dedup_hits: 205,
     expected_sha256_dedup: "bfc68d9f39a63f19624909342bb498fd15d2ff3ede87175d9be32b1f683d3ffd",
     min_nodes_visited: 7_500,
-    min_anchor_dispatches: 300,
+    min_anchor_dispatches: 150,
 };
 
 /// Deterministic execution and allocation metrics for one synthetic workload.

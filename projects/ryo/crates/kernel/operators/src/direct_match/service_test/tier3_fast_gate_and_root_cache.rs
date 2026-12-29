@@ -413,6 +413,7 @@ where
                 root_facts,
                 nbytes: SourceBytes(&src[lo..hi]),
                 trie_id,
+                active_guards: 0,
             },
             DecisionDagOutput {
                 candidates: &mut cands,

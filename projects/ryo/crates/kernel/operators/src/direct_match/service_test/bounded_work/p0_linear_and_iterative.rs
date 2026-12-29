@@ -155,12 +155,13 @@ fn p0_6_ancestor_and_nearest_chain_memoization_is_linear_and_exact() -> Result<(
     );
     let anc_root_prog = compiler.compile_with_capabilities(&[], caps, &[anc_root_plan])?;
     assert!(
-        anc_root_prog.body.clauses[0]
-            .vm
-            .ops
-            .iter()
-            .any(|op| { matches!(op, VmOp::AncestorNode(data) if data.memo_id != EdgeId(0)) }),
-        "empty-target row-independent Ancestor probe must emit non-zero memo_id"
+        anc_root_prog.body.clauses[0].scoped_guards.req != 0
+            || anc_root_prog.body.clauses[0]
+                .vm
+                .ops
+                .iter()
+                .any(|op| { matches!(op, VmOp::AncestorNode(data) if data.memo_id != EdgeId(0)) }),
+        "empty-target row-independent Ancestor probe must hoist to scoped_guards or emit non-zero memo_id"
     );
 
     let (prov_500, src_500) = build_deep_chain(500);

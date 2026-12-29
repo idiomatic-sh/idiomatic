@@ -1,5 +1,6 @@
 //! `PreorderVisitorServicePort` implementation for `WalkPassReader`.
 
+use super::guards;
 use super::lines::span_contains_any_tok;
 use super::{
     TokenSpanMatch, WalkBalanceState, WalkPassReader, WalkPassService, classify_dispatch, visit,
@@ -42,6 +43,7 @@ impl<
     fn structural_interest(&self, kind: KindBits) -> NodeInterest {
         if O::PROFILED == Flag::Raised
             || (self.has_spatial == Flag::Raised && self.active_spatial_mask[kind] == Flag::Raised)
+            || (self.live_guards_mask != 0 && self.guard_trigger_mask[kind] == Flag::Raised)
         {
             return NodeInterest::Visit;
         }
@@ -121,7 +123,22 @@ impl<
             || chk_t == TokenSpanMatch::Overlaps
             || O::PROFILED == Flag::Raised
         {
-            self.walk_depth.0 += 1;
+            let next_depth = Count(self.walk_depth.0 + 1);
+            if self.live_guards_mask != 0 {
+                let trig = self
+                    .input
+                    .program
+                    .body
+                    .scoped_guard_kind_masks
+                    .get(kidx.0)
+                    .copied()
+                    .unwrap_or(0)
+                    & self.live_guards_mask;
+                if trig != 0 {
+                    guards::enter_scoped_guards(self, node, facts, trig, next_depth)?;
+                }
+            }
+            self.walk_depth = next_depth;
             if pruned_here == Flag::Raised {
                 self.token_pruned_depth = self.walk_depth;
             }
@@ -156,6 +173,9 @@ impl<
 
     #[inline]
     fn leave(&mut self, node: T::Node) {
+        if self.live_guards_mask != 0 {
+            guards::leave_scoped_guards(self);
+        }
         if self.token_pruned_depth == self.walk_depth {
             self.token_pruned_depth = Count(0);
         }

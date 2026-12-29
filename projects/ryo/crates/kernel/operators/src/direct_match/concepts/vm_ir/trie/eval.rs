@@ -147,7 +147,10 @@ pub(crate) fn split_branches_all_dead(
         | SplitKey::HasSemanticEdge { next, .. }
         | SplitKey::HasByte { next, .. }
         | SplitKey::NotInText { next, .. }
-        | SplitKey::NotInStaticName { next, .. } => trie_is_live(trie_live, *next) == Flag::Lowered,
+        | SplitKey::NotInStaticName { next, .. }
+        | SplitKey::NotInStringDecoded { next, .. } => {
+            trie_is_live(trie_live, *next) == Flag::Lowered
+        }
         SplitKey::BindingState(table) => {
             let [b0, b1, b2, b3] = **table;
             trie_is_live(trie_live, b0) == Flag::Lowered
@@ -262,7 +265,10 @@ pub(crate) fn split_branches_all_dead_live(trie_live: &[BitWord], key: &SplitKey
         | SplitKey::HasSemanticEdge { next, .. }
         | SplitKey::HasByte { next, .. }
         | SplitKey::NotInText { next, .. }
-        | SplitKey::NotInStaticName { next, .. } => trie_is_live(trie_live, *next) == Flag::Lowered,
+        | SplitKey::NotInStaticName { next, .. }
+        | SplitKey::NotInStringDecoded { next, .. } => {
+            trie_is_live(trie_live, *next) == Flag::Lowered
+        }
         SplitKey::BindingState(table) => {
             let [b0, b1, b2, b3] = **table;
             trie_is_live(trie_live, b0) == Flag::Lowered

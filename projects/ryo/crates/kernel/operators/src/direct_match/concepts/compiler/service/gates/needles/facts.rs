@@ -65,6 +65,40 @@ fn is_case_invariant_affix(bytes: &[u8]) -> Flag {
     has_delim
 }
 
+/// Returns [`Flag::Raised`] if `bytes` is a safe multi-byte printable ASCII literal whose bytes
+/// cannot be produced by single-character escapes (`\n`, `\"`, `\/`, `\\`, `''`, or folded space).
+fn is_safe_decoded_multi_word(bytes: &[u8]) -> Flag {
+    if bytes.len() < 3 {
+        return Flag::Lowered;
+    }
+    for &byte in bytes {
+        if !(0x21..=0x7E).contains(&byte) || matches!(byte, b'"' | b'\'' | b'\\' | b'/') {
+            return Flag::Lowered;
+        }
+    }
+    Flag::Raised
+}
+
+/// Appends multi-byte escape sentinel needles for typed decoded-string multi-word checks.
+fn push_typed_multi_sentinels(introducers: EscapeIntroducers, out: &mut Vec<CompiledNeedle>) {
+    match introducers {
+        EscapeIntroducers::UnicodeEscapeOnly => {
+            out.push(CompiledNeedle::from(Box::<[u8]>::from(*b"\\u")));
+        }
+        EscapeIntroducers::HexUnicodeOrLineJoin => {
+            out.push(CompiledNeedle::from(Box::<[u8]>::from(*b"\\x")));
+            out.push(CompiledNeedle::from(Box::<[u8]>::from(*b"\\u")));
+            out.push(CompiledNeedle::from(Box::<[u8]>::from(*b"\\U")));
+            out.push(CompiledNeedle::from(Box::<[u8]>::from(*b"\\\n")));
+            out.push(CompiledNeedle::from(Box::<[u8]>::from(*b"\\\r")));
+        }
+        EscapeIntroducers::None
+        | EscapeIntroducers::Backslash
+        | EscapeIntroducers::BackslashAndAmpersand
+        | EscapeIntroducers::DoubledQuote => {}
+    }
+}
+
 /// Appends capability-derived single-byte escape sentinel needles for `StringDecoded` screening.
 fn push_escape_sentinels(introducers: EscapeIntroducers, out: &mut Vec<CompiledNeedle>) {
     match introducers {
@@ -254,6 +288,32 @@ impl FactNeedleSink<'_> {
                 seen_mask = [0_u64; 2];
                 self.scratch.rares.clear();
                 self.scratch.rares.shrink_to(MAX_FACT_SCRATCH);
+                continue;
+            }
+            if alt_idx == 0
+                && matches!(
+                    self.escape_introducers,
+                    EscapeIntroducers::UnicodeEscapeOnly | EscapeIntroducers::HexUnicodeOrLineJoin
+                )
+                && alts.iter().all(|alt| {
+                    matches!(
+                        alt,
+                        CompiledNeedle::Finder(bytes, _)
+                            if is_safe_decoded_multi_word(bytes) == Flag::Raised
+                    )
+                })
+            {
+                self.scratch.alts.clear();
+                self.scratch.alts.shrink_to(MAX_FACT_SCRATCH);
+                for alt in alts {
+                    if let CompiledNeedle::Finder(bytes, _) = alt {
+                        self.scratch.alts.push(CompiledNeedle::from(bytes.clone()));
+                    }
+                }
+                push_typed_multi_sentinels(self.escape_introducers, &mut self.scratch.alts);
+                let group: Box<[CompiledNeedle]> = self.scratch.alts.drain(..).collect();
+                classify::add_needle(self.out, RequiredNeedle::AnyOf(group));
+                group_idx += 1;
                 continue;
             }
             if let Some(alt) = alts.get(alt_idx) {

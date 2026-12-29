@@ -297,19 +297,21 @@ enum FactSplitMatch {
 
 /// Classify a `CompiledFactTest` into a DAG-provable local split, if any.
 fn classify_check_fact_split(test: &CompiledFactTest) -> FactSplitMatch {
-    if test.property == SyntaxProperty::StaticName
-        && matches!(
-            (test.operator, &test.expected),
-            (Comparison::NotIn, CompiledFactConst::ByteSet(set)) if !set.is_empty()
-        )
+    if matches!(
+        test.property,
+        SyntaxProperty::StaticName | SyntaxProperty::StringDecoded
+    ) && (matches!(
+        (test.operator, &test.expected),
+        (Comparison::NotIn, CompiledFactConst::ByteSet(set)) if !set.is_empty()
+    ) || (test.operator == Comparison::Unequal
+        && matches!(&test.expected, CompiledFactConst::Bytes(_))))
     {
-        return FactSplitMatch::Matched(PendingChildSplit::NotInStaticName, FactUniqueGuard::None);
-    }
-    if test.property == SyntaxProperty::StaticName
-        && test.operator == Comparison::Unequal
-        && matches!(&test.expected, CompiledFactConst::Bytes(_))
-    {
-        return FactSplitMatch::Matched(PendingChildSplit::NotInStaticName, FactUniqueGuard::None);
+        let split = if test.property == SyntaxProperty::StaticName {
+            PendingChildSplit::NotInStaticName
+        } else {
+            PendingChildSplit::NotInStringDecoded
+        };
+        return FactSplitMatch::Matched(split, FactUniqueGuard::None);
     }
     if test.operator == Comparison::Equal && matches!(test.expected, CompiledFactConst::Number(0)) {
         return match fact_zero_pending(test.property) {

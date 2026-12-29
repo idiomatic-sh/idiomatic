@@ -273,6 +273,7 @@ where
                 root_facts: fixture.tree.node(0),
                 nbytes: SourceBytes(fixture.source),
                 trie_id,
+                active_guards: 0,
             },
             DecisionDagOutput {
                 candidates: out,
@@ -455,6 +456,7 @@ where
             root_facts: fixture.tree.node(0),
             nbytes: SourceBytes(fixture.source),
             trie_id,
+            active_guards: 0,
         },
         DecisionDagOutput {
             candidates: out,

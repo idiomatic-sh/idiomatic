@@ -11,7 +11,9 @@ use crate::direct_match::schema::internal::{
     FG_HAS_FIRST_BYTE, FG_HAS_MAX_END, FG_HAS_NEEDLES, FG_NEEDLE_TWICE, FG_NEEDS_NEXT,
     FG_NEEDS_PREV,
 };
-use crate::direct_match::schema::{ClauseId, DedupGen, GateFlags, SourceBytes};
+use crate::direct_match::schema::{
+    ClauseId, DedupGen, FG_HAS_SCOPED_GUARDS, GateFlags, SourceBytes,
+};
 use ryo_language::Flag;
 use ryo_language::walk::concepts::syntax_tree::interface::SyntaxTreeServicePort;
 use ryo_language::walk::concepts::syntax_tree::schema::SiblingEdges;
@@ -106,6 +108,13 @@ pub(super) fn check_leaf_gate<Node>(
 ) -> Flag {
     if gate_is_trivial(gate) == Flag::Raised {
         return Flag::Raised;
+    }
+    if (gate.flags & FG_HAS_SCOPED_GUARDS) != 0
+        && let Some(clause) = input.program.body.clauses.get(cid.0)
+        && ((input.active_guards & clause.scoped_guards.req) != clause.scoped_guards.req
+            || (input.active_guards & clause.scoped_guards.forbid) != 0)
+    {
+        return Flag::Lowered;
     }
     let nlen = input.nbytes.0.len();
     if nlen < usize::from(gate.min_len) {

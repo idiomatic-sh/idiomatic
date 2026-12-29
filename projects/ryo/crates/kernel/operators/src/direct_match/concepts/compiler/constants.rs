@@ -48,6 +48,8 @@ pub(super) const USED_FLOW_IMPLICIT_RETURN_ZERO: u32 = 1 << 21;
 pub(super) const USED_NOT_IN_TEXT: u32 = 1 << 22;
 /// Trie split bit for negated exact static-name membership tests.
 pub(super) const USED_NOT_IN_STATIC_NAME: u32 = 1 << 23;
+/// Trie split bit for negated exact string-decoded membership tests.
+pub(super) const USED_NOT_IN_STRING_DECODED: u32 = 1 << 24;
 
 /// Proven-fact bit indicating static name was already checked by the trie.
 pub(super) const PROVEN_STATIC_NAME: u16 = 1 << 0;

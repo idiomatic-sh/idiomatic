@@ -22,6 +22,7 @@ mod profile;
 mod pushdown;
 mod pushdown_facts;
 mod regex_opt;
+pub(super) mod scoped_guards;
 mod screening;
 mod screening_admit;
 mod screening_policy;

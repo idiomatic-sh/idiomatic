@@ -256,6 +256,7 @@ where
                 root_facts: self.ctx.facts,
                 nbytes,
                 trie_id,
+                active_guards: self.reader.active_guards,
             };
             self.reader.decision_dag.dispatch(
                 active,

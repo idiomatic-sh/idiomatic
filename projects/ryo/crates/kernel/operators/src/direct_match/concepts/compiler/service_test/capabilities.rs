@@ -425,3 +425,72 @@ fn binding_target_screens_include_non_ascii_and_backslash_and_respect_normalizat
     }
     Ok(())
 }
+
+#[test]
+fn scoped_ancestor_guards_hoist_and_deduplicate_across_rules() -> Result<(), DirectCompileError> {
+    use ryo_plan::pattern_plan::types::{EdgeKey, EdgePath, StructuralEdge};
+    let compiler = factory::new(Off);
+    let make_guard = |seal| StructuralEdge {
+        navigation: Navigation::Ancestor,
+        through: EdgePath::Direct,
+        seal,
+        key: EdgeKey::Unkeyed,
+        target: node_shape(
+            1,
+            vec![StructuralTest::Fact {
+                property: SyntaxProperty::StaticName,
+                comparison: Comparison::Equal,
+                value: StructuralFactValue::Bytes(WordText::from("openapi")),
+            }],
+            Vec::new(),
+            CaptureMode::Local,
+        ),
+    };
+    let plan_pos_a = single_clause_plan(
+        node_shape(
+            2,
+            Vec::new(),
+            vec![make_guard(Seal::Exists)],
+            CaptureMode::Project,
+        ),
+        Vec::new(),
+    );
+    let plan_pos_b = single_clause_plan(
+        node_shape(
+            3,
+            Vec::new(),
+            vec![make_guard(Seal::Exists)],
+            CaptureMode::Project,
+        ),
+        Vec::new(),
+    );
+    let plan_neg = single_clause_plan(
+        node_shape(
+            4,
+            Vec::new(),
+            vec![make_guard(Seal::Absent)],
+            CaptureMode::Project,
+        ),
+        Vec::new(),
+    );
+    let prog = compiler.compile_with_capabilities(
+        &[],
+        normalized_caps(),
+        &[plan_pos_a, plan_pos_b, plan_neg],
+    )?;
+    assert_eq!(
+        prog.body.scoped_guards.len(),
+        1,
+        "identical closed ancestor guards across 3 rules must deduplicate to 1 shared guard"
+    );
+    assert_eq!(prog.body.clauses.len(), 3);
+    assert_eq!(prog.body.clauses[0].scoped_guards.req, 1);
+    assert_eq!(prog.body.clauses[1].scoped_guards.req, 1);
+    assert_eq!(prog.body.clauses[2].scoped_guards.forbid, 1);
+    assert_eq!(
+        prog.body.scoped_guard_kind_masks.get(1).copied(),
+        Some(1),
+        "trigger kind 1 must have guard bit 0 set"
+    );
+    Ok(())
+}

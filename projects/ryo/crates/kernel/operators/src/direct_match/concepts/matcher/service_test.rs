@@ -240,6 +240,7 @@ where
         required_semantic: SemanticSummaryMask::EMPTY,
         descend_bits: DescendBits([0; 16]),
         descend_unknown: Flag::Lowered,
+        scoped_guards: crate::direct_match::schema::ClauseScopedGuards::EMPTY,
     };
     let mut line_starts = Vec::new();
     let mut extra_ancestors = Vec::new();
@@ -313,6 +314,7 @@ fn trivial_emit_clause() -> CompiledClause {
         required_semantic: SemanticSummaryMask::EMPTY,
         descend_bits: DescendBits([0; 16]),
         descend_unknown: Flag::Lowered,
+        scoped_guards: crate::direct_match::schema::ClauseScopedGuards::EMPTY,
     }
 }
 

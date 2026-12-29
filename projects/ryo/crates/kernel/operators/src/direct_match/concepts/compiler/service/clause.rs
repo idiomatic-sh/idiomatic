@@ -15,8 +15,8 @@ use super::super::types::{
     CompilerStr, DraftClause, PackState, RootFactSpanCmp, ShapeCtx, SlotCapabilityDomain,
 };
 use super::{
-    classify, conditions, edge_order, gates, join_pushdown, pushdown, pushdown_facts, screening,
-    screening_policy, shape, shape_validate, trie_select,
+    classify, conditions, edge_order, gates, join_pushdown, pushdown, pushdown_facts,
+    scoped_guards, screening, screening_policy, shape, shape_validate, trie_select,
 };
 use crate::direct_match::concepts::vm_ir::ops::VmProgram;
 use crate::direct_match::concepts::vm_ir::schema::{CapturePattern, SlotTarget};
@@ -542,6 +542,8 @@ struct DraftAssembly<'a> {
     reuses_root_tokens: Flag,
     /// Extracted root fact-vs-span comparison.
     root_fact_cmp_span: RootFactSpanCmp,
+    /// Hoisted scoped ancestor guards and detached positive guard targets.
+    hoisted: scoped_guards::HoistOutcome,
 }
 
 impl DraftAssembly<'_> {
@@ -568,6 +570,7 @@ impl DraftAssembly<'_> {
             gates::derive_needles_and_flags(&mut root, node_kinds, self.pack.capabilities);
         let needs_ancestors = if self.pre.uses_index == Flag::Raised
             || self.needs_anc_capture == Flag::Raised
+            || self.hoisted.needs_ancestors == Flag::Raised
             || classify::shape_needs_ancestors(&root) == Flag::Raised
         {
             Flag::Raised
@@ -598,6 +601,9 @@ impl DraftAssembly<'_> {
             adj_tok: RequiredAdjacentToken::Any,
         };
         collect_required_kinds(&root, node_kinds, &mut req_kinds);
+        for guard_target in &self.hoisted.hoisted_positive_targets {
+            collect_required_kinds(guard_target, node_kinds, &mut req_kinds);
+        }
 
         Ok(DraftClause {
             clause: CompiledClause {
@@ -637,6 +643,7 @@ impl DraftAssembly<'_> {
                 required_adj_token_kind: req_kinds.adj_tok,
                 descend_bits: DescendBits::empty(),
                 descend_unknown: Flag::Lowered,
+                scoped_guards: self.hoisted.guards,
             },
             root,
             max_end: max_root_end,
@@ -724,6 +731,11 @@ pub(super) fn compile_clause(
         regex_ids: &mut regex_ids,
     }
     .run(raw_conditions);
+    let hoisted = scoped_guards::hoist_closed_ancestor_guards(
+        &mut root,
+        &mut pack.scoped_guards,
+        node_kinds,
+    )?;
     let reuses_root_tokens = root_reuses_tokens(&root, node_kinds);
     let draft = DraftAssembly {
         pack,
@@ -743,6 +755,7 @@ pub(super) fn compile_clause(
         needs_anc_capture,
         reuses_root_tokens,
         root_fact_cmp_span,
+        hoisted,
     }
     .assemble(clause, node_kinds)?;
     Ok((draft, next_max_kind))

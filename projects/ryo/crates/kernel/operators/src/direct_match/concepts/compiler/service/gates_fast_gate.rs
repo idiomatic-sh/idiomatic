@@ -8,6 +8,7 @@ use super::classify;
 use crate::direct_match::concepts::vm_ir::schema::{
     CapturePattern, ClauseFastGate, CompiledNeedle, CompiledRegex, RequiredNeedle,
 };
+use crate::direct_match::schema::FG_HAS_SCOPED_GUARDS;
 use crate::direct_match::schema::internal::{
     CompiledEdge, CompiledShape, FG_HAS_FIRST_BYTE, FG_HAS_MAX_END, FG_HAS_NEEDLES,
     FG_NEEDLE_TWICE, FG_NEEDS_NEXT, FG_NEEDS_PREV, MaxByteOffset,
@@ -468,6 +469,9 @@ fn compute_fast_gate_base(draft: &DraftClause) -> ClauseFastGate {
     }
     if root.requires_before == Flag::Raised {
         flags |= FG_NEEDS_NEXT;
+    }
+    if draft.clause.scoped_guards.req != 0 || draft.clause.scoped_guards.forbid != 0 {
+        flags |= FG_HAS_SCOPED_GUARDS;
     }
     ClauseFastGate {
         min_len: u16::try_from(min_len).unwrap_or(u16::MAX),

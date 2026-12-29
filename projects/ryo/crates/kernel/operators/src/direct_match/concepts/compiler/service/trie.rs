@@ -323,7 +323,7 @@ impl TrieBuildState {
             }
         }
         if let TrieChoice::Built(id) =
-            trie_splits::build_not_in_split(self, entries, ctx, Flag::Lowered)
+            trie_splits::build_not_in_split(self, entries, ctx, trie_splits::NotInSplitKind::Text)
         {
             return id;
         }
@@ -342,10 +342,14 @@ impl TrieBuildState {
         {
             return id;
         }
-        if let TrieChoice::Built(id) =
-            trie_splits::build_not_in_split(self, entries, ctx, Flag::Raised)
-        {
-            return id;
+        for kind in [
+            trie_splits::NotInSplitKind::StaticName,
+            trie_splits::NotInSplitKind::StringDecoded,
+        ] {
+            if let TrieChoice::Built(id) = trie_splits::build_not_in_split(self, entries, ctx, kind)
+            {
+                return id;
+            }
         }
         if let TrieChoice::Built(id) = trie_splits::field::build_field_split(self, entries, ctx) {
             return id;
@@ -355,6 +359,11 @@ impl TrieBuildState {
         {
             return id;
         }
+        self.build_fact_and_tail_node(entries, ctx)
+    }
+
+    /// Compiles fact, semantic, parent-ascent, byte-guard, and reset splits before falling to leaf.
+    fn build_fact_and_tail_node(&mut self, entries: &[Entry<'_>], ctx: BuildCtx<'_>) -> TrieId {
         if let TrieChoice::Built(id) =
             self.build_fact_zero_group(entries, ctx, &SYNTAX_FACT_ZERO_SPECS)
         {

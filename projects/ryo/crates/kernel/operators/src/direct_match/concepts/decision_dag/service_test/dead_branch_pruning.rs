@@ -218,6 +218,7 @@ fn dead_fact_zero_and_has_semantic_edge_splits_never_query_tree() {
             root_facts: tree.fact,
             nbytes: SourceBytes(b"ping"),
             trie_id,
+            active_guards: 0,
         };
         let out_sinks = DecisionDagOutput {
             candidates: hits_out,
@@ -323,6 +324,7 @@ fn dead_binding_target_hash_split_skips_fact_query() {
                 root_facts: tree.fact,
                 nbytes: SourceBytes(b"alpha"),
                 trie_id: TrieId(2),
+                active_guards: 0,
             },
             DecisionDagOutput {
                 candidates: &mut out,

@@ -41,6 +41,38 @@ const DIRECT_HIT_FLUSH_THRESHOLD: usize = 16_384;
 /// Maximum retained capacity for streaming `DirectHit` staging and flush buffers between chunks.
 const DIRECT_HIT_RETAIN_CAP: usize = 32_768;
 
+/// Maximum rule ordinals tracked inline for O(N) strictly-monotonic chunk-uniqueness verification.
+const MONOTONIC_STREAM_RULES: usize = 512;
+
+/// Return `Flag::Raised` iff every hit in `published` has a strictly increasing `start` offset
+/// within its own `RuleOrdinal`, proving all chunk entries are pairwise distinct without sorting.
+#[inline]
+fn streamable_strictly_monotonic_per_rule<N>(published: &[PublishedHit<N>]) -> Flag {
+    let mut last_start = [0_u32; MONOTONIC_STREAM_RULES];
+    let mut seen_rule = [0_u64; MONOTONIC_STREAM_RULES / 64];
+    for pub_hit in published {
+        let rule_idx = pub_hit.hit.rule.0;
+        let Some(slot) = last_start.get_mut(rule_idx) else {
+            return Flag::Lowered;
+        };
+        let word_idx = rule_idx >> 6_u32;
+        let bit = 1_u64 << (rule_idx & 63);
+        let Some(word) = seen_rule.get_mut(word_idx) else {
+            return Flag::Lowered;
+        };
+        let start = pub_hit.hit.start.0;
+        if (*word & bit) == 0 {
+            *word |= bit;
+            *slot = start;
+        } else if start > *slot {
+            *slot = start;
+        } else {
+            return Flag::Lowered;
+        }
+    }
+    Flag::Raised
+}
+
 /// Estimate upfront `published` and `governed` capacities for condition-free simple hits.
 fn estimate_simple_caps(clauses: &[CompiledClause], headers: &[HitHeader]) -> (usize, usize) {
     if headers.len() <= 64 {
@@ -420,7 +452,11 @@ where
             self.out.published.shrink_to(DIRECT_HIT_RETAIN_CAP);
         }
         if !self.streamable.is_empty() {
-            directives::dedup_published_in_place(&mut self.streamable);
+            if self.streamable.len() > 1
+                && streamable_strictly_monotonic_per_rule(&self.streamable) == Flag::Lowered
+            {
+                directives::dedup_published_in_place(&mut self.streamable);
+            }
             self.flush_buf.clear();
             self.flush_buf.reserve(self.streamable.len());
             self.flush_buf

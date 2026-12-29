@@ -1,6 +1,7 @@
 //! Stateless `WalkPassServicePort` implementation driving zero-copy preorder, binding-root, and lexical walks.
 
 mod binding_root;
+mod guards;
 mod lexical;
 pub(super) mod lines;
 mod post_walk;
@@ -359,6 +360,18 @@ pub(super) struct WalkPassReader<'a, 'p, Owner, T: SyntaxTreeServicePort, O, MS,
     pub(super) has_spatial: Flag,
     /// Latched release-mode balance state propagated to `WalkError::Library` on corruption.
     balance: WalkBalanceState,
+    /// Bitmask of scoped ancestor guards used by admitted clauses in the current pass.
+    pub(super) live_guards_mask: u64,
+    /// Kind mask of AST nodes that trigger at least one live scoped ancestor guard.
+    pub(super) guard_trigger_mask: KindMask,
+    /// Bitmask of scoped ancestor guards currently active on the walk ancestor stack.
+    pub(super) active_guards: u64,
+    /// Active nesting depth counter per scoped ancestor guard (`0..64`).
+    pub(super) guard_depths: [u32; 64],
+    /// Unwind stack recording `(walk_depth, guard_id)` pairs to decrement on `leave`.
+    pub(super) guard_undo: Vec<(Count, u8)>,
+    /// Reusable scratch hit slab for evaluating zero-capture scoped ancestor guard VMs.
+    pub(super) guard_hits: HitSlab<T::Node>,
 }
 
 impl<Sc, Tr, I, T, O, MS, TDS> WalkPassReader<'_, '_, WalkPassService<Sc, Tr, I>, T, O, MS, TDS>
@@ -453,6 +466,12 @@ impl<'a, 'p, Owner, T: SyntaxTreeServicePort, O, MS, TDS>
             active_spatial_mask: KindMask::EMPTY,
             has_spatial: Flag::Lowered,
             balance: WalkBalanceState::Balanced,
+            live_guards_mask: 0,
+            guard_trigger_mask: KindMask::EMPTY,
+            active_guards: 0,
+            guard_depths: [0; 64],
+            guard_undo: Vec::new(),
+            guard_hits: HitSlab::new(),
         }
     }
 }
@@ -561,6 +580,7 @@ impl<
         } else {
             Flag::Lowered
         };
+        guards::prepare_live_guards(self);
         let has_active_lines = post_walk::prepare_active_lines(self);
         let t_walk = self
             .input

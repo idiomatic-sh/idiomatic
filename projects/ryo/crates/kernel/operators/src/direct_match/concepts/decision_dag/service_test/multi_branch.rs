@@ -57,6 +57,7 @@ where
                 root_facts: req.tree.node(0),
                 nbytes: SourceBytes(req.src),
                 trie_id: req.root_trie,
+                active_guards: 0,
             },
             DecisionDagOutput {
                 candidates: out,
@@ -618,6 +619,7 @@ fn binding_target_text_split_uses_with_fact_bytes_and_skips_fact_alloc() {
                 root_facts: target_tree.node(0),
                 nbytes: SourceBytes(b"eval"),
                 trie_id: TrieId(1),
+                active_guards: 0,
             },
             DecisionDagOutput {
                 candidates: &mut out,

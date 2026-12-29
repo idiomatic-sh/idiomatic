@@ -291,9 +291,15 @@ impl UnscreenedPackPruner<'_> {
         let keeps_heavy_fact_screen = if draft.root.element == MatchElement::Node
             && draft
                 .root
-                .edges
+                .fact_tests
                 .iter()
-                .flat_map(|edge| edge.target.fact_tests.iter())
+                .chain(
+                    draft
+                        .root
+                        .edges
+                        .iter()
+                        .flat_map(|edge| edge.target.fact_tests.iter()),
+                )
                 .any(|ft| {
                     matches!(
                         ft.property,
@@ -304,7 +310,8 @@ impl UnscreenedPackPruner<'_> {
                             | SyntaxProperty::PatternCharacter
                             | SyntaxProperty::PatternReference
                             | SyntaxProperty::PatternSequence
-                    )
+                    ) || (ft.property == SyntaxProperty::StringDecoded
+                        && ft.operator == Comparison::Matches)
                 }) {
             Flag::Raised
         } else {

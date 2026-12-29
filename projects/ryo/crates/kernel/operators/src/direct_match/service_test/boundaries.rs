@@ -468,6 +468,16 @@ fn screener_and_decision_dag_handle_65535_vs_65536_trie_activation_entries()
     let view_a = scr.active_view(&scr_scratch);
     assert!(bit_is_set(view_a.trie_live, 65_535));
     assert!(!bit_is_set(view_a.trie_live, 65_536));
+    let make_input = |src: &'static [u8], trie_id| DecisionDagInput {
+        program: &program,
+        source: SourceBytes(src),
+        ancestors: &[],
+        root: 1,
+        root_facts,
+        nbytes: SourceBytes(src),
+        trie_id,
+        active_guards: 0,
+    };
     dispatcher.reset_file(&mut td_scratch, Count(2));
     let mut out = Vec::new();
     dispatch_trie_node(
@@ -475,15 +485,7 @@ fn screener_and_decision_dag_handle_65535_vs_65536_trie_activation_entries()
         &mut td_scratch,
         &tree,
         view_a,
-        DecisionDagInput {
-            program: &program,
-            source: SourceBytes(b"ALPHA"),
-            ancestors: &[],
-            root: 1,
-            root_facts,
-            nbytes: SourceBytes(b"ALPHA"),
-            trie_id: TrieId(65_535),
-        },
+        make_input(b"ALPHA", TrieId(65_535)),
         &mut out,
     )?;
     assert_eq!(out, vec![ClauseId(0)]);
@@ -515,15 +517,7 @@ fn screener_and_decision_dag_handle_65535_vs_65536_trie_activation_entries()
         &mut td_scratch,
         &tree,
         view_b,
-        DecisionDagInput {
-            program: &program,
-            source: SourceBytes(b"OMEGA"),
-            ancestors: &[],
-            root: 1,
-            root_facts,
-            nbytes: SourceBytes(b"OMEGA"),
-            trie_id: TrieId(65_536),
-        },
+        make_input(b"OMEGA", TrieId(65_536)),
         &mut out,
     )?;
     assert_eq!(out, vec![ClauseId(1)]);

@@ -332,6 +332,40 @@ pub(crate) enum RowStrategy {
     File,
 }
 
+/// Fast-gate flag: clause has hoisted scoped ancestor guards checked against `active_guards`.
+pub(crate) const FG_HAS_SCOPED_GUARDS: u8 = 1 << 6;
+
+/// Positive (`req`) and negative (`forbid`) hoisted scoped-ancestor guard bitmasks for one clause.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct ClauseScopedGuards {
+    /// Bitmask of scoped ancestor guards that MUST be active (`1`) for this clause to match.
+    pub(crate) req: u64,
+    /// Bitmask of scoped ancestor guards that MUST be inactive (`0`) for this clause to match.
+    pub(crate) forbid: u64,
+}
+
+impl ClauseScopedGuards {
+    /// Empty guard mask imposing no scoped ancestor constraints.
+    pub(crate) const EMPTY: Self = Self { req: 0, forbid: 0 };
+}
+
+/// Pack-wide deduplicated closed ancestor guard evaluated once per entered trigger scope.
+#[derive(Clone, Debug)]
+pub(crate) struct ScopedAncestorGuard {
+    /// Sorted syntax kinds on which this guard is evaluated upon scope enter.
+    pub(crate) trigger_kinds: Box<[KindBits]>,
+    /// Optional immediate-parent kind prefilter mask (`ancestors[len - 1]`).
+    pub(crate) parent_mask: KindMask,
+    /// Raised when `parent_mask` must be satisfied before executing `clause`.
+    pub(crate) has_parent_mask: Flag,
+    /// Optional grandparent kind prefilter mask (`ancestors[len - 2]`).
+    pub(crate) grandparent_mask: KindMask,
+    /// Raised when `grandparent_mask` must be satisfied before executing `clause`.
+    pub(crate) has_grandparent_mask: Flag,
+    /// Zero-capture compiled probe clause evaluated on matching trigger nodes.
+    pub(crate) clause: CompiledClause,
+}
+
 /// One compiled clause inside a `DirectProgram`.
 #[derive(Clone, Debug)]
 pub struct CompiledClause {
@@ -407,6 +441,8 @@ pub struct CompiledClause {
     pub(crate) descend_bits: DescendBits,
     /// Raised when unknown kinds (`>= 1024`) must be descended.
     pub(crate) descend_unknown: Flag,
+    /// Hoisted scoped ancestor guard bitmasks (`req`/`forbid`) checked at `DecisionDag` leaves.
+    pub(crate) scoped_guards: ClauseScopedGuards,
 }
 
 /// Opaque compiled execution tables owned by `DirectProgram`.
@@ -472,6 +508,10 @@ pub struct DirectProgramBody {
     pub(crate) rule_chunk_streamable: Box<[Flag]>,
     /// Raised when at least one compiled clause evaluates `ancestor_count`.
     pub(crate) has_anc_count_queries: Flag,
+    /// Deduplicated closed ancestor guards (`0..64`) evaluated once per scope enter.
+    pub(crate) scoped_guards: Box<[ScopedAncestorGuard]>,
+    /// Dense per-kind bitmask of `scoped_guards` indices triggered upon entering that AST kind.
+    pub(crate) scoped_guard_kind_masks: Box<[u64]>,
 }
 
 impl DirectProgramBody {

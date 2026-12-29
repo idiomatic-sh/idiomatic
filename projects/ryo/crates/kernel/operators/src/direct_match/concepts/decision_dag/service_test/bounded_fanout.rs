@@ -276,6 +276,7 @@ where
                 root_facts,
                 nbytes: SourceBytes(src),
                 trie_id: root_trie,
+                active_guards: 0,
             },
             DecisionDagOutput {
                 candidates: &mut out,

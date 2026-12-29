@@ -423,6 +423,7 @@ impl PackCompiler {
                 regexes: Vec::new(),
                 comment_spec: CommentSpec::Absent,
                 next_edge: EdgeId(1),
+                scoped_guards: super::scoped_guards::ScopedGuardTable::new(),
             },
         }
     }
@@ -677,6 +678,10 @@ pub(crate) fn compile_pack_with_exports(
     let (mut clauses, op_maps) =
         lower_clauses_to_vm(drafts, &built, node_kind_mask, extra_exported)?;
     let dag_tables = dag_patch::patch_dag_leaves(&mut built, &clauses, &fast_gates, &op_maps);
+    let scoped_guards = std::mem::replace(
+        &mut compiler.st.scoped_guards,
+        super::scoped_guards::ScopedGuardTable::new(),
+    );
     let screens = compiler.build_screens(prep, &mut clauses)?;
     prog_profile.screen_summary = screens.screen_summary;
     let body = finalize::finalize_program_body(finalize::FinalizeInputs {
@@ -688,6 +693,7 @@ pub(crate) fn compile_pack_with_exports(
         built,
         dag_tables,
         screens,
+        scoped_guards,
     })?;
     Ok(DirectProgram {
         body,

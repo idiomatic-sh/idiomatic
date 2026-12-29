@@ -5,6 +5,7 @@ use super::{
     build_node_token_dispatch, slots,
 };
 use crate::direct_match::concepts::compiler::service::dag_patch::PatchedDagTables;
+use crate::direct_match::concepts::compiler::service::scoped_guards::ScopedGuardTable;
 use crate::direct_match::concepts::compiler::service::{
     fused_dispatch, screening_admit, syntax_indep,
 };
@@ -45,6 +46,8 @@ pub(super) struct FinalizeInputs {
     pub(super) dag_tables: PatchedDagTables,
     /// Compiled pack-wide literal, regex, and comment screens.
     pub(super) screens: PackScreens,
+    /// Pack-wide deduplicated table of hoisted closed ancestor guards.
+    pub(super) scoped_guards: ScopedGuardTable,
 }
 
 /// Precomputed per-rule syntax-independence and chunk-streaming metadata tables.
@@ -99,7 +102,9 @@ pub(super) fn finalize_program_body(
         built,
         dag_tables,
         screens,
+        scoped_guards,
     } = inputs;
+    let (scoped_guards, scoped_guard_kind_masks) = scoped_guards.finish(max_kind);
     let kind_sets = build_kind_clause_sets(&buckets.emit_by_kind, &clauses);
     let AdmitTables {
         file_guard_groups,
@@ -177,5 +182,7 @@ pub(super) fn finalize_program_body(
         syntax_independent_rules: rule_class.syntax_independent,
         rule_chunk_streamable: rule_class.chunk_streamable,
         has_anc_count_queries,
+        scoped_guards,
+        scoped_guard_kind_masks,
     })
 }

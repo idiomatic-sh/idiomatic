@@ -93,6 +93,8 @@ pub struct DecisionDagInput<'a, Node> {
     pub nbytes: SourceBytes<'a>,
     /// Entry trie node identifier.
     pub trie_id: TrieId,
+    /// Bitmask of currently active hoisted scoped ancestor guards on the walk stack.
+    pub active_guards: u64,
 }
 
 /// Per-file trie dispatch session borrowing one stateless service, worker scratch, and one live syntax tree.

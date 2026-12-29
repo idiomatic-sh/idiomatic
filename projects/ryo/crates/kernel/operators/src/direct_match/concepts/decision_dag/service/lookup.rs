@@ -123,7 +123,8 @@ where
         | SplitKey::FactCmpSpan { .. }
         | SplitKey::HasSemanticEdge { .. }
         | SplitKey::NotInText { .. }
-        | SplitKey::NotInStaticName { .. } => TRIE_EMPTY,
+        | SplitKey::NotInStaticName { .. }
+        | SplitKey::NotInStringDecoded { .. } => TRIE_EMPTY,
     })
 }
 
@@ -226,7 +227,8 @@ where
         | SplitKey::HasByte { .. }
         | SplitKey::HasSemanticEdge { .. }
         | SplitKey::NotInText { .. }
-        | SplitKey::NotInStaticName { .. } => TRIE_EMPTY,
+        | SplitKey::NotInStaticName { .. }
+        | SplitKey::NotInStringDecoded { .. } => TRIE_EMPTY,
     })
 }
 
@@ -245,6 +247,47 @@ pub(super) const fn split_needs_facts(key: &SplitKey) -> Flag {
     if needs { Flag::Raised } else { Flag::Lowered }
 }
 
+/// Evaluate one positive `with_fact_bytes` `TextTrie` lookup through a single shared closure type.
+#[inline]
+fn lookup_fact_text_trie<T>(
+    tree: &T,
+    cur: T::Node,
+    prop: SyntaxProperty,
+    branches: &crate::direct_match::concepts::vm_ir::trie::TextTrie,
+) -> Result<TrieId, WalkError>
+where
+    T: SyntaxTreeServicePort,
+{
+    Ok(tree
+        .with_fact_bytes(cur, prop, |bytes| {
+            text_trie_get(branches, SourceBytes(bytes))
+        })?
+        .unwrap_or(TRIE_EMPTY))
+}
+
+/// Evaluate one negated `with_fact_bytes` `TextTrie` exclusion check through a single shared closure type.
+#[inline]
+fn lookup_fact_not_in_trie<T>(
+    tree: &T,
+    cur: T::Node,
+    prop: SyntaxProperty,
+    excluded: &crate::direct_match::concepts::vm_ir::trie::TextTrie,
+    next: TrieId,
+) -> Result<TrieId, WalkError>
+where
+    T: SyntaxTreeServicePort,
+{
+    Ok(tree
+        .with_fact_bytes(cur, prop, |bytes| {
+            if trie_is_empty(text_trie_get(excluded, SourceBytes(bytes))) == Flag::Raised {
+                next
+            } else {
+                TRIE_EMPTY
+            }
+        })?
+        .unwrap_or(TRIE_EMPTY))
+}
+
 /// Evaluate a fact-free `SplitKey` against `cur` without calling `tree.node(cur)`.
 #[inline]
 pub(super) fn lookup_split_node_only<T>(
@@ -257,35 +300,24 @@ where
     T: SyntaxTreeServicePort,
 {
     Ok(match key {
-        SplitKey::StaticName(branches) => tree
-            .with_fact_bytes(cur, SyntaxProperty::StaticName, |bytes| {
-                text_trie_get(branches, SourceBytes(bytes))
-            })?
-            .unwrap_or(TRIE_EMPTY),
-        SplitKey::NotInStaticName { excluded, next } => tree
-            .with_fact_bytes(cur, SyntaxProperty::StaticName, |bytes| {
-                if trie_is_empty(text_trie_get(excluded, SourceBytes(bytes))) == Flag::Raised {
-                    *next
-                } else {
-                    TRIE_EMPTY
-                }
-            })?
-            .unwrap_or(TRIE_EMPTY),
-        SplitKey::QualifiedName(branches) => tree
-            .with_fact_bytes(cur, SyntaxProperty::QualifiedName, |bytes| {
-                text_trie_get(branches, SourceBytes(bytes))
-            })?
-            .unwrap_or(TRIE_EMPTY),
-        SplitKey::BindingKind(branches) => tree
-            .with_fact_bytes(cur, SyntaxProperty::BindingKind, |bytes| {
-                text_trie_get(branches, SourceBytes(bytes))
-            })?
-            .unwrap_or(TRIE_EMPTY),
-        SplitKey::BindingTargetText(branches) => tree
-            .with_fact_bytes(cur, SyntaxProperty::BindingTarget, |bytes| {
-                text_trie_get(branches, SourceBytes(bytes))
-            })?
-            .unwrap_or(TRIE_EMPTY),
+        SplitKey::StaticName(branches) => {
+            lookup_fact_text_trie(tree, cur, SyntaxProperty::StaticName, branches)?
+        }
+        SplitKey::QualifiedName(branches) => {
+            lookup_fact_text_trie(tree, cur, SyntaxProperty::QualifiedName, branches)?
+        }
+        SplitKey::BindingKind(branches) => {
+            lookup_fact_text_trie(tree, cur, SyntaxProperty::BindingKind, branches)?
+        }
+        SplitKey::BindingTargetText(branches) => {
+            lookup_fact_text_trie(tree, cur, SyntaxProperty::BindingTarget, branches)?
+        }
+        SplitKey::NotInStaticName { excluded, next } => {
+            lookup_fact_not_in_trie(tree, cur, SyntaxProperty::StaticName, excluded, *next)?
+        }
+        SplitKey::NotInStringDecoded { excluded, next } => {
+            lookup_fact_not_in_trie(tree, cur, SyntaxProperty::StringDecoded, excluded, *next)?
+        }
         SplitKey::Op(branches) => match tree.operator(cur) {
             NodeOperator::Present { span, .. } => {
                 text_trie_get(branches, slice_span(input.source, span)?)
@@ -327,7 +359,7 @@ where
     })
 }
 
-/// Evaluate a trie `SplitKey` against `cur` and return the matching child trie identifier.
+/// Evaluate a fact-requiring `SplitKey` (`Tag`, `Text`, `NotInText`, `FirstByte`, `HasByte`, `FactCmpSpan`).
 #[inline]
 pub(super) fn lookup_split<T>(
     tree: &T,
@@ -352,55 +384,6 @@ where
             };
             text_trie_get(branches, bytes)
         }
-        SplitKey::StaticName(branches) => tree
-            .with_fact_bytes(cur, SyntaxProperty::StaticName, |bytes| {
-                text_trie_get(branches, SourceBytes(bytes))
-            })?
-            .unwrap_or(TRIE_EMPTY),
-        SplitKey::QualifiedName(branches) => tree
-            .with_fact_bytes(cur, SyntaxProperty::QualifiedName, |bytes| {
-                text_trie_get(branches, SourceBytes(bytes))
-            })?
-            .unwrap_or(TRIE_EMPTY),
-        SplitKey::BindingKind(branches) => tree
-            .with_fact_bytes(cur, SyntaxProperty::BindingKind, |bytes| {
-                text_trie_get(branches, SourceBytes(bytes))
-            })?
-            .unwrap_or(TRIE_EMPTY),
-        SplitKey::BindingTargetText(branches) => tree
-            .with_fact_bytes(cur, SyntaxProperty::BindingTarget, |bytes| {
-                text_trie_get(branches, SourceBytes(bytes))
-            })?
-            .unwrap_or(TRIE_EMPTY),
-        SplitKey::Op(branches) => match tree.operator(cur) {
-            NodeOperator::Present { span, .. } => {
-                text_trie_get(branches, slice_span(input.source, span)?)
-            }
-            NodeOperator::Absent => TRIE_EMPTY,
-        },
-        SplitKey::ParentKind(lut) => input
-            .ancestors
-            .last()
-            .map_or(TRIE_EMPTY, |par| kind_lut_get(lut, par.kind)),
-        SplitKey::HasByte { byte, next } => {
-            let bytes = if cur_facts.span == input.root_facts.span {
-                input.nbytes
-            } else {
-                slice_span(input.source, cur_facts.span)?
-            };
-            if bytes.0.len() > MAX_TRIE_BYTE_SCAN || memchr::memchr(*byte, bytes.0).is_some() {
-                *next
-            } else {
-                TRIE_EMPTY
-            }
-        }
-        SplitKey::HasSemanticEdge { edge, next } => {
-            if tree.has_semantic_edge(cur, *edge) == Flag::Raised {
-                *next
-            } else {
-                TRIE_EMPTY
-            }
-        }
         SplitKey::NotInText { excluded, next } => {
             let bytes = if cur_facts.span == input.root_facts.span {
                 input.nbytes
@@ -413,20 +396,33 @@ where
                 TRIE_EMPTY
             }
         }
-        SplitKey::NotInStaticName { excluded, next } => tree
-            .with_fact_bytes(cur, SyntaxProperty::StaticName, |bytes| {
-                if trie_is_empty(text_trie_get(excluded, SourceBytes(bytes))) == Flag::Raised {
-                    *next
-                } else {
-                    TRIE_EMPTY
-                }
-            })?
-            .unwrap_or(TRIE_EMPTY),
-        SplitKey::BindingState(_) | SplitKey::BindingAccess(_) | SplitKey::BindingTarget(_) => {
-            lookup_split_binding(tree, key, cur)?
+        SplitKey::HasByte { byte, next } => {
+            let bytes = if cur_facts.span == input.root_facts.span {
+                input.nbytes
+            } else {
+                slice_span(input.source, cur_facts.span)?
+            };
+            if bytes.0.len() > MAX_TRIE_BYTE_SCAN || memchr::memchr(*byte, bytes.0).is_some() {
+                *next
+            } else {
+                TRIE_EMPTY
+            }
         }
-        SplitKey::FirstByte(_) | SplitKey::FactZero { .. } | SplitKey::FactCmpSpan { .. } => {
+        SplitKey::FirstByte(_) | SplitKey::FactCmpSpan { .. } => {
             lookup_split_numeric(tree, input, key, cur, cur_facts)?
         }
+        SplitKey::StaticName(_)
+        | SplitKey::NotInStaticName { .. }
+        | SplitKey::NotInStringDecoded { .. }
+        | SplitKey::QualifiedName(_)
+        | SplitKey::BindingKind(_)
+        | SplitKey::BindingTargetText(_)
+        | SplitKey::BindingState(_)
+        | SplitKey::BindingAccess(_)
+        | SplitKey::BindingTarget(_)
+        | SplitKey::Op(_)
+        | SplitKey::ParentKind(_)
+        | SplitKey::HasSemanticEdge { .. }
+        | SplitKey::FactZero { .. } => TRIE_EMPTY,
     })
 }

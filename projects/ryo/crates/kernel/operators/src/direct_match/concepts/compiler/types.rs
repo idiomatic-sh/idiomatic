@@ -198,6 +198,8 @@ pub(super) struct PackState {
     pub(super) comment_spec: CommentSpec,
     /// Monotonic edge identifier allocator.
     pub(super) next_edge: EdgeId,
+    /// Pack-wide deduplicated table of hoisted closed ancestor guards.
+    pub(super) scoped_guards: super::service::scoped_guards::ScopedGuardTable,
 }
 
 /// Capability domain of a bound capture slot for compile-time property validation.
@@ -447,6 +449,8 @@ pub(super) enum PendingChildSplit {
     NotInText,
     /// Negated exact static-name set test (`not in` / `!=`).
     NotInStaticName,
+    /// Negated exact string-decoded set test (`not in` / `!=`).
+    NotInStringDecoded,
 }
 
 /// Tracks a field edge currently opened in the dispatch trie awaiting discharge.
